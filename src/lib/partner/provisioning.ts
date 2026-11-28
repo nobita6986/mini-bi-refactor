@@ -3,7 +3,11 @@ import "server-only";
 import { createHash, randomBytes } from "node:crypto";
 import type { AccountOperationAuth } from "../admin/account-operation-auth.ts";
 import type { PartnerAccountState, PartnerKind } from "../auth/direct-entry-v2.ts";
-import type { PartnerErrorCode } from "./contract.ts";
+import {
+  isForbiddenInitialPartnerPassword,
+  isValidPartnerPasswordLength,
+  type PartnerErrorCode,
+} from "./contract.ts";
 import type { PartnerRepository } from "./repository.ts";
 
 /**
@@ -226,35 +230,116 @@ export async function rotatePartnerActivationCode(
   };
 }
 
+export type PartnerActivationAuth = Pick<AccountOperationAuth, "resetAuthPassword">;
+
 export type ActivatePartnerOutcome =
   | {
       ok: true;
       partner_kind: PartnerKind;
       partner_code: string;
-      account_state: "ACTIVE_MUST_CHANGE_PASSWORD";
-      must_change_password: true;
+      account_state: "ACTIVE";
+      must_change_password: false;
     }
-  | { ok: false; code: "PARTNER_ACTIVATION_INVALID" };
+  | { ok: false; code: PartnerErrorCode };
 
 export async function activatePartnerAccount(
-  input: { code: string; activation_code: string },
-  deps: Pick<PartnerProvisioningDeps, "repository">,
+  input: { code: string; activation_code: string; new_password: string },
+  deps: Pick<PartnerProvisioningDeps, "repository"> & { auth: PartnerActivationAuth },
 ): Promise<ActivatePartnerOutcome> {
-  const activationHash = hashPartnerActivationCode(input.activation_code.trim());
-  const outcome = await deps.repository.activateAccount({
+  if (!isValidPartnerPasswordLength(input.new_password) || isForbiddenInitialPartnerPassword(input.new_password)) {
+    return { ok: false, code: "PARTNER_PASSWORD_INVALID" };
+  }
+
+  const activation_code_hash = hashPartnerActivationCode(input.activation_code.trim());
+  const began = await deps.repository.activateBegin({
     username: input.code.trim().toLowerCase(),
-    activation_code_hash: activationHash,
+    activation_code_hash,
+    lease_seconds: 60,
   });
 
-  if (!outcome.ok || !outcome.data.ok) {
-    return { ok: false, code: "PARTNER_ACTIVATION_INVALID" };
+  if (!began.ok) {
+    return { ok: false, code: began.code };
+  }
+  if (!began.data.ok) {
+    return { ok: false, code: began.data.error_code };
+  }
+
+  const { partner_account_id, claim_id, auth_subject } = began.data;
+
+  let resetResult: Awaited<ReturnType<PartnerActivationAuth["resetAuthPassword"]>>;
+  try {
+    resetResult = await deps.auth.resetAuthPassword({
+      auth_subject,
+      password: input.new_password,
+    });
+  } catch {
+    resetResult = { kind: "unknown" };
+  }
+
+  if (resetResult.kind === "failure") {
+    try {
+      await deps.repository.activateRelease({
+        partner_account_id,
+        claim_id,
+        outcome: "AUTH_FAILED",
+      });
+    } catch {
+      // Best-effort release: never mask deterministic password rejection.
+    }
+    return { ok: false, code: "PARTNER_PASSWORD_INVALID" };
+  }
+
+  if (resetResult.kind === "unknown") {
+    try {
+      await deps.repository.activateRelease({
+        partner_account_id,
+        claim_id,
+        outcome: "INDETERMINATE",
+      });
+    } catch {
+      // Best-effort release: account remains locked in PENDING_ACTIVATION.
+    }
+    return { ok: false, code: "PARTNER_ACTIVATION_INDETERMINATE" };
+  }
+
+  let finalized = await deps.repository.activateFinalize({
+    partner_account_id,
+    claim_id,
+    activation_code_hash,
+  });
+  if (!finalized.ok && finalized.code === "PARTNER_UNAVAILABLE") {
+    finalized = await deps.repository.activateFinalize({
+      partner_account_id,
+      claim_id,
+      activation_code_hash,
+    });
+  }
+
+  if (!finalized.ok) {
+    if (finalized.code === "PARTNER_UNAVAILABLE") {
+      try {
+        await deps.repository.activateRelease({
+          partner_account_id,
+          claim_id,
+          outcome: "INDETERMINATE",
+        });
+      } catch {
+        // Best-effort release: account remains locked in PENDING_ACTIVATION.
+      }
+      return { ok: false, code: "PARTNER_ACTIVATION_INDETERMINATE" };
+    }
+    return { ok: false, code: finalized.code };
+  }
+
+  if (!finalized.data.ok) {
+    return { ok: false, code: finalized.data.error_code };
   }
 
   return {
     ok: true,
-    partner_kind: outcome.data.partner_kind,
-    partner_code: outcome.data.partner_id,
-    account_state: "ACTIVE_MUST_CHANGE_PASSWORD",
-    must_change_password: true,
+    partner_kind: finalized.data.partner_kind,
+    partner_code: finalized.data.partner_id,
+    account_state: "ACTIVE",
+    must_change_password: false,
   };
 }

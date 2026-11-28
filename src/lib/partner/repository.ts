@@ -4,7 +4,9 @@ import type { PartnerKind } from "../auth/direct-entry-v2.ts";
 import { isUuid } from "../http/direct-entry-api-guard.ts";
 import {
   isRecord,
-  projectActivateResult,
+  projectActivateBeginResult,
+  projectActivateFinalizeResult,
+  projectActivateReleaseResult,
   projectConflictsReport,
   projectPartnerAccountSummary,
   projectPartnerProfile,
@@ -13,7 +15,9 @@ import {
   projectVendorRecruitmentSummary,
   projectVendorWorkerList,
   type PartnerAccountSummary,
-  type PartnerActivateResult,
+  type PartnerActivateBeginResult,
+  type PartnerActivateFinalizeResult,
+  type PartnerActivateReleaseResult,
   type PartnerConflictsReport,
   type PartnerErrorCode,
   type PartnerGroupBy,
@@ -74,10 +78,21 @@ export type PartnerRepository = {
     reason: string | null;
     idempotency_key: string;
   }): Promise<PartnerRepoOutcome<PartnerAccountSummary>>;
-  activateAccount(input: {
+  activateBegin(input: {
     username: string;
     activation_code_hash: string;
-  }): Promise<PartnerRepoOutcome<PartnerActivateResult>>;
+    lease_seconds?: number;
+  }): Promise<PartnerRepoOutcome<PartnerActivateBeginResult>>;
+  activateFinalize(input: {
+    partner_account_id: string;
+    claim_id: string;
+    activation_code_hash: string;
+  }): Promise<PartnerRepoOutcome<PartnerActivateFinalizeResult>>;
+  activateRelease(input: {
+    partner_account_id: string;
+    claim_id: string;
+    outcome: "AUTH_FAILED" | "INDETERMINATE";
+  }): Promise<PartnerRepoOutcome<PartnerActivateReleaseResult>>;
   markPasswordChanged(input: {
     auth_subject: string;
     app_user_id: string;
@@ -277,14 +292,37 @@ export function createPartnerRepository(rpc?: PartnerRpc): PartnerRepository {
         projectPartnerAccountSummary,
       );
     },
-    activateAccount(input) {
+    activateBegin(input) {
       return call(
-        "partner_account_activate",
+        "partner_account_activate_begin",
         {
           p_username: input.username,
           p_activation_code_hash: input.activation_code_hash,
+          p_lease_seconds: input.lease_seconds ?? 60,
         },
-        projectActivateResult,
+        projectActivateBeginResult,
+      );
+    },
+    activateFinalize(input) {
+      return call(
+        "partner_account_activate_finalize",
+        {
+          p_partner_account_id: input.partner_account_id,
+          p_claim_id: input.claim_id,
+          p_activation_code_hash: input.activation_code_hash,
+        },
+        projectActivateFinalizeResult,
+      );
+    },
+    activateRelease(input) {
+      return call(
+        "partner_account_activate_release",
+        {
+          p_partner_account_id: input.partner_account_id,
+          p_claim_id: input.claim_id,
+          p_outcome: input.outcome,
+        },
+        projectActivateReleaseResult,
       );
     },
     markPasswordChanged(input) {

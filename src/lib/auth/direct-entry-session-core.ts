@@ -17,7 +17,7 @@ export type SessionCookieStore = {
 export type SupabaseSessionClient = {
   auth: {
     getUser(): Promise<{
-      data: { user: { id: string } | null };
+      data: { user: { id: string; last_sign_in_at?: string | null } | null };
       error: unknown;
     }>;
   };
@@ -85,12 +85,18 @@ export async function resolveDirectEntrySession(input: {
     };
   }
 
+  const authenticatedAt =
+    typeof data.user.last_sign_in_at === "string" &&
+    data.user.last_sign_in_at.trim() !== ""
+      ? data.user.last_sign_in_at
+      : null;
+
   return {
     actor: await input.resolveActor({
       session: {
         auth_subject: data.user.id,
         provider: "supabase",
-        authenticated_at: null,
+        authenticated_at: authenticatedAt,
       },
       repository: input.repository,
       at: input.at,

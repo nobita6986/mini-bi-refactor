@@ -17,7 +17,7 @@ export default function ActivatePartnerPage() {
           Kích hoạt tài khoản
         </h1>
         <p className="mb-6 text-sm text-muted">
-          Nhập mã Vendor/CTV và mã kích hoạt một lần để mở quyền đăng nhập lần đầu.
+          Nhập mã Vendor/CTV, mã kích hoạt một lần và thiết lập mật khẩu cá nhân mới để kích hoạt tài khoản và đăng nhập ngay.
         </p>
         <PartnerActivateForm />
       </div>

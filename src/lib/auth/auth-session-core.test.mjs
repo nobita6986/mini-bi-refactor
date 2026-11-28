@@ -7,6 +7,7 @@ import {
   createAuthLogoutResponse,
   createAuthSessionResponse,
 } from "./auth-session-core.ts";
+import { resolveDirectEntrySession } from "./direct-entry-session-core.ts";
 import { resolveActor } from "./direct-entry-v2.ts";
 // P3-W08A regression matrix: re-registered here so the suite runs as
 // part of the canonical `pnpm test:server` path. The W08A test file
@@ -682,4 +683,83 @@ test("Partner accounts: PENDING_ACTIVATION returns ACCOUNT_PENDING_ACTIVATION & 
   const sessionRes = await createAuthSessionResponse(async () => ({ actor: resolved }));
   assert.equal(sessionRes.status, 200);
   assert.deepEqual(await sessionRes.json(), loginBody);
+
+  // 5) Even if enabled === true, PENDING_ACTIVATION or missing activated_at -> ACTOR_PENDING_ACTIVATION
+  for (const overrides of [
+    { account_state: "PENDING_ACTIVATION", activated_at: "2026-11-28T09:00:00.000Z" },
+    { account_state: "ACTIVE", activated_at: null },
+  ]) {
+    const blocked = await resolveActor({
+      session: { auth_subject: authSubject, provider: "supabase", authenticated_at: null },
+      repository: {
+        loadByAuthSubject: async () => ({
+          ...makePartnerRecord(overrides),
+          enabled: true,
+        }),
+      },
+      at: "2026-11-28T10:00:00.000Z",
+    });
+    assert.deepEqual(blocked, { ok: false, reason: "ACTOR_PENDING_ACTIVATION" });
+  }
+
+  // 6) Pre-activation token (authenticated_at < activated_at) -> UNAUTHENTICATED; post-activation succeeds
+  const activatedRecord = {
+    ...makePartnerRecord({
+      account_state: "ACTIVE",
+      activated_at: "2026-11-28T09:00:00.000Z",
+      must_change_password: false,
+      password_changed_at: "2026-11-28T09:00:00.000Z",
+    }),
+    enabled: true,
+  };
+  const preActivation = await resolveActor({
+    session: {
+      auth_subject: authSubject,
+      provider: "supabase",
+      authenticated_at: "2026-11-28T08:59:59.999999Z",
+    },
+    repository: { loadByAuthSubject: async () => activatedRecord },
+    at: "2026-11-28T10:00:00.000Z",
+  });
+  assert.deepEqual(preActivation, { ok: false, reason: "UNAUTHENTICATED" });
+
+  const postActivation = await resolveActor({
+    session: {
+      auth_subject: authSubject,
+      provider: "supabase",
+      authenticated_at: "2026-11-28T09:00:00.123456+00:00",
+    },
+    repository: { loadByAuthSubject: async () => activatedRecord },
+    at: "2026-11-28T10:00:00.000Z",
+  });
+  assert.equal(postActivation.ok, true);
+
+  // 7) resolveDirectEntrySession forwards last_sign_in_at as authenticated_at (and defaults to null when absent)
+  const seenSessions = [];
+  for (const lastSignInAt of ["2026-11-28T08:00:00.123456Z", undefined]) {
+    await resolveDirectEntrySession({
+      createClient: () => ({
+        auth: {
+          getUser: async () => ({
+            data: {
+              user: lastSignInAt === undefined
+                ? { id: authSubject }
+                : { id: authSubject, last_sign_in_at: lastSignInAt },
+            },
+            error: null,
+          }),
+        },
+      }),
+      resolveActor: async (input) => {
+        seenSessions.push(input.session.authenticated_at);
+        return { ok: false, reason: "UNAUTHENTICATED" };
+      },
+      supabaseUrl: "https://example.supabase.co",
+      publishableKey: "anon-key",
+      cookieStore: { getAll: () => [], set: () => {} },
+      repository: { loadByAuthSubject: async () => null },
+      at: "2026-11-28T10:00:00.000Z",
+    });
+  }
+  assert.deepEqual(seenSessions, ["2026-11-28T08:00:00.123456Z", null]);
 });

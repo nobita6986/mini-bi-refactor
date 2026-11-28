@@ -12,6 +12,7 @@ import {
   PARTNER_DISALLOWED_AUTHORITY_HEADERS,
   PARTNER_MAX_BODY_BYTES,
   containsForbiddenPartnerPayloadKey,
+  isForbiddenInitialPartnerPassword,
   isRecord,
   parseActivatePartnerBody,
   parseAdminPartnerParams,
@@ -26,6 +27,7 @@ import {
   activatePartnerAccount,
   provisionPartnerAccount,
   rotatePartnerActivationCode,
+  type PartnerActivationAuth,
   type PartnerProvisionAuth,
 } from "./provisioning.ts";
 import type { PartnerRepository } from "./repository.ts";
@@ -231,7 +233,7 @@ function checkIdempotencyHeaderMismatch(request: Request, bodyKey: string): Resp
 export async function handleActivatePartner(
   request: Request,
   enabledFlag: string | undefined,
-  deps: Pick<PartnerApiDependencies, "repository">,
+  deps: Pick<PartnerApiDependencies, "repository"> & { auth?: PartnerActivationAuth },
 ): Promise<Response> {
   const guard = checkGuards(request, enabledFlag, { requireSameOrigin: true });
   if (guard) return guard;
@@ -245,9 +247,16 @@ export async function handleActivatePartner(
   const parsed = parseActivatePartnerBody(body.value);
   if (!parsed.ok) return partnerFail(parsed.code, parsed.status);
 
-  const outcome = await activatePartnerAccount(parsed.value, deps);
+  if (!deps.auth) {
+    return partnerFail("PARTNER_UNAVAILABLE", 503);
+  }
+
+  const outcome = await activatePartnerAccount(parsed.value, {
+    repository: deps.repository,
+    auth: deps.auth,
+  });
   if (!outcome.ok) {
-    return partnerFail("PARTNER_ACTIVATION_INVALID", 403);
+    return partnerFail(outcome.code);
   }
 
   return partnerOk({
@@ -435,6 +444,12 @@ export async function handleAdminResetPartnerPassword(
   const normalizedBody = normalizeAdminResetPasswordBody(body.value);
   if (!normalizedBody) {
     return partnerFail("PARTNER_INVALID", 400);
+  }
+  if (
+    typeof normalizedBody.password === "string" &&
+    isForbiddenInitialPartnerPassword(normalizedBody.password)
+  ) {
+    return partnerFail("PARTNER_PASSWORD_INVALID", 400);
   }
 
   if (!deps.accountOperations) {

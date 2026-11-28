@@ -775,9 +775,9 @@ describe("Partner Accounts & Vendor Portal — PG18 Integration & Concurrency Su
     // Wrong activation token increments activation_attempts up to 5 and locks further attempts
     for (let attempt = 1; attempt <= 5; attempt += 1) {
       const failAct = await serviceRpc(
-        "partner_account_activate",
-        ["VND01", sha256(`WRONG-CODE-${attempt}`)],
-        ["text", "text"],
+        "partner_account_activate_begin",
+        ["VND01", sha256(`WRONG-CODE-${attempt}`), 60],
+        ["text", "text", "integer"],
       );
       assert.deepEqual(failAct, { ok: false, error_code: "PARTNER_ACTIVATION_INVALID" });
     }
@@ -789,13 +789,13 @@ describe("Partner Accounts & Vendor Portal — PG18 Integration & Concurrency Su
 
     // Even the previously valid code is now locked out!
     const lockedOutRes = await serviceRpc(
-      "partner_account_activate",
-      ["vnd01", sha256(actCode1)],
-      ["text", "text"],
+      "partner_account_activate_begin",
+      ["vnd01", sha256(actCode1), 60],
+      ["text", "text", "integer"],
     );
     assert.deepEqual(lockedOutRes, { ok: false, error_code: "PARTNER_ACTIVATION_INVALID" });
 
-    // Rotate activation code resets attempts and works
+    // Rotate activation code resets attempts and clears any prior claim
     const actCode2 = "ACTIVATE-CODE-TWO-456";
     const rotated = await serviceRpc(
       "partner_account_rotate_activation_admin",
@@ -803,25 +803,161 @@ describe("Partner Accounts & Vendor Portal — PG18 Integration & Concurrency Su
       ["uuid", "uuid", "text", "text", "text", "timestamptz", "text", "text"],
     );
     assert.equal(rotated.activation_attempts, 0);
+    const v1PaId = rotated.partner_account_id;
 
-    const actOk = await serviceRpc(
-      "partner_account_activate",
-      ["  VND01 ", sha256(actCode2)],
-      ["text", "text"],
+    // 4a. Real PG18 2-connection parallel partner_account_activate_begin:
+    //     only one connection acquires the lease; the concurrent one receives PARTNER_ACTIVATION_IN_PROGRESS
+    const actConnA = await connect(port, "partner-act-race-a");
+    const actConnB = await connect(port, "partner-act-race-b");
+    clients.push(actConnA, actConnB);
+    const [actRaceA, actRaceB] = await Promise.all([
+      serviceRpcOn(actConnA, "partner_account_activate_begin", ["  VND01 ", sha256(actCode2), 60], ["text", "text", "integer"]),
+      serviceRpcOn(actConnB, "partner_account_activate_begin", ["vnd01", sha256(actCode2), 60], ["text", "text", "integer"]),
+    ]);
+    const actWinners = [actRaceA, actRaceB].filter((r) => r.ok === true);
+    const actLosers = [actRaceA, actRaceB].filter((r) => r.ok === false);
+    assert.equal(actWinners.length, 1, "Exactly one concurrent activate_begin must acquire the lease");
+    assert.equal(actLosers.length, 1);
+    assert.deepEqual(actLosers[0], { ok: false, error_code: "PARTNER_ACTIVATION_IN_PROGRESS" });
+
+    // During IN_FLIGHT activation, account MUST stay disabled & PENDING_ACTIVATION
+    const actorDuringInFlight = await serviceRpc("direct_entry_resolve_actor_context", [v1AuthSub], ["uuid"]);
+    assert.equal(actorDuringInFlight.enabled, false);
+    assert.equal(actorDuringInFlight.partner_account.account_state, "PENDING_ACTIVATION");
+
+    // 4b. Release with AUTH_FAILED clears claim so another begin succeeds; release with INDETERMINATE keeps locked & allows safe retry
+    const relAuthFailed = await serviceRpc(
+      "partner_account_activate_release",
+      [v1PaId, actWinners[0].claim_id, "AUTH_FAILED"],
+      ["uuid", "uuid", "text"],
     );
-    assert.equal(actOk.ok, true);
-    assert.equal(actOk.account_state, "ACTIVE_MUST_CHANGE_PASSWORD");
-    assert.equal(actOk.must_change_password, true);
+    assert.deepEqual(relAuthFailed, { ok: true, outcome: "AUTH_FAILED" });
 
-    // Replay of the same activation code fails
-    const replayErr = await serviceRpc(
-      "partner_account_activate",
-      ["vnd01", sha256(actCode2)],
-      ["text", "text"],
+    const beginAfterAuthFail = await serviceRpc(
+      "partner_account_activate_begin",
+      ["vnd01", sha256(actCode2), 60],
+      ["text", "text", "integer"],
     );
-    assert.deepEqual(replayErr, { ok: false, error_code: "PARTNER_ACTIVATION_INVALID" });
+    assert.equal(beginAfterAuthFail.ok, true);
 
-    // Before first password change: profile read works with must_change_password=true; mutations & vendor reads reject with PARTNER_PASSWORD_CHANGE_REQUIRED
+    const relIndet = await serviceRpc(
+      "partner_account_activate_release",
+      [v1PaId, beginAfterAuthFail.claim_id, "INDETERMINATE"],
+      ["uuid", "uuid", "text"],
+    );
+    assert.deepEqual(relIndet, { ok: true, outcome: "INDETERMINATE" });
+
+    const { rows: [indetRow] } = await setup.query(
+      `select pa.account_state, pa.activation_claim_status, u.enabled
+         from public.partner_accounts pa
+         join public.direct_entry_app_users u on u.app_user_id = pa.app_user_id
+        where pa.partner_account_id = $1::uuid`,
+      [v1PaId],
+    );
+    assert.equal(indetRow.account_state, "PENDING_ACTIVATION");
+    assert.equal(indetRow.activation_claim_status, "INDETERMINATE");
+    assert.equal(indetRow.enabled, false);
+
+    const actorDuringIndet = await serviceRpc("direct_entry_resolve_actor_context", [v1AuthSub], ["uuid"]);
+    assert.equal(actorDuringIndet.enabled, false);
+    assert.equal(actorDuringIndet.partner_account.account_state, "PENDING_ACTIVATION");
+
+    // 4c. Mid-flight expired activation code rejects finalize (enabled remains false)
+    const beginBeforeExpiry = await serviceRpc(
+      "partner_account_activate_begin",
+      ["vnd01", sha256(actCode2), 60],
+      ["text", "text", "integer"],
+    );
+    assert.equal(beginBeforeExpiry.ok, true);
+    await setup.query(
+      "update public.partner_accounts set activation_expires_at = now() - interval '1 minute' where partner_account_id = $1::uuid",
+      [v1PaId],
+    );
+    const finExpired = await serviceRpc(
+      "partner_account_activate_finalize",
+      [v1PaId, beginBeforeExpiry.claim_id, sha256(actCode2)],
+      ["uuid", "uuid", "text"],
+    );
+    assert.deepEqual(finExpired, { ok: false, error_code: "PARTNER_ACTIVATION_INVALID" });
+    const { rows: [afterExpFin] } = await setup.query(
+      "select enabled from public.direct_entry_app_users where app_user_id = $1::uuid",
+      [v1AppUserId],
+    );
+    assert.equal(afterExpFin.enabled, false, "Expired finalize must keep enabled=false");
+
+    // 4d. Mid-flight admin-rotated activation code rejects old finalize (enabled remains false)
+    await setup.query(
+      "update public.partner_accounts set activation_expires_at = $2::timestamptz, activation_claim_id = null, activation_claimed_at = null, activation_claim_expires_at = null, activation_claim_status = null where partner_account_id = $1::uuid",
+      [v1PaId, expiresAt],
+    );
+    const beginBeforeRotate = await serviceRpc(
+      "partner_account_activate_begin",
+      ["vnd01", sha256(actCode2), 60],
+      ["text", "text", "integer"],
+    );
+    assert.equal(beginBeforeRotate.ok, true);
+
+    const actCode3 = "ACTIVATE-CODE-THREE-789";
+    await serviceRpc(
+      "partner_account_rotate_activation_admin",
+      [OWNER.auth, OWNER.app, "VENDOR", "VND01", sha256(actCode3), expiresAt, "Rotate mid-flight", nextKey("rot_mid")],
+      ["uuid", "uuid", "text", "text", "text", "timestamptz", "text", "text"],
+    );
+    const finAfterRotate = await serviceRpc(
+      "partner_account_activate_finalize",
+      [v1PaId, beginBeforeRotate.claim_id, sha256(actCode2)],
+      ["uuid", "uuid", "text"],
+    );
+    assert.deepEqual(finAfterRotate, { ok: false, error_code: "PARTNER_ACTIVATION_INVALID" });
+    const { rows: [afterRotFin] } = await setup.query(
+      "select enabled from public.direct_entry_app_users where app_user_id = $1::uuid",
+      [v1AppUserId],
+    );
+    assert.equal(afterRotFin.enabled, false, "Rotated finalize must keep enabled=false");
+
+    // 4e. Closed-loop activation completion with new rotated code -> ACTIVE & must_change_password=false immediately
+    const actBeginOk = await serviceRpc(
+      "partner_account_activate_begin",
+      ["  VND01 ", sha256(actCode3), 60],
+      ["text", "text", "integer"],
+    );
+    assert.equal(actBeginOk.ok, true);
+    const actFinOk = await serviceRpc(
+      "partner_account_activate_finalize",
+      [actBeginOk.partner_account_id, actBeginOk.claim_id, sha256(actCode3)],
+      ["uuid", "uuid", "text"],
+    );
+    assert.equal(actFinOk.ok, true);
+    assert.equal(actFinOk.account_state, "ACTIVE");
+    assert.equal(actFinOk.must_change_password, false);
+    assert.ok(actFinOk.activated_at);
+    assert.ok(actFinOk.password_changed_at);
+
+    // Replay of the same activation code (begin or finalize) fails
+    const replayBeginErr = await serviceRpc(
+      "partner_account_activate_begin",
+      ["vnd01", sha256(actCode3), 60],
+      ["text", "text", "integer"],
+    );
+    assert.deepEqual(replayBeginErr, { ok: false, error_code: "PARTNER_ACTIVATION_INVALID" });
+    const replayFinErr = await serviceRpc(
+      "partner_account_activate_finalize",
+      [actBeginOk.partner_account_id, actBeginOk.claim_id, sha256(actCode3)],
+      ["uuid", "uuid", "text"],
+    );
+    assert.deepEqual(replayFinErr, { ok: false, error_code: "PARTNER_ACTIVATION_INVALID" });
+
+    // Legacy ACTIVE_MUST_CHANGE_PASSWORD gate regression: when must_change_password=true, profile read works
+    // while mutations & vendor reads reject with PARTNER_PASSWORD_CHANGE_REQUIRED until partner_account_mark_password_changed
+    await setup.query(
+      `update public.partner_accounts
+          set account_state = 'ACTIVE_MUST_CHANGE_PASSWORD',
+              must_change_password = true,
+              password_changed_at = null,
+              version = version + 1
+        where partner_account_id = $1::uuid`,
+      [v1PaId],
+    );
     const profilePreChange = await serviceRpc(
       "partner_portal_get_profile",
       [v1AuthSub, v1AppUserId],
@@ -981,8 +1117,20 @@ describe("Partner Accounts & Vendor Portal — PG18 Integration & Concurrency Su
       [OWNER.auth, OWNER.app, "COLLABORATOR", "ctv_01", cBeg.intent_id, cBeg.intent_token, cAuthSub, sha256(cCode), expiresAt, nextKey("c_f1")],
       ["uuid", "uuid", "text", "text", "uuid", "uuid", "uuid", "text", "timestamptz", "text"],
     );
-    await serviceRpc("partner_account_activate", ["ctv_01", sha256(cCode)], ["text", "text"]);
-    await serviceRpc("partner_account_mark_password_changed", [cAuthSub, cFin.app_user_id], ["uuid", "uuid"]);
+    const cActBeg = await serviceRpc(
+      "partner_account_activate_begin",
+      ["ctv_01", sha256(cCode), 60],
+      ["text", "text", "integer"],
+    );
+    assert.equal(cActBeg.ok, true);
+    const cActFin = await serviceRpc(
+      "partner_account_activate_finalize",
+      [cActBeg.partner_account_id, cActBeg.claim_id, sha256(cCode)],
+      ["uuid", "uuid", "text"],
+    );
+    assert.equal(cActFin.ok, true);
+    assert.equal(cActFin.account_state, "ACTIVE");
+    assert.equal(cActFin.must_change_password, false);
     const cDeact = await serviceRpc(
       "direct_entry_set_collaborator_active",
       [OWNER.auth, OWNER.app, "ctv_01", false, 1, "Suspend ctv_01", nextKey("c_off")],
@@ -1023,8 +1171,18 @@ describe("Partner Accounts & Vendor Portal — PG18 Integration & Concurrency Su
         [OWNER.auth, OWNER.app, "VENDOR", code, beg.intent_id, beg.intent_token, authSub, sha256(actCode), expiresAt, nextKey(`pf_${code}`)],
         ["uuid", "uuid", "text", "text", "uuid", "uuid", "uuid", "text", "timestamptz", "text"],
       );
-      await serviceRpc("partner_account_activate", [code, sha256(actCode)], ["text", "text"]);
-      await serviceRpc("partner_account_mark_password_changed", [authSub, fin.app_user_id], ["uuid", "uuid"]);
+      const actBeg = await serviceRpc(
+        "partner_account_activate_begin",
+        [code, sha256(actCode), 60],
+        ["text", "text", "integer"],
+      );
+      assert.equal(actBeg.ok, true);
+      const actFin = await serviceRpc(
+        "partner_account_activate_finalize",
+        [actBeg.partner_account_id, actBeg.claim_id, sha256(actCode)],
+        ["uuid", "uuid", "text"],
+      );
+      assert.equal(actFin.ok, true);
       return {
         vendor_id: v.vendor_id,
         recruiter_id: v.recruiter_id,

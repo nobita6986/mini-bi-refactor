@@ -40,6 +40,9 @@ test("error-code mapping is sanitized and never echoes raw codes", () => {
   for (const code of [
     "ACCOUNT_PENDING_ACTIVATION",
     "PARTNER_ACTIVATION_INVALID",
+    "PARTNER_ACTIVATION_IN_PROGRESS",
+    "PARTNER_ACTIVATION_INDETERMINATE",
+    "PARTNER_PASSWORD_INVALID",
     "PASSWORD_CHANGE_REQUIRED",
     "PARTNER_FORBIDDEN",
     "PARTNER_CODE_CONFLICT",
@@ -49,6 +52,10 @@ test("error-code mapping is sanitized and never echoes raw codes", () => {
     assert.equal(msg.includes(code), false, code);
     assert.notEqual(msg, authUiErrorMessage("AUTH_UNAVAILABLE"), code);
   }
+  assert.equal(
+    authUiErrorMessage("PARTNER_PASSWORD_INVALID"),
+    "Không được đặt mật khẩu mới trùng mật khẩu khởi tạo mặc định.",
+  );
 });
 
 test("resolvePostLoginDestination separates BI employees and partner accounts safely", () => {

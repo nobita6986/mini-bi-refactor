@@ -570,6 +570,12 @@ export const COLLABORATORS_CATALOG_RPC_SIGNATURES = Object.freeze([
   "public.direct_entry_update_collaborator(uuid, uuid, text, integer, text, text, text)",
   "public.direct_entry_set_collaborator_active(uuid, uuid, text, boolean, integer, text, text)",
 ]);
+export const PUBLIC_JOBS_PORTAL_MIGRATION_NAME =
+  "20261128170000_public_jobs_portal.sql";
+export const PUBLIC_JOBS_PORTAL_RPC_SIGNATURES = Object.freeze([
+  "public.recruitment_post_public_portal_list_v1(jsonb)",
+  "public.recruitment_post_public_portal_get_v1(text)",
+]);
 export const PARTNER_ACCOUNTS_AND_VENDOR_PORTAL_MIGRATION_NAME =
   "20261128190000_partner_accounts_and_vendor_portal.sql";
 export const PARTNER_ACCOUNTS_AND_VENDOR_PORTAL_ADDED_RPC_SIGNATURES = Object.freeze([
@@ -581,7 +587,9 @@ export const PARTNER_ACCOUNTS_AND_VENDOR_PORTAL_ADDED_RPC_SIGNATURES = Object.fr
   "public.partner_account_provision_begin(uuid, uuid, text, text, text, text)",
   "public.partner_account_provision_finalize(uuid, uuid, text, text, uuid, uuid, uuid, text, timestamp with time zone, text)",
   "public.partner_account_rotate_activation_admin(uuid, uuid, text, text, text, timestamp with time zone, text, text)",
-  "public.partner_account_activate(text, text)",
+  "public.partner_account_activate_begin(text, text, integer)",
+  "public.partner_account_activate_finalize(uuid, uuid, text)",
+  "public.partner_account_activate_release(uuid, uuid, text)",
   "public.partner_account_mark_password_changed(uuid, uuid)",
   "public.partner_portal_get_profile(uuid, uuid)",
   "public.partner_portal_update_profile(uuid, uuid, text, text, text, integer, text)",
@@ -951,6 +959,7 @@ export function buildS0T1CAppliedFlags(appliedMapOrSet) {
     ),
     assignmentAccessProbeApplied: has(WORK_REPORT_ASSIGNMENT_ACCESS_PROBE_MIGRATION_NAME),
     hrBulletinsApplied: has(HR_BULLETINS_MIGRATION_NAME),
+    publicJobsApplied: has(PUBLIC_JOBS_PORTAL_MIGRATION_NAME),
     collaboratorsCatalogApplied: has(COLLABORATORS_CATALOG_MIGRATION_NAME),
     partnerAccountsAndVendorPortalApplied: has(
       PARTNER_ACCOUNTS_AND_VENDOR_PORTAL_MIGRATION_NAME,
@@ -1035,6 +1044,7 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
     vendorReferrerAttributionApplied = false,
     assignmentAccessProbeApplied = false,
     hrBulletinsApplied = false,
+    publicJobsApplied = false,
     collaboratorsCatalogApplied = false,
     partnerAccountsAndVendorPortalApplied = false,
   } = flags ?? {};
@@ -1204,6 +1214,7 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
       : []),
     ...(assignmentAccessProbeApplied ? [WORK_REPORT_ASSIGNMENT_ACCESS_PROBE_RPC_SIGNATURE] : []),
     ...(hrBulletinsApplied ? HR_BULLETINS_RPC_SIGNATURES : []),
+    ...(publicJobsApplied ? PUBLIC_JOBS_PORTAL_RPC_SIGNATURES : []),
     ...(collaboratorsCatalogApplied ? COLLABORATORS_CATALOG_RPC_SIGNATURES : []),
     ...(partnerAccountsAndVendorPortalApplied
       ? PARTNER_ACCOUNTS_AND_VENDOR_PORTAL_ADDED_RPC_SIGNATURES

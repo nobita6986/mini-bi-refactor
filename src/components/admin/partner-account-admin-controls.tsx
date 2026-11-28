@@ -46,6 +46,7 @@ const PARTNER_ADMIN_ERROR_MESSAGES: Readonly<Record<string, string>> = Object.fr
   PARTNER_ALREADY_ACTIVATED: "Tài khoản đối tác đã kích hoạt, không thể cấp lại mã kích hoạt.",
   PARTNER_NOT_PROVISIONED: "Đối tác chưa có tài khoản đăng nhập để đặt lại mật khẩu.",
   PARTNER_PROVISION_INDETERMINATE: "Chưa xác định được kết quả cấp tài khoản trên hệ thống xác thực. Vui lòng thử bấm cấp lại để đối chiếu an toàn.",
+  PARTNER_PASSWORD_INVALID: "Mật khẩu mới không hợp lệ (tối thiểu 8 ký tự, tối đa 1024 byte) hoặc trùng mật khẩu khởi tạo mặc định.",
   PARTNER_INVALID: "Thông tin gửi lên không hợp lệ. Vui lòng kiểm tra lại.",
   CSRF_REJECTED: "Phiên làm việc không hợp lệ. Vui lòng tải lại trang.",
 });
@@ -355,6 +356,14 @@ export function PartnerAccountCatalogCell({
       setError("Mật khẩu mới phải có ít nhất 8 ký tự.");
       return;
     }
+    if (new TextEncoder().encode(newPassword).length > 1024) {
+      setError("Mật khẩu mới không được vượt quá 1024 byte.");
+      return;
+    }
+    if (newPassword.trim().toLowerCase() === "hrp@123") {
+      setError("Không được đặt lại mật khẩu về mật khẩu khởi tạo mặc định.");
+      return;
+    }
     if (newPassword !== confirmPassword) {
       setError("Mật khẩu xác nhận không khớp.");
       return;
@@ -552,8 +561,8 @@ export function PartnerAccountCatalogCell({
             </div>
 
             <p className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-100">
-              Lưu ý mật khẩu khởi tạo mặc định cho lần đăng nhập đầu tiên là{" "}
-              <code className="font-mono font-semibold">hrp@123</code> (hệ thống sẽ bắt buộc đổi mật khẩu ngay sau khi đăng nhập).
+              Tài khoản vẫn được khóa an toàn cho đến khi đối tác truy cập{" "}
+              <span className="font-mono font-semibold">/activate</span>, nhập mã đối tác cùng mã kích hoạt một lần và tự thiết lập mật khẩu cá nhân.
             </p>
 
             <div className="flex justify-end border-t border-border pt-3">
@@ -601,11 +610,14 @@ export function PartnerAccountCatalogCell({
             </div>
           </form>
         ) : dialog?.kind === "reset-password" ? (
-          <form onSubmit={(event) => void submitResetPassword(event)} className="space-y-4">
+          <form onSubmit={(event) => void submitResetPassword(event)} className="space-y-4" noValidate>
             <div className="flex flex-col gap-1.5">
               <label htmlFor={`partner-reset-pw-${partnerCode}`} className="text-sm font-medium">
                 Mật khẩu mới
               </label>
+              <p className="text-xs text-muted">
+                Tối thiểu 8 ký tự, khác mật khẩu khởi tạo mặc định.
+              </p>
               <div className="relative">
                 <input
                   id={`partner-reset-pw-${partnerCode}`}

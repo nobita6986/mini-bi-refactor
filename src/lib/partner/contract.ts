@@ -62,6 +62,9 @@ export type PartnerErrorCode =
   | "IDEMPOTENCY_KEY_MISMATCH"
   | "ACCOUNT_PENDING_ACTIVATION"
   | "PARTNER_ACTIVATION_INVALID"
+  | "PARTNER_ACTIVATION_IN_PROGRESS"
+  | "PARTNER_ACTIVATION_INDETERMINATE"
+  | "PARTNER_PASSWORD_INVALID"
   | "PASSWORD_CHANGE_REQUIRED"
   | "PARTNER_FORBIDDEN"
   | "PARTNER_INVALID"
@@ -93,7 +96,9 @@ export function partnerHttpStatusForError(code: PartnerErrorCode): number {
     case "CLIENT_AUTHORITY_FIELD_FORBIDDEN":
     case "IDEMPOTENCY_KEY_MISMATCH":
     case "PARTNER_INVALID":
+    case "PARTNER_PASSWORD_INVALID":
       return 400;
+    case "PARTNER_ACTIVATION_IN_PROGRESS":
     case "PARTNER_CONFLICT":
     case "PARTNER_CODE_CONFLICT":
     case "PARTNER_PARENT_INACTIVE":
@@ -103,6 +108,7 @@ export function partnerHttpStatusForError(code: PartnerErrorCode): number {
     case "PARTNER_PROVISION_INDETERMINATE":
     case "VERSION_CONFLICT":
       return 409;
+    case "PARTNER_ACTIVATION_INDETERMINATE":
     case "PARTNER_UNAVAILABLE":
     default:
       return 503;
@@ -195,20 +201,45 @@ export function parseAdminReasonIdempotencyBody(
   return { ok: true, value: { reason: reason.value, idempotency_key } };
 }
 
+export const PARTNER_PASSWORD_MIN_LENGTH = 8;
+export const PARTNER_PASSWORD_MAX_BYTES = 1024;
+export const FORBIDDEN_INITIAL_PARTNER_PASSWORD = "hrp@123";
+
+export function isForbiddenInitialPartnerPassword(pw: string): boolean {
+  return (
+    pw === FORBIDDEN_INITIAL_PARTNER_PASSWORD ||
+    pw.trim().toLowerCase() === FORBIDDEN_INITIAL_PARTNER_PASSWORD
+  );
+}
+
+export function isValidPartnerPasswordLength(pw: unknown): pw is string {
+  return (
+    typeof pw === "string" &&
+    pw.length >= PARTNER_PASSWORD_MIN_LENGTH &&
+    new TextEncoder().encode(pw).byteLength <= PARTNER_PASSWORD_MAX_BYTES
+  );
+}
+
 export type ActivatePartnerInput = {
   code: string;
   activation_code: string;
+  new_password: string;
 };
 
 export function parseActivatePartnerBody(body: unknown): ParseResult<ActivatePartnerInput> {
   if (!isRecord(body)) {
     return { ok: false, code: "PARTNER_ACTIVATION_INVALID", status: 400 };
   }
+  if (containsForbiddenPartnerPayloadKey(body)) {
+    return { ok: false, code: "CLIENT_AUTHORITY_FIELD_FORBIDDEN", status: 400 };
+  }
   const keys = Object.keys(body);
   if (
-    keys.length !== 2 ||
+    keys.length !== 4 ||
     !Object.hasOwn(body, "code") ||
     !Object.hasOwn(body, "activation_code") ||
+    !Object.hasOwn(body, "new_password") ||
+    !Object.hasOwn(body, "confirm_password") ||
     typeof body.code !== "string" ||
     typeof body.activation_code !== "string"
   ) {
@@ -225,7 +256,16 @@ export function parseActivatePartnerBody(body: unknown): ParseResult<ActivatePar
   ) {
     return { ok: false, code: "PARTNER_ACTIVATION_INVALID", status: 400 };
   }
-  return { ok: true, value: { code, activation_code } };
+  if (
+    typeof body.new_password !== "string" ||
+    typeof body.confirm_password !== "string" ||
+    !isValidPartnerPasswordLength(body.new_password) ||
+    body.new_password !== body.confirm_password ||
+    isForbiddenInitialPartnerPassword(body.new_password)
+  ) {
+    return { ok: false, code: "PARTNER_PASSWORD_INVALID", status: 400 };
+  }
+  return { ok: true, value: { code, activation_code, new_password: body.new_password } };
 }
 
 export type PartnerProfilePatchInput = {
@@ -589,7 +629,26 @@ export type PartnerAccountSummary = {
   version: number;
 };
 
-export type PartnerActivateResult =
+export type PartnerActivateBeginResult =
+  | {
+      ok: false;
+      error_code: "PARTNER_ACTIVATION_INVALID" | "PARTNER_ACTIVATION_IN_PROGRESS";
+    }
+  | {
+      ok: true;
+      partner_account_id: string;
+      partner_kind: PartnerKind;
+      vendor_id: string | null;
+      collaborator_id: string | null;
+      partner_id: string;
+      canonical_code: string;
+      username: string;
+      app_user_id: string;
+      auth_subject: string;
+      claim_id: string;
+    };
+
+export type PartnerActivateFinalizeResult =
   | { ok: false; error_code: "PARTNER_ACTIVATION_INVALID" }
   | {
       ok: true;
@@ -602,10 +661,16 @@ export type PartnerActivateResult =
       username: string;
       app_user_id: string;
       auth_subject: string;
-      account_state: "ACTIVE_MUST_CHANGE_PASSWORD";
-      must_change_password: true;
+      account_state: "ACTIVE";
+      must_change_password: false;
       activated_at: string;
+      password_changed_at: string;
     };
+
+export type PartnerActivateReleaseResult = {
+  ok: true;
+  outcome: "AUTH_FAILED" | "INDETERMINATE";
+};
 
 export type PartnerProfile = {
   partner_account_id: string;
@@ -943,11 +1008,22 @@ export function projectPartnerAccountSummary(raw: unknown): PartnerAccountSummar
   };
 }
 
-export function projectActivateResult(raw: unknown): PartnerActivateResult | null {
-  if (!isRecord(raw) || typeof raw.ok !== "boolean") return null;
-  if (!raw.ok) {
-    return { ok: false, error_code: "PARTNER_ACTIVATION_INVALID" };
-  }
+function hasExactKeys(record: Record<string, unknown>, expected: readonly string[]): boolean {
+  const keys = Object.keys(record);
+  return keys.length === expected.length && expected.every((k) => Object.hasOwn(record, k));
+}
+
+function projectPartnerIdentityFields(raw: Record<string, unknown>): {
+  partner_account_id: string;
+  partner_kind: PartnerKind;
+  vendor_id: string | null;
+  collaborator_id: string | null;
+  partner_id: string;
+  canonical_code: string;
+  username: string;
+  app_user_id: string;
+  auth_subject: string;
+} | null {
   const partner_kind = partnerKindVal(raw.partner_kind);
   const vendor_id = nullableStr(raw.vendor_id);
   const collaborator_id = nullableStr(raw.collaborator_id);
@@ -960,15 +1036,11 @@ export function projectActivateResult(raw: unknown): PartnerActivateResult | nul
     !nonEmptyStr(raw.canonical_code) ||
     !nonEmptyStr(raw.username) ||
     !isUuid(raw.app_user_id) ||
-    !isUuid(raw.auth_subject) ||
-    raw.account_state !== "ACTIVE_MUST_CHANGE_PASSWORD" ||
-    raw.must_change_password !== true ||
-    !nonEmptyStr(raw.activated_at)
+    !isUuid(raw.auth_subject)
   ) {
     return null;
   }
   return {
-    ok: true,
     partner_account_id: raw.partner_account_id,
     partner_kind,
     vendor_id,
@@ -978,9 +1050,114 @@ export function projectActivateResult(raw: unknown): PartnerActivateResult | nul
     username: raw.username as string,
     app_user_id: raw.app_user_id,
     auth_subject: raw.auth_subject,
-    account_state: "ACTIVE_MUST_CHANGE_PASSWORD",
-    must_change_password: true,
+  };
+}
+
+export function projectActivateBeginResult(raw: unknown): PartnerActivateBeginResult | null {
+  if (!isRecord(raw) || typeof raw.ok !== "boolean") return null;
+  if (!raw.ok) {
+    if (!hasExactKeys(raw, ["ok", "error_code"])) return null;
+    if (
+      raw.error_code === "PARTNER_ACTIVATION_INVALID" ||
+      raw.error_code === "PARTNER_ACTIVATION_IN_PROGRESS"
+    ) {
+      return { ok: false, error_code: raw.error_code };
+    }
+    return null;
+  }
+  if (
+    !hasExactKeys(raw, [
+      "ok",
+      "partner_account_id",
+      "partner_kind",
+      "vendor_id",
+      "collaborator_id",
+      "partner_id",
+      "canonical_code",
+      "username",
+      "app_user_id",
+      "auth_subject",
+      "claim_id",
+    ])
+  ) {
+    return null;
+  }
+  const base = projectPartnerIdentityFields(raw);
+  if (!base || !isUuid(raw.claim_id)) {
+    return null;
+  }
+  return {
+    ok: true,
+    ...base,
+    claim_id: raw.claim_id,
+  };
+}
+
+export function projectActivateFinalizeResult(
+  raw: unknown,
+): PartnerActivateFinalizeResult | null {
+  if (!isRecord(raw) || typeof raw.ok !== "boolean") return null;
+  if (!raw.ok) {
+    if (!hasExactKeys(raw, ["ok", "error_code"])) return null;
+    if (raw.error_code === "PARTNER_ACTIVATION_INVALID") {
+      return { ok: false, error_code: "PARTNER_ACTIVATION_INVALID" };
+    }
+    return null;
+  }
+  if (
+    !hasExactKeys(raw, [
+      "ok",
+      "partner_account_id",
+      "partner_kind",
+      "vendor_id",
+      "collaborator_id",
+      "partner_id",
+      "canonical_code",
+      "username",
+      "app_user_id",
+      "auth_subject",
+      "account_state",
+      "must_change_password",
+      "activated_at",
+      "password_changed_at",
+    ])
+  ) {
+    return null;
+  }
+  const base = projectPartnerIdentityFields(raw);
+  if (
+    !base ||
+    raw.account_state !== "ACTIVE" ||
+    raw.must_change_password !== false ||
+    !nonEmptyStr(raw.activated_at) ||
+    !nonEmptyStr(raw.password_changed_at)
+  ) {
+    return null;
+  }
+  return {
+    ok: true,
+    ...base,
+    account_state: "ACTIVE",
+    must_change_password: false,
     activated_at: raw.activated_at as string,
+    password_changed_at: raw.password_changed_at as string,
+  };
+}
+
+export function projectActivateReleaseResult(
+  raw: unknown,
+): PartnerActivateReleaseResult | null {
+  if (
+    !isRecord(raw) ||
+    !hasExactKeys(raw, ["ok", "outcome"]) ||
+    raw.ok !== true ||
+    (raw.outcome !== "AUTH_FAILED" && raw.outcome !== "INDETERMINATE")
+  ) {
+    return null;
+  }
+  return {
+    ok: true,
+    outcome: raw.outcome,
   };
 }
 

@@ -202,6 +202,11 @@ create table public.partner_accounts (
   activation_expires_at timestamptz,
   activation_attempts integer not null default 0
     check (activation_attempts >= 0),
+  activation_claim_id uuid,
+  activation_claimed_at timestamptz,
+  activation_claim_expires_at timestamptz,
+  activation_claim_status text
+    check (activation_claim_status is null or activation_claim_status in ('IN_FLIGHT', 'INDETERMINATE')),
   activated_at timestamptz,
   must_change_password boolean not null default false,
   password_changed_at timestamptz,
@@ -224,6 +229,10 @@ create table public.partner_accounts (
       and activated_at is null
       and must_change_password = false
       and activation_code_hash is null
+      and activation_claim_id is null
+      and activation_claimed_at is null
+      and activation_claim_expires_at is null
+      and activation_claim_status is null
     )
     or (
       account_state = 'PENDING_ACTIVATION'
@@ -231,6 +240,20 @@ create table public.partner_accounts (
       and username is not null
       and activated_at is null
       and must_change_password = true
+      and (
+        (
+          activation_claim_id is null
+          and activation_claimed_at is null
+          and activation_claim_expires_at is null
+          and activation_claim_status is null
+        )
+        or (
+          activation_claim_id is not null
+          and activation_claimed_at is not null
+          and activation_claim_expires_at is not null
+          and activation_claim_status in ('IN_FLIGHT', 'INDETERMINATE')
+        )
+      )
     )
     or (
       account_state = 'ACTIVE_MUST_CHANGE_PASSWORD'
@@ -238,6 +261,10 @@ create table public.partner_accounts (
       and username is not null
       and activated_at is not null
       and must_change_password = true
+      and activation_claim_id is null
+      and activation_claimed_at is null
+      and activation_claim_expires_at is null
+      and activation_claim_status is null
     )
     or (
       account_state = 'ACTIVE'
@@ -245,12 +272,20 @@ create table public.partner_accounts (
       and username is not null
       and activated_at is not null
       and must_change_password = false
+      and activation_claim_id is null
+      and activation_claimed_at is null
+      and activation_claim_expires_at is null
+      and activation_claim_status is null
     )
     or (
       account_state = 'SUSPENDED'
       and app_user_id is not null
       and username is not null
       and activated_at is not null
+      and activation_claim_id is null
+      and activation_claimed_at is null
+      and activation_claim_expires_at is null
+      and activation_claim_status is null
     )
   )
 );
@@ -2608,6 +2643,10 @@ begin
                when activated_at is not null then 'SUSPENDED'
                else 'PENDING_ACTIVATION'
              end,
+             activation_claim_id = null,
+             activation_claimed_at = null,
+             activation_claim_expires_at = null,
+             activation_claim_status = null,
              version = version + 1
        where partner_account_id = v_partner.partner_account_id;
     else
@@ -3107,6 +3146,10 @@ begin
                when activated_at is not null then 'SUSPENDED'
                else 'PENDING_ACTIVATION'
              end,
+             activation_claim_id = null,
+             activation_claimed_at = null,
+             activation_claim_expires_at = null,
+             activation_claim_status = null,
              version = version + 1
        where partner_account_id = v_partner.partner_account_id;
     else
@@ -4050,6 +4093,10 @@ begin
      set activation_code_hash = v_hash,
          activation_expires_at = p_activation_expires_at,
          activation_attempts = 0,
+         activation_claim_id = null,
+         activation_claimed_at = null,
+         activation_claim_expires_at = null,
+         activation_claim_status = null,
          version = version + 1
    where partner_account_id = v_pa.partner_account_id
    returning * into v_pa;
@@ -4075,12 +4122,14 @@ revoke all on function public.partner_account_rotate_activation_admin(uuid, uuid
 grant execute on function public.partner_account_rotate_activation_admin(uuid, uuid, text, text, text, timestamp with time zone, text, text)
   to service_role;
 
--- 7f. Activate partner account (normalizes username, verifies hash & persists attempt counter).
--- Returns uniform { ok: false, error_code: 'PARTNER_ACTIVATION_INVALID' } on any failure so
--- activation_attempts increments durably without rolling back the transaction.
-create or replace function public.partner_account_activate(
+-- 7f. Closed-loop partner activation saga:
+--     begin (claim lease, verify hash, keep enabled=false)
+--     -> finalize (verify claim + hash + parent active, enable app_user, transition to ACTIVE)
+--     -> release (release claim on AUTH_FAILED or mark INDETERMINATE on uncertain auth write).
+create or replace function public.partner_account_activate_begin(
   p_username text,
-  p_activation_code_hash text
+  p_activation_code_hash text,
+  p_lease_seconds integer default 60
 )
 returns jsonb
 language plpgsql
@@ -4090,10 +4139,11 @@ as $function$
 declare
   v_username text := pg_catalog.lower(pg_catalog.btrim(coalesce(p_username, '')));
   v_hash text := pg_catalog.lower(pg_catalog.btrim(coalesce(p_activation_code_hash, '')));
+  v_lease_seconds integer := greatest(10, least(300, coalesce(p_lease_seconds, 60)));
   v_pa public.partner_accounts%rowtype;
   v_parent_active boolean := false;
   v_app_user public.direct_entry_app_users%rowtype;
-  v_revision_id uuid;
+  v_claim_id uuid;
   v_now timestamptz := pg_catalog.clock_timestamp();
 begin
   if v_username = '' or v_hash !~ '^[a-f0-9]{64}$' then
@@ -4151,11 +4201,128 @@ begin
       auth_subject, app_user_id, action, capability, resource_ref, scope_kind,
       outcome, denial_code, changed_fields
     ) values (
-      null, v_pa.app_user_id, 'partner_account_activate', null,
+      null, v_pa.app_user_id, 'partner_account_activate_begin', null,
       v_pa.canonical_code, 'own', 'REJECTED', 'PARTNER_ACTIVATION_INVALID',
       array['activation_attempts']
     );
 
+    return pg_catalog.jsonb_build_object(
+      'ok', false,
+      'error_code', 'PARTNER_ACTIVATION_INVALID'
+    );
+  end if;
+
+  if v_pa.activation_claim_id is not null
+     and v_pa.activation_claim_status = 'IN_FLIGHT'
+     and v_pa.activation_claim_expires_at > v_now then
+    return pg_catalog.jsonb_build_object(
+      'ok', false,
+      'error_code', 'PARTNER_ACTIVATION_IN_PROGRESS'
+    );
+  end if;
+
+  select u.*
+    into v_app_user
+    from public.direct_entry_app_users u
+   where u.app_user_id = v_pa.app_user_id
+   for share;
+
+  if not found then
+    return pg_catalog.jsonb_build_object(
+      'ok', false,
+      'error_code', 'PARTNER_ACTIVATION_INVALID'
+    );
+  end if;
+
+  v_claim_id := pg_catalog.gen_random_uuid();
+
+  update public.partner_accounts
+     set activation_claim_id = v_claim_id,
+         activation_claimed_at = v_now,
+         activation_claim_expires_at = v_now + pg_catalog.make_interval(secs => v_lease_seconds),
+         activation_claim_status = 'IN_FLIGHT',
+         version = version + 1
+   where partner_account_id = v_pa.partner_account_id
+   returning * into v_pa;
+
+  return pg_catalog.jsonb_build_object(
+    'ok', true,
+    'partner_account_id', v_pa.partner_account_id,
+    'partner_kind', v_pa.partner_kind,
+    'vendor_id', v_pa.vendor_id,
+    'collaborator_id', v_pa.collaborator_id,
+    'partner_id', coalesce(v_pa.vendor_id, v_pa.collaborator_id),
+    'canonical_code', v_pa.canonical_code,
+    'username', v_pa.username,
+    'app_user_id', v_pa.app_user_id,
+    'auth_subject', v_app_user.auth_subject,
+    'claim_id', v_claim_id
+  );
+end;
+$function$;
+revoke all on function public.partner_account_activate_begin(text, text, integer)
+  from public, anon, authenticated, service_role;
+grant execute on function public.partner_account_activate_begin(text, text, integer)
+  to service_role;
+
+create or replace function public.partner_account_activate_finalize(
+  p_partner_account_id uuid,
+  p_claim_id uuid,
+  p_activation_code_hash text
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = pg_catalog, public
+as $function$
+declare
+  v_hash text := pg_catalog.lower(pg_catalog.btrim(coalesce(p_activation_code_hash, '')));
+  v_pa public.partner_accounts%rowtype;
+  v_parent_active boolean := false;
+  v_app_user public.direct_entry_app_users%rowtype;
+  v_revision_id uuid;
+  v_now timestamptz := pg_catalog.clock_timestamp();
+begin
+  if p_partner_account_id is null or p_claim_id is null or v_hash !~ '^[a-f0-9]{64}$' then
+    return pg_catalog.jsonb_build_object(
+      'ok', false,
+      'error_code', 'PARTNER_ACTIVATION_INVALID'
+    );
+  end if;
+
+  select pa.*
+    into v_pa
+    from public.partner_accounts pa
+   where pa.partner_account_id = p_partner_account_id
+   for update;
+
+  if not found or v_pa.app_user_id is null then
+    return pg_catalog.jsonb_build_object(
+      'ok', false,
+      'error_code', 'PARTNER_ACTIVATION_INVALID'
+    );
+  end if;
+
+  if v_pa.partner_kind = 'VENDOR' then
+    select v.active into v_parent_active
+      from public.vendors v
+     where v.vendor_id = v_pa.vendor_id
+     for share;
+  else
+    select c.active into v_parent_active
+      from public.collaborators c
+     where c.collaborator_id = v_pa.collaborator_id
+     for share;
+  end if;
+
+  if not coalesce(v_parent_active, false)
+     or v_pa.account_state <> 'PENDING_ACTIVATION'
+     or v_pa.activated_at is not null
+     or v_pa.activation_claim_id is distinct from p_claim_id
+     or v_pa.activation_code_hash is null
+     or v_pa.activation_code_hash is distinct from v_hash
+     or v_pa.activation_expires_at is null
+     or v_pa.activation_expires_at <= v_now then
     return pg_catalog.jsonb_build_object(
       'ok', false,
       'error_code', 'PARTNER_ACTIVATION_INVALID'
@@ -4167,6 +4334,13 @@ begin
     from public.direct_entry_app_users u
    where u.app_user_id = v_pa.app_user_id
    for update;
+
+  if not found then
+    return pg_catalog.jsonb_build_object(
+      'ok', false,
+      'error_code', 'PARTNER_ACTIVATION_INVALID'
+    );
+  end if;
 
   if not v_app_user.enabled then
     update public.direct_entry_app_users
@@ -4187,11 +4361,16 @@ begin
   end if;
 
   update public.partner_accounts
-     set account_state = 'ACTIVE_MUST_CHANGE_PASSWORD',
+     set account_state = 'ACTIVE',
+         must_change_password = false,
          activated_at = v_now,
-         must_change_password = true,
+         password_changed_at = v_now,
          activation_code_hash = null,
          activation_expires_at = null,
+         activation_claim_id = null,
+         activation_claimed_at = null,
+         activation_claim_expires_at = null,
+         activation_claim_status = null,
          version = version + 1
    where partner_account_id = v_pa.partner_account_id
    returning * into v_pa;
@@ -4200,9 +4379,10 @@ begin
     auth_subject, app_user_id, action, capability, resource_ref, scope_kind,
     outcome, changed_fields, app_user_revision_id
   ) values (
-    v_app_user.auth_subject, v_app_user.app_user_id, 'partner_account_activate', null,
+    v_app_user.auth_subject, v_app_user.app_user_id, 'partner_account_activate_finalize', null,
     v_pa.canonical_code, 'own', 'APPLIED',
-    array['account_state', 'activated_at', 'enabled'], v_revision_id
+    array['account_state', 'must_change_password', 'activated_at', 'password_changed_at', 'enabled'],
+    v_revision_id
   );
 
   return pg_catalog.jsonb_build_object(
@@ -4218,13 +4398,79 @@ begin
     'auth_subject', v_app_user.auth_subject,
     'account_state', v_pa.account_state,
     'must_change_password', v_pa.must_change_password,
-    'activated_at', v_pa.activated_at
+    'activated_at', v_pa.activated_at,
+    'password_changed_at', v_pa.password_changed_at
   );
 end;
 $function$;
-revoke all on function public.partner_account_activate(text, text)
+revoke all on function public.partner_account_activate_finalize(uuid, uuid, text)
   from public, anon, authenticated, service_role;
-grant execute on function public.partner_account_activate(text, text)
+grant execute on function public.partner_account_activate_finalize(uuid, uuid, text)
+  to service_role;
+
+create or replace function public.partner_account_activate_release(
+  p_partner_account_id uuid,
+  p_claim_id uuid,
+  p_outcome text default 'AUTH_FAILED'
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = pg_catalog, public
+as $function$
+declare
+  v_outcome text := coalesce(nullif(pg_catalog.upper(pg_catalog.btrim(p_outcome)), ''), 'AUTH_FAILED');
+  v_pa public.partner_accounts%rowtype;
+begin
+  if v_outcome not in ('AUTH_FAILED', 'INDETERMINATE') then
+    raise exception 'PARTNER_ACTIVATION_RELEASE_OUTCOME_INVALID' using errcode = '22023';
+  end if;
+
+  if p_partner_account_id is not null and p_claim_id is not null then
+    select pa.*
+      into v_pa
+      from public.partner_accounts pa
+     where pa.partner_account_id = p_partner_account_id
+       and pa.activation_claim_id = p_claim_id
+       and pa.account_state = 'PENDING_ACTIVATION'
+     for update;
+
+    if found then
+      if v_outcome = 'AUTH_FAILED' then
+        update public.partner_accounts
+           set activation_claim_id = null,
+               activation_claimed_at = null,
+               activation_claim_expires_at = null,
+               activation_claim_status = null,
+               version = version + 1
+         where partner_account_id = v_pa.partner_account_id;
+      else
+        update public.partner_accounts
+           set activation_claim_status = 'INDETERMINATE',
+               version = version + 1
+         where partner_account_id = v_pa.partner_account_id;
+
+        insert into public.direct_entry_audit_events (
+          auth_subject, app_user_id, action, capability, resource_ref, scope_kind,
+          outcome, denial_code, changed_fields
+        ) values (
+          null, v_pa.app_user_id, 'partner_account_activate_release', null,
+          v_pa.canonical_code, 'own', 'REJECTED', 'PARTNER_ACTIVATION_INDETERMINATE',
+          array['activation_claim_status']
+        );
+      end if;
+    end if;
+  end if;
+
+  return pg_catalog.jsonb_build_object(
+    'ok', true,
+    'outcome', v_outcome
+  );
+end;
+$function$;
+revoke all on function public.partner_account_activate_release(uuid, uuid, text)
+  from public, anon, authenticated, service_role;
+grant execute on function public.partner_account_activate_release(uuid, uuid, text)
   to service_role;
 
 -- 7g. Mark initial password changed (transitions ACTIVE_MUST_CHANGE_PASSWORD -> ACTIVE).
@@ -4897,7 +5143,9 @@ declare
     'public.partner_account_provision_begin(uuid, uuid, text, text, text, text)',
     'public.partner_account_provision_finalize(uuid, uuid, text, text, uuid, uuid, uuid, text, timestamp with time zone, text)',
     'public.partner_account_rotate_activation_admin(uuid, uuid, text, text, text, timestamp with time zone, text, text)',
-    'public.partner_account_activate(text, text)',
+    'public.partner_account_activate_begin(text, text, integer)',
+    'public.partner_account_activate_finalize(uuid, uuid, text)',
+    'public.partner_account_activate_release(uuid, uuid, text)',
     'public.partner_account_mark_password_changed(uuid, uuid)',
     'public.partner_portal_get_profile(uuid, uuid)',
     'public.partner_portal_update_profile(uuid, uuid, text, text, text, integer, text)',

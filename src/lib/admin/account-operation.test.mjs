@@ -148,6 +148,11 @@ test("D3: create/reset/edit/personnel request validators are strict", () => {
     password: "new-pass-123", password_confirm: "new-pass-123", reason: "reset", idempotency_key: AUTH_SUBJECT,
   }).ok, true);
   assert.equal(parseResetPassword({ password: "new-pass-123", password_confirm: "x", reason: "r", idempotency_key: AUTH_SUBJECT }).ok, false);
+  for (const forbidden of ["hrp@123", " HRP@123 "]) {
+    assert.equal(parseResetPassword({
+      password: forbidden, password_confirm: forbidden, reason: "reset", idempotency_key: AUTH_SUBJECT,
+    }).ok, false, forbidden);
+  }
 
   assert.equal(parseEditDisplayName({
     display_name: "New Name", expected_version: 2, reason: "rename", idempotency_key: AUTH_SUBJECT,

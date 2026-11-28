@@ -9,11 +9,13 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import { getAttendanceTime } from "../attendance/attendance-api.ts";
+import { parseResetPassword } from "../admin/account-operation-contract.ts";
 import {
   createAuthLoginResponse,
   createAuthSessionResponse,
 } from "../auth/auth-session-core.ts";
 import { createChangePasswordResponse } from "../auth/change-password-core.ts";
+import { resolveDirectEntrySession } from "../auth/direct-entry-session-core.ts";
 import { resolveActor } from "../auth/direct-entry-v2.ts";
 import {
   handleAdminBulletinList,
@@ -266,7 +268,7 @@ function makeStubRepo(overrides = {}) {
         version: 3,
       },
     }),
-    activateAccount: async () => ({
+    activateBegin: async () => ({
       ok: true,
       data: {
         ok: true,
@@ -279,10 +281,31 @@ function makeStubRepo(overrides = {}) {
         username: "v1",
         app_user_id: UUID_VENDOR_APP,
         auth_subject: UUID_VENDOR_AUTH,
-        account_state: "ACTIVE_MUST_CHANGE_PASSWORD",
-        must_change_password: true,
-        activated_at: "2026-11-28T10:00:00Z",
+        claim_id: UUID_TOKEN,
       },
+    }),
+    activateFinalize: async () => ({
+      ok: true,
+      data: {
+        ok: true,
+        partner_account_id: UUID_VENDOR_PA,
+        partner_kind: "VENDOR",
+        vendor_id: "V1",
+        collaborator_id: null,
+        partner_id: "V1",
+        canonical_code: "v1",
+        username: "v1",
+        app_user_id: UUID_VENDOR_APP,
+        auth_subject: UUID_VENDOR_AUTH,
+        account_state: "ACTIVE",
+        must_change_password: false,
+        activated_at: "2026-11-28T10:10:00Z",
+        password_changed_at: "2026-11-28T10:10:00Z",
+      },
+    }),
+    activateRelease: async (input) => ({
+      ok: true,
+      data: { ok: true, outcome: input.outcome },
     }),
     markPasswordChanged: async () => ({ ok: true, data: { ok: true } }),
     getProfile: async () => ({
@@ -373,9 +396,14 @@ function makeStubRepo(overrides = {}) {
   };
 }
 
-test("1. Login with partner code only + initial password hrp@123: pending activation -> active -> first password change -> portal unlock", async () => {
+test("1. Closed-loop activation, pre-activation session blocking, replay defense & legacy password-change gate", async () => {
   let state = "PENDING_ACTIVATION";
-  let mustChange = true;
+  let mustChange = false;
+  let enabled = false;
+  let activatedAt = null;
+  let passwordChangedAt = null;
+  let activePassword = PARTNER_INITIAL_PASSWORD;
+  let activationConsumed = false;
   let signOutCalls = 0;
   let lastSignInEmail = null;
 
@@ -390,12 +418,12 @@ test("1. Login with partner code only + initial password hrp@123: pending activa
           partner_id: "V1",
           canonical_code: "v1",
           display_name: "Vendor One",
-          enabled: state !== "PENDING_ACTIVATION" && state !== "SUSPENDED",
+          enabled,
           partner_active: state !== "SUSPENDED",
           account_state: state,
           must_change_password: mustChange,
-          activated_at: state === "PENDING_ACTIVATION" ? null : "2026-11-28T00:00:00Z",
-          password_changed_at: mustChange ? null : "2026-11-28T01:00:00Z",
+          activated_at: activatedAt,
+          password_changed_at: passwordChangedAt,
         });
       }
       if (authSubject === UUID_CTV_AUTH) {
@@ -418,61 +446,438 @@ test("1. Login with partner code only + initial password hrp@123: pending activa
     },
   };
 
-  // 1a. Before activation -> 403 ACCOUNT_PENDING_ACTIVATION + local signOut
-  const pendingRes = await createAuthLoginResponse(
+  // 1a. Attacker knowing (V1, hrp@123) is blocked (403 ACCOUNT_PENDING_ACTIVATION + local signOut)
+  //     BEFORE activation AND even if enabled were somehow true while PENDING_ACTIVATION
+  for (const simEnabled of [false, true]) {
+    enabled = simEnabled;
+    const pendingRes = await createAuthLoginResponse(
+      jsonReq("/api/auth/login", "POST", { email: "V1", password: PARTNER_INITIAL_PASSWORD }),
+      {
+        createClient: async () => ({
+          auth: {
+            signInWithPassword: async (input) => {
+              lastSignInEmail = input.email;
+              return { data: { user: { id: UUID_VENDOR_AUTH } }, error: null };
+            },
+            getUser: async () => ({ data: { user: { id: UUID_VENDOR_AUTH } }, error: null }),
+            signOut: async (opts) => {
+              assert.deepEqual(opts, { scope: "local" });
+              signOutCalls += 1;
+              return { error: null };
+            },
+          },
+        }),
+        repository,
+        resolveActor,
+        now: () => "2026-11-28T10:00:00.000Z",
+      },
+    );
+    assert.equal(lastSignInEmail, "v1@hrpartner.vn");
+    assert.equal(pendingRes.status, 403);
+    assert.deepEqual(await pendingRes.json(), { ok: false, code: "ACCOUNT_PENDING_ACTIVATION" });
+  }
+  assert.equal(signOutCalls, 2);
+  enabled = false;
+
+  // 1b. Pre-activation session (PENDING_ACTIVATION) is rejected (403 ACCOUNT_PENDING_ACTIVATION)
+  //     on /api/partner/profile, /api/auth/change-password, /api/partner/recruitment/summary, /api/partner/workers
+  const pendingPortalDeps = {
+    resolveSession: async () =>
+      resolveDirectEntrySession({
+        createClient: () => ({
+          auth: {
+            getUser: async () => ({
+              data: { user: { id: UUID_VENDOR_AUTH, last_sign_in_at: "2026-11-28T09:55:00.000Z" } },
+              error: null,
+            }),
+          },
+        }),
+        resolveActor,
+        supabaseUrl: "https://sb.example",
+        publishableKey: "pub",
+        cookieStore: { getAll: () => [], set: () => {} },
+        repository,
+        at: "2026-11-28T10:00:00.000Z",
+      }),
+    repository: makeStubRepo(),
+  };
+  for (const res of [
+    await handleGetPartnerProfile(jsonReq("/api/partner/profile"), "true", pendingPortalDeps),
+    await handlePatchPartnerProfile(
+      jsonReq("/api/partner/profile", "PATCH", {
+        display_name: "Pre Act",
+        expected_version: 1,
+        idempotency_key: "k-pre-act",
+      }),
+      "true",
+      pendingPortalDeps,
+    ),
+    await handleGetPartnerRecruitmentSummary(jsonReq("/api/partner/recruitment/summary"), "true", pendingPortalDeps),
+    await handleGetPartnerWorkers(jsonReq("/api/partner/workers"), "true", pendingPortalDeps),
+  ]) {
+    assert.equal(res.status, 403);
+    assert.deepEqual(await res.json(), { ok: false, code: "ACCOUNT_PENDING_ACTIVATION" });
+  }
+  const pendingCpRes = await createChangePasswordResponse(
+    jsonReq("/api/auth/change-password", "POST", {
+      currentPassword: PARTNER_INITIAL_PASSWORD,
+      newPassword: "NewStrongPassword!99",
+      confirmPassword: "NewStrongPassword!99",
+    }),
+    {
+      createClient: async () => ({
+        auth: {
+          getUser: async () => ({ data: { user: { id: UUID_VENDOR_AUTH, email: "v1@hrpartner.vn" } }, error: null }),
+          signInWithPassword: async () => {
+            throw new Error("must not reach signInWithPassword for pending partner");
+          },
+          updateUser: async () => {
+            throw new Error("must not reach updateUser for pending partner");
+          },
+        },
+      }),
+      now: () => "2026-11-28T10:00:00.000Z",
+      repository,
+      resolveActor,
+    },
+  );
+  assert.equal(pendingCpRes.status, 403);
+  assert.deepEqual(await pendingCpRes.json(), { ok: false, code: "ACCOUNT_PENDING_ACTIVATION" });
+
+  // 1c. Closed-loop activation validation: reject legacy 2-key body, weak password, and hrp@123 BEFORE calling DB/Auth
+  let beginCalls = 0;
+  let authResetCalls = 0;
+  const untouchedRepo = makeStubRepo({
+    activateBegin: async () => {
+      beginCalls += 1;
+      return { ok: false, code: "PARTNER_UNAVAILABLE" };
+    },
+  });
+  const untouchedAuth = {
+    resetAuthPassword: async () => {
+      authResetCalls += 1;
+      return { kind: "applied" };
+    },
+  };
+  const legacyTwoKey = await handleActivatePartner(
+    jsonReq("/api/auth/activate-partner", "POST", { code: "V1", activation_code: "SECRET-ACT-1234" }),
+    "true",
+    { repository: untouchedRepo, auth: untouchedAuth },
+  );
+  assert.equal(legacyTwoKey.status, 400);
+  assert.deepEqual(await legacyTwoKey.json(), { ok: false, code: "PARTNER_ACTIVATION_INVALID" });
+
+  for (const badBody of [
+    { code: "V1", activation_code: "SECRET-ACT-1234", new_password: "short", confirm_password: "short" },
+    { code: "V1", activation_code: "SECRET-ACT-1234", new_password: "ValidPassword!1", confirm_password: "DifferentPassword!1" },
+    { code: "V1", activation_code: "SECRET-ACT-1234", new_password: PARTNER_INITIAL_PASSWORD, confirm_password: PARTNER_INITIAL_PASSWORD },
+    { code: "V1", activation_code: "SECRET-ACT-1234", new_password: " HRP@123 ", confirm_password: " HRP@123 " },
+  ]) {
+    const badPwRes = await handleActivatePartner(
+      jsonReq("/api/auth/activate-partner", "POST", badBody),
+      "true",
+      { repository: untouchedRepo, auth: untouchedAuth },
+    );
+    assert.equal(badPwRes.status, 400);
+    assert.deepEqual(await badPwRes.json(), { ok: false, code: "PARTNER_PASSWORD_INVALID" });
+  }
+  assert.equal(beginCalls, 0);
+  assert.equal(authResetCalls, 0);
+
+  // Auth deterministic 4xx password failure calls activateRelease(AUTH_FAILED) and returns 400 PARTNER_PASSWORD_INVALID
+  const authRejectSteps = [];
+  const authRejectRes = await handleActivatePartner(
+    jsonReq("/api/auth/activate-partner", "POST", {
+      code: "V1",
+      activation_code: "SECRET-ACT-1234",
+      new_password: "PasswordRejectedBySupabase!1",
+      confirm_password: "PasswordRejectedBySupabase!1",
+    }),
+    "true",
+    {
+      repository: makeStubRepo({
+        activateBegin: async () => {
+          authRejectSteps.push("begin");
+          return {
+            ok: true,
+            data: {
+              ok: true,
+              partner_account_id: UUID_VENDOR_PA,
+              partner_kind: "VENDOR",
+              vendor_id: "V1",
+              collaborator_id: null,
+              partner_id: "V1",
+              canonical_code: "v1",
+              username: "v1",
+              app_user_id: UUID_VENDOR_APP,
+              auth_subject: UUID_VENDOR_AUTH,
+              claim_id: UUID_TOKEN,
+            },
+          };
+        },
+        activateFinalize: async () => {
+          authRejectSteps.push("finalize");
+          throw new Error("Must not finalize when Auth failed");
+        },
+        activateRelease: async (arg) => {
+          authRejectSteps.push(`release:${arg.outcome}`);
+          return { ok: true, data: { ok: true, outcome: arg.outcome } };
+        },
+      }),
+      auth: {
+        resetAuthPassword: async () => {
+          authRejectSteps.push("auth_reset");
+          return { kind: "failure", code: "AUTH_PASSWORD_REJECTED" };
+        },
+      },
+    },
+  );
+  assert.equal(authRejectRes.status, 400);
+  assert.deepEqual(await authRejectRes.json(), { ok: false, code: "PARTNER_PASSWORD_INVALID" });
+  assert.deepEqual(authRejectSteps, ["begin", "auth_reset", "release:AUTH_FAILED"]);
+
+  // Valid closed-loop activation: saves personal password in Auth BEFORE finalizing DB
+  const personalPassword = "VendorPersonalPass!2026";
+  const secretActivationCode = "SECRET-ACT-1234";
+  const sagaOrder = [];
+  const logs = [];
+  const origInfo = console.info;
+  console.info = (...args) => logs.push(args.join(" "));
+  let actRes;
+  try {
+    actRes = await handleActivatePartner(
+      jsonReq("/api/auth/activate-partner", "POST", {
+        code: "V1",
+        activation_code: secretActivationCode,
+        new_password: personalPassword,
+        confirm_password: personalPassword,
+      }),
+      "true",
+      {
+        repository: makeStubRepo({
+          activateBegin: async () => {
+            sagaOrder.push("activateBegin");
+            if (activationConsumed) {
+              return { ok: true, data: { ok: false, error_code: "PARTNER_ACTIVATION_INVALID" } };
+            }
+            return {
+              ok: true,
+              data: {
+                ok: true,
+                partner_account_id: UUID_VENDOR_PA,
+                partner_kind: "VENDOR",
+                vendor_id: "V1",
+                collaborator_id: null,
+                partner_id: "V1",
+                canonical_code: "v1",
+                username: "v1",
+                app_user_id: UUID_VENDOR_APP,
+                auth_subject: UUID_VENDOR_AUTH,
+                claim_id: UUID_TOKEN,
+              },
+            };
+          },
+          activateFinalize: async () => {
+            sagaOrder.push("activateFinalize");
+            assert.equal(activePassword, personalPassword, "Auth password MUST already be saved before DB finalize");
+            activationConsumed = true;
+            enabled = true;
+            state = "ACTIVE";
+            mustChange = false;
+            activatedAt = "2026-11-28T10:10:00.000Z";
+            passwordChangedAt = "2026-11-28T10:10:00.000Z";
+            return {
+              ok: true,
+              data: {
+                ok: true,
+                partner_account_id: UUID_VENDOR_PA,
+                partner_kind: "VENDOR",
+                vendor_id: "V1",
+                collaborator_id: null,
+                partner_id: "V1",
+                canonical_code: "v1",
+                username: "v1",
+                app_user_id: UUID_VENDOR_APP,
+                auth_subject: UUID_VENDOR_AUTH,
+                account_state: "ACTIVE",
+                must_change_password: false,
+                activated_at: activatedAt,
+                password_changed_at: passwordChangedAt,
+              },
+            };
+          },
+        }),
+        auth: {
+          resetAuthPassword: async (input) => {
+            sagaOrder.push("resetAuthPassword");
+            assert.equal(input.auth_subject, UUID_VENDOR_AUTH);
+            assert.equal(input.password, personalPassword);
+            activePassword = input.password;
+            return { kind: "applied" };
+          },
+        },
+      },
+    );
+  } finally {
+    console.info = origInfo;
+  }
+  assert.equal(actRes.status, 200);
+  const actText = await actRes.text();
+  assert.equal(actText.includes(personalPassword), false);
+  assert.equal(actText.includes(secretActivationCode), false);
+  assert.equal(logs.join("\n").includes(personalPassword), false);
+  assert.deepEqual(JSON.parse(actText), {
+    ok: true,
+    partner_kind: "VENDOR",
+    partner_code: "V1",
+    account_state: "ACTIVE",
+    must_change_password: false,
+  });
+  assert.deepEqual(sagaOrder, ["activateBegin", "resetAuthPassword", "activateFinalize"]);
+
+  // 1d. Replay of used activation code after completion is rejected BEFORE calling Auth
+  let replayAuthCalls = 0;
+  const replayRes = await handleActivatePartner(
+    jsonReq("/api/auth/activate-partner", "POST", {
+      code: "V1",
+      activation_code: secretActivationCode,
+      new_password: "AnotherPassword!2026",
+      confirm_password: "AnotherPassword!2026",
+    }),
+    "true",
+    {
+      repository: makeStubRepo({
+        activateBegin: async () => ({
+          ok: true,
+          data: { ok: false, error_code: "PARTNER_ACTIVATION_INVALID" },
+        }),
+      }),
+      auth: {
+        resetAuthPassword: async () => {
+          replayAuthCalls += 1;
+          return { kind: "applied" };
+        },
+      },
+    },
+  );
+  assert.equal(replayRes.status, 403);
+  assert.deepEqual(await replayRes.json(), { ok: false, code: "PARTNER_ACTIVATION_INVALID" });
+  assert.equal(replayAuthCalls, 0, "Replay must be rejected BEFORE calling Auth");
+
+  // 1e. Pre-activation session cookie (last_sign_in_at < activated_at) is rejected (401 UNAUTHENTICATED) even AFTER activation
+  const staleSessionDeps = {
+    resolveSession: async () =>
+      resolveDirectEntrySession({
+        createClient: () => ({
+          auth: {
+            getUser: async () => ({
+              data: { user: { id: UUID_VENDOR_AUTH, last_sign_in_at: "2026-11-28T10:05:00.000Z" } },
+              error: null,
+            }),
+          },
+        }),
+        resolveActor,
+        supabaseUrl: "https://sb.example",
+        publishableKey: "pub",
+        cookieStore: { getAll: () => [], set: () => {} },
+        repository,
+        at: "2026-11-28T10:15:00.000Z",
+      }),
+    repository: makeStubRepo(),
+  };
+  for (const res of [
+    await handleGetPartnerProfile(jsonReq("/api/partner/profile"), "true", staleSessionDeps),
+    await handlePatchPartnerProfile(
+      jsonReq("/api/partner/profile", "PATCH", {
+        display_name: "Stale Token",
+        expected_version: 1,
+        idempotency_key: "k-stale",
+      }),
+      "true",
+      staleSessionDeps,
+    ),
+    await handleGetPartnerRecruitmentSummary(jsonReq("/api/partner/recruitment/summary"), "true", staleSessionDeps),
+    await handleGetPartnerWorkers(jsonReq("/api/partner/workers"), "true", staleSessionDeps),
+  ]) {
+    assert.equal(res.status, 401);
+    assert.deepEqual(await res.json(), { ok: false, code: "UNAUTHENTICATED" });
+  }
+  let staleSignInCalls = 0;
+  const staleChangePwRes = await createChangePasswordResponse(
+    jsonReq("/api/auth/change-password", "POST", {
+      currentPassword: personalPassword,
+      newPassword: "NewStrongPassword!99",
+      confirmPassword: "NewStrongPassword!99",
+    }),
+    {
+      createClient: async () => ({
+        auth: {
+          getUser: async () => ({
+            data: {
+              user: {
+                id: UUID_VENDOR_AUTH,
+                email: "v1@hrpartner.vn",
+                last_sign_in_at: "2026-11-28T10:05:00.000Z",
+              },
+            },
+            error: null,
+          }),
+          signInWithPassword: async () => {
+            staleSignInCalls += 1;
+            return { data: { user: null }, error: { status: 400 } };
+          },
+          updateUser: async () => {
+            throw new Error("must not reach updateUser for pre-activation session");
+          },
+        },
+      }),
+      now: () => "2026-11-28T10:15:00.000Z",
+      repository,
+      resolveActor,
+    },
+  );
+  assert.equal(staleChangePwRes.status, 401);
+  assert.deepEqual(await staleChangePwRes.json(), { ok: false, code: "AUTH_UNAUTHENTICATED" });
+  assert.equal(staleSignInCalls, 0);
+
+  // 1f. After closed-loop activation: hrp@123 login fails (401), custom personal password logs in directly (ACTIVE, must_change_password: false)
+  const oldPwLoginRes = await createAuthLoginResponse(
     jsonReq("/api/auth/login", "POST", { email: "V1", password: PARTNER_INITIAL_PASSWORD }),
     {
       createClient: async () => ({
         auth: {
-          signInWithPassword: async (input) => {
-            lastSignInEmail = input.email;
-            return { data: { user: { id: UUID_VENDOR_AUTH } }, error: null };
-          },
-          getUser: async () => ({ data: { user: { id: UUID_VENDOR_AUTH } }, error: null }),
-          signOut: async (opts) => {
-            assert.deepEqual(opts, { scope: "local" });
-            signOutCalls += 1;
-            return { error: null };
-          },
+          signInWithPassword: async (input) =>
+            input.password === activePassword
+              ? { data: { user: { id: UUID_VENDOR_AUTH } }, error: null }
+              : { data: { user: null }, error: { status: 400 } },
+          getUser: async () => ({ data: { user: null }, error: null }),
+          signOut: async () => ({ error: null }),
         },
       }),
       repository,
       resolveActor,
-      now: () => "2026-11-28T10:00:00.000Z",
+      now: () => "2026-11-28T10:15:00.000Z",
     },
   );
-  assert.equal(lastSignInEmail, "v1@hrpartner.vn");
-  assert.equal(signOutCalls, 1);
-  assert.equal(pendingRes.status, 403);
-  assert.deepEqual(await pendingRes.json(), { ok: false, code: "ACCOUNT_PENDING_ACTIVATION" });
+  assert.equal(oldPwLoginRes.status, 401);
+  assert.deepEqual(await oldPwLoginRes.json(), { ok: false, code: "AUTH_INVALID_CREDENTIALS" });
 
-  // 1b. Activate partner -> state becomes ACTIVE_MUST_CHANGE_PASSWORD
-  const actRes = await handleActivatePartner(
-    jsonReq("/api/auth/activate-partner", "POST", { code: "V1", activation_code: "SECRET-ACT-1234" }),
-    "true",
-    { repository: makeStubRepo() },
-  );
-  assert.equal(actRes.status, 200);
-  const actJson = await actRes.json();
-  assert.equal(actJson.account_state, "ACTIVE_MUST_CHANGE_PASSWORD");
-  assert.equal(actJson.must_change_password, true);
-
-  state = "ACTIVE_MUST_CHANGE_PASSWORD";
-
-  // 1c. Login succeeds for V1 (and CTV code ctv1) with must_change_password: true
   const loginActiveRes = await createAuthLoginResponse(
-    jsonReq("/api/auth/login", "POST", { email: "V1", password: PARTNER_INITIAL_PASSWORD }),
+    jsonReq("/api/auth/login", "POST", { email: "V1", password: personalPassword }),
     {
       createClient: async () => ({
         auth: {
-          signInWithPassword: async () => ({ data: { user: { id: UUID_VENDOR_AUTH } }, error: null }),
+          signInWithPassword: async (input) =>
+            input.password === activePassword
+              ? { data: { user: { id: UUID_VENDOR_AUTH } }, error: null }
+              : { data: { user: null }, error: { status: 400 } },
           getUser: async () => ({ data: { user: { id: UUID_VENDOR_AUTH } }, error: null }),
           signOut: async () => ({ error: null }),
         },
       }),
       repository,
       resolveActor,
-      now: () => "2026-11-28T10:05:00.000Z",
+      now: () => "2026-11-28T10:15:00.000Z",
     },
   );
   assert.equal(loginActiveRes.status, 200);
@@ -480,11 +885,36 @@ test("1. Login with partner code only + initial password hrp@123: pending activa
   assert.deepEqual(loginBody.actor.partner_account, {
     partner_kind: "VENDOR",
     partner_code: "V1",
-    account_state: "ACTIVE_MUST_CHANGE_PASSWORD",
-    must_change_password: true,
+    account_state: "ACTIVE",
+    must_change_password: false,
   });
 
-  // CTV login with code only (ctv1) maps to ctv1@hrpartner.vn
+  // Portal endpoints immediately return 200 after closed-loop activation (with fresh post-activation session)
+  const activeDeps = {
+    resolveSession: async () =>
+      resolveDirectEntrySession({
+        createClient: () => ({
+          auth: {
+            getUser: async () => ({
+              data: { user: { id: UUID_VENDOR_AUTH, last_sign_in_at: "2026-11-28T10:15:00.000Z" } },
+              error: null,
+            }),
+          },
+        }),
+        resolveActor,
+        supabaseUrl: "https://sb.example",
+        publishableKey: "pub",
+        cookieStore: { getAll: () => [], set: () => {} },
+        repository,
+        at: "2026-11-28T10:16:00.000Z",
+      }),
+    repository: makeStubRepo(),
+  };
+  assert.equal((await handleGetPartnerProfile(jsonReq("/api/partner/profile"), "true", activeDeps)).status, 200);
+  assert.equal((await handleGetPartnerRecruitmentSummary(jsonReq("/api/partner/recruitment/summary"), "true", activeDeps)).status, 200);
+  assert.equal((await handleGetPartnerWorkers(jsonReq("/api/partner/workers"), "true", activeDeps)).status, 200);
+
+  // 1g. CTV login with code only (ctv1) maps to ctv1@hrpartner.vn and retains legacy ACTIVE_MUST_CHANGE_PASSWORD gate
   let ctvEmailUsed = null;
   const ctvLoginRes = await createAuthLoginResponse(
     jsonReq("/api/auth/login", "POST", { email: "ctv1", password: PARTNER_INITIAL_PASSWORD }),
@@ -501,13 +931,12 @@ test("1. Login with partner code only + initial password hrp@123: pending activa
       }),
       repository,
       resolveActor,
-      now: () => "2026-11-28T10:05:00.000Z",
+      now: () => "2026-11-28T10:15:00.000Z",
     },
   );
   assert.equal(ctvLoginRes.status, 200);
   assert.equal(ctvEmailUsed, "ctv1@hrpartner.vn");
 
-  // 1d. Before password change: profile PATCH, recruitment summary, and workers return 403 PASSWORD_CHANGE_REQUIRED
   const unchDeps = {
     resolveSession: async () => ({
       actor: { ok: true, actor: makeVendorActor({ mustChangePassword: true }) },
@@ -527,74 +956,28 @@ test("1. Login with partner code only + initial password hrp@123: pending activa
   assert.equal(blockedPatch.status, 403);
   assert.deepEqual(await blockedPatch.json(), { ok: false, code: "PASSWORD_CHANGE_REQUIRED" });
 
-  const blockedSum = await handleGetPartnerRecruitmentSummary(
-    jsonReq("/api/partner/recruitment/summary", "GET"),
-    "true",
-    unchDeps,
-  );
-  assert.equal(blockedSum.status, 403);
-  assert.deepEqual(await blockedSum.json(), { ok: false, code: "PASSWORD_CHANGE_REQUIRED" });
-
-  const blockedWorkers = await handleGetPartnerWorkers(
-    jsonReq("/api/partner/workers", "GET"),
-    "true",
-    unchDeps,
-  );
-  assert.equal(blockedWorkers.status, 403);
-  assert.deepEqual(await blockedWorkers.json(), { ok: false, code: "PASSWORD_CHANGE_REQUIRED" });
-
-  // 1e. First-time password change with 7-char currentPassword "hrp@123" triggers markPartnerPasswordChanged
-  let markCalls = 0;
-  const cpRes = await createChangePasswordResponse(
+  // Self change-password also rejects changing TO hrp@123 (422 AUTH_PASSWORD_TOO_WEAK)
+  const changeToDefaultRes = await createChangePasswordResponse(
     jsonReq("/api/auth/change-password", "POST", {
-      currentPassword: PARTNER_INITIAL_PASSWORD,
-      newPassword: "NewStrongPassword!99",
-      confirmPassword: "NewStrongPassword!99",
+      currentPassword: personalPassword,
+      newPassword: PARTNER_INITIAL_PASSWORD,
+      confirmPassword: PARTNER_INITIAL_PASSWORD,
     }),
     {
       createClient: async () => ({
         auth: {
-          getUser: async () => ({
-            data: { user: { id: UUID_VENDOR_AUTH, email: "v1@hrpartner.vn" } },
-            error: null,
-          }),
-          signInWithPassword: async (input) => {
-            assert.equal(input.email, "v1@hrpartner.vn");
-            assert.equal(input.password, PARTNER_INITIAL_PASSWORD);
-            return { data: { user: { id: UUID_VENDOR_AUTH, email: "v1@hrpartner.vn" } }, error: null };
-          },
-          updateUser: async () => ({
-            data: { user: { id: UUID_VENDOR_AUTH, email: "v1@hrpartner.vn" } },
-            error: null,
-          }),
+          getUser: async () => ({ data: { user: { id: UUID_VENDOR_AUTH, email: "v1@hrpartner.vn" } }, error: null }),
+          signInWithPassword: async () => ({ data: { user: null }, error: null }),
+          updateUser: async () => ({ data: { user: null }, error: null }),
         },
       }),
-      now: () => "2026-11-28T10:10:00.000Z",
+      now: () => "2026-11-28T10:20:00.000Z",
       repository,
       resolveActor,
-      markPartnerPasswordChanged: async (arg) => {
-        markCalls += 1;
-        assert.deepEqual(arg, { auth_subject: UUID_VENDOR_AUTH, app_user_id: UUID_VENDOR_APP });
-        state = "ACTIVE";
-        mustChange = false;
-        return { ok: true };
-      },
     },
   );
-  assert.equal(cpRes.status, 200);
-  assert.equal(markCalls, 1);
-
-  // 1f. After password change, profile, recruitment summary, and workers succeed
-  const activeDeps = {
-    resolveSession: async () => ({
-      actor: { ok: true, actor: makeVendorActor({ mustChangePassword: false }) },
-      response_headers: {},
-    }),
-    repository: makeStubRepo(),
-  };
-  assert.equal((await handleGetPartnerProfile(jsonReq("/api/partner/profile"), "true", activeDeps)).status, 200);
-  assert.equal((await handleGetPartnerRecruitmentSummary(jsonReq("/api/partner/recruitment/summary"), "true", activeDeps)).status, 200);
-  assert.equal((await handleGetPartnerWorkers(jsonReq("/api/partner/workers"), "true", activeDeps)).status, 200);
+  assert.equal(changeToDefaultRes.status, 422);
+  assert.deepEqual(await changeToDefaultRes.json(), { ok: false, code: "AUTH_PASSWORD_TOO_WEAK" });
 });
 
 test("2. Admin reset partner password delegates safely and NEVER exposes password in response, audit, or logs", async () => {
@@ -709,6 +1092,49 @@ test("2. Admin reset partner password delegates safely and NEVER exposes passwor
   );
   assert.equal(unprovRes.status, 409);
   assert.deepEqual(await unprovRes.json(), { ok: false, code: "PARTNER_NOT_PROVISIONED" });
+
+  // Admin reset password rejects hrp@123 (400 PARTNER_PASSWORD_INVALID on partner endpoint & ACCOUNT_OPERATION_INVALID in parseResetPassword)
+  for (const forbiddenPw of [PARTNER_INITIAL_PASSWORD, " HRP@123 "]) {
+    let resetCalled = 0;
+    const forbiddenPartnerResetRes = await handleAdminResetPartnerPassword(
+      jsonReq("/api/admin/partners/vendor/V1/reset-password", "POST", {
+        new_password: forbiddenPw,
+        new_password_confirm: forbiddenPw,
+        idempotency_key: "14141414-1414-4141-8141-141414141414",
+      }),
+      "vendor",
+      "V1",
+      "true",
+      {
+        resolveSession: async () => ({
+          actor: { ok: true, actor: makeAdminActor() },
+          response_headers: {},
+        }),
+        repository: makeStubRepo(),
+        accountOperations: {
+          repository: {},
+          auth: {
+            resetAuthPassword: async () => {
+              resetCalled += 1;
+              return { kind: "applied" };
+            },
+          },
+        },
+      },
+    );
+    assert.equal(forbiddenPartnerResetRes.status, 400);
+    assert.deepEqual(await forbiddenPartnerResetRes.json(), { ok: false, code: "PARTNER_PASSWORD_INVALID" });
+    assert.equal(resetCalled, 0);
+
+    assert.deepEqual(
+      parseResetPassword({
+        password: forbiddenPw,
+        password_confirm: forbiddenPw,
+        idempotency_key: "15151515-1515-4151-8151-151515151515",
+      }),
+      { ok: false, code: "ACCOUNT_OPERATION_INVALID" },
+    );
+  }
 });
 
 test("3. Self-edit profile succeeds for Vendor & CTV and rejects code/extra keys/authority overrides", async () => {
@@ -1194,6 +1620,284 @@ test("7. BI employee regression: login with username or email yields exact 5-key
       "scopes",
       "self_recruiter_suggestion",
     ]);
-    assert.equal("partner_account" in json.actor, false);
+    assert.equal(JSON.stringify(json.actor).includes("partner_account"), false);
   }
+});
+
+test("8. Concurrent API activation acquires one lease without calling Auth twice, and mid-flight expired/rotated finalize rejects", async () => {
+  let leaseHolder = null;
+  let authResetCount = 0;
+  let releaseBarrier;
+  const barrier = new Promise((resolve) => {
+    releaseBarrier = resolve;
+  });
+  let enterBarrier;
+  const enteredBarrier = new Promise((resolve) => {
+    enterBarrier = resolve;
+  });
+
+  const concurrentRepo = makeStubRepo({
+    activateBegin: async () => {
+      if (leaseHolder !== null) {
+        return { ok: true, data: { ok: false, error_code: "PARTNER_ACTIVATION_IN_PROGRESS" } };
+      }
+      leaseHolder = UUID_TOKEN;
+      return {
+        ok: true,
+        data: {
+          ok: true,
+          partner_account_id: UUID_VENDOR_PA,
+          partner_kind: "VENDOR",
+          vendor_id: "V1",
+          collaborator_id: null,
+          partner_id: "V1",
+          canonical_code: "v1",
+          username: "v1",
+          app_user_id: UUID_VENDOR_APP,
+          auth_subject: UUID_VENDOR_AUTH,
+          claim_id: UUID_TOKEN,
+        },
+      };
+    },
+    activateFinalize: async () => {
+      leaseHolder = null;
+      return {
+        ok: true,
+        data: {
+          ok: true,
+          partner_account_id: UUID_VENDOR_PA,
+          partner_kind: "VENDOR",
+          vendor_id: "V1",
+          collaborator_id: null,
+          partner_id: "V1",
+          canonical_code: "v1",
+          username: "v1",
+          app_user_id: UUID_VENDOR_APP,
+          auth_subject: UUID_VENDOR_AUTH,
+          account_state: "ACTIVE",
+          must_change_password: false,
+          activated_at: "2026-11-28T10:30:00Z",
+          password_changed_at: "2026-11-28T10:30:00Z",
+        },
+      };
+    },
+  });
+
+  const concurrentAuth = {
+    resetAuthPassword: async () => {
+      authResetCount += 1;
+      enterBarrier();
+      await barrier;
+      return { kind: "applied" };
+    },
+  };
+
+  const p1 = handleActivatePartner(
+    jsonReq("/api/auth/activate-partner", "POST", {
+      code: "V1",
+      activation_code: "CONCURRENT-ACT-1",
+      new_password: "ConcurrentPassword!1",
+      confirm_password: "ConcurrentPassword!1",
+    }),
+    "true",
+    { repository: concurrentRepo, auth: concurrentAuth },
+  );
+  await enteredBarrier;
+
+  const p2 = handleActivatePartner(
+    jsonReq("/api/auth/activate-partner", "POST", {
+      code: "V1",
+      activation_code: "CONCURRENT-ACT-1",
+      new_password: "ConcurrentPassword!2",
+      confirm_password: "ConcurrentPassword!2",
+    }),
+    "true",
+    { repository: concurrentRepo, auth: concurrentAuth },
+  );
+
+  const res2 = await p2;
+  releaseBarrier();
+  const res1 = await p1;
+
+  assert.equal(res1.status, 200);
+  assert.equal(res2.status, 409);
+  assert.deepEqual(await res2.json(), { ok: false, code: "PARTNER_ACTIVATION_IN_PROGRESS" });
+  assert.equal(authResetCount, 1, "Auth resetAuthPassword must only be called once");
+
+  // Mid-flight expired or admin-rotated activation code returns 403 PARTNER_ACTIVATION_INVALID
+  const midFlightInvalidRes = await handleActivatePartner(
+    jsonReq("/api/auth/activate-partner", "POST", {
+      code: "V1",
+      activation_code: "ROTATED-MID-FLIGHT",
+      new_password: "NewPassword!2026",
+      confirm_password: "NewPassword!2026",
+    }),
+    "true",
+    {
+      repository: makeStubRepo({
+        activateFinalize: async () => ({
+          ok: true,
+          data: { ok: false, error_code: "PARTNER_ACTIVATION_INVALID" },
+        }),
+      }),
+      auth: { resetAuthPassword: async () => ({ kind: "applied" }) },
+    },
+  );
+  assert.equal(midFlightInvalidRes.status, 403);
+  assert.deepEqual(await midFlightInvalidRes.json(), { ok: false, code: "PARTNER_ACTIVATION_INVALID" });
+});
+
+test("9. Simulated DB timeout on activateFinalize retries once, releases to INDETERMINATE keeping account locked, and safe retry completes", async () => {
+  let state = "PENDING_ACTIVATION";
+  let enabled = false;
+  let activatedAt = null;
+  let finalizeCalls = 0;
+  let failFinalizeCount = 2;
+  const releases = [];
+  let claimCounter = 0;
+
+  const statefulRepo = makeStubRepo({
+    activateBegin: async () => {
+      claimCounter += 1;
+      return {
+        ok: true,
+        data: {
+          ok: true,
+          partner_account_id: UUID_VENDOR_PA,
+          partner_kind: "VENDOR",
+          vendor_id: "V1",
+          collaborator_id: null,
+          partner_id: "V1",
+          canonical_code: "v1",
+          username: "v1",
+          app_user_id: UUID_VENDOR_APP,
+          auth_subject: UUID_VENDOR_AUTH,
+          claim_id: `00000000-0000-4000-8000-${String(claimCounter).padStart(12, "0")}`,
+        },
+      };
+    },
+    activateFinalize: async () => {
+      finalizeCalls += 1;
+      if (failFinalizeCount > 0) {
+        failFinalizeCount -= 1;
+        return { ok: false, code: "PARTNER_UNAVAILABLE" };
+      }
+      state = "ACTIVE";
+      enabled = true;
+      activatedAt = "2026-11-28T10:40:00Z";
+      return {
+        ok: true,
+        data: {
+          ok: true,
+          partner_account_id: UUID_VENDOR_PA,
+          partner_kind: "VENDOR",
+          vendor_id: "V1",
+          collaborator_id: null,
+          partner_id: "V1",
+          canonical_code: "v1",
+          username: "v1",
+          app_user_id: UUID_VENDOR_APP,
+          auth_subject: UUID_VENDOR_AUTH,
+          account_state: "ACTIVE",
+          must_change_password: false,
+          activated_at: activatedAt,
+          password_changed_at: activatedAt,
+        },
+      };
+    },
+    activateRelease: async (input) => {
+      releases.push(input);
+      return { ok: true, data: { ok: true, outcome: input.outcome } };
+    },
+  });
+
+  // 9a. 2 consecutive PARTNER_UNAVAILABLE -> retries once (2 finalize calls), releases to INDETERMINATE, returns 503
+  const indetRes = await handleActivatePartner(
+    jsonReq("/api/auth/activate-partner", "POST", {
+      code: "V1",
+      activation_code: "INDET-ACT-123",
+      new_password: "IndetPassword!1",
+      confirm_password: "IndetPassword!1",
+    }),
+    "true",
+    {
+      repository: statefulRepo,
+      auth: { resetAuthPassword: async () => ({ kind: "applied" }) },
+    },
+  );
+  assert.equal(indetRes.status, 503);
+  assert.deepEqual(await indetRes.json(), { ok: false, code: "PARTNER_ACTIVATION_INDETERMINATE" });
+  assert.equal(finalizeCalls, 2);
+  assert.equal(releases.length, 1);
+  assert.equal(releases[0].outcome, "INDETERMINATE");
+  assert.equal(state, "PENDING_ACTIVATION");
+  assert.equal(enabled, false);
+
+  // During INDETERMINATE, login with hrp@123 is STILL blocked (403 ACCOUNT_PENDING_ACTIVATION + local signOut)
+  let indetSignOuts = 0;
+  const indetLoginRes = await createAuthLoginResponse(
+    jsonReq("/api/auth/login", "POST", { email: "V1", password: PARTNER_INITIAL_PASSWORD }),
+    {
+      createClient: async () => ({
+        auth: {
+          signInWithPassword: async () => ({ data: { user: { id: UUID_VENDOR_AUTH } }, error: null }),
+          getUser: async () => ({ data: { user: { id: UUID_VENDOR_AUTH } }, error: null }),
+          signOut: async () => {
+            indetSignOuts += 1;
+            return { error: null };
+          },
+        },
+      }),
+      repository: {
+        loadByAuthSubject: async () =>
+          makePartnerRawRecord({
+            auth_subject: UUID_VENDOR_AUTH,
+            app_user_id: UUID_VENDOR_APP,
+            partner_account_id: UUID_VENDOR_PA,
+            partner_kind: "VENDOR",
+            partner_id: "V1",
+            canonical_code: "v1",
+            display_name: "Vendor One",
+            enabled,
+            partner_active: true,
+            account_state: state,
+            must_change_password: false,
+            activated_at: activatedAt,
+          }),
+      },
+      resolveActor,
+      now: () => "2026-11-28T10:39:00.000Z",
+    },
+  );
+  assert.equal(indetLoginRes.status, 403);
+  assert.deepEqual(await indetLoginRes.json(), { ok: false, code: "ACCOUNT_PENDING_ACTIVATION" });
+  assert.equal(indetSignOuts, 1);
+
+  // 9b. 1 transient PARTNER_UNAVAILABLE on safe retry -> bounded retry succeeds (200 ACTIVE)
+  finalizeCalls = 0;
+  failFinalizeCount = 1;
+  const retryRes = await handleActivatePartner(
+    jsonReq("/api/auth/activate-partner", "POST", {
+      code: "V1",
+      activation_code: "INDET-ACT-123",
+      new_password: "IndetPassword!1",
+      confirm_password: "IndetPassword!1",
+    }),
+    "true",
+    {
+      repository: statefulRepo,
+      auth: { resetAuthPassword: async () => ({ kind: "applied" }) },
+    },
+  );
+  assert.equal(retryRes.status, 200);
+  assert.equal(finalizeCalls, 2);
+  assert.deepEqual(await retryRes.json(), {
+    ok: true,
+    partner_kind: "VENDOR",
+    partner_code: "V1",
+    account_state: "ACTIVE",
+    must_change_password: false,
+  });
+  assert.equal(state, "ACTIVE");
+  assert.equal(enabled, true);
 });

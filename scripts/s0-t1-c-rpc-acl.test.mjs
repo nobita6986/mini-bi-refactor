@@ -143,6 +143,8 @@ import {
   HR_BULLETINS_RPC_SIGNATURES,
   COLLABORATORS_CATALOG_MIGRATION_NAME,
   COLLABORATORS_CATALOG_RPC_SIGNATURES,
+  PUBLIC_JOBS_PORTAL_MIGRATION_NAME,
+  PUBLIC_JOBS_PORTAL_RPC_SIGNATURES,
   PARTNER_ACCOUNTS_AND_VENDOR_PORTAL_MIGRATION_NAME,
   PARTNER_ACCOUNTS_AND_VENDOR_PORTAL_ADDED_RPC_SIGNATURES,
   PARTNER_ACCOUNTS_AND_VENDOR_PORTAL_RETIRED_RPC_SIGNATURES,
@@ -1190,6 +1192,7 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
         ...VENDOR_REFERRER_ATTRIBUTION_RPC_SIGNATURES,
         ...HR_BULLETINS_RPC_SIGNATURES,
         ...COLLABORATORS_CATALOG_RPC_SIGNATURES,
+        ...(names.includes(PUBLIC_JOBS_PORTAL_MIGRATION_NAME) ? PUBLIC_JOBS_PORTAL_RPC_SIGNATURES : []),
         ...PARTNER_ACCOUNTS_AND_VENDOR_PORTAL_ADDED_RPC_SIGNATURES,
         WORK_REPORT_ASSIGNMENT_ACCESS_PROBE_RPC_SIGNATURE);
       for (let idx = expectedSignatures.length - 1; idx >= 0; idx -= 1) {
@@ -1276,6 +1279,7 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
           ...VENDOR_REFERRER_ATTRIBUTION_RPC_SIGNATURES,
           ...HR_BULLETINS_RPC_SIGNATURES,
           ...COLLABORATORS_CATALOG_RPC_SIGNATURES,
+          ...(names.includes(PUBLIC_JOBS_PORTAL_MIGRATION_NAME) ? PUBLIC_JOBS_PORTAL_RPC_SIGNATURES : []),
           ...PARTNER_ACCOUNTS_AND_VENDOR_PORTAL_ADDED_RPC_SIGNATURES,
           WORK_REPORT_ASSIGNMENT_ACCESS_PROBE_RPC_SIGNATURE]
           .filter((sig) => !PR28_CLEANUP_RETIRED_RPC_SIGNATURES.includes(sig))
@@ -1815,6 +1819,31 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
           [sig],
         );
         assert.equal(dropped[0].reg, null, `Partner accounts migration dropped retired RPC ${sig}`);
+      }
+      if (names.includes(PUBLIC_JOBS_PORTAL_MIGRATION_NAME)) {
+        const publicJobsPortalMigration = await readFile(
+          path.join(MIGRATION_DIR, PUBLIC_JOBS_PORTAL_MIGRATION_NAME),
+          "utf8",
+        );
+        const publicJobsPortalNormalized = publicJobsPortalMigration
+          .replace(/\s+/g, " ")
+          .replace(/\(\s+/g, "(")
+          .replace(/\s+\)/g, ")")
+          .toLowerCase();
+        for (const sig of PUBLIC_JOBS_PORTAL_RPC_SIGNATURES) {
+          assert.ok(
+            publicJobsPortalNormalized.includes(
+              `revoke all on function ${sig.toLowerCase()} from public, anon, authenticated, service_role;`,
+            ),
+            `Public jobs portal RPC ${sig} revokes inherited RPC grants`,
+          );
+          assert.ok(
+            publicJobsPortalNormalized.includes(
+              `grant execute on function ${sig.toLowerCase()} to service_role;`,
+            ),
+            `Public jobs portal RPC ${sig} grants EXECUTE only to service_role`,
+          );
+        }
       }
       const attendanceSlotPolicyFourSlotMigration = await readFile(
         path.join(MIGRATION_DIR, ATTENDANCE_SLOT_POLICY_AND_FOUR_SLOT_MATRIX_MIGRATION_NAME),
@@ -2573,13 +2602,20 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
           assert.equal(tblInfo.svc_ins, false, `${tbl} denies service_role direct INSERT`);
         }
 
-        const partnerOwnerCheck = await client.query(
-          `select r.rolbypassrls
-             from pg_catalog.pg_proc p
-             join pg_catalog.pg_roles r on r.oid = p.proowner
-            where p.oid = 'public.partner_account_activate(text, text)'::pg_catalog.regprocedure`,
-        );
-        assert.equal(partnerOwnerCheck.rows[0]?.rolbypassrls, true, "partner_account_activate owner must have BYPASSRLS");
+        for (const sig of [
+          "public.partner_account_activate_begin(text, text, integer)",
+          "public.partner_account_activate_finalize(uuid, uuid, text)",
+          "public.partner_account_activate_release(uuid, uuid, text)",
+        ]) {
+          const partnerOwnerCheck = await client.query(
+            `select r.rolbypassrls
+               from pg_catalog.pg_proc p
+               join pg_catalog.pg_roles r on r.oid = p.proowner
+              where p.oid = $1::pg_catalog.regprocedure`,
+            [sig],
+          );
+          assert.equal(partnerOwnerCheck.rows[0]?.rolbypassrls, true, `${sig} owner must have BYPASSRLS`);
+        }
 
         await client.query("begin");
         try {

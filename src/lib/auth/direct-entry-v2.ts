@@ -270,6 +270,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-
 const SAFE_REF = /^(?:[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}|[a-z][a-z0-9]*_[a-z0-9][a-z0-9._:-]{0,100})$/i;
 const SAFE_PROJECT_REF = /^(?:[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}|[a-z0-9][a-z0-9._:-]{0,127})$/i;
 const ISO_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/;
+const SESSION_ISO_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/;
 const CAPABILITY_SET = new Set<string>(CAPABILITIES);
 const LEGACY_CAPABILITIES = new Set([
   "pii_view",
@@ -454,7 +455,7 @@ async function resolveActorInternal(input: {
       input.session.provider !== "supabase" ||
       !isValidTimestamp(input.at) ||
       (input.session.authenticated_at !== null &&
-        !isValidTimestamp(input.session.authenticated_at))) {
+        !isValidSessionTimestamp(input.session.authenticated_at))) {
     return { ok: false, reason: "UNAUTHENTICATED" };
   }
   if (!input.repository ||
@@ -591,6 +592,26 @@ async function resolveActorInternal(input: {
   const partnerAccount = isPartnerActorContext(rawPartnerAccount)
     ? normalizePartnerActorContext(rawPartnerAccount)
     : undefined;
+
+  if (partnerAccount) {
+    if (
+      partnerAccount.account_state === "PENDING_ACTIVATION" ||
+      !partnerAccount.activated_at ||
+      partnerAccount.activated_at.trim() === ""
+    ) {
+      return { ok: false, reason: "ACTOR_PENDING_ACTIVATION" };
+    }
+    const activatedAtMs = Date.parse(partnerAccount.activated_at);
+    if (
+      input.session.authenticated_at !== null &&
+      Number.isFinite(activatedAtMs)
+    ) {
+      const authenticatedAtMs = Date.parse(input.session.authenticated_at);
+      if (Number.isFinite(authenticatedAtMs) && authenticatedAtMs < activatedAtMs) {
+        return { ok: false, reason: "UNAUTHENTICATED" };
+      }
+    }
+  }
 
   return {
     ok: true,
@@ -851,6 +872,13 @@ function isCanonicalDisplayName(value: unknown): value is string {
 function isValidTimestamp(value: string): boolean {
   return typeof value === "string" &&
     ISO_TIMESTAMP.test(value) &&
+    Number.isFinite(Date.parse(value)) &&
+    isRealCalendarDate(value.slice(0, 10));
+}
+
+function isValidSessionTimestamp(value: string): boolean {
+  return typeof value === "string" &&
+    SESSION_ISO_TIMESTAMP.test(value) &&
     Number.isFinite(Date.parse(value)) &&
     isRealCalendarDate(value.slice(0, 10));
 }
