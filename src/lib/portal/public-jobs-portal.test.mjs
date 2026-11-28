@@ -448,11 +448,44 @@ test("Mobile/Desktop 3D gating, offline tile guard, and withdrawn-404 invariants
   const explorerSrc = source("../../components/portal/spatial-explorer.tsx");
   assert.match(explorerSrc, /useState\(false\)/, "wide must default to false");
   assert.match(explorerSrc, /matchMedia\("\(min-width: 900px\)"\)/);
-  assert.match(explorerSrc, /if\(!wide\|\|!enabled\|\|!jobs\.length\|\|unavailable\)return;/);
+  assert.match(
+    explorerSrc,
+    /if\s*\(\s*!wide\s*\|\|\s*!enabled\s*\|\|\s*!jobs\.length\s*\|\|\s*unavailable\s*\)\s*return;/,
+  );
   assert.match(explorerSrc, /import\("\.\/spatial-scene"\)/);
   assert.match(explorerSrc, /Danh sách 2D/);
   assert.match(explorerSrc, /Mở bản đồ 3D/);
-  assert.match(explorerSrc, /onFailure=\{\(\)=>setUnavailable\(true\)\}/);
+  assert.match(explorerSrc, /onFailure=\{\(\)\s*=>\s*setUnavailable\(true\)\}/);
+  assert.match(explorerSrc, /id="spatial-topbar"/);
+  assert.match(explorerSrc, /id="spatial-left-drawer"/);
+  assert.match(explorerSrc, /id="fast-2d-view"/);
+  assert.match(explorerSrc, /id="spatial-bottom-bar"/);
+  assert.match(explorerSrc, /id="spatial-compass-btn"/);
+  assert.match(explorerSrc, /href=\{`\/viec-lam\/\$\{job\.public_slug\}`\}/);
+  assert.doesNotMatch(explorerSrc, /innerHTML|live-bi-feed|snapshot\.json/);
+
+  const sceneSrc = source("../../components/portal/spatial-scene.tsx");
+  assert.match(sceneSrc, /id="floating-anchors-layer"/);
+  assert.match(sceneSrc, /kcn-pin-card/);
+  assert.match(sceneSrc, /company-roof-card/);
+  assert.doesNotMatch(sceneSrc, /innerHTML/);
+
+  const headerSrc = source("../../components/portal/portal-header.tsx");
+  assert.match(headerSrc, /usePathname/);
+  assert.match(headerSrc, /normalized === "\/viec-lam"/);
+
+  const cssSrc = source("../../app/portal/portal.css");
+  for (const skin of [
+    "hr-partner",
+    "royal-navy",
+    "ocean-trust",
+    "emerald-growth",
+    "violet-future",
+    "executive-gold",
+  ]) {
+    assert.match(cssSrc, new RegExp(`data-theme="${skin}"`));
+  }
+  assert.match(cssSrc, /\[data-lighting="night"\]/);
 
   const engineSrc = source("./spatial/spatial-3d-engine.js");
   assert.match(engineSrc, /_buildMacroMapTileLayer\(\)\s*\{\s*if\s*\(!this\.tileOrigin\)\s*return;/);
@@ -460,6 +493,9 @@ test("Mobile/Desktop 3D gating, offline tile guard, and withdrawn-404 invariants
     engineSrc,
     /_loadKcnHighZoomMapCanvas\([^)]*\)\s*\{\s*if\s*\(!this\.tileOrigin\s*\|\|\s*!kcnRec\?\.mapPadState\)\s*return;/,
   );
+  assert.match(engineSrc, /_syncCameraViewOffset\(/);
+  assert.match(engineSrc, /getElementById\('spatial-left-drawer'\)/);
+  assert.match(engineSrc, /tileUrlTemplates/);
 
   const detailPageSrc = source("../../app/portal/viec-lam/[slug]/page.tsx");
   assert.match(detailPageSrc, /if\s*\(!d\)\s*notFound\(\)/);

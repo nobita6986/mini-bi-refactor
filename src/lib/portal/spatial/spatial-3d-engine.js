@@ -320,6 +320,7 @@ export class BiSpatial3DEngine {
     skinId = 'hr-partner',
     mapStyle = 'street',
     tileOrigin = null,
+    tileUrlTemplates = null,
     onHoverNode = null,
     onSelectKcn = null,
     onSelectCompany = null,
@@ -333,6 +334,7 @@ export class BiSpatial3DEngine {
 
     this.canvas = canvas;
     this.tileOrigin = tileOrigin;
+    this.tileUrlTemplates = tileUrlTemplates;
     this.renderPaused = false;
     this.onHoverNode = onHoverNode;
     this.onSelectKcn = onSelectKcn;
@@ -1277,6 +1279,17 @@ export class BiSpatial3DEngine {
 
   _buildTileUrl(style, z, x, y) {
     const cleanStyle = style === 'satellite' ? 'satellite' : 'street';
+    const tpl =
+      cleanStyle === 'satellite'
+        ? this.tileUrlTemplates?.satellite
+        : this.tileUrlTemplates?.street;
+    if (typeof tpl === 'string' && tpl.includes('{z}')) {
+      return tpl
+        .replace(/\{style\}/g, cleanStyle)
+        .replace(/\{z\}/g, String(z))
+        .replace(/\{x\}/g, String(x))
+        .replace(/\{y\}/g, String(y));
+    }
     return `${this.tileOrigin}/${cleanStyle}/${z}/${x}/${y}.png`;
   }
 
@@ -4267,7 +4280,13 @@ export class BiSpatial3DEngine {
    * ========================================================================== */
 
   _syncCameraViewOffset(width, height, immediate = false, dt = 0.016) {
-    const targetOffsetX = 0; // Canvas occupies its own column next to the results.
+    const drawerEl =
+      typeof document !== 'undefined'
+        ? document.getElementById('spatial-left-drawer')
+        : null;
+    const isDrawerOpen =
+      width >= 1024 && (!drawerEl || !drawerEl.classList.contains('is-collapsed'));
+    const targetOffsetX = isDrawerOpen ? -Math.round(width * 0.125) : 0;
 
     if (immediate || this.currentViewOffsetX === undefined) {
       this.currentViewOffsetX = targetOffsetX;
