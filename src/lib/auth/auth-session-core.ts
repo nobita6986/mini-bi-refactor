@@ -12,6 +12,8 @@ import { z } from "zod";
 
 const MAX_BODY_BYTES = 4096;
 const MAX_PASSWORD_BYTES = 1024;
+const PARTNER_LOGIN_CODE_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+const PARTNER_RESERVED_CODE = "__system_vendor__";
 const NO_STORE_HEADERS = {
   "Cache-Control": "private, no-store",
   "Pragma": "no-cache",
@@ -20,6 +22,8 @@ const NO_STORE_HEADERS = {
   "Referrer-Policy": "no-referrer",
 };
 const emailSchema = z.email().max(254);
+
+export type LoginMode = "hrp" | "partner";
 
 type User = { id: string };
 
@@ -125,21 +129,56 @@ async function readBoundedJson(request: Request): Promise<unknown | null> {
   }
 }
 
-function projectCredentials(value: unknown): { email: string; password: string } | null {
+function projectCredentials(
+  value: unknown,
+): { email: string; password: string; loginMode: LoginMode } | null {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
   const record = value as Record<string, unknown>;
-  if (Object.keys(record).length !== 2 ||
-      !Object.hasOwn(record, "email") || !Object.hasOwn(record, "password") ||
-      typeof record.email !== "string" || typeof record.password !== "string") return null;
+  const keys = Object.keys(record);
+  const hasLoginMode = Object.hasOwn(record, "login_mode");
+  if (
+    !(keys.length === 2 || (keys.length === 3 && hasLoginMode)) ||
+    !Object.hasOwn(record, "email") ||
+    !Object.hasOwn(record, "password") ||
+    typeof record.email !== "string" ||
+    typeof record.password !== "string"
+  ) {
+    return null;
+  }
+
+  let loginMode: LoginMode = "hrp";
+  if (hasLoginMode) {
+    if (record.login_mode !== "hrp" && record.login_mode !== "partner") {
+      return null;
+    }
+    loginMode = record.login_mode;
+  }
 
   const identifier = record.email.trim().toLowerCase();
-  const email = /^[a-z0-9][a-z0-9._-]{0,63}$/.test(identifier)
-    ? `${identifier}@hrpartner.vn`
-    : identifier;
-  if (!emailSchema.safeParse(email).success ||
-      record.password.length === 0 ||
-      new TextEncoder().encode(record.password).byteLength > MAX_PASSWORD_BYTES) return null;
-  return { email, password: record.password };
+  let email: string;
+  if (loginMode === "partner") {
+    if (identifier === PARTNER_RESERVED_CODE || !PARTNER_LOGIN_CODE_PATTERN.test(identifier)) {
+      return null;
+    }
+    email = `${identifier}@hrpartner.vn`;
+  } else {
+    email = PARTNER_LOGIN_CODE_PATTERN.test(identifier)
+      ? `${identifier}@hrpartner.vn`
+      : identifier;
+  }
+
+  if (
+    !emailSchema.safeParse(email).success ||
+    record.password.length === 0 ||
+    new TextEncoder().encode(record.password).byteLength > MAX_PASSWORD_BYTES
+  ) {
+    return null;
+  }
+  return { email, password: record.password, loginMode };
+}
+
+function isRateLimitRejection(error: unknown): boolean {
+  return typeof error === "object" && error !== null && "status" in error && error.status === 429;
 }
 
 function isCredentialRejection(error: unknown): boolean {
@@ -177,8 +216,14 @@ export async function createAuthLoginResponse(
 
   try {
     const client = await dependencies.createClient();
-    const signedIn = await client.auth.signInWithPassword(credentials);
+    const signedIn = await client.auth.signInWithPassword({
+      email: credentials.email,
+      password: credentials.password,
+    });
     if (signedIn.error) {
+      if (isRateLimitRejection(signedIn.error)) {
+        return failure("AUTH_RATE_LIMITED", 429);
+      }
       return isCredentialRejection(signedIn.error)
         ? failure("AUTH_INVALID_CREDENTIALS", 401)
         : failure("AUTH_UNAVAILABLE", 503);
@@ -200,6 +245,15 @@ export async function createAuthLoginResponse(
       return actor.reason === "ACTOR_PENDING_ACTIVATION"
         ? failure("ACCOUNT_PENDING_ACTIVATION", 403)
         : failure("ACCOUNT_NOT_AVAILABLE", 403);
+    }
+    const isPartnerActor = Boolean(actor.actor.partner_account);
+    if (
+      (credentials.loginMode === "hrp" && isPartnerActor) ||
+      (credentials.loginMode === "partner" && !isPartnerActor)
+    ) {
+      const signedOut = await client.auth.signOut({ scope: "local" });
+      if (signedOut.error) return failure("AUTH_UNAVAILABLE", 503);
+      return failure("AUTH_LOGIN_MODE_MISMATCH", 403);
     }
     return json({ ok: true, actor: actorProjection(actor.actor) }, 200);
   } catch {

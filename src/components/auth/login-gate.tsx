@@ -4,7 +4,6 @@
  * P3-W03-S01B - Bootstrap session khi mo /login. Goi GET /api/auth/session DUNG MOT lan.
  */
 import { useCallback, useEffect, useState } from "react";
-import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 
 import {
@@ -97,14 +96,6 @@ export function LoginGate() {
     return (
       <div role="alert" className="flex flex-col gap-3 rounded-md border border-status-danger-border bg-status-danger-bg px-3 py-2 text-sm text-status-danger-text">
         <p>{authUiErrorMessage(unavailableCode)}</p>
-        {unavailableCode === "ACCOUNT_PENDING_ACTIVATION" ? (
-          <Link
-            href="/activate"
-            className="inline-flex min-h-11 h-11 items-center justify-center rounded-md bg-primary px-3 text-sm font-medium text-on-primary hover:bg-[var(--primary-hover)] focus-visible:ring-2 focus-visible:ring-ring/40"
-          >
-            Đi tới kích hoạt
-          </Link>
-        ) : null}
         <button type="button" onClick={() => void logout()} disabled={busy} aria-busy={busy}
           className="min-h-11 h-11 rounded-md border border-border bg-surface px-3 text-sm text-foreground">Đăng xuất</button>
       </div>

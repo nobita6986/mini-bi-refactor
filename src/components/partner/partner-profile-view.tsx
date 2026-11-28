@@ -81,14 +81,6 @@ export function PartnerProfileView() {
           return;
         }
         if (response.status === 403) {
-          if (code === "PASSWORD_CHANGE_REQUIRED") {
-            router.replace("/partner/change-password");
-            return;
-          }
-          if (code === "ACCOUNT_PENDING_ACTIVATION") {
-            router.replace("/activate");
-            return;
-          }
           setState({ kind: "forbidden", message: authUiErrorMessage(code ?? "PARTNER_FORBIDDEN") });
           return;
         }
@@ -169,10 +161,6 @@ export function PartnerProfileView() {
         return;
       }
       if (response.status === 403) {
-        if (code === "PASSWORD_CHANGE_REQUIRED") {
-          router.replace("/partner/change-password");
-          return;
-        }
         setFormError(authUiErrorMessage(code ?? "PARTNER_FORBIDDEN"));
         return;
       }

@@ -56,9 +56,8 @@ function extractPartnerAccount(input: PostLoginActorInput): PostLoginActorLike["
 /**
  * Resolves the safe post-login redirect path for both BI employees and Partner accounts.
  * - BI employees (no `partner_account`): delegates strictly to `resolveSafeAuthDestination`.
- * - Partner accounts requiring password change: forces `/partner/change-password`.
- * - Active VENDOR accounts: allows `SAFE_PARTNER_DESTINATIONS`, defaulting to `/partner/recruitment`.
- * - Active COLLABORATOR accounts: allows `/partner`, `/partner/profile`, `/partner/change-password`, defaulting to `/partner/profile`.
+ * - VENDOR accounts: allows `SAFE_PARTNER_DESTINATIONS`, defaulting to `/partner/recruitment`.
+ * - COLLABORATOR accounts: allows `/partner`, `/partner/profile`, `/partner/change-password`, defaulting to `/partner/profile`.
  */
 export function resolvePostLoginDestination(
   actorProjectionOrResolution: PostLoginActorInput,
@@ -67,12 +66,6 @@ export function resolvePostLoginDestination(
   const partnerAccount = extractPartnerAccount(actorProjectionOrResolution);
   if (!partnerAccount) {
     return resolveSafeAuthDestination(next);
-  }
-  if (
-    partnerAccount.must_change_password === true ||
-    partnerAccount.account_state === "ACTIVE_MUST_CHANGE_PASSWORD"
-  ) {
-    return "/partner/change-password";
   }
   const defaultDest =
     partnerAccount.partner_kind === "VENDOR"
@@ -96,16 +89,18 @@ export function resolvePostLoginDestination(
 export const AUTH_UI_ERROR_MESSAGES: Readonly<Record<string, string>> = Object.freeze({
   AUTH_REQUEST_INVALID: "Thông tin đăng nhập chưa hợp lệ.",
   AUTH_INVALID_CREDENTIALS: "Email hoặc mật khẩu không đúng.",
+  AUTH_LOGIN_MODE_MISMATCH: "Tài khoản không thuộc nhóm đăng nhập đã chọn. Vui lòng chọn đúng loại tài khoản.",
+  AUTH_RATE_LIMITED: "Bạn đã thử đăng nhập quá nhiều lần. Vui lòng chờ ít phút rồi thử lại.",
   AUTH_INVALID_CURRENT_PASSWORD: "Mật khẩu hiện tại không đúng.",
   AUTH_PASSWORD_TOO_WEAK: "Mật khẩu mới cần tối thiểu 8 ký tự và khác mật khẩu hiện tại.",
   AUTH_UNAUTHENTICATED: "Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.",
   ACCOUNT_NOT_AVAILABLE: "Tài khoản chưa được cấp quyền sử dụng hệ thống.",
-  ACCOUNT_PENDING_ACTIVATION: "Tài khoản đối tác chưa được kích hoạt. Vui lòng nhập mã kích hoạt trước khi đăng nhập.",
+  ACCOUNT_PENDING_ACTIVATION: "Tài khoản đối tác hiện chưa sẵn sàng đăng nhập. Vui lòng liên hệ quản trị viên.",
   PARTNER_ACTIVATION_INVALID: "Mã đối tác hoặc mã kích hoạt không hợp lệ hoặc đã hết hạn.",
   PARTNER_ACTIVATION_IN_PROGRESS: "Tài khoản đang có yêu cầu kích hoạt khác xử lý. Vui lòng chờ giây lát rồi thử lại.",
   PARTNER_ACTIVATION_INDETERMINATE: "Chưa xác nhận được kết quả lưu mật khẩu mới; tài khoản vẫn được khóa an toàn để bạn thử lại.",
   PARTNER_PASSWORD_INVALID: "Không được đặt mật khẩu mới trùng mật khẩu khởi tạo mặc định.",
-  PASSWORD_CHANGE_REQUIRED: "Vui lòng đổi mật khẩu lần đầu trước khi sử dụng cổng đối tác.",
+  PASSWORD_CHANGE_REQUIRED: "Bạn có thể đổi mật khẩu bất kỳ lúc nào trong phần Hồ sơ của tôi.",
   PARTNER_FORBIDDEN: "Tài khoản của bạn không có quyền truy cập chức năng cổng đối tác này.",
   PARTNER_CODE_CONFLICT: "Mã đối tác bị trùng giữa danh mục Vendor và Cộng tác viên.",
   AUTH_UNAVAILABLE: "Hệ thống xác thực tạm thời không khả dụng.",
@@ -117,4 +112,11 @@ export const ACCESS_DENIED_MESSAGE = "Bạn không có quyền truy cập chức
 
 export function authUiErrorMessage(code: string): string {
   return AUTH_UI_ERROR_MESSAGES[code] ?? AUTH_UI_ERROR_MESSAGES.AUTH_UNAVAILABLE;
+}
+
+export function authUiLoginErrorMessage(code: string, loginMode: "hrp" | "partner"): string {
+  if (code === "AUTH_INVALID_CREDENTIALS" && loginMode === "partner") {
+    return "Mã Vendor/CTV hoặc mật khẩu không đúng.";
+  }
+  return authUiErrorMessage(code);
 }

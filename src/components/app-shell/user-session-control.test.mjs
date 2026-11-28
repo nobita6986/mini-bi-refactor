@@ -158,5 +158,5 @@ test("Partner Portal: user-session-control adapts menu links for partner_account
   assert.match(source, /href="\/partner\/profile"/);
   assert.match(source, /href="\/partner\/change-password"/);
   assert.match(source, /Hồ sơ của tôi/);
-  assert.match(source, /!partnerAccount\.must_change_password/);
+  assert.doesNotMatch(source, /!partnerAccount\.must_change_password/);
 });

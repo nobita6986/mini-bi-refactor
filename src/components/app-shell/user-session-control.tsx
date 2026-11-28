@@ -172,13 +172,11 @@ export function UserSessionControl() {
         >
           {partnerAccount ? (
             <>
-              {!partnerAccount.must_change_password ? (
-                <DropdownMenu.Item asChild>
-                  <Link href="/partner/profile" className={menuItemClass}>
-                    Hồ sơ của tôi
-                  </Link>
-                </DropdownMenu.Item>
-              ) : null}
+              <DropdownMenu.Item asChild>
+                <Link href="/partner/profile" className={menuItemClass}>
+                  Hồ sơ của tôi
+                </Link>
+              </DropdownMenu.Item>
               <DropdownMenu.Item asChild>
                 <Link href="/partner/change-password" className={menuItemClass}>
                   Đổi mật khẩu

@@ -4,15 +4,17 @@
  * P3-W03-S01B - Form dang nhap nho (client). Dung native form; khong dependency auth/state.
  */
 import { useState } from "react";
-import Link from "next/link";
 import { Eye, EyeOff } from "lucide-react";
 import { useRouter } from "next/navigation";
 
 import {
   authUiErrorMessage,
+  authUiLoginErrorMessage,
   resolvePostLoginDestination,
   type PostLoginActorInput,
 } from "@/lib/auth/auth-ui";
+
+type LoginMode = "hrp" | "partner";
 
 export function LoginForm({
   destination,
@@ -24,6 +26,7 @@ export function LoginForm({
   onError?: () => void;
 }) {
   const router = useRouter();
+  const [loginMode, setLoginMode] = useState<LoginMode>("hrp");
   const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -40,7 +43,11 @@ export function LoginForm({
         method: "POST",
         credentials: "same-origin",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: identifier.trim(), password }),
+        body: JSON.stringify({
+          email: identifier.trim(),
+          password,
+          login_mode: loginMode,
+        }),
       });
       if (response.ok) {
         let payload: unknown = null;
@@ -68,7 +75,7 @@ export function LoginForm({
         }
       } catch { /* ignore */ }
       setPassword("");
-      setError(authUiErrorMessage(code));
+      setError(authUiLoginErrorMessage(code, loginMode));
       onError?.();
     } catch {
       setPassword("");
@@ -79,16 +86,68 @@ export function LoginForm({
     }
   }
 
+  const identifierLabel = loginMode === "partner" ? "Mã Vendor/CTV" : "Mã đăng nhập hoặc Email";
+
   return (
     <form onSubmit={submit} className="flex flex-col gap-4" noValidate>
+      <div
+        role="group"
+        aria-label="Chọn loại tài khoản đăng nhập"
+        className="grid grid-cols-3 gap-1.5 rounded-xl border border-border bg-surface-muted p-1"
+      >
+        <button
+          type="button"
+          aria-pressed={loginMode === "hrp"}
+          onClick={() => {
+            if (busy || loginMode === "hrp") return;
+            setLoginMode("hrp");
+            setError(null);
+          }}
+          className={`min-h-11 rounded-lg px-2 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 ${
+            loginMode === "hrp"
+              ? "bg-surface text-foreground shadow-2xs ring-1 ring-border"
+              : "text-muted hover:text-foreground"
+          }`}
+        >
+          HRP
+        </button>
+        <button
+          type="button"
+          aria-pressed={loginMode === "partner"}
+          onClick={() => {
+            if (busy || loginMode === "partner") return;
+            setLoginMode("partner");
+            setError(null);
+          }}
+          className={`min-h-11 rounded-lg px-2 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 ${
+            loginMode === "partner"
+              ? "bg-surface text-foreground shadow-2xs ring-1 ring-border"
+              : "text-muted hover:text-foreground"
+          }`}
+        >
+          Vendor/CTV
+        </button>
+        <button
+          type="button"
+          disabled
+          aria-disabled="true"
+          title="Sắp ra mắt"
+          className="min-h-11 cursor-not-allowed rounded-lg px-2 text-sm font-medium text-muted opacity-50"
+        >
+          NLĐ
+        </button>
+      </div>
       <div className="flex flex-col gap-1.5">
-        <label htmlFor="login-email" className="text-xs font-medium uppercase tracking-wider text-muted">Mã đăng nhập hoặc Email</label>
+        <label htmlFor="login-email" className="text-xs font-medium uppercase tracking-wider text-muted">
+          {identifierLabel}
+        </label>
         <input
           id="login-email"
           name="email"
           type="text"
           autoComplete="username"
           inputMode="text"
+          autoCorrect="off"
           autoCapitalize="none"
           spellCheck={false}
           enterKeyHint="next"
@@ -119,6 +178,7 @@ export function LoginForm({
           />
           <button
             type="button"
+            aria-pressed={showPassword}
             onClick={() => setShowPassword((value) => !value)}
             aria-label={showPassword ? "Ẩn mật khẩu" : "Hiện mật khẩu"}
             className="absolute right-0 top-0 flex min-h-11 min-w-11 h-11 w-11 items-center justify-center rounded-lg text-muted hover:text-[var(--navy)] focus-visible:ring-2 focus-visible:ring-ring/40"
@@ -141,14 +201,6 @@ export function LoginForm({
       >
         {busy ? "Đang đăng nhập…" : "Đăng nhập"}
       </button>
-      <div className="border-t border-border pt-3 text-center">
-        <Link
-          href="/activate"
-          className="inline-flex min-h-10 items-center justify-center text-sm font-medium text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 rounded-md px-2"
-        >
-          Kích hoạt tài khoản Vendor/CTV lần đầu
-        </Link>
-      </div>
     </form>
   );
 }

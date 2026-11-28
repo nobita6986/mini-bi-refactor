@@ -5,7 +5,6 @@ import { connection } from "next/server";
 import { AccountUnavailable } from "@/components/auth/access-denied";
 import { ChangePasswordForm } from "@/components/auth/change-password-form";
 import { TemporaryUnavailable } from "@/components/auth/temporary-unavailable";
-import { Alert } from "@/components/ui/alert";
 import { buttonClasses } from "@/components/ui/button";
 import { Card, CardHeader } from "@/components/ui/card";
 import { PageHeader, PageShell } from "@/components/ui/page-shell";
@@ -32,7 +31,6 @@ export default async function PartnerChangePasswordPage() {
     case "REDIRECT_LOGIN":
       redirect("/login?next=/partner/change-password");
     case "ACCOUNT_PENDING_ACTIVATION":
-      redirect("/activate");
     case "ACCOUNT_UNAVAILABLE":
       return <AccountUnavailable />;
     case "TEMPORARY_UNAVAILABLE":
@@ -43,13 +41,6 @@ export default async function PartnerChangePasswordPage() {
       break;
   }
 
-  const partner = actor?.ok ? actor.actor.partner_account : undefined;
-  const mustChange = Boolean(
-    partner &&
-      (partner.must_change_password ||
-        partner.account_state === "ACTIVE_MUST_CHANGE_PASSWORD"),
-  );
-
   return (
     <PageShell className="max-w-2xl">
       <PageHeader
@@ -57,24 +48,14 @@ export default async function PartnerChangePasswordPage() {
         title="Đổi mật khẩu"
         description="Cập nhật mật khẩu mới cho tài khoản đối tác của bạn."
         actions={
-          !mustChange ? (
-            <Link
-              href="/partner/profile"
-              className={buttonClasses({ variant: "secondary", size: "sm" })}
-            >
-              Về hồ sơ của tôi
-            </Link>
-          ) : null
+          <Link
+            href="/partner/profile"
+            className={buttonClasses({ variant: "secondary", size: "sm" })}
+          >
+            Về hồ sơ của tôi
+          </Link>
         }
       />
-
-      {mustChange ? (
-        <Alert tone="warning" title="Yêu cầu đổi mật khẩu lần đầu">
-          <p>
-            Để bảo vệ tài khoản, bạn cần đổi mật khẩu khỏi mật khẩu khởi tạo trước khi xem dữ liệu hoặc chỉnh sửa hồ sơ.
-          </p>
-        </Alert>
-      ) : null}
 
       <Card>
         <CardHeader
@@ -83,8 +64,8 @@ export default async function PartnerChangePasswordPage() {
         />
         <ChangePasswordForm
           destination="/login?next=/partner/change-password"
-          successRedirectTo="/partner"
-          isFirstLogin={mustChange}
+          successRedirectTo="/partner/profile"
+          isFirstLogin={false}
         />
       </Card>
     </PageShell>

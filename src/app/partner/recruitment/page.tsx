@@ -27,16 +27,14 @@ export default async function PartnerRecruitmentPage() {
     case "REDIRECT_LOGIN":
       redirect("/login?next=/partner/recruitment");
     case "ACCOUNT_PENDING_ACTIVATION":
-      redirect("/activate");
     case "ACCOUNT_UNAVAILABLE":
       return <AccountUnavailable />;
     case "TEMPORARY_UNAVAILABLE":
       return <TemporaryUnavailable />;
     case "PASSWORD_CHANGE_REQUIRED":
-      redirect("/partner/change-password");
-    case "PARTNER_FORBIDDEN":
-      return <AccessDenied />;
     case "ALLOW":
       return <VendorRecruitmentView />;
+    case "PARTNER_FORBIDDEN":
+      return <AccessDenied />;
   }
 }

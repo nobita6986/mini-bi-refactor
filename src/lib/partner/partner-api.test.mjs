@@ -240,9 +240,10 @@ function makeStubRepo(overrides = {}) {
         username: "v1",
         app_user_id: UUID_VENDOR_APP,
         auth_subject: UUID_VENDOR_AUTH,
-        account_state: "PENDING_ACTIVATION",
-        activation_expires_at: "2026-12-05T10:00:00Z",
-        must_change_password: true,
+        account_state: "ACTIVE",
+        activated_at: "2026-11-28T10:00:00Z",
+        activation_expires_at: null,
+        must_change_password: false,
         version: 2,
         revision_id: UUID_REV,
         intent_id: UUID_INTENT,
@@ -477,7 +478,7 @@ test("1. Closed-loop activation, pre-activation session blocking, replay defense
   for (const simEnabled of [false, true]) {
     enabled = simEnabled;
     const pendingRes = await createAuthLoginResponse(
-      jsonReq("/api/auth/login", "POST", { email: "V1", password: PARTNER_INITIAL_PASSWORD }),
+      jsonReq("/api/auth/login", "POST", { email: "V1", password: PARTNER_INITIAL_PASSWORD, login_mode: "partner" }),
       {
         createClient: async () => ({
           auth: {
@@ -883,7 +884,7 @@ test("1. Closed-loop activation, pre-activation session blocking, replay defense
 
   // 1f. After closed-loop activation: hrp@123 login fails (401), custom personal password logs in directly (ACTIVE, must_change_password: false)
   const oldPwLoginRes = await createAuthLoginResponse(
-    jsonReq("/api/auth/login", "POST", { email: "V1", password: PARTNER_INITIAL_PASSWORD }),
+    jsonReq("/api/auth/login", "POST", { email: "V1", password: PARTNER_INITIAL_PASSWORD, login_mode: "partner" }),
     {
       createClient: async () => ({
         auth: {
@@ -911,7 +912,7 @@ test("1. Closed-loop activation, pre-activation session blocking, replay defense
   assert.deepEqual(await oldPwLoginRes.json(), { ok: false, code: "AUTH_INVALID_CREDENTIALS" });
 
   const loginActiveRes = await createAuthLoginResponse(
-    jsonReq("/api/auth/login", "POST", { email: "V1", password: personalPassword }),
+    jsonReq("/api/auth/login", "POST", { email: "V1", password: personalPassword, login_mode: "partner" }),
     {
       createClient: async () => ({
         auth: {
@@ -974,10 +975,10 @@ test("1. Closed-loop activation, pre-activation session blocking, replay defense
   assert.equal((await handleGetPartnerRecruitmentSummary(jsonReq("/api/partner/recruitment/summary"), "true", activeDeps)).status, 200);
   assert.equal((await handleGetPartnerWorkers(jsonReq("/api/partner/workers"), "true", activeDeps)).status, 200);
 
-  // 1g. CTV login with code only (ctv1) maps to ctv1@hrpartner.vn and retains legacy ACTIVE_MUST_CHANGE_PASSWORD gate
+  // 1g. CTV login with code only (ctv1) maps to ctv1@hrpartner.vn and voluntary password change allows immediate portal access
   let ctvEmailUsed = null;
   const ctvLoginRes = await createAuthLoginResponse(
-    jsonReq("/api/auth/login", "POST", { email: "ctv1", password: PARTNER_INITIAL_PASSWORD }),
+    jsonReq("/api/auth/login", "POST", { email: "ctv1", password: PARTNER_INITIAL_PASSWORD, login_mode: "partner" }),
     {
       createClient: async () => ({
         auth: {
@@ -1011,7 +1012,7 @@ test("1. Closed-loop activation, pre-activation session blocking, replay defense
     }),
     repository: makeStubRepo(),
   };
-  const blockedPatch = await handlePatchPartnerProfile(
+  const immediatePatch = await handlePatchPartnerProfile(
     jsonReq("/api/partner/profile", "PATCH", {
       display_name: "New Name",
       expected_version: 1,
@@ -1020,8 +1021,7 @@ test("1. Closed-loop activation, pre-activation session blocking, replay defense
     "true",
     unchDeps,
   );
-  assert.equal(blockedPatch.status, 403);
-  assert.deepEqual(await blockedPatch.json(), { ok: false, code: "PASSWORD_CHANGE_REQUIRED" });
+  assert.equal(immediatePatch.status, 200);
 
   // Self change-password also rejects changing TO hrp@123 (422 AUTH_PASSWORD_TOO_WEAK)
   const changeToDefaultRes = await createChangePasswordResponse(
@@ -1565,9 +1565,10 @@ test("6. Provisioning resume links matching Auth provenance without duplicate cr
               username: "v1",
               app_user_id: UUID_VENDOR_APP,
               auth_subject: UUID_VENDOR_AUTH,
-              account_state: "PENDING_ACTIVATION",
-              activation_expires_at: "2026-12-05T10:00:00Z",
-              must_change_password: true,
+              account_state: "ACTIVE",
+              activated_at: "2026-11-28T10:00:00Z",
+              activation_expires_at: null,
+              must_change_password: false,
               version: 2,
               revision_id: UUID_REV,
               intent_id: UUID_INTENT,
@@ -1586,20 +1587,19 @@ test("6. Provisioning resume links matching Auth provenance without duplicate cr
         },
         readAuthUserProvenance: async () => ({ kind: "match" }),
       },
-      generateActivationCode: () => "FIXED-ACT-CODE-123",
       nowMs: () => Date.parse("2026-11-28T10:00:00.000Z"),
     },
   );
   assert.equal(resumeRes.status, 200);
   assert.equal(createCalls, 0, "Resumed provision must NOT create a duplicate Auth user");
   assert.equal(finalizeArgs.created_auth_subject, UUID_VENDOR_AUTH);
-  assert.equal(
-    finalizeArgs.activation_code_hash,
-    createHash("sha256").update("FIXED-ACT-CODE-123", "utf8").digest("hex"),
-  );
+  assert.equal(finalizeArgs.activation_code_hash, null);
+  assert.equal(finalizeArgs.activation_expires_at, null);
   const resumeBody = await resumeRes.json();
   assert.equal(resumeBody.provision.resumed, true);
-  assert.equal(resumeBody.provision.activation_code, "FIXED-ACT-CODE-123");
+  assert.equal(resumeBody.provision.account_state, "ACTIVE");
+  assert.equal(resumeBody.provision.must_change_password, false);
+  assert.equal(resumeBody.provision.activation_code, undefined);
   assert.equal(JSON.stringify(resumeBody).includes(PARTNER_INITIAL_PASSWORD), false);
 
   // 6b. Mismatched provenance fails closed (409 PARTNER_CONFLICT)
@@ -1903,7 +1903,7 @@ test("9. Simulated DB timeout on activateFinalize retries once, releases to INDE
   // During INDETERMINATE, login with hrp@123 is STILL blocked (403 ACCOUNT_PENDING_ACTIVATION + local signOut)
   let indetSignOuts = 0;
   const indetLoginRes = await createAuthLoginResponse(
-    jsonReq("/api/auth/login", "POST", { email: "V1", password: PARTNER_INITIAL_PASSWORD }),
+    jsonReq("/api/auth/login", "POST", { email: "V1", password: PARTNER_INITIAL_PASSWORD, login_mode: "partner" }),
     {
       createClient: async () => ({
         auth: {

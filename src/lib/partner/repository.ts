@@ -70,8 +70,8 @@ export type PartnerRepository = {
     intent_id: string;
     intent_token: string;
     created_auth_subject: string;
-    activation_code_hash: string;
-    activation_expires_at: string;
+    activation_code_hash: string | null;
+    activation_expires_at: string | null;
     idempotency_key: string;
   }): Promise<PartnerRepoOutcome<PartnerProvisionFinalizeData>>;
   rotateActivation(input: {

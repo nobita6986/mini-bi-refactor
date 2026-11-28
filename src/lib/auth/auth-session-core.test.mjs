@@ -584,10 +584,10 @@ test("Partner accounts: PENDING_ACTIVATION returns ACCOUNT_PENDING_ACTIVATION & 
     },
   });
 
-  // 1) PENDING_ACTIVATION with active parent -> signs out locally + 403 ACCOUNT_PENDING_ACTIVATION
+    // 1) PENDING_ACTIVATION with active parent -> signs out locally + 403 ACCOUNT_PENDING_ACTIVATION
   let signOutPending = null;
   const pendingRes = await createAuthLoginResponse(
-    request("/api/auth/login", { email: "vnd_alpha", password: "hrp@123" }),
+    request("/api/auth/login", { email: "vnd_alpha", password: "hrp@123", login_mode: "partner" }),
     {
       ...baseDependencies(),
       createClient: async () =>
@@ -610,7 +610,7 @@ test("Partner accounts: PENDING_ACTIVATION returns ACCOUNT_PENDING_ACTIVATION & 
   // 2) PENDING_ACTIVATION with inactive parent -> generic 403 ACCOUNT_NOT_AVAILABLE
   let signOutInactive = null;
   const inactiveRes = await createAuthLoginResponse(
-    request("/api/auth/login", { email: "vnd_alpha", password: "hrp@123" }),
+    request("/api/auth/login", { email: "vnd_alpha", password: "hrp@123", login_mode: "partner" }),
     {
       ...baseDependencies(),
       createClient: async () =>
@@ -647,7 +647,7 @@ test("Partner accounts: PENDING_ACTIVATION returns ACCOUNT_PENDING_ACTIVATION & 
       validSessions.has(sid) ? { ok: true } : { ok: false, reason: "UNAUTHENTICATED" },
   });
   const activeLogin = await createAuthLoginResponse(
-    request("/api/auth/login", { email: "vnd_alpha", password: "hrp@123" }),
+    request("/api/auth/login", { email: "vnd_alpha", password: "hrp@123", login_mode: "partner" }),
     {
       ...baseDependencies(),
       createClient: async () =>
@@ -800,4 +800,143 @@ test("Partner accounts: PENDING_ACTIVATION returns ACCOUNT_PENDING_ACTIVATION & 
     at: "2026-11-28T10:00:00.000Z",
   });
   assert.equal(resolvedPartnerSession.actor.ok, true);
+});
+
+test("Login modes: legacy 2-key HRP payload works; invalid/NLĐ login_mode rejected 400; cross-mode mismatch signs out 403; 429 mapped", async () => {
+  const authSubject = "11111111-1111-4111-8111-111111111111";
+  const appUserId = "22222222-2222-4222-8222-222222222222";
+  const partnerAccountId = "33333333-3333-4333-8333-333333333333";
+  const sessionId = "44444444-4444-4444-8444-444444444444";
+
+  for (const invalidBody of [
+    { email: "vnd_alpha", password: "pw", login_mode: "nld" },
+    { email: "vnd_alpha", password: "pw", login_mode: "worker" },
+    { email: "vnd_alpha", password: "pw", login_mode: "" },
+    { email: "vnd_alpha@hrpartner.vn", password: "pw", login_mode: "partner" },
+    { email: "__system_vendor__", password: "pw", login_mode: "partner" },
+  ]) {
+    let clientCalls = 0;
+    const res = await createAuthLoginResponse(request("/api/auth/login", invalidBody), {
+      ...baseDependencies(),
+      createClient: async () => {
+        clientCalls += 1;
+        return successClient();
+      },
+    });
+    assert.equal(res.status, 400);
+    assert.deepEqual(await res.json(), { ok: false, code: "AUTH_REQUEST_INVALID" });
+    assert.equal(clientCalls, 0);
+  }
+
+  // Partner account attempting login with login_mode: "hrp" or legacy 2-key -> 403 AUTH_LOGIN_MODE_MISMATCH + local signOut
+  const activePartnerRecord = {
+    auth_subject: authSubject,
+    app_user_id: appUserId,
+    display_name: "Vendor Alpha",
+    enabled: true,
+    capabilities: [],
+    recruiter_links: [],
+    teams: [],
+    team_scope_grants: [],
+    all_scope_grants: [],
+    allowed_worker_tabs: [],
+    effective_grants: [],
+    assigned_roles: [],
+    partner_account: {
+      partner_account_id: partnerAccountId,
+      partner_kind: "VENDOR",
+      vendor_id: "VND_ALPHA",
+      collaborator_id: null,
+      partner_id: "VND_ALPHA",
+      partner_display_name: "Vendor Alpha",
+      partner_active: true,
+      canonical_code: "vnd_alpha",
+      username: "vnd_alpha",
+      account_state: "ACTIVE",
+      activated_at: "2026-11-28T09:00:00.000Z",
+      must_change_password: false,
+      password_changed_at: null,
+    },
+  };
+  for (const body of [
+    { email: "vnd_alpha", password: "hrp@123" },
+    { email: "vnd_alpha@hrpartner.vn", password: "hrp@123", login_mode: "hrp" },
+  ]) {
+    let signOuts = 0;
+    const res = await createAuthLoginResponse(request("/api/auth/login", body), {
+      ...baseDependencies(),
+      createClient: async () =>
+        successClient({
+          signInWithPassword: async () => ({
+            data: { user: { id: authSubject }, session: { access_token: "jwt-p" } },
+            error: null,
+          }),
+          getClaims: async () => ({
+            data: { claims: { sub: authSubject, session_id: sessionId } },
+            error: null,
+          }),
+          signOut: async (opts) => {
+            assert.deepEqual(opts, { scope: "local" });
+            signOuts += 1;
+            return { error: null };
+          },
+        }),
+      repository: {
+        loadByAuthSubject: async () => activePartnerRecord,
+        verifyPartnerSession: async () => ({ ok: true }),
+      },
+      resolveActor,
+      now: () => "2026-11-28T10:00:00.000Z",
+    });
+    assert.equal(res.status, 403);
+    assert.deepEqual(await res.json(), { ok: false, code: "AUTH_LOGIN_MODE_MISMATCH" });
+    assert.equal(signOuts, 1);
+  }
+
+  // HRP employee attempting login with login_mode: "partner" -> 403 AUTH_LOGIN_MODE_MISMATCH + local signOut
+  let hrpSignOuts = 0;
+  const hrpWrongMode = await createAuthLoginResponse(
+    request("/api/auth/login", { email: "vinhnt.td", password: "secret", login_mode: "partner" }),
+    {
+      ...baseDependencies(),
+      createClient: async () =>
+        successClient({
+          signOut: async (opts) => {
+            assert.deepEqual(opts, { scope: "local" });
+            hrpSignOuts += 1;
+            return { error: null };
+          },
+        }),
+    },
+  );
+  assert.equal(hrpWrongMode.status, 403);
+  assert.deepEqual(await hrpWrongMode.json(), { ok: false, code: "AUTH_LOGIN_MODE_MISMATCH" });
+  assert.equal(hrpSignOuts, 1);
+
+  // HRP login with explicit login_mode: "hrp" -> 200
+  const hrpExplicit = await createAuthLoginResponse(
+    request("/api/auth/login", { email: "user@example.com", password: "secret", login_mode: "hrp" }),
+    {
+      ...baseDependencies(),
+      createClient: async () => successClient(),
+    },
+  );
+  assert.equal(hrpExplicit.status, 200);
+
+  // Supabase 429 rate-limit -> 429 AUTH_RATE_LIMITED
+  const rateLimited = await createAuthLoginResponse(
+    request("/api/auth/login", { email: "vnd_alpha", password: "pw", login_mode: "partner" }),
+    {
+      ...baseDependencies(),
+      createClient: async () =>
+        successClient({
+          signInWithPassword: async () => ({
+            data: { user: null },
+            error: Object.assign(new Error("too many requests"), { status: 429 }),
+          }),
+        }),
+    },
+  );
+  assert.equal(rateLimited.status, 429);
+  assert.deepEqual(await rateLimited.json(), { ok: false, code: "AUTH_RATE_LIMITED" });
 });

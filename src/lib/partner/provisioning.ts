@@ -47,9 +47,8 @@ export type ProvisionPartnerSuccess = {
     canonical_code: string;
     account_ref: string;
     account_state: PartnerAccountState;
-    must_change_password: true;
-    activation_code: string;
-    activation_expires_at: string;
+    must_change_password: boolean;
+    activated_at: string | null;
     resumed: boolean;
   };
 };
@@ -126,11 +125,6 @@ export async function provisionPartnerAccount(
     }
   }
 
-  const activationCode = (deps.generateActivationCode ?? generatePartnerActivationCode)();
-  const activationHash = hashPartnerActivationCode(activationCode);
-  const ttlMs = deps.activationTtlMs ?? PARTNER_ACTIVATION_TTL_MS;
-  const expiresAt = new Date((deps.nowMs ?? Date.now)() + ttlMs).toISOString();
-
   const finalized = await deps.repository.provisionFinalize({
     auth_subject: input.auth_subject,
     actor_app_user_id: input.actor_app_user_id,
@@ -139,8 +133,8 @@ export async function provisionPartnerAccount(
     intent_id: beginData.intent_id,
     intent_token: beginData.intent_token,
     created_auth_subject: createdAuthSubject,
-    activation_code_hash: activationHash,
-    activation_expires_at: expiresAt,
+    activation_code_hash: null,
+    activation_expires_at: null,
     idempotency_key: input.idempotency_key,
   });
 
@@ -156,9 +150,8 @@ export async function provisionPartnerAccount(
       canonical_code: finalized.data.canonical_code,
       account_ref: finalized.data.app_user_id,
       account_state: finalized.data.account_state,
-      must_change_password: true,
-      activation_code: activationCode,
-      activation_expires_at: finalized.data.activation_expires_at,
+      must_change_password: finalized.data.must_change_password,
+      activated_at: finalized.data.activated_at,
       resumed: beginData.resumed,
     },
   };

@@ -21,6 +21,11 @@ import {
   type PartnerConflictsReport,
 } from "@/lib/partner/contract";
 
+type ProvisionedResult = {
+  canonicalCode: string;
+  resumed?: boolean;
+};
+
 type IssuedActivationResult = {
   title: string;
   canonicalCode: string;
@@ -31,6 +36,7 @@ type IssuedActivationResult = {
 
 type DialogMode =
   | { kind: "provision" }
+  | { kind: "provisioned"; result: ProvisionedResult }
   | { kind: "rotate" }
   | { kind: "reset-password" }
   | { kind: "issued"; result: IssuedActivationResult };
@@ -313,6 +319,30 @@ export function PartnerAccountCatalogCell({
           : null;
 
       if (
+        mode === "provision" &&
+        data &&
+        typeof data === "object" &&
+        typeof (data as { canonical_code?: unknown }).canonical_code === "string"
+      ) {
+        const rec = data as {
+          canonical_code: string;
+          resumed?: boolean;
+        };
+        setReason("");
+        setDialog({
+          kind: "provisioned",
+          result: {
+            canonicalCode: rec.canonical_code,
+            resumed: rec.resumed,
+          },
+        });
+        notify.success({ title: "Đã cấp tài khoản đối tác" });
+        onMutated();
+        return;
+      }
+
+      if (
+        mode === "rotate" &&
         data &&
         typeof data === "object" &&
         typeof (data as { activation_code?: unknown }).activation_code === "string" &&
@@ -328,16 +358,14 @@ export function PartnerAccountCatalogCell({
         setDialog({
           kind: "issued",
           result: {
-            title: mode === "provision" ? "Đã cấp tài khoản đối tác" : "Đã cấp lại mã kích hoạt",
+            title: "Đã cấp lại mã kích hoạt",
             canonicalCode: rec.canonical_code ?? partnerCode,
             activationCode: rec.activation_code,
             expiresAt: rec.activation_expires_at,
             resumed: rec.resumed,
           },
         });
-        notify.success({
-          title: mode === "provision" ? "Đã cấp tài khoản đối tác" : "Đã cấp lại mã kích hoạt",
-        });
+        notify.success({ title: "Đã cấp lại mã kích hoạt" });
         onMutated();
         return;
       }
@@ -515,15 +543,56 @@ export function PartnerAccountCatalogCell({
         title={
           dialog?.kind === "provision"
             ? "Cấp tài khoản đối tác"
-            : dialog?.kind === "rotate"
-              ? "Cấp lại mã kích hoạt"
-              : dialog?.kind === "reset-password"
-                ? "Đặt lại mật khẩu đối tác"
-                : dialog?.result.title ?? ""
+            : dialog?.kind === "provisioned"
+              ? "Đã cấp tài khoản đối tác"
+              : dialog?.kind === "rotate"
+                ? "Cấp lại mã kích hoạt"
+                : dialog?.kind === "reset-password"
+                  ? "Đặt lại mật khẩu đối tác"
+                  : dialog?.result.title ?? ""
         }
         description={`${displayName} (${partnerCode})`}
       >
-        {dialog?.kind === "issued" ? (
+        {dialog?.kind === "provisioned" ? (
+          <div className="space-y-4">
+            <Alert tone="info" title="Tài khoản đã kích hoạt và sẵn sàng đăng nhập">
+              <p>
+                Đối tác có thể đăng nhập ngay tại màn hình đăng nhập bằng cách chọn nút{" "}
+                <span className="font-semibold">Vendor/CTV</span>, nhập mã đăng nhập dưới đây và mật khẩu mặc định ban đầu.
+              </p>
+            </Alert>
+
+            <div className="space-y-2 rounded-lg border border-border bg-surface-muted p-3.5 text-sm">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-muted">Mã đăng nhập</span>
+                <div className="flex items-center gap-2">
+                  <span className="font-mono font-semibold text-foreground">
+                    {dialog.result.canonicalCode}
+                  </span>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => void copyActivationCode(dialog.result.canonicalCode)}
+                  >
+                    {copied ? <Check aria-hidden className="h-3.5 w-3.5" /> : <Copy aria-hidden className="h-3.5 w-3.5" />}
+                    {copied ? "Đã chép" : "Sao chép"}
+                  </Button>
+                </div>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-muted">Trạng thái</span>
+                <span className="font-medium text-status-success-text">Đang hoạt động</span>
+              </div>
+            </div>
+
+            <div className="flex justify-end border-t border-border pt-3">
+              <Button type="button" variant="primary" onClick={closeDialog}>
+                Đóng
+              </Button>
+            </div>
+          </div>
+        ) : dialog?.kind === "issued" ? (
           <div className="space-y-4">
             <Alert tone="info" title="Mã kích hoạt chỉ hiển thị một lần">
               <p>
@@ -580,7 +649,7 @@ export function PartnerAccountCatalogCell({
           >
             <p className="text-sm text-muted">
               {dialog.kind === "provision"
-                ? "Hệ thống sẽ tạo tài khoản đăng nhập cho đối tác ở trạng thái chờ kích hoạt và sinh mã kích hoạt một lần (hiệu lực 7 ngày)."
+                ? "Hệ thống sẽ tạo và liên kết tài khoản đăng nhập cho đối tác ở trạng thái đang hoạt động để đối tác đăng nhập trực tiếp bằng mã đối tác và mật khẩu mặc định."
                 : "Mã kích hoạt cũ sẽ bị thu hồi ngay lập tức và thay thế bằng mã kích hoạt một lần mới."}
             </p>
             <label className="flex flex-col gap-1 text-sm font-medium">

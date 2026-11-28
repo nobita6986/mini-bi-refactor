@@ -4,6 +4,7 @@ import test from "node:test";
 import {
   SAFE_PARTNER_DESTINATIONS,
   authUiErrorMessage,
+  authUiLoginErrorMessage,
   resolvePostLoginDestination,
   resolveSafeAuthDestination,
 } from "./auth-ui.ts";
@@ -38,6 +39,8 @@ test("error-code mapping is sanitized and never echoes raw codes", () => {
   assert.equal(authUiErrorMessage("CSRF_REJECTED").includes("CSRF_REJECTED"), false);
 
   for (const code of [
+    "AUTH_LOGIN_MODE_MISMATCH",
+    "AUTH_RATE_LIMITED",
     "ACCOUNT_PENDING_ACTIVATION",
     "PARTNER_ACTIVATION_INVALID",
     "PARTNER_ACTIVATION_IN_PROGRESS",
@@ -56,6 +59,14 @@ test("error-code mapping is sanitized and never echoes raw codes", () => {
     authUiErrorMessage("PARTNER_PASSWORD_INVALID"),
     "Không được đặt mật khẩu mới trùng mật khẩu khởi tạo mặc định.",
   );
+  assert.equal(
+    authUiLoginErrorMessage("AUTH_INVALID_CREDENTIALS", "hrp"),
+    "Email hoặc mật khẩu không đúng.",
+  );
+  assert.equal(
+    authUiLoginErrorMessage("AUTH_INVALID_CREDENTIALS", "partner"),
+    "Mã Vendor/CTV hoặc mật khẩu không đúng.",
+  );
 });
 
 test("resolvePostLoginDestination separates BI employees and partner accounts safely", () => {
@@ -73,7 +84,7 @@ test("resolvePostLoginDestination separates BI employees and partner accounts sa
   assert.equal(resolvePostLoginDestination({ partner_account: undefined }, "/partner/recruitment"), "/dashboard");
   assert.equal(resolvePostLoginDestination({ ok: true, actor: {} }, "//evil.example"), "/dashboard");
 
-  // Partner with must_change_password=true is forced to /partner/change-password
+  // Voluntary password change: even legacy ACTIVE_MUST_CHANGE_PASSWORD routes directly to portal
   assert.equal(
     resolvePostLoginDestination(
       {
@@ -85,7 +96,20 @@ test("resolvePostLoginDestination separates BI employees and partner accounts sa
       },
       "/partner",
     ),
-    "/partner/change-password",
+    "/partner",
+  );
+  assert.equal(
+    resolvePostLoginDestination(
+      {
+        partner_account: {
+          partner_kind: "VENDOR",
+          account_state: "ACTIVE_MUST_CHANGE_PASSWORD",
+          must_change_password: true,
+        },
+      },
+      null,
+    ),
+    "/partner/recruitment",
   );
 
   // Active VENDOR defaults to /partner/recruitment and allows vendor portal destinations

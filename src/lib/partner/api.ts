@@ -197,7 +197,7 @@ async function resolveAdminPartnerOperator(
 
 async function resolvePortalPartnerActor(
   deps: Pick<PartnerApiDependencies, "resolveSession">,
-  options: { requirePasswordChanged?: boolean; requireVendor?: boolean } = {},
+  options: { requireVendor?: boolean } = {},
 ): Promise<
   | { ok: true; actor: DirectEntryActor }
   | { ok: false; response: Response }
@@ -207,13 +207,6 @@ async function resolvePortalPartnerActor(
   const partner = resolved.actor.partner_account;
   if (!partner) {
     return { ok: false, response: partnerFail("PARTNER_FORBIDDEN", 403) };
-  }
-  if (
-    options.requirePasswordChanged !== false &&
-    (partner.must_change_password ||
-      partner.account_state === "ACTIVE_MUST_CHANGE_PASSWORD")
-  ) {
-    return { ok: false, response: partnerFail("PASSWORD_CHANGE_REQUIRED", 403) };
   }
   if (options.requireVendor && partner.partner_kind !== "VENDOR") {
     return { ok: false, response: partnerFail("PARTNER_FORBIDDEN", 403) };
@@ -501,9 +494,7 @@ export async function handleGetPartnerProfile(
   const guard = checkGuards(request, enabledFlag);
   if (guard) return guard;
 
-  const partner = await resolvePortalPartnerActor(deps, {
-    requirePasswordChanged: false,
-  });
+  const partner = await resolvePortalPartnerActor(deps);
   if (!partner.ok) return partner.response;
 
   const outcome = await deps.repository.getProfile({
@@ -533,9 +524,7 @@ export async function handlePatchPartnerProfile(
   const mismatch = checkIdempotencyHeaderMismatch(request, parsed.value.idempotency_key);
   if (mismatch) return mismatch;
 
-  const partner = await resolvePortalPartnerActor(deps, {
-    requirePasswordChanged: true,
-  });
+  const partner = await resolvePortalPartnerActor(deps);
   if (!partner.ok) return partner.response;
 
   const outcome = await deps.repository.updateProfile({
@@ -568,7 +557,6 @@ export async function handleGetPartnerRecruitmentSummary(
   if (!query.ok) return partnerFail(query.code, query.status);
 
   const partner = await resolvePortalPartnerActor(deps, {
-    requirePasswordChanged: true,
     requireVendor: true,
   });
   if (!partner.ok) return partner.response;
@@ -602,7 +590,6 @@ export async function handleGetPartnerWorkers(
   if (!query.ok) return partnerFail(query.code, query.status);
 
   const partner = await resolvePortalPartnerActor(deps, {
-    requirePasswordChanged: true,
     requireVendor: true,
   });
   if (!partner.ok) return partner.response;

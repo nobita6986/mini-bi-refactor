@@ -711,407 +711,29 @@ describe("Partner Accounts & Vendor Portal — PG18 Integration & Concurrency Su
 
     const v1AuthSub = nextUuid();
     await setup.query("insert into auth.users (id, email) values ($1::uuid, 'vnd01@hrpartner.vn')", [v1AuthSub]);
-    const actCode1 = "ACTIVATE-CODE-ONE-123";
     const v1Fin = await serviceRpc(
       "partner_account_provision_finalize",
-      [OWNER.auth, OWNER.app, "VENDOR", "VND01", v1Begin1.intent_id, v1Begin1.intent_token, v1AuthSub, sha256(actCode1), expiresAt, nextKey("p_f1")],
+      [OWNER.auth, OWNER.app, "VENDOR", "VND01", v1Begin1.intent_id, v1Begin1.intent_token, v1AuthSub, null, null, nextKey("p_f1")],
       ["uuid", "uuid", "text", "text", "uuid", "uuid", "uuid", "text", "timestamptz", "text"],
     );
-    assert.equal(v1Fin.account_state, "PENDING_ACTIVATION");
-    assert.equal(v1Fin.must_change_password, true);
+    assert.equal(v1Fin.account_state, "ACTIVE");
+    assert.equal(v1Fin.must_change_password, false);
+    assert.ok(v1Fin.activated_at);
+    assert.equal(v1Fin.activation_expires_at, null);
     const v1AppUserId = v1Fin.app_user_id;
+    const v1PaId = v1Fin.partner_account_id;
 
-    // Actor resolution before activation: enabled=false & PENDING_ACTIVATION, BI arrays empty
-    const actorBeforeAct = await serviceRpc("direct_entry_resolve_actor_context", [v1AuthSub], ["uuid"]);
-    assert.equal(actorBeforeAct.enabled, false);
-    assert.equal(actorBeforeAct.partner_account.account_state, "PENDING_ACTIVATION");
-    assert.deepEqual(actorBeforeAct.capabilities, []);
-    assert.deepEqual(actorBeforeAct.effective_grants, []);
-    assert.deepEqual(actorBeforeAct.assigned_roles, []);
+    // Actor resolution immediately after provision: enabled=true & ACTIVE, BI arrays empty
+    const actorAfterProvision = await serviceRpc("direct_entry_resolve_actor_context", [v1AuthSub], ["uuid"]);
+    assert.equal(actorAfterProvision.enabled, true);
+    assert.equal(actorAfterProvision.partner_account.account_state, "ACTIVE");
+    assert.equal(actorAfterProvision.partner_account.must_change_password, false);
+    assert.deepEqual(actorAfterProvision.capabilities, []);
+    assert.deepEqual(actorAfterProvision.effective_grants, []);
+    assert.deepEqual(actorAfterProvision.assigned_roles, []);
 
-    // direct_entry_enable_app_user MUST refuse enabling unactivated partner account
-    const { rows: [v1AppRow] } = await setup.query(
-      "select version from public.direct_entry_app_users where app_user_id = $1::uuid",
-      [v1AppUserId],
-    );
-    const enableUnactErr = await tryServiceRpc(
-      "direct_entry_enable_app_user",
-      [OWNER.auth, OWNER.app, v1AppUserId, v1AppRow.version, "Bypass activation", nextKey("en_unact")],
-      ["uuid", "uuid", "uuid", "integer", "text", "text"],
-    );
-    assert.equal(enableUnactErr.ok, false);
-    assert.equal(enableUnactErr.code, "PT409");
-    assert.match(enableUnactErr.message, /PARTNER_ENABLE_REQUIRES_ACTIVATED_ACTIVE_PARTNER/);
-
-    // Deactivating & reactivating an UNACTIVATED vendor keeps app_user enabled=false and PENDING_ACTIVATION
-    await serviceRpc(
-      "direct_entry_create_vendor",
-      [OWNER.auth, OWNER.app, 0, "VND_UNACT", "Unactivated Vendor", "2025-01-01", "Seed", nextKey("v_ua")],
-      ["uuid", "uuid", "integer", "text", "text", "date", "text", "text"],
-    );
-    const uaBeg = await serviceRpc(
-      "partner_account_provision_begin",
-      [OWNER.auth, OWNER.app, "VENDOR", "VND_UNACT", "Provision unact", nextKey("ua_b")],
-      ["uuid", "uuid", "text", "text", "text", "text"],
-    );
-    const uaAuth = nextUuid();
-    await setup.query("insert into auth.users (id, email) values ($1::uuid, 'vnd_unact@hrpartner.vn')", [uaAuth]);
-    const uaFin = await serviceRpc(
-      "partner_account_provision_finalize",
-      [OWNER.auth, OWNER.app, "VENDOR", "VND_UNACT", uaBeg.intent_id, uaBeg.intent_token, uaAuth, sha256("UNACT-CODE-123"), expiresAt, nextKey("ua_f")],
-      ["uuid", "uuid", "text", "text", "uuid", "uuid", "uuid", "text", "timestamptz", "text"],
-    );
-    const deactUa = await serviceRpc(
-      "direct_entry_set_vendor_active",
-      [OWNER.auth, OWNER.app, "VND_UNACT", false, 1, "Deactivate unactivated", nextKey("ua_off")],
-      ["uuid", "uuid", "text", "boolean", "integer", "text", "text"],
-    );
-    assert.equal(deactUa.partner_account.account_state, "PENDING_ACTIVATION");
-    const reactUa = await serviceRpc(
-      "direct_entry_set_vendor_active",
-      [OWNER.auth, OWNER.app, "VND_UNACT", true, deactUa.version, "Reactivate unactivated", nextKey("ua_on")],
-      ["uuid", "uuid", "text", "boolean", "integer", "text", "text"],
-    );
-    assert.equal(reactUa.partner_account.account_state, "PENDING_ACTIVATION");
-    const { rows: [uaUserRow] } = await setup.query(
-      "select enabled from public.direct_entry_app_users where app_user_id = $1::uuid",
-      [uaFin.app_user_id],
-    );
-    assert.equal(uaUserRow.enabled, false, "Reactivating unactivated vendor must NOT enable login");
-
-    // Wrong activation token increments activation_attempts up to 5 and locks further attempts
-    for (let attempt = 1; attempt <= 5; attempt += 1) {
-      const failAct = await serviceRpc(
-        "partner_account_activate_begin",
-        ["VND01", sha256(`WRONG-CODE-${attempt}`), 60],
-        ["text", "text", "integer"],
-      );
-      assert.deepEqual(failAct, { ok: false, error_code: "PARTNER_ACTIVATION_INVALID" });
-    }
-    const { rows: [after5Fails] } = await setup.query(
-      "select activation_attempts from public.partner_accounts where app_user_id = $1::uuid",
-      [v1AppUserId],
-    );
-    assert.equal(after5Fails.activation_attempts, 5);
-
-    // Even the previously valid code is now locked out!
-    const lockedOutRes = await serviceRpc(
-      "partner_account_activate_begin",
-      ["vnd01", sha256(actCode1), 60],
-      ["text", "text", "integer"],
-    );
-    assert.deepEqual(lockedOutRes, { ok: false, error_code: "PARTNER_ACTIVATION_INVALID" });
-
-    // Rotate activation code resets attempts and clears any prior claim
-    const actCode2 = "ACTIVATE-CODE-TWO-456";
-    const rotated = await serviceRpc(
-      "partner_account_rotate_activation_admin",
-      [OWNER.auth, OWNER.app, "VENDOR", "VND01", sha256(actCode2), expiresAt, "Rotate locked activation", nextKey("rot_1")],
-      ["uuid", "uuid", "text", "text", "text", "timestamptz", "text", "text"],
-    );
-    assert.equal(rotated.activation_attempts, 0);
-    const v1PaId = rotated.partner_account_id;
-
-    // 4a. Real PG18 2-connection parallel partner_account_activate_begin:
-    //     only one connection acquires the lease; the concurrent one receives PARTNER_ACTIVATION_IN_PROGRESS
-    const actConnA = await connect(port, "partner-act-race-a");
-    const actConnB = await connect(port, "partner-act-race-b");
-    clients.push(actConnA, actConnB);
-    const [actRaceA, actRaceB] = await Promise.all([
-      serviceRpcOn(actConnA, "partner_account_activate_begin", ["  VND01 ", sha256(actCode2), 60], ["text", "text", "integer"]),
-      serviceRpcOn(actConnB, "partner_account_activate_begin", ["vnd01", sha256(actCode2), 60], ["text", "text", "integer"]),
-    ]);
-    const actWinners = [actRaceA, actRaceB].filter((r) => r.ok === true);
-    const actLosers = [actRaceA, actRaceB].filter((r) => r.ok === false);
-    assert.equal(actWinners.length, 1, "Exactly one concurrent activate_begin must acquire the lease");
-    assert.equal(actLosers.length, 1);
-    assert.equal(actLosers[0].error_code, "PARTNER_ACTIVATION_IN_PROGRESS");
-    assert.deepEqual(actLosers[0].pending_claim, {
-      partner_account_id: v1PaId,
-      claim_id: actWinners[0].claim_id,
-      auth_subject: v1AuthSub,
-      claim_status: "IN_FLIGHT",
-      claim_expired: false,
-    });
-
-    // Even AFTER the 60s lease timestamp expires, activate_begin STILL blocks with claim_expired=true
-    await setup.query(
-      "update public.partner_accounts set activation_claim_expires_at = now() - interval '2 minutes' where partner_account_id = $1::uuid",
-      [v1PaId],
-    );
-    const beginWhileExpiredInFlight = await serviceRpc(
-      "partner_account_activate_begin",
-      ["vnd01", sha256(actCode2), 60],
-      ["text", "text", "integer"],
-    );
-    assert.equal(beginWhileExpiredInFlight.ok, false);
-    assert.equal(beginWhileExpiredInFlight.error_code, "PARTNER_ACTIVATION_IN_PROGRESS");
-    assert.equal(beginWhileExpiredInFlight.pending_claim.claim_id, actWinners[0].claim_id);
-    assert.equal(beginWhileExpiredInFlight.pending_claim.claim_expired, true);
-
-    // During IN_FLIGHT activation, account MUST stay disabled & PENDING_ACTIVATION
-    const actorDuringInFlight = await serviceRpc("direct_entry_resolve_actor_context", [v1AuthSub], ["uuid"]);
-    assert.equal(actorDuringInFlight.enabled, false);
-    assert.equal(actorDuringInFlight.partner_account.account_state, "PENDING_ACTIVATION");
-
-    // 4b. Release with AUTH_FAILED clears claim so another begin succeeds; release with INDETERMINATE keeps locked & blocks blindly retrying
-    const relAuthFailed = await serviceRpc(
-      "partner_account_activate_release",
-      [v1PaId, actWinners[0].claim_id, "AUTH_FAILED"],
-      ["uuid", "uuid", "text"],
-    );
-    assert.deepEqual(relAuthFailed, { ok: true, outcome: "AUTH_FAILED" });
-
-    const beginAfterAuthFail = await serviceRpc(
-      "partner_account_activate_begin",
-      ["vnd01", sha256(actCode2), 60],
-      ["text", "text", "integer"],
-    );
-    assert.equal(beginAfterAuthFail.ok, true);
-
-    const relIndet = await serviceRpc(
-      "partner_account_activate_release",
-      [v1PaId, beginAfterAuthFail.claim_id, "INDETERMINATE"],
-      ["uuid", "uuid", "text"],
-    );
-    assert.deepEqual(relIndet, { ok: true, outcome: "INDETERMINATE" });
-
-    const { rows: [indetRow] } = await setup.query(
-      `select pa.account_state, pa.activation_claim_status, u.enabled
-         from public.partner_accounts pa
-         join public.direct_entry_app_users u on u.app_user_id = pa.app_user_id
-        where pa.partner_account_id = $1::uuid`,
-      [v1PaId],
-    );
-    assert.equal(indetRow.account_state, "PENDING_ACTIVATION");
-    assert.equal(indetRow.activation_claim_status, "INDETERMINATE");
-    assert.equal(indetRow.enabled, false);
-
-    // INDETERMINATE claim blocks activate_begin until caller proves prior Auth finished via AUTH_CONFIRMED_FINISHED
-    const blockedWhileIndet = await serviceRpc(
-      "partner_account_activate_begin",
-      ["vnd01", sha256(actCode2), 60],
-      ["text", "text", "integer"],
-    );
-    assert.equal(blockedWhileIndet.ok, false);
-    assert.equal(blockedWhileIndet.error_code, "PARTNER_ACTIVATION_INDETERMINATE");
-    assert.equal(blockedWhileIndet.pending_claim.claim_id, beginAfterAuthFail.claim_id);
-
-    // Wrong claim_id on AUTH_CONFIRMED_FINISHED must NOT clear the active claim
-    const wrongClaimId = nextUuid();
-    await serviceRpc(
-      "partner_account_activate_release",
-      [v1PaId, wrongClaimId, "AUTH_CONFIRMED_FINISHED"],
-      ["uuid", "uuid", "text"],
-    );
-    const stillBlockedIndet = await serviceRpc(
-      "partner_account_activate_begin",
-      ["vnd01", sha256(actCode2), 60],
-      ["text", "text", "integer"],
-    );
-    assert.equal(stillBlockedIndet.ok, false);
-
-    // Matching claim_id clears the claim so a clean retry can start
-    const relConfirmed = await serviceRpc(
-      "partner_account_activate_release",
-      [v1PaId, beginAfterAuthFail.claim_id, "AUTH_CONFIRMED_FINISHED"],
-      ["uuid", "uuid", "text"],
-    );
-    assert.deepEqual(relConfirmed, { ok: true, outcome: "AUTH_CONFIRMED_FINISHED" });
-
-    const actorDuringIndet = await serviceRpc("direct_entry_resolve_actor_context", [v1AuthSub], ["uuid"]);
-    assert.equal(actorDuringIndet.enabled, false);
-    assert.equal(actorDuringIndet.partner_account.account_state, "PENDING_ACTIVATION");
-
-    // 4c. Mid-flight expired activation code rejects finalize (enabled remains false)
-    const beginBeforeExpiry = await serviceRpc(
-      "partner_account_activate_begin",
-      ["vnd01", sha256(actCode2), 60],
-      ["text", "text", "integer"],
-    );
-    assert.equal(beginBeforeExpiry.ok, true);
-    await setup.query(
-      "update public.partner_accounts set activation_expires_at = now() - interval '1 minute' where partner_account_id = $1::uuid",
-      [v1PaId],
-    );
-    const finExpired = await serviceRpc(
-      "partner_account_activate_finalize",
-      [v1PaId, beginBeforeExpiry.claim_id, sha256(actCode2)],
-      ["uuid", "uuid", "text"],
-    );
-    assert.deepEqual(finExpired, { ok: false, error_code: "PARTNER_ACTIVATION_INVALID" });
-    const { rows: [afterExpFin] } = await setup.query(
-      "select enabled from public.direct_entry_app_users where app_user_id = $1::uuid",
-      [v1AppUserId],
-    );
-    assert.equal(afterExpFin.enabled, false, "Expired finalize must keep enabled=false");
-
-    // 4d. Active/expired/INDETERMINATE activation claim blocks admin rotate AND survives parent Vendor deactivate/reactivate
-    await setup.query(
-      "update public.partner_accounts set activation_expires_at = $2::timestamptz, activation_claim_id = null, activation_claimed_at = null, activation_claim_expires_at = null, activation_claim_status = null where partner_account_id = $1::uuid",
-      [v1PaId, expiresAt],
-    );
-    const beginBeforeRotate = await serviceRpc(
-      "partner_account_activate_begin",
-      ["vnd01", sha256(actCode2), 60],
-      ["text", "text", "integer"],
-    );
-    assert.equal(beginBeforeRotate.ok, true);
-
-    const actCode3 = "ACTIVATE-CODE-THREE-789";
-    const rotateWhileInFlight = await tryServiceRpc(
-      "partner_account_rotate_activation_admin",
-      [OWNER.auth, OWNER.app, "VENDOR", "VND01", sha256(actCode3), expiresAt, "Rotate mid-flight", nextKey("rot_mid_blk")],
-      ["uuid", "uuid", "text", "text", "text", "timestamptz", "text", "text"],
-    );
-    assert.equal(rotateWhileInFlight.ok, false);
-    assert.equal(rotateWhileInFlight.code, "PT409");
-    assert.match(rotateWhileInFlight.message, /PARTNER_ACTIVATION_IN_PROGRESS/);
-    assert.deepEqual(JSON.parse(rotateWhileInFlight.detail), {
-      partner_account_id: v1PaId,
-      claim_id: beginBeforeRotate.claim_id,
-      auth_subject: v1AuthSub,
-      claim_status: "IN_FLIGHT",
-      claim_expired: false,
-    });
-
-    // Even after 60s lease expires OR enters INDETERMINATE, admin rotate remains blocked until AUTH_CONFIRMED_FINISHED
-    await setup.query(
-      "update public.partner_accounts set activation_claim_expires_at = now() - interval '2 minutes', activation_claim_status = 'INDETERMINATE' where partner_account_id = $1::uuid",
-      [v1PaId],
-    );
-    const rotateWhileExpiredIndet = await tryServiceRpc(
-      "partner_account_rotate_activation_admin",
-      [OWNER.auth, OWNER.app, "VENDOR", "VND01", sha256(actCode3), expiresAt, "Rotate expired indet", nextKey("rot_exp_blk")],
-      ["uuid", "uuid", "text", "text", "text", "timestamptz", "text", "text"],
-    );
-    assert.equal(rotateWhileExpiredIndet.ok, false);
-    assert.equal(rotateWhileExpiredIndet.code, "PT409");
-    assert.deepEqual(JSON.parse(rotateWhileExpiredIndet.detail), {
-      partner_account_id: v1PaId,
-      claim_id: beginBeforeRotate.claim_id,
-      auth_subject: v1AuthSub,
-      claim_status: "INDETERMINATE",
-      claim_expired: true,
-    });
-
-    // Deactivating & reactivating a Vendor (VND_LOCK) with an active claim MUST preserve activation_claim_* and keep rotate/begin blocked
-    const vLockCreate = await serviceRpc(
-      "direct_entry_create_vendor",
-      [OWNER.auth, OWNER.app, 0, "VND_LOCK", "Vendor Lock Test", "2025-01-01", "Seed VND_LOCK", nextKey("v_lock")],
-      ["uuid", "uuid", "integer", "text", "text", "date", "text", "text"],
-    );
-    const vLockBeg = await serviceRpc(
-      "partner_account_provision_begin",
-      [OWNER.auth, OWNER.app, "VENDOR", "VND_LOCK", "Provision VND_LOCK", nextKey("vlock_pb")],
-      ["uuid", "uuid", "text", "text", "text", "text"],
-    );
-    const vLockAuth = nextUuid();
-    await setup.query("insert into auth.users (id, email) values ($1::uuid, 'vnd_lock@hrpartner.vn')", [vLockAuth]);
-    const vLockCode = "VND-LOCK-CODE-123";
-    await serviceRpc(
-      "partner_account_provision_finalize",
-      [OWNER.auth, OWNER.app, "VENDOR", "VND_LOCK", vLockBeg.intent_id, vLockBeg.intent_token, vLockAuth, sha256(vLockCode), expiresAt, nextKey("vlock_pf")],
-      ["uuid", "uuid", "text", "text", "uuid", "uuid", "uuid", "text", "timestamptz", "text"],
-    );
-    const vLockActBeg = await serviceRpc(
-      "partner_account_activate_begin",
-      ["vnd_lock", sha256(vLockCode), 60],
-      ["text", "text", "integer"],
-    );
-    assert.equal(vLockActBeg.ok, true);
-
-    const vLockDeact = await serviceRpc(
-      "direct_entry_set_vendor_active",
-      [OWNER.auth, OWNER.app, "VND_LOCK", false, vLockCreate.version, "Deactivate during slow Auth", nextKey("vlock_off")],
-      ["uuid", "uuid", "text", "boolean", "integer", "text", "text"],
-    );
-    assert.equal(vLockDeact.partner_account.account_state, "PENDING_ACTIVATION");
-    const { rows: [vLockClaimAfterDeact] } = await setup.query(
-      "select activation_claim_id, activation_claim_status from public.partner_accounts where partner_account_id = $1::uuid",
-      [vLockActBeg.partner_account_id],
-    );
-    assert.equal(vLockClaimAfterDeact.activation_claim_id, vLockActBeg.claim_id);
-    assert.equal(vLockClaimAfterDeact.activation_claim_status, "IN_FLIGHT");
-
-    const vLockReact = await serviceRpc(
-      "direct_entry_set_vendor_active",
-      [OWNER.auth, OWNER.app, "VND_LOCK", true, vLockDeact.version, "Reactivate during slow Auth", nextKey("vlock_on")],
-      ["uuid", "uuid", "text", "boolean", "integer", "text", "text"],
-    );
-    assert.equal(vLockReact.partner_account.account_state, "PENDING_ACTIVATION");
-    const vLockBeginAfterReact = await serviceRpc(
-      "partner_account_activate_begin",
-      ["vnd_lock", sha256(vLockCode), 60],
-      ["text", "text", "integer"],
-    );
-    assert.equal(vLockBeginAfterReact.ok, false);
-    assert.equal(vLockBeginAfterReact.error_code, "PARTNER_ACTIVATION_IN_PROGRESS");
-    const vLockRotateAfterReact = await tryServiceRpc(
-      "partner_account_rotate_activation_admin",
-      [OWNER.auth, OWNER.app, "VENDOR", "VND_LOCK", sha256("VND-LOCK-CODE-234"), expiresAt, "Rotate blocked while claim held", nextKey("vlock_rot_blk")],
-      ["uuid", "uuid", "text", "text", "text", "timestamptz", "text", "text"],
-    );
-    assert.equal(vLockRotateAfterReact.ok, false);
-    assert.equal(vLockRotateAfterReact.code, "PT409");
-
-    // Once VND01 prior Auth write is confirmed finished, admin rotate succeeds and invalidates old actCode2/claim
-    await serviceRpc(
-      "partner_account_activate_release",
-      [v1PaId, beginBeforeRotate.claim_id, "AUTH_CONFIRMED_FINISHED"],
-      ["uuid", "uuid", "text"],
-    );
-    await serviceRpc(
-      "partner_account_rotate_activation_admin",
-      [OWNER.auth, OWNER.app, "VENDOR", "VND01", sha256(actCode3), expiresAt, "Rotate after confirmed finish", nextKey("rot_mid_ok")],
-      ["uuid", "uuid", "text", "text", "text", "timestamptz", "text", "text"],
-    );
-    const finAfterRotate = await serviceRpc(
-      "partner_account_activate_finalize",
-      [v1PaId, beginBeforeRotate.claim_id, sha256(actCode2)],
-      ["uuid", "uuid", "text"],
-    );
-    assert.deepEqual(finAfterRotate, { ok: false, error_code: "PARTNER_ACTIVATION_INVALID" });
-    const { rows: [afterRotFin] } = await setup.query(
-      "select enabled from public.direct_entry_app_users where app_user_id = $1::uuid",
-      [v1AppUserId],
-    );
-    assert.equal(afterRotFin.enabled, false, "Rotated finalize must keep enabled=false");
-
-    // 4e. Closed-loop activation completion with new rotated code -> ACTIVE & must_change_password=false immediately
-    const actBeginOk = await serviceRpc(
-      "partner_account_activate_begin",
-      ["  VND01 ", sha256(actCode3), 60],
-      ["text", "text", "integer"],
-    );
-    assert.equal(actBeginOk.ok, true);
-    const actFinOk = await serviceRpc(
-      "partner_account_activate_finalize",
-      [actBeginOk.partner_account_id, actBeginOk.claim_id, sha256(actCode3)],
-      ["uuid", "uuid", "text"],
-    );
-    assert.equal(actFinOk.ok, true);
-    assert.equal(actFinOk.account_state, "ACTIVE");
-    assert.equal(actFinOk.must_change_password, false);
-    assert.ok(actFinOk.activated_at);
-    assert.ok(actFinOk.password_changed_at);
-
-    // Replay of the same activation code (begin or finalize) fails
-    const replayBeginErr = await serviceRpc(
-      "partner_account_activate_begin",
-      ["vnd01", sha256(actCode3), 60],
-      ["text", "text", "integer"],
-    );
-    assert.deepEqual(replayBeginErr, { ok: false, error_code: "PARTNER_ACTIVATION_INVALID" });
-    const replayFinErr = await serviceRpc(
-      "partner_account_activate_finalize",
-      [actBeginOk.partner_account_id, actBeginOk.claim_id, sha256(actCode3)],
-      ["uuid", "uuid", "text"],
-    );
-    assert.deepEqual(replayFinErr, { ok: false, error_code: "PARTNER_ACTIVATION_INVALID" });
-
-    // 4f. Per-session verification (partner_account_verify_session):
-    //     pre-activation session S_OLD stays rejected even AFTER re-login creates S_NEW!
+    // Per-session verification (partner_account_verify_session):
+    // pre-provision session S_OLD stays rejected even AFTER re-login creates S_NEW!
     const oldSessionId = nextUuid();
     const newSessionId = nextUuid();
     const expiredSessionId = nextUuid();
@@ -1122,11 +744,11 @@ describe("Partner Accounts & Vendor Portal — PG18 Integration & Concurrency Su
          ($2::uuid, $5::uuid, $6::timestamptz + interval '1 minute', null),
          ($3::uuid, $5::uuid, $6::timestamptz + interval '1 minute', now() - interval '1 minute'),
          ($4::uuid, $7::uuid, $6::timestamptz + interval '1 minute', null)`,
-      [oldSessionId, newSessionId, expiredSessionId, otherUserSessionId, v1AuthSub, actFinOk.activated_at, OWNER.auth],
+      [oldSessionId, newSessionId, expiredSessionId, otherUserSessionId, v1AuthSub, v1Fin.activated_at, OWNER.auth],
     );
 
     for (const [label, sid] of [
-      ["pre-activation S_OLD even after S_NEW login", oldSessionId],
+      ["pre-provision S_OLD even after S_NEW login", oldSessionId],
       ["expired not_after session", expiredSessionId],
       ["another user's session_id", otherUserSessionId],
       ["non-existent session_id", nextUuid()],
@@ -1154,46 +776,16 @@ describe("Partner Accounts & Vendor Portal — PG18 Integration & Concurrency Su
     );
     assert.deepEqual(employeeSessionCheck, { ok: true, is_partner: false });
 
-    // Legacy ACTIVE_MUST_CHANGE_PASSWORD gate regression: when must_change_password=true, profile read works
-    // while mutations & vendor reads reject with PARTNER_PASSWORD_CHANGE_REQUIRED until partner_account_mark_password_changed
-    await setup.query(
-      `update public.partner_accounts
-          set account_state = 'ACTIVE_MUST_CHANGE_PASSWORD',
-              must_change_password = true,
-              password_changed_at = null,
-              version = version + 1
-        where partner_account_id = $1::uuid`,
-      [v1PaId],
-    );
-    const profilePreChange = await serviceRpc(
+    // Immediate portal access without mandatory password change (voluntary password change works anytime)
+    const profileImmediate = await serviceRpc(
       "partner_portal_get_profile",
       [v1AuthSub, v1AppUserId],
       ["uuid", "uuid"],
     );
-    assert.equal(profilePreChange.must_change_password, true);
+    assert.equal(profileImmediate.must_change_password, false);
+    assert.equal(profileImmediate.password_changed_at, null);
 
-    for (const [fn, args, casts] of [
-      ["partner_portal_update_profile", [v1AuthSub, v1AppUserId, "Vendor 01 Edit", "Addr", "0901234567", 1, nextKey("pre_up")], ["uuid", "uuid", "text", "text", "text", "integer", "text"]],
-      ["partner_vendor_recruitment_summary", [v1AuthSub, v1AppUserId, null, null, null, "month"], ["uuid", "uuid", "date", "date", "text", "text"]],
-      ["partner_vendor_list_workers", [v1AuthSub, v1AppUserId, null, null, null, null, 1, 25], ["uuid", "uuid", "text", "text", "date", "date", "integer", "integer"]],
-    ]) {
-      const err = await tryServiceRpc(fn, args, casts);
-      assert.equal(err.ok, false, `${fn} must reject before password change`);
-      assert.equal(err.code, "42501");
-      assert.match(err.message, /PARTNER_PASSWORD_CHANGE_REQUIRED/);
-    }
-
-    // Mark password changed -> unlocks portal
-    const marked = await serviceRpc(
-      "partner_account_mark_password_changed",
-      [v1AuthSub, v1AppUserId],
-      ["uuid", "uuid"],
-    );
-    assert.equal(marked.account_state, "ACTIVE");
-    assert.equal(marked.must_change_password, false);
-    assert.ok(marked.password_changed_at);
-
-    // Self-edit profile syncs display_name to direct_entry_app_users and keeps code immutable
+    // Self-edit profile works IMMEDIATELY after provisioning, syncs display_name & keeps code immutable
     const selfUpdated = await serviceRpc(
       "partner_portal_update_profile",
       [v1AuthSub, v1AppUserId, "Vendor 01 Tự Cập Nhật", "99 Hai Bà Trưng", "0909888777", 1, nextKey("self_up")],
@@ -1204,6 +796,161 @@ describe("Partner Accounts & Vendor Portal — PG18 Integration & Concurrency Su
     assert.equal(selfUpdated.phone, "0909888777");
     assert.equal(selfUpdated.code, "VND01");
     assert.equal(selfUpdated.version, 2);
+
+    // Voluntary password change updates password_changed_at and records audit event
+    const markedVoluntary = await serviceRpc(
+      "partner_account_mark_password_changed",
+      [v1AuthSub, v1AppUserId],
+      ["uuid", "uuid"],
+    );
+    assert.equal(markedVoluntary.account_state, "ACTIVE");
+    assert.equal(markedVoluntary.must_change_password, false);
+    assert.ok(markedVoluntary.password_changed_at);
+
+    // Legacy ACTIVE_MUST_CHANGE_PASSWORD rows remain allowed in portal too (voluntary password change)
+    await setup.query(
+      `update public.partner_accounts
+          set account_state = 'ACTIVE_MUST_CHANGE_PASSWORD',
+              must_change_password = true,
+              password_changed_at = null,
+              version = version + 1
+        where partner_account_id = $1::uuid`,
+      [v1PaId],
+    );
+    const immediateVendorSumPreChange = await serviceRpc(
+      "partner_vendor_recruitment_summary",
+      [v1AuthSub, v1AppUserId, null, null, null, "month"],
+      ["uuid", "uuid", "date", "date", "text", "text"],
+    );
+    assert.equal(immediateVendorSumPreChange.vendor_id, "VND01");
+    const markedLegacy = await serviceRpc(
+      "partner_account_mark_password_changed",
+      [v1AuthSub, v1AppUserId],
+      ["uuid", "uuid"],
+    );
+    assert.equal(markedLegacy.account_state, "ACTIVE");
+    assert.equal(markedLegacy.must_change_password, false);
+    assert.ok(markedLegacy.password_changed_at);
+
+    // Legacy PENDING_ACTIVATION reconciliation coverage (explicitly seeded legacy pre-migration state):
+    // verifies direct_entry_enable_app_user guard, lockout/rotate, parallel activate_begin & claim preservation.
+    const actCode1 = "ACTIVATE-CODE-ONE-123";
+    await serviceRpc(
+      "direct_entry_create_vendor",
+      [OWNER.auth, OWNER.app, 0, "VND_LEGACY", "Legacy Pending Vendor", "2025-01-01", "Seed legacy", nextKey("v_leg")],
+      ["uuid", "uuid", "integer", "text", "text", "date", "text", "text"],
+    );
+    const legBeg = await serviceRpc(
+      "partner_account_provision_begin",
+      [OWNER.auth, OWNER.app, "VENDOR", "VND_LEGACY", "Provision legacy", nextKey("leg_b")],
+      ["uuid", "uuid", "text", "text", "text", "text"],
+    );
+    const legAuthSub = nextUuid();
+    await setup.query("insert into auth.users (id, email) values ($1::uuid, 'vnd_legacy@hrpartner.vn')", [legAuthSub]);
+    const legFin = await serviceRpc(
+      "partner_account_provision_finalize",
+      [OWNER.auth, OWNER.app, "VENDOR", "VND_LEGACY", legBeg.intent_id, legBeg.intent_token, legAuthSub, null, null, nextKey("leg_f")],
+      ["uuid", "uuid", "text", "text", "uuid", "uuid", "uuid", "text", "timestamptz", "text"],
+    );
+    const legAppUserId = legFin.app_user_id;
+    await setup.query("update public.direct_entry_app_users set enabled = false where app_user_id = $1::uuid", [legAppUserId]);
+    await setup.query(
+      `update public.partner_accounts
+          set account_state = 'PENDING_ACTIVATION',
+              activated_at = null,
+              must_change_password = true,
+              activation_code_hash = $2,
+              activation_expires_at = $3::timestamptz,
+              activation_attempts = 0
+        where partner_account_id = $1::uuid`,
+      [legFin.partner_account_id, sha256(actCode1), expiresAt],
+    );
+
+    const { rows: [legAppRow] } = await setup.query(
+      "select version from public.direct_entry_app_users where app_user_id = $1::uuid",
+      [legAppUserId],
+    );
+    const enableUnactErr = await tryServiceRpc(
+      "direct_entry_enable_app_user",
+      [OWNER.auth, OWNER.app, legAppUserId, legAppRow.version, "Bypass activation", nextKey("en_unact")],
+      ["uuid", "uuid", "uuid", "integer", "text", "text"],
+    );
+    assert.equal(enableUnactErr.ok, false);
+    assert.equal(enableUnactErr.code, "PT409");
+    assert.match(enableUnactErr.message, /PARTNER_ENABLE_REQUIRES_ACTIVATED_ACTIVE_PARTNER/);
+
+    for (let attempt = 1; attempt <= 5; attempt += 1) {
+      const failAct = await serviceRpc(
+        "partner_account_activate_begin",
+        ["VND_LEGACY", sha256(`WRONG-CODE-${attempt}`), 60],
+        ["text", "text", "integer"],
+      );
+      assert.deepEqual(failAct, { ok: false, error_code: "PARTNER_ACTIVATION_INVALID" });
+    }
+    const lockedOutRes = await serviceRpc(
+      "partner_account_activate_begin",
+      ["vnd_legacy", sha256(actCode1), 60],
+      ["text", "text", "integer"],
+    );
+    assert.deepEqual(lockedOutRes, { ok: false, error_code: "PARTNER_ACTIVATION_INVALID" });
+
+    const actCode2 = "ACTIVATE-CODE-TWO-456";
+    const rotated = await serviceRpc(
+      "partner_account_rotate_activation_admin",
+      [OWNER.auth, OWNER.app, "VENDOR", "VND_LEGACY", sha256(actCode2), expiresAt, "Rotate locked activation", nextKey("rot_1")],
+      ["uuid", "uuid", "text", "text", "text", "timestamptz", "text", "text"],
+    );
+    assert.equal(rotated.activation_attempts, 0);
+    const legPaId = rotated.partner_account_id;
+
+    const actConnA = await connect(port, "partner-act-race-a");
+    const actConnB = await connect(port, "partner-act-race-b");
+    clients.push(actConnA, actConnB);
+    const [actRaceA, actRaceB] = await Promise.all([
+      serviceRpcOn(actConnA, "partner_account_activate_begin", ["  VND_LEGACY ", sha256(actCode2), 60], ["text", "text", "integer"]),
+      serviceRpcOn(actConnB, "partner_account_activate_begin", ["vnd_legacy", sha256(actCode2), 60], ["text", "text", "integer"]),
+    ]);
+    const actWinners = [actRaceA, actRaceB].filter((r) => r.ok === true);
+    const actLosers = [actRaceA, actRaceB].filter((r) => r.ok === false);
+    assert.equal(actWinners.length, 1);
+    assert.equal(actLosers.length, 1);
+    assert.equal(actLosers[0].error_code, "PARTNER_ACTIVATION_IN_PROGRESS");
+
+    await serviceRpc(
+      "partner_account_activate_release",
+      [legPaId, actWinners[0].claim_id, "AUTH_FAILED"],
+      ["uuid", "uuid", "text"],
+    );
+    const legActBeg = await serviceRpc(
+      "partner_account_activate_begin",
+      ["vnd_legacy", sha256(actCode2), 60],
+      ["text", "text", "integer"],
+    );
+    assert.equal(legActBeg.ok, true);
+
+    // Deactivating & reactivating VND_LEGACY while IN_FLIGHT claim is held preserves activation_claim_*
+    const legDeact = await serviceRpc(
+      "direct_entry_set_vendor_active",
+      [OWNER.auth, OWNER.app, "VND_LEGACY", false, 1, "Deactivate legacy claim", nextKey("leg_off")],
+      ["uuid", "uuid", "text", "boolean", "integer", "text", "text"],
+    );
+    assert.equal(legDeact.partner_account.account_state, "PENDING_ACTIVATION");
+    const legReact = await serviceRpc(
+      "direct_entry_set_vendor_active",
+      [OWNER.auth, OWNER.app, "VND_LEGACY", true, legDeact.version, "Reactivate legacy claim", nextKey("leg_on")],
+      ["uuid", "uuid", "text", "boolean", "integer", "text", "text"],
+    );
+    assert.equal(legReact.partner_account.account_state, "PENDING_ACTIVATION");
+    const legFinOk = await serviceRpc(
+      "partner_account_activate_finalize",
+      [legPaId, legActBeg.claim_id, sha256(actCode2)],
+      ["uuid", "uuid", "text"],
+    );
+    assert.equal(legFinOk.ok, true);
+    assert.equal(legFinOk.account_state, "ACTIVE");
+    assert.equal(legFinOk.must_change_password, false);
+
+    // Resume into V1 display_name sync check:
 
     const { rows: [syncedUser1] } = await setup.query(
       "select display_name from public.direct_entry_app_users where app_user_id = $1::uuid",
@@ -1310,7 +1057,7 @@ describe("Partner Accounts & Vendor Portal — PG18 Integration & Concurrency Su
     assert.equal(resolvedReactivated.enabled, true);
     assert.equal(resolvedReactivated.partner_account.account_state, "ACTIVE");
 
-    // Provision, activate, mark password changed, deactivate & reactivate Collaborator (ctv_01)
+    // Provision Collaborator (ctv_01) -> directly ACTIVE, immediately editable profile, deactivate & reactivate
     const cBeg = await serviceRpc(
       "partner_account_provision_begin",
       [OWNER.auth, OWNER.app, "COLLABORATOR", "ctv_01", "Provision ctv_01", nextKey("c_b1")],
@@ -1318,64 +1065,26 @@ describe("Partner Accounts & Vendor Portal — PG18 Integration & Concurrency Su
     );
     const cAuthSub = nextUuid();
     await setup.query("insert into auth.users (id, email) values ($1::uuid, 'ctv_01@hrpartner.vn')", [cAuthSub]);
-    const cCode = "CTV-ACTIVATE-789";
     const cFin = await serviceRpc(
       "partner_account_provision_finalize",
-      [OWNER.auth, OWNER.app, "COLLABORATOR", "ctv_01", cBeg.intent_id, cBeg.intent_token, cAuthSub, sha256(cCode), expiresAt, nextKey("c_f1")],
+      [OWNER.auth, OWNER.app, "COLLABORATOR", "ctv_01", cBeg.intent_id, cBeg.intent_token, cAuthSub, null, null, nextKey("c_f1")],
       ["uuid", "uuid", "text", "text", "uuid", "uuid", "uuid", "text", "timestamptz", "text"],
     );
-    const cActBeg = await serviceRpc(
-      "partner_account_activate_begin",
-      ["ctv_01", sha256(cCode), 60],
-      ["text", "text", "integer"],
-    );
-    assert.equal(cActBeg.ok, true);
+    assert.equal(cFin.account_state, "ACTIVE");
+    assert.equal(cFin.must_change_password, false);
+    assert.ok(cFin.activated_at);
 
-    // Deactivating & reactivating Collaborator with an active claim preserves the claim lock
-    const cPreDeact = await serviceRpc(
-      "direct_entry_set_collaborator_active",
-      [OWNER.auth, OWNER.app, "ctv_01", false, 1, "Deactivate ctv_01 during slow Auth", nextKey("c_pre_off")],
-      ["uuid", "uuid", "text", "boolean", "integer", "text", "text"],
+    const cProf = await serviceRpc(
+      "partner_portal_get_profile",
+      [cAuthSub, cFin.app_user_id],
+      ["uuid", "uuid"],
     );
-    assert.equal(cPreDeact.partner_account.account_state, "PENDING_ACTIVATION");
-    const { rows: [cClaimAfterDeact] } = await setup.query(
-      "select activation_claim_id, activation_claim_status from public.partner_accounts where partner_account_id = $1::uuid",
-      [cActBeg.partner_account_id],
-    );
-    assert.equal(cClaimAfterDeact.activation_claim_id, cActBeg.claim_id);
-    assert.equal(cClaimAfterDeact.activation_claim_status, "IN_FLIGHT");
+    assert.equal(cProf.code, "ctv_01");
+    assert.equal(cProf.account_state, "ACTIVE");
 
-    const cPreReact = await serviceRpc(
-      "direct_entry_set_collaborator_active",
-      [OWNER.auth, OWNER.app, "ctv_01", true, cPreDeact.version, "Reactivate ctv_01 during slow Auth", nextKey("c_pre_on")],
-      ["uuid", "uuid", "text", "boolean", "integer", "text", "text"],
-    );
-    const cBlockedBegin = await serviceRpc(
-      "partner_account_activate_begin",
-      ["ctv_01", sha256(cCode), 60],
-      ["text", "text", "integer"],
-    );
-    assert.equal(cBlockedBegin.ok, false);
-    assert.equal(cBlockedBegin.error_code, "PARTNER_ACTIVATION_IN_PROGRESS");
-    const cBlockedRotate = await tryServiceRpc(
-      "partner_account_rotate_activation_admin",
-      [OWNER.auth, OWNER.app, "COLLABORATOR", "ctv_01", sha256("CTV-ACTIVATE-999"), expiresAt, "Rotate ctv_01 blocked", nextKey("c_rot_blk")],
-      ["uuid", "uuid", "text", "text", "text", "timestamptz", "text", "text"],
-    );
-    assert.equal(cBlockedRotate.ok, false);
-    assert.equal(cBlockedRotate.code, "PT409");
-
-    const cActFin = await serviceRpc(
-      "partner_account_activate_finalize",
-      [cActBeg.partner_account_id, cActBeg.claim_id, sha256(cCode)],
-      ["uuid", "uuid", "text"],
-    );
-    assert.equal(cActFin.ok, true);
-    assert.equal(cActFin.account_state, "ACTIVE");
-    assert.equal(cActFin.must_change_password, false);
     const cDeact = await serviceRpc(
       "direct_entry_set_collaborator_active",
-      [OWNER.auth, OWNER.app, "ctv_01", false, cPreReact.version, "Suspend ctv_01", nextKey("c_off")],
+      [OWNER.auth, OWNER.app, "ctv_01", false, 1, "Suspend ctv_01", nextKey("c_off")],
       ["uuid", "uuid", "text", "boolean", "integer", "text", "text"],
     );
     assert.equal(cDeact.partner_account.account_state, "SUSPENDED");
@@ -1389,8 +1098,6 @@ describe("Partner Accounts & Vendor Portal — PG18 Integration & Concurrency Su
   });
 
   it("5. Two-Vendor same-project scoping, exclusions, strict 7-field zero-PII worker rows & CTV/BI fail-closed", async () => {
-    const expiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
-
     async function provisionActiveVendor(code, name) {
       const v = await serviceRpc(
         "direct_entry_create_vendor",
@@ -1407,24 +1114,13 @@ describe("Partner Accounts & Vendor Portal — PG18 Integration & Concurrency Su
         authSub,
         `${code.toLowerCase()}@hrpartner.vn`,
       ]);
-      const actCode = `ACT-${code}-SECRET`;
       const fin = await serviceRpc(
         "partner_account_provision_finalize",
-        [OWNER.auth, OWNER.app, "VENDOR", code, beg.intent_id, beg.intent_token, authSub, sha256(actCode), expiresAt, nextKey(`pf_${code}`)],
+        [OWNER.auth, OWNER.app, "VENDOR", code, beg.intent_id, beg.intent_token, authSub, null, null, nextKey(`pf_${code}`)],
         ["uuid", "uuid", "text", "text", "uuid", "uuid", "uuid", "text", "timestamptz", "text"],
       );
-      const actBeg = await serviceRpc(
-        "partner_account_activate_begin",
-        [code, sha256(actCode), 60],
-        ["text", "text", "integer"],
-      );
-      assert.equal(actBeg.ok, true);
-      const actFin = await serviceRpc(
-        "partner_account_activate_finalize",
-        [actBeg.partner_account_id, actBeg.claim_id, sha256(actCode)],
-        ["uuid", "uuid", "text"],
-      );
-      assert.equal(actFin.ok, true);
+      assert.equal(fin.account_state, "ACTIVE");
+      assert.equal(fin.must_change_password, false);
       return {
         vendor_id: v.vendor_id,
         recruiter_id: v.recruiter_id,

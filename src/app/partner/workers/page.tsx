@@ -35,16 +35,14 @@ export default async function PartnerWorkersPage({
     case "REDIRECT_LOGIN":
       redirect("/login?next=/partner/workers");
     case "ACCOUNT_PENDING_ACTIVATION":
-      redirect("/activate");
     case "ACCOUNT_UNAVAILABLE":
       return <AccountUnavailable />;
     case "TEMPORARY_UNAVAILABLE":
       return <TemporaryUnavailable />;
     case "PASSWORD_CHANGE_REQUIRED":
-      redirect("/partner/change-password");
-    case "PARTNER_FORBIDDEN":
-      return <AccessDenied />;
     case "ALLOW":
       return <VendorWorkersView initialProjectId={initialProjectId} />;
+    case "PARTNER_FORBIDDEN":
+      return <AccessDenied />;
   }
 }

@@ -23,7 +23,6 @@ export default async function PartnerPortalHomePage() {
     case "REDIRECT_LOGIN":
       redirect("/login?next=/partner");
     case "ACCOUNT_PENDING_ACTIVATION":
-      redirect("/activate");
     case "ACCOUNT_UNAVAILABLE":
       return <AccountUnavailable />;
     case "TEMPORARY_UNAVAILABLE":
@@ -34,12 +33,6 @@ export default async function PartnerPortalHomePage() {
       const partner = actor?.ok ? actor.actor.partner_account : undefined;
       if (!partner) {
         redirect("/dashboard");
-      }
-      if (
-        partner.must_change_password ||
-        partner.account_state === "ACTIVE_MUST_CHANGE_PASSWORD"
-      ) {
-        redirect("/partner/change-password");
       }
       if (partner.partner_kind === "VENDOR") {
         redirect("/partner/recruitment");

@@ -11,22 +11,35 @@ const gate = source("./login-gate.tsx");
 const control = source("../app-shell/user-session-control.tsx");
 const page = source("../../app/login/page.tsx");
 
-test("login form: native form, mot POST, identifier trim, password khong trim", () => {
+test("login form: native form, 3 mode buttons (HRP default, Vendor/CTV, NLĐ disabled), single POST", () => {
   assert.match(form, /<form onSubmit=/);
   assert.match(form, /\/api\/auth\/login/);
   assert.match(form, /method: "POST"/);
   assert.equal((form.match(/fetch\(/g) ?? []).length, 1);
-  assert.match(form, /identifier\.trim\(\), password/);
-  assert.match(form, /Mã đăng nhập hoặc Email/);
-  assert.match(form, /href="\/activate"/);
-  assert.match(form, /Kích hoạt tài khoản Vendor\/CTV lần đầu/);
+  assert.match(form, /useState<LoginMode>\("hrp"\)/);
+
+  // Exact button order on top of the form: HRP -> Vendor/CTV -> NLĐ (disabled)
+  const hrpIdx = form.indexOf(">\n          HRP\n");
+  const partnerIdx = form.indexOf(">\n          Vendor/CTV\n");
+  const nldIdx = form.indexOf(">\n          NLĐ\n");
+  assert.ok(hrpIdx > -1 && partnerIdx > hrpIdx && nldIdx > partnerIdx, "mode buttons must stay in order HRP -> Vendor/CTV -> NLĐ");
+
+  assert.match(form, /aria-pressed=\{loginMode === "hrp"\}/);
+  assert.match(form, /aria-pressed=\{loginMode === "partner"\}/);
+  assert.match(form, /disabled[\s\S]{0,180}aria-disabled="true"[\s\S]{0,180}NLĐ/);
+  assert.match(form, /loginMode === "partner" \? "Mã Vendor\/CTV" : "Mã đăng nhập hoặc Email"/);
+  assert.match(form, /login_mode: loginMode/);
+  assert.match(form, /identifier\.trim\(\)/);
   assert.match(form, /resolvePostLoginDestination/);
   assert.match(form, /type="text"/);
   assert.match(form, /type=\{showPassword \? "text" : "password"\}/);
+  assert.match(form, /aria-pressed=\{showPassword\}/);
   assert.match(form, /aria-label=\{showPassword \? "Ẩn mật khẩu" : "Hiện mật khẩu"\}/);
   assert.match(form, /autoComplete="username"/);
   assert.match(form, /autoComplete="current-password"/);
+  assert.match(form, /autoCorrect="off"/);
   assert.match(form, /spellCheck=\{false\}/);
+  assert.doesNotMatch(form, /\/activate/);
 });
 
 test("login form: chan double submit, xoa password sau loi, khong luu tru/credential", () => {
@@ -39,13 +52,13 @@ test("login form: chan double submit, xoa password sau loi, khong luu tru/creden
   assert.doesNotMatch(form + gate, /app_user_id|auth_subject|capabilit|scope_kind|self_recruiter/);
 });
 
-test("login gate: session goi mot lan, safe redirect, khong auto-loop", () => {
+test("login gate: session goi mot lan, safe redirect, khong auto-loop, khong link /activate", () => {
   assert.match(gate, /\/api\/auth\/session/);
   assert.equal((gate.match(/fetch\("\/api\/auth\/session"/g) ?? []).length, 1);
   assert.match(gate, /resolveSafeAuthDestination\(searchParams\.get\("next"\)\)/);
   assert.match(gate, /resolvePostLoginDestination/);
   assert.match(gate, /ACCOUNT_PENDING_ACTIVATION/);
-  assert.match(gate, /href="\/activate"/);
+  assert.doesNotMatch(gate, /href="\/activate"/);
   assert.match(gate, /router\.replace\(destination\)/);
   assert.match(gate, /res\.status === 401/);
   assert.match(gate, /res\.status === 403/);

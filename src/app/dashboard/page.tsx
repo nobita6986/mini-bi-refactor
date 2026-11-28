@@ -65,12 +65,7 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
     return <TemporaryUnavailable />;
   }
   if (actor.actor.partner_account) {
-    redirect(
-      actor.actor.partner_account.must_change_password ||
-        actor.actor.partner_account.account_state === "ACTIVE_MUST_CHANGE_PASSWORD"
-        ? "/partner/change-password"
-        : "/partner",
-    );
+    redirect("/partner");
   }
 
   const params = await searchParams;

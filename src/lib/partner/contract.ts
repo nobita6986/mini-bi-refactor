@@ -604,7 +604,8 @@ export type PartnerProvisionFinalizeData = {
   app_user_id: string;
   auth_subject: string;
   account_state: PartnerAccountState;
-  activation_expires_at: string;
+  activated_at: string | null;
+  activation_expires_at: string | null;
   must_change_password: boolean;
   version: number;
   revision_id: string;
@@ -935,6 +936,9 @@ export function projectProvisionFinalize(raw: unknown): PartnerProvisionFinalize
   const partner_kind = partnerKindVal(raw.partner_kind);
   const account_state = accountStateVal(raw.account_state);
   const version = nonNegInt(raw.version);
+  const activation_expires_at =
+    raw.activation_expires_at === undefined ? null : nullableStr(raw.activation_expires_at);
+  const activated_at = raw.activated_at === undefined ? null : nullableStr(raw.activated_at);
   if (
     !isUuid(raw.partner_account_id) ||
     !partner_kind ||
@@ -944,7 +948,8 @@ export function projectProvisionFinalize(raw: unknown): PartnerProvisionFinalize
     !isUuid(raw.app_user_id) ||
     !isUuid(raw.auth_subject) ||
     !account_state ||
-    !nonEmptyStr(raw.activation_expires_at) ||
+    activated_at === undefined ||
+    activation_expires_at === undefined ||
     typeof raw.must_change_password !== "boolean" ||
     version === null ||
     !isUuid(raw.revision_id) ||
@@ -961,7 +966,8 @@ export function projectProvisionFinalize(raw: unknown): PartnerProvisionFinalize
     app_user_id: raw.app_user_id,
     auth_subject: raw.auth_subject,
     account_state,
-    activation_expires_at: raw.activation_expires_at as string,
+    activated_at,
+    activation_expires_at,
     must_change_password: raw.must_change_password,
     version,
     revision_id: raw.revision_id,

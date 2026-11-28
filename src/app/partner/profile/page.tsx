@@ -26,16 +26,14 @@ export default async function PartnerProfilePage() {
     case "REDIRECT_LOGIN":
       redirect("/login?next=/partner/profile");
     case "ACCOUNT_PENDING_ACTIVATION":
-      redirect("/activate");
     case "ACCOUNT_UNAVAILABLE":
       return <AccountUnavailable />;
     case "TEMPORARY_UNAVAILABLE":
       return <TemporaryUnavailable />;
     case "PASSWORD_CHANGE_REQUIRED":
-      redirect("/partner/change-password");
-    case "PARTNER_FORBIDDEN":
-      return <AccessDenied />;
     case "ALLOW":
       return <PartnerProfileView />;
+    case "PARTNER_FORBIDDEN":
+      return <AccessDenied />;
   }
 }

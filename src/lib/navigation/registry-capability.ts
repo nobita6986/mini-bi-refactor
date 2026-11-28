@@ -577,16 +577,12 @@ export const vendorReferrerNavPredicate: NavCapabilityPredicate = (actor) =>
 export const hasVendorReferrerManageCapability: NavCapabilityPredicate = (actor) =>
   hasNavAllCapability(actor, "vendor_referrer_manage");
 
-/** Partner Portal predicates: isolated strictly to partner accounts that completed initial password change. */
+/** Partner Portal predicates: isolated strictly to partner accounts (voluntary password change). */
 export const partnerVendorNavPredicate: NavCapabilityPredicate = (actor) =>
-  Boolean(
-    actor.partner_account &&
-    !actor.partner_account.must_change_password &&
-    actor.partner_account.partner_kind === "VENDOR",
-  );
+  Boolean(actor.partner_account && actor.partner_account.partner_kind === "VENDOR");
 
 export const partnerPortalNavPredicate: NavCapabilityPredicate = (actor) =>
-  Boolean(actor.partner_account && !actor.partner_account.must_change_password);
+  Boolean(actor.partner_account);
 
 const PARTNER_NAV_CAPABILITY_KEYS = new Set([
   "partner_vendor",
@@ -648,12 +644,8 @@ export function decideNavEntryVisibility(input: {
   if (input.actor === null) {
     return input.capabilityKey === "any";
   }
-  // Partner accounts NEVER see BI internal navigation entries, and when
-  // must_change_password === true ALL nav entries are hidden.
+  // Partner accounts NEVER see BI internal navigation entries.
   if (input.actor.partner_account) {
-    if (input.actor.partner_account.must_change_password) {
-      return false;
-    }
     if (!PARTNER_NAV_CAPABILITY_KEYS.has(input.capabilityKey)) {
       return false;
     }

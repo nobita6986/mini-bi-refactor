@@ -41,13 +41,6 @@ export function decidePartnerPortalPageAccess(input: {
   if (!partner) {
     return "PARTNER_FORBIDDEN";
   }
-  if (
-    !input.allowMustChangePassword &&
-    (partner.must_change_password ||
-      partner.account_state === "ACTIVE_MUST_CHANGE_PASSWORD")
-  ) {
-    return "PASSWORD_CHANGE_REQUIRED";
-  }
   if (input.requireVendor && partner.partner_kind !== "VENDOR") {
     return "PARTNER_FORBIDDEN";
   }
