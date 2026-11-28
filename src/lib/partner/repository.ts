@@ -91,7 +91,7 @@ export type PartnerRepository = {
   activateRelease(input: {
     partner_account_id: string;
     claim_id: string;
-    outcome: "AUTH_FAILED" | "INDETERMINATE";
+    outcome: "AUTH_FAILED" | "INDETERMINATE" | "AUTH_CONFIRMED_FINISHED";
   }): Promise<PartnerRepoOutcome<PartnerActivateReleaseResult>>;
   markPasswordChanged(input: {
     auth_subject: string;

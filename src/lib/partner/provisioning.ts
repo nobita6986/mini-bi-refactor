@@ -230,7 +230,11 @@ export async function rotatePartnerActivationCode(
   };
 }
 
-export type PartnerActivationAuth = Pick<AccountOperationAuth, "resetAuthPassword">;
+export type PartnerActivationAuth = Pick<AccountOperationAuth, "resetAuthPassword"> & {
+  readPartnerActivationClaim?: NonNullable<AccountOperationAuth["readPartnerActivationClaim"]>;
+};
+
+const inFlightActivationAuthBySubject = new Set<string>();
 
 export type ActivatePartnerOutcome =
   | {
@@ -251,8 +255,9 @@ export async function activatePartnerAccount(
   }
 
   const activation_code_hash = hashPartnerActivationCode(input.activation_code.trim());
-  const began = await deps.repository.activateBegin({
-    username: input.code.trim().toLowerCase(),
+  const username = input.code.trim().toLowerCase();
+  let began = await deps.repository.activateBegin({
+    username,
     activation_code_hash,
     lease_seconds: 60,
   });
@@ -261,19 +266,66 @@ export async function activatePartnerAccount(
     return { ok: false, code: began.code };
   }
   if (!began.data.ok) {
-    return { ok: false, code: began.data.error_code };
+    const pending = began.data.pending_claim;
+    if (!pending) {
+      return { ok: false, code: began.data.error_code };
+    }
+    if (inFlightActivationAuthBySubject.has(pending.auth_subject)) {
+      return { ok: false, code: "PARTNER_ACTIVATION_IN_PROGRESS" };
+    }
+    if (
+      (pending.claim_status === "INDETERMINATE" || pending.claim_expired) &&
+      typeof deps.auth.readPartnerActivationClaim === "function"
+    ) {
+      const claimCheck = await deps.auth.readPartnerActivationClaim({
+        auth_subject: pending.auth_subject,
+        claim_id: pending.claim_id,
+      });
+      if (claimCheck.kind !== "applied") {
+        return { ok: false, code: began.data.error_code };
+      }
+      const released = await deps.repository.activateRelease({
+        partner_account_id: pending.partner_account_id,
+        claim_id: pending.claim_id,
+        outcome: "AUTH_CONFIRMED_FINISHED",
+      });
+      if (!released.ok) {
+        return { ok: false, code: released.code };
+      }
+      began = await deps.repository.activateBegin({
+        username,
+        activation_code_hash,
+        lease_seconds: 60,
+      });
+      if (!began.ok) {
+        return { ok: false, code: began.code };
+      }
+      if (!began.data.ok) {
+        return { ok: false, code: began.data.error_code };
+      }
+    } else {
+      return { ok: false, code: began.data.error_code };
+    }
   }
 
   const { partner_account_id, claim_id, auth_subject } = began.data;
 
+  if (inFlightActivationAuthBySubject.has(auth_subject)) {
+    return { ok: false, code: "PARTNER_ACTIVATION_IN_PROGRESS" };
+  }
+
+  inFlightActivationAuthBySubject.add(auth_subject);
   let resetResult: Awaited<ReturnType<PartnerActivationAuth["resetAuthPassword"]>>;
   try {
     resetResult = await deps.auth.resetAuthPassword({
       auth_subject,
       password: input.new_password,
+      activation_claim_id: claim_id,
     });
   } catch {
     resetResult = { kind: "unknown" };
+  } finally {
+    inFlightActivationAuthBySubject.delete(auth_subject);
   }
 
   if (resetResult.kind === "failure") {

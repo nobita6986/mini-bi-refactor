@@ -4212,15 +4212,6 @@ begin
     );
   end if;
 
-  if v_pa.activation_claim_id is not null
-     and v_pa.activation_claim_status = 'IN_FLIGHT'
-     and v_pa.activation_claim_expires_at > v_now then
-    return pg_catalog.jsonb_build_object(
-      'ok', false,
-      'error_code', 'PARTNER_ACTIVATION_IN_PROGRESS'
-    );
-  end if;
-
   select u.*
     into v_app_user
     from public.direct_entry_app_users u
@@ -4231,6 +4222,23 @@ begin
     return pg_catalog.jsonb_build_object(
       'ok', false,
       'error_code', 'PARTNER_ACTIVATION_INVALID'
+    );
+  end if;
+
+  if v_pa.activation_claim_id is not null then
+    return pg_catalog.jsonb_build_object(
+      'ok', false,
+      'error_code', case
+        when v_pa.activation_claim_status = 'INDETERMINATE' then 'PARTNER_ACTIVATION_INDETERMINATE'
+        else 'PARTNER_ACTIVATION_IN_PROGRESS'
+      end,
+      'pending_claim', pg_catalog.jsonb_build_object(
+        'partner_account_id', v_pa.partner_account_id,
+        'claim_id', v_pa.activation_claim_id,
+        'auth_subject', v_app_user.auth_subject,
+        'claim_status', v_pa.activation_claim_status,
+        'claim_expired', (v_pa.activation_claim_expires_at <= v_now)
+      )
     );
   end if;
 
@@ -4422,7 +4430,7 @@ declare
   v_outcome text := coalesce(nullif(pg_catalog.upper(pg_catalog.btrim(p_outcome)), ''), 'AUTH_FAILED');
   v_pa public.partner_accounts%rowtype;
 begin
-  if v_outcome not in ('AUTH_FAILED', 'INDETERMINATE') then
+  if v_outcome not in ('AUTH_FAILED', 'INDETERMINATE', 'AUTH_CONFIRMED_FINISHED') then
     raise exception 'PARTNER_ACTIVATION_RELEASE_OUTCOME_INVALID' using errcode = '22023';
   end if;
 
@@ -4436,7 +4444,7 @@ begin
      for update;
 
     if found then
-      if v_outcome = 'AUTH_FAILED' then
+      if v_outcome in ('AUTH_FAILED', 'AUTH_CONFIRMED_FINISHED') then
         update public.partner_accounts
            set activation_claim_id = null,
                activation_claimed_at = null,
@@ -4444,6 +4452,17 @@ begin
                activation_claim_status = null,
                version = version + 1
          where partner_account_id = v_pa.partner_account_id;
+
+        if v_outcome = 'AUTH_CONFIRMED_FINISHED' then
+          insert into public.direct_entry_audit_events (
+            auth_subject, app_user_id, action, capability, resource_ref, scope_kind,
+            outcome, changed_fields
+          ) values (
+            null, v_pa.app_user_id, 'partner_account_activate_release', null,
+            v_pa.canonical_code, 'own', 'APPLIED',
+            array['activation_claim_id', 'activation_claim_status']
+          );
+        end if;
       else
         update public.partner_accounts
            set activation_claim_status = 'INDETERMINATE',
@@ -4471,6 +4490,100 @@ $function$;
 revoke all on function public.partner_account_activate_release(uuid, uuid, text)
   from public, anon, authenticated, service_role;
 grant execute on function public.partner_account_activate_release(uuid, uuid, text)
+  to service_role;
+
+-- 7f-bis. Per-session partner check: reject pre-activation sessions even after re-login.
+create or replace function public.partner_account_verify_session(
+  p_auth_subject uuid,
+  p_session_id uuid
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = pg_catalog, public
+as $function$
+declare
+  v_app_user_id uuid;
+  v_user_enabled boolean;
+  v_pa public.partner_accounts%rowtype;
+  v_session_created_at timestamptz;
+  v_session_not_after timestamptz;
+begin
+  if p_auth_subject is null or p_session_id is null then
+    return pg_catalog.jsonb_build_object(
+      'ok', false,
+      'reason', 'UNAUTHENTICATED'
+    );
+  end if;
+
+  select u.app_user_id, u.enabled
+    into v_app_user_id, v_user_enabled
+    from public.direct_entry_app_users u
+   where u.auth_subject = p_auth_subject;
+
+  if not found then
+    return pg_catalog.jsonb_build_object(
+      'ok', true,
+      'is_partner', false
+    );
+  end if;
+
+  select pa.*
+    into v_pa
+    from public.partner_accounts pa
+   where pa.app_user_id = v_app_user_id;
+
+  if not found then
+    return pg_catalog.jsonb_build_object(
+      'ok', true,
+      'is_partner', false
+    );
+  end if;
+
+  if v_pa.account_state = 'PENDING_ACTIVATION' or v_pa.activated_at is null then
+    return pg_catalog.jsonb_build_object(
+      'ok', false,
+      'reason', 'ACTOR_PENDING_ACTIVATION'
+    );
+  end if;
+
+  if not coalesce(v_user_enabled, false) or v_pa.account_state = 'SUSPENDED' then
+    return pg_catalog.jsonb_build_object(
+      'ok', false,
+      'reason', 'ACTOR_DISABLED'
+    );
+  end if;
+
+  if pg_catalog.to_regclass('auth.sessions') is null then
+    return pg_catalog.jsonb_build_object(
+      'ok', false,
+      'reason', 'UNAUTHENTICATED'
+    );
+  end if;
+
+  execute 'select s.created_at, s.not_after from auth.sessions s where s.id = $1 and s.user_id = $2'
+     into v_session_created_at, v_session_not_after
+    using p_session_id, p_auth_subject;
+
+  if v_session_created_at is null
+     or (v_session_not_after is not null and v_session_not_after <= pg_catalog.clock_timestamp())
+     or v_session_created_at < v_pa.activated_at then
+    return pg_catalog.jsonb_build_object(
+      'ok', false,
+      'reason', 'UNAUTHENTICATED'
+    );
+  end if;
+
+  return pg_catalog.jsonb_build_object(
+    'ok', true,
+    'is_partner', true,
+    'session_created_at', v_session_created_at
+  );
+end;
+$function$;
+revoke all on function public.partner_account_verify_session(uuid, uuid)
+  from public, anon, authenticated, service_role;
+grant execute on function public.partner_account_verify_session(uuid, uuid)
   to service_role;
 
 -- 7g. Mark initial password changed (transitions ACTIVE_MUST_CHANGE_PASSWORD -> ACTIVE).
@@ -5146,6 +5259,7 @@ declare
     'public.partner_account_activate_begin(text, text, integer)',
     'public.partner_account_activate_finalize(uuid, uuid, text)',
     'public.partner_account_activate_release(uuid, uuid, text)',
+    'public.partner_account_verify_session(uuid, uuid)',
     'public.partner_account_mark_password_changed(uuid, uuid)',
     'public.partner_portal_get_profile(uuid, uuid)',
     'public.partner_portal_update_profile(uuid, uuid, text, text, text, integer, text)',

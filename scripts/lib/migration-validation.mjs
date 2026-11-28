@@ -590,6 +590,7 @@ export const PARTNER_ACCOUNTS_AND_VENDOR_PORTAL_ADDED_RPC_SIGNATURES = Object.fr
   "public.partner_account_activate_begin(text, text, integer)",
   "public.partner_account_activate_finalize(uuid, uuid, text)",
   "public.partner_account_activate_release(uuid, uuid, text)",
+  "public.partner_account_verify_session(uuid, uuid)",
   "public.partner_account_mark_password_changed(uuid, uuid)",
   "public.partner_portal_get_profile(uuid, uuid)",
   "public.partner_portal_update_profile(uuid, uuid, text, text, text, integer, text)",

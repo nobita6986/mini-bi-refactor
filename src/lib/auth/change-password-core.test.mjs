@@ -65,6 +65,7 @@ function clientRecorder(overrides = {}) {
         calls.getUser++;
         return getUser();
       },
+      ...(overrides.getClaims ? { getClaims: overrides.getClaims } : {}),
       signInWithPassword: async (input) => {
         calls.signIn++;
         calls.signInArg = input;
@@ -448,36 +449,10 @@ test("change-password rejects hrp@123 as newPassword and maps ACTOR_PENDING_ACTI
   assert.equal(calls.update, 0);
 });
 
-test("change-password forwards last_sign_in_at as authenticated_at and rejects pre-activation sessions with 401 AUTH_UNAUTHENTICATED", async () => {
-  const seenAuthAt = [];
-  for (const lastSignInAt of ["2026-11-28T10:05:00.000Z", "   ", undefined]) {
-    const { client, calls } = clientRecorder({
-      getUser: async () => ({
-        data: {
-          user: lastSignInAt === undefined
-            ? { ...SESSION_USER }
-            : { ...SESSION_USER, last_sign_in_at: lastSignInAt },
-        },
-        error: null,
-      }),
-    });
-    const res = await createChangePasswordResponse(post(validPayload()), {
-      createClient: async () => client,
-      now: () => "2026-11-28T10:20:00.000Z",
-      resolveActor: async (input) => {
-        seenAuthAt.push(input.session.authenticated_at);
-        return { ok: false, reason: "UNAUTHENTICATED" };
-      },
-      repository: { loadByAuthSubject: async () => null },
-    });
-    assert.equal(res.status, 401);
-    assert.deepEqual(await res.json(), { ok: false, code: "AUTH_UNAUTHENTICATED" });
-    assert.equal(calls.signIn, 0);
-    assert.equal(calls.update, 0);
-  }
-  assert.deepEqual(seenAuthAt, ["2026-11-28T10:05:00.000Z", null, null]);
-
+test("change-password verifies per-session session_id and rejects pre-activation sessions even after re-login", async () => {
   const partnerAuthSubject = "11111111-1111-4111-8111-111111111111";
+  const oldSessionId = "44444444-4444-4444-8444-444444444444";
+  const newSessionId = "55555555-5555-4555-8555-555555555555";
   const partnerRecord = {
     auth_subject: partnerAuthSubject,
     app_user_id: "22222222-2222-4222-8222-222222222222",
@@ -504,16 +479,26 @@ test("change-password forwards last_sign_in_at as authenticated_at and rejects p
       password_changed_at: "2026-11-28T10:10:00.000Z",
     },
   };
+  const partnerRepo = {
+    loadByAuthSubject: async () => partnerRecord,
+    verifyPartnerSession: async (_auth, sid) =>
+      sid === newSessionId ? { ok: true } : { ok: false, reason: "UNAUTHENTICATED" },
+  };
 
+  // Old pre-activation session_id is STILL rejected even when account last_sign_in_at is AFTER activation!
   const preActivation = clientRecorder({
     getUser: async () => ({
       data: {
         user: {
           id: partnerAuthSubject,
           email: "vnd_01@hrpartner.vn",
-          last_sign_in_at: "2026-11-28T10:05:00.000Z",
+          last_sign_in_at: "2026-11-28T10:15:00.000Z",
         },
       },
+      error: null,
+    }),
+    getClaims: async () => ({
+      data: { claims: { sub: partnerAuthSubject, session_id: oldSessionId } },
       error: null,
     }),
   });
@@ -521,13 +506,36 @@ test("change-password forwards last_sign_in_at as authenticated_at and rejects p
     createClient: async () => preActivation.client,
     now: () => "2026-11-28T10:20:00.000Z",
     resolveActor,
-    repository: { loadByAuthSubject: async () => partnerRecord },
+    repository: partnerRepo,
   });
   assert.equal(preRes.status, 401);
   assert.deepEqual(await preRes.json(), { ok: false, code: "AUTH_UNAUTHENTICATED" });
   assert.equal(preActivation.calls.signIn, 0);
   assert.equal(preActivation.calls.update, 0);
 
+  // Missing session_id claims also fail closed
+  const missingClaims = clientRecorder({
+    getUser: async () => ({
+      data: {
+        user: {
+          id: partnerAuthSubject,
+          email: "vnd_01@hrpartner.vn",
+          last_sign_in_at: "2026-11-28T10:15:00.000Z",
+        },
+      },
+      error: null,
+    }),
+  });
+  const missingClaimsRes = await createChangePasswordResponse(post(validPayload()), {
+    createClient: async () => missingClaims.client,
+    now: () => "2026-11-28T10:20:00.000Z",
+    resolveActor,
+    repository: partnerRepo,
+  });
+  assert.equal(missingClaimsRes.status, 401);
+  assert.deepEqual(await missingClaimsRes.json(), { ok: false, code: "AUTH_UNAUTHENTICATED" });
+
+  // New post-activation session_id succeeds
   const postActivation = clientRecorder({
     getUser: async () => ({
       data: {
@@ -537,6 +545,10 @@ test("change-password forwards last_sign_in_at as authenticated_at and rejects p
           last_sign_in_at: "2026-11-28T10:15:00.000Z",
         },
       },
+      error: null,
+    }),
+    getClaims: async () => ({
+      data: { claims: { sub: partnerAuthSubject, session_id: newSessionId } },
       error: null,
     }),
     signIn: async () => ({
@@ -553,7 +565,7 @@ test("change-password forwards last_sign_in_at as authenticated_at and rejects p
     createClient: async () => postActivation.client,
     now: () => "2026-11-28T10:20:00.000Z",
     resolveActor,
-    repository: { loadByAuthSubject: async () => partnerRecord },
+    repository: partnerRepo,
     markPartnerPasswordChanged: async () => ({ ok: true }),
   });
   assert.equal(postRes.status, 200);

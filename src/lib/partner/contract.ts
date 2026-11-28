@@ -629,10 +629,22 @@ export type PartnerAccountSummary = {
   version: number;
 };
 
+export type PartnerActivatePendingClaim = {
+  partner_account_id: string;
+  claim_id: string;
+  auth_subject: string;
+  claim_status: "IN_FLIGHT" | "INDETERMINATE";
+  claim_expired: boolean;
+};
+
 export type PartnerActivateBeginResult =
   | {
       ok: false;
-      error_code: "PARTNER_ACTIVATION_INVALID" | "PARTNER_ACTIVATION_IN_PROGRESS";
+      error_code:
+        | "PARTNER_ACTIVATION_INVALID"
+        | "PARTNER_ACTIVATION_IN_PROGRESS"
+        | "PARTNER_ACTIVATION_INDETERMINATE";
+      pending_claim?: PartnerActivatePendingClaim;
     }
   | {
       ok: true;
@@ -669,7 +681,7 @@ export type PartnerActivateFinalizeResult =
 
 export type PartnerActivateReleaseResult = {
   ok: true;
-  outcome: "AUTH_FAILED" | "INDETERMINATE";
+  outcome: "AUTH_FAILED" | "INDETERMINATE" | "AUTH_CONFIRMED_FINISHED";
 };
 
 export type PartnerProfile = {
@@ -1053,15 +1065,54 @@ function projectPartnerIdentityFields(raw: Record<string, unknown>): {
   };
 }
 
+function projectPendingClaim(raw: unknown): PartnerActivatePendingClaim | null {
+  if (
+    !isRecord(raw) ||
+    !hasExactKeys(raw, [
+      "partner_account_id",
+      "claim_id",
+      "auth_subject",
+      "claim_status",
+      "claim_expired",
+    ]) ||
+    !isUuid(raw.partner_account_id) ||
+    !isUuid(raw.claim_id) ||
+    !isUuid(raw.auth_subject) ||
+    (raw.claim_status !== "IN_FLIGHT" && raw.claim_status !== "INDETERMINATE") ||
+    typeof raw.claim_expired !== "boolean"
+  ) {
+    return null;
+  }
+  return {
+    partner_account_id: raw.partner_account_id,
+    claim_id: raw.claim_id,
+    auth_subject: raw.auth_subject,
+    claim_status: raw.claim_status,
+    claim_expired: raw.claim_expired,
+  };
+}
+
 export function projectActivateBeginResult(raw: unknown): PartnerActivateBeginResult | null {
   if (!isRecord(raw) || typeof raw.ok !== "boolean") return null;
   if (!raw.ok) {
-    if (!hasExactKeys(raw, ["ok", "error_code"])) return null;
     if (
-      raw.error_code === "PARTNER_ACTIVATION_INVALID" ||
-      raw.error_code === "PARTNER_ACTIVATION_IN_PROGRESS"
+      raw.error_code === "PARTNER_ACTIVATION_INVALID" &&
+      hasExactKeys(raw, ["ok", "error_code"])
     ) {
       return { ok: false, error_code: raw.error_code };
+    }
+    if (
+      raw.error_code === "PARTNER_ACTIVATION_IN_PROGRESS" ||
+      raw.error_code === "PARTNER_ACTIVATION_INDETERMINATE"
+    ) {
+      if (hasExactKeys(raw, ["ok", "error_code"])) {
+        return { ok: false, error_code: raw.error_code };
+      }
+      if (hasExactKeys(raw, ["ok", "error_code", "pending_claim"])) {
+        const pending_claim = projectPendingClaim(raw.pending_claim);
+        if (!pending_claim) return null;
+        return { ok: false, error_code: raw.error_code, pending_claim };
+      }
     }
     return null;
   }
@@ -1151,7 +1202,9 @@ export function projectActivateReleaseResult(
     !isRecord(raw) ||
     !hasExactKeys(raw, ["ok", "outcome"]) ||
     raw.ok !== true ||
-    (raw.outcome !== "AUTH_FAILED" && raw.outcome !== "INDETERMINATE")
+    (raw.outcome !== "AUTH_FAILED" &&
+      raw.outcome !== "INDETERMINATE" &&
+      raw.outcome !== "AUTH_CONFIRMED_FINISHED")
   ) {
     return null;
   }

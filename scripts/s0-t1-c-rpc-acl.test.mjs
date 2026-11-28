@@ -2606,6 +2606,7 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
           "public.partner_account_activate_begin(text, text, integer)",
           "public.partner_account_activate_finalize(uuid, uuid, text)",
           "public.partner_account_activate_release(uuid, uuid, text)",
+          "public.partner_account_verify_session(uuid, uuid)",
         ]) {
           const partnerOwnerCheck = await client.query(
             `select r.rolbypassrls

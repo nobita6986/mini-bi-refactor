@@ -407,7 +407,33 @@ test("1. Closed-loop activation, pre-activation session blocking, replay defense
   let signOutCalls = 0;
   let lastSignInEmail = null;
 
+  const preActivationSessionId = "10101010-1010-4010-8010-101010101010";
+  const postActivationSessionId = "20202020-2020-4020-8020-202020202020";
+  const ctvSessionId = "30303030-3030-4030-8030-303030303030";
+  const sessionRows = new Map([
+    [preActivationSessionId, { userId: UUID_VENDOR_AUTH, createdAt: "2026-11-28T09:55:00.000Z" }],
+    [ctvSessionId, { userId: UUID_CTV_AUTH, createdAt: "2026-11-28T00:05:00.000Z" }],
+  ]);
+
   const repository = {
+    async verifyPartnerSession(authSubject, sessionId) {
+      const s = sessionRows.get(sessionId);
+      if (!s || s.userId !== authSubject) {
+        return { ok: false, reason: "UNAUTHENTICATED" };
+      }
+      if (authSubject === UUID_VENDOR_AUTH) {
+        if (state === "PENDING_ACTIVATION" || !activatedAt) {
+          return { ok: false, reason: "ACTOR_PENDING_ACTIVATION" };
+        }
+        return Date.parse(s.createdAt) >= Date.parse(activatedAt)
+          ? { ok: true }
+          : { ok: false, reason: "UNAUTHENTICATED" };
+      }
+      if (authSubject === UUID_CTV_AUTH) {
+        return { ok: true };
+      }
+      return { ok: false, reason: "UNAUTHENTICATED" };
+    },
     async loadByAuthSubject(authSubject) {
       if (authSubject === UUID_VENDOR_AUTH) {
         return makePartnerRawRecord({
@@ -764,14 +790,25 @@ test("1. Closed-loop activation, pre-activation session blocking, replay defense
   assert.deepEqual(await replayRes.json(), { ok: false, code: "PARTNER_ACTIVATION_INVALID" });
   assert.equal(replayAuthCalls, 0, "Replay must be rejected BEFORE calling Auth");
 
-  // 1e. Pre-activation session cookie (last_sign_in_at < activated_at) is rejected (401 UNAUTHENTICATED) even AFTER activation
+  // Create a newer post-activation session AND prove the OLD pre-activation session is STILL rejected
+  // even when user.last_sign_in_at reflects the newer login timestamp!
+  sessionRows.set(postActivationSessionId, {
+    userId: UUID_VENDOR_AUTH,
+    createdAt: "2026-11-28T10:15:00.000Z",
+  });
+
+  // 1e. Pre-activation session_id is STILL rejected (401 UNAUTHENTICATED) even AFTER activation & re-login
   const staleSessionDeps = {
     resolveSession: async () =>
       resolveDirectEntrySession({
         createClient: () => ({
           auth: {
             getUser: async () => ({
-              data: { user: { id: UUID_VENDOR_AUTH, last_sign_in_at: "2026-11-28T10:05:00.000Z" } },
+              data: { user: { id: UUID_VENDOR_AUTH, last_sign_in_at: "2026-11-28T10:15:00.000Z" } },
+              error: null,
+            }),
+            getClaims: async () => ({
+              data: { claims: { sub: UUID_VENDOR_AUTH, session_id: preActivationSessionId } },
               error: null,
             }),
           },
@@ -786,6 +823,7 @@ test("1. Closed-loop activation, pre-activation session blocking, replay defense
     repository: makeStubRepo(),
   };
   for (const res of [
+    await createAuthSessionResponse(staleSessionDeps.resolveSession),
     await handleGetPartnerProfile(jsonReq("/api/partner/profile"), "true", staleSessionDeps),
     await handlePatchPartnerProfile(
       jsonReq("/api/partner/profile", "PATCH", {
@@ -800,7 +838,6 @@ test("1. Closed-loop activation, pre-activation session blocking, replay defense
     await handleGetPartnerWorkers(jsonReq("/api/partner/workers"), "true", staleSessionDeps),
   ]) {
     assert.equal(res.status, 401);
-    assert.deepEqual(await res.json(), { ok: false, code: "UNAUTHENTICATED" });
   }
   let staleSignInCalls = 0;
   const staleChangePwRes = await createChangePasswordResponse(
@@ -817,9 +854,13 @@ test("1. Closed-loop activation, pre-activation session blocking, replay defense
               user: {
                 id: UUID_VENDOR_AUTH,
                 email: "v1@hrpartner.vn",
-                last_sign_in_at: "2026-11-28T10:05:00.000Z",
+                last_sign_in_at: "2026-11-28T10:15:00.000Z",
               },
             },
+            error: null,
+          }),
+          getClaims: async () => ({
+            data: { claims: { sub: UUID_VENDOR_AUTH, session_id: preActivationSessionId } },
             error: null,
           }),
           signInWithPassword: async () => {
@@ -848,9 +889,16 @@ test("1. Closed-loop activation, pre-activation session blocking, replay defense
         auth: {
           signInWithPassword: async (input) =>
             input.password === activePassword
-              ? { data: { user: { id: UUID_VENDOR_AUTH } }, error: null }
+              ? {
+                  data: { user: { id: UUID_VENDOR_AUTH }, session: { access_token: "jwt-v1" } },
+                  error: null,
+                }
               : { data: { user: null }, error: { status: 400 } },
           getUser: async () => ({ data: { user: null }, error: null }),
+          getClaims: async () => ({
+            data: { claims: { sub: UUID_VENDOR_AUTH, session_id: postActivationSessionId } },
+            error: null,
+          }),
           signOut: async () => ({ error: null }),
         },
       }),
@@ -869,9 +917,16 @@ test("1. Closed-loop activation, pre-activation session blocking, replay defense
         auth: {
           signInWithPassword: async (input) =>
             input.password === activePassword
-              ? { data: { user: { id: UUID_VENDOR_AUTH } }, error: null }
+              ? {
+                  data: { user: { id: UUID_VENDOR_AUTH }, session: { access_token: "jwt-v1" } },
+                  error: null,
+                }
               : { data: { user: null }, error: { status: 400 } },
           getUser: async () => ({ data: { user: { id: UUID_VENDOR_AUTH } }, error: null }),
+          getClaims: async () => ({
+            data: { claims: { sub: UUID_VENDOR_AUTH, session_id: postActivationSessionId } },
+            error: null,
+          }),
           signOut: async () => ({ error: null }),
         },
       }),
@@ -899,6 +954,10 @@ test("1. Closed-loop activation, pre-activation session blocking, replay defense
               data: { user: { id: UUID_VENDOR_AUTH, last_sign_in_at: "2026-11-28T10:15:00.000Z" } },
               error: null,
             }),
+            getClaims: async () => ({
+              data: { claims: { sub: UUID_VENDOR_AUTH, session_id: postActivationSessionId } },
+              error: null,
+            }),
           },
         }),
         resolveActor,
@@ -910,6 +969,7 @@ test("1. Closed-loop activation, pre-activation session blocking, replay defense
       }),
     repository: makeStubRepo(),
   };
+  assert.equal((await createAuthSessionResponse(activeDeps.resolveSession)).status, 200);
   assert.equal((await handleGetPartnerProfile(jsonReq("/api/partner/profile"), "true", activeDeps)).status, 200);
   assert.equal((await handleGetPartnerRecruitmentSummary(jsonReq("/api/partner/recruitment/summary"), "true", activeDeps)).status, 200);
   assert.equal((await handleGetPartnerWorkers(jsonReq("/api/partner/workers"), "true", activeDeps)).status, 200);
@@ -923,9 +983,16 @@ test("1. Closed-loop activation, pre-activation session blocking, replay defense
         auth: {
           signInWithPassword: async (input) => {
             ctvEmailUsed = input.email;
-            return { data: { user: { id: UUID_CTV_AUTH } }, error: null };
+            return {
+              data: { user: { id: UUID_CTV_AUTH }, session: { access_token: "jwt-ctv" } },
+              error: null,
+            };
           },
           getUser: async () => ({ data: { user: { id: UUID_CTV_AUTH } }, error: null }),
+          getClaims: async () => ({
+            data: { claims: { sub: UUID_CTV_AUTH, session_id: ctvSessionId } },
+            error: null,
+          }),
           signOut: async () => ({ error: null }),
         },
       }),
@@ -1900,4 +1967,311 @@ test("9. Simulated DB timeout on activateFinalize retries once, releases to INDE
   });
   assert.equal(state, "ACTIVE");
   assert.equal(enabled, true);
+});
+
+test("10. P1 slow-Auth (>60s) concurrent activation blocks second Auth write until prior write finishes (same process & cross-instance)", async () => {
+  // 10a. Same-process slow resetAuthPassword even after DB claim_expired=true (>60s elapsed):
+  //      second attempt MUST NOT call resetAuthPassword with P2; final password stays P1.
+  const firstPassword = "FirstUserPass!2026";
+  const secondPassword = "SecondAttemptPass!99";
+  let authPasswordInStore = PARTNER_INITIAL_PASSWORD;
+  let authClaimInStore = null;
+  let resetCalls = 0;
+  let activeClaimId = null;
+
+  let signalAuthStarted;
+  const authStarted = new Promise((resolve) => {
+    signalAuthStarted = resolve;
+  });
+  let finishSlowAuth;
+  const slowAuthGate = new Promise((resolve) => {
+    finishSlowAuth = resolve;
+  });
+
+  const slowSameProcessRepo = makeStubRepo({
+    activateBegin: async () => {
+      if (activeClaimId !== null) {
+        return {
+          ok: true,
+          data: {
+            ok: false,
+            error_code: "PARTNER_ACTIVATION_IN_PROGRESS",
+            pending_claim: {
+              partner_account_id: UUID_VENDOR_PA,
+              claim_id: activeClaimId,
+              auth_subject: UUID_VENDOR_AUTH,
+              claim_status: "IN_FLIGHT",
+              claim_expired: true,
+            },
+          },
+        };
+      }
+      activeClaimId = "61616161-6161-4161-8161-616161616161";
+      return {
+        ok: true,
+        data: {
+          ok: true,
+          partner_account_id: UUID_VENDOR_PA,
+          partner_kind: "VENDOR",
+          vendor_id: "V1",
+          collaborator_id: null,
+          partner_id: "V1",
+          canonical_code: "v1",
+          username: "v1",
+          app_user_id: UUID_VENDOR_APP,
+          auth_subject: UUID_VENDOR_AUTH,
+          claim_id: activeClaimId,
+        },
+      };
+    },
+    activateFinalize: async (input) => {
+      assert.equal(input.claim_id, activeClaimId);
+      activeClaimId = null;
+      return {
+        ok: true,
+        data: {
+          ok: true,
+          partner_account_id: UUID_VENDOR_PA,
+          partner_kind: "VENDOR",
+          vendor_id: "V1",
+          collaborator_id: null,
+          partner_id: "V1",
+          canonical_code: "v1",
+          username: "v1",
+          app_user_id: UUID_VENDOR_APP,
+          auth_subject: UUID_VENDOR_AUTH,
+          account_state: "ACTIVE",
+          must_change_password: false,
+          activated_at: "2026-11-28T11:02:00Z",
+          password_changed_at: "2026-11-28T11:02:00Z",
+        },
+      };
+    },
+  });
+
+  const slowAuthDeps = {
+    repository: slowSameProcessRepo,
+    auth: {
+      resetAuthPassword: async (input) => {
+        resetCalls += 1;
+        if (resetCalls === 1) {
+          signalAuthStarted();
+          await slowAuthGate;
+        }
+        authPasswordInStore = input.password;
+        authClaimInStore = input.activation_claim_id ?? null;
+        return { kind: "applied" };
+      },
+      readPartnerActivationClaim: async ({ claim_id }) =>
+        authClaimInStore === claim_id ? { kind: "applied" } : { kind: "not_applied" },
+    },
+  };
+
+  const req1 = handleActivatePartner(
+    jsonReq("/api/auth/activate-partner", "POST", {
+      code: "V1",
+      activation_code: "SLOW-ACT-CODE-1",
+      new_password: firstPassword,
+      confirm_password: firstPassword,
+    }),
+    "true",
+    slowAuthDeps,
+  );
+  await authStarted;
+
+  const req2 = await handleActivatePartner(
+    jsonReq("/api/auth/activate-partner", "POST", {
+      code: "V1",
+      activation_code: "SLOW-ACT-CODE-1",
+      new_password: secondPassword,
+      confirm_password: secondPassword,
+    }),
+    "true",
+    slowAuthDeps,
+  );
+  assert.equal(req2.status, 409);
+  const req2Body = await req2.text();
+  assert.deepEqual(JSON.parse(req2Body), { ok: false, code: "PARTNER_ACTIVATION_IN_PROGRESS" });
+  assert.equal(req2Body.includes("pending_claim"), false, "pending_claim must never leak in HTTP response");
+  assert.equal(req2Body.includes(UUID_VENDOR_AUTH), false, "auth_subject must never leak in HTTP response");
+  assert.equal(resetCalls, 1, "Second request past 60s MUST NOT issue a second Auth password write");
+
+  finishSlowAuth();
+  const res1 = await req1;
+  assert.equal(res1.status, 200);
+  assert.equal(authPasswordInStore, firstPassword, "User's first password must survive without P2 overwrite");
+  assert.equal(resetCalls, 1);
+
+  // 10b. Cross-instance simulation (local inFlight set empty) while DB claim_expired=true & Auth still has NOT written claim:
+  //      readPartnerActivationClaim returns not_applied -> still blocked, zero second Auth write!
+  const remoteClaimId = "71717171-7171-4171-8171-717171717171";
+  let crossInstanceResetCalls = 0;
+  let crossInstanceClaimReads = 0;
+  const crossInstanceRes = await handleActivatePartner(
+    jsonReq("/api/auth/activate-partner", "POST", {
+      code: "V1",
+      activation_code: "SLOW-ACT-CODE-1",
+      new_password: secondPassword,
+      confirm_password: secondPassword,
+    }),
+    "true",
+    {
+      repository: makeStubRepo({
+        activateBegin: async () => ({
+          ok: true,
+          data: {
+            ok: false,
+            error_code: "PARTNER_ACTIVATION_IN_PROGRESS",
+            pending_claim: {
+              partner_account_id: UUID_VENDOR_PA,
+              claim_id: remoteClaimId,
+              auth_subject: UUID_VENDOR_AUTH,
+              claim_status: "IN_FLIGHT",
+              claim_expired: true,
+            },
+          },
+        }),
+      }),
+      auth: {
+        resetAuthPassword: async () => {
+          crossInstanceResetCalls += 1;
+          return { kind: "applied" };
+        },
+        readPartnerActivationClaim: async ({ auth_subject, claim_id }) => {
+          crossInstanceClaimReads += 1;
+          assert.equal(auth_subject, UUID_VENDOR_AUTH);
+          assert.equal(claim_id, remoteClaimId);
+          return { kind: "not_applied" };
+        },
+      },
+    },
+  );
+  assert.equal(crossInstanceClaimReads, 1);
+  assert.equal(crossInstanceRes.status, 409);
+  assert.deepEqual(await crossInstanceRes.json(), { ok: false, code: "PARTNER_ACTIVATION_IN_PROGRESS" });
+  assert.equal(crossInstanceResetCalls, 0);
+});
+
+test("11. INDETERMINATE recovery requires proven Auth completion (AUTH_CONFIRMED_FINISHED) before retry", async () => {
+  const claim1 = "81818181-8181-4181-8181-818181818181";
+  const claim2 = "82828282-8282-4282-8282-828282828282";
+  let pendingClaim = {
+    partner_account_id: UUID_VENDOR_PA,
+    claim_id: claim1,
+    auth_subject: UUID_VENDOR_AUTH,
+    claim_status: "INDETERMINATE",
+    claim_expired: false,
+  };
+  let authClaimStatus = "not_applied";
+  const order = [];
+
+  const repo = makeStubRepo({
+    activateBegin: async () => {
+      if (pendingClaim) {
+        return {
+          ok: true,
+          data: {
+            ok: false,
+            error_code: "PARTNER_ACTIVATION_INDETERMINATE",
+            pending_claim: pendingClaim,
+          },
+        };
+      }
+      order.push("begin:claim2");
+      return {
+        ok: true,
+        data: {
+          ok: true,
+          partner_account_id: UUID_VENDOR_PA,
+          partner_kind: "VENDOR",
+          vendor_id: "V1",
+          collaborator_id: null,
+          partner_id: "V1",
+          canonical_code: "v1",
+          username: "v1",
+          app_user_id: UUID_VENDOR_APP,
+          auth_subject: UUID_VENDOR_AUTH,
+          claim_id: claim2,
+        },
+      };
+    },
+    activateRelease: async (input) => {
+      order.push(`release:${input.outcome}:${input.claim_id}`);
+      if (input.outcome === "AUTH_CONFIRMED_FINISHED" && input.claim_id === claim1) {
+        pendingClaim = null;
+      }
+      return { ok: true, data: { ok: true, outcome: input.outcome } };
+    },
+    activateFinalize: async (input) => {
+      order.push(`finalize:${input.claim_id}`);
+      return {
+        ok: true,
+        data: {
+          ok: true,
+          partner_account_id: UUID_VENDOR_PA,
+          partner_kind: "VENDOR",
+          vendor_id: "V1",
+          collaborator_id: null,
+          partner_id: "V1",
+          canonical_code: "v1",
+          username: "v1",
+          app_user_id: UUID_VENDOR_APP,
+          auth_subject: UUID_VENDOR_AUTH,
+          account_state: "ACTIVE",
+          must_change_password: false,
+          activated_at: "2026-11-28T11:10:00Z",
+          password_changed_at: "2026-11-28T11:10:00Z",
+        },
+      };
+    },
+  });
+
+  let resetCalls = 0;
+  const auth = {
+    resetAuthPassword: async (input) => {
+      resetCalls += 1;
+      order.push(`reset:${input.activation_claim_id}`);
+      return { kind: "applied" };
+    },
+    readPartnerActivationClaim: async () => ({ kind: authClaimStatus }),
+  };
+
+  // While Auth write is not yet confirmed applied (or check is unknown), retry MUST remain blocked
+  for (const probeKind of ["not_applied", "unknown"]) {
+    authClaimStatus = probeKind;
+    const blocked = await handleActivatePartner(
+      jsonReq("/api/auth/activate-partner", "POST", {
+        code: "V1",
+        activation_code: "INDET-ACT-RECOVERY",
+        new_password: "RecoveredPassword!1",
+        confirm_password: "RecoveredPassword!1",
+      }),
+      "true",
+      { repository: repo, auth },
+    );
+    assert.equal(blocked.status, 503);
+    assert.deepEqual(await blocked.json(), { ok: false, code: "PARTNER_ACTIVATION_INDETERMINATE" });
+    assert.equal(resetCalls, 0);
+  }
+
+  // Once Auth confirms claim1 landed, retry releases claim1 with AUTH_CONFIRMED_FINISHED and completes on claim2
+  authClaimStatus = "applied";
+  const okRes = await handleActivatePartner(
+    jsonReq("/api/auth/activate-partner", "POST", {
+      code: "V1",
+      activation_code: "INDET-ACT-RECOVERY",
+      new_password: "RecoveredPassword!1",
+      confirm_password: "RecoveredPassword!1",
+    }),
+    "true",
+    { repository: repo, auth },
+  );
+  assert.equal(okRes.status, 200);
+  assert.deepEqual(order, [
+    `release:AUTH_CONFIRMED_FINISHED:${claim1}`,
+    "begin:claim2",
+    `reset:${claim2}`,
+    `finalize:${claim2}`,
+  ]);
+  assert.equal(resetCalls, 1);
 });

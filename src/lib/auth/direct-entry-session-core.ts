@@ -14,10 +14,57 @@ export type SessionCookieStore = {
   set(name: string, value: string, options: CookieOptions): void;
 };
 
+const SESSION_UUID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+export type SupabaseClaimsClient = {
+  auth: {
+    getClaims?(jwt?: string): Promise<{
+      data: { claims?: Record<string, unknown> | null } | null;
+      error: unknown;
+    }>;
+  };
+};
+
+export async function readVerifiedSupabaseSessionId(
+  client: SupabaseClaimsClient,
+  expectedAuthSubject: string,
+  jwt?: string,
+): Promise<string | null> {
+  if (typeof client.auth.getClaims !== "function") {
+    return null;
+  }
+  try {
+    const result = jwt
+      ? await client.auth.getClaims(jwt)
+      : await client.auth.getClaims();
+    if (result.error || !result.data?.claims) {
+      return null;
+    }
+    const claims = result.data.claims;
+    if (
+      typeof claims.sub !== "string" ||
+      claims.sub.toLowerCase() !== expectedAuthSubject.toLowerCase()
+    ) {
+      return null;
+    }
+    const sessionId = claims.session_id;
+    return typeof sessionId === "string" && SESSION_UUID_PATTERN.test(sessionId)
+      ? sessionId
+      : null;
+  } catch {
+    return null;
+  }
+}
+
 export type SupabaseSessionClient = {
   auth: {
     getUser(): Promise<{
       data: { user: { id: string; last_sign_in_at?: string | null } | null };
+      error: unknown;
+    }>;
+    getClaims?(jwt?: string): Promise<{
+      data: { claims?: Record<string, unknown> | null } | null;
       error: unknown;
     }>;
   };
@@ -90,13 +137,15 @@ export async function resolveDirectEntrySession(input: {
     data.user.last_sign_in_at.trim() !== ""
       ? data.user.last_sign_in_at
       : null;
+  const authSubject = data.user.id;
 
   return {
     actor: await input.resolveActor({
       session: {
-        auth_subject: data.user.id,
+        auth_subject: authSubject,
         provider: "supabase",
         authenticated_at: authenticatedAt,
+        read_session_id: () => readVerifiedSupabaseSessionId(client, authSubject),
       },
       repository: input.repository,
       at: input.at,

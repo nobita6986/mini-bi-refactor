@@ -631,6 +631,8 @@ test("Partner accounts: PENDING_ACTIVATION returns ACCOUNT_PENDING_ACTIVATION & 
   assert.deepEqual(await inactiveRes.json(), { ok: false, code: "ACCOUNT_NOT_AVAILABLE" });
 
   // 3) ACTIVE_MUST_CHANGE_PASSWORD -> 200 with minimal partner_account projection (no auth_subject/email/tokens)
+  const postActivationSessionId = "44444444-4444-4444-8444-444444444444";
+  const preActivationSessionId = "55555555-5555-4555-8555-555555555555";
   const activeRecord = {
     ...makePartnerRecord({
       account_state: "ACTIVE_MUST_CHANGE_PASSWORD",
@@ -639,15 +641,30 @@ test("Partner accounts: PENDING_ACTIVATION returns ACCOUNT_PENDING_ACTIVATION & 
     }),
     enabled: true,
   };
+  const partnerRepoWithSessions = (record, validSessions = new Set([postActivationSessionId])) => ({
+    loadByAuthSubject: async () => record,
+    verifyPartnerSession: async (_sub, sid) =>
+      validSessions.has(sid) ? { ok: true } : { ok: false, reason: "UNAUTHENTICATED" },
+  });
   const activeLogin = await createAuthLoginResponse(
     request("/api/auth/login", { email: "vnd_alpha", password: "hrp@123" }),
     {
       ...baseDependencies(),
       createClient: async () =>
         successClient({
-          signInWithPassword: async () => ({ data: { user: { id: authSubject } }, error: null }),
+          signInWithPassword: async () => ({
+            data: { user: { id: authSubject }, session: { access_token: "jwt-active" } },
+            error: null,
+          }),
+          getClaims: async (jwt) => {
+            assert.equal(jwt, "jwt-active");
+            return {
+              data: { claims: { sub: authSubject, session_id: postActivationSessionId } },
+              error: null,
+            };
+          },
         }),
-      repository: { loadByAuthSubject: async () => activeRecord },
+      repository: partnerRepoWithSessions(activeRecord),
       resolveActor,
       now: () => "2026-11-28T10:00:00.000Z",
     },
@@ -676,8 +693,13 @@ test("Partner accounts: PENDING_ACTIVATION returns ACCOUNT_PENDING_ACTIVATION & 
 
   // 4) Session GET also projects partner_account when present
   const resolved = await resolveActor({
-    session: { auth_subject: authSubject, provider: "supabase", authenticated_at: null },
-    repository: { loadByAuthSubject: async () => activeRecord },
+    session: {
+      auth_subject: authSubject,
+      provider: "supabase",
+      authenticated_at: null,
+      session_id: postActivationSessionId,
+    },
+    repository: partnerRepoWithSessions(activeRecord),
     at: "2026-11-28T10:00:00.000Z",
   });
   const sessionRes = await createAuthSessionResponse(async () => ({ actor: resolved }));
@@ -691,18 +713,16 @@ test("Partner accounts: PENDING_ACTIVATION returns ACCOUNT_PENDING_ACTIVATION & 
   ]) {
     const blocked = await resolveActor({
       session: { auth_subject: authSubject, provider: "supabase", authenticated_at: null },
-      repository: {
-        loadByAuthSubject: async () => ({
-          ...makePartnerRecord(overrides),
-          enabled: true,
-        }),
-      },
+      repository: partnerRepoWithSessions({
+        ...makePartnerRecord(overrides),
+        enabled: true,
+      }),
       at: "2026-11-28T10:00:00.000Z",
     });
     assert.deepEqual(blocked, { ok: false, reason: "ACTOR_PENDING_ACTIVATION" });
   }
 
-  // 6) Pre-activation token (authenticated_at < activated_at) -> UNAUTHENTICATED; post-activation succeeds
+  // 6) Per-session verification: pre-activation session_id (even after newer login) -> UNAUTHENTICATED; post-activation succeeds
   const activatedRecord = {
     ...makePartnerRecord({
       account_state: "ACTIVE",
@@ -716,50 +736,68 @@ test("Partner accounts: PENDING_ACTIVATION returns ACCOUNT_PENDING_ACTIVATION & 
     session: {
       auth_subject: authSubject,
       provider: "supabase",
-      authenticated_at: "2026-11-28T08:59:59.999999Z",
+      authenticated_at: "2026-11-28T10:00:00.000Z",
+      session_id: preActivationSessionId,
+    },
+    repository: partnerRepoWithSessions(activatedRecord),
+    at: "2026-11-28T10:00:00.000Z",
+  });
+  assert.deepEqual(preActivation, { ok: false, reason: "UNAUTHENTICATED" });
+
+  // Fail closed when session_id or verifyPartnerSession is missing
+  const missingSid = await resolveActor({
+    session: { auth_subject: authSubject, provider: "supabase", authenticated_at: null },
+    repository: partnerRepoWithSessions(activatedRecord),
+    at: "2026-11-28T10:00:00.000Z",
+  });
+  assert.deepEqual(missingSid, { ok: false, reason: "UNAUTHENTICATED" });
+
+  const missingVerifier = await resolveActor({
+    session: {
+      auth_subject: authSubject,
+      provider: "supabase",
+      authenticated_at: null,
+      session_id: postActivationSessionId,
     },
     repository: { loadByAuthSubject: async () => activatedRecord },
     at: "2026-11-28T10:00:00.000Z",
   });
-  assert.deepEqual(preActivation, { ok: false, reason: "UNAUTHENTICATED" });
+  assert.deepEqual(missingVerifier, { ok: false, reason: "UNAUTHENTICATED" });
 
   const postActivation = await resolveActor({
     session: {
       auth_subject: authSubject,
       provider: "supabase",
-      authenticated_at: "2026-11-28T09:00:00.123456+00:00",
+      authenticated_at: "2026-11-28T08:00:00.000Z",
+      session_id: postActivationSessionId,
     },
-    repository: { loadByAuthSubject: async () => activatedRecord },
+    repository: partnerRepoWithSessions(activatedRecord),
     at: "2026-11-28T10:00:00.000Z",
   });
   assert.equal(postActivation.ok, true);
 
-  // 7) resolveDirectEntrySession forwards last_sign_in_at as authenticated_at (and defaults to null when absent)
-  const seenSessions = [];
-  for (const lastSignInAt of ["2026-11-28T08:00:00.123456Z", undefined]) {
-    await resolveDirectEntrySession({
-      createClient: () => ({
-        auth: {
-          getUser: async () => ({
-            data: {
-              user: lastSignInAt === undefined
-                ? { id: authSubject }
-                : { id: authSubject, last_sign_in_at: lastSignInAt },
-            },
-            error: null,
-          }),
-        },
-      }),
-      resolveActor: async (input) => {
-        seenSessions.push(input.session.authenticated_at);
-        return { ok: false, reason: "UNAUTHENTICATED" };
+  // 7) resolveDirectEntrySession reads session_id lazily via getClaims without consulting getSession
+  const resolvedPartnerSession = await resolveDirectEntrySession({
+    createClient: () => ({
+      auth: {
+        getUser: async () => ({
+          data: {
+            user: { id: authSubject, last_sign_in_at: "2026-11-28T10:00:00.123456Z" },
+          },
+          error: null,
+        }),
+        getClaims: async () => ({
+          data: { claims: { sub: authSubject, session_id: postActivationSessionId } },
+          error: null,
+        }),
       },
-      supabaseUrl: "https://example.supabase.co",
-      publishableKey: "anon-key",
-      cookieStore: { getAll: () => [], set: () => {} },
-      repository: { loadByAuthSubject: async () => null },
-      at: "2026-11-28T10:00:00.000Z",
-    });
-  }
-  assert.deepEqual(seenSessions, ["2026-11-28T08:00:00.123456Z", null]);
+    }),
+    resolveActor,
+    supabaseUrl: "https://example.supabase.co",
+    publishableKey: "anon-key",
+    cookieStore: { getAll: () => [], set: () => {} },
+    repository: partnerRepoWithSessions(activatedRecord),
+    at: "2026-11-28T10:00:00.000Z",
+  });
+  assert.equal(resolvedPartnerSession.actor.ok, true);
 });

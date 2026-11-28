@@ -72,6 +72,8 @@ export type SessionIdentity = {
   auth_subject: string;
   provider: "supabase";
   authenticated_at: string | null;
+  session_id?: string | null;
+  read_session_id?: () => Promise<string | null>;
 };
 
 export type AuthzScopeKind =
@@ -195,8 +197,19 @@ export type ActorAuthorizationRecord = {
   partner_account?: unknown;
 };
 
+export type PartnerSessionVerificationResult =
+  | { ok: true }
+  | {
+      ok: false;
+      reason: "UNAUTHENTICATED" | "ACTOR_PENDING_ACTIVATION" | "ACTOR_DISABLED";
+    };
+
 export type ActorRepository = {
   loadByAuthSubject(authSubject: string, at: string): Promise<unknown>;
+  verifyPartnerSession?(
+    authSubject: string,
+    sessionId: string,
+  ): Promise<PartnerSessionVerificationResult>;
 };
 
 export type ActorResolution =
@@ -601,15 +614,35 @@ async function resolveActorInternal(input: {
     ) {
       return { ok: false, reason: "ACTOR_PENDING_ACTIVATION" };
     }
-    const activatedAtMs = Date.parse(partnerAccount.activated_at);
-    if (
-      input.session.authenticated_at !== null &&
-      Number.isFinite(activatedAtMs)
-    ) {
-      const authenticatedAtMs = Date.parse(input.session.authenticated_at);
-      if (Number.isFinite(authenticatedAtMs) && authenticatedAtMs < activatedAtMs) {
-        return { ok: false, reason: "UNAUTHENTICATED" };
+    if (typeof input.repository.verifyPartnerSession !== "function") {
+      return { ok: false, reason: "UNAUTHENTICATED" };
+    }
+    let resolvedSessionId: string | null =
+      typeof input.session.session_id === "string" && UUID.test(input.session.session_id)
+        ? input.session.session_id
+        : null;
+    if (resolvedSessionId === null && typeof input.session.read_session_id === "function") {
+      try {
+        const candidate = await input.session.read_session_id();
+        resolvedSessionId =
+          typeof candidate === "string" && UUID.test(candidate) ? candidate : null;
+      } catch {
+        resolvedSessionId = null;
       }
+    }
+    if (resolvedSessionId === null) {
+      return { ok: false, reason: "UNAUTHENTICATED" };
+    }
+    try {
+      const sessionCheck = await input.repository.verifyPartnerSession(
+        input.session.auth_subject,
+        resolvedSessionId,
+      );
+      if (!sessionCheck.ok) {
+        return { ok: false, reason: sessionCheck.reason };
+      }
+    } catch {
+      return { ok: false, reason: "UNAUTHENTICATED" };
     }
   }
 

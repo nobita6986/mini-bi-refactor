@@ -6,6 +6,7 @@ import {
   type DirectEntryActor,
   type SessionIdentity,
 } from "./direct-entry-v2.ts";
+import { readVerifiedSupabaseSessionId } from "./direct-entry-session-core.ts";
 import { isSameOriginAuthRequest } from "./same-origin-auth-request.ts";
 import { z } from "zod";
 
@@ -25,10 +26,17 @@ type User = { id: string };
 export type AuthClient = {
   auth: {
     signInWithPassword(input: { email: string; password: string }): Promise<{
-      data: { user: User | null };
+      data: {
+        user: User | null;
+        session?: { access_token?: string | null } | null;
+      };
       error: unknown;
     }>;
     getUser(): Promise<{ data: { user: User | null }; error: unknown }>;
+    getClaims?(jwt?: string): Promise<{
+      data: { claims?: Record<string, unknown> | null } | null;
+      error: unknown;
+    }>;
     signOut(options: { scope: "local" }): Promise<{ error: unknown }>;
   };
 };
@@ -143,12 +151,14 @@ function isCredentialRejection(error: unknown): boolean {
 async function resolveActor(
   dependencies: AuthDependencies,
   userId: string,
+  readSessionId?: () => Promise<string | null>,
 ): Promise<ActorResolution> {
   return dependencies.resolveActor({
     session: {
       auth_subject: userId,
       provider: "supabase",
       authenticated_at: null,
+      ...(readSessionId ? { read_session_id: readSessionId } : {}),
     },
     repository: dependencies.repository,
     at: dependencies.now(),
@@ -176,8 +186,14 @@ export async function createAuthLoginResponse(
     if (!signedIn.data.user?.id) {
       return failure("AUTH_INVALID_CREDENTIALS", 401);
     }
+    const signedInUserId = signedIn.data.user.id;
+    const accessToken = signedIn.data.session?.access_token ?? undefined;
 
-    const actor = await resolveActor(dependencies, signedIn.data.user.id);
+    const actor = await resolveActor(
+      dependencies,
+      signedInUserId,
+      () => readVerifiedSupabaseSessionId(client, signedInUserId, accessToken),
+    );
     if (!actor.ok) {
       const signedOut = await client.auth.signOut({ scope: "local" });
       if (signedOut.error) return failure("AUTH_UNAVAILABLE", 503);

@@ -16,7 +16,13 @@
  *     AUTH_PASSWORD_TOO_WEAK, AUTH_UNAVAILABLE, CSRF_REJECTED.
  *   - No DML, no logging, no env mutation, no dep changes.
  */
-import type { ActorRepository, ActorResolution, DirectEntryActor } from "./direct-entry-v2";
+import type {
+  ActorRepository,
+  ActorResolution,
+  DirectEntryActor,
+  SessionIdentity,
+} from "./direct-entry-v2";
+import { readVerifiedSupabaseSessionId } from "./direct-entry-session-core.ts";
 import { isForbiddenInitialPartnerPassword } from "../partner/contract.ts";
 import { isSameOriginAuthRequest } from "./same-origin-auth-request.ts";
 import { z } from "zod";
@@ -39,6 +45,10 @@ type User = { id: string; email?: string | null; last_sign_in_at?: string | null
 export type PasswordChangeClient = {
   auth: {
     getUser(): Promise<{ data: { user: User | null }; error: unknown }>;
+    getClaims?(jwt?: string): Promise<{
+      data: { claims?: Record<string, unknown> | null } | null;
+      error: unknown;
+    }>;
     signInWithPassword(input: { email: string; password: string }): Promise<{
       data: { user: User | null };
       error: unknown;
@@ -55,7 +65,7 @@ export type PasswordChangeDeps = {
   now(): string;
   /** Optional resolver; if present, used only to ensure the session is bound to a known actor. */
   resolveActor?(input: {
-    session: { auth_subject: string; provider: "supabase"; authenticated_at: string | null };
+    session: SessionIdentity;
     repository: ActorRepository | null | undefined;
     at: string;
   }): Promise<ActorResolution>;
@@ -228,11 +238,13 @@ export async function createChangePasswordResponse(
         sessionUser.last_sign_in_at.trim() !== ""
           ? sessionUser.last_sign_in_at
           : null;
+      const authSubject = sessionUser.id;
       const resolution = await dependencies.resolveActor({
         session: {
-          auth_subject: sessionUser.id,
+          auth_subject: authSubject,
           provider: "supabase",
           authenticated_at: authenticatedAt,
+          read_session_id: () => readVerifiedSupabaseSessionId(client, authSubject),
         },
         repository: dependencies.repository ?? null,
         at: dependencies.now(),

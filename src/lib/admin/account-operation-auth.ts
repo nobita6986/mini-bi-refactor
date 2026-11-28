@@ -14,11 +14,24 @@ import "server-only";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { createServiceSupabaseClient } from "@/lib/supabase/server";
 
+export type PartnerActivationClaimCheck =
+  | { kind: "applied" }
+  | { kind: "not_applied" }
+  | { kind: "unknown" };
+
 export type AccountOperationAuth = {
   createAuthAccount(input: { login_id: string; password: string; intent_token: string }): Promise<AuthCreateResult>;
-  resetAuthPassword(input: { auth_subject: string; password: string }): Promise<AuthResetResult>;
+  resetAuthPassword(input: {
+    auth_subject: string;
+    password: string;
+    activation_claim_id?: string;
+  }): Promise<AuthResetResult>;
   readAuthUserProvenance(input: { auth_subject: string; intent_token: string }): Promise<AuthUserProvenance>;
   findAuthUserByLoginId(input: { login_id: string; intent_token: string }): Promise<AuthUserProvenance>;
+  readPartnerActivationClaim?(input: {
+    auth_subject: string;
+    claim_id: string;
+  }): Promise<PartnerActivationClaimCheck>;
 };
 
 export type AuthCreateResult =
@@ -81,13 +94,36 @@ export async function createAuthAccount(input: {
 export async function resetAuthPassword(input: {
   auth_subject: string;
   password: string;
+  activation_claim_id?: string;
 }): Promise<AuthResetResult> {
   try {
-    const { error } = await adminClient().updateUserById(input.auth_subject, { password: input.password });
+    const attributes = input.activation_claim_id
+      ? {
+          password: input.password,
+          app_metadata: { partner_activation_claim: input.activation_claim_id },
+        }
+      : { password: input.password };
+    const { error } = await adminClient().updateUserById(input.auth_subject, attributes);
     if (error) {
       return isDeterministic(error) ? { kind: "failure", code: failureCode(error) } : { kind: "unknown" };
     }
     return { kind: "applied" };
+  } catch {
+    return { kind: "unknown" };
+  }
+}
+
+/** Read partner activation claim marker via Admin API to confirm if a prior Auth write completed. */
+export async function readPartnerActivationClaim(input: {
+  auth_subject: string;
+  claim_id: string;
+}): Promise<PartnerActivationClaimCheck> {
+  try {
+    const { data, error } = await adminClient().getUserById(input.auth_subject);
+    if (error || !data?.user) return { kind: "unknown" };
+    const claim = (data.user.app_metadata as Record<string, unknown> | undefined)
+      ?.partner_activation_claim;
+    return claim === input.claim_id ? { kind: "applied" } : { kind: "not_applied" };
   } catch {
     return { kind: "unknown" };
   }

@@ -284,7 +284,9 @@ describe("Partner Accounts & Vendor Portal — PG18 Integration & Concurrency Su
 
     await setup.query(
       "create role anon nologin; create role authenticated nologin; create role service_role nologin bypassrls;" +
-        " create schema auth; create table auth.users (id uuid primary key, email text, raw_user_meta_data jsonb default '{}'::jsonb);",
+        " create schema auth;" +
+        " create table auth.users (id uuid primary key, email text, raw_user_meta_data jsonb default '{}'::jsonb);" +
+        " create table auth.sessions (id uuid primary key, user_id uuid not null, created_at timestamptz not null default now(), not_after timestamptz);",
     );
 
     const databaseUrl = `postgres://postgres@127.0.0.1:${port}/postgres`;
@@ -818,14 +820,36 @@ describe("Partner Accounts & Vendor Portal — PG18 Integration & Concurrency Su
     const actLosers = [actRaceA, actRaceB].filter((r) => r.ok === false);
     assert.equal(actWinners.length, 1, "Exactly one concurrent activate_begin must acquire the lease");
     assert.equal(actLosers.length, 1);
-    assert.deepEqual(actLosers[0], { ok: false, error_code: "PARTNER_ACTIVATION_IN_PROGRESS" });
+    assert.equal(actLosers[0].error_code, "PARTNER_ACTIVATION_IN_PROGRESS");
+    assert.deepEqual(actLosers[0].pending_claim, {
+      partner_account_id: v1PaId,
+      claim_id: actWinners[0].claim_id,
+      auth_subject: v1AuthSub,
+      claim_status: "IN_FLIGHT",
+      claim_expired: false,
+    });
+
+    // Even AFTER the 60s lease timestamp expires, activate_begin STILL blocks with claim_expired=true
+    await setup.query(
+      "update public.partner_accounts set activation_claim_expires_at = now() - interval '2 minutes' where partner_account_id = $1::uuid",
+      [v1PaId],
+    );
+    const beginWhileExpiredInFlight = await serviceRpc(
+      "partner_account_activate_begin",
+      ["vnd01", sha256(actCode2), 60],
+      ["text", "text", "integer"],
+    );
+    assert.equal(beginWhileExpiredInFlight.ok, false);
+    assert.equal(beginWhileExpiredInFlight.error_code, "PARTNER_ACTIVATION_IN_PROGRESS");
+    assert.equal(beginWhileExpiredInFlight.pending_claim.claim_id, actWinners[0].claim_id);
+    assert.equal(beginWhileExpiredInFlight.pending_claim.claim_expired, true);
 
     // During IN_FLIGHT activation, account MUST stay disabled & PENDING_ACTIVATION
     const actorDuringInFlight = await serviceRpc("direct_entry_resolve_actor_context", [v1AuthSub], ["uuid"]);
     assert.equal(actorDuringInFlight.enabled, false);
     assert.equal(actorDuringInFlight.partner_account.account_state, "PENDING_ACTIVATION");
 
-    // 4b. Release with AUTH_FAILED clears claim so another begin succeeds; release with INDETERMINATE keeps locked & allows safe retry
+    // 4b. Release with AUTH_FAILED clears claim so another begin succeeds; release with INDETERMINATE keeps locked & blocks blindly retrying
     const relAuthFailed = await serviceRpc(
       "partner_account_activate_release",
       [v1PaId, actWinners[0].claim_id, "AUTH_FAILED"],
@@ -857,6 +881,38 @@ describe("Partner Accounts & Vendor Portal — PG18 Integration & Concurrency Su
     assert.equal(indetRow.account_state, "PENDING_ACTIVATION");
     assert.equal(indetRow.activation_claim_status, "INDETERMINATE");
     assert.equal(indetRow.enabled, false);
+
+    // INDETERMINATE claim blocks activate_begin until caller proves prior Auth finished via AUTH_CONFIRMED_FINISHED
+    const blockedWhileIndet = await serviceRpc(
+      "partner_account_activate_begin",
+      ["vnd01", sha256(actCode2), 60],
+      ["text", "text", "integer"],
+    );
+    assert.equal(blockedWhileIndet.ok, false);
+    assert.equal(blockedWhileIndet.error_code, "PARTNER_ACTIVATION_INDETERMINATE");
+    assert.equal(blockedWhileIndet.pending_claim.claim_id, beginAfterAuthFail.claim_id);
+
+    // Wrong claim_id on AUTH_CONFIRMED_FINISHED must NOT clear the active claim
+    const wrongClaimId = nextUuid();
+    await serviceRpc(
+      "partner_account_activate_release",
+      [v1PaId, wrongClaimId, "AUTH_CONFIRMED_FINISHED"],
+      ["uuid", "uuid", "text"],
+    );
+    const stillBlockedIndet = await serviceRpc(
+      "partner_account_activate_begin",
+      ["vnd01", sha256(actCode2), 60],
+      ["text", "text", "integer"],
+    );
+    assert.equal(stillBlockedIndet.ok, false);
+
+    // Matching claim_id clears the claim so a clean retry can start
+    const relConfirmed = await serviceRpc(
+      "partner_account_activate_release",
+      [v1PaId, beginAfterAuthFail.claim_id, "AUTH_CONFIRMED_FINISHED"],
+      ["uuid", "uuid", "text"],
+    );
+    assert.deepEqual(relConfirmed, { ok: true, outcome: "AUTH_CONFIRMED_FINISHED" });
 
     const actorDuringIndet = await serviceRpc("direct_entry_resolve_actor_context", [v1AuthSub], ["uuid"]);
     assert.equal(actorDuringIndet.enabled, false);
@@ -946,6 +1002,50 @@ describe("Partner Accounts & Vendor Portal — PG18 Integration & Concurrency Su
       ["uuid", "uuid", "text"],
     );
     assert.deepEqual(replayFinErr, { ok: false, error_code: "PARTNER_ACTIVATION_INVALID" });
+
+    // 4f. Per-session verification (partner_account_verify_session):
+    //     pre-activation session S_OLD stays rejected even AFTER re-login creates S_NEW!
+    const oldSessionId = nextUuid();
+    const newSessionId = nextUuid();
+    const expiredSessionId = nextUuid();
+    const otherUserSessionId = nextUuid();
+    await setup.query(
+      `insert into auth.sessions (id, user_id, created_at, not_after) values
+         ($1::uuid, $5::uuid, $6::timestamptz - interval '5 minutes', null),
+         ($2::uuid, $5::uuid, $6::timestamptz + interval '1 minute', null),
+         ($3::uuid, $5::uuid, $6::timestamptz + interval '1 minute', now() - interval '1 minute'),
+         ($4::uuid, $7::uuid, $6::timestamptz + interval '1 minute', null)`,
+      [oldSessionId, newSessionId, expiredSessionId, otherUserSessionId, v1AuthSub, actFinOk.activated_at, OWNER.auth],
+    );
+
+    for (const [label, sid] of [
+      ["pre-activation S_OLD even after S_NEW login", oldSessionId],
+      ["expired not_after session", expiredSessionId],
+      ["another user's session_id", otherUserSessionId],
+      ["non-existent session_id", nextUuid()],
+    ]) {
+      const checkRes = await serviceRpc(
+        "partner_account_verify_session",
+        [v1AuthSub, sid],
+        ["uuid", "uuid"],
+      );
+      assert.deepEqual(checkRes, { ok: false, reason: "UNAUTHENTICATED" }, `Must reject ${label}`);
+    }
+
+    const newSessionCheck = await serviceRpc(
+      "partner_account_verify_session",
+      [v1AuthSub, newSessionId],
+      ["uuid", "uuid"],
+    );
+    assert.equal(newSessionCheck.ok, true);
+    assert.equal(newSessionCheck.is_partner, true);
+
+    const employeeSessionCheck = await serviceRpc(
+      "partner_account_verify_session",
+      [OWNER.auth, otherUserSessionId],
+      ["uuid", "uuid"],
+    );
+    assert.deepEqual(employeeSessionCheck, { ok: true, is_partner: false });
 
     // Legacy ACTIVE_MUST_CHANGE_PASSWORD gate regression: when must_change_password=true, profile read works
     // while mutations & vendor reads reject with PARTNER_PASSWORD_CHANGE_REQUIRED until partner_account_mark_password_changed
