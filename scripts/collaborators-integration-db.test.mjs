@@ -1125,13 +1125,11 @@ describe("Collaborators (CTV) E2E — PG18 Integration Suite", () => {
     );
     assert.equal(byActiveCtvCombined.facts.length, 2, "recruiter + collaborator filter excludes TEAM_2's CTV_01 turn");
 
-    // Vendor Referrer Monthly Report & Vendor Finance exclude all CTV/HRP turns completely
-    const vrReport = await serviceRpc(
-      "direct_entry_vendor_referrer_monthly_report",
-      [OWNER.auth, OWNER.app, "ALL", null, null, null],
-      ["uuid", "uuid", "text", "uuid", "text", "text"],
+    // Retired Vendor Referrer RPC stays absent & Vendor Finance excludes all CTVs completely
+    const { rows: [retiredVrRow] } = await setup.query(
+      "select pg_catalog.to_regprocedure('public.direct_entry_vendor_referrer_monthly_report(uuid, uuid, text, uuid, text, text)') as reg",
     );
-    assert.equal(vrReport.reconciliation.total_vendor_turns, 1, "Vendor Referrer excludes all 12 HRP/CTV turns");
+    assert.equal(retiredVrRow.reg, null, "direct_entry_vendor_referrer_monthly_report is retired");
 
     const vfinVendors = await serviceRpc(
       "vendor_finance_list_vendors",

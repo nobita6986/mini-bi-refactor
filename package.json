@@ -216,7 +216,7 @@
     "test:wp10-7-3c-retire-legacy-grant-mirror-and-fallback": "node --conditions=react-server --test scripts/wp10-7-3c-retire-legacy-grant-mirror-and-fallback-db.test.mjs",
     "test:wp10-7-3d-archive-restore": "node --conditions=react-server --test scripts/wp10-7-3d-archive-restore-db.test.mjs",
     "test:hf-vpsttt-object-storage": "node --conditions=react-server --test src/lib/direct-entry/vpsttt-object-storage.test.mjs",
-    "test:vendor-referrer-attribution": "node --conditions=react-server --test src/lib/vendor-referrals/vendor-referrer-api.test.mjs scripts/vendor-referrer-attribution-db.test.mjs && node --test src/components/admin/vendor-referrer-ui.test.mjs",
+    "test:vendor-referrer-attribution": "node --conditions=react-server --test scripts/vendor-referrer-attribution-db.test.mjs && node --test src/app/admin/admin-access.test.mjs",
     "test:wp-hr-bulletins-foundation": "node --conditions=react-server --test scripts/wp-hr-bulletins-foundation-db.test.mjs",
     "test:wp-hr-bulletins-api": "node --conditions=react-server --test src/lib/bulletins/contract.test.mjs src/lib/bulletins/storage.test.mjs src/lib/bulletins/api.test.mjs",
     "test:wp-hr-bulletins-ui": "node --test src/lib/bulletins/bulletin-ui-model.test.mjs src/components/bulletins/bulletins-ui.test.mjs",

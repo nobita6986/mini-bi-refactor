@@ -544,6 +544,8 @@ export const HF_BLOCK_MOVE_UNASSIGN_TEAM_LEADER_RPC_SIGNATURES = Object.freeze([
 ]);
 export const VENDOR_REFERRER_ATTRIBUTION_MIGRATION_NAME =
   "20261128090000_vendor_referrer_attribution.sql";
+export const RETIRE_VENDOR_REFERRER_FLOW_MIGRATION_NAME =
+  "20261129010000_retire_vendor_referrer_flow.sql";
 export const VENDOR_REFERRER_ATTRIBUTION_RPC_SIGNATURES = Object.freeze([
   "public.direct_entry_vendor_referrer_get_actor_access(uuid, uuid)",
   "public.direct_entry_vendor_referrer_list_candidates(uuid, uuid, text, integer)",
@@ -958,6 +960,9 @@ export function buildS0T1CAppliedFlags(appliedMapOrSet) {
     vendorReferrerAttributionApplied: has(
       VENDOR_REFERRER_ATTRIBUTION_MIGRATION_NAME,
     ),
+    retireVendorReferrerFlowApplied: has(
+      RETIRE_VENDOR_REFERRER_FLOW_MIGRATION_NAME,
+    ),
     assignmentAccessProbeApplied: has(WORK_REPORT_ASSIGNMENT_ACCESS_PROBE_MIGRATION_NAME),
     hrBulletinsApplied: has(HR_BULLETINS_MIGRATION_NAME),
     publicJobsApplied: has(PUBLIC_JOBS_PORTAL_MIGRATION_NAME),
@@ -1043,6 +1048,7 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
     hfWorkerEditHistoryNamesAndEmployeeCodeApplied = false,
     hfBlockMoveUnassignTeamLeaderApplied = false,
     vendorReferrerAttributionApplied = false,
+    retireVendorReferrerFlowApplied = false,
     assignmentAccessProbeApplied = false,
     hrBulletinsApplied = false,
     publicJobsApplied = false,
@@ -1231,6 +1237,11 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
       (sig) =>
         !partnerAccountsAndVendorPortalApplied ||
         !PARTNER_ACCOUNTS_AND_VENDOR_PORTAL_RETIRED_RPC_SIGNATURES.includes(sig),
+    )
+    .filter(
+      (sig) =>
+        !retireVendorReferrerFlowApplied ||
+        !VENDOR_REFERRER_ATTRIBUTION_RPC_SIGNATURES.includes(sig),
     );
 }
 

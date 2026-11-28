@@ -53,12 +53,13 @@ const DUPLICATE_CCCD_TOKENS = ["duplicate_cccd_withdraw"];
 const WORKER_EDIT_HISTORY_MIGRATION = "20261031120000_worker_edit_history_admin.sql";
 const WORKER_EDIT_HISTORY_TOKENS = ["worker_edit_history_view"];
 const HR_BULLETINS_MIGRATION = "20261127060000_wp_hr_bulletins_foundation.sql";
-const GROUP_ONLY_TOKENS = ["vendor_referrer_manage"];
-const POST_3D_CAPABILITY_TOKENS = ["bulletin_manage", ...GROUP_ONLY_TOKENS];
+const GROUP_ONLY_TOKENS = [];
+const RETIRED_GROUP_TOKENS = ["vendor_referrer_manage"];
+const POST_3D_CAPABILITY_TOKENS = ["bulletin_manage"];
 const LEGACY_TOKEN_COUNT = 21;
 const RETIRED_TOKENS = ["pii_view", "pii_export", "payment_view", "payment_edit"];
 const TOKEN_COUNT = 33;
-const ACTIVE_TOKEN_COUNT = 31;
+const ACTIVE_TOKEN_COUNT = 30;
 const UNKNOWN_TOKEN = "unknown_capability_probe";
 
 const AUTH_SUBJECT = "10000000-0000-4000-8000-00000000c001";
@@ -267,8 +268,15 @@ test("migration 67 is append-only: the frozen foundation vocabulary is untouched
       const tokens = [...String(row.definition).matchAll(/'([^']+)'::text/g)].map((m) => m[1]);
       const expected = row.conname === "authz_role_capabilities_cap_chk"
         ? CAPABILITIES.filter((token) => !GROUP_ONLY_TOKENS.includes(token))
-        : CAPABILITIES;
+        : [...CAPABILITIES, ...RETIRED_GROUP_TOKENS];
       assert.deepEqual(tokens.sort(), [...expected].sort(), row.conname);
+      if (row.conname === "authz_user_group_capabilities_cap_chk") {
+        assert.match(
+          String(row.definition),
+          /capability = 'vendor_referrer_manage'::text.*ended_at is not null/i,
+          "authz_user_group_capabilities_cap_chk preserves only historical ended vendor_referrer_manage rows",
+        );
+      }
     }
     await headDb.close();
   }

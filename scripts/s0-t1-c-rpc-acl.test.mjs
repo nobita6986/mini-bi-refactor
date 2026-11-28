@@ -138,6 +138,7 @@ import {
   HF_BLOCK_MOVE_UNASSIGN_TEAM_LEADER_MIGRATION_NAME,
   HF_BLOCK_MOVE_UNASSIGN_TEAM_LEADER_RPC_SIGNATURES,
   VENDOR_REFERRER_ATTRIBUTION_MIGRATION_NAME,
+  RETIRE_VENDOR_REFERRER_FLOW_MIGRATION_NAME,
   VENDOR_REFERRER_ATTRIBUTION_RPC_SIGNATURES,
   HR_BULLETINS_MIGRATION_NAME,
   HR_BULLETINS_RPC_SIGNATURES,
@@ -1195,11 +1196,14 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
         ...(names.includes(PUBLIC_JOBS_PORTAL_MIGRATION_NAME) ? PUBLIC_JOBS_PORTAL_RPC_SIGNATURES : []),
         ...PARTNER_ACCOUNTS_AND_VENDOR_PORTAL_ADDED_RPC_SIGNATURES,
         WORK_REPORT_ASSIGNMENT_ACCESS_PROBE_RPC_SIGNATURE);
+      const retireVendorReferrerApplied = names.includes(RETIRE_VENDOR_REFERRER_FLOW_MIGRATION_NAME);
       for (let idx = expectedSignatures.length - 1; idx >= 0; idx -= 1) {
         if (
           PR28_CLEANUP_RETIRED_RPC_SIGNATURES.includes(expectedSignatures[idx]) ||
           HF_WORKER_EDIT_HISTORY_RETIRED_RPC_SIGNATURES.includes(expectedSignatures[idx]) ||
-          PARTNER_ACCOUNTS_AND_VENDOR_PORTAL_RETIRED_RPC_SIGNATURES.includes(expectedSignatures[idx])
+          PARTNER_ACCOUNTS_AND_VENDOR_PORTAL_RETIRED_RPC_SIGNATURES.includes(expectedSignatures[idx]) ||
+          (retireVendorReferrerApplied &&
+            VENDOR_REFERRER_ATTRIBUTION_RPC_SIGNATURES.includes(expectedSignatures[idx]))
         ) {
           expectedSignatures.splice(idx, 1);
         }
@@ -1285,6 +1289,11 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
           .filter((sig) => !PR28_CLEANUP_RETIRED_RPC_SIGNATURES.includes(sig))
           .filter((sig) => !HF_WORKER_EDIT_HISTORY_RETIRED_RPC_SIGNATURES.includes(sig))
           .filter((sig) => !PARTNER_ACCOUNTS_AND_VENDOR_PORTAL_RETIRED_RPC_SIGNATURES.includes(sig))
+          .filter(
+            (sig) =>
+              !retireVendorReferrerApplied ||
+              !VENDOR_REFERRER_ATTRIBUTION_RPC_SIGNATURES.includes(sig),
+          )
           .sort(),
         "only explicitly reviewed post-S0 RPCs add service_role grants after the S0 baseline",
       );
@@ -2206,6 +2215,33 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
         [RETIRED_AI_REPORTS_RPC_SIGNATURES],
       );
       assert.deepEqual(remainingRetired, [], "all retired AI RPC signatures are absent after retirement migration");
+
+      if (retireVendorReferrerApplied) {
+        const retireVrMigration = await readFile(
+          path.join(MIGRATION_DIR, RETIRE_VENDOR_REFERRER_FLOW_MIGRATION_NAME),
+          "utf8",
+        );
+        const retireVrNormalized = retireVrMigration
+          .replace(/\s+/g, " ")
+          .replace(/\(\s+/g, "(")
+          .replace(/\s+\)/g, ")")
+          .toLowerCase();
+        for (const sig of VENDOR_REFERRER_ATTRIBUTION_RPC_SIGNATURES) {
+          assert.ok(
+            retireVrNormalized.includes(`drop function ${sig.toLowerCase()} restrict;`),
+            `Vendor referrer retirement migration explicitly drops ${sig} with RESTRICT`,
+          );
+        }
+        const { rows: remainingRetiredVr } = await client.query(
+          "select signature from unnest($1::text[]) as signatures(signature) where pg_catalog.to_regprocedure(signature) is not null",
+          [VENDOR_REFERRER_ATTRIBUTION_RPC_SIGNATURES],
+        );
+        assert.deepEqual(
+          remainingRetiredVr,
+          [],
+          "all retired vendor referrer RPC signatures are absent after retirement migration",
+        );
+      }
 
       // WF-01 regression on ephemeral native PostgreSQL:
       // 1. Verify catalog invariants for direct_entry_workforce_reporting_scoped (SECURITY DEFINER, owner privileges

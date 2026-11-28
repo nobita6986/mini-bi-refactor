@@ -77,9 +77,6 @@ export function resolveAllowedGroupCapabilities(input: {
   if (input.isTeamScoped) {
     return TEAM_GROUP_ALLOWED_CAPABILITIES;
   }
-  if (input.departmentSystemKey === "MANAGEMENT_BOD" || input.isSystemAdmin === true) {
-    return [...DEPARTMENT_GROUP_ALLOWED_CAPABILITIES, "vendor_referrer_manage"];
-  }
   return DEPARTMENT_GROUP_ALLOWED_CAPABILITIES;
 }
 
