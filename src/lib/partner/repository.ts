@@ -10,6 +10,7 @@ import {
   projectConflictsReport,
   projectPartnerAccountSummary,
   projectPartnerProfile,
+  projectPendingClaim,
   projectProvisionBegin,
   projectProvisionFinalize,
   projectVendorRecruitmentSummary,
@@ -17,6 +18,7 @@ import {
   type PartnerAccountSummary,
   type PartnerActivateBeginResult,
   type PartnerActivateFinalizeResult,
+  type PartnerActivatePendingClaim,
   type PartnerActivateReleaseResult,
   type PartnerConflictsReport,
   type PartnerErrorCode,
@@ -30,12 +32,16 @@ import {
 
 export type PartnerRpc = (name: string, args: Record<string, unknown>) => Promise<{
   data: unknown;
-  error: { code?: string; message?: string } | null;
+  error: { code?: string; message?: string; details?: string | null } | null;
 }>;
 
 export type PartnerRepoOutcome<T> =
   | { ok: true; data: T }
   | { ok: false; code: PartnerErrorCode };
+
+export type PartnerRotateActivationOutcome =
+  | { ok: true; data: PartnerAccountSummary }
+  | { ok: false; code: PartnerErrorCode; pending_claim?: PartnerActivatePendingClaim };
 
 export type PartnerRepository = {
   preflightConflicts(input: {
@@ -77,7 +83,7 @@ export type PartnerRepository = {
     activation_expires_at: string;
     reason: string | null;
     idempotency_key: string;
-  }): Promise<PartnerRepoOutcome<PartnerAccountSummary>>;
+  }): Promise<PartnerRotateActivationOutcome>;
   activateBegin(input: {
     username: string;
     activation_code_hash: string;
@@ -154,6 +160,9 @@ export function classifyPartnerRpcError(error: {
   if (error.code === "PT409") {
     if (msg.includes("PARTNER_CODE_CONFLICT")) return "PARTNER_CODE_CONFLICT";
     if (msg.includes("PARTNER_PARENT_INACTIVE")) return "PARTNER_PARENT_INACTIVE";
+    if (msg.includes("PARTNER_ACTIVATION_IN_PROGRESS")) {
+      return "PARTNER_ACTIVATION_IN_PROGRESS";
+    }
     if (msg.includes("PARTNER_ACCOUNT_ALREADY_PROVISIONED")) {
       return "PARTNER_ALREADY_PROVISIONED";
     }
@@ -176,6 +185,19 @@ export function classifyPartnerRpcError(error: {
     return "PARTNER_INVALID";
   }
   return "PARTNER_UNAVAILABLE";
+}
+
+function parsePendingClaimFromDetails(
+  details: string | null | undefined,
+): PartnerActivatePendingClaim | undefined {
+  if (typeof details !== "string" || details.trim() === "") {
+    return undefined;
+  }
+  try {
+    return projectPendingClaim(JSON.parse(details)) ?? undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 export function createPartnerRepository(rpc?: PartnerRpc): PartnerRepository {
@@ -276,10 +298,9 @@ export function createPartnerRepository(rpc?: PartnerRpc): PartnerRepository {
         projectProvisionFinalize,
       );
     },
-    rotateActivation(input) {
-      return call(
-        "partner_account_rotate_activation_admin",
-        {
+    async rotateActivation(input) {
+      try {
+        const { data, error } = await callRpc("partner_account_rotate_activation_admin", {
           p_auth_subject: input.auth_subject,
           p_actor_app_user_id: input.actor_app_user_id,
           p_partner_kind: input.partner_kind,
@@ -288,9 +309,24 @@ export function createPartnerRepository(rpc?: PartnerRpc): PartnerRepository {
           p_activation_expires_at: input.activation_expires_at,
           p_reason: input.reason,
           p_idempotency_key: input.idempotency_key,
-        },
-        projectPartnerAccountSummary,
-      );
+        });
+        if (error) {
+          const code = classifyPartnerRpcError(error);
+          if (code === "PARTNER_ACTIVATION_IN_PROGRESS") {
+            const pending_claim = parsePendingClaimFromDetails(error.details);
+            return pending_claim ? { ok: false, code, pending_claim } : { ok: false, code };
+          }
+          return { ok: false, code };
+        }
+        const projected = projectPartnerAccountSummary(data);
+        if (projected === null) {
+          return { ok: false, code: "PARTNER_UNAVAILABLE" };
+        }
+        return { ok: true, data: projected };
+      } catch {
+        console.error("[partner] RPC partner_account_rotate_activation_admin failed");
+        return { ok: false, code: "PARTNER_UNAVAILABLE" };
+      }
     },
     activateBegin(input) {
       return call(

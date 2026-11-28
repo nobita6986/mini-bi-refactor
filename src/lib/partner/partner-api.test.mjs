@@ -2275,3 +2275,295 @@ test("11. INDETERMINATE recovery requires proven Auth completion (AUTH_CONFIRMED
   ]);
   assert.equal(resetCalls, 1);
 });
+
+test("12. Admin rotate & deactivate preserve slow-Auth activation lock until Auth finishes", async () => {
+  const firstPassword = "SlowUserPass!2026";
+  const claimId = "91919191-9191-4191-8191-919191919191";
+  let parentActive = true;
+  let activeClaimId = null;
+  let claimStatus = null;
+  const releases = [];
+
+  let signalAuthStarted;
+  const authStarted = new Promise((resolve) => {
+    signalAuthStarted = resolve;
+  });
+  let finishSlowAuth;
+  const slowAuthGate = new Promise((resolve) => {
+    finishSlowAuth = resolve;
+  });
+
+  const adminRotateRepo = makeStubRepo({
+    activateBegin: async () => {
+      activeClaimId = claimId;
+      claimStatus = "IN_FLIGHT";
+      return {
+        ok: true,
+        data: {
+          ok: true,
+          partner_account_id: UUID_VENDOR_PA,
+          partner_kind: "VENDOR",
+          vendor_id: "V1",
+          collaborator_id: null,
+          partner_id: "V1",
+          canonical_code: "v1",
+          username: "v1",
+          app_user_id: UUID_VENDOR_APP,
+          auth_subject: UUID_VENDOR_AUTH,
+          claim_id: claimId,
+        },
+      };
+    },
+    rotateActivation: async () => {
+      if (activeClaimId !== null) {
+        return {
+          ok: false,
+          code: "PARTNER_ACTIVATION_IN_PROGRESS",
+          pending_claim: {
+            partner_account_id: UUID_VENDOR_PA,
+            claim_id: activeClaimId,
+            auth_subject: UUID_VENDOR_AUTH,
+            claim_status: claimStatus ?? "IN_FLIGHT",
+            claim_expired: false,
+          },
+        };
+      }
+      return {
+        ok: true,
+        data: {
+          partner_account_id: UUID_VENDOR_PA,
+          partner_kind: "VENDOR",
+          vendor_id: "V1",
+          collaborator_id: null,
+          partner_id: "V1",
+          canonical_code: "v1",
+          account_state: "PENDING_ACTIVATION",
+          app_user_id: UUID_VENDOR_APP,
+          username: "v1",
+          activated_at: null,
+          must_change_password: true,
+          password_changed_at: null,
+          activation_expires_at: "2026-12-05T10:00:00Z",
+          activation_attempts: 0,
+          version: 4,
+        },
+      };
+    },
+    activateFinalize: async () => {
+      if (!parentActive) {
+        return { ok: true, data: { ok: false, error_code: "PARTNER_ACTIVATION_INVALID" } };
+      }
+      activeClaimId = null;
+      claimStatus = null;
+      return {
+        ok: true,
+        data: {
+          ok: true,
+          partner_account_id: UUID_VENDOR_PA,
+          partner_kind: "VENDOR",
+          vendor_id: "V1",
+          collaborator_id: null,
+          partner_id: "V1",
+          canonical_code: "v1",
+          username: "v1",
+          app_user_id: UUID_VENDOR_APP,
+          auth_subject: UUID_VENDOR_AUTH,
+          account_state: "ACTIVE",
+          must_change_password: false,
+          activated_at: "2026-11-28T11:20:00Z",
+          password_changed_at: "2026-11-28T11:20:00Z",
+        },
+      };
+    },
+    activateRelease: async (input) => {
+      releases.push(input);
+      if (input.outcome === "AUTH_CONFIRMED_FINISHED" && input.claim_id === activeClaimId) {
+        activeClaimId = null;
+        claimStatus = null;
+      }
+      return { ok: true, data: { ok: true, outcome: input.outcome } };
+    },
+  });
+
+  let readClaimCalls = 0;
+  const reqAct = handleActivatePartner(
+    jsonReq("/api/auth/activate-partner", "POST", {
+      code: "V1",
+      activation_code: "ADMIN-LOCK-ACT-1",
+      new_password: firstPassword,
+      confirm_password: firstPassword,
+    }),
+    "true",
+    {
+      repository: adminRotateRepo,
+      auth: {
+        resetAuthPassword: async () => {
+          signalAuthStarted();
+          await slowAuthGate;
+          return { kind: "applied" };
+        },
+        readPartnerActivationClaim: async () => ({ kind: "not_applied" }),
+      },
+    },
+  );
+  await authStarted;
+
+  // 12a. While slow Auth write is running in-process, admin rotate MUST be rejected (409) without releasing claim or calling readPartnerActivationClaim
+  const rotateDuringInFlight = await handleAdminRotatePartnerActivationCode(
+    jsonReq("/api/admin/partners/vendor/V1/activation-code", "POST", {
+      reason: "Try rotate during slow Auth",
+      idempotency_key: "15151515-1515-4151-8151-151515151515",
+    }),
+    "vendor",
+    "V1",
+    "true",
+    {
+      resolveSession: async () => ({
+        actor: { ok: true, actor: makeAdminActor() },
+        response_headers: {},
+      }),
+      repository: adminRotateRepo,
+      activationAuth: {
+        readPartnerActivationClaim: async () => {
+          readClaimCalls += 1;
+          return { kind: "not_applied" };
+        },
+      },
+    },
+  );
+  assert.equal(rotateDuringInFlight.status, 409);
+  const rotateBodyText = await rotateDuringInFlight.text();
+  assert.deepEqual(JSON.parse(rotateBodyText), { ok: false, code: "PARTNER_ACTIVATION_IN_PROGRESS" });
+  assert.equal(rotateBodyText.includes("pending_claim"), false);
+  assert.equal(rotateBodyText.includes(UUID_VENDOR_AUTH), false);
+  assert.equal(readClaimCalls, 0);
+  assert.equal(releases.length, 0);
+
+  // Simulate admin deactivating V1 mid-flight (parentActive = false, claim STILL preserved), then Auth finishes:
+  // activateFinalize rejects with PARTNER_ACTIVATION_INVALID AND releases claim via AUTH_CONFIRMED_FINISHED!
+  parentActive = false;
+  finishSlowAuth();
+  const actAfterDeactRes = await reqAct;
+  assert.equal(actAfterDeactRes.status, 403);
+  assert.deepEqual(await actAfterDeactRes.json(), { ok: false, code: "PARTNER_ACTIVATION_INVALID" });
+  assert.equal(releases.length, 1);
+  assert.equal(releases[0].outcome, "AUTH_CONFIRMED_FINISHED");
+  assert.equal(releases[0].claim_id, claimId);
+
+  // Now admin reactivates V1 and rotates cleanly -> 200
+  parentActive = true;
+  const rotateAfterFinish = await handleAdminRotatePartnerActivationCode(
+    jsonReq("/api/admin/partners/vendor/V1/activation-code", "POST", {
+      reason: "Rotate after Auth finished",
+      idempotency_key: "16161616-1616-4161-8161-161616161616",
+    }),
+    "vendor",
+    "V1",
+    "true",
+    {
+      resolveSession: async () => ({
+        actor: { ok: true, actor: makeAdminActor() },
+        response_headers: {},
+      }),
+      repository: adminRotateRepo,
+      activationAuth: {
+        readPartnerActivationClaim: async () => ({ kind: "not_applied" }),
+      },
+    },
+  );
+  assert.equal(rotateAfterFinish.status, 200);
+
+  // 12b. Cross-instance expired/INDETERMINATE claim: admin rotate stays blocked on not_applied/unknown,
+  //      and ONLY succeeds after readPartnerActivationClaim returns applied + AUTH_CONFIRMED_FINISHED release
+  const remoteClaimId = "92929292-9292-4292-8292-929292929292";
+  let remotePending = {
+    partner_account_id: UUID_VENDOR_PA,
+    claim_id: remoteClaimId,
+    auth_subject: UUID_VENDOR_AUTH,
+    claim_status: "INDETERMINATE",
+    claim_expired: true,
+  };
+  let remoteAuthState = "not_applied";
+  const remoteReleases = [];
+  const remoteRepo = makeStubRepo({
+    rotateActivation: async () =>
+      remotePending
+        ? {
+            ok: false,
+            code: "PARTNER_ACTIVATION_IN_PROGRESS",
+            pending_claim: remotePending,
+          }
+        : {
+            ok: true,
+            data: {
+              partner_account_id: UUID_VENDOR_PA,
+              partner_kind: "VENDOR",
+              vendor_id: "V1",
+              collaborator_id: null,
+              partner_id: "V1",
+              canonical_code: "v1",
+              account_state: "PENDING_ACTIVATION",
+              app_user_id: UUID_VENDOR_APP,
+              username: "v1",
+              activated_at: null,
+              must_change_password: true,
+              password_changed_at: null,
+              activation_expires_at: "2026-12-05T10:00:00Z",
+              activation_attempts: 0,
+              version: 5,
+            },
+          },
+    activateRelease: async (input) => {
+      remoteReleases.push(input);
+      if (input.outcome === "AUTH_CONFIRMED_FINISHED" && input.claim_id === remoteClaimId) {
+        remotePending = null;
+      }
+      return { ok: true, data: { ok: true, outcome: input.outcome } };
+    },
+  });
+
+  for (const probe of ["not_applied", "unknown"]) {
+    remoteAuthState = probe;
+    const blockedRotate = await handleAdminRotatePartnerActivationCode(
+      jsonReq("/api/admin/partners/vendor/V1/activation-code", "POST", {
+        idempotency_key: `17171717-1717-4171-8171-${probe === "unknown" ? "171717171718" : "171717171717"}`,
+      }),
+      "vendor",
+      "V1",
+      "true",
+      {
+        resolveSession: async () => ({
+          actor: { ok: true, actor: makeAdminActor() },
+          response_headers: {},
+        }),
+        repository: remoteRepo,
+        activationAuth: { readPartnerActivationClaim: async () => ({ kind: remoteAuthState }) },
+      },
+    );
+    assert.equal(blockedRotate.status, 409);
+    assert.deepEqual(await blockedRotate.json(), { ok: false, code: "PARTNER_ACTIVATION_IN_PROGRESS" });
+    assert.equal(remoteReleases.length, 0);
+  }
+
+  remoteAuthState = "applied";
+  const okRemoteRotate = await handleAdminRotatePartnerActivationCode(
+    jsonReq("/api/admin/partners/vendor/V1/activation-code", "POST", {
+      idempotency_key: "18181818-1818-4181-8181-181818181818",
+    }),
+    "vendor",
+    "V1",
+    "true",
+    {
+      resolveSession: async () => ({
+        actor: { ok: true, actor: makeAdminActor() },
+        response_headers: {},
+      }),
+      repository: remoteRepo,
+      activationAuth: { readPartnerActivationClaim: async () => ({ kind: remoteAuthState }) },
+    },
+  );
+  assert.equal(okRemoteRotate.status, 200);
+  assert.equal(remoteReleases.length, 1);
+  assert.equal(remoteReleases[0].outcome, "AUTH_CONFIRMED_FINISHED");
+  assert.equal(remoteReleases[0].claim_id, remoteClaimId);
+});

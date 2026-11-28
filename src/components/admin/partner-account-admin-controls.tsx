@@ -44,6 +44,8 @@ const PARTNER_ADMIN_ERROR_MESSAGES: Readonly<Record<string, string>> = Object.fr
   PARTNER_PARENT_INACTIVE: "Đối tác đang ngừng hoạt động. Vui lòng kích hoạt lại đối tác trước.",
   PARTNER_ALREADY_PROVISIONED: "Đối tác này đã được cấp tài khoản.",
   PARTNER_ALREADY_ACTIVATED: "Tài khoản đối tác đã kích hoạt, không thể cấp lại mã kích hoạt.",
+  PARTNER_ACTIVATION_IN_PROGRESS:
+    "Tài khoản đối tác đang trong quá trình kích hoạt trên hệ thống xác thực. Vui lòng đợi lượt này hoàn tất rồi thử lại.",
   PARTNER_NOT_PROVISIONED: "Đối tác chưa có tài khoản đăng nhập để đặt lại mật khẩu.",
   PARTNER_PROVISION_INDETERMINATE: "Chưa xác định được kết quả cấp tài khoản trên hệ thống xác thực. Vui lòng thử bấm cấp lại để đối chiếu an toàn.",
   PARTNER_PASSWORD_INVALID: "Mật khẩu mới không hợp lệ (tối thiểu 8 ký tự, tối đa 1024 byte) hoặc trùng mật khẩu khởi tạo mặc định.",

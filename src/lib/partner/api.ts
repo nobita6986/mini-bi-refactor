@@ -36,6 +36,7 @@ export type PartnerApiDependencies = {
   resolveSession(): Promise<DirectEntrySessionResult>;
   repository: PartnerRepository;
   auth?: PartnerProvisionAuth;
+  activationAuth?: Pick<PartnerActivationAuth, "readPartnerActivationClaim">;
   accountOperations?: Omit<AccountOperationDependencies, "resolveSession">;
   generateActivationCode?: () => string;
   nowMs?: () => number;
@@ -383,6 +384,7 @@ export async function handleAdminRotatePartnerActivationCode(
       generateActivationCode: deps.generateActivationCode,
       nowMs: deps.nowMs,
       activationTtlMs: deps.activationTtlMs,
+      auth: deps.activationAuth,
     },
   );
   if (!outcome.ok) return partnerFail(outcome.code);

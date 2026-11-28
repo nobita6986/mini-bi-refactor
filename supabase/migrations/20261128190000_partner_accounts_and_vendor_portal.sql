@@ -2643,10 +2643,6 @@ begin
                when activated_at is not null then 'SUSPENDED'
                else 'PENDING_ACTIVATION'
              end,
-             activation_claim_id = null,
-             activation_claimed_at = null,
-             activation_claim_expires_at = null,
-             activation_claim_status = null,
              version = version + 1
        where partner_account_id = v_partner.partner_account_id;
     else
@@ -3146,10 +3142,6 @@ begin
                when activated_at is not null then 'SUSPENDED'
                else 'PENDING_ACTIVATION'
              end,
-             activation_claim_id = null,
-             activation_claimed_at = null,
-             activation_claim_expires_at = null,
-             activation_claim_status = null,
              version = version + 1
        where partner_account_id = v_partner.partner_account_id;
     else
@@ -4007,6 +3999,7 @@ declare
   v_reason_id uuid;
   v_parent_active boolean := false;
   v_pa public.partner_accounts%rowtype;
+  v_auth_subject uuid;
   v_prior jsonb;
   v_result jsonb;
 begin
@@ -4087,16 +4080,29 @@ begin
     raise exception 'PARTNER_ACCOUNT_ALREADY_ACTIVATED' using errcode = 'PT409';
   end if;
 
+  if v_pa.activation_claim_id is not null then
+    select u.auth_subject
+      into v_auth_subject
+      from public.direct_entry_app_users u
+     where u.app_user_id = v_pa.app_user_id;
+
+    raise exception 'PARTNER_ACTIVATION_IN_PROGRESS'
+      using errcode = 'PT409',
+            detail = pg_catalog.jsonb_build_object(
+              'partner_account_id', v_pa.partner_account_id,
+              'claim_id', v_pa.activation_claim_id,
+              'auth_subject', v_auth_subject,
+              'claim_status', v_pa.activation_claim_status,
+              'claim_expired', (v_pa.activation_claim_expires_at <= pg_catalog.clock_timestamp())
+            )::text;
+  end if;
+
   v_reason_id := public.direct_entry_reason(p_actor_app_user_id, v_reason);
 
   update public.partner_accounts
      set activation_code_hash = v_hash,
          activation_expires_at = p_activation_expires_at,
          activation_attempts = 0,
-         activation_claim_id = null,
-         activation_claimed_at = null,
-         activation_claim_expires_at = null,
-         activation_claim_status = null,
          version = version + 1
    where partner_account_id = v_pa.partner_account_id
    returning * into v_pa;

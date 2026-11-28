@@ -1,5 +1,6 @@
 import "server-only";
 
+import { readPartnerActivationClaim } from "@/lib/admin/account-operation-auth";
 import { getDirectEntryActor } from "@/lib/auth/direct-entry-session";
 import { createDirectEntryActorRepository } from "@/lib/direct-entry/actor-context-repository";
 import { handleAdminRotatePartnerActivationCode } from "@/lib/partner/api";
@@ -21,6 +22,7 @@ export async function POST(
     {
       resolveSession: () => getDirectEntryActor(createDirectEntryActorRepository()),
       repository: createPartnerRepository(),
+      activationAuth: { readPartnerActivationClaim },
     },
   );
 }

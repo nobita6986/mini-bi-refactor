@@ -1065,7 +1065,7 @@ function projectPartnerIdentityFields(raw: Record<string, unknown>): {
   };
 }
 
-function projectPendingClaim(raw: unknown): PartnerActivatePendingClaim | null {
+export function projectPendingClaim(raw: unknown): PartnerActivatePendingClaim | null {
   if (
     !isRecord(raw) ||
     !hasExactKeys(raw, [

@@ -191,14 +191,16 @@ export async function rotatePartnerActivationCode(
   deps: Pick<
     PartnerProvisioningDeps,
     "repository" | "generateActivationCode" | "nowMs" | "activationTtlMs"
-  >,
+  > & {
+    auth?: Pick<PartnerActivationAuth, "readPartnerActivationClaim">;
+  },
 ): Promise<RotateActivationOutcome> {
   const activationCode = (deps.generateActivationCode ?? generatePartnerActivationCode)();
   const activationHash = hashPartnerActivationCode(activationCode);
   const ttlMs = deps.activationTtlMs ?? PARTNER_ACTIVATION_TTL_MS;
   const expiresAt = new Date((deps.nowMs ?? Date.now)() + ttlMs).toISOString();
 
-  const rotated = await deps.repository.rotateActivation({
+  const rotateArgs = {
     auth_subject: input.auth_subject,
     actor_app_user_id: input.actor_app_user_id,
     partner_kind: input.partner_kind,
@@ -207,7 +209,38 @@ export async function rotatePartnerActivationCode(
     activation_expires_at: expiresAt,
     reason: input.reason,
     idempotency_key: input.idempotency_key,
-  });
+  };
+
+  let rotated = await deps.repository.rotateActivation(rotateArgs);
+  if (!rotated.ok && rotated.code === "PARTNER_ACTIVATION_IN_PROGRESS" && rotated.pending_claim) {
+    const pending = rotated.pending_claim;
+    if (inFlightActivationAuthBySubject.has(pending.auth_subject)) {
+      return { ok: false, code: "PARTNER_ACTIVATION_IN_PROGRESS" };
+    }
+    if (
+      (pending.claim_status === "INDETERMINATE" || pending.claim_expired) &&
+      typeof deps.auth?.readPartnerActivationClaim === "function"
+    ) {
+      const claimCheck = await deps.auth.readPartnerActivationClaim({
+        auth_subject: pending.auth_subject,
+        claim_id: pending.claim_id,
+      });
+      if (claimCheck.kind !== "applied") {
+        return { ok: false, code: "PARTNER_ACTIVATION_IN_PROGRESS" };
+      }
+      const released = await deps.repository.activateRelease({
+        partner_account_id: pending.partner_account_id,
+        claim_id: pending.claim_id,
+        outcome: "AUTH_CONFIRMED_FINISHED",
+      });
+      if (!released.ok) {
+        return { ok: false, code: released.code };
+      }
+      rotated = await deps.repository.rotateActivation(rotateArgs);
+    } else {
+      return { ok: false, code: "PARTNER_ACTIVATION_IN_PROGRESS" };
+    }
+  }
 
   if (!rotated.ok) {
     return { ok: false, code: rotated.code };
@@ -384,6 +417,15 @@ export async function activatePartnerAccount(
   }
 
   if (!finalized.data.ok) {
+    try {
+      await deps.repository.activateRelease({
+        partner_account_id,
+        claim_id,
+        outcome: "AUTH_CONFIRMED_FINISHED",
+      });
+    } catch {
+      // Best-effort release: Auth write already completed deterministically.
+    }
     return { ok: false, code: finalized.data.error_code };
   }
 
