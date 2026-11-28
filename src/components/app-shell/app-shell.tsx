@@ -48,6 +48,7 @@ import {
 import { isDirectEntryUiEnabled } from "@/lib/direct-entry/ui-model";
 
 import { ActivePageLabel } from "./active-page-label";
+import { ApplicationNotificationsControl } from "./application-notifications-control";
 import { DesktopNav } from "./desktop-nav";
 import { MobileNav } from "./mobile-nav";
 import { UserSessionControl } from "./user-session-control";
@@ -159,6 +160,11 @@ export async function AppShell({
             <div className="order-last flex basis-full items-center justify-end gap-2 md:order-none md:basis-auto">
               {headerActions}
             </div>
+          ) : null}
+
+          {/* Personal job-application notifications (scoped to current actor) */}
+          {recruitmentPostsEnabled && actor !== null ? (
+            <ApplicationNotificationsControl />
           ) : null}
 
           {/* Session control — login/logout UX (route/RPC van la authority) */}

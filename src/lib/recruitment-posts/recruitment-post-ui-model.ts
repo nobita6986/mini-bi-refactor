@@ -168,7 +168,11 @@ export function decideRecruitmentPostsPageAccess(input: {
   return decideSessionPageAccess(input.actor);
 }
 
-export const RECRUITMENT_POST_FEED_TABS = ["published", "mine"] as const;
+export const RECRUITMENT_POST_FEED_TABS = [
+  "published",
+  "mine",
+  "applications",
+] as const;
 
 export type RecruitmentPostFeedTab =
   (typeof RECRUITMENT_POST_FEED_TABS)[number];
@@ -178,6 +182,7 @@ export const RECRUITMENT_POST_FEED_TAB_LABELS: Readonly<
 > = Object.freeze({
   published: "Tin đang tuyển",
   mine: "Tin của tôi",
+  applications: "Đơn ứng tuyển",
 });
 
 export const RECRUITMENT_POST_STATUS_BADGE_LABELS: Readonly<
@@ -191,18 +196,28 @@ export function parseRecruitmentPostFeedTab(
   raw: string | readonly string[] | null | undefined,
 ): RecruitmentPostFeedTab {
   const candidate = Array.isArray(raw) ? raw[0] : raw;
-  if (typeof candidate === "string" && candidate.trim().toLowerCase() === "mine") {
-    return "mine";
+  if (typeof candidate === "string") {
+    const normalized = candidate.trim().toLowerCase();
+    if (normalized === "mine") return "mine";
+    if (normalized === "applications") return "applications";
   }
   return "published";
 }
 
 export function buildRecruitmentPostFeedTabHref(
   tab: RecruitmentPostFeedTab,
+  options?: { applicationId?: string | null },
 ): string {
-  return tab === "mine"
-    ? "/recruitment-posts?tab=mine"
-    : "/recruitment-posts?tab=published";
+  if (tab === "mine") {
+    return "/recruitment-posts?tab=mine";
+  }
+  if (tab === "applications") {
+    const applicationId = options?.applicationId?.trim();
+    return applicationId
+      ? `/recruitment-posts?tab=applications&applicationId=${encodeURIComponent(applicationId)}`
+      : "/recruitment-posts?tab=applications";
+  }
+  return "/recruitment-posts?tab=published";
 }
 
 export type RecruitmentPostAllowedActionsViewModel = {

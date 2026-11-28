@@ -1,6 +1,47 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { registerHooks } from "node:module";
+import path from "node:path";
 import test from "node:test";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import ts from "typescript";
+
+const PORTAL_TEST_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
+
+registerHooks({
+  resolve(specifier, context, nextResolve) {
+    if (specifier.startsWith("@/")) {
+      const target = path.join(PORTAL_TEST_ROOT, "src", specifier.slice(2));
+      for (const ext of ["", ".ts", ".tsx", ".js", ".mjs"]) {
+        try {
+          return nextResolve(pathToFileURL(target + ext).href, context);
+        } catch {
+          // continue searching extensions
+        }
+      }
+    }
+    return nextResolve(specifier, context);
+  },
+  load(url, context, nextLoad) {
+    if (url.startsWith("file:") && url.endsWith(".tsx")) {
+      const filePath = fileURLToPath(url);
+      const fileSource = readFileSync(filePath, "utf8");
+      const { outputText } = ts.transpileModule(fileSource, {
+        fileName: filePath,
+        compilerOptions: {
+          module: ts.ModuleKind.ESNext,
+          moduleResolution: ts.ModuleResolutionKind.Bundler,
+          jsx: ts.JsxEmit.ReactJSX,
+          target: ts.ScriptTarget.ES2022,
+        },
+      });
+      return { format: "module", shortCircuit: true, source: outputText };
+    }
+    return nextLoad(url, context);
+  },
+});
 
 import {
   PUBLIC_JOB_HOST,
@@ -9,11 +50,16 @@ import {
   portalRoute,
   resolvePortalProxyDecision,
 } from "./host.ts";
+import { handlePublicJobApply } from "./apply-handler.ts";
+import { createQuickApplyRateLimiter } from "./apply-rate-limit.ts";
 import {
   jobDetail,
   jobList,
   jobLookupKey,
+  normalizeApplicantName,
+  normalizeVietnamPhone,
   parseJobsQuery,
+  parseQuickApplyBody,
 } from "./jobs-contract.ts";
 import {
   buildBiSpatialHierarchy,
@@ -681,4 +727,348 @@ test("Round 2 map-summary, unverified-KCN, and mobile zero-summary source invari
 
   const routeSrc = source("../../app/api/public/jobs/route.ts");
   assert.match(routeSrc, /include_map_summary === "true"/);
+});
+
+test("portalRoute and resolvePortalProxyDecision isolate POST /api/public/jobs/<slug>/apply", () => {
+  assert.equal(
+    portalRoute(PUBLIC_JOB_HOST, "/api/public/jobs/cong-nhan-123/apply", undefined),
+    "public-apply",
+  );
+  assert.equal(
+    portalRoute("preview.example.com:3000", "/api/public/jobs/cong-nhan-123/apply/", "preview.example.com"),
+    "public-apply",
+  );
+  assert.equal(
+    portalRoute("bi.hrpartner.vn", "/api/public/jobs/cong-nhan-123/apply", "preview.example.com"),
+    "deny",
+  );
+
+  // POST allowed on public/preview /apply
+  assert.deepEqual(
+    resolvePortalProxyDecision({
+      host: PUBLIC_JOB_HOST,
+      path: "/api/public/jobs/cong-nhan-123/apply",
+      method: "POST",
+      preview: undefined,
+    }),
+    { kind: "next", headers: { "Cache-Control": "no-store" } },
+  );
+  assert.deepEqual(
+    resolvePortalProxyDecision({
+      host: "preview.example.com:3000",
+      path: "/api/public/jobs/cong-nhan-123/apply",
+      method: "POST",
+      preview: "preview.example.com",
+    }),
+    {
+      kind: "next",
+      headers: {
+        "Cache-Control": "no-store",
+        "X-Robots-Tag": "noindex, nofollow",
+      },
+    },
+  );
+
+  // GET/HEAD on /apply denied, POST on other public paths denied, staff /apply denied
+  for (const denied of [
+    { host: PUBLIC_JOB_HOST, path: "/api/public/jobs/cong-nhan-123/apply", method: "GET" },
+    { host: PUBLIC_JOB_HOST, path: "/api/public/jobs/cong-nhan-123/apply", method: "HEAD" },
+    { host: PUBLIC_JOB_HOST, path: "/api/public/jobs", method: "POST" },
+    { host: PUBLIC_JOB_HOST, path: "/api/public/jobs/cong-nhan-123", method: "POST" },
+    { host: "bi.hrpartner.vn", path: "/api/public/jobs/cong-nhan-123/apply", method: "POST" },
+  ]) {
+    assert.deepEqual(
+      resolvePortalProxyDecision({ ...denied, preview: "preview.example.com" }),
+      { kind: "deny", status: 404, headers: { "Cache-Control": "no-store" } },
+    );
+  }
+});
+
+test("parseQuickApplyBody validates and normalizes VN phone, name, idempotency key, and rejects extra keys", () => {
+  assert.equal(normalizeApplicantName("  Nguyễn   Văn   An  "), "Nguyễn Văn An");
+  assert.equal(normalizeApplicantName("A"), null);
+  assert.equal(normalizeApplicantName("Nguyễn\nAn"), null);
+
+  assert.equal(normalizeVietnamPhone("+84 912-345.678"), "0912345678");
+  assert.equal(normalizeVietnamPhone("84987654321"), "0987654321");
+  assert.equal(normalizeVietnamPhone("01234567890"), "01234567890");
+  assert.equal(normalizeVietnamPhone("123456"), null);
+
+  const ok = parseQuickApplyBody(
+    { applicant_name: "  Trần   Bình ", applicant_phone: "+84 912.345.678" },
+    "idem_key_1234567890",
+  );
+  assert.deepEqual(ok, {
+    ok: true,
+    value: {
+      applicant_name: "Trần Bình",
+      applicant_phone: "0912345678",
+      idempotency_key: "idem_key_1234567890",
+    },
+  });
+
+  // Unknown key rejected (400)
+  assert.equal(
+    parseQuickApplyBody(
+      { applicant_name: "Trần Bình", applicant_phone: "0912345678", extra: 1 },
+      "idem_key_1234567890",
+    ).status,
+    400,
+  );
+  // Missing/mismatched idempotency key (400)
+  assert.equal(
+    parseQuickApplyBody(
+      { applicant_name: "Trần Bình", applicant_phone: "0912345678", idempotency_key: "idem_a_1234567890" },
+      "idem_b_1234567890",
+    ).code,
+    "INVALID_IDEMPOTENCY_KEY",
+  );
+  // Invalid phone (422)
+  assert.equal(
+    parseQuickApplyBody(
+      { applicant_name: "Trần Bình", applicant_phone: "99999" },
+      "idem_key_1234567890",
+    ).status,
+    422,
+  );
+});
+
+test("createQuickApplyRateLimiter enforces windows and grants bounded replay grace", () => {
+  let now = 1_000_000;
+  const limiter = createQuickApplyRateLimiter({
+    now: () => now,
+    windowMs: 60_000,
+    ipLimit: 4,
+    ipSlugLimit: 3,
+    slugPhoneLimit: 2,
+    replayGraceMs: 60_000,
+  });
+
+  const first = limiter.check({
+    ip: "1.2.3.4",
+    slug: "job-1",
+    phone: "0912345678",
+    idempotencyKey: "idem_000000000001",
+  });
+  assert.deepEqual(first, { allowed: true, replayGrace: false });
+  limiter.recordAccepted({
+    ip: "1.2.3.4",
+    slug: "job-1",
+    idempotencyKey: "idem_000000000001",
+  });
+
+  // Replay grace does not consume budget
+  assert.deepEqual(
+    limiter.check({
+      ip: "1.2.3.4",
+      slug: "job-1",
+      phone: "0912345678",
+      idempotencyKey: "idem_000000000001",
+    }),
+    { allowed: true, replayGrace: true },
+  );
+
+  // Second distinct submission for same (slug, phone) hits slug_phone limit on 3rd attempt
+  assert.equal(
+    limiter.check({
+      ip: "1.2.3.4",
+      slug: "job-1",
+      phone: "0912345678",
+      idempotencyKey: "idem_000000000002",
+    }).allowed,
+    true,
+  );
+  const blocked = limiter.check({
+    ip: "1.2.3.4",
+    slug: "job-1",
+    phone: "0912345678",
+    idempotencyKey: "idem_000000000003",
+  });
+  assert.equal(blocked.allowed, false);
+  if (!blocked.allowed) {
+    assert.equal(blocked.scope, "slug_phone");
+    assert.ok(blocked.retryAfterSeconds >= 1);
+  }
+
+  // Advance clock past window -> allowed again
+  now += 61_000;
+  assert.equal(
+    limiter.check({
+      ip: "1.2.3.4",
+      slug: "job-1",
+      phone: "0912345678",
+      idempotencyKey: "idem_000000000003",
+    }).allowed,
+    true,
+  );
+});
+
+test("handlePublicJobApply enforces 4KB limit, rate limit, idempotency, and zero PII response", async () => {
+  const rateLimiter = createQuickApplyRateLimiter({
+    ipLimit: 10,
+    ipSlugLimit: 10,
+    slugPhoneLimit: 2,
+  });
+
+  const makeReq = (body, headers = {}) =>
+    new Request("https://vieclammienbac.com.vn/api/public/jobs/job-a/apply", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-forwarded-for": "203.0.113.10",
+        "idempotency-key": "idem_apply_key_0001",
+        ...headers,
+      },
+      body: typeof body === "string" ? body : JSON.stringify(body),
+    });
+
+  // Oversized body > 4KB -> 413
+  const bigRes = await handlePublicJobApply(
+    makeReq({ applicant_name: "A".repeat(4200), applicant_phone: "0912345678" }),
+    "job-a",
+    { rateLimiter, submit: async () => ({ ok: false, status: 503, code: "PUBLIC_JOBS_UNAVAILABLE" }) },
+  );
+  assert.equal(bigRes.status, 413);
+
+  // Fresh submit -> 201 with zero PII
+  const freshRes = await handlePublicJobApply(
+    makeReq({ applicant_name: "Nguyễn Văn An", applicant_phone: "+84 912 345 678" }),
+    "job-a",
+    {
+      rateLimiter,
+      submit: async () => ({
+        ok: true,
+        data: {
+          status: "ACCEPTED",
+          application_id: "11111111-1111-4111-8111-111111111111",
+          submitted_at: "2026-11-28T15:00:00.000000Z",
+          idempotent_replay: false,
+        },
+      }),
+    },
+  );
+  assert.equal(freshRes.status, 201);
+  const freshJson = await freshRes.json();
+  assert.deepEqual(freshJson, {
+    schema_version: 1,
+    data: {
+      status: "ACCEPTED",
+      application_id: "11111111-1111-4111-8111-111111111111",
+      submitted_at: "2026-11-28T15:00:00.000000Z",
+      idempotent_replay: false,
+    },
+  });
+
+  // Idempotent replay with same key -> 200 (not 429)
+  const replayRes = await handlePublicJobApply(
+    makeReq({ applicant_name: "Nguyễn Văn An", applicant_phone: "0912345678" }),
+    "job-a",
+    {
+      rateLimiter,
+      submit: async () => ({
+        ok: true,
+        data: {
+          status: "ACCEPTED",
+          application_id: "11111111-1111-4111-8111-111111111111",
+          submitted_at: "2026-11-28T15:00:00.000000Z",
+          idempotent_replay: true,
+        },
+      }),
+    },
+  );
+  assert.equal(replayRes.status, 200);
+
+  // Conflict -> 409
+  const conflictRes = await handlePublicJobApply(
+    makeReq(
+      { applicant_name: "Người Khác", applicant_phone: "0912345678" },
+      { "idempotency-key": "idem_apply_key_0001" },
+    ),
+    "job-a",
+    {
+      rateLimiter,
+      submit: async () => ({ ok: false, status: 409, code: "APPLICATION_IDEMPOTENCY_CONFLICT" }),
+    },
+  );
+  assert.equal(conflictRes.status, 409);
+
+  // Second distinct key consumes 2nd slugPhone slot -> 201
+  const secondRes = await handlePublicJobApply(
+    makeReq(
+      { applicant_name: "Nguyễn Văn An", applicant_phone: "0912345678" },
+      { "idempotency-key": "idem_apply_key_0002" },
+    ),
+    "job-a",
+    {
+      rateLimiter,
+      submit: async () => ({
+        ok: true,
+        data: {
+          status: "ACCEPTED",
+          application_id: "22222222-2222-4222-8222-222222222222",
+          submitted_at: "2026-11-28T15:01:00.000000Z",
+          idempotent_replay: false,
+        },
+      }),
+    },
+  );
+  assert.equal(secondRes.status, 201);
+
+  // Trigger rate limit on 3rd distinct key for same (slug, phone) -> 429 with Retry-After
+  const limitedRes = await handlePublicJobApply(
+    makeReq(
+      { applicant_name: "Nguyễn Văn An", applicant_phone: "0912345678" },
+      { "idempotency-key": "idem_apply_key_0003" },
+    ),
+    "job-a",
+    { rateLimiter, submit: async () => ({ ok: false, status: 503, code: "PUBLIC_JOBS_UNAVAILABLE" }) },
+  );
+  assert.equal(limitedRes.status, 429);
+  assert.ok(Number(limitedRes.headers.get("retry-after")) >= 1);
+});
+
+test("QuickApplyModal renders 2-field form, tel inputMode, job header, and wires all 4 portal entry points without Three.js on mobile", async () => {
+  const modalSrc = source("../../components/portal/quick-apply-modal.tsx");
+  const mod = await import("../../components/portal/quick-apply-modal.tsx");
+
+  const job = makePublicJobRecord();
+  const modalHtml = renderToStaticMarkup(
+    createElement(mod.QuickApplyModal, { job, onClose: () => {} }),
+  );
+  assert.match(modalHtml, /Công ty Điện tử ABC · KCN Bá Thiện 2 · Vĩnh Phúc/);
+  assert.match(modalHtml, /Họ và tên/);
+  assert.match(modalHtml, /autoComplete="name"|autocomplete="name"/);
+  assert.match(modalHtml, /Số điện thoại/);
+  assert.match(modalHtml, /type="tel"/);
+  assert.match(modalHtml, /inputMode="tel"|inputmode="tel"/);
+  assert.match(modalHtml, /autoComplete="tel"|autocomplete="tel"/);
+  assert.match(modalHtml, /Gửi đơn ứng tuyển/);
+
+  const detailBtnHtml = renderToStaticMarkup(
+    createElement(mod.QuickApplyDetailButton, { job }),
+  );
+  assert.match(detailBtnHtml, /data-testid="detail-quick-apply-btn"/);
+  assert.match(detailBtnHtml, />Ứng tuyển</);
+
+  // Source contracts for idempotency retry, input preservation, and 4 entry points
+  assert.match(modalSrc, /Đã gửi đơn ứng tuyển/);
+  assert.match(modalSrc, /idempotencyKeyRef\.current/);
+  assert.match(modalSrc, /\/api\/public\/jobs\/\$\{encodeURIComponent\(job\.public_slug\)\}\/apply/);
+  assert.match(modalSrc, /disabled=\{submitting\}/);
+  assert.doesNotMatch(modalSrc, /from\s+["']three["']/);
+
+  const explorerSrc = source("../../components/portal/spatial-explorer.tsx");
+  assert.match(explorerSrc, /import \{ QuickApplyModal \} from "\.\/quick-apply-modal"/);
+  // JobListCard renders Ứng tuyển (covers #fast-2d-view + 3D drawer Level 1 + Level 3)
+  assert.match(explorerSrc, /className="card-apply-btn"[\s\S]{0,220}Ứng tuyển/);
+  // #job-detail-modal renders Ứng tuyển
+  assert.match(explorerSrc, /data-testid="modal-quick-apply-btn"[\s\S]{0,220}Ứng tuyển/);
+  // QuickApplyModal mounted
+  assert.match(explorerSrc, /<QuickApplyModal[\s\S]{0,120}job=\{quickApplyJob\}/);
+  assert.doesNotMatch(explorerSrc, /from\s+["']three["']/);
+
+  const detailPageSrc = source("../../app/portal/viec-lam/[slug]/page.tsx");
+  assert.match(detailPageSrc, /QuickApplyDetailButton/);
+  assert.match(detailPageSrc, /<QuickApplyDetailButton job=\{j\}\/>/);
+  assert.match(detailPageSrc, /application\/ld\+json/);
 });

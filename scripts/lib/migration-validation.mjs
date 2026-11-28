@@ -576,6 +576,15 @@ export const PUBLIC_JOBS_PORTAL_RPC_SIGNATURES = Object.freeze([
   "public.recruitment_post_public_portal_list_v1(jsonb)",
   "public.recruitment_post_public_portal_get_v1(text)",
 ]);
+export const PUBLIC_JOB_APPLICATIONS_MIGRATION_NAME =
+  "20261128220000_public_job_applications.sql";
+export const PUBLIC_JOB_APPLICATIONS_RPC_SIGNATURES = Object.freeze([
+  "public.recruitment_post_public_portal_apply_v1(text, text, text, text)",
+  "public.recruitment_job_application_notifications_v1(uuid, uuid, integer)",
+  "public.recruitment_job_application_list_v1(uuid, uuid, uuid, date, date, text, integer, integer)",
+  "public.recruitment_job_application_open_v1(uuid, uuid, uuid)",
+  "public.recruitment_job_application_export_v1(uuid, uuid, uuid, date, date, text)",
+]);
 export const HR_BULLETINS_RPC_SIGNATURES = Object.freeze([
   "public.hr_bulletin_list_mobile_feed(uuid, uuid, text, integer, boolean, timestamp with time zone, uuid, integer)",
   "public.hr_bulletin_get_detail(uuid, uuid, uuid, boolean)",
@@ -934,6 +943,7 @@ export function buildS0T1CAppliedFlags(appliedMapOrSet) {
     assignmentAccessProbeApplied: has(WORK_REPORT_ASSIGNMENT_ACCESS_PROBE_MIGRATION_NAME),
     hrBulletinsApplied: has(HR_BULLETINS_MIGRATION_NAME),
     publicJobsApplied: has(PUBLIC_JOBS_PORTAL_MIGRATION_NAME),
+    publicJobApplicationsApplied: has(PUBLIC_JOB_APPLICATIONS_MIGRATION_NAME),
     collaboratorsCatalogApplied: has(COLLABORATORS_CATALOG_MIGRATION_NAME),
   };
 }
@@ -1016,6 +1026,7 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
     assignmentAccessProbeApplied = false,
     hrBulletinsApplied = false,
     publicJobsApplied = false,
+    publicJobApplicationsApplied = false,
     collaboratorsCatalogApplied = false,
   } = flags ?? {};
 
@@ -1185,6 +1196,7 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
     ...(assignmentAccessProbeApplied ? [WORK_REPORT_ASSIGNMENT_ACCESS_PROBE_RPC_SIGNATURE] : []),
     ...(hrBulletinsApplied ? HR_BULLETINS_RPC_SIGNATURES : []),
     ...(publicJobsApplied ? PUBLIC_JOBS_PORTAL_RPC_SIGNATURES : []),
+    ...(publicJobApplicationsApplied ? PUBLIC_JOB_APPLICATIONS_RPC_SIGNATURES : []),
     ...(collaboratorsCatalogApplied ? COLLABORATORS_CATALOG_RPC_SIGNATURES : []),
   ]
     .filter((sig) => !pr28CleanupApplied || !PR28_CLEANUP_RETIRED_RPC_SIGNATURES.includes(sig))

@@ -33,6 +33,7 @@ import {
 } from "@/lib/recruitment-posts/recruitment-post-ui-model";
 import { useTheme } from "@/lib/theme/theme-provider";
 import { THEMES } from "@/lib/theme/theme-registry";
+import { QuickApplyModal } from "./quick-apply-modal";
 import type {
   SpatialHoverNode,
   SpatialSceneHandle,
@@ -158,6 +159,7 @@ function JobListCard({
   companyKey,
   onHover,
   onQuickPreview,
+  onQuickApply,
   className = "",
 }: {
   job: PublicJob;
@@ -165,6 +167,7 @@ function JobListCard({
   companyKey?: string;
   onHover?: (node: SpatialHoverNode) => void;
   onQuickPreview: (job: PublicJob) => void;
+  onQuickApply: (job: PublicJob) => void;
   className?: string;
 }) {
   const gen = job.general;
@@ -245,6 +248,13 @@ function JobListCard({
           )}
         </div>
         <div className="card-actions-inline">
+          <button
+            type="button"
+            className="card-apply-btn"
+            onClick={() => onQuickApply(job)}
+          >
+            Ứng tuyển
+          </button>
           <button
             type="button"
             className="card-quick-btn"
@@ -329,6 +339,7 @@ export function SpatialExplorer({
   const [quickPreviewJob, setQuickPreviewJob] = useState<PublicJob | null>(
     null,
   );
+  const [quickApplyJob, setQuickApplyJob] = useState<PublicJob | null>(null);
 
   const sceneRef = useRef<SpatialSceneHandle | null>(null);
   const skinMenuWrapRef = useRef<HTMLDivElement>(null);
@@ -1495,6 +1506,7 @@ export function SpatialExplorer({
                             }
                             onHover={handleHoverNode}
                             onQuickPreview={setQuickPreviewJob}
+                            onQuickApply={setQuickApplyJob}
                           />
                         );
                       })}
@@ -1668,6 +1680,7 @@ export function SpatialExplorer({
                         companyKey={job.company_key}
                         onHover={handleHoverNode}
                         onQuickPreview={setQuickPreviewJob}
+                        onQuickApply={setQuickApplyJob}
                       />
                     ))}
                   </>
@@ -1795,6 +1808,7 @@ export function SpatialExplorer({
                     showLocationTags
                     className="fast-2d-card"
                     onQuickPreview={setQuickPreviewJob}
+                    onQuickApply={setQuickApplyJob}
                   />
                 ))
               )}
@@ -2167,6 +2181,14 @@ export function SpatialExplorer({
                 Mở đầy đủ bảng 8 mức lương ca &amp; hồ sơ →
               </Link>
               <div className="modal-footer-ctas">
+                <button
+                  type="button"
+                  data-testid="modal-quick-apply-btn"
+                  className="cta-btn cta-apply"
+                  onClick={() => setQuickApplyJob(quickPreviewJob)}
+                >
+                  Ứng tuyển
+                </button>
                 {contactConfig.tel && (
                   <a
                     href={`tel:${contactConfig.tel}`}
@@ -2199,6 +2221,11 @@ export function SpatialExplorer({
           </article>
         </div>
       )}
+
+      <QuickApplyModal
+        job={quickApplyJob}
+        onClose={() => setQuickApplyJob(null)}
+      />
     </div>
   );
 }

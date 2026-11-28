@@ -72,3 +72,138 @@ export const jobList = z.strictObject({
 export const jobDetail = z.strictObject({
   match_status:z.enum(["FOUND_CANONICAL","FOUND_ALIAS"]),canonical_slug:canonical,item,related_items:z.array(item).max(3),
 }).refine(d=>d.canonical_slug===d.item.public_slug);
+
+export const QUICK_APPLY_BODY_MAX_BYTES = 4096;
+export const QUICK_APPLY_IDEMPOTENCY_PATTERN = /^[A-Za-z0-9._:-]{16,128}$/;
+export const QUICK_APPLY_PHONE_PATTERN = /^0[0-9]{9,10}$/;
+const QUICK_APPLY_CONTROL_CHARS = /[\x00-\x1F\x7F]/;
+const QUICK_APPLY_ALLOWED_KEYS = new Set([
+  "applicant_name",
+  "applicant_phone",
+  "idempotency_key",
+]);
+
+export function normalizeApplicantName(raw: string): string | null {
+  if (typeof raw !== "string" || QUICK_APPLY_CONTROL_CHARS.test(raw)) {
+    return null;
+  }
+  const normalized = raw.trim().replace(/ {2,}/g, " ");
+  if (normalized.length < 2 || normalized.length > 120) {
+    return null;
+  }
+  return normalized;
+}
+
+export function normalizeVietnamPhone(raw: string): string | null {
+  if (typeof raw !== "string" || QUICK_APPLY_CONTROL_CHARS.test(raw)) {
+    return null;
+  }
+  let normalized = raw.trim().replace(/[\s.-]+/g, "");
+  if (normalized.startsWith("+84")) {
+    normalized = "0" + normalized.slice(3);
+  } else if (/^84[0-9]{8,10}$/.test(normalized)) {
+    normalized = "0" + normalized.slice(2);
+  }
+  return QUICK_APPLY_PHONE_PATTERN.test(normalized) ? normalized : null;
+}
+
+export type QuickApplyBody = {
+  applicant_name: string;
+  applicant_phone: string;
+  idempotency_key: string;
+};
+
+export type QuickApplyParseResult =
+  | { ok: true; value: QuickApplyBody }
+  | {
+      ok: false;
+      status: 400 | 422;
+      code:
+        | "INVALID_APPLICATION_PAYLOAD"
+        | "INVALID_IDEMPOTENCY_KEY"
+        | "APPLICATION_VALIDATION_FAILED";
+      field?: "applicant_name" | "applicant_phone";
+    };
+
+export function parseQuickApplyBody(
+  raw: unknown,
+  headerIdempotencyKey?: string | null,
+): QuickApplyParseResult {
+  if (
+    typeof raw !== "object" ||
+    raw === null ||
+    Array.isArray(raw) ||
+    (Object.getPrototypeOf(raw) !== Object.prototype &&
+      Object.getPrototypeOf(raw) !== null)
+  ) {
+    return { ok: false, status: 400, code: "INVALID_APPLICATION_PAYLOAD" };
+  }
+
+  const record = raw as Record<string, unknown>;
+  for (const key of Object.keys(record)) {
+    if (!QUICK_APPLY_ALLOWED_KEYS.has(key)) {
+      return { ok: false, status: 400, code: "INVALID_APPLICATION_PAYLOAD" };
+    }
+  }
+
+  if (
+    typeof record.applicant_name !== "string" ||
+    typeof record.applicant_phone !== "string"
+  ) {
+    return { ok: false, status: 400, code: "INVALID_APPLICATION_PAYLOAD" };
+  }
+
+  const rawBodyKey = record.idempotency_key;
+  if (rawBodyKey !== undefined && typeof rawBodyKey !== "string") {
+    return { ok: false, status: 400, code: "INVALID_IDEMPOTENCY_KEY" };
+  }
+
+  const headerKey =
+    typeof headerIdempotencyKey === "string" ? headerIdempotencyKey.trim() : "";
+  const bodyKey = typeof rawBodyKey === "string" ? rawBodyKey.trim() : "";
+  if (headerKey && bodyKey && headerKey !== bodyKey) {
+    return { ok: false, status: 400, code: "INVALID_IDEMPOTENCY_KEY" };
+  }
+  const idempotencyKey = headerKey || bodyKey;
+  if (!QUICK_APPLY_IDEMPOTENCY_PATTERN.test(idempotencyKey)) {
+    return { ok: false, status: 400, code: "INVALID_IDEMPOTENCY_KEY" };
+  }
+
+  const applicantName = normalizeApplicantName(record.applicant_name);
+  if (!applicantName) {
+    return {
+      ok: false,
+      status: 422,
+      code: "APPLICATION_VALIDATION_FAILED",
+      field: "applicant_name",
+    };
+  }
+
+  const applicantPhone = normalizeVietnamPhone(record.applicant_phone);
+  if (!applicantPhone) {
+    return {
+      ok: false,
+      status: 422,
+      code: "APPLICATION_VALIDATION_FAILED",
+      field: "applicant_phone",
+    };
+  }
+
+  return {
+    ok: true,
+    value: {
+      applicant_name: applicantName,
+      applicant_phone: applicantPhone,
+      idempotency_key: idempotencyKey,
+    },
+  };
+}
+
+export const quickApplyResultSchema = z.strictObject({
+  status: z.literal("ACCEPTED"),
+  application_id: z.string().uuid(),
+  submitted_at: z.string().min(1),
+  idempotent_replay: z.boolean(),
+});
+
+export type QuickApplyResult = z.output<typeof quickApplyResultSchema>;

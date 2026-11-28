@@ -2,6 +2,7 @@ import {cache} from "react";
 import {notFound,permanentRedirect} from "next/navigation";
 import {getPublicJob} from "@/lib/portal/jobs-reader";
 import {PUBLIC_JOB_ORIGIN} from "@/lib/portal/host";
+import {QuickApplyDetailButton} from "@/components/portal/quick-apply-modal";
 import {formatRecruitmentPostVnd,formatRecruitmentPostIncomeRange,formatRecruitmentPostAgeRange,SHIFT_PATTERN_LABELS,WORK_POSTURE_LABELS,ENVIRONMENT_TYPE_LABELS,EDUCATION_REQUIREMENT_LABELS} from "@/lib/recruitment-posts/recruitment-post-ui-model";
 export const dynamic="force-dynamic";
 const get=cache(getPublicJob);
@@ -40,7 +41,7 @@ export default async function JobDetail({params}:PageProps<"/portal/viec-lam/[sl
     ["Hồ sơ",[["Giấy tờ",documentFields.filter(([required])=>required).map(([,v])=>v).join(", ")],["Giấy tờ khác",docs.other_documents_text]]],
   ];
   const posting={"@context":"https://schema.org","@type":"JobPosting",title:g.job_description.split("\n")[0],description:g.job_description,datePosted:j.published_at,hiringOrganization:{"@type":"Organization",name:g.customer_name},jobLocation:{"@type":"Place",name:j.location.industrial_park_name,address:{"@type":"PostalAddress",addressRegion:j.location.province_name,addressCountry:"VN"}},url:PUBLIC_JOB_ORIGIN+"/viec-lam/"+j.public_slug};
-  return <main className="jobs-info"><a href="/viec-lam">← Danh sách việc làm</a><h1>{g.customer_name}</h1><p>{j.location.industrial_park_name} · {j.location.province_name}</p>
+  return <main className="jobs-info"><a href="/viec-lam">← Danh sách việc làm</a><h1>{g.customer_name}</h1><p>{j.location.industrial_park_name} · {j.location.province_name}</p><QuickApplyDetailButton job={j}/>
   {g.job_description&&g.customer_name&&j.location.province_name&&<script type="application/ld+json" dangerouslySetInnerHTML={{__html:JSON.stringify(posting).replace(/</g,"\\u003c")}}/>}
   {sections.map(([title,lines])=><section key={title}><h2>{title}</h2><dl>{lines.filter(([,v])=>v).map(([k,v])=><div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl></section>)}<a href="/lien-he">Liên hệ tuyển dụng</a>
   {d.related_items.length>0&&<section><h2>Việc cùng khu công nghiệp</h2><ul>{d.related_items.map(job=><li key={job.public_slug}><a href={"/viec-lam/"+job.public_slug}>{job.general.customer_name} · {job.general.job_description}</a></li>)}</ul></section>}

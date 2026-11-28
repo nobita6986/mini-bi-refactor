@@ -112,9 +112,12 @@ const Dialog = {
 });
 
 const {
+  RECRUITMENT_POST_FEED_TABS,
+  RECRUITMENT_POST_FEED_TAB_LABELS,
   RECRUITMENT_POST_UNPROVIDED_LABEL,
   applyRecruitmentPostFirstPageOutcome,
   beginRecruitmentPostContextRequest,
+  buildRecruitmentPostFeedTabHref,
   canRepostWithdrawnRecruitmentPost,
   classifyRecruitmentPostAccessLoss,
   clearRecruitmentPostFeedItemsPreservingContext,
@@ -125,6 +128,7 @@ const {
   createLatestRequestTracker,
   exportRecruitmentPostDetailMarkdown,
   mergeUniqueRecruitmentPostItems,
+  parseRecruitmentPostFeedTab,
   recruitmentPostContextErrorMessage,
   resolveRecruitmentPostContextOutcome,
   resolveRecruitmentPostCopyFromOutcome,
@@ -133,6 +137,13 @@ const {
   toRecruitmentPostCardViewModel,
   toRecruitmentPostDetailViewModel,
 } = await import("@/lib/recruitment-posts/recruitment-post-ui-model");
+
+const {
+  APPLICATION_MASKED_PII_LABEL,
+  RecruitmentPostApplicationsPanel,
+} = await import(
+  "@/components/recruitment-posts/recruitment-post-applications-panel"
+);
 
 const { RecruitmentPostCard } = await import(
   "@/components/recruitment-posts/recruitment-post-card"
@@ -2473,6 +2484,200 @@ describe("Phase 3 — Recruitment Posts UI & Architecture Gate", () => {
       /buildRecruitmentPostFeedTabHref\("mine"\)/,
     );
     assert.match(formSrc, /\{savedPost && mode === "edit" \? \(/);
+  });
+
+  it("Step 2: renders 'Đơn ứng tuyển' tab beside 'Tin của tôi', masks unread PII, renders filters/Excel/FormDialog reveal, and wires AppShell notification bell without PII", () => {
+    assert.deepEqual(RECRUITMENT_POST_FEED_TABS, [
+      "published",
+      "mine",
+      "applications",
+    ]);
+    assert.equal(
+      RECRUITMENT_POST_FEED_TAB_LABELS.applications,
+      "Đơn ứng tuyển",
+    );
+    assert.equal(parseRecruitmentPostFeedTab("applications"), "applications");
+    assert.equal(
+      buildRecruitmentPostFeedTabHref("applications"),
+      "/recruitment-posts?tab=applications",
+    );
+    assert.equal(
+      buildRecruitmentPostFeedTabHref("applications", {
+        applicationId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+      }),
+      "/recruitment-posts?tab=applications&applicationId=aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+    );
+
+    const unreadApp = {
+      application_id: "11111111-1111-4111-8111-111111111111",
+      brief_id: makeBriefId(11),
+      customer_name: "Công ty Điện tử Bắc Ninh",
+      industrial_park_name: "KCN Yên Phong",
+      province_name: "Bắc Ninh",
+      post_status: "PUBLISHED",
+      applicant_name: null,
+      applicant_phone: null,
+      submitted_at: "2026-11-28T10:15:00.000000Z",
+      read_at: null,
+    };
+    const readWithdrawnApp = {
+      application_id: "22222222-2222-4222-8222-222222222222",
+      brief_id: makeBriefId(12),
+      customer_name: "Công ty Cơ khí Đã Rút",
+      industrial_park_name: "KCN Quế Võ",
+      province_name: "Bắc Ninh",
+      post_status: "WITHDRAWN",
+      applicant_name: "Trần Thị Bình",
+      applicant_phone: "0987654321",
+      submitted_at: "2026-11-27T08:00:00.000000Z",
+      read_at: "2026-11-27T09:00:00.000000Z",
+    };
+
+    const workspaceHtml = renderToStaticMarkup(
+      createElement(RecruitmentPostFeedWorkspace, {
+        initialTab: "applications",
+        initialStateForTest: {
+          activeTab: "applications",
+          contextLoading: false,
+          contextError: null,
+          initialLoading: false,
+          feedError: null,
+          applicationsState: {
+            loading: false,
+            error: null,
+            filters: {
+              briefId: makeBriefId(12),
+              dateFrom: "2026-11-01",
+              dateTo: "2026-11-28",
+              readStatus: "ALL",
+            },
+            page: 1,
+            totalCount: 2,
+            totalPages: 1,
+            unreadCount: 1,
+            postOptions: [
+              {
+                brief_id: makeBriefId(11),
+                customer_name: "Công ty Điện tử Bắc Ninh",
+                industrial_park_name: "KCN Yên Phong",
+                province_name: "Bắc Ninh",
+                status: "PUBLISHED",
+                application_count: 1,
+              },
+              {
+                brief_id: makeBriefId(12),
+                customer_name: "Công ty Cơ khí Đã Rút",
+                industrial_park_name: "KCN Quế Võ",
+                province_name: "Bắc Ninh",
+                status: "WITHDRAWN",
+                application_count: 1,
+              },
+            ],
+            items: [unreadApp, readWithdrawnApp],
+            openedApplication: readWithdrawnApp,
+          },
+        },
+      }),
+    );
+
+    const mineTabPos = workspaceHtml.indexOf('data-testid="recruitment-posts-tab-mine"');
+    const appsTabPos = workspaceHtml.indexOf(
+      'data-testid="recruitment-posts-tab-applications"',
+    );
+    assert.ok(mineTabPos > -1 && appsTabPos > mineTabPos);
+    assert.match(
+      workspaceHtml,
+      /data-testid="recruitment-posts-tab-applications"[^>]*aria-selected="true"/,
+    );
+    assert.match(workspaceHtml, />Đơn ứng tuyển</);
+
+    // Filters + Xuất Excel + Xóa bộ lọc + withdrawn post option tag
+    assert.match(workspaceHtml, /data-testid="applications-filter-post"/);
+    assert.match(workspaceHtml, /Công ty Cơ khí Đã Rút · KCN Quế Võ \(Đã rút\) \(1\)/);
+    assert.match(workspaceHtml, /data-testid="applications-filter-date-from"/);
+    assert.match(workspaceHtml, /data-testid="applications-filter-date-to"/);
+    assert.match(workspaceHtml, /data-testid="applications-filter-read-status"/);
+    assert.match(workspaceHtml, />Tất cả</);
+    assert.match(workspaceHtml, />Chưa đọc</);
+    assert.match(workspaceHtml, />Đã đọc</);
+    assert.match(workspaceHtml, /data-testid="applications-clear-filters"/);
+    assert.match(workspaceHtml, /data-testid="applications-export-excel"/);
+    assert.match(workspaceHtml, />Xuất Excel</);
+
+    // Unread row masks PII with "Mở đơn để xem thông tin" and "Mở đơn" button
+    assert.match(workspaceHtml, new RegExp(APPLICATION_MASKED_PII_LABEL));
+    assert.match(
+      workspaceHtml,
+      new RegExp(`data-testid="application-open-btn-${unreadApp.application_id}"[^>]*>Mở đơn</`),
+    );
+
+    // Read row + FormDialog reveal applicant name & tel: link
+    assert.match(workspaceHtml, /Trần Thị Bình/);
+    assert.match(workspaceHtml, /href="tel:0987654321"/);
+    assert.match(workspaceHtml, /data-testid="application-detail-dialog"/);
+    assert.match(workspaceHtml, />Đã rút</);
+
+    // Direct test of panel with ONLY unread application -> zero PII in markup
+    const unreadOnlyHtml = renderToStaticMarkup(
+      createElement(RecruitmentPostApplicationsPanel, {
+        onAccessRevoked: () => {},
+        initialStateForTest: {
+          loading: false,
+          items: [unreadApp],
+          postOptions: [],
+          totalCount: 1,
+          totalPages: 1,
+          unreadCount: 1,
+        },
+      }),
+    );
+    assert.match(unreadOnlyHtml, new RegExp(APPLICATION_MASKED_PII_LABEL));
+    assert.doesNotMatch(unreadOnlyHtml, /0987654321/);
+    assert.doesNotMatch(unreadOnlyHtml, /Trần Thị Bình/);
+
+    // Source contracts for AppShell bell + Applications panel
+    const panelSrc = readRel(
+      "src/components/recruitment-posts/recruitment-post-applications-panel.tsx",
+    );
+    assert.match(panelSrc, /\/api\/recruitment-posts\/applications\/\$\{encodeURIComponent\(applicationId\)\}\/open/);
+    assert.match(panelSrc, /\/api\/recruitment-posts\/applications\/export/);
+    assert.match(panelSrc, /JOB_APPLICATIONS_CHANGED_EVENT/);
+    assert.match(panelSrc, /r22-card-table|DATA_TABLE_CLASS/);
+    assert.match(panelSrc, /getListTracker\(\)\.cancelAll\(\)/);
+    assert.match(panelSrc, /if \(hadInFlightList \|\| itemsCountRef\.current === 0\) \{\s*void loadApplications\(filtersRef\.current, pageRef\.current\);/);
+
+    // Regression: slow pre-open GET ticket is aborted & ignored once POST .../open commits
+    const listTracker = createLatestRequestTracker();
+    const preOpenGetTicket = listTracker.begin();
+    assert.equal(preOpenGetTicket.isCurrent(), true);
+    // POST .../open succeeds first -> cancels in-flight pre-open GET and triggers fresh post-open GET
+    listTracker.cancelAll();
+    const postOpenGetTicket = listTracker.begin();
+    assert.equal(preOpenGetTicket.signal.aborted, true);
+    assert.equal(preOpenGetTicket.isCurrent(), false);
+    assert.equal(postOpenGetTicket.isCurrent(), true);
+
+    const bellSrc = readRel(
+      "src/components/app-shell/application-notifications-control.tsx",
+    );
+    assert.match(bellSrc, /from "lucide-react"/);
+    assert.match(bellSrc, /Bell/);
+    assert.match(bellSrc, /DropdownMenu/);
+    assert.match(bellSrc, /\/api\/recruitment-posts\/applications\/notifications/);
+    assert.match(bellSrc, /cache:\s*"no-store"/);
+    assert.match(bellSrc, /"bi:job-applications-changed"/);
+    assert.match(bellSrc, /"focus"/);
+    assert.match(bellSrc, /Đơn ứng tuyển mới/);
+    assert.match(bellSrc, /shrink-0 whitespace-nowrap/);
+    assert.match(bellSrc, /\/recruitment-posts\?tab=applications&applicationId=/);
+    assert.doesNotMatch(bellSrc, /applicant_name/);
+    assert.doesNotMatch(bellSrc, /applicant_phone/);
+
+    const appShellSrc = readRel("src/components/app-shell/app-shell.tsx");
+    assert.match(
+      appShellSrc,
+      /recruitmentPostsEnabled && actor !== null \?\s*\(\s*<ApplicationNotificationsControl \/>\s*\)\s*:\s*null/,
+    );
   });
 });
 
