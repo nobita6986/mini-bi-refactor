@@ -87,10 +87,13 @@ export const GEO_BOUNDS = Object.freeze({
 });
 
 export function formatGpsDisplay(lat, lng) {
+  if (lat === null || lat === undefined || lat === '' || lng === null || lng === undefined || lng === '') {
+    return null;
+  }
   const latNum = Number(lat);
   const lngNum = Number(lng);
   if (!Number.isFinite(latNum) || !Number.isFinite(lngNum)) {
-    return '21.3000°N, 105.6800°E';
+    return null;
   }
   const ns = latNum >= 0 ? 'N' : 'S';
   const ew = lngNum >= 0 ? 'E' : 'W';
@@ -98,10 +101,13 @@ export function formatGpsDisplay(lat, lng) {
 }
 
 export function buildGoogleMapsUrl(lat, lng) {
+  if (lat === null || lat === undefined || lat === '' || lng === null || lng === undefined || lng === '') {
+    return null;
+  }
   const latNum = Number(lat);
   const lngNum = Number(lng);
   if (!Number.isFinite(latNum) || !Number.isFinite(lngNum)) {
-    return 'https://www.google.com/maps?q=21.3000,105.6800';
+    return null;
   }
   return `https://www.google.com/maps?q=${latNum.toFixed(6)},${lngNum.toFixed(6)}`;
 }
@@ -405,6 +411,7 @@ export const SPATIAL_PROVINCES = Object.freeze([
     province_code: 'VINH_PHUC',
     province_name: 'Vĩnh Phúc',
     region_tag: 'Trục Nội Bài – Quốc lộ 2 – Bình Xuyên & Vĩnh Yên',
+    location_verified: true,
     lat: 21.2980,
     lng: 105.6730,
     gpsDisplay: formatGpsDisplay(21.2980, 105.6730),
@@ -421,6 +428,7 @@ export const SPATIAL_PROVINCES = Object.freeze([
     province_code: 'PHU_THO',
     province_name: 'Phú Thọ',
     region_tag: 'Cao tốc Nội Bài – Lào Cai (CT.05) & Sông Hồng',
+    location_verified: true,
     lat: 21.4008,
     lng: 105.2171,
     gpsDisplay: formatGpsDisplay(21.4008, 105.2171),
@@ -437,6 +445,7 @@ export const SPATIAL_PROVINCES = Object.freeze([
     province_code: 'BAC_GIANG',
     province_name: 'Bắc Giang',
     region_tag: 'Cao tốc Hà Nội – Bắc Giang (CT.01 / QL1A)',
+    location_verified: true,
     lat: 21.2455,
     lng: 106.1400,
     gpsDisplay: formatGpsDisplay(21.2455, 106.1400),
@@ -453,6 +462,7 @@ export const SPATIAL_PROVINCES = Object.freeze([
     province_code: 'HOA_BINH',
     province_name: 'Hòa Bình',
     region_tag: 'Hành lang Hòa Lạc – Quốc lộ 6 Tây Nam',
+    location_verified: true,
     lat: 20.8920,
     lng: 105.5240,
     gpsDisplay: formatGpsDisplay(20.8920, 105.5240),
@@ -1070,6 +1080,7 @@ export const SPATIAL_KCNS = Object.freeze(
       province_name: rawKcn.province_name,
       district_name: rawKcn.district_name,
       highwayCorridor: rawKcn.highwayCorridor,
+      location_verified: true,
       lat: rawKcn.lat,
       lng: rawKcn.lng,
       gpsDisplay: formatGpsDisplay(rawKcn.lat, rawKcn.lng),
@@ -1182,6 +1193,22 @@ const KNOWN_COMPANY_GPS_CATALOG = Object.freeze([
 ]);
 
 function resolveCompanyGps(kcn, customerName, plotIndex) {
+  if (
+    !kcn?.location_verified ||
+    kcn.lat == null ||
+    kcn.lng == null ||
+    !Number.isFinite(Number(kcn.lat)) ||
+    !Number.isFinite(Number(kcn.lng))
+  ) {
+    return {
+      lat: null,
+      lng: null,
+      gpsDisplay: null,
+      googleMapsUrl: null,
+      location_verified: false,
+    };
+  }
+
   const normalizedName = normalizeSlugText(customerName).replace(/-/g, ' ');
   const kcnCode = kcn.industrial_park_code;
 
@@ -1192,14 +1219,15 @@ function resolveCompanyGps(kcn, customerName, plotIndex) {
         lng: entry.lng,
         gpsDisplay: formatGpsDisplay(entry.lat, entry.lng),
         googleMapsUrl: buildGoogleMapsUrl(entry.lat, entry.lng),
+        location_verified: true,
       };
     }
   }
 
-  // Deterministic parcel offset inside KCN polygon around (kcn.lat, kcn.lng)
+  // Deterministic parcel offset inside verified KCN polygon around (kcn.lat, kcn.lng)
   const slot = KCN_PLOT_SLOTS[plotIndex % KCN_PLOT_SLOTS.length];
-  const baseLat = Number(kcn.lat) || ORIGIN_LAT;
-  const baseLng = Number(kcn.lng) || ORIGIN_LNG;
+  const baseLat = Number(kcn.lat);
+  const baseLng = Number(kcn.lng);
   const lat = Number((baseLat - slot[2] * 0.00022).toFixed(6));
   const lng = Number((baseLng + slot[0] * 0.00024).toFixed(6));
   return {
@@ -1207,6 +1235,7 @@ function resolveCompanyGps(kcn, customerName, plotIndex) {
     lng,
     gpsDisplay: formatGpsDisplay(lat, lng),
     googleMapsUrl: buildGoogleMapsUrl(lat, lng),
+    location_verified: true,
   };
 }
 
@@ -1337,8 +1366,137 @@ function buildOrbitPoses(worldPos, buildingDims) {
   };
 }
 
-export function buildBiSpatialHierarchy(rawJobs) {
-  // Map provinces and KCN templates
+export function summarizePublicJobsForMap(rawJobs, meta = {}) {
+  const jobs = Array.isArray(rawJobs) ? rawJobs : [];
+  const parksMap = new Map();
+  const globalCompanies = new Set();
+
+  for (const rawJob of jobs) {
+    if (!rawJob || typeof rawJob !== 'object') continue;
+    const loc = rawJob.location || {};
+    const gen = rawJob.general || {};
+    const comp = rawJob.compensation || {};
+
+    const industrial_park_code = loc.industrial_park_code;
+    const industrial_park_name = loc.industrial_park_name;
+    const province_code = loc.province_code;
+    const province_name = loc.province_name;
+    if (!industrial_park_code || !province_code) continue;
+
+    const customer_name = (gen.customer_name || 'Doanh nghiệp KCN').trim();
+    const company_key = `${industrial_park_code}__${normalizeSlugText(customer_name) || 'company'}`;
+    globalCompanies.add(company_key);
+
+    const incomeMinNum = parseVndNumber(comp.average_income_min_vnd);
+    const incomeMaxNum = parseVndNumber(comp.average_income_max_vnd);
+    const baseSalaryNum = parseVndNumber(comp.base_salary_vnd);
+    const effectiveMaxIncome = Math.max(incomeMaxNum, incomeMinNum, baseSalaryNum);
+    const effectiveMinIncome =
+      incomeMinNum > 0
+        ? incomeMinNum
+        : incomeMaxNum > 0
+          ? incomeMaxNum
+          : baseSalaryNum;
+
+    if (!parksMap.has(industrial_park_code)) {
+      parksMap.set(industrial_park_code, {
+        industrial_park_code,
+        industrial_park_name,
+        province_code,
+        province_name,
+        job_count: 0,
+        companyKeys: new Set(),
+        total_headcount: 0,
+        min_income_vnd: 0,
+        max_income_vnd: 0,
+      });
+    }
+
+    const park = parksMap.get(industrial_park_code);
+    park.job_count += 1;
+    park.companyKeys.add(company_key);
+    park.total_headcount += Number(gen.expected_headcount || 0);
+    if (effectiveMinIncome > 0) {
+      park.min_income_vnd =
+        park.min_income_vnd === 0
+          ? effectiveMinIncome
+          : Math.min(park.min_income_vnd, effectiveMinIncome);
+    }
+    if (effectiveMaxIncome > park.max_income_vnd) {
+      park.max_income_vnd = effectiveMaxIncome;
+    }
+  }
+
+  return {
+    total_jobs: jobs.length,
+    total_companies: globalCompanies.size,
+    truncated: Boolean(meta?.truncated),
+    industrial_parks: Array.from(parksMap.values()).map((park) => ({
+      industrial_park_code: park.industrial_park_code,
+      industrial_park_name: park.industrial_park_name,
+      province_code: park.province_code,
+      province_name: park.province_name,
+      job_count: park.job_count,
+      company_count: park.companyKeys.size,
+      total_headcount: park.total_headcount,
+      min_income_vnd: park.min_income_vnd,
+      max_income_vnd: park.max_income_vnd,
+    })),
+  };
+}
+
+function makeUnverifiedProvince(province_code, province_name) {
+  return {
+    province_code,
+    province_name,
+    region_tag: 'Khu công nghiệp miền Bắc',
+    location_verified: false,
+    lat: null,
+    lng: null,
+    gpsDisplay: null,
+    googleMapsUrl: null,
+    mapPosition: null,
+    plateauDimensions: null,
+    color: '#64748b',
+    cameraOverviewPose: null,
+  };
+}
+
+function makeUnverifiedKcn({
+  industrial_park_code,
+  industrial_park_name,
+  province_code,
+  province_name,
+}) {
+  return {
+    industrial_park_code,
+    industrial_park_name,
+    province_code,
+    province_name,
+    district_name: province_name,
+    highwayCorridor: 'Hành lang công nghiệp miền Bắc',
+    location_verified: false,
+    lat: null,
+    lng: null,
+    gpsDisplay: null,
+    googleMapsUrl: null,
+    worldPosition: null,
+    geoWorldPosition: null,
+    padDimensions: null,
+    zoneColor: '#64748b',
+    boundaryLatLng: null,
+    boundaryPolygon: null,
+    boundaryWorldPolygon: null,
+    internalRoads: [],
+    mapTileRegion: null,
+    cameraZonePose: null,
+    companiesMap: new Map(),
+    companies: [],
+    jobs: [],
+  };
+}
+
+export function buildBiSpatialHierarchy(rawJobs, mapSummary = null) {
   const provinceCatalogMap = new Map(
     SPATIAL_PROVINCES.map((p) => [p.province_code, { ...p }]),
   );
@@ -1358,6 +1516,26 @@ export function buildBiSpatialHierarchy(rawJobs) {
     ]),
   );
 
+  const summaryByKcn = new Map();
+  if (mapSummary && Array.isArray(mapSummary.industrial_parks)) {
+    for (const park of mapSummary.industrial_parks) {
+      if (!park?.industrial_park_code) continue;
+      summaryByKcn.set(park.industrial_park_code, park);
+      if (park.province_code && !provinceCatalogMap.has(park.province_code)) {
+        provinceCatalogMap.set(
+          park.province_code,
+          makeUnverifiedProvince(park.province_code, park.province_name || park.province_code),
+        );
+      }
+      if (!kcnCatalogMap.has(park.industrial_park_code)) {
+        kcnCatalogMap.set(
+          park.industrial_park_code,
+          makeUnverifiedKcn(park),
+        );
+      }
+    }
+  }
+
   const enrichedJobs = [];
 
   for (const rawJob of rawJobs) {
@@ -1374,73 +1552,26 @@ export function buildBiSpatialHierarchy(rawJobs) {
     const industrial_park_name = loc.industrial_park_name;
 
     if (!provinceCatalogMap.has(province_code)) {
-      provinceCatalogMap.set(province_code, {
+      provinceCatalogMap.set(
         province_code,
-        province_name,
-        region_tag: 'Khu công nghiệp miền Bắc',
-        lat: ORIGIN_LAT,
-        lng: ORIGIN_LNG,
-        gpsDisplay: formatGpsDisplay(ORIGIN_LAT, ORIGIN_LNG),
-        googleMapsUrl: buildGoogleMapsUrl(ORIGIN_LAT, ORIGIN_LNG),
-        mapPosition: [0, 0, 120],
-        plateauDimensions: [110, 2.2, 95],
-        color: '#10b981',
-        cameraOverviewPose: {
-          position: [0, 130, 210],
-          target: [0, 0, 120],
-        },
-      });
+        makeUnverifiedProvince(province_code, province_name),
+      );
     }
 
     if (!kcnCatalogMap.has(industrial_park_code)) {
-      const fallbackX = (kcnCatalogMap.size % 5) * 75 - 150;
-      const fallbackZ = Math.floor(kcnCatalogMap.size / 5) * 75;
-      const fallbackLatLng = worldToLatLng(fallbackX, fallbackZ);
-      const fallbackWorldPos = [fallbackX, 0, fallbackZ];
-      const fallbackPadDims = [52, 34];
-      const polyData = buildKcnPolygonData(
-        fallbackLatLng.lat,
-        fallbackLatLng.lng,
-        fallbackWorldPos,
-        fallbackPadDims,
-      );
-      kcnCatalogMap.set(industrial_park_code, {
+      kcnCatalogMap.set(
         industrial_park_code,
-        industrial_park_name,
-        province_code,
-        province_name,
-        district_name: province_name,
-        highwayCorridor: 'Hành lang công nghiệp miền Bắc',
-        lat: fallbackLatLng.lat,
-        lng: fallbackLatLng.lng,
-        gpsDisplay: fallbackLatLng.gpsDisplay,
-        googleMapsUrl: fallbackLatLng.googleMapsUrl,
-        worldPosition: fallbackWorldPos,
-        geoWorldPosition: fallbackWorldPos,
-        padDimensions: fallbackPadDims,
-        zoneColor: '#10b981',
-        boundaryLatLng: polyData.boundaryLatLng,
-        boundaryPolygon: polyData.boundaryPolygon,
-        boundaryWorldPolygon: polyData.boundaryWorldPolygon,
-        internalRoads: buildKcnInternalRoads(fallbackWorldPos, fallbackPadDims),
-        mapTileRegion: getKcnMapTileGrid({
+        makeUnverifiedKcn({
           industrial_park_code,
-          lat: fallbackLatLng.lat,
-          lng: fallbackLatLng.lng,
-          worldPosition: fallbackWorldPos,
-          padDimensions: fallbackPadDims,
+          industrial_park_name,
+          province_code,
+          province_name,
         }),
-        cameraZonePose: {
-          position: [fallbackX, 38, fallbackZ + 52],
-          target: [fallbackX, 1.5, fallbackZ],
-        },
-        companiesMap: new Map(),
-        companies: [],
-        jobs: [],
-      });
+      );
     }
 
     const kcnEntry = kcnCatalogMap.get(industrial_park_code);
+    const isVerified = Boolean(kcnEntry.location_verified);
     const customer_name = (gen.customer_name || 'Doanh nghiệp KCN').trim();
     const normalizedCustomer = normalizeSlugText(customer_name) || 'company';
     const company_key = `${industrial_park_code}__${normalizedCustomer}`;
@@ -1461,7 +1592,6 @@ export function buildBiSpatialHierarchy(rawJobs) {
           ? incomeMaxNum
           : baseSalaryNum;
 
-
     const enrichedJob = {
       ...rawJob,
       id: rawJob.id || rawJob.brief_id,
@@ -1469,6 +1599,11 @@ export function buildBiSpatialHierarchy(rawJobs) {
       company_key,
       company_short_name: buildShortCompanyName(customer_name),
       public_slug,
+      location_verified: isVerified,
+      lat: null,
+      lng: null,
+      gpsDisplay: null,
+      googleMapsUrl: null,
       income_min_num: effectiveMinIncome,
       income_max_num: effectiveMaxIncome,
       base_salary_num: baseSalaryNum,
@@ -1557,21 +1692,24 @@ export function buildBiSpatialHierarchy(rawJobs) {
   const industrial_parks = [];
 
   for (const kcn of kcnCatalogMap.values()) {
+    const isVerified = Boolean(kcn.location_verified);
     const rawCompanies = Array.from(kcn.companiesMap.values());
     const finalizedCompanies = rawCompanies.map((compAcc, idx) => {
       const slot = KCN_PLOT_SLOTS[idx % KCN_PLOT_SLOTS.length];
-      const plotLocalPosition = [slot[0], slot[1], slot[2]];
-      const plotWorldPosition = [
-        kcn.worldPosition[0] + slot[0],
-        kcn.worldPosition[1] + slot[1],
-        kcn.worldPosition[2] + slot[2],
-      ];
+      const plotLocalPosition = isVerified ? [slot[0], slot[1], slot[2]] : null;
+      const plotWorldPosition =
+        isVerified && Array.isArray(kcn.worldPosition)
+          ? [
+              kcn.worldPosition[0] + slot[0],
+              kcn.worldPosition[1] + slot[1],
+              kcn.worldPosition[2] + slot[2],
+            ]
+          : null;
 
       const companyGps = resolveCompanyGps(kcn, compAcc.customer_name, idx);
       const envArray = Array.from(compAcc.envTypesSet);
       const buildingArchetype = resolveBuildingArchetype(envArray);
 
-      // Deterministic 3D architectural building dimensions based on headcount & job count
       const headcountFactor = Math.min(
         1.45,
         Math.max(0.85, Math.log10(Math.max(50, compAcc.total_expected_headcount)) / 2.4),
@@ -1593,6 +1731,7 @@ export function buildBiSpatialHierarchy(rawJobs) {
       for (const j of compAcc.jobs) {
         j.plotCode = plotCode;
         j.buildingArchetype = buildingArchetype;
+        j.location_verified = isVerified;
         j.lat = companyGps.lat;
         j.lng = companyGps.lng;
         j.gpsDisplay = companyGps.gpsDisplay;
@@ -1615,6 +1754,7 @@ export function buildBiSpatialHierarchy(rawJobs) {
         primary_environment_type: buildingArchetype,
         environment_label: ENVIRONMENT_TYPE_LABELS[buildingArchetype] || 'Phòng thường',
         buildingArchetype,
+        location_verified: isVerified,
         lat: companyGps.lat,
         lng: companyGps.lng,
         gpsDisplay: companyGps.gpsDisplay,
@@ -1623,13 +1763,19 @@ export function buildBiSpatialHierarchy(rawJobs) {
         plotCode,
         plotLocalPosition,
         plotWorldPosition,
-        roofWorldPosition: [
-          plotWorldPosition[0],
-          plotWorldPosition[1] + height + 2.6,
-          plotWorldPosition[2],
-        ],
+        roofWorldPosition:
+          isVerified && plotWorldPosition
+            ? [
+                plotWorldPosition[0],
+                plotWorldPosition[1] + height + 2.6,
+                plotWorldPosition[2],
+              ]
+            : null,
         buildingDimensions,
-        orbitPoses: buildOrbitPoses(plotWorldPosition, buildingDimensions),
+        orbitPoses:
+          isVerified && plotWorldPosition
+            ? buildOrbitPoses(plotWorldPosition, buildingDimensions)
+            : null,
         job_count: compAcc.jobs.length,
         total_expected_headcount: compAcc.total_expected_headcount,
         min_income_vnd: compAcc.min_income_vnd,
@@ -1658,18 +1804,25 @@ export function buildBiSpatialHierarchy(rawJobs) {
       return finalizedCompany;
     });
 
-    const totalHeadcount = finalizedCompanies.reduce(
+    const summary = summaryByKcn.get(kcn.industrial_park_code);
+    const localTotalHeadcount = finalizedCompanies.reduce(
       (sum, c) => sum + c.total_expected_headcount,
       0,
     );
-    const minIncome = finalizedCompanies.reduce((min, c) => {
+    const localMinIncome = finalizedCompanies.reduce((min, c) => {
       if (!c.min_income_vnd) return min;
       return min === 0 ? c.min_income_vnd : Math.min(min, c.min_income_vnd);
     }, 0);
-    const maxIncome = finalizedCompanies.reduce(
+    const localMaxIncome = finalizedCompanies.reduce(
       (max, c) => Math.max(max, c.max_income_vnd || 0),
       0,
     );
+
+    const companyCount = summary ? summary.company_count : finalizedCompanies.length;
+    const jobCount = summary ? summary.job_count : kcn.jobs.length;
+    const totalHeadcount = summary ? summary.total_headcount : localTotalHeadcount;
+    const minIncome = summary ? summary.min_income_vnd : localMinIncome;
+    const maxIncome = summary ? summary.max_income_vnd : localMaxIncome;
 
     industrial_parks.push({
       industrial_park_code: kcn.industrial_park_code,
@@ -1678,6 +1831,7 @@ export function buildBiSpatialHierarchy(rawJobs) {
       province_name: kcn.province_name,
       district_name: kcn.district_name,
       highwayCorridor: kcn.highwayCorridor,
+      location_verified: isVerified,
       lat: kcn.lat,
       lng: kcn.lng,
       gpsDisplay: kcn.gpsDisplay,
@@ -1690,11 +1844,11 @@ export function buildBiSpatialHierarchy(rawJobs) {
       boundaryWorldPolygon: kcn.boundaryWorldPolygon,
       internalRoads: kcn.internalRoads,
       mapTileRegion: kcn.mapTileRegion,
-      zoneColor: kcn.jobs.length > 0 ? kcn.zoneColor : '#475569',
+      zoneColor: jobCount > 0 ? kcn.zoneColor : '#475569',
       accentColor: kcn.zoneColor,
       cameraZonePose: kcn.cameraZonePose,
-      company_count: finalizedCompanies.length,
-      job_count: kcn.jobs.length,
+      company_count: companyCount,
+      job_count: jobCount,
       total_headcount: totalHeadcount,
       min_income_vnd: minIncome,
       max_income_vnd: maxIncome,
@@ -1745,21 +1899,27 @@ export function buildBiSpatialHierarchy(rawJobs) {
     });
   }
 
-  const totalHeadcount = enrichedJobs.reduce(
-    (sum, j) => sum + Number(j.general?.expected_headcount || 0),
+  const verifiedKcns = industrial_parks.filter((k) => k.location_verified);
+  const unverifiedKcns = industrial_parks.filter((k) => !k.location_verified);
+  const totalHeadcount = industrial_parks.reduce(
+    (sum, k) => sum + (k.total_headcount || 0),
     0,
   );
-  const globalMaxIncome = enrichedJobs.reduce(
-    (max, j) => Math.max(max, j.income_max_num || 0),
+  const globalMaxIncome = industrial_parks.reduce(
+    (max, k) => Math.max(max, k.max_income_vnd || 0),
     0,
   );
 
   return {
     meta: {
-      total_jobs: enrichedJobs.length,
-      total_companies: allCompanies.length,
+      total_jobs: mapSummary ? mapSummary.total_jobs : enrichedJobs.length,
+      total_companies: mapSummary ? mapSummary.total_companies : allCompanies.length,
       total_kcns: industrial_parks.length,
       total_active_kcns: industrial_parks.filter((k) => k.job_count > 0).length,
+      total_verified_kcns: verifiedKcns.length,
+      total_active_verified_kcns: verifiedKcns.filter((k) => k.job_count > 0).length,
+      total_unverified_kcns: unverifiedKcns.length,
+      unverified_job_count: unverifiedKcns.reduce((sum, k) => sum + (k.job_count || 0), 0),
       total_headcount: totalHeadcount,
       max_income_vnd: globalMaxIncome,
       max_income_display: formatVnd(globalMaxIncome),

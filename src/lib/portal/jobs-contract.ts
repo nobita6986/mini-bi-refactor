@@ -13,11 +13,29 @@ const query = z.strictObject({
   shift_pattern: z.enum(RECRUITMENT_POST_SHIFT_PATTERNS).optional(),
   gender_requirement: z.enum(RECRUITMENT_POST_GENDER_REQUIREMENTS).optional(),
   salary_advance_available: z.literal("true").optional(),
+  include_map_summary: z.literal("true").optional(),
   sort: z.enum(["updated_desc","published_desc"]).default("updated_desc"),
   page: unsigned.pipe(z.int().max(2147483647)).default(1),
   page_size: unsigned.pipe(z.int().max(50)).default(12),
 });
 export type JobsQuery = z.output<typeof query>;
+export type SpatialMapParkSummary = {
+  industrial_park_code: string;
+  industrial_park_name: string;
+  province_code: string;
+  province_name: string;
+  job_count: number;
+  company_count: number;
+  total_headcount: number;
+  min_income_vnd: number;
+  max_income_vnd: number;
+};
+export type SpatialMapSummary = {
+  total_jobs: number;
+  total_companies: number;
+  truncated: boolean;
+  industrial_parks: SpatialMapParkSummary[];
+};
 export function parseJobsQuery(params: URLSearchParams) {
   for (const key of params.keys()) if (params.getAll(key).length !== 1) return null;
   return query.safeParse(Object.fromEntries(params)).data ?? null;

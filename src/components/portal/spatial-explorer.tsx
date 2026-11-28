@@ -10,7 +10,11 @@ import {
   useState,
   type ComponentType,
 } from "react";
-import type { JobsQuery, PublicJob } from "@/lib/portal/jobs-contract";
+import type {
+  JobsQuery,
+  PublicJob,
+  SpatialMapSummary,
+} from "@/lib/portal/jobs-contract";
 import {
   ENVIRONMENT_TYPE_LABELS,
   LABOR_TYPE_LABELS,
@@ -72,6 +76,7 @@ export type SpatialExplorerProps = {
   jobs: PublicJob[];
   pagination: PortalPagination;
   facets: PortalFacets;
+  mapSummary: SpatialMapSummary;
   initialFilters: JobsQuery;
   tileConfig: TileConfig;
   contactConfig: ContactConfig;
@@ -264,6 +269,7 @@ export function SpatialExplorer({
   jobs: initialJobs,
   pagination: initialPagination,
   facets: initialFacets,
+  mapSummary: initialMapSummary,
   initialFilters,
   tileConfig,
   contactConfig,
@@ -280,6 +286,12 @@ export function SpatialExplorer({
   const [pagination, setPagination] =
     useState<PortalPagination>(initialPagination);
   const [facets, setFacets] = useState<PortalFacets>(initialFacets);
+  const [mapSummary, setMapSummary] =
+    useState<SpatialMapSummary>(initialMapSummary);
+  const [kcnDetailJobs, setKcnDetailJobs] = useState<
+    Record<string, PublicJob[]>
+  >({});
+  const [isKcnDetailLoading, setIsKcnDetailLoading] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
 
@@ -321,6 +333,7 @@ export function SpatialExplorer({
   const sceneRef = useRef<SpatialSceneHandle | null>(null);
   const skinMenuWrapRef = useRef<HTMLDivElement>(null);
   const fetchAbortRef = useRef<AbortController | null>(null);
+  const kcnAbortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
     const mq = matchMedia("(min-width: 900px)");
@@ -375,68 +388,106 @@ export function SpatialExplorer({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [quickPreviewJob]);
 
+  const mergedSpatialJobs = useMemo(() => {
+    const bySlug = new Map<string, PublicJob>();
+    for (const j of jobs) bySlug.set(j.public_slug, j);
+    for (const group of Object.values(kcnDetailJobs)) {
+      for (const j of group) {
+        if (!bySlug.has(j.public_slug)) bySlug.set(j.public_slug, j);
+      }
+    }
+    return Array.from(bySlug.values());
+  }, [jobs, kcnDetailJobs]);
+
   const hierarchy: SpatialHierarchy = useMemo(
-    () => buildBiSpatialHierarchy(jobs),
-    [jobs],
+    () => buildBiSpatialHierarchy(mergedSpatialJobs, mapSummary),
+    [mergedSpatialJobs, mapSummary],
   );
 
-  const fetchJobsFromApi = useCallback(async (nextFilters: FilterState) => {
-    fetchAbortRef.current?.abort();
-    const controller = new AbortController();
-    fetchAbortRef.current = controller;
+  const fetchJobsFromApi = useCallback(
+    async (
+      nextFilters: FilterState,
+      options: { includeMapSummary?: boolean } = {},
+    ) => {
+      fetchAbortRef.current?.abort();
+      const controller = new AbortController();
+      fetchAbortRef.current = controller;
 
-    const params = filtersToSearchParams(nextFilters);
-    const qs = params.toString();
+      const params = filtersToSearchParams(nextFilters);
+      const qs = params.toString();
 
-    if (typeof window !== "undefined") {
-      const base = window.location.pathname === "/" ? "/" : "/viec-lam";
-      window.history.replaceState(null, "", qs ? `${base}?${qs}` : base);
-    }
-
-    setIsLoading(true);
-    setLoadError(null);
-    try {
-      const res = await fetch(`/api/public/jobs${qs ? `?${qs}` : ""}`, {
-        headers: { Accept: "application/json" },
-        cache: "no-store",
-        signal: controller.signal,
-      });
-      if (!res.ok) {
-        throw new Error(`HTTP ${res.status}`);
+      if (typeof window !== "undefined") {
+        const base = window.location.pathname === "/" ? "/" : "/viec-lam";
+        window.history.replaceState(null, "", qs ? `${base}?${qs}` : base);
       }
-      const payload = (await res.json()) as {
-        data?: {
-          items: PublicJob[];
-          pagination: PortalPagination;
-          facets: PortalFacets;
+
+      const shouldIncludeSummary = Boolean(wide && options.includeMapSummary);
+      const apiParams = new URLSearchParams(params);
+      if (shouldIncludeSummary) {
+        apiParams.set("include_map_summary", "true");
+      }
+      const apiQs = apiParams.toString();
+
+      setIsLoading(true);
+      setLoadError(null);
+      try {
+        const res = await fetch(
+          `/api/public/jobs${apiQs ? `?${apiQs}` : ""}`,
+          {
+            headers: { Accept: "application/json" },
+            cache: "no-store",
+            signal: controller.signal,
+          },
+        );
+        if (!res.ok) {
+          throw new Error(`HTTP ${res.status}`);
+        }
+        const payload = (await res.json()) as {
+          data?: {
+            items: PublicJob[];
+            pagination: PortalPagination;
+            facets: PortalFacets;
+          };
+          map_summary?: SpatialMapSummary;
         };
-      };
-      if (!payload?.data) {
-        throw new Error("Invalid response");
+        if (!payload?.data) {
+          throw new Error("Invalid response");
+        }
+        setJobs(payload.data.items);
+        setPagination(payload.data.pagination);
+        setFacets(payload.data.facets);
+        if (shouldIncludeSummary) {
+          kcnAbortRef.current?.abort();
+          setKcnDetailJobs({});
+          setIsKcnDetailLoading(false);
+          if (payload.map_summary) {
+            setMapSummary(payload.map_summary);
+          }
+        }
+      } catch (err) {
+        if ((err as Error).name !== "AbortError") {
+          setLoadError("Không tải được dữ liệu mới. Vui lòng thử lại.");
+        }
+      } finally {
+        if (fetchAbortRef.current === controller) {
+          setIsLoading(false);
+        }
       }
-      setJobs(payload.data.items);
-      setPagination(payload.data.pagination);
-      setFacets(payload.data.facets);
-    } catch (err) {
-      if ((err as Error).name !== "AbortError") {
-        setLoadError("Không tải được dữ liệu mới. Vui lòng thử lại.");
-      }
-    } finally {
-      if (fetchAbortRef.current === controller) {
-        setIsLoading(false);
-      }
-    }
-  }, []);
+    },
+    [wide],
+  );
 
   const applyFilterPatch = useCallback(
     (patch: Partial<FilterState>) => {
+      const isPageOnly =
+        Object.keys(patch).length === 1 && patch.page !== undefined;
       setFilters((prev) => {
         const next: FilterState = {
           ...prev,
           ...patch,
           page: patch.page ?? 1,
         };
-        void fetchJobsFromApi(next);
+        void fetchJobsFromApi(next, { includeMapSummary: !isPageOnly });
         return next;
       });
     },
@@ -457,7 +508,10 @@ export function SpatialExplorer({
       setSelectedKcnCode(null);
       setSelectedCompanyKey(null);
       if (provinceCodeOverride !== undefined) {
-        applyFilterPatch({ province_code: provinceCodeOverride });
+        applyFilterPatch({
+          province_code: provinceCodeOverride,
+          industrial_park_code: "",
+        });
         sceneRef.current?.flyToLevel1(
           provinceCodeOverride === "ALL" ? null : provinceCodeOverride,
         );
@@ -470,12 +524,100 @@ export function SpatialExplorer({
     [applyFilterPatch, filters.province_code],
   );
 
-  const selectKcn = useCallback((kcnCode: string) => {
-    setLevel(2);
-    setSelectedKcnCode(kcnCode);
-    setSelectedCompanyKey(null);
-    sceneRef.current?.flyToLevel2(kcnCode);
-  }, []);
+  const fetchKcnDrilldownJobs = useCallback(
+    async (kcnCode: string, activeFilters: FilterState) => {
+      kcnAbortRef.current?.abort();
+      const controller = new AbortController();
+      kcnAbortRef.current = controller;
+      setIsKcnDetailLoading(true);
+      try {
+        const buildQs = (pageNum: number) => {
+          const p = filtersToSearchParams({
+            ...activeFilters,
+            industrial_park_code: kcnCode,
+            page: pageNum,
+            page_size: 50,
+          });
+          return p.toString();
+        };
+        const firstRes = await fetch(`/api/public/jobs?${buildQs(1)}`, {
+          headers: { Accept: "application/json" },
+          cache: "no-store",
+          signal: controller.signal,
+        });
+        if (!firstRes.ok) return;
+        const firstPayload = (await firstRes.json()) as {
+          data?: {
+            items: PublicJob[];
+            pagination: PortalPagination;
+          };
+        };
+        if (!firstPayload?.data) return;
+        const allKcnItems = [...firstPayload.data.items];
+        const totalPages = Math.min(
+          firstPayload.data.pagination.total_pages,
+          5,
+        );
+        if (totalPages > 1) {
+          const rest = await Promise.all(
+            Array.from({ length: totalPages - 1 }, (_, i) =>
+              fetch(`/api/public/jobs?${buildQs(i + 2)}`, {
+                headers: { Accept: "application/json" },
+                cache: "no-store",
+                signal: controller.signal,
+              }).then((r) => (r.ok ? r.json() : null)),
+            ),
+          );
+          for (const r of rest) {
+            if (r?.data?.items) allKcnItems.push(...r.data.items);
+          }
+        }
+        setKcnDetailJobs((prev) => ({ ...prev, [kcnCode]: allKcnItems }));
+      } catch (err) {
+        if ((err as Error).name !== "AbortError") {
+          // Leave existing jobs intact if drilldown request fails.
+        }
+      } finally {
+        if (kcnAbortRef.current === controller) {
+          setIsKcnDetailLoading(false);
+        }
+      }
+    },
+    [],
+  );
+
+  const selectKcn = useCallback(
+    (kcnCode: string) => {
+      const kcn = hierarchy.industrial_parks.find(
+        (k) => k.industrial_park_code === kcnCode,
+      );
+      if (!kcn?.location_verified) {
+        setEnabled(false);
+        applyFilterPatch({ industrial_park_code: kcnCode });
+        return;
+      }
+
+      setLevel(2);
+      setSelectedKcnCode(kcnCode);
+      setSelectedCompanyKey(null);
+      sceneRef.current?.flyToLevel2(kcnCode);
+
+      const loadedCount = mergedSpatialJobs.filter(
+        (j) => j.location.industrial_park_code === kcnCode,
+      ).length;
+      if (loadedCount < kcn.job_count && !kcnDetailJobs[kcnCode]) {
+        void fetchKcnDrilldownJobs(kcnCode, filters);
+      }
+    },
+    [
+      applyFilterPatch,
+      fetchKcnDrilldownJobs,
+      filters,
+      hierarchy.industrial_parks,
+      kcnDetailJobs,
+      mergedSpatialJobs,
+    ],
+  );
 
   const selectCompany = useCallback(
     (companyKey: string, side: "south" | "east" | "north" | "west" = "south") => {
@@ -516,7 +658,7 @@ export function SpatialExplorer({
       page_size: filters.page_size,
     };
     setFilters(resetState);
-    void fetchJobsFromApi(resetState);
+    void fetchJobsFromApi(resetState, { includeMapSummary: true });
     if (level === 1) {
       sceneRef.current?.flyToLevel1(null);
     }
@@ -525,6 +667,7 @@ export function SpatialExplorer({
   const activeFilterCount =
     (filters.q.trim() ? 1 : 0) +
     (filters.province_code !== "ALL" ? 1 : 0) +
+    (filters.industrial_park_code ? 1 : 0) +
     (filters.labor_type_key !== "ALL" ? 1 : 0) +
     (filters.shift_pattern !== "ALL" ? 1 : 0) +
     (filters.salary_advance_available ? 1 : 0);
@@ -1077,7 +1220,9 @@ export function SpatialExplorer({
                 id="refresh-feed-btn"
                 className="telemetry-refresh-btn"
                 title="Làm mới dữ liệu tuyển dụng"
-                onClick={() => void fetchJobsFromApi(filters)}
+                onClick={() =>
+                  void fetchJobsFromApi(filters, { includeMapSummary: true })
+                }
               >
                 ↻ Làm mới
               </button>
@@ -1128,21 +1273,23 @@ export function SpatialExplorer({
                     Tỉnh {selectedKcnObj.province_name} · Thu nhập:{" "}
                     {selectedKcnObj.income_range_display}
                   </p>
-                  {selectedKcnObj.gpsDisplay && (
-                    <div className="gps-coord-row">
-                      <span className="gps-coord-badge">
-                        📍 Tâm KCN: {selectedKcnObj.gpsDisplay}
-                      </span>
-                      <a
-                        className="gps-map-link"
-                        href={selectedKcnObj.googleMapsUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                      >
-                        🗺️ Mở Google Maps ↗
-                      </a>
-                    </div>
-                  )}
+                  {selectedKcnObj.location_verified &&
+                    selectedKcnObj.gpsDisplay &&
+                    selectedKcnObj.googleMapsUrl && (
+                      <div className="gps-coord-row">
+                        <span className="gps-coord-badge">
+                          📍 Tâm KCN: {selectedKcnObj.gpsDisplay}
+                        </span>
+                        <a
+                          className="gps-map-link"
+                          href={selectedKcnObj.googleMapsUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                        >
+                          🗺️ Mở Google Maps ↗
+                        </a>
+                      </div>
+                    )}
                 </>
               )}
 
@@ -1228,7 +1375,9 @@ export function SpatialExplorer({
                   </div>
                   {visibleKcnsInDrawer.map((kcn) => {
                     const isEmpty = !kcn.job_count || kcn.job_count === 0;
+                    const isUnverified = !kcn.location_verified;
                     const isHighlighted =
+                      !isUnverified &&
                       hoveredNode?.type === "kcn" &&
                       hoveredNode.key === kcn.industrial_park_code;
                     return (
@@ -1239,13 +1388,18 @@ export function SpatialExplorer({
                         data-node-key={kcn.industrial_park_code}
                         tabIndex={0}
                         role="button"
-                        onMouseEnter={() =>
-                          handleHoverNode({
-                            type: "kcn",
-                            key: kcn.industrial_park_code,
-                          })
+                        onMouseEnter={
+                          isUnverified
+                            ? undefined
+                            : () =>
+                                handleHoverNode({
+                                  type: "kcn",
+                                  key: kcn.industrial_park_code,
+                                })
                         }
-                        onMouseLeave={() => handleHoverNode(null)}
+                        onMouseLeave={
+                          isUnverified ? undefined : () => handleHoverNode(null)
+                        }
                         onClick={() => selectKcn(kcn.industrial_park_code)}
                         onKeyDown={(e) => {
                           if (e.key === "Enter" || e.key === " ") {
@@ -1262,6 +1416,11 @@ export function SpatialExplorer({
                             <span className="tag-pill">
                               {kcn.industrial_park_code}
                             </span>
+                            {isUnverified && kcn.job_count > 0 && (
+                              <span className="tag-pill tag-advance">
+                                Chưa xác minh tọa độ bản đồ
+                              </span>
+                            )}
                           </div>
                           <span className="card-salary-badge">
                             {kcn.max_income_vnd
@@ -1272,22 +1431,24 @@ export function SpatialExplorer({
                         <h3 className="card-main-title">
                           {kcn.industrial_park_name}
                         </h3>
-                        {kcn.gpsDisplay && (
-                          <div className="gps-coord-row">
-                            <span className="gps-coord-badge">
-                              📍 GPS: {kcn.gpsDisplay}
-                            </span>
-                            <a
-                              className="gps-map-link"
-                              href={kcn.googleMapsUrl}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              onClick={(e) => e.stopPropagation()}
-                            >
-                              📍 Mở Google Maps ↗
-                            </a>
-                          </div>
-                        )}
+                        {kcn.location_verified &&
+                          kcn.gpsDisplay &&
+                          kcn.googleMapsUrl && (
+                            <div className="gps-coord-row">
+                              <span className="gps-coord-badge">
+                                📍 GPS: {kcn.gpsDisplay}
+                              </span>
+                              <a
+                                className="gps-map-link"
+                                href={kcn.googleMapsUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                onClick={(e) => e.stopPropagation()}
+                              >
+                                📍 Mở Google Maps ↗
+                              </a>
+                            </div>
+                          )}
                         <div className="card-bottom-row">
                           <div className="card-metrics">
                             <span>🏭 {kcn.company_count} nhà máy</span>
@@ -1300,13 +1461,17 @@ export function SpatialExplorer({
                               </span>
                             )}
                           </div>
-                          <span className="card-action-hint">Bay vào KCN ›</span>
+                          <span className="card-action-hint">
+                            {isUnverified
+                              ? "Xem trong danh sách 2D ›"
+                              : "Bay vào KCN ›"}
+                          </span>
                         </div>
                       </article>
                     );
                   })}
 
-                  {hierarchy.jobs.length > 0 ? (
+                  {jobs.length > 0 ? (
                     <>
                       <div className="list-section-heading">
                         <span>
@@ -1314,16 +1479,62 @@ export function SpatialExplorer({
                         </span>
                         <span>Chi tiết tin</span>
                       </div>
-                      {hierarchy.jobs.map((job) => (
-                        <JobListCard
-                          key={job.public_slug}
-                          job={job}
-                          showLocationTags
-                          companyKey={job.company_key}
-                          onHover={handleHoverNode}
-                          onQuickPreview={setQuickPreviewJob}
-                        />
-                      ))}
+                      {jobs.map((job) => {
+                        const spatialMeta = hierarchy.jobs.find(
+                          (item) => item.public_slug === job.public_slug,
+                        );
+                        return (
+                          <JobListCard
+                            key={job.public_slug}
+                            job={job}
+                            showLocationTags
+                            companyKey={
+                              spatialMeta?.location_verified
+                                ? spatialMeta.company_key
+                                : undefined
+                            }
+                            onHover={handleHoverNode}
+                            onQuickPreview={setQuickPreviewJob}
+                          />
+                        );
+                      })}
+                      {pagination.total_pages > 1 && (
+                        <nav
+                          className="fast-2d-pagination"
+                          aria-label="Phân trang danh sách việc làm"
+                        >
+                          <button
+                            type="button"
+                            className="pagination-btn"
+                            disabled={pagination.page <= 1}
+                            onClick={() =>
+                              applyFilterPatch({
+                                page: Math.max(1, pagination.page - 1),
+                              })
+                            }
+                          >
+                            ← Trang trước
+                          </button>
+                          <span className="pagination-status">
+                            Trang {pagination.page} / {pagination.total_pages}
+                          </span>
+                          <button
+                            type="button"
+                            className="pagination-btn"
+                            disabled={pagination.page >= pagination.total_pages}
+                            onClick={() =>
+                              applyFilterPatch({
+                                page: Math.min(
+                                  pagination.total_pages,
+                                  pagination.page + 1,
+                                ),
+                              })
+                            }
+                          >
+                            Trang sau →
+                          </button>
+                        </nav>
+                      )}
                     </>
                   ) : (
                     <div className="empty-state-box">
@@ -1421,6 +1632,13 @@ export function SpatialExplorer({
                       );
                     })}
                   </>
+                ) : isKcnDetailLoading ? (
+                  <div className="empty-state-box">
+                    <div className="empty-state-title">
+                      Đang tải danh sách nhà máy...
+                    </div>
+                    <p>Đang đồng bộ tin tuyển dụng thuộc KCN này.</p>
+                  </div>
                 ) : (
                   <div className="empty-state-box">
                     <div className="empty-state-title">
@@ -1493,6 +1711,19 @@ export function SpatialExplorer({
                 <p className="context-subtitle">
                   {telemetryCountText}
                 </p>
+                {filters.industrial_park_code && (
+                  <div className="card-tag-group" style={{ marginTop: "8px" }}>
+                    <button
+                      type="button"
+                      className="filter-chip is-active"
+                      onClick={() =>
+                        applyFilterPatch({ industrial_park_code: "" })
+                      }
+                    >
+                      ✕ Bỏ lọc KCN: {filters.industrial_park_code}
+                    </button>
+                  </div>
+                )}
               </div>
 
               <div className="fast-2d-header-actions">
@@ -1637,7 +1868,7 @@ export function SpatialExplorer({
                   </button>
                 ))}
                 {hierarchy.industrial_parks
-                  .filter((k) => k.job_count > 0)
+                  .filter((k) => k.location_verified && k.job_count > 0)
                   .map((kcn) => (
                     <button
                       key={kcn.industrial_park_code}

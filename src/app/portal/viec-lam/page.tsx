@@ -1,5 +1,5 @@
 import { parseJobsQuery } from "@/lib/portal/jobs-contract";
-import { listPublicJobs } from "@/lib/portal/jobs-reader";
+import { listPublicJobsWithMapSummary } from "@/lib/portal/jobs-reader";
 import {
   SpatialExplorer,
   type ContactConfig,
@@ -30,9 +30,9 @@ export default async function JobsPage({
     );
   }
 
-  let data;
+  let result;
   try {
-    data = await listPublicJobs(filters);
+    result = await listPublicJobsWithMapSummary(filters);
   } catch {
     return (
       <main className="jobs-info">
@@ -45,9 +45,10 @@ export default async function JobsPage({
 
   return (
     <SpatialExplorer
-      jobs={data.items}
-      pagination={data.pagination}
-      facets={data.facets}
+      jobs={result.list.items}
+      pagination={result.list.pagination}
+      facets={result.list.facets}
+      mapSummary={result.mapSummary}
       initialFilters={filters}
       tileConfig={tileSettings()}
       contactConfig={contactSettings()}

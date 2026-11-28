@@ -15,6 +15,12 @@ import {
   jobLookupKey,
   parseJobsQuery,
 } from "./jobs-contract.ts";
+import {
+  buildBiSpatialHierarchy,
+  buildGoogleMapsUrl,
+  formatGpsDisplay,
+  summarizePublicJobsForMap,
+} from "./spatial/spatial-adapter.js";
 
 function source(relativePath) {
   return readFileSync(new URL(relativePath, import.meta.url), "utf8");
@@ -510,4 +516,169 @@ test("Mobile/Desktop 3D gating, offline tile guard, and withdrawn-404 invariants
   assert.match(notFoundSrc, /Tin tuyển dụng không còn hiển thị/);
   assert.match(notFoundSrc, /<a href="\/viec-lam">Xem việc làm đang tuyển<\/a>/);
   assert.doesNotMatch(notFoundSrc, /\/(?:dashboard|login|admin|direct-entry)/);
+});
+
+test("parseJobsQuery strictly validates include_map_summary", () => {
+  const withSummary = parseJobsQuery(
+    new URLSearchParams("page=1&page_size=12&include_map_summary=true"),
+  );
+  assert.equal(withSummary.include_map_summary, "true");
+
+  assert.equal(
+    parseJobsQuery(new URLSearchParams("include_map_summary=false")),
+    null,
+  );
+});
+
+test("Unverified out-of-catalog KCNs never receive synthetic GPS or 3D coordinates", () => {
+  assert.equal(formatGpsDisplay(null, null), null);
+  assert.equal(buildGoogleMapsUrl(null, null), null);
+
+  const unverifiedJob = makePublicJobRecord({
+    id: "aaaaaaaa-2222-4333-8444-555555555555",
+    location: {
+      province_code: "BN",
+      province_name: "Bắc Ninh",
+      industrial_park_code: "BN_YEN_PHONG_UNVERIFIED",
+      industrial_park_name: "KCN Yên Phong Mở Rộng",
+    },
+    general: {
+      customer_name: "Công ty Ngoài Danh Mục",
+    },
+  });
+
+  const hierarchy = buildBiSpatialHierarchy([unverifiedJob]);
+  const unverifiedProv = hierarchy.provinces.find(
+    (p) => p.province_code === "BN",
+  );
+  const unverifiedKcn = hierarchy.industrial_parks.find(
+    (k) => k.industrial_park_code === "BN_YEN_PHONG_UNVERIFIED",
+  );
+  const unverifiedCompany = hierarchy.companies[0];
+  const unverifiedSpatialJob = hierarchy.jobs[0];
+
+  assert.ok(unverifiedProv);
+  assert.equal(unverifiedProv.location_verified, false);
+  assert.equal(unverifiedProv.lat, null);
+  assert.equal(unverifiedProv.lng, null);
+  assert.equal(unverifiedProv.gpsDisplay, null);
+  assert.equal(unverifiedProv.googleMapsUrl, null);
+
+  assert.ok(unverifiedKcn);
+  assert.equal(unverifiedKcn.location_verified, false);
+  assert.equal(unverifiedKcn.lat, null);
+  assert.equal(unverifiedKcn.lng, null);
+  assert.equal(unverifiedKcn.gpsDisplay, null);
+  assert.equal(unverifiedKcn.googleMapsUrl, null);
+  assert.equal(unverifiedKcn.worldPosition, null);
+
+  assert.equal(unverifiedCompany.location_verified, false);
+  assert.equal(unverifiedCompany.lat, null);
+  assert.equal(unverifiedCompany.lng, null);
+  assert.equal(unverifiedCompany.gpsDisplay, null);
+  assert.equal(unverifiedCompany.googleMapsUrl, null);
+
+  assert.equal(unverifiedSpatialJob.location_verified, false);
+  assert.equal(unverifiedSpatialJob.lat, null);
+  assert.equal(unverifiedSpatialJob.lng, null);
+  assert.equal(unverifiedSpatialJob.gpsDisplay, null);
+  assert.equal(unverifiedSpatialJob.googleMapsUrl, null);
+});
+
+test("summarizePublicJobsForMap + buildBiSpatialHierarchy keeps all 14 paginated jobs visible on map", () => {
+  const hexSuffix = (n) => String(n).padStart(12, "0");
+  const page1Jobs = Array.from({ length: 12 }, (_, idx) =>
+    makePublicJobRecord({
+      id: `10000000-2222-4333-8444-${hexSuffix(idx + 1)}`,
+      location: {
+        province_code: "VP",
+        province_name: "Vĩnh Phúc",
+        industrial_park_code: "VP_BA_THIEN_2",
+        industrial_park_name: "KCN Bá Thiện 2",
+      },
+      general: {
+        customer_name: `Công ty Trang 1 #${idx + 1}`,
+        expected_headcount: 10,
+      },
+    }),
+  );
+
+  const page2VerifiedJob = makePublicJobRecord({
+    id: "20000000-2222-4333-8444-000000000013",
+    location: {
+      province_code: "VP",
+      province_name: "Vĩnh Phúc",
+      industrial_park_code: "VP_BINH_XUYEN_1",
+      industrial_park_name: "KCN Bình Xuyên 1",
+    },
+    general: {
+      customer_name: "Công ty Trang 2 Verified",
+      expected_headcount: 25,
+    },
+  });
+
+  const page2UnverifiedJob = makePublicJobRecord({
+    id: "30000000-2222-4333-8444-000000000014",
+    location: {
+      province_code: "HN",
+      province_name: "Hà Nội",
+      industrial_park_code: "HN_QUANG_MINH_NEW",
+      industrial_park_name: "KCN Quang Minh Mới",
+    },
+    general: {
+      customer_name: "Công ty Trang 2 Unverified",
+      expected_headcount: 15,
+    },
+  });
+
+  const all14Jobs = [...page1Jobs, page2VerifiedJob, page2UnverifiedJob];
+  const mapSummary = summarizePublicJobsForMap(all14Jobs);
+  const hierarchy = buildBiSpatialHierarchy(page1Jobs, mapSummary);
+
+  assert.equal(hierarchy.meta.total_jobs, 14);
+  assert.equal(hierarchy.jobs.length, 12);
+
+  const bt2 = hierarchy.industrial_parks.find(
+    (k) => k.industrial_park_code === "VP_BA_THIEN_2",
+  );
+  const bx1 = hierarchy.industrial_parks.find(
+    (k) => k.industrial_park_code === "VP_BINH_XUYEN_1",
+  );
+  const unverified = hierarchy.industrial_parks.find(
+    (k) => k.industrial_park_code === "HN_QUANG_MINH_NEW",
+  );
+
+  assert.equal(bt2?.location_verified, true);
+  assert.equal(bt2?.job_count, 12);
+  assert.equal(bx1?.location_verified, true);
+  assert.equal(bx1?.job_count, 1);
+  assert.equal(bx1?.company_count, 1);
+  assert.equal(unverified?.location_verified, false);
+  assert.equal(unverified?.job_count, 1);
+  assert.equal(unverified?.lat, null);
+  assert.equal(unverified?.lng, null);
+});
+
+test("Round 2 map-summary, unverified-KCN, and mobile zero-summary source invariants hold", () => {
+  const engineSrc = source("./spatial/spatial-3d-engine.js");
+  assert.match(engineSrc, /location_verified === false/);
+  assert.doesNotMatch(engineSrc, /lat:\s*21\.3\s*,\s*lng:\s*105\.68/);
+  assert.doesNotMatch(engineSrc, /\|\|\s*21\.3188/);
+
+  const sceneSrc = source("../../components/portal/spatial-scene.tsx");
+  assert.match(sceneSrc, /k\.location_verified/);
+  assert.match(sceneSrc, /c\.location_verified/);
+
+  const explorerSrc = source("../../components/portal/spatial-explorer.tsx");
+  assert.match(explorerSrc, /Chưa xác minh tọa độ bản đồ/);
+  assert.match(explorerSrc, /Xem trong danh sách 2D ›/);
+  assert.match(explorerSrc, /Boolean\(wide && options\.includeMapSummary\)/);
+  assert.match(explorerSrc, /Trang \{pagination\.page\} \/ \{pagination\.total_pages\}/);
+
+  const readerSrc = source("./jobs-reader.ts");
+  assert.match(readerSrc, /listPublicJobsWithMapSummary/);
+  assert.match(readerSrc, /MAX_MAP_PAGES/);
+
+  const routeSrc = source("../../app/api/public/jobs/route.ts");
+  assert.match(routeSrc, /include_map_summary === "true"/);
 });

@@ -1,4 +1,4 @@
-import type { PublicJob } from "../jobs-contract";
+import type { PublicJob, SpatialMapSummary } from "../jobs-contract";
 
 export const LABOR_TYPE_LABELS: Readonly<Record<string, string>>;
 export const SHIFT_PATTERN_LABELS: Readonly<Record<string, string>>;
@@ -16,12 +16,19 @@ export function formatIncomeRange(
   },
   options?: { compact?: boolean },
 ): string;
-export function formatGpsDisplay(lat: number, lng: number): string;
-export function buildGoogleMapsUrl(lat: number, lng: number): string;
+export function formatGpsDisplay(
+  lat: number | string | null | undefined,
+  lng: number | string | null | undefined,
+): string | null;
+export function buildGoogleMapsUrl(
+  lat: number | string | null | undefined,
+  lng: number | string | null | undefined,
+): string | null;
 
 export type SpatialJob = PublicJob & {
   company_key: string;
   company_short_name: string;
+  location_verified: boolean;
   income_min_num: number;
   income_max_num: number;
   base_salary_num: number;
@@ -37,10 +44,10 @@ export type SpatialJob = PublicJob & {
   age_range_display: string;
   plotCode: string;
   buildingArchetype: string;
-  lat: number;
-  lng: number;
-  gpsDisplay: string;
-  googleMapsUrl: string;
+  lat: number | null;
+  lng: number | null;
+  gpsDisplay: string | null;
+  googleMapsUrl: string | null;
 };
 
 export type SpatialCompany = {
@@ -56,10 +63,11 @@ export type SpatialCompany = {
   primary_environment_type: string;
   environment_label: string;
   buildingArchetype: string;
-  lat: number;
-  lng: number;
-  gpsDisplay: string;
-  googleMapsUrl: string;
+  location_verified: boolean;
+  lat: number | null;
+  lng: number | null;
+  gpsDisplay: string | null;
+  googleMapsUrl: string | null;
   plotIndex: number;
   plotCode: string;
   job_count: number;
@@ -83,10 +91,11 @@ export type SpatialPark = {
   province_name: string;
   district_name: string;
   highwayCorridor: string;
-  lat: number;
-  lng: number;
-  gpsDisplay: string;
-  googleMapsUrl: string;
+  location_verified: boolean;
+  lat: number | null;
+  lng: number | null;
+  gpsDisplay: string | null;
+  googleMapsUrl: string | null;
   company_count: number;
   companies: SpatialCompany[];
   job_count: number;
@@ -103,10 +112,11 @@ export type SpatialProvince = {
   province_code: string;
   province_name: string;
   region_tag: string;
-  lat: number;
-  lng: number;
-  gpsDisplay: string;
-  googleMapsUrl: string;
+  location_verified: boolean;
+  lat: number | null;
+  lng: number | null;
+  gpsDisplay: string | null;
+  googleMapsUrl: string | null;
   kcn_count: number;
   active_kcn_count: number;
   company_count: number;
@@ -125,6 +135,10 @@ export type SpatialHierarchy = {
     total_companies: number;
     total_kcns: number;
     total_active_kcns: number;
+    total_verified_kcns: number;
+    total_active_verified_kcns: number;
+    total_unverified_kcns: number;
+    unverified_job_count: number;
     total_headcount: number;
     max_income_vnd: number;
     max_income_display: string;
@@ -135,4 +149,12 @@ export type SpatialHierarchy = {
   jobs: SpatialJob[];
 };
 
-export function buildBiSpatialHierarchy(jobs: PublicJob[]): SpatialHierarchy;
+export function summarizePublicJobsForMap(
+  rawJobs: PublicJob[],
+  meta?: { truncated?: boolean },
+): SpatialMapSummary;
+
+export function buildBiSpatialHierarchy(
+  jobs: PublicJob[],
+  mapSummary?: SpatialMapSummary | null,
+): SpatialHierarchy;

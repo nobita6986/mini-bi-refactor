@@ -415,12 +415,14 @@ export function SpatialScene({
 
   const visibleKcns = hierarchy.industrial_parks.filter(
     (k) =>
-      selectedProvinceCode === "ALL" ||
-      k.province_code === selectedProvinceCode,
+      k.location_verified &&
+      (selectedProvinceCode === "ALL" ||
+        k.province_code === selectedProvinceCode),
   );
   const visibleCompanies = selectedKcnCode
     ? hierarchy.companies.filter(
-        (c) => c.industrial_park_code === selectedKcnCode,
+        (c) =>
+          c.location_verified && c.industrial_park_code === selectedKcnCode,
       )
     : [];
 
@@ -518,7 +520,7 @@ export function SpatialScene({
                       <div className="kcn-pin-title">
                         {kcn.industrial_park_name}
                       </div>
-                      {kcn.gpsDisplay && (
+                      {kcn.location_verified && kcn.gpsDisplay && (
                         <div className="kcn-pin-gps">📍 {kcn.gpsDisplay}</div>
                       )}
                       <div className="kcn-pin-meta">
@@ -604,7 +606,7 @@ export function SpatialScene({
                       <div className="roof-company-name">
                         {comp.customer_name}
                       </div>
-                      {comp.gpsDisplay && (
+                      {comp.location_verified && comp.gpsDisplay && (
                         <div className="roof-company-gps">
                           📍 {comp.gpsDisplay}
                         </div>

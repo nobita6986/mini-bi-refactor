@@ -680,30 +680,32 @@ export class BiSpatial3DEngine {
     this.companiesByKey.clear();
 
     for (const prov of provinces) {
-      if (prov?.province_code) {
+      if (prov?.province_code && prov.location_verified !== false) {
         this.provincesByCode.set(prov.province_code, prov);
       }
     }
 
     for (const comp of companies) {
-      if (comp?.company_key) {
+      if (comp?.company_key && comp.location_verified !== false) {
         this.companiesByKey.set(comp.company_key, comp);
       }
     }
 
     for (const kcn of industrialParks) {
-      if (!kcn?.industrial_park_code) continue;
-      const fallbackGps = FALLBACK_KCN_GPS[kcn.industrial_park_code] || {
-        lat: 21.3,
-        lng: 105.68,
-      };
-      const lat = Number(kcn.lat) || fallbackGps.lat;
-      const lng = Number(kcn.lng) || fallbackGps.lng;
+      if (!kcn?.industrial_park_code || kcn.location_verified === false) continue;
+      const fallbackGps = FALLBACK_KCN_GPS[kcn.industrial_park_code] || null;
+      const rawLat = kcn.lat ?? fallbackGps?.lat;
+      const rawLng = kcn.lng ?? fallbackGps?.lng;
+      if (rawLat == null || rawLng == null) continue;
+      const lat = Number(rawLat);
+      const lng = Number(rawLng);
+      if (!Number.isFinite(lat) || !Number.isFinite(lng)) continue;
 
-      const kcnCompanies =
+      const kcnCompanies = (
         Array.isArray(kcn.companies) && kcn.companies.length > 0
           ? kcn.companies
-          : companies.filter((c) => c.industrial_park_code === kcn.industrial_park_code);
+          : companies.filter((c) => c.industrial_park_code === kcn.industrial_park_code)
+      ).filter((c) => c?.location_verified !== false);
       const enrichedKcn = {
         ...kcn,
         lat,
@@ -720,14 +722,15 @@ export class BiSpatial3DEngine {
       }
     }
 
+    const verifiedProvinces = Array.from(this.provincesByCode.values());
     const kcnList = Array.from(this.kcnsByCode.values());
-    this._calibrateWorldMetrics(provinces, kcnList);
+    this._calibrateWorldMetrics(verifiedProvinces, kcnList);
     this._calibrateGeoProjection(kcnList);
     this._clearSceneObjects();
 
-    this._buildMacroTerrainAndRivers(provinces, kcnList);
+    this._buildMacroTerrainAndRivers(verifiedProvinces, kcnList);
     this._buildMacroMapTileLayer(kcnList);
-    this._buildHighwayNetwork(provinces, kcnList);
+    this._buildHighwayNetwork(verifiedProvinces, kcnList);
     this._buildAllKcnCompounds(kcnList);
 
     // Apply current skin + day/night lighting state immediately
@@ -2497,9 +2500,17 @@ export class BiSpatial3DEngine {
       }
     }
 
+    if (
+      kcnRec.data?.lat == null ||
+      kcnRec.data?.lng == null ||
+      !Number.isFinite(Number(kcnRec.data.lat)) ||
+      !Number.isFinite(Number(kcnRec.data.lng))
+    ) {
+      return;
+    }
     const zoom = 15;
-    const lat = Number(kcnRec.data?.lat) || 21.3188;
-    const lng = Number(kcnRec.data?.lng) || 105.6865;
+    const lat = Number(kcnRec.data.lat);
+    const lng = Number(kcnRec.data.lng);
     const centerTile = latLngToTileFloat(lat, lng, zoom);
     const centerTX = Math.floor(centerTile.x);
     const centerTY = Math.floor(centerTile.y);
