@@ -203,33 +203,30 @@ function JobListCard({
       }}
       onMouseLeave={() => onHover?.(null)}
     >
-      <div className="card-top-row">
-        <div className="card-tag-group">
-          {showLocationTags && (
-            <span className="tag-pill tag-province">
-              {loc.industrial_park_name}
-            </span>
-          )}
-          {gen.labor_types.map((lt) => (
-            <span key={lt.labor_type_key} className="tag-pill">
-              {lt.display_name ||
-                LABOR_TYPE_LABELS[lt.labor_type_key] ||
-                lt.labor_type_key}
-            </span>
-          ))}
-          <span className="tag-pill">{envLabel}</span>
-          {comp.salary_advance_available && (
-            <span className="tag-pill tag-advance">⚡ Có ứng lương</span>
-          )}
-        </div>
-        <span className="card-salary-badge">{salaryLabel}</span>
+      <div className="card-tag-group job-card-tags">
+        {showLocationTags && (
+          <span className="tag-pill tag-province">
+            {loc.industrial_park_name}
+          </span>
+        )}
+        {gen.labor_types.map((lt) => (
+          <span key={lt.labor_type_key} className="tag-pill">
+            {lt.display_name ||
+              LABOR_TYPE_LABELS[lt.labor_type_key] ||
+              lt.labor_type_key}
+          </span>
+        ))}
+        <span className="tag-pill">{envLabel}</span>
+        {comp.salary_advance_available && (
+          <span className="tag-pill tag-advance">⚡ Có ứng lương</span>
+        )}
       </div>
 
       <Link
         href={`/viec-lam/${job.public_slug}`}
         prefetch={false}
         data-job={job.public_slug}
-        className="block text-inherit no-underline"
+        className="job-card-body"
       >
         <h3 className="card-main-title">{gen.customer_name}</h3>
         <p className="card-sub-desc">
@@ -237,17 +234,23 @@ function JobListCard({
         </p>
       </Link>
 
-      <div className="card-bottom-row">
-        <div className="card-metrics">
-          <span>🕒 {shiftLabel}</span>
-          <span>
-            👤 {cand.gender_label || "Nam/Nữ"} ({ageLabel})
-          </span>
-          {gen.expected_headcount != null && (
-            <span>🎯 {gen.expected_headcount} người</span>
-          )}
-        </div>
-        <div className="card-actions-inline">
+      <div className="job-card-salary-row">
+        <span className="job-card-salary-label">Thu nhập TB</span>
+        <span className="card-salary-badge">{salaryLabel}</span>
+      </div>
+
+      <div className="card-metrics job-card-metrics-row">
+        <span>🕒 {shiftLabel}</span>
+        <span>
+          👤 {cand.gender_label || "Nam/Nữ"} ({ageLabel})
+        </span>
+        {gen.expected_headcount != null && (
+          <span>🎯 {gen.expected_headcount} người</span>
+        )}
+      </div>
+
+      <div className="card-bottom-row job-card-footer">
+        <div className="card-actions-primary">
           <button
             type="button"
             className="card-apply-btn"
@@ -262,14 +265,14 @@ function JobListCard({
           >
             Xem nhanh
           </button>
-          <Link
-            href={`/viec-lam/${job.public_slug}`}
-            prefetch={false}
-            className="card-action-hint"
-          >
-            Bảng lương &amp; Hồ sơ ›
-          </Link>
         </div>
+        <Link
+          href={`/viec-lam/${job.public_slug}`}
+          prefetch={false}
+          className="card-action-hint"
+        >
+          Bảng lương &amp; Hồ sơ ›
+        </Link>
       </div>
     </article>
   );
