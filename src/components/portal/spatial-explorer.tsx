@@ -643,6 +643,22 @@ export function SpatialExplorer({
 
   const selectCompany = useCallback(
     (companyKey: string, side: "south" | "east" | "north" | "west" = "south") => {
+      if (level === 3 && selectedCompanyKey === companyKey) {
+        const compJobs = hierarchy.jobs.filter(
+          (j) => j.company_key === companyKey,
+        );
+        if (compJobs.length === 1) {
+          setDetailModal({ job: compJobs[0], mode: "full" });
+        } else {
+          setIsDrawerCollapsed(false);
+          if (typeof document !== "undefined") {
+            const listEl = document.getElementById("drawer-list-container");
+            if (listEl) listEl.scrollTop = 0;
+          }
+        }
+        return;
+      }
+
       const comp = hierarchy.companies.find((c) => c.company_key === companyKey);
       setLevel(3);
       if (comp) setSelectedKcnCode(comp.industrial_park_code);
@@ -650,7 +666,7 @@ export function SpatialExplorer({
       setOrbitSide(side);
       sceneRef.current?.flyToLevel3(companyKey, side);
     },
-    [hierarchy.companies],
+    [hierarchy.companies, hierarchy.jobs, level, selectedCompanyKey],
   );
 
   const orbitView = useCallback(

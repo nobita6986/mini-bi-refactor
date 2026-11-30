@@ -575,6 +575,13 @@ export function SpatialScene({
                       className={`company-roof-card ${isSelected ? "is-selected" : ""} ${isHighlighted ? "is-highlighted" : ""}`}
                       data-node-type="company"
                       data-node-key={comp.company_key}
+                      title={
+                        isSelected
+                          ? comp.job_count === 1
+                            ? "Bấm để xem chi tiết tin"
+                            : "Chọn tin tuyển dụng trong danh sách bên trái"
+                          : undefined
+                      }
                       onMouseEnter={() => {
                         const node = {
                           type: "company" as const,
@@ -590,10 +597,6 @@ export function SpatialScene({
                       onClick={(e) => {
                         e.stopPropagation();
                         onSelectCompany(comp.company_key);
-                        engineRef.current?.flyToLevel3(
-                          comp.company_key,
-                          "south",
-                        );
                       }}
                     >
                       <div className="roof-card-tags">
@@ -615,6 +618,11 @@ export function SpatialScene({
                         <span className="roof-job-count">{headcountText}</span>
                         <span className="roof-salary-range">{salaryText}</span>
                       </div>
+                      {isSelected && comp.job_count === 1 && (
+                        <div className="roof-card-cta">
+                          Xem chi tiết tin ›
+                        </div>
+                      )}
                     </button>
                     <div className="anchor-stem" />
                     <div className="anchor-dot" />

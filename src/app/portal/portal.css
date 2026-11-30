@@ -768,6 +768,16 @@ html[data-theme="executive-gold"],
   font-size: 11px;
 }
 
+.roof-card-cta {
+  margin-top: 5px;
+  padding-top: 5px;
+  border-top: 1px dashed var(--hud-border);
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--hud-primary);
+  text-align: right;
+}
+
 /* ==========================================================================
    3. TOP FLOATING NAVIGATION PILL BAR & BI 6-SKIN PICKER POPOVER (z-index: 50)
    ========================================================================== */

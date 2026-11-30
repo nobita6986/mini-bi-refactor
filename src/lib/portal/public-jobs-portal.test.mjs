@@ -1142,4 +1142,13 @@ test("JobDetailModal supports quick-preview, in-place full detail, consolidated 
   // Standalone wrapper mounts JobDetailModal + QuickApplyModal
   assert.match(modalSrc, /export function JobDetailStandalonePopup/);
   assert.match(modalSrc, /disableEscape=\{Boolean\(applyJob\)\}/);
+
+  // Level 3 selected roof card opens full detail for 1-job factory and expands drawer for multi-job factory
+  const explorerSrc = source("../../components/portal/spatial-explorer.tsx");
+  const sceneSrc = source("../../components/portal/spatial-scene.tsx");
+  assert.match(
+    explorerSrc,
+    /level === 3 && selectedCompanyKey === companyKey[\s\S]*compJobs\.length === 1[\s\S]*setDetailModal\(\{\s*job:\s*compJobs\[0\],\s*mode:\s*"full"/,
+  );
+  assert.match(sceneSrc, /isSelected && comp\.job_count === 1[\s\S]*Xem chi tiết tin/);
 });
