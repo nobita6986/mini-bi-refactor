@@ -242,6 +242,7 @@ test("app-shell.tsx: gates partner nav entries by DIRECT_ENTRY_API_ENABLED and l
   assert.match(appShellSource, /partnerPortalEnabled = process\.env\.DIRECT_ENTRY_API_ENABLED === "true"/);
   assert.match(appShellSource, /"partner-recruitment"/);
   assert.match(appShellSource, /"partner-workers"/);
+  assert.match(appShellSource, /"partner-finance"/);
   assert.match(appShellSource, /"partner-profile"/);
   assert.match(appShellSource, /actor\?\.partner_account/);
 });

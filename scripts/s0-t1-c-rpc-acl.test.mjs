@@ -149,6 +149,8 @@ import {
   PARTNER_ACCOUNTS_AND_VENDOR_PORTAL_MIGRATION_NAME,
   PARTNER_ACCOUNTS_AND_VENDOR_PORTAL_ADDED_RPC_SIGNATURES,
   PARTNER_ACCOUNTS_AND_VENDOR_PORTAL_RETIRED_RPC_SIGNATURES,
+  PARTNER_VENDOR_FINANCE_PORTAL_MIGRATION_NAME,
+  PARTNER_VENDOR_FINANCE_PORTAL_RPC_SIGNATURES,
   PUBLIC_JOB_APPLICATIONS_MIGRATION_NAME,
   PUBLIC_JOB_APPLICATIONS_RPC_SIGNATURES,
   WORK_REPORT_ASSIGNMENT_ACCESS_PROBE_RPC_SIGNATURE,
@@ -1198,6 +1200,7 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
         ...(names.includes(PUBLIC_JOBS_PORTAL_MIGRATION_NAME) ? PUBLIC_JOBS_PORTAL_RPC_SIGNATURES : []),
         ...PARTNER_ACCOUNTS_AND_VENDOR_PORTAL_ADDED_RPC_SIGNATURES,
         ...(names.includes(PUBLIC_JOB_APPLICATIONS_MIGRATION_NAME) ? PUBLIC_JOB_APPLICATIONS_RPC_SIGNATURES : []),
+        ...(names.includes(PARTNER_VENDOR_FINANCE_PORTAL_MIGRATION_NAME) ? PARTNER_VENDOR_FINANCE_PORTAL_RPC_SIGNATURES : []),
         WORK_REPORT_ASSIGNMENT_ACCESS_PROBE_RPC_SIGNATURE);
       const retireVendorReferrerApplied = names.includes(RETIRE_VENDOR_REFERRER_FLOW_MIGRATION_NAME);
       for (let idx = expectedSignatures.length - 1; idx >= 0; idx -= 1) {
@@ -1289,6 +1292,7 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
           ...(names.includes(PUBLIC_JOBS_PORTAL_MIGRATION_NAME) ? PUBLIC_JOBS_PORTAL_RPC_SIGNATURES : []),
           ...PARTNER_ACCOUNTS_AND_VENDOR_PORTAL_ADDED_RPC_SIGNATURES,
           ...(names.includes(PUBLIC_JOB_APPLICATIONS_MIGRATION_NAME) ? PUBLIC_JOB_APPLICATIONS_RPC_SIGNATURES : []),
+          ...(names.includes(PARTNER_VENDOR_FINANCE_PORTAL_MIGRATION_NAME) ? PARTNER_VENDOR_FINANCE_PORTAL_RPC_SIGNATURES : []),
           WORK_REPORT_ASSIGNMENT_ACCESS_PROBE_RPC_SIGNATURE]
           .filter((sig) => !PR28_CLEANUP_RETIRED_RPC_SIGNATURES.includes(sig))
           .filter((sig) => !HF_WORKER_EDIT_HISTORY_RETIRED_RPC_SIGNATURES.includes(sig))
@@ -1880,6 +1884,31 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
           ),
           `Public job applications RPC ${sig} grants EXECUTE only to service_role`,
         );
+      }
+      if (names.includes(PARTNER_VENDOR_FINANCE_PORTAL_MIGRATION_NAME)) {
+        const partnerVendorFinanceMigration = await readFile(
+          path.join(MIGRATION_DIR, PARTNER_VENDOR_FINANCE_PORTAL_MIGRATION_NAME),
+          "utf8",
+        );
+        const partnerVendorFinanceNormalized = partnerVendorFinanceMigration
+          .replace(/\s+/g, " ")
+          .replace(/\(\s+/g, "(")
+          .replace(/\s+\)/g, ")")
+          .toLowerCase();
+        for (const sig of PARTNER_VENDOR_FINANCE_PORTAL_RPC_SIGNATURES) {
+          assert.ok(
+            partnerVendorFinanceNormalized.includes(
+              `revoke all on function ${sig.toLowerCase()} from public, anon, authenticated, service_role;`,
+            ),
+            `Partner vendor finance portal RPC ${sig} revokes inherited RPC grants`,
+          );
+          assert.ok(
+            partnerVendorFinanceNormalized.includes(
+              `grant execute on function ${sig.toLowerCase()} to service_role;`,
+            ),
+            `Partner vendor finance portal RPC ${sig} grants EXECUTE only to service_role`,
+          );
+        }
       }
       const attendanceSlotPolicyFourSlotMigration = await readFile(
         path.join(MIGRATION_DIR, ATTENDANCE_SLOT_POLICY_AND_FOUR_SLOT_MATRIX_MIGRATION_NAME),

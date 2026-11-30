@@ -45,6 +45,7 @@ const NAV_ICONS: Record<string, typeof LayoutDashboard> = {
   bulletins: Newspaper,
   "partner-recruitment": Briefcase,
   "partner-workers": Users,
+  "partner-finance": Receipt,
   "partner-profile": UserCheck,
   admin: ShieldCheck,
 } as const;
