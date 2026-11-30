@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 
 import {
   DEFAULT_THEME_ID,
@@ -13,6 +13,7 @@ import {
   type ColorSlot,
   type ThemeDef,
 } from "./theme-registry";
+import { useMounted } from "./use-mounted";
 
 interface ThemeContextValue {
   themeId: string;
@@ -24,14 +25,21 @@ interface ThemeContextValue {
 }
 
 const ThemeContext = createContext<ThemeContextValue | null>(null);
+const DARK_MODE_QUERY = "(prefers-color-scheme: dark)";
 
 function currentMode(): ColorMode {
   if (typeof window === "undefined") return "light";
   try {
-    return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+    return window.matchMedia(DARK_MODE_QUERY).matches ? "dark" : "light";
   } catch {
     return "light";
   }
+}
+
+function subscribeToMode(onChange: () => void) {
+  const query = window.matchMedia?.(DARK_MODE_QUERY);
+  query?.addEventListener("change", onChange);
+  return () => query?.removeEventListener("change", onChange);
 }
 
 function readThemeId(): string {
@@ -53,19 +61,14 @@ function applyThemeToDom(themeId: string, mode: ColorMode) {
 }
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
-  const [themeId, setThemeId] = useState<string>(() => readThemeId());
-  const [mode, setMode] = useState<ColorMode>(() => currentMode());
+  const mounted = useMounted();
+  const [selectedThemeId, setThemeId] = useState<string | null>(null);
+  const themeId = selectedThemeId ?? (mounted ? readThemeId() : DEFAULT_THEME_ID);
+  const mode = useSyncExternalStore<ColorMode>(subscribeToMode, currentMode, () => "light");
 
   useEffect(() => {
-    applyThemeToDom(themeId, mode);
-  }, [themeId, mode]);
-
-  useEffect(() => {
-    const mq = window.matchMedia("(prefers-color-scheme: dark)");
-    const onChange = () => setMode(currentMode());
-    mq.addEventListener("change", onChange);
-    return () => mq.removeEventListener("change", onChange);
-  }, []);
+    if (mounted) applyThemeToDom(themeId, mode);
+  }, [mounted, themeId, mode]);
 
   const setTheme = useCallback((id: string) => {
     const theme = getTheme(id);

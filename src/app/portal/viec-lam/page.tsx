@@ -1,9 +1,6 @@
 import { parseJobsQuery } from "@/lib/portal/jobs-contract";
 import { listPublicJobsWithMapSummary } from "@/lib/portal/jobs-reader";
-import {
-  SpatialExplorer,
-  type ContactConfig,
-} from "@/components/portal/spatial-explorer";
+import { SpatialExplorer } from "@/components/portal/spatial-explorer";
 import type { TileConfig } from "@/components/portal/spatial-scene";
 
 export const dynamic = "force-dynamic";
@@ -51,7 +48,6 @@ export default async function JobsPage({
       mapSummary={result.mapSummary}
       initialFilters={filters}
       tileConfig={tileSettings()}
-      contactConfig={contactSettings()}
     />
   );
 }
@@ -84,13 +80,4 @@ function tileSettings(): TileConfig {
       "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
     credit: rawCredit || "© Esri, HERE, Garmin, OpenStreetMap",
   };
-}
-
-function contactSettings(): ContactConfig {
-  const phone = process.env.PUBLIC_JOBS_APPROVED_HOTLINE;
-  const zalo = process.env.PUBLIC_JOBS_APPROVED_ZALO;
-  const tel = phone && /^\+?[0-9]{9,15}$/.test(phone) ? phone : null;
-  const link =
-    zalo && /^https:\/\/zalo\.me\/[0-9]{9,15}$/.test(zalo) ? zalo : null;
-  return { tel, zalo: link };
 }

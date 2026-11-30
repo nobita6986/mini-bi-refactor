@@ -12,6 +12,7 @@ const PORTAL_TEST_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url
 
 registerHooks({
   resolve(specifier, context, nextResolve) {
+    if (specifier === "server-only") return { url: "data:text/javascript,export {}", shortCircuit: true };
     if (specifier === "next/link") return nextResolve("next/link.js", context);
     if (specifier === "next/navigation") return nextResolve("next/navigation.js", context);
     if (specifier.startsWith("@/")) {
@@ -1198,5 +1199,40 @@ test("About and Contact portal pages render HRP Vietnam company profile, 5 servi
     else process.env.PUBLIC_JOBS_APPROVED_ZALO = prevZalo;
     if (prevHotline === undefined) delete process.env.PUBLIC_JOBS_APPROVED_HOTLINE;
     else process.env.PUBLIC_JOBS_APPROVED_HOTLINE = prevHotline;
+  }
+});
+
+test("floating recruitment contacts render only approved destinations", async () => {
+  const { FloatingContactActions } = await import("../../components/portal/floating-contact-actions.tsx");
+  const keys = ["PUBLIC_JOBS_APPROVED_HOTLINE", "PUBLIC_JOBS_APPROVED_ZALO", "PUBLIC_JOBS_APPROVED_MESSENGER"];
+  const previous = keys.map((key) => process.env[key]);
+
+  try {
+    process.env.PUBLIC_JOBS_APPROVED_HOTLINE = " 0988111222 ";
+    process.env.PUBLIC_JOBS_APPROVED_ZALO = "https://zalo.me/0964984866";
+    process.env.PUBLIC_JOBS_APPROVED_MESSENGER = "https://m.me/example";
+    const approvedHtml = renderToStaticMarkup(createElement(FloatingContactActions));
+    assert.match(approvedHtml, /href="tel:0988111222"/);
+    assert.match(approvedHtml, /href="https:\/\/zalo\.me\/0964984866" target="_blank" rel="noopener noreferrer"/);
+    assert.match(approvedHtml, /href="https:\/\/m\.me\/example" target="_blank" rel="noopener noreferrer"/);
+
+    process.env.PUBLIC_JOBS_APPROVED_HOTLINE = "invalid";
+    process.env.PUBLIC_JOBS_APPROVED_ZALO = "https://zalo.me.example/0964984866";
+    for (const messenger of [
+      "http://m.me/example",
+      "https://m.me.example/profile",
+      "https://user@m.me/example",
+      "https://m.me:444/example",
+    ]) {
+      process.env.PUBLIC_JOBS_APPROVED_MESSENGER = messenger;
+      const fallbackHtml = renderToStaticMarkup(createElement(FloatingContactActions));
+      assert.match(fallbackHtml, /href="tel:0964984866"/);
+      assert.doesNotMatch(fallbackHtml, /portal-floating-contact-(zalo|messenger)/);
+    }
+  } finally {
+    keys.forEach((key, index) => {
+      if (previous[index] === undefined) delete process.env[key];
+      else process.env[key] = previous[index];
+    });
   }
 });

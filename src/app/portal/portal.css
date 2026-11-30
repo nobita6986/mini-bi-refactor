@@ -203,6 +203,8 @@ html[data-theme="executive-gold"],
    ========================================================================== */
 
 .jobs-portal {
+  --portal-contact-size: 48px;
+  --portal-contact-right: calc(16px + env(safe-area-inset-right, 0px));
   --ink: var(--hud-text);
   --line: var(--hud-border);
   --paper: #fff;
@@ -220,6 +222,61 @@ html[data-theme="executive-gold"],
 .jobs-portal :focus-visible {
   outline: 2px solid var(--hud-primary);
   outline-offset: 2px;
+}
+
+.portal-floating-contact {
+  position: fixed;
+  right: var(--portal-contact-right);
+  bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+  z-index: 46;
+  display: grid;
+  gap: 12px;
+}
+
+.portal-floating-contact a {
+  display: grid;
+  place-items: center;
+  width: var(--portal-contact-size);
+  height: var(--portal-contact-size);
+  border-radius: 50%;
+  color: white;
+  box-shadow: 0 4px 14px rgb(15 23 42 / 22%);
+}
+
+.portal-floating-contact a:hover {
+  box-shadow: 0 6px 18px rgb(15 23 42 / 35%);
+}
+
+.portal-floating-contact svg {
+  width: 28px;
+  height: 28px;
+}
+
+.portal-floating-contact-phone {
+  background: #2dbe3f;
+}
+
+.portal-floating-contact-zalo {
+  background: #0a68fe;
+}
+
+.portal-floating-contact-messenger {
+  background: linear-gradient(135deg, #00b2ff, #168aff, #a033ff);
+}
+
+.jobs-portal:has(.job-detail-modal, .quick-apply-modal) .portal-floating-contact {
+  display: none;
+}
+
+@media (min-width: 900px) {
+  .jobs-portal {
+    --portal-contact-size: 56px;
+    --portal-contact-right: calc(24px + env(safe-area-inset-right, 0px));
+  }
+
+  .jobs-portal:has(.spatial-shell) .portal-floating-contact {
+    bottom: calc(116px + env(safe-area-inset-bottom, 0px));
+  }
 }
 
 .jobs-header {
@@ -1327,6 +1384,10 @@ html[data-theme="executive-gold"],
   gap: 3px;
 }
 
+.skin-picker-menu[hidden] {
+  display: none;
+}
+
 .skin-option-row {
   width: 100%;
   display: flex;
@@ -1361,14 +1422,6 @@ html[data-theme="executive-gold"],
   font-size: 15px;
   font-weight: 700;
   color: var(--skin-row-check-color, var(--hud-primary));
-  opacity: 0;
-  transform: scale(0.85);
-  transition: opacity 120ms ease, transform 120ms ease;
-}
-
-.skin-option-row.is-active .skin-option-check {
-  opacity: 1;
-  transform: scale(1);
 }
 
 /* Segmented Control Groups in Topbar */
@@ -2389,7 +2442,7 @@ html[data-theme="executive-gold"],
   position: fixed;
   top: 82px;
   left: 452px;
-  right: 16px;
+  right: calc(var(--portal-contact-right) + var(--portal-contact-size) + 12px);
   bottom: 92px;
   z-index: 45;
   border-radius: 18px;
@@ -3191,7 +3244,7 @@ html[data-theme="executive-gold"],
 
   .fast-2d-view {
     position: static;
-    width: 100%;
+    width: calc(100% - var(--portal-contact-right) - var(--portal-contact-size));
     border-radius: 16px;
     padding: 14px 12px;
     overflow: visible;
