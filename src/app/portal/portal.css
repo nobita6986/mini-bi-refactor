@@ -379,6 +379,281 @@ html[data-theme="executive-gold"],
   padding-left: 1.4rem;
 }
 
+.jobs-info.portal-info-page {
+  max-width: 1040px;
+  padding: clamp(1.25rem, 3vw, 2.5rem) max(3vw, 1.25rem) 3rem;
+}
+
+.jobs-info section.portal-info-hero {
+  background: linear-gradient(
+    135deg,
+    var(--hud-surface-elevated),
+    var(--hud-subpanel)
+  );
+  border: 1px solid var(--hud-border-strong);
+  padding: clamp(1.4rem, 3vw, 2.25rem);
+  margin-top: 0.25rem;
+}
+
+.portal-info-eyebrow {
+  font-size: 0.75rem;
+  font-weight: 800;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--hud-primary-dark);
+  margin: 0 0 0.5rem;
+}
+
+.jobs-info.portal-info-page h1 {
+  margin: 0 0 0.75rem;
+  font-size: clamp(1.5rem, 3vw, 2.15rem);
+  color: var(--hud-text);
+}
+
+.portal-info-lead {
+  max-width: 68ch;
+  color: var(--hud-text-secondary);
+  font-size: 1rem;
+  line-height: 1.6;
+  margin: 0;
+}
+
+.jobs-info section.portal-info-card {
+  background: var(--hud-surface-elevated);
+  padding: clamp(1.2rem, 2.5vw, 1.75rem);
+  margin-block: 1.25rem;
+}
+
+.jobs-info.portal-info-page h2 {
+  color: var(--hud-text);
+  margin-top: 0;
+  margin-bottom: 0.85rem;
+}
+
+.portal-info-paragraphs {
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+  color: var(--hud-text-secondary);
+  line-height: 1.65;
+  font-size: 0.96rem;
+}
+
+.portal-info-paragraphs p {
+  margin: 0;
+}
+
+.jobs-info ul.portal-services-grid {
+  list-style: none;
+  padding-left: 0;
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.75rem;
+}
+
+.portal-service-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.7rem;
+  padding: 0.8rem 0.9rem;
+  border-radius: 12px;
+  border: 1px solid var(--hud-border);
+  background: var(--hud-subpanel);
+  color: var(--hud-text-secondary);
+  font-size: 0.92rem;
+  line-height: 1.45;
+}
+
+.portal-service-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 999px;
+  flex-shrink: 0;
+  background: var(--hud-primary-soft);
+  color: var(--hud-primary);
+}
+
+.portal-contact-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
+  gap: 1.25rem;
+  margin-block: 1.25rem;
+}
+
+.portal-contact-grid > section.portal-info-card {
+  margin-block: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.portal-contact-subtitle {
+  margin: -0.45rem 0 1rem;
+  font-size: 0.82rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--hud-muted);
+}
+
+.jobs-info ul.portal-contact-list {
+  list-style: none;
+  padding-left: 0;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+}
+
+.portal-contact-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.7rem;
+  font-size: 0.92rem;
+  line-height: 1.45;
+  color: var(--hud-text-secondary);
+}
+
+.portal-contact-row strong {
+  display: block;
+  font-size: 0.78rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--hud-muted);
+  margin-bottom: 0.15rem;
+}
+
+.portal-contact-row p {
+  margin: 0;
+}
+
+.portal-contact-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  margin-top: 2px;
+  border-radius: 999px;
+  flex-shrink: 0;
+  background: var(--hud-primary-soft);
+  color: var(--hud-primary);
+}
+
+.portal-contact-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem 1rem;
+}
+
+.portal-contact-links a,
+.portal-contact-row a {
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.portal-contact-links a:hover,
+.portal-contact-row a:hover {
+  text-decoration: underline;
+}
+
+.portal-map-frame {
+  flex: 1;
+  min-height: 260px;
+  border-radius: 12px;
+  overflow: hidden;
+  border: 1px solid var(--hud-border);
+  background: var(--hud-subpanel);
+}
+
+.portal-map-frame iframe {
+  display: block;
+  width: 100%;
+  height: 100%;
+  min-height: 260px;
+  border: 0;
+}
+
+.portal-map-link-wrap {
+  margin: 0.75rem 0 0;
+  font-size: 0.88rem;
+  font-weight: 600;
+}
+
+.portal-map-link {
+  text-decoration: none;
+}
+
+.portal-map-link:hover {
+  text-decoration: underline;
+}
+
+.portal-info-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+  margin-top: 1.5rem;
+}
+
+.jobs-info a.portal-info-btn-primary,
+.jobs-info a.portal-info-btn-secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 0.65rem 1.25rem;
+  border-radius: 10px;
+  font-size: 0.92rem;
+  font-weight: 700;
+  text-decoration: none;
+  transition: background var(--transition-fast), border-color var(--transition-fast);
+}
+
+.jobs-info a.portal-info-btn-primary {
+  background: var(--hud-primary);
+  color: var(--hud-on-primary);
+  border: 1px solid var(--hud-primary);
+}
+
+.jobs-info a.portal-info-btn-primary:hover {
+  background: var(--hud-primary-dark);
+  border-color: var(--hud-primary-dark);
+  color: var(--hud-on-primary);
+}
+
+.jobs-info a.portal-info-btn-secondary {
+  background: var(--hud-surface-elevated);
+  color: var(--hud-primary);
+  border: 1px solid var(--hud-border-strong);
+}
+
+.jobs-info a.portal-info-btn-secondary:hover {
+  background: var(--hud-surface-hover);
+}
+
+.portal-info-footer {
+  margin-top: 2rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--hud-border);
+  font-size: 0.85rem;
+  color: var(--hud-muted);
+}
+
+.portal-info-footer p {
+  margin: 0;
+}
+
+@media (max-width: 767px) {
+  .jobs-info ul.portal-services-grid,
+  .portal-contact-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
 /* ==========================================================================
    SPATIAL SHELL (Desktop fixed 100vw x 100vh HUD, Mobile scrollable 2D)
    ========================================================================== */
@@ -766,6 +1041,49 @@ html[data-theme="executive-gold"],
   font-weight: 700;
   color: var(--hud-salary);
   font-size: 11px;
+}
+
+.roof-card-cta {
+  margin-top: 5px;
+  padding-top: 5px;
+  border-top: 1px dashed var(--hud-border);
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--hud-primary);
+  text-align: right;
+}
+
+.roof-card-group {
+  display: flex;
+  align-items: stretch;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  max-width: min(640px, calc(100vw - 470px));
+}
+
+.roof-card-group .company-roof-card {
+  display: flex;
+  flex-direction: column;
+  padding: 9px 11px;
+  min-width: 224px;
+  max-width: 280px;
+  flex: 1 1 236px;
+}
+
+.roof-card-group .roof-card-bottom {
+  margin-top: auto;
+}
+
+.roof-job-desc {
+  font-size: 11px;
+  line-height: 1.38;
+  color: var(--hud-text-secondary);
+  margin-bottom: 6px;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 
 /* ==========================================================================
@@ -1692,11 +2010,128 @@ html[data-theme="executive-gold"],
   font-weight: 500;
 }
 
-.card-actions-inline {
+.card-actions-inline,
+.card-actions-primary {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 6px;
   flex-shrink: 0;
+}
+
+.job-list-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 13px 14px;
+  min-width: 0;
+}
+
+.fast-2d-grid .job-list-card {
+  height: 100%;
+}
+
+.job-list-card .job-card-tags {
+  gap: 5px;
+}
+
+.job-list-card .tag-pill {
+  white-space: nowrap;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.job-card-body {
+  display: block;
+  color: inherit;
+  text-decoration: none;
+  min-width: 0;
+}
+
+.job-card-body-btn {
+  width: 100%;
+  text-align: left;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  cursor: pointer;
+}
+
+.job-card-body-btn:hover .card-main-title,
+.job-card-body:hover .card-main-title {
+  color: var(--hud-primary);
+}
+
+.job-card-body .card-sub-desc {
+  margin-bottom: 0;
+}
+
+.job-card-salary-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 6px 10px;
+  border-radius: 9px;
+  background: var(--hud-salary-bg);
+  border: 1px solid var(--hud-salary-border);
+}
+
+.job-card-salary-label {
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--hud-text-secondary);
+  white-space: nowrap;
+}
+
+.job-card-salary-row .card-salary-badge {
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+
+.job-card-metrics-row {
+  gap: 6px 12px;
+  font-size: 11.5px;
+  color: var(--hud-muted);
+}
+
+.job-card-metrics-row span {
+  white-space: nowrap;
+}
+
+.job-card-footer {
+  margin-top: auto;
+  padding-top: 9px;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+}
+
+.job-card-footer .card-action-hint {
+  margin-left: auto;
+  font-size: 11.5px;
+}
+
+.card-apply-btn {
+  padding: 4px 11px;
+  border-radius: 7px;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--hud-on-primary);
+  background: var(--hud-primary);
+  border: 1px solid var(--hud-primary);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--transition-fast), border-color var(--transition-fast);
+}
+
+.card-apply-btn:hover {
+  background: var(--hud-primary-dark);
+  border-color: var(--hud-primary-dark);
 }
 
 .card-quick-btn {
@@ -2015,8 +2450,9 @@ html[data-theme="executive-gold"],
 
 .fast-2d-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(310px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(360px, 1fr));
   gap: 14px;
+  align-items: stretch;
 }
 
 .fast-2d-pagination {
@@ -2130,6 +2566,7 @@ html[data-theme="executive-gold"],
 .modal-header-actions {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 10px;
   flex-shrink: 0;
 }
@@ -2373,6 +2810,305 @@ html[data-theme="executive-gold"],
   text-decoration: none;
 }
 
+.cta-apply {
+  background: var(--hud-primary);
+  border: 1px solid var(--hud-primary);
+  color: var(--hud-on-primary);
+  cursor: pointer;
+}
+
+.cta-apply:hover {
+  background: var(--hud-primary-dark);
+  border-color: var(--hud-primary-dark);
+}
+
+.cta-detail {
+  background: var(--hud-surface-elevated);
+  border: 1px solid var(--hud-border-strong);
+  color: var(--hud-primary);
+  cursor: pointer;
+}
+
+.cta-detail:hover {
+  background: var(--hud-primary-soft);
+  border-color: var(--hud-primary);
+}
+
+.modal-related-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.modal-related-link {
+  display: block;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--hud-surface-elevated);
+  border: 1px solid var(--hud-border);
+  color: var(--hud-text);
+  font-size: 13px;
+  text-decoration: none;
+  transition: border-color var(--transition-fast), background-color var(--transition-fast);
+}
+
+.modal-related-link:hover {
+  border-color: var(--hud-primary);
+  background: var(--hud-surface-hover);
+}
+
+.jobs-detail-popup-page {
+  min-height: 100svh;
+}
+
+.spatial-shell.spatial-detail-standalone {
+  position: relative;
+  width: 100%;
+  min-height: 100svh;
+  height: auto;
+  overflow: visible;
+}
+
+.detail-apply-bar {
+  margin: 0.9rem 0 1.25rem;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.detail-apply-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 0.65rem 1.35rem;
+  border-radius: 12px;
+  background: var(--hud-primary);
+  border: 1px solid var(--hud-primary);
+  color: var(--hud-on-primary);
+  font-size: 15px;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: var(--hud-card-shadow);
+}
+
+.detail-apply-btn:hover {
+  background: var(--hud-primary-dark);
+  border-color: var(--hud-primary-dark);
+}
+
+/* Quick Apply Modal (z-index: 70, above #job-detail-modal) */
+.quick-apply-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.quick-apply-card {
+  position: relative;
+  z-index: 1;
+  width: min(460px, 100%);
+  max-height: 92svh;
+  overflow-y: auto;
+  border-radius: 20px;
+  background: var(--hud-surface-elevated);
+  border: 1.5px solid var(--hud-primary-border);
+  box-shadow: var(--hud-shadow);
+  color: var(--hud-text);
+  display: flex;
+  flex-direction: column;
+}
+
+.quick-apply-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 20px;
+  background: var(--hud-active-row);
+  border-bottom: 1px solid var(--hud-border);
+}
+
+.quick-apply-header-text {
+  min-width: 0;
+  flex: 1;
+}
+
+.quick-apply-eyebrow {
+  display: inline-block;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--hud-primary);
+  margin-bottom: 4px;
+}
+
+.quick-apply-title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 800;
+  line-height: 1.25;
+  color: var(--hud-text);
+  overflow-wrap: anywhere;
+}
+
+.quick-apply-job-summary {
+  margin: 4px 0 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--hud-text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.quick-apply-body {
+  padding: 18px 20px 20px;
+}
+
+.quick-apply-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.quick-apply-hint {
+  margin: 0;
+  font-size: 13px;
+  color: var(--hud-text-secondary);
+}
+
+.quick-apply-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.quick-apply-label {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--hud-text);
+}
+
+.quick-apply-input {
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 44px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--hud-input-bg);
+  border: 1px solid var(--hud-border-strong);
+  color: var(--hud-text);
+  font-size: 15px;
+}
+
+.quick-apply-input:focus {
+  outline: 2px solid var(--hud-primary);
+  outline-offset: 1px;
+  border-color: var(--hud-primary);
+}
+
+.quick-apply-error {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(220, 38, 38, 0.12);
+  border: 1px solid rgba(220, 38, 38, 0.35);
+  color: #b91c1c;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.spatial-shell[data-lighting="night"] .quick-apply-error {
+  background: rgba(239, 68, 68, 0.2);
+  color: #fecaca;
+}
+
+.quick-apply-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 4px;
+}
+
+.quick-apply-cancel-btn {
+  min-height: 44px;
+  padding: 0 16px;
+  border-radius: 10px;
+  background: var(--hud-subpanel);
+  border: 1px solid var(--hud-border-strong);
+  color: var(--hud-text-secondary);
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.quick-apply-submit-btn {
+  min-height: 44px;
+  padding: 0 18px;
+  border-radius: 10px;
+  background: var(--hud-primary);
+  border: 1px solid var(--hud-primary);
+  color: var(--hud-on-primary);
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.quick-apply-submit-btn:hover:not(:disabled) {
+  background: var(--hud-primary-dark);
+  border-color: var(--hud-primary-dark);
+}
+
+.quick-apply-submit-btn:disabled,
+.quick-apply-cancel-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.quick-apply-success {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 10px;
+  padding: 12px 4px 4px;
+}
+
+.quick-apply-success-icon {
+  width: 48px;
+  height: 48px;
+  border-radius: 999px;
+  background: var(--hud-salary-bg);
+  border: 1.5px solid var(--hud-salary-border);
+  color: var(--hud-salary);
+  font-size: 22px;
+  font-weight: 800;
+  display: grid;
+  place-items: center;
+}
+
+.quick-apply-success-title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 800;
+  color: var(--hud-salary);
+}
+
+.quick-apply-success-desc {
+  margin: 0;
+  font-size: 13px;
+  color: var(--hud-text-secondary);
+}
+
 .cta-hotline {
   background: var(--hud-primary);
   color: var(--hud-on-primary);
@@ -2480,8 +3216,37 @@ html[data-theme="executive-gold"],
     flex-wrap: wrap;
   }
 
+  .job-list-card .card-apply-btn,
+  .job-list-card .card-quick-btn {
+    min-height: 36px;
+    padding: 6px 12px;
+    font-size: 12px;
+  }
+
   .modal-header {
-    flex-direction: column;
+    flex-direction: row;
+    align-items: flex-start;
+    gap: 12px;
+    padding: 14px 16px;
+  }
+
+  .job-detail-modal {
+    padding: 10px;
+  }
+
+  .modal-glass-card {
+    width: 100%;
+    max-height: 92dvh;
+    border-radius: 16px;
+  }
+
+  .modal-body-content {
+    padding: 14px 16px;
+  }
+
+  .modal-footer {
+    padding: 12px 16px;
+    justify-content: flex-end;
   }
 
   .shift-rates-grid {

@@ -16,7 +16,7 @@ export function portalRoute(
   host: string | null | undefined,
   path: string,
   preview: string | undefined,
-): "staff" | "rewrite" | "public" | "deny" {
+): "staff" | "rewrite" | "public" | "public-apply" | "deny" {
   const hostname = normalizePortalHost(host);
   const previewHosts = (preview ?? "")
     .split(",")
@@ -27,6 +27,7 @@ export function portalRoute(
   const segment = "[a-zA-Z0-9-]{1,120}";
   const vanity = new RegExp("^/viec-lam(?:/" + segment + ")?/?$");
   const publicApi = new RegExp("^/api/public/jobs(?:/" + segment + ")?/?$");
+  const publicApplyApi = new RegExp("^/api/public/jobs/" + segment + "/apply/?$");
   if (!isPublic) {
     return /^\/(?:portal|viec-lam|api\/public\/jobs)(?:\/|$)/.test(path) ? "deny" : "staff";
   }
@@ -39,6 +40,9 @@ export function portalRoute(
     /^\/sitemap\/\d+$/.test(path)
   ) {
     return "rewrite";
+  }
+  if (publicApplyApi.test(path)) {
+    return "public-apply";
   }
   if (
     publicApi.test(path) ||
@@ -66,7 +70,12 @@ export function resolvePortalProxyDecision(input: {
   const { host, path, method, preview } = input;
   const action = portalRoute(host, path, preview);
   if (action === "staff") return { kind: "staff" };
-  if (action === "deny" || !["GET", "HEAD"].includes(method.toUpperCase())) {
+  const upperMethod = method.toUpperCase();
+  const methodAllowed =
+    action === "public-apply"
+      ? upperMethod === "POST"
+      : action !== "deny" && (upperMethod === "GET" || upperMethod === "HEAD");
+  if (action === "deny" || !methodAllowed) {
     return { kind: "deny", status: 404, headers: { "Cache-Control": "no-store" } };
   }
   const headers: Record<string, string> = {};

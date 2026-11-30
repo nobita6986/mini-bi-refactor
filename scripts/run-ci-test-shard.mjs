@@ -180,6 +180,7 @@ const TEST_WEIGHTS = {
   "test:collaborators-integration": 20.0,
   "test:partner-accounts-vendor-portal": 8.0,
   "test:public-jobs-portal": 2.0,
+  "test:public-job-applications": 6.0,
 };
 
 const target = process.argv[2];

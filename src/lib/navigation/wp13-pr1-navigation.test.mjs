@@ -719,6 +719,9 @@ test("Q2: RecruitmentPostFeedWorkspace derives live tab from useSearchParams, av
       "./recruitment-post-card": {
         RecruitmentPostCard: ({ card }) => React.createElement("article", { "data-testid": `card-${card.briefId}` }, card.title),
       },
+      "./recruitment-post-applications-panel": {
+        RecruitmentPostApplicationsPanel: () => null,
+      },
       "./recruitment-post-detail-dialog": { RecruitmentPostDetailDialog: () => null },
       "./recruitment-post-withdraw-dialog": { RecruitmentPostWithdrawDialog: () => null },
       "@/lib/recruitment-posts/recruitment-post-ui-model": {

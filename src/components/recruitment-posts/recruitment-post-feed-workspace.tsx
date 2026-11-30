@@ -62,6 +62,10 @@ import {
 } from "@/lib/recruitment-posts/recruitment-post-ui-model";
 
 import { RecruitmentPostCard } from "./recruitment-post-card";
+import {
+  RecruitmentPostApplicationsPanel,
+  type ApplicationsPanelInitialTestState,
+} from "./recruitment-post-applications-panel";
 import { RecruitmentPostDetailDialog } from "./recruitment-post-detail-dialog";
 import {
   RecruitmentPostWithdrawDialog,
@@ -140,13 +144,17 @@ export type RecruitmentPostFeedWorkspaceInitialTestState = {
   readonly exportError?: RecruitmentPostExportErrorState | null;
   readonly withdrawTarget?: RecruitmentPostWithdrawTarget | null;
   readonly withdrawSuccessBanner?: string | null;
+  readonly initialApplicationId?: string | null;
+  readonly applicationsState?: ApplicationsPanelInitialTestState;
 };
 
 export function RecruitmentPostFeedWorkspace({
   initialTab,
+  initialApplicationId,
   initialStateForTest,
 }: {
   initialTab?: RecruitmentPostFeedTab;
+  initialApplicationId?: string | null;
   initialStateForTest?: RecruitmentPostFeedWorkspaceInitialTestState;
 } = {}) {
   const router = getOptionalAppRouter();
@@ -154,6 +162,11 @@ export function RecruitmentPostFeedWorkspace({
   const hasLiveSearchParams =
     searchParams !== null && initialStateForTest?.activeTab === undefined;
   const searchTabParam = searchParams?.get("tab");
+  const resolvedApplicationId =
+    initialStateForTest?.initialApplicationId ??
+    searchParams?.get("applicationId") ??
+    initialApplicationId ??
+    null;
 
   const [localTab, setLocalTab] = useState<RecruitmentPostFeedTab>(() => {
     if (initialStateForTest?.activeTab) {
@@ -318,6 +331,7 @@ export function RecruitmentPostFeedWorkspace({
   >({
     published: null,
     mine: null,
+    applications: null,
   });
 
   const showFeedLoading =
@@ -413,6 +427,19 @@ export function RecruitmentPostFeedWorkspace({
       setWithdrawTarget(null);
       setWithdrawSuccessBanner(null);
       setExportError(null);
+
+      if (tab === "applications") {
+        getRequestTracker(feedTrackerRef).cancelAll();
+        setLoadedTab(tab);
+        setInitialLoading(false);
+        setLoadingMore(false);
+        setFeedError(null);
+        setLoadMoreError(null);
+        setDataState((prev) =>
+          clearRecruitmentPostFeedItemsPreservingContext(prev),
+        );
+        return;
+      }
 
       if (tab === "published") {
         const validation = validateRecruitmentPostFeedFilters(activeFilters);
@@ -1028,6 +1055,14 @@ export function RecruitmentPostFeedWorkspace({
         aria-labelledby={`recruitment-posts-tab-${activeTab}`}
         className="space-y-4"
       >
+        {activeTab === "applications" ? (
+          <RecruitmentPostApplicationsPanel
+            initialApplicationId={resolvedApplicationId}
+            onAccessRevoked={handleAccessRevoked}
+            initialStateForTest={initialStateForTest?.applicationsState}
+          />
+        ) : (
+          <>
         {activeTab === "published" ? (
           <FilterToolbar
             dataTestId="recruitment-posts-filter-toolbar"
@@ -1420,6 +1455,8 @@ export function RecruitmentPostFeedWorkspace({
             </div>
           </div>
         ) : null}
+          </>
+        )}
       </div>
 
       <RecruitmentPostDetailDialog

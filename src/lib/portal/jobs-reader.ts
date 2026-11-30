@@ -2,10 +2,12 @@ import "server-only";
 import { createServiceSupabaseClient } from "../supabase/server.ts";
 import {
   type JobsQuery,
+  type QuickApplyResult,
   type SpatialMapSummary,
   jobList,
   jobDetail,
   jobLookupKey,
+  quickApplyResultSchema,
 } from "./jobs-contract.ts";
 import { summarizePublicJobsForMap } from "./spatial/spatial-adapter.js";
 
@@ -115,4 +117,69 @@ export async function getPublicJob(slug: string) {
     p_slug_or_code: key,
   });
   return data === null ? null : jobDetail.parse(data);
+}
+
+export type SubmitPublicJobApplicationOutcome =
+  | { ok: true; data: QuickApplyResult }
+  | {
+      ok: false;
+      status: 400 | 404 | 409 | 422 | 503;
+      code:
+        | "INVALID_IDEMPOTENCY_KEY"
+        | "APPLICATION_JOB_UNAVAILABLE"
+        | "APPLICATION_IDEMPOTENCY_CONFLICT"
+        | "APPLICATION_VALIDATION_FAILED"
+        | "PUBLIC_JOBS_UNAVAILABLE";
+    };
+
+export async function submitPublicJobApplication(input: {
+  slug: string;
+  applicant_name: string;
+  applicant_phone: string;
+  idempotency_key: string;
+}): Promise<SubmitPublicJobApplicationOutcome> {
+  const key = input.slug.trim().toLowerCase();
+  if (key.length > 120 || !jobLookupKey.test(key)) {
+    return { ok: false, status: 404, code: "APPLICATION_JOB_UNAVAILABLE" };
+  }
+
+  try {
+    const client = createServiceSupabaseClient({
+      fetch: (url, init) => fetch(url, { ...init, cache: "no-store" }),
+    });
+    const { data, error } = await client.rpc(
+      "recruitment_post_public_portal_apply_v1",
+      {
+        p_slug_or_code: key,
+        p_applicant_name: input.applicant_name,
+        p_applicant_phone: input.applicant_phone,
+        p_idempotency_key: input.idempotency_key,
+      },
+    );
+
+    if (error) {
+      const msg = typeof error.message === "string" ? error.message : "";
+      if (msg.includes("APPLICATION_IDEMPOTENCY_CONFLICT") || error.code === "PT409") {
+        return { ok: false, status: 409, code: "APPLICATION_IDEMPOTENCY_CONFLICT" };
+      }
+      if (msg.includes("APPLICATION_JOB_UNAVAILABLE") || error.code === "P0002") {
+        return { ok: false, status: 404, code: "APPLICATION_JOB_UNAVAILABLE" };
+      }
+      if (msg.includes("APPLICATION_IDEMPOTENCY_INVALID")) {
+        return { ok: false, status: 400, code: "INVALID_IDEMPOTENCY_KEY" };
+      }
+      if (msg.includes("APPLICATION_INPUT_INVALID") || error.code === "22023") {
+        return { ok: false, status: 422, code: "APPLICATION_VALIDATION_FAILED" };
+      }
+      return { ok: false, status: 503, code: "PUBLIC_JOBS_UNAVAILABLE" };
+    }
+
+    const parsed = quickApplyResultSchema.safeParse(data);
+    if (!parsed.success) {
+      return { ok: false, status: 503, code: "PUBLIC_JOBS_UNAVAILABLE" };
+    }
+    return { ok: true, data: parsed.data };
+  } catch {
+    return { ok: false, status: 503, code: "PUBLIC_JOBS_UNAVAILABLE" };
+  }
 }
