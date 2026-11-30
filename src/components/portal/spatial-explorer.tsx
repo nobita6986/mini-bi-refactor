@@ -66,11 +66,6 @@ export type PortalFacets = {
   }>;
 };
 
-export type ContactConfig = {
-  tel: string | null;
-  zalo: string | null;
-};
-
 export type SpatialExplorerProps = {
   jobs: PublicJob[];
   pagination: PortalPagination;
@@ -78,7 +73,6 @@ export type SpatialExplorerProps = {
   mapSummary: SpatialMapSummary;
   initialFilters: JobsQuery;
   tileConfig: TileConfig;
-  contactConfig: ContactConfig;
 };
 
 const COMPASS_DIRS = ["B", "ĐB", "Đ", "ĐN", "N", "TN", "T", "TB"] as const;
@@ -1141,9 +1135,11 @@ export function SpatialExplorer({
                       />
                     </span>
                     <span className="skin-option-name">{t.name}</span>
-                    <span className="skin-option-check" aria-hidden="true">
-                      ✓
-                    </span>
+                    {isAct && (
+                      <span className="skin-option-check" aria-hidden="true">
+                        ✓
+                      </span>
+                    )}
                   </button>
                 );
               })}

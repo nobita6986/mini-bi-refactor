@@ -12,6 +12,7 @@ const PORTAL_TEST_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url
 
 registerHooks({
   resolve(specifier, context, nextResolve) {
+    if (specifier === "server-only") return { url: "data:text/javascript,export {}", shortCircuit: true };
     if (specifier === "next/link") return nextResolve("next/link.js", context);
     if (specifier === "next/navigation") return nextResolve("next/navigation.js", context);
     if (specifier.startsWith("@/")) {
@@ -1186,7 +1187,7 @@ test("About and Contact portal pages render HRP Vietnam company profile, 5 servi
     assert.match(contactHtml, /href="tel:02112216999"/);
     assert.match(contactHtml, /href="tel:0964984866"/);
     assert.match(contactHtml, /href="tel:0988111222"/);
-    assert.match(contactHtml, /href="https:\/\/zalo\.me\/0964984866"/);
+    assert.match(contactHtml, /href="https:\/\/zalo\.me\/0964984866\?openChat=true"/);
     assert.match(contactHtml, /href="mailto:nhanluchrp@gmail\.com"/);
     assert.match(contactHtml, /href="https:\/\/hrpvietnam\.com\/"/);
     assert.match(contactHtml, /21\.314035,105\.680883/);
@@ -1198,5 +1199,51 @@ test("About and Contact portal pages render HRP Vietnam company profile, 5 servi
     else process.env.PUBLIC_JOBS_APPROVED_ZALO = prevZalo;
     if (prevHotline === undefined) delete process.env.PUBLIC_JOBS_APPROVED_HOTLINE;
     else process.env.PUBLIC_JOBS_APPROVED_HOTLINE = prevHotline;
+  }
+});
+
+test("floating recruitment contacts render only approved destinations", async () => {
+  const { FloatingContactActions } = await import("../../components/portal/floating-contact-actions.tsx");
+  const keys = ["PUBLIC_JOBS_APPROVED_HOTLINE", "PUBLIC_JOBS_APPROVED_ZALO", "PUBLIC_JOBS_APPROVED_FACEBOOK_PAGE"];
+  const previous = keys.map((key) => process.env[key]);
+
+  try {
+    process.env.PUBLIC_JOBS_APPROVED_HOTLINE = " 0988111222 ";
+    process.env.PUBLIC_JOBS_APPROVED_ZALO = "https://zalo.me/1234567890123456789";
+    process.env.PUBLIC_JOBS_APPROVED_FACEBOOK_PAGE = "https://www.facebook.com/example-page";
+    const approvedHtml = renderToStaticMarkup(createElement(FloatingContactActions));
+    assert.match(approvedHtml, /href="tel:0988111222"/);
+    assert.match(approvedHtml, /href="https:\/\/zalo\.me\/1234567890123456789\?openChat=true" target="_blank" rel="noopener noreferrer"/);
+    assert.match(approvedHtml, /aria-label="Nhắn tin với HRP Việt Nam qua Zalo/);
+    assert.match(approvedHtml, /href="https:\/\/www\.facebook\.com\/example-page" target="_blank" rel="noopener noreferrer"/);
+    assert.match(approvedHtml, /aria-label="Mở Facebook Fanpage tuyển dụng/);
+
+    process.env.PUBLIC_JOBS_APPROVED_ZALO = "https://zalo.me/example-oa?chatbotID=123&openChat=false";
+    process.env.PUBLIC_JOBS_APPROVED_FACEBOOK_PAGE = "https://facebook.com/profile.php?id=123456789";
+    const alternativeHtml = renderToStaticMarkup(createElement(FloatingContactActions));
+    assert.match(alternativeHtml, /href="https:\/\/zalo\.me\/example-oa\?chatbotID=123&amp;openChat=true"/);
+    assert.match(alternativeHtml, /href="https:\/\/facebook\.com\/profile\.php\?id=123456789"/);
+
+    process.env.PUBLIC_JOBS_APPROVED_HOTLINE = "invalid";
+    process.env.PUBLIC_JOBS_APPROVED_ZALO = "https://zalo.me.example/0964984866";
+    for (const facebook of [
+      "https://m.me/example",
+      "http://facebook.com/example",
+      "https://facebook.com.example/profile",
+      "https://user@facebook.com/example",
+      "https://facebook.com:444/example",
+      "https://facebook.com/l.php?u=https://example.net",
+      "https://facebook.com/profile.php",
+    ]) {
+      process.env.PUBLIC_JOBS_APPROVED_FACEBOOK_PAGE = facebook;
+      const fallbackHtml = renderToStaticMarkup(createElement(FloatingContactActions));
+      assert.match(fallbackHtml, /href="tel:0964984866"/);
+      assert.doesNotMatch(fallbackHtml, /portal-floating-contact-(zalo|facebook)/);
+    }
+  } finally {
+    keys.forEach((key, index) => {
+      if (previous[index] === undefined) delete process.env[key];
+      else process.env[key] = previous[index];
+    });
   }
 });

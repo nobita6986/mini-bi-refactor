@@ -13,6 +13,7 @@ import {
   PortalInfoFooter,
 } from "@/components/portal/hrp-info-sections";
 import { HRP_COMPANY_PROFILE } from "@/lib/portal/company-profile";
+import { getPortalContactSettings } from "@/lib/portal/contact-settings";
 
 export const metadata: Metadata = {
   title: "Liên hệ — HRP Việt Nam",
@@ -21,22 +22,12 @@ export const metadata: Metadata = {
 };
 
 export default function Contact() {
-  const envPhone = process.env.PUBLIC_JOBS_APPROVED_HOTLINE;
-  const envZalo = process.env.PUBLIC_JOBS_APPROVED_ZALO;
-
-  const extraTel =
-    envPhone &&
-    /^\+?[0-9]{9,15}$/.test(envPhone) &&
-    !HRP_COMPANY_PROFILE.hotlines.some(
-      (item) => item.tel === envPhone.replace(/^\+/, ""),
-    )
-      ? envPhone
-      : null;
-
-  const zaloLink =
-    envZalo && /^https:\/\/zalo\.me\/[0-9]{9,15}$/.test(envZalo)
-      ? envZalo
-      : null;
+  const { tel, zalo: zaloLink } = getPortalContactSettings();
+  const extraTel = !HRP_COMPANY_PROFILE.hotlines.some(
+    (item) => item.tel === tel.replace(/^\+/, ""),
+  )
+    ? tel
+    : null;
 
   return (
     <main className="jobs-info portal-info-page">

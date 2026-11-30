@@ -21,7 +21,7 @@ export function PortalHeader() {
 }
 
 function PortalHeaderInner() {
-  const { theme, setTheme } = useTheme();
+  const { themeId, setTheme } = useTheme();
   return (
     <header className="jobs-header">
       <Link prefetch={false} className="jobs-brand" href="/">
@@ -41,13 +41,14 @@ function PortalHeaderInner() {
       </nav>
       <details className="jobs-skins">
         <summary aria-label="Chọn màu giao diện">
-          <i style={{ background: theme.light.primary }} />
+          <i style={{ background: "var(--hud-primary)" }} aria-hidden="true" />
         </summary>
         <div>
           {THEMES.map((t) => (
             <button
               key={t.id}
-              aria-pressed={theme.id === t.id}
+              type="button"
+              aria-pressed={themeId === t.id}
               onClick={(e) => {
                 setTheme(t.id);
                 e.currentTarget.closest("details")?.removeAttribute("open");
@@ -55,10 +56,10 @@ function PortalHeaderInner() {
             >
               {[t.light.primary, t.light.secondary, t.light.accent].map(
                 (c, i) => (
-                  <i key={i} style={{ background: c }} />
+                  <i key={i} style={{ background: c }} aria-hidden="true" />
                 ),
               )}
-              {t.name} {theme.id === t.id ? "✓" : ""}
+              {t.name} {themeId === t.id && <span aria-hidden="true">✓</span>}
             </button>
           ))}
         </div>
