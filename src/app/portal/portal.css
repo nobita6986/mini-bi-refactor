@@ -272,7 +272,7 @@ html[data-theme="executive-gold"],
 @media (min-width: 900px) {
   .portal-floating-contact {
     --portal-contact-size: 56px;
-    right: calc(24px + env(safe-area-inset-right, 0px));
+    right: calc(12px + env(safe-area-inset-right, 0px));
   }
 
   .jobs-portal:has(.spatial-shell) .portal-floating-contact {
@@ -3178,6 +3178,10 @@ html[data-theme="executive-gold"],
    ========================================================================== */
 
 @media (min-width: 900px) {
+  html:has(.jobs-portal .spatial-shell) {
+    scrollbar-gutter: auto;
+  }
+
   .spatial-shell {
     position: fixed;
     inset: 0;
