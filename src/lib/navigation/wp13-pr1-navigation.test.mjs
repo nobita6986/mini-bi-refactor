@@ -816,8 +816,7 @@ test("Q2: RecruitmentPostFeedWorkspace derives live tab from useSearchParams, av
 test("M1: AdminLayout delegates to resolveNavActorForAppShell({ directEntryEnabled, adminNavigationEnabled: true }) while keeping /admin gate independent", () => {
   const adminLayoutSrc = readRepo("src/app/admin/layout.tsx");
   assert.match(adminLayoutSrc, /resolveActorForRequest\(\)/);
-  assert.match(adminLayoutSrc, /resolveVendorReferrerAccessForRequest\(\)/);
-  assert.match(adminLayoutSrc, /decideAdminAreaAccess\(\{\s*actor,\s*hasVendorReferrerAccess\s*\}\)/);
+  assert.match(adminLayoutSrc, /decideAdminAreaAccess\(\{\s*actor\s*\}\)/);
   assert.match(
     adminLayoutSrc,
     /resolveNavActorForAppShell\(\{\s*directEntryEnabled,\s*adminNavigationEnabled:\s*true,?\s*\}\)/,
@@ -924,15 +923,15 @@ test("M2: resolveAdminLandingPath covers all 4 authorized personas in exact prio
   assert.equal(resolveAdminLandingPath(workerHistoryOnly), "/admin/worker-edit-history");
   assert.equal(decideWorkerEditHistoryPageAccess({ actor: workerHistoryOnly }), "ALLOW");
 
-  // BoD-only vendor_referrer_manage (with server-verified hasVendorReferrerAccess)
-  const bodVendorReferrerOnly = makeFullActorResolution({
-    capabilities: ["vendor_referrer_manage"],
+  // Former referrer-only token alone is denied (flow retired)
+  const legacyReferrerToken = ["vendor", "referrer", "manage"].join("_");
+  const formerReferrerOnly = makeFullActorResolution({
+    capabilities: [legacyReferrerToken],
     scopes: [{ kind: "all" }],
-    effective_grants: [makeGrant("vendor_referrer_manage", "ALL")],
+    effective_grants: [makeGrant(legacyReferrerToken, "ALL")],
   });
-  assert.equal(decideAdminAreaAccess({ actor: bodVendorReferrerOnly, hasVendorReferrerAccess: false }), "ACCESS_DENIED");
-  assert.equal(decideAdminAreaAccess({ actor: bodVendorReferrerOnly, hasVendorReferrerAccess: true }), "ALLOW");
-  assert.equal(resolveAdminLandingPath(bodVendorReferrerOnly, { hasVendorReferrerAccess: true }), "/admin/catalog/vendors");
+  assert.equal(decideAdminAreaAccess({ actor: formerReferrerOnly }), "ACCESS_DENIED");
+  assert.equal(resolveAdminLandingPath(formerReferrerOnly), null);
 
   // Unauthorized / wrong scope / unauthenticated / disabled / null -> null (zero loop)
   const wrongScopeHistory = makeFullActorResolution({

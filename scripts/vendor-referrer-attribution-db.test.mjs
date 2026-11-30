@@ -49,6 +49,9 @@ import {
   HR_BULLETINS_MIGRATION_NAME,
   HR_BULLETINS_RPC_SIGNATURES,
   PUBLIC_JOBS_PORTAL_RPC_SIGNATURES,
+  PARTNER_ACCOUNTS_AND_VENDOR_PORTAL_ADDED_RPC_SIGNATURES,
+  PARTNER_ACCOUNTS_AND_VENDOR_PORTAL_RETIRED_RPC_SIGNATURES,
+  RETIRE_VENDOR_REFERRER_FLOW_MIGRATION_NAME,
   PUBLIC_JOB_APPLICATIONS_RPC_SIGNATURES,
   runMigrationApply,
   S0_T1_C_MIGRATION_NAME,
@@ -59,6 +62,7 @@ import {
 import { runVendorEntryBackfillDryRun } from "./reconcile-vendor-entry-backfill.mjs";
 
 const VENDOR_SNAPSHOT_MIGRATION_NAME = "20261128120000_vendor_referrer_entry_vendor_snapshot.sql";
+const PRE_RETIRE_CUTOFF_MIGRATION_NAME = "20261128230000_partner_direct_login.sql";
 
 const ROOT = process.cwd();
 const MIGRATION_DIR = path.join(ROOT, "supabase", "migrations");
@@ -133,6 +137,10 @@ describe("Vendor Referrer Attribution — PG18 Acceptance Suite", () => {
   let pgCtl = null;
   let port = 0;
   let started = false;
+  let databaseUrl = "";
+  let preRetireFiles = [];
+  let allMigs = [];
+  let preRetireExpectedServiceCount = 0;
 
   let setup = null;
   let c1 = null;
@@ -462,32 +470,41 @@ describe("Vendor Referrer Attribution — PG18 Acceptance Suite", () => {
         " create schema auth; create table auth.users (id uuid primary key, email text, raw_user_meta_data jsonb default '{}'::jsonb);",
     );
 
-    const databaseUrl = `postgres://postgres@127.0.0.1:${port}/postgres`;
+    databaseUrl = `postgres://postgres@127.0.0.1:${port}/postgres`;
+    allMigs = (await readdir(MIGRATION_DIR)).filter((f) => f.endsWith(".sql")).sort();
+    assert.ok(allMigs.includes(VENDOR_REFERRER_ATTRIBUTION_MIGRATION_NAME));
+    assert.ok(allMigs.includes(VENDOR_SNAPSHOT_MIGRATION_NAME));
+    assert.ok(allMigs.includes(PRE_RETIRE_CUTOFF_MIGRATION_NAME));
+    assert.ok(allMigs.includes(RETIRE_VENDOR_REFERRER_FLOW_MIGRATION_NAME));
+    preRetireFiles = allMigs.filter((f) => f <= PRE_RETIRE_CUTOFF_MIGRATION_NAME);
+    const preRetireDir = path.join(tmpDir, "pre-retire-migrations");
+    await mkdir(preRetireDir, { recursive: true });
+    for (const fileName of preRetireFiles) {
+      await copyFile(path.join(MIGRATION_DIR, fileName), path.join(preRetireDir, fileName));
+    }
+
     const applyRes = await runMigrationApply({
-      directory: MIGRATION_DIR,
+      directory: preRetireDir,
       loadConfig: async () => ({ databaseUrl, projectRef: "pg18test", usesPooler: false }),
       createClient: (url) => new Client({ connectionString: url }),
       log: () => {},
     });
-    const allMigs = (await readdir(MIGRATION_DIR)).filter((f) => f.endsWith(".sql")).sort();
-    assert.equal(applyRes.totalCount, allMigs.length);
-    assert.equal(applyRes.appliedCount, allMigs.length, "Full migration chain must apply cleanly from scratch");
+    assert.equal(applyRes.totalCount, preRetireFiles.length);
+    assert.equal(applyRes.appliedCount, preRetireFiles.length, "Pre-retirement migration chain up to 20261128230000 must apply cleanly from scratch");
     assert.equal(applyRes.skippedCount, 0);
-    assert.ok(allMigs.includes(VENDOR_REFERRER_ATTRIBUTION_MIGRATION_NAME));
-    assert.ok(allMigs.includes(VENDOR_SNAPSHOT_MIGRATION_NAME));
     assert.ok(allMigs.indexOf(HR_BULLETINS_MIGRATION_NAME) >= 0);
     assert.ok(allMigs.indexOf(HR_BULLETINS_MIGRATION_NAME) < allMigs.indexOf(VENDOR_REFERRER_ATTRIBUTION_MIGRATION_NAME));
     assert.ok(allMigs.indexOf(VENDOR_REFERRER_ATTRIBUTION_MIGRATION_NAME) < allMigs.indexOf(VENDOR_SNAPSHOT_MIGRATION_NAME));
 
-    // Idempotent second run skips all applied migrations & verifies checksums/postconditions
+    // Idempotent second run skips all pre-retirement migrations & verifies checksums/postconditions
     const rerunRes = await runMigrationApply({
-      directory: MIGRATION_DIR,
+      directory: preRetireDir,
       loadConfig: async () => ({ databaseUrl, projectRef: "pg18test", usesPooler: false }),
       createClient: (url) => new Client({ connectionString: url }),
       log: () => {},
     });
     assert.equal(rerunRes.appliedCount, 0);
-    assert.equal(rerunRes.skippedCount, allMigs.length);
+    assert.equal(rerunRes.skippedCount, preRetireFiles.length);
 
     // Compute Vietnam business dates
     const { rows: [dRow] } = await setup.query(
@@ -792,8 +809,7 @@ describe("Vendor Referrer Attribution — PG18 Acceptance Suite", () => {
     }
 
     const s0Sql = await readFile(path.join(MIGRATION_DIR, S0_T1_C_MIGRATION_NAME), "utf8");
-    const allMigs = (await readdir(MIGRATION_DIR)).filter((f) => f.endsWith(".sql")).sort();
-    const appliedFlags = buildS0T1CAppliedFlags(new Set(allMigs));
+    const appliedFlags = buildS0T1CAppliedFlags(new Set(preRetireFiles));
     const postcond = await verifyS0T1CSecurityPostconditions(
       setup,
       s0Sql,
@@ -806,7 +822,12 @@ describe("Vendor Referrer Attribution — PG18 Acceptance Suite", () => {
       HR_BULLETINS_RPC_SIGNATURES.length +
       COLLABORATORS_CATALOG_RPC_SIGNATURES.length +
       (appliedFlags.publicJobsApplied ? PUBLIC_JOBS_PORTAL_RPC_SIGNATURES.length : 0) +
-      (appliedFlags.publicJobApplicationsApplied ? PUBLIC_JOB_APPLICATIONS_RPC_SIGNATURES.length : 0);
+      (appliedFlags.publicJobApplicationsApplied ? PUBLIC_JOB_APPLICATIONS_RPC_SIGNATURES.length : 0) +
+      (appliedFlags.partnerAccountsAndVendorPortalApplied
+        ? PARTNER_ACCOUNTS_AND_VENDOR_PORTAL_ADDED_RPC_SIGNATURES.length -
+          PARTNER_ACCOUNTS_AND_VENDOR_PORTAL_RETIRED_RPC_SIGNATURES.length
+        : 0);
+    preRetireExpectedServiceCount = expectedServiceCount;
     assert.equal(postcond.details.expectedServiceCount, expectedServiceCount);
     assert.equal(postcond.details.actualServiceCount, expectedServiceCount);
     assert.equal(postcond.details.exposedClientOrPublicCount, 0);
@@ -1583,6 +1604,270 @@ describe("Vendor Referrer Attribution — PG18 Acceptance Suite", () => {
     );
   });
 
+  it("5b. Forward retirement migration 20261129010000 preserves historical data & retires capability/RPCs cleanly", async () => {
+    const retireSql = await readFile(path.join(MIGRATION_DIR, RETIRE_VENDOR_REFERRER_FLOW_MIGRATION_NAME), "utf8");
+    assert.equal(retireSql.includes("\r"), false, `${RETIRE_VENDOR_REFERRER_FLOW_MIGRATION_NAME} must use strict LF`);
+    assert.equal(retireSql.replace(/--[^\n]*/g, "").includes("@"), false, `Zero literal '@' in ${RETIRE_VENDOR_REFERRER_FLOW_MIGRATION_NAME}`);
+    assert.equal(/\bsavepoint\b/i.test(retireSql), false, `Zero SAVEPOINT in ${RETIRE_VENDOR_REFERRER_FLOW_MIGRATION_NAME}`);
+    assert.equal(/\balter\s+default\s+privileges\b/i.test(retireSql), false, `Zero ALTER DEFAULT PRIVILEGES in ${RETIRE_VENDOR_REFERRER_FLOW_MIGRATION_NAME}`);
+    assert.equal(/\bbtree_gist\b/i.test(retireSql), false, `Zero btree_gist dependency in ${RETIRE_VENDOR_REFERRER_FLOW_MIGRATION_NAME}`);
+    assert.equal(/\bdrop\s+.*\bcascade\b/i.test(retireSql), false, `Zero DROP ... CASCADE in ${RETIRE_VENDOR_REFERRER_FLOW_MIGRATION_NAME}`);
+
+    // Snapshot historical links, audit events, and active vendor_referrer_manage rows before retirement
+    const { rows: preLinks } = await setup.query(
+      "select link_id::text, vendor_id, referrer_person_id::text, is_current from public.vendor_referrer_links order by link_id",
+    );
+    const { rows: preAudits } = await setup.query(
+      "select event_id::text, vendor_id, action from public.vendor_referrer_audit_events order by event_id",
+    );
+    const { rows: preActiveCaps } = await setup.query(
+      `select g.code, gc.group_capability_id::text
+         from public.authz_user_group_capabilities gc
+         join public.authz_user_groups g on g.group_id = gc.group_id
+        where gc.capability = 'vendor_referrer_manage'
+          and gc.ended_at is null
+        order by g.code`,
+    );
+    assert.ok(preLinks.length >= 6, "Pre-retirement historical vendor_referrer_links exist");
+    assert.ok(preAudits.length >= 6, "Pre-retirement historical vendor_referrer_audit_events exist");
+    assert.deepEqual(
+      preActiveCaps.map((r) => r.code),
+      ["BOD_VENDOR_REFERRER", "SYSTEM_ADMIN"],
+      "Both SYSTEM_ADMIN and custom MANAGEMENT_BOD group hold active vendor_referrer_manage before retirement",
+    );
+
+    // Apply forward retirement migration 20261129010000 + idempotent second apply
+    const retireApply = await runMigrationApply({
+      directory: MIGRATION_DIR,
+      loadConfig: async () => ({ databaseUrl, projectRef: "pg18retire", usesPooler: false }),
+      createClient: (url) => new Client({ connectionString: url }),
+      log: () => {},
+    });
+    assert.equal(retireApply.appliedCount, 1, "Only 20261129010000_retire_vendor_referrer_flow.sql is newly applied");
+    assert.equal(retireApply.skippedCount, preRetireFiles.length);
+
+    const retireRerun = await runMigrationApply({
+      directory: MIGRATION_DIR,
+      loadConfig: async () => ({ databaseUrl, projectRef: "pg18retire", usesPooler: false }),
+      createClient: (url) => new Client({ connectionString: url }),
+      log: () => {},
+    });
+    assert.equal(retireRerun.appliedCount, 0);
+    assert.equal(retireRerun.skippedCount, allMigs.length);
+
+    // S0-T1-C security postconditions hold with the 7 retired RPCs removed from allowlist
+    const s0Sql = await readFile(path.join(MIGRATION_DIR, S0_T1_C_MIGRATION_NAME), "utf8");
+    const postAppliedFlags = buildS0T1CAppliedFlags(new Set(allMigs));
+    const postcond = await verifyS0T1CSecurityPostconditions(setup, s0Sql, postAppliedFlags);
+    assert.equal(postcond.ok, true, `Post-retirement S0-T1-C postcondition failed: ${postcond.reason}`);
+    const expectedPostServiceCount = preRetireExpectedServiceCount - VENDOR_REFERRER_ATTRIBUTION_RPC_SIGNATURES.length;
+    assert.equal(postcond.details.expectedServiceCount, expectedPostServiceCount);
+    assert.equal(postcond.details.actualServiceCount, expectedPostServiceCount);
+
+    // All 7 retired RPCs + 3 helpers are dropped (to_regprocedure is null) and calling any retired RPC fails with 42883
+    const droppedAll = [
+      ...VENDOR_REFERRER_ATTRIBUTION_RPC_SIGNATURES,
+      "public.direct_entry_vendor_referrer__internal_assert_bod_actor(uuid, uuid, timestamp with time zone)",
+      "public.direct_entry_vendor_referrer__internal_person_is_eligible_hrp_recruiter(uuid, timestamp with time zone)",
+      "public.org_department__internal_user_is_active_bod(uuid, timestamp with time zone)",
+    ];
+    for (const sig of droppedAll) {
+      const { rows: [regRow] } = await setup.query(
+        "select pg_catalog.to_regprocedure($1) as reg",
+        [sig],
+      );
+      assert.equal(regRow.reg, null, `Retired routine must be dropped: ${sig}`);
+    }
+    for (const [fn, args, casts] of [
+      ["direct_entry_vendor_referrer_get_actor_access", [OWNER.auth, OWNER.app], ["uuid", "uuid"]],
+      ["direct_entry_vendor_referrer_list_candidates", [OWNER.auth, OWNER.app, null, 50], ["uuid", "uuid", "text", "integer"]],
+      ["direct_entry_vendor_referrer_list_vendors", [OWNER.auth, OWNER.app, null, false, 1, 25], ["uuid", "uuid", "text", "boolean", "integer", "integer"]],
+      ["direct_entry_vendor_referrer_get_history", [OWNER.auth, OWNER.app, VENDOR_A.vendor_id], ["uuid", "uuid", "text"]],
+      ["direct_entry_vendor_referrer_assign", [OWNER.auth, OWNER.app, VENDOR_A.vendor_id, NVTD_REC.personId, today, null, "Retired probe", nextKey("ret_a")], ["uuid", "uuid", "text", "uuid", "date", "uuid", "text", "text"]],
+      ["direct_entry_vendor_referrer_revoke", [OWNER.auth, OWNER.app, VENDOR_A.vendor_id, today, null, "Retired probe", nextKey("ret_r")], ["uuid", "uuid", "text", "date", "uuid", "text", "text"]],
+      ["direct_entry_vendor_referrer_monthly_report", [OWNER.auth, OWNER.app, "ALL", null, null, null], ["uuid", "uuid", "text", "uuid", "text", "text"]],
+    ]) {
+      const res = await tryServiceRpc(fn, args, casts);
+      assert.equal(res.ok, false, `Retired RPC ${fn} must fail`);
+      assert.equal(res.code, "42883", `Retired RPC ${fn} must fail with 42883 (got ${res.code}: ${res.message})`);
+    }
+
+    // Historical vendor_referrer_links & vendor_referrer_audit_events data, FORCE RLS, 0 policies, 0 grants, and triggers remain intact
+    const { rows: postLinks } = await setup.query(
+      "select link_id::text, vendor_id, referrer_person_id::text, is_current from public.vendor_referrer_links order by link_id",
+    );
+    const { rows: postAudits } = await setup.query(
+      "select event_id::text, vendor_id, action from public.vendor_referrer_audit_events order by event_id",
+    );
+    assert.deepEqual(postLinks, preLinks, "Historical vendor_referrer_links rows preserved identically");
+    assert.deepEqual(postAudits, preAudits, "Historical vendor_referrer_audit_events rows preserved identically");
+
+    const { rows: histTbls } = await setup.query(
+      `select c.relname,
+              c.relrowsecurity,
+              c.relforcerowsecurity,
+              (select count(*)::int from pg_catalog.pg_policies p where p.schemaname = 'public' and p.tablename = c.relname) as policy_count,
+              pg_catalog.has_table_privilege('public', c.oid, 'SELECT, INSERT, UPDATE, DELETE') as pub_priv,
+              pg_catalog.has_table_privilege('anon', c.oid, 'SELECT, INSERT, UPDATE, DELETE') as anon_priv,
+              pg_catalog.has_table_privilege('authenticated', c.oid, 'SELECT, INSERT, UPDATE, DELETE') as auth_priv,
+              pg_catalog.has_table_privilege('service_role', c.oid, 'SELECT, INSERT, UPDATE, DELETE') as svc_priv
+         from pg_catalog.pg_class c
+         join pg_catalog.pg_namespace n on n.oid = c.relnamespace
+        where n.nspname = 'public'
+          and c.relname in ('vendor_referrer_links', 'vendor_referrer_audit_events')
+        order by c.relname`,
+    );
+    assert.equal(histTbls.length, 2);
+    for (const t of histTbls) {
+      assert.equal(t.relrowsecurity, true);
+      assert.equal(t.relforcerowsecurity, true);
+      assert.equal(t.policy_count, 0);
+      assert.equal(t.pub_priv, false);
+      assert.equal(t.anon_priv, false);
+      assert.equal(t.auth_priv, false);
+      assert.equal(t.svc_priv, false);
+    }
+
+    // Interval guard & immutability triggers still protect historical tables
+    const { rows: [guardFn] } = await setup.query(
+      "select pg_catalog.to_regprocedure('public.direct_entry_vendor_referrer__internal_guard_link()') as reg",
+    );
+    assert.ok(guardFn.reg, "Interval guard function preserved");
+    await assert.rejects(
+      setup.query(
+        `insert into public.vendor_referrer_links (vendor_id, referrer_person_id, effective_from, effective_to, is_current, reason, created_by_app_user_id)
+         values ($1, $2::uuid, $3::date, null, false, 'Post-retire overlap probe', $4::uuid)`,
+        [VENDOR_A.vendor_id, NVTD_REC.personId, dMinus8, OWNER.app],
+      ),
+      (err) => err?.code === "23P01" && /VENDOR_REFERRER_LINK_OVERLAP/.test(err.message),
+    );
+    await assert.rejects(
+      setup.query("delete from public.vendor_referrer_audit_events where vendor_id = $1", [VENDOR_A.vendor_id]),
+      (err) => err?.code === "55000",
+    );
+
+    // vendor_referrer_manage rows are closed (ended_at IS NOT NULL) while historical rows remain
+    const { rows: capRowsAfter } = await setup.query(
+      `select g.code, gc.ended_at is not null as is_ended
+         from public.authz_user_group_capabilities gc
+         join public.authz_user_groups g on g.group_id = gc.group_id
+        where gc.capability = 'vendor_referrer_manage'
+        order by g.code`,
+    );
+    assert.deepEqual(
+      capRowsAfter,
+      [
+        { code: "BOD_VENDOR_REFERRER", is_ended: true },
+        { code: "SYSTEM_ADMIN", is_ended: true },
+      ],
+      "Historical vendor_referrer_manage rows preserved with ended_at IS NOT NULL and zero active rows",
+    );
+
+    // Reject vendor_referrer_manage on create_group_admin, update_group_admin, and direct SQL INSERT (including MANAGEMENT_BOD & SYSTEM_ADMIN)
+    const bodCreateErr = await tryServiceRpc(
+      "direct_entry_authz_create_group_admin",
+      [
+        OWNER.auth,
+        OWNER.app,
+        "BOD_VR_RETIRED_BAD",
+        "BoD retired cap bad",
+        "",
+        deptByKey.MANAGEMENT_BOD,
+        null,
+        ["vendor_referrer_manage"],
+        null,
+        "Reject retired capability on BoD group",
+        nextUuid(),
+        sha256("bod_vr_retired_bad"),
+      ],
+      ["uuid", "uuid", "text", "text", "text", "uuid", "uuid", "text[]", "jsonb", "text", "uuid", "text"],
+    );
+    assert.equal(bodCreateErr.ok, false);
+    assert.equal(bodCreateErr.code, "22023");
+    assert.match(bodCreateErr.message, /GROUP_CAPABILITY_FORBIDDEN_FOR_DEPARTMENT_GROUP/);
+
+    const bodGroupsList = await serviceRpc(
+      "direct_entry_authz_list_groups_admin",
+      [OWNER.auth, OWNER.app, deptByKey.MANAGEMENT_BOD, false],
+      ["uuid", "uuid", "uuid", "boolean"],
+    );
+    const bodCustomGroup = bodGroupsList.groups.find((g) => g.code === "BOD_VENDOR_REFERRER");
+    assert.ok(bodCustomGroup, "BOD_VENDOR_REFERRER group exists");
+    assert.deepEqual(bodCustomGroup.capabilities, [], "list_groups_admin omits retired vendor_referrer_manage");
+    const sysAdminGroup = bodGroupsList.groups.find((g) => g.code === "SYSTEM_ADMIN");
+    assert.ok(sysAdminGroup);
+    assert.equal(sysAdminGroup.capabilities.includes("vendor_referrer_manage"), false);
+    assert.equal(sysAdminGroup.capabilities.includes("bulletin_manage"), true);
+
+    const bodUpdateErr = await tryServiceRpc(
+      "direct_entry_authz_update_group_admin",
+      [
+        OWNER.auth,
+        OWNER.app,
+        bodCustomGroup.group_id,
+        bodCustomGroup.version,
+        "BoD Người giới thiệu Vendor",
+        "",
+        deptByKey.MANAGEMENT_BOD,
+        null,
+        true,
+        ["vendor_referrer_manage"],
+        null,
+        "Reject retired capability on update",
+        nextUuid(),
+        sha256("bod_vr_retired_upd"),
+      ],
+      ["uuid", "uuid", "uuid", "integer", "text", "text", "uuid", "uuid", "boolean", "text[]", "jsonb", "text", "uuid", "text"],
+    );
+    assert.equal(bodUpdateErr.ok, false);
+    assert.equal(bodUpdateErr.code, "22023");
+    assert.match(bodUpdateErr.message, /GROUP_CAPABILITY_FORBIDDEN_FOR_DEPARTMENT_GROUP/);
+
+    for (const [grpId, errPat] of [
+      [grpByCode.SYSTEM_ADMIN, /GROUP_CAPABILITY_FORBIDDEN_FOR_SYSTEM_ADMIN/],
+      [bodCustomGroup.group_id, /GROUP_CAPABILITY_FORBIDDEN_FOR_DEPARTMENT_GROUP/],
+      [grpByCode.HR_CATALOG_OPERATOR, /GROUP_CAPABILITY_FORBIDDEN_FOR_DEPARTMENT_GROUP/],
+    ]) {
+      await assert.rejects(
+        setup.query(
+          "insert into public.authz_user_group_capabilities (group_id, capability, reason) values ($1::uuid, 'vendor_referrer_manage', 'Direct post-retire probe')",
+          [grpId],
+        ),
+        (err) => err?.code === "22023" && errPat.test(err.message),
+      );
+    }
+
+    // SYSTEM_ADMIN still forbids closing non-retired capabilities (GROUP_SYSTEM_ADMIN_IMMUTABLE)
+    await assert.rejects(
+      setup.query(
+        "update public.authz_user_group_capabilities set ended_at = now() where group_id = $1::uuid and capability = 'bulletin_manage' and ended_at is null",
+        [grpByCode.SYSTEM_ADMIN],
+      ),
+      (err) => err?.code === "PT409" && /GROUP_SYSTEM_ADMIN_IMMUTABLE/.test(err.message),
+    );
+
+    // resolve_actor_context and direct_entry_authz__internal_resolve_effective_grants omit vendor_referrer_manage
+    const ownerCtxAfter = await serviceRpc("direct_entry_resolve_actor_context", [OWNER.auth], ["uuid"]);
+    assert.equal(ownerCtxAfter.capabilities.includes("vendor_referrer_manage"), false);
+    assert.equal(ownerCtxAfter.capabilities.includes("bulletin_manage"), true);
+    assert.equal(
+      ownerCtxAfter.effective_grants.some((g) => g.capability === "vendor_referrer_manage"),
+      false,
+    );
+    const bodCustomCtxAfter = await serviceRpc("direct_entry_resolve_actor_context", [BOD_CUSTOM.auth], ["uuid"]);
+    assert.deepEqual(bodCustomCtxAfter.capabilities, []);
+    assert.deepEqual(bodCustomCtxAfter.effective_grants, []);
+
+    const { rows: [effGrantsRow] } = await setup.query(
+      "select public.direct_entry_authz__internal_resolve_effective_grants($1::uuid) as grants",
+      [OWNER.app],
+    );
+    assert.equal(
+      effGrantsRow.grants.some((g) => g.capability === "vendor_referrer_manage"),
+      false,
+    );
+  });
+
   it("6. 01/11-11/11-12/11 snapshot semantics via real write RPCs (full_profile_v2, create_batch, create_draft_row)", async () => {
     // Timeline: first_work_date = D-11 ("01/11"), Vendor created valid_from = D-1 ("11/11"), Entry saved today ("12/11")
     const dMinus11 = addDaysIso(today, -11);
@@ -1717,34 +2002,23 @@ describe("Vendor Referrer Attribution — PG18 Acceptance Suite", () => {
       assert.equal(r.first_work_date, dMinus11);
     }
 
-    // 3) Assign NVTD_IT to vX1 starting D-1 ("11/11"): entry at D-11 ("01/11") remains in unassigned_vendors (1 turn), 0 attributed to NVTD_IT
-    await serviceRpc(
-      "direct_entry_vendor_referrer_assign",
-      [OWNER.auth, OWNER.app, vX1.vendor_id, NVTD_IT.personId, dMinus1, null, "Assign from vendor start D-1", nextKey("as_x1")],
-      ["uuid", "uuid", "text", "uuid", "date", "uuid", "text", "text"],
+    // 3) Verify direct_entries.vendor_id & reporting facts preserve both vX1 and vX2 despite first_work_date (D-11) < vendor.valid_from (D-1)
+    const { rows: x2EntryIds } = await setup.query(
+      "select entry_id from public.direct_entries where submission_id = $1::uuid",
+      [batchX2.submission_id],
     );
-    const repX1 = await serviceRpc(
-      "direct_entry_vendor_referrer_monthly_report",
-      [OWNER.auth, OWNER.app, "ALL", null, vX1.vendor_id, null],
-      ["uuid", "uuid", "text", "uuid", "text", "text"],
+    const { rows: earlyFactsByVendor } = await setup.query(
+      `select e.vendor_id, count(*)::int as turns
+         from public.direct_entry_reporting_facts_v01 f
+         join public.direct_entries e on e.entry_id = f.entry_id
+        where e.entry_id = any($1::uuid[])
+          and e.voided_at is null
+        group by e.vendor_id`,
+      [[entryX1Id, ...x2EntryIds.map((r) => r.entry_id)]],
     );
-    assert.equal(repX1.filtered_summary.attributed_turns, 0, "effective_from D-1 does not attribute D-11 entry");
-    const unassX1 = repX1.unassigned_vendors.find((u) => u.vendor_id === vX1.vendor_id);
-    assert.equal(unassX1?.turns, 1, "Vendor X1 still shows 1 unassigned turn");
-
-    // 4) Assign NVTD_IT to vX2 starting D-11 ("01/11"): both D-11 entries count as attributed turns for NVTD_IT!
-    await serviceRpc(
-      "direct_entry_vendor_referrer_assign",
-      [OWNER.auth, OWNER.app, vX2.vendor_id, NVTD_IT.personId, dMinus11, null, "Assign from entry work date D-11", nextKey("as_x2")],
-      ["uuid", "uuid", "text", "uuid", "date", "uuid", "text", "text"],
-    );
-    const repX2 = await serviceRpc(
-      "direct_entry_vendor_referrer_monthly_report",
-      [OWNER.auth, OWNER.app, "ALL", NVTD_IT.personId, vX2.vendor_id, null],
-      ["uuid", "uuid", "text", "uuid", "text", "text"],
-    );
-    assert.equal(repX2.filtered_summary.attributed_turns, 2, "effective_from D-11 attributes both Vendor X2 turns to NVTD_IT");
-    assert.equal(repX2.unassigned_vendors.some((u) => u.vendor_id === vX2.vendor_id), false);
+    const earlyCounts = Object.fromEntries(earlyFactsByVendor.map((r) => [r.vendor_id, r.turns]));
+    assert.equal(earlyCounts[vX1.vendor_id], 1, "Vendor X1 snapshot retained on D-11 < D-1 entry");
+    assert.equal(earlyCounts[vX2.vendor_id], 2, "Vendor X2 snapshot retained on D-11 < D-1 entries");
   });
 
   it("7. Source vs non-source edits (update_draft_row, privileged_edit, apply_change_item), vendor rename/deactivation & trigger guards", async () => {
@@ -1818,11 +2092,6 @@ describe("Vendor Referrer Attribution — PG18 Acceptance Suite", () => {
       "direct_entry_create_vendor",
       [OWNER.auth, OWNER.app, 0, "VND_DISP", "Vendor Disposable Original", dMinus10, "Seed disposable vendor", nextKey("vdisp")],
       ["uuid", "uuid", "integer", "text", "text", "date", "text", "text"],
-    );
-    await serviceRpc(
-      "direct_entry_vendor_referrer_assign",
-      [OWNER.auth, OWNER.app, vDisp.vendor_id, NVTD_REC.personId, dMinus10, null, "Assign NVTD_REC to VND_DISP", nextKey("as_disp")],
-      ["uuid", "uuid", "text", "uuid", "date", "uuid", "text", "text"],
     );
 
     const subDisp = await serviceRpc(
@@ -2077,14 +2346,17 @@ describe("Vendor Referrer Attribution — PG18 Acceptance Suite", () => {
     assert.equal(crAfterHrp.provider_type, "hrp");
     assert.equal(crAfterHrp.vendor_id, null);
 
-    // Monthly report still resolves deactivated + renamed vDisp on privEntryId
-    const dispReport = await serviceRpc(
-      "direct_entry_vendor_referrer_monthly_report",
-      [OWNER.auth, OWNER.app, "ALL", null, vDisp.vendor_id, null],
-      ["uuid", "uuid", "text", "uuid", "text", "text"],
+    // Historical snapshot still resolves deactivated + renamed vDisp on privEntryId
+    const { rows: [dispRow] } = await setup.query(
+      `select e.vendor_id, v.display_name as vendor_display_name, v.active as vendor_active
+         from public.direct_entries e
+         join public.vendors v on v.vendor_id = e.vendor_id
+        where e.entry_id = $1::uuid`,
+      [privEntryId],
     );
-    assert.equal(dispReport.filtered_summary.attributed_turns, 1);
-    assert.equal(dispReport.rows[0].vendor_display_name, "Vendor Disposable Renamed");
+    assert.equal(dispRow.vendor_id, vDisp.vendor_id);
+    assert.equal(dispRow.vendor_display_name, "Vendor Disposable Renamed");
+    assert.equal(dispRow.vendor_active, false);
 
     // Direct SQL trigger rejects standalone vendor_id tampering on already-snapshotted entry
     await assert.rejects(
@@ -2479,18 +2751,20 @@ describe("Vendor Referrer Attribution — PG18 Acceptance Suite", () => {
       [eUniqueA, eUniqueRevB, eStaleCr].sort(),
     );
 
-    const postReport = await preRpc(
-      "direct_entry_vendor_referrer_monthly_report",
-      [preOwnerAuth, preOwnerApp, "ALL", null, null, null],
-      ["uuid", "uuid", "text", "uuid", "text", "text"],
+    const { rows: [postSummary] } = await preDb.query(
+      `select count(*)::int as total_vendor_turns,
+              count(*) filter (where vendor_id is not null)::int as matched_vendor_turns,
+              count(*) filter (where vendor_id is null)::int as unresolved_vendor_turns
+         from public.direct_entries
+        where deleted_at is null and voided_at is null and provider_type = 'vendor'`,
     );
-    assert.equal(postReport.reconciliation.total_vendor_turns, totalTurnsBefore, "total_vendor_turns BEFORE == AFTER");
-    assert.equal(postReport.reconciliation.unassigned_vendor_turns, 3);
-    assert.equal(postReport.reconciliation.unresolved_vendor_turns, 2);
-    assert.equal(
-      postReport.unresolved_vendor_breakdown.reduce((acc, r) => acc + r.turns, 0),
-      2,
+    assert.equal(postSummary.total_vendor_turns, totalTurnsBefore, "total_vendor_turns BEFORE == AFTER");
+    assert.equal(postSummary.matched_vendor_turns, 3);
+    assert.equal(postSummary.unresolved_vendor_turns, 2);
+    const { rows: [retiredReportFn] } = await preDb.query(
+      "select pg_catalog.to_regprocedure('public.direct_entry_vendor_referrer_monthly_report(uuid, uuid, text, uuid, text, text)') as reg",
     );
+    assert.equal(retiredReportFn.reg, null, "monthly report RPC is retired after full migration apply");
 
     // 3b) Approve pre-migration valid change request -> SUCCEEDS (version 1 preserved across backfill -> becomes version 2, preserves vendor_id)
     const crApproved = await preRpc(

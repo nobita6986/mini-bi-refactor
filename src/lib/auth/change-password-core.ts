@@ -16,7 +16,14 @@
  *     AUTH_PASSWORD_TOO_WEAK, AUTH_UNAVAILABLE, CSRF_REJECTED.
  *   - No DML, no logging, no env mutation, no dep changes.
  */
-import type { ActorRepository, ActorResolution } from "./direct-entry-v2";
+import type {
+  ActorRepository,
+  ActorResolution,
+  DirectEntryActor,
+  SessionIdentity,
+} from "./direct-entry-v2";
+import { readVerifiedSupabaseSessionId } from "./direct-entry-session-core.ts";
+import { isForbiddenInitialPartnerPassword } from "../partner/contract.ts";
 import { isSameOriginAuthRequest } from "./same-origin-auth-request.ts";
 import { z } from "zod";
 
@@ -33,11 +40,15 @@ const NO_STORE_HEADERS = {
   "Referrer-Policy": "no-referrer",
 };
 
-type User = { id: string; email?: string | null };
+type User = { id: string; email?: string | null; last_sign_in_at?: string | null };
 
 export type PasswordChangeClient = {
   auth: {
     getUser(): Promise<{ data: { user: User | null }; error: unknown }>;
+    getClaims?(jwt?: string): Promise<{
+      data: { claims?: Record<string, unknown> | null } | null;
+      error: unknown;
+    }>;
     signInWithPassword(input: { email: string; password: string }): Promise<{
       data: { user: User | null };
       error: unknown;
@@ -54,11 +65,16 @@ export type PasswordChangeDeps = {
   now(): string;
   /** Optional resolver; if present, used only to ensure the session is bound to a known actor. */
   resolveActor?(input: {
-    session: { auth_subject: string; provider: "supabase"; authenticated_at: null };
+    session: SessionIdentity;
     repository: ActorRepository | null | undefined;
     at: string;
   }): Promise<ActorResolution>;
   repository?: ActorRepository | null;
+  /** Optional hook to mark partner password changed in DB after Auth password update. */
+  markPartnerPasswordChanged?(input: {
+    auth_subject: string;
+    app_user_id: string;
+  }): Promise<{ ok: boolean }>;
 };
 
 function json(body: unknown, status: number): Response {
@@ -121,6 +137,10 @@ const passwordSchema = z.string()
   .min(MIN_PASSWORD_BYTES)
   .max(MAX_PASSWORD_BYTES);
 
+type ParsedChangePassword =
+  | { ok: true; currentPassword: string; newPassword: string }
+  | { ok: false; code: "AUTH_REQUEST_INVALID" | "AUTH_PASSWORD_TOO_WEAK"; status: 400 | 422 };
+
 /**
  * Validates the bounded body shape { currentPassword, newPassword, confirmPassword }.
  *
@@ -128,28 +148,48 @@ const passwordSchema = z.string()
  * scope, capability, etc.) is rejected so the client cannot direct the
  * change at a different account.
  */
-function projectChangePasswordInput(value: unknown):
-  { currentPassword: string; newPassword: string } | null {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
+function projectChangePasswordInput(value: unknown): ParsedChangePassword {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return { ok: false, code: "AUTH_REQUEST_INVALID", status: 400 };
+  }
   const record = value as Record<string, unknown>;
   const keys = Object.keys(record);
   const expected = ["currentPassword", "newPassword", "confirmPassword"] as const;
   if (keys.length !== 3 ||
-      !expected.every((k) => Object.hasOwn(record, k))) return null;
+      !expected.every((k) => Object.hasOwn(record, k))) {
+    return { ok: false, code: "AUTH_REQUEST_INVALID", status: 400 };
+  }
   for (const k of expected) {
-    if (typeof record[k] !== "string") return null;
+    if (typeof record[k] !== "string") {
+      return { ok: false, code: "AUTH_REQUEST_INVALID", status: 400 };
+    }
   }
   const currentPassword = record.currentPassword as string;
   const newPassword = record.newPassword as string;
   const confirmPassword = record.confirmPassword as string;
 
-  if (currentPassword.length === 0) return null;
-  if (new TextEncoder().encode(currentPassword).byteLength > MAX_PASSWORD_BYTES) return null;
-  if (new TextEncoder().encode(newPassword).byteLength > MAX_PASSWORD_BYTES) return null;
-  if (newPassword !== confirmPassword) return null;
-  if (!passwordSchema.safeParse(newPassword).success) return null;
-  if (newPassword === currentPassword) return null;
-  return { currentPassword, newPassword };
+  if (currentPassword.length === 0) {
+    return { ok: false, code: "AUTH_REQUEST_INVALID", status: 400 };
+  }
+  if (new TextEncoder().encode(currentPassword).byteLength > MAX_PASSWORD_BYTES) {
+    return { ok: false, code: "AUTH_REQUEST_INVALID", status: 400 };
+  }
+  if (new TextEncoder().encode(newPassword).byteLength > MAX_PASSWORD_BYTES) {
+    return { ok: false, code: "AUTH_REQUEST_INVALID", status: 400 };
+  }
+  if (newPassword !== confirmPassword) {
+    return { ok: false, code: "AUTH_REQUEST_INVALID", status: 400 };
+  }
+  if (isForbiddenInitialPartnerPassword(newPassword)) {
+    return { ok: false, code: "AUTH_PASSWORD_TOO_WEAK", status: 422 };
+  }
+  if (!passwordSchema.safeParse(newPassword).success) {
+    return { ok: false, code: "AUTH_REQUEST_INVALID", status: 400 };
+  }
+  if (newPassword === currentPassword) {
+    return { ok: false, code: "AUTH_REQUEST_INVALID", status: 400 };
+  }
+  return { ok: true, currentPassword, newPassword };
 }
 
 function isCredentialRejection(error: unknown): boolean {
@@ -174,7 +214,7 @@ export async function createChangePasswordResponse(
   if (csrf) return csrf;
 
   const input = projectChangePasswordInput(await readBoundedJson(request));
-  if (!input) return failure("AUTH_REQUEST_INVALID", 400);
+  if (!input.ok) return failure(input.code, input.status);
 
   try {
     const client = await dependencies.createClient();
@@ -191,21 +231,34 @@ export async function createChangePasswordResponse(
     }
 
     // 2) Optional downstream check: ensure the session maps to a usable actor.
+    let resolvedActor: DirectEntryActor | null = null;
     if (dependencies.resolveActor) {
+      const authenticatedAt =
+        typeof sessionUser.last_sign_in_at === "string" &&
+        sessionUser.last_sign_in_at.trim() !== ""
+          ? sessionUser.last_sign_in_at
+          : null;
+      const authSubject = sessionUser.id;
       const resolution = await dependencies.resolveActor({
         session: {
-          auth_subject: sessionUser.id,
+          auth_subject: authSubject,
           provider: "supabase",
-          authenticated_at: null,
+          authenticated_at: authenticatedAt,
+          read_session_id: () => readVerifiedSupabaseSessionId(client, authSubject),
         },
         repository: dependencies.repository ?? null,
         at: dependencies.now(),
       });
       if (!resolution.ok) {
-        return resolution.reason === "UNAUTHENTICATED"
-          ? failure("AUTH_UNAUTHENTICATED", 401)
-          : failure("ACCOUNT_NOT_AVAILABLE", 403);
+        if (resolution.reason === "UNAUTHENTICATED") {
+          return failure("AUTH_UNAUTHENTICATED", 401);
+        }
+        if (resolution.reason === "ACTOR_PENDING_ACTIVATION") {
+          return failure("ACCOUNT_PENDING_ACTIVATION", 403);
+        }
+        return failure("ACCOUNT_NOT_AVAILABLE", 403);
       }
+      resolvedActor = resolution.actor;
     }
 
     // 3) Re-authenticate with the supplied current password against the SAME
@@ -238,6 +291,21 @@ export async function createChangePasswordResponse(
         ? failure("AUTH_INVALID_CURRENT_PASSWORD", 401)
         : failure("AUTH_UNAVAILABLE", 503);
     }
+
+    // 5) Partner accounts must transition ACTIVE_MUST_CHANGE_PASSWORD -> ACTIVE in DB.
+    if (resolvedActor?.partner_account) {
+      if (!dependencies.markPartnerPasswordChanged) {
+        return failure("AUTH_UNAVAILABLE", 503);
+      }
+      const marked = await dependencies.markPartnerPasswordChanged({
+        auth_subject: resolvedActor.auth_subject,
+        app_user_id: resolvedActor.app_user_id,
+      });
+      if (!marked.ok) {
+        return failure("AUTH_UNAVAILABLE", 503);
+      }
+    }
+
     return json({ ok: true }, 200);
   } catch {
     return failure("AUTH_UNAVAILABLE", 503);

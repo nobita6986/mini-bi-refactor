@@ -199,6 +199,20 @@ test("applications endpoints enforce feature gate, authority headers, session, a
   );
 });
 
+test("partner sessions cannot access internal job application notifications", async () => {
+  for (const partner_kind of ["VENDOR", "COLLABORATOR"]) {
+    const response = await handleRecruitmentJobApplicationNotifications(
+      new Request("https://bi.hrpartner.vn/api/recruitment-posts/applications/notifications"),
+      "true",
+      makeDeps({
+        resolveSession: makeSession(true, { partner_account: { partner_kind } }),
+      }),
+    );
+    assert.equal(response.status, 403);
+    assert.deepEqual(await response.json(), { ok: false, code: "ACTOR_NOT_AVAILABLE" });
+  }
+});
+
 test("notifications, list, and open validate inputs and preserve privacy contracts", async () => {
   const notifRes = await handleRecruitmentJobApplicationNotifications(
     new Request("https://bi.hrpartner.vn/api/recruitment-posts/applications/notifications?limit=5"),

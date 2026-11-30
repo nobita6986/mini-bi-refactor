@@ -6,11 +6,14 @@ import {
   type DirectEntryActor,
   type SessionIdentity,
 } from "./direct-entry-v2.ts";
+import { readVerifiedSupabaseSessionId } from "./direct-entry-session-core.ts";
 import { isSameOriginAuthRequest } from "./same-origin-auth-request.ts";
 import { z } from "zod";
 
 const MAX_BODY_BYTES = 4096;
 const MAX_PASSWORD_BYTES = 1024;
+const PARTNER_LOGIN_CODE_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
+const PARTNER_RESERVED_CODE = "__system_vendor__";
 const NO_STORE_HEADERS = {
   "Cache-Control": "private, no-store",
   "Pragma": "no-cache",
@@ -20,15 +23,24 @@ const NO_STORE_HEADERS = {
 };
 const emailSchema = z.email().max(254);
 
+export type LoginMode = "hrp" | "partner";
+
 type User = { id: string };
 
 export type AuthClient = {
   auth: {
     signInWithPassword(input: { email: string; password: string }): Promise<{
-      data: { user: User | null };
+      data: {
+        user: User | null;
+        session?: { access_token?: string | null } | null;
+      };
       error: unknown;
     }>;
     getUser(): Promise<{ data: { user: User | null }; error: unknown }>;
+    getClaims?(jwt?: string): Promise<{
+      data: { claims?: Record<string, unknown> | null } | null;
+      error: unknown;
+    }>;
     signOut(options: { scope: "local" }): Promise<{ error: unknown }>;
   };
 };
@@ -55,12 +67,24 @@ function failure(code: string, status: number): Response {
 function actorProjection(actor: DirectEntryActor) {
   // P2.5-HF-R5: display_name is the only identity field added for the header.
   // Email, auth_subject, login metadata, and raw effective_grants are never projected.
-  return {
+  const base = {
     app_user_id: actor.app_user_id,
     display_name: actor.display_name,
     capabilities: projectClientCapabilities(actor),
     scopes: projectClientScopes(actor),
     self_recruiter_suggestion: actor.self_recruiter_suggestion,
+  };
+  if (!actor.partner_account) {
+    return base;
+  }
+  return {
+    ...base,
+    partner_account: {
+      partner_kind: actor.partner_account.partner_kind,
+      partner_code: actor.partner_account.partner_id,
+      account_state: actor.partner_account.account_state,
+      must_change_password: actor.partner_account.must_change_password,
+    },
   };
 }
 
@@ -105,21 +129,56 @@ async function readBoundedJson(request: Request): Promise<unknown | null> {
   }
 }
 
-function projectCredentials(value: unknown): { email: string; password: string } | null {
+function projectCredentials(
+  value: unknown,
+): { email: string; password: string; loginMode: LoginMode } | null {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
   const record = value as Record<string, unknown>;
-  if (Object.keys(record).length !== 2 ||
-      !Object.hasOwn(record, "email") || !Object.hasOwn(record, "password") ||
-      typeof record.email !== "string" || typeof record.password !== "string") return null;
+  const keys = Object.keys(record);
+  const hasLoginMode = Object.hasOwn(record, "login_mode");
+  if (
+    !(keys.length === 2 || (keys.length === 3 && hasLoginMode)) ||
+    !Object.hasOwn(record, "email") ||
+    !Object.hasOwn(record, "password") ||
+    typeof record.email !== "string" ||
+    typeof record.password !== "string"
+  ) {
+    return null;
+  }
+
+  let loginMode: LoginMode = "hrp";
+  if (hasLoginMode) {
+    if (record.login_mode !== "hrp" && record.login_mode !== "partner") {
+      return null;
+    }
+    loginMode = record.login_mode;
+  }
 
   const identifier = record.email.trim().toLowerCase();
-  const email = /^[a-z0-9][a-z0-9._-]{0,63}$/.test(identifier)
-    ? `${identifier}@hrpartner.vn`
-    : identifier;
-  if (!emailSchema.safeParse(email).success ||
-      record.password.length === 0 ||
-      new TextEncoder().encode(record.password).byteLength > MAX_PASSWORD_BYTES) return null;
-  return { email, password: record.password };
+  let email: string;
+  if (loginMode === "partner") {
+    if (identifier === PARTNER_RESERVED_CODE || !PARTNER_LOGIN_CODE_PATTERN.test(identifier)) {
+      return null;
+    }
+    email = `${identifier}@hrpartner.vn`;
+  } else {
+    email = PARTNER_LOGIN_CODE_PATTERN.test(identifier)
+      ? `${identifier}@hrpartner.vn`
+      : identifier;
+  }
+
+  if (
+    !emailSchema.safeParse(email).success ||
+    record.password.length === 0 ||
+    new TextEncoder().encode(record.password).byteLength > MAX_PASSWORD_BYTES
+  ) {
+    return null;
+  }
+  return { email, password: record.password, loginMode };
+}
+
+function isRateLimitRejection(error: unknown): boolean {
+  return typeof error === "object" && error !== null && "status" in error && error.status === 429;
 }
 
 function isCredentialRejection(error: unknown): boolean {
@@ -131,12 +190,14 @@ function isCredentialRejection(error: unknown): boolean {
 async function resolveActor(
   dependencies: AuthDependencies,
   userId: string,
+  readSessionId?: () => Promise<string | null>,
 ): Promise<ActorResolution> {
   return dependencies.resolveActor({
     session: {
       auth_subject: userId,
       provider: "supabase",
       authenticated_at: null,
+      ...(readSessionId ? { read_session_id: readSessionId } : {}),
     },
     repository: dependencies.repository,
     at: dependencies.now(),
@@ -155,8 +216,14 @@ export async function createAuthLoginResponse(
 
   try {
     const client = await dependencies.createClient();
-    const signedIn = await client.auth.signInWithPassword(credentials);
+    const signedIn = await client.auth.signInWithPassword({
+      email: credentials.email,
+      password: credentials.password,
+    });
     if (signedIn.error) {
+      if (isRateLimitRejection(signedIn.error)) {
+        return failure("AUTH_RATE_LIMITED", 429);
+      }
       return isCredentialRejection(signedIn.error)
         ? failure("AUTH_INVALID_CREDENTIALS", 401)
         : failure("AUTH_UNAVAILABLE", 503);
@@ -164,12 +231,29 @@ export async function createAuthLoginResponse(
     if (!signedIn.data.user?.id) {
       return failure("AUTH_INVALID_CREDENTIALS", 401);
     }
+    const signedInUserId = signedIn.data.user.id;
+    const accessToken = signedIn.data.session?.access_token ?? undefined;
 
-    const actor = await resolveActor(dependencies, signedIn.data.user.id);
+    const actor = await resolveActor(
+      dependencies,
+      signedInUserId,
+      () => readVerifiedSupabaseSessionId(client, signedInUserId, accessToken),
+    );
     if (!actor.ok) {
       const signedOut = await client.auth.signOut({ scope: "local" });
       if (signedOut.error) return failure("AUTH_UNAVAILABLE", 503);
-      return failure("ACCOUNT_NOT_AVAILABLE", 403);
+      return actor.reason === "ACTOR_PENDING_ACTIVATION"
+        ? failure("ACCOUNT_PENDING_ACTIVATION", 403)
+        : failure("ACCOUNT_NOT_AVAILABLE", 403);
+    }
+    const isPartnerActor = Boolean(actor.actor.partner_account);
+    if (
+      (credentials.loginMode === "hrp" && isPartnerActor) ||
+      (credentials.loginMode === "partner" && !isPartnerActor)
+    ) {
+      const signedOut = await client.auth.signOut({ scope: "local" });
+      if (signedOut.error) return failure("AUTH_UNAVAILABLE", 503);
+      return failure("AUTH_LOGIN_MODE_MISMATCH", 403);
     }
     return json({ ok: true, actor: actorProjection(actor.actor) }, 200);
   } catch {
@@ -201,9 +285,13 @@ export async function createAuthSessionResponse(
   try {
     const result = await resolveSession();
     if (!result.actor.ok) {
-      return result.actor.reason === "UNAUTHENTICATED"
-        ? failure("AUTH_UNAUTHENTICATED", 401)
-        : failure("ACCOUNT_NOT_AVAILABLE", 403);
+      if (result.actor.reason === "UNAUTHENTICATED") {
+        return failure("AUTH_UNAUTHENTICATED", 401);
+      }
+      if (result.actor.reason === "ACTOR_PENDING_ACTIVATION") {
+        return failure("ACCOUNT_PENDING_ACTIVATION", 403);
+      }
+      return failure("ACCOUNT_NOT_AVAILABLE", 403);
     }
     return json({ ok: true, actor: actorProjection(result.actor.actor) }, 200);
   } catch {
