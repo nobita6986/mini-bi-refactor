@@ -1053,6 +1053,39 @@ html[data-theme="executive-gold"],
   text-align: right;
 }
 
+.roof-card-group {
+  display: flex;
+  align-items: stretch;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  max-width: min(640px, calc(100vw - 470px));
+}
+
+.roof-card-group .company-roof-card {
+  display: flex;
+  flex-direction: column;
+  padding: 9px 11px;
+  min-width: 224px;
+  max-width: 280px;
+  flex: 1 1 236px;
+}
+
+.roof-card-group .roof-card-bottom {
+  margin-top: auto;
+}
+
+.roof-job-desc {
+  font-size: 11px;
+  line-height: 1.38;
+  color: var(--hud-text-secondary);
+  margin-bottom: 6px;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
 /* ==========================================================================
    3. TOP FLOATING NAVIGATION PILL BAR & BI 6-SKIN PICKER POPOVER (z-index: 50)
    ========================================================================== */

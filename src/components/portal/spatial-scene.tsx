@@ -12,8 +12,10 @@ import {
   type Anchor,
   type TileUrlTemplates,
 } from "@/lib/portal/spatial/spatial-3d-engine";
+import type { PublicJob } from "@/lib/portal/jobs-contract";
 import {
   ENVIRONMENT_TYPE_LABELS,
+  SHIFT_PATTERN_LABELS,
   formatIncomeRange,
   formatVnd,
   type SpatialHierarchy,
@@ -56,6 +58,7 @@ export type SpatialSceneProps = {
   sceneRef: MutableRefObject<SpatialSceneHandle | null>;
   onSelectKcn: (kcnCode: string) => void;
   onSelectCompany: (companyKey: string) => void;
+  onOpenJobDetail: (job: PublicJob) => void;
   onHoverNode: (node: SpatialHoverNode) => void;
   onCompassUpdate: (deg: number) => void;
   onFailure: () => void;
@@ -84,6 +87,7 @@ export function SpatialScene({
   sceneRef,
   onSelectKcn,
   onSelectCompany,
+  onOpenJobDetail,
   onHoverNode,
   onCompassUpdate,
   onFailure,
@@ -248,7 +252,15 @@ export function SpatialScene({
       placedBoxes.push({ x: item.x, y: item.y });
       visibleKeys.add(item.mapKey);
       item.el.hidden = false;
-      item.el.style.transform = `translate3d(${item.x}px, ${item.y}px, 0)`;
+      let renderY = item.y;
+      if (item.isSelected) {
+        const shellEl = item.el.firstElementChild as HTMLElement | null;
+        const shellH = shellEl?.offsetHeight ?? 0;
+        if (shellH > 0) {
+          renderY = Math.max(item.y, 80 + shellH);
+        }
+      }
+      item.el.style.transform = `translate3d(${item.x}px, ${renderY}px, 0)`;
       const zBase = item.isHovered
         ? 98
         : item.isSelected
@@ -558,6 +570,12 @@ export function SpatialScene({
                 average_income_min_vnd: String(comp.min_income_vnd || ""),
                 average_income_max_vnd: String(comp.max_income_vnd || ""),
               });
+              const compJobs = isSelected
+                ? hierarchy.jobs.filter(
+                    (j) => j.company_key === comp.company_key,
+                  )
+                : [];
+              const showSplitJobCards = isSelected && compJobs.length > 1;
 
               return (
                 <div
@@ -570,60 +588,154 @@ export function SpatialScene({
                   hidden
                 >
                   <div className="anchor-card-shell">
-                    <button
-                      type="button"
-                      className={`company-roof-card ${isSelected ? "is-selected" : ""} ${isHighlighted ? "is-highlighted" : ""}`}
-                      data-node-type="company"
-                      data-node-key={comp.company_key}
-                      title={
-                        isSelected
-                          ? comp.job_count === 1
-                            ? "Bấm để xem chi tiết tin"
-                            : "Chọn tin tuyển dụng trong danh sách bên trái"
-                          : undefined
-                      }
-                      onMouseEnter={() => {
-                        const node = {
-                          type: "company" as const,
-                          key: comp.company_key,
-                        };
-                        onHoverNode(node);
-                        engineRef.current?.highlightNode(node);
-                      }}
-                      onMouseLeave={() => {
-                        onHoverNode(null);
-                        engineRef.current?.highlightNode(null);
-                      }}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onSelectCompany(comp.company_key);
-                      }}
-                    >
-                      <div className="roof-card-tags">
-                        <span className="roof-plot-tag">{comp.plotCode}</span>
-                        <span className="roof-fdi-tag">
-                          {formatFdiOrigin(comp.investment_origin)}
-                        </span>
-                        <span className="roof-env-tag">{envLabel}</span>
+                    {showSplitJobCards ? (
+                      <div
+                        className="roof-card-group"
+                        data-node-type="company-job-group"
+                        data-node-key={comp.company_key}
+                      >
+                        {compJobs.map((job, idx) => {
+                          const g = job.general;
+                          const jobEnvLabel =
+                            ENVIRONMENT_TYPE_LABELS[
+                              g.environment_types?.[0] ?? ""
+                            ] || envLabel;
+                          const laborLabel =
+                            g.labor_types?.[0]?.display_name ||
+                            formatFdiOrigin(g.investment_origin);
+                          const shiftLabel = g.shift_pattern
+                            ? SHIFT_PATTERN_LABELS[g.shift_pattern] || ""
+                            : "";
+                          const countParts = [
+                            g.expected_headcount
+                              ? `${g.expected_headcount} chỉ tiêu`
+                              : null,
+                            shiftLabel || null,
+                          ].filter(Boolean);
+                          const jobMetaText =
+                            countParts.length > 0
+                              ? countParts.join(" · ")
+                              : "Đang tuyển";
+                          const jobSalaryText = formatIncomeRange(
+                            job.compensation,
+                          );
+
+                          return (
+                            <button
+                              key={job.public_slug}
+                              type="button"
+                              className={`company-roof-card is-selected ${isHighlighted ? "is-highlighted" : ""}`}
+                              data-node-type="company-job"
+                              data-node-key={comp.company_key}
+                              data-job-slug={job.public_slug}
+                              title="Bấm để xem chi tiết tin"
+                              onMouseEnter={() => {
+                                const node = {
+                                  type: "company" as const,
+                                  key: comp.company_key,
+                                };
+                                onHoverNode(node);
+                                engineRef.current?.highlightNode(node);
+                              }}
+                              onMouseLeave={() => {
+                                onHoverNode(null);
+                                engineRef.current?.highlightNode(null);
+                              }}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                onOpenJobDetail(job);
+                              }}
+                            >
+                              <div className="roof-card-tags">
+                                <span className="roof-plot-tag">
+                                  {comp.plotCode} · Tin {idx + 1}/{compJobs.length}
+                                </span>
+                                <span className="roof-fdi-tag">
+                                  {laborLabel}
+                                </span>
+                                <span className="roof-env-tag">
+                                  {jobEnvLabel}
+                                </span>
+                              </div>
+                              <div className="roof-company-name">
+                                {g.customer_name}
+                              </div>
+                              {g.job_description && (
+                                <div className="roof-job-desc">
+                                  {g.job_description}
+                                </div>
+                              )}
+                              <div className="roof-card-bottom">
+                                <span className="roof-job-count">
+                                  {jobMetaText}
+                                </span>
+                                <span className="roof-salary-range">
+                                  {jobSalaryText}
+                                </span>
+                              </div>
+                              <div className="roof-card-cta">
+                                Xem chi tiết tin ›
+                              </div>
+                            </button>
+                          );
+                        })}
                       </div>
-                      <div className="roof-company-name">
-                        {comp.customer_name}
-                      </div>
-                      {comp.location_verified && comp.gpsDisplay && (
-                        <div className="roof-company-gps">
-                          📍 {comp.gpsDisplay}
+                    ) : (
+                      <button
+                        type="button"
+                        className={`company-roof-card ${isSelected ? "is-selected" : ""} ${isHighlighted ? "is-highlighted" : ""}`}
+                        data-node-type="company"
+                        data-node-key={comp.company_key}
+                        title={
+                          isSelected
+                            ? comp.job_count === 1
+                              ? "Bấm để xem chi tiết tin"
+                              : "Chọn tin tuyển dụng trong danh sách bên trái"
+                            : undefined
+                        }
+                        onMouseEnter={() => {
+                          const node = {
+                            type: "company" as const,
+                            key: comp.company_key,
+                          };
+                          onHoverNode(node);
+                          engineRef.current?.highlightNode(node);
+                        }}
+                        onMouseLeave={() => {
+                          onHoverNode(null);
+                          engineRef.current?.highlightNode(null);
+                        }}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onSelectCompany(comp.company_key);
+                        }}
+                      >
+                        <div className="roof-card-tags">
+                          <span className="roof-plot-tag">{comp.plotCode}</span>
+                          <span className="roof-fdi-tag">
+                            {formatFdiOrigin(comp.investment_origin)}
+                          </span>
+                          <span className="roof-env-tag">{envLabel}</span>
                         </div>
-                      )}
-                      <div className="roof-card-bottom">
-                        <span className="roof-job-count">{headcountText}</span>
-                        <span className="roof-salary-range">{salaryText}</span>
-                      </div>
-                      {isSelected && comp.job_count === 1 && (
-                        <div className="roof-card-cta">
-                          Xem chi tiết tin ›
+                        <div className="roof-company-name">
+                          {comp.customer_name}
                         </div>
-                      )}
-                    </button>
+                        {comp.location_verified && comp.gpsDisplay && (
+                          <div className="roof-company-gps">
+                            📍 {comp.gpsDisplay}
+                          </div>
+                        )}
+                        <div className="roof-card-bottom">
+                          <span className="roof-job-count">{headcountText}</span>
+                          <span className="roof-salary-range">{salaryText}</span>
+                        </div>
+                        {isSelected && comp.job_count === 1 && (
+                          <div className="roof-card-cta">
+                            Xem chi tiết tin ›
+                          </div>
+                        )}
+                      </button>
+                    )}
                     <div className="anchor-stem" />
                     <div className="anchor-dot" />
                   </div>

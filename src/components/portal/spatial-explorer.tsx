@@ -973,6 +973,7 @@ export function SpatialExplorer({
           sceneRef={sceneRef}
           onSelectKcn={selectKcn}
           onSelectCompany={(key) => selectCompany(key, "south")}
+          onOpenJobDetail={(job) => setDetailModal({ job, mode: "full" })}
           onHoverNode={handleHoverNode}
           onCompassUpdate={setCompassDeg}
           onFailure={() => setUnavailable(true)}

@@ -1151,6 +1151,8 @@ test("JobDetailModal supports quick-preview, in-place full detail, consolidated 
     /level === 3 && selectedCompanyKey === companyKey[\s\S]*compJobs\.length === 1[\s\S]*setDetailModal\(\{\s*job:\s*compJobs\[0\],\s*mode:\s*"full"/,
   );
   assert.match(sceneSrc, /isSelected && comp\.job_count === 1[\s\S]*Xem chi tiết tin/);
+  assert.match(sceneSrc, /showSplitJobCards[\s\S]*roof-card-group[\s\S]*data-node-type="company-job"[\s\S]*onOpenJobDetail\(job\)/);
+  assert.match(explorerSrc, /onOpenJobDetail=\{\(job\)\s*=>\s*setDetailModal\(\{\s*job,\s*mode:\s*"full"/);
 });
 
 test("About and Contact portal pages render HRP Vietnam company profile, 5 services, and map/contact channels", async () => {
