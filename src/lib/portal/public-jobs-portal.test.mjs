@@ -1187,7 +1187,7 @@ test("About and Contact portal pages render HRP Vietnam company profile, 5 servi
     assert.match(contactHtml, /href="tel:02112216999"/);
     assert.match(contactHtml, /href="tel:0964984866"/);
     assert.match(contactHtml, /href="tel:0988111222"/);
-    assert.match(contactHtml, /href="https:\/\/zalo\.me\/0964984866"/);
+    assert.match(contactHtml, /href="https:\/\/zalo\.me\/0964984866\?openChat=true"/);
     assert.match(contactHtml, /href="mailto:nhanluchrp@gmail\.com"/);
     assert.match(contactHtml, /href="https:\/\/hrpvietnam\.com\/"/);
     assert.match(contactHtml, /21\.314035,105\.680883/);
@@ -1213,15 +1213,15 @@ test("floating recruitment contacts render only approved destinations", async ()
     process.env.PUBLIC_JOBS_APPROVED_FACEBOOK_PAGE = "https://www.facebook.com/example-page";
     const approvedHtml = renderToStaticMarkup(createElement(FloatingContactActions));
     assert.match(approvedHtml, /href="tel:0988111222"/);
-    assert.match(approvedHtml, /href="https:\/\/zalo\.me\/1234567890123456789" target="_blank" rel="noopener noreferrer"/);
-    assert.match(approvedHtml, /aria-label="Mở Zalo OA tuyển dụng/);
+    assert.match(approvedHtml, /href="https:\/\/zalo\.me\/1234567890123456789\?openChat=true" target="_blank" rel="noopener noreferrer"/);
+    assert.match(approvedHtml, /aria-label="Nhắn tin với HRP Việt Nam qua Zalo/);
     assert.match(approvedHtml, /href="https:\/\/www\.facebook\.com\/example-page" target="_blank" rel="noopener noreferrer"/);
     assert.match(approvedHtml, /aria-label="Mở Facebook Fanpage tuyển dụng/);
 
-    process.env.PUBLIC_JOBS_APPROVED_ZALO = "https://zalo.me/example-oa";
+    process.env.PUBLIC_JOBS_APPROVED_ZALO = "https://zalo.me/example-oa?chatbotID=123&openChat=false";
     process.env.PUBLIC_JOBS_APPROVED_FACEBOOK_PAGE = "https://facebook.com/profile.php?id=123456789";
     const alternativeHtml = renderToStaticMarkup(createElement(FloatingContactActions));
-    assert.match(alternativeHtml, /href="https:\/\/zalo\.me\/example-oa"/);
+    assert.match(alternativeHtml, /href="https:\/\/zalo\.me\/example-oa\?chatbotID=123&amp;openChat=true"/);
     assert.match(alternativeHtml, /href="https:\/\/facebook\.com\/profile\.php\?id=123456789"/);
 
     process.env.PUBLIC_JOBS_APPROVED_HOTLINE = "invalid";

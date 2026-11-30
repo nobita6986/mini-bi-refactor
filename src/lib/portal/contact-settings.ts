@@ -18,9 +18,15 @@ function approvedSocialUrl(value: string | undefined, hosts: string[]): URL | nu
   }
 }
 
+function approvedZaloChatUrl(value: string | undefined): string | null {
+  const url = approvedSocialUrl(value, ["zalo.me"]);
+  if (!url || !/^\/[a-z\d][a-z\d._-]*\/?$/i.test(url.pathname)) return null;
+  url.searchParams.set("openChat", "true");
+  return url.href;
+}
+
 export function getPortalContactSettings() {
   const phone = process.env.PUBLIC_JOBS_APPROVED_HOTLINE?.trim() ?? "";
-  const zalo = approvedSocialUrl(process.env.PUBLIC_JOBS_APPROVED_ZALO, ["zalo.me"]);
   const facebook = approvedSocialUrl(process.env.PUBLIC_JOBS_APPROVED_FACEBOOK_PAGE, [
     "facebook.com", "www.facebook.com", "m.facebook.com",
   ]);
@@ -32,7 +38,7 @@ export function getPortalContactSettings() {
 
   return {
     tel: /^\+?[0-9]{9,15}$/.test(phone) ? phone : HRP_COMPANY_PROFILE.hotlines[1].tel,
-    zalo: zalo && /^\/[a-z\d][a-z\d._-]*\/?$/i.test(zalo.pathname) ? zalo.href : null,
+    zalo: approvedZaloChatUrl(process.env.PUBLIC_JOBS_APPROVED_ZALO),
     facebook: facebookIsPage ? facebook.href : null,
   };
 }
