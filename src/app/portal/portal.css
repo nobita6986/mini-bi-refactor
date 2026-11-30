@@ -203,8 +203,6 @@ html[data-theme="executive-gold"],
    ========================================================================== */
 
 .jobs-portal {
-  --portal-contact-size: 48px;
-  --portal-contact-right: calc(16px + env(safe-area-inset-right, 0px));
   --ink: var(--hud-text);
   --line: var(--hud-border);
   --paper: #fff;
@@ -225,12 +223,14 @@ html[data-theme="executive-gold"],
 }
 
 .portal-floating-contact {
+  --portal-contact-size: 48px;
   position: fixed;
-  right: var(--portal-contact-right);
+  right: calc(16px + env(safe-area-inset-right, 0px));
   bottom: calc(16px + env(safe-area-inset-bottom, 0px));
   z-index: 46;
   display: grid;
   gap: 12px;
+  pointer-events: none;
 }
 
 .portal-floating-contact a {
@@ -241,6 +241,7 @@ html[data-theme="executive-gold"],
   border-radius: 50%;
   color: white;
   box-shadow: 0 4px 14px rgb(15 23 42 / 22%);
+  pointer-events: auto;
 }
 
 .portal-floating-contact a:hover {
@@ -269,9 +270,9 @@ html[data-theme="executive-gold"],
 }
 
 @media (min-width: 900px) {
-  .jobs-portal {
+  .portal-floating-contact {
     --portal-contact-size: 56px;
-    --portal-contact-right: calc(24px + env(safe-area-inset-right, 0px));
+    right: calc(24px + env(safe-area-inset-right, 0px));
   }
 
   .jobs-portal:has(.spatial-shell) .portal-floating-contact {
@@ -2442,7 +2443,7 @@ html[data-theme="executive-gold"],
   position: fixed;
   top: 82px;
   left: 452px;
-  right: calc(var(--portal-contact-right) + var(--portal-contact-size) + 12px);
+  right: 16px;
   bottom: 92px;
   z-index: 45;
   border-radius: 18px;
@@ -3252,7 +3253,7 @@ html[data-theme="executive-gold"],
 
   .fast-2d-view {
     position: static;
-    width: calc(100% - var(--portal-contact-right) - var(--portal-contact-size));
+    width: 100%;
     border-radius: 16px;
     padding: 14px 12px;
     overflow: visible;
