@@ -1152,3 +1152,49 @@ test("JobDetailModal supports quick-preview, in-place full detail, consolidated 
   );
   assert.match(sceneSrc, /isSelected && comp\.job_count === 1[\s\S]*Xem chi tiết tin/);
 });
+
+test("About and Contact portal pages render HRP Vietnam company profile, 5 services, and map/contact channels", async () => {
+  const [{ default: About }, { default: Contact }] = await Promise.all([
+    import("../../app/portal/gioi-thieu/page.tsx"),
+    import("../../app/portal/lien-he/page.tsx"),
+  ]);
+
+  const aboutHtml = renderToStaticMarkup(createElement(About));
+  assert.match(aboutHtml, /HRP Việt Nam — Kết nối doanh nghiệp và người lao động/);
+  assert.match(aboutHtml, /HRP Việt Nam – Kết nối doanh nghiệp và người lao động/);
+  assert.match(aboutHtml, /Sàn Việc Làm Miền Bắc/);
+  assert.match(aboutHtml, /Cung ứng và cho thuê lại lao động thời vụ ngắn hạn, dài hạn/);
+  assert.match(aboutHtml, /Dịch vụ gia công và kiểm tra, phân loại linh kiện điện tử/);
+  assert.match(aboutHtml, /Dịch vụ giới thiệu lao động, việc làm/);
+  assert.match(aboutHtml, /Dịch vụ bốc xếp hàng hóa/);
+  assert.match(aboutHtml, /Dịch vụ đóng gói hàng hóa/);
+  assert.match(aboutHtml, /href="\/viec-lam"/);
+  assert.match(aboutHtml, /href="\/lien-he"/);
+  assert.doesNotMatch(aboutHtml, /\/ctv-portal/);
+
+  const prevZalo = process.env.PUBLIC_JOBS_APPROVED_ZALO;
+  const prevHotline = process.env.PUBLIC_JOBS_APPROVED_HOTLINE;
+  try {
+    process.env.PUBLIC_JOBS_APPROVED_ZALO = "https://zalo.me/0964984866";
+    process.env.PUBLIC_JOBS_APPROVED_HOTLINE = "0988111222";
+    const contactHtml = renderToStaticMarkup(createElement(Contact));
+    assert.match(contactHtml, /CÔNG TY TNHH HRP VIỆT NAM/);
+    assert.match(contactHtml, /MST: 2500754513/);
+    assert.match(contactHtml, /Khu đất DV Tân Ngọc, Thống Nhất, Bắc Kế, Xã Bình Tuyền, Tỉnh Phú Thọ, Việt Nam/);
+    assert.match(contactHtml, /href="tel:02112216999"/);
+    assert.match(contactHtml, /href="tel:0964984866"/);
+    assert.match(contactHtml, /href="tel:0988111222"/);
+    assert.match(contactHtml, /href="https:\/\/zalo\.me\/0964984866"/);
+    assert.match(contactHtml, /href="mailto:nhanluchrp@gmail\.com"/);
+    assert.match(contactHtml, /href="https:\/\/hrpvietnam\.com\/"/);
+    assert.match(contactHtml, /21\.314035,105\.680883/);
+    assert.match(contactHtml, /Dịch vụ đóng gói hàng hóa/);
+    assert.match(contactHtml, /href="\/viec-lam"/);
+    assert.match(contactHtml, /href="\/gioi-thieu"/);
+  } finally {
+    if (prevZalo === undefined) delete process.env.PUBLIC_JOBS_APPROVED_ZALO;
+    else process.env.PUBLIC_JOBS_APPROVED_ZALO = prevZalo;
+    if (prevHotline === undefined) delete process.env.PUBLIC_JOBS_APPROVED_HOTLINE;
+    else process.env.PUBLIC_JOBS_APPROVED_HOTLINE = prevHotline;
+  }
+});
