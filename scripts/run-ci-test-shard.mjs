@@ -64,6 +64,7 @@ const POSTGRES_TEST_FILES = new Set([
   "scripts/hf-dashboard-reporting-options-perf-db.test.mjs",
   "scripts/collaborators-integration-db.test.mjs",
   "scripts/partner-accounts-vendor-portal-db.test.mjs",
+  "scripts/partner-vendor-finance-db.test.mjs",
 ]);
 // shortcut: weights come from the latest successful main CI run; refresh when shard times drift.
 const TEST_WEIGHTS = {
@@ -181,6 +182,7 @@ const TEST_WEIGHTS = {
   "test:partner-accounts-vendor-portal": 8.0,
   "test:public-jobs-portal": 2.0,
   "test:public-job-applications": 6.0,
+  "test:partner-vendor-finance": 14.0,
 };
 
 const target = process.argv[2];

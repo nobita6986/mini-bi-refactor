@@ -614,6 +614,13 @@ export const PARTNER_ACCOUNTS_AND_VENDOR_PORTAL_RETIRED_RPC_SIGNATURES = Object.
   "public.direct_entry_create_collaborator(uuid, uuid, integer, text, text, text, text)",
   "public.direct_entry_update_collaborator(uuid, uuid, text, integer, text, text, text)",
 ]);
+export const PARTNER_VENDOR_FINANCE_PORTAL_MIGRATION_NAME =
+  "20261130090000_partner_vendor_finance_portal.sql";
+export const PARTNER_VENDOR_FINANCE_PORTAL_RPC_SIGNATURES = Object.freeze([
+  "public.partner_vendor_finance_overview(uuid, uuid, text, text)",
+  "public.partner_vendor_finance_list_transactions(uuid, uuid, text, text, text, text, integer, integer)",
+  "public.partner_vendor_finance_monthly_report(uuid, uuid, text, text, text)",
+]);
 export const HR_BULLETINS_RPC_SIGNATURES = Object.freeze([
   "public.hr_bulletin_list_mobile_feed(uuid, uuid, text, integer, boolean, timestamp with time zone, uuid, integer)",
   "public.hr_bulletin_get_detail(uuid, uuid, uuid, boolean)",
@@ -980,6 +987,9 @@ export function buildS0T1CAppliedFlags(appliedMapOrSet) {
     partnerAccountsAndVendorPortalApplied: has(
       PARTNER_ACCOUNTS_AND_VENDOR_PORTAL_MIGRATION_NAME,
     ),
+    partnerVendorFinancePortalApplied: has(
+      PARTNER_VENDOR_FINANCE_PORTAL_MIGRATION_NAME,
+    ),
   };
 }
 
@@ -1065,6 +1075,7 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
     publicJobApplicationsApplied = false,
     collaboratorsCatalogApplied = false,
     partnerAccountsAndVendorPortalApplied = false,
+    partnerVendorFinancePortalApplied = false,
   } = flags ?? {};
 
   const rawBaseAllowlist = extractS0T1CAllowlistSignatures(migrationSql);
@@ -1237,6 +1248,9 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
     ...(collaboratorsCatalogApplied ? COLLABORATORS_CATALOG_RPC_SIGNATURES : []),
     ...(partnerAccountsAndVendorPortalApplied
       ? PARTNER_ACCOUNTS_AND_VENDOR_PORTAL_ADDED_RPC_SIGNATURES
+      : []),
+    ...(partnerVendorFinancePortalApplied
+      ? PARTNER_VENDOR_FINANCE_PORTAL_RPC_SIGNATURES
       : []),
   ]
     .filter((sig) => !pr28CleanupApplied || !PR28_CLEANUP_RETIRED_RPC_SIGNATURES.includes(sig))

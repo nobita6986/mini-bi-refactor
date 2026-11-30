@@ -17,7 +17,7 @@ const {
 const { isDirectEntryUiEnabled } = await import("../direct-entry/ui-model.ts");
 
 test("CURRENT_NAV_ENTRIES chứa các entry hiện hành trong một registry", () => {
-  assert.equal(CURRENT_NAV_ENTRIES.length, 18, "phải có đúng 18 entries current sau Partner Portal");
+  assert.equal(CURRENT_NAV_ENTRIES.length, 19, "phải có đúng 19 entries current sau Partner Finance Portal");
   const ids = CURRENT_NAV_ENTRIES.map((e) => e.id).sort();
   assert.deepEqual(
     ids,
@@ -31,6 +31,7 @@ test("CURRENT_NAV_ENTRIES chứa các entry hiện hành trong một registry", 
       "finance",
       "leave",
       "leave-admin",
+      "partner-finance",
       "partner-profile",
       "partner-recruitment",
       "partner-workers",
@@ -91,7 +92,7 @@ test("Global IA nav groups enforce Tổng quan → Công việc của tôi → T
   ]);
   assert.deepEqual(
     menu.map((item) => item.type === "entry" ? item.entry.id : `group:${item.id}`),
-    ["dashboard", "group:my-work", "group:finance", "group:management"],
+    ["dashboard", "group:my-work", "partner-finance", "group:finance", "group:management"],
   );
   const dashboardOnly = CURRENT_NAV_ENTRIES.filter((entry) => entry.id === "dashboard")
     .map(({ id, label, path, group }) => ({ id, label, path, group }));
@@ -210,6 +211,7 @@ test("Desktop viewport theo feature flag, luôn giữ Dashboard và không có P
       "bulletins",
       "partner-recruitment",
       "partner-workers",
+      "partner-finance",
       "partner-profile",
       "finance",
       "salary-advances",
@@ -236,6 +238,7 @@ test("Mobile viewport theo feature flag, luôn giữ Dashboard và không có Pi
       "bulletins",
       "partner-recruitment",
       "partner-workers",
+      "partner-finance",
       "partner-profile",
       "finance",
       "salary-advances",
@@ -257,6 +260,7 @@ test("feature flag Direct Entry chỉ mở với giá trị chính xác true", (
     "bulletins",
     "partner-recruitment",
     "partner-workers",
+    "partner-finance",
     "partner-profile",
     "finance",
     "salary-advances",
@@ -393,6 +397,7 @@ test("findEntryByPath('/work-reports') tách biệt 2 trang cá nhân với 5 nh
   assert.equal(findEntryByPath("/bulletins")?.id, "bulletins");
   assert.equal(findEntryByPath("/partner/recruitment")?.id, "partner-recruitment");
   assert.equal(findEntryByPath("/partner/workers")?.id, "partner-workers");
+  assert.equal(findEntryByPath("/partner/finance")?.id, "partner-finance");
   assert.equal(findEntryByPath("/partner/profile")?.id, "partner-profile");
   assert.equal(findEntryByPath("/partner/change-password")?.id, "partner-profile");
   assert.equal(findEntryByPath("/admin/attendance")?.id, "attendance-report");

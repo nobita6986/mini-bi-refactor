@@ -51,6 +51,7 @@ import {
   PUBLIC_JOBS_PORTAL_RPC_SIGNATURES,
   PARTNER_ACCOUNTS_AND_VENDOR_PORTAL_ADDED_RPC_SIGNATURES,
   PARTNER_ACCOUNTS_AND_VENDOR_PORTAL_RETIRED_RPC_SIGNATURES,
+  PARTNER_VENDOR_FINANCE_PORTAL_RPC_SIGNATURES,
   RETIRE_VENDOR_REFERRER_FLOW_MIGRATION_NAME,
   PUBLIC_JOB_APPLICATIONS_RPC_SIGNATURES,
   runMigrationApply,
@@ -1643,7 +1644,7 @@ describe("Vendor Referrer Attribution — PG18 Acceptance Suite", () => {
       createClient: (url) => new Client({ connectionString: url }),
       log: () => {},
     });
-    assert.equal(retireApply.appliedCount, 1, "Only 20261129010000_retire_vendor_referrer_flow.sql is newly applied");
+    assert.equal(retireApply.appliedCount, allMigs.length - preRetireFiles.length, "All post-cutoff migrations including 20261129010000_retire_vendor_referrer_flow.sql are newly applied");
     assert.equal(retireApply.skippedCount, preRetireFiles.length);
 
     const retireRerun = await runMigrationApply({
@@ -1660,7 +1661,12 @@ describe("Vendor Referrer Attribution — PG18 Acceptance Suite", () => {
     const postAppliedFlags = buildS0T1CAppliedFlags(new Set(allMigs));
     const postcond = await verifyS0T1CSecurityPostconditions(setup, s0Sql, postAppliedFlags);
     assert.equal(postcond.ok, true, `Post-retirement S0-T1-C postcondition failed: ${postcond.reason}`);
-    const expectedPostServiceCount = preRetireExpectedServiceCount - VENDOR_REFERRER_ATTRIBUTION_RPC_SIGNATURES.length;
+    const expectedPostServiceCount =
+      preRetireExpectedServiceCount -
+      VENDOR_REFERRER_ATTRIBUTION_RPC_SIGNATURES.length +
+      (postAppliedFlags.partnerVendorFinancePortalApplied
+        ? PARTNER_VENDOR_FINANCE_PORTAL_RPC_SIGNATURES.length
+        : 0);
     assert.equal(postcond.details.expectedServiceCount, expectedPostServiceCount);
     assert.equal(postcond.details.actualServiceCount, expectedPostServiceCount);
 

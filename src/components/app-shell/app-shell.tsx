@@ -94,6 +94,7 @@ export async function AppShell({
     (entry.id !== "bulletins" || bulletinsEnabled) &&
     ((entry.id !== "partner-recruitment" &&
       entry.id !== "partner-workers" &&
+      entry.id !== "partner-finance" &&
       entry.id !== "partner-profile") ||
       partnerPortalEnabled);
 
