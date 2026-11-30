@@ -6,6 +6,15 @@ export const ENVIRONMENT_TYPE_LABELS: Readonly<Record<string, string>>;
 export const WORK_POSTURE_LABELS: Readonly<Record<string, string>>;
 export const GENDER_REQUIREMENT_LABELS: Readonly<Record<string, string>>;
 export const EDUCATION_REQUIREMENT_LABELS: Readonly<Record<string, string>>;
+export const SHIFT_RATE_FIELDS: ReadonlyArray<{
+  key: string;
+  label: string;
+  shortLabel: string;
+}>;
+export const DOCUMENT_CHECKLIST_FIELDS: ReadonlyArray<{
+  key: string;
+  label: string;
+}>;
 
 export function formatVnd(value: string | number | null | undefined): string;
 export function formatIncomeRange(

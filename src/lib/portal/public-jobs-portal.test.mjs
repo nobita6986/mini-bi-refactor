@@ -12,8 +12,21 @@ const PORTAL_TEST_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url
 
 registerHooks({
   resolve(specifier, context, nextResolve) {
+    if (specifier === "next/link") return nextResolve("next/link.js", context);
+    if (specifier === "next/navigation") return nextResolve("next/navigation.js", context);
     if (specifier.startsWith("@/")) {
       const target = path.join(PORTAL_TEST_ROOT, "src", specifier.slice(2));
+      for (const ext of ["", ".ts", ".tsx", ".js", ".mjs"]) {
+        try {
+          return nextResolve(pathToFileURL(target + ext).href, context);
+        } catch {
+          // continue searching extensions
+        }
+      }
+    }
+    if ((specifier.startsWith("./") || specifier.startsWith("../")) && context.parentURL?.startsWith("file:")) {
+      const baseDir = path.dirname(fileURLToPath(context.parentURL));
+      const target = path.resolve(baseDir, specifier);
       for (const ext of ["", ".ts", ".tsx", ".js", ".mjs"]) {
         try {
           return nextResolve(pathToFileURL(target + ext).href, context);
@@ -1059,16 +1072,74 @@ test("QuickApplyModal renders 2-field form, tel inputMode, job header, and wires
 
   const explorerSrc = source("../../components/portal/spatial-explorer.tsx");
   assert.match(explorerSrc, /import \{ QuickApplyModal \} from "\.\/quick-apply-modal"/);
+  assert.match(explorerSrc, /import \{ JobDetailModal/);
   // JobListCard renders Ứng tuyển (covers #fast-2d-view + 3D drawer Level 1 + Level 3)
   assert.match(explorerSrc, /className="card-apply-btn"[\s\S]{0,220}Ứng tuyển/);
-  // #job-detail-modal renders Ứng tuyển
-  assert.match(explorerSrc, /data-testid="modal-quick-apply-btn"[\s\S]{0,220}Ứng tuyển/);
+  // Level 3 factory cards open Xem nhanh directly on title/body click
+  assert.match(explorerSrc, /jobsInSelectedCompany\.map\(\(job\)[\s\S]{0,250}openPreviewOnBodyClick/);
+  // Layered Escape disables JobDetailModal Escape while QuickApplyModal is open
+  assert.match(explorerSrc, /disableEscape=\{Boolean\(quickApplyJob\)\}/);
+  // QuickApplyModal stops propagation on Escape
+  assert.match(modalSrc, /stopImmediatePropagation\(\)/);
   // QuickApplyModal mounted
   assert.match(explorerSrc, /<QuickApplyModal[\s\S]{0,120}job=\{quickApplyJob\}/);
   assert.doesNotMatch(explorerSrc, /from\s+["']three["']/);
 
   const detailPageSrc = source("../../app/portal/viec-lam/[slug]/page.tsx");
-  assert.match(detailPageSrc, /QuickApplyDetailButton/);
-  assert.match(detailPageSrc, /<QuickApplyDetailButton job=\{j\}\/>/);
+  assert.match(detailPageSrc, /JobDetailStandalonePopup/);
+  assert.match(detailPageSrc, /<JobDetailStandalonePopup job=\{j\} relatedItems=\{d\.related_items\}\/>/);
   assert.match(detailPageSrc, /application\/ld\+json/);
+});
+
+test("JobDetailModal supports quick-preview, in-place full detail, consolidated footer CTA, and direct-URL popup mode", async () => {
+  const modalMod = await import("../../components/portal/job-detail-modal.tsx");
+  const modalSrc = source("../../components/portal/job-detail-modal.tsx");
+  const job = makePublicJobRecord({
+    compensation: {
+      day_shift_8h_vnd: "320000",
+      night_shift_11h_vnd: "480000",
+    },
+  });
+
+  // 1. Quick mode: footer has ONLY Ứng tuyển + Xem trang chi tiết; no Liên hệ tuyển dụng; no duplicate detail link
+  const quickHtml = renderToStaticMarkup(
+    createElement(modalMod.JobDetailModal, {
+      job,
+      mode: "quick",
+      onShowFull: () => {},
+      onClose: () => {},
+      onApply: () => {},
+    }),
+  );
+  assert.match(quickHtml, /data-detail-mode="quick"/);
+  assert.match(quickHtml, /data-testid="modal-quick-apply-btn"[^>]*>Ứng tuyển</);
+  assert.match(quickHtml, /data-testid="modal-full-detail-btn"[^>]*>Xem trang chi tiết ›</);
+  assert.doesNotMatch(quickHtml, /Liên hệ tuyển dụng/);
+  assert.doesNotMatch(quickHtml, /Mở đầy đủ bảng 8 mức lương ca/);
+
+  // 2. Full mode: renders all 4 sections including 8 shift rates & docs checklist; no Liên hệ tuyển dụng
+  const fullHtml = renderToStaticMarkup(
+    createElement(modalMod.JobDetailModal, {
+      job,
+      mode: "full",
+      closeHref: "/viec-lam",
+      onApply: () => {},
+    }),
+  );
+  assert.match(fullHtml, /data-detail-mode="full"/);
+  assert.match(fullHtml, /Công việc/);
+  assert.match(fullHtml, /Yêu cầu ứng viên/);
+  assert.match(fullHtml, /Lương và phụ cấp/);
+  assert.match(fullHtml, /Ca ngày 8h/);
+  assert.match(fullHtml, /Ca đêm 12h/);
+  assert.match(fullHtml, /Hồ sơ/);
+  assert.match(fullHtml, /CCCD bản gốc &amp; bản sao/);
+  assert.match(fullHtml, /<a[^>]*id="modal-close-btn"[^>]*href="\/viec-lam"/);
+  assert.match(fullHtml, /data-testid="modal-quick-apply-btn"[^>]*>Ứng tuyển</);
+  assert.doesNotMatch(fullHtml, /data-testid="modal-full-detail-btn"/);
+  assert.doesNotMatch(fullHtml, /Liên hệ tuyển dụng/);
+
+  // Standalone wrapper mounts JobDetailModal + QuickApplyModal
+  assert.match(modalSrc, /export function JobDetailStandalonePopup/);
+  assert.match(modalSrc, /disableEscape=\{Boolean\(applyJob\)\}/);
 });

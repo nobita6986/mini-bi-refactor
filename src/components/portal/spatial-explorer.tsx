@@ -26,13 +26,11 @@ import {
   type SpatialPark,
 } from "@/lib/portal/spatial/spatial-adapter";
 import {
-  EDUCATION_REQUIREMENT_LABELS,
-  WORK_POSTURE_LABELS,
   formatRecruitmentPostIncomeRange,
-  formatRecruitmentPostVnd,
 } from "@/lib/recruitment-posts/recruitment-post-ui-model";
 import { useTheme } from "@/lib/theme/theme-provider";
 import { THEMES } from "@/lib/theme/theme-registry";
+import { JobDetailModal, type JobDetailModalMode } from "./job-detail-modal";
 import { QuickApplyModal } from "./quick-apply-modal";
 import type {
   SpatialHoverNode,
@@ -160,6 +158,7 @@ function JobListCard({
   onHover,
   onQuickPreview,
   onQuickApply,
+  openPreviewOnBodyClick = false,
   className = "",
 }: {
   job: PublicJob;
@@ -168,6 +167,7 @@ function JobListCard({
   onHover?: (node: SpatialHoverNode) => void;
   onQuickPreview: (job: PublicJob) => void;
   onQuickApply: (job: PublicJob) => void;
+  openPreviewOnBodyClick?: boolean;
   className?: string;
 }) {
   const gen = job.general;
@@ -222,17 +222,31 @@ function JobListCard({
         )}
       </div>
 
-      <Link
-        href={`/viec-lam/${job.public_slug}`}
-        prefetch={false}
-        data-job={job.public_slug}
-        className="job-card-body"
-      >
-        <h3 className="card-main-title">{gen.customer_name}</h3>
-        <p className="card-sub-desc">
-          {gen.job_description || gen.manufacturing_industry || ""}
-        </p>
-      </Link>
+      {openPreviewOnBodyClick ? (
+        <button
+          type="button"
+          data-job={job.public_slug}
+          className="job-card-body job-card-body-btn"
+          onClick={() => onQuickPreview(job)}
+        >
+          <h3 className="card-main-title">{gen.customer_name}</h3>
+          <p className="card-sub-desc">
+            {gen.job_description || gen.manufacturing_industry || ""}
+          </p>
+        </button>
+      ) : (
+        <Link
+          href={`/viec-lam/${job.public_slug}`}
+          prefetch={false}
+          data-job={job.public_slug}
+          className="job-card-body"
+        >
+          <h3 className="card-main-title">{gen.customer_name}</h3>
+          <p className="card-sub-desc">
+            {gen.job_description || gen.manufacturing_industry || ""}
+          </p>
+        </Link>
+      )}
 
       <div className="job-card-salary-row">
         <span className="job-card-salary-label">Thu nhập TB</span>
@@ -285,7 +299,6 @@ export function SpatialExplorer({
   mapSummary: initialMapSummary,
   initialFilters,
   tileConfig,
-  contactConfig,
 }: SpatialExplorerProps) {
   const { themeId, setTheme } = useTheme();
   const [Scene, setScene] = useState<ComponentType<SpatialSceneProps> | null>(
@@ -339,10 +352,14 @@ export function SpatialExplorer({
   >("south");
   const [hoveredNode, setHoveredNode] = useState<SpatialHoverNode>(null);
   const [compassDeg, setCompassDeg] = useState(0);
-  const [quickPreviewJob, setQuickPreviewJob] = useState<PublicJob | null>(
-    null,
-  );
+  const [detailModal, setDetailModal] = useState<{
+    job: PublicJob;
+    mode: JobDetailModalMode;
+  } | null>(null);
   const [quickApplyJob, setQuickApplyJob] = useState<PublicJob | null>(null);
+  const openQuickPreview = useCallback((job: PublicJob) => {
+    setDetailModal({ job, mode: "quick" });
+  }, []);
 
   const sceneRef = useRef<SpatialSceneHandle | null>(null);
   const skinMenuWrapRef = useRef<HTMLDivElement>(null);
@@ -392,15 +409,6 @@ export function SpatialExplorer({
       window.removeEventListener("keydown", onKeyDown);
     };
   }, [isSkinMenuOpen]);
-
-  useEffect(() => {
-    if (!quickPreviewJob) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setQuickPreviewJob(null);
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [quickPreviewJob]);
 
   const mergedSpatialJobs = useMemo(() => {
     const bySlug = new Map<string, PublicJob>();
@@ -1508,7 +1516,7 @@ export function SpatialExplorer({
                                 : undefined
                             }
                             onHover={handleHoverNode}
-                            onQuickPreview={setQuickPreviewJob}
+                            onQuickPreview={openQuickPreview}
                             onQuickApply={setQuickApplyJob}
                           />
                         );
@@ -1681,8 +1689,9 @@ export function SpatialExplorer({
                         job={job}
                         showLocationTags={false}
                         companyKey={job.company_key}
+                        openPreviewOnBodyClick
                         onHover={handleHoverNode}
-                        onQuickPreview={setQuickPreviewJob}
+                        onQuickPreview={openQuickPreview}
                         onQuickApply={setQuickApplyJob}
                       />
                     ))}
@@ -1810,7 +1819,7 @@ export function SpatialExplorer({
                     job={job}
                     showLocationTags
                     className="fast-2d-card"
-                    onQuickPreview={setQuickPreviewJob}
+                    onQuickPreview={openQuickPreview}
                     onQuickApply={setQuickApplyJob}
                   />
                 ))
@@ -2019,210 +2028,20 @@ export function SpatialExplorer({
         </footer>
       )}
 
-      {/* 6. LEVEL 3B QUICK-PREVIEW JOB DETAIL MODAL (React JSX only) */}
-      {quickPreviewJob && (
-        <div
-          id="job-detail-modal"
-          className="job-detail-modal"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="modal-job-title"
-        >
-          <div
-            className="modal-backdrop"
-            onClick={() => setQuickPreviewJob(null)}
-          />
-          <article className="modal-glass-card">
-            <header className="modal-header">
-              <div className="modal-header-main">
-                <div className="modal-breadcrumb-badges">
-                  <span className="tag-pill tag-province">
-                    {quickPreviewJob.location.province_name}
-                  </span>
-                  <span className="tag-pill tag-plot">
-                    {quickPreviewJob.location.industrial_park_name}
-                  </span>
-                  <span className="tag-pill">
-                    {formatFdiOrigin(quickPreviewJob.general.investment_origin)}
-                  </span>
-                </div>
-                <h2 id="modal-job-title" className="modal-job-title">
-                  {quickPreviewJob.general.customer_name}
-                </h2>
-                <p id="modal-job-subtitle" className="modal-job-subtitle">
-                  {quickPreviewJob.general.manufacturing_industry ||
-                    "Sản xuất công nghiệp"}
-                </p>
-              </div>
-              <div className="modal-header-actions">
-                <Link
-                  href={`/viec-lam/${quickPreviewJob.public_slug}`}
-                  prefetch={false}
-                  className="modal-action-btn"
-                >
-                  Xem trang chi tiết ›
-                </Link>
-                <button
-                  type="button"
-                  id="modal-close-btn"
-                  className="modal-close-btn"
-                  aria-label="Đóng chi tiết tin tuyển dụng"
-                  onClick={() => setQuickPreviewJob(null)}
-                >
-                  ✕
-                </button>
-              </div>
-            </header>
-
-            <div id="modal-body-content" className="modal-body-content">
-              <section className="bi-detail-section">
-                <div className="bi-section-header">
-                  <h3 className="bi-section-title">
-                    <span className="bi-section-num">01</span>
-                    <span>Thông tin chung</span>
-                  </h3>
-                  <span className="tag-pill tag-plot">
-                    {quickPreviewJob.general.expected_headcount != null
-                      ? `Chỉ tiêu: ${quickPreviewJob.general.expected_headcount.toLocaleString("vi-VN")} người`
-                      : "Tuyển liên tục"}
-                  </span>
-                </div>
-                <div className="bi-info-grid">
-                  <div className="bi-info-item">
-                    <div className="bi-info-label">Ca làm việc</div>
-                    <div className="bi-info-value">
-                      {SHIFT_PATTERN_LABELS[
-                        quickPreviewJob.general.shift_pattern
-                      ] || quickPreviewJob.general.shift_pattern}
-                    </div>
-                  </div>
-                  <div className="bi-info-item">
-                    <div className="bi-info-label">Môi trường &amp; Tư thế</div>
-                    <div className="bi-info-value">
-                      {quickPreviewJob.general.environment_types
-                        .map((e) => ENVIRONMENT_TYPE_LABELS[e] || e)
-                        .join(", ") || "Chưa cung cấp"}{" "}
-                      ·{" "}
-                      {quickPreviewJob.general.work_postures
-                        .map((p) => WORK_POSTURE_LABELS[p] || p)
-                        .join(", ") || "Chưa cung cấp"}
-                    </div>
-                  </div>
-                  <div className="bi-info-item">
-                    <div className="bi-info-label">Ứng viên</div>
-                    <div className="bi-info-value">
-                      {quickPreviewJob.candidate.gender_label} (
-                      {quickPreviewJob.candidate.age_min ?? 18}–
-                      {quickPreviewJob.candidate.age_max ?? 45} tuổi) ·{" "}
-                      {EDUCATION_REQUIREMENT_LABELS[
-                        quickPreviewJob.candidate.education_requirement
-                      ] || quickPreviewJob.candidate.education_requirement}
-                    </div>
-                  </div>
-                </div>
-                <div className="bi-description-box">
-                  <div className="bi-info-label">Mô tả công việc:</div>
-                  <div className="bi-description-text">
-                    {quickPreviewJob.general.job_description}
-                  </div>
-                </div>
-              </section>
-
-              <section className="bi-detail-section">
-                <div className="bi-section-header">
-                  <h3 className="bi-section-title">
-                    <span className="bi-section-num">02</span>
-                    <span>Thu nhập &amp; Quyền lợi</span>
-                  </h3>
-                  <span className="tag-pill tag-live">
-                    Thu nhập TB:{" "}
-                    {formatRecruitmentPostIncomeRange(
-                      quickPreviewJob.compensation.average_income_min_vnd,
-                      quickPreviewJob.compensation.average_income_max_vnd,
-                    )}
-                  </span>
-                </div>
-                <div className="bi-info-grid">
-                  <div className="bi-info-item">
-                    <div className="bi-info-label">Lương cơ bản</div>
-                    <div className="bi-info-value is-mono">
-                      {formatRecruitmentPostVnd(
-                        quickPreviewJob.compensation.base_salary_vnd,
-                      )}
-                    </div>
-                  </div>
-                  <div className="bi-info-item">
-                    <div className="bi-info-label">Chuyên cần &amp; Phụ cấp</div>
-                    <div className="bi-info-value is-mono">
-                      {formatRecruitmentPostVnd(
-                        quickPreviewJob.compensation.attendance_bonus_vnd,
-                      )}{" "}
-                      ·{" "}
-                      {formatRecruitmentPostVnd(
-                        quickPreviewJob.compensation.living_allowance_vnd,
-                      )}
-                    </div>
-                  </div>
-                  <div className="bi-info-item">
-                    <div className="bi-info-label">Ứng lương</div>
-                    <div className="bi-info-value">
-                      {quickPreviewJob.compensation.salary_advance_available
-                        ? `Có (${formatRecruitmentPostVnd(quickPreviewJob.compensation.salary_advance_amount_vnd)})`
-                        : "Không áp dụng"}
-                    </div>
-                  </div>
-                </div>
-              </section>
-            </div>
-
-            <footer className="modal-footer">
-              <Link
-                href={`/viec-lam/${quickPreviewJob.public_slug}`}
-                prefetch={false}
-                className="card-action-hint"
-              >
-                Mở đầy đủ bảng 8 mức lương ca &amp; hồ sơ →
-              </Link>
-              <div className="modal-footer-ctas">
-                <button
-                  type="button"
-                  data-testid="modal-quick-apply-btn"
-                  className="cta-btn cta-apply"
-                  onClick={() => setQuickApplyJob(quickPreviewJob)}
-                >
-                  Ứng tuyển
-                </button>
-                {contactConfig.tel && (
-                  <a
-                    href={`tel:${contactConfig.tel}`}
-                    className="cta-btn cta-hotline"
-                  >
-                    📞 Gọi {contactConfig.tel}
-                  </a>
-                )}
-                {contactConfig.zalo && (
-                  <a
-                    href={contactConfig.zalo}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="cta-btn cta-zalo"
-                  >
-                    💬 Liên hệ qua Zalo
-                  </a>
-                )}
-                {!contactConfig.tel && !contactConfig.zalo && (
-                  <Link
-                    prefetch={false}
-                    href="/lien-he"
-                    className="cta-btn cta-hotline"
-                  >
-                    Liên hệ tuyển dụng
-                  </Link>
-                )}
-              </div>
-            </footer>
-          </article>
-        </div>
+      {/* 6. LEVEL 3B QUICK-PREVIEW & IN-PLACE FULL-DETAIL MODAL */}
+      {detailModal && (
+        <JobDetailModal
+          job={detailModal.job}
+          mode={detailModal.mode}
+          onShowFull={() =>
+            setDetailModal((prev) =>
+              prev ? { ...prev, mode: "full" } : null,
+            )
+          }
+          onClose={() => setDetailModal(null)}
+          onApply={setQuickApplyJob}
+          disableEscape={Boolean(quickApplyJob)}
+        />
       )}
 
       <QuickApplyModal

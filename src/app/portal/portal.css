@@ -1731,6 +1731,21 @@ html[data-theme="executive-gold"],
   min-width: 0;
 }
 
+.job-card-body-btn {
+  width: 100%;
+  text-align: left;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  cursor: pointer;
+}
+
+.job-card-body-btn:hover .card-main-title,
+.job-card-body:hover .card-main-title {
+  color: var(--hud-primary);
+}
+
 .job-card-body .card-sub-desc {
   margin-bottom: 0;
 }
@@ -2489,6 +2504,56 @@ html[data-theme="executive-gold"],
   border-color: var(--hud-primary-dark);
 }
 
+.cta-detail {
+  background: var(--hud-surface-elevated);
+  border: 1px solid var(--hud-border-strong);
+  color: var(--hud-primary);
+  cursor: pointer;
+}
+
+.cta-detail:hover {
+  background: var(--hud-primary-soft);
+  border-color: var(--hud-primary);
+}
+
+.modal-related-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.modal-related-link {
+  display: block;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--hud-surface-elevated);
+  border: 1px solid var(--hud-border);
+  color: var(--hud-text);
+  font-size: 13px;
+  text-decoration: none;
+  transition: border-color var(--transition-fast), background-color var(--transition-fast);
+}
+
+.modal-related-link:hover {
+  border-color: var(--hud-primary);
+  background: var(--hud-surface-hover);
+}
+
+.jobs-detail-popup-page {
+  min-height: 100svh;
+}
+
+.spatial-shell.spatial-detail-standalone {
+  position: relative;
+  width: 100%;
+  min-height: 100svh;
+  height: auto;
+  overflow: visible;
+}
+
 .detail-apply-bar {
   margin: 0.9rem 0 1.25rem;
   display: flex;
@@ -2841,7 +2906,29 @@ html[data-theme="executive-gold"],
   }
 
   .modal-header {
-    flex-direction: column;
+    flex-direction: row;
+    align-items: flex-start;
+    gap: 12px;
+    padding: 14px 16px;
+  }
+
+  .job-detail-modal {
+    padding: 10px;
+  }
+
+  .modal-glass-card {
+    width: 100%;
+    max-height: 92dvh;
+    border-radius: 16px;
+  }
+
+  .modal-body-content {
+    padding: 14px 16px;
+  }
+
+  .modal-footer {
+    padding: 12px 16px;
+    justify-content: flex-end;
   }
 
   .shift-rates-grid {
