@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { createChangePasswordResponse } from "./change-password-core.ts";
+import { resolveActor } from "./direct-entry-v2.ts";
 
 const SESSION_USER = {
   id: "11111111-1111-1111-1111-111111111111",
@@ -64,6 +65,7 @@ function clientRecorder(overrides = {}) {
         calls.getUser++;
         return getUser();
       },
+      ...(overrides.getClaims ? { getClaims: overrides.getClaims } : {}),
       signInWithPassword: async (input) => {
         calls.signIn++;
         calls.signInArg = input;
@@ -336,4 +338,237 @@ test("change-password: every response carries the auth no-store / nosniff / no-r
   ]) {
     assert.equal(csrf.headers.get(name), expected, `CSRF response missing ${name}=${expected}`);
   }
+});
+
+test("change-password supports hrp@123 currentPassword for partners and calls markPartnerPasswordChanged", async () => {
+  const markedCalls = [];
+  const { client, calls } = clientRecorder({
+    getUser: async () => ({
+      data: { user: { id: SESSION_USER.id, email: "vnd_01@hrpartner.vn" } },
+      error: null,
+    }),
+  });
+  const partnerActor = {
+    auth_subject: SESSION_USER.id,
+    app_user_id: "22222222-2222-4222-8222-222222222222",
+    display_name: "Vendor 01",
+    enabled: true,
+    capabilities: [],
+    scopes: [{ kind: "own", reference: "22222222-2222-4222-8222-222222222222", valid_from: "0001-01-01", valid_to: null }],
+    self_recruiter_suggestion: null,
+    partner_account: {
+      partner_account_id: "33333333-3333-4333-8333-333333333333",
+      partner_kind: "VENDOR",
+      vendor_id: "VND_01",
+      collaborator_id: null,
+      partner_id: "VND_01",
+      partner_display_name: "Vendor 01",
+      partner_active: true,
+      canonical_code: "vnd_01",
+      username: "vnd_01",
+      account_state: "ACTIVE_MUST_CHANGE_PASSWORD",
+      activated_at: "2026-11-28T00:00:00.000Z",
+      must_change_password: true,
+      password_changed_at: null,
+    },
+    session: { provider: "supabase", verification: "getUser", authenticated_at: null },
+  };
+  const response = await createChangePasswordResponse(
+    post({
+      currentPassword: "hrp@123",
+      newPassword: "StrongPartnerPassword1!",
+      confirmPassword: "StrongPartnerPassword1!",
+    }),
+    {
+      createClient: async () => client,
+      now: () => "2026-11-28T01:00:00.000Z",
+      resolveActor: async () => ({ ok: true, actor: partnerActor }),
+      markPartnerPasswordChanged: async (input) => {
+        markedCalls.push(input);
+        return { ok: true };
+      },
+    },
+  );
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { ok: true });
+  assert.deepEqual(calls.signInArg, { email: "vnd_01@hrpartner.vn", password: "hrp@123" });
+  assert.deepEqual(markedCalls, [
+    { auth_subject: SESSION_USER.id, app_user_id: "22222222-2222-4222-8222-222222222222" },
+  ]);
+
+  // Fail closed with 503 if markPartnerPasswordChanged fails
+  const failedMark = await createChangePasswordResponse(
+    post({
+      currentPassword: "hrp@123",
+      newPassword: "StrongPartnerPassword1!",
+      confirmPassword: "StrongPartnerPassword1!",
+    }),
+    {
+      createClient: async () => client,
+      now: () => "2026-11-28T01:00:00.000Z",
+      resolveActor: async () => ({ ok: true, actor: partnerActor }),
+      markPartnerPasswordChanged: async () => ({ ok: false }),
+    },
+  );
+  assert.equal(failedMark.status, 503);
+  assert.deepEqual(await failedMark.json(), { ok: false, code: "AUTH_UNAVAILABLE" });
+});
+
+test("change-password rejects hrp@123 as newPassword and maps ACTOR_PENDING_ACTIVATION to 403 ACCOUNT_PENDING_ACTIVATION", async () => {
+  for (const forbidden of ["hrp@123", " HRP@123 ", "Hrp@123"]) {
+    let created = 0;
+    const res = await createChangePasswordResponse(
+      post({
+        currentPassword: "old-secret-pw",
+        newPassword: forbidden,
+        confirmPassword: forbidden,
+      }),
+      {
+        createClient: async () => {
+          created += 1;
+          return clientRecorder().client;
+        },
+        now: () => "2026-11-28T01:00:00.000Z",
+      },
+    );
+    assert.equal(res.status, 422, forbidden);
+    assert.deepEqual(await res.json(), { ok: false, code: "AUTH_PASSWORD_TOO_WEAK" });
+    assert.equal(created, 0, forbidden);
+  }
+
+  const { client, calls } = clientRecorder();
+  const pendingRes = await createChangePasswordResponse(post(validPayload()), {
+    createClient: async () => client,
+    now: () => "2026-11-28T01:00:00.000Z",
+    resolveActor: async () => ({ ok: false, reason: "ACTOR_PENDING_ACTIVATION" }),
+    repository: { loadByAuthSubject: async () => null },
+  });
+  assert.equal(pendingRes.status, 403);
+  assert.deepEqual(await pendingRes.json(), { ok: false, code: "ACCOUNT_PENDING_ACTIVATION" });
+  assert.equal(calls.signIn, 0);
+  assert.equal(calls.update, 0);
+});
+
+test("change-password verifies per-session session_id and rejects pre-activation sessions even after re-login", async () => {
+  const partnerAuthSubject = "11111111-1111-4111-8111-111111111111";
+  const oldSessionId = "44444444-4444-4444-8444-444444444444";
+  const newSessionId = "55555555-5555-4555-8555-555555555555";
+  const partnerRecord = {
+    auth_subject: partnerAuthSubject,
+    app_user_id: "22222222-2222-4222-8222-222222222222",
+    display_name: "Vendor 01",
+    enabled: true,
+    capabilities: [],
+    recruiter_links: [],
+    teams: [],
+    team_scope_grants: [],
+    all_scope_grants: [],
+    partner_account: {
+      partner_account_id: "33333333-3333-4333-8333-333333333333",
+      partner_kind: "VENDOR",
+      vendor_id: "VND_01",
+      collaborator_id: null,
+      partner_id: "VND_01",
+      partner_display_name: "Vendor 01",
+      partner_active: true,
+      canonical_code: "vnd_01",
+      username: "vnd_01",
+      account_state: "ACTIVE",
+      activated_at: "2026-11-28T10:10:00.000Z",
+      must_change_password: false,
+      password_changed_at: "2026-11-28T10:10:00.000Z",
+    },
+  };
+  const partnerRepo = {
+    loadByAuthSubject: async () => partnerRecord,
+    verifyPartnerSession: async (_auth, sid) =>
+      sid === newSessionId ? { ok: true } : { ok: false, reason: "UNAUTHENTICATED" },
+  };
+
+  // Old pre-activation session_id is STILL rejected even when account last_sign_in_at is AFTER activation!
+  const preActivation = clientRecorder({
+    getUser: async () => ({
+      data: {
+        user: {
+          id: partnerAuthSubject,
+          email: "vnd_01@hrpartner.vn",
+          last_sign_in_at: "2026-11-28T10:15:00.000Z",
+        },
+      },
+      error: null,
+    }),
+    getClaims: async () => ({
+      data: { claims: { sub: partnerAuthSubject, session_id: oldSessionId } },
+      error: null,
+    }),
+  });
+  const preRes = await createChangePasswordResponse(post(validPayload()), {
+    createClient: async () => preActivation.client,
+    now: () => "2026-11-28T10:20:00.000Z",
+    resolveActor,
+    repository: partnerRepo,
+  });
+  assert.equal(preRes.status, 401);
+  assert.deepEqual(await preRes.json(), { ok: false, code: "AUTH_UNAUTHENTICATED" });
+  assert.equal(preActivation.calls.signIn, 0);
+  assert.equal(preActivation.calls.update, 0);
+
+  // Missing session_id claims also fail closed
+  const missingClaims = clientRecorder({
+    getUser: async () => ({
+      data: {
+        user: {
+          id: partnerAuthSubject,
+          email: "vnd_01@hrpartner.vn",
+          last_sign_in_at: "2026-11-28T10:15:00.000Z",
+        },
+      },
+      error: null,
+    }),
+  });
+  const missingClaimsRes = await createChangePasswordResponse(post(validPayload()), {
+    createClient: async () => missingClaims.client,
+    now: () => "2026-11-28T10:20:00.000Z",
+    resolveActor,
+    repository: partnerRepo,
+  });
+  assert.equal(missingClaimsRes.status, 401);
+  assert.deepEqual(await missingClaimsRes.json(), { ok: false, code: "AUTH_UNAUTHENTICATED" });
+
+  // New post-activation session_id succeeds
+  const postActivation = clientRecorder({
+    getUser: async () => ({
+      data: {
+        user: {
+          id: partnerAuthSubject,
+          email: "vnd_01@hrpartner.vn",
+          last_sign_in_at: "2026-11-28T10:15:00.000Z",
+        },
+      },
+      error: null,
+    }),
+    getClaims: async () => ({
+      data: { claims: { sub: partnerAuthSubject, session_id: newSessionId } },
+      error: null,
+    }),
+    signIn: async () => ({
+      data: {
+        user: {
+          id: partnerAuthSubject,
+          email: "vnd_01@hrpartner.vn",
+        },
+      },
+      error: null,
+    }),
+  });
+  const postRes = await createChangePasswordResponse(post(validPayload()), {
+    createClient: async () => postActivation.client,
+    now: () => "2026-11-28T10:20:00.000Z",
+    resolveActor,
+    repository: partnerRepo,
+    markPartnerPasswordChanged: async () => ({ ok: true }),
+  });
+  assert.equal(postRes.status, 200);
+  assert.equal(postActivation.calls.signIn, 1);
+  assert.equal(postActivation.calls.update, 1);
 });

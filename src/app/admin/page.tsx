@@ -6,26 +6,13 @@ import {
   decideAdminAreaAccess,
   resolveAdminLandingPath,
 } from "@/lib/auth/direct-entry-page-access";
-import { hasVendorReferrerManageCapability } from "@/lib/navigation/registry-capability";
-import {
-  resolveActorForRequest,
-  resolveVendorReferrerAccessForRequest,
-} from "@/lib/navigation/resolve-nav-actor";
+import { resolveActorForRequest } from "@/lib/navigation/resolve-nav-actor";
 
 export const dynamic = "force-dynamic";
 
 export default async function AdminPage() {
   const actor = await resolveActorForRequest().catch(() => null);
-  const referrerAccess =
-    actor?.ok && hasVendorReferrerManageCapability(actor.actor)
-      ? await resolveVendorReferrerAccessForRequest().catch(() => ({
-          canManage: false,
-          canViewReport: false,
-        }))
-      : { canManage: false, canViewReport: false };
-  const hasVendorReferrerAccess =
-    referrerAccess.canManage || referrerAccess.canViewReport;
-  const accessDecision = decideAdminAreaAccess({ actor, hasVendorReferrerAccess });
+  const accessDecision = decideAdminAreaAccess({ actor });
   switch (accessDecision) {
     case "REDIRECT_LOGIN":
       redirect("/login?next=/admin");
@@ -38,7 +25,7 @@ export default async function AdminPage() {
     case "NOT_FOUND":
       return <AccessDenied />;
     case "ALLOW": {
-      const target = resolveAdminLandingPath(actor, { hasVendorReferrerAccess });
+      const target = resolveAdminLandingPath(actor);
       if (!target) {
         return <AccessDenied />;
       }

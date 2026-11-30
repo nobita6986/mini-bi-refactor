@@ -2,7 +2,10 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  SAFE_PARTNER_DESTINATIONS,
   authUiErrorMessage,
+  authUiLoginErrorMessage,
+  resolvePostLoginDestination,
   resolveSafeAuthDestination,
 } from "./auth-ui.ts";
 
@@ -34,4 +37,112 @@ test("error-code mapping is sanitized and never echoes raw codes", () => {
   assert.equal(authUiErrorMessage("UNKNOWN_CODE"), authUiErrorMessage("AUTH_UNAVAILABLE"));
   assert.equal(authUiErrorMessage("CSRF_REJECTED"), "Phiên hoặc yêu cầu không hợp lệ. Vui lòng tải lại trang.");
   assert.equal(authUiErrorMessage("CSRF_REJECTED").includes("CSRF_REJECTED"), false);
+
+  for (const code of [
+    "AUTH_LOGIN_MODE_MISMATCH",
+    "AUTH_RATE_LIMITED",
+    "ACCOUNT_PENDING_ACTIVATION",
+    "PARTNER_ACTIVATION_INVALID",
+    "PARTNER_ACTIVATION_IN_PROGRESS",
+    "PARTNER_ACTIVATION_INDETERMINATE",
+    "PARTNER_PASSWORD_INVALID",
+    "PASSWORD_CHANGE_REQUIRED",
+    "PARTNER_FORBIDDEN",
+    "PARTNER_CODE_CONFLICT",
+  ]) {
+    const msg = authUiErrorMessage(code);
+    assert.ok(msg.length > 0, code);
+    assert.equal(msg.includes(code), false, code);
+    assert.notEqual(msg, authUiErrorMessage("AUTH_UNAVAILABLE"), code);
+  }
+  assert.equal(
+    authUiErrorMessage("PARTNER_PASSWORD_INVALID"),
+    "Không được đặt mật khẩu mới trùng mật khẩu khởi tạo mặc định.",
+  );
+  assert.equal(
+    authUiLoginErrorMessage("AUTH_INVALID_CREDENTIALS", "hrp"),
+    "Email hoặc mật khẩu không đúng.",
+  );
+  assert.equal(
+    authUiLoginErrorMessage("AUTH_INVALID_CREDENTIALS", "partner"),
+    "Mã Vendor/CTV hoặc mật khẩu không đúng.",
+  );
+});
+
+test("resolvePostLoginDestination separates BI employees and partner accounts safely", () => {
+  assert.deepEqual(SAFE_PARTNER_DESTINATIONS, [
+    "/partner",
+    "/partner/recruitment",
+    "/partner/workers",
+    "/partner/profile",
+    "/partner/change-password",
+  ]);
+
+  // Regular BI employee stays on BI allowlist
+  assert.equal(resolvePostLoginDestination({ partner_account: undefined }, "/direct-entry"), "/direct-entry");
+  assert.equal(resolvePostLoginDestination({ partner_account: undefined }, "/partner"), "/dashboard");
+  assert.equal(resolvePostLoginDestination({ partner_account: undefined }, "/partner/recruitment"), "/dashboard");
+  assert.equal(resolvePostLoginDestination({ ok: true, actor: {} }, "//evil.example"), "/dashboard");
+
+  // Voluntary password change: even legacy ACTIVE_MUST_CHANGE_PASSWORD routes directly to portal
+  assert.equal(
+    resolvePostLoginDestination(
+      {
+        partner_account: {
+          partner_kind: "VENDOR",
+          account_state: "ACTIVE_MUST_CHANGE_PASSWORD",
+          must_change_password: true,
+        },
+      },
+      "/partner",
+    ),
+    "/partner",
+  );
+  assert.equal(
+    resolvePostLoginDestination(
+      {
+        partner_account: {
+          partner_kind: "VENDOR",
+          account_state: "ACTIVE_MUST_CHANGE_PASSWORD",
+          must_change_password: true,
+        },
+      },
+      null,
+    ),
+    "/partner/recruitment",
+  );
+
+  // Active VENDOR defaults to /partner/recruitment and allows vendor portal destinations
+  const activeVendor = {
+    ok: true,
+    actor: {
+      partner_account: {
+        partner_kind: "VENDOR",
+        account_state: "ACTIVE",
+        must_change_password: false,
+      },
+    },
+  };
+  assert.equal(resolvePostLoginDestination(activeVendor, null), "/partner/recruitment");
+  assert.equal(resolvePostLoginDestination(activeVendor, "/partner/workers?page=2"), "/partner/workers");
+  assert.equal(resolvePostLoginDestination(activeVendor, "/partner/profile"), "/partner/profile");
+  assert.equal(resolvePostLoginDestination(activeVendor, "/dashboard"), "/partner/recruitment");
+
+  // Active COLLABORATOR defaults to /partner/profile and rejects BI/vendor-only/external routes
+  const activeCollab = {
+    actor: {
+      partner_account: {
+        partner_kind: "COLLABORATOR",
+        account_state: "ACTIVE",
+        must_change_password: false,
+      },
+    },
+  };
+  assert.equal(resolvePostLoginDestination(activeCollab, null), "/partner/profile");
+  assert.equal(resolvePostLoginDestination(activeCollab, "/partner/profile?tab=1"), "/partner/profile");
+  assert.equal(resolvePostLoginDestination(activeCollab, "/partner/recruitment"), "/partner/profile");
+  assert.equal(resolvePostLoginDestination(activeCollab, "/partner/workers"), "/partner/profile");
+  assert.equal(resolvePostLoginDestination(activeCollab, "/dashboard"), "/partner/profile");
+  assert.equal(resolvePostLoginDestination(activeCollab, "/direct-entry"), "/partner/profile");
+  assert.equal(resolvePostLoginDestination(activeCollab, "https://evil.example"), "/partner/profile");
 });

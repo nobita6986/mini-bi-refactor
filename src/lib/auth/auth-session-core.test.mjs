@@ -7,6 +7,7 @@ import {
   createAuthLogoutResponse,
   createAuthSessionResponse,
 } from "./auth-session-core.ts";
+import { resolveDirectEntrySession } from "./direct-entry-session-core.ts";
 import { resolveActor } from "./direct-entry-v2.ts";
 // P3-W08A regression matrix: re-registered here so the suite runs as
 // part of the canonical `pnpm test:server` path. The W08A test file
@@ -545,4 +546,397 @@ test("WP10-5: createAuthSessionResponse preserves team/all scope query-date meta
     { kind: "team", reference: teamId, valid_from: queryDate, valid_to: null },
     { kind: "all", reference: "all", valid_from: queryDate, valid_to: null },
   ]);
+});
+
+test("Partner accounts: PENDING_ACTIVATION returns ACCOUNT_PENDING_ACTIVATION & signs out; ACTIVE projects partner_account", async () => {
+  const authSubject = "11111111-1111-4111-8111-111111111111";
+  const appUserId = "22222222-2222-4222-8222-222222222222";
+  const partnerAccountId = "33333333-3333-4333-8333-333333333333";
+
+  const makePartnerRecord = (overrides = {}) => ({
+    auth_subject: authSubject,
+    app_user_id: appUserId,
+    display_name: "Vendor Alpha",
+    enabled: false,
+    capabilities: [],
+    recruiter_links: [],
+    teams: [],
+    team_scope_grants: [],
+    all_scope_grants: [],
+    allowed_worker_tabs: [],
+    effective_grants: [],
+    assigned_roles: [],
+    partner_account: {
+      partner_account_id: partnerAccountId,
+      partner_kind: "VENDOR",
+      vendor_id: "VND_ALPHA",
+      collaborator_id: null,
+      partner_id: "VND_ALPHA",
+      partner_display_name: "Vendor Alpha",
+      partner_active: true,
+      canonical_code: "vnd_alpha",
+      username: "vnd_alpha",
+      account_state: "PENDING_ACTIVATION",
+      activated_at: null,
+      must_change_password: true,
+      password_changed_at: null,
+      ...overrides,
+    },
+  });
+
+    // 1) PENDING_ACTIVATION with active parent -> signs out locally + 403 ACCOUNT_PENDING_ACTIVATION
+  let signOutPending = null;
+  const pendingRes = await createAuthLoginResponse(
+    request("/api/auth/login", { email: "vnd_alpha", password: "hrp@123", login_mode: "partner" }),
+    {
+      ...baseDependencies(),
+      createClient: async () =>
+        successClient({
+          signInWithPassword: async () => ({ data: { user: { id: authSubject } }, error: null }),
+          signOut: async (opts) => {
+            signOutPending = opts;
+            return { error: null };
+          },
+        }),
+      repository: { loadByAuthSubject: async () => makePartnerRecord() },
+      resolveActor,
+      now: () => "2026-11-28T10:00:00.000Z",
+    },
+  );
+  assert.equal(pendingRes.status, 403);
+  assert.deepEqual(signOutPending, { scope: "local" });
+  assert.deepEqual(await pendingRes.json(), { ok: false, code: "ACCOUNT_PENDING_ACTIVATION" });
+
+  // 2) PENDING_ACTIVATION with inactive parent -> generic 403 ACCOUNT_NOT_AVAILABLE
+  let signOutInactive = null;
+  const inactiveRes = await createAuthLoginResponse(
+    request("/api/auth/login", { email: "vnd_alpha", password: "hrp@123", login_mode: "partner" }),
+    {
+      ...baseDependencies(),
+      createClient: async () =>
+        successClient({
+          signInWithPassword: async () => ({ data: { user: { id: authSubject } }, error: null }),
+          signOut: async (opts) => {
+            signOutInactive = opts;
+            return { error: null };
+          },
+        }),
+      repository: { loadByAuthSubject: async () => makePartnerRecord({ partner_active: false }) },
+      resolveActor,
+      now: () => "2026-11-28T10:00:00.000Z",
+    },
+  );
+  assert.equal(inactiveRes.status, 403);
+  assert.deepEqual(signOutInactive, { scope: "local" });
+  assert.deepEqual(await inactiveRes.json(), { ok: false, code: "ACCOUNT_NOT_AVAILABLE" });
+
+  // 3) ACTIVE_MUST_CHANGE_PASSWORD -> 200 with minimal partner_account projection (no auth_subject/email/tokens)
+  const postActivationSessionId = "44444444-4444-4444-8444-444444444444";
+  const preActivationSessionId = "55555555-5555-4555-8555-555555555555";
+  const activeRecord = {
+    ...makePartnerRecord({
+      account_state: "ACTIVE_MUST_CHANGE_PASSWORD",
+      activated_at: "2026-11-28T09:00:00.000Z",
+      must_change_password: true,
+    }),
+    enabled: true,
+  };
+  const partnerRepoWithSessions = (record, validSessions = new Set([postActivationSessionId])) => ({
+    loadByAuthSubject: async () => record,
+    verifyPartnerSession: async (_sub, sid) =>
+      validSessions.has(sid) ? { ok: true } : { ok: false, reason: "UNAUTHENTICATED" },
+  });
+  const activeLogin = await createAuthLoginResponse(
+    request("/api/auth/login", { email: "vnd_alpha", password: "hrp@123", login_mode: "partner" }),
+    {
+      ...baseDependencies(),
+      createClient: async () =>
+        successClient({
+          signInWithPassword: async () => ({
+            data: { user: { id: authSubject }, session: { access_token: "jwt-active" } },
+            error: null,
+          }),
+          getClaims: async (jwt) => {
+            assert.equal(jwt, "jwt-active");
+            return {
+              data: { claims: { sub: authSubject, session_id: postActivationSessionId } },
+              error: null,
+            };
+          },
+        }),
+      repository: partnerRepoWithSessions(activeRecord),
+      resolveActor,
+      now: () => "2026-11-28T10:00:00.000Z",
+    },
+  );
+  assert.equal(activeLogin.status, 200);
+  const loginBody = await activeLogin.json();
+  assert.deepEqual(loginBody, {
+    ok: true,
+    actor: {
+      app_user_id: appUserId,
+      display_name: "Vendor Alpha",
+      capabilities: [],
+      scopes: [{ kind: "own", reference: appUserId, valid_from: "0001-01-01", valid_to: null }],
+      self_recruiter_suggestion: null,
+      partner_account: {
+        partner_kind: "VENDOR",
+        partner_code: "VND_ALPHA",
+        account_state: "ACTIVE_MUST_CHANGE_PASSWORD",
+        must_change_password: true,
+      },
+    },
+  });
+  const serialized = JSON.stringify(loginBody);
+  assert.equal(serialized.includes(authSubject), false);
+  assert.equal(serialized.includes("@hrpartner.vn"), false);
+
+  // 4) Session GET also projects partner_account when present
+  const resolved = await resolveActor({
+    session: {
+      auth_subject: authSubject,
+      provider: "supabase",
+      authenticated_at: null,
+      session_id: postActivationSessionId,
+    },
+    repository: partnerRepoWithSessions(activeRecord),
+    at: "2026-11-28T10:00:00.000Z",
+  });
+  const sessionRes = await createAuthSessionResponse(async () => ({ actor: resolved }));
+  assert.equal(sessionRes.status, 200);
+  assert.deepEqual(await sessionRes.json(), loginBody);
+
+  // 5) Even if enabled === true, PENDING_ACTIVATION or missing activated_at -> ACTOR_PENDING_ACTIVATION
+  for (const overrides of [
+    { account_state: "PENDING_ACTIVATION", activated_at: "2026-11-28T09:00:00.000Z" },
+    { account_state: "ACTIVE", activated_at: null },
+  ]) {
+    const blocked = await resolveActor({
+      session: { auth_subject: authSubject, provider: "supabase", authenticated_at: null },
+      repository: partnerRepoWithSessions({
+        ...makePartnerRecord(overrides),
+        enabled: true,
+      }),
+      at: "2026-11-28T10:00:00.000Z",
+    });
+    assert.deepEqual(blocked, { ok: false, reason: "ACTOR_PENDING_ACTIVATION" });
+  }
+
+  // 6) Per-session verification: pre-activation session_id (even after newer login) -> UNAUTHENTICATED; post-activation succeeds
+  const activatedRecord = {
+    ...makePartnerRecord({
+      account_state: "ACTIVE",
+      activated_at: "2026-11-28T09:00:00.000Z",
+      must_change_password: false,
+      password_changed_at: "2026-11-28T09:00:00.000Z",
+    }),
+    enabled: true,
+  };
+  const preActivation = await resolveActor({
+    session: {
+      auth_subject: authSubject,
+      provider: "supabase",
+      authenticated_at: "2026-11-28T10:00:00.000Z",
+      session_id: preActivationSessionId,
+    },
+    repository: partnerRepoWithSessions(activatedRecord),
+    at: "2026-11-28T10:00:00.000Z",
+  });
+  assert.deepEqual(preActivation, { ok: false, reason: "UNAUTHENTICATED" });
+
+  // Fail closed when session_id or verifyPartnerSession is missing
+  const missingSid = await resolveActor({
+    session: { auth_subject: authSubject, provider: "supabase", authenticated_at: null },
+    repository: partnerRepoWithSessions(activatedRecord),
+    at: "2026-11-28T10:00:00.000Z",
+  });
+  assert.deepEqual(missingSid, { ok: false, reason: "UNAUTHENTICATED" });
+
+  const missingVerifier = await resolveActor({
+    session: {
+      auth_subject: authSubject,
+      provider: "supabase",
+      authenticated_at: null,
+      session_id: postActivationSessionId,
+    },
+    repository: { loadByAuthSubject: async () => activatedRecord },
+    at: "2026-11-28T10:00:00.000Z",
+  });
+  assert.deepEqual(missingVerifier, { ok: false, reason: "UNAUTHENTICATED" });
+
+  const postActivation = await resolveActor({
+    session: {
+      auth_subject: authSubject,
+      provider: "supabase",
+      authenticated_at: "2026-11-28T08:00:00.000Z",
+      session_id: postActivationSessionId,
+    },
+    repository: partnerRepoWithSessions(activatedRecord),
+    at: "2026-11-28T10:00:00.000Z",
+  });
+  assert.equal(postActivation.ok, true);
+
+  // 7) resolveDirectEntrySession reads session_id lazily via getClaims without consulting getSession
+  const resolvedPartnerSession = await resolveDirectEntrySession({
+    createClient: () => ({
+      auth: {
+        getUser: async () => ({
+          data: {
+            user: { id: authSubject, last_sign_in_at: "2026-11-28T10:00:00.123456Z" },
+          },
+          error: null,
+        }),
+        getClaims: async () => ({
+          data: { claims: { sub: authSubject, session_id: postActivationSessionId } },
+          error: null,
+        }),
+      },
+    }),
+    resolveActor,
+    supabaseUrl: "https://example.supabase.co",
+    publishableKey: "anon-key",
+    cookieStore: { getAll: () => [], set: () => {} },
+    repository: partnerRepoWithSessions(activatedRecord),
+    at: "2026-11-28T10:00:00.000Z",
+  });
+  assert.equal(resolvedPartnerSession.actor.ok, true);
+});
+
+test("Login modes: legacy 2-key HRP payload works; invalid/NLĐ login_mode rejected 400; cross-mode mismatch signs out 403; 429 mapped", async () => {
+  const authSubject = "11111111-1111-4111-8111-111111111111";
+  const appUserId = "22222222-2222-4222-8222-222222222222";
+  const partnerAccountId = "33333333-3333-4333-8333-333333333333";
+  const sessionId = "44444444-4444-4444-8444-444444444444";
+
+  for (const invalidBody of [
+    { email: "vnd_alpha", password: "pw", login_mode: "nld" },
+    { email: "vnd_alpha", password: "pw", login_mode: "worker" },
+    { email: "vnd_alpha", password: "pw", login_mode: "" },
+    { email: "vnd_alpha@hrpartner.vn", password: "pw", login_mode: "partner" },
+    { email: "__system_vendor__", password: "pw", login_mode: "partner" },
+  ]) {
+    let clientCalls = 0;
+    const res = await createAuthLoginResponse(request("/api/auth/login", invalidBody), {
+      ...baseDependencies(),
+      createClient: async () => {
+        clientCalls += 1;
+        return successClient();
+      },
+    });
+    assert.equal(res.status, 400);
+    assert.deepEqual(await res.json(), { ok: false, code: "AUTH_REQUEST_INVALID" });
+    assert.equal(clientCalls, 0);
+  }
+
+  // Partner account attempting login with login_mode: "hrp" or legacy 2-key -> 403 AUTH_LOGIN_MODE_MISMATCH + local signOut
+  const activePartnerRecord = {
+    auth_subject: authSubject,
+    app_user_id: appUserId,
+    display_name: "Vendor Alpha",
+    enabled: true,
+    capabilities: [],
+    recruiter_links: [],
+    teams: [],
+    team_scope_grants: [],
+    all_scope_grants: [],
+    allowed_worker_tabs: [],
+    effective_grants: [],
+    assigned_roles: [],
+    partner_account: {
+      partner_account_id: partnerAccountId,
+      partner_kind: "VENDOR",
+      vendor_id: "VND_ALPHA",
+      collaborator_id: null,
+      partner_id: "VND_ALPHA",
+      partner_display_name: "Vendor Alpha",
+      partner_active: true,
+      canonical_code: "vnd_alpha",
+      username: "vnd_alpha",
+      account_state: "ACTIVE",
+      activated_at: "2026-11-28T09:00:00.000Z",
+      must_change_password: false,
+      password_changed_at: null,
+    },
+  };
+  for (const body of [
+    { email: "vnd_alpha", password: "hrp@123" },
+    { email: "vnd_alpha@hrpartner.vn", password: "hrp@123", login_mode: "hrp" },
+  ]) {
+    let signOuts = 0;
+    const res = await createAuthLoginResponse(request("/api/auth/login", body), {
+      ...baseDependencies(),
+      createClient: async () =>
+        successClient({
+          signInWithPassword: async () => ({
+            data: { user: { id: authSubject }, session: { access_token: "jwt-p" } },
+            error: null,
+          }),
+          getClaims: async () => ({
+            data: { claims: { sub: authSubject, session_id: sessionId } },
+            error: null,
+          }),
+          signOut: async (opts) => {
+            assert.deepEqual(opts, { scope: "local" });
+            signOuts += 1;
+            return { error: null };
+          },
+        }),
+      repository: {
+        loadByAuthSubject: async () => activePartnerRecord,
+        verifyPartnerSession: async () => ({ ok: true }),
+      },
+      resolveActor,
+      now: () => "2026-11-28T10:00:00.000Z",
+    });
+    assert.equal(res.status, 403);
+    assert.deepEqual(await res.json(), { ok: false, code: "AUTH_LOGIN_MODE_MISMATCH" });
+    assert.equal(signOuts, 1);
+  }
+
+  // HRP employee attempting login with login_mode: "partner" -> 403 AUTH_LOGIN_MODE_MISMATCH + local signOut
+  let hrpSignOuts = 0;
+  const hrpWrongMode = await createAuthLoginResponse(
+    request("/api/auth/login", { email: "vinhnt.td", password: "secret", login_mode: "partner" }),
+    {
+      ...baseDependencies(),
+      createClient: async () =>
+        successClient({
+          signOut: async (opts) => {
+            assert.deepEqual(opts, { scope: "local" });
+            hrpSignOuts += 1;
+            return { error: null };
+          },
+        }),
+    },
+  );
+  assert.equal(hrpWrongMode.status, 403);
+  assert.deepEqual(await hrpWrongMode.json(), { ok: false, code: "AUTH_LOGIN_MODE_MISMATCH" });
+  assert.equal(hrpSignOuts, 1);
+
+  // HRP login with explicit login_mode: "hrp" -> 200
+  const hrpExplicit = await createAuthLoginResponse(
+    request("/api/auth/login", { email: "user@example.com", password: "secret", login_mode: "hrp" }),
+    {
+      ...baseDependencies(),
+      createClient: async () => successClient(),
+    },
+  );
+  assert.equal(hrpExplicit.status, 200);
+
+  // Supabase 429 rate-limit -> 429 AUTH_RATE_LIMITED
+  const rateLimited = await createAuthLoginResponse(
+    request("/api/auth/login", { email: "vnd_alpha", password: "pw", login_mode: "partner" }),
+    {
+      ...baseDependencies(),
+      createClient: async () =>
+        successClient({
+          signInWithPassword: async () => ({
+            data: { user: null },
+            error: Object.assign(new Error("too many requests"), { status: 429 }),
+          }),
+        }),
+    },
+  );
+  assert.equal(rateLimited.status, 429);
+  assert.deepEqual(await rateLimited.json(), { ok: false, code: "AUTH_RATE_LIMITED" });
 });
