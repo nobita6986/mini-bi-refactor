@@ -9,7 +9,7 @@ import { decidePartnerPortalPageAccess } from "@/lib/partner/portal-access";
 
 export const dynamic = "force-dynamic";
 export const metadata = {
-  title: "Tài chính của tôi — HR Partner",
+  title: "Sổ công nợ — HR Partner",
 };
 
 export default async function PartnerFinancePage() {

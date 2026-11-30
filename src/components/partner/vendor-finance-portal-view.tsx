@@ -558,7 +558,7 @@ export function VendorFinancePortalView() {
     <PageShell dataTestId="partner-finance-portal-page">
       <PageHeader
         eyebrow="Cổng đối tác · Vendor"
-        title="Tài chính của tôi"
+        title="Sổ công nợ"
         description={
           headerMeta ??
           "Theo dõi công nợ phải trả, số dư tạm ứng theo từng sổ dự án, lịch sử giao dịch và báo cáo tài chính theo tháng."

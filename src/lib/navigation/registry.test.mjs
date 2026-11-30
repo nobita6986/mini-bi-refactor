@@ -67,7 +67,6 @@ test("Global IA nav groups enforce Tổng quan → Công việc của tôi → T
         "bulletins",
         "partner-recruitment",
         "partner-workers",
-        "partner-finance",
         "partner-profile",
       ],
     },
@@ -93,7 +92,7 @@ test("Global IA nav groups enforce Tổng quan → Công việc của tôi → T
   ]);
   assert.deepEqual(
     menu.map((item) => item.type === "entry" ? item.entry.id : `group:${item.id}`),
-    ["dashboard", "group:my-work", "group:finance", "group:management"],
+    ["dashboard", "group:my-work", "partner-finance", "group:finance", "group:management"],
   );
   const dashboardOnly = CURRENT_NAV_ENTRIES.filter((entry) => entry.id === "dashboard")
     .map(({ id, label, path, group }) => ({ id, label, path, group }));

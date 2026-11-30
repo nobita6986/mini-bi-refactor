@@ -44,7 +44,7 @@ const {
   salaryAdvanceNavPredicate,
   resolveNavCapabilityPredicate,
 } = cap;
-const { CURRENT_NAV_ENTRIES, filterEntriesForActor, groupNavEntries } = reg;
+const { CURRENT_NAV_ENTRIES, filterEntriesForActor, groupNavEntries, projectNavMenuEntries } = reg;
 
 /** @typedef {{ kind: "own" | "team" | "all" }} NavScope */
 /** @typedef {{ capabilities: readonly string[], scopes: readonly NavScope[] }} NavActorProjection */
@@ -573,15 +573,20 @@ test("Partner portal nav isolation: VENDOR vs COLLABORATOR vs must_change_passwo
   };
 
   for (const viewport of ["desktop", "mobile"]) {
-    assert.deepEqual(
-      filterEntriesForActor({
-        viewport,
-        directEntryEnabled: true,
-        actor: activeVendor,
-        decide: decideFor(activeVendor, viewport),
-      }).map((e) => e.id),
-      ["partner-recruitment", "partner-workers", "partner-finance", "partner-profile"],
-    );
+    const vendorEntries = filterEntriesForActor({
+      viewport,
+      directEntryEnabled: true,
+      actor: activeVendor,
+      decide: decideFor(activeVendor, viewport),
+    });
+    const vendorMenu = groupNavEntries(projectNavMenuEntries(vendorEntries, activeVendor));
+    assert.deepEqual(vendorMenu.map((item) => item.type === "group"
+      ? { group: item.id, children: item.entries.map((entry) => entry.id) }
+      : { id: item.entry.id, label: item.entry.label, path: item.entry.path }
+    ), [
+      { group: "my-work", children: ["partner-recruitment", "partner-workers", "partner-profile"] },
+      { id: "partner-finance", label: "Sổ công nợ", path: "/partner/finance" },
+    ]);
     assert.deepEqual(
       filterEntriesForActor({
         viewport,
