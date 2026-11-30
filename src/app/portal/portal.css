@@ -3242,6 +3242,14 @@ html[data-theme="executive-gold"],
     gap: 8px;
   }
 
+  .skin-picker-wrap {
+    position: static;
+  }
+
+  .skin-picker-menu {
+    right: 12px;
+  }
+
   .fast-2d-view {
     position: static;
     width: calc(100% - var(--portal-contact-right) - var(--portal-contact-size));
