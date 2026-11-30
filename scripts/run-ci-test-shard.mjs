@@ -179,6 +179,7 @@ const TEST_WEIGHTS = {
   "test:collaborators-ctv": 5.0,
   "test:collaborators-integration": 20.0,
   "test:partner-accounts-vendor-portal": 8.0,
+  "test:public-jobs-portal": 2.0,
 };
 
 const target = process.argv[2];

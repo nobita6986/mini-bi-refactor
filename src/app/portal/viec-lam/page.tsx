@@ -1,0 +1,96 @@
+import { parseJobsQuery } from "@/lib/portal/jobs-contract";
+import { listPublicJobsWithMapSummary } from "@/lib/portal/jobs-reader";
+import {
+  SpatialExplorer,
+  type ContactConfig,
+} from "@/components/portal/spatial-explorer";
+import type { TileConfig } from "@/components/portal/spatial-scene";
+
+export const dynamic = "force-dynamic";
+export const metadata = { alternates: { canonical: "/viec-lam" } };
+
+export default async function JobsPage({
+  searchParams,
+}: PageProps<"/portal/viec-lam">) {
+  const entries = await searchParams;
+  const params = new URLSearchParams();
+  for (const [k, v] of Object.entries(entries)) {
+    for (const s of Array.isArray(v) ? v : v === undefined ? [] : [v]) {
+      if (s !== "") params.append(k, s);
+    }
+  }
+
+  const filters = parseJobsQuery(params);
+  if (!filters) {
+    return (
+      <main className="jobs-info">
+        <h1>Bộ lọc chưa hợp lệ</h1>
+        <a href="/viec-lam">Đặt lại bộ lọc</a>
+      </main>
+    );
+  }
+
+  let result;
+  try {
+    result = await listPublicJobsWithMapSummary(filters);
+  } catch {
+    return (
+      <main className="jobs-info">
+        <h1>Chưa tải được việc làm</h1>
+        <p>Vui lòng thử tải lại sau ít phút.</p>
+        <a href={"/viec-lam?" + params}>Thử lại</a>
+      </main>
+    );
+  }
+
+  return (
+    <SpatialExplorer
+      jobs={result.list.items}
+      pagination={result.list.pagination}
+      facets={result.list.facets}
+      mapSummary={result.mapSummary}
+      initialFilters={filters}
+      tileConfig={tileSettings()}
+      contactConfig={contactSettings()}
+    />
+  );
+}
+
+function tileSettings(): TileConfig {
+  const rawOrigin = process.env.PUBLIC_JOBS_TILE_ORIGIN?.trim();
+  const rawCredit = process.env.PUBLIC_JOBS_TILE_ATTRIBUTION?.trim();
+
+  if (rawOrigin !== undefined) {
+    const normalized = rawOrigin.toLowerCase();
+    if (!rawOrigin || normalized === "off" || normalized === "none" || normalized === "disabled") {
+      return null;
+    }
+    if (!rawCredit) return null;
+    try {
+      const u = new URL(rawOrigin);
+      return u.protocol === "https:" && u.origin === rawOrigin
+        ? { origin: u.origin, credit: rawCredit }
+        : null;
+    } catch {
+      return null;
+    }
+  }
+
+  return {
+    origin: "https://server.arcgisonline.com",
+    streetUrlTemplate:
+      "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}",
+    satelliteUrlTemplate:
+      "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+    credit: rawCredit || "© Esri, HERE, Garmin, OpenStreetMap",
+  };
+}
+
+function contactSettings(): ContactConfig {
+  const phone = process.env.PUBLIC_JOBS_APPROVED_HOTLINE;
+  const zalo = process.env.PUBLIC_JOBS_APPROVED_ZALO;
+  const tel = phone && /^\+?[0-9]{9,15}$/.test(phone) ? phone : null;
+  const link =
+    zalo && /^https:\/\/zalo\.me\/[0-9]{9,15}$/.test(zalo) ? zalo : null;
+  return { tel, zalo: link };
+}
