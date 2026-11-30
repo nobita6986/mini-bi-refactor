@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import test from "node:test";
 
 import {
@@ -8,6 +8,7 @@ import {
   decideAttendanceReportPageAccess,
   decidePersonnelCatalogPageAccess,
   decideRecruitmentLocationCatalogPageAccess,
+  decideVendorCatalogPageAccess,
 } from "../../lib/auth/direct-entry-page-access.ts";
 
 function actor(capabilities, scopes = [{ kind: "all", reference: "all" }]) {
@@ -72,12 +73,32 @@ test("both Admin URL surfaces resolve actor server-side and use explicit access 
 test("/admin preserves its server gate then redirects via resolveAdminLandingPath (WP13 M2)", () => {
   const adminPage = readFileSync(new URL("./page.tsx", import.meta.url), "utf8");
   assert.match(adminPage, /resolveActorForRequest\(\)/);
-  assert.match(adminPage, /resolveVendorReferrerAccessForRequest\(\)/);
-  assert.match(adminPage, /decideAdminAreaAccess\(\{\s*actor,\s*hasVendorReferrerAccess\s*\}\)/);
-  assert.match(adminPage, /resolveAdminLandingPath\(actor,\s*\{\s*hasVendorReferrerAccess\s*\}\)/);
+  assert.match(adminPage, /decideAdminAreaAccess\(\{\s*actor\s*\}\)/);
+  assert.match(adminPage, /resolveAdminLandingPath\(actor\)/);
   assert.match(adminPage, /redirect\(target\)/);
   assert.doesNotMatch(adminPage, /useEffect|useRouter/);
   assert.doesNotMatch(adminPage, /<h1[^>]*>Quản trị|Mở danh mục nhân sự|CardHeader|<Card/);
+});
+
+test("retired referrer flow is removed and /admin/catalog/vendors renders VendorCatalogManager with zero tabs", () => {
+  const vendorPage = readFileSync(new URL("./catalog/vendors/page.tsx", import.meta.url), "utf8");
+  assert.match(vendorPage, /decideVendorCatalogPageAccess\(\{\s*actor\s*\}\)/);
+  assert.match(vendorPage, /<VendorCatalogManager \/>/);
+  assert.doesNotMatch(
+    vendorPage,
+    /referrers|referral-report|Gán người giới thiệu|Lượt tuyển qua Vendor|searchParams/,
+  );
+
+  const retiredSegment = ["vendor", "referrals"].join("-");
+  assert.equal(existsSync(new URL(`./${retiredSegment}`, import.meta.url)), false);
+  assert.equal(existsSync(new URL(`../api/admin/${retiredSegment}`, import.meta.url)), false);
+
+  const legacyReferrerToken = ["vendor", "referrer", "manage"].join("_");
+  const formerReferrerOnly = actor([legacyReferrerToken]);
+  assert.equal(decideAdminAreaAccess({ actor: formerReferrerOnly }), "ACCESS_DENIED");
+  assert.equal(decideVendorCatalogPageAccess({ actor: formerReferrerOnly }), "ACCESS_DENIED");
+  assert.equal(decideAdminAreaAccess({ actor: actor([]) }), "ACCESS_DENIED");
+  assert.equal(decideVendorCatalogPageAccess({ actor: actor([]) }), "ACCESS_DENIED");
 });
 
 test("/admin/departments and /admin/departments/[departmentId] require Full Admin (decideAccountAccessPageAccess)", () => {

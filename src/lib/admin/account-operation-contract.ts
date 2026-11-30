@@ -8,6 +8,7 @@
  * message, no password/hash, no email/auth payload ever surfaced.
  */
 import { hasExactKeysWithOptionalReason, projectOptionalActionReason } from "../direct-entry/action-reason.ts";
+import { isForbiddenInitialPartnerPassword } from "../partner/contract.ts";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const LOGIN_ID = /^[a-z0-9][a-z0-9._-]{0,63}$/;
@@ -122,7 +123,8 @@ export function parseResetPassword(body: unknown): Parsed<ResetPasswordRequest> 
     return { ok: false, code: "ACCOUNT_OPERATION_INVALID" };
   }
   if (typeof body.password !== "string" || typeof body.password_confirm !== "string" ||
-      body.password !== body.password_confirm || !passwordBytes(body.password)) {
+      body.password !== body.password_confirm || !passwordBytes(body.password) ||
+      isForbiddenInitialPartnerPassword(body.password)) {
     return { ok: false, code: "ACCOUNT_OPERATION_INVALID" };
   }
   const reason = projectOptionalActionReason(body.reason, REASON_MAX);

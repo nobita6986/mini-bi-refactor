@@ -25,8 +25,14 @@ import {
   type AssignedRoleSummary,
   type Capability,
   type PairedEffectiveGrant,
+  type PartnerKind,
   type WorkerOperationsTabId,
 } from "../auth/direct-entry-v2.ts";
+
+export type NavPartnerAccountProjection = {
+  partner_kind: PartnerKind;
+  must_change_password: boolean;
+};
 
 /** Subset các field mà nav cần từ actor projection. */
 export type NavActorProjection = {
@@ -44,8 +50,8 @@ export type NavActorProjection = {
   hasLeaveAdminAccess?: boolean;
   hasSalaryAdvanceAccess?: boolean;
   hasAttendanceDepartmentHeadAccess?: boolean;
-  hasVendorReferrerAccess?: boolean;
   allowed_worker_tabs?: readonly WorkerOperationsTabId[];
+  partner_account?: NavPartnerAccountProjection | null;
 };
 
 /** Predicate phụ thuộc entry — registry.ts có metadata `capability`. */
@@ -247,12 +253,11 @@ export const attendanceReportNavPredicate: NavCapabilityPredicate = (actor) =>
   attendanceTeamLeaderReportNavPredicate(actor) ||
   attendanceDepartmentHeadReportNavPredicate(actor);
 
-/** Top-level Admin panel shell admits catalog operators, Full Admin, Attendance Report readers (BoD or Team Leader), Worker Edit History readers, or BoD Vendor Referrer managers. */
+/** Top-level Admin panel shell admits catalog operators, Full Admin, Attendance Report readers (BoD or Team Leader), or Worker Edit History readers. */
 export const adminPanelNavPredicate: NavCapabilityPredicate = (actor) =>
   adminAreaNavPredicate(actor) ||
   attendanceReportNavPredicate(actor) ||
-  workerEditHistoryNavPredicate(actor) ||
-  vendorReferrerNavPredicate(actor);
+  workerEditHistoryNavPredicate(actor);
 
 /**
  * P2.5-W06A-R1 / WP8B-1 / WP8C-1: Project Operations authority chinh xac theo DB W02
@@ -558,17 +563,17 @@ export const salaryAdvanceNavPredicate: NavCapabilityPredicate = (actor) =>
   (hasNavAllCapability(actor, "report_analytics_view") &&
     hasNavAllCapability(actor, "report_view"));
 
-/**
- * Vendor Referrer Attribution & BoD Report predicate (`/admin/vendor-referrals` & `/admin/catalog/vendors` referrer UI):
- * Fail-closed: strictly requires server-verified BoD + `vendor_referrer_manage @ ALL` projection (`hasVendorReferrerAccess === true`).
- * Non-BoD System Admin, HR, Accounting, Team Leader, and Employee remain denied even if `vendor_referrer_manage` is present.
- */
-export const vendorReferrerNavPredicate: NavCapabilityPredicate = (actor) =>
-  actor.hasVendorReferrerAccess === true;
+/** Partner Portal predicates: isolated strictly to partner accounts (voluntary password change). */
+export const partnerVendorNavPredicate: NavCapabilityPredicate = (actor) =>
+  Boolean(actor.partner_account && actor.partner_account.partner_kind === "VENDOR");
 
-/** Helper for server shell probe: checks whether actor even holds `vendor_referrer_manage @ ALL`. */
-export const hasVendorReferrerManageCapability: NavCapabilityPredicate = (actor) =>
-  hasNavAllCapability(actor, "vendor_referrer_manage");
+export const partnerPortalNavPredicate: NavCapabilityPredicate = (actor) =>
+  Boolean(actor.partner_account);
+
+const PARTNER_NAV_CAPABILITY_KEYS = new Set([
+  "partner_vendor",
+  "partner_portal",
+]);
 
 /** Bảng ánh xạ `entry.capability` metadata → predicate tương ứng. */
 export const NAV_CAPABILITY_PREDICATES: Readonly<Record<string, NavCapabilityPredicate>> = {
@@ -576,7 +581,6 @@ export const NAV_CAPABILITY_PREDICATES: Readonly<Record<string, NavCapabilityPre
   owner: adminAuthorityNavPredicate,
   admin_area: adminAreaNavPredicate,
   attendance_report: attendanceReportNavPredicate,
-  vendor_referrals: vendorReferrerNavPredicate,
   finance: vendorFinanceNavPredicate,
   leave: leaveManagementNavPredicate,
   leave_admin: leaveAdminNavPredicate,
@@ -594,6 +598,8 @@ export const NAV_CAPABILITY_PREDICATES: Readonly<Record<string, NavCapabilityPre
   work_report_reviews: workReportReviewPredicate,
   work_report_analytics: workReportAnalyticsPredicate,
   workforce_offboarding: workforceOffboardingNavPredicate,
+  partner_vendor: partnerVendorNavPredicate,
+  partner_portal: partnerPortalNavPredicate,
 };
 
 /** Resolver trung tâm — đảm bảo mỗi entry luôn có predicate. */
@@ -622,6 +628,12 @@ export function decideNavEntryVisibility(input: {
   // - capability khác: ẩn cho tới khi actor OK.
   if (input.actor === null) {
     return input.capabilityKey === "any";
+  }
+  // Partner accounts NEVER see BI internal navigation entries.
+  if (input.actor.partner_account) {
+    if (!PARTNER_NAV_CAPABILITY_KEYS.has(input.capabilityKey)) {
+      return false;
+    }
   }
   return resolveNavCapabilityPredicate(input.capabilityKey)(input.actor);
 }
