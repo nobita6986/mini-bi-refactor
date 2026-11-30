@@ -2676,7 +2676,7 @@ describe("Phase 3 — Recruitment Posts UI & Architecture Gate", () => {
     const appShellSrc = readRel("src/components/app-shell/app-shell.tsx");
     assert.match(
       appShellSrc,
-      /recruitmentPostsEnabled && actor !== null \?\s*\(\s*<ApplicationNotificationsControl \/>\s*\)\s*:\s*null/,
+      /recruitmentPostsEnabled && actor !== null && !actor\.partner_account \?\s*\(\s*<ApplicationNotificationsControl \/>\s*\)\s*:\s*null/,
     );
   });
 });
