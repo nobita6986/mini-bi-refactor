@@ -260,8 +260,8 @@ html[data-theme="executive-gold"],
   background: #0a68fe;
 }
 
-.portal-floating-contact-messenger {
-  background: linear-gradient(135deg, #00b2ff, #168aff, #a033ff);
+.portal-floating-contact-facebook {
+  background: #0866ff;
 }
 
 .jobs-portal:has(.job-detail-modal, .quick-apply-modal) .portal-floating-contact {

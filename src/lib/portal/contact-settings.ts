@@ -2,18 +2,16 @@ import "server-only";
 
 import { HRP_COMPANY_PROFILE } from "./company-profile";
 
-function approvedMessengerUrl(value: string | undefined): string | null {
+function approvedSocialUrl(value: string | undefined, hosts: string[]): URL | null {
   if (!value) return null;
   try {
     const url = new URL(value);
-    const allowedHosts = ["m.me", "messenger.com", "www.messenger.com"];
     return url.protocol === "https:" &&
-      allowedHosts.includes(url.hostname) &&
+      hosts.includes(url.hostname) &&
       !url.port &&
       !url.username &&
-      !url.password &&
-      url.pathname !== "/"
-      ? url.href
+      !url.password
+      ? url
       : null;
   } catch {
     return null;
@@ -22,11 +20,19 @@ function approvedMessengerUrl(value: string | undefined): string | null {
 
 export function getPortalContactSettings() {
   const phone = process.env.PUBLIC_JOBS_APPROVED_HOTLINE?.trim() ?? "";
-  const zalo = process.env.PUBLIC_JOBS_APPROVED_ZALO?.trim() ?? "";
+  const zalo = approvedSocialUrl(process.env.PUBLIC_JOBS_APPROVED_ZALO, ["zalo.me"]);
+  const facebook = approvedSocialUrl(process.env.PUBLIC_JOBS_APPROVED_FACEBOOK_PAGE, [
+    "facebook.com", "www.facebook.com", "m.facebook.com",
+  ]);
+  const facebookIsPage = facebook && (
+    (/^\/(?:p\/)?[a-z\d][a-z\d._-]*\/?$/i.test(facebook.pathname) &&
+      !/\.php\/?$/i.test(facebook.pathname)) ||
+    (facebook.pathname === "/profile.php" && /^\d+$/.test(facebook.searchParams.get("id") ?? ""))
+  );
 
   return {
     tel: /^\+?[0-9]{9,15}$/.test(phone) ? phone : HRP_COMPANY_PROFILE.hotlines[1].tel,
-    zalo: /^https:\/\/zalo\.me\/[0-9]{9,15}$/.test(zalo) ? zalo : null,
-    messenger: approvedMessengerUrl(process.env.PUBLIC_JOBS_APPROVED_MESSENGER),
+    zalo: zalo && /^\/[a-z\d][a-z\d._-]*\/?$/i.test(zalo.pathname) ? zalo.href : null,
+    facebook: facebookIsPage ? facebook.href : null,
   };
 }

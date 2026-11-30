@@ -2,7 +2,7 @@ import { Phone } from "lucide-react";
 import { getPortalContactSettings } from "@/lib/portal/contact-settings";
 
 export function FloatingContactActions() {
-  const { tel, zalo, messenger } = getPortalContactSettings();
+  const { tel, zalo, facebook } = getPortalContactSettings();
 
   return (
     <aside className="portal-floating-contact" aria-label="Liên hệ tuyển dụng">
@@ -20,8 +20,8 @@ export function FloatingContactActions() {
           href={zalo}
           target="_blank"
           rel="noopener noreferrer"
-          aria-label="Liên hệ qua Zalo (mở trong thẻ mới)"
-          title="Liên hệ qua Zalo"
+          aria-label="Mở Zalo OA tuyển dụng (mở trong thẻ mới)"
+          title="Zalo OA"
         >
           <svg viewBox="0 0 48 48" aria-hidden="true">
             <rect width="48" height="48" rx="12" fill="white" />
@@ -30,17 +30,17 @@ export function FloatingContactActions() {
           </svg>
         </a>
       )}
-      {messenger && (
+      {facebook && (
         <a
-          className="portal-floating-contact-messenger"
-          href={messenger}
+          className="portal-floating-contact-facebook"
+          href={facebook}
           target="_blank"
           rel="noopener noreferrer"
-          aria-label="Liên hệ qua Messenger (mở trong thẻ mới)"
-          title="Liên hệ qua Messenger"
+          aria-label="Mở Facebook Fanpage tuyển dụng (mở trong thẻ mới)"
+          title="Facebook Fanpage"
         >
-          <svg viewBox="0 0 48 48" aria-hidden="true">
-            <path fill="white" d="M24 7C14.06 7 6 14.46 6 23.67c0 5.25 2.62 9.93 6.72 12.99V43l6.15-3.38c1.64.45 3.36.71 5.13.71 9.94 0 18-7.46 18-16.66S33.94 7 24 7Zm1.79 22.44-4.58-4.89-8.94 4.89 9.83-10.43 4.69 4.89 8.83-4.89-9.83 10.43Z" />
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path fill="currentColor" d="M14 21v-8h3l.5-3H14V8c0-1 .3-2 2-2h1.5V3.3c-.7-.2-1.6-.3-2.4-.3C12.3 3 11 4.7 11 7.5V10H8v3h3v8h3Z" />
           </svg>
         </a>
       )}
