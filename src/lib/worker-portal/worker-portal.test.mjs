@@ -16,6 +16,7 @@ import {
   fetchWorkerPortalEpisodes,
   fetchWorkerPortalProfile,
   fetchWorkerProvisionStatus,
+  submitAdminResetWorkerPassword,
   submitWorkerAccountProvision,
 } from "./client.ts";
 import { decideWorkerPortalPageAccess } from "./portal-access.ts";
@@ -267,4 +268,70 @@ test("decideWorkerPortalPageAccess covers all Wave 1 & Wave 2 access states", ()
     }),
     "ALLOW",
   );
+});
+
+test("submitAdminResetWorkerPassword handles success, replay, indeterminate 409, validation, 403 and 404", async () => {
+  const accountId = "99000000-0000-4000-8000-000000000001";
+  const body = {
+    new_password: "new-password-1234",
+    new_password_confirm: "new-password-1234",
+    reason: null,
+    idempotency_key: "reset-idem-001",
+  };
+  const dto = {
+    worker_account_id: accountId,
+    app_user_id: "88000000-0000-4000-8000-000000000001",
+    cccd_masked: "********0034",
+    cccd_last4: "0034",
+    account_state: "ACTIVE",
+    session_revoked_before: "2026-12-01T15:00:00Z",
+    version: 3,
+  };
+
+  const ok = await submitAdminResetWorkerPassword(accountId, body, async (url, init) => {
+    assert.equal(url, `/api/admin/worker-accounts/${accountId}/reset-password`);
+    assert.equal(init.method, "POST");
+    return Response.json({ ok: true, replayed: false, reset: dto }, { status: 200 });
+  });
+  assert.equal(ok.ok, true);
+  if (ok.ok) {
+    assert.equal(ok.data.replayed, false);
+    assert.equal(ok.data.cccd_masked, "********0034");
+  }
+
+  const replayed = await submitAdminResetWorkerPassword(accountId, body, async () =>
+    Response.json({ ok: true, replayed: true, reset: dto }, { status: 200 }),
+  );
+  assert.equal(replayed.ok, true);
+  if (replayed.ok) assert.equal(replayed.data.replayed, true);
+
+  const indeterminate = await submitAdminResetWorkerPassword(accountId, body, async () =>
+    Response.json(
+      { ok: false, code: "WORKER_PROVISION_INDETERMINATE", message: "pending reconciliation" },
+      { status: 409 },
+    ),
+  );
+  assert.equal(indeterminate.ok, false);
+  if (!indeterminate.ok) assert.equal(indeterminate.kind, "indeterminate");
+
+  const validation = await submitAdminResetWorkerPassword(accountId, body, async () =>
+    Response.json({ ok: false, code: "WORKER_PASSWORD_INVALID", message: "mismatch" }, { status: 400 }),
+  );
+  assert.equal(validation.ok, false);
+  if (!validation.ok) {
+    assert.equal(validation.kind, "error");
+    assert.equal(validation.code, "WORKER_PASSWORD_INVALID");
+  }
+
+  const forbidden = await submitAdminResetWorkerPassword(accountId, body, async () =>
+    Response.json({ ok: false, code: "ADMIN_FORBIDDEN" }, { status: 403 }),
+  );
+  assert.equal(forbidden.ok, false);
+  if (!forbidden.ok) assert.equal(forbidden.kind, "forbidden");
+
+  const disabled = await submitAdminResetWorkerPassword(accountId, body, async () =>
+    Response.json({ ok: false, code: "NOT_FOUND" }, { status: 404 }),
+  );
+  assert.equal(disabled.ok, false);
+  if (!disabled.ok) assert.equal(disabled.kind, "disabled");
 });

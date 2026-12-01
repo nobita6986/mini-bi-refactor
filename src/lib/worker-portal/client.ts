@@ -55,6 +55,24 @@ export type WorkerProvisionRequestPayload = {
   idempotency_key: string;
 };
 
+export type WorkerAdminResetPasswordRequestPayload = {
+  new_password: string;
+  new_password_confirm: string;
+  reason?: string | null;
+  idempotency_key: string;
+};
+
+export type WorkerAdminResetPasswordResponseDto = {
+  replayed: boolean;
+  worker_account_id: string;
+  app_user_id: string;
+  cccd_masked: string;
+  cccd_last4: string;
+  account_state: WorkerAccountState;
+  session_revoked_before: string;
+  version: number;
+};
+
 export type WorkerPortalFetch = (
   url: string,
   init: RequestInit,
@@ -108,6 +126,13 @@ export type WorkerPortalClientFailure =
   | {
       ok: false;
       kind: "invalid_cccd";
+      code: string;
+      status: number;
+      message: string;
+    }
+  | {
+      ok: false;
+      kind: "indeterminate";
       code: string;
       status: number;
       message: string;
@@ -259,6 +284,9 @@ function classifyFailure(
     }
     if (code === "WORKER_ACCOUNT_LOCKED") {
       return { ok: false, kind: "account_locked", code, status, message };
+    }
+    if (code === "WORKER_PROVISION_INDETERMINATE") {
+      return { ok: false, kind: "indeterminate", code, status, message };
     }
   }
   if (status === 400 && code === "WORKER_CCCD_INVALID") {
@@ -800,6 +828,68 @@ export async function submitWorkerAccountProvision(
       }),
     },
     projectWorkerProvisionResponse,
+    fetchFn,
+  );
+}
+
+export function projectWorkerAdminResetPasswordResponse(
+  raw: unknown,
+): WorkerAdminResetPasswordResponseDto | null {
+  if (!isRecord(raw) || raw.ok !== true || !isRecord(raw.reset)) return null;
+  const r = raw.reset;
+  const worker_account_id = readString(r.worker_account_id);
+  const app_user_id = readString(r.app_user_id);
+  const cccd_masked = readString(r.cccd_masked);
+  const cccd_last4 = readString(r.cccd_last4);
+  const account_state = readAccountState(r.account_state);
+  const session_revoked_before = readString(r.session_revoked_before);
+  const version = readPosInt(r.version);
+  if (
+    !worker_account_id ||
+    !app_user_id ||
+    !cccd_masked ||
+    !cccd_last4 ||
+    !account_state ||
+    !session_revoked_before ||
+    version === null
+  ) {
+    return null;
+  }
+  return {
+    replayed: raw.replayed === true,
+    worker_account_id,
+    app_user_id,
+    cccd_masked: sanitizeWorkerSensitiveText(cccd_masked),
+    cccd_last4,
+    account_state,
+    session_revoked_before,
+    version,
+  };
+}
+
+export async function submitAdminResetWorkerPassword(
+  workerAccountId: string,
+  body: WorkerAdminResetPasswordRequestPayload,
+  fetchFn: WorkerPortalFetch = defaultFetch,
+): Promise<WorkerPortalClientResult<WorkerAdminResetPasswordResponseDto>> {
+  return performWorkerRequest(
+    `/api/admin/worker-accounts/${encodeURIComponent(workerAccountId)}/reset-password`,
+    {
+      method: "POST",
+      credentials: "same-origin",
+      cache: "no-store",
+      headers: {
+        "Content-Type": "application/json",
+        "Idempotency-Key": body.idempotency_key,
+      },
+      body: JSON.stringify({
+        new_password: body.new_password,
+        new_password_confirm: body.new_password_confirm,
+        reason: body.reason ?? null,
+        idempotency_key: body.idempotency_key,
+      }),
+    },
+    projectWorkerAdminResetPasswordResponse,
     fetchFn,
   );
 }

@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useId, useState } from "react";
-import { CheckCircle2, Lock, RefreshCw, ShieldAlert, UserPlus } from "lucide-react";
+import { useEffect, useId, useRef, useState } from "react";
+import { CheckCircle2, Eye, EyeOff, KeyRound, Lock, RefreshCw, ShieldAlert, UserPlus } from "lucide-react";
+import { Dialog } from "radix-ui";
 
 import { Alert } from "@/components/ui/alert";
 import { StatusBadge, type BadgeTone } from "@/components/ui/badge";
@@ -11,6 +12,7 @@ import type { WorkerDirectoryRow } from "@/lib/direct-entry/worker-directory-con
 import { newIdempotencyKey } from "@/lib/direct-entry/project-operations-model";
 import {
   fetchWorkerProvisionStatus,
+  submitAdminResetWorkerPassword,
   submitWorkerAccountProvision,
   type WorkerAccountState,
   type WorkerEntryAccountStatusDto,
@@ -84,20 +86,40 @@ function mapStatusLoadResult(
 export function WorkerAccountQuickCreate({
   row,
   className,
+  canResetPassword = false,
   onCreated,
+  onResetPassword,
 }: {
   row: Pick<WorkerDirectoryRow, "entry_id" | "entry_version" | "display_name" | "worker_account_state">;
   className: string;
+  canResetPassword?: boolean;
   onCreated: (entryId: string) => void;
+  onResetPassword?: (row: Pick<WorkerDirectoryRow, "entry_id" | "entry_version" | "display_name">, opener: HTMLElement | null) => void;
 }) {
   const notify = useNotify();
   const [submitting, setSubmitting] = useState(false);
   const state = row.worker_account_state;
   if (state === undefined) return null;
 
-  const label = state === "MISSING_CCCD" ? "Thiếu CCCD"
-    : state === "EXISTS" ? "Đã có tài khoản"
-      : submitting ? "Đang tạo…" : "Tạo tài khoản đăng nhập";
+  if (state === "EXISTS") {
+    if (!canResetPassword) return null;
+    const resetLabel = "Đặt lại mật khẩu";
+    return (
+      <button
+        type="button"
+        className={className}
+        data-account-action="reset-password"
+        aria-label={`${resetLabel} — ${row.display_name}`}
+        onClick={(event) => onResetPassword?.(row, event.currentTarget)}
+      >
+        {resetLabel}
+      </button>
+    );
+  }
+
+  const label = state === "MISSING_CCCD"
+    ? "Thiếu CCCD"
+    : submitting ? "Đang tạo…" : "Tạo tài khoản đăng nhập";
 
   async function createAccount() {
     if (submitting || state !== "AVAILABLE") return;
@@ -128,12 +150,345 @@ export function WorkerAccountQuickCreate({
       type="button"
       className={className}
       disabled={state !== "AVAILABLE" || submitting}
+      data-account-action={state === "MISSING_CCCD" ? "missing-cccd" : "provision"}
       aria-label={`${label} — ${row.display_name}`}
       title={state === "AVAILABLE" ? "Tự đối chiếu CCCD trước khi tạo tài khoản" : undefined}
       onClick={() => void createAccount()}
     >
       {label}
     </button>
+  );
+}
+
+export function WorkerAccountResetPasswordDialog({
+  row,
+  openerRef,
+  onOpenChange,
+  onSuccess,
+}: {
+  row: Pick<WorkerDirectoryRow, "entry_id" | "entry_version" | "display_name"> | null;
+  openerRef?: { current: HTMLElement | null };
+  onOpenChange: (open: boolean) => void;
+  onSuccess?: (entryId: string) => void;
+}) {
+  const notify = useNotify();
+  const titleId = useId();
+  const descId = useId();
+  const newPasswordId = useId();
+  const confirmPasswordId = useId();
+
+  const [loadState, setLoadState] = useState<LoadState>({ kind: "loading" });
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [showNew, setShowNew] = useState(false);
+  const [showConfirm, setShowConfirm] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [indeterminateMsg, setIndeterminateMsg] = useState<string | null>(null);
+  const idempotencyKeyRef = useRef<string | null>(null);
+
+  const entryId = row?.entry_id ?? null;
+
+  useEffect(() => {
+    if (!entryId) return;
+    let cancelled = false;
+    idempotencyKeyRef.current = null;
+
+    void fetchWorkerProvisionStatus(entryId).then((res) => {
+      if (cancelled) return;
+      setLoadState(mapStatusLoadResult(res));
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [entryId]);
+
+  const activeStatus = loadState.kind === "ready" ? loadState.status : null;
+  const linkedAccount =
+    activeStatus &&
+    activeStatus.entry_linked &&
+    activeStatus.existing_account &&
+    activeStatus.links.some(
+      (link) =>
+        link.link_state === "VERIFIED" &&
+        link.worker_account_id === activeStatus.existing_account?.worker_account_id,
+    )
+      ? activeStatus.existing_account
+      : null;
+
+  async function handleSubmit(event: React.FormEvent) {
+    event.preventDefault();
+    if (!row || !linkedAccount || submitting) return;
+
+    setErrorMsg(null);
+    setIndeterminateMsg(null);
+
+    if (newPassword.length < 8) {
+      setErrorMsg("Mật khẩu mới phải có ít nhất 8 ký tự.");
+      return;
+    }
+    if (new TextEncoder().encode(newPassword).length > 1024) {
+      setErrorMsg("Mật khẩu mới không được vượt quá 1024 byte.");
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setErrorMsg("Xác nhận mật khẩu mới không khớp.");
+      return;
+    }
+
+    const idempotencyKey = idempotencyKeyRef.current ?? newIdempotencyKey();
+    idempotencyKeyRef.current = idempotencyKey;
+    setSubmitting(true);
+
+    const res = await submitAdminResetWorkerPassword(linkedAccount.worker_account_id, {
+      new_password: newPassword,
+      new_password_confirm: confirmPassword,
+      reason: null,
+      idempotency_key: idempotencyKey,
+    });
+
+    setSubmitting(false);
+
+    if (res.ok) {
+      idempotencyKeyRef.current = null;
+      setNewPassword("");
+      setConfirmPassword("");
+      notify.success({
+        title: res.data.replayed
+          ? "Đã xác nhận hoàn tất đặt lại mật khẩu và thu hồi phiên đăng nhập cũ."
+          : "Đã đặt lại mật khẩu tài khoản NLĐ và thu hồi phiên đăng nhập cũ.",
+      });
+      onSuccess?.(row.entry_id);
+      onOpenChange(false);
+      return;
+    }
+
+    if (res.kind === "indeterminate") {
+      // Keep the same idempotency_key so retrying reconciles the pending Auth reset safely.
+      setIndeterminateMsg(
+        "Lần đặt lại mật khẩu trước chưa được xác nhận hoàn tất nên tài khoản đang tạm khóa đối soát. Bấm Đặt lại mật khẩu lại để đối soát trạng thái thực tế.",
+      );
+      return;
+    }
+
+    const isRetryableFailure =
+      res.kind === "network_error" || (res.kind === "error" && res.status >= 500);
+    if (!isRetryableFailure) {
+      idempotencyKeyRef.current = null;
+    }
+    setErrorMsg(sanitizeWorkerSensitiveText(res.message));
+  }
+
+  return (
+    <Dialog.Root
+      open={row !== null}
+      onOpenChange={(open) => {
+        if (!open && !submitting) onOpenChange(false);
+      }}
+    >
+      <Dialog.Portal>
+        <Dialog.Overlay className={styles.drawerOverlay} data-ui-overlay-motion="true" />
+        {row ? (
+          <Dialog.Content
+            className="fixed left-1/2 top-1/2 z-50 w-[calc(100vw-2rem)] max-w-md -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-2xl border border-border border-t-2 border-t-primary bg-surface p-5 text-foreground shadow-[var(--shadow-dialog)] outline-none"
+            data-testid="worker-reset-password-dialog"
+            aria-labelledby={titleId}
+            aria-describedby={descId}
+            onCloseAutoFocus={(event) => {
+              if (openerRef?.current && openerRef.current.isConnected) {
+                event.preventDefault();
+                openerRef.current.focus();
+              }
+            }}
+          >
+            <div className="flex items-start justify-between gap-3 border-b border-border/70 pb-3">
+              <div>
+                <Dialog.Title id={titleId} className="flex items-center gap-2 text-base font-semibold text-[var(--navy)]">
+                  <KeyRound className="h-4 w-4 text-primary" aria-hidden />
+                  Đặt lại mật khẩu tài khoản NLĐ
+                </Dialog.Title>
+                <Dialog.Description id={descId} className="mt-1 text-xs text-muted">
+                  Hồ sơ: <strong className="text-foreground">{sanitizeWorkerSensitiveText(row.display_name)}</strong>
+                </Dialog.Description>
+              </div>
+              <Dialog.Close asChild>
+                <button
+                  type="button"
+                  className={styles.secondaryButton}
+                  disabled={submitting}
+                >
+                  Đóng
+                </button>
+              </Dialog.Close>
+            </div>
+
+            <div className="mt-4 space-y-3">
+              {loadState.kind === "loading" ? (
+                <p role="status" className={styles.documentStatus}>
+                  Đang kiểm tra liên kết tài khoản NLĐ…
+                </p>
+              ) : null}
+
+              {loadState.kind === "forbidden" ? (
+                <Alert tone="warning" role="alert" title="Không đủ quyền thao tác">
+                  <p>Chỉ Quản trị viên hệ thống mới được đặt lại mật khẩu tài khoản NLĐ.</p>
+                </Alert>
+              ) : null}
+
+              {loadState.kind === "session_expired" ? (
+                <Alert tone="warning" role="alert" title="Phiên đăng nhập đã hết hạn">
+                  <p>{loadState.message}</p>
+                </Alert>
+              ) : null}
+
+              {loadState.kind === "error" || loadState.kind === "disabled" ? (
+                <Alert tone="error" role="alert" title="Không tải được liên kết tài khoản NLĐ">
+                  <p>{loadState.kind === "disabled" ? "Tính năng Cổng Người lao động hiện đang tắt." : loadState.message}</p>
+                </Alert>
+              ) : null}
+
+              {loadState.kind === "ready" && !linkedAccount ? (
+                <Alert tone="warning" role="alert" title="Hồ sơ chưa gắn tài khoản NLĐ xác minh">
+                  <p>Không xác nhận được tài khoản NLĐ gắn hợp lệ với hồ sơ này nên chưa thể đặt lại mật khẩu.</p>
+                </Alert>
+              ) : null}
+
+              {loadState.kind === "ready" && linkedAccount ? (
+                <form className="space-y-3" onSubmit={(e) => void handleSubmit(e)}>
+                  <div className="flex flex-wrap items-center gap-2 rounded-lg border border-border/70 bg-surface-muted/60 px-3 py-2 text-xs">
+                    <StatusBadge tone={ACCOUNT_STATE_BADGES[linkedAccount.account_state].tone} dot>
+                      {ACCOUNT_STATE_BADGES[linkedAccount.account_state].label}
+                    </StatusBadge>
+                    <span className="font-mono text-muted">
+                      CCCD: {maskWorkerCccdClient(linkedAccount.cccd_masked) ?? "********"}
+                    </span>
+                  </div>
+
+                  {linkedAccount.account_state === "PROVISIONING" && !indeterminateMsg ? (
+                    <Alert
+                      tone="warning"
+                      role="status"
+                      title="Tài khoản đang chờ đối soát"
+                    >
+                      <p>Tài khoản đang chờ đối soát trạng thái trước đó. Hệ thống sẽ đối soát lại khi gửi yêu cầu.</p>
+                    </Alert>
+                  ) : null}
+
+                  {indeterminateMsg ? (
+                    <div data-testid="worker-reset-indeterminate">
+                      <Alert
+                        tone="warning"
+                        role="alert"
+                        title="Đang chờ đối soát lần đặt lại trước"
+                      >
+                        <p>{indeterminateMsg}</p>
+                      </Alert>
+                    </div>
+                  ) : null}
+
+                  {errorMsg ? (
+                    <Alert tone="error" role="alert" title="Không đặt lại được mật khẩu">
+                      <p>{errorMsg}</p>
+                    </Alert>
+                  ) : null}
+
+                  <div className="space-y-1.5">
+                    <label htmlFor={newPasswordId} className="block text-sm font-medium text-foreground">
+                      Mật khẩu mới
+                    </label>
+                    <div className="relative">
+                      <input
+                        id={newPasswordId}
+                        type={showNew ? "text" : "password"}
+                        autoComplete="new-password"
+                        required
+                        minLength={8}
+                        disabled={submitting}
+                        value={newPassword}
+                        onChange={(e) => {
+                          setNewPassword(e.target.value);
+                          setErrorMsg(null);
+                          setIndeterminateMsg(null);
+                          idempotencyKeyRef.current = null;
+                        }}
+                        placeholder="Ít nhất 8 ký tự"
+                        className="min-h-11 sm:min-h-10 w-full rounded-lg border border-border bg-surface px-3 pr-10 text-base sm:text-sm text-foreground outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-ring/40"
+                      />
+                      <button
+                        type="button"
+                        aria-label={showNew ? "Ẩn mật khẩu mới" : "Hiện mật khẩu mới"}
+                        className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1 text-muted hover:text-foreground"
+                        onClick={() => setShowNew((v) => !v)}
+                      >
+                        {showNew ? <EyeOff className="h-4 w-4" aria-hidden /> : <Eye className="h-4 w-4" aria-hidden />}
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label htmlFor={confirmPasswordId} className="block text-sm font-medium text-foreground">
+                      Xác nhận mật khẩu mới
+                    </label>
+                    <div className="relative">
+                      <input
+                        id={confirmPasswordId}
+                        type={showConfirm ? "text" : "password"}
+                        autoComplete="new-password"
+                        required
+                        minLength={8}
+                        disabled={submitting}
+                        value={confirmPassword}
+                        onChange={(e) => {
+                          setConfirmPassword(e.target.value);
+                          setErrorMsg(null);
+                          setIndeterminateMsg(null);
+                          idempotencyKeyRef.current = null;
+                        }}
+                        placeholder="Nhập lại mật khẩu mới"
+                        className="min-h-11 sm:min-h-10 w-full rounded-lg border border-border bg-surface px-3 pr-10 text-base sm:text-sm text-foreground outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-ring/40"
+                      />
+                      <button
+                        type="button"
+                        aria-label={showConfirm ? "Ẩn xác nhận mật khẩu mới" : "Hiện xác nhận mật khẩu mới"}
+                        className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1 text-muted hover:text-foreground"
+                        onClick={() => setShowConfirm((v) => !v)}
+                      >
+                        {showConfirm ? <EyeOff className="h-4 w-4" aria-hidden /> : <Eye className="h-4 w-4" aria-hidden />}
+                      </button>
+                    </div>
+                  </div>
+
+                  <p className="text-xs text-muted">
+                    Đặt lại mật khẩu thành công sẽ thu hồi mọi phiên đăng nhập cũ của tài khoản NLĐ.
+                  </p>
+
+                  <div className="flex items-center justify-end gap-2 border-t border-border/70 pt-3">
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      disabled={submitting}
+                      onClick={() => onOpenChange(false)}
+                    >
+                      Hủy
+                    </Button>
+                    <Button
+                      type="submit"
+                      variant="primary"
+                      size="sm"
+                      disabled={submitting}
+                    >
+                      {submitting ? "Đang đặt lại…" : "Đặt lại mật khẩu"}
+                    </Button>
+                  </div>
+                </form>
+              ) : null}
+            </div>
+          </Dialog.Content>
+        ) : null}
+      </Dialog.Portal>
+    </Dialog.Root>
   );
 }
 

@@ -10,6 +10,7 @@ import {
 } from "@/lib/auth/direct-entry-v2";
 import { canExportAllWorkers, canExportWorkers } from "@/lib/direct-entry/worker-export-ui-model";
 import {
+  adminSecurityNavPredicate,
   canReadWorkerDirectoryCatalog,
   resolveAllowedWorkerOperationsTabs,
   workerOperationsAllScopePredicate,
@@ -67,6 +68,8 @@ export default async function WorkerOperationsPage() {
       const canExport = canExportWorkers(actorProjection);
       const canExportAll = canExportAllWorkers(projection);
       const workerPortalEnabled = isWorkerPortalEnabled(process.env.WORKER_PORTAL_ENABLED);
+      const canResetWorkerPassword =
+        workerPortalEnabled && projection !== null && adminSecurityNavPredicate(projection);
       return (
         <WorkerOperations
           allowedTabs={allowedTabs}
@@ -77,6 +80,7 @@ export default async function WorkerOperationsPage() {
           canExportAll={canExportAll}
           actor={actorProjection}
           workerPortalEnabled={workerPortalEnabled}
+          canResetWorkerPassword={canResetWorkerPassword}
         />
       );
     }

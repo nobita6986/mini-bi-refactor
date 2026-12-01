@@ -369,6 +369,7 @@ function installHarness() {
     if (request === "react/jsx-runtime") return { jsx, jsxs: jsx, Fragment: "Fragment" };
     if (request === "server-only") return {};
     if (request === "lucide-react") return uiModuleProxy("lucide-react");
+    if (request === "radix-ui") return { Dialog: uiModuleProxy("radix-ui") };
     if (request.endsWith(".css")) return cssProxy;
     if (request.startsWith("@/components/ui/")) return uiModuleProxy(request);
     if (request.startsWith("@/")) {
@@ -404,7 +405,11 @@ function restoreHarness() {
 }
 
 installHarness();
-const { WorkerAccountProvisionControl, WorkerAccountQuickCreate } = Module.createRequire(
+const {
+  WorkerAccountProvisionControl,
+  WorkerAccountQuickCreate,
+  WorkerAccountResetPasswordDialog,
+} = Module.createRequire(
   path.join(repoRoot, "package.json"),
 )("./src/components/direct-entry/worker-account-provision-control.tsx");
 const { WORKER_PORTAL_UI_FIXTURES } = Module.createRequire(
@@ -868,5 +873,182 @@ test("NLD Wave 1: tắt WORKER_PORTAL_ENABLED ẩn hoàn toàn thao tác tạo t
   const handle = mount(WorkerAccountProvisionControl, baseProps());
   await handle.flush();
   assert.equal(textOf(handle.tree).trim(), "");
+  handle.unmount();
+});
+
+test("NLĐ: cột Thao tác ẩn Đã có tài khoản, hiện Đặt lại mật khẩu cho Full Admin và giữ nút tạo trong Xem chi tiết", () => {
+  const row = {
+    entry_id: baseProps().entryId,
+    entry_version: 5,
+    display_name: "Nguyễn Văn A",
+    worker_account_state: "EXISTS",
+  };
+  const nonAdmin = mount(WorkerAccountQuickCreate, {
+    row,
+    className: "btn",
+    canResetPassword: false,
+    onCreated: () => {},
+  });
+  assert.equal(nonAdmin.tree, null);
+  nonAdmin.unmount();
+
+  let clickedOpener = null;
+  let clickedRow = null;
+  const admin = mount(WorkerAccountQuickCreate, {
+    row,
+    className: "btn",
+    canResetPassword: true,
+    onCreated: () => {},
+    onResetPassword: (r, opener) => {
+      clickedRow = r;
+      clickedOpener = opener;
+    },
+  });
+  assert.equal(textOf(admin.tree), "Đặt lại mật khẩu");
+  assert.equal(admin.tree.props["data-account-action"], "reset-password");
+  const fakeOpener = { isConnected: true };
+  admin.tree.props.onClick({ currentTarget: fakeOpener });
+  assert.equal(clickedRow?.entry_id, row.entry_id);
+  assert.equal(clickedOpener, fakeOpener);
+  admin.unmount();
+
+  const quickCreateSlice = provisionControlSource.slice(
+    provisionControlSource.indexOf("export function WorkerAccountQuickCreate"),
+    provisionControlSource.indexOf("export function WorkerAccountResetPasswordDialog"),
+  );
+  assert.ok(quickCreateSlice.length > 0);
+  assert.doesNotMatch(quickCreateSlice, /Đã có tài khoản/);
+  assert.match(dialog, /<WorkerAccountProvisionControl/);
+  assert.match(operations, /canResetWorkerPassword/);
+  assert.match(operations, /cccd_locked === true/);
+  assert.match(operations, /CCCD là tên đăng nhập tài khoản NLĐ/);
+});
+
+test("NLĐ: WorkerAccountResetPasswordDialog tải chi tiết lười, chặn hồ sơ chưa gắn, giữ idempotency_key qua 409/lỗi mạng và đặt lại thành công", async () => {
+  const row = {
+    entry_id: baseProps().entryId,
+    entry_version: 5,
+    display_name: "Nguyễn Văn Reset",
+  };
+
+  // 1) Ho so da co tai khoan nhung CHUA gan link VERIFIED voi entry -> khong hien form dat lai mat khau
+  globalThis.fetch = async (url) => {
+    assert.equal(url, `/api/direct-entry/entries/${row.entry_id}/worker-account`);
+    return Response.json(
+      { ok: true, status: WORKER_PORTAL_UI_FIXTURES.statusAlreadyCreatedUnlinked },
+      { status: 200 },
+    );
+  };
+  const unlinked = mount(WorkerAccountResetPasswordDialog, {
+    row,
+    onOpenChange: () => {},
+  });
+  await unlinked.flush();
+  assert.match(textOf(unlinked.tree), /Hồ sơ chưa gắn tài khoản NLĐ xác minh/);
+  assert.equal(
+    collectNodes(unlinked.tree).find((n) => n.type === "form"),
+    undefined,
+  );
+  unlinked.unmount();
+
+  // 2) Da gan tai khoan VERIFIED -> validation < 8 ky tu, 409 indeterminate giu nguyen idempotency_key,
+  //    network_error giu nguyen idempotency_key, retry 200 thanh cong & dong dialog.
+  const statusFixture = WORKER_PORTAL_UI_FIXTURES.statusAlreadyLinked;
+  const resetAccountId = statusFixture.existing_account.worker_account_id;
+  const postedResetBodies = [];
+  let resetStep = 0;
+
+  globalThis.fetch = async (url, init) => {
+    if (url === `/api/direct-entry/entries/${row.entry_id}/worker-account`) {
+      return Response.json({ ok: true, status: statusFixture }, { status: 200 });
+    }
+    if (url === `/api/admin/worker-accounts/${resetAccountId}/reset-password`) {
+      assert.equal(init.method, "POST");
+      const parsedBody = JSON.parse(init.body);
+      postedResetBodies.push(parsedBody);
+      resetStep += 1;
+      if (resetStep === 1) {
+        return Response.json(
+          { ok: false, code: "WORKER_PROVISION_INDETERMINATE", message: "pending" },
+          { status: 409 },
+        );
+      }
+      if (resetStep === 2) {
+        throw new Error("socket hang up");
+      }
+      return Response.json(
+        {
+          ok: true,
+          replayed: true,
+          reset: {
+            worker_account_id: resetAccountId,
+            app_user_id: "88000000-0000-4000-8000-000000000001",
+            cccd_masked: statusFixture.existing_account.cccd_masked,
+            cccd_last4: statusFixture.existing_account.cccd_last4,
+            account_state: "ACTIVE",
+            session_revoked_before: "2026-12-01T15:30:00Z",
+            version: 2,
+          },
+        },
+        { status: 200 },
+      );
+    }
+    throw new Error(`Unexpected fetch URL: ${url}`);
+  };
+
+  let closed = false;
+  let successEntryId = null;
+  const handle = mount(WorkerAccountResetPasswordDialog, {
+    row,
+    onSuccess: (id) => {
+      successEntryId = id;
+    },
+    onOpenChange: (open) => {
+      if (!open) closed = true;
+    },
+  });
+  await handle.flush();
+
+  const inputs = () => collectNodes(handle.tree).filter((n) => n.type === "input");
+  const form = () => collectNodes(handle.tree).find((n) => n.type === "form");
+  assert.equal(inputs().length, 2);
+
+  // Client validation: < 8 chars
+  inputs()[0].props.onChange({ target: { value: "short" } });
+  inputs()[1].props.onChange({ target: { value: "short" } });
+  await handle.flush();
+  await form().props.onSubmit({ preventDefault: () => {} });
+  await handle.flush();
+  assert.equal(postedResetBodies.length, 0);
+  assert.match(textOf(handle.tree), /ít nhất 8 ký tự/i);
+
+  // Valid passwords -> 1st attempt gets 409 WORKER_PROVISION_INDETERMINATE
+  inputs()[0].props.onChange({ target: { value: "MatKhauMoi@2026" } });
+  inputs()[1].props.onChange({ target: { value: "MatKhauMoi@2026" } });
+  await handle.flush();
+  await form().props.onSubmit({ preventDefault: () => {} });
+  await handle.flush();
+  assert.equal(postedResetBodies.length, 1);
+  assert.ok(
+    collectNodes(handle.tree).find(
+      (n) => n.props?.["data-testid"] === "worker-reset-indeterminate",
+    ),
+  );
+
+  // 2nd attempt gets network_error -> retains SAME idempotency_key
+  await form().props.onSubmit({ preventDefault: () => {} });
+  await handle.flush();
+  assert.equal(postedResetBodies.length, 2);
+  assert.equal(postedResetBodies[1].idempotency_key, postedResetBodies[0].idempotency_key);
+
+  // 3rd attempt returns 200 replayed: true -> closes dialog with revocation toast
+  await form().props.onSubmit({ preventDefault: () => {} });
+  await handle.flush();
+  assert.equal(postedResetBodies.length, 3);
+  assert.equal(postedResetBodies[2].idempotency_key, postedResetBodies[0].idempotency_key);
+  assert.equal(successEntryId, row.entry_id);
+  assert.equal(closed, true);
+  assert.equal(notifications.success.length, 1);
+  assert.match(notifications.success[0].title, /thu hồi phiên đăng nhập cũ/);
   handle.unmount();
 });

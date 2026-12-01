@@ -229,3 +229,16 @@ test("page projection enforces scope, page size and cursor consistency", () => {
       { scope: "managed", page_size: 1 }),
     null, "a page may never carry more rows than the requested page size");
 });
+
+test("optional cccd_locked preserves boolean or rejects invalid types", () => {
+  const lockedRow = projectWorkerDirectoryRow({ ...row, cccd_locked: true });
+  assert.equal(lockedRow?.cccd_locked, true);
+
+  const unlockedRow = projectWorkerDirectoryRow({ ...row, cccd_locked: false });
+  assert.equal(unlockedRow?.cccd_locked, false);
+
+  const omittedRow = projectWorkerDirectoryRow(row);
+  assert.equal("cccd_locked" in omittedRow, false);
+
+  assert.equal(projectWorkerDirectoryRow({ ...row, cccd_locked: "true" }), null);
+});
