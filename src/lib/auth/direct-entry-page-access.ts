@@ -18,8 +18,10 @@ import {
   attendanceReportNavPredicate,
   changeRequestsNavPredicate,
   directEntryNavPredicate,
+  externalAccountProvisionerNavPredicate,
   projectAdminNavPredicate,
   recruitmentLocationCatalogNavPredicate,
+  vendorCatalogNavPredicate,
   workReportAnalyticsPredicate,
   workReportAssignmentPredicate,
   workReportTemplateManagePredicate,
@@ -51,6 +53,9 @@ function decideCapabilityPageAccess(input: {
     }
     return "TEMPORARY_UNAVAILABLE";
   }
+  if (actor.actor.partner_account || actor.actor.worker_account) {
+    return "ACCESS_DENIED";
+  }
   return input.allowed(actor.actor) ? "ALLOW" : "ACCESS_DENIED";
 }
 
@@ -67,6 +72,7 @@ export function decideAdminAreaAccess(input: {
 export type AdminLandingPath =
   | "/admin/organization/persons"
   | "/admin/catalog/personnel"
+  | "/admin/catalog/vendors"
   | "/admin/attendance"
   | "/admin/worker-edit-history";
 
@@ -76,15 +82,17 @@ export type AdminLandingPath =
  * redirect loops — every target URL's page gate matches the predicate that chose it):
  * 1) Full Admin -> `/admin/organization/persons`
  * 2) Catalog / HR Operator -> `/admin/catalog/personnel`
- * 3) Attendance Report viewer (BoD / Team Leader / Department Head) -> `/admin/attendance`
- * 4) `worker_edit_history_view`-only -> `/admin/worker-edit-history`
+ * 3) External Account Provisioner -> `/admin/catalog/vendors`
+ * 4) Attendance Report viewer (BoD / Team Leader / Department Head) -> `/admin/attendance`
+ * 5) `worker_edit_history_view`-only -> `/admin/worker-edit-history`
  */
 export function resolveAdminLandingPath(
   actor: ActorResolution | null,
 ): AdminLandingPath | null {
-  if (!actor?.ok) return null;
+  if (!actor?.ok || actor.actor.partner_account || actor.actor.worker_account) return null;
   if (adminSecurityNavPredicate(actor.actor)) return "/admin/organization/persons";
   if (adminAreaNavPredicate(actor.actor)) return "/admin/catalog/personnel";
+  if (externalAccountProvisionerNavPredicate(actor.actor)) return "/admin/catalog/vendors";
   if (attendanceReportNavPredicate(actor.actor)) return "/admin/attendance";
   if (workerEditHistoryNavPredicate(actor.actor)) return "/admin/worker-edit-history";
   return null;
@@ -110,13 +118,13 @@ export function decideTeamCatalogPageAccess(input: {
   });
 }
 
-/** Separate direct-URL gate for the implemented Vendor catalog page (admits catalog operators and Full Admin). */
+/** Separate direct-URL gate for the implemented Vendor catalog page (admits catalog operators, Full Admin, and external account provisioners). */
 export function decideVendorCatalogPageAccess(input: {
   actor: ActorResolution | null;
 }): DirectEntryPageDecision {
   return decideCapabilityPageAccess({
     actor: input.actor,
-    allowed: adminAreaNavPredicate,
+    allowed: vendorCatalogNavPredicate,
   });
 }
 
@@ -457,7 +465,7 @@ export function decideChangeRequestsPageAccess(input: {
  * API/RPC (#87) quyet dinh lai.
  */
 export function canViewDuplicateCccdReport(actor: ActorResolution | null): boolean {
-  return actor !== null && actor.ok;
+  return actor !== null && actor.ok && !actor.actor.partner_account && !actor.actor.worker_account;
 }
 
 /**
@@ -466,7 +474,7 @@ export function canViewDuplicateCccdReport(actor: ActorResolution | null): boole
  * (bao gồm cả hồ sơ do chính mình tạo); quyền dòng thực tế do API và RPC PostgreSQL kiểm tra độc lập.
  */
 export function canViewCccdReviewReport(actor: ActorResolution | null): boolean {
-  return actor !== null && actor.ok;
+  return actor !== null && actor.ok && !actor.actor.partner_account && !actor.actor.worker_account;
 }
 
 /**

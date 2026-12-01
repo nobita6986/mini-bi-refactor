@@ -2567,3 +2567,195 @@ test("12. Admin rotate & deactivate preserve slow-Auth activation lock until Aut
   assert.equal(remoteReleases[0].outcome, "AUTH_CONFIRMED_FINISHED");
   assert.equal(remoteReleases[0].claim_id, remoteClaimId);
 });
+
+test("9. Worker 4-way isolation & non-admin shared external provisioning access", async () => {
+  const workerActor = {
+    auth_subject: "12121212-1212-4121-8121-121212121212",
+    app_user_id: "13131313-1313-4131-8131-131313131313",
+    display_name: "Worker Portal User",
+    enabled: true,
+    capabilities: [],
+    scopes: [{ kind: "own", reference: "13131313-1313-4131-8131-131313131313", valid_from: "0001-01-01", valid_to: null }],
+    effective_grants: [],
+    self_recruiter_suggestion: null,
+    worker_account: {
+      worker_account_id: "14141414-1414-4141-8141-141414141414",
+      cccd_masked: "********1234",
+      cccd_last4: "1234",
+      account_state: "ACTIVE",
+      activated_at: "2026-12-01T00:00:00Z",
+      must_change_password: true,
+      password_changed_at: null,
+      verified_episode_count: 1,
+    },
+    session: { provider: "supabase", verification: "getUser", authenticated_at: null },
+  };
+  const workerSession = async () => ({ actor: { ok: true, actor: workerActor }, response_headers: {} });
+
+  // Worker rejected on Partner admin & portal surfaces
+  assert.equal(
+    (await handleAdminPartnerConflicts(jsonReq("/api/admin/partners/conflicts"), "true", {
+      resolveSession: workerSession,
+      repository: makeStubRepo(),
+    })).status,
+    403,
+  );
+  assert.equal(
+    (await handleAdminProvisionPartner(
+      jsonReq("/api/admin/partners/vendor/V1/provision", "POST", { idempotency_key: "k-w-deny" }),
+      "vendor",
+      "V1",
+      "true",
+      {
+        resolveSession: workerSession,
+        repository: makeStubRepo(),
+        auth: {
+          createAuthAccount: async () => ({ kind: "created", auth_subject: UUID_VENDOR_AUTH }),
+          findAuthUserByLoginId: async () => ({ kind: "missing" }),
+          readAuthUserProvenance: async () => ({ kind: "match" }),
+        },
+      },
+    )).status,
+    403,
+  );
+  assert.equal(
+    (await handleGetPartnerProfile(jsonReq("/api/partner/profile"), "true", {
+      resolveSession: workerSession,
+      repository: makeStubRepo(),
+    })).status,
+    403,
+  );
+  assert.equal(
+    (await handleGetPartnerRecruitmentSummary(jsonReq("/api/partner/recruitment/summary"), "true", {
+      resolveSession: workerSession,
+      repository: makeStubRepo(),
+    })).status,
+    403,
+  );
+  assert.equal(
+    (await handleGetPartnerWorkers(jsonReq("/api/partner/workers"), "true", {
+      resolveSession: workerSession,
+      repository: makeStubRepo(),
+    })).status,
+    403,
+  );
+
+  // Worker rejected on all internal BI API surfaces
+  assert.equal(
+    (await createDirectEntrySessionResponse("true", workerSession)).status,
+    403,
+  );
+  assert.equal(
+    (await handleBulletinMobileFeed(jsonReq("/api/bulletins"), "true", {
+      resolveSession: workerSession,
+      repository: {},
+    })).status,
+    403,
+  );
+  assert.equal(
+    (await getAttendanceTime(
+      jsonReq("/api/attendance/time"),
+      {
+        ATTENDANCE_ENABLED: "true",
+        ATTENDANCE_TIME_TOKEN_SECRET: "att-worker-isolation-test-secret-0123456789abcdef",
+        SUPABASE_SECRET_KEY: "sb-secret-distinct-key-for-test",
+      },
+      {
+        resolveSession: workerSession,
+      },
+    )).status,
+    403,
+  );
+  assert.equal(
+    (await handleGetMyLeaveSummary(jsonReq("/api/leave/summary"), "true", {
+      resolveSession: workerSession,
+      repository: {},
+    })).status,
+    403,
+  );
+  assert.equal(
+    (await handleRecruitmentPostList(jsonReq("/api/recruitment-posts"), "true", {
+      resolveSession: workerSession,
+      repository: {},
+    })).status,
+    403,
+  );
+  assert.equal(
+    (await handleGetSalaryAdvanceContext(jsonReq("/api/salary-advances/context"), "true", {
+      resolveSession: workerSession,
+      repository: {},
+    })).status,
+    403,
+  );
+  assert.equal(
+    (await listMyWorkReportObligations(
+      jsonReq("/api/work-reports/obligations"),
+      "true",
+      {
+        resolveSession: workerSession,
+        repository: {},
+      },
+    )).status,
+    403,
+  );
+
+  // Reporting route handlers also deny worker_account !== undefined
+  for (const routeRel of [
+    "../../app/api/reporting/detailed-matrix/route.ts",
+    "../../app/api/reporting/team-drill-down/route.ts",
+    "../../app/api/reporting/team-report/route.ts",
+    "../../app/api/reporting/workforce-deep/route.ts",
+  ]) {
+    const source = readFileSync(new URL(routeRel, import.meta.url), "utf8");
+    assert.match(source, /guard\.actor\.worker_account !== undefined/);
+  }
+
+  // Non-admin with vendor_account_provision / worker_account_provision passes handleAdminPartnerConflicts & handleAdminProvisionPartner cleanly
+  const nonAdminProvisionerSession = async () => ({
+    actor: {
+      ok: true,
+      actor: {
+        auth_subject: UUID_BI_AUTH,
+        app_user_id: UUID_BI_APP,
+        display_name: "HR Provisioner",
+        enabled: true,
+        capabilities: ["worker_account_provision", "vendor_account_provision"],
+        scopes: [{ kind: "all", reference: "all", valid_from: "2026-01-01", valid_to: null }],
+        effective_grants: [
+          { capability: "worker_account_provision", scope_kind: "ALL", scope_id: null, source_type: "DIRECT_GRANT", source_id: null },
+          { capability: "vendor_account_provision", scope_kind: "ALL", scope_id: null, source_type: "DIRECT_GRANT", source_id: null },
+        ],
+        self_recruiter_suggestion: null,
+        session: { provider: "supabase", verification: "getUser", authenticated_at: null },
+      },
+    },
+    response_headers: {},
+  });
+
+  const conflictRes = await handleAdminPartnerConflicts(
+    jsonReq("/api/admin/partners/conflicts"),
+    "true",
+    { resolveSession: nonAdminProvisionerSession, repository: makeStubRepo() },
+  );
+  assert.equal(conflictRes.status, 200);
+
+  const provisionRes = await handleAdminProvisionPartner(
+    jsonReq("/api/admin/partners/vendor/V1/provision", "POST", {
+      reason: "HR provisioner grants Vendor portal access",
+      idempotency_key: "k-non-admin-prov",
+    }),
+    "vendor",
+    "V1",
+    "true",
+    {
+      resolveSession: nonAdminProvisionerSession,
+      repository: makeStubRepo(),
+      auth: {
+        createAuthAccount: async () => ({ kind: "created", auth_subject: UUID_VENDOR_AUTH }),
+        findAuthUserByLoginId: async () => ({ kind: "missing" }),
+        readAuthUserProvenance: async () => ({ kind: "match" }),
+      },
+    },
+  );
+  assert.equal(provisionRes.status, 200);
+});

@@ -14,6 +14,7 @@ const MAX_BODY_BYTES = 4096;
 const MAX_PASSWORD_BYTES = 1024;
 const PARTNER_LOGIN_CODE_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 const PARTNER_RESERVED_CODE = "__system_vendor__";
+const WORKER_CCCD_PATTERN = /^[0-9]{12}$/;
 const NO_STORE_HEADERS = {
   "Cache-Control": "private, no-store",
   "Pragma": "no-cache",
@@ -23,7 +24,7 @@ const NO_STORE_HEADERS = {
 };
 const emailSchema = z.email().max(254);
 
-export type LoginMode = "hrp" | "partner";
+export type LoginMode = "hrp" | "partner" | "worker";
 
 type User = { id: string };
 
@@ -54,6 +55,7 @@ export type AuthDependencies = {
     at: string;
   }): Promise<ActorResolution>;
   now(): string;
+  workerPortalEnabled?: boolean;
 };
 
 function json(body: unknown, status: number): Response {
@@ -66,7 +68,7 @@ function failure(code: string, status: number): Response {
 
 function actorProjection(actor: DirectEntryActor) {
   // P2.5-HF-R5: display_name is the only identity field added for the header.
-  // Email, auth_subject, login metadata, and raw effective_grants are never projected.
+  // Email, auth_subject, login metadata, raw CCCD, and raw effective_grants are never projected.
   const base = {
     app_user_id: actor.app_user_id,
     display_name: actor.display_name,
@@ -74,6 +76,18 @@ function actorProjection(actor: DirectEntryActor) {
     scopes: projectClientScopes(actor),
     self_recruiter_suggestion: actor.self_recruiter_suggestion,
   };
+  if (actor.worker_account) {
+    return {
+      ...base,
+      worker_account: {
+        cccd_masked: actor.worker_account.cccd_masked,
+        cccd_last4: actor.worker_account.cccd_last4,
+        account_state: actor.worker_account.account_state,
+        must_change_password: actor.worker_account.must_change_password,
+        verified_episode_count: actor.worker_account.verified_episode_count,
+      },
+    };
+  }
   if (!actor.partner_account) {
     return base;
   }
@@ -129,9 +143,11 @@ async function readBoundedJson(request: Request): Promise<unknown | null> {
   }
 }
 
-function projectCredentials(
-  value: unknown,
-): { email: string; password: string; loginMode: LoginMode } | null {
+type ProjectedCredentials =
+  | { kind: "email"; email: string; password: string; loginMode: "hrp" | "partner" }
+  | { kind: "worker"; cccd: string; password: string; loginMode: "worker" };
+
+function projectCredentials(value: unknown): ProjectedCredentials | null {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
   const record = value as Record<string, unknown>;
   const keys = Object.keys(record);
@@ -148,10 +164,29 @@ function projectCredentials(
 
   let loginMode: LoginMode = "hrp";
   if (hasLoginMode) {
-    if (record.login_mode !== "hrp" && record.login_mode !== "partner") {
+    if (
+      record.login_mode !== "hrp" &&
+      record.login_mode !== "partner" &&
+      record.login_mode !== "worker"
+    ) {
       return null;
     }
     loginMode = record.login_mode;
+  }
+
+  if (
+    record.password.length === 0 ||
+    new TextEncoder().encode(record.password).byteLength > MAX_PASSWORD_BYTES
+  ) {
+    return null;
+  }
+
+  if (loginMode === "worker") {
+    const cccd = record.email.trim();
+    if (!WORKER_CCCD_PATTERN.test(cccd)) {
+      return null;
+    }
+    return { kind: "worker", cccd, password: record.password, loginMode: "worker" };
   }
 
   const identifier = record.email.trim().toLowerCase();
@@ -167,14 +202,10 @@ function projectCredentials(
       : identifier;
   }
 
-  if (
-    !emailSchema.safeParse(email).success ||
-    record.password.length === 0 ||
-    new TextEncoder().encode(record.password).byteLength > MAX_PASSWORD_BYTES
-  ) {
+  if (!emailSchema.safeParse(email).success) {
     return null;
   }
-  return { email, password: record.password, loginMode };
+  return { kind: "email", email, password: record.password, loginMode };
 }
 
 function isRateLimitRejection(error: unknown): boolean {
@@ -215,9 +246,42 @@ export async function createAuthLoginResponse(
   if (!credentials) return failure("AUTH_REQUEST_INVALID", 400);
 
   try {
+    let loginEmail: string;
+    if (credentials.kind === "worker") {
+      if (dependencies.workerPortalEnabled !== true) {
+        return failure("WORKER_PORTAL_DISABLED", 403);
+      }
+      if (typeof dependencies.repository.resolveWorkerLoginIdentifier !== "function") {
+        return failure("AUTH_UNAVAILABLE", 503);
+      }
+      const identifier = await dependencies.repository.resolveWorkerLoginIdentifier(
+        credentials.cccd,
+      );
+      if (!identifier.ok) {
+        if (identifier.reason === "LOCKED") {
+          return failure("ACCOUNT_NOT_AVAILABLE", 403);
+        }
+        if (identifier.reason === "UNAVAILABLE") {
+          return failure("AUTH_UNAVAILABLE", 503);
+        }
+        return failure("AUTH_INVALID_CREDENTIALS", 401);
+      }
+      if (identifier.account_state === "PROVISIONING") {
+        return failure("AUTH_INVALID_CREDENTIALS", 401);
+      }
+      if (
+        !PARTNER_LOGIN_CODE_PATTERN.test(identifier.internal_login_code)
+      ) {
+        return failure("AUTH_INVALID_CREDENTIALS", 401);
+      }
+      loginEmail = `${identifier.internal_login_code}@hrpartner.vn`;
+    } else {
+      loginEmail = credentials.email;
+    }
+
     const client = await dependencies.createClient();
     const signedIn = await client.auth.signInWithPassword({
-      email: credentials.email,
+      email: loginEmail,
       password: credentials.password,
     });
     if (signedIn.error) {
@@ -247,9 +311,11 @@ export async function createAuthLoginResponse(
         : failure("ACCOUNT_NOT_AVAILABLE", 403);
     }
     const isPartnerActor = Boolean(actor.actor.partner_account);
+    const isWorkerActor = Boolean(actor.actor.worker_account);
     if (
-      (credentials.loginMode === "hrp" && isPartnerActor) ||
-      (credentials.loginMode === "partner" && !isPartnerActor)
+      (credentials.loginMode === "hrp" && (isPartnerActor || isWorkerActor)) ||
+      (credentials.loginMode === "partner" && (!isPartnerActor || isWorkerActor)) ||
+      (credentials.loginMode === "worker" && (!isWorkerActor || isPartnerActor))
     ) {
       const signedOut = await client.auth.signOut({ scope: "local" });
       if (signedOut.error) return failure("AUTH_UNAVAILABLE", 503);

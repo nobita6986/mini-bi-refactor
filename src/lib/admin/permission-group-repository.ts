@@ -3,17 +3,22 @@ import "server-only";
 import { createServiceSupabaseClient } from "../supabase/server.ts";
 import {
   PERMISSION_GROUP_ERROR_CODES,
+  projectAccountDirectCapabilitiesResponse,
+  projectAccountDirectCapabilityMutationResponse,
   projectAccountGroupsResponse,
   projectGroupMemberAssignResponse,
   projectGroupMemberRemoveResponse,
   projectGroupMutationResponse,
   projectListGroupsResponse,
+  type AccountDirectCapabilitiesResponse,
+  type AccountDirectCapabilityMutationResult,
   type AccountGroupsResponse,
   type GroupMemberAssignResult,
   type GroupMemberRemoveResult,
   type ListPermissionGroupsResponse,
   type ParsedAssignGroupMemberBody,
   type ParsedCreateGroupBody,
+  type ParsedDirectCapabilityMutationBody,
   type ParsedListGroupsQuery,
   type ParsedRemoveGroupMemberBody,
   type ParsedUpdateGroupBody,
@@ -79,6 +84,24 @@ export type PermissionGroupRepository = {
     idempotencyKey: string,
     requestHash: string,
   ): Promise<RepoResult<GroupMemberRemoveResult>>;
+  listAccountDirectCapabilities?(
+    actor: { auth_subject: string; app_user_id: string },
+    accountRef: string,
+  ): Promise<RepoResult<AccountDirectCapabilitiesResponse>>;
+  grantDirectCapability?(
+    actor: { auth_subject: string; app_user_id: string },
+    accountRef: string,
+    body: ParsedDirectCapabilityMutationBody,
+    idempotencyKey: string,
+    requestHash: string,
+  ): Promise<RepoResult<AccountDirectCapabilityMutationResult>>;
+  revokeDirectCapability?(
+    actor: { auth_subject: string; app_user_id: string },
+    accountRef: string,
+    body: ParsedDirectCapabilityMutationBody,
+    idempotencyKey: string,
+    requestHash: string,
+  ): Promise<RepoResult<AccountDirectCapabilityMutationResult>>;
 };
 
 const KNOWN_ERROR_SET = new Set<string>(PERMISSION_GROUP_ERROR_CODES);
@@ -263,6 +286,62 @@ export function createServicePermissionGroupRepository(
         });
         if (res.error) return { ok: false, ...classifyRpcError(res.error) };
         const projected = projectGroupMemberRemoveResponse(res.data);
+        if (!projected) return { ok: false, code: "AUTHZ_UNAVAILABLE" };
+        return { ok: true, data: projected };
+      } catch {
+        return { ok: false, code: "AUTHZ_UNAVAILABLE" };
+      }
+    },
+
+    async listAccountDirectCapabilities(actor, accountRef) {
+      try {
+        const res = await callRpc("direct_entry_authz_list_account_direct_capabilities_admin", {
+          p_auth_subject: actor.auth_subject,
+          p_actor_app_user_id: actor.app_user_id,
+          p_target_app_user_id: accountRef,
+        });
+        if (res.error) return { ok: false, ...classifyRpcError(res.error) };
+        const projected = projectAccountDirectCapabilitiesResponse(res.data);
+        if (!projected) return { ok: false, code: "AUTHZ_UNAVAILABLE" };
+        return { ok: true, data: projected };
+      } catch {
+        return { ok: false, code: "AUTHZ_UNAVAILABLE" };
+      }
+    },
+
+    async grantDirectCapability(actor, accountRef, body, idempotencyKey, requestHash) {
+      try {
+        const res = await callRpc("direct_entry_authz_grant_direct_capability_admin", {
+          p_auth_subject: actor.auth_subject,
+          p_actor_app_user_id: actor.app_user_id,
+          p_target_app_user_id: accountRef,
+          p_capability: body.capability,
+          p_reason: body.reason,
+          p_idempotency_key: idempotencyKey,
+          p_request_hash: requestHash,
+        });
+        if (res.error) return { ok: false, ...classifyRpcError(res.error) };
+        const projected = projectAccountDirectCapabilityMutationResponse(res.data);
+        if (!projected) return { ok: false, code: "AUTHZ_UNAVAILABLE" };
+        return { ok: true, data: projected };
+      } catch {
+        return { ok: false, code: "AUTHZ_UNAVAILABLE" };
+      }
+    },
+
+    async revokeDirectCapability(actor, accountRef, body, idempotencyKey, requestHash) {
+      try {
+        const res = await callRpc("direct_entry_authz_revoke_direct_capability_admin", {
+          p_auth_subject: actor.auth_subject,
+          p_actor_app_user_id: actor.app_user_id,
+          p_target_app_user_id: accountRef,
+          p_capability: body.capability,
+          p_reason: body.reason,
+          p_idempotency_key: idempotencyKey,
+          p_request_hash: requestHash,
+        });
+        if (res.error) return { ok: false, ...classifyRpcError(res.error) };
+        const projected = projectAccountDirectCapabilityMutationResponse(res.data);
         if (!projected) return { ok: false, code: "AUTHZ_UNAVAILABLE" };
         return { ok: true, data: projected };
       } catch {

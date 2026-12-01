@@ -11,6 +11,7 @@ import {
 import {
   parseAssignGroupMemberBody,
   parseCreateGroupBody,
+  parseDirectCapabilityMutationBody,
   parseListGroupsQuery,
   parseRemoveGroupMemberBody,
   parseUpdateGroupBody,
@@ -347,4 +348,121 @@ export async function removeAccountGroupAdmin(
   );
   if (!res.ok) return groupError(res.code, res.current_version);
   return noStoreJson({ ok: true, membership: res.data }, 200);
+}
+
+export async function listAccountDirectCapabilitiesAdmin(
+  request: Request,
+  accountRef: string,
+  enabledFlag: string | undefined,
+  dependencies: PermissionGroupApiDependencies,
+): Promise<Response> {
+  const gate = featureGate(enabledFlag);
+  if (gate) return gate;
+  if (hasDisallowedAuthorityHeaders(request)) return groupError("CLIENT_AUTHORITY_FIELD_FORBIDDEN");
+
+  const actor = await resolveVerifiedFullAdminActor(dependencies.resolveSession);
+  if (!actor.ok) return actor.response;
+
+  if (!isUuid(accountRef)) return groupError("AUTHZ_VALIDATION_ERROR");
+  const normalizedAccountRef = accountRef.trim().toLowerCase();
+
+  if (typeof dependencies.repository.listAccountDirectCapabilities !== "function") {
+    return groupError("AUTHZ_UNAVAILABLE");
+  }
+  const res = await dependencies.repository.listAccountDirectCapabilities(
+    actor,
+    normalizedAccountRef,
+  );
+  if (!res.ok) return groupError(res.code, res.current_version);
+  return noStoreJson({ ok: true, ...res.data }, 200);
+}
+
+export async function grantAccountDirectCapabilityAdmin(
+  request: Request,
+  accountRef: string,
+  enabledFlag: string | undefined,
+  dependencies: PermissionGroupApiDependencies,
+): Promise<Response> {
+  const gate = featureGate(enabledFlag);
+  if (gate) return gate;
+  if (hasDisallowedAuthorityHeaders(request)) return groupError("CLIENT_AUTHORITY_FIELD_FORBIDDEN");
+  const csrf = checkSameOriginMutation(request);
+  if (csrf) return csrf;
+
+  const actor = await resolveVerifiedFullAdminActor(dependencies.resolveSession);
+  if (!actor.ok) return actor.response;
+
+  if (!isUuid(accountRef)) return groupError("AUTHZ_VALIDATION_ERROR");
+  const normalizedAccountRef = accountRef.trim().toLowerCase();
+
+  const idempotencyKey = readIdempotencyKey(request);
+  if (!idempotencyKey) return groupError("IDEMPOTENCY_KEY_REQUIRED");
+
+  const rawBody = await readBoundedJsonBody(request);
+  if (!rawBody.ok) return rawBody.response;
+  const body = parseDirectCapabilityMutationBody(rawBody.value);
+  if (!body.ok) return groupError(body.code);
+
+  if (typeof dependencies.repository.grantDirectCapability !== "function") {
+    return groupError("AUTHZ_UNAVAILABLE");
+  }
+  const requestHash = hashPayload({
+    op: "GRANT_DIRECT_CAPABILITY",
+    account_ref: normalizedAccountRef,
+    ...body.value,
+  });
+  const res = await dependencies.repository.grantDirectCapability(
+    actor,
+    normalizedAccountRef,
+    body.value,
+    idempotencyKey,
+    requestHash,
+  );
+  if (!res.ok) return groupError(res.code, res.current_version);
+  return noStoreJson({ ok: true, ...res.data }, res.data.replayed ? 200 : 201);
+}
+
+export async function revokeAccountDirectCapabilityAdmin(
+  request: Request,
+  accountRef: string,
+  enabledFlag: string | undefined,
+  dependencies: PermissionGroupApiDependencies,
+): Promise<Response> {
+  const gate = featureGate(enabledFlag);
+  if (gate) return gate;
+  if (hasDisallowedAuthorityHeaders(request)) return groupError("CLIENT_AUTHORITY_FIELD_FORBIDDEN");
+  const csrf = checkSameOriginMutation(request);
+  if (csrf) return csrf;
+
+  const actor = await resolveVerifiedFullAdminActor(dependencies.resolveSession);
+  if (!actor.ok) return actor.response;
+
+  if (!isUuid(accountRef)) return groupError("AUTHZ_VALIDATION_ERROR");
+  const normalizedAccountRef = accountRef.trim().toLowerCase();
+
+  const idempotencyKey = readIdempotencyKey(request);
+  if (!idempotencyKey) return groupError("IDEMPOTENCY_KEY_REQUIRED");
+
+  const rawBody = await readBoundedJsonBody(request);
+  if (!rawBody.ok) return rawBody.response;
+  const body = parseDirectCapabilityMutationBody(rawBody.value);
+  if (!body.ok) return groupError(body.code);
+
+  if (typeof dependencies.repository.revokeDirectCapability !== "function") {
+    return groupError("AUTHZ_UNAVAILABLE");
+  }
+  const requestHash = hashPayload({
+    op: "REVOKE_DIRECT_CAPABILITY",
+    account_ref: normalizedAccountRef,
+    ...body.value,
+  });
+  const res = await dependencies.repository.revokeDirectCapability(
+    actor,
+    normalizedAccountRef,
+    body.value,
+    idempotencyKey,
+    requestHash,
+  );
+  if (!res.ok) return groupError(res.code, res.current_version);
+  return noStoreJson({ ok: true, ...res.data }, 200);
 }

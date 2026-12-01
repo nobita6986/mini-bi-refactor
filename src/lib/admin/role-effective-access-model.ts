@@ -71,7 +71,8 @@ export type CapabilityDomainId =
   | "organization_catalog"
   | "work_reports"
   | "vendor_finance"
-  | "internal_bulletins";
+  | "internal_bulletins"
+  | "external_portal_accounts";
 
 export type CapabilityDomainMeta = {
   id: CapabilityDomainId;
@@ -109,6 +110,11 @@ export const CAPABILITY_DOMAINS: readonly CapabilityDomainMeta[] = [
     id: "internal_bulletins",
     title: "Bản tin nội bộ",
     description: "Quyền tạo, chỉnh sửa, ghim, xuất bản và lưu trữ bản tin nội bộ.",
+  },
+  {
+    id: "external_portal_accounts",
+    title: "Tài khoản cổng bên ngoài",
+    description: "Quyền cấp tài khoản đăng nhập cổng Người lao động và Vendor.",
   },
 ];
 
@@ -182,6 +188,8 @@ export const CAPABILITY_PRESENTATION_MAP: Readonly<Record<Capability, Capability
   vendor_finance_view: { label: "Xem công nợ & sổ cái Vendor", domain: "vendor_finance" },
   vendor_finance_record: { label: "Ghi nhận thanh toán & tạm ứng Vendor", domain: "vendor_finance" },
   bulletin_manage: { label: "Quản trị Bản tin HRPartner", domain: "internal_bulletins" },
+  worker_account_provision: { label: "Tạo tài khoản NLĐ", domain: "external_portal_accounts" },
+  vendor_account_provision: { label: "Tạo tài khoản Vendor", domain: "external_portal_accounts" },
 };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -453,6 +461,8 @@ export function formatExceptionSourceKind(sourceKind: AuthzDirectExceptionSource
       return "Cấp ngoại lệ trực tiếp";
     case "BACKFILL_EXCEPTION":
       return "Ngoại lệ giữ nguyên từ nền cũ";
+    case "DIRECT_ACCOUNT_GRANT":
+      return "Cấp bổ sung theo tài khoản";
   }
 }
 

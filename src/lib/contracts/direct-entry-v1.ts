@@ -179,7 +179,9 @@ export type Capability =
   | "vendor_finance_record"
   | "duplicate_cccd_withdraw"
   | "worker_edit_history_view"
-  | "bulletin_manage";
+  | "bulletin_manage"
+  | "worker_account_provision"
+  | "vendor_account_provision";
 
 export type ValidationIssue = { code: string; path: string };
 export type ValidationResult =

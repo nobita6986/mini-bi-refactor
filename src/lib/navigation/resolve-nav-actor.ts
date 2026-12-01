@@ -305,6 +305,15 @@ export const resolveNavActorForAppShell = cache(
     }
     const actor = await resolveActorForRequest();
     if (!actor.ok) return null;
+    if (actor.actor.worker_account) {
+      return {
+        capabilities: [],
+        scopes: [],
+        worker_account: {
+          must_change_password: actor.actor.worker_account.must_change_password,
+        },
+      };
+    }
     if (actor.actor.partner_account) {
       return {
         capabilities: [],

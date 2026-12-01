@@ -45,6 +45,8 @@ export const DEPARTMENT_GROUP_ALLOWED_CAPABILITIES = [
   "vendor_finance_view",
   "duplicate_cccd_withdraw",
   "bulletin_manage",
+  "worker_account_provision",
+  "vendor_account_provision",
 ] as const satisfies readonly Capability[];
 
 export const TEAM_GROUP_ALLOWED_CAPABILITIES = [
@@ -104,7 +106,46 @@ export const CAPABILITY_BUSINESS_DESCRIPTORS: readonly CapabilityBusinessDescrip
   { capability: "employment_status.review", category: "Quản trị hệ thống", label: "Xem xét trạng thái làm việc NLĐ", description: "Rà soát đề xuất thay đổi trạng thái làm việc (chỉ nhóm BoD/Admin)." },
   { capability: "employment_status.apply", category: "Quản trị hệ thống", label: "Áp dụng trạng thái làm việc NLĐ", description: "Cập nhật trực tiếp trạng thái làm việc NLĐ (chỉ nhóm BoD/Admin)." },
   { capability: "bulletin_manage", category: "Bản tin nội bộ", label: "Quản trị Bản tin HRPartner", description: "Tạo, chỉnh sửa, ghim, xuất bản và lưu trữ bản tin nội bộ trên hệ thống." },
+  { capability: "worker_account_provision", category: "Tài khoản cổng bên ngoài", label: "Tạo tài khoản NLĐ", description: "Cấp tài khoản đăng nhập cổng Người lao động từ hồ sơ tuyển dụng." },
+  { capability: "vendor_account_provision", category: "Tài khoản cổng bên ngoài", label: "Tạo tài khoản Vendor", description: "Cấp tài khoản đăng nhập cổng Nhà cung cấp (Vendor)." },
 ];
+
+export const COUPLED_PROVISIONING_CAPABILITIES = [
+  "worker_account_provision",
+  "vendor_account_provision",
+] as const satisfies readonly Capability[];
+
+const COUPLED_PROVISIONING_SET = new Set<Capability>(COUPLED_PROVISIONING_CAPABILITIES);
+
+export function normalizeCoupledCapabilities(caps: readonly Capability[]): Capability[] {
+  const dedup = new Set<Capability>(caps);
+  if (COUPLED_PROVISIONING_CAPABILITIES.some((cap) => dedup.has(cap))) {
+    for (const cap of COUPLED_PROVISIONING_CAPABILITIES) {
+      dedup.add(cap);
+    }
+  }
+  return [...dedup].sort();
+}
+
+export function toggleCoupledCapabilities(
+  selected: readonly Capability[],
+  target: Capability,
+): Capability[] {
+  if (!COUPLED_PROVISIONING_SET.has(target)) {
+    return selected.includes(target)
+      ? selected.filter((item) => item !== target)
+      : [...selected, target];
+  }
+  const hasAny = COUPLED_PROVISIONING_CAPABILITIES.some((cap) => selected.includes(cap));
+  if (hasAny) {
+    return selected.filter((item) => !COUPLED_PROVISIONING_SET.has(item));
+  }
+  const next = new Set<Capability>(selected);
+  for (const cap of COUPLED_PROVISIONING_CAPABILITIES) {
+    next.add(cap);
+  }
+  return [...next];
+}
 
 export type ModuleRoleBusinessDescriptor = {
   module_code: PermissionGroupModuleCode;
@@ -177,6 +218,8 @@ export const PERMISSION_GROUP_ERROR_CODES = [
   "CLIENT_AUTHORITY_FIELD_FORBIDDEN",
   "AUTHZ_VALIDATION_ERROR",
   "AUTHZ_REASON_INVALID",
+  "CAPABILITY_INVALID",
+  "AUTHZ_EXTERNAL_ACCOUNT_FORBIDDEN",
   "AUTHZ_CUTOVER_NOT_READY",
   "GROUP_CODE_INVALID",
   "GROUP_NAME_INVALID",
@@ -228,6 +271,7 @@ export function permissionGroupErrorStatus(code: PermissionGroupErrorCode): numb
     case "GROUP_MEMBER_ALREADY_ASSIGNED":
     case "GROUP_MEMBERSHIP_ALREADY_ENDED":
     case "AUTHZ_PROTECTED_ASSIGNMENT":
+    case "AUTHZ_EXTERNAL_ACCOUNT_FORBIDDEN":
     case "ACCOUNT_DISABLED":
     case "VERSION_CONFLICT":
     case "IDEMPOTENCY_CONFLICT":
@@ -901,5 +945,169 @@ export function projectAccountGroupsResponse(raw: unknown): AccountGroupsRespons
     enabled: raw.enabled,
     memberships,
     resource_assignments,
+  };
+}
+
+export type ExternalAccountProvisionCapability = (typeof COUPLED_PROVISIONING_CAPABILITIES)[number];
+
+export type AccountDirectGrantItem = {
+  direct_grant_id: string;
+  capability: Capability;
+  scope_kind: "ALL";
+  scope_id: null;
+  source_kind: string;
+  reason: string;
+  started_at: string;
+  granted_by_app_user_id: string | null;
+};
+
+export type AccountDirectCapabilitiesResponse = {
+  as_of: string;
+  account_ref: string;
+  account_version: number;
+  enabled: boolean;
+  direct_grants: AccountDirectGrantItem[];
+  has_external_account_provision: boolean;
+};
+
+export type AccountDirectCapabilityMutationResult = {
+  account_ref: string;
+  account_version: number;
+  requested_capability: ExternalAccountProvisionCapability;
+  granted_capabilities?: Capability[];
+  revoked_capabilities?: Capability[];
+  direct_grants: AccountDirectGrantItem[];
+  has_external_account_provision: boolean;
+  replayed: boolean;
+};
+
+export type ParsedDirectCapabilityMutationBody = {
+  capability: ExternalAccountProvisionCapability;
+  reason: string;
+};
+
+export function parseDirectCapabilityMutationBody(
+  body: unknown,
+): { ok: true; value: ParsedDirectCapabilityMutationBody } | { ok: false; code: PermissionGroupErrorCode } {
+  if (!isPlainObject(body)) return { ok: false, code: "AUTHZ_VALIDATION_ERROR" };
+  if (hasForbiddenKey(body)) return { ok: false, code: "CLIENT_AUTHORITY_FIELD_FORBIDDEN" };
+  const allowed = new Set(["capability", "reason"]);
+  for (const key of Object.keys(body)) {
+    if (!allowed.has(key)) return { ok: false, code: "AUTHZ_VALIDATION_ERROR" };
+  }
+  if (
+    typeof body.capability !== "string" ||
+    !COUPLED_PROVISIONING_SET.has(body.capability as Capability)
+  ) {
+    return { ok: false, code: "CAPABILITY_INVALID" };
+  }
+  if (typeof body.reason !== "string") {
+    return { ok: false, code: "AUTHZ_REASON_INVALID" };
+  }
+  const trimmedReason = body.reason.trim();
+  if (trimmedReason.length < 3 || trimmedReason.length > 500) {
+    return { ok: false, code: "AUTHZ_REASON_INVALID" };
+  }
+  return {
+    ok: true,
+    value: {
+      capability: body.capability as ExternalAccountProvisionCapability,
+      reason: trimmedReason,
+    },
+  };
+}
+
+function projectAccountDirectGrantList(raw: unknown): AccountDirectGrantItem[] | null {
+  if (!Array.isArray(raw)) return null;
+  const out: AccountDirectGrantItem[] = [];
+  for (const item of raw) {
+    if (!isPlainObject(item)) return null;
+    if (
+      typeof item.direct_grant_id !== "string" || !isUuid(item.direct_grant_id) ||
+      typeof item.capability !== "string" || !CAPABILITY_SET.has(item.capability) ||
+      item.scope_kind !== "ALL" ||
+      (item.scope_id !== null && item.scope_id !== undefined) ||
+      typeof item.source_kind !== "string" ||
+      typeof item.reason !== "string" ||
+      typeof item.started_at !== "string" ||
+      (item.granted_by_app_user_id !== null &&
+        item.granted_by_app_user_id !== undefined &&
+        (typeof item.granted_by_app_user_id !== "string" || !isUuid(item.granted_by_app_user_id)))
+    ) {
+      return null;
+    }
+    out.push({
+      direct_grant_id: item.direct_grant_id.toLowerCase(),
+      capability: item.capability as Capability,
+      scope_kind: "ALL",
+      scope_id: null,
+      source_kind: item.source_kind,
+      reason: item.reason,
+      started_at: item.started_at,
+      granted_by_app_user_id: item.granted_by_app_user_id
+        ? item.granted_by_app_user_id.toLowerCase()
+        : null,
+    });
+  }
+  return out;
+}
+
+export function projectAccountDirectCapabilitiesResponse(
+  raw: unknown,
+): AccountDirectCapabilitiesResponse | null {
+  if (!isPlainObject(raw)) return null;
+  if (
+    typeof raw.as_of !== "string" ||
+    typeof raw.account_ref !== "string" || !isUuid(raw.account_ref) ||
+    typeof raw.account_version !== "number" || !Number.isInteger(raw.account_version) ||
+    typeof raw.enabled !== "boolean" ||
+    typeof raw.has_external_account_provision !== "boolean"
+  ) {
+    return null;
+  }
+  const direct_grants = projectAccountDirectGrantList(raw.direct_grants);
+  if (!direct_grants) return null;
+  return {
+    as_of: raw.as_of,
+    account_ref: raw.account_ref.toLowerCase(),
+    account_version: raw.account_version,
+    enabled: raw.enabled,
+    direct_grants,
+    has_external_account_provision: raw.has_external_account_provision,
+  };
+}
+
+export function projectAccountDirectCapabilityMutationResponse(
+  raw: unknown,
+): AccountDirectCapabilityMutationResult | null {
+  if (!isPlainObject(raw)) return null;
+  if (
+    typeof raw.account_ref !== "string" || !isUuid(raw.account_ref) ||
+    typeof raw.account_version !== "number" || !Number.isInteger(raw.account_version) ||
+    typeof raw.requested_capability !== "string" ||
+    !COUPLED_PROVISIONING_SET.has(raw.requested_capability as Capability) ||
+    typeof raw.has_external_account_provision !== "boolean" ||
+    typeof raw.replayed !== "boolean"
+  ) {
+    return null;
+  }
+  const direct_grants = projectAccountDirectGrantList(raw.direct_grants);
+  if (!direct_grants) return null;
+  const granted_capabilities =
+    raw.granted_capabilities !== undefined ? projectCapabilities(raw.granted_capabilities) : undefined;
+  const revoked_capabilities =
+    raw.revoked_capabilities !== undefined ? projectCapabilities(raw.revoked_capabilities) : undefined;
+  if (granted_capabilities === null || revoked_capabilities === null) {
+    return null;
+  }
+  return {
+    account_ref: raw.account_ref.toLowerCase(),
+    account_version: raw.account_version,
+    requested_capability: raw.requested_capability as ExternalAccountProvisionCapability,
+    ...(granted_capabilities !== undefined ? { granted_capabilities } : {}),
+    ...(revoked_capabilities !== undefined ? { revoked_capabilities } : {}),
+    direct_grants,
+    has_external_account_provision: raw.has_external_account_provision,
+    replayed: raw.replayed,
   };
 }

@@ -1421,7 +1421,8 @@ test("WP10-7 Slice 2B (PG18): Drop leave_employee_profiles.unit_kind across 0..2
       itMember.acc.auth, itMember.acc.app, dates.leave_year,
     ]);
     assert.equal(itBalAfterApprove.balance.unit_kind, "IT");
-    assert.equal(itBalAfterApprove.balance.consumed_units, 1);
+    assert.equal(itBalAfterApprove.balance.reserved_units, dates.d1 > dates.today_vn ? 1 : 0);
+    assert.equal(itBalAfterApprove.balance.consumed_units, dates.d1 > dates.today_vn ? 0 : 1);
     assert.equal(itBalAfterApprove.balance.available_units, itBalBeforeApprove.balance.available_units - 1);
 
     // Helper readers

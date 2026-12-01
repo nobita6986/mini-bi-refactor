@@ -572,3 +572,127 @@ test("change-password verifies per-session session_id and rejects pre-activation
   assert.equal(postActivation.calls.signIn, 1);
   assert.equal(postActivation.calls.update, 1);
 });
+
+test("change-password rejects initial worker/partner passwords and supports voluntary worker password change", async () => {
+  for (const forbiddenPw of ["hrp12345", "  HRP12345  ", "hrp@123"]) {
+    let created = 0;
+    const res = await createChangePasswordResponse(
+      post({
+        currentPassword: "OldStrongPassword1!",
+        newPassword: forbiddenPw,
+        confirmPassword: forbiddenPw,
+      }),
+      {
+        createClient: async () => {
+          created += 1;
+          return clientRecorder().client;
+        },
+        now: () => "2026-12-01T10:00:00.000Z",
+      },
+    );
+    assert.equal(res.status, 422);
+    assert.deepEqual(await res.json(), { ok: false, code: "AUTH_PASSWORD_TOO_WEAK" });
+    assert.equal(created, 0);
+  }
+
+  const workerAuthSubject = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa9";
+  const workerAppUserId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb9";
+  const workerAccountId = "cccccccc-cccc-4ccc-8ccc-ccccccccccc9";
+  const sessionId = "dddddddd-dddd-4ddd-8ddd-ddddddddddd9";
+  const workerEmail = "nld_0123456789abcdef0123456789abcdef@hrpartner.vn";
+
+  const workerRepo = {
+    loadByAuthSubject: async () => ({
+      auth_subject: workerAuthSubject,
+      app_user_id: workerAppUserId,
+      display_name: "Nguyễn Văn NLĐ",
+      enabled: true,
+      capabilities: [],
+      recruiter_links: [],
+      teams: [],
+      team_scope_grants: [],
+      all_scope_grants: [],
+      effective_grants: [],
+      worker_account: {
+        worker_account_id: workerAccountId,
+        cccd_masked: "********1234",
+        cccd_last4: "1234",
+        account_state: "ACTIVE",
+        activated_at: "2026-12-01T00:00:00Z",
+        must_change_password: true,
+        password_changed_at: null,
+        verified_episode_count: 1,
+      },
+    }),
+    verifyWorkerSession: async () => ({ ok: true }),
+  };
+
+  let markArgs = null;
+  const workerClient = clientRecorder({
+    getUser: async () => ({
+      data: {
+        user: {
+          id: workerAuthSubject,
+          email: workerEmail,
+          last_sign_in_at: "2026-12-01T09:50:00.000Z",
+        },
+      },
+      error: null,
+    }),
+    getClaims: async () => ({
+      data: { claims: { sub: workerAuthSubject, session_id: sessionId } },
+      error: null,
+    }),
+    signIn: async () => ({
+      data: { user: { id: workerAuthSubject, email: workerEmail } },
+      error: null,
+    }),
+    update: async () => ({
+      data: { user: { id: workerAuthSubject, email: workerEmail } },
+      error: null,
+    }),
+  });
+
+  const okRes = await createChangePasswordResponse(
+    post({
+      currentPassword: "hrp12345",
+      newPassword: "WorkerNewPassword!2026",
+      confirmPassword: "WorkerNewPassword!2026",
+    }),
+    {
+      createClient: async () => workerClient.client,
+      now: () => "2026-12-01T10:00:00.000Z",
+      resolveActor,
+      repository: workerRepo,
+      markWorkerPasswordChanged: async (input) => {
+        markArgs = input;
+        return { ok: true };
+      },
+    },
+  );
+  assert.equal(okRes.status, 200);
+  assert.deepEqual(workerClient.calls.signInArg, { email: workerEmail, password: "hrp12345" });
+  assert.deepEqual(workerClient.calls.updateArg, { password: "WorkerNewPassword!2026" });
+  assert.deepEqual(markArgs, {
+    auth_subject: workerAuthSubject,
+    app_user_id: workerAppUserId,
+  });
+
+  // Fail closed 503 if markWorkerPasswordChanged hook fails
+  const failMarkRes = await createChangePasswordResponse(
+    post({
+      currentPassword: "hrp12345",
+      newPassword: "WorkerNewPassword!2026",
+      confirmPassword: "WorkerNewPassword!2026",
+    }),
+    {
+      createClient: async () => workerClient.client,
+      now: () => "2026-12-01T10:00:00.000Z",
+      resolveActor,
+      repository: workerRepo,
+      markWorkerPasswordChanged: async () => ({ ok: false }),
+    },
+  );
+  assert.equal(failMarkRes.status, 503);
+  assert.deepEqual(await failMarkRes.json(), { ok: false, code: "AUTH_UNAVAILABLE" });
+});
