@@ -22,7 +22,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Dialog } from "radix-ui";
-import { Banknote, Briefcase, Building2, CalendarDays, ClipboardList, FileDiff, LayoutDashboard, Menu, Newspaper, NotebookPen, Receipt, ShieldCheck, UserCheck, Users, X } from "lucide-react";
+import { Banknote, Briefcase, Building2, CalendarDays, ClipboardList, Clock, FileDiff, History, KeyRound, LayoutDashboard, Menu, Newspaper, NotebookPen, Receipt, ShieldCheck, UserCheck, Users, X } from "lucide-react";
 
 import {
   findActiveNavEntry,
@@ -53,6 +53,10 @@ const NAV_ICONS: Record<string, typeof LayoutDashboard> = {
   "partner-workers": Users,
   "partner-finance": Receipt,
   "partner-profile": UserCheck,
+  "worker-profile": UserCheck,
+  "worker-history": History,
+  "worker-account": KeyRound,
+  "worker-attendance": Clock,
   admin: ShieldCheck,
 } as const;
 

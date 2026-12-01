@@ -83,6 +83,7 @@ export type WorkerDetailProjection = {
   providerLabel: string;
   collaboratorId?: string | null;
   collaboratorDisplayName?: string | null;
+  cccdLocked?: boolean;
   documents: WorkerDetailDocument[];
   /** null khi actor thieu `document_view` (server khong tra du lieu portrait). */
   portrait: WorkerPortraitProjection | null;
@@ -309,6 +310,9 @@ export function projectWorkerDetail(value: unknown, expectedEntryId: string): Wo
       (typeof entry.collaborator_display_name !== "string" || entry.collaborator_display_name.trim().length === 0)) {
     return null;
   }
+  if (Object.hasOwn(entry, "cccd_locked") && typeof entry.cccd_locked !== "boolean") {
+    return null;
+  }
   const collaboratorId = typeof entry.collaborator_id === "string"
     ? entry.collaborator_id.trim()
     : null;
@@ -338,6 +342,7 @@ export function projectWorkerDetail(value: unknown, expectedEntryId: string): Wo
     providerLabel,
     ...(Object.hasOwn(entry, "collaborator_id") ? { collaboratorId } : {}),
     ...(Object.hasOwn(entry, "collaborator_display_name") ? { collaboratorDisplayName } : {}),
+    ...(Object.hasOwn(entry, "cccd_locked") ? { cccdLocked: entry.cccd_locked as boolean } : {}),
     documents,
     portrait,
     ...(paymentBankName !== null ? { paymentBankName } : {}),

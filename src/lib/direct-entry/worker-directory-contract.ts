@@ -210,6 +210,9 @@ export type WorkerDirectoryAllowedActions = {
   direct_edit: boolean;
 };
 
+const WORKER_ACCOUNT_STATES = ["AVAILABLE", "MISSING_CCCD", "EXISTS"] as const;
+type WorkerAccountState = (typeof WORKER_ACCOUNT_STATES)[number];
+
 export type WorkerDirectoryRow = {
   entry_id: string;
   entry_version: number;
@@ -228,6 +231,10 @@ export type WorkerDirectoryRow = {
   provider_type?: "hrp" | "vendor";
   collaborator_id?: string | null;
   collaborator_display_name?: string | null;
+  worker_account_state?: WorkerAccountState;
+  worker_account_linked?: boolean;
+  can_reset_worker_password?: boolean;
+  cccd_locked?: boolean;
   payment: WorkerDirectoryPayment | null;
   pending_request: WorkerDirectoryPendingRequest | null;
   last_decision: WorkerDirectoryLastDecision | null;
@@ -339,7 +346,13 @@ function projectActions(value: unknown): WorkerDirectoryAllowedActions | undefin
 }
 
 const WORKER_DIRECTORY_OPTIONAL_ROW_KEYS = [
-  "provider_type", "collaborator_id", "collaborator_display_name",
+  "provider_type",
+  "collaborator_id",
+  "collaborator_display_name",
+  "worker_account_state",
+  "worker_account_linked",
+  "can_reset_worker_password",
+  "cccd_locked",
 ] as const;
 
 export function projectWorkerDirectoryRow(value: unknown): WorkerDirectoryRow | null {
@@ -360,6 +373,11 @@ export function projectWorkerDirectoryRow(value: unknown): WorkerDirectoryRow | 
   if (Object.hasOwn(value, "collaborator_display_name") && value.collaborator_display_name !== null &&
       (typeof value.collaborator_display_name !== "string" || value.collaborator_display_name.trim().length < 1)) {
     return null;
+  }
+  if (Object.hasOwn(value, "worker_account_state") &&
+      !(WORKER_ACCOUNT_STATES as readonly unknown[]).includes(value.worker_account_state)) return null;
+  for (const boolKey of ["worker_account_linked", "can_reset_worker_password", "cccd_locked"] as const) {
+    if (Object.hasOwn(value, boolKey) && typeof value[boolKey] !== "boolean") return null;
   }
   if (typeof value.entry_id !== "string" || !UUID.test(value.entry_id)) return null;
   if (typeof value.entry_version !== "number" || !Number.isSafeInteger(value.entry_version) ||
@@ -423,6 +441,18 @@ export function projectWorkerDirectoryRow(value: unknown): WorkerDirectoryRow | 
       : {}),
     ...(Object.hasOwn(value, "collaborator_display_name")
       ? { collaborator_display_name: value.collaborator_display_name as string | null }
+      : {}),
+    ...(Object.hasOwn(value, "worker_account_state")
+      ? { worker_account_state: value.worker_account_state as WorkerAccountState }
+      : {}),
+    ...(Object.hasOwn(value, "worker_account_linked")
+      ? { worker_account_linked: value.worker_account_linked as boolean }
+      : {}),
+    ...(Object.hasOwn(value, "can_reset_worker_password")
+      ? { can_reset_worker_password: value.can_reset_worker_password as boolean }
+      : {}),
+    ...(Object.hasOwn(value, "cccd_locked")
+      ? { cccd_locked: value.cccd_locked as boolean }
       : {}),
     payment,
     pending_request: pending,

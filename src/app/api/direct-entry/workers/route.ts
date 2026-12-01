@@ -25,6 +25,6 @@ export async function GET(request: Request): Promise<Response> {
   }
   return listWorkers(request, "true", {
     resolveSession: () => getDirectEntryActor(createDirectEntryActorRepository()),
-    repository: createWorkerDirectoryRepository(),
+    repository: createWorkerDirectoryRepository(undefined, process.env.WORKER_PORTAL_ENABLED === "true"),
   });
 }

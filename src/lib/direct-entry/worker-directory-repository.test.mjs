@@ -50,8 +50,10 @@ const query = {
   cursor: null, page_size: 25,
 };
 
-test("the worker directory repository exposes exactly one read RPC", () => {
-  assert.deepEqual([...WORKER_DIRECTORY_RPC_NAMES], ["direct_entry_list_workers"]);
+test("the worker directory repository exposes only paginated read RPCs", () => {
+  assert.deepEqual([...WORKER_DIRECTORY_RPC_NAMES], [
+    "direct_entry_list_workers", "direct_entry_list_workers_with_account_state",
+  ]);
   for (const forbidden of [
     "direct_entry_assign_project_manager",
     "direct_entry_actor_can_access_project",
@@ -109,6 +111,19 @@ test("listWorkers calls only its RPC with the server actor and exact query", asy
   const teamResult = await teamRepository.listWorkers({ ...actor, ...query, scope: "team" });
   assert.equal(teamResult.ok, true);
   assert.equal(teamCalls[0].args.p_scope, "team");
+});
+
+test("the enabled worker portal lists account states with one directory RPC", async () => {
+  const calls = [];
+  const items = [{ ...payload.items[0], worker_account_state: "MISSING_CCCD" }];
+  const repository = createWorkerDirectoryRepository(async (name) => {
+    calls.push(name);
+    return { data: { ...payload, items }, error: null };
+  }, true);
+  const result = await repository.listWorkers({ ...actor, ...query, scope: payload.scope });
+  assert.deepEqual(calls, ["direct_entry_list_workers_with_account_state"]);
+  assert.equal(result.ok, true);
+  assert.equal(result.data.items[0].worker_account_state, "MISSING_CCCD");
 });
 
 test("SQLSTATE classification reuses the shared read/mutation table", () => {

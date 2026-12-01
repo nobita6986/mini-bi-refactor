@@ -20,6 +20,13 @@ export type WorkerExportScope = (typeof WORKER_EXPORT_SCOPES)[number];
 
 export const WORKER_EXPORT_EMPLOYMENT_STATUSES = ["UNCONFIRMED", "ON", "OFF"] as const;
 export const WORKER_EXPORT_PROVIDER_TYPES = ["HRP", "Vendor", "CTV"] as const;
+export const WORKER_EXPORT_LOGIN_ACCOUNT_STATUSES = [
+  "Đã có tài khoản",
+  "Chưa có tài khoản",
+  "Thiếu CCCD",
+] as const;
+export type WorkerExportLoginAccountStatus =
+  (typeof WORKER_EXPORT_LOGIN_ACCOUNT_STATUSES)[number];
 export const WORKER_EXPORT_FILTER_PROVIDER_TYPES = ["hrp", "hrp_direct", "hrp_ctv", "vendor"] as const;
 export type WorkerExportFilterProviderType = (typeof WORKER_EXPORT_FILTER_PROVIDER_TYPES)[number];
 export const WORKER_EXPORT_SEARCH_MAX_LENGTH = 100;
@@ -45,10 +52,13 @@ export const WORKER_EXPORT_ROW_KEYS = [
 export const WORKER_EXPORT_OK_KEYS = ["status", "rows"] as const;
 export const WORKER_EXPORT_TOO_MANY_KEYS = ["status", "limit"] as const;
 
-/** 20 cot XLSX theo dung thu tu; moi gia tri duoc giu dang text (numFmt "@"). */
+/** 22 cot XLSX theo dung thu tu; moi gia tri duoc giu dang text (numFmt "@"). */
 export const WORKER_EXPORT_COLUMNS: ReadonlyArray<{
   header: string;
-  key: (typeof WORKER_EXPORT_ROW_KEYS)[number] | "collaborator_display_name";
+  key:
+    | (typeof WORKER_EXPORT_ROW_KEYS)[number]
+    | "collaborator_display_name"
+    | "worker_login_account_status";
   text: boolean;
 }> = Object.freeze([
   { header: "Mã NLĐ", key: "employee_code", text: true },
@@ -64,6 +74,7 @@ export const WORKER_EXPORT_COLUMNS: ReadonlyArray<{
   { header: "Người tuyển", key: "recruiter_display", text: true },
   { header: "Nhà cung cấp", key: "provider_type", text: true },
   { header: "CTV", key: "collaborator_display_name", text: true },
+  { header: "Tài khoản đăng nhập", key: "worker_login_account_status", text: true },
   { header: "Trạng thái làm việc", key: "employment_status", text: true },
   { header: "Ngày nghỉ", key: "leave_date", text: true },
   { header: "Lý do nghỉ", key: "leave_reason", text: true },
@@ -201,6 +212,7 @@ export type WorkerExportRow = {
   provider_type: (typeof WORKER_EXPORT_PROVIDER_TYPES)[number] | null;
   collaborator_id?: string | null;
   collaborator_display_name?: string | null;
+  worker_login_account_status?: WorkerExportLoginAccountStatus;
   employment_status: (typeof WORKER_EXPORT_EMPLOYMENT_STATUSES)[number] | null;
   leave_date: string | null;
   leave_reason: string | null;
@@ -215,7 +227,11 @@ export type WorkerExportEnvelope =
   | { status: "ok"; rows: WorkerExportRow[] }
   | { status: "too_many_rows"; limit: number };
 
-const WORKER_EXPORT_OPTIONAL_ROW_KEYS = ["collaborator_id", "collaborator_display_name"] as const;
+const WORKER_EXPORT_OPTIONAL_ROW_KEYS = [
+  "collaborator_id",
+  "collaborator_display_name",
+  "worker_login_account_status",
+] as const;
 
 export function projectWorkerExportRow(value: unknown): WorkerExportRow | null {
   if (!isRecord(value)) return null;
@@ -226,6 +242,12 @@ export function projectWorkerExportRow(value: unknown): WorkerExportRow | null {
   if (Object.hasOwn(value, "collaborator_id") && !isNullableText(value.collaborator_id, 128)) return null;
   if (Object.hasOwn(value, "collaborator_display_name") &&
       !isNullableText(value.collaborator_display_name, 256)) return null;
+  if (Object.hasOwn(value, "worker_login_account_status") &&
+      (typeof value.worker_login_account_status !== "string" ||
+       !(WORKER_EXPORT_LOGIN_ACCOUNT_STATUSES as readonly string[])
+         .includes(value.worker_login_account_status))) {
+    return null;
+  }
   if (!isNullableText(value.employee_code, 64)) return null;
   if (!isNullableText(value.display_name, 256)) return null;
   if (!isNullableText(value.date_of_birth, 64)) return null;
@@ -280,6 +302,12 @@ export function projectWorkerExportRow(value: unknown): WorkerExportRow | null {
       : {}),
     ...(Object.hasOwn(value, "collaborator_display_name")
       ? { collaborator_display_name: value.collaborator_display_name as string | null }
+      : {}),
+    ...(Object.hasOwn(value, "worker_login_account_status")
+      ? {
+          worker_login_account_status:
+            value.worker_login_account_status as WorkerExportLoginAccountStatus,
+        }
       : {}),
     employment_status: value.employment_status as WorkerExportRow["employment_status"],
     leave_date: value.leave_date,

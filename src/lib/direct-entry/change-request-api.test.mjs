@@ -376,4 +376,25 @@ test("raw database errors, reasons and PII never reach the response or the log",
   } finally {
     console.error = originalError;
   }
+
+  const lockedDeps = dependencies({
+    async createChangeRequest() {
+      return { ok: false, kind: "conflict", code: "WORKER_CCCD_LOCKED_BY_ACCOUNT" };
+    },
+    async approveChangeRequest() {
+      return { ok: false, kind: "conflict", code: "WORKER_CCCD_LOCKED_BY_ACCOUNT" };
+    },
+  });
+  const lockedCreate = await createChangeRequest(request(createBody()), "true", lockedDeps);
+  assert.equal(lockedCreate.status, 409);
+  assert.deepEqual(await lockedCreate.json(), { ok: false, code: "WORKER_CCCD_LOCKED_BY_ACCOUNT" });
+
+  const lockedApprove = await decideChangeRequest(
+    request({ decision: "approve", expected_version: 1, reason: "x", idempotency_key: "k" }),
+    requestId,
+    "true",
+    lockedDeps,
+  );
+  assert.equal(lockedApprove.status, 409);
+  assert.deepEqual(await lockedApprove.json(), { ok: false, code: "WORKER_CCCD_LOCKED_BY_ACCOUNT" });
 });

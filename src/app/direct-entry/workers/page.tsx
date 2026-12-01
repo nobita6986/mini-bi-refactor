@@ -10,6 +10,7 @@ import {
 } from "@/lib/auth/direct-entry-v2";
 import { canExportAllWorkers, canExportWorkers } from "@/lib/direct-entry/worker-export-ui-model";
 import {
+  adminSecurityNavPredicate,
   canReadWorkerDirectoryCatalog,
   resolveAllowedWorkerOperationsTabs,
   workerOperationsAllScopePredicate,
@@ -17,6 +18,7 @@ import {
 } from "@/lib/navigation/registry-capability";
 import { resolveActorForRequest } from "@/lib/navigation/resolve-nav-actor";
 import { isDirectEntryUiEnabled } from "@/lib/direct-entry/ui-model";
+import { isWorkerPortalEnabled } from "@/lib/worker-portal/feature-flags";
 
 /**
  * P2.5-W06-R1 - Worker Operations.
@@ -34,6 +36,7 @@ export const metadata = { title: "Người lao động — Hệ thống báo cá
 
 export default async function WorkerOperationsPage() {
   const uiEnabled = isDirectEntryUiEnabled(process.env.DIRECT_ENTRY_UI_ENABLED);
+  const workerPortalEnabled = isWorkerPortalEnabled(process.env.WORKER_PORTAL_ENABLED);
   const actor = uiEnabled ? await resolveActorForRequest().catch(() => null) : null;
 
   switch (decideWorkerOperationsPageAccess({ uiEnabled, actor })) {
@@ -74,6 +77,8 @@ export default async function WorkerOperationsPage() {
           canExport={canExport}
           canExportAll={canExportAll}
           actor={actorProjection}
+          workerPortalEnabled={workerPortalEnabled}
+          canResetWorkerPassword={workerPortalEnabled && projection !== null && adminSecurityNavPredicate(projection)}
         />
       );
     }

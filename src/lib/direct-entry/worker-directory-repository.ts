@@ -1,7 +1,7 @@
 /**
  * P2.5-W03 - Repository boundary cho worker directory.
  *
- * - Chi goi MOT RPC doc duoc grant: direct_entry_list_workers (#52).
+ * - Goi mot RPC doc theo cau hinh Cong NLĐ, giu nguyen scope va phan trang.
  * - Khong doc table truc tiep (.from), khong goi helper/audience/assignment RPC.
  * - Actor lay tu server session mapping, khong bao gio tu client.
  * - Audience/filter/paging do RPC quyet dinh; projection o day chi xac nhan shape.
@@ -34,6 +34,7 @@ export const classifyWorkerDirectoryError = classifySubmissionTransitionError;
 
 export const WORKER_DIRECTORY_RPC_NAMES: readonly string[] = Object.freeze([
   "direct_entry_list_workers",
+  "direct_entry_list_workers_with_account_state",
 ]);
 
 export type WorkerDirectoryListInput = ActorRef &
@@ -59,7 +60,10 @@ function normalizeKind(kind: "conflict" | "denied" | "invalid" | "not-found" | "
   return kind === "conflict" ? "unavailable" as const : kind;
 }
 
-export function createWorkerDirectoryRepository(rpc?: Rpc): WorkerDirectoryRepository {
+export function createWorkerDirectoryRepository(
+  rpc?: Rpc,
+  includeWorkerAccountState = false,
+): WorkerDirectoryRepository {
   let resolvedRpc: Rpc | undefined = rpc;
   const callRpc: Rpc = async (name, args) => {
     resolvedRpc ??= serviceRoleRpc();
@@ -68,7 +72,10 @@ export function createWorkerDirectoryRepository(rpc?: Rpc): WorkerDirectoryRepos
   return {
     async listWorkers(input) {
       try {
-        const { data, error } = await callRpc("direct_entry_list_workers", {
+        const rpcName = includeWorkerAccountState
+          ? "direct_entry_list_workers_with_account_state"
+          : "direct_entry_list_workers";
+        const { data, error } = await callRpc(rpcName, {
           p_auth_subject: input.auth_subject,
           p_app_user_id: input.app_user_id,
           p_scope: input.scope,

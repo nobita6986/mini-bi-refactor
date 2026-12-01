@@ -258,7 +258,7 @@ const ENTRY_UUID = UUID;
 const ENTRY_KEYS = new Set([
   "entry_id", "submission_id", "created_at", "created_by", "project_id", "first_work_date", "employee_code",
   "worker_details", "recruiter_id", "team_id", "provider_type", "collaborator_id", "collaborator_display_name",
-  "labor_type", "labor_type_display", "general_note", "version", "scope_kind", "payment", "employment_status",
+  "labor_type", "labor_type_display", "general_note", "cccd_locked", "version", "scope_kind", "payment", "employment_status",
   "documents", "worker_portrait",
 ]);
 const WORKER_PROJECTION_KEYS = new Set([
@@ -358,6 +358,7 @@ export function projectEntry(value: unknown): Record<string, unknown> | null {
       // P3.1-W02C-R2: nhan do server resolve tu catalog theo key (ke ca key da inactive).
       // Thieu/rong => unavailable, khong de UI tu map key sang nhan.
       typeof value.labor_type_display !== "string" || value.labor_type_display.length < 1 ||
+      (Object.hasOwn(value, "cccd_locked") && typeof value.cccd_locked !== "boolean") ||
       typeof value.version !== "number" || !Number.isSafeInteger(value.version) || value.version < 1 ||
       (value.scope_kind !== "own" && value.scope_kind !== "team" &&
         value.scope_kind !== "all" && value.scope_kind !== "project" &&

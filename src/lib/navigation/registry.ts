@@ -21,7 +21,10 @@ import {
   Building2,
   CalendarDays,
   ClipboardList,
+  Clock,
   FileDiff,
+  History,
+  KeyRound,
   LayoutDashboard,
   Newspaper,
   NotebookPen,
@@ -79,7 +82,9 @@ export type NavCapability =
   | "leave_admin"
   | "salary_advances"
   | "partner_vendor"
-  | "partner_portal";
+  | "partner_portal"
+  | "worker_portal"
+  | "worker_attendance";
 
 /** Icon component type — accept cả LucideIcon và custom SVG component. */
 export type NavIcon = LucideIcon | ComponentType<SVGProps<SVGSVGElement>>;
@@ -407,6 +412,46 @@ export const NAV_ENTRIES: ReadonlyArray<NavEntry> = [
     status: "current",
     capability: "admin_area",
     group: "management",
+    visibility: { desktop: true, mobile: true },
+  },
+  {
+    id: "worker-profile",
+    label: "Hồ sơ của tôi",
+    path: "/worker/profile",
+    description: "Thông tin hồ sơ cá nhân chỉ đọc của Người lao động.",
+    icon: UserCheck,
+    status: "current",
+    capability: "worker_portal",
+    visibility: { desktop: true, mobile: true },
+  },
+  {
+    id: "worker-history",
+    label: "Lịch sử làm việc",
+    path: "/worker/history",
+    description: "Danh sách các đợt làm việc đã xác nhận và lịch sử chuyển dự án của Người lao động.",
+    icon: History,
+    status: "current",
+    capability: "worker_portal",
+    visibility: { desktop: true, mobile: true },
+  },
+  {
+    id: "worker-account",
+    label: "Tài khoản",
+    path: "/worker/account",
+    description: "Trạng thái tài khoản và đổi mật khẩu tự nguyện cho Người lao động.",
+    icon: KeyRound,
+    status: "current",
+    capability: "worker_portal",
+    visibility: { desktop: true, mobile: true },
+  },
+  {
+    id: "worker-attendance",
+    label: "Chấm công",
+    path: "/worker/attendance",
+    description: "Chấm công Đợt 2 dành cho Người lao động khi tính năng được mở.",
+    icon: Clock,
+    status: "current",
+    capability: "worker_attendance",
     visibility: { desktop: true, mobile: true },
   },
 ];
