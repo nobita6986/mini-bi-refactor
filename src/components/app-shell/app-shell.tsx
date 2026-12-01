@@ -190,12 +190,11 @@ export async function AppShell({
           ) : null}
 
           {/* Personal job-application notifications (scoped to current actor) */}
-          {recruitmentPostsEnabled &&
-          actor !== null &&
-          !actor.partner_account &&
-          !actor.worker_account ? (
-            <ApplicationNotificationsControl />
-          ) : null}
+          {actor?.worker_account
+            ? null
+            : recruitmentPostsEnabled && actor !== null && !actor.partner_account ? (
+                <ApplicationNotificationsControl />
+              ) : null}
 
           {/* Session control — login/logout UX (route/RPC van la authority) */}
           <UserSessionControl />
