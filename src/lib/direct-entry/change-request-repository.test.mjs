@@ -180,4 +180,28 @@ test("transport failures are sanitized and never leak raw detail", async () => {
   } finally {
     console.error = originalError;
   }
+
+  const cccdLockedRepo = createChangeRequestRepository(async () => ({
+    data: null,
+    error: { code: "PT409", message: "WORKER_CCCD_LOCKED_BY_ACCOUNT" },
+  }));
+  assert.deepEqual(
+    await cccdLockedRepo.createChangeRequest({
+      ...actor,
+      items: [{ entry_id: entryA, target_kind: "ENTRY_FIELD", expected_version: 1, proposal }],
+      reason: "Locked CCCD",
+      idempotency_key: "k-cccd-create",
+    }),
+    { ok: false, kind: "conflict", code: "WORKER_CCCD_LOCKED_BY_ACCOUNT" },
+  );
+  assert.deepEqual(
+    await cccdLockedRepo.approveChangeRequest({
+      ...actor,
+      request_id: requestId,
+      expected_version: 2,
+      reason: "Locked CCCD approve",
+      idempotency_key: "k-cccd-approve",
+    }),
+    { ok: false, kind: "conflict", code: "WORKER_CCCD_LOCKED_BY_ACCOUNT" },
+  );
 });

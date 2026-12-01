@@ -115,10 +115,10 @@ async function callRepository<T>(
   }
 }
 
-function mapOutcome(kind: OutcomeKind, notFoundCode: string): Response {
+function mapOutcome(kind: OutcomeKind, notFoundCode: string, conflictCode?: string): Response {
   if (kind === "denied") return fail("CHANGE_REQUEST_DENIED", 403);
   if (kind === "not-found") return fail(notFoundCode, 404);
-  if (kind === "conflict") return fail("CHANGE_REQUEST_CONFLICT", 409);
+  if (kind === "conflict") return fail(conflictCode ?? "CHANGE_REQUEST_CONFLICT", 409);
   if (kind === "invalid") return fail("CHANGE_REQUEST_INVALID", 400);
   console.error("[direct-entry] change request unavailable");
   return fail("CHANGE_REQUEST_UNAVAILABLE", 500);
@@ -168,7 +168,7 @@ export async function createChangeRequest(
   );
   if (!called.ok) return called.response;
   const result = called.result;
-  if (!result.ok) return mapOutcome(result.kind, "ENTRY_NOT_FOUND");
+  if (!result.ok) return mapOutcome(result.kind, "ENTRY_NOT_FOUND", result.code);
   return respond({
     ok: true,
     request_id: result.data.request_id,
@@ -226,7 +226,7 @@ export async function withdrawChangeRequest(
   );
   if (!called.ok) return called.response;
   const result = called.result;
-  if (!result.ok) return mapOutcome(result.kind, "CHANGE_REQUEST_NOT_FOUND");
+  if (!result.ok) return mapOutcome(result.kind, "CHANGE_REQUEST_NOT_FOUND", result.code);
   return respond({
     ok: true,
     request_id: result.data.request_id,
@@ -290,7 +290,7 @@ export async function decideChangeRequest(
   );
   if (!called.ok) return called.response;
   const result = called.result;
-  if (!result.ok) return mapOutcome(result.kind, "CHANGE_REQUEST_NOT_FOUND");
+  if (!result.ok) return mapOutcome(result.kind, "CHANGE_REQUEST_NOT_FOUND", result.code);
   return respond({
     ok: true,
     request_id: result.data.request_id,

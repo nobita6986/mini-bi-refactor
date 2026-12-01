@@ -164,13 +164,21 @@ test("the envelope accepts exactly ok/rows or too_many_rows/limit", () => {
   }
 });
 
-test("the XLSX column contract has 21 ordered text columns", () => {
-  assert.equal(WORKER_EXPORT_COLUMNS.length, 21);
+test("the XLSX column contract has 22 ordered text columns", () => {
+  assert.equal(WORKER_EXPORT_COLUMNS.length, 22);
   assert.deepEqual(WORKER_EXPORT_COLUMNS.map((c) => c.header), [
     "Mã NLĐ", "Họ và tên", "Ngày sinh", "CCCD", "Ngày cấp CCCD", "Số điện thoại", "Địa chỉ", "Dự án",
-    "Ngày bắt đầu", "Loại hình lao động", "Người tuyển", "Nhà cung cấp", "CTV",
+    "Ngày bắt đầu", "Loại hình lao động", "Người tuyển", "Nhà cung cấp", "CTV", "Tài khoản đăng nhập",
     "Trạng thái làm việc", "Ngày nghỉ", "Lý do nghỉ", "Số tài khoản", "Ngân hàng",
     "Chủ tài khoản", "Ghi chú thanh toán", "Ghi chú",
   ]);
   assert.ok(WORKER_EXPORT_COLUMNS.every((column) => column.text));
+
+  for (const status of ["Đã có tài khoản", "Chưa có tài khoản", "Thiếu CCCD"]) {
+    assert.equal(
+      projectWorkerExportRow(validRow({ worker_login_account_status: status }))?.worker_login_account_status,
+      status,
+    );
+  }
+  assert.equal(projectWorkerExportRow(validRow({ worker_login_account_status: "INVALID" })), null);
 });
