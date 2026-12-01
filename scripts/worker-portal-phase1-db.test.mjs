@@ -136,6 +136,7 @@ describe("Worker Portal Phase 1 — PG18 Integration, Authz, Isolation & Concurr
         ok: false,
         code: err?.code ?? "ERR",
         message: err?.message ?? String(err),
+        detail: err?.detail ?? null,
       };
     }
   }
@@ -1382,6 +1383,86 @@ describe("Worker Portal Phase 1 — PG18 Integration, Authz, Isolation & Concurr
     assert.equal(replayFail.ok, false);
     assert.equal(replayFail.code, "PT409");
 
+    // INDETERMINATE reset locks the worker account across DIFFERENT idempotency keys until reconciled (INDETERMINATE -> APPLIED).
+    const rstKeyIndet = nextKey("rst_indet");
+    const rstBeginIndet = await serviceRpc(
+      "worker_account_password_reset_begin",
+      [OWNER.auth, OWNER.app, fin.worker_account_id, "Admin password reset indet", rstKeyIndet],
+      ["uuid", "uuid", "uuid", "text", "text"],
+    );
+    const rstFinIndet = await serviceRpc(
+      "worker_account_password_reset_finalize",
+      [
+        OWNER.auth,
+        OWNER.app,
+        fin.worker_account_id,
+        rstBeginIndet.intent_id,
+        rstBeginIndet.intent_token,
+        "INDETERMINATE",
+        "auth_unknown",
+        rstKeyIndet,
+      ],
+      ["uuid", "uuid", "uuid", "uuid", "uuid", "text", "text", "text"],
+    );
+    assert.equal(rstFinIndet.outcome, "INDETERMINATE");
+    assert.equal(rstFinIndet.version, rstFin2.version);
+
+    const blockedOtherKey = await tryServiceRpc(
+      "worker_account_password_reset_begin",
+      [OWNER.auth, OWNER.app, fin.worker_account_id, "Competing key while indet", nextKey("rst_after_indet_blocked")],
+      ["uuid", "uuid", "uuid", "text", "text"],
+    );
+    assert.equal(blockedOtherKey.ok, false);
+    assert.equal(blockedOtherKey.code, "PT409");
+    assert.equal(blockedOtherKey.message, "WORKER_PASSWORD_RESET_INDETERMINATE");
+    const indetDetails = JSON.parse(blockedOtherKey.detail);
+    assert.equal(indetDetails.intent_id, rstBeginIndet.intent_id);
+    assert.equal(indetDetails.intent_token, rstBeginIndet.intent_token);
+    assert.equal(indetDetails.idempotency_key, rstKeyIndet);
+    assert.equal(indetDetails.auth_subject, authSub);
+
+    // Reconcile INDETERMINATE -> APPLIED (proven done in Auth) lifts the lock and advances version.
+    const rstFinIndetReconciled = await serviceRpc(
+      "worker_account_password_reset_finalize",
+      [
+        OWNER.auth,
+        OWNER.app,
+        fin.worker_account_id,
+        rstBeginIndet.intent_id,
+        rstBeginIndet.intent_token,
+        "APPLIED",
+        null,
+        rstKeyIndet,
+      ],
+      ["uuid", "uuid", "uuid", "uuid", "uuid", "text", "text", "text"],
+    );
+    assert.equal(rstFinIndetReconciled.outcome, "APPLIED");
+    assert.equal(rstFinIndetReconciled.version, rstFin2.version + 1);
+
+    // Subsequent reset with a new key now succeeds cleanly.
+    const rstKeyPostIndet = nextKey("rst_post_indet");
+    const rstBeginPostIndet = await serviceRpc(
+      "worker_account_password_reset_begin",
+      [OWNER.auth, OWNER.app, fin.worker_account_id, "Reset after reconcile", rstKeyPostIndet],
+      ["uuid", "uuid", "uuid", "text", "text"],
+    );
+    assert.equal(rstBeginPostIndet.mode, "RESET_AUTH");
+    const rstFinPostIndet = await serviceRpc(
+      "worker_account_password_reset_finalize",
+      [
+        OWNER.auth,
+        OWNER.app,
+        fin.worker_account_id,
+        rstBeginPostIndet.intent_id,
+        rstBeginPostIndet.intent_token,
+        "APPLIED",
+        null,
+        rstKeyPostIndet,
+      ],
+      ["uuid", "uuid", "uuid", "uuid", "uuid", "text", "text", "text"],
+    );
+    assert.equal(rstFinPostIndet.version, rstFin2.version + 2);
+
     // Worker account events MUST NEVER contain raw 12-digit CCCD values!
     const { rows: evRows } = await setup.query(
       "select cccd_masked, payload::text as payload_text from public.worker_account_events where worker_account_id = $1::uuid",
@@ -1392,5 +1473,152 @@ describe("Worker Portal Phase 1 — PG18 Integration, Authz, Isolation & Concurr
       assert.equal(row.cccd_masked, "********0333");
       assert.equal(row.payload_text.includes(rawCccd), false, "worker_account_events payload must never store raw CCCD");
     }
+  });
+
+  it("5. Enforces SUBMITTED-only provisioning, linking, actor counts, and portal episode reads", async () => {
+    const rawCccd = "005095000555";
+    const draftFresh = await seedEntry({ cccd: rawCccd, displayName: "Trần Văn Nháp", projectId: PRJ_A, submitted: false });
+
+    // 1) DRAFT entry reports NEEDS_RECONCILIATION + ENTRY_NOT_SUBMITTED and cannot provision
+    const draftStatus = await serviceRpc(
+      "worker_account_get_entry_status",
+      [OWNER.auth, OWNER.app, draftFresh.entryId],
+      ["uuid", "uuid", "uuid"],
+    );
+    assert.equal(draftStatus.ui_state, "NEEDS_RECONCILIATION");
+    assert.equal(draftStatus.reconciliation_reasons.includes("ENTRY_NOT_SUBMITTED"), true);
+
+    const beginDraftFail = await tryServiceRpc(
+      "worker_account_provision_begin",
+      [OWNER.auth, OWNER.app, draftFresh.entryId, 1, "Attempt draft begin", nextKey("draft_b1")],
+      ["uuid", "uuid", "uuid", "integer", "text", "text"],
+    );
+    assert.equal(beginDraftFail.ok, false);
+    assert.equal(beginDraftFail.code, "PT409");
+    assert.equal(beginDraftFail.message, "WORKER_ENTRY_NOT_SUBMITTED");
+
+    const verifyDraftFail = await tryServiceRpc(
+      "worker_account_reconcile_entry_link",
+      [OWNER.auth, OWNER.app, draftFresh.entryId, "VERIFY_LINK", 1, true, null, "Attempt draft reconcile", nextKey("draft_r1")],
+      ["uuid", "uuid", "uuid", "text", "integer", "boolean", "uuid", "text", "text"],
+    );
+    assert.equal(verifyDraftFail.ok, false);
+    assert.equal(verifyDraftFail.code, "PT409");
+    assert.equal(verifyDraftFail.message, "WORKER_ENTRY_NOT_SUBMITTED");
+
+    // 2) Provision succeeds once SUBMITTED, and finalize rejects if submission reverts to DRAFT mid-flight.
+    await setup.query(
+      `update public.direct_entry_submissions set state = 'SUBMITTED', version = 2 where submission_id = $1::uuid`,
+      [draftFresh.submissionId],
+    );
+    const begSub = await serviceRpc(
+      "worker_account_provision_begin",
+      [OWNER.auth, OWNER.app, draftFresh.entryId, 1, "Prov submitted", nextKey("sub_b1")],
+      ["uuid", "uuid", "uuid", "integer", "text", "text"],
+    );
+    const authSub = nextUuid();
+    await setup.query("insert into auth.users (id, email) values ($1::uuid, $2)", [
+      authSub,
+      `${begSub.internal_login_code}@worker.hrpartner.local`,
+    ]);
+
+    // Simulate pre-existing/out-of-band DRAFT state before finalize -> finalize MUST reject with PT409 WORKER_ENTRY_NOT_SUBMITTED!
+    await setup.query("begin");
+    await setup.query("set local session_replication_role = 'replica'");
+    await setup.query(
+      `update public.direct_entry_submissions set state = 'DRAFT', submitted_at = null, version = 3 where submission_id = $1::uuid`,
+      [draftFresh.submissionId],
+    );
+    await setup.query("commit");
+    const finDraftFail = await tryServiceRpc(
+      "worker_account_provision_finalize",
+      [OWNER.auth, OWNER.app, draftFresh.entryId, begSub.intent_id, begSub.intent_token, authSub, nextKey("sub_f1")],
+      ["uuid", "uuid", "uuid", "uuid", "uuid", "uuid", "text"],
+    );
+    assert.equal(finDraftFail.ok, false);
+    assert.equal(finDraftFail.code, "PT409");
+    assert.equal(finDraftFail.message, "WORKER_ENTRY_NOT_SUBMITTED");
+
+    // Restore to SUBMITTED and complete finalize cleanly
+    await setup.query(
+      `update public.direct_entry_submissions set state = 'SUBMITTED', version = 4 where submission_id = $1::uuid`,
+      [draftFresh.submissionId],
+    );
+    const finSub = await serviceRpc(
+      "worker_account_provision_finalize",
+      [OWNER.auth, OWNER.app, draftFresh.entryId, begSub.intent_id, begSub.intent_token, authSub, nextKey("sub_f1")],
+      ["uuid", "uuid", "uuid", "uuid", "uuid", "uuid", "text"],
+    );
+    assert.equal(finSub.account_state, "ACTIVE");
+
+    // 3) Second DRAFT entry sharing the same CCCD cannot auto-link or show up in worker portal
+    const draftSecond = await seedEntry({ cccd: rawCccd, displayName: "Trần Văn Nháp", projectId: PRJ_B, submitted: false });
+    const beginSecondDraftFail = await tryServiceRpc(
+      "worker_account_provision_begin",
+      [OWNER.auth, OWNER.app, draftSecond.entryId, 1, "Second draft", nextKey("draft_b2")],
+      ["uuid", "uuid", "uuid", "integer", "text", "text"],
+    );
+    assert.equal(beginSecondDraftFail.ok, false);
+    assert.equal(beginSecondDraftFail.code, "PT409");
+    assert.equal(beginSecondDraftFail.message, "WORKER_ENTRY_NOT_SUBMITTED");
+
+    // Simulate a legacy/pre-existing VERIFIED link whose submission is DRAFT: portal list, detail, profile & actor context MUST hide it!
+    await setup.query(
+      `update public.direct_entry_submissions set state = 'SUBMITTED', version = 2 where submission_id = $1::uuid`,
+      [draftSecond.submissionId],
+    );
+    const linkedSecond = await serviceRpc(
+      "worker_account_provision_begin",
+      [OWNER.auth, OWNER.app, draftSecond.entryId, 1, "Link 2nd", nextKey("draft_link_sub")],
+      ["uuid", "uuid", "uuid", "integer", "text", "text"],
+    );
+    assert.equal(linkedSecond.mode, "ALREADY_ACTIVE");
+    await setup.query("begin");
+    await setup.query("set local session_replication_role = 'replica'");
+    await setup.query(
+      `update public.direct_entry_submissions set state = 'DRAFT', submitted_at = null, version = 3 where submission_id = $1::uuid`,
+      [draftSecond.submissionId],
+    );
+    await setup.query("commit");
+
+    const hiddenStatus = await serviceRpc(
+      "worker_account_get_entry_status",
+      [OWNER.auth, OWNER.app, draftSecond.entryId],
+      ["uuid", "uuid", "uuid"],
+    );
+    assert.equal(hiddenStatus.ui_state, "NEEDS_RECONCILIATION");
+    assert.equal(hiddenStatus.reconciliation_reasons.includes("ENTRY_NOT_SUBMITTED"), true);
+
+    const ctxWhileDraft = await serviceRpc("direct_entry_resolve_actor_context", [authSub], ["uuid"]);
+    assert.equal(ctxWhileDraft.worker_account.verified_episode_count, 1);
+
+    const profWhileDraft = await serviceRpc("worker_portal_get_profile", [authSub, finSub.app_user_id], ["uuid", "uuid"]);
+    assert.equal(profWhileDraft.verified_episode_count, 1);
+
+    const epsWhileDraft = await serviceRpc("worker_portal_list_episodes", [authSub, finSub.app_user_id, 1, 25], ["uuid", "uuid", "integer", "integer"]);
+    assert.equal(epsWhileDraft.total, 1);
+    assert.equal(epsWhileDraft.episodes.length, 1);
+    assert.equal(epsWhileDraft.episodes[0].entry_id, draftFresh.entryId);
+
+    const detailWhileDraft = await tryServiceRpc(
+      "worker_portal_get_episode_detail",
+      [authSub, finSub.app_user_id, draftSecond.entryId],
+      ["uuid", "uuid", "uuid"],
+    );
+    assert.equal(detailWhileDraft.ok, false);
+
+    // Move back to SUBMITTED -> immediately visible in actor context, profile, list, and detail
+    await setup.query(
+      `update public.direct_entry_submissions set state = 'SUBMITTED', version = 4 where submission_id = $1::uuid`,
+      [draftSecond.submissionId],
+    );
+    const epsAfterSubmit = await serviceRpc("worker_portal_list_episodes", [authSub, finSub.app_user_id, 1, 25], ["uuid", "uuid", "integer", "integer"]);
+    assert.equal(epsAfterSubmit.total, 2);
+    const detailAfterSubmit = await serviceRpc(
+      "worker_portal_get_episode_detail",
+      [authSub, finSub.app_user_id, draftSecond.entryId],
+      ["uuid", "uuid", "uuid"],
+    );
+    assert.equal(detailAfterSubmit.entry_id, draftSecond.entryId);
   });
 });

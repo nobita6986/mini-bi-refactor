@@ -55,6 +55,7 @@ export type AuthDependencies = {
     at: string;
   }): Promise<ActorResolution>;
   now(): string;
+  workerPortalEnabled?: boolean;
 };
 
 function json(body: unknown, status: number): Response {
@@ -247,6 +248,9 @@ export async function createAuthLoginResponse(
   try {
     let loginEmail: string;
     if (credentials.kind === "worker") {
+      if (dependencies.workerPortalEnabled !== true) {
+        return failure("WORKER_PORTAL_DISABLED", 403);
+      }
       if (typeof dependencies.repository.resolveWorkerLoginIdentifier !== "function") {
         return failure("AUTH_UNAVAILABLE", 503);
       }

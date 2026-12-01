@@ -2,6 +2,7 @@ import "server-only";
 
 import {
   invalidateAuthSessions,
+  readWorkerPasswordResetToken,
   resetAuthPassword,
 } from "@/lib/admin/account-operation-auth";
 import { getDirectEntryActor } from "@/lib/auth/direct-entry-session";
@@ -20,11 +21,15 @@ export async function POST(
   return handleAdminResetWorkerPassword(
     request,
     workerAccountId,
-    process.env.DIRECT_ENTRY_API_ENABLED,
+    process.env.WORKER_PORTAL_ENABLED,
     {
       resolveSession: () => getDirectEntryActor(createDirectEntryActorRepository()),
       repository: createWorkerPortalRepository(),
-      auth: { resetAuthPassword, invalidateAuthSessions },
+      auth: {
+        resetAuthPassword,
+        readWorkerPasswordResetToken,
+        invalidateAuthSessions,
+      },
     },
   );
 }

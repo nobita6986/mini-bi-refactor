@@ -1,5 +1,6 @@
 import "server-only";
 
+import { isUuid } from "../http/direct-entry-api-guard.ts";
 import {
   isRecord,
   projectEntryWorkerAccountStatus,
@@ -37,9 +38,22 @@ export type WorkerPortalRpc = (
   error: { code?: string; message?: string; details?: string | null } | null;
 }>;
 
+/** Internal metadata for reconciling an INDETERMINATE reset; never forwarded to HTTP clients. */
+export type PendingWorkerPasswordReset = {
+  intent_id: string;
+  intent_token: string;
+  idempotency_key: string;
+  auth_subject: string;
+};
+
 export type WorkerPortalRepoOutcome<T> =
   | { ok: true; data: T }
-  | { ok: false; code: WorkerPortalErrorCode; details?: WorkerErrorDetails };
+  | {
+      ok: false;
+      code: WorkerPortalErrorCode;
+      details?: WorkerErrorDetails;
+      pending_reset?: PendingWorkerPasswordReset;
+    };
 
 export type WorkerPortalRepository = {
   getEntryWorkerAccountStatus(input: {
@@ -167,10 +181,41 @@ function parseWorkerErrorDetails(
   return undefined;
 }
 
+function parsePendingWorkerPasswordReset(
+  details: string | null | undefined,
+): PendingWorkerPasswordReset | undefined {
+  if (typeof details !== "string" || details.trim() === "") return undefined;
+  try {
+    const parsed: unknown = JSON.parse(details);
+    if (
+      isRecord(parsed) &&
+      isUuid(parsed.intent_id) &&
+      isUuid(parsed.intent_token) &&
+      typeof parsed.idempotency_key === "string" &&
+      parsed.idempotency_key.trim() !== "" &&
+      isUuid(parsed.auth_subject)
+    ) {
+      return {
+        intent_id: parsed.intent_id,
+        intent_token: parsed.intent_token,
+        idempotency_key: parsed.idempotency_key,
+        auth_subject: parsed.auth_subject,
+      };
+    }
+  } catch {
+    // Ignore malformed details
+  }
+  return undefined;
+}
+
 export function classifyWorkerPortalRpcError(
   error: { code?: string; message?: string; details?: string | null },
   options: { portalContext?: boolean } = {},
-): { code: WorkerPortalErrorCode; details?: WorkerErrorDetails } {
+): {
+  code: WorkerPortalErrorCode;
+  details?: WorkerErrorDetails;
+  pending_reset?: PendingWorkerPasswordReset;
+} {
   const msg = typeof error.message === "string" ? error.message : "";
   if (error.code === "42501") {
     if (options.portalContext || msg.includes("WORKER_PORTAL_FORBIDDEN")) {
@@ -202,6 +247,12 @@ export function classifyWorkerPortalRpcError(
         details: parseWorkerErrorDetails(error.details, code),
       };
     }
+    if (msg.includes("WORKER_ENTRY_NOT_SUBMITTED")) {
+      return {
+        code: "WORKER_RECONCILIATION_REQUIRED",
+        details: { reasons: ["ENTRY_NOT_SUBMITTED"] },
+      };
+    }
     if (msg.includes("WORKER_ENTRY_DELETED")) {
       return {
         code: "WORKER_RECONCILIATION_REQUIRED",
@@ -220,11 +271,17 @@ export function classifyWorkerPortalRpcError(
     if (msg.includes("WORKER_ACCOUNT_ALREADY_PROVISIONED")) {
       return { code: "WORKER_ACCOUNT_ALREADY_PROVISIONED" };
     }
+    if (msg.includes("WORKER_PASSWORD_RESET_INDETERMINATE")) {
+      const pending_reset = parsePendingWorkerPasswordReset(error.details);
+      return {
+        code: "WORKER_PROVISION_INDETERMINATE",
+        ...(pending_reset ? { pending_reset } : {}),
+      };
+    }
     if (
       msg.includes("WORKER_PROVISION_INTENT_BLOCKED") ||
       msg.includes("WORKER_PROVISION_INTENT_NOT_CLAIMABLE") ||
-      msg.includes("WORKER_PASSWORD_RESET_IN_FLIGHT") ||
-      msg.includes("WORKER_PASSWORD_RESET_INDETERMINATE")
+      msg.includes("WORKER_PASSWORD_RESET_IN_FLIGHT")
     ) {
       return { code: "WORKER_PROVISION_INDETERMINATE" };
     }
@@ -284,6 +341,7 @@ export function createWorkerPortalRepository(
           ok: false,
           code: classified.code,
           ...(classified.details ? { details: classified.details } : {}),
+          ...(classified.pending_reset ? { pending_reset: classified.pending_reset } : {}),
         };
       }
       const projected = project(data);

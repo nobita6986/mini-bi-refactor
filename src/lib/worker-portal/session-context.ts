@@ -21,12 +21,13 @@ export type WorkerPortalSessionResult =
   | { ok: true; worker: WorkerPortalSessionActor }
   | {
       ok: false;
-      status: 401 | 403;
-      code: "UNAUTHENTICATED" | "ACTOR_DISABLED" | "WORKER_FORBIDDEN";
+      status: 401 | 403 | 404;
+      code: "UNAUTHENTICATED" | "ACTOR_DISABLED" | "WORKER_FORBIDDEN" | "NOT_FOUND";
     };
 
 export type WorkerPortalSessionDeps = {
   resolveSession?: () => Promise<DirectEntrySessionResult>;
+  enabledFlag?: string | undefined;
 };
 
 async function loadDefaultWorkerSession(): Promise<DirectEntrySessionResult> {
@@ -39,13 +40,18 @@ async function loadDefaultWorkerSession(): Promise<DirectEntrySessionResult> {
 
 /**
  * Canonical T1C session resolver for Worker Portal pages & routes.
- * Fail-closed: rejects unauthenticated/revoked sessions (401 UNAUTHENTICATED),
- * locked/disabled worker accounts (403 ACTOR_DISABLED), and HRP/Vendor/CTV sessions
- * (403 WORKER_FORBIDDEN).
+ * Fail-closed: rejects when WORKER_PORTAL_ENABLED !== "true" (404 NOT_FOUND),
+ * unauthenticated/revoked sessions (401 UNAUTHENTICATED), locked/disabled worker
+ * accounts (403 ACTOR_DISABLED), and HRP/Vendor/CTV sessions (403 WORKER_FORBIDDEN).
  */
 export async function resolveWorkerPortalSession(
   deps: WorkerPortalSessionDeps = {},
 ): Promise<WorkerPortalSessionResult> {
+  const enabledFlag = deps.enabledFlag ?? process.env.WORKER_PORTAL_ENABLED;
+  if (enabledFlag !== "true") {
+    return { ok: false, status: 404, code: "NOT_FOUND" };
+  }
+
   let session: DirectEntrySessionResult;
   try {
     session = deps.resolveSession

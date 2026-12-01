@@ -372,7 +372,7 @@ describe("Worker Portal Phase 1 — Real API + Real PG18 UI Integration", () => 
     return { actor: resolved };
   }
 
-  function makeApiFetchForUser(authSubject) {
+  function makeApiFetchForUser(authSubject, enabledFlag = "true") {
     const deps = {
       resolveSession: () => sessionForUser(authSubject),
       repository: repo,
@@ -396,7 +396,7 @@ describe("Worker Portal Phase 1 — Real API + Real PG18 UI Integration", () => 
         return handleGetEntryWorkerAccountStatus(
           req,
           decodeURIComponent(statusMatch[1]),
-          "true",
+          enabledFlag,
           deps,
         );
       }
@@ -408,16 +408,16 @@ describe("Worker Portal Phase 1 — Real API + Real PG18 UI Integration", () => 
         return handleProvisionEntryWorkerAccount(
           req,
           decodeURIComponent(provisionMatch[1]),
-          "true",
+          enabledFlag,
           deps,
         );
       }
 
       if (fullUrl.pathname === "/api/worker/profile" && req.method === "GET") {
-        return handleWorkerPortalGetProfile(req, "true", deps);
+        return handleWorkerPortalGetProfile(req, enabledFlag, deps);
       }
       if (fullUrl.pathname === "/api/worker/episodes" && req.method === "GET") {
-        return handleWorkerPortalListEpisodes(req, "true", deps);
+        return handleWorkerPortalListEpisodes(req, enabledFlag, deps);
       }
       const epDetailMatch = /^\/api\/worker\/episodes\/([^/]+)$/.exec(
         fullUrl.pathname,
@@ -426,7 +426,7 @@ describe("Worker Portal Phase 1 — Real API + Real PG18 UI Integration", () => 
         return handleWorkerPortalGetEpisodeDetail(
           req,
           decodeURIComponent(epDetailMatch[1]),
-          "true",
+          enabledFlag,
           deps,
         );
       }
@@ -694,9 +694,110 @@ describe("Worker Portal Phase 1 — Real API + Real PG18 UI Integration", () => 
       withCccdPhotos: false,
     });
 
-    const provFetch = makeApiFetchForUser(PROVISIONER.auth);
-    const viewerFetch = makeApiFetchForUser(VIEWER.auth);
-    const outsiderFetch = makeApiFetchForUser(OUTSIDER.auth);
+    const provFetchOff = makeApiFetchForUser(PROVISIONER.auth, "false");
+    const provFetch = makeApiFetchForUser(PROVISIONER.auth, "true");
+    const viewerFetch = makeApiFetchForUser(VIEWER.auth, "true");
+    const outsiderFetch = makeApiFetchForUser(OUTSIDER.auth, "true");
+
+    const baseLoginDeps = {
+      repository: actorRepo,
+      resolveActor,
+      now: () => new Date().toISOString(),
+      async createClient() {
+        return {
+          auth: {
+            async signInWithPassword({ email, password }) {
+              const rec = authStore.get(email.toLowerCase());
+              if (!rec || rec.password !== password) {
+                return { data: { user: null, session: null }, error: { status: 400 } };
+              }
+              const sid = await seedAuthSession(rec.id);
+              return {
+                data: {
+                  user: { id: rec.id },
+                  session: { access_token: `jwt-${rec.id}-${sid}` },
+                },
+                error: null,
+              };
+            },
+            async getClaims(jwt) {
+              const hit = [...authStore.values()].find((r) => jwt?.startsWith(`jwt-${r.id}-`));
+              if (!hit) return { data: { claims: null }, error: { message: "bad" } };
+              const sid = jwt.slice(`jwt-${hit.id}-`.length);
+              return {
+                data: { claims: { sub: hit.id, session_id: sid } },
+                error: null,
+              };
+            },
+            async signOut() {
+              return { error: null };
+            },
+          },
+        };
+      },
+    };
+
+    // -------------------------------------------------------------------------
+    // Case 0: WORKER_PORTAL_ENABLED=false fails closed on provision & worker login
+    //         while preserving HRP login
+    // -------------------------------------------------------------------------
+    const stOff = await fetchWorkerProvisionStatus(epWithPhotos.entryId, provFetchOff);
+    assert.equal(stOff.ok, false);
+    if (!stOff.ok) {
+      assert.equal(stOff.kind, "disabled");
+      assert.equal(stOff.status, 404);
+    }
+    const postOff = await submitWorkerAccountProvision(
+      epWithPhotos.entryId,
+      {
+        expected_entry_version: 1,
+        reason: null,
+        idempotency_key: "int-off-001",
+      },
+      provFetchOff,
+    );
+    assert.equal(postOff.ok, false);
+    if (!postOff.ok) {
+      assert.equal(postOff.kind, "disabled");
+      assert.equal(postOff.status, 404);
+    }
+    const workerOffLogin = await createAuthLoginResponse(
+      new Request("https://app.example/api/auth/login", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Origin: "https://app.example",
+          Host: "app.example",
+        },
+        body: JSON.stringify({
+          email: CCCD_PHOTO,
+          password: WORKER_INITIAL_PASSWORD,
+          login_mode: "worker",
+        }),
+      }),
+      { ...baseLoginDeps, workerPortalEnabled: false },
+    );
+    assert.equal(workerOffLogin.status, 403);
+    assert.equal((await workerOffLogin.json()).code, "WORKER_PORTAL_DISABLED");
+
+    const hrpOffLogin = await createAuthLoginResponse(
+      new Request("https://app.example/api/auth/login", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Origin: "https://app.example",
+          Host: "app.example",
+        },
+        body: JSON.stringify({
+          email: PROVISIONER.email,
+          password: "HrpPass#Strong1",
+          login_mode: "hrp",
+        }),
+      }),
+      { ...baseLoginDeps, workerPortalEnabled: false },
+    );
+    assert.equal(hrpOffLogin.status, 200);
+    assert.equal((await hrpOffLogin.json()).ok, true);
 
     // -------------------------------------------------------------------------
     // Case 1: Eligible entry WITH CCCD photos -> direct 1-click provision
@@ -863,44 +964,11 @@ describe("Worker Portal Phase 1 — Real API + Real PG18 UI Integration", () => 
     }
 
     // -------------------------------------------------------------------------
-    // Case 5: Real worker login via createAuthLoginResponse + routing
+    // Case 5: Real worker login via createAuthLoginResponse + routing (flag ON)
     // -------------------------------------------------------------------------
     const loginDeps = {
-      repository: actorRepo,
-      resolveActor,
-      now: () => new Date().toISOString(),
-      async createClient() {
-        return {
-          auth: {
-            async signInWithPassword({ email, password }) {
-              const rec = authStore.get(email.toLowerCase());
-              if (!rec || rec.password !== password) {
-                return { data: { user: null, session: null }, error: { status: 400 } };
-              }
-              const sid = await seedAuthSession(rec.id);
-              return {
-                data: {
-                  user: { id: rec.id },
-                  session: { access_token: `jwt-${rec.id}-${sid}` },
-                },
-                error: null,
-              };
-            },
-            async getClaims(jwt) {
-              const hit = [...authStore.values()].find((r) => jwt?.startsWith(`jwt-${r.id}-`));
-              if (!hit) return { data: { claims: null }, error: { message: "bad" } };
-              const sid = jwt.slice(`jwt-${hit.id}-`.length);
-              return {
-                data: { claims: { sub: hit.id, session_id: sid } },
-                error: null,
-              };
-            },
-            async signOut() {
-              return { error: null };
-            },
-          },
-        };
-      },
+      ...baseLoginDeps,
+      workerPortalEnabled: true,
     };
 
     const loginRes = await createAuthLoginResponse(
@@ -1003,5 +1071,44 @@ describe("Worker Portal Phase 1 — Real API + Real PG18 UI Integration", () => 
       assert.equal("documents" in epNoPhotoDetail.data, false);
       assert.equal(JSON.stringify(epNoPhotoDetail.data).includes(CCCD_NO_PHOTO), false);
     }
+
+    // Existing ACTIVE worker is also cleanly blocked on portal APIs & login when flag turns OFF
+    const workerOffFetch = makeApiFetchForUser(waPhotoRow.auth_subject, "false");
+    const profileOffRes = await fetchWorkerPortalProfile(workerOffFetch);
+    assert.equal(profileOffRes.ok, false);
+    if (!profileOffRes.ok) {
+      assert.equal(profileOffRes.kind, "disabled");
+      assert.equal(profileOffRes.status, 404);
+    }
+    const episodesOffRes = await fetchWorkerPortalEpisodes(undefined, workerOffFetch);
+    assert.equal(episodesOffRes.ok, false);
+    if (!episodesOffRes.ok) {
+      assert.equal(episodesOffRes.kind, "disabled");
+      assert.equal(episodesOffRes.status, 404);
+    }
+    const epDetailOffRes = await fetchWorkerPortalEpisodeDetail(epWithPhotos.entryId, workerOffFetch);
+    assert.equal(epDetailOffRes.ok, false);
+    if (!epDetailOffRes.ok) {
+      assert.equal(epDetailOffRes.kind, "disabled");
+      assert.equal(epDetailOffRes.status, 404);
+    }
+    const existingWorkerLoginOff = await createAuthLoginResponse(
+      new Request("https://app.example/api/auth/login", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Origin: "https://app.example",
+          Host: "app.example",
+        },
+        body: JSON.stringify({
+          email: CCCD_PHOTO,
+          password: WORKER_INITIAL_PASSWORD,
+          login_mode: "worker",
+        }),
+      }),
+      { ...baseLoginDeps, workerPortalEnabled: false },
+    );
+    assert.equal(existingWorkerLoginOff.status, 403);
+    assert.equal((await existingWorkerLoginOff.json()).code, "WORKER_PORTAL_DISABLED");
   });
 });

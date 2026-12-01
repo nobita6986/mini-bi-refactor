@@ -19,6 +19,11 @@ export type PartnerActivationClaimCheck =
   | { kind: "not_applied" }
   | { kind: "unknown" };
 
+export type WorkerPasswordResetTokenCheck =
+  | { kind: "applied" }
+  | { kind: "not_applied" }
+  | { kind: "unknown" };
+
 /**
  * Initial password for newly provisioned Worker Portal accounts.
  * Server-only: NEVER log, audit, persist in DB, or return in any HTTP response.
@@ -36,6 +41,7 @@ export type AccountOperationAuth = {
     auth_subject: string;
     password: string;
     activation_claim_id?: string;
+    reset_intent_token?: string;
   }): Promise<AuthResetResult>;
   readAuthUserProvenance(input: { auth_subject: string; intent_token: string }): Promise<AuthUserProvenance>;
   findAuthUserByLoginId(input: { login_id: string; intent_token: string }): Promise<AuthUserProvenance>;
@@ -43,6 +49,10 @@ export type AccountOperationAuth = {
     auth_subject: string;
     claim_id: string;
   }): Promise<PartnerActivationClaimCheck>;
+  readWorkerPasswordResetToken?(input: {
+    auth_subject: string;
+    intent_token: string;
+  }): Promise<WorkerPasswordResetTokenCheck>;
   invalidateAuthSessions?(input: {
     auth_subject: string;
     jwt?: string;
@@ -110,14 +120,20 @@ export async function resetAuthPassword(input: {
   auth_subject: string;
   password: string;
   activation_claim_id?: string;
+  reset_intent_token?: string;
 }): Promise<AuthResetResult> {
   try {
-    const attributes = input.activation_claim_id
-      ? {
-          password: input.password,
-          app_metadata: { partner_activation_claim: input.activation_claim_id },
-        }
-      : { password: input.password };
+    const appMetadata: Record<string, string> = {};
+    if (input.activation_claim_id) {
+      appMetadata.partner_activation_claim = input.activation_claim_id;
+    }
+    if (input.reset_intent_token) {
+      appMetadata.worker_password_reset_token = input.reset_intent_token;
+    }
+    const attributes =
+      Object.keys(appMetadata).length > 0
+        ? { password: input.password, app_metadata: appMetadata }
+        : { password: input.password };
     const { error } = await adminClient().updateUserById(input.auth_subject, attributes);
     if (error) {
       return isDeterministic(error) ? { kind: "failure", code: failureCode(error) } : { kind: "unknown" };
@@ -139,6 +155,22 @@ export async function readPartnerActivationClaim(input: {
     const claim = (data.user.app_metadata as Record<string, unknown> | undefined)
       ?.partner_activation_claim;
     return claim === input.claim_id ? { kind: "applied" } : { kind: "not_applied" };
+  } catch {
+    return { kind: "unknown" };
+  }
+}
+
+/** Read worker password reset token marker via Admin API to reconcile an INDETERMINATE reset. */
+export async function readWorkerPasswordResetToken(input: {
+  auth_subject: string;
+  intent_token: string;
+}): Promise<WorkerPasswordResetTokenCheck> {
+  try {
+    const { data, error } = await adminClient().getUserById(input.auth_subject);
+    if (error || !data?.user) return { kind: "unknown" };
+    const token = (data.user.app_metadata as Record<string, unknown> | undefined)
+      ?.worker_password_reset_token;
+    return token === input.intent_token ? { kind: "applied" } : { kind: "not_applied" };
   } catch {
     return { kind: "unknown" };
   }

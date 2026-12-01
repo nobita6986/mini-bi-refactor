@@ -11,5 +11,6 @@ export function createAuthDependencies(): AuthDependencies {
     repository: createDirectEntryActorRepository(),
     resolveActor,
     now: () => new Date().toISOString(),
+    workerPortalEnabled: process.env.WORKER_PORTAL_ENABLED === "true",
   };
 }

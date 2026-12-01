@@ -976,6 +976,45 @@ test("Worker Portal login_mode: worker preserves leading-zero CCCD, isolates mod
     },
   };
 
+  // 0) When WORKER_PORTAL_ENABLED is false or omitted, login_mode: "worker" fails closed with 403 WORKER_PORTAL_DISABLED
+  //    before touching repository/Auth, while HRP & Partner logins remain enabled.
+  for (const disabledFlag of [undefined, false]) {
+    let repoCalled = 0;
+    let authCalled = 0;
+    const disabledWorkerRes = await createAuthLoginResponse(
+      request("/api/auth/login", { email: leadingZeroCccd, password: "hrp12345", login_mode: "worker" }),
+      {
+        ...baseDependencies(),
+        ...(disabledFlag === undefined ? {} : { workerPortalEnabled: disabledFlag }),
+        createClient: async () => {
+          authCalled += 1;
+          return successClient();
+        },
+        repository: {
+          loadByAuthSubject: async () => null,
+          resolveWorkerLoginIdentifier: async () => {
+            repoCalled += 1;
+            return { ok: false, reason: "NOT_FOUND" };
+          },
+        },
+      },
+    );
+    assert.equal(disabledWorkerRes.status, 403);
+    assert.deepEqual(await disabledWorkerRes.json(), { ok: false, code: "WORKER_PORTAL_DISABLED" });
+    assert.equal(repoCalled, 0);
+    assert.equal(authCalled, 0);
+  }
+
+  const hrpWhileWorkerDisabled = await createAuthLoginResponse(
+    request("/api/auth/login", { email: "user@example.com", password: "secret", login_mode: "hrp" }),
+    {
+      ...baseDependencies(),
+      workerPortalEnabled: false,
+      createClient: async () => successClient(),
+    },
+  );
+  assert.equal(hrpWhileWorkerDisabled.status, 200);
+
   // 1) Invalid CCCD formats fail before repository/Auth calls
   for (const badCccd of ["123456789", "00109500123a", "0010 9500 1234", "0010950012345", ""]) {
     let repoCalled = 0;
@@ -983,6 +1022,7 @@ test("Worker Portal login_mode: worker preserves leading-zero CCCD, isolates mod
       request("/api/auth/login", { email: badCccd, password: "hrp12345", login_mode: "worker" }),
       {
         ...baseDependencies(),
+        workerPortalEnabled: true,
         repository: {
           loadByAuthSubject: async () => null,
           resolveWorkerLoginIdentifier: async () => {
@@ -1003,6 +1043,7 @@ test("Worker Portal login_mode: worker preserves leading-zero CCCD, isolates mod
     request("/api/auth/login", { email: `  ${leadingZeroCccd}  `, password: "hrp12345", login_mode: "worker" }),
     {
       ...baseDependencies(),
+      workerPortalEnabled: true,
       repository: {
         loadByAuthSubject: async () => null,
         resolveWorkerLoginIdentifier: async (cccd) => {
@@ -1021,6 +1062,7 @@ test("Worker Portal login_mode: worker preserves leading-zero CCCD, isolates mod
     request("/api/auth/login", { email: leadingZeroCccd, password: "hrp12345", login_mode: "worker" }),
     {
       ...baseDependencies(),
+      workerPortalEnabled: true,
       repository: {
         loadByAuthSubject: async () => null,
         resolveWorkerLoginIdentifier: async () => ({ ok: false, reason: "LOCKED" }),
@@ -1035,6 +1077,7 @@ test("Worker Portal login_mode: worker preserves leading-zero CCCD, isolates mod
   const okRes = await createAuthLoginResponse(
     request("/api/auth/login", { email: ` ${leadingZeroCccd} `, password: "hrp12345", login_mode: "worker" }),
     {
+      workerPortalEnabled: true,
       createClient: async () => ({
         auth: {
           signInWithPassword: async ({ email }) => {

@@ -4,6 +4,8 @@
  * Pure ESM (`node --conditions=react-server --test src/lib/worker-portal/worker-portal-api.test.mjs`).
  */
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 import test from "node:test";
 
 import {
@@ -383,6 +385,7 @@ function makeStubAuth(overrides = {}) {
     readAuthUserProvenance: async () => ({ kind: "match", auth_subject: UUID_WORKER_AUTH }),
     findAuthUserByLoginId: async () => ({ kind: "missing" }),
     resetAuthPassword: async () => ({ kind: "applied" }),
+    readWorkerPasswordResetToken: async () => ({ kind: "not_applied" }),
     invalidateAuthSessions: async () => ({ kind: "applied" }),
     ...overrides,
   };
@@ -663,9 +666,41 @@ test("4. Provisioning saga: new Auth, ALREADY_ACTIVE fast-path, and Auth-succeed
   assert.equal(finalizedSubject, UUID_WORKER_AUTH);
 });
 
-test("5. 4-way isolation & T1C resolveWorkerPortalSession", async () => {
-  // T1C resolveWorkerPortalSession accepts ACTIVE worker
+test("5. 4-way isolation, WORKER_PORTAL_ENABLED gating & T1C resolveWorkerPortalSession", async () => {
+  // Feature flag off -> resolveWorkerPortalSession fails closed with 404 NOT_FOUND before hitting session lookup
+  let resolveCallsWhenDisabled = 0;
+  const flagOff = await resolveWorkerPortalSession({
+    enabledFlag: "false",
+    resolveSession: async () => {
+      resolveCallsWhenDisabled += 1;
+      return makeWorkerSession()();
+    },
+  });
+  assert.deepEqual(flagOff, { ok: false, status: 404, code: "NOT_FOUND" });
+  assert.equal(resolveCallsWhenDisabled, 0);
+
+  // Every Worker Portal route handler MUST gate on process.env.WORKER_PORTAL_ENABLED (never DIRECT_ENTRY_API_ENABLED)
+  const routeFiles = [
+    "src/app/api/direct-entry/entries/[entryId]/worker-account/route.ts",
+    "src/app/api/direct-entry/entries/[entryId]/worker-account/provision/route.ts",
+    "src/app/api/direct-entry/entries/[entryId]/worker-account/reconcile/route.ts",
+    "src/app/api/admin/worker-accounts/[workerAccountId]/lock/route.ts",
+    "src/app/api/admin/worker-accounts/[workerAccountId]/unlock/route.ts",
+    "src/app/api/admin/worker-accounts/[workerAccountId]/reset-password/route.ts",
+    "src/app/api/admin/worker-accounts/[workerAccountId]/correct-cccd/route.ts",
+    "src/app/api/worker/profile/route.ts",
+    "src/app/api/worker/episodes/route.ts",
+    "src/app/api/worker/episodes/[entryId]/route.ts",
+  ];
+  for (const relPath of routeFiles) {
+    const src = fs.readFileSync(path.join(process.cwd(), relPath), "utf8");
+    assert.equal(src.includes("process.env.WORKER_PORTAL_ENABLED"), true, `${relPath} must use WORKER_PORTAL_ENABLED`);
+    assert.equal(src.includes("process.env.DIRECT_ENTRY_API_ENABLED"), false, `${relPath} must not use DIRECT_ENTRY_API_ENABLED`);
+  }
+
+  // T1C resolveWorkerPortalSession accepts ACTIVE worker when WORKER_PORTAL_ENABLED=true
   const okWorker = await resolveWorkerPortalSession({
+    enabledFlag: "true",
     resolveSession: makeWorkerSession(),
   });
   assert.equal(okWorker.ok, true);
@@ -675,6 +710,7 @@ test("5. 4-way isolation & T1C resolveWorkerPortalSession", async () => {
 
   // T1C rejects unauthenticated / revoked (401), disabled/locked (403 ACTOR_DISABLED), HRP/Vendor/CTV (403 WORKER_FORBIDDEN)
   const unauth = await resolveWorkerPortalSession({
+    enabledFlag: "true",
     resolveSession: async () => ({
       actor: { ok: false, reason: "UNAUTHENTICATED" },
       response_headers: {},
@@ -683,6 +719,7 @@ test("5. 4-way isolation & T1C resolveWorkerPortalSession", async () => {
   assert.deepEqual(unauth, { ok: false, status: 401, code: "UNAUTHENTICATED" });
 
   const disabled = await resolveWorkerPortalSession({
+    enabledFlag: "true",
     resolveSession: async () => ({
       actor: { ok: false, reason: "ACTOR_DISABLED" },
       response_headers: {},
@@ -691,21 +728,25 @@ test("5. 4-way isolation & T1C resolveWorkerPortalSession", async () => {
   assert.deepEqual(disabled, { ok: false, status: 403, code: "ACTOR_DISABLED" });
 
   const lockedWorker = await resolveWorkerPortalSession({
+    enabledFlag: "true",
     resolveSession: makeWorkerSession({ account_state: "LOCKED" }),
   });
   assert.deepEqual(lockedWorker, { ok: false, status: 403, code: "ACTOR_DISABLED" });
 
   const hrpSession = await resolveWorkerPortalSession({
+    enabledFlag: "true",
     resolveSession: makeOperatorSession(),
   });
   assert.deepEqual(hrpSession, { ok: false, status: 403, code: "WORKER_FORBIDDEN" });
 
   const vendorSession = await resolveWorkerPortalSession({
+    enabledFlag: "true",
     resolveSession: makePartnerSession("VENDOR"),
   });
   assert.deepEqual(vendorSession, { ok: false, status: 403, code: "WORKER_FORBIDDEN" });
 
   const ctvSession = await resolveWorkerPortalSession({
+    enabledFlag: "true",
     resolveSession: makePartnerSession("COLLABORATOR"),
   });
   assert.deepEqual(ctvSession, { ok: false, status: 403, code: "WORKER_FORBIDDEN" });
@@ -890,6 +931,7 @@ test("6. Guards, admin actions, RPC error mapping & zero leakage of full CCCD / 
     assert.deepEqual(resetAuthArgs, {
       auth_subject: UUID_WORKER_AUTH,
       password: SECRET_RESET_PW,
+      reset_intent_token: UUID_TOKEN,
     });
     assert.equal(invalidatedSubject, UUID_WORKER_AUTH);
     const resetText = await resetRes.text();
@@ -974,6 +1016,33 @@ test("6. Guards, admin actions, RPC error mapping & zero leakage of full CCCD / 
         { code: "PT409", message: "WORKER_RECONCILIATION_REQUIRED", details: '{"reasons":["CONFLICTING_BIRTH_DATE"]}' },
       ),
       { code: "WORKER_RECONCILIATION_REQUIRED", details: { reasons: ["CONFLICTING_BIRTH_DATE"] } },
+    );
+    assert.deepEqual(
+      classifyWorkerPortalRpcError(
+        { code: "PT409", message: "WORKER_ENTRY_NOT_SUBMITTED" },
+      ),
+      { code: "WORKER_RECONCILIATION_REQUIRED", details: { reasons: ["ENTRY_NOT_SUBMITTED"] } },
+    );
+    assert.deepEqual(
+      classifyWorkerPortalRpcError({
+        code: "PT409",
+        message: "WORKER_PASSWORD_RESET_INDETERMINATE",
+        details: JSON.stringify({
+          intent_id: UUID_INTENT,
+          intent_token: UUID_TOKEN,
+          idempotency_key: "idem-indet-meta",
+          auth_subject: UUID_WORKER_AUTH,
+        }),
+      }),
+      {
+        code: "WORKER_PROVISION_INDETERMINATE",
+        pending_reset: {
+          intent_id: UUID_INTENT,
+          intent_token: UUID_TOKEN,
+          idempotency_key: "idem-indet-meta",
+          auth_subject: UUID_WORKER_AUTH,
+        },
+      },
     );
     assert.deepEqual(
       classifyWorkerPortalRpcError({ code: "P0002", message: "WORKER_EPISODE_NOT_FOUND" }),
@@ -1223,4 +1292,194 @@ test("7. Two-phase password reset prevents delayed replay overwrite & episode de
     }),
     null,
   );
+});
+
+test("8. Per-account INDETERMINATE password-reset lock blocks competing keys until Auth provenance proves applied, never leaking tokens", async () => {
+  const intentsByKey = new Map();
+  let indetIntent = null;
+  let version = 7;
+  let authAppliedToken = null;
+  let resetAuthCalls = 0;
+  let invalidateCalls = 0;
+  let authUnknownOnce = true;
+
+  const repo = makeStubRepo({
+    beginPasswordResetAdmin: async (input) => {
+      if (indetIntent) {
+        return {
+          ok: false,
+          code: "WORKER_PROVISION_INDETERMINATE",
+          pending_reset: { ...indetIntent },
+        };
+      }
+      const existing = intentsByKey.get(input.idempotency_key);
+      if (existing?.state === "APPLIED") {
+        return {
+          ok: true,
+          data: {
+            ok: true,
+            mode: "ALREADY_APPLIED",
+            replayed: true,
+            intent_id: existing.intent_id,
+            intent_token: existing.intent_token,
+            worker_account_id: input.worker_account_id,
+            app_user_id: UUID_WORKER_APP,
+            auth_subject: UUID_WORKER_AUTH,
+            cccd_masked: "********0123",
+            cccd_last4: "0123",
+            account_state: "ACTIVE",
+            session_revoked_before: existing.session_revoked_before,
+            version: existing.version,
+          },
+        };
+      }
+      const intentId =
+        input.idempotency_key === "idem-indet-1" ? UUID_INTENT : "56565656-5656-4565-8565-565656565656";
+      const intentToken =
+        input.idempotency_key === "idem-indet-1" ? UUID_TOKEN : "78787878-7878-4787-8787-787878787878";
+      intentsByKey.set(input.idempotency_key, {
+        intent_id: intentId,
+        intent_token: intentToken,
+        idempotency_key: input.idempotency_key,
+        auth_subject: UUID_WORKER_AUTH,
+        state: "IN_FLIGHT",
+        version,
+        session_revoked_before: "2026-12-01T10:00:00.000Z",
+      });
+      return {
+        ok: true,
+        data: {
+          ok: true,
+          mode: "RESET_AUTH",
+          replayed: false,
+          intent_id: intentId,
+          intent_token: intentToken,
+          worker_account_id: input.worker_account_id,
+          app_user_id: UUID_WORKER_APP,
+          auth_subject: UUID_WORKER_AUTH,
+          cccd_masked: "********0123",
+          cccd_last4: "0123",
+          account_state: "ACTIVE",
+          session_revoked_before: "2026-12-01T10:00:00.000Z",
+          version,
+        },
+      };
+    },
+    finalizePasswordResetAdmin: async (input) => {
+      const rec = intentsByKey.get(input.idempotency_key);
+      rec.state = input.outcome;
+      if (input.outcome === "INDETERMINATE") {
+        indetIntent = {
+          intent_id: rec.intent_id,
+          intent_token: rec.intent_token,
+          idempotency_key: rec.idempotency_key,
+          auth_subject: rec.auth_subject,
+        };
+      } else {
+        if (indetIntent?.intent_id === rec.intent_id) {
+          indetIntent = null;
+        }
+        if (input.outcome === "APPLIED") {
+          version += 1;
+          rec.version = version;
+          rec.session_revoked_before = `2026-12-01T10:0${version}:00.000Z`;
+        }
+      }
+      return {
+        ok: true,
+        data: {
+          ok: true,
+          outcome: input.outcome,
+          intent_id: input.intent_id,
+          worker_account_id: input.worker_account_id,
+          app_user_id: UUID_WORKER_APP,
+          auth_subject: UUID_WORKER_AUTH,
+          cccd_masked: "********0123",
+          cccd_last4: "0123",
+          account_state: "ACTIVE",
+          session_revoked_before: rec.session_revoked_before,
+          version: rec.version,
+        },
+      };
+    },
+  });
+
+  const deps = {
+    resolveSession: makeOperatorSession(),
+    repository: repo,
+    auth: makeStubAuth({
+      resetAuthPassword: async (args) => {
+        resetAuthCalls += 1;
+        if (authUnknownOnce) {
+          authUnknownOnce = false;
+          return { kind: "unknown" };
+        }
+        authAppliedToken = args.reset_intent_token ?? null;
+        return { kind: "applied" };
+      },
+      readWorkerPasswordResetToken: async ({ intent_token }) =>
+        authAppliedToken && authAppliedToken === intent_token ? { kind: "applied" } : { kind: "not_applied" },
+      invalidateAuthSessions: async () => {
+        invalidateCalls += 1;
+        return { kind: "applied" };
+      },
+    }),
+  };
+
+  // 1) Initial reset loses Auth response -> stored as INDETERMINATE -> 409
+  const firstIndet = await handleAdminResetWorkerPassword(
+    jsonReq(`/api/admin/worker-accounts/${UUID_WORKER_ACCOUNT}/reset-password`, "POST", {
+      new_password: "LockFirst#111",
+      new_password_confirm: "LockFirst#111",
+      reason: "Timeout",
+      idempotency_key: "idem-indet-1",
+    }),
+    UUID_WORKER_ACCOUNT,
+    "true",
+    deps,
+  );
+  assert.equal(firstIndet.status, 409);
+  assert.equal(resetAuthCalls, 1);
+
+  // 2) Different idempotency key while Auth provenance hasn't proved applied -> blocked 409, no Auth call, no token leak!
+  const blockedRes = await handleAdminResetWorkerPassword(
+    jsonReq(`/api/admin/worker-accounts/${UUID_WORKER_ACCOUNT}/reset-password`, "POST", {
+      new_password: "LockSecond#222",
+      new_password_confirm: "LockSecond#222",
+      reason: "Competing reset",
+      idempotency_key: "idem-indet-2",
+    }),
+    UUID_WORKER_ACCOUNT,
+    "true",
+    deps,
+  );
+  assert.equal(blockedRes.status, 409);
+  const blockedText = await blockedRes.text();
+  assert.deepEqual(JSON.parse(blockedText), { ok: false, code: "WORKER_PROVISION_INDETERMINATE" });
+  assert.equal(blockedText.includes(UUID_TOKEN), false, "intent_token must never leak");
+  assert.equal(blockedText.includes(UUID_INTENT), false, "intent_id must never leak");
+  assert.equal(blockedText.includes(UUID_WORKER_AUTH), false, "auth_subject must never leak");
+  assert.equal(resetAuthCalls, 1, "Must NOT issue a second Auth write while INDETERMINATE");
+
+  // 3) Simulate late Auth completion of token #1; sending a new reset reconciles #1 -> APPLIED, invalidates sessions,
+  //    then executes #2 cleanly with new intent_token!
+  authAppliedToken = UUID_TOKEN;
+  const reconciledAndApplied = await handleAdminResetWorkerPassword(
+    jsonReq(`/api/admin/worker-accounts/${UUID_WORKER_ACCOUNT}/reset-password`, "POST", {
+      new_password: "LockSecond#222",
+      new_password_confirm: "LockSecond#222",
+      reason: "After late auth completion",
+      idempotency_key: "idem-indet-2",
+    }),
+    UUID_WORKER_ACCOUNT,
+    "true",
+    deps,
+  );
+  assert.equal(reconciledAndApplied.status, 200);
+  const finalJson = await reconciledAndApplied.json();
+  assert.equal(finalJson.ok, true);
+  assert.equal(finalJson.reset.version, 9);
+  assert.equal(resetAuthCalls, 2);
+  assert.equal(invalidateCalls, 2, "Both reconciled #1 and applied #2 revoke sessions");
+  assert.equal(authAppliedToken, "78787878-7878-4787-8787-787878787878");
 });
