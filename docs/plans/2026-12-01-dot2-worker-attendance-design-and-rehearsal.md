@@ -1,7 +1,7 @@
 # Thiết kế & Diễn tập T1C Đợt 2: Chấm công Người lao động (Online-only)
 
-**Ngày lập:** 2026-12-01  
-**Phạm vi:** Tài liệu thiết kế kỹ thuật, hợp đồng API/DB và kịch bản diễn tập (rehearsal) cho **Đợt 2 — Chấm công Người lao động (NLĐ)** trên Web & Mobile.  
+**Ngày lập:** 2026-12-01
+**Phạm vi:** Tài liệu thiết kế kỹ thuật, hợp đồng API/DB và kịch bản diễn tập (rehearsal) cho **Đợt 2 — Chấm công Người lao động (NLĐ)** trên Web & Mobile.
 **Trạng thái:** Đã chuyển sang nhánh tích hợp `feat/worker-attendance-dot2` (Draft PR nối trên SHA cuối của PR #66 **`acc68499942f928026d7d8edd8b809df7eb5bba0`**), phát hành migration production `supabase/migrations/20261201130000_worker_attendance_dot2.sql` (`sha256: 63426793576d38efcbf22753ac0bdcb380dae836e45e1f29090c95a2dd643ebe`), lớp `confirm-service` / `storage` / `api` / 6 Next.js routes, cùng cơ chế kiểm-lại-trạng-thái DB trước khi dọn bản sao `<env>/active/` khi `CopyObject` xong nhưng DB từ chối/mất phản hồi (**8/8 suite Đạt** trên cụm PG18 thật ở `scripts/worker-attendance-dot2-db.test.mjs`, `4/4` ở `src/lib/worker-attendance/worker-attendance-service.test.mjs`). Chưa tính công/tính lương và đang giữ PR ở trạng thái **Draft** chờ Owner/T0 chốt 5 đầu vào & kiểm thử bucket preview thật trước thí điểm.
 
 ---
@@ -351,7 +351,7 @@ Kế thừa trực tiếp mô hình claim-token batch (`PORTRAIT_STAGE_REAPER_BA
    - **Bất biến dữ liệu chấm công:** Bảng `worker_attendance_events` **không bao giờ bị xóa hay sửa** khi ảnh bị purge; các trường khoảng cách, tọa độ, thời gian vẫn tồn tại vĩnh viễn để đối soát/lưu trữ.
 
 ### 6.4. Khoảng trống quyết định về ảnh tranh chấp (`LEGAL_HOLD`)
-> **CẢNH BÁO KIẾN TRÚC — CẦN OWNER CHỐT:**  
+> **CẢNH BÁO KIẾN TRÚC — CẦN OWNER CHỐT:**
 > Nếu bật **S3 Bucket Lifecycle 60 ngày** trên toàn bộ bucket/prefix chính một cách mù quáng, nhà cung cấp S3 (`vpsttt` / `cloudflare_r2`) sẽ **tự động xóa vật lý file ảnh sau 60 ngày ngay cả khi DB đã đánh dấu `lifecycle_status = 'LEGAL_HOLD'`** (vì S3 Lifecycle không đọc được trạng thái trong PostgreSQL). Điều này sẽ làm mất bằng chứng tranh chấp dù DB vẫn ghi nhận `LEGAL_HOLD`!
 
 Do đó, Owner cần chốt rõ **1 trong 2 phương án** trước khi triển khai thật:
