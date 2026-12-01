@@ -89,23 +89,19 @@ function mapStatusLoadResult(
 export function WorkerAccountQuickCreate({
   row,
   className,
-  canResetPassword = false,
   onCreated,
   onResetPassword,
 }: {
-  row: Pick<WorkerDirectoryRow, "entry_id" | "entry_version" | "display_name" | "worker_account_state">;
+  row: Pick<WorkerDirectoryRow, "entry_id" | "entry_version" | "display_name" | "worker_account_state" | "can_reset_worker_password">;
   className: string;
-  canResetPassword?: boolean;
-  onCreated: (entryId: string) => void;
+  onCreated: (entryId: string, verifiedLink?: boolean) => void;
   onResetPassword?: (row: Pick<WorkerDirectoryRow, "entry_id" | "entry_version" | "display_name">, opener: HTMLElement | null) => void;
 }) {
   const notify = useNotify();
   const [submitting, setSubmitting] = useState(false);
   const state = row.worker_account_state;
-  if (state === undefined) return null;
 
-  if (state === "EXISTS") {
-    if (!canResetPassword) return null;
+  if (row.can_reset_worker_password === true) {
     const resetLabel = "Đặt lại mật khẩu";
     return (
       <button
@@ -120,6 +116,7 @@ export function WorkerAccountQuickCreate({
     );
   }
 
+  if (state === undefined || state === "EXISTS") return null;
   const label = state === "MISSING_CCCD"
     ? "Thiếu CCCD"
     : submitting ? "Đang tạo…" : "Tạo tài khoản đăng nhập";
@@ -134,7 +131,7 @@ export function WorkerAccountQuickCreate({
     setSubmitting(false);
 
     if (result.ok) {
-      onCreated(row.entry_id);
+      onCreated(row.entry_id, true);
       notify.success({ title: result.data.mode === "ALREADY_ACTIVE"
         ? "Đã gắn đợt làm việc vào tài khoản NLĐ"
         : "Đã tạo tài khoản NLĐ" });

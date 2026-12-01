@@ -660,16 +660,25 @@ export function WorkerOperations({
     });
   }
 
-  function markAccountProvisioned(entryId: string): void {
+  function markAccountProvisioned(entryId: string, verifiedLink = false): void {
     setWorkerPages((pages) => {
       const next = { ...pages };
       for (const scope of ["recruited", "managed", "team", "all"] as const) {
         next[scope] = {
           ...pages[scope],
-          items: pages[scope].items.map((row) => row.entry_id === entryId &&
-            row.worker_account_state === "AVAILABLE"
-            ? { ...row, worker_account_state: "EXISTS" }
-            : row),
+          items: pages[scope].items.map((row) => {
+            if (row.entry_id !== entryId) return row;
+            if (verifiedLink) {
+              return {
+                ...row,
+                worker_account_state: "EXISTS",
+                worker_account_linked: true,
+                can_reset_worker_password: canResetWorkerPassword,
+                cccd_locked: true,
+              };
+            }
+            return row.worker_account_state === "AVAILABLE" ? { ...row, worker_account_state: "EXISTS" } : row;
+          }),
         };
       }
       return next;
@@ -1096,7 +1105,6 @@ export function WorkerOperations({
           <>
             <WorkerTable rows={workerPage.items}
               workerPortalEnabled={workerPortalEnabled}
-              canResetWorkerPassword={canResetWorkerPassword}
               onAccountProvisioned={markAccountProvisioned}
               onResetPassword={(row, opener) => {
                 resetPasswordOpenerRef.current = opener;
@@ -1180,14 +1188,13 @@ export function WorkerOperations({
         row={detailRow}
         openerRef={detailOpenerRef}
         workerPortalEnabled={workerPortalEnabled}
-        onAccountProvisioned={markAccountProvisioned}
+        onAccountProvisioned={(entryId) => markAccountProvisioned(entryId, true)}
         onOpenChange={(open) => { if (!open) setDetailRow(null); }}
       />
       <WorkerAccountResetPasswordDialog
         key={resetPasswordRow === null ? "reset-none" : resetPasswordRow.entry_id}
         row={resetPasswordRow}
         openerRef={resetPasswordOpenerRef}
-        onSuccess={markAccountProvisioned}
         onOpenChange={(open) => { if (!open) setResetPasswordRow(null); }}
       />
 
@@ -1320,13 +1327,12 @@ function SubmissionTable({ submissions }: { submissions: readonly SubmissionRead
 }
 
 function WorkerTable({
-  rows, workerPortalEnabled, canResetWorkerPassword, quickOffboardingMode, selectedQuickOffboardingIds, onToggleQuickOffboarding,
+  rows, workerPortalEnabled, quickOffboardingMode, selectedQuickOffboardingIds, onToggleQuickOffboarding,
   onViewDetail, onPropose, onCorrect, onAccountProvisioned, onResetPassword,
 }: {
   rows: readonly WorkerDirectoryRow[];
   workerPortalEnabled: boolean;
-  canResetWorkerPassword: boolean;
-  onAccountProvisioned: (entryId: string) => void;
+  onAccountProvisioned: (entryId: string, verifiedLink?: boolean) => void;
   onResetPassword: (
     row: Pick<WorkerDirectoryRow, "entry_id" | "entry_version" | "display_name">,
     opener: HTMLElement | null,
@@ -1438,7 +1444,6 @@ function WorkerTable({
                       <div className="flex w-full empty:hidden">
                         <WorkerAccountQuickCreate
                           row={row}
-                          canResetPassword={canResetWorkerPassword}
                           className={rowPrimaryBtn + " w-full"}
                           onCreated={onAccountProvisioned}
                           onResetPassword={onResetPassword}

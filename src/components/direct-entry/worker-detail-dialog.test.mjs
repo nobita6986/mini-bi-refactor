@@ -557,7 +557,7 @@ test("NLĐ: nút cấp tài khoản tại danh sách dùng đúng hồ sơ và k
   const props = {
     row: { entry_id: baseProps().entryId, entry_version: 3, display_name: "Hồ sơ thử" },
     className: "",
-    onCreated: (entryId) => created.push(entryId),
+    onCreated: (entryId, verifiedLink) => created.push({ entryId, verifiedLink }),
   };
   const missing = mount(WorkerAccountQuickCreate, {
     ...props, row: { ...props.row, worker_account_state: "MISSING_CCCD" },
@@ -580,7 +580,7 @@ test("NLĐ: nút cấp tài khoản tại danh sách dùng đúng hồ sơ và k
   assert.equal(requests[0].method, "POST");
   assert.equal(requests[0].body.expected_entry_version, 3);
   assert.equal(Object.hasOwn(requests[0].body, "cccd_confirmed"), false);
-  assert.deepEqual(created, [props.row.entry_id]);
+  assert.deepEqual(created, [{ entryId: props.row.entry_id, verifiedLink: true }]);
   ready.unmount();
 });
 
@@ -884,20 +884,26 @@ test("NLĐ: cột Thao tác ẩn Đã có tài khoản, hiện Đặt lại mậ
     worker_account_state: "EXISTS",
   };
   const nonAdmin = mount(WorkerAccountQuickCreate, {
-    row,
+    row: { ...row, can_reset_worker_password: false },
     className: "btn",
-    canResetPassword: false,
     onCreated: () => {},
   });
   assert.equal(nonAdmin.tree, null);
   nonAdmin.unmount();
 
+  const unlinked = mount(WorkerAccountQuickCreate, {
+    row,
+    className: "btn",
+    onCreated: () => {},
+  });
+  assert.equal(unlinked.tree, null);
+  unlinked.unmount();
+
   let clickedOpener = null;
   let clickedRow = null;
   const admin = mount(WorkerAccountQuickCreate, {
-    row,
+    row: { ...row, can_reset_worker_password: true },
     className: "btn",
-    canResetPassword: true,
     onCreated: () => {},
     onResetPassword: (r, opener) => {
       clickedRow = r;

@@ -29,6 +29,8 @@ import { createAuthLoginResponse } from "../src/lib/auth/auth-session-core.ts";
 import { resolvePostLoginDestination } from "../src/lib/auth/auth-ui.ts";
 import { resolveActor } from "../src/lib/auth/direct-entry-v2.ts";
 import { createDirectEntryActorRepository } from "../src/lib/direct-entry/actor-context-repository.ts";
+import { listWorkers } from "../src/lib/direct-entry/worker-directory-api.ts";
+import { createWorkerDirectoryRepository } from "../src/lib/direct-entry/worker-directory-repository.ts";
 import {
   handleGetEntryWorkerAccountStatus,
   handleProvisionEntryWorkerAccount,
@@ -829,6 +831,25 @@ describe("Worker Portal Phase 1 — Real API + Real PG18 UI Integration", () => 
       assert.equal(jsonStr.includes(CCCD_PHOTO), false);
       assert.equal(jsonStr.includes(WORKER_INITIAL_PASSWORD), false);
     }
+
+    const ownerDirectory = await listWorkers(
+      new Request("https://app.example/api/direct-entry/workers?scope=all"),
+      "true",
+      {
+        resolveSession: () => sessionForUser(OWNER.auth),
+        repository: createWorkerDirectoryRepository(createNamedServiceRpc(), true),
+      },
+    );
+    assert.equal(ownerDirectory.status, 200);
+    const { items } = await ownerDirectory.json();
+    const linkedRow = items.find((row) => row.entry_id === epWithPhotos.entryId);
+    assert.equal(linkedRow?.worker_account_state, "EXISTS");
+    assert.equal(linkedRow?.can_reset_worker_password, true);
+    assert.equal(linkedRow?.cccd_locked, true);
+    const unlinkedRow = items.find((row) => row.entry_id === epSecondSameCccd.entryId);
+    assert.equal(unlinkedRow?.worker_account_state, "EXISTS");
+    assert.equal(unlinkedRow?.can_reset_worker_password, false);
+    assert.equal(unlinkedRow?.cccd_locked, false);
 
     // -------------------------------------------------------------------------
     // Case 2: Eligible entry WITHOUT CCCD photos -> same operation succeeds
