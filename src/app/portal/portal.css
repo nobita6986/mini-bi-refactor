@@ -1389,6 +1389,11 @@ html[data-theme="executive-gold"],
   display: none;
 }
 
+.worker-menu-popover {
+  background: #ffffff;
+  z-index: 120;
+}
+
 .skin-option-row {
   width: 100%;
   display: flex;
@@ -3257,6 +3262,9 @@ html[data-theme="executive-gold"],
     left: auto;
     right: auto;
     width: 100%;
+    z-index: 60;
+    background: var(--hud-surface-elevated);
+    backdrop-filter: none;
     flex-direction: column;
     align-items: stretch;
     gap: 8px;
@@ -3295,11 +3303,15 @@ html[data-theme="executive-gold"],
     right: 12px;
     left: auto;
     max-width: calc(100vw - 24px);
+    background: #ffffff;
+    z-index: 120;
   }
 
   .fast-2d-view {
     position: static;
     width: 100%;
+    z-index: auto;
+    backdrop-filter: none;
     border-radius: 16px;
     padding: 14px 12px;
     overflow: visible;
