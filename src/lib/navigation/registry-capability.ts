@@ -61,6 +61,10 @@ export type NavActorProjection = {
   workerAttendanceEnabled?: boolean;
 };
 
+function isInternalBiActor(actor: NavActorProjection): boolean {
+  return !actor.partner_account && !actor.worker_account;
+}
+
 /** Predicate phụ thuộc entry — registry.ts có metadata `capability`. */
 export type NavCapabilityPredicate = (actor: NavActorProjection) => boolean;
 
@@ -73,6 +77,7 @@ const DIRECT_ENTRY_ENTRY_CAPABILITIES: readonly Capability[] = [
 
 /** Direct Entry: actor phải có ít nhất một trong entry_own (@ OWN|ALL) | entry_team (@ CONTEXT_TEAM|ALL) | entry_admin (@ ALL). */
 export const directEntryNavPredicate: NavCapabilityPredicate = (actor) => {
+  if (!isInternalBiActor(actor)) return false;
   if (actor.effective_grants !== undefined) {
     return (
       hasNavOwnCapability(actor, "entry_own") ||
@@ -137,11 +142,19 @@ function hasNavAllCapability(actor: NavActorProjection, capability: Capability):
 }
 
 export const adminAuthorityNavPredicate: NavCapabilityPredicate = (actor) =>
+  isInternalBiActor(actor) &&
   ADMIN_AUTHORITY_CAPABILITIES.every((required) => hasNavAllCapability(actor, required));
 
 /** Narrow catalog authority shared by Admin and Accounting (WP5B-2 paired @ ALL when effective_grants is present). */
 export const catalogOperatorNavPredicate: NavCapabilityPredicate = (actor) =>
+  isInternalBiActor(actor) &&
   hasNavAllCapability(actor, "catalog_master_manage");
+
+/** Shared external portal account provisioning authority (`worker_account_provision` or `vendor_account_provision` @ ALL). */
+export const externalAccountProvisionerNavPredicate: NavCapabilityPredicate = (actor) =>
+  isInternalBiActor(actor) &&
+  (hasNavAllCapability(actor, "vendor_account_provision") ||
+    hasNavAllCapability(actor, "worker_account_provision"));
 
 /** Security administration remains limited to the canonical Full Admin triple. */
 export const adminSecurityNavPredicate = adminAuthorityNavPredicate;
@@ -150,8 +163,13 @@ export const adminSecurityNavPredicate = adminAuthorityNavPredicate;
 export const adminAreaNavPredicate: NavCapabilityPredicate = (actor) =>
   catalogOperatorNavPredicate(actor) || adminSecurityNavPredicate(actor);
 
+/** Vendor catalog & account provisioning tab admits catalog operators, Full Admin, or external account provisioners. */
+export const vendorCatalogNavPredicate: NavCapabilityPredicate = (actor) =>
+  adminAreaNavPredicate(actor) || externalAccountProvisionerNavPredicate(actor);
+
 /** The company-wide worker edit history is a separate, explicitly granted Group A paired authority. */
 export const workerEditHistoryNavPredicate: NavCapabilityPredicate = (actor) =>
+  isInternalBiActor(actor) &&
   hasStrictNavPairedAll(actor, "worker_edit_history_view");
 
 /**
@@ -165,6 +183,7 @@ export const workerEditHistoryNavPredicate: NavCapabilityPredicate = (actor) =>
  * and global attendance admin configuration / branch / slot-policy surfaces.
  */
 export const recruitmentLocationCatalogNavPredicate: NavCapabilityPredicate = (actor) => {
+  if (!isInternalBiActor(actor)) return false;
   if (adminSecurityNavPredicate(actor)) return true;
   if (hasNavAllCapability(actor, "entry_privileged_edit")) return true;
   return (
@@ -256,15 +275,18 @@ export const attendanceDepartmentHeadReportNavPredicate = (
  * - Active Department Head (`attendanceDepartmentHeadReportNavPredicate`).
  */
 export const attendanceReportNavPredicate: NavCapabilityPredicate = (actor) =>
-  recruitmentLocationCatalogNavPredicate(actor) ||
-  attendanceTeamLeaderReportNavPredicate(actor) ||
-  attendanceDepartmentHeadReportNavPredicate(actor);
+  isInternalBiActor(actor) &&
+  (recruitmentLocationCatalogNavPredicate(actor) ||
+    attendanceTeamLeaderReportNavPredicate(actor) ||
+    attendanceDepartmentHeadReportNavPredicate(actor));
 
-/** Top-level Admin panel shell admits catalog operators, Full Admin, Attendance Report readers (BoD or Team Leader), or Worker Edit History readers. */
+/** Top-level Admin panel shell admits catalog operators, Full Admin, external account provisioners, Attendance Report readers (BoD or Team Leader), or Worker Edit History readers. */
 export const adminPanelNavPredicate: NavCapabilityPredicate = (actor) =>
-  adminAreaNavPredicate(actor) ||
-  attendanceReportNavPredicate(actor) ||
-  workerEditHistoryNavPredicate(actor);
+  isInternalBiActor(actor) &&
+  (adminAreaNavPredicate(actor) ||
+    externalAccountProvisionerNavPredicate(actor) ||
+    attendanceReportNavPredicate(actor) ||
+    workerEditHistoryNavPredicate(actor));
 
 /**
  * P2.5-W06A-R1 / WP8B-1 / WP8C-1: Project Operations authority chinh xac theo DB W02
@@ -274,8 +296,9 @@ export const adminPanelNavPredicate: NavCapabilityPredicate = (actor) =>
  * Dung CHUNG cho nav visibility va page decision.
  */
 export const projectAdminNavPredicate: NavCapabilityPredicate = (actor) =>
-  hasNavTeamCapability(actor, "team_manager_assign") ||
-  hasNavAllCapability(actor, "entry_admin");
+  isInternalBiActor(actor) &&
+  (hasNavTeamCapability(actor, "team_manager_assign") ||
+    hasNavAllCapability(actor, "entry_admin"));
 
 /**
  * P2.5-W06-R1: Worker Operations audience.
@@ -305,6 +328,7 @@ export const workerOperationsTeamScopePredicate: NavCapabilityPredicate = (actor
   hasNavTeamCapability(actor, "team_manager_assign");
 
 export const workerOperationsNavPredicate: NavCapabilityPredicate = (actor) => {
+  if (!isInternalBiActor(actor)) return false;
   if (resolveAllowedWorkerOperationsTabs(actor).length > 0) return true;
   if (workerOperationsAllScopePredicate(actor)) return true;
   if (
@@ -380,9 +404,10 @@ export const changeRequestsProposerPredicate: NavCapabilityPredicate = (actor) =
  * R2.2: Navigation & default page predicate cho /direct-entry/change-requests.
  */
 export const changeRequestsNavPredicate: NavCapabilityPredicate = (actor) =>
-  changeRequestsReviewerPredicate(actor) ||
-  changeRequestsProposerPredicate(actor) ||
-  actor.hasHistoricalChangeRequests === true;
+  isInternalBiActor(actor) &&
+  (changeRequestsReviewerPredicate(actor) ||
+    changeRequestsProposerPredicate(actor) ||
+    actor.hasHistoricalChangeRequests === true);
 
 /**
  * WP8D-2: All 6 Work Reports predicates evaluate strictly from paired `effective_grants`
@@ -476,8 +501,9 @@ export const workReportManagementNavPredicate: NavCapabilityPredicate = (actor) 
 
 /** Staff access is projected by the server from an active obligation, never inferred from role/title. */
 export const workReportsNavPredicate: NavCapabilityPredicate = (actor) =>
-  actor.hasWorkReportObligations === true ||
-  workReportManagementNavPredicate(actor);
+  isInternalBiActor(actor) &&
+  (actor.hasWorkReportObligations === true ||
+    workReportManagementNavPredicate(actor));
 
 function hasNavTeamCapability(actor: NavActorProjection, capability: Capability): boolean {
   if (actor.effective_grants !== undefined) {
@@ -508,9 +534,10 @@ function hasNavTeamCapability(actor: NavActorProjection, capability: Capability)
  * Database (`direct_entry_offboarding_authority`) remains final authority.
  */
 export const workforceOffboardingNavPredicate: NavCapabilityPredicate = (actor) =>
-  adminAuthorityNavPredicate(actor) ||
-  hasNavAllCapability(actor, "entry_privileged_edit") ||
-  hasNavTeamCapability(actor, "team_manager_assign");
+  isInternalBiActor(actor) &&
+  (adminAuthorityNavPredicate(actor) ||
+    hasNavAllCapability(actor, "entry_privileged_edit") ||
+    hasNavTeamCapability(actor, "team_manager_assign"));
 
 /**
  * VFIN-01 / VFIN-02: Vendor Finance navigation predicate (fail-closed).
@@ -524,12 +551,13 @@ export const workforceOffboardingNavPredicate: NavCapabilityPredicate = (actor) 
  * and retired `payment_view` / `payment_edit` never open Vendor Finance.
  */
 export const vendorFinanceNavPredicate: NavCapabilityPredicate = (actor) =>
-  adminAuthorityNavPredicate(actor) ||
-  actor.hasVendorFinanceAccess === true ||
-  actor.hasVendorFinanceRecordAccess === true ||
-  actor.hasVendorFinanceReconcileAccess === true ||
-  hasNavAllCapability(actor, "vendor_finance_view") ||
-  hasNavAllCapability(actor, "vendor_finance_record");
+  isInternalBiActor(actor) &&
+  (adminAuthorityNavPredicate(actor) ||
+    actor.hasVendorFinanceAccess === true ||
+    actor.hasVendorFinanceRecordAccess === true ||
+    actor.hasVendorFinanceReconcileAccess === true ||
+    hasNavAllCapability(actor, "vendor_finance_view") ||
+    hasNavAllCapability(actor, "vendor_finance_record"));
 
 /** VFIN-01 / VFIN-02: Record/mutation predicate (excludes BoD view-only & narrow reconcilers). */
 export const vendorFinanceRecordNavPredicate: NavCapabilityPredicate = (actor) =>
@@ -551,11 +579,13 @@ export const vendorFinanceAdminNavPredicate: NavCapabilityPredicate = adminAutho
  * (`hasLeaveManagementAccess === true`, excluding shared non-employee accounts).
  */
 export const leaveManagementNavPredicate: NavCapabilityPredicate = (actor) =>
-  adminAuthorityNavPredicate(actor) || actor.hasLeaveManagementAccess === true;
+  isInternalBiActor(actor) &&
+  (adminAuthorityNavPredicate(actor) || actor.hasLeaveManagementAccess === true);
 
 export const leaveAdminNavPredicate: NavCapabilityPredicate = (actor) =>
-  adminAuthorityNavPredicate(actor) ||
-  actor.hasLeaveAdminAccess === true;
+  isInternalBiActor(actor) &&
+  (adminAuthorityNavPredicate(actor) ||
+    actor.hasLeaveAdminAccess === true);
 
 /**
  * W2S2 WP2 Salary Advance navigation predicate:
@@ -564,30 +594,33 @@ export const leaveAdminNavPredicate: NavCapabilityPredicate = (actor) =>
  * Project Manager / Project Accountant / Supervisory Viewer (`hasSalaryAdvanceAccess === true`).
  */
 export const salaryAdvanceNavPredicate: NavCapabilityPredicate = (actor) =>
-  adminAuthorityNavPredicate(actor) ||
-  actor.hasSalaryAdvanceAccess === true ||
-  hasNavAllCapability(actor, "entry_privileged_edit") ||
-  (hasNavAllCapability(actor, "report_analytics_view") &&
-    hasNavAllCapability(actor, "report_view"));
+  isInternalBiActor(actor) &&
+  (adminAuthorityNavPredicate(actor) ||
+    actor.hasSalaryAdvanceAccess === true ||
+    hasNavAllCapability(actor, "entry_privileged_edit") ||
+    (hasNavAllCapability(actor, "report_analytics_view") &&
+      hasNavAllCapability(actor, "report_view")));
 
-/** Partner Portal predicates: isolated strictly to partner accounts (voluntary password change). */
+/** Partner Portal predicates: isolated strictly to partner accounts (never worker accounts). */
 export const partnerVendorNavPredicate: NavCapabilityPredicate = (actor) =>
+  !actor.worker_account &&
   Boolean(actor.partner_account && actor.partner_account.partner_kind === "VENDOR");
 
 export const partnerPortalNavPredicate: NavCapabilityPredicate = (actor) =>
-  Boolean(actor.partner_account);
+  !actor.worker_account && Boolean(actor.partner_account);
 
 const PARTNER_NAV_CAPABILITY_KEYS = new Set([
   "partner_vendor",
   "partner_portal",
 ]);
 
-/** Worker Portal predicates: isolated strictly to worker accounts (voluntary password change). */
+/** Worker Portal predicates: isolated strictly to active worker accounts (voluntary password change). */
 export const workerPortalNavPredicate: NavCapabilityPredicate = (actor) =>
   Boolean(
-    actor.worker_account &&
-      actor.worker_account.account_state !== "SUSPENDED" &&
-      actor.worker_account.account_state !== "UNPROVISIONED",
+    !actor.partner_account &&
+      actor.worker_account &&
+      actor.worker_account.account_state !== "LOCKED" &&
+      actor.worker_account.account_state !== "PROVISIONING",
   );
 
 export const workerAttendanceNavPredicate: NavCapabilityPredicate = (actor) =>
@@ -602,7 +635,7 @@ const WORKER_NAV_CAPABILITY_KEYS = new Set([
 export const NAV_CAPABILITY_PREDICATES: Readonly<Record<string, NavCapabilityPredicate>> = {
   any: () => true,
   owner: adminAuthorityNavPredicate,
-  admin_area: adminAreaNavPredicate,
+  admin_area: vendorCatalogNavPredicate,
   attendance_report: attendanceReportNavPredicate,
   finance: vendorFinanceNavPredicate,
   leave: leaveManagementNavPredicate,

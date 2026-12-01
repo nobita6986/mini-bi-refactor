@@ -23,6 +23,8 @@ const {
   adminAreaNavPredicate,
   adminSecurityNavPredicate,
   catalogOperatorNavPredicate,
+  externalAccountProvisionerNavPredicate,
+  vendorCatalogNavPredicate,
   projectAdminNavPredicate,
   recruitmentLocationCatalogNavPredicate,
   workforceOffboardingNavPredicate,
@@ -1900,7 +1902,7 @@ test("Worker Portal nav isolation: only worker_* entries visible, all BI/Partner
     capabilities: ["entry_admin", "recruiter_master_manage", "team_master_manage"],
     scopes: [{ kind: "all" }],
     worker_account: {
-      account_state: "ACTIVE_MUST_CHANGE_PASSWORD",
+      account_state: "ACTIVE",
       must_change_password: true,
     },
     workerAttendanceEnabled: false,
@@ -1951,15 +1953,17 @@ test("Worker Portal nav isolation: only worker_* entries visible, all BI/Partner
     "worker-attendance",
   ]);
 
-  // Suspended or non-worker actors see ZERO worker portal entries
-  const suspendedWorker = {
-    capabilities: [],
-    scopes: [],
-    worker_account: { account_state: "SUSPENDED", must_change_password: false },
-    workerAttendanceEnabled: true,
-  };
-  assert.equal(workerPortalNavPredicate(suspendedWorker), false);
-  assert.equal(workerAttendanceNavPredicate(suspendedWorker), false);
+  // Locked, provisioning, or non-worker actors see ZERO worker portal entries
+  for (const blockedState of ["LOCKED", "PROVISIONING"]) {
+    const blockedWorker = {
+      capabilities: [],
+      scopes: [],
+      worker_account: { account_state: blockedState, must_change_password: false },
+      workerAttendanceEnabled: true,
+    };
+    assert.equal(workerPortalNavPredicate(blockedWorker), false);
+    assert.equal(workerAttendanceNavPredicate(blockedWorker), false);
+  }
 
   const biAdmin = makeActor(["entry_admin", "recruiter_master_manage", "team_master_manage"]);
   assert.equal(workerPortalNavPredicate(biAdmin), false);
@@ -1996,5 +2000,70 @@ test("Worker Portal nav isolation: only worker_* entries visible, all BI/Partner
       entryVisibleInViewport: true,
     }),
     false,
+  );
+});
+
+test("Worker Portal 4-way isolation and non-admin external account provisioner access", () => {
+  const {
+    adminPanelNavPredicate,
+    partnerPortalNavPredicate,
+    partnerVendorNavPredicate,
+  } = cap;
+
+  const workerActor = {
+    capabilities: ["entry_admin", "vendor_account_provision"],
+    scopes: [{ kind: "all" }],
+    effective_grants: [
+      { capability: "entry_admin", scope_kind: "ALL", scope_id: null, source_type: "DIRECT_GRANT", source_id: null },
+    ],
+    worker_account: { account_state: "ACTIVE", must_change_password: true },
+  };
+
+  for (const entry of CURRENT_NAV_ENTRIES) {
+    const expectedVisible =
+      entry.id === "worker-profile" ||
+      entry.id === "worker-history" ||
+      entry.id === "worker-account";
+    assert.equal(
+      decideNavEntryVisibility({
+        capabilityKey: entry.capability,
+        actor: workerActor,
+        viewport: "desktop",
+        entryVisibleInViewport: true,
+      }),
+      expectedVisible,
+      `worker_account mismatch on ${entry.id}`,
+    );
+  }
+  assert.equal(adminPanelNavPredicate(workerActor), false);
+  assert.equal(vendorCatalogNavPredicate(workerActor), false);
+  assert.equal(partnerPortalNavPredicate(workerActor), false);
+  assert.equal(partnerVendorNavPredicate(workerActor), false);
+  assert.equal(directEntryNavPredicate(workerActor), false);
+  assert.equal(workerOperationsNavPredicate(workerActor), false);
+
+  const provisionerOnly = {
+    capabilities: ["worker_account_provision", "vendor_account_provision"],
+    scopes: [{ kind: "own" }, { kind: "all" }],
+    effective_grants: [
+      { capability: "worker_account_provision", scope_kind: "ALL", scope_id: null, source_type: "DIRECT_GRANT", source_id: null },
+      { capability: "vendor_account_provision", scope_kind: "ALL", scope_id: null, source_type: "DIRECT_GRANT", source_id: null },
+    ],
+  };
+  assert.equal(externalAccountProvisionerNavPredicate(provisionerOnly), true);
+  assert.equal(vendorCatalogNavPredicate(provisionerOnly), true);
+  assert.equal(adminPanelNavPredicate(provisionerOnly), true);
+  assert.equal(adminAreaNavPredicate(provisionerOnly), false);
+  assert.equal(adminSecurityNavPredicate(provisionerOnly), false);
+  assert.equal(adminAuthorityNavPredicate(provisionerOnly), false);
+  assert.equal(catalogOperatorNavPredicate(provisionerOnly), false);
+  assert.equal(
+    decideNavEntryVisibility({
+      capabilityKey: "admin_area",
+      actor: provisionerOnly,
+      viewport: "desktop",
+      entryVisibleInViewport: true,
+    }),
+    true,
   );
 });

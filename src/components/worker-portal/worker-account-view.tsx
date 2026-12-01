@@ -8,14 +8,12 @@ import { Alert } from "@/components/ui/alert";
 import { Card, CardHeader } from "@/components/ui/card";
 import {
   fetchWorkerPortalProfile,
-  type WorkerPortalClientResult,
-} from "@/lib/worker-portal/client";
-import {
-  sanitizeWorkerSensitiveText,
   type WorkerAccountState,
-  type WorkerActorContext,
+  type WorkerPortalClientResult,
   type WorkerPortalProfile,
-} from "@/lib/worker-portal/contract";
+} from "@/lib/worker-portal/client";
+import type { WorkerActorContext } from "@/lib/auth/direct-entry-v2";
+import { sanitizeWorkerSensitiveText } from "@/lib/worker-portal/ui-helpers";
 import {
   WorkerAccountStateBadge,
   WorkerPortalForbidden,
@@ -26,7 +24,7 @@ import {
 export type WorkerAccountSummaryState =
   | {
       kind: "ready";
-      maskedCccd: string | null;
+      cccdMasked: string | null;
       accountState: WorkerAccountState | null;
     }
   | { kind: "session_expired"; message: string }
@@ -39,7 +37,7 @@ export function resolveWorkerAccountSummaryState(
   if (result.ok) {
     return {
       kind: "ready",
-      maskedCccd: result.data.masked_cccd ?? fallbackContext?.masked_cccd ?? null,
+      cccdMasked: result.data.cccd_masked ?? fallbackContext?.cccd_masked ?? null,
       accountState: result.data.account_state,
     };
   }
@@ -51,7 +49,7 @@ export function resolveWorkerAccountSummaryState(
   }
   return {
     kind: "ready",
-    maskedCccd: fallbackContext?.masked_cccd ?? null,
+    cccdMasked: fallbackContext?.cccd_masked ?? null,
     accountState: fallbackContext?.account_state ?? null,
   };
 }
@@ -70,7 +68,7 @@ export function WorkerAccountView({
   const [summaryState, setSummaryState] = useState<WorkerAccountSummaryState>(
     initialState ?? {
       kind: "ready",
-      maskedCccd: accountContext?.masked_cccd ?? null,
+      cccdMasked: accountContext?.cccd_masked ?? null,
       accountState: accountContext?.account_state ?? null,
     },
   );
@@ -118,8 +116,8 @@ export function WorkerAccountView({
               <div className="flex flex-col gap-1 border-b border-border/60 pb-2.5 sm:flex-row sm:items-center sm:justify-between">
                 <dt className="text-muted">Số CCCD đăng nhập</dt>
                 <dd className="font-mono font-semibold text-foreground">
-                  {summaryState.maskedCccd
-                    ? sanitizeWorkerSensitiveText(summaryState.maskedCccd)
+                  {summaryState.cccdMasked
+                    ? sanitizeWorkerSensitiveText(summaryState.cccdMasked)
                     : "••••••••"}
                 </dd>
               </div>

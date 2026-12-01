@@ -15,7 +15,10 @@ import {
   decideVendorCatalogPageAccess,
   decideWorkerOperationsPageAccess,
   decideWorkforceOffboardingPageAccess,
+  resolveAdminLandingPath,
   canManageProjectMasterFromActor,
+  canViewCccdReviewReport,
+  canViewDuplicateCccdReport,
   canViewOffboardingReport,
   HISTORICAL_CHANGE_REQUEST_QUEUES,
   probeHistoricalChangeRequestAccess,
@@ -695,4 +698,63 @@ test("WP8D-2: Work Reports page decisions enforce paired effective_grants and ad
     }),
     "ALLOW",
   );
+});
+
+test("non-admin external account provisioner accesses Vendor provisioning page only; worker_account denied all internal pages", () => {
+  const provisioner = {
+    ok: true,
+    actor: {
+      auth_subject: "s-prov",
+      app_user_id: "u-prov",
+      display_name: "Provisioner",
+      enabled: true,
+      capabilities: ["worker_account_provision", "vendor_account_provision"],
+      scopes: [{ kind: "all", reference: "all", valid_from: "2026-01-01", valid_to: null }],
+      effective_grants: [
+        { capability: "worker_account_provision", scope_kind: "ALL", scope_id: null, source_type: "DIRECT_GRANT", source_id: null },
+        { capability: "vendor_account_provision", scope_kind: "ALL", scope_id: null, source_type: "DIRECT_GRANT", source_id: null },
+      ],
+      self_recruiter_suggestion: null,
+      session: { provider: "supabase", verification: "getUser", authenticated_at: null },
+    },
+  };
+  assert.equal(decideAdminAreaAccess({ actor: provisioner }), "ALLOW");
+  assert.equal(decideVendorCatalogPageAccess({ actor: provisioner }), "ALLOW");
+  assert.equal(resolveAdminLandingPath(provisioner), "/admin/catalog/vendors");
+  assert.equal(decideAccountAccessPageAccess({ actor: provisioner }), "ACCESS_DENIED");
+  assert.equal(decidePersonnelCatalogPageAccess({ actor: provisioner }), "ACCESS_DENIED");
+  assert.equal(decideTeamCatalogPageAccess({ actor: provisioner }), "ACCESS_DENIED");
+  assert.equal(decideLaborTypeCatalogPageAccess({ actor: provisioner }), "ACCESS_DENIED");
+  assert.equal(decideRecruitmentLocationCatalogPageAccess({ actor: provisioner }), "ACCESS_DENIED");
+
+  const workerActor = {
+    ok: true,
+    actor: {
+      auth_subject: "s-w",
+      app_user_id: "u-w",
+      display_name: "Worker",
+      enabled: true,
+      capabilities: [],
+      scopes: [{ kind: "own", reference: "u-w", valid_from: "0001-01-01", valid_to: null }],
+      effective_grants: [],
+      self_recruiter_suggestion: null,
+      worker_account: {
+        worker_account_id: "11111111-1111-4111-8111-111111111111",
+        cccd_masked: "********1234",
+        cccd_last4: "1234",
+        account_state: "ACTIVE",
+        activated_at: "2026-12-01T00:00:00Z",
+        must_change_password: true,
+        password_changed_at: null,
+        verified_episode_count: 1,
+      },
+      session: { provider: "supabase", verification: "getUser", authenticated_at: null },
+    },
+  };
+  assert.equal(decideAdminAreaAccess({ actor: workerActor }), "ACCESS_DENIED");
+  assert.equal(decideVendorCatalogPageAccess({ actor: workerActor }), "ACCESS_DENIED");
+  assert.equal(decideDirectEntryPageAccess({ uiEnabled: true, actor: workerActor }), "ACCESS_DENIED");
+  assert.equal(resolveAdminLandingPath(workerActor), null);
+  assert.equal(canViewDuplicateCccdReport(workerActor), false);
+  assert.equal(canViewCccdReviewReport(workerActor), false);
 });

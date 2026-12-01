@@ -40,11 +40,7 @@ import {
   pendingRequestLabel,
   workerStatusLabel,
 } from "@/lib/direct-entry/worker-operations-model";
-import { maskWorkerCccd, type WorkerVerificationSummary } from "@/lib/worker-portal/contract";
-import {
-  WorkerAccountProvisionControl,
-  maskWorkerPhone,
-} from "./worker-account-provision-control";
+import { WorkerAccountProvisionControl } from "./worker-account-provision-control";
 import { WorkerPortraitPanel } from "./worker-portrait-panel";
 import styles from "./direct-entry-shell.module.css";
 
@@ -222,15 +218,6 @@ function WorkerDetailBody({
   }
 
   const bank = bankAccountSummary(row.payment);
-  const fallbackSummary: WorkerVerificationSummary = {
-    display_name: detail.worker.display_name,
-    employee_code: row.employee_code,
-    project_display: row.project_display,
-    date_of_birth: detail.worker.date_of_birth,
-    masked_phone: maskWorkerPhone(detail.worker.phone),
-    masked_cccd: maskWorkerCccd(detail.worker.national_id),
-    first_work_date: row.first_work_date,
-  };
   return (
     <div className={styles.workerDetailGrid}>
       <div className={styles.workerDetailSidebar}>
@@ -270,7 +257,6 @@ function WorkerDetailBody({
         <WorkerAccountProvisionControl
           entryId={detail.entryId}
           entryVersion={detail.entryVersion}
-          fallbackSummary={fallbackSummary}
           onReloadProfile={() => { setState("loading"); setReloadKey((v) => v + 1); }}
         />
 

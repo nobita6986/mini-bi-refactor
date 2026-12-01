@@ -1,36 +1,67 @@
 /**
- * Thin client helpers for Worker Portal & Worker Account Provisioning endpoints.
+ * Pure client-side access decision & transport helpers for Worker Portal (`/worker/**`)
+ * and Direct Entry NLĐ provisioning controls.
  *
- * Pure transport/projection layer (no React, no localStorage).
+ * Uses strictly `import type` from `./contract.ts` so server constants never enter
+ * client JavaScript bundles.
  */
 
+import type { WorkerAccountState } from "../auth/direct-entry-v2.ts";
+import type {
+  WorkerAccountSummaryDto,
+  WorkerEntryAccountStatusDto,
+  WorkerEntryLinkSummaryDto,
+  WorkerEntryUiState,
+  WorkerPortalEpisodeDetail,
+  WorkerPortalEpisodeList,
+  WorkerPortalEpisodeSummary,
+  WorkerPortalProfile,
+} from "./contract.ts";
 import {
-  WORKER_ACCOUNT_STATES,
-  WORKER_EMPLOYMENT_STATUSES,
-  WORKER_PROVISION_ELIGIBILITIES,
   sanitizeWorkerErrorMessage,
   sanitizeWorkerSensitiveText,
-  type WorkerAccountState,
-  type WorkerEmploymentStatus,
-  type WorkerEntryProvisionStatus,
-  type WorkerPortalBankSummary,
-  type WorkerPortalEpisode,
-  type WorkerPortalHistory,
-  type WorkerPortalProfile,
-  type WorkerPortalProjectTransfer,
-  type WorkerProvisionEligibility,
-  type WorkerProvisionRequest,
-  type WorkerProvisionResult,
-  type WorkerVerificationSummary,
-} from "./contract.ts";
+} from "./ui-helpers.ts";
+
+export type {
+  WorkerAccountState,
+  WorkerAccountSummaryDto,
+  WorkerEntryAccountStatusDto,
+  WorkerEntryLinkSummaryDto,
+  WorkerEntryUiState,
+  WorkerPortalEpisodeDetail,
+  WorkerPortalEpisodeList,
+  WorkerPortalEpisodeSummary,
+  WorkerPortalProfile,
+};
+
+export type WorkerProvisionResponseDto = {
+  mode: "PROVISION_AUTH" | "ALREADY_ACTIVE";
+  worker_account_id: string;
+  app_user_id: string;
+  entry_id: string;
+  link_id: string;
+  cccd_masked: string;
+  cccd_last4: string;
+  display_name: string;
+  account_state: WorkerAccountState;
+  must_change_password: boolean;
+  activated_at: string | null;
+  resumed: boolean;
+};
+
+export type WorkerProvisionRequestPayload = {
+  expected_entry_version: number;
+  cccd_confirmed: true;
+  reason?: string | null;
+  idempotency_key: string;
+};
 
 export type WorkerPortalFetch = (
   url: string,
   init: RequestInit,
 ) => Promise<Response>;
 
-export type WorkerPortalClientResult<T> =
-  | { ok: true; data: T }
+export type WorkerPortalClientFailure =
   | {
       ok: false;
       kind: "session_expired";
@@ -48,6 +79,36 @@ export type WorkerPortalClientResult<T> =
   | {
       ok: false;
       kind: "stale_profile";
+      code: string;
+      status: number;
+      message: string;
+      current_version?: number;
+    }
+  | {
+      ok: false;
+      kind: "already_provisioned";
+      code: string;
+      status: number;
+      message: string;
+    }
+  | {
+      ok: false;
+      kind: "reconciliation_required";
+      code: string;
+      status: number;
+      message: string;
+      reasons: string[];
+    }
+  | {
+      ok: false;
+      kind: "account_locked";
+      code: string;
+      status: number;
+      message: string;
+    }
+  | {
+      ok: false;
+      kind: "invalid_cccd";
       code: string;
       status: number;
       message: string;
@@ -73,27 +134,22 @@ export type WorkerPortalClientResult<T> =
       message: string;
     };
 
-const SESSION_EXPIRED_CODES = new Set([
-  "AUTH_UNAUTHENTICATED",
-  "UNAUTHENTICATED",
-  "ACTOR_NOT_AVAILABLE",
-]);
+export type WorkerPortalClientResult<T> =
+  | { ok: true; data: T }
+  | WorkerPortalClientFailure;
 
-const STALE_PROFILE_CODES = new Set([
-  "ENTRY_VERSION_CONFLICT",
-  "WORKER_PROFILE_CHANGED",
-  "VERSION_CONFLICT",
+const SESSION_EXPIRED_CODES = new Set([
+  "UNAUTHENTICATED",
+  "AUTH_UNAUTHENTICATED",
 ]);
 
 const DISABLED_CODES = new Set([
+  "NOT_FOUND",
   "WORKER_PORTAL_DISABLED",
   "WORKER_ATTENDANCE_DISABLED",
-  "NOT_FOUND",
+  "WORKER_ACCOUNT_NOT_FOUND",
+  "WORKER_EPISODE_NOT_FOUND",
 ]);
-
-const ACCOUNT_STATE_SET = new Set<string>(WORKER_ACCOUNT_STATES);
-const ELIGIBILITY_SET = new Set<string>(WORKER_PROVISION_ELIGIBILITIES);
-const EMPLOYMENT_STATUS_SET = new Set<string>(WORKER_EMPLOYMENT_STATUSES);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -104,29 +160,43 @@ function defaultFetch(url: string, init: RequestInit): Promise<Response> {
 }
 
 function readString(value: unknown): string | null {
-  return typeof value === "string" ? value : null;
+  return typeof value === "string" && value.trim() !== "" ? value : null;
 }
 
-function readNullableString(value: unknown): string | null {
+function readNullableString(value: unknown): string | null | undefined {
   if (value === null || value === undefined) return null;
-  return typeof value === "string" ? value : null;
+  return typeof value === "string" ? value : undefined;
+}
+
+function readPosInt(value: unknown): number | null {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 1
+    ? value
+    : null;
+}
+
+function readNonNegInt(value: unknown): number | null {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0
+    ? value
+    : null;
 }
 
 function readAccountState(value: unknown): WorkerAccountState | null {
-  return typeof value === "string" && ACCOUNT_STATE_SET.has(value)
-    ? (value as WorkerAccountState)
+  return value === "PROVISIONING" || value === "ACTIVE" || value === "LOCKED"
+    ? value
     : null;
 }
 
-function readEligibility(value: unknown): WorkerProvisionEligibility | null {
-  return typeof value === "string" && ELIGIBILITY_SET.has(value)
-    ? (value as WorkerProvisionEligibility)
+function readUiState(value: unknown): WorkerEntryUiState | null {
+  return value === "NOT_CREATED" ||
+    value === "ALREADY_CREATED" ||
+    value === "NEEDS_RECONCILIATION"
+    ? value
     : null;
 }
 
-function readEmploymentStatus(value: unknown): WorkerEmploymentStatus | null {
-  return typeof value === "string" && EMPLOYMENT_STATUS_SET.has(value)
-    ? (value as WorkerEmploymentStatus)
+function readEmploymentStatus(value: unknown): "ON" | "OFF" | "UNCONFIRMED" | null {
+  return value === "ON" || value === "OFF" || value === "UNCONFIRMED"
+    ? value
     : null;
 }
 
@@ -134,17 +204,17 @@ function extractErrorCode(body: unknown, status: number): string {
   if (isRecord(body) && typeof body.code === "string" && body.code.trim()) {
     return body.code.trim().toUpperCase();
   }
-  if (status === 401) return "AUTH_UNAUTHENTICATED";
+  if (status === 401) return "UNAUTHENTICATED";
   if (status === 403) return "WORKER_FORBIDDEN";
   if (status === 404) return "NOT_FOUND";
-  if (status === 409) return "VERSION_CONFLICT";
-  return "WORKER_PORTAL_UNAVAILABLE";
+  if (status === 409) return "WORKER_PROFILE_CHANGED";
+  return "WORKER_UNAVAILABLE";
 }
 
 function classifyFailure(
   status: number,
   body: unknown,
-): Exclude<WorkerPortalClientResult<never>, { ok: true } | { ok: false; kind: "network_error" }> {
+): Exclude<WorkerPortalClientFailure, { kind: "network_error" }> {
   const code = extractErrorCode(body, status);
   const message = sanitizeWorkerErrorMessage(code, status);
 
@@ -154,8 +224,46 @@ function classifyFailure(
   if (status === 403) {
     return { ok: false, kind: "forbidden", code, status, message };
   }
-  if (status === 409 && STALE_PROFILE_CODES.has(code)) {
-    return { ok: false, kind: "stale_profile", code, status, message };
+  if (status === 409) {
+    if (code === "WORKER_PROFILE_CHANGED") {
+      const current_version =
+        isRecord(body) && typeof body.current_version === "number"
+          ? body.current_version
+          : undefined;
+      return {
+        ok: false,
+        kind: "stale_profile",
+        code,
+        status,
+        message,
+        ...(current_version !== undefined ? { current_version } : {}),
+      };
+    }
+    if (code === "WORKER_ACCOUNT_ALREADY_PROVISIONED") {
+      return { ok: false, kind: "already_provisioned", code, status, message };
+    }
+    if (code === "WORKER_RECONCILIATION_REQUIRED") {
+      const reasons =
+        isRecord(body) && Array.isArray(body.reasons)
+          ? body.reasons
+              .filter((r): r is string => typeof r === "string")
+              .map((r) => sanitizeWorkerSensitiveText(r))
+          : [];
+      return {
+        ok: false,
+        kind: "reconciliation_required",
+        code,
+        status,
+        message,
+        reasons,
+      };
+    }
+    if (code === "WORKER_ACCOUNT_LOCKED") {
+      return { ok: false, kind: "account_locked", code, status, message };
+    }
+  }
+  if (status === 400 && code === "WORKER_CCCD_INVALID") {
+    return { ok: false, kind: "invalid_cccd", code, status, message };
   }
   if (status === 404 || DISABLED_CODES.has(code)) {
     return { ok: false, kind: "disabled", code, status, message };
@@ -171,231 +279,529 @@ async function readJsonSafe(response: Response): Promise<unknown> {
   }
 }
 
-function unwrapDataEnvelope(body: unknown): unknown {
-  if (isRecord(body) && "data" in body && isRecord(body.data)) {
-    return body.data;
-  }
-  return body;
-}
-
-function projectVerificationSummary(
-  value: unknown,
-): WorkerVerificationSummary | null {
-  if (!isRecord(value)) return null;
-  const display_name = readString(value.display_name);
-  const employee_code = readString(value.employee_code);
-  const project_display = readString(value.project_display);
-  const first_work_date = readString(value.first_work_date);
+function projectAccountSummary(raw: unknown): WorkerAccountSummaryDto | null {
+  if (!isRecord(raw)) return null;
+  const worker_account_id = readString(raw.worker_account_id);
+  const app_user_id = readNullableString(raw.app_user_id);
+  const display_name = readString(raw.display_name);
+  const cccd_masked = readString(raw.cccd_masked);
+  const cccd_last4 = readString(raw.cccd_last4);
+  const account_state = readAccountState(raw.account_state);
+  const activated_at = readNullableString(raw.activated_at);
+  const password_changed_at = readNullableString(raw.password_changed_at);
+  const locked_at = readNullableString(raw.locked_at);
+  const lock_reason = readNullableString(raw.lock_reason);
+  const version = readPosInt(raw.version);
+  const verified_episode_count = readNonNegInt(raw.verified_episode_count);
   if (
-    display_name === null ||
-    employee_code === null ||
-    project_display === null ||
-    first_work_date === null
+    !worker_account_id ||
+    app_user_id === undefined ||
+    !display_name ||
+    !cccd_masked ||
+    !cccd_last4 ||
+    !account_state ||
+    typeof raw.must_change_password !== "boolean" ||
+    activated_at === undefined ||
+    password_changed_at === undefined ||
+    locked_at === undefined ||
+    lock_reason === undefined ||
+    version === null ||
+    verified_episode_count === null
   ) {
     return null;
   }
   return {
-    display_name,
-    employee_code,
-    project_display,
-    date_of_birth: readNullableString(value.date_of_birth),
-    masked_phone: readNullableString(value.masked_phone),
-    masked_cccd: readNullableString(value.masked_cccd),
-    first_work_date,
+    worker_account_id,
+    app_user_id,
+    display_name: sanitizeWorkerSensitiveText(display_name),
+    cccd_masked: sanitizeWorkerSensitiveText(cccd_masked),
+    cccd_last4,
+    account_state,
+    must_change_password: raw.must_change_password,
+    activated_at,
+    password_changed_at,
+    locked_at,
+    lock_reason: lock_reason ? sanitizeWorkerSensitiveText(lock_reason) : null,
+    version,
+    verified_episode_count,
   };
 }
 
-function projectProvisionStatus(
+function projectLinkSummary(raw: unknown): WorkerEntryLinkSummaryDto | null {
+  if (!isRecord(raw)) return null;
+  const link_id = readString(raw.link_id);
+  const worker_account_id = readString(raw.worker_account_id);
+  const link_state =
+    raw.link_state === "VERIFIED" ||
+    raw.link_state === "NEEDS_RECONCILIATION" ||
+    raw.link_state === "REVOKED"
+      ? raw.link_state
+      : null;
+  const verified_entry_version =
+    raw.verified_entry_version === null || raw.verified_entry_version === undefined
+      ? null
+      : readPosInt(raw.verified_entry_version) ?? undefined;
+  const verified_at = readNullableString(raw.verified_at);
+  const revoked_at = readNullableString(raw.revoked_at);
+  const revocation_reason = readNullableString(raw.revocation_reason);
+  const reconciliation_reason = readNullableString(raw.reconciliation_reason);
+  if (
+    !link_id ||
+    !worker_account_id ||
+    !link_state ||
+    verified_entry_version === undefined ||
+    verified_at === undefined ||
+    revoked_at === undefined ||
+    revocation_reason === undefined ||
+    reconciliation_reason === undefined
+  ) {
+    return null;
+  }
+  return {
+    link_id,
+    worker_account_id,
+    link_state,
+    verified_entry_version,
+    verified_at,
+    revoked_at,
+    revocation_reason: revocation_reason
+      ? sanitizeWorkerSensitiveText(revocation_reason)
+      : null,
+    reconciliation_reason: reconciliation_reason
+      ? sanitizeWorkerSensitiveText(reconciliation_reason)
+      : null,
+  };
+}
+
+export function projectWorkerEntryStatusResponse(
   raw: unknown,
-): WorkerEntryProvisionStatus | null {
-  const payload = unwrapDataEnvelope(raw);
+): WorkerEntryAccountStatusDto | null {
+  const payload = isRecord(raw) && isRecord(raw.status) ? raw.status : raw;
   if (!isRecord(payload)) return null;
-  const eligibility = readEligibility(payload.eligibility);
-  const account_state = readAccountState(payload.account_state);
-  const verification_summary = projectVerificationSummary(
-    payload.verification_summary,
-  );
-  if (!eligibility || !account_state || !verification_summary) return null;
-  if (typeof payload.has_account !== "boolean") return null;
-  if (typeof payload.can_provision !== "boolean") return null;
-  if (
-    typeof payload.entry_version !== "number" ||
-    !Number.isSafeInteger(payload.entry_version) ||
-    payload.entry_version < 0
-  ) {
-    return null;
-  }
-  return {
-    eligibility,
-    account_state,
-    masked_cccd: readNullableString(payload.masked_cccd),
-    has_account: payload.has_account,
-    created_at: readNullableString(payload.created_at),
-    activated_at: readNullableString(payload.activated_at),
-    conflict_reason:
-      typeof payload.conflict_reason === "string"
-        ? sanitizeWorkerSensitiveText(payload.conflict_reason)
-        : null,
-    entry_version: payload.entry_version,
-    can_provision: payload.can_provision,
-    verification_summary,
-  };
-}
-
-function projectProvisionResult(raw: unknown): WorkerProvisionResult | null {
-  const payload = unwrapDataEnvelope(raw);
-  if (!isRecord(payload)) return null;
-  if (payload.ok !== true) return null;
-  const account_state = readAccountState(payload.account_state);
-  const masked_cccd = readString(payload.masked_cccd);
-  if (!account_state || !masked_cccd) return null;
-
-  const result: WorkerProvisionResult = {
-    ok: true,
-    account_state,
-    masked_cccd,
-  };
-  if (typeof payload.resumed === "boolean") {
-    result.resumed = payload.resumed;
-  }
-  if (Array.isArray(payload.handover_steps)) {
-    result.handover_steps = payload.handover_steps
-      .filter((step): step is string => typeof step === "string")
-      .map((step) => sanitizeWorkerSensitiveText(step));
-  }
-  return result;
-}
-
-function projectBankSummary(value: unknown): WorkerPortalBankSummary | null {
-  if (value === null || value === undefined) return null;
-  if (!isRecord(value)) return null;
-  return {
-    bank_name: readNullableString(value.bank_name),
-    account_holder_name: readNullableString(value.account_holder_name),
-    masked_account_number: readNullableString(value.masked_account_number),
-  };
-}
-
-function projectPortalProfile(raw: unknown): WorkerPortalProfile | null {
-  const payload = unwrapDataEnvelope(raw);
-  if (!isRecord(payload)) return null;
+  const entry_id = readString(payload.entry_id);
+  const entry_version = readPosInt(payload.entry_version);
   const display_name = readString(payload.display_name);
+  const project_id = readString(payload.project_id);
   const employee_code = readString(payload.employee_code);
-  const employment_status = readEmploymentStatus(payload.employment_status);
-  const account_state = readAccountState(payload.account_state);
-  if (
-    display_name === null ||
-    employee_code === null ||
-    !employment_status ||
-    !account_state
-  ) {
-    return null;
-  }
-  if (typeof payload.has_portrait !== "boolean") return null;
-  if (
-    typeof payload.verified_episode_count !== "number" ||
-    !Number.isSafeInteger(payload.verified_episode_count) ||
-    payload.verified_episode_count < 0
-  ) {
-    return null;
-  }
-  return {
-    display_name,
-    employee_code,
-    masked_cccd: readNullableString(payload.masked_cccd),
-    gender: readNullableString(payload.gender),
-    masked_date_of_birth: readNullableString(payload.masked_date_of_birth),
-    masked_phone: readNullableString(payload.masked_phone),
-    employment_status,
-    current_project_display: readNullableString(payload.current_project_display),
-    first_work_date: readNullableString(payload.first_work_date),
-    labor_type_display: readNullableString(payload.labor_type_display),
-    bank_summary: projectBankSummary(payload.bank_summary),
-    account_state,
-    ...(typeof payload.must_change_password === "boolean"
-      ? { must_change_password: payload.must_change_password }
-      : {}),
-    has_portrait: payload.has_portrait,
-    ...(payload.portrait_url !== undefined
-      ? { portrait_url: readNullableString(payload.portrait_url) }
-      : {}),
-    verified_episode_count: payload.verified_episode_count,
-    updated_at: readNullableString(payload.updated_at),
-  };
-}
-
-function projectTransfer(value: unknown): WorkerPortalProjectTransfer | null {
-  if (!isRecord(value)) return null;
-  const from_project_display = readString(value.from_project_display);
-  const to_project_display = readString(value.to_project_display);
-  const changed_at = readString(value.changed_at);
-  if (!from_project_display || !to_project_display || !changed_at) return null;
-  return { from_project_display, to_project_display, changed_at };
-}
-
-function projectEpisode(value: unknown): WorkerPortalEpisode | null {
-  if (!isRecord(value)) return null;
-  const entry_id = readString(value.entry_id);
-  const employee_code = readString(value.employee_code);
-  const project_display = readString(value.project_display);
-  const first_work_date = readString(value.first_work_date);
-  const status = readEmploymentStatus(value.status);
+  const cccd_masked = readString(payload.cccd_masked);
+  const cccd_last4 = readNullableString(payload.cccd_last4);
+  const ui_state = readUiState(payload.ui_state);
   if (
     !entry_id ||
+    entry_version === null ||
+    !display_name ||
+    !project_id ||
     !employee_code ||
-    !project_display ||
-    !first_work_date ||
-    !status ||
-    typeof value.verified !== "boolean"
+    !cccd_masked ||
+    cccd_last4 === undefined ||
+    typeof payload.cccd_valid !== "boolean" ||
+    !ui_state ||
+    typeof payload.can_provision !== "boolean" ||
+    typeof payload.entry_linked !== "boolean" ||
+    !Array.isArray(payload.reconciliation_reasons) ||
+    !payload.reconciliation_reasons.every((r) => typeof r === "string") ||
+    !Array.isArray(payload.links)
   ) {
     return null;
   }
-  const transfers = Array.isArray(value.project_transfers)
-    ? value.project_transfers
-        .map(projectTransfer)
-        .filter((item): item is WorkerPortalProjectTransfer => item !== null)
-    : undefined;
+
+  let existing_account: WorkerAccountSummaryDto | null = null;
+  if (payload.existing_account !== null && payload.existing_account !== undefined) {
+    existing_account = projectAccountSummary(payload.existing_account);
+    if (!existing_account) return null;
+  }
+
+  const links: WorkerEntryLinkSummaryDto[] = [];
+  for (const item of payload.links) {
+    const projected = projectLinkSummary(item);
+    if (!projected) return null;
+    links.push(projected);
+  }
+
   return {
     entry_id,
+    entry_version,
+    display_name: sanitizeWorkerSensitiveText(display_name),
+    project_id,
     employee_code,
-    project_display,
-    labor_type_display: readNullableString(value.labor_type_display),
-    first_work_date,
-    leave_date: readNullableString(value.leave_date),
-    status,
-    verified: value.verified,
-    ...(transfers ? { project_transfers: transfers } : {}),
+    cccd_masked: sanitizeWorkerSensitiveText(cccd_masked),
+    cccd_last4,
+    cccd_valid: payload.cccd_valid,
+    ui_state,
+    can_provision: payload.can_provision,
+    entry_linked: payload.entry_linked,
+    reconciliation_reasons: payload.reconciliation_reasons.map((r) =>
+      sanitizeWorkerSensitiveText(r),
+    ),
+    existing_account,
+    links,
   };
 }
 
-function projectPortalHistory(raw: unknown): WorkerPortalHistory | null {
-  const payload = unwrapDataEnvelope(raw);
-  if (!isRecord(payload)) return null;
-  if (!Array.isArray(payload.episodes)) return null;
-  const episodes: WorkerPortalEpisode[] = [];
-  for (const rawEpisode of payload.episodes) {
-    const projected = projectEpisode(rawEpisode);
-    if (!projected) return null;
-    episodes.push(projected);
+export function projectWorkerProvisionResponse(
+  raw: unknown,
+): WorkerProvisionResponseDto | null {
+  if (!isRecord(raw) || raw.ok !== true || !isRecord(raw.provision)) return null;
+  const p = raw.provision;
+  const mode =
+    p.mode === "PROVISION_AUTH" || p.mode === "ALREADY_ACTIVE" ? p.mode : null;
+  const worker_account_id = readString(p.worker_account_id);
+  const app_user_id = readString(p.app_user_id);
+  const entry_id = readString(p.entry_id);
+  const link_id = readString(p.link_id);
+  const cccd_masked = readString(p.cccd_masked);
+  const cccd_last4 = readString(p.cccd_last4);
+  const display_name = readString(p.display_name);
+  const account_state = readAccountState(p.account_state);
+  const activated_at = readNullableString(p.activated_at);
+  if (
+    !mode ||
+    !worker_account_id ||
+    !app_user_id ||
+    !entry_id ||
+    !link_id ||
+    !cccd_masked ||
+    !cccd_last4 ||
+    !display_name ||
+    !account_state ||
+    typeof p.must_change_password !== "boolean" ||
+    activated_at === undefined ||
+    typeof p.resumed !== "boolean"
+  ) {
+    return null;
   }
-  const total_episodes =
-    typeof payload.total_episodes === "number" &&
-    Number.isSafeInteger(payload.total_episodes) &&
-    payload.total_episodes >= 0
-      ? payload.total_episodes
-      : episodes.length;
-  return { episodes, total_episodes };
+  return {
+    mode,
+    worker_account_id,
+    app_user_id,
+    entry_id,
+    link_id,
+    cccd_masked: sanitizeWorkerSensitiveText(cccd_masked),
+    cccd_last4,
+    display_name: sanitizeWorkerSensitiveText(display_name),
+    account_state,
+    must_change_password: p.must_change_password,
+    activated_at,
+    resumed: p.resumed,
+  };
 }
 
-async function performRequest<T>(input: {
-  url: string;
-  init: RequestInit;
-  fetchImpl: WorkerPortalFetch;
-  project: (raw: unknown) => T | null;
-}): Promise<WorkerPortalClientResult<T>> {
+export function projectWorkerPortalProfileResponse(
+  raw: unknown,
+): WorkerPortalProfile | null {
+  const p = isRecord(raw) && isRecord(raw.profile) ? raw.profile : raw;
+  if (!isRecord(p)) return null;
+  const worker_account_id = readString(p.worker_account_id);
+  const app_user_id = readString(p.app_user_id);
+  const display_name = readString(p.display_name);
+  const cccd_masked = readString(p.cccd_masked);
+  const cccd_last4 = readString(p.cccd_last4);
+  const account_state = readAccountState(p.account_state);
+  const activated_at = readNullableString(p.activated_at);
+  const password_changed_at = readNullableString(p.password_changed_at);
+  const verified_episode_count = readNonNegInt(p.verified_episode_count);
+  const version = readPosInt(p.version);
+  if (
+    !worker_account_id ||
+    !app_user_id ||
+    !display_name ||
+    !cccd_masked ||
+    !cccd_last4 ||
+    !account_state ||
+    activated_at === undefined ||
+    typeof p.must_change_password !== "boolean" ||
+    password_changed_at === undefined ||
+    verified_episode_count === null ||
+    version === null
+  ) {
+    return null;
+  }
+  return {
+    worker_account_id,
+    app_user_id,
+    display_name: sanitizeWorkerSensitiveText(display_name),
+    cccd_masked: sanitizeWorkerSensitiveText(cccd_masked),
+    cccd_last4,
+    account_state,
+    activated_at,
+    must_change_password: p.must_change_password,
+    password_changed_at,
+    verified_episode_count,
+    version,
+  };
+}
+
+export function projectWorkerPortalEpisodesResponse(
+  raw: unknown,
+): WorkerPortalEpisodeList | null {
+  if (!isRecord(raw)) return null;
+  const worker_account_id = readString(raw.worker_account_id);
+  const page = readPosInt(raw.page);
+  const page_size = readPosInt(raw.page_size);
+  const total = readNonNegInt(raw.total);
+  if (
+    !worker_account_id ||
+    page === null ||
+    page_size === null ||
+    total === null ||
+    !Array.isArray(raw.episodes)
+  ) {
+    return null;
+  }
+  const episodes: WorkerPortalEpisodeSummary[] = [];
+  for (const item of raw.episodes) {
+    if (!isRecord(item)) return null;
+    const entry_id = readString(item.entry_id);
+    const link_id = readString(item.link_id);
+    const employee_code = readString(item.employee_code);
+    const project_id = readString(item.project_id);
+    const project_name = readString(item.project_name);
+    const first_work_date = readString(item.first_work_date);
+    const labor_type = readString(item.labor_type);
+    const labor_type_display = readString(item.labor_type_display);
+    const provider_type = readString(item.provider_type);
+    const employment_status = readEmploymentStatus(item.employment_status);
+    const employment_status_effective_date = readNullableString(
+      item.employment_status_effective_date,
+    );
+    const leave_date = readNullableString(item.leave_date);
+    const verified_at = readString(item.verified_at);
+    const entry_version = readPosInt(item.entry_version);
+    if (
+      !entry_id ||
+      !link_id ||
+      !employee_code ||
+      !project_id ||
+      !project_name ||
+      !first_work_date ||
+      !labor_type ||
+      !labor_type_display ||
+      !provider_type ||
+      !employment_status ||
+      employment_status_effective_date === undefined ||
+      leave_date === undefined ||
+      !verified_at ||
+      entry_version === null
+    ) {
+      return null;
+    }
+    episodes.push({
+      entry_id,
+      link_id,
+      employee_code,
+      project_id,
+      project_name: sanitizeWorkerSensitiveText(project_name),
+      first_work_date,
+      labor_type,
+      labor_type_display: sanitizeWorkerSensitiveText(labor_type_display),
+      provider_type,
+      employment_status,
+      employment_status_effective_date,
+      leave_date,
+      verified_at,
+      entry_version,
+    });
+  }
+  return {
+    worker_account_id,
+    page,
+    page_size,
+    total,
+    episodes,
+  };
+}
+
+export function projectWorkerPortalEpisodeDetailResponse(
+  raw: unknown,
+): WorkerPortalEpisodeDetail | null {
+  const e = isRecord(raw) && isRecord(raw.episode) ? raw.episode : raw;
+  if (!isRecord(e)) return null;
+  const worker_account_id = readString(e.worker_account_id);
+  const entry_id = readString(e.entry_id);
+  const link_id = readString(e.link_id);
+  const verified_at = readString(e.verified_at);
+  const employee_code = readString(e.employee_code);
+  const project_id = readString(e.project_id);
+  const project_name = readString(e.project_name);
+  const first_work_date = readString(e.first_work_date);
+  const labor_type = readString(e.labor_type);
+  const labor_type_display = readString(e.labor_type_display);
+  const provider_type = readString(e.provider_type);
+  const team_name = readNullableString(e.team_name);
+  const recruiter_name = readNullableString(e.recruiter_name);
+  const display_name = readString(e.display_name);
+  const gender = readNullableString(e.gender);
+  const date_of_birth = readNullableString(e.date_of_birth);
+  const cccd_masked = readString(e.cccd_masked);
+  const cccd_last4 = readString(e.cccd_last4);
+  const address = readNullableString(e.address);
+  const phone = readNullableString(e.phone);
+  const entry_version = readPosInt(e.entry_version);
+  if (
+    !worker_account_id ||
+    !entry_id ||
+    !link_id ||
+    !verified_at ||
+    !employee_code ||
+    !project_id ||
+    !project_name ||
+    !first_work_date ||
+    !labor_type ||
+    !labor_type_display ||
+    !provider_type ||
+    team_name === undefined ||
+    recruiter_name === undefined ||
+    !display_name ||
+    gender === undefined ||
+    date_of_birth === undefined ||
+    !cccd_masked ||
+    !cccd_last4 ||
+    address === undefined ||
+    phone === undefined ||
+    entry_version === null ||
+    !Array.isArray(e.employment_status_history) ||
+    !Array.isArray(e.documents)
+  ) {
+    return null;
+  }
+
+  let payment: WorkerPortalEpisodeDetail["payment"] = null;
+  if (e.payment !== null && e.payment !== undefined) {
+    if (!isRecord(e.payment)) return null;
+    const state = readString(e.payment.state);
+    const bank_id = readNullableString(e.payment.bank_id);
+    const bank_name = readNullableString(e.payment.bank_name);
+    const account_number_masked = readNullableString(e.payment.account_number_masked);
+    const account_holder_name = readNullableString(e.payment.account_holder_name);
+    if (
+      !state ||
+      bank_id === undefined ||
+      bank_name === undefined ||
+      account_number_masked === undefined ||
+      account_holder_name === undefined
+    ) {
+      return null;
+    }
+    payment = {
+      state,
+      bank_id,
+      bank_name: bank_name ? sanitizeWorkerSensitiveText(bank_name) : null,
+      account_number_masked: account_number_masked
+        ? sanitizeWorkerSensitiveText(account_number_masked)
+        : null,
+      account_holder_name: account_holder_name
+        ? sanitizeWorkerSensitiveText(account_holder_name)
+        : null,
+    };
+  }
+
+  const employment_status_history: WorkerPortalEpisodeDetail["employment_status_history"] =
+    [];
+  for (const ev of e.employment_status_history) {
+    if (!isRecord(ev)) return null;
+    const event_id = readString(ev.event_id);
+    const status = readEmploymentStatus(ev.status);
+    const effective_date = readNullableString(ev.effective_date);
+    const leave_date = readNullableString(ev.leave_date);
+    const leave_reason_text = readNullableString(ev.leave_reason_text);
+    const version = readPosInt(ev.version);
+    const applied_at = readString(ev.applied_at);
+    if (
+      !event_id ||
+      !status ||
+      effective_date === undefined ||
+      leave_date === undefined ||
+      leave_reason_text === undefined ||
+      version === null ||
+      !applied_at
+    ) {
+      return null;
+    }
+    employment_status_history.push({
+      event_id,
+      status,
+      effective_date,
+      leave_date,
+      leave_reason_text: leave_reason_text
+        ? sanitizeWorkerSensitiveText(leave_reason_text)
+        : null,
+      version,
+      applied_at,
+    });
+  }
+
+  const documents: WorkerPortalEpisodeDetail["documents"] = [];
+  for (const doc of e.documents) {
+    if (!isRecord(doc)) return null;
+    const document_id = readString(doc.document_id);
+    const document_type = readString(doc.document_type);
+    const version = readPosInt(doc.version);
+    const mime_type = readNullableString(doc.mime_type);
+    const size_bytes =
+      doc.size_bytes === null || doc.size_bytes === undefined
+        ? null
+        : readNonNegInt(doc.size_bytes) ?? undefined;
+    const upload_status = readString(doc.upload_status);
+    const scan_status = readNullableString(doc.scan_status);
+    if (
+      !document_id ||
+      !document_type ||
+      version === null ||
+      mime_type === undefined ||
+      size_bytes === undefined ||
+      !upload_status ||
+      scan_status === undefined
+    ) {
+      return null;
+    }
+    documents.push({
+      document_id,
+      document_type,
+      version,
+      mime_type,
+      size_bytes,
+      upload_status,
+      scan_status,
+    });
+  }
+
+  return {
+    worker_account_id,
+    entry_id,
+    link_id,
+    verified_at,
+    employee_code,
+    project_id,
+    project_name: sanitizeWorkerSensitiveText(project_name),
+    first_work_date,
+    labor_type,
+    labor_type_display: sanitizeWorkerSensitiveText(labor_type_display),
+    provider_type,
+    team_name: team_name ? sanitizeWorkerSensitiveText(team_name) : null,
+    recruiter_name: recruiter_name ? sanitizeWorkerSensitiveText(recruiter_name) : null,
+    display_name: sanitizeWorkerSensitiveText(display_name),
+    gender,
+    date_of_birth,
+    cccd_masked: sanitizeWorkerSensitiveText(cccd_masked),
+    cccd_last4,
+    address: address ? sanitizeWorkerSensitiveText(address) : null,
+    phone: phone ? sanitizeWorkerSensitiveText(phone) : null,
+    entry_version,
+    payment,
+    employment_status_history,
+    documents,
+  };
+}
+
+async function performWorkerRequest<T>(
+  url: string,
+  init: RequestInit,
+  projector: (raw: unknown) => T | null,
+  fetchFn: WorkerPortalFetch = defaultFetch,
+): Promise<WorkerPortalClientResult<T>> {
   let response: Response;
   try {
-    response = await input.fetchImpl(input.url, input.init);
+    response = await fetchFn(url, init);
   } catch {
     return {
       ok: false,
@@ -410,14 +816,14 @@ async function performRequest<T>(input: {
     return classifyFailure(response.status, body);
   }
 
-  const projected = input.project(body);
+  const projected = projector(body);
   if (!projected) {
     return {
       ok: false,
       kind: "error",
-      code: "INVALID_RESPONSE",
+      code: "WORKER_UNAVAILABLE",
       status: response.status,
-      message: sanitizeWorkerErrorMessage("INVALID_RESPONSE", response.status),
+      message: sanitizeWorkerErrorMessage("WORKER_UNAVAILABLE"),
     };
   }
   return { ok: true, data: projected };
@@ -425,113 +831,76 @@ async function performRequest<T>(input: {
 
 export async function fetchWorkerProvisionStatus(
   entryId: string,
-  fetchImpl: WorkerPortalFetch = defaultFetch,
-): Promise<WorkerPortalClientResult<WorkerEntryProvisionStatus>> {
-  const trimmedId = typeof entryId === "string" ? entryId.trim() : "";
-  if (!trimmedId) {
-    return {
-      ok: false,
-      kind: "error",
-      code: "INVALID_ENTRY_ID",
-      status: 400,
-      message: sanitizeWorkerErrorMessage("INVALID_ENTRY_ID", 400),
-    };
-  }
-  return performRequest({
-    url: `/api/direct-entry/entries/${encodeURIComponent(trimmedId)}/worker-account`,
-    init: {
-      method: "GET",
-      cache: "no-store",
-      credentials: "same-origin",
-      headers: { Accept: "application/json" },
-    },
-    fetchImpl,
-    project: projectProvisionStatus,
-  });
+  fetchFn: WorkerPortalFetch = defaultFetch,
+): Promise<WorkerPortalClientResult<WorkerEntryAccountStatusDto>> {
+  return performWorkerRequest(
+    `/api/direct-entry/entries/${encodeURIComponent(entryId)}/worker-account`,
+    { method: "GET", credentials: "same-origin", cache: "no-store" },
+    projectWorkerEntryStatusResponse,
+    fetchFn,
+  );
 }
 
 export async function submitWorkerAccountProvision(
   entryId: string,
-  body: WorkerProvisionRequest,
-  fetchImpl: WorkerPortalFetch = defaultFetch,
-): Promise<WorkerPortalClientResult<WorkerProvisionResult>> {
-  const trimmedId = typeof entryId === "string" ? entryId.trim() : "";
-  if (!trimmedId) {
-    return {
-      ok: false,
-      kind: "error",
-      code: "INVALID_ENTRY_ID",
-      status: 400,
-      message: sanitizeWorkerErrorMessage("INVALID_ENTRY_ID", 400),
-    };
-  }
-  if (
-    !body ||
-    typeof body.expected_entry_version !== "number" ||
-    !Number.isSafeInteger(body.expected_entry_version) ||
-    body.expected_entry_version < 0 ||
-    body.cccd_verified !== true ||
-    typeof body.idempotency_key !== "string" ||
-    body.idempotency_key.trim().length === 0
-  ) {
-    return {
-      ok: false,
-      kind: "error",
-      code: "INVALID_PROVISION_REQUEST",
-      status: 400,
-      message: sanitizeWorkerErrorMessage("INVALID_PROVISION_REQUEST", 400),
-    };
-  }
-
-  return performRequest({
-    url: `/api/direct-entry/entries/${encodeURIComponent(trimmedId)}/worker-account`,
-    init: {
+  body: WorkerProvisionRequestPayload,
+  fetchFn: WorkerPortalFetch = defaultFetch,
+): Promise<WorkerPortalClientResult<WorkerProvisionResponseDto>> {
+  return performWorkerRequest(
+    `/api/direct-entry/entries/${encodeURIComponent(entryId)}/worker-account/provision`,
+    {
       method: "POST",
-      cache: "no-store",
       credentials: "same-origin",
+      cache: "no-store",
       headers: {
-        Accept: "application/json",
         "Content-Type": "application/json",
+        "Idempotency-Key": body.idempotency_key,
       },
       body: JSON.stringify({
         expected_entry_version: body.expected_entry_version,
-        cccd_verified: true,
-        idempotency_key: body.idempotency_key.trim(),
+        cccd_confirmed: true,
+        reason: body.reason ?? null,
+        idempotency_key: body.idempotency_key,
       }),
     },
-    fetchImpl,
-    project: projectProvisionResult,
-  });
+    projectWorkerProvisionResponse,
+    fetchFn,
+  );
 }
 
 export async function fetchWorkerPortalProfile(
-  fetchImpl: WorkerPortalFetch = defaultFetch,
+  fetchFn: WorkerPortalFetch = defaultFetch,
 ): Promise<WorkerPortalClientResult<WorkerPortalProfile>> {
-  return performRequest({
-    url: "/api/worker/profile",
-    init: {
-      method: "GET",
-      cache: "no-store",
-      credentials: "same-origin",
-      headers: { Accept: "application/json" },
-    },
-    fetchImpl,
-    project: projectPortalProfile,
-  });
+  return performWorkerRequest(
+    "/api/worker/profile",
+    { method: "GET", credentials: "same-origin", cache: "no-store" },
+    projectWorkerPortalProfileResponse,
+    fetchFn,
+  );
 }
 
-export async function fetchWorkerPortalHistory(
-  fetchImpl: WorkerPortalFetch = defaultFetch,
-): Promise<WorkerPortalClientResult<WorkerPortalHistory>> {
-  return performRequest({
-    url: "/api/worker/history",
-    init: {
-      method: "GET",
-      cache: "no-store",
-      credentials: "same-origin",
-      headers: { Accept: "application/json" },
-    },
-    fetchImpl,
-    project: projectPortalHistory,
-  });
+export async function fetchWorkerPortalEpisodes(
+  params?: { page?: number; pageSize?: number },
+  fetchFn: WorkerPortalFetch = defaultFetch,
+): Promise<WorkerPortalClientResult<WorkerPortalEpisodeList>> {
+  const page = params?.page ?? 1;
+  const pageSize = params?.pageSize ?? 25;
+  return performWorkerRequest(
+    `/api/worker/episodes?page=${encodeURIComponent(String(page))}&page_size=${encodeURIComponent(String(pageSize))}`,
+    { method: "GET", credentials: "same-origin", cache: "no-store" },
+    projectWorkerPortalEpisodesResponse,
+    fetchFn,
+  );
+}
+
+export async function fetchWorkerPortalEpisodeDetail(
+  entryId: string,
+  fetchFn: WorkerPortalFetch = defaultFetch,
+): Promise<WorkerPortalClientResult<WorkerPortalEpisodeDetail>> {
+  return performWorkerRequest(
+    `/api/worker/episodes/${encodeURIComponent(entryId)}`,
+    { method: "GET", credentials: "same-origin", cache: "no-store" },
+    projectWorkerPortalEpisodeDetailResponse,
+    fetchFn,
+  );
 }

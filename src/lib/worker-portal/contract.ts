@@ -1,278 +1,1565 @@
-/**
- * Wave 1 client/shared contract for Worker Portal & Worker Account Provisioning.
- *
- * Pure module (no I/O, no framework). Never exposes raw CCCD or default passwords.
- */
+import {
+  validateClientBusinessPayload,
+  type WorkerAccountState,
+} from "../auth/direct-entry-v2.ts";
+import {
+  hasExactKeysWithOptionalReason,
+  projectOptionalActionReason,
+} from "../direct-entry/action-reason.ts";
+import { isUuid } from "../http/direct-entry-api-guard.ts";
 
-export const WORKER_ACCOUNT_STATES = [
-  "UNPROVISIONED",
-  "ACTIVE_MUST_CHANGE_PASSWORD",
-  "ACTIVE",
-  "SUSPENDED",
+/**
+ * Initial password for newly provisioned Worker Portal accounts.
+ * Server-only usage in provisioning/auth; NEVER log, audit, persist in DB, or return in any HTTP response.
+ */
+export const WORKER_INITIAL_PASSWORD = "hrp12345";
+
+export const WORKER_MAX_BODY_BYTES = 16 * 1024;
+export const WORKER_PASSWORD_MIN_LENGTH = 8;
+export const WORKER_PASSWORD_MAX_BYTES = 1024;
+
+export const WORKER_DISALLOWED_AUTHORITY_HEADERS = [
+  "x-app-user-id",
+  "x-actor-id",
+  "x-auth-subject",
+  "x-user-id",
+  "x-capabilities",
+  "x-scope",
+  "x-authority-source",
+  "x-department-id",
+  "x-department-key",
+  "x-vendor-id",
+  "x-collaborator-id",
+  "x-partner-id",
+  "x-partner-kind",
+  "x-worker-account-id",
 ] as const;
 
-export type WorkerAccountState = (typeof WORKER_ACCOUNT_STATES)[number];
+const FORBIDDEN_WORKER_OVERRIDE_KEYS = new Set([
+  "workeraccountid",
+  "partneraccountid",
+  "partnerid",
+  "partnerkind",
+  "vendorid",
+  "collaboratorid",
+  "accountstate",
+  "mustchangepassword",
+  "activatedat",
+  "enabled",
+  "active",
+  "sessionrevokedbefore",
+  "internallogincode",
+  "authemail",
+  "verifiedcccdsnapshot",
+  "linkstate",
+]);
 
-export const WORKER_PROVISION_ELIGIBILITIES = [
-  "ELIGIBLE",
-  "ALREADY_PROVISIONED",
-  "MISSING_CCCD",
-  "CONFLICT_REVIEW_REQUIRED",
-  "FORBIDDEN",
-] as const;
-
-export type WorkerProvisionEligibility =
-  (typeof WORKER_PROVISION_ELIGIBILITIES)[number];
-
-export const WORKER_EMPLOYMENT_STATUSES = [
-  "ON",
-  "OFF",
-  "UNCONFIRMED",
-] as const;
-
-export type WorkerEmploymentStatus =
-  (typeof WORKER_EMPLOYMENT_STATUSES)[number];
-
-export type WorkerVerificationSummary = {
-  display_name: string;
-  employee_code: string;
-  project_display: string;
-  date_of_birth: string | null;
-  masked_phone: string | null;
-  masked_cccd: string | null;
-  first_work_date: string;
-};
-
-export type WorkerEntryProvisionStatus = {
-  eligibility: WorkerProvisionEligibility;
-  account_state: WorkerAccountState;
-  masked_cccd: string | null;
-  has_account: boolean;
-  created_at: string | null;
-  activated_at: string | null;
-  conflict_reason: string | null;
-  entry_version: number;
-  can_provision: boolean;
-  verification_summary: WorkerVerificationSummary;
-};
-
-export type WorkerProvisionRequest = {
-  expected_entry_version: number;
-  cccd_verified: true;
-  idempotency_key: string;
-};
-
-export type WorkerProvisionResult = {
-  ok: true;
-  account_state: WorkerAccountState;
-  masked_cccd: string;
-  resumed?: boolean;
-  handover_steps?: readonly string[];
-};
-
-export type WorkerPortalBankSummary = {
-  bank_name: string | null;
-  account_holder_name: string | null;
-  masked_account_number: string | null;
-};
-
-export type WorkerPortalProfile = {
-  display_name: string;
-  employee_code: string;
-  masked_cccd: string | null;
-  gender: string | null;
-  masked_date_of_birth: string | null;
-  masked_phone: string | null;
-  employment_status: WorkerEmploymentStatus;
-  current_project_display: string | null;
-  first_work_date: string | null;
-  labor_type_display: string | null;
-  bank_summary?: WorkerPortalBankSummary | null;
-  account_state: WorkerAccountState;
-  must_change_password?: boolean;
-  has_portrait: boolean;
-  portrait_url?: string | null;
-  verified_episode_count: number;
-  updated_at: string | null;
-};
-
-export type WorkerPortalProjectTransfer = {
-  from_project_display: string;
-  to_project_display: string;
-  changed_at: string;
-};
-
-export type WorkerPortalEpisode = {
-  entry_id: string;
-  employee_code: string;
-  project_display: string;
-  labor_type_display: string | null;
-  first_work_date: string;
-  leave_date: string | null;
-  status: WorkerEmploymentStatus;
-  verified: boolean;
-  project_transfers?: readonly WorkerPortalProjectTransfer[];
-};
-
-export type WorkerPortalHistory = {
-  episodes: readonly WorkerPortalEpisode[];
-  total_episodes: number;
-};
-
-export type WorkerActorContext = {
-  worker_account_id?: string;
-  account_state: WorkerAccountState;
-  must_change_password: boolean;
-  masked_cccd?: string | null;
-  activated_at?: string | null;
-};
-
-export const WORKER_CCCD_LOGIN_PATTERN = /^[0-9]{12}$/;
-export const WORKER_CCCD_ZERO_SENTINEL = "000000000000";
+const CONTROL_CHAR_PATTERN = /[\x00-\x1f\x7f]/;
+const CCCD_STRICT_12_PATTERN = /^[0-9]{12}$/;
+const LOGIN_CODE_PATTERN = /^nld_[a-f0-9]{32}$/;
 
 /**
- * Normalizes a Worker Portal login CCCD string without converting to Number,
- * preserving leading zeroes. Returns the 12-digit string or `null` if invalid.
+ * Normalizes a Vietnamese 12-digit CCCD string by stripping whitespace, `.`, and `-`,
+ * preserving leading zeros strictly as ASCII text (never parsed as a number).
  */
-export function normalizeWorkerLoginCccd(input: string): string | null {
-  if (typeof input !== "string") return null;
-  const trimmed = input.trim();
-  if (!WORKER_CCCD_LOGIN_PATTERN.test(trimmed)) return null;
-  if (trimmed === WORKER_CCCD_ZERO_SENTINEL) return null;
-  return trimmed;
-}
-
-export function isValidWorkerLoginCccd(input: string): boolean {
-  return normalizeWorkerLoginCccd(input) !== null;
+export function normalizeWorkerCccd(raw: string): string | null {
+  if (typeof raw !== "string") return null;
+  const cleaned = raw.replace(/[\s.-]+/g, "");
+  return CCCD_STRICT_12_PATTERN.test(cleaned) ? cleaned : null;
 }
 
 /**
- * Masks a CCCD/ID string as `••••••••XXXX` when at least 4 trailing digits exist;
- * otherwise returns `null`. Preserves leading zeroes in the trailing 4 digits.
+ * Masks a 12-digit CCCD as `********XXXX`. Returns `************` if input is not 12 ASCII digits.
  */
-export function maskWorkerCccd(value: string | null | undefined): string | null {
-  if (typeof value !== "string") return null;
-  const digits = value.replace(/[^0-9]/g, "");
-  if (digits.length < 4) return null;
-  return `••••••••${digits.slice(-4)}`;
+export function maskWorkerCccd(cccd: string): string {
+  if (typeof cccd === "string" && CCCD_STRICT_12_PATTERN.test(cccd)) {
+    return `********${cccd.slice(-4)}`;
+  }
+  return "************";
 }
 
-const SENSITIVE_KEY_VALUE_PATTERN =
-  /\b(default_password|initial_password|raw_password|password|mat_khau|cccd|national_id|so_cccd)\b\s*[:=]\s*[^\s,;]+/gi;
-const SENSITIVE_KEY_ONLY_PATTERN =
-  /\b(default_password|initial_password|raw_password|mat_khau|national_id|so_cccd)\b/gi;
+export type WorkerPortalErrorCode =
+  | "NOT_FOUND"
+  | "CSRF_REJECTED"
+  | "UNAUTHENTICATED"
+  | "ACTOR_DISABLED"
+  | "ACTOR_NOT_AVAILABLE"
+  | "CLIENT_AUTHORITY_FIELD_FORBIDDEN"
+  | "IDEMPOTENCY_KEY_MISMATCH"
+  | "WORKER_INVALID"
+  | "WORKER_CCCD_INVALID"
+  | "WORKER_CCCD_CONFIRMATION_REQUIRED"
+  | "WORKER_PASSWORD_INVALID"
+  | "WORKER_PROFILE_CHANGED"
+  | "WORKER_RECONCILIATION_REQUIRED"
+  | "WORKER_ACCOUNT_NOT_FOUND"
+  | "WORKER_ACCOUNT_LOCKED"
+  | "WORKER_ACCOUNT_ALREADY_PROVISIONED"
+  | "WORKER_AUTH_CONFLICT"
+  | "WORKER_PROVISION_INDETERMINATE"
+  | "WORKER_EPISODE_NOT_FOUND"
+  | "WORKER_FORBIDDEN"
+  | "PARTNER_FORBIDDEN"
+  | "DIRECT_ENTRY_FORBIDDEN"
+  | "WORKER_UNAVAILABLE";
 
-/**
- * Strips contiguous 9+ digit sequences and sensitive credential keys from text
- * so raw CCCD numbers or default passwords never leak into UI alerts or logs.
- */
-export function sanitizeWorkerSensitiveText(raw: string): string {
-  return raw
-    .replace(SENSITIVE_KEY_VALUE_PATTERN, "[đã ẩn]")
-    .replace(SENSITIVE_KEY_ONLY_PATTERN, "[đã ẩn]")
-    .replace(/\d{9,}/g, "••••••••");
-}
-
-export const WORKER_PORTAL_ERROR_MESSAGES: Readonly<Record<string, string>> =
-  Object.freeze({
-    AUTH_UNAUTHENTICATED:
-      "Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.",
-    UNAUTHENTICATED: "Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.",
-    ACTOR_NOT_AVAILABLE:
-      "Phiên hoặc tài khoản hiện không khả dụng. Vui lòng đăng nhập lại.",
-    ACCOUNT_NOT_AVAILABLE:
-      "Tài khoản chưa được cấp quyền hoặc đã bị tạm ngưng.",
-    WORKER_PORTAL_DISABLED: "Cổng Người lao động hiện chưa được mở.",
-    WORKER_ATTENDANCE_DISABLED:
-      "Tính năng chấm công Đợt 2 hiện chưa được mở.",
-    NOT_FOUND: "Cổng Người lao động hoặc dữ liệu yêu cầu hiện không khả dụng.",
-    WORKER_FORBIDDEN: "Bạn không có quyền thực hiện thao tác này.",
-    FORBIDDEN: "Bạn không có quyền thực hiện thao tác này.",
-    MISSING_CCCD:
-      "Hồ sơ chưa có số CCCD hợp lệ nên chưa thể cấp tài khoản NLĐ.",
-    WORKER_CCCD_MISSING:
-      "Hồ sơ chưa có số CCCD hợp lệ nên chưa thể cấp tài khoản NLĐ.",
-    WORKER_CCCD_INVALID:
-      "Số CCCD không hợp lệ. Vui lòng kiểm tra lại đúng 12 chữ số.",
-    CONFLICT_REVIEW_REQUIRED:
-      "Số CCCD đang trùng với hồ sơ khác. Vui lòng đối soát trước khi cấp tài khoản.",
-    WORKER_CCCD_CONFLICT:
-      "Số CCCD đang trùng với hồ sơ khác. Vui lòng đối soát trước khi cấp tài khoản.",
-    ALREADY_PROVISIONED:
-      "Người lao động này đã được cấp tài khoản trước đó.",
-    WORKER_ALREADY_PROVISIONED:
-      "Người lao động này đã được cấp tài khoản trước đó.",
-    WORKER_PROVISION_NOT_ELIGIBLE:
-      "Hồ sơ hiện chưa đủ điều kiện cấp tài khoản NLĐ.",
-    ENTRY_VERSION_CONFLICT:
-      "Hồ sơ vừa được cập nhật. Vui lòng tải lại dữ liệu mới nhất trước khi tiếp tục.",
-    WORKER_PROFILE_CHANGED:
-      "Hồ sơ vừa được cập nhật. Vui lòng tải lại dữ liệu mới nhất trước khi tiếp tục.",
-    VERSION_CONFLICT:
-      "Dữ liệu vừa thay đổi ở nơi khác. Vui lòng tải lại trang.",
-    ENTRY_NOT_FOUND: "Không tìm thấy hồ sơ người lao động.",
-    WORKER_NOT_FOUND: "Không tìm thấy hồ sơ người lao động.",
-    INVALID_ENTRY_ID: "Mã hồ sơ người lao động không hợp lệ.",
-    INVALID_PROVISION_REQUEST:
-      "Yêu cầu cấp tài khoản chưa hợp lệ. Vui lòng xác nhận lại CCCD.",
-    WORKER_ACCOUNT_NOT_AVAILABLE:
-      "Tài khoản Người lao động hiện không khả dụng hoặc đang bị tạm khóa.",
-    WORKER_ACCOUNT_SUSPENDED:
-      "Tài khoản Người lao động đang bị tạm khóa. Vui lòng liên hệ quản trị viên.",
-    IDEMPOTENCY_KEY_MISMATCH:
-      "Yêu cầu cấp tài khoản không khớp với lần thao tác trước. Vui lòng tải lại trang.",
-    CSRF_REJECTED:
-      "Phiên hoặc yêu cầu không hợp lệ. Vui lòng tải lại trang.",
-    AUTH_RATE_LIMITED:
-      "Bạn thao tác quá nhiều lần. Vui lòng chờ ít phút rồi thử lại.",
-    AUTH_INVALID_CURRENT_PASSWORD: "Mật khẩu hiện tại không đúng.",
-    AUTH_PASSWORD_TOO_WEAK:
-      "Mật khẩu mới cần tối thiểu 8 ký tự và khác mật khẩu hiện tại.",
-    WORKER_PASSWORD_INVALID:
-      "Không được đặt mật khẩu mới trùng mật khẩu khởi tạo mặc định.",
-    INVALID_RESPONSE:
-      "Phản hồi từ máy chủ không hợp lệ. Vui lòng thử lại sau.",
-    NETWORK_ERROR:
-      "Không thể kết nối máy chủ. Vui lòng kiểm tra mạng và thử lại.",
-    WORKER_PORTAL_UNAVAILABLE:
-      "Hệ thống cổng Người lao động tạm thời không khả dụng. Vui lòng thử lại sau.",
-    TEMPORARY_UNAVAILABLE:
-      "Hệ thống tạm thời không khả dụng. Vui lòng thử lại sau.",
-  });
-
-function fallbackMessageForStatus(status?: number): string {
-  switch (status) {
-    case 401:
-      return WORKER_PORTAL_ERROR_MESSAGES.AUTH_UNAUTHENTICATED;
-    case 403:
-      return WORKER_PORTAL_ERROR_MESSAGES.WORKER_FORBIDDEN;
-    case 404:
-      return WORKER_PORTAL_ERROR_MESSAGES.NOT_FOUND;
-    case 409:
-      return WORKER_PORTAL_ERROR_MESSAGES.VERSION_CONFLICT;
-    case 400:
-    case 422:
-      return "Yêu cầu chưa hợp lệ. Vui lòng kiểm tra lại thông tin.";
+export function workerPortalHttpStatusForError(code: WorkerPortalErrorCode): number {
+  switch (code) {
+    case "NOT_FOUND":
+    case "WORKER_ACCOUNT_NOT_FOUND":
+    case "WORKER_EPISODE_NOT_FOUND":
+      return 404;
+    case "UNAUTHENTICATED":
+      return 401;
+    case "CSRF_REJECTED":
+    case "ACTOR_DISABLED":
+    case "ACTOR_NOT_AVAILABLE":
+    case "WORKER_FORBIDDEN":
+    case "PARTNER_FORBIDDEN":
+    case "DIRECT_ENTRY_FORBIDDEN":
+      return 403;
+    case "CLIENT_AUTHORITY_FIELD_FORBIDDEN":
+    case "IDEMPOTENCY_KEY_MISMATCH":
+    case "WORKER_INVALID":
+    case "WORKER_CCCD_INVALID":
+    case "WORKER_CCCD_CONFIRMATION_REQUIRED":
+    case "WORKER_PASSWORD_INVALID":
+      return 400;
+    case "WORKER_PROFILE_CHANGED":
+    case "WORKER_RECONCILIATION_REQUIRED":
+    case "WORKER_ACCOUNT_LOCKED":
+    case "WORKER_ACCOUNT_ALREADY_PROVISIONED":
+    case "WORKER_AUTH_CONFLICT":
+    case "WORKER_PROVISION_INDETERMINATE":
+      return 409;
+    case "WORKER_UNAVAILABLE":
     default:
-      return WORKER_PORTAL_ERROR_MESSAGES.WORKER_PORTAL_UNAVAILABLE;
+      return 503;
   }
 }
 
-/**
- * Returns a standard Vietnamese error message for a worker-portal error code/status,
- * stripping any contiguous 9-12 digit sequences or sensitive credential tokens.
- */
-export function sanitizeWorkerErrorMessage(
-  code: string | null | undefined,
-  status?: number,
-): string {
-  const normalizedCode =
-    typeof code === "string" ? code.trim().toUpperCase() : "";
-  const mapped =
-    normalizedCode.length > 0
-      ? WORKER_PORTAL_ERROR_MESSAGES[normalizedCode]
-      : undefined;
-  return sanitizeWorkerSensitiveText(
-    mapped ?? fallbackMessageForStatus(status),
+export type WorkerErrorDetails = {
+  current_version?: number;
+  reasons?: string[];
+};
+
+export function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+export function containsForbiddenWorkerPayloadKey(value: unknown): boolean {
+  if (!validateClientBusinessPayload(value).ok) {
+    return true;
+  }
+  const seen = new Set<object>();
+  const visit = (current: unknown): boolean => {
+    if (Array.isArray(current)) {
+      if (seen.has(current)) return false;
+      seen.add(current);
+      return current.some((item) => visit(item));
+    }
+    if (!isRecord(current)) return false;
+    if (seen.has(current)) return false;
+    seen.add(current);
+    for (const [key, child] of Object.entries(current)) {
+      const normalized = key.replace(/[-_]/g, "").toLowerCase();
+      if (FORBIDDEN_WORKER_OVERRIDE_KEYS.has(normalized)) {
+        return true;
+      }
+      if (visit(child)) return true;
+    }
+    return false;
+  };
+  return visit(value);
+}
+
+export type WorkerParseResult<T> =
+  | { ok: true; value: T }
+  | { ok: false; code: WorkerPortalErrorCode; status?: number };
+
+function parseIdempotencyKey(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  if (trimmed.length < 1 || trimmed.length > 128 || CONTROL_CHAR_PATTERN.test(trimmed)) {
+    return null;
+  }
+  return trimmed;
+}
+
+function parsePositiveSafeInt(value: unknown): number | null {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 1
+    ? value
+    : null;
+}
+
+export function isValidWorkerPasswordLength(pw: unknown): pw is string {
+  return (
+    typeof pw === "string" &&
+    pw.length >= WORKER_PASSWORD_MIN_LENGTH &&
+    new TextEncoder().encode(pw).byteLength <= WORKER_PASSWORD_MAX_BYTES
   );
 }
+
+/* ---------- Request Parsers ---------- */
+
+export type ProvisionWorkerBody = {
+  expected_entry_version: number;
+  cccd_confirmed: true;
+  reason: string | null;
+  idempotency_key: string;
+};
+
+export function parseProvisionWorkerBody(
+  body: unknown,
+): WorkerParseResult<ProvisionWorkerBody> {
+  if (
+    !isRecord(body) ||
+    !hasExactKeysWithOptionalReason(body, [
+      "expected_entry_version",
+      "cccd_confirmed",
+      "reason",
+      "idempotency_key",
+    ])
+  ) {
+    return { ok: false, code: "WORKER_INVALID", status: 400 };
+  }
+  const expected_entry_version = parsePositiveSafeInt(body.expected_entry_version);
+  if (expected_entry_version === null) {
+    return { ok: false, code: "WORKER_INVALID", status: 400 };
+  }
+  if (typeof body.cccd_confirmed !== "boolean") {
+    return { ok: false, code: "WORKER_INVALID", status: 400 };
+  }
+  if (body.cccd_confirmed !== true) {
+    return { ok: false, code: "WORKER_CCCD_CONFIRMATION_REQUIRED", status: 400 };
+  }
+  const reason = projectOptionalActionReason(body.reason, 4000);
+  const idempotency_key = parseIdempotencyKey(body.idempotency_key);
+  if (!reason.ok || !idempotency_key) {
+    return { ok: false, code: "WORKER_INVALID", status: 400 };
+  }
+  return {
+    ok: true,
+    value: {
+      expected_entry_version,
+      cccd_confirmed: true,
+      reason: reason.value,
+      idempotency_key,
+    },
+  };
+}
+
+export type ReconcileWorkerAction = "VERIFY_LINK" | "REVOKE_LINK";
+
+export type ReconcileWorkerLinkBody = {
+  action: ReconcileWorkerAction;
+  expected_entry_version: number;
+  cccd_confirmed: boolean;
+  worker_account_id: string | null;
+  reason: string | null;
+  idempotency_key: string;
+};
+
+const RECONCILE_ALLOWED_KEYS = new Set([
+  "action",
+  "expected_entry_version",
+  "cccd_confirmed",
+  "worker_account_id",
+  "reason",
+  "idempotency_key",
+]);
+
+export function parseReconcileWorkerLinkBody(
+  body: unknown,
+): WorkerParseResult<ReconcileWorkerLinkBody> {
+  if (!isRecord(body)) {
+    return { ok: false, code: "WORKER_INVALID", status: 400 };
+  }
+  const keys = Object.keys(body);
+  if (
+    keys.some((k) => !RECONCILE_ALLOWED_KEYS.has(k)) ||
+    !Object.hasOwn(body, "action") ||
+    !Object.hasOwn(body, "expected_entry_version") ||
+    !Object.hasOwn(body, "idempotency_key")
+  ) {
+    return { ok: false, code: "WORKER_INVALID", status: 400 };
+  }
+  if (typeof body.action !== "string") {
+    return { ok: false, code: "WORKER_INVALID", status: 400 };
+  }
+  const normalizedAction = body.action.trim().toUpperCase();
+  if (normalizedAction !== "VERIFY_LINK" && normalizedAction !== "REVOKE_LINK") {
+    return { ok: false, code: "WORKER_INVALID", status: 400 };
+  }
+  const expected_entry_version = parsePositiveSafeInt(body.expected_entry_version);
+  if (expected_entry_version === null) {
+    return { ok: false, code: "WORKER_INVALID", status: 400 };
+  }
+
+  let cccd_confirmed = false;
+  if (Object.hasOwn(body, "cccd_confirmed") && body.cccd_confirmed !== undefined) {
+    if (typeof body.cccd_confirmed !== "boolean") {
+      return { ok: false, code: "WORKER_INVALID", status: 400 };
+    }
+    cccd_confirmed = body.cccd_confirmed;
+  }
+  if (normalizedAction === "VERIFY_LINK" && cccd_confirmed !== true) {
+    return { ok: false, code: "WORKER_CCCD_CONFIRMATION_REQUIRED", status: 400 };
+  }
+
+  let worker_account_id: string | null = null;
+  if (Object.hasOwn(body, "worker_account_id") && body.worker_account_id !== null && body.worker_account_id !== undefined) {
+    if (!isUuid(body.worker_account_id)) {
+      return { ok: false, code: "WORKER_INVALID", status: 400 };
+    }
+    worker_account_id = body.worker_account_id;
+  }
+
+  const reason = projectOptionalActionReason(body.reason, 4000);
+  const idempotency_key = parseIdempotencyKey(body.idempotency_key);
+  if (!reason.ok || !idempotency_key) {
+    return { ok: false, code: "WORKER_INVALID", status: 400 };
+  }
+
+  return {
+    ok: true,
+    value: {
+      action: normalizedAction,
+      expected_entry_version,
+      cccd_confirmed,
+      worker_account_id,
+      reason: reason.value,
+      idempotency_key,
+    },
+  };
+}
+
+export type AdminWorkerReasonIdempotencyBody = {
+  reason: string | null;
+  idempotency_key: string;
+};
+
+export function parseAdminWorkerReasonIdempotencyBody(
+  body: unknown,
+  maxReasonLen = 4000,
+): WorkerParseResult<AdminWorkerReasonIdempotencyBody> {
+  if (
+    !isRecord(body) ||
+    !hasExactKeysWithOptionalReason(body, ["reason", "idempotency_key"])
+  ) {
+    return { ok: false, code: "WORKER_INVALID", status: 400 };
+  }
+  const reason = projectOptionalActionReason(body.reason, maxReasonLen);
+  const idempotency_key = parseIdempotencyKey(body.idempotency_key);
+  if (!reason.ok || !idempotency_key) {
+    return { ok: false, code: "WORKER_INVALID", status: 400 };
+  }
+  return { ok: true, value: { reason: reason.value, idempotency_key } };
+}
+
+export type AdminResetWorkerPasswordBody = {
+  password: string;
+  reason: string | null;
+  idempotency_key: string;
+};
+
+export function parseAdminResetWorkerPasswordBody(
+  body: unknown,
+): WorkerParseResult<AdminResetWorkerPasswordBody> {
+  if (!isRecord(body)) {
+    return { ok: false, code: "WORKER_INVALID", status: 400 };
+  }
+  const keys = Object.keys(body);
+  const hasNewPair =
+    Object.hasOwn(body, "new_password") && Object.hasOwn(body, "new_password_confirm");
+  const hasLegacyPair =
+    Object.hasOwn(body, "password") && Object.hasOwn(body, "password_confirm");
+  if (hasNewPair === hasLegacyPair) {
+    return { ok: false, code: "WORKER_INVALID", status: 400 };
+  }
+
+  const allowedKeys = hasNewPair
+    ? new Set(["new_password", "new_password_confirm", "reason", "idempotency_key"])
+    : new Set(["password", "password_confirm", "reason", "idempotency_key"]);
+  if (keys.some((k) => !allowedKeys.has(k)) || !Object.hasOwn(body, "idempotency_key")) {
+    return { ok: false, code: "WORKER_INVALID", status: 400 };
+  }
+
+  const rawPassword = hasNewPair ? body.new_password : body.password;
+  const rawConfirm = hasNewPair ? body.new_password_confirm : body.password_confirm;
+  if (
+    typeof rawPassword !== "string" ||
+    typeof rawConfirm !== "string" ||
+    !isValidWorkerPasswordLength(rawPassword) ||
+    rawPassword !== rawConfirm
+  ) {
+    return { ok: false, code: "WORKER_PASSWORD_INVALID", status: 400 };
+  }
+
+  const reason = projectOptionalActionReason(body.reason, 4000);
+  const idempotency_key = parseIdempotencyKey(body.idempotency_key);
+  if (!reason.ok || !idempotency_key) {
+    return { ok: false, code: "WORKER_INVALID", status: 400 };
+  }
+
+  return {
+    ok: true,
+    value: {
+      password: rawPassword,
+      reason: reason.value,
+      idempotency_key,
+    },
+  };
+}
+
+export type AdminCorrectWorkerCccdBody = {
+  new_cccd: string;
+  reason: string | null;
+  idempotency_key: string;
+};
+
+export function parseAdminCorrectWorkerCccdBody(
+  body: unknown,
+): WorkerParseResult<AdminCorrectWorkerCccdBody> {
+  if (
+    !isRecord(body) ||
+    !hasExactKeysWithOptionalReason(body, ["new_cccd", "reason", "idempotency_key"])
+  ) {
+    return { ok: false, code: "WORKER_INVALID", status: 400 };
+  }
+  if (typeof body.new_cccd !== "string") {
+    return { ok: false, code: "WORKER_CCCD_INVALID", status: 400 };
+  }
+  const normalizedCccd = normalizeWorkerCccd(body.new_cccd);
+  if (!normalizedCccd) {
+    return { ok: false, code: "WORKER_CCCD_INVALID", status: 400 };
+  }
+  const reason = projectOptionalActionReason(body.reason, 4000);
+  const idempotency_key = parseIdempotencyKey(body.idempotency_key);
+  if (!reason.ok || !idempotency_key) {
+    return { ok: false, code: "WORKER_INVALID", status: 400 };
+  }
+  return {
+    ok: true,
+    value: {
+      new_cccd: normalizedCccd,
+      reason: reason.value,
+      idempotency_key,
+    },
+  };
+}
+
+const EPISODES_QUERY_KEYS = new Set(["page", "page_size"]);
+
+export type WorkerEpisodesQuery = {
+  page: number;
+  page_size: number;
+};
+
+function parsePositiveIntQuery(
+  raw: string | null,
+  defaultValue: number,
+  min: number,
+  max: number,
+): number | null {
+  if (raw === null || raw.trim() === "") return defaultValue;
+  const trimmed = raw.trim();
+  if (!/^\d{1,6}$/.test(trimmed)) return null;
+  const num = Number(trimmed);
+  return num >= min && num <= max ? num : null;
+}
+
+export function parseWorkerEpisodesQuery(url: URL): WorkerParseResult<WorkerEpisodesQuery> {
+  const seenKeys = new Set<string>();
+  for (const key of url.searchParams.keys()) {
+    const normalized = key.replace(/[-_]/g, "").toLowerCase();
+    if (
+      FORBIDDEN_WORKER_OVERRIDE_KEYS.has(normalized) ||
+      normalized === "appuserid" ||
+      normalized === "actorid" ||
+      normalized === "authsubject"
+    ) {
+      return { ok: false, code: "CLIENT_AUTHORITY_FIELD_FORBIDDEN", status: 400 };
+    }
+    if (!EPISODES_QUERY_KEYS.has(key) || seenKeys.has(key)) {
+      return { ok: false, code: "WORKER_INVALID", status: 400 };
+    }
+    seenKeys.add(key);
+  }
+
+  const page = parsePositiveIntQuery(url.searchParams.get("page"), 1, 1, 1000);
+  const page_size = parsePositiveIntQuery(url.searchParams.get("page_size"), 25, 1, 100);
+  if (page === null || page_size === null) {
+    return { ok: false, code: "WORKER_INVALID", status: 400 };
+  }
+  return { ok: true, value: { page, page_size } };
+}
+
+/* ---------- Strict RPC DTOs & Projections ---------- */
+
+export type WorkerEntryUiState =
+  | "NOT_CREATED"
+  | "ALREADY_CREATED"
+  | "NEEDS_RECONCILIATION";
+
+export type WorkerAccountSummaryDto = {
+  worker_account_id: string;
+  app_user_id: string | null;
+  display_name: string;
+  cccd_masked: string;
+  cccd_last4: string;
+  account_state: WorkerAccountState;
+  must_change_password: boolean;
+  activated_at: string | null;
+  password_changed_at: string | null;
+  locked_at: string | null;
+  lock_reason: string | null;
+  version: number;
+  verified_episode_count: number;
+};
+
+export type WorkerEntryLinkSummaryDto = {
+  link_id: string;
+  worker_account_id: string;
+  link_state: "VERIFIED" | "NEEDS_RECONCILIATION" | "REVOKED";
+  verified_entry_version: number | null;
+  verified_at: string | null;
+  revoked_at: string | null;
+  revocation_reason: string | null;
+  reconciliation_reason: string | null;
+};
+
+export type WorkerEntryAccountStatusDto = {
+  entry_id: string;
+  entry_version: number;
+  display_name: string;
+  project_id: string;
+  employee_code: string;
+  cccd_masked: string;
+  cccd_last4: string | null;
+  cccd_valid: boolean;
+  ui_state: WorkerEntryUiState;
+  can_provision: boolean;
+  entry_linked: boolean;
+  reconciliation_reasons: string[];
+  existing_account: WorkerAccountSummaryDto | null;
+  links: WorkerEntryLinkSummaryDto[];
+};
+
+export type WorkerProvisionBeginData = {
+  mode: "PROVISION_AUTH" | "ALREADY_ACTIVE";
+  internal_login_code: string;
+  auth_email: string;
+  intent_id: string | null;
+  intent_token: string | null;
+  worker_account_id: string;
+  app_user_id: string | null;
+  link_id: string | null;
+  cccd_masked: string;
+  cccd_last4: string;
+  display_name: string;
+  account_state: WorkerAccountState;
+  resumed: boolean;
+};
+
+export type WorkerProvisionFinalizeData = {
+  worker_account_id: string;
+  app_user_id: string;
+  auth_subject: string;
+  cccd_masked: string;
+  cccd_last4: string;
+  display_name: string;
+  account_state: "ACTIVE";
+  must_change_password: boolean;
+  activated_at: string;
+  version: number;
+  link_id: string;
+  entry_id: string;
+  revision_id: string;
+  intent_id: string;
+};
+
+export type WorkerReconcileLinkResult =
+  | {
+      ok: true;
+      action: "VERIFY_LINK";
+      entry_id: string;
+      worker_account_id: string;
+      link_id: string;
+      link_state: "VERIFIED";
+      verified_entry_version: number;
+      cccd_masked: string;
+    }
+  | {
+      ok: true;
+      action: "REVOKE_LINK";
+      entry_id: string;
+      worker_account_id: string;
+      link_id: string;
+      link_state: "REVOKED";
+      revoked_at: string;
+      cccd_masked: string;
+    };
+
+export type WorkerSetLockedResult = {
+  ok: true;
+  worker_account_id: string;
+  app_user_id: string;
+  cccd_masked: string;
+  cccd_last4: string;
+  account_state: WorkerAccountState;
+  enabled: boolean;
+  locked_at: string | null;
+  lock_reason: string | null;
+  session_revoked_before: string;
+  version: number;
+};
+
+export type WorkerPasswordResetRecordResult = {
+  ok: true;
+  worker_account_id: string;
+  app_user_id: string;
+  auth_subject: string;
+  cccd_masked: string;
+  cccd_last4: string;
+  account_state: WorkerAccountState;
+  session_revoked_before: string;
+  version: number;
+};
+
+export type WorkerCorrectCccdResult = {
+  ok: true;
+  worker_account_id: string;
+  cccd_masked: string;
+  cccd_last4: string;
+  previous_cccd_masked: string;
+  preserved_verified_link_count: number;
+  version: number;
+};
+
+export type WorkerPortalProfile = {
+  worker_account_id: string;
+  app_user_id: string;
+  display_name: string;
+  cccd_masked: string;
+  cccd_last4: string;
+  account_state: WorkerAccountState;
+  activated_at: string | null;
+  must_change_password: boolean;
+  password_changed_at: string | null;
+  verified_episode_count: number;
+  version: number;
+};
+
+export type WorkerPortalEpisodeSummary = {
+  entry_id: string;
+  link_id: string;
+  employee_code: string;
+  project_id: string;
+  project_name: string;
+  first_work_date: string;
+  labor_type: string;
+  labor_type_display: string;
+  provider_type: string;
+  employment_status: "ON" | "OFF" | "UNCONFIRMED";
+  employment_status_effective_date: string | null;
+  leave_date: string | null;
+  verified_at: string;
+  entry_version: number;
+};
+
+export type WorkerPortalEpisodeList = {
+  worker_account_id: string;
+  page: number;
+  page_size: number;
+  total: number;
+  episodes: WorkerPortalEpisodeSummary[];
+};
+
+export type WorkerPortalEpisodeDetail = {
+  worker_account_id: string;
+  entry_id: string;
+  link_id: string;
+  verified_at: string;
+  employee_code: string;
+  project_id: string;
+  project_name: string;
+  first_work_date: string;
+  labor_type: string;
+  labor_type_display: string;
+  provider_type: string;
+  team_name: string | null;
+  recruiter_name: string | null;
+  display_name: string;
+  gender: string | null;
+  date_of_birth: string | null;
+  cccd_masked: string;
+  cccd_last4: string;
+  address: string | null;
+  phone: string | null;
+  entry_version: number;
+  payment: {
+    state: string;
+    bank_id: string | null;
+    bank_name: string | null;
+    account_number_masked: string | null;
+    account_holder_name: string | null;
+  } | null;
+  employment_status_history: Array<{
+    event_id: string;
+    status: "ON" | "OFF" | "UNCONFIRMED";
+    effective_date: string | null;
+    leave_date: string | null;
+    leave_reason_text: string | null;
+    version: number;
+    applied_at: string;
+  }>;
+  documents: Array<{
+    document_id: string;
+    document_type: string;
+    version: number;
+    mime_type: string | null;
+    size_bytes: number | null;
+    upload_status: string;
+    scan_status: string | null;
+  }>;
+};
+
+function nonEmptyStr(v: unknown): string | null {
+  return typeof v === "string" && v.trim() !== "" ? v : null;
+}
+
+function nullableStr(v: unknown): string | null | undefined {
+  return v === null || v === undefined ? null : typeof v === "string" ? v : undefined;
+}
+
+function nonNegInt(v: unknown): number | null {
+  return typeof v === "number" && Number.isSafeInteger(v) && v >= 0 ? v : null;
+}
+
+function posInt(v: unknown): number | null {
+  return typeof v === "number" && Number.isSafeInteger(v) && v >= 1 ? v : null;
+}
+
+function nullablePosInt(v: unknown): number | null | undefined {
+  if (v === null || v === undefined) return null;
+  return posInt(v) ?? undefined;
+}
+
+function nullableUuid(v: unknown): string | null | undefined {
+  if (v === null || v === undefined) return null;
+  return isUuid(v) ? v : undefined;
+}
+
+function workerStateVal(v: unknown): WorkerAccountState | null {
+  return v === "PROVISIONING" || v === "ACTIVE" || v === "LOCKED" ? v : null;
+}
+
+function cccdMaskedVal(v: unknown): string | null {
+  return typeof v === "string" && /^(\*{8}[0-9]{4}|\*{12})$/.test(v) ? v : null;
+}
+
+function cccdLast4Val(v: unknown): string | null {
+  return typeof v === "string" && /^[0-9]{4}$/.test(v) ? v : null;
+}
+
+function nullableCccdLast4Val(v: unknown): string | null | undefined {
+  if (v === null || v === undefined) return null;
+  return cccdLast4Val(v) ?? undefined;
+}
+
+function employmentStatusVal(v: unknown): "ON" | "OFF" | "UNCONFIRMED" | null {
+  return v === "ON" || v === "OFF" || v === "UNCONFIRMED" ? v : null;
+}
+
+function projectWorkerAccountSummary(raw: unknown): WorkerAccountSummaryDto | null {
+  if (!isRecord(raw)) return null;
+  const app_user_id = nullableUuid(raw.app_user_id);
+  const display_name = nonEmptyStr(raw.display_name);
+  const cccd_masked = cccdMaskedVal(raw.cccd_masked);
+  const cccd_last4 = cccdLast4Val(raw.cccd_last4);
+  const account_state = workerStateVal(raw.account_state);
+  const activated_at = nullableStr(raw.activated_at);
+  const password_changed_at = nullableStr(raw.password_changed_at);
+  const locked_at = nullableStr(raw.locked_at);
+  const lock_reason = nullableStr(raw.lock_reason);
+  const version = posInt(raw.version);
+  const verified_episode_count = nonNegInt(raw.verified_episode_count);
+  if (
+    !isUuid(raw.worker_account_id) ||
+    app_user_id === undefined ||
+    !display_name ||
+    !cccd_masked ||
+    !cccd_last4 ||
+    !account_state ||
+    typeof raw.must_change_password !== "boolean" ||
+    activated_at === undefined ||
+    password_changed_at === undefined ||
+    locked_at === undefined ||
+    lock_reason === undefined ||
+    version === null ||
+    verified_episode_count === null
+  ) {
+    return null;
+  }
+  return {
+    worker_account_id: raw.worker_account_id,
+    app_user_id,
+    display_name,
+    cccd_masked,
+    cccd_last4,
+    account_state,
+    must_change_password: raw.must_change_password,
+    activated_at,
+    password_changed_at,
+    locked_at,
+    lock_reason,
+    version,
+    verified_episode_count,
+  };
+}
+
+function projectEntryLinkSummary(raw: unknown): WorkerEntryLinkSummaryDto | null {
+  if (!isRecord(raw)) return null;
+  const link_state =
+    raw.link_state === "VERIFIED" ||
+    raw.link_state === "NEEDS_RECONCILIATION" ||
+    raw.link_state === "REVOKED"
+      ? raw.link_state
+      : null;
+  const verified_entry_version = nullablePosInt(raw.verified_entry_version);
+  const verified_at = nullableStr(raw.verified_at);
+  const revoked_at = nullableStr(raw.revoked_at);
+  const revocation_reason = nullableStr(raw.revocation_reason);
+  const reconciliation_reason = nullableStr(raw.reconciliation_reason);
+  if (
+    !isUuid(raw.link_id) ||
+    !isUuid(raw.worker_account_id) ||
+    !link_state ||
+    verified_entry_version === undefined ||
+    verified_at === undefined ||
+    revoked_at === undefined ||
+    revocation_reason === undefined ||
+    reconciliation_reason === undefined
+  ) {
+    return null;
+  }
+  return {
+    link_id: raw.link_id,
+    worker_account_id: raw.worker_account_id,
+    link_state,
+    verified_entry_version,
+    verified_at,
+    revoked_at,
+    revocation_reason,
+    reconciliation_reason,
+  };
+}
+
+export function projectEntryWorkerAccountStatus(
+  raw: unknown,
+): WorkerEntryAccountStatusDto | null {
+  if (!isRecord(raw)) return null;
+  const entry_version = posInt(raw.entry_version);
+  const display_name = nonEmptyStr(raw.display_name);
+  const project_id = nonEmptyStr(raw.project_id);
+  const employee_code = nonEmptyStr(raw.employee_code);
+  const cccd_masked = cccdMaskedVal(raw.cccd_masked);
+  const cccd_last4 = nullableCccdLast4Val(raw.cccd_last4);
+  const ui_state =
+    raw.ui_state === "NOT_CREATED" ||
+    raw.ui_state === "ALREADY_CREATED" ||
+    raw.ui_state === "NEEDS_RECONCILIATION"
+      ? raw.ui_state
+      : null;
+  if (
+    !isUuid(raw.entry_id) ||
+    entry_version === null ||
+    !display_name ||
+    !project_id ||
+    !employee_code ||
+    !cccd_masked ||
+    cccd_last4 === undefined ||
+    typeof raw.cccd_valid !== "boolean" ||
+    !ui_state ||
+    typeof raw.can_provision !== "boolean" ||
+    typeof raw.entry_linked !== "boolean" ||
+    !Array.isArray(raw.reconciliation_reasons) ||
+    !raw.reconciliation_reasons.every((r) => typeof r === "string") ||
+    !Array.isArray(raw.links)
+  ) {
+    return null;
+  }
+
+  let existing_account: WorkerAccountSummaryDto | null = null;
+  if (raw.existing_account !== null && raw.existing_account !== undefined) {
+    existing_account = projectWorkerAccountSummary(raw.existing_account);
+    if (!existing_account) return null;
+  }
+
+  const links: WorkerEntryLinkSummaryDto[] = [];
+  for (const item of raw.links) {
+    const projected = projectEntryLinkSummary(item);
+    if (!projected) return null;
+    links.push(projected);
+  }
+
+  return {
+    entry_id: raw.entry_id,
+    entry_version,
+    display_name,
+    project_id,
+    employee_code,
+    cccd_masked,
+    cccd_last4,
+    cccd_valid: raw.cccd_valid,
+    ui_state,
+    can_provision: raw.can_provision,
+    entry_linked: raw.entry_linked,
+    reconciliation_reasons: [...raw.reconciliation_reasons],
+    existing_account,
+    links,
+  };
+}
+
+export function projectWorkerProvisionBegin(
+  raw: unknown,
+): WorkerProvisionBeginData | null {
+  if (!isRecord(raw)) return null;
+  const mode =
+    raw.mode === "PROVISION_AUTH" || raw.mode === "ALREADY_ACTIVE" ? raw.mode : null;
+  const intent_id = nullableUuid(raw.intent_id);
+  const intent_token = nullableUuid(raw.intent_token);
+  const app_user_id = nullableUuid(raw.app_user_id);
+  const link_id = nullableUuid(raw.link_id);
+  const cccd_masked = cccdMaskedVal(raw.cccd_masked);
+  const cccd_last4 = cccdLast4Val(raw.cccd_last4);
+  const display_name = nonEmptyStr(raw.display_name);
+  const account_state = workerStateVal(raw.account_state);
+  if (
+    !mode ||
+    typeof raw.internal_login_code !== "string" ||
+    !LOGIN_CODE_PATTERN.test(raw.internal_login_code) ||
+    !nonEmptyStr(raw.auth_email) ||
+    intent_id === undefined ||
+    intent_token === undefined ||
+    !isUuid(raw.worker_account_id) ||
+    app_user_id === undefined ||
+    link_id === undefined ||
+    !cccd_masked ||
+    !cccd_last4 ||
+    !display_name ||
+    !account_state ||
+    typeof raw.resumed !== "boolean"
+  ) {
+    return null;
+  }
+  if (mode === "PROVISION_AUTH" && (!intent_id || !intent_token)) {
+    return null;
+  }
+  if (mode === "ALREADY_ACTIVE" && (!app_user_id || !link_id)) {
+    return null;
+  }
+  return {
+    mode,
+    internal_login_code: raw.internal_login_code,
+    auth_email: raw.auth_email as string,
+    intent_id,
+    intent_token,
+    worker_account_id: raw.worker_account_id,
+    app_user_id,
+    link_id,
+    cccd_masked,
+    cccd_last4,
+    display_name,
+    account_state,
+    resumed: raw.resumed,
+  };
+}
+
+export function projectWorkerProvisionFinalize(
+  raw: unknown,
+): WorkerProvisionFinalizeData | null {
+  if (!isRecord(raw)) return null;
+  const cccd_masked = cccdMaskedVal(raw.cccd_masked);
+  const cccd_last4 = cccdLast4Val(raw.cccd_last4);
+  const display_name = nonEmptyStr(raw.display_name);
+  const activated_at = nonEmptyStr(raw.activated_at);
+  const version = posInt(raw.version);
+  if (
+    !isUuid(raw.worker_account_id) ||
+    !isUuid(raw.app_user_id) ||
+    !isUuid(raw.auth_subject) ||
+    !cccd_masked ||
+    !cccd_last4 ||
+    !display_name ||
+    raw.account_state !== "ACTIVE" ||
+    typeof raw.must_change_password !== "boolean" ||
+    !activated_at ||
+    version === null ||
+    !isUuid(raw.link_id) ||
+    !isUuid(raw.entry_id) ||
+    !isUuid(raw.revision_id) ||
+    !isUuid(raw.intent_id)
+  ) {
+    return null;
+  }
+  return {
+    worker_account_id: raw.worker_account_id,
+    app_user_id: raw.app_user_id,
+    auth_subject: raw.auth_subject,
+    cccd_masked,
+    cccd_last4,
+    display_name,
+    account_state: "ACTIVE",
+    must_change_password: raw.must_change_password,
+    activated_at,
+    version,
+    link_id: raw.link_id,
+    entry_id: raw.entry_id,
+    revision_id: raw.revision_id,
+    intent_id: raw.intent_id,
+  };
+}
+
+export function projectWorkerReconcileLink(
+  raw: unknown,
+): WorkerReconcileLinkResult | null {
+  if (!isRecord(raw) || raw.ok !== true) return null;
+  const cccd_masked = cccdMaskedVal(raw.cccd_masked);
+  if (
+    !isUuid(raw.entry_id) ||
+    !isUuid(raw.worker_account_id) ||
+    !isUuid(raw.link_id) ||
+    !cccd_masked
+  ) {
+    return null;
+  }
+  if (raw.action === "VERIFY_LINK" && raw.link_state === "VERIFIED") {
+    const verified_entry_version = posInt(raw.verified_entry_version);
+    if (verified_entry_version === null) return null;
+    return {
+      ok: true,
+      action: "VERIFY_LINK",
+      entry_id: raw.entry_id,
+      worker_account_id: raw.worker_account_id,
+      link_id: raw.link_id,
+      link_state: "VERIFIED",
+      verified_entry_version,
+      cccd_masked,
+    };
+  }
+  if (raw.action === "REVOKE_LINK" && raw.link_state === "REVOKED") {
+    const revoked_at = nonEmptyStr(raw.revoked_at);
+    if (!revoked_at) return null;
+    return {
+      ok: true,
+      action: "REVOKE_LINK",
+      entry_id: raw.entry_id,
+      worker_account_id: raw.worker_account_id,
+      link_id: raw.link_id,
+      link_state: "REVOKED",
+      revoked_at,
+      cccd_masked,
+    };
+  }
+  return null;
+}
+
+export function projectWorkerSetLocked(
+  raw: unknown,
+): WorkerSetLockedResult | null {
+  if (!isRecord(raw) || raw.ok !== true) return null;
+  const cccd_masked = cccdMaskedVal(raw.cccd_masked);
+  const cccd_last4 = cccdLast4Val(raw.cccd_last4);
+  const account_state = workerStateVal(raw.account_state);
+  const locked_at = nullableStr(raw.locked_at);
+  const lock_reason = nullableStr(raw.lock_reason);
+  const session_revoked_before = nonEmptyStr(raw.session_revoked_before);
+  const version = posInt(raw.version);
+  if (
+    !isUuid(raw.worker_account_id) ||
+    !isUuid(raw.app_user_id) ||
+    !cccd_masked ||
+    !cccd_last4 ||
+    !account_state ||
+    typeof raw.enabled !== "boolean" ||
+    locked_at === undefined ||
+    lock_reason === undefined ||
+    !session_revoked_before ||
+    version === null
+  ) {
+    return null;
+  }
+  return {
+    ok: true,
+    worker_account_id: raw.worker_account_id,
+    app_user_id: raw.app_user_id,
+    cccd_masked,
+    cccd_last4,
+    account_state,
+    enabled: raw.enabled,
+    locked_at,
+    lock_reason,
+    session_revoked_before,
+    version,
+  };
+}
+
+export function projectWorkerPasswordResetRecord(
+  raw: unknown,
+): WorkerPasswordResetRecordResult | null {
+  if (!isRecord(raw) || raw.ok !== true) return null;
+  const cccd_masked = cccdMaskedVal(raw.cccd_masked);
+  const cccd_last4 = cccdLast4Val(raw.cccd_last4);
+  const account_state = workerStateVal(raw.account_state);
+  const session_revoked_before = nonEmptyStr(raw.session_revoked_before);
+  const version = posInt(raw.version);
+  if (
+    !isUuid(raw.worker_account_id) ||
+    !isUuid(raw.app_user_id) ||
+    !isUuid(raw.auth_subject) ||
+    !cccd_masked ||
+    !cccd_last4 ||
+    !account_state ||
+    !session_revoked_before ||
+    version === null
+  ) {
+    return null;
+  }
+  return {
+    ok: true,
+    worker_account_id: raw.worker_account_id,
+    app_user_id: raw.app_user_id,
+    auth_subject: raw.auth_subject,
+    cccd_masked,
+    cccd_last4,
+    account_state,
+    session_revoked_before,
+    version,
+  };
+}
+
+export function projectWorkerCorrectCccd(
+  raw: unknown,
+): WorkerCorrectCccdResult | null {
+  if (!isRecord(raw) || raw.ok !== true) return null;
+  const cccd_masked = cccdMaskedVal(raw.cccd_masked);
+  const cccd_last4 = cccdLast4Val(raw.cccd_last4);
+  const previous_cccd_masked = cccdMaskedVal(raw.previous_cccd_masked);
+  const preserved_verified_link_count = nonNegInt(raw.preserved_verified_link_count);
+  const version = posInt(raw.version);
+  if (
+    !isUuid(raw.worker_account_id) ||
+    !cccd_masked ||
+    !cccd_last4 ||
+    !previous_cccd_masked ||
+    preserved_verified_link_count === null ||
+    version === null
+  ) {
+    return null;
+  }
+  return {
+    ok: true,
+    worker_account_id: raw.worker_account_id,
+    cccd_masked,
+    cccd_last4,
+    previous_cccd_masked,
+    preserved_verified_link_count,
+    version,
+  };
+}
+
+export function projectWorkerPortalProfile(
+  raw: unknown,
+): WorkerPortalProfile | null {
+  if (!isRecord(raw)) return null;
+  const display_name = nonEmptyStr(raw.display_name);
+  const cccd_masked = cccdMaskedVal(raw.cccd_masked);
+  const cccd_last4 = cccdLast4Val(raw.cccd_last4);
+  const account_state = workerStateVal(raw.account_state);
+  const activated_at = nullableStr(raw.activated_at);
+  const password_changed_at = nullableStr(raw.password_changed_at);
+  const verified_episode_count = nonNegInt(raw.verified_episode_count);
+  const version = posInt(raw.version);
+  if (
+    !isUuid(raw.worker_account_id) ||
+    !isUuid(raw.app_user_id) ||
+    !display_name ||
+    !cccd_masked ||
+    !cccd_last4 ||
+    !account_state ||
+    activated_at === undefined ||
+    typeof raw.must_change_password !== "boolean" ||
+    password_changed_at === undefined ||
+    verified_episode_count === null ||
+    version === null
+  ) {
+    return null;
+  }
+  return {
+    worker_account_id: raw.worker_account_id,
+    app_user_id: raw.app_user_id,
+    display_name,
+    cccd_masked,
+    cccd_last4,
+    account_state,
+    activated_at,
+    must_change_password: raw.must_change_password,
+    password_changed_at,
+    verified_episode_count,
+    version,
+  };
+}
+
+export function projectWorkerPortalEpisodeList(
+  raw: unknown,
+): WorkerPortalEpisodeList | null {
+  if (!isRecord(raw)) return null;
+  const page = posInt(raw.page);
+  const page_size = posInt(raw.page_size);
+  const total = nonNegInt(raw.total);
+  if (
+    !isUuid(raw.worker_account_id) ||
+    page === null ||
+    page_size === null ||
+    total === null ||
+    !Array.isArray(raw.episodes)
+  ) {
+    return null;
+  }
+  const episodes: WorkerPortalEpisodeSummary[] = [];
+  for (const item of raw.episodes) {
+    if (!isRecord(item)) return null;
+    const employee_code = nonEmptyStr(item.employee_code);
+    const project_id = nonEmptyStr(item.project_id);
+    const project_name = nonEmptyStr(item.project_name);
+    const first_work_date = nonEmptyStr(item.first_work_date);
+    const labor_type = nonEmptyStr(item.labor_type);
+    const labor_type_display = nonEmptyStr(item.labor_type_display);
+    const provider_type = nonEmptyStr(item.provider_type);
+    const employment_status = employmentStatusVal(item.employment_status);
+    const employment_status_effective_date = nullableStr(
+      item.employment_status_effective_date,
+    );
+    const leave_date = nullableStr(item.leave_date);
+    const verified_at = nonEmptyStr(item.verified_at);
+    const entry_version = posInt(item.entry_version);
+    if (
+      !isUuid(item.entry_id) ||
+      !isUuid(item.link_id) ||
+      !employee_code ||
+      !project_id ||
+      !project_name ||
+      !first_work_date ||
+      !labor_type ||
+      !labor_type_display ||
+      !provider_type ||
+      !employment_status ||
+      employment_status_effective_date === undefined ||
+      leave_date === undefined ||
+      !verified_at ||
+      entry_version === null
+    ) {
+      return null;
+    }
+    episodes.push({
+      entry_id: item.entry_id,
+      link_id: item.link_id,
+      employee_code,
+      project_id,
+      project_name,
+      first_work_date,
+      labor_type,
+      labor_type_display,
+      provider_type,
+      employment_status,
+      employment_status_effective_date,
+      leave_date,
+      verified_at,
+      entry_version,
+    });
+  }
+  return {
+    worker_account_id: raw.worker_account_id,
+    page,
+    page_size,
+    total,
+    episodes,
+  };
+}
+
+export function projectWorkerPortalEpisodeDetail(
+  raw: unknown,
+): WorkerPortalEpisodeDetail | null {
+  if (!isRecord(raw)) return null;
+  const verified_at = nonEmptyStr(raw.verified_at);
+  const employee_code = nonEmptyStr(raw.employee_code);
+  const project_id = nonEmptyStr(raw.project_id);
+  const project_name = nonEmptyStr(raw.project_name);
+  const first_work_date = nonEmptyStr(raw.first_work_date);
+  const labor_type = nonEmptyStr(raw.labor_type);
+  const labor_type_display = nonEmptyStr(raw.labor_type_display);
+  const provider_type = nonEmptyStr(raw.provider_type);
+  const team_name = nullableStr(raw.team_name);
+  const recruiter_name = nullableStr(raw.recruiter_name);
+  const display_name = nonEmptyStr(raw.display_name);
+  const gender = nullableStr(raw.gender);
+  const date_of_birth = nullableStr(raw.date_of_birth);
+  const cccd_masked = cccdMaskedVal(raw.cccd_masked);
+  const cccd_last4 = cccdLast4Val(raw.cccd_last4);
+  const address = nullableStr(raw.address);
+  const phone = nullableStr(raw.phone);
+  const entry_version = posInt(raw.entry_version);
+  if (
+    !isUuid(raw.worker_account_id) ||
+    !isUuid(raw.entry_id) ||
+    !isUuid(raw.link_id) ||
+    !verified_at ||
+    !employee_code ||
+    !project_id ||
+    !project_name ||
+    !first_work_date ||
+    !labor_type ||
+    !labor_type_display ||
+    !provider_type ||
+    team_name === undefined ||
+    recruiter_name === undefined ||
+    !display_name ||
+    gender === undefined ||
+    date_of_birth === undefined ||
+    !cccd_masked ||
+    !cccd_last4 ||
+    address === undefined ||
+    phone === undefined ||
+    entry_version === null ||
+    !Array.isArray(raw.employment_status_history) ||
+    !Array.isArray(raw.documents)
+  ) {
+    return null;
+  }
+
+  let payment: WorkerPortalEpisodeDetail["payment"] = null;
+  if (raw.payment !== null && raw.payment !== undefined) {
+    if (!isRecord(raw.payment)) return null;
+    const state = nonEmptyStr(raw.payment.state);
+    const bank_id = nullableStr(raw.payment.bank_id);
+    const bank_name = nullableStr(raw.payment.bank_name);
+    const account_number_masked = nullableStr(raw.payment.account_number_masked);
+    const account_holder_name = nullableStr(raw.payment.account_holder_name);
+    if (
+      !state ||
+      bank_id === undefined ||
+      bank_name === undefined ||
+      account_number_masked === undefined ||
+      account_holder_name === undefined
+    ) {
+      return null;
+    }
+    payment = {
+      state,
+      bank_id,
+      bank_name,
+      account_number_masked,
+      account_holder_name,
+    };
+  }
+
+  const employment_status_history: WorkerPortalEpisodeDetail["employment_status_history"] = [];
+  for (const ev of raw.employment_status_history) {
+    if (!isRecord(ev)) return null;
+    const status = employmentStatusVal(ev.status);
+    const effective_date = nullableStr(ev.effective_date);
+    const leave_date = nullableStr(ev.leave_date);
+    const leave_reason_text = nullableStr(ev.leave_reason_text);
+    const version = posInt(ev.version);
+    const applied_at = nonEmptyStr(ev.applied_at);
+    if (
+      !isUuid(ev.event_id) ||
+      !status ||
+      effective_date === undefined ||
+      leave_date === undefined ||
+      leave_reason_text === undefined ||
+      version === null ||
+      !applied_at
+    ) {
+      return null;
+    }
+    employment_status_history.push({
+      event_id: ev.event_id,
+      status,
+      effective_date,
+      leave_date,
+      leave_reason_text,
+      version,
+      applied_at,
+    });
+  }
+
+  const documents: WorkerPortalEpisodeDetail["documents"] = [];
+  for (const doc of raw.documents) {
+    if (!isRecord(doc)) return null;
+    const document_type = nonEmptyStr(doc.document_type);
+    const version = posInt(doc.version);
+    const mime_type = nullableStr(doc.mime_type);
+    const size_bytes =
+      doc.size_bytes === null || doc.size_bytes === undefined
+        ? null
+        : nonNegInt(doc.size_bytes) ?? undefined;
+    const upload_status = nonEmptyStr(doc.upload_status);
+    const scan_status = nullableStr(doc.scan_status);
+    if (
+      !isUuid(doc.document_id) ||
+      !document_type ||
+      version === null ||
+      mime_type === undefined ||
+      size_bytes === undefined ||
+      !upload_status ||
+      scan_status === undefined
+    ) {
+      return null;
+    }
+    documents.push({
+      document_id: doc.document_id,
+      document_type,
+      version,
+      mime_type,
+      size_bytes,
+      upload_status,
+      scan_status,
+    });
+  }
+
+  return {
+    worker_account_id: raw.worker_account_id,
+    entry_id: raw.entry_id,
+    link_id: raw.link_id,
+    verified_at,
+    employee_code,
+    project_id,
+    project_name,
+    first_work_date,
+    labor_type,
+    labor_type_display,
+    provider_type,
+    team_name,
+    recruiter_name,
+    display_name,
+    gender,
+    date_of_birth,
+    cccd_masked,
+    cccd_last4,
+    address,
+    phone,
+    entry_version,
+    payment,
+    employment_status_history,
+    documents,
+  };
+}
+
+/* ---------- Canonical T1B JSON Fixtures (Masked CCCD Only, Zero Secrets) ---------- */
+
+export const WORKER_PORTAL_T1B_FIXTURES = Object.freeze({
+  NOT_CREATED: {
+    ok: true as const,
+    status: {
+      entry_id: "10000000-0000-4000-8000-000000000101",
+      entry_version: 2,
+      display_name: "Nguyễn Văn An",
+      project_id: "PRJ_ALPHA",
+      employee_code: "hrp-2026-000101",
+      cccd_masked: "********0123",
+      cccd_last4: "0123",
+      cccd_valid: true,
+      ui_state: "NOT_CREATED" as const,
+      can_provision: true,
+      entry_linked: false,
+      reconciliation_reasons: [] as string[],
+      existing_account: null,
+      links: [] as WorkerEntryLinkSummaryDto[],
+    },
+  },
+  ALREADY_CREATED: {
+    ok: true as const,
+    status: {
+      entry_id: "10000000-0000-4000-8000-000000000102",
+      entry_version: 2,
+      display_name: "Trần Thị Bình",
+      project_id: "PRJ_ALPHA",
+      employee_code: "hrp-2026-000102",
+      cccd_masked: "********0456",
+      cccd_last4: "0456",
+      cccd_valid: true,
+      ui_state: "ALREADY_CREATED" as const,
+      can_provision: true,
+      entry_linked: true,
+      reconciliation_reasons: [] as string[],
+      existing_account: {
+        worker_account_id: "20000000-0000-4000-8000-000000000202",
+        app_user_id: "30000000-0000-4000-8000-000000000302",
+        display_name: "Trần Thị Bình",
+        cccd_masked: "********0456",
+        cccd_last4: "0456",
+        account_state: "ACTIVE" as const,
+        must_change_password: false,
+        activated_at: "2026-12-01T08:00:00.000Z",
+        password_changed_at: null,
+        locked_at: null,
+        lock_reason: null,
+        version: 1,
+        verified_episode_count: 1,
+      },
+      links: [
+        {
+          link_id: "40000000-0000-4000-8000-000000000402",
+          worker_account_id: "20000000-0000-4000-8000-000000000202",
+          link_state: "VERIFIED" as const,
+          verified_entry_version: 2,
+          verified_at: "2026-12-01T08:00:00.000Z",
+          revoked_at: null,
+          revocation_reason: null,
+          reconciliation_reason: null,
+        },
+      ],
+    },
+  },
+  NEEDS_RECONCILIATION: {
+    ok: true as const,
+    status: {
+      entry_id: "10000000-0000-4000-8000-000000000103",
+      entry_version: 4,
+      display_name: "Lê Minh Châu",
+      project_id: "PRJ_BETA",
+      employee_code: "hrp-2026-000103",
+      cccd_masked: "********0789",
+      cccd_last4: "0789",
+      cccd_valid: true,
+      ui_state: "NEEDS_RECONCILIATION" as const,
+      can_provision: true,
+      entry_linked: false,
+      reconciliation_reasons: ["CONFLICTING_DISPLAY_NAME"],
+      existing_account: {
+        worker_account_id: "20000000-0000-4000-8000-000000000203",
+        app_user_id: "30000000-0000-4000-8000-000000000303",
+        display_name: "Lê Minh C.",
+        cccd_masked: "********0789",
+        cccd_last4: "0789",
+        account_state: "ACTIVE" as const,
+        must_change_password: false,
+        activated_at: "2026-11-20T09:00:00.000Z",
+        password_changed_at: "2026-11-21T10:00:00.000Z",
+        locked_at: null,
+        lock_reason: null,
+        version: 2,
+        verified_episode_count: 1,
+      },
+      links: [] as WorkerEntryLinkSummaryDto[],
+    },
+  },
+  PROFILE_CHANGED: {
+    ok: false as const,
+    code: "WORKER_PROFILE_CHANGED" as const,
+    current_version: 5,
+  },
+});

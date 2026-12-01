@@ -1,0 +1,144 @@
+/**
+ * Client-safe helpers, labels, sanitization, and error messages for Worker Portal UI.
+ *
+ * IMPORTANT: Never import runtime values from server modules or `./contract.ts`
+ * (which holds server-only constants like WORKER_INITIAL_PASSWORD).
+ */
+
+import type { WorkerAccountState } from "../auth/direct-entry-v2.ts";
+import type { WorkerPortalErrorCode } from "./contract.ts";
+
+export const WORKER_PORTAL_ERROR_MESSAGES: Readonly<
+  Record<WorkerPortalErrorCode | "NETWORK_ERROR", string>
+> = Object.freeze({
+  UNAUTHENTICATED: "Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.",
+  ACTOR_DISABLED:
+    "Tài khoản Người lao động hiện đang bị khóa hoặc chưa sẵn sàng sử dụng.",
+  ACTOR_NOT_AVAILABLE: "Tài khoản chưa được cấp quyền truy cập.",
+  WORKER_FORBIDDEN: "Bạn không có quyền truy cập chức năng Cổng Người lao động.",
+  PARTNER_FORBIDDEN: "Tài khoản Đối tác không được phép truy cập thao tác này.",
+  DIRECT_ENTRY_FORBIDDEN: "Bạn không có quyền thực hiện thao tác tạo tài khoản NLĐ.",
+  CSRF_REJECTED: "Yêu cầu không hợp lệ. Vui lòng tải lại trang và thử lại.",
+  CLIENT_AUTHORITY_FIELD_FORBIDDEN: "Yêu cầu chứa tham số không hợp lệ.",
+  IDEMPOTENCY_KEY_MISMATCH: "Yêu cầu đang xung đột khóa thực thi. Vui lòng thử lại.",
+  WORKER_INVALID: "Thông tin yêu cầu không hợp lệ.",
+  WORKER_CCCD_INVALID:
+    "Hồ sơ thiếu số CCCD 12 chữ số hợp lệ. Vui lòng cập nhật CCCD trước khi tạo tài khoản.",
+  WORKER_CCCD_CONFIRMATION_REQUIRED: "Thiếu xác nhận đối chiếu CCCD.",
+  WORKER_PASSWORD_INVALID: "Mật khẩu mới không hợp lệ.",
+  WORKER_PROFILE_CHANGED:
+    "Hồ sơ NLĐ vừa thay đổi trong lúc xem. Vui lòng tải lại hồ sơ và đối chiếu lại.",
+  WORKER_RECONCILIATION_REQUIRED:
+    "Hồ sơ đang có vướng mắc đối soát nên chưa thể cấp tài khoản hoặc gắn đợt làm việc.",
+  WORKER_ACCOUNT_NOT_FOUND: "Không tìm thấy tài khoản Người lao động.",
+  WORKER_ACCOUNT_LOCKED: "Tài khoản NLĐ của số CCCD này hiện đang bị khóa.",
+  WORKER_ACCOUNT_ALREADY_PROVISIONED: "Hồ sơ đợt này đã được gắn với tài khoản NLĐ.",
+  WORKER_AUTH_CONFLICT:
+    "Xung đột dữ liệu định danh CCCD khi khởi tạo tài khoản. Vui lòng kiểm tra lại hồ sơ.",
+  WORKER_PROVISION_INDETERMINATE:
+    "Hệ thống chưa xác nhận hoàn tất khởi tạo tài khoản. Vui lòng tải lại trạng thái để kiểm tra.",
+  WORKER_EPISODE_NOT_FOUND: "Không tìm thấy đợt làm việc đã xác minh phù hợp.",
+  NOT_FOUND: "Tính năng hoặc hồ sơ này hiện chưa khả dụng.",
+  WORKER_UNAVAILABLE: "Hệ thống đang bận. Vui lòng thử lại sau ít phút.",
+  NETWORK_ERROR:
+    "Không kết nối được máy chủ. Vui lòng kiểm tra mạng và thử lại.",
+});
+
+export const WORKER_RECONCILIATION_REASON_LABELS: Readonly<Record<string, string>> =
+  Object.freeze({
+    MISSING_CCCD: "Hồ sơ chưa có số CCCD.",
+    INVALID_CCCD: "Số CCCD chưa đúng định dạng 12 chữ số.",
+    ENTRY_DELETED: "Hồ sơ đợt làm việc đã bị xóa.",
+    ENTRY_VOIDED: "Hồ sơ đợt làm việc đã bị hủy hiệu lực.",
+    CONFLICTING_DISPLAY_NAME:
+      "Cùng số CCCD nhưng họ và tên đang khác với hồ sơ khác trên hệ thống.",
+    CONFLICTING_BIRTH_DATE:
+      "Cùng số CCCD nhưng ngày sinh đang mâu thuẫn với hồ sơ khác trên hệ thống.",
+    SAME_PROJECT_ACTIVE_DUPLICATE:
+      "Số CCCD này đang có hồ sơ khác chưa nghỉ việc tại cùng dự án.",
+    LINK_NEEDS_RECONCILIATION: "Liên kết đợt làm việc cần quản trị viên đối soát lại.",
+  });
+
+export const WORKER_ACCOUNT_STATE_LABELS: Readonly<
+  Record<WorkerAccountState, string>
+> = Object.freeze({
+  PROVISIONING: "Đang khởi tạo",
+  ACTIVE: "Đang hoạt động",
+  LOCKED: "Đã khóa",
+});
+
+/**
+ * Strips whitespace, dots, and dashes from user CCCD input while preserving
+ * leading zeroes strictly as an ASCII string. Returns null if not 12 ASCII digits.
+ */
+export function normalizeWorkerLoginCccd(raw: string): string | null {
+  if (typeof raw !== "string") return null;
+  const cleaned = raw.replace(/[\s.-]+/g, "");
+  return /^[0-9]{12}$/.test(cleaned) ? cleaned : null;
+}
+
+/**
+ * Masks any 12-digit CCCD or already-masked CCCD for safe client display (`********XXXX`).
+ */
+export function maskWorkerCccdClient(value: string | null | undefined): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  if (/^\*{8}[0-9]{4}$/.test(trimmed) || /^\*{12}$/.test(trimmed)) {
+    return trimmed;
+  }
+  const normalized = normalizeWorkerLoginCccd(trimmed);
+  if (normalized) {
+    return `********${normalized.slice(-4)}`;
+  }
+  return "************";
+}
+
+/**
+ * Redacts 12-digit CCCD numbers, internal worker login codes, and password key-value fragments.
+ */
+export function sanitizeWorkerSensitiveText(raw: string | null | undefined): string {
+  if (typeof raw !== "string") return "";
+  return raw
+    .replace(/\b\d{12}\b/g, "********[redacted]")
+    .replace(/\bnld_[a-f0-9]{8,}\b/gi, "[redacted-login]")
+    .replace(
+      /(["']?(?:initial_password|default_password|temp_password|reset_password|password)["']?\s*[:=]\s*["']?)([^\s"',}\]]+)/gi,
+      "$1[redacted]",
+    );
+}
+
+export function sanitizeWorkerErrorMessage(
+  code: string | null | undefined,
+  httpStatus?: number,
+): string {
+  const normalizedCode = typeof code === "string" ? code.trim().toUpperCase() : "";
+  if (
+    normalizedCode &&
+    Object.prototype.hasOwnProperty.call(WORKER_PORTAL_ERROR_MESSAGES, normalizedCode)
+  ) {
+    return WORKER_PORTAL_ERROR_MESSAGES[
+      normalizedCode as WorkerPortalErrorCode | "NETWORK_ERROR"
+    ];
+  }
+  if (httpStatus === 401) {
+    return WORKER_PORTAL_ERROR_MESSAGES.UNAUTHENTICATED;
+  }
+  if (httpStatus === 403) {
+    return WORKER_PORTAL_ERROR_MESSAGES.WORKER_FORBIDDEN;
+  }
+  if (httpStatus === 409) {
+    return WORKER_PORTAL_ERROR_MESSAGES.WORKER_PROFILE_CHANGED;
+  }
+  if (httpStatus === 404) {
+    return WORKER_PORTAL_ERROR_MESSAGES.NOT_FOUND;
+  }
+  return WORKER_PORTAL_ERROR_MESSAGES.WORKER_UNAVAILABLE;
+}
+
+export function describeReconciliationReason(reason: string): string {
+  return (
+    WORKER_RECONCILIATION_REASON_LABELS[reason] ??
+    sanitizeWorkerSensitiveText(reason)
+  );
+}

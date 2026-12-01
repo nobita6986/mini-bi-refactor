@@ -30,7 +30,10 @@ export async function createDirectEntrySessionResponse(
       }
       return json({ ok: false, code: "ACTOR_NOT_AVAILABLE" }, 403);
     }
-    if (result.actor.actor.partner_account !== undefined) {
+    if (
+      result.actor.actor.partner_account !== undefined ||
+      result.actor.actor.worker_account !== undefined
+    ) {
       return json({ ok: false, code: "ACTOR_NOT_AVAILABLE" }, 403);
     }
 

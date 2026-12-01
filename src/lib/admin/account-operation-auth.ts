@@ -19,6 +19,17 @@ export type PartnerActivationClaimCheck =
   | { kind: "not_applied" }
   | { kind: "unknown" };
 
+/**
+ * Initial password for newly provisioned Worker Portal accounts.
+ * Server-only: NEVER log, audit, persist in DB, or return in any HTTP response.
+ */
+export const WORKER_INITIAL_PASSWORD = "hrp12345";
+
+export type AuthSessionInvalidationResult =
+  | { kind: "applied" }
+  | { kind: "skipped" }
+  | { kind: "unknown" };
+
 export type AccountOperationAuth = {
   createAuthAccount(input: { login_id: string; password: string; intent_token: string }): Promise<AuthCreateResult>;
   resetAuthPassword(input: {
@@ -32,6 +43,10 @@ export type AccountOperationAuth = {
     auth_subject: string;
     claim_id: string;
   }): Promise<PartnerActivationClaimCheck>;
+  invalidateAuthSessions?(input: {
+    auth_subject: string;
+    jwt?: string;
+  }): Promise<AuthSessionInvalidationResult>;
 };
 
 export type AuthCreateResult =
@@ -166,6 +181,26 @@ export async function findAuthUserByLoginId(input: {
       if (users.length === 0) break;
     }
     return { kind: "missing" };
+  } catch {
+    return { kind: "unknown" };
+  }
+}
+
+/**
+ * Best-effort Auth session invalidation alongside authoritative DB `session_revoked_before`.
+ * Never throws; caller relies on DB `session_revoked_before` for deterministic revocation.
+ */
+export async function invalidateAuthSessions(input: {
+  auth_subject: string;
+  jwt?: string;
+}): Promise<AuthSessionInvalidationResult> {
+  try {
+    if (typeof input.jwt === "string" && input.jwt.trim().length > 0) {
+      const { error } = await adminClient().signOut(input.jwt, "global");
+      if (error) return { kind: "unknown" };
+      return { kind: "applied" };
+    }
+    return { kind: "skipped" };
   } catch {
     return { kind: "unknown" };
   }

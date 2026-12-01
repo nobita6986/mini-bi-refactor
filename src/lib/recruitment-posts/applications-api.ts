@@ -98,6 +98,7 @@ async function resolveActor(
     !actor ||
     actor.enabled !== true ||
     actor.partner_account !== undefined ||
+    actor.worker_account !== undefined ||
     !isUuid(actor.auth_subject) ||
     !isUuid(actor.app_user_id)
   ) {

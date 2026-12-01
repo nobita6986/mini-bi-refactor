@@ -129,7 +129,7 @@ registerHooks({
   },
 });
 
-const { WORKER_PORTAL_UAT_FIXTURES } = await import(
+const { WORKER_PORTAL_UI_FIXTURES } = await import(
   "@/lib/worker-portal/fixtures"
 );
 const {
@@ -146,7 +146,6 @@ const {
 } = await import("@/components/worker-portal/worker-profile-view");
 const {
   WorkerHistoryView,
-  filterVerifiedWorkerEpisodes,
   resolveWorkerHistoryLoadState,
 } = await import("@/components/worker-portal/worker-history-view");
 const {
@@ -244,10 +243,12 @@ describe("WorkerPortalShell navigation & mobile-first layout", () => {
 });
 
 describe("WorkerProfileView read-only profile & state transitions", () => {
-  it("renders read-only profile with all masked fields, employment/account badges, and bank summary", () => {
-    const profile =
-      WORKER_PORTAL_UAT_FIXTURES.scenario5ReadonlyProfileMultiEpisode.profile;
-    const state = resolveWorkerProfileLoadState({ ok: true, data: profile });
+  it("renders read-only profile from T1A profile + episodes + detail DTOs", () => {
+    const state = resolveWorkerProfileLoadState(
+      { ok: true, data: WORKER_PORTAL_UI_FIXTURES.portalProfile },
+      { ok: true, data: WORKER_PORTAL_UI_FIXTURES.portalEpisodes },
+      { ok: true, data: WORKER_PORTAL_UI_FIXTURES.portalEpisodeDetail },
+    );
     assert.equal(state.kind, "loaded");
 
     const html = renderToStaticMarkup(
@@ -259,20 +260,20 @@ describe("WorkerProfileView read-only profile & state transitions", () => {
     assert.match(html, /liên hệ quản lý dự án hoặc bộ phận nhân sự/i);
     assert.doesNotMatch(html, /<input\b|<textarea\b|<select\b/i);
 
-    assert.match(html, /Nguyễn Văn Mẫu 01/);
-    assert.match(html, /hrp-2026-900001/);
-    assert.match(html, /••••••••1234/);
+    assert.match(html, /Nguyễn Văn An/);
+    assert.match(html, /hrp-2026-000101/);
+    assert.match(html, /\*\*\*\*\*\*\*\*0123/);
     assert.match(html, /Nam/);
-    assert.match(html, /••\/••\/1995/);
-    assert.match(html, /••••••0901/);
+    assert.match(html, /20\/05\/1995/);
+    assert.match(html, /\*\*\*\*\*\*4567/);
     assert.match(html, /Đang làm việc/);
-    assert.match(html, /Khuyến nghị đổi mật khẩu/);
-    assert.match(html, /Dự án Mẫu Bắc 2/);
+    assert.match(html, /Khuyến nghị đổi mật khẩu lần đầu/);
+    assert.match(html, /KCN Bá Thiện 2 - Dự án Beta/);
     assert.match(html, /01\/10\/2026/);
-    assert.match(html, /Thời vụ/);
+    assert.match(html, /Chính thức/);
     assert.match(html, /Vietcombank/);
-    assert.match(html, /NGUYEN VAN MAU 01/);
-    assert.match(html, /••••••7890/);
+    assert.match(html, /NGUYEN VAN AN/);
+    assert.match(html, /\*\*\*\*\*\*8910/);
   });
 
   it("handles loading, empty, network_error, session_expired, and forbidden states cleanly", () => {
@@ -284,9 +285,9 @@ describe("WorkerProfileView read-only profile & state transitions", () => {
     const emptyState = resolveWorkerProfileLoadState({
       ok: false,
       kind: "disabled",
-      code: "ENTRY_NOT_FOUND",
+      code: "WORKER_ACCOUNT_NOT_FOUND",
       status: 404,
-      message: "Không tìm thấy",
+      message: "Không tìm thấy tài khoản Người lao động.",
     });
     assert.equal(emptyState.kind, "empty");
     const emptyHtml = renderToStaticMarkup(
@@ -298,7 +299,7 @@ describe("WorkerProfileView read-only profile & state transitions", () => {
       ok: false,
       kind: "network_error",
       code: "NETWORK_ERROR",
-      message: "Không thể kết nối máy chủ.",
+      message: "Không kết nối được máy chủ.",
     });
     assert.equal(netState.kind, "network_error");
     const netHtml = renderToStaticMarkup(
@@ -306,9 +307,13 @@ describe("WorkerProfileView read-only profile & state transitions", () => {
     );
     assert.match(netHtml, /Thử lại/);
 
-    const expiredState = resolveWorkerProfileLoadState(
-      WORKER_PORTAL_UAT_FIXTURES.scenario6SessionExpired.sessionExpiredError,
-    );
+    const expiredState = resolveWorkerProfileLoadState({
+      ok: false,
+      kind: "session_expired",
+      code: "UNAUTHENTICATED",
+      status: 401,
+      message: "Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.",
+    });
     assert.equal(expiredState.kind, "session_expired");
     const expiredHtml = renderToStaticMarkup(
       createElement(WorkerProfileView, { initialState: expiredState }),
@@ -321,7 +326,7 @@ describe("WorkerProfileView read-only profile & state transitions", () => {
       kind: "forbidden",
       code: "WORKER_FORBIDDEN",
       status: 403,
-      message: "Bạn không có quyền thực hiện thao tác này.",
+      message: "Bạn không có quyền truy cập chức năng Cổng Người lao động.",
     });
     assert.equal(forbiddenState.kind, "forbidden");
     const forbiddenHtml = renderToStaticMarkup(
@@ -331,34 +336,11 @@ describe("WorkerProfileView read-only profile & state transitions", () => {
   });
 });
 
-describe("WorkerHistoryView verified multi-episode & project transfer rendering", () => {
-  it("filters out unverified episodes and renders multiple verified episodes with project transfers", () => {
-    const fixtureHistory =
-      WORKER_PORTAL_UAT_FIXTURES.scenario5ReadonlyProfileMultiEpisode.history;
-    const mixedEpisodes = [
-      ...fixtureHistory.episodes,
-      {
-        entry_id: "00000000-0000-4000-8000-000000009999",
-        employee_code: "hrp-unverified-001",
-        project_display: "Dự án Chưa Xác Minh",
-        labor_type_display: "Thời vụ",
-        first_work_date: "2026-11-15",
-        leave_date: null,
-        status: "UNCONFIRMED",
-        verified: false,
-      },
-    ];
-
-    const filtered = filterVerifiedWorkerEpisodes(mixedEpisodes);
-    assert.equal(filtered.length, 2);
-    assert.equal(
-      filtered.some((ep) => ep.employee_code === "hrp-unverified-001"),
-      false,
-    );
-
+describe("WorkerHistoryView read-only verified episodes rendering", () => {
+  it("renders multi-episode read-only list from T1A GET /api/worker/episodes", () => {
     const state = resolveWorkerHistoryLoadState({
       ok: true,
-      data: { episodes: mixedEpisodes, total_episodes: 3 },
+      data: WORKER_PORTAL_UI_FIXTURES.portalEpisodes,
     });
     assert.equal(state.kind, "loaded");
 
@@ -366,33 +348,40 @@ describe("WorkerHistoryView verified multi-episode & project transfer rendering"
       createElement(WorkerHistoryView, { initialState: state }),
     );
     assert.match(html, /Tổng cộng 2 đợt làm việc đã xác minh/);
-    assert.match(html, /Dự án Mẫu Bắc 2/);
-    assert.match(html, /hrp-2026-900001/);
+    assert.match(html, /KCN Bá Thiện 2 - Dự án Beta/);
+    assert.match(html, /hrp-2026-000101/);
     assert.match(html, /01\/10\/2026 → Đến nay/);
-    assert.match(html, /Mốc chuyển dự án \(1\)/);
-    assert.match(html, /Dự án Mẫu Bắc 1/);
-    assert.match(html, /Dự án Mẫu Đông/);
-    assert.match(html, /hrp-2025-800045/);
-    assert.match(html, /01\/06\/2025 → 30\/04\/2026/);
+    assert.match(html, /KCN Khai Quang - Dự án Alpha/);
+    assert.match(html, /hrp-2026-000090/);
+    assert.match(html, /01\/05\/2026 → 15\/09\/2026/);
     assert.match(html, /Đã nghỉ/);
-    assert.doesNotMatch(html, /Dự án Chưa Xác Minh/);
+    assert.match(html, /Xem chi tiết đợt/);
   });
 
-  it("renders UNCONFIRMED verified episode as 'Chờ xác nhận' and handles empty / error states", () => {
+  it("renders UNCONFIRMED episode as 'Chờ xác nhận' and handles empty / session expired states", () => {
     const unconfirmedState = resolveWorkerHistoryLoadState({
       ok: true,
       data: {
-        total_episodes: 1,
+        worker_account_id: "20000000-0000-4000-8000-000000000201",
+        page: 1,
+        page_size: 25,
+        total: 1,
         episodes: [
           {
             entry_id: "00000000-0000-4000-8000-000000001099",
+            link_id: "40000000-0000-4000-8000-000000001099",
             employee_code: "hrp-2026-900099",
-            project_display: "Dự án Chờ Xác Nhận",
-            labor_type_display: null,
+            project_id: "PRJ_PENDING",
+            project_name: "Dự án Chờ Xác Nhận",
             first_work_date: "2026-11-01",
+            labor_type: "SEASONAL",
+            labor_type_display: "Thời vụ",
+            provider_type: "INTERNAL",
+            employment_status: "UNCONFIRMED",
+            employment_status_effective_date: null,
             leave_date: null,
-            status: "UNCONFIRMED",
-            verified: true,
+            verified_at: "2026-12-01T08:00:00.000Z",
+            entry_version: 1,
           },
         ],
       },
@@ -402,27 +391,19 @@ describe("WorkerHistoryView verified multi-episode & project transfer rendering"
     );
     assert.match(unconfirmedHtml, /Chờ xác nhận/);
 
-    const emptyWhenUnverifiedOnly = resolveWorkerHistoryLoadState({
+    const emptyState = resolveWorkerHistoryLoadState({
       ok: true,
       data: {
-        total_episodes: 1,
-        episodes: [
-          {
-            entry_id: "00000000-0000-4000-8000-000000001100",
-            employee_code: "hrp-2026-900100",
-            project_display: "Ẩn",
-            labor_type_display: null,
-            first_work_date: "2026-11-01",
-            leave_date: null,
-            status: "ON",
-            verified: false,
-          },
-        ],
+        worker_account_id: "20000000-0000-4000-8000-000000000201",
+        page: 1,
+        page_size: 25,
+        total: 0,
+        episodes: [],
       },
     });
-    assert.equal(emptyWhenUnverifiedOnly.kind, "empty");
+    assert.equal(emptyState.kind, "empty");
     const emptyHtml = renderToStaticMarkup(
-      createElement(WorkerHistoryView, { initialState: emptyWhenUnverifiedOnly }),
+      createElement(WorkerHistoryView, { initialState: emptyState }),
     );
     assert.match(emptyHtml, /Chưa có đợt làm việc đã xác minh/);
 
@@ -440,22 +421,23 @@ describe("WorkerHistoryView verified multi-episode & project transfer rendering"
 
 describe("WorkerAccountView voluntary password change & shared-phone guidance", () => {
   it("renders masked CCCD, account state, shared-phone security notice, and non-blocking ChangePasswordForm", () => {
-    const afterChange =
-      WORKER_PORTAL_UAT_FIXTURES.scenario7VoluntaryPasswordChange.profileAfterChange;
     const readyState = resolveWorkerAccountSummaryState({
       ok: true,
-      data: afterChange,
+      data: {
+        ...WORKER_PORTAL_UI_FIXTURES.portalProfile,
+        must_change_password: false,
+      },
     });
     assert.equal(readyState.kind, "ready");
     if (readyState.kind === "ready") {
-      assert.equal(readyState.maskedCccd, "••••••••1234");
+      assert.equal(readyState.cccdMasked, "********0123");
       assert.equal(readyState.accountState, "ACTIVE");
     }
 
     const html = renderToStaticMarkup(
       createElement(WorkerAccountView, { initialState: readyState }),
     );
-    assert.match(html, /••••••••1234/);
+    assert.match(html, /\*\*\*\*\*\*\*\*0123/);
     assert.match(html, /Đang hoạt động/);
     assert.match(html, /Gợi ý bảo mật khi dùng điện thoại chung/);
     assert.match(html, /Đổi mật khẩu tự nguyện/);
@@ -464,9 +446,13 @@ describe("WorkerAccountView voluntary password change & shared-phone guidance", 
     assert.match(html, /name="confirmPassword"/);
     assert.doesNotMatch(html, /Vui lòng nhập mật khẩu khởi tạo do quản trị viên cung cấp/);
 
-    const expiredAccount = resolveWorkerAccountSummaryState(
-      WORKER_PORTAL_UAT_FIXTURES.scenario6SessionExpired.sessionExpiredError,
-    );
+    const expiredAccount = resolveWorkerAccountSummaryState({
+      ok: false,
+      kind: "session_expired",
+      code: "UNAUTHENTICATED",
+      status: 401,
+      message: "Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.",
+    });
     assert.equal(expiredAccount.kind, "session_expired");
     const expiredHtml = renderToStaticMarkup(
       createElement(WorkerAccountView, { initialState: expiredAccount }),

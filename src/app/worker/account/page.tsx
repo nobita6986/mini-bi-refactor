@@ -4,8 +4,8 @@ import { connection } from "next/server";
 import { AccessDenied, AccountUnavailable } from "@/components/auth/access-denied";
 import { TemporaryUnavailable } from "@/components/auth/temporary-unavailable";
 import { WorkerAccountView } from "@/components/worker-portal/worker-account-view";
+import type { WorkerActorContext } from "@/lib/auth/direct-entry-v2";
 import { resolveActorForRequest } from "@/lib/navigation/resolve-nav-actor";
-import type { WorkerActorContext } from "@/lib/worker-portal/contract";
 import {
   isWorkerAttendanceEnabled,
   isWorkerPortalEnabled,
@@ -55,8 +55,8 @@ export default async function WorkerAccountPage() {
             ...(rawWorkerAccount.account_state !== undefined
               ? { account_state: rawWorkerAccount.account_state }
               : {}),
-            ...(rawWorkerAccount.masked_cccd !== undefined
-              ? { masked_cccd: rawWorkerAccount.masked_cccd }
+            ...(rawWorkerAccount.cccd_masked !== undefined
+              ? { cccd_masked: rawWorkerAccount.cccd_masked }
               : {}),
           }
         : null;

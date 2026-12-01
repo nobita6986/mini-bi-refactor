@@ -4,8 +4,11 @@
  * Mirrors the fail-closed pattern of `src/lib/partner/portal-access.ts`.
  */
 
-import type { ActorResolution, DirectEntryActor } from "../auth/direct-entry-v2.ts";
-import type { WorkerActorContext } from "./contract.ts";
+import type {
+  ActorResolution,
+  DirectEntryActor,
+  WorkerActorContext,
+} from "../auth/direct-entry-v2.ts";
 
 export type WorkerPortalAccessDecision =
   | "NOT_FOUND"
@@ -62,14 +65,13 @@ export function decideWorkerPortalPageAccess(input: {
     }
   ).worker_account;
 
-  if (!workerAccount) {
+  if (!workerAccount || (resolution.actor as { partner_account?: unknown }).partner_account) {
     return "WORKER_FORBIDDEN";
   }
 
   if (
     resolution.actor.enabled === false ||
-    workerAccount.account_state === "SUSPENDED" ||
-    workerAccount.account_state === "UNPROVISIONED"
+    workerAccount.account_state !== "ACTIVE"
   ) {
     return "ACCOUNT_UNAVAILABLE";
   }

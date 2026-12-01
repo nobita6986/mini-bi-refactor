@@ -20,12 +20,14 @@ import { Button, buttonClasses } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { PageHeader } from "@/components/ui/page-shell";
 import { cn } from "@/lib/utils";
+import type { WorkerAccountState } from "@/lib/worker-portal/client";
 import {
+  WORKER_ACCOUNT_STATE_LABELS,
   WORKER_PORTAL_ERROR_MESSAGES,
   sanitizeWorkerSensitiveText,
-  type WorkerAccountState,
-  type WorkerEmploymentStatus,
-} from "@/lib/worker-portal/contract";
+} from "@/lib/worker-portal/ui-helpers";
+
+export type WorkerEmploymentStatus = "ON" | "OFF" | "UNCONFIRMED";
 
 export type WorkerPortalTabKey = "profile" | "history" | "account" | "attendance";
 
@@ -101,10 +103,9 @@ export function WorkerEmploymentStatusBadge({
 export const WORKER_ACCOUNT_STATE_META: Readonly<
   Record<WorkerAccountState, { readonly label: string; readonly tone: BadgeTone }>
 > = Object.freeze({
-  UNPROVISIONED: { label: "Chưa cấp tài khoản", tone: "neutral" },
-  ACTIVE_MUST_CHANGE_PASSWORD: { label: "Khuyến nghị đổi mật khẩu", tone: "info" },
-  ACTIVE: { label: "Đang hoạt động", tone: "success" },
-  SUSPENDED: { label: "Tạm khóa", tone: "danger" },
+  PROVISIONING: { label: WORKER_ACCOUNT_STATE_LABELS.PROVISIONING, tone: "info" },
+  ACTIVE: { label: WORKER_ACCOUNT_STATE_LABELS.ACTIVE, tone: "success" },
+  LOCKED: { label: WORKER_ACCOUNT_STATE_LABELS.LOCKED, tone: "danger" },
 });
 
 export function WorkerAccountStateBadge({
@@ -112,7 +113,14 @@ export function WorkerAccountStateBadge({
 }: {
   state: WorkerAccountState | null | undefined;
 }) {
-  const meta = WORKER_ACCOUNT_STATE_META[state ?? "UNPROVISIONED"];
+  if (!state) {
+    return (
+      <StatusBadge tone="neutral" dot>
+        Chưa xác định
+      </StatusBadge>
+    );
+  }
+  const meta = WORKER_ACCOUNT_STATE_META[state];
   return (
     <StatusBadge tone={meta.tone} dot>
       {meta.label}
@@ -233,7 +241,7 @@ export function WorkerPortalNetworkError({
 
 export function WorkerPortalSessionExpired({
   nextPath = "/worker/profile",
-  message = WORKER_PORTAL_ERROR_MESSAGES.AUTH_UNAUTHENTICATED,
+  message = WORKER_PORTAL_ERROR_MESSAGES.UNAUTHENTICATED,
 }: {
   nextPath?: string;
   message?: string;

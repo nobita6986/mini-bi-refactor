@@ -184,7 +184,10 @@ async function resolveAdminPartnerOperator(
 > {
   const resolved = await resolveAuthenticatedSession(deps);
   if (!resolved.ok) return resolved;
-  if (resolved.actor.partner_account !== undefined) {
+  if (
+    resolved.actor.partner_account !== undefined ||
+    resolved.actor.worker_account !== undefined
+  ) {
     return { ok: false, response: partnerFail("PARTNER_FORBIDDEN", 403) };
   }
   return {
@@ -205,7 +208,7 @@ async function resolvePortalPartnerActor(
   const resolved = await resolveAuthenticatedSession(deps);
   if (!resolved.ok) return resolved;
   const partner = resolved.actor.partner_account;
-  if (!partner) {
+  if (resolved.actor.worker_account !== undefined || !partner) {
     return { ok: false, response: partnerFail("PARTNER_FORBIDDEN", 403) };
   }
   if (options.requireVendor && partner.partner_kind !== "VENDOR") {

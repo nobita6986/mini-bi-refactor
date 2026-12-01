@@ -9,14 +9,16 @@ import { StatusBadge } from "@/components/ui/badge";
 import { buttonClasses } from "@/components/ui/button";
 import { Card, CardHeader } from "@/components/ui/card";
 import {
+  fetchWorkerPortalEpisodeDetail,
+  fetchWorkerPortalEpisodes,
   fetchWorkerPortalProfile,
   type WorkerPortalClientResult,
-} from "@/lib/worker-portal/client";
-import {
-  sanitizeWorkerSensitiveText,
-  type WorkerPortalBankSummary,
+  type WorkerPortalEpisodeDetail,
+  type WorkerPortalEpisodeList,
+  type WorkerPortalEpisodeSummary,
   type WorkerPortalProfile,
-} from "@/lib/worker-portal/contract";
+} from "@/lib/worker-portal/client";
+import { sanitizeWorkerSensitiveText } from "@/lib/worker-portal/ui-helpers";
 import {
   WorkerAccountStateBadge,
   WorkerEmploymentStatusBadge,
@@ -29,50 +31,78 @@ import {
   formatWorkerDateVi,
 } from "./worker-portal-shell";
 
+export type WorkerProfileBundle = {
+  readonly profile: WorkerPortalProfile;
+  readonly latestEpisode: WorkerPortalEpisodeSummary | null;
+  readonly latestDetail: WorkerPortalEpisodeDetail | null;
+};
+
 export type WorkerProfileLoadState =
   | { kind: "loading" }
   | { kind: "empty" }
-  | { kind: "loaded"; profile: WorkerPortalProfile }
+  | { kind: "loaded"; data: WorkerProfileBundle }
   | { kind: "network_error"; message: string }
   | { kind: "session_expired"; message: string }
   | { kind: "forbidden"; message: string }
   | { kind: "error"; message: string };
 
 export function resolveWorkerProfileLoadState(
-  result: WorkerPortalClientResult<WorkerPortalProfile>,
+  profileResult: WorkerPortalClientResult<WorkerPortalProfile>,
+  episodesResult?: WorkerPortalClientResult<WorkerPortalEpisodeList> | null,
+  detailResult?: WorkerPortalClientResult<WorkerPortalEpisodeDetail> | null,
 ): WorkerProfileLoadState {
-  if (result.ok) {
-    return result.data ? { kind: "loaded", profile: result.data } : { kind: "empty" };
+  if (!profileResult.ok) {
+    switch (profileResult.kind) {
+      case "session_expired":
+        return { kind: "session_expired", message: profileResult.message };
+      case "forbidden":
+        return { kind: "forbidden", message: profileResult.message };
+      case "network_error":
+        return { kind: "network_error", message: profileResult.message };
+      case "disabled":
+        if (profileResult.code === "WORKER_ACCOUNT_NOT_FOUND") {
+          return { kind: "empty" };
+        }
+        return { kind: "error", message: profileResult.message };
+      default:
+        return { kind: "error", message: profileResult.message };
+    }
   }
-  switch (result.kind) {
-    case "session_expired":
-      return { kind: "session_expired", message: result.message };
-    case "forbidden":
-      return { kind: "forbidden", message: result.message };
-    case "network_error":
-      return { kind: "network_error", message: result.message };
-    case "disabled":
-      if (
-        result.code === "ENTRY_NOT_FOUND" ||
-        result.code === "WORKER_NOT_FOUND"
-      ) {
-        return { kind: "empty" };
-      }
-      return { kind: "error", message: result.message };
-    case "stale_profile":
-    case "error":
-      return { kind: "error", message: result.message };
+
+  if (episodesResult && !episodesResult.ok) {
+    if (episodesResult.kind === "session_expired") {
+      return { kind: "session_expired", message: episodesResult.message };
+    }
+    if (episodesResult.kind === "forbidden") {
+      return { kind: "forbidden", message: episodesResult.message };
+    }
   }
+
+  const latestEpisode =
+    episodesResult && episodesResult.ok && episodesResult.data.episodes.length > 0
+      ? episodesResult.data.episodes[0]
+      : null;
+  const latestDetail =
+    detailResult && detailResult.ok ? detailResult.data : null;
+
+  return {
+    kind: "loaded",
+    data: {
+      profile: profileResult.data,
+      latestEpisode,
+      latestDetail,
+    },
+  };
 }
 
-function hasVisibleBankSummary(
-  bankSummary: WorkerPortalBankSummary | null | undefined,
-): bankSummary is WorkerPortalBankSummary {
-  if (!bankSummary) return false;
+function hasVisiblePayment(
+  payment: WorkerPortalEpisodeDetail["payment"] | null | undefined,
+): payment is NonNullable<WorkerPortalEpisodeDetail["payment"]> {
+  if (!payment) return false;
   return Boolean(
-    bankSummary.bank_name ||
-      bankSummary.account_holder_name ||
-      bankSummary.masked_account_number,
+    payment.bank_name ||
+      payment.account_holder_name ||
+      payment.account_number_masked,
   );
 }
 
@@ -112,10 +142,19 @@ export function WorkerProfileView({
   attendanceEnabled = false,
   initialState,
   fetchProfile = fetchWorkerPortalProfile,
+  fetchEpisodes = fetchWorkerPortalEpisodes,
+  fetchEpisodeDetail = fetchWorkerPortalEpisodeDetail,
 }: {
   attendanceEnabled?: boolean;
   initialState?: WorkerProfileLoadState;
   fetchProfile?: () => Promise<WorkerPortalClientResult<WorkerPortalProfile>>;
+  fetchEpisodes?: (params?: {
+    page?: number;
+    pageSize?: number;
+  }) => Promise<WorkerPortalClientResult<WorkerPortalEpisodeList>>;
+  fetchEpisodeDetail?: (
+    entryId: string,
+  ) => Promise<WorkerPortalClientResult<WorkerPortalEpisodeDetail>>;
 }) {
   const [state, setState] = useState<WorkerProfileLoadState>(
     initialState ?? { kind: "loading" },
@@ -131,19 +170,38 @@ export function WorkerProfileView({
     if (initialState && reloadToken === 0) return;
     let active = true;
     void (async () => {
-      const result = await fetchProfile();
+      const [profileResult, episodesResult] = await Promise.all([
+        fetchProfile(),
+        fetchEpisodes({ page: 1, pageSize: 25 }),
+      ]);
       if (!active) return;
-      setState(resolveWorkerProfileLoadState(result));
+
+      let detailResult: WorkerPortalClientResult<WorkerPortalEpisodeDetail> | null =
+        null;
+      if (
+        profileResult.ok &&
+        episodesResult.ok &&
+        episodesResult.data.episodes.length > 0
+      ) {
+        detailResult = await fetchEpisodeDetail(
+          episodesResult.data.episodes[0].entry_id,
+        );
+        if (!active) return;
+      }
+
+      setState(
+        resolveWorkerProfileLoadState(profileResult, episodesResult, detailResult),
+      );
     })();
     return () => {
       active = false;
     };
-  }, [fetchProfile, initialState, reloadToken]);
+  }, [fetchEpisodeDetail, fetchEpisodes, fetchProfile, initialState, reloadToken]);
 
   return (
     <WorkerPortalShell
       title="Hồ sơ của tôi"
-      description="Thông tin cá nhân, trạng thái làm việc và dự án hiện tại của người lao động."
+      description="Thông tin tài khoản và hồ sơ đợt làm việc đã xác minh ở chế độ chỉ đọc."
       badge={
         <StatusBadge tone="neutral">
           <Lock className="h-3 w-3" aria-hidden />
@@ -155,8 +213,8 @@ export function WorkerProfileView({
     >
       <Alert tone="info" title="Hồ sơ chỉ đọc">
         <p>
-          Thông tin hồ sơ được đồng bộ từ hệ thống quản lý nhân sự. Nếu cần chỉnh sửa
-          thông tin cá nhân, số điện thoại hoặc tài khoản ngân hàng, vui lòng liên hệ
+          Thông tin hồ sơ được đồng bộ trực tiếp từ hệ thống quản lý nhân sự. Nếu cần chỉnh
+          sửa thông tin cá nhân, số điện thoại hoặc tài khoản ngân hàng, vui lòng liên hệ
           quản lý dự án hoặc bộ phận nhân sự.
         </p>
       </Alert>
@@ -193,12 +251,11 @@ export function WorkerProfileView({
 
       {state.kind === "loaded" ? (
         <div className="flex flex-col gap-4">
-          {state.profile.account_state === "ACTIVE_MUST_CHANGE_PASSWORD" ||
-          state.profile.must_change_password ? (
+          {state.data.profile.must_change_password ? (
             <Alert tone="warning" title="Khuyến nghị đổi mật khẩu lần đầu">
               <p>
-                Tài khoản của bạn đang dùng mật khẩu khởi tạo. Bạn có thể chủ động
-                đặt mật khẩu riêng để bảo mật thông tin.
+                Tài khoản của bạn đang dùng mật khẩu khởi tạo. Bạn có thể chủ động đặt mật
+                khẩu riêng để bảo mật thông tin.
               </p>
               <div className="mt-2.5">
                 <Link
@@ -216,81 +273,84 @@ export function WorkerProfileView({
             </Alert>
           ) : null}
 
-          {/* Identity summary card */}
           <Card>
             <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-              <div className="flex items-center gap-3.5 min-w-0">
-                {state.profile.has_portrait && state.profile.portrait_url ? (
-                  /* eslint-disable-next-line @next/next/no-img-element -- ảnh chân dung từ route riêng tư/signed URL cần giữ nguyên <img> */
-                  <img
-                    src={state.profile.portrait_url}
-                    alt={`Ảnh chân dung ${sanitizeWorkerSensitiveText(state.profile.display_name)}`}
-                    className="h-14 w-14 shrink-0 rounded-2xl border border-border object-cover"
-                  />
-                ) : (
-                  <div
-                    aria-hidden="true"
-                    className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl border border-primary/25 bg-primary/10 text-base font-bold text-primary"
-                  >
-                    {getInitials(state.profile.display_name)}
-                  </div>
-                )}
+              <div className="flex min-w-0 items-center gap-3.5">
+                <div
+                  aria-hidden="true"
+                  className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl border border-primary/25 bg-primary/10 text-base font-bold text-primary"
+                >
+                  {getInitials(state.data.profile.display_name)}
+                </div>
                 <div className="min-w-0 space-y-1">
-                  <h2 className="text-lg font-semibold tracking-tight text-[var(--navy)] break-words">
-                    {sanitizeWorkerSensitiveText(state.profile.display_name)}
+                  <h2 className="break-words text-lg font-semibold tracking-tight text-[var(--navy)]">
+                    {sanitizeWorkerSensitiveText(state.data.profile.display_name)}
                   </h2>
                   <p className="font-mono text-xs text-muted sm:text-sm">
-                    Mã NV: {sanitizeWorkerSensitiveText(state.profile.employee_code)}
+                    {state.data.latestEpisode
+                      ? `Mã NV: ${sanitizeWorkerSensitiveText(state.data.latestEpisode.employee_code)}`
+                      : `CCCD: ${sanitizeWorkerSensitiveText(state.data.profile.cccd_masked)}`}
                   </p>
                 </div>
               </div>
               <div className="flex flex-wrap items-center gap-2">
-                <WorkerEmploymentStatusBadge status={state.profile.employment_status} />
-                <WorkerAccountStateBadge state={state.profile.account_state} />
+                {state.data.latestEpisode ? (
+                  <WorkerEmploymentStatusBadge
+                    status={state.data.latestEpisode.employment_status}
+                  />
+                ) : null}
+                <WorkerAccountStateBadge state={state.data.profile.account_state} />
               </div>
             </div>
           </Card>
 
           <div className="grid gap-4 md:grid-cols-2">
-            {/* Personal info card */}
             <Card>
               <CardHeader
                 title="Thông tin cá nhân"
-                description="Dữ liệu định danh được che bớt ký tự nhạy cảm."
+                description="Dữ liệu định danh chỉ đọc được che bớt ký tự nhạy cảm."
                 action={<User className="h-4 w-4 text-muted" aria-hidden />}
               />
               <dl>
                 <ProfileFieldRow
                   label="Họ và tên"
-                  value={sanitizeWorkerSensitiveText(state.profile.display_name)}
-                />
-                <ProfileFieldRow
-                  label="Mã nhân viên"
-                  value={sanitizeWorkerSensitiveText(state.profile.employee_code)}
-                  mono
+                  value={sanitizeWorkerSensitiveText(
+                    state.data.latestDetail?.display_name ??
+                      state.data.profile.display_name,
+                  )}
                 />
                 <ProfileFieldRow
                   label="Số CCCD"
+                  value={sanitizeWorkerSensitiveText(
+                    state.data.latestDetail?.cccd_masked ??
+                      state.data.profile.cccd_masked,
+                  )}
+                  mono
+                />
+                <ProfileFieldRow
+                  label="Mã nhân viên đợt gần nhất"
                   value={
-                    state.profile.masked_cccd
-                      ? sanitizeWorkerSensitiveText(state.profile.masked_cccd)
-                      : "Chưa cập nhật"
+                    state.data.latestEpisode?.employee_code
+                      ? sanitizeWorkerSensitiveText(
+                          state.data.latestEpisode.employee_code,
+                        )
+                      : "Chưa có đợt xác minh"
                   }
                   mono
                 />
                 <ProfileFieldRow
                   label="Giới tính"
                   value={
-                    state.profile.gender
-                      ? sanitizeWorkerSensitiveText(state.profile.gender)
+                    state.data.latestDetail?.gender
+                      ? sanitizeWorkerSensitiveText(state.data.latestDetail.gender)
                       : "Chưa cập nhật"
                   }
                 />
                 <ProfileFieldRow
                   label="Ngày sinh"
                   value={
-                    state.profile.masked_date_of_birth
-                      ? sanitizeWorkerSensitiveText(state.profile.masked_date_of_birth)
+                    state.data.latestDetail?.date_of_birth
+                      ? formatWorkerDateVi(state.data.latestDetail.date_of_birth)
                       : "Chưa cập nhật"
                   }
                   mono
@@ -298,20 +358,27 @@ export function WorkerProfileView({
                 <ProfileFieldRow
                   label="Số điện thoại"
                   value={
-                    state.profile.masked_phone
-                      ? sanitizeWorkerSensitiveText(state.profile.masked_phone)
+                    state.data.latestDetail?.phone
+                      ? sanitizeWorkerSensitiveText(state.data.latestDetail.phone)
                       : "Chưa cập nhật"
                   }
                   mono
                 />
+                <ProfileFieldRow
+                  label="Địa chỉ"
+                  value={
+                    state.data.latestDetail?.address
+                      ? sanitizeWorkerSensitiveText(state.data.latestDetail.address)
+                      : "Chưa cập nhật"
+                  }
+                />
               </dl>
             </Card>
 
-            {/* Employment & account card */}
             <Card>
               <CardHeader
                 title="Công việc & Tài khoản"
-                description="Trạng thái làm việc và thông tin đợt hiện tại."
+                description="Trạng thái làm việc và thông tin đợt xác minh gần nhất."
                 action={<Building2 className="h-4 w-4 text-muted" aria-hidden />}
               />
               <dl>
@@ -320,61 +387,86 @@ export function WorkerProfileView({
                     Trạng thái làm việc
                   </dt>
                   <dd>
-                    <WorkerEmploymentStatusBadge status={state.profile.employment_status} />
-                  </dd>
-                </div>
-                <div className="flex flex-col gap-1 border-b border-border/60 py-2.5 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
-                  <dt className="text-xs font-medium text-muted sm:text-sm">
-                    Trạng thái tài khoản
-                  </dt>
-                  <dd>
-                    <WorkerAccountStateBadge state={state.profile.account_state} />
+                    {state.data.latestEpisode ? (
+                      <WorkerEmploymentStatusBadge
+                        status={state.data.latestEpisode.employment_status}
+                      />
+                    ) : (
+                      <span className="text-sm text-muted">Chưa có đợt xác minh</span>
+                    )}
                   </dd>
                 </div>
                 <ProfileFieldRow
                   label="Dự án hiện tại"
                   value={
-                    state.profile.current_project_display
+                    state.data.latestEpisode?.project_name
                       ? sanitizeWorkerSensitiveText(
-                          state.profile.current_project_display,
+                          state.data.latestEpisode.project_name,
                         )
-                      : "Chưa phân công"
-                  }
-                />
-                <ProfileFieldRow
-                  label="Ngày vào làm"
-                  value={formatWorkerDateVi(state.profile.first_work_date)}
-                />
-                <ProfileFieldRow
-                  label="Hình thức lao động"
-                  value={
-                    state.profile.labor_type_display
-                      ? sanitizeWorkerSensitiveText(state.profile.labor_type_display)
                       : "Chưa cập nhật"
                   }
                 />
                 <ProfileFieldRow
-                  label="Cập nhật gần nhất"
-                  value={formatWorkerDateVi(state.profile.updated_at)}
+                  label="Ngày bắt đầu đợt"
+                  value={
+                    state.data.latestEpisode?.first_work_date
+                      ? formatWorkerDateVi(state.data.latestEpisode.first_work_date)
+                      : "Chưa cập nhật"
+                  }
+                  mono
+                />
+                <ProfileFieldRow
+                  label="Loại hình lao động"
+                  value={
+                    state.data.latestEpisode?.labor_type_display
+                      ? sanitizeWorkerSensitiveText(
+                          state.data.latestEpisode.labor_type_display,
+                        )
+                      : "Chưa cập nhật"
+                  }
+                />
+                {state.data.latestDetail?.team_name ? (
+                  <ProfileFieldRow
+                    label="Đội / Nhóm"
+                    value={sanitizeWorkerSensitiveText(
+                      state.data.latestDetail.team_name,
+                    )}
+                  />
+                ) : null}
+                {state.data.latestDetail?.recruiter_name ? (
+                  <ProfileFieldRow
+                    label="Người phụ trách"
+                    value={sanitizeWorkerSensitiveText(
+                      state.data.latestDetail.recruiter_name,
+                    )}
+                  />
+                ) : null}
+                <ProfileFieldRow
+                  label="Số đợt đã xác minh"
+                  value={`${state.data.profile.verified_episode_count} đợt`}
+                />
+                <ProfileFieldRow
+                  label="Ngày kích hoạt tài khoản"
+                  value={formatWorkerDateVi(state.data.profile.activated_at)}
                 />
               </dl>
             </Card>
           </div>
 
-          {hasVisibleBankSummary(state.profile.bank_summary) ? (
-            <Card>
-              <CardHeader
-                title="Thông tin ngân hàng"
-                description="Tài khoản nhận lương đã đăng ký với bộ phận nhân sự."
-                action={<Landmark className="h-4 w-4 text-muted" aria-hidden />}
-              />
+          <Card>
+            <CardHeader
+              title="Tài khoản nhận lương"
+              description="Hiển thị rút gọn ở chế độ chỉ đọc theo đợt gần nhất."
+              action={<Landmark className="h-4 w-4 text-muted" aria-hidden />}
+            />
+            {hasVisiblePayment(state.data.latestDetail?.payment) ? (
               <dl>
                 <ProfileFieldRow
                   label="Ngân hàng"
                   value={
-                    state.profile.bank_summary.bank_name
+                    state.data.latestDetail?.payment?.bank_name
                       ? sanitizeWorkerSensitiveText(
-                          state.profile.bank_summary.bank_name,
+                          state.data.latestDetail.payment.bank_name,
                         )
                       : "Chưa cập nhật"
                   }
@@ -382,9 +474,9 @@ export function WorkerProfileView({
                 <ProfileFieldRow
                   label="Chủ tài khoản"
                   value={
-                    state.profile.bank_summary.account_holder_name
+                    state.data.latestDetail?.payment?.account_holder_name
                       ? sanitizeWorkerSensitiveText(
-                          state.profile.bank_summary.account_holder_name,
+                          state.data.latestDetail.payment.account_holder_name,
                         )
                       : "Chưa cập nhật"
                   }
@@ -392,17 +484,21 @@ export function WorkerProfileView({
                 <ProfileFieldRow
                   label="Số tài khoản"
                   value={
-                    state.profile.bank_summary.masked_account_number
+                    state.data.latestDetail?.payment?.account_number_masked
                       ? sanitizeWorkerSensitiveText(
-                          state.profile.bank_summary.masked_account_number,
+                          state.data.latestDetail.payment.account_number_masked,
                         )
                       : "Chưa cập nhật"
                   }
                   mono
                 />
               </dl>
-            </Card>
-          ) : null}
+            ) : (
+              <p className="text-sm text-muted">
+                Chưa có thông tin tài khoản ngân hàng được đồng bộ.
+              </p>
+            )}
+          </Card>
         </div>
       ) : null}
     </WorkerPortalShell>

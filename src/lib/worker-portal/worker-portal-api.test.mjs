@@ -1,0 +1,982 @@
+/**
+ * Worker Portal Phase 1 — Contract, Session, Repository, Provisioning & API Suite.
+ *
+ * Pure ESM (`node --conditions=react-server --test src/lib/worker-portal/worker-portal-api.test.mjs`).
+ */
+import assert from "node:assert/strict";
+import test from "node:test";
+
+import {
+  handleAdminCorrectWorkerCccd,
+  handleAdminLockWorkerAccount,
+  handleAdminResetWorkerPassword,
+  handleAdminUnlockWorkerAccount,
+  handleGetEntryWorkerAccountStatus,
+  handleProvisionEntryWorkerAccount,
+  handleReconcileEntryWorkerAccountLink,
+  handleWorkerPortalGetEpisodeDetail,
+  handleWorkerPortalGetProfile,
+  handleWorkerPortalListEpisodes,
+} from "./api.ts";
+import {
+  WORKER_INITIAL_PASSWORD,
+  WORKER_PORTAL_T1B_FIXTURES,
+  maskWorkerCccd,
+  normalizeWorkerCccd,
+} from "./contract.ts";
+import { provisionWorkerAccount } from "./provisioning.ts";
+import {
+  classifyWorkerPortalRpcError,
+  createWorkerPortalRepository,
+} from "./repository.ts";
+import { resolveWorkerPortalSession } from "./session-context.ts";
+
+const UUID_ADMIN_AUTH = "11111111-1111-4111-8111-111111111111";
+const UUID_ADMIN_APP = "22222222-2222-4222-8222-222222222222";
+const UUID_WORKER_AUTH = "33333333-3333-4333-8333-333333333333";
+const UUID_WORKER_APP = "44444444-4444-4444-8444-444444444444";
+const UUID_WORKER_ACCOUNT = "55555555-5555-4555-8555-555555555555";
+const UUID_VENDOR_AUTH = "66666666-6666-4666-8666-666666666666";
+const UUID_VENDOR_APP = "77777777-7777-4777-8777-777777777777";
+const UUID_VENDOR_PA = "88888888-8888-4888-8888-888888888888";
+const UUID_CTV_AUTH = "99999999-9999-4999-8999-999999999999";
+const UUID_CTV_APP = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+const UUID_CTV_PA = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+const UUID_ENTRY = "10000000-0000-4000-8000-000000000101";
+const UUID_LINK = "40000000-0000-4000-8000-000000000401";
+const UUID_INTENT = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+const UUID_TOKEN = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
+const UUID_REV = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
+
+const SECRET_CCCD_1 = "001095000123";
+const SECRET_CCCD_2 = "079098000456";
+const SECRET_RESET_PW = "WorkerReset#Secret99";
+const SECRET_LOGIN_CODE = "nld_0123456789abcdef0123456789abcdef";
+
+function jsonReq(path, method = "GET", body = undefined, headers = {}) {
+  const init = {
+    method,
+    headers: {
+      Origin: "https://app.example",
+      Host: "app.example",
+      ...headers,
+    },
+  };
+  if (body !== undefined) {
+    init.headers["Content-Type"] = "application/json";
+    init.body = typeof body === "string" ? body : JSON.stringify(body);
+  }
+  return new Request(`https://app.example${path}`, init);
+}
+
+function assertSecurityHeaders(res) {
+  assert.equal(res.headers.get("cache-control"), "private, no-store");
+  assert.equal(res.headers.get("x-content-type-options"), "nosniff");
+  assert.equal(res.headers.get("referrer-policy"), "no-referrer");
+}
+
+function makeOperatorSession(overrides = {}) {
+  return async () => ({
+    actor: {
+      ok: true,
+      actor: {
+        auth_subject: UUID_ADMIN_AUTH,
+        app_user_id: UUID_ADMIN_APP,
+        display_name: "HR Provisioner",
+        enabled: true,
+        capabilities: ["worker_account_provision", "vendor_account_provision"],
+        scopes: [{ kind: "all", reference: "all", valid_from: "2025-01-01", valid_to: null }],
+        self_recruiter_suggestion: null,
+        session: { provider: "supabase", verification: "getUser", authenticated_at: null },
+        ...overrides,
+      },
+    },
+    response_headers: {},
+  });
+}
+
+function makeWorkerSession(workerOverrides = {}, actorOverrides = {}) {
+  return async () => ({
+    actor: {
+      ok: true,
+      actor: {
+        auth_subject: UUID_WORKER_AUTH,
+        app_user_id: UUID_WORKER_APP,
+        display_name: "Nguyễn Văn An",
+        enabled: true,
+        capabilities: [],
+        scopes: [{ kind: "own", reference: UUID_WORKER_APP, valid_from: "0001-01-01", valid_to: null }],
+        self_recruiter_suggestion: null,
+        worker_account: {
+          worker_account_id: UUID_WORKER_ACCOUNT,
+          cccd_masked: "********0123",
+          cccd_last4: "0123",
+          account_state: "ACTIVE",
+          activated_at: "2026-12-01T08:00:00.000Z",
+          must_change_password: false,
+          password_changed_at: null,
+          verified_episode_count: 2,
+          ...workerOverrides,
+        },
+        session: { provider: "supabase", verification: "getUser", authenticated_at: null },
+        ...actorOverrides,
+      },
+    },
+    response_headers: {},
+  });
+}
+
+function makePartnerSession(kind = "VENDOR") {
+  return async () => ({
+    actor: {
+      ok: true,
+      actor: {
+        auth_subject: kind === "VENDOR" ? UUID_VENDOR_AUTH : UUID_CTV_AUTH,
+        app_user_id: kind === "VENDOR" ? UUID_VENDOR_APP : UUID_CTV_APP,
+        display_name: kind === "VENDOR" ? "Vendor One" : "CTV One",
+        enabled: true,
+        capabilities: [],
+        scopes: [],
+        self_recruiter_suggestion: null,
+        partner_account: {
+          partner_account_id: kind === "VENDOR" ? UUID_VENDOR_PA : UUID_CTV_PA,
+          partner_kind: kind,
+          vendor_id: kind === "VENDOR" ? "V1" : null,
+          collaborator_id: kind === "COLLABORATOR" ? "ctv1" : null,
+          partner_id: kind === "VENDOR" ? "V1" : "ctv1",
+          partner_display_name: kind === "VENDOR" ? "Vendor One" : "CTV One",
+          partner_active: true,
+          canonical_code: kind === "VENDOR" ? "v1" : "ctv1",
+          username: kind === "VENDOR" ? "v1" : "ctv1",
+          account_state: "ACTIVE",
+          activated_at: "2026-11-28T00:00:00Z",
+          must_change_password: false,
+          password_changed_at: "2026-11-28T01:00:00Z",
+        },
+        session: { provider: "supabase", verification: "getUser", authenticated_at: null },
+      },
+    },
+    response_headers: {},
+  });
+}
+
+function makeStubRepo(overrides = {}) {
+  return {
+    getEntryWorkerAccountStatus: async () => ({
+      ok: true,
+      data: WORKER_PORTAL_T1B_FIXTURES.NOT_CREATED.status,
+    }),
+    provisionBegin: async () => ({
+      ok: true,
+      data: {
+        mode: "PROVISION_AUTH",
+        internal_login_code: SECRET_LOGIN_CODE,
+        auth_email: `${SECRET_LOGIN_CODE}@hrpartner.vn`,
+        intent_id: UUID_INTENT,
+        intent_token: UUID_TOKEN,
+        worker_account_id: UUID_WORKER_ACCOUNT,
+        app_user_id: null,
+        link_id: null,
+        cccd_masked: "********0123",
+        cccd_last4: "0123",
+        display_name: "Nguyễn Văn An",
+        account_state: "PROVISIONING",
+        resumed: false,
+      },
+    }),
+    provisionFinalize: async () => ({
+      ok: true,
+      data: {
+        worker_account_id: UUID_WORKER_ACCOUNT,
+        app_user_id: UUID_WORKER_APP,
+        auth_subject: UUID_WORKER_AUTH,
+        cccd_masked: "********0123",
+        cccd_last4: "0123",
+        display_name: "Nguyễn Văn An",
+        account_state: "ACTIVE",
+        must_change_password: false,
+        activated_at: "2026-12-01T08:00:00.000Z",
+        version: 2,
+        link_id: UUID_LINK,
+        entry_id: UUID_ENTRY,
+        revision_id: UUID_REV,
+        intent_id: UUID_INTENT,
+      },
+    }),
+    reconcileEntryLink: async (input) => ({
+      ok: true,
+      data:
+        input.action === "VERIFY_LINK"
+          ? {
+              ok: true,
+              action: "VERIFY_LINK",
+              entry_id: input.entry_id,
+              worker_account_id: UUID_WORKER_ACCOUNT,
+              link_id: UUID_LINK,
+              link_state: "VERIFIED",
+              verified_entry_version: input.expected_entry_version,
+              cccd_masked: "********0123",
+            }
+          : {
+              ok: true,
+              action: "REVOKE_LINK",
+              entry_id: input.entry_id,
+              worker_account_id: UUID_WORKER_ACCOUNT,
+              link_id: UUID_LINK,
+              link_state: "REVOKED",
+              revoked_at: "2026-12-01T09:00:00.000Z",
+              cccd_masked: "********0123",
+            },
+    }),
+    setLockedAdmin: async (input) => ({
+      ok: true,
+      data: {
+        ok: true,
+        worker_account_id: input.worker_account_id,
+        app_user_id: UUID_WORKER_APP,
+        cccd_masked: "********0123",
+        cccd_last4: "0123",
+        account_state: input.locked ? "LOCKED" : "ACTIVE",
+        enabled: !input.locked,
+        locked_at: input.locked ? "2026-12-01T09:00:00.000Z" : null,
+        lock_reason: input.locked ? input.reason ?? "LOCKED_BY_ADMIN" : null,
+        session_revoked_before: "2026-12-01T09:00:00.000Z",
+        version: 3,
+      },
+    }),
+    recordPasswordResetAdmin: async (input) => ({
+      ok: true,
+      data: {
+        ok: true,
+        worker_account_id: input.worker_account_id,
+        app_user_id: UUID_WORKER_APP,
+        auth_subject: UUID_WORKER_AUTH,
+        cccd_masked: "********0123",
+        cccd_last4: "0123",
+        account_state: "ACTIVE",
+        session_revoked_before: "2026-12-01T09:05:00.000Z",
+        version: 4,
+      },
+    }),
+    correctCccdAdmin: async (input) => ({
+      ok: true,
+      data: {
+        ok: true,
+        worker_account_id: input.worker_account_id,
+        cccd_masked: maskWorkerCccd(input.new_cccd),
+        cccd_last4: input.new_cccd.slice(-4),
+        previous_cccd_masked: "********0123",
+        preserved_verified_link_count: 2,
+        version: 5,
+      },
+    }),
+    getPortalProfile: async () => ({
+      ok: true,
+      data: {
+        worker_account_id: UUID_WORKER_ACCOUNT,
+        app_user_id: UUID_WORKER_APP,
+        display_name: "Nguyễn Văn An",
+        cccd_masked: "********0123",
+        cccd_last4: "0123",
+        account_state: "ACTIVE",
+        activated_at: "2026-12-01T08:00:00.000Z",
+        must_change_password: false,
+        password_changed_at: null,
+        verified_episode_count: 2,
+        version: 1,
+      },
+    }),
+    listPortalEpisodes: async (input) => ({
+      ok: true,
+      data: {
+        worker_account_id: UUID_WORKER_ACCOUNT,
+        page: input.page,
+        page_size: input.page_size,
+        total: 1,
+        episodes: [
+          {
+            entry_id: UUID_ENTRY,
+            link_id: UUID_LINK,
+            employee_code: "hrp-2026-000101",
+            project_id: "PRJ_ALPHA",
+            project_name: "Dự án Alpha",
+            first_work_date: "2026-11-01",
+            labor_type: "OFFICIAL",
+            labor_type_display: "Chính thức",
+            provider_type: "hrp",
+            employment_status: "ON",
+            employment_status_effective_date: "2026-11-01",
+            leave_date: null,
+            verified_at: "2026-12-01T08:00:00.000Z",
+            entry_version: 2,
+          },
+        ],
+      },
+    }),
+    getPortalEpisodeDetail: async (input) => ({
+      ok: true,
+      data: {
+        worker_account_id: UUID_WORKER_ACCOUNT,
+        entry_id: input.entry_id,
+        link_id: UUID_LINK,
+        verified_at: "2026-12-01T08:00:00.000Z",
+        employee_code: "hrp-2026-000101",
+        project_id: "PRJ_ALPHA",
+        project_name: "Dự án Alpha",
+        first_work_date: "2026-11-01",
+        labor_type: "OFFICIAL",
+        labor_type_display: "Chính thức",
+        provider_type: "hrp",
+        team_name: "Nhóm A",
+        recruiter_name: "Tuyển dụng 1",
+        display_name: "Nguyễn Văn An",
+        gender: "Nam",
+        date_of_birth: "1995-05-10",
+        cccd_masked: "********0123",
+        cccd_last4: "0123",
+        address: "Hà Nội",
+        phone: "0900000123",
+        entry_version: 2,
+        payment: {
+          state: "provided",
+          bank_id: "VCB",
+          bank_name: "Vietcombank",
+          account_number_masked: "******6789",
+          account_holder_name: "NGUYEN VAN AN",
+        },
+        employment_status_history: [
+          {
+            event_id: UUID_REV,
+            status: "ON",
+            effective_date: "2026-11-01",
+            leave_date: null,
+            leave_reason_text: null,
+            version: 1,
+            applied_at: "2026-11-01T09:00:00.000Z",
+          },
+        ],
+        documents: [],
+      },
+    }),
+    ...overrides,
+  };
+}
+
+function makeStubAuth(overrides = {}) {
+  return {
+    createAuthAccount: async () => ({ kind: "created", auth_subject: UUID_WORKER_AUTH }),
+    readAuthUserProvenance: async () => ({ kind: "match", auth_subject: UUID_WORKER_AUTH }),
+    findAuthUserByLoginId: async () => ({ kind: "missing" }),
+    resetAuthPassword: async () => ({ kind: "applied" }),
+    invalidateAuthSessions: async () => ({ kind: "applied" }),
+    ...overrides,
+  };
+}
+
+test("1. CCCD normalization preserves leading zeros & masks cleanly", () => {
+  assert.equal(WORKER_INITIAL_PASSWORD, "hrp12345");
+  assert.equal(normalizeWorkerCccd("001095000123"), "001095000123");
+  assert.equal(normalizeWorkerCccd(" 001.095-000 123 "), "001095000123");
+  assert.equal(normalizeWorkerCccd("079-098.000-456"), "079098000456");
+  assert.equal(normalizeWorkerCccd("123456789"), null); // 9 digits rejected
+  assert.equal(normalizeWorkerCccd("00109500012"), null); // 11 digits rejected
+  assert.equal(normalizeWorkerCccd("0010950001234"), null); // 13 digits rejected
+  assert.equal(normalizeWorkerCccd("00109500012a"), null); // non-digit rejected
+  assert.equal(normalizeWorkerCccd(""), null);
+  assert.equal(maskWorkerCccd("001095000123"), "********0123");
+  assert.equal(maskWorkerCccd("bad"), "************");
+});
+
+test("2. All 4 T1B fixtures match API responses (NOT_CREATED, ALREADY_CREATED, NEEDS_RECONCILIATION, PROFILE_CHANGED 409)", async () => {
+  for (const key of ["NOT_CREATED", "ALREADY_CREATED", "NEEDS_RECONCILIATION"]) {
+    const fixture = WORKER_PORTAL_T1B_FIXTURES[key];
+    const res = await handleGetEntryWorkerAccountStatus(
+      jsonReq(`/api/direct-entry/entries/${fixture.status.entry_id}/worker-account`),
+      fixture.status.entry_id,
+      "true",
+      {
+        resolveSession: makeOperatorSession(),
+        repository: makeStubRepo({
+          getEntryWorkerAccountStatus: async () => ({ ok: true, data: fixture.status }),
+        }),
+      },
+    );
+    assert.equal(res.status, 200);
+    assertSecurityHeaders(res);
+    assert.deepEqual(await res.json(), fixture);
+  }
+
+  // PROFILE_CHANGED 409 fixture
+  const staleRepo = createWorkerPortalRepository(async () => ({
+    data: null,
+    error: {
+      code: "PT409",
+      message: "WORKER_PROFILE_CHANGED",
+      details: JSON.stringify({ current_version: 5 }),
+    },
+  }));
+  const staleRes = await handleProvisionEntryWorkerAccount(
+    jsonReq(
+      `/api/direct-entry/entries/${UUID_ENTRY}/worker-account/provision`,
+      "POST",
+      {
+        expected_entry_version: 2,
+        cccd_confirmed: true,
+        reason: "Cấp tài khoản",
+        idempotency_key: "idem-stale-1",
+      },
+    ),
+    UUID_ENTRY,
+    "true",
+    {
+      resolveSession: makeOperatorSession(),
+      repository: staleRepo,
+      auth: makeStubAuth(),
+    },
+  );
+  assert.equal(staleRes.status, 409);
+  assertSecurityHeaders(staleRes);
+  assert.deepEqual(await staleRes.json(), WORKER_PORTAL_T1B_FIXTURES.PROFILE_CHANGED);
+});
+
+test("3. Unconfirmed CCCD returns 400 WORKER_CCCD_CONFIRMATION_REQUIRED without hitting DB/Auth", async () => {
+  let repoCalled = false;
+  let authCalled = false;
+  const res = await handleProvisionEntryWorkerAccount(
+    jsonReq(
+      `/api/direct-entry/entries/${UUID_ENTRY}/worker-account/provision`,
+      "POST",
+      {
+        expected_entry_version: 2,
+        cccd_confirmed: false,
+        idempotency_key: "idem-unconfirmed",
+      },
+    ),
+    UUID_ENTRY,
+    "true",
+    {
+      resolveSession: makeOperatorSession(),
+      repository: makeStubRepo({
+        provisionBegin: async () => {
+          repoCalled = true;
+          throw new Error("should not run");
+        },
+      }),
+      auth: makeStubAuth({
+        createAuthAccount: async () => {
+          authCalled = true;
+          return { kind: "created", auth_subject: UUID_WORKER_AUTH };
+        },
+      }),
+    },
+  );
+  assert.equal(res.status, 400);
+  assert.deepEqual(await res.json(), {
+    ok: false,
+    code: "WORKER_CCCD_CONFIRMATION_REQUIRED",
+  });
+  assert.equal(repoCalled, false);
+  assert.equal(authCalled, false);
+
+  // Reconcile VERIFY_LINK also requires cccd_confirmed === true
+  const recRes = await handleReconcileEntryWorkerAccountLink(
+    jsonReq(
+      `/api/direct-entry/entries/${UUID_ENTRY}/worker-account/reconcile`,
+      "POST",
+      {
+        action: "VERIFY_LINK",
+        expected_entry_version: 2,
+        cccd_confirmed: false,
+        idempotency_key: "idem-rec-unconfirmed",
+      },
+    ),
+    UUID_ENTRY,
+    "true",
+    { resolveSession: makeOperatorSession(), repository: makeStubRepo() },
+  );
+  assert.equal(recRes.status, 400);
+  assert.deepEqual(await recRes.json(), {
+    ok: false,
+    code: "WORKER_CCCD_CONFIRMATION_REQUIRED",
+  });
+});
+
+test("4. Provisioning saga: new Auth, ALREADY_ACTIVE fast-path, and Auth-succeeded + DB-interrupted recovery", async () => {
+  // 4a. Normal PROVISION_AUTH creates Auth with WORKER_INITIAL_PASSWORD & never leaks internal_login_code
+  let createdWithPassword = null;
+  let createdWithLoginId = null;
+  const provRes = await handleProvisionEntryWorkerAccount(
+    jsonReq(
+      `/api/direct-entry/entries/${UUID_ENTRY}/worker-account/provision`,
+      "POST",
+      {
+        expected_entry_version: 2,
+        cccd_confirmed: true,
+        reason: "Xác minh CCCD khớp hồ sơ",
+        idempotency_key: "idem-prov-1",
+      },
+    ),
+    UUID_ENTRY,
+    "true",
+    {
+      resolveSession: makeOperatorSession(),
+      repository: makeStubRepo(),
+      auth: makeStubAuth({
+        createAuthAccount: async (input) => {
+          createdWithPassword = input.password;
+          createdWithLoginId = input.login_id;
+          return { kind: "created", auth_subject: UUID_WORKER_AUTH };
+        },
+      }),
+    },
+  );
+  assert.equal(provRes.status, 200);
+  assert.equal(createdWithPassword, WORKER_INITIAL_PASSWORD);
+  assert.equal(createdWithLoginId, SECRET_LOGIN_CODE);
+  const provJson = await provRes.json();
+  assert.equal(provJson.ok, true);
+  assert.equal(provJson.provision.mode, "PROVISION_AUTH");
+  assert.equal(provJson.provision.account_state, "ACTIVE");
+  assert.equal(provJson.provision.cccd_masked, "********0123");
+  assert.equal("internal_login_code" in provJson.provision, false);
+
+  // 4b. ALREADY_ACTIVE links episode without touching Supabase Auth
+  let authCreateCalls = 0;
+  let finalizeCalls = 0;
+  const activeOutcome = await provisionWorkerAccount(
+    {
+      auth_subject: UUID_ADMIN_AUTH,
+      actor_app_user_id: UUID_ADMIN_APP,
+      entry_id: UUID_ENTRY,
+      expected_entry_version: 2,
+      cccd_confirmed: true,
+      reason: "Rehire",
+      idempotency_key: "idem-prov-active",
+    },
+    {
+      repository: makeStubRepo({
+        provisionBegin: async () => ({
+          ok: true,
+          data: {
+            mode: "ALREADY_ACTIVE",
+            internal_login_code: SECRET_LOGIN_CODE,
+            auth_email: `${SECRET_LOGIN_CODE}@hrpartner.vn`,
+            intent_id: UUID_INTENT,
+            intent_token: null,
+            worker_account_id: UUID_WORKER_ACCOUNT,
+            app_user_id: UUID_WORKER_APP,
+            link_id: UUID_LINK,
+            cccd_masked: "********0123",
+            cccd_last4: "0123",
+            display_name: "Nguyễn Văn An",
+            account_state: "ACTIVE",
+            resumed: false,
+          },
+        }),
+        provisionFinalize: async () => {
+          finalizeCalls += 1;
+          throw new Error("should not finalize");
+        },
+      }),
+      auth: makeStubAuth({
+        createAuthAccount: async () => {
+          authCreateCalls += 1;
+          return { kind: "created", auth_subject: UUID_WORKER_AUTH };
+        },
+      }),
+    },
+  );
+  assert.equal(activeOutcome.ok, true);
+  assert.equal(activeOutcome.provision.mode, "ALREADY_ACTIVE");
+  assert.equal(activeOutcome.provision.link_id, UUID_LINK);
+  assert.equal(authCreateCalls, 0);
+  assert.equal(finalizeCalls, 0);
+
+  // 4c. Auth-succeeded + DB-interrupted recovery (resumed: true -> findAuthUserByLoginId -> finalize)
+  let findCalls = 0;
+  let resumedCreateCalls = 0;
+  let finalizedSubject = null;
+  const resumedOutcome = await provisionWorkerAccount(
+    {
+      auth_subject: UUID_ADMIN_AUTH,
+      actor_app_user_id: UUID_ADMIN_APP,
+      entry_id: UUID_ENTRY,
+      expected_entry_version: 2,
+      cccd_confirmed: true,
+      reason: "Resume",
+      idempotency_key: "idem-prov-resume",
+    },
+    {
+      repository: makeStubRepo({
+        provisionBegin: async () => ({
+          ok: true,
+          data: {
+            mode: "PROVISION_AUTH",
+            internal_login_code: SECRET_LOGIN_CODE,
+            auth_email: `${SECRET_LOGIN_CODE}@hrpartner.vn`,
+            intent_id: UUID_INTENT,
+            intent_token: UUID_TOKEN,
+            worker_account_id: UUID_WORKER_ACCOUNT,
+            app_user_id: null,
+            link_id: null,
+            cccd_masked: "********0123",
+            cccd_last4: "0123",
+            display_name: "Nguyễn Văn An",
+            account_state: "PROVISIONING",
+            resumed: true,
+          },
+        }),
+        provisionFinalize: async (input) => {
+          finalizedSubject = input.created_auth_subject;
+          return makeStubRepo().provisionFinalize(input);
+        },
+      }),
+      auth: makeStubAuth({
+        findAuthUserByLoginId: async ({ login_id, intent_token }) => {
+          findCalls += 1;
+          assert.equal(login_id, SECRET_LOGIN_CODE);
+          assert.equal(intent_token, UUID_TOKEN);
+          return { kind: "match", auth_subject: UUID_WORKER_AUTH };
+        },
+        createAuthAccount: async () => {
+          resumedCreateCalls += 1;
+          return { kind: "created", auth_subject: UUID_WORKER_AUTH };
+        },
+      }),
+    },
+  );
+  assert.equal(resumedOutcome.ok, true);
+  assert.equal(resumedOutcome.provision.resumed, true);
+  assert.equal(findCalls, 1);
+  assert.equal(resumedCreateCalls, 0);
+  assert.equal(finalizedSubject, UUID_WORKER_AUTH);
+});
+
+test("5. 4-way isolation & T1C resolveWorkerPortalSession", async () => {
+  // T1C resolveWorkerPortalSession accepts ACTIVE worker
+  const okWorker = await resolveWorkerPortalSession({
+    resolveSession: makeWorkerSession(),
+  });
+  assert.equal(okWorker.ok, true);
+  assert.equal(okWorker.worker.worker_account_id, UUID_WORKER_ACCOUNT);
+  assert.equal(okWorker.worker.cccd_masked, "********0123");
+  assert.equal(okWorker.worker.verified_episode_count, 2);
+
+  // T1C rejects unauthenticated / revoked (401), disabled/locked (403 ACTOR_DISABLED), HRP/Vendor/CTV (403 WORKER_FORBIDDEN)
+  const unauth = await resolveWorkerPortalSession({
+    resolveSession: async () => ({
+      actor: { ok: false, reason: "UNAUTHENTICATED" },
+      response_headers: {},
+    }),
+  });
+  assert.deepEqual(unauth, { ok: false, status: 401, code: "UNAUTHENTICATED" });
+
+  const disabled = await resolveWorkerPortalSession({
+    resolveSession: async () => ({
+      actor: { ok: false, reason: "ACTOR_DISABLED" },
+      response_headers: {},
+    }),
+  });
+  assert.deepEqual(disabled, { ok: false, status: 403, code: "ACTOR_DISABLED" });
+
+  const lockedWorker = await resolveWorkerPortalSession({
+    resolveSession: makeWorkerSession({ account_state: "LOCKED" }),
+  });
+  assert.deepEqual(lockedWorker, { ok: false, status: 403, code: "ACTOR_DISABLED" });
+
+  const hrpSession = await resolveWorkerPortalSession({
+    resolveSession: makeOperatorSession(),
+  });
+  assert.deepEqual(hrpSession, { ok: false, status: 403, code: "WORKER_FORBIDDEN" });
+
+  const vendorSession = await resolveWorkerPortalSession({
+    resolveSession: makePartnerSession("VENDOR"),
+  });
+  assert.deepEqual(vendorSession, { ok: false, status: 403, code: "WORKER_FORBIDDEN" });
+
+  const ctvSession = await resolveWorkerPortalSession({
+    resolveSession: makePartnerSession("COLLABORATOR"),
+  });
+  assert.deepEqual(ctvSession, { ok: false, status: 403, code: "WORKER_FORBIDDEN" });
+
+  // Worker portal endpoints allow worker and deny HRP / Vendor / CTV with 403 WORKER_FORBIDDEN
+  const repo = makeStubRepo();
+  for (const [label, sess] of [
+    ["HRP", makeOperatorSession()],
+    ["VENDOR", makePartnerSession("VENDOR")],
+    ["CTV", makePartnerSession("COLLABORATOR")],
+  ]) {
+    const pRes = await handleWorkerPortalGetProfile(jsonReq("/api/worker/profile"), "true", {
+      resolveSession: sess,
+      repository: repo,
+    });
+    assert.equal(pRes.status, 403, `${label} must be blocked from /api/worker/profile`);
+    assert.deepEqual(await pRes.json(), { ok: false, code: "WORKER_FORBIDDEN" });
+
+    const lRes = await handleWorkerPortalListEpisodes(jsonReq("/api/worker/episodes"), "true", {
+      resolveSession: sess,
+      repository: repo,
+    });
+    assert.equal(lRes.status, 403, `${label} must be blocked from /api/worker/episodes`);
+
+    const dRes = await handleWorkerPortalGetEpisodeDetail(
+      jsonReq(`/api/worker/episodes/${UUID_ENTRY}`),
+      UUID_ENTRY,
+      "true",
+      { resolveSession: sess, repository: repo },
+    );
+    assert.equal(dRes.status, 403, `${label} must be blocked from /api/worker/episodes/[entryId]`);
+  }
+
+  // Worker CAN access own profile, episode list, and episode detail
+  const wProfile = await handleWorkerPortalGetProfile(jsonReq("/api/worker/profile"), "true", {
+    resolveSession: makeWorkerSession(),
+    repository: repo,
+  });
+  assert.equal(wProfile.status, 200);
+  const wProfileJson = await wProfile.json();
+  assert.equal(wProfileJson.ok, true);
+  assert.equal(wProfileJson.profile.cccd_masked, "********0123");
+
+  const wEpisodes = await handleWorkerPortalListEpisodes(
+    jsonReq("/api/worker/episodes?page=1&page_size=25"),
+    "true",
+    { resolveSession: makeWorkerSession(), repository: repo },
+  );
+  assert.equal(wEpisodes.status, 200);
+  const wEpisodesJson = await wEpisodes.json();
+  assert.equal(wEpisodesJson.episodes.length, 1);
+
+  const wDetail = await handleWorkerPortalGetEpisodeDetail(
+    jsonReq(`/api/worker/episodes/${UUID_ENTRY}`),
+    UUID_ENTRY,
+    "true",
+    { resolveSession: makeWorkerSession(), repository: repo },
+  );
+  assert.equal(wDetail.status, 200);
+  const wDetailJson = await wDetail.json();
+  assert.equal(wDetailJson.episode.payment.account_number_masked, "******6789");
+
+  // Worker / Vendor / CTV are blocked from operator & admin worker-account endpoints
+  for (const [sess, expectedCode] of [
+    [makeWorkerSession(), "WORKER_FORBIDDEN"],
+    [makePartnerSession("VENDOR"), "PARTNER_FORBIDDEN"],
+    [makePartnerSession("COLLABORATOR"), "PARTNER_FORBIDDEN"],
+  ]) {
+    const getStatus = await handleGetEntryWorkerAccountStatus(
+      jsonReq(`/api/direct-entry/entries/${UUID_ENTRY}/worker-account`),
+      UUID_ENTRY,
+      "true",
+      { resolveSession: sess, repository: repo },
+    );
+    assert.equal(getStatus.status, 403);
+    assert.deepEqual(await getStatus.json(), { ok: false, code: expectedCode });
+
+    const lockRes = await handleAdminLockWorkerAccount(
+      jsonReq(`/api/admin/worker-accounts/${UUID_WORKER_ACCOUNT}/lock`, "POST", {
+        reason: "test",
+        idempotency_key: "idem-lock-deny",
+      }),
+      UUID_WORKER_ACCOUNT,
+      "true",
+      { resolveSession: sess, repository: repo },
+    );
+    assert.equal(lockRes.status, 403);
+    assert.deepEqual(await lockRes.json(), { ok: false, code: expectedCode });
+  }
+});
+
+test("6. Guards, admin actions, RPC error mapping & zero leakage of full CCCD / passwords", async () => {
+  const logs = [];
+  const origError = console.error;
+  const origWarn = console.warn;
+  const origInfo = console.info;
+  const origLog = console.log;
+  const capture = (...args) => {
+    logs.push(args.map((a) => (typeof a === "string" ? a : JSON.stringify(a))).join(" "));
+  };
+  console.error = capture;
+  console.warn = capture;
+  console.info = capture;
+  console.log = capture;
+
+  const bodies = [];
+  try {
+    // 6a. Feature gate disabled -> 404
+    const gated = await handleWorkerPortalGetProfile(jsonReq("/api/worker/profile"), "false", {
+      resolveSession: makeWorkerSession(),
+      repository: makeStubRepo(),
+    });
+    assert.equal(gated.status, 404);
+    bodies.push(await gated.text());
+
+    // 6b. CSRF rejected on cross-origin POST
+    const csrf = await handleAdminLockWorkerAccount(
+      jsonReq(
+        `/api/admin/worker-accounts/${UUID_WORKER_ACCOUNT}/lock`,
+        "POST",
+        { reason: "lock", idempotency_key: "idem-csrf" },
+        { Origin: "https://evil.example" },
+      ),
+      UUID_WORKER_ACCOUNT,
+      "true",
+      { resolveSession: makeOperatorSession(), repository: makeStubRepo() },
+    );
+    assert.equal(csrf.status, 403);
+    bodies.push(await csrf.text());
+
+    // 6c. Client authority field forbidden in query & body
+    const spoofQuery = await handleWorkerPortalListEpisodes(
+      jsonReq(`/api/worker/episodes?worker_account_id=${UUID_WORKER_ACCOUNT}`),
+      "true",
+      { resolveSession: makeWorkerSession(), repository: makeStubRepo() },
+    );
+    assert.equal(spoofQuery.status, 400);
+    assert.deepEqual(await spoofQuery.json(), {
+      ok: false,
+      code: "CLIENT_AUTHORITY_FIELD_FORBIDDEN",
+    });
+
+    // 6d. Admin reset password calls recordPasswordResetAdmin -> resetAuthPassword -> invalidateAuthSessions
+    let resetAuthArgs = null;
+    let invalidatedSubject = null;
+    const resetRes = await handleAdminResetWorkerPassword(
+      jsonReq(
+        `/api/admin/worker-accounts/${UUID_WORKER_ACCOUNT}/reset-password`,
+        "POST",
+        {
+          new_password: SECRET_RESET_PW,
+          new_password_confirm: SECRET_RESET_PW,
+          reason: "Quên mật khẩu",
+          idempotency_key: "idem-reset-1",
+        },
+      ),
+      UUID_WORKER_ACCOUNT,
+      "true",
+      {
+        resolveSession: makeOperatorSession(),
+        repository: makeStubRepo(),
+        auth: makeStubAuth({
+          resetAuthPassword: async (args) => {
+            resetAuthArgs = args;
+            return { kind: "applied" };
+          },
+          invalidateAuthSessions: async (args) => {
+            invalidatedSubject = args.auth_subject;
+            return { kind: "applied" };
+          },
+        }),
+      },
+    );
+    assert.equal(resetRes.status, 200);
+    assert.deepEqual(resetAuthArgs, {
+      auth_subject: UUID_WORKER_AUTH,
+      password: SECRET_RESET_PW,
+    });
+    assert.equal(invalidatedSubject, UUID_WORKER_AUTH);
+    const resetText = await resetRes.text();
+    bodies.push(resetText);
+    const resetJson = JSON.parse(resetText);
+    assert.equal("auth_subject" in resetJson.reset, false);
+
+    // 6e. Admin correct CCCD preserves leading zero & masks output
+    const correctRes = await handleAdminCorrectWorkerCccd(
+      jsonReq(
+        `/api/admin/worker-accounts/${UUID_WORKER_ACCOUNT}/correct-cccd`,
+        "POST",
+        {
+          new_cccd: ` ${SECRET_CCCD_2.slice(0, 3)}.${SECRET_CCCD_2.slice(3, 6)}-${SECRET_CCCD_2.slice(6)} `,
+          reason: "Sửa CCCD sai nhập liệu",
+          idempotency_key: "idem-cccd-1",
+        },
+      ),
+      UUID_WORKER_ACCOUNT,
+      "true",
+      { resolveSession: makeOperatorSession(), repository: makeStubRepo() },
+    );
+    assert.equal(correctRes.status, 200);
+    const correctText = await correctRes.text();
+    bodies.push(correctText);
+    const correctJson = JSON.parse(correctText);
+    assert.equal(correctJson.correction.cccd_masked, "********0456");
+    assert.equal(correctJson.correction.preserved_verified_link_count, 2);
+
+    // 6f. Admin lock & unlock + RPC exception thrown (simulate DB error containing sensitive-looking message)
+    const lockOk = await handleAdminLockWorkerAccount(
+      jsonReq(`/api/admin/worker-accounts/${UUID_WORKER_ACCOUNT}/lock`, "POST", {
+        reason: "Nghỉ việc",
+        idempotency_key: "idem-lock-1",
+      }),
+      UUID_WORKER_ACCOUNT,
+      "true",
+      { resolveSession: makeOperatorSession(), repository: makeStubRepo() },
+    );
+    assert.equal(lockOk.status, 200);
+    bodies.push(await lockOk.text());
+
+    const unlockOk = await handleAdminUnlockWorkerAccount(
+      jsonReq(`/api/admin/worker-accounts/${UUID_WORKER_ACCOUNT}/unlock`, "POST", {
+        reason: "Mở lại",
+        idempotency_key: "idem-unlock-1",
+      }),
+      UUID_WORKER_ACCOUNT,
+      "true",
+      { resolveSession: makeOperatorSession(), repository: makeStubRepo() },
+    );
+    assert.equal(unlockOk.status, 200);
+    bodies.push(await unlockOk.text());
+
+    // Simulate throwing RPC & PG error with sensitive text to verify repository never logs secrets
+    const throwingRepo = createWorkerPortalRepository(async () => {
+      throw new Error(`leak ${SECRET_CCCD_1} ${WORKER_INITIAL_PASSWORD} ${SECRET_RESET_PW}`);
+    });
+    const failProvision = await handleProvisionEntryWorkerAccount(
+      jsonReq(
+        `/api/direct-entry/entries/${UUID_ENTRY}/worker-account/provision`,
+        "POST",
+        {
+          expected_entry_version: 2,
+          cccd_confirmed: true,
+          idempotency_key: "idem-fail-1",
+        },
+      ),
+      UUID_ENTRY,
+      "true",
+      {
+        resolveSession: makeOperatorSession(),
+        repository: throwingRepo,
+        auth: makeStubAuth(),
+      },
+    );
+    assert.equal(failProvision.status, 503);
+    bodies.push(await failProvision.text());
+
+    // Simulate PG error mapping
+    assert.deepEqual(
+      classifyWorkerPortalRpcError(
+        { code: "PT409", message: "WORKER_RECONCILIATION_REQUIRED", details: '{"reasons":["CONFLICTING_BIRTH_DATE"]}' },
+      ),
+      { code: "WORKER_RECONCILIATION_REQUIRED", details: { reasons: ["CONFLICTING_BIRTH_DATE"] } },
+    );
+    assert.deepEqual(
+      classifyWorkerPortalRpcError({ code: "P0002", message: "WORKER_EPISODE_NOT_FOUND" }),
+      { code: "WORKER_EPISODE_NOT_FOUND" },
+    );
+    assert.deepEqual(
+      classifyWorkerPortalRpcError({ code: "42501", message: "WORKER_PORTAL_FORBIDDEN" }, { portalContext: true }),
+      { code: "WORKER_FORBIDDEN" },
+    );
+  } finally {
+    console.error = origError;
+    console.warn = origWarn;
+    console.info = origInfo;
+    console.log = origLog;
+  }
+
+  const combined = [...logs, ...bodies].join("\n");
+  assert.equal(combined.includes(SECRET_CCCD_1), false, "Must NEVER log or return raw CCCD 1");
+  assert.equal(combined.includes(SECRET_CCCD_2), false, "Must NEVER log or return raw CCCD 2");
+  assert.equal(combined.includes(WORKER_INITIAL_PASSWORD), false, "Must NEVER log or return initial password");
+  assert.equal(combined.includes(SECRET_RESET_PW), false, "Must NEVER log or return reset password");
+  assert.equal(combined.includes(SECRET_LOGIN_CODE), false, "Must NEVER log or return internal_login_code");
+});

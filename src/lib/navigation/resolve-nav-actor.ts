@@ -305,27 +305,15 @@ export const resolveNavActorForAppShell = cache(
     }
     const actor = await resolveActorForRequest();
     if (!actor.ok) return null;
-    const workerAccount = (
-      actor.actor as {
-        worker_account?: {
-          account_state?: string;
-          must_change_password?: boolean;
-        } | null;
-      }
-    ).worker_account;
-    if (workerAccount) {
+    if (actor.actor.worker_account) {
       const workerAttendanceFlag =
         process.env.WORKER_PORTAL_ATTENDANCE_ENABLED?.trim().toLowerCase();
       return {
         capabilities: [],
         scopes: [],
         worker_account: {
-          ...(workerAccount.account_state !== undefined
-            ? { account_state: workerAccount.account_state }
-            : {}),
-          must_change_password:
-            Boolean(workerAccount.must_change_password) ||
-            workerAccount.account_state === "ACTIVE_MUST_CHANGE_PASSWORD",
+          account_state: actor.actor.worker_account.account_state,
+          must_change_password: actor.actor.worker_account.must_change_password,
         },
         workerAttendanceEnabled:
           workerAttendanceFlag === "true" || workerAttendanceFlag === "1",

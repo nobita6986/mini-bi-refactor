@@ -13,6 +13,7 @@ import {
   resolvePostLoginDestination,
   type PostLoginActorInput,
 } from "@/lib/auth/auth-ui";
+import { normalizeWorkerLoginCccd } from "@/lib/worker-portal/ui-helpers";
 
 type LoginMode = "hrp" | "partner" | "worker";
 
@@ -43,12 +44,16 @@ export function LoginForm({
     setBusy(true);
     setError(null);
     try {
+      const submittedIdentifier =
+        loginMode === "worker"
+          ? normalizeWorkerLoginCccd(identifier) ?? identifier.trim()
+          : identifier.trim();
       const response = await fetch("/api/auth/login", {
         method: "POST",
         credentials: "same-origin",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          email: identifier.trim(),
+          email: submittedIdentifier,
           password,
           login_mode: loginMode,
         }),

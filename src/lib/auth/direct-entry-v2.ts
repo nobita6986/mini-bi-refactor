@@ -39,6 +39,8 @@ export const CAPABILITIES = [
   "duplicate_cccd_withdraw",
   "worker_edit_history_view",
   "bulletin_manage",
+  "worker_account_provision",
+  "vendor_account_provision",
 ] as const;
 
 export type Capability = (typeof CAPABILITIES)[number];
@@ -148,6 +150,19 @@ export type PartnerActorContext = {
   password_changed_at: string | null;
 };
 
+export type WorkerAccountState = "PROVISIONING" | "ACTIVE" | "LOCKED";
+
+export type WorkerActorContext = {
+  worker_account_id: string;
+  cccd_masked: string;
+  cccd_last4: string;
+  account_state: WorkerAccountState;
+  activated_at: string | null;
+  must_change_password: boolean;
+  password_changed_at: string | null;
+  verified_episode_count: number;
+};
+
 export type DirectEntryActor = {
   auth_subject: string;
   app_user_id: string;
@@ -162,6 +177,7 @@ export type DirectEntryActor = {
   self_recruiter_suggestion: string | null;
   allowed_worker_tabs?: readonly WorkerOperationsTabId[];
   partner_account?: PartnerActorContext;
+  worker_account?: WorkerActorContext;
   session: {
     provider: "supabase";
     verification: "getUser";
@@ -194,6 +210,7 @@ export type ActorAuthorizationRecord = {
   effective_grants?: unknown;
   assigned_roles?: unknown;
   partner_account?: unknown;
+  worker_account?: unknown;
 };
 
 export type PartnerSessionVerificationResult =
@@ -203,12 +220,38 @@ export type PartnerSessionVerificationResult =
       reason: "UNAUTHENTICATED" | "ACTOR_PENDING_ACTIVATION" | "ACTOR_DISABLED";
     };
 
+export type WorkerSessionVerificationResult =
+  | { ok: true }
+  | {
+      ok: false;
+      reason: "UNAUTHENTICATED" | "ACTOR_DISABLED";
+    };
+
+export type WorkerLoginIdentifierResult =
+  | {
+      ok: true;
+      internal_login_code: string;
+      account_state: WorkerAccountState;
+      enabled: boolean;
+    }
+  | {
+      ok: false;
+      reason: "NOT_FOUND" | "LOCKED" | "UNAVAILABLE";
+    };
+
 export type ActorRepository = {
   loadByAuthSubject(authSubject: string, at: string): Promise<unknown>;
   verifyPartnerSession?(
     authSubject: string,
     sessionId: string,
   ): Promise<PartnerSessionVerificationResult>;
+  verifyWorkerSession?(
+    authSubject: string,
+    sessionId: string,
+  ): Promise<WorkerSessionVerificationResult>;
+  resolveWorkerLoginIdentifier?(
+    cccdNormalized: string,
+  ): Promise<WorkerLoginIdentifierResult>;
 };
 
 export type ActorResolution =
@@ -326,6 +369,8 @@ const REQUIRED_SCOPE_KIND: Partial<Record<AuthorizationAction, ScopeKind>> = {
   report_form_manage: "all",
   vendor_finance_view: "all",
   vendor_finance_record: "all",
+  worker_account_provision: "all",
+  vendor_account_provision: "all",
 };
 const FORBIDDEN_CLIENT_FIELDS = new Set([
   "authsubject",
@@ -603,6 +648,47 @@ async function resolveActorInternal(input: {
     ? normalizePartnerActorContext(rawPartnerAccount)
     : undefined;
 
+  const rawWorkerAccount = (record as Record<string, unknown>).worker_account;
+  const workerAccount = isWorkerActorContext(rawWorkerAccount)
+    ? normalizeWorkerActorContext(rawWorkerAccount)
+    : undefined;
+
+  if (partnerAccount && workerAccount) {
+    return { ok: false, reason: "ACTOR_REPOSITORY_INVALID" };
+  }
+
+  if (workerAccount) {
+    if (
+      resolvedCapabilities.length > 0 ||
+      (record.team_scope_grants as unknown[]).length > 0 ||
+      (record.all_scope_grants as unknown[]).length > 0 ||
+      (effectiveGrants !== undefined && effectiveGrants.length > 0)
+    ) {
+      return { ok: false, reason: "ACTOR_REPOSITORY_INVALID" };
+    }
+    if (workerAccount.account_state !== "ACTIVE") {
+      return { ok: false, reason: "ACTOR_DISABLED" };
+    }
+    if (typeof input.repository.verifyWorkerSession !== "function") {
+      return { ok: false, reason: "UNAUTHENTICATED" };
+    }
+    const resolvedSessionId = await resolveSessionIdFromIdentity(input.session);
+    if (resolvedSessionId === null) {
+      return { ok: false, reason: "UNAUTHENTICATED" };
+    }
+    try {
+      const sessionCheck = await input.repository.verifyWorkerSession(
+        input.session.auth_subject,
+        resolvedSessionId,
+      );
+      if (!sessionCheck.ok) {
+        return { ok: false, reason: sessionCheck.reason };
+      }
+    } catch {
+      return { ok: false, reason: "UNAUTHENTICATED" };
+    }
+  }
+
   if (partnerAccount) {
     if (
       partnerAccount.account_state === "PENDING_ACTIVATION" ||
@@ -614,19 +700,7 @@ async function resolveActorInternal(input: {
     if (typeof input.repository.verifyPartnerSession !== "function") {
       return { ok: false, reason: "UNAUTHENTICATED" };
     }
-    let resolvedSessionId: string | null =
-      typeof input.session.session_id === "string" && UUID.test(input.session.session_id)
-        ? input.session.session_id
-        : null;
-    if (resolvedSessionId === null && typeof input.session.read_session_id === "function") {
-      try {
-        const candidate = await input.session.read_session_id();
-        resolvedSessionId =
-          typeof candidate === "string" && UUID.test(candidate) ? candidate : null;
-      } catch {
-        resolvedSessionId = null;
-      }
-    }
+    const resolvedSessionId = await resolveSessionIdFromIdentity(input.session);
     if (resolvedSessionId === null) {
       return { ok: false, reason: "UNAUTHENTICATED" };
     }
@@ -667,6 +741,9 @@ async function resolveActorInternal(input: {
         : {}),
       ...(partnerAccount !== undefined
         ? { partner_account: partnerAccount }
+        : {}),
+      ...(workerAccount !== undefined
+        ? { worker_account: workerAccount }
         : {}),
       session: {
         provider: "supabase",
@@ -826,6 +903,78 @@ function normalizePartnerActorContext(value: PartnerActorContext): PartnerActorC
   };
 }
 
+const WORKER_ACCOUNT_STATES = new Set<WorkerAccountState>([
+  "PROVISIONING",
+  "ACTIVE",
+  "LOCKED",
+]);
+
+async function resolveSessionIdFromIdentity(session: SessionIdentity): Promise<string | null> {
+  let resolvedSessionId: string | null =
+    typeof session.session_id === "string" && UUID.test(session.session_id)
+      ? session.session_id
+      : null;
+  if (resolvedSessionId === null && typeof session.read_session_id === "function") {
+    try {
+      const candidate = await session.read_session_id();
+      resolvedSessionId =
+        typeof candidate === "string" && UUID.test(candidate) ? candidate : null;
+    } catch {
+      resolvedSessionId = null;
+    }
+  }
+  return resolvedSessionId;
+}
+
+function isWorkerActorContext(value: unknown): value is WorkerActorContext {
+  if (!isRecord(value)) return false;
+  if (!UUID.test(String(value.worker_account_id))) return false;
+  if (
+    typeof value.cccd_masked !== "string" ||
+    value.cccd_masked.trim().length < 4 ||
+    value.cccd_masked.trim().length > 32 ||
+    !value.cccd_masked.includes("*") ||
+    /^[0-9]{12}$/.test(value.cccd_masked.trim())
+  ) {
+    return false;
+  }
+  if (typeof value.cccd_last4 !== "string" || !/^[0-9]{4}$/.test(value.cccd_last4)) {
+    return false;
+  }
+  if (
+    typeof value.account_state !== "string" ||
+    !WORKER_ACCOUNT_STATES.has(value.account_state as WorkerAccountState)
+  ) {
+    return false;
+  }
+  if (value.activated_at !== null && typeof value.activated_at !== "string") return false;
+  if (typeof value.must_change_password !== "boolean") return false;
+  if (value.password_changed_at !== null && typeof value.password_changed_at !== "string") {
+    return false;
+  }
+  if (
+    typeof value.verified_episode_count !== "number" ||
+    !Number.isInteger(value.verified_episode_count) ||
+    value.verified_episode_count < 0
+  ) {
+    return false;
+  }
+  return true;
+}
+
+function normalizeWorkerActorContext(value: WorkerActorContext): WorkerActorContext {
+  return {
+    worker_account_id: value.worker_account_id,
+    cccd_masked: value.cccd_masked.trim(),
+    cccd_last4: value.cccd_last4,
+    account_state: value.account_state,
+    activated_at: value.activated_at,
+    must_change_password: value.must_change_password,
+    password_changed_at: value.password_changed_at,
+    verified_episode_count: value.verified_episode_count,
+  };
+}
+
 function isValidAuthorizationRecord(
   value: unknown,
 ): value is ActorAuthorizationRecord & {
@@ -845,6 +994,13 @@ function isValidAuthorizationRecord(
     rawRecord.partner_account !== undefined &&
     rawRecord.partner_account !== null &&
     !isPartnerActorContext(rawRecord.partner_account)
+  ) {
+    return false;
+  }
+  if (
+    rawRecord.worker_account !== undefined &&
+    rawRecord.worker_account !== null &&
+    !isWorkerActorContext(rawRecord.worker_account)
   ) {
     return false;
   }
@@ -1047,6 +1203,8 @@ const PAIRED_CAPABILITY_ALLOWED_SCOPE_KINDS: Readonly<
   duplicate_cccd_withdraw: ["ALL"],
   worker_edit_history_view: ["ALL"],
   bulletin_manage: ["ALL"],
+  worker_account_provision: ["ALL"],
+  vendor_account_provision: ["ALL"],
 };
 
 /**

@@ -10,9 +10,11 @@ import { newIdempotencyKey } from "../direct-entry/project-operations-model.ts";
 import { isUuid } from "../http/direct-entry-api-guard.ts";
 import {
   CAPABILITY_BUSINESS_DESCRIPTORS,
+  COUPLED_PROVISIONING_CAPABILITIES,
   DEPARTMENT_GROUP_ALLOWED_CAPABILITIES,
   MODULE_ROLE_BUSINESS_DESCRIPTORS,
   TEAM_GROUP_ALLOWED_CAPABILITIES,
+  toggleCoupledCapabilities,
   type AccountGroupMembershipItem,
   type AccountGroupsResponse,
   type AccountResourceAssignmentItem,
@@ -29,9 +31,11 @@ import {
 
 export {
   CAPABILITY_BUSINESS_DESCRIPTORS,
+  COUPLED_PROVISIONING_CAPABILITIES,
   DEPARTMENT_GROUP_ALLOWED_CAPABILITIES,
   MODULE_ROLE_BUSINESS_DESCRIPTORS,
   TEAM_GROUP_ALLOWED_CAPABILITIES,
+  toggleCoupledCapabilities,
   type AccountGroupMembershipItem,
   type AccountGroupsResponse,
   type AccountResourceAssignmentItem,

@@ -26,6 +26,7 @@ import {
   suggestGroupCodeFromName,
   summarizeGroupBusinessActions,
   TEAM_GROUP_ALLOWED_CAPABILITIES,
+  toggleCoupledCapabilities,
   type Capability,
   type PermissionGroupModuleRole,
   type PermissionGroupSummary,
@@ -411,9 +412,7 @@ export function PermissionGroupsManager() {
   };
 
   const toggleCapability = (cap: Capability) => {
-    setSelectedCaps((prev) =>
-      prev.includes(cap) ? prev.filter((item) => item !== cap) : [...prev, cap],
-    );
+    setSelectedCaps((prev) => toggleCoupledCapabilities(prev, cap));
   };
 
   const toggleModuleRole = (role: PermissionGroupModuleRole) => {

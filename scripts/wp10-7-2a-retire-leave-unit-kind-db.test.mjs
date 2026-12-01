@@ -1815,8 +1815,8 @@ test("WP10-7 Slice 2A (PG18): Retire live dependencies on leave_employee_profile
     ]);
     assert.equal(itBalAfterApprove.balance.unit_kind, "IT");
     assert.equal(itBalAfterApprove.balance.pending_annual_units, 0);
-    assert.equal(itBalAfterApprove.balance.reserved_units, 0);
-    assert.equal(itBalAfterApprove.balance.consumed_units, 1);
+    assert.equal(itBalAfterApprove.balance.reserved_units, dates.d1 > dates.today_vn ? 1 : 0);
+    assert.equal(itBalAfterApprove.balance.consumed_units, dates.d1 > dates.today_vn ? 0 : 1);
     assert.equal(
       itBalAfterApprove.balance.available_units,
       itBalBeforeApprove.balance.available_units - 1,

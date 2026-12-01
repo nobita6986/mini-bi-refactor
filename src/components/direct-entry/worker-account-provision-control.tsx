@@ -1,36 +1,34 @@
 "use client";
 
-import { useEffect, useId, useState, type FormEvent } from "react";
-import { RefreshCw, UserPlus } from "lucide-react";
+import { useEffect, useId, useState } from "react";
+import { CheckCircle2, Lock, RefreshCw, ShieldAlert, UserPlus } from "lucide-react";
 
 import { Alert } from "@/components/ui/alert";
 import { StatusBadge, type BadgeTone } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { FormDialog } from "@/components/ui/form-dialog";
 import { useNotify } from "@/components/ui/notify-provider";
 import { newIdempotencyKey } from "@/lib/direct-entry/project-operations-model";
 import {
   fetchWorkerProvisionStatus,
   submitWorkerAccountProvision,
+  type WorkerAccountState,
+  type WorkerEntryAccountStatusDto,
   type WorkerPortalClientResult,
+  type WorkerProvisionResponseDto,
 } from "@/lib/worker-portal/client";
 import {
-  maskWorkerCccd,
+  describeReconciliationReason,
+  maskWorkerCccdClient,
   sanitizeWorkerSensitiveText,
-  type WorkerAccountState,
-  type WorkerEntryProvisionStatus,
-  type WorkerProvisionResult,
-  type WorkerVerificationSummary,
-} from "@/lib/worker-portal/contract";
+} from "@/lib/worker-portal/ui-helpers";
 import styles from "./direct-entry-shell.module.css";
 
-const WORKER_ACCOUNT_STATE_META: Readonly<
+const ACCOUNT_STATE_BADGES: Readonly<
   Record<WorkerAccountState, { readonly label: string; readonly tone: BadgeTone }>
 > = Object.freeze({
-  UNPROVISIONED: { label: "Chưa cấp tài khoản", tone: "neutral" },
-  ACTIVE_MUST_CHANGE_PASSWORD: { label: "Chờ đổi mật khẩu", tone: "info" },
+  PROVISIONING: { label: "Đang khởi tạo", tone: "info" },
   ACTIVE: { label: "Đang hoạt động", tone: "success" },
-  SUSPENDED: { label: "Tạm khóa", tone: "danger" },
+  LOCKED: { label: "Đã khóa", tone: "danger" },
 });
 
 type LoadState =
@@ -39,28 +37,30 @@ type LoadState =
   | { kind: "forbidden"; message: string }
   | { kind: "session_expired"; message: string }
   | { kind: "error"; message: string }
-  | { kind: "ready"; status: WorkerEntryProvisionStatus };
+  | { kind: "ready"; status: WorkerEntryAccountStatusDto };
 
-type DialogState =
-  | { kind: "confirm"; idempotencyKey: string }
-  | { kind: "result"; result: WorkerProvisionResult };
-
-export function maskWorkerPhone(value: string | null | undefined): string | null {
-  if (typeof value !== "string") return null;
-  const digits = value.replace(/[^0-9]/g, "");
-  if (digits.length < 4) return null;
-  return `••••••${digits.slice(-4)}`;
-}
-
-function formatVerificationDate(value: string | null | undefined): string {
-  if (!value || value.trim() === "") return "Chưa khai báo";
-  const iso = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value.trim());
-  if (iso) return `${iso[3]}/${iso[2]}/${iso[1]}`;
-  return sanitizeWorkerSensitiveText(value);
-}
+type InlineNotice =
+  | {
+      kind: "success";
+      result: WorkerProvisionResponseDto;
+    }
+  | {
+      kind: "stale_profile";
+      message: string;
+      currentVersion?: number;
+    }
+  | {
+      kind: "reconciliation";
+      message: string;
+      reasons: string[];
+    }
+  | {
+      kind: "error";
+      message: string;
+    };
 
 function mapStatusLoadResult(
-  res: WorkerPortalClientResult<WorkerEntryProvisionStatus>,
+  res: WorkerPortalClientResult<WorkerEntryAccountStatusDto>,
 ): LoadState {
   if (res.ok) {
     return { kind: "ready", status: res.data };
@@ -71,65 +71,33 @@ function mapStatusLoadResult(
     case "forbidden":
       return { kind: "forbidden", message: sanitizeWorkerSensitiveText(res.message) };
     case "session_expired":
-      return { kind: "session_expired", message: sanitizeWorkerSensitiveText(res.message) };
+      return {
+        kind: "session_expired",
+        message: sanitizeWorkerSensitiveText(res.message),
+      };
     default:
       return { kind: "error", message: sanitizeWorkerSensitiveText(res.message) };
   }
 }
 
-function resolveVerificationSummary(
-  statusSummary: WorkerVerificationSummary | undefined,
-  fallbackSummary: WorkerVerificationSummary,
-): WorkerVerificationSummary {
-  const displayName =
-    statusSummary?.display_name?.trim() || fallbackSummary.display_name || "Chưa khai báo";
-  const employeeCode =
-    statusSummary?.employee_code?.trim() || fallbackSummary.employee_code || "Chưa khai báo";
-  const projectDisplay =
-    statusSummary?.project_display?.trim() || fallbackSummary.project_display || "Chưa khai báo";
-  const firstWorkDate =
-    statusSummary?.first_work_date?.trim() || fallbackSummary.first_work_date || "";
-  const dateOfBirth = statusSummary?.date_of_birth ?? fallbackSummary.date_of_birth ?? null;
-  const maskedPhone =
-    maskWorkerPhone(statusSummary?.masked_phone) ?? maskWorkerPhone(fallbackSummary.masked_phone);
-  const maskedCccd =
-    maskWorkerCccd(statusSummary?.masked_cccd) ?? maskWorkerCccd(fallbackSummary.masked_cccd);
-
-  return {
-    display_name: sanitizeWorkerSensitiveText(displayName),
-    employee_code: sanitizeWorkerSensitiveText(employeeCode),
-    project_display: sanitizeWorkerSensitiveText(projectDisplay),
-    date_of_birth: dateOfBirth,
-    masked_phone: maskedPhone,
-    masked_cccd: maskedCccd,
-    first_work_date: firstWorkDate,
-  };
-}
-
 export type WorkerAccountProvisionControlProps = {
   entryId: string;
   entryVersion: number;
-  fallbackSummary: WorkerVerificationSummary;
   onReloadProfile: () => void;
 };
 
 export function WorkerAccountProvisionControl({
   entryId,
   entryVersion,
-  fallbackSummary,
   onReloadProfile,
 }: WorkerAccountProvisionControlProps) {
   const notify = useNotify();
   const sectionTitleId = useId();
-  const checkboxId = useId();
 
   const [loadState, setLoadState] = useState<LoadState>({ kind: "loading" });
   const [refreshTick, setRefreshTick] = useState(0);
-  const [dialog, setDialog] = useState<DialogState | null>(null);
-  const [cccdVerified, setCccdVerified] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-  const [submitError, setSubmitError] = useState<string | null>(null);
-  const [staleConflict, setStaleConflict] = useState(false);
+  const [notice, setNotice] = useState<InlineNotice | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -142,91 +110,108 @@ export function WorkerAccountProvisionControl({
     };
   }, [entryId, entryVersion, refreshTick]);
 
-  if (loadState.kind === "disabled" && dialog === null) {
+  if (loadState.kind === "disabled" && notice === null) {
     return null;
   }
 
-  function closeDialog() {
+  async function handleDirectProvision(expectedVersion: number, isLinkingExisting: boolean) {
     if (submitting) return;
-    setDialog(null);
-    setCccdVerified(false);
-    setSubmitError(null);
-    setStaleConflict(false);
-  }
-
-  function openConfirmDialog() {
-    setCccdVerified(false);
-    setSubmitError(null);
-    setStaleConflict(false);
-    setDialog({ kind: "confirm", idempotencyKey: newIdempotencyKey() });
-  }
-
-  function handleReloadProfile() {
-    setDialog(null);
-    setCccdVerified(false);
-    setSubmitError(null);
-    setStaleConflict(false);
-    onReloadProfile();
-  }
-
-  async function handleConfirmSubmit(event: FormEvent) {
-    event.preventDefault();
-    if (submitting || !cccdVerified || staleConflict) return;
-    if (loadState.kind !== "ready" || dialog?.kind !== "confirm") return;
-
     setSubmitting(true);
-    setSubmitError(null);
+    setNotice(null);
 
-    const expectedVersion = loadState.status.entry_version ?? entryVersion;
     const res = await submitWorkerAccountProvision(entryId, {
       expected_entry_version: expectedVersion,
-      cccd_verified: true,
-      idempotency_key: dialog.idempotencyKey,
+      cccd_confirmed: true,
+      reason: null,
+      idempotency_key: newIdempotencyKey(),
     });
 
     setSubmitting(false);
 
     if (res.ok) {
-      notify.success({ title: "Đã tạo tài khoản NLĐ" });
-      setCccdVerified(false);
-      setStaleConflict(false);
-      setSubmitError(null);
-      setDialog({ kind: "result", result: res.data });
-      setLoadState((prev) =>
-        prev.kind === "ready"
-          ? {
-              kind: "ready",
-              status: {
-                ...prev.status,
-                eligibility: "ALREADY_PROVISIONED",
-                account_state: res.data.account_state,
-                masked_cccd: res.data.masked_cccd,
-                has_account: true,
-                can_provision: false,
-              },
-            }
-          : prev,
-      );
+      const toastTitle =
+        res.data.mode === "ALREADY_ACTIVE" || isLinkingExisting
+          ? "Đã gắn đợt làm việc vào tài khoản NLĐ"
+          : "Đã tạo tài khoản NLĐ";
+      notify.success({ title: toastTitle });
+      setNotice({ kind: "success", result: res.data });
+      setRefreshTick((value) => value + 1);
       return;
     }
 
     if (res.kind === "stale_profile") {
-      setCccdVerified(false);
-      setStaleConflict(true);
-      setSubmitError(null);
-      setDialog({ kind: "confirm", idempotencyKey: newIdempotencyKey() });
+      setNotice({
+        kind: "stale_profile",
+        message: sanitizeWorkerSensitiveText(res.message),
+        ...(res.current_version !== undefined
+          ? { currentVersion: res.current_version }
+          : {}),
+      });
       return;
     }
 
+    if (res.kind === "reconciliation_required") {
+      setNotice({
+        kind: "reconciliation",
+        message: sanitizeWorkerSensitiveText(res.message),
+        reasons: res.reasons,
+      });
+      setRefreshTick((value) => value + 1);
+      return;
+    }
+
+    if (
+      res.kind === "already_provisioned" ||
+      res.kind === "account_locked"
+    ) {
+      setRefreshTick((value) => value + 1);
+    }
+
     const safeMessage = sanitizeWorkerSensitiveText(res.message);
-    setSubmitError(safeMessage);
+    setNotice({ kind: "error", message: safeMessage });
     notify.error({ title: safeMessage });
   }
 
+  function handleReloadProfileClick() {
+    setNotice(null);
+    onReloadProfile();
+  }
+
   const activeStatus = loadState.kind === "ready" ? loadState.status : null;
-  const summary = resolveVerificationSummary(activeStatus?.verification_summary, fallbackSummary);
-  const safeStatusMaskedCccd =
-    maskWorkerCccd(activeStatus?.masked_cccd) ?? summary.masked_cccd;
+  const safeMaskedCccd = activeStatus
+    ? maskWorkerCccdClient(
+        activeStatus.existing_account?.cccd_masked ?? activeStatus.cccd_masked,
+      )
+    : null;
+  const missingOrInvalidCccd = Boolean(
+    activeStatus &&
+      (!activeStatus.cccd_valid ||
+        activeStatus.reconciliation_reasons.includes("MISSING_CCCD") ||
+        activeStatus.reconciliation_reasons.includes("INVALID_CCCD")),
+  );
+  const existingAccount = activeStatus?.existing_account ?? null;
+  const isLocked = existingAccount?.account_state === "LOCKED";
+  const isAlreadyLinked = Boolean(
+    activeStatus &&
+      activeStatus.ui_state === "ALREADY_CREATED" &&
+      activeStatus.entry_linked,
+  );
+  const isAlreadyCreatedUnlinkedActive = Boolean(
+    activeStatus &&
+      activeStatus.ui_state === "ALREADY_CREATED" &&
+      !activeStatus.entry_linked &&
+      existingAccount?.account_state === "ACTIVE",
+  );
+  const isNotCreatedEligible = Boolean(
+    activeStatus &&
+      activeStatus.ui_state === "NOT_CREATED" &&
+      activeStatus.cccd_valid,
+  );
+  const isNeedsReconciliation = Boolean(
+    activeStatus &&
+      activeStatus.ui_state === "NEEDS_RECONCILIATION" &&
+      !missingOrInvalidCccd,
+  );
 
   return (
     <section
@@ -252,7 +237,7 @@ export function WorkerAccountProvisionControl({
             </StatusBadge>
           </div>
           <Alert tone="warning" title="Không đủ quyền thao tác tài khoản NLĐ">
-            <p>Người xem hiện tại không đủ quyền tạo tài khoản NLĐ.</p>
+            <p>Người xem hiện tại không đủ quyền tạo hoặc xem tài khoản NLĐ.</p>
           </Alert>
         </div>
       ) : null}
@@ -275,6 +260,7 @@ export function WorkerAccountProvisionControl({
               size="sm"
               onClick={() => {
                 setLoadState({ kind: "loading" });
+                setNotice(null);
                 setRefreshTick((value) => value + 1);
               }}
             >
@@ -287,323 +273,296 @@ export function WorkerAccountProvisionControl({
 
       {activeStatus ? (
         <div className="space-y-3">
-          {activeStatus.eligibility === "ELIGIBLE" ? (
-            <>
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex flex-wrap items-center gap-2">
-                  <StatusBadge tone="neutral" dot>
-                    Chưa cấp tài khoản
-                  </StatusBadge>
-                  {safeStatusMaskedCccd ? (
-                    <span className="font-mono text-xs text-muted">
-                      CCCD: {safeStatusMaskedCccd}
-                    </span>
-                  ) : null}
-                </div>
-                <Button
-                  type="button"
-                  variant="primary"
-                  size="sm"
-                  disabled={!activeStatus.can_provision}
-                  onClick={openConfirmDialog}
-                >
-                  <UserPlus aria-hidden className="h-3.5 w-3.5" />
-                  Tạo tài khoản NLĐ
-                </Button>
+          {missingOrInvalidCccd ? (
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <StatusBadge tone="warning" dot>
+                  Thiếu CCCD hợp lệ
+                </StatusBadge>
               </div>
-              <p className={styles.documentStatus}>
-                Đối chiếu thông tin CCCD của NLĐ trước khi cấp tài khoản đăng nhập Cổng NLĐ.
-              </p>
-            </>
+              <Alert tone="warning" title="Hồ sơ thiếu số CCCD 12 chữ số hợp lệ">
+                <p>
+                  Cần cập nhật đủ 12 số CCCD hợp lệ trên hồ sơ trước khi cấp tài khoản Cổng NLĐ.
+                </p>
+                {activeStatus.reconciliation_reasons.length > 0 ? (
+                  <ul className="mt-1.5 list-disc space-y-0.5 pl-4 text-xs">
+                    {activeStatus.reconciliation_reasons.map((reason) => (
+                      <li key={reason}>{describeReconciliationReason(reason)}</li>
+                    ))}
+                  </ul>
+                ) : null}
+              </Alert>
+            </div>
           ) : null}
 
-          {activeStatus.eligibility === "ALREADY_PROVISIONED" ? (
-            <div className="space-y-1.5">
+          {isNeedsReconciliation ? (
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <StatusBadge tone="danger" dot>
+                  Cần đối soát hồ sơ
+                </StatusBadge>
+                {safeMaskedCccd ? (
+                  <span className="font-mono text-xs text-muted">
+                    CCCD: {safeMaskedCccd}
+                  </span>
+                ) : null}
+              </div>
+              <Alert tone="warning" role="alert" title="Hồ sơ cần đối soát trước khi cấp tài khoản">
+                <ul className="list-disc space-y-0.5 pl-4 text-xs">
+                  {activeStatus.reconciliation_reasons.map((reason) => (
+                    <li key={reason}>{describeReconciliationReason(reason)}</li>
+                  ))}
+                </ul>
+              </Alert>
+            </div>
+          ) : null}
+
+          {!missingOrInvalidCccd && !isNeedsReconciliation && isLocked && existingAccount ? (
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <StatusBadge tone="danger" dot>
+                  <Lock className="h-3 w-3" aria-hidden />
+                  Đã khóa
+                </StatusBadge>
+                {safeMaskedCccd ? (
+                  <span className="font-mono text-xs text-muted">
+                    CCCD: {safeMaskedCccd}
+                  </span>
+                ) : null}
+              </div>
+              <Alert tone="error" role="alert" title="Tài khoản NLĐ đang bị khóa">
+                <p>
+                  {existingAccount.lock_reason
+                    ? `Lý do khóa: ${existingAccount.lock_reason}`
+                    : "Tài khoản gắn với CCCD này hiện đang bị khóa. Liên hệ quản trị viên để mở khóa."}
+                </p>
+              </Alert>
+            </div>
+          ) : null}
+
+          {!missingOrInvalidCccd && !isNeedsReconciliation && !isLocked && isAlreadyLinked && existingAccount ? (
+            <div className="space-y-2" data-testid="worker-account-already-created">
               <div className="flex flex-wrap items-center gap-2">
                 <StatusBadge
-                  tone={WORKER_ACCOUNT_STATE_META[activeStatus.account_state].tone}
+                  tone={ACCOUNT_STATE_BADGES[existingAccount.account_state].tone}
                   dot
                 >
-                  {WORKER_ACCOUNT_STATE_META[activeStatus.account_state].label}
+                  {ACCOUNT_STATE_BADGES[existingAccount.account_state].label}
                 </StatusBadge>
-                {safeStatusMaskedCccd ? (
+                <StatusBadge tone="success">Đã có tài khoản &amp; đã gắn đợt</StatusBadge>
+                {safeMaskedCccd ? (
                   <span className="font-mono text-xs text-muted">
-                    CCCD: {safeStatusMaskedCccd}
+                    CCCD: {safeMaskedCccd}
                   </span>
                 ) : null}
               </div>
               <p className={styles.documentStatus}>
-                Tài khoản đã được cấp. NLĐ đăng nhập tại màn hình{" "}
-                <span className="font-mono font-medium">/login</span> (mục NLĐ) bằng Số CCCD 12 số.
+                Tài khoản NLĐ của{" "}
+                <strong className="font-medium text-foreground">
+                  {sanitizeWorkerSensitiveText(existingAccount.display_name)}
+                </strong>{" "}
+                đã gắn {existingAccount.verified_episode_count} đợt làm việc xác minh. NLĐ đăng
+                nhập tại <span className="font-mono font-medium">/login</span> (mục{" "}
+                <strong>NLĐ</strong>) bằng Số CCCD 12 số.
               </p>
             </div>
           ) : null}
 
-          {activeStatus.eligibility === "MISSING_CCCD" ? (
-            <div className="space-y-2.5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <StatusBadge tone="warning" dot>
-                  Thiếu CCCD hợp lệ
-                </StatusBadge>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  disabled
-                  title="Hồ sơ thiếu số CCCD hợp lệ"
-                >
-                  <UserPlus aria-hidden className="h-3.5 w-3.5" />
-                  Tạo tài khoản NLĐ
-                </Button>
-              </div>
-              <Alert tone="warning" title="Hồ sơ thiếu CCCD hợp lệ">
-                <p>
-                  Hồ sơ chưa có số CCCD 12 chữ số hợp lệ nên chưa thể tạo tài khoản NLĐ. Vui lòng cập nhật CCCD trước khi tiếp tục.
-                </p>
-              </Alert>
-            </div>
-          ) : null}
-
-          {activeStatus.eligibility === "CONFLICT_REVIEW_REQUIRED" ? (
-            <div className="space-y-2.5">
+          {!missingOrInvalidCccd &&
+          !isNeedsReconciliation &&
+          !isLocked &&
+          isAlreadyCreatedUnlinkedActive &&
+          existingAccount ? (
+            <div className="space-y-2.5" data-testid="worker-account-unlinked-existing">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-2">
-                  <StatusBadge tone="danger" dot>
-                    Cần đối soát trùng CCCD
+                  <StatusBadge tone="info" dot>
+                    Đã có tài khoản NLĐ
                   </StatusBadge>
-                  {safeStatusMaskedCccd ? (
+                  {safeMaskedCccd ? (
                     <span className="font-mono text-xs text-muted">
-                      CCCD: {safeStatusMaskedCccd}
+                      CCCD: {safeMaskedCccd}
                     </span>
                   ) : null}
                 </div>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  disabled
-                  title="Hồ sơ cần đối soát trùng/mâu thuẫn CCCD trước khi cấp tài khoản"
-                >
-                  <UserPlus aria-hidden className="h-3.5 w-3.5" />
-                  Tạo tài khoản NLĐ
-                </Button>
+                {activeStatus.can_provision ? (
+                  <Button
+                    type="button"
+                    variant="primary"
+                    size="sm"
+                    disabled={submitting}
+                    onClick={() =>
+                      void handleDirectProvision(activeStatus.entry_version, true)
+                    }
+                  >
+                    <UserPlus aria-hidden className="h-3.5 w-3.5" />
+                    {submitting
+                      ? "Đang gắn đợt…"
+                      : "Gắn đợt này vào tài khoản NLĐ"}
+                  </Button>
+                ) : null}
               </div>
-              <Alert tone="warning" role="alert" title="Hồ sơ cần đối soát trùng/mâu thuẫn CCCD">
-                <p>
-                  {activeStatus.conflict_reason
-                    ? sanitizeWorkerSensitiveText(activeStatus.conflict_reason)
-                    : "Hồ sơ đang có dấu hiệu trùng hoặc mâu thuẫn CCCD với hồ sơ khác. Không cho phép tạo tài khoản để tránh gộp nhầm người."}
+              {activeStatus.can_provision ? (
+                <p className={styles.documentStatus}>
+                  CCCD này đã có tài khoản đang hoạt động ({existingAccount.verified_episode_count}{" "}
+                  đợt). Đối chiếu CCCD và bấm để gắn thêm đợt làm việc này vào tài khoản hiện có.
                 </p>
-              </Alert>
+              ) : (
+                <Alert tone="warning" title="Không đủ quyền gắn đợt làm việc">
+                  <p>Người xem hiện tại chỉ được xem, không có quyền cấp/gắn tài khoản NLĐ.</p>
+                </Alert>
+              )}
             </div>
           ) : null}
 
-          {activeStatus.eligibility === "FORBIDDEN" ? (
-            <div className="space-y-2.5">
-              <div className="flex flex-wrap items-center gap-2">
-                <StatusBadge tone="neutral" dot>
-                  Không có quyền
-                </StatusBadge>
-              </div>
-              <Alert tone="warning" title="Không đủ quyền tạo tài khoản NLĐ">
-                <p>Người xem hiện tại không đủ quyền tạo tài khoản NLĐ.</p>
-              </Alert>
+          {!missingOrInvalidCccd && isNotCreatedEligible ? (
+            <div className="space-y-2.5" data-testid="worker-account-not-created">
+              {activeStatus.can_provision ? (
+                <>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <StatusBadge tone="neutral" dot>
+                        Chưa cấp tài khoản
+                      </StatusBadge>
+                      {safeMaskedCccd ? (
+                        <span className="font-mono text-xs text-muted">
+                          CCCD: {safeMaskedCccd}
+                        </span>
+                      ) : null}
+                    </div>
+                    <Button
+                      type="button"
+                      variant="primary"
+                      size="sm"
+                      disabled={submitting}
+                      onClick={() =>
+                        void handleDirectProvision(activeStatus.entry_version, false)
+                      }
+                    >
+                      <UserPlus aria-hidden className="h-3.5 w-3.5" />
+                      {submitting ? "Đang tạo…" : "Tạo tài khoản NLĐ"}
+                    </Button>
+                  </div>
+                  <p className={styles.documentStatus}>
+                    Tự đối chiếu CCCD (hoặc CCCD bản gốc ngoài BI nếu hồ sơ thiếu ảnh) trước khi
+                    bấm <strong>Tạo tài khoản NLĐ</strong>.
+                  </p>
+                </>
+              ) : (
+                <div className="space-y-2">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <StatusBadge tone="neutral" dot>
+                      Không có quyền
+                    </StatusBadge>
+                    {safeMaskedCccd ? (
+                      <span className="font-mono text-xs text-muted">
+                        CCCD: {safeMaskedCccd}
+                      </span>
+                    ) : null}
+                  </div>
+                  <Alert tone="warning" title="Không đủ quyền tạo tài khoản NLĐ">
+                    <p>Người xem hiện tại không đủ quyền tạo tài khoản NLĐ.</p>
+                  </Alert>
+                </div>
+              )}
             </div>
           ) : null}
         </div>
       ) : null}
 
-      <FormDialog
-        open={dialog !== null}
-        onOpenChange={(open) => {
-          if (!open) closeDialog();
-        }}
-        closeDisabled={submitting}
-        contentClassName="!z-[70]"
-        dataTestId="worker-account-provision-dialog"
-        title={
-          dialog?.kind === "result"
-            ? "Đã tạo tài khoản NLĐ"
-            : "Xác nhận tạo tài khoản NLĐ"
-        }
-        description={`${summary.display_name} (${summary.employee_code})`}
-      >
-        {dialog?.kind === "confirm" ? (
-          <form onSubmit={(event) => void handleConfirmSubmit(event)} className="space-y-4">
-            <div className="overflow-hidden rounded-lg border border-border bg-surface-muted/40">
-              <table className="w-full border-collapse text-left text-sm">
-                <caption className="sr-only">Bảng đối chiếu thông tin tạo tài khoản NLĐ</caption>
-                <tbody className="divide-y divide-border">
-                  <tr>
-                    <th scope="row" className="w-36 px-3 py-2 text-xs font-medium text-muted">
-                      Họ tên
-                    </th>
-                    <td className="px-3 py-2 font-medium text-foreground">
-                      {summary.display_name}
-                    </td>
-                  </tr>
-                  <tr>
-                    <th scope="row" className="w-36 px-3 py-2 text-xs font-medium text-muted">
-                      Mã NLĐ
-                    </th>
-                    <td className="px-3 py-2 font-mono text-foreground">
-                      {summary.employee_code}
-                    </td>
-                  </tr>
-                  <tr>
-                    <th scope="row" className="w-36 px-3 py-2 text-xs font-medium text-muted">
-                      Dự án
-                    </th>
-                    <td className="px-3 py-2 text-foreground">
-                      {summary.project_display}
-                    </td>
-                  </tr>
-                  <tr>
-                    <th scope="row" className="w-36 px-3 py-2 text-xs font-medium text-muted">
-                      Ngày sinh
-                    </th>
-                    <td className="px-3 py-2 text-foreground">
-                      {formatVerificationDate(summary.date_of_birth)}
-                    </td>
-                  </tr>
-                  <tr>
-                    <th scope="row" className="w-36 px-3 py-2 text-xs font-medium text-muted">
-                      SĐT
-                    </th>
-                    <td className="px-3 py-2 font-mono text-foreground">
-                      {summary.masked_phone ?? "Chưa khai báo"}
-                    </td>
-                  </tr>
-                  <tr>
-                    <th scope="row" className="w-36 px-3 py-2 text-xs font-medium text-muted">
-                      CCCD
-                    </th>
-                    <td className="px-3 py-2 font-mono font-semibold text-foreground">
-                      {summary.masked_cccd ?? "Chưa khai báo"}
-                    </td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
-
-            <label
-              htmlFor={checkboxId}
-              className="flex cursor-pointer items-center gap-2.5 rounded-lg border border-border bg-surface-muted/50 px-3 py-2.5 text-sm font-medium text-foreground"
-            >
-              <input
-                id={checkboxId}
-                type="checkbox"
-                checked={cccdVerified}
-                aria-required="true"
-                required
-                disabled={submitting}
-                onChange={(event) => setCccdVerified(event.currentTarget.checked)}
-                className="h-4 w-4 accent-[var(--primary)]"
-              />
-              <span>Đã đối chiếu đúng CCCD</span>
-            </label>
-
-            {staleConflict ? (
-              <Alert tone="warning" role="alert" title="Hồ sơ vừa thay đổi">
-                <p>
-                  Hồ sơ vừa thay đổi trong lúc xem. Vui lòng tải lại hồ sơ và đối chiếu lại CCCD.
-                </p>
-                <div className="mt-2">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={handleReloadProfile}
-                  >
-                    <RefreshCw aria-hidden className="h-3.5 w-3.5" />
-                    Tải lại hồ sơ
-                  </Button>
-                </div>
-              </Alert>
-            ) : null}
-
-            {submitError && !staleConflict ? (
-              <Alert tone="error" role="alert" title="Không thể tạo tài khoản NLĐ">
-                <p>{submitError}</p>
-              </Alert>
-            ) : null}
-
-            <div className="flex flex-wrap justify-end gap-2 border-t border-border pt-4">
-              <Button type="button" variant="secondary" disabled={submitting} onClick={closeDialog}>
-                Hủy
-              </Button>
+      {notice?.kind === "stale_profile" ? (
+        <div className="mt-3" data-testid="worker-provision-stale-conflict">
+          <Alert tone="warning" role="alert" title="Hồ sơ vừa thay đổi trong lúc xem">
+            <p>
+              {notice.message}
+              {notice.currentVersion !== undefined
+                ? ` (Phiên bản hiện tại: v${notice.currentVersion}).`
+                : ""}
+            </p>
+            <div className="mt-2.5">
               <Button
-                type="submit"
-                variant="primary"
-                loading={submitting}
-                disabled={!cccdVerified || submitting || staleConflict}
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={handleReloadProfileClick}
               >
-                {submitting ? "Đang tạo tài khoản…" : "Xác nhận tạo tài khoản"}
+                <RefreshCw aria-hidden className="h-3.5 w-3.5" />
+                Tải lại hồ sơ
               </Button>
             </div>
-          </form>
-        ) : dialog?.kind === "result" ? (
-          <div className="space-y-4">
-            <Alert
-              tone="info"
-              title={
-                dialog.result.resumed
-                  ? "Tài khoản NLĐ đã sẵn sàng bàn giao"
-                  : "Đã tạo tài khoản NLĐ thành công"
-              }
-            >
-              <p>
-                Hãy hướng dẫn NLĐ đăng nhập trực tiếp theo các bước dưới đây. Mật khẩu ban đầu được bàn giao theo quy trình nội bộ và không hiển thị trên hệ thống.
+          </Alert>
+        </div>
+      ) : null}
+
+      {notice?.kind === "reconciliation" ? (
+        <div className="mt-3">
+          <Alert tone="warning" role="alert" title="Cần đối soát hồ sơ trước khi tạo">
+            <p>{notice.message}</p>
+            {notice.reasons.length > 0 ? (
+              <ul className="mt-1.5 list-disc space-y-0.5 pl-4 text-xs">
+                {notice.reasons.map((reason) => (
+                  <li key={reason}>{describeReconciliationReason(reason)}</li>
+                ))}
+              </ul>
+            ) : null}
+          </Alert>
+        </div>
+      ) : null}
+
+      {notice?.kind === "error" ? (
+        <div className="mt-3">
+          <Alert tone="error" role="alert" title="Không thể tạo tài khoản NLĐ">
+            <p>{notice.message}</p>
+          </Alert>
+        </div>
+      ) : null}
+
+      {notice?.kind === "success" ? (
+        <div
+          className="mt-3 space-y-2.5 rounded-lg border border-status-success-border bg-status-success-bg p-3 text-sm text-status-success-text"
+          data-testid="worker-provision-handover"
+          role="status"
+        >
+          <div className="flex items-start gap-2">
+            <CheckCircle2 aria-hidden className="mt-0.5 h-4 w-4 shrink-0" />
+            <div className="min-w-0 space-y-1">
+              <p className="font-semibold">
+                {notice.result.mode === "ALREADY_ACTIVE"
+                  ? "Đã gắn đợt làm việc vào tài khoản NLĐ"
+                  : "Đã tạo tài khoản Cổng NLĐ thành công"}
               </p>
-            </Alert>
-
-            <div className="space-y-2 rounded-lg border border-border bg-surface-muted p-3.5 text-sm">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-muted">CCCD đăng nhập</span>
-                <span className="font-mono font-semibold text-foreground">
-                  {maskWorkerCccd(dialog.result.masked_cccd) ?? "••••••••"}
+              <p className="text-xs">
+                Họ tên:{" "}
+                <strong>{sanitizeWorkerSensitiveText(notice.result.display_name)}</strong> ·
+                CCCD:{" "}
+                <span className="font-mono font-medium">
+                  {maskWorkerCccdClient(notice.result.cccd_masked) ?? "********"}
                 </span>
-              </div>
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-muted">Trạng thái tài khoản</span>
-                <StatusBadge
-                  tone={WORKER_ACCOUNT_STATE_META[dialog.result.account_state].tone}
-                  dot
-                >
-                  {WORKER_ACCOUNT_STATE_META[dialog.result.account_state].label}
-                </StatusBadge>
-              </div>
-            </div>
-
-            <div className="space-y-2 rounded-lg border border-border bg-surface p-3.5 text-sm">
-              <p className="font-semibold text-foreground">Hướng dẫn bàn giao cho NLĐ</p>
-              <ol className="list-decimal space-y-1.5 pl-5 text-muted">
-                <li>
-                  Truy cập màn hình <span className="font-mono font-semibold text-foreground">/login</span> và chọn mục{" "}
-                  <span className="font-semibold text-foreground">NLĐ</span>.
-                </li>
-                <li>
-                  Nhập đúng <span className="font-semibold text-foreground">Số CCCD 12 số</span> trên giấy tờ gốc (giữ nguyên kể cả số{" "}
-                  <span className="font-mono font-semibold text-foreground">0</span> đầu).
-                </li>
-                <li>
-                  Đăng nhập bằng mật khẩu ban đầu theo quy trình nội bộ.
-                </li>
-                <li>
-                  Khuyến nghị đổi mật khẩu ngay tại mục{" "}
-                  <span className="font-semibold text-foreground">Tài khoản</span> sau khi đăng nhập.
-                </li>
-              </ol>
-            </div>
-
-            <div className="flex justify-end border-t border-border pt-3">
-              <Button type="button" variant="primary" onClick={closeDialog}>
-                Đóng
-              </Button>
+              </p>
             </div>
           </div>
-        ) : null}
-      </FormDialog>
+          <ol className="list-decimal space-y-1 pl-5 text-xs">
+            <li>
+              Hướng dẫn NLĐ mở màn <span className="font-mono font-medium">/login</span> và
+              chọn mục <strong>NLĐ</strong>.
+            </li>
+            <li>
+              Nhập đủ <strong>12 số CCCD</strong> (giữ nguyên số <span className="font-mono">0</span>{" "}
+              đầu) và mật khẩu bàn giao nội bộ; hệ thống không hiển thị mật khẩu tại đây.
+            </li>
+            <li>
+              Nhắc NLĐ vào mục <strong>Tài khoản</strong> để chủ động đổi mật khẩu riêng khi sử
+              dụng lần đầu.
+            </li>
+          </ol>
+          {notice.result.resumed ? (
+            <p className="flex items-center gap-1.5 text-xs opacity-90">
+              <ShieldAlert aria-hidden className="h-3.5 w-3.5 shrink-0" />
+              Đã khôi phục hoàn tất yêu cầu cấp tài khoản đang chờ trước đó.
+            </p>
+          ) : null}
+        </div>
+      ) : null}
     </section>
   );
 }
