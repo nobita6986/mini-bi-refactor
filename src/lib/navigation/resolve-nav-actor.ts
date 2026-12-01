@@ -44,7 +44,6 @@ import { createVendorFinanceRepository } from "@/lib/vendor-finance/vendor-finan
 import { createAssignmentRepository } from "@/lib/work-reports/assignment-repository";
 import { createSubmissionRepository } from "@/lib/work-reports/submission-repository";
 import type { ActorResolution } from "@/lib/auth/direct-entry-v2";
-import { isWorkerAttendanceEnabled } from "@/lib/worker-portal/feature-flags";
 import {
   changeRequestsNavPredicate,
   hasActiveDepartmentHeadRole,
@@ -315,6 +314,8 @@ export const resolveNavActorForAppShell = cache(
       }
     ).worker_account;
     if (workerAccount) {
+      const workerAttendanceFlag =
+        process.env.WORKER_PORTAL_ATTENDANCE_ENABLED?.trim().toLowerCase();
       return {
         capabilities: [],
         scopes: [],
@@ -326,9 +327,8 @@ export const resolveNavActorForAppShell = cache(
             Boolean(workerAccount.must_change_password) ||
             workerAccount.account_state === "ACTIVE_MUST_CHANGE_PASSWORD",
         },
-        workerAttendanceEnabled: isWorkerAttendanceEnabled(
-          process.env.WORKER_PORTAL_ATTENDANCE_ENABLED,
-        ),
+        workerAttendanceEnabled:
+          workerAttendanceFlag === "true" || workerAttendanceFlag === "1",
       };
     }
     if (actor.actor.partner_account) {
