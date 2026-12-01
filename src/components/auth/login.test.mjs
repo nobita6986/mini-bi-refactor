@@ -11,14 +11,14 @@ const gate = source("./login-gate.tsx");
 const control = source("../app-shell/user-session-control.tsx");
 const page = source("../../app/login/page.tsx");
 
-test("login form: native form, 3 mode buttons (HRP default, Vendor/CTV, NLĐ disabled), single POST", () => {
+test("login form: native form, 3 mode buttons (HRP default, Vendor/CTV, NLĐ gated), single POST", () => {
   assert.match(form, /<form onSubmit=/);
   assert.match(form, /\/api\/auth\/login/);
   assert.match(form, /method: "POST"/);
   assert.equal((form.match(/fetch\(/g) ?? []).length, 1);
   assert.match(form, /useState<LoginMode>\("hrp"\)/);
 
-  // Exact button order on top of the form: HRP -> Vendor/CTV -> NLĐ (disabled)
+  // Exact button order on top of the form: HRP -> Vendor/CTV -> NLĐ
   const hrpIdx = form.indexOf(">\n          HRP\n");
   const partnerIdx = form.indexOf(">\n          Vendor/CTV\n");
   const nldIdx = form.indexOf(">\n          NLĐ\n");
@@ -26,8 +26,14 @@ test("login form: native form, 3 mode buttons (HRP default, Vendor/CTV, NLĐ dis
 
   assert.match(form, /aria-pressed=\{loginMode === "hrp"\}/);
   assert.match(form, /aria-pressed=\{loginMode === "partner"\}/);
-  assert.match(form, /disabled[\s\S]{0,180}aria-disabled="true"[\s\S]{0,180}NLĐ/);
-  assert.match(form, /loginMode === "partner" \? "Mã Vendor\/CTV" : "Mã đăng nhập hoặc Email"/);
+  assert.match(form, /workerPortalEnabled \? loginMode === "worker" : undefined/);
+  assert.match(form, /disabled=\{!workerPortalEnabled \|\| busy\}/);
+  assert.match(form, /aria-disabled=\{!workerPortalEnabled \? "true" : undefined\}/);
+  assert.match(form, /title=\{!workerPortalEnabled \? "Sắp ra mắt" : undefined\}/);
+  assert.match(form, /loginMode === "worker"\s*\?\s*"Số CCCD"/);
+  assert.match(form, /loginMode === "partner"\s*\?\s*"Mã Vendor\/CTV"\s*:\s*"Mã đăng nhập hoặc Email"/);
+  assert.match(form, /inputMode=\{loginMode === "worker" \? "numeric" : "text"\}/);
+  assert.match(form, /placeholder=\{loginMode === "worker" \? "Nhập 12 số CCCD" : undefined\}/);
   assert.match(form, /login_mode: loginMode/);
   assert.match(form, /identifier\.trim\(\)/);
   assert.match(form, /resolvePostLoginDestination/);
@@ -76,8 +82,12 @@ test("session control: logout 204 -> /login, khong gia vo thanh cong, 44px touch
   assert.doesNotMatch(control, /localStorage|sessionStorage/);
 });
 
-test("login page la server page mong + Suspense", () => {
+test("login page la server page mong + Suspense + truyen workerPortalEnabled", () => {
   assert.match(page, /export const metadata/);
   assert.match(page, /<Suspense/);
-  assert.match(page, /<LoginGate \/>/);
+  assert.match(page, /<LoginGate/);
+  assert.match(page, /isWorkerPortalEnabled\(process\.env\.WORKER_PORTAL_ENABLED\)/);
+  assert.match(page, /workerPortalEnabled=\{workerPortalEnabled\}/);
+  assert.match(gate, /workerPortalEnabled = false/);
+  assert.match(gate, /workerPortalEnabled=\{workerPortalEnabled\}/);
 });

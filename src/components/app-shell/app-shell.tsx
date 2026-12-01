@@ -46,6 +46,10 @@ import {
   type NavActorProjection,
 } from "@/lib/navigation/registry-capability";
 import { isDirectEntryUiEnabled } from "@/lib/direct-entry/ui-model";
+import {
+  isWorkerAttendanceEnabled,
+  isWorkerPortalEnabled,
+} from "@/lib/worker-portal/feature-flags";
 
 import { ActivePageLabel } from "./active-page-label";
 import { ApplicationNotificationsControl } from "./application-notifications-control";
@@ -85,6 +89,12 @@ export async function AppShell({
   const recruitmentPostsEnabled = process.env.DIRECT_ENTRY_API_ENABLED === "true";
   const bulletinsEnabled = process.env.DIRECT_ENTRY_API_ENABLED === "true";
   const partnerPortalEnabled = process.env.DIRECT_ENTRY_API_ENABLED === "true";
+  const workerPortalEnabled = isWorkerPortalEnabled(
+    process.env.WORKER_PORTAL_ENABLED,
+  );
+  const workerAttendanceEnabled =
+    workerPortalEnabled &&
+    isWorkerAttendanceEnabled(process.env.WORKER_PORTAL_ATTENDANCE_ENABLED);
   const isEntryFeatureEnabled = (entry: { id: string }) =>
     (!WORK_REPORTS_NAV_ENTRY_IDS.has(entry.id) || workReportsEnabled) &&
     (entry.id !== "finance" || vendorFinanceEnabled) &&
@@ -96,7 +106,12 @@ export async function AppShell({
       entry.id !== "partner-workers" &&
       entry.id !== "partner-finance" &&
       entry.id !== "partner-profile") ||
-      partnerPortalEnabled);
+      partnerPortalEnabled) &&
+    ((entry.id !== "worker-profile" &&
+      entry.id !== "worker-history" &&
+      entry.id !== "worker-account") ||
+      workerPortalEnabled) &&
+    (entry.id !== "worker-attendance" || workerAttendanceEnabled);
 
   // P3-W06A R1: phan tach ro rang tang viewport va tang capability.
   // - `filterEntriesForActor` chiu trach nhiem viewport/visibility: loc
@@ -149,7 +164,13 @@ export async function AppShell({
 
           {/* Logo HR Partner */}
           <Link
-            href={actor?.partner_account ? "/partner" : "/dashboard"}
+            href={
+              actor?.worker_account
+                ? "/worker/profile"
+                : actor?.partner_account
+                  ? "/partner"
+                  : "/dashboard"
+            }
             className="inline-flex items-center gap-2 text-sm font-semibold tracking-tight text-[var(--navy)] focus:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 rounded-full py-0.5"
           >
             <Image src="/brand/hrpartner-logo.png" alt="HR Partner" width={2166} height={1706} className="h-9 w-auto" />
@@ -169,7 +190,10 @@ export async function AppShell({
           ) : null}
 
           {/* Personal job-application notifications (scoped to current actor) */}
-          {recruitmentPostsEnabled && actor !== null && !actor.partner_account ? (
+          {recruitmentPostsEnabled &&
+          actor !== null &&
+          !actor.partner_account &&
+          !actor.worker_account ? (
             <ApplicationNotificationsControl />
           ) : null}
 

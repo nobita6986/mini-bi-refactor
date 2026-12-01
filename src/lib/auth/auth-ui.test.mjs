@@ -3,6 +3,7 @@ import test from "node:test";
 
 import {
   SAFE_PARTNER_DESTINATIONS,
+  SAFE_WORKER_DESTINATIONS,
   authUiErrorMessage,
   authUiLoginErrorMessage,
   resolvePostLoginDestination,
@@ -145,4 +146,60 @@ test("resolvePostLoginDestination separates BI employees and partner accounts sa
   assert.equal(resolvePostLoginDestination(activeCollab, "/dashboard"), "/partner/profile");
   assert.equal(resolvePostLoginDestination(activeCollab, "/direct-entry"), "/partner/profile");
   assert.equal(resolvePostLoginDestination(activeCollab, "https://evil.example"), "/partner/profile");
+});
+
+test("worker portal destinations & worker login error messages stay isolated and safe", () => {
+  assert.deepEqual(SAFE_WORKER_DESTINATIONS, [
+    "/worker",
+    "/worker/profile",
+    "/worker/history",
+    "/worker/account",
+    "/worker/attendance",
+  ]);
+
+  assert.equal(
+    authUiLoginErrorMessage("AUTH_INVALID_CREDENTIALS", "worker"),
+    "Số CCCD hoặc mật khẩu không đúng.",
+  );
+  for (const code of [
+    "WORKER_PORTAL_DISABLED",
+    "WORKER_ACCOUNT_NOT_AVAILABLE",
+    "WORKER_CCCD_INVALID",
+    "WORKER_FORBIDDEN",
+    "WORKER_PASSWORD_INVALID",
+  ]) {
+    const msg = authUiLoginErrorMessage(code, "worker");
+    assert.ok(msg.length > 0, code);
+    assert.equal(msg.includes(code), false, code);
+    assert.notEqual(msg, authUiErrorMessage("AUTH_UNAVAILABLE"), code);
+  }
+
+  // First-time login worker (ACTIVE_MUST_CHANGE_PASSWORD) goes straight to /worker/profile
+  const firstLoginWorker = {
+    ok: true,
+    actor: {
+      worker_account: {
+        account_state: "ACTIVE_MUST_CHANGE_PASSWORD",
+        must_change_password: true,
+      },
+    },
+  };
+  assert.equal(resolvePostLoginDestination(firstLoginWorker, null), "/worker/profile");
+  assert.equal(resolvePostLoginDestination(firstLoginWorker, "/worker/history?page=1"), "/worker/history");
+  assert.equal(resolvePostLoginDestination(firstLoginWorker, "/worker/account"), "/worker/account");
+  assert.equal(resolvePostLoginDestination(firstLoginWorker, "/dashboard"), "/worker/profile");
+  assert.equal(resolvePostLoginDestination(firstLoginWorker, "/partner"), "/worker/profile");
+  assert.equal(resolvePostLoginDestination(firstLoginWorker, "//evil.example"), "/worker/profile");
+
+  // Wave 2 attendance route only allowed when caller/flag permits
+  assert.equal(resolvePostLoginDestination(firstLoginWorker, "/worker/attendance"), "/worker/profile");
+  assert.equal(
+    resolvePostLoginDestination(firstLoginWorker, "/worker/attendance", {
+      workerAttendanceEnabled: true,
+    }),
+    "/worker/attendance",
+  );
+
+  // Non-worker employees cannot be redirected into /worker/*
+  assert.equal(resolvePostLoginDestination({ partner_account: undefined }, "/worker/profile"), "/dashboard");
 });

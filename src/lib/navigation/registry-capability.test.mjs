@@ -42,6 +42,8 @@ const {
   vendorFinanceReconcileNavPredicate,
   vendorFinanceAdminNavPredicate,
   salaryAdvanceNavPredicate,
+  workerPortalNavPredicate,
+  workerAttendanceNavPredicate,
   resolveNavCapabilityPredicate,
 } = cap;
 const { CURRENT_NAV_ENTRIES, filterEntriesForActor, groupNavEntries, projectNavMenuEntries } = reg;
@@ -545,7 +547,11 @@ test("CURRENT_NAV_ENTRIES giữ nguyên một registry duy nhất (không tạo 
       "salary-advances",
       "work-report-management",
       "work-reports",
+      "worker-account",
+      "worker-attendance",
+      "worker-history",
       "worker-operations",
+      "worker-profile",
     ],
   );
 });
@@ -1887,4 +1893,108 @@ test("WP8D-2: all 6 Work Reports predicates enforce strict paired effective_gran
     assert.equal(workReportAssignmentPredicate(nonTrue), false);
     assert.equal(workReportsNavPredicate(nonTrue), false);
   }
+});
+
+test("Worker Portal nav isolation: only worker_* entries visible, all BI/Partner entries hidden, and Wave 2 attendance gated", () => {
+  const wave1Worker = {
+    capabilities: ["entry_admin", "recruiter_master_manage", "team_master_manage"],
+    scopes: [{ kind: "all" }],
+    worker_account: {
+      account_state: "ACTIVE_MUST_CHANGE_PASSWORD",
+      must_change_password: true,
+    },
+    workerAttendanceEnabled: false,
+  };
+  assert.equal(workerPortalNavPredicate(wave1Worker), true);
+  assert.equal(workerAttendanceNavPredicate(wave1Worker), false);
+
+  for (const viewport of ["desktop", "mobile"]) {
+    const visibleIds = filterEntriesForActor({
+      viewport,
+      directEntryEnabled: true,
+      actor: wave1Worker,
+      decide: (entry) =>
+        decideNavEntryVisibility({
+          capabilityKey: entry.capability,
+          actor: wave1Worker,
+          viewport,
+          entryVisibleInViewport: entry.visibility[viewport],
+        }),
+    }).map((entry) => entry.id);
+
+    assert.deepEqual(visibleIds, ["worker-profile", "worker-history", "worker-account"]);
+  }
+
+  // Wave 2 attendance enabled -> adds worker-attendance, still zero BI/Partner entries
+  const wave2Worker = {
+    ...wave1Worker,
+    worker_account: { account_state: "ACTIVE", must_change_password: false },
+    workerAttendanceEnabled: true,
+  };
+  assert.equal(workerAttendanceNavPredicate(wave2Worker), true);
+  const wave2Ids = filterEntriesForActor({
+    viewport: "desktop",
+    directEntryEnabled: true,
+    actor: wave2Worker,
+    decide: (entry) =>
+      decideNavEntryVisibility({
+        capabilityKey: entry.capability,
+        actor: wave2Worker,
+        viewport: "desktop",
+        entryVisibleInViewport: entry.visibility.desktop,
+      }),
+  }).map((entry) => entry.id);
+  assert.deepEqual(wave2Ids, [
+    "worker-profile",
+    "worker-history",
+    "worker-account",
+    "worker-attendance",
+  ]);
+
+  // Suspended or non-worker actors see ZERO worker portal entries
+  const suspendedWorker = {
+    capabilities: [],
+    scopes: [],
+    worker_account: { account_state: "SUSPENDED", must_change_password: false },
+    workerAttendanceEnabled: true,
+  };
+  assert.equal(workerPortalNavPredicate(suspendedWorker), false);
+  assert.equal(workerAttendanceNavPredicate(suspendedWorker), false);
+
+  const biAdmin = makeActor(["entry_admin", "recruiter_master_manage", "team_master_manage"]);
+  assert.equal(workerPortalNavPredicate(biAdmin), false);
+  assert.equal(
+    decideNavEntryVisibility({
+      capabilityKey: "worker_portal",
+      actor: biAdmin,
+      viewport: "desktop",
+      entryVisibleInViewport: true,
+    }),
+    false,
+  );
+  assert.equal(
+    decideNavEntryVisibility({
+      capabilityKey: "worker_attendance",
+      actor: { ...biAdmin, workerAttendanceEnabled: true },
+      viewport: "desktop",
+      entryVisibleInViewport: true,
+    }),
+    false,
+  );
+
+  // Partner actor never sees worker entries
+  const partnerActor = {
+    capabilities: [],
+    scopes: [],
+    partner_account: { partner_kind: "VENDOR", must_change_password: false },
+  };
+  assert.equal(
+    decideNavEntryVisibility({
+      capabilityKey: "worker_portal",
+      actor: partnerActor,
+      viewport: "desktop",
+      entryVisibleInViewport: true,
+    }),
+    false,
+  );
 });

@@ -14,7 +14,13 @@ import {
 } from "@/lib/auth/auth-ui";
 import { LoginForm } from "./login-form";
 
-export function LoginGate() {
+export function LoginGate({
+  workerPortalEnabled = false,
+  workerAttendanceEnabled = false,
+}: {
+  workerPortalEnabled?: boolean;
+  workerAttendanceEnabled?: boolean;
+}) {
   const router = useRouter();
   const searchParams = useSearchParams();
   const rawNext = searchParams.get("next");
@@ -40,7 +46,9 @@ export function LoginGate() {
           }
           if (cancelled) return;
           const destination = payload
-            ? resolvePostLoginDestination(payload as PostLoginActorInput, rawNext)
+            ? resolvePostLoginDestination(payload as PostLoginActorInput, rawNext, {
+                workerAttendanceEnabled,
+              })
             : fallbackDestination;
           router.replace(destination);
           return;
@@ -71,7 +79,7 @@ export function LoginGate() {
       }
     })();
     return () => { cancelled = true; };
-  }, [fallbackDestination, rawNext, router]);
+  }, [fallbackDestination, rawNext, router, workerAttendanceEnabled]);
 
   useEffect(() => { return check(); }, [check, attempt]);
 
@@ -113,5 +121,12 @@ export function LoginGate() {
       </div>
     );
   }
-  return <LoginForm destination={fallbackDestination} rawNext={rawNext} />;
+  return (
+    <LoginForm
+      destination={fallbackDestination}
+      rawNext={rawNext}
+      workerPortalEnabled={workerPortalEnabled}
+      workerAttendanceEnabled={workerAttendanceEnabled}
+    />
+  );
 }

@@ -14,15 +14,19 @@ import {
   type PostLoginActorInput,
 } from "@/lib/auth/auth-ui";
 
-type LoginMode = "hrp" | "partner";
+type LoginMode = "hrp" | "partner" | "worker";
 
 export function LoginForm({
   destination,
   rawNext,
+  workerPortalEnabled = false,
+  workerAttendanceEnabled = false,
   onError,
 }: {
   destination: string;
   rawNext?: string | null;
+  workerPortalEnabled?: boolean;
+  workerAttendanceEnabled?: boolean;
   onError?: () => void;
 }) {
   const router = useRouter();
@@ -60,6 +64,7 @@ export function LoginForm({
           ? resolvePostLoginDestination(
               payload as PostLoginActorInput,
               rawNext ?? destination,
+              { workerAttendanceEnabled },
             )
           : destination;
         router.replace(target);
@@ -86,7 +91,12 @@ export function LoginForm({
     }
   }
 
-  const identifierLabel = loginMode === "partner" ? "Mã Vendor/CTV" : "Mã đăng nhập hoặc Email";
+  const identifierLabel =
+    loginMode === "worker"
+      ? "Số CCCD"
+      : loginMode === "partner"
+        ? "Mã Vendor/CTV"
+        : "Mã đăng nhập hoặc Email";
 
   return (
     <form onSubmit={submit} className="flex flex-col gap-4" noValidate>
@@ -129,10 +139,24 @@ export function LoginForm({
         </button>
         <button
           type="button"
-          disabled
-          aria-disabled="true"
-          title="Sắp ra mắt"
-          className="min-h-11 cursor-not-allowed rounded-lg px-2 text-sm font-medium text-muted opacity-50"
+          aria-pressed={workerPortalEnabled ? loginMode === "worker" : undefined}
+          disabled={!workerPortalEnabled || busy}
+          aria-disabled={!workerPortalEnabled ? "true" : undefined}
+          title={!workerPortalEnabled ? "Sắp ra mắt" : undefined}
+          onClick={() => {
+            if (!workerPortalEnabled || busy || loginMode === "worker") return;
+            setLoginMode("worker");
+            setError(null);
+          }}
+          className={
+            !workerPortalEnabled
+              ? "min-h-11 cursor-not-allowed rounded-lg px-2 text-sm font-medium text-muted opacity-50"
+              : `min-h-11 rounded-lg px-2 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 ${
+                  loginMode === "worker"
+                    ? "bg-surface text-foreground shadow-2xs ring-1 ring-border"
+                    : "text-muted hover:text-foreground"
+                }`
+          }
         >
           NLĐ
         </button>
@@ -146,7 +170,8 @@ export function LoginForm({
           name="email"
           type="text"
           autoComplete="username"
-          inputMode="text"
+          inputMode={loginMode === "worker" ? "numeric" : "text"}
+          placeholder={loginMode === "worker" ? "Nhập 12 số CCCD" : undefined}
           autoCorrect="off"
           autoCapitalize="none"
           spellCheck={false}
