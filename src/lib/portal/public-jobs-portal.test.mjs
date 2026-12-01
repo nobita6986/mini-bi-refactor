@@ -386,6 +386,8 @@ test("public job host opens only the worker login, worker portal, and specific A
   assert.equal(decide("/api/auth/login", "POST").kind, "next");
   assert.equal(decide("/api/auth/login").kind, "deny");
   assert.equal(decide("/worker/profile").kind, "next");
+  assert.equal(decide("/worker/payroll").kind, "next");
+  assert.equal(decide("/worker/salary-advances").kind, "next");
   assert.equal(decide("/api/worker/attendance/history").kind, "next");
   assert.equal(decide("/api/worker/attendance/punch", "POST").kind, "next");
   for (const path of ["/api/auth/session", "/api/admin/worker-accounts", "/admin", "/partner", "/portal/login"]) {

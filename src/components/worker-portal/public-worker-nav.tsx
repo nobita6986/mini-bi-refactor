@@ -6,8 +6,6 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
   ChevronDown,
-  Clock,
-  History,
   KeyRound,
   LogOut,
   User,
@@ -16,6 +14,7 @@ import {
 
 import { ThemeSelector } from "@/components/dashboard/theme-selector";
 import { Button } from "@/components/ui/button";
+import { getWorkerPortalTabs } from "@/components/worker-portal/worker-portal-shell";
 import { useOptionalTheme } from "@/lib/theme/theme-provider";
 
 export type PublicWorkerMenuUser = {
@@ -55,10 +54,28 @@ export function PublicWorkerMenu(props: {
   );
 }
 
+export function PublicPortalBrand() {
+  return (
+    <Link
+      href="/viec-lam"
+      className="inline-flex shrink-0 items-center gap-2 rounded-full py-0.5 text-sm font-semibold tracking-tight text-[var(--navy)] focus:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+    >
+      <Image
+        unoptimized
+        src="/brand/hrpartner-logo.png"
+        alt="HR Partner"
+        width={2166}
+        height={1706}
+        className="h-9 w-auto"
+      />
+      <span>Việc làm miền Bắc</span>
+    </Link>
+  );
+}
+
 function PublicWorkerMenuInner({
   worker,
   workerLoginEnabled = false,
-  attendanceEnabled = false,
   guestClassName = "topbar-nav-link",
   onLoggedOut,
 }: {
@@ -177,15 +194,6 @@ function PublicWorkerMenuInner({
           </Link>
           <Link
             role="menuitem"
-            href="/worker/history"
-            onClick={() => setOpen(false)}
-            className="worker-menu-item flex min-h-11 items-center gap-2.5 rounded-xl px-3 py-2 text-sm font-medium text-foreground no-underline transition hover:bg-[var(--selected-bg)] hover:text-primary hover:!no-underline"
-          >
-            <History className="h-4 w-4 shrink-0 text-muted" aria-hidden />
-            <span>Lịch sử làm việc</span>
-          </Link>
-          <Link
-            role="menuitem"
             href="/worker/account"
             onClick={() => setOpen(false)}
             className="worker-menu-item flex min-h-11 items-center gap-2.5 rounded-xl px-3 py-2 text-sm font-medium text-foreground no-underline transition hover:bg-[var(--selected-bg)] hover:text-primary hover:!no-underline"
@@ -193,17 +201,6 @@ function PublicWorkerMenuInner({
             <KeyRound className="h-4 w-4 shrink-0 text-muted" aria-hidden />
             <span>Tài khoản</span>
           </Link>
-          {attendanceEnabled ? (
-            <Link
-              role="menuitem"
-              href="/worker/attendance"
-              onClick={() => setOpen(false)}
-              className="worker-menu-item flex min-h-11 items-center gap-2.5 rounded-xl px-3 py-2 text-sm font-medium text-foreground no-underline transition hover:bg-[var(--selected-bg)] hover:text-primary hover:!no-underline"
-            >
-              <Clock className="h-4 w-4 shrink-0 text-muted" aria-hidden />
-              <span>Chấm công</span>
-            </Link>
-          ) : null}
           <div className="my-1 border-t border-border/60" />
           <button
             role="menuitem"
@@ -238,32 +235,12 @@ export function PublicWorkerNav({
   const theme = useOptionalTheme();
   const [error, setError] = useState(false);
   const [busy, setBusy] = useState(false);
-  const navLinks = [
-    { href: "/worker/profile", label: "Hồ sơ của tôi", icon: UserCheck },
-    { href: "/worker/history", label: "Lịch sử làm việc", icon: History },
-    { href: "/worker/account", label: "Tài khoản", icon: KeyRound },
-    ...(attendanceEnabled
-      ? [{ href: "/worker/attendance", label: "Chấm công", icon: Clock }]
-      : []),
-  ];
+  const navLinks = getWorkerPortalTabs(attendanceEnabled);
 
   return (
     <header className="sticky top-0 z-20 border-b border-border/60 bg-background/88 backdrop-blur-md print:hidden">
-      <div className="mx-auto flex min-h-14 w-full max-w-6xl flex-wrap items-center gap-3 px-4 py-2.5 sm:px-6">
-        <Link
-          href="/viec-lam"
-          className="inline-flex items-center gap-2 rounded-full py-0.5 text-sm font-semibold tracking-tight text-[var(--navy)] focus:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
-        >
-          <Image
-            unoptimized
-            src="/brand/hrpartner-logo.png"
-            alt="HR Partner"
-            width={2166}
-            height={1706}
-            className="h-9 w-auto"
-          />
-          <span>Việc làm miền Bắc</span>
-        </Link>
+      <div className="mx-auto flex min-h-14 w-full max-w-7xl flex-wrap items-center gap-3 px-4 py-2.5 sm:px-6">
+        <PublicPortalBrand />
 
         <nav
           aria-label="Điều hướng cổng Người lao động"

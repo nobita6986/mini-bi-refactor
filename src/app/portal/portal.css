@@ -381,9 +381,10 @@ html[data-theme="executive-gold"],
 }
 
 .jobs-info {
-  max-width: 900px;
-  margin: auto;
-  padding: clamp(1rem, 3vw, 2.5rem) max(3vw, 1rem);
+  width: 100%;
+  max-width: var(--container-7xl, 80rem);
+  margin: 0 auto;
+  padding: 1.5rem 1.5rem 3rem;
 }
 
 .jobs-info h1 {
@@ -438,8 +439,15 @@ html[data-theme="executive-gold"],
 }
 
 .jobs-info.portal-info-page {
-  max-width: 1040px;
-  padding: clamp(1.25rem, 3vw, 2.5rem) max(3vw, 1.25rem) 3rem;
+  max-width: var(--container-7xl, 80rem);
+  padding: 1.5rem 1.5rem 3rem;
+}
+
+@media (max-width: 639px) {
+  .jobs-info,
+  .jobs-info.portal-info-page {
+    padding: 1rem 1rem 2.5rem;
+  }
 }
 
 .jobs-info section.portal-info-hero {
@@ -1215,11 +1223,11 @@ html[data-theme="executive-gold"],
 }
 
 .brand-title {
-  font-size: 13px;
-  font-weight: 800;
-  letter-spacing: 0.01em;
-  color: var(--hud-primary);
-  line-height: 1.15;
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--navy, var(--hud-text));
+  line-height: 1.2;
 }
 
 .brand-subtitle {

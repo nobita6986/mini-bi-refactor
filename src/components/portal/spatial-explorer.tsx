@@ -995,18 +995,16 @@ export function SpatialExplorer({
             title="Về toàn cảnh Miền Bắc"
             onClick={() => selectLevel1("ALL")}
           >
-            <span className="brand-beacon" aria-hidden="true">
-              <Image
-                unoptimized
-                src="/brand/hrpartner-logo.png"
-                alt=""
-                width={26}
-                height={22}
-                className="brand-logo-img"
-              />
-            </span>
+            <Image
+              unoptimized
+              src="/brand/hrpartner-logo.png"
+              alt="HR Partner"
+              width={2166}
+              height={1706}
+              className="h-9 w-auto shrink-0"
+            />
             <span className="brand-text-wrap">
-              <span className="brand-title">VIỆC LÀM MIỀN BẮC</span>
+              <span className="brand-title">Việc làm miền Bắc</span>
               <span className="brand-subtitle">
                 Bản đồ 3D Khu công nghiệp &amp; Nhà máy
               </span>

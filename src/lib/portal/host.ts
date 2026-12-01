@@ -19,7 +19,7 @@ export function isPublicJobHost(host: string | null | undefined, preview: string
     .some((entry) => normalizePortalHost(entry) === hostname));
 }
 
-const workerPages = /^\/worker(?:\/(?:profile|history|account|attendance))?\/?$/;
+const workerPages = /^\/worker(?:\/(?:profile|history|account|attendance|payroll|salary-advances))?\/?$/;
 const workerReadApis = /^\/api\/worker\/(?:profile|episodes(?:\/[a-fA-F0-9-]{36})?|attendance\/(?:context|history|photos\/[a-fA-F0-9-]{36}))\/?$/;
 const workerWriteApis = /^\/api\/(?:auth\/(?:login|logout|change-password)|worker\/attendance\/punch)\/?$/;
 

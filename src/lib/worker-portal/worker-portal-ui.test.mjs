@@ -180,14 +180,14 @@ const {
 } = await import("@/components/worker-portal/worker-attendance-view");
 
 describe("WorkerPortalShell navigation & mobile-first layout", () => {
-  it("renders exactly 3 Wave 1 tabs when attendanceEnabled=false and adds Chấm công only when attendanceEnabled=true", () => {
+  it("renders Lịch sử làm việc, Bảng lương, Lịch sử ứng lương when attendanceEnabled=false and adds Chấm công when attendanceEnabled=true", () => {
     const wave1Tabs = getWorkerPortalTabs(false);
     assert.deepEqual(
       wave1Tabs.map((tab) => [tab.label, tab.href]),
       [
-        ["Hồ sơ của tôi", "/worker/profile"],
         ["Lịch sử làm việc", "/worker/history"],
-        ["Tài khoản", "/worker/account"],
+        ["Bảng lương", "/worker/payroll"],
+        ["Lịch sử ứng lương", "/worker/salary-advances"],
       ],
     );
 
@@ -195,10 +195,10 @@ describe("WorkerPortalShell navigation & mobile-first layout", () => {
     assert.deepEqual(
       wave2Tabs.map((tab) => [tab.label, tab.href]),
       [
-        ["Hồ sơ của tôi", "/worker/profile"],
         ["Lịch sử làm việc", "/worker/history"],
-        ["Tài khoản", "/worker/account"],
         ["Chấm công", "/worker/attendance"],
+        ["Bảng lương", "/worker/payroll"],
+        ["Lịch sử ứng lương", "/worker/salary-advances"],
       ],
     );
 
@@ -209,9 +209,12 @@ describe("WorkerPortalShell navigation & mobile-first layout", () => {
         createElement("div", null, "Body"),
       ),
     );
-    assert.match(htmlWave1, /href="\/worker\/profile"/);
+    assert.match(htmlWave1, /max-w-7xl/);
+    assert.doesNotMatch(htmlWave1, /href="\/worker\/profile"/);
+    assert.doesNotMatch(htmlWave1, /href="\/worker\/account"/);
     assert.match(htmlWave1, /href="\/worker\/history"/);
-    assert.match(htmlWave1, /href="\/worker\/account"/);
+    assert.match(htmlWave1, /href="\/worker\/payroll"/);
+    assert.match(htmlWave1, /href="\/worker\/salary-advances"/);
     assert.doesNotMatch(htmlWave1, /\/worker\/attendance/);
     assert.doesNotMatch(htmlWave1, /Chấm công/);
     assert.match(htmlWave1, /data-worker-mobile-tabs="true"/);
@@ -510,6 +513,8 @@ describe("Worker Portal route guards & PII/secret safety invariants", () => {
       "src/app/worker/history/page.tsx",
       "src/app/worker/account/page.tsx",
       "src/app/worker/attendance/page.tsx",
+      "src/app/worker/payroll/page.tsx",
+      "src/app/worker/salary-advances/page.tsx",
     ].map((rel) => [rel, readRel(rel)]);
 
     for (const [rel, src] of pageSrcs) {
@@ -546,6 +551,8 @@ describe("Worker Portal route guards & PII/secret safety invariants", () => {
       "src/app/worker/history/page.tsx",
       "src/app/worker/account/page.tsx",
       "src/app/worker/attendance/page.tsx",
+      "src/app/worker/payroll/page.tsx",
+      "src/app/worker/salary-advances/page.tsx",
       "src/components/worker-portal/worker-portal-shell.tsx",
       "src/components/worker-portal/worker-profile-view.tsx",
       "src/components/worker-portal/worker-history-view.tsx",
@@ -560,7 +567,7 @@ describe("Worker Portal route guards & PII/secret safety invariants", () => {
     }
   });
 
-  it("PublicWorkerNav and PublicWorkerMenu show BI-styled header, worker name, and links to Hồ sơ, Lịch sử làm việc, Tài khoản, Chấm công", () => {
+  it("PublicWorkerNav renders work menus only (Bảng lương, Lịch sử ứng lương, Lịch sử làm việc, Chấm công) and keeps Hồ sơ/Tài khoản/Đăng xuất in user menu", () => {
     const guestHtml = renderToStaticMarkup(
       createElement(PublicWorkerMenu, {
         worker: null,
@@ -579,11 +586,19 @@ describe("Worker Portal route guards & PII/secret safety invariants", () => {
     );
     assert.match(navHtml, /\/brand\/hrpartner-logo\.png/);
     assert.match(navHtml, /Việc làm miền Bắc/);
+    assert.match(navHtml, /max-w-7xl/);
     assert.match(navHtml, /Nguyễn Thế Vũ/);
-    assert.match(navHtml, /href="\/worker\/profile"[\s\S]*?Hồ sơ của tôi/);
     assert.match(navHtml, /href="\/worker\/history"[\s\S]*?Lịch sử làm việc/);
-    assert.match(navHtml, /href="\/worker\/account"[\s\S]*?Tài khoản/);
     assert.match(navHtml, /href="\/worker\/attendance"[\s\S]*?Chấm công/);
+    assert.match(navHtml, /href="\/worker\/payroll"[\s\S]*?Bảng lương/);
+    assert.match(navHtml, /href="\/worker\/salary-advances"[\s\S]*?Lịch sử ứng lương/);
+    assert.doesNotMatch(navHtml, /href="\/worker\/profile"/);
+    assert.doesNotMatch(navHtml, /href="\/worker\/account"/);
+
+    const navMenuSrc = readRel("src/components/worker-portal/public-worker-nav.tsx");
+    assert.match(navMenuSrc, /href="\/worker\/profile"/);
+    assert.match(navMenuSrc, /href="\/worker\/account"/);
+    assert.doesNotMatch(navMenuSrc, /href="\/worker\/history"/);
   });
 });
 
