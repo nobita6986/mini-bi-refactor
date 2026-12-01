@@ -342,7 +342,8 @@ export function WorkerPortalShell({
       <div
         data-worker-portal-shell="true"
         data-ui-page-shell="true"
-        className="mx-auto flex w-full max-w-4xl flex-col gap-4 px-4 pt-4 pb-[calc(5.75rem+env(safe-area-inset-bottom))] sm:gap-5 sm:px-6 sm:pt-6 md:pb-8 overflow-x-clip"
+        data-ui-panel-motion="true"
+        className="mx-auto flex w-full max-w-6xl flex-col gap-4 px-4 pt-4 pb-[calc(5.75rem+env(safe-area-inset-bottom))] sm:gap-5 sm:px-6 sm:pt-6 md:pb-8 overflow-x-clip"
       >
         <PageHeader
           eyebrow="Cổng Người lao động"
@@ -359,7 +360,7 @@ export function WorkerPortalShell({
       <nav
         aria-label="Thanh chuyển nhanh cổng Người lao động"
         data-worker-mobile-tabs="true"
-        className="fixed inset-x-0 bottom-0 z-20 border-t border-border bg-surface/95 backdrop-blur-md pb-[env(safe-area-inset-bottom)] md:hidden print:hidden"
+        className="fixed inset-x-0 bottom-0 z-20 border-t border-border/80 bg-surface/95 shadow-[var(--shadow-card)] backdrop-blur-md pb-[env(safe-area-inset-bottom)] md:hidden print:hidden"
       >
         <div
           className={cn(
@@ -379,8 +380,8 @@ export function WorkerPortalShell({
                 className={cn(
                   "flex min-h-[48px] flex-col items-center justify-center gap-1 rounded-xl px-1.5 py-1.5 text-[11px] font-medium leading-tight transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40",
                   isActive
-                    ? "bg-primary/12 text-primary font-semibold"
-                    : "text-muted hover:bg-surface-hover hover:text-foreground",
+                    ? "bg-primary font-semibold text-on-primary shadow-[0_6px_14px_-6px_var(--primary)]"
+                    : "text-muted hover:bg-surface-muted hover:text-[var(--navy)]",
                 )}
               >
                 <Icon className="h-4 w-4 shrink-0" aria-hidden />

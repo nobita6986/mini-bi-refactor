@@ -14,6 +14,7 @@ registerHooks({
   resolve(specifier, context, nextResolve) {
     if (specifier === "server-only") return { url: "data:text/javascript,export {}", shortCircuit: true };
     if (specifier === "next/link") return nextResolve("next/link.js", context);
+    if (specifier === "next/image") return nextResolve("next/image.js", context);
     if (specifier === "next/navigation") return nextResolve("next/navigation.js", context);
     if (specifier.startsWith("@/")) {
       const target = path.join(PORTAL_TEST_ROOT, "src", specifier.slice(2));
@@ -1475,4 +1476,14 @@ test("QuickApplyModal renders confirmation for signed-in workers with phone, pho
   assert.match(workerMissingPhoneHtml, /Hà Xuân Giáp/);
   assert.doesNotMatch(workerMissingPhoneHtml, /name="applicant_name"/);
   assert.match(workerMissingPhoneHtml, /name="applicant_phone"/);
+});
+
+test("spatial-explorer removes satellite map switcher and renders icon-only lighting toggle", () => {
+  const explorerSrc = source("../../components/portal/spatial-explorer.tsx");
+  const viecLamPageSrc = source("../../app/portal/viec-lam/page.tsx");
+  assert.doesNotMatch(explorerSrc, /map-style-switcher|map-style-satellite-btn|map-style-street-btn/);
+  assert.doesNotMatch(explorerSrc, /setMapStyle/);
+  assert.match(explorerSrc, /id="lighting-toggle-btn"/);
+  assert.doesNotMatch(explorerSrc, /isNight \? "Ban đêm" : "Ban ngày"/);
+  assert.doesNotMatch(viecLamPageSrc, /satelliteUrlTemplate|World_Imagery/);
 });

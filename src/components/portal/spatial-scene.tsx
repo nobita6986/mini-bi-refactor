@@ -25,7 +25,6 @@ export type TileConfig = {
   origin: string;
   credit: string;
   streetUrlTemplate?: string;
-  satelliteUrlTemplate?: string;
 } | null;
 
 export type SpatialHoverNode = {
@@ -45,7 +44,6 @@ export type SpatialSceneHandle = {
 export type SpatialSceneProps = {
   hierarchy: SpatialHierarchy;
   themeId: string;
-  mapStyle: "street" | "satellite";
   isNight: boolean;
   is2D: boolean;
   level: 1 | 2 | 3;
@@ -74,7 +72,6 @@ function formatFdiOrigin(origin: string | null | undefined): string {
 export function SpatialScene({
   hierarchy,
   themeId,
-  mapStyle,
   isNight,
   is2D,
   level,
@@ -292,10 +289,9 @@ export function SpatialScene({
     };
 
     const tileUrlTemplates: TileUrlTemplates | null =
-      tileConfig?.streetUrlTemplate || tileConfig?.satelliteUrlTemplate
+      tileConfig?.streetUrlTemplate
         ? {
             street: tileConfig.streetUrlTemplate,
-            satellite: tileConfig.satelliteUrlTemplate,
           }
         : null;
 
@@ -303,7 +299,6 @@ export function SpatialScene({
       engine = new BiSpatial3DEngine({
         canvas: el,
         skinId: themeId,
-        mapStyle,
         tileOrigin: tileConfig?.origin ?? null,
         tileUrlTemplates,
         onHoverNode: (node) => {
@@ -406,10 +401,6 @@ export function SpatialScene({
   useEffect(() => {
     engineRef.current?.setDayNightMode(isNight);
   }, [isNight]);
-
-  useEffect(() => {
-    engineRef.current?.setMapStyle(mapStyle);
-  }, [mapStyle]);
 
   useEffect(() => {
     if (!engineRef.current) return;

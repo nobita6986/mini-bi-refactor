@@ -1,14 +1,16 @@
-import { WorkerAttendanceView } from "@/components/worker-portal/worker-attendance-view";
 import { headers } from "next/headers";
-import { isPublicWorkerAttendanceEnabled } from "@/lib/worker-attendance/route-deps";
 import { notFound, redirect } from "next/navigation";
 import { connection } from "next/server";
+import { Lock } from "lucide-react";
 
 import { AccessDenied, AccountUnavailable } from "@/components/auth/access-denied";
 import { TemporaryUnavailable } from "@/components/auth/temporary-unavailable";
+import { StatusBadge } from "@/components/ui/badge";
 import { Card, CardHeader } from "@/components/ui/card";
+import { WorkerAttendanceView } from "@/components/worker-portal/worker-attendance-view";
 import { WorkerPortalShell } from "@/components/worker-portal/worker-portal-shell";
 import { resolveActorForRequest } from "@/lib/navigation/resolve-nav-actor";
+import { isPublicWorkerAttendanceEnabled } from "@/lib/worker-attendance/route-deps";
 import {
   isWorkerAttendanceEnabled,
   isWorkerPortalEnabled,
@@ -52,7 +54,13 @@ export default async function WorkerAttendancePage() {
       return (
         <WorkerPortalShell
           title="Chấm công"
-          description="Theo dõi bảng chấm công cá nhân của người lao động (Đợt 2)."
+          description="Tra cứu toàn bộ lịch sử các lượt chấm công của bạn xuyên suốt các dự án, kể cả khi đã chuyển dự án."
+          badge={
+            <StatusBadge tone="neutral">
+              <Lock className="h-3 w-3" aria-hidden />
+              <span>Chỉ đọc</span>
+            </StatusBadge>
+          }
           activeTab="attendance"
           attendanceEnabled={workerAttendanceEnabled}
         >

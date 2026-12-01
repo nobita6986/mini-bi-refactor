@@ -342,7 +342,6 @@ export function SpatialExplorer({
   }));
   const [keywordDraft, setKeywordDraft] = useState(initialFilters.q ?? "");
 
-  const [mapStyle, setMapStyle] = useState<"street" | "satellite">("street");
   const [isNight, setIsNight] = useState(false);
   const [isSkinMenuOpen, setIsSkinMenuOpen] = useState(false);
   const [isDrawerCollapsed, setIsDrawerCollapsed] = useState(false);
@@ -960,14 +959,13 @@ export function SpatialExplorer({
       data-view-mode={viewMode}
       data-lighting={isNight ? "night" : "day"}
       data-skin={themeId}
-      data-map-style={mapStyle}
+      data-map-style="street"
     >
       {/* 1. DESKTOP 3D VIEWPORT + FLOATING ANCHORS (strictly gated on wide && enabled && !unavailable) */}
       {wide && Scene && enabled && !unavailable && jobs.length > 0 && (
         <Scene
           hierarchy={hierarchy}
           themeId={themeId}
-          mapStyle={mapStyle}
           isNight={isNight}
           is2D={viewMode === "2d"}
           level={level}
@@ -1164,45 +1162,17 @@ export function SpatialExplorer({
             </div>
           </div>
 
-          {/* 3D Basemap Style Switcher (Desktop 3D only) */}
-          {wide && !unavailable && viewMode === "3d" && (
-            <div
-              className="control-group map-style-switcher"
-              role="group"
-              aria-label="Chế độ bản đồ nền 3D thực tế"
-            >
-              <button
-                type="button"
-                id="map-style-street-btn"
-                className={`mode-pill ${mapStyle === "street" ? "is-active" : ""}`}
-                onClick={() => setMapStyle("street")}
-              >
-                <span aria-hidden="true">🗺️</span>
-                <span>Bản đồ thực</span>
-              </button>
-              <button
-                type="button"
-                id="map-style-satellite-btn"
-                className={`mode-pill ${mapStyle === "satellite" ? "is-active" : ""}`}
-                onClick={() => setMapStyle("satellite")}
-              >
-                <span aria-hidden="true">🛰️</span>
-                <span>Vệ tinh</span>
-              </button>
-            </div>
-          )}
-
-          {/* Day / Night Lighting Toggle */}
+          {/* Day / Night Lighting Toggle (Icon-only) */}
           <button
             type="button"
             id="lighting-toggle-btn"
             className="action-pill lighting-pill"
             aria-pressed={isNight}
-            title="Chuyển đổi ánh sáng Ban ngày / Ban đêm"
+            aria-label={isNight ? "Chuyển sang chế độ Ban ngày" : "Chuyển sang chế độ Ban đêm"}
+            title={isNight ? "Ban đêm — nhấn để chuyển Ban ngày" : "Ban ngày — nhấn để chuyển Ban đêm"}
             onClick={() => setIsNight((v) => !v)}
           >
             <span aria-hidden="true">{isNight ? "🌙" : "☀️"}</span>
-            <span>{isNight ? "Ban đêm" : "Ban ngày"}</span>
           </button>
 
           {/* 3D <-> 2D Switcher (Desktop only; mobile omits 3D toggles) */}

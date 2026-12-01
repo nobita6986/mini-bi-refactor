@@ -39,6 +39,9 @@ function resolveCandidatePath(basePath) {
 const VIRTUAL_NEXT_LINK = pathToFileURL(
   path.join(repoRoot, "__virtual_next_link__.mjs"),
 ).href;
+const VIRTUAL_NEXT_IMAGE = pathToFileURL(
+  path.join(repoRoot, "__virtual_next_image__.mjs"),
+).href;
 const VIRTUAL_NEXT_NAV = pathToFileURL(
   path.join(repoRoot, "__virtual_next_navigation__.mjs"),
 ).href;
@@ -47,6 +50,9 @@ registerHooks({
   resolve(specifier, context, nextResolve) {
     if (specifier === "next/link") {
       return { url: VIRTUAL_NEXT_LINK, shortCircuit: true };
+    }
+    if (specifier === "next/image") {
+      return { url: VIRTUAL_NEXT_IMAGE, shortCircuit: true };
     }
     if (specifier === "next/navigation") {
       return { url: VIRTUAL_NEXT_NAV, shortCircuit: true };
@@ -81,6 +87,18 @@ registerHooks({
           import { createElement } from "react";
           export default function Link({ href, children, ...props }) {
             return createElement("a", { href: typeof href === "string" ? href : String(href), ...props }, children);
+          }
+        `,
+        shortCircuit: true,
+      };
+    }
+    if (url === VIRTUAL_NEXT_IMAGE) {
+      return {
+        format: "module",
+        source: `
+          import { createElement } from "react";
+          export default function Image({ src, alt, unoptimized: _u, ...props }) {
+            return createElement("img", { src: typeof src === "string" ? src : String(src), alt: alt ?? "", ...props });
           }
         `,
         shortCircuit: true,
@@ -156,6 +174,10 @@ const {
   PublicWorkerNav,
   PublicWorkerMenu,
 } = await import("@/components/worker-portal/public-worker-nav");
+const {
+  WorkerAttendanceView,
+  filterAttendanceShifts,
+} = await import("@/components/worker-portal/worker-attendance-view");
 
 describe("WorkerPortalShell navigation & mobile-first layout", () => {
   it("renders exactly 3 Wave 1 tabs when attendanceEnabled=false and adds Chấm công only when attendanceEnabled=true", () => {
@@ -528,6 +550,7 @@ describe("Worker Portal route guards & PII/secret safety invariants", () => {
       "src/components/worker-portal/worker-profile-view.tsx",
       "src/components/worker-portal/worker-history-view.tsx",
       "src/components/worker-portal/worker-account-view.tsx",
+      "src/components/worker-portal/worker-attendance-view.tsx",
     ];
     for (const rel of uiFiles) {
       const src = readRel(rel);
@@ -537,7 +560,7 @@ describe("Worker Portal route guards & PII/secret safety invariants", () => {
     }
   });
 
-  it("PublicWorkerNav and PublicWorkerMenu show worker name and restore desktop/mobile links to Hồ sơ, Lịch sử làm việc, Tài khoản", () => {
+  it("PublicWorkerNav and PublicWorkerMenu show BI-styled header, worker name, and links to Hồ sơ, Lịch sử làm việc, Tài khoản, Chấm công", () => {
     const guestHtml = renderToStaticMarkup(
       createElement(PublicWorkerMenu, {
         worker: null,
@@ -554,10 +577,78 @@ describe("Worker Portal route guards & PII/secret safety invariants", () => {
         attendanceEnabled: true,
       }),
     );
+    assert.match(navHtml, /\/brand\/hrpartner-logo\.png/);
+    assert.match(navHtml, /Việc làm miền Bắc/);
     assert.match(navHtml, /Nguyễn Thế Vũ/);
-    assert.match(navHtml, /href="\/worker\/profile"[^>]*>Hồ sơ của tôi/);
-    assert.match(navHtml, /href="\/worker\/history"[^>]*>Lịch sử làm việc/);
-    assert.match(navHtml, /href="\/worker\/account"[^>]*>Tài khoản/);
-    assert.match(navHtml, /href="\/worker\/attendance"[^>]*>Chấm công/);
+    assert.match(navHtml, /href="\/worker\/profile"[\s\S]*?Hồ sơ của tôi/);
+    assert.match(navHtml, /href="\/worker\/history"[\s\S]*?Lịch sử làm việc/);
+    assert.match(navHtml, /href="\/worker\/account"[\s\S]*?Tài khoản/);
+    assert.match(navHtml, /href="\/worker\/attendance"[\s\S]*?Chấm công/);
+  });
+});
+
+describe("WorkerAttendanceView read-only cross-project history & lookup", () => {
+  const sampleShifts = [
+    {
+      event_id: "00000000-0000-4000-8000-000000000101",
+      checkout_event_id: "00000000-0000-4000-8000-000000000102",
+      project: "Công Ty Cổ Phần Heriz Vina",
+      recorded_at: "2026-12-01T01:00:00Z",
+      checkout_at: "2026-12-01T10:00:00Z",
+      checkin_photo_state: "AVAILABLE",
+      checkout_photo_state: "AVAILABLE",
+      status: "COMPLETED",
+    },
+    {
+      event_id: "00000000-0000-4000-8000-000000000201",
+      checkout_event_id: null,
+      project: "Công Ty TNHH ABC Bắc Ninh",
+      recorded_at: "2026-09-15T01:00:00Z",
+      checkout_at: null,
+      checkin_photo_state: "EXPIRED",
+      checkout_photo_state: "NONE",
+      status: "MISSING_CHECKOUT",
+    },
+  ];
+
+  it("renders cross-project history lookup without any punch form or file input", () => {
+    const html = renderToStaticMarkup(
+      createElement(WorkerAttendanceView, {
+        initialState: {
+          kind: "loaded",
+          items: sampleShifts,
+          hasMore: true,
+          page: 1,
+        },
+      }),
+    );
+
+    assert.doesNotMatch(html, /type="file"/);
+    assert.doesNotMatch(html, /Chấm công vào|Chấm công ra|Chấm Vào|Chấm Ra/);
+    assert.match(html, /Công Ty Cổ Phần Heriz Vina/);
+    assert.match(html, /Công Ty TNHH ABC Bắc Ninh/);
+    assert.match(html, /Xem ảnh Vào/);
+    assert.match(html, /Xem ảnh Ra/);
+    assert.match(html, /Ảnh chấm công chỉ hiển thị trong 60 ngày\./);
+    assert.match(html, /Tải thêm lượt cũ hơn/);
+  });
+
+  it("filterAttendanceShifts filters accurately across projects, status, and keyword", () => {
+    assert.equal(
+      filterAttendanceShifts(sampleShifts, { project: "Công Ty TNHH ABC Bắc Ninh" }).length,
+      1,
+    );
+    assert.equal(
+      filterAttendanceShifts(sampleShifts, { status: "COMPLETED" })[0]?.event_id,
+      sampleShifts[0].event_id,
+    );
+    assert.equal(
+      filterAttendanceShifts(sampleShifts, { query: "heriz" })[0]?.event_id,
+      sampleShifts[0].event_id,
+    );
+    assert.equal(
+      filterAttendanceShifts(sampleShifts, { query: "15/09/2026" })[0]?.event_id,
+      sampleShifts[1].event_id,
+    );
   });
 });

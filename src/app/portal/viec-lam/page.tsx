@@ -87,8 +87,6 @@ function tileSettings(): TileConfig {
     origin: "https://server.arcgisonline.com",
     streetUrlTemplate:
       "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}",
-    satelliteUrlTemplate:
-      "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
     credit: rawCredit || "© Esri, HERE, Garmin, OpenStreetMap",
   };
 }

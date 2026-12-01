@@ -282,7 +282,11 @@ export function WorkerProfileView({
             <Card>
               <CardHeader
                 title="Thông tin cá nhân"
-                action={<User className="h-4 w-4 text-muted" aria-hidden />}
+                action={
+                  <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-primary/10 text-primary">
+                    <User className="h-4 w-4" aria-hidden />
+                  </span>
+                }
               />
               <dl>
                 <ProfileFieldRow
@@ -352,7 +356,11 @@ export function WorkerProfileView({
               <CardHeader
                 title="Công việc & Tài khoản"
                 description="Trạng thái làm việc và thông tin đợt xác minh gần nhất."
-                action={<Building2 className="h-4 w-4 text-muted" aria-hidden />}
+                action={
+                  <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-primary/10 text-primary">
+                    <Building2 className="h-4 w-4" aria-hidden />
+                  </span>
+                }
               />
               <dl>
                 <div className="flex flex-col gap-1 border-b border-border/60 py-2.5 sm:flex-row sm:items-center sm:justify-between sm:gap-4">

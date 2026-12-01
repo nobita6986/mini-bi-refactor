@@ -28,14 +28,12 @@ export type SpatialTransitionState = {
 
 export type TileUrlTemplates = {
   street?: string;
-  satellite?: string;
 };
 
 export class BiSpatial3DEngine {
   constructor(options: {
     canvas: HTMLCanvasElement;
     skinId: string;
-    mapStyle?: "street" | "satellite";
     tileOrigin: string | null;
     tileUrlTemplates?: TileUrlTemplates | null;
     onSelectKcn: (key: string) => void;

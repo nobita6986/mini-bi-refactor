@@ -318,7 +318,6 @@ export class BiSpatial3DEngine {
   constructor({
     canvas,
     skinId = 'hr-partner',
-    mapStyle = 'street',
     tileOrigin = null,
     tileUrlTemplates = null,
     onHoverNode = null,
@@ -357,12 +356,10 @@ export class BiSpatial3DEngine {
     this.activeSide = 'south';
     this.is2DMode = false;
 
-    // BI Skin & Map Basemap Style State
+    // BI Skin & Map Basemap Style State (street map is the sole default)
     this.activeSkinId = skinId || 'hr-partner';
     this.activeSkinTokens = SKIN_3D_THEMES[this.activeSkinId] || SKIN_3D_THEMES['hr-partner'];
-    this.mapStyle = String(mapStyle || 'street').toLowerCase().includes('sat')
-      ? 'satellite'
-      : 'street';
+    this.mapStyle = 'street';
 
     // Hover State (3D raycast or 2D drawer highlightNode)
     this.pointerHoveredNode = null; // { type: 'kcn' | 'company', key }
@@ -619,42 +616,25 @@ export class BiSpatial3DEngine {
   }
 
   /**
-   * Public API: Switch 3D ground basemap style between `'street'` (Carto Voyager / OSM Street Map)
-   * and `'satellite'` (Esri World Imagery Satellite)
+   * Public API: Uses `'street'` (ArcGIS World Street Map) as the sole 3D ground basemap.
    */
-  setMapStyle(style = 'street') {
-    const s = String(style || 'street').toLowerCase().trim();
-    const nextStyle =
-      s.includes('sat') || s.includes('hybrid') || s.includes('ve-tinh') || s.includes('vệ tinh')
-        ? 'satellite'
-        : 'street';
-
-    const changed = this.mapStyle !== nextStyle;
-    this.mapStyle = nextStyle;
-
-    // Refresh Level 1 macro map tiles
+  setMapStyle() {
+    this.mapStyle = 'street';
     this._refreshMacroMapTileTextures();
-
-    // Refresh Level 2/3 KCN high-zoom map canvases
     for (const [, kcnRec] of this.kcnRecords) {
       if (kcnRec.mapPadState) {
         kcnRec.mapPadState.loadedStyle = null;
-        if (
-          changed ||
-          kcnRec.kcnCode === this.activeKcnCode ||
-          kcnRec.mapPadState.isLoaded
-        ) {
-          this._loadKcnHighZoomMapCanvas(kcnRec, this.mapStyle);
+        if (kcnRec.kcnCode === this.activeKcnCode || kcnRec.mapPadState.isLoaded) {
+          this._loadKcnHighZoomMapCanvas(kcnRec, 'street');
         }
       }
     }
-
     this._applyAtmosphereUniforms(this.dayNightMix);
     return this.mapStyle;
   }
 
   toggleMapStyle() {
-    return this.setMapStyle(this.mapStyle === 'satellite' ? 'street' : 'satellite');
+    return this.setMapStyle('street');
   }
 
   getMapStyle() {
@@ -1280,12 +1260,9 @@ export class BiSpatial3DEngine {
     }
   }
 
-  _buildTileUrl(style, z, x, y) {
-    const cleanStyle = style === 'satellite' ? 'satellite' : 'street';
-    const tpl =
-      cleanStyle === 'satellite'
-        ? this.tileUrlTemplates?.satellite
-        : this.tileUrlTemplates?.street;
+  _buildTileUrl(_style, z, x, y) {
+    const cleanStyle = 'street';
+    const tpl = this.tileUrlTemplates?.street;
     if (typeof tpl === 'string' && tpl.includes('{z}')) {
       return tpl
         .replace(/\{style\}/g, cleanStyle)
@@ -2460,10 +2437,10 @@ export class BiSpatial3DEngine {
    * Stitches a 3x3 grid of `zoom = 15` real geographic map tiles centered on `(kcn.lat, kcn.lng)`
    * directly onto the KCN pad's `CanvasTexture`.
    */
-  _loadKcnHighZoomMapCanvas(kcnRec, style = this.mapStyle) {
+  _loadKcnHighZoomMapCanvas(kcnRec) {
     if (!this.tileOrigin || !kcnRec?.mapPadState) return;
     const state = kcnRec.mapPadState;
-    const targetStyle = style === 'satellite' ? 'satellite' : 'street';
+    const targetStyle = 'street';
     if (state.loadedStyle === targetStyle && state.isLoaded) return;
 
     state.loadedStyle = targetStyle;

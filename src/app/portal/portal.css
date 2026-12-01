@@ -1484,6 +1484,17 @@ html[data-theme="executive-gold"],
   border-color: var(--hud-primary);
 }
 
+.lighting-pill {
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border-radius: 50%;
+  justify-content: center;
+  font-size: 15px;
+  line-height: 1;
+  flex-shrink: 0;
+}
+
 /* ==========================================================================
    4. COLLAPSIBLE LEFT GLASSMORPHIC DRAWER (#spatial-left-drawer, z-index: 40)
    ========================================================================== */
