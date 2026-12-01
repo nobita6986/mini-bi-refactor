@@ -3,14 +3,10 @@ import "server-only";
 import { Buffer } from "node:buffer";
 import { createHash } from "node:crypto";
 import {
-  CopyObjectCommand,
   DeleteObjectCommand,
   GetObjectCommand,
-  HeadObjectCommand,
   PutObjectCommand,
-  S3Client,
 } from "@aws-sdk/client-s3";
-import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import {
   DOCUMENT_BUCKETS,
   type DocumentEnvironment,
@@ -27,8 +23,6 @@ import {
 import { isUuid } from "../http/direct-entry-api-guard.ts";
 
 export const WORKER_ATTENDANCE_PHOTO_MAX_BYTES = 10 * 1024 * 1024;
-export const WORKER_ATTENDANCE_UPLOAD_URL_TTL_SECONDS = 300;
-export const WORKER_ATTENDANCE_DOWNLOAD_URL_TTL_SECONDS = 120;
 
 export const WORKER_ATTENDANCE_PHOTO_MIME_TYPES = [
   "image/jpeg",
@@ -48,9 +42,6 @@ const MIME_EXTENSIONS: Record<WorkerAttendancePhotoMimeType, string> = {
 const SHA256_HEX_RE = /^[0-9a-f]{64}$/;
 const UUID_SEGMENT_RE =
   "[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}";
-const STAGING_KEY_RE = new RegExp(
-  `^(?:preview|production)/staging/${UUID_SEGMENT_RE}/${UUID_SEGMENT_RE}\\.(?:jpg|png|webp)$`,
-);
 const ACTIVE_KEY_RE = new RegExp(
   `^(?:preview|production)/active/${UUID_SEGMENT_RE}/${UUID_SEGMENT_RE}\\.(?:jpg|png|webp)$`,
 );
@@ -63,52 +54,19 @@ const VPSTTT_ACCESS_KEY_RE = /^[A-Za-z0-9._-]{5,128}$/;
 const VPSTTT_SECRET_KEY_RE = /^[\x21-\x7e]{16,256}$/;
 const IPV4_HOST_RE = /^\d+\.\d+\.\d+\.\d+$/;
 
-export type WorkerAttendanceHeadResult =
-  | { kind: "missing" }
-  | { kind: "found"; size_bytes: number; content_type: string | null };
-
-export type WorkerAttendanceSignedUrl = {
-  method: "PUT" | "GET";
-  url: string;
-  headers: Record<string, string>;
-  expires_at: string;
-};
-
 export type WorkerAttendanceStorage = {
-  available(): boolean;
   bucket(): string | null;
   environment(): DocumentEnvironment | null;
-  createStagingUploadUrl(input: {
-    storage_key: string;
-    mime_type: WorkerAttendancePhotoMimeType;
-    size_bytes: number;
-  }): Promise<WorkerAttendanceSignedUrl>;
-  headObject(storageKey: string): Promise<WorkerAttendanceHeadResult>;
-  readObject(storageKey: string): Promise<Uint8Array | null>;
-  copyStagingToActive(input: {
-    staging_key: string;
-    active_key: string;
-    mime_type: WorkerAttendancePhotoMimeType;
+  putPhoto(input: {
+    key: string;
+    bytes: Uint8Array;
+    mimeType: WorkerAttendancePhotoMimeType;
   }): Promise<void>;
-  deleteObject(storageKey: string): Promise<void>;
-  createActiveDownloadUrl(input: {
-    storage_key: string;
-    mime_type: WorkerAttendancePhotoMimeType;
-  }): Promise<WorkerAttendanceSignedUrl>;
+  readObject(key: string): Promise<Uint8Array | null>;
+  deleteObject(key: string): Promise<void>;
 };
 
-export type S3CommandSender = { send(command: unknown): Promise<unknown> };
-export type PresignFn = (
-  client: S3CommandSender,
-  command: unknown,
-  options: { expiresIn: number; signableHeaders?: Set<string> },
-) => Promise<string>;
-
-export type WorkerAttendanceStorageDeps = {
-  client?: S3CommandSender;
-  presign?: PresignFn;
-  now?: () => number;
-};
+type S3CommandSender = { send(command: unknown): Promise<unknown> };
 
 export function extensionForWorkerAttendanceMime(
   mimeType: WorkerAttendancePhotoMimeType,
@@ -116,27 +74,8 @@ export function extensionForWorkerAttendanceMime(
   return MIME_EXTENSIONS[mimeType];
 }
 
-export function isStagingAttendancePhotoKey(value: unknown): value is string {
-  return typeof value === "string" && STAGING_KEY_RE.test(value);
-}
-
 export function isActiveAttendancePhotoKey(value: unknown): value is string {
   return typeof value === "string" && ACTIVE_KEY_RE.test(value);
-}
-
-export function stagingPhotoObjectKey(
-  environment: DocumentEnvironment,
-  workerAccountId: string,
-  clientRequestId: string,
-  mimeType: WorkerAttendancePhotoMimeType = "image/jpeg",
-): string {
-  const worker = workerAccountId.trim().toLowerCase();
-  const reqId = clientRequestId.trim().toLowerCase();
-  if (!isUuid(worker) || !isUuid(reqId)) {
-    throw new Error("WORKER_ATTENDANCE_STORAGE_KEY_INVALID");
-  }
-  const ext = extensionForWorkerAttendanceMime(mimeType);
-  return `${environment}/staging/${worker}/${reqId}.${ext}`;
 }
 
 export function activePhotoObjectKey(
@@ -353,180 +292,56 @@ async function readBodyBytes(body: unknown): Promise<Uint8Array | null> {
   return null;
 }
 
-export const unavailableWorkerAttendanceStorage: WorkerAttendanceStorage = {
-  available: () => false,
+const unavailableWorkerAttendanceStorage: WorkerAttendanceStorage = {
   bucket: () => null,
   environment: () => null,
-  async createStagingUploadUrl() {
-    throw new Error("WORKER_ATTENDANCE_STORAGE_UNAVAILABLE");
-  },
-  async headObject() {
-    throw new Error("WORKER_ATTENDANCE_STORAGE_UNAVAILABLE");
-  },
-  async readObject() {
-    throw new Error("WORKER_ATTENDANCE_STORAGE_UNAVAILABLE");
-  },
-  async copyStagingToActive() {
-    throw new Error("WORKER_ATTENDANCE_STORAGE_UNAVAILABLE");
-  },
-  async deleteObject() {
-    throw new Error("WORKER_ATTENDANCE_STORAGE_UNAVAILABLE");
-  },
-  async createActiveDownloadUrl() {
-    throw new Error("WORKER_ATTENDANCE_STORAGE_UNAVAILABLE");
-  },
+  async putPhoto() { throw new Error("WORKER_ATTENDANCE_STORAGE_UNAVAILABLE"); },
+  async readObject() { throw new Error("WORKER_ATTENDANCE_STORAGE_UNAVAILABLE"); },
+  async deleteObject() { throw new Error("WORKER_ATTENDANCE_STORAGE_UNAVAILABLE"); },
 };
 
 export function createWorkerAttendanceStorage(
   env: Record<string, string | undefined> = process.env,
-  dependencies: WorkerAttendanceStorageDeps = {},
+  deps: { client?: S3CommandSender } = {},
 ): WorkerAttendanceStorage {
   const config = loadWorkerAttendanceStorageConfig(env);
   if (!config) return unavailableWorkerAttendanceStorage;
 
-  const now = dependencies.now ?? Date.now;
-  let client: S3CommandSender | undefined = dependencies.client;
-  const presign: PresignFn =
-    dependencies.presign ??
-    ((signer, command, options) =>
-      getSignedUrl(signer as S3Client, command as never, options));
-
-  const getClient = (): S3CommandSender => {
-    client ??= createR2S3Client(config) as unknown as S3CommandSender;
-    return client;
-  };
+  const { bucket, environment } = config;
+  let client = deps.client;
+  const getClient = () => client ??= createR2S3Client(config);
+  function object(key: string) {
+    if (!isActiveAttendancePhotoKey(key) || !key.startsWith(environment + "/")) {
+      throw new Error("WORKER_ATTENDANCE_STORAGE_KEY_INVALID");
+    }
+    return { Bucket: bucket, Key: key };
+  }
 
   return {
-    available: () => true,
     bucket: () => config.bucket,
     environment: () => config.environment,
-    async createStagingUploadUrl(input) {
-      if (!isStagingAttendancePhotoKey(input.storage_key)) {
-        throw new Error("WORKER_ATTENDANCE_STAGING_KEY_REQUIRED");
-      }
-      if (
-        !Number.isSafeInteger(input.size_bytes) ||
-        input.size_bytes < 1 ||
-        input.size_bytes > WORKER_ATTENDANCE_PHOTO_MAX_BYTES
-      ) {
-        throw new Error("WORKER_ATTENDANCE_PHOTO_SIZE_INVALID");
-      }
-      const command = new PutObjectCommand({
-        Bucket: config.bucket,
-        Key: input.storage_key,
-        ContentType: input.mime_type,
-        ContentLength: input.size_bytes,
-      });
-      const url = await presign(getClient(), command, {
-        expiresIn: WORKER_ATTENDANCE_UPLOAD_URL_TTL_SECONDS,
-        signableHeaders: new Set(["content-type", "content-length"]),
-      });
-      return {
-        method: "PUT",
-        url,
-        headers: {
-          "content-type": input.mime_type,
-          "content-length": String(input.size_bytes),
-        },
-        expires_at: new Date(
-          now() + WORKER_ATTENDANCE_UPLOAD_URL_TTL_SECONDS * 1000,
-        ).toISOString(),
-      };
+    async putPhoto({ key, bytes, mimeType }) {
+      await getClient().send(new PutObjectCommand({
+        ...object(key),
+        Body: bytes,
+        ContentLength: bytes.byteLength,
+        ContentType: mimeType,
+      }));
     },
-    async headObject(storageKey) {
+    async readObject(key) {
       try {
-        const res = (await getClient().send(
-          new HeadObjectCommand({
-            Bucket: config.bucket,
-            Key: storageKey,
-          }),
-        )) as { ContentLength?: number; ContentType?: string };
-        return {
-          kind: "found",
-          size_bytes:
-            typeof res.ContentLength === "number" ? res.ContentLength : 0,
-          content_type:
-            typeof res.ContentType === "string" ? res.ContentType : null,
+        const result = (await getClient().send(new GetObjectCommand(object(key)))) as {
+          Body?: unknown; ContentLength?: number;
         };
+        if (!result.ContentLength || result.ContentLength > WORKER_ATTENDANCE_PHOTO_MAX_BYTES) return null;
+        return await readBodyBytes(result.Body);
       } catch (error) {
-        if (isS3NotFound(error)) {
-          return { kind: "missing" };
-        }
+        if (isS3NotFound(error)) return null;
         throw error;
       }
     },
-    async readObject(storageKey) {
-      try {
-        const res = (await getClient().send(
-          new GetObjectCommand({
-            Bucket: config.bucket,
-            Key: storageKey,
-          }),
-        )) as { Body?: unknown };
-        return await readBodyBytes(res.Body);
-      } catch (error) {
-        if (isS3NotFound(error)) {
-          return null;
-        }
-        throw error;
-      }
-    },
-    async copyStagingToActive(input) {
-      if (
-        !isStagingAttendancePhotoKey(input.staging_key) ||
-        !isActiveAttendancePhotoKey(input.active_key)
-      ) {
-        throw new Error("WORKER_ATTENDANCE_PROMOTE_KEY_INVALID");
-      }
-      const ext = extensionForWorkerAttendanceMime(input.mime_type);
-      await getClient().send(
-        new CopyObjectCommand({
-          Bucket: config.bucket,
-          Key: input.active_key,
-          CopySource: `${config.bucket}/${input.staging_key}`,
-          MetadataDirective: "REPLACE",
-          ContentType: input.mime_type,
-          ContentDisposition: `attachment; filename="worker-attendance.${ext}"`,
-        }),
-      );
-    },
-    async deleteObject(storageKey) {
-      try {
-        await getClient().send(
-          new DeleteObjectCommand({
-            Bucket: config.bucket,
-            Key: storageKey,
-          }),
-        );
-      } catch (error) {
-        if (isS3NotFound(error)) {
-          return;
-        }
-        throw error;
-      }
-    },
-    async createActiveDownloadUrl(input) {
-      if (!isActiveAttendancePhotoKey(input.storage_key)) {
-        throw new Error("WORKER_ATTENDANCE_ACTIVE_KEY_REQUIRED");
-      }
-      const ext = extensionForWorkerAttendanceMime(input.mime_type);
-      const command = new GetObjectCommand({
-        Bucket: config.bucket,
-        Key: input.storage_key,
-        ResponseContentType: input.mime_type,
-        ResponseContentDisposition: `attachment; filename="worker-attendance.${ext}"`,
-      });
-      const url = await presign(getClient(), command, {
-        expiresIn: WORKER_ATTENDANCE_DOWNLOAD_URL_TTL_SECONDS,
-      });
-      return {
-        method: "GET",
-        url,
-        headers: {},
-        expires_at: new Date(
-          now() + WORKER_ATTENDANCE_DOWNLOAD_URL_TTL_SECONDS * 1000,
-        ).toISOString(),
-      };
+    async deleteObject(key) {
+      await getClient().send(new DeleteObjectCommand(object(key)));
     },
   };
 }

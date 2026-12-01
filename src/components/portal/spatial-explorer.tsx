@@ -73,6 +73,7 @@ export type SpatialExplorerProps = {
   mapSummary: SpatialMapSummary;
   initialFilters: JobsQuery;
   tileConfig: TileConfig;
+  workerLoginEnabled?: boolean;
 };
 
 const COMPASS_DIRS = ["B", "ĐB", "Đ", "ĐN", "N", "TN", "T", "TB"] as const;
@@ -293,6 +294,7 @@ export function SpatialExplorer({
   mapSummary: initialMapSummary,
   initialFilters,
   tileConfig,
+  workerLoginEnabled = false,
 }: SpatialExplorerProps) {
   const { themeId, setTheme } = useTheme();
   const [Scene, setScene] = useState<ComponentType<SpatialSceneProps> | null>(
@@ -1072,6 +1074,9 @@ export function SpatialExplorer({
             <Link prefetch={false} href="/lien-he" className="topbar-nav-link">
               Liên hệ
             </Link>
+            {workerLoginEnabled && (
+              <Link prefetch={false} href="/login" className="topbar-nav-link">Đăng nhập</Link>
+            )}
           </nav>
 
           {/* BI 6-Skin Single-Dot Picker */}

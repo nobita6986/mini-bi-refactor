@@ -647,19 +647,12 @@ export const WORKER_PORTAL_PHASE1_ACCOUNTS_AND_LINKS_RPC_SIGNATURES = Object.fre
   "public.worker_portal_get_episode_detail(uuid, uuid, uuid)",
 ]);
 export const WORKER_ATTENDANCE_MIGRATION_NAME =
-  "20261201130000_worker_attendance_dot2.sql";
+  "20261201170000_worker_attendance_dot2.sql";
 export const WORKER_ATTENDANCE_RPC_SIGNATURES = Object.freeze([
   "public.worker_attendance_get_context(uuid, uuid, uuid, integer)",
-  "public.worker_attendance_reserve_intent(uuid, uuid, uuid, uuid, text, uuid, uuid, text, double precision, double precision, double precision, timestamp with time zone, boolean, text, text, bigint, text, text, double precision, integer, integer, integer)",
-  "public.worker_attendance_get_intent_for_confirm(uuid, uuid, uuid, uuid)",
-  "public.worker_attendance_confirm_intent(uuid, uuid, uuid, uuid, boolean)",
-  "public.worker_attendance_abort_intent(uuid, uuid, uuid, uuid, text)",
-  "public.worker_attendance_inspect_intent_commit_state(uuid)",
-  "public.worker_attendance_claim_expired_intents(integer, integer)",
-  "public.worker_attendance_complete_expired_intent(uuid, text, text, boolean, integer, boolean)",
-  "public.worker_attendance_claim_expired_photos(integer, integer)",
-  "public.worker_attendance_complete_photo_purge(uuid, text, text)",
-  "public.worker_attendance_set_photo_legal_hold(uuid, uuid, uuid, boolean, text)",
+  "public.worker_attendance_record_punch(uuid, uuid, uuid, uuid, text, uuid, uuid, text, double precision, double precision, double precision, timestamp with time zone, boolean, text, text, bigint, text, text, double precision, integer, integer, boolean, text, integer)",
+  "public.worker_attendance_list_history(uuid, uuid, uuid, integer)",
+  "public.worker_attendance_get_photo(uuid, uuid, uuid, uuid)",
   "public.worker_attendance_reconciliation_list(uuid, uuid, date, date, text, integer, integer, integer)",
 ]);
 export const WORKER_DIRECTORY_ACCOUNT_ACTIONS_MIGRATION_NAME = "20261201150000_worker_directory_account_actions.sql";

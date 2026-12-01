@@ -1,6 +1,5 @@
 -- =============================================================================
--- Worker Attendance Dot 2: Online Worker Check-In/Out, Active-Copy Recovery,
--- Private Bucket Staging Lifecycle, Reaper & HR/QLDA Reconciliation
+-- Worker Attendance Dot 2: online Vào/Ra and a 60-day photo access window
 --
 -- Depends on PR #66 (T1A Worker Portal Phase 1):
 --   - 20261201110000_worker_account_provisioning_authz.sql
@@ -97,106 +96,17 @@ alter table public.worker_attendance_events enable row level security;
 alter table public.worker_attendance_events force row level security;
 revoke all on table public.worker_attendance_events from public, anon, authenticated, service_role;
 
-create table public.worker_attendance_intents (
-  intent_id uuid primary key default gen_random_uuid(),
-  worker_account_id uuid not null references public.worker_accounts(worker_account_id) on delete restrict,
-  entry_id uuid not null references public.direct_entries(entry_id) on delete restrict,
-  project_id_snapshot text not null references public.direct_entry_projects(project_id) on delete restrict,
-  project_version_snapshot integer not null check (project_version_snapshot >= 1),
-  punch_type text not null check (punch_type in ('CHECK_IN', 'CHECK_OUT')),
-  paired_checkin_id uuid null references public.worker_attendance_events(event_id) on delete restrict,
-  client_request_id uuid not null,
-  request_fingerprint text not null check (request_fingerprint ~ '^[0-9a-f]{64}$'),
-  photo_required boolean not null default true,
-  storage_bucket text null,
-  photo_storage_key text null,
-  committed_photo_storage_key text null,
-  photo_sha256 text null,
-  photo_size_bytes bigint null,
-  photo_mime_type text null,
-  latitude double precision not null,
-  longitude double precision not null,
-  accuracy_meters double precision not null,
-  gps_captured_at timestamptz not null,
-  project_latitude_snapshot numeric(10,7) not null,
-  project_longitude_snapshot numeric(10,7) not null,
-  radius_meters_used integer not null check (radius_meters_used > 0),
-  distance_meters_exact double precision not null,
-  max_shift_hours_used integer not null default 16 check (max_shift_hours_used > 0),
-  auto_closed_prior_checkin_id uuid null references public.worker_attendance_events(event_id) on delete restrict,
-  status text not null check (status in ('RESERVED', 'CONFIRMED', 'EXPIRED', 'ABORTED')),
-  expires_at timestamptz not null,
-  upload_url_expires_at timestamptz null,
-  cleanup_eligible_final_at timestamptz null,
-  next_reap_after timestamptz null,
-  committed_event_id uuid null references public.worker_attendance_events(event_id) on delete restrict,
-  abort_reason text null,
-  reaper_claim_token text null,
-  reaper_claimed_at timestamptz null,
-  reaped_at timestamptz null,
-  created_at timestamptz not null default pg_catalog.clock_timestamp(),
-  updated_at timestamptz not null default pg_catalog.clock_timestamp(),
-
-  unique (worker_account_id, client_request_id),
-  check (
-    (punch_type = 'CHECK_IN' and paired_checkin_id is null)
-    or (punch_type = 'CHECK_OUT' and paired_checkin_id is not null)
-  ),
-  check (
-    (not photo_required)
-    or (
-      photo_storage_key is not null
-      and pg_catalog.length(pg_catalog.btrim(photo_storage_key)) between 1 and 512
-      and photo_storage_key ~ '^[^/]+/staging/.+'
-      and committed_photo_storage_key is not null
-      and pg_catalog.length(pg_catalog.btrim(committed_photo_storage_key)) between 1 and 512
-      and committed_photo_storage_key ~ '^[^/]+/active/.+'
-      and committed_photo_storage_key <> photo_storage_key
-      and photo_sha256 ~ '^[0-9a-f]{64}$'
-      and photo_size_bytes between 1 and 10485760
-      and photo_mime_type in ('image/jpeg', 'image/png', 'image/webp')
-      and storage_bucket is not null
-      and upload_url_expires_at is not null
-      and cleanup_eligible_final_at is not null
-      and cleanup_eligible_final_at >= upload_url_expires_at
-    )
-  )
-);
-
-create index worker_attendance_intents_reaper_idx
-  on public.worker_attendance_intents (status, next_reap_after, expires_at)
-  where reaped_at is null and committed_event_id is null and status in ('RESERVED', 'EXPIRED', 'ABORTED');
-
-alter table public.worker_attendance_intents enable row level security;
-alter table public.worker_attendance_intents force row level security;
-revoke all on table public.worker_attendance_intents from public, anon, authenticated, service_role;
-
 create table public.worker_attendance_photos (
   photo_id uuid primary key default gen_random_uuid(),
   event_id uuid not null unique references public.worker_attendance_events(event_id) on delete restrict,
   worker_account_id uuid not null references public.worker_accounts(worker_account_id) on delete restrict,
   storage_bucket text not null,
-  storage_key text not null unique check (storage_key ~ '^[^/]+/(active|legal-hold)/.+'),
+  storage_key text not null unique check (storage_key ~ '^(preview|production)/active/.+'),
   sha256 text not null check (sha256 ~ '^[0-9a-f]{64}$'),
   size_bytes bigint not null check (size_bytes between 1 and 10485760),
   mime_type text not null check (mime_type in ('image/jpeg', 'image/png', 'image/webp')),
-  uploaded_at timestamptz not null,
-  expires_at timestamptz not null,
-  lifecycle_status text not null check (lifecycle_status in ('ACTIVE', 'LEGAL_HOLD', 'PURGE_CLAIMED', 'PURGED')),
-  legal_hold_reason text null,
-  legal_hold_by_user_id uuid null references public.direct_entry_app_users(app_user_id) on delete restrict,
-  legal_hold_at timestamptz null,
-  purge_claim_token text null,
-  purge_claimed_at timestamptz null,
-  purged_at timestamptz null,
-  purge_reason text null,
-
-  check (expires_at = uploaded_at + interval '60 days')
+  uploaded_at timestamptz not null
 );
-
-create index worker_attendance_photos_purge_idx
-  on public.worker_attendance_photos (lifecycle_status, expires_at)
-  where lifecycle_status in ('ACTIVE', 'PURGE_CLAIMED');
 
 alter table public.worker_attendance_photos enable row level security;
 alter table public.worker_attendance_photos force row level security;
@@ -445,7 +355,7 @@ revoke all on function public.worker_attendance__internal_raise_for_diagnosis(te
   from public, anon, authenticated, service_role;
 
 create or replace function public.worker_attendance__internal_build_confirmed_result(
-  p_intent_id uuid,
+  p_event_id uuid,
   p_action text default 'REPLAY_CONFIRMED'
 )
 returns jsonb
@@ -455,23 +365,13 @@ security definer
 set search_path = pg_catalog, public
 as $$
 declare
-  v_intent public.worker_attendance_intents%rowtype;
   v_event public.worker_attendance_events%rowtype;
   v_photo public.worker_attendance_photos%rowtype;
 begin
-  select i.*
-    into v_intent
-  from public.worker_attendance_intents i
-  where i.intent_id = p_intent_id;
-
-  if not found or v_intent.committed_event_id is null then
-    return null;
-  end if;
-
   select ev.*
     into v_event
   from public.worker_attendance_events ev
-  where ev.event_id = v_intent.committed_event_id;
+  where ev.event_id = p_event_id;
 
   if not found then
     return null;
@@ -485,7 +385,6 @@ begin
   return pg_catalog.jsonb_build_object(
     'action', p_action,
     'replayed', (p_action = 'REPLAY_CONFIRMED'),
-    'intent_id', v_intent.intent_id,
     'event_id', v_event.event_id,
     'photo_id', v_photo.photo_id,
     'punch_type', v_event.punch_type,
@@ -496,8 +395,7 @@ begin
     'recorded_at', pg_catalog.to_char(v_event.recorded_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
     'distance_meters_exact', v_event.distance_meters_exact,
     'auto_closed_prior_checkin_id', v_event.auto_closed_prior_checkin_id,
-    'staging_photo_storage_key', v_intent.photo_storage_key,
-    'committed_photo_storage_key', coalesce(v_photo.storage_key, v_intent.committed_photo_storage_key)
+    'committed_photo_storage_key', v_photo.storage_key
   );
 end;
 $$;
@@ -596,9 +494,7 @@ begin
       sha256,
       size_bytes,
       mime_type,
-      uploaded_at,
-      expires_at,
-      lifecycle_status
+      uploaded_at
     ) values (
       v_event.event_id,
       p_worker_account_id,
@@ -607,9 +503,7 @@ begin
       p_photo_sha256,
       p_photo_size_bytes,
       p_photo_mime_type,
-      p_recorded_at,
-      p_recorded_at + interval '60 days',
-      'ACTIVE'
+      p_recorded_at
     )
     returning * into v_photo;
   end if;
@@ -631,7 +525,7 @@ revoke all on function public.worker_attendance__internal_commit_event(
 ) from public, anon, authenticated, service_role;
 
 -- =============================================================================
--- SECTION 3: Production SECURITY DEFINER RPCs (Exact 12, service_role ONLY)
+-- SECTION 3: Worker attendance RPCs (service_role only)
 -- =============================================================================
 
 -- 1. Worker Attendance Context RPC
@@ -799,8 +693,8 @@ $$;
 revoke all on function public.worker_attendance_get_context(uuid, uuid, uuid, integer) from public, anon, authenticated, service_role;
 grant execute on function public.worker_attendance_get_context(uuid, uuid, uuid, integer) to service_role;
 
--- 2. Reserve Intent RPC
-create or replace function public.worker_attendance_reserve_intent(
+-- 2. Validate or record an online punch
+create or replace function public.worker_attendance_record_punch(
   p_auth_subject uuid,
   p_app_user_id uuid,
   p_session_id uuid,
@@ -822,7 +716,9 @@ create or replace function public.worker_attendance_reserve_intent(
   p_max_accuracy_m double precision default 50.0,
   p_max_gps_age_s integer default 60,
   p_max_shift_hours integer default 16,
-  p_upload_inflight_grace_s integer default 300
+  p_commit boolean default true,
+  p_expected_project_id text default null,
+  p_expected_project_version integer default null
 )
 returns jsonb
 language plpgsql
@@ -838,11 +734,7 @@ declare
   v_max_accuracy_m double precision := coalesce(p_max_accuracy_m, 50.0);
   v_max_gps_age_s integer := coalesce(p_max_gps_age_s, 60);
   v_max_shift_hours integer := coalesce(p_max_shift_hours, 16);
-  v_upload_inflight_grace_s integer := coalesce(p_upload_inflight_grace_s, 300);
-  v_upload_url_expires_at timestamptz := null;
-  v_cleanup_eligible_final_at timestamptz := null;
-  v_committed_photo_key text := null;
-  v_existing public.worker_attendance_intents%rowtype;
+  v_existing public.worker_attendance_events%rowtype;
   v_eligible_count integer := 0;
   v_selected_entry_id uuid := p_entry_id;
   v_diag_reason text := null;
@@ -856,15 +748,10 @@ declare
   v_auto_closed_prior_checkin_id uuid := null;
   v_paired_id_used uuid := null;
   v_shift_business_date date;
-  v_intent public.worker_attendance_intents%rowtype;
   v_commit_res jsonb;
 begin
   v_wa := public.worker_attendance__internal_assert_worker_session(p_auth_subject, p_app_user_id, p_session_id);
   v_worker_account_id := v_wa.worker_account_id;
-
-  if v_upload_inflight_grace_s < 0 or v_upload_inflight_grace_s > 3600 then
-    raise exception 'WORKER_ATTENDANCE_INVALID_UPLOAD_GRACE' using errcode = '22023';
-  end if;
 
   if v_max_shift_hours < 1 or v_max_shift_hours > 48 then
     raise exception 'WORKER_ATTENDANCE_INVALID_SHIFT_WINDOW' using errcode = '22023';
@@ -892,56 +779,17 @@ begin
   v_wa := public.worker_attendance__internal_lock_and_assert_worker_session(p_auth_subject, p_app_user_id, p_session_id);
 
   -- 1. Enforce idempotency FIRST on (worker_account_id, client_request_id)
-  select i.*
+  select ev.*
     into v_existing
-  from public.worker_attendance_intents i
-  where i.worker_account_id = v_worker_account_id
-    and i.client_request_id = p_client_request_id
-  for update;
+  from public.worker_attendance_events ev
+  where ev.worker_account_id = v_worker_account_id
+    and ev.client_request_id = p_client_request_id;
 
   if found then
     if v_existing.request_fingerprint <> p_request_fingerprint then
       raise exception 'WORKER_ATTENDANCE_IDEMPOTENCY_CONFLICT' using errcode = 'PT409';
     end if;
-
-    if v_existing.status = 'CONFIRMED' then
-      return public.worker_attendance__internal_build_confirmed_result(v_existing.intent_id, 'REPLAY_CONFIRMED');
-    elsif v_existing.status = 'RESERVED' then
-      if v_now >= v_existing.expires_at then
-        raise exception 'WORKER_ATTENDANCE_INTENT_EXPIRED' using errcode = 'PT409';
-      end if;
-      return pg_catalog.jsonb_build_object(
-        'action', 'REPLAY_RESERVED',
-        'replayed', true,
-        'intent_id', v_existing.intent_id,
-        'punch_type', v_existing.punch_type,
-        'paired_checkin_id', v_existing.paired_checkin_id,
-        'entry_id', v_existing.entry_id,
-        'project_id', v_existing.project_id_snapshot,
-        'project_version', v_existing.project_version_snapshot,
-        'photo_required', v_existing.photo_required,
-        'storage_bucket', v_existing.storage_bucket,
-        'photo_storage_key', v_existing.photo_storage_key,
-        'committed_photo_storage_key', v_existing.committed_photo_storage_key,
-        'distance_meters_exact', v_existing.distance_meters_exact,
-        'auto_closed_prior_checkin_id', v_existing.auto_closed_prior_checkin_id,
-        'expires_at', pg_catalog.to_char(v_existing.expires_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
-        'upload_url_expires_at', case
-          when v_existing.upload_url_expires_at is not null then
-            pg_catalog.to_char(v_existing.upload_url_expires_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
-          else null
-        end,
-        'cleanup_eligible_final_at', case
-          when v_existing.cleanup_eligible_final_at is not null then
-            pg_catalog.to_char(v_existing.cleanup_eligible_final_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
-          else null
-        end
-      );
-    elsif v_existing.status = 'EXPIRED' then
-      raise exception 'WORKER_ATTENDANCE_INTENT_EXPIRED' using errcode = 'PT409';
-    else
-      raise exception 'WORKER_ATTENDANCE_INTENT_ABORTED' using errcode = 'PT409';
-    end if;
+    return public.worker_attendance__internal_build_confirmed_result(v_existing.event_id, 'REPLAY_CONFIRMED');
   end if;
 
   -- 2. Resolve episode (if p_entry_id is null, auto-select only if eligible_count = 1)
@@ -1143,576 +991,60 @@ begin
     v_shift_business_date := v_paired_ci.shift_business_date;
   end if;
 
-  -- 6. Validate photo metadata when photo_required = true (must use <env>/staging/ prefix)
-  if v_photo_required then
-    if p_photo_storage_key is null
-       or pg_catalog.length(pg_catalog.btrim(p_photo_storage_key)) not between 1 and 512
-       or pg_catalog.btrim(p_photo_storage_key) !~ '^[^/]+/staging/.+'
-       or p_photo_sha256 is null
-       or p_photo_sha256 !~ '^[0-9a-f]{64}$'
-       or p_photo_size_bytes is null
-       or p_photo_size_bytes not between 1 and 10485760
-       or p_photo_mime_type is null
-       or p_photo_mime_type not in ('image/jpeg', 'image/png', 'image/webp')
-       or p_storage_bucket is null
-       or pg_catalog.length(pg_catalog.btrim(p_storage_bucket)) = 0 then
-      raise exception 'WORKER_ATTENDANCE_PHOTO_METADATA_INVALID' using errcode = '22023';
-    end if;
-    v_committed_photo_key := pg_catalog.regexp_replace(
-      pg_catalog.btrim(p_photo_storage_key),
-      '^([^/]+)/staging/',
-      '\1/active/'
-    );
-    v_upload_url_expires_at := v_now + interval '5 minutes';
-    v_cleanup_eligible_final_at := v_upload_url_expires_at + pg_catalog.make_interval(secs => v_upload_inflight_grace_s);
-  end if;
-
-  insert into public.worker_attendance_intents (
-    worker_account_id,
-    entry_id,
-    project_id_snapshot,
-    project_version_snapshot,
-    punch_type,
-    paired_checkin_id,
-    client_request_id,
-    request_fingerprint,
-    photo_required,
-    storage_bucket,
-    photo_storage_key,
-    committed_photo_storage_key,
-    photo_sha256,
-    photo_size_bytes,
-    photo_mime_type,
-    latitude,
-    longitude,
-    accuracy_meters,
-    gps_captured_at,
-    project_latitude_snapshot,
-    project_longitude_snapshot,
-    radius_meters_used,
-    distance_meters_exact,
-    max_shift_hours_used,
-    auto_closed_prior_checkin_id,
-    status,
-    expires_at,
-    upload_url_expires_at,
-    cleanup_eligible_final_at,
-    created_at,
-    updated_at
-  ) values (
-    v_worker_account_id,
-    v_entry.entry_id,
-    v_proj.project_id,
-    v_proj.version,
-    p_punch_type,
-    v_paired_id_used,
-    p_client_request_id,
-    p_request_fingerprint,
-    v_photo_required,
-    case when v_photo_required then pg_catalog.btrim(p_storage_bucket) else null end,
-    case when v_photo_required then pg_catalog.btrim(p_photo_storage_key) else null end,
-    case when v_photo_required then v_committed_photo_key else null end,
-    case when v_photo_required then p_photo_sha256 else null end,
-    case when v_photo_required then p_photo_size_bytes else null end,
-    case when v_photo_required then p_photo_mime_type else null end,
-    p_latitude,
-    p_longitude,
-    p_accuracy_meters,
-    p_gps_captured_at,
-    v_proj.location_latitude,
-    v_proj.location_longitude,
-    200,
-    v_distance,
-    v_max_shift_hours,
-    v_auto_closed_prior_checkin_id,
-    case when v_photo_required then 'RESERVED' else 'CONFIRMED' end,
-    v_now + interval '5 minutes',
-    v_upload_url_expires_at,
-    v_cleanup_eligible_final_at,
-    v_now,
-    v_now
-  )
-  returning * into v_intent;
-
-  if not v_photo_required then
-    v_commit_res := public.worker_attendance__internal_commit_event(
-      v_worker_account_id,
-      v_entry.entry_id,
-      v_entry.employee_code,
-      v_proj.project_id,
-      v_proj.version,
-      p_punch_type,
-      v_paired_id_used,
-      v_shift_business_date,
-      v_now,
-      p_latitude,
-      p_longitude,
-      p_accuracy_meters,
-      p_gps_captured_at,
-      v_proj.location_latitude,
-      v_proj.location_longitude,
-      200,
-      v_distance,
-      p_client_request_id,
-      p_request_fingerprint,
-      v_auto_closed_prior_checkin_id,
-      false,
-      null,
-      null,
-      null,
-      null,
-      null
-    );
-
-    update public.worker_attendance_intents
-    set
-      committed_event_id = (v_commit_res->>'event_id')::uuid,
-      updated_at = v_now
-    where intent_id = v_intent.intent_id;
-
-    return pg_catalog.jsonb_build_object(
-      'action', 'CONFIRMED',
-      'replayed', false,
-      'intent_id', v_intent.intent_id,
-      'event_id', (v_commit_res->>'event_id')::uuid,
-      'photo_id', null,
-      'punch_type', p_punch_type,
-      'entry_id', v_entry.entry_id,
-      'project_id', v_proj.project_id,
-      'project_version', v_proj.version,
-      'shift_business_date', v_commit_res->>'shift_business_date',
-      'recorded_at', v_commit_res->>'recorded_at',
-      'distance_meters_exact', v_distance,
-      'auto_closed_prior_checkin_id', v_auto_closed_prior_checkin_id,
-      'staging_photo_storage_key', null,
-      'committed_photo_storage_key', null
-    );
-  end if;
-
-  return pg_catalog.jsonb_build_object(
-    'action', 'UPLOAD_PHOTO_REQUIRED',
-    'replayed', false,
-    'intent_id', v_intent.intent_id,
-    'punch_type', p_punch_type,
-    'paired_checkin_id', v_paired_id_used,
-    'entry_id', v_entry.entry_id,
-    'project_id', v_proj.project_id,
-    'project_version', v_proj.version,
-    'photo_required', v_intent.photo_required,
-    'storage_bucket', v_intent.storage_bucket,
-    'photo_storage_key', v_intent.photo_storage_key,
-    'committed_photo_storage_key', v_intent.committed_photo_storage_key,
-    'distance_meters_exact', v_distance,
-    'auto_closed_prior_checkin_id', v_auto_closed_prior_checkin_id,
-    'expires_at', pg_catalog.to_char(v_intent.expires_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
-    'upload_url_expires_at', pg_catalog.to_char(v_intent.upload_url_expires_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
-    'cleanup_eligible_final_at', pg_catalog.to_char(v_intent.cleanup_eligible_final_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
-  );
-end;
-$$;
-
-revoke all on function public.worker_attendance_reserve_intent(uuid, uuid, uuid, uuid, text, uuid, uuid, text, double precision, double precision, double precision, timestamp with time zone, boolean, text, text, bigint, text, text, double precision, integer, integer, integer) from public, anon, authenticated, service_role;
-grant execute on function public.worker_attendance_reserve_intent(uuid, uuid, uuid, uuid, text, uuid, uuid, text, double precision, double precision, double precision, timestamp with time zone, boolean, text, text, bigint, text, text, double precision, integer, integer, integer) to service_role;
-
--- 3. Get Intent For Confirm RPC (Authenticated worker preflight / replay lookup)
-create or replace function public.worker_attendance_get_intent_for_confirm(
-  p_auth_subject uuid,
-  p_app_user_id uuid,
-  p_session_id uuid,
-  p_intent_id uuid
-)
-returns jsonb
-language plpgsql
-stable
-security definer
-set search_path = pg_catalog, public
-as $$
-declare
-  v_wa public.worker_accounts%rowtype;
-  v_intent public.worker_attendance_intents%rowtype;
-  v_confirmed_result jsonb := null;
-begin
-  v_wa := public.worker_attendance__internal_assert_worker_session(p_auth_subject, p_app_user_id, p_session_id);
-
-  select i.*
-    into v_intent
-  from public.worker_attendance_intents i
-  where i.intent_id = p_intent_id
-    and i.worker_account_id = v_wa.worker_account_id;
-
-  if not found then
-    raise exception 'WORKER_ATTENDANCE_INTENT_NOT_FOUND' using errcode = 'P0002';
-  end if;
-
-  if v_intent.status = 'CONFIRMED' then
-    v_confirmed_result := public.worker_attendance__internal_build_confirmed_result(v_intent.intent_id, 'REPLAY_CONFIRMED');
-  end if;
-
-  return pg_catalog.jsonb_build_object(
-    'intent_id', v_intent.intent_id,
-    'status', v_intent.status,
-    'photo_required', v_intent.photo_required,
-    'storage_bucket', v_intent.storage_bucket,
-    'photo_storage_key', v_intent.photo_storage_key,
-    'committed_photo_storage_key', v_intent.committed_photo_storage_key,
-    'photo_sha256', v_intent.photo_sha256,
-    'photo_size_bytes', v_intent.photo_size_bytes,
-    'photo_mime_type', v_intent.photo_mime_type,
-    'expires_at', pg_catalog.to_char(v_intent.expires_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
-    'confirmed_result', v_confirmed_result
-  );
-end;
-$$;
-
-revoke all on function public.worker_attendance_get_intent_for_confirm(uuid, uuid, uuid, uuid) from public, anon, authenticated, service_role;
-grant execute on function public.worker_attendance_get_intent_for_confirm(uuid, uuid, uuid, uuid) to service_role;
-
--- 4. Confirm Intent RPC
-create or replace function public.worker_attendance_confirm_intent(
-  p_auth_subject uuid,
-  p_app_user_id uuid,
-  p_session_id uuid,
-  p_intent_id uuid,
-  p_photo_uploaded boolean default true
-)
-returns jsonb
-language plpgsql
-security definer
-set search_path = pg_catalog, public
-as $$
-declare
-  v_wa public.worker_accounts%rowtype;
-  v_worker_account_id uuid;
-  v_now timestamptz := pg_catalog.clock_timestamp();
-  v_today_vn date := (v_now at time zone 'Asia/Ho_Chi_Minh')::date;
-  v_intent public.worker_attendance_intents%rowtype;
-  v_entry public.direct_entries%rowtype;
-  v_sub_state text;
-  v_proj public.direct_entry_projects%rowtype;
-  v_latest_status text;
-  v_diag_reason text;
-  v_distance double precision;
-  v_open_ci public.worker_attendance_events%rowtype;
-  v_paired_ci public.worker_attendance_events%rowtype;
-  v_auto_closed_prior_checkin_id uuid := null;
-  v_shift_business_date date;
-  v_commit_res jsonb;
-begin
-  v_wa := public.worker_attendance__internal_assert_worker_session(p_auth_subject, p_app_user_id, p_session_id);
-  v_worker_account_id := v_wa.worker_account_id;
-
-  perform pg_catalog.pg_advisory_xact_lock(
-    pg_catalog.hashtext('worker-att'),
-    pg_catalog.hashtext(v_worker_account_id::text)
-  );
-
-  select i.*
-    into v_intent
-  from public.worker_attendance_intents i
-  where i.intent_id = p_intent_id
-    and i.worker_account_id = v_worker_account_id
-  for update;
-
-  if not found then
-    raise exception 'WORKER_ATTENDANCE_INTENT_NOT_FOUND' using errcode = 'P0002';
-  end if;
-
-  -- Re-lock worker_accounts & direct_entry_app_users (FOR SHARE) and re-verify
-  -- session/lock state INSIDE the write tx before checking replay or committing.
-  v_wa := public.worker_attendance__internal_lock_and_assert_worker_session(p_auth_subject, p_app_user_id, p_session_id);
-
-  if v_intent.status = 'CONFIRMED' then
-    return public.worker_attendance__internal_build_confirmed_result(v_intent.intent_id, 'REPLAY_CONFIRMED');
-  end if;
-
-  if v_intent.status = 'ABORTED' then
-    raise exception 'WORKER_ATTENDANCE_INTENT_ABORTED' using errcode = 'PT409';
-  end if;
-
-  if v_intent.status = 'EXPIRED' or v_now >= v_intent.expires_at then
-    raise exception 'WORKER_ATTENDANCE_INTENT_EXPIRED' using errcode = 'PT409';
-  end if;
-
-  if v_intent.photo_required and not coalesce(p_photo_uploaded, false) then
-    raise exception 'WORKER_ATTENDANCE_PHOTO_UPLOAD_REQUIRED' using errcode = '22023';
-  end if;
-
-  -- Re-lock direct_entries first, then worker_account_entry_links (matching T1A reconcile lock order)
-  select e.*
-    into v_entry
-  from public.direct_entries e
-  join public.worker_account_entry_links l
-    on l.entry_id = e.entry_id
-  where e.entry_id = v_intent.entry_id
-    and l.worker_account_id = v_worker_account_id
-    and l.link_state = 'VERIFIED'
-  for share of e, l;
-
-  if not found then
-    raise exception 'WORKER_ATTENDANCE_EPISODE_NOT_FOUND' using errcode = 'P0002';
-  end if;
-
-  if v_entry.project_id <> v_intent.project_id_snapshot then
+  if p_expected_project_id is not null and (
+    v_proj.project_id is distinct from p_expected_project_id or
+    v_proj.version is distinct from p_expected_project_version
+  ) then
     raise exception 'WORKER_ATTENDANCE_PROJECT_CHANGED' using errcode = 'PT409';
   end if;
 
-  select s.state
-    into v_sub_state
-  from public.direct_entry_submissions s
-  where s.submission_id = v_entry.submission_id;
-
-  select p.*
-    into v_proj
-  from public.direct_entry_projects p
-  where p.project_id = v_entry.project_id
-  for share of p;
-
-  v_latest_status := public.worker_attendance__internal_episode_status(v_entry.entry_id, v_today_vn);
-  v_diag_reason := public.worker_attendance__internal_diagnose_episode(
-    v_sub_state,
-    v_entry.deleted_at,
-    v_entry.voided_at,
-    v_entry.first_work_date,
-    v_today_vn,
-    v_latest_status,
-    v_proj.active,
-    v_proj.location_confirmed_at,
-    v_proj.location_latitude,
-    v_proj.location_longitude
-  );
-
-  if v_diag_reason <> 'ELIGIBLE' then
-    perform public.worker_attendance__internal_raise_for_diagnosis(v_diag_reason);
+  if v_photo_required and (
+    p_photo_storage_key is null
+    or pg_catalog.length(p_photo_storage_key) not between 1 and 512
+    or p_photo_storage_key !~ ('^(preview|production)/active/' || v_worker_account_id::text || '/[a-f0-9-]{36}[.](jpg|png|webp)$')
+    or p_photo_sha256 is null or p_photo_sha256 !~ '^[0-9a-f]{64}$'
+    or p_photo_size_bytes is null or p_photo_size_bytes not between 1 and 10485760
+    or p_photo_mime_type is null or p_photo_mime_type not in ('image/jpeg', 'image/png', 'image/webp')
+    or nullif(pg_catalog.btrim(p_storage_bucket), '') is null
+  ) then
+    raise exception 'WORKER_ATTENDANCE_PHOTO_METADATA_INVALID' using errcode = '22023';
   end if;
 
-  v_distance := public.worker_attendance__internal_haversine_meters(
-    v_intent.latitude,
-    v_intent.longitude,
-    v_proj.location_latitude::double precision,
-    v_proj.location_longitude::double precision
-  );
-
-  if v_distance > 200.0 then
-    raise exception 'WORKER_ATTENDANCE_OUT_OF_RADIUS' using errcode = '22023';
-  end if;
-
-  if v_intent.punch_type = 'CHECK_IN' then
-    v_open_ci := public.worker_attendance__internal_find_open_checkin(v_worker_account_id);
-    if v_open_ci.event_id is not null then
-      if (v_now - v_open_ci.recorded_at) <= pg_catalog.make_interval(hours => v_intent.max_shift_hours_used) then
-        raise exception 'WORKER_ATTENDANCE_OPEN_SHIFT_EXISTS' using errcode = 'PT409';
-      end if;
-      v_auto_closed_prior_checkin_id := v_open_ci.event_id;
-    end if;
-    v_shift_business_date := v_today_vn;
-  else
-    select ev.*
-      into v_paired_ci
-    from public.worker_attendance_events ev
-    where ev.event_id = v_intent.paired_checkin_id
-      and ev.worker_account_id = v_worker_account_id;
-
-    if not found then
-      raise exception 'WORKER_ATTENDANCE_PAIR_NOT_FOUND' using errcode = 'P0002';
-    end if;
-
-    if exists (
-      select 1 from public.worker_attendance_events co where co.paired_checkin_id = v_paired_ci.event_id
-    ) then
-      raise exception 'WORKER_ATTENDANCE_SHIFT_ALREADY_CLOSED' using errcode = 'PT409';
-    end if;
-
-    if exists (
-      select 1 from public.worker_attendance_events nx where nx.auto_closed_prior_checkin_id = v_paired_ci.event_id
-    ) then
-      raise exception 'WORKER_ATTENDANCE_SHIFT_ALREADY_AUTO_CLOSED' using errcode = 'PT409';
-    end if;
-
-    if (v_now - v_paired_ci.recorded_at) > pg_catalog.make_interval(hours => v_intent.max_shift_hours_used) then
-      raise exception 'WORKER_ATTENDANCE_SHIFT_PAIR_WINDOW_EXCEEDED' using errcode = 'PT409';
-    end if;
-
-    if v_paired_ci.entry_id <> v_entry.entry_id then
-      raise exception 'WORKER_ATTENDANCE_EPISODE_MISMATCH' using errcode = 'PT409';
-    end if;
-
-    if v_paired_ci.project_id <> v_entry.project_id then
-      raise exception 'WORKER_ATTENDANCE_SHIFT_PROJECT_MISMATCH' using errcode = 'PT409';
-    end if;
-
-    v_shift_business_date := v_paired_ci.shift_business_date;
-  end if;
-
-  v_commit_res := public.worker_attendance__internal_commit_event(
-    v_worker_account_id,
-    v_entry.entry_id,
-    v_entry.employee_code,
-    v_proj.project_id,
-    v_proj.version,
-    v_intent.punch_type,
-    v_intent.paired_checkin_id,
-    v_shift_business_date,
-    v_now,
-    v_intent.latitude,
-    v_intent.longitude,
-    v_intent.accuracy_meters,
-    v_intent.gps_captured_at,
-    v_proj.location_latitude,
-    v_proj.location_longitude,
-    200,
-    v_distance,
-    v_intent.client_request_id,
-    v_intent.request_fingerprint,
-    v_auto_closed_prior_checkin_id,
-    v_intent.photo_required,
-    v_intent.storage_bucket,
-    v_intent.committed_photo_storage_key,
-    v_intent.photo_sha256,
-    v_intent.photo_size_bytes,
-    v_intent.photo_mime_type
-  );
-
-  update public.worker_attendance_intents
-  set
-    status = 'CONFIRMED',
-    committed_event_id = (v_commit_res->>'event_id')::uuid,
-    updated_at = v_now
-  where intent_id = v_intent.intent_id;
-
-  return pg_catalog.jsonb_build_object(
-    'action', 'CONFIRMED',
-    'replayed', false,
-    'intent_id', v_intent.intent_id,
-    'event_id', (v_commit_res->>'event_id')::uuid,
-    'photo_id', case when v_commit_res->>'photo_id' is not null then (v_commit_res->>'photo_id')::uuid else null end,
-    'punch_type', v_intent.punch_type,
-    'entry_id', v_entry.entry_id,
-    'project_id', v_proj.project_id,
-    'project_version', v_proj.version,
-    'staging_photo_storage_key', v_intent.photo_storage_key,
-    'committed_photo_storage_key', v_intent.committed_photo_storage_key,
-    'shift_business_date', v_commit_res->>'shift_business_date',
-    'recorded_at', v_commit_res->>'recorded_at',
-    'distance_meters_exact', v_distance,
-    'auto_closed_prior_checkin_id', v_auto_closed_prior_checkin_id
-  );
-end;
-$$;
-
-revoke all on function public.worker_attendance_confirm_intent(uuid, uuid, uuid, uuid, boolean) from public, anon, authenticated, service_role;
-grant execute on function public.worker_attendance_confirm_intent(uuid, uuid, uuid, uuid, boolean) to service_role;
-
--- 5. Abort Intent RPC
-create or replace function public.worker_attendance_abort_intent(
-  p_auth_subject uuid,
-  p_app_user_id uuid,
-  p_session_id uuid,
-  p_intent_id uuid,
-  p_reason text default 'CLIENT_ABORTED'
-)
-returns jsonb
-language plpgsql
-security definer
-set search_path = pg_catalog, public
-as $$
-declare
-  v_wa public.worker_accounts%rowtype;
-  v_worker_account_id uuid;
-  v_now timestamptz := pg_catalog.clock_timestamp();
-  v_intent public.worker_attendance_intents%rowtype;
-begin
-  v_wa := public.worker_attendance__internal_assert_worker_session(p_auth_subject, p_app_user_id, p_session_id);
-  v_worker_account_id := v_wa.worker_account_id;
-
-  perform pg_catalog.pg_advisory_xact_lock(
-    pg_catalog.hashtext('worker-att'),
-    pg_catalog.hashtext(v_worker_account_id::text)
-  );
-
-  select i.*
-    into v_intent
-  from public.worker_attendance_intents i
-  where i.intent_id = p_intent_id
-    and i.worker_account_id = v_worker_account_id
-  for update;
-
-  if not found then
-    raise exception 'WORKER_ATTENDANCE_INTENT_NOT_FOUND' using errcode = 'P0002';
-  end if;
-
-  v_wa := public.worker_attendance__internal_lock_and_assert_worker_session(p_auth_subject, p_app_user_id, p_session_id);
-
-  if v_intent.status = 'CONFIRMED' then
-    raise exception 'WORKER_ATTENDANCE_INTENT_ALREADY_CONFIRMED' using errcode = 'PT409';
-  end if;
-
-  if v_intent.status = 'ABORTED' then
+  if p_commit is not true then
     return pg_catalog.jsonb_build_object(
-      'ok', true,
-      'replayed', true,
-      'intent_id', v_intent.intent_id,
-      'status', v_intent.status,
-      'abort_reason', v_intent.abort_reason,
-      'photo_storage_key', v_intent.photo_storage_key,
-      'committed_photo_storage_key', v_intent.committed_photo_storage_key,
-      'cleanup_pending', (v_intent.reaped_at is null),
-      'upload_url_expires_at', case
-        when v_intent.upload_url_expires_at is not null then
-          pg_catalog.to_char(v_intent.upload_url_expires_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
-        else null
-      end,
-      'cleanup_eligible_final_at', case
-        when v_intent.cleanup_eligible_final_at is not null then
-          pg_catalog.to_char(v_intent.cleanup_eligible_final_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
-        else null
-      end
+      'action', 'VALIDATED', 'entry_id', v_entry.entry_id,
+      'project_id', v_proj.project_id, 'project_version', v_proj.version
     );
   end if;
 
-  update public.worker_attendance_intents
-  set
-    status = 'ABORTED',
-    abort_reason = coalesce(nullif(pg_catalog.btrim(p_reason), ''), 'CLIENT_ABORTED'),
-    reaped_at = case
-      when photo_storage_key is null and committed_photo_storage_key is null then v_now
-      else null
-    end,
-    next_reap_after = null,
-    reaper_claim_token = null,
-    reaper_claimed_at = null,
-    updated_at = v_now
-  where intent_id = v_intent.intent_id
-  returning * into v_intent;
-
-  return pg_catalog.jsonb_build_object(
-    'ok', true,
-    'replayed', false,
-    'intent_id', v_intent.intent_id,
-    'status', v_intent.status,
-    'abort_reason', v_intent.abort_reason,
-    'photo_storage_key', v_intent.photo_storage_key,
-    'committed_photo_storage_key', v_intent.committed_photo_storage_key,
-    'cleanup_pending', (v_intent.reaped_at is null),
-    'upload_url_expires_at', case
-      when v_intent.upload_url_expires_at is not null then
-        pg_catalog.to_char(v_intent.upload_url_expires_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
-      else null
-    end,
-    'cleanup_eligible_final_at', case
-      when v_intent.cleanup_eligible_final_at is not null then
-        pg_catalog.to_char(v_intent.cleanup_eligible_final_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
-      else null
-    end
+  v_commit_res := public.worker_attendance__internal_commit_event(
+    v_worker_account_id, v_entry.entry_id, v_entry.employee_code, v_proj.project_id,
+    v_proj.version, p_punch_type, v_paired_id_used, v_shift_business_date,
+    v_now, p_latitude, p_longitude, p_accuracy_meters, p_gps_captured_at,
+    v_proj.location_latitude, v_proj.location_longitude, 200, v_distance,
+    p_client_request_id, p_request_fingerprint, v_auto_closed_prior_checkin_id,
+    v_photo_required, p_storage_bucket, p_photo_storage_key, p_photo_sha256,
+    p_photo_size_bytes, p_photo_mime_type
   );
+  return public.worker_attendance__internal_build_confirmed_result((v_commit_res->>'event_id')::uuid, 'CONFIRMED');
 end;
 $$;
 
-revoke all on function public.worker_attendance_abort_intent(uuid, uuid, uuid, uuid, text) from public, anon, authenticated, service_role;
-grant execute on function public.worker_attendance_abort_intent(uuid, uuid, uuid, uuid, text) to service_role;
+create or replace function public.worker_attendance__internal_photo_expired(p_shift_at timestamptz, p_now timestamptz)
+returns boolean
+language sql
+immutable
+strict
+security definer
+set search_path = pg_catalog, public
+as $$
+  select extract(epoch from (p_now - p_shift_at)) > 5184000;
+$$;
+revoke all on function public.worker_attendance__internal_photo_expired(timestamptz, timestamptz)
+  from public, anon, authenticated, service_role;
 
--- 6. Server-only Commit State Inspection RPC (safe even after account lock)
-create or replace function public.worker_attendance_inspect_intent_commit_state(
-  p_intent_id uuid
+create or replace function public.worker_attendance_list_history(
+  p_auth_subject uuid, p_app_user_id uuid, p_session_id uuid, p_page integer
 )
 returns jsonb
 language plpgsql
@@ -1721,497 +1053,97 @@ security definer
 set search_path = pg_catalog, public
 as $$
 declare
-  v_intent public.worker_attendance_intents%rowtype;
-  v_photo public.worker_attendance_photos%rowtype;
-  v_confirmed boolean := false;
-  v_committed_photo_referenced boolean := false;
-  v_safe_to_delete_active_copy boolean := false;
-  v_confirmed_result jsonb := null;
+  v_wa public.worker_accounts%rowtype;
+  v_now timestamptz := pg_catalog.statement_timestamp();
+  v_page integer := greatest(1, least(coalesce(p_page, 1), 10000));
 begin
-  if p_intent_id is null then
-    raise exception 'WORKER_ATTENDANCE_INTENT_REQUIRED' using errcode = '22023';
-  end if;
+  v_wa := public.worker_attendance__internal_assert_worker_session(p_auth_subject, p_app_user_id, p_session_id);
 
-  select i.*
-    into v_intent
-  from public.worker_attendance_intents i
-  where i.intent_id = p_intent_id;
-
-  if not found then
-    return pg_catalog.jsonb_build_object(
-      'found', false,
-      'intent_id', p_intent_id,
-      'status', null,
-      'confirmed', false,
-      'committed_event_id', null,
-      'committed_photo_id', null,
-      'committed_photo_referenced', false,
-      'safe_to_delete_active_copy', false,
-      'storage_bucket', null,
-      'photo_storage_key', null,
-      'committed_photo_storage_key', null,
-      'confirmed_result', null
-    );
-  end if;
-
-  v_confirmed := (v_intent.status = 'CONFIRMED' and v_intent.committed_event_id is not null);
-
-  if v_intent.committed_photo_storage_key is not null then
-    select ph.*
-      into v_photo
-    from public.worker_attendance_photos ph
-    where ph.storage_key = v_intent.committed_photo_storage_key
-    limit 1;
-    v_committed_photo_referenced := found;
-  end if;
-
-  v_safe_to_delete_active_copy := (
-    v_intent.committed_photo_storage_key is not null
-    and not v_confirmed
-    and not v_committed_photo_referenced
-  );
-
-  if v_confirmed then
-    v_confirmed_result := public.worker_attendance__internal_build_confirmed_result(v_intent.intent_id, 'REPLAY_CONFIRMED');
-  end if;
-
-  return pg_catalog.jsonb_build_object(
-    'found', true,
-    'intent_id', v_intent.intent_id,
-    'status', v_intent.status,
-    'confirmed', v_confirmed,
-    'committed_event_id', v_intent.committed_event_id,
-    'committed_photo_id', v_photo.photo_id,
-    'committed_photo_referenced', v_committed_photo_referenced,
-    'safe_to_delete_active_copy', v_safe_to_delete_active_copy,
-    'storage_bucket', v_intent.storage_bucket,
-    'photo_storage_key', v_intent.photo_storage_key,
-    'committed_photo_storage_key', v_intent.committed_photo_storage_key,
-    'confirmed_result', v_confirmed_result
-  );
-end;
-$$;
-
-revoke all on function public.worker_attendance_inspect_intent_commit_state(uuid) from public, anon, authenticated, service_role;
-grant execute on function public.worker_attendance_inspect_intent_commit_state(uuid) to service_role;
-
--- 7. Claim Expired Intents RPC (atomically transitions RESERVED -> EXPIRED)
-create or replace function public.worker_attendance_claim_expired_intents(
-  p_limit integer default 50,
-  p_claim_stale_minutes integer default 10
-)
-returns jsonb
-language plpgsql
-security definer
-set search_path = pg_catalog, public
-as $$
-declare
-  v_now timestamptz := pg_catalog.clock_timestamp();
-  v_limit integer := greatest(1, least(coalesce(p_limit, 50), 500));
-  v_stale_mins integer := greatest(1, coalesce(p_claim_stale_minutes, 10));
-  v_claim_token text := gen_random_uuid()::text;
-  v_items jsonb := '[]'::jsonb;
-begin
-  with candidates as (
-    select i.intent_id
-    from public.worker_attendance_intents i
-    where i.reaped_at is null
-      and i.committed_event_id is null
-      and i.status <> 'CONFIRMED'
-      and (
-        (i.status = 'RESERVED' and i.expires_at <= v_now)
-        or i.status = 'EXPIRED'
-        or (i.status = 'ABORTED' and (i.photo_storage_key is not null or i.committed_photo_storage_key is not null))
-      )
-      and (i.next_reap_after is null or i.next_reap_after <= v_now)
-      and (
-        i.reaper_claim_token is null
-        or i.reaper_claimed_at <= v_now - pg_catalog.make_interval(mins => v_stale_mins)
-      )
-    order by coalesce(i.next_reap_after, i.expires_at) asc, i.intent_id asc
-    limit v_limit
-    for update skip locked
-  ),
-  claimed as (
-    update public.worker_attendance_intents i
-    set
-      status = case when i.status = 'RESERVED' then 'EXPIRED' else i.status end,
-      reaper_claim_token = v_claim_token,
-      reaper_claimed_at = v_now,
-      updated_at = v_now
-    from candidates c
-    where i.intent_id = c.intent_id
-      and i.status <> 'CONFIRMED'
-      and i.committed_event_id is null
-    returning i.*
-  )
-  select coalesce(
-    pg_catalog.jsonb_agg(
-      pg_catalog.jsonb_build_object(
-        'intent_id', cl.intent_id,
-        'worker_account_id', cl.worker_account_id,
-        'status', cl.status,
-        'storage_bucket', cl.storage_bucket,
-        'photo_storage_key', cl.photo_storage_key,
-        'committed_photo_storage_key', cl.committed_photo_storage_key,
-        'committed_photo_referenced', (
-          cl.committed_photo_storage_key is not null
-          and exists (
-            select 1
-            from public.worker_attendance_photos p
-            where p.storage_key = cl.committed_photo_storage_key
-          )
-        ),
-        'safe_to_delete_active_copy', (
-          cl.committed_photo_storage_key is not null
-          and cl.committed_event_id is null
-          and cl.status <> 'CONFIRMED'
-          and not exists (
-            select 1
-            from public.worker_attendance_photos p
-            where p.storage_key = cl.committed_photo_storage_key
-          )
-        ),
-        'expires_at', pg_catalog.to_char(cl.expires_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
-        'upload_url_expires_at', case
-          when cl.upload_url_expires_at is not null then
-            pg_catalog.to_char(cl.upload_url_expires_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
-          else null
-        end,
-        'cleanup_eligible_final_at', case
-          when cl.cleanup_eligible_final_at is not null then
-            pg_catalog.to_char(cl.cleanup_eligible_final_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
-          else null
-        end
-      )
-      order by coalesce(cl.next_reap_after, cl.expires_at) asc, cl.intent_id asc
-    ),
-    '[]'::jsonb
-  )
-  into v_items
-  from claimed cl;
-
-  return pg_catalog.jsonb_build_object(
-    'claim_token', v_claim_token,
-    'claimed_count', pg_catalog.jsonb_array_length(v_items),
-    'items', v_items
-  );
-end;
-$$;
-
-revoke all on function public.worker_attendance_claim_expired_intents(integer, integer) from public, anon, authenticated, service_role;
-grant execute on function public.worker_attendance_claim_expired_intents(integer, integer) to service_role;
-
--- 8. Complete Expired Intent RPC (tracks both staging grace window & active-copy cleanup)
-create or replace function public.worker_attendance_complete_expired_intent(
-  p_intent_id uuid,
-  p_claim_token text,
-  p_reason text default 'TTL_EXPIRED',
-  p_object_deleted boolean default false,
-  p_recheck_delay_seconds integer default 60,
-  p_active_copy_cleaned boolean default true
-)
-returns jsonb
-language plpgsql
-security definer
-set search_path = pg_catalog, public
-as $$
-declare
-  v_now timestamptz := pg_catalog.clock_timestamp();
-  v_recheck_delay_s integer := greatest(1, least(coalesce(p_recheck_delay_seconds, 60), 3600));
-  v_intent public.worker_attendance_intents%rowtype;
-  v_staging_done boolean := false;
-  v_active_done boolean := false;
-  v_can_finalize boolean := false;
-  v_next_reap timestamptz := null;
-begin
-  select i.*
-    into v_intent
-  from public.worker_attendance_intents i
-  where i.intent_id = p_intent_id
-  for update;
-
-  if not found then
-    raise exception 'WORKER_ATTENDANCE_INTENT_NOT_FOUND' using errcode = 'P0002';
-  end if;
-
-  if v_intent.reaper_claim_token is distinct from p_claim_token then
-    raise exception 'WORKER_ATTENDANCE_REAPER_CLAIM_MISMATCH' using errcode = 'PT409';
-  end if;
-
-  if v_intent.status = 'CONFIRMED' or v_intent.committed_event_id is not null then
-    raise exception 'WORKER_ATTENDANCE_INTENT_ALREADY_CONFIRMED' using errcode = 'PT409';
-  end if;
-
-  v_staging_done := (v_intent.photo_storage_key is null)
-    or (v_intent.cleanup_eligible_final_at is null)
-    or (v_now >= v_intent.cleanup_eligible_final_at);
-
-  v_active_done := (v_intent.committed_photo_storage_key is null)
-    or coalesce(p_active_copy_cleaned, false);
-
-  v_can_finalize := v_staging_done and v_active_done;
-
-  if not v_can_finalize then
-    if not v_staging_done and v_intent.cleanup_eligible_final_at is not null then
-      v_next_reap := least(
-        v_intent.cleanup_eligible_final_at,
-        v_now + pg_catalog.make_interval(secs => v_recheck_delay_s)
-      );
-    else
-      v_next_reap := v_now + pg_catalog.make_interval(secs => v_recheck_delay_s);
-    end if;
-  end if;
-
-  update public.worker_attendance_intents
-  set
-    status = case when status = 'ABORTED' then 'ABORTED' else 'EXPIRED' end,
-    abort_reason = case
-      when status = 'ABORTED' then coalesce(abort_reason, nullif(pg_catalog.btrim(p_reason), ''), 'CLIENT_ABORTED')
-      else coalesce(nullif(pg_catalog.btrim(p_reason), ''), 'TTL_EXPIRED')
-    end,
-    reaped_at = case when v_can_finalize then v_now else null end,
-    next_reap_after = v_next_reap,
-    reaper_claim_token = null,
-    reaper_claimed_at = null,
-    updated_at = v_now
-  where intent_id = v_intent.intent_id
-  returning * into v_intent;
-
-  return pg_catalog.jsonb_build_object(
-    'ok', true,
-    'finalized', v_can_finalize,
-    'cleanup_pending', (not v_can_finalize),
-    'object_deleted', coalesce(p_object_deleted, false),
-    'active_copy_cleaned', v_active_done,
-    'intent_id', v_intent.intent_id,
-    'status', v_intent.status,
-    'abort_reason', v_intent.abort_reason,
-    'reaped_at', case
-      when v_intent.reaped_at is not null then
-        pg_catalog.to_char(v_intent.reaped_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
-      else null
-    end,
-    'next_reap_after', case
-      when v_intent.next_reap_after is not null then
-        pg_catalog.to_char(v_intent.next_reap_after at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
-      else null
-    end,
-    'cleanup_eligible_final_at', case
-      when v_intent.cleanup_eligible_final_at is not null then
-        pg_catalog.to_char(v_intent.cleanup_eligible_final_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
-      else null
-    end
-  );
-end;
-$$;
-
-revoke all on function public.worker_attendance_complete_expired_intent(uuid, text, text, boolean, integer, boolean) from public, anon, authenticated, service_role;
-grant execute on function public.worker_attendance_complete_expired_intent(uuid, text, text, boolean, integer, boolean) to service_role;
-
--- 9. Claim Expired 60-Day Photos RPC (strictly excludes LEGAL_HOLD)
-create or replace function public.worker_attendance_claim_expired_photos(
-  p_limit integer default 50,
-  p_claim_stale_minutes integer default 10
-)
-returns jsonb
-language plpgsql
-security definer
-set search_path = pg_catalog, public
-as $$
-declare
-  v_now timestamptz := pg_catalog.clock_timestamp();
-  v_limit integer := greatest(1, least(coalesce(p_limit, 50), 500));
-  v_stale_mins integer := greatest(1, coalesce(p_claim_stale_minutes, 10));
-  v_claim_token text := gen_random_uuid()::text;
-  v_items jsonb := '[]'::jsonb;
-begin
-  with candidates as (
-    select ph.photo_id
-    from public.worker_attendance_photos ph
-    where (
-      (ph.lifecycle_status = 'ACTIVE' and ph.expires_at <= v_now)
-      or (
-        ph.lifecycle_status = 'PURGE_CLAIMED'
-        and ph.purge_claimed_at <= v_now - pg_catalog.make_interval(mins => v_stale_mins)
-      )
+  return (
+    with shifts as (
+      select ci.event_id, ci.recorded_at, co.recorded_at as checkout_at,
+             prj.display_name as project,
+             case
+               when public.worker_attendance__internal_photo_expired(ci.recorded_at, v_now) then 'EXPIRED'
+               when cip.photo_id is not null then 'AVAILABLE'
+               else 'NONE'
+             end as checkin_photo_state,
+             case
+               when co.event_id is null then 'NONE'
+               when public.worker_attendance__internal_photo_expired(ci.recorded_at, v_now) then 'EXPIRED'
+               when cop.photo_id is not null then 'AVAILABLE'
+               else 'NONE'
+             end as checkout_photo_state,
+             co.event_id as checkout_event_id,
+             case
+               when co.event_id is not null then 'COMPLETED'
+               when v_now > ci.recorded_at + interval '16 hours' then 'MISSING_CHECKOUT'
+               else 'OPEN'
+             end as status
+      from public.worker_attendance_events ci
+      join public.direct_entry_projects prj on prj.project_id = ci.project_id
+      left join public.worker_attendance_events co on co.paired_checkin_id = ci.event_id
+      left join public.worker_attendance_photos cip on cip.event_id = ci.event_id
+      left join public.worker_attendance_photos cop on cop.event_id = co.event_id
+      where ci.worker_account_id = v_wa.worker_account_id and ci.punch_type = 'CHECK_IN'
+      order by ci.recorded_at desc, ci.event_id desc
+      limit 21 offset ((v_page - 1) * 20)
+    ), page as (
+      select * from shifts order by recorded_at desc, event_id desc limit 20
     )
-    order by ph.expires_at asc, ph.photo_id asc
-    limit v_limit
-    for update skip locked
-  ),
-  claimed as (
-    update public.worker_attendance_photos ph
-    set
-      lifecycle_status = 'PURGE_CLAIMED',
-      purge_claim_token = v_claim_token,
-      purge_claimed_at = v_now
-    from candidates c
-    where ph.photo_id = c.photo_id
-    returning ph.*
-  )
-  select coalesce(
-    pg_catalog.jsonb_agg(
-      pg_catalog.jsonb_build_object(
-        'photo_id', cl.photo_id,
-        'event_id', cl.event_id,
-        'worker_account_id', cl.worker_account_id,
-        'storage_bucket', cl.storage_bucket,
-        'storage_key', cl.storage_key,
-        'expires_at', pg_catalog.to_char(cl.expires_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
-      )
-      order by cl.expires_at asc, cl.photo_id asc
-    ),
-    '[]'::jsonb
-  )
-  into v_items
-  from claimed cl;
-
-  return pg_catalog.jsonb_build_object(
-    'claim_token', v_claim_token,
-    'claimed_count', pg_catalog.jsonb_array_length(v_items),
-    'items', v_items
+    select pg_catalog.jsonb_build_object(
+      'items', coalesce((select pg_catalog.jsonb_agg(pg_catalog.to_jsonb(page) order by recorded_at desc, event_id desc) from page), '[]'::jsonb),
+      'has_more', (select count(*) > 20 from shifts)
+    )
   );
 end;
 $$;
 
-revoke all on function public.worker_attendance_claim_expired_photos(integer, integer) from public, anon, authenticated, service_role;
-grant execute on function public.worker_attendance_claim_expired_photos(integer, integer) to service_role;
-
--- 10. Complete Photo Purge RPC
-create or replace function public.worker_attendance_complete_photo_purge(
-  p_photo_id uuid,
-  p_claim_token text,
-  p_purge_reason text default 'RETENTION_60D_EXPIRED'
+create or replace function public.worker_attendance_get_photo(
+  p_auth_subject uuid, p_app_user_id uuid, p_session_id uuid, p_event_id uuid
 )
 returns jsonb
 language plpgsql
+stable
 security definer
 set search_path = pg_catalog, public
 as $$
 declare
-  v_now timestamptz := pg_catalog.clock_timestamp();
+  v_wa public.worker_accounts%rowtype;
+  v_shift_at timestamptz;
   v_photo public.worker_attendance_photos%rowtype;
 begin
-  select ph.*
-    into v_photo
-  from public.worker_attendance_photos ph
-  where ph.photo_id = p_photo_id
-  for update;
+  v_wa := public.worker_attendance__internal_assert_worker_session(p_auth_subject, p_app_user_id, p_session_id);
 
-  if not found then
-    raise exception 'WORKER_ATTENDANCE_PHOTO_NOT_FOUND' using errcode = 'P0002';
+  select coalesce(ci.recorded_at, ev.recorded_at)
+    into v_shift_at
+  from public.worker_attendance_events ev
+  left join public.worker_attendance_events ci on ci.event_id = ev.paired_checkin_id
+  where ev.event_id = p_event_id and ev.worker_account_id = v_wa.worker_account_id;
+
+  if not found then return pg_catalog.jsonb_build_object('state', 'NONE'); end if;
+  if public.worker_attendance__internal_photo_expired(v_shift_at, pg_catalog.statement_timestamp()) then
+    return pg_catalog.jsonb_build_object('state', 'EXPIRED');
   end if;
 
-  if v_photo.lifecycle_status <> 'PURGE_CLAIMED'
-     or v_photo.purge_claim_token is distinct from p_claim_token then
-    raise exception 'WORKER_ATTENDANCE_PHOTO_PURGE_CLAIM_MISMATCH' using errcode = 'PT409';
-  end if;
-
-  update public.worker_attendance_photos
-  set
-    lifecycle_status = 'PURGED',
-    purged_at = v_now,
-    purge_reason = coalesce(nullif(pg_catalog.btrim(p_purge_reason), ''), 'RETENTION_60D_EXPIRED'),
-    purge_claim_token = null
-  where photo_id = v_photo.photo_id
-  returning * into v_photo;
-
+  select ph.* into v_photo from public.worker_attendance_photos ph
+    where ph.event_id = p_event_id and ph.worker_account_id = v_wa.worker_account_id;
+  if not found then return pg_catalog.jsonb_build_object('state', 'NONE'); end if;
   return pg_catalog.jsonb_build_object(
-    'ok', true,
-    'photo_id', v_photo.photo_id,
-    'event_id', v_photo.event_id,
-    'lifecycle_status', v_photo.lifecycle_status,
-    'purged_at', pg_catalog.to_char(v_photo.purged_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
+    'state', 'AVAILABLE', 'storage_key', v_photo.storage_key,
+    'storage_bucket', v_photo.storage_bucket, 'mime_type', v_photo.mime_type
   );
 end;
 $$;
 
-revoke all on function public.worker_attendance_complete_photo_purge(uuid, text, text) from public, anon, authenticated, service_role;
-grant execute on function public.worker_attendance_complete_photo_purge(uuid, text, text) to service_role;
+revoke all on function public.worker_attendance_record_punch(uuid, uuid, uuid, uuid, text, uuid, uuid, text, double precision, double precision, double precision, timestamp with time zone, boolean, text, text, bigint, text, text, double precision, integer, integer, boolean, text, integer) from public, anon, authenticated, service_role;
+grant execute on function public.worker_attendance_record_punch(uuid, uuid, uuid, uuid, text, uuid, uuid, text, double precision, double precision, double precision, timestamp with time zone, boolean, text, text, bigint, text, text, double precision, integer, integer, boolean, text, integer) to service_role;
+revoke all on function public.worker_attendance_list_history(uuid, uuid, uuid, integer) from public, anon, authenticated, service_role;
+grant execute on function public.worker_attendance_list_history(uuid, uuid, uuid, integer) to service_role;
+revoke all on function public.worker_attendance_get_photo(uuid, uuid, uuid, uuid) from public, anon, authenticated, service_role;
+grant execute on function public.worker_attendance_get_photo(uuid, uuid, uuid, uuid) to service_role;
 
--- 11. Legal Hold RPC (HR ALL only)
-create or replace function public.worker_attendance_set_photo_legal_hold(
-  p_auth_subject uuid,
-  p_app_user_id uuid,
-  p_photo_id uuid,
-  p_hold boolean,
-  p_reason text
-)
-returns jsonb
-language plpgsql
-security definer
-set search_path = pg_catalog, public
-as $$
-declare
-  v_now timestamptz := pg_catalog.clock_timestamp();
-  v_photo public.worker_attendance_photos%rowtype;
-  v_reason text := nullif(pg_catalog.btrim(coalesce(p_reason, '')), '');
-begin
-  perform public.direct_entry_assert_actor_mapping(p_auth_subject, p_app_user_id);
-
-  if not public.direct_entry_authz__internal_has_paired_capability(
-    p_app_user_id, 'entry_admin', 'ALL', null
-  ) then
-    raise exception 'WORKER_ATTENDANCE_ACCESS_DENIED' using errcode = '42501';
-  end if;
-
-  if coalesce(p_hold, true) and v_reason is null then
-    raise exception 'WORKER_ATTENDANCE_LEGAL_HOLD_REASON_REQUIRED' using errcode = '22023';
-  end if;
-
-  select ph.*
-    into v_photo
-  from public.worker_attendance_photos ph
-  where ph.photo_id = p_photo_id
-  for update;
-
-  if not found then
-    raise exception 'WORKER_ATTENDANCE_PHOTO_NOT_FOUND' using errcode = 'P0002';
-  end if;
-
-  if v_photo.lifecycle_status = 'PURGED' then
-    raise exception 'WORKER_ATTENDANCE_PHOTO_ALREADY_PURGED' using errcode = 'PT409';
-  end if;
-
-  if v_photo.lifecycle_status = 'PURGE_CLAIMED' then
-    raise exception 'WORKER_ATTENDANCE_PHOTO_PURGE_IN_PROGRESS' using errcode = 'PT409';
-  end if;
-
-  if coalesce(p_hold, true) then
-    update public.worker_attendance_photos
-    set
-      lifecycle_status = 'LEGAL_HOLD',
-      legal_hold_reason = v_reason,
-      legal_hold_by_user_id = p_app_user_id,
-      legal_hold_at = v_now
-    where photo_id = v_photo.photo_id
-    returning * into v_photo;
-  else
-    update public.worker_attendance_photos
-    set
-      lifecycle_status = 'ACTIVE',
-      legal_hold_reason = null,
-      legal_hold_by_user_id = null,
-      legal_hold_at = null
-    where photo_id = v_photo.photo_id
-    returning * into v_photo;
-  end if;
-
-  return pg_catalog.jsonb_build_object(
-    'photo_id', v_photo.photo_id,
-    'event_id', v_photo.event_id,
-    'lifecycle_status', v_photo.lifecycle_status,
-    'legal_hold_reason', v_photo.legal_hold_reason,
-    'legal_hold_by_user_id', v_photo.legal_hold_by_user_id
-  );
-end;
-$$;
-
-revoke all on function public.worker_attendance_set_photo_legal_hold(uuid, uuid, uuid, boolean, text) from public, anon, authenticated, service_role;
-grant execute on function public.worker_attendance_set_photo_legal_hold(uuid, uuid, uuid, boolean, text) to service_role;
-
--- 12. HR vs QLDA Reconciliation List RPC
+-- HR vs QLDA Reconciliation List RPC
 create or replace function public.worker_attendance_reconciliation_list(
   p_auth_subject uuid,
   p_app_user_id uuid,
@@ -2302,9 +1234,9 @@ begin
         else 'OPEN'
       end as shift_status,
       ci_ph.photo_id as checkin_photo_id,
-      ci_ph.lifecycle_status as checkin_photo_status,
+      case when ci_ph.photo_id is not null and not public.worker_attendance__internal_photo_expired(ci.recorded_at, v_now) then 'AVAILABLE' end as checkin_photo_status,
       co_ph.photo_id as checkout_photo_id,
-      co_ph.lifecycle_status as checkout_photo_status
+      case when co_ph.photo_id is not null and not public.worker_attendance__internal_photo_expired(ci.recorded_at, v_now) then 'AVAILABLE' end as checkout_photo_status
     from public.worker_attendance_events ci
     join public.direct_entries de
       on de.entry_id = ci.entry_id
@@ -2426,16 +1358,9 @@ do $postcheck$
 declare
   v_service_rpcs text[] := array[
     'public.worker_attendance_get_context(uuid, uuid, uuid, integer)',
-    'public.worker_attendance_reserve_intent(uuid, uuid, uuid, uuid, text, uuid, uuid, text, double precision, double precision, double precision, timestamp with time zone, boolean, text, text, bigint, text, text, double precision, integer, integer, integer)',
-    'public.worker_attendance_get_intent_for_confirm(uuid, uuid, uuid, uuid)',
-    'public.worker_attendance_confirm_intent(uuid, uuid, uuid, uuid, boolean)',
-    'public.worker_attendance_abort_intent(uuid, uuid, uuid, uuid, text)',
-    'public.worker_attendance_inspect_intent_commit_state(uuid)',
-    'public.worker_attendance_claim_expired_intents(integer, integer)',
-    'public.worker_attendance_complete_expired_intent(uuid, text, text, boolean, integer, boolean)',
-    'public.worker_attendance_claim_expired_photos(integer, integer)',
-    'public.worker_attendance_complete_photo_purge(uuid, text, text)',
-    'public.worker_attendance_set_photo_legal_hold(uuid, uuid, uuid, boolean, text)',
+    'public.worker_attendance_record_punch(uuid, uuid, uuid, uuid, text, uuid, uuid, text, double precision, double precision, double precision, timestamp with time zone, boolean, text, text, bigint, text, text, double precision, integer, integer, boolean, text, integer)',
+    'public.worker_attendance_list_history(uuid, uuid, uuid, integer)',
+    'public.worker_attendance_get_photo(uuid, uuid, uuid, uuid)',
     'public.worker_attendance_reconciliation_list(uuid, uuid, date, date, text, integer, integer, integer)'
   ];
   v_internal_fns text[] := array[
@@ -2448,11 +1373,11 @@ declare
     'public.worker_attendance__internal_find_open_checkin(uuid)',
     'public.worker_attendance__internal_raise_for_diagnosis(text)',
     'public.worker_attendance__internal_build_confirmed_result(uuid, text)',
+    'public.worker_attendance__internal_photo_expired(timestamp with time zone, timestamp with time zone)',
     'public.worker_attendance__internal_commit_event(uuid, uuid, text, text, integer, text, uuid, date, timestamp with time zone, double precision, double precision, double precision, timestamp with time zone, numeric, numeric, integer, double precision, uuid, text, uuid, boolean, text, text, text, bigint, text)'
   ];
   v_tables text[] := array[
     'public.worker_attendance_events',
-    'public.worker_attendance_intents',
     'public.worker_attendance_photos'
   ];
   v_sig text;

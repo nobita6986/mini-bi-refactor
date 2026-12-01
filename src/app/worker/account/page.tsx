@@ -1,3 +1,5 @@
+import { headers } from "next/headers";
+import { isPublicWorkerAttendanceEnabled } from "@/lib/worker-attendance/route-deps";
 import { notFound, redirect } from "next/navigation";
 import { connection } from "next/server";
 
@@ -25,7 +27,8 @@ export default async function WorkerAccountPage() {
   );
   const attendanceEnabled = isWorkerAttendanceEnabled(
     process.env.WORKER_PORTAL_ATTENDANCE_ENABLED,
-  );
+  ) ||
+    isPublicWorkerAttendanceEnabled((await headers()).get("host"));
   const decision = decideWorkerPortalPageAccess({
     workerPortalEnabled,
     actor,

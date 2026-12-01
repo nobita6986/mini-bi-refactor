@@ -373,6 +373,26 @@ test("resolvePortalProxyDecision enforces no-store, noindex on non-prod, rewrite
   assert.match(proxySrc, /new NextResponse\(null,\s*\{\s*status:\s*decision\.status,\s*headers:\s*decision\.headers\s*\}\)/);
 });
 
+test("public job host opens only the worker login, worker portal, and specific API methods", () => {
+  const decide = (path, method = "GET", workerPortalEnabled = true) => resolvePortalProxyDecision({
+    host: PUBLIC_JOB_HOST, path, method, preview: undefined, workerPortalEnabled,
+  });
+  assert.deepEqual(decide("/login"), {
+    kind: "rewrite", rewritePathname: "/portal/login",
+    headers: { "Cache-Control": "private, no-store", "X-Robots-Tag": "noindex, nofollow" },
+  });
+  assert.equal(decide("/login", "GET", false).kind, "deny");
+  assert.equal(decide("/api/auth/login", "POST").kind, "next");
+  assert.equal(decide("/api/auth/login").kind, "deny");
+  assert.equal(decide("/worker/profile").kind, "next");
+  assert.equal(decide("/api/worker/attendance/history").kind, "next");
+  assert.equal(decide("/api/worker/attendance/punch", "POST").kind, "next");
+  for (const path of ["/api/auth/session", "/api/admin/worker-accounts", "/admin", "/partner", "/portal/login"]) {
+    assert.equal(decide(path).kind, "deny", path);
+  }
+  assert.equal(portalRoute("bi.hrpartner.vn", "/login", undefined, true), "staff");
+});
+
 test("parseJobsQuery validates filters and rejects invalid or duplicate params", () => {
   assert.deepEqual(parseJobsQuery(new URLSearchParams()), {
     sort: "updated_desc",

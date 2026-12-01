@@ -5,7 +5,7 @@ import { usePathname } from "next/navigation";
 import { THEMES } from "@/lib/theme/theme-registry";
 import { useTheme } from "@/lib/theme/theme-provider";
 
-export function PortalHeader() {
+export function PortalHeader({ workerLoginEnabled = false }: { workerLoginEnabled?: boolean }) {
   const pathname = usePathname();
   const normalized = pathname?.replace(/\/+$/, "") || "/";
   if (
@@ -17,10 +17,10 @@ export function PortalHeader() {
     return null;
   }
 
-  return <PortalHeaderInner />;
+  return <PortalHeaderInner workerLoginEnabled={workerLoginEnabled} />;
 }
 
-function PortalHeaderInner() {
+function PortalHeaderInner({ workerLoginEnabled }: { workerLoginEnabled: boolean }) {
   const { themeId, setTheme } = useTheme();
   return (
     <header className="jobs-header">
@@ -38,6 +38,7 @@ function PortalHeaderInner() {
         <a href="/viec-lam">Việc làm</a>
         <a href="/gioi-thieu">Giới thiệu</a>
         <a href="/lien-he">Liên hệ</a>
+        {workerLoginEnabled && <a href="/login">Đăng nhập</a>}
       </nav>
       <details className="jobs-skins">
         <summary aria-label="Chọn màu giao diện">

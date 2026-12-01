@@ -2,7 +2,7 @@
  * Đợt 2 Worker Attendance — Production Migration, Storage Recovery & Real PG18 Concurrency Suite.
  *
  * Boots an isolated PostgreSQL 18 cluster (`initdb` + `pg_ctl`), runs `runMigrationApply`
- * over `supabase/migrations/` (including PR #66 Phase 1 + `20261201130000_worker_attendance_dot2.sql`),
+ * over `supabase/migrations/` (including PR #66 Phase 1 + `20261201170000_worker_attendance_dot2.sql`),
  * and verifies:
  *   - Suites 1–6: Episode eligibility, effective-date status, non-superseded & voided_at,
  *     exact unrounded Haversine (199.9m / 200.0m / 200.1m), overnight shift & >16h auto-close,
@@ -15,20 +15,16 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { copyFile, mkdtemp, readdir, rm } from "node:fs/promises";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { after, before, describe, it } from "node:test";
 import { Client } from "pg";
 
-import {
-  confirmWorkerAttendanceIntent,
-  runWorkerAttendanceIntentReaper,
-  runWorkerAttendancePhotoPurgeReaper,
-} from "../src/lib/worker-attendance/confirm-service.ts";
+import { handleWorkerAttendancePhoto, handleWorkerAttendancePunch } from "../src/lib/worker-attendance/api.ts";
 import { createWorkerAttendanceRepository } from "../src/lib/worker-attendance/repository.ts";
-import { runMigrationApply } from "./lib/migration-validation.mjs";
+import { runMigrationApply, WORKER_ATTENDANCE_MIGRATION_NAME } from "./lib/migration-validation.mjs";
 
 const ROOT = process.cwd();
 const MIGRATION_DIR = path.join(ROOT, "supabase", "migrations");
@@ -135,161 +131,8 @@ function destinationPoint(latDeg, lonDeg, distanceMeters, bearingRad = Math.PI /
 function addIsoSeconds(iso, seconds) {
   return new Date(Date.parse(iso) + seconds * 1000).toISOString();
 }
-function addIsoMinutes(iso, minutes) {
-  return addIsoSeconds(iso, minutes * 60);
-}
-function addIsoHours(iso, hours) {
-  return addIsoSeconds(iso, hours * 3600);
-}
-
-function createMockS3() {
-  const store = new Map();
-  const keyFor = (bucket, key) => `${bucket}::${key}`;
-  return {
-    put(bucket, key, obj, createdAtIso = new Date().toISOString()) {
-      assert.ok(bucket && key, "bucket and key required");
-      const body = obj.body ?? VALID_JPEG;
-      store.set(keyFor(bucket, key), {
-        bucket,
-        key,
-        sizeBytes: obj.sizeBytes ?? body.byteLength,
-        mimeType: obj.mimeType ?? "image/jpeg",
-        sha256: obj.sha256 ?? VALID_JPEG_SHA,
-        createdAtMs: Date.parse(createdAtIso),
-        body,
-      });
-    },
-    beginPresignedUpload({
-      bucket,
-      key,
-      startedAtIso,
-      urlExpiresAtIso,
-      sizeBytes,
-      mimeType,
-      sha256: fileSha,
-      body = VALID_JPEG,
-    }) {
-      if (Date.parse(startedAtIso) > Date.parse(urlExpiresAtIso)) {
-        const err = new Error("PRESIGNED_URL_EXPIRED");
-        err.code = "PRESIGNED_URL_EXPIRED";
-        throw err;
-      }
-      return {
-        bucket,
-        key,
-        startedAtIso,
-        urlExpiresAtIso,
-        sizeBytes: sizeBytes ?? body.byteLength,
-        mimeType: mimeType ?? "image/jpeg",
-        sha256: fileSha ?? VALID_JPEG_SHA,
-        body,
-        completed: false,
-      };
-    },
-    completePresignedUpload(handle, completedAtIso) {
-      assert.ok(handle && !handle.completed);
-      handle.completed = true;
-      store.set(keyFor(handle.bucket, handle.key), {
-        bucket: handle.bucket,
-        key: handle.key,
-        sizeBytes: handle.sizeBytes,
-        mimeType: handle.mimeType,
-        sha256: handle.sha256,
-        createdAtMs: Date.parse(completedAtIso),
-        body: handle.body,
-      });
-    },
-    copy(bucket, srcKey, dstKey, copiedAtIso = new Date().toISOString()) {
-      const src = store.get(keyFor(bucket, srcKey));
-      assert.ok(src, `Mock S3 copy source missing: ${bucket}::${srcKey}`);
-      store.set(keyFor(bucket, dstKey), {
-        bucket,
-        key: dstKey,
-        sizeBytes: src.sizeBytes,
-        mimeType: src.mimeType,
-        sha256: src.sha256,
-        createdAtMs: Date.parse(copiedAtIso),
-        body: src.body,
-      });
-    },
-    applyLifecycleRules({ bucket, nowIso, rules }) {
-      const nowMs = Date.parse(nowIso);
-      const deletedKeys = [];
-      for (const item of [...store.values()]) {
-        if (item.bucket !== bucket) continue;
-        for (const rule of rules) {
-          if (
-            item.key.startsWith(rule.prefix) &&
-            nowMs >= item.createdAtMs + rule.expirationDays * 86400_000
-          ) {
-            store.delete(keyFor(bucket, item.key));
-            deletedKeys.push(item.key);
-            break;
-          }
-        }
-      }
-      return deletedKeys;
-    },
-    head(bucket, key) {
-      const item = store.get(keyFor(bucket, key));
-      if (!item) return null;
-      return {
-        bucket: item.bucket,
-        key: item.key,
-        sizeBytes: item.sizeBytes,
-        mimeType: item.mimeType,
-        sha256: item.sha256,
-      };
-    },
-    get(bucket, key) {
-      return store.get(keyFor(bucket, key)) ?? null;
-    },
-    delete(bucket, key) {
-      return store.delete(keyFor(bucket, key));
-    },
-    asStorageAdapter(bucket = "hrp-worker-attendance-preview") {
-      return {
-        available: () => true,
-        bucket: () => bucket,
-        environment: () => "preview",
-        async createStagingUploadUrl() {
-          throw new Error("NOT_USED");
-        },
-        async headObject(key) {
-          const h = store.get(keyFor(bucket, key));
-          if (!h) return { kind: "missing" };
-          return {
-            kind: "found",
-            size_bytes: h.sizeBytes,
-            content_type: h.mimeType,
-          };
-        },
-        async readObject(key) {
-          const item = store.get(keyFor(bucket, key));
-          return item ? item.body : null;
-        },
-        async copyStagingToActive({ staging_key, active_key }) {
-          const src = store.get(keyFor(bucket, staging_key));
-          if (!src) throw new Error("SRC_MISSING");
-          store.set(keyFor(bucket, active_key), {
-            ...src,
-            key: active_key,
-          });
-        },
-        async deleteObject(key) {
-          store.delete(keyFor(bucket, key));
-        },
-        async createActiveDownloadUrl() {
-          throw new Error("NOT_USED");
-        },
-      };
-    },
-  };
-}
-
-describe("Đợt 2 Worker Attendance — Production Migration, Active-Copy Recovery & PG18 Regressions", () => {
+describe("Đợt 2 Worker Attendance — Web attendance and PG18 regressions", () => {
   const clients = [];
-  const s3 = createMockS3();
   let tmpDir = "";
   let pgData = "";
   let pgLog = "";
@@ -333,9 +176,6 @@ describe("Đợt 2 Worker Attendance — Production Migration, Active-Copy Recov
   let W_T1A_REVOKE = null;
   let W_T1A_CONC_WAIT = null;
   let W_T1A_CONC_ROWLOCK = null;
-  let W_COPY_LOCK = null;
-  let W_COPY_CRASH = null;
-  let W_LOST_RES = null;
 
   async function roleRpcOn(client, roleName, fnName, args = [], casts = []) {
     const placeholders = args
@@ -372,35 +212,6 @@ describe("Đợt 2 Worker Attendance — Production Migration, Active-Copy Recov
 
   async function tryServiceRpc(fnName, args = [], casts = []) {
     return tryRoleRpc("service_role", fnName, args, casts);
-  }
-
-  function createNamedServiceRpc(interceptor) {
-    return async (fnName, argsObj) => {
-      if (interceptor) {
-        const custom = await interceptor(fnName, argsObj);
-        if (custom !== undefined) return custom;
-      }
-      const keys = Object.keys(argsObj);
-      const placeholders = keys.map((k, idx) => `${k} := $${idx + 1}`).join(", ");
-      const values = keys.map((k) => argsObj[k]);
-      const sql = `select public.${fnName}(${placeholders}) as data`;
-      await setup.query("begin; set local statement_timeout = '15s'; set local role service_role");
-      try {
-        const res = await setup.query(sql, values);
-        await setup.query("commit");
-        return { data: res.rows[0]?.data ?? null, error: null };
-      } catch (err) {
-        await setup.query("rollback").catch(() => {});
-        return {
-          data: null,
-          error: {
-            code: err?.code,
-            message: err?.message,
-            details: err?.detail ?? null,
-          },
-        };
-      }
-    };
   }
 
   async function dbNowIso() {
@@ -672,7 +483,7 @@ describe("Đợt 2 Worker Attendance — Production Migration, Active-Copy Recov
     };
   }
 
-  function reserveArgs({
+  function punchArgs({
     worker,
     entryId = null,
     punchType = "CHECK_IN",
@@ -692,10 +503,12 @@ describe("Đợt 2 Worker Attendance — Production Migration, Active-Copy Recov
     maxAccuracy = 50.0,
     maxGpsAgeS = 60,
     maxShiftHours = 16,
-    uploadInflightGraceS = 300,
+    commit = true,
+    expectedProjectId = null,
+    expectedProjectVersion = null,
   }) {
     const key = photoRequired
-      ? (photoStorageKey ?? `preview/staging/${worker.workerAccountId}/${clientRequestId}.jpg`)
+      ? (photoStorageKey ?? `preview/active/${worker.workerAccountId}/${clientRequestId}.jpg`)
       : null;
     const hash = photoRequired ? photoSha256 : null;
     const fp =
@@ -733,13 +546,15 @@ describe("Đợt 2 Worker Attendance — Production Migration, Active-Copy Recov
       maxAccuracy,
       maxGpsAgeS,
       maxShiftHours,
-      uploadInflightGraceS,
+      commit,
+      expectedProjectId,
+      expectedProjectVersion,
     ];
     const casts = [
       "uuid", "uuid", "uuid", "uuid", "text", "uuid", "uuid", "text",
       "double precision", "double precision", "double precision", "timestamptz",
       "boolean", "text", "text", "bigint", "text", "text",
-      "double precision", "integer", "integer", "integer",
+      "double precision", "integer", "integer", "boolean", "text", "integer",
     ];
     return {
       args,
@@ -763,7 +578,7 @@ describe("Đợt 2 Worker Attendance — Production Migration, Active-Copy Recov
     maxShiftHours = 16,
   }) {
     const gpsTs = await dbNowIso();
-    const req = reserveArgs({
+    const req = punchArgs({
       worker,
       entryId,
       punchType,
@@ -774,32 +589,9 @@ describe("Đợt 2 Worker Attendance — Production Migration, Active-Copy Recov
       photoRequired,
       maxShiftHours,
     });
-    const res = await serviceRpc("worker_attendance_reserve_intent", req.args, req.casts);
-    if (!photoRequired) {
-      assert.equal(res.action, "CONFIRMED");
-      return { reserve: res, confirm: res, req };
-    }
-    assert.equal(res.action, "UPLOAD_PHOTO_REQUIRED");
-    s3.put(req.storageBucket, res.photo_storage_key, {
-      body: VALID_JPEG,
-      sizeBytes: VALID_JPEG.byteLength,
-      mimeType: "image/jpeg",
-      sha256: VALID_JPEG_SHA,
-    });
-    const repo = createWorkerAttendanceRepository(createNamedServiceRpc());
-    const confOut = await confirmWorkerAttendanceIntent({
-      repository: repo,
-      storage: s3.asStorageAdapter(req.storageBucket),
-      auth_subject: worker.authSubject,
-      app_user_id: worker.appUserId,
-      session_id: worker.sessionId,
-      intent_id: res.intent_id,
-    });
-    assert.equal(confOut.ok, true);
-    assert.equal(confOut.data.action, "CONFIRMED");
-    assert.equal(s3.head(req.storageBucket, res.photo_storage_key), null);
-    assert.ok(s3.head(req.storageBucket, res.committed_photo_storage_key));
-    return { reserve: res, confirm: confOut.data, req };
+    const res = await serviceRpc("worker_attendance_record_punch", req.args, req.casts);
+    assert.equal(res.action, "CONFIRMED");
+    return { confirm: res, req };
   }
 
   before(async () => {
@@ -844,8 +636,7 @@ describe("Đợt 2 Worker Attendance — Production Migration, Active-Copy Recov
     );
 
     const databaseUrl = `postgres://postgres@127.0.0.1:${port}/postgres`;
-    const applyRes = await runMigrationApply({
-      directory: MIGRATION_DIR,
+    const migrationOptions = {
       loadConfig: async () => ({
         databaseUrl,
         projectRef: "pg18dot2db",
@@ -853,12 +644,20 @@ describe("Đợt 2 Worker Attendance — Production Migration, Active-Copy Recov
       }),
       createClient: (url) => new Client({ connectionString: url }),
       log: () => {},
-    });
+    };
     const allMigs = (await readdir(MIGRATION_DIR))
       .filter((f) => f.endsWith(".sql"))
       .sort();
-    assert.equal(applyRes.totalCount, allMigs.length);
-    assert.equal(applyRes.appliedCount, allMigs.length);
+    assert.equal(allMigs.at(-1), WORKER_ATTENDANCE_MIGRATION_NAME);
+    const baselineDir = await mkdtemp(path.join(tmpDir, "baseline-"));
+    for (const name of allMigs.slice(0, -1)) {
+      await copyFile(path.join(MIGRATION_DIR, name), path.join(baselineDir, name));
+    }
+    const baseline = await runMigrationApply({ ...migrationOptions, directory: baselineDir });
+    assert.equal(baseline.appliedCount, allMigs.length - 1);
+    const applyRes = await runMigrationApply({ ...migrationOptions, directory: MIGRATION_DIR });
+    assert.equal(applyRes.appliedCount, 1);
+    assert.equal(applyRes.skippedCount, allMigs.length - 1);
 
     const { rows: [clockRow] } = await setup.query(
       `select
@@ -1047,14 +846,6 @@ describe("Đợt 2 Worker Attendance — Production Migration, Active-Copy Recov
     const eT1aConcRowLock = await seedWorkerEpisode({ projectId: PRJ_ALPHA, employeeCode: "hrp-2026-200021" });
     W_T1A_CONC_ROWLOCK = await seedWorkerAccount("w_t1a_conc_rowlock", [eT1aConcRowLock]);
 
-    const eCopyLock = await seedWorkerEpisode({ projectId: PRJ_ALPHA, employeeCode: "hrp-2026-200022" });
-    W_COPY_LOCK = await seedWorkerAccount("w_copy_lock", [eCopyLock]);
-
-    const eCopyCrash = await seedWorkerEpisode({ projectId: PRJ_ALPHA, employeeCode: "hrp-2026-200023" });
-    W_COPY_CRASH = await seedWorkerAccount("w_copy_crash", [eCopyCrash]);
-
-    const eLostRes = await seedWorkerEpisode({ projectId: PRJ_ALPHA, employeeCode: "hrp-2026-200024" });
-    W_LOST_RES = await seedWorkerAccount("w_lost_res", [eLostRes]);
   });
 
   after(async () => {
@@ -1087,8 +878,8 @@ describe("Đợt 2 Worker Attendance — Production Migration, Active-Copy Recov
     assert.equal(ctxMulti.selection_required, true);
     assert.equal(ctxMulti.eligible_episodes.length, 2);
 
-    const reqMultiNull = reserveArgs({ worker: W_MULTI, entryId: null, gpsCapturedAt: await dbNowIso() });
-    const resMultiNull = await tryServiceRpc("worker_attendance_reserve_intent", reqMultiNull.args, reqMultiNull.casts);
+    const reqMultiNull = punchArgs({ worker: W_MULTI, entryId: null, gpsCapturedAt: await dbNowIso() });
+    const resMultiNull = await tryServiceRpc("worker_attendance_record_punch", reqMultiNull.args, reqMultiNull.casts);
     assert.equal(resMultiNull.ok, false);
     assert.equal(resMultiNull.code, "22023");
     assert.match(resMultiNull.message, /WORKER_ATTENDANCE_EPISODE_SELECTION_REQUIRED/);
@@ -1110,55 +901,29 @@ describe("Đợt 2 Worker Attendance — Production Migration, Active-Copy Recov
       assert.equal(ctx.eligible_episodes.length, 0);
       assert.equal(ctx.ineligible_episodes[0].reason, expectedDiag);
 
-      const req = reserveArgs({ worker, gpsCapturedAt: await dbNowIso() });
-      const errRes = await tryServiceRpc("worker_attendance_reserve_intent", req.args, req.casts);
+      const req = punchArgs({ worker, gpsCapturedAt: await dbNowIso() });
+      const errRes = await tryServiceRpc("worker_attendance_record_punch", req.args, req.casts);
       assert.equal(errRes.ok, false);
       assert.equal(errRes.code, "22023");
       assert.match(errRes.message, new RegExp(expectedErr));
     }
 
-    // Mid-flight project change -> abort -> reaper deletes staging copy
-    const midReq = reserveArgs({ worker: W_MIDFLIGHT, entryId: W_MIDFLIGHT.entryIds[0], gpsCapturedAt: await dbNowIso() });
-    const midRes = await serviceRpc("worker_attendance_reserve_intent", midReq.args, midReq.casts);
-    assert.equal(midRes.action, "UPLOAD_PHOTO_REQUIRED");
-    s3.put(midReq.storageBucket, midRes.photo_storage_key, { body: VALID_JPEG });
+    const midReq = punchArgs({ worker: W_MIDFLIGHT, entryId: W_MIDFLIGHT.entryIds[0], gpsCapturedAt: await dbNowIso(), commit: false });
+    const preflight = await serviceRpc("worker_attendance_record_punch", midReq.args, midReq.casts);
+    assert.equal(preflight.action, "VALIDATED");
 
     await setup.query(
       "update public.direct_entries set project_id = $1, version = version + 1 where entry_id = $2::uuid",
       [PRJ_BETA, W_MIDFLIGHT.entryIds[0]],
     );
-
-    const midConfErr = await tryServiceRpc(
-      "worker_attendance_confirm_intent",
-      [W_MIDFLIGHT.authSubject, W_MIDFLIGHT.appUserId, W_MIDFLIGHT.sessionId, midRes.intent_id, true],
-      ["uuid", "uuid", "uuid", "uuid", "boolean"],
-    );
-    assert.equal(midConfErr.ok, false);
-    assert.equal(midConfErr.code, "PT409");
-    assert.match(midConfErr.message, /WORKER_ATTENDANCE_PROJECT_CHANGED/);
-
-    const abortRes = await serviceRpc(
-      "worker_attendance_abort_intent",
-      [W_MIDFLIGHT.authSubject, W_MIDFLIGHT.appUserId, W_MIDFLIGHT.sessionId, midRes.intent_id, "PROJECT_CHANGED"],
-      ["uuid", "uuid", "uuid", "uuid", "text"],
-    );
-    assert.equal(abortRes.status, "ABORTED");
-    assert.equal(abortRes.cleanup_pending, true);
-
-    await setup.query(
-      `update public.worker_attendance_intents
-          set upload_url_expires_at = clock_timestamp() - interval '6 minutes',
-              cleanup_eligible_final_at = clock_timestamp() - interval '1 minute',
-              next_reap_after = null
-        where intent_id = $1::uuid`,
-      [midRes.intent_id],
-    );
-    const midReap = await runWorkerAttendanceIntentReaper({
-      repository: createWorkerAttendanceRepository(createNamedServiceRpc()),
-      storage: s3.asStorageAdapter(midReq.storageBucket),
-    });
-    assert.equal(midReap.finalized >= 1, true);
-    assert.equal(s3.head(midReq.storageBucket, midRes.photo_storage_key), null);
+    const writeArgs = [...midReq.args];
+    writeArgs[8] = BETA_LAT;
+    writeArgs[9] = BETA_LON;
+    writeArgs.splice(-3, 3, true, preflight.project_id, preflight.project_version);
+    const midErr = await tryServiceRpc("worker_attendance_record_punch", writeArgs, midReq.casts);
+    assert.equal(midErr.ok, false);
+    assert.equal(midErr.code, "PT409");
+    assert.match(midErr.message, /WORKER_ATTENDANCE_PROJECT_CHANGED/);
 
     // Scheduled future OFF allows punch today; once effective today it blocks
     const ctxBeforeOff = await serviceRpc(
@@ -1215,9 +980,9 @@ describe("Đợt 2 Worker Attendance — Production Migration, Active-Copy Recov
       [W_VOIDED.entryIds[0], OWNER.app, voidReasonRow.reason_id],
     );
     const errVoided = await tryServiceRpc(
-      "worker_attendance_reserve_intent",
-      reserveArgs({ worker: W_VOIDED, entryId: W_VOIDED.entryIds[0], gpsCapturedAt: await dbNowIso() }).args,
-      reserveArgs({ worker: W_VOIDED }).casts,
+      "worker_attendance_record_punch",
+      punchArgs({ worker: W_VOIDED, entryId: W_VOIDED.entryIds[0], gpsCapturedAt: await dbNowIso() }).args,
+      punchArgs({ worker: W_VOIDED }).casts,
     );
     assert.equal(errVoided.ok, false);
     assert.equal(errVoided.code, "P0002");
@@ -1287,52 +1052,39 @@ describe("Đợt 2 Worker Attendance — Production Migration, Active-Copy Recov
       ["stale", { gpsCapturedAt: addIsoSeconds(nowTs, -65) }, "22023", /GPS_STALE/],
       ["future", { gpsCapturedAt: addIsoSeconds(nowTs, 40) }, "22023", /GPS_FUTURE_TIMESTAMP/],
     ]) {
-      const req = reserveArgs({ worker: W_GPS, ...opts });
-      const res = await tryServiceRpc("worker_attendance_reserve_intent", req.args, req.casts);
+      const req = punchArgs({ worker: W_GPS, ...opts });
+      const res = await tryServiceRpc("worker_attendance_record_punch", req.args, req.casts);
       assert.equal(res.ok, false, `${label} must fail`);
       assert.equal(res.code, code);
       assert.match(res.message, rx);
     }
   });
 
-  it("Suite 3: Overnight Vào/Ra, double-tap replay, idempotency conflict, confirm retry, duplicate check-in, >16h auto-close, cross-worker & mid-shift project lock", async () => {
+  it("Suite 3: Overnight Vào/Ra, double-tap replay, idempotency conflict, duplicate check-in, >16h auto-close, cross-worker & mid-shift project lock", async () => {
     const gpsTs = await dbNowIso();
-    const inReq = reserveArgs({ worker: W_SHIFTS, punchType: "CHECK_IN", gpsCapturedAt: gpsTs });
-    const inRes1 = await serviceRpc("worker_attendance_reserve_intent", inReq.args, inReq.casts);
-    assert.equal(inRes1.action, "UPLOAD_PHOTO_REQUIRED");
+    const inReq = punchArgs({ worker: W_SHIFTS, punchType: "CHECK_IN", gpsCapturedAt: gpsTs });
+    const inRes1 = await serviceRpc("worker_attendance_record_punch", inReq.args, inReq.casts);
+    assert.equal(inRes1.action, "CONFIRMED");
 
-    const inResReplay = await serviceRpc("worker_attendance_reserve_intent", inReq.args, inReq.casts);
-    assert.equal(inResReplay.action, "REPLAY_RESERVED");
-    assert.equal(inResReplay.intent_id, inRes1.intent_id);
+    const inResReplay = await serviceRpc("worker_attendance_record_punch", inReq.args, inReq.casts);
+    assert.equal(inResReplay.action, "REPLAY_CONFIRMED");
+    assert.equal(inResReplay.event_id, inRes1.event_id);
 
-    const conflictReq = reserveArgs({
+    const conflictReq = punchArgs({
       worker: W_SHIFTS,
       punchType: "CHECK_IN",
       clientRequestId: inReq.clientRequestId,
       fingerprint: sha256("different-payload"),
       gpsCapturedAt: gpsTs,
     });
-    const conflictErr = await tryServiceRpc("worker_attendance_reserve_intent", conflictReq.args, conflictReq.casts);
+    const conflictErr = await tryServiceRpc("worker_attendance_record_punch", conflictReq.args, conflictReq.casts);
     assert.equal(conflictErr.ok, false);
     assert.equal(conflictErr.code, "PT409");
 
-    s3.put(inReq.storageBucket, inRes1.photo_storage_key, { body: VALID_JPEG });
-    const repo = createWorkerAttendanceRepository(createNamedServiceRpc());
-    const confOut = await confirmWorkerAttendanceIntent({
-      repository: repo,
-      storage: s3.asStorageAdapter(inReq.storageBucket),
-      auth_subject: W_SHIFTS.authSubject,
-      app_user_id: W_SHIFTS.appUserId,
-      session_id: W_SHIFTS.sessionId,
-      intent_id: inRes1.intent_id,
-    });
-    assert.equal(confOut.ok, true);
-    assert.equal(confOut.data.action, "CONFIRMED");
-
     // Duplicate open CHECK_IN blocked
     const dupErr = await tryServiceRpc(
-      "worker_attendance_reserve_intent",
-      reserveArgs({ worker: W_SHIFTS, punchType: "CHECK_IN", gpsCapturedAt: await dbNowIso() }).args,
+      "worker_attendance_record_punch",
+      punchArgs({ worker: W_SHIFTS, punchType: "CHECK_IN", gpsCapturedAt: await dbNowIso() }).args,
       inReq.casts,
     );
     assert.equal(dupErr.ok, false);
@@ -1341,11 +1093,11 @@ describe("Đợt 2 Worker Attendance — Production Migration, Active-Copy Recov
 
     // Cross-worker pairing blocked
     const crossErr = await tryServiceRpc(
-      "worker_attendance_reserve_intent",
-      reserveArgs({
+      "worker_attendance_record_punch",
+      punchArgs({
         worker: W_OTHER,
         punchType: "CHECK_OUT",
-        pairedCheckinId: confOut.data.event_id,
+        pairedCheckinId: inRes1.event_id,
         lat: BETA_LAT,
         lon: BETA_LON,
         gpsCapturedAt: await dbNowIso(),
@@ -1360,7 +1112,7 @@ describe("Đợt 2 Worker Attendance — Production Migration, Active-Copy Recov
     await doFullPunch({
       worker: W_SHIFTS,
       punchType: "CHECK_OUT",
-      pairedCheckinId: confOut.data.event_id,
+      pairedCheckinId: inRes1.event_id,
       photoRequired: false,
     });
 
@@ -1418,8 +1170,8 @@ describe("Đợt 2 Worker Attendance — Production Migration, Active-Copy Recov
     assert.equal(ctxStale.stale_open_shift.status, "MISSING_CHECKOUT");
 
     const lateOutErr = await tryServiceRpc(
-      "worker_attendance_reserve_intent",
-      reserveArgs({ worker: W_SHIFTS, punchType: "CHECK_OUT", pairedCheckinId: staleInId, gpsCapturedAt: await dbNowIso() }).args,
+      "worker_attendance_record_punch",
+      punchArgs({ worker: W_SHIFTS, punchType: "CHECK_OUT", pairedCheckinId: staleInId, gpsCapturedAt: await dbNowIso() }).args,
       inReq.casts,
     );
     assert.equal(lateOutErr.ok, false);
@@ -1436,8 +1188,8 @@ describe("Đợt 2 Worker Attendance — Production Migration, Active-Copy Recov
       [PRJ_BETA, W_MIDSHIFT_MOVE.entryIds[0]],
     );
     const moveOutErr = await tryServiceRpc(
-      "worker_attendance_reserve_intent",
-      reserveArgs({
+      "worker_attendance_record_punch",
+      punchArgs({
         worker: W_MIDSHIFT_MOVE,
         entryId: W_MIDSHIFT_MOVE.entryIds[0],
         punchType: "CHECK_OUT",
@@ -1453,7 +1205,14 @@ describe("Đợt 2 Worker Attendance — Production Migration, Active-Copy Recov
     assert.match(moveOutErr.message, /SHIFT_PROJECT_MISMATCH/);
   });
 
-  it("Suite 4: Separate tables, immutability, late staging cleanup + 1-day lifecycle, and 60-day purge vs LEGAL_HOLD", async () => {
+  it("Suite 4: Separate tables and 60-day photo access derived from shift start", async () => {
+    const { rows: [boundary] } = await setup.query(`
+      select
+        public.worker_attendance__internal_photo_expired('2026-09-01Z', '2026-10-30T23:59:59.999Z') as before,
+        public.worker_attendance__internal_photo_expired('2026-09-01Z', '2026-10-31T00:00:00Z') as exact,
+        public.worker_attendance__internal_photo_expired('2026-09-01Z', '2026-10-31T00:00:00.001Z') as after
+    `);
+    assert.deepEqual(boundary, { before: false, exact: false, after: true });
     const { rows: [staffRow] } = await setup.query("select count(*)::int as cnt from public.attendance_checkins");
     assert.equal(staffRow.cnt, 0);
 
@@ -1464,83 +1223,35 @@ describe("Đợt 2 Worker Attendance — Production Migration, Active-Copy Recov
     assert.equal(updErr.ok, false);
     assert.equal(updErr.code, "55000");
 
-    // 4d. 60-day purge vs LEGAL_HOLD
-    const p1In = await doFullPunch({ worker: W_LIFECYCLE, punchType: "CHECK_IN" });
-    const p1Out = await doFullPunch({ worker: W_LIFECYCLE, punchType: "CHECK_OUT", pairedCheckinId: p1In.confirm.event_id });
-    const holdRes = await serviceRpc(
-      "worker_attendance_set_photo_legal_hold",
-      [OWNER.auth, OWNER.app, p1Out.confirm.photo_id, true, "Dispute audit"],
-      ["uuid", "uuid", "uuid", "boolean", "text"],
-    );
-    assert.equal(holdRes.lifecycle_status, "LEGAL_HOLD");
+    const shift = await doFullPunch({ worker: W_LIFECYCLE });
+    const checkOut = await doFullPunch({ worker: W_LIFECYCLE, punchType: "CHECK_OUT", pairedCheckinId: shift.confirm.event_id });
+    const identity = [W_LIFECYCLE.authSubject, W_LIFECYCLE.appUserId, W_LIFECYCLE.sessionId];
+    const photoCasts = ["uuid", "uuid", "uuid", "uuid"];
+    const photo = await serviceRpc("worker_attendance_get_photo", [...identity, shift.confirm.event_id], photoCasts);
+    assert.equal(photo.state, "AVAILABLE");
+    const forbiddenPhoto = await serviceRpc("worker_attendance_get_photo",
+      [W_OTHER.authSubject, W_OTHER.appUserId, W_OTHER.sessionId, shift.confirm.event_id], photoCasts);
+    assert.deepEqual(forbiddenPhoto, { state: "NONE" });
 
-    await setup.query(
-      `update public.worker_attendance_photos
-          set uploaded_at = uploaded_at - interval '61 days',
-              expires_at = expires_at - interval '61 days'
-        where photo_id = any($1::uuid[])`,
-      [[p1In.confirm.photo_id, p1Out.confirm.photo_id]],
-    );
+    // Age the shift in a local fixture while preserving the production immutability check above.
+    await setup.query("alter table public.worker_attendance_events disable trigger worker_attendance_events_immutable_trg");
+    try {
+      await setup.query("update public.worker_attendance_events set recorded_at = statement_timestamp() - interval '60 days 1 minute' where event_id = $1", [shift.confirm.event_id]);
+    } finally {
+      await setup.query("alter table public.worker_attendance_events enable trigger worker_attendance_events_immutable_trg");
+    }
 
-    const purgeSummary = await runWorkerAttendancePhotoPurgeReaper({
-      repository: createWorkerAttendanceRepository(createNamedServiceRpc()),
-      storage: s3.asStorageAdapter("hrp-worker-attendance-preview"),
-    });
-    assert.equal(purgeSummary.purged >= 1, true);
-    assert.equal(s3.head("hrp-worker-attendance-preview", p1In.reserve.committed_photo_storage_key), null);
-    assert.ok(s3.head("hrp-worker-attendance-preview", p1Out.reserve.committed_photo_storage_key));
-
-    // 4g. Upload started at t+4m55s (< 5m URL expiry), final DB reaper sweeps at t+10m05s,
-    // PUT completes AFTER final sweep at t+12m30s -> lands in preview/staging/, cleaned by 1-day Mock S3 lifecycle
-    const ultraReq = reserveArgs({ worker: W_LIFECYCLE, gpsCapturedAt: await dbNowIso() });
-    const ultraRes = await serviceRpc("worker_attendance_reserve_intent", ultraReq.args, ultraReq.casts);
-    await serviceRpc(
-      "worker_attendance_abort_intent",
-      [W_LIFECYCLE.authSubject, W_LIFECYCLE.appUserId, W_LIFECYCLE.sessionId, ultraRes.intent_id, "ULTRA_SLOW"],
-      ["uuid", "uuid", "uuid", "uuid", "text"],
-    );
-
-    const tMockStart = "2026-11-18T00:00:00.000Z";
-    const ultraHandle = s3.beginPresignedUpload({
-      bucket: ultraReq.storageBucket,
-      key: ultraRes.photo_storage_key,
-      startedAtIso: addIsoSeconds(addIsoMinutes(tMockStart, 4), 55),
-      urlExpiresAtIso: addIsoMinutes(tMockStart, 5),
-      body: VALID_JPEG,
-    });
-
-    await setup.query(
-      `update public.worker_attendance_intents
-          set upload_url_expires_at = clock_timestamp() - interval '6 minutes',
-              cleanup_eligible_final_at = clock_timestamp() - interval '1 minute',
-              next_reap_after = null
-        where intent_id = $1::uuid`,
-      [ultraRes.intent_id],
-    );
-    await runWorkerAttendanceIntentReaper({
-      repository: createWorkerAttendanceRepository(createNamedServiceRpc()),
-      storage: s3.asStorageAdapter(ultraReq.storageBucket),
-    });
-
-    const { rows: [reapedUltra] } = await setup.query(
-      "select reaped_at from public.worker_attendance_intents where intent_id = $1::uuid",
-      [ultraRes.intent_id],
-    );
-    assert.ok(reapedUltra.reaped_at);
-
-    // PUT completes AFTER final DB reaper sweep
-    s3.completePresignedUpload(ultraHandle, addIsoSeconds(addIsoMinutes(tMockStart, 12), 30));
-    assert.ok(s3.head(ultraReq.storageBucket, ultraRes.photo_storage_key));
-    assert.equal(s3.head(ultraReq.storageBucket, ultraRes.committed_photo_storage_key), null);
-
-    const deletedAt1d = s3.applyLifecycleRules({
-      bucket: ultraReq.storageBucket,
-      nowIso: addIsoHours(tMockStart, 25),
-      rules: [{ prefix: "preview/staging/", expirationDays: 1 }],
-    });
-    assert.equal(deletedAt1d.includes(ultraRes.photo_storage_key), true);
-    assert.equal(s3.head(ultraReq.storageBucket, ultraRes.photo_storage_key), null);
-    assert.ok(s3.head("hrp-worker-attendance-preview", p1Out.reserve.committed_photo_storage_key));
+    for (const eventId of [shift.confirm.event_id, checkOut.confirm.event_id]) {
+      const expired = await serviceRpc("worker_attendance_get_photo", [...identity, eventId], photoCasts);
+      assert.deepEqual(expired, { state: "EXPIRED" });
+    }
+    const history = await serviceRpc("worker_attendance_list_history", [...identity, 1], ["uuid", "uuid", "uuid", "integer"]);
+    assert.equal(history.items[0].status, "COMPLETED");
+    assert.equal(history.items[0].checkin_photo_state, "EXPIRED");
+    assert.equal(history.items[0].checkout_photo_state, "EXPIRED");
+    const { rows } = await setup.query("select count(*)::int as total from public.worker_attendance_photos where event_id in ($1, $2)",
+      [shift.confirm.event_id, checkOut.confirm.event_id]);
+    assert.equal(rows[0].total, 2);
   });
 
   it("Suite 5: HR vs QLDA reconciliation scope & strict ACL boundary (anon/authenticated 42501, service_role ONLY)", async () => {
@@ -1573,14 +1284,14 @@ describe("Đợt 2 Worker Attendance — Production Migration, Active-Copy Recov
     for (const role of ["anon", "authenticated"]) {
       for (const [fn, args, casts] of [
         ["worker_attendance_get_context", [W_SINGLE.authSubject, W_SINGLE.appUserId, W_SINGLE.sessionId, 16], ["uuid", "uuid", "uuid", "integer"]],
-        ["worker_attendance_inspect_intent_commit_state", [nextUuid()], ["uuid"]],
-        ["worker_attendance_claim_expired_intents", [10, 10], ["integer", "integer"]],
+        ["worker_attendance_get_photo", [W_SINGLE.authSubject, W_SINGLE.appUserId, W_SINGLE.sessionId, nextUuid()], ["uuid", "uuid", "uuid", "uuid"]],
+        ["worker_attendance_list_history", [W_SINGLE.authSubject, W_SINGLE.appUserId, W_SINGLE.sessionId, 1], ["uuid", "uuid", "uuid", "integer"]],
       ]) {
         const res = await tryRoleRpc(role, fn, args, casts);
         assert.equal(res.ok, false, `${role} denied ${fn}`);
         assert.equal(res.code, "42501");
       }
-      for (const tbl of ["worker_attendance_intents", "worker_attendance_events", "worker_attendance_photos"]) {
+      for (const tbl of ["worker_attendance_events", "worker_attendance_photos"]) {
         await setup.query(`begin; set local role ${role}`);
         const err = await setup.query(`select 1 from public.${tbl} limit 1`).then(() => ({ ok: true })).catch((e) => ({ ok: false, code: e.code }));
         await setup.query("rollback").catch(() => {});
@@ -1593,11 +1304,8 @@ describe("Đợt 2 Worker Attendance — Production Migration, Active-Copy Recov
   it("Suite 6: Real T1A Phase 1 mid-flight lock, password-reset begin -> finalize, revoke link & 2-connection PG concurrency lock", async () => {
     const nowTs = await dbNowIso();
     // 6a. Account locked mid-punch -> 42501
-    const lockRes = await serviceRpc(
-      "worker_attendance_reserve_intent",
-      reserveArgs({ worker: W_T1A_LOCK, gpsCapturedAt: nowTs }).args,
-      reserveArgs({ worker: W_T1A_LOCK }).casts,
-    );
+    const lockRes = punchArgs({ worker: W_T1A_LOCK, entryId: W_T1A_LOCK.entryIds[0], gpsCapturedAt: nowTs, commit: false });
+    await serviceRpc("worker_attendance_record_punch", lockRes.args, lockRes.casts);
     await setup.query("select pg_catalog.pg_sleep(0.02)");
     await serviceRpc(
       "worker_account_set_locked_admin",
@@ -1605,19 +1313,16 @@ describe("Đợt 2 Worker Attendance — Production Migration, Active-Copy Recov
       ["uuid", "uuid", "uuid", "boolean", "text", "text"],
     );
     const lockErr = await tryServiceRpc(
-      "worker_attendance_confirm_intent",
-      [W_T1A_LOCK.authSubject, W_T1A_LOCK.appUserId, W_T1A_LOCK.sessionId, lockRes.intent_id, true],
-      ["uuid", "uuid", "uuid", "uuid", "boolean"],
+      "worker_attendance_record_punch",
+      [...lockRes.args.slice(0, -3), true, null, null],
+      lockRes.casts,
     );
     assert.equal(lockErr.ok, false);
     assert.equal(lockErr.code, "42501");
 
     // 6b. Password reset begin -> finalize -> 42501
-    const resetRes = await serviceRpc(
-      "worker_attendance_reserve_intent",
-      reserveArgs({ worker: W_T1A_RESET, gpsCapturedAt: nowTs }).args,
-      reserveArgs({ worker: W_T1A_RESET }).casts,
-    );
+    const resetRes = punchArgs({ worker: W_T1A_RESET, entryId: W_T1A_RESET.entryIds[0], gpsCapturedAt: nowTs, commit: false });
+    await serviceRpc("worker_attendance_record_punch", resetRes.args, resetRes.casts);
     const pwKey = nextKey("pw6b");
     const pwBegin = await serviceRpc(
       "worker_account_password_reset_begin",
@@ -1631,47 +1336,44 @@ describe("Đợt 2 Worker Attendance — Production Migration, Active-Copy Recov
       ["uuid", "uuid", "uuid", "uuid", "uuid", "text", "text", "text"],
     );
     const resetErr = await tryServiceRpc(
-      "worker_attendance_confirm_intent",
-      [W_T1A_RESET.authSubject, W_T1A_RESET.appUserId, W_T1A_RESET.sessionId, resetRes.intent_id, true],
-      ["uuid", "uuid", "uuid", "uuid", "boolean"],
+      "worker_attendance_record_punch",
+      [...resetRes.args.slice(0, -3), true, null, null],
+      resetRes.casts,
     );
     assert.equal(resetErr.ok, false);
     assert.equal(resetErr.code, "42501");
 
     // 6c. REVOKE_LINK -> P0002
-    const revRes = await serviceRpc(
-      "worker_attendance_reserve_intent",
-      reserveArgs({ worker: W_T1A_REVOKE, gpsCapturedAt: nowTs }).args,
-      reserveArgs({ worker: W_T1A_REVOKE }).casts,
-    );
+    const revRes = punchArgs({ worker: W_T1A_REVOKE, entryId: W_T1A_REVOKE.entryIds[0], gpsCapturedAt: nowTs, commit: false });
+    await serviceRpc("worker_attendance_record_punch", revRes.args, revRes.casts);
     await serviceRpc(
       "worker_account_reconcile_entry_link",
       [OWNER.auth, OWNER.app, W_T1A_REVOKE.entryIds[0], "REVOKE_LINK", 1, true, W_T1A_REVOKE.workerAccountId, "Revoke mid-punch", nextKey("rev6c")],
       ["uuid", "uuid", "uuid", "text", "integer", "boolean", "uuid", "text", "text"],
     );
     const revErr = await tryServiceRpc(
-      "worker_attendance_confirm_intent",
-      [W_T1A_REVOKE.authSubject, W_T1A_REVOKE.appUserId, W_T1A_REVOKE.sessionId, revRes.intent_id, true],
-      ["uuid", "uuid", "uuid", "uuid", "boolean"],
+      "worker_attendance_record_punch",
+      [...revRes.args.slice(0, -3), true, null, null],
+      revRes.casts,
     );
     assert.equal(revErr.ok, false);
     assert.equal(revErr.code, "P0002");
 
     // 6d & 6e. Concurrency locks -> 42501, 0 events
-    const wReq6d = reserveArgs({ worker: W_T1A_CONC_WAIT, gpsCapturedAt: await dbNowIso() });
-    const wRes6d = await serviceRpc("worker_attendance_reserve_intent", wReq6d.args, wReq6d.casts);
+    const wReq6d = punchArgs({ worker: W_T1A_CONC_WAIT, gpsCapturedAt: await dbNowIso() });
+    const wRes6d = wReq6d;
     const holdConn = await connect(port, "dot2-db-conc-hold");
     const waitConn = await connect(port, "dot2-db-conc-wait");
     clients.push(holdConn, waitConn);
 
     await holdConn.query("begin");
-    await holdConn.query("select 1 from public.worker_attendance_intents where intent_id = $1::uuid for update", [wRes6d.intent_id]);
+    await holdConn.query("select pg_advisory_xact_lock(hashtext('worker-att'), hashtext($1))", [W_T1A_CONC_WAIT.workerAccountId]);
     const waitPromise = roleRpcOn(
       waitConn,
       "service_role",
-      "worker_attendance_confirm_intent",
-      [W_T1A_CONC_WAIT.authSubject, W_T1A_CONC_WAIT.appUserId, W_T1A_CONC_WAIT.sessionId, wRes6d.intent_id, true],
-      ["uuid", "uuid", "uuid", "uuid", "boolean"],
+      "worker_attendance_record_punch",
+      [...wRes6d.args.slice(0, -3), true, null, null],
+      wRes6d.casts,
     ).then(() => ({ ok: true }), (err) => ({ ok: false, code: err?.code }));
 
     await waitForLockWait("dot2-db-conc-wait");
@@ -1686,8 +1388,8 @@ describe("Đợt 2 Worker Attendance — Production Migration, Active-Copy Recov
     assert.equal(outcome6d.ok, false);
     assert.equal(outcome6d.code, "42501");
 
-    const wReq6e = reserveArgs({ worker: W_T1A_CONC_ROWLOCK, gpsCapturedAt: await dbNowIso() });
-    const wRes6e = await serviceRpc("worker_attendance_reserve_intent", wReq6e.args, wReq6e.casts);
+    const wReq6e = punchArgs({ worker: W_T1A_CONC_ROWLOCK, gpsCapturedAt: await dbNowIso() });
+    const wRes6e = wReq6e;
     const adminTxConn = await connect(port, "dot2-db-admin-tx");
     const rowWaitConn = await connect(port, "dot2-db-row-wait");
     clients.push(adminTxConn, rowWaitConn);
@@ -1702,9 +1404,9 @@ describe("Đợt 2 Worker Attendance — Production Migration, Active-Copy Recov
     const rowPromise = roleRpcOn(
       rowWaitConn,
       "service_role",
-      "worker_attendance_confirm_intent",
-      [W_T1A_CONC_ROWLOCK.authSubject, W_T1A_CONC_ROWLOCK.appUserId, W_T1A_CONC_ROWLOCK.sessionId, wRes6e.intent_id, true],
-      ["uuid", "uuid", "uuid", "uuid", "boolean"],
+      "worker_attendance_record_punch",
+      [...wRes6e.args.slice(0, -3), true, null, null],
+      wRes6e.casts,
     ).then(() => ({ ok: true }), (err) => ({ ok: false, code: err?.code }));
 
     await waitForLockWait("dot2-db-row-wait");
@@ -1720,200 +1422,65 @@ describe("Đợt 2 Worker Attendance — Production Migration, Active-Copy Recov
     assert.equal(cntRow.cnt, 0);
   });
 
-  it("Suite 7a: CopyObject succeeds -> account locked OR process crashes before DB write -> 0 events and active/ copy cleaned", async () => {
-    // 7a-i: Real PG18 + real confirmWorkerAttendanceIntent -> CopyObject succeeds -> Admin locks account -> confirm_intent rejects (42501) -> orchestrator deletes active/ copy
-    const req1 = reserveArgs({ worker: W_COPY_LOCK, gpsCapturedAt: await dbNowIso() });
-    const res1 = await serviceRpc("worker_attendance_reserve_intent", req1.args, req1.casts);
-    s3.put(req1.storageBucket, res1.photo_storage_key, { body: VALID_JPEG });
-
-    const repoLockAfterCopy = createWorkerAttendanceRepository(
-      createNamedServiceRpc(async (fnName) => {
-        if (fnName === "worker_attendance_confirm_intent") {
-          // Confirm CopyObject ALREADY happened to active/ BEFORE confirm_intent runs
-          assert.ok(s3.head(req1.storageBucket, res1.committed_photo_storage_key), "active/ copy must exist before lock");
-          await serviceRpc(
-            "worker_account_set_locked_admin",
-            [OWNER.auth, OWNER.app, W_COPY_LOCK.workerAccountId, true, "Lock right after CopyObject", nextKey("l7a")],
-            ["uuid", "uuid", "uuid", "boolean", "text", "text"],
-          );
-        }
-        return undefined; // execute real PG RPC afterwards
-      }),
-    );
-
-    const out7a1 = await confirmWorkerAttendanceIntent({
-      repository: repoLockAfterCopy,
-      storage: s3.asStorageAdapter(req1.storageBucket),
-      auth_subject: W_COPY_LOCK.authSubject,
-      app_user_id: W_COPY_LOCK.appUserId,
-      session_id: W_COPY_LOCK.sessionId,
-      intent_id: res1.intent_id,
-    });
-    assert.equal(out7a1.ok, false);
-    assert.equal(out7a1.status, 403);
-    assert.equal(out7a1.code, "WORKER_PORTAL_FORBIDDEN");
-    assert.equal(s3.head(req1.storageBucket, res1.committed_photo_storage_key), null, "orphan active/ copy must be deleted immediately");
-
-    const { rows: [ev7a1] } = await setup.query(
-      "select count(*)::int as cnt from public.worker_attendance_events where worker_account_id = $1::uuid",
-      [W_COPY_LOCK.workerAccountId],
-    );
-    assert.equal(ev7a1.cnt, 0);
-
-    // 7a-ii: Process crashes AFTER CopyObject BEFORE DB write -> reaper expires intent, inspects DB state, and cleans active/ & staging/
-    const req2 = reserveArgs({ worker: W_COPY_CRASH, gpsCapturedAt: await dbNowIso() });
-    const res2 = await serviceRpc("worker_attendance_reserve_intent", req2.args, req2.casts);
-    s3.put(req2.storageBucket, res2.photo_storage_key, { body: VALID_JPEG });
-    s3.copy(req2.storageBucket, res2.photo_storage_key, res2.committed_photo_storage_key);
-    assert.ok(s3.head(req2.storageBucket, res2.committed_photo_storage_key));
-
-    await setup.query(
-      `update public.worker_attendance_intents
-          set expires_at = clock_timestamp() - interval '1 minute',
-              upload_url_expires_at = clock_timestamp() - interval '6 minutes',
-              cleanup_eligible_final_at = clock_timestamp() - interval '1 minute',
-              next_reap_after = null
-        where intent_id = $1::uuid`,
-      [res2.intent_id],
-    );
-
-    const reap7a2 = await runWorkerAttendanceIntentReaper({
-      repository: createWorkerAttendanceRepository(createNamedServiceRpc()),
-      storage: s3.asStorageAdapter(req2.storageBucket),
-    });
-    assert.equal(reap7a2.active_deleted >= 1, true);
-    assert.equal(s3.head(req2.storageBucket, res2.committed_photo_storage_key), null, "reaper must delete orphan active/ copy");
-    assert.equal(s3.head(req2.storageBucket, res2.photo_storage_key), null);
-
-    const { rows: [ev7a2] } = await setup.query(
-      "select count(*)::int as cnt from public.worker_attendance_events where worker_account_id = $1::uuid",
-      [W_COPY_CRASH.workerAccountId],
-    );
-    assert.equal(ev7a2.cnt, 0);
-  });
-
-  it("Suite 7b: DB committed -> response lost -> inspect preserves active/ -> client retry returns exact REPLAY_CONFIRMED & valid photo", async () => {
-    const req = reserveArgs({ worker: W_LOST_RES, gpsCapturedAt: await dbNowIso() });
-    const res = await serviceRpc("worker_attendance_reserve_intent", req.args, req.casts);
-    s3.put(req.storageBucket, res.photo_storage_key, { body: VALID_JPEG });
-
-    // Simulate PG COMMITTING worker_attendance_confirm_intent, then connection dropping BEFORE caller gets response
-    const realRpc = createNamedServiceRpc();
-    let realCommittedResult = null;
-    const lostResponseRepo = createWorkerAttendanceRepository(async (fnName, argsObj) => {
-      const outcome = await realRpc(fnName, argsObj);
-      if (fnName === "worker_attendance_confirm_intent") {
-        assert.equal(outcome.error, null, "PG must commit confirm_intent");
-        realCommittedResult = outcome.data;
-        throw new Error("ECONNRESET after PG commit");
+  it("records one multipart punch through the API and reads the committed photo", async () => {
+    const worker = W_SINGLE;
+    const repository = createWorkerAttendanceRepository(async (name, inputs) => {
+      const keys = Object.keys(inputs);
+      try {
+        await setup.query("begin; set local role service_role");
+        const { rows } = await setup.query(
+          `select public.${name}(${keys.map((key, index) => key + " => $" + (index + 1)).join(", ")}) as data`,
+          Object.values(inputs),
+        );
+        await setup.query("commit");
+        return { data: rows[0].data, error: null };
+      } catch (error) {
+        await setup.query("rollback");
+        return { data: null, error };
       }
-      return outcome;
     });
-
-    const firstAttempt = await confirmWorkerAttendanceIntent({
-      repository: lostResponseRepo,
-      storage: s3.asStorageAdapter(req.storageBucket),
-      auth_subject: W_LOST_RES.authSubject,
-      app_user_id: W_LOST_RES.appUserId,
-      session_id: W_LOST_RES.sessionId,
-      intent_id: res.intent_id,
+    const objects = new Map();
+    const storage = {
+      bucket: () => "hrp-worker-attendance-preview",
+      environment: () => "preview",
+      async putPhoto({ key, bytes }) { objects.set(key, bytes); },
+      async readObject(key) { return objects.get(key) ?? null; },
+      async deleteObject(key) { objects.delete(key); },
+    };
+    const deps = {
+      repository, storage,
+      resolveSession: async () => ({ actor: { ok: true, actor: {
+        auth_subject: worker.authSubject, app_user_id: worker.appUserId,
+        verified_session_id: worker.sessionId, enabled: true,
+        worker_account: {
+          worker_account_id: worker.workerAccountId, account_state: "ACTIVE",
+          activated_at: "2026-11-30T00:00:00Z",
+        },
+      } } }),
+    };
+    const flags = { workerPortalEnabled: "true", workerAttendanceEnabled: "true" };
+    const origin = "https://vieclammienbac.com.vn";
+    const photo = new File([VALID_JPEG], "photo.jpg", { type: "image/jpeg" });
+    const body = new FormData();
+    body.set("metadata", JSON.stringify({
+      client_request_id: nextUuid(), punch_type: "CHECK_IN", entry_id: worker.entryIds[0],
+      latitude: ALPHA_LAT, longitude: ALPHA_LON, accuracy_meters: 15, gps_captured_at: await dbNowIso(),
+    }));
+    body.set("photo", photo);
+    const req = () => new Request(origin + "/api/worker/attendance/punch", {
+      method: "POST", headers: { host: new URL(origin).host, origin }, body,
     });
-    assert.equal(firstAttempt.ok, false);
-    assert.equal(firstAttempt.status, 503);
-    assert.equal(firstAttempt.code, "WORKER_ATTENDANCE_COMMIT_INDETERMINATE");
-
-    // CRITICAL: active/ photo MUST STILL BE INTACT because inspectIntentCommitState saw confirmed = true!
-    const storedAfterLoss = s3.get(req.storageBucket, res.committed_photo_storage_key);
-    assert.ok(storedAfterLoss, "committed active/ photo MUST NOT be deleted when DB commit succeeded");
-    assert.deepEqual(storedAfterLoss.body, VALID_JPEG);
-
-    // Even if staging/ is gone before client retries (e.g. deleted by bestEffort or 1d rule), retry still replays from DB + active/
-    s3.delete(req.storageBucket, res.photo_storage_key);
-
-    const retryAttempt = await confirmWorkerAttendanceIntent({
-      repository: createWorkerAttendanceRepository(realRpc),
-      storage: s3.asStorageAdapter(req.storageBucket),
-      auth_subject: W_LOST_RES.authSubject,
-      app_user_id: W_LOST_RES.appUserId,
-      session_id: W_LOST_RES.sessionId,
-      intent_id: res.intent_id,
-    });
-    assert.equal(retryAttempt.ok, true);
-    assert.equal(retryAttempt.data.action, "REPLAY_CONFIRMED");
-    assert.equal(retryAttempt.data.replayed, true);
-    assert.equal(retryAttempt.data.event_id, realCommittedResult.event_id);
-    assert.equal(retryAttempt.data.photo_id, realCommittedResult.photo_id);
-    assert.equal(retryAttempt.data.recorded_at, realCommittedResult.recorded_at);
-    assert.equal(
-      retryAttempt.data.committed_photo_storage_key,
-      res.committed_photo_storage_key,
+    const response = await handleWorkerAttendancePunch(req(), flags, deps);
+    assert.equal(response.status, 200, await response.clone().text());
+    const first = await response.json();
+    const replay = await handleWorkerAttendancePunch(req(), flags, deps);
+    assert.equal(replay.status, 200);
+    assert.equal((await replay.json()).event_id, first.event_id);
+    assert.equal(objects.size, 1);
+    const fetched = await handleWorkerAttendancePhoto(
+      new Request(origin + "/api/worker/attendance/photos/" + first.event_id), first.event_id, flags, deps,
     );
-
-    const { rows: [dbCounts] } = await setup.query(
-      `select
-         (select count(*)::int from public.worker_attendance_events where worker_account_id = $1::uuid) as ev_cnt,
-         (select count(*)::int from public.worker_attendance_photos where worker_account_id = $1::uuid) as ph_cnt`,
-      [W_LOST_RES.workerAccountId],
-    );
-    assert.equal(dbCounts.ev_cnt, 1);
-    assert.equal(dbCounts.ph_cnt, 1);
-
-    // Reaper pass afterwards must never touch confirmed intent or active/ photo
-    await runWorkerAttendanceIntentReaper({
-      repository: createWorkerAttendanceRepository(realRpc),
-      storage: s3.asStorageAdapter(req.storageBucket),
-    });
-    assert.ok(s3.head(req.storageBucket, res.committed_photo_storage_key));
-
-    // Also verify transient-outage variant: PG commits confirm_intent -> response lost AND inspect throws ->
-    // 0 deletes on active/ -> subsequent client retry STILL returns exact REPLAY_CONFIRMED + valid photo!
-    const reqOut = reserveArgs({
-      worker: W_LOST_RES,
-      punchType: "CHECK_OUT",
-      pairedCheckinId: realCommittedResult.event_id,
-      gpsCapturedAt: await dbNowIso(),
-    });
-    const resOut = await serviceRpc("worker_attendance_reserve_intent", reqOut.args, reqOut.casts);
-    s3.put(reqOut.storageBucket, resOut.photo_storage_key, { body: VALID_JPEG });
-
-    let outCommitted = null;
-    const doubleOutageRepo = createWorkerAttendanceRepository(async (fnName, argsObj) => {
-      if (fnName === "worker_attendance_confirm_intent") {
-        const outcome = await realRpc(fnName, argsObj);
-        assert.equal(outcome.error, null);
-        outCommitted = outcome.data;
-        throw new Error("ECONNRESET after PG commit");
-      }
-      if (fnName === "worker_attendance_inspect_intent_commit_state") {
-        throw new Error("Transient PG inspect timeout");
-      }
-      return realRpc(fnName, argsObj);
-    });
-    const outFirst = await confirmWorkerAttendanceIntent({
-      repository: doubleOutageRepo,
-      storage: s3.asStorageAdapter(reqOut.storageBucket),
-      auth_subject: W_LOST_RES.authSubject,
-      app_user_id: W_LOST_RES.appUserId,
-      session_id: W_LOST_RES.sessionId,
-      intent_id: resOut.intent_id,
-    });
-    assert.equal(outFirst.ok, false);
-    assert.equal(outFirst.code, "WORKER_ATTENDANCE_COMMIT_INDETERMINATE");
-    assert.deepEqual(s3.get(reqOut.storageBucket, resOut.committed_photo_storage_key)?.body, VALID_JPEG);
-
-    s3.delete(reqOut.storageBucket, resOut.photo_storage_key);
-    const outRetry = await confirmWorkerAttendanceIntent({
-      repository: createWorkerAttendanceRepository(realRpc),
-      storage: s3.asStorageAdapter(reqOut.storageBucket),
-      auth_subject: W_LOST_RES.authSubject,
-      app_user_id: W_LOST_RES.appUserId,
-      session_id: W_LOST_RES.sessionId,
-      intent_id: resOut.intent_id,
-    });
-    assert.equal(outRetry.ok, true);
-    assert.equal(outRetry.data.action, "REPLAY_CONFIRMED");
-    assert.equal(outRetry.data.event_id, outCommitted.event_id);
-    assert.equal(outRetry.data.photo_id, outCommitted.photo_id);
-    assert.ok(s3.head(reqOut.storageBucket, resOut.committed_photo_storage_key));
+    assert.equal(fetched.status, 200);
+    assert.deepEqual(Buffer.from(await fetched.arrayBuffer()), VALID_JPEG);
   });
 });

@@ -9,7 +9,7 @@ export const metadata:Metadata={metadataBase:new URL(PUBLIC_JOB_ORIGIN),title:"V
 export default function PortalLayout({children}:{children:React.ReactNode}){
   return (
     <div className="jobs-portal">
-      <PortalHeader />
+      <PortalHeader workerLoginEnabled={process.env.WORKER_PORTAL_ENABLED === "true"} />
       {children}
       <FloatingContactActions />
     </div>

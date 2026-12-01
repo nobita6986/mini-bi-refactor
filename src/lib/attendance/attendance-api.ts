@@ -115,7 +115,7 @@ async function resolveAttendanceActor(
   };
 }
 
-async function readBoundedMultipartBody(
+export async function readBoundedMultipartBody(
   request: Request,
   limitBytes: number,
 ): Promise<

@@ -1,7 +1,9 @@
 import "server-only";
 
-import { createHash } from "node:crypto";
-import { checkSameOriginRequest } from "../ai/gateway/http-guards.mjs";
+import { Buffer } from "node:buffer";
+import { createHash, randomUUID } from "node:crypto";
+import { readBoundedMultipartBody } from "../attendance/attendance-api.ts";
+import { isSameOriginAuthRequest } from "../auth/same-origin-auth-request.ts";
 import type { DirectEntrySessionResult } from "../auth/direct-entry-session-core.ts";
 import type { DirectEntryActor } from "../auth/direct-entry-v2.ts";
 import { isUuid } from "../http/direct-entry-api-guard.ts";
@@ -9,10 +11,10 @@ import {
   resolveWorkerPortalSession,
   type WorkerPortalSessionActor,
 } from "../worker-portal/session-context.ts";
-import { confirmWorkerAttendanceIntent } from "./confirm-service.ts";
-import type { WorkerAttendanceRepository } from "./repository.ts";
+import type { PunchInput, WorkerAttendanceRepository } from "./repository.ts";
 import {
-  stagingPhotoObjectKey,
+  activePhotoObjectKey,
+  verifyAttendancePhotoBytes,
   WORKER_ATTENDANCE_PHOTO_MAX_BYTES,
   WORKER_ATTENDANCE_PHOTO_MIME_TYPES,
   type WorkerAttendancePhotoMimeType,
@@ -33,8 +35,6 @@ const DISALLOWED_AUTHORITY_HEADERS = [
   "x-client-time",
 ] as const;
 
-const MAX_BODY_BYTES = 16 * 1024;
-const SHA256_HEX_RE = /^[0-9a-f]{64}$/;
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 export type WorkerAttendanceApiDependencies = {
@@ -68,6 +68,11 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+type AttendanceFlags = {
+  workerPortalEnabled?: string;
+  workerAttendanceEnabled?: string;
+};
+
 function checkWorkerAttendanceGuards(
   request: Request,
   enabledFlags: {
@@ -88,15 +93,8 @@ function checkWorkerAttendanceGuards(
     return attFail("NOT_FOUND", 404);
   }
 
-  if (options.requireSameOrigin) {
-    const origin = checkSameOriginRequest({
-      origin: request.headers.get("origin"),
-      host: request.headers.get("host"),
-      secFetchSite: request.headers.get("sec-fetch-site"),
-    });
-    if (!origin.ok) {
-      return attFail("CSRF_REJECTED", 403);
-    }
+  if (options.requireSameOrigin && !isSameOriginAuthRequest(request)) {
+    return attFail("CSRF_REJECTED", 403);
   }
 
   for (const name of DISALLOWED_AUTHORITY_HEADERS) {
@@ -106,86 +104,6 @@ function checkWorkerAttendanceGuards(
   }
 
   return null;
-}
-
-async function readJsonBody(
-  request: Request,
-  allowEmpty = false,
-): Promise<{ ok: true; value: Record<string, unknown> } | { ok: false; response: Response }> {
-  if (!request.body && allowEmpty) {
-    return { ok: true, value: {} };
-  }
-  const contentType = request.headers
-    .get("content-type")
-    ?.split(";")[0]
-    ?.trim()
-    .toLowerCase();
-  if (contentType !== "application/json") {
-    return {
-      ok: false,
-      response: attFail("WORKER_ATTENDANCE_INVALID", 400),
-    };
-  }
-  const lenHeader = request.headers.get("content-length");
-  if (lenHeader !== null) {
-    const trimmed = lenHeader.trim();
-    if (!/^\d+$/.test(trimmed) || Number(trimmed) > MAX_BODY_BYTES) {
-      return {
-        ok: false,
-        response: attFail("WORKER_ATTENDANCE_INVALID", 400),
-      };
-    }
-  }
-  if (!request.body) {
-    return {
-      ok: false,
-      response: attFail("WORKER_ATTENDANCE_INVALID", 400),
-    };
-  }
-  const reader = request.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      total += value.byteLength;
-      if (total > MAX_BODY_BYTES) {
-        await reader.cancel();
-        return {
-          ok: false,
-          response: attFail("WORKER_ATTENDANCE_INVALID", 400),
-        };
-      }
-      chunks.push(value);
-    }
-    if (total === 0 && allowEmpty) {
-      return { ok: true, value: {} };
-    }
-    const merged = new Uint8Array(total);
-    let offset = 0;
-    for (const chunk of chunks) {
-      merged.set(chunk, offset);
-      offset += chunk.byteLength;
-    }
-    const parsed: unknown = JSON.parse(
-      new TextDecoder("utf-8", { fatal: true }).decode(merged),
-    );
-    if (!isRecord(parsed)) {
-      return {
-        ok: false,
-        response: attFail("WORKER_ATTENDANCE_INVALID", 400),
-      };
-    }
-    return { ok: true, value: parsed };
-  } catch {
-    return {
-      ok: false,
-      response: attFail("WORKER_ATTENDANCE_INVALID", 400),
-    };
-  } finally {
-    reader.releaseLock();
-  }
 }
 
 async function resolveWorkerActorWithSession(
@@ -314,265 +232,199 @@ export async function handleWorkerAttendanceGetContext(
   });
 }
 
-/* ---------- 2. POST /api/worker/attendance/intents ---------- */
 
-export async function handleWorkerAttendanceReserveIntent(
+/* ---------- Online punch (one browser request) ---------- */
+
+export async function handleWorkerAttendancePunch(
   request: Request,
-  flags: {
-    workerPortalEnabled?: string | undefined;
-    workerAttendanceEnabled?: string | undefined;
-  },
+  flags: AttendanceFlags,
   deps: WorkerAttendanceApiDependencies,
 ): Promise<Response> {
-  const guard = checkWorkerAttendanceGuards(request, flags, {
-    requireSameOrigin: true,
-  });
+  const guard = checkWorkerAttendanceGuards(request, flags, { requireSameOrigin: true });
   if (guard) return guard;
-
-  const auth = await resolveWorkerActorWithSession(
-    deps,
-    flags.workerPortalEnabled,
-  );
+  const auth = await resolveWorkerActorWithSession(deps, flags.workerPortalEnabled);
   if (!auth.ok) return auth.response;
 
-  const bodyRes = await readJsonBody(request, false);
-  if (!bodyRes.ok) return bodyRes.response;
-  const body = bodyRes.value;
+  const type = request.headers.get("content-type");
+  if (!type?.toLowerCase().startsWith("multipart/form-data;")) {
+    return attFail("WORKER_ATTENDANCE_INVALID", 400);
+  }
+  const body = await readBoundedMultipartBody(request, WORKER_ATTENDANCE_PHOTO_MAX_BYTES + 32 * 1024);
+  if (!body.ok) return attFail("WORKER_ATTENDANCE_INVALID", body.kind === "too-large" ? 413 : 400);
 
-  const clientRequestId = body.client_request_id;
-  const punchType = body.punch_type;
-  const entryId = body.entry_id === undefined ? null : body.entry_id;
-  const pairedCheckinId =
-    body.paired_checkin_id === undefined ? null : body.paired_checkin_id;
-  const latitude = body.latitude;
-  const longitude = body.longitude;
-  const accuracyMeters = body.accuracy_meters;
-  const gpsCapturedAt = body.gps_captured_at;
-
-  if (
-    !isUuid(clientRequestId) ||
-    (punchType !== "CHECK_IN" && punchType !== "CHECK_OUT") ||
-    (entryId !== null && !isUuid(entryId)) ||
-    (pairedCheckinId !== null && !isUuid(pairedCheckinId)) ||
-    typeof latitude !== "number" ||
-    !Number.isFinite(latitude) ||
-    typeof longitude !== "number" ||
-    !Number.isFinite(longitude) ||
-    typeof accuracyMeters !== "number" ||
-    !Number.isFinite(accuracyMeters) ||
-    typeof gpsCapturedAt !== "string" ||
-    Number.isNaN(Date.parse(gpsCapturedAt))
-  ) {
+  let form: FormData;
+  let metadata: unknown;
+  try {
+    form = await new Request(request.url, {
+      method: "POST",
+      headers: { "content-type": type },
+      body: Buffer.from(body.bytes),
+    }).formData();
+    const raw = form.get("metadata");
+    if (typeof raw !== "string" || raw.length > 4096) return attFail("WORKER_ATTENDANCE_INVALID", 400);
+    metadata = JSON.parse(raw);
+  } catch {
     return attFail("WORKER_ATTENDANCE_INVALID", 400);
   }
 
   const photoRequired = deps.policy?.photo_required ?? true;
-  let stagingKey: string | null = null;
-  let storageBucket: string | null = null;
-  let photoSha256: string | null = null;
-  let photoSizeBytes: number | null = null;
-  let photoMimeType: WorkerAttendancePhotoMimeType | null = null;
-
-  if (photoRequired) {
-    if (!deps.storage.available()) {
-      return attFail("WORKER_ATTENDANCE_STORAGE_UNAVAILABLE", 503);
-    }
-    const env = deps.storage.environment();
-    storageBucket = deps.storage.bucket();
-    if (!env || !storageBucket) {
-      return attFail("WORKER_ATTENDANCE_STORAGE_UNAVAILABLE", 503);
-    }
-    if (
-      typeof body.photo_sha256 !== "string" ||
-      !SHA256_HEX_RE.test(body.photo_sha256) ||
-      typeof body.photo_size_bytes !== "number" ||
-      !Number.isSafeInteger(body.photo_size_bytes) ||
-      body.photo_size_bytes < 1 ||
-      body.photo_size_bytes > WORKER_ATTENDANCE_PHOTO_MAX_BYTES ||
-      !isPhotoMime(body.photo_mime_type)
-    ) {
-      return attFail("WORKER_ATTENDANCE_PHOTO_METADATA_INVALID", 400);
-    }
-    photoSha256 = body.photo_sha256;
-    photoSizeBytes = body.photo_size_bytes;
-    photoMimeType = body.photo_mime_type;
-    stagingKey = stagingPhotoObjectKey(
-      env,
-      auth.worker.worker_account_id,
-      clientRequestId,
-      photoMimeType,
-    );
+  const file = form.get("photo");
+  if ([...form.keys()].length !== (photoRequired ? 2 : 1) ||
+      (photoRequired && !(file instanceof File)) || (!photoRequired && file !== null)) {
+    return attFail("WORKER_ATTENDANCE_PHOTO_METADATA_INVALID", 400);
+  }
+  if (!isRecord(metadata)) return attFail("WORKER_ATTENDANCE_INVALID", 400);
+  const {
+    client_request_id, punch_type, latitude, longitude, accuracy_meters, gps_captured_at,
+    entry_id = null, paired_checkin_id = null,
+  } = metadata;
+  if (
+    !isUuid(client_request_id) ||
+    (punch_type !== "CHECK_IN" && punch_type !== "CHECK_OUT") ||
+    (entry_id !== null && !isUuid(entry_id)) ||
+    (paired_checkin_id !== null && !isUuid(paired_checkin_id)) ||
+    typeof latitude !== "number" || !Number.isFinite(latitude) ||
+    typeof longitude !== "number" || !Number.isFinite(longitude) ||
+    typeof accuracy_meters !== "number" || !Number.isFinite(accuracy_meters) ||
+    typeof gps_captured_at !== "string" ||
+    !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z$/.test(gps_captured_at) ||
+    !Number.isFinite(Date.parse(gps_captured_at))
+  ) {
+    return attFail("WORKER_ATTENDANCE_INVALID", 400);
   }
 
-  const fingerprint = createHash("sha256")
-    .update(
-      JSON.stringify({
-        punch_type: punchType,
-        entry_id: entryId,
-        paired_checkin_id: pairedCheckinId,
-        latitude,
-        longitude,
-        accuracy_meters: accuracyMeters,
-        gps_captured_at: gpsCapturedAt,
-        photo_sha256: photoSha256,
-        photo_size_bytes: photoSizeBytes,
-        photo_mime_type: photoMimeType,
-      }),
-    )
-    .digest("hex");
+  let photo: { bytes: Uint8Array; key: string; mimeType: WorkerAttendancePhotoMimeType; sha256: string } | null = null;
+  const storageBucket = file instanceof File ? deps.storage.bucket() : null;
+  if (file instanceof File) {
+    const env = deps.storage.environment();
+    if (!env || !storageBucket) return attFail("WORKER_ATTENDANCE_STORAGE_UNAVAILABLE", 503);
+    if (!isPhotoMime(file.type) || file.size < 1 || file.size > WORKER_ATTENDANCE_PHOTO_MAX_BYTES) {
+      return attFail("WORKER_ATTENDANCE_PHOTO_METADATA_INVALID", 400);
+    }
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    const sha256 = createHash("sha256").update(bytes).digest("hex");
+    const verified = verifyAttendancePhotoBytes({
+      bytes, mime_type: file.type, expected_size_bytes: file.size, expected_sha256: sha256,
+    });
+    if (!verified.ok) return attFail(verified.code, 400);
+    photo = {
+      bytes, mimeType: file.type, sha256,
+      key: activePhotoObjectKey(env, auth.worker.worker_account_id, randomUUID(), file.type),
+    };
+  }
 
-  const reserved = await deps.repository.reserveIntent({
+  const gps = { punch_type, entry_id, paired_checkin_id, latitude, longitude, accuracy_meters, gps_captured_at };
+  let input: PunchInput = {
+    ...gps,
+    punch_type,
     auth_subject: auth.worker.auth_subject,
     app_user_id: auth.worker.app_user_id,
     session_id: auth.worker.session_id,
-    entry_id: entryId,
-    punch_type: punchType,
-    paired_checkin_id: pairedCheckinId,
-    client_request_id: clientRequestId,
-    request_fingerprint: fingerprint,
-    latitude,
-    longitude,
-    accuracy_meters: accuracyMeters,
-    gps_captured_at: gpsCapturedAt,
+    client_request_id,
+    request_fingerprint: createHash("sha256")
+      .update(JSON.stringify({ ...gps, photo_sha256: photo?.sha256 ?? null })).digest("hex"),
     photo_required: photoRequired,
-    photo_storage_key: stagingKey,
-    photo_sha256: photoSha256,
-    photo_size_bytes: photoSizeBytes,
-    photo_mime_type: photoMimeType,
+    photo_storage_key: photo?.key ?? null,
+    photo_sha256: photo?.sha256 ?? null,
+    photo_size_bytes: photo?.bytes.byteLength ?? null,
+    photo_mime_type: photo?.mimeType ?? null,
     storage_bucket: storageBucket,
     max_accuracy_m: deps.policy?.max_accuracy_meters ?? 50,
     max_gps_age_s: deps.policy?.max_gps_age_seconds ?? 60,
     max_shift_hours: deps.policy?.max_shift_hours ?? 16,
-  });
+    commit: true,
+  };
 
-  if (!reserved.ok) {
-    return attFail(reserved.code, reserved.status);
-  }
-
-  const action = reserved.data.action;
-  if (action === "UPLOAD_PHOTO_REQUIRED" || action === "REPLAY_RESERVED") {
-    const keyToSign = reserved.data.photo_storage_key;
-    if (
-      typeof keyToSign !== "string" ||
-      !photoMimeType ||
-      photoSizeBytes === null
-    ) {
+  if (photo) {
+    const preflight = await deps.repository.recordPunch({ ...input, commit: false });
+    if (!preflight.ok) return attFail(preflight.code, preflight.status);
+    if (preflight.data.action !== "VALIDATED") return publicPunch(preflight.data);
+    input = {
+      ...input, entry_id: preflight.data.entry_id,
+      expected_project_id: preflight.data.project_id,
+      expected_project_version: preflight.data.project_version,
+    };
+    try {
+      await deps.storage.putPhoto(photo);
+    } catch {
       return attFail("WORKER_ATTENDANCE_STORAGE_UNAVAILABLE", 503);
     }
-    const upload = await deps.storage.createStagingUploadUrl({
-      storage_key: keyToSign,
-      mime_type: photoMimeType,
-      size_bytes: photoSizeBytes,
+  }
+
+  const result = await deps.repository.recordPunch(input);
+  if (!result.ok) {
+    // Each request owns a distinct object; an unknown commit outcome must preserve it.
+    if (result.kind === "db_rejected" && photo) await deps.storage.deleteObject(photo.key).catch(() => {});
+    return attFail(result.code, result.status);
+  }
+  if (result.data.action === "VALIDATED") return attFail("WORKER_ATTENDANCE_UNAVAILABLE", 503);
+  if (photo && result.data.committed_photo_storage_key !== photo.key) {
+    await deps.storage.deleteObject(photo.key).catch(() => {});
+  }
+  return publicPunch(result.data);
+}
+
+function publicPunch(result: Extract<Awaited<ReturnType<WorkerAttendanceRepository["recordPunch"]>>, { ok: true }>["data"]) {
+  if (result.action === "VALIDATED") return attFail("WORKER_ATTENDANCE_UNAVAILABLE", 503);
+  return attOk({
+    event_id: result.event_id,
+    punch_type: result.punch_type,
+    recorded_at: result.recorded_at,
+    replayed: result.replayed,
+  });
+}
+
+export async function handleWorkerAttendanceHistory(
+  request: Request,
+  flags: AttendanceFlags,
+  deps: Pick<WorkerAttendanceApiDependencies, "resolveSession" | "repository">,
+): Promise<Response> {
+  const guard = checkWorkerAttendanceGuards(request, flags);
+  if (guard) return guard;
+  const auth = await resolveWorkerActorWithSession(deps, flags.workerPortalEnabled);
+  if (!auth.ok) return auth.response;
+  const page = Number(new URL(request.url).searchParams.get("page") ?? "1");
+  if (!Number.isSafeInteger(page) || page < 1 || page > 10000) return attFail("WORKER_ATTENDANCE_INVALID", 400);
+  const out = await deps.repository.listHistory({
+    auth_subject: auth.worker.auth_subject, app_user_id: auth.worker.app_user_id,
+    session_id: auth.worker.session_id, page,
+  });
+  return out.ok ? attOk(out.data) : attFail(out.code, out.status);
+}
+
+export async function handleWorkerAttendancePhoto(
+  request: Request,
+  eventId: string,
+  flags: AttendanceFlags,
+  deps: WorkerAttendanceApiDependencies,
+): Promise<Response> {
+  const guard = checkWorkerAttendanceGuards(request, flags);
+  if (guard) return guard;
+  const auth = await resolveWorkerActorWithSession(deps, flags.workerPortalEnabled);
+  if (!auth.ok) return auth.response;
+  if (!isUuid(eventId)) return attFail("WORKER_ATTENDANCE_INVALID", 400);
+  const out = await deps.repository.getPhoto({
+    auth_subject: auth.worker.auth_subject, app_user_id: auth.worker.app_user_id,
+    session_id: auth.worker.session_id, event_id: eventId,
+  });
+  if (!out.ok) return attFail(out.code, out.status);
+  if (out.data.state === "EXPIRED") return attFail("WORKER_ATTENDANCE_PHOTO_EXPIRED", 410);
+  if (out.data.state !== "AVAILABLE") return attFail("NOT_FOUND", 404);
+  if (
+    typeof out.data.storage_key !== "string" || !isPhotoMime(out.data.mime_type) ||
+    typeof out.data.storage_bucket !== "string" || out.data.storage_bucket !== deps.storage.bucket()
+  ) {
+    return attFail("WORKER_ATTENDANCE_STORAGE_UNAVAILABLE", 503);
+  }
+  try {
+    const photo = await deps.storage.readObject(out.data.storage_key);
+    if (!photo) return attFail("NOT_FOUND", 404);
+    return new Response(Buffer.from(photo), {
+      headers: { ...WORKER_ATTENDANCE_SECURITY_HEADERS, "Content-Type": out.data.mime_type },
     });
-    return attOk(
-      {
-        ...reserved.data,
-        upload,
-      },
-      action === "UPLOAD_PHOTO_REQUIRED" ? 201 : 200,
-    );
+  } catch {
+    return attFail("WORKER_ATTENDANCE_STORAGE_UNAVAILABLE", 503);
   }
-
-  return attOk(reserved.data, 200);
-}
-
-/* ---------- 3. POST /api/worker/attendance/intents/:intentId/confirm ---------- */
-
-export async function handleWorkerAttendanceConfirmIntent(
-  request: Request,
-  intentId: string,
-  flags: {
-    workerPortalEnabled?: string | undefined;
-    workerAttendanceEnabled?: string | undefined;
-  },
-  deps: Pick<
-    WorkerAttendanceApiDependencies,
-    "resolveSession" | "repository" | "storage"
-  >,
-): Promise<Response> {
-  const guard = checkWorkerAttendanceGuards(request, flags, {
-    requireSameOrigin: true,
-  });
-  if (guard) return guard;
-
-  if (!isUuid(intentId)) {
-    return attFail("WORKER_ATTENDANCE_INVALID", 400);
-  }
-
-  const auth = await resolveWorkerActorWithSession(
-    deps,
-    flags.workerPortalEnabled,
-  );
-  if (!auth.ok) return auth.response;
-
-  const outcome = await confirmWorkerAttendanceIntent({
-    repository: deps.repository,
-    storage: deps.storage,
-    auth_subject: auth.worker.auth_subject,
-    app_user_id: auth.worker.app_user_id,
-    session_id: auth.worker.session_id,
-    intent_id: intentId,
-  });
-
-  if (!outcome.ok) {
-    return attFail(outcome.code, outcome.status);
-  }
-
-  return attOk(
-    outcome.data,
-    outcome.data.action === "CONFIRMED" ? 201 : 200,
-  );
-}
-
-/* ---------- 4. POST /api/worker/attendance/intents/:intentId/abort ---------- */
-
-export async function handleWorkerAttendanceAbortIntent(
-  request: Request,
-  intentId: string,
-  flags: {
-    workerPortalEnabled?: string | undefined;
-    workerAttendanceEnabled?: string | undefined;
-  },
-  deps: Pick<
-    WorkerAttendanceApiDependencies,
-    "resolveSession" | "repository"
-  >,
-): Promise<Response> {
-  const guard = checkWorkerAttendanceGuards(request, flags, {
-    requireSameOrigin: true,
-  });
-  if (guard) return guard;
-
-  if (!isUuid(intentId)) {
-    return attFail("WORKER_ATTENDANCE_INVALID", 400);
-  }
-
-  const auth = await resolveWorkerActorWithSession(
-    deps,
-    flags.workerPortalEnabled,
-  );
-  if (!auth.ok) return auth.response;
-
-  const bodyRes = await readJsonBody(request, true);
-  if (!bodyRes.ok) return bodyRes.response;
-
-  const rawReason = bodyRes.value.reason;
-  const reason =
-    typeof rawReason === "string" && rawReason.trim() !== ""
-      ? rawReason.trim().slice(0, 120)
-      : "CLIENT_ABORTED";
-
-  const out = await deps.repository.abortIntent({
-    auth_subject: auth.worker.auth_subject,
-    app_user_id: auth.worker.app_user_id,
-    session_id: auth.worker.session_id,
-    intent_id: intentId,
-    reason,
-  });
-  if (!out.ok) {
-    return attFail(out.code, out.status);
-  }
-  return attOk(out.data, 200);
 }
 
 /* ---------- 5. GET /api/worker-attendance/reconciliation ---------- */
@@ -630,59 +482,6 @@ export async function handleWorkerAttendanceReconciliationList(
     max_shift_hours: deps.policy?.max_shift_hours ?? 16,
   });
 
-  if (!out.ok) {
-    return attFail(out.code, out.status);
-  }
-  return attOk(out.data, 200);
-}
-
-/* ---------- 6. POST /api/worker-attendance/photos/:photoId/legal-hold ---------- */
-
-export async function handleWorkerAttendanceSetPhotoLegalHold(
-  request: Request,
-  photoId: string,
-  flags: {
-    directEntryApiEnabled?: string | undefined;
-    workerAttendanceEnabled?: string | undefined;
-  },
-  deps: Pick<
-    WorkerAttendanceApiDependencies,
-    "resolveSession" | "repository"
-  >,
-): Promise<Response> {
-  const guard = checkWorkerAttendanceGuards(
-    request,
-    { ...flags, adminSurface: true },
-    { requireSameOrigin: true },
-  );
-  if (guard) return guard;
-
-  if (!isUuid(photoId)) {
-    return attFail("WORKER_ATTENDANCE_INVALID", 400);
-  }
-
-  const auth = await resolveInternalHrOrPmActor(deps);
-  if (!auth.ok) return auth.response;
-
-  const bodyRes = await readJsonBody(request, false);
-  if (!bodyRes.ok) return bodyRes.response;
-
-  const hold = bodyRes.value.hold;
-  const reason = bodyRes.value.reason;
-  if (
-    typeof hold !== "boolean" ||
-    (reason !== null && reason !== undefined && typeof reason !== "string")
-  ) {
-    return attFail("WORKER_ATTENDANCE_INVALID", 400);
-  }
-
-  const out = await deps.repository.setPhotoLegalHold({
-    auth_subject: auth.actor.auth_subject,
-    app_user_id: auth.actor.app_user_id,
-    photo_id: photoId,
-    hold,
-    reason: typeof reason === "string" ? reason : null,
-  });
   if (!out.ok) {
     return attFail(out.code, out.status);
   }

@@ -22,16 +22,18 @@ export function LoginForm({
   rawNext,
   workerPortalEnabled = false,
   workerAttendanceEnabled = false,
+  workerOnly = false,
   onError,
 }: {
   destination: string;
   rawNext?: string | null;
   workerPortalEnabled?: boolean;
   workerAttendanceEnabled?: boolean;
+  workerOnly?: boolean;
   onError?: () => void;
 }) {
   const router = useRouter();
-  const [loginMode, setLoginMode] = useState<LoginMode>("hrp");
+  const [loginMode, setLoginMode] = useState<LoginMode>(workerOnly ? "worker" : "hrp");
   const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -104,8 +106,8 @@ export function LoginForm({
         : "Mã đăng nhập hoặc Email";
 
   return (
-    <form onSubmit={submit} className="flex flex-col gap-4" noValidate>
-      <div
+    <form method="post" onSubmit={submit} className="flex flex-col gap-4" noValidate={!workerOnly}>
+      {!workerOnly && <div
         role="group"
         aria-label="Chọn loại tài khoản đăng nhập"
         className="grid grid-cols-3 gap-1.5 rounded-xl border border-border bg-surface-muted p-1"
@@ -165,7 +167,7 @@ export function LoginForm({
         >
           NLĐ
         </button>
-      </div>
+      </div>}
       <div className="flex flex-col gap-1.5">
         <label htmlFor="login-email" className="text-xs font-medium uppercase tracking-wider text-muted">
           {identifierLabel}

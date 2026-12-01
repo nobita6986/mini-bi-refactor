@@ -2789,7 +2789,6 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
           "public.worker_account_entry_links",
           "public.worker_account_events",
           "public.worker_attendance_events",
-          "public.worker_attendance_intents",
           "public.worker_attendance_photos",
         ]) {
           const { rows: [tblInfo] } = await client.query(
@@ -2820,8 +2819,8 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
           "public.worker_portal_get_profile(uuid, uuid)",
           "public.worker_portal_list_episodes(uuid, uuid, integer, integer)",
           "public.worker_attendance_get_context(uuid, uuid, uuid, integer)",
-          "public.worker_attendance_confirm_intent(uuid, uuid, uuid, uuid, boolean)",
-          "public.worker_attendance_inspect_intent_commit_state(uuid)",
+          "public.worker_attendance_list_history(uuid, uuid, uuid, integer)",
+          "public.worker_attendance_get_photo(uuid, uuid, uuid, uuid)",
         ]) {
           const partnerOwnerCheck = await client.query(
             `select r.rolbypassrls

@@ -48,6 +48,7 @@ export default async function JobsPage({
       mapSummary={result.mapSummary}
       initialFilters={filters}
       tileConfig={tileSettings()}
+      workerLoginEnabled={process.env.WORKER_PORTAL_ENABLED === "true"}
     />
   );
 }
