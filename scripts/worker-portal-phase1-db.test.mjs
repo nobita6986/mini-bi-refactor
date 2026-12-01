@@ -1636,4 +1636,375 @@ describe("Worker Portal Phase 1 — PG18 Integration, Authz, Isolation & Concurr
     );
     assert.equal(detailAfterSubmit.entry_id, draftSecond.entryId);
   });
+
+  it("6. Exports login account statuses, exposes reset-password signals, and locks CCCD edits except Full Admin correction", async () => {
+    const cccdLinked = "006095000601";
+    const cccdUnlinkedValid = "006095000602";
+    const cccdLegacy9Digits = "123456789";
+    const newCorrectedCccd = "006095000699";
+
+    const epLinked = await seedEntry({ cccd: cccdLinked, displayName: "NLĐ Có Tài Khoản", projectId: PRJ_A });
+    const epAvailable = await seedEntry({ cccd: cccdUnlinkedValid, displayName: "NLĐ Chưa Có Tài Khoản", projectId: PRJ_A });
+    await seedEntry({ cccd: null, displayName: "NLĐ Không Có CCCD", projectId: PRJ_B });
+    await seedEntry({ cccd: cccdLegacy9Digits, displayName: "NLĐ 9 Số", projectId: PRJ_B });
+    const epUnlinkedPreCr = await seedEntry({ cccd: "006095000603", displayName: "NLĐ Duyệt Sau Gắn", projectId: PRJ_A });
+
+    // Link OWNER, STAFF, and OTHER_USER to verified recruiters and assign them as PRJ_A PMs
+    // so STAFF can propose Change Requests while OWNER reviews (4-eyes check) and directory scopes work.
+    await setup.query(
+      `insert into public.direct_entry_app_user_recruiter_links (app_user_id, recruiter_id, verified, valid_from, is_current)
+       values ($1::uuid, $2::uuid, true, '2026-01-01', true)
+       on conflict do nothing`,
+      [OWNER.app, REC_A],
+    );
+    await serviceRpc(
+      "direct_entry_assign_project_manager",
+      [OWNER.auth, OWNER.app, PRJ_A, REC_A, null, 1, "PM assignment for Test 6 CR", nextKey("t6_pm")],
+      ["uuid", "uuid", "text", "uuid", "date", "integer", "text", "text"],
+    );
+    for (const [u, label] of [
+      [STAFF, "Staff"],
+      [OTHER_USER, "Other"],
+    ]) {
+      const recId = nextUuid();
+      await setup.query(
+        `insert into public.recruiters (recruiter_id, display_name, active) values ($1::uuid, $2, true)`,
+        [recId, `Recruiter ${label} Test6`],
+      );
+      await setup.query(
+        `insert into public.recruiter_provider_memberships (recruiter_id, provider_type, valid_from)
+         values ($1::uuid, 'hrp', '2026-01-01')`,
+        [recId],
+      );
+      await setup.query(
+        `insert into public.recruiter_team_memberships (recruiter_id, team_id, valid_from)
+         values ($1::uuid, $2::uuid, '2026-01-01')`,
+        [recId, TEAM_A],
+      );
+      await setup.query(
+        `insert into public.direct_entry_app_user_recruiter_links (app_user_id, recruiter_id, verified, valid_from, is_current)
+         values ($1::uuid, $2::uuid, true, '2026-01-01', true)`,
+        [u.app, recId],
+      );
+      const { rows: [projRow] } = await setup.query(
+        `select version from public.direct_entry_projects where project_id = $1`,
+        [PRJ_A],
+      );
+      await serviceRpc(
+        "direct_entry_assign_project_manager",
+        [OWNER.auth, OWNER.app, PRJ_A, recId, null, projRow.version, `PM ${label} Test6`, nextKey(`t6_pm_${label}`)],
+        ["uuid", "uuid", "text", "uuid", "date", "integer", "text", "text"],
+      );
+    }
+
+    // Create a pending change request on epUnlinkedPreCr BEFORE account linking (proposed by STAFF so OWNER can review).
+    const preLinkCr = await serviceRpc(
+      "direct_entry_create_change_request",
+      [
+        STAFF.auth,
+        STAFF.app,
+        JSON.stringify([
+          {
+            entry_id: epUnlinkedPreCr.entryId,
+            target_kind: "ENTRY_FIELD",
+            expected_version: 1,
+            proposal: {
+              worker_details: {
+                display_name: "NLĐ Duyệt Sau Gắn",
+                date_of_birth: { state: "provided", value: "1995-05-05" },
+                national_id: { state: "provided", value: "006095000688" },
+                address: { state: "provided", value: "Bac Ninh, VN" },
+                phone: { state: "provided", value: "0912345678" },
+              },
+            },
+          },
+        ]),
+        "Pending CCCD change created prior to linking",
+        nextKey("prelink_cr"),
+      ],
+      ["uuid", "uuid", "jsonb", "text", "text"],
+    );
+    assert.equal(preLinkCr.state, "PENDING");
+
+    // Link & provision epLinked AND epUnlinkedPreCr into ACTIVE worker accounts.
+    for (const [ep, tag] of [
+      [epLinked, "linked6"],
+      [epUnlinkedPreCr, "precr6"],
+    ]) {
+      const beg = await serviceRpc(
+        "worker_account_provision_begin",
+        [OWNER.auth, OWNER.app, ep.entryId, 1, `Provision ${tag}`, nextKey(`beg_${tag}`)],
+        ["uuid", "uuid", "uuid", "integer", "text", "text"],
+      );
+      const authId = nextUuid();
+      await setup.query("insert into auth.users (id, email) values ($1::uuid, $2)", [
+        authId,
+        `${beg.internal_login_code}@worker.hrpartner.local`,
+      ]);
+      await serviceRpc(
+        "worker_account_provision_finalize",
+        [OWNER.auth, OWNER.app, ep.entryId, beg.intent_id, beg.intent_token, authId, nextKey(`fin_${tag}`)],
+        ["uuid", "uuid", "uuid", "uuid", "uuid", "uuid", "text"],
+      );
+    }
+
+    // 1) Excel export: all 3 login account statuses + preserves scope denial for unprivileged user.
+    const exportRes = await serviceRpc(
+      "direct_entry_export_workers",
+      [OWNER.auth, OWNER.app, "all", null, null, null, "Export wave1 account state", null, null, null, null, null],
+      ["uuid", "uuid", "text", "text", "uuid", "text", "text", "text", "date", "date", "text", "text"],
+    );
+    assert.equal(exportRes.status, "ok");
+    const byName = new Map(exportRes.rows.map((r) => [r.display_name, r]));
+    assert.equal(byName.get("NLĐ Có Tài Khoản")?.worker_login_account_status, "Đã có tài khoản");
+    assert.equal(byName.get("NLĐ Chưa Có Tài Khoản")?.worker_login_account_status, "Chưa có tài khoản");
+    assert.equal(byName.get("NLĐ Không Có CCCD")?.worker_login_account_status, "Thiếu CCCD");
+    assert.equal(byName.get("NLĐ 9 Số")?.worker_login_account_status, "Thiếu CCCD");
+
+    const exportDenied = await tryServiceRpc(
+      "direct_entry_export_workers",
+      [OTHER_USER.auth, OTHER_USER.app, "all", null, null, null, "Unprivileged export", null, null, null, null, null],
+      ["uuid", "uuid", "text", "text", "uuid", "text", "text", "text", "date", "date", "text", "text"],
+    );
+    assert.equal(exportDenied.ok, false);
+    assert.equal(exportDenied.code, "42501");
+
+    // 2) Directory paginated signals: Full Admin sees can_reset_worker_password=true ONLY on verified-linked rows;
+    //    Non-admin provisioner & regular PM reader see can_reset_worker_password=false.
+    const dirCasts = ["uuid", "uuid", "text", "text", "uuid", "text", "text", "integer", "text", "date", "date", "text", "text"];
+    const ownerDir = await serviceRpc(
+      "direct_entry_list_workers_with_account_state",
+      [OWNER.auth, OWNER.app, "all", null, null, null, null, 100, null, null, null, null, null],
+      dirCasts,
+    );
+    const ownerLinkedRow = ownerDir.items.find((r) => r.entry_id === epLinked.entryId);
+    const ownerAvailRow = ownerDir.items.find((r) => r.entry_id === epAvailable.entryId);
+    assert.equal(ownerLinkedRow?.worker_account_state, "EXISTS");
+    assert.equal(ownerLinkedRow?.worker_account_linked, true);
+    assert.equal(ownerLinkedRow?.can_reset_worker_password, true);
+    assert.equal(ownerLinkedRow?.cccd_locked, true);
+    assert.equal(ownerAvailRow?.worker_account_linked, false);
+    assert.equal(ownerAvailRow?.can_reset_worker_password, false);
+    assert.equal(ownerAvailRow?.cccd_locked, false);
+
+    // Grant STAFF worker_account_provision (revoked at the end of Test 2), still NOT Full Admin.
+    const staffGrantKey = nextUuid();
+    await serviceRpc(
+      "direct_entry_authz_grant_direct_capability_admin",
+      [
+        OWNER.auth,
+        OWNER.app,
+        STAFF.app,
+        "worker_account_provision",
+        "Grant non-admin STAFF provisioning for Test 6",
+        staffGrantKey,
+        sha256(`grant:${STAFF.app}:${staffGrantKey}`),
+      ],
+      ["uuid", "uuid", "uuid", "text", "text", "uuid", "text"],
+    );
+
+    const staffDir = await serviceRpc(
+      "direct_entry_list_workers_with_account_state",
+      [STAFF.auth, STAFF.app, "managed", PRJ_A, null, null, null, 100, null, null, null, null, null],
+      dirCasts,
+    );
+    const staffLinkedRow = staffDir.items.find((r) => r.entry_id === epLinked.entryId);
+    assert.equal(staffLinkedRow?.worker_account_state, "EXISTS");
+    assert.equal(staffLinkedRow?.worker_account_linked, true);
+    assert.equal(staffLinkedRow?.can_reset_worker_password, false, "Non-admin provisioner cannot reset password");
+    assert.equal(staffLinkedRow?.cccd_locked, true);
+
+    const otherDir = await serviceRpc(
+      "direct_entry_list_workers_with_account_state",
+      [OTHER_USER.auth, OTHER_USER.app, "managed", PRJ_A, null, null, null, 100, null, null, null, null, null],
+      dirCasts,
+    );
+    const otherLinkedRow = otherDir.items.find((r) => r.entry_id === epLinked.entryId);
+    assert.equal("worker_account_state" in otherLinkedRow, false);
+    assert.equal(otherLinkedRow?.worker_account_linked, true);
+    assert.equal(otherLinkedRow?.can_reset_worker_password, false);
+    assert.equal(otherLinkedRow?.cccd_locked, true);
+
+    // Clicking reset password looks up existing_account.worker_account_id via get_entry_status;
+    // Full Admin succeeds and non-admin is denied with 42501.
+    const linkedStatus = await serviceRpc(
+      "worker_account_get_entry_status",
+      [OWNER.auth, OWNER.app, epLinked.entryId],
+      ["uuid", "uuid", "uuid"],
+    );
+    const linkedWaId = linkedStatus.existing_account.worker_account_id;
+    const nonAdminResetDeny = await tryServiceRpc(
+      "worker_account_password_reset_begin",
+      [STAFF.auth, STAFF.app, linkedWaId, "Unauthorized reset", nextKey("staff_rst_deny")],
+      ["uuid", "uuid", "uuid", "text", "text"],
+    );
+    assert.equal(nonAdminResetDeny.ok, false);
+    assert.equal(nonAdminResetDeny.code, "42501");
+
+    // 3) CCCD lock across detail projection, privileged edit, and change-request create/approve.
+    const linkedProj = await serviceRpc(
+      "direct_entry_read_projection",
+      [OWNER.auth, OWNER.app, epLinked.entryId],
+      ["uuid", "uuid", "uuid"],
+    );
+    const unlinkedProj = await serviceRpc(
+      "direct_entry_read_projection",
+      [OWNER.auth, OWNER.app, epAvailable.entryId],
+      ["uuid", "uuid", "uuid"],
+    );
+    assert.equal(linkedProj.cccd_locked, true);
+    assert.equal(unlinkedProj.cccd_locked, false);
+
+    // Privileged edit changing CCCD on verified-linked entry -> PT409 WORKER_CCCD_LOCKED_BY_ACCOUNT
+    const privCccdDeny = await tryServiceRpc(
+      "direct_entry_privileged_edit",
+      [
+        OWNER.auth,
+        OWNER.app,
+        epLinked.entryId,
+        1,
+        JSON.stringify({
+          worker_details: {
+            display_name: "NLĐ Có Tài Khoản",
+            date_of_birth: { state: "provided", value: "1995-05-05" },
+            national_id: { state: "provided", value: "006095000677" },
+            address: { state: "provided", value: "Bac Ninh, VN" },
+            phone: { state: "provided", value: "0912345678" },
+          },
+        }),
+        "Try edit locked CCCD",
+        nextKey("priv_cccd_deny"),
+      ],
+      ["uuid", "uuid", "uuid", "integer", "jsonb", "text", "text"],
+    );
+    assert.equal(privCccdDeny.ok, false);
+    assert.equal(privCccdDeny.code, "PT409");
+    assert.equal(privCccdDeny.message, "WORKER_CCCD_LOCKED_BY_ACCOUNT");
+
+    // Privileged edit keeping CCCD unchanged while updating phone -> SUCCEEDS (version 1 -> 2)!
+    const privPhoneOk = await serviceRpc(
+      "direct_entry_privileged_edit",
+      [
+        OWNER.auth,
+        OWNER.app,
+        epLinked.entryId,
+        1,
+        JSON.stringify({
+          worker_details: {
+            display_name: "NLĐ Có Tài Khoản",
+            date_of_birth: { state: "provided", value: "1995-05-05" },
+            national_id: { state: "provided", value: cccdLinked },
+            address: { state: "provided", value: "Bac Ninh, VN" },
+            phone: { state: "provided", value: "0988777666" },
+          },
+        }),
+        "Update phone only",
+        nextKey("priv_phone_ok"),
+      ],
+      ["uuid", "uuid", "uuid", "integer", "jsonb", "text", "text"],
+    );
+    assert.equal(privPhoneOk.version, 2);
+
+    // Change request proposing a CCCD change on linked entry -> PT409 WORKER_CCCD_LOCKED_BY_ACCOUNT
+    const crCccdDeny = await tryServiceRpc(
+      "direct_entry_create_change_request",
+      [
+        STAFF.auth,
+        STAFF.app,
+        JSON.stringify([
+          {
+            entry_id: epLinked.entryId,
+            target_kind: "ENTRY_FIELD",
+            expected_version: 2,
+            proposal: {
+              worker_details: {
+                display_name: "NLĐ Có Tài Khoản",
+                date_of_birth: { state: "provided", value: "1995-05-05" },
+                national_id: { state: "provided", value: "006095000677" },
+                address: { state: "provided", value: "Bac Ninh, VN" },
+                phone: { state: "provided", value: "0988777666" },
+              },
+            },
+          },
+        ]),
+        "Propose locked CCCD",
+        nextKey("cr_cccd_deny"),
+      ],
+      ["uuid", "uuid", "jsonb", "text", "text"],
+    );
+    assert.equal(crCccdDeny.ok, false);
+    assert.equal(crCccdDeny.code, "PT409");
+    assert.equal(crCccdDeny.message, "WORKER_CCCD_LOCKED_BY_ACCOUNT");
+
+    // Pre-link pending change request changing CCCD MUST also fail at approve time now that entry is linked!
+    const preLinkApproveDeny = await tryServiceRpc(
+      "direct_entry_approve_change_request",
+      [OWNER.auth, OWNER.app, preLinkCr.request_id, 1, "Attempt approve stale CCCD CR", nextKey("cr_pre_app")],
+      ["uuid", "uuid", "uuid", "integer", "text", "text"],
+    );
+    assert.equal(preLinkApproveDeny.ok, false);
+    assert.equal(preLinkApproveDeny.code, "PT409");
+    assert.equal(preLinkApproveDeny.message, "WORKER_CCCD_LOCKED_BY_ACCOUNT");
+
+    // Change request proposing another field (address) while keeping CCCD unchanged -> creates & approves cleanly!
+    const crAddrOk = await serviceRpc(
+      "direct_entry_create_change_request",
+      [
+        STAFF.auth,
+        STAFF.app,
+        JSON.stringify([
+          {
+            entry_id: epLinked.entryId,
+            target_kind: "ENTRY_FIELD",
+            expected_version: 2,
+            proposal: {
+              worker_details: {
+                display_name: "NLĐ Có Tài Khoản",
+                date_of_birth: { state: "provided", value: "1995-05-05" },
+                national_id: { state: "provided", value: cccdLinked },
+                address: { state: "provided", value: "Hai Phong, VN" },
+                phone: { state: "provided", value: "0988777666" },
+              },
+            },
+          },
+        ]),
+        "Approve address update keeping CCCD",
+        nextKey("cr_addr_ok"),
+      ],
+      ["uuid", "uuid", "jsonb", "text", "text"],
+    );
+    const crAddrApproved = await serviceRpc(
+      "direct_entry_approve_change_request",
+      [OWNER.auth, OWNER.app, crAddrOk.request_id, 1, "Approve non-CCCD update", nextKey("cr_addr_app")],
+      ["uuid", "uuid", "uuid", "integer", "text", "text"],
+    );
+    assert.equal(crAddrApproved.state, "APPROVED");
+
+    // Full Admin Correct CCCD moves login identifier + entry CCCD while preserving VERIFIED link & portal history.
+    const corrected = await serviceRpc(
+      "worker_account_correct_cccd_admin",
+      [OWNER.auth, OWNER.app, linkedWaId, newCorrectedCccd, "Owner fix CCCD", nextKey("t6_corr")],
+      ["uuid", "uuid", "uuid", "text", "text", "text"],
+    );
+    assert.equal(corrected.cccd_masked, "********0699");
+    assert.equal(corrected.preserved_verified_link_count, 1);
+
+    const oldLogin = await serviceRpc("worker_account_resolve_login_identifier", [cccdLinked], ["text"]);
+    const newLogin = await serviceRpc("worker_account_resolve_login_identifier", [newCorrectedCccd], ["text"]);
+    assert.equal(oldLogin.found, false);
+    assert.equal(newLogin.found, true);
+
+    const portalAfterCorr = await serviceRpc(
+      "worker_portal_list_episodes",
+      [
+        (await setup.query(`select auth_subject::text from public.direct_entry_app_users where app_user_id = $1::uuid`, [linkedStatus.existing_account.app_user_id])).rows[0].auth_subject,
+        linkedStatus.existing_account.app_user_id,
+        1,
+        25,
+      ],
+      ["uuid", "uuid", "integer", "integer"],
+    );
+    assert.equal(portalAfterCorr.total, 1);
+    assert.equal(portalAfterCorr.episodes[0].entry_id, epLinked.entryId);
+  });
 });

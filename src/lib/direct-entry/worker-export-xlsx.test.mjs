@@ -44,13 +44,26 @@ async function reload(bytes) {
   return { excel, sheet: workbook.getWorksheet("Người lao động") };
 }
 
-test("the workbook has exactly the 21 headers in order", async () => {
+test("the workbook has exactly the 22 headers in order", async () => {
   const { sheet } = await reload(await buildWorkerExportXlsx([row()]));
   const header = sheet.getRow(1);
   assert.deepEqual(
     WORKER_EXPORT_COLUMNS.map((_, index) => header.getCell(index + 1).value),
     WORKER_EXPORT_COLUMNS.map((column) => column.header));
-  assert.equal(WORKER_EXPORT_COLUMNS.length, 21);
+  assert.equal(WORKER_EXPORT_COLUMNS.length, 22);
+});
+
+test("exports the 3 worker_login_account_status values as literal text", async () => {
+  const { sheet } = await reload(await buildWorkerExportXlsx([
+    row({ worker_login_account_status: "Đã có tài khoản" }),
+    row({ worker_login_account_status: "Chưa có tài khoản" }),
+    row({ national_id: null, worker_login_account_status: "Thiếu CCCD" }),
+  ]));
+  const colIndex = WORKER_EXPORT_COLUMNS.findIndex((c) => c.key === "worker_login_account_status") + 1;
+  assert.equal(sheet.getRow(2).getCell(colIndex).value, "Đã có tài khoản");
+  assert.equal(sheet.getRow(3).getCell(colIndex).value, "Chưa có tài khoản");
+  assert.equal(sheet.getRow(4).getCell(colIndex).value, "Thiếu CCCD");
+  assert.equal(sheet.getRow(2).getCell(colIndex).numFmt, "@");
 });
 
 test("all exported columns use Excel text format and leading zeros survive", async () => {

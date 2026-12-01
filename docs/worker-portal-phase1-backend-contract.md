@@ -276,3 +276,21 @@ Response `200`:
 | **Guard cấp tài khoản NLĐ (T1B)** | Chưa có | `worker_account_provision_begin` / `finalize` / `reconcile_entry_link` dùng `direct_entry_assert_actor_external_account_provisioner` |
 | **Quản trị vòng đời nhạy cảm** | Full Admin trên tài khoản nội bộ & partner | `lock`, `unlock`, `reset-password`, `correct-cccd` của NLĐ và phân quyền/direct-grant vẫn **bắt buộc Full Admin** (`direct_entry_assert_actor_app_user_admin` / `direct_entry_authz__internal_assert_full_admin`) |
 | **Cách ly 4 chiều** | 3 chiều: HRP / Vendor / CTV | **4 chiều**: HRP / Vendor / CTV / Worker (`worker_accounts` bị chặn tuyệt đối ở `authz_user_group_members`, HRP APIs, Partner APIs, và ngược lại HRP/Vendor/CTV bị chặn ở `/api/worker/*`) |
+
+---
+
+## 7. Mở rộng Wave 1 T1B (#67 / Migration `#275`)
+
+1. **Xuất Excel màn Người lao động (`POST /api/direct-entry/workers/export` -> `direct_entry_export_workers`)**:
+   - Bổ sung cột thứ 22 **`Tài khoản đăng nhập`** (`worker_login_account_status?: "Đã có tài khoản" | "Chưa có tài khoản" | "Thiếu CCCD"`), đứng ngay sau cột `CTV`.
+   - Tính theo lô trên toàn bộ tập xuất sau khi kiểm tra đúng phạm vi quyền hiện hành (`recruited` / `managed` / `team` / `all`) và quy tắc chuẩn hóa CCCD 12 số + nhận diện `worker_accounts` (`account_state IN ('ACTIVE', 'LOCKED')`).
+2. **Danh sách phân trang Người lao động (`GET /api/direct-entry/workers` -> `direct_entry_list_workers_with_account_state`)**:
+   - Mỗi dòng `WorkerDirectoryRow` bổ sung tối đa 3 trường `boolean`:
+     - `worker_account_linked?: boolean`: `true` khi hồ sơ có liên kết `VERIFIED` tới `worker_accounts` (`ACTIVE` hoặc `LOCKED`).
+     - `can_reset_worker_password?: boolean`: `true` chỉ khi người gọi là **Full Admin** và `worker_account_linked === true`.
+     - `cccd_locked?: boolean`: `true` khi `worker_account_linked === true`.
+   - Khi người dùng bấm **Đặt lại mật khẩu**, T1B gọi `GET /api/direct-entry/entries/[entryId]/worker-account` lấy `status.existing_account.worker_account_id` rồi gọi `POST /api/admin/worker-accounts/[workerAccountId]/reset-password` (xem mục 1.2 & mục 3 cho các mã `400/401/403/404/409/503`).
+3. **Khóa sửa CCCD trên luồng sửa hồ sơ thông thường (`WORKER_CCCD_LOCKED_BY_ACCOUNT`)**:
+   - `GET /api/direct-entry/entries/[entryId]` (`direct_entry_read_projection`) bổ sung `cccd_locked?: boolean` (`cccdLocked?: boolean` trong `WorkerDetailProjection`) để T1B hiển thị trường CCCD ở chế độ chỉ đọc khi `true`.
+   - `POST /api/direct-entry/entries/[entryId]/privileged-edit`, `POST /api/direct-entry/change-requests`, và `POST /api/direct-entry/change-requests/[requestId]/decision` (`approve`) đều chặn thay đổi `worker_details.national_id` khi `cccd_locked === true`, trả **`409` `{ ok: false, code: "WORKER_CCCD_LOCKED_BY_ACCOUNT" }`**; các trường khác (họ tên, SĐT, địa chỉ, v.v.) vẫn sửa bình thường khi giữ nguyên CCCD.
+   - Đổi CCCD của NLĐ đã gắn tài khoản chỉ thực hiện qua **`POST /api/admin/worker-accounts/[workerAccountId]/correct-cccd`** (Full Admin), cập nhật đồng bộ `worker_accounts.cccd_normalized`, `direct_entries.worker_details.national_id` và bảo toàn toàn bộ liên kết `VERIFIED`.

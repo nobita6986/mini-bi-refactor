@@ -402,4 +402,8 @@ test("projectWorkerDetail: chấp nhận address tới 1024 ký tự và chuẩn
     ENTRY_ID,
   );
   assert.equal(tooLongAddress, null, "address > 1024 chars still fails closed");
+
+  assert.equal(projectWorkerDetail(entryBody({ cccd_locked: true }), ENTRY_ID)?.cccdLocked, true);
+  assert.equal(projectWorkerDetail(entryBody({ cccd_locked: false }), ENTRY_ID)?.cccdLocked, false);
+  assert.equal(projectWorkerDetail(entryBody({ cccd_locked: "yes" }), ENTRY_ID), null);
 });
