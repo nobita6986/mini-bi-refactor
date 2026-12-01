@@ -921,7 +921,8 @@ test("NLĐ: cột Thao tác ẩn Đã có tài khoản, hiện Đặt lại mậ
   assert.match(dialog, /<WorkerAccountProvisionControl/);
   assert.match(operations, /canResetWorkerPassword/);
   assert.match(operations, /cccd_locked === true/);
-  assert.match(operations, /CCCD là tên đăng nhập tài khoản NLĐ/);
+  assert.match(operations, /WORKER_LOCKED_NATIONAL_ID_HINT/);
+  assert.match(provisionControlSource, /CCCD là tên đăng nhập tài khoản NLĐ/);
 });
 
 test("NLĐ: WorkerAccountResetPasswordDialog tải chi tiết lười, chặn hồ sơ chưa gắn, giữ idempotency_key qua 409/lỗi mạng và đặt lại thành công", async () => {

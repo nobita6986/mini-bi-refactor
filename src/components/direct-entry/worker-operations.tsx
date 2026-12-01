@@ -15,6 +15,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react"
 import { Dialog } from "radix-ui";
 
 import {
+  WORKER_LOCKED_NATIONAL_ID_HINT,
   WorkerAccountQuickCreate,
   WorkerAccountResetPasswordDialog,
 } from "@/components/direct-entry/worker-account-provision-control";
@@ -2431,7 +2432,7 @@ function ProposeDrawer({
                       )}
                       {field === "national_id" && cccdLocked ? (
                         <p id="worker-national_id-locked-hint" className="text-xs text-muted">
-                          CCCD là tên đăng nhập tài khoản NLĐ. Vui lòng liên hệ quản trị viên khi cần đổi số CCCD.
+                          {WORKER_LOCKED_NATIONAL_ID_HINT}
                         </p>
                       ) : null}
                     </div>

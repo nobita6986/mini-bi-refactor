@@ -26,6 +26,9 @@ import {
 } from "@/lib/worker-portal/ui-helpers";
 import styles from "./direct-entry-shell.module.css";
 
+export const WORKER_LOCKED_NATIONAL_ID_HINT =
+  "CCCD là tên đăng nhập tài khoản NLĐ. Vui lòng liên hệ quản trị viên khi cần đổi số CCCD.";
+
 const ACCOUNT_STATE_BADGES: Readonly<
   Record<WorkerAccountState, { readonly label: string; readonly tone: BadgeTone }>
 > = Object.freeze({

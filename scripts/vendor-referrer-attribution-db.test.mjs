@@ -1674,7 +1674,8 @@ describe("Vendor Referrer Attribution — PG18 Acceptance Suite", () => {
         : 0) +
       (postAppliedFlags.workerPortalPhase1AccountsAndLinksApplied
         ? WORKER_PORTAL_PHASE1_ACCOUNTS_AND_LINKS_RPC_SIGNATURES.length
-        : 0);
+        : 0) +
+      (postAppliedFlags.workerDirectoryAccountActionsApplied ? 1 : 0);
     assert.equal(postcond.details.expectedServiceCount, expectedPostServiceCount);
     assert.equal(postcond.details.actualServiceCount, expectedPostServiceCount);
 

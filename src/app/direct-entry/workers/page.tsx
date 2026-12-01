@@ -36,6 +36,7 @@ export const metadata = { title: "Người lao động — Hệ thống báo cá
 
 export default async function WorkerOperationsPage() {
   const uiEnabled = isDirectEntryUiEnabled(process.env.DIRECT_ENTRY_UI_ENABLED);
+  const workerPortalEnabled = isWorkerPortalEnabled(process.env.WORKER_PORTAL_ENABLED);
   const actor = uiEnabled ? await resolveActorForRequest().catch(() => null) : null;
 
   switch (decideWorkerOperationsPageAccess({ uiEnabled, actor })) {
@@ -67,9 +68,6 @@ export default async function WorkerOperationsPage() {
       };
       const canExport = canExportWorkers(actorProjection);
       const canExportAll = canExportAllWorkers(projection);
-      const workerPortalEnabled = isWorkerPortalEnabled(process.env.WORKER_PORTAL_ENABLED);
-      const canResetWorkerPassword =
-        workerPortalEnabled && projection !== null && adminSecurityNavPredicate(projection);
       return (
         <WorkerOperations
           allowedTabs={allowedTabs}
@@ -80,7 +78,7 @@ export default async function WorkerOperationsPage() {
           canExportAll={canExportAll}
           actor={actorProjection}
           workerPortalEnabled={workerPortalEnabled}
-          canResetWorkerPassword={canResetWorkerPassword}
+          canResetWorkerPassword={workerPortalEnabled && projection !== null && adminSecurityNavPredicate(projection)}
         />
       );
     }
