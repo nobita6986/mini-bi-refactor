@@ -576,7 +576,8 @@ describe("Worker Portal Phase 1 — PG18 Integration, Authz, Isolation & Concurr
     assert.ok(staffCtx.capabilities.includes("worker_account_provision"));
     assert.ok(staffCtx.capabilities.includes("vendor_account_provision"));
 
-    // Non-admin STAFF can now read partner catalog + preflight + provision partner account!
+    // Non-admin STAFF can now read vendor catalog + preflight + provision VENDOR account,
+    // while COLLABORATOR (CTV) catalog & provisioning remain forbidden to non-admin STAFF!
     const preflight = await serviceRpc(
       "partner_account_preflight_conflicts_admin",
       [STAFF.auth, STAFF.app],
@@ -591,15 +592,60 @@ describe("Worker Portal Phase 1 — PG18 Integration, Authz, Isolation & Concurr
     );
     assert.ok(Array.isArray(vendorList.vendors) && vendorList.vendors.length >= 1);
 
+    // Non-admin STAFF provisions VENDOR V_WP1_STAFF cleanly.
+    await serviceRpc(
+      "direct_entry_create_vendor",
+      [OWNER.auth, OWNER.app, 0, "V_WP1_STAFF", "Vendor For Staff Provision", "2025-01-01", "Seed vendor", nextKey("cv_staff")],
+      ["uuid", "uuid", "integer", "text", "text", "date", "text", "text"],
+    );
+    const vendorBegin = await serviceRpc(
+      "partner_account_provision_begin",
+      [STAFF.auth, STAFF.app, "VENDOR", "V_WP1_STAFF", "Non-admin staff provisions VENDOR", nextKey("staff_v_beg")],
+      ["uuid", "uuid", "text", "text", "text", "text"],
+    );
+    assert.ok(vendorBegin.intent_id);
+    const vendorStaffAuth = nextUuid();
+    await setup.query("insert into auth.users (id, email) values ($1::uuid, $2)", [vendorStaffAuth, "vendor.staff.wp1@hrpartner.vn"]);
+    const vendorFin = await serviceRpc(
+      "partner_account_provision_finalize",
+      [
+        STAFF.auth,
+        STAFF.app,
+        "VENDOR",
+        "V_WP1_STAFF",
+        vendorBegin.intent_id,
+        vendorBegin.intent_token,
+        vendorStaffAuth,
+        null,
+        null,
+        nextKey("staff_v_fin"),
+      ],
+      ["uuid", "uuid", "text", "text", "uuid", "uuid", "uuid", "text", "timestamptz", "text"],
+    );
+    assert.equal(vendorFin.account_state, "ACTIVE");
+
+    // Non-admin STAFF MUST BE DENIED (42501) on COLLABORATOR catalog reads & provisioning!
+    for (const [fn, args, casts] of [
+      ["direct_entry_list_collaborators_admin", [STAFF.auth, STAFF.app], ["uuid", "uuid"]],
+      ["direct_entry_get_collaborator_admin", [STAFF.auth, STAFF.app, PARTNER_CTV.code], ["uuid", "uuid", "text"]],
+      ["partner_account_provision_begin", [STAFF.auth, STAFF.app, "COLLABORATOR", PARTNER_CTV.code, "Staff must NOT provision CTV", nextKey("staff_ctv_deny")], ["uuid", "uuid", "text", "text", "text", "text"]],
+    ]) {
+      const deniedCtv = await tryServiceRpc(fn, args, casts);
+      assert.equal(deniedCtv.ok, false, `Non-admin STAFF must be denied on ${fn}`);
+      assert.equal(deniedCtv.code, "42501");
+    }
+
+    // Full Admin OWNER begins CTV provision -> non-admin STAFF MUST ALSO be denied on finalize!
     const ctvBegin = await serviceRpc(
       "partner_account_provision_begin",
-      [STAFF.auth, STAFF.app, "COLLABORATOR", PARTNER_CTV.code, "Non-admin staff provisions CTV", nextKey("staff_ctv")],
+      [OWNER.auth, OWNER.app, "COLLABORATOR", PARTNER_CTV.code, "Full admin provisions CTV", nextKey("owner_ctv")],
       ["uuid", "uuid", "text", "text", "text", "text"],
     );
     assert.ok(ctvBegin.intent_id);
     const ctvAuth = nextUuid();
     await setup.query("insert into auth.users (id, email) values ($1::uuid, $2)", [ctvAuth, "ctv.wp1@hrpartner.vn"]);
-    const ctvFin = await serviceRpc(
+
+    const staffCtvFinDenied = await tryServiceRpc(
       "partner_account_provision_finalize",
       [
         STAFF.auth,
@@ -611,7 +657,27 @@ describe("Worker Portal Phase 1 — PG18 Integration, Authz, Isolation & Concurr
         ctvAuth,
         null,
         null,
-        nextKey("staff_ctv_fin"),
+        nextKey("staff_ctv_fin_deny"),
+      ],
+      ["uuid", "uuid", "text", "text", "uuid", "uuid", "uuid", "text", "timestamptz", "text"],
+    );
+    assert.equal(staffCtvFinDenied.ok, false, "Non-admin STAFF must be denied on COLLABORATOR finalize");
+    assert.equal(staffCtvFinDenied.code, "42501");
+
+    // Full Admin OWNER completes COLLABORATOR finalize cleanly!
+    const ctvFin = await serviceRpc(
+      "partner_account_provision_finalize",
+      [
+        OWNER.auth,
+        OWNER.app,
+        "COLLABORATOR",
+        PARTNER_CTV.code,
+        ctvBegin.intent_id,
+        ctvBegin.intent_token,
+        ctvAuth,
+        null,
+        null,
+        nextKey("owner_ctv_fin"),
       ],
       ["uuid", "uuid", "text", "text", "uuid", "uuid", "uuid", "text", "timestamptz", "text"],
     );
@@ -699,33 +765,26 @@ describe("Worker Portal Phase 1 — PG18 Integration, Authz, Isolation & Concurr
 
     const forbiddenBegin = await tryServiceRpc(
       "worker_account_provision_begin",
-      [OTHER_USER.auth, OTHER_USER.app, epOwn.entryId, 1, true, "Cannot provision", nextKey("no_perm")],
-      ["uuid", "uuid", "uuid", "integer", "boolean", "text", "text"],
+      [OTHER_USER.auth, OTHER_USER.app, epOwn.entryId, 1, "Cannot provision", nextKey("no_perm")],
+      ["uuid", "uuid", "uuid", "integer", "text", "text"],
     );
     assert.equal(forbiddenBegin.ok, false);
     assert.equal(forbiddenBegin.code, "42501");
 
-    // Stale entry version -> PT409; p_cccd_confirmed = false -> 22023.
+    // Stale entry version -> PT409.
     const staleVer = await tryServiceRpc(
       "worker_account_provision_begin",
-      [STAFF.auth, STAFF.app, ep1.entryId, 99, true, "Stale version", nextKey("stale")],
-      ["uuid", "uuid", "uuid", "integer", "boolean", "text", "text"],
+      [STAFF.auth, STAFF.app, ep1.entryId, 99, "Stale version", nextKey("stale")],
+      ["uuid", "uuid", "uuid", "integer", "text", "text"],
     );
     assert.equal(staleVer.ok, false);
     assert.equal(staleVer.code, "PT409");
 
-    const unconfirmed = await tryServiceRpc(
-      "worker_account_provision_begin",
-      [STAFF.auth, STAFF.app, ep1.entryId, 1, false, "Unconfirmed", nextKey("unconf")],
-      ["uuid", "uuid", "uuid", "integer", "boolean", "text", "text"],
-    );
-    assert.equal(unconfirmed.ok, false);
-
     // STAFF begins provisioning ep1 -> PROVISION_AUTH + synthetic internal_login_code.
     const begin1 = await serviceRpc(
       "worker_account_provision_begin",
-      [STAFF.auth, STAFF.app, ep1.entryId, 1, true, "Provision Nguyen Van A", nextKey("wb1")],
-      ["uuid", "uuid", "uuid", "integer", "boolean", "text", "text"],
+      [STAFF.auth, STAFF.app, ep1.entryId, 1, "Provision Nguyen Van A", nextKey("wb1")],
+      ["uuid", "uuid", "uuid", "integer", "text", "text"],
     );
     assert.equal(begin1.mode, "PROVISION_AUTH");
     assert.equal(begin1.resumed, false);
@@ -734,8 +793,8 @@ describe("Worker Portal Phase 1 — PG18 Integration, Authz, Isolation & Concurr
     // Crash-recovery resume: calling begin again before finalize returns resumed: true with same intent!
     const begin1Resume = await serviceRpc(
       "worker_account_provision_begin",
-      [STAFF.auth, STAFF.app, ep1.entryId, 1, true, "Resume after auth/db crash", nextKey("wb1_resume")],
-      ["uuid", "uuid", "uuid", "integer", "boolean", "text", "text"],
+      [STAFF.auth, STAFF.app, ep1.entryId, 1, "Resume after auth/db crash", nextKey("wb1_resume")],
+      ["uuid", "uuid", "uuid", "integer", "text", "text"],
     );
     assert.equal(begin1Resume.mode, "PROVISION_AUTH");
     assert.equal(begin1Resume.resumed, true);
@@ -776,8 +835,8 @@ describe("Worker Portal Phase 1 — PG18 Integration, Authz, Isolation & Concurr
     // 2nd episode with same CCCD (001095000001) links cleanly as ALREADY_ACTIVE without creating a 2nd account!
     const begin2 = await serviceRpc(
       "worker_account_provision_begin",
-      [STAFF.auth, STAFF.app, ep2.entryId, 1, true, "Link 2nd episode to existing worker", nextKey("wb2")],
-      ["uuid", "uuid", "uuid", "integer", "boolean", "text", "text"],
+      [STAFF.auth, STAFF.app, ep2.entryId, 1, "Link 2nd episode to existing worker", nextKey("wb2")],
+      ["uuid", "uuid", "uuid", "integer", "text", "text"],
     );
     assert.equal(begin2.mode, "ALREADY_ACTIVE");
     assert.equal(begin2.worker_account_id, workerId);
@@ -798,14 +857,14 @@ describe("Worker Portal Phase 1 — PG18 Integration, Authz, Isolation & Concurr
     const [r1, r2] = await Promise.all([
       tryServiceRpc(
         "worker_account_provision_begin",
-        [STAFF.auth, STAFF.app, epRace1.entryId, 1, true, "Race 1", nextKey("race1")],
-        ["uuid", "uuid", "uuid", "integer", "boolean", "text", "text"],
+        [STAFF.auth, STAFF.app, epRace1.entryId, 1, "Race 1", nextKey("race1")],
+        ["uuid", "uuid", "uuid", "integer", "text", "text"],
         c1,
       ),
       tryServiceRpc(
         "worker_account_provision_begin",
-        [STAFF.auth, STAFF.app, epRace2.entryId, 1, true, "Race 2", nextKey("race2")],
-        ["uuid", "uuid", "uuid", "integer", "boolean", "text", "text"],
+        [STAFF.auth, STAFF.app, epRace2.entryId, 1, "Race 2", nextKey("race2")],
+        ["uuid", "uuid", "uuid", "integer", "text", "text"],
         c2,
       ),
     ]);
@@ -847,8 +906,8 @@ describe("Worker Portal Phase 1 — PG18 Integration, Authz, Isolation & Concurr
     assert.equal(finRace.account_state, "ACTIVE");
     const linkOtherRace = await serviceRpc(
       "worker_account_provision_begin",
-      [STAFF.auth, STAFF.app, otherEntryId, 1, true, "Link other race entry", nextKey("race_link2")],
-      ["uuid", "uuid", "uuid", "integer", "boolean", "text", "text"],
+      [STAFF.auth, STAFF.app, otherEntryId, 1, "Link other race entry", nextKey("race_link2")],
+      ["uuid", "uuid", "uuid", "integer", "text", "text"],
     );
     assert.equal(linkOtherRace.mode, "ALREADY_ACTIVE");
     assert.equal(linkOtherRace.worker_account_id, finRace.worker_account_id);
@@ -963,8 +1022,8 @@ describe("Worker Portal Phase 1 — PG18 Integration, Authz, Isolation & Concurr
     // Provision fails while reconciliation conflicts exist.
     const beginConfFail = await tryServiceRpc(
       "worker_account_provision_begin",
-      [OWNER.auth, OWNER.app, epC1.entryId, 1, true, "Should block", nextKey("conf_blk")],
-      ["uuid", "uuid", "uuid", "integer", "boolean", "text", "text"],
+      [OWNER.auth, OWNER.app, epC1.entryId, 1, "Should block", nextKey("conf_blk")],
+      ["uuid", "uuid", "uuid", "integer", "text", "text"],
     );
     assert.equal(beginConfFail.ok, false);
 
@@ -976,8 +1035,8 @@ describe("Worker Portal Phase 1 — PG18 Integration, Authz, Isolation & Concurr
 
     const bA = await serviceRpc(
       "worker_account_provision_begin",
-      [OWNER.auth, OWNER.app, epA.entryId, 1, true, "Prov Clean A", nextKey("clean_ba")],
-      ["uuid", "uuid", "uuid", "integer", "boolean", "text", "text"],
+      [OWNER.auth, OWNER.app, epA.entryId, 1, "Prov Clean A", nextKey("clean_ba")],
+      ["uuid", "uuid", "uuid", "integer", "text", "text"],
     );
     const authClean = nextUuid();
     await setup.query("insert into auth.users (id, email) values ($1::uuid, $2)", [
@@ -991,8 +1050,8 @@ describe("Worker Portal Phase 1 — PG18 Integration, Authz, Isolation & Concurr
     );
     await serviceRpc(
       "worker_account_provision_begin",
-      [OWNER.auth, OWNER.app, epB.entryId, 1, true, "Link Clean B", nextKey("clean_bb")],
-      ["uuid", "uuid", "uuid", "integer", "boolean", "text", "text"],
+      [OWNER.auth, OWNER.app, epB.entryId, 1, "Link Clean B", nextKey("clean_bb")],
+      ["uuid", "uuid", "uuid", "integer", "text", "text"],
     );
 
     // Mutate epB CCCD in direct_entries -> trigger auto-revokes VERIFIED link!
@@ -1079,8 +1138,8 @@ describe("Worker Portal Phase 1 — PG18 Integration, Authz, Isolation & Concurr
 
     const beg = await serviceRpc(
       "worker_account_provision_begin",
-      [OWNER.auth, OWNER.app, epActive.entryId, 1, true, "Prov Portal", nextKey("p_b")],
-      ["uuid", "uuid", "uuid", "integer", "boolean", "text", "text"],
+      [OWNER.auth, OWNER.app, epActive.entryId, 1, "Prov Portal", nextKey("p_b")],
+      ["uuid", "uuid", "uuid", "integer", "text", "text"],
     );
     const authSub = nextUuid();
     await setup.query("insert into auth.users (id, email) values ($1::uuid, $2)", [
@@ -1094,8 +1153,8 @@ describe("Worker Portal Phase 1 — PG18 Integration, Authz, Isolation & Concurr
     );
     await serviceRpc(
       "worker_account_provision_begin",
-      [OWNER.auth, OWNER.app, epRevoked.entryId, 1, true, "Link 2nd", nextKey("p_b2")],
-      ["uuid", "uuid", "uuid", "integer", "boolean", "text", "text"],
+      [OWNER.auth, OWNER.app, epRevoked.entryId, 1, "Link 2nd", nextKey("p_b2")],
+      ["uuid", "uuid", "uuid", "integer", "text", "text"],
     );
     // Revoke 2nd link manually so list_episodes only exposes epActive!
     await serviceRpc(
@@ -1121,6 +1180,47 @@ describe("Worker Portal Phase 1 — PG18 Integration, Authz, Isolation & Concurr
     assert.equal(profile.password_changed_at, null);
     assert.equal(profile.verified_episode_count, 1);
 
+    // Seed confidential payment & future-dated OFF event + past OFF with leave_reason_text check:
+    // 1) Payment row exists on epActive -> MUST NOT leak into worker_portal_get_episode_detail!
+    await setup.query(
+      `insert into public.direct_entry_banks (bank_id, display_name, active, version)
+       values ('VCB_WP1', 'Vietcombank WP1', true, 1)
+       on conflict (bank_id) do nothing`,
+    );
+    await setup.query(
+      `insert into public.direct_entry_payments (entry_id, state, account_number, bank_id, account_holder_name)
+       values ($1::uuid, 'provided', '012345678999', 'VCB_WP1', 'PHAM VAN C')`,
+      [epActive.entryId],
+    );
+
+    // 2) Add a future-dated OFF event (effective_date = today_vn + 5 days) ->
+    // list & detail MUST still report employment_status = 'ON' today and hide leave_reason_text!
+    const { rows: [futureReason] } = await setup.query(
+      `insert into public.direct_entry_restricted_reasons (actor_user_id, reason_text)
+       values ($1::uuid, 'Future planned resignation')
+       returning reason_id::text as id`,
+      [OWNER.app],
+    );
+    await setup.query(
+      "alter table public.direct_entry_employment_status_events disable trigger direct_entry_status_date_check",
+    );
+    await setup.query(
+      `insert into public.direct_entry_employment_status_events (
+         entry_id, status, effective_date, leave_date, leave_reason_text,
+         version, actor_user_id, reason_id, supersedes_event_id
+       ) values (
+         $1::uuid, 'OFF',
+         public.direct_entry_authorization_date() + 5,
+         public.direct_entry_authorization_date() + 5,
+         'Confidential reason must not leak',
+         2, $2::uuid, $3::uuid, null
+       )`,
+      [epActive.entryId, OWNER.app, futureReason.id],
+    );
+    await setup.query(
+      "alter table public.direct_entry_employment_status_events enable trigger direct_entry_status_date_check",
+    );
+
     const episodes = await serviceRpc(
       "worker_portal_list_episodes",
       [authSub, fin.app_user_id, 1, 20],
@@ -1128,6 +1228,8 @@ describe("Worker Portal Phase 1 — PG18 Integration, Authz, Isolation & Concurr
     );
     assert.equal(episodes.total, 1);
     assert.equal(episodes.episodes[0].entry_id, epActive.entryId);
+    assert.equal(episodes.episodes[0].employment_status, "ON", "Future OFF must not mark worker OFF today");
+    assert.equal(episodes.episodes[0].leave_date, null);
 
     const detail = await serviceRpc(
       "worker_portal_get_episode_detail",
@@ -1135,6 +1237,19 @@ describe("Worker Portal Phase 1 — PG18 Integration, Authz, Isolation & Concurr
       ["uuid", "uuid", "uuid"],
     );
     assert.equal(detail.entry_id, epActive.entryId);
+    assert.equal(detail.employment_status, "ON");
+    assert.equal(detail.leave_date, null);
+    assert.equal(detail.phone_masked, "******5678");
+    assert.equal(detail.address_masked, "***, VN");
+    assert.equal("phone" in detail, false, "Raw phone must not be returned");
+    assert.equal("address" in detail, false, "Raw address must not be returned");
+    assert.equal("payment" in detail, false, "Payment/bank info must not be returned in Phase 1");
+    assert.equal("documents" in detail, false, "Documents must not be returned in Phase 1");
+    assert.equal(detail.employment_status_history.length, 1);
+    for (const histItem of detail.employment_status_history) {
+      assert.equal("leave_reason_text" in histItem, false, "leave_reason_text must not be returned");
+      assert.equal(histItem.status, "ON");
+    }
 
     const revokedDetailFail = await tryServiceRpc(
       "worker_portal_get_episode_detail",
@@ -1174,18 +1289,98 @@ describe("Worker Portal Phase 1 — PG18 Integration, Authz, Isolation & Concurr
     const postUnlockSess = await seedSession(authSub, null);
     assert.equal((await serviceRpc("worker_account_verify_session", [authSub, postUnlockSess], ["uuid", "uuid"])).ok, true);
 
-    // Password reset admin revokes pre-reset session and requires password change.
-    await serviceRpc(
-      "worker_account_record_password_reset_admin",
-      [OWNER.auth, OWNER.app, fin.worker_account_id, "Admin password reset", nextKey("rst")],
+    // Two-phase password reset admin: Reset #1 (begin + finalize APPLIED), Reset #2, then delayed replay of Reset #1!
+    const rstKey1 = nextKey("rst1");
+    const rstBegin1 = await serviceRpc(
+      "worker_account_password_reset_begin",
+      [OWNER.auth, OWNER.app, fin.worker_account_id, "Admin password reset 1", rstKey1],
       ["uuid", "uuid", "uuid", "text", "text"],
     );
+    assert.equal(rstBegin1.mode, "RESET_AUTH");
+    assert.equal(rstBegin1.replayed, false);
+    assert.ok(rstBegin1.intent_id);
+
+    // While Reset #1 is IN_FLIGHT, a second competing reset key MUST fail with PT409 WORKER_PASSWORD_RESET_IN_FLIGHT!
+    const overlappingRst = await tryServiceRpc(
+      "worker_account_password_reset_begin",
+      [OWNER.auth, OWNER.app, fin.worker_account_id, "Overlapping reset", nextKey("rst_overlap")],
+      ["uuid", "uuid", "uuid", "text", "text"],
+    );
+    assert.equal(overlappingRst.ok, false);
+    assert.equal(overlappingRst.code, "PT409");
+
+    const rstFin1 = await serviceRpc(
+      "worker_account_password_reset_finalize",
+      [
+        OWNER.auth,
+        OWNER.app,
+        fin.worker_account_id,
+        rstBegin1.intent_id,
+        rstBegin1.intent_token,
+        "APPLIED",
+        null,
+        rstKey1,
+      ],
+      ["uuid", "uuid", "uuid", "uuid", "uuid", "text", "text", "text"],
+    );
+    assert.equal(rstFin1.outcome, "APPLIED");
+
     assert.equal((await serviceRpc("worker_account_verify_session", [authSub, postUnlockSess], ["uuid", "uuid"])).ok, false);
     const postResetSess = await seedSession(authSub, null);
     const afterResetCheck = await serviceRpc("worker_account_verify_session", [authSub, postResetSess], ["uuid", "uuid"]);
     assert.equal(afterResetCheck.ok, true);
     const profileAfterReset = await serviceRpc("worker_portal_get_profile", [authSub, fin.app_user_id], ["uuid", "uuid"]);
     assert.equal(profileAfterReset.must_change_password, false);
+
+    // Reset #2 advances version & session_revoked_before again.
+    const rstKey2 = nextKey("rst2");
+    const rstBegin2 = await serviceRpc(
+      "worker_account_password_reset_begin",
+      [OWNER.auth, OWNER.app, fin.worker_account_id, "Admin password reset 2", rstKey2],
+      ["uuid", "uuid", "uuid", "text", "text"],
+    );
+    const rstFin2 = await serviceRpc(
+      "worker_account_password_reset_finalize",
+      [OWNER.auth, OWNER.app, fin.worker_account_id, rstBegin2.intent_id, rstBegin2.intent_token, "APPLIED", null, rstKey2],
+      ["uuid", "uuid", "uuid", "uuid", "uuid", "text", "text", "text"],
+    );
+    assert.equal(rstFin2.version, rstFin1.version + 1);
+
+    // Delayed replay of Reset #1 MUST return mode = 'ALREADY_APPLIED', replayed = true with Reset #1's snapshot
+    // and MUST NOT advance version or overwrite Reset #2!
+    const rstReplay1 = await serviceRpc(
+      "worker_account_password_reset_begin",
+      [OWNER.auth, OWNER.app, fin.worker_account_id, "Admin password reset 1", rstKey1],
+      ["uuid", "uuid", "uuid", "text", "text"],
+    );
+    assert.equal(rstReplay1.mode, "ALREADY_APPLIED");
+    assert.equal(rstReplay1.replayed, true);
+    assert.equal(rstReplay1.version, rstFin1.version);
+
+    const profileAfterReplay = await serviceRpc("worker_portal_get_profile", [authSub, fin.app_user_id], ["uuid", "uuid"]);
+    assert.equal(profileAfterReplay.version, rstFin2.version);
+
+    // FAILED reset intent records FAILED without bumping version & blocks replay with same key.
+    const rstKeyFail = nextKey("rst_fail");
+    const rstBeginFail = await serviceRpc(
+      "worker_account_password_reset_begin",
+      [OWNER.auth, OWNER.app, fin.worker_account_id, "Admin password reset fail", rstKeyFail],
+      ["uuid", "uuid", "uuid", "text", "text"],
+    );
+    const rstFinFail = await serviceRpc(
+      "worker_account_password_reset_finalize",
+      [OWNER.auth, OWNER.app, fin.worker_account_id, rstBeginFail.intent_id, rstBeginFail.intent_token, "FAILED", "weak_password", rstKeyFail],
+      ["uuid", "uuid", "uuid", "uuid", "uuid", "text", "text", "text"],
+    );
+    assert.equal(rstFinFail.outcome, "FAILED");
+    assert.equal(rstFinFail.version, rstFin2.version);
+    const replayFail = await tryServiceRpc(
+      "worker_account_password_reset_begin",
+      [OWNER.auth, OWNER.app, fin.worker_account_id, "Admin password reset fail", rstKeyFail],
+      ["uuid", "uuid", "uuid", "text", "text"],
+    );
+    assert.equal(replayFail.ok, false);
+    assert.equal(replayFail.code, "PT409");
 
     // Worker account events MUST NEVER contain raw 12-digit CCCD values!
     const { rows: evRows } = await setup.query(

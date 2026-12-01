@@ -614,7 +614,7 @@ test("NLD Wave 1: bấm thẳng Tạo tài khoản NLĐ gửi POST hợp đồng
     `/api/direct-entry/entries/${encodeURIComponent(statusNotCreated.entry_id)}/worker-account/provision`,
   );
   assert.equal(postReq.body.expected_entry_version, statusNotCreated.entry_version);
-  assert.equal(postReq.body.cccd_confirmed, true);
+  assert.equal("cccd_confirmed" in postReq.body, false);
   assert.equal(postReq.body.reason, null);
   assert.ok(
     typeof postReq.body.idempotency_key === "string" && postReq.body.idempotency_key.length > 0,

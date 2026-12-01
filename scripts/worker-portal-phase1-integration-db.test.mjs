@@ -18,7 +18,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtemp, readdir, rm } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -714,7 +714,6 @@ describe("Worker Portal Phase 1 — Real API + Real PG18 UI Integration", () => 
       epWithPhotos.entryId,
       {
         expected_entry_version: 1,
-        cccd_confirmed: true,
         reason: null,
         idempotency_key: "int-photo-001",
       },
@@ -745,7 +744,6 @@ describe("Worker Portal Phase 1 — Real API + Real PG18 UI Integration", () => 
       epWithoutPhotos.entryId,
       {
         expected_entry_version: 1,
-        cccd_confirmed: true,
         reason: null,
         idempotency_key: "int-nophoto-001",
       },
@@ -769,7 +767,6 @@ describe("Worker Portal Phase 1 — Real API + Real PG18 UI Integration", () => 
       epViewerOwn.entryId,
       {
         expected_entry_version: 1,
-        cccd_confirmed: true,
         reason: null,
         idempotency_key: "int-viewer-forbidden",
       },
@@ -801,7 +798,6 @@ describe("Worker Portal Phase 1 — Real API + Real PG18 UI Integration", () => 
       epWithPhotos.entryId,
       {
         expected_entry_version: 1,
-        cccd_confirmed: true,
         reason: null,
         idempotency_key: "int-dup-linked",
       },
@@ -830,7 +826,6 @@ describe("Worker Portal Phase 1 — Real API + Real PG18 UI Integration", () => 
       epSecondSameCccd.entryId,
       {
         expected_entry_version: 1,
-        cccd_confirmed: true,
         reason: null,
         idempotency_key: "int-stale-409",
       },
@@ -848,7 +843,6 @@ describe("Worker Portal Phase 1 — Real API + Real PG18 UI Integration", () => 
       epSecondSameCccd.entryId,
       {
         expected_entry_version: 2,
-        cccd_confirmed: true,
         reason: null,
         idempotency_key: "int-link-second-v2",
       },
@@ -986,7 +980,9 @@ describe("Worker Portal Phase 1 — Real API + Real PG18 UI Integration", () => 
     assert.equal(ep1Detail.ok, true);
     if (ep1Detail.ok) {
       assert.equal(ep1Detail.data.cccd_masked, "********0111");
-      assert.equal(ep1Detail.data.documents.length, 2);
+      assert.equal(ep1Detail.data.employment_status, "OFF");
+      assert.equal("payment" in ep1Detail.data, false);
+      assert.equal("documents" in ep1Detail.data, false);
       assert.equal(JSON.stringify(ep1Detail.data).includes(CCCD_PHOTO), false);
     }
 
@@ -1003,7 +999,9 @@ describe("Worker Portal Phase 1 — Real API + Real PG18 UI Integration", () => 
     assert.equal(epNoPhotoDetail.ok, true);
     if (epNoPhotoDetail.ok) {
       assert.equal(epNoPhotoDetail.data.cccd_masked, "********0222");
-      assert.equal(epNoPhotoDetail.data.documents.length, 0);
+      assert.equal("payment" in epNoPhotoDetail.data, false);
+      assert.equal("documents" in epNoPhotoDetail.data, false);
+      assert.equal(JSON.stringify(epNoPhotoDetail.data).includes(CCCD_NO_PHOTO), false);
     }
   });
 });

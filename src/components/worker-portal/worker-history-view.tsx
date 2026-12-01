@@ -362,18 +362,23 @@ export function WorkerHistoryView({
                                 </dd>
                               </div>
                             ) : null}
-                            {detailState.detail.payment ? (
-                              <div className="sm:col-span-2">
-                                <dt className="text-xs text-muted">Tài khoản thanh toán</dt>
+                            {detailState.detail.phone_masked ? (
+                              <div>
+                                <dt className="text-xs text-muted">Số điện thoại</dt>
                                 <dd className="font-mono text-foreground">
-                                  {[
-                                    detailState.detail.payment.bank_name,
-                                    detailState.detail.payment.account_number_masked,
-                                    detailState.detail.payment.account_holder_name,
-                                  ]
-                                    .filter(Boolean)
-                                    .map((part) => sanitizeWorkerSensitiveText(part))
-                                    .join(" · ") || "Đã khai báo"}
+                                  {sanitizeWorkerSensitiveText(
+                                    detailState.detail.phone_masked,
+                                  )}
+                                </dd>
+                              </div>
+                            ) : null}
+                            {detailState.detail.address_masked ? (
+                              <div className="sm:col-span-2">
+                                <dt className="text-xs text-muted">Địa chỉ</dt>
+                                <dd className="text-foreground">
+                                  {sanitizeWorkerSensitiveText(
+                                    detailState.detail.address_masked,
+                                  )}
                                 </dd>
                               </div>
                             ) : null}
@@ -394,13 +399,6 @@ export function WorkerHistoryView({
                                     >
                                       <div className="flex flex-wrap items-center gap-2">
                                         <WorkerEmploymentStatusBadge status={ev.status} />
-                                        {ev.leave_reason_text ? (
-                                          <span className="text-muted">
-                                            {sanitizeWorkerSensitiveText(
-                                              ev.leave_reason_text,
-                                            )}
-                                          </span>
-                                        ) : null}
                                       </div>
                                       <span className="font-mono text-muted">
                                         {ev.effective_date

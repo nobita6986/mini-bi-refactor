@@ -28,7 +28,7 @@ Phạm vi: Phase 1 Backend cho **Cổng Người lao động (Worker Portal)**, 
 |---|---|---|---|
 | `POST` | `/api/admin/worker-accounts/[workerAccountId]/lock` | Full Admin (`entry_admin` + `recruiter_master_manage` + `team_master_manage` @ `ALL`) | Khóa tài khoản (`LOCKED`), `enabled = false`, nâng `session_revoked_before` |
 | `POST` | `/api/admin/worker-accounts/[workerAccountId]/unlock` | Full Admin | Mở khóa tài khoản (`ACTIVE`), `enabled = true` |
-| `POST` | `/api/admin/worker-accounts/[workerAccountId]/reset-password` | Full Admin | Cập nhật `session_revoked_before` trong DB + gọi Supabase Auth `resetAuthPassword` + best-effort `invalidateAuthSessions` |
+| `POST` | `/api/admin/worker-accounts/[workerAccountId]/reset-password` | Full Admin | Quy trình 2 bước (`begin` -> Supabase Auth `resetAuthPassword` -> `finalize`), chỉ nâng `session_revoked_before` khi `APPLIED`; replay cùng `idempotency_key` trả `{ ok: true, replayed: true, reset }` mà không gọi lại Auth |
 | `POST` | `/api/admin/worker-accounts/[workerAccountId]/correct-cccd` | Full Admin | Hiệu chỉnh CCCD chuẩn 12 số (bảo toàn số `0` đầu) và giữ nguyên toàn bộ các episode đã `VERIFIED` |
 
 ### 1.3 Worker Self-Service Portal (T1C — Chỉ `actor.worker_account`; từ chối HRP / Vendor / CTV với `403 WORKER_FORBIDDEN`)
@@ -36,8 +36,8 @@ Phạm vi: Phase 1 Backend cho **Cổng Người lao động (Worker Portal)**, 
 | Method | Path | Quyền | Mục đích |
 |---|---|---|---|
 | `GET` | `/api/worker/profile` | `resolveWorkerPortalSession` (`ACTIVE` worker session) | Lấy thông tin tài khoản NLĐ hiện tại (CCCD masked) |
-| `GET` | `/api/worker/episodes?page=1&page_size=25` | `resolveWorkerPortalSession` (`ACTIVE` worker session) | Danh sách phân trang các episode có `link_state = 'VERIFIED'`, `deleted_at IS NULL`, `voided_at IS NULL` |
-| `GET` | `/api/worker/episodes/[entryId]` | `resolveWorkerPortalSession` (`ACTIVE` worker session) | Chi tiết 1 episode `VERIFIED` (CCCD masked, tài khoản ngân hàng masked, lịch sử trạng thái làm việc, danh mục chứng từ) |
+| `GET` | `/api/worker/episodes?page=1&page_size=25` | `resolveWorkerPortalSession` (`ACTIVE` worker session) | Danh sách phân trang các episode có `link_state = 'VERIFIED'`, `deleted_at IS NULL`, `voided_at IS NULL`; `employment_status` tính theo `effective_date <= today_vn` |
+| `GET` | `/api/worker/episodes/[entryId]` | `resolveWorkerPortalSession` (`ACTIVE` worker session) | Chi tiết 1 episode `VERIFIED` phạm vi Đợt 1 (`cccd_masked`, `phone_masked`, `address_masked`, trạng thái hiệu lực theo ngày VN và lịch sử trạng thái hiệu lực; không trả ngân hàng, chứng từ, hay lý do nghỉ) |
 
 ---
 
@@ -59,9 +59,8 @@ Trả `{ ok: true, status: WorkerEntryAccountStatusDto }`:
 - `links`: `WorkerEntryLinkSummaryDto[]`
 
 ### 2.2 `POST /api/direct-entry/entries/[entryId]/worker-account/provision`
-Request JSON (exact allowlist):
+Người thao tác tự đối chiếu CCCD trên ảnh đính kèm (nếu có) hoặc bản gốc ngoài BI trước khi bấm **Tạo tài khoản NLĐ**. Request JSON (exact allowlist, không còn trường `cccd_confirmed`):
 - `expected_entry_version`: `number` (`>= 1`, bắt buộc — chống race đổi hồ sơ)
-- `cccd_confirmed`: `boolean` (bắt buộc `true`, nếu `false` trả `400 WORKER_CCCD_CONFIRMATION_REQUIRED`)
 - `reason?`: `string | null` (tối đa 4000 ký tự)
 - `idempotency_key`: `string` (1..128 ký tự; khớp header `Idempotency-Key` nếu có)
 
@@ -82,7 +81,7 @@ Response `200`:
 
 ### 2.4 Admin Actions (`/api/admin/worker-accounts/[workerAccountId]/*`)
 - `lock` / `unlock`: `{ reason?: string | null, idempotency_key: string }` -> `200 { ok: true, account: { ok: true, worker_account_id, app_user_id, cccd_masked, cccd_last4, account_state, enabled, locked_at, lock_reason, session_revoked_before, version } }`
-- `reset-password`: `{ new_password, new_password_confirm, reason?, idempotency_key }` (hoặc `password`/`password_confirm`, tối thiểu 8 ký tự / tối đa 1024 byte) -> `200 { ok: true, reset: { worker_account_id, app_user_id, cccd_masked, cccd_last4, account_state, session_revoked_before, version } }`
+- `reset-password`: `{ new_password, new_password_confirm, reason?, idempotency_key }` (hoặc `password`/`password_confirm`, tối thiểu 8 ký tự / tối đa 1024 byte) -> `200 { ok: true, reset: { worker_account_id, app_user_id, cccd_masked, cccd_last4, account_state, session_revoked_before, version } }` (hoặc `{ ok: true, replayed: true, reset }` khi replay idempotent mà không gọi lại Auth)
 - `correct-cccd`: `{ new_cccd: string, reason?, idempotency_key }` (chuẩn hóa 12 chữ số ASCII, bảo toàn `0` đầu) -> `200 { ok: true, correction: { ok: true, worker_account_id, cccd_masked, cccd_last4, previous_cccd_masked, preserved_verified_link_count, version } }`
 
 ---
@@ -100,7 +99,7 @@ Response `200`:
 | `CLIENT_AUTHORITY_FIELD_FORBIDDEN` | `400` | Header hoặc body/query chứa trường authority giả mạo (`x-worker-account-id`, `app_user_id`, `account_state`, ...) |
 | `IDEMPOTENCY_KEY_MISMATCH` | `400` | Header `Idempotency-Key` khác `body.idempotency_key` |
 | `WORKER_CCCD_INVALID` | `400` | CCCD sau chuẩn hóa không đúng 12 chữ số ASCII |
-| `WORKER_CCCD_CONFIRMATION_REQUIRED` | `400` | Chưa tick xác nhận đối chiếu CCCD (`cccd_confirmed !== true`) |
+| `WORKER_CCCD_CONFIRMATION_REQUIRED` | `400` | Chưa tick xác nhận đối chiếu CCCD (`cccd_confirmed !== true` khi gọi `reconcile` `VERIFY_LINK`) |
 | `WORKER_PASSWORD_INVALID` | `400` | Mật khẩu reset không khớp hoặc sai độ dài hợp lệ |
 | `WORKER_INVALID` | `400` | Tham số UUID, phân trang, content-type hoặc schema body không hợp lệ |
 | `WORKER_ACCOUNT_NOT_FOUND` | `404` | Không tìm thấy tài khoản NLĐ |
@@ -253,8 +252,11 @@ Response `200`:
      - `401 UNAUTHENTICATED`: chưa đăng nhập hoặc phiên đã bị thu hồi/hết hạn.
      - `403 ACTOR_DISABLED`: tài khoản NLĐ bị khóa (`LOCKED`) hoặc tắt.
      - `403 WORKER_FORBIDDEN`: phiên thuộc HRP, Vendor hoặc CTV.
-3. **Verified Episodes**:
-   - `GET /api/worker/episodes` và `GET /api/worker/episodes/[entryId]` **chỉ trả các bản ghi có `worker_account_entry_links.link_state = 'VERIFIED'`** gắn với `worker_account_id` của chính người dùng, đồng thời `direct_entries.deleted_at IS NULL` và `voided_at IS NULL`.
+3. **Hồ sơ & Verified Episodes (`GET /api/worker/profile`, `GET /api/worker/episodes`, `GET /api/worker/episodes/[entryId]`)**:
+   - `GET /api/worker/profile` -> `200 { ok: true, profile: { worker_account_id, app_user_id, display_name, cccd_masked, cccd_last4, account_state, activated_at, must_change_password, password_changed_at, verified_episode_count, version } }`.
+   - `GET /api/worker/episodes?page=1&page_size=25` -> `200 { ok: true, list: { worker_account_id, page, page_size, total, episodes: [{ entry_id, link_id, employee_code, project_id, project_name, first_work_date, labor_type, labor_type_display, provider_type, employment_status, employment_status_effective_date, leave_date, verified_at, entry_version }] } }`.
+   - `GET /api/worker/episodes/[entryId]` -> `200 { ok: true, episode: { worker_account_id, entry_id, link_id, verified_at, employee_code, project_id, project_name, first_work_date, labor_type, labor_type_display, provider_type, team_name, recruiter_name, employment_status, employment_status_effective_date, leave_date, display_name, gender, date_of_birth, cccd_masked, cccd_last4, address_masked, phone_masked, entry_version, employment_status_history: [{ event_id, status, effective_date, leave_date, version, applied_at }] } }`.
+   - Chỉ trả các bản ghi có `worker_account_entry_links.link_state = 'VERIFIED'` gắn với `worker_account_id` của chính NLĐ, đồng thời `direct_entries.deleted_at IS NULL` và `voided_at IS NULL`. Trạng thái `employment_status` và `employment_status_history` lọc theo sự kiện không bị thay thế (`supersedes_event_id`) và `effective_date <= today_vn`. Không trả ngân hàng/thanh toán, tệp đính kèm, ghi chú nội bộ hay `leave_reason_text`.
    - Nếu `direct_entries` bị xóa, void, hoặc sửa CCCD khác với `verified_cccd_snapshot`, trigger `worker_account_entry_links_sync_trg` tự động thu hồi link (`REVOKED`).
    - Khi Full Admin sửa CCCD bằng `POST /api/admin/worker-accounts/[workerAccountId]/correct-cccd`, transaction đặt GUC `app.worker_cccd_owner_correction`, cập nhật đồng bộ CCCD và giữ nguyên toàn bộ các link `VERIFIED` hiện hữu.
 
@@ -266,7 +268,7 @@ Response `200`:
 |---|---|---|
 | **Capability cấp tài khoản ngoài** | Không có capability riêng; chỉ **Full Admin** (`entry_admin` + `recruiter_master_manage` + `team_master_manage`) mới được cấp tài khoản Vendor/CTV | Bổ sung cặp capability ghép đôi **`worker_account_provision`** + **`vendor_account_provision`** (`ALL` scope). Hễ cấp/thu hồi 1 trong 2 (qua nhóm quyền hoặc `DIRECT_ACCOUNT_GRANT`) thì tự động áp dụng cho cả 2 |
 | **Nguồn cấp quyền** | Chỉ qua Nhóm quyền (`authz_user_group_capabilities`) | Hỗ trợ cả **Nhóm quyền** (SYSTEM_ADMIN & nhóm phòng ban không gắn team) và **cấp trực tiếp trên tài khoản nội bộ** (`DIRECT_ACCOUNT_GRANT` qua `/api/admin/access/accounts/[accountRef]/direct-capabilities`) |
-| **Guard RPC cấp tài khoản Vendor/CTV** | `partner_account_provision_begin` / `finalize` gọi `direct_entry_assert_actor_app_user_admin` (chỉ Full Admin) | Chuyển sang `direct_entry_assert_actor_external_account_provisioner` (cho phép Full Admin và mọi tài khoản nội bộ được cấp `vendor_account_provision` / `worker_account_provision`); `partner_account_preflight_conflicts_admin` & catalog vendor/CTV cho phép `catalog_operator OR external_account_provisioner` |
+| **Guard RPC cấp tài khoản Vendor / CTV** | `partner_account_provision_begin` / `finalize` gọi `direct_entry_assert_actor_app_user_admin` (chỉ Full Admin) | **`VENDOR`** cho phép `direct_entry_assert_actor_external_account_provisioner` (`vendor_account_provision` / `worker_account_provision` hoặc Full Admin); **`COLLABORATOR` (CTV)** và `direct_entry_*_collaborator*_admin` giữ nguyên **chỉ Full Admin / catalog operator** |
 | **Guard cấp tài khoản NLĐ (T1B)** | Chưa có | `worker_account_provision_begin` / `finalize` / `reconcile_entry_link` dùng `direct_entry_assert_actor_external_account_provisioner` |
 | **Quản trị vòng đời nhạy cảm** | Full Admin trên tài khoản nội bộ & partner | `lock`, `unlock`, `reset-password`, `correct-cccd` của NLĐ và phân quyền/direct-grant vẫn **bắt buộc Full Admin** (`direct_entry_assert_actor_app_user_admin` / `direct_entry_authz__internal_assert_full_admin`) |
 | **Cách ly 4 chiều** | 3 chiều: HRP / Vendor / CTV | **4 chiều**: HRP / Vendor / CTV / Worker (`worker_accounts` bị chặn tuyệt đối ở `authz_user_group_members`, HRP APIs, Partner APIs, và ngược lại HRP/Vendor/CTV bị chặn ở `/api/worker/*`) |

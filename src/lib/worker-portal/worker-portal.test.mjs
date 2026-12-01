@@ -91,7 +91,6 @@ test("client helpers handle T1A response envelopes and all error classes cleanly
 
   const reqPayload = {
     expected_entry_version: 2,
-    cccd_confirmed: true,
     reason: null,
     idempotency_key: "ui-test-key-001",
   };

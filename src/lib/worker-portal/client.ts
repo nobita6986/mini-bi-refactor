@@ -51,7 +51,6 @@ export type WorkerProvisionResponseDto = {
 
 export type WorkerProvisionRequestPayload = {
   expected_entry_version: number;
-  cccd_confirmed: true;
   reason?: string | null;
   idempotency_key: string;
 };
@@ -629,13 +628,18 @@ export function projectWorkerPortalEpisodeDetailResponse(
   const provider_type = readString(e.provider_type);
   const team_name = readNullableString(e.team_name);
   const recruiter_name = readNullableString(e.recruiter_name);
+  const employment_status = readEmploymentStatus(e.employment_status);
+  const employment_status_effective_date = readNullableString(
+    e.employment_status_effective_date,
+  );
+  const leave_date = readNullableString(e.leave_date);
   const display_name = readString(e.display_name);
   const gender = readNullableString(e.gender);
   const date_of_birth = readNullableString(e.date_of_birth);
   const cccd_masked = readString(e.cccd_masked);
   const cccd_last4 = readString(e.cccd_last4);
-  const address = readNullableString(e.address);
-  const phone = readNullableString(e.phone);
+  const address_masked = readNullableString(e.address_masked);
+  const phone_masked = readNullableString(e.phone_masked);
   const entry_version = readPosInt(e.entry_version);
   if (
     !worker_account_id ||
@@ -651,67 +655,37 @@ export function projectWorkerPortalEpisodeDetailResponse(
     !provider_type ||
     team_name === undefined ||
     recruiter_name === undefined ||
+    !employment_status ||
+    employment_status_effective_date === undefined ||
+    leave_date === undefined ||
     !display_name ||
     gender === undefined ||
     date_of_birth === undefined ||
     !cccd_masked ||
     !cccd_last4 ||
-    address === undefined ||
-    phone === undefined ||
+    address_masked === undefined ||
+    phone_masked === undefined ||
     entry_version === null ||
-    !Array.isArray(e.employment_status_history) ||
-    !Array.isArray(e.documents)
+    !Array.isArray(e.employment_status_history)
   ) {
     return null;
-  }
-
-  let payment: WorkerPortalEpisodeDetail["payment"] = null;
-  if (e.payment !== null && e.payment !== undefined) {
-    if (!isRecord(e.payment)) return null;
-    const state = readString(e.payment.state);
-    const bank_id = readNullableString(e.payment.bank_id);
-    const bank_name = readNullableString(e.payment.bank_name);
-    const account_number_masked = readNullableString(e.payment.account_number_masked);
-    const account_holder_name = readNullableString(e.payment.account_holder_name);
-    if (
-      !state ||
-      bank_id === undefined ||
-      bank_name === undefined ||
-      account_number_masked === undefined ||
-      account_holder_name === undefined
-    ) {
-      return null;
-    }
-    payment = {
-      state,
-      bank_id,
-      bank_name: bank_name ? sanitizeWorkerSensitiveText(bank_name) : null,
-      account_number_masked: account_number_masked
-        ? sanitizeWorkerSensitiveText(account_number_masked)
-        : null,
-      account_holder_name: account_holder_name
-        ? sanitizeWorkerSensitiveText(account_holder_name)
-        : null,
-    };
   }
 
   const employment_status_history: WorkerPortalEpisodeDetail["employment_status_history"] =
     [];
   for (const ev of e.employment_status_history) {
-    if (!isRecord(ev)) return null;
+    if (!isRecord(ev) || "leave_reason_text" in ev) return null;
     const event_id = readString(ev.event_id);
     const status = readEmploymentStatus(ev.status);
     const effective_date = readNullableString(ev.effective_date);
-    const leave_date = readNullableString(ev.leave_date);
-    const leave_reason_text = readNullableString(ev.leave_reason_text);
+    const ev_leave_date = readNullableString(ev.leave_date);
     const version = readPosInt(ev.version);
     const applied_at = readString(ev.applied_at);
     if (
       !event_id ||
       !status ||
       effective_date === undefined ||
-      leave_date === undefined ||
-      leave_reason_text === undefined ||
+      ev_leave_date === undefined ||
       version === null ||
       !applied_at
     ) {
@@ -721,47 +695,9 @@ export function projectWorkerPortalEpisodeDetailResponse(
       event_id,
       status,
       effective_date,
-      leave_date,
-      leave_reason_text: leave_reason_text
-        ? sanitizeWorkerSensitiveText(leave_reason_text)
-        : null,
+      leave_date: ev_leave_date,
       version,
       applied_at,
-    });
-  }
-
-  const documents: WorkerPortalEpisodeDetail["documents"] = [];
-  for (const doc of e.documents) {
-    if (!isRecord(doc)) return null;
-    const document_id = readString(doc.document_id);
-    const document_type = readString(doc.document_type);
-    const version = readPosInt(doc.version);
-    const mime_type = readNullableString(doc.mime_type);
-    const size_bytes =
-      doc.size_bytes === null || doc.size_bytes === undefined
-        ? null
-        : readNonNegInt(doc.size_bytes) ?? undefined;
-    const upload_status = readString(doc.upload_status);
-    const scan_status = readNullableString(doc.scan_status);
-    if (
-      !document_id ||
-      !document_type ||
-      version === null ||
-      mime_type === undefined ||
-      size_bytes === undefined ||
-      !upload_status ||
-      scan_status === undefined
-    ) {
-      return null;
-    }
-    documents.push({
-      document_id,
-      document_type,
-      version,
-      mime_type,
-      size_bytes,
-      upload_status,
-      scan_status,
     });
   }
 
@@ -779,17 +715,18 @@ export function projectWorkerPortalEpisodeDetailResponse(
     provider_type,
     team_name: team_name ? sanitizeWorkerSensitiveText(team_name) : null,
     recruiter_name: recruiter_name ? sanitizeWorkerSensitiveText(recruiter_name) : null,
+    employment_status,
+    employment_status_effective_date,
+    leave_date,
     display_name: sanitizeWorkerSensitiveText(display_name),
     gender,
     date_of_birth,
     cccd_masked: sanitizeWorkerSensitiveText(cccd_masked),
     cccd_last4,
-    address: address ? sanitizeWorkerSensitiveText(address) : null,
-    phone: phone ? sanitizeWorkerSensitiveText(phone) : null,
+    address_masked: address_masked ? sanitizeWorkerSensitiveText(address_masked) : null,
+    phone_masked: phone_masked ? sanitizeWorkerSensitiveText(phone_masked) : null,
     entry_version,
-    payment,
     employment_status_history,
-    documents,
   };
 }
 
@@ -858,7 +795,6 @@ export async function submitWorkerAccountProvision(
       },
       body: JSON.stringify({
         expected_entry_version: body.expected_entry_version,
-        cccd_confirmed: true,
         reason: body.reason ?? null,
         idempotency_key: body.idempotency_key,
       }),

@@ -271,9 +271,7 @@ describe("WorkerProfileView read-only profile & state transitions", () => {
     assert.match(html, /KCN Bá Thiện 2 - Dự án Beta/);
     assert.match(html, /01\/10\/2026/);
     assert.match(html, /Chính thức/);
-    assert.match(html, /Vietcombank/);
-    assert.match(html, /NGUYEN VAN AN/);
-    assert.match(html, /\*\*\*\*\*\*8910/);
+    assert.match(html, /Xã Bá Hiến, Huyện Bình Xuyên, Vĩnh Phúc/);
   });
 
   it("handles loading, empty, network_error, session_expired, and forbidden states cleanly", () => {

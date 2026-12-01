@@ -121,7 +121,6 @@ export function WorkerAccountProvisionControl({
 
     const res = await submitWorkerAccountProvision(entryId, {
       expected_entry_version: expectedVersion,
-      cccd_confirmed: true,
       reason: null,
       idempotency_key: newIdempotencyKey(),
     });

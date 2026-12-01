@@ -204,7 +204,6 @@ export function isValidWorkerPasswordLength(pw: unknown): pw is string {
 
 export type ProvisionWorkerBody = {
   expected_entry_version: number;
-  cccd_confirmed: true;
   reason: string | null;
   idempotency_key: string;
 };
@@ -216,7 +215,6 @@ export function parseProvisionWorkerBody(
     !isRecord(body) ||
     !hasExactKeysWithOptionalReason(body, [
       "expected_entry_version",
-      "cccd_confirmed",
       "reason",
       "idempotency_key",
     ])
@@ -227,12 +225,6 @@ export function parseProvisionWorkerBody(
   if (expected_entry_version === null) {
     return { ok: false, code: "WORKER_INVALID", status: 400 };
   }
-  if (typeof body.cccd_confirmed !== "boolean") {
-    return { ok: false, code: "WORKER_INVALID", status: 400 };
-  }
-  if (body.cccd_confirmed !== true) {
-    return { ok: false, code: "WORKER_CCCD_CONFIRMATION_REQUIRED", status: 400 };
-  }
   const reason = projectOptionalActionReason(body.reason, 4000);
   const idempotency_key = parseIdempotencyKey(body.idempotency_key);
   if (!reason.ok || !idempotency_key) {
@@ -242,7 +234,6 @@ export function parseProvisionWorkerBody(
     ok: true,
     value: {
       expected_entry_version,
-      cccd_confirmed: true,
       reason: reason.value,
       idempotency_key,
     },
@@ -615,8 +606,26 @@ export type WorkerSetLockedResult = {
   version: number;
 };
 
-export type WorkerPasswordResetRecordResult = {
+export type WorkerPasswordResetBeginResult = {
   ok: true;
+  mode: "RESET_AUTH" | "ALREADY_APPLIED";
+  replayed: boolean;
+  intent_id: string;
+  intent_token: string;
+  worker_account_id: string;
+  app_user_id: string;
+  auth_subject: string;
+  cccd_masked: string;
+  cccd_last4: string;
+  account_state: WorkerAccountState;
+  session_revoked_before: string;
+  version: number;
+};
+
+export type WorkerPasswordResetFinalizeResult = {
+  ok: true;
+  outcome: "APPLIED" | "FAILED" | "INDETERMINATE";
+  intent_id: string;
   worker_account_id: string;
   app_user_id: string;
   auth_subject: string;
@@ -690,38 +699,24 @@ export type WorkerPortalEpisodeDetail = {
   provider_type: string;
   team_name: string | null;
   recruiter_name: string | null;
+  employment_status: "ON" | "OFF" | "UNCONFIRMED";
+  employment_status_effective_date: string | null;
+  leave_date: string | null;
   display_name: string;
   gender: string | null;
   date_of_birth: string | null;
   cccd_masked: string;
   cccd_last4: string;
-  address: string | null;
-  phone: string | null;
+  address_masked: string | null;
+  phone_masked: string | null;
   entry_version: number;
-  payment: {
-    state: string;
-    bank_id: string | null;
-    bank_name: string | null;
-    account_number_masked: string | null;
-    account_holder_name: string | null;
-  } | null;
   employment_status_history: Array<{
     event_id: string;
     status: "ON" | "OFF" | "UNCONFIRMED";
     effective_date: string | null;
     leave_date: string | null;
-    leave_reason_text: string | null;
     version: number;
     applied_at: string;
-  }>;
-  documents: Array<{
-    document_id: string;
-    document_type: string;
-    version: number;
-    mime_type: string | null;
-    size_bytes: number | null;
-    upload_status: string;
-    scan_status: string | null;
   }>;
 };
 
@@ -1106,16 +1101,20 @@ export function projectWorkerSetLocked(
   };
 }
 
-export function projectWorkerPasswordResetRecord(
+export function projectWorkerPasswordResetBegin(
   raw: unknown,
-): WorkerPasswordResetRecordResult | null {
+): WorkerPasswordResetBeginResult | null {
   if (!isRecord(raw) || raw.ok !== true) return null;
+  if (raw.mode !== "RESET_AUTH" && raw.mode !== "ALREADY_APPLIED") return null;
+  if (typeof raw.replayed !== "boolean") return null;
   const cccd_masked = cccdMaskedVal(raw.cccd_masked);
   const cccd_last4 = cccdLast4Val(raw.cccd_last4);
   const account_state = workerStateVal(raw.account_state);
   const session_revoked_before = nonEmptyStr(raw.session_revoked_before);
   const version = posInt(raw.version);
   if (
+    !isUuid(raw.intent_id) ||
+    !isUuid(raw.intent_token) ||
     !isUuid(raw.worker_account_id) ||
     !isUuid(raw.app_user_id) ||
     !isUuid(raw.auth_subject) ||
@@ -1129,6 +1128,54 @@ export function projectWorkerPasswordResetRecord(
   }
   return {
     ok: true,
+    mode: raw.mode,
+    replayed: raw.replayed,
+    intent_id: raw.intent_id,
+    intent_token: raw.intent_token,
+    worker_account_id: raw.worker_account_id,
+    app_user_id: raw.app_user_id,
+    auth_subject: raw.auth_subject,
+    cccd_masked,
+    cccd_last4,
+    account_state,
+    session_revoked_before,
+    version,
+  };
+}
+
+export function projectWorkerPasswordResetFinalize(
+  raw: unknown,
+): WorkerPasswordResetFinalizeResult | null {
+  if (!isRecord(raw) || raw.ok !== true) return null;
+  if (
+    raw.outcome !== "APPLIED" &&
+    raw.outcome !== "FAILED" &&
+    raw.outcome !== "INDETERMINATE"
+  ) {
+    return null;
+  }
+  const cccd_masked = cccdMaskedVal(raw.cccd_masked);
+  const cccd_last4 = cccdLast4Val(raw.cccd_last4);
+  const account_state = workerStateVal(raw.account_state);
+  const session_revoked_before = nonEmptyStr(raw.session_revoked_before);
+  const version = posInt(raw.version);
+  if (
+    !isUuid(raw.intent_id) ||
+    !isUuid(raw.worker_account_id) ||
+    !isUuid(raw.app_user_id) ||
+    !isUuid(raw.auth_subject) ||
+    !cccd_masked ||
+    !cccd_last4 ||
+    !account_state ||
+    !session_revoked_before ||
+    version === null
+  ) {
+    return null;
+  }
+  return {
+    ok: true,
+    outcome: raw.outcome,
+    intent_id: raw.intent_id,
     worker_account_id: raw.worker_account_id,
     app_user_id: raw.app_user_id,
     auth_subject: raw.auth_subject,
@@ -1293,6 +1340,18 @@ export function projectWorkerPortalEpisodeDetail(
   raw: unknown,
 ): WorkerPortalEpisodeDetail | null {
   if (!isRecord(raw)) return null;
+  // Fail closed if any out-of-scope sensitive field leaks into RPC output.
+  if (
+    "payment" in raw ||
+    "documents" in raw ||
+    "phone" in raw ||
+    "address" in raw ||
+    "notes" in raw ||
+    "internal_notes" in raw ||
+    "leave_reason_text" in raw
+  ) {
+    return null;
+  }
   const verified_at = nonEmptyStr(raw.verified_at);
   const employee_code = nonEmptyStr(raw.employee_code);
   const project_id = nonEmptyStr(raw.project_id);
@@ -1303,13 +1362,18 @@ export function projectWorkerPortalEpisodeDetail(
   const provider_type = nonEmptyStr(raw.provider_type);
   const team_name = nullableStr(raw.team_name);
   const recruiter_name = nullableStr(raw.recruiter_name);
+  const employment_status = employmentStatusVal(raw.employment_status);
+  const employment_status_effective_date = nullableStr(
+    raw.employment_status_effective_date,
+  );
+  const leave_date = nullableStr(raw.leave_date);
   const display_name = nonEmptyStr(raw.display_name);
   const gender = nullableStr(raw.gender);
   const date_of_birth = nullableStr(raw.date_of_birth);
   const cccd_masked = cccdMaskedVal(raw.cccd_masked);
   const cccd_last4 = cccdLast4Val(raw.cccd_last4);
-  const address = nullableStr(raw.address);
-  const phone = nullableStr(raw.phone);
+  const address_masked = nullableStr(raw.address_masked);
+  const phone_masked = nullableStr(raw.phone_masked);
   const entry_version = posInt(raw.entry_version);
   if (
     !isUuid(raw.worker_account_id) ||
@@ -1325,61 +1389,35 @@ export function projectWorkerPortalEpisodeDetail(
     !provider_type ||
     team_name === undefined ||
     recruiter_name === undefined ||
+    !employment_status ||
+    employment_status_effective_date === undefined ||
+    leave_date === undefined ||
     !display_name ||
     gender === undefined ||
     date_of_birth === undefined ||
     !cccd_masked ||
     !cccd_last4 ||
-    address === undefined ||
-    phone === undefined ||
+    address_masked === undefined ||
+    phone_masked === undefined ||
     entry_version === null ||
-    !Array.isArray(raw.employment_status_history) ||
-    !Array.isArray(raw.documents)
+    !Array.isArray(raw.employment_status_history)
   ) {
     return null;
   }
 
-  let payment: WorkerPortalEpisodeDetail["payment"] = null;
-  if (raw.payment !== null && raw.payment !== undefined) {
-    if (!isRecord(raw.payment)) return null;
-    const state = nonEmptyStr(raw.payment.state);
-    const bank_id = nullableStr(raw.payment.bank_id);
-    const bank_name = nullableStr(raw.payment.bank_name);
-    const account_number_masked = nullableStr(raw.payment.account_number_masked);
-    const account_holder_name = nullableStr(raw.payment.account_holder_name);
-    if (
-      !state ||
-      bank_id === undefined ||
-      bank_name === undefined ||
-      account_number_masked === undefined ||
-      account_holder_name === undefined
-    ) {
-      return null;
-    }
-    payment = {
-      state,
-      bank_id,
-      bank_name,
-      account_number_masked,
-      account_holder_name,
-    };
-  }
-
   const employment_status_history: WorkerPortalEpisodeDetail["employment_status_history"] = [];
   for (const ev of raw.employment_status_history) {
-    if (!isRecord(ev)) return null;
+    if (!isRecord(ev) || "leave_reason_text" in ev) return null;
     const status = employmentStatusVal(ev.status);
     const effective_date = nullableStr(ev.effective_date);
-    const leave_date = nullableStr(ev.leave_date);
-    const leave_reason_text = nullableStr(ev.leave_reason_text);
+    const ev_leave_date = nullableStr(ev.leave_date);
     const version = posInt(ev.version);
     const applied_at = nonEmptyStr(ev.applied_at);
     if (
       !isUuid(ev.event_id) ||
       !status ||
       effective_date === undefined ||
-      leave_date === undefined ||
-      leave_reason_text === undefined ||
+      ev_leave_date === undefined ||
       version === null ||
       !applied_at
     ) {
@@ -1389,44 +1427,9 @@ export function projectWorkerPortalEpisodeDetail(
       event_id: ev.event_id,
       status,
       effective_date,
-      leave_date,
-      leave_reason_text,
+      leave_date: ev_leave_date,
       version,
       applied_at,
-    });
-  }
-
-  const documents: WorkerPortalEpisodeDetail["documents"] = [];
-  for (const doc of raw.documents) {
-    if (!isRecord(doc)) return null;
-    const document_type = nonEmptyStr(doc.document_type);
-    const version = posInt(doc.version);
-    const mime_type = nullableStr(doc.mime_type);
-    const size_bytes =
-      doc.size_bytes === null || doc.size_bytes === undefined
-        ? null
-        : nonNegInt(doc.size_bytes) ?? undefined;
-    const upload_status = nonEmptyStr(doc.upload_status);
-    const scan_status = nullableStr(doc.scan_status);
-    if (
-      !isUuid(doc.document_id) ||
-      !document_type ||
-      version === null ||
-      mime_type === undefined ||
-      size_bytes === undefined ||
-      !upload_status ||
-      scan_status === undefined
-    ) {
-      return null;
-    }
-    documents.push({
-      document_id: doc.document_id,
-      document_type,
-      version,
-      mime_type,
-      size_bytes,
-      upload_status,
-      scan_status,
     });
   }
 
@@ -1444,17 +1447,18 @@ export function projectWorkerPortalEpisodeDetail(
     provider_type,
     team_name,
     recruiter_name,
+    employment_status,
+    employment_status_effective_date,
+    leave_date,
     display_name,
     gender,
     date_of_birth,
     cccd_masked,
     cccd_last4,
-    address,
-    phone,
+    address_masked,
+    phone_masked,
     entry_version,
-    payment,
     employment_status_history,
-    documents,
   };
 }
 

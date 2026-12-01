@@ -2523,9 +2523,12 @@ declare
   v_result jsonb;
   v_auth_email text;
 begin
-  perform public.direct_entry_assert_actor_external_account_provisioner(p_auth_subject, p_actor_app_user_id);
-
-  if v_partner_kind not in ('VENDOR', 'COLLABORATOR') then
+  if v_partner_kind = 'VENDOR' then
+    perform public.direct_entry_assert_actor_external_account_provisioner(p_auth_subject, p_actor_app_user_id);
+  elsif v_partner_kind = 'COLLABORATOR' then
+    perform public.direct_entry_assert_actor_app_user_admin(p_auth_subject, p_actor_app_user_id);
+  else
+    perform public.direct_entry_assert_actor_mapping(p_auth_subject, p_actor_app_user_id);
     raise exception 'PARTNER_KIND_INVALID' using errcode = '22023';
   end if;
   if v_partner_id = '' or v_partner_id = '__system_vendor__' then
@@ -2731,7 +2734,8 @@ begin
     auth_subject, app_user_id, action, capability, resource_ref, scope_kind,
     outcome, reason_id, changed_fields
   ) values (
-    p_auth_subject, p_actor_app_user_id, 'partner_account_provision_begin', 'vendor_account_provision',
+    p_auth_subject, p_actor_app_user_id, 'partner_account_provision_begin',
+    case when v_partner_kind = 'VENDOR' then 'vendor_account_provision' else 'entry_admin' end,
     v_canonical_code, 'all', 'APPLIED', v_reason_id,
     array['provision_intent_id']
   );
@@ -2793,9 +2797,16 @@ declare
   v_prior jsonb;
   v_result jsonb;
 begin
-  perform public.direct_entry_assert_actor_external_account_provisioner(p_auth_subject, p_actor_app_user_id);
+  if v_partner_kind = 'VENDOR' then
+    perform public.direct_entry_assert_actor_external_account_provisioner(p_auth_subject, p_actor_app_user_id);
+  elsif v_partner_kind = 'COLLABORATOR' then
+    perform public.direct_entry_assert_actor_app_user_admin(p_auth_subject, p_actor_app_user_id);
+  else
+    perform public.direct_entry_assert_actor_mapping(p_auth_subject, p_actor_app_user_id);
+    raise exception 'PARTNER_TARGET_INVALID' using errcode = '22023';
+  end if;
 
-  if v_partner_kind not in ('VENDOR', 'COLLABORATOR') or v_partner_id = '' then
+  if v_partner_id = '' then
     raise exception 'PARTNER_TARGET_INVALID' using errcode = '22023';
   end if;
   if p_intent_id is null or p_intent_token is null or p_created_auth_subject is null then
@@ -2929,7 +2940,8 @@ begin
     auth_subject, app_user_id, action, capability, resource_ref, scope_kind,
     outcome, reason_id, changed_fields, app_user_revision_id
   ) values (
-    p_auth_subject, p_actor_app_user_id, 'partner_account_provision_finalize', 'vendor_account_provision',
+    p_auth_subject, p_actor_app_user_id, 'partner_account_provision_finalize',
+    case when v_partner_kind = 'VENDOR' then 'vendor_account_provision' else 'entry_admin' end,
     v_canonical_code, 'all', 'APPLIED', v_intent.reason_id,
     array['app_user_id', 'username', 'account_state', 'activated_at'], v_revision_id
   );
@@ -3124,127 +3136,6 @@ revoke all on function public.direct_entry_get_vendor_admin(uuid, uuid, text)
 grant execute on function public.direct_entry_get_vendor_admin(uuid, uuid, text)
   to service_role;
 
-create or replace function public.direct_entry_list_collaborators_admin(
-  p_auth_subject uuid,
-  p_app_user_id uuid,
-  p_search text default null,
-  p_include_inactive boolean default false,
-  p_page integer default 1,
-  p_page_size integer default 25
-)
-returns jsonb
-language plpgsql
-security definer
-set search_path = pg_catalog, public
-as $function$
-declare
-  v_search text;
-  v_include_inactive boolean := coalesce(p_include_inactive, false);
-  v_page integer := coalesce(p_page, 1);
-  v_page_size integer := coalesce(p_page_size, 25);
-  v_total integer;
-  v_items jsonb;
-begin
-  begin
-    perform public.direct_entry_assert_catalog_operator(p_auth_subject, p_app_user_id);
-  exception when insufficient_privilege then
-    perform public.direct_entry_assert_actor_external_account_provisioner(p_auth_subject, p_app_user_id);
-  end;
-
-  if p_search is not null and length(btrim(p_search)) > 256 then
-    raise exception 'invalid collaborator search' using errcode = '22023';
-  end if;
-  v_search := nullif(btrim(coalesce(p_search, '')), '');
-  if v_page < 1 or v_page > 1000 then
-    raise exception 'invalid page' using errcode = '22023';
-  end if;
-  if v_page_size < 1 or v_page_size > 100 then
-    raise exception 'invalid page size' using errcode = '22023';
-  end if;
-
-  select count(*)::int into v_total
-    from public.collaborators c
-   where c.collaborator_id <> '__system_vendor__'
-     and (v_include_inactive or c.active)
-     and (
-       v_search is null
-       or c.display_name ilike '%' || v_search || '%'
-       or c.collaborator_id ilike '%' || v_search || '%'
-     );
-
-  select coalesce(jsonb_agg(t.projection order by t.display_name, t.collaborator_id), '[]'::jsonb)
-    into v_items
-    from (
-      select public.direct_entry_collaborator_admin_projection(c) as projection,
-             c.display_name,
-             c.collaborator_id
-        from public.collaborators c
-       where c.collaborator_id <> '__system_vendor__'
-         and (v_include_inactive or c.active)
-         and (
-           v_search is null
-           or c.display_name ilike '%' || v_search || '%'
-           or c.collaborator_id ilike '%' || v_search || '%'
-         )
-       order by c.display_name, c.collaborator_id
-       limit v_page_size offset (v_page - 1) * v_page_size
-    ) t;
-
-  return jsonb_build_object(
-    'items', v_items,
-    'total', v_total,
-    'page', v_page,
-    'page_size', v_page_size
-  );
-end;
-$function$;
-
-revoke all on function public.direct_entry_list_collaborators_admin(uuid, uuid, text, boolean, integer, integer)
-  from public, anon, authenticated, service_role;
-grant execute on function public.direct_entry_list_collaborators_admin(uuid, uuid, text, boolean, integer, integer)
-  to service_role;
-
-create or replace function public.direct_entry_get_collaborator_admin(
-  p_auth_subject uuid,
-  p_app_user_id uuid,
-  p_collaborator_id text
-)
-returns jsonb
-language plpgsql
-security definer
-set search_path = pg_catalog, public
-as $function$
-declare
-  v_item jsonb;
-begin
-  begin
-    perform public.direct_entry_assert_catalog_operator(p_auth_subject, p_app_user_id);
-  exception when insufficient_privilege then
-    perform public.direct_entry_assert_actor_external_account_provisioner(p_auth_subject, p_app_user_id);
-  end;
-
-  if p_collaborator_id is null or btrim(p_collaborator_id) = '' then
-    raise exception 'collaborator required' using errcode = '22023';
-  end if;
-
-  select public.direct_entry_collaborator_admin_projection(c)
-    into v_item
-    from public.collaborators c
-   where c.collaborator_id = btrim(p_collaborator_id)
-     and c.collaborator_id <> '__system_vendor__';
-
-  if v_item is null then
-    raise exception 'collaborator not found' using errcode = 'P0002';
-  end if;
-  return v_item;
-end;
-$function$;
-
-revoke all on function public.direct_entry_get_collaborator_admin(uuid, uuid, text)
-  from public, anon, authenticated, service_role;
-grant execute on function public.direct_entry_get_collaborator_admin(uuid, uuid, text)
-  to service_role;
-
 -- =============================================================================
 -- SECTION 7: Fail-Closed Postcheck
 -- =============================================================================
@@ -3262,9 +3153,7 @@ declare
     'public.partner_account_provision_begin(uuid, uuid, text, text, text, text)',
     'public.partner_account_provision_finalize(uuid, uuid, text, text, uuid, uuid, uuid, text, timestamp with time zone, text)',
     'public.direct_entry_list_vendors_admin(uuid, uuid, text, boolean, integer, integer)',
-    'public.direct_entry_get_vendor_admin(uuid, uuid, text)',
-    'public.direct_entry_list_collaborators_admin(uuid, uuid, text, boolean, integer, integer)',
-    'public.direct_entry_get_collaborator_admin(uuid, uuid, text)'
+    'public.direct_entry_get_vendor_admin(uuid, uuid, text)'
   ];
   v_internal_fns text[] := array[
     'public.direct_entry_authz__trg_guard_user_group_capability()',

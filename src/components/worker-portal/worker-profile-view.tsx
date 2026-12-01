@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { Building2, KeyRound, Landmark, Lock, User } from "lucide-react";
+import { Building2, KeyRound, Lock, User } from "lucide-react";
 
 import { Alert } from "@/components/ui/alert";
 import { StatusBadge } from "@/components/ui/badge";
@@ -93,17 +93,6 @@ export function resolveWorkerProfileLoadState(
       latestDetail,
     },
   };
-}
-
-function hasVisiblePayment(
-  payment: WorkerPortalEpisodeDetail["payment"] | null | undefined,
-): payment is NonNullable<WorkerPortalEpisodeDetail["payment"]> {
-  if (!payment) return false;
-  return Boolean(
-    payment.bank_name ||
-      payment.account_holder_name ||
-      payment.account_number_masked,
-  );
 }
 
 function getInitials(displayName: string): string {
@@ -358,8 +347,10 @@ export function WorkerProfileView({
                 <ProfileFieldRow
                   label="Số điện thoại"
                   value={
-                    state.data.latestDetail?.phone
-                      ? sanitizeWorkerSensitiveText(state.data.latestDetail.phone)
+                    state.data.latestDetail?.phone_masked
+                      ? sanitizeWorkerSensitiveText(
+                          state.data.latestDetail.phone_masked,
+                        )
                       : "Chưa cập nhật"
                   }
                   mono
@@ -367,8 +358,10 @@ export function WorkerProfileView({
                 <ProfileFieldRow
                   label="Địa chỉ"
                   value={
-                    state.data.latestDetail?.address
-                      ? sanitizeWorkerSensitiveText(state.data.latestDetail.address)
+                    state.data.latestDetail?.address_masked
+                      ? sanitizeWorkerSensitiveText(
+                          state.data.latestDetail.address_masked,
+                        )
                       : "Chưa cập nhật"
                   }
                 />
@@ -452,53 +445,6 @@ export function WorkerProfileView({
               </dl>
             </Card>
           </div>
-
-          <Card>
-            <CardHeader
-              title="Tài khoản nhận lương"
-              description="Hiển thị rút gọn ở chế độ chỉ đọc theo đợt gần nhất."
-              action={<Landmark className="h-4 w-4 text-muted" aria-hidden />}
-            />
-            {hasVisiblePayment(state.data.latestDetail?.payment) ? (
-              <dl>
-                <ProfileFieldRow
-                  label="Ngân hàng"
-                  value={
-                    state.data.latestDetail?.payment?.bank_name
-                      ? sanitizeWorkerSensitiveText(
-                          state.data.latestDetail.payment.bank_name,
-                        )
-                      : "Chưa cập nhật"
-                  }
-                />
-                <ProfileFieldRow
-                  label="Chủ tài khoản"
-                  value={
-                    state.data.latestDetail?.payment?.account_holder_name
-                      ? sanitizeWorkerSensitiveText(
-                          state.data.latestDetail.payment.account_holder_name,
-                        )
-                      : "Chưa cập nhật"
-                  }
-                />
-                <ProfileFieldRow
-                  label="Số tài khoản"
-                  value={
-                    state.data.latestDetail?.payment?.account_number_masked
-                      ? sanitizeWorkerSensitiveText(
-                          state.data.latestDetail.payment.account_number_masked,
-                        )
-                      : "Chưa cập nhật"
-                  }
-                  mono
-                />
-              </dl>
-            ) : (
-              <p className="text-sm text-muted">
-                Chưa có thông tin tài khoản ngân hàng được đồng bộ.
-              </p>
-            )}
-          </Card>
         </div>
       ) : null}
     </WorkerPortalShell>

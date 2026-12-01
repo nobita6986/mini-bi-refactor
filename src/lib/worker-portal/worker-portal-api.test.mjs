@@ -23,6 +23,7 @@ import {
   WORKER_PORTAL_T1B_FIXTURES,
   maskWorkerCccd,
   normalizeWorkerCccd,
+  projectWorkerPortalEpisodeDetail,
 } from "./contract.ts";
 import { provisionWorkerAccount } from "./provisioning.ts";
 import {
@@ -244,10 +245,30 @@ function makeStubRepo(overrides = {}) {
         version: 3,
       },
     }),
-    recordPasswordResetAdmin: async (input) => ({
+    beginPasswordResetAdmin: async (input) => ({
       ok: true,
       data: {
         ok: true,
+        mode: "RESET_AUTH",
+        replayed: false,
+        intent_id: UUID_INTENT,
+        intent_token: UUID_TOKEN,
+        worker_account_id: input.worker_account_id,
+        app_user_id: UUID_WORKER_APP,
+        auth_subject: UUID_WORKER_AUTH,
+        cccd_masked: "********0123",
+        cccd_last4: "0123",
+        account_state: "ACTIVE",
+        session_revoked_before: "2026-12-01T09:04:00.000Z",
+        version: 3,
+      },
+    }),
+    finalizePasswordResetAdmin: async (input) => ({
+      ok: true,
+      data: {
+        ok: true,
+        outcome: input.outcome,
+        intent_id: input.intent_id,
         worker_account_id: input.worker_account_id,
         app_user_id: UUID_WORKER_APP,
         auth_subject: UUID_WORKER_AUTH,
@@ -255,7 +276,7 @@ function makeStubRepo(overrides = {}) {
         cccd_last4: "0123",
         account_state: "ACTIVE",
         session_revoked_before: "2026-12-01T09:05:00.000Z",
-        version: 4,
+        version: input.outcome === "APPLIED" ? 4 : 3,
       },
     }),
     correctCccdAdmin: async (input) => ({
@@ -329,33 +350,27 @@ function makeStubRepo(overrides = {}) {
         provider_type: "hrp",
         team_name: "Nhóm A",
         recruiter_name: "Tuyển dụng 1",
+        employment_status: "ON",
+        employment_status_effective_date: "2026-11-01",
+        leave_date: null,
         display_name: "Nguyễn Văn An",
         gender: "Nam",
         date_of_birth: "1995-05-10",
         cccd_masked: "********0123",
         cccd_last4: "0123",
-        address: "Hà Nội",
-        phone: "0900000123",
+        address_masked: "***, Hà Nội",
+        phone_masked: "******0123",
         entry_version: 2,
-        payment: {
-          state: "provided",
-          bank_id: "VCB",
-          bank_name: "Vietcombank",
-          account_number_masked: "******6789",
-          account_holder_name: "NGUYEN VAN AN",
-        },
         employment_status_history: [
           {
             event_id: UUID_REV,
             status: "ON",
             effective_date: "2026-11-01",
             leave_date: null,
-            leave_reason_text: null,
             version: 1,
             applied_at: "2026-11-01T09:00:00.000Z",
           },
         ],
-        documents: [],
       },
     }),
     ...overrides,
@@ -421,7 +436,6 @@ test("2. All 4 T1B fixtures match API responses (NOT_CREATED, ALREADY_CREATED, N
       "POST",
       {
         expected_entry_version: 2,
-        cccd_confirmed: true,
         reason: "Cấp tài khoản",
         idempotency_key: "idem-stale-1",
       },
@@ -439,10 +453,10 @@ test("2. All 4 T1B fixtures match API responses (NOT_CREATED, ALREADY_CREATED, N
   assert.deepEqual(await staleRes.json(), WORKER_PORTAL_T1B_FIXTURES.PROFILE_CHANGED);
 });
 
-test("3. Unconfirmed CCCD returns 400 WORKER_CCCD_CONFIRMATION_REQUIRED without hitting DB/Auth", async () => {
+test("3. Provisioning omits cccd_confirmed (rejects extra cccd_confirmed key); reconcile VERIFY_LINK still requires cccd_confirmed === true", async () => {
   let repoCalled = false;
   let authCalled = false;
-  const res = await handleProvisionEntryWorkerAccount(
+  const rejectedExtraRes = await handleProvisionEntryWorkerAccount(
     jsonReq(
       `/api/direct-entry/entries/${UUID_ENTRY}/worker-account/provision`,
       "POST",
@@ -470,10 +484,10 @@ test("3. Unconfirmed CCCD returns 400 WORKER_CCCD_CONFIRMATION_REQUIRED without 
       }),
     },
   );
-  assert.equal(res.status, 400);
-  assert.deepEqual(await res.json(), {
+  assert.equal(rejectedExtraRes.status, 400);
+  assert.deepEqual(await rejectedExtraRes.json(), {
     ok: false,
-    code: "WORKER_CCCD_CONFIRMATION_REQUIRED",
+    code: "WORKER_INVALID",
   });
   assert.equal(repoCalled, false);
   assert.equal(authCalled, false);
@@ -511,8 +525,7 @@ test("4. Provisioning saga: new Auth, ALREADY_ACTIVE fast-path, and Auth-succeed
       "POST",
       {
         expected_entry_version: 2,
-        cccd_confirmed: true,
-        reason: "Xác minh CCCD khớp hồ sơ",
+        reason: "Tạo tài khoản NLĐ",
         idempotency_key: "idem-prov-1",
       },
     ),
@@ -549,7 +562,6 @@ test("4. Provisioning saga: new Auth, ALREADY_ACTIVE fast-path, and Auth-succeed
       actor_app_user_id: UUID_ADMIN_APP,
       entry_id: UUID_ENTRY,
       expected_entry_version: 2,
-      cccd_confirmed: true,
       reason: "Rehire",
       idempotency_key: "idem-prov-active",
     },
@@ -602,7 +614,6 @@ test("4. Provisioning saga: new Auth, ALREADY_ACTIVE fast-path, and Auth-succeed
       actor_app_user_id: UUID_ADMIN_APP,
       entry_id: UUID_ENTRY,
       expected_entry_version: 2,
-      cccd_confirmed: true,
       reason: "Resume",
       idempotency_key: "idem-prov-resume",
     },
@@ -755,7 +766,14 @@ test("5. 4-way isolation & T1C resolveWorkerPortalSession", async () => {
   );
   assert.equal(wDetail.status, 200);
   const wDetailJson = await wDetail.json();
-  assert.equal(wDetailJson.episode.payment.account_number_masked, "******6789");
+  assert.equal(wDetailJson.episode.address_masked, "***, Hà Nội");
+  assert.equal(wDetailJson.episode.phone_masked, "******0123");
+  assert.equal(wDetailJson.episode.employment_status, "ON");
+  assert.equal("payment" in wDetailJson.episode, false);
+  assert.equal("documents" in wDetailJson.episode, false);
+  assert.equal("phone" in wDetailJson.episode, false);
+  assert.equal("address" in wDetailJson.episode, false);
+  assert.equal("leave_reason_text" in wDetailJson.episode.employment_status_history[0], false);
 
   // Worker / Vendor / CTV are blocked from operator & admin worker-account endpoints
   for (const [sess, expectedCode] of [
@@ -837,7 +855,7 @@ test("6. Guards, admin actions, RPC error mapping & zero leakage of full CCCD / 
       code: "CLIENT_AUTHORITY_FIELD_FORBIDDEN",
     });
 
-    // 6d. Admin reset password calls recordPasswordResetAdmin -> resetAuthPassword -> invalidateAuthSessions
+    // 6d. Admin reset password calls beginPasswordResetAdmin -> resetAuthPassword -> finalizePasswordResetAdmin -> invalidateAuthSessions
     let resetAuthArgs = null;
     let invalidatedSubject = null;
     const resetRes = await handleAdminResetWorkerPassword(
@@ -936,7 +954,6 @@ test("6. Guards, admin actions, RPC error mapping & zero leakage of full CCCD / 
         "POST",
         {
           expected_entry_version: 2,
-          cccd_confirmed: true,
           idempotency_key: "idem-fail-1",
         },
       ),
@@ -979,4 +996,231 @@ test("6. Guards, admin actions, RPC error mapping & zero leakage of full CCCD / 
   assert.equal(combined.includes(WORKER_INITIAL_PASSWORD), false, "Must NEVER log or return initial password");
   assert.equal(combined.includes(SECRET_RESET_PW), false, "Must NEVER log or return reset password");
   assert.equal(combined.includes(SECRET_LOGIN_CODE), false, "Must NEVER log or return internal_login_code");
+});
+
+test("7. Two-phase password reset prevents delayed replay overwrite & episode detail fails closed on leaked Phase 1 out-of-scope fields", async () => {
+  const intentsByKey = new Map();
+  let version = 3;
+  let lastAuthPassword = null;
+  let resetAuthCalls = 0;
+  let invalidateCalls = 0;
+  let finalizeCalls = [];
+
+  const statefulRepo = makeStubRepo({
+    beginPasswordResetAdmin: async (input) => {
+      const prior = intentsByKey.get(input.idempotency_key);
+      if (prior) {
+        if (prior.state === "APPLIED") {
+          return {
+            ok: true,
+            data: {
+              ok: true,
+              mode: "ALREADY_APPLIED",
+              replayed: true,
+              intent_id: prior.intent_id,
+              intent_token: prior.intent_token,
+              worker_account_id: input.worker_account_id,
+              app_user_id: UUID_WORKER_APP,
+              auth_subject: UUID_WORKER_AUTH,
+              cccd_masked: "********0123",
+              cccd_last4: "0123",
+              account_state: "ACTIVE",
+              session_revoked_before: prior.snapshot.session_revoked_before,
+              version: prior.snapshot.version,
+            },
+          };
+        }
+        return { ok: false, code: "WORKER_PROVISION_INDETERMINATE" };
+      }
+      const intentId =
+        input.idempotency_key === "idem-r1" ? UUID_INTENT : "12121212-1212-4121-8121-121212121212";
+      const intentToken =
+        input.idempotency_key === "idem-r1" ? UUID_TOKEN : "34343434-3434-4343-8343-343434343434";
+      intentsByKey.set(input.idempotency_key, {
+        intent_id: intentId,
+        intent_token: intentToken,
+        state: "IN_FLIGHT",
+        snapshot: null,
+      });
+      return {
+        ok: true,
+        data: {
+          ok: true,
+          mode: "RESET_AUTH",
+          replayed: false,
+          intent_id: intentId,
+          intent_token: intentToken,
+          worker_account_id: input.worker_account_id,
+          app_user_id: UUID_WORKER_APP,
+          auth_subject: UUID_WORKER_AUTH,
+          cccd_masked: "********0123",
+          cccd_last4: "0123",
+          account_state: "ACTIVE",
+          session_revoked_before: "2026-12-01T09:00:00.000Z",
+          version,
+        },
+      };
+    },
+    finalizePasswordResetAdmin: async (input) => {
+      finalizeCalls.push({ key: input.idempotency_key, outcome: input.outcome });
+      const rec = intentsByKey.get(input.idempotency_key);
+      rec.state = input.outcome;
+      if (input.outcome === "APPLIED") {
+        version += 1;
+      }
+      rec.snapshot = {
+        session_revoked_before: `2026-12-01T09:0${version}:00.000Z`,
+        version,
+      };
+      return {
+        ok: true,
+        data: {
+          ok: true,
+          outcome: input.outcome,
+          intent_id: input.intent_id,
+          worker_account_id: input.worker_account_id,
+          app_user_id: UUID_WORKER_APP,
+          auth_subject: UUID_WORKER_AUTH,
+          cccd_masked: "********0123",
+          cccd_last4: "0123",
+          account_state: "ACTIVE",
+          session_revoked_before: rec.snapshot.session_revoked_before,
+          version: rec.snapshot.version,
+        },
+      };
+    },
+  });
+
+  const deps = {
+    resolveSession: makeOperatorSession(),
+    repository: statefulRepo,
+    auth: makeStubAuth({
+      resetAuthPassword: async (args) => {
+        resetAuthCalls += 1;
+        lastAuthPassword = args.password;
+        if (args.password === "WeakFail#1") {
+          return { kind: "failure", code: "weak_password" };
+        }
+        if (args.password === "UnknownErr#1") {
+          return { kind: "unknown" };
+        }
+        return { kind: "applied" };
+      },
+      invalidateAuthSessions: async () => {
+        invalidateCalls += 1;
+        return { kind: "applied" };
+      },
+    }),
+  };
+
+  // Reset #1
+  const r1 = await handleAdminResetWorkerPassword(
+    jsonReq(`/api/admin/worker-accounts/${UUID_WORKER_ACCOUNT}/reset-password`, "POST", {
+      new_password: "PassFirst#111",
+      new_password_confirm: "PassFirst#111",
+      reason: "Reset #1",
+      idempotency_key: "idem-r1",
+    }),
+    UUID_WORKER_ACCOUNT,
+    "true",
+    deps,
+  );
+  assert.equal(r1.status, 200);
+  const r1Json = await r1.json();
+  assert.equal(r1Json.reset.version, 4);
+  assert.equal(r1Json.replayed, undefined);
+
+  // Reset #2 sets newer password
+  const r2 = await handleAdminResetWorkerPassword(
+    jsonReq(`/api/admin/worker-accounts/${UUID_WORKER_ACCOUNT}/reset-password`, "POST", {
+      new_password: "PassSecond#222",
+      new_password_confirm: "PassSecond#222",
+      reason: "Reset #2",
+      idempotency_key: "idem-r2",
+    }),
+    UUID_WORKER_ACCOUNT,
+    "true",
+    deps,
+  );
+  assert.equal(r2.status, 200);
+  const r2Json = await r2.json();
+  assert.equal(r2Json.reset.version, 5);
+  assert.equal(resetAuthCalls, 2);
+  assert.equal(invalidateCalls, 2);
+  assert.equal(lastAuthPassword, "PassSecond#222");
+
+  // Delayed replay of Reset #1 returns cached result WITHOUT calling Auth or overwriting PassSecond#222!
+  const r1Replay = await handleAdminResetWorkerPassword(
+    jsonReq(`/api/admin/worker-accounts/${UUID_WORKER_ACCOUNT}/reset-password`, "POST", {
+      new_password: "PassFirst#111",
+      new_password_confirm: "PassFirst#111",
+      reason: "Reset #1",
+      idempotency_key: "idem-r1",
+    }),
+    UUID_WORKER_ACCOUNT,
+    "true",
+    deps,
+  );
+  assert.equal(r1Replay.status, 200);
+  const r1ReplayJson = await r1Replay.json();
+  assert.equal(r1ReplayJson.ok, true);
+  assert.equal(r1ReplayJson.replayed, true);
+  assert.equal(r1ReplayJson.reset.version, 4);
+  assert.equal(resetAuthCalls, 2, "Replay must NEVER re-call resetAuthPassword");
+  assert.equal(invalidateCalls, 2, "Replay must NEVER re-call invalidateAuthSessions");
+  assert.equal(lastAuthPassword, "PassSecond#222", "Newer password must remain intact");
+
+  // Auth deterministic failure -> finalize(FAILED) -> 400
+  const rFail = await handleAdminResetWorkerPassword(
+    jsonReq(`/api/admin/worker-accounts/${UUID_WORKER_ACCOUNT}/reset-password`, "POST", {
+      new_password: "WeakFail#1",
+      new_password_confirm: "WeakFail#1",
+      reason: "Reset weak",
+      idempotency_key: "idem-r-fail",
+    }),
+    UUID_WORKER_ACCOUNT,
+    "true",
+    deps,
+  );
+  assert.equal(rFail.status, 400);
+  assert.equal(finalizeCalls.at(-1)?.outcome, "FAILED");
+
+  // Auth unknown -> finalize(INDETERMINATE) -> 409
+  const rIndet = await handleAdminResetWorkerPassword(
+    jsonReq(`/api/admin/worker-accounts/${UUID_WORKER_ACCOUNT}/reset-password`, "POST", {
+      new_password: "UnknownErr#1",
+      new_password_confirm: "UnknownErr#1",
+      reason: "Reset unknown",
+      idempotency_key: "idem-r-indet",
+    }),
+    UUID_WORKER_ACCOUNT,
+    "true",
+    deps,
+  );
+  assert.equal(rIndet.status, 409);
+  assert.equal(finalizeCalls.at(-1)?.outcome, "INDETERMINATE");
+
+  // Fail-closed episode detail projection rejects any leaked payment / documents / phone / address / leave_reason_text
+  const cleanDetail = (await statefulRepo.getPortalEpisodeDetail({
+    auth_subject: UUID_WORKER_AUTH,
+    app_user_id: UUID_WORKER_APP,
+    entry_id: UUID_ENTRY,
+  })).data;
+  assert.notEqual(projectWorkerPortalEpisodeDetail(cleanDetail), null);
+  assert.equal(projectWorkerPortalEpisodeDetail({ ...cleanDetail, payment: null }), null);
+  assert.equal(projectWorkerPortalEpisodeDetail({ ...cleanDetail, documents: [] }), null);
+  assert.equal(projectWorkerPortalEpisodeDetail({ ...cleanDetail, phone: "0900000123" }), null);
+  assert.equal(projectWorkerPortalEpisodeDetail({ ...cleanDetail, address: "Raw Street" }), null);
+  assert.equal(projectWorkerPortalEpisodeDetail({ ...cleanDetail, notes: "Internal note" }), null);
+  assert.equal(projectWorkerPortalEpisodeDetail({ ...cleanDetail, internal_notes: "Internal note" }), null);
+  assert.equal(projectWorkerPortalEpisodeDetail({ ...cleanDetail, leave_reason_text: "Resign reason" }), null);
+  assert.equal(
+    projectWorkerPortalEpisodeDetail({
+      ...cleanDetail,
+      employment_status_history: [
+        { ...cleanDetail.employment_status_history[0], leave_reason_text: "Secret reason" },
+      ],
+    }),
+    null,
+  );
 });

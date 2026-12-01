@@ -67,7 +67,6 @@ export async function provisionWorkerAccount(
     actor_app_user_id: string;
     entry_id: string;
     expected_entry_version: number;
-    cccd_confirmed: boolean;
     reason: string | null;
     idempotency_key: string;
   },
