@@ -229,3 +229,23 @@ test("page projection enforces scope, page size and cursor consistency", () => {
       { scope: "managed", page_size: 1 }),
     null, "a page may never carry more rows than the requested page size");
 });
+
+test("directory projects verified-link, reset-password, and cccd_locked booleans strictly", () => {
+  const projected = projectWorkerDirectoryRow({
+    ...row,
+    worker_account_state: "EXISTS",
+    worker_account_linked: true,
+    can_reset_worker_password: true,
+    cccd_locked: true,
+  });
+  assert.equal(projected?.worker_account_linked, true);
+  assert.equal(projected?.can_reset_worker_password, true);
+  assert.equal(projected?.cccd_locked, true);
+
+  for (const field of ["worker_account_linked", "can_reset_worker_password", "cccd_locked"]) {
+    assert.equal(field in projectWorkerDirectoryRow(row), false, field);
+    assert.equal(projectWorkerDirectoryRow({ ...row, [field]: false })?.[field], false, field);
+    assert.equal(projectWorkerDirectoryRow({ ...row, [field]: "true" }), null, field);
+    assert.equal(projectWorkerDirectoryRow({ ...row, [field]: null }), null, field);
+  }
+});

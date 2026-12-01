@@ -15,7 +15,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Banknote, Briefcase, Building2, CalendarDays, ChevronDown, ClipboardList, FileDiff, Landmark, LayoutDashboard, Newspaper, NotebookPen, Receipt, ShieldCheck, UserCheck, Users } from "lucide-react";
+import { Banknote, Briefcase, Building2, CalendarDays, ChevronDown, ClipboardList, Clock, FileDiff, History, KeyRound, Landmark, LayoutDashboard, Newspaper, NotebookPen, Receipt, ShieldCheck, UserCheck, Users } from "lucide-react";
 import { DropdownMenu } from "radix-ui";
 
 import {
@@ -47,6 +47,10 @@ const NAV_ICONS: Record<string, typeof LayoutDashboard> = {
   "partner-workers": Users,
   "partner-finance": Receipt,
   "partner-profile": UserCheck,
+  "worker-profile": UserCheck,
+  "worker-history": History,
+  "worker-account": KeyRound,
+  "worker-attendance": Clock,
   admin: ShieldCheck,
 } as const;
 

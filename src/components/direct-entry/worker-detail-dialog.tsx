@@ -40,6 +40,7 @@ import {
   pendingRequestLabel,
   workerStatusLabel,
 } from "@/lib/direct-entry/worker-operations-model";
+import { WorkerAccountProvisionControl } from "./worker-account-provision-control";
 import { WorkerPortraitPanel } from "./worker-portrait-panel";
 import styles from "./direct-entry-shell.module.css";
 
@@ -130,12 +131,16 @@ export type WorkerDetailDialogProps = {
   onOpenChange(open: boolean): void;
   /** Tra focus ve nut da mo dialog khi dong (Radix khong tu lam khi khong dung Trigger). */
   openerRef?: { current: HTMLElement | null };
+  workerPortalEnabled?: boolean;
+  onAccountProvisioned?: (entryId: string) => void;
 };
 
 export function WorkerDetailDialog({
   row,
   onOpenChange,
   openerRef,
+  workerPortalEnabled = false,
+  onAccountProvisioned,
 }: WorkerDetailDialogProps) {
   const open = row !== null;
   return (
@@ -165,7 +170,12 @@ export function WorkerDetailDialog({
             <Dialog.Description id="worker-detail-description" className={styles.drawerDescription}>
               Mã người lao động: <strong>{row.employee_code}</strong>
             </Dialog.Description>
-            <WorkerDetailBody key={row.entry_id} row={row} />
+            <WorkerDetailBody
+              key={row.entry_id}
+              row={row}
+              workerPortalEnabled={workerPortalEnabled}
+              onAccountProvisioned={onAccountProvisioned}
+            />
             <div className={styles.drawerActions}>
               <Dialog.Close asChild>
                 <button type="button" className={styles.secondaryButton}>Đóng</button>
@@ -180,8 +190,12 @@ export function WorkerDetailDialog({
 
 function WorkerDetailBody({
   row,
+  workerPortalEnabled = false,
+  onAccountProvisioned,
 }: {
   row: WorkerDirectoryRow;
+  workerPortalEnabled?: boolean;
+  onAccountProvisioned?: (entryId: string) => void;
 }) {
   const [state, setState] = useState<"loading" | "ready" | "error">("loading");
   const [detail, setDetail] = useState<WorkerDetailProjection | null>(null);
@@ -253,6 +267,15 @@ function WorkerDetailBody({
       </div>
 
       <div className={styles.workerDetailMain}>
+        {workerPortalEnabled ? (
+          <WorkerAccountProvisionControl
+            entryId={detail.entryId}
+            entryVersion={detail.entryVersion}
+            onProvisioned={onAccountProvisioned}
+            onReloadProfile={() => { setState("loading"); setReloadKey((v) => v + 1); }}
+          />
+        ) : null}
+
         <section className={styles.documentSection} aria-labelledby="worker-detail-job">
           <h3 className={styles.documentTitle} id="worker-detail-job">Công việc và dự án</h3>
           <dl className={styles.profileFieldList}>

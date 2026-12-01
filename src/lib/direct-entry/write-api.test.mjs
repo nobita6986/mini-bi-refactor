@@ -338,6 +338,8 @@ test("read validates UUID before session and keeps the restricted projection", a
     null,
     "unknown scope_kind still fails closed",
   );
+  assert.equal(projectEntry({ ...projection, cccd_locked: true })?.cccd_locked, true);
+  assert.equal(projectEntry({ ...projection, cccd_locked: "true" }), null);
 
   deps.repository.readEntry = async () => ({
     ok: true,

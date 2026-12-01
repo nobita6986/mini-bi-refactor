@@ -306,12 +306,17 @@ export const resolveNavActorForAppShell = cache(
     const actor = await resolveActorForRequest();
     if (!actor.ok) return null;
     if (actor.actor.worker_account) {
+      const workerAttendanceFlag =
+        process.env.WORKER_PORTAL_ATTENDANCE_ENABLED?.trim().toLowerCase();
       return {
         capabilities: [],
         scopes: [],
         worker_account: {
+          account_state: actor.actor.worker_account.account_state,
           must_change_password: actor.actor.worker_account.must_change_password,
         },
+        workerAttendanceEnabled:
+          workerAttendanceFlag === "true" || workerAttendanceFlag === "1",
       };
     }
     if (actor.actor.partner_account) {

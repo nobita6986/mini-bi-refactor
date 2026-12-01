@@ -17,7 +17,7 @@ const {
 const { isDirectEntryUiEnabled } = await import("../direct-entry/ui-model.ts");
 
 test("CURRENT_NAV_ENTRIES chứa các entry hiện hành trong một registry", () => {
-  assert.equal(CURRENT_NAV_ENTRIES.length, 19, "phải có đúng 19 entries current sau Partner Finance Portal");
+  assert.equal(CURRENT_NAV_ENTRIES.length, 23, "phải có đúng 23 entries current sau Worker Portal");
   const ids = CURRENT_NAV_ENTRIES.map((e) => e.id).sort();
   assert.deepEqual(
     ids,
@@ -40,7 +40,11 @@ test("CURRENT_NAV_ENTRIES chứa các entry hiện hành trong một registry", 
       "salary-advances",
       "work-report-management",
       "work-reports",
+      "worker-account",
+      "worker-attendance",
+      "worker-history",
       "worker-operations",
+      "worker-profile",
     ],
     `got ids: ${ids.join(",")}`
   );
@@ -92,7 +96,17 @@ test("Global IA nav groups enforce Tổng quan → Công việc của tôi → T
   ]);
   assert.deepEqual(
     menu.map((item) => item.type === "entry" ? item.entry.id : `group:${item.id}`),
-    ["dashboard", "group:my-work", "partner-finance", "group:finance", "group:management"],
+    [
+      "dashboard",
+      "group:my-work",
+      "partner-finance",
+      "group:finance",
+      "group:management",
+      "worker-profile",
+      "worker-history",
+      "worker-account",
+      "worker-attendance",
+    ],
   );
   const dashboardOnly = CURRENT_NAV_ENTRIES.filter((entry) => entry.id === "dashboard")
     .map(({ id, label, path, group }) => ({ id, label, path, group }));
@@ -219,6 +233,10 @@ test("Desktop viewport theo feature flag, luôn giữ Dashboard và không có P
       "work-report-management",
       "attendance-report",
       "admin",
+      "worker-profile",
+      "worker-history",
+      "worker-account",
+      "worker-attendance",
     ],
   );
 });
@@ -246,6 +264,10 @@ test("Mobile viewport theo feature flag, luôn giữ Dashboard và không có Pi
       "work-report-management",
       "attendance-report",
       "admin",
+      "worker-profile",
+      "worker-history",
+      "worker-account",
+      "worker-attendance",
     ],
   );
 });
@@ -268,6 +290,10 @@ test("feature flag Direct Entry chỉ mở với giá trị chính xác true", (
     "work-report-management",
     "attendance-report",
     "admin",
+    "worker-profile",
+    "worker-history",
+    "worker-account",
+    "worker-attendance",
   ];
   for (const flag of [undefined, "", "false", "TRUE", "1", " true "]) {
     assert.equal(isDirectEntryUiEnabled(flag), false, String(flag));
@@ -328,6 +354,8 @@ test("registry: mỗi entry có id ổn định, label, path, icon, status, capa
         "salary_advances",
         "partner_vendor",
         "partner_portal",
+        "worker_portal",
+        "worker_attendance",
       ].includes(entry.capability),
       `entry '${entry.id}' capability không hợp lệ: ${entry.capability}`
     );
@@ -402,6 +430,10 @@ test("findEntryByPath('/work-reports') tách biệt 2 trang cá nhân với 5 nh
   assert.equal(findEntryByPath("/partner/change-password")?.id, "partner-profile");
   assert.equal(findEntryByPath("/admin/attendance")?.id, "attendance-report");
   assert.equal(findEntryByPath("/admin/catalog/personnel")?.id, "admin");
+  assert.equal(findEntryByPath("/worker/profile")?.id, "worker-profile");
+  assert.equal(findEntryByPath("/worker/history")?.id, "worker-history");
+  assert.equal(findEntryByPath("/worker/account")?.id, "worker-account");
+  assert.equal(findEntryByPath("/worker/attendance")?.id, "worker-attendance");
 });
 
 test("findEntryByPath('/pipeline-check') trả về undefined (đã retired khỏi navbar)", () => {

@@ -71,7 +71,7 @@ test("login page remains a server page with Suspense around LoginGate", () => {
   // client gate is only responsible for the in-page session check.
   assert.match(loginPage, /export const metadata/);
   assert.match(loginPage, /<Suspense/);
-  assert.match(loginPage, /<LoginGate \/>/);
+  assert.match(loginPage, /<LoginGate\b/);
 });
 
 test("resolveSafeAuthDestination is the single allowlist used by the login gate", () => {

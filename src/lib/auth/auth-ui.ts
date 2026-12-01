@@ -9,6 +9,13 @@ export const SAFE_PARTNER_DESTINATIONS = [
   "/partner/profile",
   "/partner/change-password",
 ] as const;
+export const SAFE_WORKER_DESTINATIONS = [
+  "/worker",
+  "/worker/profile",
+  "/worker/history",
+  "/worker/account",
+  "/worker/attendance",
+] as const;
 
 function extractPathname(next: string | null | undefined): string | null {
   if (typeof next !== "string" || next.length === 0) return null;
@@ -26,6 +33,10 @@ export function resolveSafeAuthDestination(next: string | null | undefined): str
 export type PostLoginActorLike = {
   partner_account?: {
     partner_kind?: string;
+    account_state?: string;
+    must_change_password?: boolean;
+  } | null;
+  worker_account?: {
     account_state?: string;
     must_change_password?: boolean;
   } | null;
@@ -53,16 +64,45 @@ function extractPartnerAccount(input: PostLoginActorInput): PostLoginActorLike["
   return undefined;
 }
 
+function extractWorkerAccount(input: PostLoginActorInput): PostLoginActorLike["worker_account"] {
+  if (!input || typeof input !== "object") return undefined;
+  if ("ok" in input && typeof input.ok === "boolean") {
+    return input.ok ? input.actor?.worker_account : undefined;
+  }
+  if ("actor" in input && input.actor && typeof input.actor === "object") {
+    return input.actor.worker_account;
+  }
+  if ("worker_account" in input) {
+    return input.worker_account;
+  }
+  return undefined;
+}
+
 /**
- * Resolves the safe post-login redirect path for both BI employees and Partner accounts.
- * - BI employees (no `partner_account`): delegates strictly to `resolveSafeAuthDestination`.
+ * Resolves the safe post-login redirect path for BI employees, Partner accounts, and Worker accounts.
+ * - Worker accounts (`worker_account`): allows `SAFE_WORKER_DESTINATIONS` (gating `/worker/attendance`
+ *   behind `options?.workerAttendanceEnabled === true`), defaulting to `/worker/profile`. Never routes to `/dashboard` or `/partner`.
+ * - BI employees (no `partner_account` or `worker_account`): delegates strictly to `resolveSafeAuthDestination`.
  * - VENDOR accounts: allows `SAFE_PARTNER_DESTINATIONS`, defaulting to `/partner/recruitment`.
  * - COLLABORATOR accounts: allows `/partner`, `/partner/profile`, `/partner/change-password`, defaulting to `/partner/profile`.
  */
 export function resolvePostLoginDestination(
   actorProjectionOrResolution: PostLoginActorInput,
   next?: string | null | undefined,
+  options?: { workerAttendanceEnabled?: boolean },
 ): string {
+  const workerAccount = extractWorkerAccount(actorProjectionOrResolution);
+  if (workerAccount) {
+    const path = extractPathname(next);
+    if (path && (SAFE_WORKER_DESTINATIONS as readonly string[]).includes(path)) {
+      if (path === "/worker/attendance" && options?.workerAttendanceEnabled !== true) {
+        return "/worker/profile";
+      }
+      return path;
+    }
+    return "/worker/profile";
+  }
+
   const partnerAccount = extractPartnerAccount(actorProjectionOrResolution);
   if (!partnerAccount) {
     return resolveSafeAuthDestination(next);
@@ -103,6 +143,11 @@ export const AUTH_UI_ERROR_MESSAGES: Readonly<Record<string, string>> = Object.f
   PASSWORD_CHANGE_REQUIRED: "Bạn có thể đổi mật khẩu bất kỳ lúc nào trong phần Hồ sơ của tôi.",
   PARTNER_FORBIDDEN: "Tài khoản của bạn không có quyền truy cập chức năng cổng đối tác này.",
   PARTNER_CODE_CONFLICT: "Mã đối tác bị trùng giữa danh mục Vendor và Cộng tác viên.",
+  WORKER_PORTAL_DISABLED: "Cổng Người lao động hiện chưa được mở.",
+  WORKER_ACCOUNT_NOT_AVAILABLE: "Tài khoản Người lao động hiện chưa sẵn sàng hoặc đã bị tạm khóa.",
+  WORKER_CCCD_INVALID: "Số CCCD không hợp lệ. Vui lòng nhập đúng 12 chữ số.",
+  WORKER_FORBIDDEN: "Tài khoản của bạn không có quyền truy cập cổng Người lao động.",
+  WORKER_PASSWORD_INVALID: "Không được đặt mật khẩu mới trùng mật khẩu khởi tạo mặc định.",
   AUTH_UNAVAILABLE: "Hệ thống xác thực tạm thời không khả dụng.",
   CSRF_REJECTED: "Phiên hoặc yêu cầu không hợp lệ. Vui lòng tải lại trang.",
 });
@@ -114,9 +159,15 @@ export function authUiErrorMessage(code: string): string {
   return AUTH_UI_ERROR_MESSAGES[code] ?? AUTH_UI_ERROR_MESSAGES.AUTH_UNAVAILABLE;
 }
 
-export function authUiLoginErrorMessage(code: string, loginMode: "hrp" | "partner"): string {
+export function authUiLoginErrorMessage(
+  code: string,
+  loginMode: "hrp" | "partner" | "worker",
+): string {
   if (code === "AUTH_INVALID_CREDENTIALS" && loginMode === "partner") {
     return "Mã Vendor/CTV hoặc mật khẩu không đúng.";
+  }
+  if (code === "AUTH_INVALID_CREDENTIALS" && loginMode === "worker") {
+    return "Số CCCD hoặc mật khẩu không đúng.";
   }
   return authUiErrorMessage(code);
 }

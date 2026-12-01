@@ -662,6 +662,9 @@ export const WORKER_ATTENDANCE_RPC_SIGNATURES = Object.freeze([
   "public.worker_attendance_set_photo_legal_hold(uuid, uuid, uuid, boolean, text)",
   "public.worker_attendance_reconciliation_list(uuid, uuid, date, date, text, integer, integer, integer)",
 ]);
+export const WORKER_DIRECTORY_ACCOUNT_ACTIONS_MIGRATION_NAME = "20261201150000_worker_directory_account_actions.sql";
+export const WORKER_DIRECTORY_ACCOUNT_ACTIONS_RPC_SIGNATURE =
+  "public.direct_entry_list_workers_with_account_state(uuid, uuid, text, text, uuid, text, text, integer, text, date, date, text, text)";
 export const HR_BULLETINS_RPC_SIGNATURES = Object.freeze([
   "public.hr_bulletin_list_mobile_feed(uuid, uuid, text, integer, boolean, timestamp with time zone, uuid, integer)",
   "public.hr_bulletin_get_detail(uuid, uuid, uuid, boolean)",
@@ -1040,6 +1043,7 @@ export function buildS0T1CAppliedFlags(appliedMapOrSet) {
     workerAttendanceDot2Applied: has(
       WORKER_ATTENDANCE_MIGRATION_NAME,
     ),
+    workerDirectoryAccountActionsApplied: has(WORKER_DIRECTORY_ACCOUNT_ACTIONS_MIGRATION_NAME),
   };
 }
 
@@ -1129,6 +1133,7 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
     workerAccountProvisioningAuthzApplied = false,
     workerPortalPhase1AccountsAndLinksApplied = false,
     workerAttendanceDot2Applied = false,
+    workerDirectoryAccountActionsApplied = false,
   } = flags ?? {};
 
   const rawBaseAllowlist = extractS0T1CAllowlistSignatures(migrationSql);
@@ -1314,6 +1319,7 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
     ...(workerAttendanceDot2Applied
       ? WORKER_ATTENDANCE_RPC_SIGNATURES
       : []),
+    ...(workerDirectoryAccountActionsApplied ? [WORKER_DIRECTORY_ACCOUNT_ACTIONS_RPC_SIGNATURE] : []),
   ]
     .filter((sig) => !pr28CleanupApplied || !PR28_CLEANUP_RETIRED_RPC_SIGNATURES.includes(sig))
     .filter(

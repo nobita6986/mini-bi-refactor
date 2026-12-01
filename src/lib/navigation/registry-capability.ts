@@ -35,7 +35,8 @@ export type NavPartnerAccountProjection = {
 };
 
 export type NavWorkerAccountProjection = {
-  must_change_password: boolean;
+  account_state?: string;
+  must_change_password?: boolean;
 };
 
 /** Subset các field mà nav cần từ actor projection. */
@@ -57,6 +58,7 @@ export type NavActorProjection = {
   allowed_worker_tabs?: readonly WorkerOperationsTabId[];
   partner_account?: NavPartnerAccountProjection | null;
   worker_account?: NavWorkerAccountProjection | null;
+  workerAttendanceEnabled?: boolean;
 };
 
 function isInternalBiActor(actor: NavActorProjection): boolean {
@@ -612,6 +614,23 @@ const PARTNER_NAV_CAPABILITY_KEYS = new Set([
   "partner_portal",
 ]);
 
+/** Worker Portal predicates: isolated strictly to active worker accounts (voluntary password change). */
+export const workerPortalNavPredicate: NavCapabilityPredicate = (actor) =>
+  Boolean(
+    !actor.partner_account &&
+      actor.worker_account &&
+      actor.worker_account.account_state !== "LOCKED" &&
+      actor.worker_account.account_state !== "PROVISIONING",
+  );
+
+export const workerAttendanceNavPredicate: NavCapabilityPredicate = (actor) =>
+  workerPortalNavPredicate(actor) && actor.workerAttendanceEnabled === true;
+
+const WORKER_NAV_CAPABILITY_KEYS = new Set([
+  "worker_portal",
+  "worker_attendance",
+]);
+
 /** Bảng ánh xạ `entry.capability` metadata → predicate tương ứng. */
 export const NAV_CAPABILITY_PREDICATES: Readonly<Record<string, NavCapabilityPredicate>> = {
   any: () => true,
@@ -637,6 +656,8 @@ export const NAV_CAPABILITY_PREDICATES: Readonly<Record<string, NavCapabilityPre
   workforce_offboarding: workforceOffboardingNavPredicate,
   partner_vendor: partnerVendorNavPredicate,
   partner_portal: partnerPortalNavPredicate,
+  worker_portal: workerPortalNavPredicate,
+  worker_attendance: workerAttendanceNavPredicate,
 };
 
 /** Resolver trung tâm — đảm bảo mỗi entry luôn có predicate. */
@@ -666,13 +687,15 @@ export function decideNavEntryVisibility(input: {
   if (input.actor === null) {
     return input.capabilityKey === "any";
   }
-  // Worker accounts NEVER see BI internal or Partner Portal navigation entries.
-  if (input.actor.worker_account) {
-    return false;
-  }
-  // Partner accounts NEVER see BI internal navigation entries.
+  // Partner accounts NEVER see BI internal or Worker navigation entries.
   if (input.actor.partner_account) {
     if (!PARTNER_NAV_CAPABILITY_KEYS.has(input.capabilityKey)) {
+      return false;
+    }
+  }
+  // Worker accounts NEVER see BI internal or Partner navigation entries.
+  if (input.actor.worker_account) {
+    if (!WORKER_NAV_CAPABILITY_KEYS.has(input.capabilityKey)) {
       return false;
     }
   }

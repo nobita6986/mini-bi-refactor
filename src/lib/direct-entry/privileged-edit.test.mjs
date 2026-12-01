@@ -149,13 +149,17 @@ test("R3: repository classification and API mapping never forward the raw DB mes
     ["42501", "PRIVILEGED_EDIT_DENIED", 403],
     ["40001", "VERSION_CONFLICT", 409],
     ["PT409", "VERSION_CONFLICT", 409],
+    ["PT409", "WORKER_CCCD_LOCKED_BY_ACCOUNT", 409],
     ["22023", "PRIVILEGED_EDIT_INVALID", 400],
     ["23514", "PRIVILEGED_EDIT_INVALID", 400],
     ["P0002", "ENTRY_NOT_FOUND", 404],
     ["XX000", "PRIVILEGED_EDIT_UNAVAILABLE", 500],
   ];
   for (const [pgCode, code, status] of cases) {
-    const classified = classifyPrivilegedEditError({ code: pgCode });
+    const classified = classifyPrivilegedEditError({
+      code: pgCode,
+      ...(code === "WORKER_CCCD_LOCKED_BY_ACCOUNT" ? { message: "WORKER_CCCD_LOCKED_BY_ACCOUNT" } : {}),
+    });
     const deps = dependencies({
       async edit() { return { ok: false, kind: classified.kind, code }; },
     });

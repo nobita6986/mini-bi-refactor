@@ -14,6 +14,11 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { Dialog } from "radix-ui";
 
+import {
+  WORKER_LOCKED_NATIONAL_ID_HINT,
+  WorkerAccountQuickCreate,
+  WorkerAccountResetPasswordDialog,
+} from "@/components/direct-entry/worker-account-provision-control";
 import { WorkerDetailDialog } from "@/components/direct-entry/worker-detail-dialog";
 import { StatusBadge, submissionStateBadgeProps } from "@/components/ui/badge";
 import { buttonClasses } from "@/components/ui/button";
@@ -194,6 +199,8 @@ export function WorkerOperations({
   canExport = false,
   canExportAll = false,
   actor = null,
+  workerPortalEnabled = false,
+  canResetWorkerPassword = false,
 }: {
   /** Server-authorized list of genuinely usable tabs; client never assumes `managed` or `uploader`. */
   allowedTabs?: readonly WorkerOperationsTab[];
@@ -207,6 +214,10 @@ export function WorkerOperations({
   /** Admin/BoD/Kế toán xuat toan bo (all scope): export caps + all scope + (entry_admin|change_review). */
   canExportAll?: boolean;
   actor?: WorkerOperationsActor | null;
+  /** Gates internal NLĐ account provisioning section strictly on `WORKER_PORTAL_ENABLED`. */
+  workerPortalEnabled?: boolean;
+  /** Full Admin only (`entry_admin` + `recruiter_master_manage` + `team_master_manage` @ ALL). */
+  canResetWorkerPassword?: boolean;
 }) {
   const [revokedTabs, setRevokedTabs] = useState<readonly WorkerOperationsTab[]>([]);
   const propAllowedTabs = useMemo(
@@ -273,6 +284,9 @@ export function WorkerOperations({
   const [drawerMode, setDrawerMode] = useState<"proposal" | "correction">("proposal");
   /** W2S1: mot dialog chi tiet NLĐ dung chung cho moi danh sach; khong route thu hai. */
   const [detailRow, setDetailRow] = useState<WorkerDirectoryRow | null>(null);
+  const [resetPasswordRow, setResetPasswordRow] = useState<
+    Pick<WorkerDirectoryRow, "entry_id" | "entry_version" | "display_name"> | null
+  >(null);
   const [busyRequestId, setBusyRequestId] = useState<string | null>(null);
   const [exportOpen, setExportOpen] = useState(false);
   const [quickOffboardingMode, setQuickOffboardingMode] = useState(false);
@@ -286,6 +300,7 @@ export function WorkerOperations({
   /** Radix Dialog khong tu tra focus khi khong dung Dialog.Trigger. */
   const drawerOpenerRef = useRef<HTMLElement | null>(null);
   const detailOpenerRef = useRef<HTMLElement | null>(null);
+  const resetPasswordOpenerRef = useRef<HTMLElement | null>(null);
   const quickOffboardingOpenerRef = useRef<HTMLElement | null>(null);
   const filterId = useId();
   const providerTypeFilterId = useId();
@@ -641,6 +656,31 @@ export function WorkerOperations({
       const next = new Set(current);
       if (next.has(entryId)) next.delete(entryId);
       else next.add(entryId);
+      return next;
+    });
+  }
+
+  function markAccountProvisioned(entryId: string, verifiedLink = false): void {
+    setWorkerPages((pages) => {
+      const next = { ...pages };
+      for (const scope of ["recruited", "managed", "team", "all"] as const) {
+        next[scope] = {
+          ...pages[scope],
+          items: pages[scope].items.map((row) => {
+            if (row.entry_id !== entryId) return row;
+            if (verifiedLink) {
+              return {
+                ...row,
+                worker_account_state: "EXISTS",
+                worker_account_linked: true,
+                can_reset_worker_password: canResetWorkerPassword,
+                cccd_locked: true,
+              };
+            }
+            return row.worker_account_state === "AVAILABLE" ? { ...row, worker_account_state: "EXISTS" } : row;
+          }),
+        };
+      }
       return next;
     });
   }
@@ -1064,6 +1104,12 @@ export function WorkerOperations({
         {workerPage !== null && workerPage.state === "ready" ? (
           <>
             <WorkerTable rows={workerPage.items}
+              workerPortalEnabled={workerPortalEnabled}
+              onAccountProvisioned={markAccountProvisioned}
+              onResetPassword={(row, opener) => {
+                resetPasswordOpenerRef.current = opener;
+                setResetPasswordRow(row);
+              }}
               quickOffboardingMode={quickOffboardingMode}
               selectedQuickOffboardingIds={quickOffboardingIds}
               onToggleQuickOffboarding={toggleQuickOffboardingWorker}
@@ -1141,7 +1187,15 @@ export function WorkerOperations({
         key={detailRow === null ? "none" : detailRow.entry_id}
         row={detailRow}
         openerRef={detailOpenerRef}
+        workerPortalEnabled={workerPortalEnabled}
+        onAccountProvisioned={(entryId) => markAccountProvisioned(entryId, true)}
         onOpenChange={(open) => { if (!open) setDetailRow(null); }}
+      />
+      <WorkerAccountResetPasswordDialog
+        key={resetPasswordRow === null ? "reset-none" : resetPasswordRow.entry_id}
+        row={resetPasswordRow}
+        openerRef={resetPasswordOpenerRef}
+        onOpenChange={(open) => { if (!open) setResetPasswordRow(null); }}
       />
 
       <Dialog.Root open={quickOffboardingOpen}
@@ -1273,10 +1327,16 @@ function SubmissionTable({ submissions }: { submissions: readonly SubmissionRead
 }
 
 function WorkerTable({
-  rows, quickOffboardingMode, selectedQuickOffboardingIds, onToggleQuickOffboarding,
-  onViewDetail, onPropose, onCorrect,
+  rows, workerPortalEnabled, quickOffboardingMode, selectedQuickOffboardingIds, onToggleQuickOffboarding,
+  onViewDetail, onPropose, onCorrect, onAccountProvisioned, onResetPassword,
 }: {
   rows: readonly WorkerDirectoryRow[];
+  workerPortalEnabled: boolean;
+  onAccountProvisioned: (entryId: string, verifiedLink?: boolean) => void;
+  onResetPassword: (
+    row: Pick<WorkerDirectoryRow, "entry_id" | "entry_version" | "display_name">,
+    opener: HTMLElement | null,
+  ) => void;
   quickOffboardingMode: boolean;
   selectedQuickOffboardingIds: ReadonlySet<string>;
   onToggleQuickOffboarding: (entryId: string) => void;
@@ -1361,24 +1421,36 @@ function WorkerTable({
                   {row.labor_type_display}
                 </td>
                 <td className={DATA_TABLE_TD_CLASS + " text-right whitespace-nowrap"} data-card-actions="true">
-                  <RowActionCluster>
-                    <button type="button" className={rowSecondaryBtn}
-                      onClick={(event) => onViewDetail(row, event.currentTarget)}>
-                      Xem chi tiết
-                    </button>
-                    {!canDirectEdit && cta.show ? (
-                      <button type="button" className={rowSoftBtn}
-                        onClick={(event) => onPropose(row, event.currentTarget)}>
-                        Đề xuất thay đổi
+                  <div className="!flex md:!inline-flex w-full md:w-fit !flex-col !flex-nowrap items-stretch gap-1.5 md:ml-auto">
+                    <RowActionCluster className="flex w-full !flex-nowrap items-center gap-1.5">
+                      <button type="button" className={rowSecondaryBtn + " flex-auto"}
+                        onClick={(event) => onViewDetail(row, event.currentTarget)}>
+                        Xem chi tiết
                       </button>
+                      {!canDirectEdit && cta.show ? (
+                        <button type="button" className={rowSoftBtn + " flex-auto"}
+                          onClick={(event) => onPropose(row, event.currentTarget)}>
+                          Đề xuất thay đổi
+                        </button>
+                      ) : null}
+                      {canDirectEdit ? (
+                        <button type="button" className={rowPrimaryBtn + " flex-auto"}
+                          onClick={(event) => onCorrect(row, event.currentTarget)}>
+                          Sửa thông tin
+                        </button>
+                      ) : null}
+                    </RowActionCluster>
+                    {workerPortalEnabled ? (
+                      <div className="flex w-full empty:hidden">
+                        <WorkerAccountQuickCreate
+                          row={row}
+                          className={rowPrimaryBtn + " w-full"}
+                          onCreated={onAccountProvisioned}
+                          onResetPassword={onResetPassword}
+                        />
+                      </div>
                     ) : null}
-                    {canDirectEdit ? (
-                      <button type="button" className={rowPrimaryBtn}
-                        onClick={(event) => onCorrect(row, event.currentTarget)}>
-                        Sửa thông tin
-                      </button>
-                    ) : null}
-                  </RowActionCluster>
+                  </div>
                 </td>
               </tr>
             );
@@ -1416,6 +1488,7 @@ type EntryBaseline = {
   payment: { state: PaymentState; account_number: string | null; bank_id: string | null;
     bank_name: string | null; account_holder_name: string | null } | null;
   fileVersions: Readonly<Partial<Record<DirectEditFileKind, number>>>;
+  cccdLocked: boolean;
 };
 
 async function fetchBaseline(entryId: string): Promise<EntryBaseline | null> {
@@ -1491,6 +1564,7 @@ async function fetchBaseline(entryId: string): Promise<EntryBaseline | null> {
           ? payment.account_holder_name : null,
       },
       fileVersions,
+      cccdLocked: row.cccd_locked === true,
     };
   } catch {
     return null;
@@ -1544,6 +1618,7 @@ function ProposeDrawer({
   );
   // The row has already passed server-side worker view and scope; edits still require the existing action.
   const workerFieldMode = mode === "correction" || target === "WORKER";
+  const cccdLocked = baseline?.cccdLocked === true || row?.cccd_locked === true;
   const nameAvailability = workerNameAvailability({
     proposeChange: mode === "correction" ? true : row?.allowed_actions.propose_change === true,
     hasBaseline: entryForm !== null,
@@ -2281,22 +2356,30 @@ function ProposeDrawer({
                         ) : (
                           <input id={"worker-" + field} className={inputClass}
                             aria-label={WORKER_FIELD_LABELS[field] + " người lao động"}
+                            aria-describedby={field === "national_id" && cccdLocked ? "worker-national_id-locked-hint" : undefined}
                             inputMode={field === "national_id" || field === "phone" ? "numeric" : undefined}
+                            readOnly={field === "national_id" && cccdLocked}
+                            disabled={field === "national_id" && cccdLocked}
                             value={entryForm.workerDetails[field].text}
-                            onChange={(event) => setEntryForm({
-                              ...entryForm,
-                              workerDetails: {
-                                ...entryForm.workerDetails,
-                                [field]: { state: "provided", text: event.target.value },
-                              },
-                            })} />
+                            onChange={(event) => {
+                              if (field === "national_id" && cccdLocked) return;
+                              setEntryForm({
+                                ...entryForm,
+                                workerDetails: {
+                                  ...entryForm.workerDetails,
+                                  [field]: { state: "provided", text: event.target.value },
+                                },
+                              });
+                            }} />
                         )
                       ) : (
                         <div className="grid gap-2 sm:grid-cols-[11rem_1fr]">
                           <select id={"worker-" + field + "-state"} className={inputClass}
                             aria-label={"Trạng thái " + WORKER_FIELD_LABELS[field]}
+                            disabled={field === "national_id" && cccdLocked}
                             value={entryForm.workerDetails[field].state}
                             onChange={(event) => {
+                              if (field === "national_id" && cccdLocked) return;
                               const state = event.target.value as WorkerFieldForm["state"];
                               setEntryForm({
                                 ...entryForm,
@@ -2332,21 +2415,31 @@ function ProposeDrawer({
                           ) : (
                             <input id={"worker-" + field} className={inputClass}
                               aria-label={WORKER_FIELD_LABELS[field] + " người lao động"}
+                              aria-describedby={field === "national_id" && cccdLocked ? "worker-national_id-locked-hint" : undefined}
                               inputMode={field === "national_id" || field === "phone" ? "numeric" : undefined}
                               placeholder={field === "date_of_birth" || field === "national_id_issued_at"
                                 ? "DD/MM/YYYY" : undefined}
-                              disabled={entryForm.workerDetails[field].state !== "provided"}
+                              readOnly={field === "national_id" && cccdLocked}
+                              disabled={entryForm.workerDetails[field].state !== "provided" || (field === "national_id" && cccdLocked)}
                               value={entryForm.workerDetails[field].text}
-                              onChange={(event) => setEntryForm({
-                                ...entryForm,
-                                workerDetails: {
-                                  ...entryForm.workerDetails,
-                                  [field]: { state: "provided", text: event.target.value },
-                                },
-                              })} />
+                              onChange={(event) => {
+                                if (field === "national_id" && cccdLocked) return;
+                                setEntryForm({
+                                  ...entryForm,
+                                  workerDetails: {
+                                    ...entryForm.workerDetails,
+                                    [field]: { state: "provided", text: event.target.value },
+                                  },
+                                });
+                              }} />
                           )}
                         </div>
                       )}
+                      {field === "national_id" && cccdLocked ? (
+                        <p id="worker-national_id-locked-hint" className="text-xs text-muted">
+                          {WORKER_LOCKED_NATIONAL_ID_HINT}
+                        </p>
+                      ) : null}
                     </div>
                   ))}
                 </section>

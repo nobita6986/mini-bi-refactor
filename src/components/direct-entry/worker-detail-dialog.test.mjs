@@ -1,8 +1,15 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { test } from "node:test";
+import Module from "node:module";
+import path from "node:path";
+import { after, beforeEach, test } from "node:test";
+import ts from "typescript";
 
 const dialog = readFileSync(new URL("./worker-detail-dialog.tsx", import.meta.url), "utf8");
+const provisionControlSource = readFileSync(
+  new URL("./worker-account-provision-control.tsx", import.meta.url),
+  "utf8",
+);
 const panel = readFileSync(new URL("./worker-portrait-panel.tsx", import.meta.url), "utf8");
 const stageSlot = readFileSync(new URL("./worker-portrait-stage-slot.tsx", import.meta.url), "utf8");
 const legacyPasteDialog = readFileSync(
@@ -183,4 +190,872 @@ test("W2S1: nội dung người dùng nhìn thấy không dùng thuật ngữ PI
   assert.doesNotMatch(dialog, /ẩn theo quyền truy cập PII/);
   assert.doesNotMatch(stripComments(dialog), /PII/);
   assert.doesNotMatch(stripComments(panel), /PII/);
+  assert.doesNotMatch(stripComments(provisionControlSource), /PII/);
+});
+
+test("NLD Wave 1: WorkerDetailDialog tích hợp WorkerAccountProvisionControl không còn popup/checkbox/photo gate và không lộ mật khẩu/CCCD", () => {
+  assert.match(dialog, /import \{[\s\S]*WorkerAccountProvisionControl[\s\S]*\} from "\.\/worker-account-provision-control"/);
+  assert.match(dialog, /<WorkerAccountProvisionControl/);
+  assert.match(dialog, /entryId=\{detail\.entryId\}/);
+  assert.match(dialog, /entryVersion=\{detail\.entryVersion\}/);
+  assert.match(dialog, /onReloadProfile=\{\(\) => \{ setState\("loading"\); setReloadKey\(\(v\) => v \+ 1\); \}\}/);
+  assert.doesNotMatch(dialog, /@\/lib\/worker-portal\/contract/);
+
+  assert.match(provisionControlSource, /data-testid="worker-account-provision-section"/);
+  assert.match(provisionControlSource, /fetchWorkerProvisionStatus/);
+  assert.match(provisionControlSource, /submitWorkerAccountProvision/);
+  assert.doesNotMatch(provisionControlSource, /FormDialog/);
+  assert.match(provisionControlSource, /StatusBadge/);
+  assert.match(provisionControlSource, /Alert/);
+  assert.match(provisionControlSource, /Button/);
+  assert.match(provisionControlSource, /useNotify/);
+  assert.doesNotMatch(provisionControlSource, /console\.(log|error|warn|debug|info)\(/);
+  assert.doesNotMatch(provisionControlSource, /localStorage|sessionStorage/);
+});
+
+// ---------------------------------------------------------------------------
+// Behavioral tests for WorkerAccountProvisionControl
+// ---------------------------------------------------------------------------
+
+const repoRoot = path.resolve(import.meta.dirname, "../../..");
+const originalModuleLoad = Module._load;
+const originalTsExt = Module._extensions[".ts"];
+const originalTsxExt = Module._extensions[".tsx"];
+const originalFetch = globalThis.fetch;
+
+const notifications = { success: [], error: [], warning: [], info: [] };
+const notifyStub = {
+  success: (item) => notifications.success.push(item),
+  error: (item) => notifications.error.push(item),
+  warning: (item) => notifications.warning.push(item),
+  info: (item) => notifications.info.push(item),
+  dismiss: () => {},
+  clear: () => {},
+};
+
+const stubCache = new Map();
+function stubComponent(name) {
+  if (!stubCache.has(name)) {
+    const component = () => null;
+    Object.defineProperty(component, "name", { value: name });
+    stubCache.set(name, component);
+  }
+  return stubCache.get(name);
+}
+
+let activeHookInstance = null;
+
+function equalDeps(prev, next) {
+  return (
+    Array.isArray(prev) &&
+    Array.isArray(next) &&
+    prev.length === next.length &&
+    prev.every((value, index) => Object.is(value, next[index]))
+  );
+}
+
+const reactShim = {
+  __esModule: true,
+  Fragment: "Fragment",
+  useState(initial) {
+    const instance = activeHookInstance;
+    const index = instance.cursor++;
+    if (!instance.slots[index]) {
+      instance.slots[index] = {
+        value: typeof initial === "function" ? initial() : initial,
+      };
+    }
+    const slot = instance.slots[index];
+    const setter = (next) => {
+      if (instance.unmounted) return;
+      const computed = typeof next === "function" ? next(slot.value) : next;
+      if (!Object.is(computed, slot.value)) {
+        slot.value = computed;
+        instance.dirty = true;
+      }
+    };
+    return [slot.value, setter];
+  },
+  useRef(initial) {
+    const instance = activeHookInstance;
+    const index = instance.cursor++;
+    if (!instance.slots[index]) {
+      instance.slots[index] = { current: initial };
+    }
+    return instance.slots[index];
+  },
+  useMemo(factory, deps) {
+    const instance = activeHookInstance;
+    const index = instance.cursor++;
+    const slot = instance.slots[index];
+    if (!slot || deps === undefined || !equalDeps(slot.deps, deps)) {
+      const value = factory();
+      instance.slots[index] = { deps, value };
+      return value;
+    }
+    return slot.value;
+  },
+  useEffect(effect, deps) {
+    const instance = activeHookInstance;
+    const index = instance.cursor++;
+    const prev = instance.slots[index];
+    if (!prev || deps === undefined || !equalDeps(prev.deps, deps)) {
+      const slot = {
+        deps,
+        cleanup: prev?.cleanup ?? null,
+        setupFn: effect,
+        cleanupRegistered: false,
+      };
+      instance.slots[index] = slot;
+      instance.pendingEffects.push(() => {
+        if (typeof slot.cleanup === "function") {
+          const runCleanup = slot.cleanup;
+          slot.cleanup = null;
+          runCleanup();
+        }
+        if (instance.unmounted) return;
+        const cleanup = slot.setupFn();
+        slot.cleanup = typeof cleanup === "function" ? cleanup : null;
+        if (!slot.cleanupRegistered) {
+          slot.cleanupRegistered = true;
+          instance.cleanups.add(() => {
+            if (typeof slot.cleanup === "function") {
+              const fn = slot.cleanup;
+              slot.cleanup = null;
+              fn();
+            }
+          });
+        }
+      });
+    } else {
+      prev.setupFn = effect;
+    }
+  },
+  useId() {
+    return reactShim.useRef(`wd-id-${activeHookInstance.id}-${activeHookInstance.cursor}`).current;
+  },
+};
+
+function jsx(type, props, key) {
+  return { type, props: props ?? {}, key: key ?? null };
+}
+
+const uiProxyCache = new Map();
+function uiModuleProxy(specifier) {
+  if (!uiProxyCache.has(specifier)) {
+    uiProxyCache.set(
+      specifier,
+      new Proxy(
+        {},
+        {
+          get(_, prop) {
+            if (prop === "__esModule") return true;
+            if (prop === "useNotify") return () => notifyStub;
+            if (prop === "buttonClasses") return () => "button";
+            return stubComponent(String(prop));
+          },
+        },
+      ),
+    );
+  }
+  return uiProxyCache.get(specifier);
+}
+
+const cssProxy = new Proxy({}, { get: (_, prop) => String(prop) });
+
+function installHarness() {
+  Module._load = function patchedLoad(request, parent, isMain) {
+    if (request === "react") return reactShim;
+    if (request === "react/jsx-runtime") return { jsx, jsxs: jsx, Fragment: "Fragment" };
+    if (request === "server-only") return {};
+    if (request === "lucide-react") return uiModuleProxy("lucide-react");
+    if (request === "radix-ui") return { Dialog: uiModuleProxy("radix-ui") };
+    if (request.endsWith(".css")) return cssProxy;
+    if (request.startsWith("@/components/ui/")) return uiModuleProxy(request);
+    if (request.startsWith("@/")) {
+      const resolved = path.join(repoRoot, "src", request.slice(2));
+      return originalModuleLoad.call(this, resolved, parent, isMain);
+    }
+    return originalModuleLoad.call(this, request, parent, isMain);
+  };
+
+  for (const ext of [".ts", ".tsx"]) {
+    Module._extensions[ext] = (mod, filename) => {
+      const source = readFileSync(filename, "utf8");
+      const compiled = ts.transpileModule(source, {
+        fileName: filename,
+        compilerOptions: {
+          module: ts.ModuleKind.CommonJS,
+          target: ts.ScriptTarget.ES2022,
+          jsx: ts.JsxEmit.ReactJSX,
+          esModuleInterop: true,
+          allowImportingTsExtensions: true,
+        },
+      });
+      mod._compile(compiled.outputText, filename);
+    };
+  }
+}
+
+function restoreHarness() {
+  Module._load = originalModuleLoad;
+  Module._extensions[".ts"] = originalTsExt;
+  Module._extensions[".tsx"] = originalTsxExt;
+  globalThis.fetch = originalFetch;
+}
+
+installHarness();
+const {
+  WorkerAccountProvisionControl,
+  WorkerAccountQuickCreate,
+  WorkerAccountResetPasswordDialog,
+} = Module.createRequire(
+  path.join(repoRoot, "package.json"),
+)("./src/components/direct-entry/worker-account-provision-control.tsx");
+const { WORKER_PORTAL_UI_FIXTURES } = Module.createRequire(
+  path.join(repoRoot, "package.json"),
+)("./src/lib/worker-portal/fixtures.ts");
+
+let nextInstanceId = 1;
+const activeMounts = new Set();
+
+function mount(Component, initialProps) {
+  const instance = {
+    id: nextInstanceId++,
+    props: initialProps,
+    slots: [],
+    cursor: 0,
+    dirty: true,
+    unmounted: false,
+    pendingEffects: [],
+    cleanups: new Set(),
+    tree: null,
+  };
+
+  function renderOnce() {
+    if (instance.unmounted) return;
+    instance.cursor = 0;
+    instance.dirty = false;
+    const prev = activeHookInstance;
+    activeHookInstance = instance;
+    try {
+      instance.tree = Component(instance.props);
+    } finally {
+      activeHookInstance = prev;
+    }
+  }
+
+  function runEffects() {
+    let guard = 0;
+    while (!instance.unmounted && guard++ < 40) {
+      if (instance.dirty) renderOnce();
+      const effects = instance.pendingEffects.splice(0);
+      if (effects.length === 0) break;
+      for (const eff of effects) eff();
+    }
+    if (instance.dirty && !instance.unmounted) renderOnce();
+  }
+
+  const handle = {
+    get tree() {
+      return instance.tree;
+    },
+    async flush() {
+      for (let i = 0; i < 6; i += 1) {
+        runEffects();
+        await new Promise((r) => setImmediate(r));
+        runEffects();
+      }
+    },
+    unmount() {
+      if (instance.unmounted) return;
+      instance.unmounted = true;
+      activeMounts.delete(handle);
+      for (const cleanup of [...instance.cleanups]) cleanup();
+      instance.cleanups.clear();
+    },
+  };
+
+  activeMounts.add(handle);
+  runEffects();
+  return handle;
+}
+
+function collectNodes(node, out = []) {
+  if (node == null || typeof node === "boolean" || typeof node === "string" || typeof node === "number") {
+    return out;
+  }
+  if (Array.isArray(node)) {
+    for (const item of node) collectNodes(item, out);
+    return out;
+  }
+  if (typeof node === "object" && "type" in node) {
+    out.push(node);
+    const props = node.props ?? {};
+    for (const value of Object.values(props)) {
+      if (Array.isArray(value) || (typeof value === "object" && value !== null)) {
+        collectNodes(value, out);
+      }
+    }
+  }
+  return out;
+}
+
+function textOf(node) {
+  if (node == null || typeof node === "boolean") return "";
+  if (typeof node === "string" || typeof node === "number") return String(node);
+  if (Array.isArray(node)) return node.map(textOf).join("");
+  if (typeof node === "object" && "props" in node) {
+    return [node.props?.title, node.props?.description, node.props?.children]
+      .filter((v) => v !== undefined && v !== null)
+      .map(textOf)
+      .join(" ");
+  }
+  return "";
+}
+
+function baseProps(overrides = {}) {
+  return {
+    entryId: WORKER_PORTAL_UI_FIXTURES.statusNotCreated.entry_id,
+    entryVersion: WORKER_PORTAL_UI_FIXTURES.statusNotCreated.entry_version,
+    onReloadProfile: () => {},
+    ...overrides,
+  };
+}
+
+beforeEach(() => {
+  notifications.success.length = 0;
+  notifications.error.length = 0;
+  notifications.warning.length = 0;
+  notifications.info.length = 0;
+});
+
+after(() => {
+  for (const handle of [...activeMounts]) handle.unmount();
+  restoreHarness();
+});
+
+test("NLD Wave 1: không còn FormDialog xác minh, không checkbox, không ô nhập lại CCCD, không điều kiện ảnh", () => {
+  const controlSrc = readFileSync(
+    path.join(repoRoot, "src/components/direct-entry/worker-account-provision-control.tsx"),
+    "utf8",
+  );
+  assert.doesNotMatch(controlSrc, /FormDialog/);
+  assert.doesNotMatch(controlSrc, /type="checkbox"|type:\s*"checkbox"/);
+  assert.doesNotMatch(controlSrc, /Đã đối chiếu đúng CCCD/);
+  assert.doesNotMatch(controlSrc, /cccdVerified/);
+  assert.doesNotMatch(controlSrc, /has_portrait|cccd_photo/i);
+});
+
+test("NLĐ: nút cấp tài khoản tại danh sách dùng đúng hồ sơ và khóa khi thiếu CCCD", async () => {
+  const requests = [];
+  const created = [];
+  globalThis.fetch = async (url, init) => {
+    requests.push({ url, method: init.method, body: JSON.parse(init.body) });
+    return Response.json({ ok: true, provision: WORKER_PORTAL_UI_FIXTURES.provisionSuccessNew });
+  };
+  const props = {
+    row: { entry_id: baseProps().entryId, entry_version: 3, display_name: "Hồ sơ thử" },
+    className: "",
+    onCreated: (entryId, verifiedLink) => created.push({ entryId, verifiedLink }),
+  };
+  const missing = mount(WorkerAccountQuickCreate, {
+    ...props, row: { ...props.row, worker_account_state: "MISSING_CCCD" },
+  });
+  assert.equal(textOf(missing.tree), "Thiếu CCCD");
+  assert.equal(missing.tree.props.disabled, true);
+  missing.tree.props.onClick();
+  assert.equal(requests.length, 0);
+  missing.unmount();
+
+  const ready = mount(WorkerAccountQuickCreate, {
+    ...props, row: { ...props.row, worker_account_state: "AVAILABLE" },
+  });
+  assert.equal(textOf(ready.tree.props.children), "Tạo tài khoản đăng nhập");
+  assert.equal(ready.tree.props.disabled, false);
+  ready.tree.props.onClick();
+  await ready.flush();
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].url, `/api/direct-entry/entries/${props.row.entry_id}/worker-account/provision`);
+  assert.equal(requests[0].method, "POST");
+  assert.equal(requests[0].body.expected_entry_version, 3);
+  assert.equal(Object.hasOwn(requests[0].body, "cccd_confirmed"), false);
+  assert.deepEqual(created, [{ entryId: props.row.entry_id, verifiedLink: true }]);
+  ready.unmount();
+});
+
+test("NLD Wave 1: endpoint trả disabled (404 / tắt cờ) thì ẩn sạch mà không gây lỗi", async () => {
+  globalThis.fetch = async () =>
+    Response.json({ ok: false, code: "NOT_FOUND" }, { status: 404 });
+
+  const handle = mount(WorkerAccountProvisionControl, baseProps());
+  await handle.flush();
+  assert.equal(handle.tree, null);
+  handle.unmount();
+});
+
+test("NLD Wave 1: bấm thẳng Tạo tài khoản NLĐ gửi POST hợp đồng T1A và hiện hướng dẫn bàn giao không lộ mật khẩu/CCCD", async () => {
+  const statusNotCreated = WORKER_PORTAL_UI_FIXTURES.statusNotCreated;
+  const requests = [];
+  const syntheticLeakedPass = "SYNTHETIC_LEAKED_INIT_PW";
+  const syntheticRawCccd = "001204001234";
+  let currentStatus = statusNotCreated;
+
+  globalThis.fetch = async (url, init) => {
+    requests.push({
+      url,
+      method: init?.method,
+      headers: init?.headers,
+      body: init?.body ? JSON.parse(init.body) : null,
+    });
+    if (init?.method === "GET") {
+      return Response.json({ ok: true, status: currentStatus }, { status: 200 });
+    }
+    currentStatus = WORKER_PORTAL_UI_FIXTURES.statusAlreadyLinked;
+    return Response.json(
+      {
+        ok: true,
+        provision: {
+          ...WORKER_PORTAL_UI_FIXTURES.provisionSuccessNew,
+          default_password: syntheticLeakedPass,
+          raw_cccd: syntheticRawCccd,
+        },
+      },
+      { status: 200 },
+    );
+  };
+
+  const handle = mount(WorkerAccountProvisionControl, baseProps());
+  await handle.flush();
+
+  const initialText = textOf(handle.tree);
+  assert.match(initialText, /Chưa cấp tài khoản/);
+  assert.match(initialText, /\*\*\*\*\*\*\*\*0123/);
+  assert.match(initialText, /thiếu ảnh/i);
+  assert.equal(
+    collectNodes(handle.tree).find((n) => n.type === "input"),
+    undefined,
+    "Không được có ô input/checkbox nào",
+  );
+
+  const provisionBtn = collectNodes(handle.tree).find(
+    (n) => textOf(n).includes("Tạo tài khoản NLĐ") && typeof n.props.onClick === "function",
+  );
+  assert.ok(provisionBtn, "Phải có nút Tạo tài khoản NLĐ bấm trực tiếp");
+  assert.equal(Boolean(provisionBtn.props.disabled), false);
+
+  // Direct single-click provision (no modal popup)
+  await provisionBtn.props.onClick();
+  await handle.flush();
+
+  assert.ok(requests.length >= 2);
+  const postReq = requests.find((r) => r.method === "POST");
+  assert.ok(postReq);
+  assert.equal(
+    postReq.url,
+    `/api/direct-entry/entries/${encodeURIComponent(statusNotCreated.entry_id)}/worker-account/provision`,
+  );
+  assert.equal(postReq.body.expected_entry_version, statusNotCreated.entry_version);
+  assert.equal("cccd_confirmed" in postReq.body, false);
+  assert.equal(postReq.body.reason, null);
+  assert.ok(
+    typeof postReq.body.idempotency_key === "string" && postReq.body.idempotency_key.length > 0,
+  );
+
+  const renderedText = textOf(handle.tree);
+  assert.match(renderedText, /Đã tạo tài khoản Cổng NLĐ thành công/);
+  assert.match(renderedText, /\/login/);
+  assert.match(renderedText, /NLĐ/);
+  assert.match(renderedText, /12 số CCCD/);
+  assert.match(renderedText, /số\s*0\s*đầu/i);
+  assert.match(renderedText, /Tài khoản/);
+  assert.equal(renderedText.includes(syntheticLeakedPass), false);
+  assert.equal(renderedText.includes(syntheticRawCccd), false);
+  assert.equal(notifications.success.length, 1);
+
+  handle.unmount();
+});
+
+test("NLD Wave 1: 409 WORKER_PROFILE_CHANGED hiển thị current_version và nút Tải lại hồ sơ", async () => {
+  let reloaded = false;
+  globalThis.fetch = async (_url, init) => {
+    if (init?.method === "GET") {
+      return Response.json(
+        { ok: true, status: WORKER_PORTAL_UI_FIXTURES.statusNotCreated },
+        { status: 200 },
+      );
+    }
+    return Response.json(
+      { ok: false, code: "WORKER_PROFILE_CHANGED", current_version: 5 },
+      { status: 409 },
+    );
+  };
+
+  const handle = mount(
+    WorkerAccountProvisionControl,
+    baseProps({
+      onReloadProfile: () => {
+        reloaded = true;
+      },
+    }),
+  );
+  await handle.flush();
+
+  const provisionBtn = collectNodes(handle.tree).find(
+    (n) => textOf(n).includes("Tạo tài khoản NLĐ") && typeof n.props?.onClick === "function",
+  );
+  await provisionBtn.props.onClick();
+  await handle.flush();
+
+  const text = textOf(handle.tree);
+  assert.match(text, /Hồ sơ vừa thay đổi trong lúc xem/);
+  assert.match(text, /v5/);
+
+  const reloadBtn = collectNodes(handle.tree).find(
+    (n) => textOf(n).includes("Tải lại hồ sơ") && typeof n.props.onClick === "function",
+  );
+  assert.ok(reloadBtn, "Phải có nút Tải lại hồ sơ");
+  reloadBtn.props.onClick();
+  await handle.flush();
+  assert.equal(reloaded, true);
+
+  handle.unmount();
+});
+
+test("NLD Wave 1: ALREADY_CREATED (đã gắn đợt / chưa gắn đợt / đã khóa) hiển thị đúng trạng thái", async () => {
+  // Linked to ACTIVE account
+  globalThis.fetch = async () =>
+    Response.json(
+      { ok: true, status: WORKER_PORTAL_UI_FIXTURES.statusAlreadyLinked },
+      { status: 200 },
+    );
+  let handle = mount(WorkerAccountProvisionControl, baseProps());
+  await handle.flush();
+  let text = textOf(handle.tree);
+  assert.match(text, /Đã có tài khoản & đã gắn đợt/);
+  assert.match(text, /\*\*\*\*\*\*\*\*0456/);
+  assert.equal(
+    collectNodes(handle.tree).find((n) => textOf(n).includes("Tạo tài khoản NLĐ")),
+    undefined,
+  );
+  handle.unmount();
+
+  // Existing ACTIVE account, new unlinked episode -> direct button 'Gắn đợt này vào tài khoản NLĐ'
+  globalThis.fetch = async (_url, init) => {
+    if (init?.method === "GET") {
+      return Response.json(
+        { ok: true, status: WORKER_PORTAL_UI_FIXTURES.statusAlreadyCreatedUnlinked },
+        { status: 200 },
+      );
+    }
+    return Response.json(
+      {
+        ok: true,
+        provision: WORKER_PORTAL_UI_FIXTURES.provisionSuccessLinkedExisting,
+      },
+      { status: 200 },
+    );
+  };
+  handle = mount(WorkerAccountProvisionControl, baseProps());
+  await handle.flush();
+  const linkBtn = collectNodes(handle.tree).find(
+    (n) =>
+      textOf(n).includes("Gắn đợt này vào tài khoản NLĐ") &&
+      typeof n.props.onClick === "function",
+  );
+  assert.ok(linkBtn);
+  await linkBtn.props.onClick();
+  await handle.flush();
+  assert.match(textOf(handle.tree), /Đã gắn đợt làm việc vào tài khoản NLĐ/);
+  handle.unmount();
+
+  // LOCKED account
+  globalThis.fetch = async () =>
+    Response.json(
+      {
+        ok: true,
+        status: {
+          ...WORKER_PORTAL_UI_FIXTURES.statusAlreadyLinked,
+          existing_account: {
+            ...WORKER_PORTAL_UI_FIXTURES.statusAlreadyLinked.existing_account,
+            account_state: "LOCKED",
+            lock_reason: "Khóa theo yêu cầu đối soát",
+          },
+        },
+      },
+      { status: 200 },
+    );
+  handle = mount(WorkerAccountProvisionControl, baseProps());
+  await handle.flush();
+  text = textOf(handle.tree);
+  assert.match(text, /Đã khóa/);
+  assert.match(text, /Khóa theo yêu cầu đối soát/);
+  handle.unmount();
+});
+
+test("NLD Wave 1: thiếu CCCD hợp lệ và NEEDS_RECONCILIATION không cho tạo tài khoản", async () => {
+  globalThis.fetch = async () =>
+    Response.json(
+      { ok: true, status: WORKER_PORTAL_UI_FIXTURES.statusMissingCccd },
+      { status: 200 },
+    );
+  let handle = mount(WorkerAccountProvisionControl, baseProps());
+  await handle.flush();
+  assert.match(textOf(handle.tree), /Thiếu CCCD hợp lệ/);
+  assert.equal(
+    collectNodes(handle.tree).find((n) => textOf(n).includes("Tạo tài khoản NLĐ")),
+    undefined,
+  );
+  handle.unmount();
+
+  globalThis.fetch = async () =>
+    Response.json(
+      { ok: true, status: WORKER_PORTAL_UI_FIXTURES.statusNeedsReconciliation },
+      { status: 200 },
+    );
+  handle = mount(WorkerAccountProvisionControl, baseProps());
+  await handle.flush();
+  const conflictText = textOf(handle.tree);
+  assert.match(conflictText, /Cần đối soát hồ sơ/);
+  assert.match(conflictText, /họ và tên đang khác với hồ sơ khác/i);
+  assert.equal(
+    collectNodes(handle.tree).find((n) => textOf(n).includes("Tạo tài khoản NLĐ")),
+    undefined,
+  );
+  handle.unmount();
+});
+
+test("NLD Wave 1: thiếu quyền (can_provision=false & HTTP 403) và 401 session_expired hiển thị đúng", async () => {
+  globalThis.fetch = async () =>
+    Response.json(
+      { ok: true, status: WORKER_PORTAL_UI_FIXTURES.statusForbiddenViewer },
+      { status: 200 },
+    );
+  let handle = mount(WorkerAccountProvisionControl, baseProps());
+  await handle.flush();
+  assert.match(textOf(handle.tree), /không đủ quyền tạo tài khoản NLĐ/i);
+  assert.equal(
+    collectNodes(handle.tree).find((n) => textOf(n).includes("Tạo tài khoản NLĐ")),
+    undefined,
+  );
+  handle.unmount();
+
+  globalThis.fetch = async () =>
+    Response.json({ ok: false, code: "DIRECT_ENTRY_FORBIDDEN" }, { status: 403 });
+  handle = mount(WorkerAccountProvisionControl, baseProps());
+  await handle.flush();
+  assert.match(textOf(handle.tree), /Không đủ quyền thao tác tài khoản NLĐ/i);
+  handle.unmount();
+
+  globalThis.fetch = async () =>
+    Response.json({ ok: false, code: "UNAUTHENTICATED" }, { status: 401 });
+  handle = mount(WorkerAccountProvisionControl, baseProps());
+  await handle.flush();
+  assert.match(textOf(handle.tree), /Phiên đăng nhập đã hết hạn/i);
+  handle.unmount();
+});
+
+test("NLD Wave 1: tắt WORKER_PORTAL_ENABLED ẩn hoàn toàn thao tác tạo tài khoản ở hồ sơ nội bộ (fail-closed)", async () => {
+  assert.match(
+    workersPage,
+    /import\s*\{\s*isWorkerPortalEnabled\s*\}\s*from\s*"@\/lib\/worker-portal\/feature-flags"/,
+  );
+  assert.match(workersPage, /isWorkerPortalEnabled\(process\.env\.WORKER_PORTAL_ENABLED\)/);
+  assert.match(workersPage, /workerPortalEnabled=\{workerPortalEnabled\}/);
+  assert.match(operations, /workerPortalEnabled\s*=\s*false/);
+  assert.match(operations, /workerPortalEnabled=\{workerPortalEnabled\}/);
+  assert.match(dialog, /workerPortalEnabled\s*=\s*false/);
+  assert.match(dialog, /workerPortalEnabled\s*\?\s*\(\s*<WorkerAccountProvisionControl/);
+
+  // Fail-closed fallback khi API trả 404 disabled: control ẩn sạch (trả null)
+  globalThis.fetch = async () =>
+    Response.json({ ok: false, code: "NOT_FOUND" }, { status: 404 });
+  const handle = mount(WorkerAccountProvisionControl, baseProps());
+  await handle.flush();
+  assert.equal(textOf(handle.tree).trim(), "");
+  handle.unmount();
+});
+
+test("NLĐ: cột Thao tác ẩn Đã có tài khoản, hiện Đặt lại mật khẩu cho Full Admin và giữ nút tạo trong Xem chi tiết", () => {
+  const row = {
+    entry_id: baseProps().entryId,
+    entry_version: 5,
+    display_name: "Nguyễn Văn A",
+    worker_account_state: "EXISTS",
+  };
+  const nonAdmin = mount(WorkerAccountQuickCreate, {
+    row: { ...row, can_reset_worker_password: false },
+    className: "btn",
+    onCreated: () => {},
+  });
+  assert.equal(nonAdmin.tree, null);
+  nonAdmin.unmount();
+
+  const unlinked = mount(WorkerAccountQuickCreate, {
+    row,
+    className: "btn",
+    onCreated: () => {},
+  });
+  assert.equal(unlinked.tree, null);
+  unlinked.unmount();
+
+  let clickedOpener = null;
+  let clickedRow = null;
+  const admin = mount(WorkerAccountQuickCreate, {
+    row: { ...row, can_reset_worker_password: true },
+    className: "btn",
+    onCreated: () => {},
+    onResetPassword: (r, opener) => {
+      clickedRow = r;
+      clickedOpener = opener;
+    },
+  });
+  assert.equal(textOf(admin.tree), "Đặt lại mật khẩu");
+  assert.equal(admin.tree.props["data-account-action"], "reset-password");
+  const fakeOpener = { isConnected: true };
+  admin.tree.props.onClick({ currentTarget: fakeOpener });
+  assert.equal(clickedRow?.entry_id, row.entry_id);
+  assert.equal(clickedOpener, fakeOpener);
+  admin.unmount();
+
+  const quickCreateSlice = provisionControlSource.slice(
+    provisionControlSource.indexOf("export function WorkerAccountQuickCreate"),
+    provisionControlSource.indexOf("export function WorkerAccountResetPasswordDialog"),
+  );
+  assert.ok(quickCreateSlice.length > 0);
+  assert.doesNotMatch(quickCreateSlice, /Đã có tài khoản/);
+  assert.match(dialog, /<WorkerAccountProvisionControl/);
+  assert.match(operations, /canResetWorkerPassword/);
+  assert.match(operations, /cccd_locked === true/);
+  assert.match(operations, /WORKER_LOCKED_NATIONAL_ID_HINT/);
+  assert.match(provisionControlSource, /CCCD là tên đăng nhập tài khoản NLĐ/);
+});
+
+test("NLĐ: WorkerAccountResetPasswordDialog tải chi tiết lười, chặn hồ sơ chưa gắn, giữ idempotency_key qua 409/lỗi mạng và đặt lại thành công", async () => {
+  const row = {
+    entry_id: baseProps().entryId,
+    entry_version: 5,
+    display_name: "Nguyễn Văn Reset",
+  };
+
+  // 1) Ho so da co tai khoan nhung CHUA gan link VERIFIED voi entry -> khong hien form dat lai mat khau
+  globalThis.fetch = async (url) => {
+    assert.equal(url, `/api/direct-entry/entries/${row.entry_id}/worker-account`);
+    return Response.json(
+      { ok: true, status: WORKER_PORTAL_UI_FIXTURES.statusAlreadyCreatedUnlinked },
+      { status: 200 },
+    );
+  };
+  const unlinked = mount(WorkerAccountResetPasswordDialog, {
+    row,
+    onOpenChange: () => {},
+  });
+  await unlinked.flush();
+  assert.match(textOf(unlinked.tree), /Hồ sơ chưa gắn tài khoản NLĐ xác minh/);
+  assert.equal(
+    collectNodes(unlinked.tree).find((n) => n.type === "form"),
+    undefined,
+  );
+  unlinked.unmount();
+
+  // 2) Da gan tai khoan VERIFIED -> validation < 8 ky tu, 409 indeterminate giu nguyen idempotency_key,
+  //    network_error giu nguyen idempotency_key, retry 200 thanh cong & dong dialog.
+  const statusFixture = WORKER_PORTAL_UI_FIXTURES.statusAlreadyLinked;
+  const resetAccountId = statusFixture.existing_account.worker_account_id;
+  const postedResetBodies = [];
+  let resetStep = 0;
+
+  globalThis.fetch = async (url, init) => {
+    if (url === `/api/direct-entry/entries/${row.entry_id}/worker-account`) {
+      return Response.json({ ok: true, status: statusFixture }, { status: 200 });
+    }
+    if (url === `/api/admin/worker-accounts/${resetAccountId}/reset-password`) {
+      assert.equal(init.method, "POST");
+      const parsedBody = JSON.parse(init.body);
+      postedResetBodies.push(parsedBody);
+      resetStep += 1;
+      if (resetStep === 1) {
+        return Response.json(
+          { ok: false, code: "WORKER_PROVISION_INDETERMINATE", message: "pending" },
+          { status: 409 },
+        );
+      }
+      if (resetStep === 2) {
+        throw new Error("socket hang up");
+      }
+      return Response.json(
+        {
+          ok: true,
+          replayed: true,
+          reset: {
+            worker_account_id: resetAccountId,
+            app_user_id: "88000000-0000-4000-8000-000000000001",
+            cccd_masked: statusFixture.existing_account.cccd_masked,
+            cccd_last4: statusFixture.existing_account.cccd_last4,
+            account_state: "ACTIVE",
+            session_revoked_before: "2026-12-01T15:30:00Z",
+            version: 2,
+          },
+        },
+        { status: 200 },
+      );
+    }
+    throw new Error(`Unexpected fetch URL: ${url}`);
+  };
+
+  let closed = false;
+  let successEntryId = null;
+  const handle = mount(WorkerAccountResetPasswordDialog, {
+    row,
+    onSuccess: (id) => {
+      successEntryId = id;
+    },
+    onOpenChange: (open) => {
+      if (!open) closed = true;
+    },
+  });
+  await handle.flush();
+
+  const inputs = () => collectNodes(handle.tree).filter((n) => n.type === "input");
+  const form = () => collectNodes(handle.tree).find((n) => n.type === "form");
+  assert.equal(inputs().length, 2);
+
+  // Client validation: < 8 chars
+  inputs()[0].props.onChange({ target: { value: "short" } });
+  inputs()[1].props.onChange({ target: { value: "short" } });
+  await handle.flush();
+  await form().props.onSubmit({ preventDefault: () => {} });
+  await handle.flush();
+  assert.equal(postedResetBodies.length, 0);
+  assert.match(textOf(handle.tree), /ít nhất 8 ký tự/i);
+
+  // Valid passwords -> 1st attempt gets 409 WORKER_PROVISION_INDETERMINATE
+  inputs()[0].props.onChange({ target: { value: "MatKhauMoi@2026" } });
+  inputs()[1].props.onChange({ target: { value: "MatKhauMoi@2026" } });
+  await handle.flush();
+  await form().props.onSubmit({ preventDefault: () => {} });
+  await handle.flush();
+  assert.equal(postedResetBodies.length, 1);
+  assert.ok(
+    collectNodes(handle.tree).find(
+      (n) => n.props?.["data-testid"] === "worker-reset-indeterminate",
+    ),
+  );
+
+  // 2nd attempt gets network_error -> retains SAME idempotency_key
+  await form().props.onSubmit({ preventDefault: () => {} });
+  await handle.flush();
+  assert.equal(postedResetBodies.length, 2);
+  assert.equal(postedResetBodies[1].idempotency_key, postedResetBodies[0].idempotency_key);
+
+  // 3rd attempt returns 200 replayed: true -> closes dialog with revocation toast
+  await form().props.onSubmit({ preventDefault: () => {} });
+  await handle.flush();
+  assert.equal(postedResetBodies.length, 3);
+  assert.equal(postedResetBodies[2].idempotency_key, postedResetBodies[0].idempotency_key);
+  assert.equal(successEntryId, row.entry_id);
+  assert.equal(closed, true);
+  assert.equal(notifications.success.length, 1);
+  assert.match(notifications.success[0].title, /thu hồi phiên đăng nhập cũ/);
+  handle.unmount();
 });
