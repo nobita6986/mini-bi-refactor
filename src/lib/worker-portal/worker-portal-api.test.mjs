@@ -807,6 +807,7 @@ test("5. 4-way isolation, WORKER_PORTAL_ENABLED gating & T1C resolveWorkerPortal
   );
   assert.equal(wDetail.status, 200);
   const wDetailJson = await wDetail.json();
+  assert.equal(wDetailJson.episode.team_name, null);
   assert.equal(wDetailJson.episode.address_masked, "***, Hà Nội");
   assert.equal(wDetailJson.episode.phone_masked, "******0123");
   assert.equal(wDetailJson.episode.employment_status, "ON");

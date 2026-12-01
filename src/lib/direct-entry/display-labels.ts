@@ -43,5 +43,7 @@ export function genderUiLabel(gender: string | null | undefined): string {
   if (gender === null || gender === undefined) return "";
   const key = gender.trim().toUpperCase();
   if (key === "") return "";
-  return GENDER_UI_LABELS[key as GenderUiCode] ?? GENDER_UI_FALLBACK;
+  return GENDER_UI_LABELS[key as GenderUiCode] ??
+    Object.values(GENDER_UI_LABELS).find((label) => label.toUpperCase() === key) ??
+    GENDER_UI_FALLBACK;
 }

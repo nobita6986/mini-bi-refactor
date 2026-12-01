@@ -796,5 +796,5 @@ export async function handleWorkerPortalGetEpisodeDetail(
   if (!outcome.ok) {
     return workerFail(outcome.code, undefined, outcome.details);
   }
-  return workerOk({ episode: outcome.data });
+  return workerOk({ episode: { ...outcome.data, team_name: null } });
 }

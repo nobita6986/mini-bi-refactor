@@ -255,15 +255,14 @@ describe("WorkerProfileView read-only profile & state transitions", () => {
       createElement(WorkerProfileView, { initialState: state }),
     );
 
-    assert.match(html, /Chỉ đọc/);
-    assert.match(html, /Hồ sơ chỉ đọc/);
-    assert.match(html, /liên hệ quản lý dự án hoặc bộ phận nhân sự/i);
+    assert.doesNotMatch(html, /chỉ đọc|Thông tin hồ sơ được đồng bộ/i);
+    assert.doesNotMatch(html, /Đội \/ Nhóm|Đội Tuyển dụng Miền Bắc/);
     assert.doesNotMatch(html, /<input\b|<textarea\b|<select\b/i);
 
     assert.match(html, /Nguyễn Văn An/);
     assert.match(html, /hrp-2026-000101/);
     assert.match(html, /\*\*\*\*\*\*\*\*0123/);
-    assert.match(html, /Nam/);
+    assert.match(html, />Giới tính<\/dt><dd[^>]*>Nam<\/dd>/);
     assert.match(html, /20\/05\/1995/);
     assert.match(html, /\*\*\*\*\*\*4567/);
     assert.match(html, /Đang làm việc/);
@@ -272,6 +271,20 @@ describe("WorkerProfileView read-only profile & state transitions", () => {
     assert.match(html, /01\/10\/2026/);
     assert.match(html, /Chính thức/);
     assert.match(html, /Xã Bá Hiến, Huyện Bình Xuyên, Vĩnh Phúc/);
+  });
+
+  it("renders stored gender codes in Vietnamese", () => {
+    for (const [gender, label] of [["MALE", "Nam"], ["FEMALE", "Nữ"], ["OTHER", "Khác"]]) {
+      const detail = { ...WORKER_PORTAL_UI_FIXTURES.portalEpisodeDetail, gender };
+      const state = resolveWorkerProfileLoadState(
+        { ok: true, data: WORKER_PORTAL_UI_FIXTURES.portalProfile },
+        { ok: true, data: WORKER_PORTAL_UI_FIXTURES.portalEpisodes },
+        { ok: true, data: detail },
+      );
+      const html = renderToStaticMarkup(createElement(WorkerProfileView, { initialState: state }));
+      assert.match(html, new RegExp(`>Giới tính</dt><dd[^>]*>${label}</dd>`));
+      assert.doesNotMatch(html, new RegExp(`>${gender}<`));
+    }
   });
 
   it("handles loading, empty, network_error, session_expired, and forbidden states cleanly", () => {
