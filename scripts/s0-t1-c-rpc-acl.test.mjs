@@ -155,6 +155,8 @@ import {
   WORKER_ACCOUNT_PROVISIONING_AUTHZ_RPC_SIGNATURES,
   WORKER_PORTAL_PHASE1_ACCOUNTS_AND_LINKS_MIGRATION_NAME,
   WORKER_PORTAL_PHASE1_ACCOUNTS_AND_LINKS_RPC_SIGNATURES,
+  WORKER_ATTENDANCE_MIGRATION_NAME,
+  WORKER_ATTENDANCE_RPC_SIGNATURES,
   PUBLIC_JOB_APPLICATIONS_MIGRATION_NAME,
   PUBLIC_JOB_APPLICATIONS_RPC_SIGNATURES,
   WORK_REPORT_ASSIGNMENT_ACCESS_PROBE_RPC_SIGNATURE,
@@ -176,7 +178,7 @@ const R1_2_MIGRATION = "20261021100000_r1_2_worker_management_uat_fixes.sql";
 const R2_1_MIGRATION = "20261021120000_r2_1_change_request_queues_and_project_team_guard.sql";
 const R1_2_SERVICE_RPC =
   "public.direct_entry_list_workers(uuid, uuid, text, text, uuid, text, text, integer, text)";
-const TARGET_PATTERN = "^(direct_entry_|worker_edit_history_|worker_account_|worker_portal_|work_report_|attendance_|org_department_|vendor_finance_|leave_management_|salary_advance_|hrp_sync_|ai_report_|ai_provider_config_|recruitment_|administrative_province_|industrial_park_|hr_bulletin_|partner_|(expand|replace|reject|upsert)_daily_recruitment|record_recruitment_source_failure_|set_updated_at$)";
+const TARGET_PATTERN = "^(direct_entry_|worker_edit_history_|worker_account_|worker_portal_|worker_attendance_|work_report_|attendance_|org_department_|vendor_finance_|leave_management_|salary_advance_|hrp_sync_|ai_report_|ai_provider_config_|recruitment_|administrative_province_|industrial_park_|hr_bulletin_|partner_|(expand|replace|reject|upsert)_daily_recruitment|record_recruitment_source_failure_|set_updated_at$)";
 
 function binary(name) {
   const binDir = process.env.P3_1_W02A_PG_BIN
@@ -1211,6 +1213,9 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
         ...(names.includes(WORKER_PORTAL_PHASE1_ACCOUNTS_AND_LINKS_MIGRATION_NAME)
           ? WORKER_PORTAL_PHASE1_ACCOUNTS_AND_LINKS_RPC_SIGNATURES
           : []),
+        ...(names.includes(WORKER_ATTENDANCE_MIGRATION_NAME)
+          ? WORKER_ATTENDANCE_RPC_SIGNATURES
+          : []),
         WORK_REPORT_ASSIGNMENT_ACCESS_PROBE_RPC_SIGNATURE);
       const retireVendorReferrerApplied = names.includes(RETIRE_VENDOR_REFERRER_FLOW_MIGRATION_NAME);
       for (let idx = expectedSignatures.length - 1; idx >= 0; idx -= 1) {
@@ -1308,6 +1313,9 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
             : []),
           ...(names.includes(WORKER_PORTAL_PHASE1_ACCOUNTS_AND_LINKS_MIGRATION_NAME)
             ? WORKER_PORTAL_PHASE1_ACCOUNTS_AND_LINKS_RPC_SIGNATURES
+            : []),
+          ...(names.includes(WORKER_ATTENDANCE_MIGRATION_NAME)
+            ? WORKER_ATTENDANCE_RPC_SIGNATURES
             : []),
           WORK_REPORT_ASSIGNMENT_ACCESS_PROBE_RPC_SIGNATURE]
           .filter((sig) => !PR28_CLEANUP_RETIRED_RPC_SIGNATURES.includes(sig))
@@ -1973,6 +1981,31 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
               `grant execute on function ${sig.toLowerCase()} to service_role;`,
             ),
             `Worker portal RPC ${sig} grants EXECUTE only to service_role`,
+          );
+        }
+      }
+      if (names.includes(WORKER_ATTENDANCE_MIGRATION_NAME)) {
+        const workerAttendanceMigration = await readFile(
+          path.join(MIGRATION_DIR, WORKER_ATTENDANCE_MIGRATION_NAME),
+          "utf8",
+        );
+        const workerAttendanceNormalized = workerAttendanceMigration
+          .replace(/\s+/g, " ")
+          .replace(/\(\s+/g, "(")
+          .replace(/\s+\)/g, ")")
+          .toLowerCase();
+        for (const sig of WORKER_ATTENDANCE_RPC_SIGNATURES) {
+          assert.ok(
+            workerAttendanceNormalized.includes(
+              `revoke all on function ${sig.toLowerCase()} from public, anon, authenticated, service_role;`,
+            ),
+            `Worker attendance RPC ${sig} revokes inherited RPC grants`,
+          );
+          assert.ok(
+            workerAttendanceNormalized.includes(
+              `grant execute on function ${sig.toLowerCase()} to service_role;`,
+            ),
+            `Worker attendance RPC ${sig} grants EXECUTE only to service_role`,
           );
         }
       }
@@ -2747,6 +2780,9 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
           "public.worker_accounts",
           "public.worker_account_entry_links",
           "public.worker_account_events",
+          "public.worker_attendance_events",
+          "public.worker_attendance_intents",
+          "public.worker_attendance_photos",
         ]) {
           const { rows: [tblInfo] } = await client.query(
             `select relrowsecurity, relforcerowsecurity,
@@ -2775,6 +2811,9 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
           "public.worker_account_verify_session(uuid, uuid)",
           "public.worker_portal_get_profile(uuid, uuid)",
           "public.worker_portal_list_episodes(uuid, uuid, integer, integer)",
+          "public.worker_attendance_get_context(uuid, uuid, uuid, integer)",
+          "public.worker_attendance_confirm_intent(uuid, uuid, uuid, uuid, boolean)",
+          "public.worker_attendance_inspect_intent_commit_state(uuid)",
         ]) {
           const partnerOwnerCheck = await client.query(
             `select r.rolbypassrls

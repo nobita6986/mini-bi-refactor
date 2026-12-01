@@ -8,6 +8,7 @@ export type WorkerPortalSessionActor = {
   auth_subject: string;
   app_user_id: string;
   worker_account_id: string;
+  session_id?: string;
   display_name: string;
   cccd_masked: string;
   cccd_last4: string;
@@ -101,6 +102,9 @@ export async function resolveWorkerPortalSession(
       auth_subject: actor.auth_subject,
       app_user_id: actor.app_user_id,
       worker_account_id: wa.worker_account_id,
+      ...(typeof actor.verified_session_id === "string" && isUuid(actor.verified_session_id)
+        ? { session_id: actor.verified_session_id }
+        : {}),
       display_name: actor.display_name,
       cccd_masked: wa.cccd_masked,
       cccd_last4: wa.cccd_last4,
