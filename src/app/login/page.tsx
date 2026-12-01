@@ -1,7 +1,10 @@
 import type { Metadata } from "next";
 import { Suspense } from "react";
+import { headers } from "next/headers";
 
 import { LoginGate } from "@/components/auth/login-gate";
+import { PublicWorkerLogin } from "@/components/worker-portal/public-worker-login";
+import { isPublicJobHost } from "@/lib/portal/host";
 import {
   isWorkerAttendanceEnabled,
   isWorkerPortalEnabled,
@@ -11,7 +14,10 @@ export const dynamic = "force-dynamic";
 
 export const metadata: Metadata = { title: "Đăng nhập — HR Partner" };
 
-export default function LoginPage() {
+export default async function LoginPage() {
+  if (isPublicJobHost((await headers()).get("host"), process.env.PUBLIC_JOBS_PREVIEW_HOST)) {
+    return <PublicWorkerLogin />;
+  }
   const workerPortalEnabled = isWorkerPortalEnabled(process.env.WORKER_PORTAL_ENABLED);
   const workerAttendanceEnabled = isWorkerAttendanceEnabled(process.env.WORKER_PORTAL_ATTENDANCE_ENABLED);
 

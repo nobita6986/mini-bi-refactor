@@ -100,9 +100,6 @@ export function resolvePortalProxyDecision(input: {
     headers["Cache-Control"] = "private, no-store";
     headers["X-Robots-Tag"] = "noindex, nofollow";
   }
-  if (action === "worker-login") {
-    return { kind: "rewrite", rewritePathname: "/portal/login", headers };
-  }
   if (action === "rewrite") {
     return {
       kind: "rewrite",

@@ -378,7 +378,7 @@ test("public job host opens only the worker login, worker portal, and specific A
     host: PUBLIC_JOB_HOST, path, method, preview: undefined, workerPortalEnabled,
   });
   assert.deepEqual(decide("/login"), {
-    kind: "rewrite", rewritePathname: "/portal/login",
+    kind: "next",
     headers: { "Cache-Control": "private, no-store", "X-Robots-Tag": "noindex, nofollow" },
   });
   assert.equal(decide("/login", "GET", false).kind, "deny");
