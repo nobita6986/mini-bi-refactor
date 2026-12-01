@@ -1,5 +1,9 @@
 import { parseJobsQuery } from "@/lib/portal/jobs-contract";
 import { listPublicJobsWithMapSummary } from "@/lib/portal/jobs-reader";
+import {
+  getPublicWorkerNavContext,
+  resolveSafeWorkerApplicant,
+} from "@/lib/portal/worker-nav";
 import { SpatialExplorer } from "@/components/portal/spatial-explorer";
 import type { TileConfig } from "@/components/portal/spatial-scene";
 
@@ -27,10 +31,11 @@ export default async function JobsPage({
     );
   }
 
-  let result;
-  try {
-    result = await listPublicJobsWithMapSummary(filters);
-  } catch {
+  const [result, workerNav] = await Promise.all([
+    listPublicJobsWithMapSummary(filters).catch(() => null),
+    getPublicWorkerNavContext(),
+  ]);
+  if (!result) {
     return (
       <main className="jobs-info">
         <h1>Chưa tải được việc làm</h1>
@@ -40,6 +45,8 @@ export default async function JobsPage({
     );
   }
 
+  const workerApplicant = workerNav.worker ? await resolveSafeWorkerApplicant() : null;
+
   return (
     <SpatialExplorer
       jobs={result.list.items}
@@ -48,6 +55,10 @@ export default async function JobsPage({
       mapSummary={result.mapSummary}
       initialFilters={filters}
       tileConfig={tileSettings()}
+      workerLoginEnabled={workerNav.workerLoginEnabled}
+      attendanceEnabled={workerNav.attendanceEnabled}
+      worker={workerNav.worker}
+      workerApplicant={workerApplicant}
     />
   );
 }
@@ -76,8 +87,6 @@ function tileSettings(): TileConfig {
     origin: "https://server.arcgisonline.com",
     streetUrlTemplate:
       "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}",
-    satelliteUrlTemplate:
-      "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
     credit: rawCredit || "© Esri, HERE, Garmin, OpenStreetMap",
   };
 }

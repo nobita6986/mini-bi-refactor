@@ -1,37 +1,87 @@
-import {cache} from "react";
-import {notFound,permanentRedirect} from "next/navigation";
-import {getPublicJob} from "@/lib/portal/jobs-reader";
-import {PUBLIC_JOB_ORIGIN} from "@/lib/portal/host";
-import {JobDetailStandalonePopup} from "@/components/portal/job-detail-modal";
-export const dynamic="force-dynamic";
-const get=cache(getPublicJob);
-export async function generateMetadata({params}:PageProps<"/portal/viec-lam/[slug]">){
-  const {slug}=await params;
+import { cache } from "react";
+import { notFound, permanentRedirect } from "next/navigation";
+import { getPublicJob } from "@/lib/portal/jobs-reader";
+import { PUBLIC_JOB_ORIGIN } from "@/lib/portal/host";
+import { resolveSafeWorkerApplicant } from "@/lib/portal/worker-nav";
+import { JobDetailStandalonePopup } from "@/components/portal/job-detail-modal";
+
+export const dynamic = "force-dynamic";
+const get = cache(getPublicJob);
+
+export async function generateMetadata({ params }: PageProps<"/portal/viec-lam/[slug]">) {
+  const { slug } = await params;
   let d;
   try {
-    d=await get(slug);
+    d = await get(slug);
   } catch {
-    return {title:"Chưa tải được tin tuyển dụng",robots:{index:false}};
+    return { title: "Chưa tải được tin tuyển dụng", robots: { index: false } };
   }
-  if (!d) return {title:"Tin tuyển dụng không còn hiển thị",robots:{index:false}};
-  const title=d.item.general.customer_name+" · "+d.item.location.industrial_park_name;
-  const url="/viec-lam/"+d.canonical_slug;
-  return {title,description:d.item.general.job_description.slice(0,220),alternates:{canonical:url},openGraph:{title,url}};
+  if (!d) return { title: "Tin tuyển dụng không còn hiển thị", robots: { index: false } };
+  const title = d.item.general.customer_name + " · " + d.item.location.industrial_park_name;
+  const url = "/viec-lam/" + d.canonical_slug;
+  return {
+    title,
+    description: d.item.general.job_description.slice(0, 220),
+    alternates: { canonical: url },
+    openGraph: { title, url },
+  };
 }
-export default async function JobDetail({params}:PageProps<"/portal/viec-lam/[slug]">){
-  const {slug}=await params;
+
+export default async function JobDetail({ params }: PageProps<"/portal/viec-lam/[slug]">) {
+  const { slug } = await params;
   let d;
   try {
-    d=await get(slug);
+    d = await get(slug);
   } catch {
-    return <main className="jobs-info"><h1>Chưa tải được tin tuyển dụng</h1><p>Vui lòng thử tải lại sau ít phút.</p><p><a href={"/viec-lam/"+encodeURIComponent(slug)}>Thử lại</a> · <a href="/viec-lam">Danh sách việc làm</a></p></main>;
+    return (
+      <main className="jobs-info">
+        <h1>Chưa tải được tin tuyển dụng</h1>
+        <p>Vui lòng thử tải lại sau ít phút.</p>
+        <p>
+          <a href={"/viec-lam/" + encodeURIComponent(slug)}>Thử lại</a> ·{" "}
+          <a href="/viec-lam">Danh sách việc làm</a>
+        </p>
+      </main>
+    );
   }
   if(!d)notFound();
   if(d.match_status==="FOUND_ALIAS"||slug!==d.canonical_slug)permanentRedirect("/viec-lam/"+d.canonical_slug);
-  const j=d.item, {general:g}=j;
-  const posting={"@context":"https://schema.org","@type":"JobPosting",title:g.job_description.split("\n")[0],description:g.job_description,datePosted:j.published_at,hiringOrganization:{"@type":"Organization",name:g.customer_name},jobLocation:{"@type":"Place",name:j.location.industrial_park_name,address:{"@type":"PostalAddress",addressRegion:j.location.province_name,addressCountry:"VN"}},url:PUBLIC_JOB_ORIGIN+"/viec-lam/"+j.public_slug};
-  return <main className="jobs-detail-popup-page">
-  {g.job_description&&g.customer_name&&j.location.province_name&&<script type="application/ld+json" dangerouslySetInnerHTML={{__html:JSON.stringify(posting).replace(/</g,"\\u003c")}}/>}
-  <JobDetailStandalonePopup job={j} relatedItems={d.related_items}/>
-  </main>;
+  const workerApplicant = await resolveSafeWorkerApplicant();
+  const j = d.item;
+  const { general: g } = j;
+  const posting = {
+    "@context": "https://schema.org",
+    "@type": "JobPosting",
+    title: g.job_description.split("\n")[0],
+    description: g.job_description,
+    datePosted: j.published_at,
+    hiringOrganization: { "@type": "Organization", name: g.customer_name },
+    jobLocation: {
+      "@type": "Place",
+      name: j.location.industrial_park_name,
+      address: {
+        "@type": "PostalAddress",
+        addressRegion: j.location.province_name,
+        addressCountry: "VN",
+      },
+    },
+    url: PUBLIC_JOB_ORIGIN + "/viec-lam/" + j.public_slug,
+  };
+  return (
+    <main className="jobs-detail-popup-page">
+      {g.job_description && g.customer_name && j.location.province_name && (
+        <script
+          type="application/ld+json"
+          dangerouslySetInnerHTML={{
+            __html: JSON.stringify(posting).replace(/</g, "\\u003c"),
+          }}
+        />
+      )}
+      <JobDetailStandalonePopup
+        job={j}
+        relatedItems={d.related_items}
+        workerApplicant={workerApplicant}
+      />
+    </main>
+  );
 }

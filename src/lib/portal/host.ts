@@ -12,24 +12,34 @@ export function normalizePortalHost(raw: string | null | undefined): string | nu
   return normalized || null;
 }
 
+export function isPublicJobHost(host: string | null | undefined, preview: string | undefined): boolean {
+  const hostname = normalizePortalHost(host);
+  return hostname !== null && (hostname === PUBLIC_JOB_HOST || (preview ?? "")
+    .split(",")
+    .some((entry) => normalizePortalHost(entry) === hostname));
+}
+
+const workerPages = /^\/worker(?:\/(?:profile|history|account|attendance|payroll|salary-advances))?\/?$/;
+const workerReadApis = /^\/api\/worker\/(?:profile|episodes(?:\/[a-fA-F0-9-]{36})?|attendance\/(?:context|history|photos\/[a-fA-F0-9-]{36}))\/?$/;
+const workerWriteApis = /^\/api\/(?:auth\/(?:login|logout|change-password)|worker\/attendance\/punch)\/?$/;
+
 export function portalRoute(
   host: string | null | undefined,
   path: string,
   preview: string | undefined,
-): "staff" | "rewrite" | "public" | "public-apply" | "deny" {
-  const hostname = normalizePortalHost(host);
-  const previewHosts = (preview ?? "")
-    .split(",")
-    .map((entry) => normalizePortalHost(entry))
-    .filter((entry): entry is string => entry !== null);
-  const isPublic =
-    hostname !== null && (hostname === PUBLIC_JOB_HOST || previewHosts.includes(hostname));
+  workerPortalEnabled = false,
+): "staff" | "rewrite" | "public" | "public-apply" | "worker-read" | "worker-write" | "worker-login" | "deny" {
   const segment = "[a-zA-Z0-9-]{1,120}";
   const vanity = new RegExp("^/viec-lam(?:/" + segment + ")?/?$");
   const publicApi = new RegExp("^/api/public/jobs(?:/" + segment + ")?/?$");
   const publicApplyApi = new RegExp("^/api/public/jobs/" + segment + "/apply/?$");
-  if (!isPublic) {
+  if (!isPublicJobHost(host, preview)) {
     return /^\/(?:portal|viec-lam|api\/public\/jobs)(?:\/|$)/.test(path) ? "deny" : "staff";
+  }
+  if (workerPortalEnabled) {
+    if (/^\/login\/?$/.test(path)) return "worker-login";
+    if (workerWriteApis.test(path)) return "worker-write";
+    if (workerPages.test(path) || workerReadApis.test(path)) return "worker-read";
   }
   if (
     path === "/" ||
@@ -66,13 +76,14 @@ export function resolvePortalProxyDecision(input: {
   path: string;
   method: string;
   preview: string | undefined;
+  workerPortalEnabled?: boolean;
 }): PortalProxyDecision {
   const { host, path, method, preview } = input;
-  const action = portalRoute(host, path, preview);
+  const action = portalRoute(host, path, preview, input.workerPortalEnabled);
   if (action === "staff") return { kind: "staff" };
   const upperMethod = method.toUpperCase();
   const methodAllowed =
-    action === "public-apply"
+    action === "public-apply" || action === "worker-write"
       ? upperMethod === "POST"
       : action !== "deny" && (upperMethod === "GET" || upperMethod === "HEAD");
   if (action === "deny" || !methodAllowed) {
@@ -83,6 +94,10 @@ export function resolvePortalProxyDecision(input: {
     headers["Cache-Control"] = "no-store";
   }
   if (normalizePortalHost(host) !== PUBLIC_JOB_HOST) {
+    headers["X-Robots-Tag"] = "noindex, nofollow";
+  }
+  if (action.startsWith("worker-")) {
+    headers["Cache-Control"] = "private, no-store";
     headers["X-Robots-Tag"] = "noindex, nofollow";
   }
   if (action === "rewrite") {

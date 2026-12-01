@@ -342,16 +342,6 @@ export function WorkerHistoryView({
                       {detailState.kind === "loaded" ? (
                         <div className="space-y-3">
                           <dl className="grid gap-2 sm:grid-cols-2">
-                            {detailState.detail.team_name ? (
-                              <div>
-                                <dt className="text-xs text-muted">Đội / Nhóm</dt>
-                                <dd className="font-medium text-foreground">
-                                  {sanitizeWorkerSensitiveText(
-                                    detailState.detail.team_name,
-                                  )}
-                                </dd>
-                              </div>
-                            ) : null}
                             {detailState.detail.recruiter_name ? (
                               <div>
                                 <dt className="text-xs text-muted">Người phụ trách</dt>

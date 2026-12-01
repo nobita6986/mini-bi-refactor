@@ -69,6 +69,23 @@ const successClient = (overrides = {}) => ({
   },
 });
 
+test("the public worker sign-in surface rejects staff and partner credentials before Auth", async () => {
+  let clientCalls = 0;
+  const dependencies = {
+    ...baseDependencies(),
+    workerOnly: true,
+    workerPortalEnabled: true,
+    createClient: async () => { clientCalls += 1; return successClient(); },
+  };
+  for (const payload of [credentials, { ...credentials, login_mode: "hrp" },
+    { email: "partner-code", password: "example", login_mode: "partner" }]) {
+    const result = await createAuthLoginResponse(request("/api/auth/login", payload), dependencies);
+    assert.equal(result.status, 403);
+    assert.equal((await result.json()).code, "AUTH_LOGIN_MODE_MISMATCH");
+  }
+  assert.equal(clientCalls, 0);
+});
+
 test("login validates origin and exact bounded credentials before creating a client", async () => {
   const invalidRequests = [
     [new Request("https://app.example/api/auth/login", { method: "POST", headers: { Host: "app.example" }, body: JSON.stringify(credentials) }), 403],

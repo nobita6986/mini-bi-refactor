@@ -110,7 +110,11 @@ export function WorkerAccountView({
             <CardHeader
               title="Tóm tắt tài khoản NLĐ"
               description="Tài khoản đăng nhập bằng 12 số CCCD đã cấp trên hệ thống."
-              action={<ShieldCheck className="h-4 w-4 text-primary" aria-hidden />}
+              action={
+                <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-primary/10 text-primary">
+                  <ShieldCheck className="h-4 w-4" aria-hidden />
+                </span>
+              }
             />
             <dl className="space-y-3 text-sm">
               <div className="flex flex-col gap-1 border-b border-border/60 pb-2.5 sm:flex-row sm:items-center sm:justify-between">

@@ -56,6 +56,7 @@ export type AuthDependencies = {
   }): Promise<ActorResolution>;
   now(): string;
   workerPortalEnabled?: boolean;
+  workerOnly?: boolean;
 };
 
 function json(body: unknown, status: number): Response {
@@ -244,6 +245,9 @@ export async function createAuthLoginResponse(
 
   const credentials = projectCredentials(await readBoundedJson(request));
   if (!credentials) return failure("AUTH_REQUEST_INVALID", 400);
+  if (dependencies.workerOnly && credentials.kind !== "worker") {
+    return failure("AUTH_LOGIN_MODE_MISMATCH", 403);
+  }
 
   try {
     let loginEmail: string;

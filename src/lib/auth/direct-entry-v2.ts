@@ -178,6 +178,7 @@ export type DirectEntryActor = {
   allowed_worker_tabs?: readonly WorkerOperationsTabId[];
   partner_account?: PartnerActorContext;
   worker_account?: WorkerActorContext;
+  verified_session_id?: string;
   session: {
     provider: "supabase";
     verification: "getUser";
@@ -657,6 +658,8 @@ async function resolveActorInternal(input: {
     return { ok: false, reason: "ACTOR_REPOSITORY_INVALID" };
   }
 
+  let verifiedWorkerSessionId: string | undefined;
+
   if (workerAccount) {
     if (
       resolvedCapabilities.length > 0 ||
@@ -684,6 +687,7 @@ async function resolveActorInternal(input: {
       if (!sessionCheck.ok) {
         return { ok: false, reason: sessionCheck.reason };
       }
+      verifiedWorkerSessionId = resolvedSessionId;
     } catch {
       return { ok: false, reason: "UNAUTHENTICATED" };
     }
@@ -744,6 +748,9 @@ async function resolveActorInternal(input: {
         : {}),
       ...(workerAccount !== undefined
         ? { worker_account: workerAccount }
+        : {}),
+      ...(verifiedWorkerSessionId !== undefined
+        ? { verified_session_id: verifiedWorkerSessionId }
         : {}),
       session: {
         provider: "supabase",

@@ -63,6 +63,7 @@ export type PasswordChangeClient = {
 export type PasswordChangeDeps = {
   createClient(): Promise<PasswordChangeClient>;
   now(): string;
+  workerOnly?: boolean;
   /** Optional resolver; if present, used only to ensure the session is bound to a known actor. */
   resolveActor?(input: {
     session: SessionIdentity;
@@ -276,6 +277,9 @@ export async function createChangePasswordResponse(
         return failure("ACCOUNT_NOT_AVAILABLE", 403);
       }
       resolvedActor = resolution.actor;
+    }
+    if (dependencies.workerOnly && !resolvedActor?.worker_account) {
+      return failure("ACCOUNT_NOT_AVAILABLE", 403);
     }
 
     // 3) Re-authenticate with the supplied current password against the SAME

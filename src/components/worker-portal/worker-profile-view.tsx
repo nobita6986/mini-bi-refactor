@@ -2,12 +2,12 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { Building2, KeyRound, Lock, User } from "lucide-react";
+import { Building2, KeyRound, User } from "lucide-react";
 
 import { Alert } from "@/components/ui/alert";
-import { StatusBadge } from "@/components/ui/badge";
 import { buttonClasses } from "@/components/ui/button";
 import { Card, CardHeader } from "@/components/ui/card";
+import { genderUiLabel } from "@/lib/direct-entry/display-labels";
 import {
   fetchWorkerPortalEpisodeDetail,
   fetchWorkerPortalEpisodes,
@@ -190,24 +190,9 @@ export function WorkerProfileView({
   return (
     <WorkerPortalShell
       title="Hồ sơ của tôi"
-      description="Thông tin tài khoản và hồ sơ đợt làm việc đã xác minh ở chế độ chỉ đọc."
-      badge={
-        <StatusBadge tone="neutral">
-          <Lock className="h-3 w-3" aria-hidden />
-          <span>Chỉ đọc</span>
-        </StatusBadge>
-      }
       activeTab="profile"
       attendanceEnabled={attendanceEnabled}
     >
-      <Alert tone="info" title="Hồ sơ chỉ đọc">
-        <p>
-          Thông tin hồ sơ được đồng bộ trực tiếp từ hệ thống quản lý nhân sự. Nếu cần chỉnh
-          sửa thông tin cá nhân, số điện thoại hoặc tài khoản ngân hàng, vui lòng liên hệ
-          quản lý dự án hoặc bộ phận nhân sự.
-        </p>
-      </Alert>
-
       {state.kind === "loading" ? (
         <WorkerPortalLoading label="Đang tải hồ sơ người lao động…" />
       ) : null}
@@ -297,8 +282,11 @@ export function WorkerProfileView({
             <Card>
               <CardHeader
                 title="Thông tin cá nhân"
-                description="Dữ liệu định danh chỉ đọc được che bớt ký tự nhạy cảm."
-                action={<User className="h-4 w-4 text-muted" aria-hidden />}
+                action={
+                  <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-primary/10 text-primary">
+                    <User className="h-4 w-4" aria-hidden />
+                  </span>
+                }
               />
               <dl>
                 <ProfileFieldRow
@@ -329,11 +317,7 @@ export function WorkerProfileView({
                 />
                 <ProfileFieldRow
                   label="Giới tính"
-                  value={
-                    state.data.latestDetail?.gender
-                      ? sanitizeWorkerSensitiveText(state.data.latestDetail.gender)
-                      : "Chưa cập nhật"
-                  }
+                  value={genderUiLabel(state.data.latestDetail?.gender) || "Chưa cập nhật"}
                 />
                 <ProfileFieldRow
                   label="Ngày sinh"
@@ -372,7 +356,11 @@ export function WorkerProfileView({
               <CardHeader
                 title="Công việc & Tài khoản"
                 description="Trạng thái làm việc và thông tin đợt xác minh gần nhất."
-                action={<Building2 className="h-4 w-4 text-muted" aria-hidden />}
+                action={
+                  <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-primary/10 text-primary">
+                    <Building2 className="h-4 w-4" aria-hidden />
+                  </span>
+                }
               />
               <dl>
                 <div className="flex flex-col gap-1 border-b border-border/60 py-2.5 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
@@ -418,14 +406,6 @@ export function WorkerProfileView({
                       : "Chưa cập nhật"
                   }
                 />
-                {state.data.latestDetail?.team_name ? (
-                  <ProfileFieldRow
-                    label="Đội / Nhóm"
-                    value={sanitizeWorkerSensitiveText(
-                      state.data.latestDetail.team_name,
-                    )}
-                  />
-                ) : null}
                 {state.data.latestDetail?.recruiter_name ? (
                   <ProfileFieldRow
                     label="Người phụ trách"

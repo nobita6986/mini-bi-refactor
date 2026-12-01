@@ -7,6 +7,7 @@ export function proxy(request: NextRequest) {
     path: request.nextUrl.pathname,
     method: request.method,
     preview: process.env.PUBLIC_JOBS_PREVIEW_HOST,
+    workerPortalEnabled: process.env.WORKER_PORTAL_ENABLED === "true",
   });
   if (decision.kind === "staff") return NextResponse.next();
   if (decision.kind === "deny") {

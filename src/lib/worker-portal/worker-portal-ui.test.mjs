@@ -39,6 +39,9 @@ function resolveCandidatePath(basePath) {
 const VIRTUAL_NEXT_LINK = pathToFileURL(
   path.join(repoRoot, "__virtual_next_link__.mjs"),
 ).href;
+const VIRTUAL_NEXT_IMAGE = pathToFileURL(
+  path.join(repoRoot, "__virtual_next_image__.mjs"),
+).href;
 const VIRTUAL_NEXT_NAV = pathToFileURL(
   path.join(repoRoot, "__virtual_next_navigation__.mjs"),
 ).href;
@@ -47,6 +50,9 @@ registerHooks({
   resolve(specifier, context, nextResolve) {
     if (specifier === "next/link") {
       return { url: VIRTUAL_NEXT_LINK, shortCircuit: true };
+    }
+    if (specifier === "next/image") {
+      return { url: VIRTUAL_NEXT_IMAGE, shortCircuit: true };
     }
     if (specifier === "next/navigation") {
       return { url: VIRTUAL_NEXT_NAV, shortCircuit: true };
@@ -81,6 +87,18 @@ registerHooks({
           import { createElement } from "react";
           export default function Link({ href, children, ...props }) {
             return createElement("a", { href: typeof href === "string" ? href : String(href), ...props }, children);
+          }
+        `,
+        shortCircuit: true,
+      };
+    }
+    if (url === VIRTUAL_NEXT_IMAGE) {
+      return {
+        format: "module",
+        source: `
+          import { createElement } from "react";
+          export default function Image({ src, alt, unoptimized: _u, ...props }) {
+            return createElement("img", { src: typeof src === "string" ? src : String(src), alt: alt ?? "", ...props });
           }
         `,
         shortCircuit: true,
@@ -152,16 +170,24 @@ const {
   WorkerAccountView,
   resolveWorkerAccountSummaryState,
 } = await import("@/components/worker-portal/worker-account-view");
+const {
+  PublicWorkerNav,
+  PublicWorkerMenu,
+} = await import("@/components/worker-portal/public-worker-nav");
+const {
+  WorkerAttendanceView,
+  filterAttendanceShifts,
+} = await import("@/components/worker-portal/worker-attendance-view");
 
 describe("WorkerPortalShell navigation & mobile-first layout", () => {
-  it("renders exactly 3 Wave 1 tabs when attendanceEnabled=false and adds Chấm công only when attendanceEnabled=true", () => {
+  it("renders Lịch sử làm việc, Bảng lương, Lịch sử ứng lương when attendanceEnabled=false and adds Chấm công when attendanceEnabled=true", () => {
     const wave1Tabs = getWorkerPortalTabs(false);
     assert.deepEqual(
       wave1Tabs.map((tab) => [tab.label, tab.href]),
       [
-        ["Hồ sơ của tôi", "/worker/profile"],
         ["Lịch sử làm việc", "/worker/history"],
-        ["Tài khoản", "/worker/account"],
+        ["Bảng lương", "/worker/payroll"],
+        ["Lịch sử ứng lương", "/worker/salary-advances"],
       ],
     );
 
@@ -169,10 +195,10 @@ describe("WorkerPortalShell navigation & mobile-first layout", () => {
     assert.deepEqual(
       wave2Tabs.map((tab) => [tab.label, tab.href]),
       [
-        ["Hồ sơ của tôi", "/worker/profile"],
         ["Lịch sử làm việc", "/worker/history"],
-        ["Tài khoản", "/worker/account"],
         ["Chấm công", "/worker/attendance"],
+        ["Bảng lương", "/worker/payroll"],
+        ["Lịch sử ứng lương", "/worker/salary-advances"],
       ],
     );
 
@@ -183,9 +209,12 @@ describe("WorkerPortalShell navigation & mobile-first layout", () => {
         createElement("div", null, "Body"),
       ),
     );
-    assert.match(htmlWave1, /href="\/worker\/profile"/);
+    assert.match(htmlWave1, /max-w-7xl/);
+    assert.doesNotMatch(htmlWave1, /href="\/worker\/profile"/);
+    assert.doesNotMatch(htmlWave1, /href="\/worker\/account"/);
     assert.match(htmlWave1, /href="\/worker\/history"/);
-    assert.match(htmlWave1, /href="\/worker\/account"/);
+    assert.match(htmlWave1, /href="\/worker\/payroll"/);
+    assert.match(htmlWave1, /href="\/worker\/salary-advances"/);
     assert.doesNotMatch(htmlWave1, /\/worker\/attendance/);
     assert.doesNotMatch(htmlWave1, /Chấm công/);
     assert.match(htmlWave1, /data-worker-mobile-tabs="true"/);
@@ -255,15 +284,14 @@ describe("WorkerProfileView read-only profile & state transitions", () => {
       createElement(WorkerProfileView, { initialState: state }),
     );
 
-    assert.match(html, /Chỉ đọc/);
-    assert.match(html, /Hồ sơ chỉ đọc/);
-    assert.match(html, /liên hệ quản lý dự án hoặc bộ phận nhân sự/i);
+    assert.doesNotMatch(html, /chỉ đọc|Thông tin hồ sơ được đồng bộ/i);
+    assert.doesNotMatch(html, /Đội \/ Nhóm|Đội Tuyển dụng Miền Bắc/);
     assert.doesNotMatch(html, /<input\b|<textarea\b|<select\b/i);
 
     assert.match(html, /Nguyễn Văn An/);
     assert.match(html, /hrp-2026-000101/);
     assert.match(html, /\*\*\*\*\*\*\*\*0123/);
-    assert.match(html, /Nam/);
+    assert.match(html, />Giới tính<\/dt><dd[^>]*>Nam<\/dd>/);
     assert.match(html, /20\/05\/1995/);
     assert.match(html, /\*\*\*\*\*\*4567/);
     assert.match(html, /Đang làm việc/);
@@ -272,6 +300,20 @@ describe("WorkerProfileView read-only profile & state transitions", () => {
     assert.match(html, /01\/10\/2026/);
     assert.match(html, /Chính thức/);
     assert.match(html, /Xã Bá Hiến, Huyện Bình Xuyên, Vĩnh Phúc/);
+  });
+
+  it("renders stored gender codes in Vietnamese", () => {
+    for (const [gender, label] of [["MALE", "Nam"], ["FEMALE", "Nữ"], ["OTHER", "Khác"]]) {
+      const detail = { ...WORKER_PORTAL_UI_FIXTURES.portalEpisodeDetail, gender };
+      const state = resolveWorkerProfileLoadState(
+        { ok: true, data: WORKER_PORTAL_UI_FIXTURES.portalProfile },
+        { ok: true, data: WORKER_PORTAL_UI_FIXTURES.portalEpisodes },
+        { ok: true, data: detail },
+      );
+      const html = renderToStaticMarkup(createElement(WorkerProfileView, { initialState: state }));
+      assert.match(html, new RegExp(`>Giới tính</dt><dd[^>]*>${label}</dd>`));
+      assert.doesNotMatch(html, new RegExp(`>${gender}<`));
+    }
   });
 
   it("handles loading, empty, network_error, session_expired, and forbidden states cleanly", () => {
@@ -471,6 +513,8 @@ describe("Worker Portal route guards & PII/secret safety invariants", () => {
       "src/app/worker/history/page.tsx",
       "src/app/worker/account/page.tsx",
       "src/app/worker/attendance/page.tsx",
+      "src/app/worker/payroll/page.tsx",
+      "src/app/worker/salary-advances/page.tsx",
     ].map((rel) => [rel, readRel(rel)]);
 
     for (const [rel, src] of pageSrcs) {
@@ -507,10 +551,13 @@ describe("Worker Portal route guards & PII/secret safety invariants", () => {
       "src/app/worker/history/page.tsx",
       "src/app/worker/account/page.tsx",
       "src/app/worker/attendance/page.tsx",
+      "src/app/worker/payroll/page.tsx",
+      "src/app/worker/salary-advances/page.tsx",
       "src/components/worker-portal/worker-portal-shell.tsx",
       "src/components/worker-portal/worker-profile-view.tsx",
       "src/components/worker-portal/worker-history-view.tsx",
       "src/components/worker-portal/worker-account-view.tsx",
+      "src/components/worker-portal/worker-attendance-view.tsx",
     ];
     for (const rel of uiFiles) {
       const src = readRel(rel);
@@ -518,5 +565,105 @@ describe("Worker Portal route guards & PII/secret safety invariants", () => {
       assert.doesNotMatch(src, /default_password|initial_password|raw_password/i, `${rel} must not reference default/raw password fields`);
       assert.doesNotMatch(src, /localStorage|sessionStorage/, `${rel} must not persist state in web storage`);
     }
+  });
+
+  it("PublicWorkerNav renders work menus only (Bảng lương, Lịch sử ứng lương, Lịch sử làm việc, Chấm công) and keeps Hồ sơ/Tài khoản/Đăng xuất in user menu", () => {
+    const guestHtml = renderToStaticMarkup(
+      createElement(PublicWorkerMenu, {
+        worker: null,
+        workerLoginEnabled: true,
+        attendanceEnabled: false,
+      }),
+    );
+    assert.match(guestHtml, /href="\/login"[^>]*>Đăng nhập<\/a>/);
+    assert.doesNotMatch(guestHtml, /worker-nav-menu-trigger/);
+
+    const navHtml = renderToStaticMarkup(
+      createElement(PublicWorkerNav, {
+        worker: { displayName: "Nguyễn Thế Vũ" },
+        attendanceEnabled: true,
+      }),
+    );
+    assert.match(navHtml, /\/brand\/hrpartner-logo\.png/);
+    assert.match(navHtml, /Việc làm miền Bắc/);
+    assert.match(navHtml, /max-w-7xl/);
+    assert.match(navHtml, /Nguyễn Thế Vũ/);
+    assert.match(navHtml, /href="\/worker\/history"[\s\S]*?Lịch sử làm việc/);
+    assert.match(navHtml, /href="\/worker\/attendance"[\s\S]*?Chấm công/);
+    assert.match(navHtml, /href="\/worker\/payroll"[\s\S]*?Bảng lương/);
+    assert.match(navHtml, /href="\/worker\/salary-advances"[\s\S]*?Lịch sử ứng lương/);
+    assert.doesNotMatch(navHtml, /href="\/worker\/profile"/);
+    assert.doesNotMatch(navHtml, /href="\/worker\/account"/);
+
+    const navMenuSrc = readRel("src/components/worker-portal/public-worker-nav.tsx");
+    assert.match(navMenuSrc, /href="\/worker\/profile"/);
+    assert.match(navMenuSrc, /href="\/worker\/account"/);
+    assert.doesNotMatch(navMenuSrc, /href="\/worker\/history"/);
+  });
+});
+
+describe("WorkerAttendanceView read-only cross-project history & lookup", () => {
+  const sampleShifts = [
+    {
+      event_id: "00000000-0000-4000-8000-000000000101",
+      checkout_event_id: "00000000-0000-4000-8000-000000000102",
+      project: "Công Ty Cổ Phần Heriz Vina",
+      recorded_at: "2026-12-01T01:00:00Z",
+      checkout_at: "2026-12-01T10:00:00Z",
+      checkin_photo_state: "AVAILABLE",
+      checkout_photo_state: "AVAILABLE",
+      status: "COMPLETED",
+    },
+    {
+      event_id: "00000000-0000-4000-8000-000000000201",
+      checkout_event_id: null,
+      project: "Công Ty TNHH ABC Bắc Ninh",
+      recorded_at: "2026-09-15T01:00:00Z",
+      checkout_at: null,
+      checkin_photo_state: "EXPIRED",
+      checkout_photo_state: "NONE",
+      status: "MISSING_CHECKOUT",
+    },
+  ];
+
+  it("renders cross-project history lookup without any punch form or file input", () => {
+    const html = renderToStaticMarkup(
+      createElement(WorkerAttendanceView, {
+        initialState: {
+          kind: "loaded",
+          items: sampleShifts,
+          hasMore: true,
+          page: 1,
+        },
+      }),
+    );
+
+    assert.doesNotMatch(html, /type="file"/);
+    assert.doesNotMatch(html, /Chấm công vào|Chấm công ra|Chấm Vào|Chấm Ra/);
+    assert.match(html, /Công Ty Cổ Phần Heriz Vina/);
+    assert.match(html, /Công Ty TNHH ABC Bắc Ninh/);
+    assert.match(html, /Xem ảnh Vào/);
+    assert.match(html, /Xem ảnh Ra/);
+    assert.match(html, /Ảnh chấm công chỉ hiển thị trong 60 ngày\./);
+    assert.match(html, /Tải thêm lượt cũ hơn/);
+  });
+
+  it("filterAttendanceShifts filters accurately across projects, status, and keyword", () => {
+    assert.equal(
+      filterAttendanceShifts(sampleShifts, { project: "Công Ty TNHH ABC Bắc Ninh" }).length,
+      1,
+    );
+    assert.equal(
+      filterAttendanceShifts(sampleShifts, { status: "COMPLETED" })[0]?.event_id,
+      sampleShifts[0].event_id,
+    );
+    assert.equal(
+      filterAttendanceShifts(sampleShifts, { query: "heriz" })[0]?.event_id,
+      sampleShifts[0].event_id,
+    );
+    assert.equal(
+      filterAttendanceShifts(sampleShifts, { query: "15/09/2026" })[0]?.event_id,
+      sampleShifts[1].event_id,
+    );
   });
 });

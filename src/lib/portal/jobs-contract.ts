@@ -81,6 +81,7 @@ const QUICK_APPLY_ALLOWED_KEYS = new Set([
   "applicant_name",
   "applicant_phone",
   "idempotency_key",
+  "use_worker_profile",
 ]);
 
 export function normalizeApplicantName(raw: string): string | null {
@@ -107,14 +108,26 @@ export function normalizeVietnamPhone(raw: string): string | null {
   return QUICK_APPLY_PHONE_PATTERN.test(normalized) ? normalized : null;
 }
 
+export type SafeWorkerApplicant = {
+  displayName: string;
+  phoneMasked: string | null;
+  hasValidPhone: boolean;
+};
+
 export type QuickApplyBody = {
   applicant_name: string;
   applicant_phone: string;
   idempotency_key: string;
 };
 
+export type QuickApplyWorkerProfileBody = {
+  use_worker_profile: true;
+  applicant_phone: string | null;
+  idempotency_key: string;
+};
+
 export type QuickApplyParseResult =
-  | { ok: true; value: QuickApplyBody }
+  | { ok: true; value: QuickApplyBody | QuickApplyWorkerProfileBody }
   | {
       ok: false;
       status: 400 | 422;
@@ -147,10 +160,27 @@ export function parseQuickApplyBody(
   }
 
   if (
-    typeof record.applicant_name !== "string" ||
-    typeof record.applicant_phone !== "string"
+    record.use_worker_profile !== undefined &&
+    typeof record.use_worker_profile !== "boolean"
   ) {
     return { ok: false, status: 400, code: "INVALID_APPLICATION_PAYLOAD" };
+  }
+  const useWorkerProfile = record.use_worker_profile === true;
+
+  if (!useWorkerProfile) {
+    if (
+      typeof record.applicant_name !== "string" ||
+      typeof record.applicant_phone !== "string"
+    ) {
+      return { ok: false, status: 400, code: "INVALID_APPLICATION_PAYLOAD" };
+    }
+  } else {
+    if (record.applicant_name !== undefined && typeof record.applicant_name !== "string") {
+      return { ok: false, status: 400, code: "INVALID_APPLICATION_PAYLOAD" };
+    }
+    if (record.applicant_phone !== undefined && typeof record.applicant_phone !== "string") {
+      return { ok: false, status: 400, code: "INVALID_APPLICATION_PAYLOAD" };
+    }
   }
 
   const rawBodyKey = record.idempotency_key;
@@ -169,7 +199,30 @@ export function parseQuickApplyBody(
     return { ok: false, status: 400, code: "INVALID_IDEMPOTENCY_KEY" };
   }
 
-  const applicantName = normalizeApplicantName(record.applicant_name);
+  if (useWorkerProfile) {
+    let applicantPhone: string | null = null;
+    if (typeof record.applicant_phone === "string" && record.applicant_phone.trim() !== "") {
+      applicantPhone = normalizeVietnamPhone(record.applicant_phone);
+      if (!applicantPhone) {
+        return {
+          ok: false,
+          status: 422,
+          code: "APPLICATION_VALIDATION_FAILED",
+          field: "applicant_phone",
+        };
+      }
+    }
+    return {
+      ok: true,
+      value: {
+        use_worker_profile: true,
+        applicant_phone: applicantPhone,
+        idempotency_key: idempotencyKey,
+      },
+    };
+  }
+
+  const applicantName = normalizeApplicantName(record.applicant_name as string);
   if (!applicantName) {
     return {
       ok: false,
@@ -179,7 +232,7 @@ export function parseQuickApplyBody(
     };
   }
 
-  const applicantPhone = normalizeVietnamPhone(record.applicant_phone);
+  const applicantPhone = normalizeVietnamPhone(record.applicant_phone as string);
   if (!applicantPhone) {
     return {
       ok: false,

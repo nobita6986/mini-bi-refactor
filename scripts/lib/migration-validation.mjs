@@ -646,9 +646,22 @@ export const WORKER_PORTAL_PHASE1_ACCOUNTS_AND_LINKS_RPC_SIGNATURES = Object.fre
   "public.worker_portal_list_episodes(uuid, uuid, integer, integer)",
   "public.worker_portal_get_episode_detail(uuid, uuid, uuid)",
 ]);
+export const WORKER_ATTENDANCE_MIGRATION_NAME =
+  "20261201170000_worker_attendance_dot2.sql";
+export const WORKER_ATTENDANCE_RPC_SIGNATURES = Object.freeze([
+  "public.worker_attendance_get_context(uuid, uuid, uuid, integer)",
+  "public.worker_attendance_record_punch(uuid, uuid, uuid, uuid, text, uuid, uuid, text, double precision, double precision, double precision, timestamp with time zone, boolean, text, text, bigint, text, text, double precision, integer, integer, boolean, text, integer)",
+  "public.worker_attendance_list_history(uuid, uuid, uuid, integer)",
+  "public.worker_attendance_get_photo(uuid, uuid, uuid, uuid)",
+  "public.worker_attendance_reconciliation_list(uuid, uuid, date, date, text, integer, integer, integer)",
+]);
 export const WORKER_DIRECTORY_ACCOUNT_ACTIONS_MIGRATION_NAME = "20261201150000_worker_directory_account_actions.sql";
 export const WORKER_DIRECTORY_ACCOUNT_ACTIONS_RPC_SIGNATURE =
   "public.direct_entry_list_workers_with_account_state(uuid, uuid, text, text, uuid, text, text, integer, text, date, date, text, text)";
+export const WORKER_PORTAL_QUICK_APPLY_CONTACT_MIGRATION_NAME =
+  "20261201180000_worker_portal_quick_apply_contact.sql";
+export const WORKER_PORTAL_QUICK_APPLY_CONTACT_RPC_SIGNATURE =
+  "public.worker_portal_get_apply_contact(uuid, uuid)";
 export const HR_BULLETINS_RPC_SIGNATURES = Object.freeze([
   "public.hr_bulletin_list_mobile_feed(uuid, uuid, text, integer, boolean, timestamp with time zone, uuid, integer)",
   "public.hr_bulletin_get_detail(uuid, uuid, uuid, boolean)",
@@ -707,7 +720,7 @@ export const F1_WORK_REPORTS_SERVICE_RPC_SIGNATURES = Object.freeze([
   "public.work_report_submit(uuid, uuid, uuid, jsonb, integer, text)",
 ]);
 export const S0_T1_C_TARGET_ROUTINE_PATTERN =
-  "^(direct_entry_|worker_edit_history_|worker_account_|worker_portal_|work_report_|attendance_|org_department_|vendor_finance_|leave_management_|salary_advance_|hrp_sync_|ai_report_|ai_provider_config_|recruitment_|administrative_province_|industrial_park_|hr_bulletin_|partner_|(expand|replace|reject|upsert)_daily_recruitment|record_recruitment_source_failure_|set_updated_at$)";
+  "^(direct_entry_|worker_edit_history_|worker_account_|worker_portal_|worker_attendance_|work_report_|attendance_|org_department_|vendor_finance_|leave_management_|salary_advance_|hrp_sync_|ai_report_|ai_provider_config_|recruitment_|administrative_province_|industrial_park_|hr_bulletin_|partner_|(expand|replace|reject|upsert)_daily_recruitment|record_recruitment_source_failure_|set_updated_at$)";
 
 export function migrationChecksum(text) {
   // Git may materialize SQL files as CRLF on Windows even though the same
@@ -1024,7 +1037,13 @@ export function buildS0T1CAppliedFlags(appliedMapOrSet) {
     workerPortalPhase1AccountsAndLinksApplied: has(
       WORKER_PORTAL_PHASE1_ACCOUNTS_AND_LINKS_MIGRATION_NAME,
     ),
+    workerAttendanceDot2Applied: has(
+      WORKER_ATTENDANCE_MIGRATION_NAME,
+    ),
     workerDirectoryAccountActionsApplied: has(WORKER_DIRECTORY_ACCOUNT_ACTIONS_MIGRATION_NAME),
+    workerPortalQuickApplyContactApplied: has(
+      WORKER_PORTAL_QUICK_APPLY_CONTACT_MIGRATION_NAME,
+    ),
   };
 }
 
@@ -1113,7 +1132,9 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
     partnerVendorFinancePortalApplied = false,
     workerAccountProvisioningAuthzApplied = false,
     workerPortalPhase1AccountsAndLinksApplied = false,
+    workerAttendanceDot2Applied = false,
     workerDirectoryAccountActionsApplied = false,
+    workerPortalQuickApplyContactApplied = false,
   } = flags ?? {};
 
   const rawBaseAllowlist = extractS0T1CAllowlistSignatures(migrationSql);
@@ -1296,7 +1317,13 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
     ...(workerPortalPhase1AccountsAndLinksApplied
       ? WORKER_PORTAL_PHASE1_ACCOUNTS_AND_LINKS_RPC_SIGNATURES
       : []),
+    ...(workerAttendanceDot2Applied
+      ? WORKER_ATTENDANCE_RPC_SIGNATURES
+      : []),
     ...(workerDirectoryAccountActionsApplied ? [WORKER_DIRECTORY_ACCOUNT_ACTIONS_RPC_SIGNATURE] : []),
+    ...(workerPortalQuickApplyContactApplied
+      ? [WORKER_PORTAL_QUICK_APPLY_CONTACT_RPC_SIGNATURE]
+      : []),
   ]
     .filter((sig) => !pr28CleanupApplied || !PR28_CLEANUP_RETIRED_RPC_SIGNATURES.includes(sig))
     .filter(
@@ -1393,7 +1420,7 @@ export async function verifyS0T1CSecurityPostconditions(
           join pg_catalog.pg_namespace n on n.oid = p.pronamespace
          where n.nspname = 'public'
            and p.prokind in ('f', 'p')
-           and p.proname ~ '^(direct_entry_|worker_edit_history_|attendance_|org_department_|vendor_finance_|leave_management_|salary_advance_|recruitment_location_|recruitment_post_|administrative_province_|industrial_park_|hrp_sync_|partner_|worker_account_|worker_portal_)'
+           and p.proname ~ '^(direct_entry_|worker_edit_history_|attendance_|org_department_|vendor_finance_|leave_management_|salary_advance_|recruitment_location_|recruitment_post_|administrative_province_|industrial_park_|hrp_sync_|partner_|worker_account_|worker_portal_|worker_attendance_)'
            and p.prosecdef
            and not coalesce(
              'search_path=pg_catalog, public' = any(p.proconfig)

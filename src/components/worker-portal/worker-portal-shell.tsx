@@ -5,13 +5,13 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
   AlertTriangle,
+  Banknote,
   Clock,
   History,
-  KeyRound,
   LogIn,
+  Receipt,
   RefreshCw,
   ShieldAlert,
-  UserCheck,
   type LucideIcon,
 } from "lucide-react";
 
@@ -29,7 +29,13 @@ import {
 
 export type WorkerEmploymentStatus = "ON" | "OFF" | "UNCONFIRMED";
 
-export type WorkerPortalTabKey = "profile" | "history" | "account" | "attendance";
+export type WorkerPortalTabKey =
+  | "profile"
+  | "history"
+  | "account"
+  | "attendance"
+  | "payroll"
+  | "salary-advances";
 
 export type WorkerPortalTabItem = {
   readonly key: WorkerPortalTabKey;
@@ -39,31 +45,15 @@ export type WorkerPortalTabItem = {
   readonly icon: LucideIcon;
 };
 
-const BASE_WORKER_PORTAL_TABS: readonly WorkerPortalTabItem[] = [
-  {
-    key: "profile",
-    label: "Hồ sơ của tôi",
-    mobileLabel: "Hồ sơ",
-    href: "/worker/profile",
-    icon: UserCheck,
-  },
-  {
-    key: "history",
-    label: "Lịch sử làm việc",
-    mobileLabel: "Lịch sử",
-    href: "/worker/history",
-    icon: History,
-  },
-  {
-    key: "account",
-    label: "Tài khoản",
-    mobileLabel: "Tài khoản",
-    href: "/worker/account",
-    icon: KeyRound,
-  },
-];
+const HISTORY_TAB: WorkerPortalTabItem = {
+  key: "history",
+  label: "Lịch sử làm việc",
+  mobileLabel: "Lịch sử",
+  href: "/worker/history",
+  icon: History,
+};
 
-const ATTENDANCE_WAVE2_TAB: WorkerPortalTabItem = {
+const ATTENDANCE_TAB: WorkerPortalTabItem = {
   key: "attendance",
   label: "Chấm công",
   mobileLabel: "Chấm công",
@@ -71,12 +61,29 @@ const ATTENDANCE_WAVE2_TAB: WorkerPortalTabItem = {
   icon: Clock,
 };
 
+const PAYROLL_AND_ADVANCES_TABS: readonly WorkerPortalTabItem[] = [
+  {
+    key: "payroll",
+    label: "Bảng lương",
+    mobileLabel: "Bảng lương",
+    href: "/worker/payroll",
+    icon: Receipt,
+  },
+  {
+    key: "salary-advances",
+    label: "Lịch sử ứng lương",
+    mobileLabel: "Ứng lương",
+    href: "/worker/salary-advances",
+    icon: Banknote,
+  },
+];
+
 export function getWorkerPortalTabs(
   attendanceEnabled = false,
 ): readonly WorkerPortalTabItem[] {
   return attendanceEnabled
-    ? [...BASE_WORKER_PORTAL_TABS, ATTENDANCE_WAVE2_TAB]
-    : BASE_WORKER_PORTAL_TABS;
+    ? [HISTORY_TAB, ATTENDANCE_TAB, ...PAYROLL_AND_ADVANCES_TABS]
+    : [HISTORY_TAB, ...PAYROLL_AND_ADVANCES_TABS];
 }
 
 export const WORKER_EMPLOYMENT_STATUS_META: Readonly<
@@ -330,19 +337,20 @@ export function WorkerPortalShell({
 }) {
   const pathname = usePathname();
   const tabs = getWorkerPortalTabs(attendanceEnabled);
-  const resolvedActiveKey: WorkerPortalTabKey =
+  const resolvedActiveKey: WorkerPortalTabKey | null =
     activeTab ??
     tabs.find(
       (tab) => pathname === tab.href || pathname?.startsWith(`${tab.href}/`),
     )?.key ??
-    "profile";
+    null;
 
   return (
     <>
       <div
         data-worker-portal-shell="true"
         data-ui-page-shell="true"
-        className="mx-auto flex w-full max-w-4xl flex-col gap-4 px-4 pt-4 pb-[calc(5.75rem+env(safe-area-inset-bottom))] sm:gap-5 sm:px-6 sm:pt-6 md:pb-8 overflow-x-clip"
+        data-ui-panel-motion="true"
+        className="mx-auto flex w-full max-w-7xl flex-col gap-4 px-4 pt-4 pb-[calc(5.75rem+env(safe-area-inset-bottom))] sm:gap-5 sm:px-6 sm:pt-6 md:pb-8 overflow-x-clip"
       >
         <PageHeader
           eyebrow="Cổng Người lao động"
@@ -359,7 +367,7 @@ export function WorkerPortalShell({
       <nav
         aria-label="Thanh chuyển nhanh cổng Người lao động"
         data-worker-mobile-tabs="true"
-        className="fixed inset-x-0 bottom-0 z-20 border-t border-border bg-surface/95 backdrop-blur-md pb-[env(safe-area-inset-bottom)] md:hidden print:hidden"
+        className="fixed inset-x-0 bottom-0 z-20 border-t border-border/80 bg-surface/95 shadow-[var(--shadow-card)] backdrop-blur-md pb-[env(safe-area-inset-bottom)] md:hidden print:hidden"
       >
         <div
           className={cn(
@@ -379,8 +387,8 @@ export function WorkerPortalShell({
                 className={cn(
                   "flex min-h-[48px] flex-col items-center justify-center gap-1 rounded-xl px-1.5 py-1.5 text-[11px] font-medium leading-tight transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40",
                   isActive
-                    ? "bg-primary/12 text-primary font-semibold"
-                    : "text-muted hover:bg-surface-hover hover:text-foreground",
+                    ? "bg-primary font-semibold text-on-primary shadow-[0_6px_14px_-6px_var(--primary)]"
+                    : "text-muted hover:bg-surface-muted hover:text-[var(--navy)]",
                 )}
               >
                 <Icon className="h-4 w-4 shrink-0" aria-hidden />
