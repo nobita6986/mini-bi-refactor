@@ -17,6 +17,7 @@ import {
 } from "@/lib/navigation/registry-capability";
 import { resolveActorForRequest } from "@/lib/navigation/resolve-nav-actor";
 import { isDirectEntryUiEnabled } from "@/lib/direct-entry/ui-model";
+import { isWorkerPortalEnabled } from "@/lib/worker-portal/feature-flags";
 
 /**
  * P2.5-W06-R1 - Worker Operations.
@@ -65,6 +66,7 @@ export default async function WorkerOperationsPage() {
       };
       const canExport = canExportWorkers(actorProjection);
       const canExportAll = canExportAllWorkers(projection);
+      const workerPortalEnabled = isWorkerPortalEnabled(process.env.WORKER_PORTAL_ENABLED);
       return (
         <WorkerOperations
           allowedTabs={allowedTabs}
@@ -74,6 +76,7 @@ export default async function WorkerOperationsPage() {
           canExport={canExport}
           canExportAll={canExportAll}
           actor={actorProjection}
+          workerPortalEnabled={workerPortalEnabled}
         />
       );
     }

@@ -812,3 +812,24 @@ test("NLD Wave 1: thiếu quyền (can_provision=false & HTTP 403) và 401 sessi
   assert.match(textOf(handle.tree), /Phiên đăng nhập đã hết hạn/i);
   handle.unmount();
 });
+
+test("NLD Wave 1: tắt WORKER_PORTAL_ENABLED ẩn hoàn toàn thao tác tạo tài khoản ở hồ sơ nội bộ (fail-closed)", async () => {
+  assert.match(
+    workersPage,
+    /import\s*\{\s*isWorkerPortalEnabled\s*\}\s*from\s*"@\/lib\/worker-portal\/feature-flags"/,
+  );
+  assert.match(workersPage, /isWorkerPortalEnabled\(process\.env\.WORKER_PORTAL_ENABLED\)/);
+  assert.match(workersPage, /workerPortalEnabled=\{workerPortalEnabled\}/);
+  assert.match(operations, /workerPortalEnabled\s*=\s*false/);
+  assert.match(operations, /workerPortalEnabled=\{workerPortalEnabled\}/);
+  assert.match(dialog, /workerPortalEnabled\s*=\s*false/);
+  assert.match(dialog, /workerPortalEnabled\s*\?\s*\(\s*<WorkerAccountProvisionControl/);
+
+  // Fail-closed fallback khi API trả 404 disabled: control ẩn sạch (trả null)
+  globalThis.fetch = async () =>
+    Response.json({ ok: false, code: "NOT_FOUND" }, { status: 404 });
+  const handle = mount(WorkerAccountProvisionControl, baseProps());
+  await handle.flush();
+  assert.equal(textOf(handle.tree).trim(), "");
+  handle.unmount();
+});

@@ -194,6 +194,7 @@ export function WorkerOperations({
   canExport = false,
   canExportAll = false,
   actor = null,
+  workerPortalEnabled = false,
 }: {
   /** Server-authorized list of genuinely usable tabs; client never assumes `managed` or `uploader`. */
   allowedTabs?: readonly WorkerOperationsTab[];
@@ -207,6 +208,8 @@ export function WorkerOperations({
   /** Admin/BoD/Kế toán xuat toan bo (all scope): export caps + all scope + (entry_admin|change_review). */
   canExportAll?: boolean;
   actor?: WorkerOperationsActor | null;
+  /** Gates internal NLĐ account provisioning section strictly on `WORKER_PORTAL_ENABLED`. */
+  workerPortalEnabled?: boolean;
 }) {
   const [revokedTabs, setRevokedTabs] = useState<readonly WorkerOperationsTab[]>([]);
   const propAllowedTabs = useMemo(
@@ -1141,6 +1144,7 @@ export function WorkerOperations({
         key={detailRow === null ? "none" : detailRow.entry_id}
         row={detailRow}
         openerRef={detailOpenerRef}
+        workerPortalEnabled={workerPortalEnabled}
         onOpenChange={(open) => { if (!open) setDetailRow(null); }}
       />
 
