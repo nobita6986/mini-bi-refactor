@@ -305,7 +305,6 @@ export async function handleProvisionEntryWorkerAccount(
       actor_app_user_id: operator.actor.app_user_id,
       entry_id: entryId,
       expected_entry_version: parsed.value.expected_entry_version,
-      cccd_confirmed: parsed.value.cccd_confirmed,
       reason: parsed.value.reason,
       idempotency_key: parsed.value.idempotency_key,
     },
@@ -454,6 +453,15 @@ export async function handleAdminUnlockWorkerAccount(
 
 /* ---------- 5. Admin Reset Worker Password ---------- */
 
+function sanitizeResetFailureCode(code: string | undefined): string {
+  const normalized = typeof code === "string"
+    ? code.trim().toLowerCase().replace(/[^a-z0-9_]+/g, "_").slice(0, 64)
+    : "";
+  return normalized && /^[a-z0-9_]{1,64}$/.test(normalized)
+    ? normalized
+    : "auth_rejected";
+}
+
 export async function handleAdminResetWorkerPassword(
   request: Request,
   workerAccountId: string,
@@ -489,49 +497,106 @@ export async function handleAdminResetWorkerPassword(
   const admin = await resolveOperatorOrAdminActor(deps);
   if (!admin.ok) return admin.response;
 
-  const recorded = await deps.repository.recordPasswordResetAdmin({
+  const began = await deps.repository.beginPasswordResetAdmin({
     auth_subject: admin.actor.auth_subject,
     actor_app_user_id: admin.actor.app_user_id,
     worker_account_id: workerAccountId,
     reason: parsed.value.reason,
     idempotency_key: parsed.value.idempotency_key,
   });
-  if (!recorded.ok) {
-    return workerFail(recorded.code, undefined, recorded.details);
+  if (!began.ok) {
+    return workerFail(began.code, undefined, began.details);
   }
 
-  const reset = await deps.auth.resetAuthPassword({
-    auth_subject: recorded.data.auth_subject,
-    password: parsed.value.password,
-  });
+  // Idempotent replay of an already-finalized reset: return prior snapshot WITHOUT calling Auth again.
+  if (began.data.mode === "ALREADY_APPLIED") {
+    return workerOk({
+      replayed: true,
+      reset: {
+        worker_account_id: began.data.worker_account_id,
+        app_user_id: began.data.app_user_id,
+        cccd_masked: began.data.cccd_masked,
+        cccd_last4: began.data.cccd_last4,
+        account_state: began.data.account_state,
+        session_revoked_before: began.data.session_revoked_before,
+        version: began.data.version,
+      },
+    });
+  }
+
+  let reset: { kind: "applied" } | { kind: "failure"; code: string } | { kind: "unknown" };
+  try {
+    reset = await deps.auth.resetAuthPassword({
+      auth_subject: began.data.auth_subject,
+      password: parsed.value.password,
+    });
+  } catch {
+    reset = { kind: "unknown" };
+  }
+
+  if (reset.kind === "applied") {
+    const finalized = await deps.repository.finalizePasswordResetAdmin({
+      auth_subject: admin.actor.auth_subject,
+      actor_app_user_id: admin.actor.app_user_id,
+      worker_account_id: workerAccountId,
+      intent_id: began.data.intent_id,
+      intent_token: began.data.intent_token,
+      outcome: "APPLIED",
+      failure_code: null,
+      idempotency_key: parsed.value.idempotency_key,
+    });
+    if (!finalized.ok) {
+      return workerFail(finalized.code, undefined, finalized.details);
+    }
+
+    if (typeof deps.auth.invalidateAuthSessions === "function") {
+      try {
+        await deps.auth.invalidateAuthSessions({
+          auth_subject: began.data.auth_subject,
+        });
+      } catch {
+        // Deterministic revocation is already enforced by session_revoked_before in DB.
+      }
+    }
+
+    return workerOk({
+      reset: {
+        worker_account_id: finalized.data.worker_account_id,
+        app_user_id: finalized.data.app_user_id,
+        cccd_masked: finalized.data.cccd_masked,
+        cccd_last4: finalized.data.cccd_last4,
+        account_state: finalized.data.account_state,
+        session_revoked_before: finalized.data.session_revoked_before,
+        version: finalized.data.version,
+      },
+    });
+  }
+
   if (reset.kind === "failure") {
+    await deps.repository.finalizePasswordResetAdmin({
+      auth_subject: admin.actor.auth_subject,
+      actor_app_user_id: admin.actor.app_user_id,
+      worker_account_id: workerAccountId,
+      intent_id: began.data.intent_id,
+      intent_token: began.data.intent_token,
+      outcome: "FAILED",
+      failure_code: sanitizeResetFailureCode(reset.code),
+      idempotency_key: parsed.value.idempotency_key,
+    });
     return workerFail("WORKER_PASSWORD_INVALID", 400);
   }
-  if (reset.kind !== "applied") {
-    return workerFail("WORKER_PROVISION_INDETERMINATE", 409);
-  }
 
-  if (typeof deps.auth.invalidateAuthSessions === "function") {
-    try {
-      await deps.auth.invalidateAuthSessions({
-        auth_subject: recorded.data.auth_subject,
-      });
-    } catch {
-      // Deterministic revocation is already enforced by session_revoked_before in DB.
-    }
-  }
-
-  return workerOk({
-    reset: {
-      worker_account_id: recorded.data.worker_account_id,
-      app_user_id: recorded.data.app_user_id,
-      cccd_masked: recorded.data.cccd_masked,
-      cccd_last4: recorded.data.cccd_last4,
-      account_state: recorded.data.account_state,
-      session_revoked_before: recorded.data.session_revoked_before,
-      version: recorded.data.version,
-    },
+  await deps.repository.finalizePasswordResetAdmin({
+    auth_subject: admin.actor.auth_subject,
+    actor_app_user_id: admin.actor.app_user_id,
+    worker_account_id: workerAccountId,
+    intent_id: began.data.intent_id,
+    intent_token: began.data.intent_token,
+    outcome: "INDETERMINATE",
+    failure_code: "auth_unknown",
+    idempotency_key: parsed.value.idempotency_key,
   });
+  return workerFail("WORKER_PROVISION_INDETERMINATE", 409);
 }
 
 /* ---------- 6. Admin Correct Worker CCCD ---------- */

@@ -31,7 +31,7 @@
 --      - `work_report_assert_actor(uuid, uuid, text)`
 --      - `partner__internal_assert_partner_session(uuid, uuid, boolean, text)`
 --      - `direct_entry_authz_assign_group_member_admin(...)`
---   4. Exact 13 `service_role` RPCs (`SECURITY DEFINER`, `search_path=pg_catalog, public`).
+--   4. Exact 14 `service_role` RPCs (`SECURITY DEFINER`, `search_path=pg_catalog, public`).
 --   5. Fail-closed `$postcheck$` aligning owner, definer, search_path, RLS & ACLs.
 -- =============================================================================
 
@@ -279,6 +279,66 @@ $function$;
 revoke all on function public.worker_account__internal_mask_cccd(text)
   from public, anon, authenticated, service_role;
 
+create or replace function public.worker_account__internal_mask_phone(
+  p_raw text
+)
+returns text
+language sql
+immutable
+set search_path = pg_catalog
+as $function$
+  select case
+    when p_raw is null or pg_catalog.btrim(p_raw) = '' then null::text
+    else (
+      select case
+        when pg_catalog.length(v_digits) >= 7
+          then pg_catalog.repeat('*', greatest(pg_catalog.length(v_digits) - 4, 3))
+               || pg_catalog.right(v_digits, 4)
+        when pg_catalog.length(v_digits) >= 4
+          then pg_catalog.repeat('*', pg_catalog.length(v_digits) - 2)
+               || pg_catalog.right(v_digits, 2)
+        else '****'::text
+      end
+      from (
+        select pg_catalog.regexp_replace(pg_catalog.btrim(p_raw), '[^0-9]', '', 'g') as v_digits
+      ) s
+    )
+  end
+$function$;
+
+revoke all on function public.worker_account__internal_mask_phone(text)
+  from public, anon, authenticated, service_role;
+
+create or replace function public.worker_account__internal_mask_address(
+  p_raw text
+)
+returns text
+language sql
+immutable
+set search_path = pg_catalog
+as $function$
+  select case
+    when p_raw is null or pg_catalog.btrim(p_raw) = '' then null::text
+    else (
+      select case
+        when coalesce(pg_catalog.array_length(v_parts, 1), 0) >= 2
+          then '***, ' || v_parts[pg_catalog.array_length(v_parts, 1)]
+        else '***'::text
+      end
+      from (
+        select array(
+          select pg_catalog.btrim(seg)
+            from pg_catalog.unnest(pg_catalog.string_to_array(p_raw, ',')) as seg
+           where pg_catalog.btrim(seg) <> ''
+        ) as v_parts
+      ) s
+    )
+  end
+$function$;
+
+revoke all on function public.worker_account__internal_mask_address(text)
+  from public, anon, authenticated, service_role;
+
 create or replace function public.worker_account__internal_is_worker_app_user(
   p_app_user_id uuid
 )
@@ -360,6 +420,7 @@ declare
   v_cccd text := null;
   v_display_name text;
   v_dob text := null;
+  v_today_vn date := public.direct_entry_authorization_date();
   v_entry_status text := 'UNCONFIRMED';
 begin
   if p_entry_id is null then
@@ -415,7 +476,13 @@ begin
       select st.status
         from public.direct_entry_employment_status_events st
        where st.entry_id = v_entry.entry_id
-       order by st.version desc
+         and (st.effective_date is null or st.effective_date <= v_today_vn)
+         and not exists (
+           select 1
+             from public.direct_entry_employment_status_events sup
+            where sup.supersedes_event_id = st.event_id
+         )
+       order by st.effective_date desc nulls last, st.version desc
        limit 1
     ), 'UNCONFIRMED')
       into v_entry_status;
@@ -470,7 +537,13 @@ begin
            select st.status
              from public.direct_entry_employment_status_events st
             where st.entry_id = o.entry_id
-            order by st.version desc
+              and (st.effective_date is null or st.effective_date <= v_today_vn)
+              and not exists (
+                select 1
+                  from public.direct_entry_employment_status_events sup
+                 where sup.supersedes_event_id = st.event_id
+              )
+            order by st.effective_date desc nulls last, st.version desc
             limit 1
          ), 'UNCONFIRMED') <> 'OFF'
     ) then
@@ -2421,7 +2494,6 @@ create or replace function public.worker_account_provision_begin(
   p_actor_app_user_id uuid,
   p_entry_id uuid,
   p_expected_entry_version integer,
-  p_cccd_confirmed boolean,
   p_reason text,
   p_idempotency_key text
 )
@@ -2457,9 +2529,6 @@ begin
   if p_expected_entry_version is null or p_expected_entry_version < 1 then
     raise exception 'WORKER_ENTRY_VERSION_REQUIRED' using errcode = '22023';
   end if;
-  if p_cccd_confirmed is distinct from true then
-    raise exception 'WORKER_CCCD_CONFIRMATION_REQUIRED' using errcode = '22023';
-  end if;
   if p_reason is not null and pg_catalog.length(p_reason) > 4000 then
     raise exception 'reason exceeds maximum length' using errcode = '22023';
   end if;
@@ -2476,7 +2545,6 @@ begin
     public.direct_entry_payload_hash(pg_catalog.jsonb_build_object(
       'entry_id', p_entry_id,
       'expected_entry_version', p_expected_entry_version,
-      'cccd_confirmed', p_cccd_confirmed,
       'reason', v_reason
     ))
   );
@@ -2786,9 +2854,9 @@ begin
 end;
 $function$;
 
-revoke all on function public.worker_account_provision_begin(uuid, uuid, uuid, integer, boolean, text, text)
+revoke all on function public.worker_account_provision_begin(uuid, uuid, uuid, integer, text, text)
   from public, anon, authenticated, service_role;
-grant execute on function public.worker_account_provision_begin(uuid, uuid, uuid, integer, boolean, text, text)
+grant execute on function public.worker_account_provision_begin(uuid, uuid, uuid, integer, text, text)
   to service_role;
 
 -- 4.6 Finalize worker account provisioning
@@ -3502,8 +3570,8 @@ revoke all on function public.worker_account_set_locked_admin(uuid, uuid, uuid, 
 grant execute on function public.worker_account_set_locked_admin(uuid, uuid, uuid, boolean, text, text)
   to service_role;
 
--- 4.9 Record admin password reset & revoke active sessions (Full Admin)
-create or replace function public.worker_account_record_password_reset_admin(
+-- 4.9a Begin intent-backed admin password reset (Full Admin, prevents replay overwrite)
+create or replace function public.worker_account_password_reset_begin(
   p_auth_subject uuid,
   p_actor_app_user_id uuid,
   p_worker_account_id uuid,
@@ -3519,10 +3587,12 @@ declare
   v_reason text := nullif(pg_catalog.btrim(coalesce(p_reason, '')), '');
   v_wa public.worker_accounts%rowtype;
   v_target_auth_subject uuid;
+  v_intent public.direct_entry_account_operation_intents%rowtype;
   v_reason_id uuid;
   v_cccd_masked text;
   v_now timestamptz := pg_catalog.clock_timestamp();
   v_prior jsonb;
+  v_fin_result jsonb;
   v_result jsonb;
 begin
   perform public.direct_entry_assert_actor_app_user_admin(p_auth_subject, p_actor_app_user_id);
@@ -3540,11 +3610,186 @@ begin
 
   v_prior := public.direct_entry_idempotency_begin(
     p_actor_app_user_id,
-    'worker_account_record_password_reset_admin',
+    'worker_account_password_reset_begin',
     p_idempotency_key,
     public.direct_entry_payload_hash(pg_catalog.jsonb_build_object(
       'worker_account_id', p_worker_account_id,
       'reason', v_reason
+    ))
+  );
+
+  select wa.*
+    into v_wa
+    from public.worker_accounts wa
+   where wa.worker_account_id = p_worker_account_id
+   for update;
+
+  if not found then
+    raise exception 'WORKER_ACCOUNT_NOT_FOUND' using errcode = 'P0002';
+  end if;
+  if v_wa.account_state = 'PROVISIONING' or v_wa.app_user_id is null then
+    raise exception 'WORKER_ACCOUNT_NOT_PROVISIONED' using errcode = 'PT409';
+  end if;
+
+  select u.auth_subject
+    into v_target_auth_subject
+    from public.direct_entry_app_users u
+   where u.app_user_id = v_wa.app_user_id;
+
+  v_cccd_masked := public.worker_account__internal_mask_cccd(v_wa.cccd_normalized);
+
+  if v_prior is not null then
+    select i.*
+      into v_intent
+      from public.direct_entry_account_operation_intents i
+     where i.intent_id = (v_prior->>'intent_id')::uuid
+     for update;
+
+    if not found then
+      raise exception 'WORKER_PASSWORD_RESET_NOT_CLAIMABLE' using errcode = 'PT409';
+    end if;
+
+    if v_intent.state = 'APPLIED' then
+      select r.result
+        into v_fin_result
+        from public.direct_entry_rpc_idempotency r
+       where r.app_user_id = p_actor_app_user_id
+         and r.action = 'worker_account_password_reset_finalize'
+         and r.idempotency_key = p_idempotency_key;
+
+      return pg_catalog.jsonb_build_object(
+        'ok', true,
+        'mode', 'ALREADY_APPLIED',
+        'replayed', true,
+        'intent_id', v_intent.intent_id,
+        'intent_token', v_intent.intent_token,
+        'worker_account_id', v_wa.worker_account_id,
+        'app_user_id', v_wa.app_user_id,
+        'auth_subject', v_target_auth_subject,
+        'cccd_masked', coalesce(v_fin_result->>'cccd_masked', v_cccd_masked),
+        'cccd_last4', coalesce(v_fin_result->>'cccd_last4', v_wa.cccd_last4),
+        'account_state', coalesce(v_fin_result->>'account_state', v_wa.account_state),
+        'session_revoked_before', coalesce((v_fin_result->>'session_revoked_before')::timestamptz, v_wa.session_revoked_before),
+        'version', coalesce((v_fin_result->>'version')::integer, v_wa.version)
+      );
+    end if;
+
+    if v_intent.state in ('PENDING', 'IN_FLIGHT', 'INDETERMINATE') then
+      raise exception 'WORKER_PASSWORD_RESET_IN_FLIGHT' using errcode = 'PT409';
+    end if;
+
+    raise exception 'WORKER_PASSWORD_RESET_NOT_CLAIMABLE' using errcode = 'PT409';
+  end if;
+
+  if exists (
+    select 1
+      from public.direct_entry_account_operation_intents i
+     where i.kind = 'RESET_PASSWORD'
+       and i.account_ref = v_wa.app_user_id
+       and i.state in ('PENDING', 'IN_FLIGHT')
+  ) then
+    raise exception 'WORKER_PASSWORD_RESET_IN_FLIGHT' using errcode = 'PT409';
+  end if;
+
+  v_reason_id := public.direct_entry_reason(
+    p_actor_app_user_id,
+    coalesce(v_reason, 'Đặt lại mật khẩu tài khoản NLĐ')
+  );
+
+  insert into public.direct_entry_account_operation_intents (
+    kind, state, account_ref, auth_subject, idempotency_key, reason_id, claimed_at
+  ) values (
+    'RESET_PASSWORD',
+    'IN_FLIGHT',
+    v_wa.app_user_id,
+    v_target_auth_subject,
+    p_idempotency_key,
+    v_reason_id,
+    v_now
+  ) returning * into v_intent;
+
+  v_result := pg_catalog.jsonb_build_object(
+    'ok', true,
+    'mode', 'RESET_AUTH',
+    'replayed', false,
+    'intent_id', v_intent.intent_id,
+    'intent_token', v_intent.intent_token,
+    'worker_account_id', v_wa.worker_account_id,
+    'app_user_id', v_wa.app_user_id,
+    'auth_subject', v_target_auth_subject,
+    'cccd_masked', v_cccd_masked,
+    'cccd_last4', v_wa.cccd_last4,
+    'account_state', v_wa.account_state,
+    'session_revoked_before', v_wa.session_revoked_before,
+    'version', v_wa.version
+  );
+
+  perform public.direct_entry_idempotency_finish(
+    p_actor_app_user_id, 'worker_account_password_reset_begin', p_idempotency_key, v_result
+  );
+  return v_result;
+end;
+$function$;
+
+revoke all on function public.worker_account_password_reset_begin(uuid, uuid, uuid, text, text)
+  from public, anon, authenticated, service_role;
+grant execute on function public.worker_account_password_reset_begin(uuid, uuid, uuid, text, text)
+  to service_role;
+
+-- 4.9b Finalize intent-backed admin password reset & revoke sessions on APPLIED (Full Admin)
+create or replace function public.worker_account_password_reset_finalize(
+  p_auth_subject uuid,
+  p_actor_app_user_id uuid,
+  p_worker_account_id uuid,
+  p_intent_id uuid,
+  p_intent_token uuid,
+  p_outcome text,
+  p_failure_code text,
+  p_idempotency_key text
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = pg_catalog, public
+as $function$
+declare
+  v_outcome text := pg_catalog.upper(pg_catalog.btrim(coalesce(p_outcome, '')));
+  v_failure_code text := nullif(pg_catalog.btrim(coalesce(p_failure_code, '')), '');
+  v_wa public.worker_accounts%rowtype;
+  v_target_auth_subject uuid;
+  v_intent public.direct_entry_account_operation_intents%rowtype;
+  v_reason_text text;
+  v_cccd_masked text;
+  v_now timestamptz := pg_catalog.clock_timestamp();
+  v_prior jsonb;
+  v_result jsonb;
+begin
+  perform public.direct_entry_assert_actor_app_user_admin(p_auth_subject, p_actor_app_user_id);
+
+  if p_worker_account_id is null or p_intent_id is null or p_intent_token is null then
+    raise exception 'WORKER_RESET_PARAMS_REQUIRED' using errcode = '22023';
+  end if;
+  if v_outcome not in ('APPLIED', 'FAILED', 'INDETERMINATE') then
+    raise exception 'WORKER_RESET_OUTCOME_INVALID' using errcode = '22023';
+  end if;
+  if v_failure_code is not null and v_failure_code !~ '^[a-z0-9_]{1,64}$' then
+    raise exception 'WORKER_RESET_FAILURE_CODE_INVALID' using errcode = '22023';
+  end if;
+  if p_idempotency_key is null or pg_catalog.length(pg_catalog.btrim(p_idempotency_key)) = 0
+     or pg_catalog.length(p_idempotency_key) > 128 then
+    raise exception 'idempotency key required' using errcode = '22023';
+  end if;
+
+  v_prior := public.direct_entry_idempotency_begin(
+    p_actor_app_user_id,
+    'worker_account_password_reset_finalize',
+    p_idempotency_key,
+    public.direct_entry_payload_hash(pg_catalog.jsonb_build_object(
+      'worker_account_id', p_worker_account_id,
+      'intent_id', p_intent_id,
+      'intent_token', p_intent_token,
+      'outcome', v_outcome,
+      'failure_code', v_failure_code
     ))
   );
   if v_prior is not null then
@@ -3569,44 +3814,87 @@ begin
     from public.direct_entry_app_users u
    where u.app_user_id = v_wa.app_user_id;
 
-  update public.worker_accounts
-     set session_revoked_before = v_now,
-         must_change_password = false,
-         version = version + 1
-   where worker_account_id = v_wa.worker_account_id
-   returning * into v_wa;
+  select i.*
+    into v_intent
+    from public.direct_entry_account_operation_intents i
+   where i.intent_id = p_intent_id
+   for update;
+
+  if not found
+     or v_intent.kind <> 'RESET_PASSWORD'
+     or v_intent.account_ref is distinct from v_wa.app_user_id
+     or v_intent.intent_token is distinct from p_intent_token
+     or v_intent.idempotency_key is distinct from p_idempotency_key then
+    raise exception 'WORKER_PASSWORD_RESET_NOT_CLAIMABLE' using errcode = 'PT409';
+  end if;
+
+  if v_intent.state <> 'IN_FLIGHT' then
+    raise exception 'WORKER_PASSWORD_RESET_NOT_CLAIMABLE' using errcode = 'PT409';
+  end if;
+
+  update public.direct_entry_account_operation_intents
+     set state = v_outcome,
+         resolved_at = v_now,
+         updated_at = v_now
+   where intent_id = p_intent_id
+   returning * into v_intent;
 
   v_cccd_masked := public.worker_account__internal_mask_cccd(v_wa.cccd_normalized);
-  v_reason_id := public.direct_entry_reason(
-    p_actor_app_user_id,
-    coalesce(v_reason, 'Đặt lại mật khẩu tài khoản NLĐ')
-  );
 
-  insert into public.worker_account_events (
-    worker_account_id, event_type, actor_auth_subject, actor_app_user_id,
-    cccd_masked, payload, reason, created_at
-  ) values (
-    v_wa.worker_account_id,
-    'PASSWORD_RESET_BY_ADMIN',
-    p_auth_subject,
-    p_actor_app_user_id,
-    v_cccd_masked,
-    pg_catalog.jsonb_build_object('session_revoked_before', v_wa.session_revoked_before),
-    v_reason,
-    v_now
-  );
+  select nullif(pg_catalog.btrim(r.reason_text), '')
+    into v_reason_text
+    from public.direct_entry_restricted_reasons r
+   where r.reason_id = v_intent.reason_id;
 
-  insert into public.direct_entry_audit_events (
-    auth_subject, app_user_id, action, capability, resource_ref, scope_kind,
-    outcome, reason_id, changed_fields
-  ) values (
-    p_auth_subject, p_actor_app_user_id, 'worker_account_password_reset', 'entry_admin',
-    v_wa.internal_login_code, 'all', 'APPLIED', v_reason_id,
-    array['session_revoked_before']
-  );
+  if v_outcome = 'APPLIED' then
+    update public.worker_accounts
+       set session_revoked_before = v_now,
+           must_change_password = false,
+           version = version + 1
+     where worker_account_id = v_wa.worker_account_id
+     returning * into v_wa;
+
+    insert into public.worker_account_events (
+      worker_account_id, event_type, actor_auth_subject, actor_app_user_id,
+      cccd_masked, payload, reason, created_at
+    ) values (
+      v_wa.worker_account_id,
+      'PASSWORD_RESET_BY_ADMIN',
+      p_auth_subject,
+      p_actor_app_user_id,
+      v_cccd_masked,
+      pg_catalog.jsonb_build_object(
+        'session_revoked_before', v_wa.session_revoked_before,
+        'intent_id', v_intent.intent_id
+      ),
+      v_reason_text,
+      v_now
+    );
+
+    insert into public.direct_entry_audit_events (
+      auth_subject, app_user_id, action, capability, resource_ref, scope_kind,
+      outcome, reason_id, changed_fields
+    ) values (
+      p_auth_subject, p_actor_app_user_id, 'worker_account_password_reset', 'entry_admin',
+      v_wa.internal_login_code, 'all', 'APPLIED', v_intent.reason_id,
+      array['session_revoked_before']
+    );
+  else
+    insert into public.direct_entry_audit_events (
+      auth_subject, app_user_id, action, capability, resource_ref, scope_kind,
+      outcome, denial_code, reason_id
+    ) values (
+      p_auth_subject, p_actor_app_user_id, 'worker_account_password_reset', 'entry_admin',
+      v_wa.internal_login_code, 'all', 'REJECTED',
+      coalesce(v_failure_code, pg_catalog.lower(v_outcome)),
+      v_intent.reason_id
+    );
+  end if;
 
   v_result := pg_catalog.jsonb_build_object(
     'ok', true,
+    'outcome', v_outcome,
+    'intent_id', v_intent.intent_id,
     'worker_account_id', v_wa.worker_account_id,
     'app_user_id', v_wa.app_user_id,
     'auth_subject', v_target_auth_subject,
@@ -3618,15 +3906,15 @@ begin
   );
 
   perform public.direct_entry_idempotency_finish(
-    p_actor_app_user_id, 'worker_account_record_password_reset_admin', p_idempotency_key, v_result
+    p_actor_app_user_id, 'worker_account_password_reset_finalize', p_idempotency_key, v_result
   );
   return v_result;
 end;
 $function$;
 
-revoke all on function public.worker_account_record_password_reset_admin(uuid, uuid, uuid, text, text)
+revoke all on function public.worker_account_password_reset_finalize(uuid, uuid, uuid, uuid, uuid, text, text, text)
   from public, anon, authenticated, service_role;
-grant execute on function public.worker_account_record_password_reset_admin(uuid, uuid, uuid, text, text)
+grant execute on function public.worker_account_password_reset_finalize(uuid, uuid, uuid, uuid, uuid, text, text, text)
   to service_role;
 
 -- 4.10 Correct worker CCCD preserving all VERIFIED episode links (Full Admin)
@@ -3901,6 +4189,7 @@ declare
   v_wa public.worker_accounts%rowtype;
   v_page integer := coalesce(p_page, 1);
   v_page_size integer := coalesce(p_page_size, 25);
+  v_today_vn date := public.direct_entry_authorization_date();
   v_total integer := 0;
   v_episodes jsonb := '[]'::jsonb;
 begin
@@ -3975,7 +4264,13 @@ begin
         select es.status, es.effective_date, es.leave_date
           from public.direct_entry_employment_status_events es
          where es.entry_id = e.entry_id
-         order by es.version desc
+           and (es.effective_date is null or es.effective_date <= v_today_vn)
+           and not exists (
+             select 1
+               from public.direct_entry_employment_status_events sup
+              where sup.supersedes_event_id = es.event_id
+           )
+         order by es.effective_date desc nulls last, es.version desc
          limit 1
       ) st on true
       where l.worker_account_id = v_wa.worker_account_id
@@ -3999,7 +4294,7 @@ revoke all on function public.worker_portal_list_episodes(uuid, uuid, integer, i
 grant execute on function public.worker_portal_list_episodes(uuid, uuid, integer, integer)
   to service_role;
 
--- 4.13 Worker Portal: get one VERIFIED episode detail (masked CCCD & payment account)
+-- 4.13 Worker Portal: get one VERIFIED episode detail (Phase 1 strict scope & masked contact)
 create or replace function public.worker_portal_get_episode_detail(
   p_auth_subject uuid,
   p_app_user_id uuid,
@@ -4015,14 +4310,18 @@ declare
   v_wa public.worker_accounts%rowtype;
   v_link public.worker_account_entry_links%rowtype;
   v_entry public.direct_entries%rowtype;
+  v_today_vn date := public.direct_entry_authorization_date();
   v_project_name text;
   v_labor_type_display text;
   v_team_name text;
   v_recruiter_name text;
-  v_payment jsonb := null;
+  v_current_status text := 'UNCONFIRMED';
+  v_current_effective_date date := null;
+  v_current_leave_date date := null;
   v_status_history jsonb := '[]'::jsonb;
-  v_documents jsonb := '[]'::jsonb;
   v_cccd_masked text;
+  v_address_masked text;
+  v_phone_masked text;
 begin
   v_wa := public.worker_account__internal_assert_worker_session(p_auth_subject, p_app_user_id);
 
@@ -4066,21 +4365,31 @@ begin
    where r.recruiter_id = v_entry.recruiter_id;
 
   v_cccd_masked := public.worker_account__internal_mask_cccd(v_wa.cccd_normalized);
+  v_address_masked := case
+    when v_entry.worker_details->'address'->>'state' = 'provided'
+      then public.worker_account__internal_mask_address(v_entry.worker_details->'address'->>'value')
+    else null
+  end;
+  v_phone_masked := case
+    when v_entry.worker_details->'phone'->>'state' = 'provided'
+      then public.worker_account__internal_mask_phone(v_entry.worker_details->'phone'->>'value')
+    else null
+  end;
 
-  select pg_catalog.jsonb_build_object(
-    'state', p.state,
-    'bank_id', p.bank_id,
-    'bank_name', coalesce(p.bank_name, b.display_name),
-    'account_number_masked', case
-      when p.account_number is null then null
-      else pg_catalog.repeat('*', greatest(pg_catalog.length(p.account_number) - 4, 0)) || pg_catalog.right(p.account_number, 4)
-    end,
-    'account_holder_name', p.account_holder_name
-  )
-    into v_payment
-    from public.direct_entry_payments p
-    left join public.direct_entry_banks b on b.bank_id = p.bank_id
-   where p.entry_id = v_entry.entry_id;
+  select es.status, es.effective_date, es.leave_date
+    into v_current_status, v_current_effective_date, v_current_leave_date
+    from public.direct_entry_employment_status_events es
+   where es.entry_id = v_entry.entry_id
+     and (es.effective_date is null or es.effective_date <= v_today_vn)
+     and not exists (
+       select 1
+         from public.direct_entry_employment_status_events sup
+        where sup.supersedes_event_id = es.event_id
+     )
+   order by es.effective_date desc nulls last, es.version desc
+   limit 1;
+
+  v_current_status := coalesce(v_current_status, 'UNCONFIRMED');
 
   select coalesce(
     pg_catalog.jsonb_agg(
@@ -4089,36 +4398,22 @@ begin
         'status', es.status,
         'effective_date', es.effective_date,
         'leave_date', es.leave_date,
-        'leave_reason_text', es.leave_reason_text,
         'version', es.version,
         'applied_at', es.applied_at
       )
-      order by es.version desc
+      order by es.effective_date desc nulls last, es.version desc
     ),
     '[]'::jsonb
   )
     into v_status_history
     from public.direct_entry_employment_status_events es
-   where es.entry_id = v_entry.entry_id;
-
-  select coalesce(
-    pg_catalog.jsonb_agg(
-      pg_catalog.jsonb_build_object(
-        'document_id', d.document_id,
-        'document_type', d.document_type,
-        'version', d.version,
-        'mime_type', d.mime_type,
-        'size_bytes', d.size_bytes,
-        'upload_status', d.upload_status,
-        'scan_status', d.scan_status
-      )
-      order by d.document_type asc, d.version desc
-    ),
-    '[]'::jsonb
-  )
-    into v_documents
-    from public.direct_entry_current_documents d
-   where d.candidate_id = v_entry.candidate_id;
+   where es.entry_id = v_entry.entry_id
+     and (es.effective_date is null or es.effective_date <= v_today_vn)
+     and not exists (
+       select 1
+         from public.direct_entry_employment_status_events sup
+        where sup.supersedes_event_id = es.event_id
+     );
 
   return pg_catalog.jsonb_build_object(
     'worker_account_id', v_wa.worker_account_id,
@@ -4134,17 +4429,18 @@ begin
     'provider_type', v_entry.provider_type,
     'team_name', v_team_name,
     'recruiter_name', v_recruiter_name,
+    'employment_status', v_current_status,
+    'employment_status_effective_date', v_current_effective_date,
+    'leave_date', v_current_leave_date,
     'display_name', coalesce(nullif(pg_catalog.btrim(v_entry.worker_details->>'display_name'), ''), v_wa.display_name),
     'gender', v_entry.worker_details->'gender'->>'value',
     'date_of_birth', v_entry.worker_details->'date_of_birth'->>'value',
     'cccd_masked', v_cccd_masked,
     'cccd_last4', v_wa.cccd_last4,
-    'address', v_entry.worker_details->'address'->>'value',
-    'phone', v_entry.worker_details->'phone'->>'value',
+    'address_masked', v_address_masked,
+    'phone_masked', v_phone_masked,
     'entry_version', v_entry.version,
-    'payment', v_payment,
-    'employment_status_history', v_status_history,
-    'documents', v_documents
+    'employment_status_history', v_status_history
   );
 end;
 $function$;
@@ -4167,11 +4463,12 @@ declare
     'public.worker_account_verify_session(uuid, uuid)',
     'public.worker_account_mark_password_changed(uuid, uuid)',
     'public.worker_account_get_entry_status(uuid, uuid, uuid)',
-    'public.worker_account_provision_begin(uuid, uuid, uuid, integer, boolean, text, text)',
+    'public.worker_account_provision_begin(uuid, uuid, uuid, integer, text, text)',
     'public.worker_account_provision_finalize(uuid, uuid, uuid, uuid, uuid, uuid, text)',
     'public.worker_account_reconcile_entry_link(uuid, uuid, uuid, text, integer, boolean, uuid, text, text)',
     'public.worker_account_set_locked_admin(uuid, uuid, uuid, boolean, text, text)',
-    'public.worker_account_record_password_reset_admin(uuid, uuid, uuid, text, text)',
+    'public.worker_account_password_reset_begin(uuid, uuid, uuid, text, text)',
+    'public.worker_account_password_reset_finalize(uuid, uuid, uuid, uuid, uuid, text, text, text)',
     'public.worker_account_correct_cccd_admin(uuid, uuid, uuid, text, text, text)',
     'public.worker_portal_get_profile(uuid, uuid)',
     'public.worker_portal_list_episodes(uuid, uuid, integer, integer)',
@@ -4180,6 +4477,8 @@ declare
   v_internal_fns text[] := array[
     'public.worker_account__internal_normalize_cccd(text)',
     'public.worker_account__internal_mask_cccd(text)',
+    'public.worker_account__internal_mask_phone(text)',
+    'public.worker_account__internal_mask_address(text)',
     'public.worker_account__internal_is_worker_app_user(uuid)',
     'public.worker_account__internal_assert_worker_session(uuid, uuid)',
     'public.worker_account__internal_entry_reconciliation_reasons(uuid)',
@@ -4295,7 +4594,9 @@ begin
 
     if v_sig not in (
       'public.worker_account__internal_normalize_cccd(text)',
-      'public.worker_account__internal_mask_cccd(text)'
+      'public.worker_account__internal_mask_cccd(text)',
+      'public.worker_account__internal_mask_phone(text)',
+      'public.worker_account__internal_mask_address(text)'
     ) then
       select p.prosecdef, p.proconfig
         into v_rec

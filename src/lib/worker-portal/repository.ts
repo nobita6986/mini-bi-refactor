@@ -4,7 +4,8 @@ import {
   isRecord,
   projectEntryWorkerAccountStatus,
   projectWorkerCorrectCccd,
-  projectWorkerPasswordResetRecord,
+  projectWorkerPasswordResetBegin,
+  projectWorkerPasswordResetFinalize,
   projectWorkerPortalEpisodeDetail,
   projectWorkerPortalEpisodeList,
   projectWorkerPortalProfile,
@@ -16,7 +17,8 @@ import {
   type WorkerCorrectCccdResult,
   type WorkerEntryAccountStatusDto,
   type WorkerErrorDetails,
-  type WorkerPasswordResetRecordResult,
+  type WorkerPasswordResetBeginResult,
+  type WorkerPasswordResetFinalizeResult,
   type WorkerPortalEpisodeDetail,
   type WorkerPortalEpisodeList,
   type WorkerPortalErrorCode,
@@ -50,7 +52,6 @@ export type WorkerPortalRepository = {
     actor_app_user_id: string;
     entry_id: string;
     expected_entry_version: number;
-    cccd_confirmed: boolean;
     reason: string | null;
     idempotency_key: string;
   }): Promise<WorkerPortalRepoOutcome<WorkerProvisionBeginData>>;
@@ -82,13 +83,23 @@ export type WorkerPortalRepository = {
     reason: string | null;
     idempotency_key: string;
   }): Promise<WorkerPortalRepoOutcome<WorkerSetLockedResult>>;
-  recordPasswordResetAdmin(input: {
+  beginPasswordResetAdmin(input: {
     auth_subject: string;
     actor_app_user_id: string;
     worker_account_id: string;
     reason: string | null;
     idempotency_key: string;
-  }): Promise<WorkerPortalRepoOutcome<WorkerPasswordResetRecordResult>>;
+  }): Promise<WorkerPortalRepoOutcome<WorkerPasswordResetBeginResult>>;
+  finalizePasswordResetAdmin(input: {
+    auth_subject: string;
+    actor_app_user_id: string;
+    worker_account_id: string;
+    intent_id: string;
+    intent_token: string;
+    outcome: "APPLIED" | "FAILED" | "INDETERMINATE";
+    failure_code: string | null;
+    idempotency_key: string;
+  }): Promise<WorkerPortalRepoOutcome<WorkerPasswordResetFinalizeResult>>;
   correctCccdAdmin(input: {
     auth_subject: string;
     actor_app_user_id: string;
@@ -211,7 +222,9 @@ export function classifyWorkerPortalRpcError(
     }
     if (
       msg.includes("WORKER_PROVISION_INTENT_BLOCKED") ||
-      msg.includes("WORKER_PROVISION_INTENT_NOT_CLAIMABLE")
+      msg.includes("WORKER_PROVISION_INTENT_NOT_CLAIMABLE") ||
+      msg.includes("WORKER_PASSWORD_RESET_IN_FLIGHT") ||
+      msg.includes("WORKER_PASSWORD_RESET_INDETERMINATE")
     ) {
       return { code: "WORKER_PROVISION_INDETERMINATE" };
     }
@@ -222,6 +235,7 @@ export function classifyWorkerPortalRpcError(
       msg.includes("WORKER_AUTH_EMAIL_CONFLICT") ||
       msg.includes("WORKER_AUTH_SUBJECT_ALREADY_LINKED") ||
       msg.includes("WORKER_PROVISION_PROVENANCE_MISMATCH") ||
+      msg.includes("WORKER_PASSWORD_RESET_NOT_CLAIMABLE") ||
       msg.includes("WORKER_ACCOUNT_NOT_PROVISIONED") ||
       msg.includes("WORKER_ACCOUNT_NOT_ACTIVE")
     ) {
@@ -303,7 +317,6 @@ export function createWorkerPortalRepository(
           p_actor_app_user_id: input.actor_app_user_id,
           p_entry_id: input.entry_id,
           p_expected_entry_version: input.expected_entry_version,
-          p_cccd_confirmed: input.cccd_confirmed,
           p_reason: input.reason,
           p_idempotency_key: input.idempotency_key,
         },
@@ -356,9 +369,9 @@ export function createWorkerPortalRepository(
         projectWorkerSetLocked,
       );
     },
-    recordPasswordResetAdmin(input) {
+    beginPasswordResetAdmin(input) {
       return call(
-        "worker_account_record_password_reset_admin",
+        "worker_account_password_reset_begin",
         {
           p_auth_subject: input.auth_subject,
           p_actor_app_user_id: input.actor_app_user_id,
@@ -366,7 +379,23 @@ export function createWorkerPortalRepository(
           p_reason: input.reason,
           p_idempotency_key: input.idempotency_key,
         },
-        projectWorkerPasswordResetRecord,
+        projectWorkerPasswordResetBegin,
+      );
+    },
+    finalizePasswordResetAdmin(input) {
+      return call(
+        "worker_account_password_reset_finalize",
+        {
+          p_auth_subject: input.auth_subject,
+          p_actor_app_user_id: input.actor_app_user_id,
+          p_worker_account_id: input.worker_account_id,
+          p_intent_id: input.intent_id,
+          p_intent_token: input.intent_token,
+          p_outcome: input.outcome,
+          p_failure_code: input.failure_code,
+          p_idempotency_key: input.idempotency_key,
+        },
+        projectWorkerPasswordResetFinalize,
       );
     },
     correctCccdAdmin(input) {
