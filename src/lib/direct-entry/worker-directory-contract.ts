@@ -210,6 +210,9 @@ export type WorkerDirectoryAllowedActions = {
   direct_edit: boolean;
 };
 
+const WORKER_ACCOUNT_STATES = ["AVAILABLE", "MISSING_CCCD", "EXISTS"] as const;
+type WorkerAccountState = (typeof WORKER_ACCOUNT_STATES)[number];
+
 export type WorkerDirectoryRow = {
   entry_id: string;
   entry_version: number;
@@ -228,6 +231,7 @@ export type WorkerDirectoryRow = {
   provider_type?: "hrp" | "vendor";
   collaborator_id?: string | null;
   collaborator_display_name?: string | null;
+  worker_account_state?: WorkerAccountState;
   payment: WorkerDirectoryPayment | null;
   pending_request: WorkerDirectoryPendingRequest | null;
   last_decision: WorkerDirectoryLastDecision | null;
@@ -339,7 +343,7 @@ function projectActions(value: unknown): WorkerDirectoryAllowedActions | undefin
 }
 
 const WORKER_DIRECTORY_OPTIONAL_ROW_KEYS = [
-  "provider_type", "collaborator_id", "collaborator_display_name",
+  "provider_type", "collaborator_id", "collaborator_display_name", "worker_account_state",
 ] as const;
 
 export function projectWorkerDirectoryRow(value: unknown): WorkerDirectoryRow | null {
@@ -361,6 +365,8 @@ export function projectWorkerDirectoryRow(value: unknown): WorkerDirectoryRow | 
       (typeof value.collaborator_display_name !== "string" || value.collaborator_display_name.trim().length < 1)) {
     return null;
   }
+  if (Object.hasOwn(value, "worker_account_state") &&
+      !(WORKER_ACCOUNT_STATES as readonly unknown[]).includes(value.worker_account_state)) return null;
   if (typeof value.entry_id !== "string" || !UUID.test(value.entry_id)) return null;
   if (typeof value.entry_version !== "number" || !Number.isSafeInteger(value.entry_version) ||
       value.entry_version < 1) {
@@ -423,6 +429,9 @@ export function projectWorkerDirectoryRow(value: unknown): WorkerDirectoryRow | 
       : {}),
     ...(Object.hasOwn(value, "collaborator_display_name")
       ? { collaborator_display_name: value.collaborator_display_name as string | null }
+      : {}),
+    ...(Object.hasOwn(value, "worker_account_state")
+      ? { worker_account_state: value.worker_account_state as WorkerAccountState }
       : {}),
     payment,
     pending_request: pending,

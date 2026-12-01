@@ -1477,7 +1477,17 @@ describe("Worker Portal Phase 1 — PG18 Integration, Authz, Isolation & Concurr
 
   it("5. Enforces SUBMITTED-only provisioning, linking, actor counts, and portal episode reads", async () => {
     const rawCccd = "005095000555";
+    const directoryCasts = ["uuid", "uuid", "text", "text", "uuid", "text", "text", "integer", "text", "date", "date", "text", "text"];
+    const directoryArgs = [OWNER.auth, OWNER.app, "all", null, null, null, null, 100, null, null, null, null, null];
+    const directoryWithoutCccd = await seedEntry({ cccd: null, displayName: "Hồ sơ thiếu CCCD" });
+    const readAccountActions = () => serviceRpc("direct_entry_list_workers_with_account_state", directoryArgs, directoryCasts);
+
+
     const draftFresh = await seedEntry({ cccd: rawCccd, displayName: "Trần Văn Nháp", projectId: PRJ_A, submitted: false });
+
+    const before = await readAccountActions();
+    assert.equal(before.items.find((row) => row.entry_id === directoryWithoutCccd.entryId)?.worker_account_state, "MISSING_CCCD");
+    assert.equal(before.items.some((row) => row.entry_id === draftFresh.entryId), false);
 
     // 1) DRAFT entry reports NEEDS_RECONCILIATION + ENTRY_NOT_SUBMITTED and cannot provision
     const draftStatus = await serviceRpc(
@@ -1511,6 +1521,10 @@ describe("Worker Portal Phase 1 — PG18 Integration, Authz, Isolation & Concurr
       `update public.direct_entry_submissions set state = 'SUBMITTED', version = 2 where submission_id = $1::uuid`,
       [draftFresh.submissionId],
     );
+    const afterSubmit = await readAccountActions();
+    const freshRow = afterSubmit.items.find((row) => row.entry_id === draftFresh.entryId);
+    assert.equal(freshRow?.worker_account_state, "AVAILABLE");
+    assert.equal(JSON.stringify(freshRow).includes(rawCccd), false);
     const begSub = await serviceRpc(
       "worker_account_provision_begin",
       [OWNER.auth, OWNER.app, draftFresh.entryId, 1, "Prov submitted", nextKey("sub_b1")],
@@ -1550,6 +1564,7 @@ describe("Worker Portal Phase 1 — PG18 Integration, Authz, Isolation & Concurr
       ["uuid", "uuid", "uuid", "uuid", "uuid", "uuid", "text"],
     );
     assert.equal(finSub.account_state, "ACTIVE");
+    assert.equal((await readAccountActions()).items.find((row) => row.entry_id === draftFresh.entryId)?.worker_account_state, "EXISTS");
 
     // 3) Second DRAFT entry sharing the same CCCD cannot auto-link or show up in worker portal
     const draftSecond = await seedEntry({ cccd: rawCccd, displayName: "Trần Văn Nháp", projectId: PRJ_B, submitted: false });

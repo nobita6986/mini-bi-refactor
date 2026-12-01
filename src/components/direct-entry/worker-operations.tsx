@@ -14,6 +14,7 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { Dialog } from "radix-ui";
 
+import { WorkerAccountQuickCreate } from "@/components/direct-entry/worker-account-provision-control";
 import { WorkerDetailDialog } from "@/components/direct-entry/worker-detail-dialog";
 import { StatusBadge, submissionStateBadgeProps } from "@/components/ui/badge";
 import { buttonClasses } from "@/components/ui/button";
@@ -648,6 +649,22 @@ export function WorkerOperations({
     });
   }
 
+  function markAccountProvisioned(entryId: string): void {
+    setWorkerPages((pages) => {
+      const next = { ...pages };
+      for (const scope of ["recruited", "managed", "team", "all"] as const) {
+        next[scope] = {
+          ...pages[scope],
+          items: pages[scope].items.map((row) => row.entry_id === entryId &&
+            row.worker_account_state === "AVAILABLE"
+            ? { ...row, worker_account_state: "EXISTS" }
+            : row),
+        };
+      }
+      return next;
+    });
+  }
+
   async function submitQuickOffboarding(): Promise<void> {
     if (quickOffboardingBusy || workerPage === null) return;
     const reason = quickOffboardingReason.trim();
@@ -1067,6 +1084,7 @@ export function WorkerOperations({
         {workerPage !== null && workerPage.state === "ready" ? (
           <>
             <WorkerTable rows={workerPage.items}
+              onAccountProvisioned={markAccountProvisioned}
               quickOffboardingMode={quickOffboardingMode}
               selectedQuickOffboardingIds={quickOffboardingIds}
               onToggleQuickOffboarding={toggleQuickOffboardingWorker}
@@ -1145,6 +1163,7 @@ export function WorkerOperations({
         row={detailRow}
         openerRef={detailOpenerRef}
         workerPortalEnabled={workerPortalEnabled}
+        onAccountProvisioned={markAccountProvisioned}
         onOpenChange={(open) => { if (!open) setDetailRow(null); }}
       />
 
@@ -1278,9 +1297,10 @@ function SubmissionTable({ submissions }: { submissions: readonly SubmissionRead
 
 function WorkerTable({
   rows, quickOffboardingMode, selectedQuickOffboardingIds, onToggleQuickOffboarding,
-  onViewDetail, onPropose, onCorrect,
+  onViewDetail, onPropose, onCorrect, onAccountProvisioned,
 }: {
   rows: readonly WorkerDirectoryRow[];
+  onAccountProvisioned: (entryId: string) => void;
   quickOffboardingMode: boolean;
   selectedQuickOffboardingIds: ReadonlySet<string>;
   onToggleQuickOffboarding: (entryId: string) => void;
@@ -1365,24 +1385,27 @@ function WorkerTable({
                   {row.labor_type_display}
                 </td>
                 <td className={DATA_TABLE_TD_CLASS + " text-right whitespace-nowrap"} data-card-actions="true">
-                  <RowActionCluster>
-                    <button type="button" className={rowSecondaryBtn}
-                      onClick={(event) => onViewDetail(row, event.currentTarget)}>
-                      Xem chi tiết
-                    </button>
-                    {!canDirectEdit && cta.show ? (
-                      <button type="button" className={rowSoftBtn}
-                        onClick={(event) => onPropose(row, event.currentTarget)}>
-                        Đề xuất thay đổi
+                  <div className="flex flex-col items-end gap-1.5">
+                    <RowActionCluster>
+                      <button type="button" className={rowSecondaryBtn}
+                        onClick={(event) => onViewDetail(row, event.currentTarget)}>
+                        Xem chi tiết
                       </button>
-                    ) : null}
-                    {canDirectEdit ? (
-                      <button type="button" className={rowPrimaryBtn}
-                        onClick={(event) => onCorrect(row, event.currentTarget)}>
-                        Sửa thông tin
-                      </button>
-                    ) : null}
-                  </RowActionCluster>
+                      {!canDirectEdit && cta.show ? (
+                        <button type="button" className={rowSoftBtn}
+                          onClick={(event) => onPropose(row, event.currentTarget)}>
+                          Đề xuất thay đổi
+                        </button>
+                      ) : null}
+                      {canDirectEdit ? (
+                        <button type="button" className={rowPrimaryBtn}
+                          onClick={(event) => onCorrect(row, event.currentTarget)}>
+                          Sửa thông tin
+                        </button>
+                      ) : null}
+                    </RowActionCluster>
+                    <WorkerAccountQuickCreate row={row} className={rowPrimaryBtn} onCreated={onAccountProvisioned} />
+                  </div>
                 </td>
               </tr>
             );

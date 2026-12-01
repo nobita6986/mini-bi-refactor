@@ -132,6 +132,7 @@ export type WorkerDetailDialogProps = {
   /** Tra focus ve nut da mo dialog khi dong (Radix khong tu lam khi khong dung Trigger). */
   openerRef?: { current: HTMLElement | null };
   workerPortalEnabled?: boolean;
+  onAccountProvisioned?: (entryId: string) => void;
 };
 
 export function WorkerDetailDialog({
@@ -139,6 +140,7 @@ export function WorkerDetailDialog({
   onOpenChange,
   openerRef,
   workerPortalEnabled = false,
+  onAccountProvisioned,
 }: WorkerDetailDialogProps) {
   const open = row !== null;
   return (
@@ -172,6 +174,7 @@ export function WorkerDetailDialog({
               key={row.entry_id}
               row={row}
               workerPortalEnabled={workerPortalEnabled}
+              onAccountProvisioned={onAccountProvisioned}
             />
             <div className={styles.drawerActions}>
               <Dialog.Close asChild>
@@ -188,9 +191,11 @@ export function WorkerDetailDialog({
 function WorkerDetailBody({
   row,
   workerPortalEnabled = false,
+  onAccountProvisioned,
 }: {
   row: WorkerDirectoryRow;
   workerPortalEnabled?: boolean;
+  onAccountProvisioned?: (entryId: string) => void;
 }) {
   const [state, setState] = useState<"loading" | "ready" | "error">("loading");
   const [detail, setDetail] = useState<WorkerDetailProjection | null>(null);
@@ -266,6 +271,7 @@ function WorkerDetailBody({
           <WorkerAccountProvisionControl
             entryId={detail.entryId}
             entryVersion={detail.entryVersion}
+            onProvisioned={onAccountProvisioned}
             onReloadProfile={() => { setState("loading"); setReloadKey((v) => v + 1); }}
           />
         ) : null}

@@ -7,6 +7,7 @@ import { Alert } from "@/components/ui/alert";
 import { StatusBadge, type BadgeTone } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useNotify } from "@/components/ui/notify-provider";
+import type { WorkerDirectoryRow } from "@/lib/direct-entry/worker-directory-contract";
 import { newIdempotencyKey } from "@/lib/direct-entry/project-operations-model";
 import {
   fetchWorkerProvisionStatus,
@@ -80,16 +81,74 @@ function mapStatusLoadResult(
   }
 }
 
+export function WorkerAccountQuickCreate({
+  row,
+  className,
+  onCreated,
+}: {
+  row: Pick<WorkerDirectoryRow, "entry_id" | "entry_version" | "display_name" | "worker_account_state">;
+  className: string;
+  onCreated: (entryId: string) => void;
+}) {
+  const notify = useNotify();
+  const [submitting, setSubmitting] = useState(false);
+  const state = row.worker_account_state;
+  if (state === undefined) return null;
+
+  const label = state === "MISSING_CCCD" ? "Thiếu CCCD"
+    : state === "EXISTS" ? "Đã có tài khoản"
+      : submitting ? "Đang tạo…" : "Tạo tài khoản đăng nhập";
+
+  async function createAccount() {
+    if (submitting || state !== "AVAILABLE") return;
+    setSubmitting(true);
+    const result = await submitWorkerAccountProvision(row.entry_id, {
+      expected_entry_version: row.entry_version,
+      idempotency_key: newIdempotencyKey(),
+    });
+    setSubmitting(false);
+
+    if (result.ok) {
+      onCreated(row.entry_id);
+      notify.success({ title: result.data.mode === "ALREADY_ACTIVE"
+        ? "Đã gắn đợt làm việc vào tài khoản NLĐ"
+        : "Đã tạo tài khoản NLĐ" });
+    } else {
+      if (result.kind === "already_provisioned" || result.kind === "account_locked") {
+        onCreated(row.entry_id);
+      }
+      notify.error({ title: result.kind === "stale_profile"
+        ? "Hồ sơ vừa thay đổi. Tải lại danh sách rồi thử lại."
+        : sanitizeWorkerSensitiveText(result.message) });
+    }
+  }
+
+  return (
+    <button
+      type="button"
+      className={className}
+      disabled={state !== "AVAILABLE" || submitting}
+      aria-label={`${label} — ${row.display_name}`}
+      title={state === "AVAILABLE" ? "Tự đối chiếu CCCD trước khi tạo tài khoản" : undefined}
+      onClick={() => void createAccount()}
+    >
+      {label}
+    </button>
+  );
+}
+
 export type WorkerAccountProvisionControlProps = {
   entryId: string;
   entryVersion: number;
   onReloadProfile: () => void;
+  onProvisioned?: (entryId: string) => void;
 };
 
 export function WorkerAccountProvisionControl({
   entryId,
   entryVersion,
   onReloadProfile,
+  onProvisioned,
 }: WorkerAccountProvisionControlProps) {
   const notify = useNotify();
   const sectionTitleId = useId();
@@ -134,6 +193,7 @@ export function WorkerAccountProvisionControl({
           : "Đã tạo tài khoản NLĐ";
       notify.success({ title: toastTitle });
       setNotice({ kind: "success", result: res.data });
+      onProvisioned?.(entryId);
       setRefreshTick((value) => value + 1);
       return;
     }

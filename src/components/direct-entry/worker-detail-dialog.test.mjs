@@ -404,7 +404,7 @@ function restoreHarness() {
 }
 
 installHarness();
-const { WorkerAccountProvisionControl } = Module.createRequire(
+const { WorkerAccountProvisionControl, WorkerAccountQuickCreate } = Module.createRequire(
   path.join(repoRoot, "package.json"),
 )("./src/components/direct-entry/worker-account-provision-control.tsx");
 const { WORKER_PORTAL_UI_FIXTURES } = Module.createRequire(
@@ -540,6 +540,43 @@ test("NLD Wave 1: không còn FormDialog xác minh, không checkbox, không ô n
   assert.doesNotMatch(controlSrc, /Đã đối chiếu đúng CCCD/);
   assert.doesNotMatch(controlSrc, /cccdVerified/);
   assert.doesNotMatch(controlSrc, /has_portrait|cccd_photo/i);
+});
+
+test("NLĐ: nút cấp tài khoản tại danh sách dùng đúng hồ sơ và khóa khi thiếu CCCD", async () => {
+  const requests = [];
+  const created = [];
+  globalThis.fetch = async (url, init) => {
+    requests.push({ url, method: init.method, body: JSON.parse(init.body) });
+    return Response.json({ ok: true, provision: WORKER_PORTAL_UI_FIXTURES.provisionSuccessNew });
+  };
+  const props = {
+    row: { entry_id: baseProps().entryId, entry_version: 3, display_name: "Hồ sơ thử" },
+    className: "",
+    onCreated: (entryId) => created.push(entryId),
+  };
+  const missing = mount(WorkerAccountQuickCreate, {
+    ...props, row: { ...props.row, worker_account_state: "MISSING_CCCD" },
+  });
+  assert.equal(textOf(missing.tree), "Thiếu CCCD");
+  assert.equal(missing.tree.props.disabled, true);
+  missing.tree.props.onClick();
+  assert.equal(requests.length, 0);
+  missing.unmount();
+
+  const ready = mount(WorkerAccountQuickCreate, {
+    ...props, row: { ...props.row, worker_account_state: "AVAILABLE" },
+  });
+  assert.equal(textOf(ready.tree.props.children), "Tạo tài khoản đăng nhập");
+  assert.equal(ready.tree.props.disabled, false);
+  ready.tree.props.onClick();
+  await ready.flush();
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].url, `/api/direct-entry/entries/${props.row.entry_id}/worker-account/provision`);
+  assert.equal(requests[0].method, "POST");
+  assert.equal(requests[0].body.expected_entry_version, 3);
+  assert.equal(Object.hasOwn(requests[0].body, "cccd_confirmed"), false);
+  assert.deepEqual(created, [props.row.entry_id]);
+  ready.unmount();
 });
 
 test("NLD Wave 1: endpoint trả disabled (404 / tắt cờ) thì ẩn sạch mà không gây lỗi", async () => {

@@ -20,11 +20,12 @@ test("the worker directory route gates before params, session, repository and ha
   const gate = route.indexOf('process.env.DIRECT_ENTRY_API_ENABLED !== "true"');
   const notFound = route.indexOf('code: "NOT_FOUND"');
   const auth = route.indexOf("getDirectEntryActor(");
-  const repositoryFactory = route.indexOf("createWorkerDirectoryRepository()");
+  const repositoryFactory = route.indexOf("createWorkerDirectoryRepository(");
   const handler = route.indexOf("listWorkers(");
   assert.ok(gate >= 0 && notFound > gate);
   assert.ok(auth > notFound && repositoryFactory > notFound && handler > notFound);
   assert.match(route, /export async function GET\(/);
+  assert.match(route, /process\.env\.WORKER_PORTAL_ENABLED === "true"/);
   assert.match(route, /runtime = "nodejs"/);
   assert.match(route, /dynamic = "force-dynamic"/);
   assert.doesNotMatch(route, TABLE_ACCESS);
