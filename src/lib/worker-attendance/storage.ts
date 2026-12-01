@@ -166,8 +166,14 @@ export function verifyAttendancePhotoBytes(input: {
 export function loadWorkerAttendanceStorageConfig(
   env: Record<string, string | undefined>,
 ): R2Config | null {
-  const provider = resolveDocumentStorageProvider(env);
+  const workerVpsttt = env.WORKER_ATTENDANCE_VPSTTT_ENDPOINT !== undefined;
+  const provider = workerVpsttt ? "vpsttt" : resolveDocumentStorageProvider(env);
   if (!provider) return null;
+  const storageEnv = {
+    ...env,
+    DOCUMENT_STORAGE_ENVIRONMENT:
+      env.WORKER_ATTENDANCE_STORAGE_ENVIRONMENT ?? env.DOCUMENT_STORAGE_ENVIRONMENT,
+  };
 
   const bucket = (
     env.WORKER_ATTENDANCE_STORAGE_BUCKET ??
@@ -186,15 +192,19 @@ export function loadWorkerAttendanceStorageConfig(
   }
 
   if (provider === "vpsttt") {
-    const environment = resolveExplicitDocumentEnvironment(env);
-    const endpoint = parseHttpsEndpoint(env.VPSTTT_STORAGE_ENDPOINT);
-    const region = env.VPSTTT_STORAGE_REGION?.trim();
-    const rawAccess = env.VPSTTT_STORAGE_ACCESS_KEY_ID;
-    const rawSecret = env.VPSTTT_STORAGE_SECRET_ACCESS_KEY;
+    const environment = resolveExplicitDocumentEnvironment(storageEnv);
+    const endpoint = parseHttpsEndpoint(
+      workerVpsttt ? env.WORKER_ATTENDANCE_VPSTTT_ENDPOINT : env.VPSTTT_STORAGE_ENDPOINT,
+    );
+    const region = (workerVpsttt ? env.WORKER_ATTENDANCE_VPSTTT_REGION : env.VPSTTT_STORAGE_REGION)?.trim();
+    const rawAccess = workerVpsttt
+      ? env.WORKER_ATTENDANCE_VPSTTT_ACCESS_KEY_ID : env.VPSTTT_STORAGE_ACCESS_KEY_ID;
+    const rawSecret = workerVpsttt
+      ? env.WORKER_ATTENDANCE_VPSTTT_SECRET_ACCESS_KEY : env.VPSTTT_STORAGE_SECRET_ACCESS_KEY;
     const accessKeyId = rawAccess?.trim();
     const secretAccessKey = rawSecret?.trim();
     const forcePathStyle = parseForcePathStyle(
-      env.VPSTTT_STORAGE_FORCE_PATH_STYLE,
+      workerVpsttt ? undefined : env.VPSTTT_STORAGE_FORCE_PATH_STYLE,
       true,
     );
     if (
@@ -229,7 +239,7 @@ export function loadWorkerAttendanceStorageConfig(
     };
   }
 
-  const environment = resolveDocumentEnvironment(env);
+  const environment = resolveDocumentEnvironment(storageEnv);
   const accountId = env.R2_ACCOUNT_ID?.trim();
   const accessKeyId = env.R2_ACCESS_KEY_ID?.trim();
   const secretAccessKey = env.R2_SECRET_ACCESS_KEY?.trim();
@@ -314,7 +324,7 @@ export function createWorkerAttendanceStorage(
     if (!isActiveAttendancePhotoKey(key) || !key.startsWith(environment + "/")) {
       throw new Error("WORKER_ATTENDANCE_STORAGE_KEY_INVALID");
     }
-    return { Bucket: bucket, Key: key };
+    return { Bucket: bucket, Key: `worker-attendance/${key}` };
   }
 
   return {

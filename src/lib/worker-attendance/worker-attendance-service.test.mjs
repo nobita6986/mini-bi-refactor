@@ -118,6 +118,47 @@ test("Storage config rejects shared document buckets and enforces active key zon
   );
 });
 
+test("worker-only storage isolates VPSTTT operations under the preview directory", async () => {
+  const env = {
+    DOCUMENT_STORAGE_PROVIDER: "cloudflare_r2",
+    DOCUMENT_STORAGE_ENVIRONMENT: "production",
+    WORKER_ATTENDANCE_STORAGE_ENVIRONMENT: "preview",
+    WORKER_ATTENDANCE_STORAGE_BUCKET: "shared-identity-files",
+    WORKER_ATTENDANCE_VPSTTT_ENDPOINT: "https://s3.vpsttt.example",
+    WORKER_ATTENDANCE_VPSTTT_REGION: "ap-southeast-1",
+    WORKER_ATTENDANCE_VPSTTT_ACCESS_KEY_ID: "worker_key_12345",
+    WORKER_ATTENDANCE_VPSTTT_SECRET_ACCESS_KEY: "worker_secret_value_1234567890",
+  };
+  assert.equal(loadWorkerAttendanceStorageConfig(env)?.provider, "vpsttt");
+  assert.equal(loadWorkerAttendanceStorageConfig({
+    ...env,
+    WORKER_ATTENDANCE_VPSTTT_SECRET_ACCESS_KEY: undefined,
+    VPSTTT_STORAGE_SECRET_ACCESS_KEY: "document_secret_value_1234567890",
+  }), null);
+  const calls = [];
+  const storage = createWorkerAttendanceStorage(env, {
+    client: {
+      async send(command) {
+        calls.push([command.constructor.name, command.input.Bucket, command.input.Key]);
+        return { ContentLength: SAMPLE_JPEG.byteLength, Body: { transformToByteArray: () => SAMPLE_JPEG } };
+      },
+    },
+  });
+  const key = activePhotoObjectKey("preview", WA_ID, REQ_1);
+  await storage.putPhoto({ key, bytes: SAMPLE_JPEG, mimeType: "image/jpeg" });
+  assert.deepEqual(await storage.readObject(key), SAMPLE_JPEG);
+  await storage.deleteObject(key);
+  await assert.rejects(storage.deleteObject(activePhotoObjectKey("production", WA_ID, REQ_1)), {
+    message: "WORKER_ATTENDANCE_STORAGE_KEY_INVALID",
+  });
+  await assert.rejects(storage.readObject("cccd/another-document.jpg"), {
+    message: "WORKER_ATTENDANCE_STORAGE_KEY_INVALID",
+  });
+  assert.deepEqual(calls, ["PutObjectCommand", "GetObjectCommand", "DeleteObjectCommand"].map(
+    (command) => [command, "shared-identity-files", `worker-attendance/${key}`],
+  ));
+});
+
 
 const flags = { workerPortalEnabled: "true", workerAttendanceEnabled: "true" };
 const bucket = "hrp-worker-attendance-preview";
