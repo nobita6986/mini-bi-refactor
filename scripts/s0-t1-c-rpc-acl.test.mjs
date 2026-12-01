@@ -159,6 +159,8 @@ import {
   WORKER_ATTENDANCE_RPC_SIGNATURES,
   WORKER_DIRECTORY_ACCOUNT_ACTIONS_MIGRATION_NAME,
   WORKER_DIRECTORY_ACCOUNT_ACTIONS_RPC_SIGNATURE,
+  WORKER_PORTAL_QUICK_APPLY_CONTACT_MIGRATION_NAME,
+  WORKER_PORTAL_QUICK_APPLY_CONTACT_RPC_SIGNATURE,
   PUBLIC_JOB_APPLICATIONS_MIGRATION_NAME,
   PUBLIC_JOB_APPLICATIONS_RPC_SIGNATURES,
   WORK_REPORT_ASSIGNMENT_ACCESS_PROBE_RPC_SIGNATURE,
@@ -1221,6 +1223,9 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
         ...(names.includes(WORKER_DIRECTORY_ACCOUNT_ACTIONS_MIGRATION_NAME)
           ? [WORKER_DIRECTORY_ACCOUNT_ACTIONS_RPC_SIGNATURE]
           : []),
+        ...(names.includes(WORKER_PORTAL_QUICK_APPLY_CONTACT_MIGRATION_NAME)
+          ? [WORKER_PORTAL_QUICK_APPLY_CONTACT_RPC_SIGNATURE]
+          : []),
         WORK_REPORT_ASSIGNMENT_ACCESS_PROBE_RPC_SIGNATURE);
       const retireVendorReferrerApplied = names.includes(RETIRE_VENDOR_REFERRER_FLOW_MIGRATION_NAME);
       for (let idx = expectedSignatures.length - 1; idx >= 0; idx -= 1) {
@@ -1324,6 +1329,9 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
             : []),
           ...(names.includes(WORKER_DIRECTORY_ACCOUNT_ACTIONS_MIGRATION_NAME)
             ? [WORKER_DIRECTORY_ACCOUNT_ACTIONS_RPC_SIGNATURE]
+            : []),
+          ...(names.includes(WORKER_PORTAL_QUICK_APPLY_CONTACT_MIGRATION_NAME)
+            ? [WORKER_PORTAL_QUICK_APPLY_CONTACT_RPC_SIGNATURE]
             : []),
           WORK_REPORT_ASSIGNMENT_ACCESS_PROBE_RPC_SIGNATURE]
           .filter((sig) => !PR28_CLEANUP_RETIRED_RPC_SIGNATURES.includes(sig))
@@ -2016,6 +2024,30 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
             `Worker attendance RPC ${sig} grants EXECUTE only to service_role`,
           );
         }
+      }
+      if (names.includes(WORKER_PORTAL_QUICK_APPLY_CONTACT_MIGRATION_NAME)) {
+        const quickApplyContactMigration = await readFile(
+          path.join(MIGRATION_DIR, WORKER_PORTAL_QUICK_APPLY_CONTACT_MIGRATION_NAME),
+          "utf8",
+        );
+        const quickApplyContactNormalized = quickApplyContactMigration
+          .replace(/\s+/g, " ")
+          .replace(/\(\s+/g, "(")
+          .replace(/\s+\)/g, ")")
+          .toLowerCase();
+        const sig = WORKER_PORTAL_QUICK_APPLY_CONTACT_RPC_SIGNATURE.toLowerCase();
+        assert.ok(
+          quickApplyContactNormalized.includes(
+            `revoke all on function ${sig} from public, anon, authenticated, service_role;`,
+          ),
+          "Worker quick apply contact RPC revokes inherited RPC grants",
+        );
+        assert.ok(
+          quickApplyContactNormalized.includes(
+            `grant execute on function ${sig} to service_role;`,
+          ),
+          "Worker quick apply contact RPC grants EXECUTE only to service_role",
+        );
       }
       const attendanceSlotPolicyFourSlotMigration = await readFile(
         path.join(MIGRATION_DIR, ATTENDANCE_SLOT_POLICY_AND_FOUR_SLOT_MATRIX_MIGRATION_NAME),

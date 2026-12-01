@@ -4,8 +4,20 @@ import Image from "next/image";
 import { usePathname } from "next/navigation";
 import { THEMES } from "@/lib/theme/theme-registry";
 import { useTheme } from "@/lib/theme/theme-provider";
+import {
+  PublicWorkerMenu,
+  type PublicWorkerMenuUser,
+} from "@/components/worker-portal/public-worker-nav";
 
-export function PortalHeader({ workerLoginEnabled = false }: { workerLoginEnabled?: boolean }) {
+export function PortalHeader({
+  workerLoginEnabled = false,
+  attendanceEnabled = false,
+  worker = null,
+}: {
+  workerLoginEnabled?: boolean;
+  attendanceEnabled?: boolean;
+  worker?: PublicWorkerMenuUser | null;
+}) {
   const pathname = usePathname();
   const normalized = pathname?.replace(/\/+$/, "") || "/";
   if (
@@ -17,10 +29,24 @@ export function PortalHeader({ workerLoginEnabled = false }: { workerLoginEnable
     return null;
   }
 
-  return <PortalHeaderInner workerLoginEnabled={workerLoginEnabled} />;
+  return (
+    <PortalHeaderInner
+      workerLoginEnabled={workerLoginEnabled}
+      attendanceEnabled={attendanceEnabled}
+      worker={worker}
+    />
+  );
 }
 
-function PortalHeaderInner({ workerLoginEnabled }: { workerLoginEnabled: boolean }) {
+function PortalHeaderInner({
+  workerLoginEnabled,
+  attendanceEnabled,
+  worker,
+}: {
+  workerLoginEnabled: boolean;
+  attendanceEnabled: boolean;
+  worker: PublicWorkerMenuUser | null;
+}) {
   const { themeId, setTheme } = useTheme();
   return (
     <header className="jobs-header">
@@ -38,7 +64,11 @@ function PortalHeaderInner({ workerLoginEnabled }: { workerLoginEnabled: boolean
         <a href="/viec-lam">Việc làm</a>
         <a href="/gioi-thieu">Giới thiệu</a>
         <a href="/lien-he">Liên hệ</a>
-        {workerLoginEnabled && <a href="/login">Đăng nhập</a>}
+        <PublicWorkerMenu
+          worker={worker}
+          workerLoginEnabled={workerLoginEnabled}
+          attendanceEnabled={attendanceEnabled}
+        />
       </nav>
       <details className="jobs-skins">
         <summary aria-label="Chọn màu giao diện">

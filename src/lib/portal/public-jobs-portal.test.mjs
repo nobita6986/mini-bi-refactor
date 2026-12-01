@@ -1108,7 +1108,7 @@ test("QuickApplyModal renders 2-field form, tel inputMode, job header, and wires
 
   const detailPageSrc = source("../../app/portal/viec-lam/[slug]/page.tsx");
   assert.match(detailPageSrc, /JobDetailStandalonePopup/);
-  assert.match(detailPageSrc, /<JobDetailStandalonePopup job=\{j\} relatedItems=\{d\.related_items\}\/>/);
+  assert.match(detailPageSrc, /<JobDetailStandalonePopup[\s\S]{0,120}job=\{j\}[\s\S]{0,120}relatedItems=\{d\.related_items\}/);
   assert.match(detailPageSrc, /application\/ld\+json/);
 });
 
@@ -1266,4 +1266,213 @@ test("floating recruitment contacts render only approved destinations", async ()
       else process.env[key] = previous[index];
     });
   }
+});
+
+test("PublicWorkerMenu renders worker name for signed-in workers and Đăng nhập for guests", async () => {
+  const { PublicWorkerMenu } = await import("../../components/worker-portal/public-worker-nav.tsx");
+  const guestHtml = renderToStaticMarkup(
+    createElement(PublicWorkerMenu, { worker: null, workerLoginEnabled: true }),
+  );
+  assert.match(guestHtml, /href="\/login"[^>]*>Đăng nhập<\/a>/);
+  assert.doesNotMatch(guestHtml, /worker-nav-menu-trigger/);
+
+  const signedInHtml = renderToStaticMarkup(
+    createElement(PublicWorkerMenu, {
+      worker: { displayName: "Nguyễn Thế Vũ" },
+      workerLoginEnabled: true,
+      attendanceEnabled: true,
+    }),
+  );
+  assert.match(signedInHtml, /data-testid="worker-nav-menu-trigger"/);
+  assert.match(signedInHtml, /Nguyễn Thế Vũ/);
+});
+
+test("handlePublicJobApply resolves signed-in worker profile on server and handles missing phone/expired session/CSRF", async () => {
+  const rateLimiter = createQuickApplyRateLimiter({
+    ipLimit: 10,
+    ipSlugLimit: 10,
+    slugPhoneLimit: 5,
+  });
+  const submissions = [];
+  const makeWorkerReq = (body, origin = "https://job.hrpartner.vn") =>
+    new Request("https://job.hrpartner.vn/api/public/jobs/job-a/apply", {
+      method: "POST",
+      headers: {
+        host: "job.hrpartner.vn",
+        origin,
+        "content-type": "application/json",
+        "x-forwarded-for": "203.0.113.55",
+        "idempotency-key": body.idempotency_key ?? "idem_worker_apply_0001",
+      },
+      body: JSON.stringify(body),
+    });
+
+  // 1) Cross-origin rejected (403)
+  const csrfRes = await handlePublicJobApply(
+    makeWorkerReq({ use_worker_profile: true }, "https://evil.example"),
+    "job-a",
+    {
+      rateLimiter,
+      resolveWorkerContact: async () => ({ displayName: "Nguyễn Thế Vũ", phoneRaw: "0912345678" }),
+      submit: async () => {
+        throw new Error("should not submit");
+      },
+    },
+  );
+  assert.equal(csrfRes.status, 403);
+
+  // 2) Expired / guest session rejected (401)
+  const unauthRes = await handlePublicJobApply(
+    makeWorkerReq({ use_worker_profile: true }),
+    "job-a",
+    {
+      rateLimiter,
+      resolveWorkerContact: async () => null,
+      submit: async () => {
+        throw new Error("should not submit");
+      },
+    },
+  );
+  assert.equal(unauthRes.status, 401);
+
+  // 3) Profile WITH valid phone ignores client phone & uses server profile
+  const okWithProfilePhone = await handlePublicJobApply(
+    makeWorkerReq({
+      use_worker_profile: true,
+      applicant_phone: "0999888777",
+      idempotency_key: "idem_worker_apply_0002",
+    }),
+    "job-a",
+    {
+      rateLimiter,
+      resolveWorkerContact: async () => ({ displayName: "Nguyễn Thế Vũ", phoneRaw: "0912345678" }),
+      submit: async (input) => {
+        submissions.push(input);
+        return {
+          ok: true,
+          data: {
+            status: "ACCEPTED",
+            application_id: "11111111-1111-4111-8111-111111111111",
+            submitted_at: "2026-12-01T14:00:00.000Z",
+            idempotent_replay: false,
+          },
+        };
+      },
+    },
+  );
+  assert.equal(okWithProfilePhone.status, 201);
+  assert.deepEqual(submissions[0], {
+    slug: "job-a",
+    applicant_name: "Nguyễn Thế Vũ",
+    applicant_phone: "0912345678",
+    idempotency_key: "idem_worker_apply_0002",
+  });
+
+  // 4) Profile WITHOUT valid phone: requires supplemental applicant_phone (422 if omitted)
+  const missingPhoneRes = await handlePublicJobApply(
+    makeWorkerReq({
+      use_worker_profile: true,
+      idempotency_key: "idem_worker_apply_0003",
+    }),
+    "job-a",
+    {
+      rateLimiter,
+      resolveWorkerContact: async () => ({ displayName: "Hà Xuân Giáp", phoneRaw: null }),
+      submit: async () => {
+        throw new Error("should not submit");
+      },
+    },
+  );
+  assert.equal(missingPhoneRes.status, 422);
+  assert.equal((await missingPhoneRes.json()).field, "applicant_phone");
+
+  // 5) Profile WITHOUT valid phone succeeds when user provides valid phone
+  const okSupplementalPhone = await handlePublicJobApply(
+    makeWorkerReq({
+      use_worker_profile: true,
+      applicant_phone: "+84 987.654.321",
+      idempotency_key: "idem_worker_apply_0004",
+    }),
+    "job-a",
+    {
+      rateLimiter,
+      resolveWorkerContact: async () => ({ displayName: "Hà Xuân Giáp", phoneRaw: null }),
+      submit: async (input) => {
+        submissions.push(input);
+        return {
+          ok: true,
+          data: {
+            status: "ACCEPTED",
+            application_id: "22222222-2222-4222-8222-222222222222",
+            submitted_at: "2026-12-01T14:01:00.000Z",
+            idempotent_replay: false,
+          },
+        };
+      },
+    },
+  );
+  assert.equal(okSupplementalPhone.status, 201);
+  assert.deepEqual(submissions[1], {
+    slug: "job-a",
+    applicant_name: "Hà Xuân Giáp",
+    applicant_phone: "0987654321",
+    idempotency_key: "idem_worker_apply_0004",
+  });
+});
+
+test("QuickApplyModal renders confirmation for signed-in workers with phone, phone-only input when missing, and full form for guests", async () => {
+  const { QuickApplyModal } = await import("../../components/portal/quick-apply-modal.tsx");
+  const sampleJob = {
+    brief_id: "11111111-1111-4111-8111-111111111111",
+    public_slug: "cong-nhan-dien-tu-11111111-1111-4111-8111-111111111111",
+    published_at: "2026-12-01T00:00:00Z",
+    updated_at: "2026-12-01T00:00:00Z",
+    general: {
+      customer_name: "Công Ty Heriz",
+      job_description: "Lắp ráp linh kiện",
+      labor_type_label: "Chính thức",
+      shift_pattern: "TWO_SHIFTS",
+      gender_requirement: "ANY",
+      headcount: 10,
+      salary_advance_available: false,
+      income_min_vnd: 9000000,
+      income_max_vnd: 13000000,
+    },
+    location: {
+      province_name: "Phú Thọ",
+      industrial_park_name: "KCN Bình Xuyên",
+    },
+    pay_details: { lines: [] },
+    required_documents: [],
+  };
+
+  const guestHtml = renderToStaticMarkup(
+    createElement(QuickApplyModal, { job: sampleJob, onClose: () => {}, workerApplicant: null }),
+  );
+  assert.match(guestHtml, /name="applicant_name"/);
+  assert.match(guestHtml, /name="applicant_phone"/);
+
+  const workerWithPhoneHtml = renderToStaticMarkup(
+    createElement(QuickApplyModal, {
+      job: sampleJob,
+      onClose: () => {},
+      workerApplicant: { displayName: "Nguyễn Thế Vũ", phoneMasked: "******6789", hasValidPhone: true },
+    }),
+  );
+  assert.match(workerWithPhoneHtml, /Nguyễn Thế Vũ/);
+  assert.match(workerWithPhoneHtml, /\*\*\*\*\*\*6789/);
+  assert.doesNotMatch(workerWithPhoneHtml, /name="applicant_name"/);
+  assert.doesNotMatch(workerWithPhoneHtml, /name="applicant_phone"/);
+  assert.match(workerWithPhoneHtml, /Xác nhận gửi đơn/);
+
+  const workerMissingPhoneHtml = renderToStaticMarkup(
+    createElement(QuickApplyModal, {
+      job: sampleJob,
+      onClose: () => {},
+      workerApplicant: { displayName: "Hà Xuân Giáp", phoneMasked: null, hasValidPhone: false },
+    }),
+  );
+  assert.match(workerMissingPhoneHtml, /Hà Xuân Giáp/);
+  assert.doesNotMatch(workerMissingPhoneHtml, /name="applicant_name"/);
+  assert.match(workerMissingPhoneHtml, /name="applicant_phone"/);
 });

@@ -6,6 +6,7 @@ import {
   normalizeVietnamPhone,
   quickApplyResultSchema,
   type PublicJob,
+  type SafeWorkerApplicant,
 } from "@/lib/portal/jobs-contract";
 
 function createClientIdempotencyKey(): string {
@@ -20,10 +21,23 @@ function createClientIdempotencyKey(): string {
 function mapQuickApplyErrorMessage(
   status: number,
   payload: { code?: unknown; field?: unknown; retry_after_seconds?: unknown } | null,
-): { message: string; clearKey: boolean } {
+): { message: string; clearKey: boolean; sessionExpired?: boolean } {
   const code = typeof payload?.code === "string" ? payload.code : null;
   const field = typeof payload?.field === "string" ? payload.field : null;
 
+  if (status === 401 || code === "UNAUTHENTICATED") {
+    return {
+      message: "Phiên đăng nhập NLĐ đã hết hạn. Bạn có thể đăng nhập lại hoặc chuyển sang nhập họ tên và số điện thoại thủ công.",
+      clearKey: true,
+      sessionExpired: true,
+    };
+  }
+  if (status === 403 || code === "CSRF_REJECTED") {
+    return {
+      message: "Yêu cầu chưa hợp lệ theo tên miền truy cập. Vui lòng tải lại trang và thử lại.",
+      clearKey: false,
+    };
+  }
   if (status === 429 || code === "RATE_LIMITED") {
     const retry =
       typeof payload?.retry_after_seconds === "number" &&
@@ -81,26 +95,39 @@ function mapQuickApplyErrorMessage(
 export function QuickApplyModal({
   job,
   onClose,
+  workerApplicant = null,
 }: {
   job: PublicJob | null;
   onClose: () => void;
+  workerApplicant?: SafeWorkerApplicant | null;
 }) {
   if (!job) return null;
-  return <QuickApplyModalInner key={job.public_slug} job={job} onClose={onClose} />;
+  return (
+    <QuickApplyModalInner
+      key={job.public_slug}
+      job={job}
+      onClose={onClose}
+      workerApplicant={workerApplicant}
+    />
+  );
 }
 
 function QuickApplyModalInner({
   job,
   onClose,
+  workerApplicant = null,
 }: {
   job: PublicJob;
   onClose: () => void;
+  workerApplicant?: SafeWorkerApplicant | null;
 }) {
   const titleId = useId();
   const nameInputId = useId();
   const phoneInputId = useId();
   const [applicantName, setApplicantName] = useState("");
   const [applicantPhone, setApplicantPhone] = useState("");
+  const [useGuestFallback, setUseGuestFallback] = useState(false);
+  const [sessionExpiredPrompt, setSessionExpiredPrompt] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [submittedAt, setSubmittedAt] = useState<string | null>(null);
@@ -108,6 +135,10 @@ function QuickApplyModalInner({
   // Retain one idempotency key per logical submission attempt across error retries & double clicks.
   const idempotencyKeyRef = useRef<string | null>(null);
   const submitLockRef = useRef(false);
+
+  const activeWorkerApplicant = useGuestFallback ? null : workerApplicant;
+  const isSignedInWorker = activeWorkerApplicant !== null;
+  const needsSupplementalPhone = isSignedInWorker && !activeWorkerApplicant.hasValidPhone;
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -127,16 +158,39 @@ function QuickApplyModalInner({
     event.preventDefault();
     if (!job || submitLockRef.current || submitting) return;
 
-    const normalizedName = normalizeApplicantName(applicantName);
-    if (!normalizedName) {
-      setErrorMessage("Vui lòng nhập họ và tên hợp lệ (từ 2 đến 120 ký tự).");
-      return;
-    }
+    let payloadBody: Record<string, unknown>;
+    if (isSignedInWorker) {
+      if (needsSupplementalPhone) {
+        const normalizedPhone = normalizeVietnamPhone(applicantPhone);
+        if (!normalizedPhone) {
+          setErrorMessage("Số điện thoại chưa đúng định dạng Việt Nam (ví dụ: 0912345678).");
+          return;
+        }
+        payloadBody = {
+          use_worker_profile: true,
+          applicant_phone: applicantPhone,
+        };
+      } else {
+        payloadBody = {
+          use_worker_profile: true,
+        };
+      }
+    } else {
+      const normalizedName = normalizeApplicantName(applicantName);
+      if (!normalizedName) {
+        setErrorMessage("Vui lòng nhập họ và tên hợp lệ (từ 2 đến 120 ký tự).");
+        return;
+      }
 
-    const normalizedPhone = normalizeVietnamPhone(applicantPhone);
-    if (!normalizedPhone) {
-      setErrorMessage("Số điện thoại chưa đúng định dạng Việt Nam (ví dụ: 0912345678).");
-      return;
+      const normalizedPhone = normalizeVietnamPhone(applicantPhone);
+      if (!normalizedPhone) {
+        setErrorMessage("Số điện thoại chưa đúng định dạng Việt Nam (ví dụ: 0912345678).");
+        return;
+      }
+      payloadBody = {
+        applicant_name: applicantName,
+        applicant_phone: applicantPhone,
+      };
     }
 
     if (!idempotencyKeyRef.current) {
@@ -147,20 +201,21 @@ function QuickApplyModalInner({
     submitLockRef.current = true;
     setSubmitting(true);
     setErrorMessage(null);
+    setSessionExpiredPrompt(false);
 
     try {
       const response = await fetch(
         `/api/public/jobs/${encodeURIComponent(job.public_slug)}/apply`,
         {
           method: "POST",
+          credentials: "same-origin",
           headers: {
             "Content-Type": "application/json",
             Accept: "application/json",
             "Idempotency-Key": idempotencyKey,
           },
           body: JSON.stringify({
-            applicant_name: applicantName,
-            applicant_phone: applicantPhone,
+            ...payloadBody,
             idempotency_key: idempotencyKey,
           }),
         },
@@ -186,6 +241,7 @@ function QuickApplyModalInner({
       if (mapped.clearKey) {
         idempotencyKeyRef.current = null;
       }
+      setSessionExpiredPrompt(Boolean(mapped.sessionExpired));
       setErrorMessage(mapped.message);
     } catch {
       setErrorMessage(
@@ -264,56 +320,110 @@ function QuickApplyModalInner({
               onSubmit={(e) => void handleSubmit(e)}
               noValidate
             >
-              <p className="quick-apply-hint">
-                Chỉ cần để lại họ tên và số điện thoại, phụ trách tuyển dụng sẽ liên hệ trực tiếp với bạn.
-              </p>
+              {isSignedInWorker ? (
+                <>
+                  <p className="quick-apply-hint">
+                    {needsSupplementalPhone
+                      ? "Hồ sơ của bạn hiện chưa có số điện thoại hợp lệ. Vui lòng bổ sung số điện thoại cho đơn ứng tuyển này."
+                      : "Ứng tuyển bằng thông tin hồ sơ người lao động đang đăng nhập. Chỉ cần xác nhận gửi đơn."}
+                  </p>
 
-              <div className="quick-apply-field">
-                <label htmlFor={nameInputId} className="quick-apply-label">
-                  Họ và tên <span aria-hidden="true">*</span>
-                </label>
-                <input
-                  id={nameInputId}
-                  name="applicant_name"
-                  type="text"
-                  autoComplete="name"
-                  maxLength={120}
-                  required
-                  disabled={submitting}
-                  placeholder="Ví dụ: Nguyễn Văn An"
-                  value={applicantName}
-                  onChange={(e) => {
-                    setApplicantName(e.target.value);
-                    idempotencyKeyRef.current = null;
-                    if (errorMessage) setErrorMessage(null);
-                  }}
-                  className="quick-apply-input"
-                />
-              </div>
+                  <dl
+                    className="quick-apply-profile-summary"
+                    data-testid="quick-apply-worker-summary"
+                  >
+                    <div>
+                      <dt>Họ và tên</dt>
+                      <dd>{activeWorkerApplicant.displayName}</dd>
+                    </div>
+                    {!needsSupplementalPhone && (
+                      <div>
+                        <dt>Số điện thoại</dt>
+                        <dd>{activeWorkerApplicant.phoneMasked ?? "Đã lưu trong hồ sơ"}</dd>
+                      </div>
+                    )}
+                  </dl>
 
-              <div className="quick-apply-field">
-                <label htmlFor={phoneInputId} className="quick-apply-label">
-                  Số điện thoại <span aria-hidden="true">*</span>
-                </label>
-                <input
-                  id={phoneInputId}
-                  name="applicant_phone"
-                  type="tel"
-                  inputMode="tel"
-                  autoComplete="tel"
-                  maxLength={20}
-                  required
-                  disabled={submitting}
-                  placeholder="Ví dụ: 0912345678"
-                  value={applicantPhone}
-                  onChange={(e) => {
-                    setApplicantPhone(e.target.value);
-                    idempotencyKeyRef.current = null;
-                    if (errorMessage) setErrorMessage(null);
-                  }}
-                  className="quick-apply-input"
-                />
-              </div>
+                  {needsSupplementalPhone && (
+                    <div className="quick-apply-field">
+                      <label htmlFor={phoneInputId} className="quick-apply-label">
+                        Số điện thoại <span aria-hidden="true">*</span>
+                      </label>
+                      <input
+                        id={phoneInputId}
+                        name="applicant_phone"
+                        type="tel"
+                        inputMode="tel"
+                        autoComplete="tel"
+                        maxLength={20}
+                        required
+                        disabled={submitting}
+                        placeholder="Ví dụ: 0912345678"
+                        value={applicantPhone}
+                        onChange={(e) => {
+                          setApplicantPhone(e.target.value);
+                          idempotencyKeyRef.current = null;
+                          if (errorMessage) setErrorMessage(null);
+                        }}
+                        className="quick-apply-input"
+                      />
+                    </div>
+                  )}
+                </>
+              ) : (
+                <>
+                  <p className="quick-apply-hint">
+                    Chỉ cần để lại họ tên và số điện thoại, phụ trách tuyển dụng sẽ liên hệ trực tiếp với bạn.
+                  </p>
+
+                  <div className="quick-apply-field">
+                    <label htmlFor={nameInputId} className="quick-apply-label">
+                      Họ và tên <span aria-hidden="true">*</span>
+                    </label>
+                    <input
+                      id={nameInputId}
+                      name="applicant_name"
+                      type="text"
+                      autoComplete="name"
+                      maxLength={120}
+                      required
+                      disabled={submitting}
+                      placeholder="Ví dụ: Nguyễn Văn An"
+                      value={applicantName}
+                      onChange={(e) => {
+                        setApplicantName(e.target.value);
+                        idempotencyKeyRef.current = null;
+                        if (errorMessage) setErrorMessage(null);
+                      }}
+                      className="quick-apply-input"
+                    />
+                  </div>
+
+                  <div className="quick-apply-field">
+                    <label htmlFor={phoneInputId} className="quick-apply-label">
+                      Số điện thoại <span aria-hidden="true">*</span>
+                    </label>
+                    <input
+                      id={phoneInputId}
+                      name="applicant_phone"
+                      type="tel"
+                      inputMode="tel"
+                      autoComplete="tel"
+                      maxLength={20}
+                      required
+                      disabled={submitting}
+                      placeholder="Ví dụ: 0912345678"
+                      value={applicantPhone}
+                      onChange={(e) => {
+                        setApplicantPhone(e.target.value);
+                        idempotencyKeyRef.current = null;
+                        if (errorMessage) setErrorMessage(null);
+                      }}
+                      className="quick-apply-input"
+                    />
+                  </div>
+                </>
+              )}
 
               {errorMessage && (
                 <div
@@ -321,7 +431,25 @@ function QuickApplyModalInner({
                   data-testid="quick-apply-error"
                   className="quick-apply-error"
                 >
-                  {errorMessage}
+                  <p>{errorMessage}</p>
+                  {sessionExpiredPrompt && (
+                    <div className="mt-2 flex flex-wrap gap-2">
+                      <a href="/login" className="underline">
+                        Đăng nhập lại
+                      </a>
+                      <button
+                        type="button"
+                        className="underline"
+                        onClick={() => {
+                          setUseGuestFallback(true);
+                          setSessionExpiredPrompt(false);
+                          setErrorMessage(null);
+                        }}
+                      >
+                        Nhập thông tin thủ công
+                      </button>
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -341,7 +469,11 @@ function QuickApplyModalInner({
                   disabled={submitting}
                   aria-busy={submitting}
                 >
-                  {submitting ? "Đang gửi..." : "Gửi đơn ứng tuyển"}
+                  {submitting
+                    ? "Đang gửi..."
+                    : isSignedInWorker
+                      ? "Xác nhận gửi đơn"
+                      : "Gửi đơn ứng tuyển"}
                 </button>
               </div>
             </form>
@@ -352,7 +484,13 @@ function QuickApplyModalInner({
   );
 }
 
-export function QuickApplyDetailButton({ job }: { job: PublicJob }) {
+export function QuickApplyDetailButton({
+  job,
+  workerApplicant = null,
+}: {
+  job: PublicJob;
+  workerApplicant?: SafeWorkerApplicant | null;
+}) {
   const [open, setOpen] = useState(false);
 
   return (
@@ -367,7 +505,11 @@ export function QuickApplyDetailButton({ job }: { job: PublicJob }) {
           Ứng tuyển
         </button>
       </div>
-      <QuickApplyModal job={open ? job : null} onClose={() => setOpen(false)} />
+      <QuickApplyModal
+        job={open ? job : null}
+        onClose={() => setOpen(false)}
+        workerApplicant={workerApplicant}
+      />
     </>
   );
 }

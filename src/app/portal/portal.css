@@ -3039,6 +3039,38 @@ html[data-theme="executive-gold"],
   color: var(--hud-text-secondary);
 }
 
+.quick-apply-profile-summary {
+  margin: 0;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--hud-subpanel);
+  border: 1px solid var(--hud-border);
+  display: grid;
+  gap: 8px;
+}
+
+.quick-apply-profile-summary > div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.quick-apply-profile-summary dt {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--hud-muted);
+}
+
+.quick-apply-profile-summary dd {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--hud-text);
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
 .quick-apply-field {
   display: flex;
   flex-direction: column;
@@ -3253,6 +3285,16 @@ html[data-theme="executive-gold"],
 
   .skin-picker-menu {
     right: 12px;
+  }
+
+  .worker-menu-wrap {
+    position: static;
+  }
+
+  .worker-menu-popover {
+    right: 12px;
+    left: auto;
+    max-width: calc(100vw - 24px);
   }
 
   .fast-2d-view {

@@ -658,6 +658,10 @@ export const WORKER_ATTENDANCE_RPC_SIGNATURES = Object.freeze([
 export const WORKER_DIRECTORY_ACCOUNT_ACTIONS_MIGRATION_NAME = "20261201150000_worker_directory_account_actions.sql";
 export const WORKER_DIRECTORY_ACCOUNT_ACTIONS_RPC_SIGNATURE =
   "public.direct_entry_list_workers_with_account_state(uuid, uuid, text, text, uuid, text, text, integer, text, date, date, text, text)";
+export const WORKER_PORTAL_QUICK_APPLY_CONTACT_MIGRATION_NAME =
+  "20261201180000_worker_portal_quick_apply_contact.sql";
+export const WORKER_PORTAL_QUICK_APPLY_CONTACT_RPC_SIGNATURE =
+  "public.worker_portal_get_apply_contact(uuid, uuid)";
 export const HR_BULLETINS_RPC_SIGNATURES = Object.freeze([
   "public.hr_bulletin_list_mobile_feed(uuid, uuid, text, integer, boolean, timestamp with time zone, uuid, integer)",
   "public.hr_bulletin_get_detail(uuid, uuid, uuid, boolean)",
@@ -1037,6 +1041,9 @@ export function buildS0T1CAppliedFlags(appliedMapOrSet) {
       WORKER_ATTENDANCE_MIGRATION_NAME,
     ),
     workerDirectoryAccountActionsApplied: has(WORKER_DIRECTORY_ACCOUNT_ACTIONS_MIGRATION_NAME),
+    workerPortalQuickApplyContactApplied: has(
+      WORKER_PORTAL_QUICK_APPLY_CONTACT_MIGRATION_NAME,
+    ),
   };
 }
 
@@ -1127,6 +1134,7 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
     workerPortalPhase1AccountsAndLinksApplied = false,
     workerAttendanceDot2Applied = false,
     workerDirectoryAccountActionsApplied = false,
+    workerPortalQuickApplyContactApplied = false,
   } = flags ?? {};
 
   const rawBaseAllowlist = extractS0T1CAllowlistSignatures(migrationSql);
@@ -1313,6 +1321,9 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
       ? WORKER_ATTENDANCE_RPC_SIGNATURES
       : []),
     ...(workerDirectoryAccountActionsApplied ? [WORKER_DIRECTORY_ACCOUNT_ACTIONS_RPC_SIGNATURE] : []),
+    ...(workerPortalQuickApplyContactApplied
+      ? [WORKER_PORTAL_QUICK_APPLY_CONTACT_RPC_SIGNATURE]
+      : []),
   ]
     .filter((sig) => !pr28CleanupApplied || !PR28_CLEANUP_RETIRED_RPC_SIGNATURES.includes(sig))
     .filter(

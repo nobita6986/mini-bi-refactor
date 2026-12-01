@@ -152,6 +152,10 @@ const {
   WorkerAccountView,
   resolveWorkerAccountSummaryState,
 } = await import("@/components/worker-portal/worker-account-view");
+const {
+  PublicWorkerNav,
+  PublicWorkerMenu,
+} = await import("@/components/worker-portal/public-worker-nav");
 
 describe("WorkerPortalShell navigation & mobile-first layout", () => {
   it("renders exactly 3 Wave 1 tabs when attendanceEnabled=false and adds Chấm công only when attendanceEnabled=true", () => {
@@ -531,5 +535,29 @@ describe("Worker Portal route guards & PII/secret safety invariants", () => {
       assert.doesNotMatch(src, /default_password|initial_password|raw_password/i, `${rel} must not reference default/raw password fields`);
       assert.doesNotMatch(src, /localStorage|sessionStorage/, `${rel} must not persist state in web storage`);
     }
+  });
+
+  it("PublicWorkerNav and PublicWorkerMenu show worker name and restore desktop/mobile links to Hồ sơ, Lịch sử làm việc, Tài khoản", () => {
+    const guestHtml = renderToStaticMarkup(
+      createElement(PublicWorkerMenu, {
+        worker: null,
+        workerLoginEnabled: true,
+        attendanceEnabled: false,
+      }),
+    );
+    assert.match(guestHtml, /href="\/login"[^>]*>Đăng nhập<\/a>/);
+    assert.doesNotMatch(guestHtml, /worker-nav-menu-trigger/);
+
+    const navHtml = renderToStaticMarkup(
+      createElement(PublicWorkerNav, {
+        worker: { displayName: "Nguyễn Thế Vũ" },
+        attendanceEnabled: true,
+      }),
+    );
+    assert.match(navHtml, /Nguyễn Thế Vũ/);
+    assert.match(navHtml, /href="\/worker\/profile"[^>]*>Hồ sơ của tôi/);
+    assert.match(navHtml, /href="\/worker\/history"[^>]*>Lịch sử làm việc/);
+    assert.match(navHtml, /href="\/worker\/account"[^>]*>Tài khoản/);
+    assert.match(navHtml, /href="\/worker\/attendance"[^>]*>Chấm công/);
   });
 });

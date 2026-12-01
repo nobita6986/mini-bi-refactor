@@ -13,8 +13,13 @@ import {
 import type {
   JobsQuery,
   PublicJob,
+  SafeWorkerApplicant,
   SpatialMapSummary,
 } from "@/lib/portal/jobs-contract";
+import {
+  PublicWorkerMenu,
+  type PublicWorkerMenuUser,
+} from "@/components/worker-portal/public-worker-nav";
 import {
   ENVIRONMENT_TYPE_LABELS,
   LABOR_TYPE_LABELS,
@@ -74,6 +79,9 @@ export type SpatialExplorerProps = {
   initialFilters: JobsQuery;
   tileConfig: TileConfig;
   workerLoginEnabled?: boolean;
+  attendanceEnabled?: boolean;
+  worker?: PublicWorkerMenuUser | null;
+  workerApplicant?: SafeWorkerApplicant | null;
 };
 
 const COMPASS_DIRS = ["B", "ĐB", "Đ", "ĐN", "N", "TN", "T", "TB"] as const;
@@ -295,6 +303,9 @@ export function SpatialExplorer({
   initialFilters,
   tileConfig,
   workerLoginEnabled = false,
+  attendanceEnabled = false,
+  worker = null,
+  workerApplicant = null,
 }: SpatialExplorerProps) {
   const { themeId, setTheme } = useTheme();
   const [Scene, setScene] = useState<ComponentType<SpatialSceneProps> | null>(
@@ -1074,10 +1085,12 @@ export function SpatialExplorer({
             <Link prefetch={false} href="/lien-he" className="topbar-nav-link">
               Liên hệ
             </Link>
-            {workerLoginEnabled && (
-              <Link prefetch={false} href="/login" className="topbar-nav-link">Đăng nhập</Link>
-            )}
           </nav>
+          <PublicWorkerMenu
+            worker={worker}
+            workerLoginEnabled={workerLoginEnabled}
+            attendanceEnabled={attendanceEnabled}
+          />
 
           {/* BI 6-Skin Single-Dot Picker */}
           <div className="skin-picker-wrap" ref={skinMenuWrapRef}>
@@ -2065,6 +2078,7 @@ export function SpatialExplorer({
       <QuickApplyModal
         job={quickApplyJob}
         onClose={() => setQuickApplyJob(null)}
+        workerApplicant={workerApplicant}
       />
     </div>
   );

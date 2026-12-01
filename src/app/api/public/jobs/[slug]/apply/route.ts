@@ -1,6 +1,7 @@
 import { handlePublicJobApply } from "@/lib/portal/apply-handler";
 import { defaultQuickApplyRateLimiter } from "@/lib/portal/apply-rate-limit";
 import { submitPublicJobApplication } from "@/lib/portal/jobs-reader";
+import { resolveServerWorkerApplyContact } from "@/lib/portal/worker-nav";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -12,6 +13,7 @@ export async function POST(
   const { slug } = await ctx.params;
   return handlePublicJobApply(request, slug, {
     rateLimiter: defaultQuickApplyRateLimiter,
+    resolveWorkerContact: resolveServerWorkerApplyContact,
     submit: submitPublicJobApplication,
   });
 }

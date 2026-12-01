@@ -159,6 +159,78 @@ test("worker-only storage isolates VPSTTT operations under the preview directory
   ));
 });
 
+test("worker-only R2 config allows shared document bucket only in preview with explicit opt-in and preserves BI2 config", async () => {
+  const baseEnv = {
+    DOCUMENT_STORAGE_PROVIDER: "vpsttt",
+    DOCUMENT_STORAGE_ENVIRONMENT: "production",
+    VPSTTT_STORAGE_ENDPOINT: "https://s3.bi2.example",
+    WORKER_ATTENDANCE_STORAGE_ENVIRONMENT: "preview",
+    WORKER_ATTENDANCE_STORAGE_BUCKET: "hrp-bi-product",
+    WORKER_ATTENDANCE_R2_ACCOUNT_ID: "0123456789abcdef0123456789abcdef",
+    WORKER_ATTENDANCE_R2_ACCESS_KEY_ID: "workerR2Key123456",
+    WORKER_ATTENDANCE_R2_SECRET_ACCESS_KEY: "workerR2SecretValue_123456",
+  };
+
+  // Rejected without explicit shared preview opt-in
+  assert.equal(loadWorkerAttendanceStorageConfig(baseEnv), null);
+
+  // Always rejected in production even with opt-in set
+  assert.equal(
+    loadWorkerAttendanceStorageConfig({
+      ...baseEnv,
+      WORKER_ATTENDANCE_STORAGE_ENVIRONMENT: "production",
+      WORKER_ATTENDANCE_ALLOW_SHARED_PREVIEW_BUCKET: "true",
+    }),
+    null,
+  );
+
+  // Ambiguous simultaneous VPSTTT + R2 worker keys rejected
+  assert.equal(
+    loadWorkerAttendanceStorageConfig({
+      ...baseEnv,
+      WORKER_ATTENDANCE_ALLOW_SHARED_PREVIEW_BUCKET: "true",
+      WORKER_ATTENDANCE_VPSTTT_ENDPOINT: "https://s3.worker.example",
+    }),
+    null,
+  );
+
+  // Allowed strictly in preview with explicit opt-in & dedicated R2 keys
+  const previewEnv = {
+    ...baseEnv,
+    WORKER_ATTENDANCE_ALLOW_SHARED_PREVIEW_BUCKET: "true",
+  };
+  const cfg = loadWorkerAttendanceStorageConfig(previewEnv);
+  assert.equal(cfg?.provider, "cloudflare_r2");
+  assert.equal(cfg?.bucket, "hrp-bi-product");
+  assert.equal(cfg?.environment, "preview");
+  assert.equal(cfg?.endpoint, "https://0123456789abcdef0123456789abcdef.r2.cloudflarestorage.com");
+
+  const calls = [];
+  const storage = createWorkerAttendanceStorage(previewEnv, {
+    client: {
+      async send(command) {
+        calls.push([command.constructor.name, command.input.Bucket, command.input.Key]);
+        return { ContentLength: SAMPLE_JPEG.byteLength, Body: { transformToByteArray: () => SAMPLE_JPEG } };
+      },
+    },
+  });
+  const key = activePhotoObjectKey("preview", WA_ID, REQ_1);
+  await storage.putPhoto({ key, bytes: SAMPLE_JPEG, mimeType: "image/jpeg" });
+  assert.deepEqual(await storage.readObject(key), SAMPLE_JPEG);
+  await storage.deleteObject(key);
+  await assert.rejects(storage.deleteObject("p1.6/real-bi2-doc.pdf"), {
+    message: "WORKER_ATTENDANCE_STORAGE_KEY_INVALID",
+  });
+  assert.deepEqual(
+    calls,
+    ["PutObjectCommand", "GetObjectCommand", "DeleteObjectCommand"].map((cmd) => [
+      cmd,
+      "hrp-bi-product",
+      `worker-attendance/${key}`,
+    ]),
+  );
+});
+
 
 const flags = { workerPortalEnabled: "true", workerAttendanceEnabled: "true" };
 const bucket = "hrp-worker-attendance-preview";

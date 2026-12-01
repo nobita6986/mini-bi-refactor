@@ -648,16 +648,17 @@ describe("Đợt 2 Worker Attendance — Web attendance and PG18 regressions", (
     const allMigs = (await readdir(MIGRATION_DIR))
       .filter((f) => f.endsWith(".sql"))
       .sort();
-    assert.equal(allMigs.at(-1), WORKER_ATTENDANCE_MIGRATION_NAME);
+    const dot2Index = allMigs.indexOf(WORKER_ATTENDANCE_MIGRATION_NAME);
+    assert.ok(dot2Index >= 0, `Expected ${WORKER_ATTENDANCE_MIGRATION_NAME} in migrations`);
     const baselineDir = await mkdtemp(path.join(tmpDir, "baseline-"));
-    for (const name of allMigs.slice(0, -1)) {
+    for (const name of allMigs.slice(0, dot2Index)) {
       await copyFile(path.join(MIGRATION_DIR, name), path.join(baselineDir, name));
     }
     const baseline = await runMigrationApply({ ...migrationOptions, directory: baselineDir });
-    assert.equal(baseline.appliedCount, allMigs.length - 1);
+    assert.equal(baseline.appliedCount, dot2Index);
     const applyRes = await runMigrationApply({ ...migrationOptions, directory: MIGRATION_DIR });
-    assert.equal(applyRes.appliedCount, 1);
-    assert.equal(applyRes.skippedCount, allMigs.length - 1);
+    assert.equal(applyRes.appliedCount, allMigs.length - dot2Index);
+    assert.equal(applyRes.skippedCount, dot2Index);
 
     const { rows: [clockRow] } = await setup.query(
       `select

@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter as readNextAppRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
-import type { PublicJob } from "@/lib/portal/jobs-contract";
+import type { PublicJob, SafeWorkerApplicant } from "@/lib/portal/jobs-contract";
 import {
   DOCUMENT_CHECKLIST_FIELDS,
   ENVIRONMENT_TYPE_LABELS,
@@ -573,9 +573,11 @@ export function JobDetailModal({
 export function JobDetailStandalonePopup({
   job,
   relatedItems,
+  workerApplicant = null,
 }: {
   job: PublicJob;
   relatedItems: PublicJob[];
+  workerApplicant?: SafeWorkerApplicant | null;
 }) {
   const { themeId } = useTheme();
   const [applyJob, setApplyJob] = useState<PublicJob | null>(null);
@@ -594,7 +596,11 @@ export function JobDetailStandalonePopup({
         onApply={setApplyJob}
         disableEscape={Boolean(applyJob)}
       />
-      <QuickApplyModal job={applyJob} onClose={() => setApplyJob(null)} />
+      <QuickApplyModal
+        job={applyJob}
+        onClose={() => setApplyJob(null)}
+        workerApplicant={workerApplicant}
+      />
     </div>
   );
 }

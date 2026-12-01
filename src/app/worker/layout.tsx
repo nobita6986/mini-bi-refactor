@@ -6,14 +6,25 @@ import { AppShell } from "@/components/app-shell/app-shell";
 import { isDirectEntryUiEnabled } from "@/lib/direct-entry/ui-model";
 import { resolveNavActorForAppShell } from "@/lib/navigation/resolve-nav-actor";
 import { isPublicJobHost } from "@/lib/portal/host";
+import { getPublicWorkerNavContext } from "@/lib/portal/worker-nav";
 import { PublicWorkerNav } from "@/components/worker-portal/public-worker-nav";
 
 export const dynamic = "force-dynamic";
 
 export default async function WorkerLayout({ children }: { children: ReactNode }) {
   await connection();
-  if (isPublicJobHost((await headers()).get("host"), process.env.PUBLIC_JOBS_PREVIEW_HOST)) {
-    return <><PublicWorkerNav />{children}</>;
+  const host = (await headers()).get("host");
+  if (isPublicJobHost(host, process.env.PUBLIC_JOBS_PREVIEW_HOST)) {
+    const workerNav = await getPublicWorkerNavContext({ host });
+    return (
+      <>
+        <PublicWorkerNav
+          worker={workerNav.worker}
+          attendanceEnabled={workerNav.attendanceEnabled}
+        />
+        {children}
+      </>
+    );
   }
   const directEntryEnabled = isDirectEntryUiEnabled(
     process.env.DIRECT_ENTRY_UI_ENABLED,

@@ -166,15 +166,30 @@ export function verifyAttendancePhotoBytes(input: {
 export function loadWorkerAttendanceStorageConfig(
   env: Record<string, string | undefined>,
 ): R2Config | null {
-  const workerVpsttt = env.WORKER_ATTENDANCE_VPSTTT_ENDPOINT !== undefined;
-  const provider = workerVpsttt ? "vpsttt" : resolveDocumentStorageProvider(env);
+  const workerVpsttt =
+    env.WORKER_ATTENDANCE_VPSTTT_ENDPOINT !== undefined ||
+    env.WORKER_ATTENDANCE_VPSTTT_REGION !== undefined ||
+    env.WORKER_ATTENDANCE_VPSTTT_ACCESS_KEY_ID !== undefined ||
+    env.WORKER_ATTENDANCE_VPSTTT_SECRET_ACCESS_KEY !== undefined;
+  const workerR2 =
+    env.WORKER_ATTENDANCE_R2_ACCOUNT_ID !== undefined ||
+    env.WORKER_ATTENDANCE_R2_ACCESS_KEY_ID !== undefined ||
+    env.WORKER_ATTENDANCE_R2_SECRET_ACCESS_KEY !== undefined;
+  if (workerVpsttt && workerR2) return null;
+
+  const provider = workerVpsttt
+    ? "vpsttt"
+    : workerR2
+      ? "cloudflare_r2"
+      : resolveDocumentStorageProvider(env);
   if (!provider) return null;
+
   const storageEnv = {
     ...env,
     DOCUMENT_STORAGE_ENVIRONMENT:
       env.WORKER_ATTENDANCE_STORAGE_ENVIRONMENT ?? env.DOCUMENT_STORAGE_ENVIRONMENT,
   };
-
+  const explicitWorkerBucket = env.WORKER_ATTENDANCE_STORAGE_BUCKET?.trim() ?? "";
   const bucket = (
     env.WORKER_ATTENDANCE_STORAGE_BUCKET ??
     env.R2_WORKER_ATTENDANCE_BUCKET_NAME ??
@@ -184,15 +199,32 @@ export function loadWorkerAttendanceStorageConfig(
     !bucket ||
     !ALLOWED_BUCKET_RE.test(bucket) ||
     bucket.includes("..") ||
-    IPV4_HOST_RE.test(bucket) ||
-    bucket === DOCUMENT_BUCKETS.preview ||
-    bucket === DOCUMENT_BUCKETS.production
+    IPV4_HOST_RE.test(bucket)
   ) {
     return null;
   }
 
+  const isSharedDocumentBucket =
+    bucket === DOCUMENT_BUCKETS.preview || bucket === DOCUMENT_BUCKETS.production;
+  const environment =
+    provider === "vpsttt" || workerR2
+      ? resolveExplicitDocumentEnvironment(storageEnv)
+      : resolveDocumentEnvironment(storageEnv);
+  if (!environment) {
+    return null;
+  }
+
+  if (isSharedDocumentBucket) {
+    const sharedPreviewAllowed =
+      environment === "preview" &&
+      env.WORKER_ATTENDANCE_ALLOW_SHARED_PREVIEW_BUCKET === "true" &&
+      explicitWorkerBucket === bucket;
+    if (!sharedPreviewAllowed) {
+      return null;
+    }
+  }
+
   if (provider === "vpsttt") {
-    const environment = resolveExplicitDocumentEnvironment(storageEnv);
     const endpoint = parseHttpsEndpoint(
       workerVpsttt ? env.WORKER_ATTENDANCE_VPSTTT_ENDPOINT : env.VPSTTT_STORAGE_ENDPOINT,
     );
@@ -208,7 +240,6 @@ export function loadWorkerAttendanceStorageConfig(
       true,
     );
     if (
-      !environment ||
       !endpoint ||
       !region ||
       !VPSTTT_REGION_RE.test(region) ||
@@ -239,12 +270,16 @@ export function loadWorkerAttendanceStorageConfig(
     };
   }
 
-  const environment = resolveDocumentEnvironment(storageEnv);
-  const accountId = env.R2_ACCOUNT_ID?.trim();
-  const accessKeyId = env.R2_ACCESS_KEY_ID?.trim();
-  const secretAccessKey = env.R2_SECRET_ACCESS_KEY?.trim();
+  const accountId = (
+    workerR2 ? env.WORKER_ATTENDANCE_R2_ACCOUNT_ID : env.R2_ACCOUNT_ID
+  )?.trim();
+  const accessKeyId = (
+    workerR2 ? env.WORKER_ATTENDANCE_R2_ACCESS_KEY_ID : env.R2_ACCESS_KEY_ID
+  )?.trim();
+  const secretAccessKey = (
+    workerR2 ? env.WORKER_ATTENDANCE_R2_SECRET_ACCESS_KEY : env.R2_SECRET_ACCESS_KEY
+  )?.trim();
   if (
-    !environment ||
     !accountId ||
     !accessKeyId ||
     !secretAccessKey ||

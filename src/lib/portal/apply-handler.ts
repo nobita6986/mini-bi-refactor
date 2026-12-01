@@ -1,3 +1,4 @@
+import { isSameOriginAuthRequest } from "../auth/same-origin-auth-request.ts";
 import {
   extractClientIp,
   type QuickApplyRateLimiter,
@@ -10,6 +11,11 @@ import {
 } from "./jobs-contract.ts";
 import { portalJson } from "./response.ts";
 
+export type WorkerApplyContact = {
+  displayName: string;
+  phoneRaw: string | null;
+};
+
 export type PublicJobApplyOutcome =
   | { ok: true; data: QuickApplyResult }
   | {
@@ -20,6 +26,7 @@ export type PublicJobApplyOutcome =
 
 export type PublicJobApplyDependencies = {
   rateLimiter: QuickApplyRateLimiter;
+  resolveWorkerContact?: () => Promise<WorkerApplyContact | null>;
   submit(input: {
     slug: string;
     applicant_name: string;
@@ -128,11 +135,37 @@ export async function handlePublicJobApply(
     );
   }
 
+  let applicantName: string;
+  let applicantPhone: string;
+  if ("use_worker_profile" in parsed.value) {
+    if (!isSameOriginAuthRequest(request)) {
+      return portalJson({ code: "CSRF_REJECTED" }, 403);
+    }
+    const contact = dependencies.resolveWorkerContact
+      ? await dependencies.resolveWorkerContact().catch(() => null)
+      : null;
+    if (!contact || !contact.displayName) {
+      return portalJson({ code: "UNAUTHENTICATED" }, 401);
+    }
+    applicantName = contact.displayName;
+    const resolvedPhone = contact.phoneRaw ?? parsed.value.applicant_phone;
+    if (!resolvedPhone) {
+      return portalJson(
+        { code: "APPLICATION_VALIDATION_FAILED", field: "applicant_phone" },
+        422,
+      );
+    }
+    applicantPhone = resolvedPhone;
+  } else {
+    applicantName = parsed.value.applicant_name;
+    applicantPhone = parsed.value.applicant_phone;
+  }
+
   const clientIp = extractClientIp(request);
   const limitDecision = dependencies.rateLimiter.check({
     ip: clientIp,
     slug,
-    phone: parsed.value.applicant_phone,
+    phone: applicantPhone,
     idempotencyKey: parsed.value.idempotency_key,
   });
   if (!limitDecision.allowed) {
@@ -155,8 +188,8 @@ export async function handlePublicJobApply(
   try {
     const result = await dependencies.submit({
       slug,
-      applicant_name: parsed.value.applicant_name,
-      applicant_phone: parsed.value.applicant_phone,
+      applicant_name: applicantName,
+      applicant_phone: applicantPhone,
       idempotency_key: parsed.value.idempotency_key,
     });
     if (!result.ok) {
