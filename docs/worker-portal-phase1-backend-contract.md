@@ -6,7 +6,7 @@ Phạm vi: Phase 1 Backend cho **Cổng Người lao động (Worker Portal)**, 
 - **Thống nhất quyền cấp tài khoản ngoài**: Ghép cặp `worker_account_provision` + `vendor_account_provision` trong Nhóm quyền hoặc cấp trực tiếp trên tài khoản nội bộ (`DIRECT_ACCOUNT_GRANT` @ `ALL`).
 
 > **Bảo mật bắt buộc:**
-> - Toàn bộ endpoint đều gate bởi `DIRECT_ENTRY_API_ENABLED === "true"` (trả `404 NOT_FOUND` khi tắt).
+> - Toàn bộ endpoint cổng NLĐ (`/api/direct-entry/entries/[entryId]/worker-account*`, `/api/admin/worker-accounts/*`, `/api/worker/*`), `resolveWorkerPortalSession` và `POST /api/auth/login` với `login_mode: "worker"` đều gate bởi **`WORKER_PORTAL_ENABLED === "true"`** (các endpoint cổng NLĐ và `resolveWorkerPortalSession` trả `404 NOT_FOUND`, đăng nhập NLĐ trả `403 WORKER_PORTAL_DISABLED`; đăng nhập HRP và Vendor/CTV không bị ảnh hưởng khi tắt cờ này).
 > - Mọi response đều gắn `Cache-Control: private, no-store`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`.
 > - CCCD 12 số được xử lý **thuần chuỗi ASCII** (`/^[0-9]{12}$/`), bảo toàn số `0` đầu; không bao giờ log/trả CCCD đầy đủ, `internal_login_code` (`nld_<32hex>`), mật khẩu khởi tạo (`hrp12345`), hay mật khẩu reset trong HTTP response hoặc console logs.
 
@@ -28,7 +28,7 @@ Phạm vi: Phase 1 Backend cho **Cổng Người lao động (Worker Portal)**, 
 |---|---|---|---|
 | `POST` | `/api/admin/worker-accounts/[workerAccountId]/lock` | Full Admin (`entry_admin` + `recruiter_master_manage` + `team_master_manage` @ `ALL`) | Khóa tài khoản (`LOCKED`), `enabled = false`, nâng `session_revoked_before` |
 | `POST` | `/api/admin/worker-accounts/[workerAccountId]/unlock` | Full Admin | Mở khóa tài khoản (`ACTIVE`), `enabled = true` |
-| `POST` | `/api/admin/worker-accounts/[workerAccountId]/reset-password` | Full Admin | Quy trình 2 bước (`begin` -> Supabase Auth `resetAuthPassword` -> `finalize`), chỉ nâng `session_revoked_before` khi `APPLIED`; replay cùng `idempotency_key` trả `{ ok: true, replayed: true, reset }` mà không gọi lại Auth |
+| `POST` | `/api/admin/worker-accounts/[workerAccountId]/reset-password` | Full Admin | Quy trình 2 bước (`begin` -> Supabase Auth `resetAuthPassword` với dấu provenance `worker_password_reset_token` -> `finalize`), chỉ nâng `session_revoked_before` khi `APPLIED`; nếu Auth mất phản hồi (`INDETERMINATE`), khóa tài khoản khỏi mọi yêu cầu reset mới (kể cả khác `idempotency_key`) cho đến khi đối soát provenance Auth (`INDETERMINATE -> APPLIED | FAILED`); replay cùng `idempotency_key` trả `{ ok: true, replayed: true, reset }` mà không gọi lại Auth |
 | `POST` | `/api/admin/worker-accounts/[workerAccountId]/correct-cccd` | Full Admin | Hiệu chỉnh CCCD chuẩn 12 số (bảo toàn số `0` đầu) và giữ nguyên toàn bộ các episode đã `VERIFIED` |
 
 ### 1.3 Worker Self-Service Portal (T1C — Chỉ `actor.worker_account`; từ chối HRP / Vendor / CTV với `403 WORKER_FORBIDDEN`)
@@ -36,8 +36,8 @@ Phạm vi: Phase 1 Backend cho **Cổng Người lao động (Worker Portal)**, 
 | Method | Path | Quyền | Mục đích |
 |---|---|---|---|
 | `GET` | `/api/worker/profile` | `resolveWorkerPortalSession` (`ACTIVE` worker session) | Lấy thông tin tài khoản NLĐ hiện tại (CCCD masked) |
-| `GET` | `/api/worker/episodes?page=1&page_size=25` | `resolveWorkerPortalSession` (`ACTIVE` worker session) | Danh sách phân trang các episode có `link_state = 'VERIFIED'`, `deleted_at IS NULL`, `voided_at IS NULL`; `employment_status` tính theo `effective_date <= today_vn` |
-| `GET` | `/api/worker/episodes/[entryId]` | `resolveWorkerPortalSession` (`ACTIVE` worker session) | Chi tiết 1 episode `VERIFIED` phạm vi Đợt 1 (`cccd_masked`, `phone_masked`, `address_masked`, trạng thái hiệu lực theo ngày VN và lịch sử trạng thái hiệu lực; không trả ngân hàng, chứng từ, hay lý do nghỉ) |
+| `GET` | `/api/worker/episodes?page=1&page_size=25` | `resolveWorkerPortalSession` (`ACTIVE` worker session) | Danh sách phân trang các episode thuộc submission `state = 'SUBMITTED'`, có `link_state = 'VERIFIED'`, `deleted_at IS NULL`, `voided_at IS NULL`; `employment_status` tính theo `effective_date <= today_vn` |
+| `GET` | `/api/worker/episodes/[entryId]` | `resolveWorkerPortalSession` (`ACTIVE` worker session) | Chi tiết 1 episode thuộc submission `state = 'SUBMITTED'` và `link_state = 'VERIFIED'` phạm vi Đợt 1 (`cccd_masked`, `phone_masked`, `address_masked`, trạng thái hiệu lực theo ngày VN và lịch sử trạng thái hiệu lực; không trả ngân hàng, chứng từ, hay lý do nghỉ) |
 
 ---
 
@@ -54,7 +54,7 @@ Trả `{ ok: true, status: WorkerEntryAccountStatusDto }`:
 - `ui_state`: `"NOT_CREATED" | "ALREADY_CREATED" | "NEEDS_RECONCILIATION"`
 - `can_provision`: `boolean`
 - `entry_linked`: `boolean`
-- `reconciliation_reasons`: `string[]` (ví dụ `MISSING_CCCD`, `INVALID_CCCD`, `ENTRY_DELETED`, `ENTRY_VOIDED`, `CONFLICTING_DISPLAY_NAME`, `CONFLICTING_BIRTH_DATE`, `SAME_PROJECT_ACTIVE_DUPLICATE`, `LINK_NEEDS_RECONCILIATION`)
+- `reconciliation_reasons`: `string[]` (ví dụ `MISSING_CCCD`, `INVALID_CCCD`, `ENTRY_NOT_SUBMITTED`, `ENTRY_DELETED`, `ENTRY_VOIDED`, `CONFLICTING_DISPLAY_NAME`, `CONFLICTING_BIRTH_DATE`, `SAME_PROJECT_ACTIVE_DUPLICATE`, `LINK_NEEDS_RECONCILIATION`)
 - `existing_account`: `null | WorkerAccountSummaryDto`
 - `links`: `WorkerEntryLinkSummaryDto[]`
 
@@ -93,6 +93,7 @@ Response `200`:
 | `UNAUTHENTICATED` | `401` | Chưa đăng nhập hoặc phiên NLĐ đã bị thu hồi (`session_revoked_before`) / hết hạn |
 | `ACTOR_DISABLED` | `403` | Tài khoản NLĐ đang `LOCKED` hoặc bị vô hiệu hóa (`enabled = false`) |
 | `WORKER_FORBIDDEN` | `403` | Phiên không phải NLĐ gọi endpoint `/api/worker/*`, hoặc NLĐ gọi endpoint HRP/Admin/Vendor |
+| `WORKER_PORTAL_DISABLED` | `403` | `POST /api/auth/login` với `login_mode: "worker"` khi `WORKER_PORTAL_ENABLED !== "true"` |
 | `PARTNER_FORBIDDEN` | `403` | Tài khoản Vendor/CTV gọi endpoint nội bộ/T1B/Admin NLĐ |
 | `DIRECT_ENTRY_FORBIDDEN` | `403` | Tài khoản nội bộ thiếu quyền trên entry hoặc thiếu capability `worker_account_provision` / Full Admin |
 | `CSRF_REJECTED` | `403` | Origin/Sec-Fetch-Site không cùng nguồn trên mutation `POST` |
@@ -106,11 +107,11 @@ Response `200`:
 | `WORKER_EPISODE_NOT_FOUND` | `404` | Episode không tồn tại hoặc chưa có link `VERIFIED` thuộc về NLĐ hiện tại |
 | `NOT_FOUND` | `404` | Feature flag tắt hoặc `entry_id`/`link_id` không tồn tại |
 | `WORKER_PROFILE_CHANGED` | `409` | `expected_entry_version` cũ hơn phiên bản hiện tại (kèm `current_version`) |
-| `WORKER_RECONCILIATION_REQUIRED` | `409` | Hồ sơ có xung đột đối soát hoặc đã xóa/void (kèm `reasons`) |
+| `WORKER_RECONCILIATION_REQUIRED` | `409` | Hồ sơ chưa nộp (`ENTRY_NOT_SUBMITTED`), có xung đột đối soát hoặc đã xóa/void (kèm `reasons`) |
 | `WORKER_ACCOUNT_LOCKED` | `409` | Tài khoản NLĐ khớp CCCD đang ở trạng thái `LOCKED` |
 | `WORKER_ACCOUNT_ALREADY_PROVISIONED` | `409` | Entry đã có link `VERIFIED` sang tài khoản NLĐ |
 | `WORKER_AUTH_CONFLICT` | `409` | Xung đột Auth/CCCD/Idempotency |
-| `WORKER_PROVISION_INDETERMINATE` | `409` | Trạng thái Auth/intent không xác định, cần kiểm tra/resume |
+| `WORKER_PROVISION_INDETERMINATE` | `409` | Trạng thái Auth/intent không xác định (kể cả khóa reset mật khẩu đang `INDETERMINATE`), cần kiểm tra/đối soát trước khi thử lại |
 | `WORKER_UNAVAILABLE` | `503` | Dịch vụ DB/Auth tạm thời gián đoạn |
 
 ---
@@ -244,19 +245,22 @@ Response `200`:
 
 1. **Đăng nhập (`POST /api/auth/login` với `login_mode: "worker"`)**:
    - Client gửi `email` (chính là chuỗi CCCD 12 số), `password`, `login_mode: "worker"`.
+   - Khi `WORKER_PORTAL_ENABLED !== "true"`, server chặn ngay trước khi tra cứu/Auth với `403 WORKER_PORTAL_DISABLED` (HRP và Vendor/CTV không bị ảnh hưởng).
    - Server chuẩn hóa CCCD (`/^[0-9]{12}$/`, giữ nguyên số `0` đầu), gọi `worker_account_resolve_login_identifier(cccd)` để lấy `auth_email = "${internal_login_code}@hrpartner.vn"` trong server, không bao giờ lộ email nội bộ này ra client.
    - Đổi mật khẩu tự nguyện qua `POST /api/auth/change-password` hỗ trợ `worker_account` và cấm đặt lại `"hrp12345"` / `"hrp@123"` (`422 AUTH_PASSWORD_TOO_WEAK`).
 2. **Canonical Session Helper (`resolveWorkerPortalSession` trong `src/lib/worker-portal/session-context.ts`)**:
+   - Đọc `WORKER_PORTAL_ENABLED`; nếu khác `"true"`, fail-closed với `404 NOT_FOUND`.
    - Đọc `getDirectEntryActor(createDirectEntryActorRepository())`, yêu cầu `verifyWorkerSession(auth_subject, session_id)` xác thực `auth.sessions.created_at >= worker_accounts.session_revoked_before`, `enabled = true`, `account_state = "ACTIVE"`.
    - Trả `{ ok: true, worker: { auth_subject, app_user_id, worker_account_id, display_name, cccd_masked, cccd_last4, account_state, activated_at, must_change_password, verified_episode_count } }` hoặc từ chối fail-closed:
+     - `404 NOT_FOUND`: `WORKER_PORTAL_ENABLED` đang tắt.
      - `401 UNAUTHENTICATED`: chưa đăng nhập hoặc phiên đã bị thu hồi/hết hạn.
      - `403 ACTOR_DISABLED`: tài khoản NLĐ bị khóa (`LOCKED`) hoặc tắt.
      - `403 WORKER_FORBIDDEN`: phiên thuộc HRP, Vendor hoặc CTV.
 3. **Hồ sơ & Verified Episodes (`GET /api/worker/profile`, `GET /api/worker/episodes`, `GET /api/worker/episodes/[entryId]`)**:
    - `GET /api/worker/profile` -> `200 { ok: true, profile: { worker_account_id, app_user_id, display_name, cccd_masked, cccd_last4, account_state, activated_at, must_change_password, password_changed_at, verified_episode_count, version } }`.
-   - `GET /api/worker/episodes?page=1&page_size=25` -> `200 { ok: true, list: { worker_account_id, page, page_size, total, episodes: [{ entry_id, link_id, employee_code, project_id, project_name, first_work_date, labor_type, labor_type_display, provider_type, employment_status, employment_status_effective_date, leave_date, verified_at, entry_version }] } }`.
+   - `GET /api/worker/episodes?page=1&page_size=25` -> `200 { ok: true, worker_account_id, page, page_size, total, episodes: [{ entry_id, link_id, employee_code, project_id, project_name, first_work_date, labor_type, labor_type_display, provider_type, employment_status, employment_status_effective_date, leave_date, verified_at, entry_version }] }`.
    - `GET /api/worker/episodes/[entryId]` -> `200 { ok: true, episode: { worker_account_id, entry_id, link_id, verified_at, employee_code, project_id, project_name, first_work_date, labor_type, labor_type_display, provider_type, team_name, recruiter_name, employment_status, employment_status_effective_date, leave_date, display_name, gender, date_of_birth, cccd_masked, cccd_last4, address_masked, phone_masked, entry_version, employment_status_history: [{ event_id, status, effective_date, leave_date, version, applied_at }] } }`.
-   - Chỉ trả các bản ghi có `worker_account_entry_links.link_state = 'VERIFIED'` gắn với `worker_account_id` của chính NLĐ, đồng thời `direct_entries.deleted_at IS NULL` và `voided_at IS NULL`. Trạng thái `employment_status` và `employment_status_history` lọc theo sự kiện không bị thay thế (`supersedes_event_id`) và `effective_date <= today_vn`. Không trả ngân hàng/thanh toán, tệp đính kèm, ghi chú nội bộ hay `leave_reason_text`.
+   - Chỉ trả các bản ghi có `direct_entry_submissions.state = 'SUBMITTED'`, `worker_account_entry_links.link_state = 'VERIFIED'` gắn với `worker_account_id` của chính NLĐ, đồng thời `direct_entries.deleted_at IS NULL` và `voided_at IS NULL`. Trạng thái `employment_status` và `employment_status_history` lọc theo sự kiện không bị thay thế (`supersedes_event_id`) và `effective_date <= today_vn`. Không trả ngân hàng/thanh toán, tệp đính kèm, ghi chú nội bộ hay `leave_reason_text`.
    - Nếu `direct_entries` bị xóa, void, hoặc sửa CCCD khác với `verified_cccd_snapshot`, trigger `worker_account_entry_links_sync_trg` tự động thu hồi link (`REVOKED`).
    - Khi Full Admin sửa CCCD bằng `POST /api/admin/worker-accounts/[workerAccountId]/correct-cccd`, transaction đặt GUC `app.worker_cccd_owner_correction`, cập nhật đồng bộ CCCD và giữ nguyên toàn bộ các link `VERIFIED` hiện hữu.
 

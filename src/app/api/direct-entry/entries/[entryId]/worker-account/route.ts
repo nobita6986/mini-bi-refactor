@@ -16,7 +16,7 @@ export async function GET(
   return handleGetEntryWorkerAccountStatus(
     request,
     entryId,
-    process.env.DIRECT_ENTRY_API_ENABLED,
+    process.env.WORKER_PORTAL_ENABLED,
     {
       resolveSession: () => getDirectEntryActor(createDirectEntryActorRepository()),
       repository: createWorkerPortalRepository(),

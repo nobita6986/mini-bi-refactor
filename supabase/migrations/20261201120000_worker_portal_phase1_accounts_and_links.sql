@@ -416,6 +416,7 @@ set search_path = pg_catalog, public
 as $function$
 declare
   v_entry public.direct_entries%rowtype;
+  v_submission_state text := null;
   v_reasons text[] := array[]::text[];
   v_cccd text := null;
   v_display_name text;
@@ -434,6 +435,15 @@ begin
 
   if not found then
     return array['ENTRY_NOT_FOUND']::text[];
+  end if;
+
+  select s.state
+    into v_submission_state
+    from public.direct_entry_submissions s
+   where s.submission_id = v_entry.submission_id;
+
+  if v_submission_state is distinct from 'SUBMITTED' then
+    v_reasons := array_append(v_reasons, 'ENTRY_NOT_SUBMITTED');
   end if;
 
   if v_entry.deleted_at is not null then
@@ -490,7 +500,9 @@ begin
     if v_display_name is not null and exists (
       select 1
         from public.direct_entries o
+        join public.direct_entry_submissions os on os.submission_id = o.submission_id
        where o.entry_id <> v_entry.entry_id
+         and os.state = 'SUBMITTED'
          and o.deleted_at is null
          and o.voided_at is null
          and o.worker_details->'national_id'->>'state' = 'provided'
@@ -513,7 +525,9 @@ begin
     if v_dob is not null and exists (
       select 1
         from public.direct_entries o
+        join public.direct_entry_submissions os on os.submission_id = o.submission_id
        where o.entry_id <> v_entry.entry_id
+         and os.state = 'SUBMITTED'
          and o.deleted_at is null
          and o.voided_at is null
          and o.worker_details->'national_id'->>'state' = 'provided'
@@ -527,7 +541,9 @@ begin
     if v_entry_status <> 'OFF' and exists (
       select 1
         from public.direct_entries o
+        join public.direct_entry_submissions os on os.submission_id = o.submission_id
        where o.entry_id <> v_entry.entry_id
+         and os.state = 'SUBMITTED'
          and o.deleted_at is null
          and o.voided_at is null
          and o.project_id = v_entry.project_id
@@ -1529,8 +1545,10 @@ begin
       into v_worker_verified_count
       from public.worker_account_entry_links l
       join public.direct_entries e on e.entry_id = l.entry_id
+      join public.direct_entry_submissions s on s.submission_id = e.submission_id
      where l.worker_account_id = v_worker.worker_account_id
        and l.link_state = 'VERIFIED'
+       and s.state = 'SUBMITTED'
        and e.deleted_at is null
        and e.voided_at is null;
 
@@ -2414,8 +2432,10 @@ begin
       into v_verified_episode_count
       from public.worker_account_entry_links l
       join public.direct_entries e on e.entry_id = l.entry_id
+      join public.direct_entry_submissions s on s.submission_id = e.submission_id
      where l.worker_account_id = v_wa.worker_account_id
        and l.link_state = 'VERIFIED'
+       and s.state = 'SUBMITTED'
        and e.deleted_at is null
        and e.voided_at is null;
 
@@ -2504,6 +2524,7 @@ set search_path = pg_catalog, public
 as $function$
 declare
   v_entry public.direct_entries%rowtype;
+  v_submission_state text;
   v_cccd text;
   v_cccd_masked text;
   v_display_name text;
@@ -2566,6 +2587,14 @@ begin
   end if;
   if v_entry.voided_at is not null then
     raise exception 'WORKER_ENTRY_VOIDED' using errcode = 'PT409';
+  end if;
+  select s.state
+    into v_submission_state
+    from public.direct_entry_submissions s
+   where s.submission_id = v_entry.submission_id
+   for share;
+  if v_submission_state is distinct from 'SUBMITTED' then
+    raise exception 'WORKER_ENTRY_NOT_SUBMITTED' using errcode = 'PT409';
   end if;
   if v_entry.version <> p_expected_entry_version then
     raise exception 'WORKER_PROFILE_CHANGED'
@@ -2876,6 +2905,7 @@ set search_path = pg_catalog, public
 as $function$
 declare
   v_entry public.direct_entries%rowtype;
+  v_submission_state text;
   v_cccd text;
   v_cccd_masked text;
   v_reasons text[];
@@ -2929,6 +2959,14 @@ begin
   end if;
   if v_entry.voided_at is not null then
     raise exception 'WORKER_ENTRY_VOIDED' using errcode = 'PT409';
+  end if;
+  select s.state
+    into v_submission_state
+    from public.direct_entry_submissions s
+   where s.submission_id = v_entry.submission_id
+   for share;
+  if v_submission_state is distinct from 'SUBMITTED' then
+    raise exception 'WORKER_ENTRY_NOT_SUBMITTED' using errcode = 'PT409';
   end if;
 
   v_cccd := public.worker_account__internal_normalize_cccd(
@@ -3121,6 +3159,7 @@ declare
   v_action text := pg_catalog.upper(pg_catalog.btrim(coalesce(p_action, '')));
   v_reason text := nullif(pg_catalog.btrim(coalesce(p_reason, '')), '');
   v_entry public.direct_entries%rowtype;
+  v_submission_state text;
   v_cccd text;
   v_cccd_masked text := '************';
   v_reasons text[];
@@ -3191,6 +3230,14 @@ begin
     end if;
     if v_entry.voided_at is not null then
       raise exception 'WORKER_ENTRY_VOIDED' using errcode = 'PT409';
+    end if;
+    select s.state
+      into v_submission_state
+      from public.direct_entry_submissions s
+     where s.submission_id = v_entry.submission_id
+     for share;
+    if v_submission_state is distinct from 'SUBMITTED' then
+      raise exception 'WORKER_ENTRY_NOT_SUBMITTED' using errcode = 'PT409';
     end if;
 
     v_reasons := public.worker_account__internal_entry_reconciliation_reasons(p_entry_id);
@@ -3588,6 +3635,7 @@ declare
   v_wa public.worker_accounts%rowtype;
   v_target_auth_subject uuid;
   v_intent public.direct_entry_account_operation_intents%rowtype;
+  v_blocking public.direct_entry_account_operation_intents%rowtype;
   v_reason_id uuid;
   v_cccd_masked text;
   v_now timestamptz := pg_catalog.clock_timestamp();
@@ -3653,9 +3701,10 @@ begin
       select r.result
         into v_fin_result
         from public.direct_entry_rpc_idempotency r
-       where r.app_user_id = p_actor_app_user_id
-         and r.action = 'worker_account_password_reset_finalize'
-         and r.idempotency_key = p_idempotency_key;
+       where r.action = 'worker_account_password_reset_finalize'
+         and r.idempotency_key = p_idempotency_key
+         and (r.result->>'intent_id') = v_intent.intent_id::text
+       limit 1;
 
       return pg_catalog.jsonb_build_object(
         'ok', true,
@@ -3674,20 +3723,45 @@ begin
       );
     end if;
 
-    if v_intent.state in ('PENDING', 'IN_FLIGHT', 'INDETERMINATE') then
+    if v_intent.state = 'INDETERMINATE' then
+      raise exception 'WORKER_PASSWORD_RESET_INDETERMINATE'
+        using errcode = 'PT409',
+              detail = pg_catalog.jsonb_build_object(
+                'intent_id', v_intent.intent_id,
+                'intent_token', v_intent.intent_token,
+                'idempotency_key', v_intent.idempotency_key,
+                'auth_subject', v_target_auth_subject
+              )::text;
+    end if;
+
+    if v_intent.state in ('PENDING', 'IN_FLIGHT') then
       raise exception 'WORKER_PASSWORD_RESET_IN_FLIGHT' using errcode = 'PT409';
     end if;
 
     raise exception 'WORKER_PASSWORD_RESET_NOT_CLAIMABLE' using errcode = 'PT409';
   end if;
 
-  if exists (
-    select 1
-      from public.direct_entry_account_operation_intents i
-     where i.kind = 'RESET_PASSWORD'
-       and i.account_ref = v_wa.app_user_id
-       and i.state in ('PENDING', 'IN_FLIGHT')
-  ) then
+  select i.*
+    into v_blocking
+    from public.direct_entry_account_operation_intents i
+   where i.kind = 'RESET_PASSWORD'
+     and i.account_ref = v_wa.app_user_id
+     and i.state in ('PENDING', 'IN_FLIGHT', 'INDETERMINATE')
+   order by i.created_at desc, i.intent_id desc
+   limit 1
+   for update;
+
+  if found then
+    if v_blocking.state = 'INDETERMINATE' then
+      raise exception 'WORKER_PASSWORD_RESET_INDETERMINATE'
+        using errcode = 'PT409',
+              detail = pg_catalog.jsonb_build_object(
+                'intent_id', v_blocking.intent_id,
+                'intent_token', v_blocking.intent_token,
+                'idempotency_key', v_blocking.idempotency_key,
+                'auth_subject', v_target_auth_subject
+              )::text;
+    end if;
     raise exception 'WORKER_PASSWORD_RESET_IN_FLIGHT' using errcode = 'PT409';
   end if;
 
@@ -3780,20 +3854,22 @@ begin
     raise exception 'idempotency key required' using errcode = '22023';
   end if;
 
-  v_prior := public.direct_entry_idempotency_begin(
-    p_actor_app_user_id,
-    'worker_account_password_reset_finalize',
-    p_idempotency_key,
-    public.direct_entry_payload_hash(pg_catalog.jsonb_build_object(
-      'worker_account_id', p_worker_account_id,
-      'intent_id', p_intent_id,
-      'intent_token', p_intent_token,
-      'outcome', v_outcome,
-      'failure_code', v_failure_code
-    ))
-  );
-  if v_prior is not null then
-    return v_prior;
+  if v_outcome in ('APPLIED', 'FAILED') then
+    v_prior := public.direct_entry_idempotency_begin(
+      p_actor_app_user_id,
+      'worker_account_password_reset_finalize',
+      p_idempotency_key,
+      public.direct_entry_payload_hash(pg_catalog.jsonb_build_object(
+        'worker_account_id', p_worker_account_id,
+        'intent_id', p_intent_id,
+        'intent_token', p_intent_token,
+        'outcome', v_outcome,
+        'failure_code', v_failure_code
+      ))
+    );
+    if v_prior is not null then
+      return v_prior;
+    end if;
   end if;
 
   select wa.*
@@ -3828,7 +3904,28 @@ begin
     raise exception 'WORKER_PASSWORD_RESET_NOT_CLAIMABLE' using errcode = 'PT409';
   end if;
 
-  if v_intent.state <> 'IN_FLIGHT' then
+  v_cccd_masked := public.worker_account__internal_mask_cccd(v_wa.cccd_normalized);
+
+  if v_outcome = 'INDETERMINATE' then
+    if v_intent.state = 'INDETERMINATE' then
+      return pg_catalog.jsonb_build_object(
+        'ok', true,
+        'outcome', 'INDETERMINATE',
+        'intent_id', v_intent.intent_id,
+        'worker_account_id', v_wa.worker_account_id,
+        'app_user_id', v_wa.app_user_id,
+        'auth_subject', v_target_auth_subject,
+        'cccd_masked', v_cccd_masked,
+        'cccd_last4', v_wa.cccd_last4,
+        'account_state', v_wa.account_state,
+        'session_revoked_before', v_wa.session_revoked_before,
+        'version', v_wa.version
+      );
+    end if;
+    if v_intent.state <> 'IN_FLIGHT' then
+      raise exception 'WORKER_PASSWORD_RESET_NOT_CLAIMABLE' using errcode = 'PT409';
+    end if;
+  elsif v_intent.state not in ('IN_FLIGHT', 'INDETERMINATE') then
     raise exception 'WORKER_PASSWORD_RESET_NOT_CLAIMABLE' using errcode = 'PT409';
   end if;
 
@@ -3838,8 +3935,6 @@ begin
          updated_at = v_now
    where intent_id = p_intent_id
    returning * into v_intent;
-
-  v_cccd_masked := public.worker_account__internal_mask_cccd(v_wa.cccd_normalized);
 
   select nullif(pg_catalog.btrim(r.reason_text), '')
     into v_reason_text
@@ -3905,9 +4000,11 @@ begin
     'version', v_wa.version
   );
 
-  perform public.direct_entry_idempotency_finish(
-    p_actor_app_user_id, 'worker_account_password_reset_finalize', p_idempotency_key, v_result
-  );
+  if v_outcome in ('APPLIED', 'FAILED') then
+    perform public.direct_entry_idempotency_finish(
+      p_actor_app_user_id, 'worker_account_password_reset_finalize', p_idempotency_key, v_result
+    );
+  end if;
   return v_result;
 end;
 $function$;
@@ -4034,8 +4131,10 @@ begin
     select l.link_id, e.entry_id, e.version, e.worker_details
       from public.worker_account_entry_links l
       join public.direct_entries e on e.entry_id = l.entry_id
+      join public.direct_entry_submissions s on s.submission_id = e.submission_id
      where l.worker_account_id = v_wa.worker_account_id
        and l.link_state = 'VERIFIED'
+       and s.state = 'SUBMITTED'
        and e.deleted_at is null
        and e.voided_at is null
      order by e.entry_id asc
@@ -4146,8 +4245,10 @@ begin
     into v_verified_count
     from public.worker_account_entry_links l
     join public.direct_entries e on e.entry_id = l.entry_id
+    join public.direct_entry_submissions s on s.submission_id = e.submission_id
    where l.worker_account_id = v_wa.worker_account_id
      and l.link_state = 'VERIFIED'
+     and s.state = 'SUBMITTED'
      and e.deleted_at is null
      and e.voided_at is null;
 
@@ -4206,8 +4307,10 @@ begin
     into v_total
     from public.worker_account_entry_links l
     join public.direct_entries e on e.entry_id = l.entry_id
+    join public.direct_entry_submissions s on s.submission_id = e.submission_id
    where l.worker_account_id = v_wa.worker_account_id
      and l.link_state = 'VERIFIED'
+     and s.state = 'SUBMITTED'
      and e.deleted_at is null
      and e.voided_at is null;
 
@@ -4256,6 +4359,9 @@ begin
         on e.entry_id = l.entry_id
        and e.deleted_at is null
        and e.voided_at is null
+      join public.direct_entry_submissions s
+        on s.submission_id = e.submission_id
+       and s.state = 'SUBMITTED'
       join public.direct_entry_projects pr
         on pr.project_id = e.project_id
       left join public.direct_entry_labor_types lt
@@ -4333,9 +4439,11 @@ begin
     into v_link
     from public.worker_account_entry_links l
     join public.direct_entries e on e.entry_id = l.entry_id
+    join public.direct_entry_submissions s on s.submission_id = e.submission_id
    where l.worker_account_id = v_wa.worker_account_id
      and l.entry_id = p_entry_id
      and l.link_state = 'VERIFIED'
+     and s.state = 'SUBMITTED'
      and e.deleted_at is null
      and e.voided_at is null;
 

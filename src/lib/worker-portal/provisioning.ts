@@ -15,6 +15,7 @@ export type WorkerProvisionAuth = Pick<
   | "findAuthUserByLoginId"
   | "readAuthUserProvenance"
   | "resetAuthPassword"
+  | "readWorkerPasswordResetToken"
   | "invalidateAuthSessions"
 >;
 

@@ -11,7 +11,7 @@ export const dynamic = "force-dynamic";
 export async function GET(request: Request): Promise<Response> {
   return handleWorkerPortalGetProfile(
     request,
-    process.env.DIRECT_ENTRY_API_ENABLED,
+    process.env.WORKER_PORTAL_ENABLED,
     {
       resolveSession: () => getDirectEntryActor(createDirectEntryActorRepository()),
       repository: createWorkerPortalRepository(),
