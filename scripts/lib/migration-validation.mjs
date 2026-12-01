@@ -621,6 +621,30 @@ export const PARTNER_VENDOR_FINANCE_PORTAL_RPC_SIGNATURES = Object.freeze([
   "public.partner_vendor_finance_list_transactions(uuid, uuid, text, text, text, text, integer, integer)",
   "public.partner_vendor_finance_monthly_report(uuid, uuid, text, text, text)",
 ]);
+export const WORKER_ACCOUNT_PROVISIONING_AUTHZ_MIGRATION_NAME =
+  "20261201110000_worker_account_provisioning_authz.sql";
+export const WORKER_ACCOUNT_PROVISIONING_AUTHZ_RPC_SIGNATURES = Object.freeze([
+  "public.direct_entry_authz_list_account_direct_capabilities_admin(uuid, uuid, uuid)",
+  "public.direct_entry_authz_grant_direct_capability_admin(uuid, uuid, uuid, text, text, uuid, text)",
+  "public.direct_entry_authz_revoke_direct_capability_admin(uuid, uuid, uuid, text, text, uuid, text)",
+]);
+export const WORKER_PORTAL_PHASE1_ACCOUNTS_AND_LINKS_MIGRATION_NAME =
+  "20261201120000_worker_portal_phase1_accounts_and_links.sql";
+export const WORKER_PORTAL_PHASE1_ACCOUNTS_AND_LINKS_RPC_SIGNATURES = Object.freeze([
+  "public.worker_account_resolve_login_identifier(text)",
+  "public.worker_account_verify_session(uuid, uuid)",
+  "public.worker_account_mark_password_changed(uuid, uuid)",
+  "public.worker_account_get_entry_status(uuid, uuid, uuid)",
+  "public.worker_account_provision_begin(uuid, uuid, uuid, integer, boolean, text, text)",
+  "public.worker_account_provision_finalize(uuid, uuid, uuid, uuid, uuid, uuid, text)",
+  "public.worker_account_reconcile_entry_link(uuid, uuid, uuid, text, integer, boolean, uuid, text, text)",
+  "public.worker_account_set_locked_admin(uuid, uuid, uuid, boolean, text, text)",
+  "public.worker_account_record_password_reset_admin(uuid, uuid, uuid, text, text)",
+  "public.worker_account_correct_cccd_admin(uuid, uuid, uuid, text, text, text)",
+  "public.worker_portal_get_profile(uuid, uuid)",
+  "public.worker_portal_list_episodes(uuid, uuid, integer, integer)",
+  "public.worker_portal_get_episode_detail(uuid, uuid, uuid)",
+]);
 export const HR_BULLETINS_RPC_SIGNATURES = Object.freeze([
   "public.hr_bulletin_list_mobile_feed(uuid, uuid, text, integer, boolean, timestamp with time zone, uuid, integer)",
   "public.hr_bulletin_get_detail(uuid, uuid, uuid, boolean)",
@@ -679,7 +703,7 @@ export const F1_WORK_REPORTS_SERVICE_RPC_SIGNATURES = Object.freeze([
   "public.work_report_submit(uuid, uuid, uuid, jsonb, integer, text)",
 ]);
 export const S0_T1_C_TARGET_ROUTINE_PATTERN =
-  "^(direct_entry_|worker_edit_history_|work_report_|attendance_|org_department_|vendor_finance_|leave_management_|salary_advance_|hrp_sync_|ai_report_|ai_provider_config_|recruitment_|administrative_province_|industrial_park_|hr_bulletin_|partner_|(expand|replace|reject|upsert)_daily_recruitment|record_recruitment_source_failure_|set_updated_at$)";
+  "^(direct_entry_|worker_edit_history_|worker_account_|worker_portal_|work_report_|attendance_|org_department_|vendor_finance_|leave_management_|salary_advance_|hrp_sync_|ai_report_|ai_provider_config_|recruitment_|administrative_province_|industrial_park_|hr_bulletin_|partner_|(expand|replace|reject|upsert)_daily_recruitment|record_recruitment_source_failure_|set_updated_at$)";
 
 export function migrationChecksum(text) {
   // Git may materialize SQL files as CRLF on Windows even though the same
@@ -990,6 +1014,12 @@ export function buildS0T1CAppliedFlags(appliedMapOrSet) {
     partnerVendorFinancePortalApplied: has(
       PARTNER_VENDOR_FINANCE_PORTAL_MIGRATION_NAME,
     ),
+    workerAccountProvisioningAuthzApplied: has(
+      WORKER_ACCOUNT_PROVISIONING_AUTHZ_MIGRATION_NAME,
+    ),
+    workerPortalPhase1AccountsAndLinksApplied: has(
+      WORKER_PORTAL_PHASE1_ACCOUNTS_AND_LINKS_MIGRATION_NAME,
+    ),
   };
 }
 
@@ -1076,6 +1106,8 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
     collaboratorsCatalogApplied = false,
     partnerAccountsAndVendorPortalApplied = false,
     partnerVendorFinancePortalApplied = false,
+    workerAccountProvisioningAuthzApplied = false,
+    workerPortalPhase1AccountsAndLinksApplied = false,
   } = flags ?? {};
 
   const rawBaseAllowlist = extractS0T1CAllowlistSignatures(migrationSql);
@@ -1252,6 +1284,12 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
     ...(partnerVendorFinancePortalApplied
       ? PARTNER_VENDOR_FINANCE_PORTAL_RPC_SIGNATURES
       : []),
+    ...(workerAccountProvisioningAuthzApplied
+      ? WORKER_ACCOUNT_PROVISIONING_AUTHZ_RPC_SIGNATURES
+      : []),
+    ...(workerPortalPhase1AccountsAndLinksApplied
+      ? WORKER_PORTAL_PHASE1_ACCOUNTS_AND_LINKS_RPC_SIGNATURES
+      : []),
   ]
     .filter((sig) => !pr28CleanupApplied || !PR28_CLEANUP_RETIRED_RPC_SIGNATURES.includes(sig))
     .filter(
@@ -1348,7 +1386,7 @@ export async function verifyS0T1CSecurityPostconditions(
           join pg_catalog.pg_namespace n on n.oid = p.pronamespace
          where n.nspname = 'public'
            and p.prokind in ('f', 'p')
-           and p.proname ~ '^(direct_entry_|worker_edit_history_|attendance_|org_department_|vendor_finance_|leave_management_|salary_advance_|recruitment_location_|recruitment_post_|administrative_province_|industrial_park_|hrp_sync_|partner_)'
+           and p.proname ~ '^(direct_entry_|worker_edit_history_|attendance_|org_department_|vendor_finance_|leave_management_|salary_advance_|recruitment_location_|recruitment_post_|administrative_province_|industrial_park_|hrp_sync_|partner_|worker_account_|worker_portal_)'
            and p.prosecdef
            and not coalesce(
              'search_path=pg_catalog, public' = any(p.proconfig)

@@ -151,6 +151,10 @@ import {
   PARTNER_ACCOUNTS_AND_VENDOR_PORTAL_RETIRED_RPC_SIGNATURES,
   PARTNER_VENDOR_FINANCE_PORTAL_MIGRATION_NAME,
   PARTNER_VENDOR_FINANCE_PORTAL_RPC_SIGNATURES,
+  WORKER_ACCOUNT_PROVISIONING_AUTHZ_MIGRATION_NAME,
+  WORKER_ACCOUNT_PROVISIONING_AUTHZ_RPC_SIGNATURES,
+  WORKER_PORTAL_PHASE1_ACCOUNTS_AND_LINKS_MIGRATION_NAME,
+  WORKER_PORTAL_PHASE1_ACCOUNTS_AND_LINKS_RPC_SIGNATURES,
   PUBLIC_JOB_APPLICATIONS_MIGRATION_NAME,
   PUBLIC_JOB_APPLICATIONS_RPC_SIGNATURES,
   WORK_REPORT_ASSIGNMENT_ACCESS_PROBE_RPC_SIGNATURE,
@@ -172,7 +176,7 @@ const R1_2_MIGRATION = "20261021100000_r1_2_worker_management_uat_fixes.sql";
 const R2_1_MIGRATION = "20261021120000_r2_1_change_request_queues_and_project_team_guard.sql";
 const R1_2_SERVICE_RPC =
   "public.direct_entry_list_workers(uuid, uuid, text, text, uuid, text, text, integer, text)";
-const TARGET_PATTERN = "^(direct_entry_|worker_edit_history_|work_report_|attendance_|org_department_|vendor_finance_|leave_management_|salary_advance_|hrp_sync_|ai_report_|ai_provider_config_|recruitment_|administrative_province_|industrial_park_|hr_bulletin_|partner_|(expand|replace|reject|upsert)_daily_recruitment|record_recruitment_source_failure_|set_updated_at$)";
+const TARGET_PATTERN = "^(direct_entry_|worker_edit_history_|worker_account_|worker_portal_|work_report_|attendance_|org_department_|vendor_finance_|leave_management_|salary_advance_|hrp_sync_|ai_report_|ai_provider_config_|recruitment_|administrative_province_|industrial_park_|hr_bulletin_|partner_|(expand|replace|reject|upsert)_daily_recruitment|record_recruitment_source_failure_|set_updated_at$)";
 
 function binary(name) {
   const binDir = process.env.P3_1_W02A_PG_BIN
@@ -1201,6 +1205,12 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
         ...PARTNER_ACCOUNTS_AND_VENDOR_PORTAL_ADDED_RPC_SIGNATURES,
         ...(names.includes(PUBLIC_JOB_APPLICATIONS_MIGRATION_NAME) ? PUBLIC_JOB_APPLICATIONS_RPC_SIGNATURES : []),
         ...(names.includes(PARTNER_VENDOR_FINANCE_PORTAL_MIGRATION_NAME) ? PARTNER_VENDOR_FINANCE_PORTAL_RPC_SIGNATURES : []),
+        ...(names.includes(WORKER_ACCOUNT_PROVISIONING_AUTHZ_MIGRATION_NAME)
+          ? WORKER_ACCOUNT_PROVISIONING_AUTHZ_RPC_SIGNATURES
+          : []),
+        ...(names.includes(WORKER_PORTAL_PHASE1_ACCOUNTS_AND_LINKS_MIGRATION_NAME)
+          ? WORKER_PORTAL_PHASE1_ACCOUNTS_AND_LINKS_RPC_SIGNATURES
+          : []),
         WORK_REPORT_ASSIGNMENT_ACCESS_PROBE_RPC_SIGNATURE);
       const retireVendorReferrerApplied = names.includes(RETIRE_VENDOR_REFERRER_FLOW_MIGRATION_NAME);
       for (let idx = expectedSignatures.length - 1; idx >= 0; idx -= 1) {
@@ -1293,6 +1303,12 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
           ...PARTNER_ACCOUNTS_AND_VENDOR_PORTAL_ADDED_RPC_SIGNATURES,
           ...(names.includes(PUBLIC_JOB_APPLICATIONS_MIGRATION_NAME) ? PUBLIC_JOB_APPLICATIONS_RPC_SIGNATURES : []),
           ...(names.includes(PARTNER_VENDOR_FINANCE_PORTAL_MIGRATION_NAME) ? PARTNER_VENDOR_FINANCE_PORTAL_RPC_SIGNATURES : []),
+          ...(names.includes(WORKER_ACCOUNT_PROVISIONING_AUTHZ_MIGRATION_NAME)
+            ? WORKER_ACCOUNT_PROVISIONING_AUTHZ_RPC_SIGNATURES
+            : []),
+          ...(names.includes(WORKER_PORTAL_PHASE1_ACCOUNTS_AND_LINKS_MIGRATION_NAME)
+            ? WORKER_PORTAL_PHASE1_ACCOUNTS_AND_LINKS_RPC_SIGNATURES
+            : []),
           WORK_REPORT_ASSIGNMENT_ACCESS_PROBE_RPC_SIGNATURE]
           .filter((sig) => !PR28_CLEANUP_RETIRED_RPC_SIGNATURES.includes(sig))
           .filter((sig) => !HF_WORKER_EDIT_HISTORY_RETIRED_RPC_SIGNATURES.includes(sig))
@@ -1907,6 +1923,56 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
               `grant execute on function ${sig.toLowerCase()} to service_role;`,
             ),
             `Partner vendor finance portal RPC ${sig} grants EXECUTE only to service_role`,
+          );
+        }
+      }
+      if (names.includes(WORKER_ACCOUNT_PROVISIONING_AUTHZ_MIGRATION_NAME)) {
+        const workerAuthzMigration = await readFile(
+          path.join(MIGRATION_DIR, WORKER_ACCOUNT_PROVISIONING_AUTHZ_MIGRATION_NAME),
+          "utf8",
+        );
+        const workerAuthzNormalized = workerAuthzMigration
+          .replace(/\s+/g, " ")
+          .replace(/\(\s+/g, "(")
+          .replace(/\s+\)/g, ")")
+          .toLowerCase();
+        for (const sig of WORKER_ACCOUNT_PROVISIONING_AUTHZ_RPC_SIGNATURES) {
+          assert.ok(
+            workerAuthzNormalized.includes(
+              `revoke all on function ${sig.toLowerCase()} from public, anon, authenticated, service_role;`,
+            ),
+            `Worker provisioning authz RPC ${sig} revokes inherited RPC grants`,
+          );
+          assert.ok(
+            workerAuthzNormalized.includes(
+              `grant execute on function ${sig.toLowerCase()} to service_role;`,
+            ),
+            `Worker provisioning authz RPC ${sig} grants EXECUTE only to service_role`,
+          );
+        }
+      }
+      if (names.includes(WORKER_PORTAL_PHASE1_ACCOUNTS_AND_LINKS_MIGRATION_NAME)) {
+        const workerPortalMigration = await readFile(
+          path.join(MIGRATION_DIR, WORKER_PORTAL_PHASE1_ACCOUNTS_AND_LINKS_MIGRATION_NAME),
+          "utf8",
+        );
+        const workerPortalNormalized = workerPortalMigration
+          .replace(/\s+/g, " ")
+          .replace(/\(\s+/g, "(")
+          .replace(/\s+\)/g, ")")
+          .toLowerCase();
+        for (const sig of WORKER_PORTAL_PHASE1_ACCOUNTS_AND_LINKS_RPC_SIGNATURES) {
+          assert.ok(
+            workerPortalNormalized.includes(
+              `revoke all on function ${sig.toLowerCase()} from public, anon, authenticated, service_role;`,
+            ),
+            `Worker portal RPC ${sig} revokes inherited RPC grants`,
+          );
+          assert.ok(
+            workerPortalNormalized.includes(
+              `grant execute on function ${sig.toLowerCase()} to service_role;`,
+            ),
+            `Worker portal RPC ${sig} grants EXECUTE only to service_role`,
           );
         }
       }
@@ -2674,8 +2740,14 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
           await client.query("rollback");
         }
 
-        // Partner tables & RPC security postconditions (RLS/FORCE RLS + BYPASSRLS fail-closed).
-        for (const tbl of ["public.partner_code_registry", "public.partner_accounts"]) {
+        // Partner & Worker Portal tables + RPC security postconditions (RLS/FORCE RLS + BYPASSRLS fail-closed).
+        for (const tbl of [
+          "public.partner_code_registry",
+          "public.partner_accounts",
+          "public.worker_accounts",
+          "public.worker_account_entry_links",
+          "public.worker_account_events",
+        ]) {
           const { rows: [tblInfo] } = await client.query(
             `select relrowsecurity, relforcerowsecurity,
                     pg_catalog.has_table_privilege('anon', $1, 'SELECT') as anon_sel,
@@ -2699,6 +2771,10 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
           "public.partner_account_activate_finalize(uuid, uuid, text)",
           "public.partner_account_activate_release(uuid, uuid, text)",
           "public.partner_account_verify_session(uuid, uuid)",
+          "public.worker_account_resolve_login_identifier(text)",
+          "public.worker_account_verify_session(uuid, uuid)",
+          "public.worker_portal_get_profile(uuid, uuid)",
+          "public.worker_portal_list_episodes(uuid, uuid, integer, integer)",
         ]) {
           const partnerOwnerCheck = await client.query(
             `select r.rolbypassrls

@@ -23,7 +23,9 @@ import {
 export function hasPairedFullAdminAuthority(
   actor: DirectEntryActor | null | undefined,
 ): boolean {
-  if (!actor || actor.enabled !== true) return false;
+  if (!actor || actor.enabled !== true || actor.partner_account || actor.worker_account) {
+    return false;
+  }
   if (!Array.isArray(actor.effective_grants)) {
     return false;
   }

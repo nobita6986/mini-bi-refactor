@@ -19,7 +19,7 @@ export const dynamic = "force-dynamic";
 export async function GET(request: Request): Promise<Response> {
   const guard = await guardApiSession();
   if (!guard.ok) return guard.response;
-  if (guard.actor.partner_account !== undefined) {
+  if (guard.actor.partner_account !== undefined || guard.actor.worker_account !== undefined) {
     return apiSessionError("ACTOR_NOT_AVAILABLE", 403);
   }
 

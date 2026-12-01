@@ -30,6 +30,9 @@ test("authorization hardening is versioned", () => {
   assert.ok(CAPABILITIES.includes("duplicate_cccd_withdraw"));
   assert.ok(CAPABILITIES.includes("worker_edit_history_view"));
   assert.ok(CAPABILITIES.includes("bulletin_manage"));
+  assert.ok(CAPABILITIES.includes("worker_account_provision"));
+  assert.ok(CAPABILITIES.includes("vendor_account_provision"));
+  assert.equal(CAPABILITIES.length, 32);
 });
 
 function repositoryFor(person) {
@@ -1275,4 +1278,116 @@ test("WP8D-2 D2-SCOPE-MATRIX-02: report_* paired scope matrix accepts only ALL/C
     "report_review",
     "report_delegate",
   ]);
+});
+
+test("worker_account_provision and vendor_account_provision require ALL scope and worker_account validates fail-closed", async () => {
+  const baseActor = await actorFor(fixture.admin);
+  const teamId = "11111111-1111-4111-8111-111111111101";
+
+  const badScopeActor = {
+    ...baseActor,
+    capabilities: ["worker_account_provision", "vendor_account_provision"],
+    effective_grants: [
+      { capability: "worker_account_provision", scope_kind: "CONTEXT_TEAM", scope_id: teamId, source_type: "DIRECT_GRANT", source_id: null },
+      { capability: "vendor_account_provision", scope_kind: "OWN", scope_id: null, source_type: "DIRECT_GRANT", source_id: null },
+    ],
+  };
+  assert.equal(hasAnyValidPairedGrant(badScopeActor, "worker_account_provision"), false);
+  assert.equal(hasAnyValidPairedGrant(badScopeActor, "vendor_account_provision"), false);
+  assert.deepEqual(projectClientCapabilities(badScopeActor), []);
+
+  const allScopeActor = {
+    ...baseActor,
+    capabilities: ["worker_account_provision", "vendor_account_provision"],
+    effective_grants: [
+      { capability: "worker_account_provision", scope_kind: "ALL", scope_id: null, source_type: "DIRECT_GRANT", source_id: null },
+      { capability: "vendor_account_provision", scope_kind: "ALL", scope_id: null, source_type: "DIRECT_GRANT", source_id: null },
+    ],
+  };
+  assert.equal(hasAnyValidPairedGrant(allScopeActor, "worker_account_provision"), true);
+  assert.equal(hasAnyValidPairedGrant(allScopeActor, "vendor_account_provision"), true);
+  assert.deepEqual(projectClientCapabilities(allScopeActor), [
+    "worker_account_provision",
+    "vendor_account_provision",
+  ]);
+
+  const workerAuth = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1";
+  const workerApp = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1";
+  const workerId = "cccccccc-cccc-4ccc-8ccc-ccccccccccc1";
+  const sessionId = "dddddddd-dddd-4ddd-8ddd-ddddddddddd1";
+  const validWorkerRecord = {
+    auth_subject: workerAuth,
+    app_user_id: workerApp,
+    display_name: "Nguyễn Văn NLĐ",
+    enabled: true,
+    capabilities: [],
+    recruiter_links: [],
+    teams: [],
+    team_scope_grants: [],
+    all_scope_grants: [],
+    effective_grants: [],
+    worker_account: {
+      worker_account_id: workerId,
+      cccd_masked: "********1234",
+      cccd_last4: "1234",
+      account_state: "ACTIVE",
+      activated_at: "2026-12-01T00:00:00Z",
+      must_change_password: true,
+      password_changed_at: null,
+      verified_episode_count: 2,
+      internal_login_code: "nld_deadbeef",
+    },
+  };
+
+  // Missing verifyWorkerSession -> fail-closed UNAUTHENTICATED
+  assert.deepEqual(
+    await resolveActor({
+      session: { auth_subject: workerAuth, provider: "supabase", authenticated_at: null, session_id: sessionId },
+      repository: { loadByAuthSubject: async () => structuredClone(validWorkerRecord) },
+      at: timestamp,
+    }),
+    { ok: false, reason: "UNAUTHENTICATED" },
+  );
+
+  // Revoked session -> ACTOR_DISABLED
+  assert.deepEqual(
+    await resolveActor({
+      session: { auth_subject: workerAuth, provider: "supabase", authenticated_at: null, session_id: sessionId },
+      repository: {
+        loadByAuthSubject: async () => structuredClone(validWorkerRecord),
+        verifyWorkerSession: async () => ({ ok: false, reason: "ACTOR_DISABLED" }),
+      },
+      at: timestamp,
+    }),
+    { ok: false, reason: "ACTOR_DISABLED" },
+  );
+
+  // Valid worker session strips any extra fields like internal_login_code
+  const resolvedWorker = await resolveActor({
+    session: { auth_subject: workerAuth, provider: "supabase", authenticated_at: null, session_id: sessionId },
+    repository: {
+      loadByAuthSubject: async () => structuredClone(validWorkerRecord),
+      verifyWorkerSession: async () => ({ ok: true }),
+    },
+    at: timestamp,
+  });
+  assert.equal(resolvedWorker.ok, true);
+  assert.equal("internal_login_code" in resolvedWorker.actor.worker_account, false);
+  assert.equal(resolvedWorker.actor.worker_account.cccd_masked, "********1234");
+  assert.equal(resolvedWorker.actor.worker_account.verified_episode_count, 2);
+
+  // Raw 12-digit CCCD in cccd_masked fails closed
+  const rawCccdRecord = structuredClone(validWorkerRecord);
+  rawCccdRecord.worker_account.cccd_masked = "001095001234";
+  assert.deepEqual(
+    await resolveActor({
+      session: { auth_subject: workerAuth, provider: "supabase", authenticated_at: null, session_id: sessionId },
+      repository: {
+        loadByAuthSubject: async () => rawCccdRecord,
+        verifyWorkerSession: async () => ({ ok: true }),
+      },
+      at: timestamp,
+    }),
+    { ok: false, reason: "ACTOR_REPOSITORY_INVALID" },
+  );
 });

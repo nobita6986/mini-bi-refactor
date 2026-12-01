@@ -75,6 +75,11 @@ export type PasswordChangeDeps = {
     auth_subject: string;
     app_user_id: string;
   }): Promise<{ ok: boolean }>;
+  /** Optional hook to mark worker password changed in DB after Auth password update. */
+  markWorkerPasswordChanged?(input: {
+    auth_subject: string;
+    app_user_id: string;
+  }): Promise<{ ok: boolean }>;
 };
 
 function json(body: unknown, status: number): Response {
@@ -83,6 +88,15 @@ function json(body: unknown, status: number): Response {
 
 function failure(code: string, status: number): Response {
   return json({ ok: false, code }, status);
+}
+
+const FORBIDDEN_INITIAL_WORKER_PASSWORD = "hrp12345";
+
+function isForbiddenInitialWorkerPassword(pw: string): boolean {
+  return (
+    pw === FORBIDDEN_INITIAL_WORKER_PASSWORD ||
+    pw.trim().toLowerCase() === FORBIDDEN_INITIAL_WORKER_PASSWORD
+  );
 }
 
 const hrPartnerIdPattern = /^[a-z0-9][a-z0-9._-]{0,63}$/;
@@ -180,7 +194,10 @@ function projectChangePasswordInput(value: unknown): ParsedChangePassword {
   if (newPassword !== confirmPassword) {
     return { ok: false, code: "AUTH_REQUEST_INVALID", status: 400 };
   }
-  if (isForbiddenInitialPartnerPassword(newPassword)) {
+  if (
+    isForbiddenInitialPartnerPassword(newPassword) ||
+    isForbiddenInitialWorkerPassword(newPassword)
+  ) {
     return { ok: false, code: "AUTH_PASSWORD_TOO_WEAK", status: 422 };
   }
   if (!passwordSchema.safeParse(newPassword).success) {
@@ -292,12 +309,25 @@ export async function createChangePasswordResponse(
         : failure("AUTH_UNAVAILABLE", 503);
     }
 
-    // 5) Partner accounts must transition ACTIVE_MUST_CHANGE_PASSWORD -> ACTIVE in DB.
+    // 5) Partner/Worker accounts must mark password changed in DB.
     if (resolvedActor?.partner_account) {
       if (!dependencies.markPartnerPasswordChanged) {
         return failure("AUTH_UNAVAILABLE", 503);
       }
       const marked = await dependencies.markPartnerPasswordChanged({
+        auth_subject: resolvedActor.auth_subject,
+        app_user_id: resolvedActor.app_user_id,
+      });
+      if (!marked.ok) {
+        return failure("AUTH_UNAVAILABLE", 503);
+      }
+    }
+
+    if (resolvedActor?.worker_account) {
+      if (!dependencies.markWorkerPasswordChanged) {
+        return failure("AUTH_UNAVAILABLE", 503);
+      }
+      const marked = await dependencies.markWorkerPasswordChanged({
         auth_subject: resolvedActor.auth_subject,
         app_user_id: resolvedActor.app_user_id,
       });

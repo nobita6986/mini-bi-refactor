@@ -23,6 +23,8 @@ const {
   adminAreaNavPredicate,
   adminSecurityNavPredicate,
   catalogOperatorNavPredicate,
+  externalAccountProvisionerNavPredicate,
+  vendorCatalogNavPredicate,
   projectAdminNavPredicate,
   recruitmentLocationCatalogNavPredicate,
   workforceOffboardingNavPredicate,
@@ -1887,4 +1889,65 @@ test("WP8D-2: all 6 Work Reports predicates enforce strict paired effective_gran
     assert.equal(workReportAssignmentPredicate(nonTrue), false);
     assert.equal(workReportsNavPredicate(nonTrue), false);
   }
+});
+
+test("Worker Portal 4-way isolation and non-admin external account provisioner access", () => {
+  const {
+    adminPanelNavPredicate,
+    partnerPortalNavPredicate,
+    partnerVendorNavPredicate,
+  } = cap;
+
+  const workerActor = {
+    capabilities: ["entry_admin", "vendor_account_provision"],
+    scopes: [{ kind: "all" }],
+    effective_grants: [
+      { capability: "entry_admin", scope_kind: "ALL", scope_id: null, source_type: "DIRECT_GRANT", source_id: null },
+    ],
+    worker_account: { must_change_password: true },
+  };
+
+  for (const entry of CURRENT_NAV_ENTRIES) {
+    assert.equal(
+      decideNavEntryVisibility({
+        capabilityKey: entry.capability,
+        actor: workerActor,
+        viewport: "desktop",
+        entryVisibleInViewport: true,
+      }),
+      false,
+      `worker_account must never see ${entry.id}`,
+    );
+  }
+  assert.equal(adminPanelNavPredicate(workerActor), false);
+  assert.equal(vendorCatalogNavPredicate(workerActor), false);
+  assert.equal(partnerPortalNavPredicate(workerActor), false);
+  assert.equal(partnerVendorNavPredicate(workerActor), false);
+  assert.equal(directEntryNavPredicate(workerActor), false);
+  assert.equal(workerOperationsNavPredicate(workerActor), false);
+
+  const provisionerOnly = {
+    capabilities: ["worker_account_provision", "vendor_account_provision"],
+    scopes: [{ kind: "own" }, { kind: "all" }],
+    effective_grants: [
+      { capability: "worker_account_provision", scope_kind: "ALL", scope_id: null, source_type: "DIRECT_GRANT", source_id: null },
+      { capability: "vendor_account_provision", scope_kind: "ALL", scope_id: null, source_type: "DIRECT_GRANT", source_id: null },
+    ],
+  };
+  assert.equal(externalAccountProvisionerNavPredicate(provisionerOnly), true);
+  assert.equal(vendorCatalogNavPredicate(provisionerOnly), true);
+  assert.equal(adminPanelNavPredicate(provisionerOnly), true);
+  assert.equal(adminAreaNavPredicate(provisionerOnly), false);
+  assert.equal(adminSecurityNavPredicate(provisionerOnly), false);
+  assert.equal(adminAuthorityNavPredicate(provisionerOnly), false);
+  assert.equal(catalogOperatorNavPredicate(provisionerOnly), false);
+  assert.equal(
+    decideNavEntryVisibility({
+      capabilityKey: "admin_area",
+      actor: provisionerOnly,
+      viewport: "desktop",
+      entryVisibleInViewport: true,
+    }),
+    true,
+  );
 });

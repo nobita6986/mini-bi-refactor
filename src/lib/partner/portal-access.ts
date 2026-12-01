@@ -38,7 +38,7 @@ export function decidePartnerPortalPageAccess(input: {
   }
 
   const partner = resolution.actor.partner_account;
-  if (!partner) {
+  if (resolution.actor.worker_account || !partner) {
     return "PARTNER_FORBIDDEN";
   }
   if (input.requireVendor && partner.partner_kind !== "VENDOR") {

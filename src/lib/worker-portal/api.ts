@@ -1,0 +1,672 @@
+import "server-only";
+
+import { checkSameOriginRequest } from "../ai/gateway/http-guards.mjs";
+import type { DirectEntrySessionResult } from "../auth/direct-entry-session-core.ts";
+import type { DirectEntryActor } from "../auth/direct-entry-v2.ts";
+import { isUuid } from "../http/direct-entry-api-guard.ts";
+import {
+  WORKER_DISALLOWED_AUTHORITY_HEADERS,
+  WORKER_MAX_BODY_BYTES,
+  containsForbiddenWorkerPayloadKey,
+  parseAdminCorrectWorkerCccdBody,
+  parseAdminResetWorkerPasswordBody,
+  parseAdminWorkerReasonIdempotencyBody,
+  parseProvisionWorkerBody,
+  parseReconcileWorkerLinkBody,
+  parseWorkerEpisodesQuery,
+  workerPortalHttpStatusForError,
+  type WorkerErrorDetails,
+  type WorkerPortalErrorCode,
+} from "./contract.ts";
+import {
+  provisionWorkerAccount,
+  type WorkerProvisionAuth,
+} from "./provisioning.ts";
+import type { WorkerPortalRepository } from "./repository.ts";
+import {
+  resolveWorkerPortalSession,
+  type WorkerPortalSessionActor,
+} from "./session-context.ts";
+
+const WORKER_SECURITY_HEADERS = {
+  "Cache-Control": "private, no-store",
+  "X-Content-Type-Options": "nosniff",
+  "Referrer-Policy": "no-referrer",
+} as const;
+
+export type WorkerPortalApiDependencies = {
+  resolveSession(): Promise<DirectEntrySessionResult>;
+  repository: WorkerPortalRepository;
+  auth?: Partial<WorkerProvisionAuth>;
+};
+
+function workerJson(body: unknown, status: number): Response {
+  return Response.json(body, { status, headers: WORKER_SECURITY_HEADERS });
+}
+
+function workerFail(
+  code: WorkerPortalErrorCode,
+  status?: number,
+  details?: WorkerErrorDetails,
+): Response {
+  const body: Record<string, unknown> = { ok: false, code };
+  if (details?.current_version !== undefined) {
+    body.current_version = details.current_version;
+  }
+  if (details?.reasons !== undefined) {
+    body.reasons = details.reasons;
+  }
+  return workerJson(body, status ?? workerPortalHttpStatusForError(code));
+}
+
+function workerOk<T extends Record<string, unknown>>(
+  payload: T,
+  status = 200,
+): Response {
+  return workerJson({ ok: true, ...payload }, status);
+}
+
+function hasDisallowedAuthorityHeaders(request: Request): boolean {
+  return WORKER_DISALLOWED_AUTHORITY_HEADERS.some(
+    (name) => request.headers.get(name) !== null,
+  );
+}
+
+function checkGuards(
+  request: Request,
+  enabledFlag: string | undefined,
+  options: { requireSameOrigin?: boolean } = {},
+): Response | null {
+  if (enabledFlag !== "true") {
+    return workerFail("NOT_FOUND", 404);
+  }
+  if (options.requireSameOrigin) {
+    const origin = checkSameOriginRequest({
+      origin: request.headers.get("origin"),
+      host: request.headers.get("host"),
+      secFetchSite: request.headers.get("sec-fetch-site"),
+    });
+    if (!origin.ok) {
+      return workerFail("CSRF_REJECTED", 403);
+    }
+  }
+  if (hasDisallowedAuthorityHeaders(request)) {
+    return workerFail("CLIENT_AUTHORITY_FIELD_FORBIDDEN", 400);
+  }
+  return null;
+}
+
+async function readBoundedWorkerJson(
+  request: Request,
+): Promise<{ ok: true; value: unknown } | { ok: false; response: Response }> {
+  const contentType = request.headers
+    .get("content-type")
+    ?.split(";")[0]
+    ?.trim()
+    .toLowerCase();
+  if (contentType !== "application/json") {
+    return { ok: false, response: workerFail("WORKER_INVALID", 400) };
+  }
+  const declaredLength = request.headers.get("content-length");
+  if (declaredLength !== null) {
+    const trimmed = declaredLength.trim();
+    if (!/^\d+$/.test(trimmed) || Number(trimmed) > WORKER_MAX_BODY_BYTES) {
+      return { ok: false, response: workerFail("WORKER_INVALID", 400) };
+    }
+  }
+  if (!request.body) {
+    return { ok: false, response: workerFail("WORKER_INVALID", 400) };
+  }
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > WORKER_MAX_BODY_BYTES) {
+        await reader.cancel();
+        return { ok: false, response: workerFail("WORKER_INVALID", 400) };
+      }
+      chunks.push(value);
+    }
+    const bytes = new Uint8Array(size);
+    let offset = 0;
+    for (const chunk of chunks) {
+      bytes.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    return {
+      ok: true,
+      value: JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)),
+    };
+  } catch {
+    return { ok: false, response: workerFail("WORKER_INVALID", 400) };
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+function parseRequestUrl(request: Request): URL | null {
+  try {
+    return new URL(request.url);
+  } catch {
+    return null;
+  }
+}
+
+function checkIdempotencyHeaderMismatch(
+  request: Request,
+  bodyKey: string,
+): Response | null {
+  const header = request.headers.get("idempotency-key");
+  if (header !== null && header !== bodyKey) {
+    return workerFail("IDEMPOTENCY_KEY_MISMATCH", 400);
+  }
+  return null;
+}
+
+async function resolveOperatorOrAdminActor(
+  deps: Pick<WorkerPortalApiDependencies, "resolveSession">,
+): Promise<
+  | { ok: true; actor: DirectEntryActor }
+  | { ok: false; response: Response }
+> {
+  let session: DirectEntrySessionResult;
+  try {
+    session = await deps.resolveSession();
+  } catch {
+    return { ok: false, response: workerFail("WORKER_UNAVAILABLE", 503) };
+  }
+
+  if (!session.actor.ok) {
+    if (session.actor.reason === "UNAUTHENTICATED") {
+      return { ok: false, response: workerFail("UNAUTHENTICATED", 401) };
+    }
+    if (session.actor.reason === "ACTOR_DISABLED") {
+      return { ok: false, response: workerFail("ACTOR_DISABLED", 403) };
+    }
+    if (session.actor.reason === "ACTOR_PENDING_ACTIVATION") {
+      return { ok: false, response: workerFail("PARTNER_FORBIDDEN", 403) };
+    }
+    return { ok: false, response: workerFail("ACTOR_NOT_AVAILABLE", 403) };
+  }
+
+  const actor = session.actor.actor;
+  if (
+    !actor ||
+    actor.enabled !== true ||
+    !isUuid(actor.auth_subject) ||
+    !isUuid(actor.app_user_id)
+  ) {
+    return { ok: false, response: workerFail("ACTOR_NOT_AVAILABLE", 403) };
+  }
+  if (actor.worker_account !== undefined) {
+    return { ok: false, response: workerFail("WORKER_FORBIDDEN", 403) };
+  }
+  if (actor.partner_account !== undefined) {
+    return { ok: false, response: workerFail("PARTNER_FORBIDDEN", 403) };
+  }
+  return { ok: true, actor };
+}
+
+async function resolvePortalWorker(
+  deps: Pick<WorkerPortalApiDependencies, "resolveSession">,
+): Promise<
+  | { ok: true; worker: WorkerPortalSessionActor }
+  | { ok: false; response: Response }
+> {
+  const resolved = await resolveWorkerPortalSession({
+    resolveSession: deps.resolveSession,
+  });
+  if (!resolved.ok) {
+    return {
+      ok: false,
+      response: workerFail(resolved.code, resolved.status),
+    };
+  }
+  return { ok: true, worker: resolved.worker };
+}
+
+/* ---------- 1. Entry Worker Account Status (T1B) ---------- */
+
+export async function handleGetEntryWorkerAccountStatus(
+  request: Request,
+  entryId: string,
+  enabledFlag: string | undefined,
+  deps: Pick<WorkerPortalApiDependencies, "resolveSession" | "repository">,
+): Promise<Response> {
+  const guard = checkGuards(request, enabledFlag);
+  if (guard) return guard;
+
+  if (!isUuid(entryId)) {
+    return workerFail("WORKER_INVALID", 400);
+  }
+
+  const operator = await resolveOperatorOrAdminActor(deps);
+  if (!operator.ok) return operator.response;
+
+  const outcome = await deps.repository.getEntryWorkerAccountStatus({
+    auth_subject: operator.actor.auth_subject,
+    actor_app_user_id: operator.actor.app_user_id,
+    entry_id: entryId,
+  });
+  if (!outcome.ok) {
+    return workerFail(outcome.code, undefined, outcome.details);
+  }
+  return workerOk({ status: outcome.data });
+}
+
+/* ---------- 2. Provision Worker Account & Link Entry (T1B) ---------- */
+
+export async function handleProvisionEntryWorkerAccount(
+  request: Request,
+  entryId: string,
+  enabledFlag: string | undefined,
+  deps: WorkerPortalApiDependencies,
+): Promise<Response> {
+  const guard = checkGuards(request, enabledFlag, { requireSameOrigin: true });
+  if (guard) return guard;
+
+  if (!isUuid(entryId)) {
+    return workerFail("WORKER_INVALID", 400);
+  }
+
+  const body = await readBoundedWorkerJson(request);
+  if (!body.ok) return body.response;
+  if (containsForbiddenWorkerPayloadKey(body.value)) {
+    return workerFail("CLIENT_AUTHORITY_FIELD_FORBIDDEN", 400);
+  }
+
+  const parsed = parseProvisionWorkerBody(body.value);
+  if (!parsed.ok) return workerFail(parsed.code, parsed.status);
+
+  const mismatch = checkIdempotencyHeaderMismatch(
+    request,
+    parsed.value.idempotency_key,
+  );
+  if (mismatch) return mismatch;
+
+  if (
+    !deps.auth?.createAuthAccount ||
+    !deps.auth?.findAuthUserByLoginId ||
+    !deps.auth?.readAuthUserProvenance
+  ) {
+    return workerFail("WORKER_UNAVAILABLE", 503);
+  }
+
+  const operator = await resolveOperatorOrAdminActor(deps);
+  if (!operator.ok) return operator.response;
+
+  const outcome = await provisionWorkerAccount(
+    {
+      auth_subject: operator.actor.auth_subject,
+      actor_app_user_id: operator.actor.app_user_id,
+      entry_id: entryId,
+      expected_entry_version: parsed.value.expected_entry_version,
+      cccd_confirmed: parsed.value.cccd_confirmed,
+      reason: parsed.value.reason,
+      idempotency_key: parsed.value.idempotency_key,
+    },
+    {
+      repository: deps.repository,
+      auth: {
+        createAuthAccount: deps.auth.createAuthAccount,
+        findAuthUserByLoginId: deps.auth.findAuthUserByLoginId,
+        readAuthUserProvenance: deps.auth.readAuthUserProvenance,
+      },
+    },
+  );
+  if (!outcome.ok) {
+    return workerFail(outcome.code, undefined, outcome.details);
+  }
+  return workerOk({ provision: outcome.provision });
+}
+
+/* ---------- 3. Reconcile Entry Link (T1B) ---------- */
+
+export async function handleReconcileEntryWorkerAccountLink(
+  request: Request,
+  entryId: string,
+  enabledFlag: string | undefined,
+  deps: Pick<WorkerPortalApiDependencies, "resolveSession" | "repository">,
+): Promise<Response> {
+  const guard = checkGuards(request, enabledFlag, { requireSameOrigin: true });
+  if (guard) return guard;
+
+  if (!isUuid(entryId)) {
+    return workerFail("WORKER_INVALID", 400);
+  }
+
+  const body = await readBoundedWorkerJson(request);
+  if (!body.ok) return body.response;
+  if (containsForbiddenWorkerPayloadKey(body.value)) {
+    return workerFail("CLIENT_AUTHORITY_FIELD_FORBIDDEN", 400);
+  }
+
+  const parsed = parseReconcileWorkerLinkBody(body.value);
+  if (!parsed.ok) return workerFail(parsed.code, parsed.status);
+
+  const mismatch = checkIdempotencyHeaderMismatch(
+    request,
+    parsed.value.idempotency_key,
+  );
+  if (mismatch) return mismatch;
+
+  const operator = await resolveOperatorOrAdminActor(deps);
+  if (!operator.ok) return operator.response;
+
+  const outcome = await deps.repository.reconcileEntryLink({
+    auth_subject: operator.actor.auth_subject,
+    actor_app_user_id: operator.actor.app_user_id,
+    entry_id: entryId,
+    action: parsed.value.action,
+    expected_entry_version: parsed.value.expected_entry_version,
+    cccd_confirmed: parsed.value.cccd_confirmed,
+    worker_account_id: parsed.value.worker_account_id,
+    reason: parsed.value.reason,
+    idempotency_key: parsed.value.idempotency_key,
+  });
+  if (!outcome.ok) {
+    return workerFail(outcome.code, undefined, outcome.details);
+  }
+  return workerOk({ reconciliation: outcome.data });
+}
+
+/* ---------- 4. Admin Lock / Unlock Worker Account ---------- */
+
+async function handleAdminSetWorkerAccountLocked(
+  request: Request,
+  workerAccountId: string,
+  locked: boolean,
+  enabledFlag: string | undefined,
+  deps: Pick<WorkerPortalApiDependencies, "resolveSession" | "repository">,
+): Promise<Response> {
+  const guard = checkGuards(request, enabledFlag, { requireSameOrigin: true });
+  if (guard) return guard;
+
+  if (!isUuid(workerAccountId)) {
+    return workerFail("WORKER_INVALID", 400);
+  }
+
+  const body = await readBoundedWorkerJson(request);
+  if (!body.ok) return body.response;
+  if (containsForbiddenWorkerPayloadKey(body.value)) {
+    return workerFail("CLIENT_AUTHORITY_FIELD_FORBIDDEN", 400);
+  }
+
+  const parsed = parseAdminWorkerReasonIdempotencyBody(body.value, 500);
+  if (!parsed.ok) return workerFail(parsed.code, parsed.status);
+
+  const mismatch = checkIdempotencyHeaderMismatch(
+    request,
+    parsed.value.idempotency_key,
+  );
+  if (mismatch) return mismatch;
+
+  const admin = await resolveOperatorOrAdminActor(deps);
+  if (!admin.ok) return admin.response;
+
+  const outcome = await deps.repository.setLockedAdmin({
+    auth_subject: admin.actor.auth_subject,
+    actor_app_user_id: admin.actor.app_user_id,
+    worker_account_id: workerAccountId,
+    locked,
+    reason: parsed.value.reason,
+    idempotency_key: parsed.value.idempotency_key,
+  });
+  if (!outcome.ok) {
+    return workerFail(outcome.code, undefined, outcome.details);
+  }
+  return workerOk({ account: outcome.data });
+}
+
+export async function handleAdminLockWorkerAccount(
+  request: Request,
+  workerAccountId: string,
+  enabledFlag: string | undefined,
+  deps: Pick<WorkerPortalApiDependencies, "resolveSession" | "repository">,
+): Promise<Response> {
+  return handleAdminSetWorkerAccountLocked(
+    request,
+    workerAccountId,
+    true,
+    enabledFlag,
+    deps,
+  );
+}
+
+export async function handleAdminUnlockWorkerAccount(
+  request: Request,
+  workerAccountId: string,
+  enabledFlag: string | undefined,
+  deps: Pick<WorkerPortalApiDependencies, "resolveSession" | "repository">,
+): Promise<Response> {
+  return handleAdminSetWorkerAccountLocked(
+    request,
+    workerAccountId,
+    false,
+    enabledFlag,
+    deps,
+  );
+}
+
+/* ---------- 5. Admin Reset Worker Password ---------- */
+
+export async function handleAdminResetWorkerPassword(
+  request: Request,
+  workerAccountId: string,
+  enabledFlag: string | undefined,
+  deps: WorkerPortalApiDependencies,
+): Promise<Response> {
+  const guard = checkGuards(request, enabledFlag, { requireSameOrigin: true });
+  if (guard) return guard;
+
+  if (!isUuid(workerAccountId)) {
+    return workerFail("WORKER_INVALID", 400);
+  }
+
+  const body = await readBoundedWorkerJson(request);
+  if (!body.ok) return body.response;
+  if (containsForbiddenWorkerPayloadKey(body.value)) {
+    return workerFail("CLIENT_AUTHORITY_FIELD_FORBIDDEN", 400);
+  }
+
+  const parsed = parseAdminResetWorkerPasswordBody(body.value);
+  if (!parsed.ok) return workerFail(parsed.code, parsed.status);
+
+  const mismatch = checkIdempotencyHeaderMismatch(
+    request,
+    parsed.value.idempotency_key,
+  );
+  if (mismatch) return mismatch;
+
+  if (!deps.auth?.resetAuthPassword) {
+    return workerFail("WORKER_UNAVAILABLE", 503);
+  }
+
+  const admin = await resolveOperatorOrAdminActor(deps);
+  if (!admin.ok) return admin.response;
+
+  const recorded = await deps.repository.recordPasswordResetAdmin({
+    auth_subject: admin.actor.auth_subject,
+    actor_app_user_id: admin.actor.app_user_id,
+    worker_account_id: workerAccountId,
+    reason: parsed.value.reason,
+    idempotency_key: parsed.value.idempotency_key,
+  });
+  if (!recorded.ok) {
+    return workerFail(recorded.code, undefined, recorded.details);
+  }
+
+  const reset = await deps.auth.resetAuthPassword({
+    auth_subject: recorded.data.auth_subject,
+    password: parsed.value.password,
+  });
+  if (reset.kind === "failure") {
+    return workerFail("WORKER_PASSWORD_INVALID", 400);
+  }
+  if (reset.kind !== "applied") {
+    return workerFail("WORKER_PROVISION_INDETERMINATE", 409);
+  }
+
+  if (typeof deps.auth.invalidateAuthSessions === "function") {
+    try {
+      await deps.auth.invalidateAuthSessions({
+        auth_subject: recorded.data.auth_subject,
+      });
+    } catch {
+      // Deterministic revocation is already enforced by session_revoked_before in DB.
+    }
+  }
+
+  return workerOk({
+    reset: {
+      worker_account_id: recorded.data.worker_account_id,
+      app_user_id: recorded.data.app_user_id,
+      cccd_masked: recorded.data.cccd_masked,
+      cccd_last4: recorded.data.cccd_last4,
+      account_state: recorded.data.account_state,
+      session_revoked_before: recorded.data.session_revoked_before,
+      version: recorded.data.version,
+    },
+  });
+}
+
+/* ---------- 6. Admin Correct Worker CCCD ---------- */
+
+export async function handleAdminCorrectWorkerCccd(
+  request: Request,
+  workerAccountId: string,
+  enabledFlag: string | undefined,
+  deps: Pick<WorkerPortalApiDependencies, "resolveSession" | "repository">,
+): Promise<Response> {
+  const guard = checkGuards(request, enabledFlag, { requireSameOrigin: true });
+  if (guard) return guard;
+
+  if (!isUuid(workerAccountId)) {
+    return workerFail("WORKER_INVALID", 400);
+  }
+
+  const body = await readBoundedWorkerJson(request);
+  if (!body.ok) return body.response;
+  if (containsForbiddenWorkerPayloadKey(body.value)) {
+    return workerFail("CLIENT_AUTHORITY_FIELD_FORBIDDEN", 400);
+  }
+
+  const parsed = parseAdminCorrectWorkerCccdBody(body.value);
+  if (!parsed.ok) return workerFail(parsed.code, parsed.status);
+
+  const mismatch = checkIdempotencyHeaderMismatch(
+    request,
+    parsed.value.idempotency_key,
+  );
+  if (mismatch) return mismatch;
+
+  const admin = await resolveOperatorOrAdminActor(deps);
+  if (!admin.ok) return admin.response;
+
+  const outcome = await deps.repository.correctCccdAdmin({
+    auth_subject: admin.actor.auth_subject,
+    actor_app_user_id: admin.actor.app_user_id,
+    worker_account_id: workerAccountId,
+    new_cccd: parsed.value.new_cccd,
+    reason: parsed.value.reason,
+    idempotency_key: parsed.value.idempotency_key,
+  });
+  if (!outcome.ok) {
+    return workerFail(outcome.code, undefined, outcome.details);
+  }
+  return workerOk({ correction: outcome.data });
+}
+
+/* ---------- 7. Worker Portal: Profile (T1C) ---------- */
+
+export async function handleWorkerPortalGetProfile(
+  request: Request,
+  enabledFlag: string | undefined,
+  deps: Pick<WorkerPortalApiDependencies, "resolveSession" | "repository">,
+): Promise<Response> {
+  const guard = checkGuards(request, enabledFlag);
+  if (guard) return guard;
+
+  const worker = await resolvePortalWorker(deps);
+  if (!worker.ok) return worker.response;
+
+  const outcome = await deps.repository.getPortalProfile({
+    auth_subject: worker.worker.auth_subject,
+    app_user_id: worker.worker.app_user_id,
+  });
+  if (!outcome.ok) {
+    return workerFail(outcome.code, undefined, outcome.details);
+  }
+  return workerOk({ profile: outcome.data });
+}
+
+/* ---------- 8. Worker Portal: List Verified Episodes (T1C) ---------- */
+
+export async function handleWorkerPortalListEpisodes(
+  request: Request,
+  enabledFlag: string | undefined,
+  deps: Pick<WorkerPortalApiDependencies, "resolveSession" | "repository">,
+): Promise<Response> {
+  const guard = checkGuards(request, enabledFlag);
+  if (guard) return guard;
+
+  const url = parseRequestUrl(request);
+  if (!url) {
+    return workerFail("WORKER_INVALID", 400);
+  }
+  const query = parseWorkerEpisodesQuery(url);
+  if (!query.ok) return workerFail(query.code, query.status);
+
+  const worker = await resolvePortalWorker(deps);
+  if (!worker.ok) return worker.response;
+
+  const outcome = await deps.repository.listPortalEpisodes({
+    auth_subject: worker.worker.auth_subject,
+    app_user_id: worker.worker.app_user_id,
+    page: query.value.page,
+    page_size: query.value.page_size,
+  });
+  if (!outcome.ok) {
+    return workerFail(outcome.code, undefined, outcome.details);
+  }
+  return workerOk({
+    worker_account_id: outcome.data.worker_account_id,
+    page: outcome.data.page,
+    page_size: outcome.data.page_size,
+    total: outcome.data.total,
+    episodes: outcome.data.episodes,
+  });
+}
+
+/* ---------- 9. Worker Portal: Episode Detail (T1C) ---------- */
+
+export async function handleWorkerPortalGetEpisodeDetail(
+  request: Request,
+  entryId: string,
+  enabledFlag: string | undefined,
+  deps: Pick<WorkerPortalApiDependencies, "resolveSession" | "repository">,
+): Promise<Response> {
+  const guard = checkGuards(request, enabledFlag);
+  if (guard) return guard;
+
+  if (!isUuid(entryId)) {
+    return workerFail("WORKER_INVALID", 400);
+  }
+
+  const worker = await resolvePortalWorker(deps);
+  if (!worker.ok) return worker.response;
+
+  const outcome = await deps.repository.getPortalEpisodeDetail({
+    auth_subject: worker.worker.auth_subject,
+    app_user_id: worker.worker.app_user_id,
+    entry_id: entryId,
+  });
+  if (!outcome.ok) {
+    return workerFail(outcome.code, undefined, outcome.details);
+  }
+  return workerOk({ episode: outcome.data });
+}

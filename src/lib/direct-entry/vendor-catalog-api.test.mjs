@@ -531,3 +531,32 @@ test("repository maps SQLSTATE to sanitized kinds and calls the canonical RPCs",
     reason: "Synthetic reason", idempotency_key: KEY }),
   { ok: false, kind: "code-conflict" });
 });
+
+test("worker_account and partner_account are denied fail-closed at vendor-catalog-api", async () => {
+  for (const extra of [
+    {
+      worker_account: {
+        worker_account_id: "11111111-1111-4111-8111-111111111111",
+        cccd_masked: "********1234",
+        cccd_last4: "1234",
+        account_state: "ACTIVE",
+        activated_at: "2026-12-01T00:00:00Z",
+        must_change_password: true,
+        password_changed_at: null,
+        verified_episode_count: 1,
+      },
+    },
+    {
+      partner_account: {
+        partner_account_id: "11111111-1111-4111-8111-111111111111",
+        partner_kind: "VENDOR",
+      },
+    },
+  ]) {
+    const d = deps({ ok: true, data: LIST }, { actor: { ok: true, actor: { ...ACTOR, ...extra } } });
+    const res = await listVendorsCatalog(new Request("https://app.test/api/admin/catalog/vendors"), "true", d.dependencies);
+    assert.equal(res.status, 403);
+    assert.deepEqual(await res.json(), { ok: false, code: "ACTOR_NOT_AVAILABLE" });
+    assert.equal(d.calls.rpc.length, 0);
+  }
+});

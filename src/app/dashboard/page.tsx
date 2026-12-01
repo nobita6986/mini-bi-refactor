@@ -1,7 +1,7 @@
 import { redirect } from "next/navigation";
 import { connection } from "next/server";
 
-import { AccountUnavailable } from "@/components/auth/access-denied";
+import { AccessDenied, AccountUnavailable } from "@/components/auth/access-denied";
 import { TemporaryUnavailable } from "@/components/auth/temporary-unavailable";
 import { DashboardView } from "@/components/dashboard/dashboard-view";
 import {
@@ -66,6 +66,9 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
   }
   if (actor.actor.partner_account) {
     redirect("/partner");
+  }
+  if (actor.actor.worker_account) {
+    return <AccessDenied />;
   }
 
   const params = await searchParams;

@@ -53,13 +53,15 @@ const DUPLICATE_CCCD_TOKENS = ["duplicate_cccd_withdraw"];
 const WORKER_EDIT_HISTORY_MIGRATION = "20261031120000_worker_edit_history_admin.sql";
 const WORKER_EDIT_HISTORY_TOKENS = ["worker_edit_history_view"];
 const HR_BULLETINS_MIGRATION = "20261127060000_wp_hr_bulletins_foundation.sql";
+const WORKER_PROVISIONING_AUTHZ_MIGRATION = "20261201110000_worker_account_provisioning_authz.sql";
 const GROUP_ONLY_TOKENS = [];
 const RETIRED_GROUP_TOKENS = ["vendor_referrer_manage"];
 const POST_3D_CAPABILITY_TOKENS = ["bulletin_manage"];
+const WORKER_PROVISIONING_TOKENS = ["worker_account_provision", "vendor_account_provision"];
 const LEGACY_TOKEN_COUNT = 21;
 const RETIRED_TOKENS = ["pii_view", "pii_export", "payment_view", "payment_edit"];
 const TOKEN_COUNT = 33;
-const ACTIVE_TOKEN_COUNT = 30;
+const ACTIVE_TOKEN_COUNT = 32;
 const UNKNOWN_TOKEN = "unknown_capability_probe";
 
 const AUTH_SUBJECT = "10000000-0000-4000-8000-00000000c001";
@@ -156,6 +158,7 @@ test("the auth contract is versioned as direct-entry-auth/1.7 without retired ca
   for (const token of DUPLICATE_CCCD_TOKENS) assert.ok(CAPABILITIES.includes(token), token);
   for (const token of WORKER_EDIT_HISTORY_TOKENS) assert.ok(CAPABILITIES.includes(token), token);
   for (const token of POST_3D_CAPABILITY_TOKENS) assert.ok(CAPABILITIES.includes(token), token);
+  for (const token of WORKER_PROVISIONING_TOKENS) assert.ok(CAPABILITIES.includes(token), token);
 });
 
 test("database preserves legacy grant storage while active SQL and TypeScript agree", async () => {
@@ -164,7 +167,9 @@ test("database preserves legacy grant storage while active SQL and TypeScript ag
   const schemaTokens = await schemaVocabulary(db);
   assert.equal(schemaTokens.length, TOKEN_COUNT);
   const pre3dActiveCapabilities = CAPABILITIES.filter(
-    (token) => !POST_3D_CAPABILITY_TOKENS.includes(token),
+    (token) =>
+      !POST_3D_CAPABILITY_TOKENS.includes(token) &&
+      !WORKER_PROVISIONING_TOKENS.includes(token),
   );
   assert.deepEqual(
     schemaTokens.filter((token) => !RETIRED_TOKENS.includes(token)).sort(),
@@ -172,6 +177,9 @@ test("database preserves legacy grant storage while active SQL and TypeScript ag
   );
   for (const token of POST_3D_CAPABILITY_TOKENS) {
     assert.equal(schemaTokens.includes(token), false, `${token} must be absent before ${HR_BULLETINS_MIGRATION}`);
+  }
+  for (const token of WORKER_PROVISIONING_TOKENS) {
+    assert.equal(schemaTokens.includes(token), false, `${token} must be absent before ${WORKER_PROVISIONING_AUTHZ_MIGRATION}`);
   }
   for (const token of NEW_TOKENS) assert.ok(schemaTokens.includes(token), token);
   await db.close();
@@ -217,6 +225,15 @@ test("migration 67 is append-only: the frozen foundation vocabulary is untouched
     }
   }
 
+  // Worker & vendor account provisioning tokens belong only to WORKER_PROVISIONING_AUTHZ_MIGRATION or later.
+  for (const name of names) {
+    if (name >= WORKER_PROVISIONING_AUTHZ_MIGRATION) continue;
+    const sql = await readMigration(name);
+    for (const token of WORKER_PROVISIONING_TOKENS) {
+      assert.equal(sql.includes(token), false, token + " must not appear in " + name);
+    }
+  }
+
   const foundationTokens = foundationVocabulary(await readMigration(FOUNDATION_MIGRATION));
   assert.equal(foundationTokens.length, LEGACY_TOKEN_COUNT);
   assert.deepEqual(
@@ -230,7 +247,8 @@ test("migration 67 is append-only: the frozen foundation vocabulary is untouched
           !VFIN_TOKENS.includes(token) &&
           !DUPLICATE_CCCD_TOKENS.includes(token) &&
           !WORKER_EDIT_HISTORY_TOKENS.includes(token) &&
-          !POST_3D_CAPABILITY_TOKENS.includes(token),
+          !POST_3D_CAPABILITY_TOKENS.includes(token) &&
+          !WORKER_PROVISIONING_TOKENS.includes(token),
       )
       .concat(RETIRED_TOKENS)
       .sort(),
@@ -260,15 +278,19 @@ test("migration 67 is append-only: the frozen foundation vocabulary is untouched
          join pg_namespace n on n.oid = t.relnamespace
         where n.nspname = 'public'
           and c.contype = 'c'
-          and c.conname in ('authz_role_capabilities_cap_chk', 'authz_user_group_capabilities_cap_chk')
+          and c.conname in (
+            'authz_role_capabilities_cap_chk',
+            'authz_user_group_capabilities_cap_chk',
+            'authz_direct_capability_grants_cap_chk'
+          )
         order by c.conname`,
     );
-    assert.equal(post3dChecks.length, 2, "both post-3D authz capability CHECK constraints must exist");
+    assert.equal(post3dChecks.length, 3, "all three post-3D authz capability CHECK constraints must exist");
     for (const row of post3dChecks) {
       const tokens = [...String(row.definition).matchAll(/'([^']+)'::text/g)].map((m) => m[1]);
-      const expected = row.conname === "authz_role_capabilities_cap_chk"
-        ? CAPABILITIES.filter((token) => !GROUP_ONLY_TOKENS.includes(token))
-        : [...CAPABILITIES, ...RETIRED_GROUP_TOKENS];
+      const expected = row.conname === "authz_user_group_capabilities_cap_chk"
+        ? [...CAPABILITIES, ...RETIRED_GROUP_TOKENS]
+        : CAPABILITIES.filter((token) => !GROUP_ONLY_TOKENS.includes(token));
       assert.deepEqual(tokens.sort(), [...expected].sort(), row.conname);
       if (row.conname === "authz_user_group_capabilities_cap_chk") {
         assert.match(

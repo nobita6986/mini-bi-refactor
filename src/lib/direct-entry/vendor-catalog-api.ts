@@ -132,7 +132,13 @@ async function resolveTrustedActor(
       };
     }
     const actor = session.actor.actor;
-    if (!actor || !uuid(actor.auth_subject) || !uuid(actor.app_user_id)) {
+    if (
+      !actor ||
+      actor.partner_account !== undefined ||
+      actor.worker_account !== undefined ||
+      !uuid(actor.auth_subject) ||
+      !uuid(actor.app_user_id)
+    ) {
       return { ok: false, response: fail("ACTOR_NOT_AVAILABLE", 403) };
     }
     // Actor CHI den tu session server-side; khong bao gio lay tu body/header client.

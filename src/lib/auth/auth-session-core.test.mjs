@@ -9,6 +9,10 @@ import {
 } from "./auth-session-core.ts";
 import { resolveDirectEntrySession } from "./direct-entry-session-core.ts";
 import { resolveActor } from "./direct-entry-v2.ts";
+import {
+  createDirectEntryActorRepository,
+  markWorkerPasswordChanged,
+} from "../direct-entry/actor-context-repository.ts";
 // P3-W08A regression matrix: re-registered here so the suite runs as
 // part of the canonical `pnpm test:server` path. The W08A test file
 // imports this module's *production* code (`./auth-session-core.ts`)
@@ -939,4 +943,258 @@ test("Login modes: legacy 2-key HRP payload works; invalid/NLĐ login_mode rejec
   );
   assert.equal(rateLimited.status, 429);
   assert.deepEqual(await rateLimited.json(), { ok: false, code: "AUTH_RATE_LIMITED" });
+});
+
+test("Worker Portal login_mode: worker preserves leading-zero CCCD, isolates modes, and projects clean worker_account", async () => {
+  const workerAuth = "11111111-1111-4111-8111-1111111111a1";
+  const workerApp = "22222222-2222-4222-8222-2222222222a1";
+  const workerId = "33333333-3333-4333-8333-3333333333a1";
+  const sessionId = "44444444-4444-4444-8444-4444444444a1";
+  const leadingZeroCccd = "001095001234";
+  const internalCode = "nld_0123456789abcdef0123456789abcdef";
+
+  const activeWorkerRecord = {
+    auth_subject: workerAuth,
+    app_user_id: workerApp,
+    display_name: "Nguyễn Văn NLĐ",
+    enabled: true,
+    capabilities: [],
+    recruiter_links: [],
+    teams: [],
+    team_scope_grants: [],
+    all_scope_grants: [],
+    effective_grants: [],
+    worker_account: {
+      worker_account_id: workerId,
+      cccd_masked: "********1234",
+      cccd_last4: "1234",
+      account_state: "ACTIVE",
+      activated_at: "2026-12-01T00:00:00Z",
+      must_change_password: true,
+      password_changed_at: null,
+      verified_episode_count: 3,
+    },
+  };
+
+  // 1) Invalid CCCD formats fail before repository/Auth calls
+  for (const badCccd of ["123456789", "00109500123a", "0010 9500 1234", "0010950012345", ""]) {
+    let repoCalled = 0;
+    const res = await createAuthLoginResponse(
+      request("/api/auth/login", { email: badCccd, password: "hrp12345", login_mode: "worker" }),
+      {
+        ...baseDependencies(),
+        repository: {
+          loadByAuthSubject: async () => null,
+          resolveWorkerLoginIdentifier: async () => {
+            repoCalled += 1;
+            return { ok: false, reason: "NOT_FOUND" };
+          },
+        },
+      },
+    );
+    assert.equal(res.status, 400);
+    assert.deepEqual(await res.json(), { ok: false, code: "AUTH_REQUEST_INVALID" });
+    assert.equal(repoCalled, 0);
+  }
+
+  // 2) Missing worker CCCD -> 401 AUTH_INVALID_CREDENTIALS (never leaks existence)
+  let seenNormalizedCccd = null;
+  const missingRes = await createAuthLoginResponse(
+    request("/api/auth/login", { email: `  ${leadingZeroCccd}  `, password: "hrp12345", login_mode: "worker" }),
+    {
+      ...baseDependencies(),
+      repository: {
+        loadByAuthSubject: async () => null,
+        resolveWorkerLoginIdentifier: async (cccd) => {
+          seenNormalizedCccd = cccd;
+          return { ok: false, reason: "NOT_FOUND" };
+        },
+      },
+    },
+  );
+  assert.equal(seenNormalizedCccd, leadingZeroCccd);
+  assert.equal(missingRes.status, 401);
+  assert.deepEqual(await missingRes.json(), { ok: false, code: "AUTH_INVALID_CREDENTIALS" });
+
+  // 3) Locked worker -> 403 ACCOUNT_NOT_AVAILABLE
+  const lockedDirectRes = await createAuthLoginResponse(
+    request("/api/auth/login", { email: leadingZeroCccd, password: "hrp12345", login_mode: "worker" }),
+    {
+      ...baseDependencies(),
+      repository: {
+        loadByAuthSubject: async () => null,
+        resolveWorkerLoginIdentifier: async () => ({ ok: false, reason: "LOCKED" }),
+      },
+    },
+  );
+  assert.equal(lockedDirectRes.status, 403);
+  assert.deepEqual(await lockedDirectRes.json(), { ok: false, code: "ACCOUNT_NOT_AVAILABLE" });
+
+  // 4) Valid worker login -> maps to opaque @hrpartner.vn email, verifies session, projects clean worker_account
+  let seenAuthEmail = null;
+  const okRes = await createAuthLoginResponse(
+    request("/api/auth/login", { email: ` ${leadingZeroCccd} `, password: "hrp12345", login_mode: "worker" }),
+    {
+      createClient: async () => ({
+        auth: {
+          signInWithPassword: async ({ email }) => {
+            seenAuthEmail = email;
+            return { data: { user: { id: workerAuth }, session: { access_token: "jwt-w" } }, error: null };
+          },
+          getUser: async () => ({ data: { user: { id: workerAuth } }, error: null }),
+          getClaims: async () => ({ data: { claims: { sub: workerAuth, session_id: sessionId } }, error: null }),
+          signOut: async () => ({ error: null }),
+        },
+      }),
+      repository: {
+        loadByAuthSubject: async () => structuredClone(activeWorkerRecord),
+        resolveWorkerLoginIdentifier: async (cccd) => {
+          assert.equal(cccd, leadingZeroCccd);
+          return {
+            ok: true,
+            internal_login_code: internalCode,
+            account_state: "ACTIVE",
+            enabled: true,
+          };
+        },
+        verifyWorkerSession: async () => ({ ok: true }),
+      },
+      resolveActor,
+      now: () => "2026-12-01T10:00:00.000Z",
+    },
+  );
+  assert.equal(okRes.status, 200);
+  assert.equal(seenAuthEmail, `${internalCode}@hrpartner.vn`);
+  const okText = await okRes.clone().text();
+  assert.equal(okText.includes(leadingZeroCccd), false, "raw CCCD must never appear in response");
+  assert.equal(okText.includes(internalCode), false, "internal_login_code must never appear in response");
+  assert.equal(okText.includes(workerAuth), false, "auth_subject must never appear in response");
+  assert.equal(okText.includes(workerId), false, "worker_account_id must not appear in actorProjection");
+  const okJson = await okRes.json();
+  assert.deepEqual(okJson, {
+    ok: true,
+    actor: {
+      app_user_id: workerApp,
+      display_name: "Nguyễn Văn NLĐ",
+      capabilities: [],
+      scopes: [{ kind: "own", reference: workerApp, valid_from: "0001-01-01", valid_to: null }],
+      self_recruiter_suggestion: null,
+      worker_account: {
+        cccd_masked: "********1234",
+        cccd_last4: "1234",
+        account_state: "ACTIVE",
+        must_change_password: true,
+        verified_episode_count: 3,
+      },
+    },
+  });
+
+  // 5) Worker actor attempting hrp or partner login_mode -> 403 AUTH_LOGIN_MODE_MISMATCH + local signOut
+  for (const wrongMode of ["hrp", "partner"]) {
+    let signOuts = 0;
+    const mismatchRes = await createAuthLoginResponse(
+      request("/api/auth/login", { email: internalCode, password: "hrp12345", login_mode: wrongMode }),
+      {
+        createClient: async () => ({
+          auth: {
+            signInWithPassword: async () => ({
+              data: { user: { id: workerAuth }, session: { access_token: "jwt-w" } },
+              error: null,
+            }),
+            getUser: async () => ({ data: { user: { id: workerAuth } }, error: null }),
+            getClaims: async () => ({ data: { claims: { sub: workerAuth, session_id: sessionId } }, error: null }),
+            signOut: async (opts) => {
+              assert.deepEqual(opts, { scope: "local" });
+              signOuts += 1;
+              return { error: null };
+            },
+          },
+        }),
+        repository: {
+          loadByAuthSubject: async () => structuredClone(activeWorkerRecord),
+          verifyWorkerSession: async () => ({ ok: true }),
+        },
+        resolveActor,
+        now: () => "2026-12-01T10:00:00.000Z",
+      },
+    );
+    assert.equal(mismatchRes.status, 403);
+    assert.deepEqual(await mismatchRes.json(), { ok: false, code: "AUTH_LOGIN_MODE_MISMATCH" });
+    assert.equal(signOuts, 1);
+  }
+});
+
+test("actor-context-repository maps worker RPCs fail-closed and never logs raw CCCD", async () => {
+  const secretCccd = "001095001234";
+  const authSubject = "11111111-1111-4111-8111-1111111111b1";
+  const appUserId = "22222222-2222-4222-8222-2222222222b1";
+  const sessionId = "33333333-3333-4333-8333-3333333333b1";
+  const internalCode = "nld_0123456789abcdef0123456789abcdef";
+
+  const repo = createDirectEntryActorRepository(
+    async () => ({ data: null, error: null }),
+    async (name, args) => {
+      if (name === "worker_account_resolve_login_identifier") {
+        assert.equal(args.p_cccd, secretCccd);
+        return {
+          data: {
+            found: true,
+            internal_login_code: internalCode,
+            auth_email: `${internalCode}@hrpartner.vn`,
+            account_state: "ACTIVE",
+            enabled: true,
+          },
+          error: null,
+        };
+      }
+      if (name === "worker_account_verify_session") {
+        return { data: { ok: false, reason: "ACTOR_DISABLED" }, error: null };
+      }
+      if (name === "worker_account_mark_password_changed") {
+        return { data: { ok: true }, error: null };
+      }
+      return { data: null, error: new Error("unexpected") };
+    },
+  );
+
+  const idRes = await repo.resolveWorkerLoginIdentifier(secretCccd);
+  assert.deepEqual(idRes, {
+    ok: true,
+    internal_login_code: internalCode,
+    account_state: "ACTIVE",
+    enabled: true,
+  });
+
+  assert.deepEqual(
+    await repo.verifyWorkerSession(authSubject, sessionId),
+    { ok: false, reason: "ACTOR_DISABLED" },
+  );
+
+  assert.deepEqual(
+    await markWorkerPasswordChanged(
+      { auth_subject: authSubject, app_user_id: appUserId },
+      async (name, args) => {
+        assert.equal(name, "worker_account_mark_password_changed");
+        assert.deepEqual(args, { p_auth_subject: authSubject, p_app_user_id: appUserId });
+        return { data: { ok: true }, error: null };
+      },
+    ),
+    { ok: true },
+  );
+
+  // Error path never logs raw CCCD
+  const origError = console.error;
+  const logged = [];
+  console.error = (...args) => logged.push(args.join(" "));
+  try {
+    const errRepo = createDirectEntryActorRepository(
+      async () => ({ data: null, error: null }),
+      async () => ({ data: null, error: { message: "rpc boom" } }),
+    );
+    const failRes = await errRepo.resolveWorkerLoginIdentifier(secretCccd);
+    assert.deepEqual(failRes, { ok: false, reason: "UNAVAILABLE" });
+  } finally {
+    console.error = origError;
+  }
+  assert.equal(logged.join("\n").includes(secretCccd), false);
 });

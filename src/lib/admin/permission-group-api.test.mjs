@@ -6,8 +6,11 @@ import {
   assignAccountGroupAdmin,
   createPermissionGroupAdmin,
   getAccountGroupsAdmin,
+  grantAccountDirectCapabilityAdmin,
+  listAccountDirectCapabilitiesAdmin,
   listPermissionGroupsAdmin,
   removeAccountGroupAdmin,
+  revokeAccountDirectCapabilityAdmin,
   updatePermissionGroupAdmin,
 } from "./permission-group-api.ts";
 import {
@@ -15,13 +18,18 @@ import {
   DEPARTMENT_GROUP_ALLOWED_CAPABILITIES,
   MODULE_ROLE_BUSINESS_DESCRIPTORS,
   TEAM_GROUP_ALLOWED_CAPABILITIES,
+  normalizeCoupledCapabilities,
   parseAssignGroupMemberBody,
   parseCreateGroupBody,
+  parseDirectCapabilityMutationBody,
   parseListGroupsQuery,
   parseRemoveGroupMemberBody,
   parseUpdateGroupBody,
+  projectAccountDirectCapabilitiesResponse,
+  projectAccountDirectCapabilityMutationResponse,
   projectAccountGroupsResponse,
   projectListGroupsResponse,
+  toggleCoupledCapabilities,
 } from "./permission-group-contract.ts";
 
 const SAME_ORIGIN_JSON = {
@@ -76,6 +84,10 @@ test("business descriptors cover all active CAPABILITIES and 7 D4 module roles w
   assert.equal(DEPARTMENT_GROUP_ALLOWED_CAPABILITIES.includes("vendor_finance_view"), true);
   assert.equal(DEPARTMENT_GROUP_ALLOWED_CAPABILITIES.includes("bulletin_manage"), true);
   assert.equal(TEAM_GROUP_ALLOWED_CAPABILITIES.includes("bulletin_manage"), false);
+  assert.equal(DEPARTMENT_GROUP_ALLOWED_CAPABILITIES.includes("worker_account_provision"), true);
+  assert.equal(DEPARTMENT_GROUP_ALLOWED_CAPABILITIES.includes("vendor_account_provision"), true);
+  assert.equal(TEAM_GROUP_ALLOWED_CAPABILITIES.includes("worker_account_provision"), false);
+  assert.equal(TEAM_GROUP_ALLOWED_CAPABILITIES.includes("vendor_account_provision"), false);
 });
 
 test("request parsers reject forbidden authority/scope fields, SYSTEM_ADMIN creation, and malformed payloads", () => {
@@ -388,4 +400,223 @@ test("HTTP handlers enforce feature gate, authority headers, idempotency key, Fu
     deps,
   );
   assert.equal(dupAssign.status, 409);
+});
+
+test("coupled provisioning helpers and direct account capabilities API validate, couple, and fail closed", async () => {
+  assert.deepEqual(
+    toggleCoupledCapabilities(["entry_own"], "worker_account_provision"),
+    ["entry_own", "worker_account_provision", "vendor_account_provision"],
+  );
+  assert.deepEqual(
+    toggleCoupledCapabilities(
+      ["entry_own", "worker_account_provision", "vendor_account_provision"],
+      "vendor_account_provision",
+    ),
+    ["entry_own"],
+  );
+  assert.deepEqual(
+    normalizeCoupledCapabilities(["vendor_account_provision"]),
+    ["vendor_account_provision", "worker_account_provision"],
+  );
+
+  // Request parser checks capability allowlist, required reason, and authority keys
+  assert.deepEqual(
+    parseDirectCapabilityMutationBody({
+      capability: "worker_account_provision",
+      reason: "  Cấp quyền tạo tài khoản cổng bên ngoài  ",
+    }),
+    {
+      ok: true,
+      value: {
+        capability: "worker_account_provision",
+        reason: "Cấp quyền tạo tài khoản cổng bên ngoài",
+      },
+    },
+  );
+  assert.deepEqual(
+    parseDirectCapabilityMutationBody({ capability: "entry_admin", reason: "Valid reason" }),
+    { ok: false, code: "CAPABILITY_INVALID" },
+  );
+  assert.deepEqual(
+    parseDirectCapabilityMutationBody({ capability: "vendor_account_provision", reason: "ab" }),
+    { ok: false, code: "AUTHZ_REASON_INVALID" },
+  );
+  assert.deepEqual(
+    parseDirectCapabilityMutationBody({
+      capability: "vendor_account_provision",
+      reason: "Valid reason",
+      scope_kind: "ALL",
+    }),
+    { ok: false, code: "CLIENT_AUTHORITY_FIELD_FORBIDDEN" },
+  );
+
+  const GRANT_ID_1 = "00000000-0000-4000-8000-000000000801";
+  const GRANT_ID_2 = "00000000-0000-4000-8000-000000000802";
+  const sampleGrants = [
+    {
+      direct_grant_id: GRANT_ID_1,
+      capability: "vendor_account_provision",
+      scope_kind: "ALL",
+      scope_id: null,
+      source_kind: "DIRECT_ACCOUNT_GRANT",
+      reason: "Cấp quyền tạo tài khoản cổng bên ngoài",
+      started_at: "2026-12-01T00:00:00Z",
+      granted_by_app_user_id: ACTOR_APP,
+    },
+    {
+      direct_grant_id: GRANT_ID_2,
+      capability: "worker_account_provision",
+      scope_kind: "ALL",
+      scope_id: null,
+      source_kind: "DIRECT_ACCOUNT_GRANT",
+      reason: "Cấp quyền tạo tài khoản cổng bên ngoài",
+      started_at: "2026-12-01T00:00:00Z",
+      granted_by_app_user_id: ACTOR_APP,
+    },
+  ];
+  assert.ok(
+    projectAccountDirectCapabilitiesResponse({
+      as_of: "2026-12-01T00:00:00Z",
+      account_ref: ACCOUNT_REF,
+      account_version: 2,
+      enabled: true,
+      direct_grants: sampleGrants,
+      has_external_account_provision: true,
+    }),
+  );
+  assert.ok(
+    projectAccountDirectCapabilityMutationResponse({
+      account_ref: ACCOUNT_REF,
+      account_version: 3,
+      requested_capability: "vendor_account_provision",
+      granted_capabilities: ["vendor_account_provision", "worker_account_provision"],
+      direct_grants: sampleGrants,
+      has_external_account_provision: true,
+      replayed: false,
+    }),
+  );
+
+  const directRepo = {
+    async listGroups() { return { ok: true, data: { as_of: "2026-12-01T00:00:00Z", groups: [] } }; },
+    async createGroup() { return { ok: false, code: "AUTHZ_UNAVAILABLE" }; },
+    async updateGroup() { return { ok: false, code: "AUTHZ_UNAVAILABLE" }; },
+    async getAccountGroups() { return { ok: false, code: "AUTHZ_UNAVAILABLE" }; },
+    async assignGroupMember() { return { ok: false, code: "AUTHZ_UNAVAILABLE" }; },
+    async removeGroupMember() { return { ok: false, code: "AUTHZ_UNAVAILABLE" }; },
+    async listAccountDirectCapabilities() {
+      return {
+        ok: true,
+        data: {
+          as_of: "2026-12-01T00:00:00Z",
+          account_ref: ACCOUNT_REF,
+          account_version: 2,
+          enabled: true,
+          direct_grants: sampleGrants,
+          has_external_account_provision: true,
+        },
+      };
+    },
+    async grantDirectCapability() {
+      return {
+        ok: true,
+        data: {
+          account_ref: ACCOUNT_REF,
+          account_version: 3,
+          requested_capability: "worker_account_provision",
+          granted_capabilities: ["vendor_account_provision", "worker_account_provision"],
+          direct_grants: sampleGrants,
+          has_external_account_provision: true,
+          replayed: false,
+        },
+      };
+    },
+    async revokeDirectCapability() {
+      return {
+        ok: true,
+        data: {
+          account_ref: ACCOUNT_REF,
+          account_version: 4,
+          requested_capability: "vendor_account_provision",
+          revoked_capabilities: ["vendor_account_provision", "worker_account_provision"],
+          direct_grants: [],
+          has_external_account_provision: false,
+          replayed: false,
+        },
+      };
+    },
+  };
+  const deps = { resolveSession: makeFullAdminSession(), repository: directRepo };
+
+  const listRes = await listAccountDirectCapabilitiesAdmin(
+    new Request(`https://bi.local/api/admin/access/accounts/${ACCOUNT_REF}/direct-capabilities`),
+    ACCOUNT_REF,
+    "true",
+    deps,
+  );
+  assert.equal(listRes.status, 200);
+  const listJson = await listRes.json();
+  assert.equal(listJson.has_external_account_provision, true);
+  assert.equal(listJson.direct_grants.length, 2);
+
+  const grantRes = await grantAccountDirectCapabilityAdmin(
+    new Request(`https://bi.local/api/admin/access/accounts/${ACCOUNT_REF}/direct-capabilities`, {
+      method: "POST",
+      headers: { ...SAME_ORIGIN_JSON, "idempotency-key": IDEM_KEY },
+      body: JSON.stringify({
+        capability: "worker_account_provision",
+        reason: "Cấp quyền tạo tài khoản cổng bên ngoài",
+      }),
+    }),
+    ACCOUNT_REF,
+    "true",
+    deps,
+  );
+  assert.equal(grantRes.status, 201);
+  const grantJson = await grantRes.json();
+  assert.deepEqual(grantJson.granted_capabilities, [
+    "vendor_account_provision",
+    "worker_account_provision",
+  ]);
+
+  const revokeRes = await revokeAccountDirectCapabilityAdmin(
+    new Request(`https://bi.local/api/admin/access/accounts/${ACCOUNT_REF}/direct-capabilities`, {
+      method: "DELETE",
+      headers: { ...SAME_ORIGIN_JSON, "idempotency-key": IDEM_KEY },
+      body: JSON.stringify({
+        capability: "vendor_account_provision",
+        reason: "Thu hồi quyền tạo tài khoản cổng bên ngoài",
+      }),
+    }),
+    ACCOUNT_REF,
+    "true",
+    deps,
+  );
+  assert.equal(revokeRes.status, 200);
+  const revokeJson = await revokeRes.json();
+  assert.equal(revokeJson.has_external_account_provision, false);
+
+  // External target account refusal maps to 409 AUTHZ_EXTERNAL_ACCOUNT_FORBIDDEN
+  const externalBlockedRes = await grantAccountDirectCapabilityAdmin(
+    new Request(`https://bi.local/api/admin/access/accounts/${ACCOUNT_REF}/direct-capabilities`, {
+      method: "POST",
+      headers: { ...SAME_ORIGIN_JSON, "idempotency-key": IDEM_KEY },
+      body: JSON.stringify({
+        capability: "worker_account_provision",
+        reason: "Attempt on partner/worker account",
+      }),
+    }),
+    ACCOUNT_REF,
+    "true",
+    {
+      ...deps,
+      repository: {
+        ...directRepo,
+        async grantDirectCapability() {
+          return { ok: false, code: "AUTHZ_EXTERNAL_ACCOUNT_FORBIDDEN" };
+        },
+      },
+    },
+  );
+  assert.equal(externalBlockedRes.status, 409);
+  assert.equal((await externalBlockedRes.json()).code, "AUTHZ_EXTERNAL_ACCOUNT_FORBIDDEN");
 });
