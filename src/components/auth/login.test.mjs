@@ -10,13 +10,15 @@ const form = source("./login-form.tsx");
 const gate = source("./login-gate.tsx");
 const control = source("../app-shell/user-session-control.tsx");
 const page = source("../../app/login/page.tsx");
+const publicWorkerLogin = source("../worker-portal/public-worker-login.tsx");
 
 test("login form: native form, 3 mode buttons (HRP default, Vendor/CTV, NLĐ gated), single POST", () => {
-  assert.match(form, /<form onSubmit=/);
+  assert.match(form, /<form\b[^>]*\bmethod="post"[^>]*\bonSubmit=\{submit\}/);
   assert.match(form, /\/api\/auth\/login/);
   assert.match(form, /method: "POST"/);
   assert.equal((form.match(/fetch\(/g) ?? []).length, 1);
-  assert.match(form, /useState<LoginMode>\("hrp"\)/);
+  assert.match(form, /useState<LoginMode>\(workerOnly \? "worker" : "hrp"\)/);
+  assert.match(form, /\{!workerOnly && <div\s+role="group"/);
 
   // Exact button order on top of the form: HRP -> Vendor/CTV -> NLĐ
   const hrpIdx = form.indexOf(">\n          HRP\n");
@@ -90,4 +92,9 @@ test("login page la server page mong + Suspense + truyen workerPortalEnabled", (
   assert.match(page, /workerPortalEnabled=\{workerPortalEnabled\}/);
   assert.match(gate, /workerPortalEnabled = false/);
   assert.match(gate, /workerPortalEnabled=\{workerPortalEnabled\}/);
+});
+
+test("the jobs host uses the worker-only form and lands on the worker profile", () => {
+  assert.match(page, /if \(isPublicJobHost\([\s\S]+?return <PublicWorkerLogin \/>/);
+  assert.match(publicWorkerLogin, /<LoginForm destination="\/worker\/profile" workerOnly \/>/);
 });
