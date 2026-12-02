@@ -108,16 +108,7 @@ test("app-shell.tsx: re-export ThemeSelector hiện có (không phá W05 R1)", (
 test("theme selector chỉ nằm ở desktop header trong breakpoint md trở lên", () => {
   assert.match(appShellSource, /<div className="hidden md:block">\s*<ThemeSelector \/>\s*<\/div>/);
   assert.equal((appShellSource.match(/<ThemeSelector/g) ?? []).length, 1);
-  assert.match(appShellSource, /<UserSessionControl initialSession=\{initialSession\} \/>/);
-});
-
-test("app-shell.tsx: chỉ truyền initialSession (display_name, partner_account) khi actor resolved qua connection() + resolveActorForRequest()", () => {
-  const connIdx = appShellSource.indexOf("await connection()");
-  const resolveIdx = appShellSource.indexOf("resolveActorForRequest()");
-  assert.ok(connIdx > -1 && resolveIdx > connIdx, "resolveActorForRequest() phải chạy sau await connection()");
-  assert.match(appShellSource, /actor !== null \? await resolveActorForRequest\(\)\.catch\(\(\) => null\) : null/);
-  assert.match(appShellSource, /display_name:\s*resolvedActor\.actor\.display_name/);
-  assert.match(appShellSource, /partner_account:\s*resolvedActor\.actor\.partner_account/);
+  assert.match(appShellSource, /<UserSessionControl \/>/);
 });
 
 test("mobile theme selector là mục cuối drawer sau toàn bộ nav links", () => {

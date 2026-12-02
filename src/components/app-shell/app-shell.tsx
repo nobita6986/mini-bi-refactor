@@ -55,8 +55,7 @@ import { ActivePageLabel } from "./active-page-label";
 import { ApplicationNotificationsControl } from "./application-notifications-control";
 import { DesktopNav } from "./desktop-nav";
 import { MobileNav } from "./mobile-nav";
-import { UserSessionControl, type InitialSessionUser } from "./user-session-control";
-import { resolveActorForRequest } from "@/lib/navigation/resolve-nav-actor";
+import { UserSessionControl } from "./user-session-control";
 
 const WORK_REPORTS_NAV_ENTRY_IDS = new Set([
   "work-reports",
@@ -84,20 +83,6 @@ export async function AppShell({
   actor: NavActorProjection | null;
 }) {
   await connection();
-  const resolvedActor = actor !== null ? await resolveActorForRequest().catch(() => null) : null;
-  const initialSession: InitialSessionUser | null = resolvedActor?.ok
-    ? {
-        display_name: resolvedActor.actor.display_name,
-        partner_account: resolvedActor.actor.partner_account
-          ? {
-              partner_kind: resolvedActor.actor.partner_account.partner_kind,
-              must_change_password:
-                resolvedActor.actor.partner_account.must_change_password ||
-                resolvedActor.actor.partner_account.account_state === "ACTIVE_MUST_CHANGE_PASSWORD",
-            }
-          : null,
-      }
-    : null;
   const directEntryEnabled = isDirectEntryUiEnabled(process.env.DIRECT_ENTRY_UI_ENABLED);
   const workReportsEnabled = process.env.WORK_REPORTS_API_ENABLED === "true";
   const vendorFinanceEnabled = process.env.DIRECT_ENTRY_API_ENABLED === "true";
@@ -212,7 +197,7 @@ export async function AppShell({
               ) : null}
 
           {/* Session control — login/logout UX (route/RPC van la authority) */}
-          <UserSessionControl initialSession={initialSession} />
+          <UserSessionControl />
 
           {/* Desktop theme selector — mobile dùng footer trong drawer. */}
           <div className="hidden md:block">
