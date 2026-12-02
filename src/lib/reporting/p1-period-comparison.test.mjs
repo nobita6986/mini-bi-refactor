@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import Module from "node:module";
+import path from "node:path";
 import { test } from "node:test";
+import ts from "typescript";
 
 import { P2_W04A_DIRECT_ENTRY_SOURCE_ID } from "./p2-w04a-cutover.ts";
 import {
@@ -348,4 +351,231 @@ test("Wave 3 (1.5): dashboard server and all 3 audience views wire prior-period 
   assert.match(teamView, /comparison=\{comparison\}/);
   assert.match(teamReport, /<PeriodComparisonBanner comparison=\{comparison\} \/>/);
   assert.match(ownView, /<PeriodComparisonBanner comparison=\{comparison\} \/>/);
+});
+
+function loadReportingServerModule() {
+  const repoRoot = path.resolve(import.meta.dirname, "../../..");
+  const cache = new Map();
+  const loadTs = (relPath) => {
+    const fullPath = path.join(repoRoot, relPath);
+    if (cache.has(fullPath)) return cache.get(fullPath).exports;
+    const mod = { exports: {} };
+    cache.set(fullPath, mod);
+    const source = readFileSync(fullPath, "utf8");
+    const { outputText } = ts.transpileModule(source, {
+      fileName: fullPath,
+      compilerOptions: {
+        module: ts.ModuleKind.CommonJS,
+        target: ts.ScriptTarget.ES2022,
+        esModuleInterop: true,
+      },
+    });
+    const localRequire = Module.createRequire(fullPath);
+    const customRequire = (specifier) => {
+      if (specifier === "server-only") return {};
+      if (specifier === "@/lib/supabase/server") {
+        return {
+          createServiceSupabaseClient: () => {
+            throw new Error("unexpected createServiceSupabaseClient in unit test");
+          },
+        };
+      }
+      if (specifier.startsWith("@/")) {
+        const candidate = path.join("src", specifier.slice(2)) + ".ts";
+        return loadTs(candidate);
+      }
+      if (specifier.startsWith("./")) {
+        const rel = path.relative(repoRoot, path.resolve(path.dirname(fullPath), specifier));
+        const tsRel = rel.endsWith(".ts") ? rel : `${rel}.ts`;
+        return loadTs(tsRel);
+      }
+      return localRequire(specifier);
+    };
+    const fn = new Function("exports", "require", "module", "__filename", "__dirname", outputText);
+    fn(mod.exports, customRequire, mod, fullPath, path.dirname(fullPath));
+    return mod.exports;
+  };
+  return loadTs("src/lib/reporting/p2-w04a-reporting-server.ts");
+}
+
+test("fetchCutoverReporting fires prior-period scoped_facts in parallel with current-period and fails closed on audience mismatch", async () => {
+  const { fetchCutoverReporting } = loadReportingServerModule();
+  const actor = {
+    auth_subject: "00000000-0000-4000-8000-000000000071",
+    app_user_id: "00000000-0000-4000-8000-000000000072",
+  };
+
+  // 1. Both current & prior RPCs start before either resolves
+  const startedRanges = [];
+  let releaseCurrent;
+  let releasePrior;
+  const currentGate = new Promise((resolve) => {
+    releaseCurrent = resolve;
+  });
+  const priorGate = new Promise((resolve) => {
+    releasePrior = resolve;
+  });
+  let workforceCalls = 0;
+
+  const makeFact = (date) => ({
+    source_id: P2_W04A_DIRECT_ENTRY_SOURCE_ID,
+    business_date: date,
+    project_key: "proj_a",
+    project_display: "Project A",
+    recruiter_key: "rec a1",
+    recruiter_display: "Recruiter A1",
+    provider_type_key: "hrp",
+    provider_type_display: "HRP",
+    employment_type_key: "thời vụ",
+    employment_type_display: "Thời vụ",
+    recruited_count: 1,
+  });
+
+  const pending = fetchCutoverReporting(
+    { from: "2026-10-11", to: "2026-10-15" },
+    actor,
+    {
+      referenceDate: new Date("2026-10-21T03:00:00Z"),
+      callScopedFactsRpc: async (args) => {
+        startedRanges.push(`${args.p_filters.from}..${args.p_filters.to}`);
+        if (args.p_filters.from === "2026-10-11") {
+          await currentGate;
+          return {
+            data: {
+              audience: { audience: "team", label: "Team A", team_ids: ["t1"] },
+              facts: [makeFact("2026-10-12"), makeFact("2026-10-13")],
+            },
+            error: null,
+          };
+        }
+        await priorGate;
+        return {
+          data: {
+            audience: { audience: "team", label: "Team A", team_ids: ["t1"] },
+            facts: [makeFact("2026-10-08")],
+          },
+          error: null,
+        };
+      },
+      callWorkforceRpc: async () => {
+        workforceCalls += 1;
+        return { data: null, error: null };
+      },
+    },
+  );
+
+  for (let i = 0; i < 4 && startedRanges.length < 2; i += 1) {
+    await Promise.resolve();
+  }
+  assert.deepEqual(startedRanges, ["2026-10-11..2026-10-15", "2026-10-06..2026-10-10"]);
+  releasePrior();
+  releaseCurrent();
+
+  const res = await pending;
+  assert.equal(res.ok, true);
+  if (res.ok) {
+    assert.equal(res.audience.kind, "team");
+    assert.equal(res.data.recruitedTotal, 2);
+    assert.equal(res.comparison?.status, "ready");
+    if (res.comparison?.status === "ready") {
+      assert.equal(res.comparison.previousTotal, 1);
+      assert.equal(res.comparison.deltaAbs, 1);
+    }
+    assert.equal(res.workforce, undefined);
+  }
+  assert.equal(workforceCalls, 0, "team scope must never invoke workforce overview RPC");
+
+  // 2. Audience mismatch on prior-period RPC fails closed to unavailable without breaking current facts
+  const mismatch = await fetchCutoverReporting(
+    { from: "2026-10-11", to: "2026-10-15" },
+    actor,
+    {
+      referenceDate: new Date("2026-10-21T03:00:00Z"),
+      callScopedFactsRpc: async (args) => ({
+        data: {
+          audience:
+            args.p_filters.from === "2026-10-11"
+              ? { audience: "own", label: "Cá nhân" }
+              : { audience: "all", label: "Toàn công ty" },
+          facts: [makeFact(args.p_filters.from)],
+        },
+        error: null,
+      }),
+    },
+  );
+  assert.equal(mismatch.ok, true);
+  if (mismatch.ok) {
+    assert.equal(mismatch.audience.kind, "own");
+    assert.equal(mismatch.data.recruitedTotal, 1);
+    assert.equal(mismatch.comparison?.status, "unavailable");
+  }
+
+  // 3. Current facts error fails closed cleanly even if prior RPC rejects
+  const currentFail = await fetchCutoverReporting(
+    { from: "2026-10-11", to: "2026-10-15" },
+    actor,
+    {
+      referenceDate: new Date("2026-10-21T03:00:00Z"),
+      callScopedFactsRpc: async (args) => {
+        if (args.p_filters.from === "2026-10-11") {
+          return { data: null, error: { code: "42501", message: "denied" } };
+        }
+        throw new Error("prior rpc failed");
+      },
+    },
+  );
+  assert.equal(currentFail.ok, false);
+
+  // 4. All-time skips prior RPC and only calls workforce overview when audience.kind === "all"
+  const allTimeCalls = [];
+  const allTimeRes = await fetchCutoverReporting(
+    { range: "all" },
+    actor,
+    {
+      callScopedFactsRpc: async (args) => {
+        allTimeCalls.push(args.p_filters);
+        return {
+          data: {
+            audience: { audience: "all", label: "Toàn công ty" },
+            facts: [makeFact("2026-10-12")],
+          },
+          error: null,
+        };
+      },
+      callWorkforceRpc: async (args) => {
+        workforceCalls += 1;
+        assert.equal(args.p_filters.mode, "overview");
+        return {
+          data: {
+            audience: { audience: "all", label: "Toàn công ty" },
+            mode: "overview",
+            snapshot: {
+              as_of_date: "2026-10-21",
+              as_of_source: "current_hcm_date",
+              eligible_episode_total: 1,
+              on_count: 1,
+              unconfirmed_count: 0,
+              off_count: 0,
+              unknown_count: 0,
+              future_episode_count: 0,
+            },
+            transitions: {
+              applicable: false,
+              reason: "all_time",
+              from_date: null,
+              to_date: null,
+            },
+          },
+          error: null,
+        };
+      },
+    },
+  );
+  assert.equal(allTimeCalls.length, 1);
+  assert.equal(workforceCalls, 1);
+  assert.equal(allTimeRes.ok, true);
+  if (allTimeRes.ok) {
+    assert.equal(allTimeRes.comparison?.status, "not_applicable");
+    assert.equal(allTimeRes.workforce?.status, "ready");
+  }
 });

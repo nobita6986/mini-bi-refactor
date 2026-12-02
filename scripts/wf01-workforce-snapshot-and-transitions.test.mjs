@@ -15,7 +15,9 @@ import { PGlite } from "@electric-sql/pglite";
 import { seedLegacyReviewSubmission } from "./lib/seed-legacy-review-submission.mjs";
 import {
   evaluateWorkforceSnapshotAndTransitions,
+  parseWorkforceOverviewPayload,
   parseWorkforceReportingPayload,
+  resolveWorkforceOverviewForActor,
   resolveWorkforceReportingForActor,
 } from "../src/lib/reporting/wf01-workforce-snapshot.ts";
 
@@ -68,6 +70,7 @@ async function insertEntry(
     deletedAt = null,
     voidedAt = null,
     voidReasonId = null,
+    vendorId = null,
   },
 ) {
   await db.exec("begin");
@@ -79,28 +82,54 @@ async function insertEntry(
         [sub, createdBy],
       );
     }
-    await db.query(
-      "insert into public.direct_entries (entry_id, submission_id, candidate_id, created_by_user_id, project_id, first_work_date, employee_code, worker_details, recruiter_id, team_id, provider_type, labor_type, deleted_at, voided_at, voided_by_user_id, void_reason_id) " +
-        "values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)",
-      [
-        entry,
-        sub,
-        cand,
-        createdBy,
-        project,
-        date,
-        code,
-        JSON.stringify(workerDetails("Worker " + code)),
-        recruiter,
-        team,
-        provider,
-        labor,
-        deletedAt,
-        voidedAt,
-        voidedAt !== null ? createdBy : null,
-        voidedAt !== null ? voidReasonId : null,
-      ],
-    );
+    if (vendorId !== null) {
+      await db.query(
+        "insert into public.direct_entries (entry_id, submission_id, candidate_id, created_by_user_id, project_id, first_work_date, employee_code, worker_details, recruiter_id, team_id, provider_type, vendor_id, labor_type, deleted_at, voided_at, voided_by_user_id, void_reason_id) " +
+          "values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)",
+        [
+          entry,
+          sub,
+          cand,
+          createdBy,
+          project,
+          date,
+          code,
+          JSON.stringify(workerDetails("Worker " + code)),
+          recruiter,
+          team,
+          provider,
+          vendorId,
+          labor,
+          deletedAt,
+          voidedAt,
+          voidedAt !== null ? createdBy : null,
+          voidedAt !== null ? voidReasonId : null,
+        ],
+      );
+    } else {
+      await db.query(
+        "insert into public.direct_entries (entry_id, submission_id, candidate_id, created_by_user_id, project_id, first_work_date, employee_code, worker_details, recruiter_id, team_id, provider_type, labor_type, deleted_at, voided_at, voided_by_user_id, void_reason_id) " +
+          "values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)",
+        [
+          entry,
+          sub,
+          cand,
+          createdBy,
+          project,
+          date,
+          code,
+          JSON.stringify(workerDetails("Worker " + code)),
+          recruiter,
+          team,
+          provider,
+          labor,
+          deletedAt,
+          voidedAt,
+          voidedAt !== null ? createdBy : null,
+          voidedAt !== null ? voidReasonId : null,
+        ],
+      );
+    }
     if (submit && !existingSubmission) {
       await seedLegacyReviewSubmission(db, sub);
       await db.query(
@@ -782,6 +811,252 @@ test("WF-01 ephemeral DB integration: snapshot as-of, status transitions, supers
       if (!allTimeRes.transitions.applicable) {
         assert.equal(allTimeRes.transitions.reason, "all_time");
       }
+    }
+  } finally {
+    await db.close();
+  }
+});
+
+test("Migration #279 (20261202140000): mode=overview parity with BEFORE #278 across filters/all_time, 42501 scope enforcement, and service_role ACLs", async () => {
+  const db = new PGlite();
+  try {
+    await db.exec(AUTH_PROLOGUE);
+    const allMigrations = (await readdir(MIGRATION_DIR)).filter((n) => n.endsWith(".sql")).sort();
+    const targetMigration = "20261202140000_perf_workforce_overview_mode.sql";
+    const beforeMigrations = allMigrations.filter((n) => n < targetMigration);
+    assert.ok(allMigrations.includes(targetMigration), "migration #279 must exist");
+
+    for (const name of beforeMigrations) {
+      await db.exec(await readFile(path.join(MIGRATION_DIR, name), "utf8"));
+    }
+
+    const id279 = (g, n) =>
+      `99${String(g).padStart(2, "0")}0000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+
+    const TEAM_A_ID = id279(1, 1);
+    const TEAM_B_ID = id279(1, 2);
+    const REC_A_ID = id279(2, 1);
+    const REC_B_ID = id279(2, 2);
+    const AUTH_ALL = id279(3, 1);
+    const USER_ALL = id279(4, 1);
+    const AUTH_TEAM = id279(3, 2);
+    const USER_TEAM = id279(4, 2);
+    const AUTH_OWN = id279(3, 3);
+    const USER_OWN = id279(4, 3);
+    const REASON_ID = id279(5, 1);
+
+    await db.query(
+      "insert into public.teams (team_id, code, display_name, active, version) values ($1,'OV_TA','Overview Team A',true,1), ($2,'OV_TB','Overview Team B',true,1)",
+      [TEAM_A_ID, TEAM_B_ID],
+    );
+    await db.query(
+      "insert into public.direct_entry_projects (project_id, display_name, active, version) values ('ov_proj_a','Overview Project A',true,1), ('ov_proj_b','Overview Project B',true,1)",
+    );
+
+    for (const [auth, app, name] of [
+      [AUTH_ALL, USER_ALL, "Overview All"],
+      [AUTH_TEAM, USER_TEAM, "Overview Team"],
+      [AUTH_OWN, USER_OWN, "Overview Own"],
+    ]) {
+      await db.query("insert into auth.users (id) values ($1)", [auth]);
+      await db.query(
+        "insert into public.direct_entry_app_users (app_user_id, auth_subject, enabled, authz_managed, display_name, version) values ($1,$2,true,true,$3,1)",
+        [app, auth, name],
+      );
+    }
+
+    await db.query(
+      "insert into public.vendors (vendor_id, display_name, active, version) values ('ov_vendor_1', 'Overview Vendor 1', true, 1)",
+    );
+    await db.query(
+      "insert into public.recruiters (recruiter_id, display_name, personnel_code, personnel_position, active) values ($1,'Overview Rec A','OVR_A','STAFF',true), ($2,'Overview Rec B','OVR_B','STAFF',true)",
+      [REC_A_ID, REC_B_ID],
+    );
+    const { rows: [vendorTeam] } = await db.query(
+      "select public.direct_entry_system_vendor_team_id() as team_id",
+    );
+    for (const [rec, team, prov] of [
+      [REC_A_ID, TEAM_A_ID, "hrp"],
+      [REC_B_ID, vendorTeam.team_id, "vendor"],
+    ]) {
+      await db.query(
+        "insert into public.recruiter_provider_memberships (recruiter_id, provider_type, vendor_id, valid_from, is_current) values ($1,$2,$3,'2020-01-01',true)",
+        [rec, prov, prov === "vendor" ? "ov_vendor_1" : null],
+      );
+      if (prov !== "vendor") {
+        await db.query(
+          "insert into public.recruiter_team_memberships (recruiter_id, team_id, valid_from, is_current) values ($1,$2,'2020-01-01',true)",
+          [rec, team],
+        );
+      }
+    }
+
+    await db.query(
+      "insert into public.direct_entry_app_user_recruiter_links (app_user_id, recruiter_id, verified, valid_from, is_current) values ($1,$2,true,'2020-01-01',true), ($3,$4,true,'2020-01-01',true)",
+      [USER_TEAM, REC_A_ID, USER_OWN, REC_B_ID],
+    );
+    await db.query(
+      "insert into public.direct_entry_team_leader_assignments (team_id, leader_app_user_id, leader_recruiter_id, valid_from, is_current) values ($1,$2,$3,'2020-01-01',true)",
+      [TEAM_A_ID, USER_TEAM, REC_A_ID],
+    );
+
+    const { rows: [sysAdminGrp] } = await db.query(
+      "select group_id from public.authz_user_groups where code = 'SYSTEM_ADMIN' and active",
+    );
+    const { rows: [dept] } = await db.query(
+      "select department_id from public.organization_departments where is_active = true limit 1",
+    );
+    const OWN_GRP = id279(6, 1);
+    await db.query(
+      "insert into public.authz_user_groups (group_id, code, name, description, department_id, team_id, is_system_admin, active) values ($1,'OV_OWN','OV Own','OV Own',$2,null,false,true)",
+      [OWN_GRP, dept.department_id],
+    );
+    await db.query(
+      "insert into public.authz_user_group_capabilities (group_id, capability, started_at, reason) values ($1,'entry_own','2020-01-01T00:00:00Z','ov279')",
+      [OWN_GRP],
+    );
+    await db.query(
+      "insert into public.authz_user_group_members (group_id, app_user_id, started_at, reason) values ($1,$2,'2020-01-01T00:00:00Z','ov279-all'), ($3,$4,'2020-01-01T00:00:00Z','ov279-own')",
+      [sysAdminGrp.group_id, USER_ALL, OWN_GRP, USER_OWN],
+    );
+    await db.query(
+      "insert into public.direct_entry_restricted_reasons (reason_id, actor_user_id, reason_text) values ($1,$2,'Overview #279 test reason')",
+      [REASON_ID, USER_ALL],
+    );
+
+    // Seed episodes across months, statuses (incl. superseded & future), and excluded (deleted/voided/DRAFT)
+    const ep = (n) => id279(7, n);
+    await insertEntry(db, {
+      entry: ep(1), sub: id279(8, 1), cand: id279(9, 1), createdBy: USER_ALL,
+      project: "ov_proj_a", date: "2026-10-05", code: "hrp-2026-000101",
+      recruiter: REC_A_ID, team: TEAM_A_ID, provider: "hrp", labor: "TEMPORARY",
+    });
+    await insertEntry(db, {
+      entry: ep(2), sub: id279(8, 2), cand: id279(9, 2), createdBy: USER_ALL,
+      project: "ov_proj_b", date: "2026-10-12", code: "hrp-2026-000102",
+      recruiter: REC_B_ID, team: vendorTeam.team_id, provider: "vendor", vendorId: "ov_vendor_1", labor: "PERMANENT",
+    });
+    await insertEntry(db, {
+      entry: ep(3), sub: id279(8, 3), cand: id279(9, 3), createdBy: USER_ALL,
+      project: "ov_proj_a", date: "2026-10-20", code: "hrp-2026-000103",
+      recruiter: REC_A_ID, team: TEAM_A_ID, provider: "hrp", labor: "TEMPORARY",
+    });
+    await insertEntry(db, {
+      entry: ep(4), sub: id279(8, 4), cand: id279(9, 4), createdBy: USER_ALL,
+      project: "ov_proj_a", date: "2026-10-28", code: "hrp-2026-000104",
+      recruiter: REC_A_ID, team: TEAM_A_ID, provider: "hrp", labor: "PERMANENT",
+    });
+    await insertEntry(db, {
+      entry: ep(5), sub: id279(8, 1), existingSubmission: true, cand: id279(9, 5), createdBy: USER_ALL,
+      project: "ov_proj_a", date: "2026-10-10", code: "hrp-2026-000105",
+      recruiter: REC_A_ID, team: TEAM_A_ID, provider: "hrp", labor: "TEMPORARY",
+      deletedAt: "2026-10-11T00:00:00Z",
+    });
+    await insertEntry(db, {
+      entry: ep(6), sub: id279(8, 6), cand: id279(9, 6), createdBy: USER_ALL,
+      project: "ov_proj_a", date: "2026-10-10", code: "hrp-2026-000106",
+      recruiter: REC_A_ID, team: TEAM_A_ID, provider: "hrp", labor: "TEMPORARY",
+      voidedAt: "2026-10-11T00:00:00Z", voidReasonId: REASON_ID,
+    });
+    await insertEntry(db, {
+      entry: ep(7), sub: id279(8, 7), cand: id279(9, 7), createdBy: USER_ALL,
+      project: "ov_proj_a", date: "2026-10-10", code: "hrp-2026-000107",
+      recruiter: REC_A_ID, team: TEAM_A_ID, provider: "hrp", labor: "TEMPORARY",
+      submit: false,
+    });
+
+    const ev = (n) => id279(10, n);
+    // ep(1): UNCONFIRMED Oct 5 -> ON Oct 14 (with superseded v1 event)
+    await db.query(
+      `insert into public.direct_entry_employment_status_events
+         (event_id, entry_id, status, effective_date, leave_date, leave_reason_text, version, supersedes_event_id, actor_user_id, reason_id)
+       values
+         ($1, $2, 'UNCONFIRMED', '2026-10-05', null, null, 1, null, $3, $4),
+         ($5, $2, 'OFF', '2026-10-14', '2026-10-14', 'Nhầm', 2, null, $3, $4),
+         ($6, $2, 'ON', '2026-10-14', null, null, 3, $5, $3, $4)`,
+      [ev(1), ep(1), USER_ALL, REASON_ID, ev(2), ev(3)],
+    );
+    // ep(2): ON Oct 12 -> OFF Oct 18
+    await db.query(
+      `insert into public.direct_entry_employment_status_events
+         (event_id, entry_id, status, effective_date, leave_date, leave_reason_text, version, supersedes_event_id, actor_user_id, reason_id)
+       values
+         ($1, $2, 'ON', '2026-10-12', null, null, 1, null, $3, $4),
+         ($5, $2, 'OFF', '2026-10-18', '2026-10-18', 'Nghỉ việc', 2, null, $3, $4)`,
+      [ev(4), ep(2), USER_ALL, REASON_ID, ev(5)],
+    );
+    // ep(3): no events (UNKNOWN); ep(4): future relative to Oct 20
+
+    const callOverview = async (auth, user, filters) => {
+      const { rows: [{ res }] } = await db.query(
+        "select public.direct_entry_workforce_reporting_scoped($1::uuid, $2::uuid, $3::jsonb) as res",
+        [auth, user, JSON.stringify({ ...filters, mode: "overview" })],
+      );
+      return res;
+    };
+
+    const cases = [
+      { label: "period", filters: { from: "2026-10-10", to: "2026-10-20" } },
+      { label: "all_time", filters: {} },
+      { label: "one_sided_from", filters: { from: "2026-10-10" } },
+      { label: "explicit_as_of", filters: { from: "2026-10-10", to: "2026-10-20", as_of: "2026-10-15" } },
+      { label: "project", filters: { from: "2026-10-01", to: "2026-10-31", project: "overview project a" } },
+      { label: "recruiter", filters: { from: "2026-10-01", to: "2026-10-31", recruiter: "overview rec b" } },
+      { label: "provider", filters: { from: "2026-10-01", to: "2026-10-31", provider: "vendor" } },
+      { label: "employment", filters: { from: "2026-10-01", to: "2026-10-31", employment: "chính thức" } },
+      { label: "team_bucket", filters: { from: "2026-10-01", to: "2026-10-31", team_bucket: "team:OV_TA" } },
+      { label: "team_unknown", filters: { from: "2026-10-01", to: "2026-10-31", team_bucket: "unknown" } },
+    ];
+
+    const beforeOutputs = new Map();
+    for (const c of cases) {
+      beforeOutputs.set(c.label, await callOverview(AUTH_ALL, USER_ALL, c.filters));
+    }
+
+    // Apply migration #279
+    await db.exec(await readFile(path.join(MIGRATION_DIR, targetMigration), "utf8"));
+
+    for (const c of cases) {
+      const after = await callOverview(AUTH_ALL, USER_ALL, c.filters);
+      assert.deepEqual(after, beforeOutputs.get(c.label), `0-diff parity for ${c.label}`);
+      const parsed = parseWorkforceOverviewPayload(after);
+      assert.equal(parsed.status, "ready", `parsed overview ready for ${c.label}`);
+    }
+
+    // Verify helper & main RPC ACLs and 42501 for team/own scopes
+    const { rows: [acl] } = await db.query(`
+      select
+        pg_catalog.has_function_privilege('service_role', 'public.direct_entry_workforce_reporting_scoped(uuid, uuid, jsonb)'::pg_catalog.regprocedure, 'EXECUTE') as svc_main,
+        pg_catalog.has_function_privilege('anon', 'public.direct_entry_workforce_reporting_scoped(uuid, uuid, jsonb)'::pg_catalog.regprocedure, 'EXECUTE') as anon_main,
+        pg_catalog.has_function_privilege('authenticated', 'public.direct_entry_workforce_reporting_scoped(uuid, uuid, jsonb)'::pg_catalog.regprocedure, 'EXECUTE') as auth_main,
+        pg_catalog.has_function_privilege('service_role', 'public.direct_entry__internal_workforce_overview_episodes(text, text, text, text, text, text)'::pg_catalog.regprocedure, 'EXECUTE') as svc_helper,
+        pg_catalog.has_function_privilege('anon', 'public.direct_entry__internal_workforce_overview_episodes(text, text, text, text, text, text)'::pg_catalog.regprocedure, 'EXECUTE') as anon_helper,
+        pg_catalog.has_function_privilege('authenticated', 'public.direct_entry__internal_workforce_overview_episodes(text, text, text, text, text, text)'::pg_catalog.regprocedure, 'EXECUTE') as auth_helper
+    `);
+    assert.equal(acl.svc_main, true);
+    assert.equal(acl.anon_main, false);
+    assert.equal(acl.auth_main, false);
+    assert.equal(acl.svc_helper, false);
+    assert.equal(acl.anon_helper, false);
+    assert.equal(acl.auth_helper, false);
+
+    for (const [auth, user, label] of [
+      [AUTH_TEAM, USER_TEAM, "team"],
+      [AUTH_OWN, USER_OWN, "own"],
+    ]) {
+      await assert.rejects(
+        callOverview(auth, user, { from: "2026-10-01", to: "2026-10-31" }),
+        (err) => err?.code === "42501",
+        `${label} scope must fail closed with 42501 on mode=overview`,
+      );
+      const tsRes = await resolveWorkforceOverviewForActor({
+        actor: { auth_subject: auth, app_user_id: user },
+        filters: { from: "2026-10-01", to: "2026-10-31" },
+        callWorkforceRpc: async () => ({
+          data: { audience: { audience: label, label }, mode: "overview" },
+        }),
+      });
+      assert.equal(tsRes.status, "unavailable");
     }
   } finally {
     await db.close();
