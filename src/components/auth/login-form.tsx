@@ -15,11 +15,33 @@ import {
 } from "@/lib/auth/auth-ui";
 import { normalizeWorkerLoginCccd } from "@/lib/worker-portal/ui-helpers";
 
-type LoginMode = "hrp" | "partner" | "worker";
+export type LoginMode = "hrp" | "partner" | "worker";
+
+const LOGIN_MODE_LABELS: Readonly<Record<LoginMode, string>> = {
+  hrp: "HRP",
+  partner: "Vendor/CTV",
+  worker: "Người lao động",
+};
+
+export function resolveInitialLoginMode(
+  allowedModes: ReadonlyArray<LoginMode>,
+  rawNext?: string | null,
+): LoginMode {
+  if (typeof rawNext === "string") {
+    if (rawNext.startsWith("/partner") && allowedModes.includes("partner")) {
+      return "partner";
+    }
+    if (rawNext.startsWith("/worker") && allowedModes.includes("worker")) {
+      return "worker";
+    }
+  }
+  return allowedModes[0] ?? "hrp";
+}
 
 export function LoginForm({
   destination,
   rawNext,
+  allowedModes,
   workerPortalEnabled = false,
   workerAttendanceEnabled = false,
   workerOnly = false,
@@ -27,13 +49,22 @@ export function LoginForm({
 }: {
   destination: string;
   rawNext?: string | null;
+  allowedModes?: ReadonlyArray<LoginMode>;
   workerPortalEnabled?: boolean;
   workerAttendanceEnabled?: boolean;
   workerOnly?: boolean;
   onError?: () => void;
 }) {
+  void workerPortalEnabled;
+  const effectiveModes: readonly LoginMode[] = workerOnly
+    ? ["worker"]
+    : allowedModes && allowedModes.length > 0
+      ? allowedModes
+      : ["hrp", "partner"];
   const router = useRouter();
-  const [loginMode, setLoginMode] = useState<LoginMode>(workerOnly ? "worker" : "hrp");
+  const [loginMode, setLoginMode] = useState<LoginMode>(() =>
+    resolveInitialLoginMode(effectiveModes, rawNext),
+  );
   const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -106,68 +137,35 @@ export function LoginForm({
         : "Mã đăng nhập hoặc Email";
 
   return (
-    <form method="post" onSubmit={submit} className="flex flex-col gap-4" noValidate={!workerOnly}>
-      {!workerOnly && <div
-        role="group"
-        aria-label="Chọn loại tài khoản đăng nhập"
-        className="grid grid-cols-3 gap-1.5 rounded-xl border border-border bg-surface-muted p-1"
-      >
-        <button
-          type="button"
-          aria-pressed={loginMode === "hrp"}
-          onClick={() => {
-            if (busy || loginMode === "hrp") return;
-            setLoginMode("hrp");
-            setError(null);
-          }}
-          className={`min-h-11 rounded-lg px-2 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 ${
-            loginMode === "hrp"
-              ? "bg-surface text-foreground shadow-2xs ring-1 ring-border"
-              : "text-muted hover:text-foreground"
-          }`}
+    <form method="post" onSubmit={submit} className="flex flex-col gap-4" noValidate={effectiveModes.length > 1}>
+      {effectiveModes.length > 1 && (
+        <div
+          role="group"
+          aria-label="Chọn loại tài khoản đăng nhập"
+          className={`grid ${effectiveModes.length === 2 ? "grid-cols-2" : "grid-cols-3"} gap-1.5 rounded-xl border border-border bg-surface-muted p-1`}
         >
-          HRP
-        </button>
-        <button
-          type="button"
-          aria-pressed={loginMode === "partner"}
-          onClick={() => {
-            if (busy || loginMode === "partner") return;
-            setLoginMode("partner");
-            setError(null);
-          }}
-          className={`min-h-11 rounded-lg px-2 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 ${
-            loginMode === "partner"
-              ? "bg-surface text-foreground shadow-2xs ring-1 ring-border"
-              : "text-muted hover:text-foreground"
-          }`}
-        >
-          Vendor/CTV
-        </button>
-        <button
-          type="button"
-          aria-pressed={workerPortalEnabled ? loginMode === "worker" : undefined}
-          disabled={!workerPortalEnabled || busy}
-          aria-disabled={!workerPortalEnabled ? "true" : undefined}
-          title={!workerPortalEnabled ? "Sắp ra mắt" : undefined}
-          onClick={() => {
-            if (!workerPortalEnabled || busy || loginMode === "worker") return;
-            setLoginMode("worker");
-            setError(null);
-          }}
-          className={
-            !workerPortalEnabled
-              ? "min-h-11 cursor-not-allowed rounded-lg px-2 text-sm font-medium text-muted opacity-50"
-              : `min-h-11 rounded-lg px-2 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 ${
-                  loginMode === "worker"
-                    ? "bg-surface text-foreground shadow-2xs ring-1 ring-border"
-                    : "text-muted hover:text-foreground"
-                }`
-          }
-        >
-          NLĐ
-        </button>
-      </div>}
+          {effectiveModes.map((mode) => (
+            <button
+              key={mode}
+              type="button"
+              aria-pressed={loginMode === mode}
+              disabled={busy}
+              onClick={() => {
+                if (busy || loginMode === mode) return;
+                setLoginMode(mode);
+                setError(null);
+              }}
+              className={`min-h-11 rounded-lg px-2 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 ${
+                loginMode === mode
+                  ? "bg-surface text-foreground shadow-2xs ring-1 ring-border"
+                  : "text-muted hover:text-foreground"
+              }`}
+            >
+              {LOGIN_MODE_LABELS[mode]}
+            </button>
+          ))}
+        </div>
+      )}
       <div className="flex flex-col gap-1.5">
         <label htmlFor="login-email" className="text-xs font-medium uppercase tracking-wider text-muted">
           {identifierLabel}

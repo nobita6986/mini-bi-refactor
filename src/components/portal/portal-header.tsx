@@ -8,6 +8,7 @@ import { ThemeSelector } from "@/components/dashboard/theme-selector";
 import {
   PublicPortalBrand,
   PublicWorkerMenu,
+  type PublicPortalMenuPartner,
   type PublicWorkerMenuUser,
 } from "@/components/worker-portal/public-worker-nav";
 import { useOptionalTheme } from "@/lib/theme/theme-provider";
@@ -19,13 +20,17 @@ const PORTAL_TOP_LINKS = [
 ] as const;
 
 export function PortalHeader({
+  loginEnabled,
   workerLoginEnabled = false,
   attendanceEnabled = false,
   worker = null,
+  partner = null,
 }: {
+  loginEnabled?: boolean;
   workerLoginEnabled?: boolean;
   attendanceEnabled?: boolean;
   worker?: PublicWorkerMenuUser | null;
+  partner?: PublicPortalMenuPartner | null;
 }) {
   const pathname = usePathname();
   const theme = useOptionalTheme();
@@ -79,6 +84,8 @@ export function PortalHeader({
         <div className="flex items-center gap-2.5">
           <PublicWorkerMenu
             worker={worker}
+            partner={partner}
+            loginEnabled={loginEnabled ?? workerLoginEnabled}
             workerLoginEnabled={workerLoginEnabled}
             attendanceEnabled={attendanceEnabled}
             guestClassName="inline-flex h-10 items-center rounded-full border border-border/80 bg-surface px-4 text-sm font-medium text-foreground shadow-[var(--shadow-card)] transition hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"

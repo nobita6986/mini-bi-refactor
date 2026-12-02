@@ -523,7 +523,8 @@ describe("Worker Portal route guards & PII/secret safety invariants", () => {
       assert.match(src, /case "REDIRECT_LOGIN":\s*redirect\("\/login\?next=/, `${rel} must redirect to /login`);
       assert.match(src, /case "ACCOUNT_UNAVAILABLE":\s*return <AccountUnavailable \/>/, `${rel} must handle ACCOUNT_UNAVAILABLE`);
       assert.match(src, /case "TEMPORARY_UNAVAILABLE":\s*return <TemporaryUnavailable \/>/, `${rel} must handle TEMPORARY_UNAVAILABLE`);
-      assert.match(src, /case "WORKER_FORBIDDEN":\s*return <AccessDenied \/>/, `${rel} must block non-worker actors`);
+      assert.match(src, /case "WORKER_FORBIDDEN":\s*return <AccessDenied\b/, `${rel} must block non-worker actors`);
+      assert.match(src, /resolvePortalAccessDeniedProps/, `${rel} must pass public-host-safe AccessDenied props`);
     }
 
     const attendanceSrc = readRel("src/app/worker/attendance/page.tsx");
@@ -567,16 +568,49 @@ describe("Worker Portal route guards & PII/secret safety invariants", () => {
     }
   });
 
-  it("PublicWorkerNav renders work menus only (Bảng lương, Lịch sử ứng lương, Lịch sử làm việc, Chấm công) and keeps Hồ sơ/Tài khoản/Đăng xuất in user menu", () => {
+  it("PublicWorkerNav renders work menus only (Bảng lương, Lịch sử ứng lương, Lịch sử làm việc, Chấm công) and PublicWorkerMenu supports Guest, Worker, Vendor, and CTV", () => {
     const guestHtml = renderToStaticMarkup(
       createElement(PublicWorkerMenu, {
         worker: null,
+        partner: null,
+        loginEnabled: true,
         workerLoginEnabled: true,
         attendanceEnabled: false,
       }),
     );
     assert.match(guestHtml, /href="\/login"[^>]*>Đăng nhập<\/a>/);
     assert.doesNotMatch(guestHtml, /worker-nav-menu-trigger/);
+    assert.doesNotMatch(guestHtml, /partner-nav-menu-trigger/);
+
+    const guestDisabledHtml = renderToStaticMarkup(
+      createElement(PublicWorkerMenu, {
+        worker: null,
+        partner: null,
+        loginEnabled: false,
+        workerLoginEnabled: false,
+      }),
+    );
+    assert.equal(guestDisabledHtml, "");
+
+    const vendorHtml = renderToStaticMarkup(
+      createElement(PublicWorkerMenu, {
+        worker: null,
+        partner: { displayName: "Công ty Vendor ABC", partnerKind: "VENDOR" },
+        loginEnabled: true,
+      }),
+    );
+    assert.match(vendorHtml, /data-testid="partner-nav-menu-trigger"/);
+    assert.match(vendorHtml, /Công ty Vendor ABC/);
+
+    const ctvHtml = renderToStaticMarkup(
+      createElement(PublicWorkerMenu, {
+        worker: null,
+        partner: { displayName: "CTV Nguyễn Văn B", partnerKind: "COLLABORATOR" },
+        loginEnabled: true,
+      }),
+    );
+    assert.match(ctvHtml, /data-testid="partner-nav-menu-trigger"/);
+    assert.match(ctvHtml, /CTV Nguyễn Văn B/);
 
     const navHtml = renderToStaticMarkup(
       createElement(PublicWorkerNav, {
@@ -596,9 +630,60 @@ describe("Worker Portal route guards & PII/secret safety invariants", () => {
     assert.doesNotMatch(navHtml, /href="\/worker\/account"/);
 
     const navMenuSrc = readRel("src/components/worker-portal/public-worker-nav.tsx");
-    assert.match(navMenuSrc, /href="\/worker\/profile"/);
-    assert.match(navMenuSrc, /href="\/worker\/account"/);
+    assert.match(navMenuSrc, /href: "\/worker\/profile"/);
+    assert.match(navMenuSrc, /href: "\/worker\/account"/);
+    assert.match(navMenuSrc, /href: "\/partner\/recruitment"/);
+    assert.match(navMenuSrc, /href: "\/partner\/workers"/);
+    assert.match(navMenuSrc, /href: "\/partner\/finance"/);
+    assert.match(navMenuSrc, /href: "\/partner\/profile"/);
+    assert.match(navMenuSrc, /"Vendor"/);
+    assert.match(navMenuSrc, /"Cộng tác viên"/);
+    assert.match(navMenuSrc, /router\?\.replace\("\/viec-lam"\)/);
     assert.doesNotMatch(navMenuSrc, /href="\/worker\/history"/);
+
+    const workerNavSrc = readRel("src/lib/portal/worker-nav.ts");
+    assert.match(workerNavSrc, /export type PublicPortalNavPartner/);
+    assert.match(workerNavSrc, /partnerLoginEnabled:\s*boolean/);
+    assert.match(workerNavSrc, /loginEnabled:\s*boolean/);
+    assert.match(workerNavSrc, /cookieWriteMode:\s*"read-only"/);
+    assert.match(workerNavSrc, /!actor\.worker_account/);
+
+    const partnerLayoutSrc = readRel("src/app/partner/layout.tsx");
+    assert.match(partnerLayoutSrc, /isPublicJobHost/);
+    assert.match(partnerLayoutSrc, /<AppShell actor=\{actor\} publicPortalHost=\{publicPortalHost\}>/);
+
+    const partnerNavHtml = renderToStaticMarkup(
+      createElement(PublicWorkerNav, {
+        worker: null,
+        partner: { displayName: "Công ty Vendor ABC", partnerKind: "VENDOR" },
+        loginEnabled: true,
+        attendanceEnabled: true,
+      }),
+    );
+    assert.match(partnerNavHtml, /data-testid="partner-nav-menu-trigger"/);
+    assert.match(partnerNavHtml, /Công ty Vendor ABC/);
+    assert.doesNotMatch(partnerNavHtml, /Điều hướng cổng Người lao động/);
+    assert.doesNotMatch(partnerNavHtml, /href="\/worker\/history"/);
+
+    const partnerPageSrc = readRel("src/app/partner/page.tsx");
+    assert.match(partnerPageSrc, /isPublicJobHost/);
+    assert.match(partnerPageSrc, /redirect\("\/worker\/profile"\)/);
+    assert.match(partnerPageSrc, /<AccessDenied\b/);
+
+    const partnerChangePwSrc = readRel("src/app/partner/change-password/page.tsx");
+    assert.match(partnerChangePwSrc, /isPublicJobHost/);
+    assert.match(partnerChangePwSrc, /redirect\("\/worker\/account"\)/);
+    assert.match(partnerChangePwSrc, /<AccessDenied\b/);
+
+    const workerLayoutSrc = readRel("src/app/worker/layout.tsx");
+    assert.match(workerLayoutSrc, /partner=\{workerNav\.partner\}/);
+    assert.match(workerLayoutSrc, /loginEnabled=\{workerNav\.loginEnabled\}/);
+
+    const appShellSrc = readRel("src/components/app-shell/app-shell.tsx");
+    assert.match(appShellSrc, /publicPortalHost = false/);
+    assert.match(appShellSrc, /PARTNER_NAV_ENTRY_IDS/);
+    assert.match(appShellSrc, /publicPortalHost \|\| actor\?\.worker_account/);
+    assert.match(appShellSrc, /<UserSessionControl publicPortalHost \/>/);
   });
 });
 

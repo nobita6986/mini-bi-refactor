@@ -7,6 +7,8 @@ import { AccessDenied, AccountUnavailable } from "@/components/auth/access-denie
 import { TemporaryUnavailable } from "@/components/auth/temporary-unavailable";
 import { WorkerHistoryView } from "@/components/worker-portal/worker-history-view";
 import { resolveActorForRequest } from "@/lib/navigation/resolve-nav-actor";
+import { isPublicJobHost } from "@/lib/portal/host";
+import { resolvePortalAccessDeniedProps } from "@/lib/portal/worker-nav";
 import {
   isWorkerAttendanceEnabled,
   isWorkerPortalEnabled,
@@ -20,6 +22,8 @@ export const metadata = {
 
 export default async function WorkerHistoryPage() {
   await connection();
+  const host = (await headers()).get("host");
+  const publicPortalHost = isPublicJobHost(host, process.env.PUBLIC_JOBS_PREVIEW_HOST);
   const actor = await resolveActorForRequest().catch(() => null);
   const workerPortalEnabled = isWorkerPortalEnabled(
     process.env.WORKER_PORTAL_ENABLED,
@@ -27,7 +31,7 @@ export default async function WorkerHistoryPage() {
   const attendanceEnabled = isWorkerAttendanceEnabled(
     process.env.WORKER_PORTAL_ATTENDANCE_ENABLED,
   ) ||
-    isPublicWorkerAttendanceEnabled((await headers()).get("host"));
+    isPublicWorkerAttendanceEnabled(host);
   const decision = decideWorkerPortalPageAccess({
     workerPortalEnabled,
     actor,
@@ -43,7 +47,7 @@ export default async function WorkerHistoryPage() {
     case "TEMPORARY_UNAVAILABLE":
       return <TemporaryUnavailable />;
     case "WORKER_FORBIDDEN":
-      return <AccessDenied />;
+      return <AccessDenied {...resolvePortalAccessDeniedProps({ publicPortalHost, actor })} />;
     case "ALLOW":
       return <WorkerHistoryView attendanceEnabled={attendanceEnabled} />;
   }

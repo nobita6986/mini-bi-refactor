@@ -10,6 +10,7 @@ export const metadata: Metadata = {
   title: "Giới thiệu — HRP Việt Nam",
   description:
     "Công ty TNHH HRP Việt Nam — cung ứng, tuyển dụng, đào tạo và quản lý nhân sự. Sàn Việc Làm Miền Bắc — nền tảng kết nối tuyển dụng.",
+  alternates: { canonical: "/gioi-thieu" },
 };
 
 export default function About() {

@@ -6,6 +6,7 @@ export const SAFE_PARTNER_DESTINATIONS = [
   "/partner",
   "/partner/recruitment",
   "/partner/workers",
+  "/partner/finance",
   "/partner/profile",
   "/partner/change-password",
 ] as const;
@@ -117,7 +118,7 @@ export function resolvePostLoginDestination(
   if (path && (SAFE_PARTNER_DESTINATIONS as readonly string[]).includes(path)) {
     if (
       partnerAccount.partner_kind === "COLLABORATOR" &&
-      (path === "/partner/recruitment" || path === "/partner/workers")
+      (path === "/partner/recruitment" || path === "/partner/workers" || path === "/partner/finance")
     ) {
       return "/partner/profile";
     }

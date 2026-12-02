@@ -18,6 +18,7 @@ import type {
 } from "@/lib/portal/jobs-contract";
 import {
   PublicWorkerMenu,
+  type PublicPortalMenuPartner,
   type PublicWorkerMenuUser,
 } from "@/components/worker-portal/public-worker-nav";
 import {
@@ -78,9 +79,11 @@ export type SpatialExplorerProps = {
   mapSummary: SpatialMapSummary;
   initialFilters: JobsQuery;
   tileConfig: TileConfig;
+  loginEnabled?: boolean;
   workerLoginEnabled?: boolean;
   attendanceEnabled?: boolean;
   worker?: PublicWorkerMenuUser | null;
+  partner?: PublicPortalMenuPartner | null;
   workerApplicant?: SafeWorkerApplicant | null;
 };
 
@@ -302,9 +305,11 @@ export function SpatialExplorer({
   mapSummary: initialMapSummary,
   initialFilters,
   tileConfig,
+  loginEnabled,
   workerLoginEnabled = false,
   attendanceEnabled = false,
   worker = null,
+  partner = null,
   workerApplicant = null,
 }: SpatialExplorerProps) {
   const { themeId, setTheme } = useTheme();
@@ -1084,6 +1089,8 @@ export function SpatialExplorer({
           </nav>
           <PublicWorkerMenu
             worker={worker}
+            partner={partner}
+            loginEnabled={loginEnabled ?? workerLoginEnabled}
             workerLoginEnabled={workerLoginEnabled}
             attendanceEnabled={attendanceEnabled}
           />

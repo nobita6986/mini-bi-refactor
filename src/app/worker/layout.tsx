@@ -20,6 +20,8 @@ export default async function WorkerLayout({ children }: { children: ReactNode }
       <>
         <PublicWorkerNav
           worker={workerNav.worker}
+          partner={workerNav.partner}
+          loginEnabled={workerNav.loginEnabled}
           attendanceEnabled={workerNav.attendanceEnabled}
         />
         {children}

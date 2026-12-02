@@ -25,6 +25,7 @@ const NO_STORE_HEADERS = {
 const emailSchema = z.email().max(254);
 
 export type LoginMode = "hrp" | "partner" | "worker";
+export type AuthHostScope = "bi" | "public-jobs";
 
 type User = { id: string };
 
@@ -55,7 +56,9 @@ export type AuthDependencies = {
     at: string;
   }): Promise<ActorResolution>;
   now(): string;
+  hostScope?: AuthHostScope;
   workerPortalEnabled?: boolean;
+  partnerPortalEnabled?: boolean;
   workerOnly?: boolean;
 };
 
@@ -248,6 +251,16 @@ export async function createAuthLoginResponse(
   if (dependencies.workerOnly && credentials.kind !== "worker") {
     return failure("AUTH_LOGIN_MODE_MISMATCH", 403);
   }
+  if (dependencies.hostScope === "public-jobs") {
+    if (credentials.loginMode === "hrp") {
+      return failure("AUTH_LOGIN_MODE_MISMATCH", 403);
+    }
+    if (credentials.loginMode === "partner" && dependencies.partnerPortalEnabled !== true) {
+      return failure("AUTH_LOGIN_MODE_MISMATCH", 403);
+    }
+  } else if (dependencies.hostScope === "bi" && credentials.loginMode === "worker") {
+    return failure("AUTH_LOGIN_MODE_MISMATCH", 403);
+  }
 
   try {
     let loginEmail: string;
@@ -316,7 +329,11 @@ export async function createAuthLoginResponse(
     }
     const isPartnerActor = Boolean(actor.actor.partner_account);
     const isWorkerActor = Boolean(actor.actor.worker_account);
+    const hostActorMismatch =
+      (dependencies.hostScope === "public-jobs" && !isPartnerActor && !isWorkerActor) ||
+      (dependencies.hostScope === "bi" && isWorkerActor);
     if (
+      hostActorMismatch ||
       (credentials.loginMode === "hrp" && (isPartnerActor || isWorkerActor)) ||
       (credentials.loginMode === "partner" && (!isPartnerActor || isWorkerActor)) ||
       (credentials.loginMode === "worker" && (!isWorkerActor || isPartnerActor))
@@ -351,6 +368,7 @@ export async function createAuthSessionResponse(
   resolveSession: () => Promise<{
     actor: ActorResolution;
   }>,
+  options?: { hostScope?: AuthHostScope },
 ): Promise<Response> {
   try {
     const result = await resolveSession();
@@ -363,7 +381,16 @@ export async function createAuthSessionResponse(
       }
       return failure("ACCOUNT_NOT_AVAILABLE", 403);
     }
-    return json({ ok: true, actor: actorProjection(result.actor.actor) }, 200);
+    const resolved = result.actor.actor;
+    const isPartnerActor = Boolean(resolved.partner_account);
+    const isWorkerActor = Boolean(resolved.worker_account);
+    if (
+      (options?.hostScope === "public-jobs" && !isPartnerActor && !isWorkerActor) ||
+      (options?.hostScope === "bi" && isWorkerActor)
+    ) {
+      return failure("ACCOUNT_NOT_AVAILABLE", 403);
+    }
+    return json({ ok: true, actor: actorProjection(resolved) }, 200);
   } catch {
     return failure("AUTH_UNAVAILABLE", 503);
   }

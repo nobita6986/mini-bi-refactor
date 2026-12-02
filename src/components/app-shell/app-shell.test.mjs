@@ -70,6 +70,12 @@ test("app-shell lọc nav theo feature flag + capability predicate tại request
   assert.ok(!/currentPath/.test(appShellSource), "AppShell khong con nhan currentPath");
 });
 
+test("public partner portal serves the header logo from its static asset path", () => {
+  const logo = appShellSource.match(/<Image\b[^>]*\bsrc="\/brand\/hrpartner-logo\.png"[^>]*\/>/);
+  assert.ok(logo);
+  assert.match(logo[0], /\bunoptimized=\{publicPortalHost\}/);
+});
+
 test("app-shell.tsx: actor prop là NavActorProjection tối thiểu, không nhận auth_subject/email", () => {
   // Đảm bảo AppShell chỉ yêu cầu { app_user_id, capabilities, scopes }.
   // KHÔNG nhận `actor` object gốc từ v2 (tránh rò PII/auth_subject).

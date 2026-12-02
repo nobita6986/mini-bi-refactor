@@ -19,6 +19,7 @@ export const metadata: Metadata = {
   title: "Liên hệ — HRP Việt Nam",
   description:
     "Thông tin liên hệ Công ty TNHH HRP Việt Nam — địa chỉ, hotline tuyển dụng, email và bản đồ văn phòng tại Phú Thọ.",
+  alternates: { canonical: "/lien-he" },
 };
 
 export default function Contact() {

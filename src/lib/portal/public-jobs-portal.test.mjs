@@ -61,8 +61,13 @@ registerHooks({
 import {
   PUBLIC_JOB_HOST,
   PUBLIC_JOB_ORIGIN,
+  isIndexablePublicJobHost,
+  isPublicJobHost,
   normalizePortalHost,
   portalRoute,
+  resolveCanonicalPublicJobHost,
+  resolveCanonicalPublicJobOrigin,
+  resolvePortalHostRole,
   resolvePortalProxyDecision,
 } from "./host.ts";
 import { handlePublicJobApply } from "./apply-handler.ts";
@@ -179,8 +184,8 @@ function makePublicJobRecord(overrides = {}) {
 }
 
 test("normalizePortalHost trims, strips scheme/path/port, lowercases, and returns null when empty", () => {
-  assert.equal(PUBLIC_JOB_HOST, "vieclammienbac.com.vn");
-  assert.equal(PUBLIC_JOB_ORIGIN, "https://vieclammienbac.com.vn");
+  assert.equal(PUBLIC_JOB_HOST, "hrpartner.vn");
+  assert.equal(PUBLIC_JOB_ORIGIN, "https://hrpartner.vn");
 
   assert.equal(normalizePortalHost(null), null);
   assert.equal(normalizePortalHost(undefined), null);
@@ -190,8 +195,8 @@ test("normalizePortalHost trims, strips scheme/path/port, lowercases, and return
   assert.equal(normalizePortalHost(":3000"), null);
 
   assert.equal(
-    normalizePortalHost("  HTTPS://ViecLamMienBac.COM.VN:443/viec-lam?q=abc  "),
-    "vieclammienbac.com.vn",
+    normalizePortalHost("  HTTPS://HRPartner.VN:443/viec-lam?q=abc  "),
+    "hrpartner.vn",
   );
   assert.equal(
     normalizePortalHost("http://PREVIEW.Example.COM:3000/portal"),
@@ -202,7 +207,7 @@ test("normalizePortalHost trims, strips scheme/path/port, lowercases, and return
 
 test("portalRoute isolates public production/preview hosts from internal staff host", () => {
   // Public production host (including uppercase + port)
-  for (const host of [PUBLIC_JOB_HOST, "ViecLamMienBac.COM.VN:443"]) {
+  for (const host of [PUBLIC_JOB_HOST, "HRPartner.VN:443"]) {
     for (const p of [
       "/",
       "/viec-lam",
@@ -256,8 +261,8 @@ test("portalRoute isolates public production/preview hosts from internal staff h
   assert.equal(portalRoute("preview-2.example.com:443", "/dashboard", previewEnv), "deny");
   assert.equal(portalRoute("other.example.com", "/viec-lam", previewEnv), "deny");
 
-  // Internal staff host blocks all public portal & public API paths, passes staff routes
-  for (const host of ["bi.hrpartner.vn", "localhost:3000", null]) {
+  // Internal staff host blocks all public portal, public API, and worker portal paths, passes staff/partner routes
+  for (const host of ["bi.hrpartner.vn", "bi.hrpvietnam.vn", "localhost:3000", null]) {
     for (const p of [
       "/portal",
       "/portal/viec-lam",
@@ -266,10 +271,25 @@ test("portalRoute isolates public production/preview hosts from internal staff h
       "/api/public/jobs",
       "/api/public/jobs/cong-nhan-123",
       "/api/public/jobs/extra/segment",
+      "/worker",
+      "/worker/profile",
+      "/worker/attendance",
+      "/api/worker/profile",
+      "/api/worker/attendance/punch",
     ]) {
       assert.equal(portalRoute(host, p, previewEnv), "deny", `internal ${host} ${p}`);
     }
-    for (const p of ["/", "/dashboard", "/login", "/admin", "/api/recruitment-posts"]) {
+    for (const p of [
+      "/",
+      "/dashboard",
+      "/login",
+      "/admin",
+      "/partner",
+      "/partner/finance",
+      "/api/partner/profile",
+      "/api/admin/worker-accounts",
+      "/api/recruitment-posts",
+    ]) {
       assert.equal(portalRoute(host, p, previewEnv), "staff", `internal ${host} ${p}`);
     }
   }
@@ -278,7 +298,7 @@ test("portalRoute isolates public production/preview hosts from internal staff h
 test("resolvePortalProxyDecision enforces no-store, noindex on non-prod, rewrites, and 404 denies", () => {
   // Production public host: no X-Robots-Tag even with uppercase + port
   const prodRoot = resolvePortalProxyDecision({
-    host: "ViecLamMienBac.COM.VN:443",
+    host: "HRPartner.VN:443",
     path: "/",
     method: "GET",
     preview: undefined,
@@ -370,30 +390,227 @@ test("resolvePortalProxyDecision enforces no-store, noindex on non-prod, rewrite
   // Source invariant: src/proxy.ts delegates cleanly to resolvePortalProxyDecision
   const proxySrc = source("../../proxy.ts");
   assert.match(proxySrc, /resolvePortalProxyDecision/);
+  assert.match(proxySrc, /NextResponse\.redirect/);
   assert.match(proxySrc, /NextResponse\.rewrite/);
   assert.match(proxySrc, /new NextResponse\(null,\s*\{\s*status:\s*decision\.status,\s*headers:\s*decision\.headers\s*\}\)/);
 });
 
-test("public job host opens only the worker login, worker portal, and specific API methods", () => {
-  const decide = (path, method = "GET", workerPortalEnabled = true) => resolvePortalProxyDecision({
-    host: PUBLIC_JOB_HOST, path, method, preview: undefined, workerPortalEnabled,
-  });
+test("public job host opens shared auth, worker portal, and partner portal per feature gates while blocking BI internal routes", () => {
+  const decide = (
+    path,
+    method = "GET",
+    { workerPortalEnabled = true, partnerPortalEnabled = false, host = PUBLIC_JOB_HOST, canonicalHost, noIndex } = {},
+  ) =>
+    resolvePortalProxyDecision({
+      host,
+      path,
+      method,
+      preview: undefined,
+      canonicalHost,
+      noIndex,
+      workerPortalEnabled,
+      partnerPortalEnabled,
+    });
+
+  // Shared auth routes open when workerPortalEnabled || partnerPortalEnabled
   assert.deepEqual(decide("/login"), {
     kind: "next",
     headers: { "Cache-Control": "private, no-store", "X-Robots-Tag": "noindex, nofollow" },
   });
-  assert.equal(decide("/login", "GET", false).kind, "deny");
+  assert.deepEqual(decide("/api/auth/session"), {
+    kind: "next",
+    headers: { "Cache-Control": "private, no-store", "X-Robots-Tag": "noindex, nofollow" },
+  });
+  assert.equal(decide("/login", "GET", { workerPortalEnabled: false, partnerPortalEnabled: false }).kind, "deny");
+  assert.equal(decide("/api/auth/session", "GET", { workerPortalEnabled: false, partnerPortalEnabled: false }).kind, "deny");
+  assert.equal(decide("/login", "GET", { workerPortalEnabled: false, partnerPortalEnabled: true }).kind, "next");
+  assert.equal(decide("/api/auth/session", "GET", { workerPortalEnabled: false, partnerPortalEnabled: true }).kind, "next");
   assert.equal(decide("/api/auth/login", "POST").kind, "next");
+  assert.equal(decide("/api/auth/logout", "POST").kind, "next");
+  assert.equal(decide("/api/auth/change-password", "POST").kind, "next");
   assert.equal(decide("/api/auth/login").kind, "deny");
+  assert.equal(decide("/api/auth/activate-partner", "POST", { workerPortalEnabled: true, partnerPortalEnabled: true }).kind, "deny");
+
+  // Worker routes gated behind workerPortalEnabled
   assert.equal(decide("/worker/profile").kind, "next");
   assert.equal(decide("/worker/payroll").kind, "next");
   assert.equal(decide("/worker/salary-advances").kind, "next");
   assert.equal(decide("/api/worker/attendance/history").kind, "next");
   assert.equal(decide("/api/worker/attendance/punch", "POST").kind, "next");
-  for (const path of ["/api/auth/session", "/api/admin/worker-accounts", "/admin", "/partner", "/portal/login"]) {
+  assert.equal(decide("/worker/profile", "GET", { workerPortalEnabled: false, partnerPortalEnabled: true }).kind, "deny");
+  assert.equal(decide("/api/worker/profile", "GET", { workerPortalEnabled: false, partnerPortalEnabled: true }).kind, "deny");
+
+  // Partner routes denied when partnerPortalEnabled is false
+  for (const path of ["/partner", "/partner/finance", "/api/partner/profile", "/api/admin/worker-accounts", "/admin", "/portal/login"]) {
     assert.equal(decide(path).kind, "deny", path);
   }
+
+  // Partner routes opened when partnerPortalEnabled is true (including PATCH /api/partner/profile)
+  for (const [path, method] of [
+    ["/partner", "GET"],
+    ["/partner/recruitment", "GET"],
+    ["/partner/workers", "GET"],
+    ["/partner/finance", "GET"],
+    ["/partner/profile", "HEAD"],
+    ["/partner/change-password", "GET"],
+    ["/api/partner/recruitment/summary", "GET"],
+    ["/api/partner/workers", "GET"],
+    ["/api/partner/finance", "GET"],
+    ["/api/partner/finance/transactions", "GET"],
+    ["/api/partner/finance/monthly", "GET"],
+    ["/api/partner/profile", "GET"],
+    ["/api/partner/profile", "PATCH"],
+  ]) {
+    assert.deepEqual(
+      decide(path, method, { workerPortalEnabled: false, partnerPortalEnabled: true }),
+      {
+        kind: "next",
+        headers: { "Cache-Control": "private, no-store", "X-Robots-Tag": "noindex, nofollow" },
+      },
+      `${method} ${path}`,
+    );
+  }
+  assert.equal(
+    decide("/api/partner/profile", "POST", { workerPortalEnabled: false, partnerPortalEnabled: true }).kind,
+    "deny",
+  );
+  assert.equal(
+    decide("/api/partner/finance", "PATCH", { workerPortalEnabled: false, partnerPortalEnabled: true }).kind,
+    "deny",
+  );
+
+  // BI internal routes always denied on public-jobs host even when both portals are enabled
+  for (const biPath of [
+    "/dashboard",
+    "/direct-entry",
+    "/admin",
+    "/admin/users",
+    "/api/direct-entry/session",
+    "/api/admin/worker-accounts",
+    "/api/recruitment-posts",
+    "/api/vendor-finance",
+  ]) {
+    assert.equal(
+      decide(biPath, "GET", { workerPortalEnabled: true, partnerPortalEnabled: true }).kind,
+      "deny",
+      biPath,
+    );
+  }
+
   assert.equal(portalRoute("bi.hrpartner.vn", "/login", undefined, true), "staff");
+});
+
+test("4-host role matrix, canonical host resolution, UAT noindex invariant, and legacy 308 redirects", () => {
+  assert.equal(resolveCanonicalPublicJobHost(undefined), "hrpartner.vn");
+  assert.equal(resolveCanonicalPublicJobHost("  HTTPS://HRPVietnam.VN:443/viec-lam "), "hrpvietnam.vn");
+  assert.equal(resolveCanonicalPublicJobOrigin(undefined), "https://hrpartner.vn");
+  assert.equal(resolveCanonicalPublicJobOrigin("hrpvietnam.vn"), "https://hrpvietnam.vn");
+
+  // Built-in BI safety never allows bi.hrpartner.vn / bi.hrpvietnam.vn to become public-jobs or redirect
+  for (const biHost of ["bi.hrpartner.vn", "BI.HRPVietnam.VN:443"]) {
+    assert.equal(
+      resolvePortalHostRole(biHost, {
+        canonicalHost: "hrpartner.vn",
+        preview: biHost,
+        redirectHosts: biHost,
+      }),
+      "bi",
+    );
+    assert.equal(isPublicJobHost(biHost, biHost), false);
+  }
+
+  assert.equal(
+    resolvePortalHostRole("custom-bi.example.com", {
+      preview: "custom-bi.example.com",
+      biHosts: "custom-bi.example.com",
+    }),
+    "bi",
+  );
+  assert.equal(
+    resolvePortalHostRole("vieclammienbac.com.vn", {
+      redirectHosts: "vieclammienbac.com.vn, www.vieclammienbac.com.vn",
+    }),
+    "legacy-redirect",
+  );
+  assert.equal(
+    resolvePortalHostRole("hrpvietnam.vn", { canonicalHost: "hrpvietnam.vn" }),
+    "public-jobs",
+  );
+
+  // Indexability guard: ONLY hrpartner.vn with canonicalHost=hrpartner.vn and noIndex!==true
+  assert.equal(isIndexablePublicJobHost("hrpartner.vn"), true);
+  assert.equal(isIndexablePublicJobHost("hrpartner.vn", { noIndex: true }), false);
+  assert.equal(isIndexablePublicJobHost("hrpartner.vn", { canonicalHost: "hrpvietnam.vn" }), false);
+  assert.equal(isIndexablePublicJobHost("hrpvietnam.vn"), false);
+  assert.equal(isIndexablePublicJobHost("hrpvietnam.vn", { canonicalHost: "hrpvietnam.vn", noIndex: false }), false);
+
+  // UAT hrpvietnam.vn always emits X-Robots-Tag: noindex, nofollow on public pages
+  assert.deepEqual(
+    resolvePortalProxyDecision({
+      host: "hrpvietnam.vn",
+      path: "/viec-lam",
+      method: "GET",
+      preview: "hrpvietnam.vn",
+      canonicalHost: "hrpvietnam.vn",
+      noIndex: false,
+    }),
+    {
+      kind: "rewrite",
+      rewritePathname: "/portal/viec-lam",
+      headers: {
+        "Cache-Control": "no-store",
+        "X-Robots-Tag": "noindex, nofollow",
+      },
+    },
+  );
+
+  // Legacy vieclammienbac.com.vn 308 redirects ONLY public vanity routes (GET/HEAD) and 404s everything else
+  for (const [path, search, expectedLocation] of [
+    ["/", "", "https://hrpartner.vn/"],
+    ["/", "?utm_source=fb", "https://hrpartner.vn/?utm_source=fb"],
+    ["/viec-lam", "?province=BN", "https://hrpartner.vn/viec-lam?province=BN"],
+    ["/viec-lam/cong-nhan-123", "?province=BN", "https://hrpartner.vn/viec-lam/cong-nhan-123?province=BN"],
+    ["/gioi-thieu", undefined, "https://hrpartner.vn/gioi-thieu"],
+    ["/lien-he/", "", "https://hrpartner.vn/lien-he/"],
+  ]) {
+    assert.deepEqual(
+      resolvePortalProxyDecision({
+        host: "vieclammienbac.com.vn",
+        path,
+        search,
+        method: "GET",
+        preview: undefined,
+        redirectHosts: "vieclammienbac.com.vn",
+      }),
+      {
+        kind: "redirect",
+        status: 308,
+        location: expectedLocation,
+        headers: { "Cache-Control": "no-store" },
+      },
+    );
+  }
+  for (const [path, method] of [
+    ["/viec-lam", "POST"],
+    ["/dashboard", "GET"],
+    ["/api/admin/users", "GET"],
+    ["/login", "GET"],
+    ["/partner", "GET"],
+    ["/worker", "GET"],
+    ["/api/public/jobs", "GET"],
+  ]) {
+    assert.deepEqual(
+      resolvePortalProxyDecision({
+        host: "vieclammienbac.com.vn",
+        path,
+        method,
+        preview: undefined,
+        redirectHosts: "vieclammienbac.com.vn",
+      }),
+      { kind: "deny", status: 404, headers: { "Cache-Control": "no-store" } },
+      `${method} ${path}`,
+    );
+  }
 });
 
 test("parseJobsQuery validates filters and rejects invalid or duplicate params", () => {

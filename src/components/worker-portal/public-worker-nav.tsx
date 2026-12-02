@@ -5,11 +5,14 @@ import Image from "next/image";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
+  Briefcase,
   ChevronDown,
   KeyRound,
   LogOut,
+  Receipt,
   User,
   UserCheck,
+  Users,
 } from "lucide-react";
 
 import { ThemeSelector } from "@/components/dashboard/theme-selector";
@@ -19,6 +22,11 @@ import { useOptionalTheme } from "@/lib/theme/theme-provider";
 
 export type PublicWorkerMenuUser = {
   displayName: string;
+};
+
+export type PublicPortalMenuPartner = {
+  displayName: string;
+  partnerKind: "VENDOR" | "COLLABORATOR";
 };
 
 function getOptionalPathname(): string | null {
@@ -41,14 +49,21 @@ function getOptionalRouter() {
 
 export function PublicWorkerMenu(props: {
   worker: PublicWorkerMenuUser | null;
+  partner?: PublicPortalMenuPartner | null;
+  loginEnabled?: boolean;
   workerLoginEnabled?: boolean;
   attendanceEnabled?: boolean;
   guestClassName?: string;
   onLoggedOut?: () => void;
 }) {
+  const menuKey = props.worker
+    ? `worker:${props.worker.displayName}`
+    : props.partner
+      ? `partner:${props.partner.partnerKind}:${props.partner.displayName}`
+      : "guest";
   return (
     <PublicWorkerMenuInner
-      key={props.worker?.displayName ?? "guest"}
+      key={menuKey}
       {...props}
     />
   );
@@ -75,11 +90,15 @@ export function PublicPortalBrand() {
 
 function PublicWorkerMenuInner({
   worker,
+  partner = null,
+  loginEnabled,
   workerLoginEnabled = false,
   guestClassName = "topbar-nav-link",
   onLoggedOut,
 }: {
   worker: PublicWorkerMenuUser | null;
+  partner?: PublicPortalMenuPartner | null;
+  loginEnabled?: boolean;
   workerLoginEnabled?: boolean;
   attendanceEnabled?: boolean;
   guestClassName?: string;
@@ -114,15 +133,37 @@ function PublicWorkerMenuInner({
   }, [open]);
 
   const activeWorker = loggedOut ? null : worker;
+  const activePartner = loggedOut || activeWorker ? null : partner;
+  const canLogin = loginEnabled ?? workerLoginEnabled;
 
-  if (!activeWorker) {
-    if (!workerLoginEnabled) return null;
+  if (!activeWorker && !activePartner) {
+    if (!canLogin) return null;
     return (
       <Link href="/login" className={guestClassName}>
         Đăng nhập
       </Link>
     );
   }
+
+  const displayName = activeWorker?.displayName ?? activePartner!.displayName;
+  const roleLabel = activeWorker
+    ? "Người lao động"
+    : activePartner!.partnerKind === "VENDOR"
+      ? "Vendor"
+      : "Cộng tác viên";
+  const menuLinks = activeWorker
+    ? [
+        { href: "/worker/profile", label: "Hồ sơ của tôi", icon: UserCheck },
+        { href: "/worker/account", label: "Tài khoản", icon: KeyRound },
+      ]
+    : activePartner!.partnerKind === "VENDOR"
+      ? [
+          { href: "/partner/recruitment", label: "Tuyển dụng", icon: Briefcase },
+          { href: "/partner/workers", label: "Danh sách NLĐ", icon: Users },
+          { href: "/partner/finance", label: "Sổ công nợ", icon: Receipt },
+          { href: "/partner/profile", label: "Hồ sơ & Đổi mật khẩu", icon: UserCheck },
+        ]
+      : [{ href: "/partner/profile", label: "Hồ sơ & Đổi mật khẩu", icon: UserCheck }];
 
   async function handleLogout() {
     if (busy) return;
@@ -149,7 +190,7 @@ function PublicWorkerMenuInner({
     <div ref={wrapRef} className="worker-menu-wrap relative inline-flex items-center">
       <button
         type="button"
-        data-testid="worker-nav-menu-trigger"
+        data-testid={activePartner ? "partner-nav-menu-trigger" : "worker-nav-menu-trigger"}
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={menuId}
@@ -160,7 +201,7 @@ function PublicWorkerMenuInner({
         className="worker-menu-trigger inline-flex h-10 max-w-[200px] items-center gap-2 rounded-full border border-border/80 bg-surface px-3.5 text-sm font-medium text-foreground shadow-[var(--shadow-card)] transition hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
       >
         <User className="h-4 w-4 shrink-0 text-primary" aria-hidden />
-        <span className="truncate">{activeWorker.displayName}</span>
+        <span className="truncate">{displayName}</span>
         <ChevronDown
           className={`h-3.5 w-3.5 shrink-0 text-muted transition-transform ${open ? "rotate-180" : ""}`}
           aria-hidden
@@ -171,36 +212,33 @@ function PublicWorkerMenuInner({
         <div
           id={menuId}
           role="menu"
-          data-testid="worker-nav-menu"
-          aria-label="Menu tài khoản người lao động"
+          data-testid={activePartner ? "partner-nav-menu" : "worker-nav-menu"}
+          aria-label={activePartner ? "Menu tài khoản đối tác" : "Menu tài khoản người lao động"}
           className="worker-menu-popover absolute right-0 top-[calc(100%+8px)] z-[65] flex min-w-[232px] max-w-[calc(100vw-24px)] flex-col gap-0.5 rounded-2xl border border-border/80 bg-surface p-1.5 text-foreground shadow-[var(--shadow-popover)]"
         >
           <div className="border-b border-border/60 px-3 py-2 text-xs text-muted">
             <span className="block text-[11px] uppercase tracking-wide text-muted">
-              Người lao động
+              {roleLabel}
             </span>
             <span className="block truncate font-semibold text-foreground">
-              {activeWorker.displayName}
+              {displayName}
             </span>
           </div>
-          <Link
-            role="menuitem"
-            href="/worker/profile"
-            onClick={() => setOpen(false)}
-            className="worker-menu-item flex min-h-11 items-center gap-2.5 rounded-xl px-3 py-2 text-sm font-medium text-foreground no-underline transition hover:bg-[var(--selected-bg)] hover:text-primary hover:!no-underline"
-          >
-            <UserCheck className="h-4 w-4 shrink-0 text-muted" aria-hidden />
-            <span>Hồ sơ của tôi</span>
-          </Link>
-          <Link
-            role="menuitem"
-            href="/worker/account"
-            onClick={() => setOpen(false)}
-            className="worker-menu-item flex min-h-11 items-center gap-2.5 rounded-xl px-3 py-2 text-sm font-medium text-foreground no-underline transition hover:bg-[var(--selected-bg)] hover:text-primary hover:!no-underline"
-          >
-            <KeyRound className="h-4 w-4 shrink-0 text-muted" aria-hidden />
-            <span>Tài khoản</span>
-          </Link>
+          {menuLinks.map((item) => {
+            const Icon = item.icon;
+            return (
+              <Link
+                key={item.href}
+                role="menuitem"
+                href={item.href}
+                onClick={() => setOpen(false)}
+                className="worker-menu-item flex min-h-11 items-center gap-2.5 rounded-xl px-3 py-2 text-sm font-medium text-foreground no-underline transition hover:bg-[var(--selected-bg)] hover:text-primary hover:!no-underline"
+              >
+                <Icon className="h-4 w-4 shrink-0 text-muted" aria-hidden />
+                <span>{item.label}</span>
+              </Link>
+            );
+          })}
           <div className="my-1 border-t border-border/60" />
           <button
             role="menuitem"
@@ -225,9 +263,13 @@ function PublicWorkerMenuInner({
 
 export function PublicWorkerNav({
   worker = null,
+  partner = null,
+  loginEnabled,
   attendanceEnabled = false,
 }: {
   worker?: PublicWorkerMenuUser | null;
+  partner?: PublicPortalMenuPartner | null;
+  loginEnabled?: boolean;
   attendanceEnabled?: boolean;
 }) {
   const pathname = getOptionalPathname();
@@ -235,38 +277,40 @@ export function PublicWorkerNav({
   const theme = useOptionalTheme();
   const [error, setError] = useState(false);
   const [busy, setBusy] = useState(false);
-  const navLinks = getWorkerPortalTabs(attendanceEnabled);
+  const navLinks = worker ? getWorkerPortalTabs(attendanceEnabled) : [];
 
   return (
     <header className="sticky top-0 z-20 border-b border-border/60 bg-background/88 backdrop-blur-md print:hidden">
       <div className="mx-auto flex min-h-14 w-full max-w-7xl flex-wrap items-center gap-3 px-4 py-2.5 sm:px-6">
         <PublicPortalBrand />
 
-        <nav
-          aria-label="Điều hướng cổng Người lao động"
-          className="ml-2 hidden items-center gap-1 rounded-full border border-border/80 bg-surface p-1 shadow-[var(--shadow-card)] md:flex"
-        >
-          {navLinks.map((item) => {
-            const Icon = item.icon;
-            const isActive =
-              pathname === item.href || Boolean(pathname?.startsWith(`${item.href}/`));
-            return (
-              <Link
-                key={item.href}
-                href={item.href}
-                aria-current={isActive ? "page" : undefined}
-                className={
-                  isActive
-                    ? "inline-flex h-9 items-center gap-2 rounded-full bg-primary px-3.5 text-sm font-semibold text-on-primary shadow-[0_6px_16px_-6px_var(--primary)] transition-[color,background-color,box-shadow] focus:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
-                    : "inline-flex h-9 items-center gap-2 rounded-full px-3.5 text-sm font-medium text-muted transition-[color,background-color,box-shadow] hover:bg-surface-muted hover:text-[var(--navy)] focus:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
-                }
-              >
-                <Icon className="h-4 w-4 shrink-0" aria-hidden />
-                <span>{item.label}</span>
-              </Link>
-            );
-          })}
-        </nav>
+        {worker ? (
+          <nav
+            aria-label="Điều hướng cổng Người lao động"
+            className="ml-2 hidden items-center gap-1 rounded-full border border-border/80 bg-surface p-1 shadow-[var(--shadow-card)] md:flex"
+          >
+            {navLinks.map((item) => {
+              const Icon = item.icon;
+              const isActive =
+                pathname === item.href || Boolean(pathname?.startsWith(`${item.href}/`));
+              return (
+                <Link
+                  key={item.href}
+                  href={item.href}
+                  aria-current={isActive ? "page" : undefined}
+                  className={
+                    isActive
+                      ? "inline-flex h-9 items-center gap-2 rounded-full bg-primary px-3.5 text-sm font-semibold text-on-primary shadow-[0_6px_16px_-6px_var(--primary)] transition-[color,background-color,box-shadow] focus:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                      : "inline-flex h-9 items-center gap-2 rounded-full px-3.5 text-sm font-medium text-muted transition-[color,background-color,box-shadow] hover:bg-surface-muted hover:text-[var(--navy)] focus:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                  }
+                >
+                  <Icon className="h-4 w-4 shrink-0" aria-hidden />
+                  <span>{item.label}</span>
+                </Link>
+              );
+            })}
+          </nav>
+        ) : null}
 
         <div className="flex-1" />
 
@@ -276,10 +320,12 @@ export function PublicWorkerNav({
               Chưa đăng xuất được.
             </span>
           ) : null}
-          {worker ? (
+          {worker || partner ? (
             <PublicWorkerMenu
               worker={worker}
-              workerLoginEnabled
+              partner={partner}
+              loginEnabled={loginEnabled ?? Boolean(worker || partner)}
+              workerLoginEnabled={Boolean(worker)}
               attendanceEnabled={attendanceEnabled}
             />
           ) : (

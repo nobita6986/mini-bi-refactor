@@ -62,6 +62,20 @@ const WORK_REPORTS_NAV_ENTRY_IDS = new Set([
   "work-report-management",
 ]);
 
+const PARTNER_NAV_ENTRY_IDS = new Set([
+  "partner-recruitment",
+  "partner-workers",
+  "partner-finance",
+  "partner-profile",
+]);
+
+const WORKER_NAV_ENTRY_IDS = new Set([
+  "worker-profile",
+  "worker-history",
+  "worker-account",
+  "worker-attendance",
+]);
+
 /**
  * Props:
  * - children: nội dung trang.
@@ -69,6 +83,8 @@ const WORK_REPORTS_NAV_ENTRY_IDS = new Set([
  *   P3-W06A Scope B: AI deferred → header actions chỉ render khi page truyền vào.
  * - actor: projection tối thiểu từ page boundary (đã resolve ở layout). Có thể
  *   null khi page không resolve được session — AppShell vẫn render Dashboard.
+ * - publicPortalHost: true khi đang render Partner Portal trên Public Jobs Host;
+ *   giới hạn nav chỉ còn các mục partner, không fallback /dashboard.
  *
  * P2.5-W06A-R1: highlight active link tinh bang usePathname() trong nav/client
  * (layout khong biet route con) thay vi tinh active path tu server layout.
@@ -77,10 +93,12 @@ export async function AppShell({
   children,
   headerActions,
   actor,
+  publicPortalHost = false,
 }: {
   children: ReactNode;
   headerActions?: ReactNode;
   actor: NavActorProjection | null;
+  publicPortalHost?: boolean;
 }) {
   await connection();
   const directEntryEnabled = isDirectEntryUiEnabled(process.env.DIRECT_ENTRY_UI_ENABLED);
@@ -95,23 +113,32 @@ export async function AppShell({
   const workerAttendanceEnabled =
     workerPortalEnabled &&
     isWorkerAttendanceEnabled(process.env.WORKER_PORTAL_ATTENDANCE_ENABLED);
-  const isEntryFeatureEnabled = (entry: { id: string }) =>
-    (!WORK_REPORTS_NAV_ENTRY_IDS.has(entry.id) || workReportsEnabled) &&
-    (entry.id !== "finance" || vendorFinanceEnabled) &&
-    ((entry.id !== "leave" && entry.id !== "leave-admin") || vendorFinanceEnabled) &&
-    (entry.id !== "salary-advances" || vendorFinanceEnabled) &&
-    (entry.id !== "recruitment-posts" || recruitmentPostsEnabled) &&
-    (entry.id !== "bulletins" || bulletinsEnabled) &&
-    ((entry.id !== "partner-recruitment" &&
-      entry.id !== "partner-workers" &&
-      entry.id !== "partner-finance" &&
-      entry.id !== "partner-profile") ||
-      partnerPortalEnabled) &&
-    ((entry.id !== "worker-profile" &&
-      entry.id !== "worker-history" &&
-      entry.id !== "worker-account") ||
-      workerPortalEnabled) &&
-    (entry.id !== "worker-attendance" || workerAttendanceEnabled);
+  const isEntryFeatureEnabled = (entry: { id: string }) => {
+    if (publicPortalHost && (!PARTNER_NAV_ENTRY_IDS.has(entry.id) || !actor?.partner_account)) {
+      return false;
+    }
+    if (!publicPortalHost && WORKER_NAV_ENTRY_IDS.has(entry.id) && !actor?.worker_account) {
+      return false;
+    }
+    return (
+      (!WORK_REPORTS_NAV_ENTRY_IDS.has(entry.id) || workReportsEnabled) &&
+      (entry.id !== "finance" || vendorFinanceEnabled) &&
+      ((entry.id !== "leave" && entry.id !== "leave-admin") || vendorFinanceEnabled) &&
+      (entry.id !== "salary-advances" || vendorFinanceEnabled) &&
+      (entry.id !== "recruitment-posts" || recruitmentPostsEnabled) &&
+      (entry.id !== "bulletins" || bulletinsEnabled) &&
+      ((entry.id !== "partner-recruitment" &&
+        entry.id !== "partner-workers" &&
+        entry.id !== "partner-finance" &&
+        entry.id !== "partner-profile") ||
+        partnerPortalEnabled) &&
+      ((entry.id !== "worker-profile" &&
+        entry.id !== "worker-history" &&
+        entry.id !== "worker-account") ||
+        workerPortalEnabled) &&
+      (entry.id !== "worker-attendance" || workerAttendanceEnabled)
+    );
+  };
 
   // P3-W06A R1: phan tach ro rang tang viewport va tang capability.
   // - `filterEntriesForActor` chiu trach nhiem viewport/visibility: loc
@@ -154,6 +181,15 @@ export async function AppShell({
       ]),
     ).values(),
   );
+  const brandHref = publicPortalHost
+    ? actor?.partner_account
+      ? "/partner"
+      : "/viec-lam"
+    : actor?.worker_account
+      ? "/worker/profile"
+      : actor?.partner_account
+        ? "/partner"
+        : "/dashboard";
 
   return (
     <div className="flex min-h-full flex-1 flex-col">
@@ -164,16 +200,17 @@ export async function AppShell({
 
           {/* Logo HR Partner */}
           <Link
-            href={
-              actor?.worker_account
-                ? "/worker/profile"
-                : actor?.partner_account
-                  ? "/partner"
-                  : "/dashboard"
-            }
+            href={brandHref}
             className="inline-flex items-center gap-2 text-sm font-semibold tracking-tight text-[var(--navy)] focus:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 rounded-full py-0.5"
           >
-            <Image src="/brand/hrpartner-logo.png" alt="HR Partner" width={2166} height={1706} className="h-9 w-auto" />
+            <Image
+              src="/brand/hrpartner-logo.png"
+              alt="HR Partner"
+              width={2166}
+              height={1706}
+              unoptimized={publicPortalHost}
+              className="h-9 w-auto"
+            />
             <span>HR Partner</span>
           </Link>
 
@@ -190,14 +227,14 @@ export async function AppShell({
           ) : null}
 
           {/* Personal job-application notifications (scoped to current actor) */}
-          {actor?.worker_account
+          {publicPortalHost || actor?.worker_account
             ? null
             : recruitmentPostsEnabled && actor !== null && !actor.partner_account ? (
                 <ApplicationNotificationsControl />
               ) : null}
 
           {/* Session control — login/logout UX (route/RPC van la authority) */}
-          <UserSessionControl />
+          {publicPortalHost ? <UserSessionControl publicPortalHost /> : <UserSessionControl />}
 
           {/* Desktop theme selector — mobile dùng footer trong drawer. */}
           <div className="hidden md:block">

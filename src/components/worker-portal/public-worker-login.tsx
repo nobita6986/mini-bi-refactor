@@ -1,14 +1,45 @@
+import { Suspense } from "react";
 import Image from "next/image";
 import Link from "next/link";
-import { notFound, redirect } from "next/navigation";
+import { notFound } from "next/navigation";
 import { ArrowLeft } from "lucide-react";
 
-import { LoginForm } from "@/components/auth/login-form";
-import { resolveWorkerPortalSession } from "@/lib/worker-portal/session-context";
+import { LoginGate } from "@/components/auth/login-gate";
+import type { LoginMode } from "@/components/auth/login-form";
+import { isWorkerPortalEnabled } from "@/lib/worker-portal/feature-flags";
 
-export async function PublicWorkerLogin() {
-  if (process.env.WORKER_PORTAL_ENABLED !== "true") notFound();
-  if ((await resolveWorkerPortalSession()).ok) redirect("/worker/profile");
+export function PublicWorkerLogin({
+  allowedModes,
+  workerPortalEnabled,
+  partnerPortalEnabled,
+  workerAttendanceEnabled = false,
+}: {
+  allowedModes?: ReadonlyArray<LoginMode>;
+  workerPortalEnabled?: boolean;
+  partnerPortalEnabled?: boolean;
+  workerAttendanceEnabled?: boolean;
+} = {}) {
+  const resolvedWorkerEnabled =
+    workerPortalEnabled ?? isWorkerPortalEnabled(process.env.WORKER_PORTAL_ENABLED);
+  const resolvedPartnerEnabled =
+    partnerPortalEnabled ?? process.env.DIRECT_ENTRY_API_ENABLED === "true";
+
+  if (!resolvedWorkerEnabled && !resolvedPartnerEnabled) notFound();
+
+  const modes: readonly LoginMode[] =
+    allowedModes && allowedModes.length > 0
+      ? allowedModes
+      : [
+          ...(resolvedWorkerEnabled ? (["worker"] as const) : []),
+          ...(resolvedPartnerEnabled ? (["partner"] as const) : []),
+        ];
+
+  const subtitle =
+    resolvedWorkerEnabled && resolvedPartnerEnabled
+      ? "Đăng nhập tài khoản Người lao động (12 số CCCD) hoặc Đối tác Vendor/CTV."
+      : resolvedWorkerEnabled
+        ? "Đăng nhập bằng 12 số CCCD để xem hồ sơ, lịch sử làm việc và chấm công."
+        : "Đăng nhập bằng Mã Vendor/CTV để truy cập cổng đối tác.";
 
   return (
     <main className="flex min-h-full flex-1 flex-col items-center justify-center p-4">
@@ -23,16 +54,21 @@ export async function PublicWorkerLogin() {
             className="h-9 w-auto"
           />
           <span className="inline-flex items-center rounded-md bg-[var(--selected-bg)] px-2.5 py-0.5 text-[11px] font-medium uppercase tracking-wider text-primary">
-            HR Partner · Cổng Người lao động
+            HR Partner · Cổng Việc làm HRP
           </span>
         </div>
         <h1 className="mt-3 mb-1 text-2xl font-semibold tracking-tight text-[var(--navy)]">
           Đăng nhập
         </h1>
-        <p className="mb-6 text-sm text-muted">
-          Đăng nhập bằng 12 số CCCD để xem hồ sơ, lịch sử làm việc và chấm công.
-        </p>
-        <LoginForm destination="/worker/profile" workerOnly />
+        <p className="mb-6 text-sm text-muted">{subtitle}</p>
+        <Suspense fallback={<p className="text-sm text-muted">Đang tải…</p>}>
+          <LoginGate
+            allowedModes={modes}
+            workerPortalEnabled={resolvedWorkerEnabled}
+            workerAttendanceEnabled={workerAttendanceEnabled}
+            publicPortalHost
+          />
+        </Suspense>
         <div className="mt-5 border-t border-border/60 pt-4">
           <Link
             href="/viec-lam"

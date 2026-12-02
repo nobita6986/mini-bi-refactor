@@ -1258,3 +1258,198 @@ test("actor-context-repository maps worker RPCs fail-closed and never logs raw C
   }
   assert.equal(logged.join("\n").includes(secretCccd), false);
 });
+
+test("hostScope enforces public-jobs vs bi isolation across login, session, and route wiring", async () => {
+  const partnerActor = {
+    ...actor,
+    capabilities: [],
+    scopes: [{ kind: "own", reference: actor.app_user_id, valid_from: "0001-01-01", valid_to: null }],
+    partner_account: {
+      partner_account_id: "33333333-3333-4333-8333-333333333333",
+      partner_kind: "VENDOR",
+      vendor_id: "VND_ALPHA",
+      collaborator_id: null,
+      partner_id: "VND_ALPHA",
+      partner_display_name: "Vendor Alpha",
+      partner_active: true,
+      canonical_code: "vnd_alpha",
+      username: "vnd_alpha",
+      account_state: "ACTIVE",
+      activated_at: "2026-11-28T09:00:00.000Z",
+      must_change_password: false,
+      password_changed_at: null,
+    },
+  };
+  const workerActor = {
+    ...actor,
+    capabilities: [],
+    scopes: [{ kind: "own", reference: actor.app_user_id, valid_from: "0001-01-01", valid_to: null }],
+    worker_account: {
+      worker_account_id: "44444444-4444-4444-8444-444444444444",
+      cccd_masked: "********1234",
+      cccd_last4: "1234",
+      account_state: "ACTIVE",
+      activated_at: "2026-12-01T00:00:00Z",
+      must_change_password: false,
+      password_changed_at: null,
+      verified_episode_count: 1,
+    },
+  };
+
+  // 1) public-jobs rejects HRP mode before Auth and rejects partner mode when partnerPortalEnabled !== true
+  let preAuthClientCalls = 0;
+  for (const payload of [
+    credentials,
+    { ...credentials, login_mode: "hrp" },
+    { email: "vnd_alpha", password: "secret", login_mode: "partner" },
+  ]) {
+    const res = await createAuthLoginResponse(request("/api/auth/login", payload), {
+      ...baseDependencies(),
+      hostScope: "public-jobs",
+      workerPortalEnabled: true,
+      partnerPortalEnabled: false,
+      createClient: async () => {
+        preAuthClientCalls += 1;
+        return successClient();
+      },
+    });
+    assert.equal(res.status, 403);
+    assert.equal((await res.json()).code, "AUTH_LOGIN_MODE_MISMATCH");
+  }
+  assert.equal(preAuthClientCalls, 0);
+
+  // 2) public-jobs allows partner login when partnerPortalEnabled === true
+  const publicPartnerRes = await createAuthLoginResponse(
+    request("/api/auth/login", { email: "vnd_alpha", password: "secret", login_mode: "partner" }),
+    {
+      ...baseDependencies(),
+      hostScope: "public-jobs",
+      partnerPortalEnabled: true,
+      createClient: async () => successClient(),
+      resolveActor: async () => ({ ok: true, actor: partnerActor }),
+    },
+  );
+  assert.equal(publicPartnerRes.status, 200);
+
+  // 3) public-jobs signs out and rejects an HRP actor even if resolved in partner mode
+  let publicHrpSignOuts = 0;
+  const publicHrpActorRes = await createAuthLoginResponse(
+    request("/api/auth/login", { email: "vnd_alpha", password: "secret", login_mode: "partner" }),
+    {
+      ...baseDependencies(),
+      hostScope: "public-jobs",
+      partnerPortalEnabled: true,
+      createClient: async () =>
+        successClient({
+          signOut: async (opts) => {
+            assert.deepEqual(opts, { scope: "local" });
+            publicHrpSignOuts += 1;
+            return { error: null };
+          },
+        }),
+      resolveActor: async () => ({ ok: true, actor }),
+    },
+  );
+  assert.equal(publicHrpActorRes.status, 403);
+  assert.equal((await publicHrpActorRes.json()).code, "AUTH_LOGIN_MODE_MISMATCH");
+  assert.equal(publicHrpSignOuts, 1);
+
+  // 4) bi rejects worker login_mode before Auth and signs out worker_account actors if resolved
+  let biPreAuthCalls = 0;
+  const biWorkerModeRes = await createAuthLoginResponse(
+    request("/api/auth/login", { email: "001095001234", password: "secret", login_mode: "worker" }),
+    {
+      ...baseDependencies(),
+      hostScope: "bi",
+      workerPortalEnabled: true,
+      createClient: async () => {
+        biPreAuthCalls += 1;
+        return successClient();
+      },
+    },
+  );
+  assert.equal(biWorkerModeRes.status, 403);
+  assert.equal((await biWorkerModeRes.json()).code, "AUTH_LOGIN_MODE_MISMATCH");
+  assert.equal(biPreAuthCalls, 0);
+
+  let biWorkerSignOuts = 0;
+  const biWorkerActorRes = await createAuthLoginResponse(
+    request("/api/auth/login", { email: "user@example.com", password: "secret", login_mode: "hrp" }),
+    {
+      ...baseDependencies(),
+      hostScope: "bi",
+      createClient: async () =>
+        successClient({
+          signOut: async (opts) => {
+            assert.deepEqual(opts, { scope: "local" });
+            biWorkerSignOuts += 1;
+            return { error: null };
+          },
+        }),
+      resolveActor: async () => ({ ok: true, actor: workerActor }),
+    },
+  );
+  assert.equal(biWorkerActorRes.status, 403);
+  assert.equal((await biWorkerActorRes.json()).code, "AUTH_LOGIN_MODE_MISMATCH");
+  assert.equal(biWorkerSignOuts, 1);
+
+  // 5) bi allows both HRP and Partner logins
+  const biHrpRes = await createAuthLoginResponse(
+    request("/api/auth/login", { email: "user@example.com", password: "secret", login_mode: "hrp" }),
+    {
+      ...baseDependencies(),
+      hostScope: "bi",
+      createClient: async () => successClient(),
+    },
+  );
+  assert.equal(biHrpRes.status, 200);
+
+  const biPartnerRes = await createAuthLoginResponse(
+    request("/api/auth/login", { email: "vnd_alpha", password: "secret", login_mode: "partner" }),
+    {
+      ...baseDependencies(),
+      hostScope: "bi",
+      createClient: async () => successClient(),
+      resolveActor: async () => ({ ok: true, actor: partnerActor }),
+    },
+  );
+  assert.equal(biPartnerRes.status, 200);
+
+  // 6) Session hostScope rejects HRP on public-jobs and worker on bi with 403 ACCOUNT_NOT_AVAILABLE
+  const pubSessionHrp = await createAuthSessionResponse(
+    async () => ({ actor: { ok: true, actor } }),
+    { hostScope: "public-jobs" },
+  );
+  assert.equal(pubSessionHrp.status, 403);
+  assert.deepEqual(await pubSessionHrp.json(), { ok: false, code: "ACCOUNT_NOT_AVAILABLE" });
+
+  const biSessionWorker = await createAuthSessionResponse(
+    async () => ({ actor: { ok: true, actor: workerActor } }),
+    { hostScope: "bi" },
+  );
+  assert.equal(biSessionWorker.status, 403);
+  assert.deepEqual(await biSessionWorker.json(), { ok: false, code: "ACCOUNT_NOT_AVAILABLE" });
+
+  assert.equal(
+    (await createAuthSessionResponse(async () => ({ actor: { ok: true, actor: partnerActor } }), { hostScope: "public-jobs" })).status,
+    200,
+  );
+  assert.equal(
+    (await createAuthSessionResponse(async () => ({ actor: { ok: true, actor: workerActor } }), { hostScope: "public-jobs" })).status,
+    200,
+  );
+  assert.equal(
+    (await createAuthSessionResponse(async () => ({ actor: { ok: true, actor: partnerActor } }), { hostScope: "bi" })).status,
+    200,
+  );
+
+  // 7) Route compositions wire resolvePortalHostRole -> hostScope & partnerPortalEnabled
+  const loginRouteSrc = readFileSync(new URL("../../app/api/auth/login/route.ts", import.meta.url), "utf8");
+  assert.match(loginRouteSrc, /resolvePortalHostRole/);
+  assert.match(loginRouteSrc, /hostScope/);
+  assert.match(loginRouteSrc, /partnerPortalEnabled:\s*process\.env\.DIRECT_ENTRY_API_ENABLED === "true"/);
+
+  const sessionRouteSrc = readFileSync(new URL("../../app/api/auth/session/route.ts", import.meta.url), "utf8");
+  assert.match(sessionRouteSrc, /resolvePortalHostRole/);
+  assert.match(sessionRouteSrc, /hostScope/);
+});

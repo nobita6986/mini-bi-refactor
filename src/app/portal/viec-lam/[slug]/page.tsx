@@ -1,7 +1,7 @@
 import { cache } from "react";
 import { notFound, permanentRedirect } from "next/navigation";
 import { getPublicJob } from "@/lib/portal/jobs-reader";
-import { PUBLIC_JOB_ORIGIN } from "@/lib/portal/host";
+import { resolveCanonicalPublicJobOrigin } from "@/lib/portal/host";
 import { resolveSafeWorkerApplicant } from "@/lib/portal/worker-nav";
 import { JobDetailStandalonePopup } from "@/components/portal/job-detail-modal";
 
@@ -65,7 +65,7 @@ export default async function JobDetail({ params }: PageProps<"/portal/viec-lam/
         addressCountry: "VN",
       },
     },
-    url: PUBLIC_JOB_ORIGIN + "/viec-lam/" + j.public_slug,
+    url: resolveCanonicalPublicJobOrigin() + "/viec-lam/" + j.public_slug,
   };
   return (
     <main className="jobs-detail-popup-page">
