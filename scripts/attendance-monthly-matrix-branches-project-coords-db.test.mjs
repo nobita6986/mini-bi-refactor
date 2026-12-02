@@ -388,7 +388,7 @@ test("Migration 20261103120000 upgrades untouched Stage 1 default to 5 slots and
     await callAsServiceRole(
       db,
       `select public.attendance_create_slot_policy_admin(
-        $1::uuid, $2::uuid, '2026-12-01'::date,
+        $1::uuid, $2::uuid, (clock_timestamp() at time zone 'Asia/Ho_Chi_Minh')::date,
         '07:45', 10, 10, '11:45', 10, 10, '13:15', 10, 10, '17:15', 10, 10,
         1, $3::uuid, $4::text
       ) as data`,
