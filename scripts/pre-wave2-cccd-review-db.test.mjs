@@ -1,11 +1,15 @@
 import assert from "node:assert/strict";
+import { readFile, readdir } from "node:fs/promises";
+import path from "node:path";
 import test from "node:test";
+import { PGlite } from "@electric-sql/pglite";
 
 import {
   CCCD_REVIEW_MANUAL_RESOLUTION_MIGRATION_NAME,
   CCCD_REVIEW_MANUAL_RESOLUTION_RPC_SIGNATURE,
   PRE_WAVE2_CCCD_REVIEW_MIGRATION_NAME,
   PRE_WAVE2_CCCD_REVIEW_RPC_SIGNATURES,
+  migrationSqlForTransaction,
 } from "./lib/migration-validation.mjs";
 import {
   ACTORS,
@@ -1065,5 +1069,459 @@ test("Hồ sơ thiếu & Lịch sử chỉnh sửa NLĐ: enforces Recruiter view
     ),
     "Legacy revisions should remain searchable by their recorded before/after identity values",
   );
+});
+
+test("Migration #278 hoisted authority preserves exact parity, ACLs, filters, pagination, masking, documents, and revocation across all actor types", async () => {
+  const perfMigration = "20261202100000_perf_cccd_review_queue_hoist_authority.sql";
+  const migDir = path.resolve("supabase/migrations");
+  const allNames = (await readdir(migDir))
+    .filter((f) => f.endsWith(".sql") && f <= perfMigration)
+    .sort();
+  assert.ok(allNames.includes(perfMigration), `Expected migration ${perfMigration}`);
+
+  const pgDb = new PGlite();
+  await pgDb.exec(
+    "create role anon; create role authenticated; create role service_role;" +
+      " create schema auth; create table auth.users (id uuid primary key, email text);",
+  );
+  for (const name of allNames) {
+    const sql = await readFile(path.join(migDir, name), "utf8");
+    await pgDb.exec(migrationSqlForTransaction(sql));
+  }
+
+  // 1. Verify RPC metadata & strict service_role-only ACLs
+  const { rows: [procMeta] } = await pgDb.query(
+    `select p.prosecdef,
+            p.provolatile,
+            p.proconfig,
+            pg_catalog.has_function_privilege('service_role', p.oid, 'EXECUTE') as svc_exec,
+            pg_catalog.has_function_privilege('public', p.oid, 'EXECUTE') as pub_exec,
+            pg_catalog.has_function_privilege('anon', p.oid, 'EXECUTE') as anon_exec,
+            pg_catalog.has_function_privilege('authenticated', p.oid, 'EXECUTE') as auth_exec
+       from pg_catalog.pg_proc p
+      where p.oid = 'public.direct_entry_list_cccd_review_queue(uuid, uuid, text, integer, integer)'::pg_catalog.regprocedure`,
+  );
+  assert.equal(procMeta.prosecdef, true);
+  assert.equal(procMeta.provolatile, "s");
+  assert.deepEqual(procMeta.proconfig, ["search_path=pg_catalog, public"]);
+  assert.equal(procMeta.svc_exec, true);
+  assert.equal(procMeta.pub_exec, false);
+  assert.equal(procMeta.anon_exec, false);
+  assert.equal(procMeta.auth_exec, false);
+
+  const id = (g, n) => `97${String(g).padStart(2, "0")}0000-0000-4000-8000-${String(n).padStart(12, "0")}`;
+  const TEAM_ALPHA = id(1, 1);
+  const TEAM_BETA = id(1, 2);
+  const TEAM_INACTIVE = id(1, 3);
+  const { rows: [vendorTeamRow] } = await pgDb.query("select public.direct_entry_system_vendor_team_id() as team_id");
+  const TEAM_VENDOR = vendorTeamRow.team_id;
+
+  const PRJ_PM = "perf_cccd_prj_pm";
+  const PRJ_OTHER = "perf_cccd_prj_other";
+  const VENDOR_278 = "vendor_278";
+  const REC_ADMIN = id(2, 1);
+  const REC_TL = id(2, 2);
+  const REC_PM = id(2, 3);
+  const REC_CREATOR = id(2, 4);
+  const REC_VENDOR = id(2, 5);
+  const REC_INACTIVE = id(2, 6);
+
+  const ACTORS_278 = {
+    fullAdmin: { auth: id(3, 1), app: id(4, 1), email: "adm278@hrp.test" },
+    teamLeader: { auth: id(3, 2), app: id(4, 2), email: "tl278@hrp.test" },
+    projectManager: { auth: id(3, 3), app: id(4, 3), email: "pm278@hrp.test" },
+    creator: { auth: id(3, 4), app: id(4, 4), email: "cre278@hrp.test" },
+    privEditAll: { auth: id(3, 5), app: id(4, 5), email: "peall278@hrp.test" },
+    privEditOwn: { auth: id(3, 6), app: id(4, 6), email: "peown278@hrp.test" },
+    privEditTeam: { auth: id(3, 7), app: id(4, 7), email: "peteam278@hrp.test" },
+    reviewAll: { auth: id(3, 8), app: id(4, 8), email: "revall278@hrp.test" },
+    reviewTeam: { auth: id(3, 9), app: id(4, 9), email: "revteam278@hrp.test" },
+    unauthorized: { auth: id(3, 10), app: id(4, 10), email: "unauth278@hrp.test" },
+    unmanaged: { auth: id(3, 11), app: id(4, 11), email: "unman278@hrp.test" },
+    disabled: { auth: id(3, 12), app: id(4, 12), email: "dis278@hrp.test" },
+    revoked: { auth: id(3, 13), app: id(4, 13), email: "revk278@hrp.test" },
+  };
+
+  await pgDb.query(
+    `insert into public.teams (team_id, code, display_name, active, version) values
+       ($1::uuid, 'PERF_TA', 'Team Alpha', true, 1),
+       ($2::uuid, 'PERF_TB', 'Team Beta', true, 1),
+       ($3::uuid, 'PERF_TI', 'Team Inactive', true, 1)`,
+    [TEAM_ALPHA, TEAM_BETA, TEAM_INACTIVE],
+  );
+  await pgDb.query(
+    `insert into public.direct_entry_projects (project_id, display_name, active, version) values
+       ($1, 'Dự án PM', true, 1),
+       ($2, 'Dự án Khác', true, 1)`,
+    [PRJ_PM, PRJ_OTHER],
+  );
+  await pgDb.query(
+    `insert into public.vendors (vendor_id, display_name, active, version)
+     values ($1, 'Vendor 278', true, 1)`,
+    [VENDOR_278],
+  );
+
+  for (const [k, a] of Object.entries(ACTORS_278)) {
+    await pgDb.query("insert into auth.users (id, email) values ($1::uuid, $2)", [a.auth, a.email]);
+    await pgDb.query(
+      `insert into public.direct_entry_app_users (app_user_id, auth_subject, enabled, authz_managed, display_name, version)
+       values ($1::uuid, $2::uuid, $3, $4, $5, 1)`,
+      [a.app, a.auth, k !== "disabled", k !== "unmanaged", `Actor ${k}`],
+    );
+  }
+
+  for (const [rid, teamId, prov, name, code, appUser] of [
+    [REC_ADMIN, TEAM_ALPHA, "hrp", "Rec Admin", "PR_ADM", ACTORS_278.fullAdmin.app],
+    [REC_TL, TEAM_ALPHA, "hrp", "Rec TL", "PR_TL", ACTORS_278.teamLeader.app],
+    [REC_PM, TEAM_BETA, "hrp", "Rec PM", "PR_PM", ACTORS_278.projectManager.app],
+    [REC_CREATOR, TEAM_BETA, "hrp", "Rec Creator", "PR_CRE", ACTORS_278.creator.app],
+    [REC_VENDOR, TEAM_VENDOR, "vendor", "Rec Vendor", "PR_VND", null],
+    [REC_INACTIVE, TEAM_INACTIVE, "hrp", "Rec Inactive", "PR_INA", null],
+  ]) {
+    await pgDb.query(
+      `insert into public.recruiters (recruiter_id, display_name, personnel_code, personnel_position, active)
+       values ($1::uuid, $2, $3, 'STAFF', true)`,
+      [rid, name, code],
+    );
+    await pgDb.query(
+      `insert into public.recruiter_provider_memberships (recruiter_id, provider_type, vendor_id, valid_from, is_current)
+       values ($1::uuid, $2, $3, '2020-01-01', true)`,
+      [rid, prov, prov === "vendor" ? VENDOR_278 : null],
+    );
+    if (prov !== "vendor") {
+      await pgDb.query(
+        `insert into public.recruiter_team_memberships (recruiter_id, team_id, valid_from, is_current)
+         values ($1::uuid, $2::uuid, '2020-01-01', true)`,
+        [rid, teamId],
+      );
+    }
+    if (appUser) {
+      await pgDb.query(
+        `insert into public.direct_entry_app_user_recruiter_links
+           (app_user_id, recruiter_id, verified, valid_from, is_current)
+         values ($1::uuid, $2::uuid, true, '2020-01-01', true)`,
+        [appUser, rid],
+      );
+    }
+  }
+
+  // Team Leader & Project Manager assignments
+  await pgDb.query(
+    `insert into public.direct_entry_team_leader_assignments
+       (team_id, leader_app_user_id, leader_recruiter_id, valid_from, is_current)
+     values ($1::uuid, $2::uuid, $3::uuid, '2020-01-01', true)`,
+    [TEAM_ALPHA, ACTORS_278.teamLeader.app, REC_TL],
+  );
+  await pgDb.query(
+    `insert into public.direct_entry_project_manager_assignments
+       (project_id, manager_recruiter_id, valid_from, is_current)
+     values ($1, $2::uuid, '2020-01-01', true)`,
+    [PRJ_PM, REC_PM],
+  );
+
+  const { rows: [sysAdminGrp] } = await pgDb.query(
+    "select group_id from public.authz_user_groups where code = 'SYSTEM_ADMIN' and active",
+  );
+  const { rows: [dept] } = await pgDb.query(
+    "select department_id from public.organization_departments where is_active = true limit 1",
+  );
+
+  const GRP = {
+    creator: id(5, 1),
+    reviewTeamBeta: id(5, 7),
+  };
+  await pgDb.query(
+    `insert into public.authz_user_groups
+       (group_id, code, name, description, department_id, team_id, is_system_admin, active)
+     values
+       ($1::uuid, 'C278_CRE', 'Creator 278', 'Creator', $3::uuid, null, false, true),
+       ($2::uuid, 'C278_RVTB', 'Review TB', 'Review TB', $3::uuid, $4::uuid, false, true)`,
+    [GRP.creator, GRP.reviewTeamBeta, dept.department_id, TEAM_BETA],
+  );
+  await pgDb.query(
+    `insert into public.authz_user_group_capabilities (group_id, capability, started_at, reason) values
+       ($1::uuid, 'entry_own', '2020-01-01T00:00:00Z', 'c278'),
+       ($2::uuid, 'change_review', '2020-01-01T00:00:00Z', 'c278')`,
+    [GRP.creator, GRP.reviewTeamBeta],
+  );
+  await pgDb.query(
+    `insert into public.authz_user_group_members (group_id, app_user_id, started_at, reason) values
+       ($1::uuid, $2::uuid, '2020-01-01T00:00:00Z', 'admin'),
+       ($3::uuid, $4::uuid, '2020-01-01T00:00:00Z', 'creator'),
+       ($3::uuid, $5::uuid, '2020-01-01T00:00:00Z', 'pm own'),
+       ($6::uuid, $7::uuid, '2020-01-01T00:00:00Z', 'rev tb'),
+       ($3::uuid, $7::uuid, '2020-01-01T00:00:00Z', 'rev tb creator'),
+       ($6::uuid, $8::uuid, '2020-01-01T00:00:00Z', 'revoked target')`,
+    [
+      sysAdminGrp.group_id, ACTORS_278.fullAdmin.app,
+      GRP.creator, ACTORS_278.creator.app, ACTORS_278.projectManager.app,
+      GRP.reviewTeamBeta, ACTORS_278.reviewTeam.app,
+      ACTORS_278.revoked.app,
+    ],
+  );
+
+  // Seed entries covering all 6 statuses, teams (Alpha, Beta, Inactive, Vendor), projects (PM, Other),
+  // creators (creator, privEditOwn, reviewTeam, fullAdmin), plus deleted & voided rows.
+  const entriesSpec = [
+    { n: 1, subBy: ACTORS_278.fullAdmin.app, rec: REC_TL, team: TEAM_ALPHA, prov: "hrp", prj: PRJ_PM, status: "MISMATCH", nid: "079095001101", qid: "079095009901", hasDoc: true },
+    { n: 2, subBy: ACTORS_278.creator.app, rec: REC_CREATOR, team: TEAM_BETA, prov: "hrp", prj: PRJ_OTHER, status: "QR_UNREADABLE", nid: "079095001102", qid: null },
+    { n: 3, subBy: ACTORS_278.privEditOwn.app, rec: REC_TL, team: TEAM_ALPHA, prov: "hrp", prj: PRJ_OTHER, status: "PENDING", nid: "079095001103", qid: null },
+    { n: 4, subBy: ACTORS_278.reviewTeam.app, rec: REC_CREATOR, team: TEAM_BETA, prov: "hrp", prj: PRJ_PM, status: "MATCHED_INITIAL", nid: "079095001104", qid: "079095001104" },
+    { n: 5, subBy: ACTORS_278.creator.app, rec: REC_VENDOR, team: TEAM_VENDOR, prov: "vendor", prj: PRJ_OTHER, status: "RESOLVED_FROM_QR", nid: "079095001105", qid: "079095001105" },
+    { n: 6, subBy: ACTORS_278.fullAdmin.app, rec: REC_INACTIVE, team: TEAM_INACTIVE, prov: "hrp", prj: PRJ_OTHER, status: "RESOLVED_EDITED_CCCD", nid: "079095001106", qid: "079095009906" },
+    { n: 7, subBy: ACTORS_278.fullAdmin.app, rec: REC_TL, team: TEAM_ALPHA, prov: "hrp", prj: PRJ_PM, status: "MISMATCH", nid: "079095001107", qid: "079095009907", deleted: true },
+    { n: 8, subBy: ACTORS_278.fullAdmin.app, rec: REC_TL, team: TEAM_ALPHA, prov: "hrp", prj: PRJ_PM, status: "MISMATCH", nid: "079095001108", qid: "079095009908", voided: true },
+  ];
+
+  await pgDb.query("begin");
+  for (const spec of entriesSpec) {
+    const subId = spec.deleted ? id(6, 1) : id(6, spec.n);
+    const candId = id(7, spec.n);
+    const entryId = id(8, spec.n);
+    const stamp = `2026-11-2${spec.n}T10:00:00Z`;
+    if (!spec.deleted) {
+      await pgDb.query(
+        `insert into public.direct_entry_submissions (submission_id, created_by_user_id, state)
+         values ($1::uuid, $2::uuid, 'DRAFT')`,
+        [subId, spec.subBy],
+      );
+    }
+    await pgDb.query(`insert into public.direct_entry_candidates (candidate_id) values ($1::uuid)`, [candId]);
+    await pgDb.query(
+      `insert into public.direct_entries (
+         entry_id, submission_id, candidate_id, created_by_user_id, project_id,
+         first_work_date, employee_code, worker_details, recruiter_id, team_id,
+         provider_type, vendor_id, labor_type, deleted_at, voided_at, voided_by_user_id
+       ) values (
+         $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5,
+         '2026-11-01', $6, $7::jsonb, $8::uuid, $9::uuid,
+         $10, $11, 'TEMPORARY', $12::timestamptz, $13::timestamptz, $14::uuid
+       )`,
+      [
+        entryId,
+        subId,
+        candId,
+        spec.subBy,
+        spec.prj,
+        `hrp-2026-27800${spec.n}`,
+        JSON.stringify({
+          display_name: `Worker 278 #${spec.n}`,
+          date_of_birth: { state: "omitted" },
+          gender: { state: "omitted" },
+          address: { state: "omitted" },
+          phone: { state: "omitted" },
+          national_id: { state: "provided", value: spec.nid },
+          national_id_issued_at: { state: "omitted" },
+          national_id_issued_place: { state: "omitted" },
+        }),
+        spec.rec,
+        spec.team,
+        spec.prov,
+        spec.prov === "vendor" ? VENDOR_278 : null,
+        spec.deleted ? stamp : null,
+        spec.voided ? stamp : null,
+        spec.voided ? spec.subBy : null,
+      ],
+    );
+    await pgDb.query(
+      `insert into public.direct_entry_cccd_reconciliations (
+         entry_id, candidate_id, status, entered_national_id, qr_national_id, updated_at
+       ) values ($1::uuid, $2::uuid, $3, $4, $5, $6::timestamptz)`,
+      [entryId, candId, spec.status, spec.nid, spec.qid, stamp],
+    );
+    if (spec.hasDoc) {
+      const docId = id(9, spec.n);
+      const sha = "c".repeat(64);
+      await pgDb.query(
+        `insert into public.direct_entry_document_versions (
+           document_id, candidate_id, document_type, version, idempotency_key,
+           checksum_sha256, size_bytes, mime_type, storage_key, upload_status,
+           scan_status, attempts, created_by_user_id
+         ) values (
+           $1::uuid, $2::uuid, 'CCCD_FRONT', 1, 'doc278-1',
+           $3, 1024, 'image/jpeg', $4, 'READY',
+           'CLEAN', 1, $5::uuid
+         )`,
+        [docId, candId, sha, `p1.6/${candId}/CCCD_FRONT/1/${docId}`, spec.subBy],
+      );
+      await pgDb.query(
+        `insert into public.direct_entry_document_events (
+           document_id, version, idempotency_key, upload_status, scan_status, attempts, validation_status
+         ) values ($1::uuid, 1, 'ev278-1', 'READY', 'CLEAN', 1, 'VALIDATED')`,
+        [docId],
+      );
+      await pgDb.query(
+        `insert into public.direct_entry_cccd_qr_extractions (
+           entry_id, candidate_id, document_id, document_type, document_version,
+           checksum_sha256, status, reconciliation_status, candidate_data, completed_at, created_by_user_id
+         ) values ($1::uuid, $2::uuid, $3::uuid, 'CCCD_FRONT', 1, $4, 'SUCCEEDED', 'MISMATCH', $5::jsonb, $6::timestamptz, $7::uuid)`,
+        [entryId, candId, docId, sha, JSON.stringify(QR_CANDIDATE_MISMATCH), stamp, spec.subBy],
+      );
+    }
+  }
+  await pgDb.query("commit");
+  await pgDb.query("update public.teams set active = false where team_id = $1::uuid", [TEAM_INACTIVE]);
+
+  const callQueue = async (actor, status = "NEEDS_REVIEW", page = 1, pageSize = 25) => {
+    const { rows } = await pgDb.query(
+      "select public.direct_entry_list_cccd_review_queue($1::uuid, $2::uuid, $3::text, $4::integer, $5::integer) as data",
+      [actor.auth, actor.app, status, page, pageSize],
+    );
+    return rows[0].data;
+  };
+
+  // 2. Unauthorized / unmanaged / disabled fail closed with 42501
+  for (const denied of [ACTORS_278.unauthorized, ACTORS_278.unmanaged, ACTORS_278.disabled]) {
+    await assert.rejects(callQueue(denied, "ALL", 1, 25), (err) => err?.code === "42501");
+  }
+
+  // 3. All 6 status filters + counts + pagination (page 1, deep page, empty page) + masking + documents
+  const adminAll = await callQueue(ACTORS_278.fullAdmin, "ALL", 1, 25);
+  assert.equal(adminAll.total_items, 6, "deleted and voided rows must be excluded");
+  assert.deepEqual(adminAll.counts, {
+    needs_review: 2,
+    mismatch: 1,
+    qr_unreadable: 1,
+    pending: 1,
+    resolved: 3,
+    all: 6,
+  });
+
+  for (const [filter, expectedTotal] of [
+    ["NEEDS_REVIEW", 2],
+    ["MISMATCH", 1],
+    ["QR_UNREADABLE", 1],
+    ["PENDING", 1],
+    ["RESOLVED", 3],
+    ["ALL", 6],
+  ]) {
+    const res = await callQueue(ACTORS_278.fullAdmin, filter, 1, 25);
+    assert.equal(res.total_items, expectedTotal, `total_items for filter ${filter}`);
+    assert.equal(res.items.length, expectedTotal, `items length for filter ${filter}`);
+  }
+
+  const p1 = await callQueue(ACTORS_278.fullAdmin, "ALL", 1, 2);
+  assert.equal(p1.items.length, 2);
+  assert.equal(p1.has_more, true);
+  assert.equal(p1.total_items, 6);
+  // Entry #1 (MISMATCH) sorts first and includes masking + documents
+  assert.equal(p1.items[0].entry_id, id(8, 1));
+  assert.equal(p1.items[0].entered_national_id_masked, "••••••••1101");
+  assert.equal(p1.items[0].qr_national_id_masked, "••••••••9901");
+  assert.equal(p1.items[0].documents.length, 1);
+  assert.equal(p1.items[0].documents[0].document_type, "CCCD_FRONT");
+  assert.equal(p1.items[0].documents[0].qr_status, "SUCCEEDED");
+
+  const p3 = await callQueue(ACTORS_278.fullAdmin, "ALL", 3, 2);
+  assert.equal(p3.items.length, 2);
+  assert.equal(p3.has_more, false);
+
+  const pEmpty = await callQueue(ACTORS_278.fullAdmin, "ALL", 10, 2);
+  assert.equal(pEmpty.items.length, 0);
+  assert.equal(pEmpty.has_more, false);
+  assert.equal(pEmpty.total_items, 6);
+
+  // Vendor team masking in output JSON
+  const vendorItem = adminAll.items.find((i) => i.entry_id === id(8, 5));
+  assert.equal(vendorItem.team_id, null);
+  assert.equal(vendorItem.team_display, "Không áp dụng");
+
+  // 4. Direct parity of actor_authority against direct_entry__internal_resolve_cccd_review_authority
+  const assertParityFor = async (actor, isAdmin, tlTeamId) => {
+    const queue = await callQueue(actor, "ALL", 1, 100);
+    const { rows: expectedRows } = await pgDb.query(
+      `select e.entry_id,
+              public.direct_entry__internal_resolve_cccd_review_authority(
+                $1::uuid, $2::uuid, e.created_by_user_id, e.team_id, e.project_id, $3::boolean, $4::uuid
+              ) as expected_authority
+         from public.direct_entry_cccd_reconciliations r
+         join public.direct_entries e on e.entry_id = r.entry_id
+        where e.deleted_at is null and e.voided_at is null`,
+      [actor.auth, actor.app, isAdmin, tlTeamId],
+    );
+    const expectedMap = new Map(
+      expectedRows.filter((r) => r.expected_authority !== null).map((r) => [r.entry_id, r.expected_authority]),
+    );
+    assert.equal(queue.total_items, expectedMap.size, `total_items parity for ${actor.email}`);
+    assert.equal(queue.items.length, expectedMap.size, `items count parity for ${actor.email}`);
+    for (const item of queue.items) {
+      assert.equal(
+        item.actor_authority,
+        expectedMap.get(item.entry_id),
+        `actor_authority parity for ${actor.email} on ${item.entry_id}`,
+      );
+    }
+  };
+
+  for (const [actor, isAdmin, tlTeamId] of [
+    [ACTORS_278.fullAdmin, true, null],
+    [ACTORS_278.projectManager, false, null],
+    [ACTORS_278.teamLeader, false, TEAM_ALPHA],
+    [ACTORS_278.creator, false, null],
+    [ACTORS_278.reviewTeam, false, null],
+  ]) {
+    await assertParityFor(actor, isAdmin, tlTeamId);
+  }
+
+  // Verify specific precedence & boundary cases
+  const tlQueue = await callQueue(ACTORS_278.teamLeader, "ALL", 1, 25);
+  assert.deepEqual(tlQueue.items.map((i) => i.entry_id).sort(), [id(8, 1), id(8, 3)]);
+  assert.ok(tlQueue.items.every((i) => i.actor_authority === "team_leader"));
+
+  const revTeamQueue = await callQueue(ACTORS_278.reviewTeam, "ALL", 1, 25);
+  const revTeamAuthByEntry = Object.fromEntries(revTeamQueue.items.map((i) => [i.entry_id, i.actor_authority]));
+  assert.deepEqual(revTeamAuthByEntry, {
+    [id(8, 2)]: "team",
+    [id(8, 4)]: "creator_own",
+  });
+
+  // Also test entry_privileged_edit (ALL, OWN, CONTEXT_TEAM + inactive/__system_vendor__ exclusions)
+  // and change_review @ ALL parity via direct_entry_authz__internal_resolve_effective_grants override.
+  const { rows: [origResolveFn] } = await pgDb.query(
+    "select pg_catalog.pg_get_functiondef('public.direct_entry_authz__internal_resolve_effective_grants(uuid)'::pg_catalog.regprocedure) as fn_def",
+  );
+  try {
+    await pgDb.query(
+      `create or replace function public.direct_entry_authz__internal_resolve_effective_grants(p_app_user_id uuid)
+       returns jsonb language sql stable security definer set search_path = pg_catalog, public as $fn$
+         select case
+           when p_app_user_id = '${ACTORS_278.privEditAll.app}'::uuid then
+             '[{"capability":"entry_privileged_edit","scope_kind":"ALL","scope_id":null}]'::jsonb
+           when p_app_user_id = '${ACTORS_278.privEditOwn.app}'::uuid then
+             '[{"capability":"entry_privileged_edit","scope_kind":"OWN","scope_id":null}]'::jsonb
+           when p_app_user_id = '${ACTORS_278.privEditTeam.app}'::uuid then
+             '[{"capability":"entry_privileged_edit","scope_kind":"CONTEXT_TEAM","scope_id":"${TEAM_ALPHA}"},{"capability":"entry_privileged_edit","scope_kind":"CONTEXT_TEAM","scope_id":"${TEAM_INACTIVE}"},{"capability":"entry_privileged_edit","scope_kind":"CONTEXT_TEAM","scope_id":"${TEAM_VENDOR}"}]'::jsonb
+           when p_app_user_id = '${ACTORS_278.reviewAll.app}'::uuid then
+             '[{"capability":"change_review","scope_kind":"ALL","scope_id":null}]'::jsonb
+           else '[]'::jsonb
+         end
+       $fn$`,
+    );
+    for (const actor of [ACTORS_278.privEditAll, ACTORS_278.privEditOwn, ACTORS_278.privEditTeam, ACTORS_278.reviewAll]) {
+      await assertParityFor(actor, false, null);
+    }
+    const privTeamQueue = await callQueue(ACTORS_278.privEditTeam, "ALL", 1, 25);
+    assert.deepEqual(
+      privTeamQueue.items.map((i) => i.entry_id).sort(),
+      [id(8, 1), id(8, 3)],
+      "inactive and __system_vendor__ team grants must be excluded",
+    );
+    assert.ok(privTeamQueue.items.every((i) => i.actor_authority === "privileged_team"));
+  } finally {
+    await pgDb.query(origResolveFn.fn_def);
+  }
+
+  // 5. Revoked grant immediately denies with 42501
+  const beforeRevoke = await callQueue(ACTORS_278.revoked, "ALL", 1, 25);
+  assert.equal(beforeRevoke.total_items, 2);
+  await pgDb.query(
+    `update public.authz_user_group_members
+        set ended_at = clock_timestamp() - interval '1 minute',
+            ended_by_app_user_id = $2::uuid,
+            ended_reason = 'revoked in test'
+      where app_user_id = $1::uuid`,
+    [ACTORS_278.revoked.app, ACTORS_278.fullAdmin.app],
+  );
+  await assert.rejects(callQueue(ACTORS_278.revoked, "ALL", 1, 25), (err) => err?.code === "42501");
 });
 
