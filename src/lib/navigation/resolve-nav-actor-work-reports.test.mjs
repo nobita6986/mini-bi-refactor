@@ -133,6 +133,17 @@ function createHarness() {
         can_view_monthly_report: false,
       },
     }),
+    vendorFinanceAccessImpl: async () => ({
+      ok: true,
+      data: {
+        can_view: false,
+        can_record: false,
+        can_reconcile: false,
+        can_manage_project_assignments: false,
+      },
+    }),
+    salaryAdvanceAccessImpl: async () => ({ ok: true, data: { can_access: false } }),
+    changeRequestHistoricalImpl: async () => ({ hasHistoricalRequests: false }),
   };
 
   const registryCapability = loadTsModule("src/lib/navigation/registry-capability.ts", {
@@ -156,7 +167,7 @@ function createHarness() {
     "@/lib/navigation/registry-capability": registryCapability,
     "@/lib/auth/direct-entry-page-access": {
       EMPTY_CHANGE_REQUEST_HISTORICAL_PROBE: { hasHistoricalRequests: false },
-      probeHistoricalChangeRequestAccess: async () => ({ hasHistoricalRequests: false }),
+      probeHistoricalChangeRequestAccess: async (input) => state.changeRequestHistoricalImpl(input),
     },
     "@/lib/auth/direct-entry-session": {
       getDirectEntryActor: async () => state.actorResult,
@@ -185,20 +196,12 @@ function createHarness() {
     },
     "@/lib/salary-advance/salary-advance-repository": {
       createSalaryAdvanceRepository: () => ({
-        getActorAccess: async () => ({ ok: true, data: { can_access: false } }),
+        getActorAccess: async (input) => state.salaryAdvanceAccessImpl(input),
       }),
     },
     "@/lib/vendor-finance/vendor-finance-repository": {
       createVendorFinanceRepository: () => ({
-        getActorAccess: async () => ({
-          ok: true,
-          data: {
-            can_view: false,
-            can_record: false,
-            can_reconcile: false,
-            can_manage_project_assignments: false,
-          },
-        }),
+        getActorAccess: async (input) => state.vendorFinanceAccessImpl(input),
       }),
     },
     "@/lib/work-reports/assignment-repository": {
@@ -607,5 +610,83 @@ test("WP8D-2 R1 nav runtime: assignment probe errors/malformed responses fail cl
       state.assignmentAccessCalls.map((c) => c.app_user_id),
       [USER_A.app_user_id, USER_B.app_user_id, USER_A.app_user_id],
     );
+  });
+});
+
+test("resolveNavActorForAppShell runs independent probes concurrently via Promise.all and isolates probe errors", async () => {
+  const { state, navModule } = createHarness();
+  const started = [];
+  const gates = [];
+  const defer = (name, resultFn) => () =>
+    new Promise((resolve, reject) => {
+      started.push(name);
+      gates.push(() => {
+        try {
+          resolve(resultFn());
+        } catch (err) {
+          reject(err);
+        }
+      });
+    });
+
+  state.hasAssignmentAccessImpl = defer("assignment", () => ({ ok: true, data: false }));
+  state.hasActiveObligationsImpl = async () => {
+    started.push("obligations");
+    throw new Error("obligations boom");
+  };
+  state.vendorFinanceAccessImpl = defer("vfin", () => ({
+    ok: true,
+    data: {
+      can_view: true,
+      can_record: true,
+      can_reconcile: false,
+      can_manage_project_assignments: false,
+    },
+  }));
+  state.leaveAccessImpl = defer("leave", () => ({
+    ok: true,
+    data: { can_access: true, can_manage_config: false, can_view_monthly_report: true },
+  }));
+  state.salaryAdvanceAccessImpl = defer("salary", () => {
+    throw new Error("salary boom");
+  });
+  state.changeRequestHistoricalImpl = defer("changeReq", () => {
+    throw new Error("historical boom");
+  });
+
+  await withEnv({ WORK_REPORTS_API_ENABLED: "true", DIRECT_ENTRY_API_ENABLED: "true" }, async () => {
+    await runInRequest(async () => {
+      const pending = navModule.resolveNavActorForAppShell({
+        directEntryEnabled: true,
+        adminNavigationEnabled: true,
+      });
+
+      // Allow microtasks after resolveActorForRequest to reach all 5 top-level probes before any resolves.
+      for (let i = 0; i < 6 && started.length < 5; i += 1) {
+        await Promise.resolve();
+      }
+      assert.deepEqual(started, [
+        "assignment",
+        "vfin",
+        "leave",
+        "salary",
+        "changeReq",
+      ]);
+
+      for (const release of gates) release();
+      const projection = await pending;
+      assert.equal(started.includes("obligations"), true);
+      assert.equal(projection.hasWorkReportAssignmentAccess, undefined);
+      assert.equal(projection.hasWorkReportObligations, undefined);
+      assert.equal(projection.hasVendorFinanceAccess, true);
+      assert.equal(projection.hasVendorFinanceRecordAccess, true);
+      assert.equal(projection.hasVendorFinanceReconcileAccess, undefined);
+      assert.equal(projection.hasLeaveManagementAccess, true);
+      assert.equal(projection.hasLeaveAdminAccess, true);
+      assert.equal(projection.hasSalaryAdvanceAccess, undefined);
+      assert.equal(projection.hasHistoricalChangeRequests, undefined);
+      assert.equal("app_user_id" in projection, false);
+      assert.equal("auth_subject" in projection, false);
+    });
   });
 });
