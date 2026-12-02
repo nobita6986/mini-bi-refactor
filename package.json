@@ -16,7 +16,7 @@
     "test:server": "node --conditions=react-server --test src/lib/auth/auth-session-core.test.mjs src/lib/auth/supabase-cookie-adapter.test.mjs src/lib/auth/change-password-core.test.mjs src/lib/auth/change-password-surface.test.mjs src/components/auth/login.test.mjs src/lib/direct-entry/project-admin-contract.test.mjs src/lib/direct-entry/project-admin-repository.test.mjs src/lib/direct-entry/project-admin-api.test.mjs src/lib/direct-entry/project-operations-model.test.mjs src/components/direct-entry/project-operations.test.mjs src/lib/auth/auth-ui.test.mjs",
     "test:p3-w09a": "node --conditions=react-server --test src/lib/auth/change-password-core.test.mjs src/lib/auth/change-password-surface.test.mjs",
     "test:p3-w06b": "node --test src/app/page.test.mjs",
-    "test:public-jobs-portal": "node --experimental-strip-types --test src/lib/portal/public-jobs-portal.test.mjs",
+    "test:public-jobs-portal": "node --experimental-strip-types --test src/lib/portal/public-jobs-portal.test.mjs src/lib/portal/portal-seo-cutover.test.mjs",
     "test:public-job-applications": "node --experimental-strip-types --test src/lib/recruitment-posts/applications-export-xlsx.test.mjs src/lib/recruitment-posts/applications-api.test.mjs && node --test scripts/public-job-applications-db.test.mjs",
     "test:p3-1-w01a-capability-contract": "node --test scripts/p3-1-w01a-capability-contract.test.mjs",
     "test:p3-1-w01b-personnel": "node --conditions=react-server --test src/lib/direct-entry/personnel-catalog-api.test.mjs scripts/p3-1-w01b-personnel-catalog-db.test.mjs",
