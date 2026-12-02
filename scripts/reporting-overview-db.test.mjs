@@ -11,6 +11,7 @@
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { mkdtemp, readdir, rm } from "node:fs/promises";
 import net from "node:net";
 import os from "node:os";
@@ -43,17 +44,27 @@ function binary(name) {
   return result.error ? null : candidate;
 }
 
-function runBin(file, args, { ignoreOutput = false } = {}) {
+function runBin(file, args, { ignoreOutput = false, logFile = null } = {}) {
   const result = spawnSync(file, args, {
     encoding: "utf8",
     windowsHide: true,
     ...(ignoreOutput ? { stdio: "ignore" } : {}),
   });
-  assert.equal(
-    result.status,
-    0,
-    `${path.basename(file)} failed:\n${result.stderr || result.stdout}`,
-  );
+  if (result.status !== 0) {
+    let extraLog = "";
+    if (logFile) {
+      try {
+        extraLog = readFileSync(logFile, "utf8");
+      } catch {
+        // log file may not exist yet
+      }
+    }
+    assert.equal(
+      result.status,
+      0,
+      `${path.basename(file)} failed:\n${result.stderr || result.stdout || extraLog}`,
+    );
+  }
 }
 
 async function freePort() {
@@ -306,11 +317,22 @@ describe("Reporting Overview RPC (PG18 Integration)", () => {
     pgLog = path.join(tmpDir, "pg.log");
     port = await freePort();
 
-    runBin(initdb, ["-D", pgData, "-U", "postgres", "-A", "trust", "--encoding=UTF8"], { ignoreOutput: true });
+    runBin(initdb, ["-D", pgData, "-U", "postgres", "-A", "trust", "--encoding=UTF8", "--no-locale"], {
+      ignoreOutput: true,
+    });
     runBin(
       pgCtl,
-      ["-D", pgData, "-l", pgLog, "-o", `-p ${port} -h 127.0.0.1 -F`, "-w", "start"],
-      { ignoreOutput: true },
+      [
+        "-D",
+        pgData,
+        "-l",
+        pgLog,
+        "-w",
+        "-o",
+        `-F -h 127.0.0.1 -p ${port} ${process.platform === "win32" ? "" : '-k "" '}-c deadlock_timeout=100ms -c log_min_messages=warning`,
+        "start",
+      ],
+      { ignoreOutput: true, logFile: pgLog },
     );
     started = true;
 
