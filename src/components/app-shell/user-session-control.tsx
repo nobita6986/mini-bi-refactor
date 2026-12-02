@@ -21,9 +21,14 @@ import { getDefaultFormSaveUploadJobManager } from "@/lib/direct-entry/form-save
 
 type SessionState = "loading" | "auth" | "anon" | "unavailable";
 
-type SessionPartnerAccount = {
+export type SessionPartnerAccount = {
   partner_kind: "VENDOR" | "COLLABORATOR";
   must_change_password: boolean;
+};
+
+export type InitialSessionUser = {
+  display_name: string;
+  partner_account?: SessionPartnerAccount | null;
 };
 
 const linkClass =
@@ -53,26 +58,14 @@ export async function executeSessionLogout({
   return false;
 }
 
-/**
- * Strict projection of the session payload. A missing, non-string, untrimmed or
- * out-of-range display_name fails closed (null) so a stale name is never kept.
- */
-function readDisplayName(payload: unknown): string | null {
-  if (typeof payload !== "object" || payload === null) return null;
-  const actor = (payload as { actor?: unknown }).actor;
-  if (typeof actor !== "object" || actor === null) return null;
-  const name = (actor as { display_name?: unknown }).display_name;
+function normalizeDisplayName(name: unknown): string | null {
   if (typeof name !== "string") return null;
   if (name !== name.trim()) return null;
   if (name.length < 1 || name.length > 256) return null;
   return name;
 }
 
-function readPartnerAccount(payload: unknown): SessionPartnerAccount | null {
-  if (typeof payload !== "object" || payload === null) return null;
-  const actor = (payload as { actor?: unknown }).actor;
-  if (typeof actor !== "object" || actor === null) return null;
-  const raw = (actor as { partner_account?: unknown }).partner_account;
+function normalizePartnerAccount(raw: unknown): SessionPartnerAccount | null {
   if (typeof raw !== "object" || raw === null) return null;
   const partnerKind = (raw as { partner_kind?: unknown }).partner_kind;
   const mustChange = (raw as { must_change_password?: unknown }).must_change_password;
@@ -82,16 +75,66 @@ function readPartnerAccount(payload: unknown): SessionPartnerAccount | null {
   return { partner_kind: partnerKind, must_change_password: mustChange };
 }
 
-export function UserSessionControl() {
+/**
+ * Strict projection of the session payload. A missing, non-string, untrimmed or
+ * out-of-range display_name fails closed (null) so a stale name is never kept.
+ */
+function readDisplayName(payload: unknown): string | null {
+  if (typeof payload !== "object" || payload === null) return null;
+  const actor = (payload as { actor?: unknown }).actor;
+  if (typeof actor !== "object" || actor === null) return null;
+  return normalizeDisplayName((actor as { display_name?: unknown }).display_name);
+}
+
+function readPartnerAccount(payload: unknown): SessionPartnerAccount | null {
+  if (typeof payload !== "object" || payload === null) return null;
+  const actor = (payload as { actor?: unknown }).actor;
+  if (typeof actor !== "object" || actor === null) return null;
+  return normalizePartnerAccount((actor as { partner_account?: unknown }).partner_account);
+}
+
+export function resolveInitialSessionProjection(
+  initialSession?: InitialSessionUser | null,
+): {
+  state: SessionState;
+  displayName: string | null;
+  partnerAccount: SessionPartnerAccount | null;
+} {
+  const displayName = normalizeDisplayName(initialSession?.display_name);
+  if (displayName === null) {
+    return { state: "loading", displayName: null, partnerAccount: null };
+  }
+  return {
+    state: "auth",
+    displayName,
+    partnerAccount: normalizePartnerAccount(initialSession?.partner_account),
+  };
+}
+
+export function UserSessionControl({
+  initialSession = null,
+}: {
+  initialSession?: InitialSessionUser | null;
+} = {}) {
   const router = useRouter();
   const notify = useNotify();
-  const [state, setState] = useState<SessionState>("loading");
-  const [displayName, setDisplayName] = useState<string | null>(null);
-  const [partnerAccount, setPartnerAccount] = useState<SessionPartnerAccount | null>(null);
+  const initialProjection = resolveInitialSessionProjection(initialSession);
+  const ssrDisplayName = initialProjection.displayName;
+  const [fetchedState, setState] = useState<SessionState>("loading");
+  const [fetchedDisplayName, setDisplayName] = useState<string | null>(null);
+  const [fetchedPartnerAccount, setPartnerAccount] = useState<SessionPartnerAccount | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const state: SessionState = ssrDisplayName !== null ? "auth" : fetchedState;
+  const displayName = ssrDisplayName ?? fetchedDisplayName;
+  const partnerAccount = ssrDisplayName !== null ? initialProjection.partnerAccount : fetchedPartnerAccount;
+
   useEffect(() => {
+    if (ssrDisplayName !== null) {
+      return;
+    }
+
     let cancelled = false;
     void (async () => {
       try {
@@ -130,7 +173,7 @@ export function UserSessionControl() {
       }
     })();
     return () => { cancelled = true; };
-  }, []);
+  }, [ssrDisplayName]);
 
   async function logout() {
     if (busy) return;

@@ -50,7 +50,7 @@ registerHooks({
   },
 });
 
-const { executeSessionLogout } = await import("./user-session-control.tsx");
+const { executeSessionLogout, resolveInitialSessionProjection } = await import("./user-session-control.tsx");
 
 const source = readFileSync(
   new URL("./user-session-control.tsx", import.meta.url),
@@ -159,4 +159,45 @@ test("Partner Portal: user-session-control adapts menu links for partner_account
   assert.match(source, /href="\/partner\/change-password"/);
   assert.match(source, /Hồ sơ của tôi/);
   assert.doesNotMatch(source, /!partnerAccount\.must_change_password/);
+});
+
+test("SSR initialSession: renders authenticated projection when valid and fails closed to loading fallback when omitted/null/invalid", () => {
+  assert.deepEqual(
+    resolveInitialSessionProjection({ display_name: "Nguyễn Văn A", partner_account: null }),
+    { state: "auth", displayName: "Nguyễn Văn A", partnerAccount: null },
+  );
+  assert.deepEqual(
+    resolveInitialSessionProjection({
+      display_name: "Đối tác V1",
+      partner_account: { partner_kind: "VENDOR", must_change_password: true },
+    }),
+    {
+      state: "auth",
+      displayName: "Đối tác V1",
+      partnerAccount: { partner_kind: "VENDOR", must_change_password: true },
+    },
+  );
+  assert.deepEqual(
+    resolveInitialSessionProjection({
+      display_name: "Cộng tác viên",
+      partner_account: { partner_kind: "UNKNOWN_KIND", must_change_password: false },
+    }),
+    { state: "auth", displayName: "Cộng tác viên", partnerAccount: null },
+  );
+
+  for (const invalid of [
+    undefined,
+    null,
+    { display_name: "" },
+    { display_name: "  Chưa trim  " },
+    { display_name: "A".repeat(257) },
+  ]) {
+    assert.deepEqual(resolveInitialSessionProjection(invalid), {
+      state: "loading",
+      displayName: null,
+      partnerAccount: null,
+    });
+  }
+
+  assert.match(source, /if \(ssrDisplayName !== null\) \{\s*return;\s*\}/);
 });

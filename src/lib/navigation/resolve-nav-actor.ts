@@ -347,63 +347,73 @@ export const resolveNavActorForAppShell = cache(
         : {}),
       hasAttendanceDepartmentHeadAccess: hasActiveDepartmentHeadRole(actor.actor),
     };
-    if (process.env.WORK_REPORTS_API_ENABLED === "true") {
-      if (!workReportAssignmentPredicate(projection)) {
-        const assignmentAccess = await resolveWorkReportAssignmentAccessForRequest();
-        if (assignmentAccess.hasAssignmentAccess) {
+    const workReportsEnabled = process.env.WORK_REPORTS_API_ENABLED === "true";
+    const directEntryApiEnabled = process.env.DIRECT_ENTRY_API_ENABLED === "true";
+    const needAssignmentProbe = workReportsEnabled && !workReportAssignmentPredicate(projection);
+    const needObligationsProbe = workReportsEnabled && !workReportsNavPredicate(projection);
+
+    const [
+      workReportProbes,
+      vfinAccess,
+      leaveAccess,
+      salaryAdvanceAccess,
+      historical,
+    ] = await Promise.all([
+      (async () => {
+        const assignmentAccess = needAssignmentProbe
+          ? await resolveWorkReportAssignmentAccessForRequest()
+          : null;
+        if (assignmentAccess?.hasAssignmentAccess) {
           projection.hasWorkReportAssignmentAccess = true;
         }
+        // Short-circuit obligations if delegated assignment access already opened Work Reports.
+        const obligations =
+          needObligationsProbe && !workReportsNavPredicate(projection)
+            ? await resolveWorkReportObligationsAccessForRequest()
+            : null;
+        return { obligations };
+      })(),
+      directEntryApiEnabled && !vendorFinanceRecordNavPredicate(projection)
+        ? resolveVendorFinanceAccessForRequest()
+        : Promise.resolve(null),
+      directEntryApiEnabled && !leaveManagementNavPredicate(projection)
+        ? resolveLeaveManagementAccessForRequest()
+        : Promise.resolve(null),
+      directEntryApiEnabled && !salaryAdvanceNavPredicate(projection)
+        ? resolveSalaryAdvanceAccessForRequest()
+        : Promise.resolve(null),
+      input.directEntryEnabled && !changeRequestsNavPredicate(projection)
+        ? resolveChangeRequestHistoricalAccessForRequest().catch(
+            () => EMPTY_CHANGE_REQUEST_HISTORICAL_PROBE,
+          )
+        : Promise.resolve(null),
+    ]);
+
+    if (workReportProbes.obligations?.hasActiveObligations) {
+      projection.hasWorkReportObligations = true;
+    }
+    if (vfinAccess?.can_view) {
+      projection.hasVendorFinanceAccess = true;
+      if (vfinAccess.can_record) {
+        projection.hasVendorFinanceRecordAccess = true;
       }
-      if (!workReportsNavPredicate(projection)) {
-        const obligations = await resolveWorkReportObligationsAccessForRequest();
-        if (obligations.hasActiveObligations) {
-          projection.hasWorkReportObligations = true;
-        }
+      if (vfinAccess.can_reconcile) {
+        projection.hasVendorFinanceReconcileAccess = true;
       }
     }
-    if (
-      process.env.DIRECT_ENTRY_API_ENABLED === "true" &&
-      !vendorFinanceRecordNavPredicate(projection)
-    ) {
-      const vfinAccess = await resolveVendorFinanceAccessForRequest();
-      if (vfinAccess.can_view) {
-        projection.hasVendorFinanceAccess = true;
-        if (vfinAccess.can_record) {
-          projection.hasVendorFinanceRecordAccess = true;
-        }
-        if (vfinAccess.can_reconcile) {
-          projection.hasVendorFinanceReconcileAccess = true;
-        }
-      }
+    if (leaveAccess?.canAccess) {
+      projection.hasLeaveManagementAccess = true;
+      projection.hasLeaveAdminAccess =
+        leaveAccess.canManageConfig || leaveAccess.canViewMonthlyReport;
     }
-    if (
-      process.env.DIRECT_ENTRY_API_ENABLED === "true" &&
-      !leaveManagementNavPredicate(projection)
-    ) {
-      const leaveAccess = await resolveLeaveManagementAccessForRequest();
-      if (leaveAccess?.canAccess) {
-        projection.hasLeaveManagementAccess = true;
-        projection.hasLeaveAdminAccess =
-          leaveAccess.canManageConfig || leaveAccess.canViewMonthlyReport;
-      }
+    if (salaryAdvanceAccess?.canAccess) {
+      projection.hasSalaryAdvanceAccess = true;
     }
-    if (
-      process.env.DIRECT_ENTRY_API_ENABLED === "true" &&
-      !salaryAdvanceNavPredicate(projection)
-    ) {
-      const salaryAdvanceAccess = await resolveSalaryAdvanceAccessForRequest();
-      if (salaryAdvanceAccess?.canAccess) {
-        projection.hasSalaryAdvanceAccess = true;
-      }
-    }
-    if (input.directEntryEnabled && !changeRequestsNavPredicate(projection)) {
-      const historical = await resolveChangeRequestHistoricalAccessForRequest();
-      if (historical.hasHistoricalRequests) {
-        return {
-          ...projection,
-          hasHistoricalChangeRequests: true,
-        };
-      }
+    if (historical?.hasHistoricalRequests) {
+      return {
+        ...projection,
+        hasHistoricalChangeRequests: true,
+      };
     }
     return projection;
   },

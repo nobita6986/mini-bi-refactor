@@ -6,10 +6,10 @@ import { createServiceSupabaseClient } from "@/lib/supabase/server";
 import { applyDashboardDefaultDateParams } from "./p1-date-presets";
 import { parseReportingFilters } from "./p1-filter";
 import type { ReportingFilters } from "./p1-filter";
-import { resolvePriorPeriodComparisonForActor } from "./p1-period-comparison";
-import type { PeriodComparisonResult } from "./p1-period-comparison";
+import { derivePriorPeriodWindow, resolvePriorPeriodComparisonForActor } from "./p1-period-comparison";
+import type { PeriodComparisonResult, ScopedFactsRpcArgs, ScopedFactsRpcResult } from "./p1-period-comparison";
 import { resolveWorkforceOverviewForActor } from "./wf01-workforce-snapshot";
-import type { WorkforceOverviewResult } from "./wf01-workforce-snapshot";
+import type { WorkforceOverviewResult, WorkforceScopedRpcArgs, WorkforceScopedRpcResult } from "./wf01-workforce-snapshot";
 import { computeReporting, reportingQueryFailed } from "./p1-reporting";
 import type {
   ReportingData,
@@ -58,6 +58,13 @@ function logSafeError(prefix: string, error: unknown) {
   console.error("[" + prefix + "] query failed. code=" + safeCode);
 }
 
+export interface CutoverReportingFetchOptions {
+  referenceDate?: Date;
+  includeWorkforce?: boolean;
+  callScopedFactsRpc?: (args: ScopedFactsRpcArgs) => PromiseLike<ScopedFactsRpcResult>;
+  callWorkforceRpc?: (args: WorkforceScopedRpcArgs) => PromiseLike<WorkforceScopedRpcResult>;
+}
+
 /**
  * Main read-path entrypoint. `actor` is a mandatory input (the page resolves
  * it once via resolveActorForRequest and passes it server-side).
@@ -65,9 +72,17 @@ function logSafeError(prefix: string, error: unknown) {
 export async function fetchCutoverReporting(
   params: Record<string, string | string[] | undefined>,
   actor: DirectEntryActor,
+  options?: CutoverReportingFetchOptions,
 ): Promise<CutoverFetchResult> {
   try {
-    const sb = createServiceSupabaseClient();
+    const callScopedFactsRpc =
+      options?.callScopedFactsRpc ??
+      ((args: ScopedFactsRpcArgs) =>
+        createServiceSupabaseClient().rpc("direct_entry_reporting_scoped_facts", args));
+    const callWorkforceRpc =
+      options?.callWorkforceRpc ??
+      ((args: WorkforceScopedRpcArgs) =>
+        createServiceSupabaseClient().rpc("direct_entry_workforce_reporting_scoped", args));
 
     // Parse only business dimensions; this report is based on Direct Entry.
     // Default date filter on /dashboard is "Tháng này" (Asia/Ho_Chi_Minh) when URL has no explicit date or range=all.
@@ -77,12 +92,27 @@ export async function fetchCutoverReporting(
     const filters = parsed.filters;
     filters.source = undefined;
 
-    // Facts and audience remain gated together by the same DB-authoritative RPC.
-    const factsRes = await sb.rpc("direct_entry_reporting_scoped_facts", {
+    // Derive prior-period window purely from filters so both scoped_facts RPCs run in parallel;
+    // deltas remain gated on DB-authoritative audience parity after both resolve.
+    const comparisonRefDate = options?.referenceDate ?? new Date();
+    const priorWindow = derivePriorPeriodWindow(filters, comparisonRefDate);
+    const currentFactsPromise = callScopedFactsRpc({
       p_auth_subject: actor.auth_subject,
       p_app_user_id: actor.app_user_id,
       p_filters: filters,
     });
+    const priorFactsPromise = priorWindow.applicable
+      ? Promise.resolve(
+          callScopedFactsRpc({
+            p_auth_subject: actor.auth_subject,
+            p_app_user_id: actor.app_user_id,
+            p_filters: priorWindow.previousFilters,
+          }),
+        ).catch((error): ScopedFactsRpcResult => ({ data: null, error }))
+      : null;
+
+    // Facts and audience remain gated together by the same DB-authoritative RPC.
+    const factsRes = await currentFactsPromise;
     if (factsRes.error) {
       logSafeError("p3-w05a-facts", factsRes.error);
       return reportingQueryFailed();
@@ -111,19 +141,21 @@ export async function fetchCutoverReporting(
       return { ok: false, code: built.code, message: built.message, reconciliation: built.reconciliation };
     }
 
+    const includeWorkforce = options?.includeWorkforce !== false;
     const [comparison, workforce] = await Promise.all([
       resolvePriorPeriodComparisonForActor({
         actor,
         filters,
         currentTotal: built.data.recruitedTotal,
         expectedAudienceKind: audience.kind,
-        callScopedFactsRpc: (args) => sb.rpc("direct_entry_reporting_scoped_facts", args),
+        referenceDate: comparisonRefDate,
+        callScopedFactsRpc: priorFactsPromise ? () => priorFactsPromise : callScopedFactsRpc,
       }),
-      audience.kind === "all"
+      includeWorkforce && audience.kind === "all"
         ? resolveWorkforceOverviewForActor({
             actor,
             filters,
-            callWorkforceRpc: (args) => sb.rpc("direct_entry_workforce_reporting_scoped", args),
+            callWorkforceRpc,
           })
         : Promise.resolve(undefined),
     ]);
