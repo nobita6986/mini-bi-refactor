@@ -1405,7 +1405,7 @@ test("About and Contact portal pages render HRP Vietnam company profile, 5 servi
   const aboutHtml = renderToStaticMarkup(createElement(About));
   assert.match(aboutHtml, /HRP Việt Nam — Kết nối doanh nghiệp và người lao động/);
   assert.match(aboutHtml, /HRP Việt Nam – Kết nối doanh nghiệp và người lao động/);
-  assert.match(aboutHtml, /Sàn Việc Làm Miền Bắc/);
+  assert.match(aboutHtml, /Việc làm HRPartner/);
   assert.match(aboutHtml, /Cung ứng và cho thuê lại lao động thời vụ ngắn hạn, dài hạn/);
   assert.match(aboutHtml, /Dịch vụ gia công và kiểm tra, phân loại linh kiện điện tử/);
   assert.match(aboutHtml, /Dịch vụ giới thiệu lao động, việc làm/);

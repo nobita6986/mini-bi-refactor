@@ -1,3 +1,5 @@
+import { JOB_PORTAL_NAME } from "./brand";
+
 export const HRP_COMPANY_PROFILE = {
   legalName: "CÔNG TY TNHH HRP VIỆT NAM",
   englishName: "HRP VIET NAM COMPANY LIMITED",
@@ -54,9 +56,9 @@ export const HRP_ABOUT_SECTIONS = [
   },
   {
     id: "san-viec-lam-mien-bac",
-    title: "Sàn Việc Làm Miền Bắc",
+    title: JOB_PORTAL_NAME,
     paragraphs: [
-      "Sàn Việc Làm Miền Bắc là nền tảng kết nối tuyển dụng của HRP, giúp người lao động dễ dàng tìm kiếm các cơ hội việc làm rõ ràng, phù hợp tại khu vực phía Bắc. Thông tin tuyển dụng được trình bày trực quan, hỗ trợ người tìm việc xem chi tiết và gửi đơn ứng tuyển thuận tiện.",
+      `${JOB_PORTAL_NAME} là nền tảng kết nối tuyển dụng của HRP, giúp người lao động dễ dàng tìm kiếm các cơ hội việc làm rõ ràng, phù hợp tại khu vực phía Bắc. Thông tin tuyển dụng được trình bày trực quan, hỗ trợ người tìm việc xem chi tiết và gửi đơn ứng tuyển thuận tiện.`,
       "Đối với doanh nghiệp, nền tảng giúp công bố nhu cầu tuyển dụng, tiếp cận ứng viên và phối hợp với HRP trong quá trình tuyển chọn nhân sự. Đây là cầu nối số giữa doanh nghiệp, HRP và người lao động, hướng tới một thị trường tuyển dụng minh bạch, nhanh chóng và bền vững.",
       "HRP Việt Nam không chỉ cung cấp nhân lực mà còn mong muốn trở thành người bạn đồng hành tin cậy, giúp doanh nghiệp ổn định sản xuất và giúp người lao động tìm được công việc phù hợp.",
     ],

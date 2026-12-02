@@ -4,6 +4,7 @@ import {
   isIndexablePublicJobHost,
   resolveCanonicalPublicJobOrigin,
 } from "@/lib/portal/host";
+import { JOB_PORTAL_NAME } from "@/lib/portal/brand";
 import { getPublicWorkerNavContext } from "@/lib/portal/worker-nav";
 import { PortalHeader } from "@/components/portal/portal-header";
 import { FloatingContactActions } from "@/components/portal/floating-contact-actions";
@@ -17,7 +18,7 @@ export async function generateMetadata(): Promise<Metadata> {
   const indexable = isIndexablePublicJobHost(host);
   return {
     metadataBase: new URL(origin),
-    title: "Việc làm miền Bắc",
+    title: JOB_PORTAL_NAME,
     description: "Tìm việc làm tại các khu công nghiệp miền Bắc.",
     ...(indexable ? {} : { robots: { index: false, follow: false } }),
   };

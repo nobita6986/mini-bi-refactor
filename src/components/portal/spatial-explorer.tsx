@@ -10,6 +10,7 @@ import {
   useState,
   type ComponentType,
 } from "react";
+import { JOB_PORTAL_NAME } from "@/lib/portal/brand";
 import type {
   JobsQuery,
   PublicJob,
@@ -1009,7 +1010,7 @@ export function SpatialExplorer({
               className="h-9 w-auto shrink-0"
             />
             <span className="brand-text-wrap">
-              <span className="brand-title">Việc làm miền Bắc</span>
+              <span className="brand-title">{JOB_PORTAL_NAME}</span>
               <span className="brand-subtitle">
                 Bản đồ 3D Khu công nghiệp &amp; Nhà máy
               </span>
