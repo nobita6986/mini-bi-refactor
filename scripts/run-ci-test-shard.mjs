@@ -68,6 +68,7 @@ const POSTGRES_TEST_FILES = new Set([
   "scripts/worker-portal-phase1-db.test.mjs",
   "scripts/worker-attendance-dot2-db.test.mjs",
   "scripts/worker-portal-phase1-integration-db.test.mjs",
+  "scripts/reporting-overview-db.test.mjs",
 ]);
 // shortcut: weights come from the latest successful main CI run; refresh when shard times drift.
 const TEST_WEIGHTS = {

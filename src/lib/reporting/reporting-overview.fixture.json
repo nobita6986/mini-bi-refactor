@@ -1,0 +1,150 @@
+{
+  "ok": true,
+  "data": {
+    "meta": {
+      "as_of_date": "2026-11-25",
+      "from_date": "2026-11-01",
+      "to_date": "2026-11-25",
+      "is_period_filtered": true,
+      "provider": "all",
+      "audience_kind": "team",
+      "granted_scopes": ["team", "managed", "recruited"]
+    },
+    "kpi": {
+      "hired_in_period_count": 20,
+      "scope_counts": {
+        "all": null,
+        "team": 14,
+        "managed": 10,
+        "recruited": 8
+      },
+      "eligible_episode_total": 48,
+      "working_count": 36,
+      "waiting_count": 4,
+      "left_count": 8,
+      "unknown_count": 0,
+      "future_episode_count": 2,
+      "working_rate_pct": 75.0,
+      "retention_7d": {
+        "checkpoint_days": 7,
+        "cohort_episode_total": 42,
+        "matured_count": 35,
+        "immature_count": 7,
+        "retained_count": 28,
+        "exited_count": 7,
+        "rate_pct": 80.0
+      }
+    },
+    "period_balance": {
+      "applicable": true,
+      "reason": null,
+      "from_date": "2026-11-01",
+      "to_date": "2026-11-25",
+      "opening_as_of_date": "2026-10-31",
+      "closing_as_of_date": "2026-11-25",
+      "opening_eligible_total": 28,
+      "new_episode_total": 20,
+      "transition_inflow_total": 6,
+      "transition_outflow_total": 6,
+      "net_eligible_change": 20,
+      "closing_eligible_total": 48,
+      "by_status": {
+        "on": {
+          "opening_count": 22,
+          "new_episode_inflow_count": 14,
+          "transition_inflow_count": 3,
+          "outflow_count": 3,
+          "net_change": 14,
+          "closing_count": 36
+        },
+        "unconfirmed": {
+          "opening_count": 1,
+          "new_episode_inflow_count": 6,
+          "transition_inflow_count": 0,
+          "outflow_count": 3,
+          "net_change": 3,
+          "closing_count": 4
+        },
+        "off": {
+          "opening_count": 5,
+          "new_episode_inflow_count": 0,
+          "transition_inflow_count": 3,
+          "outflow_count": 0,
+          "net_change": 3,
+          "closing_count": 8
+        },
+        "unknown": {
+          "opening_count": 0,
+          "new_episode_inflow_count": 0,
+          "transition_inflow_count": 0,
+          "outflow_count": 0,
+          "net_change": 0,
+          "closing_count": 0
+        }
+      }
+    },
+    "hiring_pace": {
+      "total_hired": 20,
+      "period_days": 25,
+      "active_days_count": 4,
+      "avg_daily_count": 0.8,
+      "peak_daily_count": 7,
+      "peak_date": "2026-11-08",
+      "daily_series": [
+        { "date": "2026-11-03", "count": 4 },
+        { "date": "2026-11-08", "count": 7 },
+        { "date": "2026-11-15", "count": 5 },
+        { "date": "2026-11-21", "count": 4 }
+      ]
+    },
+    "breakdowns": {
+      "by_channel": [
+        { "key": "hrp_direct", "display": "HRP Trực tiếp", "count": 10, "share_pct": 50.0 },
+        { "key": "hrp_ctv", "display": "HRP CTV", "count": 6, "share_pct": 30.0 },
+        { "key": "vendor", "display": "Vendor", "count": 4, "share_pct": 20.0 }
+      ],
+      "by_project": [
+        { "project_id": "PRJ_ALPHA", "key": "prj_alpha", "display": "Dự án Alpha", "count": 12, "share_pct": 60.0 },
+        { "project_id": "PRJ_BETA", "key": "prj_beta", "display": "Dự án Beta", "count": 8, "share_pct": 40.0 }
+      ],
+      "by_team": [
+        {
+          "team_id": "10000000-0000-4000-8000-000000000011",
+          "key": "team_tuyen_dung_1",
+          "display": "Nhóm Tuyển dụng 1",
+          "active": true,
+          "count": 14,
+          "share_pct": 70.0
+        },
+        {
+          "team_id": null,
+          "key": "unknown",
+          "display": "Chưa phân nhóm / Không xác định",
+          "active": null,
+          "count": 6,
+          "share_pct": 30.0
+        }
+      ],
+      "by_recruiter": [
+        {
+          "recruiter_id": "20000000-0000-4000-8000-000000000021",
+          "key": "nguyen_van_a",
+          "display": "Nguyễn Văn A",
+          "count": 12,
+          "share_pct": 60.0
+        },
+        {
+          "recruiter_id": "20000000-0000-4000-8000-000000000022",
+          "key": "tran_thi_b",
+          "display": "Trần Thị B",
+          "count": 8,
+          "share_pct": 40.0
+        }
+      ],
+      "by_employment": [
+        { "key": "thời vụ", "display": "Thời vụ", "count": 14, "share_pct": 70.0 },
+        { "key": "chính thức", "display": "Chính thức", "count": 6, "share_pct": 30.0 }
+      ]
+    }
+  }
+}

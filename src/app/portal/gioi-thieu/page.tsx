@@ -4,12 +4,13 @@ import {
   HrpServicesSection,
   PortalInfoFooter,
 } from "@/components/portal/hrp-info-sections";
+import { JOB_PORTAL_NAME } from "@/lib/portal/brand";
 import { HRP_ABOUT_SECTIONS } from "@/lib/portal/company-profile";
 
 export const metadata: Metadata = {
   title: "Giới thiệu — HRP Việt Nam",
   description:
-    "Công ty TNHH HRP Việt Nam — cung ứng, tuyển dụng, đào tạo và quản lý nhân sự. Sàn Việc Làm Miền Bắc — nền tảng kết nối tuyển dụng.",
+    `Công ty TNHH HRP Việt Nam — cung ứng, tuyển dụng, đào tạo và quản lý nhân sự. ${JOB_PORTAL_NAME} — nền tảng kết nối tuyển dụng.`,
   alternates: { canonical: "/gioi-thieu" },
 };
 

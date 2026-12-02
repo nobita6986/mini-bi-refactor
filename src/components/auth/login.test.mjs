@@ -96,7 +96,7 @@ test("login page la server page mong + Suspense + truyen allowedModes cho BI & P
 
 test("public jobs host login uses LoginGate inside HR Partner card with dual Worker/Partner modes and notFound guard", () => {
   assert.match(page, /if \(isPublicJobHost\([\s\S]+?if \(!workerPortalEnabled && !partnerPortalEnabled\) \{\s*notFound\(\);\s*\}[\s\S]+?return \(\s*<PublicWorkerLogin/);
-  assert.match(publicWorkerLogin, /HR Partner · Cổng Việc làm HRP/);
+  assert.match(publicWorkerLogin, /\{JOB_PORTAL_NAME\}/);
   assert.match(publicWorkerLogin, /if \(!resolvedWorkerEnabled && !resolvedPartnerEnabled\) notFound\(\);/);
   assert.match(publicWorkerLogin, /<Suspense[\s\S]*?<LoginGate[\s\S]*?publicPortalHost/);
   assert.match(publicWorkerLogin, /href="\/viec-lam"/);

@@ -619,7 +619,7 @@ describe("Worker Portal route guards & PII/secret safety invariants", () => {
       }),
     );
     assert.match(navHtml, /\/brand\/hrpartner-logo\.png/);
-    assert.match(navHtml, /Việc làm miền Bắc/);
+    assert.match(navHtml, /Việc làm HRPartner/);
     assert.match(navHtml, /max-w-7xl/);
     assert.match(navHtml, /Nguyễn Thế Vũ/);
     assert.match(navHtml, /href="\/worker\/history"[\s\S]*?Lịch sử làm việc/);

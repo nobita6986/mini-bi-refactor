@@ -6,6 +6,7 @@ import { ArrowLeft } from "lucide-react";
 
 import { LoginGate } from "@/components/auth/login-gate";
 import type { LoginMode } from "@/components/auth/login-form";
+import { JOB_PORTAL_NAME } from "@/lib/portal/brand";
 import { isWorkerPortalEnabled } from "@/lib/worker-portal/feature-flags";
 
 export function PublicWorkerLogin({
@@ -54,7 +55,7 @@ export function PublicWorkerLogin({
             className="h-9 w-auto"
           />
           <span className="inline-flex items-center rounded-md bg-[var(--selected-bg)] px-2.5 py-0.5 text-[11px] font-medium uppercase tracking-wider text-primary">
-            HR Partner · Cổng Việc làm HRP
+            {JOB_PORTAL_NAME}
           </span>
         </div>
         <h1 className="mt-3 mb-1 text-2xl font-semibold tracking-tight text-[var(--navy)]">
@@ -75,7 +76,7 @@ export function PublicWorkerLogin({
             className="inline-flex items-center gap-1.5 text-sm font-medium text-muted transition hover:text-primary"
           >
             <ArrowLeft className="h-4 w-4" aria-hidden />
-            <span>Quay lại Việc làm miền Bắc</span>
+            <span>Quay lại {JOB_PORTAL_NAME}</span>
           </Link>
         </div>
       </div>

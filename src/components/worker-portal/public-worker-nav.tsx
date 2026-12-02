@@ -18,6 +18,7 @@ import {
 import { ThemeSelector } from "@/components/dashboard/theme-selector";
 import { Button } from "@/components/ui/button";
 import { getWorkerPortalTabs } from "@/components/worker-portal/worker-portal-shell";
+import { JOB_PORTAL_NAME } from "@/lib/portal/brand";
 import { useOptionalTheme } from "@/lib/theme/theme-provider";
 
 export type PublicWorkerMenuUser = {
@@ -83,7 +84,7 @@ export function PublicPortalBrand() {
         height={1706}
         className="h-9 w-auto"
       />
-      <span>Việc làm miền Bắc</span>
+      <span>{JOB_PORTAL_NAME}</span>
     </Link>
   );
 }
