@@ -696,3 +696,112 @@ test("change-password rejects initial worker/partner passwords and supports volu
   assert.equal(failMarkRes.status, 503);
   assert.deepEqual(await failMarkRes.json(), { ok: false, code: "AUTH_UNAVAILABLE" });
 });
+
+test("change-password hostScope isolates public-jobs (worker+partner) vs bi (hrp+partner)", async () => {
+  const hrpActor = {
+    auth_subject: SESSION_USER.id,
+    app_user_id: "22222222-2222-4222-8222-222222222222",
+    display_name: "HRP User",
+    enabled: true,
+    capabilities: ["entry_create"],
+    scopes: [{ kind: "own", reference: "22222222-2222-4222-8222-222222222222", valid_from: "0001-01-01", valid_to: null }],
+    self_recruiter_suggestion: null,
+    session: { provider: "supabase", verification: "getUser", authenticated_at: null },
+  };
+  const partnerActor = {
+    ...hrpActor,
+    capabilities: [],
+    partner_account: {
+      partner_account_id: "33333333-3333-4333-8333-333333333333",
+      partner_kind: "VENDOR",
+      vendor_id: "VND_01",
+      collaborator_id: null,
+      partner_id: "VND_01",
+      partner_display_name: "Vendor 01",
+      partner_active: true,
+      canonical_code: "vnd_01",
+      username: "vnd_01",
+      account_state: "ACTIVE",
+      activated_at: "2026-11-28T00:00:00.000Z",
+      must_change_password: false,
+      password_changed_at: null,
+    },
+  };
+  const workerActor = {
+    ...hrpActor,
+    capabilities: [],
+    worker_account: {
+      worker_account_id: "44444444-4444-4444-8444-444444444444",
+      cccd_masked: "********1234",
+      cccd_last4: "1234",
+      account_state: "ACTIVE",
+      activated_at: "2026-12-01T00:00:00Z",
+      must_change_password: false,
+      password_changed_at: null,
+      verified_episode_count: 1,
+    },
+  };
+
+  // HRP on public-jobs -> 403 ACCOUNT_NOT_AVAILABLE before re-auth/update
+  const { client: pubHrpClient, calls: pubHrpCalls } = clientRecorder();
+  const pubHrpRes = await createChangePasswordResponse(post(validPayload()), {
+    createClient: async () => pubHrpClient,
+    now: () => "2026-12-01T10:00:00.000Z",
+    hostScope: "public-jobs",
+    resolveActor: async () => ({ ok: true, actor: hrpActor }),
+  });
+  assert.equal(pubHrpRes.status, 403);
+  assert.deepEqual(await pubHrpRes.json(), { ok: false, code: "ACCOUNT_NOT_AVAILABLE" });
+  assert.equal(pubHrpCalls.signIn, 0);
+  assert.equal(pubHrpCalls.update, 0);
+
+  // Worker on bi -> 403 ACCOUNT_NOT_AVAILABLE before re-auth/update
+  const { client: biWorkerClient, calls: biWorkerCalls } = clientRecorder();
+  const biWorkerRes = await createChangePasswordResponse(post(validPayload()), {
+    createClient: async () => biWorkerClient,
+    now: () => "2026-12-01T10:00:00.000Z",
+    hostScope: "bi",
+    resolveActor: async () => ({ ok: true, actor: workerActor }),
+  });
+  assert.equal(biWorkerRes.status, 403);
+  assert.deepEqual(await biWorkerRes.json(), { ok: false, code: "ACCOUNT_NOT_AVAILABLE" });
+  assert.equal(biWorkerCalls.signIn, 0);
+  assert.equal(biWorkerCalls.update, 0);
+
+  // Partner succeeds on both public-jobs and bi
+  for (const hostScope of ["public-jobs", "bi"]) {
+    const res = await createChangePasswordResponse(post(validPayload()), {
+      createClient: async () => clientRecorder().client,
+      now: () => "2026-12-01T10:00:00.000Z",
+      hostScope,
+      resolveActor: async () => ({ ok: true, actor: partnerActor }),
+      markPartnerPasswordChanged: async () => ({ ok: true }),
+    });
+    assert.equal(res.status, 200, hostScope);
+  }
+
+  // Worker succeeds on public-jobs, HRP succeeds on bi
+  assert.equal(
+    (
+      await createChangePasswordResponse(post(validPayload()), {
+        createClient: async () => clientRecorder().client,
+        now: () => "2026-12-01T10:00:00.000Z",
+        hostScope: "public-jobs",
+        resolveActor: async () => ({ ok: true, actor: workerActor }),
+        markWorkerPasswordChanged: async () => ({ ok: true }),
+      })
+    ).status,
+    200,
+  );
+  assert.equal(
+    (
+      await createChangePasswordResponse(post(validPayload()), {
+        createClient: async () => clientRecorder().client,
+        now: () => "2026-12-01T10:00:00.000Z",
+        hostScope: "bi",
+        resolveActor: async () => ({ ok: true, actor: hrpActor }),
+      })
+    ).status,
+    200,
+  );
+});

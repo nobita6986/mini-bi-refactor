@@ -46,6 +46,15 @@ const EXPIRE_STALE_COOKIE_OPTIONS: CookieOptions = {
   sameSite: "lax",
 };
 
+function toHostOnlyCookieOptions(options: CookieOptions): CookieOptions {
+  if (!options || typeof options !== "object" || !Object.hasOwn(options, "domain")) {
+    return options;
+  }
+  const hostOnly = { ...options };
+  delete hostOnly.domain;
+  return hostOnly;
+}
+
 export function resolveSupabaseStorageKey(
   supabaseUrl?: string | null,
 ): string | null {
@@ -257,7 +266,7 @@ export function pruneStaleSupabaseCookies(
     storageKey,
   );
   for (const name of staleNames) {
-    cookieStore.set(name, "", { ...EXPIRE_STALE_COOKIE_OPTIONS });
+    cookieStore.set(name, "", toHostOnlyCookieOptions({ ...EXPIRE_STALE_COOKIE_OPTIONS }));
   }
   return staleNames;
 }
@@ -387,7 +396,7 @@ export function scopeAuthCookieStore(
     set: (name, value, cookieOptions) => {
       if (writeMode === "read-only") return;
       maybePruneStale();
-      cookieStore.set(name, value, cookieOptions);
+      cookieStore.set(name, value, toHostOnlyCookieOptions(cookieOptions));
     },
   };
 }

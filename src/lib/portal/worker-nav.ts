@@ -1,6 +1,9 @@
 import "server-only";
 
 import { headers } from "next/headers";
+import { getDirectEntryActor } from "../auth/direct-entry-session.ts";
+import type { ActorResolution } from "../auth/direct-entry-v2.ts";
+import { createDirectEntryActorRepository } from "../direct-entry/actor-context-repository.ts";
 import { createServiceSupabaseClient } from "../supabase/server.ts";
 import { isPublicWorkerAttendanceEnabled } from "../worker-attendance/route-deps.ts";
 import {
@@ -20,10 +23,18 @@ export type PublicWorkerNavUser = {
   displayName: string;
 };
 
+export type PublicPortalNavPartner = {
+  displayName: string;
+  partnerKind: "VENDOR" | "COLLABORATOR";
+};
+
 export type PublicWorkerNavContext = {
   workerLoginEnabled: boolean;
+  partnerLoginEnabled: boolean;
+  loginEnabled: boolean;
   attendanceEnabled: boolean;
   worker: PublicWorkerNavUser | null;
+  partner: PublicPortalNavPartner | null;
 };
 
 export type ServerWorkerApplyContact = SafeWorkerApplicant & {
@@ -34,11 +45,15 @@ export async function getPublicWorkerNavContext(options?: {
   host?: string | null;
   workerPortalEnabled?: string;
   workerAttendanceEnabled?: string;
+  partnerPortalEnabled?: string;
 }): Promise<PublicWorkerNavContext> {
   const host = options?.host !== undefined ? options.host : (await headers()).get("host");
   const workerLoginEnabled = isWorkerPortalEnabled(
     options?.workerPortalEnabled ?? process.env.WORKER_PORTAL_ENABLED,
   );
+  const partnerLoginEnabled =
+    (options?.partnerPortalEnabled ?? process.env.DIRECT_ENTRY_API_ENABLED) === "true";
+  const loginEnabled = workerLoginEnabled || partnerLoginEnabled;
   const attendanceEnabled =
     workerLoginEnabled &&
     (isWorkerAttendanceEnabled(
@@ -46,32 +61,45 @@ export async function getPublicWorkerNavContext(options?: {
     ) ||
       isPublicWorkerAttendanceEnabled(host));
 
-  if (!workerLoginEnabled) {
-    return {
-      workerLoginEnabled: false,
-      attendanceEnabled: false,
-      worker: null,
-    };
+  let worker: PublicWorkerNavUser | null = null;
+  if (workerLoginEnabled) {
+    const resolved = await resolveWorkerPortalSession({
+      enabledFlag: options?.workerPortalEnabled ?? process.env.WORKER_PORTAL_ENABLED,
+    }).catch(() => null);
+    if (resolved?.ok) {
+      worker = { displayName: resolved.worker.display_name };
+    }
   }
 
-  const resolved = await resolveWorkerPortalSession({
-    enabledFlag: options?.workerPortalEnabled ?? process.env.WORKER_PORTAL_ENABLED,
-  }).catch(() => null);
-
-  if (!resolved?.ok) {
-    return {
-      workerLoginEnabled: true,
-      attendanceEnabled,
-      worker: null,
-    };
+  let partner: PublicPortalNavPartner | null = null;
+  if (!worker && partnerLoginEnabled) {
+    const actorResult = await getDirectEntryActor(createDirectEntryActorRepository(), {
+      cookieWriteMode: "read-only",
+    }).catch(() => null);
+    const actor = actorResult?.actor.ok ? actorResult.actor.actor : null;
+    const pa = actor?.partner_account;
+    if (
+      actor &&
+      actor.enabled === true &&
+      !actor.worker_account &&
+      pa &&
+      pa.partner_active &&
+      (pa.account_state === "ACTIVE" || pa.account_state === "ACTIVE_MUST_CHANGE_PASSWORD")
+    ) {
+      partner = {
+        displayName: actor.display_name,
+        partnerKind: pa.partner_kind,
+      };
+    }
   }
 
   return {
-    workerLoginEnabled: true,
+    workerLoginEnabled,
+    partnerLoginEnabled,
+    loginEnabled,
     attendanceEnabled,
-    worker: {
-      displayName: resolved.worker.display_name,
-    },
+    worker,
+    partner,
   };
 }
 
@@ -141,6 +169,29 @@ export async function resolveServerWorkerApplyContact(): Promise<ServerWorkerApp
       rpcData: null,
     });
   }
+}
+
+export function resolvePortalAccessDeniedProps(input: {
+  publicPortalHost: boolean;
+  actor: ActorResolution | null;
+}): { homeHref: string; homeLabel: string } {
+  if (input.actor?.ok) {
+    if (input.actor.actor.partner_account) {
+      return {
+        homeHref:
+          input.actor.actor.partner_account.partner_kind === "VENDOR"
+            ? "/partner/recruitment"
+            : "/partner/profile",
+        homeLabel: "Về cổng đối tác",
+      };
+    }
+    if (input.actor.actor.worker_account) {
+      return { homeHref: "/worker/profile", homeLabel: "Về hồ sơ của tôi" };
+    }
+  }
+  return input.publicPortalHost
+    ? { homeHref: "/viec-lam", homeLabel: "Về Việc làm" }
+    : { homeHref: "/dashboard", homeLabel: "Về Dashboard" };
 }
 
 export async function resolveSafeWorkerApplicant(): Promise<SafeWorkerApplicant | null> {

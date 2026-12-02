@@ -12,19 +12,26 @@ import {
   resolveSafeAuthDestination,
   type PostLoginActorInput,
 } from "@/lib/auth/auth-ui";
-import { LoginForm } from "./login-form";
+import { LoginForm, type LoginMode } from "./login-form";
 
 export function LoginGate({
+  allowedModes,
   workerPortalEnabled = false,
   workerAttendanceEnabled = false,
+  publicPortalHost = false,
 }: {
+  allowedModes?: ReadonlyArray<LoginMode>;
   workerPortalEnabled?: boolean;
   workerAttendanceEnabled?: boolean;
+  publicPortalHost?: boolean;
 }) {
   const router = useRouter();
   const searchParams = useSearchParams();
   const rawNext = searchParams.get("next");
-  const fallbackDestination = resolveSafeAuthDestination(searchParams.get("next"));
+  const safeAuthDestination = resolveSafeAuthDestination(searchParams.get("next"));
+  const fallbackDestination = publicPortalHost
+    ? (allowedModes?.includes("worker") ? "/worker/profile" : "/partner")
+    : safeAuthDestination;
   const [state, setState] = useState<"loading" | "form" | "unavailable" | "error">("loading");
   const [unavailableCode, setUnavailableCode] = useState<"ACCOUNT_NOT_AVAILABLE" | "ACCOUNT_PENDING_ACTIVATION">("ACCOUNT_NOT_AVAILABLE");
   const [attempt, setAttempt] = useState(0);
@@ -50,6 +57,14 @@ export function LoginGate({
                 workerAttendanceEnabled,
               })
             : fallbackDestination;
+          if (
+            publicPortalHost &&
+            (destination === "/dashboard" || destination.startsWith("/direct-entry"))
+          ) {
+            setUnavailableCode("ACCOUNT_NOT_AVAILABLE");
+            setState("unavailable");
+            return;
+          }
           router.replace(destination);
           return;
         }
@@ -79,7 +94,7 @@ export function LoginGate({
       }
     })();
     return () => { cancelled = true; };
-  }, [fallbackDestination, rawNext, router, workerAttendanceEnabled]);
+  }, [fallbackDestination, publicPortalHost, rawNext, router, workerAttendanceEnabled]);
 
   useEffect(() => { return check(); }, [check, attempt]);
 
@@ -95,6 +110,8 @@ export function LoginGate({
       // 204 khong can phan hoi; noi dung session da bi server xoa khi tra ACCOUNT_NOT_AVAILABLE.
     } finally {
       setBusy(false);
+      setState("loading");
+      setAttempt((value) => value + 1);
       router.replace("/login");
       router.refresh();
     }
@@ -125,6 +142,7 @@ export function LoginGate({
     <LoginForm
       destination={fallbackDestination}
       rawNext={rawNext}
+      allowedModes={allowedModes}
       workerPortalEnabled={workerPortalEnabled}
       workerAttendanceEnabled={workerAttendanceEnabled}
     />

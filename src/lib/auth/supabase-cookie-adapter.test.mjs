@@ -288,3 +288,47 @@ test("Dockerfile, package.json, and smoke test configure finite 32 KB HTTP heade
   assert.match(pkg, /--max-http-header-size=32768/);
 });
 
+test("scopeAuthCookieStore and createSupabaseCookieAdapter strip domain so auth cookies stay host-only", () => {
+  const writes = [];
+  const store = {
+    getAll: () => [{ name: "sb-proj-auth-token.2", value: "orphan" }],
+    set: (name, value, options) => writes.push({ name, value, options }),
+  };
+  const callerOptions = {
+    path: "/",
+    httpOnly: true,
+    sameSite: "lax",
+    secure: true,
+    domain: ".hrpartner.vn",
+  };
+
+  const scoped = scopeAuthCookieStore(store, "read-write", {
+    storageKey: "sb-proj-auth-token",
+  });
+  scoped.set("sb-proj-auth-token", "session-val", callerOptions);
+
+  const adapter = createSupabaseCookieAdapter(store, {
+    storageKey: "sb-proj-auth-token",
+  });
+  adapter.setAll([
+    {
+      name: "sb-proj-auth-token.0",
+      value: "chunk-val",
+      options: { path: "/", httpOnly: true, domain: ".hrpvietnam.vn" },
+    },
+  ]);
+
+  assert.equal(callerOptions.domain, ".hrpartner.vn", "caller options object must not be mutated");
+  assert.ok(writes.length >= 2);
+  for (const write of writes) {
+    assert.equal(Object.hasOwn(write.options, "domain"), false, `${write.name} must not set domain`);
+  }
+  const tokenWrite = writes.find((w) => w.name === "sb-proj-auth-token");
+  assert.deepEqual(tokenWrite.options, {
+    path: "/",
+    httpOnly: true,
+    sameSite: "lax",
+    secure: true,
+  });
+});
+

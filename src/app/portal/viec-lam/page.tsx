@@ -55,9 +55,11 @@ export default async function JobsPage({
       mapSummary={result.mapSummary}
       initialFilters={filters}
       tileConfig={tileSettings()}
+      loginEnabled={workerNav.loginEnabled}
       workerLoginEnabled={workerNav.workerLoginEnabled}
       attendanceEnabled={workerNav.attendanceEnabled}
       worker={workerNav.worker}
+      partner={workerNav.partner}
       workerApplicant={workerApplicant}
     />
   );

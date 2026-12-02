@@ -1,3 +1,4 @@
+import { headers } from "next/headers";
 import { notFound, redirect } from "next/navigation";
 import { connection } from "next/server";
 
@@ -6,6 +7,8 @@ import { TemporaryUnavailable } from "@/components/auth/temporary-unavailable";
 import { PartnerProfileView } from "@/components/partner/partner-profile-view";
 import { resolveActorForRequest } from "@/lib/navigation/resolve-nav-actor";
 import { decidePartnerPortalPageAccess } from "@/lib/partner/portal-access";
+import { isPublicJobHost } from "@/lib/portal/host";
+import { resolvePortalAccessDeniedProps } from "@/lib/portal/worker-nav";
 
 export const dynamic = "force-dynamic";
 export const metadata = {
@@ -14,6 +17,10 @@ export const metadata = {
 
 export default async function PartnerProfilePage() {
   await connection();
+  const publicPortalHost = isPublicJobHost(
+    (await headers()).get("host"),
+    process.env.PUBLIC_JOBS_PREVIEW_HOST,
+  );
   const actor = await resolveActorForRequest().catch(() => null);
   const decision = decidePartnerPortalPageAccess({
     enabledFlag: process.env.DIRECT_ENTRY_API_ENABLED,
@@ -34,6 +41,6 @@ export default async function PartnerProfilePage() {
     case "ALLOW":
       return <PartnerProfileView />;
     case "PARTNER_FORBIDDEN":
-      return <AccessDenied />;
+      return <AccessDenied {...resolvePortalAccessDeniedProps({ publicPortalHost, actor })} />;
   }
 }

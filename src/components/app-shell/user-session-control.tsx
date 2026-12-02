@@ -82,12 +82,25 @@ function readPartnerAccount(payload: unknown): SessionPartnerAccount | null {
   return { partner_kind: partnerKind, must_change_password: mustChange };
 }
 
-export function UserSessionControl() {
+function readWorkerAccount(payload: unknown): boolean {
+  if (typeof payload !== "object" || payload === null) return false;
+  const actor = (payload as { actor?: unknown }).actor;
+  if (typeof actor !== "object" || actor === null) return false;
+  const raw = (actor as { worker_account?: unknown }).worker_account;
+  return typeof raw === "object" && raw !== null;
+}
+
+export function UserSessionControl({
+  publicPortalHost = false,
+}: {
+  publicPortalHost?: boolean;
+} = {}) {
   const router = useRouter();
   const notify = useNotify();
   const [state, setState] = useState<SessionState>("loading");
   const [displayName, setDisplayName] = useState<string | null>(null);
   const [partnerAccount, setPartnerAccount] = useState<SessionPartnerAccount | null>(null);
+  const [workerAccount, setWorkerAccount] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -111,21 +124,25 @@ export function UserSessionControl() {
           if (name === null) {
             setDisplayName(null);
             setPartnerAccount(null);
+            setWorkerAccount(false);
             setState("unavailable");
             return;
           }
           setDisplayName(name);
           setPartnerAccount(readPartnerAccount(payload));
+          setWorkerAccount(readWorkerAccount(payload));
           setState("auth");
           return;
         }
         setDisplayName(null);
         setPartnerAccount(null);
+        setWorkerAccount(false);
         setState(res.status === 401 ? "anon" : "unavailable");
       } catch {
         if (cancelled) return;
         setDisplayName(null);
         setPartnerAccount(null);
+        setWorkerAccount(false);
         setState("unavailable");
       }
     })();
@@ -183,13 +200,26 @@ export function UserSessionControl() {
                 </Link>
               </DropdownMenu.Item>
             </>
-          ) : (
+          ) : workerAccount ? (
+            <>
+              <DropdownMenu.Item asChild>
+                <Link href="/worker/profile" className={menuItemClass}>
+                  Hồ sơ của tôi
+                </Link>
+              </DropdownMenu.Item>
+              <DropdownMenu.Item asChild>
+                <Link href="/worker/account" className={menuItemClass}>
+                  Tài khoản
+                </Link>
+              </DropdownMenu.Item>
+            </>
+          ) : !publicPortalHost ? (
             <DropdownMenu.Item asChild>
               <Link href="/dashboard/account/password" className={menuItemClass}>
                 Đổi mật khẩu
               </Link>
             </DropdownMenu.Item>
-          )}
+          ) : null}
           <DropdownMenu.Item
             onSelect={(event) => {
               event.preventDefault();

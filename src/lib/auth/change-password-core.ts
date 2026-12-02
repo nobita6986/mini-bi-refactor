@@ -63,6 +63,7 @@ export type PasswordChangeClient = {
 export type PasswordChangeDeps = {
   createClient(): Promise<PasswordChangeClient>;
   now(): string;
+  hostScope?: "bi" | "public-jobs";
   workerOnly?: boolean;
   /** Optional resolver; if present, used only to ensure the session is bound to a known actor. */
   resolveActor?(input: {
@@ -279,6 +280,16 @@ export async function createChangePasswordResponse(
       resolvedActor = resolution.actor;
     }
     if (dependencies.workerOnly && !resolvedActor?.worker_account) {
+      return failure("ACCOUNT_NOT_AVAILABLE", 403);
+    }
+    if (
+      dependencies.hostScope === "public-jobs" &&
+      !resolvedActor?.worker_account &&
+      !resolvedActor?.partner_account
+    ) {
+      return failure("ACCOUNT_NOT_AVAILABLE", 403);
+    }
+    if (dependencies.hostScope === "bi" && resolvedActor?.worker_account) {
       return failure("ACCOUNT_NOT_AVAILABLE", 403);
     }
 

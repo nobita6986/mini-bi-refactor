@@ -75,6 +75,7 @@ test("resolvePostLoginDestination separates BI employees and partner accounts sa
     "/partner",
     "/partner/recruitment",
     "/partner/workers",
+    "/partner/finance",
     "/partner/profile",
     "/partner/change-password",
   ]);
@@ -126,6 +127,7 @@ test("resolvePostLoginDestination separates BI employees and partner accounts sa
   };
   assert.equal(resolvePostLoginDestination(activeVendor, null), "/partner/recruitment");
   assert.equal(resolvePostLoginDestination(activeVendor, "/partner/workers?page=2"), "/partner/workers");
+  assert.equal(resolvePostLoginDestination(activeVendor, "/partner/finance?month=2026-11"), "/partner/finance");
   assert.equal(resolvePostLoginDestination(activeVendor, "/partner/profile"), "/partner/profile");
   assert.equal(resolvePostLoginDestination(activeVendor, "/dashboard"), "/partner/recruitment");
 
@@ -143,6 +145,7 @@ test("resolvePostLoginDestination separates BI employees and partner accounts sa
   assert.equal(resolvePostLoginDestination(activeCollab, "/partner/profile?tab=1"), "/partner/profile");
   assert.equal(resolvePostLoginDestination(activeCollab, "/partner/recruitment"), "/partner/profile");
   assert.equal(resolvePostLoginDestination(activeCollab, "/partner/workers"), "/partner/profile");
+  assert.equal(resolvePostLoginDestination(activeCollab, "/partner/finance"), "/partner/profile");
   assert.equal(resolvePostLoginDestination(activeCollab, "/dashboard"), "/partner/profile");
   assert.equal(resolvePostLoginDestination(activeCollab, "/direct-entry"), "/partner/profile");
   assert.equal(resolvePostLoginDestination(activeCollab, "https://evil.example"), "/partner/profile");

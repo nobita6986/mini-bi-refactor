@@ -2,13 +2,13 @@ import "server-only";
 
 import { getDirectEntryActor } from "@/lib/auth/direct-entry-session";
 import { createDirectEntryActorRepository } from "@/lib/direct-entry/actor-context-repository";
-import { isPublicJobHost } from "@/lib/portal/host";
+import { resolvePortalHostRole } from "@/lib/portal/host";
 import { createWorkerAttendanceRepository } from "./repository";
 import { createWorkerAttendanceStorage } from "./storage";
 
 export function isPublicWorkerAttendanceEnabled(host: string | null) {
   return process.env.WORKER_ATTENDANCE_ENABLED === "true" &&
-    isPublicJobHost(host, process.env.PUBLIC_JOBS_PREVIEW_HOST);
+    resolvePortalHostRole(host) === "public-jobs";
 }
 
 export function workerAttendanceFlags(request: Request) {
