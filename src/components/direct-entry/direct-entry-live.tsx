@@ -2567,7 +2567,7 @@ export function DirectEntryLive() {
   );
 
   return (
-    <main className={styles.page}>
+    <main data-bi-page-frame="true" className={`${styles.page} !p-4 sm:!p-6`}>
       <header className={styles.header}>
         <div className={styles.headerMainRow}>
           <div className={styles.headerTitleGroup}>

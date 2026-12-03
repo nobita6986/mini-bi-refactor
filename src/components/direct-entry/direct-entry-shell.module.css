@@ -3,13 +3,7 @@
   width: min(100%, 1440px);
   min-width: 0;
   margin: 0 auto;
-  padding: 16px;
-}
-
-@media (min-width: 640px) {
-  .page {
-    padding: 24px;
-  }
+  padding: 24px;
 }
 
 .banner,
@@ -1088,6 +1082,10 @@
 }
 
 @media (max-width: 767px) {
+  .page {
+    padding: 16px 12px 24px;
+  }
+
   .header {
     align-items: stretch;
     flex-direction: column;
