@@ -117,13 +117,16 @@ export type VendorFinanceListBalanceDirection =
   | VendorFinanceBalanceDirection
   | "MULTI_LEDGER";
 export type VendorFinanceActiveFilter = "all" | "active" | "inactive";
-export type VendorFinanceBalanceFilter =
-  | "all"
-  | "payable"
-  | "advance"
-  | "nonzero"
-  | "uninitialized"
-  | "overdue";
+export const VENDOR_FINANCE_BALANCE_FILTERS = [
+  "all",
+  "payable",
+  "advance",
+  "nonzero",
+  "has_entries",
+  "uninitialized",
+  "overdue",
+] as const;
+export type VendorFinanceBalanceFilter = (typeof VENDOR_FINANCE_BALANCE_FILTERS)[number];
 
 export const VENDOR_FINANCE_PARTNER_KINDS = ["VENDOR", "COLLABORATOR"] as const;
 export type VendorFinancePartnerKind = (typeof VENDOR_FINANCE_PARTNER_KINDS)[number];
@@ -1335,14 +1338,8 @@ export function parseListVendorFinanceVendorsQuery(
   }
 
   const rawBalance = url.searchParams.get("balance_filter") ?? "all";
-  if (
-    rawBalance !== "all" &&
-    rawBalance !== "payable" &&
-    rawBalance !== "advance" &&
-    rawBalance !== "nonzero" &&
-    rawBalance !== "uninitialized" &&
-    rawBalance !== "overdue"
-  ) {
+  const balanceFilter = balanceFilterVal(rawBalance);
+  if (balanceFilter === null) {
     return { ok: false, code: "VENDOR_FINANCE_QUERY_INVALID" };
   }
 
@@ -1383,7 +1380,7 @@ export function parseListVendorFinanceVendorsQuery(
     value: {
       search: searchRes.search,
       active: rawActive,
-      balance_filter: rawBalance,
+      balance_filter: balanceFilter,
       project_id: projectRes.project_id,
       accountant_ref: accountantRes.accountant_ref,
       ledger_scope: scopeRes.ledger_scope,
@@ -1408,6 +1405,7 @@ export type ExportVendorFinanceVendorsQuery = {
   contract_type: VendorFinanceContractTypeFilter;
   partner_kind: VendorFinancePartnerKindFilter;
   tax_type: VendorFinanceTaxTypeFilter;
+  group_by?: VendorFinanceGroupBy;
   overdue_only: boolean;
 };
 
@@ -1421,6 +1419,7 @@ const EXPORT_VENDORS_QUERY_KEYS = [
   "contract_type",
   "partner_kind",
   "tax_type",
+  "group_by",
   "overdue_only",
 ] as const;
 
@@ -1451,14 +1450,8 @@ export function parseExportVendorFinanceVendorsQuery(
   }
 
   const rawBalance = url.searchParams.get("balance_filter") ?? "all";
-  if (
-    rawBalance !== "all" &&
-    rawBalance !== "payable" &&
-    rawBalance !== "advance" &&
-    rawBalance !== "nonzero" &&
-    rawBalance !== "uninitialized" &&
-    rawBalance !== "overdue"
-  ) {
+  const balanceFilter = balanceFilterVal(rawBalance);
+  if (balanceFilter === null) {
     return { ok: false, code: "VENDOR_FINANCE_QUERY_INVALID" };
   }
 
@@ -1480,6 +1473,11 @@ export function parseExportVendorFinanceVendorsQuery(
   const taxTypeRes = parseOptionalTaxTypeFilterValue(url.searchParams.get("tax_type"));
   if (!taxTypeRes.ok) return taxTypeRes;
 
+  const rawGroupBy = url.searchParams.get("group_by");
+  const hasGroupBy = rawGroupBy !== null && rawGroupBy !== "";
+  const groupByRes = parseOptionalGroupByValue(rawGroupBy);
+  if (!groupByRes.ok) return groupByRes;
+
   const overdueOnly = parseOptionalBoolQuery(url.searchParams.get("overdue_only"), false);
   if (overdueOnly === null) {
     return { ok: false, code: "VENDOR_FINANCE_QUERY_INVALID" };
@@ -1490,13 +1488,14 @@ export function parseExportVendorFinanceVendorsQuery(
     value: {
       search: searchRes.search,
       active: rawActive,
-      balance_filter: rawBalance,
+      balance_filter: balanceFilter,
       project_id: projectRes.project_id,
       accountant_ref: accountantRes.accountant_ref,
       ledger_scope: scopeRes.ledger_scope,
       contract_type: contractTypeRes.contract_type,
       partner_kind: partnerKindRes.partner_kind,
       tax_type: taxTypeRes.tax_type,
+      ...(hasGroupBy ? { group_by: groupByRes.group_by } : {}),
       overdue_only: overdueOnly,
     },
   };
@@ -1547,14 +1546,8 @@ export function parseExportVendorFinanceVendorsBody(
   }
 
   const rawBalance = body.balance_filter ?? "all";
-  if (
-    rawBalance !== "all" &&
-    rawBalance !== "payable" &&
-    rawBalance !== "advance" &&
-    rawBalance !== "nonzero" &&
-    rawBalance !== "uninitialized" &&
-    rawBalance !== "overdue"
-  ) {
+  const balanceFilter = balanceFilterVal(rawBalance);
+  if (balanceFilter === null) {
     return { ok: false, code: "VENDOR_FINANCE_QUERY_INVALID" };
   }
 
@@ -1616,6 +1609,10 @@ export function parseExportVendorFinanceVendorsBody(
   const taxTypeRes = parseOptionalTaxTypeFilterValue(body.tax_type);
   if (!taxTypeRes.ok) return taxTypeRes;
 
+  const hasGroupBy = body.group_by !== undefined && body.group_by !== null && body.group_by !== "";
+  const groupByRes = parseOptionalGroupByValue(body.group_by);
+  if (!groupByRes.ok) return groupByRes;
+
   let overdueOnly = false;
   if (body.overdue_only !== undefined && body.overdue_only !== null) {
     if (typeof body.overdue_only !== "boolean") {
@@ -1629,13 +1626,14 @@ export function parseExportVendorFinanceVendorsBody(
     value: {
       search,
       active: rawActive,
-      balance_filter: rawBalance,
+      balance_filter: balanceFilter,
       project_id: projectId,
       accountant_ref: accountantRef,
       ledger_scope: ledgerScope,
       contract_type: contractType,
       partner_kind: partnerKindRes.partner_kind,
       tax_type: taxTypeRes.tax_type,
+      ...(hasGroupBy ? { group_by: groupByRes.group_by } : {}),
       overdue_only: overdueOnly,
     },
   };
@@ -2679,6 +2677,90 @@ export function parseClassifyVendorSubLedgerBody(
   };
 }
 
+// 4c. Update Partner Tax Type (`POST /api/vendor-finance/vendors/[vendorId]/tax-type`)
+export const VENDOR_FINANCE_TAX_TYPE_REASON_MAX_LENGTH = 500;
+
+export type UpdatePartnerTaxTypeBody = {
+  partner_kind?: VendorFinancePartnerKind;
+  tax_type: VendorFinanceTaxType | null;
+  reason?: string | null;
+  idempotency_key?: string;
+};
+
+export type ParsedUpdatePartnerTaxTypeBody = {
+  partner_kind: VendorFinancePartnerKind;
+  tax_type: VendorFinanceTaxType | null;
+  reason: string | null;
+  idempotency_key: string;
+};
+
+export function parseUpdatePartnerTaxTypeBody(
+  body: unknown,
+  idempotencyHeader: string | null,
+):
+  | { ok: true; value: ParsedUpdatePartnerTaxTypeBody }
+  | { ok: false; code: VendorFinanceErrorCode } {
+  const forbidden = checkForbiddenVendorFinanceClientFields(body);
+  if (!forbidden.ok) return forbidden;
+  if (
+    !isRecord(body) ||
+    !requiredAndOptionalKeysOnly(
+      body,
+      ["tax_type"],
+      ["partner_kind", "reason", "idempotency_key"],
+    )
+  ) {
+    return { ok: false, code: "VENDOR_FINANCE_PAYLOAD_INVALID" };
+  }
+
+  const partnerKindRes = parseOptionalSinglePartnerKindValue(body.partner_kind);
+  if (!partnerKindRes.ok) return partnerKindRes;
+
+  const taxType = nullableTaxTypeVal(body.tax_type);
+  if (taxType === undefined) {
+    return { ok: false, code: "VENDOR_FINANCE_TAX_TYPE_INVALID" };
+  }
+
+  let reason: string | null = null;
+  if (body.reason !== undefined && body.reason !== null) {
+    if (typeof body.reason !== "string") {
+      return { ok: false, code: "VENDOR_FINANCE_REASON_INVALID" };
+    }
+    const trimmed = body.reason.trim();
+    if (trimmed.length > 0) {
+      if (
+        trimmed.length > VENDOR_FINANCE_TAX_TYPE_REASON_MAX_LENGTH ||
+        FORBIDDEN_TEXT_CONTROL_CHARS.test(trimmed)
+      ) {
+        return { ok: false, code: "VENDOR_FINANCE_REASON_INVALID" };
+      }
+      reason = trimmed;
+    }
+  }
+
+  let idempotencyKey: string;
+  if ("idempotency_key" in body && body.idempotency_key !== undefined) {
+    const idem = resolveIdempotencyKey(idempotencyHeader, body.idempotency_key);
+    if (!idem.ok) return idem;
+    idempotencyKey = idem.idempotency_key;
+  } else {
+    if (typeof idempotencyHeader !== "string" || !UUID_REGEX.test(idempotencyHeader.trim())) {
+      return { ok: false, code: "IDEMPOTENCY_KEY_INVALID" };
+    }
+    idempotencyKey = idempotencyHeader.trim().toLowerCase();
+  }
+
+  return {
+    ok: true,
+    value: {
+      partner_kind: partnerKindRes.partner_kind,
+      tax_type: taxType,
+      reason,
+      idempotency_key: idempotencyKey,
+    },
+  };
+}
+
 // 5. Evidence Reserve & Finalize (`POST /api/vendor-finance/evidence/reserve` & `/finalize`)
 export type ReserveVendorFinanceEvidenceBody = {
   target_kind: VendorFinanceEvidenceTargetKind;
@@ -3453,6 +3535,21 @@ export function computeClassifySubLedgerFingerprint(input: {
   });
 }
 
+export function computeUpdatePartnerTaxTypeFingerprint(input: {
+  partner_kind: VendorFinancePartnerKind;
+  partner_id: string;
+  tax_type: VendorFinanceTaxType | null;
+  reason: string | null;
+}): string {
+  return sha256Json({
+    op: "UPDATE_PARTNER_TAX_TYPE",
+    partner_kind: input.partner_kind,
+    partner_id: input.partner_id,
+    tax_type: input.tax_type,
+    reason: input.reason ?? null,
+  });
+}
+
 export function computeReserveEvidenceFingerprint(input: {
   target_kind: VendorFinanceEvidenceTargetKind;
   target_id: string;
@@ -3690,6 +3787,7 @@ export type VendorFinanceActorAccessProjection = {
   can_reconcile: boolean;
   can_manage_project_assignments: boolean;
   can_manage_periods?: boolean;
+  can_manage_partner_tax_type?: boolean;
   can_view_shared_advance: boolean;
   can_fund_vendor_advance: boolean;
   can_record_vendor_refund: boolean;
@@ -3759,6 +3857,7 @@ export type VendorFinanceActorContextOptionsResponse = {
     can_reconcile: boolean;
     can_manage_project_assignments: boolean;
     can_manage_periods?: boolean;
+    can_manage_partner_tax_type?: boolean;
     can_view_shared_advance: boolean;
     can_fund_vendor_advance: boolean;
     can_record_vendor_refund: boolean;
@@ -4024,6 +4123,7 @@ export type VendorFinanceVendorListResponse = {
     can_reconcile: boolean;
     can_manage_project_assignments: boolean;
     can_manage_periods?: boolean;
+    can_manage_partner_tax_type?: boolean;
     can_view_shared_advance: boolean;
     can_fund_vendor_advance: boolean;
     can_record_vendor_refund: boolean;
@@ -4069,6 +4169,8 @@ export type VendorFinanceExportVendorItem = {
   last_effective_date: string | null;
 };
 
+export type VendorFinanceExportProjectItem = Omit<VendorFinanceProjectGroupItem, "sub_ledgers">;
+
 export type VendorFinanceVendorExportResponse = {
   authorization_date: string;
   filters: {
@@ -4084,9 +4186,24 @@ export type VendorFinanceVendorExportResponse = {
     group_by?: VendorFinanceGroupBy;
     overdue_only?: boolean;
   };
+  group_by?: VendorFinanceGroupBy;
   row_cap: number;
   total: number;
   vendors: readonly VendorFinanceExportVendorItem[];
+  projects?: readonly VendorFinanceExportProjectItem[];
+};
+
+export type VendorFinanceUpdatePartnerTaxTypeResponse = {
+  authorization_date: string;
+  partner_kind: VendorFinancePartnerKind;
+  partner_id: string;
+  vendor_id: string;
+  display_name: string;
+  active: boolean;
+  previous_tax_type: VendorFinanceTaxType | null;
+  tax_type: VendorFinanceTaxType | null;
+  changed: boolean;
+  replayed: boolean;
 };
 
 export type VendorFinanceCategoryTotals = {
@@ -4137,6 +4254,7 @@ export type VendorFinanceVendorDetailResponse = {
     can_reconcile: boolean;
     can_manage_project_assignments: boolean;
     can_manage_periods?: boolean;
+    can_manage_partner_tax_type?: boolean;
     can_view_shared_advance: boolean;
     can_fund_vendor_advance: boolean;
     can_record_vendor_refund: boolean;
@@ -4457,6 +4575,7 @@ export type VendorFinanceMonthlyReportResponse = {
     can_reconcile: boolean;
     can_manage_project_assignments: boolean;
     can_manage_periods?: boolean;
+    can_manage_partner_tax_type?: boolean;
     can_view_shared_advance: boolean;
     can_fund_vendor_advance: boolean;
     can_record_vendor_refund: boolean;
@@ -4793,6 +4912,27 @@ function periodStatusVal(value: unknown): FinanceAccountingPeriodStatus | null {
   return value === "OPEN" || value === "CLOSED" ? value : null;
 }
 
+function balanceFilterVal(value: unknown): VendorFinanceBalanceFilter | null {
+  return typeof value === "string" &&
+    (VENDOR_FINANCE_BALANCE_FILTERS as readonly string[]).includes(value)
+    ? (value as VendorFinanceBalanceFilter)
+    : null;
+}
+
+function parseOptionalBoolFlag(
+  record: Record<string, unknown>,
+  key: string,
+): { ok: true; present: boolean; value: boolean | undefined } | { ok: false } {
+  if (!(key in record)) {
+    return { ok: true, present: false, value: undefined };
+  }
+  const parsed = boolVal(record[key]);
+  if (parsed === null) {
+    return { ok: false };
+  }
+  return { ok: true, present: true, value: parsed };
+}
+
 export function projectPartnerSafePeriod(
   value: unknown,
 ): FinancePartnerSafeAccountingPeriod | null {
@@ -5067,6 +5207,7 @@ export function projectActorAccess(value: unknown): VendorFinanceActorAccessProj
       ],
       [
         "can_manage_periods",
+        "can_manage_partner_tax_type",
         "can_view_shared_advance",
         "can_fund_vendor_advance",
         "can_record_vendor_refund",
@@ -5086,6 +5227,7 @@ export function projectActorAccess(value: unknown): VendorFinanceActorAccessProj
   const canManagePeriods = hasCanManagePeriods
     ? boolVal(value.can_manage_periods)
     : undefined;
+  const taxTypeManageFlag = parseOptionalBoolFlag(value, "can_manage_partner_tax_type");
   const visScope = visibilityScopeVal(value.visibility_scope);
   const recScope = writeScopeVal(value.record_scope);
   const reconScope = writeScopeVal(value.reconcile_scope);
@@ -5101,6 +5243,7 @@ export function projectActorAccess(value: unknown): VendorFinanceActorAccessProj
     canReconcile === null ||
     canManage === null ||
     (hasCanManagePeriods && canManagePeriods === null) ||
+    !taxTypeManageFlag.ok ||
     visScope === null ||
     recScope === null ||
     reconScope === null ||
@@ -5153,6 +5296,9 @@ export function projectActorAccess(value: unknown): VendorFinanceActorAccessProj
     ...(hasCanManagePeriods && canManagePeriods !== null && canManagePeriods !== undefined
       ? { can_manage_periods: canManagePeriods }
       : {}),
+    ...(taxTypeManageFlag.present && taxTypeManageFlag.value !== undefined
+      ? { can_manage_partner_tax_type: taxTypeManageFlag.value }
+      : {}),
     can_view_shared_advance: canViewShared,
     can_fund_vendor_advance: canFund,
     can_record_vendor_refund: canRefund,
@@ -5197,6 +5343,7 @@ export function projectActorContextOptions(
       ],
       [
         "can_manage_periods",
+        "can_manage_partner_tax_type",
         "can_view_shared_advance",
         "can_fund_vendor_advance",
         "can_record_vendor_refund",
@@ -5221,6 +5368,10 @@ export function projectActorContextOptions(
   const canManagePeriods = hasCanManagePeriods
     ? boolVal(value.allowed_actions.can_manage_periods)
     : undefined;
+  const taxTypeManageFlag = parseOptionalBoolFlag(
+    value.allowed_actions,
+    "can_manage_partner_tax_type",
+  );
   const canViewShared =
     "can_view_shared_advance" in value.allowed_actions
       ? boolVal(value.allowed_actions.can_view_shared_advance)
@@ -5248,6 +5399,7 @@ export function projectActorContextOptions(
     canReconcile === null ||
     canManage === null ||
     (hasCanManagePeriods && canManagePeriods === null) ||
+    !taxTypeManageFlag.ok ||
     canViewShared === null ||
     canFund === null ||
     canRefund === null ||
@@ -5446,6 +5598,9 @@ export function projectActorContextOptions(
       can_manage_project_assignments: canManage,
       ...(hasCanManagePeriods && canManagePeriods !== null && canManagePeriods !== undefined
         ? { can_manage_periods: canManagePeriods }
+        : {}),
+      ...(taxTypeManageFlag.present && taxTypeManageFlag.value !== undefined
+        ? { can_manage_partner_tax_type: taxTypeManageFlag.value }
         : {}),
       can_view_shared_advance: canViewShared,
       can_fund_vendor_advance: canFund,
@@ -6248,6 +6403,50 @@ export function projectSubLedgerClassification(
   };
 }
 
+function projectExportProjectSummaryFields(
+  rawProj: Record<string, unknown>,
+): VendorFinanceExportProjectItem | null {
+  const pId = isCanonicalProjectId(rawProj.project_id) ? rawProj.project_id : null;
+  const pName = nonEmptyStr(rawProj.project_display_name);
+  const pActive = boolVal(rawProj.project_active);
+  const pPartnerCount = nonNegInt(rawProj.partner_count);
+  const pSlCount = nonNegInt(rawProj.sub_ledger_count);
+  const pPayable = nonNegativeMoneyStr(rawProj.payable_total_minor);
+  const pAdvance = nonNegativeMoneyStr(rawProj.advance_total_minor);
+  const pOverduePay = nonNegativeMoneyStr(rawProj.overdue_payable_minor);
+  const pOverdueCount = nonNegInt(rawProj.overdue_entry_count);
+  const pEntries = nonNegInt(rawProj.entry_count);
+  const pLastEff = nullableDateStr(rawProj.last_effective_date);
+  if (
+    pId === null ||
+    pName === null ||
+    pActive === null ||
+    pPartnerCount === null ||
+    pSlCount === null ||
+    pPayable === null ||
+    pAdvance === null ||
+    pOverduePay === null ||
+    pOverdueCount === null ||
+    pEntries === null ||
+    pLastEff === undefined
+  ) {
+    return null;
+  }
+  return {
+    project_id: pId,
+    project_display_name: pName,
+    project_active: pActive,
+    partner_count: pPartnerCount,
+    sub_ledger_count: pSlCount,
+    payable_total_minor: pPayable,
+    advance_total_minor: pAdvance,
+    overdue_payable_minor: pOverduePay,
+    overdue_entry_count: pOverdueCount,
+    entry_count: pEntries,
+    last_effective_date: pLastEff,
+  };
+}
+
 export function projectVendorFinanceVendorList(
   value: unknown,
 ): VendorFinanceVendorListResponse | null {
@@ -6287,6 +6486,7 @@ export function projectVendorFinanceVendorList(
       ],
       [
         "can_manage_periods",
+        "can_manage_partner_tax_type",
         "can_view_shared_advance",
         "can_fund_vendor_advance",
         "can_record_vendor_refund",
@@ -6345,6 +6545,10 @@ export function projectVendorFinanceVendorList(
   const canManagePeriods = hasCanManagePeriods
     ? boolVal(value.allowed_actions.can_manage_periods)
     : undefined;
+  const taxTypeManageFlag = parseOptionalBoolFlag(
+    value.allowed_actions,
+    "can_manage_partner_tax_type",
+  );
   const canViewShared =
     "can_view_shared_advance" in value.allowed_actions
       ? boolVal(value.allowed_actions.can_view_shared_advance)
@@ -6443,7 +6647,7 @@ export function projectVendorFinanceVendorList(
 
   const search = nullableStr(value.filters.search);
   const active = value.filters.active;
-  const balanceFilter = value.filters.balance_filter;
+  const balanceFilter = balanceFilterVal(value.filters.balance_filter);
   const filterProjectId =
     value.filters.project_id === null
       ? null
@@ -6480,6 +6684,7 @@ export function projectVendorFinanceVendorList(
     canReconcile === null ||
     canManage === null ||
     (hasCanManagePeriods && canManagePeriods === null) ||
+    !taxTypeManageFlag.ok ||
     canViewShared === null ||
     canFund === null ||
     canRefund === null ||
@@ -6503,12 +6708,7 @@ export function projectVendorFinanceVendorList(
     subLedgerCount === null ||
     search === undefined ||
     (active !== "all" && active !== "active" && active !== "inactive") ||
-    (balanceFilter !== "all" &&
-      balanceFilter !== "payable" &&
-      balanceFilter !== "advance" &&
-      balanceFilter !== "nonzero" &&
-      balanceFilter !== "uninitialized" &&
-      balanceFilter !== "overdue") ||
+    balanceFilter === null ||
     filterProjectId === undefined ||
     filterAccountantRef === undefined ||
     (filterLedgerScope !== "all" &&
@@ -6779,30 +6979,8 @@ export function projectVendorFinanceVendorList(
       ) {
         return null;
       }
-      const pId = isCanonicalProjectId(rawProj.project_id) ? rawProj.project_id : null;
-      const pName = nonEmptyStr(rawProj.project_display_name);
-      const pActive = boolVal(rawProj.project_active);
-      const pPartnerCount = nonNegInt(rawProj.partner_count);
-      const pSlCount = nonNegInt(rawProj.sub_ledger_count);
-      const pPayable = nonNegativeMoneyStr(rawProj.payable_total_minor);
-      const pAdvance = nonNegativeMoneyStr(rawProj.advance_total_minor);
-      const pOverduePay = nonNegativeMoneyStr(rawProj.overdue_payable_minor);
-      const pOverdueCount = nonNegInt(rawProj.overdue_entry_count);
-      const pEntries = nonNegInt(rawProj.entry_count);
-      const pLastEff = nullableDateStr(rawProj.last_effective_date);
-      if (
-        pId === null ||
-        pName === null ||
-        pActive === null ||
-        pPartnerCount === null ||
-        pSlCount === null ||
-        pPayable === null ||
-        pAdvance === null ||
-        pOverduePay === null ||
-        pOverdueCount === null ||
-        pEntries === null ||
-        pLastEff === undefined
-      ) {
+      const scalar = projectExportProjectSummaryFields(rawProj);
+      if (!scalar) {
         return null;
       }
       const projSls: VendorFinanceProjectSubLedgerItem[] = [];
@@ -6882,17 +7060,7 @@ export function projectVendorFinanceVendorList(
         });
       }
       projects.push({
-        project_id: pId,
-        project_display_name: pName,
-        project_active: pActive,
-        partner_count: pPartnerCount,
-        sub_ledger_count: pSlCount,
-        payable_total_minor: pPayable,
-        advance_total_minor: pAdvance,
-        overdue_payable_minor: pOverduePay,
-        overdue_entry_count: pOverdueCount,
-        entry_count: pEntries,
-        last_effective_date: pLastEff,
+        ...scalar,
         sub_ledgers: projSls,
       });
     }
@@ -6908,6 +7076,9 @@ export function projectVendorFinanceVendorList(
       can_manage_project_assignments: canManage,
       ...(hasCanManagePeriods && canManagePeriods !== null && canManagePeriods !== undefined
         ? { can_manage_periods: canManagePeriods }
+        : {}),
+      ...(taxTypeManageFlag.present && taxTypeManageFlag.value !== undefined
+        ? { can_manage_partner_tax_type: taxTypeManageFlag.value }
         : {}),
       can_view_shared_advance: canViewShared,
       can_fund_vendor_advance: canFund,
@@ -6975,7 +7146,11 @@ export function projectVendorFinanceVendorExport(
 ): VendorFinanceVendorExportResponse | null {
   if (
     !isRecord(value) ||
-    !exactKeys(value, ["authorization_date", "filters", "row_cap", "total", "vendors"]) ||
+    !requiredAndOptionalKeysOnly(
+      value,
+      ["authorization_date", "filters", "row_cap", "total", "vendors"],
+      ["group_by", "projects"],
+    ) ||
     !isRecord(value.filters) ||
     !requiredAndOptionalKeysOnly(
       value.filters,
@@ -6998,7 +7173,7 @@ export function projectVendorFinanceVendorExport(
   const authorizationDate = dateStr(value.authorization_date);
   const search = nullableStr(value.filters.search);
   const active = value.filters.active;
-  const balanceFilter = value.filters.balance_filter;
+  const balanceFilter = balanceFilterVal(value.filters.balance_filter);
   const filterProjectId =
     value.filters.project_id === null
       ? null
@@ -7020,6 +7195,9 @@ export function projectVendorFinanceVendorExport(
   const filterOverdueOnly = hasFilterOverdueOnly
     ? boolVal(value.filters.overdue_only)
     : undefined;
+  const hasTopGroupBy = "group_by" in value;
+  const topGroupBy = hasTopGroupBy ? groupByVal(value.group_by) : undefined;
+  const hasProjects = "projects" in value;
   const rowCap = posInt(value.row_cap);
   const total = nonNegInt(value.total);
 
@@ -7027,12 +7205,7 @@ export function projectVendorFinanceVendorExport(
     authorizationDate === null ||
     search === undefined ||
     (active !== "all" && active !== "active" && active !== "inactive") ||
-    (balanceFilter !== "all" &&
-      balanceFilter !== "payable" &&
-      balanceFilter !== "advance" &&
-      balanceFilter !== "nonzero" &&
-      balanceFilter !== "uninitialized" &&
-      balanceFilter !== "overdue") ||
+    balanceFilter === null ||
     filterProjectId === undefined ||
     filterAccountantRef === undefined ||
     (filterLedgerScope !== "all" &&
@@ -7043,10 +7216,23 @@ export function projectVendorFinanceVendorExport(
     (hasFilterTaxType && filterTaxType === null) ||
     (hasFilterGroupBy && filterGroupBy === null) ||
     (hasFilterOverdueOnly && filterOverdueOnly === null) ||
+    (hasTopGroupBy && topGroupBy === null) ||
+    (hasProjects && !Array.isArray(value.projects)) ||
     rowCap !== VENDOR_FINANCE_EXPORT_ROW_CAP ||
     total === null ||
-    total > VENDOR_FINANCE_EXPORT_ROW_CAP ||
-    value.vendors.length !== total
+    total > VENDOR_FINANCE_EXPORT_ROW_CAP
+  ) {
+    return null;
+  }
+
+  const effectiveGroupBy: VendorFinanceGroupBy = topGroupBy ?? filterGroupBy ?? "partner";
+  if (effectiveGroupBy === "project") {
+    if (!hasProjects || value.vendors.length !== 0 || (value.projects as unknown[]).length !== total) {
+      return null;
+    }
+  } else if (
+    value.vendors.length !== total ||
+    (hasProjects && (value.projects as unknown[]).length !== 0)
   ) {
     return null;
   }
@@ -7145,6 +7331,34 @@ export function projectVendorFinanceVendorExport(
     });
   }
 
+  let projects: VendorFinanceExportProjectItem[] | undefined;
+  if (hasProjects) {
+    projects = [];
+    for (const rawProj of value.projects as unknown[]) {
+      if (
+        !isRecord(rawProj) ||
+        !exactKeys(rawProj, [
+          "project_id",
+          "project_display_name",
+          "project_active",
+          "partner_count",
+          "sub_ledger_count",
+          "payable_total_minor",
+          "advance_total_minor",
+          "overdue_payable_minor",
+          "overdue_entry_count",
+          "entry_count",
+          "last_effective_date",
+        ])
+      ) {
+        return null;
+      }
+      const projected = projectExportProjectSummaryFields(rawProj);
+      if (!projected) return null;
+      projects.push(projected);
+    }
+  }
+
   return {
     authorization_date: authorizationDate,
     filters: {
@@ -7162,9 +7376,11 @@ export function projectVendorFinanceVendorExport(
         ? { overdue_only: filterOverdueOnly }
         : {}),
     },
+    ...(hasTopGroupBy && topGroupBy ? { group_by: topGroupBy } : {}),
     row_cap: rowCap,
     total,
     vendors,
+    ...(projects !== undefined ? { projects } : {}),
   };
 }
 
@@ -7336,6 +7552,7 @@ export function projectVendorFinanceVendorDetail(
       ],
       [
         "can_manage_periods",
+        "can_manage_partner_tax_type",
         "can_view_shared_advance",
         "can_fund_vendor_advance",
         "can_record_vendor_refund",
@@ -7445,6 +7662,10 @@ export function projectVendorFinanceVendorDetail(
   const canManagePeriods = hasCanManagePeriods
     ? boolVal(value.allowed_actions.can_manage_periods)
     : undefined;
+  const taxTypeManageFlag = parseOptionalBoolFlag(
+    value.allowed_actions,
+    "can_manage_partner_tax_type",
+  );
   const canViewShared =
     "can_view_shared_advance" in value.allowed_actions
       ? boolVal(value.allowed_actions.can_view_shared_advance)
@@ -7564,6 +7785,7 @@ export function projectVendorFinanceVendorDetail(
     canReconcile === null ||
     canManage === null ||
     (hasCanManagePeriods && canManagePeriods === null) ||
+    !taxTypeManageFlag.ok ||
     canViewShared === null ||
     canFund === null ||
     canRefund === null ||
@@ -7612,6 +7834,9 @@ export function projectVendorFinanceVendorDetail(
       can_manage_project_assignments: canManage,
       ...(hasCanManagePeriods && canManagePeriods !== null && canManagePeriods !== undefined
         ? { can_manage_periods: canManagePeriods }
+        : {}),
+      ...(taxTypeManageFlag.present && taxTypeManageFlag.value !== undefined
+        ? { can_manage_partner_tax_type: taxTypeManageFlag.value }
         : {}),
       can_view_shared_advance: canViewShared,
       can_fund_vendor_advance: canFund,
@@ -8378,6 +8603,64 @@ export function projectClassifySubLedgerMutation(
   return { classification, replayed };
 }
 
+export function projectUpdatePartnerTaxTypeResponse(
+  value: unknown,
+): VendorFinanceUpdatePartnerTaxTypeResponse | null {
+  if (
+    !isRecord(value) ||
+    !exactKeys(value, [
+      "authorization_date",
+      "partner_kind",
+      "partner_id",
+      "vendor_id",
+      "display_name",
+      "active",
+      "previous_tax_type",
+      "tax_type",
+      "changed",
+      "replayed",
+    ])
+  ) {
+    return null;
+  }
+  const authorizationDate = dateStr(value.authorization_date);
+  const partnerKind = partnerKindVal(value.partner_kind);
+  const partnerId = isCanonicalVendorId(value.partner_id) ? value.partner_id : null;
+  const vendorId = isCanonicalVendorId(value.vendor_id) ? value.vendor_id : null;
+  const displayName = nonEmptyStr(value.display_name);
+  const active = boolVal(value.active);
+  const previousTaxType = nullableTaxTypeVal(value.previous_tax_type);
+  const taxType = nullableTaxTypeVal(value.tax_type);
+  const changed = boolVal(value.changed);
+  const replayed = boolVal(value.replayed);
+  if (
+    authorizationDate === null ||
+    partnerKind === null ||
+    partnerId === null ||
+    vendorId === null ||
+    displayName === null ||
+    active === null ||
+    previousTaxType === undefined ||
+    taxType === undefined ||
+    changed === null ||
+    replayed === null
+  ) {
+    return null;
+  }
+  return {
+    authorization_date: authorizationDate,
+    partner_kind: partnerKind,
+    partner_id: partnerId,
+    vendor_id: vendorId,
+    display_name: displayName,
+    active,
+    previous_tax_type: previousTaxType,
+    tax_type: taxType,
+    changed,
+    replayed,
+  };
+}
+
 export function projectMonthlyReport(value: unknown): VendorFinanceMonthlyReportResponse | null {
   if (
     !isRecord(value) ||
@@ -8406,6 +8689,7 @@ export function projectMonthlyReport(value: unknown): VendorFinanceMonthlyReport
       ],
       [
         "can_manage_periods",
+        "can_manage_partner_tax_type",
         "can_view_shared_advance",
         "can_fund_vendor_advance",
         "can_record_vendor_refund",
@@ -8473,6 +8757,10 @@ export function projectMonthlyReport(value: unknown): VendorFinanceMonthlyReport
   const canManagePeriods = hasCanManagePeriods
     ? boolVal(value.allowed_actions.can_manage_periods)
     : undefined;
+  const taxTypeManageFlag = parseOptionalBoolFlag(
+    value.allowed_actions,
+    "can_manage_partner_tax_type",
+  );
   const canViewShared =
     "can_view_shared_advance" in value.allowed_actions
       ? boolVal(value.allowed_actions.can_view_shared_advance)
@@ -8572,6 +8860,7 @@ export function projectMonthlyReport(value: unknown): VendorFinanceMonthlyReport
     canReconcile === null ||
     canManage === null ||
     (hasCanManagePeriods && canManagePeriods === null) ||
+    !taxTypeManageFlag.ok ||
     canViewShared === null ||
     canFund === null ||
     canRefund === null ||
@@ -9261,6 +9550,9 @@ export function projectMonthlyReport(value: unknown): VendorFinanceMonthlyReport
       can_manage_project_assignments: canManage,
       ...(hasCanManagePeriods && canManagePeriods !== null && canManagePeriods !== undefined
         ? { can_manage_periods: canManagePeriods }
+        : {}),
+      ...(taxTypeManageFlag.present && taxTypeManageFlag.value !== undefined
+        ? { can_manage_partner_tax_type: taxTypeManageFlag.value }
         : {}),
       can_view_shared_advance: canViewShared,
       can_fund_vendor_advance: canFund,

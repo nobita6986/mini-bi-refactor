@@ -29,6 +29,7 @@ import {
   computeReserveEvidenceFingerprint,
   computeReverseEntryFingerprint,
   computeReverseSharedAdvanceMovementFingerprint,
+  computeUpdatePartnerTaxTypeFingerprint,
   parseApplySharedAdvanceOffsetBody,
   parseAssignProjectAccountantBody,
   parseClassifyVendorSubLedgerBody,
@@ -55,12 +56,14 @@ import {
   parseReserveVendorFinanceEvidenceBody,
   parseReverseSharedAdvanceMovementBody,
   parseReverseVendorFinanceEntryBody,
+  parseUpdatePartnerTaxTypeBody,
   parseUuidParam,
   parseVendorIdParam,
   vendorFinanceHttpStatusForError,
   type VendorFinanceErrorCode,
   type VendorFinanceEvidenceDownloadResponse,
   type VendorFinanceEvidenceReserveResponse,
+  type VendorFinanceExportProjectItem,
   type VendorFinanceExportVendorItem,
   type VendorFinanceMonthlyReportResponse,
 } from "./vendor-finance-contract.ts";
@@ -68,6 +71,7 @@ import type { VendorFinanceRepository } from "./vendor-finance-repository.ts";
 import {
   buildVendorFinanceExportXlsx,
   buildVendorFinanceMonthlyReportExportXlsx,
+  buildVendorFinanceProjectExportXlsx,
   VENDOR_FINANCE_EXPORT_XLSX_CONTENT_TYPE,
   vendorFinanceExportFilename,
   vendorFinanceMonthlyReportExportFilename,
@@ -92,6 +96,7 @@ export type VendorFinanceApiDependencies = {
   repository: VendorFinanceRepository;
   storage?: VendorFinanceEvidenceStorage;
   buildExportXlsx?(vendors: readonly VendorFinanceExportVendorItem[]): Promise<Uint8Array>;
+  buildProjectExportXlsx?(projects: readonly VendorFinanceExportProjectItem[]): Promise<Uint8Array>;
   buildMonthlyReportExportXlsx?(report: VendorFinanceMonthlyReportResponse): Promise<Uint8Array>;
 };
 
@@ -133,6 +138,7 @@ async function resolveVendorFinanceAuthority(
     | "evidence"
     | "admin"
     | "manage_periods"
+    | "manage_partner_tax_type"
     | "shared_advance_view"
     | "shared_advance_fund"
     | "shared_advance_refund"
@@ -226,6 +232,18 @@ async function resolveVendorFinanceAuthority(
   }
   if (requiredMode === "record" && !accessResult.data.can_record) {
     return { ok: false, response: vfinError("VENDOR_FINANCE_RECORD_DENIED") };
+  }
+  if (requiredMode === "manage_partner_tax_type") {
+    if (!accessResult.data.can_record) {
+      return { ok: false, response: vfinError("VENDOR_FINANCE_RECORD_DENIED") };
+    }
+    const canManagePartnerTaxType =
+      accessResult.data.can_manage_partner_tax_type ??
+      (accessResult.data.visibility_scope === "ALL" &&
+        accessResult.data.record_scope === "ALL");
+    if (!canManagePartnerTaxType) {
+      return { ok: false, response: vfinError("VENDOR_FINANCE_ADMIN_DENIED") };
+    }
   }
   if (requiredMode === "manage_periods") {
     const canManagePeriods =
@@ -914,6 +932,71 @@ export async function handlePostClassifyVendorSubLedger(
 }
 
 // -----------------------------------------------------------------------------
+// 10c. POST /api/vendor-finance/vendors/[vendorId]/tax-type
+// -----------------------------------------------------------------------------
+export async function handlePostUpdatePartnerTaxType(
+  request: Request,
+  vendorId: string,
+  enabledFlag: string | undefined,
+  dependencies: VendorFinanceApiDependencies,
+): Promise<Response> {
+  const gate = directEntryFeatureGate(enabledFlag);
+  if (gate) return gate;
+
+  if (!isSameOriginAuthRequest(request)) {
+    return vfinError("CSRF_ORIGIN_DENIED");
+  }
+
+  if (hasDisallowedAuthorityHeaders(request)) {
+    return vfinError("CLIENT_AUTHORITY_FIELD_FORBIDDEN");
+  }
+
+  const url = parseRequestUrl(request);
+  if (!url || !parseNoQueryParams(url).ok) {
+    return vfinError("VENDOR_FINANCE_QUERY_INVALID");
+  }
+
+  const actor = await resolveVendorFinanceAuthority(dependencies, "manage_partner_tax_type");
+  if (!actor.ok) return actor.response;
+
+  const parsedVendorId = parseVendorIdParam(vendorId);
+  if (!parsedVendorId.ok) return vfinError(parsedVendorId.code);
+
+  const boundedBody = await readBoundedJsonBody(
+    request,
+    MAX_VENDOR_FINANCE_MUTATION_JSON_BYTES,
+  );
+  if (!boundedBody.ok) return vfinError(boundedBody.code);
+
+  const parsedBody = parseUpdatePartnerTaxTypeBody(
+    boundedBody.value,
+    request.headers.get("idempotency-key"),
+  );
+  if (!parsedBody.ok) return vfinError(parsedBody.code);
+
+  const fingerprint = computeUpdatePartnerTaxTypeFingerprint({
+    partner_kind: parsedBody.value.partner_kind,
+    partner_id: parsedVendorId.vendor_id,
+    tax_type: parsedBody.value.tax_type,
+    reason: parsedBody.value.reason,
+  });
+
+  const saved = await dependencies.repository.updatePartnerTaxType({
+    auth_subject: actor.auth_subject,
+    app_user_id: actor.app_user_id,
+    partner_kind: parsedBody.value.partner_kind,
+    partner_id: parsedVendorId.vendor_id,
+    tax_type: parsedBody.value.tax_type,
+    reason: parsedBody.value.reason,
+    idempotency_key: parsedBody.value.idempotency_key,
+    request_fingerprint: fingerprint,
+  });
+  if (!saved.ok) return vfinError(saved.code);
+
+  return vfinOk(saved.data, 200);
+}
+
+// -----------------------------------------------------------------------------
 // 11. GET /api/vendor-finance/reports/monthly (& /export)
 // -----------------------------------------------------------------------------
 async function fetchVendorFinanceMonthlyReport(
@@ -1597,14 +1680,23 @@ export async function handleGetExportVendorFinanceVendors(
     contract_type: query.value.contract_type,
     partner_kind: query.value.partner_kind,
     tax_type: query.value.tax_type,
+    ...(query.value.group_by !== undefined ? { group_by: query.value.group_by } : {}),
     overdue_only: query.value.overdue_only,
   });
   if (!result.ok) return vfinError(result.code);
 
-  const buildXlsx = dependencies.buildExportXlsx ?? buildVendorFinanceExportXlsx;
+  const effectiveGroupBy =
+    result.data.group_by ?? result.data.filters.group_by ?? query.value.group_by ?? "partner";
   let xlsxBytes: Uint8Array;
   try {
-    xlsxBytes = await buildXlsx(result.data.vendors);
+    if (effectiveGroupBy === "project") {
+      const buildProjectXlsx =
+        dependencies.buildProjectExportXlsx ?? buildVendorFinanceProjectExportXlsx;
+      xlsxBytes = await buildProjectXlsx(result.data.projects ?? []);
+    } else {
+      const buildXlsx = dependencies.buildExportXlsx ?? buildVendorFinanceExportXlsx;
+      xlsxBytes = await buildXlsx(result.data.vendors);
+    }
   } catch {
     console.error("[vendor-finance] vendor export xlsx build failed");
     return vfinError("VENDOR_FINANCE_UNAVAILABLE");

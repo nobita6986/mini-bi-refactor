@@ -720,6 +720,15 @@ export const FINANCE_V2_ADDED_RPC_SIGNATURES = Object.freeze([
   "public.partner_vendor_finance_list_transactions(uuid, uuid, text, text, text, text, integer, integer, uuid, date, date, text)",
   "public.partner_vendor_finance_monthly_report(uuid, uuid, text, text, text, uuid, date, date)",
 ]);
+export const FINANCE_V2_UAT_FIX_MIGRATION_NAME =
+  "20261203210000_finance_v2_has_entries_and_tax_rpc.sql";
+export const FINANCE_V2_UAT_FIX_RETIRED_RPC_SIGNATURES = Object.freeze([
+  "public.vendor_finance_export_vendors(uuid, uuid, text, text, text, text, uuid, text, text, text, text, boolean)",
+]);
+export const FINANCE_V2_UAT_FIX_ADDED_RPC_SIGNATURES = Object.freeze([
+  "public.vendor_finance_export_vendors(uuid, uuid, text, text, text, text, uuid, text, text, text, text, boolean, text)",
+  "public.vendor_finance_update_partner_tax_type(uuid, uuid, text, text, text, text, uuid, text)",
+]);
 
 export const WORKER_ATTENDANCE_RECONCILIATION_REPORT_MIGRATION_NAME =
   "20261203150000_worker_attendance_reconciliation_report.sql";
@@ -1116,6 +1125,7 @@ export function buildS0T1CAppliedFlags(appliedMapOrSet) {
     ),
     reportingOverviewApiApplied: has(REPORTING_OVERVIEW_API_MIGRATION_NAME),
     financeV2RpcsApplied: has(FINANCE_V2_RPCS_MIGRATION_NAME),
+    financeV2UatFixApplied: has(FINANCE_V2_UAT_FIX_MIGRATION_NAME),
     workerAttendanceReconciliationReportApplied: has(
       WORKER_ATTENDANCE_RECONCILIATION_REPORT_MIGRATION_NAME,
     ),
@@ -1215,6 +1225,7 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
     workerPortalQuickApplyContactApplied = false,
     reportingOverviewApiApplied = false,
     financeV2RpcsApplied = false,
+    financeV2UatFixApplied = false,
     workerAttendanceReconciliationReportApplied = false,
     workerAttendanceMidShiftTransferApplied = false,
   } = flags ?? {};
@@ -1408,6 +1419,7 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
       : []),
     ...(reportingOverviewApiApplied ? [REPORTING_OVERVIEW_API_RPC_SIGNATURE] : []),
     ...(financeV2RpcsApplied ? FINANCE_V2_ADDED_RPC_SIGNATURES : []),
+    ...(financeV2UatFixApplied ? FINANCE_V2_UAT_FIX_ADDED_RPC_SIGNATURES : []),
     ...(workerAttendanceReconciliationReportApplied
       ? WORKER_ATTENDANCE_RECONCILIATION_REPORT_RPC_SIGNATURES
       : []),
@@ -1435,6 +1447,11 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
       (sig) =>
         !financeV2RpcsApplied ||
         !FINANCE_V2_RETIRED_RPC_SIGNATURES.includes(sig),
+    )
+    .filter(
+      (sig) =>
+        !financeV2UatFixApplied ||
+        !FINANCE_V2_UAT_FIX_RETIRED_RPC_SIGNATURES.includes(sig),
     );
 }
 

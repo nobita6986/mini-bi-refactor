@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useState, type FormEvent } from "react";
 import Link from "next/link";
 import {
   AlertTriangle,
@@ -34,6 +34,8 @@ import {
   RowActionCluster,
 } from "@/components/ui/data-table";
 import { FilterToolbar } from "@/components/ui/filter-toolbar";
+import { FormDialog } from "@/components/ui/form-dialog";
+import { useNotify } from "@/components/ui/notify-provider";
 import { OffsetPager } from "@/components/ui/offset-pager";
 import { PageHeader, PageShell } from "@/components/ui/page-shell";
 import { FinanceAccountingPeriodManagerDialog } from "@/components/vendor-finance/finance-accounting-periods-controls";
@@ -47,12 +49,15 @@ import type {
   VendorFinanceListSubLedgerItem,
   VendorFinancePartnerKind,
   VendorFinancePartnerKindFilter,
+  VendorFinanceTaxType,
   VendorFinanceTaxTypeFilter,
   VendorFinanceVendorListResponse,
 } from "@/lib/vendor-finance/vendor-finance-contract";
 import {
   ACTIVE_FILTER_LABELS_VI,
   BALANCE_FILTER_LABELS_VI,
+  buildUpdatePartnerTaxTypeRequest,
+  buildUpdatePartnerTaxTypeUrl,
   buildVendorExportUrl,
   buildVendorFinanceContextUrl,
   buildVendorListUrl,
@@ -60,6 +65,7 @@ import {
   CONTRACT_TYPE_BADGE_TONES,
   CONTRACT_TYPE_FILTER_LABELS_VI,
   CONTRACT_TYPE_LABELS_VI,
+  createClientIdempotencyKey,
   formatPartnerKindLabelVi,
   formatSignedVndDelta,
   formatTaxTypeLabelVi,
@@ -69,6 +75,7 @@ import {
   GROUP_BY_LABELS_VI,
   isUsableVendorFinanceExportBlob,
   LEDGER_SCOPE_FILTER_LABELS_VI,
+  parseUpdatePartnerTaxTypeEnvelope,
   parseVendorFinanceContextEnvelope,
   parseVendorListEnvelope,
   PARTNER_KIND_FILTER_LABELS_VI,
@@ -131,6 +138,7 @@ export function VendorFinanceListView({
   initialCanReconcile?: boolean;
   initialCanManageProjectAssignments?: boolean;
 }) {
+  const notify = useNotify();
   const searchInputId = useId();
   const partnerKindSelectId = useId();
   const taxTypeSelectId = useId();
@@ -140,6 +148,9 @@ export function VendorFinanceListView({
   const scopeSelectId = useId();
   const activeSelectId = useId();
   const balanceSelectId = useId();
+  const taxDialogDescId = useId();
+  const taxDialogSelectId = useId();
+  const taxDialogReasonId = useId();
 
   const [searchInput, setSearchInput] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
@@ -159,6 +170,21 @@ export function VendorFinanceListView({
   const [page, setPage] = useState(1);
   const [reloadNonce, setReloadNonce] = useState(0);
   const [periodManagerOpen, setPeriodManagerOpen] = useState(false);
+
+  const [editingTaxTarget, setEditingTaxTarget] = useState<{
+    partnerId: string;
+    partnerKind: VendorFinancePartnerKind;
+    displayName: string;
+  } | null>(null);
+  const [taxTypeDraft, setTaxTypeDraft] = useState<"UNCLASSIFIED" | VendorFinanceTaxType>(
+    "UNCLASSIFIED",
+  );
+  const [taxReasonDraft, setTaxReasonDraft] = useState("");
+  const [taxIdempotencyKey, setTaxIdempotencyKey] = useState(() =>
+    createClientIdempotencyKey(),
+  );
+  const [taxSubmitting, setTaxSubmitting] = useState(false);
+  const [taxError, setTaxError] = useState<string | null>(null);
 
   const [contextData, setContextData] =
     useState<VendorFinanceActorContextOptionsResponse | null>(null);
@@ -306,6 +332,9 @@ export function VendorFinanceListView({
     : initialCanManageProjectAssignments;
   const canManagePeriods =
     data?.allowed_actions.can_manage_periods === true || canManageProjectAssignments;
+  const canManagePartnerTaxType =
+    (data?.allowed_actions.can_manage_partner_tax_type ??
+      contextData?.allowed_actions.can_manage_partner_tax_type) === true;
   const canViewSharedAdvance = data?.allowed_actions.can_view_shared_advance === true;
   const visibilityScope = data?.allowed_actions.visibility_scope ?? "PROJECT_SCOPED";
   const activeAssignedProjectCount = data?.allowed_actions.active_assigned_project_count ?? 0;
@@ -346,6 +375,80 @@ export function VendorFinanceListView({
     setActiveFilter("all");
     setBalanceFilter("all");
     setPage(1);
+  };
+
+  const openEditTaxTypeDialog = (vendor: {
+    partner_id?: string;
+    vendor_id: string;
+    partner_kind?: VendorFinancePartnerKind;
+    display_name: string;
+    tax_type?: VendorFinanceTaxType | null;
+  }) => {
+    const partnerId = vendor.partner_id ?? vendor.vendor_id;
+    const partnerKind = vendor.partner_kind ?? "VENDOR";
+    setEditingTaxTarget({
+      partnerId,
+      partnerKind,
+      displayName: vendor.display_name,
+    });
+    setTaxTypeDraft(vendor.tax_type ?? "UNCLASSIFIED");
+    setTaxReasonDraft("");
+    setTaxIdempotencyKey(createClientIdempotencyKey());
+    setTaxError(null);
+  };
+
+  const handleSubmitTaxType = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!editingTaxTarget || taxSubmitting) return;
+    setTaxError(null);
+
+    const nextTaxType: VendorFinanceTaxType | null =
+      taxTypeDraft === "UNCLASSIFIED" ? null : taxTypeDraft;
+    const built = buildUpdatePartnerTaxTypeRequest({
+      partner_kind: editingTaxTarget.partnerKind,
+      tax_type: nextTaxType,
+      reason: taxReasonDraft,
+      idempotency_key: taxIdempotencyKey,
+    });
+    if (!built.ok) {
+      setTaxError(built.message);
+      return;
+    }
+
+    setTaxSubmitting(true);
+    try {
+      const res = await fetch(buildUpdatePartnerTaxTypeUrl(editingTaxTarget.partnerId), {
+        method: "POST",
+        headers: built.request.headers,
+        body: JSON.stringify(built.request.body),
+      });
+      const json: unknown = await res.json().catch(() => null);
+      if (!res.ok) {
+        const classified = classifyVendorFinanceError(json, res.status);
+        if (classified.shouldRotateIdempotencyKey) {
+          setTaxIdempotencyKey(createClientIdempotencyKey());
+        }
+        setTaxError(classified.message);
+        setTaxSubmitting(false);
+        return;
+      }
+      const parsed = parseUpdatePartnerTaxTypeEnvelope(json);
+      if (!parsed) {
+        setTaxError("Phản hồi cập nhật loại thuế không hợp lệ.");
+        setTaxSubmitting(false);
+        return;
+      }
+      setTaxSubmitting(false);
+      setEditingTaxTarget(null);
+      notify.success({
+        title: `Đã cập nhật loại thuế: ${formatTaxTypeLabelVi(parsed.tax_type)}`,
+        description: `${parsed.display_name} (${parsed.partner_id})`,
+      });
+      setReloadNonce((n) => n + 1);
+    } catch {
+      setTaxError("Mất kết nối mạng khi cập nhật loại thuế đối tác.");
+      setTaxSubmitting(false);
+    }
   };
 
   const handleExportExcel = async () => {
@@ -675,75 +778,77 @@ export function VendorFinanceListView({
       <FilterToolbar
         dataTestId="vfin-vendor-filter-toolbar"
         summary={
-          <div className="flex flex-wrap items-center gap-2">
-            <span aria-live="polite" className="font-mono tabular-nums">
-              {loading
-                ? "Đang tra cứu danh sách Vendor & sổ dự án…"
-                : data
-                  ? `Hiển thị ${data.vendors.length} / ${data.total} Vendor phù hợp`
-                  : "Chưa có dữ liệu"}
-            </span>
-            {data ? (
-              <span>· Ngày nghiệp vụ: {formatVietnamDateLabel(data.authorization_date)}</span>
-            ) : null}
-            {visibilityScope === "PROJECT_SCOPED" ? (
-              <StatusBadge tone="primary" dataTestId="vfin-project-scoped-badge">
-                Sổ dự án phụ trách ({activeAssignedProjectCount}) · Không bù trừ chéo sổ
-              </StatusBadge>
-            ) : (
-              <StatusBadge tone="info" dataTestId="vfin-global-scope-badge">
-                Không bù trừ chéo sổ
-              </StatusBadge>
-            )}
-            {!canRecord ? (
-              <StatusBadge tone="info" dataTestId="vfin-view-only-badge">
-                {canReconcile ? "Xem & Đối soát" : "Chỉ xem"}
-              </StatusBadge>
-            ) : null}
-          </div>
-        }
-        actions={
-          <div className="flex flex-wrap items-center gap-2">
-            <div
-              role="group"
-              aria-label="Chế độ gom nhóm danh sách công nợ"
-              data-testid="vfin-group-by-toggle"
-              className="inline-flex rounded-lg border border-border bg-surface-muted/70 p-0.5"
-            >
-              {VFIN_UI_GROUP_BY_OPTIONS.map((opt) => {
-                const active = groupBy === opt;
-                return (
-                  <button
-                    key={opt}
-                    type="button"
-                    aria-pressed={active}
-                    data-testid={`vfin-group-by-${opt}`}
-                    onClick={() => {
-                      setGroupBy(opt);
-                      setPage(1);
-                    }}
-                    className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 ${
-                      active
-                        ? "bg-primary text-on-primary shadow-2xs"
-                        : "text-muted hover:text-foreground"
-                    }`}
-                  >
-                    {GROUP_BY_LABELS_VI[opt]}
-                  </button>
-                );
-              })}
+          <div className="w-full flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <span aria-live="polite" className="font-mono tabular-nums">
+                {loading
+                  ? "Đang tra cứu danh sách đối tác & sổ dự án…"
+                  : data
+                    ? groupBy === "project"
+                      ? `Hiển thị ${(data.projects ?? []).length} / ${data.total} dự án phù hợp`
+                      : `Hiển thị ${data.vendors.length} / ${data.total} đối tác phù hợp`
+                    : "Chưa có dữ liệu"}
+              </span>
+              {data ? (
+                <span>· Ngày nghiệp vụ: {formatVietnamDateLabel(data.authorization_date)}</span>
+              ) : null}
+              {visibilityScope === "PROJECT_SCOPED" ? (
+                <StatusBadge tone="primary" dataTestId="vfin-project-scoped-badge">
+                  Sổ dự án phụ trách ({activeAssignedProjectCount}) · Không bù trừ chéo sổ
+                </StatusBadge>
+              ) : (
+                <StatusBadge tone="info" dataTestId="vfin-global-scope-badge">
+                  Không bù trừ chéo sổ
+                </StatusBadge>
+              )}
+              {!canRecord ? (
+                <StatusBadge tone="info" dataTestId="vfin-view-only-badge">
+                  {canReconcile ? "Xem & Đối soát" : "Chỉ xem"}
+                </StatusBadge>
+              ) : null}
             </div>
-            {hasActiveFilters ? (
-              <Button variant="ghost" size="sm" onClick={handleResetFilters}>
-                <X className="h-3.5 w-3.5" aria-hidden />
-                Xóa bộ lọc
-              </Button>
-            ) : null}
+            <div className="flex flex-wrap items-center gap-2">
+              <div
+                role="group"
+                aria-label="Chế độ gom nhóm danh sách công nợ"
+                data-testid="vfin-group-by-toggle"
+                className="inline-flex rounded-lg border border-border bg-surface-muted/70 p-0.5"
+              >
+                {VFIN_UI_GROUP_BY_OPTIONS.map((opt) => {
+                  const active = groupBy === opt;
+                  return (
+                    <button
+                      key={opt}
+                      type="button"
+                      aria-pressed={active}
+                      data-testid={`vfin-group-by-${opt}`}
+                      onClick={() => {
+                        setGroupBy(opt);
+                        setPage(1);
+                      }}
+                      className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 ${
+                        active
+                          ? "bg-primary text-on-primary shadow-2xs"
+                          : "text-muted hover:text-foreground"
+                      }`}
+                    >
+                      {GROUP_BY_LABELS_VI[opt]}
+                    </button>
+                  );
+                })}
+              </div>
+              {hasActiveFilters ? (
+                <Button variant="ghost" size="sm" onClick={handleResetFilters}>
+                  <X className="h-3.5 w-3.5" aria-hidden />
+                  Xóa bộ lọc
+                </Button>
+              ) : null}
+            </div>
           </div>
         }
       >
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-7">
-          <div className="space-y-1">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-12 items-end">
+          <div className="space-y-1 lg:col-span-4">
             <label
               htmlFor={searchInputId}
               className="block text-xs sm:text-sm font-semibold text-foreground"
@@ -762,12 +867,28 @@ export function VendorFinanceListView({
                 placeholder="Nhập tên hoặc mã đối tác…"
                 value={searchInput}
                 onChange={(e) => setSearchInput(e.target.value)}
-                className="min-h-11 sm:min-h-9 w-full rounded-lg border border-border bg-surface pl-9 pr-3 py-1.5 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                className="min-h-10 w-full rounded-lg border border-border bg-surface pl-9 pr-3 py-1.5 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
               />
             </div>
           </div>
 
-          <div className="space-y-1">
+          <CatalogFilterCombobox
+            id={projectSelectId}
+            label="Dự án"
+            allLabel="Tất cả dự án"
+            placeholder="Gõ tên hoặc mã dự án"
+            options={projectFilterOptions}
+            value={projectFilter}
+            containerClassName="relative space-y-1 lg:col-span-4"
+            labelClassName="block text-xs sm:text-sm font-semibold text-foreground"
+            inputClassName="min-h-10 w-full rounded-lg border border-border bg-surface px-3 py-1.5 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+            onChange={(nextValue) => {
+              setProjectFilter(nextValue);
+              setPage(1);
+            }}
+          />
+
+          <div className="space-y-1 lg:col-span-2">
             <label
               htmlFor={partnerKindSelectId}
               className="block text-xs sm:text-sm font-semibold text-foreground"
@@ -782,7 +903,7 @@ export function VendorFinanceListView({
                 setPartnerKindFilter(e.target.value as VendorFinancePartnerKindFilter);
                 setPage(1);
               }}
-              className="min-h-11 sm:min-h-9 w-full rounded-lg border border-border bg-surface px-3 py-1.5 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+              className="min-h-10 w-full rounded-lg border border-border bg-surface px-3 py-1.5 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
             >
               {VFIN_UI_PARTNER_KIND_FILTERS.map((opt) => (
                 <option key={opt} value={opt}>
@@ -792,7 +913,7 @@ export function VendorFinanceListView({
             </select>
           </div>
 
-          <div className="space-y-1">
+          <div className="space-y-1 lg:col-span-2">
             <label
               htmlFor={taxTypeSelectId}
               className="block text-xs sm:text-sm font-semibold text-foreground"
@@ -807,7 +928,7 @@ export function VendorFinanceListView({
                 setTaxTypeFilter(e.target.value as VendorFinanceTaxTypeFilter);
                 setPage(1);
               }}
-              className="min-h-11 sm:min-h-9 w-full rounded-lg border border-border bg-surface px-3 py-1.5 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+              className="min-h-10 w-full rounded-lg border border-border bg-surface px-3 py-1.5 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
             >
               {VFIN_UI_TAX_TYPE_FILTERS.map((opt) => (
                 <option key={opt} value={opt}>
@@ -817,23 +938,7 @@ export function VendorFinanceListView({
             </select>
           </div>
 
-          <CatalogFilterCombobox
-            id={projectSelectId}
-            label="Dự án"
-            allLabel="Tất cả dự án"
-            placeholder="Gõ tên hoặc mã dự án"
-            options={projectFilterOptions}
-            value={projectFilter}
-            containerClassName="relative space-y-1"
-            labelClassName="block text-xs sm:text-sm font-semibold text-foreground"
-            inputClassName="min-h-11 sm:min-h-9 w-full rounded-lg border border-border bg-surface px-3 py-1.5 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
-            onChange={(nextValue) => {
-              setProjectFilter(nextValue);
-              setPage(1);
-            }}
-          />
-
-          <div className="space-y-1">
+          <div className="space-y-1 lg:col-span-3">
             <label
               htmlFor={accountantSelectId}
               className="block text-xs sm:text-sm font-semibold text-foreground"
@@ -847,7 +952,7 @@ export function VendorFinanceListView({
                 setAccountantFilter(e.target.value);
                 setPage(1);
               }}
-              className="min-h-11 sm:min-h-9 w-full rounded-lg border border-border bg-surface px-3 py-1.5 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+              className="min-h-10 w-full rounded-lg border border-border bg-surface px-3 py-1.5 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
             >
               <option value="">Tất cả kế toán trong phạm vi</option>
               {(contextData?.accountants ?? []).map((acc) => (
@@ -858,12 +963,12 @@ export function VendorFinanceListView({
             </select>
           </div>
 
-          <div className="space-y-1">
+          <div className="space-y-1 lg:col-span-3">
             <label
               htmlFor={contractTypeSelectId}
               className="block text-xs sm:text-sm font-semibold text-foreground"
             >
-              Loại hợp đồng (Sổ riêng)
+              Loại hợp đồng
             </label>
             <select
               id={contractTypeSelectId}
@@ -873,7 +978,7 @@ export function VendorFinanceListView({
                 setContractTypeFilter(e.target.value as VendorFinanceContractTypeFilter);
                 setPage(1);
               }}
-              className="min-h-11 sm:min-h-9 w-full rounded-lg border border-border bg-surface px-3 py-1.5 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+              className="min-h-10 w-full rounded-lg border border-border bg-surface px-3 py-1.5 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
             >
               {VFIN_UI_CONTRACT_TYPE_FILTERS.map((opt) => (
                 <option key={opt} value={opt}>
@@ -883,7 +988,7 @@ export function VendorFinanceListView({
             </select>
           </div>
 
-          <div className="space-y-1">
+          <div className="space-y-1 lg:col-span-3">
             <label
               htmlFor={balanceSelectId}
               className="block text-xs sm:text-sm font-semibold text-foreground"
@@ -897,7 +1002,7 @@ export function VendorFinanceListView({
                 setBalanceFilter(e.target.value as VendorFinanceBalanceFilter);
                 setPage(1);
               }}
-              className="min-h-11 sm:min-h-9 w-full rounded-lg border border-border bg-surface px-3 py-1.5 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+              className="min-h-10 w-full rounded-lg border border-border bg-surface px-3 py-1.5 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
             >
               {VFIN_UI_BALANCE_FILTERS.map((opt) => (
                 <option key={opt} value={opt}>
@@ -907,12 +1012,12 @@ export function VendorFinanceListView({
             </select>
           </div>
 
-          <div className="space-y-1">
+          <div className="space-y-1 lg:col-span-3">
             <label
               htmlFor={activeSelectId}
               className="block text-xs sm:text-sm font-semibold text-foreground"
             >
-              Trạng thái Vendor
+              Trạng thái đối tác
             </label>
             <select
               id={activeSelectId}
@@ -921,7 +1026,7 @@ export function VendorFinanceListView({
                 setActiveFilter(e.target.value as VendorFinanceActiveFilter);
                 setPage(1);
               }}
-              className="min-h-11 sm:min-h-9 w-full rounded-lg border border-border bg-surface px-3 py-1.5 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+              className="min-h-10 w-full rounded-lg border border-border bg-surface px-3 py-1.5 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
             >
               {VFIN_UI_ACTIVE_FILTERS.map((opt) => (
                 <option key={opt} value={opt}>
@@ -932,7 +1037,7 @@ export function VendorFinanceListView({
           </div>
 
           {contextData?.has_legacy_unallocated || ledgerScopeFilter !== "all" ? (
-            <div className="space-y-1.5">
+            <div className="space-y-1 lg:col-span-3">
               <label
                 htmlFor={scopeSelectId}
                 className="block text-xs sm:text-sm font-semibold text-foreground"
@@ -946,7 +1051,7 @@ export function VendorFinanceListView({
                   setLedgerScopeFilter(e.target.value as VendorFinanceLedgerScopeFilter);
                   setPage(1);
                 }}
-                className="min-h-11 sm:min-h-10 w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                className="min-h-10 w-full rounded-lg border border-border bg-surface px-3 py-1.5 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
               >
                 {VFIN_UI_LEDGER_SCOPE_FILTERS.map((scope) => (
                   <option key={scope} value={scope}>
@@ -1200,6 +1305,9 @@ export function VendorFinanceListView({
                 <th scope="col" className={`${LIST_TH_CLASS} md:w-[12rem] md:max-w-[12rem] !whitespace-normal`}>
                   Vendor / CTV
                 </th>
+                <th scope="col" className={`${LIST_TH_CLASS} whitespace-nowrap`}>
+                  Loại thuế
+                </th>
                 <th scope="col" className={`${LIST_TH_CLASS} md:min-w-[20rem] md:max-w-[24rem] !whitespace-normal`}>
                   Sổ theo DA x KT x HĐ
                 </th>
@@ -1264,9 +1372,6 @@ export function VendorFinanceListView({
                           >
                             {formatPartnerKindLabelVi(partnerKind)}
                           </StatusBadge>
-                          <StatusBadge tone="info" className="shrink-0 whitespace-nowrap">
-                            {formatTaxTypeLabelVi(vendor.tax_type)}
-                          </StatusBadge>
                           <Link
                             href={detailHref}
                             className="font-semibold text-foreground hover:text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 rounded break-words"
@@ -1285,6 +1390,30 @@ export function VendorFinanceListView({
                           <StatusBadge tone="danger" className="whitespace-nowrap">
                             Quá hạn {formatVndMinor(overdueMinor)} ({overdueCount})
                           </StatusBadge>
+                        ) : null}
+                      </div>
+                    </td>
+
+                    <td data-label="Loại thuế" className={`${LIST_TD_CLASS} md:text-center`}>
+                      <div className="flex flex-wrap items-center gap-1.5 md:flex-col md:items-center">
+                        <StatusBadge
+                          tone={vendor.tax_type ? "info" : "neutral"}
+                          className="shrink-0 whitespace-nowrap"
+                          dataTestId="vfin-vendor-tax-type-badge"
+                        >
+                          {formatTaxTypeLabelVi(vendor.tax_type)}
+                        </StatusBadge>
+                        {canManagePartnerTaxType ? (
+                          <Button
+                            type="button"
+                            variant="secondary"
+                            size="sm"
+                            data-testid="vfin-edit-tax-type-btn"
+                            className="md:!h-auto md:!min-h-7 md:!px-2 md:!py-1 md:!text-[11px] whitespace-nowrap"
+                            onClick={() => openEditTaxTypeDialog(vendor)}
+                          >
+                            Chỉnh loại thuế
+                          </Button>
                         ) : null}
                       </div>
                     </td>
@@ -1459,6 +1588,113 @@ export function VendorFinanceListView({
         defaultToday={data?.authorization_date ?? contextData?.authorization_date ?? "2026-12-01"}
         onPeriodsChanged={() => setReloadNonce((n) => n + 1)}
       />
+
+      <FormDialog
+        open={editingTaxTarget !== null}
+        onOpenChange={(next) => {
+          if (taxSubmitting) return;
+          if (!next) {
+            setEditingTaxTarget(null);
+            setTaxError(null);
+          }
+        }}
+        closeDisabled={taxSubmitting}
+        title="Chỉnh loại thuế đối tác"
+        description={
+          editingTaxTarget
+            ? `${formatPartnerKindLabelVi(editingTaxTarget.partnerKind)}: ${editingTaxTarget.displayName} (${editingTaxTarget.partnerId})`
+            : undefined
+        }
+        descriptionId={taxDialogDescId}
+        dataTestId="vfin-edit-tax-type-dialog"
+      >
+        <form onSubmit={(e) => void handleSubmitTaxType(e)} className="space-y-4" noValidate>
+          <Alert tone="info" title="Lưu ý bảo toàn lịch sử chứng từ">
+            <p>
+              Thay đổi chỉ áp dụng cho hồ sơ đối tác và chứng từ mới; các chứng từ đã ghi nhận
+              trước đó vẫn giữ nguyên loại thuế (<code>tax_type</code>) đã lưu.
+            </p>
+          </Alert>
+
+          {taxError ? (
+            <Alert tone="error" role="alert" title="Không thể cập nhật loại thuế">
+              <p>{taxError}</p>
+            </Alert>
+          ) : null}
+
+          <div className="space-y-1.5">
+            <label
+              htmlFor={taxDialogSelectId}
+              className="block text-xs sm:text-sm font-semibold text-foreground"
+            >
+              Loại thuế áp dụng *
+            </label>
+            <select
+              id={taxDialogSelectId}
+              data-testid="vfin-edit-tax-type-select"
+              value={taxTypeDraft}
+              disabled={taxSubmitting}
+              onChange={(e) => {
+                setTaxTypeDraft(e.target.value as "UNCLASSIFIED" | VendorFinanceTaxType);
+                setTaxError(null);
+                setTaxIdempotencyKey(createClientIdempotencyKey());
+              }}
+              className="min-h-10 w-full rounded-lg border border-border bg-surface px-3 py-1.5 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+            >
+              <option value="UNCLASSIFIED">Chưa phân loại</option>
+              <option value="VAT">VAT</option>
+              <option value="TNCN">TNCN</option>
+            </select>
+          </div>
+
+          <div className="space-y-1.5">
+            <label
+              htmlFor={taxDialogReasonId}
+              className="block text-xs sm:text-sm font-semibold text-foreground"
+            >
+              Lý do cập nhật (không bắt buộc)
+            </label>
+            <textarea
+              id={taxDialogReasonId}
+              data-testid="vfin-edit-tax-type-reason-input"
+              rows={2}
+              maxLength={500}
+              disabled={taxSubmitting}
+              value={taxReasonDraft}
+              onChange={(e) => {
+                setTaxReasonDraft(e.target.value);
+                setTaxError(null);
+                setTaxIdempotencyKey(createClientIdempotencyKey());
+              }}
+              placeholder="Ví dụ: Đối tác đã bổ sung hóa đơn VAT hợp lệ…"
+              className="w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+            />
+          </div>
+
+          <div className="flex justify-end gap-2 pt-1">
+            <Button
+              type="button"
+              variant="secondary"
+              disabled={taxSubmitting}
+              onClick={() => {
+                setEditingTaxTarget(null);
+                setTaxError(null);
+              }}
+            >
+              Hủy
+            </Button>
+            <Button
+              type="submit"
+              variant="primary"
+              loading={taxSubmitting}
+              disabled={taxSubmitting}
+              data-testid="vfin-edit-tax-type-submit-btn"
+            >
+              Lưu loại thuế
+            </Button>
+          </div>
+        </form>
+      </FormDialog>
     </PageShell>
   );
 }

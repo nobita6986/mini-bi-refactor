@@ -189,10 +189,10 @@ test("Work Report management unifies the 5 management routes under 'Quản lý b
   assert.equal(findEntryByPath("/admin/attendance")?.id, "attendance-report");
 });
 
-test("Finance group entries Công nợ Vendor (/finance) and Ứng lương (/salary-advances) belong to 'finance' and highlight child routes", () => {
+test("Finance group entries Công nợ đối tác (/finance) and Ứng lương (/salary-advances) belong to 'finance' and highlight child routes", () => {
   const entry = CURRENT_NAV_ENTRIES.find((item) => item.id === "finance");
   assert.ok(entry);
-  assert.equal(entry?.label, "Công nợ Vendor");
+  assert.equal(entry?.label, "Công nợ đối tác");
   assert.equal(entry?.path, "/finance");
   assert.equal(entry?.group, "finance");
   assert.equal(entry?.capability, "finance");

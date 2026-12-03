@@ -1442,7 +1442,7 @@ export function VendorFinanceDetailView({
           }
           actions={
             (canRecord && allowedEntryTypes.length > 0) || canApplySharedAdvanceOffset ? (
-              <div className="flex flex-wrap items-center gap-1.5">
+              <div className="flex flex-wrap items-center gap-1.5 shrink-0">
                 {canRecord && allowedEntryTypes.includes("PAYMENT_RECORDED") ? (
                   <Button
                     variant="secondary"
@@ -1481,8 +1481,8 @@ export function VendorFinanceDetailView({
             ) : null
           }
         >
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
-            <div className="space-y-1.5">
+          <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-end">
+            <div className="min-w-0 space-y-1 sm:min-w-[11.5rem]">
               <label
                 htmlFor={entryTypeFilterId}
                 className="block text-xs sm:text-sm font-semibold text-foreground"
@@ -1493,7 +1493,7 @@ export function VendorFinanceDetailView({
                 id={entryTypeFilterId}
                 value={entryTypeFilter}
                 onChange={(e) => setEntryTypeFilter(e.target.value as VendorFinanceEntryType | "")}
-                className="min-h-11 sm:min-h-10 w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                className="min-h-10 w-full rounded-lg border border-border bg-surface px-3 py-1.5 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
               >
                 <option value="">Tất cả loại bút toán</option>
                 {VFIN_UI_ENTRY_TYPES.map((type) => (
@@ -1504,7 +1504,7 @@ export function VendorFinanceDetailView({
               </select>
             </div>
 
-            <div className="space-y-1.5">
+            <div className="min-w-0 space-y-1 sm:min-w-[11.5rem]">
               <label
                 htmlFor={dueStatusFilterId}
                 className="block text-xs sm:text-sm font-semibold text-foreground"
@@ -1516,7 +1516,7 @@ export function VendorFinanceDetailView({
                 data-testid="vfin-detail-due-status-filter"
                 value={dueStatusFilter}
                 onChange={(e) => setDueStatusFilter(e.target.value as VendorFinanceDueStatusFilter)}
-                className="min-h-11 sm:min-h-10 w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                className="min-h-10 w-full rounded-lg border border-border bg-surface px-3 py-1.5 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
               >
                 {VFIN_UI_DUE_STATUS_FILTERS.map((status) => (
                   <option key={status} value={status}>
@@ -1526,15 +1526,17 @@ export function VendorFinanceDetailView({
               </select>
             </div>
 
-            <FinancePeriodFilterControls
-              periods={contextData?.periods ?? []}
-              selection={periodFilter}
-              todayIso={detail?.authorization_date ?? ""}
-              allowAllOption
-              allowMonthOption
-              compact
-              onChange={setPeriodFilter}
-            />
+            <div className="min-w-0 max-w-full sm:w-auto">
+              <FinancePeriodFilterControls
+                periods={contextData?.periods ?? []}
+                selection={periodFilter}
+                todayIso={detail?.authorization_date ?? contextData?.authorization_date ?? ""}
+                allowAllOption
+                allowMonthOption
+                compact
+                onChange={setPeriodFilter}
+              />
+            </div>
           </div>
         </FilterToolbar>
 

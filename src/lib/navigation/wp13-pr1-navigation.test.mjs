@@ -235,7 +235,7 @@ test("F1: 4 top-level groups order Tổng quan → Công việc của tôi → T
     assert.deepEqual(
       financeGroup.entries.map((e) => ({ id: e.id, label: e.label, path: e.path })),
       [
-        { id: "finance", label: "Công nợ Vendor", path: "/finance" },
+        { id: "finance", label: "Công nợ đối tác", path: "/finance" },
         { id: "salary-advances", label: "Ứng lương", path: "/salary-advances" },
       ],
     );
@@ -252,7 +252,7 @@ test("F1: 4 top-level groups order Tổng quan → Công việc của tôi → T
   assert.ok(pmFinance && pmFinance.type === "group");
   assert.deepEqual(pmFinance.entries.map((e) => e.id), ["salary-advances"]);
 
-  // Accountant with ONLY Vendor Finance access sees Tài chính group with ONLY Công nợ Vendor
+  // Accountant with ONLY Vendor Finance access sees Tài chính group with ONLY Công nợ đối tác
   const accountantVendorOnly = makeNavActor({ hasVendorFinanceAccess: true });
   const accGrouped = groupNavEntries(simulateAppShellMenu({ actor: accountantVendorOnly }));
   const accFinance = accGrouped.find((n) => n.type === "group" && n.id === "finance");

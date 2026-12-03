@@ -4,6 +4,7 @@ import type ExcelJS from "exceljs";
 import type {
   VendorFinanceBalanceDirection,
   VendorFinanceContractType,
+  VendorFinanceExportProjectItem,
   VendorFinanceExportVendorItem,
   VendorFinanceMonthlyReportResponse,
   VendorFinancePartnerKind,
@@ -14,6 +15,7 @@ export const VENDOR_FINANCE_EXPORT_XLSX_CONTENT_TYPE =
   "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 
 export const VENDOR_FINANCE_EXPORT_WORKSHEET_NAME = "Danh sách đối tác";
+export const VENDOR_FINANCE_EXPORT_PROJECTS_WORKSHEET_NAME = "Danh sách theo dự án";
 
 export const VENDOR_FINANCE_MONTHLY_SUMMARY_SHEET_NAME = "Tổng hợp KT × Dự án";
 export const VENDOR_FINANCE_MONTHLY_PROJECT_SUMMARY_SHEET_NAME = "Tổng hợp theo Dự án";
@@ -34,6 +36,22 @@ export const VENDOR_FINANCE_EXPORT_COLUMNS = [
   { key: "overdue_alert_label", header: "Cảnh báo quá hạn", width: 18 },
   { key: "overdue_payable_minor", header: "Nợ quá hạn (VND)", width: 22 },
   { key: "overdue_entry_count", header: "Số khoản quá hạn", width: 16 },
+  { key: "last_effective_date", header: "Ngày hạch toán gần nhất", width: 24 },
+] as const;
+
+export const VENDOR_FINANCE_EXPORT_PROJECT_COLUMNS = [
+  { key: "stt", header: "STT", width: 8 },
+  { key: "project_id", header: "Mã dự án", width: 20 },
+  { key: "project_display_name", header: "Tên dự án", width: 34 },
+  { key: "status_label", header: "Trạng thái", width: 18 },
+  { key: "partner_count", header: "Số đối tác", width: 14 },
+  { key: "sub_ledger_count", header: "Số sổ dự án", width: 14 },
+  { key: "payable_total_minor", header: "Công nợ phải trả (VND)", width: 24 },
+  { key: "advance_total_minor", header: "Đang dư ứng (VND)", width: 24 },
+  { key: "overdue_alert_label", header: "Cảnh báo quá hạn", width: 18 },
+  { key: "overdue_payable_minor", header: "Nợ quá hạn (VND)", width: 22 },
+  { key: "overdue_entry_count", header: "Số khoản quá hạn", width: 16 },
+  { key: "entry_count", header: "Số bút toán", width: 14 },
   { key: "last_effective_date", header: "Ngày hạch toán gần nhất", width: 24 },
 ] as const;
 
@@ -364,45 +382,82 @@ function populateNonProjectAndReconciliationSheet(
   ]);
 }
 
-export async function buildVendorFinanceExportXlsx(
-  vendors: readonly VendorFinanceExportVendorItem[],
+async function buildSingleSheetTextExportXlsx(
+  worksheetName: string,
+  columns: readonly { header: string; width: number }[],
+  rows: readonly (readonly string[])[],
 ): Promise<Uint8Array> {
   const imported = await import("exceljs");
   const excel = imported.default;
   const workbook = new excel.Workbook();
   workbook.creator = "Vendor Finance";
-  const sheet = workbook.addWorksheet(VENDOR_FINANCE_EXPORT_WORKSHEET_NAME);
+  const sheet = workbook.addWorksheet(worksheetName);
 
-  configureFrozenHeader(sheet, VENDOR_FINANCE_EXPORT_COLUMNS);
+  configureFrozenHeader(sheet, columns);
 
-  vendors.forEach((vendor, rowIndex) => {
-    const overdueCount = vendor.overdue_entry_count ?? 0;
-    const overduePayable = vendor.overdue_payable_minor ?? "0";
-    const rowValues: string[] = [
-      String(rowIndex + 1),
-      partnerKindLabel(vendor.partner_kind),
-      sanitizeExportText(vendor.partner_id ?? vendor.vendor_id),
-      sanitizeExportText(vendor.display_name),
-      taxTypeLabel(vendor.tax_type),
-      vendor.active ? "Đang hoạt động" : "Ngừng hoạt động",
-      String(vendor.sub_ledger_count),
-      sanitizeCanonicalMinorString(vendor.payable_total_minor),
-      sanitizeCanonicalMinorString(vendor.shared_advance_balance_minor),
-      overdueAlertLabel(overdueCount, overduePayable),
-      sanitizeCanonicalMinorString(overduePayable),
-      String(overdueCount),
-      sanitizeExportText(vendor.last_effective_date),
-    ];
-    const added = sheet.addRow(rowValues);
-    for (let colIdx = 1; colIdx <= VENDOR_FINANCE_EXPORT_COLUMNS.length; colIdx += 1) {
+  for (const rowValues of rows) {
+    const added = sheet.addRow([...rowValues]);
+    for (let colIdx = 1; colIdx <= columns.length; colIdx += 1) {
       const cell = added.getCell(colIdx);
       cell.value = rowValues[colIdx - 1];
       cell.numFmt = "@";
     }
-  });
+  }
 
   const buffer = await workbook.xlsx.writeBuffer();
   return new Uint8Array(buffer);
+}
+
+export async function buildVendorFinanceExportXlsx(
+  vendors: readonly VendorFinanceExportVendorItem[],
+): Promise<Uint8Array> {
+  return buildSingleSheetTextExportXlsx(
+    VENDOR_FINANCE_EXPORT_WORKSHEET_NAME,
+    VENDOR_FINANCE_EXPORT_COLUMNS,
+    vendors.map((vendor, rowIndex) => {
+      const overdueCount = vendor.overdue_entry_count ?? 0;
+      const overduePayable = vendor.overdue_payable_minor ?? "0";
+      return [
+        String(rowIndex + 1),
+        partnerKindLabel(vendor.partner_kind),
+        sanitizeExportText(vendor.partner_id ?? vendor.vendor_id),
+        sanitizeExportText(vendor.display_name),
+        taxTypeLabel(vendor.tax_type),
+        vendor.active ? "Đang hoạt động" : "Ngừng hoạt động",
+        String(vendor.sub_ledger_count),
+        sanitizeCanonicalMinorString(vendor.payable_total_minor),
+        sanitizeCanonicalMinorString(vendor.shared_advance_balance_minor),
+        overdueAlertLabel(overdueCount, overduePayable),
+        sanitizeCanonicalMinorString(overduePayable),
+        String(overdueCount),
+        sanitizeExportText(vendor.last_effective_date),
+      ];
+    }),
+  );
+}
+
+export async function buildVendorFinanceProjectExportXlsx(
+  projects: readonly VendorFinanceExportProjectItem[],
+): Promise<Uint8Array> {
+  return buildSingleSheetTextExportXlsx(
+    VENDOR_FINANCE_EXPORT_PROJECTS_WORKSHEET_NAME,
+    VENDOR_FINANCE_EXPORT_PROJECT_COLUMNS,
+    projects.map((project, rowIndex) => [
+      String(rowIndex + 1),
+      sanitizeExportText(project.project_id),
+      sanitizeExportText(project.project_display_name),
+      project.project_active ? "Đang hoạt động" : "Ngừng hoạt động",
+      String(project.partner_count),
+      String(project.sub_ledger_count),
+      sanitizeCanonicalMinorString(project.payable_total_minor),
+      sanitizeCanonicalMinorString(project.advance_total_minor),
+      overdueAlertLabel(project.overdue_entry_count, project.overdue_payable_minor),
+      sanitizeCanonicalMinorString(project.overdue_payable_minor),
+      String(project.overdue_entry_count),
+      String(project.entry_count),
+      sanitizeExportText(project.last_effective_date),
+    ]),
+  );
 }
 
 /**

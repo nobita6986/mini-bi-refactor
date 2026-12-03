@@ -44,6 +44,7 @@ import {
   encodeSharedAdvanceMovementsCursor,
 } from "./vendor-finance-contract.ts";
 import {
+  BALANCE_FILTER_LABELS_VI,
   DUE_STATUS_FILTER_LABELS_VI,
   GROUP_BY_LABELS_VI,
   PARTNER_KIND_FILTER_LABELS_VI,
@@ -120,6 +121,8 @@ import {
   buildReverseSharedAdvanceMovementRequest,
   buildReverseVendorSharedAdvanceMovementUrl,
   buildSingleEntryUrl,
+  buildUpdatePartnerTaxTypeRequest,
+  buildUpdatePartnerTaxTypeUrl,
   buildVendorDetailUrl,
   buildVendorEntriesUrl,
   buildVendorExportUrl,
@@ -176,6 +179,7 @@ import {
   parseReverseSharedAdvanceMovementEnvelope,
   parseSharedAdvanceMovementProjection,
   parseSingleEntryEnvelope,
+  parseUpdatePartnerTaxTypeEnvelope,
   parseVendorDetailEnvelope,
   parseVendorEntriesPageEnvelope,
   parseVendorFinanceContextEnvelope,
@@ -335,9 +339,12 @@ test("browser-safe UI constants stay 100% synchronized with canonical backend co
     "payable",
     "advance",
     "nonzero",
+    "has_entries",
     "uninitialized",
     "overdue",
   ]);
+  assert.equal(BALANCE_FILTER_LABELS_VI.has_entries, "Có bút toán");
+  assert.equal(BALANCE_FILTER_LABELS_VI.uninitialized, "Chưa có bút toán phát sinh");
   assert.equal(PROJECT_REVENUE_MISSING_SOURCE_LABEL_VI, "Chưa có nguồn chuẩn");
 });
 
@@ -3831,4 +3838,192 @@ test("Finance v2: CTV partner_kind, tax_type, global accounting periods, due_dat
       `expected null for non-boolean is_reversed_as_of=${String(invalidVal)}`,
     );
   }
+});
+
+test("Finance v2 UAT R2: mixed PAYMENT_RECORDED/DEBT_RECORDED entry page (All-Time & Monthly), has_entries + group_by=project export URL, and Partner Tax Type UI-model", () => {
+  // 1. Item #3: Mixed-entry ledger page with null remaining_payable_minor / due_status / overdue_days on PAYMENT_RECORDED
+  const debtEntry = makeEntryProjection({
+    entry_type: "DEBT_RECORDED",
+    document_kind: "DEBT_ADJUSTMENT_VOUCHER",
+    due_date: "2026-10-30",
+    reference_document_no: "INV-001",
+    remaining_payable_minor: "500000",
+    due_status: "OVERDUE",
+    overdue_days: 5,
+  });
+  const paymentEntry = makeEntryProjection({
+    entry_id: REVERSAL_ENTRY_ID,
+    vendor_sequence: 2,
+    cursor_sequence: 2,
+    document_no: "VFIN-2026-000002",
+    document_kind: "PAYMENT_VOUCHER",
+    document_title_vi: "Phiếu thanh toán công nợ Vendor",
+    entry_type: "PAYMENT_RECORDED",
+    amount_minor: "500000",
+    balance_before_minor: "15000000",
+    balance_delta_minor: "-500000",
+    balance_after_minor: "14500000",
+    due_date: null,
+    reference_document_no: null,
+    remaining_payable_minor: null,
+    due_status: null,
+    overdue_days: null,
+  });
+
+  // All-Time (no as_of_date)
+  const allTimePage = parseVendorEntriesPageEnvelope({
+    ok: true,
+    data: {
+      authorization_date: "2026-11-04",
+      partner_kind: "VENDOR",
+      partner_id: "VND-001",
+      vendor_id: "VND-001",
+      page_size: 25,
+      has_more: false,
+      next_cursor: null,
+      entries: [paymentEntry, debtEntry],
+    },
+  });
+  assert.ok(allTimePage);
+  assert.equal(allTimePage.entries.length, 2);
+  assert.equal(allTimePage.entries[0].remaining_payable_minor, null);
+  assert.equal(allTimePage.entries[0].due_status, null);
+  assert.equal(allTimePage.entries[0].overdue_days, null);
+  assert.equal(allTimePage.entries[1].remaining_payable_minor, "500000");
+  assert.equal(allTimePage.entries[1].overdue_days, 5);
+
+  // Monthly (with as_of_date)
+  const monthlyPage = parseVendorEntriesPageEnvelope({
+    ok: true,
+    data: {
+      authorization_date: "2026-11-04",
+      partner_kind: "COLLABORATOR",
+      partner_id: "VND-001",
+      vendor_id: "VND-001",
+      as_of_date: "2026-10-31",
+      page_size: 25,
+      has_more: false,
+      next_cursor: null,
+      entries: [paymentEntry, debtEntry],
+    },
+  });
+  assert.ok(monthlyPage);
+  assert.equal(monthlyPage.as_of_date, "2026-10-31");
+
+  // Reject invalid non-null remaining_payable_minor & overdue_days
+  for (const badRemaining of ["-1", "abc", 100, "01"]) {
+    assert.equal(
+      parseVendorEntriesPageEnvelope({
+        ok: true,
+        data: {
+          authorization_date: "2026-11-04",
+          vendor_id: "VND-001",
+          page_size: 25,
+          has_more: false,
+          next_cursor: null,
+          entries: [makeEntryProjection({ remaining_payable_minor: badRemaining })],
+        },
+      }),
+      null,
+    );
+  }
+  for (const badOverdueDays of [-1, 1.5, "3", true]) {
+    assert.equal(
+      parseVendorEntriesPageEnvelope({
+        ok: true,
+        data: {
+          authorization_date: "2026-11-04",
+          vendor_id: "VND-001",
+          page_size: 25,
+          has_more: false,
+          next_cursor: null,
+          entries: [makeEntryProjection({ overdue_days: badOverdueDays })],
+        },
+      }),
+      null,
+    );
+  }
+
+  // 2. Item #2: has_entries filter + group_by=project export URL round-trip
+  const projExportUrl = buildVendorExportUrl({
+    balance_filter: "has_entries",
+    group_by: "project",
+    partner_kind: "COLLABORATOR",
+  });
+  assert.match(projExportUrl, /balance_filter=has_entries/);
+  assert.match(projExportUrl, /group_by=project/);
+  assert.deepEqual(
+    parseExportVendorFinanceVendorsQuery(new URL(`http://localhost${projExportUrl}`)),
+    {
+      ok: true,
+      value: {
+        search: null,
+        active: "all",
+        balance_filter: "has_entries",
+        project_id: null,
+        accountant_ref: null,
+        ledger_scope: null,
+        contract_type: "all",
+        partner_kind: "COLLABORATOR",
+        tax_type: "all",
+        group_by: "project",
+        overdue_only: false,
+      },
+    },
+  );
+
+  // 3. Item #5: Partner Tax Type URL, request builder, and envelope parser
+  assert.equal(
+    buildUpdatePartnerTaxTypeUrl("CTV/001"),
+    "/api/vendor-finance/vendors/CTV%2F001/tax-type",
+  );
+  const taxReqBuilt = buildUpdatePartnerTaxTypeRequest({
+    partner_kind: "COLLABORATOR",
+    tax_type: "TNCN",
+    reason: "  Phân loại CTV khấu trừ TNCN  ",
+    idempotency_key: IDEMPOTENCY_KEY.toUpperCase(),
+  });
+  assert.equal(taxReqBuilt.ok, true);
+  assert.equal(taxReqBuilt.request.headers["Idempotency-Key"], IDEMPOTENCY_KEY);
+  assert.deepEqual(taxReqBuilt.request.body, {
+    partner_kind: "COLLABORATOR",
+    tax_type: "TNCN",
+    reason: "Phân loại CTV khấu trừ TNCN",
+  });
+
+  const parsedTaxEnv = parseUpdatePartnerTaxTypeEnvelope({
+    ok: true,
+    data: {
+      authorization_date: "2026-11-04",
+      partner_kind: "COLLABORATOR",
+      partner_id: "VND-001",
+      vendor_id: "VND-001",
+      display_name: "CTV Minh",
+      active: true,
+      previous_tax_type: null,
+      tax_type: "TNCN",
+      changed: true,
+      replayed: false,
+    },
+  });
+  assert.ok(parsedTaxEnv);
+  assert.equal(parsedTaxEnv.tax_type, "TNCN");
+  assert.equal(
+    parseUpdatePartnerTaxTypeEnvelope({
+      ok: true,
+      data: {
+        authorization_date: "2026-11-04",
+        partner_kind: "COLLABORATOR",
+        partner_id: "VND-001",
+        vendor_id: "VND-001",
+        display_name: "CTV Minh",
+        active: true,
+        previous_tax_type: null,
+        tax_type: "INVALID",
+        changed: true,
+        replayed: false,
+      },
+    }),
+    null,
+  );
 });

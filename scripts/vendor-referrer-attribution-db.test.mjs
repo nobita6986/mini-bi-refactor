@@ -63,6 +63,8 @@ import {
   WORKER_ATTENDANCE_RPC_SIGNATURES,
   FINANCE_V2_ADDED_RPC_SIGNATURES,
   FINANCE_V2_RETIRED_RPC_SIGNATURES,
+  FINANCE_V2_UAT_FIX_ADDED_RPC_SIGNATURES,
+  FINANCE_V2_UAT_FIX_RETIRED_RPC_SIGNATURES,
   WORKER_ATTENDANCE_RECONCILIATION_REPORT_RPC_SIGNATURES,
   WORKER_ATTENDANCE_MID_SHIFT_TRANSFER_RPC_SIGNATURES,
   verifyS0T1CSecurityPostconditions,
@@ -1688,6 +1690,9 @@ describe("Vendor Referrer Attribution — PG18 Acceptance Suite", () => {
       (postAppliedFlags.reportingOverviewApiApplied ? 1 : 0) +
       (postAppliedFlags.financeV2RpcsApplied
         ? FINANCE_V2_ADDED_RPC_SIGNATURES.length - FINANCE_V2_RETIRED_RPC_SIGNATURES.length
+        : 0) +
+      (postAppliedFlags.financeV2UatFixApplied
+        ? FINANCE_V2_UAT_FIX_ADDED_RPC_SIGNATURES.length - FINANCE_V2_UAT_FIX_RETIRED_RPC_SIGNATURES.length
         : 0) +
       (postAppliedFlags.workerAttendanceReconciliationReportApplied
         ? WORKER_ATTENDANCE_RECONCILIATION_REPORT_RPC_SIGNATURES.length

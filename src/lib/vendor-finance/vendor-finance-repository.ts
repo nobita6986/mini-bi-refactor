@@ -25,6 +25,7 @@ import {
   projectReverseEntryMutation,
   projectReverseSharedAdvanceMovementMutation,
   projectSharedAdvanceMovementsPage,
+  projectUpdatePartnerTaxTypeResponse,
   projectVendorFinanceEntriesPage,
   projectVendorFinanceSingleEntry,
   projectVendorFinanceVendorDetail,
@@ -73,7 +74,9 @@ import {
   type VendorFinanceSharedAdvanceMovementType,
   type VendorFinanceSharedAdvanceMovementsPageResponse,
   type VendorFinanceSingleEntryResponse,
+  type VendorFinanceTaxType,
   type VendorFinanceTaxTypeFilter,
+  type VendorFinanceUpdatePartnerTaxTypeResponse,
   type VendorFinanceVendorDetailResponse,
   type VendorFinanceVendorExportResponse,
   type VendorFinanceVendorListResponse,
@@ -176,6 +179,7 @@ export type VendorFinanceRepository = {
       contract_type?: VendorFinanceContractTypeFilter;
       partner_kind?: VendorFinancePartnerKindFilter;
       tax_type?: VendorFinanceTaxTypeFilter;
+      group_by?: VendorFinanceGroupBy;
       overdue_only?: boolean;
     },
   ): Promise<VendorFinanceRepoResult<VendorFinanceVendorExportResponse>>;
@@ -394,6 +398,17 @@ export type VendorFinanceRepository = {
     },
   ): Promise<VendorFinanceRepoResult<VendorFinanceClassifySubLedgerResponse>>;
 
+  updatePartnerTaxType(
+    input: VendorFinanceActorRef & {
+      partner_kind: VendorFinancePartnerKind;
+      partner_id: string;
+      tax_type: VendorFinanceTaxType | null;
+      reason: string | null;
+      idempotency_key: string;
+      request_fingerprint: string;
+    },
+  ): Promise<VendorFinanceRepoResult<VendorFinanceUpdatePartnerTaxTypeResponse>>;
+
   getMonthlyReport(
     input: VendorFinanceActorRef & {
       month: string | null;
@@ -560,6 +575,7 @@ const KNOWN_RPC_TOKENS: ReadonlyArray<readonly [string, VendorFinanceErrorCode]>
   ["VENDOR_FINANCE_REFERENCE_DOC_INVALID", "VENDOR_FINANCE_REFERENCE_DOC_INVALID"],
   ["VENDOR_FINANCE_REVERSAL_DATE_INVALID", "VENDOR_FINANCE_REVERSAL_DATE_INVALID"],
   ["VENDOR_FINANCE_PARTNER_KIND_INVALID", "VENDOR_FINANCE_PARTNER_KIND_INVALID"],
+  ["VENDOR_FINANCE_TAX_TYPE_INVALID", "VENDOR_FINANCE_TAX_TYPE_INVALID"],
   ["VENDOR_FINANCE_DUE_DATE_NOT_ALLOWED", "VENDOR_FINANCE_DUE_DATE_NOT_ALLOWED"],
   ["FINANCE_PERIOD_VERSION_CONFLICT", "FINANCE_PERIOD_VERSION_CONFLICT"],
   ["FINANCE_PERIOD_ALREADY_CLOSED", "FINANCE_PERIOD_ALREADY_CLOSED"],
@@ -1041,6 +1057,7 @@ export function createVendorFinanceRepository(
             ? { p_tax_type: input.tax_type }
             : {}),
           ...(input.overdue_only ? { p_overdue_only: true } : {}),
+          p_group_by: input.group_by ?? "partner",
         },
         projectVendorFinanceVendorExport,
       );
@@ -1416,6 +1433,25 @@ export function createVendorFinanceRepository(
             : {}),
         },
         projectClassifySubLedgerMutation,
+      );
+    },
+
+    updatePartnerTaxType(input) {
+      return callProjected(
+        "updatePartnerTaxType",
+        "mutation",
+        "vendor_finance_update_partner_tax_type",
+        {
+          p_auth_subject: input.auth_subject,
+          p_app_user_id: input.app_user_id,
+          p_partner_kind: input.partner_kind,
+          p_partner_id: input.partner_id,
+          p_tax_type: input.tax_type,
+          p_reason: input.reason,
+          p_idempotency_key: input.idempotency_key,
+          p_request_fingerprint: input.request_fingerprint,
+        },
+        projectUpdatePartnerTaxTypeResponse,
       );
     },
 

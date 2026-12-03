@@ -8,6 +8,8 @@ import ExcelJS from "exceljs";
 import { VENDOR_FINANCE_INTERNAL_DISCLAIMER_VI } from "./vendor-finance-contract.ts";
 import {
   VENDOR_FINANCE_EXPORT_COLUMNS,
+  VENDOR_FINANCE_EXPORT_PROJECT_COLUMNS,
+  VENDOR_FINANCE_EXPORT_PROJECTS_WORKSHEET_NAME,
   VENDOR_FINANCE_EXPORT_WORKSHEET_NAME,
   VENDOR_FINANCE_EXPORT_XLSX_CONTENT_TYPE,
   VENDOR_FINANCE_MONTHLY_DETAIL_EXPORT_COLUMNS,
@@ -19,6 +21,7 @@ import {
   VENDOR_FINANCE_MONTHLY_SUMMARY_SHEET_NAME,
   buildVendorFinanceExportXlsx,
   buildVendorFinanceMonthlyReportExportXlsx,
+  buildVendorFinanceProjectExportXlsx,
   vendorFinanceMonthlyReportExportFilename,
 } from "./vendor-finance-xlsx.ts";
 import {
@@ -50,6 +53,7 @@ import {
   handlePostReserveVendorFinanceEvidence,
   handlePostReverseVendorFinanceEntry,
   handlePostReverseVendorSharedAdvanceMovement,
+  handlePostUpdatePartnerTaxType,
   handlePostVendorFinanceEntry,
   handlePostVendorReconciliation,
 } from "./vendor-finance-api.ts";
@@ -109,6 +113,9 @@ const EXPECTED_ROUTE_METHODS = Object.freeze({
   },
   "src/app/api/vendor-finance/vendors/[vendorId]/classify-contract-type/route.ts": {
     POST: "handlePostClassifyVendorSubLedger",
+  },
+  "src/app/api/vendor-finance/vendors/[vendorId]/tax-type/route.ts": {
+    POST: "handlePostUpdatePartnerTaxType",
   },
   "src/app/api/vendor-finance/vendors/[vendorId]/shared-advances/route.ts": {
     GET: "handleGetVendorSharedAdvanceMovements",
@@ -755,6 +762,24 @@ function makeMockRepository({
           },
         };
       },
+      async updatePartnerTaxType(input) {
+        calls.push(["updatePartnerTaxType", input]);
+        return {
+          ok: true,
+          data: {
+            authorization_date: "2026-10-24",
+            partner_kind: input.partner_kind,
+            partner_id: input.partner_id,
+            vendor_id: input.partner_id,
+            display_name: input.partner_kind === "COLLABORATOR" ? "CTV Minh" : "Công ty TNHH Alpha",
+            active: true,
+            previous_tax_type: null,
+            tax_type: input.tax_type,
+            changed: input.tax_type !== null,
+            replayed: false,
+          },
+        };
+      },
       async getMonthlyReport(input) {
         calls.push(["getMonthlyReport", input]);
         return {
@@ -931,6 +956,43 @@ function makeMockRepository({
       },
       async exportVendors(input) {
         calls.push(["exportVendors", input]);
+        if (input.group_by === "project") {
+          return {
+            ok: true,
+            data: {
+              authorization_date: "2026-10-24",
+              filters: {
+                search: input.search ?? null,
+                active: input.active ?? "all",
+                balance_filter: input.balance_filter ?? "all",
+                project_id: input.project_id ?? null,
+                accountant_ref: input.accountant_ref ?? null,
+                ledger_scope: input.ledger_scope ?? "all",
+                contract_type: input.contract_type ?? "all",
+                group_by: "project",
+              },
+              group_by: "project",
+              row_cap: 10000,
+              total: 1,
+              vendors: [],
+              projects: [
+                {
+                  project_id: PROJECT_ID,
+                  project_display_name: "Dự án Miền Bắc",
+                  project_active: true,
+                  partner_count: 2,
+                  sub_ledger_count: 2,
+                  payable_total_minor: "15000000",
+                  advance_total_minor: "0",
+                  overdue_payable_minor: "5000000",
+                  overdue_entry_count: 1,
+                  entry_count: 3,
+                  last_effective_date: "2026-10-24",
+                },
+              ],
+            },
+          };
+        }
         return {
           ok: true,
           data: {
@@ -1383,6 +1445,7 @@ test("dynamic route discovery & DIRECT_ENTRY_API_ENABLED hidden 404 gate across 
       handleGetVendorReconciliations(new Request(`${ORIGIN}/api/vendor-finance/vendors/VND_ALPHA/reconciliations`), "VND_ALPHA", disabledFlag, bombDeps),
       handlePostVendorReconciliation(new Request(`${ORIGIN}/api/vendor-finance/vendors/VND_ALPHA/reconciliations`, { method: "POST", body: untouchedBody(), duplex: "half" }), "VND_ALPHA", disabledFlag, bombDeps),
       handlePostClassifyVendorSubLedger(new Request(`${ORIGIN}/api/vendor-finance/vendors/VND_ALPHA/classify-contract-type`, { method: "POST", body: untouchedBody(), duplex: "half" }), "VND_ALPHA", disabledFlag, bombDeps),
+      handlePostUpdatePartnerTaxType(new Request(`${ORIGIN}/api/vendor-finance/vendors/VND_ALPHA/tax-type`, { method: "POST", body: untouchedBody(), duplex: "half" }), "VND_ALPHA", disabledFlag, bombDeps),
       handleGetVendorSharedAdvanceMovements(new Request(`${ORIGIN}/api/vendor-finance/vendors/VND_ALPHA/shared-advances`), "VND_ALPHA", disabledFlag, bombDeps),
       handlePostFundVendorSharedAdvance(new Request(`${ORIGIN}/api/vendor-finance/vendors/VND_ALPHA/shared-advances/fund`, { method: "POST", body: untouchedBody(), duplex: "half" }), "VND_ALPHA", disabledFlag, bombDeps),
       handlePostRecordVendorRefund(new Request(`${ORIGIN}/api/vendor-finance/vendors/VND_ALPHA/shared-advances/refund`, { method: "POST", body: untouchedBody(), duplex: "half" }), "VND_ALPHA", disabledFlag, bombDeps),
@@ -1405,7 +1468,7 @@ test("dynamic route discovery & DIRECT_ENTRY_API_ENABLED hidden 404 gate across 
       handleGetDownloadVendorFinanceEvidence(new Request(`${ORIGIN}/api/vendor-finance/evidence/${EV_ID_1}/download`), EV_ID_1, disabledFlag, bombDeps),
     ]);
 
-    assert.equal(responses.length, 29);
+    assert.equal(responses.length, 30);
     for (const res of responses) {
       assert.equal(res.status, 404);
       assert.equal(res.headers.get("cache-control"), "private, no-store");
@@ -4514,5 +4577,310 @@ test("Cross-surface numeric reconciliation & as-of-date cross-period reversal (p
     assert.equal(partnerDetailRow.getCell(11).value, expOpening);
     assert.equal(projectDetailRow.getCell(11).value, expOpening);
   }
+});
+
+test("Finance v2 UAT R2: has_entries filter, group_by=project XLSX export & ExcelJS readback, and handlePostUpdatePartnerTaxType", async () => {
+  // 1. Project export XLSX builder readback (uninitialized, nonzero, settled-to-0, BigInt >15-digit, formula neutralization)
+  const projBytes = await buildVendorFinanceProjectExportXlsx([
+    {
+      project_id: "=PRJ_NZ",
+      project_display_name: "+Dự án Có Dư Nợ",
+      project_active: true,
+      partner_count: 2,
+      sub_ledger_count: 2,
+      payable_total_minor: "9007199254740993",
+      advance_total_minor: "0",
+      overdue_payable_minor: "500000",
+      overdue_entry_count: 1,
+      entry_count: 3,
+      last_effective_date: "2026-10-24",
+    },
+    {
+      project_id: "PRJ_SETTLED",
+      project_display_name: "Dự án Đã Tất Toán 0đ",
+      project_active: true,
+      partner_count: 1,
+      sub_ledger_count: 1,
+      payable_total_minor: "0",
+      advance_total_minor: "0",
+      overdue_payable_minor: "0",
+      overdue_entry_count: 0,
+      entry_count: 2,
+      last_effective_date: "2026-10-20",
+    },
+    {
+      project_id: "PRJ_UNINIT",
+      project_display_name: "Dự án Chưa Phát Sinh",
+      project_active: false,
+      partner_count: 0,
+      sub_ledger_count: 0,
+      payable_total_minor: "0",
+      advance_total_minor: "0",
+      overdue_payable_minor: "0",
+      overdue_entry_count: 0,
+      entry_count: 0,
+      last_effective_date: null,
+    },
+  ]);
+
+  const projWb = new ExcelJS.Workbook();
+  await projWb.xlsx.load(Buffer.from(projBytes));
+  const projSheet = projWb.getWorksheet(VENDOR_FINANCE_EXPORT_PROJECTS_WORKSHEET_NAME);
+  assert.ok(projSheet);
+  assert.equal(projSheet.rowCount, 4);
+  assert.deepEqual(
+    VENDOR_FINANCE_EXPORT_PROJECT_COLUMNS.map((_, idx) =>
+      String(projSheet.getRow(1).getCell(idx + 1).value ?? ""),
+    ),
+    VENDOR_FINANCE_EXPORT_PROJECT_COLUMNS.map((c) => c.header),
+  );
+  assert.equal(projSheet.getRow(2).getCell(2).value, "'=PRJ_NZ");
+  assert.equal(projSheet.getRow(2).getCell(3).value, "'+Dự án Có Dư Nợ");
+  assert.equal(projSheet.getRow(2).getCell(7).value, "9007199254740993");
+  assert.equal(projSheet.getRow(2).getCell(9).value, "Quá hạn");
+  assert.equal(projSheet.getRow(2).getCell(12).value, "3");
+  assert.equal(projSheet.getRow(3).getCell(7).value, "0");
+  assert.equal(projSheet.getRow(3).getCell(12).value, "2");
+  assert.equal(projSheet.getRow(4).getCell(4).value, "Ngừng hoạt động");
+  assert.equal(projSheet.getRow(4).getCell(12).value, "0");
+  assert.equal(projSheet.getRow(4).getCell(13).value, "");
+
+  // 2. handleGetExportVendorFinanceVendors forwards has_entries + group_by=project and reads back project worksheet
+  const exportMock = makeMockRepository();
+  const fullAdminDeps = {
+    resolveSession: async () => makeSession(),
+    repository: exportMock.repository,
+  };
+  const getProjExportRes = await handleGetExportVendorFinanceVendors(
+    new Request(`${ORIGIN}/api/vendor-finance/vendors/export?balance_filter=has_entries&group_by=project`),
+    "true",
+    fullAdminDeps,
+  );
+  assert.equal(getProjExportRes.status, 200);
+  const exportCall = exportMock.calls.find(([name]) => name === "exportVendors");
+  assert.ok(exportCall);
+  assert.equal(exportCall[1].balance_filter, "has_entries");
+  assert.equal(exportCall[1].group_by, "project");
+  const routeProjWb = new ExcelJS.Workbook();
+  await routeProjWb.xlsx.load(Buffer.from(new Uint8Array(await getProjExportRes.arrayBuffer())));
+  assert.ok(routeProjWb.getWorksheet(VENDOR_FINANCE_EXPORT_PROJECTS_WORKSHEET_NAME));
+
+  const getPartnerExportRes = await handleGetExportVendorFinanceVendors(
+    new Request(`${ORIGIN}/api/vendor-finance/vendors/export?balance_filter=has_entries&group_by=partner`),
+    "true",
+    fullAdminDeps,
+  );
+  assert.equal(getPartnerExportRes.status, 200);
+  const routePartnerWb = new ExcelJS.Workbook();
+  await routePartnerWb.xlsx.load(Buffer.from(new Uint8Array(await getPartnerExportRes.arrayBuffer())));
+  assert.ok(routePartnerWb.getWorksheet(VENDOR_FINANCE_EXPORT_WORKSHEET_NAME));
+
+  // 3. handlePostUpdatePartnerTaxType: Full Admin (Vendor + CTV), global finance accountant, denied personas, validation & replay
+  const adminVatRes = await handlePostUpdatePartnerTaxType(
+    new Request(`${ORIGIN}/api/vendor-finance/vendors/VND_ALPHA/tax-type`, {
+      method: "POST",
+      headers: { ...SAME_ORIGIN_POST_HEADERS, "Idempotency-Key": IDEM_1 },
+      body: JSON.stringify({
+        partner_kind: "VENDOR",
+        tax_type: "VAT",
+        reason: "Đối tác xuất hóa đơn GTGT",
+      }),
+    }),
+    "VND_ALPHA",
+    "true",
+    fullAdminDeps,
+  );
+  assert.equal(adminVatRes.status, 200);
+  const adminVatJson = await adminVatRes.json();
+  assert.equal(adminVatJson.ok, true);
+  assert.equal(adminVatJson.data.tax_type, "VAT");
+  assert.equal(adminVatJson.data.partner_kind, "VENDOR");
+
+  // Global finance accountant (vendor_finance_record @ ALL, non-catalog-admin) succeeds
+  const globalAcctMock = makeMockRepository();
+  const globalAcctDeps = {
+    resolveSession: async () =>
+      makeSession({ capabilities: ["vendor_finance_record"], scopes: [{ kind: "all" }] }),
+    repository: globalAcctMock.repository,
+  };
+  const acctCtvTncnRes = await handlePostUpdatePartnerTaxType(
+    new Request(`${ORIGIN}/api/vendor-finance/vendors/CTV_001/tax-type`, {
+      method: "POST",
+      headers: { ...SAME_ORIGIN_POST_HEADERS, "Idempotency-Key": IDEM_2 },
+      body: JSON.stringify({
+        partner_kind: "COLLABORATOR",
+        tax_type: "TNCN",
+        reason: "CTV áp dụng khấu trừ TNCN",
+      }),
+    }),
+    "CTV_001",
+    "true",
+    globalAcctDeps,
+  );
+  assert.equal(acctCtvTncnRes.status, 200);
+  const acctCtvJson = await acctCtvTncnRes.json();
+  assert.equal(acctCtvJson.data.partner_kind, "COLLABORATOR");
+  assert.equal(acctCtvJson.data.tax_type, "TNCN");
+
+  // Project-scoped accountant denied (403 VENDOR_FINANCE_ADMIN_DENIED)
+  const scopedMock = makeMockRepository({
+    actorAccess: {
+      authorization_date: "2026-10-24",
+      allowed: true,
+      can_view: true,
+      can_record: true,
+      can_reconcile: true,
+      can_manage_project_assignments: false,
+      can_manage_partner_tax_type: false,
+      visibility_scope: "PROJECT_SCOPED",
+      record_scope: "ASSIGNED_PROJECTS",
+      reconcile_scope: "ASSIGNED_PROJECTS",
+      global_role_code: null,
+      active_assigned_project_count: 1,
+      authority_source: "accounting_department",
+    },
+  });
+  const scopedDeniedRes = await handlePostUpdatePartnerTaxType(
+    new Request(`${ORIGIN}/api/vendor-finance/vendors/VND_ALPHA/tax-type`, {
+      method: "POST",
+      headers: { ...SAME_ORIGIN_POST_HEADERS, "Idempotency-Key": IDEM_1 },
+      body: JSON.stringify({ tax_type: "VAT" }),
+    }),
+    "VND_ALPHA",
+    "true",
+    {
+      resolveSession: async () => makeSession({ capabilities: [], scopes: [] }),
+      repository: scopedMock.repository,
+    },
+  );
+  assert.equal(scopedDeniedRes.status, 403);
+  assert.deepEqual(await scopedDeniedRes.json(), {
+    ok: false,
+    code: "VENDOR_FINANCE_ADMIN_DENIED",
+  });
+
+  // Viewer actor denied (403 VENDOR_FINANCE_RECORD_DENIED)
+  const viewerMock = makeMockRepository({
+    actorAccess: {
+      authorization_date: "2026-10-24",
+      allowed: true,
+      can_view: true,
+      can_record: false,
+      can_reconcile: false,
+      can_manage_project_assignments: false,
+      can_manage_partner_tax_type: false,
+      visibility_scope: "ALL",
+      record_scope: "NONE",
+      reconcile_scope: "NONE",
+      global_role_code: "GLOBAL_VIEWER",
+      active_assigned_project_count: 0,
+      authority_source: "direct_grant_view",
+    },
+  });
+  const viewerDeniedRes = await handlePostUpdatePartnerTaxType(
+    new Request(`${ORIGIN}/api/vendor-finance/vendors/VND_ALPHA/tax-type`, {
+      method: "POST",
+      headers: { ...SAME_ORIGIN_POST_HEADERS, "Idempotency-Key": IDEM_1 },
+      body: JSON.stringify({ tax_type: "VAT" }),
+    }),
+    "VND_ALPHA",
+    "true",
+    {
+      resolveSession: async () => makeSession({ capabilities: [], scopes: [] }),
+      repository: viewerMock.repository,
+    },
+  );
+  assert.equal(viewerDeniedRes.status, 403);
+  assert.deepEqual(await viewerDeniedRes.json(), {
+    ok: false,
+    code: "VENDOR_FINANCE_RECORD_DENIED",
+  });
+
+  // Invalid body & missing/invalid idempotency key -> 400
+  const invalidTaxBodyRes = await handlePostUpdatePartnerTaxType(
+    new Request(`${ORIGIN}/api/vendor-finance/vendors/VND_ALPHA/tax-type`, {
+      method: "POST",
+      headers: { ...SAME_ORIGIN_POST_HEADERS, "Idempotency-Key": IDEM_1 },
+      body: JSON.stringify({ tax_type: "BAD_TAX" }),
+    }),
+    "VND_ALPHA",
+    "true",
+    fullAdminDeps,
+  );
+  assert.equal(invalidTaxBodyRes.status, 400);
+  assert.deepEqual(await invalidTaxBodyRes.json(), {
+    ok: false,
+    code: "VENDOR_FINANCE_TAX_TYPE_INVALID",
+  });
+
+  const missingIdemRes = await handlePostUpdatePartnerTaxType(
+    new Request(`${ORIGIN}/api/vendor-finance/vendors/VND_ALPHA/tax-type`, {
+      method: "POST",
+      headers: SAME_ORIGIN_POST_HEADERS,
+      body: JSON.stringify({ tax_type: "VAT" }),
+    }),
+    "VND_ALPHA",
+    "true",
+    fullAdminDeps,
+  );
+  assert.equal(missingIdemRes.status, 400);
+  assert.deepEqual(await missingIdemRes.json(), {
+    ok: false,
+    code: "IDEMPOTENCY_KEY_INVALID",
+  });
+
+  const badIdemRes = await handlePostUpdatePartnerTaxType(
+    new Request(`${ORIGIN}/api/vendor-finance/vendors/VND_ALPHA/tax-type`, {
+      method: "POST",
+      headers: { ...SAME_ORIGIN_POST_HEADERS, "Idempotency-Key": "not-a-uuid" },
+      body: JSON.stringify({ tax_type: "VAT" }),
+    }),
+    "VND_ALPHA",
+    "true",
+    fullAdminDeps,
+  );
+  assert.equal(badIdemRes.status, 400);
+  assert.deepEqual(await badIdemRes.json(), {
+    ok: false,
+    code: "IDEMPOTENCY_KEY_INVALID",
+  });
+
+  // Replay returns 200 with replayed: true
+  const replayRes = await handlePostUpdatePartnerTaxType(
+    new Request(`${ORIGIN}/api/vendor-finance/vendors/VND_ALPHA/tax-type`, {
+      method: "POST",
+      headers: { ...SAME_ORIGIN_POST_HEADERS, "Idempotency-Key": IDEM_3 },
+      body: JSON.stringify({ tax_type: null }),
+    }),
+    "VND_ALPHA",
+    "true",
+    {
+      resolveSession: async () => makeSession(),
+      repository: {
+        ...exportMock.repository,
+        async updatePartnerTaxType(input) {
+          return {
+            ok: true,
+            data: {
+              authorization_date: "2026-10-24",
+              partner_kind: input.partner_kind,
+              partner_id: input.partner_id,
+              vendor_id: input.partner_id,
+              display_name: "Công ty TNHH Alpha",
+              active: true,
+              previous_tax_type: "VAT",
+              tax_type: input.tax_type,
+              changed: true,
+              replayed: true,
+            },
+          };
+        },
+      },
+    },
+  );
+  assert.equal(replayRes.status, 200);
+  const replayJson = await replayRes.json();
+  assert.equal(replayJson.data.replayed, true);
+  assert.equal(replayJson.data.tax_type, null);
 });
 

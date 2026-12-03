@@ -38,7 +38,9 @@ export function resolveCurrentMonthRangeFromIso(isoDate: string): {
   start_date: string;
   end_date: string;
 } {
-  const safe = /^\d{4}-\d{2}-\d{2}$/.test(isoDate) ? isoDate : "2026-01-01";
+  const safe = /^\d{4}-\d{2}-\d{2}$/.test(isoDate)
+    ? isoDate
+    : new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Ho_Chi_Minh" }).format(new Date());
   const year = Number(safe.slice(0, 4));
   const monthNum = Number(safe.slice(5, 7));
   const lastDay = new Date(Date.UTC(year, monthNum, 0)).getUTCDate();
@@ -108,55 +110,27 @@ export function FinancePeriodFilterControls({
 
   return (
     <div
-      className="grid w-full min-w-0 max-w-full grid-cols-1 gap-2 sm:flex sm:flex-wrap sm:items-end"
+      className="grid w-full min-w-0 max-w-full grid-cols-1 gap-2 sm:flex sm:w-auto sm:flex-row sm:flex-wrap sm:items-end"
       data-testid="vfin-period-filter-controls"
     >
       <div className="flex min-w-0 max-w-full flex-col gap-1">
         <label className="text-xs font-medium text-muted">Kỳ công nợ</label>
-        <div className="flex min-w-0 max-w-full flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
-          <select
-            aria-label="Kỳ công nợ"
-            data-testid="vfin-period-select"
-            value={selectValue}
-            onChange={(e) => handleModeChange(e.target.value)}
-            className={`${PERIOD_FILTER_CONTROL_CLASS} sm:w-auto`}
-          >
-            {allowAllOption ? <option value="all">Toàn thời gian</option> : null}
-            {allowMonthOption ? (
-              <option value="month">Theo tháng ({selection.mode === "month" ? selection.month : currentMonth.month})</option>
-            ) : null}
-            {periods.map((p) => (
-              <option key={p.period_id} value={`period:${p.period_id}`}>
-                {p.label} ({p.period_code}) · {p.status === "CLOSED" ? "Đã khóa" : "Đang mở"}
-              </option>
-            ))}
-            <option value="custom">Tùy chọn khoảng ngày</option>
-          </select>
-
-          <Button
-            type="button"
-            variant={
-              selection.mode === "month" && selection.month === currentMonth.month
-                ? "primary"
-                : "secondary"
-            }
-            size="sm"
-            data-testid="vfin-period-current-month-btn"
-            className="w-full sm:w-auto shrink-0"
-            onClick={() =>
-              allowMonthOption
-                ? onChange({ mode: "month", month: currentMonth.month })
-                : onChange({
-                    mode: "custom",
-                    from_date: currentMonth.start_date,
-                    to_date: currentMonth.end_date,
-                  })
-            }
-          >
-            <Calendar className="h-3.5 w-3.5" aria-hidden />
-            Tháng hiện tại
-          </Button>
-        </div>
+        <select
+          aria-label="Kỳ công nợ"
+          data-testid="vfin-period-select"
+          value={selectValue}
+          onChange={(e) => handleModeChange(e.target.value)}
+          className={`${PERIOD_FILTER_CONTROL_CLASS} sm:w-auto`}
+        >
+          {allowAllOption ? <option value="all">Toàn thời gian</option> : null}
+          {allowMonthOption ? <option value="month">Theo tháng</option> : null}
+          {periods.map((p) => (
+            <option key={p.period_id} value={`period:${p.period_id}`}>
+              {p.label} ({p.period_code}) · {p.status === "CLOSED" ? "Đã khóa" : "Đang mở"}
+            </option>
+          ))}
+          <option value="custom">Tùy chọn khoảng ngày</option>
+        </select>
       </div>
 
       {allowMonthOption && selection.mode === "month" ? (
@@ -172,7 +146,7 @@ export function FinancePeriodFilterControls({
                 onChange({ mode: "month", month: e.target.value });
               }
             }}
-            className={`${PERIOD_FILTER_CONTROL_CLASS} font-mono`}
+            className={`${PERIOD_FILTER_CONTROL_CLASS} font-mono sm:w-auto`}
           />
         </div>
       ) : null}
@@ -217,6 +191,30 @@ export function FinancePeriodFilterControls({
           </div>
         </div>
       ) : null}
+
+      <Button
+        type="button"
+        variant={
+          selection.mode === "month" && selection.month === currentMonth.month
+            ? "primary"
+            : "secondary"
+        }
+        size="sm"
+        data-testid="vfin-period-current-month-btn"
+        className="min-h-10 w-full sm:w-auto shrink-0"
+        onClick={() =>
+          allowMonthOption
+            ? onChange({ mode: "month", month: currentMonth.month })
+            : onChange({
+                mode: "custom",
+                from_date: currentMonth.start_date,
+                to_date: currentMonth.end_date,
+              })
+        }
+      >
+        <Calendar className="h-3.5 w-3.5" aria-hidden />
+        Tháng hiện tại
+      </Button>
     </div>
   );
 }

@@ -47,6 +47,7 @@ import type {
   ReserveVendorFinanceEvidenceBody,
   ReverseSharedAdvanceMovementBody,
   ReverseVendorFinanceEntryBody,
+  UpdatePartnerTaxTypeBody,
   VendorFinanceAccountSummary,
   VendorFinanceActiveFilter,
   VendorFinanceActorContextOptionsResponse,
@@ -119,6 +120,7 @@ import type {
   VendorFinanceSubLedgerClassificationProjection,
   VendorFinanceTaxType,
   VendorFinanceTaxTypeFilter,
+  VendorFinanceUpdatePartnerTaxTypeResponse,
   VendorFinanceVendorDetailResponse,
   VendorFinanceVendorListResponse,
   VendorFinanceVisibilityScope,
@@ -253,6 +255,7 @@ export const VFIN_UI_BALANCE_FILTERS = [
   "payable",
   "advance",
   "nonzero",
+  "has_entries",
   "uninitialized",
   "overdue",
 ] as const satisfies readonly VendorFinanceBalanceFilter[];
@@ -432,6 +435,7 @@ export const BALANCE_FILTER_LABELS_VI: Readonly<Record<VendorFinanceBalanceFilte
   payable: "Còn phải trả (> 0)",
   advance: "Đang dư ứng (< 0)",
   nonzero: "Còn công nợ / dư ứng (≠ 0)",
+  has_entries: "Có bút toán",
   uninitialized: "Chưa có bút toán phát sinh",
   overdue: "Đang có nợ quá hạn",
 };
@@ -1196,6 +1200,10 @@ export function buildClassifySubLedgerUrl(vendorId: string): string {
   return `/api/vendor-finance/vendors/${encodeURIComponent(vendorId)}/classify-contract-type`;
 }
 
+export function buildUpdatePartnerTaxTypeUrl(partnerId: string): string {
+  return `/api/vendor-finance/vendors/${encodeURIComponent(partnerId)}/tax-type`;
+}
+
 type MonthlyReportUrlParams = {
   month?: string | null;
   period_id?: string | null;
@@ -1941,6 +1949,50 @@ export function buildClassifySubLedgerRequest(input: {
         target_contract_type: targetContractType,
         reason: reason.reason,
         idempotency_key: idem,
+      },
+    },
+  };
+}
+
+export function buildUpdatePartnerTaxTypeRequest(input: {
+  partner_kind?: VendorFinancePartnerKind;
+  tax_type: VendorFinanceTaxType | null;
+  reason?: string | null;
+  idempotency_key: string;
+}):
+  | { ok: true; request: BuiltJsonRequest<UpdatePartnerTaxTypeBody> }
+  | { ok: false; message: string } {
+  const partnerKind = normalizeUiPartnerKindInput(input.partner_kind);
+  if (input.tax_type !== null && input.tax_type !== "VAT" && input.tax_type !== "TNCN") {
+    return {
+      ok: false,
+      message: "Loại thuế không hợp lệ (chỉ chấp nhận VAT, TNCN hoặc Chưa phân loại).",
+    };
+  }
+  let reason: string | null = null;
+  if (typeof input.reason === "string" && input.reason.trim().length > 0) {
+    const validated = validateUiReasonText(input.reason);
+    if (!validated.ok) return validated;
+    if (validated.reason.length > 500) {
+      return { ok: false, message: "Lý do không được vượt quá 500 ký tự." };
+    }
+    reason = validated.reason;
+  }
+  if (!isUuidString(input.idempotency_key)) {
+    return { ok: false, message: "Mã chống gửi trùng (Idempotency-Key) không hợp lệ." };
+  }
+  const idem = input.idempotency_key.toLowerCase();
+  return {
+    ok: true,
+    request: {
+      headers: {
+        "Content-Type": "application/json",
+        "Idempotency-Key": idem,
+      },
+      body: {
+        partner_kind: partnerKind,
+        tax_type: input.tax_type,
+        reason,
       },
     },
   };
@@ -3072,6 +3124,7 @@ export function parseVendorFinanceContextEnvelope(
       ],
       [
         "can_manage_periods",
+        "can_manage_partner_tax_type",
         "can_view_shared_advance",
         "can_fund_vendor_advance",
         "can_record_vendor_refund",
@@ -3096,6 +3149,10 @@ export function parseVendorFinanceContextEnvelope(
   const hasCanManagePeriods = "can_manage_periods" in data.allowed_actions;
   const canManagePeriods = hasCanManagePeriods
     ? boolVal(data.allowed_actions.can_manage_periods)
+    : undefined;
+  const hasCanManageTaxType = "can_manage_partner_tax_type" in data.allowed_actions;
+  const canManageTaxType = hasCanManageTaxType
+    ? boolVal(data.allowed_actions.can_manage_partner_tax_type)
     : undefined;
   const canViewShared =
     "can_view_shared_advance" in data.allowed_actions
@@ -3125,6 +3182,7 @@ export function parseVendorFinanceContextEnvelope(
     canReconcile === null ||
     canManage === null ||
     (hasCanManagePeriods && canManagePeriods === null) ||
+    (hasCanManageTaxType && canManageTaxType === null) ||
     canViewShared === null ||
     canFund === null ||
     canRefund === null ||
@@ -3322,6 +3380,9 @@ export function parseVendorFinanceContextEnvelope(
       ...(hasCanManagePeriods && canManagePeriods !== null && canManagePeriods !== undefined
         ? { can_manage_periods: canManagePeriods }
         : {}),
+      ...(hasCanManageTaxType && canManageTaxType !== null && canManageTaxType !== undefined
+        ? { can_manage_partner_tax_type: canManageTaxType }
+        : {}),
       can_view_shared_advance: canViewShared,
       can_fund_vendor_advance: canFund,
       can_record_vendor_refund: canRefund,
@@ -3488,9 +3549,9 @@ export function parseEntryProjection(value: unknown): VendorFinanceEntryProjecti
     (hasTaxType && taxType === undefined) ||
     (hasDueDate && dueDate === undefined) ||
     (hasRefDocNo && refDocNo === undefined) ||
-    (hasRemaining && remainingPayable === null) ||
+    (hasRemaining && remainingPayable === null && value.remaining_payable_minor !== null) ||
     (hasDueStatus && dueStatus === undefined) ||
-    (hasOverdueDays && overdueDays === null) ||
+    (hasOverdueDays && overdueDays === null && value.overdue_days !== null) ||
     ledgerScope === null ||
     projectId === undefined ||
     projectDisplayNameSnapshot === undefined ||
@@ -3853,6 +3914,7 @@ export function parseVendorListEnvelope(envelope: unknown): VendorFinanceVendorL
       ],
       [
         "can_manage_periods",
+        "can_manage_partner_tax_type",
         "can_view_shared_advance",
         "can_fund_vendor_advance",
         "can_record_vendor_refund",
@@ -3911,6 +3973,10 @@ export function parseVendorListEnvelope(envelope: unknown): VendorFinanceVendorL
   const hasCanManagePeriods = "can_manage_periods" in data.allowed_actions;
   const canManagePeriods = hasCanManagePeriods
     ? boolVal(data.allowed_actions.can_manage_periods)
+    : undefined;
+  const hasCanManageTaxType = "can_manage_partner_tax_type" in data.allowed_actions;
+  const canManageTaxType = hasCanManageTaxType
+    ? boolVal(data.allowed_actions.can_manage_partner_tax_type)
     : undefined;
   const canViewShared =
     "can_view_shared_advance" in data.allowed_actions
@@ -4008,7 +4074,11 @@ export function parseVendorListEnvelope(envelope: unknown): VendorFinanceVendorL
 
   const search = nullableStr(data.filters.search);
   const active = data.filters.active;
-  const balanceFilter = data.filters.balance_filter;
+  const balanceFilter =
+    typeof data.filters.balance_filter === "string" &&
+    (VFIN_UI_BALANCE_FILTERS as readonly string[]).includes(data.filters.balance_filter)
+      ? (data.filters.balance_filter as VendorFinanceBalanceFilter)
+      : null;
   const filterProjectId = nullableProjectIdStr(data.filters.project_id);
   const filterAccountantRef = nullableUuidStr(data.filters.accountant_ref);
   const filterLedgerScope = data.filters.ledger_scope;
@@ -4034,6 +4104,7 @@ export function parseVendorListEnvelope(envelope: unknown): VendorFinanceVendorL
     canReconcile === null ||
     canManage === null ||
     (hasCanManagePeriods && canManagePeriods === null) ||
+    (hasCanManageTaxType && canManageTaxType === null) ||
     canViewShared === null ||
     canFund === null ||
     canRefund === null ||
@@ -4057,12 +4128,7 @@ export function parseVendorListEnvelope(envelope: unknown): VendorFinanceVendorL
     subLedgerCount === null ||
     search === undefined ||
     (active !== "all" && active !== "active" && active !== "inactive") ||
-    (balanceFilter !== "all" &&
-      balanceFilter !== "payable" &&
-      balanceFilter !== "advance" &&
-      balanceFilter !== "nonzero" &&
-      balanceFilter !== "uninitialized" &&
-      balanceFilter !== "overdue") ||
+    balanceFilter === null ||
     filterProjectId === undefined ||
     filterAccountantRef === undefined ||
     (filterLedgerScope !== "all" &&
@@ -4404,6 +4470,9 @@ export function parseVendorListEnvelope(envelope: unknown): VendorFinanceVendorL
       ...(hasCanManagePeriods && canManagePeriods !== null && canManagePeriods !== undefined
         ? { can_manage_periods: canManagePeriods }
         : {}),
+      ...(hasCanManageTaxType && canManageTaxType !== null && canManageTaxType !== undefined
+        ? { can_manage_partner_tax_type: canManageTaxType }
+        : {}),
       can_view_shared_advance: canViewShared,
       can_fund_vendor_advance: canFund,
       can_record_vendor_refund: canRefund,
@@ -4602,6 +4671,7 @@ export function parseVendorDetailEnvelope(
       ],
       [
         "can_manage_periods",
+        "can_manage_partner_tax_type",
         "can_view_shared_advance",
         "can_fund_vendor_advance",
         "can_record_vendor_refund",
@@ -4704,6 +4774,10 @@ export function parseVendorDetailEnvelope(
   const hasCanManagePeriods = "can_manage_periods" in data.allowed_actions;
   const canManagePeriods = hasCanManagePeriods
     ? boolVal(data.allowed_actions.can_manage_periods)
+    : undefined;
+  const hasCanManageTaxType = "can_manage_partner_tax_type" in data.allowed_actions;
+  const canManageTaxType = hasCanManageTaxType
+    ? boolVal(data.allowed_actions.can_manage_partner_tax_type)
     : undefined;
   const canViewShared =
     "can_view_shared_advance" in data.allowed_actions
@@ -4827,6 +4901,7 @@ export function parseVendorDetailEnvelope(
     canReconcile === null ||
     canManage === null ||
     (hasCanManagePeriods && canManagePeriods === null) ||
+    (hasCanManageTaxType && canManageTaxType === null) ||
     canViewShared === null ||
     canFund === null ||
     canRefund === null ||
@@ -4888,6 +4963,9 @@ export function parseVendorDetailEnvelope(
       can_manage_project_assignments: canManage,
       ...(hasCanManagePeriods && canManagePeriods !== null && canManagePeriods !== undefined
         ? { can_manage_periods: canManagePeriods }
+        : {}),
+      ...(hasCanManageTaxType && canManageTaxType !== null && canManageTaxType !== undefined
+        ? { can_manage_partner_tax_type: canManageTaxType }
         : {}),
       can_view_shared_advance: canViewShared,
       can_fund_vendor_advance: canFund,
@@ -5702,6 +5780,65 @@ export function parseClassifySubLedgerEnvelope(
   return { classification, replayed };
 }
 
+export function parseUpdatePartnerTaxTypeEnvelope(
+  envelope: unknown,
+): VendorFinanceUpdatePartnerTaxTypeResponse | null {
+  const data = unwrapOkDataEnvelope(envelope);
+  if (
+    !isRecord(data) ||
+    !exactKeys(data, [
+      "authorization_date",
+      "partner_kind",
+      "partner_id",
+      "vendor_id",
+      "display_name",
+      "active",
+      "previous_tax_type",
+      "tax_type",
+      "changed",
+      "replayed",
+    ])
+  ) {
+    return null;
+  }
+  const authorizationDate = dateStr(data.authorization_date);
+  const partnerKind = partnerKindVal(data.partner_kind);
+  const partnerId = isCanonicalUiVendorId(data.partner_id) ? data.partner_id : null;
+  const vendorId = isCanonicalUiVendorId(data.vendor_id) ? data.vendor_id : null;
+  const displayName = nonEmptyStr(data.display_name);
+  const active = boolVal(data.active);
+  const previousTaxType = nullableTaxTypeVal(data.previous_tax_type);
+  const taxType = nullableTaxTypeVal(data.tax_type);
+  const changed = boolVal(data.changed);
+  const replayed = boolVal(data.replayed);
+  if (
+    authorizationDate === null ||
+    partnerKind === null ||
+    partnerId === null ||
+    vendorId === null ||
+    displayName === null ||
+    active === null ||
+    previousTaxType === undefined ||
+    taxType === undefined ||
+    changed === null ||
+    replayed === null
+  ) {
+    return null;
+  }
+  return {
+    authorization_date: authorizationDate,
+    partner_kind: partnerKind,
+    partner_id: partnerId,
+    vendor_id: vendorId,
+    display_name: displayName,
+    active,
+    previous_tax_type: previousTaxType,
+    tax_type: taxType,
+    changed,
+    replayed,
+  };
+}
+
 export function parseVendorReconciliationsPageEnvelope(
   envelope: unknown,
 ): VendorFinanceReconciliationsPageResponse | null {
@@ -5812,6 +5949,7 @@ export function parseMonthlyReportEnvelope(
       ],
       [
         "can_manage_periods",
+        "can_manage_partner_tax_type",
         "can_view_shared_advance",
         "can_fund_vendor_advance",
         "can_record_vendor_refund",
@@ -5878,6 +6016,10 @@ export function parseMonthlyReportEnvelope(
   const hasCanManagePeriods = "can_manage_periods" in data.allowed_actions;
   const canManagePeriods = hasCanManagePeriods
     ? boolVal(data.allowed_actions.can_manage_periods)
+    : undefined;
+  const hasCanManageTaxType = "can_manage_partner_tax_type" in data.allowed_actions;
+  const canManageTaxType = hasCanManageTaxType
+    ? boolVal(data.allowed_actions.can_manage_partner_tax_type)
     : undefined;
   const canViewShared =
     "can_view_shared_advance" in data.allowed_actions
@@ -5973,6 +6115,7 @@ export function parseMonthlyReportEnvelope(
     canReconcile === null ||
     canManage === null ||
     (hasCanManagePeriods && canManagePeriods === null) ||
+    (hasCanManageTaxType && canManageTaxType === null) ||
     canViewShared === null ||
     canFund === null ||
     canRefund === null ||
@@ -6672,6 +6815,9 @@ export function parseMonthlyReportEnvelope(
       can_manage_project_assignments: canManage,
       ...(hasCanManagePeriods && canManagePeriods !== null && canManagePeriods !== undefined
         ? { can_manage_periods: canManagePeriods }
+        : {}),
+      ...(hasCanManageTaxType && canManageTaxType !== null && canManageTaxType !== undefined
+        ? { can_manage_partner_tax_type: canManageTaxType }
         : {}),
       can_view_shared_advance: canViewShared,
       can_fund_vendor_advance: canFund,

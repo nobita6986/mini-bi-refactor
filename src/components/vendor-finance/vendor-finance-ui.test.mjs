@@ -33,10 +33,10 @@ const partnerPortalView = read("../partner/vendor-finance-portal-view.tsx");
 const publicWorkerNav = read("../worker-portal/public-worker-nav.tsx");
 const documentCss = read("./vendor-finance-document.module.css");
 
-test("Navigation & AppShell register Tài chính group with Công nợ Vendor (/finance), server capability predicate, feature gate, and print-hidden header", () => {
+test("Navigation & AppShell register Tài chính group with Công nợ đối tác (/finance), server capability predicate, feature gate, and print-hidden header", () => {
   assert.match(navRegistry, /"finance":\s*"Tài chính"/);
   assert.match(navRegistry, /id:\s*"finance"/);
-  assert.match(navRegistry, /label:\s*"Công nợ Vendor"/);
+  assert.match(navRegistry, /label:\s*"Công nợ đối tác"/);
   assert.match(navRegistry, /path:\s*"\/finance"/);
   assert.match(navRegistry, /capability:\s*"finance"/);
   assert.match(navRegistry, /group:\s*"finance"/);
@@ -116,7 +116,10 @@ test("Vendor List & Detail views implement KPIs, debounced search, pagination, v
   assert.match(listView, /vfin-kpi-net/);
   assert.match(listView, /vfin-view-only-badge/);
   assert.doesNotMatch(listView, /\/finance\/opening-balance|Khởi tạo công nợ đầu kỳ/);
-  assert.doesNotMatch(listView, /method:\s*"(POST|PUT|PATCH|DELETE)"/);
+  assert.doesNotMatch(listView, /method:\s*"(PUT|PATCH|DELETE)"/);
+  assert.match(listView, /buildUpdatePartnerTaxTypeUrl\(/);
+  assert.match(listView, /buildUpdatePartnerTaxTypeRequest\(/);
+  assert.match(listView, /parseUpdatePartnerTaxTypeEnvelope\(/);
 
   // Vendor detail view: KPIs, accessible tablist, CursorLoadMore ledger, OffsetPager reconciliations, role-gated write CTAs
   assert.match(detailView, /CursorLoadMore/);
@@ -423,7 +426,7 @@ test("Compact Vendor Finance UI: streamlined PageHeaders, aligned filter grids w
   assert.match(listView, /<PageHeader\s+title="Công nợ & Tạm ứng Vendor \/ CTV"\s+actions=\{/);
   assert.doesNotMatch(listView, /eyebrow="Tài chính Vendor theo Dự án & Kế toán phụ trách"/);
   assert.match(listView, /Không bù trừ chéo sổ/);
-  assert.match(listView, /grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4/);
+  assert.match(listView, /grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-12 items-end/);
   assert.match(listView, /font-semibold text-foreground/);
   assert.match(listView, /<th scope="col"[^>]*>\s*Sổ theo DA x KT x HĐ\s*<\/th>/);
   assert.doesNotMatch(listView, /Sổ theo Dự án × Kế toán phụ trách × Loại HĐ \(Không bù trừ\)/);
@@ -500,4 +503,40 @@ test("Finance v2 UI: CTV Sổ công nợ parity, global periods manager, tax typ
   assert.match(periodsControls, /export function FinancePeriodFilterControls/);
   assert.match(periodsControls, /export function FinanceAccountingPeriodManagerDialog/);
   assert.match(periodsControls, /vfin-period-manager-dialog/);
+});
+
+test("Finance v2 UAT R2: 2-row filter grid, Trạng thái đối tác, dedicated Loại thuế column & Chỉnh loại thuế dialog, inline Theo tháng period controls, and Công nợ đối tác nav label", () => {
+  // List view 2-row 12-col filter layout + toggle inside FilterToolbar.summary + Trạng thái đối tác
+  assert.match(listView, /lg:col-span-4/);
+  assert.match(listView, /lg:col-span-2/);
+  assert.match(listView, /lg:col-span-3/);
+  assert.match(listView, /Trạng thái đối tác/);
+  assert.doesNotMatch(listView, /Trạng thái Vendor/);
+  const listToolbarBlock = listView.split('dataTestId="vfin-vendor-filter-toolbar"')[1]?.split("<div className=\"grid grid-cols-1")[0] ?? "";
+  assert.ok(listToolbarBlock);
+  assert.match(listToolbarBlock, /vfin-group-by-toggle/);
+  assert.doesNotMatch(listToolbarBlock, /\bactions=\{/);
+
+  // Dedicated Loại thuế column + Chỉnh loại thuế dialog
+  assert.match(listView, /<th scope="col"[^>]*>\s*Loại thuế\s*<\/th>/);
+  assert.match(listView, /canManagePartnerTaxType/);
+  assert.match(listView, /vfin-edit-tax-type-btn/);
+  assert.match(listView, /vfin-edit-tax-type-dialog/);
+  assert.match(listView, /Chỉnh loại thuế/);
+
+  // Compact month period filter & live VN date fallback
+  assert.match(periodsControls, /<option value="month">Theo tháng<\/option>/);
+  assert.match(periodsControls, /Tháng đối chiếu/);
+  assert.match(periodsControls, /Tháng hiện tại/);
+  assert.match(periodsControls, /sm:flex-row sm:flex-wrap sm:items-end/);
+  assert.match(periodsControls, /Asia\/Ho_Chi_Minh/);
+  assert.doesNotMatch(periodsControls, /"2026-01-01"/);
+
+  // Detail view compact filter row + todayIso fallback
+  assert.match(detailView, /flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-end/);
+  assert.match(detailView, /todayIso=\{detail\?\.authorization_date \?\? contextData\?\.authorization_date \?\? ""\}/);
+
+  // BI menu label renamed without touching Partner portal "Sổ công nợ"
+  assert.match(navRegistry, /id:\s*"finance"[\s\S]*label:\s*"Công nợ đối tác"/);
+  assert.match(navRegistry, /id:\s*"partner-finance"[\s\S]*label:\s*"Sổ công nợ"/);
 });

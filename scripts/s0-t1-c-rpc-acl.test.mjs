@@ -164,6 +164,9 @@ import {
   FINANCE_V2_RPCS_MIGRATION_NAME,
   FINANCE_V2_ADDED_RPC_SIGNATURES,
   FINANCE_V2_RETIRED_RPC_SIGNATURES,
+  FINANCE_V2_UAT_FIX_MIGRATION_NAME,
+  FINANCE_V2_UAT_FIX_ADDED_RPC_SIGNATURES,
+  FINANCE_V2_UAT_FIX_RETIRED_RPC_SIGNATURES,
   WORKER_ATTENDANCE_RECONCILIATION_REPORT_MIGRATION_NAME,
   WORKER_ATTENDANCE_RECONCILIATION_REPORT_RPC_SIGNATURES,
   WORKER_ATTENDANCE_MID_SHIFT_TRANSFER_MIGRATION_NAME,
@@ -1239,6 +1242,9 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
         ...(names.includes(FINANCE_V2_RPCS_MIGRATION_NAME)
           ? FINANCE_V2_ADDED_RPC_SIGNATURES
           : []),
+        ...(names.includes(FINANCE_V2_UAT_FIX_MIGRATION_NAME)
+          ? FINANCE_V2_UAT_FIX_ADDED_RPC_SIGNATURES
+          : []),
         ...(names.includes(WORKER_ATTENDANCE_RECONCILIATION_REPORT_MIGRATION_NAME)
           ? WORKER_ATTENDANCE_RECONCILIATION_REPORT_RPC_SIGNATURES
           : []),
@@ -1248,6 +1254,7 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
         WORK_REPORT_ASSIGNMENT_ACCESS_PROBE_RPC_SIGNATURE);
       const retireVendorReferrerApplied = names.includes(RETIRE_VENDOR_REFERRER_FLOW_MIGRATION_NAME);
       const financeV2RpcsApplied = names.includes(FINANCE_V2_RPCS_MIGRATION_NAME);
+      const financeV2UatFixApplied = names.includes(FINANCE_V2_UAT_FIX_MIGRATION_NAME);
       for (let idx = expectedSignatures.length - 1; idx >= 0; idx -= 1) {
         if (
           PR28_CLEANUP_RETIRED_RPC_SIGNATURES.includes(expectedSignatures[idx]) ||
@@ -1256,7 +1263,9 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
           (retireVendorReferrerApplied &&
             VENDOR_REFERRER_ATTRIBUTION_RPC_SIGNATURES.includes(expectedSignatures[idx])) ||
           (financeV2RpcsApplied &&
-            FINANCE_V2_RETIRED_RPC_SIGNATURES.includes(expectedSignatures[idx]))
+            FINANCE_V2_RETIRED_RPC_SIGNATURES.includes(expectedSignatures[idx])) ||
+          (financeV2UatFixApplied &&
+            FINANCE_V2_UAT_FIX_RETIRED_RPC_SIGNATURES.includes(expectedSignatures[idx]))
         ) {
           expectedSignatures.splice(idx, 1);
         }
@@ -1361,6 +1370,9 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
           ...(financeV2RpcsApplied
             ? FINANCE_V2_ADDED_RPC_SIGNATURES
             : []),
+          ...(financeV2UatFixApplied
+            ? FINANCE_V2_UAT_FIX_ADDED_RPC_SIGNATURES
+            : []),
           ...(names.includes(WORKER_ATTENDANCE_RECONCILIATION_REPORT_MIGRATION_NAME)
             ? WORKER_ATTENDANCE_RECONCILIATION_REPORT_RPC_SIGNATURES
             : []),
@@ -1380,6 +1392,11 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
             (sig) =>
               !financeV2RpcsApplied ||
               !FINANCE_V2_RETIRED_RPC_SIGNATURES.includes(sig),
+          )
+          .filter(
+            (sig) =>
+              !financeV2UatFixApplied ||
+              !FINANCE_V2_UAT_FIX_RETIRED_RPC_SIGNATURES.includes(sig),
           )
           .sort(),
         "only explicitly reviewed post-S0 RPCs add service_role grants after the S0 baseline",
@@ -2088,6 +2105,42 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
             `Finance v2 RPC ${sig} grants EXECUTE only to service_role`,
           );
         }
+      }
+      if (names.includes(FINANCE_V2_UAT_FIX_MIGRATION_NAME)) {
+        const financeV2UatFixMigration = await readFile(
+          path.join(MIGRATION_DIR, FINANCE_V2_UAT_FIX_MIGRATION_NAME),
+          "utf8",
+        );
+        const financeV2UatFixNormalized = financeV2UatFixMigration
+          .replace(/\s+/g, " ")
+          .replace(/\(\s+/g, "(")
+          .replace(/\s+\)/g, ")")
+          .toLowerCase();
+        for (const sig of [
+          ...FINANCE_V2_UAT_FIX_ADDED_RPC_SIGNATURES,
+          "public.vendor_finance_list_actor_context_options(uuid, uuid)",
+          "public.vendor_finance_list_vendors(uuid, uuid, text, text, text, text, uuid, text, text, integer, integer, text, text, text, boolean)",
+          "public.vendor_finance_get_vendor(uuid, uuid, text, text, uuid, text, text, text, text)",
+        ]) {
+          assert.ok(
+            financeV2UatFixNormalized.includes(
+              `revoke all on function ${sig.toLowerCase()} from public, anon, authenticated, service_role;`,
+            ),
+            `Finance v2 UAT fix RPC ${sig} revokes inherited RPC grants`,
+          );
+          assert.ok(
+            financeV2UatFixNormalized.includes(
+              `grant execute on function ${sig.toLowerCase()} to service_role;`,
+            ),
+            `Finance v2 UAT fix RPC ${sig} grants EXECUTE only to service_role`,
+          );
+        }
+        assert.ok(
+          financeV2UatFixNormalized.includes(
+            "revoke all on function public.vendor_finance__internal_resolve_authority(uuid, uuid) from public, anon, authenticated, service_role;",
+          ),
+          "Finance v2 UAT fix internal authority helper revokes all grants",
+        );
       }
       if (names.includes(WORKER_ATTENDANCE_RECONCILIATION_REPORT_MIGRATION_NAME)) {
         const reportMigration = await readFile(

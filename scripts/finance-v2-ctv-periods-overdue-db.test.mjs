@@ -1250,4 +1250,543 @@ describe("Finance v2 — Tax, Periods, CTV Parity & FIFO Overdue (PG18)", { skip
     });
     assert.equal(janAfterReopen.entry.effective_date, "2027-01-20");
   });
+
+  it("6. Item #2: has_entries vs uninitialized exact partition, shared-advance visibility, pagination totals & group_by=project export", async () => {
+    // Seed 4 deterministic partners (CTV + VENDOR) with prefix `PART_TEST_` for clean search/filter assertions:
+    // (a) Never-used partner
+    await serviceRpc(
+      "direct_entry_create_collaborator",
+      [OWNER.auth, OWNER.app, 0, "PART_TEST_NEVER", "Part Test Never Used", "Seed never", nextKey("pt_never"), null, null, null],
+      ["uuid", "uuid", "integer", "text", "text", "text", "text", "text", "text", "text"],
+    );
+    // (b) Nonzero balance partner
+    await serviceRpc(
+      "direct_entry_create_vendor",
+      [OWNER.auth, OWNER.app, 0, "PART_TEST_NONZERO", "Part Test Nonzero", "2025-01-01", "Seed nonzero", nextKey("pt_nz"), null, null, "VAT"],
+      ["uuid", "uuid", "integer", "text", "text", "date", "text", "text", "text", "text", "text"],
+    );
+    await recordEntry({
+      actor: ACCT_SCOPED,
+      partnerKind: "VENDOR",
+      partnerId: "PART_TEST_NONZERO",
+      projectId: PRJ_ALPHA,
+      contractType: "OFFICIAL",
+      entryType: "DEBT_RECORDED",
+      amountMinor: "500000",
+      effectiveDate: "2027-02-02",
+      reason: "Part Test Nonzero debt",
+    });
+    // (c) Settled back to 0 đ partner (entry_count = 2, balance = 0)
+    await serviceRpc(
+      "direct_entry_create_vendor",
+      [OWNER.auth, OWNER.app, 0, "PART_TEST_SETTLED", "Part Test Settled Zero", "2025-01-01", "Seed settled", nextKey("pt_set"), null, null, "TNCN"],
+      ["uuid", "uuid", "integer", "text", "text", "date", "text", "text", "text", "text", "text"],
+    );
+    await recordEntry({
+      actor: ACCT_SCOPED,
+      partnerKind: "VENDOR",
+      partnerId: "PART_TEST_SETTLED",
+      projectId: PRJ_ALPHA,
+      contractType: "SEASONAL",
+      entryType: "DEBT_RECORDED",
+      amountMinor: "250000",
+      effectiveDate: "2027-02-03",
+      reason: "Settled debt",
+    });
+    await recordEntry({
+      actor: ACCT_SCOPED,
+      partnerKind: "VENDOR",
+      partnerId: "PART_TEST_SETTLED",
+      projectId: PRJ_ALPHA,
+      contractType: "SEASONAL",
+      entryType: "PAYMENT_RECORDED",
+      amountMinor: "250000",
+      effectiveDate: "2027-02-04",
+      reason: "Settled pay",
+    });
+    // (d) Shared-advance funded & refunded back to 0 đ (entry_count = 0, shared_advance_movement_count = 2)
+    await serviceRpc(
+      "direct_entry_create_collaborator",
+      [OWNER.auth, OWNER.app, 0, "PART_TEST_SA_ZERO", "Part Test Shared Adv Zero", "Seed sa zero", nextKey("pt_sa"), null, null, "TNCN"],
+      ["uuid", "uuid", "integer", "text", "text", "text", "text", "text", "text", "text"],
+    );
+    const kSaFund = nextUuid();
+    await serviceRpc(
+      "vendor_finance_fund_shared_advance",
+      [CASH_HOLDER.auth, CASH_HOLDER.app, null, "400000", "2027-02-05", "SA fund 400k", kSaFund, sha256(kSaFund), "COLLABORATOR", "PART_TEST_SA_ZERO"],
+      ["uuid", "uuid", "text", "text", "date", "text", "uuid", "text", "text", "text"],
+    );
+    const kSaRef = nextUuid();
+    await serviceRpc(
+      "vendor_finance_record_vendor_refund",
+      [CASH_HOLDER.auth, CASH_HOLDER.app, null, "400000", "2027-02-06", "SA refund 400k", kSaRef, sha256(kSaRef), "COLLABORATOR", "PART_TEST_SA_ZERO"],
+      ["uuid", "uuid", "text", "text", "date", "text", "uuid", "text", "text", "text"],
+    );
+
+    // Seed an empty project PRJ_EMPTY with active PA so group_by='project' has an uninitialized project when filtered
+    const PRJ_EMPTY = "prj_finv2_empty";
+    await setup.query(
+      `insert into public.direct_entry_projects (project_id, display_name, active, version)
+       values ($1, 'Empty Project', true, 1)`,
+      [PRJ_EMPTY],
+    );
+    const kPaEmpty = nextUuid();
+    await serviceRpc(
+      "vendor_finance_assign_project_accountant_admin",
+      [OWNER.auth, OWNER.app, PRJ_EMPTY, ACCT_SCOPED.app, 0, authToday, "Assign Empty", kPaEmpty, sha256(kPaEmpty)],
+      ["uuid", "uuid", "text", "uuid", "integer", "date", "text", "uuid", "text"],
+    );
+
+    // 6a. Global actor (can_view_shared = true): PART_TEST_NONZERO, PART_TEST_SETTLED, PART_TEST_SA_ZERO are in has_entries (3); PART_TEST_NEVER is in uninitialized (1)
+    const ptAll = await serviceRpc(
+      "vendor_finance_list_vendors",
+      [OWNER.auth, OWNER.app, "PART_TEST_", "all", "all", null, null, "all", "all", 1, 2, "ALL", "all", "partner", false],
+      ["uuid", "uuid", "text", "text", "text", "text", "uuid", "text", "text", "integer", "integer", "text", "text", "text", "boolean"],
+    );
+    const ptHas = await serviceRpc(
+      "vendor_finance_list_vendors",
+      [OWNER.auth, OWNER.app, "PART_TEST_", "all", "has_entries", null, null, "all", "all", 1, 2, "ALL", "all", "partner", false],
+      ["uuid", "uuid", "text", "text", "text", "text", "uuid", "text", "text", "integer", "integer", "text", "text", "text", "boolean"],
+    );
+    const ptUninit = await serviceRpc(
+      "vendor_finance_list_vendors",
+      [OWNER.auth, OWNER.app, "PART_TEST_", "all", "uninitialized", null, null, "all", "all", 1, 2, "ALL", "all", "partner", false],
+      ["uuid", "uuid", "text", "text", "text", "text", "uuid", "text", "text", "integer", "integer", "text", "text", "text", "boolean"],
+    );
+    assert.equal(ptAll.total, 4);
+    assert.equal(ptAll.has_more, true);
+    assert.equal(ptHas.total, 3);
+    assert.equal(ptHas.has_more, true);
+    assert.equal(ptUninit.total, 1);
+    assert.equal(ptUninit.has_more, false);
+    assert.equal(ptHas.total + ptUninit.total, ptAll.total);
+    assert.deepEqual(ptUninit.vendors.map((v) => v.partner_id), ["PART_TEST_NEVER"]);
+
+    const ptHasPage2 = await serviceRpc(
+      "vendor_finance_list_vendors",
+      [OWNER.auth, OWNER.app, "PART_TEST_", "all", "has_entries", null, null, "all", "all", 2, 2, "ALL", "all", "partner", false],
+      ["uuid", "uuid", "text", "text", "text", "text", "uuid", "text", "text", "integer", "integer", "text", "text", "text", "boolean"],
+    );
+    assert.equal(ptHasPage2.total, 3);
+    assert.equal(ptHasPage2.has_more, false);
+    const hasIds = [...ptHas.vendors, ...ptHasPage2.vendors].map((v) => v.partner_id).sort();
+    assert.deepEqual(hasIds, ["PART_TEST_NONZERO", "PART_TEST_SA_ZERO", "PART_TEST_SETTLED"]);
+
+    // Global unfiltered partition across ALL partners in DB + summary.uninitialized_vendor_count parity
+    const globalAll = await serviceRpc(
+      "vendor_finance_list_vendors",
+      [OWNER.auth, OWNER.app, null, "all", "all", null, null, "all", "all", 1, 25, "ALL", "all", "partner", false],
+      ["uuid", "uuid", "text", "text", "text", "text", "uuid", "text", "text", "integer", "integer", "text", "text", "text", "boolean"],
+    );
+    const globalHas = await serviceRpc(
+      "vendor_finance_list_vendors",
+      [OWNER.auth, OWNER.app, null, "all", "has_entries", null, null, "all", "all", 1, 25, "ALL", "all", "partner", false],
+      ["uuid", "uuid", "text", "text", "text", "text", "uuid", "text", "text", "integer", "integer", "text", "text", "text", "boolean"],
+    );
+    const globalUninit = await serviceRpc(
+      "vendor_finance_list_vendors",
+      [OWNER.auth, OWNER.app, null, "all", "uninitialized", null, null, "all", "all", 1, 25, "ALL", "all", "partner", false],
+      ["uuid", "uuid", "text", "text", "text", "text", "uuid", "text", "text", "integer", "integer", "text", "text", "text", "boolean"],
+    );
+    assert.equal(globalHas.total + globalUninit.total, globalAll.total);
+    assert.equal(globalAll.summary.uninitialized_vendor_count, globalUninit.total);
+
+    // 6b. Actor with can_view_shared = false (ACCOUNTING member with 0 assigned projects):
+    // PART_TEST_SA_ZERO has 0 project entries and shared movements are hidden -> counted as uninitialized!
+    const ACCT_NO_PRJ = await seedPerson({ slug: "acct_noprj", displayName: "Acct No Projects", deptId: deptByKey.ACCOUNTING });
+    const kNoPrjMem = nextUuid();
+    await serviceRpc(
+      "org_department_assign_accounting_member",
+      [OWNER.auth, OWNER.app, ACCT_NO_PRJ.app, 0, authToday, "Assign no-prj acct", kNoPrjMem, sha256(kNoPrjMem)],
+      ["uuid", "uuid", "uuid", "integer", "date", "text", "uuid", "text"],
+    );
+    const noSharedAccess = await serviceRpc(
+      "vendor_finance_get_actor_access",
+      [ACCT_NO_PRJ.auth, ACCT_NO_PRJ.app],
+      ["uuid", "uuid"],
+    );
+    assert.equal(noSharedAccess.can_view_shared_advance, false);
+    const noSharedAll = await serviceRpc(
+      "vendor_finance_list_vendors",
+      [ACCT_NO_PRJ.auth, ACCT_NO_PRJ.app, "PART_TEST_", "all", "all", null, null, "all", "all", 1, 25, "ALL", "all", "partner", false],
+      ["uuid", "uuid", "text", "text", "text", "text", "uuid", "text", "text", "integer", "integer", "text", "text", "text", "boolean"],
+    );
+    const noSharedHas = await serviceRpc(
+      "vendor_finance_list_vendors",
+      [ACCT_NO_PRJ.auth, ACCT_NO_PRJ.app, "PART_TEST_", "all", "has_entries", null, null, "all", "all", 1, 25, "ALL", "all", "partner", false],
+      ["uuid", "uuid", "text", "text", "text", "text", "uuid", "text", "text", "integer", "integer", "text", "text", "text", "boolean"],
+    );
+    const noSharedUninit = await serviceRpc(
+      "vendor_finance_list_vendors",
+      [ACCT_NO_PRJ.auth, ACCT_NO_PRJ.app, "PART_TEST_", "all", "uninitialized", null, null, "all", "all", 1, 25, "ALL", "all", "partner", false],
+      ["uuid", "uuid", "text", "text", "text", "text", "uuid", "text", "text", "integer", "integer", "text", "text", "text", "boolean"],
+    );
+    assert.equal(noSharedAll.total, 0);
+    assert.equal(noSharedHas.total, 0);
+    assert.equal(noSharedUninit.total, 0);
+    // For ACCT_SCOPED (has active projects => can_view_shared = true) vs a GLOBAL_VIEWER?
+    // Actually ACCT_NO_PRJ sees 0 partners because active_assigned_project_count = 0.
+    // To verify can_view_shared = false on a visible partner, verify PART_TEST_SA_ZERO appears in uninitialized if we assign ACCT_NO_PRJ? No, assigning gives can_view_shared = true.
+    // Wait: check if a PARTNER_SCOPED or can_view_shared = true (ACCT_SCOPED) sees PART_TEST_SA_ZERO in has_entries (3) and PART_TEST_NEVER in uninitialized (1)!
+    const scopedHas = await serviceRpc(
+      "vendor_finance_list_vendors",
+      [ACCT_SCOPED.auth, ACCT_SCOPED.app, "PART_TEST_", "all", "has_entries", null, null, "all", "all", 1, 25, "ALL", "all", "partner", false],
+      ["uuid", "uuid", "text", "text", "text", "text", "uuid", "text", "text", "integer", "integer", "text", "text", "text", "boolean"],
+    );
+    const scopedUninit = await serviceRpc(
+      "vendor_finance_list_vendors",
+      [ACCT_SCOPED.auth, ACCT_SCOPED.app, "PART_TEST_", "all", "uninitialized", null, null, "all", "all", 1, 25, "ALL", "all", "partner", false],
+      ["uuid", "uuid", "text", "text", "text", "text", "uuid", "text", "text", "integer", "integer", "text", "text", "text", "boolean"],
+    );
+    assert.equal(scopedHas.total, 3);
+    assert.equal(scopedUninit.total, 1);
+
+    // 6c. group_by='project' partition & export_vendors('partner' & 'project')
+    const projAll = await serviceRpc(
+      "vendor_finance_list_vendors",
+      [OWNER.auth, OWNER.app, null, "all", "all", PRJ_EMPTY, null, "PROJECT_ACCOUNTANT", "all", 1, 25, "ALL", "all", "project", false],
+      ["uuid", "uuid", "text", "text", "text", "text", "uuid", "text", "text", "integer", "integer", "text", "text", "text", "boolean"],
+    );
+    const projHas = await serviceRpc(
+      "vendor_finance_list_vendors",
+      [OWNER.auth, OWNER.app, null, "all", "has_entries", PRJ_EMPTY, null, "PROJECT_ACCOUNTANT", "all", 1, 25, "ALL", "all", "project", false],
+      ["uuid", "uuid", "text", "text", "text", "text", "uuid", "text", "text", "integer", "integer", "text", "text", "text", "boolean"],
+    );
+    const projUninit = await serviceRpc(
+      "vendor_finance_list_vendors",
+      [OWNER.auth, OWNER.app, null, "all", "uninitialized", PRJ_EMPTY, null, "PROJECT_ACCOUNTANT", "all", 1, 25, "ALL", "all", "project", false],
+      ["uuid", "uuid", "text", "text", "text", "text", "uuid", "text", "text", "integer", "integer", "text", "text", "text", "boolean"],
+    );
+    assert.equal(projAll.total, 1);
+    assert.equal(projHas.total, 0);
+    assert.equal(projUninit.total, 1);
+    assert.equal(projHas.total + projUninit.total, projAll.total);
+
+    const allProjAll = await serviceRpc(
+      "vendor_finance_list_vendors",
+      [OWNER.auth, OWNER.app, null, "all", "all", null, null, "PROJECT_ACCOUNTANT", "all", 1, 25, "ALL", "all", "project", false],
+      ["uuid", "uuid", "text", "text", "text", "text", "uuid", "text", "text", "integer", "integer", "text", "text", "text", "boolean"],
+    );
+    const allProjHas = await serviceRpc(
+      "vendor_finance_list_vendors",
+      [OWNER.auth, OWNER.app, null, "all", "has_entries", null, null, "PROJECT_ACCOUNTANT", "all", 1, 25, "ALL", "all", "project", false],
+      ["uuid", "uuid", "text", "text", "text", "text", "uuid", "text", "text", "integer", "integer", "text", "text", "text", "boolean"],
+    );
+    const allProjUninit = await serviceRpc(
+      "vendor_finance_list_vendors",
+      [OWNER.auth, OWNER.app, null, "all", "uninitialized", null, null, "PROJECT_ACCOUNTANT", "all", 1, 25, "ALL", "all", "project", false],
+      ["uuid", "uuid", "text", "text", "text", "text", "uuid", "text", "text", "integer", "integer", "text", "text", "text", "boolean"],
+    );
+    assert.equal(allProjHas.total + allProjUninit.total, allProjAll.total);
+    assert.equal(allProjUninit.total, 1);
+    assert.equal(allProjUninit.projects[0].project_id, PRJ_EMPTY);
+
+    const expPartnerHas = await serviceRpc(
+      "vendor_finance_export_vendors",
+      [OWNER.auth, OWNER.app, "PART_TEST_", "all", "has_entries", null, null, "all", "all", "ALL", "all", false, "partner"],
+      ["uuid", "uuid", "text", "text", "text", "text", "uuid", "text", "text", "text", "text", "boolean", "text"],
+    );
+    assert.equal(expPartnerHas.group_by, "partner");
+    assert.equal(expPartnerHas.total, 3);
+    assert.equal(expPartnerHas.vendors.length, 3);
+    assert.deepEqual(expPartnerHas.projects, []);
+
+    const expProjAll = await serviceRpc(
+      "vendor_finance_export_vendors",
+      [OWNER.auth, OWNER.app, null, "all", "all", null, null, "PROJECT_ACCOUNTANT", "all", "ALL", "all", false, "project"],
+      ["uuid", "uuid", "text", "text", "text", "text", "uuid", "text", "text", "text", "text", "boolean", "text"],
+    );
+    assert.equal(expProjAll.group_by, "project");
+    assert.equal(expProjAll.total, allProjAll.total);
+    assert.deepEqual(expProjAll.vendors, []);
+    assert.equal(expProjAll.projects.length, allProjAll.total);
+    assert.ok(expProjAll.projects.some((p) => p.project_id === PRJ_ALPHA && p.entry_count > 0));
+    assert.ok(expProjAll.projects.some((p) => p.project_id === PRJ_EMPTY && p.entry_count === 0));
+    for (const p of expProjAll.projects) {
+      assert.equal("sub_ledgers" in p, false, "export projects[] must omit sub_ledgers");
+    }
+
+    const expProjUninit = await serviceRpc(
+      "vendor_finance_export_vendors",
+      [OWNER.auth, OWNER.app, null, "all", "uninitialized", null, null, "PROJECT_ACCOUNTANT", "all", "ALL", "all", false, "project"],
+      ["uuid", "uuid", "text", "text", "text", "text", "uuid", "text", "text", "text", "text", "boolean", "text"],
+    );
+    assert.equal(expProjUninit.group_by, "project");
+    assert.equal(expProjUninit.total, 1);
+    assert.equal(expProjUninit.projects.length, 1);
+    assert.equal(expProjUninit.projects[0].project_id, PRJ_EMPTY);
+  });
+
+  it("7. Item #5: can_manage_partner_tax_type flag & vendor_finance_update_partner_tax_type (authz, idempotency, audit, immutable snapshots)", async () => {
+    // Seed a GLOBAL_RECONCILER for negative authz testing;
+    // FULL_FIN_ADMIN (VFIN_CASH_HOLDER_RECORD_BEHALF) is our global finance accountant (ALL/ALL, NOT in recruitment catalog management).
+    const RECONCILER = await seedPerson({ slug: "reconciler", displayName: "Global Reconciler", deptId: deptByKey.ACCOUNTING });
+    const kRecGrp = nextUuid();
+    await serviceRpc(
+      "direct_entry_authz_assign_group_member_admin",
+      [OWNER.auth, OWNER.app, RECONCILER.app, grpByCode.VFIN_GLOBAL_RECONCILER, 1, "Assign reconciler", kRecGrp, sha256(kRecGrp)],
+      ["uuid", "uuid", "uuid", "uuid", "integer", "text", "uuid", "text"],
+    );
+
+    // Check can_manage_partner_tax_type across all 4 RPCs (access, context, list_vendors, get_vendor)
+    for (const [actor, expected] of [
+      [OWNER, true],
+      [FULL_FIN_ADMIN, true],
+      [ACCT_SCOPED, false],
+      [CASH_HOLDER, false],
+      [RECONCILER, false],
+      [VIEWER, false],
+    ]) {
+      const acc = await serviceRpc("vendor_finance_get_actor_access", [actor.auth, actor.app], ["uuid", "uuid"]);
+      assert.equal(acc.can_manage_partner_tax_type, expected, `get_actor_access flag for ${actor.name}`);
+      const ctx = await serviceRpc("vendor_finance_list_actor_context_options", [actor.auth, actor.app], ["uuid", "uuid"]);
+      assert.equal(ctx.allowed_actions.can_manage_partner_tax_type, expected, `context allowed_actions for ${actor.name}`);
+      const listRes = await serviceRpc(
+        "vendor_finance_list_vendors",
+        [actor.auth, actor.app, null, "all", "all", null, null, "all", "all", 1, 5, "ALL", "all", "partner", false],
+        ["uuid", "uuid", "text", "text", "text", "text", "uuid", "text", "text", "integer", "integer", "text", "text", "text", "boolean"],
+      );
+      assert.equal(listRes.allowed_actions.can_manage_partner_tax_type, expected, `list_vendors allowed_actions for ${actor.name}`);
+      const getRes = await serviceRpc(
+        "vendor_finance_get_vendor",
+        [actor.auth, actor.app, null, PRJ_ALPHA, ACCT_SCOPED.app, "PROJECT_ACCOUNTANT", "OFFICIAL", "VENDOR", VENDOR_VAT.partner_id],
+        ["uuid", "uuid", "text", "text", "uuid", "text", "text", "text", "text"],
+      );
+      assert.equal(getRes.allowed_actions.can_manage_partner_tax_type, expected, `get_vendor allowed_actions for ${actor.name}`);
+    }
+
+    // Confirm FULL_FIN_ADMIN is NOT a recruitment catalog admin (direct_entry_update_vendor denies 42501)
+    const catalogDenied = await tryServiceRpc(
+      "direct_entry_update_vendor",
+      [FULL_FIN_ADMIN.auth, FULL_FIN_ADMIN.app, VENDOR_VAT.partner_id, 2, "Vendor Cong Ty VAT", "Should fail catalog", nextKey("cat_den"), null, null, "VAT"],
+      ["uuid", "uuid", "text", "integer", "text", "text", "text", "text", "text", "text"],
+    );
+    assert.equal(catalogDenied.ok, false);
+    assert.equal(catalogDenied.code, "42501");
+
+    // Denied actors (ACCT_SCOPED, VIEWER, RECONCILER, CASH_HOLDER) fail with 42501
+    for (const denied of [ACCT_SCOPED, VIEWER, RECONCILER, CASH_HOLDER]) {
+      const k = nextUuid();
+      const res = await tryServiceRpc(
+        "vendor_finance_update_partner_tax_type",
+        [denied.auth, denied.app, "VENDOR", VENDOR_VAT.partner_id, "VAT", "Denied tax update", k, sha256(k)],
+        ["uuid", "uuid", "text", "text", "text", "text", "uuid", "text"],
+      );
+      assert.equal(res.ok, false, `Expected ${denied.name} to be denied`);
+      assert.equal(res.code, "42501");
+    }
+
+    // Record a pre-change voucher on PART_TEST_SETTLED (currently TNCN) -> check immutable snapshot!
+    const preEntry = await recordEntry({
+      actor: FULL_FIN_ADMIN,
+      partnerKind: "VENDOR",
+      partnerId: "PART_TEST_SETTLED",
+      projectId: PRJ_ALPHA,
+      contractType: "SEASONAL",
+      entryType: "DEBT_RECORDED",
+      amountMinor: "100000",
+      effectiveDate: "2027-02-07",
+      reason: "Pre-tax-change TNCN debt",
+    });
+    assert.equal(preEntry.entry.tax_type, "TNCN");
+
+    // FULL_FIN_ADMIN (global finance accountant, non-catalog-admin) updates Vendor PART_TEST_SETTLED: TNCN -> VAT
+    const k1 = nextUuid();
+    const fp1 = sha256("tax_upd_1");
+    const u1 = await serviceRpc(
+      "vendor_finance_update_partner_tax_type",
+      [FULL_FIN_ADMIN.auth, FULL_FIN_ADMIN.app, "VENDOR", "PART_TEST_SETTLED", "VAT", "  Chuyen sang VAT  ", k1, fp1],
+      ["uuid", "uuid", "text", "text", "text", "text", "uuid", "text"],
+    );
+    assert.equal(u1.partner_kind, "VENDOR");
+    assert.equal(u1.partner_id, "PART_TEST_SETTLED");
+    assert.equal(u1.vendor_id, "PART_TEST_SETTLED");
+    assert.equal(u1.previous_tax_type, "TNCN");
+    assert.equal(u1.tax_type, "VAT");
+    assert.equal(u1.changed, true);
+    assert.equal(u1.replayed, false);
+
+    // Idempotency replay & conflict
+    const u1Replay = await serviceRpc(
+      "vendor_finance_update_partner_tax_type",
+      [FULL_FIN_ADMIN.auth, FULL_FIN_ADMIN.app, "VENDOR", "PART_TEST_SETTLED", "VAT", "  Chuyen sang VAT  ", k1, fp1],
+      ["uuid", "uuid", "text", "text", "text", "text", "uuid", "text"],
+    );
+    assert.equal(u1Replay.replayed, true);
+    assert.equal(u1Replay.tax_type, "VAT");
+
+    const u1Conflict = await tryServiceRpc(
+      "vendor_finance_update_partner_tax_type",
+      [FULL_FIN_ADMIN.auth, FULL_FIN_ADMIN.app, "VENDOR", "PART_TEST_SETTLED", "TNCN", "Conflict", k1, sha256("other_fp")],
+      ["uuid", "uuid", "text", "text", "text", "text", "uuid", "text"],
+    );
+    assert.equal(u1Conflict.ok, false);
+    assert.equal(u1Conflict.code, "23505");
+
+    // New voucher picks up updated VAT, while old voucher keeps TNCN snapshot
+    const postEntry = await recordEntry({
+      actor: FULL_FIN_ADMIN,
+      partnerKind: "VENDOR",
+      partnerId: "PART_TEST_SETTLED",
+      projectId: PRJ_ALPHA,
+      contractType: "SEASONAL",
+      entryType: "DEBT_RECORDED",
+      amountMinor: "120000",
+      effectiveDate: "2027-02-08",
+      reason: "Post-tax-change VAT debt",
+    });
+    assert.equal(postEntry.entry.tax_type, "VAT");
+
+    const snapRows = (
+      await setup.query(
+        `select entry_id, tax_type_snapshot from public.vendor_finance_entries where entry_id in ($1::uuid, $2::uuid)`,
+        [preEntry.entry.entry_id, postEntry.entry.entry_id],
+      )
+    ).rows;
+    const snapById = new Map(snapRows.map((r) => [r.entry_id, r.tax_type_snapshot]));
+    assert.equal(snapById.get(preEntry.entry.entry_id), "TNCN");
+    assert.equal(snapById.get(postEntry.entry.entry_id), "VAT");
+
+    // Audit row logged with trimmed reason
+    const auditRows = (
+      await setup.query(
+        `select action, partner_kind, vendor_id, collaborator_id, reason, metadata, authority_source
+           from public.vendor_finance_audit_events
+          where idempotency_key = $1::uuid`,
+        [k1],
+      )
+    ).rows;
+    assert.equal(auditRows.length, 1);
+    assert.equal(auditRows[0].action, "PARTNER_TAX_TYPE_UPDATED");
+    assert.equal(auditRows[0].partner_kind, "VENDOR");
+    assert.equal(auditRows[0].vendor_id, "PART_TEST_SETTLED");
+    assert.equal(auditRows[0].collaborator_id, null);
+    assert.equal(auditRows[0].reason, "Chuyen sang VAT");
+    assert.equal(auditRows[0].authority_source, "cash_holder_record_behalf");
+    assert.equal(auditRows[0].metadata.previous_tax_type, "TNCN");
+    assert.equal(auditRows[0].metadata.tax_type, "VAT");
+
+    // OWNER updates Vendor VAT -> null (no reason), and FULL_FIN_ADMIN updates CTV null -> TNCN
+    const k2 = nextUuid();
+    const u2 = await serviceRpc(
+      "vendor_finance_update_partner_tax_type",
+      [OWNER.auth, OWNER.app, "VENDOR", "PART_TEST_SETTLED", null, null, k2, sha256(k2)],
+      ["uuid", "uuid", "text", "text", "text", "text", "uuid", "text"],
+    );
+    assert.equal(u2.previous_tax_type, "VAT");
+    assert.equal(u2.tax_type, null);
+    assert.equal(u2.changed, true);
+
+    const k3 = nextUuid();
+    const ctvUpd1 = await serviceRpc(
+      "vendor_finance_update_partner_tax_type",
+      [FULL_FIN_ADMIN.auth, FULL_FIN_ADMIN.app, "COLLABORATOR", "PART_TEST_NEVER", "TNCN", "CTV set TNCN", k3, sha256(k3)],
+      ["uuid", "uuid", "text", "text", "text", "text", "uuid", "text"],
+    );
+    assert.equal(ctvUpd1.partner_kind, "COLLABORATOR");
+    assert.equal(ctvUpd1.previous_tax_type, null);
+    assert.equal(ctvUpd1.tax_type, "TNCN");
+    assert.equal(ctvUpd1.changed, true);
+
+    const ctvAudit = (
+      await setup.query(
+        `select action, partner_kind, vendor_id, collaborator_id, metadata
+           from public.vendor_finance_audit_events where idempotency_key = $1::uuid`,
+        [k3],
+      )
+    ).rows;
+    assert.equal(ctvAudit.length, 1);
+    assert.equal(ctvAudit[0].action, "PARTNER_TAX_TYPE_UPDATED");
+    assert.equal(ctvAudit[0].partner_kind, "COLLABORATOR");
+    assert.equal(ctvAudit[0].collaborator_id, "PART_TEST_NEVER");
+    assert.equal(ctvAudit[0].vendor_id, null);
+
+    // Same value -> changed: false
+    const k4 = nextUuid();
+    const ctvNoop = await serviceRpc(
+      "vendor_finance_update_partner_tax_type",
+      [OWNER.auth, OWNER.app, "COLLABORATOR", "PART_TEST_NEVER", "TNCN", null, k4, sha256(k4)],
+      ["uuid", "uuid", "text", "text", "text", "text", "uuid", "text"],
+    );
+    assert.equal(ctvNoop.changed, false);
+    assert.equal(ctvNoop.tax_type, "TNCN");
+
+    // Validation errors: invalid tax_type & control char in reason
+    const badTaxUpd = await tryServiceRpc(
+      "vendor_finance_update_partner_tax_type",
+      [OWNER.auth, OWNER.app, "VENDOR", "PART_TEST_SETTLED", "NO_TAX", null, nextUuid(), sha256(nextUuid())],
+      ["uuid", "uuid", "text", "text", "text", "text", "uuid", "text"],
+    );
+    assert.equal(badTaxUpd.ok, false);
+    assert.equal(badTaxUpd.code, "22023");
+
+    const badReasonUpd = await tryServiceRpc(
+      "vendor_finance_update_partner_tax_type",
+      [OWNER.auth, OWNER.app, "VENDOR", "PART_TEST_SETTLED", "VAT", "bad\u0007reason", nextUuid(), sha256(nextUuid())],
+      ["uuid", "uuid", "text", "text", "text", "text", "uuid", "text"],
+    );
+    assert.equal(badReasonUpd.ok, false);
+    assert.equal(badReasonUpd.code, "22023");
+  });
+
+  it("8. Item #3: mixed DEBT_RECORDED + PAYMENT_RECORDED (null remaining_payable_minor & overdue_days) in All-Time and Monthly filters", async () => {
+    // Use Nov 2026 (OPEN period, <= authToday) on VENDOR_VAT / PRJ_ALPHA / OFFICIAL so both All-Time (as-of v_today) and Monthly (2026-11) include the mixed rows!
+    const periods = await serviceRpc("finance_list_accounting_periods", [OWNER.auth, OWNER.app, "all"], ["uuid", "uuid", "text"]);
+    const pNov = periods.periods.find((p) => p.period_code === "2026-11");
+    assert.ok(pNov);
+
+    await recordEntry({
+      actor: ACCT_SCOPED,
+      partnerKind: "VENDOR",
+      partnerId: VENDOR_VAT.partner_id,
+      projectId: PRJ_ALPHA,
+      contractType: "OFFICIAL",
+      entryType: "DEBT_RECORDED",
+      amountMinor: "750000",
+      effectiveDate: "2026-11-05",
+      dueDate: "2026-11-15",
+      reason: "Nov mixed debt",
+    });
+    await recordEntry({
+      actor: ACCT_SCOPED,
+      partnerKind: "VENDOR",
+      partnerId: VENDOR_VAT.partner_id,
+      projectId: PRJ_ALPHA,
+      contractType: "OFFICIAL",
+      entryType: "PAYMENT_RECORDED",
+      amountMinor: "250000",
+      effectiveDate: "2026-11-06",
+      reason: "Nov mixed pay",
+    });
+
+    for (const [label, qArgs] of [
+      [
+        "All-Time",
+        [OWNER.auth, OWNER.app, null, null, null, 25, PRJ_ALPHA, ACCT_SCOPED.app, "PROJECT_ACCOUNTANT", null, "OFFICIAL", "VENDOR", VENDOR_VAT.partner_id, null, null, null, null],
+      ],
+      [
+        "Monthly (period_id=2026-11)",
+        [OWNER.auth, OWNER.app, null, null, null, 25, PRJ_ALPHA, ACCT_SCOPED.app, "PROJECT_ACCOUNTANT", null, "OFFICIAL", "VENDOR", VENDOR_VAT.partner_id, pNov.period_id, null, null, null],
+      ],
+      [
+        "Monthly (month=2026-11)",
+        [OWNER.auth, OWNER.app, null, null, null, 25, PRJ_ALPHA, ACCT_SCOPED.app, "PROJECT_ACCOUNTANT", "2026-11", "OFFICIAL", "VENDOR", VENDOR_VAT.partner_id, null, null, null, null],
+      ],
+    ]) {
+      const res = await serviceRpc(
+        "vendor_finance_list_vendor_entries",
+        qArgs,
+        ["uuid", "uuid", "text", "bigint", "text", "integer", "text", "uuid", "text", "text", "text", "text", "text", "uuid", "date", "date", "text"],
+      );
+      const debtRow = res.entries.find((e) => e.entry_type === "DEBT_RECORDED" && e.reason === "Nov mixed debt");
+      const payRow = res.entries.find((e) => e.entry_type === "PAYMENT_RECORDED" && e.reason === "Nov mixed pay");
+      assert.ok(debtRow, `${label}: missing DEBT_RECORDED row`);
+      assert.ok(payRow, `${label}: missing PAYMENT_RECORDED row`);
+      assert.notEqual(debtRow.remaining_payable_minor, null, `${label}: DEBT_RECORDED remaining_payable_minor must be non-null`);
+      assert.equal(typeof debtRow.overdue_days, "number", `${label}: DEBT_RECORDED overdue_days must be number`);
+      assert.equal(payRow.remaining_payable_minor, null, `${label}: PAYMENT_RECORDED remaining_payable_minor must be null`);
+      assert.equal(payRow.due_status, null, `${label}: PAYMENT_RECORDED due_status must be null`);
+      assert.equal(payRow.overdue_days, null, `${label}: PAYMENT_RECORDED overdue_days must be null`);
+    }
+  });
 });
