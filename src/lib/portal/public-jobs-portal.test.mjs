@@ -1542,23 +1542,65 @@ test("floating recruitment contacts render approved HRP defaults when env is omi
   assert.match(cssSrc, /\.fast-2d-view\s*\{[\s\S]*?right:\s*16px;/);
 });
 
-test("PublicWorkerMenu renders worker name for signed-in workers and Đăng nhập for guests", async () => {
+test("PublicWorkerMenu renders worker/vendor work dropdown on Jobs navbar and hides it for guests/CTV", async () => {
   const { PublicWorkerMenu } = await import("../../components/worker-portal/public-worker-nav.tsx");
   const guestHtml = renderToStaticMarkup(
-    createElement(PublicWorkerMenu, { worker: null, workerLoginEnabled: true }),
+    createElement(PublicWorkerMenu, {
+      worker: null,
+      workerLoginEnabled: true,
+      showWorkMenu: true,
+    }),
   );
   assert.match(guestHtml, /href="\/login"[^>]*>Đăng nhập<\/a>/);
   assert.doesNotMatch(guestHtml, /worker-nav-menu-trigger/);
+  assert.doesNotMatch(guestHtml, /portal-work-menu-trigger/);
+  assert.doesNotMatch(guestHtml, /Công việc của tôi/);
 
   const signedInHtml = renderToStaticMarkup(
     createElement(PublicWorkerMenu, {
       worker: { displayName: "Nguyễn Thế Vũ" },
       workerLoginEnabled: true,
       attendanceEnabled: true,
+      showWorkMenu: true,
     }),
   );
   assert.match(signedInHtml, /data-testid="worker-nav-menu-trigger"/);
+  assert.match(signedInHtml, /data-testid="portal-work-menu-trigger"/);
+  assert.match(signedInHtml, /Công việc của tôi/);
   assert.match(signedInHtml, /Nguyễn Thế Vũ/);
+
+  const vendorHtml = renderToStaticMarkup(
+    createElement(PublicWorkerMenu, {
+      worker: null,
+      partner: { displayName: "Công ty Vendor ABC", partnerKind: "VENDOR" },
+      loginEnabled: true,
+      showWorkMenu: true,
+    }),
+  );
+  assert.match(vendorHtml, /data-testid="partner-nav-menu-trigger"/);
+  assert.match(vendorHtml, /data-testid="portal-work-menu-trigger"/);
+  assert.match(vendorHtml, /Công việc của tôi/);
+  assert.match(vendorHtml, /Công ty Vendor ABC/);
+
+  const ctvHtml = renderToStaticMarkup(
+    createElement(PublicWorkerMenu, {
+      worker: null,
+      partner: { displayName: "CTV Minh", partnerKind: "COLLABORATOR" },
+      loginEnabled: true,
+      showWorkMenu: true,
+    }),
+  );
+  assert.match(ctvHtml, /data-testid="partner-nav-menu-trigger"/);
+  assert.doesNotMatch(ctvHtml, /portal-work-menu-trigger/);
+  assert.doesNotMatch(ctvHtml, /Công việc của tôi/);
+
+  const portalHeaderSrc = source("../../components/portal/portal-header.tsx");
+  const spatialExplorerSrc = source("../../components/portal/spatial-explorer.tsx");
+  const portalCssSrc = source("../../app/portal/portal.css");
+  assert.match(portalHeaderSrc, /<PublicWorkerMenu[\s\S]*?showWorkMenu/);
+  assert.match(spatialExplorerSrc, /<PublicWorkerMenu[\s\S]*?showWorkMenu/);
+  assert.match(portalCssSrc, /\.worker-work-menu-wrap/);
+  assert.match(portalCssSrc, /\.worker-work-menu-popover/);
 });
 
 test("handlePublicJobApply resolves signed-in worker profile on server and handles missing phone/expired session/CSRF", async () => {

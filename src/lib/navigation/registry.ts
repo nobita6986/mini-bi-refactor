@@ -82,6 +82,7 @@ export type NavCapability =
   | "leave_admin"
   | "salary_advances"
   | "partner_vendor"
+  | "partner_collaborator"
   | "partner_portal"
   | "worker_portal"
   | "worker_attendance";
@@ -293,7 +294,6 @@ export const NAV_ENTRIES: ReadonlyArray<NavEntry> = [
     icon: Briefcase,
     status: "current",
     capability: "partner_vendor",
-    group: "my-work",
     visibility: { desktop: true, mobile: true },
   },
   {
@@ -305,7 +305,6 @@ export const NAV_ENTRIES: ReadonlyArray<NavEntry> = [
     icon: Users,
     status: "current",
     capability: "partner_vendor",
-    group: "my-work",
     visibility: { desktop: true, mobile: true },
   },
   {
@@ -328,7 +327,7 @@ export const NAV_ENTRIES: ReadonlyArray<NavEntry> = [
       "Thông tin hồ sơ đối tác và bảo mật tài khoản cổng đối tác.",
     icon: UserCheck,
     status: "current",
-    capability: "partner_portal",
+    capability: "partner_collaborator",
     group: "my-work",
     visibility: { desktop: true, mobile: true },
   },

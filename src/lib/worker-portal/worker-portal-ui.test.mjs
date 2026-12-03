@@ -656,6 +656,82 @@ describe("Worker Portal route guards & PII/secret safety invariants", () => {
     assert.match(navMenuSrc, /router\?\.replace\("\/viec-lam"\)/);
     assert.doesNotMatch(navMenuSrc, /href="\/worker\/history"/);
 
+    const { getPublicPortalAccountMenuLinks, getPublicPortalWorkLinks } = await import(
+      "@/components/worker-portal/public-worker-nav"
+    );
+    assert.deepEqual(
+      getPublicPortalAccountMenuLinks({
+        worker: null,
+        partner: { displayName: "Công ty Vendor ABC", partnerKind: "VENDOR" },
+      }).map((item) => ({ href: item.href, label: item.label })),
+      [{ href: "/partner/profile", label: "Hồ sơ & Đổi mật khẩu" }],
+    );
+    assert.deepEqual(
+      getPublicPortalWorkLinks({
+        worker: null,
+        partner: null,
+        attendanceEnabled: true,
+        showWorkMenu: true,
+      }),
+      [],
+    );
+    assert.deepEqual(
+      getPublicPortalWorkLinks({
+        worker: { displayName: "Nguyễn Thế Vũ" },
+        partner: null,
+        attendanceEnabled: true,
+        showWorkMenu: true,
+      }).map((item) => ({ href: item.href, label: item.label })),
+      [
+        { href: "/worker/history", label: "Lịch sử làm việc" },
+        { href: "/worker/attendance", label: "Chấm công" },
+        { href: "/worker/payroll", label: "Bảng lương" },
+        { href: "/worker/salary-advances", label: "Lịch sử ứng lương" },
+      ],
+    );
+    assert.deepEqual(
+      getPublicPortalWorkLinks({
+        worker: { displayName: "Nguyễn Thế Vũ" },
+        partner: null,
+        attendanceEnabled: false,
+        showWorkMenu: true,
+      }).map((item) => ({ href: item.href, label: item.label })),
+      [
+        { href: "/worker/history", label: "Lịch sử làm việc" },
+        { href: "/worker/payroll", label: "Bảng lương" },
+        { href: "/worker/salary-advances", label: "Lịch sử ứng lương" },
+      ],
+    );
+    assert.deepEqual(
+      getPublicPortalWorkLinks({
+        worker: null,
+        partner: { displayName: "Công ty Vendor ABC", partnerKind: "VENDOR" },
+        showWorkMenu: true,
+      }).map((item) => ({ href: item.href, label: item.label })),
+      [
+        { href: "/partner/recruitment", label: "Tuyển dụng của tôi" },
+        { href: "/partner/workers", label: "Danh sách NLĐ" },
+        { href: "/partner/finance", label: "Sổ công nợ" },
+      ],
+    );
+    assert.deepEqual(
+      getPublicPortalWorkLinks({
+        worker: null,
+        partner: { displayName: "CTV Minh", partnerKind: "COLLABORATOR" },
+        showWorkMenu: true,
+      }),
+      [],
+    );
+    assert.deepEqual(
+      getPublicPortalWorkLinks({
+        worker: { displayName: "Nguyễn Thế Vũ" },
+        partner: null,
+        attendanceEnabled: true,
+        showWorkMenu: false,
+      }),
+      [],
+    );
+
     const workerNavSrc = readRel("src/lib/portal/worker-nav.ts");
     assert.match(workerNavSrc, /export type PublicPortalNavPartner/);
     assert.match(workerNavSrc, /partnerLoginEnabled:\s*boolean/);
@@ -705,17 +781,17 @@ describe("Worker Portal route guards & PII/secret safety invariants", () => {
       createElement(DesktopNav, {
         items: [
           { id: "partner-public-jobs", label: "Tin tuyển dụng", path: "https://x-ai.click/viec-lam" },
-          { id: "partner-recruitment", label: "Tuyển dụng của tôi", path: "/partner/recruitment", group: "my-work" },
-          { id: "partner-workers", label: "Danh sách NLĐ", path: "/partner/workers", group: "my-work" },
+          { id: "partner-recruitment", label: "Tuyển dụng của tôi", path: "/partner/recruitment" },
+          { id: "partner-workers", label: "Danh sách NLĐ", path: "/partner/workers" },
           { id: "partner-finance", label: "Sổ công nợ", path: "/partner/finance" },
-          { id: "partner-profile", label: "Hồ sơ của tôi", path: "/partner/profile", group: "my-work" },
         ],
       }),
     );
     assert.match(
       desktopVendorHtml,
-      /href="https:\/\/x-ai\.click\/viec-lam"[^>]*>[\s\S]*?Tin tuyển dụng[\s\S]*?Công việc của tôi[\s\S]*?href="\/partner\/finance"[^>]*>[\s\S]*?Sổ công nợ/,
+      /href="https:\/\/x-ai\.click\/viec-lam"[^>]*>[\s\S]*?Tin tuyển dụng[\s\S]*?href="\/partner\/recruitment"[^>]*>[\s\S]*?Tuyển dụng của tôi[\s\S]*?href="\/partner\/workers"[^>]*>[\s\S]*?Danh sách NLĐ[\s\S]*?href="\/partner\/finance"[^>]*>[\s\S]*?Sổ công nợ/,
     );
+    assert.doesNotMatch(desktopVendorHtml, /Công việc của tôi/);
   });
 });
 

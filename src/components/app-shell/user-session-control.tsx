@@ -188,18 +188,26 @@ export function UserSessionControl({
           className="z-50 min-w-48 rounded-[18px] border border-border/80 bg-surface p-1.5 shadow-[var(--shadow-card-hover)]"
         >
           {partnerAccount ? (
-            <>
+            partnerAccount.partner_kind === "VENDOR" ? (
               <DropdownMenu.Item asChild>
                 <Link href="/partner/profile" className={menuItemClass}>
-                  Hồ sơ của tôi
+                  Hồ sơ &amp; Đổi mật khẩu
                 </Link>
               </DropdownMenu.Item>
-              <DropdownMenu.Item asChild>
-                <Link href="/partner/change-password" className={menuItemClass}>
-                  Đổi mật khẩu
-                </Link>
-              </DropdownMenu.Item>
-            </>
+            ) : (
+              <>
+                <DropdownMenu.Item asChild>
+                  <Link href="/partner/profile" className={menuItemClass}>
+                    Hồ sơ của tôi
+                  </Link>
+                </DropdownMenu.Item>
+                <DropdownMenu.Item asChild>
+                  <Link href="/partner/change-password" className={menuItemClass}>
+                    Đổi mật khẩu
+                  </Link>
+                </DropdownMenu.Item>
+              </>
+            )
           ) : workerAccount ? (
             <>
               <DropdownMenu.Item asChild>

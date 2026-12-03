@@ -256,8 +256,8 @@ test("app-shell.tsx: gates partner nav entries by DIRECT_ENTRY_API_ENABLED and l
   assert.match(appShellSource, /actor\?\.partner_account/);
 });
 
-test("Vendor DesktopNav & MobileNav place Tin tuyển dụng before Công việc của tôi and resolve Jobs Portal URL by host", async () => {
-  const { filterEntriesForActor, groupNavEntries, projectNavMenuEntries } = await import("../../lib/navigation/registry.ts");
+test("Vendor DesktopNav & MobileNav promote top-level items in exact order without Công việc của tôi group", async () => {
+  const { filterEntriesForActor, findActiveNavEntry, groupNavEntries, projectNavMenuEntries } = await import("../../lib/navigation/registry.ts");
   const { decideNavEntryVisibility } = await import("../../lib/navigation/registry-capability.ts");
   const { resolvePublicPortalUrl } = await import("../../lib/portal/host.ts");
 
@@ -296,10 +296,15 @@ test("Vendor DesktopNav & MobileNav place Tin tuyển dụng before Công việc
         ),
         [
           { id: "partner-public-jobs", label: "Tin tuyển dụng", path: "/viec-lam" },
-          { group: "my-work", children: ["partner-recruitment", "partner-workers", "partner-profile"] },
+          { id: "partner-recruitment", label: "Tuyển dụng của tôi", path: "/partner/recruitment" },
+          { id: "partner-workers", label: "Danh sách NLĐ", path: "/partner/workers" },
           { id: "partner-finance", label: "Sổ công nợ", path: "/partner/finance" },
         ],
       );
+
+      assert.equal(findActiveNavEntry("/partner/recruitment", publicGrouped.map((n) => n.entry))?.id, "partner-recruitment");
+      assert.equal(findActiveNavEntry("/partner/workers", publicGrouped.map((n) => n.entry))?.id, "partner-workers");
+      assert.equal(findActiveNavEntry("/partner/finance", publicGrouped.map((n) => n.entry))?.id, "partner-finance");
 
       delete process.env.PUBLIC_JOBS_CANONICAL_HOST;
       const prodBiGrouped = groupNavEntries(applyPartnerJobsHref(projectNavMenuEntries(entries, vendorActor), false));
