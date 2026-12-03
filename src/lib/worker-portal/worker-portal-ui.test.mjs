@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, statSync } from "node:fs";
-import { registerHooks } from "node:module";
+import Module, { registerHooks } from "node:module";
 import path from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -178,6 +178,7 @@ const {
 const { PortalHeader } = await import("@/components/portal/portal-header");
 const {
   WorkerAttendanceView,
+  fetchWorkerAttendancePhoto,
   filterAttendanceShifts,
 } = await import("@/components/worker-portal/worker-attendance-view");
 
@@ -832,11 +833,12 @@ describe("WorkerAttendanceView read-only cross-project history & lookup", () => 
     );
 
     assert.doesNotMatch(html, /type="file"/);
+    assert.doesNotMatch(html, /target="_blank"/);
     assert.doesNotMatch(html, /Chấm công vào|Chấm công ra|Chấm Vào|Chấm Ra/);
     assert.match(html, /Công Ty Cổ Phần Heriz Vina/);
     assert.match(html, /Công Ty TNHH ABC Bắc Ninh/);
-    assert.match(html, /Xem ảnh Vào/);
-    assert.match(html, /Xem ảnh Ra/);
+    assert.match(html, /<button[^>]*type="button"[^>]*>[\s\S]*Xem ảnh Vào/);
+    assert.match(html, /<button[^>]*type="button"[^>]*>[\s\S]*Xem ảnh Ra/);
     assert.match(html, /Ảnh chấm công chỉ hiển thị trong 60 ngày\./);
     assert.match(html, /Tải thêm lượt cũ hơn/);
   });
@@ -859,4 +861,650 @@ describe("WorkerAttendanceView read-only cross-project history & lookup", () => 
       sampleShifts[1].event_id,
     );
   });
+
+  it("renders expired >60d shift cards with times/status and expired notice, and omits photo buttons (0 fetches)", () => {
+    const expiredCheckoutShift = {
+      event_id: "00000000-0000-4000-8000-000000000301",
+      checkout_event_id: "00000000-0000-4000-8000-000000000302",
+      project: "Công Ty Hết Hạn Ảnh Ra",
+      recorded_at: "2026-09-10T01:00:00Z",
+      checkout_at: "2026-09-10T10:00:00Z",
+      checkin_photo_state: "NONE",
+      checkout_photo_state: "EXPIRED",
+      status: "COMPLETED",
+    };
+
+    const html = renderToStaticMarkup(
+      createElement(WorkerAttendanceView, {
+        initialState: {
+          kind: "loaded",
+          items: [sampleShifts[1], expiredCheckoutShift],
+          hasMore: false,
+          page: 1,
+        },
+        fetchPhoto: () => {
+          throw new Error("fetchPhoto must not be called for expired shifts");
+        },
+      }),
+    );
+
+    assert.match(html, /Công Ty TNHH ABC Bắc Ninh/);
+    assert.match(html, /Thiếu lượt Ra/);
+    assert.match(html, /Công Ty Hết Hạn Ảnh Ra/);
+    assert.match(html, /Đủ lượt/);
+    assert.match(html, /10\/09\/2026/);
+    assert.match(html, /Ảnh chấm công chỉ hiển thị trong 60 ngày\./);
+    assert.doesNotMatch(html, /Xem ảnh Vào|Xem ảnh Ra/);
+  });
+
+  it("fetchWorkerAttendancePhoto handles 200 blob, 401/UNAUTHENTICATED, 410/EXPIRED, generic errors, and AbortError", async () => {
+    const originalFetch = globalThis.fetch;
+    const originalCreateObjectURL = globalThis.URL.createObjectURL;
+    const calls = [];
+    const createdBlobs = [];
+    globalThis.URL.createObjectURL = (blob) => {
+      createdBlobs.push(blob);
+      return `blob:mock-${createdBlobs.length}`;
+    };
+
+    try {
+      const controller = new AbortController();
+      globalThis.fetch = async (url, init) => {
+        calls.push({ url, init });
+        return new Response(new Blob(["img-bytes"], { type: "image/jpeg" }), {
+          status: 200,
+          headers: { "content-type": "image/jpeg" },
+        });
+      };
+      const okResult = await fetchWorkerAttendancePhoto("evt/1", controller.signal);
+      assert.deepEqual(okResult, { ok: true, objectUrl: "blob:mock-1" });
+      assert.equal(calls[0].url, "/api/worker/attendance/photos/evt%2F1");
+      assert.equal(calls[0].init.method, "GET");
+      assert.equal(calls[0].init.credentials, "same-origin");
+      assert.equal(calls[0].init.cache, "no-store");
+      assert.equal(calls[0].init.signal, controller.signal);
+
+      globalThis.fetch = async () => new Response(null, { status: 401 });
+      assert.equal((await fetchWorkerAttendancePhoto("evt-401")).kind, "session_expired");
+
+      globalThis.fetch = async () =>
+        new Response(JSON.stringify({ code: "UNAUTHENTICATED" }), {
+          status: 403,
+          headers: { "content-type": "application/json" },
+        });
+      assert.equal((await fetchWorkerAttendancePhoto("evt-json-401")).kind, "session_expired");
+
+      globalThis.fetch = async () => new Response(null, { status: 410 });
+      const expired410 = await fetchWorkerAttendancePhoto("evt-410");
+      assert.deepEqual(expired410, {
+        ok: false,
+        kind: "expired",
+        message: "Ảnh chấm công chỉ hiển thị trong 60 ngày.",
+      });
+
+      globalThis.fetch = async () =>
+        new Response(JSON.stringify({ code: "WORKER_ATTENDANCE_PHOTO_EXPIRED" }), {
+          status: 400,
+          headers: { "content-type": "application/json" },
+        });
+      assert.equal((await fetchWorkerAttendancePhoto("evt-json-410")).kind, "expired");
+
+      globalThis.fetch = async () => new Response("fail", { status: 500 });
+      assert.equal((await fetchWorkerAttendancePhoto("evt-500")).kind, "error");
+
+      globalThis.fetch = async () => {
+        throw new DOMException("Aborted", "AbortError");
+      };
+      await assert.rejects(
+        () => fetchWorkerAttendancePhoto("evt-abort"),
+        (err) => err instanceof DOMException && err.name === "AbortError",
+      );
+    } finally {
+      globalThis.fetch = originalFetch;
+      globalThis.URL.createObjectURL = originalCreateObjectURL;
+    }
+  });
+
+  it("supports on-demand photo popup, Vào/Ra switching, abort/revoke/stale-sequence safety, 410/401/retry states, focus restore, and filter/page preservation", async () => {
+    const mountInteractiveAttendanceView = createInteractiveAttendanceMount();
+    const originalRevokeObjectURL = globalThis.URL.revokeObjectURL;
+    const revokedUrls = [];
+    globalThis.URL.revokeObjectURL = (url) => {
+      revokedUrls.push(url);
+    };
+
+    function createDeferred() {
+      let resolve;
+      let reject;
+      const promise = new Promise((res, rej) => {
+        resolve = res;
+        reject = rej;
+      });
+      return { promise, resolve, reject };
+    }
+
+    async function flush() {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+
+    try {
+      const requests = [];
+      const historyCalls = [];
+      const shiftPage1 = [
+        {
+          event_id: "evt-in-1",
+          checkout_event_id: "evt-out-1",
+          project: "Công Ty Cổ Phần Heriz Vina",
+          recorded_at: "2026-12-01T18:00:00Z", // 01:00 on 02/12/2026 in Asia/Ho_Chi_Minh
+          checkout_at: "2026-12-02T02:30:00Z",
+          checkin_photo_state: "AVAILABLE",
+          checkout_photo_state: "AVAILABLE",
+          status: "COMPLETED",
+        },
+        sampleShifts[1],
+      ];
+      const shiftPage2 = [
+        {
+          event_id: "evt-in-2",
+          checkout_event_id: null,
+          project: "Công Ty Cổ Phần Heriz Vina",
+          recorded_at: "2026-11-20T01:00:00Z",
+          checkout_at: null,
+          checkin_photo_state: "AVAILABLE",
+          checkout_photo_state: "NONE",
+          status: "OPEN",
+        },
+      ];
+
+      const view = mountInteractiveAttendanceView({
+        initialState: {
+          kind: "loaded",
+          items: shiftPage1,
+          hasMore: true,
+          page: 1,
+        },
+        fetchHistory: async (page) => {
+          historyCalls.push(page);
+          return { ok: true, data: { items: shiftPage2, has_more: false } };
+        },
+        fetchPhoto: (eventId, signal) => {
+          const deferred = createDeferred();
+          requests.push({ eventId, signal, deferred });
+          return deferred.promise;
+        },
+      });
+
+      // 1. On-demand fetch ONLY: 0 photo fetches on mount, no dialog open
+      assert.equal(requests.length, 0);
+      assert.equal(view.findByTestId("worker-attendance-photo-dialog"), null);
+
+      // Apply search/project/status filters and load page 2 first to verify preservation on close
+      const searchInput = view.findByTestId("attendance-search-input");
+      searchInput.props.onChange({ target: { value: "heriz" } });
+      const projectSelect = view.findByTestId("attendance-project-filter");
+      projectSelect.props.onChange({ target: { value: "Công Ty Cổ Phần Heriz Vina" } });
+      const statusSelect = view.findByTestId("attendance-status-filter");
+      statusSelect.props.onChange({ target: { value: "ALL" } });
+      const loadMoreBtn = view.findButtonByText("Tải thêm lượt cũ hơn");
+      await loadMoreBtn.props.onClick();
+      await flush();
+      assert.deepEqual(historyCalls, [2]);
+      assert.equal(view.findAll((el) => el.type === "li").length, 2);
+
+      // 2. Click "Xem ảnh Vào" -> opens dialog, starts loading evt-in-1
+      const focusCalls = [];
+      const triggerButtonEl = {
+        focus(opts) {
+          focusCalls.push(opts);
+        },
+      };
+      const checkinTrigger = view.findByTestId("view-checkin-photo-evt-in-1");
+      checkinTrigger.props.onClick({ currentTarget: triggerButtonEl });
+
+      assert.equal(requests.length, 1);
+      assert.equal(requests[0].eventId, "evt-in-1");
+      assert.equal(requests[0].signal.aborted, false);
+      const dialog = view.findByTestId("worker-attendance-photo-dialog");
+      assert.ok(dialog);
+      assert.match(view.textOf(dialog), /Ảnh & chi tiết ca chấm công/);
+      assert.match(view.textOf(dialog), /Đang tải ảnh chấm công…/);
+      assert.ok(view.find((el) => el.props?.role === "status", dialog));
+
+      // Verify metadata in popup (Dự án, Ngày ca in Asia/Ho_Chi_Minh, Giờ Vào, Giờ Ra, StatusBadge)
+      const dialogText = view.textOf(dialog);
+      assert.match(dialogText, /Dự án/);
+      assert.match(dialogText, /Công Ty Cổ Phần Heriz Vina/);
+      assert.match(dialogText, /Ngày ca/);
+      assert.match(dialogText, /02\/12\/2026/);
+      assert.match(dialogText, /Giờ Vào/);
+      assert.match(dialogText, /Giờ Ra/);
+      assert.match(dialogText, /Trạng thái/);
+      assert.match(dialogText, /Đủ lượt/);
+
+      // Segmented toggle buttons present with aria-pressed
+      const tabIn = view.findByTestId("attendance-photo-switch-checkin");
+      const tabOut = view.findByTestId("attendance-photo-switch-checkout");
+      assert.equal(tabIn.props["aria-pressed"], true);
+      assert.equal(tabOut.props["aria-pressed"], false);
+
+      // 3. Switch to "Ảnh Ra" BEFORE "Ảnh Vào" finishes -> aborts evt-in-1, starts evt-out-1
+      tabOut.props.onClick();
+      assert.equal(requests[0].signal.aborted, true);
+      assert.equal(requests.length, 2);
+      assert.equal(requests[1].eventId, "evt-out-1");
+      assert.equal(view.findByTestId("attendance-photo-switch-checkin").props["aria-pressed"], false);
+      assert.equal(view.findByTestId("attendance-photo-switch-checkout").props["aria-pressed"], true);
+
+      // Stale response for aborted evt-in-1 arrives late -> ignored and its objectUrl revoked
+      requests[0].deferred.resolve({ ok: true, objectUrl: "blob:stale-in-1" });
+      await flush();
+      assert.ok(revokedUrls.includes("blob:stale-in-1"));
+      assert.equal(view.find((el) => el.type === "img"), null);
+
+      // Current response for evt-out-1 arrives -> displays <img alt="Ảnh chấm công Ra">
+      requests[1].deferred.resolve({ ok: true, objectUrl: "blob:out-1" });
+      await flush();
+      const imgOut = view.find((el) => el.type === "img");
+      assert.ok(imgOut);
+      assert.equal(imgOut.props.src, "blob:out-1");
+      assert.equal(imgOut.props.alt, "Ảnh chấm công Ra");
+
+      // 4. Switch back to "Ảnh Vào" -> revokes blob:out-1, loads evt-in-1 -> displays <img alt="Ảnh chấm công Vào">
+      view.findByTestId("attendance-photo-switch-checkin").props.onClick();
+      assert.ok(revokedUrls.includes("blob:out-1"));
+      assert.equal(requests.length, 3);
+      assert.equal(requests[2].eventId, "evt-in-1");
+      requests[2].deferred.resolve({ ok: true, objectUrl: "blob:in-1" });
+      await flush();
+      const imgIn = view.find((el) => el.type === "img");
+      assert.equal(imgIn.props.src, "blob:in-1");
+      assert.equal(imgIn.props.alt, "Ảnh chấm công Vào");
+
+      // 5. Close popup -> revokes blob:in-1, restores focus with preventScroll:true, preserves filters & loaded page
+      const currentDialog = view.findByTestId("worker-attendance-photo-dialog");
+      currentDialog.props.onOpenChange(false);
+      let closeEventPrevented = false;
+      currentDialog.props.onCloseAutoFocus({
+        preventDefault() {
+          closeEventPrevented = true;
+        },
+      });
+      assert.equal(closeEventPrevented, true);
+      assert.deepEqual(focusCalls, [{ preventScroll: true }]);
+      assert.ok(revokedUrls.includes("blob:in-1"));
+      assert.equal(view.findByTestId("worker-attendance-photo-dialog"), null);
+      assert.equal(view.findByTestId("attendance-search-input").props.value, "heriz");
+      assert.equal(
+        view.findByTestId("attendance-project-filter").props.value,
+        "Công Ty Cổ Phần Heriz Vina",
+      );
+      assert.equal(view.findAll((el) => el.type === "li").length, 2);
+
+      // 6. Re-open for shift 2 (only checkin AVAILABLE) -> no switcher, test error + retry -> 401 -> 410
+      view.findByTestId("view-checkin-photo-evt-in-2").props.onClick({
+        currentTarget: triggerButtonEl,
+      });
+      assert.equal(view.findByTestId("attendance-photo-switch-checkin"), null);
+      assert.equal(view.findByTestId("attendance-photo-switch-checkout"), null);
+
+      // Error -> shows "Thử tải lại"
+      requests[3].deferred.resolve({
+        ok: false,
+        kind: "error",
+        message: "Chưa tải được ảnh chấm công. Vui lòng thử lại.",
+      });
+      await flush();
+      const retryBtn = view.findButtonByText("Thử tải lại");
+      assert.ok(retryBtn);
+
+      // Click "Thử tải lại" -> 401 session_expired -> shows "Đăng nhập lại" link to /login?next=/worker/attendance
+      retryBtn.props.onClick();
+      assert.equal(requests.length, 5);
+      requests[4].deferred.resolve({
+        ok: false,
+        kind: "session_expired",
+        message: "Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.",
+      });
+      await flush();
+      const reloginLink = view.find((el) => el.type === "a" && /Đăng nhập lại/.test(view.textOf(el)));
+      assert.ok(reloginLink);
+      assert.equal(reloginLink.props.href, "/login?next=/worker/attendance");
+
+      // Re-open and get 410 expired -> exact 60-day message inside popup and NO retry button
+      view.findByTestId("worker-attendance-photo-dialog").props.onOpenChange(false);
+      view.findByTestId("view-checkin-photo-evt-in-2").props.onClick({
+        currentTarget: triggerButtonEl,
+      });
+      requests[5].deferred.resolve({
+        ok: false,
+        kind: "expired",
+        message: "Ảnh chấm công chỉ hiển thị trong 60 ngày.",
+      });
+      await flush();
+      const expiredDialog = view.findByTestId("worker-attendance-photo-dialog");
+      assert.match(view.textOf(expiredDialog), /Ảnh chấm công chỉ hiển thị trong 60 ngày\./);
+      assert.equal(view.findButtonByText("Thử tải lại"), null);
+
+      // Unmount while a new request is loading -> aborts request cleanly
+      view.findByTestId("worker-attendance-photo-dialog").props.onOpenChange(false);
+      view.findByTestId("view-checkin-photo-evt-in-2").props.onClick({
+        currentTarget: triggerButtonEl,
+      });
+      assert.equal(requests[6].signal.aborted, false);
+      view.unmount();
+      assert.equal(requests[6].signal.aborted, true);
+    } finally {
+      globalThis.URL.revokeObjectURL = originalRevokeObjectURL;
+    }
+  });
 });
+
+function createInteractiveAttendanceMount() {
+  const cjsRequire = Module.createRequire(path.join(repoRoot, "package.json"));
+  let activeInstance = null;
+
+  function equalDeps(prev, next) {
+    return (
+      Array.isArray(prev) &&
+      Array.isArray(next) &&
+      prev.length === next.length &&
+      prev.every((value, idx) => Object.is(value, next[idx]))
+    );
+  }
+
+  const reactShim = {
+    __esModule: true,
+    Fragment: "Fragment",
+    useState(initial) {
+      const instance = activeInstance;
+      const index = instance.cursor++;
+      if (!instance.slots[index]) {
+        instance.slots[index] = {
+          value: typeof initial === "function" ? initial() : initial,
+        };
+      }
+      const slot = instance.slots[index];
+      const setter = (next) => {
+        if (instance.unmounted) return;
+        const computed = typeof next === "function" ? next(slot.value) : next;
+        if (!Object.is(computed, slot.value)) {
+          slot.value = computed;
+          instance.render();
+        }
+      };
+      return [slot.value, setter];
+    },
+    useRef(initial) {
+      const instance = activeInstance;
+      const index = instance.cursor++;
+      if (!instance.slots[index]) {
+        instance.slots[index] = { current: initial };
+      }
+      return instance.slots[index];
+    },
+    useMemo(factory, deps) {
+      const instance = activeInstance;
+      const index = instance.cursor++;
+      const slot = instance.slots[index];
+      if (!slot || deps === undefined || !equalDeps(slot.deps, deps)) {
+        const value = factory();
+        instance.slots[index] = { deps, value };
+        return value;
+      }
+      return slot.value;
+    },
+    useCallback(fn, deps) {
+      return reactShim.useMemo(() => fn, deps);
+    },
+    useEffect(effect, deps) {
+      const instance = activeInstance;
+      const index = instance.cursor++;
+      const prev = instance.slots[index];
+      if (!prev || deps === undefined || !equalDeps(prev.deps, deps)) {
+        const slot = {
+          deps,
+          cleanup: prev?.cleanup ?? null,
+          setupFn: effect,
+          cleanupRegistered: false,
+        };
+        instance.slots[index] = slot;
+        instance.pendingEffects.push(() => {
+          if (typeof slot.cleanup === "function") {
+            const runCleanup = slot.cleanup;
+            slot.cleanup = null;
+            runCleanup();
+          }
+          if (instance.unmounted) return;
+          const cleanup = slot.setupFn();
+          slot.cleanup = typeof cleanup === "function" ? cleanup : null;
+          if (!slot.cleanupRegistered) {
+            slot.cleanupRegistered = true;
+            instance.cleanups.add(() => {
+              if (typeof slot.cleanup === "function") {
+                const fn = slot.cleanup;
+                slot.cleanup = null;
+                fn();
+              }
+            });
+          }
+        });
+      } else {
+        prev.setupFn = effect;
+      }
+    },
+  };
+
+  function jsx(type, props, key) {
+    return { type, props: props ?? {}, key: key ?? null };
+  }
+
+  function FormDialogStub({
+    open,
+    onOpenChange,
+    title,
+    description,
+    descriptionId,
+    onCloseAutoFocus,
+    children,
+    dataTestId,
+  }) {
+    if (!open) return null;
+    return jsx("div", {
+      role: "dialog",
+      "data-testid": dataTestId,
+      "aria-describedby": descriptionId,
+      onCloseAutoFocus,
+      onOpenChange,
+      children: [
+        jsx("h2", { children: title }),
+        description ? jsx("p", { id: descriptionId, children: description }) : null,
+        jsx("button", {
+          type: "button",
+          "aria-label": "Đóng hộp thoại",
+          onClick: () => onOpenChange(false),
+          children: "×",
+        }),
+        children,
+      ],
+    });
+  }
+
+  function expandNode(node) {
+    if (node == null || typeof node === "boolean") return null;
+    if (Array.isArray(node)) return node.map(expandNode);
+    if (typeof node !== "object" || !("type" in node)) return node;
+    let current = node;
+    while (typeof current?.type === "function") {
+      current = current.type(current.props);
+      if (current == null || typeof current === "boolean") return null;
+      if (Array.isArray(current)) return current.map(expandNode);
+    }
+    if (current && typeof current === "object" && current.props) {
+      return {
+        ...current,
+        props: {
+          ...current.props,
+          children: expandNode(current.props.children),
+        },
+      };
+    }
+    return current;
+  }
+
+  function walk(node, visit) {
+    if (!node || typeof node !== "object") return;
+    if (Array.isArray(node)) {
+      for (const child of node) walk(child, visit);
+      return;
+    }
+    visit(node);
+    if (node.props?.children !== undefined) {
+      walk(node.props.children, visit);
+    }
+  }
+
+  function textOf(node) {
+    if (node == null || typeof node === "boolean") return "";
+    if (typeof node === "string" || typeof node === "number") return String(node);
+    if (Array.isArray(node)) return node.map(textOf).join(" ");
+    if (typeof node === "object" && node.props) return textOf(node.props.children);
+    return "";
+  }
+
+  const originalLoad = Module._load;
+  const originalTsExt = Module._extensions[".ts"];
+  const originalTsxExt = Module._extensions[".tsx"];
+
+  let LoadedView;
+  try {
+    Module._load = function patchedLoad(request, parent, isMain) {
+      if (request === "react") return reactShim;
+      if (request === "react/jsx-runtime") return { jsx, jsxs: jsx, Fragment: "Fragment" };
+      if (request === "next/link") {
+        return {
+          __esModule: true,
+          default: ({ href, children, ...props }) =>
+            jsx("a", { href: typeof href === "string" ? href : String(href), ...props, children }),
+        };
+      }
+      if (request === "next/navigation") {
+        return { usePathname: () => "/worker/attendance" };
+      }
+      if (request === "lucide-react") {
+        return new Proxy(
+          {},
+          {
+            get(_, prop) {
+              if (prop === "__esModule") return true;
+              return () => jsx("svg", { "data-icon": String(prop) });
+            },
+          },
+        );
+      }
+      if (request === "@/components/ui/form-dialog") {
+        return { __esModule: true, FormDialog: FormDialogStub };
+      }
+      if (request.startsWith("@/")) {
+        const target = resolveCandidatePath(path.join(repoRoot, "src", request.slice(2)));
+        if (target) return originalLoad.call(this, target, parent, isMain);
+      }
+      if (
+        (request.startsWith("./") || request.startsWith("../")) &&
+        parent?.filename
+      ) {
+        const target = resolveCandidatePath(
+          path.resolve(path.dirname(parent.filename), request),
+        );
+        if (target) return originalLoad.call(this, target, parent, isMain);
+      }
+      return originalLoad.call(this, request, parent, isMain);
+    };
+
+    for (const ext of [".ts", ".tsx"]) {
+      Module._extensions[ext] = (mod, filename) => {
+        const source = readFileSync(filename, "utf8");
+        const compiled = ts.transpileModule(source, {
+          fileName: filename,
+          compilerOptions: {
+            module: ts.ModuleKind.CommonJS,
+            moduleResolution: ts.ModuleResolutionKind.NodeJs,
+            target: ts.ScriptTarget.ES2022,
+            jsx: ts.JsxEmit.ReactJSX,
+            esModuleInterop: true,
+          },
+        });
+        mod._compile(compiled.outputText, filename);
+      };
+    }
+
+    const viewPath = path.join(
+      repoRoot,
+      "src/components/worker-portal/worker-attendance-view.tsx",
+    );
+    delete cjsRequire.cache[viewPath];
+    LoadedView = cjsRequire(viewPath).WorkerAttendanceView;
+    delete cjsRequire.cache[viewPath];
+  } finally {
+    Module._load = originalLoad;
+    Module._extensions[".ts"] = originalTsExt;
+    Module._extensions[".tsx"] = originalTsxExt;
+  }
+
+  return function mount(props) {
+    const instance = {
+      slots: [],
+      cursor: 0,
+      pendingEffects: [],
+      cleanups: new Set(),
+      tree: null,
+      unmounted: false,
+      render() {
+        if (instance.unmounted) return;
+        instance.cursor = 0;
+        instance.pendingEffects = [];
+        activeInstance = instance;
+        let rawTree;
+        try {
+          rawTree = LoadedView(props);
+        } finally {
+          activeInstance = null;
+        }
+        instance.tree = expandNode(rawTree);
+        for (const runEffect of instance.pendingEffects) {
+          runEffect();
+        }
+      },
+      findAll(predicate, root = instance.tree) {
+        const matches = [];
+        walk(root, (node) => {
+          if (predicate(node)) matches.push(node);
+        });
+        return matches;
+      },
+      find(predicate, root = instance.tree) {
+        return instance.findAll(predicate, root)[0] ?? null;
+      },
+      findByTestId(testId, root = instance.tree) {
+        return instance.find((node) => node.props?.["data-testid"] === testId, root);
+      },
+      findButtonByText(text, root = instance.tree) {
+        return instance.find(
+          (node) => node.type === "button" && textOf(node).includes(text),
+          root,
+        );
+      },
+      textOf,
+      unmount() {
+        if (instance.unmounted) return;
+        instance.unmounted = true;
+        for (const cleanup of instance.cleanups) {
+          cleanup();
+        }
+        instance.cleanups.clear();
+      },
+    };
+    instance.render();
+    return instance;
+  };
+}

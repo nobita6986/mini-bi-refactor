@@ -61,6 +61,8 @@ import {
   WORKER_ACCOUNT_PROVISIONING_AUTHZ_RPC_SIGNATURES,
   WORKER_PORTAL_PHASE1_ACCOUNTS_AND_LINKS_RPC_SIGNATURES,
   WORKER_ATTENDANCE_RPC_SIGNATURES,
+  WORKER_ATTENDANCE_RECONCILIATION_REPORT_RPC_SIGNATURES,
+  WORKER_ATTENDANCE_MID_SHIFT_TRANSFER_RPC_SIGNATURES,
   verifyS0T1CSecurityPostconditions,
 } from "./lib/migration-validation.mjs";
 import { runVendorEntryBackfillDryRun } from "./reconcile-vendor-entry-backfill.mjs";
@@ -1681,7 +1683,13 @@ describe("Vendor Referrer Attribution — PG18 Acceptance Suite", () => {
         : 0) +
       (postAppliedFlags.workerDirectoryAccountActionsApplied ? 1 : 0) +
       (postAppliedFlags.workerPortalQuickApplyContactApplied ? 1 : 0) +
-      (postAppliedFlags.reportingOverviewApiApplied ? 1 : 0);
+      (postAppliedFlags.reportingOverviewApiApplied ? 1 : 0) +
+      (postAppliedFlags.workerAttendanceReconciliationReportApplied
+        ? WORKER_ATTENDANCE_RECONCILIATION_REPORT_RPC_SIGNATURES.length
+        : 0) +
+      (postAppliedFlags.workerAttendanceMidShiftTransferApplied
+        ? WORKER_ATTENDANCE_MID_SHIFT_TRANSFER_RPC_SIGNATURES.length
+        : 0);
     assert.equal(postcond.details.expectedServiceCount, expectedPostServiceCount);
     assert.equal(postcond.details.actualServiceCount, expectedPostServiceCount);
 

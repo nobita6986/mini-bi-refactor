@@ -55,7 +55,8 @@ export type AttendanceAdminWorkspaceTab =
   | "monthly-matrix"
   | "explanations"
   | "branches"
-  | "config";
+  | "config"
+  | "worker-attendance";
 
 export type AttendanceAdminWorkspaceMode = "full" | "team-leader";
 
@@ -91,17 +92,24 @@ export function resolveAttendanceAdminWorkspaceMode(
 
 export function getAllowedAttendanceAdminWorkspaceTabs(
   mode: AttendanceAdminWorkspaceMode,
+  options?: { workerAttendanceEnabled?: boolean },
 ): readonly AttendanceAdminWorkspaceTab[] {
-  return mode === "full"
-    ? FULL_ATTENDANCE_ADMIN_WORKSPACE_TABS
-    : TEAM_LEADER_ATTENDANCE_WORKSPACE_TABS;
+  const base =
+    mode === "full"
+      ? FULL_ATTENDANCE_ADMIN_WORKSPACE_TABS
+      : TEAM_LEADER_ATTENDANCE_WORKSPACE_TABS;
+  if (options?.workerAttendanceEnabled === false) {
+    return base;
+  }
+  return [...base, "worker-attendance"];
 }
 
 export function resolveEffectiveAttendanceAdminWorkspaceTab(
   activeTab: AttendanceAdminWorkspaceTab | string | null | undefined,
   mode: AttendanceAdminWorkspaceMode,
+  options?: { workerAttendanceEnabled?: boolean },
 ): AttendanceAdminWorkspaceTab {
-  const allowed = getAllowedAttendanceAdminWorkspaceTabs(mode);
+  const allowed = getAllowedAttendanceAdminWorkspaceTabs(mode, options);
   if (
     typeof activeTab === "string" &&
     (allowed as readonly string[]).includes(activeTab)

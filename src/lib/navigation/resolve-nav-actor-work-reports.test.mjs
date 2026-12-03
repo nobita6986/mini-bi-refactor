@@ -204,6 +204,11 @@ function createHarness() {
         getActorAccess: async (input) => state.vendorFinanceAccessImpl(input),
       }),
     },
+    "@/lib/worker-attendance/repository": {
+      createWorkerAttendanceRepository: () => ({
+        hasReconciliationAccess: async () => ({ ok: true, data: false }),
+      }),
+    },
     "@/lib/work-reports/assignment-repository": {
       createAssignmentRepository: () => {
         if (state.createAssignmentRepoImpl) {

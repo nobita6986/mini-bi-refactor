@@ -163,6 +163,10 @@ import {
   WORKER_PORTAL_QUICK_APPLY_CONTACT_RPC_SIGNATURE,
   REPORTING_OVERVIEW_API_MIGRATION_NAME,
   REPORTING_OVERVIEW_API_RPC_SIGNATURE,
+  WORKER_ATTENDANCE_RECONCILIATION_REPORT_MIGRATION_NAME,
+  WORKER_ATTENDANCE_RECONCILIATION_REPORT_RPC_SIGNATURES,
+  WORKER_ATTENDANCE_MID_SHIFT_TRANSFER_MIGRATION_NAME,
+  WORKER_ATTENDANCE_MID_SHIFT_TRANSFER_RPC_SIGNATURES,
   PUBLIC_JOB_APPLICATIONS_MIGRATION_NAME,
   PUBLIC_JOB_APPLICATIONS_RPC_SIGNATURES,
   WORK_REPORT_ASSIGNMENT_ACCESS_PROBE_RPC_SIGNATURE,
@@ -1231,6 +1235,12 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
         ...(names.includes(REPORTING_OVERVIEW_API_MIGRATION_NAME)
           ? [REPORTING_OVERVIEW_API_RPC_SIGNATURE]
           : []),
+        ...(names.includes(WORKER_ATTENDANCE_RECONCILIATION_REPORT_MIGRATION_NAME)
+          ? WORKER_ATTENDANCE_RECONCILIATION_REPORT_RPC_SIGNATURES
+          : []),
+        ...(names.includes(WORKER_ATTENDANCE_MID_SHIFT_TRANSFER_MIGRATION_NAME)
+          ? WORKER_ATTENDANCE_MID_SHIFT_TRANSFER_RPC_SIGNATURES
+          : []),
         WORK_REPORT_ASSIGNMENT_ACCESS_PROBE_RPC_SIGNATURE);
       const retireVendorReferrerApplied = names.includes(RETIRE_VENDOR_REFERRER_FLOW_MIGRATION_NAME);
       for (let idx = expectedSignatures.length - 1; idx >= 0; idx -= 1) {
@@ -1340,6 +1350,12 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
             : []),
           ...(names.includes(REPORTING_OVERVIEW_API_MIGRATION_NAME)
             ? [REPORTING_OVERVIEW_API_RPC_SIGNATURE]
+            : []),
+          ...(names.includes(WORKER_ATTENDANCE_RECONCILIATION_REPORT_MIGRATION_NAME)
+            ? WORKER_ATTENDANCE_RECONCILIATION_REPORT_RPC_SIGNATURES
+            : []),
+          ...(names.includes(WORKER_ATTENDANCE_MID_SHIFT_TRANSFER_MIGRATION_NAME)
+            ? WORKER_ATTENDANCE_MID_SHIFT_TRANSFER_RPC_SIGNATURES
             : []),
           WORK_REPORT_ASSIGNMENT_ACCESS_PROBE_RPC_SIGNATURE]
           .filter((sig) => !PR28_CLEANUP_RETIRED_RPC_SIGNATURES.includes(sig))
@@ -2030,6 +2046,64 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
               `grant execute on function ${sig.toLowerCase()} to service_role;`,
             ),
             `Worker attendance RPC ${sig} grants EXECUTE only to service_role`,
+          );
+        }
+      }
+      if (names.includes(WORKER_ATTENDANCE_RECONCILIATION_REPORT_MIGRATION_NAME)) {
+        const reportMigration = await readFile(
+          path.join(MIGRATION_DIR, WORKER_ATTENDANCE_RECONCILIATION_REPORT_MIGRATION_NAME),
+          "utf8",
+        );
+        const reportNormalized = reportMigration
+          .replace(/\s+/g, " ")
+          .replace(/\(\s+/g, "(")
+          .replace(/\s+\)/g, ")")
+          .toLowerCase();
+        for (const sig of [
+          ...WORKER_ATTENDANCE_RECONCILIATION_REPORT_RPC_SIGNATURES,
+          "public.worker_attendance_reconciliation_list(uuid, uuid, date, date, text, integer, integer, integer)",
+        ]) {
+          assert.ok(
+            reportNormalized.includes(
+              `revoke all on function ${sig.toLowerCase()} from public, anon, authenticated, service_role;`,
+            ),
+            `Worker attendance report RPC ${sig} revokes inherited RPC grants`,
+          );
+          assert.ok(
+            reportNormalized.includes(
+              `grant execute on function ${sig.toLowerCase()} to service_role;`,
+            ),
+            `Worker attendance report RPC ${sig} grants EXECUTE only to service_role`,
+          );
+        }
+      }
+      if (names.includes(WORKER_ATTENDANCE_MID_SHIFT_TRANSFER_MIGRATION_NAME)) {
+        const transferMigration = await readFile(
+          path.join(MIGRATION_DIR, WORKER_ATTENDANCE_MID_SHIFT_TRANSFER_MIGRATION_NAME),
+          "utf8",
+        );
+        const transferNormalized = transferMigration
+          .replace(/\s+/g, " ")
+          .replace(/\(\s+/g, "(")
+          .replace(/\s+\)/g, ")")
+          .toLowerCase();
+        for (const sig of [
+          ...WORKER_ATTENDANCE_MID_SHIFT_TRANSFER_RPC_SIGNATURES,
+          "public.worker_attendance_get_context(uuid, uuid, uuid, integer)",
+          "public.worker_attendance_list_history(uuid, uuid, uuid, integer)",
+          "public.worker_attendance_reconciliation_list_v2(uuid, uuid, date, date, text, text, text, integer, integer, integer)",
+        ]) {
+          assert.ok(
+            transferNormalized.includes(
+              `revoke all on function ${sig.toLowerCase()} from public, anon, authenticated, service_role;`,
+            ),
+            `Worker attendance transfer RPC ${sig} revokes inherited RPC grants`,
+          );
+          assert.ok(
+            transferNormalized.includes(
+              `grant execute on function ${sig.toLowerCase()} to service_role;`,
+            ),
+            `Worker attendance transfer RPC ${sig} grants EXECUTE only to service_role`,
           );
         }
       }
