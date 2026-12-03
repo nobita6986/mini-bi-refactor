@@ -42,8 +42,8 @@ test("AppShell remains the single global home for HRPartner brand and ThemeSelec
   assert.ok(src.includes('alt="HRPartner"'));
   assert.ok(src.includes("width={2166}") && src.includes("height={1706}"));
   assert.ok(!src.includes("rounded-md bg-primary"), "AppShell must not render a placeholder logo");
-  assert.ok(src.includes("max-w-6xl") && !src.includes("max-w-7xl"));
-  assert.ok(src.includes("min-h-14") && src.includes("px-4") && src.includes("sm:px-6"));
+  assert.ok(src.includes("max-w-[1440px]") && !src.includes("max-w-7xl"));
+  assert.ok(src.includes("min-h-14") && src.includes("px-3") && src.includes("xl:px-6"));
   assert.equal(src.split("{headerActions}").length - 1, 1, "headerActions must have one render site");
   assert.ok(!src.includes("overflow-hidden"), "navbar ancestors must not clip the theme menu");
 });

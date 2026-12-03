@@ -401,8 +401,8 @@ describe("Phase 3 — Recruitment Posts UI & Architecture Gate", () => {
       /entry\.id !== "recruitment-posts" \|\| vendorFinanceEnabled/,
     );
 
-    assert.match(desktopNavSrc, /"recruitment-posts": ClipboardList/);
-    assert.match(mobileNavSrc, /"recruitment-posts": ClipboardList/);
+    assert.match(desktopNavSrc, /"recruitment-posts": ListChecks/);
+    assert.match(mobileNavSrc, /"recruitment-posts": ListChecks/);
   });
 
   it("renders RecruitmentPostCard with all 10 BOD summary items, export button, and creator display name as manager contact", () => {

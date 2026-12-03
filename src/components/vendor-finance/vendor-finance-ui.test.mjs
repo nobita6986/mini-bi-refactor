@@ -31,17 +31,23 @@ const monthlyReportView = read("./vendor-finance-monthly-report-view.tsx");
 const governanceView = read("./vendor-finance-governance-view.tsx");
 const documentCss = read("./vendor-finance-document.module.css");
 
-test("Navigation & AppShell register Tài chính group with Công nợ Vendor (/finance), server capability predicate, feature gate, and print-hidden header", () => {
-  assert.match(navRegistry, /"finance":\s*"Tài chính"/);
+test("Navigation & AppShell register Tài chính group with Công nợ đối tác (/finance/vendors), Báo cáo công nợ (/finance/reports), server capability predicate, feature gate, and print-hidden header", () => {
+  assert.match(navRegistry, /\bfinance:\s*"Tài chính"/);
   assert.match(navRegistry, /id:\s*"finance"/);
-  assert.match(navRegistry, /label:\s*"Công nợ Vendor"/);
-  assert.match(navRegistry, /path:\s*"\/finance"/);
-  assert.match(navRegistry, /capability:\s*"finance"/);
+  assert.match(navRegistry, /label:\s*"Công nợ đối tác"/);
+  assert.match(navRegistry, /path:\s*"\/finance\/vendors"/);
+  assert.match(navRegistry, /id:\s*"finance-reports"/);
+  assert.match(navRegistry, /label:\s*"Báo cáo công nợ"/);
+  assert.match(navRegistry, /path:\s*"\/finance\/reports"/);
+  assert.match(navRegistry, /capability:\s*"vendor_finance"/);
   assert.match(navRegistry, /group:\s*"finance"/);
   assert.match(desktopNav, /"finance":\s*Landmark/);
   assert.match(desktopNav, /finance:\s*Receipt/);
   assert.match(mobileNav, /finance:\s*Receipt/);
-  assert.match(appShell, /entry\.id !== "finance" \|\| vendorFinanceEnabled/);
+  assert.match(
+    appShell,
+    /\(entry\.id !== "finance" && entry\.id !== "finance-reports"\) \|\|\s*vendorFinanceEnabled/,
+  );
   assert.match(appShell, /process\.env\.DIRECT_ENTRY_API_ENABLED === "true"/);
   assert.match(appShell, /print:hidden/);
 });
