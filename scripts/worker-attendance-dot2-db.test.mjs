@@ -2367,10 +2367,294 @@ describe("Đợt 2 Worker Attendance — Web attendance and PG18 regressions", (
     assert.equal(raceEvents[1].auto_closed_prior_checkin_id, ciRaceOldRes.event_id);
     assert.equal(raceEvents[1].auto_closed_prior_reason, "PROJECT_CHANGED_MID_SHIFT");
 
-    // 9h. anon / authenticated denied 42501 on new internal helpers
+    // 9h. Mid-shift transfer A -> B with parallel ON episode at C (<16h):
+    //     get_context shows ONLY B eligible (C moved to ineligible_episodes with OPEN_SHIFT_PROJECT_MISMATCH),
+    //     CHECK_IN at C fails PT409 leaving A unclosed, invalid GPS at B fails leaving A unclosed,
+    //     CHECK_IN at B succeeds and stays PROJECT_CHANGED_MID_SHIFT after returning to A.
+    const parTransferCccd = nextCccd();
+    const epTrA = await seedWorkerEpisode({
+      projectId: PRJ_ALPHA,
+      cccd: parTransferCccd,
+      employeeCode: "hrp-2026-200907",
+      displayName: "Nguyễn Song Song B-C",
+    });
+    const epTrC = await seedWorkerEpisode({
+      projectId: PRJ_GAMMA,
+      cccd: parTransferCccd,
+      employeeCode: "hrp-2026-200908",
+      displayName: "Nguyễn Song Song B-C",
+    });
+    const wTrBC = await seedWorkerAccount("s9_tr_bc", [epTrA, epTrC]);
+
+    const ciTrA = punchArgs({
+      worker: wTrBC,
+      entryId: epTrA.entryId,
+      lat: ALPHA_LAT,
+      lon: ALPHA_LON,
+      gpsCapturedAt: await dbNowIso(),
+    });
+    const ciTrARes = await serviceRpc("worker_attendance_record_punch", ciTrA.args, ciTrA.casts);
+
+    // Mark epTrA OFF and onboard epTrB at PRJ_BETA (while epTrC at PRJ_GAMMA stays ON!)
+    const { rows: [offTrReason] } = await setup.query(
+      "select public.direct_entry_reason($1::uuid, 'Transfer A -> B with parallel C') as reason_id",
+      [OWNER.app],
+    );
+    await setup.query(
+      `insert into public.direct_entry_employment_status_events (
+         entry_id, status, effective_date, leave_date, leave_reason_text, version, actor_user_id, reason_id
+       ) values ($1::uuid, 'OFF', $2::date, $2::date, 'Chuyển sang B', 2, $3::uuid, $4::uuid)`,
+      [epTrA.entryId, TODAY_VN, OWNER.app, offTrReason.reason_id],
+    );
+    const epTrB = await seedWorkerEpisode({
+      projectId: PRJ_BETA,
+      cccd: parTransferCccd,
+      firstWorkDate: TODAY_VN,
+      employeeCode: "hrp-2026-200909",
+      displayName: "Nguyễn Song Song B-C",
+    });
+    const linkTrB = await serviceRpc(
+      "worker_account_provision_begin",
+      [OWNER.auth, OWNER.app, epTrB.entryId, 1, "Link epTrB", nextKey("s9_link_trb")],
+      ["uuid", "uuid", "uuid", "integer", "text", "text"],
+    );
+    assert.equal(linkTrB.mode, "ALREADY_ACTIVE");
+
+    const ctxTrBC = await callGetContextApi(wTrBC);
+    assert.equal(ctxTrBC.open_shift, null);
+    assert.equal(ctxTrBC.stale_open_shift?.status, "PROJECT_CHANGED_MID_SHIFT");
+    assert.equal(ctxTrBC.stale_open_shift?.project_id, PRJ_ALPHA);
+    assert.equal(ctxTrBC.stale_open_shift?.current_entry_project_id, PRJ_BETA);
+    assert.deepEqual(
+      ctxTrBC.eligible_episodes.map((ep) => ep.entry_id),
+      [epTrB.entryId],
+    );
+    assert.equal(ctxTrBC.selection_required, false);
+    const ineligC = ctxTrBC.ineligible_episodes.find((ep) => ep.entry_id === epTrC.entryId);
+    assert.equal(ineligC?.reason, "OPEN_SHIFT_PROJECT_MISMATCH");
+
+    // Attempting CHECK_IN at parallel C (<16h) MUST fail PT409 and leave A unclosed!
+    const punchAtC = punchArgs({
+      worker: wTrBC,
+      entryId: epTrC.entryId,
+      lat: GAMMA_LAT,
+      lon: GAMMA_LON,
+      gpsCapturedAt: await dbNowIso(),
+    });
+    const punchAtCErr = await tryServiceRpc("worker_attendance_record_punch", punchAtC.args, punchAtC.casts);
+    assert.equal(punchAtCErr.ok, false);
+    assert.equal(punchAtCErr.code, "PT409");
+    assert.match(punchAtCErr.message, /WORKER_ATTENDANCE_OPEN_SHIFT_EXISTS/);
+
+    // Invalid GPS at target B fails 22023 and leaves A unclosed!
+    const badGpsTrB = punchArgs({
+      worker: wTrBC,
+      entryId: epTrB.entryId,
+      lat: ALPHA_LAT,
+      lon: ALPHA_LON,
+      gpsCapturedAt: await dbNowIso(),
+    });
+    const badGpsTrBErr = await tryServiceRpc("worker_attendance_record_punch", badGpsTrB.args, badGpsTrB.casts);
+    assert.equal(badGpsTrBErr.ok, false);
+    assert.equal(badGpsTrBErr.code, "22023");
+
+    // Confirm A is still open/unclosed before valid B check-in
+    const { rows: [unclosedA] } = await setup.query(
+      "select count(*)::int as cnt from public.worker_attendance_events where auto_closed_prior_checkin_id = $1::uuid",
+      [ciTrARes.event_id],
+    );
+    assert.equal(unclosedA.cnt, 0);
+
+    // Auto-select (p_entry_id = null) + valid GPS at target B succeeds and closes A with PROJECT_CHANGED_MID_SHIFT
+    const punchAtB = punchArgs({
+      worker: wTrBC,
+      entryId: null,
+      lat: BETA_LAT,
+      lon: BETA_LON,
+      gpsCapturedAt: await dbNowIso(),
+    });
+    const punchAtBRes = await serviceRpc("worker_attendance_record_punch", punchAtB.args, punchAtB.casts);
+    assert.equal(punchAtBRes.entry_id, epTrB.entryId);
+    assert.equal(punchAtBRes.auto_closed_prior_checkin_id, ciTrARes.event_id);
+
+    // Transfer back to A on a new episode epTrA2 -> old A shift remains permanently PROJECT_CHANGED_MID_SHIFT
+    const { rows: [offTrBReason] } = await setup.query(
+      "select public.direct_entry_reason($1::uuid, 'Return to A') as reason_id",
+      [OWNER.app],
+    );
+    await setup.query(
+      `insert into public.direct_entry_employment_status_events (
+         entry_id, status, effective_date, leave_date, leave_reason_text, version, actor_user_id, reason_id
+       ) values ($1::uuid, 'OFF', $2::date, $2::date, 'Quay lại A', 2, $3::uuid, $4::uuid)`,
+      [epTrB.entryId, TODAY_VN, OWNER.app, offTrBReason.reason_id],
+    );
+    const epTrA2 = await seedWorkerEpisode({
+      projectId: PRJ_ALPHA,
+      cccd: parTransferCccd,
+      firstWorkDate: TODAY_VN,
+      employeeCode: "hrp-2026-200910",
+      displayName: "Nguyễn Song Song B-C",
+    });
+    await serviceRpc(
+      "worker_account_provision_begin",
+      [OWNER.auth, OWNER.app, epTrA2.entryId, 1, "Link epTrA2", nextKey("s9_link_tra2")],
+      ["uuid", "uuid", "uuid", "integer", "text", "text"],
+    );
+    const recTrBC = await serviceRpc(
+      "worker_attendance_reconciliation_list_v2",
+      [OWNER.auth, OWNER.app, YESTERDAY_VN, TODAY_VN, null, "Nguyễn Song Song B-C", null, 1, 25, 16],
+      ["uuid", "uuid", "date", "date", "text", "text", "text", "integer", "integer", "integer"],
+    );
+    const shiftTrA = recTrBC.items.find((i) => i.checkin_event_id === ciTrARes.event_id);
+    assert.equal(shiftTrA?.shift_status, "PROJECT_CHANGED_MID_SHIFT");
+    assert.equal(shiftTrA?.project_id, PRJ_ALPHA);
+
+    // 9i. Legacy row (auto_closed_prior_reason IS NULL, ci at A, de.project_id = A, >16h auto-closed by nx at B)
+    //     MUST preserve MISSING_CHECKOUT in BOTH list_v2 and export!
+    const legCccd = nextCccd();
+    const epLegA = await seedWorkerEpisode({
+      projectId: PRJ_ALPHA,
+      cccd: legCccd,
+      employeeCode: "hrp-2026-200911",
+      displayName: "Đặng Lỗi Thời",
+    });
+    const epLegB = await seedWorkerEpisode({
+      projectId: PRJ_BETA,
+      cccd: legCccd,
+      employeeCode: "hrp-2026-200912",
+      displayName: "Đặng Lỗi Thời",
+    });
+    const wLegacy = await seedWorkerAccount("s9_legacy", [epLegA, epLegB]);
+    const legOldId = nextUuid();
+    const legNewId = nextUuid();
+    await setup.query(
+      `insert into public.worker_attendance_events (
+         event_id, worker_account_id, entry_id, employee_code_snapshot, project_id,
+         project_version_snapshot, punch_type, paired_checkin_id, shift_business_date,
+         recorded_at, latitude, longitude, accuracy_meters, gps_captured_at,
+         project_latitude_snapshot, project_longitude_snapshot, radius_meters_used,
+         distance_meters_exact, client_request_id, request_fingerprint,
+         auto_closed_prior_checkin_id, auto_closed_prior_reason
+       ) values
+       (
+         $1::uuid, $3::uuid, $4::uuid, 'hrp-2026-200911', $6, 1, 'CHECK_IN', null, $8::date,
+         clock_timestamp() - interval '20 hours', $10, $11, 10, clock_timestamp() - interval '20 hours',
+         $17, $18, 200, 5.0, $12::uuid, $14, null, null
+       ),
+       (
+         $2::uuid, $3::uuid, $5::uuid, 'hrp-2026-200912', $7, 1, 'CHECK_IN', null, $9::date,
+         clock_timestamp(), $15, $16, 10, clock_timestamp(),
+         $19, $20, 200, 5.0, $13::uuid, $14, $1::uuid, null
+       )`,
+      [
+        legOldId,
+        legNewId,
+        wLegacy.workerAccountId,
+        epLegA.entryId,
+        epLegB.entryId,
+        PRJ_ALPHA,
+        PRJ_BETA,
+        YESTERDAY_VN,
+        TODAY_VN,
+        ALPHA_LAT,
+        ALPHA_LON,
+        nextUuid(),
+        nextUuid(),
+        "b".repeat(64),
+        BETA_LAT,
+        BETA_LON,
+        ALPHA_LAT,
+        ALPHA_LON,
+        BETA_LAT,
+        BETA_LON,
+      ],
+    );
+
+    const legList = await serviceRpc(
+      "worker_attendance_reconciliation_list_v2",
+      [OWNER.auth, OWNER.app, YESTERDAY_VN, TODAY_VN, null, "hrp-2026-200911", null, 1, 25, 16],
+      ["uuid", "uuid", "date", "date", "text", "text", "text", "integer", "integer", "integer"],
+    );
+    assert.equal(legList.items.length, 1);
+    assert.equal(legList.items[0].checkin_event_id, legOldId);
+    assert.equal(legList.items[0].shift_status, "MISSING_CHECKOUT");
+    assert.equal(legList.items[0].project_changed_mid_shift, false);
+    assert.equal(legList.items[0].current_entry_project_id, PRJ_ALPHA);
+
+    // 9j. PG18 single-snapshot worker_attendance_reconciliation_export (HRP + PM scopes, filters, 422 cap)
+    const expAll = await serviceRpc(
+      "worker_attendance_reconciliation_export",
+      [OWNER.auth, OWNER.app, YESTERDAY_VN, TODAY_VN, null, "hrp-2026-200911", null, 16, 10000],
+      ["uuid", "uuid", "date", "date", "text", "text", "text", "integer", "integer"],
+    );
+    assert.equal(expAll.actor_scope, "HR_ALL");
+    assert.equal(expAll.total_count, 1);
+    assert.equal(expAll.items[0].checkin_event_id, legOldId);
+    assert.equal(expAll.items[0].shift_status, "MISSING_CHECKOUT");
+
+    // Re-assign PM on PRJ_ALPHA temporarily to verify PM scope & cross-project 42501 on export RPC
+    const expPmRecId = nextUuid();
+    const expPmActor = await seedPerson({
+      slug: "exp_pm_alpha_s9",
+      displayName: "Export PM Alpha",
+      deptId: deptByKey.RECRUITMENT,
+    });
+    await setup.query(
+      "insert into public.recruiters (recruiter_id, display_name, active) values ($1::uuid, 'Export PM Rec', true)",
+      [expPmRecId],
+    );
+    await setup.query(
+      "insert into public.recruiter_provider_memberships (recruiter_id, provider_type, valid_from, is_current) values ($1::uuid, 'hrp', '2025-01-01', true)",
+      [expPmRecId],
+    );
+    await setup.query(
+      "insert into public.recruiter_team_memberships (recruiter_id, team_id, valid_from, is_current) values ($1::uuid, $2::uuid, '2025-01-01', true)",
+      [expPmRecId, TEAM_A],
+    );
+    await setup.query(
+      "insert into public.direct_entry_app_user_recruiter_links (app_user_id, recruiter_id, verified, valid_from, is_current) values ($1::uuid, $2::uuid, true, '2025-01-01', true)",
+      [expPmActor.app, expPmRecId],
+    );
+    const { rows: [alphaVerRow] } = await setup.query(
+      "select version from public.direct_entry_projects where project_id = $1",
+      [PRJ_ALPHA],
+    );
+    await serviceRpc(
+      "direct_entry_assign_project_manager",
+      [OWNER.auth, OWNER.app, PRJ_ALPHA, expPmRecId, authToday, alphaVerRow.version, "Assign Exp PM Alpha", nextUuid()],
+      ["uuid", "uuid", "text", "uuid", "date", "integer", "text", "text"],
+    );
+    const expPmOk = await serviceRpc(
+      "worker_attendance_reconciliation_export",
+      [expPmActor.auth, expPmActor.app, YESTERDAY_VN, TODAY_VN, null, null, null, 16, 10000],
+      ["uuid", "uuid", "date", "date", "text", "text", "text", "integer", "integer"],
+    );
+    assert.equal(expPmOk.actor_scope, "PROJECT_MANAGER");
+    assert.equal(expPmOk.items.every((i) => i.project_id === PRJ_ALPHA), true);
+    assert.ok(expPmOk.total_count >= 2);
+    const expPmDenied = await tryServiceRpc(
+      "worker_attendance_reconciliation_export",
+      [expPmActor.auth, expPmActor.app, YESTERDAY_VN, TODAY_VN, PRJ_BETA, null, null, 16, 10000],
+      ["uuid", "uuid", "date", "date", "text", "text", "text", "integer", "integer"],
+    );
+    assert.equal(expPmDenied.ok, false);
+    assert.equal(expPmDenied.code, "42501");
+
+    // Row cap exceeded -> 22023 WORKER_ATTENDANCE_EXPORT_LIMIT_EXCEEDED (repository maps to 422)
+    const expCapErr = await tryServiceRpc(
+      "worker_attendance_reconciliation_export",
+      [OWNER.auth, OWNER.app, YESTERDAY_VN, TODAY_VN, null, null, null, 16, 1],
+      ["uuid", "uuid", "date", "date", "text", "text", "text", "integer", "integer"],
+    );
+    assert.equal(expCapErr.ok, false);
+    assert.equal(expCapErr.code, "22023");
+    assert.match(expCapErr.message, /WORKER_ATTENDANCE_EXPORT_LIMIT_EXCEEDED/);
+
+    // 9k. anon / authenticated denied 42501 on new RPCs & internal helpers
     for (const role of ["anon", "authenticated"]) {
       for (const [fn, args, casts] of [
         ["worker_attendance__internal_detect_mid_shift_project_change", [wSame.workerAccountId, wSame.entryIds[0], PRJ_ALPHA, TODAY_VN], ["uuid", "uuid", "text", "date"]],
+        ["worker_attendance_reconciliation_export", [OWNER.auth, OWNER.app, YESTERDAY_VN, TODAY_VN, null, null, null, 16, 10000], ["uuid", "uuid", "date", "date", "text", "text", "text", "integer", "integer"]],
       ]) {
         const res = await tryRoleRpc(role, fn, args, casts);
         assert.equal(res.ok, false, `${role} denied ${fn}`);

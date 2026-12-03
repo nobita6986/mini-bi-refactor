@@ -1,16 +1,21 @@
 -- =============================================================================
--- Worker Attendance Mid-Shift Project Transfer:
+-- Worker Attendance Mid-Shift Project Transfer & Snapshot-Consistent Export:
 --   1. Add immutable-safe auto_closed_prior_reason column + check constraints
 --      on public.worker_attendance_events
---   2. Add shared internal helper worker_attendance__internal_detect_mid_shift_project_change
---   3. Add internal helper worker_attendance__internal_commit_event_v2 (with reason)
---   4. Update worker_attendance_get_context (immediate stale_open_shift on transfer)
---   5. Update worker_attendance_record_punch (<16h auto-close on mid-shift transfer,
---      parallel ON episode protection, reason persistence)
---   6. Update worker_attendance_list_history (auto-closed shift leaves OPEN)
---   7. Update worker_attendance_reconciliation_list_v2 (immutable reason preserved
---      across subsequent transfers / return to original project)
---   8. Fail-closed postcheck
+--   2. Add shared internal helpers:
+--        - worker_attendance__internal_detect_mid_shift_project_change
+--        - worker_attendance__internal_commit_event_v2
+--        - worker_attendance__internal_validate_reconciliation_filters
+--        - worker_attendance__internal_reconciliation_rows
+--   3. Update worker_attendance_get_context (immediate stale_open_shift on
+--      transfer + synchronize eligible_episodes / ineligible_episodes to B)
+--   4. Update worker_attendance_record_punch (<16h auto-close ONLY for exact
+--      transfer target B, parallel C blocked PT409, reason persistence)
+--   5. Update worker_attendance_list_history (auto-closed shift leaves OPEN)
+--   6. Update worker_attendance_reconciliation_list_v2 & add single-snapshot
+--      worker_attendance_reconciliation_export (preserving MISSING_CHECKOUT
+--      when legacy auto_closed_prior_reason IS NULL and de.project_id = ci.project_id)
+--   7. Fail-closed postcheck
 -- =============================================================================
 
 begin;
@@ -154,7 +159,7 @@ begin
     return;
   end if;
 
-  -- Case D: Transferred to a new verified active ON episode at a different project
+  -- Case D: Transferred to a new verified active ON episode at a different project (deterministic newest)
   select e2.project_id
     into v_new_project_id
     from public.worker_account_entry_links l2
@@ -173,7 +178,7 @@ begin
      and p2.active = true
      and e2.project_id is distinct from p_open_project_id
      and public.worker_attendance__internal_episode_status(e2.entry_id, p_today_vn) = 'ON'
-   order by e2.first_work_date desc, e2.entry_id asc
+   order by e2.first_work_date desc, e2.created_at desc, e2.entry_id desc
    limit 1;
 
   if v_new_project_id is not null then
@@ -312,8 +317,261 @@ revoke all on function public.worker_attendance__internal_commit_event_v2(
   boolean, text, text, text, bigint, text
 ) from public, anon, authenticated, service_role;
 
+create or replace function public.worker_attendance__internal_validate_reconciliation_filters(
+  p_today_vn date,
+  p_from_date date,
+  p_to_date date,
+  p_project_id text,
+  p_search text,
+  p_status text,
+  p_max_shift_hours integer,
+  p_actor_scope text,
+  p_managed_project_ids text[]
+)
+returns table (
+  from_date date,
+  to_date date,
+  project_id text,
+  search text,
+  status text,
+  max_hours integer
+)
+language plpgsql
+immutable
+security definer
+set search_path = pg_catalog, public
+as $$
+declare
+  v_from_date date := coalesce(p_from_date, p_today_vn - 6);
+  v_to_date date := coalesce(p_to_date, p_today_vn);
+  v_project_id text := nullif(pg_catalog.btrim(p_project_id), '');
+  v_search text := null;
+  v_status text := nullif(pg_catalog.btrim(p_status), '');
+  v_max_hours integer := coalesce(p_max_shift_hours, 16);
+begin
+  if v_max_hours < 1 or v_max_hours > 48 then
+    raise exception 'WORKER_ATTENDANCE_INVALID_SHIFT_WINDOW' using errcode = '22023';
+  end if;
+
+  if p_actor_scope = 'PROJECT_MANAGER'
+     and v_project_id is not null
+     and not (v_project_id = any(p_managed_project_ids)) then
+    raise exception 'WORKER_ATTENDANCE_ACCESS_DENIED' using errcode = '42501';
+  end if;
+
+  if v_from_date > v_to_date or (v_to_date - v_from_date) > 366 then
+    raise exception 'WORKER_ATTENDANCE_RANGE_INVALID' using errcode = '22023';
+  end if;
+
+  if p_search is not null then
+    v_search := pg_catalog.btrim(p_search);
+    if v_search ~ E'[\\x00-\\x1F\\x7F]' or pg_catalog.char_length(v_search) > 100 then
+      raise exception 'WORKER_ATTENDANCE_SEARCH_INVALID' using errcode = '22023';
+    end if;
+    v_search := nullif(v_search, '');
+  end if;
+
+  if v_status is not null
+     and v_status not in ('COMPLETED', 'OPEN', 'MISSING_CHECKOUT', 'PROJECT_CHANGED_MID_SHIFT') then
+    raise exception 'WORKER_ATTENDANCE_STATUS_INVALID' using errcode = '22023';
+  end if;
+
+  return query select v_from_date, v_to_date, v_project_id, v_search, v_status, v_max_hours;
+end;
+$$;
+
+revoke all on function public.worker_attendance__internal_validate_reconciliation_filters(
+  date, date, date, text, text, text, integer, text, text[]
+) from public, anon, authenticated, service_role;
+
+create or replace function public.worker_attendance__internal_reconciliation_rows(
+  p_now timestamptz,
+  p_today_vn date,
+  p_from_date date,
+  p_to_date date,
+  p_has_all boolean,
+  p_managed_project_ids text[],
+  p_team_ids uuid[],
+  p_department_ids uuid[],
+  p_project_id text,
+  p_search text,
+  p_status text,
+  p_max_hours integer
+)
+returns table (
+  checkin_event_id uuid,
+  project_id text,
+  project_display_name text,
+  shift_business_date date,
+  checkin_at timestamptz,
+  shift_status text,
+  item jsonb
+)
+language sql
+stable
+security definer
+set search_path = pg_catalog, public
+as $$
+  with scoped_shifts as (
+    select
+      ci.event_id as checkin_event_id,
+      co.event_id as checkout_event_id,
+      ci.worker_account_id,
+      ci.entry_id,
+      coalesce(
+        nullif(pg_catalog.btrim(de.worker_details->>'display_name'), ''),
+        ci.employee_code_snapshot
+      ) as worker_full_name,
+      ci.employee_code_snapshot,
+      ci.project_id,
+      prj.display_name as project_display_name,
+      ci.project_version_snapshot,
+      coalesce(
+        case
+          when nx.event_id is not null and nx.auto_closed_prior_reason = 'PROJECT_CHANGED_MID_SHIFT'
+          then nx.project_id
+        end,
+        det.current_project_id,
+        de.project_id
+      ) as current_entry_project_id,
+      curr_prj.display_name as current_entry_project_display_name,
+      coalesce(
+        co.event_id is null
+        and (
+          (
+            nx.event_id is not null
+            and (
+              nx.auto_closed_prior_reason is not distinct from 'PROJECT_CHANGED_MID_SHIFT'
+              or (nx.auto_closed_prior_reason is null and de.project_id is distinct from ci.project_id)
+            )
+          )
+          or (nx.event_id is null and coalesce(det.is_changed, false))
+        ),
+        false
+      ) as project_changed_mid_shift,
+      ci.shift_business_date,
+      ci.recorded_at as checkin_at,
+      co.recorded_at as checkout_at,
+      ci.distance_meters_exact as checkin_distance_meters_exact,
+      co.distance_meters_exact as checkout_distance_meters_exact,
+      nx.event_id as auto_closed_by_checkin_id,
+      (nx.event_id is not null) as auto_closed,
+      case
+        when co.event_id is not null then 'COMPLETED'
+        when nx.event_id is not null then
+          case
+            when nx.auto_closed_prior_reason = 'PROJECT_CHANGED_MID_SHIFT' then 'PROJECT_CHANGED_MID_SHIFT'
+            when nx.auto_closed_prior_reason = 'MISSING_CHECKOUT' then 'MISSING_CHECKOUT'
+            when de.project_id is distinct from ci.project_id then 'PROJECT_CHANGED_MID_SHIFT'
+            else 'MISSING_CHECKOUT'
+          end
+        when coalesce(det.is_changed, false) then 'PROJECT_CHANGED_MID_SHIFT'
+        when (p_now - ci.recorded_at) > pg_catalog.make_interval(hours => p_max_hours) then 'MISSING_CHECKOUT'
+        else 'OPEN'
+      end as shift_status,
+      ci_ph.photo_id as checkin_photo_id,
+      case when ci_ph.photo_id is not null and not public.worker_attendance__internal_photo_expired(ci.recorded_at, p_now) then 'AVAILABLE' end as checkin_photo_status,
+      co_ph.photo_id as checkout_photo_id,
+      case when co_ph.photo_id is not null and not public.worker_attendance__internal_photo_expired(ci.recorded_at, p_now) then 'AVAILABLE' end as checkout_photo_status
+    from public.worker_attendance_events ci
+    join public.direct_entries de
+      on de.entry_id = ci.entry_id
+    join public.direct_entry_projects prj
+      on prj.project_id = ci.project_id
+    left join public.teams t
+      on t.team_id = de.team_id
+    left join public.worker_attendance_events co
+      on co.paired_checkin_id = ci.event_id
+     and co.punch_type = 'CHECK_OUT'
+    left join public.worker_attendance_events nx
+      on nx.auto_closed_prior_checkin_id = ci.event_id
+    left join lateral (
+      select d.is_changed, d.current_project_id
+        from public.worker_attendance__internal_detect_mid_shift_project_change(
+          ci.worker_account_id,
+          ci.entry_id,
+          ci.project_id,
+          p_today_vn
+        ) d
+       where co.event_id is null
+         and nx.event_id is null
+    ) det on true
+    left join public.direct_entry_projects curr_prj
+      on curr_prj.project_id = coalesce(
+        case
+          when nx.event_id is not null and nx.auto_closed_prior_reason = 'PROJECT_CHANGED_MID_SHIFT'
+          then nx.project_id
+        end,
+        det.current_project_id,
+        de.project_id
+      )
+    left join public.worker_attendance_photos ci_ph
+      on ci_ph.event_id = ci.event_id
+    left join public.worker_attendance_photos co_ph
+      on co_ph.event_id = co.event_id
+    where ci.punch_type = 'CHECK_IN'
+      and ci.shift_business_date between p_from_date and p_to_date
+      and (
+        p_has_all
+        or (pg_catalog.cardinality(p_managed_project_ids) > 0 and ci.project_id = any(p_managed_project_ids))
+        or (pg_catalog.cardinality(p_team_ids) > 0 and de.team_id is not null and de.team_id = any(p_team_ids))
+        or (pg_catalog.cardinality(p_department_ids) > 0 and t.department_id is not null and t.department_id = any(p_department_ids))
+      )
+  )
+  select
+    s.checkin_event_id,
+    s.project_id,
+    s.project_display_name,
+    s.shift_business_date,
+    s.checkin_at,
+    s.shift_status,
+    pg_catalog.jsonb_build_object(
+      'checkin_event_id', s.checkin_event_id,
+      'checkout_event_id', s.checkout_event_id,
+      'worker_account_id', s.worker_account_id,
+      'entry_id', s.entry_id,
+      'worker_full_name', s.worker_full_name,
+      'employee_code_snapshot', s.employee_code_snapshot,
+      'project_id', s.project_id,
+      'project_display_name', s.project_display_name,
+      'project_version_snapshot', s.project_version_snapshot,
+      'current_entry_project_id', s.current_entry_project_id,
+      'current_entry_project_display_name', s.current_entry_project_display_name,
+      'project_changed_mid_shift', s.project_changed_mid_shift,
+      'needs_reconciliation', (s.shift_status in ('MISSING_CHECKOUT', 'PROJECT_CHANGED_MID_SHIFT')),
+      'shift_business_date', s.shift_business_date::text,
+      'checkin_at', pg_catalog.to_char(s.checkin_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+      'checkout_at', case
+        when s.checkout_at is not null then
+          pg_catalog.to_char(s.checkout_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
+        else null
+      end,
+      'checkin_distance_meters_exact', s.checkin_distance_meters_exact,
+      'checkout_distance_meters_exact', s.checkout_distance_meters_exact,
+      'shift_status', s.shift_status,
+      'auto_closed', s.auto_closed,
+      'auto_closed_by_checkin_id', s.auto_closed_by_checkin_id,
+      'checkin_photo_id', s.checkin_photo_id,
+      'checkin_photo_status', s.checkin_photo_status,
+      'checkout_photo_id', s.checkout_photo_id,
+      'checkout_photo_status', s.checkout_photo_status
+    ) as item
+  from scoped_shifts s
+  where (p_project_id is null or s.project_id = p_project_id)
+    and (
+      p_search is null
+      or pg_catalog.strpos(pg_catalog.lower(s.worker_full_name), pg_catalog.lower(p_search)) > 0
+      or pg_catalog.strpos(pg_catalog.lower(s.employee_code_snapshot), pg_catalog.lower(p_search)) > 0
+    )
+    and (p_status is null or s.shift_status = p_status);
+$$;
+
+revoke all on function public.worker_attendance__internal_reconciliation_rows(
+  timestamptz, date, date, date, boolean, text[], uuid[], uuid[], text, text, text, integer
+) from public, anon, authenticated, service_role;
+
 -- =============================================================================
--- SECTION 3: Updated Worker Attendance RPCs (service_role only)
+-- SECTION 3: Updated & New Worker Attendance RPCs (service_role only)
 -- =============================================================================
 
 create or replace function public.worker_attendance_get_context(
@@ -340,6 +598,8 @@ declare
   v_open_ci public.worker_attendance_events%rowtype;
   v_open_entry_project_id text := null;
   v_project_changed_mid_shift boolean := false;
+  v_is_within_shift_window boolean := false;
+  v_transfer_filter_project_id text := null;
   v_open_shift jsonb := null;
   v_stale_open_shift jsonb := null;
 begin
@@ -350,17 +610,67 @@ begin
     raise exception 'WORKER_ATTENDANCE_INVALID_SHIFT_WINDOW' using errcode = '22023';
   end if;
 
-  with linked as (
+  v_open_ci := public.worker_attendance__internal_find_open_checkin(v_worker_account_id);
+  if v_open_ci.event_id is not null then
+    v_is_within_shift_window := (v_now - v_open_ci.recorded_at) <= pg_catalog.make_interval(hours => v_max_hours);
+
+    select d.is_changed, d.current_project_id
+      into v_project_changed_mid_shift, v_open_entry_project_id
+      from public.worker_attendance__internal_detect_mid_shift_project_change(
+        v_worker_account_id,
+        v_open_ci.entry_id,
+        v_open_ci.project_id,
+        v_today_vn
+      ) d;
+    v_project_changed_mid_shift := coalesce(v_project_changed_mid_shift, false);
+
+    if v_project_changed_mid_shift and v_open_entry_project_id is not null then
+      v_open_shift := null;
+      v_stale_open_shift := pg_catalog.jsonb_build_object(
+        'event_id', v_open_ci.event_id,
+        'entry_id', v_open_ci.entry_id,
+        'project_id', v_open_ci.project_id,
+        'current_entry_project_id', v_open_entry_project_id,
+        'project_changed_mid_shift', true,
+        'shift_business_date', v_open_ci.shift_business_date::text,
+        'recorded_at', pg_catalog.to_char(v_open_ci.recorded_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+        'status', 'PROJECT_CHANGED_MID_SHIFT'
+      );
+      if v_is_within_shift_window then
+        v_transfer_filter_project_id := v_open_entry_project_id;
+      end if;
+    elsif v_is_within_shift_window then
+      v_open_shift := pg_catalog.jsonb_build_object(
+        'event_id', v_open_ci.event_id,
+        'entry_id', v_open_ci.entry_id,
+        'project_id', v_open_ci.project_id,
+        'current_entry_project_id', v_open_entry_project_id,
+        'project_changed_mid_shift', false,
+        'checkout_allowed', true,
+        'shift_business_date', v_open_ci.shift_business_date::text,
+        'recorded_at', pg_catalog.to_char(v_open_ci.recorded_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
+      );
+    else
+      v_stale_open_shift := pg_catalog.jsonb_build_object(
+        'event_id', v_open_ci.event_id,
+        'entry_id', v_open_ci.entry_id,
+        'project_id', v_open_ci.project_id,
+        'current_entry_project_id', v_open_entry_project_id,
+        'project_changed_mid_shift', false,
+        'shift_business_date', v_open_ci.shift_business_date::text,
+        'recorded_at', pg_catalog.to_char(v_open_ci.recorded_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+        'status', 'MISSING_CHECKOUT'
+      );
+    end if;
+  end if;
+
+  with linked_raw as (
     select
       e.entry_id,
       e.employee_code,
       e.first_work_date,
-      e.deleted_at,
-      e.voided_at,
-      s.state as submission_state,
       p.project_id,
       p.display_name as project_display_name,
-      p.active as project_active,
       p.version as project_version,
       p.location_address,
       p.location_latitude,
@@ -378,7 +688,7 @@ begin
         p.location_confirmed_at,
         p.location_latitude,
         p.location_longitude
-      ) as diagnosis
+      ) as raw_diagnosis
     from public.worker_account_entry_links l
     join public.direct_entries e
       on e.entry_id = l.entry_id
@@ -388,6 +698,18 @@ begin
       on p.project_id = e.project_id
     where l.worker_account_id = v_worker_account_id
       and l.link_state = 'VERIFIED'
+  ),
+  linked as (
+    select
+      lr.*,
+      case
+        when lr.raw_diagnosis = 'ELIGIBLE'
+             and v_transfer_filter_project_id is not null
+             and lr.project_id is distinct from v_transfer_filter_project_id
+        then 'OPEN_SHIFT_PROJECT_MISMATCH'
+        else lr.raw_diagnosis
+      end as diagnosis
+    from linked_raw lr
   )
   select
     count(*) filter (where diagnosis = 'ELIGIBLE')::integer,
@@ -429,55 +751,6 @@ begin
     )
   into v_eligible_count, v_eligible, v_ineligible
   from linked x;
-
-  v_open_ci := public.worker_attendance__internal_find_open_checkin(v_worker_account_id);
-  if v_open_ci.event_id is not null then
-    select d.is_changed, d.current_project_id
-      into v_project_changed_mid_shift, v_open_entry_project_id
-      from public.worker_attendance__internal_detect_mid_shift_project_change(
-        v_worker_account_id,
-        v_open_ci.entry_id,
-        v_open_ci.project_id,
-        v_today_vn
-      ) d;
-    v_project_changed_mid_shift := coalesce(v_project_changed_mid_shift, false);
-
-    if v_project_changed_mid_shift then
-      v_open_shift := null;
-      v_stale_open_shift := pg_catalog.jsonb_build_object(
-        'event_id', v_open_ci.event_id,
-        'entry_id', v_open_ci.entry_id,
-        'project_id', v_open_ci.project_id,
-        'current_entry_project_id', v_open_entry_project_id,
-        'project_changed_mid_shift', true,
-        'shift_business_date', v_open_ci.shift_business_date::text,
-        'recorded_at', pg_catalog.to_char(v_open_ci.recorded_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
-        'status', 'PROJECT_CHANGED_MID_SHIFT'
-      );
-    elsif (v_now - v_open_ci.recorded_at) <= pg_catalog.make_interval(hours => v_max_hours) then
-      v_open_shift := pg_catalog.jsonb_build_object(
-        'event_id', v_open_ci.event_id,
-        'entry_id', v_open_ci.entry_id,
-        'project_id', v_open_ci.project_id,
-        'current_entry_project_id', v_open_entry_project_id,
-        'project_changed_mid_shift', false,
-        'checkout_allowed', true,
-        'shift_business_date', v_open_ci.shift_business_date::text,
-        'recorded_at', pg_catalog.to_char(v_open_ci.recorded_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
-      );
-    else
-      v_stale_open_shift := pg_catalog.jsonb_build_object(
-        'event_id', v_open_ci.event_id,
-        'entry_id', v_open_ci.entry_id,
-        'project_id', v_open_ci.project_id,
-        'current_entry_project_id', v_open_entry_project_id,
-        'project_changed_mid_shift', false,
-        'shift_business_date', v_open_ci.shift_business_date::text,
-        'recorded_at', pg_catalog.to_char(v_open_ci.recorded_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
-        'status', 'MISSING_CHECKOUT'
-      );
-    end if;
-  end if;
 
   return pg_catalog.jsonb_build_object(
     'worker_account_id', v_worker_account_id,
@@ -549,6 +822,8 @@ declare
   v_open_ci public.worker_attendance_events%rowtype;
   v_paired_ci public.worker_attendance_events%rowtype;
   v_prior_project_changed boolean := false;
+  v_transfer_target_project_id text := null;
+  v_autoselect_project_id text := null;
   v_auto_closed_prior_checkin_id uuid := null;
   v_auto_closed_prior_reason text := null;
   v_paired_id_used uuid := null;
@@ -597,6 +872,29 @@ begin
     return public.worker_attendance__internal_build_confirmed_result(v_existing.event_id, 'REPLAY_CONFIRMED');
   end if;
 
+  -- Pre-inspect open CHECK_IN & transfer target for CHECK_IN path
+  if p_punch_type = 'CHECK_IN' then
+    v_open_ci := public.worker_attendance__internal_find_open_checkin(v_worker_account_id);
+    if v_open_ci.event_id is not null then
+      select d.is_changed, d.current_project_id
+        into v_prior_project_changed, v_transfer_target_project_id
+        from public.worker_attendance__internal_detect_mid_shift_project_change(
+          v_worker_account_id,
+          v_open_ci.entry_id,
+          v_open_ci.project_id,
+          v_today_vn
+        ) d;
+      v_prior_project_changed := coalesce(v_prior_project_changed, false);
+
+      if v_prior_project_changed
+         and v_transfer_target_project_id is not null
+         and v_transfer_target_project_id is distinct from v_open_ci.project_id
+         and (v_now - v_open_ci.recorded_at) <= pg_catalog.make_interval(hours => v_max_shift_hours) then
+        v_autoselect_project_id := v_transfer_target_project_id;
+      end if;
+    end if;
+  end if;
+
   -- 2. Resolve episode (if p_entry_id is null, auto-select only if eligible_count = 1)
   if v_selected_entry_id is null then
     with linked as (
@@ -624,6 +922,7 @@ begin
         on p.project_id = e.project_id
       where l.worker_account_id = v_worker_account_id
         and l.link_state = 'VERIFIED'
+        and (v_autoselect_project_id is null or p.project_id = v_autoselect_project_id)
     )
     select
       count(*) filter (where diagnosis = 'ELIGIBLE')::integer,
@@ -735,25 +1034,21 @@ begin
 
   -- 5. Validate CHECK_IN / CHECK_OUT shift pairing
   if p_punch_type = 'CHECK_IN' then
-    v_open_ci := public.worker_attendance__internal_find_open_checkin(v_worker_account_id);
     if v_open_ci.event_id is not null then
-      select d.is_changed
-        into v_prior_project_changed
-        from public.worker_attendance__internal_detect_mid_shift_project_change(
-          v_worker_account_id,
-          v_open_ci.entry_id,
-          v_open_ci.project_id,
-          v_today_vn
-        ) d;
-      v_prior_project_changed := coalesce(v_prior_project_changed, false);
-
-      if v_prior_project_changed and v_proj.project_id is distinct from v_open_ci.project_id then
+      if v_prior_project_changed
+         and v_transfer_target_project_id is not null
+         and v_proj.project_id = v_transfer_target_project_id
+         and v_proj.project_id is distinct from v_open_ci.project_id then
         v_auto_closed_prior_checkin_id := v_open_ci.event_id;
         v_auto_closed_prior_reason := 'PROJECT_CHANGED_MID_SHIFT';
       elsif (v_now - v_open_ci.recorded_at) > pg_catalog.make_interval(hours => v_max_shift_hours) then
         v_auto_closed_prior_checkin_id := v_open_ci.event_id;
         v_auto_closed_prior_reason := case
-          when v_prior_project_changed then 'PROJECT_CHANGED_MID_SHIFT'
+          when v_prior_project_changed
+               and v_transfer_target_project_id is not null
+               and v_proj.project_id = v_transfer_target_project_id
+               and v_proj.project_id is distinct from v_open_ci.project_id
+          then 'PROJECT_CHANGED_MID_SHIFT'
           else 'MISSING_CHECKOUT'
         end;
       else
@@ -946,15 +1241,15 @@ as $$
 declare
   v_now timestamptz := pg_catalog.clock_timestamp();
   v_today_vn date := (v_now at time zone 'Asia/Ho_Chi_Minh')::date;
-  v_from_date date := coalesce(p_from_date, v_today_vn - 6);
-  v_to_date date := coalesce(p_to_date, v_today_vn);
+  v_from_date date;
+  v_to_date date;
   v_page integer := coalesce(p_page, 1);
   v_page_size integer := coalesce(p_page_size, 25);
   v_offset integer;
-  v_max_hours integer := coalesce(p_max_shift_hours, 16);
-  v_project_id text := nullif(pg_catalog.btrim(p_project_id), '');
-  v_search text := null;
-  v_status text := nullif(pg_catalog.btrim(p_status), '');
+  v_max_hours integer;
+  v_project_id text;
+  v_search text;
+  v_status text;
   v_actor_scope text;
   v_scope_sources text[];
   v_has_all boolean := false;
@@ -981,32 +1276,19 @@ begin
          v_department_ids
     from public.worker_attendance__internal_resolve_reconciliation_scope(p_auth_subject, p_app_user_id) s;
 
-  if v_max_hours < 1 or v_max_hours > 48 then
-    raise exception 'WORKER_ATTENDANCE_INVALID_SHIFT_WINDOW' using errcode = '22023';
-  end if;
-
-  if v_actor_scope = 'PROJECT_MANAGER'
-     and v_project_id is not null
-     and not (v_project_id = any(v_managed_project_ids)) then
-    raise exception 'WORKER_ATTENDANCE_ACCESS_DENIED' using errcode = '42501';
-  end if;
-
-  if v_from_date > v_to_date or (v_to_date - v_from_date) > 366 then
-    raise exception 'WORKER_ATTENDANCE_RANGE_INVALID' using errcode = '22023';
-  end if;
-
-  if p_search is not null then
-    v_search := pg_catalog.btrim(p_search);
-    if v_search ~ E'[\\x00-\\x1F\\x7F]' or pg_catalog.char_length(v_search) > 100 then
-      raise exception 'WORKER_ATTENDANCE_SEARCH_INVALID' using errcode = '22023';
-    end if;
-    v_search := nullif(v_search, '');
-  end if;
-
-  if v_status is not null
-     and v_status not in ('COMPLETED', 'OPEN', 'MISSING_CHECKOUT', 'PROJECT_CHANGED_MID_SHIFT') then
-    raise exception 'WORKER_ATTENDANCE_STATUS_INVALID' using errcode = '22023';
-  end if;
+  select f.from_date, f.to_date, f.project_id, f.search, f.status, f.max_hours
+    into v_from_date, v_to_date, v_project_id, v_search, v_status, v_max_hours
+    from public.worker_attendance__internal_validate_reconciliation_filters(
+      v_today_vn,
+      p_from_date,
+      p_to_date,
+      p_project_id,
+      p_search,
+      p_status,
+      p_max_shift_hours,
+      v_actor_scope,
+      v_managed_project_ids
+    ) f;
 
   if v_page < 1 or v_page > 10000 or v_page_size < 1 or v_page_size > 100 then
     raise exception 'WORKER_ATTENDANCE_PAGINATION_INVALID' using errcode = '22023';
@@ -1014,121 +1296,22 @@ begin
 
   v_offset := (v_page - 1) * v_page_size;
 
-  with scoped_shifts_raw as materialized (
-    select
-      ci.event_id as checkin_event_id,
-      co.event_id as checkout_event_id,
-      ci.worker_account_id,
-      ci.entry_id,
-      coalesce(
-        nullif(pg_catalog.btrim(de.worker_details->>'display_name'), ''),
-        ci.employee_code_snapshot
-      ) as worker_full_name,
-      ci.employee_code_snapshot,
-      ci.project_id,
-      prj.display_name as project_display_name,
-      ci.project_version_snapshot,
-      coalesce(
-        case
-          when nx.event_id is not null
-               and (
-                 nx.auto_closed_prior_reason = 'PROJECT_CHANGED_MID_SHIFT'
-                 or (nx.auto_closed_prior_reason is null and nx.project_id is distinct from ci.project_id)
-               )
-          then nx.project_id
-        end,
-        det.current_project_id,
-        de.project_id
-      ) as current_entry_project_id,
-      curr_prj.display_name as current_entry_project_display_name,
-      (
-        co.event_id is null
-        and (
-          (
-            nx.event_id is not null
-            and (
-              nx.auto_closed_prior_reason = 'PROJECT_CHANGED_MID_SHIFT'
-              or (
-                nx.auto_closed_prior_reason is null
-                and (nx.project_id is distinct from ci.project_id or de.project_id is distinct from ci.project_id)
-              )
-            )
-          )
-          or (nx.event_id is null and coalesce(det.is_changed, false))
-        )
-      ) as project_changed_mid_shift,
-      ci.shift_business_date,
-      ci.recorded_at as checkin_at,
-      co.recorded_at as checkout_at,
-      ci.distance_meters_exact as checkin_distance_meters_exact,
-      co.distance_meters_exact as checkout_distance_meters_exact,
-      nx.event_id as auto_closed_by_checkin_id,
-      (nx.event_id is not null) as auto_closed,
-      case
-        when co.event_id is not null then 'COMPLETED'
-        when nx.event_id is not null then
-          case
-            when nx.auto_closed_prior_reason = 'PROJECT_CHANGED_MID_SHIFT' then 'PROJECT_CHANGED_MID_SHIFT'
-            when nx.auto_closed_prior_reason = 'MISSING_CHECKOUT' then 'MISSING_CHECKOUT'
-            when nx.project_id is distinct from ci.project_id or de.project_id is distinct from ci.project_id then 'PROJECT_CHANGED_MID_SHIFT'
-            else 'MISSING_CHECKOUT'
-          end
-        when coalesce(det.is_changed, false) then 'PROJECT_CHANGED_MID_SHIFT'
-        when (v_now - ci.recorded_at) > pg_catalog.make_interval(hours => v_max_hours) then 'MISSING_CHECKOUT'
-        else 'OPEN'
-      end as shift_status,
-      ci_ph.photo_id as checkin_photo_id,
-      case when ci_ph.photo_id is not null and not public.worker_attendance__internal_photo_expired(ci.recorded_at, v_now) then 'AVAILABLE' end as checkin_photo_status,
-      co_ph.photo_id as checkout_photo_id,
-      case when co_ph.photo_id is not null and not public.worker_attendance__internal_photo_expired(ci.recorded_at, v_now) then 'AVAILABLE' end as checkout_photo_status
-    from public.worker_attendance_events ci
-    join public.direct_entries de
-      on de.entry_id = ci.entry_id
-    join public.direct_entry_projects prj
-      on prj.project_id = ci.project_id
-    left join public.teams t
-      on t.team_id = de.team_id
-    left join public.worker_attendance_events co
-      on co.paired_checkin_id = ci.event_id
-     and co.punch_type = 'CHECK_OUT'
-    left join public.worker_attendance_events nx
-      on nx.auto_closed_prior_checkin_id = ci.event_id
-    left join lateral (
-      select d.is_changed, d.current_project_id
-        from public.worker_attendance__internal_detect_mid_shift_project_change(
-          ci.worker_account_id,
-          ci.entry_id,
-          ci.project_id,
-          v_today_vn
-        ) d
-       where co.event_id is null
-         and nx.event_id is null
-    ) det on true
-    left join public.direct_entry_projects curr_prj
-      on curr_prj.project_id = coalesce(
-        case
-          when nx.event_id is not null
-               and (
-                 nx.auto_closed_prior_reason = 'PROJECT_CHANGED_MID_SHIFT'
-                 or (nx.auto_closed_prior_reason is null and nx.project_id is distinct from ci.project_id)
-               )
-          then nx.project_id
-        end,
-        det.current_project_id,
-        de.project_id
-      )
-    left join public.worker_attendance_photos ci_ph
-      on ci_ph.event_id = ci.event_id
-    left join public.worker_attendance_photos co_ph
-      on co_ph.event_id = co.event_id
-    where ci.punch_type = 'CHECK_IN'
-      and ci.shift_business_date between v_from_date and v_to_date
-      and (
-        v_has_all
-        or (pg_catalog.cardinality(v_managed_project_ids) > 0 and ci.project_id = any(v_managed_project_ids))
-        or (pg_catalog.cardinality(v_team_ids) > 0 and de.team_id is not null and de.team_id = any(v_team_ids))
-        or (pg_catalog.cardinality(v_department_ids) > 0 and t.department_id is not null and t.department_id = any(v_department_ids))
-      )
+  with filtered_shifts as materialized (
+    select r.*
+      from public.worker_attendance__internal_reconciliation_rows(
+        v_now,
+        v_today_vn,
+        v_from_date,
+        v_to_date,
+        v_has_all,
+        v_managed_project_ids,
+        v_team_ids,
+        v_department_ids,
+        v_project_id,
+        v_search,
+        v_status,
+        v_max_hours
+      ) r
   ),
   available_projects_cte as (
     select
@@ -1161,24 +1344,25 @@ begin
                where pg_catalog.cardinality(v_managed_project_ids) > 0
                  and p.project_id = any(v_managed_project_ids)
               union
-              select distinct sr.project_id, sr.project_display_name as display_name
-                from scoped_shifts_raw sr
+              select distinct ci.project_id, prj.display_name
+                from public.worker_attendance_events ci
+                join public.direct_entries de
+                  on de.entry_id = ci.entry_id
+                join public.direct_entry_projects prj
+                  on prj.project_id = ci.project_id
+                left join public.teams t
+                  on t.team_id = de.team_id
+               where ci.punch_type = 'CHECK_IN'
+                 and ci.shift_business_date between v_from_date and v_to_date
+                 and (
+                   (pg_catalog.cardinality(v_team_ids) > 0 and de.team_id is not null and de.team_id = any(v_team_ids))
+                   or (pg_catalog.cardinality(v_department_ids) > 0 and t.department_id is not null and t.department_id = any(v_department_ids))
+                 )
             ) ap
           ),
           '[]'::jsonb
         )
       end as projects_json
-  ),
-  filtered_shifts as materialized (
-    select *
-      from scoped_shifts_raw sr
-     where (v_project_id is null or sr.project_id = v_project_id)
-       and (
-         v_search is null
-         or pg_catalog.strpos(pg_catalog.lower(sr.worker_full_name), pg_catalog.lower(v_search)) > 0
-         or pg_catalog.strpos(pg_catalog.lower(sr.employee_code_snapshot), pg_catalog.lower(v_search)) > 0
-       )
-       and (v_status is null or sr.shift_status = v_status)
   ),
   agg as (
     select
@@ -1209,37 +1393,7 @@ begin
     coalesce(
       (
         select pg_catalog.jsonb_agg(
-          pg_catalog.jsonb_build_object(
-            'checkin_event_id', p.checkin_event_id,
-            'checkout_event_id', p.checkout_event_id,
-            'worker_account_id', p.worker_account_id,
-            'entry_id', p.entry_id,
-            'worker_full_name', p.worker_full_name,
-            'employee_code_snapshot', p.employee_code_snapshot,
-            'project_id', p.project_id,
-            'project_display_name', p.project_display_name,
-            'project_version_snapshot', p.project_version_snapshot,
-            'current_entry_project_id', p.current_entry_project_id,
-            'current_entry_project_display_name', p.current_entry_project_display_name,
-            'project_changed_mid_shift', p.project_changed_mid_shift,
-            'needs_reconciliation', (p.shift_status in ('MISSING_CHECKOUT', 'PROJECT_CHANGED_MID_SHIFT')),
-            'shift_business_date', p.shift_business_date::text,
-            'checkin_at', pg_catalog.to_char(p.checkin_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
-            'checkout_at', case
-              when p.checkout_at is not null then
-                pg_catalog.to_char(p.checkout_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
-              else null
-            end,
-            'checkin_distance_meters_exact', p.checkin_distance_meters_exact,
-            'checkout_distance_meters_exact', p.checkout_distance_meters_exact,
-            'shift_status', p.shift_status,
-            'auto_closed', p.auto_closed,
-            'auto_closed_by_checkin_id', p.auto_closed_by_checkin_id,
-            'checkin_photo_id', p.checkin_photo_id,
-            'checkin_photo_status', p.checkin_photo_status,
-            'checkout_photo_id', p.checkout_photo_id,
-            'checkout_photo_status', p.checkout_photo_status
-          )
+          p.item
           order by p.shift_business_date desc, p.checkin_at desc, p.checkin_event_id desc
         )
         from paged p
@@ -1280,6 +1434,127 @@ grant execute on function public.worker_attendance_reconciliation_list_v2(
   uuid, uuid, date, date, text, text, text, integer, integer, integer
 ) to service_role;
 
+create or replace function public.worker_attendance_reconciliation_export(
+  p_auth_subject uuid,
+  p_app_user_id uuid,
+  p_from_date date,
+  p_to_date date,
+  p_project_id text default null,
+  p_search text default null,
+  p_status text default null,
+  p_max_shift_hours integer default 16,
+  p_max_rows integer default 10000
+)
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = pg_catalog, public
+as $$
+declare
+  v_now timestamptz := pg_catalog.clock_timestamp();
+  v_today_vn date := (v_now at time zone 'Asia/Ho_Chi_Minh')::date;
+  v_from_date date;
+  v_to_date date;
+  v_project_id text;
+  v_search text;
+  v_status text;
+  v_max_hours integer;
+  v_max_rows integer := coalesce(p_max_rows, 10000);
+  v_actor_scope text;
+  v_scope_sources text[];
+  v_has_all boolean := false;
+  v_managed_project_ids text[] := array[]::text[];
+  v_team_ids uuid[] := array[]::uuid[];
+  v_department_ids uuid[] := array[]::uuid[];
+  v_row_count integer := 0;
+  v_items jsonb := '[]'::jsonb;
+begin
+  select s.actor_scope,
+         s.scope_sources,
+         s.has_all,
+         s.managed_project_ids,
+         s.team_ids,
+         s.department_ids
+    into v_actor_scope,
+         v_scope_sources,
+         v_has_all,
+         v_managed_project_ids,
+         v_team_ids,
+         v_department_ids
+    from public.worker_attendance__internal_resolve_reconciliation_scope(p_auth_subject, p_app_user_id) s;
+
+  if v_max_rows < 1 or v_max_rows > 10000 then
+    raise exception 'WORKER_ATTENDANCE_INVALID' using errcode = '22023';
+  end if;
+
+  select f.from_date, f.to_date, f.project_id, f.search, f.status, f.max_hours
+    into v_from_date, v_to_date, v_project_id, v_search, v_status, v_max_hours
+    from public.worker_attendance__internal_validate_reconciliation_filters(
+      v_today_vn,
+      p_from_date,
+      p_to_date,
+      p_project_id,
+      p_search,
+      p_status,
+      p_max_shift_hours,
+      v_actor_scope,
+      v_managed_project_ids
+    ) f;
+
+  with bounded_rows as materialized (
+    select r.*
+      from public.worker_attendance__internal_reconciliation_rows(
+        v_now,
+        v_today_vn,
+        v_from_date,
+        v_to_date,
+        v_has_all,
+        v_managed_project_ids,
+        v_team_ids,
+        v_department_ids,
+        v_project_id,
+        v_search,
+        v_status,
+        v_max_hours
+      ) r
+     order by r.shift_business_date desc, r.checkin_at desc, r.checkin_event_id desc
+     limit (v_max_rows + 1)
+  )
+  select
+    count(*)::integer,
+    coalesce(
+      pg_catalog.jsonb_agg(
+        br.item
+        order by br.shift_business_date desc, br.checkin_at desc, br.checkin_event_id desc
+      ),
+      '[]'::jsonb
+    )
+    into v_row_count, v_items
+    from bounded_rows br;
+
+  if v_row_count > v_max_rows then
+    raise exception 'WORKER_ATTENDANCE_EXPORT_LIMIT_EXCEEDED' using errcode = '22023';
+  end if;
+
+  return pg_catalog.jsonb_build_object(
+    'actor_scope', v_actor_scope,
+    'scope_sources', pg_catalog.to_jsonb(v_scope_sources),
+    'from_date', v_from_date::text,
+    'to_date', v_to_date::text,
+    'total_count', v_row_count,
+    'items', v_items
+  );
+end;
+$$;
+
+revoke all on function public.worker_attendance_reconciliation_export(
+  uuid, uuid, date, date, text, text, text, integer, integer
+) from public, anon, authenticated, service_role;
+grant execute on function public.worker_attendance_reconciliation_export(
+  uuid, uuid, date, date, text, text, text, integer, integer
+) to service_role;
+
 -- =============================================================================
 -- SECTION 4: Fail-Closed Postcheck (Role-safe owner alignment, constraints, ACLs)
 -- =============================================================================
@@ -1290,11 +1565,14 @@ declare
     'public.worker_attendance_get_context(uuid, uuid, uuid, integer)',
     'public.worker_attendance_record_punch(uuid, uuid, uuid, uuid, text, uuid, uuid, text, double precision, double precision, double precision, timestamp with time zone, boolean, text, text, bigint, text, text, double precision, integer, integer, boolean, text, integer)',
     'public.worker_attendance_list_history(uuid, uuid, uuid, integer)',
-    'public.worker_attendance_reconciliation_list_v2(uuid, uuid, date, date, text, text, text, integer, integer, integer)'
+    'public.worker_attendance_reconciliation_list_v2(uuid, uuid, date, date, text, text, text, integer, integer, integer)',
+    'public.worker_attendance_reconciliation_export(uuid, uuid, date, date, text, text, text, integer, integer)'
   ];
   v_internal_fns text[] := array[
     'public.worker_attendance__internal_detect_mid_shift_project_change(uuid, uuid, text, date)',
-    'public.worker_attendance__internal_commit_event_v2(uuid, uuid, text, text, integer, text, uuid, date, timestamp with time zone, double precision, double precision, double precision, timestamp with time zone, numeric, numeric, integer, double precision, uuid, text, uuid, text, boolean, text, text, text, bigint, text)'
+    'public.worker_attendance__internal_commit_event_v2(uuid, uuid, text, text, integer, text, uuid, date, timestamp with time zone, double precision, double precision, double precision, timestamp with time zone, numeric, numeric, integer, double precision, uuid, text, uuid, text, boolean, text, text, text, bigint, text)',
+    'public.worker_attendance__internal_validate_reconciliation_filters(date, date, date, text, text, text, integer, text, text[])',
+    'public.worker_attendance__internal_reconciliation_rows(timestamptz, date, date, date, boolean, text[], uuid[], uuid[], text, text, text, integer)'
   ];
   v_sig text;
   v_oid oid;

@@ -637,10 +637,10 @@ export async function handleWorkerAttendanceReconciliationExport(
   const rows: WorkerAttendanceReconciliationItem[] = [];
   let resolvedFromDate = parsed.value.from_date ?? "";
   let resolvedToDate = parsed.value.to_date ?? "";
-  let page = 1;
+  const maxShiftHours = deps.policy?.max_shift_hours ?? 16;
 
-  while (true) {
-    const out = await deps.repository.listReconciliation({
+  if (typeof deps.repository.exportReconciliation === "function") {
+    const out = await deps.repository.exportReconciliation({
       auth_subject: auth.actor.auth_subject,
       app_user_id: auth.actor.app_user_id,
       from_date: parsed.value.from_date,
@@ -648,27 +648,30 @@ export async function handleWorkerAttendanceReconciliationExport(
       project_id: parsed.value.project_id,
       search: parsed.value.search,
       status: parsed.value.status,
-      page,
-      page_size: WORKER_ATTENDANCE_REPORT_EXPORT_PAGE_SIZE,
-      max_shift_hours: deps.policy?.max_shift_hours ?? 16,
+      max_shift_hours: maxShiftHours,
+      max_rows: WORKER_ATTENDANCE_REPORT_MAX_EXPORT_ROWS,
     });
     if (!out.ok) {
+      if (
+        out.code === "WORKER_ATTENDANCE_EXPORT_LIMIT_EXCEEDED" ||
+        out.status === 422
+      ) {
+        return attJson(
+          {
+            ok: false,
+            code: "WORKER_ATTENDANCE_EXPORT_LIMIT_EXCEEDED",
+            limit: WORKER_ATTENDANCE_REPORT_MAX_EXPORT_ROWS,
+          },
+          422,
+        );
+      }
       return attFail(out.code, out.status);
     }
-
-    if (page === 1) {
-      resolvedFromDate = out.data.from_date || resolvedFromDate;
-      resolvedToDate = out.data.to_date || resolvedToDate;
-    }
-
-    const totalCount =
-      typeof out.data.pagination?.total_count === "number"
-        ? out.data.pagination.total_count
-        : rows.length + out.data.items.length;
-
+    resolvedFromDate = out.data.from_date || resolvedFromDate;
+    resolvedToDate = out.data.to_date || resolvedToDate;
     if (
-      totalCount > WORKER_ATTENDANCE_REPORT_MAX_EXPORT_ROWS ||
-      rows.length + out.data.items.length > WORKER_ATTENDANCE_REPORT_MAX_EXPORT_ROWS
+      out.data.total_count > WORKER_ATTENDANCE_REPORT_MAX_EXPORT_ROWS ||
+      out.data.items.length > WORKER_ATTENDANCE_REPORT_MAX_EXPORT_ROWS
     ) {
       return attJson(
         {
@@ -679,17 +682,86 @@ export async function handleWorkerAttendanceReconciliationExport(
         422,
       );
     }
-
     rows.push(...out.data.items);
+  } else {
+    let lockedFromDate = parsed.value.from_date;
+    let lockedToDate = parsed.value.to_date;
+    let expectedTotalCount: number | null = null;
+    const seenIds = new Set<string>();
+    let page = 1;
 
-    const totalPages =
-      typeof out.data.pagination?.total_pages === "number"
-        ? out.data.pagination.total_pages
-        : 1;
-    if (out.data.items.length === 0 || page >= totalPages) {
-      break;
+    while (true) {
+      const out = await deps.repository.listReconciliation({
+        auth_subject: auth.actor.auth_subject,
+        app_user_id: auth.actor.app_user_id,
+        from_date: lockedFromDate,
+        to_date: lockedToDate,
+        project_id: parsed.value.project_id,
+        search: parsed.value.search,
+        status: parsed.value.status,
+        page,
+        page_size: WORKER_ATTENDANCE_REPORT_EXPORT_PAGE_SIZE,
+        max_shift_hours: maxShiftHours,
+      });
+      if (!out.ok) {
+        return attFail(out.code, out.status);
+      }
+
+      const pageTotalCount =
+        typeof out.data.pagination?.total_count === "number"
+          ? out.data.pagination.total_count
+          : null;
+
+      if (page === 1) {
+        resolvedFromDate = out.data.from_date || resolvedFromDate;
+        resolvedToDate = out.data.to_date || resolvedToDate;
+        lockedFromDate = out.data.from_date || lockedFromDate;
+        lockedToDate = out.data.to_date || lockedToDate;
+        expectedTotalCount = pageTotalCount;
+      } else if (
+        expectedTotalCount !== null &&
+        pageTotalCount !== null &&
+        pageTotalCount !== expectedTotalCount
+      ) {
+        return attFail("WORKER_ATTENDANCE_EXPORT_SNAPSHOT_CHANGED", 409);
+      }
+
+      const effectiveTotal = pageTotalCount ?? rows.length + out.data.items.length;
+      if (
+        effectiveTotal > WORKER_ATTENDANCE_REPORT_MAX_EXPORT_ROWS ||
+        rows.length + out.data.items.length > WORKER_ATTENDANCE_REPORT_MAX_EXPORT_ROWS
+      ) {
+        return attJson(
+          {
+            ok: false,
+            code: "WORKER_ATTENDANCE_EXPORT_LIMIT_EXCEEDED",
+            limit: WORKER_ATTENDANCE_REPORT_MAX_EXPORT_ROWS,
+          },
+          422,
+        );
+      }
+
+      for (const item of out.data.items) {
+        if (seenIds.has(item.checkin_event_id)) {
+          return attFail("WORKER_ATTENDANCE_EXPORT_SNAPSHOT_CHANGED", 409);
+        }
+        seenIds.add(item.checkin_event_id);
+      }
+      rows.push(...out.data.items);
+
+      const totalPages =
+        typeof out.data.pagination?.total_pages === "number"
+          ? out.data.pagination.total_pages
+          : 1;
+      if (out.data.items.length === 0 || page >= totalPages) {
+        break;
+      }
+      page += 1;
     }
-    page += 1;
+
+    if (expectedTotalCount !== null && rows.length !== expectedTotalCount) {
+      return attFail("WORKER_ATTENDANCE_EXPORT_SNAPSHOT_CHANGED", 409);
+    }
   }
 
   const buildXlsx =

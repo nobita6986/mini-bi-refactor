@@ -740,3 +740,189 @@ test("reconciliation XLSX export aggregates multiple pages, escapes formulas, fo
   assert.equal(capBody.code, "WORKER_ATTENDANCE_EXPORT_LIMIT_EXCEEDED");
   assert.deepEqual(capCalls, [1]);
 });
+
+test("reconciliation export handles single-snapshot RPC, 422 limit, and 409 fallback snapshot drift on 101-row concurrent insert", async () => {
+  const adminFlags = { directEntryApiEnabled: "true", workerAttendanceEnabled: "true" };
+  const rows101 = Array.from({ length: 101 }, (_, idx) =>
+    makeReconciliationItem({
+      checkin_event_id: `00000000-0000-4000-8000-${String(idx + 1).padStart(12, "0")}`,
+      employee_code_snapshot: `HRP-${String(idx + 1).padStart(4, "0")}`,
+    }),
+  );
+
+  // 1) Repository exportReconciliation maps 22023 WORKER_ATTENDANCE_EXPORT_LIMIT_EXCEEDED -> 422
+  const repoWith422 = createWorkerAttendanceRepository(async () => ({
+    data: null,
+    error: { code: "22023", message: "WORKER_ATTENDANCE_EXPORT_LIMIT_EXCEEDED" },
+  }));
+  const repoOut422 = await repoWith422.exportReconciliation({
+    auth_subject: AUTH_W,
+    app_user_id: APP_W,
+    from_date: null,
+    to_date: null,
+    project_id: null,
+  });
+  assert.deepEqual(repoOut422, {
+    ok: false,
+    kind: "db_rejected",
+    status: 422,
+    code: "WORKER_ATTENDANCE_EXPORT_LIMIT_EXCEEDED",
+  });
+
+  // 2) Single-snapshot exportReconciliation path returns 200 with all 101 unique rows + 422 guard
+  let exportRpcCalls = 0;
+  const singleSnapRes = await handleWorkerAttendanceReconciliationExport(
+    new Request("https://app.local/api/worker-attendance/reconciliation/export"),
+    adminFlags,
+    {
+      resolveSession: adminSession(),
+      repository: {
+        async exportReconciliation() {
+          exportRpcCalls += 1;
+          return {
+            ok: true,
+            data: {
+              actor_scope: "HR_ALL",
+              scope_sources: ["ENTRY_ADMIN"],
+              from_date: "2026-12-01",
+              to_date: "2026-12-03",
+              total_count: 101,
+              items: rows101,
+            },
+          };
+        },
+        async listReconciliation() {
+          throw new Error("listReconciliation must not be called when exportReconciliation exists");
+        },
+      },
+    },
+  );
+  assert.equal(singleSnapRes.status, 200);
+  assert.equal(exportRpcCalls, 1);
+  const excel = (await import("exceljs")).default;
+  const wb101 = new excel.Workbook();
+  await wb101.xlsx.load(Buffer.from(await singleSnapRes.arrayBuffer()));
+  assert.equal(wb101.worksheets[0].rowCount, 102);
+
+  const singleSnap422 = await handleWorkerAttendanceReconciliationExport(
+    new Request("https://app.local/api/worker-attendance/reconciliation/export"),
+    adminFlags,
+    {
+      resolveSession: adminSession(),
+      repository: {
+        async exportReconciliation() {
+          return {
+            ok: false,
+            kind: "db_rejected",
+            status: 422,
+            code: "WORKER_ATTENDANCE_EXPORT_LIMIT_EXCEEDED",
+          };
+        },
+        async listReconciliation() {
+          throw new Error("listReconciliation must not be called");
+        },
+      },
+    },
+  );
+  assert.equal(singleSnap422.status, 422);
+  assert.equal((await singleSnap422.json()).code, "WORKER_ATTENDANCE_EXPORT_LIMIT_EXCEEDED");
+
+  // 3) Fallback listReconciliation with 101 rows -> concurrent insert shifts page 2 -> 409 (never 200 with duplicates!)
+  const pageCalls = [];
+  const driftRes = await handleWorkerAttendanceReconciliationExport(
+    new Request("https://app.local/api/worker-attendance/reconciliation/export"),
+    adminFlags,
+    {
+      resolveSession: adminSession(),
+      repository: {
+        async listReconciliation(input) {
+          pageCalls.push({ page: input.page, from_date: input.from_date, to_date: input.to_date });
+          if (input.page === 1) {
+            return {
+              ok: true,
+              data: {
+                actor_scope: "HR_ALL",
+                scope_sources: ["ENTRY_ADMIN"],
+                from_date: "2026-11-27",
+                to_date: "2026-12-03",
+                project_id: null,
+                available_projects: [],
+                summary: {
+                  total_shifts: 101,
+                  completed_count: 101,
+                  open_count: 0,
+                  missing_checkout_count: 0,
+                  project_changed_mid_shift_count: 0,
+                },
+                pagination: { page: 1, page_size: 100, total_count: 101, total_pages: 2 },
+                items: rows101.slice(0, 100),
+              },
+            };
+          }
+          // Concurrent insert caused total_count=102 and shifted item #100 onto page 2
+          return {
+            ok: true,
+            data: {
+              actor_scope: "HR_ALL",
+              scope_sources: ["ENTRY_ADMIN"],
+              from_date: "2026-11-27",
+              to_date: "2026-12-03",
+              project_id: null,
+              available_projects: [],
+              summary: {
+                total_shifts: 102,
+                completed_count: 102,
+                open_count: 0,
+                missing_checkout_count: 0,
+                project_changed_mid_shift_count: 0,
+              },
+              pagination: { page: 2, page_size: 100, total_count: 102, total_pages: 2 },
+              items: [rows101[99], rows101[100]],
+            },
+          };
+        },
+      },
+    },
+  );
+  assert.equal(driftRes.status, 409);
+  assert.equal((await driftRes.json()).code, "WORKER_ATTENDANCE_EXPORT_SNAPSHOT_CHANGED");
+  assert.deepEqual(pageCalls, [
+    { page: 1, from_date: null, to_date: null },
+    { page: 2, from_date: "2026-11-27", to_date: "2026-12-03" },
+  ]);
+
+  // Same total_count=101 but duplicate item on page 2 -> also 409
+  const dupRes = await handleWorkerAttendanceReconciliationExport(
+    new Request("https://app.local/api/worker-attendance/reconciliation/export"),
+    adminFlags,
+    {
+      resolveSession: adminSession(),
+      repository: {
+        async listReconciliation(input) {
+          return {
+            ok: true,
+            data: {
+              actor_scope: "HR_ALL",
+              scope_sources: ["ENTRY_ADMIN"],
+              from_date: "2026-11-27",
+              to_date: "2026-12-03",
+              project_id: null,
+              available_projects: [],
+              summary: {
+                total_shifts: 101,
+                completed_count: 101,
+                open_count: 0,
+                missing_checkout_count: 0,
+                project_changed_mid_shift_count: 0,
+              },
+              pagination: { page: input.page, page_size: 100, total_count: 101, total_pages: 2 },
+              items: input.page === 1 ? rows101.slice(0, 100) : [rows101[99]],
+            },
+          };
+        },
+      },
+    },
+  );
+  assert.equal(dupRes.status, 409);
+  assert.equal((await dupRes.json()).code, "WORKER_ATTENDANCE_EXPORT_SNAPSHOT_CHANGED");
+});

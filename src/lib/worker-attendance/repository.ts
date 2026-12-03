@@ -2,6 +2,7 @@ import "server-only";
 
 import { isUuid } from "../http/direct-entry-api-guard.ts";
 import type {
+  WorkerAttendanceReconciliationItem,
   WorkerAttendanceReconciliationPage,
   WorkerAttendanceShiftStatus,
 } from "./reconciliation-contract.ts";
@@ -109,6 +110,7 @@ const KNOWN_BUSINESS_CODES = new Set([
   "WORKER_ATTENDANCE_PAGINATION_INVALID",
   "WORKER_ATTENDANCE_SEARCH_INVALID",
   "WORKER_ATTENDANCE_STATUS_INVALID",
+  "WORKER_ATTENDANCE_EXPORT_LIMIT_EXCEEDED",
 ]);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -148,6 +150,13 @@ export function classifyWorkerAttendanceRpcError(
       kind: "db_rejected",
       status: 409,
       code: matched ?? "WORKER_ATTENDANCE_CONFLICT",
+    };
+  }
+  if (matched === "WORKER_ATTENDANCE_EXPORT_LIMIT_EXCEEDED") {
+    return {
+      kind: "db_rejected",
+      status: 422,
+      code: matched,
     };
   }
   if (sqlstate === "22023" || sqlstate === "22P02") {
@@ -239,6 +248,26 @@ export type WorkerAttendanceRepository = {
     page_size: number;
     max_shift_hours?: number;
   }): Promise<RepoOutcome<WorkerAttendanceReconciliationPage>>;
+  exportReconciliation?(input: {
+    auth_subject: string;
+    app_user_id: string;
+    from_date: string | null;
+    to_date: string | null;
+    project_id: string | null;
+    search?: string | null;
+    status?: WorkerAttendanceShiftStatus | string | null;
+    max_shift_hours?: number;
+    max_rows?: number;
+  }): Promise<
+    RepoOutcome<{
+      actor_scope: string;
+      scope_sources: string[];
+      from_date: string;
+      to_date: string;
+      total_count: number;
+      items: WorkerAttendanceReconciliationItem[];
+    }>
+  >;
 };
 
 function createServiceRoleRpc(): WorkerAttendanceRpc {
@@ -383,6 +412,34 @@ export function createWorkerAttendanceRepository(
         (data) =>
           isRecord(data)
             ? (data as unknown as WorkerAttendanceReconciliationPage)
+            : null,
+      );
+    },
+    exportReconciliation(input) {
+      return callRpc(
+        rpc,
+        "worker_attendance_reconciliation_export",
+        {
+          p_auth_subject: input.auth_subject,
+          p_app_user_id: input.app_user_id,
+          p_from_date: input.from_date,
+          p_to_date: input.to_date,
+          p_project_id: input.project_id,
+          p_search: input.search ?? null,
+          p_status: input.status ?? null,
+          p_max_shift_hours: input.max_shift_hours ?? 16,
+          p_max_rows: input.max_rows ?? 10000,
+        },
+        (data) =>
+          isRecord(data) && Array.isArray(data.items)
+            ? (data as {
+                actor_scope: string;
+                scope_sources: string[];
+                from_date: string;
+                to_date: string;
+                total_count: number;
+                items: WorkerAttendanceReconciliationItem[];
+              })
             : null,
       );
     },
