@@ -8,6 +8,7 @@ import { JOB_PORTAL_NAME } from "@/lib/portal/brand";
 import { getPublicWorkerNavContext } from "@/lib/portal/worker-nav";
 import { PortalHeader } from "@/components/portal/portal-header";
 import { FloatingContactActions } from "@/components/portal/floating-contact-actions";
+import { PortalNoelProvider } from "@/components/portal/portal-noel-provider";
 import "./portal.css";
 
 export const dynamic = "force-dynamic";
@@ -31,7 +32,7 @@ export default async function PortalLayout({
 }) {
   const workerNav = await getPublicWorkerNavContext();
   return (
-    <div className="jobs-portal">
+    <PortalNoelProvider>
       <PortalHeader
         loginEnabled={workerNav.loginEnabled}
         workerLoginEnabled={workerNav.workerLoginEnabled}
@@ -41,6 +42,6 @@ export default async function PortalLayout({
       />
       {children}
       <FloatingContactActions />
-    </div>
+    </PortalNoelProvider>
   );
 }

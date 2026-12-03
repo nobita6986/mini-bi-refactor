@@ -691,7 +691,7 @@ test("Partner portal nav isolation: VENDOR vs COLLABORATOR vs must_change_passwo
         actor: activeCollab,
         decide: decideFor(activeCollab, viewport),
       }).map((e) => e.id),
-      ["partner-profile"],
+      ["partner-finance", "partner-profile"],
     );
     assert.deepEqual(
       filterEntriesForActor({
@@ -709,7 +709,7 @@ test("Partner portal nav isolation: VENDOR vs COLLABORATOR vs must_change_passwo
         actor: mustChangeCollab,
         decide: decideFor(mustChangeCollab, viewport),
       }).map((e) => e.id),
-      ["partner-profile"],
+      ["partner-finance", "partner-profile"],
     );
   }
 });

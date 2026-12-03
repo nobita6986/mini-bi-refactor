@@ -181,7 +181,7 @@ test("resolvePostLoginDestination separates BI employees and partner accounts sa
   assert.equal(resolvePostLoginDestination(activeCollab, "/partner/profile?tab=1"), "/partner/profile");
   assert.equal(resolvePostLoginDestination(activeCollab, "/partner/recruitment"), "/partner/profile");
   assert.equal(resolvePostLoginDestination(activeCollab, "/partner/workers"), "/partner/profile");
-  assert.equal(resolvePostLoginDestination(activeCollab, "/partner/finance"), "/partner/profile");
+  assert.equal(resolvePostLoginDestination(activeCollab, "/partner/finance"), "/partner/finance");
   assert.equal(resolvePostLoginDestination(activeCollab, "/dashboard"), "/partner/profile");
   assert.equal(resolvePostLoginDestination(activeCollab, "/direct-entry"), "/partner/profile");
   assert.equal(resolvePostLoginDestination(activeCollab, "https://evil.example"), "/partner/profile");

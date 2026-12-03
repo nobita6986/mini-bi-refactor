@@ -25,7 +25,7 @@ export default async function PartnerFinancePage() {
   const decision = decidePartnerPortalPageAccess({
     enabledFlag: process.env.DIRECT_ENTRY_API_ENABLED,
     actor,
-    requireVendor: true,
+    requireVendor: false,
   });
 
   switch (decision) {
@@ -40,7 +40,13 @@ export default async function PartnerFinancePage() {
       return <TemporaryUnavailable />;
     case "PASSWORD_CHANGE_REQUIRED":
     case "ALLOW":
-      return <VendorFinancePortalView />;
+      return (
+        <VendorFinancePortalView
+          initialPartnerKind={
+            actor && actor.ok ? (actor.actor.partner_account?.partner_kind ?? "VENDOR") : "VENDOR"
+          }
+        />
+      );
     case "PARTNER_FORBIDDEN":
       return <AccessDenied {...resolvePortalAccessDeniedProps({ publicPortalHost, actor })} />;
   }

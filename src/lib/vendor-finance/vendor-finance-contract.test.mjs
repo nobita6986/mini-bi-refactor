@@ -9,20 +9,25 @@ import {
   computeApplyOpeningBatchFingerprint,
   computeApplySharedAdvanceOffsetFingerprint,
   computeClassifySubLedgerFingerprint,
+  computeCloseAccountingPeriodFingerprint,
+  computeCreateAccountingPeriodFingerprint,
   computeFundSharedAdvanceFingerprint,
   computeRecordEntryFingerprint,
   computeRecordPaymentWithOffsetFingerprint,
   computeRecordVendorRefundFingerprint,
+  computeReopenAccountingPeriodFingerprint,
   computeReverseSharedAdvanceMovementFingerprint,
+  computeUpdatePartnerTaxTypeFingerprint,
   decodeSharedAdvanceMovementsCursor,
   decodeVendorEntriesCursor,
   encodeSharedAdvanceMovementsCursor,
   encodeVendorEntriesCursor,
-  parseApplyOpeningBatchBody,
   parseApplySharedAdvanceOffsetBody,
   parseAssignGlobalRoleBody,
   parseAssignProjectAccountantBody,
   parseClassifyVendorSubLedgerBody,
+  parseCloseAccountingPeriodBody,
+  parseCreateAccountingPeriodBody,
   parseCreateVendorReconciliationBody,
   parseEndGlobalRoleBody,
   parseEndProjectAccountantBody,
@@ -30,20 +35,22 @@ import {
   parseExportVendorFinanceVendorsQuery,
   parseFinalizeVendorFinanceEvidenceBody,
   parseFundSharedAdvanceBody,
+  parseListAccountingPeriodsQuery,
   parseListSharedAdvanceMovementsQuery,
   parseListVendorFinanceEntriesQuery,
   parseListVendorFinanceVendorsQuery,
   parseMonthlyReportQuery,
   parseNonNegativeMinorAmount,
   parsePositiveMinorAmount,
-  parsePreviewOpeningBatchBody,
   parseRecordPaymentWithOffsetBody,
   parseRecordVendorFinanceEntryBody,
   parseRecordVendorRefundBody,
+  parseReopenAccountingPeriodBody,
   parseReserveVendorFinanceEvidenceBody,
   parseReverseSharedAdvanceMovementBody,
   parseReverseVendorFinanceEntryBody,
   parseSignedMinorAmount,
+  parseUpdatePartnerTaxTypeBody,
   projectApplySharedAdvanceOffsetMutation,
   projectClassifySubLedgerMutation,
   projectFundSharedAdvanceMutation,
@@ -52,6 +59,7 @@ import {
   projectRecordPaymentWithOffsetMutation,
   projectReverseSharedAdvanceMovementMutation,
   projectSharedAdvanceMovement,
+  projectUpdatePartnerTaxTypeResponse,
   projectVendorFinanceEntry,
   projectVendorFinanceVendorDetail,
   projectVendorFinanceVendorExport,
@@ -277,55 +285,7 @@ test("parseRecordVendorFinanceEntryBody enforces project_id, contract_type (SEAS
   assert.deepEqual(mismatch, { ok: false, code: "IDEMPOTENCY_KEY_MISMATCH" });
 });
 
-test("opening batch parsers require project_id & contract_type (SEASONAL|OFFICIAL), skip zero-amount rows in fingerprint, reject duplicate vendors, negative amounts, __system_vendor__, and all-zero batches", () => {
-  const previewOk = parsePreviewOpeningBatchBody({
-    project_id: "PRJ_NORTH",
-    contract_type: "SEASONAL",
-    cutoff_date: "2026-10-01",
-    items: [
-      { vendor_id: "VND_1", entry_type: "OPENING_PAYABLE", amount_minor: "1500000" },
-      { vendor_id: "VND_2", entry_type: "OPENING_ADVANCE", amount_minor: "0" },
-    ],
-  });
-  assert.equal(previewOk.ok, true);
-  assert.equal(previewOk.value.project_id, "PRJ_NORTH");
-  assert.equal(previewOk.value.contract_type, "SEASONAL");
-
-  // Duplicate vendor_id
-  const dup = parsePreviewOpeningBatchBody({
-    project_id: "PRJ_NORTH",
-    contract_type: "OFFICIAL",
-    cutoff_date: "2026-10-01",
-    items: [
-      { vendor_id: "VND_1", entry_type: "OPENING_PAYABLE", amount_minor: "100" },
-      { vendor_id: "VND_1", entry_type: "OPENING_ADVANCE", amount_minor: "200" },
-    ],
-  });
-  assert.deepEqual(dup, { ok: false, code: "VENDOR_FINANCE_OPENING_BATCH_DUPLICATE_VENDOR" });
-
-  // Reserved __system_vendor__
-  const sysVendor = parsePreviewOpeningBatchBody({
-    project_id: "PRJ_NORTH",
-    contract_type: "SEASONAL",
-    cutoff_date: "2026-10-01",
-    items: [{ vendor_id: "__system_vendor__", entry_type: "OPENING_PAYABLE", amount_minor: "100" }],
-  });
-  assert.deepEqual(sysVendor, { ok: false, code: "VENDOR_FINANCE_VENDOR_INVALID" });
-
-  // All zero rows -> VENDOR_FINANCE_OPENING_BATCH_EMPTY
-  const allZero = parseApplyOpeningBatchBody(
-    {
-      project_id: "PRJ_NORTH",
-      contract_type: "SEASONAL",
-      cutoff_date: "2026-10-01",
-      items: [{ vendor_id: "VND_1", entry_type: "OPENING_PAYABLE", amount_minor: "0" }],
-      reason: "Khởi tạo",
-      idempotency_key: IDEM_1,
-    },
-    null,
-  );
-  assert.deepEqual(allZero, { ok: false, code: "VENDOR_FINANCE_OPENING_BATCH_EMPTY" });
-
+test("opening batch fingerprint skips zero-amount rows and binds to project_id and contract_type", () => {
   // Deterministic fingerprint invariant to item order and zero-amount rows, bound to project_id and contract_type
   const fpA = computeApplyOpeningBatchFingerprint({
     project_id: "PRJ_NORTH",
@@ -1263,4 +1223,380 @@ test("VFIN-04 shared advance & export parsers, cursors, fingerprints, and projec
     null,
   );
   assert.equal(vendorFinanceHttpStatusForError("VENDOR_FINANCE_INSUFFICIENT_SUBLEDGER_PAYABLE"), 422);
+});
+
+test("Finance v2 periods, CTV, tax_type, due_date, reference_document_no, and 409 conflict HTTP mappings", () => {
+  for (const conflictCode of [
+    "FINANCE_PERIOD_CLOSED",
+    "FINANCE_PERIOD_OVERLAP",
+    "FINANCE_PERIOD_CODE_EXISTS",
+    "FINANCE_PERIOD_VERSION_CONFLICT",
+    "FINANCE_PERIOD_ALREADY_CLOSED",
+    "FINANCE_PERIOD_ALREADY_OPEN",
+  ]) {
+    assert.equal(vendorFinanceHttpStatusForError(conflictCode), 409);
+  }
+  assert.equal(vendorFinanceHttpStatusForError("FINANCE_PERIOD_NOT_FOUND"), 404);
+  assert.equal(vendorFinanceHttpStatusForError("VENDOR_FINANCE_DUE_DATE_NOT_ALLOWED"), 422);
+
+  assert.deepEqual(parseListAccountingPeriodsQuery(new URL("https://bi.local/api/vendor-finance/periods")), {
+    ok: true,
+    value: { status: null },
+  });
+  assert.deepEqual(
+    parseListAccountingPeriodsQuery(new URL("https://bi.local/api/vendor-finance/periods?status=CLOSED")),
+    { ok: true, value: { status: "CLOSED" } },
+  );
+  assert.deepEqual(
+    parseListAccountingPeriodsQuery(new URL("https://bi.local/api/vendor-finance/periods?status=BOGUS")),
+    { ok: false, code: "FINANCE_PERIOD_QUERY_INVALID" },
+  );
+
+  const periodOk = parseCreateAccountingPeriodBody(
+    {
+      period_code: "2026-12",
+      label: "Tháng 12/2026",
+      start_date: "2026-12-01",
+      end_date: "2026-12-31",
+      idempotency_key: IDEM_1,
+    },
+    IDEM_1,
+  );
+  assert.equal(periodOk.ok, true);
+  assert.match(computeCreateAccountingPeriodFingerprint(periodOk.value), /^[0-9a-f]{64}$/);
+
+  assert.deepEqual(
+    parseCreateAccountingPeriodBody(
+      {
+        period_code: "2026-12",
+        label: "Bad range",
+        start_date: "2026-12-31",
+        end_date: "2026-12-01",
+        idempotency_key: IDEM_1,
+      },
+      IDEM_1,
+    ),
+    { ok: false, code: "VENDOR_FINANCE_DATE_INVALID" },
+  );
+
+  const closeOk = parseCloseAccountingPeriodBody({ expected_version: 1, idempotency_key: IDEM_1 }, IDEM_1);
+  assert.deepEqual(closeOk, { ok: true, value: { expected_version: 1, reason: null, idempotency_key: IDEM_1 } });
+  assert.match(
+    computeCloseAccountingPeriodFingerprint({ period_id: ENTRY_ID, expected_version: 1, reason: null }),
+    /^[0-9a-f]{64}$/,
+  );
+
+  assert.deepEqual(
+    parseReopenAccountingPeriodBody({ expected_version: 2, reason: "   ", idempotency_key: IDEM_1 }, IDEM_1),
+    { ok: false, code: "VENDOR_FINANCE_REASON_INVALID" },
+  );
+  const reopenOk = parseReopenAccountingPeriodBody(
+    { expected_version: 2, reason: "Bổ sung hóa đơn cuối kỳ", idempotency_key: IDEM_1 },
+    IDEM_1,
+  );
+  assert.equal(reopenOk.ok, true);
+  assert.match(
+    computeReopenAccountingPeriodFingerprint({
+      period_id: ENTRY_ID,
+      expected_version: 2,
+      reason: "Bổ sung hóa đơn cuối kỳ",
+    }),
+    /^[0-9a-f]{64}$/,
+  );
+
+  // due_date & reference_document_no validation
+  const debtWithDue = parseRecordVendorFinanceEntryBody(
+    {
+      partner_kind: "COLLABORATOR",
+      project_id: "PRJ_NORTH",
+      contract_type: "SEASONAL",
+      entry_type: "DEBT_RECORDED",
+      amount_minor: "500000",
+      effective_date: "2026-11-10",
+      due_date: "2026-11-25",
+      reference_document_no: "HD-CTV-01",
+      reason: "Nghiệm thu CTV",
+      idempotency_key: IDEM_1,
+    },
+    IDEM_1,
+  );
+  assert.equal(debtWithDue.ok, true);
+  assert.equal(debtWithDue.value.partner_kind, "COLLABORATOR");
+  assert.equal(debtWithDue.value.due_date, "2026-11-25");
+  assert.equal(debtWithDue.value.reference_document_no, "HD-CTV-01");
+
+  assert.deepEqual(
+    parseRecordVendorFinanceEntryBody(
+      {
+        project_id: "PRJ_NORTH",
+        contract_type: "SEASONAL",
+        entry_type: "PAYMENT_RECORDED",
+        amount_minor: "500000",
+        effective_date: "2026-11-10",
+        due_date: "2026-11-25",
+        reason: "Thanh toán không được có hạn thanh toán",
+        idempotency_key: IDEM_1,
+      },
+      IDEM_1,
+    ),
+    { ok: false, code: "VENDOR_FINANCE_DUE_DATE_NOT_ALLOWED" },
+  );
+
+  assert.deepEqual(
+    parseRecordVendorFinanceEntryBody(
+      {
+        project_id: "PRJ_NORTH",
+        contract_type: "SEASONAL",
+        entry_type: "DEBT_RECORDED",
+        amount_minor: "500000",
+        effective_date: "2026-11-20",
+        due_date: "2026-11-10",
+        reason: "Due date < effective date",
+        idempotency_key: IDEM_1,
+      },
+      IDEM_1,
+    ),
+    { ok: false, code: "VENDOR_FINANCE_DATE_INVALID" },
+  );
+
+  const listQuery = parseListVendorFinanceVendorsQuery(
+    new URL(
+      "https://bi.local/api/vendor-finance/vendors?partner_kind=COLLABORATOR&tax_type=TNCN&group_by=project&overdue_only=true",
+    ),
+  );
+  assert.equal(listQuery.ok, true);
+  assert.equal(listQuery.value.partner_kind, "COLLABORATOR");
+  assert.equal(listQuery.value.tax_type, "TNCN");
+  assert.equal(listQuery.value.group_by, "project");
+  assert.equal(listQuery.value.overdue_only, true);
+
+  const reportByPeriod = parseMonthlyReportQuery(
+    new URL(`https://bi.local/api/vendor-finance/reports/monthly?period_id=${ENTRY_ID}&group_by=partner&partner_kind=ALL&tax_type=UNCLASSIFIED`),
+  );
+  assert.equal(reportByPeriod.ok, true);
+  assert.equal(reportByPeriod.value.period_id, ENTRY_ID);
+  assert.equal(reportByPeriod.value.group_by, "partner");
+  assert.equal(reportByPeriod.value.tax_type, "UNCLASSIFIED");
+
+  // is_reversed_as_of optional boolean parsing on projectVendorFinanceEntry
+  const entryOmitted = projectVendorFinanceEntry(makeCanonicalEntry());
+  assert.ok(entryOmitted);
+  assert.equal("is_reversed_as_of" in entryOmitted, false);
+
+  const entryAsOfFalse = projectVendorFinanceEntry(
+    makeCanonicalEntry({
+      reversed_by_entry_id: REC_ID,
+      reversed_by_document_no: "VFIN-2027-000001",
+      is_reversed_as_of: false,
+      can_reverse: false,
+    }),
+  );
+  assert.ok(entryAsOfFalse);
+  assert.equal(entryAsOfFalse.is_reversed_as_of, false);
+  assert.equal(entryAsOfFalse.can_reverse, false);
+
+  const entryAsOfTrue = projectVendorFinanceEntry(
+    makeCanonicalEntry({
+      reversed_by_entry_id: REC_ID,
+      reversed_by_document_no: "VFIN-2027-000001",
+      is_reversed_as_of: true,
+      can_reverse: false,
+    }),
+  );
+  assert.ok(entryAsOfTrue);
+  assert.equal(entryAsOfTrue.is_reversed_as_of, true);
+
+  for (const invalidVal of ["true", "false", 1, 0, null]) {
+    assert.equal(
+      projectVendorFinanceEntry(makeCanonicalEntry({ is_reversed_as_of: invalidVal })),
+      null,
+      `expected null for non-boolean is_reversed_as_of=${String(invalidVal)}`,
+    );
+  }
+});
+
+test("Finance v2 UAT R2: has_entries filter, group_by=project export projection, and Partner Tax Type contract", () => {
+  // 1. has_entries & group_by=project export query/body parity + projector
+  const hasEntriesList = parseListVendorFinanceVendorsQuery(
+    new URL("https://bi.local/api/vendor-finance/vendors?balance_filter=has_entries&group_by=project"),
+  );
+  assert.equal(hasEntriesList.ok, true);
+  assert.equal(hasEntriesList.value.balance_filter, "has_entries");
+  assert.equal(hasEntriesList.value.group_by, "project");
+
+  const expProjQuery = parseExportVendorFinanceVendorsQuery(
+    new URL("https://bi.local/api/vendor-finance/vendors/export?balance_filter=has_entries&group_by=project"),
+  );
+  assert.equal(expProjQuery.ok, true);
+  assert.equal(expProjQuery.value.balance_filter, "has_entries");
+  assert.equal(expProjQuery.value.group_by, "project");
+  const expProjBody = parseExportVendorFinanceVendorsBody({
+    balance_filter: "has_entries",
+    group_by: "project",
+  });
+  assert.deepEqual(expProjBody, expProjQuery);
+
+  const projectedProjExport = projectVendorFinanceVendorExport({
+    authorization_date: "2026-10-24",
+    filters: {
+      search: null,
+      active: "all",
+      balance_filter: "has_entries",
+      project_id: null,
+      accountant_ref: null,
+      ledger_scope: "all",
+      contract_type: "all",
+      group_by: "project",
+    },
+    group_by: "project",
+    row_cap: 10000,
+    total: 1,
+    vendors: [],
+    projects: [
+      {
+        project_id: "PRJ_NORTH",
+        project_display_name: "Dự án Miền Bắc",
+        project_active: true,
+        partner_count: 2,
+        sub_ledger_count: 2,
+        payable_total_minor: "0",
+        advance_total_minor: "0",
+        overdue_payable_minor: "0",
+        overdue_entry_count: 0,
+        entry_count: 2,
+        last_effective_date: "2026-10-24",
+      },
+    ],
+  });
+  assert.ok(projectedProjExport);
+  assert.equal(projectedProjExport.group_by, "project");
+  assert.equal(projectedProjExport.projects?.length, 1);
+
+  assert.equal(
+    projectVendorFinanceVendorExport({
+      authorization_date: "2026-10-24",
+      filters: {
+        search: null,
+        active: "all",
+        balance_filter: "has_entries",
+        project_id: null,
+        accountant_ref: null,
+        ledger_scope: "all",
+        contract_type: "all",
+        group_by: "project",
+      },
+      group_by: "project",
+      row_cap: 10000,
+      total: 1,
+      vendors: [],
+      projects: [],
+    }),
+    null,
+  );
+
+  // 2. Mixed PAYMENT_RECORDED null due/FIFO fields vs invalid non-null
+  assert.ok(
+    projectVendorFinanceEntry(
+      makeCanonicalEntry({
+        entry_type: "PAYMENT_RECORDED",
+        balance_before_minor: "9007199254740993",
+        balance_delta_minor: "-9007199254740993",
+        balance_after_minor: "0",
+        due_date: null,
+        reference_document_no: null,
+        remaining_payable_minor: null,
+        due_status: null,
+        overdue_days: null,
+      }),
+    ),
+  );
+  assert.equal(
+    projectVendorFinanceEntry(makeCanonicalEntry({ remaining_payable_minor: "-10" })),
+    null,
+  );
+  assert.equal(
+    projectVendorFinanceEntry(makeCanonicalEntry({ overdue_days: -1 })),
+    null,
+  );
+
+  // 3. Partner tax type body parser, fingerprint, and response projector
+  const taxHeaderOnly = parseUpdatePartnerTaxTypeBody(
+    { partner_kind: "COLLABORATOR", tax_type: "TNCN", reason: "  Cập nhật thuế TNCN  " },
+    IDEM_1,
+  );
+  assert.equal(taxHeaderOnly.ok, true);
+  assert.equal(taxHeaderOnly.value.partner_kind, "COLLABORATOR");
+  assert.equal(taxHeaderOnly.value.tax_type, "TNCN");
+  assert.equal(taxHeaderOnly.value.reason, "Cập nhật thuế TNCN");
+  assert.equal(taxHeaderOnly.value.idempotency_key, IDEM_1);
+
+  const taxNullCleared = parseUpdatePartnerTaxTypeBody(
+    { tax_type: null, idempotency_key: IDEM_1 },
+    IDEM_1,
+  );
+  assert.equal(taxNullCleared.ok, true);
+  assert.equal(taxNullCleared.value.partner_kind, "VENDOR");
+  assert.equal(taxNullCleared.value.tax_type, null);
+  assert.equal(taxNullCleared.value.reason, null);
+
+  assert.deepEqual(
+    parseUpdatePartnerTaxTypeBody({ tax_type: "INVALID" }, IDEM_1),
+    { ok: false, code: "VENDOR_FINANCE_TAX_TYPE_INVALID" },
+  );
+  assert.deepEqual(
+    parseUpdatePartnerTaxTypeBody({ tax_type: "VAT", reason: "x".repeat(501) }, IDEM_1),
+    { ok: false, code: "VENDOR_FINANCE_REASON_INVALID" },
+  );
+  assert.deepEqual(
+    parseUpdatePartnerTaxTypeBody({ tax_type: "VAT" }, null),
+    { ok: false, code: "IDEMPOTENCY_KEY_INVALID" },
+  );
+  assert.deepEqual(
+    parseUpdatePartnerTaxTypeBody({ tax_type: "VAT", idempotency_key: IDEM_1 }, "bad-uuid"),
+    { ok: false, code: "IDEMPOTENCY_KEY_INVALID" },
+  );
+
+  const fpVat = computeUpdatePartnerTaxTypeFingerprint({
+    partner_kind: "VENDOR",
+    partner_id: "VND_ALPHA",
+    tax_type: "VAT",
+    reason: "Hóa đơn GTGT",
+  });
+  const fpTncn = computeUpdatePartnerTaxTypeFingerprint({
+    partner_kind: "VENDOR",
+    partner_id: "VND_ALPHA",
+    tax_type: "TNCN",
+    reason: "Hóa đơn GTGT",
+  });
+  assert.notEqual(fpVat, fpTncn);
+
+  const taxResp = projectUpdatePartnerTaxTypeResponse({
+    authorization_date: "2026-10-24",
+    partner_kind: "COLLABORATOR",
+    partner_id: "CTV_001",
+    vendor_id: "CTV_001",
+    display_name: "Nguyễn Văn CTV",
+    active: true,
+    previous_tax_type: null,
+    tax_type: "TNCN",
+    changed: true,
+    replayed: false,
+  });
+  assert.ok(taxResp);
+  assert.equal(taxResp.tax_type, "TNCN");
+  assert.equal(
+    projectUpdatePartnerTaxTypeResponse({
+      authorization_date: "2026-10-24",
+      partner_kind: "COLLABORATOR",
+      partner_id: "CTV_001",
+      vendor_id: "CTV_001",
+      display_name: "Nguyễn Văn CTV",
+      active: true,
+      previous_tax_type: null,
+      tax_type: "BAD",
+      changed: true,
+      replayed: false,
+    }),
+    null,
+  );
 });

@@ -19,6 +19,7 @@ import {
 import {
   classifyPartnerCatalogError,
   type PartnerCatalogErrorKind,
+  type PartnerTaxType,
 } from "./vendor-catalog-contract.ts";
 
 type Rpc = (name: string, args: Record<string, unknown>) => Promise<{
@@ -53,6 +54,7 @@ export type CollaboratorCatalogRepository = {
       display_name: string;
       address?: string | null;
       phone?: string | null;
+      tax_type?: PartnerTaxType | null;
       reason: string | null;
       idempotency_key: string;
     },
@@ -64,6 +66,7 @@ export type CollaboratorCatalogRepository = {
       display_name: string;
       address?: string | null;
       phone?: string | null;
+      tax_type?: PartnerTaxType | null;
       reason: string | null;
       idempotency_key: string;
     },
@@ -163,6 +166,7 @@ export function createCollaboratorCatalogRepository(rpc?: Rpc): CollaboratorCata
           p_idempotency_key: input.idempotency_key,
           p_address: input.address ?? null,
           p_phone: input.phone ?? null,
+          p_tax_type: input.tax_type ?? null,
         },
         collaboratorCatalogMutation,
       );
@@ -180,6 +184,7 @@ export function createCollaboratorCatalogRepository(rpc?: Rpc): CollaboratorCata
           p_idempotency_key: input.idempotency_key,
           p_address: input.address ?? null,
           p_phone: input.phone ?? null,
+          p_tax_type: input.tax_type ?? null,
         },
         collaboratorCatalogMutation,
       );

@@ -26,7 +26,10 @@ import {
   type AdminCollaborator,
   type AdminCollaboratorList,
 } from "@/lib/direct-entry/collaborator-catalog-contract";
-import { isPartnerCodeConflictPayload } from "@/lib/direct-entry/vendor-catalog-contract";
+import {
+  isPartnerCodeConflictPayload,
+  type PartnerTaxType,
+} from "@/lib/direct-entry/vendor-catalog-contract";
 import type { PartnerConflictsReport } from "@/lib/partner/contract";
 
 type ListState =
@@ -46,6 +49,7 @@ type FormState = {
   displayName: string;
   address: string;
   phone: string;
+  taxType: "" | PartnerTaxType;
   reason: string;
 };
 
@@ -64,6 +68,7 @@ const EMPTY_FORM: FormState = {
   displayName: "",
   address: "",
   phone: "",
+  taxType: "",
   reason: "",
 };
 const button =
@@ -85,6 +90,20 @@ function ActiveBadge({ active }: { active: boolean }) {
       }
     >
       {active ? "Đang hoạt động" : "Ngừng hoạt động"}
+    </span>
+  );
+}
+
+function TaxTypeBadge({ taxType }: { taxType?: PartnerTaxType | null }) {
+  const cls =
+    taxType === "VAT"
+      ? "inline-flex whitespace-nowrap rounded-full border border-status-info-border bg-status-info-bg px-2.5 py-0.5 text-xs font-medium text-status-info-text"
+      : taxType === "TNCN"
+        ? "inline-flex whitespace-nowrap rounded-full border border-status-warning-border bg-status-warning-bg px-2.5 py-0.5 text-xs font-medium text-status-warning-text"
+        : "inline-flex whitespace-nowrap rounded-full border border-border bg-surface-muted px-2.5 py-0.5 text-xs font-medium text-muted";
+  return (
+    <span className={cls}>
+      {taxType === "VAT" ? "VAT" : taxType === "TNCN" ? "TNCN" : "Chưa phân loại"}
     </span>
   );
 }
@@ -187,6 +206,7 @@ export function CollaboratorCatalogManager() {
       displayName: collaborator.display_name,
       address: collaborator.address ?? "",
       phone: collaborator.phone ?? "",
+      taxType: collaborator.tax_type ?? "",
       reason: "",
     });
     setFormError(null);
@@ -348,6 +368,7 @@ export function CollaboratorCatalogManager() {
         displayName: form.displayName,
         address: form.address,
         phone: form.phone,
+        taxType: form.taxType || null,
         reason: form.reason,
         idempotencyKey,
       });
@@ -370,6 +391,7 @@ export function CollaboratorCatalogManager() {
         expectedVersion: dialog.collaborator.version,
         address: form.address,
         phone: form.phone,
+        taxType: form.taxType || null,
         reason: form.reason,
         idempotencyKey,
       });
@@ -569,6 +591,19 @@ export function CollaboratorCatalogManager() {
                 required={false}
                 onChange={(value) => changeForm("phone", value)}
               />
+              <label htmlFor="collaborator-tax-type" className="flex flex-col gap-1 text-sm font-medium">
+                Loại thuế
+                <select
+                  id="collaborator-tax-type"
+                  value={form.taxType}
+                  onChange={(event) => changeForm("taxType", event.target.value)}
+                  className="min-h-11 rounded-md border border-border bg-surface px-3 text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                >
+                  <option value="">Chưa phân loại</option>
+                  <option value="VAT">VAT</option>
+                  <option value="TNCN">TNCN</option>
+                </select>
+              </label>
               <ReasonField value={form.reason} onChange={(value) => changeForm("reason", value)} />
               {formError ? (
                 <p role="alert" className="text-sm text-red-700">
@@ -729,6 +764,9 @@ export function CollaboratorCatalogManager() {
                         Tên cộng tác viên
                       </th>
                       <th scope="col" className="px-3 py-3">
+                        Loại thuế
+                      </th>
+                      <th scope="col" className="px-3 py-3">
                         Địa chỉ / SĐT
                       </th>
                       <th scope="col" className="px-3 py-3">
@@ -760,6 +798,9 @@ export function CollaboratorCatalogManager() {
                           </td>
                           <td data-label="Tên cộng tác viên" className="px-3 py-3 font-medium">
                             {collaborator.display_name}
+                          </td>
+                          <td data-label="Loại thuế" className="px-3 py-3">
+                            <TaxTypeBadge taxType={collaborator.tax_type} />
                           </td>
                           <td data-label="Địa chỉ / SĐT" className="px-3 py-3 text-xs text-muted">
                             <div>{collaborator.address ?? "—"}</div>

@@ -112,12 +112,14 @@ test("create matches API request contract and validates optional address/phone c
     effectiveDate: "2032-02-29",
     address: "   ",
     phone: "",
+    taxType: "VAT",
     idempotencyKey: KEY,
   });
   assert.equal(withBlankContact.ok, true);
   if (withBlankContact.ok) {
     assert.equal(withBlankContact.body.address, null);
     assert.equal(withBlankContact.body.phone, null);
+    assert.equal(withBlankContact.body.tax_type, "VAT");
   }
 
   assert.equal(buildVendorCreateRequest({
@@ -174,14 +176,15 @@ test("update and set-active send exact expected-version, optional contact, reaso
   }
   const updateWithContact = buildVendorUpdateRequest({
     displayName: "Tên mới", expectedVersion: 4, address: " 50 Dong Khoi ",
-    phone: "0909888777", idempotencyKey: KEY,
+    phone: "0909888777", taxType: "TNCN", idempotencyKey: KEY,
   });
   assert.equal(updateWithContact.ok, true);
   if (updateWithContact.ok) {
     assert.deepEqual(Object.keys(updateWithContact.body).sort(),
-      ["address", "display_name", "expected_version", "idempotency_key", "phone", "reason"]);
+      ["address", "display_name", "expected_version", "idempotency_key", "phone", "reason", "tax_type"]);
     assert.equal(updateWithContact.body.address, "50 Dong Khoi");
     assert.equal(updateWithContact.body.phone, "0909888777");
+    assert.equal(updateWithContact.body.tax_type, "TNCN");
   }
   if (active.ok) {
     assert.deepEqual(Object.keys(active.body).sort(),

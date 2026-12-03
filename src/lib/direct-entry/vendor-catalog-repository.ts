@@ -21,6 +21,7 @@ import type {
   AdminVendorList,
   AdminVendorMutation,
   PartnerCatalogErrorKind,
+  PartnerTaxType,
 } from "./vendor-catalog-contract.ts";
 
 type Rpc = (name: string, args: Record<string, unknown>) => Promise<{
@@ -43,12 +44,12 @@ export type VendorCatalogRepository = {
   getVendor(input: AdminActorRef & { vendor_id: string }): Promise<VendorCatalogOutcome<AdminVendor>>;
   createVendor(input: AdminActorRef & {
     expected_version: 0; vendor_id: string; display_name: string; valid_from: string;
-    address?: string | null; phone?: string | null;
+    address?: string | null; phone?: string | null; tax_type?: PartnerTaxType | null;
     reason: string | null; idempotency_key: string;
   }): Promise<VendorCatalogOutcome<AdminVendorCreateResult>>;
   updateVendor(input: AdminActorRef & {
     vendor_id: string; expected_version: number; display_name: string;
-    address?: string | null; phone?: string | null;
+    address?: string | null; phone?: string | null; tax_type?: PartnerTaxType | null;
     reason: string | null; idempotency_key: string;
   }): Promise<VendorCatalogOutcome<AdminVendorMutation>>;
   setVendorActive(input: AdminActorRef & {
@@ -134,6 +135,7 @@ export function createVendorCatalogRepository(rpc?: Rpc): VendorCatalogRepositor
         p_idempotency_key: input.idempotency_key,
         p_address: input.address ?? null,
         p_phone: input.phone ?? null,
+        p_tax_type: input.tax_type ?? null,
       }, vendorCatalogCreateResult);
     },
     updateVendor(input) {
@@ -147,6 +149,7 @@ export function createVendorCatalogRepository(rpc?: Rpc): VendorCatalogRepositor
         p_idempotency_key: input.idempotency_key,
         p_address: input.address ?? null,
         p_phone: input.phone ?? null,
+        p_tax_type: input.tax_type ?? null,
       }, vendorCatalogMutation);
     },
     setVendorActive(input) {

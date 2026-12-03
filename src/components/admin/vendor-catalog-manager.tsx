@@ -17,6 +17,7 @@ import {
   isPartnerCodeConflictPayload,
   type AdminVendor,
   type AdminVendorList,
+  type PartnerTaxType,
 } from "@/lib/direct-entry/vendor-catalog-contract";
 import type { PartnerConflictsReport } from "@/lib/partner/contract";
 import {
@@ -48,6 +49,7 @@ type FormState = {
   displayName: string;
   address: string;
   phone: string;
+  taxType: "" | PartnerTaxType;
   validFrom: string;
   reason: string;
 };
@@ -66,6 +68,7 @@ const EMPTY_FORM: FormState = {
   displayName: "",
   address: "",
   phone: "",
+  taxType: "",
   validFrom: "",
   reason: "",
 };
@@ -75,6 +78,16 @@ const button = "inline-flex min-h-10 items-center justify-center rounded-md bord
 const primaryButton = "inline-flex min-h-10 items-center justify-center rounded-md bg-primary " +
   "px-4 text-sm font-medium text-on-primary focus-visible:outline-none " +
   "focus-visible:ring-2 focus-visible:ring-ring/40 disabled:cursor-not-allowed disabled:opacity-50";
+
+function TaxTypeBadge({ taxType }: { taxType?: PartnerTaxType | null }) {
+  const cls =
+    taxType === "VAT"
+      ? "inline-flex whitespace-nowrap rounded-full border border-status-info-border bg-status-info-bg px-2.5 py-0.5 text-xs font-medium text-status-info-text"
+      : taxType === "TNCN"
+        ? "inline-flex whitespace-nowrap rounded-full border border-status-warning-border bg-status-warning-bg px-2.5 py-0.5 text-xs font-medium text-status-warning-text"
+        : "inline-flex whitespace-nowrap rounded-full border border-border bg-surface-muted px-2.5 py-0.5 text-xs font-medium text-muted";
+  return <span className={cls}>{taxType === "VAT" ? "VAT" : taxType === "TNCN" ? "TNCN" : "Chưa phân loại"}</span>;
+}
 
 function ActiveBadge({ active }: { active: boolean }) {
   return (
@@ -182,6 +195,7 @@ export function VendorCatalogManager() {
       displayName: vendor.display_name,
       address: vendor.address ?? "",
       phone: vendor.phone ?? "",
+      taxType: vendor.tax_type ?? "",
       validFrom: "",
       reason: "",
     });
@@ -332,6 +346,7 @@ export function VendorCatalogManager() {
         effectiveDate: form.validFrom,
         address: form.address,
         phone: form.phone,
+        taxType: form.taxType || null,
         reason: form.reason,
         idempotencyKey,
       });
@@ -349,6 +364,7 @@ export function VendorCatalogManager() {
         expectedVersion: dialog.vendor.version,
         address: form.address,
         phone: form.phone,
+        taxType: form.taxType || null,
         reason: form.reason,
         idempotencyKey,
       });
@@ -472,6 +488,16 @@ export function VendorCatalogManager() {
                 maxLength={500} required={false} onChange={(value) => changeForm("address", value)} />
               <Field id="vendor-phone" label="Số điện thoại (không bắt buộc)" type="tel" value={form.phone}
                 maxLength={32} required={false} onChange={(value) => changeForm("phone", value)} />
+              <label htmlFor="vendor-tax-type" className="flex flex-col gap-1 text-sm font-medium">
+                Loại thuế
+                <select id="vendor-tax-type" value={form.taxType}
+                  onChange={(event) => changeForm("taxType", event.target.value)}
+                  className="min-h-11 rounded-md border border-border bg-surface px-3 text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40">
+                  <option value="">Chưa phân loại</option>
+                  <option value="VAT">VAT</option>
+                  <option value="TNCN">TNCN</option>
+                </select>
+              </label>
               {dialog?.kind === "create" ? (
                 <Field id="vendor-valid-from" label="Ngày hiệu lực" type="date"
                   value={form.validFrom} maxLength={10} required
@@ -567,6 +593,7 @@ export function VendorCatalogManager() {
                   <tr>
                     <th scope="col" className="px-3 py-3">Mã nhà cung cấp</th>
                     <th scope="col" className="px-3 py-3">Tên nhà cung cấp</th>
+                    <th scope="col" className="px-3 py-3">Loại thuế</th>
                     <th scope="col" className="px-3 py-3">Địa chỉ / SĐT</th>
                     <th scope="col" className="px-3 py-3">Trạng thái</th>
                     <th scope="col" className="px-3 py-3">Tài khoản đối tác</th>
@@ -581,6 +608,7 @@ export function VendorCatalogManager() {
                       <tr key={vendor.vendor_id} className="border-b border-border/70 last:border-0 hover:bg-surface-hover">
                         <td data-card-header="true" className="px-3 py-3 font-mono text-xs">{vendor.vendor_id}</td>
                         <td data-label="Tên nhà cung cấp" className="px-3 py-3 font-medium">{vendor.display_name}</td>
+                        <td data-label="Loại thuế" className="px-3 py-3"><TaxTypeBadge taxType={vendor.tax_type} /></td>
                         <td data-label="Địa chỉ / SĐT" className="px-3 py-3 text-xs text-muted">
                           <div>{vendor.address ?? "—"}</div>
                           <div className="font-mono">{vendor.phone ?? "—"}</div>

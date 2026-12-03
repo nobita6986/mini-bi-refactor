@@ -666,6 +666,70 @@ export const REPORTING_OVERVIEW_API_MIGRATION_NAME =
   "20261202160000_reporting_overview_api_rpc.sql";
 export const REPORTING_OVERVIEW_API_RPC_SIGNATURE =
   "public.direct_entry_reporting_overview(uuid, uuid, date, date, text)";
+export const FINANCE_V2_SCHEMA_MIGRATION_NAME =
+  "20261203120000_finance_v2_schema_tax_periods_ctv.sql";
+export const FINANCE_V2_RPCS_MIGRATION_NAME =
+  "20261203120100_finance_v2_rpcs_ctv_periods_overdue.sql";
+export const FINANCE_V2_RETIRED_RPC_SIGNATURES = Object.freeze([
+  "public.vendor_finance_preview_opening_batch(uuid, uuid, text, text, date, jsonb)",
+  "public.vendor_finance_apply_opening_batch(uuid, uuid, text, text, date, jsonb, text, uuid, text)",
+  "public.direct_entry_create_vendor(uuid, uuid, integer, text, text, date, text, text, text, text)",
+  "public.direct_entry_update_vendor(uuid, uuid, text, integer, text, text, text, text, text)",
+  "public.direct_entry_create_collaborator(uuid, uuid, integer, text, text, text, text, text, text)",
+  "public.direct_entry_update_collaborator(uuid, uuid, text, integer, text, text, text, text, text)",
+  "public.vendor_finance_list_vendors(uuid, uuid, text, text, text, text, uuid, text, text, integer, integer)",
+  "public.vendor_finance_export_vendors(uuid, uuid, text, text, text, text, uuid, text, text)",
+  "public.vendor_finance_get_vendor(uuid, uuid, text, text, uuid, text, text)",
+  "public.vendor_finance_list_vendor_entries(uuid, uuid, text, bigint, text, integer, text, uuid, text, text, text)",
+  "public.vendor_finance_list_vendor_reconciliations(uuid, uuid, text, integer, integer, text, uuid, text, text)",
+  "public.vendor_finance_list_shared_advance_movements(uuid, uuid, text, bigint, text, integer)",
+  "public.vendor_finance_get_monthly_report(uuid, uuid, text, text, uuid, text, text)",
+  "public.vendor_finance_record_entry(uuid, uuid, text, text, text, text, text, date, text, uuid, text)",
+  "public.vendor_finance_record_payment_with_offset(uuid, uuid, text, text, text, text, text, date, text, uuid, text)",
+  "public.vendor_finance_fund_shared_advance(uuid, uuid, text, text, date, text, uuid, text)",
+  "public.vendor_finance_record_vendor_refund(uuid, uuid, text, text, date, text, uuid, text)",
+  "public.vendor_finance_apply_shared_advance_offset(uuid, uuid, text, text, text, text, date, text, uuid, text)",
+  "public.vendor_finance_create_reconciliation(uuid, uuid, text, text, uuid, text, date, text, text, uuid, text)",
+  "public.vendor_finance_classify_unclassified_subledger(uuid, uuid, text, text, uuid, text, text, uuid, text)",
+  "public.partner_vendor_finance_list_transactions(uuid, uuid, text, text, text, text, integer, integer)",
+  "public.partner_vendor_finance_monthly_report(uuid, uuid, text, text, text)",
+]);
+export const FINANCE_V2_ADDED_RPC_SIGNATURES = Object.freeze([
+  "public.direct_entry_create_vendor(uuid, uuid, integer, text, text, date, text, text, text, text, text)",
+  "public.direct_entry_update_vendor(uuid, uuid, text, integer, text, text, text, text, text, text)",
+  "public.direct_entry_create_collaborator(uuid, uuid, integer, text, text, text, text, text, text, text)",
+  "public.direct_entry_update_collaborator(uuid, uuid, text, integer, text, text, text, text, text, text)",
+  "public.finance_list_accounting_periods(uuid, uuid, text)",
+  "public.finance_create_accounting_period(uuid, uuid, text, text, date, date, uuid, text)",
+  "public.finance_close_accounting_period(uuid, uuid, uuid, integer, text, uuid, text)",
+  "public.finance_reopen_accounting_period(uuid, uuid, uuid, integer, text, uuid, text)",
+  "public.vendor_finance_list_vendors(uuid, uuid, text, text, text, text, uuid, text, text, integer, integer, text, text, text, boolean)",
+  "public.vendor_finance_export_vendors(uuid, uuid, text, text, text, text, uuid, text, text, text, text, boolean)",
+  "public.vendor_finance_get_vendor(uuid, uuid, text, text, uuid, text, text, text, text)",
+  "public.vendor_finance_list_vendor_entries(uuid, uuid, text, bigint, text, integer, text, uuid, text, text, text, text, text, uuid, date, date, text)",
+  "public.vendor_finance_list_vendor_reconciliations(uuid, uuid, text, integer, integer, text, uuid, text, text, text, text)",
+  "public.vendor_finance_list_shared_advance_movements(uuid, uuid, text, bigint, text, integer, text, text)",
+  "public.vendor_finance_get_monthly_report(uuid, uuid, text, text, uuid, text, text, text, text, text, uuid, date, date, text)",
+  "public.vendor_finance_record_entry(uuid, uuid, text, text, text, text, text, date, text, uuid, text, text, text, date, text)",
+  "public.vendor_finance_record_payment_with_offset(uuid, uuid, text, text, text, text, text, date, text, uuid, text, text, text, text)",
+  "public.vendor_finance_fund_shared_advance(uuid, uuid, text, text, date, text, uuid, text, text, text)",
+  "public.vendor_finance_record_vendor_refund(uuid, uuid, text, text, date, text, uuid, text, text, text)",
+  "public.vendor_finance_apply_shared_advance_offset(uuid, uuid, text, text, text, text, date, text, uuid, text, text, text, text)",
+  "public.vendor_finance_create_reconciliation(uuid, uuid, text, text, uuid, text, date, text, text, uuid, text, text, text)",
+  "public.vendor_finance_classify_unclassified_subledger(uuid, uuid, text, text, uuid, text, text, uuid, text, text, text)",
+  "public.partner_vendor_finance_list_transactions(uuid, uuid, text, text, text, text, integer, integer, uuid, date, date, text)",
+  "public.partner_vendor_finance_monthly_report(uuid, uuid, text, text, text, uuid, date, date)",
+]);
+export const FINANCE_V2_UAT_FIX_MIGRATION_NAME =
+  "20261203210000_finance_v2_has_entries_and_tax_rpc.sql";
+export const FINANCE_V2_UAT_FIX_RETIRED_RPC_SIGNATURES = Object.freeze([
+  "public.vendor_finance_export_vendors(uuid, uuid, text, text, text, text, uuid, text, text, text, text, boolean)",
+]);
+export const FINANCE_V2_UAT_FIX_ADDED_RPC_SIGNATURES = Object.freeze([
+  "public.vendor_finance_export_vendors(uuid, uuid, text, text, text, text, uuid, text, text, text, text, boolean, text)",
+  "public.vendor_finance_update_partner_tax_type(uuid, uuid, text, text, text, text, uuid, text)",
+]);
+
 export const WORKER_ATTENDANCE_RECONCILIATION_REPORT_MIGRATION_NAME =
   "20261203150000_worker_attendance_reconciliation_report.sql";
 export const WORKER_ATTENDANCE_RECONCILIATION_REPORT_RPC_SIGNATURES = Object.freeze([
@@ -735,7 +799,7 @@ export const F1_WORK_REPORTS_SERVICE_RPC_SIGNATURES = Object.freeze([
   "public.work_report_submit(uuid, uuid, uuid, jsonb, integer, text)",
 ]);
 export const S0_T1_C_TARGET_ROUTINE_PATTERN =
-  "^(direct_entry_|worker_edit_history_|worker_account_|worker_portal_|worker_attendance_|work_report_|attendance_|org_department_|vendor_finance_|leave_management_|salary_advance_|hrp_sync_|ai_report_|ai_provider_config_|recruitment_|administrative_province_|industrial_park_|hr_bulletin_|partner_|(expand|replace|reject|upsert)_daily_recruitment|record_recruitment_source_failure_|set_updated_at$)";
+  "^(direct_entry_|worker_edit_history_|worker_account_|worker_portal_|worker_attendance_|work_report_|attendance_|org_department_|finance_|vendor_finance_|leave_management_|salary_advance_|hrp_sync_|ai_report_|ai_provider_config_|recruitment_|administrative_province_|industrial_park_|hr_bulletin_|partner_|(expand|replace|reject|upsert)_daily_recruitment|record_recruitment_source_failure_|set_updated_at$)";
 
 export function migrationChecksum(text) {
   // Git may materialize SQL files as CRLF on Windows even though the same
@@ -1060,6 +1124,8 @@ export function buildS0T1CAppliedFlags(appliedMapOrSet) {
       WORKER_PORTAL_QUICK_APPLY_CONTACT_MIGRATION_NAME,
     ),
     reportingOverviewApiApplied: has(REPORTING_OVERVIEW_API_MIGRATION_NAME),
+    financeV2RpcsApplied: has(FINANCE_V2_RPCS_MIGRATION_NAME),
+    financeV2UatFixApplied: has(FINANCE_V2_UAT_FIX_MIGRATION_NAME),
     workerAttendanceReconciliationReportApplied: has(
       WORKER_ATTENDANCE_RECONCILIATION_REPORT_MIGRATION_NAME,
     ),
@@ -1158,6 +1224,8 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
     workerDirectoryAccountActionsApplied = false,
     workerPortalQuickApplyContactApplied = false,
     reportingOverviewApiApplied = false,
+    financeV2RpcsApplied = false,
+    financeV2UatFixApplied = false,
     workerAttendanceReconciliationReportApplied = false,
     workerAttendanceMidShiftTransferApplied = false,
   } = flags ?? {};
@@ -1350,6 +1418,8 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
       ? [WORKER_PORTAL_QUICK_APPLY_CONTACT_RPC_SIGNATURE]
       : []),
     ...(reportingOverviewApiApplied ? [REPORTING_OVERVIEW_API_RPC_SIGNATURE] : []),
+    ...(financeV2RpcsApplied ? FINANCE_V2_ADDED_RPC_SIGNATURES : []),
+    ...(financeV2UatFixApplied ? FINANCE_V2_UAT_FIX_ADDED_RPC_SIGNATURES : []),
     ...(workerAttendanceReconciliationReportApplied
       ? WORKER_ATTENDANCE_RECONCILIATION_REPORT_RPC_SIGNATURES
       : []),
@@ -1372,6 +1442,16 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
       (sig) =>
         !retireVendorReferrerFlowApplied ||
         !VENDOR_REFERRER_ATTRIBUTION_RPC_SIGNATURES.includes(sig),
+    )
+    .filter(
+      (sig) =>
+        !financeV2RpcsApplied ||
+        !FINANCE_V2_RETIRED_RPC_SIGNATURES.includes(sig),
+    )
+    .filter(
+      (sig) =>
+        !financeV2UatFixApplied ||
+        !FINANCE_V2_UAT_FIX_RETIRED_RPC_SIGNATURES.includes(sig),
     );
 }
 
@@ -1452,7 +1532,7 @@ export async function verifyS0T1CSecurityPostconditions(
           join pg_catalog.pg_namespace n on n.oid = p.pronamespace
          where n.nspname = 'public'
            and p.prokind in ('f', 'p')
-           and p.proname ~ '^(direct_entry_|worker_edit_history_|attendance_|org_department_|vendor_finance_|leave_management_|salary_advance_|recruitment_location_|recruitment_post_|administrative_province_|industrial_park_|hrp_sync_|partner_|worker_account_|worker_portal_|worker_attendance_)'
+           and p.proname ~ '^(direct_entry_|worker_edit_history_|attendance_|org_department_|finance_|vendor_finance_|leave_management_|salary_advance_|recruitment_location_|recruitment_post_|administrative_province_|industrial_park_|hrp_sync_|partner_|worker_account_|worker_portal_|worker_attendance_)'
            and p.prosecdef
            and not coalesce(
              'search_path=pg_catalog, public' = any(p.proconfig)

@@ -4,9 +4,9 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import {
+  AlertTriangle,
   ArrowLeft,
   Eye,
-  FileSpreadsheet,
   ImagePlus,
   Layers,
   Plus,
@@ -42,6 +42,7 @@ import type {
   VendorFinanceEvidenceSummary,
   VendorFinanceEvidenceTargetKind,
   VendorFinanceLedgerScope,
+  VendorFinancePartnerKind,
   VendorFinanceReconciliationProjection,
   VendorFinanceReconciliationsPageResponse,
   VendorFinanceSharedAdvanceMovementProjection,
@@ -57,8 +58,12 @@ import {
   classifyVendorFinanceError,
   CONTRACT_TYPE_BADGE_TONES,
   CONTRACT_TYPE_LABELS_VI,
+  DUE_STATUS_FILTER_LABELS_VI,
   ENTRY_TYPE_LABELS_VI,
+  formatDueStatusPresentation,
+  formatPartnerKindLabelVi,
   formatSignedVndDelta,
+  formatTaxTypeLabelVi,
   formatTimestampVi,
   formatVendorBalancePresentation,
   formatVietnamDateLabel,
@@ -66,6 +71,7 @@ import {
   isCanonicalUiProjectId,
   isUuidString,
   mergeUniqueSharedAdvanceMovements,
+  normalizeUiPartnerKindInput,
   parseVendorDetailEnvelope,
   parseVendorEntriesPageEnvelope,
   parseVendorFinanceContextEnvelope,
@@ -74,12 +80,19 @@ import {
   SHARED_ADVANCE_MOVEMENT_TYPE_LABELS_VI,
   shouldCommitSharedAdvanceLoadMore,
   VFIN_UI_CONTRACT_TYPES,
+  VFIN_UI_DUE_STATUS_FILTERS,
   VFIN_UI_ENTRY_TYPES,
   VFIN_UI_REDACTED_FIELD_LABEL_VI,
   VFIN_UI_REFERENCE_TOTAL_LABEL_VI,
   VFIN_UI_SHARED_ADVANCE_MOVEMENT_TYPES,
   type DialogRecordVendorFinanceEntryType,
+  type VendorFinanceDueStatusFilter,
 } from "@/lib/vendor-finance/ui-model";
+
+import {
+  FinancePeriodFilterControls,
+  type FinancePeriodFilterSelection,
+} from "./finance-accounting-periods-controls";
 
 import {
   ClassifyVendorSubLedgerDialog,
@@ -146,17 +159,24 @@ function subLedgerKey(sub: VendorFinanceDetailSubLedger): string {
 
 export function VendorFinanceDetailView({
   vendorId,
+  initialPartnerKind = "VENDOR",
   initialCanRecord = false,
   initialCanReconcile = false,
   initialCanManageProjectAssignments = false,
 }: {
   vendorId: string;
+  initialPartnerKind?: VendorFinancePartnerKind;
   initialCanRecord?: boolean;
   initialCanReconcile?: boolean;
   initialCanManageProjectAssignments?: boolean;
 }) {
   const searchParams = useSearchParams();
+  const partnerKind: VendorFinancePartnerKind =
+    normalizeUiPartnerKindInput(searchParams.get("partner_kind")) ??
+    normalizeUiPartnerKindInput(initialPartnerKind) ??
+    "VENDOR";
   const entryTypeFilterId = useId();
+  const dueStatusFilterId = useId();
   const movementTypeFilterId = useId();
   const ledgerTabId = useId();
   const recTabId = useId();
@@ -174,17 +194,19 @@ export function VendorFinanceDetailView({
   const [activeTab, setActiveTab] = useState<DetailTab>("ledger");
   const [refreshNonce, setRefreshNonce] = useState(0);
 
-  // Context options (recordable projects + linked vendors)
+  // Context options (recordable projects + linked partners + accounting periods)
   const [contextData, setContextData] =
     useState<VendorFinanceActorContextOptionsResponse | null>(null);
 
-  // Vendor detail summary state
+  // Vendor / CTV detail summary state
   const [detail, setDetail] = useState<VendorFinanceVendorDetailResponse | null>(null);
   const [detailLoading, setDetailLoading] = useState(true);
   const [detailError, setDetailError] = useState<string | null>(null);
 
   // Keyset-paginated ledger state
   const [entryTypeFilter, setEntryTypeFilter] = useState<VendorFinanceEntryType | "">("");
+  const [dueStatusFilter, setDueStatusFilter] = useState<VendorFinanceDueStatusFilter>("all");
+  const [periodFilter, setPeriodFilter] = useState<FinancePeriodFilterSelection>({ mode: "all" });
   const [entries, setEntries] = useState<VendorFinanceEntryProjection[]>([]);
   const [nextCursor, setNextCursor] = useState<string | null>(null);
   const [hasMoreEntries, setHasMoreEntries] = useState(false);
@@ -287,6 +309,7 @@ export function VendorFinanceDetailView({
       try {
         const res = await fetch(
           buildVendorDetailUrl(vendorId, {
+            partner_kind: partnerKind,
             ledger_scope: scopeFilter.ledgerScope,
             project_id: scopeFilter.projectId,
             accountant_ref: scopeFilter.accountantRef,
@@ -330,9 +353,9 @@ export function VendorFinanceDetailView({
       cancelled = true;
       controller.abort();
     };
-  }, [vendorId, scopeFilter, refreshNonce]);
+  }, [vendorId, partnerKind, scopeFilter, refreshNonce]);
 
-  // 2. Load First Page of Ledger Entries (strictly bound to current scopeFilter)
+  // 2. Load First Page of Ledger Entries (strictly bound to current scopeFilter & periodFilter)
   useEffect(() => {
     let cancelled = false;
     entriesRequestGenRef.current += 1;
@@ -350,7 +373,13 @@ export function VendorFinanceDetailView({
 
       try {
         const url = buildVendorEntriesUrl(vendorId, {
+          partner_kind: partnerKind,
           entry_type: entryTypeFilter || null,
+          due_status: dueStatusFilter !== "all" ? dueStatusFilter : null,
+          month: periodFilter.mode === "month" ? periodFilter.month : null,
+          period_id: periodFilter.mode === "period" ? periodFilter.period_id : null,
+          from_date: periodFilter.mode === "custom" ? periodFilter.from_date : null,
+          to_date: periodFilter.mode === "custom" ? periodFilter.to_date : null,
           page_size: ENTRIES_PAGE_SIZE,
           ledger_scope: scopeFilter.ledgerScope,
           project_id: scopeFilter.projectId,
@@ -402,7 +431,7 @@ export function VendorFinanceDetailView({
       controller.abort();
       entriesLoadMoreAbortRef.current?.abort();
     };
-  }, [vendorId, scopeFilter, entryTypeFilter, refreshNonce]);
+  }, [vendorId, partnerKind, scopeFilter, entryTypeFilter, dueStatusFilter, periodFilter, refreshNonce]);
 
   // 3. Load Reconciliations Page (strictly bound to current scopeFilter)
   useEffect(() => {
@@ -417,6 +446,7 @@ export function VendorFinanceDetailView({
 
       try {
         const url = buildVendorReconciliationsUrl(vendorId, {
+          partner_kind: partnerKind,
           page: recPage,
           page_size: RECONCILIATIONS_PAGE_SIZE,
           ledger_scope: scopeFilter.ledgerScope,
@@ -462,7 +492,7 @@ export function VendorFinanceDetailView({
       cancelled = true;
       controller.abort();
     };
-  }, [vendorId, scopeFilter, recPage, refreshNonce]);
+  }, [vendorId, partnerKind, scopeFilter, recPage, refreshNonce]);
 
   const canViewSharedAdvance =
     detail !== null &&
@@ -502,6 +532,7 @@ export function VendorFinanceDetailView({
 
       try {
         const url = buildVendorSharedAdvancesUrl(vendorId, {
+          partner_kind: partnerKind,
           movement_type: movementTypeFilter || null,
           page_size: SHARED_ADVANCES_PAGE_SIZE,
         });
@@ -550,7 +581,7 @@ export function VendorFinanceDetailView({
       controller.abort();
       sharedLoadMoreAbortRef.current?.abort();
     };
-  }, [vendorId, canViewSharedAdvance, movementTypeFilter, refreshNonce]);
+  }, [vendorId, partnerKind, canViewSharedAdvance, movementTypeFilter, refreshNonce]);
 
   const handleLoadMoreEntries = async () => {
     if (!nextCursor || entriesLoading || loadingMoreEntries) return;
@@ -565,8 +596,14 @@ export function VendorFinanceDetailView({
 
     try {
       const url = buildVendorEntriesUrl(requestVendorId, {
+        partner_kind: partnerKind,
         cursor: nextCursor,
         entry_type: entryTypeFilter || null,
+        due_status: dueStatusFilter !== "all" ? dueStatusFilter : null,
+        month: periodFilter.mode === "month" ? periodFilter.month : null,
+        period_id: periodFilter.mode === "period" ? periodFilter.period_id : null,
+        from_date: periodFilter.mode === "custom" ? periodFilter.from_date : null,
+        to_date: periodFilter.mode === "custom" ? periodFilter.to_date : null,
         page_size: ENTRIES_PAGE_SIZE,
         ledger_scope: scopeFilter.ledgerScope,
         project_id: scopeFilter.projectId,
@@ -648,6 +685,7 @@ export function VendorFinanceDetailView({
 
     try {
       const url = buildVendorSharedAdvancesUrl(requestVendorId, {
+        partner_kind: partnerKind,
         cursor: sharedNextCursor,
         movement_type: movementTypeFilter || null,
         page_size: SHARED_ADVANCES_PAGE_SIZE,
@@ -805,9 +843,17 @@ export function VendorFinanceDetailView({
         )),
   );
 
-  const vendorIsActive = (contextData?.vendors ?? []).some(
-    (item) => item.vendor_id === vendorId && item.active,
-  );
+  const effectivePartnerKind: VendorFinancePartnerKind =
+    detail?.vendor.partner_kind ?? partnerKind;
+  const partnerKindLabel = formatPartnerKindLabelVi(effectivePartnerKind);
+
+  const vendorIsActive =
+    detail?.vendor.active ??
+    (effectivePartnerKind === "COLLABORATOR"
+      ? (contextData?.collaborators ?? []).some(
+          (item) => item.collaborator_id === vendorId && item.active,
+        )
+      : (contextData?.vendors ?? []).some((item) => item.vendor_id === vendorId && item.active));
 
   // Include active combinations and existing books that are limited to settlement adjustments.
   const recordableProjectsForVendor = (contextData?.projects ?? []).filter(
@@ -835,18 +881,6 @@ export function VendorFinanceDetailView({
     (s) => s.ledger_scope === "PROJECT_ACCOUNTANT" && s.can_reconcile && s.project_id !== null,
   );
 
-  const openingTargetSubLedger =
-    selectedSubLedger?.eligible_for_opening && selectedSubLedger.project_id
-      ? selectedSubLedger
-      : subLedgers.find((s) => s.eligible_for_opening && s.project_id) ?? null;
-  const openingTargetProjectId = openingTargetSubLedger?.project_id ?? null;
-  const openingTargetContractType =
-    openingTargetSubLedger &&
-    (openingTargetSubLedger.contract_type === "SEASONAL" ||
-      openingTargetSubLedger.contract_type === "OFFICIAL")
-      ? openingTargetSubLedger.contract_type
-      : null;
-
   const balancePresentation = vendor
     ? formatVendorBalancePresentation({
         current_balance_minor: vendor.current_balance_minor,
@@ -867,24 +901,36 @@ export function VendorFinanceDetailView({
           className="inline-flex min-h-11 sm:min-h-8 items-center gap-1.5 text-xs font-medium text-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 rounded"
         >
           <ArrowLeft className="h-3.5 w-3.5" aria-hidden />
-          Danh sách tài chính Vendor
+          Danh sách công nợ Vendor / CTV
         </Link>
         {canManageProjectAssignments ? (
           <Link
             href="/finance/project-assignments"
             className="text-xs font-medium text-primary hover:underline"
           >
-            Quản lý phân công dự án & liên kết Vendor →
+            Quản lý phân công dự án & liên kết Vendor / CTV →
           </Link>
         ) : null}
       </div>
 
       <PageHeader
-        title={vendor ? vendor.display_name : "Chi tiết tài chính Vendor"}
+        title={vendor ? vendor.display_name : `Chi tiết công nợ ${partnerKindLabel}`}
         badge={
           <div className="flex flex-wrap items-center gap-2">
+            <StatusBadge
+              tone={effectivePartnerKind === "COLLABORATOR" ? "info" : "primary"}
+              dataTestId="vfin-detail-partner-kind-badge"
+            >
+              {partnerKindLabel}
+            </StatusBadge>
+            <StatusBadge
+              tone={vendor?.tax_type ? "neutral" : "warning"}
+              dataTestId="vfin-detail-tax-type-badge"
+            >
+              {formatTaxTypeLabelVi(vendor?.tax_type ?? null)}
+            </StatusBadge>
             <span className="inline-flex items-center rounded-md border border-border bg-surface-muted px-2 py-0.5 font-mono text-xs text-muted">
-              Mã Vendor: {vendorId}
+              Mã {partnerKindLabel}: {vendorId}
             </span>
             {vendor ? (
               <StatusBadge tone={vendor.active ? "success" : "neutral"} dot>
@@ -894,6 +940,14 @@ export function VendorFinanceDetailView({
             {balancePresentation ? (
               <StatusBadge tone={balancePresentation.tone}>
                 {balancePresentation.statusLabel}
+              </StatusBadge>
+            ) : null}
+            {vendor &&
+            (BigInt(vendor.overdue_payable_minor ?? "0") > BigInt(0) ||
+              (vendor.overdue_entry_count ?? 0) > 0) ? (
+              <StatusBadge tone="danger" dot dataTestId="vfin-detail-overdue-badge">
+                Quá hạn: {vendor.overdue_entry_count ?? 0} khoản ·{" "}
+                {formatVndMinor(vendor.overdue_payable_minor ?? "0")}
               </StatusBadge>
             ) : null}
             {!canRecord ? (
@@ -913,20 +967,6 @@ export function VendorFinanceDetailView({
               <RefreshCw className="h-4 w-4" aria-hidden />
               Làm mới
             </Button>
-
-            {vendor && vendor.eligible_for_opening && canRecord ? (
-              <Link
-                href={
-                  openingTargetProjectId
-                    ? `/finance/opening-balance?projectId=${encodeURIComponent(openingTargetProjectId)}&vendorId=${encodeURIComponent(vendor.vendor_id)}${openingTargetContractType ? `&contractType=${encodeURIComponent(openingTargetContractType)}` : ""}`
-                    : `/finance/opening-balance?vendorId=${encodeURIComponent(vendor.vendor_id)}`
-                }
-                className={buttonClasses({ variant: "soft", size: "md" })}
-              >
-                <FileSpreadsheet className="h-4 w-4" aria-hidden />
-                Khởi tạo đầu kỳ
-              </Link>
-            ) : null}
 
             {vendor && canReconcile ? (
               <Button
@@ -972,10 +1012,30 @@ export function VendorFinanceDetailView({
       ) : null}
 
       {vendor && !vendor.active ? (
-        <Alert tone="warning" title="Vendor đang ở trạng thái Ngừng hoạt động">
+        <Alert tone="warning" title={`${partnerKindLabel} đang ở trạng thái Ngừng hoạt động`}>
           <p>
-            Không phát sinh mới công nợ hoặc lương trên Vendor ngừng hoạt động; hệ thống chỉ mở các
+            Không phát sinh mới công nợ hoặc lương trên {partnerKindLabel} ngừng hoạt động; hệ thống chỉ mở các
             bút toán tất toán / điều chỉnh theo danh sách loại bút toán được máy chủ cấp phép.
+          </p>
+        </Alert>
+      ) : null}
+
+      {vendor &&
+      (BigInt(vendor.overdue_payable_minor ?? "0") > BigInt(0) ||
+        (vendor.overdue_entry_count ?? 0) > 0) ? (
+        <Alert
+          tone="error"
+          title={`Cảnh báo công nợ quá hạn (${vendor.overdue_entry_count ?? 0} khoản)`}
+        >
+          <p data-testid="vfin-detail-overdue-banner" className="flex flex-wrap items-center gap-1.5">
+            <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden />
+            <span>
+              Tổng dư công nợ quá hạn chưa thanh toán:{" "}
+              <strong className="font-mono tabular-nums">
+                {formatVndMinor(vendor.overdue_payable_minor ?? "0")}
+              </strong>
+              . Vui lòng lọc &ldquo;Quá hạn&rdquo; ở sổ cái bên dưới để ưu tiên xử lý.
+            </span>
           </p>
         </Alert>
       ) : null}
@@ -989,7 +1049,7 @@ export function VendorFinanceDetailView({
             <div className="space-y-1">
               <div className="flex flex-wrap items-center gap-2">
                 <p className="text-xs font-semibold uppercase tracking-wide text-muted">
-                  Số dư ứng dùng chung (Cấp Vendor)
+                  Số dư ứng dùng chung (Cấp {partnerKindLabel})
                 </p>
                 <StatusBadge tone="info">
                   {vendor.shared_advance_movement_count ?? 0} giao dịch sổ ứng
@@ -1002,7 +1062,7 @@ export function VendorFinanceDetailView({
                 {formatVndMinor(sharedAdvanceBalanceMinor)}
               </p>
               <p className="text-xs text-muted">
-                Số dư ứng dùng chung cấp Vendor độc lập với số dư phải trả của từng sổ dự án. Đã khấu trừ vào dự án lũy kế:{" "}
+                Số dư ứng dùng chung cấp {partnerKindLabel} độc lập với số dư phải trả của từng sổ dự án. Đã khấu trừ vào dự án lũy kế:{" "}
                 <strong className="whitespace-nowrap font-mono text-foreground">
                   {formatVndMinor(vendor.totals.advance_offset_recorded_minor)}
                 </strong>
@@ -1019,7 +1079,7 @@ export function VendorFinanceDetailView({
                   onClick={() => setFundAdvanceDialogOpen(true)}
                 >
                   <Plus className="h-4 w-4" aria-hidden />
-                  Ứng tiền cho Vendor
+                  Ứng tiền cho {partnerKindLabel}
                 </Button>
               ) : null}
 
@@ -1031,7 +1091,7 @@ export function VendorFinanceDetailView({
                   data-testid="vfin-open-vendor-refund-btn"
                   onClick={() => setRefundDialogOpen(true)}
                 >
-                  Vendor hoàn ứng
+                  {partnerKindLabel} hoàn ứng
                 </Button>
               ) : null}
 
@@ -1382,7 +1442,7 @@ export function VendorFinanceDetailView({
           }
           actions={
             (canRecord && allowedEntryTypes.length > 0) || canApplySharedAdvanceOffset ? (
-              <div className="flex flex-wrap items-center gap-1.5">
+              <div className="flex flex-wrap items-center gap-1.5 shrink-0">
                 {canRecord && allowedEntryTypes.includes("PAYMENT_RECORDED") ? (
                   <Button
                     variant="secondary"
@@ -1421,26 +1481,62 @@ export function VendorFinanceDetailView({
             ) : null
           }
         >
-          <div className="max-w-xs space-y-1.5">
-            <label
-              htmlFor={entryTypeFilterId}
-              className="block text-xs sm:text-sm font-semibold text-foreground"
-            >
-              Lọc theo loại bút toán
-            </label>
-            <select
-              id={entryTypeFilterId}
-              value={entryTypeFilter}
-              onChange={(e) => setEntryTypeFilter(e.target.value as VendorFinanceEntryType | "")}
-              className="min-h-11 sm:min-h-10 w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
-            >
-              <option value="">Tất cả loại bút toán</option>
-              {VFIN_UI_ENTRY_TYPES.map((type) => (
-                <option key={type} value={type}>
-                  {ENTRY_TYPE_LABELS_VI[type]}
-                </option>
-              ))}
-            </select>
+          <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-end">
+            <div className="min-w-0 space-y-1 sm:min-w-[11.5rem]">
+              <label
+                htmlFor={entryTypeFilterId}
+                className="block text-xs sm:text-sm font-semibold text-foreground"
+              >
+                Lọc theo loại bút toán
+              </label>
+              <select
+                id={entryTypeFilterId}
+                value={entryTypeFilter}
+                onChange={(e) => setEntryTypeFilter(e.target.value as VendorFinanceEntryType | "")}
+                className="min-h-10 w-full rounded-lg border border-border bg-surface px-3 py-1.5 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+              >
+                <option value="">Tất cả loại bút toán</option>
+                {VFIN_UI_ENTRY_TYPES.map((type) => (
+                  <option key={type} value={type}>
+                    {ENTRY_TYPE_LABELS_VI[type]}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="min-w-0 space-y-1 sm:min-w-[11.5rem]">
+              <label
+                htmlFor={dueStatusFilterId}
+                className="block text-xs sm:text-sm font-semibold text-foreground"
+              >
+                Trạng thái hạn thanh toán
+              </label>
+              <select
+                id={dueStatusFilterId}
+                data-testid="vfin-detail-due-status-filter"
+                value={dueStatusFilter}
+                onChange={(e) => setDueStatusFilter(e.target.value as VendorFinanceDueStatusFilter)}
+                className="min-h-10 w-full rounded-lg border border-border bg-surface px-3 py-1.5 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+              >
+                {VFIN_UI_DUE_STATUS_FILTERS.map((status) => (
+                  <option key={status} value={status}>
+                    {DUE_STATUS_FILTER_LABELS_VI[status]}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="min-w-0 max-w-full sm:w-auto">
+              <FinancePeriodFilterControls
+                periods={contextData?.periods ?? []}
+                selection={periodFilter}
+                todayIso={detail?.authorization_date ?? contextData?.authorization_date ?? ""}
+                allowAllOption
+                allowMonthOption
+                compact
+                onChange={setPeriodFilter}
+              />
+            </div>
           </div>
         </FilterToolbar>
 
@@ -1467,7 +1563,7 @@ export function VendorFinanceDetailView({
             </p>
             <p className="text-xs text-muted">
               {canRecord
-                ? "Bạn có thể khởi tạo số dư đầu kỳ cho sổ dự án (nếu chưa mở kỳ) hoặc ghi nhận khoản tiền mới."
+                ? "Bạn có thể ghi nhận công nợ, thanh toán hoặc dùng Điều chỉnh tăng / Điều chỉnh giảm để nhập số dư đầu kỳ cho sổ dự án."
                 : "Khi kế toán ghi nhận giao dịch vào sổ dự án, lịch sử sổ cái sẽ hiển thị tại đây."}
             </p>
           </Card>
@@ -1494,10 +1590,13 @@ export function VendorFinanceDetailView({
                     Chứng từ / Sổ dự án
                   </th>
                   <th scope="col" className={`${DATA_TABLE_TH_CLASS} !px-2.5 !py-2.5 whitespace-nowrap`}>
-                    Ngày hiệu lực
+                    Ngày hạch toán
                   </th>
                   <th scope="col" className={`${DATA_TABLE_TH_CLASS} !px-2.5 !py-2.5 !whitespace-normal`}>
                     Loại bút toán & Lý do
+                  </th>
+                  <th scope="col" className={`${DATA_TABLE_TH_CLASS} !px-2.5 !py-2.5 whitespace-nowrap`}>
+                    Hạn phải trả / Còn nợ
                   </th>
                   <th scope="col" className={`${DATA_TABLE_TH_CLASS} !px-2.5 !py-2.5 text-right whitespace-nowrap`}>
                     Biến động (VND)
@@ -1515,11 +1614,23 @@ export function VendorFinanceDetailView({
               </thead>
               <tbody>
                 {entries.map((entry) => {
-                  const isReversed = entry.reversed_by_entry_id !== null;
+                  const isReversed = entry.is_reversed_as_of ?? (entry.reversed_by_entry_id !== null);
                   const isReversal = entry.entry_type === "REVERSAL";
                   const recordedOnBehalf =
                     entry.responsible_accountant_display_name !== null &&
                     entry.created_by_display_name !== entry.responsible_accountant_display_name;
+                  const docHref =
+                    effectivePartnerKind === "COLLABORATOR"
+                      ? `/finance/documents/${encodeURIComponent(entry.entry_id)}?partner_kind=COLLABORATOR`
+                      : `/finance/documents/${encodeURIComponent(entry.entry_id)}`;
+                  const duePresentation =
+                    entry.due_status || entry.due_date
+                      ? formatDueStatusPresentation({
+                          due_status: entry.due_status ?? (entry.due_date ? "NO_DUE_DATE" : null),
+                          overdue_days: entry.overdue_days,
+                          due_date: entry.due_date,
+                        })
+                      : null;
 
                   return (
                     <tr key={entry.entry_id} className={DATA_TABLE_ROW_CLASS}>
@@ -1530,7 +1641,7 @@ export function VendorFinanceDetailView({
                         <div className="space-y-0.5">
                           <div className="flex flex-wrap items-center gap-1.5">
                             <Link
-                              href={`/finance/documents/${encodeURIComponent(entry.entry_id)}`}
+                              href={docHref}
                               className="font-mono text-xs sm:text-sm font-semibold text-primary hover:underline"
                             >
                               {entry.document_no}
@@ -1551,7 +1662,7 @@ export function VendorFinanceDetailView({
                         </div>
                       </td>
 
-                      <td data-label="Ngày hiệu lực" className={`${DATA_TABLE_TD_CLASS} !px-2.5 !py-2.5`}>
+                      <td data-label="Ngày hạch toán" className={`${DATA_TABLE_TD_CLASS} !px-2.5 !py-2.5`}>
                         <div className="space-y-0.5 text-xs">
                           <p className="font-mono font-medium text-foreground">
                             {formatVietnamDateLabel(entry.effective_date)}
@@ -1578,6 +1689,43 @@ export function VendorFinanceDetailView({
                             ) : null}
                           </div>
                           <p className="text-xs text-foreground break-words">{entry.reason}</p>
+                          {entry.reference_document_no ? (
+                            <p className="font-mono text-[11px] text-muted">
+                              Chứng từ tham chiếu: {entry.reference_document_no}
+                            </p>
+                          ) : null}
+                        </div>
+                      </td>
+
+                      <td data-label="Hạn phải trả / Còn nợ" className={`${DATA_TABLE_TD_CLASS} !px-2.5 !py-2.5`}>
+                        <div className="space-y-1 text-xs">
+                          {entry.due_date ? (
+                            <p className="font-mono text-foreground">
+                              Hạn: {formatVietnamDateLabel(entry.due_date)}
+                            </p>
+                          ) : null}
+                          {duePresentation ? (
+                            <div>
+                              <StatusBadge tone={duePresentation.tone}>
+                                {duePresentation.label}
+                              </StatusBadge>
+                            </div>
+                          ) : null}
+                          {entry.remaining_payable_minor !== null &&
+                          entry.remaining_payable_minor !== undefined ? (
+                            <p className="whitespace-nowrap font-mono text-[11px] text-muted tabular-nums">
+                              Còn phải trả:{" "}
+                              <strong className="text-foreground">
+                                {formatVndMinor(entry.remaining_payable_minor)}
+                              </strong>
+                            </p>
+                          ) : null}
+                          {!entry.due_date &&
+                          !duePresentation &&
+                          (entry.remaining_payable_minor === null ||
+                            entry.remaining_payable_minor === undefined) ? (
+                            <span className="text-muted">—</span>
+                          ) : null}
                         </div>
                       </td>
 
@@ -1625,7 +1773,7 @@ export function VendorFinanceDetailView({
                       >
                         <RowActionCluster>
                           <Link
-                            href={`/finance/documents/${encodeURIComponent(entry.entry_id)}`}
+                            href={docHref}
                             className={buttonClasses({ variant: "secondary", size: "sm" })}
                           >
                             <Printer className="h-3.5 w-3.5" aria-hidden />
@@ -2065,7 +2213,7 @@ export function VendorFinanceDetailView({
                       Chứng từ sổ ứng
                     </th>
                     <th scope="col" className={DATA_TABLE_TH_CLASS}>
-                      Ngày hiệu lực
+                      Ngày hạch toán
                     </th>
                     <th scope="col" className={DATA_TABLE_TH_CLASS}>
                       Loại giao dịch & Lý do
@@ -2105,7 +2253,7 @@ export function VendorFinanceDetailView({
                           </div>
                         </td>
 
-                        <td data-label="Ngày hiệu lực" className={DATA_TABLE_TD_CLASS}>
+                        <td data-label="Ngày hạch toán" className={DATA_TABLE_TD_CLASS}>
                           <div className="space-y-0.5 text-xs">
                             <p className="font-mono font-medium text-foreground">
                               {formatVietnamDateLabel(movement.effective_date)}
@@ -2154,7 +2302,11 @@ export function VendorFinanceDetailView({
                                 <p className="font-mono text-[11px] text-muted">
                                   Bút toán sổ:{" "}
                                   <Link
-                                    href={`/finance/documents/${encodeURIComponent(movement.project_entry_id)}`}
+                                    href={
+                                      effectivePartnerKind === "COLLABORATOR"
+                                        ? `/finance/documents/${encodeURIComponent(movement.project_entry_id)}?partner_kind=COLLABORATOR`
+                                        : `/finance/documents/${encodeURIComponent(movement.project_entry_id)}`
+                                    }
                                     className="text-primary hover:underline"
                                   >
                                     Xem chứng từ công nợ
@@ -2167,7 +2319,9 @@ export function VendorFinanceDetailView({
                               {VFIN_UI_REDACTED_FIELD_LABEL_VI}
                             </span>
                           ) : (
-                            <span className="text-xs text-muted">Cấp Vendor (Dùng chung)</span>
+                            <span className="text-xs text-muted">
+                              Cấp {partnerKindLabel} (Dùng chung)
+                            </span>
                           )}
                         </td>
 
@@ -2234,6 +2388,7 @@ export function VendorFinanceDetailView({
         <RecordVendorEntryDialog
           open={recordDialogOpen}
           onOpenChange={setRecordDialogOpen}
+          partnerKind={effectivePartnerKind}
           vendorId={vendor.vendor_id}
           vendorDisplayName={vendor.display_name}
           vendorActive={vendor.active}
@@ -2274,6 +2429,7 @@ export function VendorFinanceDetailView({
         <CreateVendorReconciliationDialog
           open={reconcileDialogOpen}
           onOpenChange={setReconcileDialogOpen}
+          partnerKind={effectivePartnerKind}
           vendorId={vendor.vendor_id}
           vendorDisplayName={vendor.display_name}
           reconcilableSubLedgers={reconcilableSubLedgers}
@@ -2293,6 +2449,7 @@ export function VendorFinanceDetailView({
           onOpenChange={(nextOpen) => {
             if (!nextOpen) setClassifyingSubLedger(null);
           }}
+          partnerKind={effectivePartnerKind}
           vendorId={vendor.vendor_id}
           vendorDisplayName={vendor.display_name}
           subLedger={classifyingSubLedger}
@@ -2338,6 +2495,7 @@ export function VendorFinanceDetailView({
         <FundVendorSharedAdvanceDialog
           open={fundAdvanceDialogOpen}
           onOpenChange={setFundAdvanceDialogOpen}
+          partnerKind={effectivePartnerKind}
           vendorId={vendor.vendor_id}
           vendorDisplayName={vendor.display_name}
           currentSharedAdvanceMinor={sharedAdvanceBalanceMinor}
@@ -2350,6 +2508,7 @@ export function VendorFinanceDetailView({
         <RecordVendorRefundDialog
           open={refundDialogOpen}
           onOpenChange={setRefundDialogOpen}
+          partnerKind={effectivePartnerKind}
           vendorId={vendor.vendor_id}
           vendorDisplayName={vendor.display_name}
           currentSharedAdvanceMinor={sharedAdvanceBalanceMinor}

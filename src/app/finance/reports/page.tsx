@@ -7,7 +7,7 @@ import { renderVendorFinancePageGate } from "../_lib/finance-page-gate";
 export const dynamic = "force-dynamic";
 
 export const metadata = {
-  title: "Báo cáo công nợ Vendor theo Dự án & Tháng — Hệ thống báo cáo HRP",
+  title: "Báo cáo công nợ Vendor / CTV theo Kỳ & Dự án — Hệ thống báo cáo HRP",
 };
 
 export default async function FinanceMonthlyReportPage() {

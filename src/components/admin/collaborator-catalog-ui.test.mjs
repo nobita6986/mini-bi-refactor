@@ -71,6 +71,9 @@ test("create, rename and active flows use collaborator routes without valid_from
   assert.match(managerSource, /"Idempotency-Key": String\(intent\.body\.idempotency_key\)/);
   assert.match(managerSource, /expectedVersion: dialog\.collaborator\.version/);
   assert.match(managerSource, /Lý do thay đổi/);
+  assert.match(managerSource, /id="collaborator-tax-type"/);
+  assert.match(managerSource, /Loại thuế/);
+  assert.match(managerSource, /Chưa phân loại/);
   assert.doesNotMatch(managerSource, /valid_from|validFrom|Ngày hiệu lực/);
   assert.doesNotMatch(managerSource, /Phiên bản|revision_count|collaborator\.version\}/);
 });

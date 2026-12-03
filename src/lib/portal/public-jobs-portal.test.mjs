@@ -1542,8 +1542,10 @@ test("floating recruitment contacts render approved HRP defaults when env is omi
   assert.match(cssSrc, /\.fast-2d-view\s*\{[\s\S]*?right:\s*16px;/);
 });
 
-test("PublicWorkerMenu renders worker/vendor work dropdown on Jobs navbar and hides it for guests/CTV", async () => {
-  const { PublicWorkerMenu } = await import("../../components/worker-portal/public-worker-nav.tsx");
+test("PublicWorkerMenu renders worker/vendor/CTV work dropdown on Jobs navbar and hides it for guests", async () => {
+  const { PublicWorkerMenu, getPublicPortalWorkLinks } = await import(
+    "../../components/worker-portal/public-worker-nav.tsx"
+  );
   const guestHtml = renderToStaticMarkup(
     createElement(PublicWorkerMenu, {
       worker: null,
@@ -1591,8 +1593,16 @@ test("PublicWorkerMenu renders worker/vendor work dropdown on Jobs navbar and hi
     }),
   );
   assert.match(ctvHtml, /data-testid="partner-nav-menu-trigger"/);
-  assert.doesNotMatch(ctvHtml, /portal-work-menu-trigger/);
-  assert.doesNotMatch(ctvHtml, /Công việc của tôi/);
+  assert.match(ctvHtml, /data-testid="portal-work-menu-trigger"/);
+  assert.match(ctvHtml, /Công việc của tôi/);
+  assert.deepEqual(
+    getPublicPortalWorkLinks({
+      worker: null,
+      partner: { displayName: "CTV Minh", partnerKind: "COLLABORATOR" },
+      showWorkMenu: true,
+    }).map((item) => ({ href: item.href, label: item.label })),
+    [{ href: "/partner/finance", label: "Sổ công nợ" }],
+  );
 
   const portalHeaderSrc = source("../../components/portal/portal-header.tsx");
   const spatialExplorerSrc = source("../../components/portal/spatial-explorer.tsx");
@@ -1801,4 +1811,93 @@ test("spatial-explorer removes satellite map switcher and renders icon-only ligh
   assert.match(explorerSrc, /id="lighting-toggle-btn"/);
   assert.doesNotMatch(explorerSrc, /isNight \? "Ban đêm" : "Ban ngày"/);
   assert.doesNotMatch(viecLamPageSrc, /satelliteUrlTemplate|World_Imagery/);
+});
+
+test("Portal Noel defaults apply tuned hat & snow settings and render direct 1-click toggle without popover panel", async () => {
+  const { DEFAULT_PORTAL_NOEL_CONFIG } = await import("./noel-config.ts");
+
+  assert.deepEqual(DEFAULT_PORTAL_NOEL_CONFIG, {
+    enabled: true,
+    hat: {
+      left: 24.3,
+      top: 2.0,
+      width: 34,
+      rotate: -31,
+      flipX: false,
+      sway: true,
+    },
+    snow: {
+      density: 89,
+      speed: 1.2,
+      wind: 1.5,
+    },
+  });
+
+  const { PortalNoelProvider } = await import(
+    "../../components/portal/portal-noel-provider.tsx"
+  );
+  const {
+    PortalNoelControlButton,
+    PortalNoelFooterSnowOverlay,
+    PortalNoelLogoBadge,
+  } = await import("../../components/portal/portal-noel-decor.tsx");
+
+  // Outside PortalNoelProvider (BI internal routes): renders zero Santa hat / toggle / footer snow
+  const outsideHtml = renderToStaticMarkup(
+    createElement(
+      "div",
+      null,
+      createElement(PortalNoelLogoBadge, null, createElement("img", { src: "/brand/hrpartner-logo.png", alt: "HR Partner" })),
+      createElement(PortalNoelControlButton),
+      createElement(PortalNoelFooterSnowOverlay),
+    ),
+  );
+  assert.doesNotMatch(outsideHtml, /portal-noel-santa-hat|noel-control-btn|portal-noel-footer-snow/);
+
+  // Inside PortalNoelProvider (Jobs Web): starts ON by default with tuned CSS vars, direct 1-click toggle button, and NO adjustment panel/sliders
+  const portalHtml = renderToStaticMarkup(
+    createElement(
+      PortalNoelProvider,
+      null,
+      createElement(PortalNoelLogoBadge, null, createElement("img", { src: "/brand/hrpartner-logo.png", alt: "HR Partner" })),
+      createElement(PortalNoelControlButton, { variant: "spatial" }),
+      createElement(PortalNoelFooterSnowOverlay),
+    ),
+  );
+  assert.match(portalHtml, /class="jobs-portal" data-noel="on"/);
+  assert.match(portalHtml, /--noel-hat-left:24\.3%/);
+  assert.match(portalHtml, /--noel-hat-top:2%/);
+  assert.match(portalHtml, /--noel-hat-width:34%/);
+  assert.match(portalHtml, /--noel-hat-rotate:-31deg/);
+  assert.match(portalHtml, /id="portal-noel-snow-canvas"/);
+  assert.match(portalHtml, /class="portal-noel-santa-hat"/);
+  assert.match(portalHtml, /id="noel-control-btn"/);
+  assert.match(portalHtml, /aria-label="Tắt hiệu ứng Noel"/);
+  assert.match(portalHtml, /class="portal-noel-footer-snow"/);
+  assert.doesNotMatch(portalHtml, /noel-panel-popover|type="range"|role="dialog"|hrp-noel-toggle-btn|Tắt tuyết rơi/);
+
+  // Scope invariants: strictly mounted in portal layout, NOT root BI layout
+  const portalLayoutSrc = source("../../app/portal/layout.tsx");
+  const rootLayoutSrc = source("../../app/layout.tsx");
+  const explorerSrc = source("../../components/portal/spatial-explorer.tsx");
+  const portalHeaderSrc = source("../../components/portal/portal-header.tsx");
+  const cssSrc = source("../../app/portal/portal.css");
+
+  assert.match(portalLayoutSrc, /<PortalNoelProvider>/);
+  assert.doesNotMatch(rootLayoutSrc, /PortalNoelProvider|portal-noel/);
+  assert.match(explorerSrc, /<PortalNoelLogoBadge>[\s\S]*?hrpartner-logo\.png/);
+  assert.match(explorerSrc, /id="lighting-toggle-btn"[\s\S]*?<PortalNoelControlButton[\s\S]*?view-mode-switcher/);
+  assert.match(explorerSrc, /<div className="bottom-carousel-shell">[\s\S]*?<PortalNoelFooterSnowOverlay \/>/);
+  assert.match(portalHeaderSrc, /<PortalNoelLogoBadge>/);
+  assert.match(portalHeaderSrc, /<PortalNoelControlButton variant="subpage"/);
+
+  // Accumulated snow caps gated strictly on [data-noel="on"] so toggling Noel OFF hides hat + snow + snow caps together
+  assert.match(cssSrc, /\.jobs-portal\[data-noel="on"\]\s+\.portal-floating-contact a::before/);
+  assert.match(cssSrc, /\.jobs-portal\[data-noel="on"\]\s+\.portal-floating-contact a::after/);
+  assert.match(cssSrc, /\.jobs-portal\[data-noel="on"\]\s+\.portal-floating-contact-phone::before/);
+  assert.match(cssSrc, /\.jobs-portal\[data-noel="on"\]\s+\.portal-floating-contact-zalo::before/);
+  assert.match(cssSrc, /\.jobs-portal\[data-noel="on"\]\s+\.portal-floating-contact-facebook::before/);
+  assert.match(cssSrc, /\.jobs-portal\[data-noel="on"\]\s+\.spatial-compass::before/);
+  assert.match(cssSrc, /\.jobs-portal\[data-noel="on"\]\s+\.portal-info-footer::before/);
+  assert.match(cssSrc, /@media \(prefers-reduced-motion: no-preference\)\s*\{\s*\.portal-noel-santa-hat\[data-sway="true"\]/);
 });

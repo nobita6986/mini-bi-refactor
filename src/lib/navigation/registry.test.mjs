@@ -288,8 +288,8 @@ test("Finance group entries Công nợ đối tác (/finance/vendors), Báo cáo
     "/finance/vendors",
     "/finance/vendors/vendor_1",
     "/finance/opening-balance",
-    "/finance/documents/00000000-0000-4000-8000-000000000001",
     "/finance/project-assignments",
+    "/finance/documents/00000000-0000-4000-8000-000000000001",
   ]) {
     assert.equal(findEntryByPath(childPath)?.id, "finance", childPath);
   }

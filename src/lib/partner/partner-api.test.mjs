@@ -2780,7 +2780,7 @@ test("vendor portal filter cards enforce explicit mobile single-column track and
   for (const [relPath, expectedGridCount, expectedControlCount] of [
     ["../../components/partner/vendor-recruitment-view.tsx", 1, 4],
     ["../../components/partner/vendor-workers-view.tsx", 1, 4],
-    ["../../components/partner/vendor-finance-portal-view.tsx", 3, 9],
+    ["../../components/partner/vendor-finance-portal-view.tsx", 3, 8],
   ]) {
     const source = readFileSync(new URL(relPath, import.meta.url), "utf8");
     const gridMatches = source.match(/grid grid-cols-1 gap-3 sm:grid-cols-/g) ?? [];
@@ -2800,4 +2800,27 @@ test("vendor portal filter cards enforce explicit mobile single-column track and
       `${relPath} should bind PARTNER_FILTER_CONTROL_CLASS on all ${expectedControlCount} filter controls`,
     );
   }
+
+  const periodControlsSource = readFileSync(
+    new URL(
+      "../../components/vendor-finance/finance-accounting-periods-controls.tsx",
+      import.meta.url,
+    ),
+    "utf8",
+  );
+  assert.match(
+    periodControlsSource,
+    /const PERIOD_FILTER_CONTROL_CLASS\s*=\s*"block w-full min-w-0 max-w-full\b/,
+    "FinancePeriodFilterControls should constrain period inputs with block w-full min-w-0 max-w-full",
+  );
+  assert.match(
+    periodControlsSource,
+    /grid w-full min-w-0 max-w-full grid-cols-1/,
+    "FinancePeriodFilterControls outer container should use mobile single-column grid with min-w-0 max-w-full",
+  );
+  assert.match(
+    periodControlsSource,
+    /className="flex min-w-0 max-w-full flex-col gap-1"/,
+    "FinancePeriodFilterControls field wrappers should include min-w-0 max-w-full",
+  );
 });
