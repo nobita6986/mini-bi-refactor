@@ -12,6 +12,9 @@ import {
   VENDOR_FINANCE_EXPORT_XLSX_CONTENT_TYPE,
   VENDOR_FINANCE_MONTHLY_DETAIL_EXPORT_COLUMNS,
   VENDOR_FINANCE_MONTHLY_DETAIL_SHEET_NAME,
+  VENDOR_FINANCE_MONTHLY_NON_PROJECT_SHEET_NAME,
+  VENDOR_FINANCE_MONTHLY_PARTNER_SUMMARY_SHEET_NAME,
+  VENDOR_FINANCE_MONTHLY_PROJECT_SUMMARY_SHEET_NAME,
   VENDOR_FINANCE_MONTHLY_SUMMARY_EXPORT_COLUMNS,
   VENDOR_FINANCE_MONTHLY_SUMMARY_SHEET_NAME,
   buildVendorFinanceExportXlsx,
@@ -20,11 +23,11 @@ import {
 } from "./vendor-finance-xlsx.ts";
 import {
   MAX_VENDOR_FINANCE_MUTATION_JSON_BYTES,
-  MAX_VENDOR_FINANCE_OPENING_BATCH_JSON_BYTES,
   handleGetDownloadVendorFinanceEvidence,
   handleGetExportVendorFinanceMonthlyReport,
   handleGetExportVendorFinanceVendors,
   handleGetProjectAccountantsAdmin,
+  handleGetVendorFinanceAccountingPeriods,
   handleGetVendorFinanceContext,
   handleGetVendorFinanceEntries,
   handleGetVendorFinanceMonthlyReport,
@@ -33,16 +36,17 @@ import {
   handleGetVendorFinanceVendors,
   handleGetVendorReconciliations,
   handleGetVendorSharedAdvanceMovements,
-  handlePostApplyOpeningBatch,
   handlePostApplyVendorSharedAdvanceOffset,
   handlePostAssignProjectAccountantAdmin,
   handlePostClassifyVendorSubLedger,
+  handlePostCloseAccountingPeriod,
+  handlePostCreateAccountingPeriod,
   handlePostEndProjectAccountantAdmin,
   handlePostFinalizeVendorFinanceEvidence,
   handlePostFundVendorSharedAdvance,
-  handlePostPreviewOpeningBatch,
   handlePostRecordVendorPaymentWithOffset,
   handlePostRecordVendorRefund,
+  handlePostReopenAccountingPeriod,
   handlePostReserveVendorFinanceEvidence,
   handlePostReverseVendorFinanceEntry,
   handlePostReverseVendorSharedAdvanceMovement,
@@ -130,11 +134,15 @@ const EXPECTED_ROUTE_METHODS = Object.freeze({
   "src/app/api/vendor-finance/entries/[entryId]/reverse/route.ts": {
     POST: "handlePostReverseVendorFinanceEntry",
   },
-  "src/app/api/vendor-finance/opening-batches/preview/route.ts": {
-    POST: "handlePostPreviewOpeningBatch",
+  "src/app/api/vendor-finance/periods/route.ts": {
+    GET: "handleGetVendorFinanceAccountingPeriods",
+    POST: "handlePostCreateAccountingPeriod",
   },
-  "src/app/api/vendor-finance/opening-batches/apply/route.ts": {
-    POST: "handlePostApplyOpeningBatch",
+  "src/app/api/vendor-finance/periods/[periodId]/close/route.ts": {
+    POST: "handlePostCloseAccountingPeriod",
+  },
+  "src/app/api/vendor-finance/periods/[periodId]/reopen/route.ts": {
+    POST: "handlePostReopenAccountingPeriod",
   },
   "src/app/api/vendor-finance/reports/monthly/route.ts": {
     GET: "handleGetVendorFinanceMonthlyReport",
@@ -565,6 +573,80 @@ function makeMockRepository({
               reversed_by_document_no: "VFIN-2026-000002",
               can_reverse: false,
             }),
+            replayed: false,
+          },
+        };
+      },
+      async listAccountingPeriods(input) {
+        calls.push(["listAccountingPeriods", input]);
+        return {
+          ok: true,
+          data: {
+            authorization_date: "2026-10-24",
+            can_manage_periods: Boolean(actorAccess.can_manage_periods ?? (actorAccess.visibility_scope === "ALL" && actorAccess.record_scope === "ALL")),
+            periods: [],
+          },
+        };
+      },
+      async createAccountingPeriod(input) {
+        calls.push(["createAccountingPeriod", input]);
+        return {
+          ok: true,
+          data: {
+            period: {
+              period_id: BATCH_ID,
+              period_code: input.period_code,
+              label: input.label,
+              start_date: input.start_date,
+              end_date: input.end_date,
+              status: "OPEN",
+              version: 1,
+              closed_at: null,
+              reopened_at: null,
+              last_action_reason: null,
+            },
+            replayed: false,
+          },
+        };
+      },
+      async closeAccountingPeriod(input) {
+        calls.push(["closeAccountingPeriod", input]);
+        return {
+          ok: true,
+          data: {
+            period: {
+              period_id: input.period_id,
+              period_code: "2026-10",
+              label: "Tháng 10/2026",
+              start_date: "2026-10-01",
+              end_date: "2026-10-31",
+              status: "CLOSED",
+              version: input.expected_version + 1,
+              closed_at: "2026-10-31T16:59:59.000Z",
+              reopened_at: null,
+              last_action_reason: input.reason,
+            },
+            replayed: false,
+          },
+        };
+      },
+      async reopenAccountingPeriod(input) {
+        calls.push(["reopenAccountingPeriod", input]);
+        return {
+          ok: true,
+          data: {
+            period: {
+              period_id: input.period_id,
+              period_code: "2026-10",
+              label: "Tháng 10/2026",
+              start_date: "2026-10-01",
+              end_date: "2026-10-31",
+              status: "OPEN",
+              version: input.expected_version + 1,
+              closed_at: "2026-10-31T16:59:59.000Z",
+              reopened_at: "2026-11-02T01:00:00.000Z",
+              last_action_reason: input.reason,
+            },
             replayed: false,
           },
         };
@@ -1309,8 +1391,10 @@ test("dynamic route discovery & DIRECT_ENTRY_API_ENABLED hidden 404 gate across 
       handlePostReverseVendorSharedAdvanceMovement(new Request(`${ORIGIN}/api/vendor-finance/shared-advances/${ENTRY_ID}/reverse`, { method: "POST", body: untouchedBody(), duplex: "half" }), ENTRY_ID, disabledFlag, bombDeps),
       handleGetVendorFinanceSingleEntry(new Request(`${ORIGIN}/api/vendor-finance/entries/${ENTRY_ID}`), ENTRY_ID, disabledFlag, bombDeps),
       handlePostReverseVendorFinanceEntry(new Request(`${ORIGIN}/api/vendor-finance/entries/${ENTRY_ID}/reverse`, { method: "POST", body: untouchedBody(), duplex: "half" }), ENTRY_ID, disabledFlag, bombDeps),
-      handlePostPreviewOpeningBatch(new Request(`${ORIGIN}/api/vendor-finance/opening-batches/preview`, { method: "POST", body: untouchedBody(), duplex: "half" }), disabledFlag, bombDeps),
-      handlePostApplyOpeningBatch(new Request(`${ORIGIN}/api/vendor-finance/opening-batches/apply`, { method: "POST", body: untouchedBody(), duplex: "half" }), disabledFlag, bombDeps),
+      handleGetVendorFinanceAccountingPeriods(new Request(`${ORIGIN}/api/vendor-finance/periods`), disabledFlag, bombDeps),
+      handlePostCreateAccountingPeriod(new Request(`${ORIGIN}/api/vendor-finance/periods`, { method: "POST", body: untouchedBody(), duplex: "half" }), disabledFlag, bombDeps),
+      handlePostCloseAccountingPeriod(new Request(`${ORIGIN}/api/vendor-finance/periods/${BATCH_ID}/close`, { method: "POST", body: untouchedBody(), duplex: "half" }), BATCH_ID, disabledFlag, bombDeps),
+      handlePostReopenAccountingPeriod(new Request(`${ORIGIN}/api/vendor-finance/periods/${BATCH_ID}/reopen`, { method: "POST", body: untouchedBody(), duplex: "half" }), BATCH_ID, disabledFlag, bombDeps),
       handleGetVendorFinanceMonthlyReport(new Request(`${ORIGIN}/api/vendor-finance/reports/monthly?month=2026-10`), disabledFlag, bombDeps),
       handleGetExportVendorFinanceMonthlyReport(new Request(`${ORIGIN}/api/vendor-finance/reports/monthly/export?month=2026-10`), disabledFlag, bombDeps),
       handleGetProjectAccountantsAdmin(new Request(`${ORIGIN}/api/vendor-finance/admin/project-accountants`), disabledFlag, bombDeps),
@@ -1321,7 +1405,7 @@ test("dynamic route discovery & DIRECT_ENTRY_API_ENABLED hidden 404 gate across 
       handleGetDownloadVendorFinanceEvidence(new Request(`${ORIGIN}/api/vendor-finance/evidence/${EV_ID_1}/download`), EV_ID_1, disabledFlag, bombDeps),
     ]);
 
-    assert.equal(responses.length, 27);
+    assert.equal(responses.length, 29);
     for (const res of responses) {
       assert.equal(res.status, 404);
       assert.equal(res.headers.get("cache-control"), "private, no-store");
@@ -1397,20 +1481,21 @@ test("CSRF, authority headers, invalid JSON, and oversized body (413) are reject
   assert.deepEqual(await oversizedRes.json(), { ok: false, code: "REQUEST_BODY_TOO_LARGE" });
   assert.ok(pullCount * 4096 > MAX_VENDOR_FINANCE_MUTATION_JSON_BYTES);
 
-  // Declared Content-Length exceeding MAX_VENDOR_FINANCE_OPENING_BATCH_JSON_BYTES -> 413
-  const oversizedBatchRes = await handlePostPreviewOpeningBatch(
-    new Request(`${ORIGIN}/api/vendor-finance/opening-batches/preview`, {
+  // Declared Content-Length exceeding MAX_VENDOR_FINANCE_MUTATION_JSON_BYTES -> 413
+  const oversizedDeclaredRes = await handlePostVendorFinanceEntry(
+    new Request(`${ORIGIN}/api/vendor-finance/vendors/VND_ALPHA/entries`, {
       method: "POST",
       headers: {
         ...SAME_ORIGIN_POST_HEADERS,
-        "content-length": String(MAX_VENDOR_FINANCE_OPENING_BATCH_JSON_BYTES + 1),
+        "content-length": String(MAX_VENDOR_FINANCE_MUTATION_JSON_BYTES + 1),
       },
       body: "{}",
     }),
+    "VND_ALPHA",
     "true",
     deps,
   );
-  assert.equal(oversizedBatchRes.status, 413);
+  assert.equal(oversizedDeclaredRes.status, 413);
 });
 
 test("HTTP VFIN-02 4-role authorization matrix: Full Admin, Project Accountant, Narrow BoD Reconciler (GLOBAL_RECONCILER), BoD View-Only, and denied personas", async () => {
@@ -1692,26 +1777,6 @@ test("HTTP VFIN-02 4-role authorization matrix: Full Admin, Project Accountant, 
           body: "{}",
         }),
         ENTRY_ID,
-        "true",
-        bodDeps,
-      ),
-    () =>
-      handlePostPreviewOpeningBatch(
-        new Request(`${ORIGIN}/api/vendor-finance/opening-batches/preview`, {
-          method: "POST",
-          headers: SAME_ORIGIN_POST_HEADERS,
-          body: "{}",
-        }),
-        "true",
-        bodDeps,
-      ),
-    () =>
-      handlePostApplyOpeningBatch(
-        new Request(`${ORIGIN}/api/vendor-finance/opening-batches/apply`, {
-          method: "POST",
-          headers: SAME_ORIGIN_POST_HEADERS,
-          body: "{}",
-        }),
         "true",
         bodDeps,
       ),
@@ -2702,39 +2767,49 @@ test("VFIN-04 XLSX export builder & route: 8 canonical columns, exact BigInt tex
   );
   assert.deepEqual(headerValues, [
     "STT",
-    "Mã Vendor",
-    "Tên Vendor",
+    "Loại đối tác",
+    "Mã đối tác",
+    "Tên đối tác",
+    "Loại thuế",
     "Trạng thái",
     "Số sổ dự án",
     "Công nợ phải trả (VND)",
     "Số dư ứng dùng chung (VND)",
-    "Ngày giao dịch gần nhất",
+    "Cảnh báo quá hạn",
+    "Nợ quá hạn (VND)",
+    "Số khoản quá hạn",
+    "Ngày hạch toán gần nhất",
   ]);
 
   // Row 2: Formula neutralized & BigInt preserved as exact string without precision loss
   const row2 = sheet.getRow(2);
   assert.equal(row2.getCell(1).value, "1");
-  assert.equal(row2.getCell(2).value, "'=VND_FORMULA");
-  assert.equal(row2.getCell(3).value, "'+Công ty TNHH Tiếng Việt Đặc Biệt");
-  assert.equal(row2.getCell(4).value, "Đang hoạt động");
-  assert.equal(row2.getCell(5).value, "2");
-  assert.equal(row2.getCell(6).value, "9007199254740993");
-  assert.equal(row2.getCell(7).value, "123456789012345678");
-  assert.equal(row2.getCell(8).value, "2026-10-24");
+  assert.equal(row2.getCell(2).value, "Vendor");
+  assert.equal(row2.getCell(3).value, "'=VND_FORMULA");
+  assert.equal(row2.getCell(4).value, "'+Công ty TNHH Tiếng Việt Đặc Biệt");
+  assert.equal(row2.getCell(5).value, "Chưa phân loại");
+  assert.equal(row2.getCell(6).value, "Đang hoạt động");
+  assert.equal(row2.getCell(7).value, "2");
+  assert.equal(row2.getCell(8).value, "9007199254740993");
+  assert.equal(row2.getCell(9).value, "123456789012345678");
+  assert.equal(row2.getCell(10).value, "Không quá hạn");
+  assert.equal(row2.getCell(11).value, "0");
+  assert.equal(row2.getCell(12).value, "0");
+  assert.equal(row2.getCell(13).value, "2026-10-24");
 
   // Row 3: Zero amounts and inactive vendor
   const row3 = sheet.getRow(3);
-  assert.equal(row3.getCell(2).value, "'-VND_MINUS");
-  assert.equal(row3.getCell(3).value, "'@Vendor Inactive");
-  assert.equal(row3.getCell(4).value, "Ngừng hoạt động");
-  assert.equal(row3.getCell(6).value, "0");
-  assert.equal(row3.getCell(7).value, "0");
-  assert.equal(row3.getCell(8).value, "");
+  assert.equal(row3.getCell(3).value, "'-VND_MINUS");
+  assert.equal(row3.getCell(4).value, "'@Vendor Inactive");
+  assert.equal(row3.getCell(6).value, "Ngừng hoạt động");
+  assert.equal(row3.getCell(8).value, "0");
+  assert.equal(row3.getCell(9).value, "0");
+  assert.equal(row3.getCell(13).value, "");
 
   // Row 4: Leading whitespace + formula trigger neutralized
   const row4 = sheet.getRow(4);
-  assert.equal(row4.getCell(2).value, "'\t=VND_TAB_FORMULA");
-  assert.equal(row4.getCell(3).value, "'  +Leading Whitespace Formula");
+  assert.equal(row4.getCell(3).value, "'\t=VND_TAB_FORMULA");
+  assert.equal(row4.getCell(4).value, "'  +Leading Whitespace Formula");
 
   // Empty vendor list produces valid 1-row (header-only) workbook
   const emptyBytes = await buildVendorFinanceExportXlsx([]);
@@ -2833,11 +2908,14 @@ test("VFIN-05 handlePostRecordVendorPaymentWithOffset: atomic combined payment +
   });
 });
 
-test("Monthly report XLSX builder: 2 worksheets, 15/21 columns, zero revenue column, signed VND numbers, formula neutralization, and empty fallback", async () => {
+test("Monthly report XLSX builder: 2 worksheets, 18/26 columns, zero revenue column, signed VND numbers, formula neutralization, and empty fallback", async () => {
   assert.equal(VENDOR_FINANCE_MONTHLY_SUMMARY_SHEET_NAME.length <= 31, true);
+  assert.equal(VENDOR_FINANCE_MONTHLY_PROJECT_SUMMARY_SHEET_NAME.length <= 31, true);
+  assert.equal(VENDOR_FINANCE_MONTHLY_PARTNER_SUMMARY_SHEET_NAME.length <= 31, true);
   assert.equal(VENDOR_FINANCE_MONTHLY_DETAIL_SHEET_NAME.length <= 31, true);
-  assert.equal(VENDOR_FINANCE_MONTHLY_SUMMARY_EXPORT_COLUMNS.length, 15);
-  assert.equal(VENDOR_FINANCE_MONTHLY_DETAIL_EXPORT_COLUMNS.length, 21);
+  assert.equal(VENDOR_FINANCE_MONTHLY_NON_PROJECT_SHEET_NAME.length <= 31, true);
+  assert.equal(VENDOR_FINANCE_MONTHLY_SUMMARY_EXPORT_COLUMNS.length, 18);
+  assert.equal(VENDOR_FINANCE_MONTHLY_DETAIL_EXPORT_COLUMNS.length, 26);
   assert.equal(vendorFinanceMonthlyReportExportFilename("2026-11"), "bao-cao-cong-no-vendor-2026-11.xlsx");
   assert.match(
     vendorFinanceMonthlyReportExportFilename("../bad"),
@@ -3064,8 +3142,8 @@ test("Monthly report XLSX builder: 2 worksheets, 15/21 columns, zero revenue col
     detailHeaders,
     VENDOR_FINANCE_MONTHLY_DETAIL_EXPORT_COLUMNS.map((c) => c.header),
   );
-  assert.equal(detailSheet.getRow(1).getCell(10).value, "Mở sổ nợ trong tháng (VND)");
-  assert.equal(detailSheet.getRow(1).getCell(11).value, "Mở sổ ứng trong tháng (VND)");
+  assert.equal(detailSheet.getRow(1).getCell(12).value, "Mở sổ nợ trong kỳ (VND)");
+  assert.equal(detailSheet.getRow(1).getCell(13).value, "Mở sổ ứng trong kỳ (VND)");
   assert.equal(detailHeaders.some((h) => h.toLowerCase().includes("doanh thu")), false);
 
   // Summary rows check: formula sanitization, labels, numeric cells
@@ -3087,7 +3165,10 @@ test("Monthly report XLSX builder: 2 worksheets, 15/21 columns, zero revenue col
   assert.equal(sumRow1.getCell(12).value, 2000000);
   assert.equal(sumRow1.getCell(13).value, 5000000);
   assert.equal(sumRow1.getCell(14).value, 1000000);
-  assert.equal(sumRow1.getCell(15).value, 4);
+  assert.equal(sumRow1.getCell(15).value, "Không quá hạn");
+  assert.equal(sumRow1.getCell(16).value, 0);
+  assert.equal(sumRow1.getCell(17).value, 0);
+  assert.equal(sumRow1.getCell(18).value, 4);
 
   assert.equal(summarySheet.getRow(3).getCell(4).value, "Chính thức");
   assert.equal(summarySheet.getRow(3).getCell(6).value, "Sổ kỳ trước");
@@ -3097,38 +3178,43 @@ test("Monthly report XLSX builder: 2 worksheets, 15/21 columns, zero revenue col
   const detRow1 = detailSheet.getRow(2);
   assert.equal(detRow1.getCell(1).value, 1);
   assert.equal(detRow1.getCell(2).value, "'=PRJ_FORMULA");
-  assert.equal(detRow1.getCell(6).value, "'=SUM(A1)");
-  assert.equal(detRow1.getCell(6).numFmt, "@");
-  assert.equal(detRow1.getCell(7).value, "'-Công ty Vendor A");
-  assert.equal(detRow1.getCell(8).value, "Thời vụ");
-  assert.equal(detRow1.getCell(9).value, -2500000);
-  assert.equal(detRow1.getCell(9).numFmt, "#,##0");
-  assert.equal(detRow1.getCell(10).value, 0);
-  assert.equal(typeof detRow1.getCell(10).value, "number");
-  assert.equal(detRow1.getCell(10).numFmt, "#,##0");
-  assert.equal(detRow1.getCell(11).value, 2500000);
-  assert.equal(typeof detRow1.getCell(11).value, "number");
+  assert.equal(detRow1.getCell(6).value, "Vendor");
+  assert.equal(detRow1.getCell(7).value, "'=SUM(A1)");
+  assert.equal(detRow1.getCell(7).numFmt, "@");
+  assert.equal(detRow1.getCell(8).value, "'-Công ty Vendor A");
+  assert.equal(detRow1.getCell(9).value, "Chưa phân loại");
+  assert.equal(detRow1.getCell(10).value, "Thời vụ");
+  assert.equal(detRow1.getCell(11).value, -2500000);
   assert.equal(detRow1.getCell(11).numFmt, "#,##0");
-  assert.equal(detRow1.getCell(12).value, 15000000);
-  assert.equal(detRow1.getCell(13).value, 13500000);
-  assert.equal(detRow1.getCell(14).value, 10000000);
-  assert.equal(detRow1.getCell(15).value, 3500000);
-  assert.equal(detRow1.getCell(16).value, 2000000);
-  assert.equal(detRow1.getCell(17).value, -1000000);
-  assert.equal(detRow1.getCell(17).numFmt, "#,##0");
-  assert.equal(detRow1.getCell(18).value, "Đang dư ứng");
-  assert.equal(detRow1.getCell(19).value, 0);
-  assert.equal(detRow1.getCell(20).value, 1000000);
-  assert.equal(detRow1.getCell(21).value, 3);
+  assert.equal(detRow1.getCell(12).value, 0);
+  assert.equal(typeof detRow1.getCell(12).value, "number");
+  assert.equal(detRow1.getCell(12).numFmt, "#,##0");
+  assert.equal(detRow1.getCell(13).value, 2500000);
+  assert.equal(typeof detRow1.getCell(13).value, "number");
+  assert.equal(detRow1.getCell(13).numFmt, "#,##0");
+  assert.equal(detRow1.getCell(14).value, 15000000);
+  assert.equal(detRow1.getCell(15).value, 13500000);
+  assert.equal(detRow1.getCell(16).value, 10000000);
+  assert.equal(detRow1.getCell(17).value, 3500000);
+  assert.equal(detRow1.getCell(18).value, 2000000);
+  assert.equal(detRow1.getCell(19).value, -1000000);
+  assert.equal(detRow1.getCell(19).numFmt, "#,##0");
+  assert.equal(detRow1.getCell(20).value, "Đang dư ứng");
+  assert.equal(detRow1.getCell(21).value, 0);
+  assert.equal(detRow1.getCell(22).value, 1000000);
+  assert.equal(detRow1.getCell(23).value, "Không quá hạn");
+  assert.equal(detRow1.getCell(24).value, 0);
+  assert.equal(detRow1.getCell(25).value, 0);
+  assert.equal(detRow1.getCell(26).value, 3);
 
-  assert.equal(detailSheet.getRow(3).getCell(10).value, 6579716031);
-  assert.equal(typeof detailSheet.getRow(3).getCell(10).value, "number");
-  assert.equal(detailSheet.getRow(3).getCell(10).numFmt, "#,##0");
-  assert.equal(detailSheet.getRow(3).getCell(11).value, 0);
-  assert.equal(typeof detailSheet.getRow(3).getCell(11).value, "number");
-  assert.equal(detailSheet.getRow(3).getCell(11).numFmt, "#,##0");
-  assert.equal(detailSheet.getRow(3).getCell(18).value, "Còn phải trả");
-  assert.equal(detailSheet.getRow(4).getCell(18).value, "Cân bằng (0 ₫)");
+  assert.equal(detailSheet.getRow(3).getCell(12).value, 6579716031);
+  assert.equal(typeof detailSheet.getRow(3).getCell(12).value, "number");
+  assert.equal(detailSheet.getRow(3).getCell(12).numFmt, "#,##0");
+  assert.equal(detailSheet.getRow(3).getCell(13).value, 0);
+  assert.equal(typeof detailSheet.getRow(3).getCell(13).value, "number");
+  assert.equal(detailSheet.getRow(3).getCell(13).numFmt, "#,##0");
+  assert.equal(detailSheet.getRow(3).getCell(20).value, "Còn phải trả");
+  assert.equal(detailSheet.getRow(4).getCell(20).value, "Cân bằng (0 ₫)");
 
   // Empty-row fallback produces 2 valid header-only sheets
   const emptyBytes = await buildVendorFinanceMonthlyReportExportXlsx({
@@ -3303,67 +3389,67 @@ test("Monthly report XLSX builder preserves Excel 15-digit numeric precision vs 
   assert.equal(sumRow.getCell(13).numFmt, "@");
 
   const boundaryDetailSheet = wb.worksheets[1];
-  assert.equal(boundaryDetailSheet.getRow(1).getCell(10).value, "Mở sổ nợ trong tháng (VND)");
-  assert.equal(boundaryDetailSheet.getRow(1).getCell(11).value, "Mở sổ ứng trong tháng (VND)");
-  assert.equal(boundaryDetailSheet.columnCount, 21);
+  assert.equal(boundaryDetailSheet.getRow(1).getCell(12).value, "Mở sổ nợ trong kỳ (VND)");
+  assert.equal(boundaryDetailSheet.getRow(1).getCell(13).value, "Mở sổ ứng trong kỳ (VND)");
+  assert.equal(boundaryDetailSheet.columnCount, 26);
 
   const detRow1 = boundaryDetailSheet.getRow(2);
   assert.equal(detRow1.getCell(2).value, "'=1+1");
   assert.equal(detRow1.getCell(3).value, "'-Tên dự án công thức");
   assert.equal(detRow1.getCell(4).value, "'+Kế toán");
-  assert.equal(detRow1.getCell(7).value, "'@Vendor Formula");
-  assert.equal(detRow1.getCell(7).numFmt, "@");
+  assert.equal(detRow1.getCell(8).value, "'@Vendor Formula");
+  assert.equal(detRow1.getCell(8).numFmt, "@");
 
   // Explicit T0 repro values: -9007199254740993 (no leading apostrophe!) & 1000000000000001 (string, not number!)
-  assert.equal(detRow1.getCell(9).value, "-9007199254740993");
-  assert.equal(typeof detRow1.getCell(9).value, "string");
-  assert.equal(detRow1.getCell(9).numFmt, "@");
-  assert.equal(detRow1.getCell(10).value, "1000000000000001");
-  assert.equal(typeof detRow1.getCell(10).value, "string");
-  assert.equal(detRow1.getCell(10).numFmt, "@");
-  assert.equal(detRow1.getCell(11).value, "9007199254740993");
+  assert.equal(detRow1.getCell(11).value, "-9007199254740993");
   assert.equal(typeof detRow1.getCell(11).value, "string");
   assert.equal(detRow1.getCell(11).numFmt, "@");
-  assert.equal(detRow1.getCell(12).value, 999999999999999);
-  assert.equal(detRow1.getCell(12).numFmt, "#,##0");
-  assert.equal(detRow1.getCell(13).value, "1000000000000001");
+  assert.equal(detRow1.getCell(12).value, "1000000000000001");
+  assert.equal(typeof detRow1.getCell(12).value, "string");
+  assert.equal(detRow1.getCell(12).numFmt, "@");
+  assert.equal(detRow1.getCell(13).value, "9007199254740993");
   assert.equal(typeof detRow1.getCell(13).value, "string");
   assert.equal(detRow1.getCell(13).numFmt, "@");
-  assert.equal(detRow1.getCell(14).value, "1000000000000000");
-  assert.equal(detRow1.getCell(14).numFmt, "@");
-  assert.equal(detRow1.getCell(15).value, -2500000);
-  assert.equal(typeof detRow1.getCell(15).value, "number");
-  assert.equal(detRow1.getCell(15).numFmt, "#,##0");
-  assert.equal(detRow1.getCell(16).value, "-1000000000000000");
+  assert.equal(detRow1.getCell(14).value, 999999999999999);
+  assert.equal(detRow1.getCell(14).numFmt, "#,##0");
+  assert.equal(detRow1.getCell(15).value, "1000000000000001");
+  assert.equal(typeof detRow1.getCell(15).value, "string");
+  assert.equal(detRow1.getCell(15).numFmt, "@");
+  assert.equal(detRow1.getCell(16).value, "1000000000000000");
   assert.equal(detRow1.getCell(16).numFmt, "@");
-  assert.equal(detRow1.getCell(17).value, "-9223372036854775808");
-  assert.equal(typeof detRow1.getCell(17).value, "string");
-  assert.equal(detRow1.getCell(17).numFmt, "@");
-  assert.equal(detRow1.getCell(19).value, "-1000000000000001");
+  assert.equal(detRow1.getCell(17).value, -2500000);
+  assert.equal(typeof detRow1.getCell(17).value, "number");
+  assert.equal(detRow1.getCell(17).numFmt, "#,##0");
+  assert.equal(detRow1.getCell(18).value, "-1000000000000000");
+  assert.equal(detRow1.getCell(18).numFmt, "@");
+  assert.equal(detRow1.getCell(19).value, "-9223372036854775808");
+  assert.equal(typeof detRow1.getCell(19).value, "string");
   assert.equal(detRow1.getCell(19).numFmt, "@");
-  assert.equal(detRow1.getCell(20).value, 15000000);
-  assert.equal(detRow1.getCell(20).numFmt, "#,##0");
+  assert.equal(detRow1.getCell(21).value, "-1000000000000001");
+  assert.equal(detRow1.getCell(21).numFmt, "@");
+  assert.equal(detRow1.getCell(22).value, 15000000);
+  assert.equal(detRow1.getCell(22).numFmt, "#,##0");
 
   const detRow2 = boundaryDetailSheet.getRow(3);
-  assert.equal(detRow2.getCell(9).value, -999999999999999);
-  assert.equal(typeof detRow2.getCell(9).value, "number");
-  assert.equal(detRow2.getCell(9).numFmt, "#,##0");
-  assert.equal(detRow2.getCell(10).value, 999999999999999);
-  assert.equal(typeof detRow2.getCell(10).value, "number");
-  assert.equal(detRow2.getCell(10).numFmt, "#,##0");
-  assert.equal(detRow2.getCell(11).value, 2500000);
+  assert.equal(detRow2.getCell(11).value, -999999999999999);
   assert.equal(typeof detRow2.getCell(11).value, "number");
   assert.equal(detRow2.getCell(11).numFmt, "#,##0");
-  assert.equal(detRow2.getCell(12).value, 0);
+  assert.equal(detRow2.getCell(12).value, 999999999999999);
+  assert.equal(typeof detRow2.getCell(12).value, "number");
   assert.equal(detRow2.getCell(12).numFmt, "#,##0");
-  assert.equal(detRow2.getCell(13).value, "1000000000000001");
-  assert.equal(typeof detRow2.getCell(13).value, "string");
-  assert.equal(detRow2.getCell(13).numFmt, "@");
-  assert.equal(detRow2.getCell(14).value, "-1000000000000001");
-  assert.equal(typeof detRow2.getCell(14).value, "string");
-  assert.equal(detRow2.getCell(14).numFmt, "@");
-  assert.equal(detRow2.getCell(17).value, -2500000);
-  assert.equal(detRow2.getCell(17).numFmt, "#,##0");
+  assert.equal(detRow2.getCell(13).value, 2500000);
+  assert.equal(typeof detRow2.getCell(13).value, "number");
+  assert.equal(detRow2.getCell(13).numFmt, "#,##0");
+  assert.equal(detRow2.getCell(14).value, 0);
+  assert.equal(detRow2.getCell(14).numFmt, "#,##0");
+  assert.equal(detRow2.getCell(15).value, "1000000000000001");
+  assert.equal(typeof detRow2.getCell(15).value, "string");
+  assert.equal(detRow2.getCell(15).numFmt, "@");
+  assert.equal(detRow2.getCell(16).value, "-1000000000000001");
+  assert.equal(typeof detRow2.getCell(16).value, "string");
+  assert.equal(detRow2.getCell(16).numFmt, "@");
+  assert.equal(detRow2.getCell(19).value, -2500000);
+  assert.equal(detRow2.getCell(19).numFmt, "#,##0");
 });
 
 test("handleGetExportVendorFinanceMonthlyReport: filter pass-through, security headers, auth/query guards, PROJECT_SCOPED enforcement, and 503 failure handling", async () => {
@@ -3474,10 +3560,17 @@ test("handleGetExportVendorFinanceMonthlyReport: filter pass-through, security h
       auth_subject: AUTH_ID,
       app_user_id: APP_ID,
       month: "2026-11",
+      period_id: null,
+      from_date: null,
+      to_date: null,
       project_id: PROJECT_ID,
       accountant_ref: ACC_A_ID,
       vendor_id: "VND_ALPHA",
+      partner_id: "VND_ALPHA",
+      partner_kind: "ALL",
+      tax_type: "all",
       contract_type: "SEASONAL",
+      group_by: "partner",
     },
   ]);
 
@@ -3657,5 +3750,368 @@ test("handleGetExportVendorFinanceMonthlyReport: filter pass-through, security h
   } finally {
     console.error = origError;
   }
+});
+
+test("Finance v2: Accounting periods CRUD, can_manage_periods authz, HTTP 409 conflicts, CTV (COLLABORATOR) forwarding, and dual group_by XLSX reconciliation", async () => {
+  // 1. Periods GET & POST / close / reopen + can_manage_periods enforcement
+  const acctScopedRepo = makeMockRepository({
+    actorAccess: {
+      authorization_date: "2026-11-26",
+      allowed: true,
+      can_view: true,
+      can_record: true,
+      can_reconcile: true,
+      can_manage_project_assignments: false,
+      can_manage_periods: false,
+      visibility_scope: "ASSIGNED_PROJECTS",
+      record_scope: "ASSIGNED_PROJECTS",
+    },
+  });
+  const scopedDeps = {
+    resolveSession: async () => makeSession({ capabilities: [], scopes: [] }),
+    repository: acctScopedRepo.repository,
+  };
+  const periodsGetRes = await handleGetVendorFinanceAccountingPeriods(
+    new Request(`${ORIGIN}/api/vendor-finance/periods?status=OPEN`),
+    "true",
+    scopedDeps,
+  );
+  assert.equal(periodsGetRes.status, 200);
+
+  // Project-scoped accountant cannot create/close/reopen periods -> 403 VENDOR_FINANCE_ADMIN_DENIED
+  const createDeniedRes = await handlePostCreateAccountingPeriod(
+    new Request(`${ORIGIN}/api/vendor-finance/periods`, {
+      method: "POST",
+      headers: SAME_ORIGIN_POST_HEADERS,
+      body: JSON.stringify({
+        period_code: "2026-12",
+        label: "Tháng 12/2026",
+        start_date: "2026-12-01",
+        end_date: "2026-12-31",
+        idempotency_key: IDEM_1,
+      }),
+    }),
+    "true",
+    scopedDeps,
+  );
+  assert.equal(createDeniedRes.status, 403);
+  assert.deepEqual(await createDeniedRes.json(), { ok: false, code: "VENDOR_FINANCE_ADMIN_DENIED" });
+
+  // ALL-scoped accounting manager / Full Admin succeeds and maps 409 conflicts cleanly
+  const conflictRepo = makeMockRepository();
+  const conflictDeps = {
+    resolveSession: async () => makeSession(),
+    repository: {
+      ...conflictRepo.repository,
+      async createAccountingPeriod() {
+        return { ok: false, code: "FINANCE_PERIOD_OVERLAP" };
+      },
+      async closeAccountingPeriod() {
+        return { ok: false, code: "FINANCE_PERIOD_VERSION_CONFLICT" };
+      },
+      async reopenAccountingPeriod() {
+        return { ok: false, code: "FINANCE_PERIOD_ALREADY_OPEN" };
+      },
+      async recordEntry() {
+        return { ok: false, code: "FINANCE_PERIOD_CLOSED" };
+      },
+    },
+  };
+
+  assert.equal(
+    (await handlePostCreateAccountingPeriod(
+      new Request(`${ORIGIN}/api/vendor-finance/periods`, {
+        method: "POST",
+        headers: SAME_ORIGIN_POST_HEADERS,
+        body: JSON.stringify({
+          period_code: "2026-12",
+          label: "Tháng 12/2026",
+          start_date: "2026-12-01",
+          end_date: "2026-12-31",
+          idempotency_key: IDEM_1,
+        }),
+      }),
+      "true",
+      conflictDeps,
+    )).status,
+    409,
+  );
+  assert.equal(
+    (await handlePostCloseAccountingPeriod(
+      new Request(`${ORIGIN}/api/vendor-finance/periods/${BATCH_ID}/close`, {
+        method: "POST",
+        headers: SAME_ORIGIN_POST_HEADERS,
+        body: JSON.stringify({ expected_version: 1, idempotency_key: IDEM_1 }),
+      }),
+      BATCH_ID,
+      "true",
+      conflictDeps,
+    )).status,
+    409,
+  );
+  assert.equal(
+    (await handlePostReopenAccountingPeriod(
+      new Request(`${ORIGIN}/api/vendor-finance/periods/${BATCH_ID}/reopen`, {
+        method: "POST",
+        headers: SAME_ORIGIN_POST_HEADERS,
+        body: JSON.stringify({
+          expected_version: 2,
+          reason: "Điều chỉnh kỳ",
+          idempotency_key: IDEM_1,
+        }),
+      }),
+      BATCH_ID,
+      "true",
+      conflictDeps,
+    )).status,
+    409,
+  );
+  const closedEntryRes = await handlePostVendorFinanceEntry(
+    new Request(`${ORIGIN}/api/vendor-finance/vendors/CTV_MINH/entries`, {
+      method: "POST",
+      headers: SAME_ORIGIN_POST_HEADERS,
+      body: JSON.stringify({
+        partner_kind: "COLLABORATOR",
+        project_id: PROJECT_ID,
+        contract_type: "SEASONAL",
+        entry_type: "DEBT_RECORDED",
+        amount_minor: "1000000",
+        effective_date: "2026-10-15",
+        due_date: "2026-10-30",
+        reference_document_no: "CTV-01",
+        reason: "Ghi nợ CTV",
+        idempotency_key: IDEM_1,
+      }),
+    }),
+    "CTV_MINH",
+    "true",
+    conflictDeps,
+  );
+  assert.equal(closedEntryRes.status, 409);
+  assert.deepEqual(await closedEntryRes.json(), { ok: false, code: "FINANCE_PERIOD_CLOSED" });
+
+  // 2. Dual group_by XLSX export (group_by=partner & group_by=project) + CTV/Vendor + tax_type + overdue + non-project section
+  const baseV2Report = {
+    authorization_date: "2026-11-26",
+    allowed_actions: {
+      visibility_scope: "ALL",
+      can_view: true,
+      can_record: true,
+      can_reconcile: true,
+      can_manage_project_assignments: true,
+      can_manage_periods: true,
+      can_view_shared_advance: true,
+      can_fund_vendor_advance: true,
+      can_record_vendor_refund: true,
+      can_apply_vendor_advance: true,
+      active_assigned_project_count: 0,
+    },
+    period: {
+      period_id: BATCH_ID,
+      period_code: "2026-11",
+      label: "Tháng 11/2026",
+      status: "OPEN",
+      start_date: "2026-11-01",
+      end_date: "2026-11-30",
+      month: "2026-11",
+    },
+    filters: {
+      month: null,
+      period_id: BATCH_ID,
+      from_date: null,
+      to_date: null,
+      project_id: null,
+      accountant_ref: null,
+      vendor_id: null,
+      partner_id: null,
+      partner_kind: "ALL",
+      tax_type: "all",
+      contract_type: "all",
+      group_by: "project",
+    },
+    totals: {
+      project_revenue_status: "UNAVAILABLE",
+      project_revenue_minor: null,
+      project_accountant_book_count: 1,
+      sub_ledger_count: 1,
+      obligations_in_month_minor: "5000000",
+      paid_in_month_minor: "1000000",
+      advanced_in_month_minor: "0",
+      advance_offset_in_month_minor: "0",
+      paid_and_advanced_in_month_minor: "1000000",
+      closing_payable_minor: "4000000",
+      closing_advance_minor: "0",
+      overdue_payable_minor: "4000000",
+      overdue_entry_count: 1,
+      shared_advance_closing_minor: "2500000",
+    },
+    project_accountant_summaries: [
+      {
+        project_id: PROJECT_ID,
+        project_display_name: "Dự án Miền Bắc",
+        project_active: true,
+        accountant_ref: ACC_A_ID,
+        responsible_accountant_display_name: "Trần Thị Kế Toán A",
+        contract_type: "SEASONAL",
+        is_currently_assigned: true,
+        project_revenue_status: "UNAVAILABLE",
+        project_revenue_minor: null,
+        vendor_count: 1,
+        partner_count: 1,
+        obligations_in_month_minor: "5000000",
+        paid_in_month_minor: "1000000",
+        advanced_in_month_minor: "0",
+        advance_offset_in_month_minor: "0",
+        paid_and_advanced_in_month_minor: "1000000",
+        closing_payable_minor: "4000000",
+        closing_advance_minor: "0",
+        overdue_payable_minor: "4000000",
+        overdue_entry_count: 1,
+        in_month_entry_count: 2,
+      },
+    ],
+    project_summaries: [
+      {
+        project_id: PROJECT_ID,
+        project_display_name: "Dự án Miền Bắc",
+        project_active: true,
+        partner_count: 1,
+        sub_ledger_count: 1,
+        obligations_in_month_minor: "5000000",
+        paid_in_month_minor: "1000000",
+        advanced_in_month_minor: "0",
+        advance_offset_in_month_minor: "0",
+        paid_and_advanced_in_month_minor: "1000000",
+        closing_payable_minor: "4000000",
+        closing_advance_minor: "0",
+        overdue_payable_minor: "4000000",
+        overdue_entry_count: 1,
+        in_month_entry_count: 2,
+      },
+    ],
+    partner_summaries: [
+      {
+        partner_kind: "COLLABORATOR",
+        partner_id: "CTV_MINH",
+        display_name: "Nguyễn Văn Minh",
+        tax_type: "TNCN",
+        sub_ledger_count: 1,
+        obligations_in_month_minor: "5000000",
+        paid_in_month_minor: "1000000",
+        advanced_in_month_minor: "0",
+        advance_offset_in_month_minor: "0",
+        paid_and_advanced_in_month_minor: "1000000",
+        closing_payable_minor: "4000000",
+        closing_advance_minor: "0",
+        shared_advance_closing_minor: "2500000",
+        overdue_payable_minor: "4000000",
+        overdue_entry_count: 1,
+        in_month_entry_count: 2,
+      },
+    ],
+    rows: [
+      {
+        project_id: PROJECT_ID,
+        project_display_name: "Dự án Miền Bắc",
+        project_active: true,
+        accountant_ref: ACC_A_ID,
+        responsible_accountant_display_name: "Trần Thị Kế Toán A",
+        contract_type: "SEASONAL",
+        is_currently_assigned: true,
+        partner_kind: "COLLABORATOR",
+        partner_id: "CTV_MINH",
+        vendor_id: "CTV_MINH",
+        vendor_display_name: "Nguyễn Văn Minh",
+        partner_display_name: "Nguyễn Văn Minh",
+        vendor_active: true,
+        partner_active: true,
+        tax_type: "TNCN",
+        project_revenue_status: "UNAVAILABLE",
+        project_revenue_minor: null,
+        balance_before_month_minor: "0",
+        opening_payable_in_month_minor: "0",
+        opening_advance_in_month_minor: "0",
+        obligations_in_month_minor: "5000000",
+        paid_in_month_minor: "1000000",
+        advanced_in_month_minor: "0",
+        advance_offset_in_month_minor: "0",
+        paid_and_advanced_in_month_minor: "1000000",
+        net_change_in_month_minor: "4000000",
+        closing_balance_minor: "4000000",
+        closing_direction: "PAYABLE",
+        closing_payable_minor: "4000000",
+        closing_advance_minor: "0",
+        overdue_payable_minor: "4000000",
+        overdue_entry_count: 1,
+        current_balance_minor: "4000000",
+        in_month_entry_count: 2,
+        total_entry_count: 2,
+      },
+    ],
+    legacy_unallocated_rows: [
+      {
+        partner_kind: "VENDOR",
+        partner_id: "VND_OLD",
+        vendor_id: "VND_OLD",
+        vendor_display_name: "Vendor Sổ Cũ",
+        partner_display_name: "Vendor Sổ Cũ",
+        vendor_active: true,
+        tax_type: null,
+        balance_before_month_minor: "100000",
+        obligations_in_month_minor: "0",
+        paid_and_advanced_in_month_minor: "0",
+        closing_balance_minor: "100000",
+        closing_direction: "PAYABLE",
+        overdue_payable_minor: "0",
+        overdue_entry_count: 0,
+        in_month_entry_count: 0,
+      },
+    ],
+    shared_advance_rows: [
+      {
+        partner_kind: "COLLABORATOR",
+        partner_id: "CTV_MINH",
+        display_name: "Nguyễn Văn Minh",
+        tax_type: "TNCN",
+        opening_balance_minor: "0",
+        funded_in_period_minor: "2500000",
+        refunded_in_period_minor: "0",
+        offset_in_period_minor: "0",
+        closing_balance_minor: "2500000",
+      },
+    ],
+  };
+
+  const projectWb = new ExcelJS.Workbook();
+  await projectWb.xlsx.load(Buffer.from(await buildVendorFinanceMonthlyReportExportXlsx(baseV2Report)));
+  assert.ok(projectWb.getWorksheet(VENDOR_FINANCE_MONTHLY_PROJECT_SUMMARY_SHEET_NAME));
+  assert.ok(projectWb.getWorksheet(VENDOR_FINANCE_MONTHLY_NON_PROJECT_SHEET_NAME));
+  const detailSheet = projectWb.getWorksheet(VENDOR_FINANCE_MONTHLY_DETAIL_SHEET_NAME);
+  assert.equal(detailSheet.getRow(2).getCell(6).value, "CTV");
+  assert.equal(detailSheet.getRow(2).getCell(9).value, "TNCN");
+  assert.equal(detailSheet.getRow(2).getCell(23).value, "Quá hạn");
+  assert.equal(detailSheet.getRow(2).getCell(24).value, 4000000);
+  assert.equal(detailSheet.getRow(2).getCell(25).value, 1);
+
+  const partnerWb = new ExcelJS.Workbook();
+  await partnerWb.xlsx.load(
+    Buffer.from(
+      await buildVendorFinanceMonthlyReportExportXlsx({
+        ...baseV2Report,
+        filters: { ...baseV2Report.filters, group_by: "partner" },
+      }),
+    ),
+  );
+  const partnerSheet = partnerWb.getWorksheet(VENDOR_FINANCE_MONTHLY_PARTNER_SUMMARY_SHEET_NAME);
+  assert.ok(partnerSheet);
+  assert.equal(partnerSheet.getRow(2).getCell(2).value, "CTV");
+  assert.equal(partnerSheet.getRow(2).getCell(5).value, "TNCN");
+  assert.equal(partnerSheet.getRow(2).getCell(15).value, "Quá hạn");
+  assert.equal(partnerSheet.getRow(2).getCell(16).value, 4000000);
+  const partnerNonProj = partnerWb.getWorksheet(VENDOR_FINANCE_MONTHLY_NON_PROJECT_SHEET_NAME);
+  const projectNonProj = projectWb.getWorksheet(VENDOR_FINANCE_MONTHLY_NON_PROJECT_SHEET_NAME);
+  assert.equal(partnerNonProj.getRow(2).getCell(1).value, projectNonProj.getRow(2).getCell(1).value);
+  assert.equal(partnerNonProj.getRow(3).getCell(10).value, 2500000);
+  assert.equal(projectNonProj.getRow(3).getCell(10).value, 2500000);
 });
 

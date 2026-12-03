@@ -1133,8 +1133,8 @@ describe("Collaborators (CTV) E2E — PG18 Integration Suite", () => {
 
     const vfinVendors = await serviceRpc(
       "vendor_finance_list_vendors",
-      [OWNER.auth, OWNER.app, null, "all", "all", null, null, "all", "all", 1, 50],
-      ["uuid", "uuid", "text", "text", "text", "text", "uuid", "text", "text", "integer", "integer"],
+      [OWNER.auth, OWNER.app, null, "all", "all", null, null, "all", "all", 1, 50, "VENDOR", "all", "partner", false],
+      ["uuid", "uuid", "text", "text", "text", "text", "uuid", "text", "text", "integer", "integer", "text", "text", "text", "boolean"],
     );
     const vfinVendorIds = new Set(vfinVendors.vendors.map((v) => v.vendor_id));
     assert.equal(vfinVendorIds.has("VND_CTV_ISO"), true);
@@ -1144,8 +1144,8 @@ describe("Collaborators (CTV) E2E — PG18 Integration Suite", () => {
 
     const vfinMonthly = await serviceRpc(
       "vendor_finance_get_monthly_report",
-      [OWNER.auth, OWNER.app, "2026-11", null, null, null, "all"],
-      ["uuid", "uuid", "text", "text", "uuid", "text", "text"],
+      [OWNER.auth, OWNER.app, "2026-11", null, null, null, "all", "VENDOR", null, "all", null, null, null, "partner"],
+      ["uuid", "uuid", "text", "text", "uuid", "text", "text", "text", "text", "text", "uuid", "date", "date", "text"],
     );
     assert.equal(Array.isArray(vfinMonthly.rows), true);
     assert.equal(

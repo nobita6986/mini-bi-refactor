@@ -14,29 +14,33 @@ import {
   type VendorFinanceEvidenceStorage,
 } from "./r2-evidence-storage.ts";
 import {
-  computeApplyOpeningBatchFingerprint,
   computeApplySharedAdvanceOffsetFingerprint,
   computeAssignProjectAccountantFingerprint,
   computeClassifySubLedgerFingerprint,
+  computeCloseAccountingPeriodFingerprint,
+  computeCreateAccountingPeriodFingerprint,
   computeCreateReconciliationFingerprint,
   computeEndProjectAccountantFingerprint,
   computeFundSharedAdvanceFingerprint,
   computeRecordEntryFingerprint,
   computeRecordPaymentWithOffsetFingerprint,
   computeRecordVendorRefundFingerprint,
+  computeReopenAccountingPeriodFingerprint,
   computeReserveEvidenceFingerprint,
   computeReverseEntryFingerprint,
   computeReverseSharedAdvanceMovementFingerprint,
-  parseApplyOpeningBatchBody,
   parseApplySharedAdvanceOffsetBody,
   parseAssignProjectAccountantBody,
   parseClassifyVendorSubLedgerBody,
+  parseCloseAccountingPeriodBody,
+  parseCreateAccountingPeriodBody,
   parseCreateVendorReconciliationBody,
   parseEndProjectAccountantBody,
   parseExportVendorFinanceVendorsQuery,
   parseFinalizeVendorFinanceEvidenceBody,
   parseFundSharedAdvanceBody,
   parseGetVendorFinanceVendorDetailQuery,
+  parseListAccountingPeriodsQuery,
   parseListProjectAccountantsAdminQuery,
   parseListSharedAdvanceMovementsQuery,
   parseListVendorFinanceEntriesQuery,
@@ -44,10 +48,10 @@ import {
   parseListVendorReconciliationsQuery,
   parseMonthlyReportQuery,
   parseNoQueryParams,
-  parsePreviewOpeningBatchBody,
   parseRecordPaymentWithOffsetBody,
   parseRecordVendorFinanceEntryBody,
   parseRecordVendorRefundBody,
+  parseReopenAccountingPeriodBody,
   parseReserveVendorFinanceEvidenceBody,
   parseReverseSharedAdvanceMovementBody,
   parseReverseVendorFinanceEntryBody,
@@ -70,7 +74,6 @@ import {
 } from "./vendor-finance-xlsx.ts";
 
 export const MAX_VENDOR_FINANCE_MUTATION_JSON_BYTES = 8_192;
-export const MAX_VENDOR_FINANCE_OPENING_BATCH_JSON_BYTES = 65_536;
 
 const DISALLOWED_AUTHORITY_HEADERS = [
   "x-app-user-id",
@@ -129,6 +132,7 @@ async function resolveVendorFinanceAuthority(
     | "record"
     | "evidence"
     | "admin"
+    | "manage_periods"
     | "shared_advance_view"
     | "shared_advance_fund"
     | "shared_advance_refund"
@@ -222,6 +226,15 @@ async function resolveVendorFinanceAuthority(
   }
   if (requiredMode === "record" && !accessResult.data.can_record) {
     return { ok: false, response: vfinError("VENDOR_FINANCE_RECORD_DENIED") };
+  }
+  if (requiredMode === "manage_periods") {
+    const canManagePeriods =
+      accessResult.data.can_manage_periods ??
+      (accessResult.data.visibility_scope === "ALL" &&
+        accessResult.data.record_scope === "ALL");
+    if (!canManagePeriods) {
+      return { ok: false, response: vfinError("VENDOR_FINANCE_ADMIN_DENIED") };
+    }
   }
   if (
     requiredMode === "shared_advance_fund" &&
@@ -430,6 +443,10 @@ export async function handleGetVendorFinanceVendors(
     accountant_ref: query.value.accountant_ref,
     ledger_scope: query.value.ledger_scope,
     contract_type: query.value.contract_type,
+    partner_kind: query.value.partner_kind,
+    tax_type: query.value.tax_type,
+    group_by: query.value.group_by,
+    overdue_only: query.value.overdue_only,
     page: query.value.page,
     page_size: query.value.page_size,
   });
@@ -470,6 +487,7 @@ export async function handleGetVendorFinanceVendorDetail(
     auth_subject: actor.auth_subject,
     app_user_id: actor.app_user_id,
     vendor_id: parsedVendorId.vendor_id,
+    partner_kind: query.value.partner_kind,
     project_id: query.value.project_id,
     accountant_ref: query.value.accountant_ref,
     ledger_scope: query.value.ledger_scope,
@@ -512,6 +530,7 @@ export async function handleGetVendorFinanceEntries(
     auth_subject: actor.auth_subject,
     app_user_id: actor.app_user_id,
     vendor_id: parsedVendorId.vendor_id,
+    partner_kind: query.value.partner_kind,
     before_sequence: query.value.before_sequence,
     entry_type: query.value.entry_type,
     page_size: query.value.page_size,
@@ -520,6 +539,10 @@ export async function handleGetVendorFinanceEntries(
     ledger_scope: query.value.ledger_scope,
     contract_type: query.value.contract_type,
     month: query.value.month,
+    period_id: query.value.period_id,
+    from_date: query.value.from_date,
+    to_date: query.value.to_date,
+    due_status: query.value.due_status,
   });
   if (!result.ok) return vfinError(result.code);
 
@@ -570,24 +593,30 @@ export async function handlePostVendorFinanceEntry(
   if (!parsedBody.ok) return vfinError(parsedBody.code);
 
   const fingerprint = computeRecordEntryFingerprint({
+    partner_kind: parsedBody.value.partner_kind,
     project_id: parsedBody.value.project_id,
     contract_type: parsedBody.value.contract_type,
     vendor_id: parsedVendorId.vendor_id,
     entry_type: parsedBody.value.entry_type,
     amount_minor: parsedBody.value.amount_minor,
     effective_date: parsedBody.value.effective_date,
+    due_date: parsedBody.value.due_date,
+    reference_document_no: parsedBody.value.reference_document_no,
     reason: parsedBody.value.reason,
   });
 
   const saved = await dependencies.repository.recordEntry({
     auth_subject: actor.auth_subject,
     app_user_id: actor.app_user_id,
+    partner_kind: parsedBody.value.partner_kind,
     project_id: parsedBody.value.project_id,
     contract_type: parsedBody.value.contract_type,
     vendor_id: parsedVendorId.vendor_id,
     entry_type: parsedBody.value.entry_type,
     amount_minor: parsedBody.value.amount_minor,
     effective_date: parsedBody.value.effective_date,
+    due_date: parsedBody.value.due_date,
+    reference_document_no: parsedBody.value.reference_document_no,
     reason: parsedBody.value.reason,
     idempotency_key: parsedBody.value.idempotency_key,
     request_fingerprint: fingerprint,
@@ -698,118 +727,6 @@ export async function handlePostReverseVendorFinanceEntry(
 }
 
 // -----------------------------------------------------------------------------
-// 7. POST /api/vendor-finance/opening-batches/preview
-// -----------------------------------------------------------------------------
-export async function handlePostPreviewOpeningBatch(
-  request: Request,
-  enabledFlag: string | undefined,
-  dependencies: VendorFinanceApiDependencies,
-): Promise<Response> {
-  const gate = directEntryFeatureGate(enabledFlag);
-  if (gate) return gate;
-
-  if (!isSameOriginAuthRequest(request)) {
-    return vfinError("CSRF_ORIGIN_DENIED");
-  }
-
-  if (hasDisallowedAuthorityHeaders(request)) {
-    return vfinError("CLIENT_AUTHORITY_FIELD_FORBIDDEN");
-  }
-
-  const url = parseRequestUrl(request);
-  if (!url || !parseNoQueryParams(url).ok) {
-    return vfinError("VENDOR_FINANCE_QUERY_INVALID");
-  }
-
-  const actor = await resolveVendorFinanceAuthority(dependencies, "record");
-  if (!actor.ok) return actor.response;
-
-  const boundedBody = await readBoundedJsonBody(
-    request,
-    MAX_VENDOR_FINANCE_OPENING_BATCH_JSON_BYTES,
-  );
-  if (!boundedBody.ok) return vfinError(boundedBody.code);
-
-  const parsedBody = parsePreviewOpeningBatchBody(boundedBody.value);
-  if (!parsedBody.ok) return vfinError(parsedBody.code);
-
-  const preview = await dependencies.repository.previewOpeningBatch({
-    auth_subject: actor.auth_subject,
-    app_user_id: actor.app_user_id,
-    project_id: parsedBody.value.project_id,
-    contract_type: parsedBody.value.contract_type,
-    cutoff_date: parsedBody.value.cutoff_date,
-    items: parsedBody.value.items,
-  });
-  if (!preview.ok) return vfinError(preview.code);
-
-  return vfinOk(preview.data, 200);
-}
-
-// -----------------------------------------------------------------------------
-// 8. POST /api/vendor-finance/opening-batches/apply
-// -----------------------------------------------------------------------------
-export async function handlePostApplyOpeningBatch(
-  request: Request,
-  enabledFlag: string | undefined,
-  dependencies: VendorFinanceApiDependencies,
-): Promise<Response> {
-  const gate = directEntryFeatureGate(enabledFlag);
-  if (gate) return gate;
-
-  if (!isSameOriginAuthRequest(request)) {
-    return vfinError("CSRF_ORIGIN_DENIED");
-  }
-
-  if (hasDisallowedAuthorityHeaders(request)) {
-    return vfinError("CLIENT_AUTHORITY_FIELD_FORBIDDEN");
-  }
-
-  const url = parseRequestUrl(request);
-  if (!url || !parseNoQueryParams(url).ok) {
-    return vfinError("VENDOR_FINANCE_QUERY_INVALID");
-  }
-
-  const actor = await resolveVendorFinanceAuthority(dependencies, "record");
-  if (!actor.ok) return actor.response;
-
-  const boundedBody = await readBoundedJsonBody(
-    request,
-    MAX_VENDOR_FINANCE_OPENING_BATCH_JSON_BYTES,
-  );
-  if (!boundedBody.ok) return vfinError(boundedBody.code);
-
-  const parsedBody = parseApplyOpeningBatchBody(
-    boundedBody.value,
-    request.headers.get("idempotency-key"),
-  );
-  if (!parsedBody.ok) return vfinError(parsedBody.code);
-
-  const fingerprint = computeApplyOpeningBatchFingerprint({
-    project_id: parsedBody.value.project_id,
-    contract_type: parsedBody.value.contract_type,
-    cutoff_date: parsedBody.value.cutoff_date,
-    items: parsedBody.value.items,
-    reason: parsedBody.value.reason,
-  });
-
-  const applied = await dependencies.repository.applyOpeningBatch({
-    auth_subject: actor.auth_subject,
-    app_user_id: actor.app_user_id,
-    project_id: parsedBody.value.project_id,
-    contract_type: parsedBody.value.contract_type,
-    cutoff_date: parsedBody.value.cutoff_date,
-    items: parsedBody.value.items,
-    reason: parsedBody.value.reason,
-    idempotency_key: parsedBody.value.idempotency_key,
-    request_fingerprint: fingerprint,
-  });
-  if (!applied.ok) return vfinError(applied.code);
-
-  return vfinOk(applied.data, applied.data.replayed ? 200 : 201);
-}
-
-// -----------------------------------------------------------------------------
 // 9. GET /api/vendor-finance/vendors/[vendorId]/reconciliations
 // -----------------------------------------------------------------------------
 export async function handleGetVendorReconciliations(
@@ -841,6 +758,7 @@ export async function handleGetVendorReconciliations(
     auth_subject: actor.auth_subject,
     app_user_id: actor.app_user_id,
     vendor_id: parsedVendorId.vendor_id,
+    partner_kind: query.value.partner_kind,
     page: query.value.page,
     page_size: query.value.page_size,
     project_id: query.value.project_id,
@@ -897,6 +815,7 @@ export async function handlePostVendorReconciliation(
   if (!parsedBody.ok) return vfinError(parsedBody.code);
 
   const fingerprint = computeCreateReconciliationFingerprint({
+    partner_kind: parsedBody.value.partner_kind,
     project_id: parsedBody.value.project_id,
     accountant_ref: parsedBody.value.accountant_ref,
     contract_type: parsedBody.value.contract_type,
@@ -909,6 +828,7 @@ export async function handlePostVendorReconciliation(
   const saved = await dependencies.repository.createReconciliation({
     auth_subject: actor.auth_subject,
     app_user_id: actor.app_user_id,
+    partner_kind: parsedBody.value.partner_kind,
     project_id: parsedBody.value.project_id,
     accountant_ref: parsedBody.value.accountant_ref,
     contract_type: parsedBody.value.contract_type,
@@ -968,6 +888,7 @@ export async function handlePostClassifyVendorSubLedger(
   if (!parsedBody.ok) return vfinError(parsedBody.code);
 
   const fingerprint = computeClassifySubLedgerFingerprint({
+    partner_kind: parsedBody.value.partner_kind,
     vendor_id: parsedVendorId.vendor_id,
     project_id: parsedBody.value.project_id,
     accountant_ref: parsedBody.value.accountant_ref,
@@ -978,6 +899,7 @@ export async function handlePostClassifyVendorSubLedger(
   const saved = await dependencies.repository.classifyUnclassifiedSubLedger({
     auth_subject: actor.auth_subject,
     app_user_id: actor.app_user_id,
+    partner_kind: parsedBody.value.partner_kind,
     vendor_id: parsedVendorId.vendor_id,
     project_id: parsedBody.value.project_id,
     accountant_ref: parsedBody.value.accountant_ref,
@@ -999,7 +921,13 @@ async function fetchVendorFinanceMonthlyReport(
   enabledFlag: string | undefined,
   dependencies: VendorFinanceApiDependencies,
 ): Promise<
-  | { ok: true; data: VendorFinanceMonthlyReportResponse; month: string }
+  | {
+      ok: true;
+      data: VendorFinanceMonthlyReportResponse;
+      month: string | null;
+      from_date: string | null;
+      to_date: string | null;
+    }
   | { ok: false; response: Response }
 > {
   const gate = directEntryFeatureGate(enabledFlag);
@@ -1022,14 +950,27 @@ async function fetchVendorFinanceMonthlyReport(
     auth_subject: actor.auth_subject,
     app_user_id: actor.app_user_id,
     month: query.value.month,
+    period_id: query.value.period_id,
+    from_date: query.value.from_date,
+    to_date: query.value.to_date,
     project_id: query.value.project_id,
     accountant_ref: query.value.accountant_ref,
     vendor_id: query.value.vendor_id,
+    partner_id: query.value.partner_id,
+    partner_kind: query.value.partner_kind,
+    tax_type: query.value.tax_type,
     contract_type: query.value.contract_type,
+    group_by: query.value.group_by,
   });
   if (!result.ok) return { ok: false, response: vfinError(result.code) };
 
-  return { ok: true, data: result.data, month: query.value.month };
+  return {
+    ok: true,
+    data: result.data,
+    month: query.value.month,
+    from_date: query.value.from_date,
+    to_date: query.value.to_date,
+  };
 }
 
 function buildXlsxAttachmentResponse(xlsxBytes: Uint8Array, filename: string): Response {
@@ -1077,9 +1018,15 @@ export async function handleGetExportVendorFinanceMonthlyReport(
     return vfinError("VENDOR_FINANCE_UNAVAILABLE");
   }
 
+  const periodSlug =
+    fetched.month ??
+    fetched.data.period?.month ??
+    fetched.data.period?.period_code ??
+    (fetched.from_date && fetched.to_date ? `${fetched.from_date}_${fetched.to_date}` : null);
+
   return buildXlsxAttachmentResponse(
     xlsxBytes,
-    vendorFinanceMonthlyReportExportFilename(fetched.month),
+    vendorFinanceMonthlyReportExportFilename(periodSlug),
   );
 }
 
@@ -1648,6 +1595,9 @@ export async function handleGetExportVendorFinanceVendors(
     accountant_ref: query.value.accountant_ref,
     ledger_scope: query.value.ledger_scope,
     contract_type: query.value.contract_type,
+    partner_kind: query.value.partner_kind,
+    tax_type: query.value.tax_type,
+    overdue_only: query.value.overdue_only,
   });
   if (!result.ok) return vfinError(result.code);
 
@@ -1704,6 +1654,7 @@ export async function handleGetVendorSharedAdvanceMovements(
     auth_subject: actor.auth_subject,
     app_user_id: actor.app_user_id,
     vendor_id: parsedVendorId.vendor_id,
+    partner_kind: query.value.partner_kind,
     before_sequence: query.value.before_sequence,
     movement_type: query.value.movement_type,
     page_size: query.value.page_size,
@@ -1760,6 +1711,7 @@ export async function handlePostFundVendorSharedAdvance(
   if (!parsedBody.ok) return vfinError(parsedBody.code);
 
   const fingerprint = computeFundSharedAdvanceFingerprint({
+    partner_kind: parsedBody.value.partner_kind,
     vendor_id: parsedVendorId.vendor_id,
     amount_minor: parsedBody.value.amount_minor,
     effective_date: parsedBody.value.effective_date,
@@ -1769,6 +1721,7 @@ export async function handlePostFundVendorSharedAdvance(
   const saved = await dependencies.repository.fundSharedAdvance({
     auth_subject: actor.auth_subject,
     app_user_id: actor.app_user_id,
+    partner_kind: parsedBody.value.partner_kind,
     vendor_id: parsedVendorId.vendor_id,
     amount_minor: parsedBody.value.amount_minor,
     effective_date: parsedBody.value.effective_date,
@@ -1828,6 +1781,7 @@ export async function handlePostRecordVendorRefund(
   if (!parsedBody.ok) return vfinError(parsedBody.code);
 
   const fingerprint = computeRecordVendorRefundFingerprint({
+    partner_kind: parsedBody.value.partner_kind,
     vendor_id: parsedVendorId.vendor_id,
     amount_minor: parsedBody.value.amount_minor,
     effective_date: parsedBody.value.effective_date,
@@ -1837,6 +1791,7 @@ export async function handlePostRecordVendorRefund(
   const saved = await dependencies.repository.recordVendorRefund({
     auth_subject: actor.auth_subject,
     app_user_id: actor.app_user_id,
+    partner_kind: parsedBody.value.partner_kind,
     vendor_id: parsedVendorId.vendor_id,
     amount_minor: parsedBody.value.amount_minor,
     effective_date: parsedBody.value.effective_date,
@@ -1896,22 +1851,26 @@ export async function handlePostApplyVendorSharedAdvanceOffset(
   if (!parsedBody.ok) return vfinError(parsedBody.code);
 
   const fingerprint = computeApplySharedAdvanceOffsetFingerprint({
+    partner_kind: parsedBody.value.partner_kind,
     vendor_id: parsedVendorId.vendor_id,
     project_id: parsedBody.value.project_id,
     contract_type: parsedBody.value.contract_type,
     amount_minor: parsedBody.value.amount_minor,
     effective_date: parsedBody.value.effective_date,
+    reference_document_no: parsedBody.value.reference_document_no,
     reason: parsedBody.value.reason,
   });
 
   const saved = await dependencies.repository.applySharedAdvanceOffset({
     auth_subject: actor.auth_subject,
     app_user_id: actor.app_user_id,
+    partner_kind: parsedBody.value.partner_kind,
     vendor_id: parsedVendorId.vendor_id,
     project_id: parsedBody.value.project_id,
     contract_type: parsedBody.value.contract_type,
     amount_minor: parsedBody.value.amount_minor,
     effective_date: parsedBody.value.effective_date,
+    reference_document_no: parsedBody.value.reference_document_no,
     reason: parsedBody.value.reason,
     idempotency_key: parsedBody.value.idempotency_key,
     request_fingerprint: fingerprint,
@@ -2037,24 +1996,28 @@ export async function handlePostRecordVendorPaymentWithOffset(
   if (!parsedBody.ok) return vfinError(parsedBody.code);
 
   const fingerprint = computeRecordPaymentWithOffsetFingerprint({
+    partner_kind: parsedBody.value.partner_kind,
     vendor_id: parsedVendorId.vendor_id,
     project_id: parsedBody.value.project_id,
     contract_type: parsedBody.value.contract_type,
     payment_amount_minor: parsedBody.value.payment_amount_minor,
     offset_amount_minor: parsedBody.value.offset_amount_minor,
     effective_date: parsedBody.value.effective_date,
+    reference_document_no: parsedBody.value.reference_document_no,
     reason: parsedBody.value.reason,
   });
 
   const saved = await dependencies.repository.recordPaymentWithOffset({
     auth_subject: actor.auth_subject,
     app_user_id: actor.app_user_id,
+    partner_kind: parsedBody.value.partner_kind,
     vendor_id: parsedVendorId.vendor_id,
     project_id: parsedBody.value.project_id,
     contract_type: parsedBody.value.contract_type,
     payment_amount_minor: parsedBody.value.payment_amount_minor,
     offset_amount_minor: parsedBody.value.offset_amount_minor,
     effective_date: parsedBody.value.effective_date,
+    reference_document_no: parsedBody.value.reference_document_no,
     reason: parsedBody.value.reason,
     idempotency_key: parsedBody.value.idempotency_key,
     request_fingerprint: fingerprint,
@@ -2062,5 +2025,203 @@ export async function handlePostRecordVendorPaymentWithOffset(
   if (!saved.ok) return vfinError(saved.code);
 
   return vfinOk(saved.data, saved.data.replayed ? 200 : 201);
+}
+
+// -----------------------------------------------------------------------------
+// 23. GET /api/vendor-finance/periods
+// -----------------------------------------------------------------------------
+export async function handleGetVendorFinanceAccountingPeriods(
+  request: Request,
+  enabledFlag: string | undefined,
+  dependencies: VendorFinanceApiDependencies,
+): Promise<Response> {
+  const gate = directEntryFeatureGate(enabledFlag);
+  if (gate) return gate;
+
+  if (hasDisallowedAuthorityHeaders(request)) {
+    return vfinError("CLIENT_AUTHORITY_FIELD_FORBIDDEN");
+  }
+
+  const url = parseRequestUrl(request);
+  if (!url) return vfinError("FINANCE_PERIOD_QUERY_INVALID");
+
+  const actor = await resolveVendorFinanceAuthority(dependencies, "view");
+  if (!actor.ok) return actor.response;
+
+  const query = parseListAccountingPeriodsQuery(url);
+  if (!query.ok) return vfinError(query.code);
+
+  const result = await dependencies.repository.listAccountingPeriods({
+    auth_subject: actor.auth_subject,
+    app_user_id: actor.app_user_id,
+    status: query.value.status,
+  });
+  if (!result.ok) return vfinError(result.code);
+
+  return vfinOk(result.data, 200);
+}
+
+// -----------------------------------------------------------------------------
+// 24. POST /api/vendor-finance/periods
+// -----------------------------------------------------------------------------
+export async function handlePostCreateAccountingPeriod(
+  request: Request,
+  enabledFlag: string | undefined,
+  dependencies: VendorFinanceApiDependencies,
+): Promise<Response> {
+  const gate = directEntryFeatureGate(enabledFlag);
+  if (gate) return gate;
+
+  if (!isSameOriginAuthRequest(request)) {
+    return vfinError("CSRF_ORIGIN_DENIED");
+  }
+
+  if (hasDisallowedAuthorityHeaders(request)) {
+    return vfinError("CLIENT_AUTHORITY_FIELD_FORBIDDEN");
+  }
+
+  const url = parseRequestUrl(request);
+  if (!url || !parseNoQueryParams(url).ok) {
+    return vfinError("VENDOR_FINANCE_QUERY_INVALID");
+  }
+
+  const actor = await resolveVendorFinanceAuthority(dependencies, "manage_periods");
+  if (!actor.ok) return actor.response;
+
+  const boundedBody = await readBoundedJsonBody(
+    request,
+    MAX_VENDOR_FINANCE_MUTATION_JSON_BYTES,
+  );
+  if (!boundedBody.ok) return vfinError(boundedBody.code);
+
+  const parsedBody = parseCreateAccountingPeriodBody(
+    boundedBody.value,
+    request.headers.get("idempotency-key"),
+  );
+  if (!parsedBody.ok) return vfinError(parsedBody.code);
+
+  const fingerprint = computeCreateAccountingPeriodFingerprint({
+    period_code: parsedBody.value.period_code,
+    label: parsedBody.value.label,
+    start_date: parsedBody.value.start_date,
+    end_date: parsedBody.value.end_date,
+  });
+
+  const saved = await dependencies.repository.createAccountingPeriod({
+    auth_subject: actor.auth_subject,
+    app_user_id: actor.app_user_id,
+    period_code: parsedBody.value.period_code,
+    label: parsedBody.value.label,
+    start_date: parsedBody.value.start_date,
+    end_date: parsedBody.value.end_date,
+    idempotency_key: parsedBody.value.idempotency_key,
+    request_fingerprint: fingerprint,
+  });
+  if (!saved.ok) return vfinError(saved.code);
+
+  return vfinOk(saved.data, saved.data.replayed ? 200 : 201);
+}
+
+async function handleAccountingPeriodTransition(
+  mode: "close" | "reopen",
+  request: Request,
+  periodId: string,
+  enabledFlag: string | undefined,
+  dependencies: VendorFinanceApiDependencies,
+): Promise<Response> {
+  const gate = directEntryFeatureGate(enabledFlag);
+  if (gate) return gate;
+
+  if (!isSameOriginAuthRequest(request)) {
+    return vfinError("CSRF_ORIGIN_DENIED");
+  }
+
+  if (hasDisallowedAuthorityHeaders(request)) {
+    return vfinError("CLIENT_AUTHORITY_FIELD_FORBIDDEN");
+  }
+
+  const url = parseRequestUrl(request);
+  if (!url || !parseNoQueryParams(url).ok) {
+    return vfinError("VENDOR_FINANCE_QUERY_INVALID");
+  }
+
+  const actor = await resolveVendorFinanceAuthority(dependencies, "manage_periods");
+  if (!actor.ok) return actor.response;
+
+  const parsedPeriodId = parseUuidParam(periodId, "FINANCE_PERIOD_INVALID");
+  if (!parsedPeriodId.ok) return vfinError(parsedPeriodId.code);
+
+  const boundedBody = await readBoundedJsonBody(
+    request,
+    MAX_VENDOR_FINANCE_MUTATION_JSON_BYTES,
+  );
+  if (!boundedBody.ok) return vfinError(boundedBody.code);
+
+  const idemHeader = request.headers.get("idempotency-key");
+  if (mode === "close") {
+    const parsedBody = parseCloseAccountingPeriodBody(boundedBody.value, idemHeader);
+    if (!parsedBody.ok) return vfinError(parsedBody.code);
+
+    const fingerprint = computeCloseAccountingPeriodFingerprint({
+      period_id: parsedPeriodId.id,
+      expected_version: parsedBody.value.expected_version,
+      reason: parsedBody.value.reason,
+    });
+    const saved = await dependencies.repository.closeAccountingPeriod({
+      auth_subject: actor.auth_subject,
+      app_user_id: actor.app_user_id,
+      period_id: parsedPeriodId.id,
+      expected_version: parsedBody.value.expected_version,
+      reason: parsedBody.value.reason,
+      idempotency_key: parsedBody.value.idempotency_key,
+      request_fingerprint: fingerprint,
+    });
+    if (!saved.ok) return vfinError(saved.code);
+    return vfinOk(saved.data, 200);
+  }
+
+  const parsedBody = parseReopenAccountingPeriodBody(boundedBody.value, idemHeader);
+  if (!parsedBody.ok) return vfinError(parsedBody.code);
+
+  const fingerprint = computeReopenAccountingPeriodFingerprint({
+    period_id: parsedPeriodId.id,
+    expected_version: parsedBody.value.expected_version,
+    reason: parsedBody.value.reason,
+  });
+  const saved = await dependencies.repository.reopenAccountingPeriod({
+    auth_subject: actor.auth_subject,
+    app_user_id: actor.app_user_id,
+    period_id: parsedPeriodId.id,
+    expected_version: parsedBody.value.expected_version,
+    reason: parsedBody.value.reason,
+    idempotency_key: parsedBody.value.idempotency_key,
+    request_fingerprint: fingerprint,
+  });
+  if (!saved.ok) return vfinError(saved.code);
+  return vfinOk(saved.data, 200);
+}
+
+// -----------------------------------------------------------------------------
+// 25. POST /api/vendor-finance/periods/[periodId]/close
+// -----------------------------------------------------------------------------
+export function handlePostCloseAccountingPeriod(
+  request: Request,
+  periodId: string,
+  enabledFlag: string | undefined,
+  dependencies: VendorFinanceApiDependencies,
+): Promise<Response> {
+  return handleAccountingPeriodTransition("close", request, periodId, enabledFlag, dependencies);
+}
+
+// -----------------------------------------------------------------------------
+// 26. POST /api/vendor-finance/periods/[periodId]/reopen
+// -----------------------------------------------------------------------------
+export function handlePostReopenAccountingPeriod(
+  request: Request,
+  periodId: string,
+  enabledFlag: string | undefined,
+  dependencies: VendorFinanceApiDependencies,
+): Promise<Response> {
+  return handleAccountingPeriodTransition("reopen", request, periodId, enabledFlag, dependencies);
 }
 

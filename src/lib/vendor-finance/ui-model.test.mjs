@@ -4,7 +4,6 @@ import test from "node:test";
 
 import {
   NORMAL_VENDOR_FINANCE_ENTRY_TYPES,
-  OPENING_VENDOR_FINANCE_ENTRY_TYPES,
   PG_BIGINT_MAX,
   PG_BIGINT_MIN,
   VENDOR_FINANCE_CONTRACT_VERSION,
@@ -16,12 +15,10 @@ import {
   VENDOR_FINANCE_GLOBAL_ROLE_CODES,
   VENDOR_FINANCE_INTERNAL_DISCLAIMER_VI,
   VENDOR_FINANCE_LEDGER_SCOPES,
-  VENDOR_FINANCE_MAX_OPENING_BATCH_ITEMS,
   VENDOR_FINANCE_MAX_REASON_LENGTH,
   VENDOR_FINANCE_MAX_SEARCH_LENGTH,
   checkForbiddenVendorFinanceClientFields,
   encodeVendorEntriesCursor,
-  parseApplyOpeningBatchBody,
   parseAssignGlobalRoleBody,
   parseAssignProjectAccountantBody,
   parseClassifyVendorSubLedgerBody,
@@ -34,7 +31,6 @@ import {
   parseListVendorFinanceVendorsQuery,
   parseListVendorReconciliationsQuery,
   parseMonthlyReportQuery,
-  parsePreviewOpeningBatchBody,
   parseRecordPaymentWithOffsetBody,
   parseRecordVendorFinanceEntryBody,
   parseRecordVendorRefundBody,
@@ -48,34 +44,44 @@ import {
   encodeSharedAdvanceMovementsCursor,
 } from "./vendor-finance-contract.ts";
 import {
+  DUE_STATUS_FILTER_LABELS_VI,
+  GROUP_BY_LABELS_VI,
+  PARTNER_KIND_FILTER_LABELS_VI,
+  PARTNER_KIND_LABELS_VI,
   PROJECT_REVENUE_MISSING_SOURCE_LABEL_VI,
+  TAX_TYPE_FILTER_LABELS_VI,
   VENDOR_FINANCE_EXPORT_XLSX_MIME,
   VFIN_UI_ACTIVE_FILTERS,
   VFIN_UI_BALANCE_FILTERS,
   VFIN_UI_CONTRACT_VERSION,
   VFIN_UI_CREATOR_NORMAL_ENTRY_TYPES,
-  VFIN_UI_CREATOR_OPENING_ENTRY_TYPES,
+  VFIN_UI_DEBT_INCREASING_ENTRY_TYPES,
   VFIN_UI_DOCUMENT_KINDS,
+  VFIN_UI_DUE_STATUS_FILTERS,
   VFIN_UI_ENTRY_TYPES,
   VFIN_UI_EVIDENCE_MAX_BYTES,
   VFIN_UI_EVIDENCE_MIME_TYPES,
   VFIN_UI_EVIDENCE_TARGET_KINDS,
   VFIN_UI_GLOBAL_ROLE_CODES,
+  VFIN_UI_GROUP_BY_OPTIONS,
   VFIN_UI_INTERNAL_DISCLAIMER_VI,
   VFIN_UI_LEDGER_SCOPE_FILTERS,
-  VFIN_UI_MAX_OPENING_BATCH_ITEMS,
   VFIN_UI_MAX_REASON_LENGTH,
   VFIN_UI_MAX_SEARCH_LENGTH,
   VFIN_UI_NORMAL_ENTRY_TYPES,
   VFIN_UI_NORMAL_SHARED_ADVANCE_MOVEMENT_TYPES,
-  VFIN_UI_OPENING_ENTRY_TYPES,
+  VFIN_UI_PARTNER_KINDS,
+  VFIN_UI_PARTNER_KIND_FILTERS,
   VFIN_UI_PG_BIGINT_MAX,
   VFIN_UI_PG_BIGINT_MIN,
   VFIN_UI_REDACTED_FIELD_LABEL_VI,
   VFIN_UI_SHARED_ADVANCE_MOVEMENT_TYPES,
+  VFIN_UI_TAX_TYPES,
+  VFIN_UI_TAX_TYPE_FILTERS,
   applyRecordEntryDialogDraftEdit,
   applyRecordEntryMutationOutcome,
   attemptCloseRecordEntryDialog,
+  buildAccountingPeriodsUrl,
   buildAdminEndGlobalRoleUrl,
   buildAdminEndProjectAccountantUrl,
   buildAdminGlobalRolesUrl,
@@ -86,6 +92,10 @@ import {
   buildAssignProjectAccountantRequest,
   buildClassifySubLedgerRequest,
   buildClassifySubLedgerUrl,
+  buildCloseAccountingPeriodRequest,
+  buildCloseAccountingPeriodUrl,
+  buildCreateAccountingPeriodRequest,
+  buildCreateAccountingPeriodUrl,
   buildCreateReconciliationRequest,
   buildDownloadEvidenceUrl,
   buildEndGlobalRoleRequest,
@@ -96,15 +106,13 @@ import {
   buildFundVendorSharedAdvanceUrl,
   buildMonthlyReportExportUrl,
   buildMonthlyReportUrl,
-  buildOpeningApplyRequest,
-  buildOpeningApplyUrl,
-  buildOpeningPreviewRequest,
-  buildOpeningPreviewUrl,
   buildRecordEntryRequest,
   buildRecordPaymentWithOffsetRequest,
   buildRecordVendorPaymentWithOffsetUrl,
   buildRecordVendorRefundRequest,
   buildRecordVendorRefundUrl,
+  buildReopenAccountingPeriodRequest,
+  buildReopenAccountingPeriodUrl,
   buildReserveEvidenceRequest,
   buildReserveEvidenceUrl,
   buildReverseEntryRequest,
@@ -126,7 +134,10 @@ import {
   decideVendorFinancePageAccess,
   formatAbsoluteVndMinor,
   formatAggregatedVndMinor,
+  formatDueStatusPresentation,
+  formatPartnerKindLabelVi,
   formatSignedVndDelta,
+  formatTaxTypeLabelVi,
   formatVendorBalancePresentation,
   formatVietnamDateLabel,
   formatVndMinor,
@@ -134,11 +145,15 @@ import {
   isAmbiguousMutationOutcome,
   isCanonicalUiProjectId,
   isCanonicalUiVendorId,
+  isDebtIncreasingEntryType,
   isUsableVendorFinanceExportBlob,
   mergeUniqueSharedAdvanceMovements,
   normalizeNonNegativeVndInput,
   normalizePositiveVndInput,
   normalizeSignedVndInput,
+  normalizeUiPartnerKindInput,
+  parseAccountingPeriodMutationEnvelope,
+  parseAccountingPeriodsEnvelope,
   parseAdminGlobalRolesEnvelope,
   parseAdminProjectAccountantsEnvelope,
   parseApplySharedAdvanceOffsetEnvelope,
@@ -154,8 +169,6 @@ import {
   parseEvidenceReserveEnvelope,
   parseFundSharedAdvanceEnvelope,
   parseMonthlyReportEnvelope,
-  parseOpeningApplyEnvelope,
-  parseOpeningPreviewEnvelope,
   parseRecordEntryEnvelope,
   parseRecordPaymentWithOffsetEnvelope,
   parseRecordVendorRefundEnvelope,
@@ -178,6 +191,8 @@ import {
   unlockRecordEntryDialogAfterLedgerReconciliation,
   uploadEvidenceForCommittedTarget,
   validateEvidenceFilePreflight,
+  validateUiOptionalDueDate,
+  validateUiOptionalReferenceDoc,
 } from "./ui-model.ts";
 
 const ENTRY_ID = "11111111-1111-4111-8111-111111111111";
@@ -304,13 +319,11 @@ test("browser-safe UI constants stay 100% synchronized with canonical backend co
   assert.equal(VFIN_UI_INTERNAL_DISCLAIMER_VI, VENDOR_FINANCE_INTERNAL_DISCLAIMER_VI);
   assert.equal(VFIN_UI_MAX_REASON_LENGTH, VENDOR_FINANCE_MAX_REASON_LENGTH);
   assert.equal(VFIN_UI_MAX_SEARCH_LENGTH, VENDOR_FINANCE_MAX_SEARCH_LENGTH);
-  assert.equal(VFIN_UI_MAX_OPENING_BATCH_ITEMS, VENDOR_FINANCE_MAX_OPENING_BATCH_ITEMS);
   assert.equal(VFIN_UI_EVIDENCE_MAX_BYTES, VENDOR_FINANCE_EVIDENCE_MAX_BYTES);
   assert.equal(VFIN_UI_PG_BIGINT_MAX, PG_BIGINT_MAX);
   assert.equal(VFIN_UI_PG_BIGINT_MIN, PG_BIGINT_MIN);
   assert.deepEqual(VFIN_UI_ENTRY_TYPES, VENDOR_FINANCE_ENTRY_TYPES);
   assert.deepEqual(VFIN_UI_NORMAL_ENTRY_TYPES, NORMAL_VENDOR_FINANCE_ENTRY_TYPES);
-  assert.deepEqual(VFIN_UI_OPENING_ENTRY_TYPES, OPENING_VENDOR_FINANCE_ENTRY_TYPES);
   assert.deepEqual(VFIN_UI_DOCUMENT_KINDS, VENDOR_FINANCE_DOCUMENT_KINDS);
   assert.deepEqual(VFIN_UI_EVIDENCE_MIME_TYPES, VENDOR_FINANCE_EVIDENCE_MIME_TYPES);
   assert.deepEqual(VFIN_UI_EVIDENCE_TARGET_KINDS, VENDOR_FINANCE_EVIDENCE_TARGET_KINDS);
@@ -323,6 +336,7 @@ test("browser-safe UI constants stay 100% synchronized with canonical backend co
     "advance",
     "nonzero",
     "uninitialized",
+    "overdue",
   ]);
   assert.equal(PROJECT_REVENUE_MISSING_SOURCE_LABEL_VI, "Chưa có nguồn chuẩn");
 });
@@ -708,6 +722,10 @@ test("URL and request builders round-trip cleanly through canonical VFIN-02 back
       accountant_ref: ACCOUNTANT_A_REF,
       ledger_scope: "PROJECT_ACCOUNTANT",
       contract_type: "SEASONAL",
+      partner_kind: "ALL",
+      tax_type: "all",
+      group_by: "partner",
+      overdue_only: false,
       page: 2,
       page_size: 25,
     },
@@ -723,6 +741,7 @@ test("URL and request builders round-trip cleanly through canonical VFIN-02 back
   assert.deepEqual(parseGetVendorFinanceVendorDetailQuery(new URL(`http://localhost${detailUrl}`)), {
     ok: true,
     value: {
+      partner_kind: "VENDOR",
       project_id: PROJECT_ID,
       accountant_ref: ACCOUNTANT_A_REF,
       ledger_scope: "PROJECT_ACCOUNTANT",
@@ -757,6 +776,7 @@ test("URL and request builders round-trip cleanly through canonical VFIN-02 back
   assert.deepEqual(parsedEntriesQuery, {
     ok: true,
     value: {
+      partner_kind: "VENDOR",
       before_sequence: 10,
       entry_type: "PAYROLL_RECORDED",
       page_size: 25,
@@ -765,6 +785,10 @@ test("URL and request builders round-trip cleanly through canonical VFIN-02 back
       ledger_scope: "PROJECT_ACCOUNTANT",
       contract_type: "SEASONAL",
       month: "2026-10",
+      period_id: null,
+      from_date: null,
+      to_date: null,
+      due_status: null,
     },
   });
 
@@ -780,6 +804,7 @@ test("URL and request builders round-trip cleanly through canonical VFIN-02 back
   assert.deepEqual(parseListVendorReconciliationsQuery(new URL(`http://localhost${recUrl}`)), {
     ok: true,
     value: {
+      partner_kind: "VENDOR",
       page: 3,
       page_size: 15,
       project_id: PROJECT_ID,
@@ -800,10 +825,17 @@ test("URL and request builders round-trip cleanly through canonical VFIN-02 back
     ok: true,
     value: {
       month: "2026-10",
+      period_id: null,
+      from_date: null,
+      to_date: null,
       project_id: PROJECT_ID,
       accountant_ref: ACCOUNTANT_A_REF,
       vendor_id: "VND-001",
+      partner_id: "VND-001",
+      partner_kind: "ALL",
+      tax_type: "all",
       contract_type: "SEASONAL",
+      group_by: "partner",
     },
   });
 
@@ -822,10 +854,17 @@ test("URL and request builders round-trip cleanly through canonical VFIN-02 back
     ok: true,
     value: {
       month: "2026-11",
+      period_id: null,
+      from_date: null,
+      to_date: null,
       project_id: PROJECT_ID,
       accountant_ref: ACCOUNTANT_A_REF,
       vendor_id: "VND-001",
+      partner_id: "VND-001",
+      partner_kind: "ALL",
+      tax_type: "all",
       contract_type: "OFFICIAL",
+      group_by: "partner",
     },
   });
   assert.equal(
@@ -841,8 +880,6 @@ test("URL and request builders round-trip cleanly through canonical VFIN-02 back
   );
   assert.equal(buildSingleEntryUrl(ENTRY_ID), `/api/vendor-finance/entries/${ENTRY_ID}`);
   assert.equal(buildReverseEntryUrl(ENTRY_ID), `/api/vendor-finance/entries/${ENTRY_ID}/reverse`);
-  assert.equal(buildOpeningPreviewUrl(), "/api/vendor-finance/opening-batches/preview");
-  assert.equal(buildOpeningApplyUrl(), "/api/vendor-finance/opening-batches/apply");
   assert.equal(buildReserveEvidenceUrl(), "/api/vendor-finance/evidence/reserve");
   assert.equal(buildFinalizeEvidenceUrl(EVIDENCE_ID), `/api/vendor-finance/evidence/${EVIDENCE_ID}/finalize`);
   assert.equal(buildDownloadEvidenceUrl(EVIDENCE_ID), `/api/vendor-finance/evidence/${EVIDENCE_ID}/download`);
@@ -878,11 +915,14 @@ test("URL and request builders round-trip cleanly through canonical VFIN-02 back
     assert.deepEqual(serverParsed, {
       ok: true,
       value: {
+        partner_kind: "VENDOR",
         project_id: PROJECT_ID,
         contract_type: "SEASONAL",
         entry_type: type,
         amount_minor: "12500000",
         effective_date: "2026-10-25",
+        due_date: null,
+        reference_document_no: null,
         reason: "Ghi nhận chứng từ kiểm thử",
         idempotency_key: IDEMPOTENCY_KEY,
       },
@@ -938,84 +978,6 @@ test("URL and request builders round-trip cleanly through canonical VFIN-02 back
     },
   );
 
-  // 7. Opening preview & apply requests (require project_id & contract_type) -> parsePreviewOpeningBatchBody & parseApplyOpeningBatchBody
-  const openingRows = [
-    { vendor_id: "VND-001", entry_type: "OPENING_PAYABLE", amount_input: "25.000.000" },
-    { vendor_id: "VND-002", entry_type: "OPENING_ADVANCE", amount_input: "0" },
-    { vendor_id: "VND-003", entry_type: "OPENING_ADVANCE", amount_input: "4000000" },
-  ];
-  const previewBuilt = buildOpeningPreviewRequest({
-    project_id: PROJECT_ID,
-    contract_type: "SEASONAL",
-    cutoff_date: "2026-10-01",
-    rows: openingRows,
-  });
-  assert.equal(previewBuilt.ok, true);
-  assert.equal(previewBuilt.non_zero_count, 2);
-  assert.equal(previewBuilt.zero_count, 1);
-  assert.equal(parsePreviewOpeningBatchBody(previewBuilt.request.body).ok, true);
-
-  const applyBuilt = buildOpeningApplyRequest({
-    project_id: PROJECT_ID,
-    contract_type: "OFFICIAL",
-    cutoff_date: "2026-10-01",
-    rows: openingRows,
-    reason: "Chốt tồn đầu kỳ theo biên bản bàn giao",
-    idempotency_key: IDEMPOTENCY_KEY,
-  });
-  assert.equal(applyBuilt.ok, true);
-  assert.equal(
-    parseApplyOpeningBatchBody(
-      applyBuilt.request.body,
-      applyBuilt.request.headers["Idempotency-Key"],
-    ).ok,
-    true,
-  );
-
-  // Opening validation: reject all-zero batch, duplicate vendor, __system_vendor__, > 200 items
-  assert.equal(
-    buildOpeningPreviewRequest({
-      project_id: PROJECT_ID,
-      contract_type: "SEASONAL",
-      cutoff_date: "2026-10-01",
-      rows: [{ vendor_id: "VND-001", entry_type: "OPENING_PAYABLE", amount_input: "0" }],
-    }).ok,
-    false,
-  );
-  const dupCheck = buildOpeningPreviewRequest({
-    project_id: PROJECT_ID,
-    contract_type: "SEASONAL",
-    cutoff_date: "2026-10-01",
-    rows: [
-      { vendor_id: "VND-001", entry_type: "OPENING_PAYABLE", amount_input: "1000" },
-      { vendor_id: "VND-001", entry_type: "OPENING_ADVANCE", amount_input: "2000" },
-    ],
-  });
-  assert.equal(dupCheck.ok, false);
-  assert.equal(dupCheck.invalid_vendor_id, "VND-001");
-  assert.equal(
-    buildOpeningPreviewRequest({
-      project_id: PROJECT_ID,
-      contract_type: "SEASONAL",
-      cutoff_date: "2026-10-01",
-      rows: [{ vendor_id: "__system_vendor__", entry_type: "OPENING_PAYABLE", amount_input: "1000" }],
-    }).ok,
-    false,
-  );
-  assert.equal(
-    buildOpeningPreviewRequest({
-      project_id: PROJECT_ID,
-      contract_type: "SEASONAL",
-      cutoff_date: "2026-10-01",
-      rows: Array.from({ length: 201 }, (_, idx) => ({
-        vendor_id: `VND-${idx + 1}`,
-        entry_type: "OPENING_PAYABLE",
-        amount_input: "1000",
-      })),
-    }).ok,
-    false,
-  );
-
   // 8. Create reconciliation & classify sub-ledger requests -> backend parsers
   const recBuilt = buildCreateReconciliationRequest({
     project_id: PROJECT_ID,
@@ -1035,6 +997,7 @@ test("URL and request builders round-trip cleanly through canonical VFIN-02 back
     {
       ok: true,
       value: {
+        partner_kind: "VENDOR",
         project_id: PROJECT_ID,
         accountant_ref: ACCOUNTANT_A_REF,
         contract_type: "OFFICIAL",
@@ -1062,6 +1025,7 @@ test("URL and request builders round-trip cleanly through canonical VFIN-02 back
     {
       ok: true,
       value: {
+        partner_kind: "VENDOR",
         project_id: PROJECT_ID,
         accountant_ref: ACCOUNTANT_A_REF,
         target_contract_type: "SEASONAL",
@@ -1466,74 +1430,6 @@ test("HTTP response envelope parsers validate all 18 VFIN-02 endpoint contracts 
     null,
   );
 
-  // 5. Opening preview & apply envelopes (project-bound + contract_type-bound)
-  assert.ok(
-    parseOpeningPreviewEnvelope({
-      ok: true,
-      data: {
-        authorization_date: "2026-10-25",
-        project_id: PROJECT_ID,
-        project_display_name: "Dự án Tuyển dụng Miền Bắc",
-        accountant_ref: ACCOUNTANT_A_REF,
-        responsible_accountant_display_name: "Nguyễn Thị Kế Toán A",
-        contract_type: "SEASONAL",
-        cutoff_date: "2026-10-01",
-        vendor_count: 1,
-        skipped_zero_count: 1,
-        total_payable_minor: "15000000",
-        total_advance_minor: "0",
-        net_balance_minor: "15000000",
-        items: [
-          {
-            vendor_id: "VND-001",
-            display_name: "Sao Việt",
-            active: true,
-            entry_type: "OPENING_PAYABLE",
-            amount_minor: "15000000",
-            balance_delta_minor: "15000000",
-          },
-        ],
-      },
-    }),
-  );
-  assert.ok(
-    parseOpeningApplyEnvelope({
-      ok: true,
-      data: {
-        batch: {
-          batch_id: BATCH_ID,
-          ledger_scope: "PROJECT_ACCOUNTANT",
-          project_id: PROJECT_ID,
-          project_display_name_snapshot: "Dự án Tuyển dụng Miền Bắc",
-          accountant_ref: ACCOUNTANT_A_REF,
-          responsible_accountant_display_name: "Nguyễn Thị Kế Toán A",
-          contract_type: "SEASONAL",
-          cutoff_date: "2026-10-01",
-          vendor_count: 1,
-          skipped_zero_count: 0,
-          total_payable_minor: "15000000",
-          total_advance_minor: "0",
-          net_balance_minor: "15000000",
-          reason: "Khởi tạo đầu kỳ",
-          created_by_display_name: "Nguyễn Thị Kế Toán A",
-          created_at: "2026-10-25T08:00:00.000Z",
-        },
-        entries: [
-          makeEntryProjection({
-            document_kind: "OPENING_BALANCE_VOUCHER",
-            entry_type: "OPENING_PAYABLE",
-            amount_minor: "15000000",
-            balance_before_minor: "0",
-            balance_delta_minor: "15000000",
-            balance_after_minor: "15000000",
-            opening_batch_id: BATCH_ID,
-          }),
-        ],
-        replayed: false,
-      },
-    }),
-  );
-
   // 5b. Classify sub-ledger envelope
   assert.ok(
     parseClassifySubLedgerEnvelope({
@@ -1733,6 +1629,43 @@ test("HTTP response envelope parsers validate all 18 VFIN-02 endpoint contracts 
       },
     }),
     null,
+  );
+  // Month / custom range mode returns `period.label: null`
+  const monthlyWithNullablePeriod = parseMonthlyReportEnvelope({
+    ok: true,
+    data: {
+      ...validVfin04MonthlyEnvelope.data,
+      period: {
+        period_id: null,
+        period_code: null,
+        label: null,
+        start_date: "2026-10-01",
+        end_date: "2026-10-31",
+        status: null,
+        month: "2026-10",
+      },
+    },
+  });
+  assert.ok(monthlyWithNullablePeriod, "period.label = null in month/custom range mode must parse");
+  assert.equal(monthlyWithNullablePeriod.period?.label, null);
+  assert.equal(
+    parseMonthlyReportEnvelope({
+      ok: true,
+      data: {
+        ...validVfin04MonthlyEnvelope.data,
+        period: {
+          period_id: null,
+          period_code: null,
+          label: "",
+          start_date: "2026-10-01",
+          end_date: "2026-10-31",
+          status: null,
+          month: "2026-10",
+        },
+      },
+    }),
+    null,
+    "empty string period.label must fail closed",
   );
 
   // 8. Admin governance envelopes (project accountants, vendor links, global roles)
@@ -2194,7 +2127,6 @@ test("uploadEvidenceForCommittedTarget executes reserve -> PUT -> finalize and s
 
 test("VFIN-04: Shared advance URL/request builders, redaction-aware envelope parsers, and XLSX blob/filename helpers", async () => {
   assert.equal(VFIN_UI_CREATOR_NORMAL_ENTRY_TYPES.includes("ADVANCE_RECORDED"), false);
-  assert.deepEqual(VFIN_UI_CREATOR_OPENING_ENTRY_TYPES, ["OPENING_PAYABLE"]);
   assert.deepEqual(VFIN_UI_SHARED_ADVANCE_MOVEMENT_TYPES, [
     "ADVANCE_FUNDED",
     "VENDOR_REFUND_RECORDED",
@@ -2229,6 +2161,9 @@ test("VFIN-04: Shared advance URL/request builders, redaction-aware envelope par
       accountant_ref: ACCOUNTANT_A_REF,
       ledger_scope: "PROJECT_ACCOUNTANT",
       contract_type: "SEASONAL",
+      partner_kind: "ALL",
+      tax_type: "all",
+      overdue_only: false,
     },
   });
 
@@ -2251,6 +2186,7 @@ test("VFIN-04: Shared advance URL/request builders, redaction-aware envelope par
     {
       ok: true,
       value: {
+        partner_kind: "VENDOR",
         before_sequence: 7,
         movement_type: "PROJECT_OFFSET_APPLIED",
         page_size: 25,
@@ -2923,11 +2859,13 @@ test("VFIN-04: Shared advance URL/request builders, redaction-aware envelope par
     {
       ok: true,
       value: {
+        partner_kind: "VENDOR",
         project_id: "PRJ-01",
         contract_type: "SEASONAL",
         payment_amount_minor: "6000000",
         offset_amount_minor: "4000000",
         effective_date: "2026-10-25",
+        reference_document_no: null,
         reason: "Thanh toán COASIA 6tr + khấu trừ ứng 4tr",
         idempotency_key: IDEMPOTENCY_KEY,
       },
@@ -3625,4 +3563,222 @@ test("summarizeMonthlyReportOpeningTotals aggregates non-netted effective openin
     opening_advance_in_month_minor: "0",
     has_in_month_opening: false,
   });
+});
+
+test("Finance v2: CTV partner_kind, tax_type, global accounting periods, due_date/overdue, reference_document_no, and group_by builders/parsers", () => {
+  assert.deepEqual(VFIN_UI_PARTNER_KINDS, ["VENDOR", "COLLABORATOR"]);
+  assert.deepEqual(VFIN_UI_PARTNER_KIND_FILTERS, ["ALL", "VENDOR", "COLLABORATOR"]);
+  assert.deepEqual(VFIN_UI_TAX_TYPES, ["VAT", "TNCN"]);
+  assert.deepEqual(VFIN_UI_TAX_TYPE_FILTERS, ["all", "VAT", "TNCN", "UNCLASSIFIED"]);
+  assert.deepEqual(VFIN_UI_GROUP_BY_OPTIONS, ["partner", "project"]);
+  assert.deepEqual(VFIN_UI_DUE_STATUS_FILTERS, [
+    "all",
+    "OVERDUE",
+    "DUE_TODAY",
+    "UPCOMING",
+    "PAID",
+    "NO_DUE_DATE",
+  ]);
+  assert.deepEqual(VFIN_UI_DEBT_INCREASING_ENTRY_TYPES, [
+    "DEBT_RECORDED",
+    "PAYROLL_RECORDED",
+    "ADJUSTMENT_INCREASE",
+  ]);
+  assert.equal(PARTNER_KIND_LABELS_VI.COLLABORATOR, "CTV");
+  assert.equal(PARTNER_KIND_FILTER_LABELS_VI.ALL, "Tất cả đối tác");
+  assert.equal(TAX_TYPE_FILTER_LABELS_VI.UNCLASSIFIED, "Chưa phân loại");
+  assert.equal(GROUP_BY_LABELS_VI.project, "Theo dự án");
+  assert.equal(DUE_STATUS_FILTER_LABELS_VI.OVERDUE, "Quá hạn");
+
+  assert.equal(formatPartnerKindLabelVi("VENDOR"), "Vendor");
+  assert.equal(formatPartnerKindLabelVi("COLLABORATOR"), "CTV");
+  assert.equal(formatTaxTypeLabelVi("VAT"), "VAT");
+  assert.equal(formatTaxTypeLabelVi("TNCN"), "TNCN");
+  assert.equal(formatTaxTypeLabelVi(null), "Chưa phân loại");
+  assert.equal(normalizeUiPartnerKindInput("COLLABORATOR"), "COLLABORATOR");
+  assert.equal(normalizeUiPartnerKindInput("VENDOR"), "VENDOR");
+  assert.equal(normalizeUiPartnerKindInput("unexpected"), "VENDOR");
+  assert.equal(isDebtIncreasingEntryType("DEBT_RECORDED"), true);
+  assert.equal(isDebtIncreasingEntryType("PAYROLL_RECORDED"), true);
+  assert.equal(isDebtIncreasingEntryType("ADJUSTMENT_INCREASE"), true);
+  assert.equal(isDebtIncreasingEntryType("PAYMENT_RECORDED"), false);
+
+  assert.deepEqual(
+    formatDueStatusPresentation({ due_status: "OVERDUE", overdue_days: 5, due_date: "2026-10-20" }),
+    { label: "Quá hạn 5 ngày", tone: "danger" },
+  );
+  assert.deepEqual(formatDueStatusPresentation({ due_status: "DUE_TODAY" }), {
+    label: "Đến hạn hôm nay",
+    tone: "warning",
+  });
+  assert.deepEqual(formatDueStatusPresentation({ due_status: "UPCOMING" }), {
+    label: "Chưa đến hạn",
+    tone: "info",
+  });
+  assert.deepEqual(formatDueStatusPresentation({ due_status: "PAID" }), {
+    label: "Đã trả hết",
+    tone: "success",
+  });
+  assert.deepEqual(formatDueStatusPresentation({ due_status: "NO_DUE_DATE" }), {
+    label: "Chưa đặt hạn",
+    tone: "neutral",
+  });
+
+  // due_date & reference_document_no validation
+  assert.deepEqual(
+    validateUiOptionalDueDate({
+      entry_type: "DEBT_RECORDED",
+      effective_date: "2026-10-15",
+      due_date: "2026-10-20",
+    }),
+    { ok: true, value: "2026-10-20" },
+  );
+  assert.equal(
+    validateUiOptionalDueDate({
+      entry_type: "DEBT_RECORDED",
+      effective_date: "2026-10-15",
+      due_date: "2026-10-14",
+    }).ok,
+    false,
+  );
+  assert.equal(
+    validateUiOptionalDueDate({
+      entry_type: "PAYMENT_RECORDED",
+      effective_date: "2026-10-15",
+      due_date: "2026-10-20",
+    }).ok,
+    false,
+  );
+  assert.deepEqual(validateUiOptionalReferenceDoc("  HD-2026-001  "), {
+    ok: true,
+    value: "HD-2026-001",
+  });
+  assert.equal(validateUiOptionalReferenceDoc("X".repeat(121)).ok, false);
+
+  // URL builders carry v2 params cleanly
+  const listUrl = buildVendorListUrl({
+    partner_kind: "COLLABORATOR",
+    tax_type: "TNCN",
+    group_by: "project",
+    overdue_only: true,
+    balance_filter: "overdue",
+  });
+  assert.match(listUrl, /partner_kind=COLLABORATOR/);
+  assert.match(listUrl, /tax_type=TNCN/);
+  assert.match(listUrl, /group_by=project/);
+  assert.match(listUrl, /overdue_only=true/);
+  assert.match(listUrl, /balance_filter=overdue/);
+
+  const detailUrl = buildVendorDetailUrl("CTV-001", { partner_kind: "COLLABORATOR" });
+  assert.equal(detailUrl, "/api/vendor-finance/vendors/CTV-001?partner_kind=COLLABORATOR");
+
+  const entriesUrl = buildVendorEntriesUrl("CTV-001", {
+    partner_kind: "COLLABORATOR",
+    period_id: IDEMPOTENCY_KEY,
+    due_status: "OVERDUE",
+  });
+  assert.match(entriesUrl, /partner_kind=COLLABORATOR/);
+  assert.match(entriesUrl, new RegExp(`period_id=${IDEMPOTENCY_KEY}`));
+  assert.match(entriesUrl, /due_status=OVERDUE/);
+
+  const singleUrl = buildSingleEntryUrl(ENTRY_ID, { partner_kind: "COLLABORATOR" });
+  assert.equal(singleUrl, `/api/vendor-finance/entries/${ENTRY_ID}?partner_kind=COLLABORATOR`);
+
+  const reportUrl = buildMonthlyReportUrl({
+    from_date: "2026-10-01",
+    to_date: "2026-10-31",
+    partner_kind: "COLLABORATOR",
+    tax_type: "TNCN",
+    group_by: "project",
+  });
+  assert.match(reportUrl, /from_date=2026-10-01/);
+  assert.match(reportUrl, /to_date=2026-10-31/);
+  assert.match(reportUrl, /partner_kind=COLLABORATOR/);
+  assert.match(reportUrl, /tax_type=TNCN/);
+  assert.match(reportUrl, /group_by=project/);
+
+  // Accounting periods URL/request/envelope helpers
+  assert.equal(buildAccountingPeriodsUrl(), "/api/vendor-finance/periods");
+  assert.equal(buildAccountingPeriodsUrl({ status: "CLOSED" }), "/api/vendor-finance/periods?status=CLOSED");
+  assert.equal(buildCreateAccountingPeriodUrl(), "/api/vendor-finance/periods");
+  assert.equal(
+    buildCloseAccountingPeriodUrl(IDEMPOTENCY_KEY),
+    `/api/vendor-finance/periods/${IDEMPOTENCY_KEY}/close`,
+  );
+  assert.equal(
+    buildReopenAccountingPeriodUrl(IDEMPOTENCY_KEY),
+    `/api/vendor-finance/periods/${IDEMPOTENCY_KEY}/reopen`,
+  );
+
+  const createPeriodBuilt = buildCreateAccountingPeriodRequest({
+    period_code: " 2026-11 ",
+    label: " Tháng 11/2026 ",
+    start_date: "2026-11-01",
+    end_date: "2026-11-30",
+    idempotency_key: IDEMPOTENCY_KEY,
+  });
+  assert.equal(createPeriodBuilt.ok, true);
+  assert.equal(
+    buildCreateAccountingPeriodRequest({
+      period_code: "2026-11",
+      label: "Tháng 11/2026",
+      start_date: "2026-12-01",
+      end_date: "2026-11-30",
+      idempotency_key: IDEMPOTENCY_KEY,
+    }).ok,
+    false,
+  );
+  const closePeriodBuilt = buildCloseAccountingPeriodRequest({
+    expected_version: 1,
+    reason: "  Khóa sổ tháng 10  ",
+    idempotency_key: IDEMPOTENCY_KEY,
+  });
+  assert.equal(closePeriodBuilt.ok, true);
+  const reopenPeriodBuilt = buildReopenAccountingPeriodRequest({
+    expected_version: 2,
+    reason: "   ",
+    idempotency_key: IDEMPOTENCY_KEY,
+  });
+  assert.equal(reopenPeriodBuilt.ok, false, "reopen period requires a reason");
+
+  const samplePeriod = {
+    period_id: IDEMPOTENCY_KEY,
+    period_code: "2026-10",
+    label: "Tháng 10/2026",
+    start_date: "2026-10-01",
+    end_date: "2026-10-31",
+    status: "OPEN",
+    version: 1,
+    closed_at: null,
+    closed_by_display_name: null,
+    close_reason: null,
+    reopened_at: null,
+    reopened_by_display_name: null,
+    reopen_reason: null,
+    created_at: "2026-10-01T00:00:00.000Z",
+    updated_at: "2026-10-01T00:00:00.000Z",
+  };
+  assert.ok(
+    parseAccountingPeriodsEnvelope({
+      ok: true,
+      data: {
+        authorization_date: "2026-10-25",
+        periods: [samplePeriod],
+        can_manage_periods: true,
+      },
+    }),
+  );
+  assert.ok(
+    parseAccountingPeriodMutationEnvelope({
+      ok: true,
+      data: {
+        period: samplePeriod,
+        replayed: false,
+      },
+    }),
+  );
+  assert.equal(
+    classifyVendorFinanceError({ ok: false, error: { code: "FINANCE_PERIOD_CLOSED" } }, 409).code,
+    "FINANCE_PERIOD_CLOSED",
+  );
 });

@@ -636,6 +636,10 @@ describe("Worker Portal route guards & PII/secret safety invariants", () => {
     assert.match(navMenuSrc, /href: "\/partner\/workers"/);
     assert.match(navMenuSrc, /href: "\/partner\/finance"/);
     assert.match(navMenuSrc, /href: "\/partner\/profile"/);
+    assert.match(
+      navMenuSrc,
+      /activePartner!\.partnerKind === "VENDOR"[\s\S]*?:\s*\[\s*\{\s*href:\s*"\/partner\/finance",\s*label:\s*"Sổ công nợ"/,
+    );
     assert.match(navMenuSrc, /"Vendor"/);
     assert.match(navMenuSrc, /"Cộng tác viên"/);
     assert.match(navMenuSrc, /router\?\.replace\("\/viec-lam"\)/);

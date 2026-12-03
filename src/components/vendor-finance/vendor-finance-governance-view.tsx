@@ -183,7 +183,7 @@ export function VendorFinanceGovernanceView() {
           className="inline-flex items-center gap-1.5 font-medium text-foreground hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 rounded"
         >
           <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-          Quay lại Công nợ &amp; Tài chính Vendor
+          Quay lại Công nợ &amp; Tài chính Vendor / CTV
         </Link>
       </nav>
 
@@ -228,7 +228,7 @@ export function VendorFinanceGovernanceView() {
 
       <Alert tone="info" title="Nguyên tắc tách biệt sổ dự án và quyền tài chính toàn công ty">
         Mỗi dự án chỉ có <strong>một kế toán phụ trách chính</strong> đang hiệu lực tại một thời điểm
-        theo chuỗi <strong>Công ty → Kế toán phụ trách → Dự án → Vendor</strong>. Khi bàn giao dự án,
+        theo chuỗi <strong>Công ty → Kế toán phụ trách → Dự án → Vendor / CTV</strong>. Khi bàn giao dự án,
         các giao dịch lịch sử vẫn giữ nguyên sổ kế toán cũ. Các vai trò toàn công ty (Xem công nợ, Đối
         soát, Kế toán cầm tiền, Ghi nhận hộ) được cấp/thu hồi tại{" "}
         <Link href="/admin/access/groups" className="font-medium underline">
@@ -370,7 +370,7 @@ export function VendorFinanceGovernanceView() {
                         Thời gian hiệu lực
                       </th>
                       <th scope="col" className={`${DATA_TABLE_TH_CLASS} text-right`}>
-                        Vendor đã phát sinh giao dịch
+                        Vendor / CTV đã phát sinh giao dịch
                       </th>
                       <th scope="col" className={`${DATA_TABLE_TH_CLASS} text-right`}>
                         Thao tác

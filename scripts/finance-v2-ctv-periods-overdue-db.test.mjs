@@ -1,0 +1,968 @@
+/**
+ * Finance v2 (Tax Classification, Global Accounting Periods, CTV Ledger Parity,
+ * Due Dates, As-Of Reversal, FIFO Overdue & Retired Opening Batch RPCs) — Real PG18 DB Suite.
+ *
+ * Pure ESM (`node --test scripts/finance-v2-ctv-periods-overdue-db.test.mjs`) running against
+ * a dedicated PostgreSQL 18 cluster (`initdb` + `pg_ctl`) with full migration replay.
+ */
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { mkdtemp, rm } from "node:fs/promises";
+import net from "node:net";
+import os from "node:os";
+import path from "node:path";
+import { after, before, describe, it } from "node:test";
+import { Client } from "pg";
+
+import { runMigrationApply } from "./lib/migration-validation.mjs";
+
+const ROOT = process.cwd();
+const MIGRATION_DIR = path.join(ROOT, "supabase", "migrations");
+
+const PRJ_ALPHA = "prj_finv2_alpha";
+const PRJ_BETA = "prj_finv2_beta";
+const VENDOR_VAT_CODE = "VND_VAT_01";
+const CTV_TNCN_CODE = "CTV_TNCN_01";
+
+let seq = 1;
+function nextUuid() {
+  return `98500000-0000-4000-8000-${String(seq++).padStart(12, "0")}`;
+}
+function nextKey(prefix) {
+  return `finv2_${prefix}_${seq++}`;
+}
+function sha256(val) {
+  return createHash("sha256").update(String(val), "utf8").digest("hex");
+}
+function binary(name) {
+  const binDir =
+    process.env.P3_1_W02A_PG_BIN ??
+    (process.platform === "win32" ? "C:\\Program Files\\PostgreSQL\\18\\bin" : "");
+  const candidate = binDir
+    ? path.join(binDir, `${name}${process.platform === "win32" ? ".exe" : ""}`)
+    : name;
+  const result = spawnSync(candidate, ["--version"], { encoding: "utf8", windowsHide: true });
+  return result.error ? null : candidate;
+}
+function runBin(file, args, { ignoreOutput = false } = {}) {
+  const result = spawnSync(file, args, {
+    encoding: "utf8",
+    windowsHide: true,
+    ...(ignoreOutput ? { stdio: "ignore" } : {}),
+  });
+  assert.equal(result.status, 0, `${path.basename(file)} failed:\n${result.stderr || result.stdout}`);
+}
+async function freePort() {
+  const server = net.createServer();
+  await new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", resolve);
+  });
+  const { port } = server.address();
+  await new Promise((resolve, reject) => server.close((err) => (err ? reject(err) : resolve())));
+  return port;
+}
+async function connect(port, appName, database = "postgres") {
+  const client = new Client({
+    host: "127.0.0.1",
+    port,
+    user: "postgres",
+    database,
+    application_name: appName,
+  });
+  await client.connect();
+  return client;
+}
+
+const HAS_PG18 = Boolean(binary("initdb") && binary("pg_ctl"));
+
+describe("Finance v2 — Tax, Periods, CTV Parity & FIFO Overdue (PG18)", { skip: !HAS_PG18 }, () => {
+  let tmpDir = null;
+  let pgData = null;
+  let port = null;
+  let pgCtl = null;
+  let started = false;
+  let setup = null;
+  const clients = [];
+
+  let OWNER = null;
+  let FULL_FIN_ADMIN = null; // Non-admin with vendor_finance_record @ ALL
+  let ACCT_SCOPED = null; // PROJECT_SCOPED accountant on PRJ_ALPHA & PRJ_BETA
+  let CASH_HOLDER = null; // Global CASH_HOLDER (shared advance fund/refund/offset)
+  let VIEWER = null; // GLOBAL_VIEWER
+
+  let deptByKey = {};
+  let grpByCode = {};
+  let authToday = null;
+
+  let VENDOR_VAT = null;
+  let CTV_TNCN = null;
+  let CTV_UNCLASSIFIED = null;
+
+  async function roleRpc(roleName, fnName, args = [], casts = []) {
+    const placeholders = args
+      .map((_, i) => (casts[i] ? `$${i + 1}::${casts[i]}` : `$${i + 1}`))
+      .join(", ");
+    const sql = `select public.${fnName}(${placeholders}) as data`;
+    await setup.query(`begin; set local statement_timeout = '15s'; set local role ${roleName}`);
+    try {
+      const res = await setup.query(sql, args);
+      await setup.query("commit");
+      return res.rows[0]?.data;
+    } catch (err) {
+      await setup.query("rollback").catch(() => {});
+      throw err;
+    }
+  }
+  async function serviceRpc(fnName, args = [], casts = []) {
+    return roleRpc("service_role", fnName, args, casts);
+  }
+  async function tryRoleRpc(roleName, fnName, args = [], casts = []) {
+    try {
+      const data = await roleRpc(roleName, fnName, args, casts);
+      return { ok: true, data };
+    } catch (err) {
+      return {
+        ok: false,
+        code: err?.code ?? "ERR",
+        message: err?.message ?? String(err),
+      };
+    }
+  }
+  async function tryServiceRpc(fnName, args = [], casts = []) {
+    return tryRoleRpc("service_role", fnName, args, casts);
+  }
+
+  async function seedPerson({ slug, displayName, deptId }) {
+    const auth = nextUuid();
+    const app = nextUuid();
+    const personId = nextUuid();
+    const empCode = `EMP-${slug.toUpperCase()}-${seq++}`;
+    await setup.query("insert into auth.users (id, email) values ($1::uuid, $2)", [
+      auth,
+      `${slug}@hrpartner.local`,
+    ]);
+    await setup.query(
+      `insert into public.direct_entry_app_users (app_user_id, auth_subject, display_name, enabled, authz_managed, version)
+       values ($1::uuid, $2::uuid, $3, true, true, 1)`,
+      [app, auth, displayName],
+    );
+    if (deptId) {
+      await setup.query(
+        `insert into public.organization_persons (person_id, employee_code, full_name, joined_on, status, version)
+         values ($1::uuid, $2, $3, '2025-01-01', 'ACTIVE', 1)`,
+        [personId, empCode, displayName],
+      );
+      await setup.query(
+        `insert into public.organization_account_person_links (app_user_id, person_id, started_at, reason)
+         values ($1::uuid, $2::uuid, '2025-01-01T00:00:00Z', 'Seed link')`,
+        [app, personId],
+      );
+      await setup.query(
+        `insert into public.organization_person_department_memberships (person_id, department_id, started_at, reason)
+         values ($1::uuid, $2::uuid, '2025-01-01T00:00:00Z', 'Seed dept')`,
+        [personId, deptId],
+      );
+    }
+    return { auth, app, name: displayName };
+  }
+
+  async function provisionPartner(kind, code, displayName, taxType = null) {
+    if (kind === "VENDOR") {
+      await serviceRpc(
+        "direct_entry_create_vendor",
+        [OWNER.auth, OWNER.app, 0, code, displayName, "2025-01-01", `Create ${code}`, nextKey(`cr_${code}`), null, null, taxType],
+        ["uuid", "uuid", "integer", "text", "text", "date", "text", "text", "text", "text", "text"],
+      );
+    } else {
+      await serviceRpc(
+        "direct_entry_create_collaborator",
+        [OWNER.auth, OWNER.app, 0, code, displayName, `Create ${code}`, nextKey(`cr_${code}`), null, null, taxType],
+        ["uuid", "uuid", "integer", "text", "text", "text", "text", "text", "text", "text"],
+      );
+    }
+    const beg = await serviceRpc(
+      "partner_account_provision_begin",
+      [OWNER.auth, OWNER.app, kind, code, `Provision ${code}`, nextKey(`pb_${code}`)],
+      ["uuid", "uuid", "text", "text", "text", "text"],
+    );
+    const authSub = nextUuid();
+    await setup.query("insert into auth.users (id, email) values ($1::uuid, $2)", [
+      authSub,
+      `${kind.toLowerCase()}.${code.toLowerCase()}@hrpartner.vn`,
+    ]);
+    const fin = await serviceRpc(
+      "partner_account_provision_finalize",
+      [OWNER.auth, OWNER.app, kind, code, beg.intent_id, beg.intent_token, authSub, null, null, nextKey(`pf_${code}`)],
+      ["uuid", "uuid", "text", "text", "uuid", "uuid", "uuid", "text", "timestamptz", "text"],
+    );
+    assert.equal(fin.account_state, "ACTIVE");
+    return {
+      partner_kind: kind,
+      partner_id: fin.partner_id,
+      partner_account_id: fin.partner_account_id,
+      auth_subject: authSub,
+      app_user_id: fin.app_user_id,
+      display_name: displayName,
+    };
+  }
+
+  async function recordEntry({
+    actor,
+    partnerKind = "VENDOR",
+    partnerId,
+    projectId,
+    contractType,
+    entryType,
+    amountMinor,
+    effectiveDate,
+    dueDate = null,
+    referenceDocumentNo = null,
+    reason,
+  }) {
+    const key = nextUuid();
+    return serviceRpc(
+      "vendor_finance_record_entry",
+      [
+        actor.auth,
+        actor.app,
+        partnerKind === "VENDOR" ? partnerId : null,
+        projectId,
+        contractType,
+        entryType,
+        String(amountMinor),
+        effectiveDate,
+        reason,
+        key,
+        sha256(JSON.stringify({ partnerKind, partnerId, projectId, contractType, entryType, amountMinor, effectiveDate, dueDate, referenceDocumentNo, reason, key })),
+        partnerKind,
+        partnerId,
+        dueDate,
+        referenceDocumentNo,
+      ],
+      ["uuid", "uuid", "text", "text", "text", "text", "text", "date", "text", "uuid", "text", "text", "text", "date", "text"],
+    );
+  }
+
+  before(async () => {
+    const initdb = binary("initdb");
+    pgCtl = binary("pg_ctl");
+    tmpDir = await mkdtemp(path.join(os.tmpdir(), "fin-v2-db-"));
+    pgData = path.join(tmpDir, "pgdata");
+    port = await freePort();
+
+    runBin(initdb, ["-D", pgData, "-U", "postgres", "-A", "trust", "-E", "UTF8"], { ignoreOutput: true });
+    runBin(pgCtl, [
+      "-D",
+      pgData,
+      "-o",
+      `-p ${port} -h 127.0.0.1 -k ""`,
+      "-w",
+      "start",
+    ], { ignoreOutput: true });
+    started = true;
+
+    setup = await connect(port, "fin_v2_db_setup");
+    clients.push(setup);
+
+    await setup.query(
+      "create role anon nologin; create role authenticated nologin; create role service_role nologin bypassrls;" +
+        " create schema auth;" +
+        " create table auth.users (id uuid primary key, email text, raw_user_meta_data jsonb default '{}'::jsonb);" +
+        " create table auth.sessions (id uuid primary key, user_id uuid not null, created_at timestamptz not null default now(), not_after timestamptz);",
+    );
+
+    const databaseUrl = `postgres://postgres@127.0.0.1:${port}/postgres`;
+    await runMigrationApply({
+      directory: MIGRATION_DIR,
+      loadConfig: async () => ({ databaseUrl, projectRef: "pg18finv2", usesPooler: false }),
+      createClient: (url) => new Client({ connectionString: url }),
+      log: () => {},
+    });
+
+    const { rows: depts } = await setup.query(
+      "select department_id::text, system_key from public.organization_departments where is_active = true",
+    );
+    deptByKey = Object.fromEntries(depts.map((d) => [d.system_key, d.department_id]));
+    const { rows: grps } = await setup.query(
+      "select group_id::text, code from public.authz_user_groups where active = true",
+    );
+    grpByCode = Object.fromEntries(grps.map((g) => [g.code, g.group_id]));
+    authToday = (await setup.query("select public.direct_entry_authorization_date()::text as today")).rows[0].today;
+
+    OWNER = await seedPerson({ slug: "owner", displayName: "Finance Owner", deptId: deptByKey.MANAGEMENT_BOD });
+    await setup.query(
+      `insert into public.authz_user_group_members (group_id, app_user_id, source_kind, reason, is_protected, protected_reason)
+       values ($1::uuid, $2::uuid, 'ADMIN_ASSIGNMENT', 'Seed Owner', true, 'PROTECTED_OWNER_ADMIN')`,
+      [grpByCode.SYSTEM_ADMIN, OWNER.app],
+    );
+
+    // Non-admin user with global CASH_HOLDER_RECORD_BEHALF (visibility_scope = 'ALL' AND record_scope = 'ALL')
+    FULL_FIN_ADMIN = await seedPerson({ slug: "finall", displayName: "Finance Admin ALL", deptId: deptByKey.ACCOUNTING });
+    const kFullGrp = nextUuid();
+    await serviceRpc(
+      "direct_entry_authz_assign_group_member_admin",
+      [OWNER.auth, OWNER.app, FULL_FIN_ADMIN.app, grpByCode.VFIN_CASH_HOLDER_RECORD_BEHALF, 1, "Assign FIN_FULL_ALL", kFullGrp, sha256(kFullGrp)],
+      ["uuid", "uuid", "uuid", "uuid", "integer", "text", "uuid", "text"],
+    );
+
+    ACCT_SCOPED = await seedPerson({ slug: "acct", displayName: "Scoped Accountant", deptId: deptByKey.ACCOUNTING });
+    const kAcctMem = nextUuid();
+    await serviceRpc(
+      "org_department_assign_accounting_member",
+      [OWNER.auth, OWNER.app, ACCT_SCOPED.app, 0, authToday, "Assign acct", kAcctMem, sha256(kAcctMem)],
+      ["uuid", "uuid", "uuid", "integer", "date", "text", "uuid", "text"],
+    );
+
+    CASH_HOLDER = await seedPerson({ slug: "cash", displayName: "Cash Holder", deptId: deptByKey.ACCOUNTING });
+    const kCashGrp = nextUuid();
+    await serviceRpc(
+      "direct_entry_authz_assign_group_member_admin",
+      [OWNER.auth, OWNER.app, CASH_HOLDER.app, grpByCode.VFIN_CASH_HOLDER, 1, "Assign cash", kCashGrp, sha256(kCashGrp)],
+      ["uuid", "uuid", "uuid", "uuid", "integer", "text", "uuid", "text"],
+    );
+
+    VIEWER = await seedPerson({ slug: "viewer", displayName: "Global Viewer", deptId: deptByKey.MANAGEMENT_BOD });
+    const kViewGrp = nextUuid();
+    await serviceRpc(
+      "direct_entry_authz_assign_group_member_admin",
+      [OWNER.auth, OWNER.app, VIEWER.app, grpByCode.VFIN_GLOBAL_VIEWER, 1, "Assign viewer", kViewGrp, sha256(kViewGrp)],
+      ["uuid", "uuid", "uuid", "uuid", "integer", "text", "uuid", "text"],
+    );
+
+    await setup.query(
+      `insert into public.direct_entry_projects (project_id, display_name, active, version)
+       values ($1, 'Alpha Project', true, 1),
+              ($2, 'Beta Project', true, 1)`,
+      [PRJ_ALPHA, PRJ_BETA],
+    );
+
+    const kPa1 = nextUuid();
+    await serviceRpc(
+      "vendor_finance_assign_project_accountant_admin",
+      [OWNER.auth, OWNER.app, PRJ_ALPHA, ACCT_SCOPED.app, 0, authToday, "Assign Alpha", kPa1, sha256(kPa1)],
+      ["uuid", "uuid", "text", "uuid", "integer", "date", "text", "uuid", "text"],
+    );
+    const kPa2 = nextUuid();
+    await serviceRpc(
+      "vendor_finance_assign_project_accountant_admin",
+      [OWNER.auth, OWNER.app, PRJ_BETA, ACCT_SCOPED.app, 0, authToday, "Assign Beta", kPa2, sha256(kPa2)],
+      ["uuid", "uuid", "text", "uuid", "integer", "date", "text", "uuid", "text"],
+    );
+
+    VENDOR_VAT = await provisionPartner("VENDOR", VENDOR_VAT_CODE, "Vendor Cong Ty VAT", "VAT");
+    await provisionPartner("VENDOR", "VND_TNCN_01", "Vendor Ca Nhan TNCN", "TNCN");
+    CTV_TNCN = await provisionPartner("COLLABORATOR", CTV_TNCN_CODE, "CTV Cong Tac Vien TNCN", "TNCN");
+    CTV_UNCLASSIFIED = await provisionPartner("COLLABORATOR", "CTV_NULL_01", "CTV Chua Phan Loai", null);
+  });
+
+  after(async () => {
+    for (const c of clients) {
+      await c?.end().catch(() => {});
+    }
+    if (started && pgCtl) {
+      spawnSync(pgCtl, ["-D", pgData, "-m", "fast", "-w", "stop"], {
+        encoding: "utf8",
+        windowsHide: true,
+        stdio: "ignore",
+      });
+    }
+    if (tmpDir) {
+      await rm(tmpDir, { recursive: true, force: true }).catch(() => {});
+    }
+  });
+
+  it("1. Tax classification CRUD, validation, revisions & immutable entry/shared-advance snapshots", async () => {
+    const badVendor = await tryServiceRpc(
+      "direct_entry_create_vendor",
+      [OWNER.auth, OWNER.app, 0, "VND_BAD_TAX", "Bad Tax", "2025-01-01", "Invalid tax", nextKey("bt1"), null, null, "CIT"],
+      ["uuid", "uuid", "integer", "text", "text", "date", "text", "text", "text", "text", "text"],
+    );
+    assert.equal(badVendor.ok, false);
+    assert.equal(badVendor.code, "22023");
+
+    const badCtv = await tryServiceRpc(
+      "direct_entry_create_collaborator",
+      [OWNER.auth, OWNER.app, 0, "CTV_BAD_TAX", "Bad Tax CTV", "Invalid tax", nextKey("bt2"), null, null, "VAT_10"],
+      ["uuid", "uuid", "integer", "text", "text", "text", "text", "text", "text", "text"],
+    );
+    assert.equal(badCtv.ok, false);
+    assert.equal(badCtv.code, "22023");
+
+    // Record entry & shared advance for VENDOR_VAT while tax_type = 'VAT'
+    const eVat = await recordEntry({
+      actor: ACCT_SCOPED,
+      partnerKind: "VENDOR",
+      partnerId: VENDOR_VAT.partner_id,
+      projectId: PRJ_ALPHA,
+      contractType: "OFFICIAL",
+      entryType: "DEBT_RECORDED",
+      amountMinor: "5000000",
+      effectiveDate: "2026-10-02",
+      dueDate: "2026-10-15",
+      reason: "Initial VAT debt",
+    });
+    assert.equal(eVat.entry.tax_type, "VAT");
+
+    const saVatKey = nextUuid();
+    const saVat = await serviceRpc(
+      "vendor_finance_fund_shared_advance",
+      [CASH_HOLDER.auth, CASH_HOLDER.app, null, "2000000", "2026-10-03", "Fund VAT shared adv", saVatKey, sha256(saVatKey), "VENDOR", VENDOR_VAT.partner_id],
+      ["uuid", "uuid", "text", "text", "date", "text", "uuid", "text", "text", "text"],
+    );
+    assert.equal(saVat.movement.tax_type, "VAT");
+
+    // Now change catalog tax_type of VENDOR_VAT from VAT -> TNCN, verify revision snapshot & immutable old history!
+    const updV = await serviceRpc(
+      "direct_entry_update_vendor",
+      [OWNER.auth, OWNER.app, VENDOR_VAT.partner_id, 1, "Vendor Cong Ty VAT", "Switch to TNCN", nextKey("upd_v"), null, null, "TNCN"],
+      ["uuid", "uuid", "text", "integer", "text", "text", "text", "text", "text", "text"],
+    );
+    assert.equal(updV.tax_type, "TNCN");
+
+    const eAfter = await recordEntry({
+      actor: ACCT_SCOPED,
+      partnerKind: "VENDOR",
+      partnerId: VENDOR_VAT.partner_id,
+      projectId: PRJ_ALPHA,
+      contractType: "OFFICIAL",
+      entryType: "DEBT_RECORDED",
+      amountMinor: "1000000",
+      effectiveDate: "2026-10-04",
+      reason: "New TNCN debt",
+    });
+    assert.equal(eAfter.entry.tax_type, "TNCN");
+
+    const storedSnapshots = (
+      await setup.query(
+        `select entry_id, tax_type_snapshot from public.vendor_finance_entries where entry_id in ($1::uuid, $2::uuid)`,
+        [eVat.entry.entry_id, eAfter.entry.entry_id],
+      )
+    ).rows;
+    const snapMap = new Map(storedSnapshots.map((r) => [r.entry_id, r.tax_type_snapshot]));
+    assert.equal(snapMap.get(eVat.entry.entry_id), "VAT", "Old entry tax_type_snapshot MUST remain immutable");
+    assert.equal(snapMap.get(eAfter.entry.entry_id), "TNCN");
+
+    const revRows = (
+      await setup.query(
+        `select after_snapshot as snapshot from public.direct_entry_vendor_revisions where vendor_id = $1 order by version asc`,
+        [VENDOR_VAT.partner_id],
+      )
+    ).rows;
+    assert.equal(revRows[0].snapshot.tax_type, "VAT");
+    assert.equal(revRows[1].snapshot.tax_type, "TNCN");
+
+    // Update CTV_UNCLASSIFIED NULL -> VAT and verify collaborators_revisions snapshot
+    const updCtv = await serviceRpc(
+      "direct_entry_update_collaborator",
+      [OWNER.auth, OWNER.app, CTV_UNCLASSIFIED.partner_id, 1, "CTV Chua Phan Loai", "Set CTV VAT", nextKey("upd_ctv"), null, null, "VAT"],
+      ["uuid", "uuid", "text", "integer", "text", "text", "text", "text", "text", "text"],
+    );
+    assert.equal(updCtv.tax_type, "VAT");
+    // Reset back to NULL so CTV_UNCLASSIFIED tests UNCLASSIFIED filter cleanly
+    await serviceRpc(
+      "direct_entry_update_collaborator",
+      [OWNER.auth, OWNER.app, CTV_UNCLASSIFIED.partner_id, 2, "CTV Chua Phan Loai", "Reset CTV NULL", nextKey("upd_ctv_null"), null, null, null],
+      ["uuid", "uuid", "text", "integer", "text", "text", "text", "text", "text", "text"],
+    );
+  });
+
+  it("2. Global Accounting Periods: permissions, non-overlap, close blocks all 7 writes, reference_document_no, reopen unblocks", async () => {
+    // Scoped accountant & Viewer cannot create period (42501)
+    for (const deniedActor of [ACCT_SCOPED, VIEWER]) {
+      const k = nextUuid();
+      const res = await tryServiceRpc(
+        "finance_create_accounting_period",
+        [deniedActor.auth, deniedActor.app, "DENIED_P", "Denied", "2026-09-01", "2026-09-30", k, sha256(k)],
+        ["uuid", "uuid", "text", "text", "date", "date", "uuid", "text"],
+      );
+      assert.equal(res.ok, false);
+      assert.equal(res.code, "42501");
+    }
+
+    // FULL_FIN_ADMIN (vendor_finance_record @ ALL) CAN create periods
+    const kp1 = nextUuid();
+    const p1Res = await serviceRpc(
+      "finance_create_accounting_period",
+      [FULL_FIN_ADMIN.auth, FULL_FIN_ADMIN.app, "2026-10", "Ky thang 10/2026", "2026-10-01", "2026-10-31", kp1, sha256(kp1)],
+      ["uuid", "uuid", "text", "text", "date", "date", "uuid", "text"],
+    );
+    const period1 = p1Res.period;
+    assert.equal(period1.status, "OPEN");
+
+    const kp2 = nextUuid();
+    const p2Res = await serviceRpc(
+      "finance_create_accounting_period",
+      [OWNER.auth, OWNER.app, "2026-11", "Ky thang 11/2026", "2026-11-01", "2026-11-30", kp2, sha256(kp2)],
+      ["uuid", "uuid", "text", "text", "date", "date", "uuid", "text"],
+    );
+    assert.equal(p2Res.period.status, "OPEN");
+
+    // Overlapping period -> 23505
+    const kOv = nextUuid();
+    const overlapErr = await tryServiceRpc(
+      "finance_create_accounting_period",
+      [OWNER.auth, OWNER.app, "OVERLAP_P", "Overlap", "2026-10-15", "2026-11-05", kOv, sha256(kOv)],
+      ["uuid", "uuid", "text", "text", "date", "date", "uuid", "text"],
+    );
+    assert.equal(overlapErr.ok, false);
+    assert.equal(overlapErr.code, "23505");
+
+    // Seed an entry & shared advance in Oct (period1) before closing it so we can test reversal blocking
+    const octEntry = await recordEntry({
+      actor: ACCT_SCOPED,
+      partnerKind: "COLLABORATOR",
+      partnerId: CTV_TNCN.partner_id,
+      projectId: PRJ_ALPHA,
+      contractType: "SEASONAL",
+      entryType: "DEBT_RECORDED",
+      amountMinor: "3000000",
+      effectiveDate: "2026-10-10",
+      dueDate: "2026-10-20",
+      reason: "CTV Oct debt before close",
+    });
+    const octAdvKey = nextUuid();
+    const octAdv = await serviceRpc(
+      "vendor_finance_fund_shared_advance",
+      [CASH_HOLDER.auth, CASH_HOLDER.app, null, "4000000", "2026-10-12", "CTV Oct SA fund", octAdvKey, sha256(octAdvKey), "COLLABORATOR", CTV_TNCN.partner_id],
+      ["uuid", "uuid", "text", "text", "date", "text", "uuid", "text", "text", "text"],
+    );
+
+    // Close period1
+    const kClose = nextUuid();
+    const closedP1 = await serviceRpc(
+      "finance_close_accounting_period",
+      [FULL_FIN_ADMIN.auth, FULL_FIN_ADMIN.app, period1.period_id, 1, "Chot so thang 10", kClose, sha256(kClose)],
+      ["uuid", "uuid", "uuid", "integer", "text", "uuid", "text"],
+    );
+    assert.equal(closedP1.period.status, "CLOSED");
+    assert.equal(closedP1.period.version, 2);
+
+    // Partner sees ONLY safe 6 period keys (no staff UUIDs / reasons)
+    const partnerPeriods = await serviceRpc(
+      "finance_list_accounting_periods",
+      [CTV_TNCN.auth_subject, CTV_TNCN.app_user_id, "all"],
+      ["uuid", "uuid", "text"],
+    );
+    assert.equal(partnerPeriods.periods.length, 2);
+    for (const p of partnerPeriods.periods) {
+      assert.deepEqual(Object.keys(p).sort(), ["end_date", "label", "period_code", "period_id", "start_date", "status"]);
+    }
+
+    // ALL 7 finance write/reversal RPCs on closed date '2026-10-15' MUST fail with FINANCE_PERIOD_CLOSED (P0001)
+    const closedDate = "2026-10-15";
+    const blockedCalls = [
+      [
+        "vendor_finance_record_entry",
+        [ACCT_SCOPED.auth, ACCT_SCOPED.app, null, PRJ_ALPHA, "SEASONAL", "DEBT_RECORDED", "100000", closedDate, "Blocked", nextUuid(), sha256(nextUuid()), "COLLABORATOR", CTV_TNCN.partner_id, null, null],
+        ["uuid", "uuid", "text", "text", "text", "text", "text", "date", "text", "uuid", "text", "text", "text", "date", "text"],
+      ],
+      [
+        "vendor_finance_reverse_entry",
+        [ACCT_SCOPED.auth, ACCT_SCOPED.app, octEntry.entry.entry_id, closedDate, "Blocked rev", nextUuid(), sha256(nextUuid())],
+        ["uuid", "uuid", "uuid", "date", "text", "uuid", "text"],
+      ],
+      [
+        "vendor_finance_fund_shared_advance",
+        [CASH_HOLDER.auth, CASH_HOLDER.app, null, "100000", closedDate, "Blocked SA", nextUuid(), sha256(nextUuid()), "COLLABORATOR", CTV_TNCN.partner_id],
+        ["uuid", "uuid", "text", "text", "date", "text", "uuid", "text", "text", "text"],
+      ],
+      [
+        "vendor_finance_record_vendor_refund",
+        [CASH_HOLDER.auth, CASH_HOLDER.app, null, "100000", closedDate, "Blocked refund", nextUuid(), sha256(nextUuid()), "COLLABORATOR", CTV_TNCN.partner_id],
+        ["uuid", "uuid", "text", "text", "date", "text", "uuid", "text", "text", "text"],
+      ],
+      [
+        "vendor_finance_apply_shared_advance_offset",
+        [ACCT_SCOPED.auth, ACCT_SCOPED.app, null, PRJ_ALPHA, "SEASONAL", "100000", closedDate, "Blocked offset", nextUuid(), sha256(nextUuid()), "COLLABORATOR", CTV_TNCN.partner_id, null],
+        ["uuid", "uuid", "text", "text", "text", "text", "date", "text", "uuid", "text", "text", "text", "text"],
+      ],
+      [
+        "vendor_finance_record_payment_with_offset",
+        [ACCT_SCOPED.auth, ACCT_SCOPED.app, null, PRJ_ALPHA, "SEASONAL", "100000", "50000", closedDate, "Blocked combo", nextUuid(), sha256(nextUuid()), "COLLABORATOR", CTV_TNCN.partner_id, null],
+        ["uuid", "uuid", "text", "text", "text", "text", "text", "date", "text", "uuid", "text", "text", "text", "text"],
+      ],
+      [
+        "vendor_finance_reverse_shared_advance_movement",
+        [CASH_HOLDER.auth, CASH_HOLDER.app, octAdv.movement.movement_id, closedDate, "Blocked rev SA", nextUuid(), sha256(nextUuid())],
+        ["uuid", "uuid", "uuid", "date", "text", "uuid", "text"],
+      ],
+    ];
+    for (const [fn, args, casts] of blockedCalls) {
+      const r = await tryServiceRpc(fn, args, casts);
+      assert.equal(r.ok, false, `${fn} on closed period must fail`);
+      assert.equal(r.code, "P0001", `${fn} expected P0001, got ${r.code}: ${r.message}`);
+      assert.match(r.message, /FINANCE_PERIOD_CLOSED/);
+    }
+
+    // Late voucher in OPEN period2 referencing original document_no from closed period1 succeeds!
+    const lateAdjustment = await recordEntry({
+      actor: ACCT_SCOPED,
+      partnerKind: "COLLABORATOR",
+      partnerId: CTV_TNCN.partner_id,
+      projectId: PRJ_ALPHA,
+      contractType: "SEASONAL",
+      entryType: "ADJUSTMENT_INCREASE",
+      amountMinor: "250000",
+      effectiveDate: "2026-11-02",
+      referenceDocumentNo: octEntry.entry.document_no,
+      reason: "Bo sung chung tu ky thang 10",
+    });
+    assert.equal(lateAdjustment.entry.reference_document_no, octEntry.entry.document_no);
+
+    // Reopen requires non-empty reason
+    const badReopen = await tryServiceRpc(
+      "finance_reopen_accounting_period",
+      [OWNER.auth, OWNER.app, period1.period_id, 2, "   ", nextUuid(), sha256(nextUuid())],
+      ["uuid", "uuid", "uuid", "integer", "text", "uuid", "text"],
+    );
+    assert.equal(badReopen.ok, false);
+    assert.equal(badReopen.code, "22023");
+
+    // Reopen succeeds & writes audit event -> unblocks Oct writes
+    const kReopen = nextUuid();
+    const reopened = await serviceRpc(
+      "finance_reopen_accounting_period",
+      [OWNER.auth, OWNER.app, period1.period_id, 2, "Dieu chinh ky thang 10", kReopen, sha256(kReopen)],
+      ["uuid", "uuid", "uuid", "integer", "text", "uuid", "text"],
+    );
+    assert.equal(reopened.period.status, "OPEN");
+    assert.equal(reopened.period.version, 3);
+
+    const auditCount = (
+      await setup.query(
+        `select count(*)::int as cnt from public.vendor_finance_audit_events
+          where period_id = $1::uuid and action in ('ACCOUNTING_PERIOD_CLOSED', 'ACCOUNTING_PERIOD_REOPENED')`,
+        [period1.period_id],
+      )
+    ).rows[0].cnt;
+    assert.equal(auditCount, 2);
+  });
+
+  it("3. CTV parity, shared code disjointness, ADJUSTMENT at seq=1, retired opening RPCs & partner portal isolation", async () => {
+    // Retired opening batch RPCs do not exist
+    const { rows: [retiredRow] } = await setup.query(
+      `select pg_catalog.to_regprocedure('public.vendor_finance_preview_opening_batch(uuid, uuid, text, text, date, jsonb)') as p1,
+              pg_catalog.to_regprocedure('public.vendor_finance_apply_opening_batch(uuid, uuid, text, text, date, jsonb, text, uuid, text)') as p2`,
+    );
+    assert.equal(retiredRow.p1, null);
+    assert.equal(retiredRow.p2, null);
+
+    // ADJUSTMENT_DECREASE allowed at vendor_sequence = 1 (new subledger without opening batch!)
+    const adjFirst = await recordEntry({
+      actor: ACCT_SCOPED,
+      partnerKind: "COLLABORATOR",
+      partnerId: CTV_UNCLASSIFIED.partner_id,
+      projectId: PRJ_BETA,
+      contractType: "SEASONAL",
+      entryType: "ADJUSTMENT_DECREASE",
+      amountMinor: "500000",
+      effectiveDate: "2026-11-03",
+      reason: "First entry can be adjustment decrease",
+    });
+    assert.equal(adjFirst.entry.vendor_sequence, 1);
+    assert.equal(adjFirst.entry.balance_after_minor, "-500000");
+
+    // Payment titles differentiate Vendor vs CTV cleanly
+    const vPay = await recordEntry({
+      actor: ACCT_SCOPED,
+      partnerKind: "VENDOR",
+      partnerId: VENDOR_VAT.partner_id,
+      projectId: PRJ_ALPHA,
+      contractType: "OFFICIAL",
+      entryType: "PAYMENT_RECORDED",
+      amountMinor: "100000",
+      effectiveDate: "2026-11-04",
+      reason: "Vendor payment title check",
+    });
+    assert.ok(vPay.entry.document_title_vi.includes("Vendor"));
+
+    // Combined payment + offset, refund, reconciliation, evidence on CTV_TNCN
+    const kCombo = nextUuid();
+    const comboRes = await serviceRpc(
+      "vendor_finance_record_payment_with_offset",
+      [ACCT_SCOPED.auth, ACCT_SCOPED.app, null, PRJ_ALPHA, "SEASONAL", "500000", "400000", "2026-11-04", "CTV combo pay+offset", kCombo, sha256(kCombo), "COLLABORATOR", CTV_TNCN.partner_id, null],
+      ["uuid", "uuid", "text", "text", "text", "text", "text", "date", "text", "uuid", "text", "text", "text", "text"],
+    );
+    assert.equal(comboRes.payment_entry.partner_kind, "COLLABORATOR");
+    assert.ok(comboRes.payment_entry.document_title_vi.includes("CTV"));
+    assert.equal(comboRes.offset_entry.partner_kind, "COLLABORATOR");
+    assert.ok(comboRes.offset_entry.document_title_vi.includes("CTV"));
+
+    const kRec = nextUuid();
+    const recRes = await serviceRpc(
+      "vendor_finance_create_reconciliation",
+      [ACCT_SCOPED.auth, ACCT_SCOPED.app, null, PRJ_ALPHA, ACCT_SCOPED.app, "SEASONAL", "2026-11-30", "2350000", "CTV doi chieu", kRec, sha256(kRec), "COLLABORATOR", CTV_TNCN.partner_id],
+      ["uuid", "uuid", "text", "text", "uuid", "text", "date", "text", "text", "uuid", "text", "text", "text"],
+    );
+    assert.equal(recRes.reconciliation.partner_kind, "COLLABORATOR");
+    assert.equal(recRes.reconciliation.system_balance_minor, "2350000");
+
+    // Evidence reserve + complete + download for CTV entry
+    const kEv = nextUuid();
+    const evRes = await serviceRpc(
+      "vendor_finance_reserve_evidence",
+      [ACCT_SCOPED.auth, ACCT_SCOPED.app, "ENTRY", comboRes.payment_entry.entry_id, "image/png", 1024, sha256("ctv_img"), 600, kEv, sha256(kEv)],
+      ["uuid", "uuid", "text", "uuid", "text", "integer", "text", "integer", "uuid", "text"],
+    );
+    await serviceRpc(
+      "vendor_finance_complete_evidence",
+      [ACCT_SCOPED.auth, ACCT_SCOPED.app, evRes.reservation.evidence_id, "READY", null],
+      ["uuid", "uuid", "uuid", "text", "text"],
+    );
+    const evDl = await serviceRpc(
+      "vendor_finance_get_evidence_download",
+      [ACCT_SCOPED.auth, ACCT_SCOPED.app, evRes.reservation.evidence_id],
+      ["uuid", "uuid", "uuid"],
+    );
+    assert.equal(evDl.evidence_id, evRes.reservation.evidence_id);
+
+    // Partner portal isolation: CTV_TNCN sees ONLY CTV_TNCN ledger and VENDOR_VAT sees ONLY VENDOR_VAT ledger
+    const ctvOv = await serviceRpc(
+      "partner_vendor_finance_overview",
+      [CTV_TNCN.auth_subject, CTV_TNCN.app_user_id, null, "all"],
+      ["uuid", "uuid", "text", "text"],
+    );
+    assert.equal(ctvOv.partner.partner_kind, "COLLABORATOR");
+    assert.equal(ctvOv.vendor.vendor_id, CTV_TNCN_CODE);
+    assert.equal(ctvOv.summary.payable_minor, "2350000");
+    assert.equal(ctvOv.summary.shared_advance_balance_minor, "3600000");
+
+    const vVatOv = await serviceRpc(
+      "partner_vendor_finance_overview",
+      [VENDOR_VAT.auth_subject, VENDOR_VAT.app_user_id, null, "all"],
+      ["uuid", "uuid", "text", "text"],
+    );
+    assert.equal(vVatOv.partner.partner_kind, "VENDOR");
+    assert.equal(vVatOv.summary.payable_minor, "5900000");
+    assert.equal(vVatOv.summary.shared_advance_balance_minor, "2000000");
+  });
+
+  it("4. Due Date validation, As-Of Reversal across periods, FIFO Overdue attribution, Group By Project & >100 row export", async () => {
+    const vFifo = await provisionPartner("VENDOR", "VND_FIFO_01", "Vendor FIFO Overdue", "VAT");
+
+    // Due date rules: disallowed on PAYMENT, must be >= effective_date, reversal >= original effective_date
+    const badPayDue = await tryServiceRpc(
+      "vendor_finance_record_entry",
+      [ACCT_SCOPED.auth, ACCT_SCOPED.app, null, PRJ_BETA, "OFFICIAL", "PAYMENT_RECORDED", "100000", "2026-10-05", "Bad due on pay", nextUuid(), sha256(nextUuid()), "VENDOR", vFifo.partner_id, "2026-10-10", null],
+      ["uuid", "uuid", "text", "text", "text", "text", "text", "date", "text", "uuid", "text", "text", "text", "date", "text"],
+    );
+    assert.equal(badPayDue.ok, false);
+    assert.equal(badPayDue.code, "22023");
+
+    const badPastDue = await tryServiceRpc(
+      "vendor_finance_record_entry",
+      [ACCT_SCOPED.auth, ACCT_SCOPED.app, null, PRJ_BETA, "OFFICIAL", "DEBT_RECORDED", "100000", "2026-10-10", "Due before eff", nextUuid(), sha256(nextUuid()), "VENDOR", vFifo.partner_id, "2026-10-09", null],
+      ["uuid", "uuid", "text", "text", "text", "text", "text", "date", "text", "uuid", "text", "text", "text", "date", "text"],
+    );
+    assert.equal(badPastDue.ok, false);
+    assert.equal(badPastDue.code, "22023");
+
+    // Create dedicated test periods P_DEC ('2026-12-01'..'2026-12-31') & P_JAN ('2027-01-01'..'2027-01-31') for clean as-of-date math
+    const kpDec = nextUuid();
+    const pDec = (
+      await serviceRpc(
+        "finance_create_accounting_period",
+        [OWNER.auth, OWNER.app, "2026-12", "Ky 12/2026", "2026-12-01", "2026-12-31", kpDec, sha256(kpDec)],
+        ["uuid", "uuid", "text", "text", "date", "date", "uuid", "text"],
+      )
+    ).period;
+    const kpJan = nextUuid();
+    const pJan = (
+      await serviceRpc(
+        "finance_create_accounting_period",
+        [OWNER.auth, OWNER.app, "2027-01", "Ky 01/2027", "2027-01-01", "2027-01-31", kpJan, sha256(kpJan)],
+        ["uuid", "uuid", "text", "text", "date", "date", "uuid", "text"],
+      )
+    ).period;
+
+    // Charges in Dec 2026:
+    // C1: eff 2026-12-02, due 2026-12-10, 1,000,000
+    // C2: eff 2026-12-05, due 2026-12-20, 2,000,000
+    // C3: eff 2026-12-08, due 2027-01-15, 1,500,000
+    // C4: eff 2026-12-09, NO due date,   500,000
+    await recordEntry({ actor: ACCT_SCOPED, partnerId: vFifo.partner_id, projectId: PRJ_BETA, contractType: "OFFICIAL", entryType: "DEBT_RECORDED", amountMinor: "1000000", effectiveDate: "2026-12-02", dueDate: "2026-12-10", reason: "C1" });
+    await recordEntry({ actor: ACCT_SCOPED, partnerId: vFifo.partner_id, projectId: PRJ_BETA, contractType: "OFFICIAL", entryType: "DEBT_RECORDED", amountMinor: "2000000", effectiveDate: "2026-12-05", dueDate: "2026-12-20", reason: "C2" });
+    await recordEntry({ actor: ACCT_SCOPED, partnerId: vFifo.partner_id, projectId: PRJ_BETA, contractType: "OFFICIAL", entryType: "DEBT_RECORDED", amountMinor: "1500000", effectiveDate: "2026-12-08", dueDate: "2027-01-15", reason: "C3" });
+    await recordEntry({ actor: ACCT_SCOPED, partnerId: vFifo.partner_id, projectId: PRJ_BETA, contractType: "OFFICIAL", entryType: "DEBT_RECORDED", amountMinor: "500000", effectiveDate: "2026-12-09", dueDate: null, reason: "C4" });
+
+    // Payment P_DEC on 2026-12-15 of 1,800,000 -> pays C1 (1,000,000 full) + C2 (800,000 partial, leaving 1,200,000 on C2)
+    const pDecPay = await recordEntry({ actor: ACCT_SCOPED, partnerId: vFifo.partner_id, projectId: PRJ_BETA, contractType: "OFFICIAL", entryType: "PAYMENT_RECORDED", amountMinor: "1800000", effectiveDate: "2026-12-15", reason: "Pay Dec" });
+
+    // Reversal check: cannot reverse earlier than original effective_date (2026-12-15)
+    const badRevDate = await tryServiceRpc(
+      "vendor_finance_reverse_entry",
+      [ACCT_SCOPED.auth, ACCT_SCOPED.app, pDecPay.entry.entry_id, "2026-12-14", "Backdate err", nextUuid(), sha256(nextUuid())],
+      ["uuid", "uuid", "uuid", "date", "text", "uuid", "text"],
+    );
+    assert.equal(badRevDate.ok, false);
+    assert.equal(badRevDate.code, "22023");
+
+    // Reverse P_DEC in Period 2 (2027-01-05)!
+    const kRevJan = nextUuid();
+    await serviceRpc(
+      "vendor_finance_reverse_entry",
+      [ACCT_SCOPED.auth, ACCT_SCOPED.app, pDecPay.entry.entry_id, "2027-01-05", "Bank bounced in Jan", kRevJan, sha256(kRevJan)],
+      ["uuid", "uuid", "uuid", "date", "text", "uuid", "text"],
+    );
+
+    // AS-OF 2026-12-31 (Period P_DEC): P_DEC was STILL ACTIVE on 2026-12-31!
+    // Closing = 5,000,000 - 1,800,000 = 3,200,000.
+    // Overdue as-of 2026-12-31: C1 is PAID, C2 has 1,200,000 remaining (due 2026-12-20 < 2026-12-31 => OVERDUE 11d),
+    // C3 due 2027-01-15 => UPCOMING, C4 => NO_DUE_DATE!
+    const decReport = await serviceRpc(
+      "vendor_finance_get_monthly_report",
+      [OWNER.auth, OWNER.app, null, PRJ_BETA, null, vFifo.partner_id, "all", "VENDOR", vFifo.partner_id, "all", pDec.period_id, null, null, "partner"],
+      ["uuid", "uuid", "text", "text", "uuid", "text", "text", "text", "text", "text", "uuid", "date", "date", "text"],
+    );
+    assert.equal(decReport.totals.closing_payable_minor, "3200000");
+    assert.equal(decReport.totals.overdue_payable_minor, "1200000");
+    assert.equal(decReport.totals.overdue_entry_count, 1);
+    const decRow = decReport.rows[0];
+    assert.equal(
+      BigInt(decRow.opening_payable_minor) -
+        BigInt(decRow.opening_advance_minor) +
+        BigInt(decRow.obligations_in_month_minor) -
+        BigInt(decRow.paid_and_advanced_in_month_minor) -
+        BigInt(decRow.advance_offset_in_month_minor),
+      BigInt(decRow.closing_balance_minor),
+      "P1 conservation: opening + obligations - paid_and_advanced - advance_offset === closing",
+    );
+
+    // Verify per-entry FIFO statuses as-of 2026-12-31 via list_vendor_entries(p_period_id = pDec.period_id)
+    const decEntries = await serviceRpc(
+      "vendor_finance_list_vendor_entries",
+      [OWNER.auth, OWNER.app, null, null, null, 25, PRJ_BETA, ACCT_SCOPED.app, "PROJECT_ACCOUNTANT", null, "OFFICIAL", "VENDOR", vFifo.partner_id, pDec.period_id, null, null, null],
+      ["uuid", "uuid", "text", "bigint", "text", "integer", "text", "uuid", "text", "text", "text", "text", "text", "uuid", "date", "date", "text"],
+    );
+    const byReasonDec = new Map(decEntries.entries.map((e) => [e.reason, e]));
+    assert.equal(byReasonDec.get("C1").due_status, "PAID");
+    assert.equal(byReasonDec.get("C1").remaining_payable_minor, "0");
+    assert.equal(byReasonDec.get("C2").due_status, "OVERDUE");
+    assert.equal(byReasonDec.get("C2").remaining_payable_minor, "1200000");
+    assert.equal(byReasonDec.get("C2").overdue_days, 11);
+    assert.equal(byReasonDec.get("C3").due_status, "UPCOMING");
+    assert.equal(byReasonDec.get("C4").due_status, "NO_DUE_DATE");
+    assert.equal(byReasonDec.get("Pay Dec").reversed_by_entry_id !== null, true, "Live row records reversal");
+
+    // AS-OF 2027-01-31 (Period P_JAN): reversal on 2027-01-05 restored C1 & C2, AND C3 due 2027-01-15 is now overdue too!
+    // Cross-period reversal attributes +1,800,000 into P2 obligations_in_month_minor so opening + inc - dec === closing!
+    // Closing = 5,000,000; Overdue = C1(1M) + C2(2M) + C3(1.5M) = 4,500,000 (3 entries); C4 has NO_DUE_DATE!
+    const janReport = await serviceRpc(
+      "vendor_finance_get_monthly_report",
+      [OWNER.auth, OWNER.app, null, PRJ_BETA, null, vFifo.partner_id, "all", "VENDOR", vFifo.partner_id, "all", pJan.period_id, null, null, "partner"],
+      ["uuid", "uuid", "text", "text", "uuid", "text", "text", "text", "text", "text", "uuid", "date", "date", "text"],
+    );
+    assert.equal(janReport.totals.obligations_in_month_minor, "1800000");
+    assert.equal(janReport.totals.paid_and_advanced_in_month_minor, "0");
+    assert.equal(janReport.totals.closing_payable_minor, "5000000");
+    assert.equal(janReport.totals.overdue_payable_minor, "4500000");
+    assert.equal(janReport.totals.overdue_entry_count, 3);
+    const janRow = janReport.rows[0];
+    assert.equal(janRow.opening_payable_minor, "3200000");
+    assert.equal(
+      BigInt(janRow.opening_payable_minor) -
+        BigInt(janRow.opening_advance_minor) +
+        BigInt(janRow.obligations_in_month_minor) -
+        BigInt(janRow.paid_and_advanced_in_month_minor) -
+        BigInt(janRow.advance_offset_in_month_minor),
+      BigInt(janRow.closing_balance_minor),
+      "P2 conservation: opening + obligations - paid_and_advanced - advance_offset === closing",
+    );
+
+    const janPartnerReport = await serviceRpc(
+      "partner_vendor_finance_monthly_report",
+      [vFifo.auth_subject, vFifo.app_user_id, null, PRJ_BETA, "all", pJan.period_id, null, null],
+      ["uuid", "uuid", "text", "text", "text", "uuid", "date", "date"],
+    );
+    assert.equal(janPartnerReport.totals.obligations_in_month_minor, "1800000");
+    assert.equal(janPartnerReport.totals.closing_payable_minor, "5000000");
+    const janPRow = janPartnerReport.rows[0];
+    assert.equal(
+      BigInt(janPRow.opening_payable_minor) -
+        BigInt(janPRow.opening_advance_minor) +
+        BigInt(janPRow.obligations_in_month_minor) -
+        BigInt(janPRow.paid_and_advanced_in_month_minor) -
+        BigInt(janPRow.advance_offset_in_month_minor),
+      BigInt(janPRow.closing_balance_minor),
+      "Partner P2 conservation: opening + obligations - paid_and_advanced - advance_offset === closing",
+    );
+
+    // Group By Project vs Partner reconciliation across ALL partners (custom range 2026-10-01 .. 2027-01-31)
+    const rPartner = await serviceRpc(
+      "vendor_finance_get_monthly_report",
+      [OWNER.auth, OWNER.app, null, null, null, null, "all", "ALL", null, "all", null, "2026-10-01", "2027-01-31", "partner"],
+      ["uuid", "uuid", "text", "text", "uuid", "text", "text", "text", "text", "text", "uuid", "date", "date", "text"],
+    );
+    const rProject = await serviceRpc(
+      "vendor_finance_get_monthly_report",
+      [OWNER.auth, OWNER.app, null, null, null, null, "all", "ALL", null, "all", null, "2026-10-01", "2027-01-31", "project"],
+      ["uuid", "uuid", "text", "text", "uuid", "text", "text", "text", "text", "text", "uuid", "date", "date", "text"],
+    );
+    assert.equal(rProject.totals.closing_payable_minor, rPartner.totals.closing_payable_minor);
+    assert.equal(rProject.totals.closing_advance_minor, rPartner.totals.closing_advance_minor);
+    assert.equal(rProject.totals.overdue_payable_minor, rPartner.totals.overdue_payable_minor);
+    assert.equal(rProject.totals.shared_advance_closing_minor, rPartner.totals.shared_advance_closing_minor);
+    assert.ok(Array.isArray(rProject.project_summaries) && rProject.project_summaries.length >= 2);
+    // Sum project_summaries closing_payable_minor MUST equal totals.closing_payable_minor (since no LEGACY_UNALLOCATED payable here)
+    const sumProjectPayable = rProject.project_summaries.reduce((acc, p) => acc + BigInt(p.closing_payable_minor), 0n);
+    assert.equal(sumProjectPayable.toString(), rProject.totals.closing_payable_minor);
+
+    // Verify >100 rows export_vendors pagination + tax_type filter
+    for (let g = 1; g <= 105; g += 1) {
+      await serviceRpc(
+        "direct_entry_create_collaborator",
+        [
+          OWNER.auth,
+          OWNER.app,
+          0,
+          `CTV_BULK_${String(g).padStart(3, "0")}`,
+          `Bulk CTV ${g}`,
+          `Seed bulk ${g}`,
+          nextKey(`bulk_${g}`),
+          null,
+          null,
+          g % 2 === 0 ? "TNCN" : "VAT",
+        ],
+        ["uuid", "uuid", "integer", "text", "text", "text", "text", "text", "text", "text"],
+      );
+    }
+    await setup.query("begin; set local vendor_finance.entry_write_marker = 'on'");
+    try {
+      await setup.query(
+        `insert into public.vendor_finance_entries (
+           partner_kind, collaborator_id, vendor_sequence, ledger_scope, project_id, project_display_name_snapshot,
+           responsible_accountant_user_id, responsible_accountant_display_name_snapshot, contract_type,
+           entry_type, amount_minor, balance_delta_minor, balance_before_minor, balance_after_minor,
+           effective_date, reason, document_no, vendor_display_name_snapshot, tax_type_snapshot,
+           created_by_user_id, created_by_display_name_snapshot, idempotency_key, request_fingerprint
+         )
+         select 'COLLABORATOR', 'CTV_BULK_' || lpad(g::text, 3, '0'), 1, 'PROJECT_ACCOUNTANT',
+                $1, 'Alpha Project', $2::uuid, 'Scoped Accountant', 'SEASONAL',
+                'DEBT_RECORDED', 10000, 10000, 0, 10000,
+                '2026-12-20', 'Bulk seed', 'VFIN-2026-' || lpad((800000 + g)::text, 6, '0'),
+                'Bulk CTV ' || g::text, case when g % 2 = 0 then 'TNCN' else 'VAT' end,
+                $2::uuid, 'Scoped Accountant', gen_random_uuid(), md5('bulk:' || g::text) || md5('bulk2:' || g::text)
+           from pg_catalog.generate_series(1, 105) as g`,
+        [PRJ_ALPHA, ACCT_SCOPED.app],
+      );
+      await setup.query("commit");
+    } catch (err) {
+      await setup.query("rollback").catch(() => {});
+      throw err;
+    }
+    const exportAll = await serviceRpc(
+      "vendor_finance_export_vendors",
+      [OWNER.auth, OWNER.app, null, "all", "all", null, null, "all", "all", "COLLABORATOR", "all", false],
+      ["uuid", "uuid", "text", "text", "text", "text", "uuid", "text", "text", "text", "text", "boolean"],
+    );
+    assert.ok(exportAll.vendors.length >= 107, `Expected >=107 exported collaborators across >100 boundary, got ${exportAll.vendors.length}`);
+    const exportTncn = await serviceRpc(
+      "vendor_finance_export_vendors",
+      [OWNER.auth, OWNER.app, null, "all", "all", null, null, "all", "all", "COLLABORATOR", "TNCN", false],
+      ["uuid", "uuid", "text", "text", "text", "text", "uuid", "text", "text", "text", "text", "boolean"],
+    );
+    assert.ok(exportTncn.vendors.every((v) => v.tax_type === "TNCN" && v.partner_kind === "COLLABORATOR"));
+  });
+});

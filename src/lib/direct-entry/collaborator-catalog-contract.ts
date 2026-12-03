@@ -16,19 +16,23 @@ import {
 import {
   bool,
   exactKeys,
+  hasRequiredAndOptionalKeys,
   int,
   isPartnerCodeConflictPayload,
   isRecord,
   normalizeOptionalPartnerAddressValue,
   normalizeOptionalPartnerPhoneValue,
+  normalizeOptionalPartnerTaxTypeValue,
   nullablePartnerAccountSummary,
   PARTNER_CODE_CONFLICT_MESSAGE,
   projectedNullableAddress,
   projectedNullablePhone,
+  projectedNullableTaxType,
   str,
   validatePartnerAddress,
   validatePartnerPhone,
   type PartnerAccountSummary,
+  type PartnerTaxType,
 } from "./vendor-catalog-contract.ts";
 
 export const COLLABORATOR_ID_MAX = 128;
@@ -44,6 +48,7 @@ export type AdminCollaborator = {
   display_name: string;
   address?: string | null;
   phone?: string | null;
+  tax_type?: PartnerTaxType | null;
   active: boolean;
   version: number;
   created_at: string;
@@ -63,6 +68,7 @@ export type AdminCollaboratorMutation = {
   display_name: string;
   address?: string | null;
   phone?: string | null;
+  tax_type?: PartnerTaxType | null;
   active: boolean;
   version: number;
   created_at?: string;
@@ -122,6 +128,8 @@ function parseFullCollaboratorProjection(
   const display_name = str(value.display_name);
   const address = projectedNullableAddress(value.address);
   const phone = projectedNullablePhone(value.phone);
+  const hasTaxType = Object.prototype.hasOwnProperty.call(value, "tax_type");
+  const tax_type = hasTaxType ? projectedNullableTaxType(value.tax_type) : null;
   const active = bool(value.active);
   const version = int(value.version);
   const created_at = str(value.created_at);
@@ -137,6 +145,7 @@ function parseFullCollaboratorProjection(
     display_name === null ||
     address === undefined ||
     phone === undefined ||
+    tax_type === undefined ||
     active === null ||
     version === null ||
     version < 1 ||
@@ -151,6 +160,7 @@ function parseFullCollaboratorProjection(
     display_name,
     address,
     phone,
+    ...(hasTaxType ? { tax_type } : {}),
     active,
     version,
     created_at,
@@ -159,10 +169,10 @@ function parseFullCollaboratorProjection(
   };
 }
 
-/** Collaborator detail/list item projection (9 keys in 20261128190000; 6-key legacy compat). */
+/** Collaborator detail/list item projection (9 keys in 20261128190000 + optional tax_type in v2; 6-key legacy compat). */
 export function collaboratorCatalogItem(value: unknown): AdminCollaborator | null {
   if (!isRecord(value)) return null;
-  if (exactKeys(value, ITEM_KEYS_V2)) {
+  if (hasRequiredAndOptionalKeys(value, ITEM_KEYS_V2, ["tax_type"])) {
     return parseFullCollaboratorProjection(value);
   }
   if (!exactKeys(value, ITEM_KEYS_LEGACY)) return null;
@@ -214,10 +224,10 @@ export function collaboratorCatalogList(value: unknown): AdminCollaboratorList |
   return { items, total, page, page_size };
 }
 
-/** Collaborator create/update/set_active projection (9 keys in 20261128190000; 4-key legacy compat). */
+/** Collaborator create/update/set_active projection (9 keys in 20261128190000 + optional tax_type in v2; 4-key legacy compat). */
 export function collaboratorCatalogMutation(value: unknown): AdminCollaboratorMutation | null {
   if (!isRecord(value)) return null;
-  if (exactKeys(value, ITEM_KEYS_V2)) {
+  if (hasRequiredAndOptionalKeys(value, ITEM_KEYS_V2, ["tax_type"])) {
     return parseFullCollaboratorProjection(value);
   }
   if (!exactKeys(value, MUTATION_KEYS_LEGACY)) return null;
@@ -312,6 +322,7 @@ export function buildCollaboratorCreateRequest(input: {
   displayName: string;
   address?: string | null;
   phone?: string | null;
+  taxType?: PartnerTaxType | null;
   reason?: string | null;
   idempotencyKey: string;
 }): RequestResult {
@@ -336,6 +347,9 @@ export function buildCollaboratorCreateRequest(input: {
   if (input.phone !== undefined) {
     body.phone = normalizeOptionalPartnerPhoneValue(input.phone);
   }
+  if (input.taxType !== undefined) {
+    body.tax_type = normalizeOptionalPartnerTaxTypeValue(input.taxType);
+  }
   return { ok: true, body };
 }
 
@@ -344,6 +358,7 @@ export function buildCollaboratorUpdateRequest(input: {
   expectedVersion: number;
   address?: string | null;
   phone?: string | null;
+  taxType?: PartnerTaxType | null;
   reason?: string | null;
   idempotencyKey: string;
 }): RequestResult {
@@ -367,6 +382,9 @@ export function buildCollaboratorUpdateRequest(input: {
   }
   if (input.phone !== undefined) {
     body.phone = normalizeOptionalPartnerPhoneValue(input.phone);
+  }
+  if (input.taxType !== undefined) {
+    body.tax_type = normalizeOptionalPartnerTaxTypeValue(input.taxType);
   }
   return { ok: true, body };
 }

@@ -353,7 +353,10 @@ describe("Reporting Overview RPC (PG18 Integration)", () => {
     );
 
     const migNames = (await readdir(MIGRATION_DIR)).filter((f) => f.endsWith(".sql")).sort();
-    assert.equal(migNames.length, 280, "expected 280 migrations including #280");
+    assert.ok(
+      migNames.length >= 280 && migNames.includes("20261202160000_reporting_overview_api_rpc.sql"),
+      "expected >= 280 migrations including #280",
+    );
     await runMigrationApply({
       directory: MIGRATION_DIR,
       loadConfig: async () => ({ databaseUrl: `postgres://postgres@127.0.0.1:${port}/reporting_overview_test` }),

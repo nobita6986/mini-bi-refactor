@@ -9,20 +9,24 @@ import {
   computeApplyOpeningBatchFingerprint,
   computeApplySharedAdvanceOffsetFingerprint,
   computeClassifySubLedgerFingerprint,
+  computeCloseAccountingPeriodFingerprint,
+  computeCreateAccountingPeriodFingerprint,
   computeFundSharedAdvanceFingerprint,
   computeRecordEntryFingerprint,
   computeRecordPaymentWithOffsetFingerprint,
   computeRecordVendorRefundFingerprint,
+  computeReopenAccountingPeriodFingerprint,
   computeReverseSharedAdvanceMovementFingerprint,
   decodeSharedAdvanceMovementsCursor,
   decodeVendorEntriesCursor,
   encodeSharedAdvanceMovementsCursor,
   encodeVendorEntriesCursor,
-  parseApplyOpeningBatchBody,
   parseApplySharedAdvanceOffsetBody,
   parseAssignGlobalRoleBody,
   parseAssignProjectAccountantBody,
   parseClassifyVendorSubLedgerBody,
+  parseCloseAccountingPeriodBody,
+  parseCreateAccountingPeriodBody,
   parseCreateVendorReconciliationBody,
   parseEndGlobalRoleBody,
   parseEndProjectAccountantBody,
@@ -30,16 +34,17 @@ import {
   parseExportVendorFinanceVendorsQuery,
   parseFinalizeVendorFinanceEvidenceBody,
   parseFundSharedAdvanceBody,
+  parseListAccountingPeriodsQuery,
   parseListSharedAdvanceMovementsQuery,
   parseListVendorFinanceEntriesQuery,
   parseListVendorFinanceVendorsQuery,
   parseMonthlyReportQuery,
   parseNonNegativeMinorAmount,
   parsePositiveMinorAmount,
-  parsePreviewOpeningBatchBody,
   parseRecordPaymentWithOffsetBody,
   parseRecordVendorFinanceEntryBody,
   parseRecordVendorRefundBody,
+  parseReopenAccountingPeriodBody,
   parseReserveVendorFinanceEvidenceBody,
   parseReverseSharedAdvanceMovementBody,
   parseReverseVendorFinanceEntryBody,
@@ -277,55 +282,7 @@ test("parseRecordVendorFinanceEntryBody enforces project_id, contract_type (SEAS
   assert.deepEqual(mismatch, { ok: false, code: "IDEMPOTENCY_KEY_MISMATCH" });
 });
 
-test("opening batch parsers require project_id & contract_type (SEASONAL|OFFICIAL), skip zero-amount rows in fingerprint, reject duplicate vendors, negative amounts, __system_vendor__, and all-zero batches", () => {
-  const previewOk = parsePreviewOpeningBatchBody({
-    project_id: "PRJ_NORTH",
-    contract_type: "SEASONAL",
-    cutoff_date: "2026-10-01",
-    items: [
-      { vendor_id: "VND_1", entry_type: "OPENING_PAYABLE", amount_minor: "1500000" },
-      { vendor_id: "VND_2", entry_type: "OPENING_ADVANCE", amount_minor: "0" },
-    ],
-  });
-  assert.equal(previewOk.ok, true);
-  assert.equal(previewOk.value.project_id, "PRJ_NORTH");
-  assert.equal(previewOk.value.contract_type, "SEASONAL");
-
-  // Duplicate vendor_id
-  const dup = parsePreviewOpeningBatchBody({
-    project_id: "PRJ_NORTH",
-    contract_type: "OFFICIAL",
-    cutoff_date: "2026-10-01",
-    items: [
-      { vendor_id: "VND_1", entry_type: "OPENING_PAYABLE", amount_minor: "100" },
-      { vendor_id: "VND_1", entry_type: "OPENING_ADVANCE", amount_minor: "200" },
-    ],
-  });
-  assert.deepEqual(dup, { ok: false, code: "VENDOR_FINANCE_OPENING_BATCH_DUPLICATE_VENDOR" });
-
-  // Reserved __system_vendor__
-  const sysVendor = parsePreviewOpeningBatchBody({
-    project_id: "PRJ_NORTH",
-    contract_type: "SEASONAL",
-    cutoff_date: "2026-10-01",
-    items: [{ vendor_id: "__system_vendor__", entry_type: "OPENING_PAYABLE", amount_minor: "100" }],
-  });
-  assert.deepEqual(sysVendor, { ok: false, code: "VENDOR_FINANCE_VENDOR_INVALID" });
-
-  // All zero rows -> VENDOR_FINANCE_OPENING_BATCH_EMPTY
-  const allZero = parseApplyOpeningBatchBody(
-    {
-      project_id: "PRJ_NORTH",
-      contract_type: "SEASONAL",
-      cutoff_date: "2026-10-01",
-      items: [{ vendor_id: "VND_1", entry_type: "OPENING_PAYABLE", amount_minor: "0" }],
-      reason: "Khởi tạo",
-      idempotency_key: IDEM_1,
-    },
-    null,
-  );
-  assert.deepEqual(allZero, { ok: false, code: "VENDOR_FINANCE_OPENING_BATCH_EMPTY" });
-
+test("opening batch fingerprint skips zero-amount rows and binds to project_id and contract_type", () => {
   // Deterministic fingerprint invariant to item order and zero-amount rows, bound to project_id and contract_type
   const fpA = computeApplyOpeningBatchFingerprint({
     project_id: "PRJ_NORTH",
@@ -1263,4 +1220,158 @@ test("VFIN-04 shared advance & export parsers, cursors, fingerprints, and projec
     null,
   );
   assert.equal(vendorFinanceHttpStatusForError("VENDOR_FINANCE_INSUFFICIENT_SUBLEDGER_PAYABLE"), 422);
+});
+
+test("Finance v2 periods, CTV, tax_type, due_date, reference_document_no, and 409 conflict HTTP mappings", () => {
+  for (const conflictCode of [
+    "FINANCE_PERIOD_CLOSED",
+    "FINANCE_PERIOD_OVERLAP",
+    "FINANCE_PERIOD_CODE_EXISTS",
+    "FINANCE_PERIOD_VERSION_CONFLICT",
+    "FINANCE_PERIOD_ALREADY_CLOSED",
+    "FINANCE_PERIOD_ALREADY_OPEN",
+  ]) {
+    assert.equal(vendorFinanceHttpStatusForError(conflictCode), 409);
+  }
+  assert.equal(vendorFinanceHttpStatusForError("FINANCE_PERIOD_NOT_FOUND"), 404);
+  assert.equal(vendorFinanceHttpStatusForError("VENDOR_FINANCE_DUE_DATE_NOT_ALLOWED"), 422);
+
+  assert.deepEqual(parseListAccountingPeriodsQuery(new URL("https://bi.local/api/vendor-finance/periods")), {
+    ok: true,
+    value: { status: null },
+  });
+  assert.deepEqual(
+    parseListAccountingPeriodsQuery(new URL("https://bi.local/api/vendor-finance/periods?status=CLOSED")),
+    { ok: true, value: { status: "CLOSED" } },
+  );
+  assert.deepEqual(
+    parseListAccountingPeriodsQuery(new URL("https://bi.local/api/vendor-finance/periods?status=BOGUS")),
+    { ok: false, code: "FINANCE_PERIOD_QUERY_INVALID" },
+  );
+
+  const periodOk = parseCreateAccountingPeriodBody(
+    {
+      period_code: "2026-12",
+      label: "Tháng 12/2026",
+      start_date: "2026-12-01",
+      end_date: "2026-12-31",
+      idempotency_key: IDEM_1,
+    },
+    IDEM_1,
+  );
+  assert.equal(periodOk.ok, true);
+  assert.match(computeCreateAccountingPeriodFingerprint(periodOk.value), /^[0-9a-f]{64}$/);
+
+  assert.deepEqual(
+    parseCreateAccountingPeriodBody(
+      {
+        period_code: "2026-12",
+        label: "Bad range",
+        start_date: "2026-12-31",
+        end_date: "2026-12-01",
+        idempotency_key: IDEM_1,
+      },
+      IDEM_1,
+    ),
+    { ok: false, code: "VENDOR_FINANCE_DATE_INVALID" },
+  );
+
+  const closeOk = parseCloseAccountingPeriodBody({ expected_version: 1, idempotency_key: IDEM_1 }, IDEM_1);
+  assert.deepEqual(closeOk, { ok: true, value: { expected_version: 1, reason: null, idempotency_key: IDEM_1 } });
+  assert.match(
+    computeCloseAccountingPeriodFingerprint({ period_id: ENTRY_ID, expected_version: 1, reason: null }),
+    /^[0-9a-f]{64}$/,
+  );
+
+  assert.deepEqual(
+    parseReopenAccountingPeriodBody({ expected_version: 2, reason: "   ", idempotency_key: IDEM_1 }, IDEM_1),
+    { ok: false, code: "VENDOR_FINANCE_REASON_INVALID" },
+  );
+  const reopenOk = parseReopenAccountingPeriodBody(
+    { expected_version: 2, reason: "Bổ sung hóa đơn cuối kỳ", idempotency_key: IDEM_1 },
+    IDEM_1,
+  );
+  assert.equal(reopenOk.ok, true);
+  assert.match(
+    computeReopenAccountingPeriodFingerprint({
+      period_id: ENTRY_ID,
+      expected_version: 2,
+      reason: "Bổ sung hóa đơn cuối kỳ",
+    }),
+    /^[0-9a-f]{64}$/,
+  );
+
+  // due_date & reference_document_no validation
+  const debtWithDue = parseRecordVendorFinanceEntryBody(
+    {
+      partner_kind: "COLLABORATOR",
+      project_id: "PRJ_NORTH",
+      contract_type: "SEASONAL",
+      entry_type: "DEBT_RECORDED",
+      amount_minor: "500000",
+      effective_date: "2026-11-10",
+      due_date: "2026-11-25",
+      reference_document_no: "HD-CTV-01",
+      reason: "Nghiệm thu CTV",
+      idempotency_key: IDEM_1,
+    },
+    IDEM_1,
+  );
+  assert.equal(debtWithDue.ok, true);
+  assert.equal(debtWithDue.value.partner_kind, "COLLABORATOR");
+  assert.equal(debtWithDue.value.due_date, "2026-11-25");
+  assert.equal(debtWithDue.value.reference_document_no, "HD-CTV-01");
+
+  assert.deepEqual(
+    parseRecordVendorFinanceEntryBody(
+      {
+        project_id: "PRJ_NORTH",
+        contract_type: "SEASONAL",
+        entry_type: "PAYMENT_RECORDED",
+        amount_minor: "500000",
+        effective_date: "2026-11-10",
+        due_date: "2026-11-25",
+        reason: "Thanh toán không được có hạn thanh toán",
+        idempotency_key: IDEM_1,
+      },
+      IDEM_1,
+    ),
+    { ok: false, code: "VENDOR_FINANCE_DUE_DATE_NOT_ALLOWED" },
+  );
+
+  assert.deepEqual(
+    parseRecordVendorFinanceEntryBody(
+      {
+        project_id: "PRJ_NORTH",
+        contract_type: "SEASONAL",
+        entry_type: "DEBT_RECORDED",
+        amount_minor: "500000",
+        effective_date: "2026-11-20",
+        due_date: "2026-11-10",
+        reason: "Due date < effective date",
+        idempotency_key: IDEM_1,
+      },
+      IDEM_1,
+    ),
+    { ok: false, code: "VENDOR_FINANCE_DATE_INVALID" },
+  );
+
+  const listQuery = parseListVendorFinanceVendorsQuery(
+    new URL(
+      "https://bi.local/api/vendor-finance/vendors?partner_kind=COLLABORATOR&tax_type=TNCN&group_by=project&overdue_only=true",
+    ),
+  );
+  assert.equal(listQuery.ok, true);
+  assert.equal(listQuery.value.partner_kind, "COLLABORATOR");
+  assert.equal(listQuery.value.tax_type, "TNCN");
+  assert.equal(listQuery.value.group_by, "project");
+  assert.equal(listQuery.value.overdue_only, true);
+
+  const reportByPeriod = parseMonthlyReportQuery(
+    new URL(`https://bi.local/api/vendor-finance/reports/monthly?period_id=${ENTRY_ID}&group_by=partner&partner_kind=ALL&tax_type=UNCLASSIFIED`),
+  );
+  assert.equal(reportByPeriod.ok, true);
+  assert.equal(reportByPeriod.value.period_id, ENTRY_ID);
+  assert.equal(reportByPeriod.value.group_by, "partner");
+  assert.equal(reportByPeriod.value.tax_type, "UNCLASSIFIED");
 });

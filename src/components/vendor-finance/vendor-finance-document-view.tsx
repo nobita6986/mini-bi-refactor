@@ -10,15 +10,21 @@ import { StatusBadge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { PageShell } from "@/components/ui/page-shell";
-import type { VendorFinanceSingleEntryResponse } from "@/lib/vendor-finance/vendor-finance-contract";
+import type {
+  VendorFinancePartnerKind,
+  VendorFinanceSingleEntryResponse,
+} from "@/lib/vendor-finance/vendor-finance-contract";
 import {
   buildSingleEntryUrl,
   classifyVendorFinanceError,
   CONTRACT_TYPE_BADGE_TONES,
   CONTRACT_TYPE_LABELS_VI,
   ENTRY_TYPE_LABELS_VI,
+  formatDueStatusPresentation,
   formatFileSizeVi,
+  formatPartnerKindLabelVi,
   formatSignedVndDelta,
+  formatTaxTypeLabelVi,
   formatTimestampVi,
   formatVietnamDateLabel,
   formatVndMinor,
@@ -29,7 +35,13 @@ import {
 import styles from "./vendor-finance-document.module.css";
 import { VendorEvidenceViewerDialog } from "./vendor-finance-evidence-dialog";
 
-export function VendorFinanceDocumentView({ entryId }: { entryId: string }) {
+export function VendorFinanceDocumentView({
+  entryId,
+  partnerKind = "VENDOR",
+}: {
+  entryId: string;
+  partnerKind?: VendorFinancePartnerKind;
+}) {
   const [reloadNonce, setReloadNonce] = useState(0);
   const [data, setData] = useState<VendorFinanceSingleEntryResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -47,7 +59,7 @@ export function VendorFinanceDocumentView({ entryId }: { entryId: string }) {
       setErrorMsg(null);
 
       try {
-        const res = await fetch(buildSingleEntryUrl(entryId), {
+        const res = await fetch(buildSingleEntryUrl(entryId, { partner_kind: partnerKind }), {
           method: "GET",
           signal: controller.signal,
           cache: "no-store",
@@ -85,18 +97,35 @@ export function VendorFinanceDocumentView({ entryId }: { entryId: string }) {
       cancelled = true;
       controller.abort();
     };
-  }, [entryId, reloadNonce]);
+  }, [entryId, partnerKind, reloadNonce]);
 
   const entry = data?.entry ?? null;
+  const effectivePartnerKind: VendorFinancePartnerKind = entry?.partner_kind ?? partnerKind;
+  const partnerKindLabel = formatPartnerKindLabelVi(effectivePartnerKind);
+  const partnerId = entry ? (entry.partner_id ?? entry.vendor_id) : "";
+  const partnerDisplayName = entry
+    ? (entry.partner_display_name_snapshot ?? entry.vendor_display_name_snapshot)
+    : "";
+  const duePresentation =
+    entry && (entry.due_status || entry.due_date)
+      ? formatDueStatusPresentation({
+          due_status: entry.due_status ?? (entry.due_date ? "NO_DUE_DATE" : null),
+          overdue_days: entry.overdue_days,
+          due_date: entry.due_date,
+        })
+      : null;
 
   const backHref = (() => {
     if (!entry) return "/finance/vendors";
     const sp = new URLSearchParams();
+    if (effectivePartnerKind === "COLLABORATOR") {
+      sp.set("partner_kind", "COLLABORATOR");
+    }
     sp.set("ledgerScope", entry.ledger_scope);
     if (entry.project_id) sp.set("projectId", entry.project_id);
     if (entry.accountant_ref) sp.set("accountantRef", entry.accountant_ref);
     sp.set("contractType", entry.contract_type);
-    return `/finance/vendors/${encodeURIComponent(entry.vendor_id)}?${sp.toString()}`;
+    return `/finance/vendors/${encodeURIComponent(partnerId)}?${sp.toString()}`;
   })();
 
   const handlePrint = () => {
@@ -119,7 +148,7 @@ export function VendorFinanceDocumentView({ entryId }: { entryId: string }) {
           className="inline-flex min-h-11 sm:min-h-9 items-center gap-1.5 text-xs sm:text-sm font-medium text-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 rounded"
         >
           <ArrowLeft className="h-4 w-4" aria-hidden />
-          {entry ? `Sổ cái ${entry.vendor_display_name_snapshot}` : "Danh sách Vendor"}
+          {entry ? `Sổ cái ${partnerDisplayName}` : "Danh sách Vendor / CTV"}
         </Link>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -187,7 +216,7 @@ export function VendorFinanceDocumentView({ entryId }: { entryId: string }) {
                   HR Partner — Hệ thống Quản trị Nội bộ BI
                 </p>
                 <p className="text-xs text-muted">
-                  Phân hệ Quản lý Tài chính & Công nợ Đối tác (Vendor)
+                  Phân hệ Quản lý Tài chính & Công nợ Đối tác ({partnerKindLabel})
                 </p>
               </div>
             </div>
@@ -197,10 +226,24 @@ export function VendorFinanceDocumentView({ entryId }: { entryId: string }) {
               <dd className="font-mono font-bold text-foreground">{entry.document_no}</dd>
               <dt className="text-muted">Thứ tự sổ chi tiết:</dt>
               <dd className="font-mono text-foreground">#{entry.vendor_sequence}</dd>
-              <dt className="text-muted">Ngày hiệu lực:</dt>
+              <dt className="text-muted">Ngày hạch toán:</dt>
               <dd className="font-mono font-medium text-foreground">
                 {formatVietnamDateLabel(entry.effective_date)}
               </dd>
+              {entry.due_date ? (
+                <>
+                  <dt className="text-muted">Hạn phải trả:</dt>
+                  <dd className="font-mono font-medium text-foreground">
+                    {formatVietnamDateLabel(entry.due_date)}
+                  </dd>
+                </>
+              ) : null}
+              {entry.reference_document_no ? (
+                <>
+                  <dt className="text-muted">Chứng từ tham chiếu:</dt>
+                  <dd className="font-mono text-foreground">{entry.reference_document_no}</dd>
+                </>
+              ) : null}
               <dt className="text-muted">Thời điểm ghi sổ:</dt>
               <dd className="font-mono text-foreground">{formatTimestampVi(entry.created_at)}</dd>
             </dl>
@@ -212,10 +255,19 @@ export function VendorFinanceDocumentView({ entryId }: { entryId: string }) {
               {entry.document_title_vi}
             </h1>
             <div className="flex flex-wrap items-center justify-center gap-2">
+              <StatusBadge tone={effectivePartnerKind === "COLLABORATOR" ? "info" : "primary"}>
+                {partnerKindLabel}
+              </StatusBadge>
+              <StatusBadge tone={entry.tax_type ? "neutral" : "warning"}>
+                {formatTaxTypeLabelVi(entry.tax_type ?? null)}
+              </StatusBadge>
               <StatusBadge tone="primary">{ENTRY_TYPE_LABELS_VI[entry.entry_type]}</StatusBadge>
               <StatusBadge tone={CONTRACT_TYPE_BADGE_TONES[entry.contract_type]}>
                 {CONTRACT_TYPE_LABELS_VI[entry.contract_type]}
               </StatusBadge>
+              {duePresentation ? (
+                <StatusBadge tone={duePresentation.tone}>{duePresentation.label}</StatusBadge>
+              ) : null}
               {entry.reversed_by_document_no ? (
                 <StatusBadge tone="warning">
                   Đã được hoàn tác bởi chứng từ {entry.reversed_by_document_no}
@@ -237,18 +289,22 @@ export function VendorFinanceDocumentView({ entryId }: { entryId: string }) {
             <dl className="grid grid-cols-1 gap-3 text-sm sm:grid-cols-2">
               <div>
                 <dt className="text-xs font-medium text-muted">
-                  Tên đối tác / Vendor (Snapshot bất biến trên chứng từ)
+                  Tên {partnerKindLabel} (Snapshot bất biến trên chứng từ)
                 </dt>
                 <dd
                   data-testid="vfin-voucher-vendor-snapshot"
                   className="mt-0.5 font-semibold text-foreground"
                 >
-                  {entry.vendor_display_name_snapshot}
+                  {partnerDisplayName}
                 </dd>
               </div>
               <div>
-                <dt className="text-xs font-medium text-muted">Mã đối tác (Vendor ID)</dt>
-                <dd className="mt-0.5 font-mono text-foreground">{entry.vendor_id}</dd>
+                <dt className="text-xs font-medium text-muted">
+                  Mã {partnerKindLabel} · Loại thuế
+                </dt>
+                <dd className="mt-0.5 font-mono text-foreground">
+                  {partnerId} · {formatTaxTypeLabelVi(entry.tax_type ?? null)}
+                </dd>
               </div>
               <div>
                 <dt className="text-xs font-medium text-muted">Dự án thuộc sổ hạch toán</dt>
@@ -353,6 +409,17 @@ export function VendorFinanceDocumentView({ entryId }: { entryId: string }) {
                     {formatVndMinor(entry.balance_after_minor)}
                   </td>
                 </tr>
+                {entry.remaining_payable_minor !== null &&
+                entry.remaining_payable_minor !== undefined ? (
+                  <tr className="border-t border-border">
+                    <td className="px-4 py-2.5 text-muted">
+                      Còn phải trả trên riêng khoản công nợ này
+                    </td>
+                    <td className="px-4 py-2.5 text-right font-mono font-semibold tabular-nums text-foreground">
+                      {formatVndMinor(entry.remaining_payable_minor)}
+                    </td>
+                  </tr>
+                ) : null}
               </tbody>
             </table>
           </section>
@@ -374,7 +441,11 @@ export function VendorFinanceDocumentView({ entryId }: { entryId: string }) {
                   <p>
                     Tham chiếu chứng từ gốc bị đảo:{" "}
                     <Link
-                      href={`/finance/documents/${encodeURIComponent(entry.reverses_entry_id)}`}
+                      href={
+                        effectivePartnerKind === "COLLABORATOR"
+                          ? `/finance/documents/${encodeURIComponent(entry.reverses_entry_id)}?partner_kind=COLLABORATOR`
+                          : `/finance/documents/${encodeURIComponent(entry.reverses_entry_id)}`
+                      }
                       className="font-mono font-semibold text-primary hover:underline"
                     >
                       {entry.reverses_document_no ?? entry.reverses_entry_id}
@@ -385,7 +456,11 @@ export function VendorFinanceDocumentView({ entryId }: { entryId: string }) {
                   <p>
                     Tham chiếu chứng từ hoàn tác:{" "}
                     <Link
-                      href={`/finance/documents/${encodeURIComponent(entry.reversed_by_entry_id)}`}
+                      href={
+                        effectivePartnerKind === "COLLABORATOR"
+                          ? `/finance/documents/${encodeURIComponent(entry.reversed_by_entry_id)}?partner_kind=COLLABORATOR`
+                          : `/finance/documents/${encodeURIComponent(entry.reversed_by_entry_id)}`
+                      }
                       className="font-mono font-semibold text-primary hover:underline"
                     >
                       {entry.reversed_by_document_no ?? entry.reversed_by_entry_id}
@@ -458,7 +533,9 @@ export function VendorFinanceDocumentView({ entryId }: { entryId: string }) {
             </div>
 
             <div className="rounded-lg border border-dashed border-border p-3 text-center">
-              <p className="text-xs font-semibold uppercase text-foreground">Đại diện Vendor</p>
+              <p className="text-xs font-semibold uppercase text-foreground">
+                Đại diện {partnerKindLabel}
+              </p>
               <p className="text-[11px] text-muted">(Ký, xác nhận đối chiếu)</p>
               <div className="h-16" />
               <p className="text-xs text-muted">……………………………………</p>

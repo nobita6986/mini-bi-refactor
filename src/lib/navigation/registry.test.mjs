@@ -197,7 +197,8 @@ test("Finance group entries Công nợ Vendor (/finance) and Ứng lương (/sal
     "/finance",
     "/finance/vendors",
     "/finance/vendors/vendor_1",
-    "/finance/opening-balance",
+    "/finance/reports",
+    "/finance/project-assignments",
     "/finance/documents/00000000-0000-4000-8000-000000000001",
   ]) {
     assert.equal(findEntryByPath(childPath)?.id, "finance", childPath);

@@ -164,7 +164,10 @@ function PublicWorkerMenuInner({
           { href: "/partner/finance", label: "Sổ công nợ", icon: Receipt },
           { href: "/partner/profile", label: "Hồ sơ & Đổi mật khẩu", icon: UserCheck },
         ]
-      : [{ href: "/partner/profile", label: "Hồ sơ & Đổi mật khẩu", icon: UserCheck }];
+      : [
+          { href: "/partner/finance", label: "Sổ công nợ", icon: Receipt },
+          { href: "/partner/profile", label: "Hồ sơ & Đổi mật khẩu", icon: UserCheck },
+        ];
 
   async function handleLogout() {
     if (busy) return;

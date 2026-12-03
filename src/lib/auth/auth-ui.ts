@@ -85,7 +85,7 @@ function extractWorkerAccount(input: PostLoginActorInput): PostLoginActorLike["w
  *   behind `options?.workerAttendanceEnabled === true`), defaulting to `/worker/profile`. Never routes to `/dashboard` or `/partner`.
  * - BI employees (no `partner_account` or `worker_account`): delegates strictly to `resolveSafeAuthDestination`.
  * - VENDOR accounts: allows `SAFE_PARTNER_DESTINATIONS`, defaulting to `/partner/recruitment`.
- * - COLLABORATOR accounts: allows `/partner`, `/partner/profile`, `/partner/change-password`, defaulting to `/partner/profile`.
+ * - COLLABORATOR accounts: allows `/partner`, `/partner/profile`, `/partner/finance`, `/partner/change-password`, defaulting to `/partner/profile`.
  */
 export function resolvePostLoginDestination(
   actorProjectionOrResolution: PostLoginActorInput,
@@ -118,7 +118,7 @@ export function resolvePostLoginDestination(
   if (path && (SAFE_PARTNER_DESTINATIONS as readonly string[]).includes(path)) {
     if (
       partnerAccount.partner_kind === "COLLABORATOR" &&
-      (path === "/partner/recruitment" || path === "/partner/workers" || path === "/partner/finance")
+      (path === "/partner/recruitment" || path === "/partner/workers")
     ) {
       return "/partner/profile";
     }

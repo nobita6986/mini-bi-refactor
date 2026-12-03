@@ -9,7 +9,7 @@ import { renderVendorFinancePageGate } from "../../_lib/finance-page-gate";
 export const dynamic = "force-dynamic";
 
 export const metadata = {
-  title: "Sổ cái & Đối soát Vendor — Hệ thống báo cáo HRP",
+  title: "Sổ cái & Đối soát Vendor / CTV — Hệ thống báo cáo HRP",
 };
 
 function decodeSafeVendorId(raw: string): string | null {
@@ -23,26 +23,35 @@ function decodeSafeVendorId(raw: string): string | null {
 
 export default async function FinanceVendorDetailPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ vendorId: string }>;
+  searchParams?: Promise<{ partner_kind?: string }>;
 }) {
   return renderVendorFinancePageGate({
     requiredMode: "view",
     resolveNextPath: async () => {
       const { vendorId } = await params;
+      const resolvedSearch = searchParams ? await searchParams : undefined;
       const safeId = decodeSafeVendorId(vendorId);
-      return safeId ? `/finance/vendors/${encodeURIComponent(safeId)}` : "/finance/vendors";
+      const pk =
+        resolvedSearch?.partner_kind === "COLLABORATOR" ? "?partner_kind=COLLABORATOR" : "";
+      return safeId ? `/finance/vendors/${encodeURIComponent(safeId)}${pk}` : "/finance/vendors";
     },
     render: async ({ canRecord, canReconcile, canManageProjectAssignments }) => {
       const { vendorId } = await params;
+      const resolvedSearch = searchParams ? await searchParams : undefined;
       const safeId = decodeSafeVendorId(vendorId);
       if (!safeId) {
         notFound();
       }
+      const partnerKind =
+        resolvedSearch?.partner_kind === "COLLABORATOR" ? "COLLABORATOR" : "VENDOR";
       return (
         <Suspense fallback={null}>
           <VendorFinanceDetailView
             vendorId={safeId}
+            initialPartnerKind={partnerKind}
             initialCanRecord={canRecord}
             initialCanReconcile={canReconcile}
             initialCanManageProjectAssignments={canManageProjectAssignments}

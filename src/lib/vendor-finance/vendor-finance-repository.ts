@@ -6,6 +6,7 @@ import {
   VENDOR_FINANCE_EVIDENCE_UPLOAD_URL_TTL_SECONDS,
   projectActorAccess,
   projectActorContextOptions,
+  projectAccountingPeriodMutation,
   projectApplySharedAdvanceOffsetMutation,
   projectAssignProjectAccountantMutation,
   projectClassifySubLedgerMutation,
@@ -13,6 +14,7 @@ import {
   projectEndProjectAccountantMutation,
   projectEvidenceSummary,
   projectFundSharedAdvanceMutation,
+  projectListAccountingPeriods,
   projectListProjectAccountantsAdmin,
   projectMonthlyReport,
   projectOpeningApplyMutation,
@@ -30,6 +32,9 @@ import {
   projectVendorFinanceVendorList,
   projectVendorReconciliationsPage,
   type ClassifiedVendorFinanceContractType,
+  type FinanceAccountingPeriodMutationResponse,
+  type FinanceAccountingPeriodStatus,
+  type FinanceListAccountingPeriodsResponse,
   type NormalVendorFinanceEntryType,
   type OpeningBatchItemInput,
   type VendorFinanceActiveFilter,
@@ -41,6 +46,7 @@ import {
   type VendorFinanceClassifySubLedgerResponse,
   type VendorFinanceContractType,
   type VendorFinanceContractTypeFilter,
+  type VendorFinanceDueStatus,
   type VendorFinanceEndProjectAccountantResponse,
   type VendorFinanceEntriesPageResponse,
   type VendorFinanceEntryProjection,
@@ -50,11 +56,14 @@ import {
   type VendorFinanceEvidenceMimeType,
   type VendorFinanceEvidenceTargetKind,
   type VendorFinanceFundSharedAdvanceResponse,
+  type VendorFinanceGroupBy,
   type VendorFinanceLedgerScope,
   type VendorFinanceListProjectAccountantsAdminResponse,
   type VendorFinanceMonthlyReportResponse,
   type VendorFinanceOpeningApplyResponse,
   type VendorFinanceOpeningPreviewResponse,
+  type VendorFinancePartnerKind,
+  type VendorFinancePartnerKindFilter,
   type VendorFinanceRecordPaymentWithOffsetResponse,
   type VendorFinanceRecordVendorRefundResponse,
   type VendorFinanceReconciliationProjection,
@@ -64,6 +73,7 @@ import {
   type VendorFinanceSharedAdvanceMovementType,
   type VendorFinanceSharedAdvanceMovementsPageResponse,
   type VendorFinanceSingleEntryResponse,
+  type VendorFinanceTaxTypeFilter,
   type VendorFinanceVendorDetailResponse,
   type VendorFinanceVendorExportResponse,
   type VendorFinanceVendorListResponse,
@@ -146,6 +156,10 @@ export type VendorFinanceRepository = {
       accountant_ref: string | null;
       ledger_scope: VendorFinanceLedgerScope | null;
       contract_type?: VendorFinanceContractTypeFilter;
+      partner_kind?: VendorFinancePartnerKindFilter;
+      tax_type?: VendorFinanceTaxTypeFilter;
+      group_by?: VendorFinanceGroupBy;
+      overdue_only?: boolean;
       page: number;
       page_size: number;
     },
@@ -160,12 +174,16 @@ export type VendorFinanceRepository = {
       accountant_ref: string | null;
       ledger_scope: VendorFinanceLedgerScope | null;
       contract_type?: VendorFinanceContractTypeFilter;
+      partner_kind?: VendorFinancePartnerKindFilter;
+      tax_type?: VendorFinanceTaxTypeFilter;
+      overdue_only?: boolean;
     },
   ): Promise<VendorFinanceRepoResult<VendorFinanceVendorExportResponse>>;
 
   getVendor(
     input: VendorFinanceActorRef & {
       vendor_id: string;
+      partner_kind?: VendorFinancePartnerKind;
       project_id?: string | null;
       accountant_ref?: string | null;
       ledger_scope?: VendorFinanceLedgerScope | null;
@@ -176,6 +194,7 @@ export type VendorFinanceRepository = {
   listVendorEntries(
     input: VendorFinanceActorRef & {
       vendor_id: string;
+      partner_kind?: VendorFinancePartnerKind;
       before_sequence: number | null;
       entry_type: VendorFinanceEntryType | null;
       page_size: number;
@@ -184,12 +203,17 @@ export type VendorFinanceRepository = {
       ledger_scope?: VendorFinanceLedgerScope | null;
       contract_type?: VendorFinanceContractType | null;
       month?: string | null;
+      period_id?: string | null;
+      from_date?: string | null;
+      to_date?: string | null;
+      due_status?: VendorFinanceDueStatus | null;
     },
   ): Promise<VendorFinanceRepoResult<VendorFinanceEntriesPageResponse>>;
 
   listSharedAdvanceMovements(
     input: VendorFinanceActorRef & {
       vendor_id: string;
+      partner_kind?: VendorFinancePartnerKind;
       before_sequence: number | null;
       movement_type: VendorFinanceSharedAdvanceMovementType | null;
       page_size: number;
@@ -203,6 +227,7 @@ export type VendorFinanceRepository = {
   listVendorReconciliations(
     input: VendorFinanceActorRef & {
       vendor_id: string;
+      partner_kind?: VendorFinancePartnerKind;
       page: number;
       page_size: number;
       project_id?: string | null;
@@ -214,12 +239,15 @@ export type VendorFinanceRepository = {
 
   recordEntry(
     input: VendorFinanceActorRef & {
+      partner_kind?: VendorFinancePartnerKind;
       project_id: string;
       contract_type: ClassifiedVendorFinanceContractType;
       vendor_id: string;
       entry_type: NormalVendorFinanceEntryType;
       amount_minor: string;
       effective_date: string;
+      due_date?: string | null;
+      reference_document_no?: string | null;
       reason: string;
       idempotency_key: string;
       request_fingerprint: string;
@@ -230,6 +258,7 @@ export type VendorFinanceRepository = {
 
   fundSharedAdvance(
     input: VendorFinanceActorRef & {
+      partner_kind?: VendorFinancePartnerKind;
       vendor_id: string;
       amount_minor: string;
       effective_date: string;
@@ -241,6 +270,7 @@ export type VendorFinanceRepository = {
 
   recordVendorRefund(
     input: VendorFinanceActorRef & {
+      partner_kind?: VendorFinancePartnerKind;
       vendor_id: string;
       amount_minor: string;
       effective_date: string;
@@ -252,11 +282,13 @@ export type VendorFinanceRepository = {
 
   applySharedAdvanceOffset(
     input: VendorFinanceActorRef & {
+      partner_kind?: VendorFinancePartnerKind;
       vendor_id: string;
       project_id: string;
       contract_type: ClassifiedVendorFinanceContractType;
       amount_minor: string;
       effective_date: string;
+      reference_document_no?: string | null;
       reason: string;
       idempotency_key: string;
       request_fingerprint: string;
@@ -265,12 +297,14 @@ export type VendorFinanceRepository = {
 
   recordPaymentWithOffset(
     input: VendorFinanceActorRef & {
+      partner_kind?: VendorFinancePartnerKind;
       vendor_id: string;
       project_id: string;
       contract_type: ClassifiedVendorFinanceContractType;
       payment_amount_minor: string;
       offset_amount_minor: string;
       effective_date: string;
+      reference_document_no?: string | null;
       reason: string;
       idempotency_key: string;
       request_fingerprint: string;
@@ -329,6 +363,7 @@ export type VendorFinanceRepository = {
 
   createReconciliation(
     input: VendorFinanceActorRef & {
+      partner_kind?: VendorFinancePartnerKind;
       project_id: string;
       accountant_ref: string | null;
       contract_type: VendorFinanceContractType;
@@ -348,6 +383,7 @@ export type VendorFinanceRepository = {
 
   classifyUnclassifiedSubLedger(
     input: VendorFinanceActorRef & {
+      partner_kind?: VendorFinancePartnerKind;
       vendor_id: string;
       project_id: string;
       accountant_ref: string | null;
@@ -360,13 +396,57 @@ export type VendorFinanceRepository = {
 
   getMonthlyReport(
     input: VendorFinanceActorRef & {
-      month: string;
+      month: string | null;
+      period_id?: string | null;
+      from_date?: string | null;
+      to_date?: string | null;
       project_id: string | null;
       accountant_ref: string | null;
       vendor_id: string | null;
+      partner_id?: string | null;
+      partner_kind?: VendorFinancePartnerKindFilter;
+      tax_type?: VendorFinanceTaxTypeFilter;
       contract_type?: VendorFinanceContractTypeFilter;
+      group_by?: VendorFinanceGroupBy;
     },
   ): Promise<VendorFinanceRepoResult<VendorFinanceMonthlyReportResponse>>;
+
+  listAccountingPeriods(
+    input: VendorFinanceActorRef & {
+      status?: FinanceAccountingPeriodStatus | null;
+    },
+  ): Promise<VendorFinanceRepoResult<FinanceListAccountingPeriodsResponse>>;
+
+  createAccountingPeriod(
+    input: VendorFinanceActorRef & {
+      period_code: string;
+      label: string;
+      start_date: string;
+      end_date: string;
+      idempotency_key: string;
+      request_fingerprint: string;
+    },
+  ): Promise<VendorFinanceRepoResult<FinanceAccountingPeriodMutationResponse>>;
+
+  closeAccountingPeriod(
+    input: VendorFinanceActorRef & {
+      period_id: string;
+      expected_version: number;
+      reason: string | null;
+      idempotency_key: string;
+      request_fingerprint: string;
+    },
+  ): Promise<VendorFinanceRepoResult<FinanceAccountingPeriodMutationResponse>>;
+
+  reopenAccountingPeriod(
+    input: VendorFinanceActorRef & {
+      period_id: string;
+      expected_version: number;
+      reason: string;
+      idempotency_key: string;
+      request_fingerprint: string;
+    },
+  ): Promise<VendorFinanceRepoResult<FinanceAccountingPeriodMutationResponse>>;
 
   listProjectAccountantsAdmin(
     input: VendorFinanceActorRef & {
@@ -477,6 +557,21 @@ const KNOWN_RPC_TOKENS: ReadonlyArray<readonly [string, VendorFinanceErrorCode]>
   ["VENDOR_FINANCE_ACCOUNTANT_NOT_ELIGIBLE", "VENDOR_FINANCE_ACCOUNT_NOT_ELIGIBLE"],
   ["VENDOR_FINANCE_ENTRY_ALREADY_REVERSED", "VENDOR_FINANCE_ENTRY_ALREADY_REVERSED"],
   ["VENDOR_FINANCE_EVIDENCE_TARGET_INVALID", "VENDOR_FINANCE_EVIDENCE_TARGET_INVALID"],
+  ["VENDOR_FINANCE_REFERENCE_DOC_INVALID", "VENDOR_FINANCE_REFERENCE_DOC_INVALID"],
+  ["VENDOR_FINANCE_REVERSAL_DATE_INVALID", "VENDOR_FINANCE_REVERSAL_DATE_INVALID"],
+  ["VENDOR_FINANCE_PARTNER_KIND_INVALID", "VENDOR_FINANCE_PARTNER_KIND_INVALID"],
+  ["VENDOR_FINANCE_DUE_DATE_NOT_ALLOWED", "VENDOR_FINANCE_DUE_DATE_NOT_ALLOWED"],
+  ["FINANCE_PERIOD_VERSION_CONFLICT", "FINANCE_PERIOD_VERSION_CONFLICT"],
+  ["FINANCE_PERIOD_ALREADY_CLOSED", "FINANCE_PERIOD_ALREADY_CLOSED"],
+  ["FINANCE_PERIOD_ALREADY_OPEN", "FINANCE_PERIOD_ALREADY_OPEN"],
+  ["FINANCE_PERIOD_CODE_EXISTS", "FINANCE_PERIOD_CODE_EXISTS"],
+  ["FINANCE_PERIOD_LABEL_INVALID", "FINANCE_PERIOD_LABEL_INVALID"],
+  ["FINANCE_PERIOD_QUERY_INVALID", "FINANCE_PERIOD_QUERY_INVALID"],
+  ["FINANCE_PERIOD_CODE_INVALID", "FINANCE_PERIOD_CODE_INVALID"],
+  ["FINANCE_PERIOD_NOT_FOUND", "FINANCE_PERIOD_NOT_FOUND"],
+  ["FINANCE_PERIOD_OVERLAP", "FINANCE_PERIOD_OVERLAP"],
+  ["FINANCE_PERIOD_INVALID", "FINANCE_PERIOD_INVALID"],
+  ["FINANCE_PERIOD_CLOSED", "FINANCE_PERIOD_CLOSED"],
   ["VENDOR_FINANCE_CONTRACT_TYPE_INVALID", "VENDOR_FINANCE_CONTRACT_TYPE_INVALID"],
   ["VENDOR_FINANCE_PROJECT_ACCESS_DENIED", "VENDOR_FINANCE_PROJECT_ACCESS_DENIED"],
   ["VENDOR_FINANCE_OPENING_BATCH_INVALID", "VENDOR_FINANCE_OPENING_BATCH_INVALID"],
@@ -572,7 +667,16 @@ export function classifyVendorFinanceRpcError(
     return "VENDOR_FINANCE_AMOUNT_OVERFLOW";
   }
   if (error.code === "23505") {
+    if (trimmed.includes("overlap") || trimmed.includes("finance_accounting_periods")) {
+      return "FINANCE_PERIOD_OVERLAP";
+    }
     return "VENDOR_FINANCE_IDEMPOTENCY_CONFLICT";
+  }
+  if (error.code === "PT409") {
+    return "FINANCE_PERIOD_VERSION_CONFLICT";
+  }
+  if (error.code === "P0001") {
+    if (trimmed.includes("CLOSED")) return "FINANCE_PERIOD_CLOSED";
   }
   if (error.code === "40900") {
     return "VENDOR_FINANCE_EVIDENCE_RESERVATION_EXPIRED";
@@ -900,6 +1004,16 @@ export function createVendorFinanceRepository(
           p_page: input.page,
           p_page_size: input.page_size,
           p_contract_type: input.contract_type ?? "all",
+          ...(input.partner_kind && input.partner_kind !== "ALL"
+            ? { p_partner_kind: input.partner_kind }
+            : {}),
+          ...(input.tax_type && input.tax_type !== "all"
+            ? { p_tax_type: input.tax_type }
+            : {}),
+          ...(input.group_by && input.group_by !== "partner"
+            ? { p_group_by: input.group_by }
+            : {}),
+          ...(input.overdue_only ? { p_overdue_only: true } : {}),
         },
         projectVendorFinanceVendorList,
       );
@@ -920,6 +1034,13 @@ export function createVendorFinanceRepository(
           p_accountant_user_id: input.accountant_ref,
           p_ledger_scope: input.ledger_scope ?? "all",
           p_contract_type: input.contract_type ?? "all",
+          ...(input.partner_kind && input.partner_kind !== "ALL"
+            ? { p_partner_kind: input.partner_kind }
+            : {}),
+          ...(input.tax_type && input.tax_type !== "all"
+            ? { p_tax_type: input.tax_type }
+            : {}),
+          ...(input.overdue_only ? { p_overdue_only: true } : {}),
         },
         projectVendorFinanceVendorExport,
       );
@@ -938,6 +1059,9 @@ export function createVendorFinanceRepository(
           p_accountant_user_id: input.accountant_ref ?? null,
           p_ledger_scope: input.ledger_scope ?? null,
           p_contract_type: input.contract_type ?? null,
+          ...(input.partner_kind && input.partner_kind !== "VENDOR"
+            ? { p_partner_kind: input.partner_kind, p_partner_id: input.vendor_id }
+            : {}),
         },
         projectVendorFinanceVendorDetail,
       );
@@ -960,14 +1084,26 @@ export function createVendorFinanceRepository(
           p_ledger_scope: input.ledger_scope ?? null,
           p_month: input.month ?? null,
           p_contract_type: input.contract_type ?? null,
+          ...(input.partner_kind && input.partner_kind !== "VENDOR"
+            ? { p_partner_kind: input.partner_kind, p_partner_id: input.vendor_id }
+            : {}),
+          ...(input.period_id ? { p_period_id: input.period_id } : {}),
+          ...(input.from_date ? { p_from_date: input.from_date } : {}),
+          ...(input.to_date ? { p_to_date: input.to_date } : {}),
+          ...(input.due_status ? { p_due_status: input.due_status } : {}),
         },
         (raw) =>
           projectVendorFinanceEntriesPage(raw, {
+            partner_kind: input.partner_kind ?? "VENDOR",
             project_id: input.project_id ?? null,
             accountant_ref: input.accountant_ref ?? null,
             ledger_scope: input.ledger_scope ?? null,
             contract_type: input.contract_type ?? null,
             month: input.month ?? null,
+            period_id: input.period_id ?? null,
+            from_date: input.from_date ?? null,
+            to_date: input.to_date ?? null,
+            due_status: input.due_status ?? null,
           }),
       );
     },
@@ -1001,6 +1137,9 @@ export function createVendorFinanceRepository(
           p_accountant_user_id: input.accountant_ref ?? null,
           p_ledger_scope: input.ledger_scope ?? null,
           p_contract_type: input.contract_type ?? null,
+          ...(input.partner_kind && input.partner_kind !== "VENDOR"
+            ? { p_partner_kind: input.partner_kind, p_partner_id: input.vendor_id }
+            : {}),
         },
         projectVendorReconciliationsPage,
       );
@@ -1018,8 +1157,16 @@ export function createVendorFinanceRepository(
           p_before_sequence: input.before_sequence,
           p_movement_type: input.movement_type,
           p_page_size: input.page_size,
+          ...(input.partner_kind && input.partner_kind !== "VENDOR"
+            ? { p_partner_kind: input.partner_kind, p_partner_id: input.vendor_id }
+            : {}),
         },
-        (raw) => projectSharedAdvanceMovementsPage(raw, input.movement_type),
+        (raw) =>
+          projectSharedAdvanceMovementsPage(
+            raw,
+            input.movement_type,
+            input.partner_kind ?? "VENDOR",
+          ),
       );
     },
 
@@ -1037,6 +1184,9 @@ export function createVendorFinanceRepository(
           p_reason: input.reason,
           p_idempotency_key: input.idempotency_key,
           p_request_fingerprint: input.request_fingerprint,
+          ...(input.partner_kind && input.partner_kind !== "VENDOR"
+            ? { p_partner_kind: input.partner_kind, p_partner_id: input.vendor_id }
+            : {}),
         },
         projectFundSharedAdvanceMutation,
       );
@@ -1056,6 +1206,9 @@ export function createVendorFinanceRepository(
           p_reason: input.reason,
           p_idempotency_key: input.idempotency_key,
           p_request_fingerprint: input.request_fingerprint,
+          ...(input.partner_kind && input.partner_kind !== "VENDOR"
+            ? { p_partner_kind: input.partner_kind, p_partner_id: input.vendor_id }
+            : {}),
         },
         projectRecordVendorRefundMutation,
       );
@@ -1077,6 +1230,12 @@ export function createVendorFinanceRepository(
           p_reason: input.reason,
           p_idempotency_key: input.idempotency_key,
           p_request_fingerprint: input.request_fingerprint,
+          ...(input.partner_kind && input.partner_kind !== "VENDOR"
+            ? { p_partner_kind: input.partner_kind, p_partner_id: input.vendor_id }
+            : {}),
+          ...(input.reference_document_no
+            ? { p_reference_document_no: input.reference_document_no }
+            : {}),
         },
         projectApplySharedAdvanceOffsetMutation,
       );
@@ -1099,6 +1258,12 @@ export function createVendorFinanceRepository(
           p_reason: input.reason,
           p_idempotency_key: input.idempotency_key,
           p_request_fingerprint: input.request_fingerprint,
+          ...(input.partner_kind && input.partner_kind !== "VENDOR"
+            ? { p_partner_kind: input.partner_kind, p_partner_id: input.vendor_id }
+            : {}),
+          ...(input.reference_document_no
+            ? { p_reference_document_no: input.reference_document_no }
+            : {}),
         },
         projectRecordPaymentWithOffsetMutation,
       );
@@ -1139,6 +1304,13 @@ export function createVendorFinanceRepository(
           p_idempotency_key: input.idempotency_key,
           p_request_fingerprint: input.request_fingerprint,
           p_contract_type: input.contract_type,
+          ...(input.partner_kind && input.partner_kind !== "VENDOR"
+            ? { p_partner_kind: input.partner_kind, p_partner_id: input.vendor_id }
+            : {}),
+          ...(input.due_date ? { p_due_date: input.due_date } : {}),
+          ...(input.reference_document_no
+            ? { p_reference_document_no: input.reference_document_no }
+            : {}),
         },
         projectRecordEntryMutation,
       );
@@ -1216,6 +1388,9 @@ export function createVendorFinanceRepository(
           p_idempotency_key: input.idempotency_key,
           p_request_fingerprint: input.request_fingerprint,
           p_contract_type: input.contract_type,
+          ...(input.partner_kind && input.partner_kind !== "VENDOR"
+            ? { p_partner_kind: input.partner_kind, p_partner_id: input.vendor_id }
+            : {}),
         },
         projectCreateReconciliationMutation,
       );
@@ -1236,6 +1411,9 @@ export function createVendorFinanceRepository(
           p_reason: input.reason,
           p_idempotency_key: input.idempotency_key,
           p_request_fingerprint: input.request_fingerprint,
+          ...(input.partner_kind && input.partner_kind !== "VENDOR"
+            ? { p_partner_kind: input.partner_kind, p_partner_id: input.vendor_id }
+            : {}),
         },
         projectClassifySubLedgerMutation,
       );
@@ -1254,8 +1432,90 @@ export function createVendorFinanceRepository(
           p_accountant_user_id: input.accountant_ref,
           p_vendor_id: input.vendor_id,
           p_contract_type: input.contract_type ?? "all",
+          ...(input.partner_kind && input.partner_kind !== "ALL"
+            ? { p_partner_kind: input.partner_kind }
+            : {}),
+          ...(input.partner_id ? { p_partner_id: input.partner_id } : {}),
+          ...(input.tax_type && input.tax_type !== "all"
+            ? { p_tax_type: input.tax_type }
+            : {}),
+          ...(input.period_id ? { p_period_id: input.period_id } : {}),
+          ...(input.from_date ? { p_from_date: input.from_date } : {}),
+          ...(input.to_date ? { p_to_date: input.to_date } : {}),
+          ...(input.group_by && input.group_by !== "partner"
+            ? { p_group_by: input.group_by }
+            : {}),
         },
         projectMonthlyReport,
+      );
+    },
+
+    listAccountingPeriods(input) {
+      return callProjected(
+        "listAccountingPeriods",
+        "read",
+        "finance_list_accounting_periods",
+        {
+          p_auth_subject: input.auth_subject,
+          p_app_user_id: input.app_user_id,
+          p_status: input.status ?? null,
+        },
+        projectListAccountingPeriods,
+      );
+    },
+
+    createAccountingPeriod(input) {
+      return callProjected(
+        "createAccountingPeriod",
+        "mutation",
+        "finance_create_accounting_period",
+        {
+          p_auth_subject: input.auth_subject,
+          p_app_user_id: input.app_user_id,
+          p_period_code: input.period_code,
+          p_label: input.label,
+          p_start_date: input.start_date,
+          p_end_date: input.end_date,
+          p_idempotency_key: input.idempotency_key,
+          p_request_fingerprint: input.request_fingerprint,
+        },
+        projectAccountingPeriodMutation,
+      );
+    },
+
+    closeAccountingPeriod(input) {
+      return callProjected(
+        "closeAccountingPeriod",
+        "mutation",
+        "finance_close_accounting_period",
+        {
+          p_auth_subject: input.auth_subject,
+          p_app_user_id: input.app_user_id,
+          p_period_id: input.period_id,
+          p_expected_version: input.expected_version,
+          p_reason: input.reason,
+          p_idempotency_key: input.idempotency_key,
+          p_request_fingerprint: input.request_fingerprint,
+        },
+        projectAccountingPeriodMutation,
+      );
+    },
+
+    reopenAccountingPeriod(input) {
+      return callProjected(
+        "reopenAccountingPeriod",
+        "mutation",
+        "finance_reopen_accounting_period",
+        {
+          p_auth_subject: input.auth_subject,
+          p_app_user_id: input.app_user_id,
+          p_period_id: input.period_id,
+          p_expected_version: input.expected_version,
+          p_reason: input.reason,
+          p_idempotency_key: input.idempotency_key,
+          p_request_fingerprint: input.request_fingerprint,
+        },
+        projectAccountingPeriodMutation,
       );
     },
 

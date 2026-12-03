@@ -32,7 +32,6 @@ import {
 } from "../src/lib/partner/finance-api.ts";
 import { createPartnerFinanceRepository } from "../src/lib/partner/finance-repository.ts";
 import {
-  computeApplyOpeningBatchFingerprint,
   computeAssignProjectAccountantFingerprint,
   computeFundSharedAdvanceFingerprint,
   computeRecordEntryFingerprint,
@@ -225,8 +224,12 @@ describe("Partner Vendor Finance Portal — PG18 Integration & Reconciliation Su
               params.p_transaction_category,
               params.p_page,
               params.p_page_size,
+              params.p_period_id ?? null,
+              params.p_from_date ?? null,
+              params.p_to_date ?? null,
+              params.p_due_status ?? null,
             ],
-            ["uuid", "uuid", "text", "text", "text", "text", "integer", "integer"],
+            ["uuid", "uuid", "text", "text", "text", "text", "integer", "integer", "uuid", "date", "date", "text"],
           );
         } else if (fnName === "partner_vendor_finance_monthly_report") {
           data = await serviceRpc(
@@ -237,8 +240,11 @@ describe("Partner Vendor Finance Portal — PG18 Integration & Reconciliation Su
               params.p_month,
               params.p_project_id,
               params.p_contract_type,
+              params.p_period_id ?? null,
+              params.p_from_date ?? null,
+              params.p_to_date ?? null,
             ],
-            ["uuid", "uuid", "text", "text", "text"],
+            ["uuid", "uuid", "text", "text", "text", "uuid", "date", "date"],
           );
         } else {
           throw new Error(`Unexpected RPC ${fnName}`);
@@ -694,29 +700,68 @@ describe("Partner Vendor Finance Portal — PG18 Integration & Reconciliation Su
       reason: "SECRET_REASON_VA_B2_ADJ_DEC",
     });
 
-    // Book 3: PRJ_BOOK3 + SEASONAL -> in-month OPENING_PAYABLE (6,000,000) + DEBT_RECORDED (1,500,000) => +7,500,000 PAYABLE
-    const openItems = [{ vendor_id: VENDOR_A.partner_id, entry_type: "OPENING_PAYABLE", amount_minor: "6000000" }];
-    await serviceRpc(
-      "vendor_finance_apply_opening_batch",
-      [
-        ACCT_1.auth,
-        ACCT_1.app,
-        PRJ_BOOK3,
-        "SEASONAL",
-        "2026-11-01",
-        JSON.stringify(openItems),
-        "SECRET_REASON_VA_B3_OPENING",
-        nextUuid(),
-        computeApplyOpeningBatchFingerprint({
-          project_id: PRJ_BOOK3,
-          contract_type: "SEASONAL",
-          cutoff_date: "2026-11-01",
-          items: openItems,
-          reason: "SECRET_REASON_VA_B3_OPENING",
-        }),
-      ],
-      ["uuid", "uuid", "text", "text", "date", "jsonb", "text", "uuid", "text"],
-    );
+    // Book 3: PRJ_BOOK3 + SEASONAL -> historical in-month OPENING_PAYABLE (6,000,000) + DEBT_RECORDED (1,500,000) => +7,500,000 PAYABLE
+    // (opening batch RPCs are retired in Finance v2; pre-v2 historical OPENING_PAYABLE rows remain supported & readable)
+    const legacyBatchId = nextUuid();
+    await setup.query("begin; set local vendor_finance.entry_write_marker = 'on'");
+    try {
+      await setup.query(
+        `insert into public.vendor_finance_opening_batches (
+           batch_id, cutoff_date, vendor_count, skipped_zero_count,
+           total_payable_minor, total_advance_minor, net_balance_minor, reason,
+           created_by_user_id, created_by_display_name_snapshot, idempotency_key, request_fingerprint,
+           ledger_scope, project_id, project_display_name_snapshot,
+           responsible_accountant_user_id, responsible_accountant_display_name_snapshot, contract_type
+         ) values (
+           $1::uuid, '2026-11-01', 1, 0,
+           6000000, 0, 6000000, 'SECRET_REASON_VA_B3_OPENING',
+           $2::uuid, $3, $4::uuid, $5,
+           'PROJECT_ACCOUNTANT', $6, 'Book 3 Project',
+           $2::uuid, $3, 'SEASONAL'
+         )`,
+        [
+          legacyBatchId,
+          ACCT_1.app,
+          ACCT_1.name,
+          nextUuid(),
+          sha256(`legacy_batch:${legacyBatchId}`),
+          PRJ_BOOK3,
+        ],
+      );
+      await setup.query(
+        `insert into public.vendor_finance_entries (
+           partner_kind, vendor_id, collaborator_id, vendor_sequence,
+           ledger_scope, project_id, project_display_name_snapshot,
+           responsible_accountant_user_id, responsible_accountant_display_name_snapshot,
+           contract_type, entry_type, amount_minor, balance_delta_minor,
+           balance_before_minor, balance_after_minor, effective_date, reason,
+           document_no, vendor_display_name_snapshot, opening_batch_id,
+           created_by_user_id, created_by_display_name_snapshot, idempotency_key, request_fingerprint
+         ) values (
+           'VENDOR', $1, null, 1,
+           'PROJECT_ACCOUNTANT', $2, 'Book 3 Project',
+           $3::uuid, $4,
+           'SEASONAL', 'OPENING_PAYABLE', 6000000, 6000000,
+           0, 6000000, '2026-11-01', 'SECRET_REASON_VA_B3_OPENING',
+           'VFIN-2026-990001', $5, $6::uuid,
+           $3::uuid, $4, $7::uuid, $8
+         )`,
+        [
+          VENDOR_A.partner_id,
+          PRJ_BOOK3,
+          ACCT_1.app,
+          ACCT_1.name,
+          VENDOR_A.display_name,
+          legacyBatchId,
+          nextUuid(),
+          sha256(`legacy_entry:${legacyBatchId}`),
+        ],
+      );
+      await setup.query("commit");
+    } catch (err) {
+      await setup.query("rollback").catch(() => {});
+      throw err;
+    }
     await recordEntry({
       actor: ACCT_1,
       vendorId: VENDOR_A.partner_id,
@@ -865,13 +910,13 @@ describe("Partner Vendor Finance Portal — PG18 Integration & Reconciliation Su
     );
     const vaSqlTxns = await serviceRpc(
       "partner_vendor_finance_list_transactions",
-      [VENDOR_A.auth_subject, VENDOR_A.app_user_id, null, "all", null, "all", 1, 100],
-      ["uuid", "uuid", "text", "text", "text", "text", "integer", "integer"],
+      [VENDOR_A.auth_subject, VENDOR_A.app_user_id, null, "all", null, "all", 1, 100, null, null, null, null],
+      ["uuid", "uuid", "text", "text", "text", "text", "integer", "integer", "uuid", "date", "date", "text"],
     );
     const vaSqlMonthly = await serviceRpc(
       "partner_vendor_finance_monthly_report",
-      [VENDOR_A.auth_subject, VENDOR_A.app_user_id, REPORT_MONTH, null, "all"],
-      ["uuid", "uuid", "text", "text", "text"],
+      [VENDOR_A.auth_subject, VENDOR_A.app_user_id, REPORT_MONTH, null, "all", null, null, null],
+      ["uuid", "uuid", "text", "text", "text", "uuid", "date", "date"],
     );
 
     const vaDeps = await makeDepsForPartner(VENDOR_A);
@@ -970,9 +1015,18 @@ describe("Partner Vendor Finance Portal — PG18 Integration & Reconciliation Su
     );
     await serviceRpc("partner_account_mark_password_changed", [VENDOR_A.auth_subject, VENDOR_A.app_user_id], ["uuid", "uuid"]);
 
-    // 2b. Collaborator CTV_1 & Internal Staff (ACCT_1, OWNER) -> SQL 42501 & API 403 PARTNER_FORBIDDEN
+    // 2b. Collaborator CTV_1 -> allowed on SQL partner_vendor_finance_* with Finance v2 CTV parity (strictly empty CTV ledger)
+    const ctvOverview = await serviceRpc(
+      "partner_vendor_finance_overview",
+      [CTV_1.auth_subject, CTV_1.app_user_id, null, "all"],
+      ["uuid", "uuid", "text", "text"],
+    );
+    assert.equal(ctvOverview.partner.partner_kind, "COLLABORATOR");
+    assert.equal(ctvOverview.partner.partner_id, CTV_1.partner_id);
+    assert.equal(ctvOverview.summary.has_any_ledger, false);
+
+    // Internal Staff (ACCT_1, OWNER) -> SQL 42501 & API 403 PARTNER_FORBIDDEN
     for (const [label, authSub, appUserId, isPartner] of [
-      ["CTV_1", CTV_1.auth_subject, CTV_1.app_user_id, true],
       ["ACCT_1", ACCT_1.auth, ACCT_1.app, false],
       ["OWNER", OWNER.auth, OWNER.app, false],
     ]) {
@@ -980,13 +1034,13 @@ describe("Partner Vendor Finance Portal — PG18 Integration & Reconciliation Su
         ["partner_vendor_finance_overview", [authSub, appUserId, null, "all"], ["uuid", "uuid", "text", "text"]],
         [
           "partner_vendor_finance_list_transactions",
-          [authSub, appUserId, null, "all", null, "all", 1, 25],
-          ["uuid", "uuid", "text", "text", "text", "text", "integer", "integer"],
+          [authSub, appUserId, null, "all", null, "all", 1, 25, null, null, null, null],
+          ["uuid", "uuid", "text", "text", "text", "text", "integer", "integer", "uuid", "date", "date", "text"],
         ],
         [
           "partner_vendor_finance_monthly_report",
-          [authSub, appUserId, REPORT_MONTH, null, "all"],
-          ["uuid", "uuid", "text", "text", "text"],
+          [authSub, appUserId, REPORT_MONTH, null, "all", null, null, null],
+          ["uuid", "uuid", "text", "text", "text", "uuid", "date", "date"],
         ],
       ]) {
         const err = await tryServiceRpc(rpcName, rpcArgs, rpcCasts);
@@ -1080,8 +1134,8 @@ describe("Partner Vendor Finance Portal — PG18 Integration & Reconciliation Su
     ]);
     const disabledSql = await tryServiceRpc(
       "partner_vendor_finance_monthly_report",
-      [vDeact.auth_subject, vDeact.app_user_id, REPORT_MONTH, null, "all"],
-      ["uuid", "uuid", "text", "text", "text"],
+      [vDeact.auth_subject, vDeact.app_user_id, REPORT_MONTH, null, "all", null, null, null],
+      ["uuid", "uuid", "text", "text", "text", "uuid", "date", "date"],
     );
     assert.equal(disabledSql.ok, false);
     assert.equal(disabledSql.code, "42501");
@@ -1103,6 +1157,8 @@ describe("Partner Vendor Finance Portal — PG18 Integration & Reconciliation Su
       shared_advance_movement_count: 0,
       sub_ledger_count: 0,
       has_any_ledger: false,
+      overdue_payable_minor: "0",
+      overdue_entry_count: 0,
     });
     assert.deepEqual(emptyOv.sub_ledgers, []);
     assert.deepEqual(emptyOv.available_projects, []);
@@ -1133,13 +1189,13 @@ describe("Partner Vendor Finance Portal — PG18 Integration & Reconciliation Su
   it("T3. Exact reconciliation with Accountant monthly report, pagination, filters & BigInt precision", async () => {
     const acctReport = await serviceRpc(
       "vendor_finance_get_monthly_report",
-      [OWNER.auth, OWNER.app, REPORT_MONTH, null, null, VENDOR_A.partner_id, "all"],
-      ["uuid", "uuid", "text", "text", "uuid", "text", "text"],
+      [OWNER.auth, OWNER.app, REPORT_MONTH, null, null, VENDOR_A.partner_id, "all", "VENDOR", null, "all", null, null, null, "partner"],
+      ["uuid", "uuid", "text", "text", "uuid", "text", "text", "text", "text", "text", "uuid", "date", "date", "text"],
     );
     const partnerReport = await serviceRpc(
       "partner_vendor_finance_monthly_report",
-      [VENDOR_A.auth_subject, VENDOR_A.app_user_id, REPORT_MONTH, null, "all"],
-      ["uuid", "uuid", "text", "text", "text"],
+      [VENDOR_A.auth_subject, VENDOR_A.app_user_id, REPORT_MONTH, null, "all", null, null, null],
+      ["uuid", "uuid", "text", "text", "text", "uuid", "date", "date"],
     );
 
     assert.equal(acctReport.rows.length, 3);
@@ -1286,13 +1342,13 @@ describe("Partner Vendor Finance Portal — PG18 Integration & Reconciliation Su
     // Transaction pagination, category filters, reversal flags, and zero duplicate offset entries
     const page1 = await serviceRpc(
       "partner_vendor_finance_list_transactions",
-      [VENDOR_A.auth_subject, VENDOR_A.app_user_id, null, "all", null, "all", 1, 3],
-      ["uuid", "uuid", "text", "text", "text", "text", "integer", "integer"],
+      [VENDOR_A.auth_subject, VENDOR_A.app_user_id, null, "all", null, "all", 1, 3, null, null, null, null],
+      ["uuid", "uuid", "text", "text", "text", "text", "integer", "integer", "uuid", "date", "date", "text"],
     );
     const page2 = await serviceRpc(
       "partner_vendor_finance_list_transactions",
-      [VENDOR_A.auth_subject, VENDOR_A.app_user_id, null, "all", null, "all", 2, 3],
-      ["uuid", "uuid", "text", "text", "text", "text", "integer", "integer"],
+      [VENDOR_A.auth_subject, VENDOR_A.app_user_id, null, "all", null, "all", 2, 3, null, null, null, null],
+      ["uuid", "uuid", "text", "text", "text", "text", "integer", "integer", "uuid", "date", "date", "text"],
     );
     assert.equal(page1.pagination.total_count, 16);
     assert.equal(page1.pagination.total_pages, 6);
@@ -1303,8 +1359,8 @@ describe("Partner Vendor Finance Portal — PG18 Integration & Reconciliation Su
 
     const allTx = await serviceRpc(
       "partner_vendor_finance_list_transactions",
-      [VENDOR_A.auth_subject, VENDOR_A.app_user_id, null, "all", null, "all", 1, 100],
-      ["uuid", "uuid", "text", "text", "text", "text", "integer", "integer"],
+      [VENDOR_A.auth_subject, VENDOR_A.app_user_id, null, "all", null, "all", 1, 100, null, null, null, null],
+      ["uuid", "uuid", "text", "text", "text", "text", "integer", "integer", "uuid", "date", "date", "text"],
     );
     assert.equal(
       allTx.items.some((i) => i.transaction_type === "PROJECT_OFFSET_APPLIED"),
@@ -1334,8 +1390,8 @@ describe("Partner Vendor Finance Portal — PG18 Integration & Reconciliation Su
     ]) {
       const catRes = await serviceRpc(
         "partner_vendor_finance_list_transactions",
-        [VENDOR_A.auth_subject, VENDOR_A.app_user_id, null, "all", null, cat, 1, 25],
-        ["uuid", "uuid", "text", "text", "text", "text", "integer", "integer"],
+        [VENDOR_A.auth_subject, VENDOR_A.app_user_id, null, "all", null, cat, 1, 25, null, null, null, null],
+        ["uuid", "uuid", "text", "text", "text", "text", "integer", "integer", "uuid", "date", "date", "text"],
       );
       assert.equal(catRes.pagination.total_count, expectedCount, `Category ${cat} count`);
       assert.equal(catRes.items.every((i) => i.transaction_category === cat), true);
@@ -1369,13 +1425,13 @@ describe("Partner Vendor Finance Portal — PG18 Integration & Reconciliation Su
         ["partner_vendor_finance_overview", [VENDOR_A.auth_subject, VENDOR_A.app_user_id, null, "all"], ["uuid", "uuid", "text", "text"]],
         [
           "partner_vendor_finance_list_transactions",
-          [VENDOR_A.auth_subject, VENDOR_A.app_user_id, null, "all", null, "all", 1, 25],
-          ["uuid", "uuid", "text", "text", "text", "text", "integer", "integer"],
+          [VENDOR_A.auth_subject, VENDOR_A.app_user_id, null, "all", null, "all", 1, 25, null, null, null, null],
+          ["uuid", "uuid", "text", "text", "text", "text", "integer", "integer", "uuid", "date", "date", "text"],
         ],
         [
           "partner_vendor_finance_monthly_report",
-          [VENDOR_A.auth_subject, VENDOR_A.app_user_id, REPORT_MONTH, null, "all"],
-          ["uuid", "uuid", "text", "text", "text"],
+          [VENDOR_A.auth_subject, VENDOR_A.app_user_id, REPORT_MONTH, null, "all", null, null, null],
+          ["uuid", "uuid", "text", "text", "text", "uuid", "date", "date"],
         ],
       ]) {
         const res = await tryRoleRpc(role, fnName, args, casts);
@@ -1387,16 +1443,16 @@ describe("Partner Vendor Finance Portal — PG18 Integration & Reconciliation Su
     // VENDOR_A calling internal vendor_finance_get_vendor / vendor_finance_get_monthly_report -> 42501
     const vendorGetErr = await tryServiceRpc(
       "vendor_finance_get_vendor",
-      [VENDOR_A.auth_subject, VENDOR_A.app_user_id, VENDOR_A.partner_id, null, null, null, null],
-      ["uuid", "uuid", "text", "text", "uuid", "text", "text"],
+      [VENDOR_A.auth_subject, VENDOR_A.app_user_id, VENDOR_A.partner_id, null, null, null, null, "VENDOR", null],
+      ["uuid", "uuid", "text", "text", "uuid", "text", "text", "text", "text"],
     );
     assert.equal(vendorGetErr.ok, false);
     assert.equal(vendorGetErr.code, "42501");
 
     const vendorMonthlyErr = await tryServiceRpc(
       "vendor_finance_get_monthly_report",
-      [VENDOR_A.auth_subject, VENDOR_A.app_user_id, REPORT_MONTH, null, null, VENDOR_A.partner_id, "all"],
-      ["uuid", "uuid", "text", "text", "uuid", "text", "text"],
+      [VENDOR_A.auth_subject, VENDOR_A.app_user_id, REPORT_MONTH, null, null, VENDOR_A.partner_id, "all", "VENDOR", null, "all", null, null, null, "partner"],
+      ["uuid", "uuid", "text", "text", "uuid", "text", "text", "text", "text", "text", "uuid", "date", "date", "text"],
     );
     assert.equal(vendorMonthlyErr.ok, false);
     assert.equal(vendorMonthlyErr.code, "42501");
@@ -1404,8 +1460,8 @@ describe("Partner Vendor Finance Portal — PG18 Integration & Reconciliation Su
     // Internal Accountant (ACCT_1) still reads vendor_finance_get_vendor & vendor_finance_get_monthly_report normally
     const acctVendor = await serviceRpc(
       "vendor_finance_get_vendor",
-      [ACCT_1.auth, ACCT_1.app, VENDOR_A.partner_id, PRJ_SHARED, null, null, null],
-      ["uuid", "uuid", "text", "text", "uuid", "text", "text"],
+      [ACCT_1.auth, ACCT_1.app, VENDOR_A.partner_id, PRJ_SHARED, null, null, null, "VENDOR", null],
+      ["uuid", "uuid", "text", "text", "uuid", "text", "text", "text", "text"],
     );
     assert.equal(acctVendor.vendor.vendor_id, VENDOR_A.partner_id);
     assert.equal(acctVendor.sub_ledgers.length, 3);
@@ -1413,8 +1469,8 @@ describe("Partner Vendor Finance Portal — PG18 Integration & Reconciliation Su
 
     const acctMonthly = await serviceRpc(
       "vendor_finance_get_monthly_report",
-      [ACCT_1.auth, ACCT_1.app, REPORT_MONTH, PRJ_SHARED, null, VENDOR_A.partner_id, "all"],
-      ["uuid", "uuid", "text", "text", "uuid", "text", "text"],
+      [ACCT_1.auth, ACCT_1.app, REPORT_MONTH, PRJ_SHARED, null, VENDOR_A.partner_id, "all", "VENDOR", null, "all", null, null, null, "partner"],
+      ["uuid", "uuid", "text", "text", "uuid", "text", "text", "text", "text", "text", "uuid", "date", "date", "text"],
     );
     assert.equal(acctMonthly.rows.length, 2);
   });

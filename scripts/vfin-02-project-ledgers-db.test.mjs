@@ -3061,26 +3061,94 @@ test("(#4) Monthly Debt Report obligations_in_month_minor reconciliation: active
       return res.data.reversal_entry;
     };
 
+    let m4OpeningSeq = 1;
     const applyOpeningM4 = async (actor, projectId, contractType, cutoffDate, items, reason) => {
-      const res = await repo.applyOpeningBatch({
-        auth_subject: actor.auth,
-        app_user_id: actor.app,
-        project_id: projectId,
-        contract_type: contractType,
-        cutoff_date: cutoffDate,
-        items,
-        reason,
-        idempotency_key: nextUuid(),
-        request_fingerprint: computeApplyOpeningBatchFingerprint({
-          project_id: projectId,
-          contract_type: contractType,
-          cutoff_date: cutoffDate,
-          items,
-          reason,
-        }),
-      });
-      assert.equal(res.ok, true, JSON.stringify(res));
-      return res.data;
+      const batchId = nextUuid();
+      const totalPayable = items.reduce(
+        (acc, it) => acc + (it.entry_type === "OPENING_PAYABLE" ? BigInt(it.amount_minor) : 0n),
+        0n,
+      );
+      const totalAdvance = items.reduce(
+        (acc, it) => acc + (it.entry_type === "OPENING_ADVANCE" ? BigInt(it.amount_minor) : 0n),
+        0n,
+      );
+      await db.exec("begin; set local vendor_finance.entry_write_marker = 'on';");
+      try {
+        await db.query(
+          `insert into public.vendor_finance_opening_batches (
+             batch_id, cutoff_date, vendor_count, skipped_zero_count,
+             total_payable_minor, total_advance_minor, net_balance_minor, reason,
+             created_by_user_id, created_by_display_name_snapshot, idempotency_key, request_fingerprint,
+             ledger_scope, project_id, project_display_name_snapshot,
+             responsible_accountant_user_id, responsible_accountant_display_name_snapshot, contract_type
+           ) values (
+             $1::uuid, $2::date, $3, 0,
+             $4::bigint, $5::bigint, $6::bigint, $7,
+             $8::uuid, $9, $10::uuid, $11,
+             'PROJECT_ACCOUNTANT', $12, $12,
+             $8::uuid, $9, $13
+           )`,
+          [
+            batchId,
+            cutoffDate,
+            items.length,
+            totalPayable.toString(),
+            totalAdvance.toString(),
+            (totalPayable - totalAdvance).toString(),
+            reason,
+            actor.app,
+            actor.name,
+            nextUuid(),
+            "b".repeat(64),
+            projectId,
+            contractType,
+          ],
+        );
+        for (const it of items) {
+          const delta = it.entry_type === "OPENING_PAYABLE" ? BigInt(it.amount_minor) : -BigInt(it.amount_minor);
+          const docNo = `VFIN-${cutoffDate.slice(0, 4)}-${String(950000 + m4OpeningSeq++).padStart(6, "0")}`;
+          await db.query(
+            `insert into public.vendor_finance_entries (
+               partner_kind, vendor_id, collaborator_id, vendor_sequence,
+               ledger_scope, project_id, project_display_name_snapshot,
+               responsible_accountant_user_id, responsible_accountant_display_name_snapshot,
+               contract_type, entry_type, amount_minor, balance_delta_minor,
+               balance_before_minor, balance_after_minor, effective_date, reason,
+               document_no, vendor_display_name_snapshot, opening_batch_id,
+               created_by_user_id, created_by_display_name_snapshot, idempotency_key, request_fingerprint
+             ) values (
+               'VENDOR', $1, null, 1,
+               'PROJECT_ACCOUNTANT', $2, $2,
+               $3::uuid, $4,
+               $5, $6, $7::bigint, $8::bigint,
+               0, $8::bigint, $9::date, $10,
+               $11, $1, $12::uuid,
+               $3::uuid, $4, $13::uuid, $14
+             )`,
+            [
+              it.vendor_id,
+              projectId,
+              actor.app,
+              actor.name,
+              contractType,
+              it.entry_type,
+              it.amount_minor,
+              delta.toString(),
+              cutoffDate,
+              reason,
+              docNo,
+              batchId,
+              nextUuid(),
+              "c".repeat(64),
+            ],
+          );
+        }
+        await db.query("commit");
+      } catch (err) {
+        await db.query("rollback").catch(() => {});
+        throw err;
+      }
+      return { batch_id: batchId };
     };
 
     // -------------------------------------------------------------------------

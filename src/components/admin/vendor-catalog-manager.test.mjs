@@ -84,6 +84,9 @@ test("canonical pnpm test invokes the W04-C lane exactly once", () => {
 test("UI consumes only safe display fields and never renders internal recruiter identifiers or authority", () => {
   assert.match(source, /vendor\.vendor_id/);
   assert.match(source, /vendor\.display_name/);
+  assert.match(source, /id="vendor-tax-type"/);
+  assert.match(source, /Loại thuế/);
+  assert.match(source, /Chưa phân loại/);
   assert.doesNotMatch(source, /recruiter_id|recruiterId|app_user_id|auth_subject|capability|role\s*:/);
   assert.match(page, /resolveActorForRequest\(\)/);
   assert.match(page, /decideVendorCatalogPageAccess/);

@@ -397,12 +397,13 @@ test("2. Feature gate, auth lifecycle, role isolation, and initial-password Vend
       assert.deepEqual(await avail.json(), { ok: false, code: "ACTOR_NOT_AVAILABLE" });
     }
 
-    // CTV & internal staff -> 403 PARTNER_FORBIDDEN
-    for (const nonVendor of [makeCtvActor(), makeStaffActor()]) {
-      const forbidden = await handler(getReq(urlPath), "true", makeDeps({ actor: nonVendor }).deps);
-      assert.equal(forbidden.status, 403);
-      assert.deepEqual(await forbidden.json(), { ok: false, code: "PARTNER_FORBIDDEN" });
-    }
+    // CTV partner gets 200 OK on /api/partner/finance/**; internal staff stays 403 PARTNER_FORBIDDEN
+    const ctvDeps = makeDeps({ actor: makeCtvActor() });
+    const ctvOk = await handler(getReq(urlPath), "true", ctvDeps.deps);
+    assert.equal(ctvOk.status, 200);
+    const staffForbidden = await handler(getReq(urlPath), "true", makeDeps({ actor: makeStaffActor() }).deps);
+    assert.equal(staffForbidden.status, 403);
+    assert.deepEqual(await staffForbidden.json(), { ok: false, code: "PARTNER_FORBIDDEN" });
 
     // ACTIVE_MUST_CHANGE_PASSWORD Vendor -> 200 OK
     const { deps, calls } = makeDeps({ actor: makeVendorActor({ mustChangePassword: true }) });
@@ -449,7 +450,7 @@ test("3. Query parsers & handlers reject unknown, duplicate, and invalid paramet
   // Transactions query validation
   assert.deepEqual(
     parsePartnerFinanceTransactionsQuery(
-      new URL("https://app.example/api/partner/finance/transactions?month=2026-11&category=OFFSET&page=2&page_size=50"),
+      new URL("https://app.example/api/partner/finance/transactions?month=2026-11&category=OFFSET&due_status=overdue&page=2&page_size=50"),
     ),
     {
       ok: true,
@@ -457,11 +458,27 @@ test("3. Query parsers & handlers reject unknown, duplicate, and invalid paramet
         project_id: null,
         contract_type: "all",
         month: "2026-11",
+        period_id: null,
+        from_date: null,
+        to_date: null,
         category: "OFFSET",
+        due_status: "OVERDUE",
         page: 2,
         page_size: 50,
       },
     },
+  );
+  assert.equal(
+    parsePartnerFinanceTransactionsQuery(
+      new URL(`https://app.example/api/partner/finance/transactions?period_id=${UUID_TXN_1}`),
+    ).ok,
+    true,
+  );
+  assert.equal(
+    parsePartnerFinanceTransactionsQuery(
+      new URL("https://app.example/api/partner/finance/transactions?from_date=2026-11-01&to_date=2026-11-30"),
+    ).ok,
+    true,
   );
   for (const badTxn of [
     "https://app.example/api/partner/finance/transactions?extra=1",
@@ -470,6 +487,10 @@ test("3. Query parsers & handlers reject unknown, duplicate, and invalid paramet
     "https://app.example/api/partner/finance/transactions?month=1969-12",
     "https://app.example/api/partner/finance/transactions?month=3000-01",
     "https://app.example/api/partner/finance/transactions?category=UNKNOWN",
+    "https://app.example/api/partner/finance/transactions?due_status=LATE",
+    `https://app.example/api/partner/finance/transactions?period_id=${UUID_TXN_1}&month=2026-11`,
+    "https://app.example/api/partner/finance/transactions?from_date=2026-11-10&to_date=2026-11-01",
+    "https://app.example/api/partner/finance/transactions?from_date=2026-11-01",
     "https://app.example/api/partner/finance/transactions?page=0",
     "https://app.example/api/partner/finance/transactions?page=1001",
     "https://app.example/api/partner/finance/transactions?page_size=0",
@@ -495,7 +516,31 @@ test("3. Query parsers & handlers reject unknown, duplicate, and invalid paramet
     ),
     {
       ok: true,
-      value: { month: "2026-12", project_id: null, contract_type: "all" },
+      value: {
+        month: "2026-12",
+        period_id: null,
+        from_date: null,
+        to_date: null,
+        project_id: null,
+        contract_type: "all",
+      },
+    },
+  );
+  assert.deepEqual(
+    parsePartnerFinanceMonthlyQuery(
+      new URL(`https://app.example/api/partner/finance/monthly?period_id=${UUID_TXN_1}`),
+      new Date("2026-11-30T17:30:00Z"),
+    ),
+    {
+      ok: true,
+      value: {
+        month: null,
+        period_id: UUID_TXN_1,
+        from_date: null,
+        to_date: null,
+        project_id: null,
+        contract_type: "all",
+      },
     },
   );
   for (const badMonthly of [
@@ -525,6 +570,48 @@ test("4. Fail-closed output projections reject PII keys, invalid money strings, 
 
   const validMonthly = projectPartnerFinanceMonthlyReport(makeValidMonthlyReport());
   assert.equal(validMonthly?.totals.closing_payable_minor, "9007199254741000");
+
+  // Finance v2 additive payloads (CTV partner, periods, overdue, tax_type) pass while preserving mobile vendor/filters keys
+  const v2Overview = projectPartnerFinanceOverview(
+    makeValidOverview({
+      partner: { partner_kind: "COLLABORATOR", partner_id: "CTV_1", display_name: "CTV One", tax_type: "TNCN" },
+      summary: { ...makeValidOverview().summary, overdue_payable_minor: "500000", overdue_entry_count: 1 },
+      sub_ledgers: [{ ...makeValidOverview().sub_ledgers[0], overdue_payable_minor: "500000", overdue_entry_count: 1 }],
+      periods: [{ period_id: UUID_TXN_1, period_code: "2026-11", label: "Tháng 11/2026", start_date: "2026-11-01", end_date: "2026-11-30", status: "OPEN" }],
+    }),
+  );
+  assert.equal(v2Overview?.partner?.partner_kind, "COLLABORATOR");
+  assert.equal(v2Overview?.partner?.tax_type, "TNCN");
+  assert.equal(v2Overview?.periods?.[0].period_code, "2026-11");
+
+  const v2Txns = projectPartnerFinanceTransactions(
+    makeValidTransactions({
+      filters: { ...makeValidTransactions().filters, period_id: UUID_TXN_1, from_date: "2026-11-01", to_date: "2026-11-30", due_status: "OVERDUE" },
+      items: [{
+        ...makeValidTransactions().items[0],
+        due_date: "2026-11-20",
+        reference_document_no: "HD-001",
+        tax_type: "VAT",
+        remaining_payable_minor: "9007199254740995",
+        due_status: "OVERDUE",
+        overdue_days: 5,
+      }],
+    }),
+  );
+  assert.equal(v2Txns?.items[0].due_status, "OVERDUE");
+  assert.equal(v2Txns?.items[0].tax_type, "VAT");
+
+  const v2Monthly = projectPartnerFinanceMonthlyReport(
+    makeValidMonthlyReport({
+      partner: { partner_kind: "VENDOR", partner_id: "VND_A", display_name: "Vendor One", tax_type: "VAT" },
+      period: { period_id: UUID_TXN_1, period_code: "2026-11", label: "Tháng 11/2026", start_date: "2026-11-01", end_date: "2026-11-30", status: "CLOSED", month: null },
+      filters: { month: null, period_id: UUID_TXN_1, from_date: "2026-11-01", to_date: "2026-11-30", project_id: null, contract_type: "all" },
+      totals: { ...makeValidMonthlyReport().totals, overdue_payable_minor: "100", overdue_entry_count: 1 },
+      rows: [{ ...makeValidMonthlyReport().rows[0], overdue_payable_minor: "100", overdue_entry_count: 1 }],
+    }),
+  );
+  assert.equal(v2Monthly?.period?.status, "CLOSED");
+  assert.equal(v2Monthly?.totals.overdue_entry_count, 1);
 
   // Forbidden PII keys anywhere in payload -> rejected (null -> 503 PARTNER_UNAVAILABLE)
   for (const piiKey of [
