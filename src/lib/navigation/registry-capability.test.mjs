@@ -542,6 +542,7 @@ test("CURRENT_NAV_ENTRIES giữ nguyên một registry duy nhất (không tạo 
       "leave-admin",
       "partner-finance",
       "partner-profile",
+      "partner-public-jobs",
       "partner-recruitment",
       "partner-workers",
       "project-operations",
@@ -592,6 +593,7 @@ test("Partner portal nav isolation: VENDOR vs COLLABORATOR vs must_change_passwo
       ? { group: item.id, children: item.entries.map((entry) => entry.id) }
       : { id: item.entry.id, label: item.entry.label, path: item.entry.path }
     ), [
+      { id: "partner-public-jobs", label: "Tin tuyển dụng", path: "/viec-lam" },
       { group: "my-work", children: ["partner-recruitment", "partner-workers", "partner-profile"] },
       { id: "partner-finance", label: "Sổ công nợ", path: "/partner/finance" },
     ]);
@@ -611,7 +613,7 @@ test("Partner portal nav isolation: VENDOR vs COLLABORATOR vs must_change_passwo
         actor: mustChangeVendor,
         decide: decideFor(mustChangeVendor, viewport),
       }).map((e) => e.id),
-      ["partner-recruitment", "partner-workers", "partner-finance", "partner-profile"],
+      ["partner-public-jobs", "partner-recruitment", "partner-workers", "partner-finance", "partner-profile"],
     );
     assert.deepEqual(
       filterEntriesForActor({

@@ -592,7 +592,8 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  min-height: 36px;
+  min-height: 44px;
+  padding: 6px 2px;
   font-size: 14px;
   font-weight: 500;
   color: #f4dfcb;

@@ -4,6 +4,7 @@ import path from "node:path";
 import test from "node:test";
 
 import { normalizeWorkerLoginCccd } from "../../lib/worker-portal/ui-helpers.ts";
+import { resolvePublicPortalUrl } from "../../lib/portal/host.ts";
 
 function source(relative) {
   return readFileSync(new URL(relative, import.meta.url), "utf8");
@@ -116,10 +117,43 @@ test("public jobs host login uses LoginGate inside shared ChristmasLoginShell wi
   assert.match(page, /if \(isPublicJobHost\([\s\S]+?if \(!workerPortalEnabled && !partnerPortalEnabled\) \{\s*notFound\(\);\s*\}[\s\S]+?return \(\s*<PublicWorkerLogin/);
   assert.match(publicWorkerLogin, /<ChristmasLoginShell/);
   assert.match(publicWorkerLogin, /portalKind="jobs"/);
-  assert.match(publicWorkerLogin, /\{JOB_PORTAL_NAME\}/);
   assert.match(publicWorkerLogin, /if \(!resolvedWorkerEnabled && !resolvedPartnerEnabled\) notFound\(\);/);
   assert.match(publicWorkerLogin, /<Suspense[\s\S]*?<LoginGate[\s\S]*?publicPortalHost/);
-  assert.match(publicWorkerLogin, /href="\/viec-lam"|backHref="\/viec-lam"/);
+  assert.match(publicWorkerLogin, /resolvePublicPortalUrl\("\/",\s*\{\s*publicPortalHost:\s*true\s*\}\)/);
+  assert.match(publicWorkerLogin, /backLabel="Về trang chủ"/);
+});
+
+test("Về trang chủ link renders outside <form>, visible on desktop and mobile, resolving Jobs '/' and BI canonical origin", () => {
+  assert.match(page, /resolvePublicPortalUrl\("\/",\s*\{\s*publicPortalHost:\s*false\s*\}\)/);
+  assert.match(page, /backHref=\{homeHref\}/);
+  assert.match(page, /backLabel="Về trang chủ"/);
+
+  // ChristmasLoginShell places xmas-back-wrap outside LoginGate/LoginForm ({children})
+  const childrenIdx = shell.indexOf("{children}");
+  const backWrapIdx = shell.indexOf('className="xmas-back-wrap"');
+  assert.ok(childrenIdx > 0 && backWrapIdx > childrenIdx, "Về trang chủ must render outside form children");
+  assert.match(shell, /backLabel = "Về trang chủ"/);
+  assert.match(shell, /<a href=\{backHref\} className="xmas-back-link">/);
+  assert.match(shell, /<Link href=\{backHref\} className="xmas-back-link">/);
+  assert.doesNotMatch(form, /Về trang chủ/);
+
+  // Mobile CSS must never hide xmas-back-wrap or xmas-back-link
+  assert.doesNotMatch(skinCss, /\.xmas-back-(?:wrap|link)[^}]*display:\s*none/);
+
+  // Canonical origin resolution for Prod (hrpartner.vn) and Green (x-ai.click)
+  const prevCanonical = process.env.PUBLIC_JOBS_CANONICAL_HOST;
+  try {
+    delete process.env.PUBLIC_JOBS_CANONICAL_HOST;
+    assert.equal(resolvePublicPortalUrl("/", { publicPortalHost: true }), "/");
+    assert.equal(resolvePublicPortalUrl("/", { publicPortalHost: false }), "https://hrpartner.vn/");
+
+    process.env.PUBLIC_JOBS_CANONICAL_HOST = "x-ai.click";
+    assert.equal(resolvePublicPortalUrl("/", { publicPortalHost: true }), "/");
+    assert.equal(resolvePublicPortalUrl("/", { publicPortalHost: false }), "https://x-ai.click/");
+  } finally {
+    if (prevCanonical === undefined) delete process.env.PUBLIC_JOBS_CANONICAL_HOST;
+    else process.env.PUBLIC_JOBS_CANONICAL_HOST = prevCanonical;
+  }
 });
 
 test("shared Christmas 2006 skin uses strictly scoped CSS, HRPartner brand text, and clean visual assets", () => {

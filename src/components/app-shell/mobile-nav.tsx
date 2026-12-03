@@ -49,6 +49,7 @@ const NAV_ICONS: Record<string, typeof LayoutDashboard> = {
   "salary-advances": Banknote,
   "recruitment-posts": ClipboardList,
   bulletins: Newspaper,
+  "partner-public-jobs": ClipboardList,
   "partner-recruitment": Briefcase,
   "partner-workers": Users,
   "partner-finance": Receipt,
@@ -74,19 +75,33 @@ export function MobileNav({
     const Icon = NAV_ICONS[entry.id];
     if (!Icon) throw new Error(`Missing mobile navigation icon for "${entry.id}"`);
     const isActive = active?.id === entry.id;
+    const linkClassName = cn(
+      "inline-flex min-h-11 h-10 shrink-0 items-center gap-3 rounded-md px-3 text-sm font-medium transition-colors duration-[var(--ui-motion-hover,160ms)] ease-[var(--ui-motion-ease,cubic-bezier(0.22,1,0.36,1))] motion-reduce:transition-none",
+      "focus:outline-none focus-visible:ring-2 focus-visible:ring-ring/40",
+      isActive
+        ? "bg-primary/10 text-foreground"
+        : "text-muted hover:bg-surface-hover hover:text-foreground"
+    );
+    if (!entry.path.startsWith("/")) {
+      return (
+        <a
+          key={entry.id}
+          href={entry.path}
+          onClick={() => setOpen(false)}
+          className={linkClassName}
+        >
+          <Icon className="h-4 w-4" aria-hidden />
+          <span>{entry.label}</span>
+        </a>
+      );
+    }
     return (
       <Link
         key={entry.id}
         href={entry.path}
         aria-current={isActive ? "page" : undefined}
         onClick={() => setOpen(false)}
-        className={cn(
-          "inline-flex min-h-11 h-10 shrink-0 items-center gap-3 rounded-md px-3 text-sm font-medium transition-colors duration-[var(--ui-motion-hover,160ms)] ease-[var(--ui-motion-ease,cubic-bezier(0.22,1,0.36,1))] motion-reduce:transition-none",
-          "focus:outline-none focus-visible:ring-2 focus-visible:ring-ring/40",
-          isActive
-            ? "bg-primary/10 text-foreground"
-            : "text-muted hover:bg-surface-hover hover:text-foreground"
-        )}
+        className={linkClassName}
       >
         <Icon className="h-4 w-4" aria-hidden />
         <span>{entry.label}</span>

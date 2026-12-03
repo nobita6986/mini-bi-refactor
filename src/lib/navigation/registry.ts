@@ -274,6 +274,17 @@ export const NAV_ENTRIES: ReadonlyArray<NavEntry> = [
     visibility: { desktop: true, mobile: true },
   },
   {
+    id: "partner-public-jobs",
+    label: "Tin tuyển dụng",
+    path: "/viec-lam",
+    description:
+      "Mở danh sách tin tuyển dụng công khai trên cổng Việc làm HRPartner.",
+    icon: ClipboardList,
+    status: "current",
+    capability: "partner_vendor",
+    visibility: { desktop: true, mobile: true },
+  },
+  {
     id: "partner-recruitment",
     label: "Tuyển dụng của tôi",
     path: "/partner/recruitment",

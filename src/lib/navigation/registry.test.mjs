@@ -17,7 +17,7 @@ const {
 const { isDirectEntryUiEnabled } = await import("../direct-entry/ui-model.ts");
 
 test("CURRENT_NAV_ENTRIES chứa các entry hiện hành trong một registry", () => {
-  assert.equal(CURRENT_NAV_ENTRIES.length, 23, "phải có đúng 23 entries current sau Worker Portal");
+  assert.equal(CURRENT_NAV_ENTRIES.length, 24, "phải có đúng 24 entries current sau Partner/Worker Portal");
   const ids = CURRENT_NAV_ENTRIES.map((e) => e.id).sort();
   assert.deepEqual(
     ids,
@@ -33,6 +33,7 @@ test("CURRENT_NAV_ENTRIES chứa các entry hiện hành trong một registry", 
       "leave-admin",
       "partner-finance",
       "partner-profile",
+      "partner-public-jobs",
       "partner-recruitment",
       "partner-workers",
       "project-operations",
@@ -99,6 +100,7 @@ test("Global IA nav groups enforce Tổng quan → Công việc của tôi → T
     [
       "dashboard",
       "group:my-work",
+      "partner-public-jobs",
       "partner-finance",
       "group:finance",
       "group:management",
@@ -223,6 +225,7 @@ test("Desktop viewport theo feature flag, luôn giữ Dashboard và không có P
       "leave",
       "recruitment-posts",
       "bulletins",
+      "partner-public-jobs",
       "partner-recruitment",
       "partner-workers",
       "partner-finance",
@@ -254,6 +257,7 @@ test("Mobile viewport theo feature flag, luôn giữ Dashboard và không có Pi
       "leave",
       "recruitment-posts",
       "bulletins",
+      "partner-public-jobs",
       "partner-recruitment",
       "partner-workers",
       "partner-finance",
@@ -280,6 +284,7 @@ test("feature flag Direct Entry chỉ mở với giá trị chính xác true", (
     "leave",
     "recruitment-posts",
     "bulletins",
+    "partner-public-jobs",
     "partner-recruitment",
     "partner-workers",
     "partner-finance",

@@ -10,7 +10,7 @@ export function ChristmasLoginShell({
   portalKind,
   subtitle,
   backHref,
-  backLabel,
+  backLabel = "Về trang chủ",
   children,
 }: {
   portalKind: "bi" | "jobs";
@@ -99,12 +99,19 @@ export function ChristmasLoginShell({
 
           {children}
 
-          {backHref && backLabel ? (
+          {backHref ? (
             <div className="xmas-back-wrap">
-              <Link href={backHref} className="xmas-back-link">
-                <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-                <span>{backLabel}</span>
-              </Link>
+              {backHref.startsWith("http") ? (
+                <a href={backHref} className="xmas-back-link">
+                  <ArrowLeft className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span>{backLabel}</span>
+                </a>
+              ) : (
+                <Link href={backHref} className="xmas-back-link">
+                  <ArrowLeft className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span>{backLabel}</span>
+                </Link>
+              )}
             </div>
           ) : null}
         </section>

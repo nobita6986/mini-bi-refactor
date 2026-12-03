@@ -76,6 +76,17 @@ export function resolveCanonicalPublicJobOrigin(configured?: string): string {
   return "https://" + resolveCanonicalPublicJobHost(configured);
 }
 
+export function resolvePublicPortalUrl(
+  path: `/${string}` = "/",
+  options?: { publicPortalHost?: boolean; canonicalHost?: string },
+): string {
+  const normalizedPath = path.startsWith("/") ? path : (`/${path}` as `/${string}`);
+  if (options?.publicPortalHost) {
+    return normalizedPath;
+  }
+  return `${resolveCanonicalPublicJobOrigin(options?.canonicalHost)}${normalizedPath}`;
+}
+
 export function resolvePortalHostRole(
   host: string | null | undefined,
   options?: PortalHostOptions,

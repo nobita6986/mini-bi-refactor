@@ -69,6 +69,7 @@ import {
   resolveCanonicalPublicJobOrigin,
   resolvePortalHostRole,
   resolvePortalProxyDecision,
+  resolvePublicPortalUrl,
 } from "./host.ts";
 import { handlePublicJobApply } from "./apply-handler.ts";
 import { createQuickApplyRateLimiter } from "./apply-rate-limit.ts";
@@ -516,6 +517,17 @@ test("4-host role matrix, canonical host resolution, UAT noindex invariant, and 
   assert.equal(resolveCanonicalPublicJobHost("  HTTPS://HRPVietnam.VN:443/viec-lam "), "hrpvietnam.vn");
   assert.equal(resolveCanonicalPublicJobOrigin(undefined), "https://hrpartner.vn");
   assert.equal(resolveCanonicalPublicJobOrigin("hrpvietnam.vn"), "https://hrpvietnam.vn");
+  assert.equal(resolvePublicPortalUrl("/", { publicPortalHost: true }), "/");
+  assert.equal(resolvePublicPortalUrl("/viec-lam", { publicPortalHost: true }), "/viec-lam");
+  assert.equal(resolvePublicPortalUrl("/", { publicPortalHost: false }), "https://hrpartner.vn/");
+  assert.equal(
+    resolvePublicPortalUrl("/", { publicPortalHost: false, canonicalHost: "x-ai.click" }),
+    "https://x-ai.click/",
+  );
+  assert.equal(
+    resolvePublicPortalUrl("/viec-lam", { publicPortalHost: false, canonicalHost: "x-ai.click" }),
+    "https://x-ai.click/viec-lam",
+  );
 
   // Built-in BI safety never allows bi.hrpartner.vn / bi.hrpvietnam.vn to become public-jobs or redirect
   for (const biHost of ["bi.hrpartner.vn", "BI.HRPVietnam.VN:443"]) {

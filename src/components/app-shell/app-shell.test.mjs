@@ -245,13 +245,81 @@ test("desktop-nav.tsx & mobile-nav.tsx: KHÔNG có chuỗi 'Google Sheets' hay '
   assert.ok(!/\bn8n\b/i.test(mobileNavSource), "mobile-nav không nhắc n8n");
 });
 
-test("app-shell.tsx: gates partner nav entries by DIRECT_ENTRY_API_ENABLED and links partner logo safely", () => {
+test("app-shell.tsx: gates partner nav entries by DIRECT_ENTRY_API_ENABLED and links partner logo and Tin tuyển dụng safely", () => {
   assert.match(appShellSource, /partnerPortalEnabled = process\.env\.DIRECT_ENTRY_API_ENABLED === "true"/);
+  assert.match(appShellSource, /"partner-public-jobs"/);
   assert.match(appShellSource, /"partner-recruitment"/);
   assert.match(appShellSource, /"partner-workers"/);
   assert.match(appShellSource, /"partner-finance"/);
   assert.match(appShellSource, /"partner-profile"/);
+  assert.match(appShellSource, /resolvePublicPortalUrl\("\/viec-lam",\s*\{\s*publicPortalHost,?\s*\}\)/);
   assert.match(appShellSource, /actor\?\.partner_account/);
+});
+
+test("Vendor DesktopNav & MobileNav place Tin tuyển dụng before Công việc của tôi and resolve Jobs Portal URL by host", async () => {
+  const { filterEntriesForActor, groupNavEntries, projectNavMenuEntries } = await import("../../lib/navigation/registry.ts");
+  const { decideNavEntryVisibility } = await import("../../lib/navigation/registry-capability.ts");
+  const { resolvePublicPortalUrl } = await import("../../lib/portal/host.ts");
+
+  const vendorActor = {
+    capabilities: [],
+    scopes: [],
+    partner_account: { partner_kind: "VENDOR", must_change_password: false },
+  };
+  const applyPartnerJobsHref = (items, publicPortalHost) => {
+    const href = resolvePublicPortalUrl("/viec-lam", { publicPortalHost });
+    return items.map((item) => (item.id === "partner-public-jobs" ? { ...item, path: href } : item));
+  };
+
+  const prevCanonical = process.env.PUBLIC_JOBS_CANONICAL_HOST;
+  try {
+    for (const viewport of ["desktop", "mobile"]) {
+      const entries = filterEntriesForActor({
+        viewport,
+        directEntryEnabled: true,
+        actor: vendorActor,
+        decide: (entry) =>
+          decideNavEntryVisibility({
+            capabilityKey: entry.capability,
+            actor: vendorActor,
+            viewport,
+            entryVisibleInViewport: entry.visibility[viewport],
+          }),
+      });
+
+      const publicGrouped = groupNavEntries(applyPartnerJobsHref(projectNavMenuEntries(entries, vendorActor), true));
+      assert.deepEqual(
+        publicGrouped.map((node) =>
+          node.type === "entry"
+            ? { id: node.entry.id, label: node.entry.label, path: node.entry.path }
+            : { group: node.id, children: node.entries.map((entry) => entry.id) },
+        ),
+        [
+          { id: "partner-public-jobs", label: "Tin tuyển dụng", path: "/viec-lam" },
+          { group: "my-work", children: ["partner-recruitment", "partner-workers", "partner-profile"] },
+          { id: "partner-finance", label: "Sổ công nợ", path: "/partner/finance" },
+        ],
+      );
+
+      delete process.env.PUBLIC_JOBS_CANONICAL_HOST;
+      const prodBiGrouped = groupNavEntries(applyPartnerJobsHref(projectNavMenuEntries(entries, vendorActor), false));
+      assert.equal(prodBiGrouped[0]?.type, "entry");
+      assert.equal(prodBiGrouped[0]?.entry.path, "https://hrpartner.vn/viec-lam");
+
+      process.env.PUBLIC_JOBS_CANONICAL_HOST = "x-ai.click";
+      const greenBiGrouped = groupNavEntries(applyPartnerJobsHref(projectNavMenuEntries(entries, vendorActor), false));
+      assert.equal(greenBiGrouped[0]?.type, "entry");
+      assert.equal(greenBiGrouped[0]?.entry.path, "https://x-ai.click/viec-lam");
+    }
+  } finally {
+    if (prevCanonical === undefined) delete process.env.PUBLIC_JOBS_CANONICAL_HOST;
+    else process.env.PUBLIC_JOBS_CANONICAL_HOST = prevCanonical;
+  }
+
+  assert.match(desktopNavSource, /groupNavEntries\(items\)/);
+  assert.match(desktopNavSource, /!entry\.path\.startsWith\("\/"\)/);
+  assert.match(mobileNavSource, /groupNavEntries\(items\)/);
+  assert.match(mobileNavSource, /!entry\.path\.startsWith\("\/"\)/);
 });
 
 test("desktop-nav.tsx & mobile-nav.tsx: KHÔNG có client-side role/filter giả (Admin/Kế toán/Leader)", () => {

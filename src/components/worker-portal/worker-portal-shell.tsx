@@ -6,6 +6,7 @@ import { usePathname } from "next/navigation";
 import {
   AlertTriangle,
   Banknote,
+  Briefcase,
   Clock,
   History,
   LogIn,
@@ -30,6 +31,7 @@ import {
 export type WorkerEmploymentStatus = "ON" | "OFF" | "UNCONFIRMED";
 
 export type WorkerPortalTabKey =
+  | "jobs"
   | "profile"
   | "history"
   | "account"
@@ -43,6 +45,14 @@ export type WorkerPortalTabItem = {
   readonly mobileLabel: string;
   readonly href: string;
   readonly icon: LucideIcon;
+};
+
+const JOBS_TAB: WorkerPortalTabItem = {
+  key: "jobs",
+  label: "Tin tuyển dụng",
+  mobileLabel: "Tuyển dụng",
+  href: "/viec-lam",
+  icon: Briefcase,
 };
 
 const HISTORY_TAB: WorkerPortalTabItem = {
@@ -82,8 +92,8 @@ export function getWorkerPortalTabs(
   attendanceEnabled = false,
 ): readonly WorkerPortalTabItem[] {
   return attendanceEnabled
-    ? [HISTORY_TAB, ATTENDANCE_TAB, ...PAYROLL_AND_ADVANCES_TABS]
-    : [HISTORY_TAB, ...PAYROLL_AND_ADVANCES_TABS];
+    ? [JOBS_TAB, HISTORY_TAB, ATTENDANCE_TAB, ...PAYROLL_AND_ADVANCES_TABS]
+    : [JOBS_TAB, HISTORY_TAB, ...PAYROLL_AND_ADVANCES_TABS];
 }
 
 export const WORKER_EMPLOYMENT_STATUS_META: Readonly<
@@ -372,7 +382,11 @@ export function WorkerPortalShell({
         <div
           className={cn(
             "mx-auto grid max-w-md gap-1 px-2 py-1.5",
-            tabs.length === 4 ? "grid-cols-4" : "grid-cols-3",
+            tabs.length >= 5
+              ? "grid-cols-5"
+              : tabs.length === 4
+                ? "grid-cols-4"
+                : "grid-cols-3",
           )}
         >
           {tabs.map((tab) => {
@@ -385,7 +399,7 @@ export function WorkerPortalShell({
                 aria-label={tab.label}
                 aria-current={isActive ? "page" : undefined}
                 className={cn(
-                  "flex min-h-[48px] flex-col items-center justify-center gap-1 rounded-xl px-1.5 py-1.5 text-[11px] font-medium leading-tight transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40",
+                  "flex min-h-[48px] flex-col items-center justify-center gap-1 rounded-xl px-1 py-1.5 text-[11px] font-medium leading-tight transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40",
                   isActive
                     ? "bg-primary font-semibold text-on-primary shadow-[0_6px_14px_-6px_var(--primary)]"
                     : "text-muted hover:bg-surface-muted hover:text-[var(--navy)]",

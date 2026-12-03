@@ -7,7 +7,7 @@ import { ChristmasLoginShell } from "@/components/auth/christmas-login-shell";
 import { LoginGate } from "@/components/auth/login-gate";
 import type { LoginMode } from "@/components/auth/login-form";
 import { PublicWorkerLogin } from "@/components/worker-portal/public-worker-login";
-import { isPublicJobHost } from "@/lib/portal/host";
+import { isPublicJobHost, resolvePublicPortalUrl } from "@/lib/portal/host";
 import { isPublicWorkerAttendanceEnabled } from "@/lib/worker-attendance/route-deps";
 import {
   isWorkerAttendanceEnabled,
@@ -45,10 +45,14 @@ export default async function LoginPage() {
     );
   }
 
+  const homeHref = resolvePublicPortalUrl("/", { publicPortalHost: false });
+
   return (
     <ChristmasLoginShell
       portalKind="bi"
       subtitle="Đăng nhập để tiếp tục sử dụng hệ thống điều hành HRPartner."
+      backHref={homeHref}
+      backLabel="Về trang chủ"
     >
       <Suspense fallback={<p className="xmas-gate-status">Đang tải…</p>}>
         <LoginGate

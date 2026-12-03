@@ -70,7 +70,11 @@ export function PublicWorkerMenu(props: {
   );
 }
 
-export function PublicPortalBrand() {
+export function PublicPortalBrand({
+  label = JOB_PORTAL_NAME,
+}: {
+  label?: string;
+}) {
   return (
     <Link
       href="/viec-lam"
@@ -79,12 +83,12 @@ export function PublicPortalBrand() {
       <Image
         unoptimized
         src="/brand/hrpartner-logo.png"
-        alt="HR Partner"
+        alt={label === "HRPartner" ? "HRPartner" : "HR Partner"}
         width={2166}
         height={1706}
         className="h-9 w-auto"
       />
-      <span>{JOB_PORTAL_NAME}</span>
+      <span>{label}</span>
     </Link>
   );
 }
@@ -283,7 +287,7 @@ export function PublicWorkerNav({
   return (
     <header className="sticky top-0 z-20 border-b border-border/60 bg-background/88 backdrop-blur-md print:hidden">
       <div className="mx-auto flex min-h-14 w-full max-w-7xl flex-wrap items-center gap-3 px-4 py-2.5 sm:px-6">
-        <PublicPortalBrand />
+        <PublicPortalBrand label="HRPartner" />
 
         {worker ? (
           <nav

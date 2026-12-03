@@ -4,7 +4,7 @@ import { notFound } from "next/navigation";
 import { ChristmasLoginShell } from "@/components/auth/christmas-login-shell";
 import { LoginGate } from "@/components/auth/login-gate";
 import type { LoginMode } from "@/components/auth/login-form";
-import { JOB_PORTAL_NAME } from "@/lib/portal/brand";
+import { resolvePublicPortalUrl } from "@/lib/portal/host";
 import { isWorkerPortalEnabled } from "@/lib/worker-portal/feature-flags";
 
 export function PublicWorkerLogin({
@@ -44,8 +44,8 @@ export function PublicWorkerLogin({
     <ChristmasLoginShell
       portalKind="jobs"
       subtitle={subtitle}
-      backHref="/viec-lam"
-      backLabel={`Quay lại ${JOB_PORTAL_NAME}`}
+      backHref={resolvePublicPortalUrl("/", { publicPortalHost: true })}
+      backLabel="Về trang chủ"
     >
       <Suspense fallback={<p className="xmas-gate-status">Đang tải…</p>}>
         <LoginGate
