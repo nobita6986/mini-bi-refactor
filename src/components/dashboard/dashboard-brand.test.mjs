@@ -35,15 +35,15 @@ test("AppShell remains the single global home for HRPartner brand and ThemeSelec
   const src = readFileSync(appShellPath, "utf8");
   assert.ok(src.includes("<span>HRPartner</span>"), "AppShell must retain the global brand");
   assert.ok(src.includes('import { ThemeSelector } from "@/components/dashboard/theme-selector"'));
-  assert.ok(src.includes('<div className="hidden md:block">'), "desktop selector must be hidden below md");
+  assert.ok(src.includes('<div className="hidden lg:block">'), "desktop selector must be hidden below lg");
   assert.ok(src.includes("<ThemeSelector />"), "AppShell must retain the desktop theme selector");
   assert.equal(src.split("<ThemeSelector />").length - 1, 1, "AppShell must render one desktop ThemeSelector");
   assert.ok(src.includes('src="/brand/hrpartner-logo.png"'));
   assert.ok(src.includes('alt="HRPartner"'));
   assert.ok(src.includes("width={2166}") && src.includes("height={1706}"));
   assert.ok(!src.includes("rounded-md bg-primary"), "AppShell must not render a placeholder logo");
-  assert.ok(src.includes("max-w-6xl") && !src.includes("max-w-7xl"));
-  assert.ok(src.includes("min-h-14") && src.includes("px-4") && src.includes("sm:px-6"));
+  assert.ok(src.includes("max-w-[1440px]") && !src.includes("max-w-7xl"));
+  assert.ok(src.includes("min-h-14") && src.includes("px-3") && src.includes("xl:px-6"));
   assert.equal(src.split("{headerActions}").length - 1, 1, "headerActions must have one render site");
   assert.ok(!src.includes("overflow-hidden"), "navbar ancestors must not clip the theme menu");
 });

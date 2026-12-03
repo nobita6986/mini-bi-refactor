@@ -109,6 +109,7 @@ registerHooks({
         format: "module",
         source: `
           export function usePathname() { return "/worker/profile"; }
+          export function useSearchParams() { return new URLSearchParams(); }
           export function useRouter() {
             return { push() {}, replace() {}, refresh() {}, back() {}, forward() {}, prefetch() {} };
           }

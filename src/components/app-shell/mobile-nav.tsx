@@ -5,30 +5,65 @@
  *
  * Hiển thị trigger button (hamburger) trên mobile, mở Sheet drawer bên trái.
  * Sheet được build trực tiếp trên `radix-ui` Dialog (shadcn-style pattern).
- * Sau APP-NAV-01A, có thể refactor thành shadcn `Sheet` snippet — không
- * phải thay đổi hành vi.
  *
  * - Trigger: button với `aria-controls`, `aria-expanded`.
  * - Overlay: Dialog Overlay (backdrop) mờ.
- * - Content: navigation list (radix-ui không cần, chỉ render `<Link>` từ
- *   `next/link`).
- * - ESC đóng: Dialog Root xử lý (đã kiểm thử bằng cách đặt `onOpenChange`).
- * - Focus trap + focus return: Dialog.Root lo.
+ * - ESC đóng + focus return: Dialog.Root lo.
  *
  * Danh sách nav được lọc tại AppShell Server Component và truyền qua props.
  */
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
 import { Dialog } from "radix-ui";
-import { Banknote, Briefcase, Building2, CalendarDays, ClipboardList, Clock, FileDiff, History, KeyRound, LayoutDashboard, Menu, Newspaper, NotebookPen, Receipt, ShieldCheck, UserCheck, Users, X } from "lucide-react";
+import {
+  ArrowLeftRight,
+  Banknote,
+  BarChart3,
+  Briefcase,
+  Building2,
+  CalendarDays,
+  CheckCircle2,
+  ClipboardList,
+  Clock,
+  CopyCheck,
+  Factory,
+  FileCheck2,
+  FileDiff,
+  FileSpreadsheet,
+  GitCompareArrows,
+  History,
+  KeyRound,
+  LayoutDashboard,
+  LayoutTemplate,
+  ListChecks,
+  MapPin,
+  Menu,
+  MessageSquareWarning,
+  Network,
+  Newspaper,
+  NotebookPen,
+  Receipt,
+  ScanSearch,
+  Settings,
+  ShieldCheck,
+  Store,
+  UserCheck,
+  UserPlus,
+  Users,
+  UserX,
+  X,
+} from "lucide-react";
 
 import {
   findActiveNavEntry,
   groupNavEntries,
+  NAV_SUBGROUP_LABELS,
   type NavMenuEntry,
+  type NavSubGroupId,
 } from "@/lib/navigation/registry";
+import { subscribeLeavePendingApprovalCount } from "@/lib/leave/leave-pending-count-sync";
 import { cn } from "@/lib/utils";
 import { ThemeSelector } from "@/components/dashboard/theme-selector";
 
@@ -37,19 +72,42 @@ type MobileNavItem = NavMenuEntry;
 const NAV_ICONS: Record<string, typeof LayoutDashboard> = {
   dashboard: LayoutDashboard,
   "direct-entry": ClipboardList,
-  "project-operations": Building2,
   "worker-operations": Users,
   "change-requests": FileDiff,
-  "work-reports": NotebookPen,
-  "work-report-management": ClipboardList,
-  "attendance-report": CalendarDays,
-  "worker-attendance-report": CalendarDays,
-  finance: Receipt,
+  "project-operations": Building2,
+  "recruitment-posts": ListChecks,
+  "cccd-review": ScanSearch,
+  "duplicate-cccd": CopyCheck,
+  "workforce-offboarding": UserX,
+  "worker-edit-history": History,
+  "catalog-personnel": UserCheck,
+  "catalog-teams": Users,
+  "catalog-labor-types": FileSpreadsheet,
+  "catalog-provinces": MapPin,
+  "catalog-industrial-parks": Factory,
+  "catalog-project-team-scopes": GitCompareArrows,
+  "catalog-vendors": Store,
+  "catalog-collaborators": UserPlus,
   leave: CalendarDays,
+  "leave-approvals": CheckCircle2,
+  "attendance-explanations": MessageSquareWarning,
+  "attendance-report": CalendarDays,
+  "worker-attendance-report": Clock,
   "leave-admin": CalendarDays,
-  "salary-advances": Banknote,
-  "recruitment-posts": ClipboardList,
+  "attendance-config": Settings,
+  "work-reports": NotebookPen,
+  "work-report-assignments": ClipboardList,
+  "work-report-reviews": FileCheck2,
+  "work-report-analytics": BarChart3,
+  "work-report-templates": LayoutTemplate,
+  "work-report-delegations": ArrowLeftRight,
   bulletins: Newspaper,
+  finance: Receipt,
+  "finance-reports": BarChart3,
+  "salary-advances": Banknote,
+  "admin-users": Users,
+  "admin-permission-groups": ShieldCheck,
+  "admin-departments": Network,
   "partner-public-jobs": ClipboardList,
   "partner-recruitment": Briefcase,
   "partner-workers": Users,
@@ -59,7 +117,6 @@ const NAV_ICONS: Record<string, typeof LayoutDashboard> = {
   "worker-history": History,
   "worker-account": KeyRound,
   "worker-attendance": Clock,
-  admin: ShieldCheck,
 } as const;
 
 export function MobileNav({
@@ -71,16 +128,56 @@ export function MobileNav({
   const [dialogContent, setDialogContent] = useState<HTMLDivElement | null>(null);
   const [themePickerOpen, setThemePickerOpen] = useState(false);
   const pathname = usePathname();
-  const active = findActiveNavEntry(pathname, items);
+  const searchParams = useSearchParams();
+  const active = findActiveNavEntry(pathname, items, searchParams);
+  const leaveApprovalsItem = items.find((item) => item.id === "leave-approvals");
+  const serverLeaveBadgeCount =
+    typeof leaveApprovalsItem?.badgeCount === "number" &&
+    Number.isFinite(leaveApprovalsItem.badgeCount) &&
+    leaveApprovalsItem.badgeCount > 0
+      ? Math.trunc(leaveApprovalsItem.badgeCount)
+      : 0;
+  const [badgeSync, setBadgeSync] = useState<{
+    prevItems: ReadonlyArray<MobileNavItem>;
+    prevServerCount: number;
+    override: number | null;
+  }>({
+    prevItems: items,
+    prevServerCount: serverLeaveBadgeCount,
+    override: null,
+  });
+  if (
+    badgeSync.prevItems !== items ||
+    badgeSync.prevServerCount !== serverLeaveBadgeCount
+  ) {
+    setBadgeSync({
+      prevItems: items,
+      prevServerCount: serverLeaveBadgeCount,
+      override: null,
+    });
+  }
+
+  useEffect(() => {
+    return subscribeLeavePendingApprovalCount((count) => {
+      setBadgeSync((prev) => ({ ...prev, override: count }));
+    });
+  }, []);
+
   const renderEntry = (entry: MobileNavItem) => {
     const Icon = NAV_ICONS[entry.id];
     if (!Icon) throw new Error(`Missing mobile navigation icon for "${entry.id}"`);
     const isActive = active?.id === entry.id;
+    const resolvedBadgeCount =
+      entry.id === "leave-approvals"
+        ? (badgeSync.override ?? serverLeaveBadgeCount)
+        : entry.badgeCount;
+    const hasBadge =
+      typeof resolvedBadgeCount === "number" && resolvedBadgeCount > 0;
     const linkClassName = cn(
       "inline-flex min-h-11 h-10 shrink-0 items-center gap-3 rounded-md px-3 text-sm font-medium transition-colors duration-[var(--ui-motion-hover,160ms)] ease-[var(--ui-motion-ease,cubic-bezier(0.22,1,0.36,1))] motion-reduce:transition-none",
       "focus:outline-none focus-visible:ring-2 focus-visible:ring-ring/40",
       isActive
-        ? "bg-primary/10 text-foreground"
+        ? "bg-primary/10 font-semibold text-foreground"
         : "text-muted hover:bg-surface-hover hover:text-foreground"
     );
     if (!entry.path.startsWith("/")) {
@@ -91,7 +188,7 @@ export function MobileNav({
           onClick={() => setOpen(false)}
           className={linkClassName}
         >
-          <Icon className="h-4 w-4" aria-hidden />
+          <Icon className="h-4 w-4 shrink-0" aria-hidden />
           <span>{entry.label}</span>
         </a>
       );
@@ -104,8 +201,17 @@ export function MobileNav({
         onClick={() => setOpen(false)}
         className={linkClassName}
       >
-        <Icon className="h-4 w-4" aria-hidden />
+        <Icon className="h-4 w-4 shrink-0" aria-hidden />
         <span>{entry.label}</span>
+        {hasBadge ? (
+          <span
+            data-testid="leave-approvals-nav-badge"
+            className="ml-auto inline-flex min-h-5 min-w-5 items-center justify-center rounded-full bg-primary/15 px-1.5 font-mono text-[11px] font-semibold tabular-nums text-primary"
+          >
+            {resolvedBadgeCount! > 99 ? "99+" : resolvedBadgeCount}
+            <span className="sr-only"> ({resolvedBadgeCount} chờ duyệt)</span>
+          </span>
+        ) : null}
       </Link>
     );
   };
@@ -118,7 +224,7 @@ export function MobileNav({
         if (!next) setThemePickerOpen(false);
       }}
     >
-      {/* Trigger chỉ hiện trên mobile (md:hidden) */}
+      {/* Trigger chỉ hiện dưới lg (mobile + tablet <1024px) */}
       <Dialog.Trigger asChild>
         <button
           type="button"
@@ -127,7 +233,7 @@ export function MobileNav({
           className={cn(
             "inline-flex min-h-11 min-w-11 h-9 w-9 items-center justify-center rounded-md text-foreground transition-colors duration-[var(--ui-motion-hover,160ms)] ease-[var(--ui-motion-ease,cubic-bezier(0.22,1,0.36,1))] motion-reduce:transition-none",
             "hover:bg-surface-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-ring/40",
-            "md:hidden"
+            "lg:hidden"
           )}
         >
           <Menu className="h-5 w-5" aria-hidden />
@@ -175,19 +281,43 @@ export function MobileNav({
           </div>
 
           <nav aria-label="Điều hướng chính (di động)" className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto">
-            {groupNavEntries(items).map((item) => item.type === "entry"
-              ? renderEntry(item.entry)
-              : (
+            {groupNavEntries(items).map((item) => {
+              if (item.type === "entry") {
+                return renderEntry(item.entry);
+              }
+              let lastSubGroup: NavSubGroupId | undefined;
+              return (
                 <section key={item.id} aria-label={item.label} className="mt-2">
                   <h2 className="px-3 pb-1 text-xs font-semibold uppercase tracking-wide text-muted">
                     {item.label}
                   </h2>
                   <div className="ml-2 flex flex-col gap-1 border-l border-border pl-2">
-                    {item.entries.map(renderEntry)}
+                    {item.entries.map((entry, index) => {
+                      const showSubGroupHeading =
+                        entry.subGroup !== undefined && entry.subGroup !== lastSubGroup;
+                      if (entry.subGroup) {
+                        lastSubGroup = entry.subGroup;
+                      }
+                      return (
+                        <div key={entry.id} className="flex flex-col">
+                          {showSubGroupHeading && entry.subGroup ? (
+                            <h3
+                              className={cn(
+                                "px-3 pb-1 text-[11px] font-semibold uppercase tracking-wide text-muted",
+                                index > 0 && "mt-1.5 border-t border-border/60 pt-2",
+                              )}
+                            >
+                              {NAV_SUBGROUP_LABELS[entry.subGroup]}
+                            </h3>
+                          ) : null}
+                          {renderEntry(entry)}
+                        </div>
+                      );
+                    })}
                   </div>
                 </section>
-              )
-            )}
+              );
+            })}
           </nav>
 
           <Dialog.Title className="sr-only">Menu điều hướng chính</Dialog.Title>

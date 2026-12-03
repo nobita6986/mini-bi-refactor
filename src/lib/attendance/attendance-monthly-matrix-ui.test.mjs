@@ -13,6 +13,7 @@ import {
   resolveAttendanceEmployeeDisplayIdentity,
 } from "./attendance-report-contract.ts";
 import {
+  ATTENDANCE_CONFIG_WORKSPACE_TABS,
   ATTENDANCE_TIME_UNVERIFIED_HINT,
   ATTENDANCE_TIME_VERIFIED_HINT,
   DEFAULT_TABLE_HORIZONTAL_STEP_PX,
@@ -60,7 +61,9 @@ import {
   mapMonthlyMatrixExportError,
   mapMonthlyMatrixReportError,
   mapSlotPolicyMutationError,
+  resolveAttendanceAdminLegacyTabRedirect,
   resolveAttendanceAdminWorkspaceMode,
+  resolveAttendanceLoginNextPath,
   resolveEffectiveAttendanceAdminWorkspaceTab,
   resolveFloatingTableNavPositionClass,
   resolveMutualExclusiveEmployeeOrSearch,
@@ -513,7 +516,7 @@ test("Google Maps coordinate link helper and detailed attendance GpsDetailCell w
   assert.match(managerSource, /role="tablist"/);
   assert.match(managerSource, /Chi tiết lượt chấm công/);
   assert.match(managerSource, /Báo cáo tháng/);
-  assert.match(managerSource, /Giải trình chấm công/);
+  assert.match(managerSource, /Báo cáo giải trình/);
   assert.match(managerSource, /Chi nhánh HRP/);
   assert.match(matrixPanelSource, /\/api\/admin\/attendance\/monthly-matrix/);
   assert.match(matrixPanelSource, /\/api\/admin\/attendance\/branches/);
@@ -1874,11 +1877,16 @@ test("Attendance Config Hotfix: dedicated 'Cấu hình chấm công' tab, slot p
     "slot-policy-assign-profile select should render assignableProfiles",
   );
 
-  // 2. Separate 'Cấu hình chấm công' tab at the end of the tab row; no duplication in report tabs
+  // 2. Separate 'Cấu hình chấm công' tab in config surface; no duplication in report tabs
   assert.match(
     managerSource,
-    /id="attendance-tab-branches"[\s\S]*?Chi nhánh HRP[\s\S]*?<\/button>[\s\S]*?allowedTabs\.includes\("config"\)[\s\S]*?<button[\s\S]*?id="attendance-tab-config"[\s\S]*?aria-controls="attendance-panel-config"[\s\S]*?Cấu hình chấm công\s*<\/button>/,
-    "'Cấu hình chấm công' tab must be at the end of the tab row after 'Chi nhánh HRP'",
+    /branches:\s*"Chi nhánh HRP"[\s\S]*?config:\s*"Cấu hình chấm công"/,
+    "Config tab labels must define 'Chi nhánh HRP' followed by 'Cấu hình chấm công'",
+  );
+  assert.match(
+    managerSource,
+    /id=\{`attendance-tab-\$\{tabId\}`\}[\s\S]*?aria-controls=\{`attendance-panel-\$\{tabId\}`\}/,
+    "Tabs must bind matching tab and tabpanel ARIA IDs",
   );
   assert.match(
     managerSource,
@@ -1998,105 +2006,138 @@ test("Team Leader attendance workspace mode: restricts tabs to checkins and mont
     "team-leader",
   );
 
-  // 2. Allowed tabs per mode & fail-closed tab fallback
+  const attendanceConfigPageSource = readFileSync(
+    new URL("../../app/admin/attendance/config/page.tsx", import.meta.url),
+    "utf8",
+  );
+
+  // 2. Allowed tabs per surface & mode, fail-closed tab fallback, and legacy ?tab= redirects
   assert.deepEqual(getAllowedAttendanceAdminWorkspaceTabs("full"), [
     "checkins",
     "monthly-matrix",
     "explanations",
-    "branches",
-    "config",
-    "worker-attendance",
   ]);
   assert.deepEqual(
-    getAllowedAttendanceAdminWorkspaceTabs("full", { workerAttendanceEnabled: false }),
-    ["checkins", "monthly-matrix", "explanations", "branches", "config"],
+    getAllowedAttendanceAdminWorkspaceTabs("full", { surface: "report" }),
+    ["checkins", "monthly-matrix", "explanations"],
   );
   assert.deepEqual(FULL_ATTENDANCE_ADMIN_WORKSPACE_TABS, [
     "checkins",
     "monthly-matrix",
     "explanations",
-    "branches",
-    "config",
   ]);
   assert.deepEqual(getAllowedAttendanceAdminWorkspaceTabs("team-leader"), [
     "checkins",
     "monthly-matrix",
-    "worker-attendance",
   ]);
-  assert.deepEqual(
-    getAllowedAttendanceAdminWorkspaceTabs("team-leader", { workerAttendanceEnabled: false }),
-    ["checkins", "monthly-matrix"],
-  );
   assert.deepEqual(TEAM_LEADER_ATTENDANCE_WORKSPACE_TABS, ["checkins", "monthly-matrix"]);
+  assert.deepEqual(
+    getAllowedAttendanceAdminWorkspaceTabs("full", { surface: "config" }),
+    ["branches", "config"],
+  );
+  assert.deepEqual(ATTENDANCE_CONFIG_WORKSPACE_TABS, ["branches", "config"]);
+  assert.deepEqual(
+    getAllowedAttendanceAdminWorkspaceTabs("team-leader", { surface: "config" }),
+    [],
+  );
 
   assert.equal(resolveEffectiveAttendanceAdminWorkspaceTab("checkins", "team-leader"), "checkins");
   assert.equal(
     resolveEffectiveAttendanceAdminWorkspaceTab("monthly-matrix", "team-leader"),
     "monthly-matrix",
   );
-  assert.equal(
-    resolveEffectiveAttendanceAdminWorkspaceTab("worker-attendance", "team-leader"),
-    "worker-attendance",
-  );
-  assert.equal(
-    resolveEffectiveAttendanceAdminWorkspaceTab("worker-attendance", "team-leader", {
-      workerAttendanceEnabled: false,
-    }),
-    "checkins",
-  );
-  assert.equal(
-    resolveEffectiveAttendanceAdminWorkspaceTab("worker-attendance", "full", {
-      workerAttendanceEnabled: false,
-    }),
-    "checkins",
-  );
-  for (const forbiddenTab of ["explanations", "branches", "config"]) {
+  for (const forbiddenReportTab of ["explanations", "branches", "config", "worker-attendance"]) {
     assert.equal(
-      resolveEffectiveAttendanceAdminWorkspaceTab(forbiddenTab, "team-leader"),
+      resolveEffectiveAttendanceAdminWorkspaceTab(forbiddenReportTab, "team-leader"),
       "checkins",
-      `forbidden tab ${forbiddenTab} must fall back to checkins in team-leader mode`,
-    );
-    assert.equal(
-      resolveEffectiveAttendanceAdminWorkspaceTab(forbiddenTab, "full"),
-      forbiddenTab,
-      `tab ${forbiddenTab} remains allowed in full mode`,
+      `forbidden tab ${forbiddenReportTab} must fall back to checkins in team-leader report mode`,
     );
   }
+  for (const movedTab of ["branches", "config", "worker-attendance"]) {
+    assert.equal(
+      resolveEffectiveAttendanceAdminWorkspaceTab(movedTab, "full", { surface: "report" }),
+      "checkins",
+      `moved tab ${movedTab} must not be allowed on report surface`,
+    );
+  }
+  assert.equal(
+    resolveEffectiveAttendanceAdminWorkspaceTab("explanations", "full", { surface: "report" }),
+    "explanations",
+  );
+  assert.equal(
+    resolveEffectiveAttendanceAdminWorkspaceTab("config", "full", { surface: "config" }),
+    "config",
+  );
+  assert.equal(
+    resolveEffectiveAttendanceAdminWorkspaceTab("checkins", "full", { surface: "config" }),
+    "branches",
+  );
 
-  // 3. Page and manager wiring ensure unallowed tabs are neither rendered nor mounted
+  assert.equal(
+    resolveAttendanceAdminLegacyTabRedirect("branches"),
+    "/admin/attendance/config?tab=branches",
+  );
+  assert.equal(
+    resolveAttendanceAdminLegacyTabRedirect("config"),
+    "/admin/attendance/config?tab=config",
+  );
+  assert.equal(
+    resolveAttendanceAdminLegacyTabRedirect("worker-attendance"),
+    "/attendance/workers",
+  );
+  assert.equal(resolveAttendanceAdminLegacyTabRedirect("monthly-matrix"), null);
+  assert.equal(resolveAttendanceAdminLegacyTabRedirect(undefined), null);
+
+  assert.equal(resolveAttendanceLoginNextPath("report", undefined), "/admin/attendance");
+  assert.equal(
+    resolveAttendanceLoginNextPath("report", "monthly-matrix"),
+    "/admin/attendance?tab=monthly-matrix",
+  );
+  assert.equal(
+    resolveAttendanceLoginNextPath("report", "branches"),
+    "/admin/attendance?tab=branches",
+  );
+  assert.equal(resolveAttendanceLoginNextPath("report", "evil"), "/admin/attendance");
+  assert.equal(resolveAttendanceLoginNextPath("config", undefined), "/admin/attendance/config");
+  assert.equal(
+    resolveAttendanceLoginNextPath("config", "config"),
+    "/admin/attendance/config?tab=config",
+  );
+  assert.equal(
+    resolveAttendanceLoginNextPath("config", "branches"),
+    "/admin/attendance/config?tab=branches",
+  );
+  assert.equal(resolveAttendanceLoginNextPath("config", "monthly-matrix"), "/admin/attendance/config");
+
+  // 3. Page, config route, URL sync, and keyboard-accessible single-row tablist wiring
+  assert.match(attendancePageSource, /resolveActorForRequest\(\)/);
+  assert.match(attendancePageSource, /decideAttendanceReportPageAccess\(\{ actor \}\)/);
+  assert.match(attendancePageSource, /resolveAttendanceLoginNextPath\("report"/);
+  assert.match(attendancePageSource, /resolveAttendanceAdminLegacyTabRedirect\(/);
   assert.match(attendancePageSource, /resolveAttendanceAdminWorkspaceMode\(/);
   assert.match(
     attendancePageSource,
-    /process\.env\.DIRECT_ENTRY_API_ENABLED === "true"\s*&&\s*process\.env\.WORKER_ATTENDANCE_ENABLED === "true"/,
+    /<AttendanceReportManager[\s\S]*surface="report"[\s\S]*workspaceMode=\{workspaceMode\}[\s\S]*initialTab=\{initialTab\}/,
   );
+  assert.match(attendanceConfigPageSource, /decideAttendanceReportPageAccess\(\{ actor \}\)/);
+  assert.match(attendanceConfigPageSource, /resolveAttendanceLoginNextPath\("config"/);
+  assert.match(attendanceConfigPageSource, /attendanceFullAdminOrBodNavPredicate\(actor\.actor\)/);
   assert.match(
-    attendancePageSource,
-    /<AttendanceReportManager[\s\S]*workspaceMode=\{workspaceMode\}[\s\S]*workerAttendanceEnabled=\{workerAttendanceEnabled\}/,
-  );
-  assert.match(
-    managerSource,
-    /getAllowedAttendanceAdminWorkspaceTabs\(workspaceMode,\s*\{\s*workerAttendanceEnabled\s*\}\)/,
-  );
-  assert.match(
-    managerSource,
-    /resolveEffectiveAttendanceAdminWorkspaceTab\(\s*activeTab,\s*workspaceMode,\s*\{\s*workerAttendanceEnabled\s*\}/,
+    attendanceConfigPageSource,
+    /<AttendanceReportManager[\s\S]*surface="config"[\s\S]*workspaceMode="full"[\s\S]*initialTab=\{initialTab\}/,
   );
   assert.match(
     managerSource,
-    /id="attendance-tab-worker-attendance"/,
+    /getAllowedAttendanceAdminWorkspaceTabs\(workspaceMode,\s*\{\s*surface\s*\}\)/,
   );
   assert.match(
     managerSource,
-    /aria-controls="attendance-panel-worker-attendance"/,
+    /resolveEffectiveAttendanceAdminWorkspaceTab\(\s*searchParams\.get\("tab"\) \?\? initialTab,\s*workspaceMode,\s*\{\s*surface\s*\}/,
   );
-  assert.match(
-    managerSource,
-    /effectiveTab === "worker-attendance" && allowedTabs\.includes\("worker-attendance"\)/,
-  );
-  assert.match(
-    managerSource,
-    /<WorkerAttendanceReconciliationPanel/,
-  );
+  assert.match(managerSource, /useSearchParams\(\)/);
+  assert.match(managerSource, /flex-nowrap[\s\S]*overflow-x-auto/);
+  assert.match(managerSource, /ArrowRight[\s\S]*ArrowLeft[\s\S]*Home[\s\S]*End/);
+  assert.equal(managerSource.includes("WorkerAttendanceReconciliationPanel"), false);
   assert.match(
     managerSource,
     /effectiveTab === "explanations" && allowedTabs\.includes\("explanations"\)/,
@@ -2273,14 +2314,13 @@ test("WP7B D-WP7B-01: resolveAttendanceAdminWorkspaceMode enforces paired @ ALL 
   });
   assert.equal(deptHeadMode, "team-leader");
   assert.deepEqual(
-    getAllowedAttendanceAdminWorkspaceTabs(deptHeadMode, { workerAttendanceEnabled: false }),
+    getAllowedAttendanceAdminWorkspaceTabs(deptHeadMode, { surface: "report" }),
     ["checkins", "monthly-matrix"],
   );
-  assert.deepEqual(getAllowedAttendanceAdminWorkspaceTabs(deptHeadMode), [
-    "checkins",
-    "monthly-matrix",
-    "worker-attendance",
-  ]);
+  assert.deepEqual(
+    getAllowedAttendanceAdminWorkspaceTabs(deptHeadMode, { surface: "config" }),
+    [],
+  );
 
   // 2. Dual-role HR_OPERATOR @ ALL + TEAM_LEADER @ CONTEXT_TEAM -> strictly "team-leader", never "full"
   const dualRoleMode = resolveAttendanceAdminWorkspaceMode({

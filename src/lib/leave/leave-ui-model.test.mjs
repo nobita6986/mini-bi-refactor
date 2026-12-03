@@ -1,5 +1,12 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
+
+import {
+  LEAVE_PENDING_COUNT_UPDATED_EVENT,
+  dispatchLeavePendingApprovalCount,
+  subscribeLeavePendingApprovalCount,
+} from "./leave-pending-count-sync.ts";
 
 import {
   autoAllocateDraftDaysByBalance,
@@ -43,7 +50,10 @@ import {
   resolveAppliedOpeningRowCount,
   resolveKnownLeaveAccountLabel,
   resolveLeaveAdminDropdownEmployees,
+  resolveLeaveAdminLoginNextPath,
+  resolveLeaveAdminViewTab,
   resolveLeaveOpeningBalanceEmployees,
+  resolveLeavePersonalViewTab,
   resolveOpeningRowSelectOptions,
   resolveVisibleLeaveTabs,
   validateApproverDecisionInput,
@@ -1176,5 +1186,139 @@ test("Opening balance reconciliation helpers: resolveAppliedOpeningRowCount neve
     leaveErrorMessage("LEAVE_DEPARTMENT_APPROVER_MANAGED_BY_ORG_ADMIN"),
     "Cấu hình trưởng phòng duyệt phép đã chuyển sang Quản trị -> Phòng ban.",
   );
+});
+
+test("Leave & Explanations IA flattening: personal/admin tab resolvers, /leave?tab=approvals parity guard, and single-row admin tablist", () => {
+  assert.equal(resolveLeavePersonalViewTab(undefined), "personal");
+  assert.equal(resolveLeavePersonalViewTab("personal"), "personal");
+  assert.equal(resolveLeavePersonalViewTab("explanations"), "explanations");
+  assert.equal(resolveLeavePersonalViewTab("approvals"), "approvals");
+  assert.equal(
+    resolveLeavePersonalViewTab("approvals", { canApproveRequests: false }),
+    "personal",
+  );
+  assert.equal(resolveLeavePersonalViewTab("unknown"), "personal");
+
+  assert.equal(
+    resolveLeaveAdminViewTab("reports", { canManageConfig: true, canViewMonthlyReport: true }),
+    "reports",
+  );
+  assert.equal(
+    resolveLeaveAdminViewTab("reports", { canManageConfig: true, canViewMonthlyReport: false }),
+    "admin",
+  );
+  assert.equal(
+    resolveLeaveAdminViewTab("admin", { canManageConfig: false, canViewMonthlyReport: true }),
+    "reports",
+  );
+  assert.equal(
+    resolveLeaveAdminViewTab(undefined, { canManageConfig: false, canViewMonthlyReport: true }),
+    "reports",
+  );
+  assert.equal(resolveLeaveAdminLoginNextPath(undefined), "/leave/admin");
+  assert.equal(resolveLeaveAdminLoginNextPath("admin"), "/leave/admin?tab=admin");
+  assert.equal(resolveLeaveAdminLoginNextPath("reports"), "/leave/admin?tab=reports");
+  assert.equal(resolveLeaveAdminLoginNextPath("unknown"), "/leave/admin");
+
+  const leavePageSource = readFileSync(
+    new URL("../../app/leave/page.tsx", import.meta.url),
+    "utf8",
+  );
+  const leaveAdminPageSource = readFileSync(
+    new URL("../../app/leave/admin/page.tsx", import.meta.url),
+    "utf8",
+  );
+  const workspaceSource = readFileSync(
+    new URL("../../components/leave/leave-management-workspace.tsx", import.meta.url),
+    "utf8",
+  );
+  const workersPageSource = readFileSync(
+    new URL("../../app/attendance/workers/page.tsx", import.meta.url),
+    "utf8",
+  );
+
+  assert.match(leavePageSource, /resolveLeavePersonalViewTab\(/);
+  assert.match(
+    leavePageSource,
+    /case "REDIRECT_LOGIN":[\s\S]*requestedTab === "approvals" \|\| requestedTab === "explanations"[\s\S]*`\/login\?next=\$\{encodeURIComponent\(`\/leave\?tab=\$\{requestedTab\}`\)\}`[\s\S]*"\/login\?next=%2Fleave"/,
+  );
+  assert.match(leavePageSource, /initialPersonalTab === "approvals"/);
+  assert.match(leavePageSource, /resolveLeaveManagementAccessForRequest\(\)/);
+  assert.match(leavePageSource, /!leaveAccess\.canApproveRequests[\s\S]*return <AccessDenied \/>/);
+  assert.match(leavePageSource, /<Suspense[\s\S]*<LeaveManagementWorkspace/);
+
+  assert.match(leaveAdminPageSource, /resolveLeaveAdminLoginNextPath\(/);
+  assert.match(leaveAdminPageSource, /resolveLeaveAdminViewTab\(/);
+  assert.match(leaveAdminPageSource, /<Suspense[\s\S]*<LeaveManagementWorkspace/);
+
+  assert.match(workspaceSource, /useSearchParams\(\)/);
+  assert.match(workspaceSource, /viewMode === "admin" && visibleTabs\.length > 0/);
+  assert.match(workspaceSource, /flex-nowrap[\s\S]*overflow-x-auto/);
+  assert.match(workspaceSource, /ArrowRight[\s\S]*ArrowLeft[\s\S]*Home[\s\S]*End/);
+  assert.match(workspaceSource, /leave-approvals-pending-badge/);
+  assert.match(workersPageSource, /resolveWorkerAttendanceReportAccessForRequest\(\)/);
+  assert.match(workersPageSource, /<WorkerAttendanceReconciliationPanel/);
+});
+
+test("Leave pending approval count sync: 1 -> 0 dispatches event cleanly and LeaveManagementWorkspace syncs across inbox load & mutations", () => {
+  const bus = new EventTarget();
+  const prevWindow = globalThis.window;
+  globalThis.window = bus;
+  try {
+    const received = [];
+    const unsubscribe = subscribeLeavePendingApprovalCount((count) => {
+      received.push(count);
+    });
+    assert.equal(LEAVE_PENDING_COUNT_UPDATED_EVENT, "bi:leave-pending-count-updated");
+
+    dispatchLeavePendingApprovalCount(1);
+    dispatchLeavePendingApprovalCount(0);
+    dispatchLeavePendingApprovalCount(-3);
+    unsubscribe();
+    dispatchLeavePendingApprovalCount(5);
+
+    assert.deepEqual(received, [1, 0, 0]);
+  } finally {
+    if (prevWindow === undefined) {
+      delete globalThis.window;
+    } else {
+      globalThis.window = prevWindow;
+    }
+  }
+
+  const workspaceSource = readFileSync(
+    new URL("../../components/leave/leave-management-workspace.tsx", import.meta.url),
+    "utf8",
+  );
+  assert.match(
+    workspaceSource,
+    /import\s*\{\s*dispatchLeavePendingApprovalCount\s*\}\s*from\s*"@\/lib\/leave\/leave-pending-count-sync"/,
+  );
+  assert.match(
+    workspaceSource,
+    /if\s*\(statusFilter === "PENDING"\)\s*\{[\s\S]*?setPendingApprovalCount\(parsed\.data\.total\);[\s\S]*?dispatchLeavePendingApprovalCount\(parsed\.data\.total\);/,
+  );
+  assert.match(
+    workspaceSource,
+    /refreshPendingApprovalCount[\s\S]*?\/api\/leave\/approvals\?status=PENDING&limit=1&offset=0[\s\S]*?dispatchLeavePendingApprovalCount\(parsed\.data\.total\)/,
+  );
+  assert.match(
+    workspaceSource,
+    /syncApproverInboxAfterMutation[\s\S]*?if\s*\(inboxStatusFilter !== "PENDING"\)\s*\{\s*await refreshPendingApprovalCount\(\);[\s\S]*?router\?\.refresh\(\)/,
+  );
+  for (const handlerName of [
+    "handleSubmitLeaveRequest",
+    "handleConfirmWithdraw",
+    "handleConfirmDecision",
+  ]) {
+    const start = workspaceSource.indexOf(handlerName);
+    assert.ok(start > 0, `Missing ${handlerName}`);
+    const block = workspaceSource.slice(start, start + 1800);
+    assert.match(
+      block,
+      /await syncApproverInboxAfterMutation\(\)/,
+      `${handlerName} must call syncApproverInboxAfterMutation() after mutation succeeds`,
+    );
+  }
 });
 

@@ -33,26 +33,25 @@ test("root page (/): server-side redirect to /dashboard, no landing UI", () => {
     "root must not run any client-side navigation effect");
 });
 
-test("dashboard access gate still routes anonymous users to /login?next=/dashboard", () => {
-  // P3-W06B: we are removing the landing bridge, not the access gate.
-  // /dashboard must still decide auth and forward the user to /login
-  // preserving the original destination so the deep link still works.
+test("dashboard access gate routes anonymous users to /login preserving safe tab deep links", () => {
+  // P3-W06B: /dashboard must decide auth and forward anonymous users to /login,
+  // preserving allowlisted non-general ?tab= values (or /dashboard otherwise).
   assert.match(dashboardPage, /decideSessionPageAccess/);
-  assert.match(dashboardPage, /redirect\("\/login\?next=\/dashboard"\)/);
+  assert.match(dashboardPage, /const nextPath =\s*tab && tab !== "general" \? `\/dashboard\?tab=\$\{tab\}` : "\/dashboard";/);
+  assert.match(dashboardPage, /redirect\(`\/login\?next=\$\{encodeURIComponent\(nextPath\)\}`\)/);
   assert.match(dashboardPage, /export const dynamic = "force-dynamic"/);
 });
 
-test("login destination default is /dashboard, with /direct-entry as the only other safe path", () => {
+test("login destination default is /dashboard, with internal safe paths & query reconstruction", () => {
   // LoginGate reads ?next= via useSearchParams and forwards through the
   // same resolveSafeAuthDestination helper that gates the post-login
-  // redirect. /direct-entry must remain an explicit deep link, and
-  // anything unsafe must collapse to /dashboard.
+  // redirect; anything unsafe must collapse to /dashboard.
   assert.match(loginGate, /resolveSafeAuthDestination\(searchParams\.get\("next"\)\)/);
   assert.match(loginGate, /router\.replace\(destination\)/);
   assert.doesNotMatch(loginGate, /router\.push\(/);
 
   // Source-level invariants on the allowlist helper.
-  for (const allowed of ["/dashboard", "/direct-entry"]) {
+  for (const allowed of ["/dashboard", "/direct-entry", "/admin", "/leave", "/work-reports"]) {
     assert.match(authUi, new RegExp(`"${allowed}"`));
   }
   assert.match(authUi, /SAFE_AUTH_DESTINATIONS/);
@@ -75,22 +74,20 @@ test("login page remains a server page with Suspense around LoginGate", () => {
 });
 
 test("resolveSafeAuthDestination is the single allowlist used by the login gate", () => {
-  // Pure source-level: confirm the allowlist only contains the two
-  // safe destinations and that the helper's default is /dashboard.
-  // The runtime allowlist is already covered by auth-ui.test.mjs in
-  // test:server; here we only need to assert the surface contract.
+  // Pure source-level: confirm SAFE_AUTH_DESTINATIONS contains internal BI routes
+  // (never /partner or /worker/*) and reconstructs only allowlisted query params.
   assert.match(authUi, /export const SAFE_AUTH_DESTINATIONS = \[[^\]]*"\/dashboard"[^\]]*"\/direct-entry"[^\]]*\] as const/);
   assert.match(authUi, /function resolveSafeAuthDestination\(next: string \| null \| undefined\): string \{/);
-  // The /dashboard default branch and the open-redirect traps.
   assert.match(authUi, /return "\/dashboard"/);
   assert.match(authUi, /!\s*next\.startsWith\("\/"\)\s*\|\|\s*next\.startsWith\("\/\/"\)/);
-  // The two safe paths are exactly /dashboard and /direct-entry.
-  // Anything else in SAFE_AUTH_DESTINATIONS would be a regression.
   const allowlistMatch = authUi.match(/SAFE_AUTH_DESTINATIONS = \[([^\]]+)\] as const/);
   assert.ok(allowlistMatch, "SAFE_AUTH_DESTINATIONS must be declared as a const tuple");
   const entries = (allowlistMatch[1] ?? "")
     .split(",")
     .map((s) => s.trim().replace(/^"|"$/g, ""))
     .filter(Boolean);
-  assert.deepEqual(entries, ["/dashboard", "/direct-entry"]);
+  assert.ok(entries.includes("/dashboard"));
+  assert.ok(entries.includes("/direct-entry"));
+  assert.ok(entries.includes("/admin"));
+  assert.equal(entries.some((e) => e.startsWith("/partner") || e.startsWith("/worker")), false);
 });

@@ -95,9 +95,11 @@ test("review inbox loads the full scoped queue without a template UUID input", (
 
 test("module navigation exposes authority-driven links with an active state", () => {
   assert.match(nav, /usePathname\(\)/);
-  assert.match(nav, /aria-current=\{active \? "page" : undefined\}/);
-  assert.match(nav, /role="tablist"|aria-label="Báo cáo công việc"/);
-  assert.match(nav, /flex-wrap/);
+  assert.match(nav, /aria-current=\{isSubActive \? "page" : undefined\}/);
+  assert.match(nav, /Chuyển mục Báo cáo của tôi/);
+  assert.match(nav, /Chuyển mục Giao báo cáo/);
+  assert.match(nav, /flex-nowrap/);
+  assert.match(nav, /overflow-x-auto/);
   assert.match(shell, /workReportAnalyticsPredicate\(actor\)/);
   assert.match(shell, /workReportAssignmentPredicate\(actor\)/);
   assert.match(shell, /workReportTemplateManagePredicate\(actor\)/);

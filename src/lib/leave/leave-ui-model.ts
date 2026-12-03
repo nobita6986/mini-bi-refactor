@@ -92,6 +92,45 @@ export type {
 };
 
 export type LeaveWorkspaceTab = "personal" | "approvals" | "admin" | "reports";
+export type LeavePersonalTab = "personal" | "approvals" | "explanations";
+export type LeaveAdminTab = "admin" | "reports";
+
+function firstLeaveQueryValue(
+  value: string | readonly string[] | null | undefined,
+): string {
+  if (typeof value === "string") return value.trim();
+  if (Array.isArray(value) && typeof value[0] === "string") return value[0].trim();
+  return "";
+}
+
+export function resolveLeavePersonalViewTab(
+  rawTab: string | readonly string[] | null | undefined,
+  options?: { canApproveRequests?: boolean },
+): LeavePersonalTab {
+  const tab = firstLeaveQueryValue(rawTab);
+  if (tab === "explanations") return "explanations";
+  if (tab === "approvals") {
+    return options?.canApproveRequests === false ? "personal" : "approvals";
+  }
+  return "personal";
+}
+
+export function resolveLeaveAdminViewTab(
+  rawTab: string | readonly string[] | null | undefined,
+  options: { canManageConfig: boolean; canViewMonthlyReport: boolean },
+): LeaveAdminTab {
+  const tab = firstLeaveQueryValue(rawTab);
+  if (tab === "reports" && options.canViewMonthlyReport) return "reports";
+  if (tab === "admin" && options.canManageConfig) return "admin";
+  return options.canManageConfig ? "admin" : "reports";
+}
+
+export function resolveLeaveAdminLoginNextPath(
+  rawTab: string | readonly string[] | null | undefined,
+): string {
+  const tab = firstLeaveQueryValue(rawTab);
+  return tab === "admin" || tab === "reports" ? `/leave/admin?tab=${tab}` : "/leave/admin";
+}
 
 export type LeaveWorkspaceTabDefinition = {
   readonly id: LeaveWorkspaceTab;

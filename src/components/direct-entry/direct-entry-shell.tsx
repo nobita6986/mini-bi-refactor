@@ -148,7 +148,7 @@ function DemoDirectEntryShell() {
   }, []);
 
   return (
-    <main className={styles.page}>
+    <main data-bi-page-frame="true" className={`${styles.page} !p-4 sm:!p-6`}>
       <div className={styles.banner} role="status">
         <strong>Dữ liệu thử nghiệm — thay đổi chưa được lưu</strong>
         <span>Chỉ dùng dữ liệu tổng hợp. Thay đổi ở trong bộ nhớ trang và có thể mất khi tải lại.</span>

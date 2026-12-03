@@ -60,7 +60,7 @@ test("app-shell lọc nav theo feature flag + capability predicate tại request
   assert.match(appShellSource, /\(entry\.id !== "bulletins" \|\| bulletinsEnabled\)/);
   assert.match(
     appShellSource,
-    /new Set\(\[\s*"work-reports",\s*"work-report-management",?\s*\]\)/,
+    /new Set\(\[\s*"work-reports",\s*"work-report-assignments",\s*"work-report-reviews",\s*"work-report-analytics",\s*"work-report-templates",\s*"work-report-delegations",?\s*\]\)/,
   );
   assert.match(appShellSource, /projectNavMenuEntries\(desktopItems,\s*actor\)/);
   assert.match(appShellSource, /projectNavMenuEntries\(mobileItems,\s*actor\)/);
@@ -112,8 +112,8 @@ test("app-shell.tsx: re-export ThemeSelector hiện có (không phá W05 R1)", (
   );
 });
 
-test("theme selector chỉ nằm ở desktop header trong breakpoint md trở lên", () => {
-  assert.match(appShellSource, /<div className="hidden md:block">\s*<ThemeSelector \/>\s*<\/div>/);
+test("theme selector chỉ nằm ở desktop header trong breakpoint lg trở lên", () => {
+  assert.match(appShellSource, /<div className="hidden lg:block">\s*<ThemeSelector \/>\s*<\/div>/);
   assert.equal((appShellSource.match(/<ThemeSelector/g) ?? []).length, 1);
   assert.match(appShellSource, /<UserSessionControl \/>/);
 });
@@ -152,10 +152,10 @@ test("mobile-nav.tsx: trigger có aria-label và aria-controls", () => {
   assert.ok(mobileNavSource.includes("aria-controls=\"mobile-nav-sheet\""));
 });
 
-test("mobile-nav.tsx: trigger chỉ hiện trên mobile (md:hidden)", () => {
+test("mobile-nav.tsx: trigger chỉ hiện dưới lg (<1024px, lg:hidden)", () => {
   assert.ok(
-    mobileNavSource.includes("md:hidden"),
-    "trigger phải ẩn từ md trở lên (mobile-only)"
+    mobileNavSource.includes("lg:hidden"),
+    "trigger phải ẩn từ lg trở lên (mobile + tablet <1024px)"
   );
 });
 
@@ -188,10 +188,10 @@ test("desktop-nav.tsx: dùng next/link và có nav landmark", () => {
   assert.ok(desktopNavSource.includes("aria-label"), "phải có aria-label cho nav");
 });
 
-test("desktop-nav.tsx: ẩn trên mobile (md:flex)", () => {
+test("desktop-nav.tsx: ẩn dưới lg (<1024px, lg:flex)", () => {
   assert.ok(
-    desktopNavSource.includes("md:flex"),
-    "desktop-nav phải ẩn dưới md breakpoint"
+    desktopNavSource.includes("lg:flex"),
+    "desktop-nav phải ẩn dưới lg breakpoint"
   );
 });
 
@@ -334,4 +334,66 @@ test("desktop-nav.tsx & mobile-nav.tsx: KHÔNG có client-side role/filter giả
     assert.ok(!/Admin|Kế toáni|Leader/i.test(src.replace(/\badmin\b/gi, "")),
       "không hard-code UI role label (entry id 'admin' được phép)");
   }
+});
+
+test("PageShell & globals.css unify Web BI content frame at max-w-[1440px] without nested double-padding", () => {
+  const pageShellSource = readFileSync(new URL("../ui/page-shell.tsx", import.meta.url), "utf8");
+  const globalsCssSource = readFileSync(new URL("../../app/globals.css", import.meta.url), "utf8");
+
+  assert.match(pageShellSource, /export const BI_CONTENT_FRAME_CLASS\s*=\s*"mx-auto w-full max-w-\[1440px\] px-4 py-4 sm:px-6 sm:py-6"/);
+  assert.match(pageShellSource, /data-bi-page-frame="true"/);
+  assert.match(pageShellSource, /!hasCustomMaxWidth && "max-w-\[1440px\]"/);
+  assert.match(pageShellSource, /!hasCustomPadding && "px-4 py-4 sm:px-6 sm:py-6"/);
+
+  for (const selector of [
+    '[data-bi-page-frame="true"] [data-bi-page-frame="true"]',
+    '[data-bi-page-frame="true"] [data-ui-page-shell="true"]',
+    '[data-admin-subnav="true"] ~ [data-ui-page-shell="true"]',
+    '[data-admin-subnav="true"] ~ * [data-ui-page-shell="true"]',
+    '[role="tabpanel"] > main[data-bi-page-frame="true"]',
+  ]) {
+    assert.ok(
+      globalsCssSource.includes(selector),
+      `globals.css missing nested frame reset selector: ${selector}`,
+    );
+  }
+});
+
+test("header controls use FileText for Đơn ứng tuyển, Bell quick link for Bản tin HRPartner, and compact 1024px fit", () => {
+  const notificationsSource = readFileSync(
+    new URL("./application-notifications-control.tsx", import.meta.url),
+    "utf8",
+  );
+  const userSessionSource = readFileSync(
+    new URL("./user-session-control.tsx", import.meta.url),
+    "utf8",
+  );
+
+  assert.match(notificationsSource, /import \{ FileText \} from "lucide-react"/);
+  assert.match(notificationsSource, /<FileText className="h-4 w-4" aria-hidden="true" \/>/);
+  assert.match(notificationsSource, /`Đơn ứng tuyển \(\$\{unreadCount\} mới\)`/);
+  assert.match(notificationsSource, /: "Đơn ứng tuyển"/);
+  assert.match(notificationsSource, /h-11 w-11 shrink-0[\s\S]*lg:h-9 lg:w-9 xl:h-10 xl:w-10/);
+
+  assert.match(appShellSource, /import \{ Bell \} from "lucide-react"/);
+  assert.match(
+    appShellSource,
+    /const canViewBulletins =\s*desktopMenuItems\.some\(\(item\) => item\.id === "bulletins"\) \|\|\s*mobileMenuItems\.some\(\(item\) => item\.id === "bulletins"\)/,
+  );
+  assert.match(
+    appShellSource,
+    /!publicPortalHost && !actor\?\.worker_account && canViewBulletins/,
+  );
+  assert.match(appShellSource, /href="\/bulletins"/);
+  assert.match(appShellSource, /aria-label="Bản tin HRPartner"/);
+  assert.match(appShellSource, /title="Bản tin HRPartner"/);
+  assert.match(appShellSource, /data-testid="bulletins-header-link"/);
+  assert.match(appShellSource, /<Bell className="h-4 w-4" aria-hidden="true" \/>/);
+
+  assert.match(appShellSource, /lg:flex-nowrap lg:gap-1 lg:px-2\.5 xl:gap-1\.5 xl:px-4 2xl:gap-2\.5 2xl:px-6/);
+  assert.match(appShellSource, /className="h-6 w-auto xl:h-7 2xl:h-9"/);
+  assert.match(desktopNavSource, /ChevronDown className="h-3 w-3 shrink-0 xl:h-3\.5 xl:w-3\.5"/);
+  assert.match(desktopNavSource, /xl:px-2 xl:text-\[13px\] 2xl:gap-1\.5 2xl:px-3 2xl:text-sm/);
+  assert.match(userSessionSource, /max-w-\[6\.25rem\]/);
+  assert.match(userSessionSource, /lg:max-w-\[7\.5rem\] lg:px-2 xl:max-w-\[10rem\]/);
 });

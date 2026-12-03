@@ -645,7 +645,8 @@ test("Offboarding UI panel, Dashboard tab, standalone page, and route handler sa
     new URL("../../components/dashboard/bod-dashboard-tabs.tsx", import.meta.url),
     "utf8",
   );
-  assert.match(tabsSource, /label:\s*"Báo cáo NLĐ nghỉ việc"/);
+  assert.match(tabsSource, /offboarding:\s*"NLĐ nghỉ việc"/);
+  assert.match(tabsSource, /<OffboardingReportPanel \/>/);
 
   const pageSource = readFileSync(
     new URL("../../app/workforce/offboarding/page.tsx", import.meta.url),

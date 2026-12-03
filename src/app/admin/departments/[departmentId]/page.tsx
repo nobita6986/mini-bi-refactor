@@ -15,19 +15,28 @@ export default async function AdminDepartmentDetailPage({
   params,
   searchParams,
 }: {
-  searchParams: Promise<{ view?: string | string[] }>;
+  searchParams: Promise<{ view?: string | string[]; from?: string | string[] }>;
   params: Promise<{ departmentId: string }>;
 }) {
   const actor = await resolveActorForRequest().catch(() => null);
-  const teamsView = (await searchParams)?.view === "teams";
+  const resolvedSearchParams = await searchParams;
+  const teamsView = resolvedSearchParams?.view === "teams";
+  const fromCatalogTeams =
+    (Array.isArray(resolvedSearchParams?.from)
+      ? resolvedSearchParams.from[0]
+      : resolvedSearchParams?.from) === "catalog-teams";
   switch (decideAccountAccessPageAccess({ actor })) {
     case "NOT_FOUND":
       notFound();
     case "REDIRECT_LOGIN": {
       const { departmentId } = await params;
       const safeId = normalizeDepartmentUuid(departmentId);
+      const query = new URLSearchParams();
+      if (teamsView) query.set("view", "teams");
+      if (fromCatalogTeams) query.set("from", "catalog-teams");
+      const qs = query.toString();
       const nextPath = safeId
-        ? `/admin/departments/${encodeURIComponent(safeId)}${teamsView ? "?view=teams" : ""}`
+        ? `/admin/departments/${encodeURIComponent(safeId)}${qs ? `?${qs}` : ""}`
         : "/admin/departments";
       redirect(`/login?next=${encodeURIComponent(nextPath)}`);
     }

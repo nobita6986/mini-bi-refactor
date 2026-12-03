@@ -6,116 +6,185 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-// registry.ts là TypeScript — dùng dynamic import để Node loader xử lý
-// (đã được khai báo trong scripts.test:main dưới --conditions=react-server
-// hoặc node loader sẽ compile .ts trong monorepos cấu hình TS).
-// Để chạy độc lập (không qua scripts.test:main), dùng `node --experimental-strip-types`.
 const mod = await import("./registry.ts");
 const {
-  CURRENT_NAV_ENTRIES, NAV_ENTRIES, entriesForViewport, findEntryByPath, groupNavEntries,
+  CURRENT_NAV_ENTRIES,
+  NAV_ENTRIES,
+  NAV_SUBGROUP_LABELS,
+  entriesForViewport,
+  findActiveNavEntry,
+  findEntryByPath,
+  groupNavEntries,
+  projectNavMenuEntries,
 } = mod;
 const { isDirectEntryUiEnabled } = await import("../direct-entry/ui-model.ts");
 
-test("CURRENT_NAV_ENTRIES chứa các entry hiện hành trong một registry", () => {
-  assert.equal(CURRENT_NAV_ENTRIES.length, 25, "phải có đúng 25 entries current sau Worker Attendance Report");
+const EXPECTED_CURRENT_IDS = [
+  "admin-departments",
+  "admin-permission-groups",
+  "admin-users",
+  "attendance-config",
+  "attendance-explanations",
+  "attendance-report",
+  "bulletins",
+  "catalog-collaborators",
+  "catalog-industrial-parks",
+  "catalog-labor-types",
+  "catalog-personnel",
+  "catalog-project-team-scopes",
+  "catalog-provinces",
+  "catalog-teams",
+  "catalog-vendors",
+  "cccd-review",
+  "change-requests",
+  "dashboard",
+  "direct-entry",
+  "duplicate-cccd",
+  "finance",
+  "finance-reports",
+  "leave",
+  "leave-admin",
+  "leave-approvals",
+  "partner-finance",
+  "partner-profile",
+  "partner-public-jobs",
+  "partner-recruitment",
+  "partner-workers",
+  "project-operations",
+  "recruitment-posts",
+  "salary-advances",
+  "work-report-analytics",
+  "work-report-assignments",
+  "work-report-delegations",
+  "work-report-reviews",
+  "work-report-templates",
+  "work-reports",
+  "worker-account",
+  "worker-attendance",
+  "worker-attendance-report",
+  "worker-edit-history",
+  "worker-history",
+  "worker-operations",
+  "worker-profile",
+  "workforce-offboarding",
+];
+
+test("CURRENT_NAV_ENTRIES chứa đầy đủ các entry hiện hành trong một registry", () => {
+  assert.equal(CURRENT_NAV_ENTRIES.length, EXPECTED_CURRENT_IDS.length);
   const ids = CURRENT_NAV_ENTRIES.map((e) => e.id).sort();
-  assert.deepEqual(
-    ids,
-    [
-      "admin",
-      "attendance-report",
-      "bulletins",
-      "change-requests",
-      "dashboard",
-      "direct-entry",
-      "finance",
-      "leave",
-      "leave-admin",
-      "partner-finance",
-      "partner-profile",
-      "partner-public-jobs",
-      "partner-recruitment",
-      "partner-workers",
-      "project-operations",
-      "recruitment-posts",
-      "salary-advances",
-      "work-report-management",
-      "work-reports",
-      "worker-account",
-      "worker-attendance",
-      "worker-attendance-report",
-      "worker-history",
-      "worker-operations",
-      "worker-profile",
-    ],
-    `got ids: ${ids.join(",")}`
-  );
+  assert.deepEqual(ids, EXPECTED_CURRENT_IDS, `got ids: ${ids.join(",")}`);
 });
 
-test("Global IA nav groups enforce Tổng quan → Công việc của tôi → Tài chính → Quản trị, and omit empty groups", () => {
-  const menu = groupNavEntries(entriesForViewport("desktop", true).map(({ id, label, path, group }) => ({
-    id, label, path, group,
-  })));
-  assert.deepEqual(menu.filter((item) => item.type === "group").map((item) => ({
-    id: item.id,
-    label: item.label,
-    children: item.entries.map((entry) => entry.id),
-  })), [
-    {
-      id: "my-work",
-      label: "Công việc của tôi",
-      children: [
-        "direct-entry",
-        "worker-operations",
-        "work-reports",
-        "leave",
-        "recruitment-posts",
-        "bulletins",
-        "partner-profile",
-      ],
-    },
-    {
-      id: "finance",
-      label: "Tài chính",
-      children: [
-        "finance",
-        "salary-advances",
-      ],
-    },
-    {
-      id: "management",
-      label: "Quản trị",
-      children: [
-        "project-operations",
-        "leave-admin",
-        "work-report-management",
-        "attendance-report",
-        "worker-attendance-report",
-        "admin",
-      ],
-    },
-  ]);
+test("Global IA nav groups enforce 6-item internal hierarchy and preserve external portals while omitting empty groups", () => {
+  const menu = groupNavEntries(
+    entriesForViewport("desktop", true).map(({ id, label, path, group, subGroup }) => ({
+      id,
+      label,
+      path,
+      group,
+      ...(subGroup ? { subGroup } : {}),
+    })),
+  );
   assert.deepEqual(
-    menu.map((item) => item.type === "entry" ? item.entry.id : `group:${item.id}`),
+    menu
+      .filter((item) => item.type === "group")
+      .map((item) => ({
+        id: item.id,
+        label: item.label,
+        children: item.entries.map((entry) => entry.id),
+      })),
+    [
+      {
+        id: "recruitment",
+        label: "Tuyển dụng",
+        children: [
+          "direct-entry",
+          "worker-operations",
+          "project-operations",
+          "recruitment-posts",
+          "cccd-review",
+          "duplicate-cccd",
+          "workforce-offboarding",
+          "worker-edit-history",
+          "catalog-personnel",
+          "catalog-teams",
+          "catalog-labor-types",
+          "catalog-provinces",
+          "catalog-industrial-parks",
+          "catalog-project-team-scopes",
+          "catalog-vendors",
+          "catalog-collaborators",
+        ],
+      },
+      {
+        id: "attendance-leave",
+        label: "Chấm công & Nghỉ phép",
+        children: [
+          "leave",
+          "leave-approvals",
+          "attendance-explanations",
+          "attendance-report",
+          "worker-attendance-report",
+          "leave-admin",
+          "attendance-config",
+        ],
+      },
+      {
+        id: "work",
+        label: "Công việc",
+        children: [
+          "work-reports",
+          "work-report-assignments",
+          "work-report-reviews",
+          "work-report-analytics",
+          "work-report-templates",
+          "work-report-delegations",
+          "bulletins",
+        ],
+      },
+      {
+        id: "finance",
+        label: "Tài chính",
+        children: ["finance", "finance-reports", "salary-advances"],
+      },
+      {
+        id: "admin",
+        label: "Quản trị",
+        children: ["admin-users", "admin-permission-groups", "admin-departments"],
+      },
+      {
+        id: "my-work",
+        label: "Công việc của tôi",
+        children: ["partner-profile"],
+      },
+    ],
+  );
+  assert.equal(NAV_SUBGROUP_LABELS["recruitment-catalog"], "Danh mục tuyển dụng");
+  assert.deepEqual(
+    menu.map((item) => (item.type === "entry" ? item.entry.id : `group:${item.id}`)),
     [
       "dashboard",
-      "group:my-work",
+      "group:recruitment",
+      "group:attendance-leave",
+      "group:work",
+      "group:finance",
+      "group:admin",
       "partner-public-jobs",
       "partner-recruitment",
       "partner-workers",
       "partner-finance",
-      "group:finance",
-      "group:management",
+      "group:my-work",
       "worker-profile",
       "worker-history",
       "worker-account",
       "worker-attendance",
     ],
   );
-  const dashboardOnly = CURRENT_NAV_ENTRIES.filter((entry) => entry.id === "dashboard")
-    .map(({ id, label, path, group }) => ({ id, label, path, group }));
+  const dashboardOnly = CURRENT_NAV_ENTRIES.filter((entry) => entry.id === "dashboard").map(
+    ({ id, label, path, group }) => ({ id, label, path, group }),
+  );
   assert.deepEqual(
-    groupNavEntries(dashboardOnly).map((item) => item.type === "entry" ? item.entry.id : item.id),
+    groupNavEntries(dashboardOnly).map((item) => (item.type === "entry" ? item.entry.id : item.id)),
     ["dashboard"],
   );
 });
@@ -127,10 +196,12 @@ test("Dashboard label là 'Tổng quan' và path '/dashboard'", () => {
   assert.equal(dashboard?.path, "/dashboard");
 });
 
-test("Direct Entry status current, desktop + mobile visible", () => {
+test("Direct Entry status current, label 'Nhập hồ sơ', desktop + mobile visible", () => {
   const direct = CURRENT_NAV_ENTRIES.find((e) => e.id === "direct-entry");
   assert.ok(direct);
   assert.equal(direct?.status, "current");
+  assert.equal(direct?.label, "Nhập hồ sơ");
+  assert.equal(direct?.group, "recruitment");
   assert.equal(direct?.visibility.desktop, true);
   assert.equal(direct?.visibility.mobile, true);
   assert.equal(direct?.path, "/direct-entry");
@@ -140,73 +211,95 @@ test("Pipeline Check đã bị loại khỏi CURRENT_NAV_ENTRIES và toàn bộ 
   const all = NAV_ENTRIES.map((e) => e.id);
   assert.ok(!all.includes("pipeline-check"), "NAV_ENTRIES không còn 'pipeline-check'");
   const currentIds = CURRENT_NAV_ENTRIES.map((e) => e.id);
-  assert.ok(
-    !currentIds.includes("pipeline-check"),
-    "CURRENT_NAV_ENTRIES không còn 'pipeline-check'"
-  );
+  assert.ok(!currentIds.includes("pipeline-check"), "CURRENT_NAV_ENTRIES không còn 'pipeline-check'");
 });
 
-test("Work Reports hiện trong menu hiện hành sau khi F1 được tích hợp", () => {
-  const entry = CURRENT_NAV_ENTRIES.find((item) => item.id === "work-reports");
-  assert.ok(entry);
-  assert.equal(entry?.status, "current");
-  assert.equal(entry?.label, "Báo cáo của tôi");
-  assert.equal(entry?.path, "/work-reports");
-  assert.equal(entry?.group, "my-work");
+test("Work Reports hiện trong nhóm Công việc với đủ 6 mục riêng biệt", () => {
+  const myReports = CURRENT_NAV_ENTRIES.find((item) => item.id === "work-reports");
+  assert.ok(myReports);
+  assert.equal(myReports?.status, "current");
+  assert.equal(myReports?.label, "Báo cáo của tôi");
+  assert.equal(myReports?.path, "/work-reports");
+  assert.equal(myReports?.group, "work");
+
+  for (const [id, label, path] of [
+    ["work-report-assignments", "Giao báo cáo", "/work-reports/assignments"],
+    ["work-report-reviews", "Duyệt báo cáo", "/work-reports/reviews"],
+    ["work-report-analytics", "Theo dõi báo cáo", "/work-reports/analytics"],
+    ["work-report-templates", "Mẫu báo cáo", "/work-reports/templates"],
+    ["work-report-delegations", "Ủy quyền", "/work-reports/delegations"],
+  ]) {
+    const entry = CURRENT_NAV_ENTRIES.find((item) => item.id === id);
+    assert.ok(entry, `missing ${id}`);
+    assert.equal(entry.label, label);
+    assert.equal(entry.path, path);
+    assert.equal(entry.group, "work");
+    assert.deepEqual(entry.visibility, { desktop: true, mobile: true });
+  }
 });
 
 test("Change Requests giữ route nhưng ẩn khỏi menu desktop và mobile", () => {
   const entry = CURRENT_NAV_ENTRIES.find((item) => item.id === "change-requests");
   assert.ok(entry);
+  assert.equal(entry?.label, "Yêu cầu chỉnh sửa hồ sơ");
   assert.equal(entry?.path, "/direct-entry/change-requests");
+  assert.equal(entry?.group, "recruitment");
   assert.deepEqual(entry?.visibility, { desktop: false, mobile: false });
   assert.equal(entriesForViewport("desktop", true).some((item) => item.id === "change-requests"), false);
   assert.equal(entriesForViewport("mobile", true).some((item) => item.id === "change-requests"), false);
+  assert.equal(findEntryByPath("/direct-entry/change-requests")?.id, "change-requests");
+  assert.equal(
+    findActiveNavEntry("/direct-entry/change-requests", [{ id: "dashboard" }, { id: "direct-entry" }]),
+    undefined,
+  );
 });
 
-test("Work Report management unifies the 5 management routes under 'Quản lý báo cáo' and Attendance Report points to /admin/attendance in 'management'", () => {
-  const management = CURRENT_NAV_ENTRIES.find((item) => item.id === "work-report-management");
-  assert.ok(management);
-  assert.equal(management?.label, "Quản lý báo cáo");
-  assert.equal(management?.path, "/work-reports/assignments");
-  assert.equal(management?.group, "management");
-  assert.equal(management?.capability, "work_report_management");
-  assert.deepEqual(management?.visibility, { desktop: true, mobile: true });
-  assert.deepEqual(management?.matchPaths, [
-    "/work-reports/assignments",
-    "/work-reports/reviews",
-    "/work-reports/analytics",
-    "/work-reports/templates",
-    "/work-reports/delegations",
-  ]);
-
-  const attendance = CURRENT_NAV_ENTRIES.find((item) => item.id === "attendance-report");
-  assert.ok(attendance);
-  assert.equal(attendance?.label, "Báo cáo chấm công");
-  assert.equal(attendance?.path, "/admin/attendance");
-  assert.equal(attendance?.group, "management");
-  assert.equal(attendance?.capability, "attendance_report");
-  assert.equal(findEntryByPath("/admin/attendance")?.id, "attendance-report");
+test("Attendance & Leave group contains personal leave, approvals, explanations, HRP attendance report, worker attendance, leave admin & attendance config", () => {
+  const expected = [
+    ["leave", "Nghỉ phép của tôi", "/leave", "leave"],
+    ["leave-approvals", "Duyệt phép", "/leave?tab=approvals", "leave_approvals"],
+    ["attendance-explanations", "Giải trình chấm công", "/leave?tab=explanations", "attendance_explanations"],
+    ["attendance-report", "Báo cáo chấm công HRP", "/admin/attendance", "attendance_report"],
+    ["worker-attendance-report", "Chấm công NLĐ", "/attendance/workers", "worker_attendance_report"],
+    ["leave-admin", "Quản trị nghỉ phép", "/leave/admin", "leave_admin"],
+    ["attendance-config", "Cấu hình chấm công", "/admin/attendance/config", "attendance_config"],
+  ];
+  for (const [id, label, path, capability] of expected) {
+    const entry = CURRENT_NAV_ENTRIES.find((item) => item.id === id);
+    assert.ok(entry, id);
+    assert.equal(entry.label, label);
+    assert.equal(entry.path, path);
+    assert.equal(entry.capability, capability);
+    assert.equal(entry.group, "attendance-leave");
+    assert.deepEqual(entry.visibility, { desktop: true, mobile: true });
+  }
 });
 
-test("Finance group entries Công nợ đối tác (/finance) and Ứng lương (/salary-advances) belong to 'finance' and highlight child routes", () => {
+test("Finance group entries Công nợ đối tác (/finance/vendors), Báo cáo công nợ (/finance/reports) and Ứng lương (/salary-advances) belong to 'finance' and highlight child routes", () => {
   const entry = CURRENT_NAV_ENTRIES.find((item) => item.id === "finance");
   assert.ok(entry);
   assert.equal(entry?.label, "Công nợ đối tác");
-  assert.equal(entry?.path, "/finance");
+  assert.equal(entry?.path, "/finance/vendors");
   assert.equal(entry?.group, "finance");
-  assert.equal(entry?.capability, "finance");
+  assert.equal(entry?.capability, "vendor_finance");
   assert.deepEqual(entry?.visibility, { desktop: true, mobile: true });
   for (const childPath of [
     "/finance",
     "/finance/vendors",
     "/finance/vendors/vendor_1",
-    "/finance/reports",
+    "/finance/opening-balance",
     "/finance/project-assignments",
     "/finance/documents/00000000-0000-4000-8000-000000000001",
   ]) {
     assert.equal(findEntryByPath(childPath)?.id, "finance", childPath);
   }
+  const financeReports = CURRENT_NAV_ENTRIES.find((item) => item.id === "finance-reports");
+  assert.ok(financeReports);
+  assert.equal(financeReports?.label, "Báo cáo công nợ");
+  assert.equal(financeReports?.path, "/finance/reports");
+  assert.equal(financeReports?.group, "finance");
+  assert.equal(findEntryByPath("/finance/reports")?.id, "finance-reports");
+
   const salaryAdvances = CURRENT_NAV_ENTRIES.find((item) => item.id === "salary-advances");
   assert.ok(salaryAdvances);
   assert.equal(salaryAdvances?.label, "Ứng lương");
@@ -215,162 +308,141 @@ test("Finance group entries Công nợ đối tác (/finance) and Ứng lương 
   assert.equal(salaryAdvances?.capability, "salary_advances");
 });
 
-test("Desktop viewport theo feature flag, luôn giữ Dashboard và không có Pipeline Check", () => {
+test("projectNavMenuEntries attaches badgeCount on Duyệt phép only when pendingLeaveApprovalCount > 0 and preserves subGroup", () => {
+  const entries = CURRENT_NAV_ENTRIES.filter(
+    (entry) => entry.id === "leave-approvals" || entry.id === "catalog-personnel" || entry.id === "dashboard",
+  );
+  const withPending = projectNavMenuEntries(entries, {
+    capabilities: [],
+    scopes: [],
+    hasLeaveApprovalAccess: true,
+    pendingLeaveApprovalCount: 4,
+  });
+  assert.equal(withPending.find((e) => e.id === "leave-approvals")?.badgeCount, 4);
+  assert.equal(withPending.find((e) => e.id === "catalog-personnel")?.subGroup, "recruitment-catalog");
+  assert.equal("badgeCount" in (withPending.find((e) => e.id === "dashboard") ?? {}), false);
+
+  const zeroPending = projectNavMenuEntries(entries, {
+    capabilities: [],
+    scopes: [],
+    hasLeaveApprovalAccess: true,
+    pendingLeaveApprovalCount: 0,
+  });
+  assert.equal("badgeCount" in (zeroPending.find((e) => e.id === "leave-approvals") ?? {}), false);
+});
+
+const EXPECTED_WITHOUT_DIRECT_ENTRY = EXPECTED_CURRENT_IDS.filter(
+  (id) => !["direct-entry", "worker-operations", "change-requests", "project-operations"].includes(id),
+);
+
+test("Desktop viewport theo feature flag, luôn giữ Dashboard và ẩn 4 mục /direct-entry* khi flag off", () => {
   const desktop = entriesForViewport("desktop", true);
   assert.ok(!desktop.some((e) => e.id === "pipeline-check"));
   assert.ok(desktop.some((e) => e.id === "dashboard"));
   assert.ok(desktop.some((e) => e.id === "direct-entry"));
   assert.deepEqual(
-    entriesForViewport("desktop", false).map((entry) => entry.id),
-    [
-      "dashboard",
-      "work-reports",
-      "leave",
-      "recruitment-posts",
-      "bulletins",
-      "partner-public-jobs",
-      "partner-recruitment",
-      "partner-workers",
-      "partner-finance",
-      "partner-profile",
-      "finance",
-      "salary-advances",
-      "leave-admin",
-      "work-report-management",
-      "attendance-report",
-      "worker-attendance-report",
-      "admin",
-      "worker-profile",
-      "worker-history",
-      "worker-account",
-      "worker-attendance",
-    ],
+    entriesForViewport("desktop", false).map((entry) => entry.id).sort(),
+    EXPECTED_WITHOUT_DIRECT_ENTRY,
   );
 });
 
-test("Mobile viewport theo feature flag, luôn giữ Dashboard và không có Pipeline Check", () => {
+test("Mobile viewport theo feature flag, luôn giữ Dashboard và ẩn 4 mục /direct-entry* khi flag off", () => {
   const mobile = entriesForViewport("mobile", true);
   assert.ok(!mobile.some((e) => e.id === "pipeline-check"));
   assert.ok(mobile.some((e) => e.id === "dashboard"));
   assert.ok(mobile.some((e) => e.id === "direct-entry"));
   assert.deepEqual(
-    entriesForViewport("mobile", false).map((entry) => entry.id),
-    [
-      "dashboard",
-      "work-reports",
-      "leave",
-      "recruitment-posts",
-      "bulletins",
-      "partner-public-jobs",
-      "partner-recruitment",
-      "partner-workers",
-      "partner-finance",
-      "partner-profile",
-      "finance",
-      "salary-advances",
-      "leave-admin",
-      "work-report-management",
-      "attendance-report",
-      "worker-attendance-report",
-      "admin",
-      "worker-profile",
-      "worker-history",
-      "worker-account",
-      "worker-attendance",
-    ],
+    entriesForViewport("mobile", false).map((entry) => entry.id).sort(),
+    EXPECTED_WITHOUT_DIRECT_ENTRY,
   );
 });
 
 test("feature flag Direct Entry chỉ mở với giá trị chính xác true", () => {
   assert.equal(isDirectEntryUiEnabled("true"), true);
-  const expectedWithoutDirectEntry = [
-    "dashboard",
-    "work-reports",
-    "leave",
-    "recruitment-posts",
-    "bulletins",
-    "partner-public-jobs",
-    "partner-recruitment",
-    "partner-workers",
-    "partner-finance",
-    "partner-profile",
-    "finance",
-    "salary-advances",
-    "leave-admin",
-    "work-report-management",
-    "attendance-report",
-    "worker-attendance-report",
-    "admin",
-    "worker-profile",
-    "worker-history",
-    "worker-account",
-    "worker-attendance",
-  ];
   for (const flag of [undefined, "", "false", "TRUE", "1", " true "]) {
     assert.equal(isDirectEntryUiEnabled(flag), false, String(flag));
-    assert.deepEqual(entriesForViewport("desktop", isDirectEntryUiEnabled(flag)).map((entry) => entry.id), expectedWithoutDirectEntry);
-    assert.deepEqual(entriesForViewport("mobile", isDirectEntryUiEnabled(flag)).map((entry) => entry.id), expectedWithoutDirectEntry);
+    assert.deepEqual(
+      entriesForViewport("desktop", isDirectEntryUiEnabled(flag)).map((entry) => entry.id).sort(),
+      EXPECTED_WITHOUT_DIRECT_ENTRY,
+    );
+    assert.deepEqual(
+      entriesForViewport("mobile", isDirectEntryUiEnabled(flag)).map((entry) => entry.id).sort(),
+      EXPECTED_WITHOUT_DIRECT_ENTRY,
+    );
   }
 });
 
 test("Direct Entry capability metadata biểu diễn 'một trong entry_own | entry_team | entry_admin'", () => {
-  // Capability lưu dưới dạng string union; Direct Entry chọn token rộng nhất
-  // (entry_admin) để biểu diễn "một trong ba". App Shell chưa filter;
-  // P3 sẽ đối chiếu session thật với cả ba token.
   const direct = CURRENT_NAV_ENTRIES.find((e) => e.id === "direct-entry");
   assert.ok(direct);
   assert.ok(
     ["entry_own", "entry_team", "entry_admin"].includes(direct?.capability ?? ""),
-    `capability phải là một trong entry_own | entry_team | entry_admin, got '${direct?.capability}'`
+    `capability phải là một trong entry_own | entry_team | entry_admin, got '${direct?.capability}'`,
   );
 });
 
 test("registry: mỗi entry có id ổn định, label, path, icon, status, capability, visibility", () => {
+  const validCapabilities = [
+    "any",
+    "owner",
+    "finance",
+    "vendor_finance",
+    "hrp",
+    "entry_own",
+    "entry_team",
+    "entry_admin",
+    "project_admin",
+    "worker_operations",
+    "change_requests",
+    "admin_area",
+    "admin_security",
+    "admin_permission_groups",
+    "catalog_admin_area",
+    "recruitment_location_catalog",
+    "vendor_catalog",
+    "worker_edit_history",
+    "recruitment_posts",
+    "bulletins",
+    "cccd_review",
+    "duplicate_cccd",
+    "attendance_report",
+    "attendance_config",
+    "worker_attendance_report",
+    "work_reports",
+    "work_report_management",
+    "work_report_assignments",
+    "work_report_reviews",
+    "work_report_analytics",
+    "work_report_templates",
+    "work_report_delegations",
+    "workforce_offboarding",
+    "leave",
+    "leave_approvals",
+    "attendance_explanations",
+    "leave_admin",
+    "salary_advances",
+    "partner_vendor",
+    "partner_collaborator",
+    "partner_portal",
+    "worker_portal",
+    "worker_attendance",
+  ];
   for (const entry of NAV_ENTRIES) {
     assert.ok(entry.id.length > 0, `entry phải có id hợp lệ (got '${entry.id}')`);
     assert.ok(entry.label.length > 0, `entry '${entry.id}' phải có label`);
     assert.ok(entry.path.startsWith("/"), `entry '${entry.id}' path phải bắt đầu bằng '/'`);
     assert.ok(
       typeof entry.icon === "function" || typeof entry.icon === "object",
-      `entry '${entry.id}' phải có icon component`
+      `entry '${entry.id}' phải có icon component`,
     );
     assert.ok(
       entry.status === "current" || entry.status === "planned",
-      `entry '${entry.id}' status không hợp lệ: ${entry.status}`
+      `entry '${entry.id}' status không hợp lệ: ${entry.status}`,
     );
     assert.ok(typeof entry.description === "string" && entry.description.length > 0);
-    assert.ok(typeof entry.capability === "string");
     assert.ok(
-      [
-        "any",
-        "owner",
-        "finance",
-        "hrp",
-        "entry_own",
-        "entry_team",
-        "entry_admin",
-        "project_admin",
-        "worker_operations",
-        "change_requests",
-        "admin_area",
-        "attendance_report",
-        "worker_attendance_report",
-        "work_reports",
-        "work_report_management",
-        "work_report_assignments",
-        "work_report_reviews",
-        "work_report_analytics",
-        "workforce_offboarding",
-        "leave",
-        "leave_admin",
-        "salary_advances",
-        "partner_vendor",
-        "partner_collaborator",
-        "partner_portal",
-        "worker_portal",
-        "worker_attendance",
-      ].includes(entry.capability),
-      `entry '${entry.id}' capability không hợp lệ: ${entry.capability}`
+      validCapabilities.includes(entry.capability),
+      `entry '${entry.id}' capability không hợp lệ: ${entry.capability}`,
     );
     assert.ok(typeof entry.visibility.desktop === "boolean");
     assert.ok(typeof entry.visibility.mobile === "boolean");
@@ -395,7 +467,7 @@ test("CURRENT_NAV_ENTRIES chỉ chứa status = 'current'", () => {
 
 test("entriesForViewport('desktop') trả về entry có visibility.desktop = true", () => {
   const desktop = entriesForViewport("desktop", true);
-  assert.ok(desktop.length > 0, "phải có ít nhất 1 entry cho desktop");
+  assert.ok(desktop.length > 0);
   for (const entry of desktop) {
     assert.equal(entry.visibility.desktop, true);
   }
@@ -403,36 +475,87 @@ test("entriesForViewport('desktop') trả về entry có visibility.desktop = tr
 
 test("entriesForViewport('mobile') trả về entry có visibility.mobile = true", () => {
   const mobile = entriesForViewport("mobile", true);
-  assert.ok(mobile.length > 0, "phải có ít nhất 1 entry cho mobile");
+  assert.ok(mobile.length > 0);
   for (const entry of mobile) {
     assert.equal(entry.visibility.mobile, true);
   }
 });
 
-test("findEntryByPath('/dashboard') trả về dashboard entry", () => {
-  const entry = findEntryByPath("/dashboard");
-  assert.ok(entry);
-  assert.equal(entry?.id, "dashboard");
-});
-
-test("findEntryByPath('/direct-entry') trả về direct-entry entry", () => {
-  const entry = findEntryByPath("/direct-entry");
-  assert.ok(entry);
-  assert.equal(entry?.id, "direct-entry");
-});
-
-test("findEntryByPath('/work-reports') tách biệt 2 trang cá nhân với 5 nhánh quản lý báo cáo", () => {
+test("findEntryByPath & findActiveNavEntry hỗ trợ query params, matchPaths và prefix dài nhất", () => {
+  assert.equal(findEntryByPath("/dashboard")?.id, "dashboard");
+  assert.equal(findEntryByPath("/dashboard", new URLSearchParams("tab=general"))?.id, "dashboard");
+  assert.equal(findEntryByPath("/dashboard", new URLSearchParams("tab=team"))?.id, "dashboard");
+  assert.equal(findEntryByPath("/dashboard?tab=cccd-review")?.id, "cccd-review");
+  assert.equal(findEntryByPath("/dashboard", new URLSearchParams("tab=cccd-review"))?.id, "cccd-review");
+  assert.equal(findEntryByPath("/dashboard?tab=duplicate-cccd")?.id, "duplicate-cccd");
+  assert.equal(findEntryByPath("/dashboard?tab=offboarding")?.id, "workforce-offboarding");
+  assert.equal(findEntryByPath("/workforce/offboarding")?.id, "workforce-offboarding");
+  assert.equal(findEntryByPath("/direct-entry")?.id, "direct-entry");
+  assert.equal(findEntryByPath("/direct-entry/workers")?.id, "worker-operations");
+  assert.equal(findEntryByPath("/direct-entry/change-requests")?.id, "change-requests");
+  assert.equal(findEntryByPath("/direct-entry/projects")?.id, "project-operations");
   assert.equal(findEntryByPath("/work-reports")?.id, "work-reports");
   assert.equal(findEntryByPath("/work-reports/my-reports")?.id, "work-reports");
-  assert.equal(findEntryByPath("/work-reports/assignments")?.id, "work-report-management");
-  assert.equal(findEntryByPath("/work-reports/assignments/detail")?.id, "work-report-management");
-  assert.equal(findEntryByPath("/work-reports/reviews")?.id, "work-report-management");
-  assert.equal(findEntryByPath("/work-reports/reviews/obligation-1")?.id, "work-report-management");
-  assert.equal(findEntryByPath("/work-reports/analytics")?.id, "work-report-management");
-  assert.equal(findEntryByPath("/work-reports/analytics/detail")?.id, "work-report-management");
-  assert.equal(findEntryByPath("/work-reports/templates")?.id, "work-report-management");
-  assert.equal(findEntryByPath("/work-reports/delegations")?.id, "work-report-management");
+  assert.equal(findEntryByPath("/work-reports/assignments")?.id, "work-report-assignments");
+  assert.equal(findEntryByPath("/work-reports/assignments", "tab=groups")?.id, "work-report-assignments");
+  assert.equal(findEntryByPath("/work-reports/assignments/detail")?.id, "work-report-assignments");
+  assert.equal(findEntryByPath("/work-reports/reviews")?.id, "work-report-reviews");
+  assert.equal(findEntryByPath("/work-reports/reviews/obligation-1")?.id, "work-report-reviews");
+  assert.equal(findEntryByPath("/work-reports/analytics")?.id, "work-report-analytics");
+  assert.equal(findEntryByPath("/work-reports/analytics", "tab=submissions")?.id, "work-report-analytics");
+  assert.equal(findEntryByPath("/work-reports/templates")?.id, "work-report-templates");
+  assert.equal(findEntryByPath("/work-reports/delegations")?.id, "work-report-delegations");
   assert.equal(findEntryByPath("/leave")?.id, "leave");
+  assert.equal(findEntryByPath("/leave", new URLSearchParams("tab=personal"))?.id, "leave");
+  assert.equal(findEntryByPath("/leave?tab=approvals")?.id, "leave-approvals");
+  assert.equal(findEntryByPath("/leave", new URLSearchParams("tab=approvals"))?.id, "leave-approvals");
+  assert.equal(findEntryByPath("/leave?tab=explanations")?.id, "attendance-explanations");
+  assert.equal(findEntryByPath("/leave", new URLSearchParams("tab=explanations"))?.id, "attendance-explanations");
+  assert.equal(findEntryByPath("/leave/admin")?.id, "leave-admin");
+  assert.equal(findEntryByPath("/admin/attendance")?.id, "attendance-report");
+  assert.equal(findEntryByPath("/admin/attendance/config")?.id, "attendance-config");
+  assert.equal(findEntryByPath("/attendance/workers")?.id, "worker-attendance-report");
+  assert.equal(findEntryByPath("/admin/worker-edit-history")?.id, "worker-edit-history");
+  assert.equal(findEntryByPath("/admin/catalog/personnel")?.id, "catalog-personnel");
+  assert.equal(findEntryByPath("/admin/catalog/teams")?.id, "catalog-teams");
+  assert.equal(findEntryByPath("/admin/catalog/labor-types")?.id, "catalog-labor-types");
+  assert.equal(findEntryByPath("/admin/catalog/provinces")?.id, "catalog-provinces");
+  assert.equal(findEntryByPath("/admin/catalog/industrial-parks")?.id, "catalog-industrial-parks");
+  assert.equal(findEntryByPath("/admin/catalog/project-team-scopes")?.id, "catalog-project-team-scopes");
+  assert.equal(findEntryByPath("/admin/catalog/vendors")?.id, "catalog-vendors");
+  assert.equal(findEntryByPath("/admin/catalog/collaborators")?.id, "catalog-collaborators");
+  assert.equal(findEntryByPath("/admin/organization/persons")?.id, "admin-users");
+  assert.equal(findEntryByPath("/admin/organization/persons/40000000-0000-4000-8000-000000000009")?.id, "admin-users");
+  assert.equal(findEntryByPath("/admin/access/accounts")?.id, "admin-users");
+  assert.equal(findEntryByPath("/admin/access/groups")?.id, "admin-permission-groups");
+  assert.equal(findEntryByPath("/admin/access/effective")?.id, "admin-permission-groups");
+  assert.equal(findEntryByPath("/admin/departments")?.id, "admin-departments");
+  assert.equal(findEntryByPath("/admin/departments/40000000-0000-4000-8000-000000000003")?.id, "admin-departments");
+  assert.equal(
+    findEntryByPath("/admin/departments/40000000-0000-4000-8000-000000000003?view=teams")?.id,
+    "admin-departments",
+  );
+  assert.equal(
+    findEntryByPath("/admin/departments/40000000-0000-4000-8000-000000000003?view=teams&from=catalog-teams")?.id,
+    "catalog-teams",
+  );
+  assert.equal(
+    findEntryByPath(
+      "/admin/departments/40000000-0000-4000-8000-000000000003",
+      new URLSearchParams("view=teams&from=catalog-teams"),
+    )?.id,
+    "catalog-teams",
+  );
+  assert.equal(
+    findEntryByPath("/admin/departments", new URLSearchParams("from=catalog-teams"))?.id,
+    "admin-departments",
+    "base /admin/departments without child segment remains admin-departments",
+  );
+  assert.equal(
+    findEntryByPath("/dashboard/sub?tab=cccd-review")?.id,
+    "dashboard",
+    "exact query paths remain strict on /dashboard",
+  );
   assert.equal(findEntryByPath("/salary-advances")?.id, "salary-advances");
   assert.equal(findEntryByPath("/recruitment-posts")?.id, "recruitment-posts");
   assert.equal(findEntryByPath("/bulletins")?.id, "bulletins");
@@ -441,50 +564,39 @@ test("findEntryByPath('/work-reports') tách biệt 2 trang cá nhân với 5 nh
   assert.equal(findEntryByPath("/partner/finance")?.id, "partner-finance");
   assert.equal(findEntryByPath("/partner/profile")?.id, "partner-profile");
   assert.equal(findEntryByPath("/partner/change-password")?.id, "partner-profile");
-  assert.equal(findEntryByPath("/admin/attendance")?.id, "attendance-report");
-  assert.equal(findEntryByPath("/attendance/workers")?.id, "worker-attendance-report");
-  assert.equal(findEntryByPath("/admin/catalog/personnel")?.id, "admin");
   assert.equal(findEntryByPath("/worker/profile")?.id, "worker-profile");
   assert.equal(findEntryByPath("/worker/history")?.id, "worker-history");
   assert.equal(findEntryByPath("/worker/account")?.id, "worker-account");
   assert.equal(findEntryByPath("/worker/attendance")?.id, "worker-attendance");
+
+  const visibleSubset = [
+    { id: "dashboard" },
+    { id: "cccd-review" },
+    { id: "leave" },
+  ];
+  assert.equal(
+    findActiveNavEntry("/dashboard", visibleSubset, new URLSearchParams("tab=cccd-review"))?.id,
+    "cccd-review",
+  );
+  assert.equal(
+    findActiveNavEntry("/leave", visibleSubset, new URLSearchParams("tab=approvals")),
+    undefined,
+    "hidden leave-approvals must not fall back to leave",
+  );
 });
 
-test("findEntryByPath('/pipeline-check') trả về undefined (đã retired khỏi navbar)", () => {
-  // Pipeline Check redirect ở page-level, không còn trong registry.
-  const entry = findEntryByPath("/pipeline-check");
-  assert.equal(entry, undefined);
-});
-
-test("findEntryByPath trả về undefined cho path không đăng ký (vd. landing '/')", () => {
-  const entry = findEntryByPath("/");
-  assert.equal(entry, undefined);
+test("findEntryByPath('/pipeline-check') và '/' trả về undefined", () => {
+  assert.equal(findEntryByPath("/pipeline-check"), undefined);
+  assert.equal(findEntryByPath("/"), undefined);
 });
 
 test("registry: KHÔNG có chuỗi 'Google Sheets' hay 'n8n' trong description của entry current", () => {
-  // Bảo đảm navbar hiện hành không còn nhắc tới Google Sheets → n8n.
   for (const entry of CURRENT_NAV_ENTRIES) {
-    assert.ok(
-      !/Google Sheets/i.test(entry.description),
-      `entry '${entry.id}' description còn chứa 'Google Sheets'`
-    );
-    assert.ok(
-      !/\bn8n\b/i.test(entry.description),
-      `entry '${entry.id}' description còn chứa 'n8n'`
-    );
+    assert.ok(!/Google Sheets/i.test(entry.description));
+    assert.ok(!/\bn8n\b/i.test(entry.description));
   }
 });
 
 // ===== P3-W06A R2 — Side-effect registration into full `pnpm test` =====
-// Registry capability + request-scoped actor resolver tests chạy targeted
-// nhưng chưa được đăng ký vào `pnpm test` đầy đủ. Import side-effect
-// một chiều từ `registry.test.mjs` để cả hai suite chạy qua
-// `test:app-nav-02a` (và do đó chạy qua `pnpm test`).
-//
-// Điều kiện an toàn (P3-W06A R2):
-// - `registry-capability.test.mjs` và `resolve-nav-actor.test.mjs` KHÔNG
-//   import ngược `registry.test.mjs` (một chiều).
-// - Cả hai chỉ phụ thuộc module `.ts` độc lập, không tạo circular.
-// - Không thay đổi `package.json` / `pnpm-lock.yaml`.
 import "./registry-capability.test.mjs";
 import "./resolve-nav-actor.test.mjs";

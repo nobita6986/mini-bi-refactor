@@ -401,8 +401,8 @@ describe("Phase 3 — Recruitment Posts UI & Architecture Gate", () => {
       /entry\.id !== "recruitment-posts" \|\| vendorFinanceEnabled/,
     );
 
-    assert.match(desktopNavSrc, /"recruitment-posts": ClipboardList/);
-    assert.match(mobileNavSrc, /"recruitment-posts": ClipboardList/);
+    assert.match(desktopNavSrc, /"recruitment-posts": ListChecks/);
+    assert.match(mobileNavSrc, /"recruitment-posts": ListChecks/);
   });
 
   it("renders RecruitmentPostCard with all 10 BOD summary items, export button, and creator display name as manager contact", () => {
@@ -2661,7 +2661,7 @@ describe("Phase 3 — Recruitment Posts UI & Architecture Gate", () => {
       "src/components/app-shell/application-notifications-control.tsx",
     );
     assert.match(bellSrc, /from "lucide-react"/);
-    assert.match(bellSrc, /Bell/);
+    assert.match(bellSrc, /FileText/);
     assert.match(bellSrc, /DropdownMenu/);
     assert.match(bellSrc, /\/api\/recruitment-posts\/applications\/notifications/);
     assert.match(bellSrc, /cache:\s*"no-store"/);

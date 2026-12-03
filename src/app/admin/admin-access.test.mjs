@@ -9,6 +9,7 @@ import {
   decidePersonnelCatalogPageAccess,
   decideRecruitmentLocationCatalogPageAccess,
   decideVendorCatalogPageAccess,
+  resolveAdminLandingPath,
 } from "../../lib/auth/direct-entry-page-access.ts";
 
 function actor(capabilities, scopes = [{ kind: "all", reference: "all" }]) {
@@ -58,8 +59,11 @@ test("both Admin URL surfaces resolve actor server-side and use explicit access 
   assert.match(layout, /resolveActorForRequest\(\)/);
   assert.match(layout, /resolveNavActorForAppShell\(\{\s*directEntryEnabled,\s*adminNavigationEnabled:\s*true,?\s*\}\)/);
   assert.match(layout, /decideAdminAreaAccess/);
-  assert.match(layout, /mx-auto w-full max-w-7xl px-4 py-6 sm:px-6/);
-  assert.doesNotMatch(layout, /max-w-6xl/);
+  assert.match(layout, /resolveSafeAdminLoginNext\(headerStore\.get\("x-hrp-request-path"\)\)/);
+  assert.match(layout, /<Suspense fallback=\{null\}>\s*<AdminBreadcrumb \/>\s*<\/Suspense>/);
+  assert.match(layout, /data-bi-page-frame="true"/);
+  assert.match(layout, /mx-auto w-full max-w-\[1440px\] px-4 py-4 sm:px-6 sm:py-6/);
+  assert.doesNotMatch(layout, /max-w-6xl|max-w-7xl/);
   assert.match(adminPage, /resolveActorForRequest\(\)/);
   assert.match(adminPage, /decideAdminAreaAccess/);
   assert.match(personnelPage, /resolveActorForRequest\(\)/);
@@ -160,4 +164,40 @@ test("/admin/catalog/provinces and /admin/catalog/industrial-parks allow Full Ad
   assert.match(provincesPage, /decideRecruitmentLocationCatalogPageAccess\(\{ actor \}\)/);
   assert.match(parksPage, /resolveActorForRequest\(\)/);
   assert.match(parksPage, /decideRecruitmentLocationCatalogPageAccess\(\{ actor \}\)/);
+});
+
+test("resolveAdminLandingPath and decideAdminAreaAccess cover every /admin persona without redirect loops", () => {
+  const full = actor(["entry_admin", "recruiter_master_manage", "team_master_manage"]);
+  const catalogOnly = actor(["catalog_master_manage"]);
+  const vendorProvisioner = actor(["vendor_account_provision"]);
+  const bodReporting = actor(["report_analytics_view", "report_view"]);
+  const bodPrivileged = actor(["entry_privileged_edit"]);
+  const historyOnly = {
+    ok: true,
+    actor: {
+      ...actor(["worker_edit_history_view"]).actor,
+      effective_grants: [
+        {
+          capability: "worker_edit_history_view",
+          scope_kind: "ALL",
+          scope_id: null,
+          source_type: "ROLE_BUNDLE",
+          source_id: "00000000-0000-4000-8000-000000000001",
+        },
+      ],
+    },
+  };
+
+  assert.equal(decideAdminAreaAccess({ actor: full }), "ALLOW");
+  assert.equal(resolveAdminLandingPath(full), "/admin/organization/persons");
+  assert.equal(decideAdminAreaAccess({ actor: catalogOnly }), "ALLOW");
+  assert.equal(resolveAdminLandingPath(catalogOnly), "/admin/catalog/personnel");
+  assert.equal(decideAdminAreaAccess({ actor: vendorProvisioner }), "ALLOW");
+  assert.equal(resolveAdminLandingPath(vendorProvisioner), "/admin/catalog/vendors");
+  assert.equal(decideAdminAreaAccess({ actor: bodReporting }), "ALLOW");
+  assert.equal(resolveAdminLandingPath(bodReporting), "/admin/attendance");
+  assert.equal(decideAdminAreaAccess({ actor: bodPrivileged }), "ALLOW");
+  assert.equal(resolveAdminLandingPath(bodPrivileged), "/admin/attendance");
+  assert.equal(decideAdminAreaAccess({ actor: historyOnly }), "ALLOW");
+  assert.equal(resolveAdminLandingPath(historyOnly), "/admin/worker-edit-history");
 });

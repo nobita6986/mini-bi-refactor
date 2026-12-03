@@ -332,7 +332,8 @@ export function ChangeRequestsWorkspace({
 
   return (
     <main
-      className="mx-auto flex w-full max-w-7xl flex-col gap-4 px-3.5 py-4 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:gap-5 sm:px-6 sm:py-6 lg:px-8 overflow-x-clip"
+      data-bi-page-frame="true"
+      className="mx-auto flex w-full max-w-[1440px] flex-col gap-4 px-4 py-4 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:gap-5 sm:px-6 sm:py-6 overflow-x-clip"
       data-testid="change-requests-workspace"
     >
       <PageHeader

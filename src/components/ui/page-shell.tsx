@@ -2,6 +2,9 @@ import type { ReactNode } from "react";
 
 import { cn } from "@/lib/utils";
 
+export const BI_CONTENT_FRAME_CLASS =
+  "mx-auto w-full max-w-[1440px] px-4 py-4 sm:px-6 sm:py-6";
+
 export function PageShell({
   children,
   className,
@@ -17,10 +20,11 @@ export function PageShell({
     <div
       data-testid={dataTestId}
       data-ui-page-shell="true"
+      data-bi-page-frame="true"
       data-ui-panel-motion="true"
       className={cn(
         "mx-auto flex w-full flex-col gap-4 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:gap-5 overflow-x-clip",
-        !hasCustomMaxWidth && "max-w-7xl",
+        !hasCustomMaxWidth && "max-w-[1440px]",
         !hasCustomPadding && "px-4 py-4 sm:px-6 sm:py-6",
         className,
       )}

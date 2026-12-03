@@ -115,11 +115,8 @@ describe("UIUX S2-03 — Tab Panel, Drawer, Dialog & Sheet Motion", () => {
   it("applies panel motion to authorized dashboard tab panels while keeping unauthorized panels out of DOM", () => {
     const tabsSrc = readRel("src/components/dashboard/bod-dashboard-tabs.tsx");
     for (const panelId of [
-      "bod-panel-general",
       "bod-panel-deep",
       "bod-panel-team",
-      "bod-panel-duplicate-cccd",
-      "bod-panel-offboarding",
     ]) {
       assert.match(
         tabsSrc,
@@ -127,6 +124,8 @@ describe("UIUX S2-03 — Tab Panel, Drawer, Dialog & Sheet Motion", () => {
         `${panelId} must have data-ui-panel-motion="true"`,
       );
     }
+    assert.match(tabsSrc, /id="bod-panel-general"[\s\S]*?data-ui-panel-motion="true"/);
+    assert.match(tabsSrc, /id=\{`bod-panel-\$\{activeTab\}`\}[^>]*data-ui-panel-motion="true"/);
 
     // Conditional branches ensure only one authorized panel renders in DOM at a time
     assert.match(tabsSrc, /activeTab === "deep" && primaryTabLabel === undefined/);

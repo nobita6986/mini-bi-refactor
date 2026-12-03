@@ -328,7 +328,7 @@ test("W06: page boundary cung flag + actor resolver nhu /direct-entry", () => {
 test("W06: nav entry 'worker-operations' duoc dang ky trong registry hien co", () => {
   assert.match(registry, /id: "worker-operations"/);
   assert.match(registry, /path: "\/direct-entry\/workers"/);
-  assert.match(registry, /label: "Người lao động"/);
+  assert.match(registry, /label: "Danh sách NLĐ"/);
 });
 
 test("W06-R1: Worker Operations stays a directory and does not embed the Direct Entry editor", () => {

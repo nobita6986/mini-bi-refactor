@@ -121,6 +121,8 @@ function makeNavActor({
   hasVendorFinanceRecordAccess = false,
   hasVendorFinanceReconcileAccess = false,
   hasLeaveManagementAccess = false,
+  hasLeaveApprovalAccess = false,
+  pendingLeaveApprovalCount = 0,
   hasLeaveAdminAccess = false,
   hasSalaryAdvanceAccess = false,
   hasAttendanceDepartmentHeadAccess = false,
@@ -137,6 +139,8 @@ function makeNavActor({
     hasVendorFinanceRecordAccess,
     hasVendorFinanceReconcileAccess,
     hasLeaveManagementAccess,
+    hasLeaveApprovalAccess,
+    pendingLeaveApprovalCount,
     hasLeaveAdminAccess,
     hasSalaryAdvanceAccess,
     hasAttendanceDepartmentHeadAccess,
@@ -167,7 +171,14 @@ function makeFullActorResolution({
   };
 }
 
-const WORK_REPORTS_NAV_ENTRY_IDS = new Set(["work-reports", "work-report-management"]);
+const WORK_REPORTS_NAV_ENTRY_IDS = new Set([
+  "work-reports",
+  "work-report-assignments",
+  "work-report-reviews",
+  "work-report-analytics",
+  "work-report-templates",
+  "work-report-delegations",
+]);
 
 function simulateAppShellMenu({
   actor,
@@ -178,10 +189,15 @@ function simulateAppShellMenu({
 }) {
   const isFeatureEnabled = (entry) =>
     (!WORK_REPORTS_NAV_ENTRY_IDS.has(entry.id) || workReportsEnabled) &&
-    (entry.id !== "finance" || directEntryApiEnabled) &&
-    ((entry.id !== "leave" && entry.id !== "leave-admin") || directEntryApiEnabled) &&
+    ((entry.id !== "finance" && entry.id !== "finance-reports") || directEntryApiEnabled) &&
+    ((entry.id !== "leave" &&
+      entry.id !== "leave-approvals" &&
+      entry.id !== "attendance-explanations" &&
+      entry.id !== "leave-admin") ||
+      directEntryApiEnabled) &&
     (entry.id !== "salary-advances" || directEntryApiEnabled) &&
     (entry.id !== "recruitment-posts" || directEntryApiEnabled) &&
+    (entry.id !== "workforce-offboarding" || directEntryApiEnabled) &&
     (entry.id !== "bulletins" || directEntryApiEnabled);
 
   const filtered = filterEntriesForActor({
@@ -204,7 +220,7 @@ function simulateAppShellMenu({
 // 1. F1 & F2 — Nhóm Tài chính + Sửa 2 link phòng kế toán hardcode
 // =========================================================================
 
-test("F1: 4 top-level groups order Tổng quan → Công việc của tôi → Tài chính → Quản trị; PM salary-only vs Accountant vendor-only vs neither", () => {
+test("F1: 6 top-level items order Tổng quan → Tuyển dụng → Chấm công & Nghỉ phép → Công việc → Tài chính → Quản trị; PM salary-only vs Accountant vendor-only vs neither", () => {
   const fullAdmin = makeNavActor({
     capabilities: ["entry_admin", "recruiter_master_manage", "team_master_manage"],
     scopes: [{ kind: "all" }],
@@ -220,13 +236,20 @@ test("F1: 4 top-level groups order Tổng quan → Công việc của tôi → T
     const grouped = groupNavEntries(items);
     assert.deepEqual(
       grouped.map((n) => (n.type === "entry" ? n.entry.label : `group:${n.label}`)),
-      ["Tổng quan", "group:Công việc của tôi", "group:Tài chính", "group:Quản trị"],
+      [
+        "Tổng quan",
+        "group:Tuyển dụng",
+        "group:Chấm công & Nghỉ phép",
+        "group:Công việc",
+        "group:Tài chính",
+        "group:Quản trị",
+      ],
       viewport,
     );
-    const myWorkGroup = grouped.find((n) => n.type === "group" && n.id === "my-work");
-    assert.ok(myWorkGroup && myWorkGroup.type === "group");
+    const workGroup = grouped.find((n) => n.type === "group" && n.id === "work");
+    assert.ok(workGroup && workGroup.type === "group");
     assert.equal(
-      myWorkGroup.entries.some((e) => e.id === "bulletins" && e.path === "/bulletins"),
+      workGroup.entries.some((e) => e.id === "bulletins" && e.path === "/bulletins"),
       true,
       viewport,
     );
@@ -235,13 +258,14 @@ test("F1: 4 top-level groups order Tổng quan → Công việc của tôi → T
     assert.deepEqual(
       financeGroup.entries.map((e) => ({ id: e.id, label: e.label, path: e.path })),
       [
-        { id: "finance", label: "Công nợ đối tác", path: "/finance" },
+        { id: "finance", label: "Công nợ đối tác", path: "/finance/vendors" },
+        { id: "finance-reports", label: "Báo cáo công nợ", path: "/finance/reports" },
         { id: "salary-advances", label: "Ứng lương", path: "/salary-advances" },
       ],
     );
-    // Ensure NO grants/source IDs/PII leak onto client NavMenuEntry objects
     for (const item of items) {
-      assert.deepEqual(Object.keys(item).sort(), ["group", "id", "label", "path"]);
+      const allowedKeys = new Set(["group", "id", "label", "path", "subGroup", "badgeCount"]);
+      assert.ok(Object.keys(item).every((key) => allowedKeys.has(key)));
     }
   }
 
@@ -252,12 +276,12 @@ test("F1: 4 top-level groups order Tổng quan → Công việc của tôi → T
   assert.ok(pmFinance && pmFinance.type === "group");
   assert.deepEqual(pmFinance.entries.map((e) => e.id), ["salary-advances"]);
 
-  // Accountant with ONLY Vendor Finance access sees Tài chính group with ONLY Công nợ đối tác
+  // Accountant with ONLY Vendor Finance access sees Tài chính group with Công nợ đối tác + Báo cáo công nợ
   const accountantVendorOnly = makeNavActor({ hasVendorFinanceAccess: true });
   const accGrouped = groupNavEntries(simulateAppShellMenu({ actor: accountantVendorOnly }));
   const accFinance = accGrouped.find((n) => n.type === "group" && n.id === "finance");
   assert.ok(accFinance && accFinance.type === "group");
-  assert.deepEqual(accFinance.entries.map((e) => e.id), ["finance"]);
+  assert.deepEqual(accFinance.entries.map((e) => e.id), ["finance", "finance-reports"]);
 
   // Staff with NEITHER hides Tài chính group completely
   const plainStaff = makeNavActor({ hasLeaveManagementAccess: true });
@@ -277,7 +301,24 @@ test("F1: 4 top-level groups order Tổng quan → Công việc của tôi → T
   });
   assert.deepEqual(
     flagsOffItems.map((e) => e.id),
-    ["dashboard", "attendance-report", "admin"],
+    [
+      "dashboard",
+      "cccd-review",
+      "duplicate-cccd",
+      "catalog-personnel",
+      "catalog-teams",
+      "catalog-labor-types",
+      "catalog-provinces",
+      "catalog-industrial-parks",
+      "catalog-project-team-scopes",
+      "catalog-vendors",
+      "catalog-collaborators",
+      "attendance-report",
+      "attendance-config",
+      "admin-users",
+      "admin-permission-groups",
+      "admin-departments",
+    ],
   );
 });
 
@@ -315,7 +356,7 @@ test("W1: resolveWorkReportManagementPath follows exact 5-step priority order in
   const delegatedAssignOnly = makeNavActor({ hasWorkReportAssignmentAccess: true });
   assert.equal(resolveWorkReportManagementPath(delegatedAssignOnly), "/work-reports/assignments");
   assert.equal(
-    simulateAppShellMenu({ actor: delegatedAssignOnly }).find((e) => e.id === "work-report-management")?.path,
+    simulateAppShellMenu({ actor: delegatedAssignOnly }).find((e) => e.id === "work-report-assignments")?.path,
     "/work-reports/assignments",
   );
 
@@ -333,7 +374,7 @@ test("W1: resolveWorkReportManagementPath follows exact 5-step priority order in
   });
   assert.equal(resolveWorkReportManagementPath(delegatedReviewOnly), "/work-reports/reviews");
   assert.equal(
-    simulateAppShellMenu({ actor: delegatedReviewOnly }).find((e) => e.id === "work-report-management")?.path,
+    simulateAppShellMenu({ actor: delegatedReviewOnly }).find((e) => e.id === "work-report-reviews")?.path,
     "/work-reports/reviews",
   );
 
@@ -353,7 +394,7 @@ test("W1: resolveWorkReportManagementPath follows exact 5-step priority order in
   });
   assert.equal(resolveWorkReportManagementPath(viewOnly), "/work-reports/analytics");
   assert.equal(
-    simulateAppShellMenu({ actor: viewOnly }).find((e) => e.id === "work-report-management")?.path,
+    simulateAppShellMenu({ actor: viewOnly }).find((e) => e.id === "work-report-analytics")?.path,
     "/work-reports/analytics",
   );
   // Own-only report_view must remain denied (matching SQL guard)
@@ -484,7 +525,7 @@ test("W1 runtime isolation: view-only on /work-reports/analytics mounts ONLY Rea
 // 3. A1 & A2 — Shared active matcher across DesktopNav, MobileNav & ActivePageLabel
 // =========================================================================
 
-test("A1/A2: findActiveNavEntry prevents shorter-prefix false highlights & hidden label leaks across all branches", () => {
+test("A1/A2: findActiveNavEntry prevents shorter-prefix false highlights & hidden label leaks across all branches and query params", () => {
   const recruiterItems = simulateAppShellMenu({
     actor: makeNavActor({
       capabilities: ["entry_own"],
@@ -494,7 +535,7 @@ test("A1/A2: findActiveNavEntry prevents shorter-prefix false highlights & hidde
     }),
   });
 
-  // Recruiter has direct-entry & work-reports, NOT project-operations, change-requests, or work-report-management
+  // Recruiter has direct-entry & work-reports, NOT project-operations or work-report-* management items
   assert.equal(findActiveNavEntry("/direct-entry", recruiterItems)?.id, "direct-entry");
   assert.equal(
     findActiveNavEntry("/direct-entry/projects", recruiterItems),
@@ -520,11 +561,27 @@ test("A1/A2: findActiveNavEntry prevents shorter-prefix false highlights & hidde
     assert.equal(
       findActiveNavEntry(mgmtPath, recruiterItems),
       undefined,
-      `${mgmtPath} must NOT falsely highlight Báo cáo của tôi when Quản lý báo cáo is hidden`,
+      `${mgmtPath} must NOT falsely highlight Báo cáo của tôi when work-report management entries are hidden`,
     );
   }
 
-  // Catalog-only admin has /admin, NOT /admin/attendance
+  // Query-matched entry beats base pathname entry (/dashboard?tab=cccd-review -> Rà soát hồ sơ NLĐ, NOT Tổng quan)
+  assert.equal(findActiveNavEntry("/dashboard", recruiterItems)?.id, "dashboard");
+  assert.equal(
+    findActiveNavEntry("/dashboard", recruiterItems, new URLSearchParams("tab=cccd-review"))?.id,
+    "cccd-review",
+  );
+  assert.equal(
+    findActiveNavEntry("/dashboard", recruiterItems, new URLSearchParams("tab=duplicate-cccd"))?.id,
+    "duplicate-cccd",
+  );
+  assert.equal(
+    findActiveNavEntry("/dashboard", recruiterItems, new URLSearchParams("tab=offboarding")),
+    undefined,
+    "Hidden workforce-offboarding must NOT fall back to Tổng quan",
+  );
+
+  // Catalog-only admin has catalog-personnel, NOT attendance-report or admin-users
   const catalogItems = simulateAppShellMenu({
     actor: makeNavActor({
       capabilities: ["catalog_master_manage"],
@@ -532,14 +589,13 @@ test("A1/A2: findActiveNavEntry prevents shorter-prefix false highlights & hidde
       effective_grants: [makeGrant("catalog_master_manage", "ALL")],
     }),
   });
-  assert.equal(findActiveNavEntry("/admin/catalog/personnel", catalogItems)?.id, "admin");
+  assert.equal(findActiveNavEntry("/admin/catalog/personnel", catalogItems)?.id, "catalog-personnel");
   assert.equal(
     findActiveNavEntry("/admin/attendance", catalogItems),
     undefined,
-    "Shorter prefix /admin must NOT highlight when attendance-report is hidden",
   );
 
-  // Review-only actor (default path = /work-reports/reviews) highlights Quản lý báo cáo on ALL 5 management branches
+  // Review-only actor highlights ONLY work-report-reviews, not assignments/templates
   const reviewOnlyItems = simulateAppShellMenu({
     actor: makeNavActor({
       capabilities: ["report_review"],
@@ -547,37 +603,37 @@ test("A1/A2: findActiveNavEntry prevents shorter-prefix false highlights & hidde
       effective_grants: [makeGrant("report_review", "ALL")],
     }),
   });
-  for (const mgmtPath of [
-    "/work-reports/assignments",
-    "/work-reports/reviews",
-    "/work-reports/analytics",
-    "/work-reports/templates",
-    "/work-reports/delegations",
-  ]) {
-    const matched = findActiveNavEntry(mgmtPath, reviewOnlyItems);
-    assert.equal(matched?.id, "work-report-management", mgmtPath);
-    assert.equal(matched?.label, "Quản lý báo cáo", mgmtPath);
-  }
+  assert.equal(findActiveNavEntry("/work-reports/reviews", reviewOnlyItems)?.id, "work-report-reviews");
+  assert.equal(findActiveNavEntry("/work-reports/reviews/obl-123", reviewOnlyItems)?.id, "work-report-reviews");
+  assert.equal(findActiveNavEntry("/work-reports/assignments", reviewOnlyItems), undefined);
 
   // Unauthenticated (dashboard-only) NEVER leaks hidden labels
   const anonItems = simulateAppShellMenu({ actor: null });
-  for (const hiddenPath of ["/admin", "/finance", "/work-reports", "/direct-entry/projects"]) {
+  for (const hiddenPath of ["/admin", "/finance", "/work-reports", "/direct-entry/projects", "/dashboard?tab=cccd-review"]) {
     assert.equal(findActiveNavEntry(hiddenPath, anonItems), undefined, hiddenPath);
   }
   assert.equal(findActiveNavEntry("/dashboard", anonItems)?.id, "dashboard");
 });
 
-test("A2 runtime: ActivePageLabel renders sr-only label ONLY when canonical owner is in filtered visible items", () => {
+test("A2 runtime: ActivePageLabel renders sr-only label ONLY when canonical owner is in filtered visible items (including query routes)", () => {
   let mockedPathname = "/work-reports/templates";
+  let mockedSearch = "";
   const { ActivePageLabel } = loadTsxModule("src/components/app-shell/active-page-label.tsx", {
-    "next/navigation": { usePathname: () => mockedPathname },
+    "next/navigation": {
+      usePathname: () => mockedPathname,
+      useSearchParams: () => new URLSearchParams(mockedSearch),
+    },
     "@/lib/navigation/registry": { findActiveNavEntry },
   });
 
-  const staffOnlyItems = [{ id: "dashboard", label: "Tổng quan" }, { id: "work-reports", label: "Báo cáo của tôi" }];
-  const mgmtItems = [...staffOnlyItems, { id: "work-report-management", label: "Quản lý báo cáo" }];
+  const staffOnlyItems = [
+    { id: "dashboard", label: "Tổng quan" },
+    { id: "work-reports", label: "Báo cáo của tôi" },
+    { id: "cccd-review", label: "Rà soát hồ sơ NLĐ" },
+  ];
+  const mgmtItems = [...staffOnlyItems, { id: "work-report-templates", label: "Mẫu báo cáo" }];
 
-  // Hidden owner -> renders empty string (does NOT leak "Quản lý báo cáo" or misread "Báo cáo của tôi")
+  // Hidden owner -> renders empty string (does NOT leak "Mẫu báo cáo" or misread "Báo cáo của tôi")
   assert.equal(
     renderToStaticMarkup(React.createElement(ActivePageLabel, { items: staffOnlyItems })),
     "",
@@ -586,15 +642,24 @@ test("A2 runtime: ActivePageLabel renders sr-only label ONLY when canonical owne
   // Visible owner -> renders exact sr-only label
   assert.equal(
     renderToStaticMarkup(React.createElement(ActivePageLabel, { items: mgmtItems })),
-    '<p class="sr-only">Đang ở trang: Quản lý báo cáo</p>',
+    '<p class="sr-only">Đang ở trang: Mẫu báo cáo</p>',
+  );
+
+  // Query-matched route /dashboard?tab=cccd-review -> announces Rà soát hồ sơ NLĐ (not Tổng quan)
+  mockedPathname = "/dashboard";
+  mockedSearch = "tab=cccd-review";
+  assert.equal(
+    renderToStaticMarkup(React.createElement(ActivePageLabel, { items: staffOnlyItems })),
+    '<p class="sr-only">Đang ở trang: Rà soát hồ sơ NLĐ</p>',
   );
 
   // Hidden change-requests on Recruiter with direct-entry -> renders empty string
   mockedPathname = "/direct-entry/change-requests";
+  mockedSearch = "";
   assert.equal(
     renderToStaticMarkup(
       React.createElement(ActivePageLabel, {
-        items: [{ id: "dashboard", label: "Tổng quan" }, { id: "direct-entry", label: "Nhập liệu" }],
+        items: [{ id: "dashboard", label: "Tổng quan" }, { id: "direct-entry", label: "Nhập hồ sơ" }],
       }),
     ),
     "",
@@ -821,9 +886,12 @@ test("M1: AdminLayout delegates to resolveNavActorForAppShell({ directEntryEnabl
     adminLayoutSrc,
     /resolveNavActorForAppShell\(\{\s*directEntryEnabled,\s*adminNavigationEnabled:\s*true,?\s*\}\)/,
   );
-  assert.match(adminLayoutSrc, /if \(decision === "REDIRECT_LOGIN"\)\s*\{\s*redirect\("\/login\?next=\/admin"\);/);
+  assert.match(
+    adminLayoutSrc,
+    /if \(decision === "REDIRECT_LOGIN"\)[\s\S]*resolveSafeAdminLoginNext\(headerStore\.get\("x-hrp-request-path"\)\)[\s\S]*redirect\(`\/login\?next=\$\{encodeURIComponent\(nextPath\)\}`\)/,
+  );
   assert.match(adminLayoutSrc, /<AppShell actor=\{navActor\}>/);
-  assert.match(adminLayoutSrc, /<AdminSubnav sections=\{visibleAdminSections\(navActor\)\} \/>/);
+  assert.match(adminLayoutSrc, /<AdminBreadcrumb \/>/);
 });
 
 test("M2: resolveAdminLandingPath covers all 4 authorized personas in exact priority order with zero redirect loops", () => {
@@ -1051,5 +1119,265 @@ test("AdminSubnav dropdown renamed to 'Danh mục tuyển dụng' while preservi
   const resolveNavSrc = readRepo("src/lib/navigation/resolve-nav-actor.ts");
   assert.match(resolveNavSrc, /createSubmissionRepository\(\)\.hasActiveObligations\(/);
   assert.doesNotMatch(resolveNavSrc, /createSubmissionRepository\(\)\.listMine\(/);
-  assert.equal(findEntryByPath("/work-reports/delegations")?.id, "work-report-management");
+  assert.equal(findEntryByPath("/work-reports/delegations")?.id, "work-report-delegations");
+});
+
+test("Duyệt phép nav badge syncs live (1 -> 0 removal without reload, and updates on server refresh) in both DesktopNav and MobileNav", async () => {
+  const {
+    dispatchLeavePendingApprovalCount,
+    subscribeLeavePendingApprovalCount,
+  } = await import("../leave/leave-pending-count-sync.ts");
+
+  const listeners = new Map();
+  const prevWindow = globalThis.window;
+  globalThis.window = {
+    addEventListener(type, fn) {
+      if (!listeners.has(type)) listeners.set(type, new Set());
+      listeners.get(type).add(fn);
+    },
+    removeEventListener(type, fn) {
+      listeners.get(type)?.delete(fn);
+    },
+    dispatchEvent(event) {
+      for (const fn of listeners.get(event.type) ?? []) {
+        fn(event);
+      }
+      return true;
+    },
+  };
+  const prevCustomEvent = globalThis.CustomEvent;
+  if (typeof globalThis.CustomEvent !== "function") {
+    globalThis.CustomEvent = class CustomEvent {
+      constructor(type, init = {}) {
+        this.type = type;
+        this.detail = init.detail;
+      }
+    };
+  }
+
+  function createComponentHarness(relPath) {
+    const states = [];
+    const effects = [];
+    let stateIdx = 0;
+    let effectIdx = 0;
+    let stateMutatedDuringRender = false;
+    let isRendering = false;
+    let activeCleanup = [];
+
+    const reactShim = {
+      ...React,
+      useState(initial) {
+        const idx = stateIdx++;
+        if (idx >= states.length) {
+          states.push(typeof initial === "function" ? initial() : initial);
+        }
+        return [
+          states[idx],
+          (next) => {
+            const nextVal = typeof next === "function" ? next(states[idx]) : next;
+            if (!Object.is(nextVal, states[idx])) {
+              states[idx] = nextVal;
+              if (isRendering) {
+                stateMutatedDuringRender = true;
+              }
+            }
+          },
+        ];
+      },
+      useEffect(fn, deps) {
+        const idx = effectIdx++;
+        const prev = effects[idx];
+        const changed =
+          !prev ||
+          !deps ||
+          deps.length !== prev.deps.length ||
+          deps.some((d, i) => !Object.is(d, prev.deps[i]));
+        effects[idx] = { fn, deps: deps ?? [], changed };
+      },
+    };
+
+    const passthrough = ({ children }) => React.createElement(React.Fragment, null, children);
+    const iconsProxy = new Proxy(
+      {},
+      {
+        get(_t, prop) {
+          if (prop === "__esModule") return true;
+          return (p) => React.createElement("svg", { "data-icon": String(prop), ...p });
+        },
+      },
+    );
+    const mod = loadTsxModule(relPath, {
+      react: reactShim,
+      "next/link": {
+        __esModule: true,
+        default: ({ href, children, ...props }) => React.createElement("a", { href, ...props }, children),
+      },
+      "next/navigation": {
+        usePathname: () => "/leave",
+        useSearchParams: () => new URLSearchParams("tab=approvals"),
+      },
+      "lucide-react": iconsProxy,
+      "radix-ui": {
+        DropdownMenu: {
+          Root: passthrough,
+          Trigger: ({ children, ...p }) => React.createElement("button", p, children),
+          Portal: passthrough,
+          Content: ({ children, ...p }) => React.createElement("div", p, children),
+          Separator: () => React.createElement("hr"),
+          Label: ({ children }) => React.createElement("div", null, children),
+          Item: passthrough,
+        },
+        Dialog: {
+          Root: passthrough,
+          Trigger: passthrough,
+          Portal: passthrough,
+          Overlay: () => null,
+          Content: ({ children, ...p }) => React.createElement("div", p, children),
+          Close: passthrough,
+          Title: ({ children }) => React.createElement("span", null, children),
+        },
+      },
+      "@/lib/navigation/registry": {
+        findActiveNavEntry,
+        groupNavEntries,
+        NAV_SUBGROUP_LABELS: { "recruitment-catalog": "Danh mục tuyển dụng" },
+      },
+      "@/lib/leave/leave-pending-count-sync": {
+        dispatchLeavePendingApprovalCount,
+        subscribeLeavePendingApprovalCount,
+      },
+      "@/lib/utils": { cn: (...c) => c.filter(Boolean).join(" ") },
+      "@/components/dashboard/theme-selector": { ThemeSelector: () => null },
+    });
+
+    const Component = mod.DesktopNav ?? mod.MobileNav;
+    return {
+      render(props) {
+        let tree;
+        let passes = 0;
+        isRendering = true;
+        try {
+          do {
+            stateIdx = 0;
+            effectIdx = 0;
+            stateMutatedDuringRender = false;
+            tree = Component(props);
+            passes += 1;
+          } while (stateMutatedDuringRender && passes < 5);
+        } finally {
+          isRendering = false;
+        }
+        for (let i = 0; i < effects.length; i += 1) {
+          const eff = effects[i];
+          if (eff.changed) {
+            if (typeof activeCleanup[i] === "function") {
+              activeCleanup[i]();
+            }
+            const cleanup = eff.fn();
+            activeCleanup[i] = typeof cleanup === "function" ? cleanup : undefined;
+            eff.changed = false;
+          }
+        }
+        return renderToStaticMarkup(tree);
+      },
+      cleanup() {
+        for (const fn of activeCleanup) {
+          if (typeof fn === "function") fn();
+        }
+        activeCleanup = [];
+      },
+    };
+  }
+
+  try {
+    const baseItems = (badgeCount) => [
+      { id: "leave", label: "Nghỉ phép của tôi", path: "/leave", group: "attendance-leave" },
+      {
+        id: "leave-approvals",
+        label: "Duyệt phép",
+        path: "/leave?tab=approvals",
+        group: "attendance-leave",
+        ...(badgeCount > 0 ? { badgeCount } : {}),
+      },
+    ];
+
+    // Sequence 1: items(1) -> dispatch(0) [hidden] -> items(0) [hidden] -> items(1) [shows "1"]
+    for (const [label, relPath] of [
+      ["DesktopNav", "src/components/app-shell/desktop-nav.tsx"],
+      ["MobileNav", "src/components/app-shell/mobile-nav.tsx"],
+    ]) {
+      const harness = createComponentHarness(relPath);
+      const items1 = baseItems(1);
+      const items0 = baseItems(0);
+      const items1AfterRefresh = baseItems(1);
+
+      const initialHtml = harness.render({ items: items1 });
+      assert.match(
+        initialHtml,
+        /data-testid="leave-approvals-nav-badge"[^>]*>1</,
+        `${label}: initial items(1) must render badge 1`,
+      );
+
+      dispatchLeavePendingApprovalCount(0);
+      const afterDispatchZeroHtml = harness.render({ items: items1 });
+      assert.doesNotMatch(
+        afterDispatchZeroHtml,
+        /data-testid="leave-approvals-nav-badge"/,
+        `${label}: dispatch(0) must hide badge without reload`,
+      );
+
+      const afterServerZeroHtml = harness.render({ items: items0 });
+      assert.doesNotMatch(
+        afterServerZeroHtml,
+        /data-testid="leave-approvals-nav-badge"/,
+        `${label}: items(0) refresh must keep badge hidden`,
+      );
+
+      const afterServerOneHtml = harness.render({ items: items1AfterRefresh });
+      assert.match(
+        afterServerOneHtml,
+        /data-testid="leave-approvals-nav-badge"[^>]*>1</,
+        `${label}: 1 -> 0 -> 1 server refresh must show badge 1 again`,
+      );
+
+      harness.cleanup();
+    }
+
+    // Sequence 2: items(1) -> dispatch(0) [hidden] -> new items(1) [shows "1"]
+    for (const [label, relPath] of [
+      ["DesktopNav", "src/components/app-shell/desktop-nav.tsx"],
+      ["MobileNav", "src/components/app-shell/mobile-nav.tsx"],
+    ]) {
+      const harness = createComponentHarness(relPath);
+      const items1 = baseItems(1);
+      const newItems1 = baseItems(1);
+
+      const initialHtml = harness.render({ items: items1 });
+      assert.match(
+        initialHtml,
+        /data-testid="leave-approvals-nav-badge"[^>]*>1</,
+        `${label}: sequence 2 initial items(1) must render badge 1`,
+      );
+
+      dispatchLeavePendingApprovalCount(0);
+      const afterDispatchZeroHtml = harness.render({ items: items1 });
+      assert.doesNotMatch(
+        afterDispatchZeroHtml,
+        /data-testid="leave-approvals-nav-badge"/,
+        `${label}: sequence 2 dispatch(0) must hide badge`,
+      );
+
+      const afterNewItems1Html = harness.render({ items: newItems1 });
+      assert.match(
+        afterNewItems1Html,
+        /data-testid="leave-approvals-nav-badge"[^>]*>1</,
+        `${label}: sequence 2 new items(1) reference must show badge 1`,
+      );
+
+      harness.cleanup();
+    }
+  } finally {
+    globalThis.window = prevWindow;
+    globalThis.CustomEvent = prevCustomEvent;
+  }
 });

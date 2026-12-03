@@ -129,9 +129,14 @@ function createHarness() {
       ok: true,
       data: {
         can_access: false,
+        can_approve_requests: false,
         can_manage_config: false,
         can_view_monthly_report: false,
       },
+    }),
+    leaveInboxImpl: async () => ({
+      ok: true,
+      data: { total: 0, items: [] },
     }),
     vendorFinanceAccessImpl: async () => ({
       ok: true,
@@ -189,6 +194,7 @@ function createHarness() {
           state.leaveCalls.push(input);
           return state.leaveAccessImpl(input);
         },
+        listApprovalInbox: async (input) => state.leaveInboxImpl(input),
         getMySummary: async () => {
           throw new Error("FORBIDDEN_LEGACY_LEAVE_WRITE_PATH");
         },
@@ -655,9 +661,11 @@ test("resolveNavActorForAppShell runs independent probes concurrently via Promis
   state.salaryAdvanceAccessImpl = defer("salary", () => {
     throw new Error("salary boom");
   });
-  state.changeRequestHistoricalImpl = defer("changeReq", () => {
-    throw new Error("historical boom");
-  });
+  let changeRequestCalls = 0;
+  state.changeRequestHistoricalImpl = async () => {
+    changeRequestCalls += 1;
+    return { hasHistoricalRequests: true };
+  };
 
   await withEnv({ WORK_REPORTS_API_ENABLED: "true", DIRECT_ENTRY_API_ENABLED: "true" }, async () => {
     await runInRequest(async () => {
@@ -666,8 +674,8 @@ test("resolveNavActorForAppShell runs independent probes concurrently via Promis
         adminNavigationEnabled: true,
       });
 
-      // Allow microtasks after resolveActorForRequest to reach all 5 top-level probes before any resolves.
-      for (let i = 0; i < 6 && started.length < 5; i += 1) {
+      // Allow microtasks after resolveActorForRequest to reach all 4 top-level probes before any resolves.
+      for (let i = 0; i < 6 && started.length < 4; i += 1) {
         await Promise.resolve();
       }
       assert.deepEqual(started, [
@@ -675,12 +683,12 @@ test("resolveNavActorForAppShell runs independent probes concurrently via Promis
         "vfin",
         "leave",
         "salary",
-        "changeReq",
       ]);
 
       for (const release of gates) release();
       const projection = await pending;
       assert.equal(started.includes("obligations"), true);
+      assert.equal(changeRequestCalls, 0, "navbar must NOT trigger change-requests historical probe");
       assert.equal(projection.hasWorkReportAssignmentAccess, undefined);
       assert.equal(projection.hasWorkReportObligations, undefined);
       assert.equal(projection.hasVendorFinanceAccess, true);
@@ -692,6 +700,50 @@ test("resolveNavActorForAppShell runs independent probes concurrently via Promis
       assert.equal(projection.hasHistoricalChangeRequests, undefined);
       assert.equal("app_user_id" in projection, false);
       assert.equal("auth_subject" in projection, false);
+    });
+  });
+});
+
+test("resolveLeaveManagementAccessForRequest & resolveNavActorForAppShell expose canApproveRequests + pendingApprovalCount fail-safely", async () => {
+  const { state, navModule, registryCapability } = createHarness();
+  state.leaveAccessImpl = async () => ({
+    ok: true,
+    data: {
+      can_access: true,
+      can_approve_requests: true,
+      can_manage_config: false,
+      can_view_monthly_report: false,
+    },
+  });
+  state.leaveInboxImpl = async () => ({
+    ok: true,
+    data: { total: 7, items: [] },
+  });
+
+  await withEnv({ WORK_REPORTS_API_ENABLED: "false", DIRECT_ENTRY_API_ENABLED: "true" }, async () => {
+    await runInRequest(async () => {
+      const projection = await navModule.resolveNavActorForAppShell({ directEntryEnabled: true });
+      const leaveAccess = await navModule.resolveLeaveManagementAccessForRequest();
+      assert.equal(leaveAccess.canApproveRequests, true);
+      assert.equal(leaveAccess.pendingApprovalCount, 7);
+      assert.equal(projection.hasLeaveApprovalAccess, true);
+      assert.equal(projection.pendingLeaveApprovalCount, 7);
+      assert.equal(registryCapability.leaveApprovalsNavPredicate(projection), true);
+    });
+  });
+
+  // If listApprovalInbox throws, approval access still works with pendingApprovalCount = 0
+  state.leaveInboxImpl = async () => {
+    throw new Error("inbox unavailable");
+  };
+  await withEnv({ WORK_REPORTS_API_ENABLED: "false", DIRECT_ENTRY_API_ENABLED: "true" }, async () => {
+    await runInRequest(async () => {
+      const projection = await navModule.resolveNavActorForAppShell({ directEntryEnabled: true });
+      const leaveAccess = await navModule.resolveLeaveManagementAccessForRequest();
+      assert.equal(leaveAccess.canApproveRequests, true);
+      assert.equal(leaveAccess.pendingApprovalCount, 0);
+      assert.equal(projection.hasLeaveApprovalAccess, true);
+      assert.equal(projection.pendingLeaveApprovalCount, undefined);
     });
   });
 });

@@ -56,7 +56,10 @@ export function TeamDashboardView({
   view: ScopedDashboardView;
 }) {
   return (
-    <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-4 sm:px-6">
+    <main
+      data-bi-page-frame="true"
+      className="mx-auto w-full max-w-[1440px] flex-1 px-4 py-4 sm:px-6 sm:py-6"
+    >
       <TeamReportView
         data={data}
         generatedAt={generatedAt}

@@ -46,10 +46,7 @@ import { createSubmissionRepository } from "@/lib/work-reports/submission-reposi
 import { createWorkerAttendanceRepository } from "@/lib/worker-attendance/repository";
 import type { ActorResolution } from "@/lib/auth/direct-entry-v2";
 import {
-  attendanceReportNavPredicate,
-  changeRequestsNavPredicate,
   hasActiveDepartmentHeadRole,
-  leaveManagementNavPredicate,
   type NavActorProjection,
   salaryAdvanceNavPredicate,
   vendorFinanceRecordNavPredicate,
@@ -151,23 +148,49 @@ export const resolveVendorFinanceAccessForRequest = cache(
 export const resolveLeaveManagementAccessForRequest = cache(
   async (): Promise<{
     canAccess: boolean;
+    canApproveRequests: boolean;
     canManageConfig: boolean;
     canViewMonthlyReport: boolean;
+    pendingApprovalCount: number;
   } | null> => {
     const actor = await resolveActorForRequest();
     if (!actor.ok) {
       return null;
     }
     try {
-      const access = await createLeaveRepository().getActorAccess({
+      const repository = createLeaveRepository();
+      const access = await repository.getActorAccess({
         auth_subject: actor.actor.auth_subject,
         app_user_id: actor.actor.app_user_id,
       });
       if (access.ok) {
+        let pendingApprovalCount = 0;
+        if (
+          access.data.can_approve_requests &&
+          typeof repository.listApprovalInbox === "function"
+        ) {
+          try {
+            const inbox = await repository.listApprovalInbox({
+              auth_subject: actor.actor.auth_subject,
+              app_user_id: actor.actor.app_user_id,
+              status_filter: "PENDING",
+              limit: 1,
+              offset: 0,
+            });
+            const total = inbox.ok ? inbox.data?.total : 0;
+            if (typeof total === "number" && Number.isFinite(total) && total > 0) {
+              pendingApprovalCount = Math.trunc(total);
+            }
+          } catch {
+            // Fail closed to 0 badge count without disrupting AppShell rendering.
+          }
+        }
         return {
           canAccess: access.data.can_access,
+          canApproveRequests: access.data.can_approve_requests === true,
           canManageConfig: access.data.can_manage_config,
           canViewMonthlyReport: access.data.can_view_monthly_report,
+          pendingApprovalCount,
         };
       }
     } catch {
@@ -392,7 +415,6 @@ export const resolveNavActorForAppShell = cache(
       leaveAccess,
       salaryAdvanceAccess,
       workerAttendanceAccess,
-      historical,
     ] = await Promise.all([
       (async () => {
         const assignmentAccess = needAssignmentProbe
@@ -411,19 +433,14 @@ export const resolveNavActorForAppShell = cache(
       directEntryApiEnabled && !vendorFinanceRecordNavPredicate(projection)
         ? resolveVendorFinanceAccessForRequest()
         : Promise.resolve(null),
-      directEntryApiEnabled && !leaveManagementNavPredicate(projection)
+      directEntryApiEnabled
         ? resolveLeaveManagementAccessForRequest()
         : Promise.resolve(null),
       directEntryApiEnabled && !salaryAdvanceNavPredicate(projection)
         ? resolveSalaryAdvanceAccessForRequest()
         : Promise.resolve(null),
-      workerAttendanceReportEnabled && !attendanceReportNavPredicate(projection)
+      workerAttendanceReportEnabled
         ? resolveWorkerAttendanceReportAccessForRequest()
-        : Promise.resolve(null),
-      input.directEntryEnabled && !changeRequestsNavPredicate(projection)
-        ? resolveChangeRequestHistoricalAccessForRequest().catch(
-            () => EMPTY_CHANGE_REQUEST_HISTORICAL_PROBE,
-          )
         : Promise.resolve(null),
     ]);
 
@@ -439,22 +456,24 @@ export const resolveNavActorForAppShell = cache(
         projection.hasVendorFinanceReconcileAccess = true;
       }
     }
-    if (leaveAccess?.canAccess) {
-      projection.hasLeaveManagementAccess = true;
-      projection.hasLeaveAdminAccess =
-        leaveAccess.canManageConfig || leaveAccess.canViewMonthlyReport;
+    if (leaveAccess) {
+      if (leaveAccess.canAccess) {
+        projection.hasLeaveManagementAccess = true;
+        projection.hasLeaveAdminAccess =
+          leaveAccess.canManageConfig || leaveAccess.canViewMonthlyReport;
+      }
+      if (leaveAccess.canApproveRequests) {
+        projection.hasLeaveApprovalAccess = true;
+        if (leaveAccess.pendingApprovalCount > 0) {
+          projection.pendingLeaveApprovalCount = leaveAccess.pendingApprovalCount;
+        }
+      }
     }
     if (salaryAdvanceAccess?.canAccess) {
       projection.hasSalaryAdvanceAccess = true;
     }
     if (workerAttendanceAccess?.canAccess) {
       projection.hasWorkerAttendanceReportAccess = true;
-    }
-    if (historical?.hasHistoricalRequests) {
-      return {
-        ...projection,
-        hasHistoricalChangeRequests: true,
-      };
     }
     return projection;
   },

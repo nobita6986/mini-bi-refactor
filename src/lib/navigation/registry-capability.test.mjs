@@ -321,12 +321,12 @@ test("F2 review nav includes canonical Full Admin, direct and server-projected d
   assert.equal(workReportDelegationPredicate(delegated), false, "effective delegated review does not grant delegation management");
 });
 
-test("review inbox navigation stays hidden even for directly or effectively projected reviewers", () => {
+test("review inbox navigation is surfaced under Công việc for direct & delegated reviewers, hidden for staff", () => {
   const reviewer = makeActor(["report_review"], [{ kind: "team", reference: "team-1" }]);
   const directResult = filterEntriesForActor({
     viewport: "desktop", directEntryEnabled: true, actor: reviewer, decide: decideFor(reviewer, "desktop"),
   });
-  assert.ok(!directResult.some((entry) => entry.path === "/work-reports/reviews"));
+  assert.ok(directResult.some((entry) => entry.path === "/work-reports/reviews"));
 
   const delegated = {
     capabilities: [], scopes: [{ kind: "own" }],
@@ -335,7 +335,7 @@ test("review inbox navigation stays hidden even for directly or effectively proj
   const delegatedResult = filterEntriesForActor({
     viewport: "mobile", directEntryEnabled: true, actor: delegated, decide: decideFor(delegated, "mobile"),
   });
-  assert.ok(!delegatedResult.some((entry) => entry.path === "/work-reports/reviews"));
+  assert.ok(delegatedResult.some((entry) => entry.path === "/work-reports/reviews"));
 
   const staff = { capabilities: [], scopes: [], hasWorkReportObligations: true };
   const staffResult = filterEntriesForActor({
@@ -404,7 +404,7 @@ function decideFor(actor, viewport) {
     });
 }
 
-test("filterEntriesForActor: valid actor + hrp role → Dashboard + Direct Entry + Người lao động + Tin tuyển dụng + Bản tin HRPartner", () => {
+test("filterEntriesForActor: valid actor + hrp role → Dashboard + Tuyển dụng entries + Bản tin HRPartner (change-requests stays hidden)", () => {
   const hrpActor = makeActor(["entry_own"]);
   const result = filterEntriesForActor({
     viewport: "desktop",
@@ -413,10 +413,18 @@ test("filterEntriesForActor: valid actor + hrp role → Dashboard + Direct Entry
     decide: decideFor(hrpActor, "desktop"),
   });
   const ids = result.map((e) => e.id);
-  assert.deepEqual(ids, ["dashboard", "direct-entry", "worker-operations", "recruitment-posts", "bulletins"]);
+  assert.deepEqual(ids, [
+    "dashboard",
+    "direct-entry",
+    "worker-operations",
+    "recruitment-posts",
+    "cccd-review",
+    "duplicate-cccd",
+    "bulletins",
+  ]);
 });
 
-test("filterEntriesForActor: reader (no capability, active BI account) → Dashboard + Tin tuyển dụng + Bản tin HRPartner", () => {
+test("filterEntriesForActor: reader (no capability, active BI account) → Dashboard + Tin tuyển dụng + Rà soát + CCCD trùng + Bản tin HRPartner", () => {
   const readerActor = makeActor([]);
   const result = filterEntriesForActor({
     viewport: "desktop",
@@ -424,7 +432,13 @@ test("filterEntriesForActor: reader (no capability, active BI account) → Dashb
     actor: readerActor,
     decide: decideFor(readerActor, "desktop"),
   });
-  assert.deepEqual(result.map((e) => e.id), ["dashboard", "recruitment-posts", "bulletins"]);
+  assert.deepEqual(result.map((e) => e.id), [
+    "dashboard",
+    "recruitment-posts",
+    "cccd-review",
+    "duplicate-cccd",
+    "bulletins",
+  ]);
 });
 
 test("filterEntriesForActor: Work Reports chỉ hiện với actor có quyền trong scope", () => {
@@ -447,8 +461,7 @@ test("filterEntriesForActor: Work Reports chỉ hiện với actor có quyền t
   assert.ok(!denied.some((entry) => entry.id === "work-reports"));
 });
 
-test("filterEntriesForActor: reviewer (change_review + all) → Dashboard + Người lao động + Tin tuyển dụng; change request navigation hidden", () => {
-  // Reviewer bundle + effective all scope can enter Worker Operations; the global change-request entry is hidden.
+test("filterEntriesForActor: reviewer (change_review + all) → Dashboard + Danh sách NLĐ + Tin tuyển dụng; hides direct-entry, project-operations & change-requests", () => {
   const reviewerActor = makeActor(["change_review", "document_view"]);
   const result = filterEntriesForActor({
     viewport: "mobile",
@@ -456,10 +469,17 @@ test("filterEntriesForActor: reviewer (change_review + all) → Dashboard + Ngư
     actor: reviewerActor,
     decide: decideFor(reviewerActor, "mobile"),
   });
-  assert.deepEqual(result.map((e) => e.id), ["dashboard", "worker-operations", "recruitment-posts", "bulletins"]);
-  // Reviewer KHONG thay entry Direct Entry / Du an.
+  assert.deepEqual(result.map((e) => e.id), [
+    "dashboard",
+    "worker-operations",
+    "recruitment-posts",
+    "cccd-review",
+    "duplicate-cccd",
+    "bulletins",
+  ]);
   assert.equal(result.some((e) => e.id === "direct-entry"), false);
   assert.equal(result.some((e) => e.id === "project-operations"), false);
+  assert.equal(result.some((e) => e.id === "change-requests"), false);
 });
 
 test("filterEntriesForActor: actor null → chỉ Dashboard (fail-closed cho Direct Entry)", () => {
@@ -472,38 +492,65 @@ test("filterEntriesForActor: actor null → chỉ Dashboard (fail-closed cho Dir
   assert.deepEqual(result.map((e) => e.id), ["dashboard"]);
 });
 
-test("filterEntriesForActor: owner (đủ 3 admin) + viewport=mobile → các khu vực quản trị gồm Work Reports", () => {
+test("filterEntriesForActor: owner (đủ 3 admin) + viewport=mobile → đầy đủ các khu vực (change-requests ẩn trên cả desktop & mobile)", () => {
   const ownerActor = makeActor(
     ["entry_admin", "recruiter_master_manage", "team_master_manage"],
     [{ kind: "all", reference: "all" }],
   );
+  for (const vp of ["desktop", "mobile"]) {
+    const vpResult = filterEntriesForActor({
+      viewport: vp,
+      directEntryEnabled: true,
+      actor: ownerActor,
+      decide: decideFor(ownerActor, vp),
+    });
+    assert.equal(vpResult.some((e) => e.id === "change-requests"), false, vp);
+  }
   const result = filterEntriesForActor({
     viewport: "mobile",
     directEntryEnabled: true,
     actor: ownerActor,
     decide: decideFor(ownerActor, "mobile"),
   });
-  // Full Admin sees Admin, Attendance, Finance, Leave, Salary Advances, Recruitment Posts and Work Reports entry points; hidden nav actions stay out of the menu.
-  assert.deepEqual(result.map((e) => e.id).sort(),
-    [
-      "admin",
-      "attendance-report",
-      "bulletins",
-      "dashboard",
-      "direct-entry",
-      "finance",
-      "leave",
-      "leave-admin",
-      "project-operations",
-      "recruitment-posts",
-      "salary-advances",
-      "work-report-management",
-      "work-reports",
-      "worker-operations",
-    ]);
+  assert.deepEqual(result.map((e) => e.id).sort(), [
+    "admin-departments",
+    "admin-permission-groups",
+    "admin-users",
+    "attendance-config",
+    "attendance-explanations",
+    "attendance-report",
+    "bulletins",
+    "catalog-collaborators",
+    "catalog-industrial-parks",
+    "catalog-labor-types",
+    "catalog-personnel",
+    "catalog-project-team-scopes",
+    "catalog-provinces",
+    "catalog-teams",
+    "catalog-vendors",
+    "cccd-review",
+    "dashboard",
+    "direct-entry",
+    "duplicate-cccd",
+    "finance",
+    "finance-reports",
+    "leave",
+    "leave-admin",
+    "project-operations",
+    "recruitment-posts",
+    "salary-advances",
+    "work-report-analytics",
+    "work-report-assignments",
+    "work-report-delegations",
+    "work-report-reviews",
+    "work-report-templates",
+    "work-reports",
+    "worker-operations",
+    "workforce-offboarding",
+  ]);
 });
 
-test("filterEntriesForActor: Direct Entry off bởi env → ẩn các route Direct Entry dù actor có quyền", () => {
+test("filterEntriesForActor: Direct Entry off bởi env → ẩn các route /direct-entry* dù actor có quyền", () => {
   const hrpActor = makeActor(["entry_own"]);
   const result = filterEntriesForActor({
     viewport: "desktop",
@@ -511,7 +558,13 @@ test("filterEntriesForActor: Direct Entry off bởi env → ẩn các route Dire
     actor: hrpActor,
     decide: decideFor(hrpActor, "desktop"),
   });
-  assert.deepEqual(result.map((e) => e.id), ["dashboard", "recruitment-posts", "bulletins"]);
+  assert.deepEqual(result.map((e) => e.id), [
+    "dashboard",
+    "recruitment-posts",
+    "cccd-review",
+    "duplicate-cccd",
+    "bulletins",
+  ]);
 });
 
 test("Admin catalog navigation remains available when Direct Entry UI is disabled", () => {
@@ -522,42 +575,74 @@ test("Admin catalog navigation remains available when Direct Entry UI is disable
     actor: accounting,
     decide: decideFor(accounting, "desktop"),
   });
-  assert.deepEqual(result.map((entry) => entry.id), ["dashboard", "recruitment-posts", "bulletins", "admin"]);
+  assert.deepEqual(
+    result.map((entry) => entry.id),
+    [
+      "dashboard",
+      "recruitment-posts",
+      "cccd-review",
+      "duplicate-cccd",
+      "catalog-personnel",
+      "catalog-teams",
+      "catalog-labor-types",
+      "catalog-vendors",
+      "catalog-collaborators",
+      "bulletins",
+    ],
+  );
 });
 
 test("CURRENT_NAV_ENTRIES giữ nguyên một registry duy nhất (không tạo registry thứ hai)", () => {
-  // Admin, Finance, Leave, Salary Advances, Recruitment Posts, Bulletins, Partner Portal, Change Requests and Work Reports share one registry; hidden entries retain route metadata.
   const ids = CURRENT_NAV_ENTRIES.map((e) => e.id).sort();
-  assert.deepEqual(
-    ids,
-    [
-      "admin",
-      "attendance-report",
-      "bulletins",
-      "change-requests",
-      "dashboard",
-      "direct-entry",
-      "finance",
-      "leave",
-      "leave-admin",
-      "partner-finance",
-      "partner-profile",
-      "partner-public-jobs",
-      "partner-recruitment",
-      "partner-workers",
-      "project-operations",
-      "recruitment-posts",
-      "salary-advances",
-      "work-report-management",
-      "work-reports",
-      "worker-account",
-      "worker-attendance",
-      "worker-attendance-report",
-      "worker-history",
-      "worker-operations",
-      "worker-profile",
-    ],
-  );
+  assert.deepEqual(ids, [
+    "admin-departments",
+    "admin-permission-groups",
+    "admin-users",
+    "attendance-config",
+    "attendance-explanations",
+    "attendance-report",
+    "bulletins",
+    "catalog-collaborators",
+    "catalog-industrial-parks",
+    "catalog-labor-types",
+    "catalog-personnel",
+    "catalog-project-team-scopes",
+    "catalog-provinces",
+    "catalog-teams",
+    "catalog-vendors",
+    "cccd-review",
+    "change-requests",
+    "dashboard",
+    "direct-entry",
+    "duplicate-cccd",
+    "finance",
+    "finance-reports",
+    "leave",
+    "leave-admin",
+    "leave-approvals",
+    "partner-finance",
+    "partner-profile",
+    "partner-public-jobs",
+    "partner-recruitment",
+    "partner-workers",
+    "project-operations",
+    "recruitment-posts",
+    "salary-advances",
+    "work-report-analytics",
+    "work-report-assignments",
+    "work-report-delegations",
+    "work-report-reviews",
+    "work-report-templates",
+    "work-reports",
+    "worker-account",
+    "worker-attendance",
+    "worker-attendance-report",
+    "worker-edit-history",
+    "worker-history",
+    "worker-operations",
+    "worker-profile",
+    "workforce-offboarding",
+  ]);
 });
 
 test("Partner portal nav isolation: VENDOR vs COLLABORATOR vs must_change_password", () => {
@@ -665,7 +750,7 @@ test("Global IA representative actor matrix: Recruiter/Nhân viên, Team Leader,
     };
   }
 
-  // 1. Nhân viên / Recruiter: thấy Tổng quan + Công việc của tôi; nhóm Quản trị tự ẩn hoàn toàn.
+  // 1. Nhân viên / Recruiter: thấy Tổng quan + Tuyển dụng + Chấm công & Nghỉ phép + Công việc; nhóm Tài chính & Quản trị tự ẩn hoàn toàn.
   const recruiter = {
     capabilities: ["entry_own", "change_request_create"],
     scopes: own,
@@ -673,18 +758,39 @@ test("Global IA representative actor matrix: Recruiter/Nhân viên, Team Leader,
     hasLeaveManagementAccess: true,
   };
   const recruiterMenu = projectMenuForBothViewports(recruiter);
-  assert.deepEqual(recruiterMenu.topLevelIds, ["dashboard", "group:my-work"]);
+  assert.deepEqual(recruiterMenu.topLevelIds, [
+    "dashboard",
+    "group:recruitment",
+    "group:attendance-leave",
+    "group:work",
+  ]);
   assert.deepEqual(recruiterMenu.groups, [
     {
-      id: "my-work",
-      label: "Công việc của tôi",
-      children: ["direct-entry", "worker-operations", "work-reports", "leave", "recruitment-posts", "bulletins"],
+      id: "recruitment",
+      label: "Tuyển dụng",
+      children: [
+        "direct-entry",
+        "worker-operations",
+        "recruitment-posts",
+        "cccd-review",
+        "duplicate-cccd",
+      ],
+    },
+    {
+      id: "attendance-leave",
+      label: "Chấm công & Nghỉ phép",
+      children: ["leave", "attendance-explanations"],
+    },
+    {
+      id: "work",
+      label: "Công việc",
+      children: ["work-reports", "bulletins"],
     },
   ]);
-  assert.equal(recruiterMenu.ids.includes("admin"), false);
+  assert.equal(recruiterMenu.ids.includes("admin-users"), false);
   assert.equal(recruiterMenu.ids.includes("project-operations"), false);
 
-  // 2. Team Leader sees Project, Work Reports management, and team-scoped Attendance Report, but not /admin or /finance.
+  // 2. Team Leader sees Project, Offboarding, Work Reports items, and team-scoped Attendance Report, but not /admin/organization or /finance.
   const teamLeader = {
     capabilities: [
       "entry_team",
@@ -697,120 +803,213 @@ test("Global IA representative actor matrix: Recruiter/Nhân viên, Team Leader,
     ],
     scopes: team,
     hasLeaveManagementAccess: true,
+    hasLeaveApprovalAccess: true,
   };
   const teamLeaderMenu = projectMenuForBothViewports(teamLeader);
-  assert.deepEqual(teamLeaderMenu.topLevelIds, ["dashboard", "group:my-work", "group:management"]);
+  assert.deepEqual(teamLeaderMenu.topLevelIds, [
+    "dashboard",
+    "group:recruitment",
+    "group:attendance-leave",
+    "group:work",
+  ]);
   assert.deepEqual(teamLeaderMenu.groups, [
     {
-      id: "my-work",
-      label: "Công việc của tôi",
-      children: ["direct-entry", "worker-operations", "work-reports", "leave", "recruitment-posts", "bulletins"],
+      id: "recruitment",
+      label: "Tuyển dụng",
+      children: [
+        "direct-entry",
+        "worker-operations",
+        "project-operations",
+        "recruitment-posts",
+        "cccd-review",
+        "duplicate-cccd",
+        "workforce-offboarding",
+      ],
     },
     {
-      id: "management",
-      label: "Quản trị",
+      id: "attendance-leave",
+      label: "Chấm công & Nghỉ phép",
+      children: ["leave", "leave-approvals", "attendance-explanations", "attendance-report"],
+    },
+    {
+      id: "work",
+      label: "Công việc",
       children: [
-        "project-operations",
-        "work-report-management",
-        "attendance-report",
+        "work-reports",
+        "work-report-assignments",
+        "work-report-reviews",
+        "work-report-analytics",
+        "bulletins",
       ],
     },
   ]);
-  assert.equal(teamLeaderMenu.ids.includes("admin"), false, "Team Leader must not see /admin");
-  assert.equal(teamLeaderMenu.ids.includes("attendance-report"), true, "Team Leader sees team-scoped /admin/attendance");
-  assert.equal(teamLeaderMenu.ids.includes("finance"), false, "Team Leader must not see /finance");
+  assert.equal(teamLeaderMenu.ids.includes("admin-users"), false);
+  assert.equal(teamLeaderMenu.ids.includes("attendance-report"), true);
+  assert.equal(teamLeaderMenu.ids.includes("finance"), false);
 
-  // 3. Trưởng phòng sees the single Work Reports management entry and no /admin or attendance-report.
+  // 3. Trưởng phòng sees Work Reports items under Công việc and no Quản trị or attendance-report (unless Department Head role projected).
   const departmentHead = {
     capabilities: ["report_assign", "report_review", "report_analytics_view", "report_view"],
     scopes: team,
     hasLeaveManagementAccess: true,
   };
   const departmentHeadMenu = projectMenuForBothViewports(departmentHead);
-  assert.deepEqual(departmentHeadMenu.topLevelIds, ["dashboard", "group:my-work", "group:management"]);
+  assert.deepEqual(departmentHeadMenu.topLevelIds, [
+    "dashboard",
+    "group:recruitment",
+    "group:attendance-leave",
+    "group:work",
+  ]);
   assert.deepEqual(departmentHeadMenu.groups, [
     {
-      id: "my-work",
-      label: "Công việc của tôi",
-      children: ["work-reports", "leave", "recruitment-posts", "bulletins"],
+      id: "recruitment",
+      label: "Tuyển dụng",
+      children: ["recruitment-posts", "cccd-review", "duplicate-cccd"],
     },
     {
-      id: "management",
-      label: "Quản trị",
-      children: ["work-report-management"],
+      id: "attendance-leave",
+      label: "Chấm công & Nghỉ phép",
+      children: ["leave", "attendance-explanations"],
+    },
+    {
+      id: "work",
+      label: "Công việc",
+      children: [
+        "work-reports",
+        "work-report-assignments",
+        "work-report-reviews",
+        "work-report-analytics",
+        "bulletins",
+      ],
     },
   ]);
-  assert.equal(departmentHeadMenu.ids.includes("attendance-report"), false, "Trưởng phòng without team_manager_assign must not see /admin/attendance");
-  assert.equal(departmentHeadMenu.ids.includes("admin"), false, "Trưởng phòng must not see /admin without admin_area");
+  assert.equal(departmentHeadMenu.ids.includes("attendance-report"), false);
+  assert.equal(departmentHeadMenu.ids.includes("admin-users"), false);
   assert.equal(departmentHeadMenu.ids.includes("project-operations"), false);
 
-  // 4a. BoD (executive reader + reviewer + finance view): sees Tài chính group (Công nợ Vendor + Ứng lương) and Quản lý báo cáo (analytics) + Báo cáo chấm công.
+  // 4a. BoD (executive reader + reviewer + finance view): sees Tài chính group and Tuyển dụng location catalog + Chấm công & Nghỉ phép.
   const bodActor = {
     ...makeActor(["entry_privileged_edit", "report_analytics_view", "report_view", "change_review", "vendor_finance_view"], all),
     hasLeaveManagementAccess: true,
     hasLeaveAdminAccess: true,
   };
   const bodMenu = projectMenuForBothViewports(bodActor);
-  assert.deepEqual(bodMenu.topLevelIds, ["dashboard", "group:my-work", "group:finance", "group:management"]);
+  assert.deepEqual(bodMenu.topLevelIds, [
+    "dashboard",
+    "group:recruitment",
+    "group:attendance-leave",
+    "group:work",
+    "group:finance",
+  ]);
   assert.deepEqual(bodMenu.groups, [
     {
-      id: "my-work",
-      label: "Công việc của tôi",
-      children: ["worker-operations", "work-reports", "leave", "recruitment-posts", "bulletins"],
+      id: "recruitment",
+      label: "Tuyển dụng",
+      children: [
+        "worker-operations",
+        "recruitment-posts",
+        "cccd-review",
+        "duplicate-cccd",
+        "workforce-offboarding",
+        "catalog-provinces",
+        "catalog-industrial-parks",
+      ],
+    },
+    {
+      id: "attendance-leave",
+      label: "Chấm công & Nghỉ phép",
+      children: [
+        "leave",
+        "attendance-explanations",
+        "attendance-report",
+        "leave-admin",
+        "attendance-config",
+      ],
+    },
+    {
+      id: "work",
+      label: "Công việc",
+      children: ["work-reports", "work-report-analytics", "bulletins"],
     },
     {
       id: "finance",
       label: "Tài chính",
-      children: ["finance", "salary-advances"],
-    },
-    {
-      id: "management",
-      label: "Quản trị",
-      children: ["leave-admin", "work-report-management", "attendance-report"],
+      children: ["finance", "finance-reports", "salary-advances"],
     },
   ]);
-  assert.equal(bodMenu.ids.includes("attendance-report"), true, "BoD sees Báo cáo chấm công");
-  assert.equal(bodMenu.ids.includes("admin"), false, "BoD without catalog/full-admin does not see duplicate /admin link");
+  assert.equal(bodMenu.ids.includes("attendance-report"), true);
+  assert.equal(bodMenu.ids.includes("admin-users"), false);
 
-  // 4b. Full Admin: thấy đầy đủ 4 nhóm Tổng quan → Công việc của tôi → Tài chính → Quản trị.
+  // 4b. Full Admin: thấy đầy đủ 6 mục Tổng quan → Tuyển dụng → Chấm công & Nghỉ phép → Công việc → Tài chính → Quản trị.
   const fullAdmin = makeActor(["entry_admin", "recruiter_master_manage", "team_master_manage"], all);
   const fullAdminMenu = projectMenuForBothViewports(fullAdmin);
-  assert.deepEqual(fullAdminMenu.topLevelIds, ["dashboard", "group:my-work", "group:finance", "group:management"]);
+  assert.deepEqual(fullAdminMenu.topLevelIds, [
+    "dashboard",
+    "group:recruitment",
+    "group:attendance-leave",
+    "group:work",
+    "group:finance",
+    "group:admin",
+  ]);
   assert.deepEqual(fullAdminMenu.groups, [
     {
-      id: "my-work",
-      label: "Công việc của tôi",
+      id: "recruitment",
+      label: "Tuyển dụng",
       children: [
         "direct-entry",
         "worker-operations",
-        "work-reports",
-        "leave",
+        "project-operations",
         "recruitment-posts",
+        "cccd-review",
+        "duplicate-cccd",
+        "workforce-offboarding",
+        "catalog-personnel",
+        "catalog-teams",
+        "catalog-labor-types",
+        "catalog-provinces",
+        "catalog-industrial-parks",
+        "catalog-project-team-scopes",
+        "catalog-vendors",
+        "catalog-collaborators",
+      ],
+    },
+    {
+      id: "attendance-leave",
+      label: "Chấm công & Nghỉ phép",
+      children: [
+        "leave",
+        "attendance-explanations",
+        "attendance-report",
+        "leave-admin",
+        "attendance-config",
+      ],
+    },
+    {
+      id: "work",
+      label: "Công việc",
+      children: [
+        "work-reports",
+        "work-report-assignments",
+        "work-report-reviews",
+        "work-report-analytics",
+        "work-report-templates",
+        "work-report-delegations",
         "bulletins",
       ],
     },
     {
       id: "finance",
       label: "Tài chính",
-      children: [
-        "finance",
-        "salary-advances",
-      ],
+      children: ["finance", "finance-reports", "salary-advances"],
     },
     {
-      id: "management",
+      id: "admin",
       label: "Quản trị",
-      children: [
-        "project-operations",
-        "leave-admin",
-        "work-report-management",
-        "attendance-report",
-        "admin",
-      ],
+      children: ["admin-users", "admin-permission-groups", "admin-departments"],
     },
   ]);
 
-  // 5. Kế toán (Accounting): thấy Tổng quan, Công việc của tôi, Tài chính (chỉ Công nợ Vendor), Quản trị (Quản trị hệ thống).
+  // 5. Kế toán (Accounting): thấy Tổng quan, Tuyển dụng (danh mục), Chấm công & Nghỉ phép (cá nhân), Công việc (Bản tin), Tài chính (Công nợ đối tác + Báo cáo công nợ); Quản trị tự ẩn.
   const accountingActor = {
     ...makeActor(["catalog_master_manage"], all),
     hasVendorFinanceAccess: true,
@@ -818,25 +1017,45 @@ test("Global IA representative actor matrix: Recruiter/Nhân viên, Team Leader,
     hasLeaveManagementAccess: true,
   };
   const accountingMenu = projectMenuForBothViewports(accountingActor);
-  assert.deepEqual(accountingMenu.topLevelIds, ["dashboard", "group:my-work", "group:finance", "group:management"]);
+  assert.deepEqual(accountingMenu.topLevelIds, [
+    "dashboard",
+    "group:recruitment",
+    "group:attendance-leave",
+    "group:work",
+    "group:finance",
+  ]);
   assert.deepEqual(accountingMenu.groups, [
     {
-      id: "my-work",
-      label: "Công việc của tôi",
-      children: ["leave", "recruitment-posts", "bulletins"],
+      id: "recruitment",
+      label: "Tuyển dụng",
+      children: [
+        "recruitment-posts",
+        "cccd-review",
+        "duplicate-cccd",
+        "catalog-personnel",
+        "catalog-teams",
+        "catalog-labor-types",
+        "catalog-vendors",
+        "catalog-collaborators",
+      ],
+    },
+    {
+      id: "attendance-leave",
+      label: "Chấm công & Nghỉ phép",
+      children: ["leave", "attendance-explanations"],
+    },
+    {
+      id: "work",
+      label: "Công việc",
+      children: ["bulletins"],
     },
     {
       id: "finance",
       label: "Tài chính",
-      children: ["finance"],
-    },
-    {
-      id: "management",
-      label: "Quản trị",
-      children: ["admin"],
+      children: ["finance", "finance-reports"],
     },
   ]);
-  assert.equal(accountingMenu.ids.includes("attendance-report"), false, "Accounting does not see Báo cáo chấm công");
+  assert.equal(accountingMenu.ids.includes("attendance-report"), false);
 });
 
 // ===== P3-W06A R1 Gap 2: asymmetric desktop/mobile visibility ============
@@ -2072,10 +2291,13 @@ test("Worker Portal 4-way isolation and non-admin external account provisioner a
   );
 });
 
-test("PM-only workerAttendanceReportNavPredicate opens /attendance/workers without /admin/attendance, and suppresses duplicate for Admin/BoD/TL/DH", () => {
+test("workerAttendanceReportNavPredicate opens /attendance/workers for BOTH PM-only and HRP actors when DB grants access", () => {
   const {
     attendanceReportNavPredicate,
     workerAttendanceReportNavPredicate,
+    leaveApprovalsNavPredicate,
+    workReportAnalyticsNavPredicate,
+    adminPermissionGroupsNavPredicate,
   } = cap;
 
   const pmOnly = {
@@ -2101,20 +2323,20 @@ test("PM-only workerAttendanceReportNavPredicate opens /attendance/workers witho
     assert.equal(ids.includes("attendance-report"), false, viewport);
   }
 
-  // Full Admin / BoD / TL / DH already have /admin/attendance, so duplicate nav entry stays hidden.
+  // Full Admin / BoD / TL / DH ALSO see /attendance/workers when DB grants access!
   const fullAdminWithFlag = {
     ...makeActor(["entry_admin", "recruiter_master_manage", "team_master_manage"], [{ kind: "all" }]),
     hasWorkerAttendanceReportAccess: true,
   };
   assert.equal(attendanceReportNavPredicate(fullAdminWithFlag), true);
-  assert.equal(workerAttendanceReportNavPredicate(fullAdminWithFlag), false);
+  assert.equal(workerAttendanceReportNavPredicate(fullAdminWithFlag), true);
 
   const teamLeaderWithFlag = {
     ...makeActor(["team_manager_assign", "report_view", "report_analytics_view"], [{ kind: "team", reference: "t-1" }]),
     hasWorkerAttendanceReportAccess: true,
   };
   assert.equal(attendanceReportNavPredicate(teamLeaderWithFlag), true);
-  assert.equal(workerAttendanceReportNavPredicate(teamLeaderWithFlag), false);
+  assert.equal(workerAttendanceReportNavPredicate(teamLeaderWithFlag), true);
 
   const deptHeadWithFlag = {
     capabilities: [],
@@ -2123,7 +2345,14 @@ test("PM-only workerAttendanceReportNavPredicate opens /attendance/workers witho
     hasWorkerAttendanceReportAccess: true,
   };
   assert.equal(attendanceReportNavPredicate(deptHeadWithFlag), true);
-  assert.equal(workerAttendanceReportNavPredicate(deptHeadWithFlag), false);
+  assert.equal(workerAttendanceReportNavPredicate(deptHeadWithFlag), true);
+
+  // Leave approvals, Work Report analytics (view-only included), and permission groups predicates
+  assert.equal(leaveApprovalsNavPredicate({ capabilities: [], scopes: [], hasLeaveApprovalAccess: true }), true);
+  assert.equal(leaveApprovalsNavPredicate({ capabilities: [], scopes: [], hasLeaveApprovalAccess: false }), false);
+  assert.equal(workReportAnalyticsNavPredicate(makeActor(["report_view"], [{ kind: "team", reference: "t-1" }])), true);
+  assert.equal(adminPermissionGroupsNavPredicate(fullAdminWithFlag), true);
+  assert.equal(adminPermissionGroupsNavPredicate(makeActor(["catalog_master_manage"], [{ kind: "all" }])), false);
 
   // Recruiter without PM assignment & external accounts fail closed.
   assert.equal(workerAttendanceReportNavPredicate(makeActor(["entry_own"])), false);

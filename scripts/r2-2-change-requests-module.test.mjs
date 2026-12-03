@@ -44,9 +44,10 @@ function makeActor(capabilities, scopes = []) {
 test("WP-2.2.1: change request route and permission stay available while global navigation is hidden", () => {
   const item = CURRENT_NAV_ENTRIES.find((entry) => entry.id === "change-requests");
   assert.ok(item, "change-requests nav item exists");
-  assert.equal(item.label, "Yêu cầu thay đổi");
+  assert.equal(item.label, "Yêu cầu chỉnh sửa hồ sơ");
   assert.equal(item.path, "/direct-entry/change-requests");
   assert.equal(item.capability, "change_requests");
+  assert.equal(item.group, "recruitment");
   assert.deepEqual(item.visibility, { desktop: false, mobile: false });
 
   const staff = makeActor(["entry_own", "change_request_create"], [{ kind: "own", reference: "user-1" }]);
@@ -59,19 +60,21 @@ test("WP-2.2.1: change request route and permission stay available while global 
   assert.equal(changeRequestsNavPredicate(admin), true);
   assert.equal(changeRequestsNavPredicate(noAccess), false);
 
-  const visibleIds = filterEntriesForActor({
-    viewport: "desktop",
-    directEntryEnabled: true,
-    actor: staff,
-    decide: (entry) =>
-      decideNavEntryVisibility({
-        capabilityKey: entry.capability,
-        actor: staff,
-        viewport: "desktop",
-        entryVisibleInViewport: entry.visibility.desktop,
-      }),
-  }).map((nav) => nav.id);
-  assert.ok(!visibleIds.includes("change-requests"));
+  for (const viewport of ["desktop", "mobile"]) {
+    const visibleIds = filterEntriesForActor({
+      viewport,
+      directEntryEnabled: true,
+      actor: admin,
+      decide: (entry) =>
+        decideNavEntryVisibility({
+          capabilityKey: entry.capability,
+          actor: admin,
+          viewport,
+          entryVisibleInViewport: entry.visibility[viewport],
+        }),
+    }).map((nav) => nav.id);
+    assert.ok(!visibleIds.includes("change-requests"), viewport);
+  }
 });
 
 test("WP-2.2.1: server page gate admits current proposers/reviewers and active historical proposers fail-closed", () => {

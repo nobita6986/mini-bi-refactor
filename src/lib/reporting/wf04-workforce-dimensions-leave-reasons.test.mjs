@@ -852,15 +852,15 @@ test("WF-04 Hotfix (6): Tab navigation order, content split (Báo cáo tổng qu
     "utf8",
   );
 
-  // 1. Tab order: Báo cáo tổng quát -> Báo cáo chi tiết (thay vị trí Báo cáo chuyên sâu trên UI) -> Báo cáo theo nhóm -> Báo cáo CCCD trùng
+  // 1. Overview tab order: Báo cáo tổng quát -> Báo cáo chi tiết -> Báo cáo theo nhóm; standalone panels gated separately
   const idxGeneral = tabsSrc.indexOf('key: "general", label: "Báo cáo tổng quát"');
   const idxDeep = tabsSrc.indexOf('key: "deep", label: "Báo cáo chi tiết"');
   const idxTeam = tabsSrc.indexOf('key: "team", label: "Báo cáo theo nhóm"');
-  const idxCccd = tabsSrc.indexOf('key: "duplicate-cccd", label: "Báo cáo CCCD trùng"');
-  const idxOffboarding = tabsSrc.indexOf('key: "offboarding", label: "Báo cáo NLĐ nghỉ việc"');
+  const idxCccd = tabsSrc.indexOf('"duplicate-cccd": "Báo cáo CCCD trùng"');
+  const idxOffboarding = tabsSrc.indexOf('offboarding: "NLĐ nghỉ việc"');
   assert.ok(
     idxGeneral >= 0 && idxDeep > idxGeneral && idxTeam > idxDeep &&
-      idxCccd > idxTeam && idxOffboarding > idxCccd,
+      idxCccd >= 0 && idxOffboarding > idxCccd,
   );
 
   // 2. WorkforceSnapshotSection on Báo cáo tổng quát only renders Trạng thái lao động tại ngày chốt + Biến động trạng thái trong kỳ
