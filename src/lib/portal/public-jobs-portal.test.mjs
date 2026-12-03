@@ -1542,8 +1542,10 @@ test("floating recruitment contacts render approved HRP defaults when env is omi
   assert.match(cssSrc, /\.fast-2d-view\s*\{[\s\S]*?right:\s*16px;/);
 });
 
-test("PublicWorkerMenu renders worker/vendor work dropdown on Jobs navbar and hides it for guests/CTV", async () => {
-  const { PublicWorkerMenu } = await import("../../components/worker-portal/public-worker-nav.tsx");
+test("PublicWorkerMenu renders worker/vendor/CTV work dropdown on Jobs navbar and hides it for guests", async () => {
+  const { PublicWorkerMenu, getPublicPortalWorkLinks } = await import(
+    "../../components/worker-portal/public-worker-nav.tsx"
+  );
   const guestHtml = renderToStaticMarkup(
     createElement(PublicWorkerMenu, {
       worker: null,
@@ -1591,8 +1593,16 @@ test("PublicWorkerMenu renders worker/vendor work dropdown on Jobs navbar and hi
     }),
   );
   assert.match(ctvHtml, /data-testid="partner-nav-menu-trigger"/);
-  assert.doesNotMatch(ctvHtml, /portal-work-menu-trigger/);
-  assert.doesNotMatch(ctvHtml, /Công việc của tôi/);
+  assert.match(ctvHtml, /data-testid="portal-work-menu-trigger"/);
+  assert.match(ctvHtml, /Công việc của tôi/);
+  assert.deepEqual(
+    getPublicPortalWorkLinks({
+      worker: null,
+      partner: { displayName: "CTV Minh", partnerKind: "COLLABORATOR" },
+      showWorkMenu: true,
+    }).map((item) => ({ href: item.href, label: item.label })),
+    [{ href: "/partner/finance", label: "Sổ công nợ" }],
+  );
 
   const portalHeaderSrc = source("../../components/portal/portal-header.tsx");
   const spatialExplorerSrc = source("../../components/portal/spatial-explorer.tsx");
