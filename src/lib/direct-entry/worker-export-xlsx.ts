@@ -9,6 +9,7 @@
  * "@" (hoac chua tab/CR/LF) thanh shared string, KHONG phai formula/hyperlink/error. Moi cot
  * dung numFmt "@" de giu nguyen chuoi nguon.
  */
+import { genderUiLabel } from "./display-labels.ts";
 import type { WorkerExportRow } from "./worker-export-contract.ts";
 import { WORKER_EXPORT_COLUMNS } from "./worker-export-contract.ts";
 
@@ -17,7 +18,9 @@ export const WORKER_EXPORT_XLSX_CONTENT_TYPE =
 
 export const WORKER_EXPORT_XLSX_LIMIT = 10000;
 
-function cellText(value: string | null | undefined): string {
+function cellText(row: WorkerExportRow, key: (typeof WORKER_EXPORT_COLUMNS)[number]["key"]): string {
+  const value = row[key];
+  if (key === "gender") return genderUiLabel(value);
   return value === null || value === undefined ? "" : value;
 }
 
@@ -34,7 +37,7 @@ export async function buildWorkerExportXlsx(rows: readonly WorkerExportRow[]): P
     sheet.getRow(1).getCell(index).font = { bold: true };
   }
   for (const row of rows) {
-    const added = sheet.addRow(WORKER_EXPORT_COLUMNS.map((column) => cellText(row[column.key])));
+    const added = sheet.addRow(WORKER_EXPORT_COLUMNS.map((column) => cellText(row, column.key)));
     WORKER_EXPORT_COLUMNS.forEach((column, index) => {
       if (!column.text) return;
       // Text format: giu so 0 dau cho Mã NLĐ / CCCD / SĐT / STK.

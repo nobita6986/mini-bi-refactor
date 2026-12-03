@@ -38,7 +38,8 @@ test("app-shell.tsx: không import @/lib/ai-* (server boundary)", () => {
 });
 
 test("app-shell.tsx: có header cấu trúc đúng và re-export ThemeSelector", () => {
-  assert.ok(appShellSource.includes("HR Partner"), "phải có logo 'HR Partner'");
+  assert.ok(appShellSource.includes("<span>HRPartner</span>"), "phải có logo 'HRPartner'");
+  assert.ok(appShellSource.includes('alt="HRPartner"'), "alt logo phải là 'HRPartner'");
   assert.ok(appShellSource.includes("<header"), "phải dùng <header> cho top bar");
   // aria-label 'Điều hướng chính' nằm ở DesktopNav/MobileNav (đã test riêng bên dưới).
 });

@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
+import path from "node:path";
 import test from "node:test";
+
+import { normalizeWorkerLoginCccd } from "../../lib/worker-portal/ui-helpers.ts";
 
 function source(relative) {
   return readFileSync(new URL(relative, import.meta.url), "utf8");
@@ -8,11 +11,14 @@ function source(relative) {
 
 const form = source("./login-form.tsx");
 const gate = source("./login-gate.tsx");
+const shell = source("./christmas-login-shell.tsx");
+const skinCss = source("./christmas-2006.css");
+const globalsCss = source("../../app/globals.css");
 const control = source("../app-shell/user-session-control.tsx");
 const page = source("../../app/login/page.tsx");
 const publicWorkerLogin = source("../worker-portal/public-worker-login.tsx");
 
-test("login form: native form, allowedModes toggle (BI HRP+Partner, Public Worker+Partner), single POST", () => {
+test("login form: native form, allowedModes toggle (BI HRP+Partner, Public NLD+Partner), single POST", () => {
   assert.match(form, /<form\b[^>]*\bmethod="post"[^>]*\bonSubmit=\{submit\}/);
   assert.match(form, /\/api\/auth\/login/);
   assert.match(form, /method: "POST"/);
@@ -23,16 +29,17 @@ test("login form: native form, allowedModes toggle (BI HRP+Partner, Public Worke
 
   assert.match(form, /hrp:\s*"HRP"/);
   assert.match(form, /partner:\s*"Vendor\/CTV"/);
-  assert.match(form, /worker:\s*"Người lao động"/);
+  assert.match(form, /worker:\s*"NLĐ"/);
   assert.match(form, /rawNext\.startsWith\("\/partner"\) && allowedModes\.includes\("partner"\)/);
   assert.match(form, /rawNext\.startsWith\("\/worker"\) && allowedModes\.includes\("worker"\)/);
 
   assert.match(form, /aria-pressed=\{loginMode === mode\}/);
-  assert.match(form, /loginMode === "worker"\s*\?\s*"Số CCCD"/);
+  assert.match(form, /loginMode === "worker"\s*\?\s*"Tài khoản đăng nhập"/);
   assert.match(form, /loginMode === "partner"\s*\?\s*"Mã Vendor\/CTV"\s*:\s*"Mã đăng nhập hoặc Email"/);
   assert.match(form, /inputMode=\{loginMode === "worker" \? "numeric" : "text"\}/);
   assert.match(form, /placeholder=\{loginMode === "worker" \? "Nhập 12 số CCCD" : undefined\}/);
   assert.match(form, /login_mode: loginMode/);
+  assert.match(form, /normalizeWorkerLoginCccd\(identifier\)/);
   assert.match(form, /identifier\.trim\(\)/);
   assert.match(form, /resolvePostLoginDestination/);
   assert.match(form, /type="text"/);
@@ -46,14 +53,23 @@ test("login form: native form, allowedModes toggle (BI HRP+Partner, Public Worke
   assert.doesNotMatch(form, /\/activate/);
 });
 
+test("login form NLĐ tab: leading 0 preserved, Đăng ký placeholder, disabled Quên mật khẩu placeholder", () => {
+  assert.equal(normalizeWorkerLoginCccd("001204001234"), "001204001234");
+  assert.equal(normalizeWorkerLoginCccd(" 0010 9500-0123 "), "001095000123");
+  assert.match(form, /Quên mật khẩu\?/);
+  assert.match(form, /<button[\s\S]*?disabled[\s\S]*?Quên mật khẩu\?/);
+  assert.match(form, /loginMode === "worker"[\s\S]*?>\s*Đăng ký\s*<\/button>/);
+});
+
 test("login form: chan double submit, xoa password sau loi, khong luu tru/credential", () => {
   assert.match(form, /if \(busy\) return;/);
   assert.match(form, /disabled=\{busy\}/);
   assert.match(form, /aria-busy=\{busy\}/);
   assert.match(form, /setPassword\(""\)/);
-  assert.doesNotMatch(form + gate + control, /localStorage|sessionStorage/);
-  assert.doesNotMatch(form, /console\.(?:log|error|warn)\(/);
+  assert.doesNotMatch(form + gate + control + shell, /localStorage|sessionStorage/);
+  assert.doesNotMatch(form + shell, /console\.(?:log|error|warn)\(/);
   assert.doesNotMatch(form + gate, /app_user_id|auth_subject|capabilit|scope_kind|self_recruiter/);
+  assert.doesNotMatch(form + gate + shell + skinCss, /hrp12345/i);
 });
 
 test("login gate: session goi mot lan, safe redirect, khong auto-loop, khong link /activate", () => {
@@ -82,6 +98,8 @@ test("session control: logout 204 -> /login, khong gia vo thanh cong, 44px touch
 
 test("login page la server page mong + Suspense + truyen allowedModes cho BI & Public host", () => {
   assert.match(page, /export const metadata/);
+  assert.match(page, /Đăng nhập — HRPartner/);
+  assert.match(page, /<ChristmasLoginShell/);
   assert.match(page, /<Suspense/);
   assert.match(page, /<LoginGate/);
   assert.match(page, /isWorkerPortalEnabled\(process\.env\.WORKER_PORTAL_ENABLED\)/);
@@ -94,10 +112,48 @@ test("login page la server page mong + Suspense + truyen allowedModes cho BI & P
   assert.match(gate, /allowedModes=\{allowedModes\}/);
 });
 
-test("public jobs host login uses LoginGate inside HR Partner card with dual Worker/Partner modes and notFound guard", () => {
+test("public jobs host login uses LoginGate inside shared ChristmasLoginShell with dual NLD/Partner modes and notFound guard", () => {
   assert.match(page, /if \(isPublicJobHost\([\s\S]+?if \(!workerPortalEnabled && !partnerPortalEnabled\) \{\s*notFound\(\);\s*\}[\s\S]+?return \(\s*<PublicWorkerLogin/);
+  assert.match(publicWorkerLogin, /<ChristmasLoginShell/);
+  assert.match(publicWorkerLogin, /portalKind="jobs"/);
   assert.match(publicWorkerLogin, /\{JOB_PORTAL_NAME\}/);
   assert.match(publicWorkerLogin, /if \(!resolvedWorkerEnabled && !resolvedPartnerEnabled\) notFound\(\);/);
   assert.match(publicWorkerLogin, /<Suspense[\s\S]*?<LoginGate[\s\S]*?publicPortalHost/);
-  assert.match(publicWorkerLogin, /href="\/viec-lam"/);
+  assert.match(publicWorkerLogin, /href="\/viec-lam"|backHref="\/viec-lam"/);
+});
+
+test("shared Christmas 2006 skin uses strictly scoped CSS, HRPartner brand text, and clean visual assets", () => {
+  assert.match(shell, /portalKind === "jobs"/);
+  assert.match(shell, /"HRPartner"/);
+  assert.doesNotMatch(shell, /HR Partner/);
+  assert.match(shell, /src="\/brand\/hrpartner-logo\.png"/);
+  assert.match(shell, /alt="HRPartner"/);
+  assert.match(shell, /import "\.\/christmas-2006\.css"/);
+  assert.doesNotMatch(globalsCss, /christmas-2006/);
+
+  // Every rule outside @font-face / @keyframes / @media must stay scoped under .xmas-login-shell
+  const strippedCss = skinCss
+    .replace(/@font-face\s*\{[\s\S]*?\}/g, "")
+    .replace(/@keyframes\s+[^{]+\{[\s\S]*?\}\s*\}/g, "");
+  assert.doesNotMatch(strippedCss, /(^|\n)\s*(:root|html|body|\*|h1|button|input)\b/);
+  assert.match(skinCss, /\.xmas-login-shell\b/);
+
+  const assetDir = path.resolve(new URL("../../../public/skins/christmas-2006", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1"));
+  for (const file of [
+    "christmas-festive-garden-day-v1-2x.jpg",
+    "christmas-red-snowflake-texture-v1.jpg",
+    "window-frame-desktop.svg",
+    "window-frame-mobile.svg",
+    "input-postcard.svg",
+    "input-sleigh-bell.svg",
+    "cormorant-garamond-semibold.ttf",
+    "cormorant-garamond-semibold-italic.ttf",
+  ]) {
+    const full = path.join(assetDir, file);
+    assert.ok(existsSync(full), `Missing skin asset: ${file}`);
+    if (file.endsWith(".svg")) {
+      const svg = readFileSync(full, "utf8");
+      assert.doesNotMatch(svg, /<script\b/i, `${file} must not contain inline script`);
+    }
+  }
 });

@@ -164,13 +164,13 @@ test("the envelope accepts exactly ok/rows or too_many_rows/limit", () => {
   }
 });
 
-test("the XLSX column contract has 22 ordered text columns", () => {
-  assert.equal(WORKER_EXPORT_COLUMNS.length, 22);
+test("the XLSX column contract has 23 ordered text columns with Giới tính at the end", () => {
+  assert.equal(WORKER_EXPORT_COLUMNS.length, 23);
   assert.deepEqual(WORKER_EXPORT_COLUMNS.map((c) => c.header), [
     "Mã NLĐ", "Họ và tên", "Ngày sinh", "CCCD", "Ngày cấp CCCD", "Số điện thoại", "Địa chỉ", "Dự án",
     "Ngày bắt đầu", "Loại hình lao động", "Người tuyển", "Nhà cung cấp", "CTV", "Tài khoản đăng nhập",
     "Trạng thái làm việc", "Ngày nghỉ", "Lý do nghỉ", "Số tài khoản", "Ngân hàng",
-    "Chủ tài khoản", "Ghi chú thanh toán", "Ghi chú",
+    "Chủ tài khoản", "Ghi chú thanh toán", "Ghi chú", "Giới tính",
   ]);
   assert.ok(WORKER_EXPORT_COLUMNS.every((column) => column.text));
 
@@ -181,4 +181,11 @@ test("the XLSX column contract has 22 ordered text columns", () => {
     );
   }
   assert.equal(projectWorkerExportRow(validRow({ worker_login_account_status: "INVALID" })), null);
+
+  for (const gender of ["MALE", "FEMALE", "OTHER", null]) {
+    assert.equal(projectWorkerExportRow(validRow({ gender }))?.gender, gender);
+  }
+  for (const badGender of ["INVALID", "", "Nam", 123]) {
+    assert.equal(projectWorkerExportRow(validRow({ gender: badGender })), null);
+  }
 });

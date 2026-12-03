@@ -1,0 +1,730 @@
+@font-face {
+  font-family: "Cormorant Garamond";
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url("/skins/christmas-2006/cormorant-garamond-semibold.ttf") format("truetype");
+}
+
+@font-face {
+  font-family: "Cormorant Garamond";
+  font-style: italic;
+  font-weight: 600;
+  font-display: swap;
+  src: url("/skins/christmas-2006/cormorant-garamond-semibold-italic.ttf") format("truetype");
+}
+
+@keyframes xmas-snow-drift {
+  0% {
+    transform: translate3d(0, -4%, 0);
+  }
+  100% {
+    transform: translate3d(18px, 6%, 0);
+  }
+}
+
+.xmas-login-shell {
+  --xmas-paper: #f2f5f3;
+  --xmas-ink: #7a3a2c;
+  --xmas-ink-muted: #6e5e59;
+  --xmas-gold-fill: linear-gradient(120deg, #f1d6a6, #dcb16f);
+  --xmas-gold-hover: linear-gradient(120deg, #f8e3bc, #e9c58a);
+  --xmas-field-bg: rgba(81, 13, 20, 0.92);
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  flex: 1 0 auto;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 100dvh;
+  padding: 24px 20px;
+  overflow-x: clip;
+  background-color: #b8cedc;
+  background-image:
+    linear-gradient(180deg, rgba(184, 206, 220, 0.36) 0%, rgba(184, 206, 220, 0.14) 52%, rgba(184, 206, 220, 0.32) 100%),
+    url("/skins/christmas-2006/christmas-festive-garden-day-v1-2x.jpg");
+  background-size: cover;
+  background-position: center bottom;
+  background-repeat: no-repeat;
+  color: #29435b;
+  -webkit-font-smoothing: antialiased;
+}
+
+.xmas-login-shell *,
+.xmas-login-shell *::before,
+.xmas-login-shell *::after {
+  box-sizing: border-box;
+}
+
+.xmas-login-shell .xmas-snow-veil {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background-image:
+    radial-gradient(2px 2px at 14% 22%, rgba(255, 255, 255, 0.72) 50%, transparent 100%),
+    radial-gradient(2.5px 2.5px at 38% 12%, rgba(255, 255, 255, 0.65) 50%, transparent 100%),
+    radial-gradient(1.5px 1.5px at 64% 28%, rgba(255, 255, 255, 0.62) 50%, transparent 100%),
+    radial-gradient(2px 2px at 84% 18%, rgba(255, 255, 255, 0.7) 50%, transparent 100%),
+    radial-gradient(1.5px 1.5px at 26% 62%, rgba(255, 255, 255, 0.55) 50%, transparent 100%),
+    radial-gradient(2px 2px at 76% 74%, rgba(255, 255, 255, 0.6) 50%, transparent 100%);
+  background-size: 420px 320px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .xmas-login-shell .xmas-snow-veil {
+    animation: xmas-snow-drift 18s linear infinite alternate;
+  }
+}
+
+.xmas-login-shell .xmas-layout {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  width: min(100%, 960px);
+  min-height: 600px;
+  border-radius: 36px;
+  overflow: hidden;
+  box-shadow: 0 22px 68px rgba(84, 40, 29, 0.25), 0 1px 0 rgba(247, 252, 245, 0.2);
+}
+
+.xmas-login-shell .xmas-banner {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  min-width: 0;
+  padding: 24px 28px 24px;
+  background: var(--xmas-paper);
+  color: var(--xmas-ink);
+}
+
+.xmas-login-shell .xmas-brand {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.xmas-login-shell .xmas-brand-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  text-decoration: none;
+  color: var(--xmas-ink);
+}
+
+.xmas-login-shell .xmas-brand-logo {
+  display: block;
+  height: 36px;
+  width: auto;
+  flex-shrink: 0;
+}
+
+.xmas-login-shell .xmas-brand-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.xmas-login-shell .xmas-brand-name {
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: -0.01em;
+  color: #1e3a5f;
+}
+
+.xmas-login-shell .xmas-brand-tag {
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #9a3412;
+}
+
+.xmas-login-shell .xmas-window {
+  position: relative;
+  isolation: isolate;
+  width: 100%;
+  max-width: 400px;
+  margin: 8px auto;
+  aspect-ratio: 680 / 600;
+}
+
+.xmas-login-shell .xmas-window-scene {
+  position: absolute;
+  inset: 6% 12.5% 9.5% 12.5%;
+  z-index: 0;
+  overflow: hidden;
+  background: #88b9ef;
+}
+
+.xmas-login-shell .xmas-window-scene img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center;
+}
+
+.xmas-login-shell .xmas-window-frame {
+  position: relative;
+  z-index: 2;
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  pointer-events: none;
+}
+
+.xmas-login-shell .xmas-window-frame--mobile {
+  display: none;
+}
+
+.xmas-login-shell .xmas-banner-copy {
+  position: relative;
+  z-index: 2;
+}
+
+.xmas-login-shell .xmas-banner-copy h2 {
+  margin: 0;
+  font-family: "Cormorant Garamond", Georgia, serif;
+  font-size: 32px;
+  font-weight: 600;
+  line-height: 1.08;
+  letter-spacing: -0.02em;
+  color: var(--xmas-ink);
+  text-wrap: balance;
+}
+
+.xmas-login-shell .xmas-banner-copy h2 em {
+  font-family: "Cormorant Garamond", Georgia, serif;
+  font-style: italic;
+  font-weight: 600;
+  color: #a27648;
+}
+
+.xmas-login-shell .xmas-banner-copy p {
+  margin: 8px 0 0;
+  max-width: 40ch;
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: var(--xmas-ink-muted);
+}
+
+.xmas-login-shell .xmas-wave-wing {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: calc(100% - 1px);
+  width: 48px;
+  height: 100%;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.xmas-login-shell .xmas-wave-wing svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.xmas-login-shell .xmas-wave-wing path {
+  fill: var(--xmas-paper);
+}
+
+.xmas-login-shell .xmas-auth-card {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-width: 0;
+  padding: 40px 36px 34px 76px;
+  background:
+    linear-gradient(180deg, rgba(163, 17, 24, 0.88) 0%, rgba(117, 8, 18, 0.94) 100%),
+    url("/skins/christmas-2006/christmas-red-snowflake-texture-v1.jpg") center top / cover no-repeat,
+    #750812;
+  color: #fff3e5;
+}
+
+.xmas-login-shell .xmas-form-heading {
+  margin-bottom: 20px;
+}
+
+.xmas-login-shell .xmas-form-heading h1 {
+  margin: 0;
+  font-family: "Cormorant Garamond", Georgia, serif;
+  font-size: 36px;
+  font-weight: 600;
+  line-height: 1.12;
+  letter-spacing: -0.02em;
+  color: #fff3e5;
+}
+
+.xmas-login-shell .xmas-form-heading p {
+  margin: 6px 0 0;
+  font-size: 14px;
+  line-height: 1.55;
+  color: #eed7c5;
+}
+
+.xmas-login-shell .xmas-mobile-subtitle {
+  display: none;
+}
+
+.xmas-login-shell .xmas-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+.xmas-login-shell .xmas-mode-switch {
+  gap: 4px;
+  padding: 4px;
+  border-radius: 16px;
+  border: 1px solid rgba(239, 201, 165, 0.34);
+  background: rgba(67, 8, 16, 0.72);
+}
+
+.xmas-login-shell .xmas-mode-tab {
+  min-height: 44px;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  color: #f4dfcb;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 160ms ease, color 160ms ease, box-shadow 160ms ease;
+}
+
+.xmas-login-shell .xmas-mode-tab:hover:not(:disabled) {
+  color: #fff3e5;
+  background: rgba(255, 228, 206, 0.1);
+}
+
+.xmas-login-shell .xmas-mode-tab[aria-pressed="true"] {
+  background: var(--xmas-gold-fill);
+  color: #723a28;
+  font-weight: 700;
+  box-shadow: 0 2px 8px rgba(35, 7, 10, 0.32);
+}
+
+.xmas-login-shell .xmas-mode-tab:focus-visible,
+.xmas-login-shell .xmas-password-toggle:focus-visible,
+.xmas-login-shell .xmas-submit:focus-visible,
+.xmas-login-shell .xmas-register-btn:focus-visible,
+.xmas-login-shell .xmas-back-link:focus-visible,
+.xmas-login-shell .xmas-gate-btn:focus-visible {
+  outline: 3px solid #f3d19f;
+  outline-offset: 2px;
+}
+
+.xmas-login-shell .xmas-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.xmas-login-shell .xmas-field label {
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.4;
+  color: #ffebd8;
+}
+
+.xmas-login-shell .xmas-input-wrap {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 48px;
+  padding: 0 14px;
+  border-radius: 24px;
+  background: var(--xmas-field-bg);
+  border: 1px solid rgba(239, 201, 165, 0.35);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  transition: border-color 160ms ease, box-shadow 160ms ease;
+}
+
+.xmas-login-shell .xmas-input-wrap:hover {
+  border-color: rgba(239, 201, 165, 0.62);
+}
+
+.xmas-login-shell .xmas-input-wrap:focus-within {
+  border-color: #efd1a0;
+  box-shadow: 0 0 0 3px rgba(228, 196, 147, 0.22);
+}
+
+.xmas-login-shell .xmas-input-wrap:has(input:user-invalid),
+.xmas-login-shell .xmas-input-wrap:has(input[aria-invalid="true"]) {
+  border-color: #f8b4be;
+  box-shadow: 0 0 0 3px rgba(223, 130, 155, 0.2);
+}
+
+.xmas-login-shell .xmas-input-icon {
+  display: block;
+  width: 24px;
+  height: 24px;
+  flex: 0 0 24px;
+  object-fit: contain;
+}
+
+.xmas-login-shell .xmas-input-wrap input {
+  width: 100%;
+  min-width: 0;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: #fff2e5;
+  font-size: 16px;
+  line-height: 1.4;
+}
+
+.xmas-login-shell .xmas-input-wrap input::placeholder {
+  color: #e8c9b7;
+  opacity: 0.85;
+}
+
+.xmas-login-shell .xmas-input-wrap input::-ms-reveal {
+  display: none;
+}
+
+.xmas-login-shell .xmas-input-wrap input:-webkit-autofill {
+  -webkit-text-fill-color: #fff2e5;
+  -webkit-box-shadow: 0 0 0 1000px #510d14 inset;
+  caret-color: #fff2e5;
+}
+
+.xmas-login-shell .xmas-password-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 44px;
+  width: 44px;
+  height: 44px;
+  margin-right: -8px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: #edcbb6;
+  cursor: pointer;
+  transition: background-color 160ms ease, color 160ms ease;
+}
+
+.xmas-login-shell .xmas-password-toggle:hover {
+  background: rgba(255, 228, 206, 0.12);
+  color: #ffe9c4;
+}
+
+.xmas-login-shell .xmas-login-options {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 12px;
+  margin-top: -2px;
+}
+
+.xmas-login-shell .xmas-forgot-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 2px;
+  border: 0;
+  background: transparent;
+  color: #f0d3a5;
+  font-size: 13px;
+  line-height: 1.4;
+  opacity: 0.68;
+  cursor: not-allowed;
+}
+
+.xmas-login-shell .xmas-forgot-tag {
+  font-size: 11px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid rgba(240, 211, 165, 0.45);
+  color: #f4dfcb;
+}
+
+.xmas-login-shell .xmas-alert-error {
+  margin: 0;
+  padding: 10px 14px;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 209, 209, 0.6);
+  background: rgba(58, 7, 13, 0.88);
+  color: #ffe4dc;
+  font-size: 13.5px;
+  line-height: 1.5;
+}
+
+.xmas-login-shell .xmas-submit {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 48px;
+  padding: 12px 20px;
+  border: 1px solid rgba(255, 240, 203, 0.62);
+  border-radius: 26px;
+  background: var(--xmas-gold-fill);
+  color: #723a28;
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  box-shadow: inset 0 1px 0 #fff5dc, 0 6px 18px rgba(53, 7, 8, 0.35);
+  cursor: pointer;
+  transition: background 160ms ease, box-shadow 160ms ease, opacity 160ms ease;
+}
+
+.xmas-login-shell .xmas-submit:hover:not(:disabled) {
+  background: var(--xmas-gold-hover);
+  box-shadow: inset 0 1px 0 #fff9e8, 0 7px 22px rgba(53, 7, 8, 0.42);
+}
+
+.xmas-login-shell .xmas-submit:disabled {
+  opacity: 0.72;
+  cursor: wait;
+}
+
+.xmas-login-shell .xmas-account-switch {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 2px;
+  padding-top: 12px;
+  border-top: 1px solid rgba(239, 201, 165, 0.24);
+  font-size: 13.5px;
+  color: #f4dfcb;
+}
+
+.xmas-login-shell .xmas-register-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 40px;
+  padding: 6px 18px;
+  border: 1.5px solid #efcb94;
+  border-radius: 999px;
+  background: rgba(246, 213, 151, 0.14);
+  color: #ffe1ad;
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background-color 160ms ease, border-color 160ms ease, color 160ms ease;
+}
+
+.xmas-login-shell .xmas-register-btn:hover {
+  background: rgba(246, 213, 151, 0.26);
+  border-color: #ffe4b4;
+  color: #fff3d6;
+}
+
+.xmas-login-shell .xmas-info-notice {
+  margin: 0;
+  padding: 9px 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(239, 201, 165, 0.42);
+  background: rgba(67, 8, 16, 0.72);
+  color: #ffe8c8;
+  font-size: 13px;
+  line-height: 1.5;
+  text-align: center;
+}
+
+.xmas-login-shell .xmas-gate-status {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.55;
+  color: #f4dfcb;
+}
+
+.xmas-login-shell .xmas-gate-alert {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 16px;
+  border-radius: 16px;
+  border: 1px solid rgba(255, 209, 209, 0.56);
+  background: rgba(58, 7, 13, 0.86);
+  color: #ffe4dc;
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.xmas-login-shell .xmas-gate-btn {
+  min-height: 44px;
+  padding: 8px 16px;
+  border: 1px solid #efcb94;
+  border-radius: 999px;
+  background: rgba(246, 213, 151, 0.16);
+  color: #ffe8c4;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.xmas-login-shell .xmas-gate-btn:hover:not(:disabled) {
+  background: rgba(246, 213, 151, 0.28);
+}
+
+.xmas-login-shell .xmas-back-wrap {
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid rgba(239, 201, 165, 0.24);
+}
+
+.xmas-login-shell .xmas-back-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  font-size: 14px;
+  font-weight: 500;
+  color: #f4dfcb;
+  text-decoration: none;
+}
+
+.xmas-login-shell .xmas-back-link:hover {
+  color: #fff3d6;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+
+.xmas-login-shell .xmas-footer {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: min(100%, 960px);
+  margin-top: 14px;
+  padding: 6px 14px;
+  border-radius: 999px;
+  background: rgba(242, 245, 243, 0.78);
+  backdrop-filter: blur(6px);
+  font-size: 12px;
+  font-weight: 600;
+  color: #2c4352;
+}
+
+@media (max-width: 850px) {
+  .xmas-login-shell {
+    justify-content: flex-start;
+    padding: 0 0 28px;
+  }
+
+  .xmas-login-shell .xmas-layout {
+    grid-template-columns: minmax(0, 1fr);
+    width: 100%;
+    min-height: 0;
+    border-radius: 0;
+    overflow: visible;
+    box-shadow: none;
+  }
+
+  .xmas-login-shell .xmas-banner {
+    padding: 0;
+    background: transparent;
+  }
+
+  .xmas-login-shell .xmas-brand {
+    padding: 10px 16px;
+    min-height: 60px;
+    background:
+      linear-gradient(rgba(91, 6, 17, 0.16), rgba(91, 6, 17, 0.16)),
+      url("/skins/christmas-2006/christmas-red-snowflake-texture-v1.jpg") center 8% / cover no-repeat,
+      #a31118;
+    border-bottom: 1.5px solid #e4bf76;
+  }
+
+  .xmas-login-shell .xmas-brand-pill {
+    padding: 4px 12px;
+    border-radius: 999px;
+    background: rgba(247, 244, 238, 0.96);
+    border: 1px solid rgba(239, 201, 165, 0.75);
+    box-shadow: 0 2px 8px rgba(40, 6, 12, 0.24);
+  }
+
+  .xmas-login-shell .xmas-brand-logo {
+    height: 30px;
+  }
+
+  .xmas-login-shell .xmas-brand-name {
+    font-size: 14px;
+  }
+
+  .xmas-login-shell .xmas-window {
+    max-width: none;
+    margin: 0;
+    aspect-ratio: 680 / 360;
+  }
+
+  .xmas-login-shell .xmas-window-scene {
+    inset: 10% 12.5% 16% 12.5%;
+  }
+
+  .xmas-login-shell .xmas-window-frame--desktop {
+    display: none;
+  }
+
+  .xmas-login-shell .xmas-window-frame--mobile {
+    display: block;
+  }
+
+  .xmas-login-shell .xmas-banner-copy,
+  .xmas-login-shell .xmas-wave-wing,
+  .xmas-login-shell .xmas-desktop-subtitle {
+    display: none;
+  }
+
+  .xmas-login-shell .xmas-mobile-subtitle {
+    display: block;
+  }
+
+  .xmas-login-shell .xmas-auth-card {
+    width: min(calc(100% - 24px), 440px);
+    margin: -14px auto 0;
+    padding: 24px 20px 22px;
+    border: 2px solid #e4bf76;
+    border-radius: 26px;
+    box-shadow: 0 12px 32px rgba(16, 43, 59, 0.24);
+  }
+
+  .xmas-login-shell .xmas-form-heading {
+    margin-bottom: 16px;
+    text-align: center;
+  }
+
+  .xmas-login-shell .xmas-form-heading h1 {
+    font-size: 32px;
+  }
+
+  .xmas-login-shell .xmas-footer {
+    justify-content: center;
+    padding: 0 16px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .xmas-login-shell *,
+  .xmas-login-shell *::before,
+  .xmas-login-shell *::after {
+    transition: none !important;
+  }
+}

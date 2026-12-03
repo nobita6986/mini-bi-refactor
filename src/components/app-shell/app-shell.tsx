@@ -198,20 +198,20 @@ export async function AppShell({
           {/* Mobile: hamburger trigger */}
           <MobileNav items={mobileMenuItems} />
 
-          {/* Logo HR Partner */}
+          {/* Logo HRPartner */}
           <Link
             href={brandHref}
             className="inline-flex items-center gap-2 text-sm font-semibold tracking-tight text-[var(--navy)] focus:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 rounded-full py-0.5"
           >
             <Image
               src="/brand/hrpartner-logo.png"
-              alt="HR Partner"
+              alt="HRPartner"
               width={2166}
               height={1706}
               unoptimized={publicPortalHost}
               className="h-9 w-auto"
             />
-            <span>HR Partner</span>
+            <span>HRPartner</span>
           </Link>
 
           {/* Desktop nav — ẩn trên mobile */}

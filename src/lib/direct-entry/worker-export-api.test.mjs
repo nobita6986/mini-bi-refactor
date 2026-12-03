@@ -241,3 +241,25 @@ test("team export accepts optional reasons and sends the selected scope to the r
     assert.equal((await callApi({ scope: "team", reason })).status, 400);
   }
 });
+
+test("exportWorkers forwards gender and login account status to buildWorkerExportXlsx", async () => {
+  const seen = [];
+  const rows = [
+    { ...row, gender: "MALE", worker_login_account_status: "Đã có tài khoản" },
+    { ...row, gender: "FEMALE", worker_login_account_status: "Chưa có tài khoản" },
+    { ...row, gender: "OTHER", national_id: null, worker_login_account_status: "Thiếu CCCD" },
+    { ...row, gender: null },
+  ];
+  const response = await callApi(VALID_BODY, {
+    deps: {
+      ...dependencies({ async exportWorkers() { return { ok: true, envelope: { status: "ok", rows } }; } }),
+      async buildXlsx(forwarded) { seen.push(forwarded); return new Uint8Array([80, 75, 3, 4]); },
+    },
+  });
+  assert.equal(response.status, 200);
+  assert.deepEqual(seen[0].map((r) => r.gender), ["MALE", "FEMALE", "OTHER", null]);
+  assert.deepEqual(
+    seen[0].map((r) => r.worker_login_account_status),
+    ["Đã có tài khoản", "Chưa có tài khoản", "Thiếu CCCD", undefined],
+  );
+});
