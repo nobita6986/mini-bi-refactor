@@ -82,6 +82,7 @@ export type NavCapability =
   | "leave_admin"
   | "salary_advances"
   | "partner_vendor"
+  | "partner_collaborator"
   | "partner_portal"
   | "worker_portal"
   | "worker_attendance";
@@ -274,6 +275,17 @@ export const NAV_ENTRIES: ReadonlyArray<NavEntry> = [
     visibility: { desktop: true, mobile: true },
   },
   {
+    id: "partner-public-jobs",
+    label: "Tin tuyển dụng",
+    path: "/viec-lam",
+    description:
+      "Mở danh sách tin tuyển dụng công khai trên cổng Việc làm HRPartner.",
+    icon: ClipboardList,
+    status: "current",
+    capability: "partner_vendor",
+    visibility: { desktop: true, mobile: true },
+  },
+  {
     id: "partner-recruitment",
     label: "Tuyển dụng của tôi",
     path: "/partner/recruitment",
@@ -282,7 +294,6 @@ export const NAV_ENTRIES: ReadonlyArray<NavEntry> = [
     icon: Briefcase,
     status: "current",
     capability: "partner_vendor",
-    group: "my-work",
     visibility: { desktop: true, mobile: true },
   },
   {
@@ -294,7 +305,6 @@ export const NAV_ENTRIES: ReadonlyArray<NavEntry> = [
     icon: Users,
     status: "current",
     capability: "partner_vendor",
-    group: "my-work",
     visibility: { desktop: true, mobile: true },
   },
   {
@@ -317,7 +327,7 @@ export const NAV_ENTRIES: ReadonlyArray<NavEntry> = [
       "Thông tin hồ sơ đối tác và bảo mật tài khoản cổng đối tác.",
     icon: UserCheck,
     status: "current",
-    capability: "partner_portal",
+    capability: "partner_collaborator",
     group: "my-work",
     visibility: { desktop: true, mobile: true },
   },

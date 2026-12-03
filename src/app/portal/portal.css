@@ -3314,11 +3314,17 @@ html[data-theme="executive-gold"],
     right: 12px;
   }
 
-  .worker-menu-wrap {
+  .worker-nav-actions {
+    max-width: 100%;
+  }
+
+  .worker-menu-wrap,
+  .worker-work-menu-wrap {
     position: static;
   }
 
-  .worker-menu-popover {
+  .worker-menu-popover,
+  .worker-work-menu-popover {
     right: 12px;
     left: auto;
     max-width: calc(100vw - 24px);

@@ -99,7 +99,7 @@ export function LoginGate({
   useEffect(() => { return check(); }, [check, attempt]);
 
   if (state === "loading") {
-    return <p aria-live="polite" className="text-sm text-muted">Đang kiểm tra phiên đăng nhập…</p>;
+    return <p aria-live="polite" className="xmas-gate-status">Đang kiểm tra phiên đăng nhập…</p>;
   }
   async function logout() {
     if (busy) return;
@@ -119,22 +119,22 @@ export function LoginGate({
 
   if (state === "unavailable") {
     return (
-      <div role="alert" className="flex flex-col gap-3 rounded-md border border-status-danger-border bg-status-danger-bg px-3 py-2 text-sm text-status-danger-text">
+      <div role="alert" className="xmas-gate-alert">
         <p>{authUiErrorMessage(unavailableCode)}</p>
         <button type="button" onClick={() => void logout()} disabled={busy} aria-busy={busy}
-          className="min-h-11 h-11 rounded-md border border-border bg-surface px-3 text-sm text-foreground">Đăng xuất</button>
+          className="xmas-gate-btn">Đăng xuất</button>
       </div>
     );
   }
   if (state === "error") {
     return (
-      <div role="alert" className="flex flex-col gap-3 rounded-md border border-status-danger-border bg-status-danger-bg px-3 py-2 text-sm text-status-danger-text">
+      <div role="alert" className="xmas-gate-alert">
         <p>{authUiErrorMessage("AUTH_UNAVAILABLE")}</p>
         <button type="button" onClick={() => {
           setState("loading");
           setAttempt((value) => value + 1);
         }}
-          className="min-h-11 h-11 rounded-md border border-border bg-surface px-3 text-sm text-foreground">Thử lại</button>
+          className="xmas-gate-btn">Thử lại</button>
       </div>
     );
   }

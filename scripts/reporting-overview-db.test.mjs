@@ -355,7 +355,7 @@ describe("Reporting Overview RPC (PG18 Integration)", () => {
     const migNames = (await readdir(MIGRATION_DIR)).filter((f) => f.endsWith(".sql")).sort();
     assert.ok(
       migNames.length >= 280 && migNames.includes("20261202160000_reporting_overview_api_rpc.sql"),
-      "expected >= 280 migrations including #280",
+      "expected at least 280 migrations including #280",
     );
     await runMigrationApply({
       directory: MIGRATION_DIR,

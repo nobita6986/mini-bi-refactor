@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 
 import {
+  PARTNER_FILTER_CONTROL_CLASS,
   PartnerKpiCard,
   ResponsiveTableRegion,
   extractPartnerApiErrorCode,
@@ -89,9 +90,6 @@ const TRANSACTION_CATEGORY_OPTIONS: ReadonlyArray<{
   { value: "OPENING", label: "Số dư đầu kỳ" },
   { value: "ADJUSTMENT", label: "Điều chỉnh" },
 ];
-
-const CONTROL_INPUT_CLASS =
-  "min-h-11 sm:min-h-10 rounded-md border border-border bg-surface px-3 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40";
 
 function parseContractFilter(raw: string): PartnerFinanceContractTypeFilter {
   if (raw === "SEASONAL" || raw === "OFFICIAL" || raw === "UNCLASSIFIED") {
@@ -747,8 +745,8 @@ export function VendorFinancePortalView({
                 ) : null
               }
             />
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div className="flex flex-col gap-1">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="flex min-w-0 flex-col gap-1">
                 <label
                   htmlFor="pf-overview-project"
                   className="text-xs font-medium text-muted"
@@ -761,7 +759,7 @@ export function VendorFinancePortalView({
                   onChange={(event) => {
                     setOverviewProjectId(event.target.value);
                   }}
-                  className={CONTROL_INPUT_CLASS}
+                  className={PARTNER_FILTER_CONTROL_CLASS}
                 >
                   <option value="">Tất cả dự án</option>
                   {availableProjects.map((project) => (
@@ -772,7 +770,7 @@ export function VendorFinancePortalView({
                   ))}
                 </select>
               </div>
-              <div className="flex flex-col gap-1">
+              <div className="flex min-w-0 flex-col gap-1">
                 <label
                   htmlFor="pf-overview-contract"
                   className="text-xs font-medium text-muted"
@@ -787,7 +785,7 @@ export function VendorFinancePortalView({
                       parseContractFilter(event.target.value),
                     );
                   }}
-                  className={CONTROL_INPUT_CLASS}
+                  className={PARTNER_FILTER_CONTROL_CLASS}
                 >
                   {CONTRACT_FILTER_OPTIONS.map((option) => (
                     <option key={option.value} value={option.value}>
@@ -1121,8 +1119,8 @@ export function VendorFinancePortalView({
                 }}
               />
 
-              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                <div className="flex flex-col gap-1">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                <div className="flex min-w-0 flex-col gap-1">
                   <label
                     htmlFor="pf-tx-project"
                     className="text-xs font-medium text-muted"
@@ -1136,7 +1134,7 @@ export function VendorFinancePortalView({
                       setTxProjectId(event.target.value);
                       setTxPage(1);
                     }}
-                    className={CONTROL_INPUT_CLASS}
+                    className={PARTNER_FILTER_CONTROL_CLASS}
                   >
                     <option value="">Tất cả dự án</option>
                     {availableProjects.map((project) => (
@@ -1147,7 +1145,7 @@ export function VendorFinancePortalView({
                     ))}
                   </select>
                 </div>
-                <div className="flex flex-col gap-1">
+                <div className="flex min-w-0 flex-col gap-1">
                   <label
                     htmlFor="pf-tx-contract"
                     className="text-xs font-medium text-muted"
@@ -1161,7 +1159,7 @@ export function VendorFinancePortalView({
                       setTxContractType(parseContractFilter(event.target.value));
                       setTxPage(1);
                     }}
-                    className={CONTROL_INPUT_CLASS}
+                    className={PARTNER_FILTER_CONTROL_CLASS}
                   >
                     {CONTRACT_FILTER_OPTIONS.map((option) => (
                       <option key={option.value} value={option.value}>
@@ -1170,7 +1168,7 @@ export function VendorFinancePortalView({
                     ))}
                   </select>
                 </div>
-                <div className="flex flex-col gap-1">
+                <div className="flex min-w-0 flex-col gap-1">
                   <label
                     htmlFor="pf-tx-due-status"
                     className="text-xs font-medium text-muted"
@@ -1185,7 +1183,7 @@ export function VendorFinancePortalView({
                       setTxDueStatus(event.target.value as PartnerFinanceDueStatusFilter);
                       setTxPage(1);
                     }}
-                    className={CONTROL_INPUT_CLASS}
+                    className={PARTNER_FILTER_CONTROL_CLASS}
                   >
                     {VFIN_UI_DUE_STATUS_FILTERS.map((status) => (
                       <option key={status} value={status}>
@@ -1194,7 +1192,7 @@ export function VendorFinancePortalView({
                     ))}
                   </select>
                 </div>
-                <div className="flex flex-col gap-1">
+                <div className="flex min-w-0 flex-col gap-1">
                   <label
                     htmlFor="pf-tx-category"
                     className="text-xs font-medium text-muted"
@@ -1208,7 +1206,7 @@ export function VendorFinancePortalView({
                       setTxCategory(parseCategoryFilter(event.target.value));
                       setTxPage(1);
                     }}
-                    className={CONTROL_INPUT_CLASS}
+                    className={PARTNER_FILTER_CONTROL_CLASS}
                   >
                     {TRANSACTION_CATEGORY_OPTIONS.map((option) => (
                       <option key={option.value} value={option.value}>
@@ -1507,8 +1505,8 @@ export function VendorFinancePortalView({
                 }}
               />
 
-              <div className="grid gap-3 sm:grid-cols-2">
-                <div className="flex flex-col gap-1">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div className="flex min-w-0 flex-col gap-1">
                   <label
                     htmlFor="pf-monthly-project"
                     className="text-xs font-medium text-muted"
@@ -1521,7 +1519,7 @@ export function VendorFinancePortalView({
                     onChange={(event) => {
                       setMonthlyProjectId(event.target.value);
                     }}
-                    className={CONTROL_INPUT_CLASS}
+                    className={PARTNER_FILTER_CONTROL_CLASS}
                   >
                     <option value="">Tất cả dự án</option>
                     {availableProjects.map((project) => (
@@ -1532,7 +1530,7 @@ export function VendorFinancePortalView({
                     ))}
                   </select>
                 </div>
-                <div className="flex flex-col gap-1">
+                <div className="flex min-w-0 flex-col gap-1">
                   <label
                     htmlFor="pf-monthly-contract"
                     className="text-xs font-medium text-muted"
@@ -1547,7 +1545,7 @@ export function VendorFinancePortalView({
                         parseContractFilter(event.target.value),
                       );
                     }}
-                    className={CONTROL_INPUT_CLASS}
+                    className={PARTNER_FILTER_CONTROL_CLASS}
                   >
                     {CONTRACT_FILTER_OPTIONS.map((option) => (
                       <option key={option.value} value={option.value}>

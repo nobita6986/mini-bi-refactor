@@ -14,12 +14,15 @@
 import { isRealCalendarDate } from "../analytics/identity/identity-shared.mjs";
 import { isCanonicalLaborTypeKey, type LaborType } from "../contracts/direct-entry-v1.ts";
 import { projectOptionalActionReason } from "./action-reason.ts";
+import { type GenderUiCode } from "./display-labels.ts";
 
 export const WORKER_EXPORT_SCOPES = ["recruited", "managed", "team", "all"] as const;
 export type WorkerExportScope = (typeof WORKER_EXPORT_SCOPES)[number];
 
 export const WORKER_EXPORT_EMPLOYMENT_STATUSES = ["UNCONFIRMED", "ON", "OFF"] as const;
 export const WORKER_EXPORT_PROVIDER_TYPES = ["HRP", "Vendor", "CTV"] as const;
+export const WORKER_EXPORT_GENDERS = ["MALE", "FEMALE", "OTHER"] as const satisfies readonly GenderUiCode[];
+export type WorkerExportGender = GenderUiCode;
 export const WORKER_EXPORT_LOGIN_ACCOUNT_STATUSES = [
   "Đã có tài khoản",
   "Chưa có tài khoản",
@@ -52,13 +55,14 @@ export const WORKER_EXPORT_ROW_KEYS = [
 export const WORKER_EXPORT_OK_KEYS = ["status", "rows"] as const;
 export const WORKER_EXPORT_TOO_MANY_KEYS = ["status", "limit"] as const;
 
-/** 22 cot XLSX theo dung thu tu; moi gia tri duoc giu dang text (numFmt "@"). */
+/** 23 cot XLSX theo dung thu tu; moi gia tri duoc giu dang text (numFmt "@"). */
 export const WORKER_EXPORT_COLUMNS: ReadonlyArray<{
   header: string;
   key:
     | (typeof WORKER_EXPORT_ROW_KEYS)[number]
     | "collaborator_display_name"
-    | "worker_login_account_status";
+    | "worker_login_account_status"
+    | "gender";
   text: boolean;
 }> = Object.freeze([
   { header: "Mã NLĐ", key: "employee_code", text: true },
@@ -83,6 +87,7 @@ export const WORKER_EXPORT_COLUMNS: ReadonlyArray<{
   { header: "Chủ tài khoản", key: "account_holder_name", text: true },
   { header: "Ghi chú thanh toán", key: "payment_note", text: true },
   { header: "Ghi chú", key: "general_note", text: true },
+  { header: "Giới tính", key: "gender", text: true },
 ]);
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -221,6 +226,7 @@ export type WorkerExportRow = {
   account_holder_name: string | null;
   payment_note: string | null;
   general_note: string | null;
+  gender?: WorkerExportGender | null;
 };
 
 export type WorkerExportEnvelope =
@@ -231,6 +237,7 @@ const WORKER_EXPORT_OPTIONAL_ROW_KEYS = [
   "collaborator_id",
   "collaborator_display_name",
   "worker_login_account_status",
+  "gender",
 ] as const;
 
 export function projectWorkerExportRow(value: unknown): WorkerExportRow | null {
@@ -246,6 +253,11 @@ export function projectWorkerExportRow(value: unknown): WorkerExportRow | null {
       (typeof value.worker_login_account_status !== "string" ||
        !(WORKER_EXPORT_LOGIN_ACCOUNT_STATUSES as readonly string[])
          .includes(value.worker_login_account_status))) {
+    return null;
+  }
+  if (Object.hasOwn(value, "gender") && value.gender !== null &&
+      (typeof value.gender !== "string" ||
+       !(WORKER_EXPORT_GENDERS as readonly string[]).includes(value.gender))) {
     return null;
   }
   if (!isNullableText(value.employee_code, 64)) return null;
@@ -317,6 +329,9 @@ export function projectWorkerExportRow(value: unknown): WorkerExportRow | null {
     account_holder_name: value.account_holder_name,
     payment_note: value.payment_note,
     general_note: value.general_note,
+    ...(Object.hasOwn(value, "gender")
+      ? { gender: value.gender as WorkerExportGender | null }
+      : {}),
   };
 }
 

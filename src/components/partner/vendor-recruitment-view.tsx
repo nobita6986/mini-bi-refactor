@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 
 import {
+  PARTNER_FILTER_CONTROL_CLASS,
   PartnerKpiCard,
   ResponsiveTableRegion,
   extractPartnerApiErrorCode,
@@ -162,9 +163,9 @@ export function VendorRecruitmentView() {
         />
         <form
           onSubmit={applyFilters}
-          className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5"
+          className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5"
         >
-          <div className="flex flex-col gap-1">
+          <div className="flex min-w-0 flex-col gap-1">
             <label htmlFor="rec-from-date" className="text-xs font-medium text-muted">
               Từ ngày (vào làm)
             </label>
@@ -175,10 +176,10 @@ export function VendorRecruitmentView() {
               onChange={(event) =>
                 setDraft((cur) => ({ ...cur, fromDate: event.target.value }))
               }
-              className="min-h-11 sm:min-h-10 rounded-md border border-border bg-surface px-3 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+              className={PARTNER_FILTER_CONTROL_CLASS}
             />
           </div>
-          <div className="flex flex-col gap-1">
+          <div className="flex min-w-0 flex-col gap-1">
             <label htmlFor="rec-to-date" className="text-xs font-medium text-muted">
               Đến ngày (vào làm)
             </label>
@@ -189,10 +190,10 @@ export function VendorRecruitmentView() {
               onChange={(event) =>
                 setDraft((cur) => ({ ...cur, toDate: event.target.value }))
               }
-              className="min-h-11 sm:min-h-10 rounded-md border border-border bg-surface px-3 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+              className={PARTNER_FILTER_CONTROL_CLASS}
             />
           </div>
-          <div className="flex flex-col gap-1">
+          <div className="flex min-w-0 flex-col gap-1">
             <label htmlFor="rec-project" className="text-xs font-medium text-muted">
               Dự án
             </label>
@@ -202,7 +203,7 @@ export function VendorRecruitmentView() {
               onChange={(event) =>
                 setDraft((cur) => ({ ...cur, projectId: event.target.value }))
               }
-              className="min-h-11 sm:min-h-10 rounded-md border border-border bg-surface px-3 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+              className={PARTNER_FILTER_CONTROL_CLASS}
             >
               <option value="">Tất cả dự án</option>
               {projects.map((p) => (
@@ -212,7 +213,7 @@ export function VendorRecruitmentView() {
               ))}
             </select>
           </div>
-          <div className="flex flex-col gap-1">
+          <div className="flex min-w-0 flex-col gap-1">
             <label htmlFor="rec-group-by" className="text-xs font-medium text-muted">
               Nhóm theo
             </label>
@@ -225,13 +226,13 @@ export function VendorRecruitmentView() {
                   groupBy: event.target.value === "day" ? "day" : "month",
                 }))
               }
-              className="min-h-11 sm:min-h-10 rounded-md border border-border bg-surface px-3 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+              className={PARTNER_FILTER_CONTROL_CLASS}
             >
               <option value="month">Theo tháng</option>
               <option value="day">Theo ngày</option>
             </select>
           </div>
-          <div className="flex flex-wrap items-end gap-2">
+          <div className="flex min-w-0 flex-wrap items-end gap-2">
             <Button type="submit" variant="primary" size="md">
               Áp dụng
             </Button>

@@ -43,6 +43,7 @@ const NAV_ICONS: Record<string, typeof LayoutDashboard> = {
   "salary-advances": Banknote,
   "recruitment-posts": ClipboardList,
   bulletins: Newspaper,
+  "partner-public-jobs": ClipboardList,
   "partner-recruitment": Briefcase,
   "partner-workers": Users,
   "partner-finance": Receipt,
@@ -78,18 +79,27 @@ export function DesktopNav({
           const Icon = NAV_ICONS[entry.id];
           if (!Icon) throw new Error(`Missing desktop navigation icon for "${entry.id}"`);
           const isActive = active?.id === entry.id;
+          const linkClassName = cn(
+            "inline-flex h-9 items-center gap-2 rounded-full px-3.5 text-sm transition-[color,background-color,box-shadow] duration-[var(--ui-motion-hover,160ms)] ease-[var(--ui-motion-ease,cubic-bezier(0.22,1,0.36,1))] motion-reduce:transition-none",
+            "focus:outline-none focus-visible:ring-2 focus-visible:ring-ring/40",
+            isActive
+              ? "bg-primary font-semibold text-on-primary shadow-[0_6px_16px_-6px_var(--primary)]"
+              : "font-medium text-muted hover:bg-surface-muted hover:text-[var(--navy)]"
+          );
+          if (!entry.path.startsWith("/")) {
+            return (
+              <a key={entry.id} href={entry.path} className={linkClassName}>
+                <Icon className="h-4 w-4" aria-hidden />
+                <span>{entry.label}</span>
+              </a>
+            );
+          }
           return (
             <Link
               key={entry.id}
               href={entry.path}
               aria-current={isActive ? "page" : undefined}
-              className={cn(
-                "inline-flex h-9 items-center gap-2 rounded-full px-3.5 text-sm transition-[color,background-color,box-shadow] duration-[var(--ui-motion-hover,160ms)] ease-[var(--ui-motion-ease,cubic-bezier(0.22,1,0.36,1))] motion-reduce:transition-none",
-                "focus:outline-none focus-visible:ring-2 focus-visible:ring-ring/40",
-                isActive
-                  ? "bg-primary font-semibold text-on-primary shadow-[0_6px_16px_-6px_var(--primary)]"
-                  : "font-medium text-muted hover:bg-surface-muted hover:text-[var(--navy)]"
-              )}
+              className={linkClassName}
             >
               <Icon className="h-4 w-4" aria-hidden />
               <span>{entry.label}</span>

@@ -57,10 +57,9 @@ import {
 import { BulletinEditorDialog } from "./bulletin-editor-dialog";
 
 const FILTER_CONTROL_CLASS =
-  "min-h-11 w-full rounded-lg border border-border bg-surface px-3 text-sm text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-ring/40 disabled:cursor-not-allowed disabled:opacity-60";
+  "h-11 min-h-11 w-full min-w-0 rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-ring/40 disabled:cursor-not-allowed disabled:opacity-60";
 
-const FILTER_DATE_CLASS =
-  "min-h-11 w-full rounded-lg border border-border bg-surface px-3 text-sm font-mono tabular-nums text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-ring/40 disabled:cursor-not-allowed disabled:opacity-60";
+const FILTER_DATE_CLASS = `${FILTER_CONTROL_CLASS} font-mono tabular-nums`;
 
 function isAbortError(error: unknown): boolean {
   return (
@@ -723,32 +722,6 @@ export function BulletinWorkspace({
         <form onSubmit={handleFilterFormSubmit}>
           <FilterToolbar
             dataTestId="bulletins-filter-toolbar"
-            actions={
-              <div className="flex flex-wrap items-center gap-2">
-                <Button
-                  type="submit"
-                  variant="primary"
-                  size="md"
-                  className="min-h-11"
-                  data-testid="bulletins-filter-submit"
-                >
-                  <Search className="h-4 w-4" aria-hidden="true" />
-                  <span>Tìm kiếm</span>
-                </Button>
-                {hasActiveFilters ? (
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    size="md"
-                    className="min-h-11"
-                    data-testid="bulletins-clear-filters"
-                    onClick={handleResetFilters}
-                  >
-                    Xóa bộ lọc
-                  </Button>
-                ) : null}
-              </div>
-            }
             summary={
               <span>
                 Hiển thị{" "}
@@ -763,187 +736,239 @@ export function BulletinWorkspace({
               </span>
             }
           >
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
-              <div className="flex min-w-0 flex-col gap-1 text-sm">
-                <label
-                  htmlFor="bulletins-filter-from-date"
-                  className="font-medium text-muted"
-                >
-                  Từ ngày phát hành
-                </label>
-                <input
-                  id="bulletins-filter-from-date"
-                  data-testid="bulletins-filter-from-date"
-                  type="date"
-                  value={filters.fromDate}
-                  max={filters.toDate || undefined}
-                  onChange={(event) =>
-                    setFilters((prev) => ({
-                      ...prev,
-                      fromDate: event.target.value,
-                      page: 1,
-                    }))
-                  }
-                  className={FILTER_DATE_CLASS}
-                />
-              </div>
-
-              <div className="flex min-w-0 flex-col gap-1 text-sm">
-                <label
-                  htmlFor="bulletins-filter-to-date"
-                  className="font-medium text-muted"
-                >
-                  Đến ngày phát hành
-                </label>
-                <input
-                  id="bulletins-filter-to-date"
-                  data-testid="bulletins-filter-to-date"
-                  type="date"
-                  value={filters.toDate}
-                  min={filters.fromDate || undefined}
-                  onChange={(event) =>
-                    setFilters((prev) => ({
-                      ...prev,
-                      toDate: event.target.value,
-                      page: 1,
-                    }))
-                  }
-                  className={FILTER_DATE_CLASS}
-                />
-              </div>
-
-              <div className="flex min-w-0 flex-col gap-1 text-sm">
-                <label
-                  htmlFor="bulletins-filter-category"
-                  className="font-medium text-muted"
-                >
-                  Chuyên mục
-                </label>
-                <select
-                  id="bulletins-filter-category"
-                  data-testid="bulletins-filter-category"
-                  value={filters.category}
-                  onChange={(event) =>
-                    setFilters((prev) => ({
-                      ...prev,
-                      category: event.target.value as BulletinCategory | "",
-                      page: 1,
-                    }))
-                  }
-                  className={FILTER_CONTROL_CLASS}
-                >
-                  {BULLETIN_CATEGORY_FILTER_OPTIONS.map((opt) => (
-                    <option key={opt.value || "ALL"} value={opt.value}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="flex min-w-0 flex-col gap-1 text-sm">
-                <label
-                  htmlFor="bulletins-filter-author-select"
-                  className="font-medium text-muted"
-                >
-                  Người / Bộ phận phát hành
-                </label>
-                <select
-                  id="bulletins-filter-author-select"
-                  data-testid="bulletins-filter-author-select"
-                  value={selectedAuthorDropdownValue}
-                  onChange={(event) => {
-                    const nextVal = event.target.value;
-                    if (nextVal === "__CUSTOM__") return;
-                    setAuthorInput(nextVal);
-                    setFilters((prev) => ({
-                      ...prev,
-                      author: nextVal,
-                      page: 1,
-                    }));
-                  }}
-                  className={FILTER_CONTROL_CLASS}
-                >
-                  <option value="">Tất cả người phát hành</option>
-                  {uniqueAuthorOptions.map((author) => (
-                    <option key={author.app_user_id} value={author.display_name}>
-                      {author.display_name}
-                    </option>
-                  ))}
-                  {selectedAuthorDropdownValue === "__CUSTOM__" ? (
-                    <option value="__CUSTOM__">
-                      Tùy chỉnh: {authorInput.trim()}
-                    </option>
-                  ) : null}
-                </select>
-              </div>
-
-              <div className="flex min-w-0 flex-col gap-1 text-sm">
-                <label
-                  htmlFor="bulletins-filter-author"
-                  className="font-medium text-muted"
-                >
-                  Lọc tên người phát hành
-                </label>
-                <input
-                  id="bulletins-filter-author"
-                  data-testid="bulletins-filter-author"
-                  type="text"
-                  maxLength={160}
-                  value={authorInput}
-                  onChange={(event) => setAuthorInput(event.target.value)}
-                  placeholder="Nhập tên phòng ban / tác giả…"
-                  className={FILTER_CONTROL_CLASS}
-                />
-              </div>
-
-              <div className="flex min-w-0 flex-col gap-1 text-sm">
-                <label
-                  htmlFor="bulletins-filter-q"
-                  className="font-medium text-muted"
-                >
-                  Từ khóa (Tiêu đề / Nội dung)
-                </label>
-                <input
-                  id="bulletins-filter-q"
-                  data-testid="bulletins-filter-q"
-                  type="search"
-                  maxLength={200}
-                  value={qInput}
-                  onChange={(event) => setQInput(event.target.value)}
-                  placeholder="Tìm tiêu đề, tóm tắt, nội dung…"
-                  className={FILTER_CONTROL_CLASS}
-                />
-              </div>
-
-              {canManage ? (
-                <div className="flex min-w-0 flex-col gap-1 text-sm sm:col-span-2 lg:col-span-1">
+            <div className="space-y-3">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-12 lg:items-end">
+                <div className="flex min-w-0 flex-col gap-1 text-sm sm:col-span-2 lg:col-span-6">
                   <label
-                    htmlFor="bulletins-filter-status"
-                    className="font-medium text-muted"
+                    htmlFor="bulletins-filter-q"
+                    className="font-medium leading-snug text-muted"
                   >
-                    Trạng thái (Quản trị)
+                    Từ khóa (Tiêu đề / Nội dung)
                   </label>
-                  <select
-                    id="bulletins-filter-status"
-                    data-testid="bulletins-filter-status"
-                    value={filters.status || "ALL"}
-                    onChange={(event) =>
-                      setFilters((prev) => ({
-                        ...prev,
-                        status: event.target.value as BulletinArchiveStatusFilter,
-                        page: 1,
-                      }))
-                    }
+                  <input
+                    id="bulletins-filter-q"
+                    data-testid="bulletins-filter-q"
+                    type="search"
+                    maxLength={200}
+                    value={qInput}
+                    onChange={(event) => setQInput(event.target.value)}
+                    placeholder="Tìm tiêu đề, tóm tắt, nội dung…"
                     className={FILTER_CONTROL_CLASS}
-                  >
-                    {BULLETIN_STATUS_FILTER_OPTIONS.map((opt) => (
-                      <option key={opt.value} value={opt.value}>
-                        {opt.label}
-                      </option>
-                    ))}
-                  </select>
+                  />
                 </div>
-              ) : null}
+
+                <div
+                  role="group"
+                  aria-label="Khoảng thời gian phát hành"
+                  className="grid min-w-0 grid-cols-1 items-end gap-3 sm:col-span-2 sm:grid-cols-2 lg:col-span-6"
+                >
+                  <div className="flex min-w-0 flex-col gap-1 text-sm">
+                    <label
+                      htmlFor="bulletins-filter-from-date"
+                      className="font-medium leading-snug text-muted"
+                    >
+                      Từ ngày phát hành
+                    </label>
+                    <input
+                      id="bulletins-filter-from-date"
+                      data-testid="bulletins-filter-from-date"
+                      type="date"
+                      value={filters.fromDate}
+                      max={filters.toDate || undefined}
+                      onChange={(event) =>
+                        setFilters((prev) => ({
+                          ...prev,
+                          fromDate: event.target.value,
+                          page: 1,
+                        }))
+                      }
+                      className={FILTER_DATE_CLASS}
+                    />
+                  </div>
+
+                  <div className="flex min-w-0 flex-col gap-1 text-sm">
+                    <label
+                      htmlFor="bulletins-filter-to-date"
+                      className="font-medium leading-snug text-muted"
+                    >
+                      Đến ngày phát hành
+                    </label>
+                    <input
+                      id="bulletins-filter-to-date"
+                      data-testid="bulletins-filter-to-date"
+                      type="date"
+                      value={filters.toDate}
+                      min={filters.fromDate || undefined}
+                      onChange={(event) =>
+                        setFilters((prev) => ({
+                          ...prev,
+                          toDate: event.target.value,
+                          page: 1,
+                        }))
+                      }
+                      className={FILTER_DATE_CLASS}
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex flex-col gap-3 lg:flex-row lg:items-end">
+                <div className="grid min-w-0 flex-1 grid-cols-1 items-end gap-3 sm:grid-cols-2 lg:flex lg:flex-row lg:items-end">
+                  <div
+                    role="group"
+                    aria-label="Lọc theo người hoặc bộ phận phát hành"
+                    className="grid min-w-0 grid-cols-1 items-end gap-3 sm:col-span-2 sm:grid-cols-2 lg:flex-[2.1]"
+                  >
+                    <div className="flex min-w-0 flex-col gap-1 text-sm">
+                      <label
+                        htmlFor="bulletins-filter-author-select"
+                        className="font-medium leading-snug text-muted"
+                      >
+                        Người / Bộ phận phát hành
+                      </label>
+                      <select
+                        id="bulletins-filter-author-select"
+                        data-testid="bulletins-filter-author-select"
+                        value={selectedAuthorDropdownValue}
+                        onChange={(event) => {
+                          const nextVal = event.target.value;
+                          if (nextVal === "__CUSTOM__") return;
+                          setAuthorInput(nextVal);
+                          setFilters((prev) => ({
+                            ...prev,
+                            author: nextVal,
+                            page: 1,
+                          }));
+                        }}
+                        className={FILTER_CONTROL_CLASS}
+                      >
+                        <option value="">Tất cả người phát hành</option>
+                        {uniqueAuthorOptions.map((author) => (
+                          <option
+                            key={author.app_user_id}
+                            value={author.display_name}
+                          >
+                            {author.display_name}
+                          </option>
+                        ))}
+                        {selectedAuthorDropdownValue === "__CUSTOM__" ? (
+                          <option value="__CUSTOM__">
+                            Tùy chỉnh: {authorInput.trim()}
+                          </option>
+                        ) : null}
+                      </select>
+                    </div>
+
+                    <div className="flex min-w-0 flex-col gap-1 text-sm">
+                      <label
+                        htmlFor="bulletins-filter-author"
+                        className="font-medium leading-snug text-muted"
+                      >
+                        Lọc tên người phát hành
+                      </label>
+                      <input
+                        id="bulletins-filter-author"
+                        data-testid="bulletins-filter-author"
+                        type="text"
+                        maxLength={160}
+                        value={authorInput}
+                        onChange={(event) => setAuthorInput(event.target.value)}
+                        placeholder="Nhập tên phòng ban / tác giả…"
+                        className={FILTER_CONTROL_CLASS}
+                      />
+                    </div>
+                  </div>
+
+                  <div
+                    className={
+                      canManage
+                        ? "flex min-w-0 flex-col gap-1 text-sm lg:flex-1"
+                        : "flex min-w-0 flex-col gap-1 text-sm sm:col-span-2 lg:col-span-1 lg:flex-1"
+                    }
+                  >
+                    <label
+                      htmlFor="bulletins-filter-category"
+                      className="font-medium leading-snug text-muted"
+                    >
+                      Chuyên mục
+                    </label>
+                    <select
+                      id="bulletins-filter-category"
+                      data-testid="bulletins-filter-category"
+                      value={filters.category}
+                      onChange={(event) =>
+                        setFilters((prev) => ({
+                          ...prev,
+                          category: event.target.value as BulletinCategory | "",
+                          page: 1,
+                        }))
+                      }
+                      className={FILTER_CONTROL_CLASS}
+                    >
+                      {BULLETIN_CATEGORY_FILTER_OPTIONS.map((opt) => (
+                        <option key={opt.value || "ALL"} value={opt.value}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  {canManage ? (
+                    <div className="flex min-w-0 flex-col gap-1 text-sm lg:flex-1">
+                      <label
+                        htmlFor="bulletins-filter-status"
+                        className="font-medium leading-snug text-muted"
+                      >
+                        Trạng thái (Quản trị)
+                      </label>
+                      <select
+                        id="bulletins-filter-status"
+                        data-testid="bulletins-filter-status"
+                        value={filters.status || "ALL"}
+                        onChange={(event) =>
+                          setFilters((prev) => ({
+                            ...prev,
+                            status: event.target.value as BulletinArchiveStatusFilter,
+                            page: 1,
+                          }))
+                        }
+                        className={FILTER_CONTROL_CLASS}
+                      >
+                        {BULLETIN_STATUS_FILTER_OPTIONS.map((opt) => (
+                          <option key={opt.value} value={opt.value}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  ) : null}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 shrink-0 lg:flex-nowrap">
+                  <Button
+                    type="submit"
+                    variant="primary"
+                    size="md"
+                    className="h-11 min-h-11"
+                    data-testid="bulletins-filter-submit"
+                  >
+                    <Search className="h-4 w-4" aria-hidden="true" />
+                    <span>Tìm kiếm</span>
+                  </Button>
+                  {hasActiveFilters ? (
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="md"
+                      className="h-11 min-h-11"
+                      data-testid="bulletins-clear-filters"
+                      onClick={handleResetFilters}
+                    >
+                      Xóa bộ lọc
+                    </Button>
+                  ) : null}
+                </div>
+              </div>
             </div>
           </FilterToolbar>
         </form>

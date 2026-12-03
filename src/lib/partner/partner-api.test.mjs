@@ -2759,3 +2759,45 @@ test("9. Worker 4-way isolation & non-admin shared external provisioning access"
   );
   assert.equal(provisionRes.status, 200);
 });
+
+test("vendor portal filter cards enforce explicit mobile single-column track and min-w-0 w-full controls", () => {
+  const sharedUiSource = readFileSync(
+    new URL("../../components/partner/partner-ui-shared.tsx", import.meta.url),
+    "utf8",
+  );
+  const classMatch = sharedUiSource.match(
+    /export const PARTNER_FILTER_CONTROL_CLASS\s*=\s*"([^"]+)";/,
+  );
+  assert.ok(classMatch, "PARTNER_FILTER_CONTROL_CLASS should be exported");
+  const controlTokens = new Set(classMatch[1].split(/\s+/));
+  for (const requiredToken of ["block", "w-full", "min-w-0", "max-w-full"]) {
+    assert.ok(
+      controlTokens.has(requiredToken),
+      `PARTNER_FILTER_CONTROL_CLASS missing ${requiredToken}`,
+    );
+  }
+
+  for (const [relPath, expectedGridCount, expectedControlCount] of [
+    ["../../components/partner/vendor-recruitment-view.tsx", 1, 4],
+    ["../../components/partner/vendor-workers-view.tsx", 1, 4],
+    ["../../components/partner/vendor-finance-portal-view.tsx", 3, 9],
+  ]) {
+    const source = readFileSync(new URL(relPath, import.meta.url), "utf8");
+    const gridMatches = source.match(/grid grid-cols-1 gap-3 sm:grid-cols-/g) ?? [];
+    assert.equal(
+      gridMatches.length,
+      expectedGridCount,
+      `${relPath} should declare grid-cols-1 on all ${expectedGridCount} filter grids`,
+    );
+    assert.ok(
+      source.includes('className="flex min-w-0 flex-col gap-1"'),
+      `${relPath} should keep min-w-0 on filter field wrappers`,
+    );
+    const controlMatches = source.match(/className=\{PARTNER_FILTER_CONTROL_CLASS\}/g) ?? [];
+    assert.equal(
+      controlMatches.length,
+      expectedControlCount,
+      `${relPath} should bind PARTNER_FILTER_CONTROL_CLASS on all ${expectedControlCount} filter controls`,
+    );
+  }
+});

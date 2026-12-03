@@ -44,13 +44,15 @@ async function reload(bytes) {
   return { excel, sheet: workbook.getWorksheet("Người lao động") };
 }
 
-test("the workbook has exactly the 22 headers in order", async () => {
+test("the workbook has exactly the 23 headers in order", async () => {
   const { sheet } = await reload(await buildWorkerExportXlsx([row()]));
   const header = sheet.getRow(1);
   assert.deepEqual(
     WORKER_EXPORT_COLUMNS.map((_, index) => header.getCell(index + 1).value),
     WORKER_EXPORT_COLUMNS.map((column) => column.header));
-  assert.equal(WORKER_EXPORT_COLUMNS.length, 22);
+  assert.equal(WORKER_EXPORT_COLUMNS.length, 23);
+  assert.equal(header.getCell(14).value, "Tài khoản đăng nhập");
+  assert.equal(header.getCell(23).value, "Giới tính");
 });
 
 test("exports the 3 worker_login_account_status values as literal text", async () => {
@@ -64,6 +66,31 @@ test("exports the 3 worker_login_account_status values as literal text", async (
   assert.equal(sheet.getRow(3).getCell(colIndex).value, "Chưa có tài khoản");
   assert.equal(sheet.getRow(4).getCell(colIndex).value, "Thiếu CCCD");
   assert.equal(sheet.getRow(2).getCell(colIndex).numFmt, "@");
+});
+
+test("exports Giới tính at column 23 for MALE, FEMALE, OTHER, and missing/null", async () => {
+  const { sheet } = await reload(await buildWorkerExportXlsx([
+    row({ gender: "MALE", worker_login_account_status: "Đã có tài khoản" }),
+    row({ gender: "FEMALE", worker_login_account_status: "Chưa có tài khoản" }),
+    row({ gender: "OTHER", national_id: null, worker_login_account_status: "Thiếu CCCD" }),
+    row({ gender: null }),
+    row(),
+  ]));
+  const genderIndex = WORKER_EXPORT_COLUMNS.findIndex((c) => c.key === "gender") + 1;
+  const loginIndex = WORKER_EXPORT_COLUMNS.findIndex((c) => c.key === "worker_login_account_status") + 1;
+  assert.equal(genderIndex, 23);
+  assert.equal(loginIndex, 14);
+  assert.equal(sheet.getRow(2).getCell(genderIndex).value, "Nam");
+  assert.equal(sheet.getRow(2).getCell(loginIndex).value, "Đã có tài khoản");
+  assert.equal(sheet.getRow(3).getCell(genderIndex).value, "Nữ");
+  assert.equal(sheet.getRow(3).getCell(loginIndex).value, "Chưa có tài khoản");
+  assert.equal(sheet.getRow(4).getCell(genderIndex).value, "Khác");
+  assert.equal(sheet.getRow(4).getCell(loginIndex).value, "Thiếu CCCD");
+  for (const r of [5, 6]) {
+    const val = sheet.getRow(r).getCell(genderIndex).value;
+    assert.ok(val === null || val === "", `row ${r} missing gender must export empty`);
+  }
+  assert.equal(sheet.getRow(2).getCell(genderIndex).numFmt, "@");
 });
 
 test("all exported columns use Excel text format and leading zeros survive", async () => {

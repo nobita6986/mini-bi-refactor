@@ -155,7 +155,9 @@ test("HF-R5: the AppShell keeps rendering the control without a second request",
 
 test("Partner Portal: user-session-control adapts menu links for partner_account safely", () => {
   assert.match(source, /function readPartnerAccount/);
+  assert.match(source, /partnerAccount\.partner_kind === "VENDOR"/);
   assert.match(source, /href="\/partner\/profile"/);
+  assert.match(source, /Hồ sơ &amp; Đổi mật khẩu/);
   assert.match(source, /href="\/partner\/change-password"/);
   assert.match(source, /Hồ sơ của tôi/);
   assert.doesNotMatch(source, /!partnerAccount\.must_change_password/);

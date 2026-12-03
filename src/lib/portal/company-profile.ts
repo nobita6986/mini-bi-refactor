@@ -11,6 +11,8 @@ export const HRP_COMPANY_PROFILE = {
     { display: "0211 2216999", tel: "02112216999" },
     { display: "0964 984 866", tel: "0964984866" },
   ] as const,
+  zaloOaUrl: "https://zalo.me/513711630796103098",
+  facebookUrl: "https://www.facebook.com/profile.php?id=61592484350338",
   email: "nhanluchrp@gmail.com",
   website: "https://hrpvietnam.com/",
   mapEmbedUrl:
