@@ -197,24 +197,38 @@ test("T1A: resolveNavActorForAppShell forwards server-confirmed allowed_worker_t
   );
 });
 
-test("WP7B R7: resolveLeaveManagementAccessForRequest is wrapped by React cache() and probes read-only getActorAccess instead of getMySummary", () => {
+test("WP7B R7: resolveLeaveManagementAccessForRequest is wrapped by React cache() and probes read-only getActorAccess (+ pending inbox count for approvers) instead of getMySummary", () => {
   assert.match(
     resolveNavActor,
     /export\s+const\s+resolveLeaveManagementAccessForRequest\s*=\s*cache\(/,
   );
   assert.match(
     resolveNavActor,
-    /createLeaveRepository\(\)\.getActorAccess\(/,
+    /createLeaveRepository\(\)[\s\S]{0,160}\.getActorAccess\(/,
   );
   assert.doesNotMatch(
     resolveNavActor,
     /createLeaveRepository\(\)\.getMySummary\(/,
   );
   assert.match(resolveNavActor, /canAccess:\s*access\.data\.can_access/);
+  assert.match(resolveNavActor, /canApproveRequests:\s*access\.data\.can_approve_requests\s*===\s*true/);
   assert.match(resolveNavActor, /canManageConfig:\s*access\.data\.can_manage_config/);
   assert.match(resolveNavActor, /canViewMonthlyReport:\s*access\.data\.can_view_monthly_report/);
-  assert.match(resolveNavActor, /!leaveManagementNavPredicate\(projection\)/);
+  assert.match(resolveNavActor, /pendingApprovalCount/);
   assert.match(resolveNavActor, /projection\.hasLeaveManagementAccess\s*=\s*true/);
+  assert.match(resolveNavActor, /projection\.hasLeaveApprovalAccess\s*=\s*true/);
+  assert.match(resolveNavActor, /projection\.pendingLeaveApprovalCount\s*=\s*leaveAccess\.pendingApprovalCount/);
+});
+
+test("Worker attendance report probe runs for both HRP viewers and PM-only actors without !attendanceReportNavPredicate exclusion", () => {
+  assert.doesNotMatch(
+    resolveNavActor,
+    /workerAttendanceReportEnabled\s*&&\s*!attendanceReportNavPredicate/,
+  );
+  assert.match(
+    resolveNavActor,
+    /workerAttendanceReportEnabled\s*\?\s*resolveWorkerAttendanceReportAccessForRequest\(\)\s*:\s*Promise\.resolve\(null\)/,
+  );
 });
 
 test("WP7B D-WP7B-01: server projection builders project minimal hasAttendanceDepartmentHeadAccess boolean without dumping assigned_roles into NavActorProjection", () => {

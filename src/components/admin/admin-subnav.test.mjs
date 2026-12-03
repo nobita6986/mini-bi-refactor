@@ -17,15 +17,17 @@ test("Admin subnav renders canonical active state and exactly one current tab fr
   assert.match(component, /font-semibold/);
   assert.match(component, /focus-visible:ring-2/);
   assert.match(component, /flex flex-nowrap sm:flex-wrap gap-1 sm:gap-2/);
-  assert.match(adminLayout, /<AdminSubnav sections=\{visibleAdminSections\(navActor\)\} \/>/);
+  assert.match(adminLayout, /<Suspense fallback=\{null\}>\s*<AdminBreadcrumb \/>\s*<\/Suspense>/);
   assert.match(adminLayout, /mx-auto w-full max-w-7xl px-4 py-6 sm:px-6/);
   assert.doesNotMatch(adminLayout, /max-w-6xl/);
 });
 
-test("Admin top-level entry remains /admin in both navigation renderers", () => {
-  assert.match(registry, /id: "admin",\s*label: "Quản trị hệ thống",\s*path: "\/admin"/);
+test("Admin routes resolve via Level-2 admin entries in both navigation renderers", () => {
+  assert.match(registry, /id: "admin-users",\s*label: "Người dùng",\s*path: "\/admin\/organization\/persons"/);
+  assert.match(registry, /id: "admin-permission-groups",\s*label: "Nhóm quyền",\s*path: "\/admin\/access\/groups"/);
+  assert.match(registry, /id: "admin-departments",\s*label: "Phòng ban",\s*path: "\/admin\/departments"/);
   assert.match(desktopNav, /href=\{entry\.path\}/);
   assert.match(mobileNav, /href=\{entry\.path\}/);
-  assert.match(desktopNav, /const isActive = active\?\.id === entry\.id/);
-  assert.match(mobileNav, /const isActive = active\?\.id === entry\.id/);
+  assert.match(desktopNav, /findActiveNavEntry\(pathname, items, searchParams\)/);
+  assert.match(mobileNav, /findActiveNavEntry\(pathname, items, searchParams\)/);
 });

@@ -1,13 +1,12 @@
-import type { ReactNode } from "react";
+import { Suspense, type ReactNode } from "react";
 import { connection } from "next/server";
 import { redirect } from "next/navigation";
 
 import { AccessDenied, AccountUnavailable } from "@/components/auth/access-denied";
 import { TemporaryUnavailable } from "@/components/auth/temporary-unavailable";
-import { AdminSubnav } from "@/components/admin/admin-subnav";
+import { AdminBreadcrumb } from "@/components/admin/admin-breadcrumb";
 import { AppShell } from "@/components/app-shell/app-shell";
 import { decideAdminAreaAccess } from "@/lib/auth/direct-entry-page-access";
-import { visibleAdminSections } from "@/lib/admin/admin-navigation";
 import { isDirectEntryUiEnabled } from "@/lib/direct-entry/ui-model";
 import {
   resolveActorForRequest,
@@ -48,7 +47,9 @@ export default async function AdminLayout({ children }: { children: ReactNode })
     case "ALLOW":
       content = (
         <>
-          <AdminSubnav sections={visibleAdminSections(navActor)} />
+          <Suspense fallback={null}>
+            <AdminBreadcrumb />
+          </Suspense>
           {children}
         </>
       );

@@ -52,6 +52,8 @@ export type NavActorProjection = {
   hasVendorFinanceRecordAccess?: boolean;
   hasVendorFinanceReconcileAccess?: boolean;
   hasLeaveManagementAccess?: boolean;
+  hasLeaveApprovalAccess?: boolean;
+  pendingLeaveApprovalCount?: number;
   hasLeaveAdminAccess?: boolean;
   hasSalaryAdvanceAccess?: boolean;
   hasAttendanceDepartmentHeadAccess?: boolean;
@@ -283,13 +285,10 @@ export const attendanceReportNavPredicate: NavCapabilityPredicate = (actor) =>
 
 /**
  * Worker Attendance reconciliation report entry (`/attendance/workers`) for internal actors
- * without HRP `/admin/attendance` access (e.g. Project Managers), so Full Admin / BoD /
- * Team Leader / Department Head do not see duplicate nav items.
+ * granted DB reconciliation access (both HRP viewers and PM-only actors).
  */
 export const workerAttendanceReportNavPredicate: NavCapabilityPredicate = (actor) =>
-  isInternalBiActor(actor) &&
-  actor.hasWorkerAttendanceReportAccess === true &&
-  !attendanceReportNavPredicate(actor);
+  isInternalBiActor(actor) && actor.hasWorkerAttendanceReportAccess === true;
 
 /** Top-level Admin panel shell admits catalog operators, Full Admin, external account provisioners, Attendance Report readers (BoD or Team Leader), or Worker Edit History readers. */
 export const adminPanelNavPredicate: NavCapabilityPredicate = (actor) =>
@@ -593,10 +592,35 @@ export const leaveManagementNavPredicate: NavCapabilityPredicate = (actor) =>
   isInternalBiActor(actor) &&
   (adminAuthorityNavPredicate(actor) || actor.hasLeaveManagementAccess === true);
 
+export const leaveApprovalsNavPredicate: NavCapabilityPredicate = (actor) =>
+  isInternalBiActor(actor) && actor.hasLeaveApprovalAccess === true;
+
 export const leaveAdminNavPredicate: NavCapabilityPredicate = (actor) =>
   isInternalBiActor(actor) &&
   (adminAuthorityNavPredicate(actor) ||
     actor.hasLeaveAdminAccess === true);
+
+export const recruitmentPostsNavPredicate: NavCapabilityPredicate = (actor) =>
+  isInternalBiActor(actor);
+
+export const bulletinsNavPredicate: NavCapabilityPredicate = (actor) =>
+  isInternalBiActor(actor);
+
+export const cccdReviewNavPredicate: NavCapabilityPredicate = (actor) =>
+  isInternalBiActor(actor);
+
+export const duplicateCccdNavPredicate: NavCapabilityPredicate = (actor) =>
+  isInternalBiActor(actor);
+
+export const workReportAnalyticsNavPredicate: NavCapabilityPredicate = (actor) =>
+  isInternalBiActor(actor) &&
+  (workReportAnalyticsPredicate(actor) || workReportViewPredicate(actor));
+
+export const adminPermissionGroupsNavPredicate: NavCapabilityPredicate = (actor) =>
+  isInternalBiActor(actor) &&
+  (Array.isArray(actor.effective_grants)
+    ? ADMIN_AUTHORITY_CAPABILITIES.every((required) => hasStrictNavPairedAll(actor, required))
+    : adminSecurityNavPredicate(actor));
 
 /**
  * W2S2 WP2 Salary Advance navigation predicate:
@@ -652,10 +676,24 @@ export const NAV_CAPABILITY_PREDICATES: Readonly<Record<string, NavCapabilityPre
   any: () => true,
   owner: adminAuthorityNavPredicate,
   admin_area: vendorCatalogNavPredicate,
+  admin_security: adminSecurityNavPredicate,
+  admin_permission_groups: adminPermissionGroupsNavPredicate,
+  catalog_admin_area: adminAreaNavPredicate,
+  recruitment_location_catalog: recruitmentLocationCatalogNavPredicate,
+  vendor_catalog: vendorCatalogNavPredicate,
+  worker_edit_history: workerEditHistoryNavPredicate,
+  recruitment_posts: recruitmentPostsNavPredicate,
+  bulletins: bulletinsNavPredicate,
+  cccd_review: cccdReviewNavPredicate,
+  duplicate_cccd: duplicateCccdNavPredicate,
   attendance_report: attendanceReportNavPredicate,
+  attendance_config: attendanceFullAdminOrBodNavPredicate,
   worker_attendance_report: workerAttendanceReportNavPredicate,
   finance: vendorFinanceNavPredicate,
+  vendor_finance: vendorFinanceNavPredicate,
   leave: leaveManagementNavPredicate,
+  leave_approvals: leaveApprovalsNavPredicate,
+  attendance_explanations: leaveManagementNavPredicate,
   leave_admin: leaveAdminNavPredicate,
   salary_advances: salaryAdvanceNavPredicate,
   hrp: directEntryNavPredicate,
@@ -669,7 +707,9 @@ export const NAV_CAPABILITY_PREDICATES: Readonly<Record<string, NavCapabilityPre
   work_report_management: workReportManagementNavPredicate,
   work_report_assignments: workReportAssignmentPredicate,
   work_report_reviews: workReportReviewPredicate,
-  work_report_analytics: workReportAnalyticsPredicate,
+  work_report_analytics: workReportAnalyticsNavPredicate,
+  work_report_templates: workReportTemplateManagePredicate,
+  work_report_delegations: workReportDelegationPredicate,
   workforce_offboarding: workforceOffboardingNavPredicate,
   partner_vendor: partnerVendorNavPredicate,
   partner_collaborator: partnerCollaboratorNavPredicate,

@@ -55,22 +55,25 @@ export type AttendanceAdminWorkspaceTab =
   | "monthly-matrix"
   | "explanations"
   | "branches"
-  | "config"
-  | "worker-attendance";
+  | "config";
 
 export type AttendanceAdminWorkspaceMode = "full" | "team-leader";
+export type AttendanceAdminWorkspaceSurface = "report" | "config";
 
 export const FULL_ATTENDANCE_ADMIN_WORKSPACE_TABS: readonly AttendanceAdminWorkspaceTab[] = [
   "checkins",
   "monthly-matrix",
   "explanations",
-  "branches",
-  "config",
 ] as const;
 
 export const TEAM_LEADER_ATTENDANCE_WORKSPACE_TABS: readonly AttendanceAdminWorkspaceTab[] = [
   "checkins",
   "monthly-matrix",
+] as const;
+
+export const ATTENDANCE_CONFIG_WORKSPACE_TABS: readonly AttendanceAdminWorkspaceTab[] = [
+  "branches",
+  "config",
 ] as const;
 
 export function resolveAttendanceAdminWorkspaceMode(
@@ -92,22 +95,20 @@ export function resolveAttendanceAdminWorkspaceMode(
 
 export function getAllowedAttendanceAdminWorkspaceTabs(
   mode: AttendanceAdminWorkspaceMode,
-  options?: { workerAttendanceEnabled?: boolean },
+  options?: { surface?: AttendanceAdminWorkspaceSurface },
 ): readonly AttendanceAdminWorkspaceTab[] {
-  const base =
-    mode === "full"
-      ? FULL_ATTENDANCE_ADMIN_WORKSPACE_TABS
-      : TEAM_LEADER_ATTENDANCE_WORKSPACE_TABS;
-  if (options?.workerAttendanceEnabled === false) {
-    return base;
+  if (options?.surface === "config") {
+    return mode === "full" ? ATTENDANCE_CONFIG_WORKSPACE_TABS : [];
   }
-  return [...base, "worker-attendance"];
+  return mode === "full"
+    ? FULL_ATTENDANCE_ADMIN_WORKSPACE_TABS
+    : TEAM_LEADER_ATTENDANCE_WORKSPACE_TABS;
 }
 
 export function resolveEffectiveAttendanceAdminWorkspaceTab(
   activeTab: AttendanceAdminWorkspaceTab | string | null | undefined,
   mode: AttendanceAdminWorkspaceMode,
-  options?: { workerAttendanceEnabled?: boolean },
+  options?: { surface?: AttendanceAdminWorkspaceSurface },
 ): AttendanceAdminWorkspaceTab {
   const allowed = getAllowedAttendanceAdminWorkspaceTabs(mode, options);
   if (
@@ -116,7 +117,25 @@ export function resolveEffectiveAttendanceAdminWorkspaceTab(
   ) {
     return activeTab as AttendanceAdminWorkspaceTab;
   }
-  return "checkins";
+  return options?.surface === "config" ? "branches" : "checkins";
+}
+
+export function resolveAttendanceAdminLegacyTabRedirect(
+  rawTab: string | string[] | undefined,
+): string | null {
+  const tab =
+    typeof rawTab === "string"
+      ? rawTab.trim()
+      : Array.isArray(rawTab) && typeof rawTab[0] === "string"
+        ? rawTab[0].trim()
+        : "";
+  if (tab === "branches" || tab === "config") {
+    return `/admin/attendance/config?tab=${tab}`;
+  }
+  if (tab === "worker-attendance") {
+    return "/attendance/workers";
+  }
+  return null;
 }
 
 export type MatrixEmployeeFilterMode = "employee" | "search";

@@ -65,7 +65,9 @@ export function decideAdminAreaAccess(input: {
 }): DirectEntryPageDecision {
   return decideCapabilityPageAccess({
     actor: input.actor,
-    allowed: adminPanelNavPredicate,
+    allowed: (actor) =>
+      adminPanelNavPredicate(actor) ||
+      recruitmentLocationCatalogNavPredicate(actor),
   });
 }
 
@@ -74,6 +76,7 @@ export type AdminLandingPath =
   | "/admin/catalog/personnel"
   | "/admin/catalog/vendors"
   | "/admin/attendance"
+  | "/admin/catalog/provinces"
   | "/admin/worker-edit-history";
 
 /**
@@ -84,7 +87,8 @@ export type AdminLandingPath =
  * 2) Catalog / HR Operator -> `/admin/catalog/personnel`
  * 3) External Account Provisioner -> `/admin/catalog/vendors`
  * 4) Attendance Report viewer (BoD / Team Leader / Department Head) -> `/admin/attendance`
- * 5) `worker_edit_history_view`-only -> `/admin/worker-edit-history`
+ * 5) Location Catalog-only (`recruitmentLocationCatalogNavPredicate`) -> `/admin/catalog/provinces`
+ * 6) `worker_edit_history_view`-only -> `/admin/worker-edit-history`
  */
 export function resolveAdminLandingPath(
   actor: ActorResolution | null,
@@ -94,6 +98,7 @@ export function resolveAdminLandingPath(
   if (adminAreaNavPredicate(actor.actor)) return "/admin/catalog/personnel";
   if (externalAccountProvisionerNavPredicate(actor.actor)) return "/admin/catalog/vendors";
   if (attendanceReportNavPredicate(actor.actor)) return "/admin/attendance";
+  if (recruitmentLocationCatalogNavPredicate(actor.actor)) return "/admin/catalog/provinces";
   if (workerEditHistoryNavPredicate(actor.actor)) return "/admin/worker-edit-history";
   return null;
 }

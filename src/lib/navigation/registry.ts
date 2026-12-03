@@ -7,7 +7,6 @@
  * - Tách biệt "đăng ký" với "render" để có thể test thuần + filter ở client.
  *
  * Không phải authorization: `capability` chỉ là metadata, không thay thế RBAC.
- * P3 sẽ thay thế `capability` bằng check thật từ session/role.
  *
  * Current entries are filtered by viewport, feature availability and actor capability.
  * Pipeline Check (Google Sheets → n8n) đã được dự án loại bỏ và không còn
@@ -16,22 +15,40 @@
 
 import type { ComponentType, SVGProps } from "react";
 import {
+  ArrowLeftRight,
   Banknote,
+  BarChart3,
   Briefcase,
   Building2,
   CalendarDays,
+  CheckCircle2,
   ClipboardList,
   Clock,
+  CopyCheck,
+  Factory,
+  FileCheck2,
   FileDiff,
+  FileSpreadsheet,
+  GitCompareArrows,
   History,
   KeyRound,
   LayoutDashboard,
+  LayoutTemplate,
+  ListChecks,
+  MapPin,
+  MessageSquareWarning,
+  Network,
   Newspaper,
   NotebookPen,
   Receipt,
+  ScanSearch,
+  Settings,
   ShieldCheck,
+  Store,
   UserCheck,
+  UserPlus,
   Users,
+  UserX,
   type LucideIcon,
 } from "lucide-react";
 
@@ -44,32 +61,31 @@ import {
 export type NavStatus = "current" | "planned";
 
 /**
- * Capability metadata cho P3. Hiện tại CHỈ là khai báo tĩnh;
- *   predicate thuần lọc theo actor đã resolve.
- *
- * - "any": mọi phiên đều có thể thấy.
- * - "owner" | "finance" | "hrp": token kế thừa từ W04 navigation
- *   (giữ tương thích ngược cho entry dự định mở rộng về sau).
- * - "admin_area": catalog operator (catalog_master_manage + effective all)
- *   hoặc Full Admin triple + effective all.
- * - "entry_own" | "entry_team" | "entry_admin": token lấy từ capability set
- *   của Direct Entry (src/lib/contracts/direct-entry-v1.ts). Direct Entry
- *   có thể được truy cập bởi bất kỳ trong ba actor trên, nên metadata
- *   được biểu diễn bằng MỘT trong các token này (chọn token đại diện
- *   cho actor có quyền rộng nhất — admin). App Shell hiện chưa filter;
- *   P3 sẽ dùng session thật để quyết định render/ẩn.
+ * Capability metadata cho nav registry; predicate thuần lọc theo actor đã resolve.
  */
 export type NavCapability =
   | "any"
   | "owner"
   | "finance"
+  | "vendor_finance"
   | "hrp"
   | "entry_own"
   | "entry_team"
   | "entry_admin"
   | "project_admin"
   | "admin_area"
+  | "admin_security"
+  | "admin_permission_groups"
+  | "catalog_admin_area"
+  | "recruitment_location_catalog"
+  | "vendor_catalog"
+  | "worker_edit_history"
+  | "recruitment_posts"
+  | "bulletins"
+  | "cccd_review"
+  | "duplicate_cccd"
   | "attendance_report"
+  | "attendance_config"
   | "worker_attendance_report"
   | "worker_operations"
   | "change_requests"
@@ -78,8 +94,12 @@ export type NavCapability =
   | "work_report_assignments"
   | "work_report_reviews"
   | "work_report_analytics"
+  | "work_report_templates"
+  | "work_report_delegations"
   | "workforce_offboarding"
   | "leave"
+  | "leave_approvals"
+  | "attendance_explanations"
   | "leave_admin"
   | "salary_advances"
   | "partner_vendor"
@@ -91,18 +111,33 @@ export type NavCapability =
 /** Icon component type — accept cả LucideIcon và custom SVG component. */
 export type NavIcon = LucideIcon | ComponentType<SVGProps<SVGSVGElement>>;
 
-/** Visibility rules cho desktop sidebar và mobile Sheet. */
+/** Visibility rules cho desktop navbar và mobile Sheet. */
 export type NavVisibility = {
   desktop: boolean;
   mobile: boolean;
 };
 
-export type NavGroupId = "my-work" | "finance" | "management";
+export type NavGroupId =
+  | "recruitment"
+  | "attendance-leave"
+  | "work"
+  | "finance"
+  | "admin"
+  | "my-work";
 
 export const NAV_GROUP_LABELS: Readonly<Record<NavGroupId, string>> = {
+  recruitment: "Tuyển dụng",
+  "attendance-leave": "Chấm công & Nghỉ phép",
+  work: "Công việc",
+  finance: "Tài chính",
+  admin: "Quản trị",
   "my-work": "Công việc của tôi",
-  "finance": "Tài chính",
-  "management": "Quản trị",
+};
+
+export type NavSubGroupId = "recruitment-catalog";
+
+export const NAV_SUBGROUP_LABELS: Readonly<Record<NavSubGroupId, string>> = {
+  "recruitment-catalog": "Danh mục tuyển dụng",
 };
 
 /** Một entry trong navigation registry. */
@@ -111,7 +146,7 @@ export type NavEntry = {
   id: string;
   /** Nhãn hiển thị (tiếng Việt). */
   label: string;
-  /** Path mặc định trong App Router (e.g. "/dashboard"). */
+  /** Path mặc định trong App Router (e.g. "/dashboard" hoặc "/dashboard?tab=cccd-review"). */
   path: string;
   /** Các path chỉ khớp chính xác (không khớp nhánh con bất kỳ). */
   exactPaths?: readonly string[];
@@ -123,19 +158,23 @@ export type NavEntry = {
   icon: NavIcon;
   /** Vòng đời. 'planned' KHÔNG render ở App Shell. */
   status: NavStatus;
-  /**
-   * Capability metadata cho P3 (chưa filter thật).
-   * - "any" → ai cũng có.
-   * - token khác → P3 đối chiếu session đã resolve.
-   */
+  /** Capability metadata đối chiếu session đã resolve. */
   capability: NavCapability;
   /** Menu cha; entry vẫn được lọc quyền độc lập trước khi nhóm. */
   group?: NavGroupId;
+  /** Nhóm phụ (non-clickable heading) bên trong dropdown cha. */
+  subGroup?: NavSubGroupId;
   /** Visibility cho desktop + mobile. */
   visibility: NavVisibility;
 };
 
-export type NavMenuEntry = Pick<NavEntry, "id" | "label" | "path" | "group">;
+export type NavMenuEntry = Pick<
+  NavEntry,
+  "id" | "label" | "path" | "group" | "subGroup"
+> & {
+  badgeCount?: number;
+};
+
 export type NavMenuNode =
   | { type: "entry"; entry: NavMenuEntry }
   | { type: "group"; id: NavGroupId; label: string; entries: NavMenuEntry[] };
@@ -165,15 +204,9 @@ export function groupNavEntries(entries: readonly NavMenuEntry[]): NavMenuNode[]
 /**
  * Registry nguồn — chỉ một chỗ để thêm/bớt menu.
  * Renderer (App Shell) chỉ map và filter; không hardcode nhãn ở component.
- *
- * Quy tắc thêm entry:
- * 1. status = 'current' thì App Shell render.
- * 2. status = 'planned' thì App Shell KHÔNG render (chỉ tồn tại trong registry
- *    cho P1.6/P2/P3 sẽ chuyển sang 'current' khi sẵn sàng).
- * 3. visibility phải được set rõ ràng (không mặc định) để tránh render ở
- *    viewport không mong muốn.
  */
 export const NAV_ENTRIES: ReadonlyArray<NavEntry> = [
+  // 1. Tổng quan (Level-1)
   {
     id: "dashboard",
     label: "Tổng quan",
@@ -184,163 +217,395 @@ export const NAV_ENTRIES: ReadonlyArray<NavEntry> = [
     capability: "any",
     visibility: { desktop: true, mobile: true },
   },
+
+  // 2. Tuyển dụng
   {
     id: "direct-entry",
-    label: "Nhập liệu",
+    label: "Nhập hồ sơ",
     path: "/direct-entry",
-    description:
-      "Nhập liệu trực tiếp cho HRP: hồ sơ, thanh toán, tài liệu. " +
-      "Metadata cho biết actor có một trong các quyền entry_own | entry_team | entry_admin; " +
-      "P3 sẽ lọc theo session thật.",
+    description: "Nhập hồ sơ trực tiếp cho HRP: hồ sơ, thanh toán, tài liệu.",
     icon: ClipboardList,
     status: "current",
     capability: "entry_admin",
-    group: "my-work",
+    group: "recruitment",
     visibility: { desktop: true, mobile: true },
   },
   {
     id: "worker-operations",
-    label: "Người lao động",
+    label: "Danh sách NLĐ",
     path: "/direct-entry/workers",
-    description:
-      "P2.5-W06: tra cứu người lao động theo ba quan hệ — hồ sơ bạn đã nhập, người bạn " +
-      "tuyển, và người thuộc dự án bạn đang quản lý. CTA đề xuất thay đổi do server " +
-      "allowed_actions quyết định; created_by/recruiter_id không tạo quyền.",
+    description: "Tra cứu người lao động theo phạm vi nhập, tuyển và quản lý dự án.",
     icon: Users,
     status: "current",
     capability: "worker_operations",
-    group: "my-work",
+    group: "recruitment",
     visibility: { desktop: true, mobile: true },
   },
   {
     id: "change-requests",
-    label: "Yêu cầu thay đổi",
+    label: "Yêu cầu chỉnh sửa hồ sơ",
     path: "/direct-entry/change-requests",
     description:
-      "R2.2: theo dõi yêu cầu thay đổi đã gửi, xử lý yêu cầu chờ duyệt theo thẩm quyền " +
-      "hiện tại và tra cứu lịch sử xử lý bất biến.",
+      "Theo dõi yêu cầu chỉnh sửa hồ sơ đã gửi, xử lý yêu cầu chờ duyệt theo thẩm quyền và tra cứu lịch sử.",
     icon: FileDiff,
     status: "current",
     capability: "change_requests",
-    group: "my-work",
-    visibility: { desktop: false, mobile: false },
-  },
-  {
-    id: "work-reports",
-    label: "Báo cáo của tôi",
-    path: "/work-reports",
-    exactPaths: ["/work-reports"],
-    matchPaths: ["/work-reports/my-reports"],
-    description:
-      "Tạo, nộp và tra cứu báo cáo công việc được giao theo capability và resource scope do server xác nhận.",
-    icon: NotebookPen,
-    status: "current",
-    capability: "work_reports",
-    group: "my-work",
+    group: "recruitment",
     visibility: { desktop: true, mobile: true },
   },
   {
-    id: "leave",
-    label: "Nghỉ phép của tôi",
-    path: "/leave",
-    description:
-      "Theo dõi quỹ phép cá nhân, tạo đơn xin nghỉ cả ngày hoặc nửa ngày sáng/chiều, duyệt phép theo cấp quản lý và báo cáo chốt công phép tháng.",
-    icon: CalendarDays,
+    id: "project-operations",
+    label: "Dự án",
+    path: "/direct-entry/projects",
+    description: "Quản lý dự án và phân công quản lý dự án theo thẩm quyền.",
+    icon: Building2,
     status: "current",
-    capability: "leave",
-    group: "my-work",
+    capability: "project_admin",
+    group: "recruitment",
     visibility: { desktop: true, mobile: true },
   },
   {
     id: "recruitment-posts",
     label: "Tin tuyển dụng",
     path: "/recruitment-posts",
-    description:
-      "Tra cứu tin tuyển dụng đang hiệu lực theo dự án, khu công nghiệp và hình thức tuyển dụng.",
+    description: "Tra cứu tin tuyển dụng đang hiệu lực theo dự án, khu công nghiệp và hình thức tuyển dụng.",
+    icon: ListChecks,
+    status: "current",
+    capability: "recruitment_posts",
+    group: "recruitment",
+    visibility: { desktop: true, mobile: true },
+  },
+  {
+    id: "cccd-review",
+    label: "Rà soát hồ sơ NLĐ",
+    path: "/dashboard?tab=cccd-review",
+    description: "Rà soát và xử lý thông tin CCCD/hồ sơ người lao động trong phạm vi quyền.",
+    icon: ScanSearch,
+    status: "current",
+    capability: "cccd_review",
+    group: "recruitment",
+    visibility: { desktop: true, mobile: true },
+  },
+  {
+    id: "duplicate-cccd",
+    label: "Báo cáo CCCD trùng",
+    path: "/dashboard?tab=duplicate-cccd",
+    description: "Theo dõi và xử lý danh sách hồ sơ có số CCCD trùng lặp.",
+    icon: CopyCheck,
+    status: "current",
+    capability: "duplicate_cccd",
+    group: "recruitment",
+    visibility: { desktop: true, mobile: true },
+  },
+  {
+    id: "workforce-offboarding",
+    label: "NLĐ nghỉ việc",
+    path: "/dashboard?tab=offboarding",
+    matchPaths: ["/workforce/offboarding"],
+    description: "Báo cáo người lao động đã nghỉ việc theo phạm vi quyền.",
+    icon: UserX,
+    status: "current",
+    capability: "workforce_offboarding",
+    group: "recruitment",
+    visibility: { desktop: true, mobile: true },
+  },
+  {
+    id: "worker-edit-history",
+    label: "Lịch sử chỉnh sửa NLĐ",
+    path: "/admin/worker-edit-history",
+    description: "Tra cứu nhật ký chỉnh sửa hồ sơ người lao động toàn hệ thống.",
+    icon: History,
+    status: "current",
+    capability: "worker_edit_history",
+    group: "recruitment",
+    visibility: { desktop: true, mobile: true },
+  },
+  // Sub-heading: Danh mục tuyển dụng
+  {
+    id: "catalog-personnel",
+    label: "Hồ sơ tính công tuyển dụng",
+    path: "/admin/catalog/personnel",
+    description: "Quản lý danh mục hồ sơ tính công tuyển dụng.",
+    icon: UserCheck,
+    status: "current",
+    capability: "catalog_admin_area",
+    group: "recruitment",
+    subGroup: "recruitment-catalog",
+    visibility: { desktop: true, mobile: true },
+  },
+  {
+    id: "catalog-teams",
+    label: "Tổ đội",
+    path: "/admin/catalog/teams",
+    description: "Quản lý danh mục tổ đội tuyển dụng.",
+    icon: Users,
+    status: "current",
+    capability: "catalog_admin_area",
+    group: "recruitment",
+    subGroup: "recruitment-catalog",
+    visibility: { desktop: true, mobile: true },
+  },
+  {
+    id: "catalog-labor-types",
+    label: "Loại hình lao động",
+    path: "/admin/catalog/labor-types",
+    description: "Quản lý danh mục loại hình lao động.",
+    icon: FileSpreadsheet,
+    status: "current",
+    capability: "catalog_admin_area",
+    group: "recruitment",
+    subGroup: "recruitment-catalog",
+    visibility: { desktop: true, mobile: true },
+  },
+  {
+    id: "catalog-provinces",
+    label: "Tỉnh/Thành",
+    path: "/admin/catalog/provinces",
+    description: "Quản lý danh mục tỉnh/thành phố phục vụ tuyển dụng.",
+    icon: MapPin,
+    status: "current",
+    capability: "recruitment_location_catalog",
+    group: "recruitment",
+    subGroup: "recruitment-catalog",
+    visibility: { desktop: true, mobile: true },
+  },
+  {
+    id: "catalog-industrial-parks",
+    label: "Khu công nghiệp",
+    path: "/admin/catalog/industrial-parks",
+    description: "Quản lý danh mục khu công nghiệp theo tỉnh/thành.",
+    icon: Factory,
+    status: "current",
+    capability: "recruitment_location_catalog",
+    group: "recruitment",
+    subGroup: "recruitment-catalog",
+    visibility: { desktop: true, mobile: true },
+  },
+  {
+    id: "catalog-project-team-scopes",
+    label: "Phân công Dự án ↔ Tổ đội",
+    path: "/admin/catalog/project-team-scopes",
+    description: "Thiết lập phạm vi phân công giữa dự án và tổ đội tuyển dụng.",
+    icon: GitCompareArrows,
+    status: "current",
+    capability: "admin_security",
+    group: "recruitment",
+    subGroup: "recruitment-catalog",
+    visibility: { desktop: true, mobile: true },
+  },
+  {
+    id: "catalog-vendors",
+    label: "Vendor",
+    path: "/admin/catalog/vendors",
+    description: "Quản lý danh mục nhà cung cấp (Vendor) và tài khoản cổng đối tác.",
+    icon: Store,
+    status: "current",
+    capability: "vendor_catalog",
+    group: "recruitment",
+    subGroup: "recruitment-catalog",
+    visibility: { desktop: true, mobile: true },
+  },
+  {
+    id: "catalog-collaborators",
+    label: "CTV",
+    path: "/admin/catalog/collaborators",
+    description: "Quản lý danh mục cộng tác viên tuyển dụng.",
+    icon: UserPlus,
+    status: "current",
+    capability: "catalog_admin_area",
+    group: "recruitment",
+    subGroup: "recruitment-catalog",
+    visibility: { desktop: true, mobile: true },
+  },
+
+  // 3. Chấm công & Nghỉ phép
+  {
+    id: "leave",
+    label: "Nghỉ phép của tôi",
+    path: "/leave",
+    description: "Theo dõi quỹ phép cá nhân và tạo đơn xin nghỉ phép.",
+    icon: CalendarDays,
+    status: "current",
+    capability: "leave",
+    group: "attendance-leave",
+    visibility: { desktop: true, mobile: true },
+  },
+  {
+    id: "leave-approvals",
+    label: "Duyệt phép",
+    path: "/leave?tab=approvals",
+    description: "Xem và phê duyệt đơn xin nghỉ phép thuộc phạm vi quản lý.",
+    icon: CheckCircle2,
+    status: "current",
+    capability: "leave_approvals",
+    group: "attendance-leave",
+    visibility: { desktop: true, mobile: true },
+  },
+  {
+    id: "attendance-explanations",
+    label: "Giải trình chấm công",
+    path: "/leave?tab=explanations",
+    description: "Gửi và xử lý giải trình chấm công của nhân sự.",
+    icon: MessageSquareWarning,
+    status: "current",
+    capability: "attendance_explanations",
+    group: "attendance-leave",
+    visibility: { desktop: true, mobile: true },
+  },
+  {
+    id: "attendance-report",
+    label: "Báo cáo chấm công HRP",
+    path: "/admin/attendance",
+    description: "Tra cứu lịch sử check-in GPS, báo cáo tháng và báo cáo giải trình HRP.",
+    icon: CalendarDays,
+    status: "current",
+    capability: "attendance_report",
+    group: "attendance-leave",
+    visibility: { desktop: true, mobile: true },
+  },
+  {
+    id: "worker-attendance-report",
+    label: "Chấm công NLĐ",
+    path: "/attendance/workers",
+    description: "Theo dõi và đối soát lượt chấm công ca làm việc của Người lao động theo phạm vi được cấp.",
+    icon: Clock,
+    status: "current",
+    capability: "worker_attendance_report",
+    group: "attendance-leave",
+    visibility: { desktop: true, mobile: true },
+  },
+  {
+    id: "leave-admin",
+    label: "Quản trị nghỉ phép",
+    path: "/leave/admin",
+    description: "Cấu hình chính sách, hồ sơ, số dư đầu kỳ và xem báo cáo nghỉ phép.",
+    icon: CalendarDays,
+    status: "current",
+    capability: "leave_admin",
+    group: "attendance-leave",
+    visibility: { desktop: true, mobile: true },
+  },
+  {
+    id: "attendance-config",
+    label: "Cấu hình chấm công",
+    path: "/admin/attendance/config",
+    description: "Quản lý chi nhánh HRP và cấu hình tọa độ/khung giờ chấm công.",
+    icon: Settings,
+    status: "current",
+    capability: "attendance_config",
+    group: "attendance-leave",
+    visibility: { desktop: true, mobile: true },
+  },
+
+  // 4. Công việc
+  {
+    id: "work-reports",
+    label: "Báo cáo của tôi",
+    path: "/work-reports",
+    exactPaths: ["/work-reports"],
+    matchPaths: ["/work-reports/my-reports"],
+    description: "Tạo, nộp và tra cứu báo cáo công việc cá nhân.",
+    icon: NotebookPen,
+    status: "current",
+    capability: "work_reports",
+    group: "work",
+    visibility: { desktop: true, mobile: true },
+  },
+  {
+    id: "work-report-assignments",
+    label: "Giao báo cáo",
+    path: "/work-reports/assignments",
+    description: "Giao đợt báo cáo công việc và quản lý nhóm nhận báo cáo.",
     icon: ClipboardList,
     status: "current",
-    capability: "any",
-    group: "my-work",
+    capability: "work_report_assignments",
+    group: "work",
+    visibility: { desktop: true, mobile: true },
+  },
+  {
+    id: "work-report-reviews",
+    label: "Duyệt báo cáo",
+    path: "/work-reports/reviews",
+    description: "Kiểm tra và duyệt bài nộp báo cáo công việc.",
+    icon: FileCheck2,
+    status: "current",
+    capability: "work_report_reviews",
+    group: "work",
+    visibility: { desktop: true, mobile: true },
+  },
+  {
+    id: "work-report-analytics",
+    label: "Theo dõi báo cáo",
+    path: "/work-reports/analytics",
+    description: "Theo dõi tiến độ tổng quan và bài nộp báo cáo công việc.",
+    icon: BarChart3,
+    status: "current",
+    capability: "work_report_analytics",
+    group: "work",
+    visibility: { desktop: true, mobile: true },
+  },
+  {
+    id: "work-report-templates",
+    label: "Mẫu báo cáo",
+    path: "/work-reports/templates",
+    description: "Thiết kế và quản lý biểu mẫu báo cáo công việc.",
+    icon: LayoutTemplate,
+    status: "current",
+    capability: "work_report_templates",
+    group: "work",
+    visibility: { desktop: true, mobile: true },
+  },
+  {
+    id: "work-report-delegations",
+    label: "Ủy quyền",
+    path: "/work-reports/delegations",
+    description: "Thiết lập ủy quyền giao và duyệt báo cáo công việc.",
+    icon: ArrowLeftRight,
+    status: "current",
+    capability: "work_report_delegations",
+    group: "work",
     visibility: { desktop: true, mobile: true },
   },
   {
     id: "bulletins",
     label: "Bản tin HRPartner",
     path: "/bulletins",
-    description:
-      "Tra cứu kho bản tin HRPartner vĩnh viễn và quản trị xuất bản bản tin nội bộ.",
+    description: "Tra cứu kho bản tin HRPartner vĩnh viễn và quản trị xuất bản bản tin nội bộ.",
     icon: Newspaper,
     status: "current",
-    capability: "any",
-    group: "my-work",
+    capability: "bulletins",
+    group: "work",
     visibility: { desktop: true, mobile: true },
   },
-  {
-    id: "partner-public-jobs",
-    label: "Tin tuyển dụng",
-    path: "/viec-lam",
-    description:
-      "Mở danh sách tin tuyển dụng công khai trên cổng Việc làm HRPartner.",
-    icon: ClipboardList,
-    status: "current",
-    capability: "partner_vendor",
-    visibility: { desktop: true, mobile: true },
-  },
-  {
-    id: "partner-recruitment",
-    label: "Tuyển dụng của tôi",
-    path: "/partner/recruitment",
-    description:
-      "Thống kê lượt tuyển dụng của Vendor theo dự án và theo thời gian.",
-    icon: Briefcase,
-    status: "current",
-    capability: "partner_vendor",
-    visibility: { desktop: true, mobile: true },
-  },
-  {
-    id: "partner-workers",
-    label: "Danh sách NLĐ",
-    path: "/partner/workers",
-    description:
-      "Danh sách người lao động đã nộp do Vendor giới thiệu.",
-    icon: Users,
-    status: "current",
-    capability: "partner_vendor",
-    visibility: { desktop: true, mobile: true },
-  },
-  {
-    id: "partner-finance",
-    label: "Sổ công nợ",
-    path: "/partner/finance",
-    description:
-      "Theo dõi công nợ, tạm ứng, lịch sử giao dịch và báo cáo tài chính theo tháng của Vendor.",
-    icon: Receipt,
-    status: "current",
-    capability: "partner_vendor",
-    visibility: { desktop: true, mobile: true },
-  },
-  {
-    id: "partner-profile",
-    label: "Hồ sơ của tôi",
-    path: "/partner/profile",
-    matchPaths: ["/partner/profile", "/partner/change-password"],
-    description:
-      "Thông tin hồ sơ đối tác và bảo mật tài khoản cổng đối tác.",
-    icon: UserCheck,
-    status: "current",
-    capability: "partner_collaborator",
-    group: "my-work",
-    visibility: { desktop: true, mobile: true },
-  },
+
+  // 5. Tài chính
   {
     id: "finance",
-    label: "Công nợ Vendor",
-    path: "/finance",
+    label: "Công nợ đối tác",
+    path: "/finance/vendors",
+    matchPaths: [
+      "/finance",
+      "/finance/vendors",
+      "/finance/opening-balance",
+      "/finance/documents",
+      "/finance/project-assignments",
+    ],
     description:
-      "Theo dõi công nợ, tạm ứng, sổ cái, đối soát và chứng từ tài chính Vendor theo quyền được máy chủ xác nhận.",
+      "Theo dõi công nợ, tạm ứng, sổ cái, đối soát và chứng từ tài chính đối tác theo quyền được máy chủ xác nhận.",
     icon: Receipt,
     status: "current",
-    capability: "finance",
+    capability: "vendor_finance",
+    group: "finance",
+    visibility: { desktop: true, mobile: true },
+  },
+  {
+    id: "finance-reports",
+    label: "Báo cáo công nợ",
+    path: "/finance/reports",
+    description: "Xem báo cáo tổng hợp và đối soát công nợ đối tác.",
+    icon: BarChart3,
+    status: "current",
+    capability: "vendor_finance",
     group: "finance",
     visibility: { desktop: true, mobile: true },
   },
@@ -356,87 +621,99 @@ export const NAV_ENTRIES: ReadonlyArray<NavEntry> = [
     group: "finance",
     visibility: { desktop: true, mobile: true },
   },
+
+  // 6. Quản trị
   {
-    id: "project-operations",
-    label: "Dự án",
-    path: "/direct-entry/projects",
-    description:
-      "P2.5-W06A: quản lý dự án (tạo, đổi tên, ngừng/kích hoạt) và gán/thu hồi " +
-      "quản lý dự án. Capability 'project_admin' ánh xạ projectAdminNavPredicate " +
-      "(entry_admin ∧ effective all scope) đúng DB W02; chỉ là metadata hiển thị — " +
-      "quyền thật do RPC admin enforce.",
-    icon: Building2,
+    id: "admin-users",
+    label: "Người dùng",
+    path: "/admin/organization/persons",
+    matchPaths: ["/admin/organization/persons", "/admin/access/accounts"],
+    description: "Quản lý hồ sơ nhân sự, tài khoản và phân công trực tiếp.",
+    icon: Users,
     status: "current",
-    capability: "project_admin",
-    group: "management",
+    capability: "admin_security",
+    group: "admin",
     visibility: { desktop: true, mobile: true },
   },
   {
-    id: "leave-admin",
-    label: "Quản trị nghỉ phép",
-    path: "/leave/admin",
-    description:
-      "Cấu hình chính sách, hồ sơ, số dư đầu kỳ và xem báo cáo nghỉ phép trong phạm vi được cấp quyền.",
-    icon: CalendarDays,
-    status: "current",
-    capability: "leave_admin",
-    group: "management",
-    visibility: { desktop: true, mobile: true },
-  },
-  {
-    id: "work-report-management",
-    label: "Quản lý báo cáo",
-    path: "/work-reports/assignments",
-    matchPaths: [
-      "/work-reports/assignments",
-      "/work-reports/reviews",
-      "/work-reports/analytics",
-      "/work-reports/templates",
-      "/work-reports/delegations",
-    ],
-    description:
-      "Giao việc, duyệt, theo dõi, quản lý mẫu và ủy quyền báo cáo công việc theo quyền được cấp.",
-    icon: ClipboardList,
-    status: "current",
-    capability: "work_report_management",
-    group: "management",
-    visibility: { desktop: true, mobile: true },
-  },
-  {
-    id: "attendance-report",
-    label: "Báo cáo chấm công",
-    path: "/admin/attendance",
-    description:
-      "Tra cứu lịch sử check-in GPS, ảnh chụp, khoảng cách và ghi chú chấm công theo thẩm quyền Admin/BoD.",
-    icon: CalendarDays,
-    status: "current",
-    capability: "attendance_report",
-    group: "management",
-    visibility: { desktop: true, mobile: true },
-  },
-  {
-    id: "worker-attendance-report",
-    label: "Chấm công NLĐ",
-    path: "/attendance/workers",
-    description:
-      "Theo dõi và đối soát lượt chấm công ca làm việc của Người lao động theo phạm vi dự án quản lý.",
-    icon: CalendarDays,
-    status: "current",
-    capability: "worker_attendance_report",
-    group: "management",
-    visibility: { desktop: true, mobile: true },
-  },
-  {
-    id: "admin",
-    label: "Quản trị hệ thống",
-    path: "/admin",
-    description: "Quản lý danh mục nhân sự và các thiết lập quản trị được cấp quyền.",
+    id: "admin-permission-groups",
+    label: "Nhóm quyền",
+    path: "/admin/access/groups",
+    matchPaths: ["/admin/access/groups", "/admin/access/effective"],
+    description: "Quản lý nhóm quyền và ma trận quyền hiệu lực.",
     icon: ShieldCheck,
     status: "current",
-    capability: "admin_area",
-    group: "management",
+    capability: "admin_permission_groups",
+    group: "admin",
     visibility: { desktop: true, mobile: true },
   },
+  {
+    id: "admin-departments",
+    label: "Phòng ban",
+    path: "/admin/departments",
+    description: "Quản lý cơ cấu phòng ban và tổ đội trực thuộc.",
+    icon: Network,
+    status: "current",
+    capability: "admin_security",
+    group: "admin",
+    visibility: { desktop: true, mobile: true },
+  },
+
+  // Partner / Collaborator Portal (untouched)
+  {
+    id: "partner-public-jobs",
+    label: "Tin tuyển dụng",
+    path: "/viec-lam",
+    description: "Mở danh sách tin tuyển dụng công khai trên cổng Việc làm HRPartner.",
+    icon: ClipboardList,
+    status: "current",
+    capability: "partner_vendor",
+    visibility: { desktop: true, mobile: true },
+  },
+  {
+    id: "partner-recruitment",
+    label: "Tuyển dụng của tôi",
+    path: "/partner/recruitment",
+    description: "Thống kê lượt tuyển dụng của Vendor theo dự án và theo thời gian.",
+    icon: Briefcase,
+    status: "current",
+    capability: "partner_vendor",
+    visibility: { desktop: true, mobile: true },
+  },
+  {
+    id: "partner-workers",
+    label: "Danh sách NLĐ",
+    path: "/partner/workers",
+    description: "Danh sách người lao động đã nộp do Vendor giới thiệu.",
+    icon: Users,
+    status: "current",
+    capability: "partner_vendor",
+    visibility: { desktop: true, mobile: true },
+  },
+  {
+    id: "partner-finance",
+    label: "Sổ công nợ",
+    path: "/partner/finance",
+    description: "Theo dõi công nợ, tạm ứng, lịch sử giao dịch và báo cáo tài chính theo tháng của Vendor.",
+    icon: Receipt,
+    status: "current",
+    capability: "partner_vendor",
+    visibility: { desktop: true, mobile: true },
+  },
+  {
+    id: "partner-profile",
+    label: "Hồ sơ của tôi",
+    path: "/partner/profile",
+    matchPaths: ["/partner/profile", "/partner/change-password"],
+    description: "Thông tin hồ sơ đối tác và bảo mật tài khoản cổng đối tác.",
+    icon: UserCheck,
+    status: "current",
+    capability: "partner_collaborator",
+    group: "my-work",
+    visibility: { desktop: true, mobile: true },
+  },
+
+  // Worker Portal (untouched)
   {
     id: "worker-profile",
     label: "Hồ sơ của tôi",
@@ -503,24 +780,7 @@ export function entriesForViewport(
 }
 
 /**
- * P3-W06A: filter cùng registry theo viewport + capability predicate từ session thật.
- *
- * - Nếu `actor === null`: chỉ `any` còn hiện (Dashboard). Direct Entry / AI / admin ẩn.
- * - Nếu `actor` đã resolve: predicate tương ứng với `entry.capability` quyết định.
- * - KHÔNG tạo registry thứ hai; tái sử dụng toàn bộ `NAV_ENTRIES` + `CURRENT_NAV_ENTRIES`.
- * - KHÔNG dùng role name / email / env làm quyền.
- *
- * P3-W06A R1:
- * - Viewport + visibility là trách nhiệm của `filterEntriesForActor` (filter
- *   `entry.visibility[viewport]`). Caller KHÔNG cần truyền `viewport` /
- *   `entryVisibleInViewport` vào predicate.
- * - Capability là trách nhiệm của `decide` (đóng gói `decideNavEntryVisibility`
- *   với `actor` đã biết + capability key).
- * - `decide` nhận `NavEntry` để có thể xét capability key + bất kỳ metadata
- *   nào trong entry (kể cả visibility) nếu cần.
- *
- * Hàm này sống cùng `entriesForViewport` cũ để test cũ vẫn xanh; AppShell sẽ
- * dùng phiên bản này từ P3-W06A trở đi.
+ * Filter cùng registry theo viewport + capability predicate từ session thật.
  */
 export function filterEntriesForActor(input: {
   viewport: "desktop" | "mobile";
@@ -540,8 +800,7 @@ export function filterEntriesForActor(input: {
 }
 
 /**
- * Chuyển danh sách NavEntry đã lọc thành payload serializable tối thiểu truyền xuống Client Nav,
- * đồng thời áp đích động W1 cho mục `work-report-management`.
+ * Chuyển danh sách NavEntry đã lọc thành payload serializable tối thiểu truyền xuống Client Nav.
  * Không bao giờ gửi grants, source IDs, capabilities, scopes hay PII xuống client.
  */
 export function projectNavMenuEntries(
@@ -549,7 +808,14 @@ export function projectNavMenuEntries(
   actor: NavActorProjection | null,
 ): NavMenuEntry[] {
   const workReportManagementPath = resolveWorkReportManagementPath(actor);
-  return entries.map(({ id, label, path, group }) => ({
+  const pendingLeaveApprovalCount =
+    typeof actor?.pendingLeaveApprovalCount === "number" &&
+    Number.isFinite(actor.pendingLeaveApprovalCount) &&
+    actor.pendingLeaveApprovalCount > 0
+      ? Math.trunc(actor.pendingLeaveApprovalCount)
+      : undefined;
+
+  return entries.map(({ id, label, path, group, subGroup }) => ({
     id,
     label,
     path:
@@ -557,8 +823,19 @@ export function projectNavMenuEntries(
         ? workReportManagementPath
         : path,
     group,
+    ...(subGroup ? { subGroup } : {}),
+    ...(id === "leave-approvals" && pendingLeaveApprovalCount !== undefined
+      ? { badgeCount: pendingLeaveApprovalCount }
+      : {}),
   }));
 }
+
+export type NavSearchParamsInput =
+  | URLSearchParams
+  | { get(name: string): string | null }
+  | string
+  | null
+  | undefined;
 
 function normalizeMatchPathname(rawPath: string): string {
   const withoutHash = rawPath.split("#")[0] ?? rawPath;
@@ -569,27 +846,141 @@ function normalizeMatchPathname(rawPath: string): string {
   return withoutQuery;
 }
 
-/**
- * Tìm entry sở hữu path theo quy tắc cụ thể nhất trên toàn registry (A1/A2 bước 1):
- * - Khớp chính xác (`exactPaths` hoặc `matchPaths` / `[path]`) thắng trước.
- * - Nếu không có khớp chính xác, chọn entry có prefix trong `matchPaths ?? [path]`
- *   dài nhất (khớp `prefix + "/"`).
- * - Entry có `exactPaths` chỉ khớp chính xác các path đó (vd. `/work-reports` chỉ khớp
- *   trang cá nhân, không bao trọn nhánh quản lý `/work-reports/templates` hay `/delegations`).
- */
-export function findEntryByPath(rawPath: string): NavEntry | undefined {
-  const path = normalizeMatchPathname(rawPath);
-  for (const entry of CURRENT_NAV_ENTRIES) {
-    if (entry.exactPaths?.includes(path)) return entry;
-    const branchPaths = entry.matchPaths ?? (entry.exactPaths ? [] : [entry.path]);
-    if (branchPaths.includes(path)) return entry;
+function splitPathAndQuery(rawPath: string): {
+  pathname: string;
+  inlineQuery: URLSearchParams;
+} {
+  const withoutHash = rawPath.split("#")[0] ?? rawPath;
+  const qIndex = withoutHash.indexOf("?");
+  if (qIndex === -1) {
+    return {
+      pathname: normalizeMatchPathname(withoutHash),
+      inlineQuery: new URLSearchParams(),
+    };
   }
+  const rawPathname = withoutHash.slice(0, qIndex);
+  const rawQuery = withoutHash.slice(qIndex + 1);
+  return {
+    pathname: normalizeMatchPathname(rawPathname),
+    inlineQuery: new URLSearchParams(rawQuery),
+  };
+}
+
+function resolveSearchParamGetter(
+  inlineQuery: URLSearchParams,
+  searchParams?: NavSearchParamsInput,
+): (key: string) => string | null {
+  if (
+    searchParams &&
+    typeof searchParams === "object" &&
+    typeof searchParams.get === "function"
+  ) {
+    return (key) => searchParams.get(key) ?? inlineQuery.get(key);
+  }
+  if (typeof searchParams === "string" && searchParams.length > 0) {
+    const cleaned = searchParams.startsWith("?") ? searchParams.slice(1) : searchParams;
+    const parsed = new URLSearchParams(cleaned);
+    return (key) => parsed.get(key) ?? inlineQuery.get(key);
+  }
+  return (key) => inlineQuery.get(key);
+}
+
+function queryMatches(
+  expectedQuery: URLSearchParams,
+  getParam: (key: string) => string | null,
+): boolean {
+  let hasEntries = false;
+  for (const [key, value] of expectedQuery.entries()) {
+    hasEntries = true;
+    if (getParam(key) !== value) {
+      return false;
+    }
+  }
+  return hasEntries;
+}
+
+function collectEntryPatterns(entry: NavEntry): {
+  queryPatterns: Array<{ pathname: string; query: URLSearchParams }>;
+  exactOnlyPaths: string[];
+  branchPaths: string[];
+} {
+  const queryPatterns: Array<{ pathname: string; query: URLSearchParams }> = [];
+  const exactOnlyPaths: string[] = [];
+  const branchPaths: string[] = [];
+
+  const pathParsed = splitPathAndQuery(entry.path);
+  if ([...pathParsed.inlineQuery.keys()].length > 0) {
+    queryPatterns.push({
+      pathname: pathParsed.pathname,
+      query: pathParsed.inlineQuery,
+    });
+  }
+
+  for (const p of entry.exactPaths ?? []) {
+    const parsed = splitPathAndQuery(p);
+    if ([...parsed.inlineQuery.keys()].length > 0) {
+      queryPatterns.push({ pathname: parsed.pathname, query: parsed.inlineQuery });
+    } else {
+      exactOnlyPaths.push(parsed.pathname);
+    }
+  }
+
+  const rawBranches =
+    entry.matchPaths ??
+    (entry.exactPaths || [...pathParsed.inlineQuery.keys()].length > 0
+      ? []
+      : [entry.path]);
+  for (const p of rawBranches) {
+    const parsed = splitPathAndQuery(p);
+    if ([...parsed.inlineQuery.keys()].length > 0) {
+      queryPatterns.push({ pathname: parsed.pathname, query: parsed.inlineQuery });
+    } else {
+      branchPaths.push(parsed.pathname);
+    }
+  }
+
+  return { queryPatterns, exactOnlyPaths, branchPaths };
+}
+
+const PARSED_CURRENT_NAV_ENTRIES = CURRENT_NAV_ENTRIES.map((entry) => ({
+  entry,
+  patterns: collectEntryPatterns(entry),
+}));
+
+/**
+ * Tìm entry sở hữu path + query theo quy tắc cụ thể nhất trên toàn registry (A1/A2):
+ * 1) Khớp chính xác cả pathname + query params (e.g. `/dashboard?tab=cccd-review`) thắng trước.
+ * 2) Khớp chính xác pathname (`exactPaths` hoặc `matchPaths` / `[path]`).
+ * 3) Prefix dài nhất trong `matchPaths ?? [path]` (khớp `prefix + "/"`).
+ */
+export function findEntryByPath(
+  rawPath: string,
+  searchParams?: NavSearchParamsInput,
+): NavEntry | undefined {
+  const { pathname, inlineQuery } = splitPathAndQuery(rawPath);
+  const getParam = resolveSearchParamGetter(inlineQuery, searchParams);
+
+  // 1. Query-matched entries beat base pathname entries
+  for (const { entry, patterns } of PARSED_CURRENT_NAV_ENTRIES) {
+    for (const qp of patterns.queryPatterns) {
+      if (qp.pathname === pathname && queryMatches(qp.query, getParam)) {
+        return entry;
+      }
+    }
+  }
+
+  // 2. Exact pathname match
+  for (const { entry, patterns } of PARSED_CURRENT_NAV_ENTRIES) {
+    if (patterns.exactOnlyPaths.includes(pathname)) return entry;
+    if (patterns.branchPaths.includes(pathname)) return entry;
+  }
+
+  // 3. Longest prefix match
   let best: { entry: NavEntry; prefixLength: number } | undefined;
-  for (const entry of CURRENT_NAV_ENTRIES) {
-    const branchPaths = entry.matchPaths ?? (entry.exactPaths ? [] : [entry.path]);
-    for (const prefix of branchPaths) {
+  for (const { entry, patterns } of PARSED_CURRENT_NAV_ENTRIES) {
+    for (const prefix of patterns.branchPaths) {
       if (
-        path.startsWith(prefix + "/") &&
+        pathname.startsWith(prefix + "/") &&
         (!best || prefix.length > best.prefixLength)
       ) {
         best = { entry, prefixLength: prefix.length };
@@ -601,7 +992,7 @@ export function findEntryByPath(rawPath: string): NavEntry | undefined {
 
 /**
  * Shared A1/A2 matcher dùng chung cho DesktopNav, MobileNav và ActivePageLabel:
- * 1) Xác định mục sở hữu thực sự của `pathname` theo nhánh cụ thể nhất trên registry.
+ * 1) Xác định mục sở hữu thực sự của `pathname` (+ optional `searchParams`) trên registry.
  * 2) Chỉ trả về mục active nếu mục sở hữu đó nằm trong danh sách `visibleItems` đã lọc.
  * Khi mục sở hữu bị ẩn/không có quyền, trả về `undefined` — KHÔNG để prefix ngắn hơn
  * tô nhầm mục khác và KHÔNG lộ nhãn mục ẩn trong ActivePageLabel.
@@ -609,9 +1000,10 @@ export function findEntryByPath(rawPath: string): NavEntry | undefined {
 export function findActiveNavEntry<T extends Pick<NavMenuEntry, "id">>(
   pathname: string | null | undefined,
   visibleItems: readonly T[],
+  searchParams?: NavSearchParamsInput,
 ): T | undefined {
   if (!pathname) return undefined;
-  const owner = findEntryByPath(pathname);
+  const owner = findEntryByPath(pathname, searchParams);
   if (!owner) return undefined;
   return visibleItems.find((item) => item.id === owner.id);
 }

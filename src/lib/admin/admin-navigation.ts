@@ -94,3 +94,129 @@ export function visibleAdminSections(actor: NavActorProjection | null): readonly
     .filter((section) => section.visible(actor))
     .map(({ id, label, href }) => ({ id, label, href }));
 }
+
+export type AdminBreadcrumbItem = {
+  readonly label: string;
+  readonly href?: string;
+};
+
+type SearchParamsLike =
+  | URLSearchParams
+  | { get(name: string): string | null }
+  | string
+  | null
+  | undefined;
+
+const ADMIN_CATALOG_BREADCRUMB_ITEMS: ReadonlyArray<{
+  readonly segment: string;
+  readonly label: string;
+}> = [
+  { segment: "personnel", label: "Hồ sơ tính công tuyển dụng" },
+  { segment: "teams", label: "Tổ đội" },
+  { segment: "labor-types", label: "Loại hình lao động" },
+  { segment: "provinces", label: "Tỉnh/Thành" },
+  { segment: "industrial-parks", label: "Khu công nghiệp" },
+  { segment: "project-team-scopes", label: "Phân công Dự án ↔ Tổ đội" },
+  { segment: "vendors", label: "Vendor" },
+  { segment: "collaborators", label: "CTV" },
+];
+
+function readViewParam(searchParams: SearchParamsLike): string | null {
+  if (!searchParams) return null;
+  if (typeof searchParams === "string") {
+    return new URLSearchParams(searchParams).get("view");
+  }
+  return searchParams.get("view");
+}
+
+function normalizeAdminPath(pathname: string | null | undefined): string {
+  const withoutQuery = (pathname ?? "").split("?")[0] ?? "";
+  if (withoutQuery.length > 1 && withoutQuery.endsWith("/")) {
+    return withoutQuery.slice(0, -1);
+  }
+  return withoutQuery;
+}
+
+/**
+ * Resolves the contextual Level-1 -> Level-2 (-> Level-3) breadcrumb trail for `/admin/*`
+ * aligned with the main navigation IA (`Quản trị`, `Tuyển dụng`, `Chấm công & Nghỉ phép`).
+ */
+export function resolveAdminBreadcrumbs(
+  pathname: string | null | undefined,
+  searchParams?: SearchParamsLike,
+): readonly AdminBreadcrumbItem[] {
+  const path = normalizeAdminPath(pathname);
+  if (!path.startsWith("/admin")) return [];
+
+  if (path === "/admin/organization/persons") {
+    return [{ label: "Quản trị" }, { label: "Người dùng" }];
+  }
+  if (path.startsWith("/admin/organization/persons/account/")) {
+    return [
+      { label: "Quản trị" },
+      { label: "Người dùng", href: "/admin/organization/persons" },
+      { label: "Tài khoản" },
+    ];
+  }
+  if (path.startsWith("/admin/organization/persons/")) {
+    return [
+      { label: "Quản trị" },
+      { label: "Người dùng", href: "/admin/organization/persons" },
+      { label: "Chi tiết nhân sự" },
+    ];
+  }
+
+  if (path === "/admin/access/groups") {
+    return [{ label: "Quản trị" }, { label: "Nhóm quyền" }];
+  }
+  if (path === "/admin/access/effective") {
+    return [
+      { label: "Quản trị" },
+      { label: "Nhóm quyền", href: "/admin/access/groups" },
+      { label: "Ma trận quyền hiệu lực" },
+    ];
+  }
+  if (path === "/admin/access/accounts") {
+    return [
+      { label: "Quản trị" },
+      { label: "Người dùng", href: "/admin/organization/persons" },
+      { label: "Tài khoản hệ thống" },
+    ];
+  }
+
+  if (path === "/admin/departments") {
+    return [{ label: "Quản trị" }, { label: "Phòng ban" }];
+  }
+  if (path.startsWith("/admin/departments/")) {
+    const isTeamsView = readViewParam(searchParams) === "teams";
+    return [
+      { label: "Quản trị" },
+      { label: "Phòng ban", href: "/admin/departments" },
+      { label: isTeamsView ? "Tổ đội" : "Chi tiết phòng ban" },
+    ];
+  }
+
+  for (const item of ADMIN_CATALOG_BREADCRUMB_ITEMS) {
+    const base = `/admin/catalog/${item.segment}`;
+    if (path === base || path.startsWith(`${base}/`)) {
+      return [
+        { label: "Tuyển dụng" },
+        { label: "Danh mục tuyển dụng" },
+        { label: item.label },
+      ];
+    }
+  }
+
+  if (path === "/admin/worker-edit-history" || path.startsWith("/admin/worker-edit-history/")) {
+    return [{ label: "Tuyển dụng" }, { label: "Lịch sử chỉnh sửa NLĐ" }];
+  }
+
+  if (path === "/admin/attendance/config" || path.startsWith("/admin/attendance/config/")) {
+    return [{ label: "Chấm công & Nghỉ phép" }, { label: "Cấu hình chấm công" }];
+  }
+  if (path === "/admin/attendance" || path.startsWith("/admin/attendance/")) {
+    return [{ label: "Chấm công & Nghỉ phép" }, { label: "Báo cáo chấm công HRP" }];
+  }
+
+  return [{ label: "Quản trị" }];
+}

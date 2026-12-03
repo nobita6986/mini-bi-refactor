@@ -30,7 +30,7 @@
  * - ThemeSelector giữ nguyên (W05 R1 đã ổn định).
  */
 
-import type { ReactNode } from "react";
+import { Suspense, type ReactNode } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import { connection } from "next/server";
@@ -60,7 +60,11 @@ import { UserSessionControl } from "./user-session-control";
 
 const WORK_REPORTS_NAV_ENTRY_IDS = new Set([
   "work-reports",
-  "work-report-management",
+  "work-report-assignments",
+  "work-report-reviews",
+  "work-report-analytics",
+  "work-report-templates",
+  "work-report-delegations",
 ]);
 
 const PARTNER_NAV_ENTRY_IDS = new Set([
@@ -127,10 +131,16 @@ export async function AppShell({
     }
     return (
       (!WORK_REPORTS_NAV_ENTRY_IDS.has(entry.id) || workReportsEnabled) &&
-      (entry.id !== "finance" || vendorFinanceEnabled) &&
-      ((entry.id !== "leave" && entry.id !== "leave-admin") || vendorFinanceEnabled) &&
+      ((entry.id !== "finance" && entry.id !== "finance-reports") ||
+        vendorFinanceEnabled) &&
+      ((entry.id !== "leave" &&
+        entry.id !== "leave-approvals" &&
+        entry.id !== "attendance-explanations" &&
+        entry.id !== "leave-admin") ||
+        vendorFinanceEnabled) &&
       (entry.id !== "salary-advances" || vendorFinanceEnabled) &&
       (entry.id !== "recruitment-posts" || recruitmentPostsEnabled) &&
+      (entry.id !== "workforce-offboarding" || vendorFinanceEnabled) &&
       (entry.id !== "bulletins" || bulletinsEnabled) &&
       (entry.id !== "worker-attendance-report" || workerAttendanceReportEnabled) &&
       ((entry.id !== "partner-public-jobs" &&
@@ -209,14 +219,16 @@ export async function AppShell({
   return (
     <div className="flex min-h-full flex-1 flex-col">
       <header className="sticky top-0 z-20 border-b border-border/60 bg-background/88 backdrop-blur-md print:hidden">
-        <div className="mx-auto flex min-h-14 w-full max-w-6xl flex-wrap items-center gap-3 px-4 py-2.5 sm:px-6">
+        <div className="mx-auto flex min-h-14 w-full max-w-[1440px] flex-wrap items-center gap-1.5 px-3 py-2 sm:px-4 lg:flex-nowrap lg:px-3 xl:gap-2.5 xl:px-6">
           {/* Mobile: hamburger trigger */}
-          <MobileNav items={mobileMenuItems} />
+          <Suspense fallback={null}>
+            <MobileNav items={mobileMenuItems} />
+          </Suspense>
 
           {/* Logo HRPartner */}
           <Link
             href={brandHref}
-            className="inline-flex items-center gap-2 text-sm font-semibold tracking-tight text-[var(--navy)] focus:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 rounded-full py-0.5"
+            className="inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 rounded-full py-0.5 text-[13px] font-semibold tracking-tight text-[var(--navy)] focus:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 xl:gap-2 xl:text-sm"
           >
             <Image
               src="/brand/hrpartner-logo.png"
@@ -224,13 +236,15 @@ export async function AppShell({
               width={2166}
               height={1706}
               unoptimized={publicPortalHost}
-              className="h-9 w-auto"
+              className="h-7 w-auto xl:h-9"
             />
             <span>HRPartner</span>
           </Link>
 
           {/* Desktop nav — ẩn trên mobile */}
-          <DesktopNav items={desktopMenuItems} />
+          <Suspense fallback={null}>
+            <DesktopNav items={desktopMenuItems} />
+          </Suspense>
 
           {/* Spacer */}
           <div className="flex-1" />
@@ -258,7 +272,9 @@ export async function AppShell({
         </div>
 
         {/* Active page label — phụ trợ a11y cho screen-reader (A2: chỉ đọc từ danh sách đã lọc) */}
-        <ActivePageLabel items={activeLabelItems} />
+        <Suspense fallback={null}>
+          <ActivePageLabel items={activeLabelItems} />
+        </Suspense>
       </header>
 
       <main className="flex-1">{children}</main>

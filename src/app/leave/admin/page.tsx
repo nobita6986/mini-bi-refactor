@@ -1,10 +1,14 @@
+import { Suspense } from "react";
 import { notFound, redirect } from "next/navigation";
 import { connection } from "next/server";
 
 import { AccessDenied, AccountUnavailable } from "@/components/auth/access-denied";
 import { TemporaryUnavailable } from "@/components/auth/temporary-unavailable";
 import { LeaveManagementWorkspace } from "@/components/leave/leave-management-workspace";
-import { decideLeavePageAccess } from "@/lib/leave/leave-ui-model";
+import {
+  decideLeavePageAccess,
+  resolveLeaveAdminViewTab,
+} from "@/lib/leave/leave-ui-model";
 import { resolveInternalBiPartnerBlock } from "@/lib/navigation/partner-page-guard";
 import {
   resolveActorForRequest,
@@ -17,7 +21,11 @@ export const metadata = {
   title: "Quản trị nghỉ phép — Hệ thống báo cáo HRP",
 };
 
-export default async function LeaveAdminPage() {
+export default async function LeaveAdminPage({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
   await connection();
   const actor = await resolveActorForRequest().catch(() => null);
   const decision = decideLeavePageAccess({
@@ -50,10 +58,18 @@ export default async function LeaveAdminPage() {
   if (!leaveAccess) return <TemporaryUnavailable />;
   if (!leaveAccess.canManageConfig && !leaveAccess.canViewMonthlyReport) notFound();
 
+  const resolvedSearchParams = await searchParams;
+  const initialAdminTab = resolveLeaveAdminViewTab(resolvedSearchParams?.tab, {
+    canManageConfig: leaveAccess.canManageConfig,
+    canViewMonthlyReport: leaveAccess.canViewMonthlyReport,
+  });
+
   return (
-    <LeaveManagementWorkspace
-      viewMode="admin"
-      initialAdminTab={leaveAccess.canManageConfig ? "admin" : "reports"}
-    />
+    <Suspense fallback={null}>
+      <LeaveManagementWorkspace
+        viewMode="admin"
+        initialAdminTab={initialAdminTab}
+      />
+    </Suspense>
   );
 }

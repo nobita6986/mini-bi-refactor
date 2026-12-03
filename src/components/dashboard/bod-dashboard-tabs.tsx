@@ -46,26 +46,27 @@ const queryParsers = {
 };
 
 type TabKey = "general" | "deep" | "team" | "cccd-review" | "duplicate-cccd" | "offboarding";
+type OverviewTabKey = "general" | "deep" | "team";
+type StandaloneTabKey = "cccd-review" | "duplicate-cccd" | "offboarding";
 
-type TabDef = { key: TabKey; label: string; panelId: string };
+type TabDef = { key: OverviewTabKey; label: string; panelId: string };
 
 /**
- * P3.1-HF-R3-R1 / WF-04 Hotfix / PRE-WAVE-2 / Detailed Recruitment Matrix:
- * 1. "Báo cáo tổng quát" (mặc định)
- * 2. "Báo cáo chi tiết" (tạm ẩn "Báo cáo chuyên sâu" trên UI nhưng giữ nguyên API/RPC/component; chỉ hiển thị cho actor có scope = "all", tức primaryTabLabel === undefined)
- * 3. "Báo cáo theo nhóm" (chỉ hiển thị cho actor có scope = "all")
- * 4. "Review thông tin NLĐ" (nằm ngay trước "Báo cáo CCCD trùng", hiển thị khi canViewCccdReview === true)
- * 5. "Báo cáo CCCD trùng" (hiển thị khi canViewDuplicateCccd === true)
- * 6. "Báo cáo NLĐ nghỉ việc" (hiển thị khi canViewOffboarding === true)
+ * Dashboard overview tabs hold ONLY overview, detailed matrix, and team tabs.
+ * `cccd-review`, `duplicate-cccd`, and `offboarding` are direct entries under
+ * `Tuyển dụng` in the main navigation and render with contextual breadcrumbs.
  */
-const tabs: readonly TabDef[] = [
+const overviewTabs: readonly TabDef[] = [
   { key: "general", label: "Báo cáo tổng quát", panelId: "bod-panel-general" },
   { key: "deep", label: "Báo cáo chi tiết", panelId: "bod-panel-deep" },
   { key: "team", label: "Báo cáo theo nhóm", panelId: "bod-panel-team" },
-  { key: "cccd-review", label: "Review thông tin NLĐ", panelId: "bod-panel-cccd-review" },
-  { key: "duplicate-cccd", label: "Báo cáo CCCD trùng", panelId: "bod-panel-duplicate-cccd" },
-  { key: "offboarding", label: "Báo cáo NLĐ nghỉ việc", panelId: "bod-panel-offboarding" },
 ];
+
+const STANDALONE_BREADCRUMB_LABELS: Readonly<Record<StandaloneTabKey, string>> = {
+  "cccd-review": "Rà soát hồ sơ NLĐ",
+  "duplicate-cccd": "Báo cáo CCCD trùng",
+  offboarding: "NLĐ nghỉ việc",
+};
 
 export function BodDashboardTabs({
   general,
@@ -95,35 +96,29 @@ export function BodDashboardTabs({
   });
   const [isPending, startTransition] = useTransition();
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
-  const visibleTabs = tabs.filter((tab) =>
-    tab.key === "cccd-review"
-      ? effectiveCanViewCccdReview
-      : tab.key === "duplicate-cccd"
-      ? canViewDuplicateCccd
-      : tab.key === "offboarding"
-        ? canViewOffboarding
-      : tab.key === "deep"
-        ? primaryTabLabel === undefined
-        : tab.key === "team"
-          ? primaryTabLabel === undefined
-          : true,
-  ).map((tab) => tab.key === "general" && primaryTabLabel
-    ? { ...tab, label: primaryTabLabel }
-    : tab);
+  const visibleTabs = overviewTabs
+    .filter((tab) =>
+      tab.key === "deep" || tab.key === "team" ? primaryTabLabel === undefined : true,
+    )
+    .map((tab) =>
+      tab.key === "general" && primaryTabLabel
+        ? { ...tab, label: primaryTabLabel }
+        : tab,
+    );
   const activeTab: TabKey =
-    primaryTabLabel === undefined && rawTab === "deep"
-      ? "deep"
-      : primaryTabLabel === undefined && rawTab === "team"
-        ? "team"
-        : rawTab === "cccd-review" && effectiveCanViewCccdReview
-          ? "cccd-review"
-        : rawTab === "duplicate-cccd" && canViewDuplicateCccd
-          ? "duplicate-cccd"
-          : rawTab === "offboarding" && canViewOffboarding
-            ? "offboarding"
-          : "general";
+    rawTab === "cccd-review" && effectiveCanViewCccdReview
+      ? "cccd-review"
+      : rawTab === "duplicate-cccd" && canViewDuplicateCccd
+        ? "duplicate-cccd"
+        : rawTab === "offboarding" && canViewOffboarding
+          ? "offboarding"
+          : primaryTabLabel === undefined && rawTab === "deep"
+            ? "deep"
+            : primaryTabLabel === undefined && rawTab === "team"
+              ? "team"
+              : "general";
 
-  function selectTab(next: TabKey): void {
+  function selectTab(next: OverviewTabKey): void {
     const needsAuthoritativeReload = (next === "deep" || next === "team") && source !== null;
     startTransition(() => {
       void setQuery(
@@ -145,32 +140,81 @@ export function BodDashboardTabs({
     requestAnimationFrame(() => tabRefs.current[next]?.focus());
   }
 
+  if (
+    activeTab === "cccd-review" ||
+    activeTab === "duplicate-cccd" ||
+    activeTab === "offboarding"
+  ) {
+    return (
+      <div className="mx-auto flex w-full max-w-7xl flex-1 flex-col px-4 py-4 sm:px-6" aria-busy={isPending}>
+        <nav aria-label="Đường dẫn ngữ cảnh" className="mb-4">
+          <ol className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted sm:text-sm">
+            <li>
+              <span>Tuyển dụng</span>
+            </li>
+            <li className="flex items-center gap-x-2">
+              <span aria-hidden="true" className="select-none text-muted/65">/</span>
+              <span aria-current="page" className="font-semibold text-[var(--navy)]">
+                {STANDALONE_BREADCRUMB_LABELS[activeTab]}
+              </span>
+            </li>
+          </ol>
+        </nav>
+
+        <div id={`bod-panel-${activeTab}`} data-ui-panel-motion="true">
+          {activeTab === "cccd-review" ? (
+            <CccdReviewPanel />
+          ) : activeTab === "duplicate-cccd" ? (
+            <DuplicateCccdReportPanel />
+          ) : (
+            <OffboardingReportPanel />
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  const showTabList = visibleTabs.length > 1;
+
   return (
     <div className="mx-auto flex w-full max-w-7xl flex-1 flex-col px-4 py-4 sm:px-6" aria-busy={isPending}>
-      <div role="tablist" aria-label="Báo cáo" className="inline-flex flex-wrap items-center gap-1 self-start rounded-[20px] border border-border/80 bg-surface p-1 shadow-[var(--shadow-card)] md:rounded-full">
-        {visibleTabs.map((tab, index) => (
-          <button
-            key={tab.key}
-            ref={(element) => { tabRefs.current[index] = element; }}
-            type="button"
-            role="tab"
-            id={`bod-tab-${tab.key}`}
-            aria-selected={activeTab === tab.key}
-            aria-controls={tab.panelId}
-            tabIndex={activeTab === tab.key ? 0 : -1}
-            onClick={() => selectTab(tab.key)}
-            onKeyDown={(event) => onTabKeyDown(event, index)}
-            className={`min-h-11 sm:min-h-9 rounded-full px-4 text-sm transition-[color,background-color,box-shadow] duration-[var(--ui-motion-tab,200ms)] ease-[var(--ui-motion-ease,cubic-bezier(0.22,1,0.36,1))] motion-reduce:transition-none focus:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 ${activeTab === tab.key
-              ? "bg-primary font-semibold text-on-primary shadow-[0_6px_16px_-6px_var(--primary)]"
-              : "font-medium text-muted hover:bg-surface-muted hover:text-[var(--navy)]"}`}
-          >
-            {tab.label}
-          </button>
-        ))}
-      </div>
+      {showTabList ? (
+        <div
+          role="tablist"
+          aria-label="Báo cáo"
+          className="inline-flex max-w-full flex-nowrap items-center gap-1 self-start overflow-x-auto rounded-[20px] border border-border/80 bg-surface p-1 shadow-[var(--shadow-card)] md:rounded-full"
+        >
+          {visibleTabs.map((tab, index) => (
+            <button
+              key={tab.key}
+              ref={(element) => { tabRefs.current[index] = element; }}
+              type="button"
+              role="tab"
+              id={`bod-tab-${tab.key}`}
+              aria-selected={activeTab === tab.key}
+              aria-controls={tab.panelId}
+              tabIndex={activeTab === tab.key ? 0 : -1}
+              onClick={() => selectTab(tab.key)}
+              onKeyDown={(event) => onTabKeyDown(event, index)}
+              className={`min-h-11 shrink-0 whitespace-nowrap rounded-full px-4 text-sm transition-[color,background-color,box-shadow] duration-[var(--ui-motion-tab,200ms)] ease-[var(--ui-motion-ease,cubic-bezier(0.22,1,0.36,1))] motion-reduce:transition-none focus:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 sm:min-h-9 ${activeTab === tab.key
+                ? "bg-primary font-semibold text-on-primary shadow-[0_6px_16px_-6px_var(--primary)]"
+                : "font-medium text-muted hover:bg-surface-muted hover:text-[var(--navy)]"}`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+      ) : null}
 
       {activeTab === "general" ? (
-        <div id="bod-panel-general" role="tabpanel" aria-labelledby="bod-tab-general" tabIndex={0} data-ui-panel-motion="true" className="pt-4">
+        <div
+          id="bod-panel-general"
+          role={showTabList ? "tabpanel" : undefined}
+          aria-labelledby={showTabList ? "bod-tab-general" : undefined}
+          tabIndex={showTabList ? 0 : undefined}
+          data-ui-panel-motion="true"
+          className={showTabList ? "pt-4" : undefined}
+        >
           {general}
         </div>
       ) : activeTab === "deep" && primaryTabLabel === undefined ? (
@@ -190,19 +234,7 @@ export function BodDashboardTabs({
             view={bodTeamReportConfig}
           />
         </div>
-      ) : activeTab === "cccd-review" ? (
-        <div id="bod-panel-cccd-review" role="tabpanel" aria-labelledby="bod-tab-cccd-review" tabIndex={0} data-ui-panel-motion="true" className="pt-4">
-          <CccdReviewPanel />
-        </div>
-      ) : activeTab === "duplicate-cccd" ? (
-        <div id="bod-panel-duplicate-cccd" role="tabpanel" aria-labelledby="bod-tab-duplicate-cccd" tabIndex={0} data-ui-panel-motion="true" className="pt-4">
-          <DuplicateCccdReportPanel />
-        </div>
-      ) : (
-        <div id="bod-panel-offboarding" role="tabpanel" aria-labelledby="bod-tab-offboarding" tabIndex={0} data-ui-panel-motion="true" className="pt-4">
-          <OffboardingReportPanel />
-        </div>
-      )}
+      ) : null}
     </div>
   );
 }

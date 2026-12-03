@@ -18,7 +18,7 @@
  */
 
 import { useEffect, useRef, useState } from "react";
-import { usePathname } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
 
 import { findActiveNavEntry, type NavMenuEntry } from "@/lib/navigation/registry";
 
@@ -219,7 +219,10 @@ export function ActivePageLabel({
   items: ReadonlyArray<Pick<NavMenuEntry, "id" | "label">>;
 }) {
   const pathname = usePathname();
-  const active = findActiveNavEntry(pathname, items);
+  const searchParams = useSearchParams();
+  const active = findActiveNavEntry(pathname, items, searchParams);
+  const queryString = searchParams?.toString() ?? "";
+  const routeKey = queryString ? `${pathname}?${queryString}` : pathname;
   const [progressState, setProgressState] = useState<"idle" | "loading" | "completing">(() => {
     if (
       pendingRouteNavigation ||
@@ -230,7 +233,7 @@ export function ActivePageLabel({
     }
     return "idle";
   });
-  const prevPathRef = useRef<string>(pathname);
+  const prevPathRef = useRef<string>(routeKey);
   const hasInitialChoreographedRef = useRef(false);
 
   useEffect(() => {
@@ -337,14 +340,14 @@ export function ActivePageLabel({
       pendingRouteNavigation ||
       document.documentElement.getAttribute("data-route-state") === "loading";
     const pathChanged =
-      (lastCommittedPathname !== null && lastCommittedPathname !== pathname) ||
-      prevPathRef.current !== pathname ||
+      (lastCommittedPathname !== null && lastCommittedPathname !== routeKey) ||
+      prevPathRef.current !== routeKey ||
       hadPendingNavigation;
     const isInitialMount = !hasInitialChoreographedRef.current;
     hasInitialChoreographedRef.current = true;
 
-    lastCommittedPathname = pathname;
-    prevPathRef.current = pathname;
+    lastCommittedPathname = routeKey;
+    prevPathRef.current = routeKey;
     pendingRouteNavigation = false;
     document.documentElement.removeAttribute("data-route-state");
 
@@ -397,7 +400,7 @@ export function ActivePageLabel({
       window.clearTimeout(completeTimer);
       window.clearTimeout(idleTimer);
     };
-  }, [pathname]);
+  }, [routeKey]);
 
   return (
     <>

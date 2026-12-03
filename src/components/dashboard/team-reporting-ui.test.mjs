@@ -30,11 +30,11 @@ test("W06D: DB audience still selects the correct report body", () => {
   assert.match(tabs, /Báo cáo theo nhóm/);
 });
 
-test("every dashboard audience gets the CCCD sibling tab without widening scoped reports", () => {
+test("every dashboard audience gets gated direct-entry CCCD access without widening scoped reports", () => {
   assert.match(view, /primaryTabLabel="Báo cáo theo nhóm"/);
   assert.match(view, /primaryTabLabel="Tổng quan cá nhân"/);
-  assert.match(tabs, /tab\.key === "team"\s*\?\s*primaryTabLabel === undefined/);
-  assert.match(tabs, /tab\.key === "duplicate-cccd"[\s\S]*canViewDuplicateCccd/);
+  assert.match(tabs, /tab\.key === "deep" \|\| tab\.key === "team" \? primaryTabLabel === undefined : true/);
+  assert.match(tabs, /rawTab === "duplicate-cccd" && canViewDuplicateCccd/);
   assert.match(tabs, /<DuplicateCccdReportPanel \/>/);
 });
 
@@ -238,17 +238,17 @@ test("W06D-R3: the Team Leader keeps the audience-scoped report (no selection ga
   assert.doesNotMatch(leader, /requireTeamSelection: true/);
 });
 
-test("W06D-R3: the offboarding tab follows CCCD and both panels stay server-gated", () => {
-  assert.match(tabs, /\{ key: "duplicate-cccd", label: "Báo cáo CCCD trùng", panelId: "bod-panel-duplicate-cccd" \}/);
-  assert.match(tabs, /\{ key: "offboarding", label: "Báo cáo NLĐ nghỉ việc", panelId: "bod-panel-offboarding" \}/);
-  assert.ok(tabs.indexOf('key: "duplicate-cccd"') < tabs.indexOf('key: "offboarding"'));
+test("W06D-R3: standalone duplicate-cccd and offboarding views render with contextual breadcrumbs and server gates", () => {
+  assert.match(tabs, /"duplicate-cccd": "Báo cáo CCCD trùng"/);
+  assert.match(tabs, /offboarding: "NLĐ nghỉ việc"/);
+  assert.match(tabs, /aria-label="Đường dẫn ngữ cảnh"/);
   assert.match(tabs, /<DuplicateCccdReportPanel \/>/);
   assert.match(tabs, /<OffboardingReportPanel \/>/);
   assert.match(tabs, /canViewDuplicateCccd/);
   assert.match(tabs, /canViewOffboarding/);
-  assert.match(tabs, /tab\.key === "duplicate-cccd"[\s\S]*canViewDuplicateCccd/);
-  assert.match(tabs, /id="bod-panel-duplicate-cccd"/);
-  assert.match(tabs, /id="bod-panel-offboarding"/);
+  assert.match(tabs, /rawTab === "duplicate-cccd" && canViewDuplicateCccd/);
+  assert.match(tabs, /rawTab === "offboarding" && canViewOffboarding/);
+  assert.match(tabs, /id=\{`bod-panel-\$\{activeTab\}`\}/);
 });
 
 test("W06D: unknown split, load-more/end and retry are explicit", () => {

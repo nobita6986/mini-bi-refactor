@@ -60,7 +60,7 @@ test("app-shell lọc nav theo feature flag + capability predicate tại request
   assert.match(appShellSource, /\(entry\.id !== "bulletins" \|\| bulletinsEnabled\)/);
   assert.match(
     appShellSource,
-    /new Set\(\[\s*"work-reports",\s*"work-report-management",?\s*\]\)/,
+    /new Set\(\[\s*"work-reports",\s*"work-report-assignments",\s*"work-report-reviews",\s*"work-report-analytics",\s*"work-report-templates",\s*"work-report-delegations",?\s*\]\)/,
   );
   assert.match(appShellSource, /projectNavMenuEntries\(desktopItems,\s*actor\)/);
   assert.match(appShellSource, /projectNavMenuEntries\(mobileItems,\s*actor\)/);

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import {
@@ -43,7 +44,9 @@ import {
   resolveAppliedOpeningRowCount,
   resolveKnownLeaveAccountLabel,
   resolveLeaveAdminDropdownEmployees,
+  resolveLeaveAdminViewTab,
   resolveLeaveOpeningBalanceEmployees,
+  resolveLeavePersonalViewTab,
   resolveOpeningRowSelectOptions,
   resolveVisibleLeaveTabs,
   validateApproverDecisionInput,
@@ -1176,5 +1179,68 @@ test("Opening balance reconciliation helpers: resolveAppliedOpeningRowCount neve
     leaveErrorMessage("LEAVE_DEPARTMENT_APPROVER_MANAGED_BY_ORG_ADMIN"),
     "Cấu hình trưởng phòng duyệt phép đã chuyển sang Quản trị -> Phòng ban.",
   );
+});
+
+test("Leave & Explanations IA flattening: personal/admin tab resolvers, /leave?tab=approvals parity guard, and single-row admin tablist", () => {
+  assert.equal(resolveLeavePersonalViewTab(undefined), "personal");
+  assert.equal(resolveLeavePersonalViewTab("personal"), "personal");
+  assert.equal(resolveLeavePersonalViewTab("explanations"), "explanations");
+  assert.equal(resolveLeavePersonalViewTab("approvals"), "approvals");
+  assert.equal(
+    resolveLeavePersonalViewTab("approvals", { canApproveRequests: false }),
+    "personal",
+  );
+  assert.equal(resolveLeavePersonalViewTab("unknown"), "personal");
+
+  assert.equal(
+    resolveLeaveAdminViewTab("reports", { canManageConfig: true, canViewMonthlyReport: true }),
+    "reports",
+  );
+  assert.equal(
+    resolveLeaveAdminViewTab("reports", { canManageConfig: true, canViewMonthlyReport: false }),
+    "admin",
+  );
+  assert.equal(
+    resolveLeaveAdminViewTab("admin", { canManageConfig: false, canViewMonthlyReport: true }),
+    "reports",
+  );
+  assert.equal(
+    resolveLeaveAdminViewTab(undefined, { canManageConfig: false, canViewMonthlyReport: true }),
+    "reports",
+  );
+
+  const leavePageSource = readFileSync(
+    new URL("../../app/leave/page.tsx", import.meta.url),
+    "utf8",
+  );
+  const leaveAdminPageSource = readFileSync(
+    new URL("../../app/leave/admin/page.tsx", import.meta.url),
+    "utf8",
+  );
+  const workspaceSource = readFileSync(
+    new URL("../../components/leave/leave-management-workspace.tsx", import.meta.url),
+    "utf8",
+  );
+  const workersPageSource = readFileSync(
+    new URL("../../app/attendance/workers/page.tsx", import.meta.url),
+    "utf8",
+  );
+
+  assert.match(leavePageSource, /resolveLeavePersonalViewTab\(/);
+  assert.match(leavePageSource, /initialPersonalTab === "approvals"/);
+  assert.match(leavePageSource, /resolveLeaveManagementAccessForRequest\(\)/);
+  assert.match(leavePageSource, /!leaveAccess\.canApproveRequests[\s\S]*return <AccessDenied \/>/);
+  assert.match(leavePageSource, /<Suspense[\s\S]*<LeaveManagementWorkspace/);
+
+  assert.match(leaveAdminPageSource, /resolveLeaveAdminViewTab\(/);
+  assert.match(leaveAdminPageSource, /<Suspense[\s\S]*<LeaveManagementWorkspace/);
+
+  assert.match(workspaceSource, /useSearchParams\(\)/);
+  assert.match(workspaceSource, /viewMode === "admin" && visibleTabs\.length > 0/);
+  assert.match(workspaceSource, /flex-nowrap[\s\S]*overflow-x-auto/);
+  assert.match(workspaceSource, /ArrowRight[\s\S]*ArrowLeft[\s\S]*Home[\s\S]*End/);
+  assert.match(workspaceSource, /leave-approvals-pending-badge/);
+  assert.match(workersPageSource, /resolveWorkerAttendanceReportAccessForRequest\(\)/);
+  assert.match(workersPageSource, /<WorkerAttendanceReconciliationPanel/);
 });
 

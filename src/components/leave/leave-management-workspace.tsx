@@ -1,7 +1,18 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useId, useMemo, useState } from "react";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useOptimistic,
+  useRef,
+  useState,
+  useTransition,
+  type KeyboardEvent,
+} from "react";
 
 import { AttendanceExplanationWorkspace } from "@/components/attendance/attendance-explanation-workspace";
 import { EmptyState } from "@/components/reporting/empty-state";
@@ -73,7 +84,9 @@ import {
   resolveAdminSelectorEmployeeOptions,
   resolveAppliedOpeningRowCount,
   resolveKnownLeaveAccountLabel,
+  resolveLeaveAdminViewTab,
   resolveLeaveOpeningBalanceEmployees,
+  resolveLeavePersonalViewTab,
   resolveOpeningRowSelectOptions,
   resolveRequestTypeBreakdown,
   resolveVisibleLeaveTabs,
@@ -82,6 +95,7 @@ import {
   type LeaveAccountProjection,
   type LeaveAdminEmployeeItemProjection,
   type LeaveAdminOverviewProjection,
+  type LeaveAdminTab,
   type LeaveApprovalInboxProjection,
   type LeaveDecisionCode,
   type LeaveDraftDayRow,
@@ -89,6 +103,7 @@ import {
   type LeaveMeSummaryProjection,
   type LeaveMonthlyReportProjection,
   type LeaveOpeningPreviewProjection,
+  type LeavePersonalTab,
   type LeaveRequestProjection,
   type LeaveRequestStatusFilter,
   type LeaveSessionCode,
@@ -221,18 +236,31 @@ async function parseJsonResponse<T>(response: Response): Promise<{
 export function LeaveManagementWorkspace({
   viewMode = "personal",
   initialAdminTab = "admin",
+  initialPersonalTab = "personal",
 }: {
   viewMode?: "personal" | "admin";
-  initialAdminTab?: "admin" | "reports";
+  initialAdminTab?: LeaveAdminTab;
+  initialPersonalTab?: LeavePersonalTab;
 }) {
+  const router = useRouter();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
   const notify = useNotify();
   const yearSelectId = useId();
   const reasonTextareaId = useId();
 
   const [leaveYear, setLeaveYear] = useState<number>(() => currentVietnamLeaveYear());
-  const [activeTab, setActiveTab] = useState<LeaveWorkspaceTab | "explanations">(
-    viewMode === "admin" ? initialAdminTab : "personal",
-  );
+  const urlTabParam = searchParams.get("tab");
+  const resolvedUrlTab: LeaveWorkspaceTab | "explanations" =
+    viewMode === "admin"
+      ? urlTabParam === "admin" || urlTabParam === "reports"
+        ? urlTabParam
+        : initialAdminTab
+      : urlTabParam !== null
+        ? resolveLeavePersonalViewTab(urlTabParam)
+        : initialPersonalTab;
+  const [optimisticTab, setOptimisticTab] = useOptimistic(resolvedUrlTab);
+  const [, startTabTransition] = useTransition();
 
   // 1. Personal Summary State
   const [meLoading, setMeLoading] = useState<boolean>(true);
@@ -257,6 +285,7 @@ export function LeaveManagementWorkspace({
   const [inboxLoading, setInboxLoading] = useState<boolean>(false);
   const [inboxErrorCode, setInboxErrorCode] = useState<string | null>(null);
   const [inboxData, setInboxData] = useState<LeaveApprovalInboxProjection | null>(null);
+  const [pendingApprovalCount, setPendingApprovalCount] = useState<number>(0);
 
   // Approver Decision Dialog State
   const [decisionTarget, setDecisionTarget] = useState<LeaveRequestProjection | null>(null);
@@ -373,6 +402,9 @@ export function LeaveManagementWorkspace({
           setInboxErrorCode(parsed.errorCode ?? "LEAVE_INTERNAL_ERROR");
         } else {
           setInboxData(parsed.data);
+          if (statusFilter === "PENDING") {
+            setPendingApprovalCount(parsed.data.total);
+          }
         }
       } catch {
         setInboxErrorCode("LEAVE_INTERNAL_ERROR");
@@ -553,6 +585,55 @@ export function LeaveManagementWorkspace({
 
   const authority = summary?.authority ?? null;
 
+  const visibleTabs = useMemo(() => {
+    if (viewMode !== "admin") return [];
+    return resolveVisibleLeaveTabs(authority).filter(
+      (tab): tab is { readonly id: LeaveAdminTab; readonly label: string } =>
+        tab.id === "admin" || tab.id === "reports",
+    );
+  }, [authority, viewMode]);
+
+  const effectiveTab: LeaveWorkspaceTab | "explanations" =
+    viewMode === "admin" && authority
+      ? resolveLeaveAdminViewTab(optimisticTab, {
+          canManageConfig: authority.can_manage_config,
+          canViewMonthlyReport: authority.can_view_monthly_report,
+        })
+      : optimisticTab;
+
+  const adminTabRefs = useRef<Array<HTMLButtonElement | null>>([]);
+
+  const selectAdminTab = useCallback(
+    (nextTab: LeaveAdminTab) => {
+      const params = new URLSearchParams(searchParams.toString());
+      params.set("tab", nextTab);
+      const qs = params.toString();
+      startTabTransition(() => {
+        setOptimisticTab(nextTab);
+        router.push(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
+      });
+    },
+    [pathname, router, searchParams, setOptimisticTab],
+  );
+
+  const handleAdminTabKeyDown = (
+    event: KeyboardEvent<HTMLButtonElement>,
+    index: number,
+  ) => {
+    if (visibleTabs.length === 0) return;
+    let nextIndex = -1;
+    if (event.key === "ArrowRight") nextIndex = (index + 1) % visibleTabs.length;
+    else if (event.key === "ArrowLeft")
+      nextIndex = (index - 1 + visibleTabs.length) % visibleTabs.length;
+    else if (event.key === "Home") nextIndex = 0;
+    else if (event.key === "End") nextIndex = visibleTabs.length - 1;
+    if (nextIndex < 0) return;
+    event.preventDefault();
+    const nextTab = visibleTabs[nextIndex]!.id;
+    selectAdminTab(nextTab);
+    requestAnimationFrame(() => adminTabRefs.current[nextIndex]?.focus());
+  };
+
   useEffect(() => {
     if (viewMode === "personal" && authority?.can_approve_requests) {
       queueMicrotask(() => {
@@ -562,29 +643,29 @@ export function LeaveManagementWorkspace({
   }, [viewMode, authority?.can_approve_requests, inboxStatusFilter, inboxPage, loadInbox]);
 
   useEffect(() => {
-    if (activeTab === "admin" && authority?.can_manage_config) {
+    if (effectiveTab === "admin" && authority?.can_manage_config) {
       queueMicrotask(() => {
         void loadAdminConfig(adminAppliedSearch, adminPage, adminAccountStatus);
       });
     }
-  }, [activeTab, authority?.can_manage_config, adminAppliedSearch, adminAccountStatus, adminPage, loadAdminConfig]);
+  }, [effectiveTab, authority?.can_manage_config, adminAppliedSearch, adminAccountStatus, adminPage, loadAdminConfig]);
 
   useEffect(() => {
-    if (activeTab === "admin" && authority?.can_manage_config) {
+    if (effectiveTab === "admin" && authority?.can_manage_config) {
       queueMicrotask(() => {
         void loadAdminEmployeeOptions();
       });
     }
-  }, [activeTab, authority?.can_manage_config, loadAdminEmployeeOptions]);
+  }, [effectiveTab, authority?.can_manage_config, loadAdminEmployeeOptions]);
 
   useEffect(() => {
-    if (activeTab === "reports" && authority?.can_view_monthly_report) {
+    if (effectiveTab === "reports" && authority?.can_view_monthly_report) {
       queueMicrotask(() => {
         void loadMonthlyReport(reportMonth, reportUnitKind, reportAppliedSearch, reportPage);
       });
     }
   }, [
-    activeTab,
+    effectiveTab,
     authority?.can_view_monthly_report,
     reportMonth,
     reportUnitKind,
@@ -592,30 +673,6 @@ export function LeaveManagementWorkspace({
     reportPage,
     loadMonthlyReport,
   ]);
-
-  const visibleTabs = useMemo(() => {
-    const tabs: ReadonlyArray<{
-      readonly id: LeaveWorkspaceTab | "explanations";
-      readonly label: string;
-      readonly badgeCount?: number;
-    }> = resolveVisibleLeaveTabs(
-      authority,
-      inboxStatusFilter === "PENDING" ? inboxData?.total : undefined,
-    );
-    if (viewMode === "admin") {
-      return tabs.filter((tab) => tab.id === "admin" || tab.id === "reports");
-    }
-    const personalTabs: Array<{
-      readonly id: LeaveWorkspaceTab | "explanations";
-      readonly label: string;
-      readonly badgeCount?: number;
-    }> = tabs.filter((tab) => tab.id === "personal" || tab.id === "approvals");
-    personalTabs.push({
-      id: "explanations",
-      label: "Giải trình chấm công",
-    });
-    return personalTabs;
-  }, [authority, inboxStatusFilter, inboxData?.total, viewMode]);
 
   const draftEvaluation = useMemo(
     () =>
@@ -1250,26 +1307,47 @@ export function LeaveManagementWorkspace({
     Math.ceil((reportData?.total ?? 0) / (reportData?.limit ?? REPORT_PAGE_SIZE)),
   );
 
+  const headerTitle =
+    viewMode === "admin"
+      ? "Quản trị nghỉ phép"
+      : effectiveTab === "approvals"
+        ? "Duyệt phép"
+        : effectiveTab === "explanations"
+          ? "Giải trình chấm công"
+          : "Nghỉ phép của tôi";
+
+  const headerDescription =
+    viewMode === "admin"
+      ? "Cấu hình chính sách, hồ sơ, người duyệt và số dư phép; theo dõi báo cáo chốt công & phép theo quyền được cấp."
+      : effectiveTab === "approvals"
+        ? "Xem xét và phê duyệt, từ chối hoặc hủy sau duyệt các đơn xin nghỉ phép trong phạm vi phụ trách."
+        : effectiveTab === "explanations"
+          ? "Gửi giải trình các mốc chấm công thiếu hoặc lệch khung giờ và xử lý giải trình được phân công duyệt."
+          : "Theo dõi quỹ phép cá nhân, tạo đơn xin nghỉ sáng/chiều/cả ngày và lịch sử đơn nghỉ phép.";
+
+  const headerBadge =
+    viewMode === "personal" && effectiveTab === "personal" && summary ? (
+      <StatusBadge
+        tone={leaveEmploymentStatusBadge(summary.balance.employment_status).tone}
+        dot
+      >
+        {leaveEmploymentStatusBadge(summary.balance.employment_status).label}
+      </StatusBadge>
+    ) : viewMode === "personal" &&
+      effectiveTab === "approvals" &&
+      pendingApprovalCount > 0 ? (
+      <StatusBadge tone="warning" dot dataTestId="leave-approvals-pending-badge">
+        {pendingApprovalCount} chờ duyệt
+      </StatusBadge>
+    ) : null;
+
   return (
     <PageShell dataTestId="leave-management-workspace">
       <PageHeader
-        eyebrow="Quản trị Nhân sự & Chấm công"
-        title={viewMode === "admin" ? "Quản trị nghỉ phép" : "Nghỉ phép của tôi"}
-        badge={
-          viewMode === "personal" && summary ? (
-            <StatusBadge
-              tone={leaveEmploymentStatusBadge(summary.balance.employment_status).tone}
-              dot
-            >
-              {leaveEmploymentStatusBadge(summary.balance.employment_status).label}
-            </StatusBadge>
-          ) : null
-        }
-        description={
-          viewMode === "admin"
-            ? "Cấu hình chính sách, hồ sơ, người duyệt và số dư phép; theo dõi báo cáo chốt công & phép theo quyền được cấp."
-            : "Theo dõi quỹ phép cá nhân, tạo đơn xin nghỉ sáng/chiều/cả ngày và xử lý các đơn trong hộp thư duyệt được giao."
-        }
+        eyebrow="Chấm công & Nghỉ phép"
+        title={headerTitle}
+        badge={headerBadge}
+        description={headerDescription}
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <label htmlFor={yearSelectId} className="text-xs font-medium text-muted">
@@ -1296,11 +1374,11 @@ export function LeaveManagementWorkspace({
                 if (authority?.can_approve_requests) {
                   void loadInbox(inboxStatusFilter, inboxPage);
                 }
-                if (activeTab === "admin" && authority?.can_manage_config) {
+                if (effectiveTab === "admin" && authority?.can_manage_config) {
                   void loadAdminConfig(adminAppliedSearch, adminPage, adminAccountStatus);
                   void loadAdminEmployeeOptions();
                 }
-                if (activeTab === "reports" && authority?.can_view_monthly_report) {
+                if (effectiveTab === "reports" && authority?.can_view_monthly_report) {
                   void loadMonthlyReport(
                     reportMonth,
                     reportUnitKind,
@@ -1316,49 +1394,47 @@ export function LeaveManagementWorkspace({
         }
       />
 
-      {/* Top-Level Workspace Tabs */}
-      <div
-        role="tablist"
-        aria-label="Phân khu Quản lý nghỉ phép"
-        className="flex flex-wrap items-center gap-2 border-b border-border pb-2"
-      >
-        {visibleTabs.map((tab) => {
-          const isCurrent = activeTab === tab.id;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              role="tab"
-              aria-selected={isCurrent}
-              data-testid={`leave-workspace-tab-${tab.id}`}
-              onClick={() => setActiveTab(tab.id)}
-              className={`inline-flex min-h-11 sm:min-h-10 items-center gap-2 rounded-lg px-3.5 py-2 text-xs sm:text-sm font-medium transition-colors duration-[var(--ui-motion-hover,160ms)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 ${
-                isCurrent
-                  ? "bg-primary text-on-primary shadow-2xs"
-                  : "border border-border bg-surface text-foreground hover:bg-muted/10"
-              }`}
-            >
-              <span>{tab.label}</span>
-              {typeof tab.badgeCount === "number" && tab.badgeCount > 0 ? (
-                <span
-                  className={`inline-flex h-5 min-w-5 items-center justify-center rounded-full px-1.5 text-[11px] font-semibold ${
-                    isCurrent
-                      ? "bg-white/20 text-on-primary"
-                      : "bg-amber-500/15 text-amber-800 dark:text-amber-200"
-                  }`}
-                >
-                  {tab.badgeCount}
-                </span>
-              ) : null}
-            </button>
-          );
-        })}
-      </div>
+      {/* Top-Level Workspace Tabs (only on /leave/admin) */}
+      {viewMode === "admin" && visibleTabs.length > 0 ? (
+        <div
+          role="tablist"
+          aria-label="Phân khu Quản trị nghỉ phép"
+          className="flex min-w-0 max-w-full flex-nowrap items-center gap-2 overflow-x-auto border-b border-border pb-2"
+        >
+          {visibleTabs.map((tab, index) => {
+            const isCurrent = effectiveTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                ref={(element) => {
+                  adminTabRefs.current[index] = element;
+                }}
+                type="button"
+                role="tab"
+                id={`leave-workspace-tab-${tab.id}`}
+                aria-selected={isCurrent}
+                aria-controls={`leave-workspace-panel-${tab.id}`}
+                tabIndex={isCurrent ? 0 : -1}
+                data-testid={`leave-workspace-tab-${tab.id}`}
+                onClick={() => selectAdminTab(tab.id)}
+                onKeyDown={(event) => handleAdminTabKeyDown(event, index)}
+                className={`inline-flex min-h-11 sm:min-h-10 shrink-0 whitespace-nowrap items-center gap-2 rounded-lg px-3.5 py-2 text-xs sm:text-sm transition-colors duration-[var(--ui-motion-hover,160ms)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 ${
+                  isCurrent
+                    ? "bg-primary font-semibold text-on-primary shadow-2xs ring-1 ring-primary/30"
+                    : "border border-border bg-surface font-medium text-foreground hover:bg-muted/10"
+                }`}
+              >
+                <span>{tab.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      ) : null}
 
       {/* =====================================================================
           TAB 1: PERSONAL LEAVE PAGE (CÁ NHÂN & XIN NGHỈ)
          ===================================================================== */}
-      {activeTab === "personal" ? (
+      {viewMode === "personal" && effectiveTab === "personal" ? (
         <div className="space-y-5" data-testid="leave-tab-personal">
           {meLoading ? (
             <Card className="p-6">
@@ -2017,7 +2093,31 @@ export function LeaveManagementWorkspace({
       {/* =====================================================================
           TAB 2: APPROVER INBOX (HỘP THƯ DUYỆT NGHỈ PHÉP)
          ===================================================================== */}
-      {activeTab === "approvals" && authority?.can_approve_requests ? (
+      {viewMode === "personal" &&
+      effectiveTab === "approvals" &&
+      !meLoading &&
+      meErrorCode &&
+      meErrorCode !== "LEAVE_SHARED_ACCOUNT_FORBIDDEN" ? (
+        <ErrorState
+          title="Không tải được quyền duyệt nghỉ phép"
+          detail={leaveErrorMessage(meErrorCode)}
+        />
+      ) : null}
+
+      {viewMode === "personal" &&
+      effectiveTab === "approvals" &&
+      !meLoading &&
+      authority &&
+      !authority.can_approve_requests ? (
+        <ErrorState
+          title="Không có quyền truy cập"
+          detail="Tài khoản hiện tại không có quyền duyệt đơn nghỉ phép."
+        />
+      ) : null}
+
+      {viewMode === "personal" &&
+      effectiveTab === "approvals" &&
+      authority?.can_approve_requests ? (
         <div className="space-y-4" data-testid="leave-tab-approvals">
           <FilterToolbar
             dataTestId="leave-approvals-filter-toolbar"
@@ -2236,17 +2336,23 @@ export function LeaveManagementWorkspace({
       {/* =====================================================================
           TAB 2B: ATTENDANCE EXPLANATION WORKSPACE (GIẢI TRÌNH CHẤM CÔNG)
          ===================================================================== */}
-      {activeTab === "explanations" ? (
+      {viewMode === "personal" && effectiveTab === "explanations" ? (
         <div className="space-y-4" data-testid="leave-tab-explanations">
-          <AttendanceExplanationWorkspace loginRedirectPath="/leave" />
+          <AttendanceExplanationWorkspace loginRedirectPath="/leave?tab=explanations" />
         </div>
       ) : null}
 
       {/* =====================================================================
           TAB 3: ADMIN / HR CONFIG & OPENING BALANCES
          ===================================================================== */}
-      {activeTab === "admin" && authority?.can_manage_config ? (
-        <div className="space-y-5" data-testid="leave-tab-admin">
+      {viewMode === "admin" && effectiveTab === "admin" && authority?.can_manage_config ? (
+        <div
+          id="leave-workspace-panel-admin"
+          role="tabpanel"
+          aria-labelledby="leave-workspace-tab-admin"
+          className="space-y-5"
+          data-testid="leave-tab-admin"
+        >
           {/* Sub-navigation inside Admin tab */}
           <div className="flex flex-wrap items-center gap-2">
             <Button
@@ -3115,8 +3221,16 @@ export function LeaveManagementWorkspace({
       {/* =====================================================================
           TAB 4: MONTHLY ATTENDANCE & LEAVE CLOSING REPORT
          ===================================================================== */}
-      {activeTab === "reports" && authority?.can_view_monthly_report ? (
-        <div className="space-y-4" data-testid="leave-tab-report">
+      {viewMode === "admin" &&
+      effectiveTab === "reports" &&
+      authority?.can_view_monthly_report ? (
+        <div
+          id="leave-workspace-panel-reports"
+          role="tabpanel"
+          aria-labelledby="leave-workspace-tab-reports"
+          className="space-y-4"
+          data-testid="leave-tab-report"
+        >
           <FilterToolbar
             dataTestId="leave-report-filter-toolbar"
             actions={

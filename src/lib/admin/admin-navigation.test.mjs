@@ -1,5 +1,11 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import Module from "node:module";
+import path from "node:path";
 import test from "node:test";
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import ts from "typescript";
 
 import {
   adminAreaNavPredicate,
@@ -11,6 +17,7 @@ import { CURRENT_NAV_ENTRIES, findEntryByPath } from "../navigation/registry.ts"
 import {
   ADMIN_SECTIONS,
   isAdminSectionActive,
+  resolveAdminBreadcrumbs,
   visibleAdminSections,
 } from "./admin-navigation.ts";
 
@@ -69,19 +76,32 @@ test("Admin authority predicate fails closed without effective all or canonical 
   );
 });
 
-test("one top-level /admin entry is independently authorized and is not a Direct Entry route", () => {
-  const entries = CURRENT_NAV_ENTRIES.filter((entry) => entry.path === "/admin");
-  assert.equal(entries.length, 1);
-  assert.equal(entries[0].id, "admin");
-  assert.equal(entries[0].capability, "admin_area");
+test("Admin Level-2 catalog and security entries are independently authorized and are not Direct Entry routes", () => {
+  const catalogPersonnel = CURRENT_NAV_ENTRIES.find((entry) => entry.id === "catalog-personnel");
+  const adminUsers = CURRENT_NAV_ENTRIES.find((entry) => entry.id === "admin-users");
+  assert.ok(catalogPersonnel && adminUsers);
+  assert.equal(catalogPersonnel.path, "/admin/catalog/personnel");
+  assert.equal(adminUsers.path, "/admin/organization/persons");
   assert.equal(decideNavEntryVisibility({
-    capabilityKey: entries[0].capability,
+    capabilityKey: catalogPersonnel.capability,
     actor: accountingCatalog,
     viewport: "desktop",
     entryVisibleInViewport: true,
   }), true);
   assert.equal(decideNavEntryVisibility({
-    capabilityKey: entries[0].capability,
+    capabilityKey: adminUsers.capability,
+    actor: accountingCatalog,
+    viewport: "desktop",
+    entryVisibleInViewport: true,
+  }), false);
+  assert.equal(decideNavEntryVisibility({
+    capabilityKey: adminUsers.capability,
+    actor: fullAdmin,
+    viewport: "desktop",
+    entryVisibleInViewport: true,
+  }), true);
+  assert.equal(decideNavEntryVisibility({
+    capabilityKey: catalogPersonnel.capability,
     actor: null,
     viewport: "desktop",
     entryVisibleInViewport: true,
@@ -210,21 +230,21 @@ test("catalog and access paths highlight exactly one internal tab", () => {
   }
 });
 
-test("top-level Admin remains the active registry entry across catalog and access routes", () => {
-  assert.equal(findEntryByPath("/admin/catalog/personnel")?.id, "admin");
-  assert.equal(findEntryByPath("/admin/organization/persons")?.id, "admin");
-  assert.equal(findEntryByPath("/admin/organization/persons/40000000-0000-4000-8000-000000000009")?.id, "admin");
-  assert.equal(findEntryByPath("/admin/catalog/teams")?.id, "admin");
-  assert.equal(findEntryByPath("/admin/catalog/teams/nested")?.id, "admin");
-  assert.equal(findEntryByPath("/admin/catalog/vendors")?.id, "admin");
-  assert.equal(findEntryByPath("/admin/catalog/labor-types")?.id, "admin");
-  assert.equal(findEntryByPath("/admin/catalog/provinces")?.id, "admin");
-  assert.equal(findEntryByPath("/admin/catalog/industrial-parks")?.id, "admin");
-  assert.equal(findEntryByPath("/admin/departments")?.id, "admin");
-  assert.equal(findEntryByPath("/admin/departments/40000000-0000-4000-8000-000000000003")?.id, "admin");
-  assert.equal(findEntryByPath("/admin/access/accounts")?.id, "admin");
-  assert.equal(findEntryByPath("/admin/access/effective")?.id, "admin");
-  assert.equal(findEntryByPath("/admin/catalog/project-team-scopes")?.id, "admin");
+test("findEntryByPath resolves the exact Level-2 registry entry across catalog and access routes", () => {
+  assert.equal(findEntryByPath("/admin/catalog/personnel")?.id, "catalog-personnel");
+  assert.equal(findEntryByPath("/admin/organization/persons")?.id, "admin-users");
+  assert.equal(findEntryByPath("/admin/organization/persons/40000000-0000-4000-8000-000000000009")?.id, "admin-users");
+  assert.equal(findEntryByPath("/admin/catalog/teams")?.id, "catalog-teams");
+  assert.equal(findEntryByPath("/admin/catalog/teams/nested")?.id, "catalog-teams");
+  assert.equal(findEntryByPath("/admin/catalog/vendors")?.id, "catalog-vendors");
+  assert.equal(findEntryByPath("/admin/catalog/labor-types")?.id, "catalog-labor-types");
+  assert.equal(findEntryByPath("/admin/catalog/provinces")?.id, "catalog-provinces");
+  assert.equal(findEntryByPath("/admin/catalog/industrial-parks")?.id, "catalog-industrial-parks");
+  assert.equal(findEntryByPath("/admin/departments")?.id, "admin-departments");
+  assert.equal(findEntryByPath("/admin/departments/40000000-0000-4000-8000-000000000003")?.id, "admin-departments");
+  assert.equal(findEntryByPath("/admin/access/accounts")?.id, "admin-users");
+  assert.equal(findEntryByPath("/admin/access/effective")?.id, "admin-permission-groups");
+  assert.equal(findEntryByPath("/admin/catalog/project-team-scopes")?.id, "catalog-project-team-scopes");
 });
 
 test("permission-groups section fails closed on unpaired/cross-paired grants when effective_grants is present", () => {
@@ -272,4 +292,137 @@ test("permission-groups section fails closed on unpaired/cross-paired grants whe
     visibleAdminSections(validPairedAdmin).some((s) => s.id === "effective-access"),
     false,
   );
+});
+
+test("resolveAdminBreadcrumbs maps every /admin route to contextual Level-1 -> Level-2 (-> Level-3) trail", () => {
+  assert.deepEqual(resolveAdminBreadcrumbs("/admin/organization/persons"), [
+    { label: "Quản trị" },
+    { label: "Người dùng" },
+  ]);
+  assert.deepEqual(
+    resolveAdminBreadcrumbs("/admin/organization/persons/40000000-0000-4000-8000-000000000009"),
+    [
+      { label: "Quản trị" },
+      { label: "Người dùng", href: "/admin/organization/persons" },
+      { label: "Chi tiết nhân sự" },
+    ],
+  );
+  assert.deepEqual(
+    resolveAdminBreadcrumbs("/admin/organization/persons/account/40000000-0000-4000-8000-000000000010"),
+    [
+      { label: "Quản trị" },
+      { label: "Người dùng", href: "/admin/organization/persons" },
+      { label: "Tài khoản" },
+    ],
+  );
+  assert.deepEqual(resolveAdminBreadcrumbs("/admin/access/groups"), [
+    { label: "Quản trị" },
+    { label: "Nhóm quyền" },
+  ]);
+  assert.deepEqual(resolveAdminBreadcrumbs("/admin/access/effective"), [
+    { label: "Quản trị" },
+    { label: "Nhóm quyền", href: "/admin/access/groups" },
+    { label: "Ma trận quyền hiệu lực" },
+  ]);
+  assert.deepEqual(resolveAdminBreadcrumbs("/admin/access/accounts"), [
+    { label: "Quản trị" },
+    { label: "Người dùng", href: "/admin/organization/persons" },
+    { label: "Tài khoản hệ thống" },
+  ]);
+  assert.deepEqual(resolveAdminBreadcrumbs("/admin/departments"), [
+    { label: "Quản trị" },
+    { label: "Phòng ban" },
+  ]);
+  assert.deepEqual(
+    resolveAdminBreadcrumbs("/admin/departments/40000000-0000-4000-8000-000000000003"),
+    [
+      { label: "Quản trị" },
+      { label: "Phòng ban", href: "/admin/departments" },
+      { label: "Chi tiết phòng ban" },
+    ],
+  );
+  assert.deepEqual(
+    resolveAdminBreadcrumbs("/admin/departments/40000000-0000-4000-8000-000000000003", "view=teams"),
+    [
+      { label: "Quản trị" },
+      { label: "Phòng ban", href: "/admin/departments" },
+      { label: "Tổ đội" },
+    ],
+  );
+  for (const [slug, label] of [
+    ["personnel", "Hồ sơ tính công tuyển dụng"],
+    ["teams", "Tổ đội"],
+    ["labor-types", "Loại hình lao động"],
+    ["provinces", "Tỉnh/Thành"],
+    ["industrial-parks", "Khu công nghiệp"],
+    ["project-team-scopes", "Phân công Dự án ↔ Tổ đội"],
+    ["vendors", "Vendor"],
+    ["collaborators", "CTV"],
+  ]) {
+    assert.deepEqual(resolveAdminBreadcrumbs(`/admin/catalog/${slug}`), [
+      { label: "Tuyển dụng" },
+      { label: "Danh mục tuyển dụng" },
+      { label },
+    ]);
+  }
+  assert.deepEqual(resolveAdminBreadcrumbs("/admin/worker-edit-history"), [
+    { label: "Tuyển dụng" },
+    { label: "Lịch sử chỉnh sửa NLĐ" },
+  ]);
+  assert.deepEqual(resolveAdminBreadcrumbs("/admin/attendance"), [
+    { label: "Chấm công & Nghỉ phép" },
+    { label: "Báo cáo chấm công HRP" },
+  ]);
+  assert.deepEqual(resolveAdminBreadcrumbs("/admin/attendance/config"), [
+    { label: "Chấm công & Nghỉ phép" },
+    { label: "Cấu hình chấm công" },
+  ]);
+});
+
+test("AdminBreadcrumb renders semantic <nav aria-label='Đường dẫn ngữ cảnh'><ol> with aria-hidden '/' and aria-current='page'", () => {
+  const fullPath = path.resolve("src/components/admin/admin-breadcrumb.tsx");
+  const source = readFileSync(fullPath, "utf8");
+  const { outputText } = ts.transpileModule(source, {
+    fileName: fullPath,
+    compilerOptions: {
+      module: ts.ModuleKind.CommonJS,
+      target: ts.ScriptTarget.ES2022,
+      jsx: ts.JsxEmit.ReactJSX,
+      esModuleInterop: true,
+    },
+  });
+  let mockedPathname = "/admin/departments/dept-1";
+  let mockedQuery = "view=teams";
+  const mod = { exports: {} };
+  const localRequire = Module.createRequire(fullPath);
+  const overrides = {
+    "next/navigation": {
+      usePathname: () => mockedPathname,
+      useSearchParams: () => new URLSearchParams(mockedQuery),
+    },
+    "next/link": {
+      __esModule: true,
+      default: ({ href, children, ...props }) => React.createElement("a", { href, ...props }, children),
+    },
+    "@/lib/admin/admin-navigation": { resolveAdminBreadcrumbs },
+  };
+  const customRequire = (specifier) =>
+    Object.prototype.hasOwnProperty.call(overrides, specifier)
+      ? overrides[specifier]
+      : localRequire(specifier);
+  new Function("exports", "require", "module", "__filename", "__dirname", outputText)(
+    mod.exports,
+    customRequire,
+    mod,
+    fullPath,
+    path.dirname(fullPath),
+  );
+
+  const html = renderToStaticMarkup(React.createElement(mod.exports.AdminBreadcrumb));
+  assert.match(html, /<nav aria-label="Đường dẫn ngữ cảnh" data-admin-subnav="true"/);
+  assert.match(html, /<ol[^>]*>/);
+  assert.match(html, /<span>Quản trị<\/span>/);
+  assert.match(html, /<span aria-hidden="true"[^>]*>\/<\/span>/);
+  assert.match(html, /<a href="\/admin\/departments"[^>]*>Phòng ban<\/a>/);
+  assert.match(html, /<span aria-current="page"[^>]*>Tổ đội<\/span>/);
 });

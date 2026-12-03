@@ -4,12 +4,14 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useOptimistic,
   useRef,
   useState,
+  useTransition,
   type FormEvent,
   type KeyboardEvent,
 } from "react";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 
 import { EmptyState } from "@/components/reporting/empty-state";
 import { ErrorState } from "@/components/reporting/error-state";
@@ -62,7 +64,6 @@ import {
   AttendanceMonthlyMatrixSection,
   AttendanceSlotPolicySummaryCard,
 } from "@/components/admin/attendance-monthly-matrix-panel";
-import { WorkerAttendanceReconciliationPanel } from "@/components/admin/worker-attendance-reconciliation-panel";
 import { AttendanceExplanationWorkspace } from "@/components/attendance/attendance-explanation-workspace";
 import { AttendanceVerificationBadge } from "@/components/attendance/attendance-verification-badge";
 import { FloatingTableNav } from "@/components/ui/floating-table-nav";
@@ -72,6 +73,7 @@ import {
   getAllowedAttendanceAdminWorkspaceTabs,
   resolveEffectiveAttendanceAdminWorkspaceTab,
   type AttendanceAdminWorkspaceMode,
+  type AttendanceAdminWorkspaceSurface,
   type AttendanceAdminWorkspaceTab,
 } from "@/lib/attendance/attendance-monthly-matrix-ui-model";
 import { cn } from "@/lib/utils";
@@ -851,31 +853,77 @@ function AttendanceCheckinDetailBody({
   );
 }
 
+const ATTENDANCE_TAB_LABELS: Record<AttendanceAdminWorkspaceTab, string> = {
+  checkins: "Chi tiết lượt chấm công",
+  "monthly-matrix": "Báo cáo tháng",
+  explanations: "Báo cáo giải trình",
+  branches: "Chi nhánh HRP",
+  config: "Cấu hình chấm công",
+};
+
 export type AttendanceReportManagerProps = {
+  surface?: AttendanceAdminWorkspaceSurface;
   workspaceMode?: AttendanceAdminWorkspaceMode;
-  workerAttendanceEnabled?: boolean;
+  initialTab?: AttendanceAdminWorkspaceTab;
 };
 
 export function AttendanceReportManager({
+  surface = "report",
   workspaceMode = "full",
-  workerAttendanceEnabled = true,
+  initialTab,
 }: AttendanceReportManagerProps = {}) {
   const router = useRouter();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
   const notify = useNotify();
   const initialToday = getVietnamTodayIsoDate();
   const initialFrom = shiftIsoDateDays(initialToday, -6);
+  const loginRedirectPath =
+    surface === "config" ? "/admin/attendance/config" : "/admin/attendance";
 
-  const [activeTab, setActiveTab] =
-    useState<AttendanceAdminWorkspaceTab>("checkins");
   const allowedTabs = useMemo(
-    () => getAllowedAttendanceAdminWorkspaceTabs(workspaceMode, { workerAttendanceEnabled }),
-    [workspaceMode, workerAttendanceEnabled],
+    () => getAllowedAttendanceAdminWorkspaceTabs(workspaceMode, { surface }),
+    [workspaceMode, surface],
   );
-  const effectiveTab = resolveEffectiveAttendanceAdminWorkspaceTab(
-    activeTab,
+  const urlEffectiveTab = resolveEffectiveAttendanceAdminWorkspaceTab(
+    searchParams.get("tab") ?? initialTab,
     workspaceMode,
-    { workerAttendanceEnabled },
+    { surface },
   );
+  const [effectiveTab, setOptimisticTab] = useOptimistic(urlEffectiveTab);
+  const [, startTabTransition] = useTransition();
+  const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
+
+  const selectTab = useCallback(
+    (nextTab: AttendanceAdminWorkspaceTab) => {
+      const params = new URLSearchParams(searchParams.toString());
+      params.set("tab", nextTab);
+      const qs = params.toString();
+      startTabTransition(() => {
+        setOptimisticTab(nextTab);
+        router.push(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
+      });
+    },
+    [pathname, router, searchParams, setOptimisticTab],
+  );
+
+  const handleTabKeyDown = (
+    event: KeyboardEvent<HTMLButtonElement>,
+    index: number,
+  ) => {
+    if (allowedTabs.length === 0) return;
+    let nextIndex = -1;
+    if (event.key === "ArrowRight") nextIndex = (index + 1) % allowedTabs.length;
+    else if (event.key === "ArrowLeft")
+      nextIndex = (index - 1 + allowedTabs.length) % allowedTabs.length;
+    else if (event.key === "Home") nextIndex = 0;
+    else if (event.key === "End") nextIndex = allowedTabs.length - 1;
+    if (nextIndex < 0) return;
+    event.preventDefault();
+    const nextTab = allowedTabs[nextIndex]!;
+    selectTab(nextTab);
+    requestAnimationFrame(() => tabRefs.current[nextIndex]?.focus());
+  };
   const [fromInput, setFromInput] = useState(initialFrom);
   const [toInput, setToInput] = useState(initialToday);
   const [employeeIdInput, setEmployeeIdInput] = useState("");
@@ -975,7 +1023,7 @@ export function AttendanceReportManager({
       if (controller.signal.aborted) return;
 
       if (response.status === 401) {
-        router.replace("/login?next=/admin/attendance");
+        router.replace(`/login?next=${encodeURIComponent(loginRedirectPath)}`);
         return;
       }
 
@@ -1039,7 +1087,7 @@ export function AttendanceReportManager({
     return () => {
       controller.abort();
     };
-  }, [appliedFilters, reloadToken, router]);
+  }, [appliedFilters, loginRedirectPath, reloadToken, router]);
 
   const activeReport =
     loadState.kind === "ready" ? loadState.report : lastReport;
@@ -1112,7 +1160,7 @@ export function AttendanceReportManager({
         releaseActivePhotoResources();
         setDetailItem(null);
         setDetailPhotoState({ kind: "idle" });
-        router.replace("/login?next=/admin/attendance");
+        router.replace(`/login?next=${encodeURIComponent(loginRedirectPath)}`);
         return;
       }
 
@@ -1346,7 +1394,7 @@ export function AttendanceReportManager({
     }
 
     if (response.status === 401) {
-      router.replace("/login?next=/admin/attendance");
+      router.replace(`/login?next=${encodeURIComponent(loginRedirectPath)}`);
       return;
     }
 
@@ -1426,113 +1474,40 @@ export function AttendanceReportManager({
       <header className="flex flex-wrap items-center justify-between gap-2">
         <div
           role="tablist"
-          aria-label="Chế độ xem quản trị chấm công"
-          className="flex flex-wrap gap-2 rounded-xl border border-border bg-surface p-1.5 shadow-2xs"
+          aria-label={
+            surface === "config"
+              ? "Cấu hình chấm công"
+              : "Báo cáo chấm công HRP"
+          }
+          className="flex min-w-0 max-w-full flex-nowrap items-center gap-1.5 overflow-x-auto rounded-xl border border-border bg-surface p-1.5 shadow-2xs"
         >
-          <button
-            type="button"
-            role="tab"
-            id="attendance-tab-checkins"
-            aria-selected={effectiveTab === "checkins"}
-            aria-controls="attendance-panel-checkins"
-            onClick={() => setActiveTab("checkins")}
-            className={cn(
-              "min-h-10 rounded-lg px-3.5 py-2 text-sm font-medium transition-colors",
-              effectiveTab === "checkins"
-                ? "bg-accent text-on-primary shadow-2xs"
-                : "text-muted hover:bg-surface-muted/70 hover:text-foreground",
-            )}
-          >
-            Chi tiết lượt chấm công
-          </button>
-          <button
-            type="button"
-            role="tab"
-            id="attendance-tab-monthly-matrix"
-            aria-selected={effectiveTab === "monthly-matrix"}
-            aria-controls="attendance-panel-monthly-matrix"
-            onClick={() => setActiveTab("monthly-matrix")}
-            className={cn(
-              "min-h-10 rounded-lg px-3.5 py-2 text-sm font-medium transition-colors",
-              effectiveTab === "monthly-matrix"
-                ? "bg-accent text-on-primary shadow-2xs"
-                : "text-muted hover:bg-surface-muted/70 hover:text-foreground",
-            )}
-          >
-            Báo cáo tháng
-          </button>
-          {allowedTabs.includes("explanations") ? (
-            <button
-              type="button"
-              role="tab"
-              id="attendance-tab-explanations"
-              aria-selected={effectiveTab === "explanations"}
-              aria-controls="attendance-panel-explanations"
-              onClick={() => setActiveTab("explanations")}
-              className={cn(
-                "min-h-10 rounded-lg px-3.5 py-2 text-sm font-medium transition-colors",
-                effectiveTab === "explanations"
-                  ? "bg-accent text-on-primary shadow-2xs"
-                  : "text-muted hover:bg-surface-muted/70 hover:text-foreground",
-              )}
-            >
-              Giải trình chấm công
-            </button>
-          ) : null}
-          {allowedTabs.includes("branches") ? (
-            <button
-              type="button"
-              role="tab"
-              id="attendance-tab-branches"
-              aria-selected={effectiveTab === "branches"}
-              aria-controls="attendance-panel-branches"
-              onClick={() => setActiveTab("branches")}
-              className={cn(
-                "min-h-10 rounded-lg px-3.5 py-2 text-sm font-medium transition-colors",
-                effectiveTab === "branches"
-                  ? "bg-accent text-on-primary shadow-2xs"
-                  : "text-muted hover:bg-surface-muted/70 hover:text-foreground",
-              )}
-            >
-              Chi nhánh HRP
-            </button>
-          ) : null}
-          {allowedTabs.includes("config") ? (
-            <button
-              type="button"
-              role="tab"
-              id="attendance-tab-config"
-              aria-selected={effectiveTab === "config"}
-              aria-controls="attendance-panel-config"
-              onClick={() => setActiveTab("config")}
-              className={cn(
-                "min-h-10 rounded-lg px-3.5 py-2 text-sm font-medium transition-colors",
-                effectiveTab === "config"
-                  ? "bg-accent text-on-primary shadow-2xs"
-                  : "text-muted hover:bg-surface-muted/70 hover:text-foreground",
-              )}
-            >
-              Cấu hình chấm công
-            </button>
-          ) : null}
-          {allowedTabs.includes("worker-attendance") ? (
-            <button
-              type="button"
-              role="tab"
-              id="attendance-tab-worker-attendance"
-              aria-selected={effectiveTab === "worker-attendance"}
-              aria-controls="attendance-panel-worker-attendance"
-              onClick={() => setActiveTab("worker-attendance")}
-              className={cn(
-                "min-h-10 rounded-lg px-3.5 py-2 text-sm font-medium transition-colors",
-                effectiveTab === "worker-attendance"
-                  ? "bg-accent text-on-primary shadow-2xs"
-                  : "text-muted hover:bg-surface-muted/70 hover:text-foreground",
-              )}
-            >
-              Chấm công NLĐ
-            </button>
-          ) : null}
+          {allowedTabs.map((tabId, index) => {
+            const isCurrent = effectiveTab === tabId;
+            return (
+              <button
+                key={tabId}
+                ref={(element) => {
+                  tabRefs.current[index] = element;
+                }}
+                type="button"
+                role="tab"
+                id={`attendance-tab-${tabId}`}
+                aria-selected={isCurrent}
+                aria-controls={`attendance-panel-${tabId}`}
+                tabIndex={isCurrent ? 0 : -1}
+                onClick={() => selectTab(tabId)}
+                onKeyDown={(event) => handleTabKeyDown(event, index)}
+                className={cn(
+                  "min-h-10 shrink-0 whitespace-nowrap rounded-lg px-3.5 py-2 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40",
+                  isCurrent
+                    ? "bg-accent font-semibold text-on-primary shadow-2xs ring-1 ring-accent/30"
+                    : "font-medium text-muted hover:bg-surface-muted/70 hover:text-foreground",
+                )}
+              >
+                {ATTENDANCE_TAB_LABELS[tabId]}
+              </button>
+            );
+          })}
         </div>
         <div className="flex items-center gap-2">
           <Button
@@ -1737,7 +1712,7 @@ export function AttendanceReportManager({
         </div>
       ) : null}
 
-      {effectiveTab === "monthly-matrix" ? (
+      {effectiveTab === "monthly-matrix" && allowedTabs.includes("monthly-matrix") ? (
         <div
           id="attendance-panel-monthly-matrix"
           role="tabpanel"
@@ -1767,17 +1742,7 @@ export function AttendanceReportManager({
         </div>
       ) : null}
 
-      {effectiveTab === "worker-attendance" && allowedTabs.includes("worker-attendance") ? (
-        <div
-          id="attendance-panel-worker-attendance"
-          role="tabpanel"
-          aria-labelledby="attendance-tab-worker-attendance"
-        >
-          <WorkerAttendanceReconciliationPanel loginRedirectPath="/admin/attendance" />
-        </div>
-      ) : null}
-
-      {effectiveTab === "checkins" ? (
+      {effectiveTab === "checkins" && allowedTabs.includes("checkins") ? (
       <div
         id="attendance-panel-checkins"
         role="tabpanel"

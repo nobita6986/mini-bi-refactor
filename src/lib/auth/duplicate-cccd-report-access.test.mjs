@@ -38,15 +38,11 @@ test("canViewDuplicateCccdReport follows the resolved actor and fails closed", (
   }
 });
 
-test("the report is Dashboard-only: no standalone nav entry or page", () => {
+test("the standalone /reports/duplicate-cccd page stays gone while Dashboard owns /dashboard", () => {
   assert.equal(NAV_ENTRIES.some((candidate) => candidate.id === "duplicate-cccd-report"), false,
-    "the standalone menu entry must be removed");
-  assert.equal(NAV_ENTRIES.some((candidate) => candidate.path.startsWith("/dashboard?tab=")), false,
-    "no nav entry should deep-link to a dashboard tab");
+    "the legacy standalone duplicate-cccd-report entry must stay removed");
   assert.equal(findEntryByPath("/dashboard")?.id, "dashboard");
   assert.equal(NAV_ENTRIES.some((candidate) => candidate.path.startsWith("/reports")), false);
-  assert.equal(NAV_ENTRIES.some((candidate) => candidate.id === "workforce-offboarding"), false,
-    "offboarding moved beside duplicate CCCD inside Dashboard");
   assert.equal(findEntryByPath("/reports/duplicate-cccd"), undefined);
   assert.throws(
     () => readFileSync(new URL("../../app/reports/duplicate-cccd/page.tsx", import.meta.url), "utf8"),
@@ -54,28 +50,26 @@ test("the report is Dashboard-only: no standalone nav entry or page", () => {
   );
 });
 
-test("the CCCD report follows team and cccd-review, and the offboarding report follows CCCD", () => {
+test("BodDashboardTabs keeps overview/deep/team tabs only and renders cccd-review/duplicate-cccd/offboarding directly with contextual breadcrumbs", () => {
   const tabs = readFileSync(
     new URL("../../components/dashboard/bod-dashboard-tabs.tsx", import.meta.url), "utf8");
   assert.match(tabs, /key: "general", label: "Báo cáo tổng quát"/);
+  assert.match(tabs, /key: "deep", label: "Báo cáo chi tiết"/);
   assert.match(tabs, /key: "team", label: "Báo cáo theo nhóm"/);
-  assert.match(tabs, /key: "cccd-review", label: "Review thông tin NLĐ"/);
-  assert.match(tabs, /key: "duplicate-cccd", label: "Báo cáo CCCD trùng"/);
-  assert.match(tabs, /key: "offboarding", label: "Báo cáo NLĐ nghỉ việc"/);
-  assert.ok(tabs.indexOf('key: "team"') < tabs.indexOf('key: "cccd-review"'),
-    "the CCCD review tab must come right after the team tab");
-  assert.ok(tabs.indexOf('key: "cccd-review"') < tabs.indexOf('key: "duplicate-cccd"'),
-    "the CCCD review tab must come immediately before duplicate CCCD");
-  assert.ok(tabs.indexOf('key: "duplicate-cccd"') < tabs.indexOf('key: "offboarding"'),
-    "the offboarding tab must come after duplicate CCCD");
+  assert.doesNotMatch(tabs, /const overviewTabs[^;]*?(cccd-review|duplicate-cccd|offboarding)/);
+  assert.match(tabs, /visibleTabs\.length > 1/);
+  assert.match(tabs, /aria-label="Đường dẫn ngữ cảnh"/);
+  assert.match(tabs, /"cccd-review": "Rà soát hồ sơ NLĐ"/);
+  assert.match(tabs, /"duplicate-cccd": "Báo cáo CCCD trùng"/);
+  assert.match(tabs, /offboarding: "NLĐ nghỉ việc"/);
   assert.match(tabs, /CccdReviewPanel/);
   assert.match(tabs, /DuplicateCccdReportPanel/);
-  assert.match(tabs, /canViewDuplicateCccd/);
-  assert.match(tabs, /tab\.key === "duplicate-cccd"\s*\?\s*canViewDuplicateCccd/);
+  assert.match(tabs, /OffboardingReportPanel/);
+  assert.match(tabs, /rawTab === "cccd-review" && effectiveCanViewCccdReview/);
   assert.match(tabs, /rawTab === "duplicate-cccd" && canViewDuplicateCccd/);
+  assert.match(tabs, /rawTab === "offboarding" && canViewOffboarding/);
   assert.match(tabs, /primaryTabLabel === undefined/);
-  assert.match(tabs, /id="bod-panel-cccd-review"/);
-  assert.match(tabs, /id="bod-panel-duplicate-cccd"/);
+  assert.match(tabs, /id=\{`bod-panel-\$\{activeTab\}`\}/);
 });
 
 test("the Dashboard page + view server-gate the CCCD tab for every audience", () => {
