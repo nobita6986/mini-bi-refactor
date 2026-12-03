@@ -50,6 +50,9 @@ export function resolveCurrentMonthRangeFromIso(isoDate: string): {
   };
 }
 
+const PERIOD_FILTER_CONTROL_CLASS =
+  "block w-full min-w-0 max-w-full min-h-10 rounded-lg border border-border bg-surface px-3 py-1.5 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40";
+
 export function FinancePeriodFilterControls({
   periods,
   selection,
@@ -105,18 +108,18 @@ export function FinancePeriodFilterControls({
 
   return (
     <div
-      className="flex flex-wrap items-end gap-2"
+      className="grid w-full min-w-0 max-w-full grid-cols-1 gap-2 sm:flex sm:flex-wrap sm:items-end"
       data-testid="vfin-period-filter-controls"
     >
-      <div className="flex flex-col gap-1">
+      <div className="flex min-w-0 max-w-full flex-col gap-1">
         <label className="text-xs font-medium text-muted">Kỳ công nợ</label>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex min-w-0 max-w-full flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
           <select
             aria-label="Kỳ công nợ"
             data-testid="vfin-period-select"
             value={selectValue}
             onChange={(e) => handleModeChange(e.target.value)}
-            className="min-h-10 rounded-lg border border-border bg-surface px-3 py-1.5 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+            className={`${PERIOD_FILTER_CONTROL_CLASS} sm:w-auto`}
           >
             {allowAllOption ? <option value="all">Toàn thời gian</option> : null}
             {allowMonthOption ? (
@@ -139,6 +142,7 @@ export function FinancePeriodFilterControls({
             }
             size="sm"
             data-testid="vfin-period-current-month-btn"
+            className="w-full sm:w-auto shrink-0"
             onClick={() =>
               allowMonthOption
                 ? onChange({ mode: "month", month: currentMonth.month })
@@ -156,7 +160,7 @@ export function FinancePeriodFilterControls({
       </div>
 
       {allowMonthOption && selection.mode === "month" ? (
-        <div className="flex flex-col gap-1">
+        <div className="flex min-w-0 max-w-full flex-col gap-1">
           <label className="text-xs font-medium text-muted">Tháng đối chiếu</label>
           <input
             type="month"
@@ -168,14 +172,16 @@ export function FinancePeriodFilterControls({
                 onChange({ mode: "month", month: e.target.value });
               }
             }}
-            className="min-h-10 rounded-lg border border-border bg-surface px-3 py-1.5 font-mono text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+            className={`${PERIOD_FILTER_CONTROL_CLASS} font-mono`}
           />
         </div>
       ) : null}
 
       {selection.mode === "custom" ? (
-        <div className={`flex flex-wrap items-end gap-2 ${compact ? "" : ""}`}>
-          <div className="flex flex-col gap-1">
+        <div
+          className={`grid min-w-0 max-w-full grid-cols-1 gap-2 sm:flex sm:flex-wrap sm:items-end ${compact ? "" : ""}`}
+        >
+          <div className="flex min-w-0 max-w-full flex-col gap-1">
             <label className="text-xs font-medium text-muted">Từ ngày</label>
             <input
               type="date"
@@ -189,10 +195,10 @@ export function FinancePeriodFilterControls({
                   to_date: selection.to_date,
                 })
               }
-              className="min-h-10 rounded-lg border border-border bg-surface px-3 py-1.5 font-mono text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+              className={`${PERIOD_FILTER_CONTROL_CLASS} font-mono`}
             />
           </div>
-          <div className="flex flex-col gap-1">
+          <div className="flex min-w-0 max-w-full flex-col gap-1">
             <label className="text-xs font-medium text-muted">Đến ngày</label>
             <input
               type="date"
@@ -206,7 +212,7 @@ export function FinancePeriodFilterControls({
                   to_date: e.target.value,
                 })
               }
-              className="min-h-10 rounded-lg border border-border bg-surface px-3 py-1.5 font-mono text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+              className={`${PERIOD_FILTER_CONTROL_CLASS} font-mono`}
             />
           </div>
         </div>
