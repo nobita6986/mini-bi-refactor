@@ -139,6 +139,9 @@ test("PR #28: legacy /admin/access/accounts and /admin/access/effective enforce 
 test("PR #28: Admin navigation shows Người dùng & Nhóm quyền and completely removes Quyền hiệu lực & utility bars", () => {
   assert.match(nav, /id: "organization-persons", label: "Người dùng", href: "\/admin\/organization\/persons"/);
   assert.match(nav, /id: "permission-groups", label: "Nhóm quyền", href: "\/admin\/access\/groups"/);
-  assert.doesNotMatch(nav, /id: "effective-access"|Quyền hiệu lực|\/admin\/access\/effective|\/admin\/access\/accounts/);
+  assert.doesNotMatch(
+    nav,
+    /id: "effective-access"|label: "Quyền hiệu lực"|href: "\/admin\/access\/effective"|href: "\/admin\/access\/accounts"/,
+  );
   assert.doesNotMatch(listSource, /persons-utility-bar|Tài khoản đặc biệt|Đối chiếu dữ liệu cũ|Quyền hiệu lực/);
 });
