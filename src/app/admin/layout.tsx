@@ -65,7 +65,10 @@ export default async function AdminLayout({ children }: { children: ReactNode })
 
   return (
     <AppShell actor={navActor}>
-      <div className="mx-auto w-full max-w-7xl px-4 py-6 sm:px-6">
+      <div
+        data-bi-page-frame="true"
+        className="mx-auto w-full max-w-[1440px] px-4 py-4 sm:px-6 sm:py-6"
+      >
         {content}
       </div>
     </AppShell>

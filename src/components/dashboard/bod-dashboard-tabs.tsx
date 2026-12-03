@@ -146,7 +146,11 @@ export function BodDashboardTabs({
     activeTab === "offboarding"
   ) {
     return (
-      <div className="mx-auto flex w-full max-w-7xl flex-1 flex-col px-4 py-4 sm:px-6" aria-busy={isPending}>
+      <div
+        data-bi-page-frame="true"
+        className="mx-auto flex w-full max-w-[1440px] flex-1 flex-col px-4 py-4 sm:px-6 sm:py-6"
+        aria-busy={isPending}
+      >
         <nav aria-label="Đường dẫn ngữ cảnh" className="mb-4">
           <ol className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted sm:text-sm">
             <li>
@@ -177,7 +181,11 @@ export function BodDashboardTabs({
   const showTabList = visibleTabs.length > 1;
 
   return (
-    <div className="mx-auto flex w-full max-w-7xl flex-1 flex-col px-4 py-4 sm:px-6" aria-busy={isPending}>
+    <div
+      data-bi-page-frame="true"
+      className="mx-auto flex w-full max-w-[1440px] flex-1 flex-col px-4 py-4 sm:px-6 sm:py-6"
+      aria-busy={isPending}
+    >
       {showTabList ? (
         <div
           role="tablist"

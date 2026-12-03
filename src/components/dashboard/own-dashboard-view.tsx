@@ -55,7 +55,10 @@ export function OwnDashboardView({
   const showData = !noData && !data.empty.noMatches;
 
   return (
-    <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-4 sm:px-6">
+    <main
+      data-bi-page-frame="true"
+      className="mx-auto w-full max-w-[1440px] flex-1 px-4 py-4 sm:px-6 sm:py-6"
+    >
       <header className="rounded-[10px] border border-border border-l-4 border-l-primary bg-surface px-5 py-4 shadow-[var(--shadow-card)]">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <div className="min-w-0 flex-1">

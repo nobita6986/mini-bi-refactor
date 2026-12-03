@@ -165,7 +165,7 @@ export function UserSessionControl({
   }
 
   if (state === "loading") {
-    return <span aria-hidden className="inline-block h-11 w-24 shrink-0 animate-pulse motion-reduce:animate-none rounded-full bg-muted/25 xl:w-28" />;
+    return <span aria-hidden className="inline-block h-11 w-20 shrink-0 animate-pulse motion-reduce:animate-none rounded-full bg-muted/25 sm:w-24 xl:w-28" />;
   }
   if (state !== "auth" || displayName === null) {
     return <Link href="/login" className={linkClass}>Đăng nhập</Link>;
@@ -176,7 +176,7 @@ export function UserSessionControl({
       <DropdownMenu.Trigger
         aria-label={"Tài khoản: " + displayName}
         title={displayName}
-        className="inline-flex h-11 min-w-0 max-w-[9.5rem] shrink-0 items-center gap-1.5 rounded-full border border-border/80 bg-surface px-3 text-sm font-medium text-foreground shadow-[var(--shadow-card)] transition-colors hover:bg-surface-muted focus-visible:ring-2 focus-visible:ring-ring/40 lg:max-w-[8.5rem] xl:max-w-[14rem] xl:px-3.5"
+        className="inline-flex h-11 min-w-0 max-w-[6.25rem] shrink-0 items-center gap-1 rounded-full border border-border/80 bg-surface px-2.5 text-xs font-medium text-foreground shadow-[var(--shadow-card)] transition-colors hover:bg-surface-muted focus-visible:ring-2 focus-visible:ring-ring/40 sm:max-w-[9.5rem] sm:gap-1.5 sm:px-3 sm:text-sm lg:max-w-[7.5rem] lg:px-2 xl:max-w-[10rem] xl:px-2.5 xl:text-[13px] 2xl:max-w-[14rem] 2xl:px-3 2xl:text-sm"
       >
         <span className="min-w-0 truncate">{displayName}</span>
         <span aria-hidden className="shrink-0 text-xs text-muted">▾</span>

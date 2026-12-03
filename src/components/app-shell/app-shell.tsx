@@ -34,6 +34,7 @@ import { Suspense, type ReactNode } from "react";
 import Link from "next/link";
 import Image from "next/image";
 import { connection } from "next/server";
+import { Bell } from "lucide-react";
 
 import { ThemeSelector } from "@/components/dashboard/theme-selector";
 import {
@@ -216,10 +217,14 @@ export async function AppShell({
         ? "/partner"
         : "/dashboard";
 
+  const canViewBulletins =
+    desktopMenuItems.some((item) => item.id === "bulletins") ||
+    mobileMenuItems.some((item) => item.id === "bulletins");
+
   return (
     <div className="flex min-h-full flex-1 flex-col">
       <header className="sticky top-0 z-20 border-b border-border/60 bg-background/88 backdrop-blur-md print:hidden">
-        <div className="mx-auto flex min-h-14 w-full max-w-[1440px] flex-wrap items-center gap-1.5 px-3 py-2 sm:px-4 lg:flex-nowrap lg:px-3 xl:gap-2.5 xl:px-6">
+        <div className="mx-auto flex min-h-14 w-full max-w-[1440px] flex-wrap items-center gap-1 px-3 py-2 sm:gap-1.5 sm:px-4 lg:flex-nowrap lg:gap-1 lg:px-2.5 xl:gap-1.5 xl:px-4 2xl:gap-2.5 2xl:px-6">
           {/* Mobile: hamburger trigger */}
           <Suspense fallback={null}>
             <MobileNav items={mobileMenuItems} />
@@ -228,7 +233,7 @@ export async function AppShell({
           {/* Logo HRPartner */}
           <Link
             href={brandHref}
-            className="inline-flex shrink-0 whitespace-nowrap items-center gap-1.5 rounded-full py-0.5 text-[13px] font-semibold tracking-tight text-[var(--navy)] focus:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 xl:gap-2 xl:text-sm"
+            className="inline-flex shrink-0 whitespace-nowrap items-center gap-1 rounded-full py-0.5 text-xs font-semibold tracking-tight text-[var(--navy)] focus:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 sm:gap-1.5 xl:text-[13px] 2xl:gap-2 2xl:text-sm"
           >
             <Image
               src="/brand/hrpartner-logo.png"
@@ -236,7 +241,7 @@ export async function AppShell({
               width={2166}
               height={1706}
               unoptimized={publicPortalHost}
-              className="h-7 w-auto xl:h-9"
+              className="h-6 w-auto xl:h-7 2xl:h-9"
             />
             <span>HRPartner</span>
           </Link>
@@ -261,6 +266,19 @@ export async function AppShell({
             : recruitmentPostsEnabled && actor !== null && !actor.partner_account ? (
                 <ApplicationNotificationsControl />
               ) : null}
+
+          {/* HRPartner bulletins quick link (scoped identically to Bản tin HRPartner nav entry) */}
+          {!publicPortalHost && !actor?.worker_account && canViewBulletins ? (
+            <Link
+              href="/bulletins"
+              aria-label="Bản tin HRPartner"
+              title="Bản tin HRPartner"
+              data-testid="bulletins-header-link"
+              className="relative inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-border/80 bg-surface text-foreground shadow-[var(--shadow-card)] transition-colors hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 lg:h-9 lg:w-9 xl:h-10 xl:w-10"
+            >
+              <Bell className="h-4 w-4" aria-hidden="true" />
+            </Link>
+          ) : null}
 
           {/* Session control — login/logout UX (route/RPC van la authority) */}
           {publicPortalHost ? <UserSessionControl publicPortalHost /> : <UserSessionControl />}

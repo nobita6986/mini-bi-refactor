@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
-import { Bell } from "lucide-react";
+import { FileText } from "lucide-react";
 import { DropdownMenu } from "radix-ui";
 
 import {
@@ -91,9 +91,7 @@ export function ApplicationNotificationsControl() {
 
   const badgeText = unreadCount > 99 ? "99+" : String(unreadCount);
   const triggerLabel =
-    unreadCount > 0
-      ? `Thông báo đơn ứng tuyển (${unreadCount} chưa đọc)`
-      : "Thông báo đơn ứng tuyển";
+    unreadCount > 0 ? `Đơn ứng tuyển (${unreadCount} mới)` : "Đơn ứng tuyển";
 
   return (
     <DropdownMenu.Root
@@ -109,9 +107,9 @@ export function ApplicationNotificationsControl() {
         aria-label={triggerLabel}
         title={triggerLabel}
         data-testid="application-notifications-trigger"
-        className="relative inline-flex h-11 w-11 items-center justify-center rounded-full border border-border/80 bg-surface text-foreground shadow-[var(--shadow-card)] transition-colors hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+        className="relative inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-border/80 bg-surface text-foreground shadow-[var(--shadow-card)] transition-colors hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 lg:h-9 lg:w-9 xl:h-10 xl:w-10"
       >
-        <Bell className="h-4 w-4" aria-hidden="true" />
+        <FileText className="h-4 w-4" aria-hidden="true" />
         {unreadCount > 0 ? (
           <span
             data-testid="application-notifications-badge"

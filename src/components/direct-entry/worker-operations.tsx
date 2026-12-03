@@ -766,7 +766,10 @@ export function WorkerOperations({
   }
 
   return (
-    <main className="mx-auto flex w-full max-w-7xl flex-col gap-4 px-3.5 py-4 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:gap-5 sm:px-6 sm:py-6 lg:px-8 overflow-x-clip">
+    <main
+      data-bi-page-frame="true"
+      className="mx-auto flex w-full max-w-[1440px] flex-col gap-4 px-4 py-4 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:gap-5 sm:px-6 sm:py-6 overflow-x-clip"
+    >
       <PageHeader
         title="Người lao động"
         badge={
@@ -1286,7 +1289,7 @@ function LoadMore({
 
 function SubmissionTable({ submissions }: { submissions: readonly SubmissionReadItem[] }) {
   return (
-    <DataTableContainer className="max-w-5xl" scrollClassName="overflow-x-auto">
+    <DataTableContainer scrollClassName="overflow-x-auto">
       <table className={DATA_TABLE_CLASS + " min-w-[640px]"}>
         <caption className="sr-only">Hồ sơ bạn đã nhập (chỉ tra cứu)</caption>
         <thead className={DATA_TABLE_HEAD_CLASS}>

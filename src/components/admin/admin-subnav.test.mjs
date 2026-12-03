@@ -18,8 +18,9 @@ test("Admin subnav renders canonical active state and exactly one current tab fr
   assert.match(component, /focus-visible:ring-2/);
   assert.match(component, /flex flex-nowrap sm:flex-wrap gap-1 sm:gap-2/);
   assert.match(adminLayout, /<Suspense fallback=\{null\}>\s*<AdminBreadcrumb \/>\s*<\/Suspense>/);
-  assert.match(adminLayout, /mx-auto w-full max-w-7xl px-4 py-6 sm:px-6/);
-  assert.doesNotMatch(adminLayout, /max-w-6xl/);
+  assert.match(adminLayout, /data-bi-page-frame="true"/);
+  assert.match(adminLayout, /mx-auto w-full max-w-\[1440px\] px-4 py-4 sm:px-6 sm:py-6/);
+  assert.doesNotMatch(adminLayout, /max-w-6xl|max-w-7xl/);
 });
 
 test("Admin routes resolve via Level-2 admin entries in both navigation renderers", () => {

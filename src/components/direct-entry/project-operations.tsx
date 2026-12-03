@@ -544,7 +544,10 @@ export function ProjectOperations({ canManageProjectMasterForEmptyList }: { canM
   const assignedCount = detail?.active_assignment_count ?? 0;
 
   return (
-    <main className="mx-auto flex w-full max-w-7xl flex-col gap-5 px-4 py-5 sm:px-6">
+    <main
+      data-bi-page-frame="true"
+      className="mx-auto flex w-full max-w-[1440px] flex-col gap-5 px-4 py-4 sm:px-6 sm:py-6"
+    >
       <header className="rounded-2xl border border-border bg-gradient-to-r from-primary/10 via-surface to-secondary/10 p-5 shadow-sm">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
           <div>

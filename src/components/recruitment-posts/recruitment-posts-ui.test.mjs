@@ -2661,7 +2661,7 @@ describe("Phase 3 — Recruitment Posts UI & Architecture Gate", () => {
       "src/components/app-shell/application-notifications-control.tsx",
     );
     assert.match(bellSrc, /from "lucide-react"/);
-    assert.match(bellSrc, /Bell/);
+    assert.match(bellSrc, /FileText/);
     assert.match(bellSrc, /DropdownMenu/);
     assert.match(bellSrc, /\/api\/recruitment-posts\/applications\/notifications/);
     assert.match(bellSrc, /cache:\s*"no-store"/);

@@ -546,8 +546,11 @@ header > div.max-w-6xl {
   max-width: var(--container-7xl, 80rem);
 }
 
+[data-bi-page-frame="true"] [data-bi-page-frame="true"],
+[data-bi-page-frame="true"] [data-ui-page-shell="true"],
 [data-admin-subnav="true"] ~ [data-ui-page-shell="true"],
 [data-admin-subnav="true"] ~ * [data-ui-page-shell="true"],
+[role="tabpanel"] > main[data-bi-page-frame="true"],
 [role="tabpanel"] > main.max-w-7xl {
   max-width: none !important;
   padding-inline: 0 !important;

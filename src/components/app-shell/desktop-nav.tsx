@@ -199,7 +199,7 @@ export function DesktopNav({
   return (
     <nav
       aria-label="Điều hướng chính"
-      className="ml-1 hidden shrink-0 items-center gap-0.5 rounded-full border border-border/80 bg-surface p-1 shadow-[var(--shadow-card)] lg:flex xl:ml-2 xl:gap-1"
+      className="ml-1 hidden shrink-0 items-center gap-0.5 rounded-full border border-border/80 bg-surface p-1 shadow-[var(--shadow-card)] lg:flex xl:ml-1.5 2xl:ml-2 2xl:gap-1"
     >
       {groupNavEntries(items).map((item) => {
         if (item.type === "entry") {
@@ -208,7 +208,7 @@ export function DesktopNav({
           if (!Icon) throw new Error(`Missing desktop navigation icon for "${entry.id}"`);
           const isActive = active?.id === entry.id;
           const linkClassName = cn(
-            "inline-flex h-9 shrink-0 whitespace-nowrap items-center gap-1 rounded-full px-1.5 text-xs transition-[color,background-color,box-shadow] duration-[var(--ui-motion-hover,160ms)] ease-[var(--ui-motion-ease,cubic-bezier(0.22,1,0.36,1))] motion-reduce:transition-none xl:gap-1.5 xl:px-3 xl:text-sm",
+            "inline-flex h-9 shrink-0 whitespace-nowrap items-center gap-1 rounded-full px-1.5 text-xs transition-[color,background-color,box-shadow] duration-[var(--ui-motion-hover,160ms)] ease-[var(--ui-motion-ease,cubic-bezier(0.22,1,0.36,1))] motion-reduce:transition-none xl:px-2 xl:text-[13px] 2xl:gap-1.5 2xl:px-3 2xl:text-sm",
             "focus:outline-none focus-visible:ring-2 focus-visible:ring-ring/40",
             isActive
               ? "bg-primary font-semibold text-on-primary shadow-[0_6px_16px_-6px_var(--primary)]"
@@ -223,7 +223,7 @@ export function DesktopNav({
                 onKeyDown={handleTopNavKeyDown}
                 className={linkClassName}
               >
-                <Icon className="hidden h-4 w-4 shrink-0 xl:block" aria-hidden />
+                <Icon className="hidden h-3.5 w-3.5 shrink-0 xl:block 2xl:h-4 2xl:w-4" aria-hidden />
                 <span>{entry.label}</span>
               </a>
             );
@@ -237,7 +237,7 @@ export function DesktopNav({
               aria-current={isActive ? "page" : undefined}
               className={linkClassName}
             >
-              <Icon className="hidden h-4 w-4 shrink-0 xl:block" aria-hidden />
+              <Icon className="hidden h-3.5 w-3.5 shrink-0 xl:block 2xl:h-4 2xl:w-4" aria-hidden />
               <span>{entry.label}</span>
             </Link>
           );
@@ -253,16 +253,16 @@ export function DesktopNav({
               data-nav-top-item="true"
               onKeyDown={handleTopNavKeyDown}
               className={cn(
-                "inline-flex h-9 shrink-0 whitespace-nowrap items-center gap-1 rounded-full px-1.5 text-xs transition-[color,background-color,box-shadow] duration-[var(--ui-motion-hover,160ms)] ease-[var(--ui-motion-ease,cubic-bezier(0.22,1,0.36,1))] motion-reduce:transition-none xl:gap-1.5 xl:px-3 xl:text-sm",
+                "inline-flex h-9 shrink-0 whitespace-nowrap items-center gap-1 rounded-full px-1.5 text-xs transition-[color,background-color,box-shadow] duration-[var(--ui-motion-hover,160ms)] ease-[var(--ui-motion-ease,cubic-bezier(0.22,1,0.36,1))] motion-reduce:transition-none xl:px-2 xl:text-[13px] 2xl:gap-1.5 2xl:px-3 2xl:text-sm",
                 "focus:outline-none focus-visible:ring-2 focus-visible:ring-ring/40",
                 isActive
                   ? "bg-primary font-semibold text-on-primary shadow-[0_6px_16px_-6px_var(--primary)]"
                   : "font-medium text-muted hover:bg-surface-muted hover:text-[var(--navy)]"
               )}
             >
-              <Icon className="hidden h-4 w-4 shrink-0 xl:block" aria-hidden />
+              <Icon className="hidden h-3.5 w-3.5 shrink-0 xl:block 2xl:h-4 2xl:w-4" aria-hidden />
               <span>{item.label}</span>
-              <ChevronDown className="h-3.5 w-3.5 shrink-0" aria-hidden />
+              <ChevronDown className="h-3 w-3 shrink-0 xl:h-3.5 xl:w-3.5" aria-hidden />
             </DropdownMenu.Trigger>
             <DropdownMenu.Portal>
               <DropdownMenu.Content

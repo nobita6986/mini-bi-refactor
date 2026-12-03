@@ -61,8 +61,9 @@ test("both Admin URL surfaces resolve actor server-side and use explicit access 
   assert.match(layout, /decideAdminAreaAccess/);
   assert.match(layout, /resolveSafeAdminLoginNext\(headerStore\.get\("x-hrp-request-path"\)\)/);
   assert.match(layout, /<Suspense fallback=\{null\}>\s*<AdminBreadcrumb \/>\s*<\/Suspense>/);
-  assert.match(layout, /mx-auto w-full max-w-7xl px-4 py-6 sm:px-6/);
-  assert.doesNotMatch(layout, /max-w-6xl/);
+  assert.match(layout, /data-bi-page-frame="true"/);
+  assert.match(layout, /mx-auto w-full max-w-\[1440px\] px-4 py-4 sm:px-6 sm:py-6/);
+  assert.doesNotMatch(layout, /max-w-6xl|max-w-7xl/);
   assert.match(adminPage, /resolveActorForRequest\(\)/);
   assert.match(adminPage, /decideAdminAreaAccess/);
   assert.match(personnelPage, /resolveActorForRequest\(\)/);

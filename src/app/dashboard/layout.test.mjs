@@ -78,7 +78,7 @@ test("dashboard/page.tsx keeps report retrieval but no longer owns AI actions", 
   assert.ok(!dashboardPage.includes("aiSettingsEnabled"));
 });
 
-test("T1A Hotfix Issue #4: all Dashboard outer wrappers use max-w-7xl aligned with PageShell", () => {
+test("T1A Hotfix Issue #4: all Dashboard outer wrappers use max-w-[1440px] aligned with PageShell", () => {
   const dashboardFiles = [
     "../../components/dashboard/dashboard-view.tsx",
     "../../components/dashboard/bod-dashboard-tabs.tsx",
@@ -90,7 +90,8 @@ test("T1A Hotfix Issue #4: all Dashboard outer wrappers use max-w-7xl aligned wi
   ];
   for (const relPath of dashboardFiles) {
     const content = readFileSync(new URL(relPath, import.meta.url), "utf8");
-    assert.match(content, /\bmax-w-7xl\b/, `${relPath} must use max-w-7xl`);
-    assert.doesNotMatch(content, /\bmax-w-6xl\b/, `${relPath} must not retain max-w-6xl`);
+    assert.match(content, /\bmax-w-\[1440px\]/, `${relPath} must use max-w-[1440px]`);
+    assert.match(content, /data-bi-page-frame="true"/, `${relPath} must mark data-bi-page-frame="true"`);
+    assert.doesNotMatch(content, /\bmax-w-6xl\b|\bmax-w-7xl\b/, `${relPath} must not retain max-w-6xl or max-w-7xl`);
   }
 });

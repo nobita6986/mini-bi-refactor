@@ -335,3 +335,65 @@ test("desktop-nav.tsx & mobile-nav.tsx: KHÔNG có client-side role/filter giả
       "không hard-code UI role label (entry id 'admin' được phép)");
   }
 });
+
+test("PageShell & globals.css unify Web BI content frame at max-w-[1440px] without nested double-padding", () => {
+  const pageShellSource = readFileSync(new URL("../ui/page-shell.tsx", import.meta.url), "utf8");
+  const globalsCssSource = readFileSync(new URL("../../app/globals.css", import.meta.url), "utf8");
+
+  assert.match(pageShellSource, /export const BI_CONTENT_FRAME_CLASS\s*=\s*"mx-auto w-full max-w-\[1440px\] px-4 py-4 sm:px-6 sm:py-6"/);
+  assert.match(pageShellSource, /data-bi-page-frame="true"/);
+  assert.match(pageShellSource, /!hasCustomMaxWidth && "max-w-\[1440px\]"/);
+  assert.match(pageShellSource, /!hasCustomPadding && "px-4 py-4 sm:px-6 sm:py-6"/);
+
+  for (const selector of [
+    '[data-bi-page-frame="true"] [data-bi-page-frame="true"]',
+    '[data-bi-page-frame="true"] [data-ui-page-shell="true"]',
+    '[data-admin-subnav="true"] ~ [data-ui-page-shell="true"]',
+    '[data-admin-subnav="true"] ~ * [data-ui-page-shell="true"]',
+    '[role="tabpanel"] > main[data-bi-page-frame="true"]',
+  ]) {
+    assert.ok(
+      globalsCssSource.includes(selector),
+      `globals.css missing nested frame reset selector: ${selector}`,
+    );
+  }
+});
+
+test("header controls use FileText for Đơn ứng tuyển, Bell quick link for Bản tin HRPartner, and compact 1024px fit", () => {
+  const notificationsSource = readFileSync(
+    new URL("./application-notifications-control.tsx", import.meta.url),
+    "utf8",
+  );
+  const userSessionSource = readFileSync(
+    new URL("./user-session-control.tsx", import.meta.url),
+    "utf8",
+  );
+
+  assert.match(notificationsSource, /import \{ FileText \} from "lucide-react"/);
+  assert.match(notificationsSource, /<FileText className="h-4 w-4" aria-hidden="true" \/>/);
+  assert.match(notificationsSource, /`Đơn ứng tuyển \(\$\{unreadCount\} mới\)`/);
+  assert.match(notificationsSource, /: "Đơn ứng tuyển"/);
+  assert.match(notificationsSource, /h-11 w-11 shrink-0[\s\S]*lg:h-9 lg:w-9 xl:h-10 xl:w-10/);
+
+  assert.match(appShellSource, /import \{ Bell \} from "lucide-react"/);
+  assert.match(
+    appShellSource,
+    /const canViewBulletins =\s*desktopMenuItems\.some\(\(item\) => item\.id === "bulletins"\) \|\|\s*mobileMenuItems\.some\(\(item\) => item\.id === "bulletins"\)/,
+  );
+  assert.match(
+    appShellSource,
+    /!publicPortalHost && !actor\?\.worker_account && canViewBulletins/,
+  );
+  assert.match(appShellSource, /href="\/bulletins"/);
+  assert.match(appShellSource, /aria-label="Bản tin HRPartner"/);
+  assert.match(appShellSource, /title="Bản tin HRPartner"/);
+  assert.match(appShellSource, /data-testid="bulletins-header-link"/);
+  assert.match(appShellSource, /<Bell className="h-4 w-4" aria-hidden="true" \/>/);
+
+  assert.match(appShellSource, /lg:flex-nowrap lg:gap-1 lg:px-2\.5 xl:gap-1\.5 xl:px-4 2xl:gap-2\.5 2xl:px-6/);
+  assert.match(appShellSource, /className="h-6 w-auto xl:h-7 2xl:h-9"/);
+  assert.match(desktopNavSource, /ChevronDown className="h-3 w-3 shrink-0 xl:h-3\.5 xl:w-3\.5"/);
+  assert.match(desktopNavSource, /xl:px-2 xl:text-\[13px\] 2xl:gap-1\.5 2xl:px-3 2xl:text-sm/);
+  assert.match(userSessionSource, /max-w-\[6\.25rem\]/);
+  assert.match(userSessionSource, /lg:max-w-\[7\.5rem\] lg:px-2 xl:max-w-\[10rem\]/);
+});
