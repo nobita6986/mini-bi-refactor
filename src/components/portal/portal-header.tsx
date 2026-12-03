@@ -1,16 +1,21 @@
 "use client";
 
+import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Briefcase, Info, Phone } from "lucide-react";
 
 import { ThemeSelector } from "@/components/dashboard/theme-selector";
 import {
-  PublicPortalBrand,
+  PortalNoelControlButton,
+  PortalNoelLogoBadge,
+} from "@/components/portal/portal-noel-decor";
+import {
   PublicWorkerMenu,
   type PublicPortalMenuPartner,
   type PublicWorkerMenuUser,
 } from "@/components/worker-portal/public-worker-nav";
+import { JOB_PORTAL_NAME } from "@/lib/portal/brand";
 import { useOptionalTheme } from "@/lib/theme/theme-provider";
 
 const PORTAL_TOP_LINKS = [
@@ -47,7 +52,22 @@ export function PortalHeader({
   return (
     <header className="sticky top-0 z-20 border-b border-border/60 bg-background/88 backdrop-blur-md print:hidden">
       <div className="mx-auto flex min-h-14 w-full max-w-7xl flex-wrap items-center gap-3 px-4 py-2.5 sm:px-6">
-        <PublicPortalBrand />
+        <Link
+          href="/viec-lam"
+          className="inline-flex shrink-0 items-center gap-2 rounded-full py-0.5 text-sm font-semibold tracking-tight text-[var(--navy)] focus:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+        >
+          <PortalNoelLogoBadge>
+            <Image
+              unoptimized
+              src="/brand/hrpartner-logo.png"
+              alt="HR Partner"
+              width={2166}
+              height={1706}
+              className="h-9 w-auto"
+            />
+          </PortalNoelLogoBadge>
+          <span>{JOB_PORTAL_NAME}</span>
+        </Link>
 
         <nav
           aria-label="Điều hướng"
@@ -91,6 +111,7 @@ export function PortalHeader({
             showWorkMenu
             guestClassName="inline-flex h-10 items-center rounded-full border border-border/80 bg-surface px-4 text-sm font-medium text-foreground shadow-[var(--shadow-card)] transition hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
           />
+          <PortalNoelControlButton variant="subpage" />
           {theme ? (
             <div className="hidden md:block">
               <ThemeSelector />
