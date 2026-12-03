@@ -1,8 +1,7 @@
 "use client";
 
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { RotateCcw, Snowflake } from "lucide-react";
-import { PORTAL_NOEL_BOUNDS } from "@/lib/portal/noel-config";
+import { useId, type ReactNode } from "react";
+import { Snowflake } from "lucide-react";
 import { useOptionalPortalNoel } from "./portal-noel-provider";
 
 function SantaHatSvg({ uid }: { uid: string }) {
@@ -141,7 +140,7 @@ export function PortalNoelLogoBadge({ children }: { children: ReactNode }) {
   return (
     <span className="portal-noel-logo-wrap">
       {children}
-      {noel.config.enabled ? (
+      {noel.enabled ? (
         <span
           className="portal-noel-santa-hat"
           data-sway={noel.config.hat.sway ? "true" : "false"}
@@ -160,7 +159,7 @@ export function PortalNoelLogoBadge({ children }: { children: ReactNode }) {
  */
 export function PortalNoelFooterSnowOverlay() {
   const noel = useOptionalPortalNoel();
-  if (!noel || !noel.config.enabled) return null;
+  if (!noel || !noel.enabled) return null;
 
   return (
     <span className="portal-noel-footer-snow" aria-hidden="true">
@@ -187,9 +186,9 @@ export function PortalNoelFooterSnowOverlay() {
 }
 
 /**
- * Compact circular trigger button (placed next to Skin & 2D/3D controls) that
- * opens the Noel adjustment panel. Includes the single master toggle to turn
- * OFF all Noel effects (falling snow + Santa hat + accumulated snow caps).
+ * Compact circular Snowflake button (placed next to Skin & 2D/3D controls) that
+ * directly toggles ALL Noel effects ON/OFF (falling snow + tilted Santa hat +
+ * accumulated snow caps on contact icons and footer). Starts ON by default.
  */
 export function PortalNoelControlButton({
   variant = "spatial",
@@ -197,277 +196,24 @@ export function PortalNoelControlButton({
   variant?: "spatial" | "subpage";
 }) {
   const noel = useOptionalPortalNoel();
-  const [isOpen, setIsOpen] = useState(false);
-  const wrapRef = useRef<HTMLDivElement>(null);
-  const triggerRef = useRef<HTMLButtonElement>(null);
-  const panelId = useId();
-
-  useEffect(() => {
-    if (!isOpen) return;
-    const onPointerDown = (e: PointerEvent) => {
-      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) {
-        setIsOpen(false);
-      }
-    };
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        setIsOpen(false);
-        triggerRef.current?.focus();
-      }
-    };
-    document.addEventListener("pointerdown", onPointerDown);
-    document.addEventListener("keydown", onKeyDown);
-    return () => {
-      document.removeEventListener("pointerdown", onPointerDown);
-      document.removeEventListener("keydown", onKeyDown);
-    };
-  }, [isOpen]);
-
   if (!noel) return null;
 
-  const { config, setEnabled, updateHat, applyHatPreset, updateSnow, resetConfig } =
-    noel;
-  const isDisabled = !config.enabled;
+  const { enabled, toggleEnabled } = noel;
 
   return (
-    <div
-      className={`noel-control-wrap ${variant === "subpage" ? "is-subpage" : ""}`}
-      ref={wrapRef}
+    <button
+      type="button"
+      id={variant === "spatial" ? "noel-control-btn" : undefined}
+      className={`action-pill noel-trigger-btn ${variant === "subpage" ? "is-subpage" : ""} ${enabled ? "is-active" : "is-off"}`}
+      aria-label={enabled ? "Tắt hiệu ứng Noel" : "Bật hiệu ứng Noel"}
+      title={
+        enabled
+          ? "Đang bật hiệu ứng Noel — nhấn để tắt"
+          : "Đang tắt hiệu ứng Noel — nhấn để bật"
+      }
+      onClick={toggleEnabled}
     >
-      <button
-        ref={triggerRef}
-        type="button"
-        id={variant === "spatial" ? "noel-control-btn" : undefined}
-        className={`action-pill noel-trigger-btn ${config.enabled ? "is-active" : "is-off"}`}
-        aria-haspopup="dialog"
-        aria-expanded={isOpen}
-        aria-controls={panelId}
-        aria-label="Điều chỉnh hiệu ứng Noel (Mũ ông già Noel & Tuyết rơi)"
-        title="Hiệu ứng Noel — Mũ & Tuyết rơi"
-        onClick={() => {
-          setIsOpen((v) => !v);
-        }}
-      >
-        <Snowflake className="noel-trigger-icon" aria-hidden="true" />
-      </button>
-
-      <div
-        id={panelId}
-        className="noel-panel-popover"
-        role="dialog"
-        aria-label="Điều chỉnh hiệu ứng Noel"
-        hidden={!isOpen}
-      >
-        <div className="noel-panel-header">
-          <div className="noel-panel-title-group">
-            <span className="noel-panel-title">Hiệu ứng Noel</span>
-            <span className="noel-panel-subtitle">
-              Tuyết rơi, mũ logo &amp; tuyết đọng
-            </span>
-          </div>
-          <div className="noel-panel-header-actions">
-            <button
-              type="button"
-              className="noel-reset-btn"
-              title="Đặt về mặc định"
-              aria-label="Đặt hiệu ứng Noel về mặc định"
-              onClick={resetConfig}
-            >
-              <RotateCcw size={13} aria-hidden="true" />
-            </button>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={config.enabled}
-              aria-label={
-                config.enabled ? "Tắt toàn bộ hiệu ứng Noel" : "Bật hiệu ứng Noel"
-              }
-              className={`noel-master-switch ${config.enabled ? "is-on" : ""}`}
-              onClick={() => setEnabled(!config.enabled)}
-            >
-              <span className="noel-switch-thumb" aria-hidden="true" />
-              <span className="noel-switch-label">
-                {config.enabled ? "Bật" : "Tắt"}
-              </span>
-            </button>
-          </div>
-        </div>
-
-        <div className={`noel-panel-body ${isDisabled ? "is-disabled" : ""}`}>
-          <div className="noel-section">
-            <div className="noel-section-head">
-              <span>Mũ ông già Noel</span>
-              <div className="noel-preset-row">
-                <button
-                  type="button"
-                  disabled={isDisabled}
-                  className={`noel-chip ${config.hat.preset === "head" ? "is-active" : ""}`}
-                  onClick={() => applyHatPreset("head")}
-                >
-                  Đầu nhân vật
-                </button>
-                <button
-                  type="button"
-                  disabled={isDisabled}
-                  className={`noel-chip ${config.hat.preset === "corner" ? "is-active" : ""}`}
-                  onClick={() => applyHatPreset("corner")}
-                >
-                  Góc trái
-                </button>
-              </div>
-            </div>
-
-            <label className="noel-slider-row">
-              <span className="noel-slider-label">
-                <span>Góc đội lệch</span>
-                <span className="noel-slider-val">{config.hat.rotate}°</span>
-              </span>
-              <input
-                type="range"
-                disabled={isDisabled}
-                min={PORTAL_NOEL_BOUNDS.hatRotate.min}
-                max={PORTAL_NOEL_BOUNDS.hatRotate.max}
-                step={1}
-                value={config.hat.rotate}
-                onChange={(e) => updateHat({ rotate: Number(e.target.value) })}
-              />
-            </label>
-
-            <label className="noel-slider-row">
-              <span className="noel-slider-label">
-                <span>Vị trí ngang</span>
-                <span className="noel-slider-val">
-                  {config.hat.left.toFixed(1)}%
-                </span>
-              </span>
-              <input
-                type="range"
-                disabled={isDisabled}
-                min={PORTAL_NOEL_BOUNDS.hatLeft.min}
-                max={PORTAL_NOEL_BOUNDS.hatLeft.max}
-                step={0.5}
-                value={config.hat.left}
-                onChange={(e) => updateHat({ left: Number(e.target.value) })}
-              />
-            </label>
-
-            <label className="noel-slider-row">
-              <span className="noel-slider-label">
-                <span>Vị trí dọc</span>
-                <span className="noel-slider-val">
-                  {config.hat.top.toFixed(1)}%
-                </span>
-              </span>
-              <input
-                type="range"
-                disabled={isDisabled}
-                min={PORTAL_NOEL_BOUNDS.hatTop.min}
-                max={PORTAL_NOEL_BOUNDS.hatTop.max}
-                step={0.5}
-                value={config.hat.top}
-                onChange={(e) => updateHat({ top: Number(e.target.value) })}
-              />
-            </label>
-
-            <label className="noel-slider-row">
-              <span className="noel-slider-label">
-                <span>Kích thước mũ</span>
-                <span className="noel-slider-val">
-                  {config.hat.width.toFixed(0)}%
-                </span>
-              </span>
-              <input
-                type="range"
-                disabled={isDisabled}
-                min={PORTAL_NOEL_BOUNDS.hatWidth.min}
-                max={PORTAL_NOEL_BOUNDS.hatWidth.max}
-                step={1}
-                value={config.hat.width}
-                onChange={(e) => updateHat({ width: Number(e.target.value) })}
-              />
-            </label>
-
-            <div className="noel-check-row">
-              <label>
-                <input
-                  type="checkbox"
-                  disabled={isDisabled}
-                  checked={config.hat.flipX}
-                  onChange={(e) => updateHat({ flipX: e.target.checked })}
-                />
-                <span>Lật đuôi mũ</span>
-              </label>
-              <label>
-                <input
-                  type="checkbox"
-                  disabled={isDisabled}
-                  checked={config.hat.sway}
-                  onChange={(e) => updateHat({ sway: e.target.checked })}
-                />
-                <span>Đung đưa nhẹ</span>
-              </label>
-            </div>
-          </div>
-
-          <div className="noel-section">
-            <div className="noel-section-head">
-              <span>Tuyết rơi</span>
-            </div>
-
-            <label className="noel-slider-row">
-              <span className="noel-slider-label">
-                <span>Mật độ tuyết</span>
-                <span className="noel-slider-val">{config.snow.density}</span>
-              </span>
-              <input
-                type="range"
-                disabled={isDisabled}
-                min={PORTAL_NOEL_BOUNDS.snowDensity.min}
-                max={PORTAL_NOEL_BOUNDS.snowDensity.max}
-                step={1}
-                value={config.snow.density}
-                onChange={(e) => updateSnow({ density: Number(e.target.value) })}
-              />
-            </label>
-
-            <label className="noel-slider-row">
-              <span className="noel-slider-label">
-                <span>Tốc độ rơi</span>
-                <span className="noel-slider-val">
-                  {config.snow.speed.toFixed(1)}x
-                </span>
-              </span>
-              <input
-                type="range"
-                disabled={isDisabled}
-                min={PORTAL_NOEL_BOUNDS.snowSpeed.min}
-                max={PORTAL_NOEL_BOUNDS.snowSpeed.max}
-                step={0.1}
-                value={config.snow.speed}
-                onChange={(e) => updateSnow({ speed: Number(e.target.value) })}
-              />
-            </label>
-
-            <label className="noel-slider-row">
-              <span className="noel-slider-label">
-                <span>Gió ngang</span>
-                <span className="noel-slider-val">
-                  {config.snow.wind.toFixed(2)}
-                </span>
-              </span>
-              <input
-                type="range"
-                disabled={isDisabled}
-                min={PORTAL_NOEL_BOUNDS.snowWind.min}
-                max={PORTAL_NOEL_BOUNDS.snowWind.max}
-                step={0.05}
-                value={config.snow.wind}
-                onChange={(e) => updateSnow({ wind: Number(e.target.value) })}
-              />
-            </label>
-          </div>
-        </div>
-      </div>
-    </div>
+      <Snowflake className="noel-trigger-icon" aria-hidden="true" />
+    </button>
   );
 }

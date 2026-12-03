@@ -1803,41 +1803,25 @@ test("spatial-explorer removes satellite map switcher and renders icon-only ligh
   assert.doesNotMatch(viecLamPageSrc, /satelliteUrlTemplate|World_Imagery/);
 });
 
-test("Portal Noel config clamps values, supports presets, and renders jobs-web-only hat, snow, panel toggle, and snow caps", async () => {
-  const {
-    DEFAULT_PORTAL_NOEL_CONFIG,
-    PORTAL_NOEL_BOUNDS,
-    sanitizePortalNoelConfig,
-  } = await import("./noel-config.ts");
+test("Portal Noel defaults apply tuned hat & snow settings and render direct 1-click toggle without popover panel", async () => {
+  const { DEFAULT_PORTAL_NOEL_CONFIG } = await import("./noel-config.ts");
 
-  const defaults = sanitizePortalNoelConfig(null);
-  assert.deepEqual(defaults, DEFAULT_PORTAL_NOEL_CONFIG);
-  assert.equal(defaults.enabled, true);
-
-  const clamped = sanitizePortalNoelConfig({
-    enabled: false,
+  assert.deepEqual(DEFAULT_PORTAL_NOEL_CONFIG, {
+    enabled: true,
     hat: {
-      preset: "corner",
-      left: 999,
-      top: -999,
-      width: 5,
-      rotate: 120,
-      flipX: true,
-      sway: false,
+      left: 24.3,
+      top: 2.0,
+      width: 34,
+      rotate: -31,
+      flipX: false,
+      sway: true,
     },
-    snow: { density: 500, speed: 0.01, wind: -10 },
+    snow: {
+      density: 89,
+      speed: 1.2,
+      wind: 1.5,
+    },
   });
-  assert.equal(clamped.enabled, false);
-  assert.equal(clamped.hat.preset, "corner");
-  assert.equal(clamped.hat.left, PORTAL_NOEL_BOUNDS.hatLeft.max);
-  assert.equal(clamped.hat.top, PORTAL_NOEL_BOUNDS.hatTop.min);
-  assert.equal(clamped.hat.width, PORTAL_NOEL_BOUNDS.hatWidth.min);
-  assert.equal(clamped.hat.rotate, PORTAL_NOEL_BOUNDS.hatRotate.max);
-  assert.equal(clamped.hat.flipX, true);
-  assert.equal(clamped.hat.sway, false);
-  assert.equal(clamped.snow.density, PORTAL_NOEL_BOUNDS.snowDensity.max);
-  assert.equal(clamped.snow.speed, PORTAL_NOEL_BOUNDS.snowSpeed.min);
-  assert.equal(clamped.snow.wind, PORTAL_NOEL_BOUNDS.snowWind.min);
 
   const { PortalNoelProvider } = await import(
     "../../components/portal/portal-noel-provider.tsx"
@@ -1848,7 +1832,7 @@ test("Portal Noel config clamps values, supports presets, and renders jobs-web-o
     PortalNoelLogoBadge,
   } = await import("../../components/portal/portal-noel-decor.tsx");
 
-  // Outside PortalNoelProvider (BI internal routes): renders zero Santa hat / panel / footer snow
+  // Outside PortalNoelProvider (BI internal routes): renders zero Santa hat / toggle / footer snow
   const outsideHtml = renderToStaticMarkup(
     createElement(
       "div",
@@ -1860,7 +1844,7 @@ test("Portal Noel config clamps values, supports presets, and renders jobs-web-o
   );
   assert.doesNotMatch(outsideHtml, /portal-noel-santa-hat|noel-control-btn|portal-noel-footer-snow/);
 
-  // Inside PortalNoelProvider (Jobs Web): renders data-noel="on", snowfall canvas, Santa hat, panel master switch (no standalone floating snow toggle), and footer snow
+  // Inside PortalNoelProvider (Jobs Web): starts ON by default with tuned CSS vars, direct 1-click toggle button, and NO adjustment panel/sliders
   const portalHtml = renderToStaticMarkup(
     createElement(
       PortalNoelProvider,
@@ -1871,15 +1855,18 @@ test("Portal Noel config clamps values, supports presets, and renders jobs-web-o
     ),
   );
   assert.match(portalHtml, /class="jobs-portal" data-noel="on"/);
+  assert.match(portalHtml, /--noel-hat-left:24\.3%/);
+  assert.match(portalHtml, /--noel-hat-top:2%/);
+  assert.match(portalHtml, /--noel-hat-width:34%/);
+  assert.match(portalHtml, /--noel-hat-rotate:-31deg/);
   assert.match(portalHtml, /id="portal-noel-snow-canvas"/);
   assert.match(portalHtml, /class="portal-noel-santa-hat"/);
   assert.match(portalHtml, /id="noel-control-btn"/);
-  assert.match(portalHtml, /role="switch" aria-checked="true"/);
-  assert.match(portalHtml, /Tắt toàn bộ hiệu ứng Noel/);
+  assert.match(portalHtml, /aria-label="Tắt hiệu ứng Noel"/);
   assert.match(portalHtml, /class="portal-noel-footer-snow"/);
-  assert.doesNotMatch(portalHtml, /hrp-noel-toggle-btn|Tắt tuyết rơi/);
+  assert.doesNotMatch(portalHtml, /noel-panel-popover|type="range"|role="dialog"|hrp-noel-toggle-btn|Tắt tuyết rơi/);
 
-  // Scope invariants: strictly mounted in portal layout, NOT root BI layout or AppShell
+  // Scope invariants: strictly mounted in portal layout, NOT root BI layout
   const portalLayoutSrc = source("../../app/portal/layout.tsx");
   const rootLayoutSrc = source("../../app/layout.tsx");
   const explorerSrc = source("../../components/portal/spatial-explorer.tsx");
@@ -1894,7 +1881,7 @@ test("Portal Noel config clamps values, supports presets, and renders jobs-web-o
   assert.match(portalHeaderSrc, /<PortalNoelLogoBadge>/);
   assert.match(portalHeaderSrc, /<PortalNoelControlButton variant="subpage"/);
 
-  // Accumulated snow caps gated strictly on [data-noel="on"] so disabling Noel turns off hat + snow + snow caps together
+  // Accumulated snow caps gated strictly on [data-noel="on"] so toggling Noel OFF hides hat + snow + snow caps together
   assert.match(cssSrc, /\.jobs-portal\[data-noel="on"\]\s+\.portal-floating-contact a::before/);
   assert.match(cssSrc, /\.jobs-portal\[data-noel="on"\]\s+\.portal-floating-contact a::after/);
   assert.match(cssSrc, /\.jobs-portal\[data-noel="on"\]\s+\.portal-floating-contact-phone::before/);

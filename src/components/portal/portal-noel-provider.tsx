@@ -7,29 +7,21 @@ import {
   useEffect,
   useMemo,
   useRef,
-  useSyncExternalStore,
+  useState,
   type CSSProperties,
   type ReactNode,
 } from "react";
 import {
   DEFAULT_PORTAL_NOEL_CONFIG,
-  PORTAL_NOEL_HAT_PRESETS,
-  readPortalNoelConfig,
-  sanitizePortalNoelConfig,
-  writePortalNoelConfig,
   type PortalNoelConfig,
-  type PortalNoelHatConfig,
-  type PortalNoelHatPresetId,
   type PortalNoelSnowConfig,
 } from "@/lib/portal/noel-config";
 
 export type PortalNoelContextValue = {
   config: PortalNoelConfig;
+  enabled: boolean;
   setEnabled: (enabled: boolean) => void;
-  updateHat: (partial: Partial<PortalNoelHatConfig>) => void;
-  applyHatPreset: (preset: PortalNoelHatPresetId) => void;
-  updateSnow: (partial: Partial<PortalNoelSnowConfig>) => void;
-  resetConfig: () => void;
+  toggleEnabled: () => void;
 };
 
 const PortalNoelContext = createContext<PortalNoelContextValue | null>(null);
@@ -177,8 +169,6 @@ function PortalSnowfallCanvas({ snow }: { snow: PortalNoelSnowConfig }) {
       const dt = Math.min((ts - lastTs) / 1000, 0.05);
       lastTs = ts;
 
-      syncCount();
-
       const vw = window.innerWidth || 1280;
       const vh = window.innerHeight || 720;
       const { speed, wind } = snowRef.current;
@@ -277,104 +267,36 @@ function PortalSnowfallCanvas({ snow }: { snow: PortalNoelSnowConfig }) {
   );
 }
 
-let cachedClientConfig: PortalNoelConfig | null = null;
-const storeListeners = new Set<() => void>();
-
-function notifyNoelStoreListeners() {
-  for (const listener of storeListeners) {
-    listener();
-  }
-}
-
-function getClientNoelSnapshot(): PortalNoelConfig {
-  if (cachedClientConfig === null) {
-    cachedClientConfig = readPortalNoelConfig();
-  }
-  return cachedClientConfig;
-}
-
-function getServerNoelSnapshot(): PortalNoelConfig {
-  return DEFAULT_PORTAL_NOEL_CONFIG;
-}
-
-function subscribeNoelStore(listener: () => void): () => void {
-  storeListeners.add(listener);
-  if (typeof window === "undefined") {
-    return () => {
-      storeListeners.delete(listener);
-    };
-  }
-  const onStorage = () => {
-    cachedClientConfig = readPortalNoelConfig();
-    notifyNoelStoreListeners();
-  };
-  window.addEventListener("storage", onStorage);
-  return () => {
-    storeListeners.delete(listener);
-    window.removeEventListener("storage", onStorage);
-  };
-}
-
-function commitNoelConfig(
-  updater: (prev: PortalNoelConfig) => PortalNoelConfig,
-): void {
-  const next = sanitizePortalNoelConfig(updater(getClientNoelSnapshot()));
-  cachedClientConfig = next;
-  writePortalNoelConfig(next);
-  notifyNoelStoreListeners();
-}
-
 export function PortalNoelProvider({ children }: { children: ReactNode }) {
-  const config = useSyncExternalStore(
-    subscribeNoelStore,
-    getClientNoelSnapshot,
-    getServerNoelSnapshot,
+  const [enabled, setEnabledState] = useState<boolean>(
+    DEFAULT_PORTAL_NOEL_CONFIG.enabled,
   );
 
-  const setEnabled = useCallback((enabled: boolean) => {
-    commitNoelConfig((prev) => ({ ...prev, enabled }));
+  const setEnabled = useCallback((next: boolean) => {
+    setEnabledState(Boolean(next));
   }, []);
 
-  const updateHat = useCallback((partial: Partial<PortalNoelHatConfig>) => {
-    commitNoelConfig((prev) => ({
-      ...prev,
-      hat: { ...prev.hat, ...partial },
-    }));
+  const toggleEnabled = useCallback(() => {
+    setEnabledState((prev) => !prev);
   }, []);
 
-  const applyHatPreset = useCallback((preset: PortalNoelHatPresetId) => {
-    const presetGeom = PORTAL_NOEL_HAT_PRESETS[preset];
-    commitNoelConfig((prev) => ({
-      ...prev,
-      hat: {
-        ...prev.hat,
-        preset,
-        ...presetGeom,
-      },
-    }));
-  }, []);
-
-  const updateSnow = useCallback((partial: Partial<PortalNoelSnowConfig>) => {
-    commitNoelConfig((prev) => ({
-      ...prev,
-      snow: { ...prev.snow, ...partial },
-    }));
-  }, []);
-
-  const resetConfig = useCallback(() => {
-    commitNoelConfig(() => DEFAULT_PORTAL_NOEL_CONFIG);
-  }, []);
+  const config = useMemo<PortalNoelConfig>(
+    () => ({
+      enabled,
+      hat: DEFAULT_PORTAL_NOEL_CONFIG.hat,
+      snow: DEFAULT_PORTAL_NOEL_CONFIG.snow,
+    }),
+    [enabled],
+  );
 
   const value = useMemo<PortalNoelContextValue>(
     () => ({
       config,
+      enabled,
       setEnabled,
-      updateHat,
-      applyHatPreset,
-      updateSnow,
-      resetConfig,
+      toggleEnabled,
     }),
-    [config, setEnabled, updateHat, applyHatPreset, updateSnow, resetConfig],
+    [config, enabled, setEnabled, toggleEnabled],
   );
 
   const portalStyle = {
@@ -389,11 +311,11 @@ export function PortalNoelProvider({ children }: { children: ReactNode }) {
     <PortalNoelContext.Provider value={value}>
       <div
         className="jobs-portal"
-        data-noel={config.enabled ? "on" : "off"}
+        data-noel={enabled ? "on" : "off"}
         style={portalStyle}
       >
         {children}
-        {config.enabled ? <PortalSnowfallCanvas snow={config.snow} /> : null}
+        {enabled ? <PortalSnowfallCanvas snow={config.snow} /> : null}
       </div>
     </PortalNoelContext.Provider>
   );

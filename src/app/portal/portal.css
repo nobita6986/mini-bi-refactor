@@ -3421,8 +3421,8 @@ html[data-theme="executive-gold"],
 /* ==========================================================================
    8. NOEL SEASONAL EFFECTS (Strictly scoped to Jobs Web .jobs-portal)
       - Falling snow canvas (z-index: 55, pointer-events: none)
-      - Tilted Santa hat on HR Partner logo
-      - Compact control popover beside Skin & 2D/3D buttons
+      - Tilted Santa hat on HR Partner logo (-31deg, 24.3%, 2.0%, 34%)
+      - Single-click Snowflake toggle button beside Skin & 2D/3D controls
       - Accumulated snow caps on Phone/Zalo/FB floating icons & footer menu bar
       - All effects turn off cleanly together when [data-noel="off"]
    ========================================================================== */
@@ -3450,15 +3450,15 @@ html[data-theme="executive-gold"],
 .portal-noel-santa-hat {
   position: absolute;
   left: var(--noel-hat-left, 24.3%);
-  top: var(--noel-hat-top, 3%);
-  width: var(--noel-hat-width, 32%);
+  top: var(--noel-hat-top, 2%);
+  width: var(--noel-hat-width, 34%);
   height: auto;
   display: block;
   pointer-events: none;
   user-select: none;
   z-index: 12;
   transform-origin: 56% 78%;
-  transform: translate(-56%, -78%) rotate(var(--noel-hat-rotate, -16deg))
+  transform: translate(-56%, -78%) rotate(var(--noel-hat-rotate, -31deg))
     scaleX(var(--noel-hat-flip, 1));
   will-change: transform;
 }
@@ -3473,12 +3473,12 @@ html[data-theme="executive-gold"],
 @keyframes portalNoelHatSway {
   0%,
   100% {
-    transform: translate(-56%, -78%) rotate(var(--noel-hat-rotate, -16deg))
+    transform: translate(-56%, -78%) rotate(var(--noel-hat-rotate, -31deg))
       scaleX(var(--noel-hat-flip, 1));
   }
   50% {
     transform: translate(-56%, -78%)
-      rotate(calc(var(--noel-hat-rotate, -16deg) + 3.2deg))
+      rotate(calc(var(--noel-hat-rotate, -31deg) + 3.2deg))
       scaleX(var(--noel-hat-flip, 1));
   }
 }
@@ -3489,15 +3489,9 @@ html[data-theme="executive-gold"],
   }
 }
 
-/* Noel Trigger Button & Popover Panel */
-.noel-control-wrap {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  flex-shrink: 0;
-}
-
+/* Snowflake Toggle Button (1-click ON/OFF for all Noel effects) */
 .noel-trigger-btn {
+  position: relative;
   width: 34px;
   height: 34px;
   padding: 0;
@@ -3514,8 +3508,7 @@ html[data-theme="executive-gold"],
   box-shadow: 0 2px 10px rgba(220, 38, 38, 0.14);
 }
 
-.noel-trigger-btn.is-active:hover,
-.noel-trigger-btn[aria-expanded="true"] {
+.noel-trigger-btn.is-active:hover {
   border-color: #dc2626;
   box-shadow: 0 4px 14px rgba(220, 38, 38, 0.22), 0 0 0 2.5px rgba(220, 38, 38, 0.14);
   transform: scale(1.04);
@@ -3525,7 +3518,18 @@ html[data-theme="executive-gold"],
   background: var(--hud-subpanel);
   border-color: var(--hud-border);
   color: var(--hud-muted);
-  opacity: 0.78;
+  opacity: 0.72;
+}
+
+.noel-trigger-btn.is-off::after {
+  content: "";
+  position: absolute;
+  width: 20px;
+  height: 1.75px;
+  border-radius: 999px;
+  background: currentColor;
+  transform: rotate(-45deg);
+  pointer-events: none;
 }
 
 .noel-trigger-icon {
@@ -3533,262 +3537,15 @@ html[data-theme="executive-gold"],
   height: 16px;
 }
 
-.noel-control-wrap.is-subpage .noel-trigger-btn {
+.noel-trigger-btn.is-subpage {
   width: 38px;
   height: 38px;
 }
 
-.noel-panel-popover {
-  position: absolute;
-  top: calc(100% + 10px);
-  right: 0;
-  width: 288px;
-  max-height: calc(100dvh - 96px);
-  overflow-y: auto;
-  padding: 14px;
-  border-radius: 16px;
-  background: rgba(255, 255, 255, 0.97);
-  backdrop-filter: blur(18px) saturate(160%);
-  border: 1px solid var(--hud-border);
-  box-shadow: 0 18px 42px rgba(15, 23, 42, 0.2);
-  color: #0f172a;
-  z-index: 120;
-}
-
-.noel-panel-popover[hidden] {
-  display: none;
-}
-
-.noel-panel-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding-bottom: 11px;
-  border-bottom: 1px solid rgba(148, 163, 184, 0.25);
-}
-
-.noel-panel-title-group {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-
-.noel-panel-title {
-  font-size: 13.5px;
-  font-weight: 700;
-  color: #0f172a;
-  line-height: 1.2;
-}
-
-.noel-panel-subtitle {
-  font-size: 11px;
-  color: #64748b;
-  line-height: 1.25;
-}
-
-.noel-panel-header-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  flex-shrink: 0;
-}
-
-.noel-reset-btn {
-  width: 28px;
-  height: 28px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 8px;
-  border: 1px solid rgba(148, 163, 184, 0.35);
-  background: #f8fafc;
-  color: #475569;
-  cursor: pointer;
-  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
-}
-
-.noel-reset-btn:hover {
-  background: #f1f5f9;
-  color: #0f172a;
-  border-color: #94a3b8;
-}
-
-.noel-master-switch {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 28px;
-  padding: 2px 9px 2px 4px;
-  border-radius: 999px;
-  border: 1px solid rgba(148, 163, 184, 0.45);
-  background: #e2e8f0;
-  color: #334155;
-  font-size: 11.5px;
-  font-weight: 700;
-  cursor: pointer;
-  transition: background-color 160ms ease, border-color 160ms ease, color 160ms ease;
-}
-
-.noel-master-switch.is-on {
-  background: #dc2626;
-  border-color: #b91c1c;
-  color: #ffffff;
-}
-
-.noel-switch-thumb {
-  width: 18px;
-  height: 18px;
-  border-radius: 50%;
-  background: #ffffff;
-  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.25);
-  flex-shrink: 0;
-}
-
-.noel-panel-body {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  padding-top: 12px;
-  transition: opacity 150ms ease;
-}
-
-.noel-panel-body.is-disabled {
-  opacity: 0.46;
-}
-
-.noel-section {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.noel-section + .noel-section {
-  padding-top: 10px;
-  border-top: 1px solid rgba(148, 163, 184, 0.22);
-}
-
-.noel-section-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  font-size: 12px;
-  font-weight: 700;
-  color: #1e293b;
-}
-
-.noel-preset-row {
-  display: inline-flex;
-  gap: 4px;
-}
-
-.noel-chip {
-  padding: 4px 8px;
-  border-radius: 999px;
-  border: 1px solid rgba(148, 163, 184, 0.35);
-  background: #f8fafc;
-  color: #334155;
-  font-size: 11px;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.noel-chip.is-active {
-  background: #1e3a8a;
-  border-color: #1e3a8a;
-  color: #ffffff;
-}
-
-.noel-slider-row {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-}
-
-.noel-slider-label {
-  display: flex;
-  justify-content: space-between;
-  font-size: 11.5px;
-  font-weight: 500;
-  color: #334155;
-}
-
-.noel-slider-val {
-  font-family: var(--font-mono);
-  font-size: 11px;
-  color: #64748b;
-}
-
-.noel-slider-row input[type="range"] {
-  width: 100%;
-  height: 5px;
-  accent-color: #dc2626;
-  cursor: pointer;
-}
-
-.noel-check-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding-top: 2px;
-  font-size: 11.5px;
-  font-weight: 500;
-  color: #334155;
-}
-
-.noel-check-row label {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  cursor: pointer;
-}
-
-.noel-check-row input[type="checkbox"] {
-  accent-color: #dc2626;
-}
-
-/* Night mode styling for Noel button & popover */
 [data-lighting="night"] .noel-trigger-btn.is-active {
   background: rgba(220, 38, 38, 0.22);
   border-color: rgba(248, 113, 113, 0.55);
   color: #fecaca;
-}
-
-[data-lighting="night"] .noel-panel-popover {
-  background: rgba(15, 23, 42, 0.96);
-  border-color: rgba(148, 163, 184, 0.28);
-  color: #f8fafc;
-}
-
-[data-lighting="night"] .noel-panel-title,
-[data-lighting="night"] .noel-section-head {
-  color: #f8fafc;
-}
-
-[data-lighting="night"] .noel-panel-subtitle,
-[data-lighting="night"] .noel-slider-val {
-  color: #94a3b8;
-}
-
-[data-lighting="night"] .noel-slider-label,
-[data-lighting="night"] .noel-check-row {
-  color: #e2e8f0;
-}
-
-[data-lighting="night"] .noel-reset-btn,
-[data-lighting="night"] .noel-chip {
-  background: rgba(30, 41, 59, 0.9);
-  border-color: rgba(148, 163, 184, 0.3);
-  color: #e2e8f0;
-}
-
-[data-lighting="night"] .noel-chip.is-active {
-  background: #dc2626;
-  border-color: #dc2626;
-  color: #ffffff;
 }
 
 /* Accumulated Snow Caps on Floating Contact Icons (Phone / Zalo / Facebook)
@@ -3977,15 +3734,4 @@ html[data-theme="executive-gold"],
   background-size: 100% 100%;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1200 22' preserveAspectRatio='none'%3E%3Cpath d='M10,12 C42,2 82,3 118,10 C152,16 186,4 232,5 C276,6 308,15 352,9 C394,3 434,3 476,10 C518,16 556,4 604,5 C650,6 686,15 732,9 C776,3 816,3 860,10 C902,16 942,4 990,5 C1038,6 1076,15 1122,9 C1150,5 1172,7 1190,12 L1190,17 C1140,18 1094,14 1044,17 C994,20 944,15 894,17 C844,19 794,14 744,17 C694,20 644,15 594,17 C544,19 494,14 444,17 C394,20 344,15 294,17 C244,19 194,14 144,17 C96,19 52,15 10,16 Z' fill='%23ffffff' stroke='%2393c5fd' stroke-width='1.2' stroke-linejoin='round'/%3E%3C/svg%3E");
   filter: drop-shadow(0 2px 3px rgba(15, 23, 42, 0.14));
-}
-
-@media (max-width: 899px) {
-  .noel-control-wrap {
-    position: static;
-  }
-
-  .noel-panel-popover {
-    right: 12px;
-    width: min(296px, calc(100vw - 24px));
-  }
 }
