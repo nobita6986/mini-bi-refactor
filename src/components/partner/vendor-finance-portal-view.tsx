@@ -13,6 +13,7 @@ import {
 } from "@/components/partner/partner-ui-shared";
 import { EmptyState } from "@/components/reporting/empty-state";
 import { ErrorState } from "@/components/reporting/error-state";
+import { Alert } from "@/components/ui/alert";
 import { StatusBadge, type BadgeTone } from "@/components/ui/badge";
 import { Button, buttonClasses } from "@/components/ui/button";
 import { Card, CardHeader } from "@/components/ui/card";
@@ -27,8 +28,11 @@ import {
   type PartnerFinanceAvailableProject,
   type PartnerFinanceBalanceDirection,
   type PartnerFinanceContractTypeFilter,
+  type PartnerFinanceDueStatusFilter,
   type PartnerFinanceMonthlyReport,
   type PartnerFinanceOverview,
+  type PartnerFinancePartnerKind,
+  type PartnerFinanceSafePeriod,
   type PartnerFinanceTransactionCategoryFilter,
   type PartnerFinanceTransactionItem,
   type PartnerFinanceTransactionsPage,
@@ -36,13 +40,21 @@ import {
 import {
   CONTRACT_TYPE_BADGE_TONES,
   CONTRACT_TYPE_LABELS_VI,
+  DUE_STATUS_FILTER_LABELS_VI,
   ENTRY_TYPE_LABELS_VI,
   SHARED_ADVANCE_MOVEMENT_TYPE_LABELS_VI,
+  VFIN_UI_DUE_STATUS_FILTERS,
   formatAggregatedVndMinor,
+  formatDueStatusPresentation,
   formatSignedVndDelta,
+  formatTaxTypeLabelVi,
   formatVndMinor,
   validateUiCalendarMonth,
 } from "@/lib/vendor-finance/ui-model";
+import {
+  FinancePeriodFilterControls,
+  type FinancePeriodFilterSelection,
+} from "@/components/vendor-finance/finance-accounting-periods-controls";
 
 type PortalTab = "overview" | "transactions" | "monthly";
 
@@ -104,7 +116,10 @@ function parseCategoryFilter(
   }
 }
 
-function balanceDirectionMeta(direction: PartnerFinanceBalanceDirection): {
+function balanceDirectionMeta(
+  direction: PartnerFinanceBalanceDirection,
+  partnerLabel = "Vendor",
+): {
   label: string;
   tone: BadgeTone;
 } {
@@ -112,7 +127,7 @@ function balanceDirectionMeta(direction: PartnerFinanceBalanceDirection): {
     case "PAYABLE":
       return { label: "HRP còn phải trả", tone: "warning" };
     case "ADVANCE":
-      return { label: "Vendor đang dư ứng", tone: "info" };
+      return { label: `${partnerLabel} đang dư ứng`, tone: "info" };
     case "BALANCED":
       return { label: "Cân bằng", tone: "success" };
   }
@@ -238,11 +253,18 @@ function formatMonthLabelVi(month: string): string {
   return `${parts[2]}/${parts[1]}`;
 }
 
-export function VendorFinancePortalView() {
+export function VendorFinancePortalView({
+  initialPartnerKind = "VENDOR",
+}: {
+  initialPartnerKind?: PartnerFinancePartnerKind;
+} = {}) {
   const router = useRouter();
   const [activeTab, setActiveTab] = useState<PortalTab>("overview");
   const [availableProjects, setAvailableProjects] = useState<
     PartnerFinanceAvailableProject[]
+  >([]);
+  const [availablePeriods, setAvailablePeriods] = useState<
+    PartnerFinanceSafePeriod[]
   >([]);
 
   // Tab 1: Overview state
@@ -258,7 +280,11 @@ export function VendorFinancePortalView() {
   const [txProjectId, setTxProjectId] = useState("");
   const [txContractType, setTxContractType] =
     useState<PartnerFinanceContractTypeFilter>("all");
-  const [txMonth, setTxMonth] = useState("");
+  const [txPeriodFilter, setTxPeriodFilter] = useState<FinancePeriodFilterSelection>({
+    mode: "all",
+  });
+  const [txDueStatus, setTxDueStatus] =
+    useState<PartnerFinanceDueStatusFilter>("all");
   const [txCategory, setTxCategory] =
     useState<PartnerFinanceTransactionCategoryFilter>("all");
   const [txPage, setTxPage] = useState(1);
@@ -268,10 +294,12 @@ export function VendorFinancePortalView() {
     AsyncState<PartnerFinanceTransactionsPage>
   >({ kind: "loading" });
 
-  // Tab 3: Monthly report state
-  const [monthlyMonth, setMonthlyMonth] = useState(() =>
-    getCurrentHcmYearMonth(),
-  );
+  // Tab 3: Monthly / Period report state
+  const [monthlyPeriodFilter, setMonthlyPeriodFilter] =
+    useState<FinancePeriodFilterSelection>(() => ({
+      mode: "month",
+      month: getCurrentHcmYearMonth(),
+    }));
   const [monthlyProjectId, setMonthlyProjectId] = useState("");
   const [monthlyContractType, setMonthlyContractType] =
     useState<PartnerFinanceContractTypeFilter>("all");
@@ -282,6 +310,26 @@ export function VendorFinancePortalView() {
   const [monthlyState, setMonthlyState] = useState<
     AsyncState<PartnerFinanceMonthlyReport>
   >({ kind: "loading" });
+
+  const resolvedPartnerKind: PartnerFinancePartnerKind =
+    overviewState.kind === "loaded"
+      ? (overviewState.data.partner?.partner_kind ?? initialPartnerKind)
+      : monthlyState.kind === "loaded"
+        ? (monthlyState.data.partner?.partner_kind ?? initialPartnerKind)
+        : initialPartnerKind;
+  const partnerLabel = resolvedPartnerKind === "COLLABORATOR" ? "CTV" : "Vendor";
+  const resolvedTaxType =
+    overviewState.kind === "loaded"
+      ? (overviewState.data.partner?.tax_type ?? null)
+      : monthlyState.kind === "loaded"
+        ? (monthlyState.data.partner?.tax_type ?? null)
+        : null;
+  const authoritativeToday =
+    overviewState.kind === "loaded"
+      ? overviewState.data.authorization_date
+      : monthlyState.kind === "loaded"
+        ? monthlyState.data.authorization_date
+        : "";
 
   // Fetch overview (always loaded initially so KPI + project options are ready)
   useEffect(() => {
@@ -334,13 +382,16 @@ export function VendorFinancePortalView() {
           );
           if (overview) {
             setAvailableProjects(overview.available_projects);
+            if (overview.periods) {
+              setAvailablePeriods(overview.periods);
+            }
             setOverviewState({ kind: "loaded", data: overview });
             return;
           }
         }
         setOverviewState({
           kind: "error",
-          message: "Không thể tải tổng quan công nợ và tạm ứng của Vendor.",
+          message: "Không thể tải tổng quan công nợ và tạm ứng.",
         });
       } catch (error) {
         if (error instanceof DOMException && error.name === "AbortError") return;
@@ -356,9 +407,17 @@ export function VendorFinancePortalView() {
   // Fetch transactions when tab is active
   useEffect(() => {
     if (activeTab !== "transactions") return;
-    if (txMonth) {
-      const check = validateUiCalendarMonth(txMonth);
+    if (txPeriodFilter.mode === "month" && txPeriodFilter.month) {
+      const check = validateUiCalendarMonth(txPeriodFilter.month);
       if (!check.ok) return;
+    }
+    if (
+      txPeriodFilter.mode === "custom" &&
+      (!txPeriodFilter.from_date ||
+        !txPeriodFilter.to_date ||
+        txPeriodFilter.from_date > txPeriodFilter.to_date)
+    ) {
+      return;
     }
     const controller = new AbortController();
     void (async () => {
@@ -372,8 +431,16 @@ export function VendorFinancePortalView() {
       });
       if (txProjectId) params.set("project_id", txProjectId);
       if (txContractType !== "all") params.set("contract_type", txContractType);
-      if (txMonth) params.set("month", txMonth);
+      if (txPeriodFilter.mode === "period") {
+        params.set("period_id", txPeriodFilter.period_id);
+      } else if (txPeriodFilter.mode === "custom") {
+        params.set("from_date", txPeriodFilter.from_date);
+        params.set("to_date", txPeriodFilter.to_date);
+      } else if (txPeriodFilter.mode === "month" && txPeriodFilter.month) {
+        params.set("month", txPeriodFilter.month);
+      }
       if (txCategory !== "all") params.set("category", txCategory);
+      if (txDueStatus !== "all") params.set("due_status", txDueStatus);
 
       try {
         const response = await fetch(
@@ -418,7 +485,7 @@ export function VendorFinancePortalView() {
         }
         setTxState({
           kind: "error",
-          message: "Không thể tải lịch sử giao dịch tài chính của Vendor.",
+          message: "Không thể tải lịch sử giao dịch tài chính.",
         });
       } catch (error) {
         if (error instanceof DOMException && error.name === "AbortError") return;
@@ -433,18 +500,29 @@ export function VendorFinancePortalView() {
     activeTab,
     txProjectId,
     txContractType,
-    txMonth,
+    txPeriodFilter,
+    txDueStatus,
     txCategory,
     txPage,
     txReload,
     router,
   ]);
 
-  // Fetch monthly report when tab is active
+  // Fetch monthly / period report when tab is active
   useEffect(() => {
     if (activeTab !== "monthly") return;
-    const monthCheck = validateUiCalendarMonth(monthlyMonth);
-    if (!monthCheck.ok) return;
+    if (monthlyPeriodFilter.mode === "month") {
+      const monthCheck = validateUiCalendarMonth(monthlyPeriodFilter.month);
+      if (!monthCheck.ok) return;
+    }
+    if (
+      monthlyPeriodFilter.mode === "custom" &&
+      (!monthlyPeriodFilter.from_date ||
+        !monthlyPeriodFilter.to_date ||
+        monthlyPeriodFilter.from_date > monthlyPeriodFilter.to_date)
+    ) {
+      return;
+    }
 
     const controller = new AbortController();
     void (async () => {
@@ -452,7 +530,15 @@ export function VendorFinancePortalView() {
       if (controller.signal.aborted) return;
       setMonthlyState({ kind: "loading" });
 
-      const params = new URLSearchParams({ month: monthCheck.month });
+      const params = new URLSearchParams();
+      if (monthlyPeriodFilter.mode === "period") {
+        params.set("period_id", monthlyPeriodFilter.period_id);
+      } else if (monthlyPeriodFilter.mode === "custom") {
+        params.set("from_date", monthlyPeriodFilter.from_date);
+        params.set("to_date", monthlyPeriodFilter.to_date);
+      } else if (monthlyPeriodFilter.mode === "month" && monthlyPeriodFilter.month) {
+        params.set("month", monthlyPeriodFilter.month);
+      }
       if (monthlyProjectId) params.set("project_id", monthlyProjectId);
       if (monthlyContractType !== "all") {
         params.set("contract_type", monthlyContractType);
@@ -501,20 +587,20 @@ export function VendorFinancePortalView() {
         }
         setMonthlyState({
           kind: "error",
-          message: "Không thể tải báo cáo tài chính theo tháng của Vendor.",
+          message: "Không thể tải báo cáo tài chính theo kỳ.",
         });
       } catch (error) {
         if (error instanceof DOMException && error.name === "AbortError") return;
         setMonthlyState({
           kind: "error",
-          message: "Không thể kết nối máy chủ để tải báo cáo tháng.",
+          message: "Không thể kết nối máy chủ để tải báo cáo kỳ.",
         });
       }
     })();
     return () => controller.abort();
   }, [
     activeTab,
-    monthlyMonth,
+    monthlyPeriodFilter,
     monthlyProjectId,
     monthlyContractType,
     monthlyReload,
@@ -532,17 +618,24 @@ export function VendorFinancePortalView() {
     setTxFilterError(null);
     setTxProjectId(projectId ?? "");
     setTxContractType(contractType);
-    setTxMonth("");
+    setTxPeriodFilter({ mode: "all" });
+    setTxDueStatus("all");
     setTxCategory("all");
     setTxPage(1);
     setActiveTab("transactions");
   }
 
+  const headerDisplayName =
+    overviewState.kind === "loaded"
+      ? (overviewState.data.partner?.display_name ?? overviewState.data.vendor.display_name)
+      : monthlyState.kind === "loaded"
+        ? (monthlyState.data.partner?.display_name ?? monthlyState.data.vendor.display_name)
+        : null;
   const headerMeta =
     overviewState.kind === "loaded"
-      ? `${overviewState.data.vendor.display_name} · Ngày nghiệp vụ: ${formatPartnerDateVi(overviewState.data.authorization_date)}`
+      ? `${headerDisplayName} · Loại thuế: ${formatTaxTypeLabelVi(resolvedTaxType)} · Ngày nghiệp vụ: ${formatPartnerDateVi(overviewState.data.authorization_date)}`
       : monthlyState.kind === "loaded"
-        ? `${monthlyState.data.vendor.display_name} · Ngày nghiệp vụ: ${formatPartnerDateVi(monthlyState.data.authorization_date)}`
+        ? `${headerDisplayName} · Loại thuế: ${formatTaxTypeLabelVi(resolvedTaxType)} · Ngày nghiệp vụ: ${formatPartnerDateVi(monthlyState.data.authorization_date)}`
         : null;
 
   const monthlyTotals =
@@ -551,36 +644,64 @@ export function VendorFinancePortalView() {
     monthlyTotals !== null &&
     (monthlyTotals.opening_payable_in_month_minor !== "0" ||
       monthlyTotals.opening_advance_in_month_minor !== "0");
+  const monthlyPeriodSummaryLabel =
+    monthlyState.kind === "loaded"
+      ? monthlyState.data.period?.label
+        ? `${monthlyState.data.period.label} (${formatPartnerDateVi(monthlyState.data.period.start_date)} – ${formatPartnerDateVi(monthlyState.data.period.end_date)})`
+        : monthlyState.data.filters.month
+          ? `tháng ${formatMonthLabelVi(monthlyState.data.filters.month)}`
+          : monthlyState.data.filters.from_date && monthlyState.data.filters.to_date
+            ? `${formatPartnerDateVi(monthlyState.data.filters.from_date)} – ${formatPartnerDateVi(monthlyState.data.filters.to_date)}`
+            : "kỳ đã chọn"
+      : "";
 
   return (
     <PageShell dataTestId="partner-finance-portal-page">
       <PageHeader
-        eyebrow="Cổng đối tác · Vendor"
+        eyebrow={`Cổng đối tác · ${partnerLabel}`}
         title="Sổ công nợ"
         description={
           headerMeta ??
-          "Theo dõi công nợ phải trả, số dư tạm ứng theo từng sổ dự án, lịch sử giao dịch và báo cáo tài chính theo tháng."
+          "Theo dõi công nợ phải trả, hạn thanh toán, số dư tạm ứng theo từng sổ dự án, lịch sử giao dịch và báo cáo tài chính theo kỳ."
+        }
+        badge={
+          <div className="flex flex-wrap items-center gap-2">
+            <StatusBadge
+              tone={resolvedPartnerKind === "COLLABORATOR" ? "info" : "primary"}
+              dataTestId="partner-finance-kind-badge"
+            >
+              {partnerLabel}
+            </StatusBadge>
+            <StatusBadge
+              tone={resolvedTaxType ? "neutral" : "warning"}
+              dataTestId="partner-finance-tax-badge"
+            >
+              {formatTaxTypeLabelVi(resolvedTaxType)}
+            </StatusBadge>
+          </div>
         }
         actions={
-          <Link
-            href="/partner/recruitment"
-            className={buttonClasses({ variant: "secondary", size: "sm" })}
-          >
-            Tuyển dụng của tôi
-          </Link>
+          resolvedPartnerKind !== "COLLABORATOR" ? (
+            <Link
+              href="/partner/recruitment"
+              className={buttonClasses({ variant: "secondary", size: "sm" })}
+            >
+              Tuyển dụng của tôi
+            </Link>
+          ) : null
         }
       />
 
       <div
         role="tablist"
-        aria-label="Phân hệ tài chính Vendor"
+        aria-label={`Phân hệ tài chính ${partnerLabel}`}
         className="flex flex-wrap items-center gap-2 rounded-2xl border border-border/80 bg-surface p-1.5 shadow-2xs"
       >
         {(
           [
             { id: "overview", label: "Công nợ hiện tại" },
             { id: "transactions", label: "Lịch sử giao dịch" },
-            { id: "monthly", label: "Báo cáo tháng" },
+            { id: "monthly", label: "Báo cáo kỳ" },
           ] as const
         ).map((tab) => {
           const isSelected = activeTab === tab.id;
@@ -714,13 +835,49 @@ export function VendorFinancePortalView() {
 
           {overviewState.kind === "loaded" ? (
             <>
-              <div className="grid gap-3 sm:grid-cols-3">
+              {(BigInt(overviewState.data.summary.overdue_payable_minor ?? "0") > BigInt(0) ||
+                (overviewState.data.summary.overdue_entry_count ?? 0) > 0) ? (
+                <Alert
+                  tone="error"
+                  title={`Công nợ quá hạn thanh toán (${overviewState.data.summary.overdue_entry_count ?? 0} khoản)`}
+                >
+                  <p data-testid="partner-finance-overview-overdue-banner">
+                    Hiện có{" "}
+                    <strong className="font-mono tabular-nums">
+                      {formatAggregatedVndMinor(
+                        overviewState.data.summary.overdue_payable_minor ?? "0",
+                      )}
+                    </strong>{" "}
+                    công nợ đã quá hạn thanh toán trên sổ của bạn.{" "}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setTxDueStatus("OVERDUE");
+                        setTxPage(1);
+                        setActiveTab("transactions");
+                      }}
+                      className="font-semibold underline"
+                    >
+                      Xem các khoản quá hạn →
+                    </button>
+                  </p>
+                </Alert>
+              ) : null}
+
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
                 <PartnerKpiCard
                   label="HRP còn phải trả"
                   value={formatAggregatedVndMinor(
                     overviewState.data.summary.payable_minor,
                   )}
                   hint={`Tổng công nợ phải trả trên ${overviewState.data.summary.sub_ledger_count} sổ`}
+                />
+                <PartnerKpiCard
+                  label="Quá hạn thanh toán"
+                  value={formatAggregatedVndMinor(
+                    overviewState.data.summary.overdue_payable_minor ?? "0",
+                  )}
+                  hint={`${overviewState.data.summary.overdue_entry_count ?? 0} khoản đã quá hạn chưa tất toán`}
                 />
                 <PartnerKpiCard
                   label="Dư ứng theo sổ"
@@ -746,7 +903,7 @@ export function VendorFinancePortalView() {
                 {!overviewState.data.summary.has_any_ledger ? (
                   <EmptyState
                     title="Chưa có sổ tài chính nào"
-                    description="Vendor hiện chưa có dữ liệu công nợ hoặc tạm ứng trên hệ thống."
+                    description={`${partnerLabel} hiện chưa có dữ liệu công nợ hoặc tạm ứng trên hệ thống.`}
                   />
                 ) : overviewState.data.sub_ledgers.length === 0 ? (
                   <EmptyState
@@ -773,7 +930,7 @@ export function VendorFinancePortalView() {
                           HRP phải trả
                         </th>
                         <th scope="col" className="px-3 py-3 text-right">
-                          Vendor dư ứng
+                          {partnerLabel} dư ứng
                         </th>
                         <th scope="col" className="px-3 py-3 text-right">
                           Bút toán
@@ -790,6 +947,7 @@ export function VendorFinancePortalView() {
                       {overviewState.data.sub_ledgers.map((book) => {
                         const dirMeta = balanceDirectionMeta(
                           book.balance_direction,
+                          partnerLabel,
                         );
                         const bookName =
                           book.ledger_scope === "LEGACY_UNALLOCATED"
@@ -797,6 +955,9 @@ export function VendorFinancePortalView() {
                             : book.project_display_name ??
                               book.project_id ??
                               "Sổ dự án";
+                        const hasBookOverdue =
+                          BigInt(book.overdue_payable_minor ?? "0") > BigInt(0) ||
+                          (book.overdue_entry_count ?? 0) > 0;
                         return (
                           <tr
                             key={book.book_key}
@@ -812,6 +973,11 @@ export function VendorFinancePortalView() {
                                 !book.project_active ? (
                                   <StatusBadge tone="neutral">
                                     Ngừng HĐ
+                                  </StatusBadge>
+                                ) : null}
+                                {hasBookOverdue ? (
+                                  <StatusBadge tone="danger">
+                                    Quá hạn {formatVndMinor(book.overdue_payable_minor ?? "0")} ({book.overdue_entry_count ?? 0})
                                   </StatusBadge>
                                 ) : null}
                               </div>
@@ -840,7 +1006,7 @@ export function VendorFinancePortalView() {
                               {formatVndMinor(book.payable_minor)}
                             </td>
                             <td
-                              data-label="Vendor dư ứng"
+                              data-label={`${partnerLabel} dư ứng`}
                               className="px-3 py-3 text-right font-mono tabular-nums"
                             >
                               {formatVndMinor(book.advance_minor)}
@@ -905,7 +1071,8 @@ export function VendorFinancePortalView() {
               action={
                 txProjectId ||
                 txContractType !== "all" ||
-                txMonth ||
+                txPeriodFilter.mode !== "all" ||
+                txDueStatus !== "all" ||
                 txCategory !== "all" ? (
                   <Button
                     variant="secondary"
@@ -914,7 +1081,8 @@ export function VendorFinancePortalView() {
                       setTxFilterError(null);
                       setTxProjectId("");
                       setTxContractType("all");
-                      setTxMonth("");
+                      setTxPeriodFilter({ mode: "all" });
+                      setTxDueStatus("all");
                       setTxCategory("all");
                       setTxPage(1);
                     }}
@@ -924,106 +1092,129 @@ export function VendorFinancePortalView() {
                 ) : null
               }
             />
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-              <div className="flex min-w-0 flex-col gap-1">
-                <label
-                  htmlFor="pf-tx-project"
-                  className="text-xs font-medium text-muted"
-                >
-                  Dự án
-                </label>
-                <select
-                  id="pf-tx-project"
-                  value={txProjectId}
-                  onChange={(event) => {
-                    setTxProjectId(event.target.value);
-                    setTxPage(1);
-                  }}
-                  className={PARTNER_FILTER_CONTROL_CLASS}
-                >
-                  <option value="">Tất cả dự án</option>
-                  {availableProjects.map((project) => (
-                    <option key={project.project_id} value={project.project_id}>
-                      {project.display_name}
-                      {project.active ? "" : " (Ngừng hoạt động)"}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="flex min-w-0 flex-col gap-1">
-                <label
-                  htmlFor="pf-tx-contract"
-                  className="text-xs font-medium text-muted"
-                >
-                  Loại hợp đồng
-                </label>
-                <select
-                  id="pf-tx-contract"
-                  value={txContractType}
-                  onChange={(event) => {
-                    setTxContractType(parseContractFilter(event.target.value));
-                    setTxPage(1);
-                  }}
-                  className={PARTNER_FILTER_CONTROL_CLASS}
-                >
-                  {CONTRACT_FILTER_OPTIONS.map((option) => (
-                    <option key={option.value} value={option.value}>
-                      {option.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="flex min-w-0 flex-col gap-1">
-                <label
-                  htmlFor="pf-tx-month"
-                  className="text-xs font-medium text-muted"
-                >
-                  Tháng (YYYY-MM)
-                </label>
-                <input
-                  id="pf-tx-month"
-                  type="month"
-                  value={txMonth}
-                  onChange={(event) => {
-                    const nextVal = event.target.value;
-                    setTxMonth(nextVal);
-                    setTxPage(1);
-                    if (!nextVal) {
-                      setTxFilterError(null);
-                      return;
-                    }
-                    const check = validateUiCalendarMonth(nextVal);
-                    if (!check.ok) {
-                      setTxFilterError(check.message);
-                      return;
-                    }
+            <div className="space-y-3">
+              <FinancePeriodFilterControls
+                periods={availablePeriods}
+                selection={txPeriodFilter}
+                todayIso={authoritativeToday}
+                allowAllOption
+                allowMonthOption
+                compact
+                onChange={(next) => {
+                  setTxPeriodFilter(next);
+                  setTxPage(1);
+                  if (next.mode === "month" && next.month) {
+                    const check = validateUiCalendarMonth(next.month);
+                    setTxFilterError(check.ok ? null : check.message);
+                  } else if (
+                    next.mode === "custom" &&
+                    next.from_date &&
+                    next.to_date &&
+                    next.from_date > next.to_date
+                  ) {
+                    setTxFilterError("Từ ngày phải nhỏ hơn hoặc bằng Đến ngày.");
+                  } else {
                     setTxFilterError(null);
-                  }}
-                  className={PARTNER_FILTER_CONTROL_CLASS}
-                />
-              </div>
-              <div className="flex min-w-0 flex-col gap-1">
-                <label
-                  htmlFor="pf-tx-category"
-                  className="text-xs font-medium text-muted"
-                >
-                  Loại giao dịch
-                </label>
-                <select
-                  id="pf-tx-category"
-                  value={txCategory}
-                  onChange={(event) => {
-                    setTxCategory(parseCategoryFilter(event.target.value));
-                    setTxPage(1);
-                  }}
-                  className={PARTNER_FILTER_CONTROL_CLASS}
-                >
-                  {TRANSACTION_CATEGORY_OPTIONS.map((option) => (
-                    <option key={option.value} value={option.value}>
-                      {option.label}
-                    </option>
-                  ))}
-                </select>
+                  }
+                }}
+              />
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                <div className="flex min-w-0 flex-col gap-1">
+                  <label
+                    htmlFor="pf-tx-project"
+                    className="text-xs font-medium text-muted"
+                  >
+                    Dự án
+                  </label>
+                  <select
+                    id="pf-tx-project"
+                    value={txProjectId}
+                    onChange={(event) => {
+                      setTxProjectId(event.target.value);
+                      setTxPage(1);
+                    }}
+                    className={PARTNER_FILTER_CONTROL_CLASS}
+                  >
+                    <option value="">Tất cả dự án</option>
+                    {availableProjects.map((project) => (
+                      <option key={project.project_id} value={project.project_id}>
+                        {project.display_name}
+                        {project.active ? "" : " (Ngừng hoạt động)"}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="flex min-w-0 flex-col gap-1">
+                  <label
+                    htmlFor="pf-tx-contract"
+                    className="text-xs font-medium text-muted"
+                  >
+                    Loại hợp đồng
+                  </label>
+                  <select
+                    id="pf-tx-contract"
+                    value={txContractType}
+                    onChange={(event) => {
+                      setTxContractType(parseContractFilter(event.target.value));
+                      setTxPage(1);
+                    }}
+                    className={PARTNER_FILTER_CONTROL_CLASS}
+                  >
+                    {CONTRACT_FILTER_OPTIONS.map((option) => (
+                      <option key={option.value} value={option.value}>
+                        {option.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="flex min-w-0 flex-col gap-1">
+                  <label
+                    htmlFor="pf-tx-due-status"
+                    className="text-xs font-medium text-muted"
+                  >
+                    Trạng thái hạn thanh toán
+                  </label>
+                  <select
+                    id="pf-tx-due-status"
+                    data-testid="partner-finance-tx-due-status-filter"
+                    value={txDueStatus}
+                    onChange={(event) => {
+                      setTxDueStatus(event.target.value as PartnerFinanceDueStatusFilter);
+                      setTxPage(1);
+                    }}
+                    className={PARTNER_FILTER_CONTROL_CLASS}
+                  >
+                    {VFIN_UI_DUE_STATUS_FILTERS.map((status) => (
+                      <option key={status} value={status}>
+                        {DUE_STATUS_FILTER_LABELS_VI[status]}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="flex min-w-0 flex-col gap-1">
+                  <label
+                    htmlFor="pf-tx-category"
+                    className="text-xs font-medium text-muted"
+                  >
+                    Loại giao dịch
+                  </label>
+                  <select
+                    id="pf-tx-category"
+                    value={txCategory}
+                    onChange={(event) => {
+                      setTxCategory(parseCategoryFilter(event.target.value));
+                      setTxPage(1);
+                    }}
+                    className={PARTNER_FILTER_CONTROL_CLASS}
+                  >
+                    {TRANSACTION_CATEGORY_OPTIONS.map((option) => (
+                      <option key={option.value} value={option.value}>
+                        {option.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </div>
             </div>
             {txFilterError ? (
@@ -1074,12 +1265,12 @@ export function VendorFinancePortalView() {
                 <>
                   <ResponsiveTableRegion
                     captionId="partner-finance-transactions-caption"
-                    caption="Lịch sử giao dịch tài chính của Vendor"
+                    caption={`Lịch sử giao dịch tài chính của ${partnerLabel}`}
                   >
                     <thead className="sticky top-0 z-10 border-b border-border bg-surface-muted text-xs uppercase text-muted">
                       <tr>
                         <th scope="col" className="px-3 py-3">
-                          Ngày hiệu lực
+                          Ngày hạch toán
                         </th>
                         <th scope="col" className="px-3 py-3">
                           Số phiếu
@@ -1089,6 +1280,9 @@ export function VendorFinancePortalView() {
                         </th>
                         <th scope="col" className="px-3 py-3">
                           Loại giao dịch
+                        </th>
+                        <th scope="col" className="px-3 py-3">
+                          Hạn phải trả / Còn nợ
                         </th>
                         <th scope="col" className="px-3 py-3 text-right">
                           Số tiền
@@ -1101,13 +1295,22 @@ export function VendorFinancePortalView() {
                     <tbody>
                       {txState.data.items.map((item) => {
                         const txMeta = describeTransaction(item);
+                        const duePresentation =
+                          item.due_status || item.due_date
+                            ? formatDueStatusPresentation({
+                                due_status:
+                                  item.due_status ?? (item.due_date ? "NO_DUE_DATE" : null),
+                                overdue_days: item.overdue_days,
+                                due_date: item.due_date,
+                              })
+                            : null;
                         return (
                           <tr
                             key={`${item.source_kind}-${item.transaction_id}`}
                             className="border-b border-border/70 last:border-0 hover:bg-surface-hover"
                           >
                             <td
-                              data-label="Ngày hiệu lực"
+                              data-label="Ngày hạch toán"
                               className="px-3 py-3 font-mono text-xs"
                             >
                               {formatPartnerDateVi(item.effective_date)}
@@ -1124,6 +1327,11 @@ export function VendorFinancePortalView() {
                                   </StatusBadge>
                                 ) : null}
                               </div>
+                              {item.reference_document_no ? (
+                                <p className="mt-0.5 text-[11px] text-muted">
+                                  Tham chiếu: {item.reference_document_no}
+                                </p>
+                              ) : null}
                               {item.reversed_document_no ? (
                                 <p className="mt-0.5 text-[11px] text-muted">
                                   Đảo phiếu {item.reversed_document_no}
@@ -1167,6 +1375,40 @@ export function VendorFinancePortalView() {
                               </div>
                             </td>
                             <td
+                              data-label="Hạn phải trả / Còn nợ"
+                              className="px-3 py-3 text-xs"
+                            >
+                              <div className="space-y-1">
+                                {item.due_date ? (
+                                  <p className="font-mono text-foreground">
+                                    Hạn: {formatPartnerDateVi(item.due_date)}
+                                  </p>
+                                ) : null}
+                                {duePresentation ? (
+                                  <div>
+                                    <StatusBadge tone={duePresentation.tone}>
+                                      {duePresentation.label}
+                                    </StatusBadge>
+                                  </div>
+                                ) : null}
+                                {item.remaining_payable_minor !== null &&
+                                item.remaining_payable_minor !== undefined ? (
+                                  <p className="font-mono text-[11px] text-muted tabular-nums">
+                                    Còn phải trả:{" "}
+                                    <strong className="text-foreground">
+                                      {formatVndMinor(item.remaining_payable_minor)}
+                                    </strong>
+                                  </p>
+                                ) : null}
+                                {!item.due_date &&
+                                !duePresentation &&
+                                (item.remaining_payable_minor === null ||
+                                  item.remaining_payable_minor === undefined) ? (
+                                  <span className="text-muted">—</span>
+                                ) : null}
+                              </div>
+                            </td>
+                            <td
                               data-label="Số tiền"
                               className="px-3 py-3 text-right font-mono tabular-nums"
                             >
@@ -1197,7 +1439,7 @@ export function VendorFinancePortalView() {
                       txState.data.pagination.total_pages,
                     )}
                     total={txState.data.pagination.total_count}
-                    ariaLabel="Phân trang lịch sử giao dịch Vendor"
+                    ariaLabel={`Phân trang lịch sử giao dịch ${partnerLabel}`}
                     previousLabel="Trang trước"
                     nextLabel="Trang sau"
                     onPageChange={(nextPage) => {
@@ -1211,15 +1453,15 @@ export function VendorFinancePortalView() {
         </div>
       ) : null}
 
-      {/* ---------- Tab 3: Monthly Report ---------- */}
+      {/* ---------- Tab 3: Monthly / Period Report ---------- */}
       {activeTab === "monthly" ? (
-        <div role="tabpanel" aria-label="Báo cáo tháng" className="space-y-4">
+        <div role="tabpanel" aria-label="Báo cáo kỳ" className="space-y-4">
           <Card>
             <CardHeader
-              title="Bộ lọc báo cáo tháng"
+              title="Bộ lọc báo cáo theo kỳ"
               description={
                 monthlyState.kind === "loaded"
-                  ? `Kỳ tháng ${formatMonthLabelVi(monthlyState.data.filters.month)} · ${monthlyState.data.totals.sub_ledger_count} sổ dự án`
+                  ? `Kỳ ${monthlyPeriodSummaryLabel} · ${monthlyState.data.totals.sub_ledger_count} sổ dự án`
                   : "Tổng hợp đầu kỳ, phát sinh, thanh toán, tạm ứng, cấn trừ và cuối kỳ theo từng sổ dự án."
               }
               action={
@@ -1237,78 +1479,81 @@ export function VendorFinancePortalView() {
                 ) : null
               }
             />
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-              <div className="flex min-w-0 flex-col gap-1">
-                <label
-                  htmlFor="pf-monthly-month"
-                  className="text-xs font-medium text-muted"
-                >
-                  Tháng báo cáo (YYYY-MM)
-                </label>
-                <input
-                  id="pf-monthly-month"
-                  type="month"
-                  value={monthlyMonth}
-                  onChange={(event) => {
-                    const nextVal = event.target.value;
-                    setMonthlyMonth(nextVal);
-                    const check = validateUiCalendarMonth(nextVal);
-                    if (!check.ok) {
-                      setMonthlyFilterError(check.message);
-                      return;
-                    }
+            <div className="space-y-3">
+              <FinancePeriodFilterControls
+                periods={availablePeriods}
+                selection={monthlyPeriodFilter}
+                todayIso={authoritativeToday}
+                allowAllOption={false}
+                allowMonthOption
+                compact
+                onChange={(next) => {
+                  setMonthlyPeriodFilter(next);
+                  if (next.mode === "month") {
+                    const check = validateUiCalendarMonth(next.month);
+                    setMonthlyFilterError(check.ok ? null : check.message);
+                  } else if (
+                    next.mode === "custom" &&
+                    (!next.from_date ||
+                      !next.to_date ||
+                      next.from_date > next.to_date)
+                  ) {
+                    setMonthlyFilterError("Từ ngày phải nhỏ hơn hoặc bằng Đến ngày.");
+                  } else {
                     setMonthlyFilterError(null);
-                  }}
-                  className={PARTNER_FILTER_CONTROL_CLASS}
-                />
-              </div>
-              <div className="flex min-w-0 flex-col gap-1">
-                <label
-                  htmlFor="pf-monthly-project"
-                  className="text-xs font-medium text-muted"
-                >
-                  Dự án
-                </label>
-                <select
-                  id="pf-monthly-project"
-                  value={monthlyProjectId}
-                  onChange={(event) => {
-                    setMonthlyProjectId(event.target.value);
-                  }}
-                  className={PARTNER_FILTER_CONTROL_CLASS}
-                >
-                  <option value="">Tất cả dự án</option>
-                  {availableProjects.map((project) => (
-                    <option key={project.project_id} value={project.project_id}>
-                      {project.display_name}
-                      {project.active ? "" : " (Ngừng hoạt động)"}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="flex min-w-0 flex-col gap-1">
-                <label
-                  htmlFor="pf-monthly-contract"
-                  className="text-xs font-medium text-muted"
-                >
-                  Loại hợp đồng
-                </label>
-                <select
-                  id="pf-monthly-contract"
-                  value={monthlyContractType}
-                  onChange={(event) => {
-                    setMonthlyContractType(
-                      parseContractFilter(event.target.value),
-                    );
-                  }}
-                  className={PARTNER_FILTER_CONTROL_CLASS}
-                >
-                  {CONTRACT_FILTER_OPTIONS.map((option) => (
-                    <option key={option.value} value={option.value}>
-                      {option.label}
-                    </option>
-                  ))}
-                </select>
+                  }
+                }}
+              />
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div className="flex min-w-0 flex-col gap-1">
+                  <label
+                    htmlFor="pf-monthly-project"
+                    className="text-xs font-medium text-muted"
+                  >
+                    Dự án
+                  </label>
+                  <select
+                    id="pf-monthly-project"
+                    value={monthlyProjectId}
+                    onChange={(event) => {
+                      setMonthlyProjectId(event.target.value);
+                    }}
+                    className={PARTNER_FILTER_CONTROL_CLASS}
+                  >
+                    <option value="">Tất cả dự án</option>
+                    {availableProjects.map((project) => (
+                      <option key={project.project_id} value={project.project_id}>
+                        {project.display_name}
+                        {project.active ? "" : " (Ngừng hoạt động)"}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="flex min-w-0 flex-col gap-1">
+                  <label
+                    htmlFor="pf-monthly-contract"
+                    className="text-xs font-medium text-muted"
+                  >
+                    Loại hợp đồng
+                  </label>
+                  <select
+                    id="pf-monthly-contract"
+                    value={monthlyContractType}
+                    onChange={(event) => {
+                      setMonthlyContractType(
+                        parseContractFilter(event.target.value),
+                      );
+                    }}
+                    className={PARTNER_FILTER_CONTROL_CLASS}
+                  >
+                    {CONTRACT_FILTER_OPTIONS.map((option) => (
+                      <option key={option.value} value={option.value}>
+                        {option.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </div>
             </div>
             {monthlyFilterError ? (
@@ -1356,6 +1601,24 @@ export function VendorFinancePortalView() {
 
           {monthlyState.kind === "loaded" && monthlyTotals ? (
             <>
+              {(BigInt(monthlyTotals.overdue_payable_minor ?? "0") > BigInt(0) ||
+                (monthlyTotals.overdue_entry_count ?? 0) > 0) ? (
+                <Alert
+                  tone="error"
+                  title={`Công nợ quá hạn trong kỳ (${monthlyTotals.overdue_entry_count ?? 0} khoản)`}
+                >
+                  <p data-testid="partner-finance-monthly-overdue-banner">
+                    Tổng số dư công nợ quá hạn:{" "}
+                    <strong className="font-mono tabular-nums">
+                      {formatAggregatedVndMinor(
+                        monthlyTotals.overdue_payable_minor ?? "0",
+                      )}
+                    </strong>
+                    .
+                  </p>
+                </Alert>
+              ) : null}
+
               <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
                 <PartnerKpiCard
                   label="Đầu kỳ phải trả"
@@ -1364,12 +1627,12 @@ export function VendorFinancePortalView() {
                   )}
                   hint={
                     hasInMonthOpening
-                      ? `Đầu kỳ dư ứng: ${formatAggregatedVndMinor(monthlyTotals.opening_advance_minor)} · Mở trong tháng: +nợ ${formatAggregatedVndMinor(monthlyTotals.opening_payable_in_month_minor)} / +ứng ${formatAggregatedVndMinor(monthlyTotals.opening_advance_in_month_minor)}`
+                      ? `Đầu kỳ dư ứng: ${formatAggregatedVndMinor(monthlyTotals.opening_advance_minor)} · Mở trong kỳ: +nợ ${formatAggregatedVndMinor(monthlyTotals.opening_payable_in_month_minor)} / +ứng ${formatAggregatedVndMinor(monthlyTotals.opening_advance_in_month_minor)}`
                       : `Đầu kỳ dư ứng: ${formatAggregatedVndMinor(monthlyTotals.opening_advance_minor)}`
                   }
                 />
                 <PartnerKpiCard
-                  label="Phát sinh trong tháng"
+                  label="Phát sinh trong kỳ"
                   value={formatAggregatedVndMinor(
                     monthlyTotals.obligations_in_month_minor,
                   )}
@@ -1394,7 +1657,11 @@ export function VendorFinancePortalView() {
                   value={formatAggregatedVndMinor(
                     monthlyTotals.closing_payable_minor,
                   )}
-                  hint={`Cuối kỳ dư ứng: ${formatAggregatedVndMinor(monthlyTotals.closing_advance_minor)}`}
+                  hint={`Cuối kỳ dư ứng: ${formatAggregatedVndMinor(monthlyTotals.closing_advance_minor)}${
+                    BigInt(monthlyTotals.overdue_payable_minor ?? "0") > BigInt(0)
+                      ? ` · Quá hạn: ${formatAggregatedVndMinor(monthlyTotals.overdue_payable_minor ?? "0")}`
+                      : ""
+                  }`}
                 />
               </div>
 
@@ -1448,10 +1715,14 @@ export function VendorFinancePortalView() {
                       {monthlyState.data.rows.map((row) => {
                         const closingMeta = balanceDirectionMeta(
                           row.closing_direction,
+                          partnerLabel,
                         );
                         const hasInMonthOpening =
                           row.opening_payable_in_month_minor !== "0" ||
                           row.opening_advance_in_month_minor !== "0";
+                        const hasRowOverdue =
+                          BigInt(row.overdue_payable_minor ?? "0") > BigInt(0) ||
+                          (row.overdue_entry_count ?? 0) > 0;
                         return (
                           <tr
                             key={row.book_key}
@@ -1466,6 +1737,11 @@ export function VendorFinancePortalView() {
                                 {!row.project_active ? (
                                   <StatusBadge tone="neutral">
                                     Ngừng HĐ
+                                  </StatusBadge>
+                                ) : null}
+                                {hasRowOverdue ? (
+                                  <StatusBadge tone="danger">
+                                    Quá hạn {formatVndMinor(row.overdue_payable_minor ?? "0")} ({row.overdue_entry_count ?? 0})
                                   </StatusBadge>
                                 ) : null}
                               </div>
@@ -1592,6 +1868,7 @@ export function VendorFinancePortalView() {
                       {monthlyState.data.legacy_rows.map((lrow, idx) => {
                         const closingMeta = balanceDirectionMeta(
                           lrow.closing_direction,
+                          partnerLabel,
                         );
                         return (
                           <tr

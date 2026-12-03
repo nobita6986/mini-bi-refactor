@@ -203,6 +203,10 @@ test("collaborator contract accepts exact projection shapes and fails closed on 
   assert.deepEqual(collaboratorCatalogItem(legacyItem), legacyItem);
   assert.equal(collaboratorCatalogItem({ ...legacyItem, address: null }), null);
 
+  assert.deepEqual(collaboratorCatalogItem({ ...ITEM, tax_type: "TNCN" }), { ...ITEM, tax_type: "TNCN" });
+  assert.deepEqual(collaboratorCatalogMutation({ ...MUTATION, tax_type: "VAT" }), { ...MUTATION, tax_type: "VAT" });
+  assert.equal(collaboratorCatalogItem({ ...ITEM, tax_type: "CIT" }), null);
+
   assert.equal(collaboratorCatalogItem({ ...ITEM, extra: 1 }), null);
   assert.equal(collaboratorCatalogItem({ ...ITEM, collaborator_id: "__system_vendor__" }), null);
   assert.equal(collaboratorCatalogItem({ ...ITEM, active: "true" }), null);
@@ -319,6 +323,7 @@ test("request projections are strict; optional address and phone work cleanly", 
     display_name: "Nguyễn Văn CTV",
     address: null,
     phone: null,
+    tax_type: null,
     reason: "Synthetic reason",
     idempotency_key: KEY,
   });
@@ -327,10 +332,15 @@ test("request projections are strict; optional address and phone work cleanly", 
     ...CREATE_BODY,
     address: "  12 Ly Thuong Kiet  ",
     phone: " +84 912-345-678 ",
+    tax_type: "TNCN",
   });
   assert.equal(parsedWithContact.ok, true);
   assert.equal(parsedWithContact.ok && parsedWithContact.value.address, "12 Ly Thuong Kiet");
   assert.equal(parsedWithContact.ok && parsedWithContact.value.phone, "+84 912-345-678");
+  assert.equal(parsedWithContact.ok && parsedWithContact.value.tax_type, "TNCN");
+  assert.equal(collaboratorCatalogCreateRequest({ ...CREATE_BODY, tax_type: "CIT" }).ok, false);
+  assert.equal(collaboratorCatalogUpdateRequest({ ...UPDATE_BODY, tax_type: "VAT" }).ok, true);
+  assert.equal(collaboratorCatalogUpdateRequest({ ...UPDATE_BODY, tax_type: 99 }).ok, false);
 
   for (const badAddr of [123, "x".repeat(501), "line1\nline2", "del\x7f"]) {
     assert.equal(collaboratorCatalogCreateRequest({ ...CREATE_BODY, address: badAddr }).ok, false);
@@ -377,6 +387,7 @@ test("request projections are strict; optional address and phone work cleanly", 
     display_name: "Nguyễn Văn CTV Mới",
     address: "99 Hai Phong",
     phone: "0988777666",
+    tax_type: null,
     reason: "Synthetic reason",
     idempotency_key: KEY,
   });
@@ -674,6 +685,7 @@ test("repository maps SQLSTATEs and calls the 5 canonical collaborator RPCs", as
       display_name: "Nguyễn Văn CTV",
       address: "25 Tran Hung Dao",
       phone: "0987654321",
+      tax_type: "TNCN",
       reason: null,
       idempotency_key: KEY,
     }),
@@ -691,6 +703,7 @@ test("repository maps SQLSTATEs and calls the 5 canonical collaborator RPCs", as
       p_idempotency_key: KEY,
       p_address: "25 Tran Hung Dao",
       p_phone: "0987654321",
+      p_tax_type: "TNCN",
     },
   ]);
 
@@ -717,6 +730,7 @@ test("repository maps SQLSTATEs and calls the 5 canonical collaborator RPCs", as
       p_idempotency_key: KEY,
       p_address: null,
       p_phone: null,
+      p_tax_type: null,
     },
   ]);
 

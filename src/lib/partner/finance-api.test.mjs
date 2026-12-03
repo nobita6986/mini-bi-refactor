@@ -397,12 +397,13 @@ test("2. Feature gate, auth lifecycle, role isolation, and initial-password Vend
       assert.deepEqual(await avail.json(), { ok: false, code: "ACTOR_NOT_AVAILABLE" });
     }
 
-    // CTV & internal staff -> 403 PARTNER_FORBIDDEN
-    for (const nonVendor of [makeCtvActor(), makeStaffActor()]) {
-      const forbidden = await handler(getReq(urlPath), "true", makeDeps({ actor: nonVendor }).deps);
-      assert.equal(forbidden.status, 403);
-      assert.deepEqual(await forbidden.json(), { ok: false, code: "PARTNER_FORBIDDEN" });
-    }
+    // CTV partner gets 200 OK on /api/partner/finance/**; internal staff stays 403 PARTNER_FORBIDDEN
+    const ctvDeps = makeDeps({ actor: makeCtvActor() });
+    const ctvOk = await handler(getReq(urlPath), "true", ctvDeps.deps);
+    assert.equal(ctvOk.status, 200);
+    const staffForbidden = await handler(getReq(urlPath), "true", makeDeps({ actor: makeStaffActor() }).deps);
+    assert.equal(staffForbidden.status, 403);
+    assert.deepEqual(await staffForbidden.json(), { ok: false, code: "PARTNER_FORBIDDEN" });
 
     // ACTIVE_MUST_CHANGE_PASSWORD Vendor -> 200 OK
     const { deps, calls } = makeDeps({ actor: makeVendorActor({ mustChangePassword: true }) });
@@ -449,7 +450,7 @@ test("3. Query parsers & handlers reject unknown, duplicate, and invalid paramet
   // Transactions query validation
   assert.deepEqual(
     parsePartnerFinanceTransactionsQuery(
-      new URL("https://app.example/api/partner/finance/transactions?month=2026-11&category=OFFSET&page=2&page_size=50"),
+      new URL("https://app.example/api/partner/finance/transactions?month=2026-11&category=OFFSET&due_status=overdue&page=2&page_size=50"),
     ),
     {
       ok: true,
@@ -457,11 +458,27 @@ test("3. Query parsers & handlers reject unknown, duplicate, and invalid paramet
         project_id: null,
         contract_type: "all",
         month: "2026-11",
+        period_id: null,
+        from_date: null,
+        to_date: null,
         category: "OFFSET",
+        due_status: "OVERDUE",
         page: 2,
         page_size: 50,
       },
     },
+  );
+  assert.equal(
+    parsePartnerFinanceTransactionsQuery(
+      new URL(`https://app.example/api/partner/finance/transactions?period_id=${UUID_TXN_1}`),
+    ).ok,
+    true,
+  );
+  assert.equal(
+    parsePartnerFinanceTransactionsQuery(
+      new URL("https://app.example/api/partner/finance/transactions?from_date=2026-11-01&to_date=2026-11-30"),
+    ).ok,
+    true,
   );
   for (const badTxn of [
     "https://app.example/api/partner/finance/transactions?extra=1",
@@ -470,6 +487,10 @@ test("3. Query parsers & handlers reject unknown, duplicate, and invalid paramet
     "https://app.example/api/partner/finance/transactions?month=1969-12",
     "https://app.example/api/partner/finance/transactions?month=3000-01",
     "https://app.example/api/partner/finance/transactions?category=UNKNOWN",
+    "https://app.example/api/partner/finance/transactions?due_status=LATE",
+    `https://app.example/api/partner/finance/transactions?period_id=${UUID_TXN_1}&month=2026-11`,
+    "https://app.example/api/partner/finance/transactions?from_date=2026-11-10&to_date=2026-11-01",
+    "https://app.example/api/partner/finance/transactions?from_date=2026-11-01",
     "https://app.example/api/partner/finance/transactions?page=0",
     "https://app.example/api/partner/finance/transactions?page=1001",
     "https://app.example/api/partner/finance/transactions?page_size=0",
@@ -495,7 +516,31 @@ test("3. Query parsers & handlers reject unknown, duplicate, and invalid paramet
     ),
     {
       ok: true,
-      value: { month: "2026-12", project_id: null, contract_type: "all" },
+      value: {
+        month: "2026-12",
+        period_id: null,
+        from_date: null,
+        to_date: null,
+        project_id: null,
+        contract_type: "all",
+      },
+    },
+  );
+  assert.deepEqual(
+    parsePartnerFinanceMonthlyQuery(
+      new URL(`https://app.example/api/partner/finance/monthly?period_id=${UUID_TXN_1}`),
+      new Date("2026-11-30T17:30:00Z"),
+    ),
+    {
+      ok: true,
+      value: {
+        month: null,
+        period_id: UUID_TXN_1,
+        from_date: null,
+        to_date: null,
+        project_id: null,
+        contract_type: "all",
+      },
     },
   );
   for (const badMonthly of [
@@ -525,6 +570,48 @@ test("4. Fail-closed output projections reject PII keys, invalid money strings, 
 
   const validMonthly = projectPartnerFinanceMonthlyReport(makeValidMonthlyReport());
   assert.equal(validMonthly?.totals.closing_payable_minor, "9007199254741000");
+
+  // Finance v2 additive payloads (CTV partner, periods, overdue, tax_type) pass while preserving mobile vendor/filters keys
+  const v2Overview = projectPartnerFinanceOverview(
+    makeValidOverview({
+      partner: { partner_kind: "COLLABORATOR", partner_id: "CTV_1", display_name: "CTV One", tax_type: "TNCN" },
+      summary: { ...makeValidOverview().summary, overdue_payable_minor: "500000", overdue_entry_count: 1 },
+      sub_ledgers: [{ ...makeValidOverview().sub_ledgers[0], overdue_payable_minor: "500000", overdue_entry_count: 1 }],
+      periods: [{ period_id: UUID_TXN_1, period_code: "2026-11", label: "Tháng 11/2026", start_date: "2026-11-01", end_date: "2026-11-30", status: "OPEN" }],
+    }),
+  );
+  assert.equal(v2Overview?.partner?.partner_kind, "COLLABORATOR");
+  assert.equal(v2Overview?.partner?.tax_type, "TNCN");
+  assert.equal(v2Overview?.periods?.[0].period_code, "2026-11");
+
+  const v2Txns = projectPartnerFinanceTransactions(
+    makeValidTransactions({
+      filters: { ...makeValidTransactions().filters, period_id: UUID_TXN_1, from_date: "2026-11-01", to_date: "2026-11-30", due_status: "OVERDUE" },
+      items: [{
+        ...makeValidTransactions().items[0],
+        due_date: "2026-11-20",
+        reference_document_no: "HD-001",
+        tax_type: "VAT",
+        remaining_payable_minor: "9007199254740995",
+        due_status: "OVERDUE",
+        overdue_days: 5,
+      }],
+    }),
+  );
+  assert.equal(v2Txns?.items[0].due_status, "OVERDUE");
+  assert.equal(v2Txns?.items[0].tax_type, "VAT");
+
+  const v2Monthly = projectPartnerFinanceMonthlyReport(
+    makeValidMonthlyReport({
+      partner: { partner_kind: "VENDOR", partner_id: "VND_A", display_name: "Vendor One", tax_type: "VAT" },
+      period: { period_id: UUID_TXN_1, period_code: "2026-11", label: "Tháng 11/2026", start_date: "2026-11-01", end_date: "2026-11-30", status: "CLOSED", month: null },
+      filters: { month: null, period_id: UUID_TXN_1, from_date: "2026-11-01", to_date: "2026-11-30", project_id: null, contract_type: "all" },
+      totals: { ...makeValidMonthlyReport().totals, overdue_payable_minor: "100", overdue_entry_count: 1 },
+      rows: [{ ...makeValidMonthlyReport().rows[0], overdue_payable_minor: "100", overdue_entry_count: 1 }],
+    }),
+  );
+  assert.equal(v2Monthly?.period?.status, "CLOSED");
+  assert.equal(v2Monthly?.totals.overdue_entry_count, 1);
 
   // Forbidden PII keys anywhere in payload -> rejected (null -> 503 PARTNER_UNAVAILABLE)
   for (const piiKey of [
@@ -612,4 +699,185 @@ test("5. Repository error classification maps SQLSTATE and domain errors fail-cl
     }),
     { ok: false, code: "PARTNER_UNAVAILABLE" },
   );
+});
+
+test("6. Partner portal as-of-date Dec payment & two-period cross-period reversal numeric parity with BI", async () => {
+  const DEC_PERIOD_ID = "11111111-1111-4111-8111-111111111111";
+  const JAN_PERIOD_ID = "22222222-2222-4222-8222-222222222222";
+  const actor = makeVendorActor();
+
+  const { deps } = makeDeps({
+    actor,
+    repoOverrides: {
+      getOverview: async () => ({
+        ok: true,
+        data: makeValidOverview({
+          summary: {
+            payable_minor: "5000000",
+            sub_ledger_advance_minor: "0",
+            shared_advance_balance_minor: "2500000",
+            shared_advance_movement_count: 1,
+            sub_ledger_count: 1,
+            has_any_ledger: true,
+            overdue_payable_minor: "4500000",
+            overdue_entry_count: 3,
+          },
+          sub_ledgers: [
+            {
+              ...makeValidOverview().sub_ledgers[0],
+              contract_type: "OFFICIAL",
+              current_balance_minor: "5000000",
+              payable_minor: "5000000",
+              overdue_payable_minor: "4500000",
+              overdue_entry_count: 3,
+            },
+          ],
+        }),
+      }),
+      listTransactions: async () => ({
+        ok: true,
+        data: makeValidTransactions({
+          filters: {
+            project_id: "prj_1",
+            contract_type: "OFFICIAL",
+            month: null,
+            period_id: DEC_PERIOD_ID,
+            from_date: "2026-12-01",
+            to_date: "2026-12-31",
+            category: "all",
+            due_status: null,
+          },
+          items: [
+            {
+              ...makeValidTransactions().items[0],
+              effective_date: "2026-12-15",
+              document_no: "PC-20261215-0001",
+              contract_type: "OFFICIAL",
+              transaction_type: "PAYMENT_RECORDED",
+              transaction_category: "PAYMENT",
+              amount_minor: "1800000",
+              balance_delta_minor: "-1800000",
+              balance_after_minor: "3200000",
+              is_reversed: false,
+              reversed_document_no: null,
+            },
+          ],
+        }),
+      }),
+      getMonthlyReport: async ({ period_id }) => {
+        const isJan = period_id === JAN_PERIOD_ID;
+        const openingPayable = isJan ? "3200000" : "0";
+        const obligations = isJan ? "1800000" : "5000000";
+        const paid = isJan ? "0" : "1800000";
+        const closing = isJan ? "5000000" : "3200000";
+        const overdue = isJan ? "4500000" : "1200000";
+        const overdueCount = isJan ? 3 : 1;
+        return {
+          ok: true,
+          data: makeValidMonthlyReport({
+            period: {
+              period_id: isJan ? JAN_PERIOD_ID : DEC_PERIOD_ID,
+              period_code: isJan ? "2027-01" : "2026-12",
+              label: isJan ? "Kỳ 01/2027" : "Kỳ 12/2026",
+              start_date: isJan ? "2027-01-01" : "2026-12-01",
+              end_date: isJan ? "2027-01-31" : "2026-12-31",
+              status: "OPEN",
+              month: isJan ? "2027-01" : "2026-12",
+            },
+            filters: {
+              month: null,
+              period_id: isJan ? JAN_PERIOD_ID : DEC_PERIOD_ID,
+              from_date: isJan ? "2027-01-01" : "2026-12-01",
+              to_date: isJan ? "2027-01-31" : "2026-12-31",
+              project_id: null,
+              contract_type: "all",
+            },
+            totals: {
+              sub_ledger_count: 1,
+              balance_before_month_payable_minor: openingPayable,
+              balance_before_month_advance_minor: "0",
+              opening_payable_in_month_minor: "0",
+              opening_advance_in_month_minor: "0",
+              opening_payable_minor: openingPayable,
+              opening_advance_minor: "0",
+              obligations_in_month_minor: obligations,
+              paid_in_month_minor: paid,
+              advanced_in_month_minor: "0",
+              advance_offset_in_month_minor: "0",
+              paid_and_advanced_in_month_minor: paid,
+              closing_payable_minor: closing,
+              closing_advance_minor: "0",
+              overdue_payable_minor: overdue,
+              overdue_entry_count: overdueCount,
+            },
+            rows: [
+              {
+                ...makeValidMonthlyReport().rows[0],
+                contract_type: "OFFICIAL",
+                balance_before_month_minor: openingPayable,
+                opening_payable_minor: openingPayable,
+                obligations_in_month_minor: obligations,
+                paid_in_month_minor: paid,
+                paid_and_advanced_in_month_minor: paid,
+                net_change_in_month_minor: String(Number(obligations) - Number(paid)),
+                closing_balance_minor: closing,
+                closing_payable_minor: closing,
+                current_balance_minor: closing,
+                overdue_payable_minor: overdue,
+                overdue_entry_count: overdueCount,
+              },
+            ],
+          }),
+        };
+      },
+    },
+  });
+
+  // Dec payment appears active (is_reversed: false) when querying Period 1 (Dec 2026)
+  const decTxnsRes = await handleGetPartnerFinanceTransactions(
+    getReq(`/api/partner/finance/transactions?period_id=${DEC_PERIOD_ID}&project_id=prj_1`),
+    "true",
+    deps,
+  );
+  assert.equal(decTxnsRes.status, 200);
+  const decTxnsBody = await decTxnsRes.json();
+  assert.equal(decTxnsBody.ok, true);
+  assert.equal(decTxnsBody.transactions.items[0].is_reversed, false);
+  assert.equal(decTxnsBody.transactions.items[0].reversed_document_no, null);
+  assert.equal(decTxnsBody.transactions.items[0].balance_after_minor, "3200000");
+
+  // Overview shared advance matches BI shared_advance_closing_minor ("2500000")
+  const ovRes = await handleGetPartnerFinanceOverview(getReq("/api/partner/finance"), "true", deps);
+  assert.equal(ovRes.status, 200);
+  const ovBody = await ovRes.json();
+  assert.equal(ovBody.ok, true);
+  assert.equal(ovBody.overview.summary.shared_advance_balance_minor, "2500000");
+  assert.equal(ovBody.overview.summary.payable_minor, "5000000");
+  assert.equal(ovBody.overview.summary.overdue_payable_minor, "4500000");
+
+  // Monthly reports in Dec & Jan satisfy opening + obligations - paid - offset === closing
+  for (const [periodId, expClosing, expOverdue] of [
+    [DEC_PERIOD_ID, "3200000", "1200000"],
+    [JAN_PERIOD_ID, "5000000", "4500000"],
+  ]) {
+    const repRes = await handleGetPartnerFinanceMonthlyReport(
+      getReq(`/api/partner/finance/monthly?period_id=${periodId}`),
+      "true",
+      deps,
+    );
+    assert.equal(repRes.status, 200);
+    const repBody = await repRes.json();
+    assert.equal(repBody.ok, true);
+    assert.equal(repBody.report.totals.closing_payable_minor, expClosing);
+    assert.equal(repBody.report.totals.overdue_payable_minor, expOverdue);
+    const row = repBody.report.rows[0];
+    assert.equal(
+      BigInt(row.opening_payable_minor) -
+        BigInt(row.opening_advance_minor) +
+        BigInt(row.obligations_in_month_minor) -
+        BigInt(row.paid_and_advanced_in_month_minor) -
+        BigInt(row.advance_offset_in_month_minor),
+      BigInt(row.closing_balance_minor),
+    );
+  }
 });

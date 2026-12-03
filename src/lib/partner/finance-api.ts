@@ -55,7 +55,7 @@ function parseRequestUrl(request: Request): URL | null {
   }
 }
 
-async function resolveVendorPortalActor(
+async function resolvePartnerFinanceActor(
   deps: Pick<PartnerFinanceApiDependencies, "resolveSession">,
 ): Promise<
   | { ok: true; actor: DirectEntryActor }
@@ -88,7 +88,12 @@ async function resolveVendorPortalActor(
   ) {
     return { ok: false, response: partnerFail("ACTOR_NOT_AVAILABLE", 403) };
   }
-  if (!actor.partner_account || actor.partner_account.partner_kind !== "VENDOR") {
+  if (
+    actor.worker_account ||
+    !actor.partner_account ||
+    (actor.partner_account.partner_kind !== "VENDOR" &&
+      actor.partner_account.partner_kind !== "COLLABORATOR")
+  ) {
     return { ok: false, response: partnerFail("PARTNER_FORBIDDEN", 403) };
   }
   return { ok: true, actor };
@@ -110,12 +115,12 @@ export async function handleGetPartnerFinanceOverview(
   const query = parsePartnerFinanceOverviewQuery(url);
   if (!query.ok) return partnerFail(query.code, query.status);
 
-  const vendor = await resolveVendorPortalActor(deps);
-  if (!vendor.ok) return vendor.response;
+  const partner = await resolvePartnerFinanceActor(deps);
+  if (!partner.ok) return partner.response;
 
   const outcome = await deps.repository.getOverview({
-    auth_subject: vendor.actor.auth_subject,
-    app_user_id: vendor.actor.app_user_id,
+    auth_subject: partner.actor.auth_subject,
+    app_user_id: partner.actor.app_user_id,
     project_id: query.value.project_id,
     contract_type: query.value.contract_type,
   });
@@ -139,16 +144,20 @@ export async function handleGetPartnerFinanceTransactions(
   const query = parsePartnerFinanceTransactionsQuery(url);
   if (!query.ok) return partnerFail(query.code, query.status);
 
-  const vendor = await resolveVendorPortalActor(deps);
-  if (!vendor.ok) return vendor.response;
+  const partner = await resolvePartnerFinanceActor(deps);
+  if (!partner.ok) return partner.response;
 
   const outcome = await deps.repository.listTransactions({
-    auth_subject: vendor.actor.auth_subject,
-    app_user_id: vendor.actor.app_user_id,
+    auth_subject: partner.actor.auth_subject,
+    app_user_id: partner.actor.app_user_id,
     project_id: query.value.project_id,
     contract_type: query.value.contract_type,
     month: query.value.month,
+    period_id: query.value.period_id,
+    from_date: query.value.from_date,
+    to_date: query.value.to_date,
     category: query.value.category,
+    due_status: query.value.due_status,
     page: query.value.page,
     page_size: query.value.page_size,
   });
@@ -172,13 +181,16 @@ export async function handleGetPartnerFinanceMonthlyReport(
   const query = parsePartnerFinanceMonthlyQuery(url);
   if (!query.ok) return partnerFail(query.code, query.status);
 
-  const vendor = await resolveVendorPortalActor(deps);
-  if (!vendor.ok) return vendor.response;
+  const partner = await resolvePartnerFinanceActor(deps);
+  if (!partner.ok) return partner.response;
 
   const outcome = await deps.repository.getMonthlyReport({
-    auth_subject: vendor.actor.auth_subject,
-    app_user_id: vendor.actor.app_user_id,
+    auth_subject: partner.actor.auth_subject,
+    app_user_id: partner.actor.app_user_id,
     month: query.value.month,
+    period_id: query.value.period_id,
+    from_date: query.value.from_date,
+    to_date: query.value.to_date,
     project_id: query.value.project_id,
     contract_type: query.value.contract_type,
   });

@@ -313,10 +313,10 @@ export const NAV_ENTRIES: ReadonlyArray<NavEntry> = [
     label: "Sổ công nợ",
     path: "/partner/finance",
     description:
-      "Theo dõi công nợ, tạm ứng, lịch sử giao dịch và báo cáo tài chính theo tháng của Vendor.",
+      "Theo dõi công nợ, tạm ứng, lịch sử giao dịch và báo cáo tài chính theo tháng của Vendor / CTV.",
     icon: Receipt,
     status: "current",
-    capability: "partner_vendor",
+    capability: "partner_portal",
     visibility: { desktop: true, mobile: true },
   },
   {
@@ -334,10 +334,10 @@ export const NAV_ENTRIES: ReadonlyArray<NavEntry> = [
   },
   {
     id: "finance",
-    label: "Công nợ Vendor",
+    label: "Công nợ đối tác",
     path: "/finance",
     description:
-      "Theo dõi công nợ, tạm ứng, sổ cái, đối soát và chứng từ tài chính Vendor theo quyền được máy chủ xác nhận.",
+      "Theo dõi công nợ, tạm ứng, sổ cái, đối soát và chứng từ tài chính đối tác theo quyền được máy chủ xác nhận.",
     icon: Receipt,
     status: "current",
     capability: "finance",

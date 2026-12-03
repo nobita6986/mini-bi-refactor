@@ -3,7 +3,7 @@ import "server-only";
 import { getDirectEntryActor } from "@/lib/auth/direct-entry-session";
 import { createDirectEntryActorRepository } from "@/lib/direct-entry/actor-context-repository";
 import { failJson } from "@/lib/http/direct-entry-api-guard";
-import { handlePostApplyOpeningBatch } from "@/lib/vendor-finance/vendor-finance-api";
+import { handlePostUpdatePartnerTaxType } from "@/lib/vendor-finance/vendor-finance-api";
 import { createVendorFinanceRepository } from "@/lib/vendor-finance/vendor-finance-repository";
 
 export const runtime = "nodejs";
@@ -14,12 +14,17 @@ const dependencies = {
   repository: createVendorFinanceRepository(),
 };
 
-export async function POST(request: Request): Promise<Response> {
+export async function POST(
+  request: Request,
+  context: { params: Promise<{ vendorId: string }> },
+): Promise<Response> {
   if (process.env.DIRECT_ENTRY_API_ENABLED !== "true") {
     return failJson("NOT_FOUND", 404);
   }
-  return handlePostApplyOpeningBatch(
+  const { vendorId } = await context.params;
+  return handlePostUpdatePartnerTaxType(
     request,
+    vendorId,
     process.env.DIRECT_ENTRY_API_ENABLED,
     dependencies,
   );

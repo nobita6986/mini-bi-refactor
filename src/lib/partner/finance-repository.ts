@@ -6,6 +6,7 @@ import {
   projectPartnerFinanceOverview,
   projectPartnerFinanceTransactions,
   type PartnerFinanceContractTypeFilter,
+  type PartnerFinanceDueStatus,
   type PartnerFinanceMonthlyReport,
   type PartnerFinanceOverview,
   type PartnerFinanceTransactionCategoryFilter,
@@ -30,14 +31,21 @@ export type PartnerFinanceRepository = {
     project_id: string | null;
     contract_type: PartnerFinanceContractTypeFilter;
     month: string | null;
+    period_id?: string | null;
+    from_date?: string | null;
+    to_date?: string | null;
     category: PartnerFinanceTransactionCategoryFilter;
+    due_status?: PartnerFinanceDueStatus | null;
     page: number;
     page_size: number;
   }): Promise<PartnerRepoOutcome<PartnerFinanceTransactionsPage>>;
   getMonthlyReport(input: {
     auth_subject: string;
     app_user_id: string;
-    month: string;
+    month: string | null;
+    period_id?: string | null;
+    from_date?: string | null;
+    to_date?: string | null;
     project_id: string | null;
     contract_type: PartnerFinanceContractTypeFilter;
   }): Promise<PartnerRepoOutcome<PartnerFinanceMonthlyReport>>;
@@ -64,12 +72,18 @@ export function classifyPartnerFinanceRpcError(error: {
   ) {
     return "PARTNER_FORBIDDEN";
   }
-  if (msg.includes("VENDOR_FINANCE_VENDOR_NOT_FOUND")) {
+  if (
+    msg.includes("VENDOR_FINANCE_VENDOR_NOT_FOUND") ||
+    msg.includes("PARTNER_VENDOR_NOT_FOUND") ||
+    msg.includes("FINANCE_PERIOD_NOT_FOUND")
+  ) {
     return "PARTNER_NOT_FOUND";
   }
   if (
+    msg.includes("PARTNER_INVALID") ||
     msg.includes("VENDOR_FINANCE_INVALID_") ||
     msg.includes("VENDOR_FINANCE_MONTH_") ||
+    msg.includes("VENDOR_FINANCE_DATE_INVALID") ||
     msg.includes("VENDOR_FINANCE_AMOUNT_")
   ) {
     return "PARTNER_INVALID";
@@ -132,6 +146,10 @@ export function createPartnerFinanceRepository(
           p_transaction_category: input.category,
           p_page: input.page,
           p_page_size: input.page_size,
+          p_period_id: input.period_id ?? null,
+          p_from_date: input.from_date ?? null,
+          p_to_date: input.to_date ?? null,
+          p_due_status: input.due_status ?? null,
         },
         projectPartnerFinanceTransactions,
       );
@@ -145,6 +163,9 @@ export function createPartnerFinanceRepository(
           p_month: input.month,
           p_project_id: input.project_id,
           p_contract_type: input.contract_type,
+          p_period_id: input.period_id ?? null,
+          p_from_date: input.from_date ?? null,
+          p_to_date: input.to_date ?? null,
         },
         projectPartnerFinanceMonthlyReport,
       );

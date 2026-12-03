@@ -28,6 +28,8 @@ import {
   hasRequiredAndOptionalKeys,
   projectOptionalPartnerAddress,
   projectOptionalPartnerPhone,
+  projectOptionalPartnerTaxType,
+  type PartnerTaxType,
 } from "./vendor-catalog-contract.ts";
 import { readBoundedJson } from "./write-api.ts";
 
@@ -210,6 +212,7 @@ export type CreateCollaboratorRequest = {
   display_name: string;
   address: string | null;
   phone: string | null;
+  tax_type: PartnerTaxType | null;
   reason: string | null;
   idempotency_key: string;
 };
@@ -223,7 +226,7 @@ export function collaboratorCatalogCreateRequest(
     !hasRequiredAndOptionalKeys(
       value,
       ["expected_version", "collaborator_id", "display_name", "idempotency_key"],
-      ["reason", "address", "phone"],
+      ["reason", "address", "phone", "tax_type"],
     )
   ) {
     return { ok: false, response: fail("COLLABORATOR_INVALID", 400) };
@@ -233,6 +236,7 @@ export function collaboratorCatalogCreateRequest(
   const display_name = text(value.display_name, COLLABORATOR_NAME_MAX);
   const address = projectOptionalPartnerAddress(value.address);
   const phone = projectOptionalPartnerPhone(value.phone);
+  const tax_type = projectOptionalPartnerTaxType(value.tax_type);
   const reason = projectOptionalActionReason(value.reason, COLLABORATOR_REASON_MAX);
   const idempotency_key = uuid(value.idempotency_key);
   if (
@@ -241,6 +245,7 @@ export function collaboratorCatalogCreateRequest(
     !display_name ||
     !address.ok ||
     !phone.ok ||
+    !tax_type.ok ||
     !reason.ok ||
     !idempotency_key
   ) {
@@ -254,6 +259,7 @@ export function collaboratorCatalogCreateRequest(
       display_name,
       address: address.value,
       phone: phone.value,
+      tax_type: tax_type.value,
       reason: reason.value,
       idempotency_key,
     },
@@ -265,6 +271,7 @@ export type UpdateCollaboratorRequest = {
   display_name: string;
   address: string | null;
   phone: string | null;
+  tax_type: PartnerTaxType | null;
   reason: string | null;
   idempotency_key: string;
 };
@@ -278,7 +285,7 @@ export function collaboratorCatalogUpdateRequest(
     !hasRequiredAndOptionalKeys(
       value,
       ["expected_version", "display_name", "idempotency_key"],
-      ["reason", "address", "phone"],
+      ["reason", "address", "phone", "tax_type"],
     )
   ) {
     return { ok: false, response: fail("COLLABORATOR_INVALID", 400) };
@@ -287,6 +294,7 @@ export function collaboratorCatalogUpdateRequest(
   const display_name = text(value.display_name, COLLABORATOR_NAME_MAX);
   const address = projectOptionalPartnerAddress(value.address);
   const phone = projectOptionalPartnerPhone(value.phone);
+  const tax_type = projectOptionalPartnerTaxType(value.tax_type);
   const reason = projectOptionalActionReason(value.reason, COLLABORATOR_REASON_MAX);
   const idempotency_key = uuid(value.idempotency_key);
   if (
@@ -295,6 +303,7 @@ export function collaboratorCatalogUpdateRequest(
     !display_name ||
     !address.ok ||
     !phone.ok ||
+    !tax_type.ok ||
     !reason.ok ||
     !idempotency_key
   ) {
@@ -307,6 +316,7 @@ export function collaboratorCatalogUpdateRequest(
       display_name,
       address: address.value,
       phone: phone.value,
+      tax_type: tax_type.value,
       reason: reason.value,
       idempotency_key,
     },

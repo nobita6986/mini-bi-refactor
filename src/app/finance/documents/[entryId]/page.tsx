@@ -8,7 +8,7 @@ import { renderVendorFinancePageGate } from "../../_lib/finance-page-gate";
 export const dynamic = "force-dynamic";
 
 export const metadata = {
-  title: "Chứng từ tài chính Vendor — Hệ thống báo cáo HRP",
+  title: "Chứng từ tài chính Vendor / CTV — Hệ thống báo cáo HRP",
 };
 
 function normalizeSafeEntryId(raw: string): string | null {
@@ -22,23 +22,31 @@ function normalizeSafeEntryId(raw: string): string | null {
 
 export default async function FinanceDocumentPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ entryId: string }>;
+  searchParams?: Promise<{ partner_kind?: string }>;
 }) {
   return renderVendorFinancePageGate({
     requiredMode: "view",
     resolveNextPath: async () => {
       const { entryId } = await params;
+      const resolvedSearch = searchParams ? await searchParams : undefined;
       const safeId = normalizeSafeEntryId(entryId);
-      return safeId ? `/finance/documents/${encodeURIComponent(safeId)}` : "/finance/vendors";
+      const pk =
+        resolvedSearch?.partner_kind === "COLLABORATOR" ? "?partner_kind=COLLABORATOR" : "";
+      return safeId ? `/finance/documents/${encodeURIComponent(safeId)}${pk}` : "/finance/vendors";
     },
     render: async () => {
       const { entryId } = await params;
+      const resolvedSearch = searchParams ? await searchParams : undefined;
       const safeId = normalizeSafeEntryId(entryId);
       if (!safeId) {
         notFound();
       }
-      return <VendorFinanceDocumentView entryId={safeId} />;
+      const partnerKind =
+        resolvedSearch?.partner_kind === "COLLABORATOR" ? "COLLABORATOR" : "VENDOR";
+      return <VendorFinanceDocumentView entryId={safeId} partnerKind={partnerKind} />;
     },
   });
 }

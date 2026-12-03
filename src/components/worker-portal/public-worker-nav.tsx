@@ -117,6 +117,12 @@ export function getPublicPortalAccountMenuLinks({
       { href: "/worker/account", label: "Tài khoản", icon: KeyRound },
     ];
   }
+  if (partner?.partnerKind === "COLLABORATOR") {
+    return [
+      { href: "/partner/finance", label: "Sổ công nợ", icon: Receipt },
+      { href: "/partner/profile", label: "Hồ sơ & Đổi mật khẩu", icon: UserCheck },
+    ];
+  }
   if (partner) {
     return [{ href: "/partner/profile", label: "Hồ sơ & Đổi mật khẩu", icon: UserCheck }];
   }
@@ -153,6 +159,9 @@ export function getPublicPortalWorkLinks({
       { href: "/partner/workers", label: "Danh sách NLĐ", icon: Users },
       { href: "/partner/finance", label: "Sổ công nợ", icon: Receipt },
     ];
+  }
+  if (partner?.partnerKind === "COLLABORATOR") {
+    return [{ href: "/partner/finance", label: "Sổ công nợ", icon: Receipt }];
   }
   return [];
 }

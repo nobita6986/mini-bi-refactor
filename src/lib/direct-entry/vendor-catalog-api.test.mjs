@@ -122,6 +122,14 @@ test("the contract accepts exactly the reviewed projection shapes", () => {
   const legacy = { ...ITEM, address: null, phone: null, recruiter_id: null, partner_account: null };
   assert.deepEqual(vendorCatalogItem(legacy), legacy);
 
+  // Finance v2 projections include nullable tax_type ("VAT" | "TNCN" | null) while failing closed on invalid values.
+  const withVatTax = { ...ITEM, tax_type: "VAT" };
+  assert.deepEqual(vendorCatalogItem(withVatTax), withVatTax);
+  assert.deepEqual(vendorCatalogMutation({ ...MUTATION, tax_type: "TNCN" }), { ...MUTATION, tax_type: "TNCN" });
+  assert.deepEqual(vendorCatalogCreateResult({ ...CREATE, tax_type: null }), { ...CREATE, tax_type: null });
+  assert.equal(vendorCatalogItem({ ...ITEM, tax_type: "CIT" }), null);
+  assert.equal(vendorCatalogMutation({ ...MUTATION, tax_type: 123 }), null);
+
   // Fail closed on missing/extra keys or malformed address/phone/partner_account.
   assert.equal(vendorCatalogItem({ ...ITEM, extra: 1 }), null);
   const withoutName = { ...ITEM };
@@ -213,6 +221,7 @@ test("request projections are strict; optional address and phone normalize clean
     valid_from: "2024-01-01",
     address: null,
     phone: null,
+    tax_type: null,
     reason: "Synthetic reason",
     idempotency_key: KEY,
   });
@@ -221,10 +230,15 @@ test("request projections are strict; optional address and phone normalize clean
     ...CREATE_BODY,
     address: "  123 Le Loi, Da Nang  ",
     phone: "  (028) 3822-1234 ",
+    tax_type: "VAT",
   });
   assert.equal(createWithContact.ok, true);
   assert.equal(createWithContact.ok && createWithContact.value.address, "123 Le Loi, Da Nang");
   assert.equal(createWithContact.ok && createWithContact.value.phone, "(028) 3822-1234");
+  assert.equal(createWithContact.ok && createWithContact.value.tax_type, "VAT");
+  assert.equal(vendorCatalogCreateRequest({ ...CREATE_BODY, tax_type: "CIT" }).ok, false);
+  assert.equal(vendorCatalogUpdateRequest({ ...UPDATE_BODY, tax_type: "TNCN" }).ok, true);
+  assert.equal(vendorCatalogUpdateRequest({ ...UPDATE_BODY, tax_type: "INVALID" }).ok, false);
 
   for (const blank of [null, "", "   "]) {
     const parsed = vendorCatalogCreateRequest({ ...CREATE_BODY, address: blank, phone: blank });
@@ -280,6 +294,7 @@ test("request projections are strict; optional address and phone normalize clean
     display_name: "Synthetic Vendor",
     address: "456 Hai Ba Trung",
     phone: "0909.888.777",
+    tax_type: null,
     reason: "Synthetic reason",
     idempotency_key: KEY,
   });
@@ -477,13 +492,13 @@ test("repository maps SQLSTATE to sanitized kinds and calls the canonical RPCs",
 
   assert.deepEqual(await repository.createVendor({ ...ACTOR, expected_version: 0,
     vendor_id: VENDOR, display_name: "Synthetic Vendor", valid_from: "2024-01-01",
-    address: "123 Nguyen Trai, Q.1", phone: "+84 901 234 567",
+    address: "123 Nguyen Trai, Q.1", phone: "+84 901 234 567", tax_type: "VAT",
     reason: "Synthetic reason", idempotency_key: KEY }), { ok: true, data: CREATE });
   assert.deepEqual(calls[2], ["direct_entry_create_vendor",
     { p_auth_subject: ACTOR.auth_subject, p_app_user_id: ACTOR.app_user_id, p_expected_version: 0,
       p_vendor_id: VENDOR, p_display_name: "Synthetic Vendor", p_valid_from: "2024-01-01",
       p_reason: "Synthetic reason", p_idempotency_key: KEY,
-      p_address: "123 Nguyen Trai, Q.1", p_phone: "+84 901 234 567" }]);
+      p_address: "123 Nguyen Trai, Q.1", p_phone: "+84 901 234 567", p_tax_type: "VAT" }]);
 
   assert.deepEqual(await repository.updateVendor({ ...ACTOR, vendor_id: VENDOR,
     expected_version: 2, display_name: "Synthetic Vendor Renamed", reason: "Synthetic reason",
@@ -492,7 +507,7 @@ test("repository maps SQLSTATE to sanitized kinds and calls the canonical RPCs",
     { p_auth_subject: ACTOR.auth_subject, p_app_user_id: ACTOR.app_user_id, p_vendor_id: VENDOR,
       p_expected_version: 2, p_display_name: "Synthetic Vendor Renamed",
       p_reason: "Synthetic reason", p_idempotency_key: KEY,
-      p_address: null, p_phone: null }]);
+      p_address: null, p_phone: null, p_tax_type: null }]);
   assert.equal(Object.keys(calls[3][1]).some((key) => key.includes("active")), false,
     "the generic update sends no active field");
   assert.equal(Object.keys(calls[3][1]).some((key) => key.includes("valid_from")), false,

@@ -652,6 +652,10 @@ describe("Worker Portal route guards & PII/secret safety invariants", () => {
     assert.match(navMenuSrc, /href: "\/partner\/workers"/);
     assert.match(navMenuSrc, /href: "\/partner\/finance"/);
     assert.match(navMenuSrc, /href: "\/partner\/profile"/);
+    assert.match(
+      navMenuSrc,
+      /partner\?\.partnerKind === "COLLABORATOR"[\s\S]*?href:\s*"\/partner\/finance",\s*label:\s*"Sổ công nợ"/,
+    );
     assert.match(navMenuSrc, /"Vendor"/);
     assert.match(navMenuSrc, /"Cộng tác viên"/);
     assert.match(navMenuSrc, /router\?\.replace\("\/viec-lam"\)/);
@@ -666,6 +670,16 @@ describe("Worker Portal route guards & PII/secret safety invariants", () => {
         partner: { displayName: "Công ty Vendor ABC", partnerKind: "VENDOR" },
       }).map((item) => ({ href: item.href, label: item.label })),
       [{ href: "/partner/profile", label: "Hồ sơ & Đổi mật khẩu" }],
+    );
+    assert.deepEqual(
+      getPublicPortalAccountMenuLinks({
+        worker: null,
+        partner: { displayName: "CTV Minh", partnerKind: "COLLABORATOR" },
+      }).map((item) => ({ href: item.href, label: item.label })),
+      [
+        { href: "/partner/finance", label: "Sổ công nợ" },
+        { href: "/partner/profile", label: "Hồ sơ & Đổi mật khẩu" },
+      ],
     );
     assert.deepEqual(
       getPublicPortalWorkLinks({
@@ -720,8 +734,8 @@ describe("Worker Portal route guards & PII/secret safety invariants", () => {
         worker: null,
         partner: { displayName: "CTV Minh", partnerKind: "COLLABORATOR" },
         showWorkMenu: true,
-      }),
-      [],
+      }).map((item) => ({ href: item.href, label: item.label })),
+      [{ href: "/partner/finance", label: "Sổ công nợ" }],
     );
     assert.deepEqual(
       getPublicPortalWorkLinks({

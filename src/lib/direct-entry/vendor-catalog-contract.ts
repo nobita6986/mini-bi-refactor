@@ -29,6 +29,8 @@ export const PARTNER_ACCOUNT_STATES = [
 ] as const;
 
 export type PartnerKind = "VENDOR" | "COLLABORATOR";
+export const PARTNER_TAX_TYPES = ["VAT", "TNCN"] as const;
+export type PartnerTaxType = (typeof PARTNER_TAX_TYPES)[number];
 export type PartnerAccountState = (typeof PARTNER_ACCOUNT_STATES)[number];
 
 export type PartnerAccountSummary = {
@@ -54,6 +56,7 @@ export type AdminVendor = {
   display_name: string;
   address: string | null;
   phone: string | null;
+  tax_type?: PartnerTaxType | null;
   active: boolean;
   version: number;
   revision_count: number;
@@ -71,12 +74,13 @@ export type AdminVendorList = {
   vendors: readonly AdminVendor[];
 };
 
-/** update + set_active (9 key). */
+/** update + set_active (9 key; v2 update them optional tax_type). */
 export type AdminVendorMutation = {
   vendor_id: string;
   display_name: string;
   address: string | null;
   phone: string | null;
+  tax_type?: PartnerTaxType | null;
   active: boolean;
   version: number;
   revision_id: string;
@@ -84,10 +88,13 @@ export type AdminVendorMutation = {
   partner_account: PartnerAccountSummary | null;
 };
 
-/** create tra them created: true (10 key). */
+/** create tra them created: true (10/11 key). */
 export type AdminVendorCreateResult = AdminVendorMutation & { created: true };
 
 export type OptionalPartnerField = { ok: true; value: string | null } | { ok: false };
+export type OptionalPartnerTaxTypeField =
+  | { ok: true; value: PartnerTaxType | null }
+  | { ok: false };
 
 export type PartnerCatalogErrorKind =
   | "conflict"
@@ -218,6 +225,28 @@ export function projectedNullablePhone(value: unknown): string | null | undefine
     return undefined;
   }
   return value;
+}
+
+export function projectOptionalPartnerTaxType(value: unknown): OptionalPartnerTaxTypeField {
+  if (value === undefined || value === null) return { ok: true, value: null };
+  if (typeof value !== "string") return { ok: false };
+  const trimmed = value.trim();
+  if (trimmed === "") return { ok: true, value: null };
+  if (trimmed === "VAT" || trimmed === "TNCN") return { ok: true, value: trimmed };
+  return { ok: false };
+}
+
+export function normalizeOptionalPartnerTaxTypeValue(
+  value: string | null | undefined,
+): PartnerTaxType | null {
+  const projected = projectOptionalPartnerTaxType(value);
+  return projected.ok ? projected.value : null;
+}
+
+export function projectedNullableTaxType(value: unknown): PartnerTaxType | null | undefined {
+  if (value === null) return null;
+  if (value === "VAT" || value === "TNCN") return value;
+  return undefined;
 }
 
 const PARTNER_ACCOUNT_SUMMARY_KEYS = [
@@ -392,13 +421,15 @@ const MUTATION_KEYS = [
 ] as const;
 const CREATE_KEYS = [...MUTATION_KEYS, "created"] as const;
 
-/** Vendor row 9 key (list item + get). */
+/** Vendor row (list item + get): 9 legacy keys + optional tax_type (v2). */
 export function vendorCatalogItem(value: unknown): AdminVendor | null {
-  if (!isRecord(value) || !exactKeys(value, ITEM_KEYS)) return null;
+  if (!isRecord(value) || !hasRequiredAndOptionalKeys(value, ITEM_KEYS, ["tax_type"])) return null;
   const vendor_id = str(value.vendor_id);
   const display_name = str(value.display_name);
   const address = projectedNullableAddress(value.address);
   const phone = projectedNullablePhone(value.phone);
+  const hasTaxType = Object.prototype.hasOwnProperty.call(value, "tax_type");
+  const tax_type = hasTaxType ? projectedNullableTaxType(value.tax_type) : null;
   const active = bool(value.active);
   const version = int(value.version);
   const revision_count = int(value.revision_count);
@@ -412,6 +443,7 @@ export function vendorCatalogItem(value: unknown): AdminVendor | null {
     display_name === null ||
     address === undefined ||
     phone === undefined ||
+    tax_type === undefined ||
     active === null ||
     version === null ||
     revision_count === null ||
@@ -425,6 +457,7 @@ export function vendorCatalogItem(value: unknown): AdminVendor | null {
     display_name,
     address,
     phone,
+    ...(hasTaxType ? { tax_type } : {}),
     active,
     version,
     revision_count,
@@ -467,6 +500,8 @@ function mutationFields(value: Record<string, unknown>): AdminVendorMutation | n
   const display_name = str(value.display_name);
   const address = projectedNullableAddress(value.address);
   const phone = projectedNullablePhone(value.phone);
+  const hasTaxType = Object.prototype.hasOwnProperty.call(value, "tax_type");
+  const tax_type = hasTaxType ? projectedNullableTaxType(value.tax_type) : null;
   const active = bool(value.active);
   const version = int(value.version);
   const revision_id = str(value.revision_id);
@@ -480,6 +515,7 @@ function mutationFields(value: Record<string, unknown>): AdminVendorMutation | n
     display_name === null ||
     address === undefined ||
     phone === undefined ||
+    tax_type === undefined ||
     active === null ||
     version === null ||
     revision_id === null ||
@@ -493,6 +529,7 @@ function mutationFields(value: Record<string, unknown>): AdminVendorMutation | n
     display_name,
     address,
     phone,
+    ...(hasTaxType ? { tax_type } : {}),
     active,
     version,
     revision_id,
@@ -501,15 +538,19 @@ function mutationFields(value: Record<string, unknown>): AdminVendorMutation | n
   };
 }
 
-/** update/set_active (9 key). */
+/** update/set_active (9 legacy keys + optional tax_type from v2 update). */
 export function vendorCatalogMutation(value: unknown): AdminVendorMutation | null {
-  if (!isRecord(value) || !exactKeys(value, MUTATION_KEYS)) return null;
+  if (!isRecord(value) || !hasRequiredAndOptionalKeys(value, MUTATION_KEYS, ["tax_type"])) {
+    return null;
+  }
   return mutationFields(value);
 }
 
-/** create (10 key, created phai dung bang true). */
+/** create (10/11 key, created phai dung bang true). */
 export function vendorCatalogCreateResult(value: unknown): AdminVendorCreateResult | null {
-  if (!isRecord(value) || !exactKeys(value, CREATE_KEYS)) return null;
+  if (!isRecord(value) || !hasRequiredAndOptionalKeys(value, CREATE_KEYS, ["tax_type"])) {
+    return null;
+  }
   const base = mutationFields(value);
   if (!base || value.created !== true) return null;
   return { ...base, created: true };

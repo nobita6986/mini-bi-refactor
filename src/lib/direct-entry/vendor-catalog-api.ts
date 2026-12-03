@@ -26,6 +26,8 @@ import {
   hasRequiredAndOptionalKeys,
   projectOptionalPartnerAddress,
   projectOptionalPartnerPhone,
+  projectOptionalPartnerTaxType,
+  type PartnerTaxType,
 } from "./vendor-catalog-contract.ts";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -210,6 +212,7 @@ export type CreateVendorRequest = {
   valid_from: string;
   address: string | null;
   phone: string | null;
+  tax_type: PartnerTaxType | null;
   reason: string | null;
   idempotency_key: string;
 };
@@ -220,7 +223,7 @@ export function vendorCatalogCreateRequest(body: unknown): Parsed<CreateVendorRe
     !hasRequiredAndOptionalKeys(
       value,
       ["expected_version", "vendor_id", "display_name", "valid_from", "idempotency_key"],
-      ["reason", "address", "phone"],
+      ["reason", "address", "phone", "tax_type"],
     )
   ) {
     return { ok: false, response: fail("VENDOR_INVALID", 400) };
@@ -231,6 +234,7 @@ export function vendorCatalogCreateRequest(body: unknown): Parsed<CreateVendorRe
   const valid_from = isoDate(value.valid_from);
   const address = projectOptionalPartnerAddress(value.address);
   const phone = projectOptionalPartnerPhone(value.phone);
+  const tax_type = projectOptionalPartnerTaxType(value.tax_type);
   const reason = projectOptionalActionReason(value.reason, REASON_MAX);
   const idempotency_key = uuid(value.idempotency_key);
   // create mo mot aggregate moi: expected_version phai dung bang 0.
@@ -241,6 +245,7 @@ export function vendorCatalogCreateRequest(body: unknown): Parsed<CreateVendorRe
     !valid_from ||
     !address.ok ||
     !phone.ok ||
+    !tax_type.ok ||
     !reason.ok ||
     !idempotency_key
   ) {
@@ -255,18 +260,20 @@ export function vendorCatalogCreateRequest(body: unknown): Parsed<CreateVendorRe
       valid_from,
       address: address.value,
       phone: phone.value,
+      tax_type: tax_type.value,
       reason: reason.value,
       idempotency_key,
     },
   };
 }
 
-/** PATCH nhan display_name + optional address/phone: vendor_id la identity bat bien va active co mutation rieng. */
+/** PATCH nhan display_name + optional address/phone/tax_type: vendor_id la identity bat bien va active co mutation rieng. */
 export type UpdateVendorRequest = {
   expected_version: number;
   display_name: string;
   address: string | null;
   phone: string | null;
+  tax_type: PartnerTaxType | null;
   reason: string | null;
   idempotency_key: string;
 };
@@ -277,7 +284,7 @@ export function vendorCatalogUpdateRequest(body: unknown): Parsed<UpdateVendorRe
     !hasRequiredAndOptionalKeys(
       value,
       ["expected_version", "display_name", "idempotency_key"],
-      ["reason", "address", "phone"],
+      ["reason", "address", "phone", "tax_type"],
     )
   ) {
     return { ok: false, response: fail("VENDOR_INVALID", 400) };
@@ -286,6 +293,7 @@ export function vendorCatalogUpdateRequest(body: unknown): Parsed<UpdateVendorRe
   const display_name = text(value.display_name, NAME_MAX);
   const address = projectOptionalPartnerAddress(value.address);
   const phone = projectOptionalPartnerPhone(value.phone);
+  const tax_type = projectOptionalPartnerTaxType(value.tax_type);
   const reason = projectOptionalActionReason(value.reason, REASON_MAX);
   const idempotency_key = uuid(value.idempotency_key);
   if (
@@ -294,6 +302,7 @@ export function vendorCatalogUpdateRequest(body: unknown): Parsed<UpdateVendorRe
     !display_name ||
     !address.ok ||
     !phone.ok ||
+    !tax_type.ok ||
     !reason.ok ||
     !idempotency_key
   ) {
@@ -306,6 +315,7 @@ export function vendorCatalogUpdateRequest(body: unknown): Parsed<UpdateVendorRe
       display_name,
       address: address.value,
       phone: phone.value,
+      tax_type: tax_type.value,
       reason: reason.value,
       idempotency_key,
     },

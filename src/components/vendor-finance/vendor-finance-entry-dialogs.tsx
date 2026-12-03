@@ -15,6 +15,7 @@ import type {
   VendorFinanceContextProjectOption,
   VendorFinanceDetailSubLedger,
   VendorFinanceEntryProjection,
+  VendorFinancePartnerKind,
   VendorFinanceReconciliationProjection,
   VendorFinanceSharedAdvanceMovementProjection,
 } from "@/lib/vendor-finance/vendor-finance-contract";
@@ -49,9 +50,11 @@ import {
   ENTRY_TYPE_DIRECTION_HINTS_VI,
   ENTRY_TYPE_LABELS_VI,
   formatFileSizeVi,
+  formatPartnerKindLabelVi,
   formatSignedVndDelta,
   formatVietnamDateLabel,
   formatVndMinor,
+  isDebtIncreasingEntryType,
   normalizePositiveVndInput,
   normalizeSignedVndInput,
   parseApplySharedAdvanceOffsetEnvelope,
@@ -69,6 +72,7 @@ import {
   unlockRecordEntryDialogAfterLedgerReconciliation,
   uploadEvidenceForCommittedTarget,
   validateEvidenceFilePreflight,
+  validateUiOptionalDueDate,
   VFIN_UI_CLASSIFIED_CONTRACT_TYPES,
   VFIN_UI_MAX_REASON_LENGTH,
   VFIN_UI_REDACTED_FIELD_LABEL_VI,
@@ -85,6 +89,7 @@ export function RecordVendorEntryDialog({
   open,
   onOpenChange,
   vendorId,
+  partnerKind = "VENDOR",
   vendorDisplayName,
   vendorActive,
   recordableProjects,
@@ -101,6 +106,7 @@ export function RecordVendorEntryDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
   vendorId: string;
+  partnerKind?: VendorFinancePartnerKind;
   vendorDisplayName: string;
   vendorActive: boolean;
   recordableProjects: readonly VendorFinanceContextProjectOption[];
@@ -114,6 +120,7 @@ export function RecordVendorEntryDialog({
   initialEntryType?: DialogRecordVendorFinanceEntryType;
   onDataChanged: () => void;
 }) {
+  const partnerLabel = formatPartnerKindLabelVi(partnerKind);
   const descriptionId = useId();
   const projectSelectId = useId();
   const contractTypeSelectId = useId();
@@ -121,6 +128,8 @@ export function RecordVendorEntryDialog({
   const amountInputId = useId();
   const offsetAmountInputId = useId();
   const dateInputId = useId();
+  const dueDateInputId = useId();
+  const refDocInputId = useId();
   const reasonInputId = useId();
   const fileInputId = useId();
   const notify = useNotify();
@@ -167,6 +176,8 @@ export function RecordVendorEntryDialog({
   const [amountInput, setAmountInput] = useState("");
   const [offsetAmountInput, setOffsetAmountInput] = useState("");
   const [effectiveDate, setEffectiveDate] = useState(defaultDate);
+  const [dueDate, setDueDate] = useState("");
+  const [referenceDocumentNo, setReferenceDocumentNo] = useState("");
   const [reason, setReason] = useState("");
   const [idempotencyKey, setIdempotencyKey] = useState(() => createClientIdempotencyKey());
   const [ambiguousRetryLocked, setAmbiguousRetryLocked] = useState(false);
@@ -229,6 +240,9 @@ export function RecordVendorEntryDialog({
     if (nextState.ambiguous_retry_locked) {
       return;
     }
+    if (patch.entry_type && !isDebtIncreasingEntryType(patch.entry_type)) {
+      setDueDate("");
+    }
     syncDraftState(nextState);
     setErrorMsg(null);
   };
@@ -240,6 +254,8 @@ export function RecordVendorEntryDialog({
     setAmountInput("");
     setOffsetAmountInput("");
     setEffectiveDate(defaultDate);
+    setDueDate("");
+    setReferenceDocumentNo("");
     setReason("");
     setIdempotencyKey(createClientIdempotencyKey());
     setAmbiguousRetryLocked(false);
@@ -263,6 +279,7 @@ export function RecordVendorEntryDialog({
     setErrorMsg(null);
     const res = await reloadLedgerForAmbiguousRetryVerification({
       vendor_id: vendorId,
+      partner_kind: partnerKind,
       project_id: projectId,
       contract_type: contractType,
       active_accountant_ref: selectedProject?.active_accountant_ref ?? null,
@@ -292,6 +309,8 @@ export function RecordVendorEntryDialog({
       return;
     }
     syncDraftState(unlockDecision.next_state);
+    setDueDate("");
+    setReferenceDocumentNo("");
     setReconciledLedgerSnapshot(null);
     setEvidenceFile(null);
     setErrorMsg(null);
@@ -423,11 +442,14 @@ export function RecordVendorEntryDialog({
       }
 
       const built = buildRecordEntryRequest({
+        partner_kind: partnerKind,
         project_id: projectId,
         contract_type: contractType,
         entry_type: entryType,
         amount_input: amountInput,
         effective_date: effectiveDate,
+        due_date: isDebtIncreasingEntryType(entryType) ? dueDate : null,
+        reference_document_no: referenceDocumentNo,
         reason,
         idempotency_key: idempotencyKey,
         allowed_entry_types: effectiveNormalAllowedEntryTypes,
@@ -562,11 +584,13 @@ export function RecordVendorEntryDialog({
       }
 
       const built = buildRecordEntryRequest({
+        partner_kind: partnerKind,
         project_id: projectId,
         contract_type: contractType,
         entry_type: "PAYMENT_RECORDED",
         amount_input: amountInput,
         effective_date: effectiveDate,
+        reference_document_no: referenceDocumentNo,
         reason,
         idempotency_key: idempotencyKey,
         allowed_entry_types: effectiveNormalAllowedEntryTypes,
@@ -681,10 +705,12 @@ export function RecordVendorEntryDialog({
     // Case 2: Only Khấu trừ ứng entered -> ADVANCE_OFFSET_RECORDED + PROJECT_OFFSET_APPLIED
     if (!hasPayment && hasOffset) {
       const built = buildApplySharedAdvanceOffsetRequest({
+        partner_kind: partnerKind,
         project_id: projectId,
         contract_type: contractType,
         amount_input: offsetAmountInput,
         effective_date: effectiveDate,
+        reference_document_no: referenceDocumentNo,
         reason,
         idempotency_key: idempotencyKey,
         available_shared_advance_minor: preflightSharedAdvanceMinor,
@@ -778,11 +804,13 @@ export function RecordVendorEntryDialog({
     }
 
     const built = buildRecordPaymentWithOffsetRequest({
+      partner_kind: partnerKind,
       project_id: projectId,
       contract_type: contractType,
       payment_amount_input: amountInput,
       offset_amount_input: offsetAmountInput,
       effective_date: effectiveDate,
+      reference_document_no: referenceDocumentNo,
       reason,
       idempotency_key: idempotencyKey,
       available_shared_advance_minor: preflightSharedAdvanceMinor,
@@ -942,7 +970,7 @@ export function RecordVendorEntryDialog({
       title={
         committedEntry
           ? `Bút toán ${committedEntry.document_no}${committedOffsetEntry ? ` & ${committedOffsetEntry.document_no}` : ""} đã lưu — Hoàn tất ảnh bằng chứng`
-          : `Ghi nhận khoản tiền — ${vendorDisplayName}`
+          : `Ghi nhận khoản tiền (${partnerLabel}) — ${vendorDisplayName}`
       }
       description={
         committedEntry
@@ -1255,6 +1283,15 @@ export function RecordVendorEntryDialog({
                   {directionHint.description}
                 </p>
               ) : null}
+              {entryType === "ADJUSTMENT_INCREASE" || entryType === "ADJUSTMENT_DECREASE" ? (
+                <p
+                  data-testid="vfin-adjustment-opening-note"
+                  className="text-xs text-primary"
+                >
+                  Lưu ý: Dùng <strong>Điều chỉnh tăng / Điều chỉnh giảm</strong> để nhập hoặc hiệu
+                  chỉnh số dư đầu kỳ cho sổ dự án (ghi rõ diễn giải &ldquo;Số dư đầu kỳ&rdquo; nếu cần).
+                </p>
+              ) : null}
             </div>
           </div>
 
@@ -1368,7 +1405,7 @@ export function RecordVendorEntryDialog({
                 </p>
                 <div className="space-y-1.5">
                   <label htmlFor={dateInputId} className="block text-sm font-medium text-foreground">
-                    Ngày hiệu lực <span className="text-rose-600">*</span>
+                    Ngày hạch toán <span className="text-rose-600">*</span>
                   </label>
                   <input
                     id={dateInputId}
@@ -1422,7 +1459,7 @@ export function RecordVendorEntryDialog({
 
               <div className="space-y-1.5">
                 <label htmlFor={dateInputId} className="block text-sm font-medium text-foreground">
-                  Ngày hiệu lực <span className="text-rose-600">*</span>
+                  Ngày hạch toán <span className="text-rose-600">*</span>
                 </label>
                 <input
                   id={dateInputId}
@@ -1437,6 +1474,66 @@ export function RecordVendorEntryDialog({
               </div>
             </div>
           )}
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            {!isSettlementMode && isDebtIncreasingEntryType(entryType) ? (
+              <div className="space-y-1.5">
+                <label htmlFor={dueDateInputId} className="block text-sm font-medium text-foreground">
+                  Hạn phải trả (tùy chọn)
+                </label>
+                <input
+                  id={dueDateInputId}
+                  data-testid="vfin-record-due-date-input"
+                  type="date"
+                  value={dueDate}
+                  min={effectiveDate || undefined}
+                  disabled={submitting || ambiguousRetryLocked}
+                  onChange={(e) => {
+                    setDueDate(e.target.value);
+                    setErrorMsg(null);
+                  }}
+                  className="min-h-11 sm:min-h-10 w-full rounded-lg border border-border bg-surface px-3 py-2 font-mono text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                />
+                {(() => {
+                  const dueCheck = validateUiOptionalDueDate({
+                    due_date: dueDate,
+                    effective_date: effectiveDate,
+                    entry_type: entryType,
+                  });
+                  return !dueCheck.ok ? (
+                    <p className="text-xs text-rose-600 dark:text-rose-300">{dueCheck.message}</p>
+                  ) : (
+                    <p className="text-xs text-muted">
+                      Phải lớn hơn hoặc bằng Ngày hạch toán để tính cảnh báo quá hạn.
+                    </p>
+                  );
+                })()}
+              </div>
+            ) : null}
+
+            <div className="space-y-1.5">
+              <label htmlFor={refDocInputId} className="block text-sm font-medium text-foreground">
+                Số chứng từ tham chiếu (tùy chọn)
+              </label>
+              <input
+                id={refDocInputId}
+                data-testid="vfin-record-ref-doc-input"
+                type="text"
+                maxLength={120}
+                placeholder="Ví dụ: HD-2026/105, UNC-0042"
+                value={referenceDocumentNo}
+                disabled={submitting || ambiguousRetryLocked}
+                onChange={(e) => {
+                  setReferenceDocumentNo(e.target.value);
+                  setErrorMsg(null);
+                }}
+                className="min-h-11 sm:min-h-10 w-full rounded-lg border border-border bg-surface px-3 py-2 font-mono text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+              />
+              <p className="text-xs text-muted">
+                Dùng đối chiếu số hóa đơn, phiếu chi hoặc chứng từ ngân hàng liên quan.
+              </p>
+            </div>
+          </div>
 
           <div className="space-y-1.5">
             <label htmlFor={reasonInputId} className="block text-sm font-medium text-foreground">
@@ -1674,7 +1771,7 @@ export function ReverseVendorEntryDialog({
               </strong>
             </p>
             <p className="text-muted">
-              Ngày hiệu lực gốc:{" "}
+              Ngày hạch toán gốc:{" "}
               <strong className="font-mono text-foreground">
                 {formatVietnamDateLabel(entry.effective_date)}
               </strong>{" "}
@@ -1696,7 +1793,7 @@ export function ReverseVendorEntryDialog({
 
           <div className="space-y-1.5">
             <label htmlFor={dateInputId} className="block text-sm font-medium text-foreground">
-              Ngày hiệu lực hoàn tác (để trống để lấy ngày nghiệp vụ hiện tại)
+              Ngày hạch toán hoàn tác (để trống để lấy ngày nghiệp vụ hiện tại)
             </label>
             <input
               id={dateInputId}
@@ -1754,6 +1851,7 @@ export function CreateVendorReconciliationDialog({
   open,
   onOpenChange,
   vendorId,
+  partnerKind = "VENDOR",
   vendorDisplayName,
   reconcilableSubLedgers,
   initialSubLedgerKey,
@@ -1763,12 +1861,14 @@ export function CreateVendorReconciliationDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
   vendorId: string;
+  partnerKind?: VendorFinancePartnerKind;
   vendorDisplayName: string;
   reconcilableSubLedgers: readonly VendorFinanceDetailSubLedger[];
   initialSubLedgerKey?: string | null;
   defaultAsOfDate: string;
   onDataChanged: () => void;
 }) {
+  const partnerLabel = formatPartnerKindLabelVi(partnerKind);
   const descriptionId = useId();
   const subLedgerSelectId = useId();
   const dateInputId = useId();
@@ -1874,6 +1974,7 @@ export function CreateVendorReconciliationDialog({
     }
 
     const built = buildCreateReconciliationRequest({
+      partner_kind: partnerKind,
       project_id: activeSubLedger.project_id,
       accountant_ref: activeSubLedger.accountant_ref,
       contract_type: activeSubLedger.contract_type,
@@ -1997,7 +2098,7 @@ export function CreateVendorReconciliationDialog({
       title={
         committedRec
           ? `Đối soát ngày ${formatVietnamDateLabel(committedRec.as_of_date)} đã lưu — Hoàn tất ảnh`
-          : `Chốt đối soát công nợ theo sổ dự án — ${vendorDisplayName}`
+          : `Chốt đối soát công nợ (${partnerLabel}) — ${vendorDisplayName}`
       }
       description="Ghi nhận số dư hệ thống của sổ Dự án × Kế toán phụ trách, số dư Vendor xác nhận và chênh lệch tại ngày chốt. Đối soát KHÔNG tự động tạo bút toán điều chỉnh sổ cái."
       descriptionId={descriptionId}
@@ -2260,6 +2361,7 @@ export function ClassifyVendorSubLedgerDialog({
   open,
   onOpenChange,
   vendorId,
+  partnerKind = "VENDOR",
   vendorDisplayName,
   subLedger,
   onClassified,
@@ -2267,10 +2369,12 @@ export function ClassifyVendorSubLedgerDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
   vendorId: string;
+  partnerKind?: VendorFinancePartnerKind;
   vendorDisplayName: string;
   subLedger: VendorFinanceDetailSubLedger | null;
   onClassified: (targetContractType: VendorFinanceClassifiedContractType) => void;
 }) {
+  const partnerLabel = formatPartnerKindLabelVi(partnerKind);
   const descriptionId = useId();
   const targetSelectId = useId();
   const reasonInputId = useId();
@@ -2305,6 +2409,7 @@ export function ClassifyVendorSubLedgerDialog({
     setErrorMsg(null);
 
     const built = buildClassifySubLedgerRequest({
+      partner_kind: partnerKind,
       project_id: subLedger.project_id,
       accountant_ref: subLedger.accountant_ref,
       target_contract_type: targetContractType,
@@ -2362,8 +2467,8 @@ export function ClassifyVendorSubLedgerDialog({
       open={open}
       onOpenChange={handleClose}
       closeDisabled={submitting}
-      title={`Phân loại loại hợp đồng cho sổ cũ — ${vendorDisplayName}`}
-      description="Phân loại tường minh sổ đang ở trạng thái Chưa phân loại sang Hợp đồng Thời vụ hoặc Hợp đồng Chính thức. Thao tác giữ nguyên tuyệt đối số tiền, ngày hiệu lực, số chứng từ và lịch sử bút toán, đồng thời ghi nhận đầy đủ nhật ký kiểm toán."
+      title={`Phân loại loại hợp đồng (${partnerLabel}) — ${vendorDisplayName}`}
+      description="Phân loại tường minh sổ đang ở trạng thái Chưa phân loại sang Hợp đồng Thời vụ hoặc Hợp đồng Chính thức. Thao tác giữ nguyên tuyệt đối số tiền, ngày hạch toán, số chứng từ và lịch sử bút toán, đồng thời ghi nhận đầy đủ nhật ký kiểm toán."
       descriptionId={descriptionId}
       dataTestId="vfin-classify-subledger-dialog"
     >
@@ -2478,6 +2583,7 @@ export function FundVendorSharedAdvanceDialog({
   open,
   onOpenChange,
   vendorId,
+  partnerKind = "VENDOR",
   vendorDisplayName,
   currentSharedAdvanceMinor,
   defaultDate,
@@ -2486,11 +2592,13 @@ export function FundVendorSharedAdvanceDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
   vendorId: string;
+  partnerKind?: VendorFinancePartnerKind;
   vendorDisplayName: string;
   currentSharedAdvanceMinor: string;
   defaultDate: string;
   onDataChanged: () => void;
 }) {
+  const partnerLabel = formatPartnerKindLabelVi(partnerKind);
   const descriptionId = useId();
   const amountInputId = useId();
   const dateInputId = useId();
@@ -2525,6 +2633,7 @@ export function FundVendorSharedAdvanceDialog({
     setErrorMsg(null);
 
     const built = buildFundSharedAdvanceRequest({
+      partner_kind: partnerKind,
       amount_input: amountInput,
       effective_date: effectiveDate,
       reason,
@@ -2579,7 +2688,7 @@ export function FundVendorSharedAdvanceDialog({
       open={open}
       onOpenChange={handleClose}
       closeDisabled={submitting}
-      title={`Ứng tiền cho Vendor — ${vendorDisplayName}`}
+      title={`Ứng tiền cho ${partnerLabel} — ${vendorDisplayName}`}
       description="Ghi nhận khoản ứng dùng chung cấp Vendor (không gắn dự án ở bước chi ứng). Số dư này được theo dõi độc lập với công nợ các sổ dự án và có thể được kế toán dự án khấu trừ dần vào sổ phải trả."
       descriptionId={descriptionId}
       dataTestId="vfin-fund-shared-advance-dialog"
@@ -2644,7 +2753,7 @@ export function FundVendorSharedAdvanceDialog({
 
           <div className="space-y-1.5">
             <label htmlFor={dateInputId} className="block text-sm font-medium text-foreground">
-              Ngày hiệu lực <span className="text-rose-600">*</span>
+              Ngày hạch toán <span className="text-rose-600">*</span>
             </label>
             <input
               id={dateInputId}
@@ -2709,6 +2818,7 @@ export function RecordVendorRefundDialog({
   open,
   onOpenChange,
   vendorId,
+  partnerKind = "VENDOR",
   vendorDisplayName,
   currentSharedAdvanceMinor,
   defaultDate,
@@ -2717,11 +2827,13 @@ export function RecordVendorRefundDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
   vendorId: string;
+  partnerKind?: VendorFinancePartnerKind;
   vendorDisplayName: string;
   currentSharedAdvanceMinor: string;
   defaultDate: string;
   onDataChanged: () => void;
 }) {
+  const partnerLabel = formatPartnerKindLabelVi(partnerKind);
   const descriptionId = useId();
   const amountInputId = useId();
   const dateInputId = useId();
@@ -2756,6 +2868,7 @@ export function RecordVendorRefundDialog({
     setErrorMsg(null);
 
     const built = buildRecordVendorRefundRequest({
+      partner_kind: partnerKind,
       amount_input: amountInput,
       effective_date: effectiveDate,
       reason,
@@ -2814,7 +2927,7 @@ export function RecordVendorRefundDialog({
       open={open}
       onOpenChange={handleClose}
       closeDisabled={submitting}
-      title={`Vendor hoàn ứng — ${vendorDisplayName}`}
+      title={`${partnerLabel} hoàn ứng — ${vendorDisplayName}`}
       description="Ghi nhận Vendor hoàn trả lại tiền ứng dùng chung cho công ty (giảm số dư ứng dùng chung của Vendor; không thay đổi số dư công nợ trên các sổ dự án)."
       descriptionId={descriptionId}
       dataTestId="vfin-record-vendor-refund-dialog"
@@ -2879,7 +2992,7 @@ export function RecordVendorRefundDialog({
 
           <div className="space-y-1.5">
             <label htmlFor={dateInputId} className="block text-sm font-medium text-foreground">
-              Ngày hiệu lực <span className="text-rose-600">*</span>
+              Ngày hạch toán <span className="text-rose-600">*</span>
             </label>
             <input
               id={dateInputId}
@@ -3078,7 +3191,7 @@ export function ReverseVendorSharedAdvanceMovementDialog({
               <strong className="font-mono text-foreground">
                 {formatVndMinor(movement.amount_minor)}
               </strong>{" "}
-              (Biến động ứng: {formatSignedVndDelta(movement.balance_delta_minor)}) · Ngày hiệu lực
+              (Biến động ứng: {formatSignedVndDelta(movement.balance_delta_minor)}) · Ngày hạch toán
               gốc: <strong className="font-mono">{formatVietnamDateLabel(movement.effective_date)}</strong>
             </p>
           </div>
@@ -3091,7 +3204,7 @@ export function ReverseVendorSharedAdvanceMovementDialog({
 
           <div className="space-y-1.5">
             <label htmlFor={dateInputId} className="block text-sm font-medium text-foreground">
-              Ngày hiệu lực hoàn tác (để trống sẽ lấy ngày hiện tại máy chủ)
+              Ngày hạch toán hoàn tác (để trống sẽ lấy ngày hiện tại máy chủ)
             </label>
             <input
               id={dateInputId}

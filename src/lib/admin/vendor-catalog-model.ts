@@ -6,6 +6,7 @@ import {
   isPartnerCodeConflictPayload,
   normalizeOptionalPartnerAddressValue,
   normalizeOptionalPartnerPhoneValue,
+  normalizeOptionalPartnerTaxTypeValue,
   PARTNER_CODE_CONFLICT_MESSAGE,
   validatePartnerAddress,
   validatePartnerPhone,
@@ -17,6 +18,7 @@ import {
   type AdminVendorCreateResult,
   type AdminVendorList,
   type AdminVendorMutation,
+  type PartnerTaxType,
 } from "../direct-entry/vendor-catalog-contract.ts";
 import {
   newIdempotencyKey,
@@ -142,6 +144,7 @@ export function buildVendorCreateRequest(input: {
   effectiveDate: string;
   address?: string | null;
   phone?: string | null;
+  taxType?: PartnerTaxType | null;
   reason?: string | null;
   idempotencyKey: string;
 }): RequestResult {
@@ -166,6 +169,9 @@ export function buildVendorCreateRequest(input: {
   if (input.phone !== undefined) {
     body.phone = normalizeOptionalPartnerPhoneValue(input.phone);
   }
+  if (input.taxType !== undefined) {
+    body.tax_type = normalizeOptionalPartnerTaxTypeValue(input.taxType);
+  }
   return { ok: true, body };
 }
 
@@ -174,6 +180,7 @@ export function buildVendorUpdateRequest(input: {
   expectedVersion: number;
   address?: string | null;
   phone?: string | null;
+  taxType?: PartnerTaxType | null;
   reason?: string | null;
   idempotencyKey: string;
 }): RequestResult {
@@ -196,6 +203,9 @@ export function buildVendorUpdateRequest(input: {
   }
   if (input.phone !== undefined) {
     body.phone = normalizeOptionalPartnerPhoneValue(input.phone);
+  }
+  if (input.taxType !== undefined) {
+    body.tax_type = normalizeOptionalPartnerTaxTypeValue(input.taxType);
   }
   return { ok: true, body };
 }
