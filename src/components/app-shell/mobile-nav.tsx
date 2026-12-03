@@ -13,7 +13,7 @@
  * Danh sách nav được lọc tại AppShell Server Component và truyền qua props.
  */
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import { Dialog } from "radix-ui";
@@ -63,6 +63,7 @@ import {
   type NavMenuEntry,
   type NavSubGroupId,
 } from "@/lib/navigation/registry";
+import { subscribeLeavePendingApprovalCount } from "@/lib/leave/leave-pending-count-sync";
 import { cn } from "@/lib/utils";
 import { ThemeSelector } from "@/components/dashboard/theme-selector";
 
@@ -129,13 +130,37 @@ export function MobileNav({
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const active = findActiveNavEntry(pathname, items, searchParams);
+  const leaveApprovalsItem = items.find((item) => item.id === "leave-approvals");
+  const serverLeaveBadgeCount =
+    typeof leaveApprovalsItem?.badgeCount === "number" &&
+    Number.isFinite(leaveApprovalsItem.badgeCount) &&
+    leaveApprovalsItem.badgeCount > 0
+      ? Math.trunc(leaveApprovalsItem.badgeCount)
+      : 0;
+  const [liveBadgeOverride, setLiveBadgeOverride] = useState<{
+    forServerCount: number;
+    count: number;
+  } | null>(null);
+
+  useEffect(() => {
+    return subscribeLeavePendingApprovalCount((count) => {
+      setLiveBadgeOverride({ forServerCount: serverLeaveBadgeCount, count });
+    });
+  }, [serverLeaveBadgeCount]);
 
   const renderEntry = (entry: MobileNavItem) => {
     const Icon = NAV_ICONS[entry.id];
     if (!Icon) throw new Error(`Missing mobile navigation icon for "${entry.id}"`);
     const isActive = active?.id === entry.id;
+    const resolvedBadgeCount =
+      entry.id === "leave-approvals"
+        ? liveBadgeOverride &&
+          liveBadgeOverride.forServerCount === serverLeaveBadgeCount
+          ? liveBadgeOverride.count
+          : serverLeaveBadgeCount
+        : entry.badgeCount;
     const hasBadge =
-      typeof entry.badgeCount === "number" && entry.badgeCount > 0;
+      typeof resolvedBadgeCount === "number" && resolvedBadgeCount > 0;
     const linkClassName = cn(
       "inline-flex min-h-11 h-10 shrink-0 items-center gap-3 rounded-md px-3 text-sm font-medium transition-colors duration-[var(--ui-motion-hover,160ms)] ease-[var(--ui-motion-ease,cubic-bezier(0.22,1,0.36,1))] motion-reduce:transition-none",
       "focus:outline-none focus-visible:ring-2 focus-visible:ring-ring/40",
@@ -167,9 +192,12 @@ export function MobileNav({
         <Icon className="h-4 w-4 shrink-0" aria-hidden />
         <span>{entry.label}</span>
         {hasBadge ? (
-          <span className="ml-auto inline-flex min-h-5 min-w-5 items-center justify-center rounded-full bg-primary/15 px-1.5 font-mono text-[11px] font-semibold tabular-nums text-primary">
-            {entry.badgeCount! > 99 ? "99+" : entry.badgeCount}
-            <span className="sr-only"> ({entry.badgeCount} chờ duyệt)</span>
+          <span
+            data-testid="leave-approvals-nav-badge"
+            className="ml-auto inline-flex min-h-5 min-w-5 items-center justify-center rounded-full bg-primary/15 px-1.5 font-mono text-[11px] font-semibold tabular-nums text-primary"
+          >
+            {resolvedBadgeCount! > 99 ? "99+" : resolvedBadgeCount}
+            <span className="sr-only"> ({resolvedBadgeCount} chờ duyệt)</span>
           </span>
         ) : null}
       </Link>
@@ -184,7 +212,7 @@ export function MobileNav({
         if (!next) setThemePickerOpen(false);
       }}
     >
-      {/* Trigger chỉ hiện trên mobile (md:hidden) */}
+      {/* Trigger chỉ hiện dưới lg (mobile + tablet <1024px) */}
       <Dialog.Trigger asChild>
         <button
           type="button"
@@ -193,7 +221,7 @@ export function MobileNav({
           className={cn(
             "inline-flex min-h-11 min-w-11 h-9 w-9 items-center justify-center rounded-md text-foreground transition-colors duration-[var(--ui-motion-hover,160ms)] ease-[var(--ui-motion-ease,cubic-bezier(0.22,1,0.36,1))] motion-reduce:transition-none",
             "hover:bg-surface-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-ring/40",
-            "md:hidden"
+            "lg:hidden"
           )}
         >
           <Menu className="h-5 w-5" aria-hidden />

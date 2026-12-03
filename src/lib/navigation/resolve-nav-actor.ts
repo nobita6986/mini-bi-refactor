@@ -46,7 +46,6 @@ import { createSubmissionRepository } from "@/lib/work-reports/submission-reposi
 import { createWorkerAttendanceRepository } from "@/lib/worker-attendance/repository";
 import type { ActorResolution } from "@/lib/auth/direct-entry-v2";
 import {
-  changeRequestsNavPredicate,
   hasActiveDepartmentHeadRole,
   type NavActorProjection,
   salaryAdvanceNavPredicate,
@@ -416,7 +415,6 @@ export const resolveNavActorForAppShell = cache(
       leaveAccess,
       salaryAdvanceAccess,
       workerAttendanceAccess,
-      historical,
     ] = await Promise.all([
       (async () => {
         const assignmentAccess = needAssignmentProbe
@@ -443,11 +441,6 @@ export const resolveNavActorForAppShell = cache(
         : Promise.resolve(null),
       workerAttendanceReportEnabled
         ? resolveWorkerAttendanceReportAccessForRequest()
-        : Promise.resolve(null),
-      input.directEntryEnabled && !changeRequestsNavPredicate(projection)
-        ? resolveChangeRequestHistoricalAccessForRequest().catch(
-            () => EMPTY_CHANGE_REQUEST_HISTORICAL_PROBE,
-          )
         : Promise.resolve(null),
     ]);
 
@@ -481,12 +474,6 @@ export const resolveNavActorForAppShell = cache(
     }
     if (workerAttendanceAccess?.canAccess) {
       projection.hasWorkerAttendanceReportAccess = true;
-    }
-    if (historical?.hasHistoricalRequests) {
-      return {
-        ...projection,
-        hasHistoricalChangeRequests: true,
-      };
     }
     return projection;
   },

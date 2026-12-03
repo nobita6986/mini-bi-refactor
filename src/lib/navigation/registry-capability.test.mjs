@@ -404,7 +404,7 @@ function decideFor(actor, viewport) {
     });
 }
 
-test("filterEntriesForActor: valid actor + hrp role → Dashboard + Tuyển dụng entries + Bản tin HRPartner", () => {
+test("filterEntriesForActor: valid actor + hrp role → Dashboard + Tuyển dụng entries + Bản tin HRPartner (change-requests stays hidden)", () => {
   const hrpActor = makeActor(["entry_own"]);
   const result = filterEntriesForActor({
     viewport: "desktop",
@@ -417,7 +417,6 @@ test("filterEntriesForActor: valid actor + hrp role → Dashboard + Tuyển dụ
     "dashboard",
     "direct-entry",
     "worker-operations",
-    "change-requests",
     "recruitment-posts",
     "cccd-review",
     "duplicate-cccd",
@@ -462,7 +461,7 @@ test("filterEntriesForActor: Work Reports chỉ hiện với actor có quyền t
   assert.ok(!denied.some((entry) => entry.id === "work-reports"));
 });
 
-test("filterEntriesForActor: reviewer (change_review + all) → Dashboard + Danh sách NLĐ + Yêu cầu chỉnh sửa hồ sơ + Tin tuyển dụng; hides direct-entry & project-operations", () => {
+test("filterEntriesForActor: reviewer (change_review + all) → Dashboard + Danh sách NLĐ + Tin tuyển dụng; hides direct-entry, project-operations & change-requests", () => {
   const reviewerActor = makeActor(["change_review", "document_view"]);
   const result = filterEntriesForActor({
     viewport: "mobile",
@@ -473,7 +472,6 @@ test("filterEntriesForActor: reviewer (change_review + all) → Dashboard + Danh
   assert.deepEqual(result.map((e) => e.id), [
     "dashboard",
     "worker-operations",
-    "change-requests",
     "recruitment-posts",
     "cccd-review",
     "duplicate-cccd",
@@ -481,6 +479,7 @@ test("filterEntriesForActor: reviewer (change_review + all) → Dashboard + Danh
   ]);
   assert.equal(result.some((e) => e.id === "direct-entry"), false);
   assert.equal(result.some((e) => e.id === "project-operations"), false);
+  assert.equal(result.some((e) => e.id === "change-requests"), false);
 });
 
 test("filterEntriesForActor: actor null → chỉ Dashboard (fail-closed cho Direct Entry)", () => {
@@ -493,11 +492,20 @@ test("filterEntriesForActor: actor null → chỉ Dashboard (fail-closed cho Dir
   assert.deepEqual(result.map((e) => e.id), ["dashboard"]);
 });
 
-test("filterEntriesForActor: owner (đủ 3 admin) + viewport=mobile → đầy đủ các khu vực Tuyển dụng, Chấm công & Nghỉ phép, Công việc, Tài chính, Quản trị", () => {
+test("filterEntriesForActor: owner (đủ 3 admin) + viewport=mobile → đầy đủ các khu vực (change-requests ẩn trên cả desktop & mobile)", () => {
   const ownerActor = makeActor(
     ["entry_admin", "recruiter_master_manage", "team_master_manage"],
     [{ kind: "all", reference: "all" }],
   );
+  for (const vp of ["desktop", "mobile"]) {
+    const vpResult = filterEntriesForActor({
+      viewport: vp,
+      directEntryEnabled: true,
+      actor: ownerActor,
+      decide: decideFor(ownerActor, vp),
+    });
+    assert.equal(vpResult.some((e) => e.id === "change-requests"), false, vp);
+  }
   const result = filterEntriesForActor({
     viewport: "mobile",
     directEntryEnabled: true,
@@ -521,7 +529,6 @@ test("filterEntriesForActor: owner (đủ 3 admin) + viewport=mobile → đầy 
     "catalog-teams",
     "catalog-vendors",
     "cccd-review",
-    "change-requests",
     "dashboard",
     "direct-entry",
     "duplicate-cccd",
@@ -764,7 +771,6 @@ test("Global IA representative actor matrix: Recruiter/Nhân viên, Team Leader,
       children: [
         "direct-entry",
         "worker-operations",
-        "change-requests",
         "recruitment-posts",
         "cccd-review",
         "duplicate-cccd",
@@ -813,7 +819,6 @@ test("Global IA representative actor matrix: Recruiter/Nhân viên, Team Leader,
       children: [
         "direct-entry",
         "worker-operations",
-        "change-requests",
         "project-operations",
         "recruitment-posts",
         "cccd-review",
@@ -902,7 +907,6 @@ test("Global IA representative actor matrix: Recruiter/Nhân viên, Team Leader,
       label: "Tuyển dụng",
       children: [
         "worker-operations",
-        "change-requests",
         "recruitment-posts",
         "cccd-review",
         "duplicate-cccd",
@@ -954,7 +958,6 @@ test("Global IA representative actor matrix: Recruiter/Nhân viên, Team Leader,
       children: [
         "direct-entry",
         "worker-operations",
-        "change-requests",
         "project-operations",
         "recruitment-posts",
         "cccd-review",

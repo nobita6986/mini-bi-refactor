@@ -12,7 +12,7 @@
  * quyết định visibility.
  */
 
-import type { KeyboardEvent } from "react";
+import { useEffect, useState, type KeyboardEvent } from "react";
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import {
@@ -63,6 +63,7 @@ import {
   type NavMenuEntry,
   type NavSubGroupId,
 } from "@/lib/navigation/registry";
+import { subscribeLeavePendingApprovalCount } from "@/lib/leave/leave-pending-count-sync";
 import { cn } from "@/lib/utils";
 
 type DesktopNavItem = NavMenuEntry;
@@ -162,11 +163,28 @@ export function DesktopNav({
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const active = findActiveNavEntry(pathname, items, searchParams);
+  const leaveApprovalsItem = items.find((item) => item.id === "leave-approvals");
+  const serverLeaveBadgeCount =
+    typeof leaveApprovalsItem?.badgeCount === "number" &&
+    Number.isFinite(leaveApprovalsItem.badgeCount) &&
+    leaveApprovalsItem.badgeCount > 0
+      ? Math.trunc(leaveApprovalsItem.badgeCount)
+      : 0;
+  const [liveBadgeOverride, setLiveBadgeOverride] = useState<{
+    forServerCount: number;
+    count: number;
+  } | null>(null);
+
+  useEffect(() => {
+    return subscribeLeavePendingApprovalCount((count) => {
+      setLiveBadgeOverride({ forServerCount: serverLeaveBadgeCount, count });
+    });
+  }, [serverLeaveBadgeCount]);
 
   return (
     <nav
       aria-label="Điều hướng chính"
-      className="ml-1 hidden shrink-0 items-center gap-0.5 rounded-full border border-border/80 bg-surface p-1 shadow-[var(--shadow-card)] md:flex xl:ml-2 xl:gap-1"
+      className="ml-1 hidden shrink-0 items-center gap-0.5 rounded-full border border-border/80 bg-surface p-1 shadow-[var(--shadow-card)] lg:flex xl:ml-2 xl:gap-1"
     >
       {groupNavEntries(items).map((item) => {
         if (item.type === "entry") {
@@ -246,8 +264,15 @@ export function DesktopNav({
                   if (entry.subGroup) {
                     lastSubGroup = entry.subGroup;
                   }
+                  const resolvedBadgeCount =
+                    entry.id === "leave-approvals"
+                      ? liveBadgeOverride &&
+                        liveBadgeOverride.forServerCount === serverLeaveBadgeCount
+                        ? liveBadgeOverride.count
+                        : serverLeaveBadgeCount
+                      : entry.badgeCount;
                   const hasBadge =
-                    typeof entry.badgeCount === "number" && entry.badgeCount > 0;
+                    typeof resolvedBadgeCount === "number" && resolvedBadgeCount > 0;
                   return (
                     <div key={entry.id}>
                       {showSubGroupHeading && entry.subGroup ? (
@@ -276,9 +301,12 @@ export function DesktopNav({
                           <EntryIcon className="h-4 w-4 shrink-0" aria-hidden />
                           <span className="whitespace-nowrap">{entry.label}</span>
                           {hasBadge ? (
-                            <span className="ml-auto inline-flex min-h-5 min-w-5 items-center justify-center rounded-full bg-primary/15 px-1.5 font-mono text-[11px] font-semibold tabular-nums text-primary">
-                              {entry.badgeCount! > 99 ? "99+" : entry.badgeCount}
-                              <span className="sr-only"> ({entry.badgeCount} chờ duyệt)</span>
+                            <span
+                              data-testid="leave-approvals-nav-badge"
+                              className="ml-auto inline-flex min-h-5 min-w-5 items-center justify-center rounded-full bg-primary/15 px-1.5 font-mono text-[11px] font-semibold tabular-nums text-primary"
+                            >
+                              {resolvedBadgeCount! > 99 ? "99+" : resolvedBadgeCount}
+                              <span className="sr-only"> ({resolvedBadgeCount} chờ duyệt)</span>
                             </span>
                           ) : null}
                         </Link>

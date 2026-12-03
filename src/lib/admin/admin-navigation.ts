@@ -121,12 +121,12 @@ const ADMIN_CATALOG_BREADCRUMB_ITEMS: ReadonlyArray<{
   { segment: "collaborators", label: "CTV" },
 ];
 
-function readViewParam(searchParams: SearchParamsLike): string | null {
+function readSearchParam(searchParams: SearchParamsLike, name: string): string | null {
   if (!searchParams) return null;
   if (typeof searchParams === "string") {
-    return new URLSearchParams(searchParams).get("view");
+    return new URLSearchParams(searchParams).get(name);
   }
-  return searchParams.get("view");
+  return searchParams.get(name);
 }
 
 function normalizeAdminPath(pathname: string | null | undefined): string {
@@ -188,7 +188,14 @@ export function resolveAdminBreadcrumbs(
     return [{ label: "Quản trị" }, { label: "Phòng ban" }];
   }
   if (path.startsWith("/admin/departments/")) {
-    const isTeamsView = readViewParam(searchParams) === "teams";
+    if (readSearchParam(searchParams, "from") === "catalog-teams") {
+      return [
+        { label: "Tuyển dụng" },
+        { label: "Danh mục tuyển dụng" },
+        { label: "Tổ đội" },
+      ];
+    }
+    const isTeamsView = readSearchParam(searchParams, "view") === "teams";
     return [
       { label: "Quản trị" },
       { label: "Phòng ban", href: "/admin/departments" },

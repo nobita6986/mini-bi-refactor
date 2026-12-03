@@ -349,6 +349,17 @@ test("resolveAdminBreadcrumbs maps every /admin route to contextual Level-1 -> L
       { label: "Tổ đội" },
     ],
   );
+  assert.deepEqual(
+    resolveAdminBreadcrumbs(
+      "/admin/departments/40000000-0000-4000-8000-000000000003",
+      "view=teams&from=catalog-teams",
+    ),
+    [
+      { label: "Tuyển dụng" },
+      { label: "Danh mục tuyển dụng" },
+      { label: "Tổ đội" },
+    ],
+  );
   for (const [slug, label] of [
     ["personnel", "Hồ sơ tính công tuyển dụng"],
     ["teams", "Tổ đội"],

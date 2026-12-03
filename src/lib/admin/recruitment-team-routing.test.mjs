@@ -89,7 +89,7 @@ test("resolveTeamReturnHref always resolves actual RECRUITMENT department by sys
   });
 
   assert.equal(listCalls, 1);
-  assert.equal(href, `/admin/departments/${RECRUITMENT_DEPT_ID}?view=teams`);
+  assert.equal(href, `/admin/departments/${RECRUITMENT_DEPT_ID}?view=teams&from=catalog-teams`);
   assert.equal(href.includes(ACCOUNTING_DEPT_ID), false);
 });
 
@@ -174,7 +174,7 @@ test("resolveRecruitmentTeamsRedirectHref redirects Full Admin bookmark /admin/c
 
   assert.equal(
     await resolveRecruitmentTeamsRedirectHref({ actor: makeFullAdminActor(), apiEnabled: true, departmentRepository: repo }),
-    `/admin/departments/${RECRUITMENT_DEPT_ID}?view=teams`,
+    `/admin/departments/${RECRUITMENT_DEPT_ID}?view=teams&from=catalog-teams`,
   );
   assert.equal(
     await resolveRecruitmentTeamsRedirectHref({ actor: makeFullAdminActor(), apiEnabled: false, departmentRepository: repo }),

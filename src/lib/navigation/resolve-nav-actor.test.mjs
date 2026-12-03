@@ -231,6 +231,18 @@ test("Worker attendance report probe runs for both HRP viewers and PM-only actor
   );
 });
 
+test("resolveNavActorForAppShell skips historical change-request probe while keeping resolveChangeRequestHistoricalAccessForRequest exported", () => {
+  assert.match(
+    resolveNavActor,
+    /export\s+const\s+resolveChangeRequestHistoricalAccessForRequest\s*=\s*cache\(/,
+  );
+  const appShellBlock = resolveNavActor.slice(
+    resolveNavActor.indexOf("export const resolveNavActorForAppShell"),
+  );
+  assert.doesNotMatch(appShellBlock, /resolveChangeRequestHistoricalAccessForRequest/);
+  assert.doesNotMatch(appShellBlock, /hasHistoricalChangeRequests/);
+});
+
 test("WP7B D-WP7B-01: server projection builders project minimal hasAttendanceDepartmentHeadAccess boolean without dumping assigned_roles into NavActorProjection", () => {
   const adminLayout = readFileSync(new URL("../../app/admin/layout.tsx", HERE), "utf8");
   const reportApi = readFileSync(new URL("../attendance/attendance-report-api.ts", HERE), "utf8");

@@ -661,9 +661,11 @@ test("resolveNavActorForAppShell runs independent probes concurrently via Promis
   state.salaryAdvanceAccessImpl = defer("salary", () => {
     throw new Error("salary boom");
   });
-  state.changeRequestHistoricalImpl = defer("changeReq", () => {
-    throw new Error("historical boom");
-  });
+  let changeRequestCalls = 0;
+  state.changeRequestHistoricalImpl = async () => {
+    changeRequestCalls += 1;
+    return { hasHistoricalRequests: true };
+  };
 
   await withEnv({ WORK_REPORTS_API_ENABLED: "true", DIRECT_ENTRY_API_ENABLED: "true" }, async () => {
     await runInRequest(async () => {
@@ -672,8 +674,8 @@ test("resolveNavActorForAppShell runs independent probes concurrently via Promis
         adminNavigationEnabled: true,
       });
 
-      // Allow microtasks after resolveActorForRequest to reach all 5 top-level probes before any resolves.
-      for (let i = 0; i < 6 && started.length < 5; i += 1) {
+      // Allow microtasks after resolveActorForRequest to reach all 4 top-level probes before any resolves.
+      for (let i = 0; i < 6 && started.length < 4; i += 1) {
         await Promise.resolve();
       }
       assert.deepEqual(started, [
@@ -681,12 +683,12 @@ test("resolveNavActorForAppShell runs independent probes concurrently via Promis
         "vfin",
         "leave",
         "salary",
-        "changeReq",
       ]);
 
       for (const release of gates) release();
       const projection = await pending;
       assert.equal(started.includes("obligations"), true);
+      assert.equal(changeRequestCalls, 0, "navbar must NOT trigger change-requests historical probe");
       assert.equal(projection.hasWorkReportAssignmentAccess, undefined);
       assert.equal(projection.hasWorkReportObligations, undefined);
       assert.equal(projection.hasVendorFinanceAccess, true);

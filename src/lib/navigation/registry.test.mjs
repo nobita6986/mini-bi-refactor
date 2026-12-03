@@ -100,7 +100,6 @@ test("Global IA nav groups enforce 6-item internal hierarchy and preserve extern
         children: [
           "direct-entry",
           "worker-operations",
-          "change-requests",
           "project-operations",
           "recruitment-posts",
           "cccd-review",
@@ -239,15 +238,20 @@ test("Work Reports hiện trong nhóm Công việc với đủ 6 mục riêng bi
   }
 });
 
-test("Change Requests được mở hiển thị dưới nhóm Tuyển dụng với nhãn 'Yêu cầu chỉnh sửa hồ sơ'", () => {
+test("Change Requests giữ route nhưng ẩn khỏi menu desktop và mobile", () => {
   const entry = CURRENT_NAV_ENTRIES.find((item) => item.id === "change-requests");
   assert.ok(entry);
   assert.equal(entry?.label, "Yêu cầu chỉnh sửa hồ sơ");
   assert.equal(entry?.path, "/direct-entry/change-requests");
   assert.equal(entry?.group, "recruitment");
-  assert.deepEqual(entry?.visibility, { desktop: true, mobile: true });
-  assert.equal(entriesForViewport("desktop", true).some((item) => item.id === "change-requests"), true);
-  assert.equal(entriesForViewport("mobile", true).some((item) => item.id === "change-requests"), true);
+  assert.deepEqual(entry?.visibility, { desktop: false, mobile: false });
+  assert.equal(entriesForViewport("desktop", true).some((item) => item.id === "change-requests"), false);
+  assert.equal(entriesForViewport("mobile", true).some((item) => item.id === "change-requests"), false);
+  assert.equal(findEntryByPath("/direct-entry/change-requests")?.id, "change-requests");
+  assert.equal(
+    findActiveNavEntry("/direct-entry/change-requests", [{ id: "dashboard" }, { id: "direct-entry" }]),
+    undefined,
+  );
 });
 
 test("Attendance & Leave group contains personal leave, approvals, explanations, HRP attendance report, worker attendance, leave admin & attendance config", () => {
@@ -527,6 +531,31 @@ test("findEntryByPath & findActiveNavEntry hỗ trợ query params, matchPaths v
   assert.equal(findEntryByPath("/admin/access/effective")?.id, "admin-permission-groups");
   assert.equal(findEntryByPath("/admin/departments")?.id, "admin-departments");
   assert.equal(findEntryByPath("/admin/departments/40000000-0000-4000-8000-000000000003")?.id, "admin-departments");
+  assert.equal(
+    findEntryByPath("/admin/departments/40000000-0000-4000-8000-000000000003?view=teams")?.id,
+    "admin-departments",
+  );
+  assert.equal(
+    findEntryByPath("/admin/departments/40000000-0000-4000-8000-000000000003?view=teams&from=catalog-teams")?.id,
+    "catalog-teams",
+  );
+  assert.equal(
+    findEntryByPath(
+      "/admin/departments/40000000-0000-4000-8000-000000000003",
+      new URLSearchParams("view=teams&from=catalog-teams"),
+    )?.id,
+    "catalog-teams",
+  );
+  assert.equal(
+    findEntryByPath("/admin/departments", new URLSearchParams("from=catalog-teams"))?.id,
+    "admin-departments",
+    "base /admin/departments without child segment remains admin-departments",
+  );
+  assert.equal(
+    findEntryByPath("/dashboard/sub?tab=cccd-review")?.id,
+    "dashboard",
+    "exact query paths remain strict on /dashboard",
+  );
   assert.equal(findEntryByPath("/salary-advances")?.id, "salary-advances");
   assert.equal(findEntryByPath("/recruitment-posts")?.id, "recruitment-posts");
   assert.equal(findEntryByPath("/bulletins")?.id, "bulletins");

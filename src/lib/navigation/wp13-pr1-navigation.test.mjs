@@ -543,15 +543,7 @@ test("A1/A2: findActiveNavEntry prevents shorter-prefix false highlights & hidde
     "Shorter prefix /direct-entry must NOT highlight when project-operations is hidden",
   );
   assert.equal(
-    findActiveNavEntry("/direct-entry/change-requests", recruiterItems)?.id,
-    "change-requests",
-    "change-requests matches its own entry when visible",
-  );
-  assert.equal(
-    findActiveNavEntry(
-      "/direct-entry/change-requests",
-      recruiterItems.filter((item) => item.id !== "change-requests"),
-    ),
+    findActiveNavEntry("/direct-entry/change-requests", recruiterItems),
     undefined,
     "Hidden change-requests must NOT highlight /direct-entry",
   );
@@ -1115,14 +1107,193 @@ test("AdminSubnav dropdown renamed to 'Danh mục tuyển dụng' while preservi
   assert.equal(sections.some((s) => s.id === "teams"), false);
   assert.equal(ADMIN_SECTIONS.some((s) => s.href.includes("/ai")), false);
 
-  // No AI restored in CURRENT_NAV_ENTRIES; Change Requests surfaced under Tuyển dụng
+  // No AI or Change Requests restored in CURRENT_NAV_ENTRIES
   assert.equal(CURRENT_NAV_ENTRIES.some((e) => e.id.includes("ai") || e.path.includes("/ai")), false);
   const changeRequests = CURRENT_NAV_ENTRIES.find((e) => e.id === "change-requests");
-  assert.deepEqual(changeRequests?.visibility, { desktop: true, mobile: true });
+  assert.deepEqual(changeRequests?.visibility, { desktop: false, mobile: false });
 
   // Read-only nav probes preserved
   const resolveNavSrc = readRepo("src/lib/navigation/resolve-nav-actor.ts");
   assert.match(resolveNavSrc, /createSubmissionRepository\(\)\.hasActiveObligations\(/);
   assert.doesNotMatch(resolveNavSrc, /createSubmissionRepository\(\)\.listMine\(/);
   assert.equal(findEntryByPath("/work-reports/delegations")?.id, "work-report-delegations");
+});
+
+test("Duyệt phép nav badge syncs live (1 -> 0 removal without reload, and updates on server refresh) in both DesktopNav and MobileNav", async () => {
+  const {
+    dispatchLeavePendingApprovalCount,
+    subscribeLeavePendingApprovalCount,
+  } = await import("../leave/leave-pending-count-sync.ts");
+
+  const listeners = new Map();
+  const prevWindow = globalThis.window;
+  globalThis.window = {
+    addEventListener(type, fn) {
+      if (!listeners.has(type)) listeners.set(type, new Set());
+      listeners.get(type).add(fn);
+    },
+    removeEventListener(type, fn) {
+      listeners.get(type)?.delete(fn);
+    },
+    dispatchEvent(event) {
+      for (const fn of listeners.get(event.type) ?? []) {
+        fn(event);
+      }
+      return true;
+    },
+  };
+  const prevCustomEvent = globalThis.CustomEvent;
+  if (typeof globalThis.CustomEvent !== "function") {
+    globalThis.CustomEvent = class CustomEvent {
+      constructor(type, init = {}) {
+        this.type = type;
+        this.detail = init.detail;
+      }
+    };
+  }
+
+  function createComponentHarness(relPath) {
+    const states = [];
+    const effects = [];
+    let stateIdx = 0;
+    let effectIdx = 0;
+    let activeCleanup = [];
+
+    const reactShim = {
+      ...React,
+      useState(initial) {
+        const idx = stateIdx++;
+        if (idx >= states.length) {
+          states.push(typeof initial === "function" ? initial() : initial);
+        }
+        return [
+          states[idx],
+          (next) => {
+            states[idx] = typeof next === "function" ? next(states[idx]) : next;
+          },
+        ];
+      },
+      useEffect(fn, deps) {
+        const idx = effectIdx++;
+        const prev = effects[idx];
+        const changed = !prev || !deps || deps.some((d, i) => !Object.is(d, prev.deps[i]));
+        effects[idx] = { fn, deps, changed };
+      },
+    };
+
+    const passthrough = ({ children }) => React.createElement(React.Fragment, null, children);
+    const iconsProxy = new Proxy(
+      {},
+      {
+        get(_t, prop) {
+          if (prop === "__esModule") return true;
+          return (p) => React.createElement("svg", { "data-icon": String(prop), ...p });
+        },
+      },
+    );
+    const mod = loadTsxModule(relPath, {
+      react: reactShim,
+      "next/link": {
+        __esModule: true,
+        default: ({ href, children, ...props }) => React.createElement("a", { href, ...props }, children),
+      },
+      "next/navigation": {
+        usePathname: () => "/leave",
+        useSearchParams: () => new URLSearchParams("tab=approvals"),
+      },
+      "lucide-react": iconsProxy,
+      "radix-ui": {
+        DropdownMenu: {
+          Root: passthrough,
+          Trigger: ({ children, ...p }) => React.createElement("button", p, children),
+          Portal: passthrough,
+          Content: ({ children, ...p }) => React.createElement("div", p, children),
+          Separator: () => React.createElement("hr"),
+          Label: ({ children }) => React.createElement("div", null, children),
+          Item: passthrough,
+        },
+        Dialog: {
+          Root: passthrough,
+          Trigger: passthrough,
+          Portal: passthrough,
+          Overlay: () => null,
+          Content: ({ children, ...p }) => React.createElement("div", p, children),
+          Close: passthrough,
+          Title: ({ children }) => React.createElement("span", null, children),
+        },
+      },
+      "@/lib/navigation/registry": {
+        findActiveNavEntry,
+        groupNavEntries,
+        NAV_SUBGROUP_LABELS: { "recruitment-catalog": "Danh mục tuyển dụng" },
+      },
+      "@/lib/leave/leave-pending-count-sync": {
+        dispatchLeavePendingApprovalCount,
+        subscribeLeavePendingApprovalCount,
+      },
+      "@/lib/utils": { cn: (...c) => c.filter(Boolean).join(" ") },
+      "@/components/dashboard/theme-selector": { ThemeSelector: () => null },
+    });
+
+    const Component = mod.DesktopNav ?? mod.MobileNav;
+    return {
+      render(props) {
+        stateIdx = 0;
+        effectIdx = 0;
+        const tree = Component(props);
+        for (const eff of effects) {
+          if (eff.changed) {
+            const cleanup = eff.fn();
+            if (typeof cleanup === "function") activeCleanup.push(cleanup);
+          }
+        }
+        return renderToStaticMarkup(tree);
+      },
+      cleanup() {
+        for (const fn of activeCleanup) fn();
+        activeCleanup = [];
+      },
+    };
+  }
+
+  try {
+    const desktopHarness = createComponentHarness("src/components/app-shell/desktop-nav.tsx");
+    const mobileHarness = createComponentHarness("src/components/app-shell/mobile-nav.tsx");
+
+    const baseItems = (badgeCount) => [
+      { id: "leave", label: "Nghỉ phép của tôi", path: "/leave", group: "attendance-leave" },
+      {
+        id: "leave-approvals",
+        label: "Duyệt phép",
+        path: "/leave?tab=approvals",
+        group: "attendance-leave",
+        ...(badgeCount > 0 ? { badgeCount } : {}),
+      },
+    ];
+
+    // 1. Initial server badgeCount = 1 renders badge "1" on both DesktopNav & MobileNav
+    const desktopInitial = desktopHarness.render({ items: baseItems(1) });
+    const mobileInitial = mobileHarness.render({ items: baseItems(1) });
+    assert.match(desktopInitial, /data-testid="leave-approvals-nav-badge"[^>]*>1</);
+    assert.match(mobileInitial, /data-testid="leave-approvals-nav-badge"[^>]*>1</);
+
+    // 2. Approving last request dispatches 0 -> badge DOM disappears immediately without reload
+    dispatchLeavePendingApprovalCount(0);
+    const desktopZero = desktopHarness.render({ items: baseItems(1) });
+    const mobileZero = mobileHarness.render({ items: baseItems(1) });
+    assert.doesNotMatch(desktopZero, /data-testid="leave-approvals-nav-badge"/);
+    assert.doesNotMatch(mobileZero, /data-testid="leave-approvals-nav-badge"/);
+
+    // 3. Subsequent router.refresh() with new server count = 2 syncs badge back cleanly
+    const desktopRefreshed = desktopHarness.render({ items: baseItems(2) });
+    const mobileRefreshed = mobileHarness.render({ items: baseItems(2) });
+    assert.match(desktopRefreshed, /data-testid="leave-approvals-nav-badge"[^>]*>2</);
+    assert.match(mobileRefreshed, /data-testid="leave-approvals-nav-badge"[^>]*>2</);
+
+    desktopHarness.cleanup();
+    mobileHarness.cleanup();
+  } finally {
+    globalThis.window = prevWindow;
+    globalThis.CustomEvent = prevCustomEvent;
+  }
 });

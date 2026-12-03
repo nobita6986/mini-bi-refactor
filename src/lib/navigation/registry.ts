@@ -251,7 +251,7 @@ export const NAV_ENTRIES: ReadonlyArray<NavEntry> = [
     status: "current",
     capability: "change_requests",
     group: "recruitment",
-    visibility: { desktop: true, mobile: true },
+    visibility: { desktop: false, mobile: false },
   },
   {
     id: "project-operations",
@@ -337,6 +337,7 @@ export const NAV_ENTRIES: ReadonlyArray<NavEntry> = [
     id: "catalog-teams",
     label: "Tổ đội",
     path: "/admin/catalog/teams",
+    matchPaths: ["/admin/catalog/teams", "/admin/departments/?from=catalog-teams"],
     description: "Quản lý danh mục tổ đội tuyển dụng.",
     icon: Users,
     status: "current",
@@ -848,6 +849,7 @@ function normalizeMatchPathname(rawPath: string): string {
 
 function splitPathAndQuery(rawPath: string): {
   pathname: string;
+  isPrefixPattern: boolean;
   inlineQuery: URLSearchParams;
 } {
   const withoutHash = rawPath.split("#")[0] ?? rawPath;
@@ -855,6 +857,7 @@ function splitPathAndQuery(rawPath: string): {
   if (qIndex === -1) {
     return {
       pathname: normalizeMatchPathname(withoutHash),
+      isPrefixPattern: withoutHash.length > 1 && withoutHash.endsWith("/"),
       inlineQuery: new URLSearchParams(),
     };
   }
@@ -862,6 +865,7 @@ function splitPathAndQuery(rawPath: string): {
   const rawQuery = withoutHash.slice(qIndex + 1);
   return {
     pathname: normalizeMatchPathname(rawPathname),
+    isPrefixPattern: rawPathname.length > 1 && rawPathname.endsWith("/"),
     inlineQuery: new URLSearchParams(rawQuery),
   };
 }
@@ -900,11 +904,11 @@ function queryMatches(
 }
 
 function collectEntryPatterns(entry: NavEntry): {
-  queryPatterns: Array<{ pathname: string; query: URLSearchParams }>;
+  queryPatterns: Array<{ pathname: string; isPrefix: boolean; query: URLSearchParams }>;
   exactOnlyPaths: string[];
   branchPaths: string[];
 } {
-  const queryPatterns: Array<{ pathname: string; query: URLSearchParams }> = [];
+  const queryPatterns: Array<{ pathname: string; isPrefix: boolean; query: URLSearchParams }> = [];
   const exactOnlyPaths: string[] = [];
   const branchPaths: string[] = [];
 
@@ -912,6 +916,7 @@ function collectEntryPatterns(entry: NavEntry): {
   if ([...pathParsed.inlineQuery.keys()].length > 0) {
     queryPatterns.push({
       pathname: pathParsed.pathname,
+      isPrefix: pathParsed.isPrefixPattern,
       query: pathParsed.inlineQuery,
     });
   }
@@ -919,7 +924,11 @@ function collectEntryPatterns(entry: NavEntry): {
   for (const p of entry.exactPaths ?? []) {
     const parsed = splitPathAndQuery(p);
     if ([...parsed.inlineQuery.keys()].length > 0) {
-      queryPatterns.push({ pathname: parsed.pathname, query: parsed.inlineQuery });
+      queryPatterns.push({
+        pathname: parsed.pathname,
+        isPrefix: false,
+        query: parsed.inlineQuery,
+      });
     } else {
       exactOnlyPaths.push(parsed.pathname);
     }
@@ -933,7 +942,11 @@ function collectEntryPatterns(entry: NavEntry): {
   for (const p of rawBranches) {
     const parsed = splitPathAndQuery(p);
     if ([...parsed.inlineQuery.keys()].length > 0) {
-      queryPatterns.push({ pathname: parsed.pathname, query: parsed.inlineQuery });
+      queryPatterns.push({
+        pathname: parsed.pathname,
+        isPrefix: parsed.isPrefixPattern,
+        query: parsed.inlineQuery,
+      });
     } else {
       branchPaths.push(parsed.pathname);
     }
@@ -949,7 +962,8 @@ const PARSED_CURRENT_NAV_ENTRIES = CURRENT_NAV_ENTRIES.map((entry) => ({
 
 /**
  * Tìm entry sở hữu path + query theo quy tắc cụ thể nhất trên toàn registry (A1/A2):
- * 1) Khớp chính xác cả pathname + query params (e.g. `/dashboard?tab=cccd-review`) thắng trước.
+ * 1a) Khớp chính xác cả pathname + query params (e.g. `/dashboard?tab=cccd-review`) thắng trước.
+ * 1b) Khớp prefix + query params (e.g. `/admin/departments/?from=catalog-teams` -> `pathname.startsWith(prefix + "/")`).
  * 2) Khớp chính xác pathname (`exactPaths` hoặc `matchPaths` / `[path]`).
  * 3) Prefix dài nhất trong `matchPaths ?? [path]` (khớp `prefix + "/"`).
  */
@@ -960,14 +974,30 @@ export function findEntryByPath(
   const { pathname, inlineQuery } = splitPathAndQuery(rawPath);
   const getParam = resolveSearchParamGetter(inlineQuery, searchParams);
 
-  // 1. Query-matched entries beat base pathname entries
+  // 1a. Exact pathname + query-matched entries beat base pathname entries
   for (const { entry, patterns } of PARSED_CURRENT_NAV_ENTRIES) {
     for (const qp of patterns.queryPatterns) {
-      if (qp.pathname === pathname && queryMatches(qp.query, getParam)) {
+      if (!qp.isPrefix && qp.pathname === pathname && queryMatches(qp.query, getParam)) {
         return entry;
       }
     }
   }
+
+  // 1b. Prefix + query-matched entries (longest prefix wins)
+  let bestQueryPrefix: { entry: NavEntry; prefixLength: number } | undefined;
+  for (const { entry, patterns } of PARSED_CURRENT_NAV_ENTRIES) {
+    for (const qp of patterns.queryPatterns) {
+      if (
+        qp.isPrefix &&
+        pathname.startsWith(qp.pathname + "/") &&
+        queryMatches(qp.query, getParam) &&
+        (!bestQueryPrefix || qp.pathname.length > bestQueryPrefix.prefixLength)
+      ) {
+        bestQueryPrefix = { entry, prefixLength: qp.pathname.length };
+      }
+    }
+  }
+  if (bestQueryPrefix) return bestQueryPrefix.entry;
 
   // 2. Exact pathname match
   for (const { entry, patterns } of PARSED_CURRENT_NAV_ENTRIES) {

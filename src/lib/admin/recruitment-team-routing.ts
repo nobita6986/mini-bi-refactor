@@ -30,7 +30,7 @@ export async function resolveRecruitmentTeamsRedirectHref({
     (department) => department.system_key === "RECRUITMENT",
   );
   return recruitment
-    ? `/admin/departments/${encodeURIComponent(recruitment.department_id)}?view=teams`
+    ? `/admin/departments/${encodeURIComponent(recruitment.department_id)}?view=teams&from=catalog-teams`
     : null;
 }
 

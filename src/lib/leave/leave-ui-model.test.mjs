@@ -3,6 +3,12 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import {
+  LEAVE_PENDING_COUNT_UPDATED_EVENT,
+  dispatchLeavePendingApprovalCount,
+  subscribeLeavePendingApprovalCount,
+} from "./leave-pending-count-sync.ts";
+
+import {
   autoAllocateDraftDaysByBalance,
   buildMonthlyLeaveReportExportUrl,
   buildMonthlyLeaveReportQuery,
@@ -1242,5 +1248,67 @@ test("Leave & Explanations IA flattening: personal/admin tab resolvers, /leave?t
   assert.match(workspaceSource, /leave-approvals-pending-badge/);
   assert.match(workersPageSource, /resolveWorkerAttendanceReportAccessForRequest\(\)/);
   assert.match(workersPageSource, /<WorkerAttendanceReconciliationPanel/);
+});
+
+test("Leave pending approval count sync: 1 -> 0 dispatches event cleanly and LeaveManagementWorkspace syncs across inbox load & mutations", () => {
+  const bus = new EventTarget();
+  const prevWindow = globalThis.window;
+  globalThis.window = bus;
+  try {
+    const received = [];
+    const unsubscribe = subscribeLeavePendingApprovalCount((count) => {
+      received.push(count);
+    });
+    assert.equal(LEAVE_PENDING_COUNT_UPDATED_EVENT, "bi:leave-pending-count-updated");
+
+    dispatchLeavePendingApprovalCount(1);
+    dispatchLeavePendingApprovalCount(0);
+    dispatchLeavePendingApprovalCount(-3);
+    unsubscribe();
+    dispatchLeavePendingApprovalCount(5);
+
+    assert.deepEqual(received, [1, 0, 0]);
+  } finally {
+    if (prevWindow === undefined) {
+      delete globalThis.window;
+    } else {
+      globalThis.window = prevWindow;
+    }
+  }
+
+  const workspaceSource = readFileSync(
+    new URL("../../components/leave/leave-management-workspace.tsx", import.meta.url),
+    "utf8",
+  );
+  assert.match(
+    workspaceSource,
+    /import\s*\{\s*dispatchLeavePendingApprovalCount\s*\}\s*from\s*"@\/lib\/leave\/leave-pending-count-sync"/,
+  );
+  assert.match(
+    workspaceSource,
+    /if\s*\(statusFilter === "PENDING"\)\s*\{[\s\S]*?setPendingApprovalCount\(parsed\.data\.total\);[\s\S]*?dispatchLeavePendingApprovalCount\(parsed\.data\.total\);/,
+  );
+  assert.match(
+    workspaceSource,
+    /refreshPendingApprovalCount[\s\S]*?\/api\/leave\/approvals\?status=PENDING&limit=1&offset=0[\s\S]*?dispatchLeavePendingApprovalCount\(parsed\.data\.total\)/,
+  );
+  assert.match(
+    workspaceSource,
+    /syncApproverInboxAfterMutation[\s\S]*?if\s*\(inboxStatusFilter !== "PENDING"\)\s*\{\s*await refreshPendingApprovalCount\(\);[\s\S]*?router\?\.refresh\(\)/,
+  );
+  for (const handlerName of [
+    "handleSubmitLeaveRequest",
+    "handleConfirmWithdraw",
+    "handleConfirmDecision",
+  ]) {
+    const start = workspaceSource.indexOf(handlerName);
+    assert.ok(start > 0, `Missing ${handlerName}`);
+    const block = workspaceSource.slice(start, start + 1800);
+    assert.match(
+      block,
+      /await syncApproverInboxAfterMutation\(\)/,
+      `${handlerName} must call syncApproverInboxAfterMutation() after mutation succeeds`,
+    );
+  }
 });
 

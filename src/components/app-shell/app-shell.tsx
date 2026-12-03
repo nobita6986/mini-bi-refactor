@@ -250,7 +250,7 @@ export async function AppShell({
           <div className="flex-1" />
 
           {headerActions ? (
-            <div className="order-last flex basis-full items-center justify-end gap-2 md:order-none md:basis-auto">
+            <div className="order-last flex basis-full items-center justify-end gap-2 lg:order-none lg:basis-auto">
               {headerActions}
             </div>
           ) : null}
@@ -265,8 +265,8 @@ export async function AppShell({
           {/* Session control — login/logout UX (route/RPC van la authority) */}
           {publicPortalHost ? <UserSessionControl publicPortalHost /> : <UserSessionControl />}
 
-          {/* Desktop theme selector — mobile dùng footer trong drawer. */}
-          <div className="hidden md:block">
+          {/* Desktop theme selector — mobile & tablet dùng footer trong drawer. */}
+          <div className="hidden lg:block">
             <ThemeSelector />
           </div>
         </div>

@@ -37,6 +37,7 @@ import { PageHeader, PageShell } from "@/components/ui/page-shell";
 import { StatusBanner } from "@/components/ui/status-banner";
 import styles from "./leave-admin-profiles-table.module.css";
 import monthlyReportTableStyles from "./leave-monthly-report-table.module.css";
+import { dispatchLeavePendingApprovalCount } from "@/lib/leave/leave-pending-count-sync";
 import type { LeaveAdminAccountStatusFilter } from "@/lib/leave/leave-contract";
 import {
   LEAVE_EMPLOYMENT_STATUSES,
@@ -404,6 +405,7 @@ export function LeaveManagementWorkspace({
           setInboxData(parsed.data);
           if (statusFilter === "PENDING") {
             setPendingApprovalCount(parsed.data.total);
+            dispatchLeavePendingApprovalCount(parsed.data.total);
           }
         }
       } catch {
@@ -414,6 +416,23 @@ export function LeaveManagementWorkspace({
     },
     [],
   );
+
+  const refreshPendingApprovalCount = useCallback(async () => {
+    try {
+      const response = await fetch("/api/leave/approvals?status=PENDING&limit=1&offset=0", {
+        method: "GET",
+        credentials: "same-origin",
+        cache: "no-store",
+      });
+      const parsed = await parseJsonResponse<LeaveApprovalInboxProjection>(response);
+      if (parsed.ok && parsed.data) {
+        setPendingApprovalCount(parsed.data.total);
+        dispatchLeavePendingApprovalCount(parsed.data.total);
+      }
+    } catch {
+      // Keep best-effort badge sync non-blocking.
+    }
+  }, []);
 
   // Load Admin Config
   const loadAdminConfig = useCallback(async (
@@ -770,6 +789,23 @@ export function LeaveManagementWorkspace({
     );
   };
 
+  const syncApproverInboxAfterMutation = useCallback(async () => {
+    if (authority?.can_approve_requests) {
+      await loadInbox(inboxStatusFilter, inboxPage);
+      if (inboxStatusFilter !== "PENDING") {
+        await refreshPendingApprovalCount();
+      }
+    }
+    router?.refresh();
+  }, [
+    authority?.can_approve_requests,
+    inboxPage,
+    inboxStatusFilter,
+    loadInbox,
+    refreshPendingApprovalCount,
+    router,
+  ]);
+
   const handleSubmitLeaveRequest = async (event: React.FormEvent) => {
     event.preventDefault();
     if (!draftEvaluation.valid || creatingRequest) return;
@@ -805,9 +841,7 @@ export function LeaveManagementWorkspace({
       setDraftReason("");
       setDraftDays([{ leave_date: todayVietnamIsoDate(), session_code: "FULL", leave_type: "ANNUAL" }]);
       await loadMySummary(leaveYear);
-      if (authority?.can_approve_requests) {
-        await loadInbox(inboxStatusFilter, inboxPage);
-      }
+      await syncApproverInboxAfterMutation();
     } catch {
       notify.error({
         title: "Lỗi kết nối",
@@ -853,9 +887,7 @@ export function LeaveManagementWorkspace({
       setWithdrawTarget(null);
       setWithdrawReason("");
       await loadMySummary(leaveYear);
-      if (authority?.can_approve_requests) {
-        await loadInbox(inboxStatusFilter, inboxPage);
-      }
+      await syncApproverInboxAfterMutation();
     } catch {
       notify.error({
         title: "Lỗi kết nối",
@@ -921,7 +953,7 @@ export function LeaveManagementWorkspace({
       });
       setDecisionTarget(null);
       setDecisionReason("");
-      await loadInbox(inboxStatusFilter, inboxPage);
+      await syncApproverInboxAfterMutation();
       await loadMySummary(leaveYear);
     } catch {
       notify.error({

@@ -112,8 +112,8 @@ test("app-shell.tsx: re-export ThemeSelector hiện có (không phá W05 R1)", (
   );
 });
 
-test("theme selector chỉ nằm ở desktop header trong breakpoint md trở lên", () => {
-  assert.match(appShellSource, /<div className="hidden md:block">\s*<ThemeSelector \/>\s*<\/div>/);
+test("theme selector chỉ nằm ở desktop header trong breakpoint lg trở lên", () => {
+  assert.match(appShellSource, /<div className="hidden lg:block">\s*<ThemeSelector \/>\s*<\/div>/);
   assert.equal((appShellSource.match(/<ThemeSelector/g) ?? []).length, 1);
   assert.match(appShellSource, /<UserSessionControl \/>/);
 });
@@ -152,10 +152,10 @@ test("mobile-nav.tsx: trigger có aria-label và aria-controls", () => {
   assert.ok(mobileNavSource.includes("aria-controls=\"mobile-nav-sheet\""));
 });
 
-test("mobile-nav.tsx: trigger chỉ hiện trên mobile (md:hidden)", () => {
+test("mobile-nav.tsx: trigger chỉ hiện dưới lg (<1024px, lg:hidden)", () => {
   assert.ok(
-    mobileNavSource.includes("md:hidden"),
-    "trigger phải ẩn từ md trở lên (mobile-only)"
+    mobileNavSource.includes("lg:hidden"),
+    "trigger phải ẩn từ lg trở lên (mobile + tablet <1024px)"
   );
 });
 
@@ -188,10 +188,10 @@ test("desktop-nav.tsx: dùng next/link và có nav landmark", () => {
   assert.ok(desktopNavSource.includes("aria-label"), "phải có aria-label cho nav");
 });
 
-test("desktop-nav.tsx: ẩn trên mobile (md:flex)", () => {
+test("desktop-nav.tsx: ẩn dưới lg (<1024px, lg:flex)", () => {
   assert.ok(
-    desktopNavSource.includes("md:flex"),
-    "desktop-nav phải ẩn dưới md breakpoint"
+    desktopNavSource.includes("lg:flex"),
+    "desktop-nav phải ẩn dưới lg breakpoint"
   );
 });
 
