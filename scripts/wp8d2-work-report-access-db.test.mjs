@@ -1515,6 +1515,9 @@ test("WP8D-2 [6/6] R1 E2E: Pure report_assign delegate opens AppShell + WorkRepo
       "@/lib/work-reports/submission-repository": {
         createSubmissionRepository: () => createSubmissionRepository(readOnlyRpcAdapter),
       },
+      "@/lib/worker-attendance/repository": {
+        createWorkerAttendanceRepository: () => ({ hasReconciliationAccess: async () => ({ ok: true, data: false }) }),
+      },
     });
 
     const evaluateUiFlow = async (user) => {

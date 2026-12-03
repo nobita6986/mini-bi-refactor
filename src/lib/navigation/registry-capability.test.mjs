@@ -552,6 +552,7 @@ test("CURRENT_NAV_ENTRIES giữ nguyên một registry duy nhất (không tạo 
       "work-reports",
       "worker-account",
       "worker-attendance",
+      "worker-attendance-report",
       "worker-history",
       "worker-operations",
       "worker-profile",
@@ -2068,5 +2069,80 @@ test("Worker Portal 4-way isolation and non-admin external account provisioner a
       entryVisibleInViewport: true,
     }),
     true,
+  );
+});
+
+test("PM-only workerAttendanceReportNavPredicate opens /attendance/workers without /admin/attendance, and suppresses duplicate for Admin/BoD/TL/DH", () => {
+  const {
+    attendanceReportNavPredicate,
+    workerAttendanceReportNavPredicate,
+  } = cap;
+
+  const pmOnly = {
+    capabilities: ["entry_own"],
+    scopes: [{ kind: "own" }],
+    effective_grants: [
+      { capability: "entry_own", scope_kind: "OWN", scope_id: null, source_type: "ROLE_BUNDLE", source_id: null },
+    ],
+    hasWorkerAttendanceReportAccess: true,
+  };
+  assert.equal(workerAttendanceReportNavPredicate(pmOnly), true);
+  assert.equal(attendanceReportNavPredicate(pmOnly), false);
+  assert.equal(resolveNavCapabilityPredicate("worker_attendance_report")(pmOnly), true);
+
+  for (const viewport of ["desktop", "mobile"]) {
+    const ids = filterEntriesForActor({
+      viewport,
+      directEntryEnabled: true,
+      actor: pmOnly,
+      decide: decideFor(pmOnly, viewport),
+    }).map((entry) => entry.id);
+    assert.equal(ids.includes("worker-attendance-report"), true, viewport);
+    assert.equal(ids.includes("attendance-report"), false, viewport);
+  }
+
+  // Full Admin / BoD / TL / DH already have /admin/attendance, so duplicate nav entry stays hidden.
+  const fullAdminWithFlag = {
+    ...makeActor(["entry_admin", "recruiter_master_manage", "team_master_manage"], [{ kind: "all" }]),
+    hasWorkerAttendanceReportAccess: true,
+  };
+  assert.equal(attendanceReportNavPredicate(fullAdminWithFlag), true);
+  assert.equal(workerAttendanceReportNavPredicate(fullAdminWithFlag), false);
+
+  const teamLeaderWithFlag = {
+    ...makeActor(["team_manager_assign", "report_view", "report_analytics_view"], [{ kind: "team", reference: "t-1" }]),
+    hasWorkerAttendanceReportAccess: true,
+  };
+  assert.equal(attendanceReportNavPredicate(teamLeaderWithFlag), true);
+  assert.equal(workerAttendanceReportNavPredicate(teamLeaderWithFlag), false);
+
+  const deptHeadWithFlag = {
+    capabilities: [],
+    scopes: [],
+    hasAttendanceDepartmentHeadAccess: true,
+    hasWorkerAttendanceReportAccess: true,
+  };
+  assert.equal(attendanceReportNavPredicate(deptHeadWithFlag), true);
+  assert.equal(workerAttendanceReportNavPredicate(deptHeadWithFlag), false);
+
+  // Recruiter without PM assignment & external accounts fail closed.
+  assert.equal(workerAttendanceReportNavPredicate(makeActor(["entry_own"])), false);
+  assert.equal(
+    workerAttendanceReportNavPredicate({
+      capabilities: [],
+      scopes: [],
+      partner_account: { partner_kind: "VENDOR", must_change_password: false },
+      hasWorkerAttendanceReportAccess: true,
+    }),
+    false,
+  );
+  assert.equal(
+    workerAttendanceReportNavPredicate({
+      capabilities: [],
+      scopes: [],
+      worker_account: { account_state: "ACTIVE", must_change_password: false },
+      hasWorkerAttendanceReportAccess: true,
+    }),
+    false,
   );
 });

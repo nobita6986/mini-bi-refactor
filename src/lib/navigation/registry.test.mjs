@@ -17,7 +17,7 @@ const {
 const { isDirectEntryUiEnabled } = await import("../direct-entry/ui-model.ts");
 
 test("CURRENT_NAV_ENTRIES chứa các entry hiện hành trong một registry", () => {
-  assert.equal(CURRENT_NAV_ENTRIES.length, 24, "phải có đúng 24 entries current sau Partner/Worker Portal");
+  assert.equal(CURRENT_NAV_ENTRIES.length, 25, "phải có đúng 25 entries current sau Worker Attendance Report");
   const ids = CURRENT_NAV_ENTRIES.map((e) => e.id).sort();
   assert.deepEqual(
     ids,
@@ -43,6 +43,7 @@ test("CURRENT_NAV_ENTRIES chứa các entry hiện hành trong một registry", 
       "work-reports",
       "worker-account",
       "worker-attendance",
+      "worker-attendance-report",
       "worker-history",
       "worker-operations",
       "worker-profile",
@@ -89,6 +90,7 @@ test("Global IA nav groups enforce Tổng quan → Công việc của tôi → T
         "leave-admin",
         "work-report-management",
         "attendance-report",
+        "worker-attendance-report",
         "admin",
       ],
     },
@@ -236,6 +238,7 @@ test("Desktop viewport theo feature flag, luôn giữ Dashboard và không có P
       "leave-admin",
       "work-report-management",
       "attendance-report",
+      "worker-attendance-report",
       "admin",
       "worker-profile",
       "worker-history",
@@ -268,6 +271,7 @@ test("Mobile viewport theo feature flag, luôn giữ Dashboard và không có Pi
       "leave-admin",
       "work-report-management",
       "attendance-report",
+      "worker-attendance-report",
       "admin",
       "worker-profile",
       "worker-history",
@@ -295,6 +299,7 @@ test("feature flag Direct Entry chỉ mở với giá trị chính xác true", (
     "leave-admin",
     "work-report-management",
     "attendance-report",
+    "worker-attendance-report",
     "admin",
     "worker-profile",
     "worker-history",
@@ -349,6 +354,7 @@ test("registry: mỗi entry có id ổn định, label, path, icon, status, capa
         "change_requests",
         "admin_area",
         "attendance_report",
+        "worker_attendance_report",
         "work_reports",
         "work_report_management",
         "work_report_assignments",
@@ -436,6 +442,7 @@ test("findEntryByPath('/work-reports') tách biệt 2 trang cá nhân với 5 nh
   assert.equal(findEntryByPath("/partner/profile")?.id, "partner-profile");
   assert.equal(findEntryByPath("/partner/change-password")?.id, "partner-profile");
   assert.equal(findEntryByPath("/admin/attendance")?.id, "attendance-report");
+  assert.equal(findEntryByPath("/attendance/workers")?.id, "worker-attendance-report");
   assert.equal(findEntryByPath("/admin/catalog/personnel")?.id, "admin");
   assert.equal(findEntryByPath("/worker/profile")?.id, "worker-profile");
   assert.equal(findEntryByPath("/worker/history")?.id, "worker-history");

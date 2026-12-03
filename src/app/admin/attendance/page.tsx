@@ -25,7 +25,15 @@ export default async function AdminAttendanceReportPage() {
       const workspaceMode = resolveAttendanceAdminWorkspaceMode(
         actor?.ok ? actor.actor : null,
       );
-      return <AttendanceReportManager workspaceMode={workspaceMode} />;
+      const workerAttendanceEnabled =
+        process.env.DIRECT_ENTRY_API_ENABLED === "true" &&
+        process.env.WORKER_ATTENDANCE_ENABLED === "true";
+      return (
+        <AttendanceReportManager
+          workspaceMode={workspaceMode}
+          workerAttendanceEnabled={workerAttendanceEnabled}
+        />
+      );
     }
   }
 }

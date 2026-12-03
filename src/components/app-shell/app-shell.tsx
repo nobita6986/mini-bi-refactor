@@ -115,6 +115,9 @@ export async function AppShell({
   const workerAttendanceEnabled =
     workerPortalEnabled &&
     isWorkerAttendanceEnabled(process.env.WORKER_PORTAL_ATTENDANCE_ENABLED);
+  const workerAttendanceReportEnabled =
+    process.env.DIRECT_ENTRY_API_ENABLED === "true" &&
+    process.env.WORKER_ATTENDANCE_ENABLED === "true";
   const isEntryFeatureEnabled = (entry: { id: string }) => {
     if (publicPortalHost && (!PARTNER_NAV_ENTRY_IDS.has(entry.id) || !actor?.partner_account)) {
       return false;
@@ -129,6 +132,7 @@ export async function AppShell({
       (entry.id !== "salary-advances" || vendorFinanceEnabled) &&
       (entry.id !== "recruitment-posts" || recruitmentPostsEnabled) &&
       (entry.id !== "bulletins" || bulletinsEnabled) &&
+      (entry.id !== "worker-attendance-report" || workerAttendanceReportEnabled) &&
       ((entry.id !== "partner-public-jobs" &&
         entry.id !== "partner-recruitment" &&
         entry.id !== "partner-workers" &&

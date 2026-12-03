@@ -70,6 +70,7 @@ export type NavCapability =
   | "project_admin"
   | "admin_area"
   | "attendance_report"
+  | "worker_attendance_report"
   | "worker_operations"
   | "change_requests"
   | "work_reports"
@@ -410,6 +411,18 @@ export const NAV_ENTRIES: ReadonlyArray<NavEntry> = [
     icon: CalendarDays,
     status: "current",
     capability: "attendance_report",
+    group: "management",
+    visibility: { desktop: true, mobile: true },
+  },
+  {
+    id: "worker-attendance-report",
+    label: "Chấm công NLĐ",
+    path: "/attendance/workers",
+    description:
+      "Theo dõi và đối soát lượt chấm công ca làm việc của Người lao động theo phạm vi dự án quản lý.",
+    icon: CalendarDays,
+    status: "current",
+    capability: "worker_attendance_report",
     group: "management",
     visibility: { desktop: true, mobile: true },
   },

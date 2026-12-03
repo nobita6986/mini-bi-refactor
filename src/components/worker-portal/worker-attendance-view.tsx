@@ -1,12 +1,15 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import { Building2, Camera, Clock, RefreshCw, Search } from "lucide-react";
 
 import { Alert } from "@/components/ui/alert";
 import { StatusBadge, type BadgeTone } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+import { Button, buttonClasses } from "@/components/ui/button";
 import { Card, CardHeader } from "@/components/ui/card";
+import { FormDialog } from "@/components/ui/form-dialog";
+import { cn } from "@/lib/utils";
 import { sanitizeWorkerSensitiveText } from "@/lib/worker-portal/ui-helpers";
 import {
   WorkerPortalEmpty,
@@ -19,6 +22,7 @@ import {
 
 export type AttendancePhotoState = "AVAILABLE" | "EXPIRED" | "NONE";
 export type AttendanceShiftStatus = "COMPLETED" | "MISSING_CHECKOUT" | "OPEN";
+export type AttendancePhotoKind = "checkin" | "checkout";
 
 export type AttendanceShift = {
   readonly event_id: string;
@@ -44,6 +48,28 @@ export type AttendanceHistoryFetchResult =
       message: string;
     };
 
+export type AttendancePhotoFetchResult =
+  | { ok: true; objectUrl: string }
+  | {
+      ok: false;
+      kind: "session_expired" | "expired" | "error";
+      message: string;
+    };
+
+type AttendancePopupSelection = {
+  readonly shift: AttendanceShift;
+  readonly photoKind: AttendancePhotoKind;
+};
+
+type AttendancePopupPhotoState =
+  | { kind: "idle" }
+  | { kind: "loading" }
+  | { kind: "loaded"; objectUrl: string }
+  | {
+      kind: "session_expired" | "expired" | "error";
+      message: string;
+    };
+
 export type WorkerAttendanceHistoryLoadState =
   | { kind: "loading" }
   | { kind: "loaded"; items: readonly AttendanceShift[]; hasMore: boolean; page: number }
@@ -53,6 +79,13 @@ export type WorkerAttendanceHistoryLoadState =
 
 const PHOTO_BASE_PATH = "/api/worker/attendance/photos/";
 const EXPIRED_PHOTO_MESSAGE = "Ảnh chấm công chỉ hiển thị trong 60 ngày.";
+
+const SHIFT_DATE_VI = new Intl.DateTimeFormat("vi-VN", {
+  timeZone: "Asia/Ho_Chi_Minh",
+  day: "2-digit",
+  month: "2-digit",
+  year: "numeric",
+});
 
 const SHIFT_STATUS_META: Readonly<
   Record<AttendanceShiftStatus, { readonly label: string; readonly tone: BadgeTone }>
@@ -67,6 +100,98 @@ const STATUS_MESSAGES: Record<string, string> = {
   WORKER_FORBIDDEN: "Tài khoản này không có quyền truy cập lịch sử chấm công NLĐ.",
   WORKER_ATTENDANCE_DISABLED: "Chức năng tra cứu chấm công hiện chưa được bật.",
 };
+
+function formatShiftDateVi(value: string | null | undefined): string {
+  if (!value) return "—";
+  const parsed = new Date(value.trim());
+  if (Number.isNaN(parsed.getTime())) {
+    return formatWorkerDateVi(value);
+  }
+  return SHIFT_DATE_VI.format(parsed);
+}
+
+function formatCheckoutDisplay(shift: AttendanceShift): string {
+  if (shift.checkout_at) return formatWorkerDateVi(shift.checkout_at);
+  return shift.status === "OPEN" ? "Đang trong ca" : "Thiếu lượt Ra";
+}
+
+function revokeObjectUrlSafe(url: string | null | undefined) {
+  if (url && typeof URL !== "undefined" && typeof URL.revokeObjectURL === "function") {
+    URL.revokeObjectURL(url);
+  }
+}
+
+export async function fetchWorkerAttendancePhoto(
+  eventId: string,
+  signal?: AbortSignal,
+): Promise<AttendancePhotoFetchResult> {
+  try {
+    const response = await fetch(`${PHOTO_BASE_PATH}${encodeURIComponent(eventId)}`, {
+      method: "GET",
+      credentials: "same-origin",
+      cache: "no-store",
+      signal,
+    });
+    if (response.status === 401) {
+      return {
+        ok: false,
+        kind: "session_expired",
+        message: STATUS_MESSAGES.UNAUTHENTICATED,
+      };
+    }
+    if (response.status === 410) {
+      return {
+        ok: false,
+        kind: "expired",
+        message: EXPIRED_PHOTO_MESSAGE,
+      };
+    }
+
+    const contentType = response.headers.get("content-type")?.toLowerCase() ?? "";
+    if (!response.ok || contentType.includes("application/json")) {
+      const payload = (await response.json().catch(() => null)) as { code?: unknown } | null;
+      const code = typeof payload?.code === "string" ? payload.code : "";
+      if (code === "UNAUTHENTICATED") {
+        return {
+          ok: false,
+          kind: "session_expired",
+          message: STATUS_MESSAGES.UNAUTHENTICATED,
+        };
+      }
+      if (code === "WORKER_ATTENDANCE_PHOTO_EXPIRED") {
+        return {
+          ok: false,
+          kind: "expired",
+          message: EXPIRED_PHOTO_MESSAGE,
+        };
+      }
+      return {
+        ok: false,
+        kind: "error",
+        message: "Chưa tải được ảnh chấm công. Vui lòng thử lại.",
+      };
+    }
+
+    const blob = await response.blob();
+    if (!blob || blob.size === 0) {
+      return {
+        ok: false,
+        kind: "error",
+        message: "Chưa tải được ảnh chấm công. Vui lòng thử lại.",
+      };
+    }
+    return { ok: true, objectUrl: URL.createObjectURL(blob) };
+  } catch (error) {
+    if (error instanceof DOMException && error.name === "AbortError") {
+      throw error;
+    }
+    return {
+      ok: false,
+      kind: "error",
+      message: "Chưa tải được ảnh chấm công. Vui lòng thử lại.",
+    };
+  }
+}
 
 export async function fetchWorkerAttendanceHistoryPage(
   page: number,
@@ -164,38 +289,47 @@ function mergeUniqueShifts(
   return Array.from(map.values());
 }
 
-function AttendancePhotoLink({
+function AttendancePhotoButton({
   state,
-  eventId,
   label,
+  testId,
+  onOpen,
 }: {
   state: AttendancePhotoState;
-  eventId: string;
   label: string;
+  testId: string;
+  onOpen: (triggerButton: HTMLButtonElement) => void;
 }) {
   if (state !== "AVAILABLE") return null;
   return (
-    <a
-      href={`${PHOTO_BASE_PATH}${encodeURIComponent(eventId)}`}
-      target="_blank"
-      rel="noopener noreferrer"
-      className="inline-flex min-h-9 items-center gap-1.5 rounded-full border border-border bg-surface-muted px-3 py-1 text-xs font-medium text-primary transition hover:border-primary/40 hover:bg-primary/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+    <Button
+      type="button"
+      variant="secondary"
+      size="sm"
+      data-testid={testId}
+      onClick={(event) => onOpen(event.currentTarget)}
+      className="bg-surface-muted text-primary hover:border-primary/40 hover:bg-primary/10"
     >
       <Camera className="h-3.5 w-3.5 shrink-0" aria-hidden />
       <span>{label}</span>
-    </a>
+    </Button>
   );
 }
 
 export function WorkerAttendanceView({
   initialState,
   fetchHistory = fetchWorkerAttendanceHistoryPage,
+  fetchPhoto = fetchWorkerAttendancePhoto,
 }: {
   initialState?: WorkerAttendanceHistoryLoadState;
   fetchHistory?: (
     page: number,
     signal?: AbortSignal,
   ) => Promise<AttendanceHistoryFetchResult>;
+  fetchPhoto?: (
+    eventId: string,
+    signal?: AbortSignal,
+  ) => Promise<AttendancePhotoFetchResult>;
 }) {
   const [state, setState] = useState<WorkerAttendanceHistoryLoadState>(
     initialState ?? { kind: "loading" },
@@ -207,6 +341,112 @@ export function WorkerAttendanceView({
   const [query, setQuery] = useState("");
   const [projectFilter, setProjectFilter] = useState("ALL");
   const [statusFilter, setStatusFilter] = useState<"ALL" | AttendanceShiftStatus>("ALL");
+
+  const [popup, setPopup] = useState<AttendancePopupSelection | null>(null);
+  const [photoState, setPhotoState] = useState<AttendancePopupPhotoState>({ kind: "idle" });
+
+  const triggerButtonRef = useRef<HTMLButtonElement | null>(null);
+  const abortControllerRef = useRef<AbortController | null>(null);
+  const objectUrlRef = useRef<string | null>(null);
+  const requestSeqRef = useRef(0);
+
+  const cleanupActivePhotoRequest = useCallback(() => {
+    requestSeqRef.current += 1;
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+      abortControllerRef.current = null;
+    }
+    if (objectUrlRef.current) {
+      revokeObjectUrlSafe(objectUrlRef.current);
+      objectUrlRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => cleanupActivePhotoRequest, [cleanupActivePhotoRequest]);
+
+  const loadPhotoForEvent = useCallback(
+    async (eventId: string) => {
+      cleanupActivePhotoRequest();
+      const seq = requestSeqRef.current;
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
+      setPhotoState({ kind: "loading" });
+
+      try {
+        const result = await fetchPhoto(eventId, controller.signal);
+        if (controller.signal.aborted || requestSeqRef.current !== seq) {
+          if (result.ok) revokeObjectUrlSafe(result.objectUrl);
+          return;
+        }
+        abortControllerRef.current = null;
+        if (!result.ok) {
+          setPhotoState({ kind: result.kind, message: result.message });
+          return;
+        }
+        objectUrlRef.current = result.objectUrl;
+        setPhotoState({ kind: "loaded", objectUrl: result.objectUrl });
+      } catch (error) {
+        if (error instanceof DOMException && error.name === "AbortError") {
+          return;
+        }
+        if (controller.signal.aborted || requestSeqRef.current !== seq) {
+          return;
+        }
+        abortControllerRef.current = null;
+        setPhotoState({
+          kind: "error",
+          message: "Chưa tải được ảnh chấm công. Vui lòng thử lại.",
+        });
+      }
+    },
+    [cleanupActivePhotoRequest, fetchPhoto],
+  );
+
+  const openPhotoPopup = useCallback(
+    (
+      shift: AttendanceShift,
+      photoKind: AttendancePhotoKind,
+      triggerButton: HTMLButtonElement,
+    ) => {
+      const eventId =
+        photoKind === "checkin" ? shift.event_id : shift.checkout_event_id;
+      const availability =
+        photoKind === "checkin"
+          ? shift.checkin_photo_state
+          : shift.checkout_photo_state;
+      if (!eventId || availability !== "AVAILABLE") return;
+
+      triggerButtonRef.current = triggerButton;
+      setPopup({ shift, photoKind });
+      void loadPhotoForEvent(eventId);
+    },
+    [loadPhotoForEvent],
+  );
+
+  const handleSwitchPhotoKind = useCallback(
+    (nextKind: AttendancePhotoKind) => {
+      if (!popup || popup.photoKind === nextKind) return;
+      const nextEventId =
+        nextKind === "checkin"
+          ? popup.shift.event_id
+          : popup.shift.checkout_event_id;
+      const nextAvailability =
+        nextKind === "checkin"
+          ? popup.shift.checkin_photo_state
+          : popup.shift.checkout_photo_state;
+      if (!nextEventId || nextAvailability !== "AVAILABLE") return;
+
+      setPopup({ shift: popup.shift, photoKind: nextKind });
+      void loadPhotoForEvent(nextEventId);
+    },
+    [loadPhotoForEvent, popup],
+  );
+
+  const closePhotoPopup = useCallback(() => {
+    cleanupActivePhotoRequest();
+    setPopup(null);
+    setPhotoState({ kind: "idle" });
+  }, [cleanupActivePhotoRequest]);
 
   const reload = useCallback(() => {
     setState({ kind: "loading" });
@@ -480,6 +720,13 @@ export function WorkerAttendanceView({
               >
                 {filteredItems.map((shift) => {
                   const statusMeta = SHIFT_STATUS_META[shift.status];
+                  const hasAvailableCheckin = shift.checkin_photo_state === "AVAILABLE";
+                  const hasAvailableCheckout = Boolean(
+                    shift.checkout_event_id && shift.checkout_photo_state === "AVAILABLE",
+                  );
+                  const hasExpiredPhoto =
+                    shift.checkin_photo_state === "EXPIRED" ||
+                    shift.checkout_photo_state === "EXPIRED";
                   return (
                     <li
                       key={shift.event_id}
@@ -511,34 +758,32 @@ export function WorkerAttendanceView({
                         <div className="flex items-center justify-between gap-2 sm:justify-start">
                           <dt className="text-xs font-medium text-muted">Giờ Ra:</dt>
                           <dd className="font-mono font-medium text-foreground">
-                            {shift.checkout_at
-                              ? formatWorkerDateVi(shift.checkout_at)
-                              : shift.status === "OPEN"
-                                ? "Đang trong ca"
-                                : "Thiếu lượt Ra"}
+                            {formatCheckoutDisplay(shift)}
                           </dd>
                         </div>
                       </dl>
 
-                      {shift.checkin_photo_state === "EXPIRED" ? (
-                        <p className="mt-2.5 text-xs text-muted">{EXPIRED_PHOTO_MESSAGE}</p>
-                      ) : shift.checkin_photo_state === "AVAILABLE" ||
-                        (shift.checkout_event_id &&
-                          shift.checkout_photo_state === "AVAILABLE") ? (
+                      {hasAvailableCheckin || hasAvailableCheckout ? (
                         <div className="mt-3 flex flex-wrap gap-2">
-                          <AttendancePhotoLink
+                          <AttendancePhotoButton
                             state={shift.checkin_photo_state}
-                            eventId={shift.event_id}
                             label="Xem ảnh Vào"
+                            testId={`view-checkin-photo-${shift.event_id}`}
+                            onOpen={(button) => openPhotoPopup(shift, "checkin", button)}
                           />
                           {shift.checkout_event_id ? (
-                            <AttendancePhotoLink
+                            <AttendancePhotoButton
                               state={shift.checkout_photo_state}
-                              eventId={shift.checkout_event_id}
                               label="Xem ảnh Ra"
+                              testId={`view-checkout-photo-${shift.event_id}`}
+                              onOpen={(button) => openPhotoPopup(shift, "checkout", button)}
                             />
                           ) : null}
                         </div>
+                      ) : null}
+
+                      {hasExpiredPhoto ? (
+                        <p className="mt-2.5 text-xs text-muted">{EXPIRED_PHOTO_MESSAGE}</p>
                       ) : null}
                     </li>
                   );
@@ -568,6 +813,197 @@ export function WorkerAttendanceView({
           </Card>
         </>
       ) : null}
+
+      <FormDialog
+        open={popup !== null}
+        onOpenChange={(nextOpen) => {
+          if (!nextOpen) {
+            closePhotoPopup();
+          }
+        }}
+        title="Ảnh & chi tiết ca chấm công"
+        description={
+          popup
+            ? `${sanitizeWorkerSensitiveText(popup.shift.project)} — ${
+                popup.photoKind === "checkin" ? "Ảnh Vào" : "Ảnh Ra"
+              }`
+            : undefined
+        }
+        descriptionId="worker-attendance-photo-dialog-desc"
+        dataTestId="worker-attendance-photo-dialog"
+        onCloseAutoFocus={(event) => {
+          event.preventDefault();
+          triggerButtonRef.current?.focus({ preventScroll: true });
+        }}
+      >
+        {popup ? (
+          <div className="flex flex-col gap-4">
+            {popup.shift.checkin_photo_state === "AVAILABLE" &&
+            popup.shift.checkout_event_id &&
+            popup.shift.checkout_photo_state === "AVAILABLE" ? (
+              <div
+                role="group"
+                aria-label="Chọn ảnh Vào hoặc ảnh Ra"
+                className="inline-flex self-start rounded-full border border-border bg-surface-muted p-1"
+              >
+                <button
+                  type="button"
+                  data-testid="attendance-photo-switch-checkin"
+                  aria-pressed={popup.photoKind === "checkin"}
+                  onClick={() => handleSwitchPhotoKind("checkin")}
+                  className={cn(
+                    "min-h-9 rounded-full px-3.5 py-1.5 text-xs font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40",
+                    popup.photoKind === "checkin"
+                      ? "bg-primary text-on-primary shadow-xs"
+                      : "text-muted hover:text-foreground",
+                  )}
+                >
+                  Ảnh Vào
+                </button>
+                <button
+                  type="button"
+                  data-testid="attendance-photo-switch-checkout"
+                  aria-pressed={popup.photoKind === "checkout"}
+                  onClick={() => handleSwitchPhotoKind("checkout")}
+                  className={cn(
+                    "min-h-9 rounded-full px-3.5 py-1.5 text-xs font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40",
+                    popup.photoKind === "checkout"
+                      ? "bg-primary text-on-primary shadow-xs"
+                      : "text-muted hover:text-foreground",
+                  )}
+                >
+                  Ảnh Ra
+                </button>
+              </div>
+            ) : null}
+
+            <div className="overflow-hidden rounded-xl border border-border bg-surface-muted">
+              {photoState.kind === "loading" ? (
+                <div
+                  role="status"
+                  aria-live="polite"
+                  className="flex min-h-[220px] flex-col items-center justify-center gap-2.5 p-6 text-center"
+                >
+                  <span
+                    aria-hidden="true"
+                    className="h-6 w-6 animate-spin rounded-full border-2 border-primary/30 border-t-primary motion-reduce:animate-none"
+                  />
+                  <p className="text-sm text-muted">Đang tải ảnh chấm công…</p>
+                </div>
+              ) : null}
+
+              {photoState.kind === "loaded" ? (
+                <div className="flex items-center justify-center bg-surface-muted p-2">
+                  {/* eslint-disable-next-line @next/next/no-img-element -- blob: object URL tải theo phiên nội bộ, không đi qua next/image optimizer */}
+                  <img
+                    src={photoState.objectUrl}
+                    alt={
+                      popup.photoKind === "checkin"
+                        ? "Ảnh chấm công Vào"
+                        : "Ảnh chấm công Ra"
+                    }
+                    className="max-h-[52dvh] w-full rounded-lg object-contain"
+                  />
+                </div>
+              ) : null}
+
+              {photoState.kind === "session_expired" ? (
+                <div
+                  role="alert"
+                  aria-live="polite"
+                  className="flex flex-col gap-3 bg-amber-50 p-4 text-amber-950 dark:bg-amber-950/60 dark:text-amber-100"
+                >
+                  <div className="space-y-1">
+                    <p className="text-sm font-semibold">Phiên đăng nhập đã hết hạn</p>
+                    <p className="text-sm">{photoState.message}</p>
+                  </div>
+                  <div>
+                    <Link
+                      href="/login?next=/worker/attendance"
+                      className={buttonClasses({ variant: "primary", className: "min-h-11" })}
+                    >
+                      Đăng nhập lại
+                    </Link>
+                  </div>
+                </div>
+              ) : null}
+
+              {photoState.kind === "expired" ? (
+                <div
+                  role="status"
+                  className="flex min-h-[140px] items-center justify-center p-6 text-center text-sm text-muted"
+                >
+                  <p>{EXPIRED_PHOTO_MESSAGE}</p>
+                </div>
+              ) : null}
+
+              {photoState.kind === "error" ? (
+                <div
+                  role="alert"
+                  aria-live="polite"
+                  className="flex flex-col gap-3 bg-status-danger-bg p-4 text-status-danger-text"
+                >
+                  <p className="text-sm">{photoState.message}</p>
+                  <div>
+                    <Button
+                      type="button"
+                      variant="primary"
+                      size="sm"
+                      onClick={() => {
+                        const targetEventId =
+                          popup.photoKind === "checkin"
+                            ? popup.shift.event_id
+                            : popup.shift.checkout_event_id;
+                        if (targetEventId) {
+                          void loadPhotoForEvent(targetEventId);
+                        }
+                      }}
+                    >
+                      <RefreshCw className="h-3.5 w-3.5" aria-hidden />
+                      <span>Thử tải lại</span>
+                    </Button>
+                  </div>
+                </div>
+              ) : null}
+            </div>
+
+            <dl className="grid grid-cols-1 gap-2.5 rounded-xl border border-border/80 bg-surface p-3.5 text-sm sm:grid-cols-2">
+              <div className="sm:col-span-2">
+                <dt className="text-xs font-medium text-muted">Dự án</dt>
+                <dd className="mt-0.5 font-semibold text-[var(--navy)]">
+                  {sanitizeWorkerSensitiveText(popup.shift.project)}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-xs font-medium text-muted">Ngày ca</dt>
+                <dd className="mt-0.5 font-mono font-medium text-foreground">
+                  {formatShiftDateVi(popup.shift.recorded_at)}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-xs font-medium text-muted">Trạng thái</dt>
+                <dd className="mt-1">
+                  <StatusBadge tone={SHIFT_STATUS_META[popup.shift.status].tone} dot>
+                    {SHIFT_STATUS_META[popup.shift.status].label}
+                  </StatusBadge>
+                </dd>
+              </div>
+              <div>
+                <dt className="text-xs font-medium text-muted">Giờ Vào</dt>
+                <dd className="mt-0.5 font-mono font-medium text-foreground">
+                  {formatWorkerDateVi(popup.shift.recorded_at)}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-xs font-medium text-muted">Giờ Ra</dt>
+                <dd className="mt-0.5 font-mono font-medium text-foreground">
+                  {formatCheckoutDisplay(popup.shift)}
+                </dd>
+              </div>
+            </dl>
+          </div>
+        ) : null}
+      </FormDialog>
     </div>
   );
 }

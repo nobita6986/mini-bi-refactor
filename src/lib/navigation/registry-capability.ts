@@ -55,6 +55,7 @@ export type NavActorProjection = {
   hasLeaveAdminAccess?: boolean;
   hasSalaryAdvanceAccess?: boolean;
   hasAttendanceDepartmentHeadAccess?: boolean;
+  hasWorkerAttendanceReportAccess?: boolean;
   allowed_worker_tabs?: readonly WorkerOperationsTabId[];
   partner_account?: NavPartnerAccountProjection | null;
   worker_account?: NavWorkerAccountProjection | null;
@@ -279,6 +280,16 @@ export const attendanceReportNavPredicate: NavCapabilityPredicate = (actor) =>
   (recruitmentLocationCatalogNavPredicate(actor) ||
     attendanceTeamLeaderReportNavPredicate(actor) ||
     attendanceDepartmentHeadReportNavPredicate(actor));
+
+/**
+ * Worker Attendance reconciliation report entry (`/attendance/workers`) for internal actors
+ * without HRP `/admin/attendance` access (e.g. Project Managers), so Full Admin / BoD /
+ * Team Leader / Department Head do not see duplicate nav items.
+ */
+export const workerAttendanceReportNavPredicate: NavCapabilityPredicate = (actor) =>
+  isInternalBiActor(actor) &&
+  actor.hasWorkerAttendanceReportAccess === true &&
+  !attendanceReportNavPredicate(actor);
 
 /** Top-level Admin panel shell admits catalog operators, Full Admin, external account provisioners, Attendance Report readers (BoD or Team Leader), or Worker Edit History readers. */
 export const adminPanelNavPredicate: NavCapabilityPredicate = (actor) =>
@@ -642,6 +653,7 @@ export const NAV_CAPABILITY_PREDICATES: Readonly<Record<string, NavCapabilityPre
   owner: adminAuthorityNavPredicate,
   admin_area: vendorCatalogNavPredicate,
   attendance_report: attendanceReportNavPredicate,
+  worker_attendance_report: workerAttendanceReportNavPredicate,
   finance: vendorFinanceNavPredicate,
   leave: leaveManagementNavPredicate,
   leave_admin: leaveAdminNavPredicate,

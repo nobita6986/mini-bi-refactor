@@ -720,6 +720,18 @@ export const FINANCE_V2_ADDED_RPC_SIGNATURES = Object.freeze([
   "public.partner_vendor_finance_list_transactions(uuid, uuid, text, text, text, text, integer, integer, uuid, date, date, text)",
   "public.partner_vendor_finance_monthly_report(uuid, uuid, text, text, text, uuid, date, date)",
 ]);
+
+export const WORKER_ATTENDANCE_RECONCILIATION_REPORT_MIGRATION_NAME =
+  "20261203150000_worker_attendance_reconciliation_report.sql";
+export const WORKER_ATTENDANCE_RECONCILIATION_REPORT_RPC_SIGNATURES = Object.freeze([
+  "public.worker_attendance_has_reconciliation_access(uuid, uuid)",
+  "public.worker_attendance_reconciliation_list_v2(uuid, uuid, date, date, text, text, text, integer, integer, integer)",
+]);
+export const WORKER_ATTENDANCE_MID_SHIFT_TRANSFER_MIGRATION_NAME =
+  "20261203160000_worker_attendance_mid_shift_transfer.sql";
+export const WORKER_ATTENDANCE_MID_SHIFT_TRANSFER_RPC_SIGNATURES = Object.freeze([
+  "public.worker_attendance_reconciliation_export(uuid, uuid, date, date, text, text, text, integer, integer)",
+]);
 export const HR_BULLETINS_RPC_SIGNATURES = Object.freeze([
   "public.hr_bulletin_list_mobile_feed(uuid, uuid, text, integer, boolean, timestamp with time zone, uuid, integer)",
   "public.hr_bulletin_get_detail(uuid, uuid, uuid, boolean)",
@@ -1104,6 +1116,12 @@ export function buildS0T1CAppliedFlags(appliedMapOrSet) {
     ),
     reportingOverviewApiApplied: has(REPORTING_OVERVIEW_API_MIGRATION_NAME),
     financeV2RpcsApplied: has(FINANCE_V2_RPCS_MIGRATION_NAME),
+    workerAttendanceReconciliationReportApplied: has(
+      WORKER_ATTENDANCE_RECONCILIATION_REPORT_MIGRATION_NAME,
+    ),
+    workerAttendanceMidShiftTransferApplied: has(
+      WORKER_ATTENDANCE_MID_SHIFT_TRANSFER_MIGRATION_NAME,
+    ),
   };
 }
 
@@ -1197,6 +1215,8 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
     workerPortalQuickApplyContactApplied = false,
     reportingOverviewApiApplied = false,
     financeV2RpcsApplied = false,
+    workerAttendanceReconciliationReportApplied = false,
+    workerAttendanceMidShiftTransferApplied = false,
   } = flags ?? {};
 
   const rawBaseAllowlist = extractS0T1CAllowlistSignatures(migrationSql);
@@ -1388,6 +1408,12 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
       : []),
     ...(reportingOverviewApiApplied ? [REPORTING_OVERVIEW_API_RPC_SIGNATURE] : []),
     ...(financeV2RpcsApplied ? FINANCE_V2_ADDED_RPC_SIGNATURES : []),
+    ...(workerAttendanceReconciliationReportApplied
+      ? WORKER_ATTENDANCE_RECONCILIATION_REPORT_RPC_SIGNATURES
+      : []),
+    ...(workerAttendanceMidShiftTransferApplied
+      ? WORKER_ATTENDANCE_MID_SHIFT_TRANSFER_RPC_SIGNATURES
+      : []),
   ]
     .filter((sig) => !pr28CleanupApplied || !PR28_CLEANUP_RETIRED_RPC_SIGNATURES.includes(sig))
     .filter(
