@@ -38,6 +38,11 @@ import {
 import { useTheme } from "@/lib/theme/theme-provider";
 import { THEMES } from "@/lib/theme/theme-registry";
 import { JobDetailModal, type JobDetailModalMode } from "./job-detail-modal";
+import {
+  PortalNoelControlButton,
+  PortalNoelFooterSnowOverlay,
+  PortalNoelLogoBadge,
+} from "./portal-noel-decor";
 import { QuickApplyModal } from "./quick-apply-modal";
 import type {
   SpatialHoverNode,
@@ -1001,14 +1006,16 @@ export function SpatialExplorer({
             title="Về toàn cảnh Miền Bắc"
             onClick={() => selectLevel1("ALL")}
           >
-            <Image
-              unoptimized
-              src="/brand/hrpartner-logo.png"
-              alt="HR Partner"
-              width={2166}
-              height={1706}
-              className="h-9 w-auto shrink-0"
-            />
+            <PortalNoelLogoBadge>
+              <Image
+                unoptimized
+                src="/brand/hrpartner-logo.png"
+                alt="HR Partner"
+                width={2166}
+                height={1706}
+                className="h-9 w-auto shrink-0"
+              />
+            </PortalNoelLogoBadge>
             <span className="brand-text-wrap">
               <span className="brand-title">{JOB_PORTAL_NAME}</span>
               <span className="brand-subtitle">
@@ -1181,6 +1188,9 @@ export function SpatialExplorer({
           >
             <span aria-hidden="true">{isNight ? "🌙" : "☀️"}</span>
           </button>
+
+          {/* Noel Effects Control Popover Trigger (Hat + Falling Snow + Snow Caps) */}
+          <PortalNoelControlButton variant="spatial" />
 
           {/* 3D <-> 2D Switcher (Desktop only; mobile omits 3D toggles) */}
           {wide && !unavailable && jobs.length > 0 && (
@@ -1877,7 +1887,9 @@ export function SpatialExplorer({
           className="spatial-bottom-bar"
           aria-label="Thanh chuyển nhanh Khu công nghiệp, Lô nhà máy và Góc nhìn Camera 3D"
         >
-          <div id="bottom-carousel-track" className="bottom-carousel-track">
+          <div className="bottom-carousel-shell">
+            <PortalNoelFooterSnowOverlay />
+            <div id="bottom-carousel-track" className="bottom-carousel-track">
             {level === 1 && (
               <>
                 <button
@@ -1998,6 +2010,7 @@ export function SpatialExplorer({
                 ))}
               </div>
             )}
+            </div>
           </div>
 
           <div className="compass-widget-wrap">
