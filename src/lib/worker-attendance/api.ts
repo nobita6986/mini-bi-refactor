@@ -13,6 +13,19 @@ import {
 } from "../worker-portal/session-context.ts";
 import type { PunchInput, WorkerAttendanceRepository } from "./repository.ts";
 import {
+  buildWorkerAttendanceReconciliationXlsx,
+  WORKER_ATTENDANCE_EXPORT_XLSX_CONTENT_TYPE,
+  workerAttendanceExportFilename,
+} from "./export-xlsx.ts";
+import {
+  isWorkerAttendanceShiftStatus,
+  WORKER_ATTENDANCE_REPORT_DEFAULT_PAGE_SIZE,
+  WORKER_ATTENDANCE_REPORT_EXPORT_PAGE_SIZE,
+  WORKER_ATTENDANCE_REPORT_MAX_EXPORT_ROWS,
+  type WorkerAttendanceReconciliationItem,
+  type WorkerAttendanceShiftStatus,
+} from "./reconciliation-contract.ts";
+import {
   activePhotoObjectKey,
   verifyAttendancePhotoBytes,
   WORKER_ATTENDANCE_PHOTO_MAX_BYTES,
@@ -36,11 +49,21 @@ const DISALLOWED_AUTHORITY_HEADERS = [
 ] as const;
 
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const CONTROL_CHARS_RE = /[\x00-\x1F\x7F]/;
+
+function isValidIsoCalendarDate(value: string): boolean {
+  if (!ISO_DATE_RE.test(value)) return false;
+  const parsed = new Date(`${value}T00:00:00.000Z`);
+  return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
+}
 
 export type WorkerAttendanceApiDependencies = {
   resolveSession(): Promise<DirectEntrySessionResult>;
   repository: WorkerAttendanceRepository;
   storage: WorkerAttendanceStorage;
+  buildReconciliationXlsx?: (
+    rows: readonly WorkerAttendanceReconciliationItem[],
+  ) => Promise<Uint8Array>;
   policy?: {
     photo_required?: boolean;
     max_accuracy_meters?: number;
@@ -427,7 +450,124 @@ export async function handleWorkerAttendancePhoto(
   }
 }
 
-/* ---------- 5. GET /api/worker-attendance/reconciliation ---------- */
+/* ---------- 5. GET /api/worker-attendance/reconciliation & export ---------- */
+
+type ParsedReconciliationQuery = {
+  from_date: string | null;
+  to_date: string | null;
+  project_id: string | null;
+  search: string | null;
+  status: WorkerAttendanceShiftStatus | null;
+  page: number;
+  page_size: number;
+};
+
+function parseReconciliationQuery(
+  request: Request,
+  options: { requirePagination: boolean },
+): { ok: true; value: ParsedReconciliationQuery } | { ok: false; response: Response } {
+  let url: URL;
+  try {
+    url = new URL(request.url);
+  } catch {
+    return { ok: false, response: attFail("WORKER_ATTENDANCE_INVALID", 400) };
+  }
+
+  const fromDate = url.searchParams.get("from_date");
+  const toDate = url.searchParams.get("to_date");
+  const rawProjectId = url.searchParams.get("project_id");
+  const rawSearch = url.searchParams.get("search");
+  const rawStatus = url.searchParams.get("status");
+
+  if (
+    (fromDate !== null && !isValidIsoCalendarDate(fromDate)) ||
+    (toDate !== null && !isValidIsoCalendarDate(toDate))
+  ) {
+    return { ok: false, response: attFail("WORKER_ATTENDANCE_INVALID", 400) };
+  }
+
+  if (fromDate !== null && toDate !== null && fromDate > toDate) {
+    return { ok: false, response: attFail("WORKER_ATTENDANCE_RANGE_INVALID", 400) };
+  }
+
+  let projectId: string | null = null;
+  if (rawProjectId !== null) {
+    if (CONTROL_CHARS_RE.test(rawProjectId)) {
+      return { ok: false, response: attFail("WORKER_ATTENDANCE_INVALID", 400) };
+    }
+    const trimmedProject = rawProjectId.trim();
+    if (trimmedProject.length > 100) {
+      return { ok: false, response: attFail("WORKER_ATTENDANCE_INVALID", 400) };
+    }
+    projectId = trimmedProject === "" ? null : trimmedProject;
+  }
+
+  let search: string | null = null;
+  if (rawSearch !== null) {
+    if (CONTROL_CHARS_RE.test(rawSearch)) {
+      return { ok: false, response: attFail("WORKER_ATTENDANCE_SEARCH_INVALID", 400) };
+    }
+    const trimmedSearch = rawSearch.trim();
+    if (trimmedSearch.length > 100) {
+      return { ok: false, response: attFail("WORKER_ATTENDANCE_SEARCH_INVALID", 400) };
+    }
+    search = trimmedSearch === "" ? null : trimmedSearch;
+  }
+
+  let status: WorkerAttendanceShiftStatus | null = null;
+  if (rawStatus !== null) {
+    if (CONTROL_CHARS_RE.test(rawStatus)) {
+      return { ok: false, response: attFail("WORKER_ATTENDANCE_STATUS_INVALID", 400) };
+    }
+    const trimmedStatus = rawStatus.trim();
+    if (trimmedStatus !== "") {
+      if (!isWorkerAttendanceShiftStatus(trimmedStatus)) {
+        return { ok: false, response: attFail("WORKER_ATTENDANCE_STATUS_INVALID", 400) };
+      }
+      status = trimmedStatus;
+    }
+  }
+
+  let page = 1;
+  let pageSize = WORKER_ATTENDANCE_REPORT_DEFAULT_PAGE_SIZE;
+  if (options.requirePagination) {
+    const pageRaw = url.searchParams.get("page") ?? "1";
+    const pageSizeRaw =
+      url.searchParams.get("page_size") ??
+      String(WORKER_ATTENDANCE_REPORT_DEFAULT_PAGE_SIZE);
+    if (!/^\d+$/.test(pageRaw) || !/^\d+$/.test(pageSizeRaw)) {
+      return { ok: false, response: attFail("WORKER_ATTENDANCE_INVALID", 400) };
+    }
+    page = Number(pageRaw);
+    pageSize = Number(pageSizeRaw);
+    if (
+      !Number.isSafeInteger(page) ||
+      page < 1 ||
+      page > 10000 ||
+      !Number.isSafeInteger(pageSize) ||
+      pageSize < 1 ||
+      pageSize > 100
+    ) {
+      return {
+        ok: false,
+        response: attFail("WORKER_ATTENDANCE_PAGINATION_INVALID", 400),
+      };
+    }
+  }
+
+  return {
+    ok: true,
+    value: {
+      from_date: fromDate,
+      to_date: toDate,
+      project_id: projectId,
+      search,
+      status,
+      page,
+      page_size: pageSize,
+    },
+  };
+}
 
 export async function handleWorkerAttendanceReconciliationList(
   request: Request,
@@ -449,36 +589,19 @@ export async function handleWorkerAttendanceReconciliationList(
   const auth = await resolveInternalHrOrPmActor(deps);
   if (!auth.ok) return auth.response;
 
-  let url: URL;
-  try {
-    url = new URL(request.url);
-  } catch {
-    return attFail("WORKER_ATTENDANCE_INVALID", 400);
-  }
-
-  const fromDate = url.searchParams.get("from_date");
-  const toDate = url.searchParams.get("to_date");
-  const projectId = url.searchParams.get("project_id");
-  const pageRaw = url.searchParams.get("page") ?? "1";
-  const pageSizeRaw = url.searchParams.get("page_size") ?? "25";
-
-  if (
-    (fromDate !== null && !ISO_DATE_RE.test(fromDate)) ||
-    (toDate !== null && !ISO_DATE_RE.test(toDate)) ||
-    !/^\d+$/.test(pageRaw) ||
-    !/^\d+$/.test(pageSizeRaw)
-  ) {
-    return attFail("WORKER_ATTENDANCE_INVALID", 400);
-  }
+  const parsed = parseReconciliationQuery(request, { requirePagination: true });
+  if (!parsed.ok) return parsed.response;
 
   const out = await deps.repository.listReconciliation({
     auth_subject: auth.actor.auth_subject,
     app_user_id: auth.actor.app_user_id,
-    from_date: fromDate,
-    to_date: toDate,
-    project_id: projectId && projectId.trim() !== "" ? projectId.trim() : null,
-    page: Number(pageRaw),
-    page_size: Number(pageSizeRaw),
+    from_date: parsed.value.from_date,
+    to_date: parsed.value.to_date,
+    project_id: parsed.value.project_id,
+    search: parsed.value.search,
+    status: parsed.value.status,
+    page: parsed.value.page,
+    page_size: parsed.value.page_size,
     max_shift_hours: deps.policy?.max_shift_hours ?? 16,
   });
 
@@ -486,4 +609,108 @@ export async function handleWorkerAttendanceReconciliationList(
     return attFail(out.code, out.status);
   }
   return attOk(out.data, 200);
+}
+
+export async function handleWorkerAttendanceReconciliationExport(
+  request: Request,
+  flags: {
+    directEntryApiEnabled?: string | undefined;
+    workerAttendanceEnabled?: string | undefined;
+  },
+  deps: Pick<
+    WorkerAttendanceApiDependencies,
+    "resolveSession" | "repository" | "policy" | "buildReconciliationXlsx"
+  >,
+): Promise<Response> {
+  const guard = checkWorkerAttendanceGuards(request, {
+    ...flags,
+    adminSurface: true,
+  });
+  if (guard) return guard;
+
+  const auth = await resolveInternalHrOrPmActor(deps);
+  if (!auth.ok) return auth.response;
+
+  const parsed = parseReconciliationQuery(request, { requirePagination: false });
+  if (!parsed.ok) return parsed.response;
+
+  const rows: WorkerAttendanceReconciliationItem[] = [];
+  let resolvedFromDate = parsed.value.from_date ?? "";
+  let resolvedToDate = parsed.value.to_date ?? "";
+  let page = 1;
+
+  while (true) {
+    const out = await deps.repository.listReconciliation({
+      auth_subject: auth.actor.auth_subject,
+      app_user_id: auth.actor.app_user_id,
+      from_date: parsed.value.from_date,
+      to_date: parsed.value.to_date,
+      project_id: parsed.value.project_id,
+      search: parsed.value.search,
+      status: parsed.value.status,
+      page,
+      page_size: WORKER_ATTENDANCE_REPORT_EXPORT_PAGE_SIZE,
+      max_shift_hours: deps.policy?.max_shift_hours ?? 16,
+    });
+    if (!out.ok) {
+      return attFail(out.code, out.status);
+    }
+
+    if (page === 1) {
+      resolvedFromDate = out.data.from_date || resolvedFromDate;
+      resolvedToDate = out.data.to_date || resolvedToDate;
+    }
+
+    const totalCount =
+      typeof out.data.pagination?.total_count === "number"
+        ? out.data.pagination.total_count
+        : rows.length + out.data.items.length;
+
+    if (
+      totalCount > WORKER_ATTENDANCE_REPORT_MAX_EXPORT_ROWS ||
+      rows.length + out.data.items.length > WORKER_ATTENDANCE_REPORT_MAX_EXPORT_ROWS
+    ) {
+      return attJson(
+        {
+          ok: false,
+          code: "WORKER_ATTENDANCE_EXPORT_LIMIT_EXCEEDED",
+          limit: WORKER_ATTENDANCE_REPORT_MAX_EXPORT_ROWS,
+        },
+        422,
+      );
+    }
+
+    rows.push(...out.data.items);
+
+    const totalPages =
+      typeof out.data.pagination?.total_pages === "number"
+        ? out.data.pagination.total_pages
+        : 1;
+    if (out.data.items.length === 0 || page >= totalPages) {
+      break;
+    }
+    page += 1;
+  }
+
+  const buildXlsx =
+    deps.buildReconciliationXlsx ?? buildWorkerAttendanceReconciliationXlsx;
+  let bytes: Uint8Array;
+  try {
+    bytes = await buildXlsx(rows);
+  } catch {
+    return attFail("WORKER_ATTENDANCE_UNAVAILABLE", 503);
+  }
+
+  const xlsxBody = bytes.buffer.slice(
+    bytes.byteOffset,
+    bytes.byteOffset + bytes.byteLength,
+  );
+  return new Response(xlsxBody as ArrayBuffer, {
+    status: 200,
+    headers: {
+      ...WORKER_ATTENDANCE_SECURITY_HEADERS,
+      "Content-Type": WORKER_ATTENDANCE_EXPORT_XLSX_CONTENT_TYPE,
+      "Content-Disposition": `attachment; filename="${workerAttendanceExportFilename(resolvedFromDate, resolvedToDate)}"`,
+    },
+  });
 }

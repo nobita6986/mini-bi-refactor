@@ -2005,7 +2005,12 @@ test("Team Leader attendance workspace mode: restricts tabs to checkins and mont
     "explanations",
     "branches",
     "config",
+    "worker-attendance",
   ]);
+  assert.deepEqual(
+    getAllowedAttendanceAdminWorkspaceTabs("full", { workerAttendanceEnabled: false }),
+    ["checkins", "monthly-matrix", "explanations", "branches", "config"],
+  );
   assert.deepEqual(FULL_ATTENDANCE_ADMIN_WORKSPACE_TABS, [
     "checkins",
     "monthly-matrix",
@@ -2016,13 +2021,34 @@ test("Team Leader attendance workspace mode: restricts tabs to checkins and mont
   assert.deepEqual(getAllowedAttendanceAdminWorkspaceTabs("team-leader"), [
     "checkins",
     "monthly-matrix",
+    "worker-attendance",
   ]);
+  assert.deepEqual(
+    getAllowedAttendanceAdminWorkspaceTabs("team-leader", { workerAttendanceEnabled: false }),
+    ["checkins", "monthly-matrix"],
+  );
   assert.deepEqual(TEAM_LEADER_ATTENDANCE_WORKSPACE_TABS, ["checkins", "monthly-matrix"]);
 
   assert.equal(resolveEffectiveAttendanceAdminWorkspaceTab("checkins", "team-leader"), "checkins");
   assert.equal(
     resolveEffectiveAttendanceAdminWorkspaceTab("monthly-matrix", "team-leader"),
     "monthly-matrix",
+  );
+  assert.equal(
+    resolveEffectiveAttendanceAdminWorkspaceTab("worker-attendance", "team-leader"),
+    "worker-attendance",
+  );
+  assert.equal(
+    resolveEffectiveAttendanceAdminWorkspaceTab("worker-attendance", "team-leader", {
+      workerAttendanceEnabled: false,
+    }),
+    "checkins",
+  );
+  assert.equal(
+    resolveEffectiveAttendanceAdminWorkspaceTab("worker-attendance", "full", {
+      workerAttendanceEnabled: false,
+    }),
+    "checkins",
   );
   for (const forbiddenTab of ["explanations", "branches", "config"]) {
     assert.equal(
@@ -2041,15 +2067,35 @@ test("Team Leader attendance workspace mode: restricts tabs to checkins and mont
   assert.match(attendancePageSource, /resolveAttendanceAdminWorkspaceMode\(/);
   assert.match(
     attendancePageSource,
-    /<AttendanceReportManager workspaceMode=\{workspaceMode\} \/>/,
+    /process\.env\.DIRECT_ENTRY_API_ENABLED === "true"\s*&&\s*process\.env\.WORKER_ATTENDANCE_ENABLED === "true"/,
+  );
+  assert.match(
+    attendancePageSource,
+    /<AttendanceReportManager[\s\S]*workspaceMode=\{workspaceMode\}[\s\S]*workerAttendanceEnabled=\{workerAttendanceEnabled\}/,
   );
   assert.match(
     managerSource,
-    /getAllowedAttendanceAdminWorkspaceTabs\(workspaceMode\)/,
+    /getAllowedAttendanceAdminWorkspaceTabs\(workspaceMode,\s*\{\s*workerAttendanceEnabled\s*\}\)/,
   );
   assert.match(
     managerSource,
-    /resolveEffectiveAttendanceAdminWorkspaceTab\(\s*activeTab,\s*workspaceMode/,
+    /resolveEffectiveAttendanceAdminWorkspaceTab\(\s*activeTab,\s*workspaceMode,\s*\{\s*workerAttendanceEnabled\s*\}/,
+  );
+  assert.match(
+    managerSource,
+    /id="attendance-tab-worker-attendance"/,
+  );
+  assert.match(
+    managerSource,
+    /aria-controls="attendance-panel-worker-attendance"/,
+  );
+  assert.match(
+    managerSource,
+    /effectiveTab === "worker-attendance" && allowedTabs\.includes\("worker-attendance"\)/,
+  );
+  assert.match(
+    managerSource,
+    /<WorkerAttendanceReconciliationPanel/,
   );
   assert.match(
     managerSource,
@@ -2226,7 +2272,15 @@ test("WP7B D-WP7B-01: resolveAttendanceAdminWorkspaceMode enforces paired @ ALL 
     ],
   });
   assert.equal(deptHeadMode, "team-leader");
-  assert.deepEqual(getAllowedAttendanceAdminWorkspaceTabs(deptHeadMode), ["checkins", "monthly-matrix"]);
+  assert.deepEqual(
+    getAllowedAttendanceAdminWorkspaceTabs(deptHeadMode, { workerAttendanceEnabled: false }),
+    ["checkins", "monthly-matrix"],
+  );
+  assert.deepEqual(getAllowedAttendanceAdminWorkspaceTabs(deptHeadMode), [
+    "checkins",
+    "monthly-matrix",
+    "worker-attendance",
+  ]);
 
   // 2. Dual-role HR_OPERATOR @ ALL + TEAM_LEADER @ CONTEXT_TEAM -> strictly "team-leader", never "full"
   const dualRoleMode = resolveAttendanceAdminWorkspaceMode({
@@ -2518,4 +2572,65 @@ test("WP7B D-WP7B-02: out-of-scope past UPCOMING cell presentation vs true futur
   assert.match(matrixDayCellBlock, /border-slate-200 bg-slate-50\/70/);
   assert.match(matrixDayCellBlock, /— Ngoài phạm vi/);
   assert.equal(MATRIX_LEGEND_ITEMS.length, 6);
+});
+
+test("WorkerAttendanceReconciliationPanel & /attendance/workers wire filters, Excel export, responsive table, and PM route guard", () => {
+  const panelSource = readFileSync(
+    new URL("../../components/admin/worker-attendance-reconciliation-panel.tsx", import.meta.url),
+    "utf8",
+  );
+  const workersLayoutSource = readFileSync(
+    new URL("../../app/attendance/workers/layout.tsx", import.meta.url),
+    "utf8",
+  );
+  const workersPageSource = readFileSync(
+    new URL("../../app/attendance/workers/page.tsx", import.meta.url),
+    "utf8",
+  );
+
+  // Panel endpoints, filters, presets, actions, and mobile-first grid
+  assert.match(panelSource, /\/api\/worker-attendance\/reconciliation\?/);
+  assert.match(panelSource, /\/api\/worker-attendance\/reconciliation\/export\?/);
+  assert.match(panelSource, /grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5/);
+  assert.match(panelSource, /min-w-0/);
+  assert.match(panelSource, /w-full min-w-0 max-w-full/);
+  assert.match(panelSource, /ResponsiveTableRegion/);
+  assert.match(panelSource, /OffsetPager/);
+  assert.match(panelSource, /EmptyState/);
+  assert.match(panelSource, /ErrorState/);
+  for (const label of [
+    "Hôm nay",
+    "7 ngày",
+    "30 ngày",
+    "Tháng này",
+    "Áp dụng",
+    "Đặt lại",
+    "Làm mới",
+    "Xuất Excel",
+    "Ngày chấm",
+    "Mã NLĐ",
+    "Họ tên",
+    "Dự án",
+    "Giờ Vào",
+    "Giờ Ra",
+    "Trạng thái",
+  ]) {
+    assert.ok(panelSource.includes(label), `panel must include "${label}"`);
+  }
+  assert.match(panelSource, /formatWorkerShiftDateVi/);
+  assert.match(panelSource, /formatWorkerShiftTimeVi/);
+  assert.match(panelSource, /WORKER_ATTENDANCE_SHIFT_STATUS_LABELS/);
+  assert.match(panelSource, /Đổi dự án giữa ca/);
+
+  // PM-only route /attendance/workers layout + page guards
+  assert.match(workersLayoutSource, /resolveNavActorForAppShell/);
+  assert.match(workersLayoutSource, /<AppShell actor=\{actor\}>\{children\}<\/AppShell>/);
+  assert.match(workersPageSource, /DIRECT_ENTRY_API_ENABLED === "true"/);
+  assert.match(workersPageSource, /WORKER_ATTENDANCE_ENABLED === "true"/);
+  assert.match(workersPageSource, /resolveActorForRequest/);
+  assert.match(workersPageSource, /resolveWorkerAttendanceReportAccessForRequest/);
+  assert.match(workersPageSource, /redirect\("\/login\?next=\/attendance\/workers"\)/);
+  assert.match(workersPageSource, /<AccountUnavailable \/>/);
+  assert.match(workersPageSource, /<AccessDenied \/>/);
+  assert.match(workersPageSource, /<WorkerAttendanceReconciliationPanel/);
 });

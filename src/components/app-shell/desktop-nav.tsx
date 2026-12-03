@@ -37,6 +37,7 @@ const NAV_ICONS: Record<string, typeof LayoutDashboard> = {
   "work-reports": NotebookPen,
   "work-report-management": ClipboardList,
   "attendance-report": CalendarDays,
+  "worker-attendance-report": CalendarDays,
   finance: Receipt,
   leave: CalendarDays,
   "leave-admin": CalendarDays,

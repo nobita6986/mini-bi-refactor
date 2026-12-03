@@ -43,8 +43,10 @@ import { createSalaryAdvanceRepository } from "@/lib/salary-advance/salary-advan
 import { createVendorFinanceRepository } from "@/lib/vendor-finance/vendor-finance-repository";
 import { createAssignmentRepository } from "@/lib/work-reports/assignment-repository";
 import { createSubmissionRepository } from "@/lib/work-reports/submission-repository";
+import { createWorkerAttendanceRepository } from "@/lib/worker-attendance/repository";
 import type { ActorResolution } from "@/lib/auth/direct-entry-v2";
 import {
+  attendanceReportNavPredicate,
   changeRequestsNavPredicate,
   hasActiveDepartmentHeadRole,
   leaveManagementNavPredicate,
@@ -295,6 +297,36 @@ export const resolveWorkReportObligationsAccessForRequest = cache(
   },
 );
 
+export const resolveWorkerAttendanceReportAccessForRequest = cache(
+  async (): Promise<{ canAccess: boolean } | null> => {
+    if (
+      process.env.DIRECT_ENTRY_API_ENABLED !== "true" ||
+      process.env.WORKER_ATTENDANCE_ENABLED !== "true"
+    ) {
+      return { canAccess: false };
+    }
+    const actor = await resolveActorForRequest();
+    if (!actor.ok) {
+      return { canAccess: false };
+    }
+    try {
+      const access = await createWorkerAttendanceRepository().hasReconciliationAccess({
+        auth_subject: actor.actor.auth_subject,
+        app_user_id: actor.actor.app_user_id,
+      });
+      if (access.ok) {
+        return { canAccess: access.data === true };
+      }
+      if (access.kind === "db_rejected") {
+        return { canAccess: false };
+      }
+    } catch {
+      // Fail closed without disrupting AppShell rendering.
+    }
+    return null;
+  },
+);
+
 export const resolveNavActorForAppShell = cache(
   async (input: {
     directEntryEnabled: boolean;
@@ -349,6 +381,8 @@ export const resolveNavActorForAppShell = cache(
     };
     const workReportsEnabled = process.env.WORK_REPORTS_API_ENABLED === "true";
     const directEntryApiEnabled = process.env.DIRECT_ENTRY_API_ENABLED === "true";
+    const workerAttendanceReportEnabled =
+      directEntryApiEnabled && process.env.WORKER_ATTENDANCE_ENABLED === "true";
     const needAssignmentProbe = workReportsEnabled && !workReportAssignmentPredicate(projection);
     const needObligationsProbe = workReportsEnabled && !workReportsNavPredicate(projection);
 
@@ -357,6 +391,7 @@ export const resolveNavActorForAppShell = cache(
       vfinAccess,
       leaveAccess,
       salaryAdvanceAccess,
+      workerAttendanceAccess,
       historical,
     ] = await Promise.all([
       (async () => {
@@ -381,6 +416,9 @@ export const resolveNavActorForAppShell = cache(
         : Promise.resolve(null),
       directEntryApiEnabled && !salaryAdvanceNavPredicate(projection)
         ? resolveSalaryAdvanceAccessForRequest()
+        : Promise.resolve(null),
+      workerAttendanceReportEnabled && !attendanceReportNavPredicate(projection)
+        ? resolveWorkerAttendanceReportAccessForRequest()
         : Promise.resolve(null),
       input.directEntryEnabled && !changeRequestsNavPredicate(projection)
         ? resolveChangeRequestHistoricalAccessForRequest().catch(
@@ -408,6 +446,9 @@ export const resolveNavActorForAppShell = cache(
     }
     if (salaryAdvanceAccess?.canAccess) {
       projection.hasSalaryAdvanceAccess = true;
+    }
+    if (workerAttendanceAccess?.canAccess) {
+      projection.hasWorkerAttendanceReportAccess = true;
     }
     if (historical?.hasHistoricalRequests) {
       return {

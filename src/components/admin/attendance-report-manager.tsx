@@ -62,6 +62,7 @@ import {
   AttendanceMonthlyMatrixSection,
   AttendanceSlotPolicySummaryCard,
 } from "@/components/admin/attendance-monthly-matrix-panel";
+import { WorkerAttendanceReconciliationPanel } from "@/components/admin/worker-attendance-reconciliation-panel";
 import { AttendanceExplanationWorkspace } from "@/components/attendance/attendance-explanation-workspace";
 import { AttendanceVerificationBadge } from "@/components/attendance/attendance-verification-badge";
 import { FloatingTableNav } from "@/components/ui/floating-table-nav";
@@ -852,10 +853,12 @@ function AttendanceCheckinDetailBody({
 
 export type AttendanceReportManagerProps = {
   workspaceMode?: AttendanceAdminWorkspaceMode;
+  workerAttendanceEnabled?: boolean;
 };
 
 export function AttendanceReportManager({
   workspaceMode = "full",
+  workerAttendanceEnabled = true,
 }: AttendanceReportManagerProps = {}) {
   const router = useRouter();
   const notify = useNotify();
@@ -865,12 +868,13 @@ export function AttendanceReportManager({
   const [activeTab, setActiveTab] =
     useState<AttendanceAdminWorkspaceTab>("checkins");
   const allowedTabs = useMemo(
-    () => getAllowedAttendanceAdminWorkspaceTabs(workspaceMode),
-    [workspaceMode],
+    () => getAllowedAttendanceAdminWorkspaceTabs(workspaceMode, { workerAttendanceEnabled }),
+    [workspaceMode, workerAttendanceEnabled],
   );
   const effectiveTab = resolveEffectiveAttendanceAdminWorkspaceTab(
     activeTab,
     workspaceMode,
+    { workerAttendanceEnabled },
   );
   const [fromInput, setFromInput] = useState(initialFrom);
   const [toInput, setToInput] = useState(initialToday);
@@ -1511,6 +1515,24 @@ export function AttendanceReportManager({
               Cấu hình chấm công
             </button>
           ) : null}
+          {allowedTabs.includes("worker-attendance") ? (
+            <button
+              type="button"
+              role="tab"
+              id="attendance-tab-worker-attendance"
+              aria-selected={effectiveTab === "worker-attendance"}
+              aria-controls="attendance-panel-worker-attendance"
+              onClick={() => setActiveTab("worker-attendance")}
+              className={cn(
+                "min-h-10 rounded-lg px-3.5 py-2 text-sm font-medium transition-colors",
+                effectiveTab === "worker-attendance"
+                  ? "bg-accent text-on-primary shadow-2xs"
+                  : "text-muted hover:bg-surface-muted/70 hover:text-foreground",
+              )}
+            >
+              Chấm công NLĐ
+            </button>
+          ) : null}
         </div>
         <div className="flex items-center gap-2">
           <Button
@@ -1742,6 +1764,16 @@ export function AttendanceReportManager({
           aria-labelledby="attendance-tab-branches"
         >
           <AttendanceBranchesAdminSection />
+        </div>
+      ) : null}
+
+      {effectiveTab === "worker-attendance" && allowedTabs.includes("worker-attendance") ? (
+        <div
+          id="attendance-panel-worker-attendance"
+          role="tabpanel"
+          aria-labelledby="attendance-tab-worker-attendance"
+        >
+          <WorkerAttendanceReconciliationPanel loginRedirectPath="/admin/attendance" />
         </div>
       ) : null}
 

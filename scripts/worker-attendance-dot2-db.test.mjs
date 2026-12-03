@@ -22,7 +22,11 @@ import path from "node:path";
 import { after, before, describe, it } from "node:test";
 import { Client } from "pg";
 
-import { handleWorkerAttendancePhoto, handleWorkerAttendancePunch } from "../src/lib/worker-attendance/api.ts";
+import {
+  handleWorkerAttendanceGetContext,
+  handleWorkerAttendancePhoto,
+  handleWorkerAttendancePunch,
+} from "../src/lib/worker-attendance/api.ts";
 import { createWorkerAttendanceRepository } from "../src/lib/worker-attendance/repository.ts";
 import { runMigrationApply, WORKER_ATTENDANCE_MIGRATION_NAME } from "./lib/migration-validation.mjs";
 
@@ -265,11 +269,15 @@ describe("Đợt 2 Worker Attendance — Web attendance and PG18 regressions", (
         [personId, deptId],
       );
     }
-    return { auth, app, name: displayName };
+    return { auth, app, name: displayName, personId: deptId ? personId : null };
   }
 
   async function seedWorkerEpisode({
     projectId,
+    teamId = TEAM_A,
+    recruiterId = REC_HR,
+    providerType = "hrp",
+    vendorId = null,
     firstWorkDate = YESTERDAY_VN,
     employeeCode,
     cccd = nextCccd(),
@@ -305,8 +313,8 @@ describe("Đợt 2 Worker Attendance — Web attendance and PG18 regressions", (
         `insert into public.direct_entries (
            entry_id, submission_id, candidate_id, created_by_user_id, project_id,
            first_work_date, employee_code, worker_details, recruiter_id, team_id,
-           provider_type, labor_type
-         ) values ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5, $6::date, $7, $8::jsonb, $9::uuid, $10::uuid, 'hrp', 'TEMPORARY')`,
+           provider_type, vendor_id, labor_type
+         ) values ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5, $6::date, $7, $8::jsonb, $9::uuid, $10::uuid, $11, $12, 'TEMPORARY')`,
         [
           entryId,
           submissionId,
@@ -316,8 +324,10 @@ describe("Đợt 2 Worker Attendance — Web attendance and PG18 regressions", (
           firstWorkDate,
           employeeCode,
           workerDetails,
-          REC_HR,
-          TEAM_A,
+          recruiterId,
+          teamId,
+          providerType,
+          vendorId,
         ],
       );
       if (submissionState === "SUBMITTED") {
@@ -1483,5 +1493,889 @@ describe("Đợt 2 Worker Attendance — Web attendance and PG18 regressions", (
     );
     assert.equal(fetched.status, 200);
     assert.deepEqual(Buffer.from(await fetched.arrayBuffer()), VALID_JPEG);
+  });
+
+  it("Suite 8: Reconciliation report v2 scopes, dedup, unlinked entries, revocation, historical project, filters & ACL", async () => {
+    // Seed TEAM_B (RECRUITMENT)
+    const TEAM_B = nextUuid();
+    await setup.query(
+      `insert into public.teams (team_id, code, display_name, department_id, active)
+       values ($1::uuid, 'DOT2_TEAM_B', 'Dot 2 Team B', $2::uuid, true)`,
+      [TEAM_B, deptByKey.RECRUITMENT],
+    );
+
+    // 1) HR_CATALOG_OPERATOR (has catalog caps, NOT entry_admin / BoD ALL / PM / TL / DH) -> denied
+    const HR_OP_DENIED = await seedPerson({
+      slug: "hr_op_denied_s8",
+      displayName: "HR Catalog Op",
+      deptId: deptByKey.RECRUITMENT,
+    });
+    await setup.query(
+      `insert into public.authz_user_group_members (group_id, app_user_id, source_kind, reason)
+       values ($1::uuid, $2::uuid, 'ADMIN_ASSIGNMENT', 'Seed HR Catalog Op')`,
+      [grpByCode.HR_CATALOG_OPERATOR, HR_OP_DENIED.app],
+    );
+
+    // 2) HRP Team Leader on TEAM_A
+    const TL_TEAM_A = await seedPerson({
+      slug: "tl_team_a_s8",
+      displayName: "TL Team A",
+      deptId: deptByKey.RECRUITMENT,
+    });
+    const recTlA = nextUuid();
+    await setup.query(
+      "insert into public.recruiters (recruiter_id, display_name, active) values ($1::uuid, 'TL A Rec', true)",
+      [recTlA],
+    );
+    await setup.query(
+      "insert into public.recruiter_provider_memberships (recruiter_id, provider_type, valid_from, is_current) values ($1::uuid, 'hrp', '2025-01-01', true)",
+      [recTlA],
+    );
+    await setup.query(
+      "insert into public.recruiter_team_memberships (recruiter_id, team_id, valid_from, is_current) values ($1::uuid, $2::uuid, '2025-01-01', true)",
+      [recTlA, TEAM_A],
+    );
+    await setup.query(
+      "insert into public.direct_entry_app_user_recruiter_links (app_user_id, recruiter_id, verified, valid_from, is_current) values ($1::uuid, $2::uuid, true, '2025-01-01', true)",
+      [TL_TEAM_A.app, recTlA],
+    );
+    await setup.query(
+      "insert into public.direct_entry_team_leader_assignments (team_id, leader_app_user_id, leader_recruiter_id, valid_from, is_current) values ($1::uuid, $2::uuid, $3::uuid, '2025-01-01', true)",
+      [TEAM_A, TL_TEAM_A.app, recTlA],
+    );
+
+    // 3) HRP Department Head on RECRUITMENT & MARKETING (isolation check)
+    const DH_REC = await seedPerson({
+      slug: "dh_rec_s8",
+      displayName: "DH Recruitment",
+      deptId: deptByKey.RECRUITMENT,
+    });
+    await setup.query(
+      `insert into public.organization_department_heads (department_id, person_id, started_at, source_kind, reason)
+       values ($1::uuid, $2::uuid, '2025-01-01T00:00:00Z', 'ADMIN_MUTATION', 'Seed DH REC')`,
+      [deptByKey.RECRUITMENT, DH_REC.personId],
+    );
+
+    const DH_MKT = await seedPerson({
+      slug: "dh_mkt_s8",
+      displayName: "DH Marketing",
+      deptId: deptByKey.MARKETING,
+    });
+    await setup.query(
+      `insert into public.organization_department_heads (department_id, person_id, started_at, source_kind, reason)
+       values ($1::uuid, $2::uuid, '2025-01-01T00:00:00Z', 'ADMIN_MUTATION', 'Seed DH MKT')`,
+      [deptByKey.MARKETING, DH_MKT.personId],
+    );
+
+    // 4) Combined TL (TEAM_B) + PM (PRJ_BETA)
+    const COMBO_TL_PM = await seedPerson({
+      slug: "combo_tl_pm_s8",
+      displayName: "Combo TL B + PM Beta",
+      deptId: deptByKey.RECRUITMENT,
+    });
+    const recCombo = nextUuid();
+    await setup.query(
+      "insert into public.recruiters (recruiter_id, display_name, active) values ($1::uuid, 'Combo Rec', true)",
+      [recCombo],
+    );
+    await setup.query(
+      "insert into public.recruiter_provider_memberships (recruiter_id, provider_type, valid_from, is_current) values ($1::uuid, 'hrp', '2025-01-01', true)",
+      [recCombo],
+    );
+    await setup.query(
+      "insert into public.recruiter_team_memberships (recruiter_id, team_id, valid_from, is_current) values ($1::uuid, $2::uuid, '2025-01-01', true)",
+      [recCombo, TEAM_B],
+    );
+    await setup.query(
+      "insert into public.direct_entry_app_user_recruiter_links (app_user_id, recruiter_id, verified, valid_from, is_current) values ($1::uuid, $2::uuid, true, '2025-01-01', true)",
+      [COMBO_TL_PM.app, recCombo],
+    );
+    await setup.query(
+      "insert into public.direct_entry_team_leader_assignments (team_id, leader_app_user_id, leader_recruiter_id, valid_from, is_current) values ($1::uuid, $2::uuid, $3::uuid, '2025-01-01', true)",
+      [TEAM_B, COMBO_TL_PM.app, recCombo],
+    );
+    const { rows: [prjBetaRow] } = await setup.query(
+      "select version from public.direct_entry_projects where project_id = $1",
+      [PRJ_BETA],
+    );
+    await serviceRpc(
+      "direct_entry_assign_project_manager",
+      [OWNER.auth, OWNER.app, PRJ_BETA, recCombo, authToday, prjBetaRow.version, "Assign Combo PM Beta", nextUuid()],
+      ["uuid", "uuid", "text", "uuid", "date", "integer", "text", "text"],
+    );
+
+    // Seed dedicated workers in Suite 8
+    const epTeamAAlpha = await seedWorkerEpisode({
+      projectId: PRJ_ALPHA,
+      teamId: TEAM_A,
+      employeeCode: "hrp-2026-200801",
+      displayName: "Nguyễn Thị Lan Anh",
+    });
+    const wTeamAAlpha = await seedWorkerAccount("s8_teama_01", [epTeamAAlpha]);
+
+    const epTeamBBeta = await seedWorkerEpisode({
+      projectId: PRJ_BETA,
+      teamId: TEAM_B,
+      recruiterId: recCombo,
+      employeeCode: "hrp-2026-200802",
+      displayName: "Trần Văn Trùng Ca",
+    });
+    const wTeamBBeta = await seedWorkerAccount("s8_teamb_overlap", [epTeamBBeta]);
+
+    const epTeamBAlpha = await seedWorkerEpisode({
+      projectId: PRJ_ALPHA,
+      teamId: TEAM_B,
+      recruiterId: recCombo,
+      employeeCode: "hrp-2026-200803",
+      displayName: "Lê Minh Quân",
+    });
+    const wTeamBAlpha = await seedWorkerAccount("s8_teamb_alpha", [epTeamBAlpha]);
+
+    const epTeamABeta = await seedWorkerEpisode({
+      projectId: PRJ_BETA,
+      teamId: TEAM_A,
+      employeeCode: "hrp-2026-200804",
+      displayName: "Phạm TeamA Beta",
+    });
+    const wTeamABeta = await seedWorkerAccount("s8_teama_beta", [epTeamABeta]);
+
+    // Vendor / __system_vendor__ (teams.department_id IS NULL) worker on PRJ_ALPHA:
+    // never enters via team/dept scope, ONLY via HR_ALL or PM of PRJ_ALPHA
+    const { rows: [sysVendorTeam] } = await setup.query(
+      "select public.direct_entry_system_vendor_team_id() as team_id",
+    );
+    const vendorIdS8 = "vnd_dot2_s8";
+    await setup.query(
+      "insert into public.vendors (vendor_id, display_name, active) values ($1, 'Vendor Dot2 S8', true)",
+      [vendorIdS8],
+    );
+    const recVendorS8 = nextUuid();
+    await setup.query(
+      "insert into public.recruiters (recruiter_id, display_name, active) values ($1::uuid, 'Vendor Rec S8', true)",
+      [recVendorS8],
+    );
+    await setup.query(
+      "insert into public.recruiter_provider_memberships (recruiter_id, provider_type, vendor_id, valid_from, is_current) values ($1::uuid, 'vendor', $2, '2025-01-01', true)",
+      [recVendorS8, vendorIdS8],
+    );
+    const epUnlinkedAlpha = await seedWorkerEpisode({
+      projectId: PRJ_ALPHA,
+      teamId: sysVendorTeam.team_id,
+      recruiterId: recVendorS8,
+      providerType: "vendor",
+      vendorId: vendorIdS8,
+      employeeCode: "hrp-2026-200805",
+      displayName: "Hoàng Không Nhóm",
+    });
+    const wUnlinkedAlpha = await seedWorkerAccount("s8_unlinked_01", [epUnlinkedAlpha]);
+
+    const epHistMoved = await seedWorkerEpisode({
+      projectId: PRJ_ALPHA,
+      teamId: TEAM_A,
+      employeeCode: "hrp-2026-200806",
+      displayName: "Vũ Lịch Sử",
+    });
+    const wHistMoved = await seedWorkerAccount("s8_hist_moved", [epHistMoved]);
+
+    const punchNow = await dbNowIso();
+    // Punch check-in + check-out for wTeamAAlpha (COMPLETED)
+    const ciTeamA = punchArgs({
+      worker: wTeamAAlpha,
+      entryId: wTeamAAlpha.entryIds[0],
+      lat: ALPHA_LAT,
+      lon: ALPHA_LON,
+      gpsCapturedAt: punchNow,
+    });
+    const ciTeamARes = await serviceRpc("worker_attendance_record_punch", ciTeamA.args, ciTeamA.casts);
+    const coTeamA = punchArgs({
+      worker: wTeamAAlpha,
+      entryId: wTeamAAlpha.entryIds[0],
+      punchType: "CHECK_OUT",
+      pairedCheckinId: ciTeamARes.event_id,
+      lat: ALPHA_LAT,
+      lon: ALPHA_LON,
+      gpsCapturedAt: await dbNowIso(),
+    });
+    await serviceRpc("worker_attendance_record_punch", coTeamA.args, coTeamA.casts);
+
+    // Punch check-in for wTeamBBeta (OPEN, overlaps TEAM_B + PRJ_BETA)
+    const ciOverlap = punchArgs({
+      worker: wTeamBBeta,
+      entryId: wTeamBBeta.entryIds[0],
+      lat: BETA_LAT,
+      lon: BETA_LON,
+      gpsCapturedAt: await dbNowIso(),
+    });
+    const ciOverlapRes = await serviceRpc("worker_attendance_record_punch", ciOverlap.args, ciOverlap.casts);
+
+    // Punch check-in for wTeamBAlpha (OPEN, TEAM_B + PRJ_ALPHA)
+    const ciTeamBAlpha = punchArgs({
+      worker: wTeamBAlpha,
+      entryId: wTeamBAlpha.entryIds[0],
+      lat: ALPHA_LAT,
+      lon: ALPHA_LON,
+      gpsCapturedAt: await dbNowIso(),
+    });
+    await serviceRpc("worker_attendance_record_punch", ciTeamBAlpha.args, ciTeamBAlpha.casts);
+
+    // Punch check-in for wTeamABeta (OPEN, TEAM_A + PRJ_BETA)
+    const ciTeamABeta = punchArgs({
+      worker: wTeamABeta,
+      entryId: wTeamABeta.entryIds[0],
+      lat: BETA_LAT,
+      lon: BETA_LON,
+      gpsCapturedAt: await dbNowIso(),
+    });
+    await serviceRpc("worker_attendance_record_punch", ciTeamABeta.args, ciTeamABeta.casts);
+
+    // Punch check-in for wUnlinkedAlpha (OPEN, team_id IS NULL + PRJ_ALPHA)
+    const ciUnlinked = punchArgs({
+      worker: wUnlinkedAlpha,
+      entryId: wUnlinkedAlpha.entryIds[0],
+      lat: ALPHA_LAT,
+      lon: ALPHA_LON,
+      gpsCapturedAt: await dbNowIso(),
+    });
+    await serviceRpc("worker_attendance_record_punch", ciUnlinked.args, ciUnlinked.casts);
+
+    // Punch check-in for wHistMoved on PRJ_ALPHA, then move direct_entries.project_id -> PRJ_BETA
+    const ciHist = punchArgs({
+      worker: wHistMoved,
+      entryId: wHistMoved.entryIds[0],
+      lat: ALPHA_LAT,
+      lon: ALPHA_LON,
+      gpsCapturedAt: await dbNowIso(),
+    });
+    const ciHistRes = await serviceRpc("worker_attendance_record_punch", ciHist.args, ciHist.casts);
+    await setup.query(
+      "update public.direct_entries set project_id = $1, version = version + 1 where entry_id = $2::uuid",
+      [PRJ_BETA, wHistMoved.entryIds[0]],
+    );
+
+    const listV2 = (actor, { projectId = null, search = null, status = null, page = 1, pageSize = 100 } = {}) =>
+      serviceRpc(
+        "worker_attendance_reconciliation_list_v2",
+        [actor.auth, actor.app, YESTERDAY_VN, TODAY_VN, projectId, search, status, page, pageSize, 16],
+        ["uuid", "uuid", "date", "date", "text", "text", "text", "integer", "integer", "integer"],
+      );
+    const hasAccess = (actor) =>
+      serviceRpc("worker_attendance_has_reconciliation_access", [actor.auth, actor.app], ["uuid", "uuid"]);
+
+    // has_reconciliation_access checks
+    assert.equal(await hasAccess(OWNER), true);
+    assert.equal(await hasAccess(HR_OP_DENIED), false);
+    assert.equal(await hasAccess(QLDA_ALPHA), true);
+    assert.equal(await hasAccess(TL_TEAM_A), true);
+    assert.equal(await hasAccess(DH_REC), true);
+    assert.equal(await hasAccess(DH_MKT), true);
+    assert.equal(await hasAccess(COMBO_TL_PM), true);
+    assert.equal(await hasAccess(PLAIN_STAFF), false);
+
+    // 1. entry_admin + BoD ALL (OWNER) sees all + worker_full_name + available_projects
+    const ownerRes = await listV2(OWNER);
+    assert.equal(ownerRes.actor_scope, "HR_ALL");
+    assert.ok(ownerRes.scope_sources.includes("ENTRY_ADMIN"));
+    assert.ok(ownerRes.scope_sources.includes("ATTENDANCE_ALL"));
+    assert.ok(ownerRes.available_projects.some((p) => p.project_id === PRJ_ALPHA));
+    assert.ok(ownerRes.available_projects.some((p) => p.project_id === PRJ_BETA));
+
+    // 2. HR_CATALOG_OPERATOR without entry_admin / BoD ALL / PM / TL / DH -> 42501
+    const hrOpErr = await tryServiceRpc(
+      "worker_attendance_reconciliation_list_v2",
+      [HR_OP_DENIED.auth, HR_OP_DENIED.app, YESTERDAY_VN, TODAY_VN, null, null, null, 1, 25, 16],
+      ["uuid", "uuid", "date", "date", "text", "text", "text", "integer", "integer", "integer"],
+    );
+    assert.equal(hrOpErr.ok, false);
+    assert.equal(hrOpErr.code, "42501");
+
+    // 3. PM-only (QLDA_ALPHA): sees PRJ_ALPHA (incl. unlinked & historical moved), rejects PRJ_BETA with 42501
+    const pmRes = await listV2(QLDA_ALPHA);
+    assert.equal(pmRes.actor_scope, "PROJECT_MANAGER");
+    assert.deepEqual(pmRes.scope_sources, ["PROJECT_MANAGER"]);
+    assert.deepEqual(pmRes.available_projects.map((p) => p.project_id), [PRJ_ALPHA]);
+    assert.equal(pmRes.items.every((i) => i.project_id === PRJ_ALPHA), true);
+    assert.ok(pmRes.items.some((i) => i.entry_id === wUnlinkedAlpha.entryIds[0]));
+    const histInPm = pmRes.items.find((i) => i.checkin_event_id === ciHistRes.event_id);
+    assert.equal(histInPm?.project_id, PRJ_ALPHA);
+    assert.equal(histInPm?.project_display_name, "Dự Án Alpha (Hanoi)");
+    assert.equal(histInPm?.current_entry_project_id, PRJ_BETA);
+    assert.equal(histInPm?.shift_status, "PROJECT_CHANGED_MID_SHIFT");
+    const pmCrossErr = await tryServiceRpc(
+      "worker_attendance_reconciliation_list_v2",
+      [QLDA_ALPHA.auth, QLDA_ALPHA.app, YESTERDAY_VN, TODAY_VN, PRJ_BETA, null, null, 1, 25, 16],
+      ["uuid", "uuid", "date", "date", "text", "text", "text", "integer", "integer", "integer"],
+    );
+    assert.equal(pmCrossErr.ok, false);
+    assert.equal(pmCrossErr.code, "42501");
+
+    // 4. HRP Team (TL_TEAM_A): sees only TEAM_A shifts (never TEAM_B or unlinked team_id IS NULL)
+    const tlRes = await listV2(TL_TEAM_A);
+    assert.equal(tlRes.actor_scope, "TEAM_LEADER");
+    assert.deepEqual(tlRes.scope_sources, ["TEAM_LEADER"]);
+    assert.ok(tlRes.items.some((i) => i.entry_id === wTeamAAlpha.entryIds[0]));
+    assert.ok(tlRes.items.some((i) => i.entry_id === wTeamABeta.entryIds[0]));
+    assert.equal(tlRes.items.some((i) => i.entry_id === wTeamBBeta.entryIds[0]), false);
+    assert.equal(tlRes.items.some((i) => i.entry_id === wTeamBAlpha.entryIds[0]), false);
+    assert.equal(tlRes.items.some((i) => i.entry_id === wUnlinkedAlpha.entryIds[0]), false);
+
+    // 5. HRP Dept (DH_REC sees TEAM_A + TEAM_B, excludes unlinked; DH_MKT sees 0 shifts)
+    const dhRecRes = await listV2(DH_REC);
+    assert.equal(dhRecRes.actor_scope, "DEPARTMENT_HEAD");
+    assert.deepEqual(dhRecRes.scope_sources, ["DEPARTMENT_HEAD"]);
+    assert.ok(dhRecRes.items.some((i) => i.entry_id === wTeamAAlpha.entryIds[0]));
+    assert.ok(dhRecRes.items.some((i) => i.entry_id === wTeamBBeta.entryIds[0]));
+    assert.equal(dhRecRes.items.some((i) => i.entry_id === wUnlinkedAlpha.entryIds[0]), false);
+
+    const dhMktRes = await listV2(DH_MKT);
+    assert.equal(dhMktRes.actor_scope, "DEPARTMENT_HEAD");
+    assert.deepEqual(dhMktRes.scope_sources, ["DEPARTMENT_HEAD"]);
+    assert.equal(dhMktRes.summary.total_shifts, 0);
+    assert.deepEqual(dhMktRes.items, []);
+
+    // 6. Combined TL (TEAM_B) + PM (PRJ_BETA) + overlapping shift dedup (counted once!)
+    const comboRes = await listV2(COMBO_TL_PM);
+    assert.equal(comboRes.actor_scope, "COMBINED");
+    assert.deepEqual(comboRes.scope_sources, ["PROJECT_MANAGER", "TEAM_LEADER"]);
+    const comboS8Ids = comboRes.items
+      .filter((i) => i.employee_code_snapshot.startsWith("hrp-2026-2008"))
+      .map((i) => i.entry_id)
+      .sort();
+    assert.deepEqual(
+      comboS8Ids,
+      [wTeamABeta.entryIds[0], wTeamBAlpha.entryIds[0], wTeamBBeta.entryIds[0]].sort(),
+    );
+    assert.equal(comboRes.summary.total_shifts, comboRes.items.length);
+    assert.equal(
+      comboRes.items.filter((i) => i.checkin_event_id === ciOverlapRes.event_id).length,
+      1,
+    );
+    // Unlinked / __system_vendor__ on PRJ_ALPHA is NOT visible to COMBO_TL_PM
+    assert.equal(comboRes.items.some((i) => i.entry_id === wUnlinkedAlpha.entryIds[0]), false);
+    assert.deepEqual(
+      comboRes.available_projects.map((p) => p.project_id).sort(),
+      [PRJ_ALPHA, PRJ_BETA].sort(),
+    );
+    // Filter by project_id = PRJ_ALPHA on COMBO_TL_PM returns only wTeamBAlpha (not 42501)
+    const comboPrjAlpha = await listV2(COMBO_TL_PM, { projectId: PRJ_ALPHA });
+    assert.deepEqual(comboPrjAlpha.items.map((i) => i.entry_id), [wTeamBAlpha.entryIds[0]]);
+
+    // 7. Search + Status filters consistently filter summary, pagination, and items
+    const searchName = await listV2(OWNER, { search: "lan anh" });
+    assert.equal(searchName.summary.total_shifts, 1);
+    assert.equal(searchName.items[0].worker_full_name, "Nguyễn Thị Lan Anh");
+    assert.equal(searchName.items[0].employee_code_snapshot, "hrp-2026-200801");
+
+    const searchCode = await listV2(OWNER, { search: "HRP-2026-200804" });
+    assert.equal(searchCode.summary.total_shifts, 1);
+    assert.equal(searchCode.items[0].entry_id, wTeamABeta.entryIds[0]);
+
+    const statusFilter = await listV2(COMBO_TL_PM, { status: "OPEN", search: "hrp-2026-2008" });
+    assert.equal(statusFilter.summary.total_shifts, 3);
+    assert.equal(statusFilter.summary.open_count, 3);
+    assert.equal(statusFilter.summary.completed_count, 0);
+    assert.equal(statusFilter.pagination.total_count, 3);
+
+    const statusChanged = await listV2(OWNER, { status: "PROJECT_CHANGED_MID_SHIFT", search: "Vũ Lịch Sử" });
+    assert.equal(statusChanged.summary.total_shifts, 1);
+    assert.equal(statusChanged.summary.project_changed_mid_shift_count, 1);
+    assert.equal(statusChanged.items[0].checkin_event_id, ciHistRes.event_id);
+
+    // Invalid status & search -> 22023
+    const badStatus = await tryServiceRpc(
+      "worker_attendance_reconciliation_list_v2",
+      [OWNER.auth, OWNER.app, YESTERDAY_VN, TODAY_VN, null, null, "BAD_STATUS", 1, 25, 16],
+      ["uuid", "uuid", "date", "date", "text", "text", "text", "integer", "integer", "integer"],
+    );
+    assert.equal(badStatus.ok, false);
+    assert.equal(badStatus.code, "22023");
+
+    const badSearch = await tryServiceRpc(
+      "worker_attendance_reconciliation_list_v2",
+      [OWNER.auth, OWNER.app, YESTERDAY_VN, TODAY_VN, null, "abc\u0007", null, 1, 25, 16],
+      ["uuid", "uuid", "date", "date", "text", "text", "text", "integer", "integer", "integer"],
+    );
+    assert.equal(badSearch.ok, false);
+    assert.equal(badSearch.code, "22023");
+
+    const tooLongSearch = await tryServiceRpc(
+      "worker_attendance_reconciliation_list_v2",
+      [OWNER.auth, OWNER.app, YESTERDAY_VN, TODAY_VN, null, "a".repeat(101), null, 1, 25, 16],
+      ["uuid", "uuid", "date", "date", "text", "text", "text", "integer", "integer", "integer"],
+    );
+    assert.equal(tooLongSearch.ok, false);
+    assert.equal(tooLongSearch.code, "22023");
+
+    // 8. Revoked PM / TL / DH denied 42501 & has_reconciliation_access = false
+    await setup.query(
+      "update public.direct_entry_team_leader_assignments set is_current = false, valid_to = $2::date where leader_app_user_id = $1::uuid and is_current = true",
+      [TL_TEAM_A.app, authToday],
+    );
+    assert.equal(await hasAccess(TL_TEAM_A), false);
+    const tlRevoked = await tryServiceRpc(
+      "worker_attendance_reconciliation_list_v2",
+      [TL_TEAM_A.auth, TL_TEAM_A.app, YESTERDAY_VN, TODAY_VN, null, null, null, 1, 25, 16],
+      ["uuid", "uuid", "date", "date", "text", "text", "text", "integer", "integer", "integer"],
+    );
+    assert.equal(tlRevoked.ok, false);
+    assert.equal(tlRevoked.code, "42501");
+
+    const { rows: [recDeptVer] } = await setup.query(
+      `select d.version, h.head_assignment_id
+         from public.organization_departments d
+         join public.organization_department_heads h
+           on h.department_id = d.department_id and h.ended_at is null
+        where d.department_id = $1::uuid`,
+      [deptByKey.RECRUITMENT],
+    );
+    await serviceRpc(
+      "org_department_end_head_admin",
+      [OWNER.auth, OWNER.app, deptByKey.RECRUITMENT, recDeptVer.version, recDeptVer.head_assignment_id, "Thu hồi trưởng phòng", nextUuid(), sha256("end-rec-head")],
+      ["uuid", "uuid", "uuid", "integer", "uuid", "text", "uuid", "text"],
+    );
+    assert.equal(await hasAccess(DH_REC), false);
+    const dhRevoked = await tryServiceRpc(
+      "worker_attendance_reconciliation_list_v2",
+      [DH_REC.auth, DH_REC.app, YESTERDAY_VN, TODAY_VN, null, null, null, 1, 25, 16],
+      ["uuid", "uuid", "date", "date", "text", "text", "text", "integer", "integer", "integer"],
+    );
+    assert.equal(dhRevoked.ok, false);
+    assert.equal(dhRevoked.code, "42501");
+
+    const { rows: [pmAssignRow] } = await setup.query(
+      `select a.assignment_id, a.version as assignment_version, p.version as project_version
+         from public.direct_entry_project_manager_assignments a
+         join public.direct_entry_projects p on p.project_id = a.project_id
+         join public.direct_entry_app_user_recruiter_links l on l.recruiter_id = a.manager_recruiter_id
+        where l.app_user_id = $1::uuid
+          and a.is_current = true
+          and a.revoked_at is null
+        limit 1`,
+      [QLDA_ALPHA.app],
+    );
+    await serviceRpc(
+      "direct_entry_unassign_project_manager",
+      [OWNER.auth, OWNER.app, pmAssignRow.assignment_id, pmAssignRow.assignment_version, pmAssignRow.project_version, "Thu hồi QLDA", nextUuid()],
+      ["uuid", "uuid", "uuid", "integer", "integer", "text", "text"],
+    );
+    assert.equal(await hasAccess(QLDA_ALPHA), false);
+    const pmRevoked = await tryServiceRpc(
+      "worker_attendance_reconciliation_list_v2",
+      [QLDA_ALPHA.auth, QLDA_ALPHA.app, YESTERDAY_VN, TODAY_VN, null, null, null, 1, 25, 16],
+      ["uuid", "uuid", "date", "date", "text", "text", "text", "integer", "integer", "integer"],
+    );
+    assert.equal(pmRevoked.ok, false);
+    assert.equal(pmRevoked.code, "42501");
+
+    // 9. anon / authenticated denied 42501 on new RPCs and internal helper
+    for (const role of ["anon", "authenticated"]) {
+      for (const [fn, args, casts] of [
+        ["worker_attendance_has_reconciliation_access", [OWNER.auth, OWNER.app], ["uuid", "uuid"]],
+        ["worker_attendance_reconciliation_list_v2", [OWNER.auth, OWNER.app, YESTERDAY_VN, TODAY_VN, null, null, null, 1, 25, 16], ["uuid", "uuid", "date", "date", "text", "text", "text", "integer", "integer", "integer"]],
+        ["worker_attendance__internal_resolve_reconciliation_scope", [OWNER.auth, OWNER.app], ["uuid", "uuid"]],
+      ]) {
+        const res = await tryRoleRpc(role, fn, args, casts);
+        assert.equal(res.ok, false, `${role} denied ${fn}`);
+        assert.equal(res.code, "42501");
+      }
+    }
+  });
+
+  it("Suite 9: Mid-shift project transfer (<16h same/new entry_id, parallel ON block, GPS failure rollback, replay, concurrency & permanent reconciliation status)", async () => {
+    // Seed 3rd project PRJ_GAMMA (Da Nang)
+    const PRJ_GAMMA = "prj_dot2_gamma";
+    const GAMMA_LAT = 16.054407;
+    const GAMMA_LON = 108.202167;
+    await setup.query(
+      `insert into public.direct_entry_projects (project_id, display_name, active, version)
+       values ($1, 'Dự Án Gamma (Da Nang)', true, 1)`,
+      [PRJ_GAMMA],
+    );
+    await serviceRpc(
+      "direct_entry_update_project_location",
+      [OWNER.auth, OWNER.app, PRJ_GAMMA, 1, "Da Nang Site", GAMMA_LAT, GAMMA_LON, 200, false, "Confirm Gamma coords", nextUuid()],
+      ["uuid", "uuid", "text", "integer", "text", "numeric", "numeric", "integer", "boolean", "text", "text"],
+    );
+
+    const callGetContextApi = async (worker) => {
+      const repo = createWorkerAttendanceRepository(async (name, inputs) => {
+        const keys = Object.keys(inputs);
+        try {
+          await setup.query("begin; set local role service_role");
+          const { rows } = await setup.query(
+            `select public.${name}(${keys.map((k, i) => k + " => $" + (i + 1)).join(", ")}) as data`,
+            Object.values(inputs),
+          );
+          await setup.query("commit");
+          return { data: rows[0].data, error: null };
+        } catch (error) {
+          await setup.query("rollback").catch(() => {});
+          return { data: null, error };
+        }
+      });
+      const res = await handleWorkerAttendanceGetContext(
+        new Request("https://vieclammienbac.com.vn/api/worker/attendance/context"),
+        { workerPortalEnabled: "true", workerAttendanceEnabled: "true" },
+        {
+          repository: repo,
+          resolveSession: async () => ({
+            actor: {
+              ok: true,
+              actor: {
+                auth_subject: worker.authSubject,
+                app_user_id: worker.appUserId,
+                verified_session_id: worker.sessionId,
+                enabled: true,
+                worker_account: {
+                  worker_account_id: worker.workerAccountId,
+                  account_state: "ACTIVE",
+                  activated_at: "2026-11-30T00:00:00Z",
+                },
+              },
+            },
+          }),
+        },
+      );
+      assert.equal(res.status, 200);
+      return res.json();
+    };
+
+    // 9a. <16h transfer on same entry_id: Alpha -> Beta -> Alpha -> Gamma
+    const epSame = await seedWorkerEpisode({
+      projectId: PRJ_ALPHA,
+      employeeCode: "hrp-2026-200901",
+      displayName: "Trần Chuyển Dự Án",
+    });
+    const wSame = await seedWorkerAccount("s9_same", [epSame]);
+
+    const ciAlpha = punchArgs({
+      worker: wSame,
+      entryId: wSame.entryIds[0],
+      lat: ALPHA_LAT,
+      lon: ALPHA_LON,
+      gpsCapturedAt: await dbNowIso(),
+    });
+    const ciAlphaRes = await serviceRpc("worker_attendance_record_punch", ciAlpha.args, ciAlpha.casts);
+
+    // Re-punch at same project Alpha (<16h) -> PT409
+    const dupAlpha = punchArgs({
+      worker: wSame,
+      entryId: wSame.entryIds[0],
+      lat: ALPHA_LAT,
+      lon: ALPHA_LON,
+      gpsCapturedAt: await dbNowIso(),
+    });
+    const dupAlphaErr = await tryServiceRpc("worker_attendance_record_punch", dupAlpha.args, dupAlpha.casts);
+    assert.equal(dupAlphaErr.ok, false);
+    assert.equal(dupAlphaErr.code, "PT409");
+    assert.match(dupAlphaErr.message, /WORKER_ATTENDANCE_OPEN_SHIFT_EXISTS/);
+
+    const ctxBefore = await callGetContextApi(wSame);
+    assert.equal(ctxBefore.open_shift?.event_id, ciAlphaRes.event_id);
+    assert.equal(ctxBefore.open_shift?.project_id, PRJ_ALPHA);
+    assert.equal(ctxBefore.open_shift?.checkout_allowed, true);
+    assert.equal(ctxBefore.stale_open_shift, null);
+
+    // Admin updates same entry_id -> PRJ_BETA
+    await setup.query(
+      "update public.direct_entries set project_id = $1, version = version + 1 where entry_id = $2::uuid",
+      [PRJ_BETA, wSame.entryIds[0]],
+    );
+
+    const ctxAfter = await callGetContextApi(wSame);
+    assert.equal(ctxAfter.open_shift, null);
+    assert.equal(ctxAfter.stale_open_shift?.event_id, ciAlphaRes.event_id);
+    assert.equal(ctxAfter.stale_open_shift?.project_id, PRJ_ALPHA);
+    assert.equal(ctxAfter.stale_open_shift?.current_entry_project_id, PRJ_BETA);
+    assert.equal(ctxAfter.stale_open_shift?.project_changed_mid_shift, true);
+    assert.equal(ctxAfter.stale_open_shift?.status, "PROJECT_CHANGED_MID_SHIFT");
+    assert.equal(ctxAfter.eligible_episodes[0]?.project_id, PRJ_BETA);
+
+    console.log("[Suite 9 GET /api/worker/attendance/context BEFORE transfer]", JSON.stringify(ctxBefore));
+    console.log("[Suite 9 GET /api/worker/attendance/context AFTER transfer]", JSON.stringify(ctxAfter));
+
+    // 9b. GPS rejected at new project Beta -> leaves old shift at Alpha unclosed!
+    const badGpsBeta = punchArgs({
+      worker: wSame,
+      entryId: wSame.entryIds[0],
+      lat: ALPHA_LAT,
+      lon: ALPHA_LON,
+      gpsCapturedAt: await dbNowIso(),
+    });
+    const badGpsErr = await tryServiceRpc("worker_attendance_record_punch", badGpsBeta.args, badGpsBeta.casts);
+    assert.equal(badGpsErr.ok, false);
+    assert.equal(badGpsErr.code, "22023");
+    assert.match(badGpsErr.message, /WORKER_ATTENDANCE_OUT_OF_RADIUS/);
+    const ctxAfterBadGps = await callGetContextApi(wSame);
+    assert.equal(ctxAfterBadGps.stale_open_shift?.event_id, ciAlphaRes.event_id);
+
+    // 9c. Valid CHECK_IN at Beta (<16h) -> succeeds & auto-closes Alpha with reason PROJECT_CHANGED_MID_SHIFT
+    const ciBeta = punchArgs({
+      worker: wSame,
+      entryId: wSame.entryIds[0],
+      lat: BETA_LAT,
+      lon: BETA_LON,
+      gpsCapturedAt: await dbNowIso(),
+    });
+    const ciBetaRes = await serviceRpc("worker_attendance_record_punch", ciBeta.args, ciBeta.casts);
+    assert.equal(ciBetaRes.action, "CONFIRMED");
+    assert.equal(ciBetaRes.auto_closed_prior_checkin_id, ciAlphaRes.event_id);
+    const { rows: [betaRow] } = await setup.query(
+      "select auto_closed_prior_reason from public.worker_attendance_events where event_id = $1::uuid",
+      [ciBetaRes.event_id],
+    );
+    assert.equal(betaRow.auto_closed_prior_reason, "PROJECT_CHANGED_MID_SHIFT");
+
+    // Idempotency replay on the transfer punch returns REPLAY_CONFIRMED with 0 duplicate events
+    const ciBetaReplay = await serviceRpc("worker_attendance_record_punch", ciBeta.args, ciBeta.casts);
+    assert.equal(ciBetaReplay.action, "REPLAY_CONFIRMED");
+    assert.equal(ciBetaReplay.replayed, true);
+    assert.equal(ciBetaReplay.event_id, ciBetaRes.event_id);
+    assert.equal(ciBetaReplay.auto_closed_prior_checkin_id, ciAlphaRes.event_id);
+
+    // History: Alpha left OPEN -> MISSING_CHECKOUT, Beta is OPEN
+    const histAfterBeta = await serviceRpc(
+      "worker_attendance_list_history",
+      [wSame.authSubject, wSame.appUserId, wSame.sessionId, 1],
+      ["uuid", "uuid", "uuid", "integer"],
+    );
+    const histAlpha = histAfterBeta.items.find((i) => i.event_id === ciAlphaRes.event_id);
+    const histBeta = histAfterBeta.items.find((i) => i.event_id === ciBetaRes.event_id);
+    assert.equal(histAlpha?.status, "MISSING_CHECKOUT");
+    assert.equal(histBeta?.status, "OPEN");
+
+    // 9d. Transfer back to original Alpha, then to 3rd project Gamma -> old Alpha & Beta shifts stay permanently PROJECT_CHANGED_MID_SHIFT
+    await setup.query(
+      "update public.direct_entries set project_id = $1, version = version + 1 where entry_id = $2::uuid",
+      [PRJ_ALPHA, wSame.entryIds[0]],
+    );
+    const ciBackAlpha = punchArgs({
+      worker: wSame,
+      entryId: wSame.entryIds[0],
+      lat: ALPHA_LAT,
+      lon: ALPHA_LON,
+      gpsCapturedAt: await dbNowIso(),
+    });
+    const ciBackAlphaRes = await serviceRpc("worker_attendance_record_punch", ciBackAlpha.args, ciBackAlpha.casts);
+    assert.equal(ciBackAlphaRes.auto_closed_prior_checkin_id, ciBetaRes.event_id);
+
+    await setup.query(
+      "update public.direct_entries set project_id = $1, version = version + 1 where entry_id = $2::uuid",
+      [PRJ_GAMMA, wSame.entryIds[0]],
+    );
+    const ciGamma = punchArgs({
+      worker: wSame,
+      entryId: wSame.entryIds[0],
+      lat: GAMMA_LAT,
+      lon: GAMMA_LON,
+      gpsCapturedAt: await dbNowIso(),
+    });
+    const ciGammaRes = await serviceRpc("worker_attendance_record_punch", ciGamma.args, ciGamma.casts);
+    assert.equal(ciGammaRes.auto_closed_prior_checkin_id, ciBackAlphaRes.event_id);
+
+    const recList = await serviceRpc(
+      "worker_attendance_reconciliation_list_v2",
+      [OWNER.auth, OWNER.app, YESTERDAY_VN, TODAY_VN, null, "hrp-2026-200901", null, 1, 25, 16],
+      ["uuid", "uuid", "date", "date", "text", "text", "text", "integer", "integer", "integer"],
+    );
+    assert.equal(recList.summary.total_shifts, 4);
+    const recAlpha1 = recList.items.find((i) => i.checkin_event_id === ciAlphaRes.event_id);
+    const recBeta = recList.items.find((i) => i.checkin_event_id === ciBetaRes.event_id);
+    const recAlpha2 = recList.items.find((i) => i.checkin_event_id === ciBackAlphaRes.event_id);
+    const recGamma = recList.items.find((i) => i.checkin_event_id === ciGammaRes.event_id);
+    for (const [row, expectedProj] of [
+      [recAlpha1, PRJ_ALPHA],
+      [recBeta, PRJ_BETA],
+      [recAlpha2, PRJ_ALPHA],
+    ]) {
+      assert.equal(row?.shift_status, "PROJECT_CHANGED_MID_SHIFT");
+      assert.equal(row?.project_id, expectedProj);
+      assert.equal(row?.checkout_at, null);
+      assert.equal(row?.auto_closed, true);
+    }
+    assert.equal(recGamma?.shift_status, "OPEN");
+    assert.equal(recGamma?.project_id, PRJ_GAMMA);
+
+    // 9e. <16h transfer to NEW verified entry_id (old ep1 OFF -> new ep2 ON)
+    const epOld = await seedWorkerEpisode({
+      projectId: PRJ_ALPHA,
+      employeeCode: "hrp-2026-200902",
+      displayName: "Lê Chuyển Đợt",
+    });
+    const wNewEp = await seedWorkerAccount("s9_new_ep", [epOld]);
+    const ciEpOld = punchArgs({
+      worker: wNewEp,
+      entryId: epOld.entryId,
+      lat: ALPHA_LAT,
+      lon: ALPHA_LON,
+      gpsCapturedAt: await dbNowIso(),
+    });
+    const ciEpOldRes = await serviceRpc("worker_attendance_record_punch", ciEpOld.args, ciEpOld.casts);
+
+    // Mark epOld OFF effective TODAY_VN, then onboard & verify epNew (ON at PRJ_BETA)
+    const { rows: [offReasonOld] } = await setup.query(
+      "select public.direct_entry_reason($1::uuid, 'Transfer out') as reason_id",
+      [OWNER.app],
+    );
+    await setup.query(
+      `insert into public.direct_entry_employment_status_events (
+         entry_id, status, effective_date, leave_date, leave_reason_text, version, actor_user_id, reason_id
+       ) values ($1::uuid, 'OFF', $2::date, $2::date, 'Chuyển dự án', 2, $3::uuid, $4::uuid)`,
+      [epOld.entryId, TODAY_VN, OWNER.app, offReasonOld.reason_id],
+    );
+    const epNew = await seedWorkerEpisode({
+      projectId: PRJ_BETA,
+      cccd: epOld.cccd,
+      firstWorkDate: TODAY_VN,
+      employeeCode: "hrp-2026-200903",
+      displayName: "Lê Chuyển Đợt",
+      status: "ON",
+    });
+    const linkEpNew = await serviceRpc(
+      "worker_account_provision_begin",
+      [OWNER.auth, OWNER.app, epNew.entryId, 1, "Link transferred episode", nextKey("s9_link_new")],
+      ["uuid", "uuid", "uuid", "integer", "text", "text"],
+    );
+    assert.equal(linkEpNew.mode, "ALREADY_ACTIVE");
+
+    const ctxNewEp = await callGetContextApi(wNewEp);
+    assert.equal(ctxNewEp.open_shift, null);
+    assert.equal(ctxNewEp.stale_open_shift?.status, "PROJECT_CHANGED_MID_SHIFT");
+    assert.equal(ctxNewEp.stale_open_shift?.current_entry_project_id, PRJ_BETA);
+
+    const ciEpNew = punchArgs({
+      worker: wNewEp,
+      entryId: null, // auto-selects epNew
+      lat: BETA_LAT,
+      lon: BETA_LON,
+      gpsCapturedAt: await dbNowIso(),
+    });
+    const ciEpNewRes = await serviceRpc("worker_attendance_record_punch", ciEpNew.args, ciEpNew.casts);
+    assert.equal(ciEpNewRes.entry_id, epNew.entryId);
+    assert.equal(ciEpNewRes.auto_closed_prior_checkin_id, ciEpOldRes.event_id);
+
+    // 9f. Two parallel ON episodes block cross-episode CHECK_IN with PT409
+    const parCccd = nextCccd();
+    const parEp1 = await seedWorkerEpisode({
+      projectId: PRJ_ALPHA,
+      cccd: parCccd,
+      employeeCode: "hrp-2026-200904",
+      displayName: "Phạm Song Song",
+    });
+    const parEp2 = await seedWorkerEpisode({
+      projectId: PRJ_BETA,
+      cccd: parCccd,
+      employeeCode: "hrp-2026-200905",
+      displayName: "Phạm Song Song",
+    });
+    const wParallel = await seedWorkerAccount("s9_parallel", [parEp1, parEp2]);
+    const ciPar1 = punchArgs({
+      worker: wParallel,
+      entryId: parEp1.entryId,
+      lat: ALPHA_LAT,
+      lon: ALPHA_LON,
+      gpsCapturedAt: await dbNowIso(),
+    });
+    await serviceRpc("worker_attendance_record_punch", ciPar1.args, ciPar1.casts);
+
+    const ctxPar = await callGetContextApi(wParallel);
+    assert.equal(ctxPar.open_shift?.project_id, PRJ_ALPHA);
+    assert.equal(ctxPar.open_shift?.checkout_allowed, true);
+    assert.equal(ctxPar.stale_open_shift, null);
+
+    const ciPar2 = punchArgs({
+      worker: wParallel,
+      entryId: parEp2.entryId,
+      lat: BETA_LAT,
+      lon: BETA_LON,
+      gpsCapturedAt: await dbNowIso(),
+    });
+    const parErr = await tryServiceRpc("worker_attendance_record_punch", ciPar2.args, ciPar2.casts);
+    assert.equal(parErr.ok, false);
+    assert.equal(parErr.code, "PT409");
+    assert.match(parErr.message, /WORKER_ATTENDANCE_OPEN_SHIFT_EXISTS/);
+
+    // 9g. 2-connection PG concurrency race on mid-shift transfer: 1 succeeds + 1 PT409
+    const epRace = await seedWorkerEpisode({
+      projectId: PRJ_ALPHA,
+      employeeCode: "hrp-2026-200906",
+      displayName: "Đỗ Đua Chuyển Ca",
+    });
+    const wRace = await seedWorkerAccount("s9_race", [epRace]);
+    const ciRaceOld = punchArgs({
+      worker: wRace,
+      entryId: wRace.entryIds[0],
+      lat: ALPHA_LAT,
+      lon: ALPHA_LON,
+      gpsCapturedAt: await dbNowIso(),
+    });
+    const ciRaceOldRes = await serviceRpc("worker_attendance_record_punch", ciRaceOld.args, ciRaceOld.casts);
+
+    await setup.query(
+      "update public.direct_entries set project_id = $1, version = version + 1 where entry_id = $2::uuid",
+      [PRJ_BETA, wRace.entryIds[0]],
+    );
+
+    const raceNow = await dbNowIso();
+    const raceReq1 = punchArgs({
+      worker: wRace,
+      entryId: wRace.entryIds[0],
+      lat: BETA_LAT,
+      lon: BETA_LON,
+      gpsCapturedAt: raceNow,
+    });
+    const raceReq2 = punchArgs({
+      worker: wRace,
+      entryId: wRace.entryIds[0],
+      lat: BETA_LAT,
+      lon: BETA_LON,
+      gpsCapturedAt: raceNow,
+    });
+
+    const raceConn1 = await connect(port, "dot2-s9-race-1");
+    const raceConn2 = await connect(port, "dot2-s9-race-2");
+    clients.push(raceConn1, raceConn2);
+
+    // Hold worker advisory lock briefly so both connections hit the exact serialization point simultaneously
+    const holdRace = await connect(port, "dot2-s9-race-hold");
+    clients.push(holdRace);
+    await holdRace.query("begin");
+    await holdRace.query("select pg_advisory_xact_lock(hashtext('worker-att'), hashtext($1))", [wRace.workerAccountId]);
+
+    const p1 = roleRpcOn(raceConn1, "service_role", "worker_attendance_record_punch", raceReq1.args, raceReq1.casts)
+      .then((data) => ({ ok: true, data }), (err) => ({ ok: false, code: err?.code, message: err?.message }));
+    const p2 = roleRpcOn(raceConn2, "service_role", "worker_attendance_record_punch", raceReq2.args, raceReq2.casts)
+      .then((data) => ({ ok: true, data }), (err) => ({ ok: false, code: err?.code, message: err?.message }));
+
+    await waitForLockWait("dot2-s9-race-1");
+    await waitForLockWait("dot2-s9-race-2");
+    await holdRace.query("rollback");
+
+    const [r1, r2] = await Promise.all([p1, p2]);
+    const successes = [r1, r2].filter((r) => r.ok);
+    const failures = [r1, r2].filter((r) => !r.ok);
+    assert.equal(successes.length, 1);
+    assert.equal(failures.length, 1);
+    assert.equal(failures[0].code, "PT409");
+    assert.match(failures[0].message, /WORKER_ATTENDANCE_OPEN_SHIFT_EXISTS/);
+    assert.equal(successes[0].data.auto_closed_prior_checkin_id, ciRaceOldRes.event_id);
+
+    const { rows: raceEvents } = await setup.query(
+      "select event_id, auto_closed_prior_checkin_id, auto_closed_prior_reason from public.worker_attendance_events where worker_account_id = $1::uuid order by recorded_at asc",
+      [wRace.workerAccountId],
+    );
+    assert.equal(raceEvents.length, 2);
+    assert.equal(raceEvents[1].auto_closed_prior_checkin_id, ciRaceOldRes.event_id);
+    assert.equal(raceEvents[1].auto_closed_prior_reason, "PROJECT_CHANGED_MID_SHIFT");
+
+    // 9h. anon / authenticated denied 42501 on new internal helpers
+    for (const role of ["anon", "authenticated"]) {
+      for (const [fn, args, casts] of [
+        ["worker_attendance__internal_detect_mid_shift_project_change", [wSame.workerAccountId, wSame.entryIds[0], PRJ_ALPHA, TODAY_VN], ["uuid", "uuid", "text", "date"]],
+      ]) {
+        const res = await tryRoleRpc(role, fn, args, casts);
+        assert.equal(res.ok, false, `${role} denied ${fn}`);
+        assert.equal(res.code, "42501");
+      }
+    }
   });
 });

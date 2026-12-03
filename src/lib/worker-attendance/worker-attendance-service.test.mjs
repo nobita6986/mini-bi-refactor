@@ -5,7 +5,24 @@ import {
   handleWorkerAttendanceGetContext,
   handleWorkerAttendancePhoto,
   handleWorkerAttendancePunch,
+  handleWorkerAttendanceReconciliationExport,
+  handleWorkerAttendanceReconciliationList,
 } from "./api.ts";
+import {
+  WORKER_ATTENDANCE_EXPORT_COLUMNS,
+  WORKER_ATTENDANCE_EXPORT_XLSX_CONTENT_TYPE,
+  buildWorkerAttendanceReconciliationXlsx,
+  sanitizeSpreadsheetCellText,
+  workerAttendanceExportFilename,
+} from "./export-xlsx.ts";
+import {
+  WORKER_ATTENDANCE_REPORT_EXPORT_PAGE_SIZE,
+  WORKER_ATTENDANCE_REPORT_MAX_EXPORT_ROWS,
+  formatWorkerShiftDateVi,
+  formatWorkerShiftStatusLabel,
+  formatWorkerShiftTimeVi,
+} from "./reconciliation-contract.ts";
+import { createWorkerAttendanceRepository } from "./repository.ts";
 import {
   activePhotoObjectKey, createWorkerAttendanceStorage, loadWorkerAttendanceStorageConfig, verifyAttendancePhotoBytes,
 } from "./storage.ts";
@@ -355,4 +372,371 @@ test("gates location, session, and origin before accepting a punch", async () =>
   })).status, 401);
   assert.equal((await handleWorkerAttendancePunch(punchRequest(), flags, deps)).status, 400);
   assert.equal(deps.storage.puts(), 0);
+});
+
+function adminSession(overrides = {}) {
+  return async () => ({
+    ok: true,
+    response_headers: {},
+    actor: {
+      ok: true,
+      actor: {
+        auth_subject: AUTH_W,
+        app_user_id: APP_W,
+        display_name: "HR Admin",
+        enabled: true,
+        capabilities: ["entry_admin"],
+        scopes: [{ scope_kind: "all", team_id: null }],
+        self_recruiter_suggestion: null,
+        session: {
+          provider: "supabase",
+          verification: "getUser",
+          authenticated_at: "2026-12-01T01:00:00Z",
+        },
+        ...overrides,
+      },
+    },
+  });
+}
+
+function makeReconciliationItem(overrides = {}) {
+  return {
+    checkin_event_id: EVENT_1,
+    checkout_event_id: "88888888-8888-4888-8888-888888888888",
+    worker_account_id: WA_ID,
+    entry_id: ENTRY_1,
+    worker_full_name: "Nguyễn Văn A",
+    employee_code_snapshot: "HRP-001",
+    project_id: "prj-alpha",
+    project_display_name: "Dự án Alpha",
+    project_version_snapshot: 1,
+    current_entry_project_id: "prj-alpha",
+    current_entry_project_display_name: "Dự án Alpha",
+    project_changed_mid_shift: false,
+    needs_reconciliation: false,
+    shift_business_date: "2026-12-01",
+    checkin_at: "2026-12-01T01:05:00.000Z",
+    checkout_at: "2026-12-01T10:30:00.000Z",
+    checkin_distance_meters_exact: 12.4,
+    checkout_distance_meters_exact: 15.2,
+    shift_status: "COMPLETED",
+    auto_closed: false,
+    auto_closed_by_checkin_id: null,
+    checkin_photo_id: null,
+    checkin_photo_status: null,
+    checkout_photo_id: null,
+    checkout_photo_status: null,
+    ...overrides,
+  };
+}
+
+test("reconciliation-contract VN formatters handle same-day, overnight, missing, and status labels", () => {
+  assert.equal(formatWorkerShiftDateVi("2026-12-03"), "03/12/2026");
+  assert.equal(formatWorkerShiftTimeVi(null, "2026-12-01"), "—");
+  assert.equal(formatWorkerShiftTimeVi("", "2026-12-01"), "—");
+  // 01:05Z -> 08:05 Asia/Ho_Chi_Minh on 2026-12-01
+  assert.equal(formatWorkerShiftTimeVi("2026-12-01T01:05:00.000Z", "2026-12-01"), "08:05");
+  // 23:15Z on 2026-12-01 -> 06:15 on 2026-12-02 (+1 day in VN)
+  assert.equal(
+    formatWorkerShiftTimeVi("2026-12-01T23:15:00.000Z", "2026-12-01"),
+    "06:15 (+1 ngày, 02/12)",
+  );
+  // 20:00Z on 2026-12-02 -> 03:00 on 2026-12-03 (+2 days vs 2026-12-01)
+  assert.equal(
+    formatWorkerShiftTimeVi("2026-12-02T20:00:00.000Z", "2026-12-01"),
+    "03:00 (+2 ngày, 03/12)",
+  );
+  // Earlier calendar date than shiftBusinessDate falls back to full date
+  assert.equal(
+    formatWorkerShiftTimeVi("2026-11-30T10:00:00.000Z", "2026-12-01"),
+    "17:00 (30/11/2026)",
+  );
+  assert.equal(formatWorkerShiftStatusLabel("COMPLETED"), "Đủ lượt");
+  assert.equal(formatWorkerShiftStatusLabel("OPEN"), "Đang trong ca");
+  assert.equal(formatWorkerShiftStatusLabel("MISSING_CHECKOUT"), "Thiếu lượt Ra");
+  assert.equal(formatWorkerShiftStatusLabel("PROJECT_CHANGED_MID_SHIFT"), "Đổi dự án giữa ca");
+});
+
+test("repository calls hasReconciliationAccess and reconciliation_list_v2 with search & status", async () => {
+  const rpcCalls = [];
+  const repo = createWorkerAttendanceRepository(async (name, args) => {
+    rpcCalls.push([name, args]);
+    if (name === "worker_attendance_has_reconciliation_access") {
+      return { data: true, error: null };
+    }
+    return {
+      data: {
+        actor_scope: "HR_ALL",
+        scope_sources: ["ENTRY_ADMIN"],
+        from_date: "2026-12-01",
+        to_date: "2026-12-03",
+        project_id: null,
+        available_projects: [],
+        summary: {
+          total_shifts: 0,
+          completed_count: 0,
+          open_count: 0,
+          missing_checkout_count: 0,
+          project_changed_mid_shift_count: 0,
+        },
+        pagination: { page: 1, page_size: 25, total_count: 0, total_pages: 0 },
+        items: [],
+      },
+      error: null,
+    };
+  });
+
+  const accessOut = await repo.hasReconciliationAccess({
+    auth_subject: AUTH_W,
+    app_user_id: APP_W,
+  });
+  assert.deepEqual(accessOut, { ok: true, data: true });
+
+  const listOut = await repo.listReconciliation({
+    auth_subject: AUTH_W,
+    app_user_id: APP_W,
+    from_date: "2026-12-01",
+    to_date: "2026-12-03",
+    project_id: "prj-alpha",
+    search: "Nguyen",
+    status: "OPEN",
+    page: 2,
+    page_size: 50,
+  });
+  assert.equal(listOut.ok, true);
+  assert.deepEqual(rpcCalls, [
+    [
+      "worker_attendance_has_reconciliation_access",
+      { p_auth_subject: AUTH_W, p_app_user_id: APP_W },
+    ],
+    [
+      "worker_attendance_reconciliation_list_v2",
+      {
+        p_auth_subject: AUTH_W,
+        p_app_user_id: APP_W,
+        p_from_date: "2026-12-01",
+        p_to_date: "2026-12-03",
+        p_project_id: "prj-alpha",
+        p_search: "Nguyen",
+        p_status: "OPEN",
+        p_page: 2,
+        p_page_size: 50,
+        p_max_shift_hours: 16,
+      },
+    ],
+  ]);
+});
+
+test("reconciliation list & export APIs enforce query validation, actor gates, and forward search/status", async () => {
+  const adminFlags = { directEntryApiEnabled: "true", workerAttendanceEnabled: "true" };
+  const calls = [];
+  const deps = {
+    resolveSession: adminSession(),
+    repository: {
+      async listReconciliation(input) {
+        calls.push(input);
+        return {
+          ok: true,
+          data: {
+            actor_scope: "HR_ALL",
+            scope_sources: ["ENTRY_ADMIN"],
+            from_date: "2026-12-01",
+            to_date: "2026-12-03",
+            project_id: input.project_id,
+            available_projects: [],
+            summary: {
+              total_shifts: 0,
+              completed_count: 0,
+              open_count: 0,
+              missing_checkout_count: 0,
+              project_changed_mid_shift_count: 0,
+            },
+            pagination: { page: input.page, page_size: input.page_size, total_count: 0, total_pages: 0 },
+            items: [],
+          },
+        };
+      },
+    },
+  };
+
+  // Invalid date / range / search / status / pagination -> 400
+  for (const url of [
+    "https://app.local/api/worker-attendance/reconciliation?from_date=2026-02-30",
+    "https://app.local/api/worker-attendance/reconciliation?from_date=2026-12-05&to_date=2026-12-01",
+    "https://app.local/api/worker-attendance/reconciliation?status=BOGUS",
+    `https://app.local/api/worker-attendance/reconciliation?search=${"a".repeat(101)}`,
+    "https://app.local/api/worker-attendance/reconciliation?search=abc%00def",
+    "https://app.local/api/worker-attendance/reconciliation?page=0",
+    "https://app.local/api/worker-attendance/reconciliation?page_size=101",
+  ]) {
+    const res = await handleWorkerAttendanceReconciliationList(new Request(url), adminFlags, deps);
+    assert.equal(res.status, 400, `Expected 400 for ${url}`);
+  }
+  assert.equal(calls.length, 0);
+
+  // Worker / partner accounts are rejected (403)
+  const workerBlocked = await handleWorkerAttendanceReconciliationExport(
+    new Request("https://app.local/api/worker-attendance/reconciliation/export"),
+    adminFlags,
+    { ...deps, resolveSession: workerSession() },
+  );
+  assert.equal(workerBlocked.status, 403);
+
+  // Valid trimmed search & status forwarded
+  const okRes = await handleWorkerAttendanceReconciliationList(
+    new Request("https://app.local/api/worker-attendance/reconciliation?from_date=2026-12-01&to_date=2026-12-03&search=%20%20Nguyen%20%20&status=MISSING_CHECKOUT&project_id=%20prj-1%20"),
+    adminFlags,
+    deps,
+  );
+  assert.equal(okRes.status, 200);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].search, "Nguyen");
+  assert.equal(calls[0].status, "MISSING_CHECKOUT");
+  assert.equal(calls[0].project_id, "prj-1");
+});
+
+test("reconciliation XLSX export aggregates multiple pages, escapes formulas, formats overnight VN times, and enforces 10,000-row cap", async () => {
+  const adminFlags = { directEntryApiEnabled: "true", workerAttendanceEnabled: "true" };
+  const pagesCalled = [];
+  const item1 = makeReconciliationItem({
+    worker_full_name: "=cmd|'/c calc'!A0",
+    employee_code_snapshot: "+00123",
+    project_display_name: " -Dự án A",
+    shift_business_date: "2026-12-01",
+    checkin_at: "2026-12-01T14:30:00.000Z", // 21:30 VN same day
+    checkout_at: "2026-12-01T22:15:00.000Z", // 05:15 VN next day (+1 ngày, 02/12)
+    shift_status: "COMPLETED",
+  });
+  const item2 = makeReconciliationItem({
+    checkin_event_id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+    worker_full_name: "@SUM(A1)",
+    employee_code_snapshot: "HRP-002",
+    project_display_name: "Dự án B\nLine2",
+    shift_business_date: "2026-12-02",
+    checkin_at: "2026-12-02T00:05:00.000Z", // 07:05 VN
+    checkout_at: null,
+    shift_status: "MISSING_CHECKOUT",
+  });
+
+  const exportRes = await handleWorkerAttendanceReconciliationExport(
+    new Request("https://app.local/api/worker-attendance/reconciliation/export?from_date=2026-12-01&to_date=2026-12-03"),
+    adminFlags,
+    {
+      resolveSession: adminSession(),
+      repository: {
+        async listReconciliation(input) {
+          pagesCalled.push({ page: input.page, page_size: input.page_size });
+          return {
+            ok: true,
+            data: {
+              actor_scope: "HR_ALL",
+              scope_sources: ["ENTRY_ADMIN"],
+              from_date: "2026-12-01",
+              to_date: "2026-12-03",
+              project_id: null,
+              available_projects: [],
+              summary: {
+                total_shifts: 2,
+                completed_count: 1,
+                open_count: 0,
+                missing_checkout_count: 1,
+                project_changed_mid_shift_count: 0,
+              },
+              pagination: {
+                page: input.page,
+                page_size: input.page_size,
+                total_count: 2,
+                total_pages: 2,
+              },
+              items: input.page === 1 ? [item1] : [item2],
+            },
+          };
+        },
+      },
+    },
+  );
+
+  assert.equal(exportRes.status, 200);
+  assert.equal(exportRes.headers.get("content-type"), WORKER_ATTENDANCE_EXPORT_XLSX_CONTENT_TYPE);
+  assert.equal(
+    exportRes.headers.get("content-disposition"),
+    `attachment; filename="${workerAttendanceExportFilename("2026-12-01", "2026-12-03")}"`,
+  );
+  assert.deepEqual(pagesCalled, [
+    { page: 1, page_size: WORKER_ATTENDANCE_REPORT_EXPORT_PAGE_SIZE },
+    { page: 2, page_size: WORKER_ATTENDANCE_REPORT_EXPORT_PAGE_SIZE },
+  ]);
+
+  const excel = (await import("exceljs")).default;
+  const wb = new excel.Workbook();
+  await wb.xlsx.load(Buffer.from(await exportRes.arrayBuffer()));
+  const ws = wb.worksheets[0];
+  assert.equal(ws.rowCount, 3);
+  assert.deepEqual(ws.getRow(1).values.slice(1), [...WORKER_ATTENDANCE_EXPORT_COLUMNS]);
+  assert.deepEqual(ws.getRow(2).values.slice(1), [
+    "1",
+    "01/12/2026",
+    "'+00123",
+    "'=cmd|'/c calc'!A0",
+    "' -Dự án A",
+    "21:30",
+    "05:15 (+1 ngày, 02/12)",
+    "Đủ lượt",
+  ]);
+  assert.deepEqual(ws.getRow(3).values.slice(1), [
+    "2",
+    "02/12/2026",
+    "HRP-002",
+    "'@SUM(A1)",
+    "Dự án B Line2",
+    "07:05",
+    "—",
+    "Thiếu lượt Ra",
+  ]);
+  assert.equal(sanitizeSpreadsheetCellText("=1+1"), "'=1+1");
+  assert.equal(buildWorkerAttendanceReconciliationXlsx.length, 1);
+
+  // 422 row cap aborts on page 1 without fetching page 2
+  const capCalls = [];
+  const capRes = await handleWorkerAttendanceReconciliationExport(
+    new Request("https://app.local/api/worker-attendance/reconciliation/export"),
+    adminFlags,
+    {
+      resolveSession: adminSession(),
+      repository: {
+        async listReconciliation(input) {
+          capCalls.push(input.page);
+          return {
+            ok: true,
+            data: {
+              actor_scope: "HR_ALL",
+              scope_sources: ["ENTRY_ADMIN"],
+              from_date: "2026-12-01",
+              to_date: "2026-12-03",
+              project_id: null,
+              available_projects: [],
+              summary: {
+                total_shifts: WORKER_ATTENDANCE_REPORT_MAX_EXPORT_ROWS + 1,
+                completed_count: 0,
+                open_count: 0,
+                missing_checkout_count: 0,
+                project_changed_mid_shift_count: 0,
+              },
+              pagination: {
+                page: 1,
+                page_size: input.page_size,
+                total_count: WORKER_ATTENDANCE_REPORT_MAX_EXPORT_ROWS + 1,
+                total_pages: 101,
+              },
+              items: [item1],
+            },
+          };
+        },
+      },
+    },
+  );
+  assert.equal(capRes.status, 422);
+  const capBody = await capRes.json();
+  assert.equal(capBody.code, "WORKER_ATTENDANCE_EXPORT_LIMIT_EXCEEDED");
+  assert.deepEqual(capCalls, [1]);
 });

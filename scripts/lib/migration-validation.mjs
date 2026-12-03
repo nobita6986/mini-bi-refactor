@@ -666,6 +666,12 @@ export const REPORTING_OVERVIEW_API_MIGRATION_NAME =
   "20261202160000_reporting_overview_api_rpc.sql";
 export const REPORTING_OVERVIEW_API_RPC_SIGNATURE =
   "public.direct_entry_reporting_overview(uuid, uuid, date, date, text)";
+export const WORKER_ATTENDANCE_RECONCILIATION_REPORT_MIGRATION_NAME =
+  "20261203150000_worker_attendance_reconciliation_report.sql";
+export const WORKER_ATTENDANCE_RECONCILIATION_REPORT_RPC_SIGNATURES = Object.freeze([
+  "public.worker_attendance_has_reconciliation_access(uuid, uuid)",
+  "public.worker_attendance_reconciliation_list_v2(uuid, uuid, date, date, text, text, text, integer, integer, integer)",
+]);
 export const HR_BULLETINS_RPC_SIGNATURES = Object.freeze([
   "public.hr_bulletin_list_mobile_feed(uuid, uuid, text, integer, boolean, timestamp with time zone, uuid, integer)",
   "public.hr_bulletin_get_detail(uuid, uuid, uuid, boolean)",
@@ -1049,6 +1055,9 @@ export function buildS0T1CAppliedFlags(appliedMapOrSet) {
       WORKER_PORTAL_QUICK_APPLY_CONTACT_MIGRATION_NAME,
     ),
     reportingOverviewApiApplied: has(REPORTING_OVERVIEW_API_MIGRATION_NAME),
+    workerAttendanceReconciliationReportApplied: has(
+      WORKER_ATTENDANCE_RECONCILIATION_REPORT_MIGRATION_NAME,
+    ),
   };
 }
 
@@ -1141,6 +1150,7 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
     workerDirectoryAccountActionsApplied = false,
     workerPortalQuickApplyContactApplied = false,
     reportingOverviewApiApplied = false,
+    workerAttendanceReconciliationReportApplied = false,
   } = flags ?? {};
 
   const rawBaseAllowlist = extractS0T1CAllowlistSignatures(migrationSql);
@@ -1331,6 +1341,9 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
       ? [WORKER_PORTAL_QUICK_APPLY_CONTACT_RPC_SIGNATURE]
       : []),
     ...(reportingOverviewApiApplied ? [REPORTING_OVERVIEW_API_RPC_SIGNATURE] : []),
+    ...(workerAttendanceReconciliationReportApplied
+      ? WORKER_ATTENDANCE_RECONCILIATION_REPORT_RPC_SIGNATURES
+      : []),
   ]
     .filter((sig) => !pr28CleanupApplied || !PR28_CLEANUP_RETIRED_RPC_SIGNATURES.includes(sig))
     .filter(

@@ -1,6 +1,10 @@
 import "server-only";
 
 import { isUuid } from "../http/direct-entry-api-guard.ts";
+import type {
+  WorkerAttendanceReconciliationPage,
+  WorkerAttendanceShiftStatus,
+} from "./reconciliation-contract.ts";
 import type { WorkerAttendancePhotoMimeType } from "./storage.ts";
 
 export type WorkerAttendanceRpcError = {
@@ -103,6 +107,8 @@ const KNOWN_BUSINESS_CODES = new Set([
   "WORKER_ATTENDANCE_INVALID_SHIFT_WINDOW",
   "WORKER_ATTENDANCE_RANGE_INVALID",
   "WORKER_ATTENDANCE_PAGINATION_INVALID",
+  "WORKER_ATTENDANCE_SEARCH_INVALID",
+  "WORKER_ATTENDANCE_STATUS_INVALID",
 ]);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -217,16 +223,22 @@ export type WorkerAttendanceRepository = {
   recordPunch(input: PunchInput): Promise<RepoOutcome<PunchResult>>;
   listHistory(input: WorkerSession & { page: number }): Promise<RepoOutcome<Record<string, unknown>>>;
   getPhoto(input: WorkerSession & { event_id: string }): Promise<RepoOutcome<Record<string, unknown>>>;
+  hasReconciliationAccess(input: {
+    auth_subject: string;
+    app_user_id: string;
+  }): Promise<RepoOutcome<boolean>>;
   listReconciliation(input: {
     auth_subject: string;
     app_user_id: string;
     from_date: string | null;
     to_date: string | null;
     project_id: string | null;
+    search?: string | null;
+    status?: WorkerAttendanceShiftStatus | string | null;
     page: number;
     page_size: number;
     max_shift_hours?: number;
-  }): Promise<RepoOutcome<Record<string, unknown>>>;
+  }): Promise<RepoOutcome<WorkerAttendanceReconciliationPage>>;
 };
 
 function createServiceRoleRpc(): WorkerAttendanceRpc {
@@ -341,21 +353,37 @@ export function createWorkerAttendanceRepository(
         p_event_id: input.event_id,
       }, (data) => isRecord(data) ? data : null);
     },
+    hasReconciliationAccess(input) {
+      return callRpc(
+        rpc,
+        "worker_attendance_has_reconciliation_access",
+        {
+          p_auth_subject: input.auth_subject,
+          p_app_user_id: input.app_user_id,
+        },
+        (data) => (typeof data === "boolean" ? data : null),
+      );
+    },
     listReconciliation(input) {
       return callRpc(
         rpc,
-        "worker_attendance_reconciliation_list",
+        "worker_attendance_reconciliation_list_v2",
         {
           p_auth_subject: input.auth_subject,
           p_app_user_id: input.app_user_id,
           p_from_date: input.from_date,
           p_to_date: input.to_date,
           p_project_id: input.project_id,
+          p_search: input.search ?? null,
+          p_status: input.status ?? null,
           p_page: input.page,
           p_page_size: input.page_size,
           p_max_shift_hours: input.max_shift_hours ?? 16,
         },
-        (data) => (isRecord(data) ? data : null),
+        (data) =>
+          isRecord(data)
+            ? (data as unknown as WorkerAttendanceReconciliationPage)
+            : null,
       );
     },
   };
