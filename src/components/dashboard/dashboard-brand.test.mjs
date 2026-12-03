@@ -31,15 +31,15 @@ test("dashboard hero does not duplicate the global logo or theme selector", () =
   assert.ok(!src.includes("ThemeSelector"), "dashboard must not import or render ThemeSelector");
 });
 
-test("AppShell remains the single global home for HR Partner brand and ThemeSelector", () => {
+test("AppShell remains the single global home for HRPartner brand and ThemeSelector", () => {
   const src = readFileSync(appShellPath, "utf8");
-  assert.ok(src.includes("<span>HR Partner</span>"), "AppShell must retain the global brand");
+  assert.ok(src.includes("<span>HRPartner</span>"), "AppShell must retain the global brand");
   assert.ok(src.includes('import { ThemeSelector } from "@/components/dashboard/theme-selector"'));
   assert.ok(src.includes('<div className="hidden md:block">'), "desktop selector must be hidden below md");
   assert.ok(src.includes("<ThemeSelector />"), "AppShell must retain the desktop theme selector");
   assert.equal(src.split("<ThemeSelector />").length - 1, 1, "AppShell must render one desktop ThemeSelector");
   assert.ok(src.includes('src="/brand/hrpartner-logo.png"'));
-  assert.ok(src.includes('alt="HR Partner"'));
+  assert.ok(src.includes('alt="HRPartner"'));
   assert.ok(src.includes("width={2166}") && src.includes("height={1706}"));
   assert.ok(!src.includes("rounded-md bg-primary"), "AppShell must not render a placeholder logo");
   assert.ok(src.includes("max-w-6xl") && !src.includes("max-w-7xl"));

@@ -27,6 +27,11 @@ import path from "node:path";
 import { after, before, describe, it } from "node:test";
 import { Client } from "pg";
 
+import {
+  projectWorkerExportEnvelope,
+  WORKER_EXPORT_COLUMNS,
+} from "../src/lib/direct-entry/worker-export-contract.ts";
+import { buildWorkerExportXlsx } from "../src/lib/direct-entry/worker-export-xlsx.ts";
 import { runMigrationApply } from "./lib/migration-validation.mjs";
 
 const ROOT = process.cwd();
@@ -179,6 +184,7 @@ describe("Worker Portal Phase 1 — PG18 Integration, Authz, Isolation & Concurr
     cccd,
     displayName,
     birthDate = "1995-05-05",
+    gender = undefined,
     projectId = PRJ_A,
     firstWorkDate = "2026-10-01",
     createdByAppUserId = OWNER.app,
@@ -193,6 +199,7 @@ describe("Worker Portal Phase 1 — PG18 Integration, Authz, Isolation & Concurr
       display_name: displayName,
       date_of_birth: birthDate === null ? { state: "unknown" } : { state: "provided", value: birthDate },
       national_id: cccd === null ? { state: "unknown" } : { state: "provided", value: cccd },
+      ...(gender !== undefined ? { gender: { state: "provided", value: gender } } : {}),
       address: { state: "provided", value: "Bac Ninh, VN" },
       phone: { state: "provided", value: "0912345678" },
     };
@@ -1643,9 +1650,9 @@ describe("Worker Portal Phase 1 — PG18 Integration, Authz, Isolation & Concurr
     const cccdLegacy9Digits = "123456789";
     const newCorrectedCccd = "006095000699";
 
-    const epLinked = await seedEntry({ cccd: cccdLinked, displayName: "NLĐ Có Tài Khoản", projectId: PRJ_A });
-    const epAvailable = await seedEntry({ cccd: cccdUnlinkedValid, displayName: "NLĐ Chưa Có Tài Khoản", projectId: PRJ_A });
-    await seedEntry({ cccd: null, displayName: "NLĐ Không Có CCCD", projectId: PRJ_B });
+    const epLinked = await seedEntry({ cccd: cccdLinked, displayName: "NLĐ Có Tài Khoản", gender: "MALE", projectId: PRJ_A });
+    const epAvailable = await seedEntry({ cccd: cccdUnlinkedValid, displayName: "NLĐ Chưa Có Tài Khoản", gender: "FEMALE", projectId: PRJ_A });
+    await seedEntry({ cccd: null, displayName: "NLĐ Không Có CCCD", gender: "OTHER", projectId: PRJ_B });
     await seedEntry({ cccd: cccdLegacy9Digits, displayName: "NLĐ 9 Số", projectId: PRJ_B });
     const epUnlinkedPreCr = await seedEntry({ cccd: "006095000603", displayName: "NLĐ Duyệt Sau Gắn", projectId: PRJ_A });
 
@@ -1748,7 +1755,7 @@ describe("Worker Portal Phase 1 — PG18 Integration, Authz, Isolation & Concurr
       );
     }
 
-    // 1) Excel export: all 3 login account statuses + preserves scope denial for unprivileged user.
+    // 1) Excel export: all 3 login account statuses + all 4 gender cases + preserves scope denial.
     const exportRes = await serviceRpc(
       "direct_entry_export_workers",
       [OWNER.auth, OWNER.app, "all", null, null, null, "Export wave1 account state", null, null, null, null, null],
@@ -1757,9 +1764,38 @@ describe("Worker Portal Phase 1 — PG18 Integration, Authz, Isolation & Concurr
     assert.equal(exportRes.status, "ok");
     const byName = new Map(exportRes.rows.map((r) => [r.display_name, r]));
     assert.equal(byName.get("NLĐ Có Tài Khoản")?.worker_login_account_status, "Đã có tài khoản");
+    assert.equal(byName.get("NLĐ Có Tài Khoản")?.gender, "MALE");
     assert.equal(byName.get("NLĐ Chưa Có Tài Khoản")?.worker_login_account_status, "Chưa có tài khoản");
+    assert.equal(byName.get("NLĐ Chưa Có Tài Khoản")?.gender, "FEMALE");
     assert.equal(byName.get("NLĐ Không Có CCCD")?.worker_login_account_status, "Thiếu CCCD");
+    assert.equal(byName.get("NLĐ Không Có CCCD")?.gender, "OTHER");
     assert.equal(byName.get("NLĐ 9 Số")?.worker_login_account_status, "Thiếu CCCD");
+    assert.equal(byName.get("NLĐ 9 Số")?.gender, null);
+
+    const projectedExport = projectWorkerExportEnvelope(exportRes);
+    assert.ok(projectedExport && projectedExport.status === "ok");
+    const xlsxBytes = await buildWorkerExportXlsx(projectedExport.rows);
+    const excel = (await import("exceljs")).default;
+    const wb = new excel.Workbook();
+    await wb.xlsx.load(Buffer.from(xlsxBytes));
+    const sheet = wb.getWorksheet("Người lao động");
+    assert.equal(WORKER_EXPORT_COLUMNS.length, 23);
+    assert.equal(sheet.getRow(1).getCell(14).value, "Tài khoản đăng nhập");
+    assert.equal(sheet.getRow(1).getCell(23).value, "Giới tính");
+    const xlsxByName = new Map();
+    for (let r = 2; r <= sheet.actualRowCount; r += 1) {
+      const row = sheet.getRow(r);
+      xlsxByName.set(row.getCell(2).value, {
+        login: row.getCell(14).value,
+        gender: row.getCell(23).value,
+      });
+    }
+    assert.deepEqual(xlsxByName.get("NLĐ Có Tài Khoản"), { login: "Đã có tài khoản", gender: "Nam" });
+    assert.deepEqual(xlsxByName.get("NLĐ Chưa Có Tài Khoản"), { login: "Chưa có tài khoản", gender: "Nữ" });
+    assert.deepEqual(xlsxByName.get("NLĐ Không Có CCCD"), { login: "Thiếu CCCD", gender: "Khác" });
+    const missingRow = xlsxByName.get("NLĐ 9 Số");
+    assert.equal(missingRow?.login, "Thiếu CCCD");
+    assert.ok(missingRow?.gender === null || missingRow?.gender === "");
 
     const exportDenied = await tryServiceRpc(
       "direct_entry_export_workers",

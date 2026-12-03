@@ -88,6 +88,7 @@ export function PortalHeader({
             loginEnabled={loginEnabled ?? workerLoginEnabled}
             workerLoginEnabled={workerLoginEnabled}
             attendanceEnabled={attendanceEnabled}
+            showWorkMenu
             guestClassName="inline-flex h-10 items-center rounded-full border border-border/80 bg-surface px-4 text-sm font-medium text-foreground shadow-[var(--shadow-card)] transition hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
           />
           {theme ? (

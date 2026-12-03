@@ -173,18 +173,21 @@ const {
 const {
   PublicWorkerNav,
   PublicWorkerMenu,
+  PublicPortalBrand,
 } = await import("@/components/worker-portal/public-worker-nav");
+const { PortalHeader } = await import("@/components/portal/portal-header");
 const {
   WorkerAttendanceView,
   filterAttendanceShifts,
 } = await import("@/components/worker-portal/worker-attendance-view");
 
 describe("WorkerPortalShell navigation & mobile-first layout", () => {
-  it("renders Lịch sử làm việc, Bảng lương, Lịch sử ứng lương when attendanceEnabled=false and adds Chấm công when attendanceEnabled=true", () => {
+  it("renders Tin tuyển dụng before Lịch sử làm việc, Bảng lương, Lịch sử ứng lương when attendanceEnabled=false and adds Chấm công when attendanceEnabled=true", () => {
     const wave1Tabs = getWorkerPortalTabs(false);
     assert.deepEqual(
       wave1Tabs.map((tab) => [tab.label, tab.href]),
       [
+        ["Tin tuyển dụng", "/viec-lam"],
         ["Lịch sử làm việc", "/worker/history"],
         ["Bảng lương", "/worker/payroll"],
         ["Lịch sử ứng lương", "/worker/salary-advances"],
@@ -195,6 +198,7 @@ describe("WorkerPortalShell navigation & mobile-first layout", () => {
     assert.deepEqual(
       wave2Tabs.map((tab) => [tab.label, tab.href]),
       [
+        ["Tin tuyển dụng", "/viec-lam"],
         ["Lịch sử làm việc", "/worker/history"],
         ["Chấm công", "/worker/attendance"],
         ["Bảng lương", "/worker/payroll"],
@@ -212,9 +216,12 @@ describe("WorkerPortalShell navigation & mobile-first layout", () => {
     assert.match(htmlWave1, /max-w-7xl/);
     assert.doesNotMatch(htmlWave1, /href="\/worker\/profile"/);
     assert.doesNotMatch(htmlWave1, /href="\/worker\/account"/);
+    assert.match(htmlWave1, /href="\/viec-lam"[^>]*aria-label="Tin tuyển dụng"/);
+    assert.match(htmlWave1, /href="\/viec-lam"[\s\S]*href="\/worker\/history"/);
     assert.match(htmlWave1, /href="\/worker\/history"/);
     assert.match(htmlWave1, /href="\/worker\/payroll"/);
     assert.match(htmlWave1, /href="\/worker\/salary-advances"/);
+    assert.match(htmlWave1, /grid-cols-4/);
     assert.doesNotMatch(htmlWave1, /\/worker\/attendance/);
     assert.doesNotMatch(htmlWave1, /Chấm công/);
     assert.match(htmlWave1, /data-worker-mobile-tabs="true"/);
@@ -230,6 +237,8 @@ describe("WorkerPortalShell navigation & mobile-first layout", () => {
         createElement("div", null, "Wave 2"),
       ),
     );
+    assert.match(htmlWave2, /href="\/viec-lam"[^>]*aria-label="Tin tuyển dụng"/);
+    assert.match(htmlWave2, /grid-cols-5/);
     assert.match(htmlWave2, /href="\/worker\/attendance"/);
     assert.match(htmlWave2, /Chấm công/);
   });
@@ -568,7 +577,7 @@ describe("Worker Portal route guards & PII/secret safety invariants", () => {
     }
   });
 
-  it("PublicWorkerNav renders work menus only (Bảng lương, Lịch sử ứng lương, Lịch sử làm việc, Chấm công) and PublicWorkerMenu supports Guest, Worker, Vendor, and CTV", () => {
+  it("PublicWorkerNav renders work menus only (Bảng lương, Lịch sử ứng lương, Lịch sử làm việc, Chấm công) and PublicWorkerMenu supports Guest, Worker, Vendor, and CTV", async () => {
     const guestHtml = renderToStaticMarkup(
       createElement(PublicWorkerMenu, {
         worker: null,
@@ -619,15 +628,21 @@ describe("Worker Portal route guards & PII/secret safety invariants", () => {
       }),
     );
     assert.match(navHtml, /\/brand\/hrpartner-logo\.png/);
-    assert.match(navHtml, /Việc làm HRPartner/);
+    assert.match(navHtml, /<span>HRPartner<\/span>/);
+    assert.doesNotMatch(navHtml, /Việc làm HRPartner/);
     assert.match(navHtml, /max-w-7xl/);
     assert.match(navHtml, /Nguyễn Thế Vũ/);
-    assert.match(navHtml, /href="\/worker\/history"[\s\S]*?Lịch sử làm việc/);
+    assert.match(navHtml, /href="\/viec-lam"[\s\S]*?Tin tuyển dụng[\s\S]*?href="\/worker\/history"[\s\S]*?Lịch sử làm việc/);
     assert.match(navHtml, /href="\/worker\/attendance"[\s\S]*?Chấm công/);
     assert.match(navHtml, /href="\/worker\/payroll"[\s\S]*?Bảng lương/);
     assert.match(navHtml, /href="\/worker\/salary-advances"[\s\S]*?Lịch sử ứng lương/);
     assert.doesNotMatch(navHtml, /href="\/worker\/profile"/);
     assert.doesNotMatch(navHtml, /href="\/worker\/account"/);
+
+    const publicBrandHtml = renderToStaticMarkup(createElement(PublicPortalBrand));
+    assert.match(publicBrandHtml, /<span>Việc làm HRPartner<\/span>/);
+    const portalHeaderHtml = renderToStaticMarkup(createElement(PortalHeader));
+    assert.match(portalHeaderHtml, /<span>Việc làm HRPartner<\/span>/);
 
     const navMenuSrc = readRel("src/components/worker-portal/public-worker-nav.tsx");
     assert.match(navMenuSrc, /href: "\/worker\/profile"/);
@@ -640,6 +655,82 @@ describe("Worker Portal route guards & PII/secret safety invariants", () => {
     assert.match(navMenuSrc, /"Cộng tác viên"/);
     assert.match(navMenuSrc, /router\?\.replace\("\/viec-lam"\)/);
     assert.doesNotMatch(navMenuSrc, /href="\/worker\/history"/);
+
+    const { getPublicPortalAccountMenuLinks, getPublicPortalWorkLinks } = await import(
+      "@/components/worker-portal/public-worker-nav"
+    );
+    assert.deepEqual(
+      getPublicPortalAccountMenuLinks({
+        worker: null,
+        partner: { displayName: "Công ty Vendor ABC", partnerKind: "VENDOR" },
+      }).map((item) => ({ href: item.href, label: item.label })),
+      [{ href: "/partner/profile", label: "Hồ sơ & Đổi mật khẩu" }],
+    );
+    assert.deepEqual(
+      getPublicPortalWorkLinks({
+        worker: null,
+        partner: null,
+        attendanceEnabled: true,
+        showWorkMenu: true,
+      }),
+      [],
+    );
+    assert.deepEqual(
+      getPublicPortalWorkLinks({
+        worker: { displayName: "Nguyễn Thế Vũ" },
+        partner: null,
+        attendanceEnabled: true,
+        showWorkMenu: true,
+      }).map((item) => ({ href: item.href, label: item.label })),
+      [
+        { href: "/worker/history", label: "Lịch sử làm việc" },
+        { href: "/worker/attendance", label: "Chấm công" },
+        { href: "/worker/payroll", label: "Bảng lương" },
+        { href: "/worker/salary-advances", label: "Lịch sử ứng lương" },
+      ],
+    );
+    assert.deepEqual(
+      getPublicPortalWorkLinks({
+        worker: { displayName: "Nguyễn Thế Vũ" },
+        partner: null,
+        attendanceEnabled: false,
+        showWorkMenu: true,
+      }).map((item) => ({ href: item.href, label: item.label })),
+      [
+        { href: "/worker/history", label: "Lịch sử làm việc" },
+        { href: "/worker/payroll", label: "Bảng lương" },
+        { href: "/worker/salary-advances", label: "Lịch sử ứng lương" },
+      ],
+    );
+    assert.deepEqual(
+      getPublicPortalWorkLinks({
+        worker: null,
+        partner: { displayName: "Công ty Vendor ABC", partnerKind: "VENDOR" },
+        showWorkMenu: true,
+      }).map((item) => ({ href: item.href, label: item.label })),
+      [
+        { href: "/partner/recruitment", label: "Tuyển dụng của tôi" },
+        { href: "/partner/workers", label: "Danh sách NLĐ" },
+        { href: "/partner/finance", label: "Sổ công nợ" },
+      ],
+    );
+    assert.deepEqual(
+      getPublicPortalWorkLinks({
+        worker: null,
+        partner: { displayName: "CTV Minh", partnerKind: "COLLABORATOR" },
+        showWorkMenu: true,
+      }),
+      [],
+    );
+    assert.deepEqual(
+      getPublicPortalWorkLinks({
+        worker: { displayName: "Nguyễn Thế Vũ" },
+        partner: null,
+        attendanceEnabled: true,
+        showWorkMenu: false,
+      }),
+      [],
+    );
 
     const workerNavSrc = readRel("src/lib/portal/worker-nav.ts");
     assert.match(workerNavSrc, /export type PublicPortalNavPartner/);
@@ -684,6 +775,23 @@ describe("Worker Portal route guards & PII/secret safety invariants", () => {
     assert.match(appShellSrc, /PARTNER_NAV_ENTRY_IDS/);
     assert.match(appShellSrc, /publicPortalHost \|\| actor\?\.worker_account/);
     assert.match(appShellSrc, /<UserSessionControl publicPortalHost \/>/);
+
+    const { DesktopNav } = await import("@/components/app-shell/desktop-nav");
+    const desktopVendorHtml = renderToStaticMarkup(
+      createElement(DesktopNav, {
+        items: [
+          { id: "partner-public-jobs", label: "Tin tuyển dụng", path: "https://x-ai.click/viec-lam" },
+          { id: "partner-recruitment", label: "Tuyển dụng của tôi", path: "/partner/recruitment" },
+          { id: "partner-workers", label: "Danh sách NLĐ", path: "/partner/workers" },
+          { id: "partner-finance", label: "Sổ công nợ", path: "/partner/finance" },
+        ],
+      }),
+    );
+    assert.match(
+      desktopVendorHtml,
+      /href="https:\/\/x-ai\.click\/viec-lam"[^>]*>[\s\S]*?Tin tuyển dụng[\s\S]*?href="\/partner\/recruitment"[^>]*>[\s\S]*?Tuyển dụng của tôi[\s\S]*?href="\/partner\/workers"[^>]*>[\s\S]*?Danh sách NLĐ[\s\S]*?href="\/partner\/finance"[^>]*>[\s\S]*?Sổ công nợ/,
+    );
+    assert.doesNotMatch(desktopVendorHtml, /Công việc của tôi/);
   });
 });
 

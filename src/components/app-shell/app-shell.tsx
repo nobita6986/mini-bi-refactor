@@ -46,6 +46,7 @@ import {
   type NavActorProjection,
 } from "@/lib/navigation/registry-capability";
 import { isDirectEntryUiEnabled } from "@/lib/direct-entry/ui-model";
+import { resolvePublicPortalUrl } from "@/lib/portal/host";
 import {
   isWorkerAttendanceEnabled,
   isWorkerPortalEnabled,
@@ -63,6 +64,7 @@ const WORK_REPORTS_NAV_ENTRY_IDS = new Set([
 ]);
 
 const PARTNER_NAV_ENTRY_IDS = new Set([
+  "partner-public-jobs",
   "partner-recruitment",
   "partner-workers",
   "partner-finance",
@@ -127,7 +129,8 @@ export async function AppShell({
       (entry.id !== "salary-advances" || vendorFinanceEnabled) &&
       (entry.id !== "recruitment-posts" || recruitmentPostsEnabled) &&
       (entry.id !== "bulletins" || bulletinsEnabled) &&
-      ((entry.id !== "partner-recruitment" &&
+      ((entry.id !== "partner-public-jobs" &&
+        entry.id !== "partner-recruitment" &&
         entry.id !== "partner-workers" &&
         entry.id !== "partner-finance" &&
         entry.id !== "partner-profile") ||
@@ -173,6 +176,14 @@ export async function AppShell({
   });
   const desktopMenuItems = projectNavMenuEntries(desktopItems, actor);
   const mobileMenuItems = projectNavMenuEntries(mobileItems, actor);
+  const partnerPublicJobsPath = resolvePublicPortalUrl("/viec-lam", {
+    publicPortalHost,
+  });
+  for (const item of [...desktopMenuItems, ...mobileMenuItems]) {
+    if (item.id === "partner-public-jobs") {
+      item.path = partnerPublicJobsPath;
+    }
+  }
   const activeLabelItems: ReadonlyArray<Pick<NavMenuEntry, "id" | "label">> = Array.from(
     new Map(
       [...desktopMenuItems, ...mobileMenuItems].map((item) => [
@@ -198,20 +209,20 @@ export async function AppShell({
           {/* Mobile: hamburger trigger */}
           <MobileNav items={mobileMenuItems} />
 
-          {/* Logo HR Partner */}
+          {/* Logo HRPartner */}
           <Link
             href={brandHref}
             className="inline-flex items-center gap-2 text-sm font-semibold tracking-tight text-[var(--navy)] focus:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 rounded-full py-0.5"
           >
             <Image
               src="/brand/hrpartner-logo.png"
-              alt="HR Partner"
+              alt="HRPartner"
               width={2166}
               height={1706}
               unoptimized={publicPortalHost}
               className="h-9 w-auto"
             />
-            <span>HR Partner</span>
+            <span>HRPartner</span>
           </Link>
 
           {/* Desktop nav — ẩn trên mobile */}

@@ -69,6 +69,7 @@ import {
   resolveCanonicalPublicJobOrigin,
   resolvePortalHostRole,
   resolvePortalProxyDecision,
+  resolvePublicPortalUrl,
 } from "./host.ts";
 import { handlePublicJobApply } from "./apply-handler.ts";
 import { createQuickApplyRateLimiter } from "./apply-rate-limit.ts";
@@ -231,6 +232,14 @@ test("portalRoute isolates public production/preview hosts from internal staff h
       "/api/public/jobs/cong-nhan-123",
       "/_next/static/chunks/app.js",
       "/brand/hrpartner-logo.png",
+      "/skins/christmas-2006/christmas-festive-garden-day-v1-2x.jpg",
+      "/skins/christmas-2006/christmas-red-snowflake-texture-v1.jpg",
+      "/skins/christmas-2006/window-frame-desktop.svg",
+      "/skins/christmas-2006/window-frame-mobile.svg",
+      "/skins/christmas-2006/input-postcard.svg",
+      "/skins/christmas-2006/input-sleigh-bell.svg",
+      "/skins/christmas-2006/cormorant-garamond-semibold.ttf",
+      "/skins/christmas-2006/cormorant-garamond-semibold-italic.ttf",
       "/favicon.ico",
     ]) {
       assert.equal(portalRoute(host, p, undefined), "public", `${host} ${p}`);
@@ -249,6 +258,9 @@ test("portalRoute isolates public production/preview hosts from internal staff h
       "/lien-he/extra",
       "/sitemap/abc",
       "/sitemap/",
+      "/skins/christmas-2006/app.js",
+      "/skins/christmas-2006/../secret.env",
+      "/skins/other/foo.jpg",
     ]) {
       assert.equal(portalRoute(host, p, undefined), "deny", `${host} ${p}`);
     }
@@ -505,6 +517,17 @@ test("4-host role matrix, canonical host resolution, UAT noindex invariant, and 
   assert.equal(resolveCanonicalPublicJobHost("  HTTPS://HRPVietnam.VN:443/viec-lam "), "hrpvietnam.vn");
   assert.equal(resolveCanonicalPublicJobOrigin(undefined), "https://hrpartner.vn");
   assert.equal(resolveCanonicalPublicJobOrigin("hrpvietnam.vn"), "https://hrpvietnam.vn");
+  assert.equal(resolvePublicPortalUrl("/", { publicPortalHost: true }), "/");
+  assert.equal(resolvePublicPortalUrl("/viec-lam", { publicPortalHost: true }), "/viec-lam");
+  assert.equal(resolvePublicPortalUrl("/", { publicPortalHost: false }), "https://hrpartner.vn/");
+  assert.equal(
+    resolvePublicPortalUrl("/", { publicPortalHost: false, canonicalHost: "x-ai.click" }),
+    "https://x-ai.click/",
+  );
+  assert.equal(
+    resolvePublicPortalUrl("/viec-lam", { publicPortalHost: false, canonicalHost: "x-ai.click" }),
+    "https://x-ai.click/viec-lam",
+  );
 
   // Built-in BI safety never allows bi.hrpartner.vn / bi.hrpvietnam.vn to become public-jobs or redirect
   for (const biHost of ["bi.hrpartner.vn", "BI.HRPVietnam.VN:443"]) {
@@ -1442,12 +1465,29 @@ test("About and Contact portal pages render HRP Vietnam company profile, 5 servi
   }
 });
 
-test("floating recruitment contacts render only approved destinations", async () => {
+test("floating recruitment contacts render approved HRP defaults when env is omitted and validate overrides", async () => {
   const { FloatingContactActions } = await import("../../components/portal/floating-contact-actions.tsx");
   const keys = ["PUBLIC_JOBS_APPROVED_HOTLINE", "PUBLIC_JOBS_APPROVED_ZALO", "PUBLIC_JOBS_APPROVED_FACEBOOK_PAGE"];
   const previous = keys.map((key) => process.env[key]);
 
   try {
+    for (const empty of [undefined, "", "   "]) {
+      for (const key of keys) {
+        if (empty === undefined) delete process.env[key];
+        else process.env[key] = empty;
+      }
+      const defaultHtml = renderToStaticMarkup(createElement(FloatingContactActions));
+      assert.match(defaultHtml, /class="portal-floating-contact-phone" href="tel:02112216999"/);
+      assert.match(
+        defaultHtml,
+        /class="portal-floating-contact-zalo" href="https:\/\/zalo\.me\/513711630796103098\?openChat=true" target="_blank" rel="noopener noreferrer"/,
+      );
+      assert.match(
+        defaultHtml,
+        /class="portal-floating-contact-facebook" href="https:\/\/www\.facebook\.com\/profile\.php\?id=61592484350338" target="_blank" rel="noopener noreferrer"/,
+      );
+    }
+
     process.env.PUBLIC_JOBS_APPROVED_HOTLINE = " 0988111222 ";
     process.env.PUBLIC_JOBS_APPROVED_ZALO = "https://zalo.me/1234567890123456789";
     process.env.PUBLIC_JOBS_APPROVED_FACEBOOK_PAGE = "https://www.facebook.com/example-page";
@@ -1477,8 +1517,10 @@ test("floating recruitment contacts render only approved destinations", async ()
     ]) {
       process.env.PUBLIC_JOBS_APPROVED_FACEBOOK_PAGE = facebook;
       const fallbackHtml = renderToStaticMarkup(createElement(FloatingContactActions));
-      assert.match(fallbackHtml, /href="tel:0964984866"/);
-      assert.doesNotMatch(fallbackHtml, /portal-floating-contact-(zalo|facebook)/);
+      assert.match(fallbackHtml, /href="tel:02112216999"/);
+      assert.match(fallbackHtml, /href="https:\/\/zalo\.me\/513711630796103098\?openChat=true"/);
+      assert.match(fallbackHtml, /href="https:\/\/www\.facebook\.com\/profile\.php\?id=61592484350338"/);
+      assert.doesNotMatch(fallbackHtml, /zalo\.me\.example|m\.me\/example|l\.php|facebook\.com\.example|facebook\.com:444/);
     }
   } finally {
     keys.forEach((key, index) => {
@@ -1486,25 +1528,79 @@ test("floating recruitment contacts render only approved destinations", async ()
       else process.env[key] = previous[index];
     });
   }
+
+  const cssSrc = source("../../app/portal/portal.css");
+  const floatingBlock = cssSrc.match(/\.portal-floating-contact\s*\{[\s\S]*?\}/)?.[0] ?? "";
+  assert.match(floatingBlock, /position:\s*fixed;/);
+  assert.match(floatingBlock, /z-index:\s*46;/);
+  assert.match(floatingBlock, /pointer-events:\s*none;/);
+  assert.match(cssSrc, /\.portal-floating-contact a\s*\{[\s\S]*?pointer-events:\s*auto;/);
+  assert.match(cssSrc, /\.jobs-portal:has\(\.job-detail-modal,\s*\.quick-apply-modal\)\s*\.portal-floating-contact\s*\{\s*display:\s*none;\s*\}/);
+  assert.match(cssSrc, /\.job-detail-modal\s*\{[\s\S]*?z-index:\s*60;/);
+  assert.match(cssSrc, /\.quick-apply-modal\s*\{[\s\S]*?z-index:\s*70;/);
+  assert.doesNotMatch(cssSrc, /--portal-contact-right/);
+  assert.match(cssSrc, /\.fast-2d-view\s*\{[\s\S]*?right:\s*16px;/);
 });
 
-test("PublicWorkerMenu renders worker name for signed-in workers and Đăng nhập for guests", async () => {
+test("PublicWorkerMenu renders worker/vendor work dropdown on Jobs navbar and hides it for guests/CTV", async () => {
   const { PublicWorkerMenu } = await import("../../components/worker-portal/public-worker-nav.tsx");
   const guestHtml = renderToStaticMarkup(
-    createElement(PublicWorkerMenu, { worker: null, workerLoginEnabled: true }),
+    createElement(PublicWorkerMenu, {
+      worker: null,
+      workerLoginEnabled: true,
+      showWorkMenu: true,
+    }),
   );
   assert.match(guestHtml, /href="\/login"[^>]*>Đăng nhập<\/a>/);
   assert.doesNotMatch(guestHtml, /worker-nav-menu-trigger/);
+  assert.doesNotMatch(guestHtml, /portal-work-menu-trigger/);
+  assert.doesNotMatch(guestHtml, /Công việc của tôi/);
 
   const signedInHtml = renderToStaticMarkup(
     createElement(PublicWorkerMenu, {
       worker: { displayName: "Nguyễn Thế Vũ" },
       workerLoginEnabled: true,
       attendanceEnabled: true,
+      showWorkMenu: true,
     }),
   );
   assert.match(signedInHtml, /data-testid="worker-nav-menu-trigger"/);
+  assert.match(signedInHtml, /data-testid="portal-work-menu-trigger"/);
+  assert.match(signedInHtml, /Công việc của tôi/);
   assert.match(signedInHtml, /Nguyễn Thế Vũ/);
+
+  const vendorHtml = renderToStaticMarkup(
+    createElement(PublicWorkerMenu, {
+      worker: null,
+      partner: { displayName: "Công ty Vendor ABC", partnerKind: "VENDOR" },
+      loginEnabled: true,
+      showWorkMenu: true,
+    }),
+  );
+  assert.match(vendorHtml, /data-testid="partner-nav-menu-trigger"/);
+  assert.match(vendorHtml, /data-testid="portal-work-menu-trigger"/);
+  assert.match(vendorHtml, /Công việc của tôi/);
+  assert.match(vendorHtml, /Công ty Vendor ABC/);
+
+  const ctvHtml = renderToStaticMarkup(
+    createElement(PublicWorkerMenu, {
+      worker: null,
+      partner: { displayName: "CTV Minh", partnerKind: "COLLABORATOR" },
+      loginEnabled: true,
+      showWorkMenu: true,
+    }),
+  );
+  assert.match(ctvHtml, /data-testid="partner-nav-menu-trigger"/);
+  assert.doesNotMatch(ctvHtml, /portal-work-menu-trigger/);
+  assert.doesNotMatch(ctvHtml, /Công việc của tôi/);
+
+  const portalHeaderSrc = source("../../components/portal/portal-header.tsx");
+  const spatialExplorerSrc = source("../../components/portal/spatial-explorer.tsx");
+  const portalCssSrc = source("../../app/portal/portal.css");
+  assert.match(portalHeaderSrc, /<PublicWorkerMenu[\s\S]*?showWorkMenu/);
+  assert.match(spatialExplorerSrc, /<PublicWorkerMenu[\s\S]*?showWorkMenu/);
+  assert.match(portalCssSrc, /\.worker-work-menu-wrap/);
+  assert.match(portalCssSrc, /\.worker-work-menu-popover/);
 });
 
 test("handlePublicJobApply resolves signed-in worker profile on server and handles missing phone/expired session/CSRF", async () => {

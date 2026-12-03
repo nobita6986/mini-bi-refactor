@@ -43,6 +43,9 @@ export const EMPLOYMENT_STATUS_META: Readonly<
   UNCONFIRMED: { label: "Chưa xác nhận", tone: "warning" },
 });
 
+export const PARTNER_FILTER_CONTROL_CLASS =
+  "block min-h-11 sm:min-h-10 w-full min-w-0 max-w-full rounded-md border border-border bg-surface px-3 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40";
+
 export function EmploymentStatusBadge({
   status,
 }: {

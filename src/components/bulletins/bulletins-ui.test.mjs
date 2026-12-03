@@ -254,6 +254,34 @@ describe("Slice 3 — HR Bulletins Web UI & Admin CMS", () => {
     assert.doesNotMatch(html, /data-testid="bulletins-filter-status"/);
     assert.doesNotMatch(html, /data-testid="bulletins-create-button"/);
     assert.doesNotMatch(html, /Tạo bản tin mới/);
+
+    // Reorganized filter toolbar groups, wide keyword field, aligned rows, and mobile overflow guards
+    assert.match(html, /data-testid="bulletins-filter-toolbar"/);
+    assert.match(html, /class="[^"]*h-11 min-h-11" data-testid="bulletins-filter-submit"/);
+    assert.match(
+      html,
+      /role="group" aria-label="Khoảng thời gian phát hành"[^>]*>[\s\S]*id="bulletins-filter-from-date"[\s\S]*id="bulletins-filter-to-date"/,
+    );
+    assert.match(
+      html,
+      /role="group" aria-label="Lọc theo người hoặc bộ phận phát hành"[^>]*>[\s\S]*id="bulletins-filter-author-select"[\s\S]*id="bulletins-filter-author"/,
+    );
+    const qPos = html.indexOf('id="bulletins-filter-q"');
+    const fromPos = html.indexOf('id="bulletins-filter-from-date"');
+    const authorSelectPos = html.indexOf('id="bulletins-filter-author-select"');
+    const categoryPos = html.indexOf('id="bulletins-filter-category"');
+    const submitPos = html.indexOf('data-testid="bulletins-filter-submit"');
+    assert.ok(qPos > 0 && qPos < fromPos, "Expected Từ khóa before date range pair");
+    assert.ok(
+      fromPos < authorSelectPos && authorSelectPos < categoryPos && categoryPos < submitPos,
+      "Expected row order: date pair -> issuer group -> category -> submit action",
+    );
+
+    const workspaceSrc = readRel("src/components/bulletins/bulletin-workspace.tsx");
+    assert.match(workspaceSrc, /lg:grid-cols-12 lg:items-end/);
+    assert.match(workspaceSrc, /sm:col-span-2 lg:col-span-6/);
+    assert.match(workspaceSrc, /lg:flex-row lg:items-end/);
+    assert.match(workspaceSrc, /h-11 min-h-11 w-full min-w-0/);
   });
 
   it("renders status filter & Admin toolbar only when canManage = true and gates card Admin actions in workspace source", () => {
@@ -265,6 +293,13 @@ describe("Slice 3 — HR Bulletins Web UI & Admin CMS", () => {
     assert.match(
       adminHtml,
       /<label[^>]*for="bulletins-filter-status"[^>]*>Trạng thái \(Quản trị\)<\/label>/,
+    );
+    assert.ok(
+      adminHtml.indexOf('id="bulletins-filter-category"') <
+        adminHtml.indexOf('id="bulletins-filter-status"') &&
+        adminHtml.indexOf('id="bulletins-filter-status"') <
+          adminHtml.indexOf('data-testid="bulletins-filter-submit"'),
+      "Expected Chuyên mục -> Trạng thái (Quản trị) -> Tìm kiếm on the same row",
     );
     assert.match(adminHtml, /data-testid="bulletins-create-button"/);
     assert.match(adminHtml, /Tạo bản tin mới/);

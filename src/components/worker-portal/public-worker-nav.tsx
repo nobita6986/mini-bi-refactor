@@ -6,13 +6,16 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
   Briefcase,
+  CalendarCheck,
   ChevronDown,
+  History,
   KeyRound,
   LogOut,
   Receipt,
   User,
   UserCheck,
   Users,
+  Wallet,
 } from "lucide-react";
 
 import { ThemeSelector } from "@/components/dashboard/theme-selector";
@@ -54,6 +57,7 @@ export function PublicWorkerMenu(props: {
   loginEnabled?: boolean;
   workerLoginEnabled?: boolean;
   attendanceEnabled?: boolean;
+  showWorkMenu?: boolean;
   guestClassName?: string;
   onLoggedOut?: () => void;
 }) {
@@ -70,7 +74,11 @@ export function PublicWorkerMenu(props: {
   );
 }
 
-export function PublicPortalBrand() {
+export function PublicPortalBrand({
+  label = JOB_PORTAL_NAME,
+}: {
+  label?: string;
+}) {
   return (
     <Link
       href="/viec-lam"
@@ -79,14 +87,74 @@ export function PublicPortalBrand() {
       <Image
         unoptimized
         src="/brand/hrpartner-logo.png"
-        alt="HR Partner"
+        alt={label === "HRPartner" ? "HRPartner" : "HR Partner"}
         width={2166}
         height={1706}
         className="h-9 w-auto"
       />
-      <span>{JOB_PORTAL_NAME}</span>
+      <span>{label}</span>
     </Link>
   );
+}
+
+const WORKER_WORK_ICON_BY_HREF = {
+  "/worker/history": History,
+  "/worker/attendance": CalendarCheck,
+  "/worker/payroll": Wallet,
+  "/worker/salary-advances": Receipt,
+} as const;
+
+export function getPublicPortalAccountMenuLinks({
+  worker,
+  partner = null,
+}: {
+  worker: PublicWorkerMenuUser | null;
+  partner?: PublicPortalMenuPartner | null;
+}) {
+  if (worker) {
+    return [
+      { href: "/worker/profile", label: "Hồ sơ của tôi", icon: UserCheck },
+      { href: "/worker/account", label: "Tài khoản", icon: KeyRound },
+    ];
+  }
+  if (partner) {
+    return [{ href: "/partner/profile", label: "Hồ sơ & Đổi mật khẩu", icon: UserCheck }];
+  }
+  return [];
+}
+
+export function getPublicPortalWorkLinks({
+  worker,
+  partner = null,
+  attendanceEnabled = false,
+  showWorkMenu = false,
+}: {
+  worker: PublicWorkerMenuUser | null;
+  partner?: PublicPortalMenuPartner | null;
+  attendanceEnabled?: boolean;
+  showWorkMenu?: boolean;
+}) {
+  if (!showWorkMenu) return [];
+  if (worker) {
+    return getWorkerPortalTabs(attendanceEnabled)
+      .filter((tab) => tab.href.startsWith("/worker/"))
+      .map((tab) => ({
+        href: tab.href,
+        label: tab.label,
+        icon:
+          WORKER_WORK_ICON_BY_HREF[
+            tab.href as keyof typeof WORKER_WORK_ICON_BY_HREF
+          ] ?? Briefcase,
+      }));
+  }
+  if (partner?.partnerKind === "VENDOR") {
+    return [
+      { href: "/partner/recruitment", label: "Tuyển dụng của tôi", icon: Briefcase },
+      { href: "/partner/workers", label: "Danh sách NLĐ", icon: Users },
+      { href: "/partner/finance", label: "Sổ công nợ", icon: Receipt },
+    ];
+  }
+  return [];
 }
 
 function PublicWorkerMenuInner({
@@ -94,6 +162,8 @@ function PublicWorkerMenuInner({
   partner = null,
   loginEnabled,
   workerLoginEnabled = false,
+  attendanceEnabled = false,
+  showWorkMenu = false,
   guestClassName = "topbar-nav-link",
   onLoggedOut,
 }: {
@@ -102,27 +172,46 @@ function PublicWorkerMenuInner({
   loginEnabled?: boolean;
   workerLoginEnabled?: boolean;
   attendanceEnabled?: boolean;
+  showWorkMenu?: boolean;
   guestClassName?: string;
   onLoggedOut?: () => void;
 }) {
   const router = getOptionalRouter();
   const [open, setOpen] = useState(false);
+  const [workOpen, setWorkOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
   const [loggedOut, setLoggedOut] = useState(false);
   const wrapRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const workWrapRef = useRef<HTMLDivElement>(null);
+  const workTriggerRef = useRef<HTMLButtonElement>(null);
   const menuId = useId();
+  const workMenuId = useId();
 
   useEffect(() => {
-    if (!open) return;
+    if (!open && !workOpen) return;
     const onPointerDown = (event: MouseEvent) => {
-      if (wrapRef.current && !wrapRef.current.contains(event.target as Node)) {
+      const target = event.target as Node;
+      if (open && wrapRef.current && !wrapRef.current.contains(target)) {
         setOpen(false);
+      }
+      if (workOpen && workWrapRef.current && !workWrapRef.current.contains(target)) {
+        setWorkOpen(false);
       }
     };
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
+      if (event.key !== "Escape") return;
+      const activeEl = typeof document !== "undefined" ? document.activeElement : null;
+      if (workOpen) {
+        const focusInsideWork = Boolean(activeEl && workWrapRef.current?.contains(activeEl));
+        setWorkOpen(false);
+        if (focusInsideWork) workTriggerRef.current?.focus();
+      }
+      if (open) {
+        const focusInsideAccount = Boolean(activeEl && wrapRef.current?.contains(activeEl));
         setOpen(false);
+        if (focusInsideAccount) triggerRef.current?.focus();
       }
     };
     window.addEventListener("mousedown", onPointerDown);
@@ -131,7 +220,7 @@ function PublicWorkerMenuInner({
       window.removeEventListener("mousedown", onPointerDown);
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [open]);
+  }, [open, workOpen]);
 
   const activeWorker = loggedOut ? null : worker;
   const activePartner = loggedOut || activeWorker ? null : partner;
@@ -152,19 +241,17 @@ function PublicWorkerMenuInner({
     : activePartner!.partnerKind === "VENDOR"
       ? "Vendor"
       : "Cộng tác viên";
-  const menuLinks = activeWorker
-    ? [
-        { href: "/worker/profile", label: "Hồ sơ của tôi", icon: UserCheck },
-        { href: "/worker/account", label: "Tài khoản", icon: KeyRound },
-      ]
-    : activePartner!.partnerKind === "VENDOR"
-      ? [
-          { href: "/partner/recruitment", label: "Tuyển dụng", icon: Briefcase },
-          { href: "/partner/workers", label: "Danh sách NLĐ", icon: Users },
-          { href: "/partner/finance", label: "Sổ công nợ", icon: Receipt },
-          { href: "/partner/profile", label: "Hồ sơ & Đổi mật khẩu", icon: UserCheck },
-        ]
-      : [{ href: "/partner/profile", label: "Hồ sơ & Đổi mật khẩu", icon: UserCheck }];
+  const menuLinks = getPublicPortalAccountMenuLinks({
+    worker: activeWorker,
+    partner: activePartner,
+  });
+
+  const workLinks = getPublicPortalWorkLinks({
+    worker: activeWorker,
+    partner: activePartner,
+    attendanceEnabled,
+    showWorkMenu,
+  });
 
   async function handleLogout() {
     if (busy) return;
@@ -177,6 +264,7 @@ function PublicWorkerMenuInner({
       });
       if (!response.ok) throw new Error("logout failed");
       setOpen(false);
+      setWorkOpen(false);
       setLoggedOut(true);
       onLoggedOut?.();
       router?.replace("/viec-lam");
@@ -187,9 +275,10 @@ function PublicWorkerMenuInner({
     }
   }
 
-  return (
+  const accountMenu = (
     <div ref={wrapRef} className="worker-menu-wrap relative inline-flex items-center">
       <button
+        ref={triggerRef}
         type="button"
         data-testid={activePartner ? "partner-nav-menu-trigger" : "worker-nav-menu-trigger"}
         aria-haspopup="menu"
@@ -197,9 +286,10 @@ function PublicWorkerMenuInner({
         aria-controls={menuId}
         onClick={() => {
           setError(false);
+          setWorkOpen(false);
           setOpen((prev) => !prev);
         }}
-        className="worker-menu-trigger inline-flex h-10 max-w-[200px] items-center gap-2 rounded-full border border-border/80 bg-surface px-3.5 text-sm font-medium text-foreground shadow-[var(--shadow-card)] transition hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+        className="worker-menu-trigger inline-flex min-h-11 sm:h-10 sm:min-h-0 max-w-[140px] sm:max-w-[200px] items-center gap-1.5 sm:gap-2 rounded-full border border-border/80 bg-surface px-3 sm:px-3.5 text-xs sm:text-sm font-medium text-foreground shadow-[var(--shadow-card)] transition hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
       >
         <User className="h-4 w-4 shrink-0 text-primary" aria-hidden />
         <span className="truncate">{displayName}</span>
@@ -260,6 +350,61 @@ function PublicWorkerMenuInner({
       ) : null}
     </div>
   );
+
+  if (workLinks.length === 0) {
+    return accountMenu;
+  }
+
+  return (
+    <div className="worker-nav-actions inline-flex flex-wrap items-center justify-end gap-2">
+      <div ref={workWrapRef} className="worker-work-menu-wrap relative inline-flex items-center">
+        <button
+          ref={workTriggerRef}
+          type="button"
+          data-testid="portal-work-menu-trigger"
+          aria-expanded={workOpen}
+          aria-controls={workMenuId}
+          onClick={() => {
+            setOpen(false);
+            setWorkOpen((prev) => !prev);
+          }}
+          className="worker-work-menu-trigger inline-flex min-h-11 sm:h-10 sm:min-h-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-border/80 bg-surface px-3 sm:px-3.5 text-xs sm:text-sm font-medium text-foreground shadow-[var(--shadow-card)] transition hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+        >
+          <Briefcase className="h-4 w-4 shrink-0 text-primary" aria-hidden />
+          <span>Công việc của tôi</span>
+          <ChevronDown
+            className={`h-3.5 w-3.5 shrink-0 text-muted transition-transform ${workOpen ? "rotate-180" : ""}`}
+            aria-hidden
+          />
+        </button>
+
+        {workOpen ? (
+          <div
+            id={workMenuId}
+            data-testid="portal-work-menu"
+            aria-label="Công việc của tôi"
+            className="worker-work-menu-popover absolute right-0 top-[calc(100%+8px)] z-[65] flex min-w-[228px] max-w-[calc(100vw-24px)] flex-col gap-0.5 rounded-2xl border border-border/80 bg-surface p-1.5 text-foreground shadow-[var(--shadow-popover)]"
+          >
+            {workLinks.map((item) => {
+              const Icon = item.icon;
+              return (
+                <Link
+                  key={item.href}
+                  href={item.href}
+                  onClick={() => setWorkOpen(false)}
+                  className="worker-menu-item flex min-h-11 items-center gap-2.5 rounded-xl px-3 py-2 text-sm font-medium text-foreground no-underline transition hover:bg-[var(--selected-bg)] hover:text-primary hover:!no-underline"
+                >
+                  <Icon className="h-4 w-4 shrink-0 text-muted" aria-hidden />
+                  <span>{item.label}</span>
+                </Link>
+              );
+            })}
+          </div>
+        ) : null}
+      </div>
+      {accountMenu}
+    </div>
+  );
 }
 
 export function PublicWorkerNav({
@@ -283,7 +428,7 @@ export function PublicWorkerNav({
   return (
     <header className="sticky top-0 z-20 border-b border-border/60 bg-background/88 backdrop-blur-md print:hidden">
       <div className="mx-auto flex min-h-14 w-full max-w-7xl flex-wrap items-center gap-3 px-4 py-2.5 sm:px-6">
-        <PublicPortalBrand />
+        <PublicPortalBrand label="HRPartner" />
 
         {worker ? (
           <nav

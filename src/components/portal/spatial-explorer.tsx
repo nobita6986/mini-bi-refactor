@@ -1094,6 +1094,7 @@ export function SpatialExplorer({
             loginEnabled={loginEnabled ?? workerLoginEnabled}
             workerLoginEnabled={workerLoginEnabled}
             attendanceEnabled={attendanceEnabled}
+            showWorkMenu
           />
 
           {/* BI 6-Skin Single-Dot Picker */}

@@ -606,11 +606,16 @@ export const partnerVendorNavPredicate: NavCapabilityPredicate = (actor) =>
   !actor.worker_account &&
   Boolean(actor.partner_account && actor.partner_account.partner_kind === "VENDOR");
 
+export const partnerCollaboratorNavPredicate: NavCapabilityPredicate = (actor) =>
+  !actor.worker_account &&
+  Boolean(actor.partner_account && actor.partner_account.partner_kind === "COLLABORATOR");
+
 export const partnerPortalNavPredicate: NavCapabilityPredicate = (actor) =>
   !actor.worker_account && Boolean(actor.partner_account);
 
 const PARTNER_NAV_CAPABILITY_KEYS = new Set([
   "partner_vendor",
+  "partner_collaborator",
   "partner_portal",
 ]);
 
@@ -655,6 +660,7 @@ export const NAV_CAPABILITY_PREDICATES: Readonly<Record<string, NavCapabilityPre
   work_report_analytics: workReportAnalyticsPredicate,
   workforce_offboarding: workforceOffboardingNavPredicate,
   partner_vendor: partnerVendorNavPredicate,
+  partner_collaborator: partnerCollaboratorNavPredicate,
   partner_portal: partnerPortalNavPredicate,
   worker_portal: workerPortalNavPredicate,
   worker_attendance: workerAttendanceNavPredicate,

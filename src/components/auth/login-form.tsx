@@ -4,6 +4,7 @@
  * P3-W03-S01B - Form dang nhap nho (client). Dung native form; khong dependency auth/state.
  */
 import { useState } from "react";
+import Image from "next/image";
 import { Eye, EyeOff } from "lucide-react";
 import { useRouter } from "next/navigation";
 
@@ -20,7 +21,7 @@ export type LoginMode = "hrp" | "partner" | "worker";
 const LOGIN_MODE_LABELS: Readonly<Record<LoginMode, string>> = {
   hrp: "HRP",
   partner: "Vendor/CTV",
-  worker: "Người lao động",
+  worker: "NLĐ",
 };
 
 export function resolveInitialLoginMode(
@@ -70,12 +71,14 @@ export function LoginForm({
   const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [registerNoticeOpen, setRegisterNoticeOpen] = useState(false);
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (busy) return;
     setBusy(true);
     setError(null);
+    setRegisterNoticeOpen(false);
     try {
       const submittedIdentifier =
         loginMode === "worker"
@@ -131,18 +134,18 @@ export function LoginForm({
 
   const identifierLabel =
     loginMode === "worker"
-      ? "Số CCCD"
+      ? "Tài khoản đăng nhập"
       : loginMode === "partner"
         ? "Mã Vendor/CTV"
         : "Mã đăng nhập hoặc Email";
 
   return (
-    <form method="post" onSubmit={submit} className="flex flex-col gap-4" noValidate={effectiveModes.length > 1}>
+    <form method="post" onSubmit={submit} className="xmas-form" noValidate={effectiveModes.length > 1}>
       {effectiveModes.length > 1 && (
         <div
           role="group"
           aria-label="Chọn loại tài khoản đăng nhập"
-          className={`grid ${effectiveModes.length === 2 ? "grid-cols-2" : "grid-cols-3"} gap-1.5 rounded-xl border border-border bg-surface-muted p-1`}
+          className={`grid ${effectiveModes.length === 2 ? "grid-cols-2" : "grid-cols-3"} xmas-mode-switch`}
         >
           {effectiveModes.map((mode) => (
             <button
@@ -154,44 +157,58 @@ export function LoginForm({
                 if (busy || loginMode === mode) return;
                 setLoginMode(mode);
                 setError(null);
+                setRegisterNoticeOpen(false);
               }}
-              className={`min-h-11 rounded-lg px-2 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 ${
-                loginMode === mode
-                  ? "bg-surface text-foreground shadow-2xs ring-1 ring-border"
-                  : "text-muted hover:text-foreground"
-              }`}
+              className="xmas-mode-tab"
             >
               {LOGIN_MODE_LABELS[mode]}
             </button>
           ))}
         </div>
       )}
-      <div className="flex flex-col gap-1.5">
-        <label htmlFor="login-email" className="text-xs font-medium uppercase tracking-wider text-muted">
-          {identifierLabel}
-        </label>
-        <input
-          id="login-email"
-          name="email"
-          type="text"
-          autoComplete="username"
-          inputMode={loginMode === "worker" ? "numeric" : "text"}
-          placeholder={loginMode === "worker" ? "Nhập 12 số CCCD" : undefined}
-          autoCorrect="off"
-          autoCapitalize="none"
-          spellCheck={false}
-          enterKeyHint="next"
-          required
-          value={identifier}
-          aria-invalid={error ? "true" : "false"}
-          aria-describedby={error ? "login-error" : undefined}
-          onChange={(event) => setIdentifier(event.target.value)}
-          className="min-h-11 h-11 rounded-lg border border-border bg-surface-muted px-3.5 text-base sm:text-sm text-foreground outline-none transition-colors focus:border-primary focus:bg-surface focus-visible:ring-2 focus-visible:ring-ring/40 user-invalid:border-rose-600 user-invalid:bg-rose-50/40"
-        />
+      <div className="xmas-field">
+        <label htmlFor="login-email">{identifierLabel}</label>
+        <div className="xmas-input-wrap">
+          <Image
+            unoptimized
+            src="/skins/christmas-2006/input-postcard.svg"
+            alt=""
+            width={24}
+            height={24}
+            aria-hidden="true"
+            className="xmas-input-icon"
+          />
+          <input
+            id="login-email"
+            name="email"
+            type="text"
+            autoComplete="username"
+            inputMode={loginMode === "worker" ? "numeric" : "text"}
+            placeholder={loginMode === "worker" ? "Nhập 12 số CCCD" : undefined}
+            autoCorrect="off"
+            autoCapitalize="none"
+            spellCheck={false}
+            enterKeyHint="next"
+            required
+            value={identifier}
+            aria-invalid={error ? "true" : "false"}
+            aria-describedby={error ? "login-error" : undefined}
+            onChange={(event) => setIdentifier(event.target.value)}
+          />
+        </div>
       </div>
-      <div className="flex flex-col gap-1.5">
-        <label htmlFor="login-password" className="text-xs font-medium uppercase tracking-wider text-muted">Mật khẩu</label>
-        <div className="relative">
+      <div className="xmas-field">
+        <label htmlFor="login-password">Mật khẩu</label>
+        <div className="xmas-input-wrap">
+          <Image
+            unoptimized
+            src="/skins/christmas-2006/input-sleigh-bell.svg"
+            alt=""
+            width={24}
+            height={24}
+            aria-hidden="true"
+            className="xmas-input-icon"
+          />
           <input
             id="login-password"
             name="password"
@@ -204,22 +221,32 @@ export function LoginForm({
             aria-invalid={error ? "true" : "false"}
             aria-describedby={error ? "login-error" : undefined}
             onChange={(event) => setPassword(event.target.value)}
-            className="min-h-11 h-11 w-full rounded-lg border border-border bg-surface-muted px-3.5 pr-11 text-base sm:text-sm text-foreground outline-none transition-colors focus:border-primary focus:bg-surface focus-visible:ring-2 focus-visible:ring-ring/40 user-invalid:border-rose-600 user-invalid:bg-rose-50/40"
           />
           <button
             type="button"
             aria-pressed={showPassword}
             onClick={() => setShowPassword((value) => !value)}
             aria-label={showPassword ? "Ẩn mật khẩu" : "Hiện mật khẩu"}
-            className="absolute right-0 top-0 flex min-h-11 min-w-11 h-11 w-11 items-center justify-center rounded-lg text-muted hover:text-[var(--navy)] focus-visible:ring-2 focus-visible:ring-ring/40"
+            className="xmas-password-toggle"
           >
             {showPassword ? <EyeOff aria-hidden className="h-5 w-5" /> : <Eye aria-hidden className="h-5 w-5" />}
           </button>
         </div>
       </div>
+      <div className="xmas-login-options">
+        <button
+          type="button"
+          disabled
+          title="Tính năng đang phát triển"
+          aria-label="Quên mật khẩu (tính năng chưa khả dụng)"
+          className="xmas-forgot-btn"
+        >
+          <span>Quên mật khẩu?</span>
+          <span className="xmas-forgot-tag">Sắp ra mắt</span>
+        </button>
+      </div>
       {error && (
-        <p id="login-error" role="alert" aria-live="polite"
-          className="rounded-lg border border-status-danger-border bg-status-danger-bg px-3 py-2 text-sm text-status-danger-text">
+        <p id="login-error" role="alert" aria-live="polite" className="xmas-alert-error">
           {error}
         </p>
       )}
@@ -227,10 +254,29 @@ export function LoginForm({
         type="submit"
         disabled={busy}
         aria-busy={busy}
-        className="mt-1 min-h-11 h-11 rounded-lg bg-primary px-4 text-sm font-semibold text-on-primary shadow-2xs transition-colors hover:bg-[var(--primary-hover)] disabled:opacity-60 focus-visible:ring-2 focus-visible:ring-ring/40"
+        className="xmas-submit"
       >
         {busy ? "Đang đăng nhập…" : "Đăng nhập"}
       </button>
+      {loginMode === "worker" && (
+        <div className="xmas-account-switch">
+          <span>Chưa có tài khoản?</span>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => setRegisterNoticeOpen((value) => !value)}
+            aria-expanded={registerNoticeOpen}
+            className="xmas-register-btn"
+          >
+            Đăng ký
+          </button>
+        </div>
+      )}
+      {loginMode === "worker" && registerNoticeOpen && (
+        <p role="status" aria-live="polite" className="xmas-info-notice">
+          Tính năng đăng ký tài khoản NLĐ sẽ sớm được mở. Hiện tại vui lòng liên hệ quản lý để được cấp tài khoản.
+        </p>
+      )}
     </form>
   );
 }

@@ -12,6 +12,7 @@ const legacyRedirectPath = new RegExp(`^(?:/|/viec-lam(?:/${SEGMENT})?/?|/(?:gio
 
 const portalAuthReadPaths = /^\/(?:login|api\/auth\/session)\/?$/;
 const portalAuthWritePaths = /^\/api\/auth\/(?:login|logout|change-password)\/?$/;
+const christmasLoginSkinAsset = /^\/skins\/christmas-2006\/[a-z0-9-]+\.(?:jpg|svg|ttf)$/;
 
 const workerPages = /^\/worker(?:\/(?:profile|history|account|attendance|payroll|salary-advances))?\/?$/;
 const workerReadApis =
@@ -73,6 +74,17 @@ export function resolveCanonicalPublicJobHost(configured?: string): string {
 
 export function resolveCanonicalPublicJobOrigin(configured?: string): string {
   return "https://" + resolveCanonicalPublicJobHost(configured);
+}
+
+export function resolvePublicPortalUrl(
+  path: `/${string}` = "/",
+  options?: { publicPortalHost?: boolean; canonicalHost?: string },
+): string {
+  const normalizedPath = path.startsWith("/") ? path : (`/${path}` as `/${string}`);
+  if (options?.publicPortalHost) {
+    return normalizedPath;
+  }
+  return `${resolveCanonicalPublicJobOrigin(options?.canonicalHost)}${normalizedPath}`;
 }
 
 export function resolvePortalHostRole(
@@ -180,6 +192,7 @@ export function portalRoute(
     publicApi.test(path) ||
     path.startsWith("/_next/static/") ||
     path === "/brand/hrpartner-logo.png" ||
+    christmasLoginSkinAsset.test(path) ||
     path === "/favicon.ico"
   ) {
     return "public";
