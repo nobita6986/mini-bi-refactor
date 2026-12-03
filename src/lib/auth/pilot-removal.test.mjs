@@ -69,7 +69,7 @@ test("P1.7-H04 / AI retirement: moi route /api/ai/** da duoc go hoan toan (404 t
 test("P1.7-H04: /dashboard xac thuc TRUOC khi doc du lieu reporting", () => {
   const page = source("../../app/dashboard/page.tsx");
   assert.match(page, /decideSessionPageAccess\(actor\)/);
-  assert.match(page, /redirect\("\/login\?next=\/dashboard"\)/);
+  assert.match(page, /redirect\(`\/login\?next=\$\{encodeURIComponent\(nextPath\)\}`\)/);
   // Thu tu bat buoc: guard phai xuat hien truoc fetch (P2-W04A renamed the fetcher).
   const guardAt = page.indexOf("decideSessionPageAccess(actor)");
   const fetchAt = page.indexOf("fetchCutoverReporting(params, actor.actor)");

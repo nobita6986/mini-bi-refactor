@@ -63,6 +63,7 @@ import {
   mapSlotPolicyMutationError,
   resolveAttendanceAdminLegacyTabRedirect,
   resolveAttendanceAdminWorkspaceMode,
+  resolveAttendanceLoginNextPath,
   resolveEffectiveAttendanceAdminWorkspaceTab,
   resolveFloatingTableNavPositionClass,
   resolveMutualExclusiveEmployeeOrSearch,
@@ -2087,9 +2088,31 @@ test("Team Leader attendance workspace mode: restricts tabs to checkins and mont
   assert.equal(resolveAttendanceAdminLegacyTabRedirect("monthly-matrix"), null);
   assert.equal(resolveAttendanceAdminLegacyTabRedirect(undefined), null);
 
+  assert.equal(resolveAttendanceLoginNextPath("report", undefined), "/admin/attendance");
+  assert.equal(
+    resolveAttendanceLoginNextPath("report", "monthly-matrix"),
+    "/admin/attendance?tab=monthly-matrix",
+  );
+  assert.equal(
+    resolveAttendanceLoginNextPath("report", "branches"),
+    "/admin/attendance?tab=branches",
+  );
+  assert.equal(resolveAttendanceLoginNextPath("report", "evil"), "/admin/attendance");
+  assert.equal(resolveAttendanceLoginNextPath("config", undefined), "/admin/attendance/config");
+  assert.equal(
+    resolveAttendanceLoginNextPath("config", "config"),
+    "/admin/attendance/config?tab=config",
+  );
+  assert.equal(
+    resolveAttendanceLoginNextPath("config", "branches"),
+    "/admin/attendance/config?tab=branches",
+  );
+  assert.equal(resolveAttendanceLoginNextPath("config", "monthly-matrix"), "/admin/attendance/config");
+
   // 3. Page, config route, URL sync, and keyboard-accessible single-row tablist wiring
   assert.match(attendancePageSource, /resolveActorForRequest\(\)/);
   assert.match(attendancePageSource, /decideAttendanceReportPageAccess\(\{ actor \}\)/);
+  assert.match(attendancePageSource, /resolveAttendanceLoginNextPath\("report"/);
   assert.match(attendancePageSource, /resolveAttendanceAdminLegacyTabRedirect\(/);
   assert.match(attendancePageSource, /resolveAttendanceAdminWorkspaceMode\(/);
   assert.match(
@@ -2097,6 +2120,7 @@ test("Team Leader attendance workspace mode: restricts tabs to checkins and mont
     /<AttendanceReportManager[\s\S]*surface="report"[\s\S]*workspaceMode=\{workspaceMode\}[\s\S]*initialTab=\{initialTab\}/,
   );
   assert.match(attendanceConfigPageSource, /decideAttendanceReportPageAccess\(\{ actor \}\)/);
+  assert.match(attendanceConfigPageSource, /resolveAttendanceLoginNextPath\("config"/);
   assert.match(attendanceConfigPageSource, /attendanceFullAdminOrBodNavPredicate\(actor\.actor\)/);
   assert.match(
     attendanceConfigPageSource,

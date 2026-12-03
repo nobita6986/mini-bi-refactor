@@ -7,6 +7,7 @@ import { TemporaryUnavailable } from "@/components/auth/temporary-unavailable";
 import { LeaveManagementWorkspace } from "@/components/leave/leave-management-workspace";
 import {
   decideLeavePageAccess,
+  resolveLeaveAdminLoginNextPath,
   resolveLeaveAdminViewTab,
 } from "@/lib/leave/leave-ui-model";
 import { resolveInternalBiPartnerBlock } from "@/lib/navigation/partner-page-guard";
@@ -36,8 +37,12 @@ export default async function LeaveAdminPage({
   switch (decision) {
     case "NOT_FOUND":
       notFound();
-    case "REDIRECT_LOGIN":
-      redirect("/login?next=%2Fleave%2Fadmin");
+    case "REDIRECT_LOGIN": {
+      const resolvedSearchParams = await searchParams;
+      redirect(
+        `/login?next=${encodeURIComponent(resolveLeaveAdminLoginNextPath(resolvedSearchParams?.tab))}`,
+      );
+    }
     case "ACCOUNT_UNAVAILABLE":
       return <AccountUnavailable />;
     case "TEMPORARY_UNAVAILABLE":

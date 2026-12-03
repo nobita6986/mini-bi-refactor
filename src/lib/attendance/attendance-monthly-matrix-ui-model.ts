@@ -138,6 +138,32 @@ export function resolveAttendanceAdminLegacyTabRedirect(
   return null;
 }
 
+const ATTENDANCE_REPORT_LOGIN_TABS = new Set([
+  "checkins",
+  "monthly-matrix",
+  "explanations",
+  "branches",
+  "config",
+  "worker-attendance",
+]);
+const ATTENDANCE_CONFIG_LOGIN_TABS = new Set(["branches", "config"]);
+
+export function resolveAttendanceLoginNextPath(
+  surface: AttendanceAdminWorkspaceSurface,
+  rawTab: string | readonly string[] | undefined,
+): string {
+  const base = surface === "config" ? "/admin/attendance/config" : "/admin/attendance";
+  const tab =
+    typeof rawTab === "string"
+      ? rawTab.trim()
+      : Array.isArray(rawTab) && typeof rawTab[0] === "string"
+        ? rawTab[0].trim()
+        : "";
+  const allowed =
+    surface === "config" ? ATTENDANCE_CONFIG_LOGIN_TABS : ATTENDANCE_REPORT_LOGIN_TABS;
+  return allowed.has(tab) ? `${base}?tab=${tab}` : base;
+}
+
 export type MatrixEmployeeFilterMode = "employee" | "search";
 
 export const MATRIX_MISSING_SLOT_LABEL = "Chưa có lượt chấm";

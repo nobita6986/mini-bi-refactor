@@ -1,4 +1,5 @@
 import { Suspense, type ReactNode } from "react";
+import { headers } from "next/headers";
 import { connection } from "next/server";
 import { redirect } from "next/navigation";
 
@@ -6,6 +7,7 @@ import { AccessDenied, AccountUnavailable } from "@/components/auth/access-denie
 import { TemporaryUnavailable } from "@/components/auth/temporary-unavailable";
 import { AdminBreadcrumb } from "@/components/admin/admin-breadcrumb";
 import { AppShell } from "@/components/app-shell/app-shell";
+import { resolveSafeAdminLoginNext } from "@/lib/auth/auth-ui";
 import { decideAdminAreaAccess } from "@/lib/auth/direct-entry-page-access";
 import { isDirectEntryUiEnabled } from "@/lib/direct-entry/ui-model";
 import {
@@ -20,7 +22,9 @@ export default async function AdminLayout({ children }: { children: ReactNode })
   const actor = await resolveActorForRequest().catch(() => null);
   const decision = decideAdminAreaAccess({ actor });
   if (decision === "REDIRECT_LOGIN") {
-    redirect("/login?next=/admin");
+    const headerStore = await headers();
+    const nextPath = resolveSafeAdminLoginNext(headerStore.get("x-hrp-request-path"));
+    redirect(`/login?next=${encodeURIComponent(nextPath)}`);
   }
 
   // WP13 M1: reuse the full request-scoped `resolveNavActorForAppShell` projection

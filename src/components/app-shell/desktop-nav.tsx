@@ -170,16 +170,31 @@ export function DesktopNav({
     leaveApprovalsItem.badgeCount > 0
       ? Math.trunc(leaveApprovalsItem.badgeCount)
       : 0;
-  const [liveBadgeOverride, setLiveBadgeOverride] = useState<{
-    forServerCount: number;
-    count: number;
-  } | null>(null);
+  const [badgeSync, setBadgeSync] = useState<{
+    prevItems: ReadonlyArray<DesktopNavItem>;
+    prevServerCount: number;
+    override: number | null;
+  }>({
+    prevItems: items,
+    prevServerCount: serverLeaveBadgeCount,
+    override: null,
+  });
+  if (
+    badgeSync.prevItems !== items ||
+    badgeSync.prevServerCount !== serverLeaveBadgeCount
+  ) {
+    setBadgeSync({
+      prevItems: items,
+      prevServerCount: serverLeaveBadgeCount,
+      override: null,
+    });
+  }
 
   useEffect(() => {
     return subscribeLeavePendingApprovalCount((count) => {
-      setLiveBadgeOverride({ forServerCount: serverLeaveBadgeCount, count });
+      setBadgeSync((prev) => ({ ...prev, override: count }));
     });
-  }, [serverLeaveBadgeCount]);
+  }, []);
 
   return (
     <nav
@@ -266,10 +281,7 @@ export function DesktopNav({
                   }
                   const resolvedBadgeCount =
                     entry.id === "leave-approvals"
-                      ? liveBadgeOverride &&
-                        liveBadgeOverride.forServerCount === serverLeaveBadgeCount
-                        ? liveBadgeOverride.count
-                        : serverLeaveBadgeCount
+                      ? (badgeSync.override ?? serverLeaveBadgeCount)
                       : entry.badgeCount;
                   const hasBadge =
                     typeof resolvedBadgeCount === "number" && resolvedBadgeCount > 0;

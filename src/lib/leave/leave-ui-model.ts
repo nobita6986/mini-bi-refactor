@@ -125,6 +125,13 @@ export function resolveLeaveAdminViewTab(
   return options.canManageConfig ? "admin" : "reports";
 }
 
+export function resolveLeaveAdminLoginNextPath(
+  rawTab: string | readonly string[] | null | undefined,
+): string {
+  const tab = firstLeaveQueryValue(rawTab);
+  return tab === "admin" || tab === "reports" ? `/leave/admin?tab=${tab}` : "/leave/admin";
+}
+
 export type LeaveWorkspaceTabDefinition = {
   readonly id: LeaveWorkspaceTab;
   readonly label: string;

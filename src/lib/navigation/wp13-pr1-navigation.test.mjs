@@ -886,7 +886,10 @@ test("M1: AdminLayout delegates to resolveNavActorForAppShell({ directEntryEnabl
     adminLayoutSrc,
     /resolveNavActorForAppShell\(\{\s*directEntryEnabled,\s*adminNavigationEnabled:\s*true,?\s*\}\)/,
   );
-  assert.match(adminLayoutSrc, /if \(decision === "REDIRECT_LOGIN"\)\s*\{\s*redirect\("\/login\?next=\/admin"\);/);
+  assert.match(
+    adminLayoutSrc,
+    /if \(decision === "REDIRECT_LOGIN"\)[\s\S]*resolveSafeAdminLoginNext\(headerStore\.get\("x-hrp-request-path"\)\)[\s\S]*redirect\(`\/login\?next=\$\{encodeURIComponent\(nextPath\)\}`\)/,
+  );
   assert.match(adminLayoutSrc, /<AppShell actor=\{navActor\}>/);
   assert.match(adminLayoutSrc, /<AdminBreadcrumb \/>/);
 });
@@ -1157,6 +1160,8 @@ test("Duyệt phép nav badge syncs live (1 -> 0 removal without reload, and upd
     const effects = [];
     let stateIdx = 0;
     let effectIdx = 0;
+    let stateMutatedDuringRender = false;
+    let isRendering = false;
     let activeCleanup = [];
 
     const reactShim = {
@@ -1169,15 +1174,25 @@ test("Duyệt phép nav badge syncs live (1 -> 0 removal without reload, and upd
         return [
           states[idx],
           (next) => {
-            states[idx] = typeof next === "function" ? next(states[idx]) : next;
+            const nextVal = typeof next === "function" ? next(states[idx]) : next;
+            if (!Object.is(nextVal, states[idx])) {
+              states[idx] = nextVal;
+              if (isRendering) {
+                stateMutatedDuringRender = true;
+              }
+            }
           },
         ];
       },
       useEffect(fn, deps) {
         const idx = effectIdx++;
         const prev = effects[idx];
-        const changed = !prev || !deps || deps.some((d, i) => !Object.is(d, prev.deps[i]));
-        effects[idx] = { fn, deps, changed };
+        const changed =
+          !prev ||
+          !deps ||
+          deps.length !== prev.deps.length ||
+          deps.some((d, i) => !Object.is(d, prev.deps[i]));
+        effects[idx] = { fn, deps: deps ?? [], changed };
       },
     };
 
@@ -1238,28 +1253,43 @@ test("Duyệt phép nav badge syncs live (1 -> 0 removal without reload, and upd
     const Component = mod.DesktopNav ?? mod.MobileNav;
     return {
       render(props) {
-        stateIdx = 0;
-        effectIdx = 0;
-        const tree = Component(props);
-        for (const eff of effects) {
+        let tree;
+        let passes = 0;
+        isRendering = true;
+        try {
+          do {
+            stateIdx = 0;
+            effectIdx = 0;
+            stateMutatedDuringRender = false;
+            tree = Component(props);
+            passes += 1;
+          } while (stateMutatedDuringRender && passes < 5);
+        } finally {
+          isRendering = false;
+        }
+        for (let i = 0; i < effects.length; i += 1) {
+          const eff = effects[i];
           if (eff.changed) {
+            if (typeof activeCleanup[i] === "function") {
+              activeCleanup[i]();
+            }
             const cleanup = eff.fn();
-            if (typeof cleanup === "function") activeCleanup.push(cleanup);
+            activeCleanup[i] = typeof cleanup === "function" ? cleanup : undefined;
+            eff.changed = false;
           }
         }
         return renderToStaticMarkup(tree);
       },
       cleanup() {
-        for (const fn of activeCleanup) fn();
+        for (const fn of activeCleanup) {
+          if (typeof fn === "function") fn();
+        }
         activeCleanup = [];
       },
     };
   }
 
   try {
-    const desktopHarness = createComponentHarness("src/components/app-shell/desktop-nav.tsx");
-    const mobileHarness = createComponentHarness("src/components/app-shell/mobile-nav.tsx");
-
     const baseItems = (badgeCount) => [
       { id: "leave", label: "Nghỉ phép của tôi", path: "/leave", group: "attendance-leave" },
       {
@@ -1271,27 +1301,81 @@ test("Duyệt phép nav badge syncs live (1 -> 0 removal without reload, and upd
       },
     ];
 
-    // 1. Initial server badgeCount = 1 renders badge "1" on both DesktopNav & MobileNav
-    const desktopInitial = desktopHarness.render({ items: baseItems(1) });
-    const mobileInitial = mobileHarness.render({ items: baseItems(1) });
-    assert.match(desktopInitial, /data-testid="leave-approvals-nav-badge"[^>]*>1</);
-    assert.match(mobileInitial, /data-testid="leave-approvals-nav-badge"[^>]*>1</);
+    // Sequence 1: items(1) -> dispatch(0) [hidden] -> items(0) [hidden] -> items(1) [shows "1"]
+    for (const [label, relPath] of [
+      ["DesktopNav", "src/components/app-shell/desktop-nav.tsx"],
+      ["MobileNav", "src/components/app-shell/mobile-nav.tsx"],
+    ]) {
+      const harness = createComponentHarness(relPath);
+      const items1 = baseItems(1);
+      const items0 = baseItems(0);
+      const items1AfterRefresh = baseItems(1);
 
-    // 2. Approving last request dispatches 0 -> badge DOM disappears immediately without reload
-    dispatchLeavePendingApprovalCount(0);
-    const desktopZero = desktopHarness.render({ items: baseItems(1) });
-    const mobileZero = mobileHarness.render({ items: baseItems(1) });
-    assert.doesNotMatch(desktopZero, /data-testid="leave-approvals-nav-badge"/);
-    assert.doesNotMatch(mobileZero, /data-testid="leave-approvals-nav-badge"/);
+      const initialHtml = harness.render({ items: items1 });
+      assert.match(
+        initialHtml,
+        /data-testid="leave-approvals-nav-badge"[^>]*>1</,
+        `${label}: initial items(1) must render badge 1`,
+      );
 
-    // 3. Subsequent router.refresh() with new server count = 2 syncs badge back cleanly
-    const desktopRefreshed = desktopHarness.render({ items: baseItems(2) });
-    const mobileRefreshed = mobileHarness.render({ items: baseItems(2) });
-    assert.match(desktopRefreshed, /data-testid="leave-approvals-nav-badge"[^>]*>2</);
-    assert.match(mobileRefreshed, /data-testid="leave-approvals-nav-badge"[^>]*>2</);
+      dispatchLeavePendingApprovalCount(0);
+      const afterDispatchZeroHtml = harness.render({ items: items1 });
+      assert.doesNotMatch(
+        afterDispatchZeroHtml,
+        /data-testid="leave-approvals-nav-badge"/,
+        `${label}: dispatch(0) must hide badge without reload`,
+      );
 
-    desktopHarness.cleanup();
-    mobileHarness.cleanup();
+      const afterServerZeroHtml = harness.render({ items: items0 });
+      assert.doesNotMatch(
+        afterServerZeroHtml,
+        /data-testid="leave-approvals-nav-badge"/,
+        `${label}: items(0) refresh must keep badge hidden`,
+      );
+
+      const afterServerOneHtml = harness.render({ items: items1AfterRefresh });
+      assert.match(
+        afterServerOneHtml,
+        /data-testid="leave-approvals-nav-badge"[^>]*>1</,
+        `${label}: 1 -> 0 -> 1 server refresh must show badge 1 again`,
+      );
+
+      harness.cleanup();
+    }
+
+    // Sequence 2: items(1) -> dispatch(0) [hidden] -> new items(1) [shows "1"]
+    for (const [label, relPath] of [
+      ["DesktopNav", "src/components/app-shell/desktop-nav.tsx"],
+      ["MobileNav", "src/components/app-shell/mobile-nav.tsx"],
+    ]) {
+      const harness = createComponentHarness(relPath);
+      const items1 = baseItems(1);
+      const newItems1 = baseItems(1);
+
+      const initialHtml = harness.render({ items: items1 });
+      assert.match(
+        initialHtml,
+        /data-testid="leave-approvals-nav-badge"[^>]*>1</,
+        `${label}: sequence 2 initial items(1) must render badge 1`,
+      );
+
+      dispatchLeavePendingApprovalCount(0);
+      const afterDispatchZeroHtml = harness.render({ items: items1 });
+      assert.doesNotMatch(
+        afterDispatchZeroHtml,
+        /data-testid="leave-approvals-nav-badge"/,
+        `${label}: sequence 2 dispatch(0) must hide badge`,
+      );
+
+      const afterNewItems1Html = harness.render({ items: newItems1 });
+      assert.match(
+        afterNewItems1Html,
+        /data-testid="leave-approvals-nav-badge"[^>]*>1</,
+        `${label}: sequence 2 new items(1) reference must show badge 1`,
+      );
+
+      harness.cleanup();
+    }
   } finally {
     globalThis.window = prevWindow;
     globalThis.CustomEvent = prevCustomEvent;

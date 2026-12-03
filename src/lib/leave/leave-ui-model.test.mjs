@@ -50,6 +50,7 @@ import {
   resolveAppliedOpeningRowCount,
   resolveKnownLeaveAccountLabel,
   resolveLeaveAdminDropdownEmployees,
+  resolveLeaveAdminLoginNextPath,
   resolveLeaveAdminViewTab,
   resolveLeaveOpeningBalanceEmployees,
   resolveLeavePersonalViewTab,
@@ -1214,6 +1215,10 @@ test("Leave & Explanations IA flattening: personal/admin tab resolvers, /leave?t
     resolveLeaveAdminViewTab(undefined, { canManageConfig: false, canViewMonthlyReport: true }),
     "reports",
   );
+  assert.equal(resolveLeaveAdminLoginNextPath(undefined), "/leave/admin");
+  assert.equal(resolveLeaveAdminLoginNextPath("admin"), "/leave/admin?tab=admin");
+  assert.equal(resolveLeaveAdminLoginNextPath("reports"), "/leave/admin?tab=reports");
+  assert.equal(resolveLeaveAdminLoginNextPath("unknown"), "/leave/admin");
 
   const leavePageSource = readFileSync(
     new URL("../../app/leave/page.tsx", import.meta.url),
@@ -1233,11 +1238,16 @@ test("Leave & Explanations IA flattening: personal/admin tab resolvers, /leave?t
   );
 
   assert.match(leavePageSource, /resolveLeavePersonalViewTab\(/);
+  assert.match(
+    leavePageSource,
+    /case "REDIRECT_LOGIN":[\s\S]*requestedTab === "approvals" \|\| requestedTab === "explanations"[\s\S]*`\/login\?next=\$\{encodeURIComponent\(`\/leave\?tab=\$\{requestedTab\}`\)\}`[\s\S]*"\/login\?next=%2Fleave"/,
+  );
   assert.match(leavePageSource, /initialPersonalTab === "approvals"/);
   assert.match(leavePageSource, /resolveLeaveManagementAccessForRequest\(\)/);
   assert.match(leavePageSource, /!leaveAccess\.canApproveRequests[\s\S]*return <AccessDenied \/>/);
   assert.match(leavePageSource, /<Suspense[\s\S]*<LeaveManagementWorkspace/);
 
+  assert.match(leaveAdminPageSource, /resolveLeaveAdminLoginNextPath\(/);
   assert.match(leaveAdminPageSource, /resolveLeaveAdminViewTab\(/);
   assert.match(leaveAdminPageSource, /<Suspense[\s\S]*<LeaveManagementWorkspace/);
 

@@ -48,10 +48,16 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
   // hit → chi 1 lan Supabase getUser + 1 lan actor repository resolution cho
   // ca layout va page.
   const actor = await resolveActorForRequest().catch(() => null);
+  const params = await searchParams;
+  const rawTab = params.tab;
+  const tab = normalizedDashboardTab(rawTab);
 
   switch (decideSessionPageAccess(actor)) {
-    case "REDIRECT_LOGIN":
-      redirect("/login?next=/dashboard");
+    case "REDIRECT_LOGIN": {
+      const nextPath =
+        tab && tab !== "general" ? `/dashboard?tab=${tab}` : "/dashboard";
+      redirect(`/login?next=${encodeURIComponent(nextPath)}`);
+    }
     case "ACCOUNT_UNAVAILABLE":
       return <AccountUnavailable />;
     case "TEMPORARY_UNAVAILABLE":
@@ -71,9 +77,6 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
     return <AccessDenied />;
   }
 
-  const params = await searchParams;
-  const rawTab = params.tab;
-  const tab = normalizedDashboardTab(rawTab);
   const sourcePresent = params.source !== undefined;
   if (rawTab !== undefined && tab === null) {
     redirect(normalizedDashboardPath(params, "general", false));

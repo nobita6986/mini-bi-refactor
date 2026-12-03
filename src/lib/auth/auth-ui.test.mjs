@@ -7,24 +7,60 @@ import {
   authUiErrorMessage,
   authUiLoginErrorMessage,
   resolvePostLoginDestination,
+  resolveSafeAdminLoginNext,
   resolveSafeAuthDestination,
 } from "./auth-ui.ts";
 
-test("safe destination allowlist: chi /dashboard va /direct-entry", () => {
+test("safe destination allowlist: static routes, allowlisted tabs, and canonical /admin/departments/<uuid>", () => {
   assert.equal(resolveSafeAuthDestination(null), "/dashboard");
   assert.equal(resolveSafeAuthDestination(undefined), "/dashboard");
   assert.equal(resolveSafeAuthDestination(""), "/dashboard");
   assert.equal(resolveSafeAuthDestination("/dashboard"), "/dashboard");
   assert.equal(resolveSafeAuthDestination("/direct-entry"), "/direct-entry");
   assert.equal(resolveSafeAuthDestination("/dashboard?tab=1"), "/dashboard");
+  assert.equal(resolveSafeAuthDestination("/dashboard?tab=cccd-review"), "/dashboard?tab=cccd-review");
+  assert.equal(resolveSafeAuthDestination("/dashboard?tab=duplicate-cccd&evil=1"), "/dashboard?tab=duplicate-cccd");
+  assert.equal(resolveSafeAuthDestination("/dashboard?tab=offboarding"), "/dashboard?tab=offboarding");
   assert.equal(resolveSafeAuthDestination("/direct-entry#top"), "/direct-entry");
+
+  assert.equal(resolveSafeAuthDestination("/leave?tab=approvals"), "/leave?tab=approvals");
+  assert.equal(resolveSafeAuthDestination("/leave?tab=explanations"), "/leave?tab=explanations");
+  assert.equal(resolveSafeAuthDestination("/leave?tab=personal"), "/leave");
+  assert.equal(resolveSafeAuthDestination("/leave/admin?tab=reports"), "/leave/admin?tab=reports");
+  assert.equal(resolveSafeAuthDestination("/work-reports/assignments?tab=groups"), "/work-reports/assignments?tab=groups");
+  assert.equal(resolveSafeAuthDestination("/work-reports/analytics?tab=summary"), "/work-reports/analytics?tab=summary");
+  assert.equal(resolveSafeAuthDestination("/work-reports/analytics?tab=bad"), "/work-reports/analytics");
+
+  assert.equal(resolveSafeAuthDestination("/admin"), "/admin");
+  assert.equal(resolveSafeAuthDestination("/admin/organization/persons"), "/admin/organization/persons");
+  assert.equal(resolveSafeAuthDestination("/admin/attendance?tab=monthly-matrix"), "/admin/attendance?tab=monthly-matrix");
+  assert.equal(resolveSafeAuthDestination("/admin/attendance/config?tab=branches"), "/admin/attendance/config?tab=branches");
+  assert.equal(
+    resolveSafeAuthDestination("/admin/departments/40000000-0000-4000-8000-000000000003?from=catalog-teams&view=teams&foo=bar"),
+    "/admin/departments/40000000-0000-4000-8000-000000000003?view=teams&from=catalog-teams",
+  );
+  assert.equal(
+    resolveSafeAuthDestination("/admin/departments/40000000-0000-4000-8000-000000000003"),
+    "/admin/departments/40000000-0000-4000-8000-000000000003",
+  );
+
+  assert.equal(resolveSafeAdminLoginNext("/admin/catalog/provinces"), "/admin/catalog/provinces");
+  assert.equal(
+    resolveSafeAdminLoginNext("/admin/departments/40000000-0000-4000-8000-000000000003?view=teams&from=catalog-teams"),
+    "/admin/departments/40000000-0000-4000-8000-000000000003?view=teams&from=catalog-teams",
+  );
+  assert.equal(resolveSafeAdminLoginNext("/dashboard"), "/admin");
+  assert.equal(resolveSafeAdminLoginNext("/admin/foo"), "/admin");
+  assert.equal(resolveSafeAdminLoginNext("/admin/departments/bad"), "/admin");
+  assert.equal(resolveSafeAdminLoginNext("//evil.example"), "/admin");
 });
 
 test("reject absolute, protocol-relative, encoded and out-of-allowlist destinations", () => {
   for (const next of [
     "https://evil.example/", "http://evil.example", "//evil.example",
-    "%2F%2Fevil.example", "%2Fdashboard", "/admin", "/direct-entry-extra",
-    "/dashboard/../direct-entry", "javascript:alert(1)", "/dashboard%00",
+    "%2F%2Fevil.example", "%2Fdashboard", "/admin/foo", "/admin/departments/bad",
+    "/direct-entry-extra", "/dashboard/../direct-entry", "javascript:alert(1)",
+    "/dashboard%00", "/partner", "/worker/profile",
   ]) {
     assert.equal(resolveSafeAuthDestination(next), "/dashboard", next);
   }

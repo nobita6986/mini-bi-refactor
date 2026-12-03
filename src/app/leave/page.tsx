@@ -36,8 +36,15 @@ export default async function LeaveManagementPage({
   switch (decision) {
     case "NOT_FOUND":
       notFound();
-    case "REDIRECT_LOGIN":
-      redirect("/login?next=%2Fleave");
+    case "REDIRECT_LOGIN": {
+      const resolvedSearchParams = await searchParams;
+      const requestedTab = resolveLeavePersonalViewTab(resolvedSearchParams?.tab);
+      redirect(
+        requestedTab === "approvals" || requestedTab === "explanations"
+          ? `/login?next=${encodeURIComponent(`/leave?tab=${requestedTab}`)}`
+          : "/login?next=%2Fleave",
+      );
+    }
     case "ACCOUNT_UNAVAILABLE":
       return <AccountUnavailable />;
     case "TEMPORARY_UNAVAILABLE":

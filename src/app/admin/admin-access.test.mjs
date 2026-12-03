@@ -59,6 +59,7 @@ test("both Admin URL surfaces resolve actor server-side and use explicit access 
   assert.match(layout, /resolveActorForRequest\(\)/);
   assert.match(layout, /resolveNavActorForAppShell\(\{\s*directEntryEnabled,\s*adminNavigationEnabled:\s*true,?\s*\}\)/);
   assert.match(layout, /decideAdminAreaAccess/);
+  assert.match(layout, /resolveSafeAdminLoginNext\(headerStore\.get\("x-hrp-request-path"\)\)/);
   assert.match(layout, /<Suspense fallback=\{null\}>\s*<AdminBreadcrumb \/>\s*<\/Suspense>/);
   assert.match(layout, /mx-auto w-full max-w-7xl px-4 py-6 sm:px-6/);
   assert.doesNotMatch(layout, /max-w-6xl/);

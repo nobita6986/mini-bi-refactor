@@ -4,7 +4,10 @@ import { redirect } from "next/navigation";
 import { AttendanceReportManager } from "@/components/admin/attendance-report-manager";
 import { AccessDenied, AccountUnavailable } from "@/components/auth/access-denied";
 import { TemporaryUnavailable } from "@/components/auth/temporary-unavailable";
-import { resolveEffectiveAttendanceAdminWorkspaceTab } from "@/lib/attendance/attendance-monthly-matrix-ui-model";
+import {
+  resolveAttendanceLoginNextPath,
+  resolveEffectiveAttendanceAdminWorkspaceTab,
+} from "@/lib/attendance/attendance-monthly-matrix-ui-model";
 import { decideAttendanceReportPageAccess } from "@/lib/auth/direct-entry-page-access";
 import { attendanceFullAdminOrBodNavPredicate } from "@/lib/navigation/registry-capability";
 import { resolveActorForRequest } from "@/lib/navigation/resolve-nav-actor";
@@ -22,8 +25,11 @@ export default async function AdminAttendanceConfigPage({
 }) {
   const actor = await resolveActorForRequest().catch(() => null);
   switch (decideAttendanceReportPageAccess({ actor })) {
-    case "REDIRECT_LOGIN":
-      redirect("/login?next=/admin/attendance/config");
+    case "REDIRECT_LOGIN": {
+      const resolvedSearchParams = await searchParams;
+      const nextPath = resolveAttendanceLoginNextPath("config", resolvedSearchParams?.tab);
+      redirect(`/login?next=${encodeURIComponent(nextPath)}`);
+    }
     case "ACCOUNT_UNAVAILABLE":
       return <AccountUnavailable />;
     case "TEMPORARY_UNAVAILABLE":

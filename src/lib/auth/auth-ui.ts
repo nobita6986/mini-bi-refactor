@@ -1,7 +1,83 @@
 /**
  * P3-W03-S01B - Pure helpers cho login UI (khong I/O, khong framework).
  */
-export const SAFE_AUTH_DESTINATIONS = ["/dashboard", "/direct-entry"] as const;
+export const SAFE_AUTH_DESTINATIONS = [
+  "/dashboard",
+  "/dashboard/account/password",
+  "/direct-entry",
+  "/direct-entry/workers",
+  "/direct-entry/change-requests",
+  "/direct-entry/projects",
+  "/recruitment-posts",
+  "/bulletins",
+  "/salary-advances",
+  "/attendance/workers",
+  "/leave",
+  "/leave/admin",
+  "/work-reports",
+  "/work-reports/my-reports",
+  "/work-reports/assignments",
+  "/work-reports/analytics",
+  "/work-reports/reviews",
+  "/work-reports/templates",
+  "/work-reports/delegations",
+  "/finance",
+  "/finance/vendors",
+  "/finance/reports",
+  "/finance/opening-balance",
+  "/finance/project-assignments",
+  "/admin",
+  "/admin/organization/persons",
+  "/admin/access/groups",
+  "/admin/access/effective",
+  "/admin/access/accounts",
+  "/admin/departments",
+  "/admin/worker-edit-history",
+  "/admin/catalog/personnel",
+  "/admin/catalog/teams",
+  "/admin/catalog/labor-types",
+  "/admin/catalog/provinces",
+  "/admin/catalog/industrial-parks",
+  "/admin/catalog/project-team-scopes",
+  "/admin/catalog/vendors",
+  "/admin/catalog/collaborators",
+  "/admin/attendance",
+  "/admin/attendance/config",
+] as const;
+
+const STATIC_SAFE_AUTH_DESTINATION_SET: ReadonlySet<string> = new Set(SAFE_AUTH_DESTINATIONS);
+
+const ALLOWED_ROUTE_TABS: Readonly<Record<string, ReadonlySet<string>>> = {
+  "/dashboard": new Set([
+    "general",
+    "deep",
+    "team",
+    "cccd-review",
+    "duplicate-cccd",
+    "offboarding",
+  ]),
+  "/leave": new Set(["approvals", "explanations"]),
+  "/leave/admin": new Set(["admin", "reports"]),
+  "/work-reports/assignments": new Set(["assignments", "groups"]),
+  "/work-reports/analytics": new Set(["summary", "submissions"]),
+  "/admin/attendance": new Set([
+    "checkins",
+    "monthly-matrix",
+    "explanations",
+    "branches",
+    "config",
+    "worker-attendance",
+  ]),
+  "/admin/attendance/config": new Set(["branches", "config"]),
+};
+
+const ADMIN_DEPARTMENT_DETAIL_PATH_RE =
+  /^\/admin\/departments\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
+const ADMIN_PERSON_DETAIL_PATH_RE =
+  /^\/admin\/organization\/persons\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
+const ADMIN_PERSON_ACCOUNT_DETAIL_PATH_RE =
+  /^\/admin\/organization\/persons\/account\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
+
 export const SAFE_PARTNER_DESTINATIONS = [
   "/partner",
   "/partner/recruitment",
@@ -24,11 +100,74 @@ function extractPathname(next: string | null | undefined): string | null {
   return next.split(/[?#]/)[0];
 }
 
-/** Chi cho phep destination noi bo exact trong allowlist; moi thu khac ve /dashboard. */
+function splitPathAndQuery(
+  next: string | null | undefined,
+): { path: string; searchParams: URLSearchParams } | null {
+  if (typeof next !== "string" || next.length === 0) return null;
+  if (!next.startsWith("/") || next.startsWith("//")) return null;
+  const withoutHash = next.split("#")[0] ?? "";
+  const queryIndex = withoutHash.indexOf("?");
+  if (queryIndex < 0) {
+    return { path: withoutHash, searchParams: new URLSearchParams() };
+  }
+  return {
+    path: withoutHash.slice(0, queryIndex),
+    searchParams: new URLSearchParams(withoutHash.slice(queryIndex + 1)),
+  };
+}
+
+/**
+ * Chi cho phep destination noi bo da xac thuc va tai tao lai query param
+ * trong allowlist cua tung route; moi thu khac ve /dashboard.
+ */
 export function resolveSafeAuthDestination(next: string | null | undefined): string {
-  const path = extractPathname(next);
-  if (!path) return "/dashboard";
-  return (SAFE_AUTH_DESTINATIONS as readonly string[]).includes(path) ? path : "/dashboard";
+  const parsed = splitPathAndQuery(next);
+  if (!parsed) return "/dashboard";
+  const { path, searchParams } = parsed;
+
+  const deptMatch = ADMIN_DEPARTMENT_DETAIL_PATH_RE.exec(path);
+  if (deptMatch) {
+    const canonicalPath = `/admin/departments/${deptMatch[1].toLowerCase()}`;
+    const reconstructed = new URLSearchParams();
+    if (searchParams.get("view") === "teams") {
+      reconstructed.set("view", "teams");
+    }
+    if (searchParams.get("from") === "catalog-teams") {
+      reconstructed.set("from", "catalog-teams");
+    }
+    const qs = reconstructed.toString();
+    return qs ? `${canonicalPath}?${qs}` : canonicalPath;
+  }
+
+  const personMatch = ADMIN_PERSON_DETAIL_PATH_RE.exec(path);
+  if (personMatch) {
+    return `/admin/organization/persons/${personMatch[1].toLowerCase()}`;
+  }
+
+  const personAccountMatch = ADMIN_PERSON_ACCOUNT_DETAIL_PATH_RE.exec(path);
+  if (personAccountMatch) {
+    return `/admin/organization/persons/account/${personAccountMatch[1].toLowerCase()}`;
+  }
+
+  if (!STATIC_SAFE_AUTH_DESTINATION_SET.has(path)) {
+    return "/dashboard";
+  }
+
+  const allowedTabs = ALLOWED_ROUTE_TABS[path];
+  if (!allowedTabs) {
+    return path;
+  }
+  const rawTab = searchParams.get("tab");
+  if (rawTab && allowedTabs.has(rawTab)) {
+    return `${path}?tab=${rawTab}`;
+  }
+  return path;
+}
+
+/** Resolves a safe `/admin*` login redirect target from the proxy-stamped request path. */
+export function resolveSafeAdminLoginNext(rawPath: string | null | undefined): string {
+  const safe = resolveSafeAuthDestination(rawPath);
+  return safe.startsWith("/admin") ? safe : "/admin";
 }
 
 export type PostLoginActorLike = {

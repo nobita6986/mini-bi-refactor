@@ -7,6 +7,7 @@ import { TemporaryUnavailable } from "@/components/auth/temporary-unavailable";
 import {
   resolveAttendanceAdminLegacyTabRedirect,
   resolveAttendanceAdminWorkspaceMode,
+  resolveAttendanceLoginNextPath,
   resolveEffectiveAttendanceAdminWorkspaceTab,
 } from "@/lib/attendance/attendance-monthly-matrix-ui-model";
 import { decideAttendanceReportPageAccess } from "@/lib/auth/direct-entry-page-access";
@@ -21,8 +22,11 @@ export default async function AdminAttendanceReportPage({
 }) {
   const actor = await resolveActorForRequest().catch(() => null);
   switch (decideAttendanceReportPageAccess({ actor })) {
-    case "REDIRECT_LOGIN":
-      redirect("/login?next=/admin/attendance");
+    case "REDIRECT_LOGIN": {
+      const resolvedSearchParams = await searchParams;
+      const nextPath = resolveAttendanceLoginNextPath("report", resolvedSearchParams?.tab);
+      redirect(`/login?next=${encodeURIComponent(nextPath)}`);
+    }
     case "ACCOUNT_UNAVAILABLE":
       return <AccountUnavailable />;
     case "TEMPORARY_UNAVAILABLE":
