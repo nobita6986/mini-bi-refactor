@@ -99,6 +99,7 @@ describe("Finance v2 — Tax, Periods, CTV Parity & FIFO Overdue (PG18)", { skip
   let VENDOR_VAT = null;
   let CTV_TNCN = null;
   let CTV_UNCLASSIFIED = null;
+  let vFifo = null;
 
   async function roleRpc(roleName, fnName, args = [], casts = []) {
     const placeholders = args
@@ -740,7 +741,7 @@ describe("Finance v2 — Tax, Periods, CTV Parity & FIFO Overdue (PG18)", { skip
   });
 
   it("4. Due Date validation, As-Of Reversal across periods, FIFO Overdue attribution, Group By Project & >100 row export", async () => {
-    const vFifo = await provisionPartner("VENDOR", "VND_FIFO_01", "Vendor FIFO Overdue", "VAT");
+    vFifo = await provisionPartner("VENDOR", "VND_FIFO_01", "Vendor FIFO Overdue", "VAT");
 
     // Due date rules: disallowed on PAYMENT, must be >= effective_date, reversal >= original effective_date
     const badPayDue = await tryServiceRpc(
@@ -787,6 +788,14 @@ describe("Finance v2 — Tax, Periods, CTV Parity & FIFO Overdue (PG18)", { skip
     await recordEntry({ actor: ACCT_SCOPED, partnerId: vFifo.partner_id, projectId: PRJ_BETA, contractType: "OFFICIAL", entryType: "DEBT_RECORDED", amountMinor: "1500000", effectiveDate: "2026-12-08", dueDate: "2027-01-15", reason: "C3" });
     await recordEntry({ actor: ACCT_SCOPED, partnerId: vFifo.partner_id, projectId: PRJ_BETA, contractType: "OFFICIAL", entryType: "DEBT_RECORDED", amountMinor: "500000", effectiveDate: "2026-12-09", dueDate: null, reason: "C4" });
 
+    // Shared advance ADVANCE_FUNDED on 2026-12-12 (reversed in Jan 2027) for partner as-of reversal test
+    const saDecKey = nextUuid();
+    const saDecFund = await serviceRpc(
+      "vendor_finance_fund_shared_advance",
+      [CASH_HOLDER.auth, CASH_HOLDER.app, null, "600000", "2026-12-12", "SA Dec Fund", saDecKey, sha256(saDecKey), "VENDOR", vFifo.partner_id],
+      ["uuid", "uuid", "text", "text", "date", "text", "uuid", "text", "text", "text"],
+    );
+
     // Payment P_DEC on 2026-12-15 of 1,800,000 -> pays C1 (1,000,000 full) + C2 (800,000 partial, leaving 1,200,000 on C2)
     const pDecPay = await recordEntry({ actor: ACCT_SCOPED, partnerId: vFifo.partner_id, projectId: PRJ_BETA, contractType: "OFFICIAL", entryType: "PAYMENT_RECORDED", amountMinor: "1800000", effectiveDate: "2026-12-15", reason: "Pay Dec" });
 
@@ -799,11 +808,17 @@ describe("Finance v2 — Tax, Periods, CTV Parity & FIFO Overdue (PG18)", { skip
     assert.equal(badRevDate.ok, false);
     assert.equal(badRevDate.code, "22023");
 
-    // Reverse P_DEC in Period 2 (2027-01-05)!
+    // Reverse P_DEC and SA Dec Fund in Period 2 (2027-01-05)!
     const kRevJan = nextUuid();
     await serviceRpc(
       "vendor_finance_reverse_entry",
       [ACCT_SCOPED.auth, ACCT_SCOPED.app, pDecPay.entry.entry_id, "2027-01-05", "Bank bounced in Jan", kRevJan, sha256(kRevJan)],
+      ["uuid", "uuid", "uuid", "date", "text", "uuid", "text"],
+    );
+    const kRevSaJan = nextUuid();
+    await serviceRpc(
+      "vendor_finance_reverse_shared_advance_movement",
+      [CASH_HOLDER.auth, CASH_HOLDER.app, saDecFund.movement.movement_id, "2027-01-05", "SA bounced in Jan", kRevSaJan, sha256(kRevSaJan)],
       ["uuid", "uuid", "uuid", "date", "text", "uuid", "text"],
     );
 
@@ -845,6 +860,46 @@ describe("Finance v2 — Tax, Periods, CTV Parity & FIFO Overdue (PG18)", { skip
     assert.equal(byReasonDec.get("C3").due_status, "UPCOMING");
     assert.equal(byReasonDec.get("C4").due_status, "NO_DUE_DATE");
     assert.equal(byReasonDec.get("Pay Dec").reversed_by_entry_id !== null, true, "Live row records reversal");
+    assert.equal(byReasonDec.get("Pay Dec").is_reversed_as_of, false, "As-of Dec must show not yet reversed");
+    assert.equal(byReasonDec.get("Pay Dec").can_reverse, false, "Double-reversal must stay disabled");
+
+    for (const [label, qArgs] of [
+      ["unfiltered", [OWNER.auth, OWNER.app, null, null, null, 25, PRJ_BETA, ACCT_SCOPED.app, "PROJECT_ACCOUNTANT", null, "OFFICIAL", "VENDOR", vFifo.partner_id, null, null, null, null]],
+      ["Dec..Jan", [OWNER.auth, OWNER.app, null, null, null, 25, PRJ_BETA, ACCT_SCOPED.app, "PROJECT_ACCOUNTANT", null, "OFFICIAL", "VENDOR", vFifo.partner_id, null, "2026-12-01", "2027-01-31", null]],
+    ]) {
+      const res = await serviceRpc(
+        "vendor_finance_list_vendor_entries",
+        qArgs,
+        ["uuid", "uuid", "text", "bigint", "text", "integer", "text", "uuid", "text", "text", "text", "text", "text", "uuid", "date", "date", "text"],
+      );
+      const payRow = res.entries.find((e) => e.entry_id === pDecPay.entry.entry_id);
+      assert.ok(payRow, `Missing Pay Dec in ${label}`);
+      assert.equal(payRow.is_reversed_as_of, true, `${label} must show is_reversed_as_of=true`);
+      assert.equal(payRow.can_reverse, false, `${label} can_reverse must stay false`);
+    }
+
+    // Partner portal as-of reversal history for BOTH payment entry and shared advance movement
+    const partnerTxFilters = [
+      { label: "period_id=pDec", args: [null, "2026-12-01", "2026-12-31", pDec.period_id, null], expected: false },
+      { label: "month=2026-12", args: ["2026-12", null, null, null, null], expected: false },
+      { label: "from/to Dec", args: [null, null, null, null, ["2026-12-01", "2026-12-31"]], expected: false },
+      { label: "unfiltered", args: [null, null, null, null, null], expected: true },
+      { label: "from/to Dec..Jan", args: [null, null, null, null, ["2026-12-01", "2027-01-31"]], expected: true },
+    ];
+    for (const f of partnerTxFilters) {
+      const [month, , , pid, range] = f.args;
+      const pTx = await serviceRpc(
+        "partner_vendor_finance_list_transactions",
+        [vFifo.auth_subject, vFifo.app_user_id, null, "all", month, "all", 1, 50, pid, range?.[0] ?? null, range?.[1] ?? null, null],
+        ["uuid", "uuid", "text", "text", "text", "text", "integer", "integer", "uuid", "date", "date", "text"],
+      );
+      const payTx = pTx.items.find((it) => it.transaction_id === pDecPay.entry.entry_id);
+      const saTx = pTx.items.find((it) => it.transaction_id === saDecFund.movement.movement_id);
+      assert.ok(payTx, `Partner tx missing payment in ${f.label}`);
+      assert.ok(saTx, `Partner tx missing shared advance in ${f.label}`);
+      assert.equal(payTx.is_reversed, f.expected, `Partner payment is_reversed mismatch for ${f.label}`);
+      assert.equal(saTx.is_reversed, f.expected, `Partner shared advance is_reversed mismatch for ${f.label}`);
+    }
 
     // AS-OF 2027-01-31 (Period P_JAN): reversal on 2027-01-05 restored C1 & C2, AND C3 due 2027-01-15 is now overdue too!
     // Cross-period reversal attributes +1,800,000 into P2 obligations_in_month_minor so opening + inc - dec === closing!
@@ -888,6 +943,68 @@ describe("Finance v2 — Tax, Periods, CTV Parity & FIFO Overdue (PG18)", { skip
       BigInt(janPRow.closing_balance_minor),
       "Partner P2 conservation: opening + obligations - paid_and_advanced - advance_offset === closing",
     );
+
+    // Cross-surface numeric parity for vFifo in BOTH Dec and Jan across partner/project BI reports & Partner portal
+    for (const [periodLabel, pid] of [["Dec", pDec.period_id], ["Jan", pJan.period_id]]) {
+      const biPartner = await serviceRpc(
+        "vendor_finance_get_monthly_report",
+        [OWNER.auth, OWNER.app, null, PRJ_BETA, null, vFifo.partner_id, "all", "VENDOR", vFifo.partner_id, "all", pid, null, null, "partner"],
+        ["uuid", "uuid", "text", "text", "uuid", "text", "text", "text", "text", "text", "uuid", "date", "date", "text"],
+      );
+      const biProject = await serviceRpc(
+        "vendor_finance_get_monthly_report",
+        [OWNER.auth, OWNER.app, null, PRJ_BETA, null, vFifo.partner_id, "all", "VENDOR", vFifo.partner_id, "all", pid, null, null, "project"],
+        ["uuid", "uuid", "text", "text", "uuid", "text", "text", "text", "text", "text", "uuid", "date", "date", "text"],
+      );
+      const partnerMonthly = await serviceRpc(
+        "partner_vendor_finance_monthly_report",
+        [vFifo.auth_subject, vFifo.app_user_id, null, PRJ_BETA, "all", pid, null, null],
+        ["uuid", "uuid", "text", "text", "text", "uuid", "date", "date"],
+      );
+      for (const k of [
+        "obligations_in_month_minor",
+        "paid_and_advanced_in_month_minor",
+        "advance_offset_in_month_minor",
+        "closing_payable_minor",
+        "closing_advance_minor",
+        "overdue_payable_minor",
+        "overdue_entry_count",
+      ]) {
+        assert.equal(biProject.totals[k], biPartner.totals[k], `${periodLabel} BI project vs partner totals.${k}`);
+        assert.equal(partnerMonthly.totals[k], biPartner.totals[k], `${periodLabel} Partner monthly vs BI totals.${k}`);
+      }
+      for (const k of [
+        "opening_payable_minor",
+        "opening_advance_minor",
+        "obligations_in_month_minor",
+        "paid_and_advanced_in_month_minor",
+        "advance_offset_in_month_minor",
+        "closing_balance_minor",
+        "closing_payable_minor",
+        "closing_advance_minor",
+        "overdue_payable_minor",
+        "overdue_entry_count",
+      ]) {
+        assert.equal(biProject.rows[0][k], biPartner.rows[0][k], `${periodLabel} BI project vs partner rows[0].${k}`);
+        assert.equal(partnerMonthly.rows[0][k], biPartner.rows[0][k], `${periodLabel} Partner monthly vs BI rows[0].${k}`);
+      }
+      assert.equal(biProject.totals.shared_advance_closing_minor, biPartner.totals.shared_advance_closing_minor, `${periodLabel} shared_advance_closing_minor`);
+    }
+    const vFifoOv = await serviceRpc(
+      "partner_vendor_finance_overview",
+      [vFifo.auth_subject, vFifo.app_user_id, PRJ_BETA, "all"],
+      ["uuid", "uuid", "text", "text"],
+    );
+    assert.equal(vFifoOv.summary.payable_minor, janReport.totals.closing_payable_minor);
+    assert.equal(vFifoOv.summary.shared_advance_balance_minor, janReport.totals.shared_advance_closing_minor);
+    // Overview overdue is evaluated as-of authorization_date (v_today)
+    const todayBi = await serviceRpc(
+      "vendor_finance_get_monthly_report",
+      [OWNER.auth, OWNER.app, null, PRJ_BETA, null, vFifo.partner_id, "all", "VENDOR", vFifo.partner_id, "all", null, "2026-12-01", authToday, "partner"],
+      ["uuid", "uuid", "text", "text", "uuid", "text", "text", "text", "text", "text", "uuid", "date", "date", "text"],
+    );
+    assert.equal(vFifoOv.summary.overdue_payable_minor, todayBi.totals.overdue_payable_minor);
+    assert.equal(vFifoOv.summary.overdue_entry_count, todayBi.totals.overdue_entry_count);
 
     // Group By Project vs Partner reconciliation across ALL partners (custom range 2026-10-01 .. 2027-01-31)
     const rPartner = await serviceRpc(
@@ -964,5 +1081,173 @@ describe("Finance v2 — Tax, Periods, CTV Parity & FIFO Overdue (PG18)", { skip
       ["uuid", "uuid", "text", "text", "text", "text", "uuid", "text", "text", "text", "text", "boolean"],
     );
     assert.ok(exportTncn.vendors.every((v) => v.tax_type === "TNCN" && v.partner_kind === "COLLABORATOR"));
+  });
+
+  it("5. Closed-period backdate guard: closing Jan with Dec & Feb OPEN blocks all 7 paths in Dec & unperioded gap, allows Feb late voucher, reopen unblocks", async () => {
+    const periodsList = await serviceRpc("finance_list_accounting_periods", [OWNER.auth, OWNER.app, "all"], ["uuid", "uuid", "text"]);
+    const pDec = periodsList.periods.find((p) => p.period_code === "2026-12");
+    const pJan = periodsList.periods.find((p) => p.period_code === "2027-01");
+    assert.equal(pDec.status, "OPEN");
+    assert.equal(pJan.status, "OPEN");
+
+    const kpFeb = nextUuid();
+    const pFeb = (
+      await serviceRpc(
+        "finance_create_accounting_period",
+        [OWNER.auth, OWNER.app, "2027-02", "Ky 02/2027", "2027-02-01", "2027-02-28", kpFeb, sha256(kpFeb)],
+        ["uuid", "uuid", "text", "text", "date", "date", "uuid", "text"],
+      )
+    ).period;
+    assert.equal(pFeb.status, "OPEN");
+
+    // Grab vFifo C1 entry and seed an unreversed shared advance on CTV_TNCN before closing Jan
+    const vFifoEntries = await serviceRpc(
+      "vendor_finance_list_vendor_entries",
+      [OWNER.auth, OWNER.app, null, null, null, 25, PRJ_BETA, ACCT_SCOPED.app, "PROJECT_ACCOUNTANT", null, "OFFICIAL", "VENDOR", "VND_FIFO_01", pDec.period_id, null, null, null],
+      ["uuid", "uuid", "text", "bigint", "text", "integer", "text", "uuid", "text", "text", "text", "text", "text", "uuid", "date", "date", "text"],
+    );
+    const c1Entry = vFifoEntries.entries.find((e) => e.reason === "C1");
+    assert.ok(c1Entry);
+
+    const kSaSeed = nextUuid();
+    const ctvSaSeed = await serviceRpc(
+      "vendor_finance_fund_shared_advance",
+      [CASH_HOLDER.auth, CASH_HOLDER.app, null, "300000", "2026-12-18", "Unreversed SA before Jan close", kSaSeed, sha256(kSaSeed), "COLLABORATOR", CTV_TNCN.partner_id],
+      ["uuid", "uuid", "text", "text", "date", "text", "uuid", "text", "text", "text"],
+    );
+
+    const vFifoAuth = vFifo;
+
+    // Close Jan (2027-01) while Dec (2026-12) and Feb (2027-02) stay OPEN
+    const kCloseJan = nextUuid();
+    const closedJan = await serviceRpc(
+      "finance_close_accounting_period",
+      [FULL_FIN_ADMIN.auth, FULL_FIN_ADMIN.app, pJan.period_id, pJan.version, "Chot so 01/2027", kCloseJan, sha256(kCloseJan)],
+      ["uuid", "uuid", "uuid", "integer", "text", "uuid", "text"],
+    );
+    assert.equal(closedJan.period.status, "CLOSED");
+
+    // Verify all 7 write/reversal paths + payment/offset variants reject in earlier OPEN Dec (2026-12-20) AND unperioded gap (2026-09-15)
+    for (const backDate of ["2026-12-20", "2026-09-15"]) {
+      const calls = [
+        ["record DEBT_RECORDED", "vendor_finance_record_entry", [ACCT_SCOPED.auth, ACCT_SCOPED.app, null, PRJ_BETA, "OFFICIAL", "DEBT_RECORDED", "200000", backDate, "Backdate debt", nextUuid(), sha256(nextUuid()), "VENDOR", "VND_FIFO_01", null, null], ["uuid", "uuid", "text", "text", "text", "text", "text", "date", "text", "uuid", "text", "text", "text", "date", "text"]],
+        ["record PAYMENT_RECORDED", "vendor_finance_record_entry", [ACCT_SCOPED.auth, ACCT_SCOPED.app, null, PRJ_BETA, "OFFICIAL", "PAYMENT_RECORDED", "200000", backDate, "Backdate pay", nextUuid(), sha256(nextUuid()), "VENDOR", "VND_FIFO_01", null, null], ["uuid", "uuid", "text", "text", "text", "text", "text", "date", "text", "uuid", "text", "text", "text", "date", "text"]],
+        ["apply_shared_advance_offset (ADVANCE_OFFSET_RECORDED)", "vendor_finance_apply_shared_advance_offset", [ACCT_SCOPED.auth, ACCT_SCOPED.app, null, PRJ_ALPHA, "SEASONAL", "100000", backDate, "Backdate offset", nextUuid(), sha256(nextUuid()), "COLLABORATOR", CTV_TNCN.partner_id, null], ["uuid", "uuid", "text", "text", "text", "text", "date", "text", "uuid", "text", "text", "text", "text"]],
+        ["record_payment_with_offset", "vendor_finance_record_payment_with_offset", [ACCT_SCOPED.auth, ACCT_SCOPED.app, null, PRJ_ALPHA, "SEASONAL", "100000", "50000", backDate, "Backdate combo", nextUuid(), sha256(nextUuid()), "COLLABORATOR", CTV_TNCN.partner_id, null], ["uuid", "uuid", "text", "text", "text", "text", "text", "date", "text", "uuid", "text", "text", "text", "text"]],
+        ["fund_shared_advance", "vendor_finance_fund_shared_advance", [CASH_HOLDER.auth, CASH_HOLDER.app, null, "100000", backDate, "Backdate SA fund", nextUuid(), sha256(nextUuid()), "VENDOR", "VND_FIFO_01"], ["uuid", "uuid", "text", "text", "date", "text", "uuid", "text", "text", "text"]],
+        ["record_vendor_refund", "vendor_finance_record_vendor_refund", [CASH_HOLDER.auth, CASH_HOLDER.app, null, "100000", backDate, "Backdate refund", nextUuid(), sha256(nextUuid()), "COLLABORATOR", CTV_TNCN.partner_id], ["uuid", "uuid", "text", "text", "date", "text", "uuid", "text", "text", "text"]],
+        ["reverse_entry", "vendor_finance_reverse_entry", [ACCT_SCOPED.auth, ACCT_SCOPED.app, c1Entry.entry_id, backDate, "Backdate rev entry", nextUuid(), sha256(nextUuid())], ["uuid", "uuid", "uuid", "date", "text", "uuid", "text"]],
+        ["reverse_shared_advance_movement", "vendor_finance_reverse_shared_advance_movement", [CASH_HOLDER.auth, CASH_HOLDER.app, ctvSaSeed.movement.movement_id, backDate, "Backdate rev SA", nextUuid(), sha256(nextUuid())], ["uuid", "uuid", "uuid", "date", "text", "uuid", "text"]],
+      ];
+      for (const [label, fn, args, casts] of calls) {
+        const res = await tryServiceRpc(fn, args, casts);
+        assert.equal(res.ok, false, `${label} on ${backDate} must fail`);
+        assert.equal(res.code, "P0001", `${label} on ${backDate} expected P0001, got ${res.code}: ${res.message}`);
+        assert.match(res.message, /FINANCE_PERIOD_CLOSED/);
+      }
+    }
+
+    // Earlier OPEN Nov period (2026-11-15) also rejects because Jan (2027-01-31) is CLOSED
+    const novReject = await tryServiceRpc(
+      "vendor_finance_record_entry",
+      [ACCT_SCOPED.auth, ACCT_SCOPED.app, null, PRJ_BETA, "OFFICIAL", "DEBT_RECORDED", "200000", "2026-11-15", "Nov backdate", nextUuid(), sha256(nextUuid()), "VENDOR", "VND_FIFO_01", null, null],
+      ["uuid", "uuid", "text", "text", "text", "text", "text", "date", "text", "uuid", "text", "text", "text", "date", "text"],
+    );
+    assert.equal(novReject.ok, false);
+    assert.equal(novReject.code, "P0001");
+    assert.match(novReject.message, /FINANCE_PERIOD_CLOSED/);
+
+    // Verify Jan reports (BI partner, BI project, Partner monthly, Partner overview) remain 100% unchanged
+    for (const grp of ["partner", "project"]) {
+      const janBi = await serviceRpc(
+        "vendor_finance_get_monthly_report",
+        [OWNER.auth, OWNER.app, null, PRJ_BETA, null, "VND_FIFO_01", "all", "VENDOR", "VND_FIFO_01", "all", pJan.period_id, null, null, grp],
+        ["uuid", "uuid", "text", "text", "uuid", "text", "text", "text", "text", "text", "uuid", "date", "date", "text"],
+      );
+      assert.equal(janBi.rows[0].opening_payable_minor, "3200000");
+      assert.equal(janBi.totals.closing_payable_minor, "5000000");
+      assert.equal(janBi.totals.overdue_payable_minor, "4500000");
+      assert.equal(janBi.totals.overdue_entry_count, 3);
+    }
+    const janPartner = await serviceRpc(
+      "partner_vendor_finance_monthly_report",
+      [vFifoAuth.auth_subject, vFifoAuth.app_user_id, null, PRJ_BETA, "all", pJan.period_id, null, null],
+      ["uuid", "uuid", "text", "text", "text", "uuid", "date", "date"],
+    );
+    assert.equal(janPartner.totals.opening_payable_minor, "3200000");
+    assert.equal(janPartner.totals.closing_payable_minor, "5000000");
+    assert.equal(janPartner.totals.overdue_payable_minor, "4500000");
+    const ovBeforeFeb = await serviceRpc(
+      "partner_vendor_finance_overview",
+      [vFifoAuth.auth_subject, vFifoAuth.app_user_id, PRJ_BETA, "all"],
+      ["uuid", "uuid", "text", "text"],
+    );
+    assert.equal(ovBeforeFeb.summary.payable_minor, "5000000");
+    assert.equal(ovBeforeFeb.summary.shared_advance_balance_minor, "0");
+
+    // Late voucher into OPEN Feb (2027-02-05) with reference_document_no succeeds & preserves Jan snapshot
+    const lateFeb = await recordEntry({
+      actor: ACCT_SCOPED,
+      partnerId: "VND_FIFO_01",
+      projectId: PRJ_BETA,
+      contractType: "OFFICIAL",
+      entryType: "DEBT_RECORDED",
+      amountMinor: "200000",
+      effectiveDate: "2027-02-05",
+      referenceDocumentNo: c1Entry.document_no,
+      reason: "Late adjustment in Feb",
+    });
+    assert.equal(lateFeb.entry.reference_document_no, c1Entry.document_no);
+
+    const janAfterFeb = await serviceRpc(
+      "vendor_finance_get_monthly_report",
+      [OWNER.auth, OWNER.app, null, PRJ_BETA, null, "VND_FIFO_01", "all", "VENDOR", "VND_FIFO_01", "all", pJan.period_id, null, null, "partner"],
+      ["uuid", "uuid", "text", "text", "uuid", "text", "text", "text", "text", "text", "uuid", "date", "date", "text"],
+    );
+    assert.equal(janAfterFeb.rows[0].opening_payable_minor, "3200000");
+    assert.equal(janAfterFeb.totals.closing_payable_minor, "5000000");
+    assert.equal(janAfterFeb.totals.overdue_payable_minor, "4500000");
+
+    // Reopen Jan with reason -> creates audit log & unblocks Dec + Jan writes
+    const kReopenJan = nextUuid();
+    const reopenedJan = await serviceRpc(
+      "finance_reopen_accounting_period",
+      [OWNER.auth, OWNER.app, pJan.period_id, closedJan.period.version, "Mo lai ky 01/2027 de bo sung", kReopenJan, sha256(kReopenJan)],
+      ["uuid", "uuid", "uuid", "integer", "text", "uuid", "text"],
+    );
+    assert.equal(reopenedJan.period.status, "OPEN");
+
+    const janAudit = (
+      await setup.query(
+        `select count(*)::int as cnt from public.vendor_finance_audit_events
+          where period_id = $1::uuid and action = 'ACCOUNTING_PERIOD_REOPENED' and reason = 'Mo lai ky 01/2027 de bo sung'`,
+        [pJan.period_id],
+      )
+    ).rows[0].cnt;
+    assert.equal(janAudit, 1);
+
+    const decAfterReopen = await recordEntry({
+      actor: ACCT_SCOPED,
+      partnerId: "VND_FIFO_01",
+      projectId: PRJ_BETA,
+      contractType: "OFFICIAL",
+      entryType: "DEBT_RECORDED",
+      amountMinor: "200000",
+      effectiveDate: "2026-12-20",
+      reason: "Dec write unblocked after Jan reopen",
+    });
+    assert.equal(decAfterReopen.entry.effective_date, "2026-12-20");
+
+    const janAfterReopen = await recordEntry({
+      actor: ACCT_SCOPED,
+      partnerId: "VND_FIFO_01",
+      projectId: PRJ_BETA,
+      contractType: "OFFICIAL",
+      entryType: "DEBT_RECORDED",
+      amountMinor: "100000",
+      effectiveDate: "2027-01-20",
+      reason: "Jan write unblocked after Jan reopen",
+    });
+    assert.equal(janAfterReopen.entry.effective_date, "2027-01-20");
   });
 });

@@ -4115,3 +4115,404 @@ test("Finance v2: Accounting periods CRUD, can_manage_periods authz, HTTP 409 co
   assert.equal(projectNonProj.getRow(3).getCell(10).value, 2500000);
 });
 
+test("Cross-surface numeric reconciliation & as-of-date cross-period reversal (partner vs project XLSX + BI ledger)", async () => {
+  // 1. BI ledger as-of-date payment in Dec 2026 reversed in Jan 2027:
+  //    is_reversed_as_of=false even though reversed_by_entry_id exists, and can_reverse=false prevents double-reversal.
+  const asOfRepo = makeMockRepository();
+  const decPeriodId = BATCH_ID;
+  const janPeriodId = "50000000-0000-4000-8000-000000000002";
+  const decEntriesDeps = {
+    resolveSession: async () => makeSession(),
+    repository: {
+      ...asOfRepo.repository,
+      async listVendorEntries() {
+        return {
+          ok: true,
+          data: {
+            authorization_date: "2027-01-10",
+            partner_kind: "VENDOR",
+            partner_id: "VND_FIFO",
+            vendor_id: "VND_FIFO",
+            as_of_date: "2026-12-31",
+            page_size: 25,
+            has_more: false,
+            next_cursor: null,
+            entries: [
+              sampleEntry({
+                vendor_id: "VND_FIFO",
+                partner_kind: "VENDOR",
+                partner_id: "VND_FIFO",
+                contract_type: "OFFICIAL",
+                entry_type: "PAYMENT_RECORDED",
+                document_kind: "PAYMENT_VOUCHER",
+                document_no: "VFIN-2026-000105",
+                amount_minor: "1800000",
+                balance_before_minor: "5000000",
+                balance_delta_minor: "-1800000",
+                balance_after_minor: "3200000",
+                effective_date: "2026-12-15",
+                reason: "Pay Dec",
+                reversed_by_entry_id: REV_ENTRY_ID,
+                reversed_by_document_no: "VFIN-2027-000001",
+                is_reversed_as_of: false,
+                can_reverse: false,
+              }),
+            ],
+          },
+        };
+      },
+    },
+  };
+  const decEntriesRes = await handleGetVendorFinanceEntries(
+    new Request(`${ORIGIN}/api/vendor-finance/vendors/VND_FIFO/entries?period_id=${decPeriodId}`),
+    "VND_FIFO",
+    "true",
+    decEntriesDeps,
+  );
+  assert.equal(decEntriesRes.status, 200);
+  const decEntriesBody = await decEntriesRes.json();
+  assert.equal(decEntriesBody.ok, true);
+  assert.equal(decEntriesBody.data.entries[0].is_reversed_as_of, false);
+  assert.equal(decEntriesBody.data.entries[0].reversed_by_entry_id, REV_ENTRY_ID);
+  assert.equal(decEntriesBody.data.entries[0].can_reverse, false);
+
+  // 2. Two-period cross-period reversal dataset (Dec 2026 + Jan 2027) XLSX parity between group_by=partner & group_by=project
+  function makePeriodReport({ periodId, periodCode, label, startDate, endDate, groupBy, openingPayable, obligations, paid, closingPayable, overduePayable, overdueCount, entryCount, sharedOpening, sharedFunded, sharedClosing }) {
+    return {
+      authorization_date: endDate,
+      allowed_actions: {
+        visibility_scope: "ALL",
+        can_view: true,
+        can_record: true,
+        can_reconcile: true,
+        can_manage_project_assignments: true,
+        can_manage_periods: true,
+        can_view_shared_advance: true,
+        can_fund_vendor_advance: true,
+        can_record_vendor_refund: true,
+        can_apply_vendor_advance: true,
+        active_assigned_project_count: 0,
+      },
+      period: {
+        period_id: periodId,
+        period_code: periodCode,
+        label,
+        status: "OPEN",
+        start_date: startDate,
+        end_date: endDate,
+        month: periodCode,
+      },
+      filters: {
+        month: null,
+        period_id: periodId,
+        from_date: null,
+        to_date: null,
+        project_id: null,
+        accountant_ref: null,
+        vendor_id: null,
+        partner_id: null,
+        partner_kind: "ALL",
+        tax_type: "all",
+        contract_type: "all",
+        group_by: groupBy,
+      },
+      totals: {
+        project_revenue_status: "UNAVAILABLE",
+        project_revenue_minor: null,
+        project_accountant_book_count: 1,
+        sub_ledger_count: 1,
+        obligations_in_month_minor: obligations,
+        paid_in_month_minor: paid,
+        advanced_in_month_minor: "0",
+        advance_offset_in_month_minor: "0",
+        paid_and_advanced_in_month_minor: paid,
+        closing_payable_minor: closingPayable,
+        closing_advance_minor: "0",
+        overdue_payable_minor: overduePayable,
+        overdue_entry_count: overdueCount,
+        shared_advance_closing_minor: sharedClosing,
+      },
+      project_accountant_summaries: [
+        {
+          project_id: PROJECT_ID,
+          project_display_name: "Dự án Miền Bắc",
+          project_active: true,
+          accountant_ref: ACC_A_ID,
+          responsible_accountant_display_name: "Trần Thị Kế Toán A",
+          contract_type: "OFFICIAL",
+          is_currently_assigned: true,
+          project_revenue_status: "UNAVAILABLE",
+          project_revenue_minor: null,
+          vendor_count: 1,
+          partner_count: 1,
+          obligations_in_month_minor: obligations,
+          paid_in_month_minor: paid,
+          advanced_in_month_minor: "0",
+          advance_offset_in_month_minor: "0",
+          paid_and_advanced_in_month_minor: paid,
+          closing_payable_minor: closingPayable,
+          closing_advance_minor: "0",
+          overdue_payable_minor: overduePayable,
+          overdue_entry_count: overdueCount,
+          in_month_entry_count: entryCount,
+        },
+      ],
+      project_summaries: [
+        {
+          project_id: PROJECT_ID,
+          project_display_name: "Dự án Miền Bắc",
+          project_active: true,
+          partner_count: 1,
+          sub_ledger_count: 1,
+          obligations_in_month_minor: obligations,
+          paid_in_month_minor: paid,
+          advanced_in_month_minor: "0",
+          advance_offset_in_month_minor: "0",
+          paid_and_advanced_in_month_minor: paid,
+          closing_payable_minor: closingPayable,
+          closing_advance_minor: "0",
+          overdue_payable_minor: overduePayable,
+          overdue_entry_count: overdueCount,
+          in_month_entry_count: entryCount,
+        },
+      ],
+      partner_summaries: [
+        {
+          partner_kind: "VENDOR",
+          partner_id: "VND_FIFO",
+          display_name: "Vendor FIFO",
+          tax_type: "VAT",
+          sub_ledger_count: 1,
+          obligations_in_month_minor: obligations,
+          paid_in_month_minor: paid,
+          advanced_in_month_minor: "0",
+          advance_offset_in_month_minor: "0",
+          paid_and_advanced_in_month_minor: paid,
+          closing_payable_minor: closingPayable,
+          closing_advance_minor: "0",
+          shared_advance_closing_minor: sharedClosing,
+          overdue_payable_minor: overduePayable,
+          overdue_entry_count: overdueCount,
+          in_month_entry_count: entryCount,
+        },
+      ],
+      rows: [
+        {
+          project_id: PROJECT_ID,
+          project_display_name: "Dự án Miền Bắc",
+          project_active: true,
+          accountant_ref: ACC_A_ID,
+          responsible_accountant_display_name: "Trần Thị Kế Toán A",
+          contract_type: "OFFICIAL",
+          is_currently_assigned: true,
+          partner_kind: "VENDOR",
+          partner_id: "VND_FIFO",
+          vendor_id: "VND_FIFO",
+          vendor_display_name: "Vendor FIFO",
+          partner_display_name: "Vendor FIFO",
+          vendor_active: true,
+          partner_active: true,
+          tax_type: "VAT",
+          project_revenue_status: "UNAVAILABLE",
+          project_revenue_minor: null,
+          balance_before_month_minor: openingPayable,
+          opening_payable_in_month_minor: "0",
+          opening_advance_in_month_minor: "0",
+          obligations_in_month_minor: obligations,
+          paid_in_month_minor: paid,
+          advanced_in_month_minor: "0",
+          advance_offset_in_month_minor: "0",
+          paid_and_advanced_in_month_minor: paid,
+          net_change_in_month_minor: String(Number(obligations) - Number(paid)),
+          closing_balance_minor: closingPayable,
+          closing_direction: "PAYABLE",
+          closing_payable_minor: closingPayable,
+          closing_advance_minor: "0",
+          overdue_payable_minor: overduePayable,
+          overdue_entry_count: overdueCount,
+          current_balance_minor: closingPayable,
+          in_month_entry_count: entryCount,
+          total_entry_count: 6,
+        },
+      ],
+      legacy_unallocated_rows: [],
+      shared_advance_rows: [
+        {
+          partner_kind: "VENDOR",
+          partner_id: "VND_FIFO",
+          display_name: "Vendor FIFO",
+          tax_type: "VAT",
+          opening_balance_minor: sharedOpening,
+          funded_in_period_minor: sharedFunded,
+          refunded_in_period_minor: "0",
+          offset_in_period_minor: "0",
+          closing_balance_minor: sharedClosing,
+        },
+      ],
+    };
+  }
+
+  const periodsSpec = [
+    {
+      periodId: decPeriodId,
+      periodCode: "2026-12",
+      label: "Kỳ 12/2026",
+      startDate: "2026-12-01",
+      endDate: "2026-12-31",
+      openingPayable: "0",
+      obligations: "5000000",
+      paid: "1800000",
+      closingPayable: "3200000",
+      overduePayable: "1200000",
+      overdueCount: 1,
+      entryCount: 5,
+      sharedOpening: "0",
+      sharedFunded: "2500000",
+      sharedClosing: "2500000",
+    },
+    {
+      periodId: janPeriodId,
+      periodCode: "2027-01",
+      label: "Kỳ 01/2027",
+      startDate: "2027-01-01",
+      endDate: "2027-01-31",
+      openingPayable: "3200000",
+      obligations: "1800000",
+      paid: "0",
+      closingPayable: "5000000",
+      overduePayable: "4500000",
+      overdueCount: 3,
+      entryCount: 1,
+      sharedOpening: "2500000",
+      sharedFunded: "0",
+      sharedClosing: "2500000",
+    },
+  ];
+
+  for (const spec of periodsSpec) {
+    const partnerWb = new ExcelJS.Workbook();
+    await partnerWb.xlsx.load(
+      Buffer.from(
+        await buildVendorFinanceMonthlyReportExportXlsx(
+          makePeriodReport({ ...spec, groupBy: "partner" }),
+        ),
+      ),
+    );
+    const projectWb = new ExcelJS.Workbook();
+    await projectWb.xlsx.load(
+      Buffer.from(
+        await buildVendorFinanceMonthlyReportExportXlsx(
+          makePeriodReport({ ...spec, groupBy: "project" }),
+        ),
+      ),
+    );
+
+    const partnerSummaryRow = partnerWb.getWorksheet(VENDOR_FINANCE_MONTHLY_PARTNER_SUMMARY_SHEET_NAME).getRow(2);
+    const projectSummaryRow = projectWb.getWorksheet(VENDOR_FINANCE_MONTHLY_PROJECT_SUMMARY_SHEET_NAME).getRow(2);
+    const ktSummaryRow = projectWb.getWorksheet(VENDOR_FINANCE_MONTHLY_SUMMARY_SHEET_NAME).getRow(2);
+    const partnerDetailRow = partnerWb.getWorksheet(VENDOR_FINANCE_MONTHLY_DETAIL_SHEET_NAME).getRow(2);
+    const projectDetailRow = projectWb.getWorksheet(VENDOR_FINANCE_MONTHLY_DETAIL_SHEET_NAME).getRow(2);
+    const partnerNonProj = partnerWb.getWorksheet(VENDOR_FINANCE_MONTHLY_NON_PROJECT_SHEET_NAME);
+    const projectNonProj = projectWb.getWorksheet(VENDOR_FINANCE_MONTHLY_NON_PROJECT_SHEET_NAME);
+
+    // Find the Section 3 "Tổng cộng" row dynamically by label in col 1
+    let partnerTotalRow = null;
+    let projectTotalRow = null;
+    partnerNonProj.eachRow((r) => {
+      if (r.getCell(1).value === "Tổng cộng") partnerTotalRow = r;
+    });
+    projectNonProj.eachRow((r) => {
+      if (r.getCell(1).value === "Tổng cộng") projectTotalRow = r;
+    });
+    assert.ok(partnerTotalRow, `${spec.periodCode}: missing partner Tổng cộng row`);
+    assert.ok(projectTotalRow, `${spec.periodCode}: missing project Tổng cộng row`);
+
+    const expOpening = Number(spec.openingPayable);
+    const expObl = Number(spec.obligations);
+    const expPaid = Number(spec.paid);
+    const expClosing = Number(spec.closingPayable);
+    const expOverdue = Number(spec.overduePayable);
+    const expOverdueCount = spec.overdueCount;
+    const expSharedClosing = Number(spec.sharedClosing);
+
+    // Conservation in detail row: opening + obligations - paid_and_advanced - advance_offset === closing
+    assert.equal(
+      Number(partnerDetailRow.getCell(11).value) +
+        Number(partnerDetailRow.getCell(14).value) -
+        Number(partnerDetailRow.getCell(15).value) -
+        Number(partnerDetailRow.getCell(18).value),
+      Number(partnerDetailRow.getCell(19).value),
+    );
+
+    // Exact numeric parity across Partner Summary, Project Summary, KT x Project Summary, Detail, and Totals
+    for (const [label, actual] of [
+      ["partnerSummary.obligations", partnerSummaryRow.getCell(7).value],
+      ["projectSummary.obligations", projectSummaryRow.getCell(6).value],
+      ["ktSummary.obligations", ktSummaryRow.getCell(8).value],
+      ["partnerDetail.obligations", partnerDetailRow.getCell(14).value],
+      ["projectDetail.obligations", projectDetailRow.getCell(14).value],
+      ["partnerTotals.obligations", partnerTotalRow.getCell(2).value],
+      ["projectTotals.obligations", projectTotalRow.getCell(2).value],
+    ]) {
+      assert.equal(actual, expObl, `${spec.periodCode} ${label}`);
+    }
+
+    for (const [label, actual] of [
+      ["partnerSummary.paid", partnerSummaryRow.getCell(9).value],
+      ["projectSummary.paid", projectSummaryRow.getCell(8).value],
+      ["ktSummary.paid", ktSummaryRow.getCell(10).value],
+      ["partnerDetail.paid", partnerDetailRow.getCell(16).value],
+      ["projectDetail.paid", projectDetailRow.getCell(16).value],
+      ["partnerTotals.paid", partnerTotalRow.getCell(4).value],
+      ["projectTotals.paid", projectTotalRow.getCell(4).value],
+    ]) {
+      assert.equal(actual, expPaid, `${spec.periodCode} ${label}`);
+    }
+
+    for (const [label, actual] of [
+      ["partnerSummary.closingPayable", partnerSummaryRow.getCell(12).value],
+      ["projectSummary.closingPayable", projectSummaryRow.getCell(11).value],
+      ["ktSummary.closingPayable", ktSummaryRow.getCell(13).value],
+      ["partnerDetail.closingPayable", partnerDetailRow.getCell(21).value],
+      ["projectDetail.closingPayable", projectDetailRow.getCell(21).value],
+      ["partnerTotals.closingPayable", partnerTotalRow.getCell(7).value],
+      ["projectTotals.closingPayable", projectTotalRow.getCell(7).value],
+    ]) {
+      assert.equal(actual, expClosing, `${spec.periodCode} ${label}`);
+    }
+
+    for (const [label, actual] of [
+      ["partnerSummary.overduePayable", partnerSummaryRow.getCell(16).value],
+      ["projectSummary.overduePayable", projectSummaryRow.getCell(14).value],
+      ["ktSummary.overduePayable", ktSummaryRow.getCell(16).value],
+      ["partnerDetail.overduePayable", partnerDetailRow.getCell(24).value],
+      ["projectDetail.overduePayable", projectDetailRow.getCell(24).value],
+      ["partnerTotals.overduePayable", partnerTotalRow.getCell(10).value],
+      ["projectTotals.overduePayable", projectTotalRow.getCell(10).value],
+    ]) {
+      assert.equal(actual, expOverdue, `${spec.periodCode} ${label}`);
+    }
+
+    for (const [label, actual] of [
+      ["partnerSummary.overdueCount", partnerSummaryRow.getCell(17).value],
+      ["projectSummary.overdueCount", projectSummaryRow.getCell(15).value],
+      ["ktSummary.overdueCount", ktSummaryRow.getCell(17).value],
+      ["partnerDetail.overdueCount", partnerDetailRow.getCell(25).value],
+      ["projectDetail.overdueCount", projectDetailRow.getCell(25).value],
+      ["partnerTotals.overdueCount", partnerTotalRow.getCell(11).value],
+      ["projectTotals.overdueCount", projectTotalRow.getCell(11).value],
+    ]) {
+      assert.equal(actual, expOverdueCount, `${spec.periodCode} ${label}`);
+    }
+
+    // Shared advance reconciliation across partner summary, Section 1 row, and Section 3 Totals
+    assert.equal(partnerSummaryRow.getCell(14).value, expSharedClosing);
+    assert.equal(partnerNonProj.getRow(3).getCell(10).value, expSharedClosing);
+    assert.equal(projectNonProj.getRow(3).getCell(10).value, expSharedClosing);
+    assert.equal(partnerTotalRow.getCell(9).value, expSharedClosing);
+    assert.equal(projectTotalRow.getCell(9).value, expSharedClosing);
+    assert.equal(partnerDetailRow.getCell(11).value, expOpening);
+    assert.equal(projectDetailRow.getCell(11).value, expOpening);
+  }
+});
+

@@ -3820,6 +3820,7 @@ export type VendorFinanceEntryProjection = {
   reverses_document_no: string | null;
   reversed_by_entry_id: string | null;
   reversed_by_document_no: string | null;
+  is_reversed_as_of?: boolean;
   can_reverse: boolean;
   can_attach_evidence: boolean;
   evidence: VendorFinanceEvidenceSummary | null;
@@ -5556,6 +5557,7 @@ export function projectVendorFinanceEntry(value: unknown): VendorFinanceEntryPro
         "remaining_payable_minor",
         "due_status",
         "overdue_days",
+        "is_reversed_as_of",
       ],
     )
   ) {
@@ -5636,6 +5638,8 @@ export function projectVendorFinanceEntry(value: unknown): VendorFinanceEntryPro
   const reversesDocNo = nullableStr(value.reverses_document_no);
   const reversedByEntryId = nullableUuidStr(value.reversed_by_entry_id);
   const reversedByDocNo = nullableStr(value.reversed_by_document_no);
+  const hasIsReversedAsOf = "is_reversed_as_of" in value;
+  const isReversedAsOf = hasIsReversedAsOf ? boolVal(value.is_reversed_as_of) : undefined;
   const canReverse = boolVal(value.can_reverse);
   const canAttachEvidence = boolVal(value.can_attach_evidence);
   const evidence = value.evidence === null ? null : projectEvidenceSummary(value.evidence);
@@ -5684,6 +5688,7 @@ export function projectVendorFinanceEntry(value: unknown): VendorFinanceEntryPro
     reversesDocNo === undefined ||
     reversedByEntryId === undefined ||
     reversedByDocNo === undefined ||
+    (hasIsReversedAsOf && isReversedAsOf === null) ||
     canReverse === null ||
     canAttachEvidence === null ||
     (value.evidence !== null && evidence === null) ||
@@ -5758,6 +5763,9 @@ export function projectVendorFinanceEntry(value: unknown): VendorFinanceEntryPro
     reverses_document_no: reversesDocNo,
     reversed_by_entry_id: reversedByEntryId,
     reversed_by_document_no: reversedByDocNo,
+    ...(hasIsReversedAsOf && isReversedAsOf !== null && isReversedAsOf !== undefined
+      ? { is_reversed_as_of: isReversedAsOf }
+      : {}),
     can_reverse: canReverse,
     can_attach_evidence: canAttachEvidence,
     evidence,

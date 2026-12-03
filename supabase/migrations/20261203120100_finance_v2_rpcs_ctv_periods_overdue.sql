@@ -1044,7 +1044,7 @@ begin
     select 1
       from public.finance_accounting_periods p
      where p.status = 'CLOSED'
-       and p_effective_date between p.start_date and p.end_date
+       and p_effective_date <= p.end_date
   ) then
     raise exception 'FINANCE_PERIOD_CLOSED'
       using errcode = 'P0001';
@@ -1506,6 +1506,10 @@ begin
     'reverses_document_no', v_reverses_doc_no,
     'reversed_by_entry_id', v_reversed_by_id,
     'reversed_by_document_no', v_reversed_by_doc_no,
+    'is_reversed_as_of', coalesce(
+      case when v_fifo ? 'is_reversed_as_of' then (v_fifo->>'is_reversed_as_of')::boolean else null end,
+      v_reversed_by_id is not null
+    ),
     'can_reverse', (
       v_can_write
       and p_entry.entry_type <> 'REVERSAL'
@@ -4407,7 +4411,13 @@ begin
            e.ledger_cursor_seq,
            fs.remaining_payable_minor,
            fs.due_status,
-           fs.overdue_days
+           fs.overdue_days,
+           exists (
+             select 1
+               from public.vendor_finance_entries rev
+              where rev.reverses_entry_id = e.entry_id
+                and (v_end is null or rev.effective_date <= v_end)
+           ) as is_reversed_as_of
       from public.vendor_finance_entries e
       left join fifo_status fs on fs.entry_id = e.entry_id
      where e.partner_kind = v_partner_kind
@@ -4440,7 +4450,8 @@ begin
                         pg_catalog.jsonb_build_object(
                           'remaining_payable_minor', case when f.remaining_payable_minor is null then null else f.remaining_payable_minor::text end,
                           'due_status', f.due_status,
-                          'overdue_days', f.overdue_days
+                          'overdue_days', f.overdue_days,
+                          'is_reversed_as_of', f.is_reversed_as_of
                         )
                       )
                       order by f.ledger_cursor_seq desc
@@ -10517,6 +10528,7 @@ begin
              select 1
                from public.vendor_finance_entries rev
               where rev.reverses_entry_id = e.entry_id
+                and (v_end is null or rev.effective_date <= v_end)
            ) as is_reversed,
            orig.document_no as reversed_document_no,
            e.created_at as created_at_ts
@@ -10559,6 +10571,7 @@ begin
              select 1
                from public.vendor_finance_shared_advance_movements rev
               where rev.reverses_movement_id = m.movement_id
+                and (v_end is null or rev.effective_date <= v_end)
            ) as is_reversed,
            orig.document_no as reversed_document_no,
            m.created_at as created_at_ts

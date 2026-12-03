@@ -3388,6 +3388,7 @@ export function parseEntryProjection(value: unknown): VendorFinanceEntryProjecti
         "remaining_payable_minor",
         "due_status",
         "overdue_days",
+        "is_reversed_as_of",
       ],
     )
   ) {
@@ -3463,6 +3464,8 @@ export function parseEntryProjection(value: unknown): VendorFinanceEntryProjecti
   const reversesDocNo = nullableStr(value.reverses_document_no);
   const reversedByEntryId = nullableUuidStr(value.reversed_by_entry_id);
   const reversedByDocNo = nullableStr(value.reversed_by_document_no);
+  const hasIsReversedAsOf = "is_reversed_as_of" in value;
+  const isReversedAsOf = hasIsReversedAsOf ? boolVal(value.is_reversed_as_of) : undefined;
   const canReverse = boolVal(value.can_reverse);
   const canAttachEvidence = boolVal(value.can_attach_evidence);
   const evidence = value.evidence === null ? null : parseEvidenceSummaryProjection(value.evidence);
@@ -3511,6 +3514,7 @@ export function parseEntryProjection(value: unknown): VendorFinanceEntryProjecti
     reversesDocNo === undefined ||
     reversedByEntryId === undefined ||
     reversedByDocNo === undefined ||
+    (hasIsReversedAsOf && isReversedAsOf === null) ||
     canReverse === null ||
     canAttachEvidence === null ||
     (value.evidence !== null && evidence === null) ||
@@ -3583,6 +3587,9 @@ export function parseEntryProjection(value: unknown): VendorFinanceEntryProjecti
     reverses_document_no: reversesDocNo,
     reversed_by_entry_id: reversedByEntryId,
     reversed_by_document_no: reversedByDocNo,
+    ...(hasIsReversedAsOf && isReversedAsOf !== null && isReversedAsOf !== undefined
+      ? { is_reversed_as_of: isReversedAsOf }
+      : {}),
     can_reverse: canReverse,
     can_attach_evidence: canAttachEvidence,
     evidence,
@@ -7904,7 +7911,7 @@ export function classifyVendorFinanceError(
       return {
         code,
         message:
-          "Kỳ công nợ chứa ngày hạch toán này đã được khóa sổ. Vui lòng chọn ngày hạch toán khác hoặc liên hệ Quản trị viên toàn quyền (Full Admin) mở lại kỳ công nợ.",
+          "Ngày hạch toán nằm trong kỳ công nợ đã khóa sổ hoặc nằm trước kỳ đã khóa sổ. Vui lòng hạch toán vào kỳ đang mở sau kỳ đã khóa (kèm chứng từ tham chiếu) hoặc liên hệ Quản trị viên toàn quyền (Full Admin) để mở lại kỳ công nợ.",
         shouldRotateIdempotencyKey: true,
         isWholeBatchRollback: false,
       };

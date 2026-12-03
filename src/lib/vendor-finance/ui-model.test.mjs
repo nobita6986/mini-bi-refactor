@@ -3777,8 +3777,58 @@ test("Finance v2: CTV partner_kind, tax_type, global accounting periods, due_dat
       },
     }),
   );
-  assert.equal(
-    classifyVendorFinanceError({ ok: false, error: { code: "FINANCE_PERIOD_CLOSED" } }, 409).code,
-    "FINANCE_PERIOD_CLOSED",
+  const periodClosedErr = classifyVendorFinanceError(
+    { ok: false, error: { code: "FINANCE_PERIOD_CLOSED" } },
+    409,
   );
+  assert.equal(periodClosedErr.code, "FINANCE_PERIOD_CLOSED");
+  assert.match(periodClosedErr.message, /nằm trong kỳ công nợ đã khóa sổ hoặc nằm trước kỳ đã khóa sổ/);
+  assert.match(periodClosedErr.message, /kỳ đang mở sau kỳ đã khóa/);
+  assert.match(periodClosedErr.message, /chứng từ tham chiếu/);
+  assert.match(periodClosedErr.message, /Full Admin/);
+
+  // is_reversed_as_of optional boolean parsing in UI entry projection
+  const singleEnvelope = (entryOverrides = {}) => ({
+    ok: true,
+    data: {
+      authorization_date: "2026-10-25",
+      allowed_actions: { visibility_scope: "ALL", can_view: true, can_record: true },
+      entry: makeEntryProjection(entryOverrides),
+    },
+  });
+
+  const singleOmitted = parseSingleEntryEnvelope(singleEnvelope());
+  assert.ok(singleOmitted);
+  assert.equal("is_reversed_as_of" in singleOmitted.entry, false);
+
+  const singleAsOfFalse = parseSingleEntryEnvelope(
+    singleEnvelope({
+      reversed_by_entry_id: REVERSAL_ENTRY_ID,
+      reversed_by_document_no: "VFIN-2027-000001",
+      is_reversed_as_of: false,
+      can_reverse: false,
+    }),
+  );
+  assert.ok(singleAsOfFalse);
+  assert.equal(singleAsOfFalse.entry.is_reversed_as_of, false);
+  assert.equal(singleAsOfFalse.entry.can_reverse, false);
+
+  const singleAsOfTrue = parseSingleEntryEnvelope(
+    singleEnvelope({
+      reversed_by_entry_id: REVERSAL_ENTRY_ID,
+      reversed_by_document_no: "VFIN-2027-000001",
+      is_reversed_as_of: true,
+      can_reverse: false,
+    }),
+  );
+  assert.ok(singleAsOfTrue);
+  assert.equal(singleAsOfTrue.entry.is_reversed_as_of, true);
+
+  for (const invalidVal of ["true", "false", 1, 0, null]) {
+    assert.equal(
+      parseSingleEntryEnvelope(singleEnvelope({ is_reversed_as_of: invalidVal })),
+      null,
+      `expected null for non-boolean is_reversed_as_of=${String(invalidVal)}`,
+    );
+  }
 });

@@ -363,4 +363,82 @@ describe("Finance v2 — Period-Close & CTV Concurrency (PG18)", { skip: !HAS_PG
       assert.equal(r.closing, "1000000");
     }
   });
+
+  it("4. Concurrent finance_close_accounting_period(Jan) vs backdated vendor_finance_record_entry(Dec 2026) serializes deterministically", async () => {
+    // Reopen CONC_DEC (left CLOSED at v4 by test 2) so Dec 2026 is OPEN while Jan 2027 is being closed
+    const listRes = await runRpcOnClient(setup, "finance_list_accounting_periods", [OWNER.auth, OWNER.app, "all"], ["uuid", "uuid", "text"]);
+    assert.equal(listRes.ok, true);
+    const decPeriod = listRes.data.periods.find((p) => p.period_code === "CONC_DEC");
+    assert.ok(decPeriod);
+    const rkDec = nextUuid();
+    const reopenDec = await runRpcOnClient(
+      setup,
+      "finance_reopen_accounting_period",
+      [OWNER.auth, OWNER.app, decPeriod.period_id, decPeriod.version, "Reopen Dec for Jan close race", rkDec, sha256(rkDec)],
+      ["uuid", "uuid", "uuid", "integer", "text", "uuid", "text"],
+    );
+    assert.equal(reopenDec.ok, true, JSON.stringify(reopenDec));
+
+    const pkJan = nextUuid();
+    const janCreated = await runRpcOnClient(
+      setup,
+      "finance_create_accounting_period",
+      [OWNER.auth, OWNER.app, "CONC_JAN", "Conc Jan 2027", "2027-01-01", "2027-01-31", pkJan, sha256(pkJan)],
+      ["uuid", "uuid", "text", "text", "date", "date", "uuid", "text"],
+    );
+    assert.equal(janCreated.ok, true, JSON.stringify(janCreated));
+    const janPeriod = janCreated.data.period;
+
+    // Seed clean baseline partner for deterministic snapshot comparison
+    const raceVendorCode = "VND_CONC_BACK";
+    const kv = await runRpcOnClient(
+      setup,
+      "direct_entry_create_vendor",
+      [OWNER.auth, OWNER.app, 0, raceVendorCode, "Conc Backdate Vendor", "2025-01-01", "Seed backdate vendor", `v_${nextUuid()}`, null, null, "VAT"],
+      ["uuid", "uuid", "integer", "text", "text", "date", "text", "text", "text", "text", "text"],
+    );
+    assert.equal(kv.ok, true, JSON.stringify(kv));
+
+    const cClose = await connect(port, "conc_jan_close");
+    const cWrite = await connect(port, "conc_dec_backdate");
+    clients.push(cClose, cWrite);
+
+    const kCloseJan = nextUuid();
+    const kBackWrite = nextUuid();
+    const [closeRes, writeRes] = await Promise.all([
+      runRpcOnClient(
+        cClose,
+        "finance_close_accounting_period",
+        [OWNER.auth, OWNER.app, janPeriod.period_id, janPeriod.version, "Close Jan race", kCloseJan, sha256(kCloseJan)],
+        ["uuid", "uuid", "uuid", "integer", "text", "uuid", "text"],
+      ),
+      runRpcOnClient(
+        cWrite,
+        "vendor_finance_record_entry",
+        [ACCT.auth, ACCT.app, null, PRJ_ID, "OFFICIAL", "DEBT_RECORDED", "350000", "2026-12-20", "Backdate Dec race", kBackWrite, sha256(kBackWrite), "VENDOR", raceVendorCode, null, null],
+        ["uuid", "uuid", "text", "text", "text", "text", "text", "date", "text", "uuid", "text", "text", "text", "date", "text"],
+      ),
+    ]);
+
+    assert.equal(closeRes.ok, true, `Jan close failed: ${JSON.stringify(closeRes)}`);
+    assert.notEqual(writeRes.code, "40P01", "Must NEVER deadlock");
+
+    const janReport = await runRpcOnClient(
+      setup,
+      "vendor_finance_get_monthly_report",
+      [OWNER.auth, OWNER.app, null, PRJ_ID, null, raceVendorCode, "all", "VENDOR", raceVendorCode, "all", janPeriod.period_id, null, null, "partner"],
+      ["uuid", "uuid", "text", "text", "uuid", "text", "text", "text", "text", "text", "uuid", "date", "date", "text"],
+    );
+    assert.equal(janReport.ok, true, JSON.stringify(janReport));
+
+    if (writeRes.ok) {
+      assert.equal(janReport.data.rows[0].opening_payable_minor, "350000");
+      assert.equal(janReport.data.totals.closing_payable_minor, "350000");
+    } else {
+      assert.equal(writeRes.code, "P0001");
+      assert.match(writeRes.message, /FINANCE_PERIOD_CLOSED/);
+      assert.equal(janReport.data.rows.length, 0);
+      assert.equal(janReport.data.totals.closing_payable_minor, "0");
+    }
+  });
 });

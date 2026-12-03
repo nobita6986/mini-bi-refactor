@@ -1374,4 +1374,40 @@ test("Finance v2 periods, CTV, tax_type, due_date, reference_document_no, and 40
   assert.equal(reportByPeriod.value.period_id, ENTRY_ID);
   assert.equal(reportByPeriod.value.group_by, "partner");
   assert.equal(reportByPeriod.value.tax_type, "UNCLASSIFIED");
+
+  // is_reversed_as_of optional boolean parsing on projectVendorFinanceEntry
+  const entryOmitted = projectVendorFinanceEntry(makeCanonicalEntry());
+  assert.ok(entryOmitted);
+  assert.equal("is_reversed_as_of" in entryOmitted, false);
+
+  const entryAsOfFalse = projectVendorFinanceEntry(
+    makeCanonicalEntry({
+      reversed_by_entry_id: REC_ID,
+      reversed_by_document_no: "VFIN-2027-000001",
+      is_reversed_as_of: false,
+      can_reverse: false,
+    }),
+  );
+  assert.ok(entryAsOfFalse);
+  assert.equal(entryAsOfFalse.is_reversed_as_of, false);
+  assert.equal(entryAsOfFalse.can_reverse, false);
+
+  const entryAsOfTrue = projectVendorFinanceEntry(
+    makeCanonicalEntry({
+      reversed_by_entry_id: REC_ID,
+      reversed_by_document_no: "VFIN-2027-000001",
+      is_reversed_as_of: true,
+      can_reverse: false,
+    }),
+  );
+  assert.ok(entryAsOfTrue);
+  assert.equal(entryAsOfTrue.is_reversed_as_of, true);
+
+  for (const invalidVal of ["true", "false", 1, 0, null]) {
+    assert.equal(
+      projectVendorFinanceEntry(makeCanonicalEntry({ is_reversed_as_of: invalidVal })),
+      null,
+      `expected null for non-boolean is_reversed_as_of=${String(invalidVal)}`,
+    );
+  }
 });

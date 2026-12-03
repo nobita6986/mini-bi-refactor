@@ -1612,7 +1612,7 @@ export function VendorFinanceDetailView({
               </thead>
               <tbody>
                 {entries.map((entry) => {
-                  const isReversed = entry.reversed_by_entry_id !== null;
+                  const isReversed = entry.is_reversed_as_of ?? (entry.reversed_by_entry_id !== null);
                   const isReversal = entry.entry_type === "REVERSAL";
                   const recordedOnBehalf =
                     entry.responsible_accountant_display_name !== null &&
