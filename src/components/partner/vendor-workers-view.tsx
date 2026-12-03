@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 
 import {
   EmploymentStatusBadge,
+  PARTNER_FILTER_CONTROL_CLASS,
   ResponsiveTableRegion,
   extractPartnerApiErrorCode,
   formatPartnerDateVi,
@@ -177,9 +178,9 @@ export function VendorWorkersView({
         <search>
           <form
             onSubmit={applyFilters}
-            className="mb-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-5"
+            className="mb-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5"
           >
-            <div className="flex flex-col gap-1">
+            <div className="flex min-w-0 flex-col gap-1">
               <label htmlFor="partner-workers-search" className="text-xs font-medium text-muted">
                 Họ tên hoặc Mã NLĐ
               </label>
@@ -193,11 +194,11 @@ export function VendorWorkersView({
                 onChange={(event) =>
                   setDraft((cur) => ({ ...cur, search: event.target.value }))
                 }
-                className="min-h-11 sm:min-h-10 rounded-md border border-border bg-surface px-3 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                className={PARTNER_FILTER_CONTROL_CLASS}
               />
             </div>
 
-            <div className="flex flex-col gap-1">
+            <div className="flex min-w-0 flex-col gap-1">
               <label htmlFor="partner-workers-project" className="text-xs font-medium text-muted">
                 Dự án
               </label>
@@ -207,7 +208,7 @@ export function VendorWorkersView({
                 onChange={(event) =>
                   setDraft((cur) => ({ ...cur, projectId: event.target.value }))
                 }
-                className="min-h-11 sm:min-h-10 rounded-md border border-border bg-surface px-3 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                className={PARTNER_FILTER_CONTROL_CLASS}
               >
                 <option value="">Tất cả dự án</option>
                 {projects.map((p) => (
@@ -218,7 +219,7 @@ export function VendorWorkersView({
               </select>
             </div>
 
-            <div className="flex flex-col gap-1">
+            <div className="flex min-w-0 flex-col gap-1">
               <label htmlFor="partner-workers-from" className="text-xs font-medium text-muted">
                 Từ ngày vào làm
               </label>
@@ -229,11 +230,11 @@ export function VendorWorkersView({
                 onChange={(event) =>
                   setDraft((cur) => ({ ...cur, fromDate: event.target.value }))
                 }
-                className="min-h-11 sm:min-h-10 rounded-md border border-border bg-surface px-3 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                className={PARTNER_FILTER_CONTROL_CLASS}
               />
             </div>
 
-            <div className="flex flex-col gap-1">
+            <div className="flex min-w-0 flex-col gap-1">
               <label htmlFor="partner-workers-to" className="text-xs font-medium text-muted">
                 Đến ngày vào làm
               </label>
@@ -244,11 +245,11 @@ export function VendorWorkersView({
                 onChange={(event) =>
                   setDraft((cur) => ({ ...cur, toDate: event.target.value }))
                 }
-                className="min-h-11 sm:min-h-10 rounded-md border border-border bg-surface px-3 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                className={PARTNER_FILTER_CONTROL_CLASS}
               />
             </div>
 
-            <div className="flex flex-wrap items-end gap-2">
+            <div className="flex min-w-0 flex-wrap items-end gap-2">
               <Button type="submit" variant="primary" size="md">
                 Tìm kiếm
               </Button>
