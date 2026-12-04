@@ -35,8 +35,13 @@ test("dashboard hero does not duplicate the global logo or theme selector", () =
 test("AppShell remains the single global home for HRPartner brand and ThemeSelector", () => {
   const src = readFileSync(appShellPath, "utf8");
   const chromeSrc = readFileSync(topNavShellPath, "utf8");
+  const brandLogoSrc = readFileSync(join(repoRoot, "src", "components", "appearance", "bi-brand-logo.tsx"), "utf8");
   assert.ok(src.includes('name: "HRPartner"'), "AppShell must retain the global brand");
-  assert.ok(chromeSrc.includes("<span>{navigation.brand.name}</span>"), "TopNavShell must render the global brand");
+  assert.ok(
+    chromeSrc.includes("<BiBrandLogo") && chromeSrc.includes("defaultName={navigation.brand.name}"),
+    "TopNavShell must render the global brand via BiBrandLogo",
+  );
+  assert.ok(brandLogoSrc.includes("{effectiveName}"), "BiBrandLogo must render effectiveName");
   assert.ok(src.includes('import { ThemeSelector } from "@/components/dashboard/theme-selector"'));
   assert.ok(chromeSrc.includes('<div className="hidden lg:block">{themeSelector}</div>'), "desktop selector must be hidden below lg");
   assert.ok(src.includes("<ThemeSelector />"), "AppShell must retain the desktop theme selector");
@@ -102,7 +107,8 @@ test("theme selector uses shared state, unique IDs, compact trigger and safe dra
   assert.ok(src.includes("aria-controls={menuId}") && src.includes("id={menuId}"));
   assert.ok(!src.includes('id="theme-menu"'), "separate instances must not duplicate a fixed DOM id");
   assert.ok(src.includes("compact?: boolean"));
-  assert.match(src, /const \{ themeId, setTheme \} = useTheme\(\)/);
+  assert.match(src, /const \{ themeId, setTheme, enabledThemes, canUserSelectTheme \} = useTheme\(\)/);
+  assert.match(src, /if \(!canUserSelectTheme\)/);
   assert.equal((trigger.match(/<CurrentSwatches \/>/g) ?? []).length, 1);
   assert.doesNotMatch(trigger, /<span[^>]*>\s*(?:Màu giao diện|▾|▸)/);
   assert.doesNotMatch(trigger, /Chevron|Arrow/);
@@ -112,7 +118,7 @@ test("theme selector uses shared state, unique IDs, compact trigger and safe dra
   assert.match(src, /style=\{\{ background: "var\(--primary\)" \}\}/);
   assert.match(src, /<span className="flex items-center gap-0\.5" aria-hidden>/);
   assert.ok(src.includes("focus-visible:ring-2"));
-  assert.ok(src.includes("setTheme(t.id)") && src.includes("THEMES.map"));
+  assert.ok(src.includes("setTheme(t.id)") && src.includes("enabledThemes.map"));
   assert.ok(src.includes("changeOpen(false)") && src.includes("btnRef.current?.focus()"));
   assert.ok(src.includes("onOpenChange?.(next)"));
   assert.match(nav, /<ThemeSelector\s+compact\s+portalContainer=\{dialogContent\}/);

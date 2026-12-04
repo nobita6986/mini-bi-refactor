@@ -7,11 +7,13 @@ import type { NavMenuEntry } from "@/lib/navigation/registry";
 export type AppShellBrandModel = {
   href: string;
   logoSrc: string;
+  fallbackLogoSrc?: string;
   logoAlt: string;
   logoWidth: number;
   logoHeight: number;
   unoptimized: boolean;
   name: string;
+  allowPreview?: boolean;
 };
 
 /** Pre-filtered, surface-scoped navigation state passed from AppShell to a layout shell. */

@@ -4,7 +4,7 @@ import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
 import { useTheme } from "@/lib/theme/theme-provider";
-import { THEMES, type ThemeDef } from "@/lib/theme/theme-registry";
+import { type ThemeDef } from "@/lib/theme/theme-registry";
 
 function Swatches({ theme }: { theme: ThemeDef }) {
   const colors = [theme.light.primary, theme.light.secondary, theme.light.accent];
@@ -38,7 +38,7 @@ export function ThemeSelector({
   portalContainer?: HTMLElement | null;
   onOpenChange?: (open: boolean) => void;
 }) {
-  const { themeId, setTheme } = useTheme();
+  const { themeId, setTheme, enabledThemes, canUserSelectTheme } = useTheme();
   const menuId = useId();
   const [open, setOpen] = useState(false);
   const [menuPosition, setMenuPosition] = useState({ top: 0, left: 0 });
@@ -50,7 +50,7 @@ export function ThemeSelector({
   }, [onOpenChange]);
 
   useEffect(() => {
-    if (!open) return;
+    if (!open || !canUserSelectTheme) return;
     const positionMenu = () => {
       const trigger = btnRef.current?.getBoundingClientRect();
       const menu = listRef.current;
@@ -77,7 +77,7 @@ export function ThemeSelector({
       window.removeEventListener("resize", positionMenu);
       window.removeEventListener("scroll", positionMenu, true);
     };
-  }, [changeOpen, open]);
+  }, [changeOpen, open, canUserSelectTheme]);
 
   function focusIndex(i: number) {
     const nodes = listRef.current?.querySelectorAll<HTMLButtonElement>('[role="radio"]');
@@ -101,6 +101,10 @@ export function ThemeSelector({
     const idx = Array.from(nodes).indexOf(document.activeElement as HTMLButtonElement);
     const next = e.key === "ArrowDown" ? idx + 1 : idx - 1;
     focusIndex(next);
+  }
+
+  if (!canUserSelectTheme) {
+    return null;
   }
 
   return (
@@ -149,7 +153,7 @@ export function ThemeSelector({
             (compact ? "z-[50]" : "z-[100]")
           }
         >
-          {THEMES.map((t) => {
+          {enabledThemes.map((t) => {
             const selected = t.id === themeId;
             return (
               <button

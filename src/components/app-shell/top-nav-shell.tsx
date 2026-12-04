@@ -1,7 +1,7 @@
 import { Suspense } from "react";
 import Link from "next/link";
-import Image from "next/image";
 
+import { BiBrandLogo } from "@/components/appearance/bi-brand-logo";
 import { ActivePageLabel } from "./active-page-label";
 import { DesktopNav } from "./desktop-nav";
 import { MobileNav } from "./mobile-nav";
@@ -37,15 +37,17 @@ export function TopNavShell({
             href={navigation.brand.href}
             className="inline-flex shrink-0 whitespace-nowrap items-center gap-1 rounded-full py-0.5 text-xs font-semibold tracking-tight text-[var(--navy)] focus:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 sm:gap-1.5 xl:text-[13px] 2xl:gap-2 2xl:text-sm"
           >
-            <Image
-              src={navigation.brand.logoSrc}
-              alt={navigation.brand.logoAlt}
-              width={navigation.brand.logoWidth}
-              height={navigation.brand.logoHeight}
-              unoptimized={navigation.brand.unoptimized}
+            <BiBrandLogo
+              defaultName={navigation.brand.name}
+              defaultLogoSrc={navigation.brand.logoSrc}
+              fallbackLogoSrc={navigation.brand.fallbackLogoSrc}
+              logoAlt={navigation.brand.logoAlt}
+              logoWidth={navigation.brand.logoWidth}
+              logoHeight={navigation.brand.logoHeight}
               className="h-6 w-auto xl:h-7 2xl:h-9"
+              allowPreview={navigation.brand.allowPreview}
+              showName
             />
-            <span>{navigation.brand.name}</span>
           </Link>
 
           {/* Desktop nav — ẩn trên mobile */}

@@ -318,6 +318,7 @@ test("F1: 6 top-level items order Tổng quan → Tuyển dụng → Chấm côn
       "admin-users",
       "admin-permission-groups",
       "admin-departments",
+      "admin-settings-appearance",
     ],
   );
 });

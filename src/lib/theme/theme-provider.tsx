@@ -1,17 +1,33 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from "react";
+import { usePathname } from "next/navigation";
 
+import { useOptionalBiAppearancePreview } from "@/components/appearance/bi-appearance-preview";
 import {
   DEFAULT_THEME_ID,
+  THEMES,
   THEME_STORAGE_KEY,
   getTheme,
+  isPortalPathname,
+  isValidThemeId,
+  normalizeThemePolicy,
   resolveColor,
-  resolveThemeId,
+  resolveEffectiveThemeId,
   tokensToCssVars,
   type ColorMode,
   type ColorSlot,
   type ThemeDef,
+  type ThemePolicy,
 } from "./theme-registry";
 import { useMounted } from "./use-mounted";
 
@@ -22,6 +38,10 @@ interface ThemeContextValue {
   tokens: ThemeDef["light"];
   setTheme: (id: string) => void;
   resolveColor: (slot: ColorSlot) => string;
+  policy: ThemePolicy;
+  enabledThemes: readonly ThemeDef[];
+  allowUserThemeOverride: boolean;
+  canUserSelectTheme: boolean;
 }
 
 const ThemeContext = createContext<ThemeContextValue | null>(null);
@@ -42,12 +62,30 @@ function subscribeToMode(onChange: () => void) {
   return () => query?.removeEventListener("change", onChange);
 }
 
-function readThemeId(): string {
-  if (typeof window === "undefined") return DEFAULT_THEME_ID;
+function getOptionalPathname(): string | null {
   try {
-    return resolveThemeId(window.localStorage.getItem(THEME_STORAGE_KEY));
+    // eslint-disable-next-line react-hooks/rules-of-hooks
+    const pathname = usePathname();
+    if (pathname) return pathname;
   } catch {
-    return DEFAULT_THEME_ID;
+    // Router context unavailable in isolated unit tests
+  }
+  if (typeof window !== "undefined") {
+    try {
+      return window.location.pathname || null;
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+function readRawStoredThemeId(): string | null {
+  if (typeof window === "undefined") return null;
+  try {
+    return window.localStorage.getItem(THEME_STORAGE_KEY);
+  } catch {
+    return null;
   }
 }
 
@@ -60,25 +98,74 @@ function applyThemeToDom(themeId: string, mode: ColorMode) {
   for (const name of Object.keys(vars)) el.style.setProperty(name, vars[name]);
 }
 
-export function ThemeProvider({ children }: { children: ReactNode }) {
+export function ThemeProvider({
+  children,
+  initialPolicy,
+  isBiHost = false,
+}: {
+  children: ReactNode;
+  initialPolicy?: Partial<ThemePolicy> | null;
+  isBiHost?: boolean;
+}) {
   const mounted = useMounted();
+  const pathname = getOptionalPathname();
+  const isPortal = isPortalPathname(pathname);
+  const enforceOrgPolicy = Boolean(isBiHost && !isPortal);
+
+  const policy = useMemo(
+    () => normalizeThemePolicy(initialPolicy),
+    [initialPolicy],
+  );
+  const appearancePreview = useOptionalBiAppearancePreview();
+  const previewThemeId =
+    !isPortal &&
+    appearancePreview?.isPreviewActive &&
+    isValidThemeId(appearancePreview.preview?.themeId)
+      ? appearancePreview.preview.themeId
+      : null;
+
   const [selectedThemeId, setThemeId] = useState<string | null>(null);
-  const themeId = selectedThemeId ?? (mounted ? readThemeId() : DEFAULT_THEME_ID);
+  const baseRawId = selectedThemeId ?? (mounted ? readRawStoredThemeId() : null);
+  const resolvedThemeId = mounted
+    ? resolveEffectiveThemeId(baseRawId, policy, { enforceOrgPolicy })
+    : enforceOrgPolicy
+      ? resolveEffectiveThemeId(null, policy, { enforceOrgPolicy: true })
+      : DEFAULT_THEME_ID;
+  const themeId = previewThemeId ?? resolvedThemeId;
+
   const mode = useSyncExternalStore<ColorMode>(subscribeToMode, currentMode, () => "light");
 
   useEffect(() => {
     if (mounted) applyThemeToDom(themeId, mode);
   }, [mounted, themeId, mode]);
 
-  const setTheme = useCallback((id: string) => {
-    const theme = getTheme(id);
-    setThemeId(theme.id);
-    try {
-      window.localStorage.setItem(THEME_STORAGE_KEY, theme.id);
-    } catch {
-      /* storage không khả dụng -> vẫn áp dụng trong session */
-    }
-  }, []);
+  const setTheme = useCallback(
+    (id: string) => {
+      if (
+        enforceOrgPolicy &&
+        (!policy.allowUserThemeOverride || !policy.enabledThemeIds.includes(id))
+      ) {
+        return;
+      }
+      const theme = getTheme(id);
+      setThemeId(theme.id);
+      try {
+        window.localStorage.setItem(THEME_STORAGE_KEY, theme.id);
+      } catch {
+        /* storage không khả dụng -> vẫn áp dụng trong session */
+      }
+    },
+    [enforceOrgPolicy, policy],
+  );
+
+  const enabledThemes = useMemo(
+    () =>
+      enforceOrgPolicy
+        ? THEMES.filter((t) => policy.enabledThemeIds.includes(t.id))
+        : THEMES,
+    [enforceOrgPolicy, policy],
+  );
+  const canUserSelectTheme = !enforceOrgPolicy || policy.allowUserThemeOverride;
 
   const value = useMemo<ThemeContextValue>(() => {
     const theme = getTheme(themeId);
@@ -89,8 +176,12 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
       tokens: mode === "dark" ? theme.dark : theme.light,
       setTheme,
       resolveColor: (slot: ColorSlot) => resolveColor(slot, theme, mode),
+      policy,
+      enabledThemes,
+      allowUserThemeOverride: policy.allowUserThemeOverride,
+      canUserSelectTheme,
     };
-  }, [themeId, mode, setTheme]);
+  }, [themeId, mode, setTheme, policy, enabledThemes, canUserSelectTheme]);
 
   return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;
 }

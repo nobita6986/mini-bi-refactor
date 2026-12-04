@@ -1,0 +1,345 @@
+/**
+ * PGlite database acceptance & security test suite for:
+ *   `supabase/migrations/20261204120000_org_appearance_and_branding.sql`
+ */
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { readFile, readdir } from "node:fs/promises";
+import path from "node:path";
+import { test } from "node:test";
+import { PGlite } from "@electric-sql/pglite";
+
+const MIGRATION_DIR = path.resolve("supabase/migrations");
+const TARGET_MIGRATION = "20261204120000_org_appearance_and_branding.sql";
+
+const TABLES = [
+  "org_branding_assets",
+  "org_branding_revisions",
+  "org_branding_state",
+  "org_theme_settings",
+];
+
+const PUBLIC_SERVICE_RPCS = [
+  "public.org_appearance_get_public_v1()",
+  "public.org_branding_get_asset_v1(uuid)",
+  "public.org_appearance_admin_get_v1(uuid)",
+  "public.org_branding_register_asset_v1(uuid,uuid,text,text,text,integer,integer,integer,text)",
+  "public.org_branding_save_revision_v1(uuid,integer,text,text,uuid,uuid)",
+  "public.org_branding_restore_revision_v1(uuid,integer,uuid)",
+  "public.org_theme_settings_save_v1(uuid,integer,text,text[],boolean)",
+];
+
+const INTERNAL_HELPERS = [
+  "public.org_appearance__internal_assert_admin_actor(uuid)",
+];
+
+const AUTH_PROLOGUE = `
+  do $$ begin
+    if not exists (select 1 from pg_roles where rolname = 'anon') then create role anon; end if;
+    if not exists (select 1 from pg_roles where rolname = 'authenticated') then create role authenticated; end if;
+    if not exists (select 1 from pg_roles where rolname = 'service_role') then create role service_role; end if;
+  end $$;
+  create schema if not exists auth;
+  create table if not exists auth.users (
+    id uuid primary key,
+    email text,
+    raw_user_meta_data jsonb default '{}'::jsonb
+  );
+`;
+
+let seq = 1;
+function nextUuid() {
+  const hex = (seq++).toString(16).padStart(12, "0");
+  return `99000000-0000-4000-8000-${hex}`;
+}
+
+function sha256Hex(value) {
+  return createHash("sha256").update(value, "utf8").digest("hex");
+}
+
+function stripOuterTransaction(sql) {
+  return sql.replace(/^\s*begin;\s*/i, "").replace(/\s*commit;\s*$/i, "");
+}
+
+async function createHeadDatabase() {
+  const db = new PGlite();
+  await db.exec(AUTH_PROLOGUE);
+  const names = (await readdir(MIGRATION_DIR))
+    .filter((f) => f.endsWith(".sql"))
+    .sort();
+  for (const name of names) {
+    await db.exec(await readFile(path.join(MIGRATION_DIR, name), "utf8"));
+  }
+  return db;
+}
+
+async function seedUser(db, { displayName, groupCode, enabled = true, authzManaged = true }) {
+  const authSubject = nextUuid();
+  const appUserId = nextUuid();
+  await db.query(
+    `insert into auth.users (id, email) values ($1::uuid, $2)`,
+    [authSubject, `${appUserId}@hrpartner.local`],
+  );
+  await db.query(
+    `insert into public.direct_entry_app_users
+       (app_user_id, auth_subject, display_name, enabled, authz_managed)
+     values ($1::uuid, $2::uuid, $3, $4, $5)`,
+    [appUserId, authSubject, displayName, enabled, authzManaged],
+  );
+  if (groupCode) {
+    const { rows } = await db.query(
+      `select group_id from public.authz_user_groups where code = $1`,
+      [groupCode],
+    );
+    assert.equal(rows.length, 1, `missing group ${groupCode}`);
+    await db.query(
+      `insert into public.authz_user_group_members (group_id, app_user_id, reason)
+       values ($1::uuid, $2::uuid, 'org-appearance test seed')`,
+      [rows[0].group_id, appUserId],
+    );
+  }
+  return { authSubject, appUserId, displayName };
+}
+
+test("org appearance migration enforces FORCE RLS, table ACLs, RPC ACLs, and atomic rollback", async () => {
+  const db = await createHeadDatabase();
+
+  // Verify RLS + FORCE RLS + 0 permissive policies + 0 grants on all 4 tables
+  for (const table of TABLES) {
+    const { rows: classRows } = await db.query(
+      `select c.relrowsecurity, c.relforcerowsecurity,
+              (select count(*)::int from pg_policy p where p.polrelid = c.oid) as policy_count
+         from pg_class c
+         join pg_namespace n on n.oid = c.relnamespace
+        where n.nspname = 'public' and c.relname = $1`,
+      [table],
+    );
+    assert.equal(classRows.length, 1);
+    assert.equal(classRows[0].relrowsecurity, true, `${table} RLS enabled`);
+    assert.equal(classRows[0].relforcerowsecurity, true, `${table} FORCE RLS enabled`);
+    assert.equal(classRows[0].policy_count, 0, `${table} has 0 permissive policies`);
+
+    for (const role of ["public", "anon", "authenticated", "service_role"]) {
+      for (const priv of ["SELECT", "INSERT", "UPDATE", "DELETE"]) {
+        const { rows: privRows } = await db.query(
+          `select has_table_privilege($1, $2, $3) as allowed`,
+          [role, `public.${table}`, priv],
+        );
+        assert.equal(privRows[0].allowed, false, `${role} lacks ${priv} on ${table}`);
+      }
+    }
+  }
+
+  // Verify public RPCs: SECURITY DEFINER, locked search_path, service_role ONLY
+  for (const sig of PUBLIC_SERVICE_RPCS) {
+    const { rows } = await db.query(
+      `select p.prosecdef,
+              p.proconfig,
+              pg_catalog.has_function_privilege('service_role', p.oid, 'EXECUTE') as svc_exec,
+              pg_catalog.has_function_privilege('anon', p.oid, 'EXECUTE') as anon_exec,
+              pg_catalog.has_function_privilege('authenticated', p.oid, 'EXECUTE') as auth_exec,
+              pg_catalog.has_function_privilege('public', p.oid, 'EXECUTE') as pub_exec
+         from pg_catalog.pg_proc p
+        where p.oid = $1::pg_catalog.regprocedure`,
+      [sig],
+    );
+    assert.equal(rows.length, 1, `missing RPC ${sig}`);
+    assert.equal(rows[0].prosecdef, true, `${sig} is SECURITY DEFINER`);
+    assert.deepEqual(rows[0].proconfig, ["search_path=pg_catalog, public"]);
+    assert.equal(rows[0].svc_exec, true, `${sig} executable by service_role`);
+    assert.equal(rows[0].anon_exec, false, `${sig} denied to anon`);
+    assert.equal(rows[0].auth_exec, false, `${sig} denied to authenticated`);
+    assert.equal(rows[0].pub_exec, false, `${sig} denied to PUBLIC`);
+  }
+
+  // Verify internal helpers revoked from all roles including service_role
+  for (const sig of INTERNAL_HELPERS) {
+    const { rows } = await db.query(
+      `select p.prosecdef,
+              p.proconfig,
+              pg_catalog.has_function_privilege('service_role', p.oid, 'EXECUTE') as svc_exec,
+              pg_catalog.has_function_privilege('anon', p.oid, 'EXECUTE') as anon_exec,
+              pg_catalog.has_function_privilege('authenticated', p.oid, 'EXECUTE') as auth_exec,
+              pg_catalog.has_function_privilege('public', p.oid, 'EXECUTE') as pub_exec
+         from pg_catalog.pg_proc p
+        where p.oid = $1::pg_catalog.regprocedure`,
+      [sig],
+    );
+    assert.equal(rows.length, 1, `missing helper ${sig}`);
+    assert.equal(rows[0].prosecdef, true);
+    assert.deepEqual(rows[0].proconfig, ["search_path=pg_catalog, public"]);
+    assert.equal(rows[0].svc_exec, false);
+    assert.equal(rows[0].anon_exec, false);
+    assert.equal(rows[0].auth_exec, false);
+    assert.equal(rows[0].pub_exec, false);
+  }
+
+  // Verify standalone migration works in an empty DB and rolls back atomically
+  const standaloneDb = new PGlite();
+  await standaloneDb.exec(AUTH_PROLOGUE);
+  const rawSql = await readFile(path.join(MIGRATION_DIR, TARGET_MIGRATION), "utf8");
+  await standaloneDb.exec("begin");
+  await standaloneDb.exec(stripOuterTransaction(rawSql));
+  await standaloneDb.exec("rollback");
+  const { rows: afterRollback } = await standaloneDb.query(
+    `select to_regclass('public.org_branding_state') as tbl`,
+  );
+  assert.equal(afterRollback[0].tbl, null, "rollback leaves zero objects");
+
+  await standaloneDb.exec(rawSql);
+  const { rows: pubRows } = await standaloneDb.query(
+    `select public.org_appearance_get_public_v1() as payload`,
+  );
+  assert.equal(pubRows[0].payload.branding.brand_name, "HRPartner");
+  assert.equal(pubRows[0].payload.branding.app_title, "Hệ thống báo cáo HRP");
+  assert.equal(pubRows[0].payload.theme.default_theme_id, "hr-partner");
+});
+
+test("branding save/restore and theme save remain strictly independent and enforce optimistic locking", async () => {
+  const db = await createHeadDatabase();
+  const fullAdmin = await seedUser(db, {
+    displayName: "System Owner",
+    groupCode: "SYSTEM_ADMIN",
+  });
+  const hrOperator = await seedUser(db, {
+    displayName: "HR Operator",
+    groupCode: "HR_CATALOG_OPERATOR",
+  });
+  const disabledAdmin = await seedUser(db, {
+    displayName: "Disabled Admin",
+    groupCode: "SYSTEM_ADMIN",
+    enabled: false,
+  });
+
+  // 1. Seeded defaults
+  const { rows: initialRows } = await db.query(
+    `select public.org_appearance_get_public_v1() as payload`,
+  );
+  const initial = initialRows[0].payload;
+  assert.equal(initial.branding.brand_name, "HRPartner");
+  assert.equal(initial.branding.app_title, "Hệ thống báo cáo HRP");
+  assert.equal(initial.branding.revision_number, 1);
+  assert.equal(initial.branding.version, 1);
+  assert.equal(initial.theme.default_theme_id, "hr-partner");
+  assert.equal(initial.theme.enabled_theme_ids.length, 6);
+  assert.equal(initial.theme.allow_user_theme_override, true);
+  assert.equal(initial.theme.version, 1);
+
+  // 2. Non-Full-Admin & disabled admin fail closed on admin RPCs (42501)
+  for (const denied of [hrOperator.appUserId, disabledAdmin.appUserId, nextUuid()]) {
+    await assert.rejects(
+      db.query(`select public.org_appearance_admin_get_v1($1::uuid)`, [denied]),
+      (err) => err.code === "42501",
+    );
+  }
+
+  // 3. Register logo + favicon assets
+  const logoId = nextUuid();
+  const logoSha = sha256Hex("logo-bytes");
+  const { rows: logoAssetRows } = await db.query(
+    `select public.org_branding_register_asset_v1($1::uuid, $2::uuid, 'logo', $3, 'image/png', 1024, 240, 64, $4) as asset`,
+    [fullAdmin.appUserId, logoId, `preview/org-branding/logo/${logoId}.png`, logoSha],
+  );
+  assert.equal(logoAssetRows[0].asset.asset_id, logoId);
+
+  const favId = nextUuid();
+  const favSha = sha256Hex("fav-bytes");
+  await db.query(
+    `select public.org_branding_register_asset_v1($1::uuid, $2::uuid, 'favicon', $3, 'image/x-icon', 512, 32, 32, $4)`,
+    [fullAdmin.appUserId, favId, `preview/org-branding/favicon/${favId}.ico`, favSha],
+  );
+
+  const { rows: assetLookup } = await db.query(
+    `select public.org_branding_get_asset_v1($1::uuid) as asset`,
+    [logoId],
+  );
+  assert.equal(assetLookup[0].asset.sha256, logoSha);
+
+  // 4. Save branding Revision #2 -> increments branding version only; theme stays version 1
+  const { rows: savedBrandingRows } = await db.query(
+    `select public.org_branding_save_revision_v1($1::uuid, 1, 'Acme Corp BI', 'Acme Reporting Portal', $2::uuid, $3::uuid) as payload`,
+    [fullAdmin.appUserId, logoId, favId],
+  );
+  const savedBranding = savedBrandingRows[0].payload;
+  assert.equal(savedBranding.branding.brand_name, "Acme Corp BI");
+  assert.equal(savedBranding.branding.app_title, "Acme Reporting Portal");
+  assert.equal(savedBranding.branding.logo_asset_id, logoId);
+  assert.equal(savedBranding.branding.favicon_asset_id, favId);
+  assert.equal(savedBranding.branding.revision_number, 2);
+  assert.equal(savedBranding.branding.version, 2);
+  assert.equal(savedBranding.theme.version, 1, "branding save must not mutate theme version");
+  assert.equal(savedBranding.theme.default_theme_id, "hr-partner");
+  assert.equal(savedBranding.revisions.length, 2);
+  assert.equal(savedBranding.revisions[0].revision_number, 2);
+  assert.equal(savedBranding.revisions[0].is_active, true);
+  assert.equal(savedBranding.revisions[0].created_by_name, "System Owner");
+  assert.equal(savedBranding.revisions[1].revision_number, 1);
+  assert.equal(savedBranding.revisions[1].is_active, false);
+
+  // 5. Stale branding version throws PT409 with current version
+  await assert.rejects(
+    db.query(
+      `select public.org_branding_save_revision_v1($1::uuid, 1, 'Stale', 'Stale', null, null)`,
+      [fullAdmin.appUserId],
+    ),
+    (err) => err.code === "PT409" && err.message.includes("ORG_BRANDING_VERSION_CONFLICT:2"),
+  );
+
+  // 6. Save theme settings -> increments theme version only; branding stays version 2
+  const { rows: savedThemeRows } = await db.query(
+    `select public.org_theme_settings_save_v1($1::uuid, 1, 'royal-navy', $2::text[], false) as payload`,
+    [fullAdmin.appUserId, ["royal-navy", "ocean-trust"]],
+  );
+  const savedTheme = savedThemeRows[0].payload;
+  assert.equal(savedTheme.theme.default_theme_id, "royal-navy");
+  assert.deepEqual(savedTheme.theme.enabled_theme_ids, ["royal-navy", "ocean-trust"]);
+  assert.equal(savedTheme.theme.allow_user_theme_override, false);
+  assert.equal(savedTheme.theme.version, 2);
+  assert.equal(savedTheme.branding.version, 2, "theme save must not mutate branding version");
+  assert.equal(savedTheme.branding.brand_name, "Acme Corp BI");
+
+  // 7. Stale theme version throws PT409 with current version
+  await assert.rejects(
+    db.query(
+      `select public.org_theme_settings_save_v1($1::uuid, 1, 'hr-partner', $2::text[], true)`,
+      [fullAdmin.appUserId, ["hr-partner"]],
+    ),
+    (err) => err.code === "PT409" && err.message.includes("ORG_THEME_VERSION_CONFLICT:2"),
+  );
+
+  // 8. Invalid theme constraint (default not in enabled) rejected with 22023
+  await assert.rejects(
+    db.query(
+      `select public.org_theme_settings_save_v1($1::uuid, 2, 'hr-partner', $2::text[], true)`,
+      [fullAdmin.appUserId, ["royal-navy"]],
+    ),
+    (err) => err.code === "22023",
+  );
+
+  // 9. Restore Revision #1 -> creates Revision #3 cloning #1, theme stays untouched at version 2!
+  const rev1Id = savedBranding.revisions[1].revision_id;
+  const { rows: restoredRows } = await db.query(
+    `select public.org_branding_restore_revision_v1($1::uuid, 2, $2::uuid) as payload`,
+    [fullAdmin.appUserId, rev1Id],
+  );
+  const restored = restoredRows[0].payload;
+  assert.equal(restored.branding.brand_name, "HRPartner");
+  assert.equal(restored.branding.app_title, "Hệ thống báo cáo HRP");
+  assert.equal(restored.branding.logo_asset_id, null);
+  assert.equal(restored.branding.favicon_asset_id, null);
+  assert.equal(restored.branding.revision_number, 3);
+  assert.equal(restored.branding.version, 3);
+  assert.equal(restored.revisions[0].source_revision_id, rev1Id);
+  assert.equal(restored.theme.version, 2, "branding restore must not mutate theme version");
+  assert.equal(restored.theme.default_theme_id, "royal-navy");
+  assert.equal(restored.theme.allow_user_theme_override, false);
+
+  // 10. Nonexistent revision fails cleanly
+  await assert.rejects(
+    db.query(
+      `select public.org_branding_restore_revision_v1($1::uuid, 3, $2::uuid)`,
+      [fullAdmin.appUserId, nextUuid()],
+    ),
+    (err) => err.code === "P0002" && err.message.includes("BRANDING_REVISION_NOT_FOUND"),
+  );
+});
