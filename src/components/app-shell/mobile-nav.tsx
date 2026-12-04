@@ -258,6 +258,7 @@ export function MobileNav({
           }}
           id="mobile-nav-sheet"
           data-ui-drawer-motion="left"
+          data-bi-overlay="true"
           aria-describedby={undefined}
           className={cn(
             "fixed inset-y-0 left-0 z-40 flex w-72 max-w-[85vw] flex-col gap-2 border-r border-border bg-surface p-4 shadow-xl motion-reduce:animate-none",

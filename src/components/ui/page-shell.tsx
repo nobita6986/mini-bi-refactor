@@ -63,7 +63,7 @@ export function PageHeader({
           </p>
         ) : null}
         <div className="flex flex-wrap items-center gap-2.5">
-          <h1 className="text-xl font-semibold tracking-tight text-[var(--navy)] sm:text-2xl">
+          <h1 data-bi-page-title="true" className="text-xl font-semibold tracking-tight text-[var(--navy)] sm:text-2xl">
             {title}
           </h1>
           {badge}

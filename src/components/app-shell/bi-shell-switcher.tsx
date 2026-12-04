@@ -61,7 +61,7 @@ export function BiShellSwitcher({
         key="bi-shell-main-column"
         className="flex min-h-full min-w-0 flex-1 flex-col"
       >
-        <header className="sticky top-0 z-20 border-b border-border/60 bg-background/88 backdrop-blur-md print:hidden">
+        <header data-bi-chrome="header" className="sticky top-0 z-20 border-b border-border/60 bg-background/88 backdrop-blur-md print:hidden">
           {isSidebar ? (
             <SidebarUtilityBar
               navigation={nextNavigation}

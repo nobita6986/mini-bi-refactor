@@ -19,6 +19,7 @@ export function SidebarAside({
 }) {
   return (
     <aside
+      data-bi-chrome="sidebar"
       aria-label="Thanh bên điều hướng"
       className="hidden lg:sticky lg:top-0 lg:flex lg:h-dvh lg:w-60 lg:shrink-0 lg:flex-col lg:border-r lg:border-border/60 lg:bg-surface/92 lg:backdrop-blur-md xl:w-64 print:hidden"
     >
@@ -70,6 +71,7 @@ export function SidebarUtilityBar({
 
       <Link
         href={navigation.brand.href}
+        data-bi-brand-link="true"
         className="inline-flex shrink-0 whitespace-nowrap items-center gap-1 rounded-full py-0.5 text-xs font-semibold tracking-tight text-[var(--navy)] focus:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 sm:gap-1.5 lg:hidden"
       >
         <BiBrandLogo

@@ -1,0 +1,110 @@
+/* HRPartner Glass is enabled by its installed skin ID and the internal BI shell. */
+@media screen and (forced-colors: none) {
+  html[data-theme="hrpartner-glass"] [data-ui-surface="bi_internal"] {
+    --glass-card: color-mix(in oklab, var(--surface) 91%, transparent);
+    --glass-control: color-mix(in oklab, var(--surface) 96%, var(--background));
+    --glass-line: color-mix(in oklab, var(--border) 76%, var(--surface));
+    --glass-shadow: 0 1px 2px rgb(24 27 20 / 7%), 0 18px 42px -32px rgb(24 27 20 / 65%);
+    --glass-highlight: inset 0 1px 0 color-mix(in oklab, var(--foreground) 9%, transparent);
+    --shadow-card: var(--glass-shadow);
+    --navy: var(--foreground);
+    --heading-ink: var(--foreground);
+  }
+
+  html[data-theme="hrpartner-glass"] [data-ui-surface="bi_internal"] > div > main {
+    background-image:
+      radial-gradient(ellipse 46rem 27rem at 0 0, color-mix(in oklab, var(--secondary) 10%, transparent), transparent 100%),
+      radial-gradient(ellipse 42rem 29rem at 100% 8%, color-mix(in oklab, var(--primary) 8%, transparent), transparent 100%);
+    background-repeat: no-repeat;
+  }
+
+  html[data-theme="hrpartner-glass"] [data-ui-surface="bi_internal"] :where([data-bi-chrome]) {
+    background-color: var(--glass-card);
+    border-color: var(--glass-line);
+    box-shadow: var(--glass-highlight), var(--glass-shadow);
+  }
+
+  html[data-theme="hrpartner-glass"] [data-ui-surface="bi_internal"] :where([data-bi-chrome="sidebar"]) {
+    background-image: linear-gradient(175deg, color-mix(in oklab, var(--secondary) 9%, transparent), transparent 46%);
+  }
+
+  html[data-theme="hrpartner-glass"] [data-ui-surface="bi_internal"]
+    :where([data-bi-panel], [data-bi-kpi], [data-bi-report-tabs]) {
+    border-color: var(--glass-line);
+    background-color: var(--glass-card);
+    box-shadow: var(--glass-highlight), var(--glass-shadow);
+  }
+
+  html[data-theme="hrpartner-glass"] [data-ui-surface="bi_internal"]
+    :where([data-bi-panel="table"], [data-bi-panel="filters"]) {
+    background-color: var(--glass-control);
+  }
+
+  html[data-theme="hrpartner-glass"] [data-ui-surface="bi_internal"] :where([data-bi-panel="overview"]) {
+    border-inline-start-color: var(--primary);
+    border-radius: 1.25rem;
+    background-image: linear-gradient(115deg, color-mix(in oklab, var(--secondary) 9%, transparent), transparent 70%);
+  }
+
+  html[data-theme="hrpartner-glass"] [data-ui-surface="bi_internal"]
+    :where([data-bi-panel="overview"] h1, [data-bi-page-title]) {
+    font-size: clamp(1.35rem, 1.1rem + 0.75vw, 2rem);
+    line-height: 1.25;
+  }
+
+  html[data-theme="hrpartner-glass"] [data-ui-surface="bi_internal"] :where([data-bi-kpi]) {
+    background-image: linear-gradient(145deg, color-mix(in oklab, var(--primary) 6%, transparent), transparent 60%);
+  }
+
+  html[data-theme="hrpartner-glass"] [data-ui-surface="bi_internal"] :where([data-bi-kpi-decoration]) {
+    display: none;
+  }
+
+  html[data-theme="hrpartner-glass"] [data-ui-surface="bi_internal"]
+    :where([data-bi-kpi-value]) {
+    font-size: clamp(1.5rem, 1.23rem + 0.75vw, 2.2rem);
+    line-height: 1.18;
+    overflow-wrap: anywhere;
+  }
+
+  html[data-theme="hrpartner-glass"] [data-ui-surface="bi_internal"]
+    :where([data-bi-panel="filters"]) :where(input:not([type="checkbox"], [type="radio"], [type="file"]), select, textarea) {
+    border-color: color-mix(in oklab, var(--foreground) 44%, var(--surface));
+  }
+
+  /* Radix renders these panels outside the shell. Keep the same surface gate. */
+  html[data-theme="hrpartner-glass"]:has([data-ui-surface="bi_internal"]) [data-bi-overlay] {
+    background-color: var(--surface);
+    border-color: var(--border);
+    box-shadow: var(--shadow-dialog);
+  }
+
+  html[data-theme="hrpartner-glass"] [data-ui-surface="bi_internal"] :where([data-bi-kpi-label]) {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    text-overflow: clip;
+  }
+
+  @media (max-width: 39.999rem) {
+    html[data-theme="hrpartner-glass"] [data-ui-surface="bi_internal"] :where([data-bi-brand-link]) {
+      min-inline-size: 0;
+      max-inline-size: clamp(2.25rem, calc(100vw - 18rem), 9.25rem);
+    }
+
+    html[data-theme="hrpartner-glass"] [data-ui-surface="bi_internal"] :where([data-bi-brand-link] img) {
+      flex-shrink: 0;
+    }
+
+    html[data-theme="hrpartner-glass"] [data-ui-surface="bi_internal"] :where([data-bi-brand-link] span) {
+      overflow: hidden;
+      white-space: nowrap;
+      text-overflow: ellipsis;
+    }
+  }
+
+  @media (min-width: 64rem) {
+    html[data-theme="hrpartner-glass"] [data-ui-surface="bi_internal"] :where([data-bi-chrome]) {
+      backdrop-filter: blur(12px) saturate(125%);
+    }
+  }
+}
