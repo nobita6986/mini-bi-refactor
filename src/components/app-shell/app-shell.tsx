@@ -42,9 +42,7 @@ import {
   isBiInternalSurface,
   resolveAppShellBrandHref,
   resolveAppShellSurface,
-  resolveEffectiveBiLayout,
   type AppShellSurface,
-  type BiLayoutId,
 } from "@/lib/app-shell/surface-scope";
 import { isDirectEntryUiEnabled } from "@/lib/direct-entry/ui-model";
 import {
@@ -101,7 +99,6 @@ const WORKER_NAV_ENTRY_IDS = new Set([
  * - publicPortalHost: true khi đang render Partner Portal trên Public Jobs Host;
  *   giới hạn nav chỉ còn các mục partner, không fallback /dashboard.
  * - surface: bề mặt UI tường minh từ route boundary (tùy chọn).
- * - layoutId: biến thể layout BI yêu cầu (tùy chọn, mặc định `"topnav"`).
  *
  * P2.5-W06A-R1: highlight active link tinh bang usePathname() trong nav/client
  * (layout khong biet route con) thay vi tinh active path tu server layout.
@@ -112,24 +109,18 @@ export async function AppShell({
   actor,
   publicPortalHost = false,
   surface,
-  layoutId,
 }: {
   children: ReactNode;
   headerActions?: ReactNode;
   actor: NavActorProjection | null;
   publicPortalHost?: boolean;
   surface?: AppShellSurface;
-  layoutId?: BiLayoutId;
 }) {
   await connection();
   const effectiveSurface = resolveAppShellSurface({
     surface,
     publicPortalHost,
     actor,
-  });
-  const effectiveLayoutId = resolveEffectiveBiLayout({
-    surface: effectiveSurface,
-    requestedLayout: layoutId,
   });
 
   const directEntryEnabled = isDirectEntryUiEnabled(process.env.DIRECT_ENTRY_UI_ENABLED);
@@ -276,7 +267,6 @@ export async function AppShell({
 
   const navigation: AppShellNavigationModel = {
     surface: effectiveSurface,
-    layoutId: effectiveLayoutId,
     brand: {
       href: brandHref,
       logoSrc: "/brand/hrpartner-logo.png",

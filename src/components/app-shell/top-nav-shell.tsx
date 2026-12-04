@@ -22,7 +22,7 @@ export function TopNavShell({
   return (
     <div
       data-ui-surface={navigation.surface}
-      data-bi-layout={navigation.layoutId}
+      data-bi-layout="topnav"
       className="flex min-h-full flex-1 flex-col"
     >
       <header className="sticky top-0 z-20 border-b border-border/60 bg-background/88 backdrop-blur-md print:hidden">

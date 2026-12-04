@@ -37,7 +37,7 @@ export default async function PartnerRecruitmentPage() {
     case "ACCOUNT_UNAVAILABLE":
       return <AccountUnavailable />;
     case "TEMPORARY_UNAVAILABLE":
-      return <TemporaryUnavailable />;
+      return <TemporaryUnavailable backHref="/partner" backLabel="Về Cổng Đối tác" />;
     case "PASSWORD_CHANGE_REQUIRED":
     case "ALLOW":
       return <VendorRecruitmentView />;

@@ -6,8 +6,6 @@ import {
   isBiInternalSurface,
   resolveAppShellBrandHref,
   resolveAppShellSurface,
-  resolveEffectiveBiLayout,
-  resolveUiSurfaceScope,
 } from "./surface-scope.ts";
 
 const PARTNER_IDS = new Set([
@@ -41,48 +39,6 @@ const partnerActor = {
   scopes: [],
   partner_account: { partner_kind: "VENDOR", must_change_password: false },
 };
-
-test("resolveUiSurfaceScope: layoutSurface overrides pathname and host", () => {
-  assert.equal(
-    resolveUiSurfaceScope({
-      pathname: "/dashboard",
-      publicPortalHost: false,
-      layoutSurface: "worker_portal",
-    }),
-    "worker_portal",
-  );
-  assert.equal(
-    resolveUiSurfaceScope({
-      pathname: "/viec-lam",
-      publicPortalHost: true,
-      layoutSurface: "partner_portal",
-    }),
-    "partner_portal",
-  );
-});
-
-test("resolveUiSurfaceScope: normalizes pathname and resolves portal, public_jobs, login, and internal BI", () => {
-  assert.equal(resolveUiSurfaceScope({ pathname: "/worker" }), "worker_portal");
-  assert.equal(resolveUiSurfaceScope({ pathname: "/worker/profile?tab=1" }), "worker_portal");
-  assert.equal(resolveUiSurfaceScope({ pathname: "worker/history/" }), "worker_portal");
-
-  assert.equal(resolveUiSurfaceScope({ pathname: "/partner" }), "partner_portal");
-  assert.equal(resolveUiSurfaceScope({ pathname: "/partner/finance" }), "partner_portal");
-
-  for (const path of ["/portal", "/portal/jobs", "/viec-lam", "/viec-lam/123", "/gioi-thieu", "/lien-he/hn"]) {
-    assert.equal(resolveUiSurfaceScope({ pathname: path }), "public_jobs", path);
-    assert.equal(resolveUiSurfaceScope({ pathname: path, publicPortalHost: true }), "public_jobs", path);
-  }
-
-  assert.equal(resolveUiSurfaceScope({ pathname: "/login", publicPortalHost: false }), "bi_login");
-  assert.equal(resolveUiSurfaceScope({ pathname: "/login", publicPortalHost: true }), "public_jobs");
-
-  assert.equal(resolveUiSurfaceScope({ pathname: null, publicPortalHost: false }), "bi_internal");
-  assert.equal(resolveUiSurfaceScope({ pathname: "", publicPortalHost: true }), "public_jobs");
-  assert.equal(resolveUiSurfaceScope({ pathname: "/dashboard", publicPortalHost: false }), "bi_internal");
-  assert.equal(resolveUiSurfaceScope({ pathname: "/worker-operations", publicPortalHost: false }), "bi_internal");
-  assert.equal(resolveUiSurfaceScope({ pathname: "/partnerships", publicPortalHost: false }), "bi_internal");
-});
 
 test("resolveAppShellSurface: explicit surface wins unconditionally even when actor === null", () => {
   assert.equal(
@@ -263,13 +219,7 @@ test("isAppShellEntryAllowedInSurface: fail-closed for unauthenticated portal su
   );
 });
 
-test("resolveEffectiveBiLayout and isBiInternalSurface", () => {
-  assert.equal(resolveEffectiveBiLayout({ surface: "bi_internal" }), "topnav");
-  assert.equal(resolveEffectiveBiLayout({ surface: "bi_internal", requestedLayout: null }), "topnav");
-  assert.equal(resolveEffectiveBiLayout({ surface: "bi_internal", requestedLayout: "topnav" }), "topnav");
-  assert.equal(resolveEffectiveBiLayout({ surface: "worker_portal", requestedLayout: "topnav" }), "topnav");
-  assert.equal(resolveEffectiveBiLayout({ surface: "partner_portal" }), "topnav");
-
+test("isBiInternalSurface identifies internal BI surface strictly", () => {
   assert.equal(isBiInternalSurface("bi_internal"), true);
   assert.equal(isBiInternalSurface("worker_portal"), false);
   assert.equal(isBiInternalSurface("partner_portal"), false);

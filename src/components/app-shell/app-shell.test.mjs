@@ -16,7 +16,6 @@ import {
   isBiInternalSurface,
   resolveAppShellBrandHref,
   resolveAppShellSurface,
-  resolveEffectiveBiLayout,
 } from "../../lib/app-shell/surface-scope.ts";
 import { CURRENT_NAV_ENTRIES, filterEntriesForActor } from "../../lib/navigation/registry.ts";
 import { decideNavEntryVisibility } from "../../lib/navigation/registry-capability.ts";
@@ -27,6 +26,10 @@ const surfaceScopeSource = readFileSync(
   "utf8",
 );
 const topNavShellSource = readFileSync(new URL("./top-nav-shell.tsx", import.meta.url), "utf8");
+const temporaryUnavailableSource = readFileSync(
+  new URL("../auth/temporary-unavailable.tsx", import.meta.url),
+  "utf8",
+);
 const mobileNavSource = readFileSync(new URL("./mobile-nav.tsx", import.meta.url), "utf8");
 const desktopNavSource = readFileSync(new URL("./desktop-nav.tsx", import.meta.url), "utf8");
 
@@ -59,7 +62,7 @@ test("top-nav-shell.tsx & app-shell.tsx: có header cấu trúc đúng, surface/
   assert.ok(topNavShellSource.includes("alt={navigation.brand.logoAlt}"), "alt logo phải lấy từ brand model");
   assert.ok(topNavShellSource.includes("<header"), "phải dùng <header> cho top bar");
   assert.match(topNavShellSource, /data-ui-surface=\{navigation\.surface\}/);
-  assert.match(topNavShellSource, /data-bi-layout=\{navigation\.layoutId\}/);
+  assert.match(topNavShellSource, /data-bi-layout="topnav"/);
   assert.ok(!topNavShellSource.includes("overflow-hidden"), "top-nav-shell.tsx không được clip theme menu");
   assert.ok(!topNavShellSource.includes("transition-all"), "top-nav-shell.tsx không được dùng transition-all");
   // aria-label 'Điều hướng chính' nằm ở DesktopNav/MobileNav (đã test riêng bên dưới).
@@ -435,9 +438,9 @@ test("header controls use FileText for Đơn ứng tuyển, Bell quick link for 
 
 test("AppShell surface boundary keeps surface='worker_portal' and surface='partner_portal' isolated when actor === null", () => {
   assert.match(appShellSource, /surface\?:\s*AppShellSurface/);
-  assert.match(appShellSource, /layoutId\?:\s*BiLayoutId/);
+  assert.doesNotMatch(appShellSource, /\blayoutId\b/);
+  assert.doesNotMatch(surfaceScopeSource, /\bUiSurfaceScope\b|\bBiLayoutId\b|\bresolveUiSurfaceScope\b|\bresolveEffectiveBiLayout\b/);
   assert.match(appShellSource, /resolveAppShellSurface\(/);
-  assert.match(appShellSource, /resolveEffectiveBiLayout\(/);
   assert.match(appShellSource, /isAppShellEntryAllowedInSurface\(/);
   assert.match(appShellSource, /resolveAppShellBrandHref\(/);
   assert.match(appShellSource, /isBiInternalSurface\(effectiveSurface\)/);
@@ -464,7 +467,6 @@ test("AppShell surface boundary keeps surface='worker_portal' and surface='partn
     });
     assert.equal(resolvedSurface, dedicatedSurface);
     assert.equal(isBiInternalSurface(resolvedSurface), false);
-    assert.equal(resolveEffectiveBiLayout({ surface: resolvedSurface }), "topnav");
     assert.equal(
       resolveAppShellBrandHref({ surface: resolvedSurface, publicPortalHost: false, actor: null }),
       dedicatedSurface === "worker_portal" ? "/worker/profile" : "/partner",
@@ -497,4 +499,15 @@ test("AppShell surface boundary keeps surface='worker_portal' and surface='partn
       );
     }
   }
+});
+
+test("TemporaryUnavailable supports surface-specific backHref and backLabel with safe BI defaults", () => {
+  assert.match(temporaryUnavailableSource, /backHref\s*=\s*"\/dashboard"/);
+  assert.match(temporaryUnavailableSource, /backLabel\s*=\s*"Về Dashboard"/);
+  assert.match(temporaryUnavailableSource, /backHref\?:\s*string/);
+  assert.match(temporaryUnavailableSource, /backLabel\?:\s*string/);
+  assert.match(temporaryUnavailableSource, /<Link href=\{backHref\}/);
+  assert.match(temporaryUnavailableSource, /\{backLabel\}/);
+  assert.match(temporaryUnavailableSource, /router\.refresh\(\)/);
+  assert.match(temporaryUnavailableSource, /Thử lại/);
 });

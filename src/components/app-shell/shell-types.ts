@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 
-import type { AppShellSurface, BiLayoutId } from "@/lib/app-shell/surface-scope";
+import type { AppShellSurface } from "@/lib/app-shell/surface-scope";
 import type { NavMenuEntry } from "@/lib/navigation/registry";
 
 /** Brand link and logo metadata rendered by AppShell layout components. */
@@ -17,7 +17,6 @@ export type AppShellBrandModel = {
 /** Pre-filtered, surface-scoped navigation state passed from AppShell to a layout shell. */
 export type AppShellNavigationModel = {
   surface: AppShellSurface;
-  layoutId: BiLayoutId;
   brand: AppShellBrandModel;
   desktopItems: ReadonlyArray<NavMenuEntry>;
   mobileItems: ReadonlyArray<NavMenuEntry>;

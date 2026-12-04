@@ -33,7 +33,7 @@ export default async function PartnerPortalHomePage() {
     case "ACCOUNT_UNAVAILABLE":
       return <AccountUnavailable />;
     case "TEMPORARY_UNAVAILABLE":
-      return <TemporaryUnavailable />;
+      return <TemporaryUnavailable backHref="/partner" backLabel="Về Cổng Đối tác" />;
     case "PARTNER_FORBIDDEN":
       if (publicPortalHost) {
         if (actor?.ok && actor.actor.worker_account) {

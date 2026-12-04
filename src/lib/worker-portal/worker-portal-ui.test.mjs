@@ -534,9 +534,32 @@ describe("Worker Portal route guards & PII/secret safety invariants", () => {
       assert.match(src, /case "NOT_FOUND":\s*notFound\(\)/, `${rel} must call notFound()`);
       assert.match(src, /case "REDIRECT_LOGIN":\s*redirect\("\/login\?next=/, `${rel} must redirect to /login`);
       assert.match(src, /case "ACCOUNT_UNAVAILABLE":\s*return <AccountUnavailable \/>/, `${rel} must handle ACCOUNT_UNAVAILABLE`);
-      assert.match(src, /case "TEMPORARY_UNAVAILABLE":\s*return <TemporaryUnavailable \/>/, `${rel} must handle TEMPORARY_UNAVAILABLE`);
+      assert.match(
+        src,
+        /case "TEMPORARY_UNAVAILABLE":\s*return <TemporaryUnavailable backHref="\/worker\/profile" backLabel="Về Cổng NLĐ" \/>/,
+        `${rel} must handle TEMPORARY_UNAVAILABLE with worker portal back link`,
+      );
+      assert.doesNotMatch(src, /<TemporaryUnavailable\s*\/>/, `${rel} must not use bare TemporaryUnavailable pointing to /dashboard`);
       assert.match(src, /case "WORKER_FORBIDDEN":\s*return <AccessDenied\b/, `${rel} must block non-worker actors`);
       assert.match(src, /resolvePortalAccessDeniedProps/, `${rel} must pass public-host-safe AccessDenied props`);
+    }
+
+    const partnerPages = [
+      "src/app/partner/page.tsx",
+      "src/app/partner/profile/page.tsx",
+      "src/app/partner/recruitment/page.tsx",
+      "src/app/partner/workers/page.tsx",
+      "src/app/partner/finance/page.tsx",
+      "src/app/partner/change-password/page.tsx",
+    ];
+    for (const rel of partnerPages) {
+      const src = readRel(rel);
+      assert.match(
+        src,
+        /case "TEMPORARY_UNAVAILABLE":\s*return <TemporaryUnavailable backHref="\/partner" backLabel="Về Cổng Đối tác" \/>/,
+        `${rel} must handle TEMPORARY_UNAVAILABLE with partner portal back link`,
+      );
+      assert.doesNotMatch(src, /<TemporaryUnavailable\s*\/>/, `${rel} must not use bare TemporaryUnavailable pointing to /dashboard`);
     }
 
     const attendanceSrc = readRel("src/app/worker/attendance/page.tsx");

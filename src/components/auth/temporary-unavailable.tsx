@@ -9,7 +9,13 @@ import { authUiErrorMessage } from "@/lib/auth/auth-ui";
  * P3-W03-S02B-R2 - Hạ tầng Auth/actor resolver lỗi: trạng thái tạm thời + retry thủ công.
  * Không auto-loop, không render raw reason/error/UUID.
  */
-export function TemporaryUnavailable() {
+export function TemporaryUnavailable({
+  backHref = "/dashboard",
+  backLabel = "Về Dashboard",
+}: {
+  backHref?: string;
+  backLabel?: string;
+} = {}) {
   const router = useRouter();
   return (
     <main className="flex min-h-full flex-1 items-center justify-center p-4">
@@ -21,9 +27,9 @@ export function TemporaryUnavailable() {
             className="inline-flex min-h-11 h-11 items-center justify-center rounded-md bg-primary px-4 text-sm font-medium text-on-primary hover:bg-primary/90 focus-visible:ring-2 focus-visible:ring-ring/40">
             Thử lại
           </button>
-          <Link href="/dashboard"
+          <Link href={backHref}
             className="inline-flex min-h-11 h-11 items-center justify-center rounded-md border border-border bg-surface px-4 text-sm font-medium text-foreground hover:bg-surface-hover focus-visible:ring-2 focus-visible:ring-ring/40">
-            Về Dashboard
+            {backLabel}
           </Link>
         </div>
       </div>
