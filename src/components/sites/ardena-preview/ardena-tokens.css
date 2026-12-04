@@ -1,0 +1,507 @@
+/* Scoped design tokens & layout rules for /ardena-preview (structural reference only). */
+
+.ardena-root {
+  --font-display: var(--font-ardena), var(--font-geist-sans), system-ui, -apple-system, "Segoe UI", sans-serif;
+  --edge: 14px;
+  --side-w: 244px;
+  --pad: 26px;
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+
+  /* Dark Glass default palette */
+  --bg: #1b1b1a;
+  --veil: linear-gradient(180deg, rgba(12, 12, 11, 0.8), rgba(8, 8, 7, 0.9));
+  --glass: rgba(56, 56, 54, 0.46);
+  --glass-strong: rgba(38, 38, 36, 0.92);
+  --glass-rim: rgba(255, 255, 255, 0.11);
+  --glass-top: rgba(255, 255, 255, 0.16);
+  --glass-shine: linear-gradient(135deg, rgba(255, 255, 255, 0.13) 0%, rgba(255, 255, 255, 0.04) 32%, rgba(255, 255, 255, 0) 58%),
+    radial-gradient(130% 90% at 0% 0%, rgba(255, 255, 255, 0.07), transparent 62%);
+  --glass-filter: blur(24px) saturate(1.3) brightness(1.12);
+  --tile: linear-gradient(160deg, rgba(255, 255, 255, 0.075), rgba(255, 255, 255, 0.03));
+  --tile-2: rgba(255, 255, 255, 0.1);
+  --tile-rim: rgba(255, 255, 255, 0.1);
+  --line: rgba(255, 255, 255, 0.09);
+  --line-2: rgba(255, 255, 255, 0.17);
+  --ink: #f6f5f2;
+  --ink-2: #ecebe7;
+  --muted: #c9c6bf;
+  --accent: #ff6a3d;
+  --accent-fill: #d4401a;
+  --accent-hi: #e04b22;
+  --accent-text: #ff8a63;
+  --accent-soft: rgba(255, 106, 61, 0.16);
+  --green: #4fcf73;
+  --good: #63d985;
+  --amber: #f7a928;
+  --warn: #f7b445;
+  --bad: #ff7d6e;
+  --info: #93c1ff;
+  --wash-bar: rgba(255, 255, 255, 0.14);
+  --shadow-glass: 0 18px 46px -22px rgba(0, 0, 0, 0.55);
+
+  /* Override root BI theme tokens so globals.css rules never leak into /ardena-preview */
+  --navy: var(--ink);
+  --foreground: var(--ink);
+  --surface: transparent;
+  --border: var(--line-2);
+  --pill-ink: #1b1b1a;
+  color-scheme: dark;
+
+  font-family: var(--font-display);
+  font-size: 14px;
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+  background-color: var(--bg);
+  min-height: 100dvh;
+  position: relative;
+  overflow-x: clip;
+  -webkit-font-smoothing: antialiased;
+}
+
+.ardena-root[data-ardena-theme="light"] {
+  --bg: #e9e6e1;
+  --veil: linear-gradient(180deg, rgba(246, 243, 238, 0.48), rgba(236, 232, 226, 0.66));
+  --glass: rgba(255, 255, 255, 0.72);
+  --glass-strong: rgba(251, 250, 247, 0.96);
+  --glass-rim: rgba(255, 255, 255, 0.85);
+  --glass-top: rgba(255, 255, 255, 0.98);
+  --glass-shine: linear-gradient(135deg, rgba(255, 255, 255, 0.58) 0%, rgba(255, 255, 255, 0.2) 38%, rgba(255, 255, 255, 0) 64%);
+  --glass-filter: blur(24px) saturate(1.55) brightness(1.03);
+  --tile: linear-gradient(160deg, rgba(255, 255, 255, 0.82), rgba(255, 255, 255, 0.58));
+  --tile-2: rgba(28, 27, 25, 0.08);
+  --tile-rim: rgba(28, 27, 25, 0.12);
+  --line: rgba(28, 27, 25, 0.1);
+  --line-2: rgba(28, 27, 25, 0.18);
+  --ink: #1c1b19;
+  --ink-2: #262421;
+  --muted: #524e47;
+  --pill-ink: #f7f5f0;
+  color-scheme: light;
+  --accent: #e2501f;
+  --accent-fill: #d4401a;
+  --accent-hi: #c43712;
+  --accent-text: #b8380f;
+  --accent-soft: rgba(226, 80, 31, 0.12);
+  --green: #19733a;
+  --good: #19733a;
+  --amber: #b86c00;
+  --warn: #8f5300;
+  --bad: #b8321f;
+  --info: #1f5aa6;
+  --wash-bar: rgba(28, 27, 25, 0.12);
+  --shadow-glass: 0 18px 46px -22px rgba(28, 27, 25, 0.16);
+}
+
+html:has(.ardena-root),
+body:has(.ardena-root) {
+  background: #1b1b1a;
+  color: #f6f5f2;
+}
+
+html:has(.ardena-root[data-ardena-theme="light"]),
+body:has(.ardena-root[data-ardena-theme="light"]) {
+  background: #e9e6e1;
+  color: #1c1b19;
+}
+
+.ardena-root :where(h1, h2, h3, h4) {
+  color: var(--ink);
+}
+
+.ardena-root :where(button) {
+  color: inherit;
+}
+
+.ardena-root :where(
+    input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="color"]),
+    textarea
+  ) {
+  background-color: transparent;
+  border-color: inherit;
+  color: var(--ink);
+  box-shadow: none;
+}
+
+.ardena-root :where(
+    input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="color"]),
+    select,
+    textarea
+  ):focus-visible {
+  background-color: transparent;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.ardena-root.is-rail {
+  --side-w: 84px;
+}
+
+/* Original pure-CSS architectural warmth backdrop (no copied demo imagery) */
+.ardena-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background-color: var(--bg);
+  background-image:
+    radial-gradient(62% 58% at 14% 12%, rgba(255, 106, 61, 0.22), transparent 62%),
+    radial-gradient(50% 48% at 86% 18%, rgba(79, 207, 115, 0.12), transparent 64%),
+    radial-gradient(55% 60% at 72% 88%, rgba(247, 169, 40, 0.14), transparent 66%),
+    repeating-linear-gradient(
+      90deg,
+      rgba(255, 255, 255, 0.018) 0px,
+      rgba(255, 255, 255, 0.018) 1px,
+      transparent 1px,
+      transparent 84px
+    );
+}
+
+.ardena-root[data-ardena-theme="light"] .ardena-backdrop {
+  background-image:
+    radial-gradient(62% 58% at 14% 12%, rgba(226, 80, 31, 0.14), transparent 62%),
+    radial-gradient(50% 48% at 86% 18%, rgba(25, 115, 58, 0.09), transparent 64%),
+    radial-gradient(55% 60% at 72% 88%, rgba(184, 108, 0, 0.11), transparent 66%),
+    repeating-linear-gradient(
+      90deg,
+      rgba(28, 27, 25, 0.024) 0px,
+      rgba(28, 27, 25, 0.024) 1px,
+      transparent 1px,
+      transparent 84px
+    );
+}
+
+.ardena-backdrop::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--veil);
+}
+
+.ardena-glass {
+  background: var(--glass-shine), var(--glass);
+  border: 1px solid var(--glass-rim);
+  border-top-color: var(--glass-top);
+  backdrop-filter: var(--glass-filter);
+  -webkit-backdrop-filter: var(--glass-filter);
+  box-shadow: var(--shadow-glass);
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .ardena-glass,
+  .ardena-top-mobile-bg {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+    background: var(--glass-strong);
+  }
+}
+
+.ardena-card {
+  position: relative;
+  border-radius: 22px;
+  padding: 20px;
+  overflow: hidden;
+}
+
+@media (hover: hover) {
+  .ardena-card::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    border-radius: inherit;
+    opacity: 0;
+    background: radial-gradient(480px circle at 18% 0%, rgba(255, 255, 255, 0.08), transparent 62%);
+    transition: opacity 0.35s var(--ease);
+  }
+  .ardena-card:hover::before {
+    opacity: 1;
+  }
+}
+
+.ardena-tile {
+  background: var(--tile);
+  border: 1px solid var(--tile-rim);
+  border-radius: 16px;
+}
+
+.ardena-side {
+  position: fixed;
+  top: var(--edge);
+  left: var(--edge);
+  bottom: var(--edge);
+  width: var(--side-w);
+  border-radius: 24px;
+  z-index: 35;
+  padding: 16px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  transition: width 0.28s var(--ease);
+  overflow-y: auto;
+}
+
+.ardena-main {
+  position: relative;
+  z-index: 1;
+  margin-left: calc(var(--side-w) + var(--edge));
+  padding: 0 var(--pad) 56px;
+  transition: margin-left 0.28s var(--ease);
+}
+
+.ardena-view {
+  max-width: 1480px;
+  margin: 0 auto;
+}
+
+.ardena-top {
+  position: sticky;
+  top: 0;
+  z-index: 30;
+  min-height: 76px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px var(--pad);
+  margin: 0 calc(var(--pad) * -1) 8px;
+  background: color-mix(in srgb, var(--bg) 78%, transparent);
+  backdrop-filter: blur(20px) saturate(1.4);
+  -webkit-backdrop-filter: blur(20px) saturate(1.4);
+  border-bottom: 1px solid var(--line);
+}
+
+.ardena-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 360px;
+  gap: 16px;
+  align-items: start;
+}
+
+.ardena-main-col {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+.ardena-side-col {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+}
+
+.ardena-pair {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  gap: 16px;
+  min-width: 0;
+}
+
+.ardena-hero-tiles {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.ardena-h1 {
+  font-size: clamp(28px, 2.6vw, 38px);
+  line-height: 1.04;
+  font-weight: 600;
+  letter-spacing: -0.025em;
+  color: var(--ink);
+  text-shadow: 0 2px 18px rgba(0, 0, 0, 0.25);
+}
+
+.ardena-root[data-ardena-theme="light"] .ardena-h1 {
+  text-shadow: none;
+}
+
+.ardena-big {
+  font-size: 34px;
+  line-height: 1.05;
+  font-weight: 600;
+  letter-spacing: -0.025em;
+}
+
+/* Native dialogs: top-layer, overscroll containment, open-scoped display */
+dialog.ardena-dialog {
+  padding: 0;
+  margin: auto;
+  border: none;
+  background: transparent;
+  color: var(--ink);
+  max-width: min(560px, calc(100vw - 24px));
+  max-height: calc(100dvh - 24px);
+}
+
+dialog.ardena-dialog[open] {
+  display: block;
+}
+
+dialog.ardena-dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog.ardena-dialog::backdrop {
+  background: rgba(8, 8, 7, 0.58);
+  backdrop-filter: blur(6px);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+dialog.ardena-drawer {
+  margin: 12px 12px 12px auto;
+  width: min(500px, calc(100vw - 24px));
+  max-width: min(500px, calc(100vw - 24px));
+  height: calc(100dvh - 24px);
+  max-height: calc(100dvh - 24px);
+}
+
+/* Opt in to spatial motion only when user has no reduced-motion preference */
+@media (prefers-reduced-motion: no-preference) {
+  .ardena-live-dot {
+    animation: ardena-breathe 2.2s ease-in-out infinite;
+  }
+
+  .ardena-bar-scale {
+    transform-origin: bottom;
+    transition: transform 0.65s var(--ease);
+  }
+
+  dialog.ardena-drawer[open] {
+    animation: ardena-drawer-in 0.36s var(--ease) both;
+  }
+
+  dialog.ardena-modal-pop[open] {
+    animation: ardena-modal-in 0.26s var(--ease) both;
+  }
+}
+
+@keyframes ardena-breathe {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.55;
+    transform: scale(0.92);
+  }
+}
+
+@keyframes ardena-drawer-in {
+  from {
+    opacity: 0;
+    transform: translateX(36px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes ardena-modal-in {
+  from {
+    opacity: 0;
+    transform: scale(0.94);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+/* Breakpoints synced to Ardena desktop/tablet/mobile rules */
+@media (max-width: 1279px) {
+  .ardena-grid {
+    grid-template-columns: 1fr;
+  }
+  .ardena-side-col {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+  }
+  .ardena-props-card {
+    grid-row: span 2;
+  }
+}
+
+@media (max-width: 999px) {
+  .ardena-pair {
+    grid-template-columns: 1fr;
+  }
+  .ardena-hero-tiles {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 767px) {
+  .ardena-side {
+    display: none;
+  }
+  .ardena-main {
+    margin-left: 0;
+    padding: 0 14px 98px;
+  }
+  .ardena-top {
+    min-height: 62px;
+    padding: 8px 14px;
+    margin: 0 -14px 8px;
+    background: color-mix(in srgb, var(--bg) 82%, transparent);
+    border-bottom: 1px solid var(--glass-rim);
+    backdrop-filter: blur(18px) saturate(1.4);
+    -webkit-backdrop-filter: blur(18px) saturate(1.4);
+  }
+  .ardena-big {
+    font-size: 28px;
+  }
+  /* Mobile single-column priority reordering mirroring Ardena */
+  .ardena-grid {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 14px;
+  }
+  .ardena-card {
+    width: 100%;
+  }
+  .ardena-main-col,
+  .ardena-side-col {
+    display: contents;
+  }
+  .ardena-order-hero {
+    order: 1;
+  }
+  .ardena-order-today {
+    order: 2;
+  }
+  .ardena-order-pair {
+    order: 3;
+  }
+  .ardena-order-weekly {
+    order: 4;
+  }
+  .ardena-order-props {
+    order: 5;
+  }
+  .ardena-order-advisor {
+    order: 6;
+  }
+
+  dialog.ardena-drawer {
+    margin: auto auto 0;
+    width: 100vw;
+    max-width: 100vw;
+    height: min(86dvh, 720px);
+    max-height: min(86dvh, 720px);
+    border-radius: 24px 24px 0 0;
+  }
+}
+
+@media (max-width: 380px) {
+  .ardena-main {
+    padding: 0 12px 96px;
+  }
+}
