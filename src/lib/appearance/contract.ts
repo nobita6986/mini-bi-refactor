@@ -1,32 +1,70 @@
 /**
- * Canonical contract for Web BI Appearance & Branding (PR 2).
+ * Canonical contract for Web BI Appearance, Branding, Layout & Skin Packages (PR 2 + PR 3).
  *
  * Pure module (zero `server-only`, zero React imports) so both Server/Client
  * components and Node `--test` suites can share defaults, types, and validators.
  */
+
+import {
+  AppearanceValidationError,
+  CANONICAL_THEME_IDS,
+  CONTROL_CHAR_PATTERN,
+  DEFAULT_BI_LAYOUT_ID,
+  containsForbiddenAuthorityKey,
+  isAppearanceUuid,
+  isBiLayoutId,
+  isCanonicalThemeId,
+  isPlainRecord,
+  isValidSkinId,
+  resolveSafeLayoutAndTheme,
+  validateSkinModeTokens,
+  type BiLayoutId,
+  type InstalledSkinPackagePublic,
+} from "./skin-package-contract.ts";
+
+export {
+  APPEARANCE_ERROR_CODES,
+  AppearanceValidationError,
+  CANONICAL_THEME_IDS,
+  DEFAULT_BI_LAYOUT_ID,
+  REGISTERED_BI_LAYOUT_IDS,
+  SKIN_PACKAGE_MAX_BODY_BYTES,
+  SKIN_PACKAGE_SCHEMA_VERSION,
+  WCAG_MIN_CONTRAST_RATIO,
+  appearanceHttpStatusForError,
+  computeContrastRatio,
+  containsForbiddenAuthorityKey,
+  isAppearanceUuid,
+  isBiLayoutId,
+  isCanonicalThemeId,
+  isPlainRecord,
+  isThemeCompatibleWithLayout,
+  isValidSkinId,
+  resolveSafeLayoutAndTheme,
+  validateSkinPackageManifest,
+  type AppearanceErrorCode,
+  type BiLayoutId,
+  type CanonicalThemeId,
+  type InstalledSkinPackagePublic,
+  type SkinPackageManifest,
+  type SkinPackageTokensInput,
+  type ValidatedSkinPackageManifest,
+} from "./skin-package-contract.ts";
 
 export const DEFAULT_BI_BRAND_NAME = "HRPartner";
 export const DEFAULT_BI_APP_TITLE = "Hệ thống báo cáo HRP";
 export const DEFAULT_BI_LOGO_SRC = "/brand/hrpartner-logo.png";
 export const DEFAULT_BI_FAVICON_SRC = "/favicon.ico";
 
-export const CANONICAL_THEME_IDS = [
-  "hr-partner",
-  "royal-navy",
-  "ocean-trust",
-  "emerald-growth",
-  "violet-future",
-  "executive-gold",
-] as const;
-
-export type CanonicalThemeId = (typeof CANONICAL_THEME_IDS)[number];
-
 export const BRAND_NAME_MAX_LENGTH = 80;
 export const APP_TITLE_MAX_LENGTH = 120;
 export const LOGO_MAX_BYTES = 2 * 1024 * 1024;
+export const SKIN_RASTER_MAX_BYTES = 2 * 1024 * 1024;
 export const FAVICON_MAX_BYTES = 512 * 1024;
 export const LOGO_MIN_DIMENSION = 16;
 export const LOGO_MAX_DIMENSION = 4096;
+export const SKIN_RASTER_MIN_DIMENSION = 16;
+export const SKIN_RASTER_MAX_DIMENSION = 4096;
 export const FAVICON_PNG_MIN_DIMENSION = 16;
 export const FAVICON_PNG_MAX_DIMENSION = 512;
 export const FAVICON_ICO_MIN_DIMENSION = 16;
@@ -35,7 +73,7 @@ export const FAVICON_ICO_MAX_IMAGES = 32;
 export const APPEARANCE_JSON_MAX_BODY_BYTES = 8192;
 export const APPEARANCE_REVISIONS_HISTORY_LIMIT = 20;
 
-export type BrandingAssetKind = "logo" | "favicon";
+export type BrandingAssetKind = "logo" | "favicon" | "skin_raster";
 export type BrandingAssetMimeType = "image/png" | "image/webp" | "image/x-icon";
 
 export type OrgBrandingPublic = {
@@ -50,6 +88,7 @@ export type OrgBrandingPublic = {
 };
 
 export type OrgThemePolicyPublic = {
+  layoutId: BiLayoutId;
   defaultThemeId: string;
   enabledThemeIds: readonly string[];
   allowUserThemeOverride: boolean;
@@ -59,6 +98,7 @@ export type OrgThemePolicyPublic = {
 export type PublicOrgAppearance = {
   branding: OrgBrandingPublic;
   theme: OrgThemePolicyPublic;
+  skins: InstalledSkinPackagePublic[];
 };
 
 export type BrandingRevisionSummary = {
@@ -81,6 +121,7 @@ export type AdminAppearanceSettingsPayload = {
   branding: OrgBrandingPublic;
   theme: OrgThemePolicyPublic;
   revisions: BrandingRevisionSummary[];
+  skins: InstalledSkinPackagePublic[];
 };
 
 export type UploadedBrandingAsset = {
@@ -124,35 +165,14 @@ export type BrandingMutationBody = ApplyBrandingBody | RestoreBrandingBody;
 
 export type SaveThemeSettingsBody = {
   expected_version: number;
-  default_theme_id: CanonicalThemeId;
-  enabled_theme_ids: CanonicalThemeId[];
+  layout_id: BiLayoutId;
+  default_theme_id: string;
+  enabled_theme_ids: string[];
   allow_user_theme_override: boolean;
 };
 
-export const APPEARANCE_ERROR_CODES = [
-  "UNAUTHENTICATED",
-  "ACTOR_NOT_AVAILABLE",
-  "FORBIDDEN",
-  "CSRF_REJECTED",
-  "CLIENT_AUTHORITY_FIELD_FORBIDDEN",
-  "CONTENT_TYPE_INVALID",
-  "BODY_TOO_LARGE",
-  "INVALID_JSON",
-  "APPEARANCE_VALIDATION_ERROR",
-  "BRANDING_ASSET_INVALID",
-  "BRANDING_ASSET_TOO_LARGE",
-  "BRANDING_ASSET_NOT_FOUND",
-  "BRANDING_REVISION_NOT_FOUND",
-  "ORG_BRANDING_VERSION_CONFLICT",
-  "ORG_THEME_VERSION_CONFLICT",
-  "BRANDING_STORAGE_UNAVAILABLE",
-  "APPEARANCE_UNAVAILABLE",
-  "NOT_FOUND",
-] as const;
-
-export type AppearanceErrorCode = (typeof APPEARANCE_ERROR_CODES)[number];
-
 export const DEFAULT_THEME_POLICY: OrgThemePolicyPublic = {
+  layoutId: DEFAULT_BI_LAYOUT_ID,
   defaultThemeId: "hr-partner",
   enabledThemeIds: [...CANONICAL_THEME_IDS],
   allowUserThemeOverride: true,
@@ -173,111 +193,10 @@ export const DEFAULT_ORG_BRANDING_PUBLIC: OrgBrandingPublic = {
 export const DEFAULT_PUBLIC_ORG_APPEARANCE: PublicOrgAppearance = {
   branding: DEFAULT_ORG_BRANDING_PUBLIC,
   theme: DEFAULT_THEME_POLICY,
+  skins: [],
 };
 
-const CANONICAL_THEME_SET = new Set<string>(CANONICAL_THEME_IDS);
-const UUID_PATTERN =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-const CONTROL_CHAR_PATTERN = /[\x00-\x1f\x7f]/;
 const SHA256_PATTERN = /^[0-9a-f]{64}$/i;
-
-const FORBIDDEN_CLIENT_AUTHORITY_KEYS = new Set([
-  "app_user_id",
-  "actor_id",
-  "auth_subject",
-  "user_id",
-  "capabilities",
-  "scopes",
-  "scope",
-  "scope_kind",
-  "scope_id",
-  "effective_grants",
-  "authority_source",
-  "created_by",
-  "updated_by",
-]);
-
-export class AppearanceValidationError extends Error {
-  readonly code: AppearanceErrorCode;
-  readonly status: number;
-
-  constructor(
-    code: AppearanceErrorCode,
-    message?: string,
-    status?: number,
-  ) {
-    super(message ?? code);
-    this.name = "AppearanceValidationError";
-    this.code = code;
-    this.status = status ?? appearanceHttpStatusForError(code);
-  }
-}
-
-export function appearanceHttpStatusForError(code: AppearanceErrorCode): number {
-  switch (code) {
-    case "UNAUTHENTICATED":
-      return 401;
-    case "ACTOR_NOT_AVAILABLE":
-    case "FORBIDDEN":
-    case "CSRF_REJECTED":
-      return 403;
-    case "BRANDING_ASSET_NOT_FOUND":
-    case "BRANDING_REVISION_NOT_FOUND":
-    case "NOT_FOUND":
-      return 404;
-    case "ORG_BRANDING_VERSION_CONFLICT":
-    case "ORG_THEME_VERSION_CONFLICT":
-      return 409;
-    case "BODY_TOO_LARGE":
-    case "BRANDING_ASSET_TOO_LARGE":
-      return 413;
-    case "CONTENT_TYPE_INVALID":
-      return 415;
-    case "BRANDING_STORAGE_UNAVAILABLE":
-    case "APPEARANCE_UNAVAILABLE":
-      return 503;
-    case "CLIENT_AUTHORITY_FIELD_FORBIDDEN":
-    case "INVALID_JSON":
-    case "APPEARANCE_VALIDATION_ERROR":
-    case "BRANDING_ASSET_INVALID":
-    default:
-      return 400;
-  }
-}
-
-export function isPlainRecord(value: unknown): value is Record<string, unknown> {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    return false;
-  }
-  const proto = Object.getPrototypeOf(value);
-  return proto === Object.prototype || proto === null;
-}
-
-export function isAppearanceUuid(value: unknown): value is string {
-  return typeof value === "string" && UUID_PATTERN.test(value.trim());
-}
-
-export function isCanonicalThemeId(value: unknown): value is CanonicalThemeId {
-  return typeof value === "string" && CANONICAL_THEME_SET.has(value);
-}
-
-export function containsForbiddenAuthorityKey(value: unknown, depth = 0): boolean {
-  if (depth > 8 || value === null || typeof value !== "object") {
-    return false;
-  }
-  if (Array.isArray(value)) {
-    return value.some((item) => containsForbiddenAuthorityKey(item, depth + 1));
-  }
-  for (const [key, nested] of Object.entries(value)) {
-    if (FORBIDDEN_CLIENT_AUTHORITY_KEYS.has(key.toLowerCase())) {
-      return true;
-    }
-    if (containsForbiddenAuthorityKey(nested, depth + 1)) {
-      return true;
-    }
-  }
-  return false;
-}
 
 export function buildBrandingAssetUrl(
   assetId: string,
@@ -454,6 +373,7 @@ export function validateSaveThemeSettingsBody(raw: unknown): SaveThemeSettingsBo
 
   const allowedKeys = new Set([
     "expected_version",
+    "layout_id",
     "default_theme_id",
     "enabled_theme_ids",
     "allow_user_theme_override",
@@ -469,6 +389,17 @@ export function validateSaveThemeSettingsBody(raw: unknown): SaveThemeSettingsBo
 
   const expected_version = validatePositiveVersion(raw.expected_version);
 
+  let layout_id: BiLayoutId = DEFAULT_BI_LAYOUT_ID;
+  if (raw.layout_id !== undefined) {
+    if (!isBiLayoutId(raw.layout_id)) {
+      throw new AppearanceValidationError(
+        "APPEARANCE_VALIDATION_ERROR",
+        "Invalid layout_id",
+      );
+    }
+    layout_id = raw.layout_id;
+  }
+
   if (!Array.isArray(raw.enabled_theme_ids) || raw.enabled_theme_ids.length === 0) {
     throw new AppearanceValidationError(
       "APPEARANCE_VALIDATION_ERROR",
@@ -476,10 +407,10 @@ export function validateSaveThemeSettingsBody(raw: unknown): SaveThemeSettingsBo
     );
   }
 
-  const dedupedEnabled: CanonicalThemeId[] = [];
+  const dedupedEnabled: string[] = [];
   const seen = new Set<string>();
   for (const item of raw.enabled_theme_ids) {
-    if (!isCanonicalThemeId(item)) {
+    if (!isCanonicalThemeId(item) && !isValidSkinId(item)) {
       throw new AppearanceValidationError(
         "APPEARANCE_VALIDATION_ERROR",
         "Invalid theme id in enabled_theme_ids",
@@ -491,7 +422,11 @@ export function validateSaveThemeSettingsBody(raw: unknown): SaveThemeSettingsBo
     }
   }
 
-  if (!isCanonicalThemeId(raw.default_theme_id) || !seen.has(raw.default_theme_id)) {
+  if (
+    typeof raw.default_theme_id !== "string" ||
+    (!isCanonicalThemeId(raw.default_theme_id) && !isValidSkinId(raw.default_theme_id)) ||
+    !seen.has(raw.default_theme_id)
+  ) {
     throw new AppearanceValidationError(
       "APPEARANCE_VALIDATION_ERROR",
       "default_theme_id must be one of enabled_theme_ids",
@@ -507,6 +442,7 @@ export function validateSaveThemeSettingsBody(raw: unknown): SaveThemeSettingsBo
 
   return {
     expected_version,
+    layout_id,
     default_theme_id: raw.default_theme_id,
     enabled_theme_ids: dedupedEnabled,
     allow_user_theme_override: raw.allow_user_theme_override,
@@ -517,6 +453,70 @@ function readPositiveInt(value: unknown, fallback: number): number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 1
     ? value
     : fallback;
+}
+
+function projectSkinsList(
+  rawSkins: unknown,
+  buildUrl: (assetId: string, sha256?: string | null) => string,
+): InstalledSkinPackagePublic[] {
+  if (!Array.isArray(rawSkins)) {
+    return [];
+  }
+  const projected: InstalledSkinPackagePublic[] = [];
+
+  for (const item of rawSkins) {
+    if (!isPlainRecord(item)) continue;
+    if (!isValidSkinId(item.skin_id)) continue;
+    if (item.schema_version !== 1) continue;
+    if (typeof item.name !== "string" || item.name.trim().length === 0) continue;
+    if (!Array.isArray(item.supported_layouts)) continue;
+
+    const supportedLayouts: BiLayoutId[] = [];
+    for (const layout of item.supported_layouts) {
+      if (isBiLayoutId(layout) && !supportedLayouts.includes(layout)) {
+        supportedLayouts.push(layout);
+      }
+    }
+    if (supportedLayouts.length === 0) continue;
+
+    if (!isPlainRecord(item.tokens)) continue;
+    let lightTokens;
+    let darkTokens;
+    try {
+      lightTokens = validateSkinModeTokens(item.tokens.light, "light");
+      darkTokens = validateSkinModeTokens(item.tokens.dark, "dark");
+    } catch {
+      continue;
+    }
+
+    const backgroundAssetId = isAppearanceUuid(item.background_asset_id)
+      ? item.background_asset_id.trim().toLowerCase()
+      : null;
+    const backgroundSha256 =
+      typeof item.background_sha256 === "string" ? item.background_sha256 : null;
+
+    projected.push({
+      skinId: item.skin_id,
+      schemaVersion: 1,
+      name: item.name.trim(),
+      supportedLayouts,
+      tokens: {
+        light: lightTokens,
+        dark: darkTokens,
+      },
+      backgroundAssetId,
+      backgroundUrl: backgroundAssetId
+        ? buildUrl(backgroundAssetId, backgroundSha256)
+        : null,
+      enabled: item.enabled === true,
+      createdAt:
+        typeof item.created_at === "string"
+          ? item.created_at
+          : new Date(0).toISOString(),
+    });
+  }
+
+  return projected;
 }
 
 export function projectPublicAppearance(raw: unknown): PublicOrgAppearance | null {
@@ -547,17 +547,35 @@ export function projectPublicAppearance(raw: unknown): PublicOrgAppearance | nul
   const logoSha256 = typeof b.logo_sha256 === "string" ? b.logo_sha256 : null;
   const faviconSha256 = typeof b.favicon_sha256 === "string" ? b.favicon_sha256 : null;
 
+  const skins = projectSkinsList(raw.skins, buildBrandingAssetUrl).filter(
+    (skin) => skin.enabled,
+  );
+  const enabledSkinIds = new Set(skins.map((skin) => skin.skinId));
+
   const rawEnabled = Array.isArray(t.enabled_theme_ids)
-    ? t.enabled_theme_ids.filter(isCanonicalThemeId)
+    ? t.enabled_theme_ids.filter(
+        (id): id is string =>
+          typeof id === "string" &&
+          (isCanonicalThemeId(id) || enabledSkinIds.has(id)),
+      )
     : [];
-  const enabledThemeIds: CanonicalThemeId[] =
+  const enabledThemeIdsBase: string[] =
     rawEnabled.length > 0 ? Array.from(new Set(rawEnabled)) : [...CANONICAL_THEME_IDS];
 
-  const rawDefault = t.default_theme_id;
-  const defaultThemeId =
-    isCanonicalThemeId(rawDefault) && enabledThemeIds.includes(rawDefault)
-      ? rawDefault
-      : enabledThemeIds[0];
+  const resolvedLayoutAndTheme = resolveSafeLayoutAndTheme(
+    {
+      layoutId: t.layout_id,
+      defaultThemeId: t.default_theme_id,
+      enabledThemeIds: enabledThemeIdsBase,
+    },
+    skins,
+  );
+
+  const enabledThemeIds = enabledThemeIdsBase.includes(
+    resolvedLayoutAndTheme.defaultThemeId,
+  )
+    ? enabledThemeIdsBase
+    : [resolvedLayoutAndTheme.defaultThemeId, ...enabledThemeIdsBase];
 
   const allowUserThemeOverride =
     typeof t.allow_user_theme_override === "boolean"
@@ -580,11 +598,13 @@ export function projectPublicAppearance(raw: unknown): PublicOrgAppearance | nul
       version: readPositiveInt(b.version, 1),
     },
     theme: {
-      defaultThemeId,
+      layoutId: resolvedLayoutAndTheme.layoutId,
+      defaultThemeId: resolvedLayoutAndTheme.defaultThemeId,
       enabledThemeIds,
       allowUserThemeOverride,
       version: readPositiveInt(t.version, 1),
     },
+    skins,
   };
 }
 
@@ -647,10 +667,13 @@ export function projectAdminAppearancePayload(
     });
   }
 
+  const skins = projectSkinsList(raw.skins, buildAdminBrandingAssetUrl);
+
   return {
     branding: base.branding,
     theme: base.theme,
     revisions,
+    skins,
   };
 }
 
@@ -660,7 +683,7 @@ export function projectStoredAssetRecord(
   if (!isPlainRecord(raw)) return null;
   if (
     !isAppearanceUuid(raw.asset_id) ||
-    (raw.kind !== "logo" && raw.kind !== "favicon") ||
+    (raw.kind !== "logo" && raw.kind !== "favicon" && raw.kind !== "skin_raster") ||
     typeof raw.object_key !== "string" ||
     raw.object_key.trim() === "" ||
     (raw.mime_type !== "image/png" &&

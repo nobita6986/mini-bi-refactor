@@ -33,12 +33,18 @@ const temporaryUnavailableSource = readFileSync(
 );
 const mobileNavSource = readFileSync(new URL("./mobile-nav.tsx", import.meta.url), "utf8");
 const desktopNavSource = readFileSync(new URL("./desktop-nav.tsx", import.meta.url), "utf8");
+const sidebarNavSource = readFileSync(new URL("./sidebar-nav.tsx", import.meta.url), "utf8");
+const sidebarShellSource = readFileSync(new URL("./sidebar-shell.tsx", import.meta.url), "utf8");
+const biShellSwitcherSource = readFileSync(new URL("./bi-shell-switcher.tsx", import.meta.url), "utf8");
 
-test("app-shell.tsx & top-nav-shell.tsx: là Server Component (KHÔNG có 'use client')", () => {
+test("app-shell.tsx, top-nav-shell.tsx & sidebar-shell.tsx: là Server Component (KHÔNG có 'use client')", () => {
   assert.ok(!appShellSource.includes('"use client"'), "app-shell.tsx phải là Server Component");
   assert.ok(!appShellSource.includes("'use client'"), "app-shell.tsx phải là Server Component");
   assert.ok(!topNavShellSource.includes('"use client"'), "top-nav-shell.tsx phải là Server Component");
   assert.ok(!topNavShellSource.includes("'use client'"), "top-nav-shell.tsx phải là Server Component");
+  assert.ok(!sidebarShellSource.includes('"use client"'), "sidebar-shell.tsx phải là Server Component");
+  assert.ok(!sidebarShellSource.includes("'use client'"), "sidebar-shell.tsx phải là Server Component");
+  assert.ok(!sidebarShellSource.includes("server-only"), "sidebar-shell.tsx không được pull server-only");
 });
 
 test("app-shell.tsx: không import @/lib/ai-* (server boundary)", () => {
@@ -151,7 +157,9 @@ test("app-shell.tsx: re-export ThemeSelector hiện có (không phá W05 R1)", (
 
 test("theme selector chỉ nằm ở desktop header trong breakpoint lg trở lên", () => {
   assert.match(topNavShellSource, /<div className="hidden lg:block">\{themeSelector\}<\/div>/);
-  assert.match(appShellSource, /themeSelector=\{<ThemeSelector \/>\}/);
+  assert.match(sidebarShellSource, /<div className="hidden lg:block">\{themeSelector\}<\/div>/);
+  assert.match(appShellSource, /const themeSelector = <ThemeSelector \/>;/);
+  assert.match(appShellSource, /themeSelector=\{themeSelector\}/);
   assert.equal((appShellSource.match(/<ThemeSelector/g) ?? []).length, 1);
   assert.match(appShellSource, /<UserSessionControl \/>/);
 });
@@ -256,12 +264,13 @@ test("desktop nav client boundary only receives serializable fields; icons stay 
   assert.ok(desktopNavSource.includes('"finance": Landmark'), "desktop group icon for Tài chính");
 });
 
-test("desktop/mobile nav have a local icon for every current registry entry", () => {
+test("desktop/mobile/sidebar nav have a local icon for every current registry entry", () => {
   for (const entry of CURRENT_NAV_ENTRIES) {
     const escapedId = entry.id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     const mapping = new RegExp(`["']?${escapedId}["']?\\s*:`);
     assert.match(desktopNavSource, mapping, `desktop icon missing for ${entry.id}`);
     assert.match(mobileNavSource, mapping, `mobile icon missing for ${entry.id}`);
+    assert.match(sidebarNavSource, mapping, `sidebar icon missing for ${entry.id}`);
   }
 });
 
@@ -445,7 +454,15 @@ test("header controls use FileText for Đơn ứng tuyển, Bell quick link for 
 
 test("AppShell surface boundary keeps surface='worker_portal' and surface='partner_portal' isolated when actor === null", () => {
   assert.match(appShellSource, /surface\?:\s*AppShellSurface/);
-  assert.doesNotMatch(appShellSource, /\blayoutId\b/);
+  assert.match(
+    appShellSource,
+    /biInternalSurface && appearance\s*\?\s*resolveSafeLayoutAndTheme\(appearance\.theme,\s*appearance\.skins\)\.layoutId\s*:\s*DEFAULT_BI_LAYOUT_ID/,
+  );
+  assert.match(
+    appShellSource,
+    /if \(biInternalSurface\)\s*\{\s*return \(\s*<BiShellSwitcher[\s\S]*?serverLayoutId=\{serverLayoutId\}/,
+  );
+  assert.match(appShellSource, /return \(\s*<TopNavShell/);
   assert.doesNotMatch(surfaceScopeSource, /\bUiSurfaceScope\b|\bBiLayoutId\b|\bresolveUiSurfaceScope\b|\bresolveEffectiveBiLayout\b/);
   assert.match(appShellSource, /resolveAppShellSurface\(/);
   assert.match(appShellSource, /isAppShellEntryAllowedInSurface\(/);
@@ -517,4 +534,64 @@ test("TemporaryUnavailable supports surface-specific backHref and backLabel with
   assert.match(temporaryUnavailableSource, /\{backLabel\}/);
   assert.match(temporaryUnavailableSource, /router\.refresh\(\)/);
   assert.match(temporaryUnavailableSource, /Thử lại/);
+});
+
+test("sidebar-shell.tsx & top-nav-shell.tsx preserve min-w-0 flex safety and layout contracts", () => {
+  assert.match(topNavShellSource, /<main className="min-w-0 flex-1">\{children\}<\/main>/);
+  assert.match(sidebarShellSource, /data-ui-surface=\{navigation\.surface\}/);
+  assert.match(sidebarShellSource, /data-bi-layout="sidebar"/);
+  assert.match(sidebarShellSource, /className="flex min-h-full w-full flex-1 flex-col lg:flex-row"/);
+  assert.match(sidebarShellSource, /<aside[\s\S]*?aria-label="Thanh bên điều hướng"[\s\S]*?lg:sticky lg:top-0 lg:flex lg:h-dvh/);
+  assert.match(sidebarShellSource, /className="flex min-h-full min-w-0 flex-1 flex-col"/);
+  assert.match(sidebarShellSource, /<main className="min-w-0 flex-1">\{children\}<\/main>/);
+  assert.match(sidebarShellSource, /<SidebarNav items=\{navigation\.desktopItems\} \/>/);
+  assert.match(sidebarShellSource, /<MobileNav items=\{navigation\.mobileItems\} \/>/);
+  assert.match(sidebarShellSource, /<ActivePageLabel items=\{navigation\.activeLabelItems\} \/>/);
+  assert.match(sidebarShellSource, /<BiBrandLogo[\s\S]*?allowPreview=\{navigation\.brand\.allowPreview\}/);
+  assert.ok(!sidebarShellSource.includes("overflow-hidden"), "sidebar-shell.tsx không được clip menu/dropdown");
+  assert.ok(!sidebarShellSource.includes("transition-all"), "sidebar-shell.tsx không được dùng transition-all");
+});
+
+test("sidebar-nav.tsx supports accordion groups, active query matching, live leave badge, and security hygiene", () => {
+  assert.ok(/^\s*"use client"/.test(sidebarNavSource), "sidebar-nav.tsx phải là Client Component");
+  assert.match(sidebarNavSource, /usePathname/);
+  assert.match(sidebarNavSource, /useSearchParams/);
+  assert.match(sidebarNavSource, /findActiveNavEntry\(pathname,\s*items,\s*searchParams\)/);
+  assert.match(sidebarNavSource, /groupNavEntries\(items\)/);
+  assert.match(sidebarNavSource, /NAV_SUBGROUP_LABELS/);
+  assert.match(sidebarNavSource, /subscribeLeavePendingApprovalCount/);
+  assert.match(sidebarNavSource, /data-testid="leave-approvals-nav-badge"/);
+  assert.match(sidebarNavSource, /aria-label="Điều hướng chính"/);
+  assert.match(sidebarNavSource, /aria-expanded=\{isExpanded\}/);
+  assert.match(sidebarNavSource, /aria-current=\{isActive \? "page" : undefined\}/);
+  assert.match(sidebarNavSource, /aria-current=\{entryActive \? "page" : undefined\}/);
+  assert.match(sidebarNavSource, /!entry\.path\.startsWith\("\/"\)/);
+  assert.match(sidebarNavSource, /"admin-settings-appearance":\s*Palette/);
+  assert.match(sidebarNavSource, /"finance":\s*Landmark|finance:\s*Landmark/);
+  assert.ok(!sidebarNavSource.includes("transition-all"), "sidebar-nav.tsx không được dùng transition-all");
+  assert.ok(!sidebarNavSource.includes("overflow-hidden"), "sidebar-nav.tsx không được dùng overflow-hidden");
+  assert.ok(!sidebarNavSource.includes("process.env"), "sidebar-nav.tsx không được đọc process.env");
+  assert.ok(!/Google Sheets/i.test(sidebarNavSource));
+  assert.ok(!/\bn8n\b/i.test(sidebarNavSource));
+  assert.ok(!/role\s*===?\s*["']admin["']/i.test(sidebarNavSource));
+});
+
+test("bi-shell-switcher.tsx dispatches internal BI layout with a single reconciliation-stable <main>{children}</main> tree", () => {
+  assert.ok(/^\s*"use client"/.test(biShellSwitcherSource), "bi-shell-switcher.tsx phải là Client Component");
+  assert.match(topNavShellSource, /export function TopNavHeaderBar\(/);
+  assert.match(sidebarShellSource, /export function SidebarAside\(/);
+  assert.match(sidebarShellSource, /export function SidebarUtilityBar\(/);
+  assert.match(biShellSwitcherSource, /useOptionalBiAppearancePreview/);
+  assert.match(biShellSwitcherSource, /previewContext\?\.preview\?\.layoutId/);
+  assert.match(biShellSwitcherSource, /key="bi-shell-aside"/);
+  assert.match(biShellSwitcherSource, /key="bi-shell-main-column"/);
+  assert.match(biShellSwitcherSource, /<SidebarAside[\s\S]*?navigation=\{nextNavigation\}/);
+  assert.match(biShellSwitcherSource, /<SidebarUtilityBar/);
+  assert.match(biShellSwitcherSource, /<TopNavHeaderBar/);
+  assert.equal((biShellSwitcherSource.match(/<main\b/g) ?? []).length, 1);
+  assert.match(biShellSwitcherSource, /<main className="min-w-0 flex-1">\{children\}<\/main>/);
+  assert.doesNotMatch(biShellSwitcherSource, /<SidebarShell\b/);
+  assert.doesNotMatch(biShellSwitcherSource, /<TopNavShell\b/);
+  assert.ok(!biShellSwitcherSource.includes("overflow-hidden"), "bi-shell-switcher.tsx không được clip menu/dropdown");
+  assert.ok(!biShellSwitcherSource.includes("transition-all"), "bi-shell-switcher.tsx không được dùng transition-all");
 });

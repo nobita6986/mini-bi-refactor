@@ -4,7 +4,7 @@ import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
 import { useTheme } from "@/lib/theme/theme-provider";
-import { type ThemeDef } from "@/lib/theme/theme-registry";
+import { type CustomThemeDef, type ThemeDef } from "@/lib/theme/theme-registry";
 
 function Swatches({ theme }: { theme: ThemeDef }) {
   const colors = [theme.light.primary, theme.light.secondary, theme.light.accent];
@@ -221,8 +221,15 @@ export function ThemeSelector({
                 }
               >
                 <Swatches theme={t} />
-                <span className="flex-1">{t.name}</span>
-                {selected ? <span aria-hidden className="text-primary">✓</span> : null}
+                <span className="min-w-0 flex-1 truncate" title={t.name}>
+                  {t.name}
+                </span>
+                {(t as CustomThemeDef).isCustom ? (
+                  <span className="shrink-0 rounded-full border border-border/70 bg-surface-muted px-1.5 py-0.5 text-[10px] font-medium text-muted">
+                    Skin
+                  </span>
+                ) : null}
+                {selected ? <span aria-hidden className="shrink-0 text-primary">✓</span> : null}
               </button>
             );
           })}

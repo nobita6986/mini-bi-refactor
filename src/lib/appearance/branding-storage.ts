@@ -26,6 +26,9 @@ import {
   LOGO_MAX_BYTES,
   LOGO_MAX_DIMENSION,
   LOGO_MIN_DIMENSION,
+  SKIN_RASTER_MAX_BYTES,
+  SKIN_RASTER_MAX_DIMENSION,
+  SKIN_RASTER_MIN_DIMENSION,
   isAppearanceUuid,
   type BrandingAssetKind,
   type BrandingAssetMimeType,
@@ -231,7 +234,11 @@ export async function sanitizeBrandingAsset(input: {
   fileName?: string | null;
   declaredMimeType?: string | null;
 }): Promise<SanitizedBrandingAsset> {
-  if (input.kind !== "logo" && input.kind !== "favicon") {
+  if (
+    input.kind !== "logo" &&
+    input.kind !== "favicon" &&
+    input.kind !== "skin_raster"
+  ) {
     throw new AppearanceValidationError(
       "BRANDING_ASSET_INVALID",
       "Invalid branding asset kind",
@@ -249,13 +256,20 @@ export async function sanitizeBrandingAsset(input: {
     );
   }
 
-  const maxBytes = input.kind === "logo" ? LOGO_MAX_BYTES : FAVICON_MAX_BYTES;
+  const maxBytes =
+    input.kind === "favicon"
+      ? FAVICON_MAX_BYTES
+      : input.kind === "skin_raster"
+        ? SKIN_RASTER_MAX_BYTES
+        : LOGO_MAX_BYTES;
   if (buf.byteLength > maxBytes) {
     throw new AppearanceValidationError(
       "BRANDING_ASSET_TOO_LARGE",
-      input.kind === "logo"
-        ? "Logo exceeds 2 MB limit"
-        : "Favicon exceeds 512 KB limit",
+      input.kind === "favicon"
+        ? "Favicon exceeds 512 KB limit"
+        : input.kind === "skin_raster"
+          ? "Skin raster exceeds 2 MB limit"
+          : "Logo exceeds 2 MB limit",
     );
   }
 
@@ -274,10 +288,16 @@ export async function sanitizeBrandingAsset(input: {
     );
   }
 
-  if (input.kind === "logo" && detectedMime !== "image/png" && detectedMime !== "image/webp") {
+  if (
+    (input.kind === "logo" || input.kind === "skin_raster") &&
+    detectedMime !== "image/png" &&
+    detectedMime !== "image/webp"
+  ) {
     throw new AppearanceValidationError(
       "BRANDING_ASSET_INVALID",
-      "Logo must be PNG or WebP",
+      input.kind === "skin_raster"
+        ? "Skin raster must be PNG or WebP"
+        : "Logo must be PNG or WebP",
     );
   }
 
@@ -329,9 +349,17 @@ export async function sanitizeBrandingAsset(input: {
   }
 
   const minDim =
-    input.kind === "logo" ? LOGO_MIN_DIMENSION : FAVICON_PNG_MIN_DIMENSION;
+    input.kind === "favicon"
+      ? FAVICON_PNG_MIN_DIMENSION
+      : input.kind === "skin_raster"
+        ? SKIN_RASTER_MIN_DIMENSION
+        : LOGO_MIN_DIMENSION;
   const maxDim =
-    input.kind === "logo" ? LOGO_MAX_DIMENSION : FAVICON_PNG_MAX_DIMENSION;
+    input.kind === "favicon"
+      ? FAVICON_PNG_MAX_DIMENSION
+      : input.kind === "skin_raster"
+        ? SKIN_RASTER_MAX_DIMENSION
+        : LOGO_MAX_DIMENSION;
   const expectedSharpFormat = detectedMime === "image/png" ? "png" : "webp";
 
   let sanitizedBuffer: Buffer;

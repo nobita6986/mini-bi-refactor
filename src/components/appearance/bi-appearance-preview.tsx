@@ -12,7 +12,14 @@ import {
 } from "react";
 import { usePathname } from "next/navigation";
 
-import { isPortalPathname, isValidThemeId } from "@/lib/theme/theme-registry";
+import {
+  isPortalPathname,
+  isValidThemeId,
+  sanitizeSkinBackgroundUrl,
+  type CustomThemeDef,
+  type ThemeLayoutId,
+  type ThemeTokens,
+} from "@/lib/theme/theme-registry";
 
 export const BI_APPEARANCE_PREVIEW_STORAGE_KEY = "mini-bi-appearance-preview-v1";
 
@@ -22,6 +29,8 @@ export type BiAppearancePreviewState = {
   logoUrl?: string;
   faviconUrl?: string;
   themeId?: string;
+  layoutId?: ThemeLayoutId;
+  customTheme?: CustomThemeDef;
 } | null;
 
 export type BiAppearancePreviewContextValue = {
@@ -64,6 +73,103 @@ function sanitizePreviewAssetUrl(raw: unknown): string | undefined {
   return undefined;
 }
 
+const HEX_COLOR_PATTERN = /^#[0-9a-fA-F]{6}$/;
+const PREVIEW_THEME_ID_PATTERN = /^[a-z0-9][a-z0-9_-]{0,79}$/i;
+
+function sanitizeHexColor(raw: unknown): string | undefined {
+  if (typeof raw !== "string") return undefined;
+  const trimmed = raw.trim();
+  return HEX_COLOR_PATTERN.test(trimmed) ? trimmed : undefined;
+}
+
+function sanitizePreviewThemeTokens(raw: unknown): ThemeTokens | undefined {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return undefined;
+  const r = raw as Record<string, unknown>;
+  const bg = sanitizeHexColor(r.bg);
+  const fg = sanitizeHexColor(r.fg);
+  const surface = sanitizeHexColor(r.surface);
+  const muted = sanitizeHexColor(r.muted);
+  const border = sanitizeHexColor(r.border);
+  const primary = sanitizeHexColor(r.primary);
+  const secondary = sanitizeHexColor(r.secondary);
+  const accent = sanitizeHexColor(r.accent);
+  const ring = sanitizeHexColor(r.ring);
+  const tooltip = sanitizeHexColor(r.tooltip);
+  const onPrimary = sanitizeHexColor(r.onPrimary);
+  if (
+    !bg ||
+    !fg ||
+    !surface ||
+    !muted ||
+    !border ||
+    !primary ||
+    !secondary ||
+    !accent ||
+    !ring ||
+    !tooltip ||
+    !onPrimary
+  ) {
+    return undefined;
+  }
+  if (!Array.isArray(r.chart) || r.chart.length !== 8) {
+    return undefined;
+  }
+  const chart: string[] = [];
+  for (const item of r.chart) {
+    const hex = sanitizeHexColor(item);
+    if (!hex) return undefined;
+    chart.push(hex);
+  }
+  return {
+    bg,
+    fg,
+    surface,
+    muted,
+    border,
+    primary,
+    secondary,
+    accent,
+    ring,
+    tooltip,
+    onPrimary,
+    chart,
+  };
+}
+
+function sanitizePreviewCustomTheme(raw: unknown): CustomThemeDef | undefined {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return undefined;
+  const r = raw as Record<string, unknown>;
+  const rawId = typeof r.id === "string" ? r.id.trim() : "";
+  if (!rawId || !PREVIEW_THEME_ID_PATTERN.test(rawId)) return undefined;
+  const name = sanitizePreviewText(r.name, 80);
+  if (!name) return undefined;
+  const light = sanitizePreviewThemeTokens(r.light);
+  const dark = sanitizePreviewThemeTokens(r.dark);
+  if (!light || !dark) return undefined;
+
+  const supportedLayouts = Array.isArray(r.supportedLayouts)
+    ? Array.from(
+        new Set(
+          r.supportedLayouts.filter(
+            (item): item is ThemeLayoutId => item === "topnav" || item === "sidebar",
+          ),
+        ),
+      )
+    : undefined;
+
+  const backgroundUrl = sanitizeSkinBackgroundUrl(r.backgroundUrl);
+
+  return {
+    id: rawId,
+    name,
+    light,
+    dark,
+    ...(supportedLayouts && supportedLayouts.length > 0 ? { supportedLayouts } : {}),
+    ...(r.isCustom === true ? { isCustom: true as const } : {}),
+    ...(backgroundUrl ? { backgroundUrl } : {}),
+  };
+}
+
 function sanitizePreviewState(raw: unknown): BiAppearancePreviewState {
   if (typeof raw !== "object" || raw === null) return null;
   const record = raw as Record<string, unknown>;
@@ -71,11 +177,27 @@ function sanitizePreviewState(raw: unknown): BiAppearancePreviewState {
   const appTitle = sanitizePreviewText(record.appTitle);
   const logoUrl = sanitizePreviewAssetUrl(record.logoUrl);
   const faviconUrl = sanitizePreviewAssetUrl(record.faviconUrl);
-  const themeId = isValidThemeId(record.themeId as string | null | undefined)
-    ? (record.themeId as string)
-    : undefined;
+  const layoutId =
+    record.layoutId === "topnav" || record.layoutId === "sidebar"
+      ? record.layoutId
+      : undefined;
+  const customTheme = sanitizePreviewCustomTheme(record.customTheme);
+  const rawThemeId =
+    typeof record.themeId === "string" ? record.themeId.trim() : undefined;
+  const themeId =
+    isValidThemeId(rawThemeId) || (customTheme && rawThemeId === customTheme.id)
+      ? rawThemeId
+      : undefined;
 
-  if (!brandName && !appTitle && !logoUrl && !faviconUrl && !themeId) {
+  if (
+    !brandName &&
+    !appTitle &&
+    !logoUrl &&
+    !faviconUrl &&
+    !themeId &&
+    !layoutId &&
+    !customTheme
+  ) {
     return null;
   }
   return {
@@ -84,6 +206,8 @@ function sanitizePreviewState(raw: unknown): BiAppearancePreviewState {
     ...(logoUrl ? { logoUrl } : {}),
     ...(faviconUrl ? { faviconUrl } : {}),
     ...(themeId ? { themeId } : {}),
+    ...(layoutId ? { layoutId } : {}),
+    ...(customTheme ? { customTheme } : {}),
   };
 }
 

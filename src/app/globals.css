@@ -632,3 +632,18 @@ dialog::backdrop {
   border-color: var(--primary);
   box-shadow: 0 0 0 4px color-mix(in srgb, var(--primary) 16%, transparent);
 }
+
+/* Custom BI Skin Package Background Raster (strictly scoped to bi_internal) */
+html[data-bi-skin-bg="true"] [data-ui-surface="bi_internal"] {
+  background-image:
+    linear-gradient(
+      to bottom,
+      color-mix(in srgb, var(--background) 84%, transparent),
+      color-mix(in srgb, var(--background) 90%, transparent)
+    ),
+    var(--bi-skin-bg-image);
+  background-size: cover;
+  background-position: center;
+  background-attachment: fixed;
+  background-repeat: no-repeat;
+}

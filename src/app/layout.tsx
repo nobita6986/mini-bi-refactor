@@ -8,7 +8,11 @@ import { NotifyProvider } from "@/components/ui/notify-provider";
 import { getPublicOrgAppearance } from "@/lib/appearance/server-appearance";
 import { isPublicJobHost } from "@/lib/portal/host";
 import { ThemeProvider } from "@/lib/theme/theme-provider";
-import { buildThemeInitScript, isPortalPathname } from "@/lib/theme/theme-registry";
+import {
+  buildThemeInitScript,
+  isPortalPathname,
+  type CustomThemeDef,
+} from "@/lib/theme/theme-registry";
 import "./globals.css";
 
 const geistSans = Be_Vietnam_Pro({
@@ -70,9 +74,26 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
   const appearance = isBiHost
     ? await getPublicOrgAppearance().catch(() => null)
     : null;
+  const customThemes: CustomThemeDef[] =
+    isBiHost && appearance?.skins
+      ? appearance.skins
+          .filter((skin) => skin.enabled)
+          .map((skin) => ({
+            id: skin.skinId,
+            name: skin.name,
+            light: skin.tokens.light,
+            dark: skin.tokens.dark,
+            supportedLayouts: skin.supportedLayouts,
+            isCustom: true as const,
+            backgroundUrl: skin.backgroundUrl,
+          }))
+      : [];
+  const activeLayoutId = isBiHost ? appearance?.theme.layoutId : undefined;
   const themeInitScript = buildThemeInitScript({
     policy: appearance?.theme,
     isBiHost,
+    customThemes,
+    activeLayoutId,
   });
 
   return (
@@ -89,7 +110,12 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
       </head>
       <body className="min-h-full flex flex-col bg-background text-foreground">
         <BiAppearancePreviewProvider>
-          <ThemeProvider initialPolicy={appearance?.theme} isBiHost={isBiHost}>
+          <ThemeProvider
+            initialPolicy={appearance?.theme}
+            isBiHost={isBiHost}
+            customThemes={customThemes}
+            activeLayoutId={activeLayoutId}
+          >
             <NotifyProvider>
               <NuqsAdapter>{children}</NuqsAdapter>
             </NotifyProvider>
