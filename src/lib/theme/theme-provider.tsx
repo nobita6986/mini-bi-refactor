@@ -25,6 +25,7 @@ import {
   normalizeThemePolicy,
   resolveColor,
   resolveEffectiveThemeId,
+  sanitizeSkinBackgroundUrl,
   tokensToCssVars,
   type ColorMode,
   type ColorSlot,
@@ -172,10 +173,20 @@ export function ThemeProvider({
       const el = document.documentElement;
       el.setAttribute("data-theme", theme.id);
       el.style.colorScheme = mode;
+      const bgUrl = enforceOrgPolicy
+        ? sanitizeSkinBackgroundUrl((theme as CustomThemeDef).backgroundUrl)
+        : null;
+      if (bgUrl) {
+        el.setAttribute("data-bi-skin-bg", "true");
+        el.style.setProperty("--bi-skin-bg-image", `url("${bgUrl}")`);
+      } else {
+        el.removeAttribute("data-bi-skin-bg");
+        el.style.removeProperty("--bi-skin-bg-image");
+      }
       const vars = tokensToCssVars(theme, mode);
       for (const name of Object.keys(vars)) el.style.setProperty(name, vars[name]);
     },
-    [themeLookupPool],
+    [enforceOrgPolicy, themeLookupPool],
   );
 
   useEffect(() => {

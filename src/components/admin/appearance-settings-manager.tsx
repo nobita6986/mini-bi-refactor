@@ -97,6 +97,7 @@ type ThemeOptionItem = {
   supportedLayouts: readonly BiLayoutId[];
   light: ThemeTokens;
   dark: ThemeTokens;
+  backgroundUrl?: string | null;
 };
 
 type ValidateSkinResponseData = {
@@ -209,6 +210,7 @@ function skinToCustomThemeDef(skin: InstalledSkinPackagePublic): CustomThemeDef 
     dark: skin.tokens.dark,
     supportedLayouts: skin.supportedLayouts,
     isCustom: true,
+    backgroundUrl: skin.backgroundUrl,
   };
 }
 
@@ -740,6 +742,7 @@ export function AppearanceSettingsManager() {
       supportedLayouts: s.supportedLayouts,
       light: s.tokens.light,
       dark: s.tokens.dark,
+      backgroundUrl: s.backgroundUrl,
     }));
     return [...builtIns, ...customs];
   }, [installedSkins]);
@@ -815,6 +818,7 @@ export function AppearanceSettingsManager() {
           dark: selectedOption.dark,
           supportedLayouts: [...selectedOption.supportedLayouts],
           isCustom: true,
+          backgroundUrl: selectedOption.backgroundUrl ?? null,
         }
       : undefined;
 

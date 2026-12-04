@@ -13,6 +13,7 @@ import {
   isThemeIdValidInList,
   normalizeThemePolicy,
   resolveEffectiveThemeId,
+  sanitizeSkinBackgroundUrl,
 } from "./theme-registry.ts";
 
 const SIDEBAR_CUSTOM_SKIN = {
@@ -129,13 +130,21 @@ function runInitScriptInVm({
   pathname = "/dashboard",
   storedThemeId = null,
   prefersDark = false,
+  initialSkinBg = false,
 } = {}) {
   const attrs = new Map();
   const cssVars = new Map();
+  if (initialSkinBg) {
+    attrs.set("data-bi-skin-bg", "true");
+    cssVars.set("--bi-skin-bg-image", 'url("/api/branding/assets/stale")');
+  }
   const style = {
     colorScheme: "",
     setProperty(name, value) {
       cssVars.set(name, value);
+    },
+    removeProperty(name) {
+      cssVars.delete(name);
     },
   };
   const storage = new Map();
@@ -167,6 +176,9 @@ function runInitScriptInVm({
         setAttribute(name, value) {
           attrs.set(name, value);
         },
+        removeAttribute(name) {
+          attrs.delete(name);
+        },
         getAttribute(name) {
           return attrs.get(name) ?? null;
         },
@@ -186,6 +198,7 @@ function runInitScriptInVm({
   vm.runInNewContext(script, sandbox);
   return {
     themeId: attrs.get("data-theme") ?? null,
+    skinBgAttr: attrs.get("data-bi-skin-bg") ?? null,
     colorScheme: style.colorScheme,
     cssVars,
   };
@@ -649,4 +662,112 @@ test("buildThemeInitScript in Node vm applies custom skins in light/dark mode, h
     activeLayoutId: "topnav",
   });
   assert.equal(xssVmResult.themeId, xssSkin.id);
+});
+
+test("sanitizeSkinBackgroundUrl accepts only strict internal branding/admin asset URLs", () => {
+  const validPublic = "/api/branding/assets/550e8400-e29b-41d4-a716-446655440000";
+  const validPublicVersioned = `${validPublic}?v=0123456789abcdef`;
+  const validDraft = "/api/admin/settings/appearance/assets/550e8400-e29b-41d4-a716-446655440000?v=abcdef0123456789";
+
+  assert.equal(sanitizeSkinBackgroundUrl(validPublic), validPublic);
+  assert.equal(sanitizeSkinBackgroundUrl(`  ${validPublicVersioned}  `), validPublicVersioned);
+  assert.equal(sanitizeSkinBackgroundUrl(validDraft), validDraft);
+
+  for (const invalid of [
+    null,
+    undefined,
+    "",
+    "   ",
+    "https://evil.example.com/bg.png",
+    "http://localhost/api/branding/assets/550e8400-e29b-41d4-a716-446655440000",
+    "//evil.example.com/api/branding/assets/550e8400-e29b-41d4-a716-446655440000",
+    "data:image/png;base64,iVBORw0KGgo=",
+    "javascript:alert(1)",
+    "/api/branding/assets/not-a-uuid",
+    "/api/branding/assets/550e8400-e29b-41d4-a716-446655440000?v=bad",
+    "/api/branding/assets/550e8400-e29b-41d4-a716-446655440000/../other",
+    "/brand/hrpartner-logo.png",
+  ]) {
+    assert.equal(
+      sanitizeSkinBackgroundUrl(invalid),
+      null,
+      `Expected rejected backgroundUrl: ${String(invalid)}`,
+    );
+  }
+});
+
+test("buildThemeInitScript sets data-bi-skin-bg and --bi-skin-bg-image strictly on BI and clears on built-ins and portals", () => {
+  const bgUrl = "/api/branding/assets/550e8400-e29b-41d4-a716-446655440000?v=0123456789abcdef";
+  const skinWithBg = {
+    ...BOTH_LAYOUTS_CUSTOM_SKIN,
+    id: "skin-with-raster",
+    backgroundUrl: bgUrl,
+  };
+  const policy = {
+    defaultThemeId: skinWithBg.id,
+    enabledThemeIds: [skinWithBg.id, "hr-partner"],
+    allowUserThemeOverride: true,
+  };
+
+  // 1. BI host + non-portal route + custom skin with backgroundUrl -> sets data-bi-skin-bg & --bi-skin-bg-image
+  const biWithBg = runInitScriptInVm({
+    policy,
+    isBiHost: true,
+    customThemes: [skinWithBg],
+    activeLayoutId: "sidebar",
+    pathname: "/dashboard",
+  });
+  assert.equal(biWithBg.themeId, skinWithBg.id);
+  assert.equal(biWithBg.skinBgAttr, "true");
+  assert.equal(biWithBg.cssVars.get("--bi-skin-bg-image"), `url("${bgUrl}")`);
+
+  // 2. Switching to a built-in theme clears stale data-bi-skin-bg & --bi-skin-bg-image
+  const biBuiltin = runInitScriptInVm({
+    policy,
+    isBiHost: true,
+    customThemes: [skinWithBg],
+    activeLayoutId: "sidebar",
+    pathname: "/dashboard",
+    storedThemeId: "hr-partner",
+    initialSkinBg: true,
+  });
+  assert.equal(biBuiltin.themeId, "hr-partner");
+  assert.equal(biBuiltin.skinBgAttr, null);
+  assert.equal(biBuiltin.cssVars.has("--bi-skin-bg-image"), false);
+
+  // 3. Untrusted backgroundUrl is stripped during script serialization
+  const badBgSkin = {
+    ...BOTH_LAYOUTS_CUSTOM_SKIN,
+    id: "bad-bg-skin",
+    backgroundUrl: "https://evil.example.com/bg.png",
+  };
+  const biBadBg = runInitScriptInVm({
+    policy: { defaultThemeId: badBgSkin.id, enabledThemeIds: [badBgSkin.id] },
+    isBiHost: true,
+    customThemes: [badBgSkin],
+    activeLayoutId: "topnav",
+    pathname: "/dashboard",
+    initialSkinBg: true,
+  });
+  assert.equal(biBadBg.themeId, badBgSkin.id);
+  assert.equal(biBadBg.skinBgAttr, null);
+  assert.equal(biBadBg.cssVars.has("--bi-skin-bg-image"), false);
+
+  // 4. Portal routes strictly clear data-bi-skin-bg & --bi-skin-bg-image
+  for (const portalPath of ["/viec-lam", "/worker/profile", "/partner/recruitment"]) {
+    const portalResult = runInitScriptInVm({
+      policy,
+      isBiHost: true,
+      customThemes: [skinWithBg],
+      activeLayoutId: "sidebar",
+      pathname: portalPath,
+      initialSkinBg: true,
+    });
+    assert.equal(portalResult.skinBgAttr, null, `Portal ${portalPath} must clear data-bi-skin-bg`);
+    assert.equal(
+      portalResult.cssVars.has("--bi-skin-bg-image"),
+      false,
+      `Portal ${portalPath} must clear --bi-skin-bg-image`,
+    );
+  }
 });

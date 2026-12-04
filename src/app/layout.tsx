@@ -85,6 +85,7 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
             dark: skin.tokens.dark,
             supportedLayouts: skin.supportedLayouts,
             isCustom: true as const,
+            backgroundUrl: skin.backgroundUrl,
           }))
       : [];
   const activeLayoutId = isBiHost ? appearance?.theme.layoutId : undefined;

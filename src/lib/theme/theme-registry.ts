@@ -36,7 +36,18 @@ export interface ThemeDef {
 export type CustomThemeDef = ThemeDef & {
   supportedLayouts?: readonly ThemeLayoutId[];
   isCustom?: true;
+  backgroundUrl?: string | null;
 };
+
+const SKIN_BACKGROUND_URL_PATTERN =
+  /^\/api\/(?:branding\/assets|admin\/settings\/appearance\/assets)\/[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}(?:\?v=[0-9a-f]{16})?$/i;
+
+export function sanitizeSkinBackgroundUrl(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  return SKIN_BACKGROUND_URL_PATTERN.test(trimmed) ? trimmed : null;
+}
 
 // ---------------------------------------------------------------------------
 // Color math (hex <-> HSL) — dùng để derive dark tokens từ light seeds.
@@ -248,6 +259,7 @@ export function dedupeCustomThemes(
           ),
         )
       : undefined;
+    const backgroundUrl = sanitizeSkinBackgroundUrl(item.backgroundUrl);
     result.push({
       id: item.id,
       name: typeof item.name === "string" && item.name.trim() ? item.name.trim() : item.id,
@@ -255,6 +267,7 @@ export function dedupeCustomThemes(
       dark: item.dark,
       isCustom: true,
       ...(supportedLayouts && supportedLayouts.length > 0 ? { supportedLayouts } : {}),
+      ...(backgroundUrl ? { backgroundUrl } : {}),
     });
   }
   return result;
@@ -492,6 +505,7 @@ function sanitizeCustomThemesForInitScript(
   light: ThemeTokens;
   dark: ThemeTokens;
   sl?: readonly ThemeLayoutId[];
+  backgroundUrl?: string;
 }> {
   const deduped = dedupeCustomThemes(customThemes);
   return deduped.map((item) => ({
@@ -528,6 +542,7 @@ function sanitizeCustomThemesForInitScript(
     ...(item.supportedLayouts && item.supportedLayouts.length > 0
       ? { sl: [...item.supportedLayouts] }
       : {}),
+    ...(item.backgroundUrl ? { backgroundUrl: item.backgroundUrl } : {}),
   }));
 }
 
@@ -563,5 +578,5 @@ export function buildThemeInitScript(options?: {
       : "";
   const key = THEME_STORAGE_KEY;
   const defaultId = DEFAULT_THEME_ID;
-  return `(function(){try{var t=${themesJson},ct=${customJson},sem=${semanticJson},pol=${policyJson},pf=${portalPrefixesJson},bh=${isBiHost ? "true" : "false"},lay="${activeLayout}",key="${key}",def="${defaultId}";function findIn(arr,x){if(typeof x!=="string")return null;for(var i=0;i<arr.length;i++){if(arr[i].id===x)return arr[i];}return null;}function inArr(a,x){if(!a||typeof x!=="string")return false;for(var i=0;i<a.length;i++){if(a[i]===x)return true;}return false;}var raw=null;try{raw=localStorage.getItem(key);}catch(e){}var p="";try{p=String((window.location&&window.location.pathname)||"");}catch(e){}p=p.split("?")[0].split("#")[0].replace(/\\/+$/,"")||"/";var isPortal=false;for(var k=0;k<pf.length;k++){if(p===pf[k]||p.indexOf(pf[k]+"/")===0){isPortal=true;break;}}var enforce=bh&&!isPortal;var pool=enforce&&ct.length?t.concat(ct):t;function isCompat(x){var item=findIn(pool,x);if(!item)return false;if(!item.sl||!lay)return true;return inArr(item.sl,lay);}var id=def;if(!enforce){id=findIn(t,raw)?raw:def;}else if(pol.allowUserThemeOverride&&inArr(pol.enabledThemeIds,raw)&&isCompat(raw)){id=raw;}else if(inArr(pol.enabledThemeIds,pol.defaultThemeId)&&isCompat(pol.defaultThemeId)){id=pol.defaultThemeId;}else{var matched=null;for(var eIdx=0;eIdx<pol.enabledThemeIds.length;eIdx++){if(isCompat(pol.enabledThemeIds[eIdx])){matched=pol.enabledThemeIds[eIdx];break;}}id=matched||def;}var dark=false;try{dark=window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches;}catch(e){}var m=dark?"dark":"light";var th=findIn(pool,id)||t[0];var tk=m==="dark"?th.dark:th.light;var el=document.documentElement;el.setAttribute("data-theme",id);el.style.colorScheme=m;var vars={"--background":tk.bg,"--foreground":tk.fg,"--surface":tk.surface,"--muted":tk.muted,"--border":tk.border,"--primary":tk.primary,"--secondary":tk.secondary,"--accent":tk.accent,"--ring":tk.ring,"--tooltip":tk.tooltip,"--on-primary":tk.onPrimary};for(var c=0;c<tk.chart.length;c++){vars["--chart-"+(c+1)]=tk.chart[c];}var ks=Object.keys(sem);for(var s=0;s<ks.length;s++){vars["--semantic-"+ks[s]]=sem[ks[s]][m];}var names=Object.keys(vars);for(var v=0;v<names.length;v++){el.style.setProperty(names[v],vars[names[v]]);}}catch(e){}})();`;
+  return `(function(){try{var t=${themesJson},ct=${customJson},sem=${semanticJson},pol=${policyJson},pf=${portalPrefixesJson},bh=${isBiHost ? "true" : "false"},lay="${activeLayout}",key="${key}",def="${defaultId}";function findIn(arr,x){if(typeof x!=="string")return null;for(var i=0;i<arr.length;i++){if(arr[i].id===x)return arr[i];}return null;}function inArr(a,x){if(!a||typeof x!=="string")return false;for(var i=0;i<a.length;i++){if(a[i]===x)return true;}return false;}var raw=null;try{raw=localStorage.getItem(key);}catch(e){}var p="";try{p=String((window.location&&window.location.pathname)||"");}catch(e){}p=p.split("?")[0].split("#")[0].replace(/\\/+$/,"")||"/";var isPortal=false;for(var k=0;k<pf.length;k++){if(p===pf[k]||p.indexOf(pf[k]+"/")===0){isPortal=true;break;}}var enforce=bh&&!isPortal;var pool=enforce&&ct.length?t.concat(ct):t;function isCompat(x){var item=findIn(pool,x);if(!item)return false;if(!item.sl||!lay)return true;return inArr(item.sl,lay);}var id=def;if(!enforce){id=findIn(t,raw)?raw:def;}else if(pol.allowUserThemeOverride&&inArr(pol.enabledThemeIds,raw)&&isCompat(raw)){id=raw;}else if(inArr(pol.enabledThemeIds,pol.defaultThemeId)&&isCompat(pol.defaultThemeId)){id=pol.defaultThemeId;}else{var matched=null;for(var eIdx=0;eIdx<pol.enabledThemeIds.length;eIdx++){if(isCompat(pol.enabledThemeIds[eIdx])){matched=pol.enabledThemeIds[eIdx];break;}}id=matched||def;}var dark=false;try{dark=window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches;}catch(e){}var m=dark?"dark":"light";var th=findIn(pool,id)||t[0];var tk=m==="dark"?th.dark:th.light;var el=document.documentElement;el.setAttribute("data-theme",id);el.style.colorScheme=m;if(enforce&&th&&typeof th.backgroundUrl==="string"&&th.backgroundUrl){el.setAttribute("data-bi-skin-bg","true");el.style.setProperty("--bi-skin-bg-image",'url("'+th.backgroundUrl+'")');}else{if(el.removeAttribute)el.removeAttribute("data-bi-skin-bg");if(el.style&&el.style.removeProperty)el.style.removeProperty("--bi-skin-bg-image");}var vars={"--background":tk.bg,"--foreground":tk.fg,"--surface":tk.surface,"--muted":tk.muted,"--border":tk.border,"--primary":tk.primary,"--secondary":tk.secondary,"--accent":tk.accent,"--ring":tk.ring,"--tooltip":tk.tooltip,"--on-primary":tk.onPrimary};for(var c=0;c<tk.chart.length;c++){vars["--chart-"+(c+1)]=tk.chart[c];}var ks=Object.keys(sem);for(var s=0;s<ks.length;s++){vars["--semantic-"+ks[s]]=sem[ks[s]][m];}var names=Object.keys(vars);for(var v=0;v<names.length;v++){el.style.setProperty(names[v],vars[names[v]]);}}catch(e){}})();`;
 }

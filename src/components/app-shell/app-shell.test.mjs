@@ -576,11 +576,22 @@ test("sidebar-nav.tsx supports accordion groups, active query matching, live lea
   assert.ok(!/role\s*===?\s*["']admin["']/i.test(sidebarNavSource));
 });
 
-test("bi-shell-switcher.tsx dispatches internal BI layout from preview or serverLayoutId", () => {
+test("bi-shell-switcher.tsx dispatches internal BI layout with a single reconciliation-stable <main>{children}</main> tree", () => {
   assert.ok(/^\s*"use client"/.test(biShellSwitcherSource), "bi-shell-switcher.tsx phải là Client Component");
+  assert.match(topNavShellSource, /export function TopNavHeaderBar\(/);
+  assert.match(sidebarShellSource, /export function SidebarAside\(/);
+  assert.match(sidebarShellSource, /export function SidebarUtilityBar\(/);
   assert.match(biShellSwitcherSource, /useOptionalBiAppearancePreview/);
   assert.match(biShellSwitcherSource, /previewContext\?\.preview\?\.layoutId/);
-  assert.match(biShellSwitcherSource, /if \(effectiveLayoutId === "sidebar"\)/);
-  assert.match(biShellSwitcherSource, /return <SidebarShell/);
-  assert.match(biShellSwitcherSource, /return <TopNavShell/);
+  assert.match(biShellSwitcherSource, /key="bi-shell-aside"/);
+  assert.match(biShellSwitcherSource, /key="bi-shell-main-column"/);
+  assert.match(biShellSwitcherSource, /<SidebarAside[\s\S]*?navigation=\{nextNavigation\}/);
+  assert.match(biShellSwitcherSource, /<SidebarUtilityBar/);
+  assert.match(biShellSwitcherSource, /<TopNavHeaderBar/);
+  assert.equal((biShellSwitcherSource.match(/<main\b/g) ?? []).length, 1);
+  assert.match(biShellSwitcherSource, /<main className="min-w-0 flex-1">\{children\}<\/main>/);
+  assert.doesNotMatch(biShellSwitcherSource, /<SidebarShell\b/);
+  assert.doesNotMatch(biShellSwitcherSource, /<TopNavShell\b/);
+  assert.ok(!biShellSwitcherSource.includes("overflow-hidden"), "bi-shell-switcher.tsx không được clip menu/dropdown");
+  assert.ok(!biShellSwitcherSource.includes("transition-all"), "bi-shell-switcher.tsx không được dùng transition-all");
 });

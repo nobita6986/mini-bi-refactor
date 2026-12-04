@@ -15,6 +15,7 @@ import { usePathname } from "next/navigation";
 import {
   isPortalPathname,
   isValidThemeId,
+  sanitizeSkinBackgroundUrl,
   type CustomThemeDef,
   type ThemeLayoutId,
   type ThemeTokens,
@@ -156,6 +157,8 @@ function sanitizePreviewCustomTheme(raw: unknown): CustomThemeDef | undefined {
       )
     : undefined;
 
+  const backgroundUrl = sanitizeSkinBackgroundUrl(r.backgroundUrl);
+
   return {
     id: rawId,
     name,
@@ -163,6 +166,7 @@ function sanitizePreviewCustomTheme(raw: unknown): CustomThemeDef | undefined {
     dark,
     ...(supportedLayouts && supportedLayouts.length > 0 ? { supportedLayouts } : {}),
     ...(r.isCustom === true ? { isCustom: true as const } : {}),
+    ...(backgroundUrl ? { backgroundUrl } : {}),
   };
 }
 
