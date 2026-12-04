@@ -114,7 +114,9 @@ test("login page la server page mong + Suspense + truyen allowedModes cho BI & P
 });
 
 test("public jobs host login uses LoginGate inside shared ChristmasLoginShell with dual NLD/Partner modes and notFound guard", () => {
-  assert.match(page, /if \(isPublicJobHost\([\s\S]+?if \(!workerPortalEnabled && !partnerPortalEnabled\) \{\s*notFound\(\);\s*\}[\s\S]+?return \(\s*<PublicWorkerLogin/);
+  assert.match(page, /if \(isPublicJobHost\([\s\S]+?if \(!workerPortalEnabled && !partnerPortalEnabled\) \{\s*notFound\(\);\s*\}[\s\S]+?return \(\s*<div data-ui-surface="public_jobs"[^>]*>\s*<PublicWorkerLogin/);
+  assert.match(page, /<div data-ui-surface="public_jobs"[^>]*>[\s\S]*?<PublicWorkerLogin/);
+  assert.match(page, /<div data-ui-surface="bi_login"[^>]*>[\s\S]*?<ChristmasLoginShell/);
   assert.match(publicWorkerLogin, /<ChristmasLoginShell/);
   assert.match(publicWorkerLogin, /portalKind="jobs"/);
   assert.match(publicWorkerLogin, /if \(!resolvedWorkerEnabled && !resolvedPartnerEnabled\) notFound\(\);/);

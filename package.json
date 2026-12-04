@@ -72,7 +72,7 @@
     "test:p1.6-w04-s04b-r2c2-browser": "node scripts/p1.6-w04-s04b-r2c2-screenshots.mjs",
     "test:p3-1-hf-mobile-theme-menu": "node --test src/components/app-shell/app-shell.test.mjs src/components/app-shell/user-session-control.test.mjs src/components/dashboard/dashboard-brand.test.mjs src/lib/theme/theme-registry.test.mjs",
     "test:p3-1-hf-admin-direct-catalog-navigation": "node --test src/app/admin/admin-access.test.mjs src/lib/admin/admin-navigation.test.mjs src/components/admin/admin-subnav.test.mjs src/lib/auth/direct-entry-page-access.test.mjs src/lib/navigation/registry.test.mjs src/components/app-shell/app-shell.test.mjs",
-    "test:app-nav-02a": "node --test src/lib/navigation/registry.test.mjs src/components/app-shell/app-shell.test.mjs src/app/direct-entry/layout.test.mjs src/app/pipeline-check/layout.test.mjs src/lib/navigation/registry-project-operations.test.mjs",
+    "test:app-nav-02a": "node --test src/lib/app-shell/surface-scope.test.mjs src/lib/navigation/registry.test.mjs src/components/app-shell/app-shell.test.mjs src/app/direct-entry/layout.test.mjs src/app/pipeline-check/layout.test.mjs src/lib/navigation/registry-project-operations.test.mjs",
     "test:p1.6-w04-s04c-i02-local": "node --conditions=react-server scripts/p1.6-s04c-submission-read-local-acceptance.mjs",
     "test:p1.6-w04-s04c-i02-dev": "node --conditions=react-server scripts/p1.6-s04c-submission-read-dev-acceptance.mjs",
     "test:p1.6-w04-s04c-i01-local": "node --conditions=react-server scripts/p1.6-s04c-change-request-read-local-acceptance.mjs",

@@ -516,7 +516,8 @@ describe("Worker Portal route guards & PII/secret safety invariants", () => {
   it("wires all /worker/** pages through decideWorkerPortalPageAccess and gates /worker/attendance on Wave 2 flag", () => {
     const layoutSrc = readRel("src/app/worker/layout.tsx");
     assert.match(layoutSrc, /resolveNavActorForAppShell/);
-    assert.match(layoutSrc, /<AppShell actor=\{actor\}>/);
+    assert.match(layoutSrc, /<div data-ui-surface="worker_portal"[^>]*>[\s\S]*?<PublicWorkerNav/);
+    assert.match(layoutSrc, /<AppShell actor=\{actor\} surface="worker_portal">/);
 
     const pageSrcs = [
       "src/app/worker/page.tsx",
@@ -757,7 +758,10 @@ describe("Worker Portal route guards & PII/secret safety invariants", () => {
 
     const partnerLayoutSrc = readRel("src/app/partner/layout.tsx");
     assert.match(partnerLayoutSrc, /isPublicJobHost/);
-    assert.match(partnerLayoutSrc, /<AppShell actor=\{actor\} publicPortalHost=\{publicPortalHost\}>/);
+    assert.match(
+      partnerLayoutSrc,
+      /<AppShell actor=\{actor\} publicPortalHost=\{publicPortalHost\} surface="partner_portal">/,
+    );
 
     const partnerNavHtml = renderToStaticMarkup(
       createElement(PublicWorkerNav, {

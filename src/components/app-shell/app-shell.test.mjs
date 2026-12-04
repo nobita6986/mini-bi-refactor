@@ -11,15 +11,30 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
-import { CURRENT_NAV_ENTRIES } from "../../lib/navigation/registry.ts";
+import {
+  isAppShellEntryAllowedInSurface,
+  isBiInternalSurface,
+  resolveAppShellBrandHref,
+  resolveAppShellSurface,
+  resolveEffectiveBiLayout,
+} from "../../lib/app-shell/surface-scope.ts";
+import { CURRENT_NAV_ENTRIES, filterEntriesForActor } from "../../lib/navigation/registry.ts";
+import { decideNavEntryVisibility } from "../../lib/navigation/registry-capability.ts";
 
 const appShellSource = readFileSync(new URL("./app-shell.tsx", import.meta.url), "utf8");
+const surfaceScopeSource = readFileSync(
+  new URL("../../lib/app-shell/surface-scope.ts", import.meta.url),
+  "utf8",
+);
+const topNavShellSource = readFileSync(new URL("./top-nav-shell.tsx", import.meta.url), "utf8");
 const mobileNavSource = readFileSync(new URL("./mobile-nav.tsx", import.meta.url), "utf8");
 const desktopNavSource = readFileSync(new URL("./desktop-nav.tsx", import.meta.url), "utf8");
 
-test("app-shell.tsx: là Server Component (KHÔNG có 'use client')", () => {
+test("app-shell.tsx & top-nav-shell.tsx: là Server Component (KHÔNG có 'use client')", () => {
   assert.ok(!appShellSource.includes('"use client"'), "app-shell.tsx phải là Server Component");
   assert.ok(!appShellSource.includes("'use client'"), "app-shell.tsx phải là Server Component");
+  assert.ok(!topNavShellSource.includes('"use client"'), "top-nav-shell.tsx phải là Server Component");
+  assert.ok(!topNavShellSource.includes("'use client'"), "top-nav-shell.tsx phải là Server Component");
 });
 
 test("app-shell.tsx: không import @/lib/ai-* (server boundary)", () => {
@@ -37,10 +52,16 @@ test("app-shell.tsx: không import @/lib/ai-* (server boundary)", () => {
   );
 });
 
-test("app-shell.tsx: có header cấu trúc đúng và re-export ThemeSelector", () => {
-  assert.ok(appShellSource.includes("<span>HRPartner</span>"), "phải có logo 'HRPartner'");
-  assert.ok(appShellSource.includes('alt="HRPartner"'), "alt logo phải là 'HRPartner'");
-  assert.ok(appShellSource.includes("<header"), "phải dùng <header> cho top bar");
+test("top-nav-shell.tsx & app-shell.tsx: có header cấu trúc đúng, surface/layout attributes, và không overflow-hidden/transition-all", () => {
+  assert.ok(appShellSource.includes('name: "HRPartner"'), "phải cấu hình brand 'HRPartner'");
+  assert.ok(appShellSource.includes('logoAlt: "HRPartner"'), "alt logo phải là 'HRPartner'");
+  assert.ok(topNavShellSource.includes("<span>{navigation.brand.name}</span>"), "phải render logo 'HRPartner'");
+  assert.ok(topNavShellSource.includes("alt={navigation.brand.logoAlt}"), "alt logo phải lấy từ brand model");
+  assert.ok(topNavShellSource.includes("<header"), "phải dùng <header> cho top bar");
+  assert.match(topNavShellSource, /data-ui-surface=\{navigation\.surface\}/);
+  assert.match(topNavShellSource, /data-bi-layout=\{navigation\.layoutId\}/);
+  assert.ok(!topNavShellSource.includes("overflow-hidden"), "top-nav-shell.tsx không được clip theme menu");
+  assert.ok(!topNavShellSource.includes("transition-all"), "top-nav-shell.tsx không được dùng transition-all");
   // aria-label 'Điều hướng chính' nằm ở DesktopNav/MobileNav (đã test riêng bên dưới).
 });
 
@@ -64,17 +85,23 @@ test("app-shell lọc nav theo feature flag + capability predicate tại request
   );
   assert.match(appShellSource, /projectNavMenuEntries\(desktopItems,\s*actor\)/);
   assert.match(appShellSource, /projectNavMenuEntries\(mobileItems,\s*actor\)/);
-  assert.match(appShellSource, /<DesktopNav items=\{desktopMenuItems\} \/>/);
-  assert.match(appShellSource, /<MobileNav items=\{mobileMenuItems\} \/>/);
+  assert.match(appShellSource, /desktopItems:\s*desktopMenuItems/);
+  assert.match(appShellSource, /mobileItems:\s*mobileMenuItems/);
+  assert.match(appShellSource, /activeLabelItems,/);
+  assert.match(appShellSource, /<TopNavShell/);
+  assert.match(topNavShellSource, /<DesktopNav items=\{navigation\.desktopItems\} \/>/);
+  assert.match(topNavShellSource, /<MobileNav items=\{navigation\.mobileItems\} \/>/);
   // F6 + A2: active label duoc tinh client-side tu danh sach da loc, khong con currentPath server.
-  assert.match(appShellSource, /<ActivePageLabel items=\{activeLabelItems\} \/>/);
+  assert.match(topNavShellSource, /<ActivePageLabel items=\{navigation\.activeLabelItems\} \/>/);
   assert.ok(!/currentPath/.test(appShellSource), "AppShell khong con nhan currentPath");
 });
 
 test("public partner portal serves the header logo from its static asset path", () => {
-  const logo = appShellSource.match(/<Image\b[^>]*\bsrc="\/brand\/hrpartner-logo\.png"[^>]*\/>/);
+  assert.match(appShellSource, /logoSrc:\s*"\/brand\/hrpartner-logo\.png"/);
+  assert.match(appShellSource, /unoptimized:\s*publicPortalHost/);
+  const logo = topNavShellSource.match(/<Image\b[^>]*\bsrc=\{navigation\.brand\.logoSrc\}[^>]*\/>/);
   assert.ok(logo);
-  assert.match(logo[0], /\bunoptimized=\{publicPortalHost\}/);
+  assert.match(logo[0], /\bunoptimized=\{navigation\.brand\.unoptimized\}/);
 });
 
 test("app-shell.tsx: actor prop là NavActorProjection tối thiểu, không nhận auth_subject/email", () => {
@@ -113,7 +140,8 @@ test("app-shell.tsx: re-export ThemeSelector hiện có (không phá W05 R1)", (
 });
 
 test("theme selector chỉ nằm ở desktop header trong breakpoint lg trở lên", () => {
-  assert.match(appShellSource, /<div className="hidden lg:block">\s*<ThemeSelector \/>\s*<\/div>/);
+  assert.match(topNavShellSource, /<div className="hidden lg:block">\{themeSelector\}<\/div>/);
+  assert.match(appShellSource, /themeSelector=\{<ThemeSelector \/>\}/);
   assert.equal((appShellSource.match(/<ThemeSelector/g) ?? []).length, 1);
   assert.match(appShellSource, /<UserSessionControl \/>/);
 });
@@ -210,7 +238,8 @@ test("desktop-nav nhận các entry đã filter từ AppShell, không tự quy�
 
 test("desktop nav client boundary only receives serializable fields; icons stay local", () => {
   assert.match(appShellSource, /const desktopMenuItems = projectNavMenuEntries\(desktopItems,\s*actor\)/);
-  assert.match(appShellSource, /<DesktopNav items=\{desktopMenuItems\} \/>/);
+  assert.match(appShellSource, /desktopItems:\s*desktopMenuItems/);
+  assert.match(topNavShellSource, /<DesktopNav items=\{navigation\.desktopItems\} \/>/);
   assert.doesNotMatch(desktopNavSource, /\bNavEntry\b/, "client nav must not accept registry entries with component icons");
   assert.ok(desktopNavSource.includes('"project-operations": Building2'));
   assert.ok(desktopNavSource.includes('"direct-entry": ClipboardList'));
@@ -253,7 +282,7 @@ test("app-shell.tsx: gates partner nav entries by DIRECT_ENTRY_API_ENABLED and l
   assert.match(appShellSource, /"partner-finance"/);
   assert.match(appShellSource, /"partner-profile"/);
   assert.match(appShellSource, /resolvePublicPortalUrl\("\/viec-lam",\s*\{\s*publicPortalHost,?\s*\}\)/);
-  assert.match(appShellSource, /actor\?\.partner_account/);
+  assert.match(surfaceScopeSource, /actor\?\.partner_account/);
 });
 
 test("Vendor DesktopNav & MobileNav promote top-level items in exact order without Công việc của tôi group", async () => {
@@ -388,7 +417,7 @@ test("header controls use FileText for Đơn ứng tuyển, Bell quick link for 
   );
   assert.match(
     appShellSource,
-    /!publicPortalHost && !actor\?\.worker_account && canViewBulletins/,
+    /biInternalSurface && !\(publicPortalHost \|\| actor\?\.worker_account\) && canViewBulletins/,
   );
   assert.match(appShellSource, /href="\/bulletins"/);
   assert.match(appShellSource, /aria-label="Bản tin HRPartner"/);
@@ -396,10 +425,76 @@ test("header controls use FileText for Đơn ứng tuyển, Bell quick link for 
   assert.match(appShellSource, /data-testid="bulletins-header-link"/);
   assert.match(appShellSource, /<Bell className="h-4 w-4" aria-hidden="true" \/>/);
 
-  assert.match(appShellSource, /lg:flex-nowrap lg:gap-1 lg:px-2\.5 xl:gap-1\.5 xl:px-4 2xl:gap-2\.5 2xl:px-6/);
-  assert.match(appShellSource, /className="h-6 w-auto xl:h-7 2xl:h-9"/);
+  assert.match(topNavShellSource, /lg:flex-nowrap lg:gap-1 lg:px-2\.5 xl:gap-1\.5 xl:px-4 2xl:gap-2\.5 2xl:px-6/);
+  assert.match(topNavShellSource, /className="h-6 w-auto xl:h-7 2xl:h-9"/);
   assert.match(desktopNavSource, /ChevronDown className="h-3 w-3 shrink-0 xl:h-3\.5 xl:w-3\.5"/);
   assert.match(desktopNavSource, /xl:px-2 xl:text-\[13px\] 2xl:gap-1\.5 2xl:px-3 2xl:text-sm/);
   assert.match(userSessionSource, /max-w-\[6\.25rem\]/);
   assert.match(userSessionSource, /lg:max-w-\[7\.5rem\] lg:px-2 xl:max-w-\[10rem\]/);
+});
+
+test("AppShell surface boundary keeps surface='worker_portal' and surface='partner_portal' isolated when actor === null", () => {
+  assert.match(appShellSource, /surface\?:\s*AppShellSurface/);
+  assert.match(appShellSource, /layoutId\?:\s*BiLayoutId/);
+  assert.match(appShellSource, /resolveAppShellSurface\(/);
+  assert.match(appShellSource, /resolveEffectiveBiLayout\(/);
+  assert.match(appShellSource, /isAppShellEntryAllowedInSurface\(/);
+  assert.match(appShellSource, /resolveAppShellBrandHref\(/);
+  assert.match(appShellSource, /isBiInternalSurface\(effectiveSurface\)/);
+
+  const partnerIds = new Set([
+    "partner-public-jobs",
+    "partner-recruitment",
+    "partner-workers",
+    "partner-finance",
+    "partner-profile",
+  ]);
+  const workerIds = new Set([
+    "worker-profile",
+    "worker-history",
+    "worker-account",
+    "worker-attendance",
+  ]);
+
+  for (const dedicatedSurface of ["worker_portal", "partner_portal"]) {
+    const resolvedSurface = resolveAppShellSurface({
+      surface: dedicatedSurface,
+      publicPortalHost: false,
+      actor: null,
+    });
+    assert.equal(resolvedSurface, dedicatedSurface);
+    assert.equal(isBiInternalSurface(resolvedSurface), false);
+    assert.equal(resolveEffectiveBiLayout({ surface: resolvedSurface }), "topnav");
+    assert.equal(
+      resolveAppShellBrandHref({ surface: resolvedSurface, publicPortalHost: false, actor: null }),
+      dedicatedSurface === "worker_portal" ? "/worker/profile" : "/partner",
+    );
+
+    for (const viewport of ["desktop", "mobile"]) {
+      const entries = filterEntriesForActor({
+        viewport,
+        directEntryEnabled: true,
+        actor: null,
+        decide: (entry) =>
+          isAppShellEntryAllowedInSurface({
+            surface: resolvedSurface,
+            entryId: entry.id,
+            actor: null,
+            partnerNavEntryIds: partnerIds,
+            workerNavEntryIds: workerIds,
+          }) &&
+          decideNavEntryVisibility({
+            capabilityKey: entry.capability,
+            actor: null,
+            viewport,
+            entryVisibleInViewport: entry.visibility[viewport],
+          }),
+      });
+      assert.deepEqual(
+        entries,
+        [],
+        `${dedicatedSurface} (${viewport}) with actor=null must return 0 nav entries and never fall back to /dashboard`,
+      );
+    }
+  }
 });

@@ -9,6 +9,7 @@ const navRegistry = read("../../lib/navigation/registry.ts");
 const desktopNav = read("../app-shell/desktop-nav.tsx");
 const mobileNav = read("../app-shell/mobile-nav.tsx");
 const appShell = read("../app-shell/app-shell.tsx");
+const topNavShell = read("../app-shell/top-nav-shell.tsx");
 
 const financeGate = read("../../app/finance/_lib/finance-page-gate.tsx");
 const financeLayout = read("../../app/finance/layout.tsx");
@@ -51,7 +52,7 @@ test("Navigation & AppShell register Tài chính group with Công nợ đối t�
     /\(entry\.id !== "finance" && entry\.id !== "finance-reports"\) \|\|\s*vendorFinanceEnabled/,
   );
   assert.match(appShell, /process\.env\.DIRECT_ENTRY_API_ENABLED === "true"/);
-  assert.match(appShell, /print:hidden/);
+  assert.match(topNavShell, /print:hidden/);
 });
 
 test("/finance/** routes enforce server-side renderVendorFinancePageGate with view vs record modes and Next.js 16 async params", () => {
