@@ -10,14 +10,22 @@ import {
   AppearanceValidationError,
   FAVICON_MAX_BYTES,
   LOGO_MAX_BYTES,
+  SKIN_PACKAGE_MAX_BODY_BYTES,
+  SKIN_RASTER_MAX_BYTES,
   appearanceHttpStatusForError,
   buildAdminBrandingAssetUrl,
   containsForbiddenAuthorityKey,
   isAppearanceUuid,
+  isCanonicalThemeId,
+  isPlainRecord,
+  isValidSkinId,
   validateBrandingMutationBody,
+  validatePositiveVersion,
   validateSaveThemeSettingsBody,
+  validateSkinPackageManifest,
   type AppearanceErrorCode,
   type BrandingAssetKind,
+  type InstalledSkinPackagePublic,
   type UploadedBrandingAsset,
 } from "./contract.ts";
 import {
@@ -156,6 +164,7 @@ async function resolveVerifiedFullAdminActor(
 
 async function readBoundedJsonBody(
   request: Request,
+  maxBytes = APPEARANCE_JSON_MAX_BODY_BYTES,
 ): Promise<{ ok: true; value: unknown } | { ok: false; response: Response }> {
   const contentType =
     request.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() ?? "";
@@ -167,7 +176,7 @@ async function readBoundedJsonBody(
   if (
     contentLength !== null &&
     (!/^\d+$/.test(contentLength.trim()) ||
-      Number(contentLength.trim()) > APPEARANCE_JSON_MAX_BODY_BYTES)
+      Number(contentLength.trim()) > maxBytes)
   ) {
     return { ok: false, response: appearanceError("BODY_TOO_LARGE") };
   }
@@ -185,7 +194,7 @@ async function readBoundedJsonBody(
       const { done, value } = await reader.read();
       if (done) break;
       totalSize += value.byteLength;
-      if (totalSize > APPEARANCE_JSON_MAX_BODY_BYTES) {
+      if (totalSize > maxBytes) {
         await reader.cancel();
         return { ok: false, response: appearanceError("BODY_TOO_LARGE") };
       }
@@ -285,7 +294,8 @@ export async function handleUploadBrandingAsset(
 
   const declaredLength = request.headers.get("content-length");
   if (declaredLength !== null && /^\d+$/.test(declaredLength.trim())) {
-    if (Number(declaredLength.trim()) > LOGO_MAX_BYTES + MULTIPART_OVERHEAD_BYTES) {
+    const maxMultipartBase = Math.max(LOGO_MAX_BYTES, SKIN_RASTER_MAX_BYTES);
+    if (Number(declaredLength.trim()) > maxMultipartBase + MULTIPART_OVERHEAD_BYTES) {
       return appearanceError("BRANDING_ASSET_TOO_LARGE");
     }
   }
@@ -315,7 +325,7 @@ export async function handleUploadBrandingAsset(
     return appearanceError("BRANDING_ASSET_INVALID");
   }
   const rawKind = kindValues[0].trim();
-  if (rawKind !== "logo" && rawKind !== "favicon") {
+  if (rawKind !== "logo" && rawKind !== "favicon" && rawKind !== "skin_raster") {
     return appearanceError("BRANDING_ASSET_INVALID");
   }
   const kind: BrandingAssetKind = rawKind;
@@ -333,7 +343,12 @@ export async function handleUploadBrandingAsset(
   }
 
   const fileBlob = fileEntry as File;
-  const maxAllowedBytes = kind === "logo" ? LOGO_MAX_BYTES : FAVICON_MAX_BYTES;
+  const maxAllowedBytes =
+    kind === "favicon"
+      ? FAVICON_MAX_BYTES
+      : kind === "skin_raster"
+        ? SKIN_RASTER_MAX_BYTES
+        : LOGO_MAX_BYTES;
   if (typeof fileBlob.size === "number" && fileBlob.size > maxAllowedBytes) {
     return appearanceError("BRANDING_ASSET_TOO_LARGE");
   }
@@ -472,6 +487,7 @@ export async function handleMutateAdminTheme(
     const result = await dependencies.repository.saveThemeSettings({
       actorUserId: adminOutcome.actor.app_user_id,
       expectedVersion: parsed.expected_version,
+      layoutId: parsed.layout_id,
       defaultThemeId: parsed.default_theme_id,
       enabledThemeIds: parsed.enabled_theme_ids,
       allowUserThemeOverride: parsed.allow_user_theme_override,
@@ -615,4 +631,208 @@ export async function handleGetPublicBrandingAsset(
   } catch (error) {
     return errorResponseFromCaught(error);
   }
+}
+
+// -----------------------------------------------------------------------------
+// 7. POST /api/admin/settings/appearance/skins (?validateOnly=true | install)
+// -----------------------------------------------------------------------------
+export async function handleInstallSkinPackage(
+  request: Request,
+  dependencies: AppearanceApiDependencies,
+): Promise<Response> {
+  if (!isSameOriginAuthRequest(request)) {
+    return appearanceError("CSRF_REJECTED");
+  }
+  if (hasDisallowedAuthorityHeaders(request)) {
+    return appearanceError("CLIENT_AUTHORITY_FIELD_FORBIDDEN");
+  }
+
+  const adminOutcome = await resolveVerifiedFullAdminActor(
+    dependencies.resolveSession,
+  );
+  if (!adminOutcome.ok) return adminOutcome.response;
+
+  let validateOnly = false;
+  try {
+    const url = new URL(request.url);
+    const rawFlag = url.searchParams.get("validateOnly");
+    if (rawFlag !== null && rawFlag !== "true" && rawFlag !== "false") {
+      return appearanceError("APPEARANCE_VALIDATION_ERROR");
+    }
+    validateOnly = rawFlag === "true";
+  } catch {
+    return appearanceError("APPEARANCE_VALIDATION_ERROR");
+  }
+
+  const bodyOutcome = await readBoundedJsonBody(
+    request,
+    SKIN_PACKAGE_MAX_BODY_BYTES,
+  );
+  if (!bodyOutcome.ok) return bodyOutcome.response;
+
+  try {
+    const validated = validateSkinPackageManifest(bodyOutcome.value);
+
+    if (validateOnly) {
+      const settingsOutcome = await dependencies.repository.getAdminSettings(
+        adminOutcome.actor.app_user_id,
+      );
+      if (!settingsOutcome.ok) {
+        return appearanceError(
+          settingsOutcome.code,
+          settingsOutcome.current_version,
+        );
+      }
+
+      if (
+        settingsOutcome.data.skins.some((item) => item.skinId === validated.id)
+      ) {
+        return appearanceError("SKIN_PACKAGE_ID_CONFLICT");
+      }
+
+      let backgroundUrl: string | null = null;
+      if (validated.backgroundAssetId !== null) {
+        const assetOutcome =
+          await dependencies.repository.getAdminBrandingAsset(
+            adminOutcome.actor.app_user_id,
+            validated.backgroundAssetId,
+          );
+        if (!assetOutcome.ok) {
+          return appearanceError(
+            assetOutcome.code,
+            assetOutcome.current_version,
+          );
+        }
+        if (!assetOutcome.data) {
+          return appearanceError("BRANDING_ASSET_NOT_FOUND");
+        }
+        if (assetOutcome.data.kind !== "skin_raster") {
+          return appearanceError("BRANDING_ASSET_INVALID");
+        }
+        backgroundUrl = buildAdminBrandingAssetUrl(
+          assetOutcome.data.assetId,
+          assetOutcome.data.sha256,
+        );
+      }
+
+      const skin: InstalledSkinPackagePublic = {
+        skinId: validated.id,
+        schemaVersion: validated.schemaVersion,
+        name: validated.name,
+        supportedLayouts: validated.supportedLayouts,
+        tokens: validated.tokens,
+        backgroundAssetId: validated.backgroundAssetId,
+        backgroundUrl,
+        enabled: false,
+        createdAt: new Date().toISOString(),
+      };
+
+      return appearanceOk({ valid: true, skin }, 200);
+    }
+
+    const result = await dependencies.repository.installSkinPackage({
+      actorUserId: adminOutcome.actor.app_user_id,
+      skinId: validated.id,
+      schemaVersion: validated.schemaVersion,
+      name: validated.name,
+      supportedLayouts: validated.supportedLayouts,
+      manifestJson: validated.manifestJson,
+      backgroundAssetId: validated.backgroundAssetId,
+    });
+
+    if (!result.ok) {
+      return appearanceError(result.code, result.current_version);
+    }
+
+    await notifyAppearanceChanged(dependencies);
+    return appearanceOk(result.data, 201);
+  } catch (error) {
+    return errorResponseFromCaught(error);
+  }
+}
+
+// -----------------------------------------------------------------------------
+// 8. DELETE /api/admin/settings/appearance/skins/[skinId]
+// -----------------------------------------------------------------------------
+export async function handleDeleteSkinPackage(
+  request: Request,
+  skinId: string,
+  dependencies: AppearanceApiDependencies,
+): Promise<Response> {
+  if (!isSameOriginAuthRequest(request)) {
+    return appearanceError("CSRF_REJECTED");
+  }
+  if (hasDisallowedAuthorityHeaders(request)) {
+    return appearanceError("CLIENT_AUTHORITY_FIELD_FORBIDDEN");
+  }
+
+  const adminOutcome = await resolveVerifiedFullAdminActor(
+    dependencies.resolveSession,
+  );
+  if (!adminOutcome.ok) return adminOutcome.response;
+
+  const normalizedSkinId = typeof skinId === "string" ? skinId.trim() : "";
+  if (isCanonicalThemeId(normalizedSkinId)) {
+    return appearanceError("SKIN_PACKAGE_BUILTIN_ID_FORBIDDEN");
+  }
+  if (!isValidSkinId(normalizedSkinId)) {
+    return appearanceError("SKIN_PACKAGE_NOT_FOUND");
+  }
+
+  let expectedVersion: number | null = null;
+  try {
+    const url = new URL(request.url);
+    const rawQueryVersion = url.searchParams.get("expected_version");
+    if (rawQueryVersion !== null) {
+      if (!/^\d+$/.test(rawQueryVersion.trim())) {
+        return appearanceError("APPEARANCE_VALIDATION_ERROR");
+      }
+      expectedVersion = validatePositiveVersion(Number(rawQueryVersion.trim()));
+    }
+  } catch (error) {
+    return errorResponseFromCaught(error);
+  }
+
+  if (expectedVersion === null) {
+    const contentType =
+      request.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() ??
+      "";
+    if (contentType === "application/json" && request.body) {
+      const bodyOutcome = await readBoundedJsonBody(request);
+      if (!bodyOutcome.ok) return bodyOutcome.response;
+      if (!isPlainRecord(bodyOutcome.value)) {
+        return appearanceError("INVALID_JSON");
+      }
+      if (containsForbiddenAuthorityKey(bodyOutcome.value)) {
+        return appearanceError("CLIENT_AUTHORITY_FIELD_FORBIDDEN");
+      }
+      for (const key of Object.keys(bodyOutcome.value)) {
+        if (key !== "expected_version") {
+          return appearanceError("APPEARANCE_VALIDATION_ERROR");
+        }
+      }
+      try {
+        expectedVersion = validatePositiveVersion(
+          bodyOutcome.value.expected_version,
+        );
+      } catch (error) {
+        return errorResponseFromCaught(error);
+      }
+    } else {
+      return appearanceError("APPEARANCE_VALIDATION_ERROR");
+    }
+  }
+
+  const result = await dependencies.repository.deleteSkinPackage({
+    actorUserId: adminOutcome.actor.app_user_id,
+    expectedThemeVersion: expectedVersion,
+    skinId: normalizedSkinId,
+  });
+
+  if (!result.ok) {
+    return appearanceError(result.code, result.current_version);
+  }
+
+  await notifyAppearanceChanged(dependencies);
+  return appearanceOk(result.data, 200);
 }

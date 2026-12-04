@@ -17,16 +17,20 @@ import {
   DEFAULT_THEME_ID,
   THEMES,
   THEME_STORAGE_KEY,
-  getTheme,
+  dedupeCustomThemes,
+  getThemeFromList,
   isPortalPathname,
-  isValidThemeId,
+  isThemeCompatibleWithLayout,
+  isThemeIdValidInList,
   normalizeThemePolicy,
   resolveColor,
   resolveEffectiveThemeId,
   tokensToCssVars,
   type ColorMode,
   type ColorSlot,
+  type CustomThemeDef,
   type ThemeDef,
+  type ThemeLayoutId,
   type ThemePolicy,
 } from "./theme-registry";
 import { useMounted } from "./use-mounted";
@@ -89,65 +93,110 @@ function readRawStoredThemeId(): string | null {
   }
 }
 
-function applyThemeToDom(themeId: string, mode: ColorMode) {
-  const theme = getTheme(themeId);
-  const el = document.documentElement;
-  el.setAttribute("data-theme", theme.id);
-  el.style.colorScheme = mode;
-  const vars = tokensToCssVars(theme, mode);
-  for (const name of Object.keys(vars)) el.style.setProperty(name, vars[name]);
-}
-
 export function ThemeProvider({
   children,
   initialPolicy,
   isBiHost = false,
+  customThemes,
+  activeLayoutId,
 }: {
   children: ReactNode;
   initialPolicy?: Partial<ThemePolicy> | null;
   isBiHost?: boolean;
+  customThemes?: readonly CustomThemeDef[];
+  activeLayoutId?: ThemeLayoutId;
 }) {
   const mounted = useMounted();
   const pathname = getOptionalPathname();
   const isPortal = isPortalPathname(pathname);
   const enforceOrgPolicy = Boolean(isBiHost && !isPortal);
 
+  const dedupedCustomThemes = useMemo(
+    () => (enforceOrgPolicy ? dedupeCustomThemes(customThemes) : []),
+    [enforceOrgPolicy, customThemes],
+  );
+  const allThemes = useMemo<readonly (ThemeDef | CustomThemeDef)[]>(
+    () => (enforceOrgPolicy ? [...THEMES, ...dedupedCustomThemes] : THEMES),
+    [enforceOrgPolicy, dedupedCustomThemes],
+  );
+
   const policy = useMemo(
-    () => normalizeThemePolicy(initialPolicy),
-    [initialPolicy],
+    () => normalizeThemePolicy(initialPolicy, allThemes),
+    [initialPolicy, allThemes],
   );
   const appearancePreview = useOptionalBiAppearancePreview();
-  const previewThemeId =
-    !isPortal &&
-    appearancePreview?.isPreviewActive &&
-    isValidThemeId(appearancePreview.preview?.themeId)
-      ? appearancePreview.preview.themeId
+  const previewCustomTheme =
+    !isPortal && appearancePreview?.isPreviewActive
+      ? (appearancePreview.preview?.customTheme ?? null)
       : null;
+  const effectiveLayoutId =
+    (!isPortal && appearancePreview?.isPreviewActive
+      ? appearancePreview.preview?.layoutId
+      : undefined) ?? activeLayoutId;
+
+  const themeLookupPool = useMemo<readonly (ThemeDef | CustomThemeDef)[]>(
+    () => (previewCustomTheme ? [...allThemes, previewCustomTheme] : allThemes),
+    [allThemes, previewCustomTheme],
+  );
+
+  const rawPreviewThemeId =
+    !isPortal && appearancePreview?.isPreviewActive
+      ? (appearancePreview.preview?.themeId ?? previewCustomTheme?.id ?? null)
+      : null;
+  const previewThemeId = isThemeIdValidInList(rawPreviewThemeId, themeLookupPool)
+    ? rawPreviewThemeId
+    : null;
 
   const [selectedThemeId, setThemeId] = useState<string | null>(null);
   const baseRawId = selectedThemeId ?? (mounted ? readRawStoredThemeId() : null);
   const resolvedThemeId = mounted
-    ? resolveEffectiveThemeId(baseRawId, policy, { enforceOrgPolicy })
+    ? resolveEffectiveThemeId(baseRawId, policy, {
+        enforceOrgPolicy,
+        customThemes: dedupedCustomThemes,
+        activeLayoutId: effectiveLayoutId,
+      })
     : enforceOrgPolicy
-      ? resolveEffectiveThemeId(null, policy, { enforceOrgPolicy: true })
+      ? resolveEffectiveThemeId(null, policy, {
+          enforceOrgPolicy: true,
+          customThemes: dedupedCustomThemes,
+          activeLayoutId: effectiveLayoutId,
+        })
       : DEFAULT_THEME_ID;
   const themeId = previewThemeId ?? resolvedThemeId;
 
   const mode = useSyncExternalStore<ColorMode>(subscribeToMode, currentMode, () => "light");
 
+  const applyThemeToDom = useCallback(
+    (id: string, mode: ColorMode) => {
+      const theme = getThemeFromList(id, themeLookupPool);
+      const el = document.documentElement;
+      el.setAttribute("data-theme", theme.id);
+      el.style.colorScheme = mode;
+      const vars = tokensToCssVars(theme, mode);
+      for (const name of Object.keys(vars)) el.style.setProperty(name, vars[name]);
+    },
+    [themeLookupPool],
+  );
+
   useEffect(() => {
     if (mounted) applyThemeToDom(themeId, mode);
-  }, [mounted, themeId, mode]);
+  }, [mounted, themeId, mode, applyThemeToDom]);
 
   const setTheme = useCallback(
     (id: string) => {
+      if (!isThemeIdValidInList(id, allThemes)) {
+        return;
+      }
+      const candidate = allThemes.find((t) => t.id === id);
       if (
         enforceOrgPolicy &&
-        (!policy.allowUserThemeOverride || !policy.enabledThemeIds.includes(id))
+        (!policy.allowUserThemeOverride ||
+          !policy.enabledThemeIds.includes(id) ||
+          !isThemeCompatibleWithLayout(candidate, effectiveLayoutId))
       ) {
         return;
       }
-      const theme = getTheme(id);
+      const theme = getThemeFromList(id, allThemes);
       setThemeId(theme.id);
       try {
         window.localStorage.setItem(THEME_STORAGE_KEY, theme.id);
@@ -155,20 +204,24 @@ export function ThemeProvider({
         /* storage không khả dụng -> vẫn áp dụng trong session */
       }
     },
-    [enforceOrgPolicy, policy],
+    [allThemes, effectiveLayoutId, enforceOrgPolicy, policy],
   );
 
   const enabledThemes = useMemo(
     () =>
       enforceOrgPolicy
-        ? THEMES.filter((t) => policy.enabledThemeIds.includes(t.id))
+        ? allThemes.filter(
+            (t) =>
+              policy.enabledThemeIds.includes(t.id) &&
+              isThemeCompatibleWithLayout(t, effectiveLayoutId),
+          )
         : THEMES,
-    [enforceOrgPolicy, policy],
+    [allThemes, effectiveLayoutId, enforceOrgPolicy, policy],
   );
   const canUserSelectTheme = !enforceOrgPolicy || policy.allowUserThemeOverride;
 
   const value = useMemo<ThemeContextValue>(() => {
-    const theme = getTheme(themeId);
+    const theme = getThemeFromList(themeId, themeLookupPool);
     return {
       themeId,
       theme,
@@ -181,7 +234,7 @@ export function ThemeProvider({
       allowUserThemeOverride: policy.allowUserThemeOverride,
       canUserSelectTheme,
     };
-  }, [themeId, mode, setTheme, policy, enabledThemes, canUserSelectTheme]);
+  }, [themeId, themeLookupPool, mode, setTheme, policy, enabledThemes, canUserSelectTheme]);
 
   return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;
 }

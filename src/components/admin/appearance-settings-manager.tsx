@@ -3,14 +3,21 @@
 import { useCallback, useEffect, useId, useMemo, useState, type ChangeEvent } from "react";
 import { useRouter } from "next/navigation";
 import {
+  AlertTriangle,
   Check,
+  Copy,
   Eye,
+  FileCode2,
   History,
   Image as ImageIcon,
   Palette,
+  PanelLeft,
+  PanelTop,
   RefreshCw,
   RotateCcw,
+  ShieldCheck,
   Sparkles,
+  Trash2,
   Upload,
 } from "lucide-react";
 
@@ -31,16 +38,29 @@ import {
   DEFAULT_BI_APP_TITLE,
   DEFAULT_BI_BRAND_NAME,
   DEFAULT_BI_FAVICON_SRC,
+  DEFAULT_BI_LAYOUT_ID,
   DEFAULT_BI_LOGO_SRC,
   FAVICON_MAX_BYTES,
   LOGO_MAX_BYTES,
+  REGISTERED_BI_LAYOUT_IDS,
+  SKIN_RASTER_MAX_BYTES,
   type AdminAppearanceSettingsPayload,
+  type BiLayoutId,
   type BrandingAssetKind,
-  type CanonicalThemeId,
+  type InstalledSkinPackagePublic,
   type UploadedBrandingAsset,
 } from "@/lib/appearance/contract";
+import {
+  AppearanceValidationError,
+  validateSkinPackageManifest,
+} from "@/lib/appearance/skin-package-contract";
 import { useOptionalTheme } from "@/lib/theme/theme-provider";
-import { DEFAULT_THEME_ID, THEMES } from "@/lib/theme/theme-registry";
+import {
+  DEFAULT_THEME_ID,
+  THEMES,
+  type CustomThemeDef,
+  type ThemeTokens,
+} from "@/lib/theme/theme-registry";
 import { cn } from "@/lib/utils";
 
 type LoadState =
@@ -70,11 +90,96 @@ type ApiEnvelope<T> = {
   current_version?: number;
 };
 
+type ThemeOptionItem = {
+  id: string;
+  name: string;
+  isCustom: boolean;
+  supportedLayouts: readonly BiLayoutId[];
+  light: ThemeTokens;
+  dark: ThemeTokens;
+};
+
+type ValidateSkinResponseData = {
+  valid: boolean;
+  skin: InstalledSkinPackagePublic;
+};
+
+const LAYOUT_METADATA: Record<
+  BiLayoutId,
+  { label: string; description: string }
+> = {
+  topnav: {
+    label: "Menu ngang",
+    description: "Thanh điều hướng ngang trên đầu trang (mặc định).",
+  },
+  sidebar: {
+    label: "Thanh bên",
+    description: "Thanh điều hướng dọc cố định bên trái.",
+  },
+};
+
+const SAMPLE_SKIN_JSON = `{
+  "schemaVersion": 1,
+  "id": "tet-2027",
+  "name": "Tết Thịnh Vượng",
+  "supportedLayouts": ["topnav", "sidebar"],
+  "tokens": {
+    "light": {
+      "bg": "#FFF5EC",
+      "fg": "#1F1209",
+      "surface": "#FFFFFF",
+      "muted": "#6B4C35",
+      "border": "#F0D9C8",
+      "primary": "#B91C1C",
+      "secondary": "#92400E",
+      "accent": "#D97706",
+      "ring": "#B91C1C",
+      "tooltip": "#FFFFFF",
+      "onPrimary": "#FFFFFF",
+      "chart": [
+        "#B91C1C",
+        "#D97706",
+        "#059669",
+        "#0369A1",
+        "#7C3AED",
+        "#BE185D",
+        "#475569",
+        "#65A30D"
+      ]
+    },
+    "dark": {
+      "bg": "#160C08",
+      "fg": "#F8EDE3",
+      "surface": "#23140E",
+      "muted": "#D1B39E",
+      "border": "#40261B",
+      "primary": "#F87171",
+      "secondary": "#FBBF24",
+      "accent": "#FB923C",
+      "ring": "#F87171",
+      "tooltip": "#23140E",
+      "onPrimary": "#160C08",
+      "chart": [
+        "#F87171",
+        "#FBBF24",
+        "#34D399",
+        "#38BDF8",
+        "#A78BFA",
+        "#F472B6",
+        "#94A3B8",
+        "#A3E635"
+      ]
+    }
+  }
+}`;
+
 const APPEARANCE_ERROR_MESSAGES: Readonly<Record<string, string>> = {
   UNAUTHENTICATED: "Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.",
   ACTOR_NOT_AVAILABLE: "Tài khoản không khả dụng hoặc chưa được cấp quyền truy cập.",
   FORBIDDEN: "Chỉ Quản trị viên toàn quyền (Full Admin) mới được phép cấu hình giao diện & thương hiệu.",
   CSRF_REJECTED: "Yêu cầu bị từ chối do kiểm tra bảo mật phiên. Vui lòng tải lại trang.",
+  INVALID_JSON: "Nội dung JSON không đúng cú pháp.",
+  BODY_TOO_LARGE: "Kích thước dữ liệu JSON vượt quá giới hạn cho phép.",
   APPEARANCE_VALIDATION_ERROR: "Dữ liệu cấu hình chưa hợp lệ. Vui lòng kiểm tra lại các trường nhập.",
   BRANDING_ASSET_INVALID: "Tệp ảnh không hợp lệ hoặc vượt quá kích thước/định dạng cho phép.",
   BRANDING_ASSET_TOO_LARGE: "Dung lượng tệp vượt quá giới hạn cho phép.",
@@ -83,10 +188,29 @@ const APPEARANCE_ERROR_MESSAGES: Readonly<Record<string, string>> = {
   ORG_BRANDING_VERSION_CONFLICT:
     "Cấu hình thương hiệu đã được cập nhật bởi phiên làm việc khác. Vui lòng tải lại cấu hình mới nhất.",
   ORG_THEME_VERSION_CONFLICT:
-    "Cấu hình bộ màu đã được cập nhật bởi phiên làm việc khác. Vui lòng tải lại cấu hình mới nhất.",
+    "Cấu hình bố cục & bộ màu đã được cập nhật bởi phiên làm việc khác. Vui lòng tải lại cấu hình mới nhất.",
   BRANDING_STORAGE_UNAVAILABLE: "Kho lưu trữ tệp nhận diện tạm thời không khả dụng. Vui lòng thử lại sau.",
   APPEARANCE_UNAVAILABLE: "Dịch vụ cấu hình giao diện tạm thời gián đoạn. Vui lòng thử lại sau.",
+  SKIN_PACKAGE_SCHEMA_INVALID: "Cấu trúc gói skin JSON không hợp lệ.",
+  SKIN_PACKAGE_BUILTIN_ID_FORBIDDEN: "ID gói skin không được trùng với 6 bộ màu dựng sẵn.",
+  SKIN_PACKAGE_ID_CONFLICT: "ID gói skin đã tồn tại trong hệ thống.",
+  SKIN_PACKAGE_CONTRAST_TOO_LOW: "Độ tương phản màu sắc của gói skin chưa đạt chuẩn WCAG AA (>= 4.5).",
+  SKIN_PACKAGE_UNSUPPORTED_LAYOUT: "Danh sách bố cục hỗ trợ (supportedLayouts) trong gói skin không hợp lệ.",
+  SKIN_LAYOUT_INCOMPATIBLE: "Bộ màu mặc định BI không tương thích với bố cục Web BI đang chọn.",
+  SKIN_PACKAGE_NOT_FOUND: "Không tìm thấy gói skin cần thao tác.",
+  SKIN_PACKAGE_IN_USE: "Không thể gỡ gói skin đang được chọn làm mặc định BI. Hãy đổi mặc định trước.",
 };
+
+function skinToCustomThemeDef(skin: InstalledSkinPackagePublic): CustomThemeDef {
+  return {
+    id: skin.skinId,
+    name: skin.name,
+    light: skin.tokens.light,
+    dark: skin.tokens.dark,
+    supportedLayouts: skin.supportedLayouts,
+    isCustom: true,
+  };
+}
 
 function resolveErrorMessage(payload: ApiEnvelope<unknown> | null, fallback: string): string {
   const code = typeof payload?.code === "string" ? payload.code : null;
@@ -126,8 +250,13 @@ function clearPreviewSection(
 ): void {
   if (!previewContext?.preview) return;
   if (section === "branding") {
-    if (previewContext.preview.themeId) {
-      previewContext.setPreview({ themeId: previewContext.preview.themeId });
+    const { themeId, layoutId, customTheme } = previewContext.preview;
+    if (themeId || layoutId || customTheme) {
+      previewContext.setPreview({
+        ...(themeId ? { themeId } : {}),
+        ...(layoutId ? { layoutId } : {}),
+        ...(customTheme ? { customTheme } : {}),
+      });
     } else {
       previewContext.clearPreview();
     }
@@ -160,6 +289,9 @@ export function AppearanceSettingsManager() {
   const logoInputId = useId();
   const faviconInputId = useId();
   const allowOverrideId = useId();
+  const skinFileInputId = useId();
+  const skinRasterInputId = useId();
+  const skinJsonTextareaId = useId();
 
   const [loadState, setLoadState] = useState<LoadState>({ kind: "loading" });
   const [reloadToken, setReloadToken] = useState(0);
@@ -180,19 +312,29 @@ export function AppearanceSettingsManager() {
   const [brandingError, setBrandingError] = useState<string | null>(null);
   const [brandingConflict, setBrandingConflict] = useState<ConflictState | null>(null);
 
-  // Card 2 — Theme draft state
-  const [draftEnabledThemeIds, setDraftEnabledThemeIds] = useState<CanonicalThemeId[]>(
-    () => THEMES.map((t) => t.id as CanonicalThemeId),
+  // Card 2 — Layout & Theme draft state
+  const [draftLayoutId, setDraftLayoutId] = useState<BiLayoutId>(DEFAULT_BI_LAYOUT_ID);
+  const [draftEnabledThemeIds, setDraftEnabledThemeIds] = useState<string[]>(
+    () => THEMES.map((t) => t.id),
   );
-  const [draftDefaultThemeId, setDraftDefaultThemeId] = useState<CanonicalThemeId>(
-    DEFAULT_THEME_ID as CanonicalThemeId,
-  );
+  const [draftDefaultThemeId, setDraftDefaultThemeId] = useState<string>(DEFAULT_THEME_ID);
   const [draftAllowUserOverride, setDraftAllowUserOverride] = useState(true);
   const [savingTheme, setSavingTheme] = useState(false);
   const [reloadingSection, setReloadingSection] = useState<"branding" | "theme" | null>(null);
   const [themeError, setThemeError] = useState<string | null>(null);
   const [themeHint, setThemeHint] = useState<string | null>(null);
   const [themeConflict, setThemeConflict] = useState<ConflictState | null>(null);
+
+  // Card 3 — Skin package install & management state
+  const [skinJsonText, setSkinJsonText] = useState("");
+  const [validatingSkin, setValidatingSkin] = useState(false);
+  const [installingSkin, setInstallingSkin] = useState(false);
+  const [deletingSkinId, setDeletingSkinId] = useState<string | null>(null);
+  const [uploadingSkinRaster, setUploadingSkinRaster] = useState(false);
+  const [uploadedSkinRaster, setUploadedSkinRaster] = useState<UploadedBrandingAsset | null>(null);
+  const [skinError, setSkinError] = useState<string | null>(null);
+  const [skinValidationResult, setSkinValidationResult] =
+    useState<InstalledSkinPackagePublic | null>(null);
 
   const syncBrandingDraftFromPayload = useCallback((payload: AdminAppearanceSettingsPayload) => {
     setDraftBrandName(payload.branding.brandName);
@@ -208,14 +350,16 @@ export function AppearanceSettingsManager() {
   }, []);
 
   const syncThemeDraftFromPayload = useCallback((payload: AdminAppearanceSettingsPayload) => {
-    const enabled = payload.theme.enabledThemeIds.filter((id): id is CanonicalThemeId =>
-      THEMES.some((theme) => theme.id === id),
-    );
-    const safeEnabled =
-      enabled.length > 0 ? enabled : ([DEFAULT_THEME_ID] as CanonicalThemeId[]);
-    const safeDefault = safeEnabled.includes(payload.theme.defaultThemeId as CanonicalThemeId)
-      ? (payload.theme.defaultThemeId as CanonicalThemeId)
+    const validIds = new Set<string>([
+      ...THEMES.map((theme) => theme.id),
+      ...payload.skins.map((skin) => skin.skinId),
+    ]);
+    const enabled = payload.theme.enabledThemeIds.filter((id) => validIds.has(id));
+    const safeEnabled = enabled.length > 0 ? enabled : [DEFAULT_THEME_ID];
+    const safeDefault = safeEnabled.includes(payload.theme.defaultThemeId)
+      ? payload.theme.defaultThemeId
       : safeEnabled[0];
+    setDraftLayoutId(payload.theme.layoutId ?? DEFAULT_BI_LAYOUT_ID);
     setDraftEnabledThemeIds(safeEnabled);
     setDraftDefaultThemeId(safeDefault);
     setDraftAllowUserOverride(payload.theme.allowUserThemeOverride);
@@ -328,6 +472,7 @@ export function AppearanceSettingsManager() {
                   data: {
                     ...prev.data,
                     theme: latest.theme,
+                    skins: latest.skins,
                   },
                 }
               : { kind: "ready", data: latest },
@@ -430,6 +575,10 @@ export function AppearanceSettingsManager() {
     const appTitle = draftAppTitle.trim() || DEFAULT_BI_APP_TITLE;
     previewContext.setPreview({
       ...(previewContext.preview?.themeId ? { themeId: previewContext.preview.themeId } : {}),
+      ...(previewContext.preview?.layoutId ? { layoutId: previewContext.preview.layoutId } : {}),
+      ...(previewContext.preview?.customTheme
+        ? { customTheme: previewContext.preview.customTheme }
+        : {}),
       brandName,
       appTitle,
       logoUrl: draftLogoUrl || DEFAULT_BI_LOGO_SRC,
@@ -570,14 +719,60 @@ export function AppearanceSettingsManager() {
     [loadState, submitBrandingMutation],
   );
 
+  const installedSkins = useMemo(
+    () => (loadState.kind === "ready" ? loadState.data.skins : []),
+    [loadState],
+  );
+
+  const allAvailableThemes = useMemo<ThemeOptionItem[]>(() => {
+    const builtIns: ThemeOptionItem[] = THEMES.map((t) => ({
+      id: t.id,
+      name: t.name,
+      isCustom: false,
+      supportedLayouts: REGISTERED_BI_LAYOUT_IDS,
+      light: t.light,
+      dark: t.dark,
+    }));
+    const customs: ThemeOptionItem[] = installedSkins.map((s) => ({
+      id: s.skinId,
+      name: s.name,
+      isCustom: true,
+      supportedLayouts: s.supportedLayouts,
+      light: s.tokens.light,
+      dark: s.tokens.dark,
+    }));
+    return [...builtIns, ...customs];
+  }, [installedSkins]);
+
+  const orderedAvailableThemeIds = useMemo(
+    () => allAvailableThemes.map((t) => t.id),
+    [allAvailableThemes],
+  );
+
+  const selectedDefaultThemeOption = useMemo(
+    () => allAvailableThemes.find((t) => t.id === draftDefaultThemeId) ?? null,
+    [allAvailableThemes, draftDefaultThemeId],
+  );
+
+  const isDefaultLayoutCompatible = useMemo(() => {
+    if (!selectedDefaultThemeOption) return false;
+    return selectedDefaultThemeOption.supportedLayouts.includes(draftLayoutId);
+  }, [draftLayoutId, selectedDefaultThemeOption]);
+
+  const handleSelectLayout = useCallback((layoutId: BiLayoutId) => {
+    setThemeError(null);
+    setThemeHint(null);
+    setDraftLayoutId(layoutId);
+  }, []);
+
   const handleToggleThemeEnabled = useCallback(
-    (themeId: CanonicalThemeId) => {
+    (themeId: string) => {
       setThemeError(null);
       setThemeHint(null);
       setDraftEnabledThemeIds((prev) => {
         const isEnabled = prev.includes(themeId);
         if (!isEnabled) {
-          return THEMES.map((t) => t.id as CanonicalThemeId).filter(
+          return orderedAvailableThemeIds.filter(
             (id) => id === themeId || prev.includes(id),
           );
         }
@@ -592,34 +787,54 @@ export function AppearanceSettingsManager() {
         return prev.filter((id) => id !== themeId);
       });
     },
-    [draftDefaultThemeId],
+    [draftDefaultThemeId, orderedAvailableThemeIds],
   );
 
-  const handleSelectDefaultTheme = useCallback((themeId: CanonicalThemeId) => {
-    setThemeError(null);
-    setThemeHint(null);
-    setDraftDefaultThemeId(themeId);
-    setDraftEnabledThemeIds((prev) =>
-      prev.includes(themeId)
-        ? prev
-        : THEMES.map((t) => t.id as CanonicalThemeId).filter(
-            (id) => id === themeId || prev.includes(id),
-          ),
-    );
-  }, []);
+  const handleSelectDefaultTheme = useCallback(
+    (themeId: string) => {
+      setThemeError(null);
+      setThemeHint(null);
+      setDraftDefaultThemeId(themeId);
+      setDraftEnabledThemeIds((prev) =>
+        prev.includes(themeId)
+          ? prev
+          : orderedAvailableThemeIds.filter((id) => id === themeId || prev.includes(id)),
+      );
+    },
+    [orderedAvailableThemeIds],
+  );
 
   const handlePreviewTheme = useCallback(() => {
     if (!previewContext) return;
+    const selectedOption = allAvailableThemes.find((t) => t.id === draftDefaultThemeId);
+    const customTheme: CustomThemeDef | undefined = selectedOption?.isCustom
+      ? {
+          id: selectedOption.id,
+          name: selectedOption.name,
+          light: selectedOption.light,
+          dark: selectedOption.dark,
+          supportedLayouts: [...selectedOption.supportedLayouts],
+          isCustom: true,
+        }
+      : undefined;
+
+    const { brandName, appTitle, logoUrl, faviconUrl } = previewContext.preview ?? {};
     previewContext.setPreview({
-      ...(previewContext.preview ?? {}),
+      ...(brandName ? { brandName } : {}),
+      ...(appTitle ? { appTitle } : {}),
+      ...(logoUrl ? { logoUrl } : {}),
+      ...(faviconUrl ? { faviconUrl } : {}),
+      layoutId: draftLayoutId,
       themeId: draftDefaultThemeId,
+      ...(customTheme ? { customTheme } : {}),
     });
-    const themeLabel = THEMES.find((t) => t.id === draftDefaultThemeId)?.name ?? draftDefaultThemeId;
+    const themeLabel = selectedOption?.name ?? draftDefaultThemeId;
+    const layoutLabel = LAYOUT_METADATA[draftLayoutId].label;
     notify.info({
-      title: `Đang xem trước bộ màu "${themeLabel}"`,
+      title: `Đang xem trước "${themeLabel}" · ${layoutLabel}`,
       description: "Chỉ áp dụng trong phiên làm việc này, chưa lưu vào hệ thống hoặc trình duyệt.",
     });
-  }, [draftDefaultThemeId, notify, previewContext]);
+  }, [allAvailableThemes, draftDefaultThemeId, draftLayoutId, notify, previewContext]);
 
   const handleApplyTheme = useCallback(async () => {
     if (loadState.kind !== "ready") return;
@@ -629,6 +844,12 @@ export function AppearanceSettingsManager() {
     }
     if (!draftEnabledThemeIds.includes(draftDefaultThemeId)) {
       setThemeError("Bộ màu mặc định BI phải nằm trong danh sách bộ màu được bật.");
+      return;
+    }
+    if (!isDefaultLayoutCompatible) {
+      setThemeError(
+        `Bộ màu mặc định "${selectedDefaultThemeOption?.name ?? draftDefaultThemeId}" không hỗ trợ bố cục ${LAYOUT_METADATA[draftLayoutId].label}. Vui lòng chọn bộ màu hoặc bố cục tương thích.`,
+      );
       return;
     }
 
@@ -643,6 +864,7 @@ export function AppearanceSettingsManager() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           expected_version: loadState.data.theme.version,
+          layout_id: draftLayoutId,
           default_theme_id: draftDefaultThemeId,
           enabled_theme_ids: draftEnabledThemeIds,
           allow_user_theme_override: draftAllowUserOverride,
@@ -654,7 +876,7 @@ export function AppearanceSettingsManager() {
         setThemeConflict({
           message: resolveErrorMessage(
             json,
-            "Cấu hình bộ màu đã được thay đổi ở nơi khác.",
+            "Cấu hình bố cục & bộ màu đã được thay đổi ở nơi khác.",
           ),
           currentVersion: typeof json?.current_version === "number" ? json.current_version : null,
         });
@@ -662,7 +884,7 @@ export function AppearanceSettingsManager() {
       }
 
       if (!res.ok || json?.ok !== true || !json.data) {
-        setThemeError(resolveErrorMessage(json, "Không thể lưu cấu hình bộ màu mặc định."));
+        setThemeError(resolveErrorMessage(json, "Không thể lưu cấu hình bố cục & bộ màu mặc định."));
         return;
       }
 
@@ -675,15 +897,16 @@ export function AppearanceSettingsManager() {
               data: {
                 ...prev.data,
                 theme: updated.theme,
+                skins: updated.skins,
               },
             }
           : { kind: "ready", data: updated },
       );
       clearPreviewSection(previewContext, "theme");
       router.refresh();
-      notify.success({ title: "Đã áp dụng cấu hình bộ màu mặc định Web BI" });
+      notify.success({ title: "Đã áp dụng cấu hình bố cục & bộ màu Web BI" });
     } catch {
-      setThemeError("Không thể kết nối máy chủ khi lưu cấu hình bộ màu.");
+      setThemeError("Không thể kết nối máy chủ khi lưu cấu hình giao diện.");
     } finally {
       setSavingTheme(false);
     }
@@ -691,18 +914,324 @@ export function AppearanceSettingsManager() {
     draftAllowUserOverride,
     draftDefaultThemeId,
     draftEnabledThemeIds,
+    draftLayoutId,
+    isDefaultLayoutCompatible,
     loadState,
     notify,
     previewContext,
     router,
+    selectedDefaultThemeOption,
     syncThemeDraftFromPayload,
   ]);
+
+  const parseSkinJsonForSubmission = useCallback((): unknown | null => {
+    const trimmed = skinJsonText.trim();
+    if (!trimmed) {
+      setSkinError("Vui lòng nhập hoặc tải lên tệp JSON gói skin.");
+      return null;
+    }
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(trimmed);
+    } catch (err) {
+      const detail = err instanceof Error ? err.message : "Cú pháp JSON không hợp lệ.";
+      setSkinError(`JSON không đúng cú pháp: ${detail}`);
+      return null;
+    }
+    try {
+      validateSkinPackageManifest(parsed);
+      return parsed;
+    } catch (err) {
+      if (err instanceof AppearanceValidationError) {
+        const baseMsg = APPEARANCE_ERROR_MESSAGES[err.code] ?? err.code;
+        const detail = err.message && err.message !== err.code ? ` (${err.message})` : "";
+        setSkinError(`${baseMsg}${detail}`);
+      } else {
+        setSkinError("Gói skin JSON không hợp lệ.");
+      }
+      return null;
+    }
+  }, [skinJsonText]);
+
+  const handleSkinFileUpload = useCallback(
+    async (event: ChangeEvent<HTMLInputElement>) => {
+      const file = event.target.files?.[0];
+      event.target.value = "";
+      if (!file) return;
+      setSkinError(null);
+      setSkinValidationResult(null);
+      try {
+        const text = await file.text();
+        setSkinJsonText(text);
+        notify.info({
+          title: `Đã nạp tệp "${file.name}"`,
+          description: 'Nhấn "Kiểm tra & Xem trước gói skin" để xác thực.',
+        });
+      } catch {
+        setSkinError("Không thể đọc nội dung tệp JSON đã chọn.");
+      }
+    },
+    [notify],
+  );
+
+  const handleUploadSkinRaster = useCallback(
+    async (event: ChangeEvent<HTMLInputElement>) => {
+      const file = event.target.files?.[0];
+      event.target.value = "";
+      if (!file) return;
+
+      setSkinError(null);
+      if (file.size > SKIN_RASTER_MAX_BYTES) {
+        setSkinError(
+          `Ảnh nền gói skin vượt quá dung lượng tối đa (${formatByteSize(SKIN_RASTER_MAX_BYTES)}).`,
+        );
+        return;
+      }
+
+      setUploadingSkinRaster(true);
+      try {
+        const formData = new FormData();
+        formData.set("kind", "skin_raster");
+        formData.set("file", file);
+
+        const res = await fetch("/api/admin/settings/appearance/assets", {
+          method: "POST",
+          credentials: "same-origin",
+          body: formData,
+        });
+        const body = (await res.json().catch(() => null)) as ApiEnvelope<UploadedBrandingAsset> | null;
+        if (!res.ok || body?.ok !== true || !body.data) {
+          setSkinError(resolveErrorMessage(body, "Tải lên ảnh nền gói skin thất bại."));
+          return;
+        }
+        setUploadedSkinRaster(body.data);
+        notify.success({
+          title: "Đã tải lên ảnh nền gói skin",
+          description: "Có thể gắn backgroundAssetId vào JSON gói skin trước khi cài đặt.",
+        });
+      } catch {
+        setSkinError("Mất kết nối khi tải lên ảnh nền gói skin.");
+      } finally {
+        setUploadingSkinRaster(false);
+      }
+    },
+    [notify],
+  );
+
+  const handleInjectRasterAssetId = useCallback(() => {
+    if (!uploadedSkinRaster) return;
+    setSkinError(null);
+    const trimmed = skinJsonText.trim();
+    try {
+      const baseObj = trimmed ? JSON.parse(trimmed) : JSON.parse(SAMPLE_SKIN_JSON);
+      if (typeof baseObj !== "object" || baseObj === null || Array.isArray(baseObj)) {
+        setSkinError("JSON hiện tại phải là một object để gắn assets.backgroundAssetId.");
+        return;
+      }
+      const record = baseObj as Record<string, unknown>;
+      const existingAssets =
+        typeof record.assets === "object" &&
+        record.assets !== null &&
+        !Array.isArray(record.assets)
+          ? (record.assets as Record<string, unknown>)
+          : {};
+      const nextManifest = {
+        ...record,
+        assets: {
+          ...existingAssets,
+          backgroundAssetId: uploadedSkinRaster.assetId,
+        },
+      };
+      setSkinJsonText(JSON.stringify(nextManifest, null, 2));
+      setSkinValidationResult(null);
+      notify.info({ title: "Đã chèn backgroundAssetId vào JSON gói skin" });
+    } catch {
+      setSkinError("Không thể chèn backgroundAssetId vì JSON hiện tại chưa đúng cú pháp.");
+    }
+  }, [notify, skinJsonText, uploadedSkinRaster]);
+
+  const handleCopyRasterAssetId = useCallback(async () => {
+    if (!uploadedSkinRaster) return;
+    try {
+      await navigator.clipboard?.writeText(uploadedSkinRaster.assetId);
+      notify.info({ title: "Đã sao chép backgroundAssetId" });
+    } catch {
+      notify.info({ title: `ID ảnh nền: ${uploadedSkinRaster.assetId}` });
+    }
+  }, [notify, uploadedSkinRaster]);
+
+  const activateSkinPreview = useCallback(
+    (skin: InstalledSkinPackagePublic) => {
+      if (!previewContext) return;
+      const previewLayoutId = skin.supportedLayouts.includes(draftLayoutId)
+        ? draftLayoutId
+        : skin.supportedLayouts[0];
+      const { brandName, appTitle, logoUrl, faviconUrl } = previewContext.preview ?? {};
+      previewContext.setPreview({
+        ...(brandName ? { brandName } : {}),
+        ...(appTitle ? { appTitle } : {}),
+        ...(logoUrl ? { logoUrl } : {}),
+        ...(faviconUrl ? { faviconUrl } : {}),
+        layoutId: previewLayoutId,
+        themeId: skin.skinId,
+        customTheme: skinToCustomThemeDef(skin),
+      });
+      notify.info({
+        title: `Đang xem trước gói skin "${skin.name}"`,
+        description: `Bố cục xem trước: ${LAYOUT_METADATA[previewLayoutId].label} (chỉ trong phiên làm việc này).`,
+      });
+    },
+    [draftLayoutId, notify, previewContext],
+  );
+
+  const handleValidateAndPreviewSkin = useCallback(async () => {
+    setSkinError(null);
+    setSkinValidationResult(null);
+    const parsed = parseSkinJsonForSubmission();
+    if (!parsed) return;
+
+    setValidatingSkin(true);
+    try {
+      const res = await fetch("/api/admin/settings/appearance/skins?validateOnly=true", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(parsed),
+      });
+      const json = (await res.json().catch(() => null)) as ApiEnvelope<ValidateSkinResponseData> | null;
+      if (!res.ok || json?.ok !== true || !json.data?.skin) {
+        setSkinError(resolveErrorMessage(json, "Gói skin JSON không hợp lệ hoặc bị từ chối."));
+        return;
+      }
+      setSkinValidationResult(json.data.skin);
+      activateSkinPreview(json.data.skin);
+    } catch {
+      setSkinError("Không thể kết nối máy chủ khi kiểm tra gói skin.");
+    } finally {
+      setValidatingSkin(false);
+    }
+  }, [activateSkinPreview, parseSkinJsonForSubmission]);
+
+  const handleInstallSkinPackage = useCallback(async () => {
+    if (loadState.kind !== "ready") return;
+    setSkinError(null);
+    const parsed = parseSkinJsonForSubmission();
+    if (!parsed) return;
+
+    setInstallingSkin(true);
+    try {
+      const res = await fetch("/api/admin/settings/appearance/skins", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(parsed),
+      });
+      const json = (await res.json().catch(() => null)) as ApiEnvelope<AdminAppearanceSettingsPayload> | null;
+      if (!res.ok || json?.ok !== true || !json.data) {
+        setSkinError(resolveErrorMessage(json, "Không thể cài đặt gói skin."));
+        return;
+      }
+
+      const updated = json.data;
+      setLoadState((prev) =>
+        prev.kind === "ready"
+          ? {
+              kind: "ready",
+              data: {
+                ...prev.data,
+                skins: updated.skins,
+              },
+            }
+          : { kind: "ready", data: updated },
+      );
+      setSkinValidationResult(null);
+      router.refresh();
+      notify.success({
+        title: "Đã cài đặt gói skin mới",
+        description: "Bạn có thể bật hoặc chọn làm mặc định ở mục Bố cục, Bộ màu & Giao diện.",
+      });
+    } catch {
+      setSkinError("Không thể kết nối máy chủ khi cài đặt gói skin.");
+    } finally {
+      setInstallingSkin(false);
+    }
+  }, [loadState.kind, notify, parseSkinJsonForSubmission, router]);
+
+  const handleDeleteSkinPackage = useCallback(
+    async (skin: InstalledSkinPackagePublic) => {
+      if (loadState.kind !== "ready") return;
+      if (loadState.data.theme.defaultThemeId === skin.skinId) {
+        setSkinError(APPEARANCE_ERROR_MESSAGES.SKIN_PACKAGE_IN_USE);
+        return;
+      }
+
+      setSkinError(null);
+      setDeletingSkinId(skin.skinId);
+      try {
+        const res = await fetch(
+          `/api/admin/settings/appearance/skins/${encodeURIComponent(skin.skinId)}?expected_version=${loadState.data.theme.version}`,
+          {
+            method: "DELETE",
+            credentials: "same-origin",
+          },
+        );
+        const json = (await res.json().catch(() => null)) as ApiEnvelope<AdminAppearanceSettingsPayload> | null;
+
+        if (res.status === 409) {
+          setSkinError(
+            resolveErrorMessage(
+              json,
+              "Không thể gỡ gói skin do đang được dùng hoặc phiên bản giao diện đã thay đổi.",
+            ),
+          );
+          return;
+        }
+
+        if (!res.ok || json?.ok !== true || !json.data) {
+          setSkinError(resolveErrorMessage(json, "Không thể gỡ gói skin."));
+          return;
+        }
+
+        const updated = json.data;
+        setLoadState((prev) =>
+          prev.kind === "ready"
+            ? {
+                kind: "ready",
+                data: {
+                  ...prev.data,
+                  theme: updated.theme,
+                  skins: updated.skins,
+                },
+              }
+            : { kind: "ready", data: updated },
+        );
+        // Keep unsaved Branding & Layout/AllowOverride drafts intact; only strip deleted skinId
+        setDraftEnabledThemeIds((prev) => {
+          const next = prev.filter((id) => id !== skin.skinId);
+          return next.length > 0 ? next : [updated.theme.defaultThemeId];
+        });
+        setDraftDefaultThemeId((prev) =>
+          prev === skin.skinId ? updated.theme.defaultThemeId : prev,
+        );
+        if (previewContext?.preview?.themeId === skin.skinId) {
+          clearPreviewSection(previewContext, "theme");
+        }
+        router.refresh();
+        notify.success({ title: `Đã gỡ gói skin "${skin.name}"` });
+      } catch {
+        setSkinError("Không thể kết nối máy chủ khi gỡ gói skin.");
+      } finally {
+        setDeletingSkinId(null);
+      }
+    },
+    [loadState, notify, previewContext, router],
+  );
 
   const activeSessionThemeName = useMemo(() => {
     const id = themeContext?.themeId;
     if (!id) return null;
-    return THEMES.find((t) => t.id === id)?.name ?? id;
-  }, [themeContext?.themeId]);
+    return allAvailableThemes.find((t) => t.id === id)?.name ?? themeContext?.theme.name ?? id;
+  }, [allAvailableThemes, themeContext?.theme.name, themeContext?.themeId]);
 
   if (loadState.kind === "loading") {
     return (
@@ -771,7 +1300,7 @@ export function AppearanceSettingsManager() {
             Thương hiệu v{branding.version} · Giao diện v{theme.version}
           </Badge>
         }
-        description="Tùy biến tên hệ thống, logo, favicon và chính sách bộ màu mặc định cho Web BI nội bộ (giữ nguyên bố cục thanh điều hướng ngang và chế độ sáng/tối theo hệ điều hành)."
+        description="Tùy biến tên hệ thống, logo, favicon, bố cục Web BI (Menu ngang / Thanh bên), bộ màu mặc định và gói skin JSON cho Web BI nội bộ."
         actions={
           <Button type="button" variant="secondary" onClick={handleReload}>
             <RefreshCw className="h-4 w-4" aria-hidden="true" />
@@ -1135,11 +1664,11 @@ export function AppearanceSettingsManager() {
           </div>
         </Card>
 
-        {/* Card 2 — Bộ màu & Giao diện */}
+        {/* Card 2 — Bố cục, Bộ màu & Giao diện */}
         <Card className="min-w-0 space-y-5 xl:col-span-5">
           <CardHeader
-            title="Bộ màu & Giao diện (chỉ BI nội bộ)"
-            description="Quản lý danh sách bộ màu khả dụng và bộ màu mặc định khi người dùng chưa chọn màu riêng."
+            title="Bố cục, Bộ màu & Giao diện (chỉ BI nội bộ)"
+            description="Chọn bố cục điều hướng Web BI, quản lý danh sách bộ màu khả dụng (gồm gói skin đã cài) và bộ màu mặc định."
             action={
               activeSessionThemeName ? (
                 <Badge tone="primary">Phiên này: {activeSessionThemeName}</Badge>
@@ -1149,8 +1678,60 @@ export function AppearanceSettingsManager() {
 
           <StatusBanner tone="info">
             <p className="font-medium">Thứ tự ưu tiên hiển thị bộ màu:</p>
-            <p className="mt-0.5">Màu cá nhân còn hợp lệ → Mặc định BI → HR Partner</p>
+            <p className="mt-0.5">Màu cá nhân hợp lệ &amp; tương thích bố cục → Mặc định BI → HR Partner</p>
           </StatusBanner>
+
+          {/* Bố cục Web BI */}
+          <div className="space-y-2.5">
+            <span className="block text-sm font-semibold text-[var(--navy)]">
+              Bố cục Web BI
+            </span>
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2" role="radiogroup" aria-label="Bố cục Web BI">
+              {REGISTERED_BI_LAYOUT_IDS.map((layoutId) => {
+                const selected = draftLayoutId === layoutId;
+                const meta = LAYOUT_METADATA[layoutId];
+                const Icon = layoutId === "topnav" ? PanelTop : PanelLeft;
+                return (
+                  <label
+                    key={layoutId}
+                    className={cn(
+                      "flex min-h-11 cursor-pointer items-start gap-3 rounded-2xl border p-3 transition-colors duration-[var(--ui-motion-hover,160ms)]",
+                      selected
+                        ? "border-primary bg-primary/5"
+                        : "border-border/80 bg-surface hover:bg-surface-muted/40",
+                    )}
+                  >
+                    <input
+                      type="radio"
+                      name="bi-layout-id"
+                      value={layoutId}
+                      checked={selected}
+                      disabled={savingTheme}
+                      onChange={() => handleSelectLayout(layoutId)}
+                      className="mt-1 h-4 w-4 shrink-0 accent-[var(--primary)]"
+                    />
+                    <span className="min-w-0 flex-1 space-y-0.5">
+                      <span className="flex items-center gap-1.5 text-sm font-semibold text-[var(--navy)]">
+                        <Icon className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
+                        <span>{meta.label}</span>
+                      </span>
+                      <span className="block text-xs text-muted">{meta.description}</span>
+                    </span>
+                  </label>
+                );
+              })}
+            </div>
+          </div>
+
+          {!isDefaultLayoutCompatible ? (
+            <Alert tone="warning" role="alert" title="Bộ màu mặc định không tương thích bố cục">
+              <p>
+                Bộ màu <strong>{selectedDefaultThemeOption?.name ?? draftDefaultThemeId}</strong> không
+                hỗ trợ bố cục <strong>{LAYOUT_METADATA[draftLayoutId].label}</strong>. Vui lòng chọn
+                bộ màu mặc định tương thích hoặc đổi bố cục trước khi áp dụng.
+              </p>
+            </Alert>
+          ) : null}
 
           {themeConflict ? (
             <Alert tone="warning" role="alert" title="Xung đột phiên bản cấu hình giao diện">
@@ -1195,24 +1776,27 @@ export function AppearanceSettingsManager() {
                 Bộ màu được phép &amp; Mặc định BI
               </span>
               <span className="text-xs text-muted">
-                Đã bật {draftEnabledThemeIds.length}/{THEMES.length}
+                Đã bật {draftEnabledThemeIds.length}/{allAvailableThemes.length}
               </span>
             </div>
 
             <div className="space-y-2">
-              {THEMES.map((t) => {
-                const themeId = t.id as CanonicalThemeId;
+              {allAvailableThemes.map((t) => {
+                const themeId = t.id;
                 const isEnabled = draftEnabledThemeIds.includes(themeId);
                 const isDefault = draftDefaultThemeId === themeId;
                 const cannotDisable = isDefault || (isEnabled && draftEnabledThemeIds.length <= 1);
+                const compatibleWithDraftLayout = t.supportedLayouts.includes(draftLayoutId);
 
                 return (
                   <div
                     key={t.id}
                     className={cn(
-                      "flex flex-wrap items-center justify-between gap-3 rounded-2xl border p-3 transition-colors duration-[var(--ui-motion-hover,160ms)]",
+                      "flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border p-3 transition-colors duration-[var(--ui-motion-hover,160ms)]",
                       isDefault
-                        ? "border-primary/50 bg-primary/5"
+                        ? compatibleWithDraftLayout
+                          ? "border-primary/50 bg-primary/5"
+                          : "border-amber-500/60 bg-amber-500/5"
                         : isEnabled
                           ? "border-border/80 bg-surface"
                           : "border-border/50 bg-surface-muted/40 opacity-75",
@@ -1245,8 +1829,22 @@ export function AppearanceSettingsManager() {
                           style={{ backgroundColor: t.light.bg }}
                         />
                       </span>
-                      <span className="min-w-0 truncate text-sm font-medium text-foreground">
-                        {t.name}
+                      <span className="min-w-0 flex-1 space-y-1">
+                        <span className="block truncate text-sm font-medium text-foreground">
+                          {t.name}
+                        </span>
+                        <span className="flex flex-wrap items-center gap-1">
+                          <Badge tone={t.isCustom ? "primary" : "neutral"}>
+                            {t.isCustom ? "Gói skin" : "Dựng sẵn"}
+                          </Badge>
+                          {t.supportedLayouts.includes("topnav") ? (
+                            <Badge tone="neutral">Menu ngang</Badge>
+                          ) : null}
+                          {t.supportedLayouts.includes("sidebar") ? (
+                            <Badge tone="neutral">Thanh bên</Badge>
+                          ) : null}
+                          {!isEnabled ? <Badge tone="warning">Đang tắt</Badge> : null}
+                        </span>
                       </span>
                     </label>
 
@@ -1315,18 +1913,376 @@ export function AppearanceSettingsManager() {
               onClick={handlePreviewTheme}
             >
               <Eye className="h-4 w-4" aria-hidden="true" />
-              Xem trước màu
+              Xem trước bộ màu &amp; bố cục
             </Button>
             <Button
               type="button"
               variant="primary"
               loading={savingTheme}
-              disabled={savingTheme}
+              disabled={savingTheme || !isDefaultLayoutCompatible}
               onClick={handleApplyTheme}
             >
               <Check className="h-4 w-4" aria-hidden="true" />
               {savingTheme ? "Đang áp dụng..." : "Áp dụng giao diện"}
             </Button>
+          </div>
+        </Card>
+
+        {/* Card 3 — Cài đặt & Quản lý Gói Skin JSON */}
+        <Card className="min-w-0 space-y-5 xl:col-span-12">
+          <CardHeader
+            title="Cài đặt & Quản lý Gói Skin JSON"
+            description="Tải lên hoặc dán manifest JSON chuẩn schemaVersion 1 (kiểm tra độ tương phản WCAG AA >= 4.5, bố cục hỗ trợ) để mở rộng giao diện Web BI nội bộ."
+            action={
+              <Badge tone="neutral">{installedSkins.length} gói đã cài</Badge>
+            }
+          />
+
+          {skinError ? (
+            <Alert tone="error" role="alert" title="Lỗi gói skin JSON">
+              <p>{skinError}</p>
+            </Alert>
+          ) : null}
+
+          <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+            {/* Trình nhập & kiểm tra JSON */}
+            <div className="min-w-0 space-y-4 lg:col-span-7">
+              <div className="flex flex-wrap items-center gap-2">
+                <label
+                  htmlFor={skinFileInputId}
+                  className={cn(
+                    "inline-flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-full border border-border bg-surface px-4 py-2 text-sm font-medium text-[var(--navy)] shadow-2xs transition-colors duration-[var(--ui-motion-hover,160ms)] hover:border-primary hover:bg-surface-muted focus-within:ring-2 focus-within:ring-ring/40",
+                    (validatingSkin || installingSkin) && "pointer-events-none opacity-60",
+                  )}
+                >
+                  <Upload className="h-4 w-4" aria-hidden="true" />
+                  <span>Chọn tệp .json</span>
+                  <input
+                    id={skinFileInputId}
+                    type="file"
+                    accept=".json,application/json"
+                    disabled={validatingSkin || installingSkin}
+                    onChange={handleSkinFileUpload}
+                    className="sr-only"
+                  />
+                </label>
+
+                <Button
+                  type="button"
+                  variant="ghost"
+                  disabled={validatingSkin || installingSkin}
+                  onClick={() => {
+                    setSkinError(null);
+                    setSkinValidationResult(null);
+                    setSkinJsonText(SAMPLE_SKIN_JSON);
+                  }}
+                >
+                  <FileCode2 className="h-4 w-4" aria-hidden="true" />
+                  Chèn mẫu JSON
+                </Button>
+              </div>
+
+              <div className="space-y-1.5">
+                <label
+                  htmlFor={skinJsonTextareaId}
+                  className="block text-sm font-medium text-[var(--navy)]"
+                >
+                  Nội dung manifest gói skin (JSON)
+                </label>
+                <textarea
+                  id={skinJsonTextareaId}
+                  rows={12}
+                  value={skinJsonText}
+                  onChange={(e) => {
+                    setSkinError(null);
+                    setSkinValidationResult(null);
+                    setSkinJsonText(e.target.value);
+                  }}
+                  placeholder={SAMPLE_SKIN_JSON}
+                  spellCheck={false}
+                  className="w-full rounded-2xl border border-border bg-surface p-3.5 font-mono text-xs leading-relaxed text-foreground placeholder:text-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                />
+              </div>
+
+              {/* Optional skin raster uploader */}
+              <div className="rounded-2xl border border-border/80 bg-surface-muted/30 p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <ImageIcon className="h-4 w-4 text-primary" aria-hidden="true" />
+                    <span className="text-sm font-semibold text-[var(--navy)]">
+                      Ảnh nền tùy chọn cho gói skin (tùy chọn)
+                    </span>
+                  </div>
+                  <span className="text-xs text-muted">
+                    PNG hoặc WebP, tối đa {formatByteSize(SKIN_RASTER_MAX_BYTES)}
+                  </span>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <label
+                    htmlFor={skinRasterInputId}
+                    className={cn(
+                      "inline-flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-full border border-border bg-surface px-4 py-2 text-sm font-medium text-[var(--navy)] shadow-2xs transition-colors duration-[var(--ui-motion-hover,160ms)] hover:border-primary hover:bg-surface-muted focus-within:ring-2 focus-within:ring-ring/40",
+                      uploadingSkinRaster && "pointer-events-none opacity-60",
+                    )}
+                  >
+                    <Upload className="h-4 w-4" aria-hidden="true" />
+                    <span>{uploadingSkinRaster ? "Đang tải ảnh nền..." : "Tải ảnh nền (skin_raster)"}</span>
+                    <input
+                      id={skinRasterInputId}
+                      type="file"
+                      accept="image/png,image/webp"
+                      disabled={uploadingSkinRaster}
+                      onChange={handleUploadSkinRaster}
+                      className="sr-only"
+                    />
+                  </label>
+
+                  {uploadedSkinRaster ? (
+                    <>
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        onClick={handleInjectRasterAssetId}
+                      >
+                        Gắn backgroundAssetId vào JSON
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        onClick={handleCopyRasterAssetId}
+                      >
+                        <Copy className="h-4 w-4" aria-hidden="true" />
+                        Sao chép ID
+                      </Button>
+                    </>
+                  ) : null}
+                </div>
+
+                {uploadedSkinRaster ? (
+                  <div className="flex flex-wrap items-center gap-3 rounded-xl border border-border/80 bg-surface p-2.5 text-xs">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={uploadedSkinRaster.url}
+                      alt="Xem trước ảnh nền gói skin"
+                      className="h-10 w-16 rounded-lg border border-border/60 object-cover"
+                    />
+                    <div className="min-w-0 flex-1 space-y-0.5">
+                      <p className="truncate font-mono font-medium text-foreground">
+                        backgroundAssetId: {uploadedSkinRaster.assetId}
+                      </p>
+                      <p className="text-muted">
+                        {uploadedSkinRaster.width && uploadedSkinRaster.height
+                          ? `${uploadedSkinRaster.width}×${uploadedSkinRaster.height} · `
+                          : ""}
+                        {formatByteSize(uploadedSkinRaster.byteSize)}
+                      </p>
+                    </div>
+                  </div>
+                ) : null}
+              </div>
+
+              {skinValidationResult ? (
+                <div
+                  data-testid="skin-validation-success"
+                  className="rounded-2xl border border-emerald-500/40 bg-emerald-500/5 p-4 space-y-3"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <ShieldCheck className="h-4 w-4 text-emerald-600" aria-hidden="true" />
+                      <span className="text-sm font-semibold text-foreground">
+                        {skinValidationResult.name}
+                      </span>
+                      <Badge tone="success" dot>
+                        Hợp lệ · WCAG AA
+                      </Badge>
+                      <span className="font-mono text-xs text-muted">
+                        {skinValidationResult.skinId}
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1">
+                      {skinValidationResult.supportedLayouts.map((l) => (
+                        <Badge key={l} tone="info">
+                          {LAYOUT_METADATA[l].label}
+                        </Badge>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-3">
+                    <span className="text-xs font-medium text-muted">Bảng màu chính:</span>
+                    <span className="flex items-center gap-1.5">
+                      {[
+                        skinValidationResult.tokens.light.bg,
+                        skinValidationResult.tokens.light.fg,
+                        skinValidationResult.tokens.light.primary,
+                        skinValidationResult.tokens.light.secondary,
+                        skinValidationResult.tokens.light.accent,
+                      ].map((hex, idx) => (
+                        <span
+                          key={idx}
+                          title={hex}
+                          className="h-5 w-5 rounded-full border border-black/15"
+                          style={{ backgroundColor: hex }}
+                        />
+                      ))}
+                    </span>
+                    <span className="text-xs font-medium text-muted">8 màu biểu đồ:</span>
+                    <span className="flex items-center gap-1">
+                      {skinValidationResult.tokens.light.chart.map((hex, idx) => (
+                        <span
+                          key={idx}
+                          title={`chart-${idx + 1}: ${hex}`}
+                          className="h-3.5 w-3.5 rounded-full border border-black/15"
+                          style={{ backgroundColor: hex }}
+                        />
+                      ))}
+                    </span>
+                  </div>
+                </div>
+              ) : null}
+
+              <div className="flex flex-wrap items-center justify-end gap-2.5 border-t border-border/70 pt-4">
+                <Button
+                  type="button"
+                  variant="secondary"
+                  loading={validatingSkin}
+                  disabled={validatingSkin || installingSkin}
+                  onClick={handleValidateAndPreviewSkin}
+                >
+                  <Eye className="h-4 w-4" aria-hidden="true" />
+                  {validatingSkin ? "Đang kiểm tra..." : "Kiểm tra & Xem trước gói skin"}
+                </Button>
+                <Button
+                  type="button"
+                  variant="primary"
+                  loading={installingSkin}
+                  disabled={validatingSkin || installingSkin}
+                  onClick={handleInstallSkinPackage}
+                >
+                  <Check className="h-4 w-4" aria-hidden="true" />
+                  {installingSkin ? "Đang cài..." : "Cài gói skin"}
+                </Button>
+              </div>
+            </div>
+
+            {/* Danh sách gói skin đã cài */}
+            <div className="min-w-0 space-y-3 lg:col-span-5">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-sm font-semibold text-[var(--navy)]">
+                  Danh sách gói skin đã cài
+                </h3>
+                <span className="text-xs text-muted">{installedSkins.length} gói</span>
+              </div>
+
+              {installedSkins.length === 0 ? (
+                <div className="rounded-2xl border border-dashed border-border p-5 text-center text-sm text-muted">
+                  Chưa có gói skin tùy chỉnh nào được cài đặt.
+                </div>
+              ) : (
+                <ul className="space-y-3">
+                  {installedSkins.map((skin) => {
+                    const isActiveDefault = theme.defaultThemeId === skin.skinId;
+                    const isEnabledInPolicy = theme.enabledThemeIds.includes(skin.skinId);
+                    const isDeleting = deletingSkinId === skin.skinId;
+
+                    return (
+                      <li
+                        key={skin.skinId}
+                        className={cn(
+                          "rounded-2xl border p-4 space-y-3",
+                          isActiveDefault
+                            ? "border-primary/50 bg-primary/5"
+                            : "border-border/80 bg-surface",
+                        )}
+                      >
+                        <div className="flex flex-wrap items-start justify-between gap-2">
+                          <div className="min-w-0 space-y-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="truncate text-sm font-semibold text-foreground">
+                                {skin.name}
+                              </span>
+                              <Badge tone="neutral">v{skin.schemaVersion}</Badge>
+                              {isActiveDefault ? (
+                                <Badge tone="success" dot>
+                                  Mặc định BI
+                                </Badge>
+                              ) : isEnabledInPolicy ? (
+                                <Badge tone="info">Đang bật</Badge>
+                              ) : (
+                                <Badge tone="warning">Đang tắt</Badge>
+                              )}
+                            </div>
+                            <p className="font-mono text-xs text-muted">{skin.skinId}</p>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-1">
+                            {skin.supportedLayouts.map((l) => (
+                              <Badge key={l} tone="neutral">
+                                {LAYOUT_METADATA[l].label}
+                              </Badge>
+                            ))}
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-1.5" aria-label="Bảng màu biểu đồ">
+                          {skin.tokens.light.chart.map((hex, idx) => (
+                            <span
+                              key={idx}
+                              title={`chart-${idx + 1}: ${hex}`}
+                              className="h-4 w-4 rounded-full border border-black/15"
+                              style={{ backgroundColor: hex }}
+                            />
+                          ))}
+                        </div>
+
+                        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-3">
+                          <span className="text-xs text-muted">
+                            {isActiveDefault ? (
+                              <span className="inline-flex items-center gap-1 text-amber-700 dark:text-amber-300">
+                                <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
+                                Đang là mặc định BI
+                              </span>
+                            ) : (
+                              formatTimestamp(skin.createdAt)
+                            )}
+                          </span>
+
+                          <div className="flex flex-wrap items-center gap-2">
+                            <Button
+                              type="button"
+                              variant="secondary"
+                              size="sm"
+                              disabled={!previewContext || isDeleting}
+                              onClick={() => activateSkinPreview(skin)}
+                            >
+                              <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                              Xem trước
+                            </Button>
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              loading={isDeleting}
+                              disabled={isActiveDefault || deletingSkinId !== null}
+                              title={
+                                isActiveDefault
+                                  ? "Đổi bộ màu mặc định BI trước khi gỡ gói skin này"
+                                  : undefined
+                              }
+                              onClick={() => handleDeleteSkinPackage(skin)}
+                            >
+                              <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                              {isDeleting ? "Đang gỡ..." : "Gỡ gói"}
+                            </Button>
+                          </div>
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </div>
           </div>
         </Card>
       </div>
