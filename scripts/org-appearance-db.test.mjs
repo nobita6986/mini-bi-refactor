@@ -22,6 +22,7 @@ const TABLES = [
 const PUBLIC_SERVICE_RPCS = [
   "public.org_appearance_get_public_v1()",
   "public.org_branding_get_asset_v1(uuid)",
+  "public.org_branding_get_admin_asset_v1(uuid,uuid)",
   "public.org_appearance_admin_get_v1(uuid)",
   "public.org_branding_register_asset_v1(uuid,uuid,text,text,text,integer,integer,integer,text)",
   "public.org_branding_save_revision_v1(uuid,integer,text,text,uuid,uuid)",
@@ -193,6 +194,32 @@ test("org appearance migration enforces FORCE RLS, table ACLs, RPC ACLs, and ato
   assert.equal(pubRows[0].payload.branding.brand_name, "HRPartner");
   assert.equal(pubRows[0].payload.branding.app_title, "Hệ thống báo cáo HRP");
   assert.equal(pubRows[0].payload.theme.default_theme_id, "hr-partner");
+
+  const { rows: pubAssetRows } = await standaloneDb.query(
+    `select public.org_branding_get_asset_v1($1::uuid) as asset`,
+    [nextUuid()],
+  );
+  assert.equal(pubAssetRows[0].asset, null);
+
+  // Fail-closed: without direct_entry_app_users / authz helper, ALL admin RPCs raise 42501
+  const actorUuid = nextUuid();
+  for (const [sql, params] of [
+    [`select public.org_appearance_admin_get_v1($1::uuid)`, [actorUuid]],
+    [`select public.org_branding_get_admin_asset_v1($1::uuid, $2::uuid)`, [actorUuid, nextUuid()]],
+    [
+      `select public.org_branding_register_asset_v1($1::uuid, $2::uuid, 'logo', 'k', 'image/png', 100, 32, 32, $3)`,
+      [actorUuid, nextUuid(), sha256Hex("x")],
+    ],
+    [`select public.org_branding_save_revision_v1($1::uuid, 1, 'X', 'Y', null, null)`, [actorUuid]],
+    [`select public.org_branding_restore_revision_v1($1::uuid, 1, $2::uuid)`, [actorUuid, nextUuid()]],
+    [`select public.org_theme_settings_save_v1($1::uuid, 1, 'hr-partner', $2::text[], true)`, [actorUuid, ["hr-partner"]]],
+  ]) {
+    await assert.rejects(
+      standaloneDb.query(sql, params),
+      (err) => err.code === "42501" && err.message.includes("APPEARANCE_FORBIDDEN"),
+      `standalone DB must fail closed on ${sql}`,
+    );
+  }
 });
 
 test("branding save/restore and theme save remain strictly independent and enforce optimistic locking", async () => {
@@ -233,7 +260,7 @@ test("branding save/restore and theme save remain strictly independent and enfor
     );
   }
 
-  // 3. Register logo + favicon assets
+  // 3. Register draft logo + favicon assets (NOT yet active/published)
   const logoId = nextUuid();
   const logoSha = sha256Hex("logo-bytes");
   const { rows: logoAssetRows } = await db.query(
@@ -249,11 +276,27 @@ test("branding save/restore and theme save remain strictly independent and enfor
     [fullAdmin.appUserId, favId, `preview/org-branding/favicon/${favId}.ico`, favSha],
   );
 
-  const { rows: assetLookup } = await db.query(
+  // Draft asset MUST NOT be visible via public RPC before apply
+  const { rows: draftPublicLookup } = await db.query(
     `select public.org_branding_get_asset_v1($1::uuid) as asset`,
     [logoId],
   );
-  assert.equal(assetLookup[0].asset.sha256, logoSha);
+  assert.equal(draftPublicLookup[0].asset, null, "draft asset must return null from public asset RPC");
+
+  // Draft asset IS visible via admin RPC for Full Admin, and denied (42501) for HR Operator
+  const { rows: draftAdminLookup } = await db.query(
+    `select public.org_branding_get_admin_asset_v1($1::uuid, $2::uuid) as asset`,
+    [fullAdmin.appUserId, logoId],
+  );
+  assert.equal(draftAdminLookup[0].asset.sha256, logoSha);
+
+  await assert.rejects(
+    db.query(
+      `select public.org_branding_get_admin_asset_v1($1::uuid, $2::uuid)`,
+      [hrOperator.appUserId, logoId],
+    ),
+    (err) => err.code === "42501",
+  );
 
   // 4. Save branding Revision #2 -> increments branding version only; theme stays version 1
   const { rows: savedBrandingRows } = await db.query(
@@ -261,6 +304,13 @@ test("branding save/restore and theme save remain strictly independent and enfor
     [fullAdmin.appUserId, logoId, favId],
   );
   const savedBranding = savedBrandingRows[0].payload;
+
+  // Applied asset IS now visible via public RPC
+  const { rows: publishedLookup } = await db.query(
+    `select public.org_branding_get_asset_v1($1::uuid) as asset`,
+    [logoId],
+  );
+  assert.equal(publishedLookup[0].asset.sha256, logoSha);
   assert.equal(savedBranding.branding.brand_name, "Acme Corp BI");
   assert.equal(savedBranding.branding.app_title, "Acme Reporting Portal");
   assert.equal(savedBranding.branding.logo_asset_id, logoId);
@@ -333,6 +383,18 @@ test("branding save/restore and theme save remain strictly independent and enfor
   assert.equal(restored.theme.version, 2, "branding restore must not mutate theme version");
   assert.equal(restored.theme.default_theme_id, "royal-navy");
   assert.equal(restored.theme.allow_user_theme_override, false);
+
+  // Unpublished historical asset must return null from public RPC again, while remaining readable via admin RPC
+  const { rows: afterRestorePublic } = await db.query(
+    `select public.org_branding_get_asset_v1($1::uuid) as asset`,
+    [logoId],
+  );
+  assert.equal(afterRestorePublic[0].asset, null, "unpublished historical asset must return null from public RPC");
+  const { rows: afterRestoreAdmin } = await db.query(
+    `select public.org_branding_get_admin_asset_v1($1::uuid, $2::uuid) as asset`,
+    [fullAdmin.appUserId, logoId],
+  );
+  assert.equal(afterRestoreAdmin[0].asset.sha256, logoSha);
 
   // 10. Nonexistent revision fails cleanly
   await assert.rejects(

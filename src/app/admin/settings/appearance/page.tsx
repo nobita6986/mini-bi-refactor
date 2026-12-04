@@ -8,7 +8,7 @@ import { resolveActorForRequest } from "@/lib/navigation/resolve-nav-actor";
 
 export const dynamic = "force-dynamic";
 
-export const metadata = { title: "Giao diện & thương hiệu — Hệ thống báo cáo HRP" };
+export const metadata = { title: "Giao diện & thương hiệu" };
 
 export default async function AdminAppearanceSettingsPage() {
   const actor = await resolveActorForRequest().catch(() => null);

@@ -11,7 +11,7 @@ import {
   FAVICON_MAX_BYTES,
   LOGO_MAX_BYTES,
   appearanceHttpStatusForError,
-  buildBrandingAssetUrl,
+  buildAdminBrandingAssetUrl,
   containsForbiddenAuthorityKey,
   isAppearanceUuid,
   validateBrandingMutationBody,
@@ -385,7 +385,7 @@ export async function handleUploadBrandingAsset(
       width: registered.data.width,
       height: registered.data.height,
       sha256: registered.data.sha256,
-      url: buildBrandingAssetUrl(registered.data.assetId, registered.data.sha256),
+      url: buildAdminBrandingAssetUrl(registered.data.assetId, registered.data.sha256),
     };
 
     return appearanceOk(payload, 201);
@@ -489,7 +489,70 @@ export async function handleMutateAdminTheme(
 }
 
 // -----------------------------------------------------------------------------
-// 5. GET /api/branding/assets/[assetId]
+// 5. GET /api/admin/settings/appearance/assets/[assetId] (Full Admin draft/history)
+// -----------------------------------------------------------------------------
+export async function handleGetAdminBrandingAsset(
+  request: Request,
+  assetId: string,
+  dependencies: AppearanceApiDependencies,
+): Promise<Response> {
+  if (hasDisallowedAuthorityHeaders(request)) {
+    return appearanceError("CLIENT_AUTHORITY_FIELD_FORBIDDEN");
+  }
+
+  const adminOutcome = await resolveVerifiedFullAdminActor(
+    dependencies.resolveSession,
+  );
+  if (!adminOutcome.ok) return adminOutcome.response;
+
+  if (!isAppearanceUuid(assetId)) {
+    return appearanceError("BRANDING_ASSET_NOT_FOUND");
+  }
+
+  const assetOutcome = await dependencies.repository.getAdminBrandingAsset(
+    adminOutcome.actor.app_user_id,
+    assetId.trim().toLowerCase(),
+  );
+  if (!assetOutcome.ok) {
+    return appearanceError(assetOutcome.code);
+  }
+  if (!assetOutcome.data) {
+    return appearanceError("BRANDING_ASSET_NOT_FOUND");
+  }
+
+  if (!dependencies.storage || !dependencies.storage.available()) {
+    return appearanceError("BRANDING_STORAGE_UNAVAILABLE");
+  }
+
+  const asset = assetOutcome.data;
+  try {
+    const stored = await dependencies.storage.getAsset(asset.objectKey);
+    if (!stored) {
+      return appearanceError("BRANDING_ASSET_NOT_FOUND");
+    }
+
+    const digest = createHash("sha256").update(stored.bytes).digest("hex");
+    if (digest !== asset.sha256) {
+      return appearanceError("BRANDING_STORAGE_UNAVAILABLE");
+    }
+
+    return new Response(Buffer.from(stored.bytes), {
+      status: 200,
+      headers: {
+        "Content-Type": asset.mimeType,
+        "Content-Length": String(stored.bytes.byteLength),
+        "Cache-Control": "private, no-store",
+        "X-Content-Type-Options": "nosniff",
+        "Content-Security-Policy": "default-src 'none'; sandbox",
+      },
+    });
+  } catch (error) {
+    return errorResponseFromCaught(error);
+  }
+}
+
+// -----------------------------------------------------------------------------
+// 6. GET /api/branding/assets/[assetId] (Published active branding asset only)
 // -----------------------------------------------------------------------------
 export async function handleGetPublicBrandingAsset(
   request: Request,
@@ -514,7 +577,7 @@ export async function handleGetPublicBrandingAsset(
   const etag = `"${asset.sha256}"`;
   const commonHeaders = {
     ETag: etag,
-    "Cache-Control": "public, max-age=31536000, immutable",
+    "Cache-Control": "public, max-age=300, must-revalidate",
     "X-Content-Type-Options": "nosniff",
     "Content-Security-Policy": "default-src 'none'; sandbox",
   };

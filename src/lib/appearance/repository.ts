@@ -34,6 +34,10 @@ export type AppearanceRepository = {
   getBrandingAsset(
     assetId: string,
   ): Promise<AppearanceOutcome<StoredBrandingAssetRecord | null>>;
+  getAdminBrandingAsset(
+    actorUserId: string,
+    assetId: string,
+  ): Promise<AppearanceOutcome<StoredBrandingAssetRecord | null>>;
   getAdminSettings(
     actorUserId: string,
   ): Promise<AppearanceOutcome<AdminAppearanceSettingsPayload>>;
@@ -192,6 +196,29 @@ export function createServiceAppearanceRepository(
     async getBrandingAsset(assetId) {
       try {
         const { data, error } = await callRpc("org_branding_get_asset_v1", {
+          p_asset_id: assetId,
+        });
+        if (error) {
+          const classified = classifyAppearanceRpcError(error);
+          return { ok: false, code: classified.code };
+        }
+        if (data === null) {
+          return { ok: true, data: null };
+        }
+        const projected = projectStoredAssetRecord(data);
+        if (!projected) {
+          return { ok: false, code: "APPEARANCE_UNAVAILABLE" };
+        }
+        return { ok: true, data: projected };
+      } catch {
+        return { ok: false, code: "APPEARANCE_UNAVAILABLE" };
+      }
+    },
+
+    async getAdminBrandingAsset(actorUserId, assetId) {
+      try {
+        const { data, error } = await callRpc("org_branding_get_admin_asset_v1", {
+          p_actor_user_id: actorUserId,
           p_asset_id: assetId,
         });
         if (error) {

@@ -139,7 +139,7 @@ test("Admin internal navigation exposes mapping, departments, organization perso
     { id: "collaborators", label: "Cộng tác viên" },
     { id: "attendance", label: "Báo cáo chấm công" },
     { id: "worker-edit-history", label: "Lịch sử chỉnh sửa NLĐ" },
-    { id: "settings-appearance", label: "Giao diện & thương hiệu" },
+    { id: "settings-appearance", label: "Cài đặt" },
   ]);
   const serializableSections = ADMIN_SECTIONS.map(({ id, label, href }) => ({ id, label, href }));
   const catalogOnly = serializableSections.filter(({ id }) => !["organization-persons", "permission-groups", "provinces", "industrial-parks", "departments", "project-team-scopes", "attendance", "worker-edit-history", "settings-appearance"].includes(id));

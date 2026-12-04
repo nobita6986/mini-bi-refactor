@@ -22,14 +22,14 @@ export async function generateMetadata(): Promise<Metadata> {
   try {
     host = (await headers()).get("host");
   } catch {
-    return { title: "Đăng nhập — HRPartner" };
+    return { title: { absolute: "Đăng nhập — HRPartner" } };
   }
   if (isPublicJobHost(host, process.env.PUBLIC_JOBS_PREVIEW_HOST)) {
-    return { title: "Đăng nhập — HRPartner" };
+    return { title: { absolute: "Đăng nhập — HRPartner" } };
   }
   const appearance = await getPublicOrgAppearance().catch(() => null);
-  const brandName = appearance?.branding.brandName ?? "HRPartner";
-  return { title: `Đăng nhập — ${brandName}` };
+  const appTitle = appearance?.branding.appTitle ?? "Hệ thống báo cáo HRP";
+  return { title: { absolute: `Đăng nhập — ${appTitle}` } };
 }
 
 export default async function LoginPage() {

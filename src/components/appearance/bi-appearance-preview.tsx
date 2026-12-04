@@ -212,7 +212,13 @@ export function BiAppearancePreviewProvider({ children }: { children: ReactNode 
       if (originalTitleRef.current === null) {
         originalTitleRef.current = document.title;
       }
-      document.title = nextTitle;
+      const baseTitle = originalTitleRef.current;
+      const sep = " — ";
+      const sepIndex = baseTitle.lastIndexOf(sep);
+      document.title =
+        sepIndex !== -1
+          ? `${baseTitle.slice(0, sepIndex + sep.length)}${nextTitle}`
+          : nextTitle;
     } else if (originalTitleRef.current !== null) {
       document.title = originalTitleRef.current;
       originalTitleRef.current = null;
@@ -224,7 +230,7 @@ export function BiAppearancePreviewProvider({ children }: { children: ReactNode 
         originalTitleRef.current = null;
       }
     };
-  }, [activePreview?.appTitle]);
+  }, [activePreview?.appTitle, pathname]);
 
   useEffect(() => {
     const restoreIcons = () => {

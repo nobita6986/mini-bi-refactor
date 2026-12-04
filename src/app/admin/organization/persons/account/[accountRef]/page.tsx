@@ -10,7 +10,7 @@ import { resolveActorForRequest } from "@/lib/navigation/resolve-nav-actor";
 
 export const dynamic = "force-dynamic";
 
-export const metadata = { title: "Chi tiết Người dùng — Hệ thống báo cáo HRP" };
+export const metadata = { title: "Chi tiết Người dùng" };
 
 export default async function AdminUserAccountDetailPage({
   params,

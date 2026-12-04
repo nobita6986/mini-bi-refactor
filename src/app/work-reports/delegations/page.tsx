@@ -10,7 +10,7 @@ import {
 import { workReportDelegationPredicate } from "@/lib/navigation/registry-capability";
 
 export const dynamic = "force-dynamic";
-export const metadata = { title: "Ủy quyền báo cáo — Mini BI" };
+export const metadata = { title: "Ủy quyền báo cáo" };
 
 export default async function WorkReportDelegationsPage() {
   if (process.env.WORK_REPORTS_API_ENABLED !== "true") notFound();

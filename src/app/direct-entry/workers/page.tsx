@@ -32,7 +32,7 @@ import { isWorkerPortalEnabled } from "@/lib/worker-portal/feature-flags";
  */
 export const dynamic = "force-dynamic";
 
-export const metadata = { title: "Người lao động — Hệ thống báo cáo HRP" };
+export const metadata = { title: "Người lao động" };
 
 export default async function WorkerOperationsPage() {
   const uiEnabled = isDirectEntryUiEnabled(process.env.DIRECT_ENTRY_UI_ENABLED);

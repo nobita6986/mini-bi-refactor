@@ -8,7 +8,7 @@ import { resolveActorForRequest } from "@/lib/navigation/resolve-nav-actor";
 
 export const dynamic = "force-dynamic";
 
-export const metadata = { title: "Nhóm quyền — Hệ thống báo cáo HRP" };
+export const metadata = { title: "Nhóm quyền" };
 
 export default async function AdminPermissionGroupsPage() {
   const actor = await resolveActorForRequest().catch(() => null);

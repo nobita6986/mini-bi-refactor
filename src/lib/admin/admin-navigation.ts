@@ -43,7 +43,7 @@ export const ADMIN_SECTIONS: readonly AdminSectionConfig[] = [
   { id: "collaborators", label: "Cộng tác viên", href: "/admin/catalog/collaborators", visible: adminAreaNavPredicate },
   { id: "attendance", label: "Báo cáo chấm công", href: "/admin/attendance", visible: attendanceReportNavPredicate },
   { id: "worker-edit-history", label: "Lịch sử chỉnh sửa NLĐ", href: "/admin/worker-edit-history", visible: workerEditHistoryNavPredicate },
-  { id: "settings-appearance", label: "Giao diện & thương hiệu", href: "/admin/settings/appearance", visible: effectiveAccessAdminNavPredicate },
+  { id: "settings-appearance", label: "Cài đặt", href: "/admin/settings/appearance", visible: effectiveAccessAdminNavPredicate },
 ];
 
 const RECRUITMENT_SECTION_IDS = new Set([

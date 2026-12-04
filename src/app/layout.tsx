@@ -47,13 +47,15 @@ export async function generateMetadata(): Promise<Metadata> {
   const { isBiHost, isPortalRoute } = await resolveRootRequestScope();
   if (isBiHost && !isPortalRoute) {
     const appearance = await getPublicOrgAppearance().catch(() => null);
-    if (appearance) {
-      return {
-        title: appearance.branding.appTitle,
-        description: "Sales Performance & Reporting System V1",
-        icons: { icon: appearance.branding.faviconUrl },
-      };
-    }
+    const appTitle = appearance?.branding.appTitle ?? "Hệ thống báo cáo HRP";
+    return {
+      title: {
+        default: appTitle,
+        template: `%s — ${appTitle}`,
+      },
+      description: "Sales Performance & Reporting System V1",
+      icons: { icon: appearance?.branding.faviconUrl ?? "/favicon.ico" },
+    };
   }
 
   return {

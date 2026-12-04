@@ -266,4 +266,15 @@ test("/admin/settings and /admin/settings/appearance enforce Full Admin only via
   assert.equal(decideEffectiveAccessPageAccess({ actor: { ok: false, reason: "UNAUTHENTICATED" } }), "REDIRECT_LOGIN");
   assert.equal(decideEffectiveAccessPageAccess({ actor: { ok: false, reason: "ACTOR_DISABLED" } }), "ACCOUNT_UNAVAILABLE");
   assert.equal(decideEffectiveAccessPageAccess({ actor: null }), "TEMPORARY_UNAVAILABLE");
+
+  const managerSrc = readFileSync(
+    new URL("../../components/admin/appearance-settings-manager.tsx", import.meta.url),
+    "utf8",
+  );
+  assert.match(managerSrc, /syncBrandingDraftFromPayload/);
+  assert.match(managerSrc, /syncThemeDraftFromPayload/);
+  assert.match(managerSrc, /handleReloadSection\("branding"\)/);
+  assert.match(managerSrc, /handleReloadSection\("theme"\)/);
+  assert.match(managerSrc, /\.\.\.prev\.data,\s*branding:\s*updated\.branding,\s*revisions:\s*updated\.revisions/);
+  assert.match(managerSrc, /\.\.\.prev\.data,\s*theme:\s*updated\.theme/);
 });

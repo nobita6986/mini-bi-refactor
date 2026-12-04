@@ -11,7 +11,7 @@ import { decideRecruitmentPostsPageAccess } from "@/lib/recruitment-posts/recrui
 export const dynamic = "force-dynamic";
 
 export const metadata = {
-  title: "Tạo phiếu tuyển dụng — Hệ thống báo cáo HRP",
+  title: "Tạo phiếu tuyển dụng",
 };
 
 export default async function NewRecruitmentPostPage({

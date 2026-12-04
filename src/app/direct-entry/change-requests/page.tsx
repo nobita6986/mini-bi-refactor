@@ -23,7 +23,7 @@ import {
 
 export const dynamic = "force-dynamic";
 
-export const metadata = { title: "Yêu cầu thay đổi — Hệ thống báo cáo HRP" };
+export const metadata = { title: "Yêu cầu thay đổi" };
 
 export default async function ChangeRequestsPage() {
   const uiEnabled = isDirectEntryUiEnabled(process.env.DIRECT_ENTRY_UI_ENABLED);

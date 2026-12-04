@@ -1103,7 +1103,7 @@ test("AdminSubnav §5.2 order renames Nhân sự, drops standalone accounts, kee
       "group:Danh mục tuyển dụng",
       "attendance:Báo cáo chấm công",
       "worker-edit-history:Lịch sử chỉnh sửa NLĐ",
-      "settings-appearance:Giao diện & thương hiệu",
+      "settings-appearance:Cài đặt",
     ],
   );
   assert.equal(ADMIN_SECTIONS.some((s) => s.id === "accounts"), false);

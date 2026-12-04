@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { readFile, readdir } from "node:fs/promises";
 import path from "node:path";
 import { test } from "node:test";
 import { PGlite } from "@electric-sql/pglite";
@@ -7,6 +7,7 @@ import sharp from "sharp";
 
 import {
   handleGetAdminAppearance,
+  handleGetAdminBrandingAsset,
   handleGetPublicBrandingAsset,
   handleMutateAdminBranding,
   handleMutateAdminTheme,
@@ -41,12 +42,40 @@ async function createAppearanceDb() {
       if not exists (select 1 from pg_roles where rolname = 'authenticated') then create role authenticated; end if;
       if not exists (select 1 from pg_roles where rolname = 'service_role') then create role service_role; end if;
     end $$;
+    create schema if not exists auth;
+    create table if not exists auth.users (
+      id uuid primary key,
+      email text,
+      raw_user_meta_data jsonb default '{}'::jsonb
+    );
   `);
-  const migrationSql = await readFile(
-    path.resolve("supabase/migrations/20261204120000_org_appearance_and_branding.sql"),
-    "utf8",
+  const migrationDir = path.resolve("supabase/migrations");
+  const names = (await readdir(migrationDir))
+    .filter((f) => f.endsWith(".sql"))
+    .sort();
+  for (const name of names) {
+    await db.exec(await readFile(path.join(migrationDir, name), "utf8"));
+  }
+
+  // Seed Full Admin (SYSTEM_ADMIN) and non-Full-Admin (HR_CATALOG_OPERATOR)
+  await db.query(`insert into auth.users (id, email) values ($1::uuid, 'admin@hrpartner.local'), ($2::uuid, 'hr@hrpartner.local')`, [
+    ADMIN_AUTH_ID,
+    HR_AUTH_ID,
+  ]);
+  await db.query(
+    `insert into public.direct_entry_app_users (app_user_id, auth_subject, display_name, enabled, authz_managed)
+     values ($1::uuid, $2::uuid, 'System Owner', true, true),
+            ($3::uuid, $4::uuid, 'HR Operator', true, true)`,
+    [ADMIN_APP_ID, ADMIN_AUTH_ID, HR_APP_ID, HR_AUTH_ID],
   );
-  await db.exec(migrationSql);
+  await db.query(
+    `insert into public.authz_user_group_members (group_id, app_user_id, reason)
+     select g.group_id, $1::uuid, 'api test admin' from public.authz_user_groups g where g.code = 'SYSTEM_ADMIN'
+     union all
+     select g.group_id, $2::uuid, 'api test hr' from public.authz_user_groups g where g.code = 'HR_CATALOG_OPERATOR'`,
+    [ADMIN_APP_ID, HR_APP_ID],
+  );
+
   return db;
 }
 
@@ -62,6 +91,10 @@ function makePgliteRpc(db) {
         case "org_branding_get_asset_v1":
           query = "select public.org_branding_get_asset_v1($1::uuid) as res";
           params = [args.p_asset_id];
+          break;
+        case "org_branding_get_admin_asset_v1":
+          query = "select public.org_branding_get_admin_asset_v1($1::uuid, $2::uuid) as res";
+          params = [args.p_actor_user_id, args.p_asset_id];
           break;
         case "org_appearance_admin_get_v1":
           query = "select public.org_appearance_admin_get_v1($1::uuid) as res";
@@ -391,7 +424,53 @@ test("branding upload, apply, restore, theme save, 409 conflicts, cache invalida
   assert.equal(uploadedLogo.kind, "logo");
   assert.equal(uploadedLogo.width, 160);
   assert.equal(uploadedLogo.height, 40);
-  assert.ok(uploadedLogo.url.startsWith(`/api/branding/assets/${uploadedLogo.assetId}?v=`));
+  assert.ok(
+    uploadedLogo.url.startsWith(`/api/admin/settings/appearance/assets/${uploadedLogo.assetId}?v=`),
+    `upload must return admin-gated URL, got ${uploadedLogo.url}`,
+  );
+
+  // 1b. Draft asset MUST return 404 publicly before apply, 401/403 to non-admins, and 200 private no-store to Full Admin
+  const draftPublicRes = await handleGetPublicBrandingAsset(
+    makeRequest(`/api/branding/assets/${uploadedLogo.assetId}`),
+    uploadedLogo.assetId,
+    { repository, storage },
+  );
+  assert.equal(draftPublicRes.status, 404);
+
+  const draftAdmin401 = await handleGetAdminBrandingAsset(
+    makeRequest(`/api/admin/settings/appearance/assets/${uploadedLogo.assetId}`),
+    uploadedLogo.assetId,
+    { resolveSession: unauthenticatedSession(), repository, storage },
+  );
+  assert.equal(draftAdmin401.status, 401);
+
+  const draftAdmin403 = await handleGetAdminBrandingAsset(
+    makeRequest(`/api/admin/settings/appearance/assets/${uploadedLogo.assetId}`),
+    uploadedLogo.assetId,
+    { resolveSession: nonFullAdminHrSession(), repository, storage },
+  );
+  assert.equal(draftAdmin403.status, 403);
+
+  const draftAdminRevoked = await handleGetAdminBrandingAsset(
+    makeRequest(`/api/admin/settings/appearance/assets/${uploadedLogo.assetId}`),
+    uploadedLogo.assetId,
+    { resolveSession: revokedSession(), repository, storage },
+  );
+  assert.equal(draftAdminRevoked.status, 403);
+
+  const draftAdminOk = await handleGetAdminBrandingAsset(
+    makeRequest(`/api/admin/settings/appearance/assets/${uploadedLogo.assetId}`),
+    uploadedLogo.assetId,
+    deps,
+  );
+  assert.equal(draftAdminOk.status, 200);
+  assert.equal(draftAdminOk.headers.get("cache-control"), "private, no-store");
+  assert.equal(draftAdminOk.headers.get("x-content-type-options"), "nosniff");
+  assert.equal(
+    draftAdminOk.headers.get("content-security-policy"),
+    "default-src 'none'; sandbox",
+  );
+  assert.ok((await draftAdminOk.arrayBuffer()).byteLength > 0);
 
   // 2. Apply branding -> 200, invalidates cache & revalidates layout
   const applyRes = await handleMutateAdminBranding(
@@ -412,9 +491,44 @@ test("branding upload, apply, restore, theme save, 409 conflicts, cache invalida
   const applied = (await applyRes.json()).data;
   assert.equal(applied.branding.brandName, "PartnerX BI");
   assert.equal(applied.branding.version, 2);
+  assert.ok(applied.branding.logoUrl.startsWith(`/api/branding/assets/${uploadedLogo.assetId}?v=`));
+  assert.ok(
+    applied.revisions[0].logoUrl.startsWith(
+      `/api/admin/settings/appearance/assets/${uploadedLogo.assetId}?v=`,
+    ),
+  );
   assert.equal(applied.theme.version, 1);
   assert.equal(invalidatedCount, 1);
   assert.equal(revalidatedCount, 1);
+
+  // 2b. Public asset streaming works once published (with short max-age + ETag + 304)
+  const assetGetRes = await handleGetPublicBrandingAsset(
+    makeRequest(`/api/branding/assets/${uploadedLogo.assetId}`),
+    uploadedLogo.assetId,
+    { repository, storage },
+  );
+  assert.equal(assetGetRes.status, 200);
+  assert.equal(assetGetRes.headers.get("content-type"), "image/png");
+  assert.equal(
+    assetGetRes.headers.get("cache-control"),
+    "public, max-age=300, must-revalidate",
+  );
+  assert.equal(assetGetRes.headers.get("x-content-type-options"), "nosniff");
+  assert.equal(
+    assetGetRes.headers.get("content-security-policy"),
+    "default-src 'none'; sandbox",
+  );
+  assert.equal(assetGetRes.headers.get("etag"), `"${uploadedLogo.sha256}"`);
+  assert.ok((await assetGetRes.arrayBuffer()).byteLength > 0);
+
+  const asset304Res = await handleGetPublicBrandingAsset(
+    makeRequest(`/api/branding/assets/${uploadedLogo.assetId}`, {
+      headers: { "if-none-match": `"${uploadedLogo.sha256}"` },
+    }),
+    uploadedLogo.assetId,
+    { repository, storage },
+  );
+  assert.equal(asset304Res.status, 304);
 
   // 3. Stale branding version -> 409 with current_version
   const conflictBrandingRes = await handleMutateAdminBranding(
@@ -497,34 +611,22 @@ test("branding upload, apply, restore, theme save, 409 conflicts, cache invalida
   assert.equal(restored.theme.version, 2);
   assert.equal(restored.theme.defaultThemeId, "emerald-growth");
 
-  // 7. Public asset streaming with ETag, Cache-Control, CSP sandbox, and 304
-  const assetGetRes = await handleGetPublicBrandingAsset(
+  // 7. After restoring Revision #1, the unpublished historical logo returns 404 publicly
+  //    while remaining readable on the Full-Admin asset endpoint
+  const unpublishedPublicRes = await handleGetPublicBrandingAsset(
     makeRequest(`/api/branding/assets/${uploadedLogo.assetId}`),
     uploadedLogo.assetId,
     { repository, storage },
   );
-  assert.equal(assetGetRes.status, 200);
-  assert.equal(assetGetRes.headers.get("content-type"), "image/png");
-  assert.equal(
-    assetGetRes.headers.get("cache-control"),
-    "public, max-age=31536000, immutable",
-  );
-  assert.equal(assetGetRes.headers.get("x-content-type-options"), "nosniff");
-  assert.equal(
-    assetGetRes.headers.get("content-security-policy"),
-    "default-src 'none'; sandbox",
-  );
-  assert.equal(assetGetRes.headers.get("etag"), `"${uploadedLogo.sha256}"`);
-  assert.ok((await assetGetRes.arrayBuffer()).byteLength > 0);
+  assert.equal(unpublishedPublicRes.status, 404);
 
-  const asset304Res = await handleGetPublicBrandingAsset(
-    makeRequest(`/api/branding/assets/${uploadedLogo.assetId}`, {
-      headers: { "if-none-match": `"${uploadedLogo.sha256}"` },
-    }),
+  const historicalAdminRes = await handleGetAdminBrandingAsset(
+    makeRequest(`/api/admin/settings/appearance/assets/${uploadedLogo.assetId}`),
     uploadedLogo.assetId,
-    { repository, storage },
+    deps,
   );
-  assert.equal(asset304Res.status, 304);
+  assert.equal(historicalAdminRes.status, 200);
+  assert.equal(historicalAdminRes.headers.get("cache-control"), "private, no-store");
 
   const asset404Res = await handleGetPublicBrandingAsset(
     makeRequest("/api/branding/assets/not-a-uuid"),

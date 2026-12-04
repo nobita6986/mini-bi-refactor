@@ -14,7 +14,7 @@ import {
 export const dynamic = "force-dynamic";
 
 export const metadata = {
-  title: "Tin tuyển dụng — Hệ thống báo cáo HRP",
+  title: "Tin tuyển dụng",
 };
 
 export default async function RecruitmentPostsPage({

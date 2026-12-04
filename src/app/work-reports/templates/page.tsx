@@ -12,7 +12,7 @@ import {
 import { canManageWorkReportTemplates } from "@/lib/work-reports/form-builder-model";
 
 export const dynamic = "force-dynamic";
-export const metadata = { title: "Quản lý mẫu báo cáo — Mini BI" };
+export const metadata = { title: "Quản lý mẫu báo cáo" };
 
 export default async function WorkReportTemplatesPage() {
   if (process.env.WORK_REPORTS_API_ENABLED !== "true") notFound();

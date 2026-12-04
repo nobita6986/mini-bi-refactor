@@ -291,6 +291,18 @@ export function buildBrandingAssetUrl(
   return `/api/branding/assets/${normalizedId}${versionSuffix}`;
 }
 
+export function buildAdminBrandingAssetUrl(
+  assetId: string,
+  sha256?: string | null,
+): string {
+  const normalizedId = assetId.trim().toLowerCase();
+  const versionSuffix =
+    typeof sha256 === "string" && SHA256_PATTERN.test(sha256.trim())
+      ? `?v=${sha256.trim().toLowerCase().slice(0, 16)}`
+      : "";
+  return `/api/admin/settings/appearance/assets/${normalizedId}${versionSuffix}`;
+}
+
 export function validatePositiveVersion(value: unknown): number {
   if (
     typeof value !== "number" ||
@@ -614,10 +626,10 @@ export function projectAdminAppearancePayload(
       logoAssetId,
       faviconAssetId,
       logoUrl: logoAssetId
-        ? buildBrandingAssetUrl(logoAssetId, logoSha256)
+        ? buildAdminBrandingAssetUrl(logoAssetId, logoSha256)
         : DEFAULT_BI_LOGO_SRC,
       faviconUrl: faviconAssetId
-        ? buildBrandingAssetUrl(faviconAssetId, faviconSha256)
+        ? buildAdminBrandingAssetUrl(faviconAssetId, faviconSha256)
         : DEFAULT_BI_FAVICON_SRC,
       sourceRevisionId: isAppearanceUuid(item.source_revision_id)
         ? item.source_revision_id.trim().toLowerCase()

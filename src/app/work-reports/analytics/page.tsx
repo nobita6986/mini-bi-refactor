@@ -14,7 +14,7 @@ import {
 } from "@/lib/navigation/resolve-nav-actor";
 
 export const dynamic = "force-dynamic";
-export const metadata = { title: "Theo dõi báo cáo — Mini BI" };
+export const metadata = { title: "Theo dõi báo cáo" };
 
 export default async function WorkReportAnalyticsPage() {
   if (process.env.WORK_REPORTS_API_ENABLED !== "true") notFound();

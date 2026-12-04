@@ -189,11 +189,12 @@ export function AppearanceSettingsManager() {
   );
   const [draftAllowUserOverride, setDraftAllowUserOverride] = useState(true);
   const [savingTheme, setSavingTheme] = useState(false);
+  const [reloadingSection, setReloadingSection] = useState<"branding" | "theme" | null>(null);
   const [themeError, setThemeError] = useState<string | null>(null);
   const [themeHint, setThemeHint] = useState<string | null>(null);
   const [themeConflict, setThemeConflict] = useState<ConflictState | null>(null);
 
-  const syncDraftsFromPayload = useCallback((payload: AdminAppearanceSettingsPayload) => {
+  const syncBrandingDraftFromPayload = useCallback((payload: AdminAppearanceSettingsPayload) => {
     setDraftBrandName(payload.branding.brandName);
     setDraftAppTitle(payload.branding.appTitle);
     setDraftLogoAssetId(payload.branding.logoAssetId);
@@ -202,7 +203,11 @@ export function AppearanceSettingsManager() {
     setDraftFaviconAssetId(payload.branding.faviconAssetId);
     setDraftFaviconUrl(payload.branding.faviconUrl);
     setFaviconMeta(null);
+    setBrandingError(null);
+    setBrandingConflict(null);
+  }, []);
 
+  const syncThemeDraftFromPayload = useCallback((payload: AdminAppearanceSettingsPayload) => {
     const enabled = payload.theme.enabledThemeIds.filter((id): id is CanonicalThemeId =>
       THEMES.some((theme) => theme.id === id),
     );
@@ -214,9 +219,6 @@ export function AppearanceSettingsManager() {
     setDraftEnabledThemeIds(safeEnabled);
     setDraftDefaultThemeId(safeDefault);
     setDraftAllowUserOverride(payload.theme.allowUserThemeOverride);
-
-    setBrandingError(null);
-    setBrandingConflict(null);
     setThemeError(null);
     setThemeHint(null);
     setThemeConflict(null);
@@ -252,7 +254,8 @@ export function AppearanceSettingsManager() {
           });
           return;
         }
-        syncDraftsFromPayload(body.data);
+        syncBrandingDraftFromPayload(body.data);
+        syncThemeDraftFromPayload(body.data);
         setLoadState({ kind: "ready", data: body.data });
       } catch {
         if (cancelled) return;
@@ -266,12 +269,80 @@ export function AppearanceSettingsManager() {
     return () => {
       cancelled = true;
     };
-  }, [reloadToken, syncDraftsFromPayload]);
+  }, [reloadToken, syncBrandingDraftFromPayload, syncThemeDraftFromPayload]);
 
   const handleReload = useCallback(() => {
     setLoadState((prev) => (prev.kind === "ready" ? prev : { kind: "loading" }));
     setReloadToken((n) => n + 1);
   }, []);
+
+  const handleReloadSection = useCallback(
+    async (section: "branding" | "theme") => {
+      setReloadingSection(section);
+      try {
+        const res = await fetch("/api/admin/settings/appearance", {
+          method: "GET",
+          credentials: "same-origin",
+          cache: "no-store",
+        });
+        const body = (await res.json().catch(() => null)) as ApiEnvelope<AdminAppearanceSettingsPayload> | null;
+
+        if (res.status === 401 || res.status === 403) {
+          setLoadState({
+            kind: "denied",
+            message: resolveErrorMessage(
+              body,
+              "Bạn không có quyền truy cập cấu hình giao diện & thương hiệu.",
+            ),
+          });
+          return;
+        }
+        if (!res.ok || body?.ok !== true || !body.data) {
+          const msg = resolveErrorMessage(body, "Không thể tải lại cấu hình mới nhất.");
+          if (section === "branding") setBrandingError(msg);
+          else setThemeError(msg);
+          return;
+        }
+
+        const latest = body.data;
+        if (section === "branding") {
+          syncBrandingDraftFromPayload(latest);
+          setLoadState((prev) =>
+            prev.kind === "ready"
+              ? {
+                  kind: "ready",
+                  data: {
+                    ...prev.data,
+                    branding: latest.branding,
+                    revisions: latest.revisions,
+                  },
+                }
+              : { kind: "ready", data: latest },
+          );
+        } else {
+          syncThemeDraftFromPayload(latest);
+          setLoadState((prev) =>
+            prev.kind === "ready"
+              ? {
+                  kind: "ready",
+                  data: {
+                    ...prev.data,
+                    theme: latest.theme,
+                  },
+                }
+              : { kind: "ready", data: latest },
+          );
+        }
+      } catch {
+        const msg = "Không thể kết nối máy chủ khi tải lại cấu hình mới nhất.";
+        if (section === "branding") setBrandingError(msg);
+        else setThemeError(msg);
+      } finally {
+        setReloadingSection(null);
+      }
+    },
+    [syncBrandingDraftFromPayload, syncThemeDraftFromPayload],
+  );
 
   const handleAssetUpload = useCallback(
     async (kind: BrandingAssetKind, event: ChangeEvent<HTMLInputElement>) => {
@@ -412,13 +483,25 @@ export function AppearanceSettingsManager() {
         return;
       }
 
-      syncDraftsFromPayload(json.data);
-      setLoadState({ kind: "ready", data: json.data });
+      const updated = json.data;
+      syncBrandingDraftFromPayload(updated);
+      setLoadState((prev) =>
+        prev.kind === "ready"
+          ? {
+              kind: "ready",
+              data: {
+                ...prev.data,
+                branding: updated.branding,
+                revisions: updated.revisions,
+              },
+            }
+          : { kind: "ready", data: updated },
+      );
       clearPreviewSection(previewContext, "branding");
       router.refresh();
       notify.success({ title: successMessage });
     },
-    [notify, previewContext, router, syncDraftsFromPayload],
+    [notify, previewContext, router, syncBrandingDraftFromPayload],
   );
 
   const handleApplyBranding = useCallback(async () => {
@@ -583,8 +666,19 @@ export function AppearanceSettingsManager() {
         return;
       }
 
-      syncDraftsFromPayload(json.data);
-      setLoadState({ kind: "ready", data: json.data });
+      const updated = json.data;
+      syncThemeDraftFromPayload(updated);
+      setLoadState((prev) =>
+        prev.kind === "ready"
+          ? {
+              kind: "ready",
+              data: {
+                ...prev.data,
+                theme: updated.theme,
+              },
+            }
+          : { kind: "ready", data: updated },
+      );
       clearPreviewSection(previewContext, "theme");
       router.refresh();
       notify.success({ title: "Đã áp dụng cấu hình bộ màu mặc định Web BI" });
@@ -601,7 +695,7 @@ export function AppearanceSettingsManager() {
     notify,
     previewContext,
     router,
-    syncDraftsFromPayload,
+    syncThemeDraftFromPayload,
   ]);
 
   const activeSessionThemeName = useMemo(() => {
@@ -726,7 +820,14 @@ export function AppearanceSettingsManager() {
                 </p>
               ) : null}
               <div className="mt-3">
-                <Button type="button" variant="outline" size="sm" onClick={handleReload}>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  loading={reloadingSection === "branding"}
+                  disabled={reloadingSection !== null}
+                  onClick={() => handleReloadSection("branding")}
+                >
                   <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
                   Tải lại cấu hình mới nhất
                 </Button>
@@ -1060,7 +1161,14 @@ export function AppearanceSettingsManager() {
                 </p>
               ) : null}
               <div className="mt-3">
-                <Button type="button" variant="outline" size="sm" onClick={handleReload}>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  loading={reloadingSection === "theme"}
+                  disabled={reloadingSection !== null}
+                  onClick={() => handleReloadSection("theme")}
+                >
                   <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
                   Tải lại cấu hình mới nhất
                 </Button>

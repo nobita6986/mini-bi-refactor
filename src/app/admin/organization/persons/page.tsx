@@ -11,7 +11,7 @@ import { resolveActorForRequest } from "@/lib/navigation/resolve-nav-actor";
 
 export const dynamic = "force-dynamic";
 
-export const metadata = { title: "Người dùng — Hệ thống báo cáo HRP" };
+export const metadata = { title: "Người dùng" };
 
 export default async function AdminOrganizationPersonsPage({
   searchParams,

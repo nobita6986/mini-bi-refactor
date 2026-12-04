@@ -250,26 +250,28 @@ begin
     raise exception 'APPEARANCE_FORBIDDEN' using errcode = '42501';
   end if;
 
-  if pg_catalog.to_regclass('public.direct_entry_app_users') is not null
-     and pg_catalog.to_regprocedure('public.direct_entry_authz__internal_has_paired_capability(uuid,text,text,text)') is not null then
-    execute $sql$
-      select exists (
-        select 1
-          from public.direct_entry_app_users u
-         where u.app_user_id = $1
-           and u.enabled = true
-           and coalesce(u.authz_managed, false) = true
-           and public.direct_entry_authz__internal_has_paired_capability(u.app_user_id, 'entry_admin', 'ALL', null)
-           and public.direct_entry_authz__internal_has_paired_capability(u.app_user_id, 'recruiter_master_manage', 'ALL', null)
-           and public.direct_entry_authz__internal_has_paired_capability(u.app_user_id, 'team_master_manage', 'ALL', null)
-      )
-    $sql$
-      into v_is_admin
-      using p_actor_user_id;
+  if pg_catalog.to_regclass('public.direct_entry_app_users') is null
+     or pg_catalog.to_regprocedure('public.direct_entry_authz__internal_has_paired_capability(uuid,text,text,text)') is null then
+    raise exception 'APPEARANCE_FORBIDDEN' using errcode = '42501';
+  end if;
 
-    if not coalesce(v_is_admin, false) then
-      raise exception 'APPEARANCE_FORBIDDEN' using errcode = '42501';
-    end if;
+  execute $sql$
+    select exists (
+      select 1
+        from public.direct_entry_app_users u
+       where u.app_user_id = $1
+         and u.enabled = true
+         and coalesce(u.authz_managed, false) = true
+         and public.direct_entry_authz__internal_has_paired_capability(u.app_user_id, 'entry_admin', 'ALL', null)
+         and public.direct_entry_authz__internal_has_paired_capability(u.app_user_id, 'recruiter_master_manage', 'ALL', null)
+         and public.direct_entry_authz__internal_has_paired_capability(u.app_user_id, 'team_master_manage', 'ALL', null)
+    )
+  $sql$
+    into v_is_admin
+    using p_actor_user_id;
+
+  if not coalesce(v_is_admin, false) then
+    raise exception 'APPEARANCE_FORBIDDEN' using errcode = '42501';
   end if;
 end;
 $function$;
@@ -353,6 +355,14 @@ as $function$
       )
       from public.org_branding_assets a
       where a.asset_id = p_asset_id
+        and exists (
+          select 1
+            from public.org_branding_state bs
+            join public.org_branding_revisions rev
+              on rev.revision_id = bs.active_revision_id
+           where bs.id = 1
+             and (rev.logo_asset_id = a.asset_id or rev.favicon_asset_id = a.asset_id)
+        )
     )
   end;
 $function$;
@@ -360,6 +370,48 @@ $function$;
 revoke all on function public.org_branding_get_asset_v1(uuid)
   from public, anon, authenticated, service_role;
 grant execute on function public.org_branding_get_asset_v1(uuid)
+  to service_role;
+
+create or replace function public.org_branding_get_admin_asset_v1(
+  p_actor_user_id uuid,
+  p_asset_id uuid
+)
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = pg_catalog, public
+as $function$
+declare
+  v_result jsonb;
+begin
+  perform public.org_appearance__internal_assert_admin_actor(p_actor_user_id);
+
+  if p_asset_id is null then
+    return null::jsonb;
+  end if;
+
+  select jsonb_build_object(
+    'asset_id', a.asset_id,
+    'kind', a.kind,
+    'object_key', a.object_key,
+    'mime_type', a.mime_type,
+    'byte_size', a.byte_size,
+    'width', a.width,
+    'height', a.height,
+    'sha256', a.sha256
+  )
+    into v_result
+    from public.org_branding_assets a
+   where a.asset_id = p_asset_id;
+
+  return v_result;
+end;
+$function$;
+
+revoke all on function public.org_branding_get_admin_asset_v1(uuid, uuid)
+  from public, anon, authenticated, service_role;
+grant execute on function public.org_branding_get_admin_asset_v1(uuid, uuid)
   to service_role;
 
 create or replace function public.org_appearance_admin_get_v1(

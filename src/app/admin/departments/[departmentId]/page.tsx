@@ -9,7 +9,7 @@ import { resolveActorForRequest } from "@/lib/navigation/resolve-nav-actor";
 
 export const dynamic = "force-dynamic";
 
-export const metadata = { title: "Chi tiết Phòng ban — Hệ thống báo cáo HRP" };
+export const metadata = { title: "Chi tiết Phòng ban" };
 
 export default async function AdminDepartmentDetailPage({
   params,

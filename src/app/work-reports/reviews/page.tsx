@@ -10,7 +10,7 @@ import {
 import { workReportReviewPredicate } from "@/lib/navigation/registry-capability";
 
 export const dynamic = "force-dynamic";
-export const metadata = { title: "Cần duyệt báo cáo — Mini BI" };
+export const metadata = { title: "Cần duyệt báo cáo" };
 
 export default async function WorkReportReviewsPage() {
   if (process.env.WORK_REPORTS_API_ENABLED !== "true") notFound();

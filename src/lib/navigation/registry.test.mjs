@@ -195,6 +195,11 @@ test("Dashboard label là 'Tổng quan' và path '/dashboard'", () => {
   assert.ok(dashboard);
   assert.equal(dashboard?.label, "Tổng quan");
   assert.equal(dashboard?.path, "/dashboard");
+  const adminSettings = CURRENT_NAV_ENTRIES.find((e) => e.id === "admin-settings-appearance");
+  assert.ok(adminSettings);
+  assert.equal(adminSettings?.label, "Cài đặt");
+  assert.equal(adminSettings?.path, "/admin/settings/appearance");
+  assert.equal(adminSettings?.group, "admin");
 });
 
 test("Direct Entry status current, label 'Nhập hồ sơ', desktop + mobile visible", () => {
