@@ -11,6 +11,7 @@ const viewPath = join(repoRoot, "src", "components", "dashboard", "dashboard-vie
 const filtersPath = join(repoRoot, "src", "components", "dashboard", "dashboard-filters.tsx");
 const appShellPath = join(repoRoot, "src", "components", "app-shell", "app-shell.tsx");
 const topNavShellPath = join(repoRoot, "src", "components", "app-shell", "top-nav-shell.tsx");
+const sidebarShellPath = join(repoRoot, "src", "components", "app-shell", "sidebar-shell.tsx");
 const themeSelectorPath = join(repoRoot, "src", "components", "dashboard", "theme-selector.tsx");
 
 const PNG_SIG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
@@ -35,25 +36,34 @@ test("dashboard hero does not duplicate the global logo or theme selector", () =
 test("AppShell remains the single global home for HRPartner brand and ThemeSelector", () => {
   const src = readFileSync(appShellPath, "utf8");
   const chromeSrc = readFileSync(topNavShellPath, "utf8");
+  const sidebarSrc = readFileSync(sidebarShellPath, "utf8");
   const brandLogoSrc = readFileSync(join(repoRoot, "src", "components", "appearance", "bi-brand-logo.tsx"), "utf8");
   assert.ok(src.includes('name: "HRPartner"'), "AppShell must retain the global brand");
   assert.ok(
     chromeSrc.includes("<BiBrandLogo") && chromeSrc.includes("defaultName={navigation.brand.name}"),
     "TopNavShell must render the global brand via BiBrandLogo",
   );
+  assert.ok(
+    sidebarSrc.includes("<BiBrandLogo") && sidebarSrc.includes("defaultName={navigation.brand.name}"),
+    "SidebarShell must render the global brand via BiBrandLogo",
+  );
   assert.ok(brandLogoSrc.includes("{effectiveName}"), "BiBrandLogo must render effectiveName");
   assert.ok(src.includes('import { ThemeSelector } from "@/components/dashboard/theme-selector"'));
   assert.ok(chromeSrc.includes('<div className="hidden lg:block">{themeSelector}</div>'), "desktop selector must be hidden below lg");
+  assert.ok(sidebarSrc.includes('<div className="hidden lg:block">{themeSelector}</div>'), "sidebar desktop selector must be hidden below lg");
   assert.ok(src.includes("<ThemeSelector />"), "AppShell must retain the desktop theme selector");
   assert.equal(src.split("<ThemeSelector />").length - 1, 1, "AppShell must render one desktop ThemeSelector");
   assert.ok(src.includes('logoSrc: "/brand/hrpartner-logo.png"'));
   assert.ok(src.includes('logoAlt: "HRPartner"'));
   assert.ok(src.includes("logoWidth: 2166") && src.includes("logoHeight: 1706"));
-  assert.ok(!src.includes("rounded-md bg-primary") && !chromeSrc.includes("rounded-md bg-primary"), "AppShell must not render a placeholder logo");
+  assert.ok(!src.includes("rounded-md bg-primary") && !chromeSrc.includes("rounded-md bg-primary") && !sidebarSrc.includes("rounded-md bg-primary"), "AppShell must not render a placeholder logo");
   assert.ok(chromeSrc.includes("max-w-[1440px]") && !chromeSrc.includes("max-w-7xl"));
+  assert.ok(sidebarSrc.includes("max-w-[1440px]") && !sidebarSrc.includes("max-w-7xl"));
   assert.ok(chromeSrc.includes("min-h-14") && chromeSrc.includes("px-3") && chromeSrc.includes("xl:px-6"));
-  assert.equal(chromeSrc.split("{headerActions}").length - 1, 1, "headerActions must have one render site");
-  assert.ok(!src.includes("overflow-hidden") && !chromeSrc.includes("overflow-hidden"), "navbar ancestors must not clip the theme menu");
+  assert.ok(sidebarSrc.includes("min-h-14") && sidebarSrc.includes("px-3") && sidebarSrc.includes("xl:px-6"));
+  assert.equal(chromeSrc.split("{headerActions}").length - 1, 1, "headerActions must have one render site in TopNavShell");
+  assert.equal(sidebarSrc.split("{headerActions}").length - 1, 1, "headerActions must have one render site in SidebarShell");
+  assert.ok(!src.includes("overflow-hidden") && !chromeSrc.includes("overflow-hidden") && !sidebarSrc.includes("overflow-hidden"), "navbar ancestors must not clip the theme menu");
 });
 
 test("no local filesystem or Desktop source path leaks into dashboard source", () => {

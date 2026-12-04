@@ -6,9 +6,11 @@ import { PGlite } from "@electric-sql/pglite";
 import sharp from "sharp";
 
 import {
+  handleDeleteSkinPackage,
   handleGetAdminAppearance,
   handleGetAdminBrandingAsset,
   handleGetPublicBrandingAsset,
+  handleInstallSkinPackage,
   handleMutateAdminBranding,
   handleMutateAdminTheme,
   handleUploadBrandingAsset,
@@ -145,6 +147,40 @@ function makePgliteRpc(db) {
             args.p_default_theme_id,
             args.p_enabled_theme_ids,
             args.p_allow_user_theme_override,
+          ];
+          break;
+        case "org_theme_layout_settings_save_v2":
+          query =
+            "select public.org_theme_layout_settings_save_v2($1::uuid, $2::integer, $3::text, $4::text, $5::text[], $6::boolean) as res";
+          params = [
+            args.p_actor_user_id,
+            args.p_expected_version,
+            args.p_layout_id,
+            args.p_default_theme_id,
+            args.p_enabled_theme_ids,
+            args.p_allow_user_theme_override,
+          ];
+          break;
+        case "org_skin_package_install_v1":
+          query =
+            "select public.org_skin_package_install_v1($1::uuid, $2::text, $3::integer, $4::text, $5::text[], $6::jsonb, $7::uuid) as res";
+          params = [
+            args.p_actor_user_id,
+            args.p_skin_id,
+            args.p_schema_version,
+            args.p_name,
+            args.p_supported_layouts,
+            JSON.stringify(args.p_manifest_json),
+            args.p_background_asset_id,
+          ];
+          break;
+        case "org_skin_package_delete_v1":
+          query =
+            "select public.org_skin_package_delete_v1($1::uuid, $2::integer, $3::text) as res";
+          params = [
+            args.p_actor_user_id,
+            args.p_expected_theme_version,
+            args.p_skin_id,
           ];
           break;
         default:
@@ -701,4 +737,281 @@ test("server-appearance caches for 5s, invalidates immediately, and falls back s
   );
 
   invalidateOrgAppearanceCache();
+});
+
+function makeTestSkinManifest(overrides = {}) {
+  return {
+    schemaVersion: 1,
+    id: "sidebar-emerald",
+    name: "Sidebar Emerald",
+    supportedLayouts: ["sidebar"],
+    tokens: {
+      light: {
+        bg: "#f8fafc",
+        fg: "#0f172a",
+        surface: "#ffffff",
+        muted: "#475569",
+        border: "#cbd5e1",
+        primary: "#047857",
+        secondary: "#0f766e",
+        accent: "#2563eb",
+        ring: "#047857",
+        tooltip: "#ffffff",
+        onPrimary: "#ffffff",
+        chart: [
+          "#059669",
+          "#0d9488",
+          "#2563eb",
+          "#65a30d",
+          "#7c3aed",
+          "#ca8a04",
+          "#dc2626",
+          "#475569",
+        ],
+      },
+      dark: {
+        bg: "#0b1220",
+        fg: "#e2e8f0",
+        surface: "#0f172a",
+        muted: "#94a3b8",
+        border: "#1e293b",
+        primary: "#34d399",
+        secondary: "#2dd4bf",
+        accent: "#60a5fa",
+        ring: "#34d399",
+        tooltip: "#1e293b",
+        onPrimary: "#0f172a",
+        chart: [
+          "#34d399",
+          "#2dd4bf",
+          "#60a5fa",
+          "#a3e635",
+          "#c084fc",
+          "#fbbf24",
+          "#fb7185",
+          "#94a3b8",
+        ],
+      },
+    },
+    ...overrides,
+  };
+}
+
+test("skin_raster upload, validateOnly, install, layout+theme save, public URL visibility, and delete API", async () => {
+  const db = await createAppearanceDb();
+  const repository = createServiceAppearanceRepository(makePgliteRpc(db));
+  const { storage } = makeInMemoryStorage();
+
+  let invalidatedCount = 0;
+  const deps = {
+    resolveSession: fullAdminSession(),
+    repository,
+    storage,
+    invalidateCache: () => {
+      invalidatedCount += 1;
+    },
+    revalidateLayout: () => {},
+  };
+
+  // 1. Upload skin_raster WebP
+  const rasterBuffer = await sharp({
+    create: {
+      width: 320,
+      height: 180,
+      channels: 4,
+      background: { r: 4, g: 120, b: 87, alpha: 1 },
+    },
+  })
+    .webp()
+    .toBuffer();
+
+  const rasterForm = new FormData();
+  rasterForm.set("kind", "skin_raster");
+  rasterForm.set(
+    "file",
+    new File([rasterBuffer], "skin-bg.webp", { type: "image/webp" }),
+  );
+  const uploadRasterRes = await handleUploadBrandingAsset(
+    makeRequest("/api/admin/settings/appearance/assets", {
+      method: "POST",
+      body: rasterForm,
+    }),
+    deps,
+  );
+  assert.equal(uploadRasterRes.status, 201);
+  const uploadedRaster = (await uploadRasterRes.json()).data;
+  assert.equal(uploadedRaster.kind, "skin_raster");
+
+  // 2. validateOnly=true with non-existent backgroundAssetId -> 404
+  const validateMissingAsset = await handleInstallSkinPackage(
+    makeRequest("/api/admin/settings/appearance/skins?validateOnly=true", {
+      method: "POST",
+      json: makeTestSkinManifest({
+        assets: { backgroundAssetId: "99999999-9999-4999-8999-999999999999" },
+      }),
+    }),
+    deps,
+  );
+  assert.equal(validateMissingAsset.status, 404);
+  assert.equal((await validateMissingAsset.json()).code, "BRANDING_ASSET_NOT_FOUND");
+
+  // 3. validateOnly=true with valid manifest & uploaded raster -> 200 without DB mutation
+  const manifest = makeTestSkinManifest({
+    assets: { backgroundAssetId: uploadedRaster.assetId },
+  });
+  const validateOk = await handleInstallSkinPackage(
+    makeRequest("/api/admin/settings/appearance/skins?validateOnly=true", {
+      method: "POST",
+      json: manifest,
+    }),
+    deps,
+  );
+  assert.equal(validateOk.status, 200);
+  const validatedData = (await validateOk.json()).data;
+  assert.equal(validatedData.valid, true);
+  assert.equal(validatedData.skin.skinId, "sidebar-emerald");
+  assert.ok(
+    validatedData.skin.backgroundUrl.startsWith(
+      `/api/admin/settings/appearance/assets/${uploadedRaster.assetId}?v=`,
+    ),
+  );
+  assert.equal(invalidatedCount, 0);
+
+  // Confirm DB still has 0 installed skins
+  const adminCheck = await handleGetAdminAppearance(
+    makeRequest("/api/admin/settings/appearance"),
+    deps,
+  );
+  assert.equal((await adminCheck.json()).data.skins.length, 0);
+
+  // 4. Install skin package -> 201 (starts disabled)
+  const installRes = await handleInstallSkinPackage(
+    makeRequest("/api/admin/settings/appearance/skins", {
+      method: "POST",
+      json: manifest,
+    }),
+    deps,
+  );
+  assert.equal(installRes.status, 201);
+  const installed = (await installRes.json()).data;
+  assert.equal(installed.skins.length, 1);
+  assert.equal(installed.skins[0].enabled, false);
+  assert.ok(
+    installed.skins[0].backgroundUrl.startsWith(
+      `/api/admin/settings/appearance/assets/${uploadedRaster.assetId}?v=`,
+    ),
+  );
+
+  // Duplicate validateOnly & install -> 409 SKIN_PACKAGE_ID_CONFLICT
+  const dupValidateRes = await handleInstallSkinPackage(
+    makeRequest("/api/admin/settings/appearance/skins?validateOnly=true", {
+      method: "POST",
+      json: manifest,
+    }),
+    deps,
+  );
+  assert.equal(dupValidateRes.status, 409);
+  assert.equal((await dupValidateRes.json()).code, "SKIN_PACKAGE_ID_CONFLICT");
+
+  // Raster still 404 publicly while skin is disabled
+  const publicBeforeEnable = await handleGetPublicBrandingAsset(
+    makeRequest(`/api/branding/assets/${uploadedRaster.assetId}`),
+    uploadedRaster.assetId,
+    { repository, storage },
+  );
+  assert.equal(publicBeforeEnable.status, 404);
+
+  // 5. Incompatible layout_id='topnav' with default='sidebar-emerald' -> 400 SKIN_LAYOUT_INCOMPATIBLE
+  const incompatRes = await handleMutateAdminTheme(
+    makeRequest("/api/admin/settings/appearance/theme", {
+      method: "POST",
+      json: {
+        expected_version: 1,
+        layout_id: "topnav",
+        default_theme_id: "sidebar-emerald",
+        enabled_theme_ids: ["sidebar-emerald", "hr-partner"],
+        allow_user_theme_override: true,
+      },
+    }),
+    deps,
+  );
+  assert.equal(incompatRes.status, 400);
+  assert.equal((await incompatRes.json()).code, "SKIN_LAYOUT_INCOMPATIBLE");
+
+  // 6. Compatible layout_id='sidebar' -> 200, enables skin & public raster URL
+  const saveThemeRes = await handleMutateAdminTheme(
+    makeRequest("/api/admin/settings/appearance/theme", {
+      method: "POST",
+      json: {
+        expected_version: 1,
+        layout_id: "sidebar",
+        default_theme_id: "sidebar-emerald",
+        enabled_theme_ids: ["sidebar-emerald", "hr-partner"],
+        allow_user_theme_override: true,
+      },
+    }),
+    deps,
+  );
+  assert.equal(saveThemeRes.status, 200);
+  const saved = (await saveThemeRes.json()).data;
+  assert.equal(saved.theme.layoutId, "sidebar");
+  assert.equal(saved.theme.version, 2);
+  assert.equal(saved.skins[0].enabled, true);
+
+  const pubPayload = await repository.getPublicAppearance();
+  assert.equal(pubPayload.ok, true);
+  if (pubPayload.ok) {
+    assert.equal(pubPayload.data.theme.layoutId, "sidebar");
+    assert.equal(pubPayload.data.skins.length, 1);
+    assert.ok(
+      pubPayload.data.skins[0].backgroundUrl.startsWith(
+        `/api/branding/assets/${uploadedRaster.assetId}?v=`,
+      ),
+    );
+  }
+
+  const publicAfterEnable = await handleGetPublicBrandingAsset(
+    makeRequest(`/api/branding/assets/${uploadedRaster.assetId}`),
+    uploadedRaster.assetId,
+    { repository, storage },
+  );
+  assert.equal(publicAfterEnable.status, 200);
+
+  // 7. Delete active default skin -> 409 SKIN_PACKAGE_IN_USE
+  const deleteInUse = await handleDeleteSkinPackage(
+    makeRequest("/api/admin/settings/appearance/skins/sidebar-emerald?expected_version=2", {
+      method: "DELETE",
+    }),
+    "sidebar-emerald",
+    deps,
+  );
+  assert.equal(deleteInUse.status, 409);
+  assert.equal((await deleteInUse.json()).code, "SKIN_PACKAGE_IN_USE");
+
+  // 8. Switch default back to hr-partner -> v3, then delete -> 200 v4
+  await handleMutateAdminTheme(
+    makeRequest("/api/admin/settings/appearance/theme", {
+      method: "POST",
+      json: {
+        expected_version: 2,
+        layout_id: "sidebar",
+        default_theme_id: "hr-partner",
+        enabled_theme_ids: ["hr-partner", "sidebar-emerald"],
+        allow_user_theme_override: true,
+      },
+    }),
+    deps,
+  );
+
+  const deleteOk = await handleDeleteSkinPackage(
+    makeRequest("/api/admin/settings/appearance/skins/sidebar-emerald?expected_version=3", {
+      method: "DELETE",
+    }),
+    "sidebar-emerald",
+    deps,
+  );
+  assert.equal(deleteOk.status, 200);
+  const afterDelete = (await deleteOk.json()).data;
+  assert.equal(afterDelete.theme.version, 4);
+  assert.deepEqual(afterDelete.skins, []);
 });

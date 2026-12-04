@@ -24,11 +24,29 @@ export interface ThemeTokens {
   chart: string[];
 }
 
+export type ThemeLayoutId = "topnav" | "sidebar";
+
 export interface ThemeDef {
   id: string;
   name: string;
   light: ThemeTokens;
   dark: ThemeTokens;
+}
+
+export type CustomThemeDef = ThemeDef & {
+  supportedLayouts?: readonly ThemeLayoutId[];
+  isCustom?: true;
+  backgroundUrl?: string | null;
+};
+
+const SKIN_BACKGROUND_URL_PATTERN =
+  /^\/api\/(?:branding\/assets|admin\/settings\/appearance\/assets)\/[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}(?:\?v=[0-9a-f]{16})?$/i;
+
+export function sanitizeSkinBackgroundUrl(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  return SKIN_BACKGROUND_URL_PATTERN.test(trimmed) ? trimmed : null;
 }
 
 // ---------------------------------------------------------------------------
@@ -195,13 +213,83 @@ const PORTAL_PATH_PREFIXES = [
   "/partner",
 ] as const;
 
+export function isThemeIdValidInList(
+  id: string | null | undefined,
+  themes: readonly ThemeDef[],
+): id is string {
+  return typeof id === "string" && themes.some((t) => t.id === id);
+}
+
+export function getThemeFromList(
+  id: string | null | undefined,
+  themes: readonly ThemeDef[],
+): ThemeDef {
+  return (
+    themes.find((t) => t.id === id) ??
+    themes.find((t) => t.id === DEFAULT_THEME_ID) ??
+    themes[0] ??
+    THEMES[0]
+  );
+}
+
 export function isValidThemeId(id: string | null | undefined): id is string {
-  return typeof id === "string" && THEMES.some((t) => t.id === id);
+  return isThemeIdValidInList(id, THEMES);
+}
+
+export function dedupeCustomThemes(
+  customThemes?: readonly CustomThemeDef[] | null,
+): CustomThemeDef[] {
+  if (!Array.isArray(customThemes) || customThemes.length === 0) return [];
+  const seen = new Set<string>(THEMES.map((t) => t.id));
+  const result: CustomThemeDef[] = [];
+  for (const item of customThemes) {
+    if (!item || typeof item.id !== "string" || !item.id || seen.has(item.id)) {
+      continue;
+    }
+    seen.add(item.id);
+    const rawLayouts: readonly unknown[] | undefined = Array.isArray(item.supportedLayouts)
+      ? item.supportedLayouts
+      : undefined;
+    const supportedLayouts: ThemeLayoutId[] | undefined = rawLayouts
+      ? Array.from(
+          new Set<ThemeLayoutId>(
+            rawLayouts.filter(
+              (l): l is ThemeLayoutId => l === "topnav" || l === "sidebar",
+            ),
+          ),
+        )
+      : undefined;
+    const backgroundUrl = sanitizeSkinBackgroundUrl(item.backgroundUrl);
+    result.push({
+      id: item.id,
+      name: typeof item.name === "string" && item.name.trim() ? item.name.trim() : item.id,
+      light: item.light,
+      dark: item.dark,
+      isCustom: true,
+      ...(supportedLayouts && supportedLayouts.length > 0 ? { supportedLayouts } : {}),
+      ...(backgroundUrl ? { backgroundUrl } : {}),
+    });
+  }
+  return result;
+}
+
+export function isThemeCompatibleWithLayout(
+  theme: ThemeDef | CustomThemeDef | undefined,
+  activeLayoutId?: ThemeLayoutId | null,
+): boolean {
+  if (!theme) return false;
+  if (!activeLayoutId) return true;
+  const supported = (theme as CustomThemeDef).supportedLayouts;
+  if (!supported || supported.length === 0) return true;
+  return supported.includes(activeLayoutId);
 }
 
 /** Chuẩn hóa policy cấu hình theme từ tổ chức — an toàn trước dữ liệu thiếu/sai. */
-export function normalizeThemePolicy(input?: Partial<ThemePolicy> | null): ThemePolicy {
-  const defaultThemeId = isValidThemeId(input?.defaultThemeId)
+export function normalizeThemePolicy(
+  input?: Partial<ThemePolicy> | null,
+  availableThemes: readonly ThemeDef[] = THEMES,
+): ThemePolicy {
+  const defaultThemeId = isThemeIdValidInList(input?.defaultThemeId, availableThemes)
     ? input.defaultThemeId
     : DEFAULT_THEME_ID;
 
@@ -210,7 +298,9 @@ export function normalizeThemePolicy(input?: Partial<ThemePolicy> | null): Theme
   const filteredEnabled = hasEnabledArray
     ? Array.from(
         new Set(
-          rawEnabled.filter((id): id is string => isValidThemeId(id)),
+          rawEnabled.filter((id): id is string =>
+            isThemeIdValidInList(id, availableThemes),
+          ),
         ),
       )
     : [];
@@ -251,7 +341,7 @@ export function isPortalPathname(pathname: string | null | undefined): boolean {
 
 /** Trả theme theo id; id sai/thiếu fallback về default. */
 export function getTheme(id: string | null | undefined): ThemeDef {
-  return THEMES.find((t) => t.id === id) ?? THEMES[0];
+  return getThemeFromList(id, THEMES);
 }
 
 /** Chuẩn hóa giá trị persist thô (localStorage) — sai/null => default. */
@@ -260,28 +350,55 @@ export function resolveThemeId(raw: string | null | undefined): string {
 }
 
 /**
- * Quyết định theme hiệu lực theo policy tổ chức và lựa chọn cá nhân trong localStorage.
- * - `enforceOrgPolicy === false` (Public Jobs / Worker / Partner): chỉ xét hợp lệ localStorage -> fallback DEFAULT_THEME_ID.
- * - `enforceOrgPolicy !== false` (BI internal / BI Login): tôn trọng allowUserThemeOverride & enabledThemeIds -> policy.defaultThemeId -> DEFAULT_THEME_ID.
+ * Quyết định theme hiệu lực theo policy tổ chức, layout BI hiện tại và lựa chọn cá nhân trong localStorage.
+ * - `enforceOrgPolicy === false` (Public Jobs / Worker / Partner): chỉ xét hợp lệ localStorage trong 6 theme chuẩn -> fallback DEFAULT_THEME_ID.
+ * - `enforceOrgPolicy !== false` (BI internal / BI Login): xét cả customThemes & tính tương thích với activeLayoutId:
+ *   1. allowUserThemeOverride && rawLocalId hợp lệ + bật + tương thích layout
+ *   2. policy.defaultThemeId được bật + tương thích layout
+ *   3. Phần tử đầu tiên trong policy.enabledThemeIds tương thích layout
+ *   4. DEFAULT_THEME_ID ("hr-partner")
  */
 export function resolveEffectiveThemeId(
   rawLocalId: string | null | undefined,
   policy?: Partial<ThemePolicy> | null,
-  options?: { enforceOrgPolicy?: boolean },
+  options?: {
+    enforceOrgPolicy?: boolean;
+    customThemes?: readonly CustomThemeDef[];
+    activeLayoutId?: ThemeLayoutId;
+  },
 ): string {
   if (options?.enforceOrgPolicy === false) {
     return isValidThemeId(rawLocalId) ? rawLocalId : DEFAULT_THEME_ID;
   }
-  const normalized = normalizeThemePolicy(policy);
+  const pool: readonly (ThemeDef | CustomThemeDef)[] = [
+    ...THEMES,
+    ...dedupeCustomThemes(options?.customThemes),
+  ];
+  const normalized = normalizeThemePolicy(policy, pool);
+  const activeLayoutId = options?.activeLayoutId;
+  const isThemeCompatible = (id: string): boolean => {
+    const found = pool.find((item) => item.id === id);
+    return isThemeCompatibleWithLayout(found, activeLayoutId);
+  };
+
   if (
     normalized.allowUserThemeOverride &&
-    isValidThemeId(rawLocalId) &&
-    normalized.enabledThemeIds.includes(rawLocalId)
+    isThemeIdValidInList(rawLocalId, pool) &&
+    normalized.enabledThemeIds.includes(rawLocalId) &&
+    isThemeCompatible(rawLocalId)
   ) {
     return rawLocalId;
   }
-  if (normalized.enabledThemeIds.includes(normalized.defaultThemeId)) {
+  if (
+    normalized.enabledThemeIds.includes(normalized.defaultThemeId) &&
+    isThemeCompatible(normalized.defaultThemeId)
+  ) {
     return normalized.defaultThemeId;
+  }
+  for (const candidateId of normalized.enabledThemeIds) {
+    if (isThemeCompatible(candidateId)) {
+      return candidateId;
+    }
   }
   return DEFAULT_THEME_ID;
 }
@@ -376,6 +493,59 @@ export function tokensToCssVars(theme: ThemeDef, mode: ColorMode): CssVars {
   return vars;
 }
 
+function serializeForInlineScript(value: unknown): string {
+  return JSON.stringify(value).replaceAll("<", "\\u003c");
+}
+
+function sanitizeCustomThemesForInitScript(
+  customThemes?: readonly CustomThemeDef[],
+): Array<{
+  id: string;
+  name: string;
+  light: ThemeTokens;
+  dark: ThemeTokens;
+  sl?: readonly ThemeLayoutId[];
+  backgroundUrl?: string;
+}> {
+  const deduped = dedupeCustomThemes(customThemes);
+  return deduped.map((item) => ({
+    id: item.id,
+    name: item.name,
+    light: {
+      bg: item.light.bg,
+      fg: item.light.fg,
+      surface: item.light.surface,
+      muted: item.light.muted,
+      border: item.light.border,
+      primary: item.light.primary,
+      secondary: item.light.secondary,
+      accent: item.light.accent,
+      ring: item.light.ring,
+      tooltip: item.light.tooltip,
+      onPrimary: item.light.onPrimary,
+      chart: [...item.light.chart],
+    },
+    dark: {
+      bg: item.dark.bg,
+      fg: item.dark.fg,
+      surface: item.dark.surface,
+      muted: item.dark.muted,
+      border: item.dark.border,
+      primary: item.dark.primary,
+      secondary: item.dark.secondary,
+      accent: item.dark.accent,
+      ring: item.dark.ring,
+      tooltip: item.dark.tooltip,
+      onPrimary: item.dark.onPrimary,
+      chart: [...item.dark.chart],
+    },
+    ...(item.supportedLayouts && item.supportedLayouts.length > 0
+      ? { sl: [...item.supportedLayouts] }
+      : {}),
+    ...(item.backgroundUrl ? { backgroundUrl: item.backgroundUrl } : {}),
+  }));
+}
+
 /**
  * Inline script chạy TRƯỚC paint (đặt trong <head>) để áp theme + mode mà
  * không flash theme mặc định và không gây hydration mismatch.
@@ -384,13 +554,29 @@ export function tokensToCssVars(theme: ThemeDef, mode: ColorMode): CssVars {
 export function buildThemeInitScript(options?: {
   policy?: Partial<ThemePolicy> | null;
   isBiHost?: boolean;
+  customThemes?: readonly CustomThemeDef[];
+  activeLayoutId?: ThemeLayoutId;
 }): string {
-  const themesJson = JSON.stringify(THEMES);
-  const semanticJson = JSON.stringify(SEMANTIC_COLORS);
-  const policyJson = JSON.stringify(normalizeThemePolicy(options?.policy));
-  const portalPrefixesJson = JSON.stringify(PORTAL_PATH_PREFIXES);
   const isBiHost = Boolean(options?.isBiHost);
+  const customForBi =
+    isBiHost && options?.customThemes && options.customThemes.length > 0
+      ? sanitizeCustomThemesForInitScript(options.customThemes)
+      : [];
+  const policyPool: ThemeDef[] =
+    customForBi.length > 0 ? [...THEMES, ...customForBi] : THEMES;
+  const themesJson = serializeForInlineScript(THEMES);
+  const customJson = serializeForInlineScript(customForBi);
+  const semanticJson = serializeForInlineScript(SEMANTIC_COLORS);
+  const policyJson = serializeForInlineScript(
+    normalizeThemePolicy(options?.policy, policyPool),
+  );
+  const portalPrefixesJson = serializeForInlineScript(PORTAL_PATH_PREFIXES);
+  const activeLayout =
+    isBiHost &&
+    (options?.activeLayoutId === "topnav" || options?.activeLayoutId === "sidebar")
+      ? options.activeLayoutId
+      : "";
   const key = THEME_STORAGE_KEY;
   const defaultId = DEFAULT_THEME_ID;
-  return `(function(){try{var t=${themesJson},sem=${semanticJson},pol=${policyJson},pf=${portalPrefixesJson},bh=${isBiHost ? "true" : "false"},key="${key}",def="${defaultId}";function hasId(x){if(typeof x!=="string")return false;for(var i=0;i<t.length;i++){if(t[i].id===x)return true;}return false;}function inArr(a,x){if(!a||typeof x!=="string")return false;for(var i=0;i<a.length;i++){if(a[i]===x)return true;}return false;}var raw=null;try{raw=localStorage.getItem(key);}catch(e){}var p="";try{p=String((window.location&&window.location.pathname)||"");}catch(e){}p=p.split("?")[0].split("#")[0].replace(/\\/+$/,"")||"/";var isPortal=false;for(var k=0;k<pf.length;k++){if(p===pf[k]||p.indexOf(pf[k]+"/")===0){isPortal=true;break;}}var enforce=bh&&!isPortal;var id=def;if(!enforce){id=hasId(raw)?raw:def;}else if(pol.allowUserThemeOverride&&hasId(raw)&&inArr(pol.enabledThemeIds,raw)){id=raw;}else if(hasId(pol.defaultThemeId)&&inArr(pol.enabledThemeIds,pol.defaultThemeId)){id=pol.defaultThemeId;}else{id=def;}var dark=false;try{dark=window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches;}catch(e){}var m=dark?"dark":"light";var th=t[0];for(var j=0;j<t.length;j++){if(t[j].id===id){th=t[j];break;}}var tk=m==="dark"?th.dark:th.light;var el=document.documentElement;el.setAttribute("data-theme",id);el.style.colorScheme=m;var vars={"--background":tk.bg,"--foreground":tk.fg,"--surface":tk.surface,"--muted":tk.muted,"--border":tk.border,"--primary":tk.primary,"--secondary":tk.secondary,"--accent":tk.accent,"--ring":tk.ring,"--tooltip":tk.tooltip,"--on-primary":tk.onPrimary};for(var c=0;c<tk.chart.length;c++){vars["--chart-"+(c+1)]=tk.chart[c];}var ks=Object.keys(sem);for(var s=0;s<ks.length;s++){vars["--semantic-"+ks[s]]=sem[ks[s]][m];}var names=Object.keys(vars);for(var v=0;v<names.length;v++){el.style.setProperty(names[v],vars[names[v]]);}}catch(e){}})();`;
+  return `(function(){try{var t=${themesJson},ct=${customJson},sem=${semanticJson},pol=${policyJson},pf=${portalPrefixesJson},bh=${isBiHost ? "true" : "false"},lay="${activeLayout}",key="${key}",def="${defaultId}";function findIn(arr,x){if(typeof x!=="string")return null;for(var i=0;i<arr.length;i++){if(arr[i].id===x)return arr[i];}return null;}function inArr(a,x){if(!a||typeof x!=="string")return false;for(var i=0;i<a.length;i++){if(a[i]===x)return true;}return false;}var raw=null;try{raw=localStorage.getItem(key);}catch(e){}var p="";try{p=String((window.location&&window.location.pathname)||"");}catch(e){}p=p.split("?")[0].split("#")[0].replace(/\\/+$/,"")||"/";var isPortal=false;for(var k=0;k<pf.length;k++){if(p===pf[k]||p.indexOf(pf[k]+"/")===0){isPortal=true;break;}}var enforce=bh&&!isPortal;var pool=enforce&&ct.length?t.concat(ct):t;function isCompat(x){var item=findIn(pool,x);if(!item)return false;if(!item.sl||!lay)return true;return inArr(item.sl,lay);}var id=def;if(!enforce){id=findIn(t,raw)?raw:def;}else if(pol.allowUserThemeOverride&&inArr(pol.enabledThemeIds,raw)&&isCompat(raw)){id=raw;}else if(inArr(pol.enabledThemeIds,pol.defaultThemeId)&&isCompat(pol.defaultThemeId)){id=pol.defaultThemeId;}else{var matched=null;for(var eIdx=0;eIdx<pol.enabledThemeIds.length;eIdx++){if(isCompat(pol.enabledThemeIds[eIdx])){matched=pol.enabledThemeIds[eIdx];break;}}id=matched||def;}var dark=false;try{dark=window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches;}catch(e){}var m=dark?"dark":"light";var th=findIn(pool,id)||t[0];var tk=m==="dark"?th.dark:th.light;var el=document.documentElement;el.setAttribute("data-theme",id);el.style.colorScheme=m;if(enforce&&th&&typeof th.backgroundUrl==="string"&&th.backgroundUrl){el.setAttribute("data-bi-skin-bg","true");el.style.setProperty("--bi-skin-bg-image",'url("'+th.backgroundUrl+'")');}else{if(el.removeAttribute)el.removeAttribute("data-bi-skin-bg");if(el.style&&el.style.removeProperty)el.style.removeProperty("--bi-skin-bg-image");}var vars={"--background":tk.bg,"--foreground":tk.fg,"--surface":tk.surface,"--muted":tk.muted,"--border":tk.border,"--primary":tk.primary,"--secondary":tk.secondary,"--accent":tk.accent,"--ring":tk.ring,"--tooltip":tk.tooltip,"--on-primary":tk.onPrimary};for(var c=0;c<tk.chart.length;c++){vars["--chart-"+(c+1)]=tk.chart[c];}var ks=Object.keys(sem);for(var s=0;s<ks.length;s++){vars["--semantic-"+ks[s]]=sem[ks[s]][m];}var names=Object.keys(vars);for(var v=0;v<names.length;v++){el.style.setProperty(names[v],vars[names[v]]);}}catch(e){}})();`;
 }

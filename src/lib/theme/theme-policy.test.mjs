@@ -8,24 +8,143 @@ import {
   THEMES,
   THEME_STORAGE_KEY,
   buildThemeInitScript,
+  getThemeFromList,
   isPortalPathname,
+  isThemeIdValidInList,
   normalizeThemePolicy,
   resolveEffectiveThemeId,
+  sanitizeSkinBackgroundUrl,
 } from "./theme-registry.ts";
+
+const SIDEBAR_CUSTOM_SKIN = {
+  id: "tet-sidebar-2027",
+  name: "Tết Sidebar 2027",
+  supportedLayouts: ["sidebar"],
+  isCustom: true,
+  light: {
+    bg: "#fff8f0",
+    fg: "#1f1209",
+    surface: "#ffffff",
+    muted: "#6b4c35",
+    border: "#f0d9c8",
+    primary: "#b91c1c",
+    secondary: "#92400e",
+    accent: "#d97706",
+    ring: "#b91c1c",
+    tooltip: "#ffffff",
+    onPrimary: "#ffffff",
+    chart: [
+      "#b91c1c",
+      "#d97706",
+      "#059669",
+      "#0369a1",
+      "#7c3aed",
+      "#be185d",
+      "#475569",
+      "#65a30d",
+    ],
+  },
+  dark: {
+    bg: "#160c08",
+    fg: "#f8ede3",
+    surface: "#23140e",
+    muted: "#d1b39e",
+    border: "#40261b",
+    primary: "#f87171",
+    secondary: "#fbbf24",
+    accent: "#fb923c",
+    ring: "#f87171",
+    tooltip: "#23140e",
+    onPrimary: "#160c08",
+    chart: [
+      "#f87171",
+      "#fbbf24",
+      "#34d399",
+      "#38bdf8",
+      "#a78bfa",
+      "#f472b6",
+      "#94a3b8",
+      "#a3e635",
+    ],
+  },
+};
+
+const BOTH_LAYOUTS_CUSTOM_SKIN = {
+  id: "spring-festival",
+  name: "Xuân Hội Nhập",
+  supportedLayouts: ["topnav", "sidebar"],
+  isCustom: true,
+  light: {
+    bg: "#f4fbf7",
+    fg: "#0f2419",
+    surface: "#ffffff",
+    muted: "#3f6251",
+    border: "#cde8da",
+    primary: "#047857",
+    secondary: "#0e7490",
+    accent: "#d97706",
+    ring: "#047857",
+    tooltip: "#ffffff",
+    onPrimary: "#ffffff",
+    chart: [
+      "#047857",
+      "#0e7490",
+      "#d97706",
+      "#2563eb",
+      "#7c3aed",
+      "#be123c",
+      "#475569",
+      "#65a30d",
+    ],
+  },
+  dark: {
+    bg: "#071710",
+    fg: "#e6f6ee",
+    surface: "#0d2419",
+    muted: "#9ec9b4",
+    border: "#1a3f2d",
+    primary: "#34d399",
+    secondary: "#22d3ee",
+    accent: "#fbbf24",
+    ring: "#34d399",
+    tooltip: "#0d2419",
+    onPrimary: "#071710",
+    chart: [
+      "#34d399",
+      "#22d3ee",
+      "#fbbf24",
+      "#60a5fa",
+      "#a78bfa",
+      "#fb7185",
+      "#94a3b8",
+      "#a3e635",
+    ],
+  },
+};
 
 function runInitScriptInVm({
   policy,
   isBiHost = false,
+  customThemes,
+  activeLayoutId,
   pathname = "/dashboard",
   storedThemeId = null,
   prefersDark = false,
+  initialSkinBg = false,
 } = {}) {
   const attrs = new Map();
   const cssVars = new Map();
+  if (initialSkinBg) {
+    attrs.set("data-bi-skin-bg", "true");
+    cssVars.set("--bi-skin-bg-image", 'url("/api/branding/assets/stale")');
+  }
   const style = {
     colorScheme: "",
     setProperty(name, value) {
       cssVars.set(name, value);
+    },
+    removeProperty(name) {
+      cssVars.delete(name);
     },
   };
   const storage = new Map();
@@ -57,6 +176,9 @@ function runInitScriptInVm({
         setAttribute(name, value) {
           attrs.set(name, value);
         },
+        removeAttribute(name) {
+          attrs.delete(name);
+        },
         getAttribute(name) {
           return attrs.get(name) ?? null;
         },
@@ -65,7 +187,9 @@ function runInitScriptInVm({
   };
 
   const script = buildThemeInitScript(
-    policy === undefined && !isBiHost ? undefined : { policy, isBiHost },
+    policy === undefined && !isBiHost && customThemes === undefined && activeLayoutId === undefined
+      ? undefined
+      : { policy, isBiHost, customThemes, activeLayoutId },
   );
   assert.ok(!script.includes("password"));
   assert.ok(!script.includes("secret"));
@@ -74,6 +198,7 @@ function runInitScriptInVm({
   vm.runInNewContext(script, sandbox);
   return {
     themeId: attrs.get("data-theme") ?? null,
+    skinBgAttr: attrs.get("data-bi-skin-bg") ?? null,
     colorScheme: style.colorScheme,
     cssVars,
   };
@@ -177,7 +302,7 @@ test("resolveEffectiveThemeId enforces org policy on BI and bypasses it on porta
     "royal-navy",
   );
 
-  // If org default is not inside enabledThemeIds, falls back to hr-partner (DEFAULT_THEME_ID)
+  // If org default is not inside enabledThemeIds, falls back to first compatible enabled theme
   assert.equal(
     resolveEffectiveThemeId(
       "violet-future",
@@ -187,6 +312,24 @@ test("resolveEffectiveThemeId enforces org policy on BI and bypasses it on porta
         allowUserThemeOverride: false,
       },
       { enforceOrgPolicy: true },
+    ),
+    "ocean-trust",
+  );
+
+  // If no enabled theme is compatible with activeLayoutId, falls back to hr-partner (DEFAULT_THEME_ID)
+  assert.equal(
+    resolveEffectiveThemeId(
+      SIDEBAR_CUSTOM_SKIN.id,
+      {
+        defaultThemeId: SIDEBAR_CUSTOM_SKIN.id,
+        enabledThemeIds: [SIDEBAR_CUSTOM_SKIN.id],
+        allowUserThemeOverride: true,
+      },
+      {
+        enforceOrgPolicy: true,
+        customThemes: [SIDEBAR_CUSTOM_SKIN],
+        activeLayoutId: "topnav",
+      },
     ),
     DEFAULT_THEME_ID,
   );
@@ -252,7 +395,7 @@ test("buildThemeInitScript executed in Node vm matches resolveEffectiveThemeId a
   });
   assert.equal(lockedOverride.themeId, "royal-navy");
 
-  // 4. BI host + misconfigured defaultThemeId not in enabledThemeIds -> falls back to hr-partner
+  // 4. BI host + misconfigured defaultThemeId not in enabledThemeIds -> falls back to first compatible enabled theme
   const fallbackDefault = runInitScriptInVm({
     policy: {
       defaultThemeId: "executive-gold",
@@ -263,7 +406,7 @@ test("buildThemeInitScript executed in Node vm matches resolveEffectiveThemeId a
     pathname: "/dashboard",
     storedThemeId: "emerald-growth",
   });
-  assert.equal(fallbackDefault.themeId, "hr-partner");
+  assert.equal(fallbackDefault.themeId, "emerald-growth");
 
   // 5. Portal pathnames on BI host bypass BI restrictions
   for (const portalPath of ["/partner/recruitment", "/worker/profile", "/viec-lam", "/portal"]) {
@@ -294,4 +437,337 @@ test("buildThemeInitScript executed in Node vm matches resolveEffectiveThemeId a
     storedThemeId: "ocean-trust",
   });
   assert.equal(zeroArgResult.themeId, "ocean-trust");
+});
+
+test("isThemeIdValidInList and getThemeFromList handle custom skins safely", () => {
+  const combined = [...THEMES, SIDEBAR_CUSTOM_SKIN, BOTH_LAYOUTS_CUSTOM_SKIN];
+  assert.equal(isThemeIdValidInList(SIDEBAR_CUSTOM_SKIN.id, combined), true);
+  assert.equal(isThemeIdValidInList(SIDEBAR_CUSTOM_SKIN.id, THEMES), false);
+  assert.equal(getThemeFromList(SIDEBAR_CUSTOM_SKIN.id, combined).name, SIDEBAR_CUSTOM_SKIN.name);
+  assert.equal(getThemeFromList("non-existent", combined).id, DEFAULT_THEME_ID);
+});
+
+test("resolveEffectiveThemeId resolves custom skins, layout compatibility, disabled custom skins, and portal isolation", () => {
+  const customThemes = [SIDEBAR_CUSTOM_SKIN, BOTH_LAYOUTS_CUSTOM_SKIN];
+  const policy = {
+    defaultThemeId: SIDEBAR_CUSTOM_SKIN.id,
+    enabledThemeIds: [SIDEBAR_CUSTOM_SKIN.id, BOTH_LAYOUTS_CUSTOM_SKIN.id, "royal-navy"],
+    allowUserThemeOverride: true,
+  };
+
+  // Compatible custom skin as org default on sidebar layout
+  assert.equal(
+    resolveEffectiveThemeId(null, policy, {
+      enforceOrgPolicy: true,
+      customThemes,
+      activeLayoutId: "sidebar",
+    }),
+    SIDEBAR_CUSTOM_SKIN.id,
+  );
+
+  // User override selecting compatible custom skin
+  assert.equal(
+    resolveEffectiveThemeId(BOTH_LAYOUTS_CUSTOM_SKIN.id, policy, {
+      enforceOrgPolicy: true,
+      customThemes,
+      activeLayoutId: "sidebar",
+    }),
+    BOTH_LAYOUTS_CUSTOM_SKIN.id,
+  );
+
+  // Disabled custom skin (not in enabledThemeIds) falls back to org default
+  assert.equal(
+    resolveEffectiveThemeId(
+      BOTH_LAYOUTS_CUSTOM_SKIN.id,
+      {
+        defaultThemeId: "royal-navy",
+        enabledThemeIds: ["royal-navy", SIDEBAR_CUSTOM_SKIN.id],
+        allowUserThemeOverride: true,
+      },
+      {
+        enforceOrgPolicy: true,
+        customThemes,
+        activeLayoutId: "sidebar",
+      },
+    ),
+    "royal-navy",
+  );
+
+  // Layout incompatibility: sidebar-only default on topnav falls back to first compatible enabled theme
+  assert.equal(
+    resolveEffectiveThemeId(SIDEBAR_CUSTOM_SKIN.id, policy, {
+      enforceOrgPolicy: true,
+      customThemes,
+      activeLayoutId: "topnav",
+    }),
+    BOTH_LAYOUTS_CUSTOM_SKIN.id,
+  );
+
+  // Layout incompatibility when ALL enabled themes are sidebar-only -> ultimate fallback hr-partner
+  assert.equal(
+    resolveEffectiveThemeId(
+      SIDEBAR_CUSTOM_SKIN.id,
+      {
+        defaultThemeId: SIDEBAR_CUSTOM_SKIN.id,
+        enabledThemeIds: [SIDEBAR_CUSTOM_SKIN.id],
+        allowUserThemeOverride: true,
+      },
+      {
+        enforceOrgPolicy: true,
+        customThemes,
+        activeLayoutId: "topnav",
+      },
+    ),
+    DEFAULT_THEME_ID,
+  );
+
+  // Portal surface (enforceOrgPolicy: false) strictly ignores customThemes
+  assert.equal(
+    resolveEffectiveThemeId(BOTH_LAYOUTS_CUSTOM_SKIN.id, policy, {
+      enforceOrgPolicy: false,
+      customThemes,
+      activeLayoutId: "sidebar",
+    }),
+    DEFAULT_THEME_ID,
+  );
+  assert.equal(
+    resolveEffectiveThemeId("ocean-trust", policy, {
+      enforceOrgPolicy: false,
+      customThemes,
+      activeLayoutId: "sidebar",
+    }),
+    "ocean-trust",
+  );
+});
+
+test("buildThemeInitScript in Node vm applies custom skins in light/dark mode, handles layout fallback, escapes <, and isolates portals", () => {
+  const customThemes = [SIDEBAR_CUSTOM_SKIN, BOTH_LAYOUTS_CUSTOM_SKIN];
+  const policy = {
+    defaultThemeId: SIDEBAR_CUSTOM_SKIN.id,
+    enabledThemeIds: [SIDEBAR_CUSTOM_SKIN.id, BOTH_LAYOUTS_CUSTOM_SKIN.id, "hr-partner"],
+    allowUserThemeOverride: true,
+  };
+
+  // 1. Custom skin on BI sidebar in light mode
+  const lightCustom = runInitScriptInVm({
+    policy,
+    isBiHost: true,
+    customThemes,
+    activeLayoutId: "sidebar",
+    pathname: "/dashboard",
+    prefersDark: false,
+  });
+  assert.equal(lightCustom.themeId, SIDEBAR_CUSTOM_SKIN.id);
+  assert.equal(lightCustom.colorScheme, "light");
+  assert.equal(lightCustom.cssVars.get("--primary"), SIDEBAR_CUSTOM_SKIN.light.primary);
+  assert.equal(lightCustom.cssVars.get("--chart-1"), SIDEBAR_CUSTOM_SKIN.light.chart[0]);
+  assert.equal(lightCustom.cssVars.get("--chart-8"), SIDEBAR_CUSTOM_SKIN.light.chart[7]);
+
+  // 2. Custom skin on BI sidebar in OS dark mode
+  const darkCustom = runInitScriptInVm({
+    policy,
+    isBiHost: true,
+    customThemes,
+    activeLayoutId: "sidebar",
+    pathname: "/dashboard",
+    prefersDark: true,
+  });
+  assert.equal(darkCustom.themeId, SIDEBAR_CUSTOM_SKIN.id);
+  assert.equal(darkCustom.colorScheme, "dark");
+  assert.equal(darkCustom.cssVars.get("--primary"), SIDEBAR_CUSTOM_SKIN.dark.primary);
+  assert.equal(darkCustom.cssVars.get("--chart-1"), SIDEBAR_CUSTOM_SKIN.dark.chart[0]);
+  assert.equal(darkCustom.cssVars.get("--chart-8"), SIDEBAR_CUSTOM_SKIN.dark.chart[7]);
+
+  // 3. Layout incompatibility pre-paint fallback (sidebar-only default on topnav -> spring-festival)
+  const topnavFallback = runInitScriptInVm({
+    policy,
+    isBiHost: true,
+    customThemes,
+    activeLayoutId: "topnav",
+    pathname: "/dashboard",
+    storedThemeId: SIDEBAR_CUSTOM_SKIN.id,
+    prefersDark: false,
+  });
+  assert.equal(topnavFallback.themeId, BOTH_LAYOUTS_CUSTOM_SKIN.id);
+  assert.equal(topnavFallback.cssVars.get("--primary"), BOTH_LAYOUTS_CUSTOM_SKIN.light.primary);
+
+  // 4. Ultimate pre-paint fallback to hr-partner when no enabled theme supports topnav
+  const ultimateFallback = runInitScriptInVm({
+    policy: {
+      defaultThemeId: SIDEBAR_CUSTOM_SKIN.id,
+      enabledThemeIds: [SIDEBAR_CUSTOM_SKIN.id],
+      allowUserThemeOverride: true,
+    },
+    isBiHost: true,
+    customThemes: [SIDEBAR_CUSTOM_SKIN],
+    activeLayoutId: "topnav",
+    pathname: "/dashboard",
+    storedThemeId: SIDEBAR_CUSTOM_SKIN.id,
+  });
+  assert.equal(ultimateFallback.themeId, DEFAULT_THEME_ID);
+  assert.equal(
+    ultimateFallback.cssVars.get("--primary"),
+    THEMES.find((t) => t.id === DEFAULT_THEME_ID).light.primary,
+  );
+
+  // 5. Portal pathnames ignore customThemes completely even on BI host
+  for (const portalPath of ["/viec-lam", "/worker/profile", "/partner/recruitment"]) {
+    const portalCustomStored = runInitScriptInVm({
+      policy,
+      isBiHost: true,
+      customThemes,
+      activeLayoutId: "sidebar",
+      pathname: portalPath,
+      storedThemeId: SIDEBAR_CUSTOM_SKIN.id,
+    });
+    assert.equal(
+      portalCustomStored.themeId,
+      DEFAULT_THEME_ID,
+      `Portal ${portalPath} must ignore custom skin stored in localStorage`,
+    );
+
+    const portalBuiltinStored = runInitScriptInVm({
+      policy,
+      isBiHost: true,
+      customThemes,
+      activeLayoutId: "sidebar",
+      pathname: portalPath,
+      storedThemeId: "violet-future",
+    });
+    assert.equal(
+      portalBuiltinStored.themeId,
+      "violet-future",
+      `Portal ${portalPath} must keep built-in user choice`,
+    );
+  }
+
+  // 6. Script escapes '<' safely in custom skin names
+  const xssSkin = {
+    ...BOTH_LAYOUTS_CUSTOM_SKIN,
+    id: "safe-escape-skin",
+    name: "</script><script>alert(1)</script>",
+  };
+  const escapedScript = buildThemeInitScript({
+    policy: { defaultThemeId: xssSkin.id, enabledThemeIds: [xssSkin.id] },
+    isBiHost: true,
+    customThemes: [xssSkin],
+    activeLayoutId: "topnav",
+  });
+  assert.ok(!escapedScript.includes("</script>"));
+  assert.ok(escapedScript.includes("\\u003c/script>"));
+  const xssVmResult = runInitScriptInVm({
+    policy: { defaultThemeId: xssSkin.id, enabledThemeIds: [xssSkin.id] },
+    isBiHost: true,
+    customThemes: [xssSkin],
+    activeLayoutId: "topnav",
+  });
+  assert.equal(xssVmResult.themeId, xssSkin.id);
+});
+
+test("sanitizeSkinBackgroundUrl accepts only strict internal branding/admin asset URLs", () => {
+  const validPublic = "/api/branding/assets/550e8400-e29b-41d4-a716-446655440000";
+  const validPublicVersioned = `${validPublic}?v=0123456789abcdef`;
+  const validDraft = "/api/admin/settings/appearance/assets/550e8400-e29b-41d4-a716-446655440000?v=abcdef0123456789";
+
+  assert.equal(sanitizeSkinBackgroundUrl(validPublic), validPublic);
+  assert.equal(sanitizeSkinBackgroundUrl(`  ${validPublicVersioned}  `), validPublicVersioned);
+  assert.equal(sanitizeSkinBackgroundUrl(validDraft), validDraft);
+
+  for (const invalid of [
+    null,
+    undefined,
+    "",
+    "   ",
+    "https://evil.example.com/bg.png",
+    "http://localhost/api/branding/assets/550e8400-e29b-41d4-a716-446655440000",
+    "//evil.example.com/api/branding/assets/550e8400-e29b-41d4-a716-446655440000",
+    "data:image/png;base64,iVBORw0KGgo=",
+    "javascript:alert(1)",
+    "/api/branding/assets/not-a-uuid",
+    "/api/branding/assets/550e8400-e29b-41d4-a716-446655440000?v=bad",
+    "/api/branding/assets/550e8400-e29b-41d4-a716-446655440000/../other",
+    "/brand/hrpartner-logo.png",
+  ]) {
+    assert.equal(
+      sanitizeSkinBackgroundUrl(invalid),
+      null,
+      `Expected rejected backgroundUrl: ${String(invalid)}`,
+    );
+  }
+});
+
+test("buildThemeInitScript sets data-bi-skin-bg and --bi-skin-bg-image strictly on BI and clears on built-ins and portals", () => {
+  const bgUrl = "/api/branding/assets/550e8400-e29b-41d4-a716-446655440000?v=0123456789abcdef";
+  const skinWithBg = {
+    ...BOTH_LAYOUTS_CUSTOM_SKIN,
+    id: "skin-with-raster",
+    backgroundUrl: bgUrl,
+  };
+  const policy = {
+    defaultThemeId: skinWithBg.id,
+    enabledThemeIds: [skinWithBg.id, "hr-partner"],
+    allowUserThemeOverride: true,
+  };
+
+  // 1. BI host + non-portal route + custom skin with backgroundUrl -> sets data-bi-skin-bg & --bi-skin-bg-image
+  const biWithBg = runInitScriptInVm({
+    policy,
+    isBiHost: true,
+    customThemes: [skinWithBg],
+    activeLayoutId: "sidebar",
+    pathname: "/dashboard",
+  });
+  assert.equal(biWithBg.themeId, skinWithBg.id);
+  assert.equal(biWithBg.skinBgAttr, "true");
+  assert.equal(biWithBg.cssVars.get("--bi-skin-bg-image"), `url("${bgUrl}")`);
+
+  // 2. Switching to a built-in theme clears stale data-bi-skin-bg & --bi-skin-bg-image
+  const biBuiltin = runInitScriptInVm({
+    policy,
+    isBiHost: true,
+    customThemes: [skinWithBg],
+    activeLayoutId: "sidebar",
+    pathname: "/dashboard",
+    storedThemeId: "hr-partner",
+    initialSkinBg: true,
+  });
+  assert.equal(biBuiltin.themeId, "hr-partner");
+  assert.equal(biBuiltin.skinBgAttr, null);
+  assert.equal(biBuiltin.cssVars.has("--bi-skin-bg-image"), false);
+
+  // 3. Untrusted backgroundUrl is stripped during script serialization
+  const badBgSkin = {
+    ...BOTH_LAYOUTS_CUSTOM_SKIN,
+    id: "bad-bg-skin",
+    backgroundUrl: "https://evil.example.com/bg.png",
+  };
+  const biBadBg = runInitScriptInVm({
+    policy: { defaultThemeId: badBgSkin.id, enabledThemeIds: [badBgSkin.id] },
+    isBiHost: true,
+    customThemes: [badBgSkin],
+    activeLayoutId: "topnav",
+    pathname: "/dashboard",
+    initialSkinBg: true,
+  });
+  assert.equal(biBadBg.themeId, badBgSkin.id);
+  assert.equal(biBadBg.skinBgAttr, null);
+  assert.equal(biBadBg.cssVars.has("--bi-skin-bg-image"), false);
+
+  // 4. Portal routes strictly clear data-bi-skin-bg & --bi-skin-bg-image
+  for (const portalPath of ["/viec-lam", "/worker/profile", "/partner/recruitment"]) {
+    const portalResult = runInitScriptInVm({
+      policy,
+      isBiHost: true,
+      customThemes: [skinWithBg],
+      activeLayoutId: "sidebar",
+      pathname: portalPath,
+      initialSkinBg: true,
+    });
+    assert.equal(portalResult.skinBgAttr, null, `Portal ${portalPath} must clear data-bi-skin-bg`);
+    assert.equal(
+      portalResult.cssVars.has("--bi-skin-bg-image"),
+      false,
+      `Portal ${portalPath} must clear --bi-skin-bg-image`,
+    );
+  }
 });

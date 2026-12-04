@@ -39,6 +39,11 @@ import { Bell } from "lucide-react";
 import { ThemeSelector } from "@/components/dashboard/theme-selector";
 import { getPublicOrgAppearance } from "@/lib/appearance/server-appearance";
 import {
+  DEFAULT_BI_LAYOUT_ID,
+  resolveSafeLayoutAndTheme,
+  type BiLayoutId,
+} from "@/lib/appearance/skin-package-contract";
+import {
   isAppShellEntryAllowedInSurface,
   isBiInternalSurface,
   resolveAppShellBrandHref,
@@ -62,6 +67,7 @@ import {
 } from "@/lib/worker-portal/feature-flags";
 
 import { ApplicationNotificationsControl } from "./application-notifications-control";
+import { BiShellSwitcher } from "./bi-shell-switcher";
 import type {
   AppShellBrandModel,
   AppShellNavigationModel,
@@ -291,13 +297,37 @@ export async function AppShell({
     brand.name = appearance.branding.brandName;
   }
 
+  const serverLayoutId: BiLayoutId =
+    biInternalSurface && appearance
+      ? resolveSafeLayoutAndTheme(appearance.theme, appearance.skins).layoutId
+      : DEFAULT_BI_LAYOUT_ID;
+
   const navigation: AppShellNavigationModel = {
     surface: effectiveSurface,
+    layoutId: serverLayoutId,
     brand,
     desktopItems: desktopMenuItems,
     mobileItems: mobileMenuItems,
     activeLabelItems,
   };
+
+  const themeSelector = <ThemeSelector />;
+
+  if (biInternalSurface) {
+    return (
+      <BiShellSwitcher
+        serverLayoutId={serverLayoutId}
+        navigation={navigation}
+        headerActions={headerActions}
+        notificationsControl={notificationsControl}
+        bulletinsControl={bulletinsControl}
+        sessionControl={sessionControl}
+        themeSelector={themeSelector}
+      >
+        {children}
+      </BiShellSwitcher>
+    );
+  }
 
   return (
     <TopNavShell
@@ -306,7 +336,7 @@ export async function AppShell({
       notificationsControl={notificationsControl}
       bulletinsControl={bulletinsControl}
       sessionControl={sessionControl}
-      themeSelector={<ThemeSelector />}
+      themeSelector={themeSelector}
     >
       {children}
     </TopNavShell>

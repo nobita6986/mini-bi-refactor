@@ -233,7 +233,7 @@
     "test:worker-portal-phase1-integration-db": "node --conditions=react-server --test scripts/worker-portal-phase1-integration-db.test.mjs",
     "test:worker-attendance-dot2": "node --conditions=react-server --test src/lib/worker-attendance/worker-attendance-service.test.mjs && node --conditions=react-server --test scripts/worker-attendance-dot2-db.test.mjs",
     "test:reporting-overview": "node --conditions=react-server --test src/lib/reporting/reporting-overview.test.mjs && node --test scripts/reporting-overview-db.test.mjs",
-    "test:org-appearance": "node --conditions=react-server --test src/lib/appearance/branding-storage.test.mjs src/lib/appearance/appearance-api.test.mjs && node --experimental-strip-types --test src/lib/theme/theme-policy.test.mjs && node --test scripts/org-appearance-db.test.mjs"
+    "test:org-appearance": "node --conditions=react-server --test src/lib/appearance/branding-storage.test.mjs src/lib/appearance/appearance-api.test.mjs src/lib/appearance/skin-package.test.mjs && node --experimental-strip-types --test src/lib/theme/theme-policy.test.mjs && node --test scripts/org-appearance-db.test.mjs scripts/org-skin-packages-db.test.mjs"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "3.1146.0",

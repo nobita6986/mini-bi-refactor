@@ -4,10 +4,11 @@ import {
   projectStoredAssetRecord,
   type AdminAppearanceSettingsPayload,
   type AppearanceErrorCode,
+  type BiLayoutId,
   type BrandingAssetKind,
   type BrandingAssetMimeType,
-  type CanonicalThemeId,
   type PublicOrgAppearance,
+  type SkinPackageManifest,
   type StoredBrandingAssetRecord,
 } from "./contract.ts";
 
@@ -68,9 +69,24 @@ export type AppearanceRepository = {
   saveThemeSettings(input: {
     actorUserId: string;
     expectedVersion: number;
-    defaultThemeId: CanonicalThemeId;
-    enabledThemeIds: CanonicalThemeId[];
+    layoutId: BiLayoutId;
+    defaultThemeId: string;
+    enabledThemeIds: string[];
     allowUserThemeOverride: boolean;
+  }): Promise<AppearanceOutcome<AdminAppearanceSettingsPayload>>;
+  installSkinPackage(input: {
+    actorUserId: string;
+    skinId: string;
+    schemaVersion: number;
+    name: string;
+    supportedLayouts: BiLayoutId[];
+    manifestJson: SkinPackageManifest;
+    backgroundAssetId: string | null;
+  }): Promise<AppearanceOutcome<AdminAppearanceSettingsPayload>>;
+  deleteSkinPackage(input: {
+    actorUserId: string;
+    expectedThemeVersion: number;
+    skinId: string;
   }): Promise<AppearanceOutcome<AdminAppearanceSettingsPayload>>;
 };
 
@@ -107,6 +123,30 @@ export function classifyAppearanceRpcError(
   }
   if (rawMessage.includes("ORG_THEME_VERSION_CONFLICT")) {
     return { code: "ORG_THEME_VERSION_CONFLICT" };
+  }
+  if (rawMessage.includes("SKIN_PACKAGE_BUILTIN_ID_FORBIDDEN")) {
+    return { code: "SKIN_PACKAGE_BUILTIN_ID_FORBIDDEN" };
+  }
+  if (rawMessage.includes("SKIN_PACKAGE_ID_CONFLICT") || error.code === "23505") {
+    return { code: "SKIN_PACKAGE_ID_CONFLICT" };
+  }
+  if (rawMessage.includes("SKIN_PACKAGE_SCHEMA_INVALID")) {
+    return { code: "SKIN_PACKAGE_SCHEMA_INVALID" };
+  }
+  if (rawMessage.includes("SKIN_PACKAGE_CONTRAST_TOO_LOW")) {
+    return { code: "SKIN_PACKAGE_CONTRAST_TOO_LOW" };
+  }
+  if (rawMessage.includes("SKIN_PACKAGE_UNSUPPORTED_LAYOUT")) {
+    return { code: "SKIN_PACKAGE_UNSUPPORTED_LAYOUT" };
+  }
+  if (rawMessage.includes("SKIN_LAYOUT_INCOMPATIBLE")) {
+    return { code: "SKIN_LAYOUT_INCOMPATIBLE" };
+  }
+  if (rawMessage.includes("SKIN_PACKAGE_NOT_FOUND")) {
+    return { code: "SKIN_PACKAGE_NOT_FOUND" };
+  }
+  if (rawMessage.includes("SKIN_PACKAGE_IN_USE")) {
+    return { code: "SKIN_PACKAGE_IN_USE" };
   }
   if (rawMessage.includes("BRANDING_ASSET_NOT_FOUND")) {
     return { code: "BRANDING_ASSET_NOT_FOUND" };
@@ -293,13 +333,42 @@ export function createServiceAppearanceRepository(
 
     saveThemeSettings(input) {
       return invoke(
-        "org_theme_settings_save_v1",
+        "org_theme_layout_settings_save_v2",
         {
           p_actor_user_id: input.actorUserId,
           p_expected_version: input.expectedVersion,
+          p_layout_id: input.layoutId,
           p_default_theme_id: input.defaultThemeId,
           p_enabled_theme_ids: input.enabledThemeIds,
           p_allow_user_theme_override: input.allowUserThemeOverride,
+        },
+        projectAdminAppearancePayload,
+      );
+    },
+
+    installSkinPackage(input) {
+      return invoke(
+        "org_skin_package_install_v1",
+        {
+          p_actor_user_id: input.actorUserId,
+          p_skin_id: input.skinId,
+          p_schema_version: input.schemaVersion,
+          p_name: input.name,
+          p_supported_layouts: input.supportedLayouts,
+          p_manifest_json: input.manifestJson,
+          p_background_asset_id: input.backgroundAssetId,
+        },
+        projectAdminAppearancePayload,
+      );
+    },
+
+    deleteSkinPackage(input) {
+      return invoke(
+        "org_skin_package_delete_v1",
+        {
+          p_actor_user_id: input.actorUserId,
+          p_expected_theme_version: input.expectedThemeVersion,
+          p_skin_id: input.skinId,
         },
         projectAdminAppearancePayload,
       );
