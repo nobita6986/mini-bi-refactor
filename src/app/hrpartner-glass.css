@@ -1,88 +1,245 @@
-/* HRPartner Glass is enabled by its installed skin ID and the internal BI shell. */
+/* The Desk presentation uses the appearance package policy and BI shell boundary. */
 @media screen and (forced-colors: none) {
   html[data-theme="hrpartner-glass"] [data-ui-surface="bi_internal"] {
-    --glass-card: color-mix(in oklab, var(--surface) 91%, transparent);
-    --glass-control: color-mix(in oklab, var(--surface) 96%, var(--background));
-    --glass-line: color-mix(in oklab, var(--border) 76%, var(--surface));
-    --glass-shadow: 0 1px 2px rgb(24 27 20 / 7%), 0 18px 42px -32px rgb(24 27 20 / 65%);
-    --glass-highlight: inset 0 1px 0 color-mix(in oklab, var(--foreground) 9%, transparent);
+    --glass-canvas: #eeebe5;
+    --glass-pane: rgb(255 253 249 / 82%);
+    --glass-control: #f8f5ef;
+    --glass-tile: rgb(255 253 249 / 50%);
+    --glass-sheen: linear-gradient(130deg, rgb(255 255 255 / 82%), transparent 54%);
+    --glass-line: rgb(89 76 61 / 23%);
+    --glass-shadow: 0 12px 34px rgb(42 33 26 / 12%);
+    --glass-highlight: inset 0 1px 0 rgb(255 255 255 / 58%);
+    --glass-edge: clamp(0.625rem, 0.9vw, 1rem);
     --shadow-card: var(--glass-shadow);
     --navy: var(--foreground);
     --heading-ink: var(--foreground);
+    background-color: var(--glass-canvas);
+  }
+
+  @media (prefers-color-scheme: dark) {
+    html[data-theme="hrpartner-glass"] [data-ui-surface="bi_internal"] {
+      --glass-canvas: #171616;
+      --glass-pane: rgb(53 50 47 / 84%);
+      --glass-control: #33302e;
+      --glass-tile: rgb(255 246 239 / 7%);
+      --glass-sheen: linear-gradient(128deg, rgb(255 245 233 / 13%), transparent 57%);
+      --glass-line: rgb(242 225 210 / 24%);
+      --glass-shadow: 0 18px 42px rgb(0 0 0 / 22%);
+      --glass-highlight: inset 0 1px 0 rgb(255 246 239 / 13%);
+    }
   }
 
   html[data-theme="hrpartner-glass"] [data-ui-surface="bi_internal"] > div > main {
     background-image:
-      radial-gradient(ellipse 46rem 27rem at 0 0, color-mix(in oklab, var(--secondary) 10%, transparent), transparent 100%),
-      radial-gradient(ellipse 42rem 29rem at 100% 8%, color-mix(in oklab, var(--primary) 8%, transparent), transparent 100%);
+      radial-gradient(ellipse 50rem 36rem at 9% 0%, color-mix(in oklab, var(--primary) 13%, transparent), transparent 75%),
+      radial-gradient(ellipse 44rem 32rem at 94% 28%, color-mix(in oklab, var(--accent) 10%, transparent), transparent 78%);
     background-repeat: no-repeat;
   }
 
-  html[data-theme="hrpartner-glass"] [data-ui-surface="bi_internal"] :where([data-bi-chrome]) {
-    background-color: var(--glass-card);
-    border-color: var(--glass-line);
-    box-shadow: var(--glass-highlight), var(--glass-shadow);
-  }
-
-  html[data-theme="hrpartner-glass"] [data-ui-surface="bi_internal"] :where([data-bi-chrome="sidebar"]) {
-    background-image: linear-gradient(175deg, color-mix(in oklab, var(--secondary) 9%, transparent), transparent 46%);
-  }
-
   html[data-theme="hrpartner-glass"] [data-ui-surface="bi_internal"]
-    :where([data-bi-panel], [data-bi-kpi], [data-bi-report-tabs]) {
+    :where([data-bi-chrome], [data-bi-panel], [data-bi-kpi], [data-bi-report-tabs], [data-bi-desk-hero]) {
+    background-color: var(--glass-pane);
+    background-image: var(--glass-sheen);
     border-color: var(--glass-line);
-    background-color: var(--glass-card);
     box-shadow: var(--glass-highlight), var(--glass-shadow);
   }
 
   html[data-theme="hrpartner-glass"] [data-ui-surface="bi_internal"]
     :where([data-bi-panel="table"], [data-bi-panel="filters"]) {
     background-color: var(--glass-control);
+    background-image: none;
   }
 
   html[data-theme="hrpartner-glass"] [data-ui-surface="bi_internal"] :where([data-bi-panel="overview"]) {
-    border-inline-start-color: var(--primary);
-    border-radius: 1.25rem;
-    background-image: linear-gradient(115deg, color-mix(in oklab, var(--secondary) 9%, transparent), transparent 70%);
+    padding: 0.375rem 0 0;
+    background: transparent;
+    border: 0;
+    box-shadow: none;
   }
 
   html[data-theme="hrpartner-glass"] [data-ui-surface="bi_internal"]
     :where([data-bi-panel="overview"] h1, [data-bi-page-title]) {
-    font-size: clamp(1.35rem, 1.1rem + 0.75vw, 2rem);
-    line-height: 1.25;
+    font-size: clamp(1.55rem, 1.18rem + 1.25vw, 2.5rem);
+    line-height: 1.16;
   }
 
-  html[data-theme="hrpartner-glass"] [data-ui-surface="bi_internal"] :where([data-bi-kpi]) {
-    background-image: linear-gradient(145deg, color-mix(in oklab, var(--primary) 6%, transparent), transparent 60%);
-  }
-
-  html[data-theme="hrpartner-glass"] [data-ui-surface="bi_internal"] :where([data-bi-kpi-decoration]) {
+  html[data-theme="hrpartner-glass"] [data-ui-surface="bi_internal"]
+    :where([data-bi-desk-intro-metrics], [data-bi-kpi-decoration]) {
     display: none;
   }
 
+  html[data-theme="hrpartner-glass"] [data-ui-surface="bi_internal"] :where([data-bi-desk]) {
+    container: bi-desk / inline-size;
+  }
+
+  html[data-theme="hrpartner-glass"] [data-ui-surface="bi_internal"] :where([data-bi-desk-columns]) {
+    display: grid;
+    grid-template-areas: "filters" "hero" "comparison" "rail";
+    gap: 1rem;
+  }
+
   html[data-theme="hrpartner-glass"] [data-ui-surface="bi_internal"]
-    :where([data-bi-kpi-value]) {
-    font-size: clamp(1.5rem, 1.23rem + 0.75vw, 2.2rem);
-    line-height: 1.18;
+    :where([data-bi-desk-filters], [data-bi-desk-hero], [data-bi-desk-rail], [data-bi-desk-comparison]) {
+    margin-block: 0;
+  }
+
+  html[data-theme="hrpartner-glass"] [data-ui-surface="bi_internal"] :where([data-bi-desk-hero]) {
+    display: grid;
+    grid-area: hero;
+    grid-template-areas: "lead" "trend" "metrics";
+    align-content: start;
+    gap: 0.875rem;
+    padding: clamp(1rem, 1.5cqi, 1.5rem);
+    border: 1px solid var(--glass-line);
+    border-radius: 1.375rem;
+  }
+
+  html[data-theme="hrpartner-glass"] [data-ui-surface="bi_internal"]
+    :where([data-bi-desk-total], [data-bi-desk-chart], [data-bi-desk-metrics]) {
+    margin: 0;
+  }
+
+  html[data-theme="hrpartner-glass"] [data-ui-surface="bi_internal"] :where([data-bi-desk-total]) {
+    display: grid;
+    grid-area: lead;
+    gap: 0.25rem;
+    color: var(--muted);
+    font-size: 0.875rem;
+  }
+
+  html[data-theme="hrpartner-glass"] [data-ui-surface="bi_internal"] :where([data-bi-desk-total] strong) {
+    color: var(--foreground);
+    font-size: clamp(1.9rem, 1.4rem + 2.1cqi, 2.95rem);
+    font-variant-numeric: tabular-nums;
+    line-height: 1;
+    letter-spacing: -0.055em;
+  }
+
+  html[data-theme="hrpartner-glass"] [data-ui-surface="bi_internal"] :where([data-bi-desk-chart]) {
+    grid-area: trend;
+  }
+
+  html[data-theme="hrpartner-glass"] [data-ui-surface="bi_internal"]
+    :where([data-bi-desk-chart], [data-bi-desk-metrics]) :where([data-bi-panel="card"]) {
+    padding: 0;
+    border: 0;
+    background: transparent;
+    box-shadow: none;
+  }
+
+  html[data-theme="hrpartner-glass"] [data-ui-surface="bi_internal"] :where([data-bi-desk-metrics]) {
+    grid-area: metrics;
+  }
+
+  html[data-theme="hrpartner-glass"] [data-ui-surface="bi_internal"]
+    :where([data-bi-desk-metrics] [data-bi-kpi], [data-bi-desk-ranking] li) {
+    background: var(--glass-tile);
+    border: 1px solid var(--glass-line);
+    border-radius: 0.875rem;
+    box-shadow: none;
+  }
+
+  html[data-theme="hrpartner-glass"] [data-ui-surface="bi_internal"] :where([data-bi-desk-metrics] [data-bi-kpi]) {
+    min-block-size: 0;
+    padding: 0.85rem;
+  }
+
+  html[data-theme="hrpartner-glass"] [data-ui-surface="bi_internal"] :where([data-bi-kpi-value]) {
+    font-size: clamp(1.375rem, 1.1rem + 0.65vw, 2rem);
+    line-height: 1.16;
     overflow-wrap: anywhere;
-  }
-
-  html[data-theme="hrpartner-glass"] [data-ui-surface="bi_internal"]
-    :where([data-bi-panel="filters"]) :where(input:not([type="checkbox"], [type="radio"], [type="file"]), select, textarea) {
-    border-color: color-mix(in oklab, var(--foreground) 44%, var(--surface));
-  }
-
-  /* Radix renders these panels outside the shell. Keep the same surface gate. */
-  html[data-theme="hrpartner-glass"]:has([data-ui-surface="bi_internal"]) [data-bi-overlay] {
-    background-color: var(--surface);
-    border-color: var(--border);
-    box-shadow: var(--shadow-dialog);
   }
 
   html[data-theme="hrpartner-glass"] [data-ui-surface="bi_internal"] :where([data-bi-kpi-label]) {
     white-space: normal;
     overflow-wrap: anywhere;
     text-overflow: clip;
+  }
+
+  html[data-theme="hrpartner-glass"] [data-ui-surface="bi_internal"] :where([data-bi-desk-rail]) {
+    display: block;
+    grid-area: rail;
+  }
+
+  html[data-theme="hrpartner-glass"] [data-ui-surface="bi_internal"] :where([data-bi-desk-ranking] li) {
+    padding: 0.75rem;
+    font-size: 0.8rem;
+  }
+
+  html[data-theme="hrpartner-glass"] [data-ui-surface="bi_internal"] :where([data-bi-desk-filters]) {
+    grid-area: filters;
+  }
+
+  html[data-theme="hrpartner-glass"] [data-ui-surface="bi_internal"] :where([data-bi-desk-comparison]) {
+    grid-area: comparison;
+  }
+
+  html[data-theme="hrpartner-glass"] [data-ui-surface="bi_internal"] :where([data-bi-desk-comparison] > section) {
+    padding: 1rem;
+    background: var(--glass-pane);
+    border-color: var(--glass-line);
+  }
+
+  html[data-theme="hrpartner-glass"] [data-ui-surface="bi_internal"] :where([data-bi-desk-columns]:not(:has([data-bi-desk-comparison]))) {
+    grid-template-areas: "filters" "hero" "rail";
+  }
+
+  html[data-theme="hrpartner-glass"] [data-ui-surface="bi_internal"] :where([data-bi-desk-columns]:not(:has([data-bi-desk-rail]))) {
+    grid-template-areas: "filters" "hero" "comparison";
+  }
+
+  html[data-theme="hrpartner-glass"] [data-ui-surface="bi_internal"]
+    :where([data-bi-desk-columns]:not(:has([data-bi-desk-comparison], [data-bi-desk-rail]))) {
+    grid-template-areas: "filters" "hero";
+  }
+
+  @container bi-desk (min-width: 55rem) {
+    html[data-theme="hrpartner-glass"] [data-ui-surface="bi_internal"] :where([data-bi-desk-columns]) {
+      grid-template-columns: minmax(0, 1fr) minmax(16rem, 30%);
+      grid-template-areas: "hero filters" "hero rail" "hero comparison";
+      grid-template-rows: auto auto 1fr;
+      align-items: start;
+    }
+
+    html[data-theme="hrpartner-glass"] [data-ui-surface="bi_internal"]
+      :where([data-bi-desk-columns]:not(:has([data-bi-desk-comparison]))) {
+      grid-template-areas: "hero filters" "hero rail";
+      grid-template-rows: auto 1fr;
+    }
+
+    html[data-theme="hrpartner-glass"] [data-ui-surface="bi_internal"]
+      :where([data-bi-desk-columns]:not(:has([data-bi-desk-rail]))) {
+      grid-template-areas: "hero filters" "hero comparison";
+      grid-template-rows: auto 1fr;
+    }
+
+    html[data-theme="hrpartner-glass"] [data-ui-surface="bi_internal"]
+      :where([data-bi-desk-columns]:not(:has([data-bi-desk-comparison], [data-bi-desk-rail]))) {
+      grid-template-areas: "hero filters";
+      grid-template-rows: auto;
+    }
+
+    html[data-theme="hrpartner-glass"] [data-ui-surface="bi_internal"]
+      :where([data-bi-desk-filters] > section) {
+      position: static;
+    }
+
+    html[data-theme="hrpartner-glass"] [data-ui-surface="bi_internal"]
+      :where([data-bi-desk-filters] #advanced-filters > div) {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+
+  html[data-theme="hrpartner-glass"] [data-ui-surface="bi_internal"]
+    :where([data-bi-panel="filters"]) :where(input:not([type="checkbox"], [type="radio"], [type="file"]), select, textarea) {
+    border-color: color-mix(in oklab, var(--foreground) 42%, var(--surface));
+  }
+
+  /* Portaled menus use a legible, solid panel from the same BI palette. */
+  html[data-theme="hrpartner-glass"]:has([data-ui-surface="bi_internal"]) [data-bi-overlay] {
+    background-color: var(--surface);
+    border-color: var(--border);
+    box-shadow: var(--shadow-dialog);
   }
 
   @media (max-width: 39.999rem) {
@@ -103,8 +260,49 @@
   }
 
   @media (min-width: 64rem) {
+    html[data-theme="hrpartner-glass"] [data-ui-surface="bi_internal"][data-bi-layout="sidebar"] {
+      gap: var(--glass-edge);
+      padding: var(--glass-edge) var(--glass-edge) 0;
+    }
+
+    html[data-theme="hrpartner-glass"] [data-ui-surface="bi_internal"]
+      :where([data-bi-chrome]) {
+      backdrop-filter: blur(17px) saturate(115%);
+    }
+
+    html[data-theme="hrpartner-glass"] [data-ui-surface="bi_internal"][data-bi-layout="sidebar"]
+      :where([data-bi-chrome]) {
+      inset-block-start: var(--glass-edge);
+      border: 1px solid var(--glass-line);
+      border-radius: 1.25rem;
+    }
+
+    html[data-theme="hrpartner-glass"] [data-ui-surface="bi_internal"][data-bi-layout="sidebar"]
+      :where([data-bi-chrome="sidebar"]) {
+      block-size: calc(100dvh - 2 * var(--glass-edge));
+    }
+
+    html[data-theme="hrpartner-glass"] [data-ui-surface="bi_internal"][data-bi-layout="sidebar"]
+      :where([data-bi-chrome="sidebar"] > :first-child) {
+      block-size: calc(4rem - 1px);
+    }
+
+    html[data-theme="hrpartner-glass"] [data-ui-surface="bi_internal"]
+      :where([data-bi-chrome="sidebar"] [aria-current="page"]) {
+      background-color: var(--foreground);
+      color: var(--background);
+      box-shadow: none;
+    }
+  }
+
+  @media (prefers-reduced-transparency: reduce) {
+    html[data-theme="hrpartner-glass"] [data-ui-surface="bi_internal"] {
+      --glass-pane: var(--glass-control);
+      --glass-sheen: none;
+    }
+
     html[data-theme="hrpartner-glass"] [data-ui-surface="bi_internal"] :where([data-bi-chrome]) {
-      backdrop-filter: blur(12px) saturate(125%);
+      backdrop-filter: none;
     }
   }
 }
