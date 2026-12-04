@@ -7,7 +7,7 @@ import { renderVendorFinancePageGate } from "../_lib/finance-page-gate";
 export const dynamic = "force-dynamic";
 
 export const metadata = {
-  title: "Phân công Kế toán Dự án & Vai trò Toàn cục — Hệ thống báo cáo HRP",
+  title: "Phân công Kế toán Dự án & Vai trò Toàn cục",
 };
 
 export default async function FinanceProjectAssignmentsPage() {

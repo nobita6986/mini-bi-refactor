@@ -515,6 +515,7 @@ test("filterEntriesForActor: owner (đủ 3 admin) + viewport=mobile → đầy 
   assert.deepEqual(result.map((e) => e.id).sort(), [
     "admin-departments",
     "admin-permission-groups",
+    "admin-settings-appearance",
     "admin-users",
     "attendance-config",
     "attendance-explanations",
@@ -597,6 +598,7 @@ test("CURRENT_NAV_ENTRIES giữ nguyên một registry duy nhất (không tạo 
   assert.deepEqual(ids, [
     "admin-departments",
     "admin-permission-groups",
+    "admin-settings-appearance",
     "admin-users",
     "attendance-config",
     "attendance-explanations",
@@ -1005,7 +1007,7 @@ test("Global IA representative actor matrix: Recruiter/Nhân viên, Team Leader,
     {
       id: "admin",
       label: "Quản trị",
-      children: ["admin-users", "admin-permission-groups", "admin-departments"],
+      children: ["admin-users", "admin-permission-groups", "admin-departments", "admin-settings-appearance"],
     },
   ]);
 

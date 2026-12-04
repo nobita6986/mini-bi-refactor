@@ -16,7 +16,7 @@ import { isDirectEntryUiEnabled } from "@/lib/direct-entry/ui-model";
  */
 export const dynamic = "force-dynamic";
 
-export const metadata = { title: "Quản lý dự án — Hệ thống báo cáo HRP" };
+export const metadata = { title: "Quản lý dự án" };
 
 export default async function ProjectOperationsPage() {
   const uiEnabled = isDirectEntryUiEnabled(process.env.DIRECT_ENTRY_UI_ENABLED);

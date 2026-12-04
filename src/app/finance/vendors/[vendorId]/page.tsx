@@ -9,7 +9,7 @@ import { renderVendorFinancePageGate } from "../../_lib/finance-page-gate";
 export const dynamic = "force-dynamic";
 
 export const metadata = {
-  title: "Sổ cái & Đối soát Vendor / CTV — Hệ thống báo cáo HRP",
+  title: "Sổ cái & Đối soát Vendor / CTV",
 };
 
 function decodeSafeVendorId(raw: string): string | null {

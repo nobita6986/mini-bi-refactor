@@ -16,6 +16,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { DropdownMenu } from "radix-ui";
 
+import { clearBiAppearancePreviewStorage } from "@/components/appearance/bi-appearance-preview";
 import { useNotify, type NotifyApi } from "@/components/ui/notify-provider";
 import { getDefaultFormSaveUploadJobManager } from "@/lib/direct-entry/form-save-upload-job-manager";
 
@@ -45,6 +46,7 @@ export async function executeSessionLogout({
   });
   if (res.status === 204) {
     getDefaultFormSaveUploadJobManager().resetForSessionChange();
+    clearBiAppearancePreviewStorage();
     notify.clear();
     router.replace("/login");
     router.refresh();

@@ -11,6 +11,7 @@ import {
   decideVendorCatalogPageAccess,
   resolveAdminLandingPath,
 } from "../../lib/auth/direct-entry-page-access.ts";
+import { decideEffectiveAccessPageAccess } from "../../lib/admin/effective-access-page-guard.ts";
 
 function actor(capabilities, scopes = [{ kind: "all", reference: "all" }]) {
   return {
@@ -200,4 +201,80 @@ test("resolveAdminLandingPath and decideAdminAreaAccess cover every /admin perso
   assert.equal(resolveAdminLandingPath(bodPrivileged), "/admin/attendance");
   assert.equal(decideAdminAreaAccess({ actor: historyOnly }), "ALLOW");
   assert.equal(resolveAdminLandingPath(historyOnly), "/admin/worker-edit-history");
+});
+
+test("/admin/settings and /admin/settings/appearance enforce Full Admin only via decideEffectiveAccessPageAccess", () => {
+  const settingsPage = readFileSync(new URL("./settings/page.tsx", import.meta.url), "utf8");
+  const appearancePage = readFileSync(new URL("./settings/appearance/page.tsx", import.meta.url), "utf8");
+  for (const src of [settingsPage, appearancePage]) {
+    assert.match(src, /export const dynamic = "force-dynamic"/);
+    assert.match(src, /resolveActorForRequest\(\)/);
+    assert.match(src, /decideEffectiveAccessPageAccess\(\{\s*actor\s*\}\)/);
+    assert.match(src, /redirect\("\/login\?next=\/admin\/settings\/appearance"\)/);
+  }
+  assert.match(settingsPage, /redirect\("\/admin\/settings\/appearance"\)/);
+  assert.match(appearancePage, /<AppearanceSettingsManager \/>/);
+
+  const makePairedActor = (capabilities, { scopeKind = "ALL", scopeId = null, enabled = true } = {}) => ({
+    ok: true,
+    actor: {
+      ...actor(capabilities).actor,
+      enabled,
+      effective_grants: capabilities.map((capability) => ({
+        capability,
+        scope_kind: scopeKind,
+        scope_id: scopeId,
+        source_type: "ROLE_BUNDLE",
+        source_id: "00000000-0000-4000-8000-000000000001",
+      })),
+    },
+  });
+
+  // Canonical Full Admin @ ALL -> ALLOW
+  const fullAdmin = makePairedActor(["entry_admin", "recruiter_master_manage", "team_master_manage"]);
+  assert.equal(decideEffectiveAccessPageAccess({ actor: fullAdmin }), "ALLOW");
+
+  // Revoked Full Admin (disabled or grants stripped) -> ACCESS_DENIED
+  assert.equal(
+    decideEffectiveAccessPageAccess({
+      actor: makePairedActor(["entry_admin", "recruiter_master_manage", "team_master_manage"], { enabled: false }),
+    }),
+    "ACCESS_DENIED",
+  );
+  assert.equal(decideEffectiveAccessPageAccess({ actor: makePairedActor([]) }), "ACCESS_DENIED");
+
+  // HRP non-Full-Admin & BoD non-Full-Admin -> ACCESS_DENIED
+  assert.equal(decideEffectiveAccessPageAccess({ actor: makePairedActor(["entry_own"]) }), "ACCESS_DENIED");
+  assert.equal(decideEffectiveAccessPageAccess({ actor: makePairedActor(["entry_admin"]) }), "ACCESS_DENIED");
+  assert.equal(decideEffectiveAccessPageAccess({ actor: makePairedActor(["entry_privileged_edit"]) }), "ACCESS_DENIED");
+  assert.equal(
+    decideEffectiveAccessPageAccess({ actor: makePairedActor(["report_analytics_view", "report_view"]) }),
+    "ACCESS_DENIED",
+  );
+  assert.equal(decideEffectiveAccessPageAccess({ actor: makePairedActor(["catalog_master_manage"]) }), "ACCESS_DENIED");
+  assert.equal(
+    decideEffectiveAccessPageAccess({
+      actor: makePairedActor(["entry_admin", "recruiter_master_manage", "team_master_manage"], {
+        scopeKind: "CONTEXT_TEAM",
+        scopeId: "team-1",
+      }),
+    }),
+    "ACCESS_DENIED",
+  );
+
+  // Unauthenticated / disabled / transient failures fail closed
+  assert.equal(decideEffectiveAccessPageAccess({ actor: { ok: false, reason: "UNAUTHENTICATED" } }), "REDIRECT_LOGIN");
+  assert.equal(decideEffectiveAccessPageAccess({ actor: { ok: false, reason: "ACTOR_DISABLED" } }), "ACCOUNT_UNAVAILABLE");
+  assert.equal(decideEffectiveAccessPageAccess({ actor: null }), "TEMPORARY_UNAVAILABLE");
+
+  const managerSrc = readFileSync(
+    new URL("../../components/admin/appearance-settings-manager.tsx", import.meta.url),
+    "utf8",
+  );
+  assert.match(managerSrc, /syncBrandingDraftFromPayload/);
+  assert.match(managerSrc, /syncThemeDraftFromPayload/);
+  assert.match(managerSrc, /handleReloadSection\("branding"\)/);
+  assert.match(managerSrc, /handleReloadSection\("theme"\)/);
+  assert.match(managerSrc, /\.\.\.prev\.data,\s*branding:\s*updated\.branding,\s*revisions:\s*updated\.revisions/);
+  assert.match(managerSrc, /\.\.\.prev\.data,\s*theme:\s*updated\.theme/);
 });

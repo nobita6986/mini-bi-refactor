@@ -15,7 +15,7 @@ import { resolveActorForRequest } from "@/lib/navigation/resolve-nav-actor";
 export const dynamic = "force-dynamic";
 
 export const metadata = {
-  title: "Cấu hình chấm công — Hệ thống báo cáo HRP",
+  title: "Cấu hình chấm công",
 };
 
 export default async function AdminAttendanceConfigPage({

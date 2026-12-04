@@ -5,7 +5,7 @@ import { renderVendorFinancePageGate } from "../_lib/finance-page-gate";
 export const dynamic = "force-dynamic";
 
 export const metadata = {
-  title: "Công nợ & Tạm ứng Vendor / CTV — Hệ thống báo cáo HRP",
+  title: "Công nợ & Tạm ứng Vendor / CTV",
 };
 
 export default async function FinanceVendorsPage() {

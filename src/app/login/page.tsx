@@ -7,6 +7,7 @@ import { ChristmasLoginShell } from "@/components/auth/christmas-login-shell";
 import { LoginGate } from "@/components/auth/login-gate";
 import type { LoginMode } from "@/components/auth/login-form";
 import { PublicWorkerLogin } from "@/components/worker-portal/public-worker-login";
+import { getPublicOrgAppearance } from "@/lib/appearance/server-appearance";
 import { isPublicJobHost, resolvePublicPortalUrl } from "@/lib/portal/host";
 import { isPublicWorkerAttendanceEnabled } from "@/lib/worker-attendance/route-deps";
 import {
@@ -16,7 +17,20 @@ import {
 
 export const dynamic = "force-dynamic";
 
-export const metadata: Metadata = { title: "Đăng nhập — HRPartner" };
+export async function generateMetadata(): Promise<Metadata> {
+  let host: string | null = null;
+  try {
+    host = (await headers()).get("host");
+  } catch {
+    return { title: { absolute: "Đăng nhập — HRPartner" } };
+  }
+  if (isPublicJobHost(host, process.env.PUBLIC_JOBS_PREVIEW_HOST)) {
+    return { title: { absolute: "Đăng nhập — HRPartner" } };
+  }
+  const appearance = await getPublicOrgAppearance().catch(() => null);
+  const appTitle = appearance?.branding.appTitle ?? "Hệ thống báo cáo HRP";
+  return { title: { absolute: `Đăng nhập — ${appTitle}` } };
+}
 
 export default async function LoginPage() {
   const host = (await headers()).get("host");
@@ -48,6 +62,7 @@ export default async function LoginPage() {
   }
 
   const homeHref = resolvePublicPortalUrl("/", { publicPortalHost: false });
+  const appearance = await getPublicOrgAppearance().catch(() => null);
 
   return (
     <div data-ui-surface="bi_login" className="flex min-h-full flex-1 flex-col">
@@ -56,6 +71,9 @@ export default async function LoginPage() {
         subtitle="Đăng nhập để tiếp tục sử dụng hệ thống điều hành HRPartner."
         backHref={homeHref}
         backLabel="Về trang chủ"
+        brandName={appearance?.branding.brandName}
+        logoSrc={appearance?.branding.logoUrl}
+        fallbackLogoSrc="/brand/hrpartner-logo.png"
       >
         <Suspense fallback={<p className="xmas-gate-status">Đang tải…</p>}>
           <LoginGate

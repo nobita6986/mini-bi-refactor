@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import type { ReactNode } from "react";
 import { headers } from "next/headers";
 import { connection } from "next/server";
@@ -6,6 +7,10 @@ import { AppShell } from "@/components/app-shell/app-shell";
 import { isDirectEntryUiEnabled } from "@/lib/direct-entry/ui-model";
 import { resolveNavActorForAppShell } from "@/lib/navigation/resolve-nav-actor";
 import { isPublicJobHost } from "@/lib/portal/host";
+
+export const metadata: Metadata = {
+  icons: { icon: "/favicon.ico" },
+};
 
 export default async function PartnerLayout({ children }: { children: ReactNode }) {
   await connection();

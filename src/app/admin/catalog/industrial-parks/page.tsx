@@ -9,7 +9,7 @@ import { resolveActorForRequest } from "@/lib/navigation/resolve-nav-actor";
 export const dynamic = "force-dynamic";
 
 export const metadata = {
-  title: "Danh mục Khu công nghiệp — Hệ thống báo cáo HRP",
+  title: "Danh mục Khu công nghiệp",
 };
 
 export default async function IndustrialParkCatalogPage() {

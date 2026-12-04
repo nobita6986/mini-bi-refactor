@@ -34,6 +34,9 @@ function resolveCandidatePath(basePath) {
 
 registerHooks({
   resolve(specifier, context, nextResolve) {
+    if (specifier === "next/navigation") {
+      return nextResolve("next/navigation.js", context);
+    }
     if (specifier.startsWith("@/")) {
       const target = resolveCandidatePath(path.join(repoRoot, "src", specifier.slice(2)));
       if (target) {

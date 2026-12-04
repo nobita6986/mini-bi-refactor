@@ -13,7 +13,7 @@ import {
 export const dynamic = "force-dynamic";
 
 export const metadata = {
-  title: "Chấm công NLĐ — Hệ thống báo cáo HRP",
+  title: "Chấm công NLĐ",
 };
 
 export default async function WorkerAttendanceReportPage() {

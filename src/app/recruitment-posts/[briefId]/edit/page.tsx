@@ -11,7 +11,7 @@ import { decideRecruitmentPostsPageAccess } from "@/lib/recruitment-posts/recrui
 export const dynamic = "force-dynamic";
 
 export const metadata = {
-  title: "Chỉnh sửa phiếu tuyển dụng — Hệ thống báo cáo HRP",
+  title: "Chỉnh sửa phiếu tuyển dụng",
 };
 
 const UUID_REGEX =

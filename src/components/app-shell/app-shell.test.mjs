@@ -26,6 +26,7 @@ const surfaceScopeSource = readFileSync(
   "utf8",
 );
 const topNavShellSource = readFileSync(new URL("./top-nav-shell.tsx", import.meta.url), "utf8");
+const biBrandLogoSource = readFileSync(new URL("../appearance/bi-brand-logo.tsx", import.meta.url), "utf8");
 const temporaryUnavailableSource = readFileSync(
   new URL("../auth/temporary-unavailable.tsx", import.meta.url),
   "utf8",
@@ -58,8 +59,10 @@ test("app-shell.tsx: không import @/lib/ai-* (server boundary)", () => {
 test("top-nav-shell.tsx & app-shell.tsx: có header cấu trúc đúng, surface/layout attributes, và không overflow-hidden/transition-all", () => {
   assert.ok(appShellSource.includes('name: "HRPartner"'), "phải cấu hình brand 'HRPartner'");
   assert.ok(appShellSource.includes('logoAlt: "HRPartner"'), "alt logo phải là 'HRPartner'");
-  assert.ok(topNavShellSource.includes("<span>{navigation.brand.name}</span>"), "phải render logo 'HRPartner'");
-  assert.ok(topNavShellSource.includes("alt={navigation.brand.logoAlt}"), "alt logo phải lấy từ brand model");
+  assert.ok(topNavShellSource.includes("<BiBrandLogo"), "phải render brand qua BiBrandLogo");
+  assert.ok(topNavShellSource.includes("defaultName={navigation.brand.name}"), "brand name phải lấy từ brand model");
+  assert.ok(topNavShellSource.includes("logoAlt={navigation.brand.logoAlt}"), "alt logo phải lấy từ brand model");
+  assert.ok(biBrandLogoSource.includes("{effectiveName}"), "BiBrandLogo phải render tên brand");
   assert.ok(topNavShellSource.includes("<header"), "phải dùng <header> cho top bar");
   assert.match(topNavShellSource, /data-ui-surface=\{navigation\.surface\}/);
   assert.match(topNavShellSource, /data-bi-layout="topnav"/);
@@ -101,10 +104,14 @@ test("app-shell lọc nav theo feature flag + capability predicate tại request
 
 test("public partner portal serves the header logo from its static asset path", () => {
   assert.match(appShellSource, /logoSrc:\s*"\/brand\/hrpartner-logo\.png"/);
+  assert.match(appShellSource, /fallbackLogoSrc:\s*"\/brand\/hrpartner-logo\.png"/);
+  assert.match(appShellSource, /allowPreview:\s*biInternalSurface/);
   assert.match(appShellSource, /unoptimized:\s*publicPortalHost/);
-  const logo = topNavShellSource.match(/<Image\b[^>]*\bsrc=\{navigation\.brand\.logoSrc\}[^>]*\/>/);
+  const logo = topNavShellSource.match(/<BiBrandLogo\b[\s\S]*?\/>/);
   assert.ok(logo);
-  assert.match(logo[0], /\bunoptimized=\{navigation\.brand\.unoptimized\}/);
+  assert.match(logo[0], /\bdefaultLogoSrc=\{navigation\.brand\.logoSrc\}/);
+  assert.match(logo[0], /\bfallbackLogoSrc=\{navigation\.brand\.fallbackLogoSrc\}/);
+  assert.match(logo[0], /\ballowPreview=\{navigation\.brand\.allowPreview\}/);
 });
 
 test("app-shell.tsx: actor prop là NavActorProjection tối thiểu, không nhận auth_subject/email", () => {

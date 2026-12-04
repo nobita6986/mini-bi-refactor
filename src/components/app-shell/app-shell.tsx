@@ -37,6 +37,7 @@ import { connection } from "next/server";
 import { Bell } from "lucide-react";
 
 import { ThemeSelector } from "@/components/dashboard/theme-selector";
+import { getPublicOrgAppearance } from "@/lib/appearance/server-appearance";
 import {
   isAppShellEntryAllowedInSurface,
   isBiInternalSurface,
@@ -61,7 +62,10 @@ import {
 } from "@/lib/worker-portal/feature-flags";
 
 import { ApplicationNotificationsControl } from "./application-notifications-control";
-import type { AppShellNavigationModel } from "./shell-types";
+import type {
+  AppShellBrandModel,
+  AppShellNavigationModel,
+} from "./shell-types";
 import { TopNavShell } from "./top-nav-shell";
 import { UserSessionControl } from "./user-session-control";
 
@@ -265,17 +269,31 @@ export async function AppShell({
     <UserSessionControl />
   );
 
+  const appearance = biInternalSurface
+    ? await getPublicOrgAppearance().catch(() => null)
+    : null;
+
+  const brand: AppShellBrandModel = {
+    href: brandHref,
+    logoSrc: "/brand/hrpartner-logo.png",
+    fallbackLogoSrc: "/brand/hrpartner-logo.png",
+    logoAlt: "HRPartner",
+    logoWidth: 2166,
+    logoHeight: 1706,
+    unoptimized: publicPortalHost,
+    name: "HRPartner",
+    allowPreview: biInternalSurface,
+  };
+
+  if (biInternalSurface && appearance) {
+    brand.logoSrc = appearance.branding.logoUrl;
+    brand.logoAlt = appearance.branding.brandName;
+    brand.name = appearance.branding.brandName;
+  }
+
   const navigation: AppShellNavigationModel = {
     surface: effectiveSurface,
-    brand: {
-      href: brandHref,
-      logoSrc: "/brand/hrpartner-logo.png",
-      logoAlt: "HRPartner",
-      logoWidth: 2166,
-      logoHeight: 1706,
-      unoptimized: publicPortalHost,
-      name: "HRPartner",
-    },
+    brand,
     desktopItems: desktopMenuItems,
     mobileItems: mobileMenuItems,
     activeLabelItems,

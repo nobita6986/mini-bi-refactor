@@ -233,6 +233,7 @@ test("Attendance Report navigation, Admin shell, and page-gate matrix enforces A
         "accounts",
         "effective-access",
         "project-team-scopes",
+        "settings-appearance",
         "provinces",
         "industrial-parks",
         "attendance",

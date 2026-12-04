@@ -98,7 +98,7 @@ test("session control: logout 204 -> /login, khong gia vo thanh cong, 44px touch
 });
 
 test("login page la server page mong + Suspense + truyen allowedModes cho BI & Public host", () => {
-  assert.match(page, /export const metadata/);
+  assert.match(page, /export async function generateMetadata/);
   assert.match(page, /Đăng nhập — HRPartner/);
   assert.match(page, /<ChristmasLoginShell/);
   assert.match(page, /<Suspense/);

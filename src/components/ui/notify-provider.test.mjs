@@ -553,7 +553,7 @@ describe("UIUX-S1-02 — Global NotifyProvider, Independent Timers, Enter/Exit L
 
     assert.ok(!layoutSrc.includes('"use client"'), "RootLayout must remain a Server Component");
     assert.ok(!appShellSrc.includes('"use client"'), "AppShell must remain a Server Component");
-    assert.match(layoutSrc, /<ThemeProvider>[\s\S]*<NotifyProvider>[\s\S]*<NuqsAdapter>/);
+    assert.match(layoutSrc, /<BiAppearancePreviewProvider>[\s\S]*<ThemeProvider\b[^>]*>[\s\S]*<NotifyProvider>[\s\S]*<NuqsAdapter>/);
 
     assert.match(providerSrc, /<ToastViewport\s+items=\{snapshot\.visible\}\s+onDismiss=\{store\.dismiss\}\s*\/>/);
     assert.match(providerSrc, /bindNotifyTimerScheduler\(store\)/);

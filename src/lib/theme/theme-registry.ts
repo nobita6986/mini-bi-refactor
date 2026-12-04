@@ -174,8 +174,79 @@ export const THEMES: ThemeDef[] = [
 export const DEFAULT_THEME_ID = "hr-partner";
 export const THEME_STORAGE_KEY = "mini-bi-theme";
 
+export type ThemePolicy = {
+  defaultThemeId: string;
+  enabledThemeIds: readonly string[];
+  allowUserThemeOverride: boolean;
+};
+
+export const DEFAULT_THEME_POLICY: ThemePolicy = {
+  defaultThemeId: DEFAULT_THEME_ID,
+  enabledThemeIds: THEMES.map((t) => t.id),
+  allowUserThemeOverride: true,
+};
+
+const PORTAL_PATH_PREFIXES = [
+  "/portal",
+  "/viec-lam",
+  "/gioi-thieu",
+  "/lien-he",
+  "/worker",
+  "/partner",
+] as const;
+
 export function isValidThemeId(id: string | null | undefined): id is string {
   return typeof id === "string" && THEMES.some((t) => t.id === id);
+}
+
+/** Chuẩn hóa policy cấu hình theme từ tổ chức — an toàn trước dữ liệu thiếu/sai. */
+export function normalizeThemePolicy(input?: Partial<ThemePolicy> | null): ThemePolicy {
+  const defaultThemeId = isValidThemeId(input?.defaultThemeId)
+    ? input.defaultThemeId
+    : DEFAULT_THEME_ID;
+
+  const rawEnabled = input?.enabledThemeIds;
+  const hasEnabledArray = Array.isArray(rawEnabled);
+  const filteredEnabled = hasEnabledArray
+    ? Array.from(
+        new Set(
+          rawEnabled.filter((id): id is string => isValidThemeId(id)),
+        ),
+      )
+    : [];
+
+  const enabledThemeIds =
+    filteredEnabled.length > 0
+      ? filteredEnabled
+      : hasEnabledArray
+        ? [defaultThemeId]
+        : [...DEFAULT_THEME_POLICY.enabledThemeIds];
+
+  const allowUserThemeOverride =
+    typeof input?.allowUserThemeOverride === "boolean"
+      ? input.allowUserThemeOverride
+      : DEFAULT_THEME_POLICY.allowUserThemeOverride;
+
+  return {
+    defaultThemeId,
+    enabledThemeIds,
+    allowUserThemeOverride,
+  };
+}
+
+/**
+ * Trả true cho các tuyến thuộc Public Jobs / Worker Portal / Partner Portal
+ * (khớp chính xác hoặc tiền tố `/.../`), để bỏ qua policy/preview nội bộ BI.
+ */
+export function isPortalPathname(pathname: string | null | undefined): boolean {
+  if (typeof pathname !== "string") return false;
+  const withoutQuery = pathname.split("?")[0]?.split("#")[0] ?? "";
+  const trimmed = withoutQuery.trim();
+  if (!trimmed) return false;
+  const normalized = trimmed.replace(/\/+$/, "") || "/";
+  return PORTAL_PATH_PREFIXES.some(
+    (prefix) => normalized === prefix || normalized.startsWith(`${prefix}/`),
+  );
 }
 
 /** Trả theme theo id; id sai/thiếu fallback về default. */
@@ -186,6 +257,33 @@ export function getTheme(id: string | null | undefined): ThemeDef {
 /** Chuẩn hóa giá trị persist thô (localStorage) — sai/null => default. */
 export function resolveThemeId(raw: string | null | undefined): string {
   return isValidThemeId(raw) ? (raw as string) : DEFAULT_THEME_ID;
+}
+
+/**
+ * Quyết định theme hiệu lực theo policy tổ chức và lựa chọn cá nhân trong localStorage.
+ * - `enforceOrgPolicy === false` (Public Jobs / Worker / Partner): chỉ xét hợp lệ localStorage -> fallback DEFAULT_THEME_ID.
+ * - `enforceOrgPolicy !== false` (BI internal / BI Login): tôn trọng allowUserThemeOverride & enabledThemeIds -> policy.defaultThemeId -> DEFAULT_THEME_ID.
+ */
+export function resolveEffectiveThemeId(
+  rawLocalId: string | null | undefined,
+  policy?: Partial<ThemePolicy> | null,
+  options?: { enforceOrgPolicy?: boolean },
+): string {
+  if (options?.enforceOrgPolicy === false) {
+    return isValidThemeId(rawLocalId) ? rawLocalId : DEFAULT_THEME_ID;
+  }
+  const normalized = normalizeThemePolicy(policy);
+  if (
+    normalized.allowUserThemeOverride &&
+    isValidThemeId(rawLocalId) &&
+    normalized.enabledThemeIds.includes(rawLocalId)
+  ) {
+    return rawLocalId;
+  }
+  if (normalized.enabledThemeIds.includes(normalized.defaultThemeId)) {
+    return normalized.defaultThemeId;
+  }
+  return DEFAULT_THEME_ID;
 }
 
 // ---------------------------------------------------------------------------
@@ -283,10 +381,16 @@ export function tokensToCssVars(theme: ThemeDef, mode: ColorMode): CssVars {
  * không flash theme mặc định và không gây hydration mismatch.
  * Sinh ra từ registry (single source of truth), không chứa credential.
  */
-export function buildThemeInitScript(): string {
+export function buildThemeInitScript(options?: {
+  policy?: Partial<ThemePolicy> | null;
+  isBiHost?: boolean;
+}): string {
   const themesJson = JSON.stringify(THEMES);
   const semanticJson = JSON.stringify(SEMANTIC_COLORS);
+  const policyJson = JSON.stringify(normalizeThemePolicy(options?.policy));
+  const portalPrefixesJson = JSON.stringify(PORTAL_PATH_PREFIXES);
+  const isBiHost = Boolean(options?.isBiHost);
   const key = THEME_STORAGE_KEY;
   const defaultId = DEFAULT_THEME_ID;
-  return `(function(){try{var t=${themesJson},sem=${semanticJson},key="${key}",def="${defaultId}";var id=null;try{id=localStorage.getItem(key);}catch(e){}var ok=false;for(var i=0;i<t.length;i++){if(t[i].id===id){ok=true;break;}}if(!ok){id=def;}var dark=false;try{dark=window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches;}catch(e){}var m=dark?"dark":"light";var th=t[0];for(var j=0;j<t.length;j++){if(t[j].id===id){th=t[j];break;}}var tk=m==="dark"?th.dark:th.light;var el=document.documentElement;el.setAttribute("data-theme",id);el.style.colorScheme=m;var vars={"--background":tk.bg,"--foreground":tk.fg,"--surface":tk.surface,"--muted":tk.muted,"--border":tk.border,"--primary":tk.primary,"--secondary":tk.secondary,"--accent":tk.accent,"--ring":tk.ring,"--tooltip":tk.tooltip,"--on-primary":tk.onPrimary};for(var c=0;c<tk.chart.length;c++){vars["--chart-"+(c+1)]=tk.chart[c];}var ks=Object.keys(sem);for(var s=0;s<ks.length;s++){vars["--semantic-"+ks[s]]=sem[ks[s]][m];}var names=Object.keys(vars);for(var v=0;v<names.length;v++){el.style.setProperty(names[v],vars[names[v]]);}}catch(e){}})();`;
+  return `(function(){try{var t=${themesJson},sem=${semanticJson},pol=${policyJson},pf=${portalPrefixesJson},bh=${isBiHost ? "true" : "false"},key="${key}",def="${defaultId}";function hasId(x){if(typeof x!=="string")return false;for(var i=0;i<t.length;i++){if(t[i].id===x)return true;}return false;}function inArr(a,x){if(!a||typeof x!=="string")return false;for(var i=0;i<a.length;i++){if(a[i]===x)return true;}return false;}var raw=null;try{raw=localStorage.getItem(key);}catch(e){}var p="";try{p=String((window.location&&window.location.pathname)||"");}catch(e){}p=p.split("?")[0].split("#")[0].replace(/\\/+$/,"")||"/";var isPortal=false;for(var k=0;k<pf.length;k++){if(p===pf[k]||p.indexOf(pf[k]+"/")===0){isPortal=true;break;}}var enforce=bh&&!isPortal;var id=def;if(!enforce){id=hasId(raw)?raw:def;}else if(pol.allowUserThemeOverride&&hasId(raw)&&inArr(pol.enabledThemeIds,raw)){id=raw;}else if(hasId(pol.defaultThemeId)&&inArr(pol.enabledThemeIds,pol.defaultThemeId)){id=pol.defaultThemeId;}else{id=def;}var dark=false;try{dark=window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches;}catch(e){}var m=dark?"dark":"light";var th=t[0];for(var j=0;j<t.length;j++){if(t[j].id===id){th=t[j];break;}}var tk=m==="dark"?th.dark:th.light;var el=document.documentElement;el.setAttribute("data-theme",id);el.style.colorScheme=m;var vars={"--background":tk.bg,"--foreground":tk.fg,"--surface":tk.surface,"--muted":tk.muted,"--border":tk.border,"--primary":tk.primary,"--secondary":tk.secondary,"--accent":tk.accent,"--ring":tk.ring,"--tooltip":tk.tooltip,"--on-primary":tk.onPrimary};for(var c=0;c<tk.chart.length;c++){vars["--chart-"+(c+1)]=tk.chart[c];}var ks=Object.keys(sem);for(var s=0;s<ks.length;s++){vars["--semantic-"+ks[s]]=sem[ks[s]][m];}var names=Object.keys(vars);for(var v=0;v<names.length;v++){el.style.setProperty(names[v],vars[names[v]]);}}catch(e){}})();`;
 }

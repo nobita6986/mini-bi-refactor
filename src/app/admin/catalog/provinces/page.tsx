@@ -9,7 +9,7 @@ import { resolveActorForRequest } from "@/lib/navigation/resolve-nav-actor";
 export const dynamic = "force-dynamic";
 
 export const metadata = {
-  title: "Danh mục Tỉnh/Thành tuyển dụng — Hệ thống báo cáo HRP",
+  title: "Danh mục Tỉnh/Thành tuyển dụng",
 };
 
 export default async function ProvinceCatalogPage() {

@@ -18,7 +18,7 @@ import {
 export const dynamic = "force-dynamic";
 
 export const metadata = {
-  title: "Quản lý nghỉ phép — Hệ thống báo cáo HRP",
+  title: "Quản lý nghỉ phép",
 };
 
 export default async function LeaveManagementPage({

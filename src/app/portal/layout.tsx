@@ -21,6 +21,7 @@ export async function generateMetadata(): Promise<Metadata> {
     metadataBase: new URL(origin),
     title: JOB_PORTAL_NAME,
     description: "Tìm việc làm tại các khu công nghiệp miền Bắc.",
+    icons: { icon: "/favicon.ico" },
     ...(indexable ? {} : { robots: { index: false, follow: false } }),
   };
 }

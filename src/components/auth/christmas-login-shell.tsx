@@ -3,6 +3,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { ArrowLeft } from "lucide-react";
 
+import { BiBrandLogo, BiBrandName } from "@/components/appearance/bi-brand-logo";
 import { JOB_PORTAL_NAME } from "@/lib/portal/brand";
 import "./christmas-2006.css";
 
@@ -11,38 +12,72 @@ export function ChristmasLoginShell({
   subtitle,
   backHref,
   backLabel = "Về trang chủ",
+  brandName,
+  logoSrc,
+  fallbackLogoSrc = "/brand/hrpartner-logo.png",
   children,
 }: {
   portalKind: "bi" | "jobs";
   subtitle: string;
   backHref?: string;
   backLabel?: string;
+  brandName?: string;
+  logoSrc?: string;
+  fallbackLogoSrc?: string;
   children: ReactNode;
 }) {
   const isJobs = portalKind === "jobs";
-  const brandName = isJobs ? JOB_PORTAL_NAME : "HRPartner";
+  const resolvedBrandName = isJobs
+    ? JOB_PORTAL_NAME
+    : brandName?.trim() || "HRPartner";
+  const resolvedLogoSrc = isJobs
+    ? "/brand/hrpartner-logo.png"
+    : logoSrc?.trim() || "/brand/hrpartner-logo.png";
 
   return (
     <main className="xmas-login-shell">
       <div className="xmas-snow-veil" aria-hidden="true" />
       <div className="xmas-layout">
-        <aside className="xmas-banner" aria-label={brandName}>
+        <aside className="xmas-banner" aria-label={resolvedBrandName}>
           <div className="xmas-brand">
             <div className="xmas-brand-pill">
-              <Image
-                unoptimized
-                src="/brand/hrpartner-logo.png"
-                alt="HRPartner"
-                width={2166}
-                height={1706}
-                className="xmas-brand-logo"
-              />
-              <div className="xmas-brand-text">
-                <span className="xmas-brand-name">{brandName}</span>
-                {!isJobs ? (
-                  <span className="xmas-brand-tag">Hệ thống điều hành</span>
-                ) : null}
-              </div>
+              {isJobs ? (
+                <>
+                  <Image
+                    unoptimized
+                    src="/brand/hrpartner-logo.png"
+                    alt="HRPartner"
+                    width={2166}
+                    height={1706}
+                    className="xmas-brand-logo"
+                  />
+                  <div className="xmas-brand-text">
+                    <span className="xmas-brand-name">{JOB_PORTAL_NAME}</span>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <BiBrandLogo
+                    defaultName={resolvedBrandName}
+                    defaultLogoSrc={resolvedLogoSrc}
+                    fallbackLogoSrc={fallbackLogoSrc}
+                    logoAlt={resolvedBrandName}
+                    logoWidth={2166}
+                    logoHeight={1706}
+                    className="xmas-brand-logo"
+                    allowPreview
+                    showName={false}
+                  />
+                  <div className="xmas-brand-text">
+                    <BiBrandName
+                      defaultName={resolvedBrandName}
+                      className="xmas-brand-name"
+                      allowPreview
+                    />
+                    <span className="xmas-brand-tag">Hệ thống điều hành</span>
+                  </div>
+                </>
+              )}
             </div>
           </div>
 

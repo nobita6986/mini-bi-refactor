@@ -10,7 +10,7 @@ import { createServiceUserDirectoryRepository } from "@/lib/organization/user-di
 
 export const dynamic = "force-dynamic";
 
-export const metadata = { title: "Nhóm quyền — Hệ thống báo cáo HRP" };
+export const metadata = { title: "Nhóm quyền" };
 
 export default async function LegacyEffectiveAccessRedirectPage({
   searchParams,

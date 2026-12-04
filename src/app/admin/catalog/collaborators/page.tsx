@@ -9,7 +9,7 @@ import { resolveActorForRequest } from "@/lib/navigation/resolve-nav-actor";
 export const dynamic = "force-dynamic";
 
 export const metadata = {
-  title: "Danh mục Cộng tác viên (CTV) — Hệ thống báo cáo HRP",
+  title: "Danh mục Cộng tác viên (CTV)",
 };
 
 export default async function CollaboratorCatalogPage() {

@@ -123,6 +123,7 @@ test("Admin internal navigation exposes mapping, departments, organization perso
     { id: "collaborators", href: "/admin/catalog/collaborators" },
     { id: "attendance", href: "/admin/attendance" },
     { id: "worker-edit-history", href: "/admin/worker-edit-history" },
+    { id: "settings-appearance", href: "/admin/settings/appearance" },
   ]);
   assert.deepEqual(ADMIN_SECTIONS.map(({ id, label }) => ({ id, label })), [
     { id: "organization-persons", label: "Người dùng" },
@@ -138,9 +139,10 @@ test("Admin internal navigation exposes mapping, departments, organization perso
     { id: "collaborators", label: "Cộng tác viên" },
     { id: "attendance", label: "Báo cáo chấm công" },
     { id: "worker-edit-history", label: "Lịch sử chỉnh sửa NLĐ" },
+    { id: "settings-appearance", label: "Cài đặt" },
   ]);
   const serializableSections = ADMIN_SECTIONS.map(({ id, label, href }) => ({ id, label, href }));
-  const catalogOnly = serializableSections.filter(({ id }) => !["organization-persons", "permission-groups", "provinces", "industrial-parks", "departments", "project-team-scopes", "attendance", "worker-edit-history"].includes(id));
+  const catalogOnly = serializableSections.filter(({ id }) => !["organization-persons", "permission-groups", "provinces", "industrial-parks", "departments", "project-team-scopes", "attendance", "worker-edit-history", "settings-appearance"].includes(id));
   const bodSections = serializableSections.filter(({ id }) => ["provinces", "industrial-parks", "attendance"].includes(id));
   const departmentAdmin = serializableSections.filter(({ id }) => id !== "teams");
   const fullAdminWithoutHistory = departmentAdmin.filter(({ id }) => id !== "worker-edit-history");
@@ -221,6 +223,7 @@ test("catalog and access paths highlight exactly one internal tab", () => {
     ["/admin/departments", "departments"],
     ["/admin/departments/40000000-0000-4000-8000-000000000003", "departments"],
     ["/admin/catalog/project-team-scopes", "project-team-scopes"],
+    ["/admin/settings/appearance", "settings-appearance"],
   ]) {
     assert.deepEqual(
       ADMIN_SECTIONS.filter((section) => isAdminSectionActive(pathname, section.href)).map(({ id }) => id),
@@ -245,6 +248,8 @@ test("findEntryByPath resolves the exact Level-2 registry entry across catalog a
   assert.equal(findEntryByPath("/admin/access/accounts")?.id, "admin-users");
   assert.equal(findEntryByPath("/admin/access/effective")?.id, "admin-permission-groups");
   assert.equal(findEntryByPath("/admin/catalog/project-team-scopes")?.id, "catalog-project-team-scopes");
+  assert.equal(findEntryByPath("/admin/settings")?.id, "admin-settings-appearance");
+  assert.equal(findEntryByPath("/admin/settings/appearance")?.id, "admin-settings-appearance");
 });
 
 test("permission-groups section fails closed on unpaired/cross-paired grants when effective_grants is present", () => {
@@ -286,6 +291,18 @@ test("permission-groups section fails closed on unpaired/cross-paired grants whe
   assert.equal(
     visibleAdminSections(validPairedAdmin).some((s) => s.id === "permission-groups"),
     true,
+  );
+  assert.equal(
+    visibleAdminSections(validPairedAdmin).some((s) => s.id === "settings-appearance"),
+    true,
+  );
+  assert.equal(
+    visibleAdminSections(crossPairedActor).some((s) => s.id === "settings-appearance"),
+    false,
+  );
+  assert.equal(
+    visibleAdminSections(hrOperator).some((s) => s.id === "settings-appearance"),
+    false,
   );
   // Technical effective-access menu entry is completely removed in PR #28
   assert.equal(
@@ -387,6 +404,16 @@ test("resolveAdminBreadcrumbs maps every /admin route to contextual Level-1 -> L
   assert.deepEqual(resolveAdminBreadcrumbs("/admin/attendance/config"), [
     { label: "Chấm công & Nghỉ phép" },
     { label: "Cấu hình chấm công" },
+  ]);
+  assert.deepEqual(resolveAdminBreadcrumbs("/admin/settings"), [
+    { label: "Quản trị" },
+    { label: "Cài đặt", href: "/admin/settings/appearance" },
+    { label: "Giao diện & thương hiệu" },
+  ]);
+  assert.deepEqual(resolveAdminBreadcrumbs("/admin/settings/appearance"), [
+    { label: "Quản trị" },
+    { label: "Cài đặt", href: "/admin/settings/appearance" },
+    { label: "Giao diện & thương hiệu" },
   ]);
 });
 

@@ -1,3 +1,4 @@
+import type { Metadata } from "next";
 import type { ReactNode } from "react";
 import { connection } from "next/server";
 import { headers } from "next/headers";
@@ -10,6 +11,10 @@ import { getPublicWorkerNavContext } from "@/lib/portal/worker-nav";
 import { PublicWorkerNav } from "@/components/worker-portal/public-worker-nav";
 
 export const dynamic = "force-dynamic";
+
+export const metadata: Metadata = {
+  icons: { icon: "/favicon.ico" },
+};
 
 export default async function WorkerLayout({ children }: { children: ReactNode }) {
   await connection();
