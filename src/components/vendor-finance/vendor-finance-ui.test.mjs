@@ -535,6 +535,10 @@ test("Finance v2 UAT R2: 2-row filter grid, Trạng thái đối tác, dedicated
   assert.match(periodsControls, /Tháng đối chiếu/);
   assert.match(periodsControls, /Tháng hiện tại/);
   assert.match(periodsControls, /sm:flex-row sm:flex-wrap sm:items-end/);
+  assert.match(
+    periodsControls,
+    /<div className="flex min-h-10 w-full items-center sm:w-auto">\s*<Button[\s\S]*?data-testid="vfin-period-current-month-btn"[\s\S]*?className="w-full sm:w-auto shrink-0"/,
+  );
   assert.match(periodsControls, /Asia\/Ho_Chi_Minh/);
   assert.doesNotMatch(periodsControls, /"2026-01-01"/);
 

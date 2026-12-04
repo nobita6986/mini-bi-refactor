@@ -192,29 +192,31 @@ export function FinancePeriodFilterControls({
         </div>
       ) : null}
 
-      <Button
-        type="button"
-        variant={
-          selection.mode === "month" && selection.month === currentMonth.month
-            ? "primary"
-            : "secondary"
-        }
-        size="sm"
-        data-testid="vfin-period-current-month-btn"
-        className="min-h-10 w-full sm:w-auto shrink-0"
-        onClick={() =>
-          allowMonthOption
-            ? onChange({ mode: "month", month: currentMonth.month })
-            : onChange({
-                mode: "custom",
-                from_date: currentMonth.start_date,
-                to_date: currentMonth.end_date,
-              })
-        }
-      >
-        <Calendar className="h-3.5 w-3.5" aria-hidden />
-        Tháng hiện tại
-      </Button>
+      <div className="flex min-h-10 w-full items-center sm:w-auto">
+        <Button
+          type="button"
+          variant={
+            selection.mode === "month" && selection.month === currentMonth.month
+              ? "primary"
+              : "secondary"
+          }
+          size="sm"
+          data-testid="vfin-period-current-month-btn"
+          className="w-full sm:w-auto shrink-0"
+          onClick={() =>
+            allowMonthOption
+              ? onChange({ mode: "month", month: currentMonth.month })
+              : onChange({
+                  mode: "custom",
+                  from_date: currentMonth.start_date,
+                  to_date: currentMonth.end_date,
+                })
+          }
+        >
+          <Calendar className="h-3.5 w-3.5" aria-hidden />
+          Tháng hiện tại
+        </Button>
+      </div>
     </div>
   );
 }
