@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useId, useMemo, useState, type FormEvent, type KeyboardEvent } from "react";
 import Link from "next/link";
 import {
   AlertTriangle,
@@ -39,6 +39,8 @@ import { useNotify } from "@/components/ui/notify-provider";
 import { OffsetPager } from "@/components/ui/offset-pager";
 import { PageHeader, PageShell } from "@/components/ui/page-shell";
 import { FinanceAccountingPeriodManagerDialog } from "@/components/vendor-finance/finance-accounting-periods-controls";
+import { filterCatalogSearchOptions } from "@/lib/direct-entry/catalog-search";
+import { moveTypeaheadIndex, typeaheadKeyAction } from "@/lib/direct-entry/typeahead";
 import type {
   VendorFinanceActiveFilter,
   VendorFinanceActorContextOptionsResponse,
@@ -94,6 +96,14 @@ import {
 } from "@/lib/vendor-finance/ui-model";
 
 const PAGE_SIZE = 25;
+
+type PartnerSearchOption = {
+  id: string;
+  displayName: string;
+  kindLabel: "" | "Vendor" | "CTV";
+  label: string;
+  keywords?: string;
+};
 
 function buildPartnerBaseHref(
   partnerId: string,
@@ -154,6 +164,10 @@ export function VendorFinanceListView({
 
   const [searchInput, setSearchInput] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
+  const [partnerDropdownOpen, setPartnerDropdownOpen] = useState(false);
+  const [partnerDropdownDirty, setPartnerDropdownDirty] = useState(false);
+  const [partnerActiveIndex, setPartnerActiveIndex] = useState(-1);
+  const partnerListboxId = searchInputId + "-listbox";
   const [partnerKindFilter, setPartnerKindFilter] =
     useState<VendorFinancePartnerKindFilter>("ALL");
   const [taxTypeFilter, setTaxTypeFilter] = useState<VendorFinanceTaxTypeFilter>("all");
@@ -349,6 +363,86 @@ export function VendorFinanceListView({
       })),
     [contextData?.projects],
   );
+  const partnerSearchOptions = useMemo<PartnerSearchOption[]>(() => {
+    const seenIds = new Set<string>();
+    const items: PartnerSearchOption[] = [];
+
+    if (partnerKindFilter === "ALL" || partnerKindFilter === "VENDOR") {
+      for (const vendor of contextData?.vendors ?? []) {
+        if (seenIds.has(vendor.vendor_id)) continue;
+        seenIds.add(vendor.vendor_id);
+        items.push({
+          id: vendor.vendor_id,
+          displayName: vendor.display_name,
+          kindLabel: "Vendor",
+          label: `[Vendor] ${vendor.display_name}`,
+          keywords: `${vendor.vendor_id} ${vendor.display_name}`,
+        });
+      }
+    }
+
+    if (partnerKindFilter === "ALL" || partnerKindFilter === "COLLABORATOR") {
+      for (const collaborator of contextData?.collaborators ?? []) {
+        if (seenIds.has(collaborator.collaborator_id)) continue;
+        seenIds.add(collaborator.collaborator_id);
+        items.push({
+          id: collaborator.collaborator_id,
+          displayName: collaborator.display_name,
+          kindLabel: "CTV",
+          label: `[CTV] ${collaborator.display_name}`,
+          keywords: `${collaborator.collaborator_id} ${collaborator.display_name}`,
+        });
+      }
+    }
+
+    items.sort((a, b) => a.displayName.localeCompare(b.displayName, "vi"));
+    return [
+      { id: "", displayName: "", kindLabel: "", label: "Tất cả Vendor / CTV" },
+      ...items,
+    ];
+  }, [contextData?.vendors, contextData?.collaborators, partnerKindFilter]);
+  const visiblePartnerOptions = useMemo(
+    () =>
+      partnerDropdownDirty
+        ? filterCatalogSearchOptions(partnerSearchOptions, searchInput)
+        : partnerSearchOptions,
+    [partnerDropdownDirty, partnerSearchOptions, searchInput],
+  );
+  const activePartnerOption =
+    partnerActiveIndex >= 0 && partnerActiveIndex < visiblePartnerOptions.length
+      ? visiblePartnerOptions[partnerActiveIndex]
+      : undefined;
+
+  const choosePartnerOption = (opt: PartnerSearchOption) => {
+    const nextValue =
+      opt.id === "" ? "" : opt.displayName.slice(0, VFIN_UI_MAX_SEARCH_LENGTH);
+    setSearchInput(nextValue);
+    setDebouncedSearch(nextValue);
+    setPage(1);
+    setPartnerDropdownOpen(false);
+    setPartnerDropdownDirty(false);
+    setPartnerActiveIndex(-1);
+  };
+
+  const handlePartnerSearchKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    const action = typeaheadKeyAction(event.key, event.nativeEvent.isComposing);
+    if (action === null || action === "ignore") return;
+    if (action === "up" || action === "down") {
+      event.preventDefault();
+      setPartnerDropdownOpen(true);
+      setPartnerActiveIndex((index) =>
+        moveTypeaheadIndex(index, visiblePartnerOptions.length, action),
+      );
+    } else if (action === "commit") {
+      if (partnerDropdownOpen && activePartnerOption) {
+        event.preventDefault();
+        choosePartnerOption(activePartnerOption);
+      }
+    } else if (action === "close" || action === "tab") {
+      setPartnerDropdownOpen(false);
+      setPartnerActiveIndex(-1);
+    }
+  };
   const pageCount = data ? Math.max(1, Math.ceil(data.total / data.page_size)) : 1;
   const hasActiveFilters =
     searchInput.trim().length > 0 ||
@@ -848,7 +942,7 @@ export function VendorFinanceListView({
         }
       >
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-12 items-end">
-          <div className="space-y-1 lg:col-span-4">
+          <div className="relative space-y-1 lg:col-span-4">
             <label
               htmlFor={searchInputId}
               className="block text-xs sm:text-sm font-semibold text-foreground"
@@ -862,14 +956,82 @@ export function VendorFinanceListView({
               />
               <input
                 id={searchInputId}
-                type="search"
+                type="text"
+                role="combobox"
+                aria-autocomplete="list"
+                aria-controls={partnerListboxId}
+                aria-expanded={partnerDropdownOpen}
+                aria-activedescendant={
+                  partnerDropdownOpen && activePartnerOption
+                    ? partnerListboxId + "-" + encodeURIComponent(activePartnerOption.id)
+                    : undefined
+                }
+                data-testid="vfin-partner-search-input"
                 maxLength={VFIN_UI_MAX_SEARCH_LENGTH}
                 placeholder="Nhập tên hoặc mã đối tác…"
                 value={searchInput}
-                onChange={(e) => setSearchInput(e.target.value)}
+                onFocus={() => {
+                  setPartnerDropdownOpen(true);
+                  setPartnerDropdownDirty(false);
+                  setPartnerActiveIndex(-1);
+                }}
+                onClick={() => {
+                  setPartnerDropdownOpen(true);
+                }}
+                onChange={(e) => {
+                  setSearchInput(e.target.value);
+                  setPartnerDropdownDirty(true);
+                  setPartnerActiveIndex(-1);
+                  setPartnerDropdownOpen(true);
+                }}
+                onKeyDown={handlePartnerSearchKeyDown}
+                onBlur={() => {
+                  setPartnerDropdownOpen(false);
+                  setPartnerActiveIndex(-1);
+                }}
                 className="min-h-10 w-full rounded-lg border border-border bg-surface pl-9 pr-3 py-1.5 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
               />
             </div>
+            {partnerDropdownOpen ? (
+              <ul
+                id={partnerListboxId}
+                role="listbox"
+                data-testid="vfin-partner-search-listbox"
+                aria-label="Tìm Vendor / CTV — gợi ý"
+                className="absolute top-full z-30 mt-1 max-h-64 w-full overflow-y-auto rounded-lg border border-border bg-surface py-1 shadow-lg"
+              >
+                {visiblePartnerOptions.length === 0 ? (
+                  <li role="presentation" className="px-3 py-2 text-sm text-muted">
+                    Không có kết quả phù hợp
+                  </li>
+                ) : (
+                  visiblePartnerOptions.map((opt) => (
+                    <li
+                      key={opt.id === "" ? "__all__" : opt.id}
+                      id={partnerListboxId + "-" + encodeURIComponent(opt.id)}
+                      role="option"
+                      aria-selected={activePartnerOption?.id === opt.id}
+                      className="cursor-pointer px-3 py-2 text-sm hover:bg-surface-hover aria-selected:bg-surface-hover"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => choosePartnerOption(opt)}
+                    >
+                      {opt.id === "" ? (
+                        <span>Tất cả Vendor / CTV</span>
+                      ) : (
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="truncate font-medium text-foreground">
+                            {opt.displayName}
+                          </span>
+                          <span className="shrink-0 text-xs text-muted">
+                            [{opt.kindLabel}] ({opt.id})
+                          </span>
+                        </div>
+                      )}
+                    </li>
+                  ))
+                )}
+              </ul>
+            ) : null}
           </div>
 
           <CatalogFilterCombobox

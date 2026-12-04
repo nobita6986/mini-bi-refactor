@@ -549,4 +549,11 @@ test("Finance v2 UAT R2: 2-row filter grid, Trạng thái đối tác, dedicated
   // BI menu label renamed without touching Partner portal "Sổ công nợ"
   assert.match(navRegistry, /id:\s*"finance"[\s\S]*label:\s*"Công nợ đối tác"/);
   assert.match(navRegistry, /id:\s*"partner-finance"[\s\S]*label:\s*"Sổ công nợ"/);
+
+  // Partner search quick-select combobox on /finance/vendors
+  assert.match(listView, /filterCatalogSearchOptions/);
+  assert.match(listView, /role="combobox"/);
+  assert.match(listView, /data-testid="vfin-partner-search-input"/);
+  assert.match(listView, /data-testid="vfin-partner-search-listbox"/);
+  assert.match(listView, /"Tất cả Vendor \/ CTV"/);
 });
