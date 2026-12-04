@@ -4,10 +4,15 @@ import { Suspense } from "react";
 
 import { useOptionalBiAppearancePreview } from "@/components/appearance/bi-appearance-preview";
 import type { BiLayoutId } from "@/lib/appearance/skin-package-contract";
+import { cn } from "@/lib/utils";
 
 import { ActivePageLabel } from "./active-page-label";
 import type { AppShellLayoutProps } from "./shell-types";
-import { SidebarAside, SidebarUtilityBar } from "./sidebar-shell";
+import {
+  SIDEBAR_HEADER_HEIGHT_CLASS,
+  SidebarAside,
+  SidebarUtilityBar,
+} from "./sidebar-shell";
 import { TopNavHeaderBar } from "./top-nav-shell";
 
 export type BiShellSwitcherProps = AppShellLayoutProps & {
@@ -61,7 +66,13 @@ export function BiShellSwitcher({
         key="bi-shell-main-column"
         className="flex min-h-full min-w-0 flex-1 flex-col"
       >
-        <header data-bi-chrome="header" className="sticky top-0 z-20 border-b border-border/60 bg-background/88 backdrop-blur-md print:hidden">
+        <header
+          data-bi-chrome="header"
+          className={cn(
+            "sticky top-0 z-20 border-b border-border/60 bg-background/88 backdrop-blur-md print:hidden",
+            isSidebar && SIDEBAR_HEADER_HEIGHT_CLASS,
+          )}
+        >
           {isSidebar ? (
             <SidebarUtilityBar
               navigation={nextNavigation}
