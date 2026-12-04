@@ -168,6 +168,7 @@ html[data-theme="executive-gold"],
   --hud-surface-hover: rgba(30, 45, 74, 0.96);
   --hud-subpanel: rgba(11, 18, 32, 0.78);
   --hud-input-bg: rgba(9, 15, 28, 0.9);
+  --hud-active-row: rgba(24, 37, 62, 0.94);
   --hud-text: #F8FAFC;
   --hud-text-secondary: #CBD5E1;
   --hud-muted: #94A3B8;
@@ -1397,9 +1398,214 @@ html[data-theme="executive-gold"],
   display: none;
 }
 
-.worker-menu-popover {
-  background: #ffffff;
+.worker-menu-popover,
+.worker-work-menu-popover {
+  background: var(--hud-surface-elevated);
   z-index: 120;
+}
+
+.jobs-portal .worker-menu-trigger,
+.jobs-portal .worker-work-menu-trigger,
+.spatial-shell .worker-menu-trigger,
+.spatial-shell .worker-work-menu-trigger {
+  background: var(--hud-surface-elevated);
+  border-color: var(--hud-border-strong);
+  color: var(--hud-text);
+  box-shadow: var(--hud-card-shadow);
+}
+
+.jobs-portal .worker-menu-trigger:hover,
+.jobs-portal .worker-work-menu-trigger:hover,
+.spatial-shell .worker-menu-trigger:hover,
+.spatial-shell .worker-work-menu-trigger:hover,
+.jobs-portal .worker-menu-trigger[aria-expanded="true"],
+.jobs-portal .worker-work-menu-trigger[aria-expanded="true"],
+.spatial-shell .worker-menu-trigger[aria-expanded="true"],
+.spatial-shell .worker-work-menu-trigger[aria-expanded="true"] {
+  background: var(--hud-surface-hover);
+  border-color: var(--hud-primary-border);
+}
+
+.jobs-portal .worker-menu-trigger:focus-visible,
+.jobs-portal .worker-work-menu-trigger:focus-visible,
+.spatial-shell .worker-menu-trigger:focus-visible,
+.spatial-shell .worker-work-menu-trigger:focus-visible {
+  outline: 2px solid var(--hud-primary);
+  outline-offset: 2px;
+}
+
+.jobs-portal .worker-menu-icon,
+.spatial-shell .worker-menu-icon {
+  color: var(--hud-primary);
+}
+
+.jobs-portal .worker-menu-chevron,
+.spatial-shell .worker-menu-chevron {
+  color: var(--hud-muted);
+}
+
+.jobs-portal .worker-menu-popover,
+.jobs-portal .worker-work-menu-popover,
+.spatial-shell .worker-menu-popover,
+.spatial-shell .worker-work-menu-popover {
+  background: var(--hud-surface-elevated);
+  border-color: var(--hud-border-strong);
+  color: var(--hud-text);
+  box-shadow: var(--hud-shadow);
+}
+
+.jobs-portal .worker-menu-header,
+.spatial-shell .worker-menu-header {
+  border-color: var(--hud-border);
+  color: var(--hud-muted);
+}
+
+.jobs-portal .worker-menu-role,
+.spatial-shell .worker-menu-role {
+  color: var(--hud-muted);
+}
+
+.jobs-portal .worker-menu-name,
+.spatial-shell .worker-menu-name {
+  color: var(--hud-text);
+}
+
+.jobs-portal .worker-menu-divider,
+.spatial-shell .worker-menu-divider {
+  border-color: var(--hud-border);
+}
+
+.jobs-portal .worker-menu-item,
+.spatial-shell .worker-menu-item {
+  color: var(--hud-text);
+}
+
+.jobs-portal .worker-menu-item-icon,
+.spatial-shell .worker-menu-item-icon {
+  color: var(--hud-muted);
+}
+
+.jobs-portal .worker-menu-item:hover,
+.spatial-shell .worker-menu-item:hover {
+  background: var(--hud-surface-hover);
+  color: var(--hud-primary);
+}
+
+.jobs-portal .worker-menu-item:hover .worker-menu-item-icon,
+.spatial-shell .worker-menu-item:hover .worker-menu-item-icon {
+  color: var(--hud-primary);
+}
+
+.jobs-portal .worker-menu-item:focus-visible,
+.spatial-shell .worker-menu-item:focus-visible {
+  outline: 2px solid var(--hud-primary);
+  outline-offset: -2px;
+}
+
+.jobs-portal .worker-menu-item.worker-menu-logout,
+.spatial-shell .worker-menu-item.worker-menu-logout {
+  color: #DC2626;
+}
+
+.jobs-portal .worker-menu-item.worker-menu-logout:hover,
+.spatial-shell .worker-menu-item.worker-menu-logout:hover,
+.jobs-portal .worker-menu-item.worker-menu-logout:focus-visible,
+.spatial-shell .worker-menu-item.worker-menu-logout:focus-visible {
+  background: rgba(220, 38, 38, 0.10);
+  color: #B91C1C;
+}
+
+.jobs-portal .worker-menu-error,
+.spatial-shell .worker-menu-error {
+  color: #B91C1C;
+}
+
+.spatial-shell[data-lighting="night"] .worker-menu-trigger,
+.spatial-shell[data-lighting="night"] .worker-work-menu-trigger {
+  background: rgba(15, 23, 42, 0.92);
+  border-color: rgba(148, 163, 184, 0.36);
+  color: #F8FAFC;
+}
+
+.spatial-shell[data-lighting="night"] .worker-menu-trigger:hover,
+.spatial-shell[data-lighting="night"] .worker-work-menu-trigger:hover,
+.spatial-shell[data-lighting="night"] .worker-menu-trigger[aria-expanded="true"],
+.spatial-shell[data-lighting="night"] .worker-work-menu-trigger[aria-expanded="true"] {
+  background: rgba(30, 45, 74, 0.96);
+  border-color: rgba(125, 211, 252, 0.6);
+  color: #F8FAFC;
+}
+
+.spatial-shell[data-lighting="night"] .worker-menu-trigger:focus-visible,
+.spatial-shell[data-lighting="night"] .worker-work-menu-trigger:focus-visible {
+  outline: 2px solid #93C5FD;
+  outline-offset: 2px;
+}
+
+.spatial-shell[data-lighting="night"] .worker-menu-icon {
+  color: #93C5FD;
+}
+
+.spatial-shell[data-lighting="night"] .worker-menu-chevron {
+  color: #CBD5E1;
+}
+
+.spatial-shell[data-lighting="night"] .worker-menu-popover,
+.spatial-shell[data-lighting="night"] .worker-work-menu-popover {
+  background: rgba(15, 23, 42, 0.97);
+  border-color: rgba(148, 163, 184, 0.34);
+  color: #F8FAFC;
+  box-shadow: 0 20px 44px -10px rgba(2, 6, 14, 0.84);
+}
+
+.spatial-shell[data-lighting="night"] .worker-menu-header,
+.spatial-shell[data-lighting="night"] .worker-menu-divider {
+  border-color: rgba(148, 163, 184, 0.24);
+}
+
+.spatial-shell[data-lighting="night"] .worker-menu-role {
+  color: #94A3B8;
+}
+
+.spatial-shell[data-lighting="night"] .worker-menu-name {
+  color: #F8FAFC;
+}
+
+.spatial-shell[data-lighting="night"] .worker-menu-item {
+  color: #E2E8F0;
+}
+
+.spatial-shell[data-lighting="night"] .worker-menu-item-icon {
+  color: #94A3B8;
+}
+
+.spatial-shell[data-lighting="night"] .worker-menu-item:hover {
+  background: rgba(56, 189, 248, 0.16);
+  color: #F8FAFC;
+}
+
+.spatial-shell[data-lighting="night"] .worker-menu-item:hover .worker-menu-item-icon {
+  color: #93C5FD;
+}
+
+.spatial-shell[data-lighting="night"] .worker-menu-item:focus-visible {
+  background: rgba(56, 189, 248, 0.16);
+  outline: 2px solid #93C5FD;
+  outline-offset: -2px;
+}
+
+.spatial-shell[data-lighting="night"] .worker-menu-item.worker-menu-logout {
+  color: #FCA5A5;
+}
+
+.spatial-shell[data-lighting="night"] .worker-menu-item.worker-menu-logout:hover,
+.spatial-shell[data-lighting="night"] .worker-menu-item.worker-menu-logout:focus-visible {
+  background: rgba(239, 68, 68, 0.20);
+  color: #FECACA;
+}
+
+.spatial-shell[data-lighting="night"] .worker-menu-error {
+  color: #FECACA;
 }
 
 .skin-option-row {
@@ -1938,6 +2144,35 @@ html[data-theme="executive-gold"],
 .gps-map-link:hover {
   background: var(--hud-primary);
   color: var(--hud-on-primary);
+}
+
+.spatial-shell[data-lighting="night"] .context-back-btn,
+.spatial-shell[data-lighting="night"] .context-count-pill,
+.spatial-shell[data-lighting="night"] .gps-map-link {
+  background: rgba(15, 23, 42, 0.88);
+  border-color: rgba(148, 163, 184, 0.36);
+}
+
+.spatial-shell[data-lighting="night"] .context-back-btn {
+  color: #E2E8F0;
+}
+
+.spatial-shell[data-lighting="night"] .context-count-pill,
+.spatial-shell[data-lighting="night"] .gps-map-link {
+  color: #93C5FD;
+}
+
+.spatial-shell[data-lighting="night"] .context-back-btn:hover,
+.spatial-shell[data-lighting="night"] .gps-map-link:hover {
+  background: rgba(56, 189, 248, 0.22);
+  border-color: rgba(125, 211, 252, 0.6);
+  color: #F8FAFC;
+}
+
+.spatial-shell[data-lighting="night"] .context-back-btn:focus-visible,
+.spatial-shell[data-lighting="night"] .gps-map-link:focus-visible {
+  outline: 2px solid #93C5FD;
+  outline-offset: 2px;
 }
 
 /* Scrollable List Container */
@@ -3328,7 +3563,7 @@ html[data-theme="executive-gold"],
     right: 12px;
     left: auto;
     max-width: calc(100vw - 24px);
-    background: #ffffff;
+    background: var(--hud-surface-elevated);
     z-index: 120;
   }
 

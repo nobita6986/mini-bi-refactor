@@ -95,6 +95,7 @@ export function ApplicationNotificationsControl() {
 
   return (
     <DropdownMenu.Root
+      modal={false}
       open={open}
       onOpenChange={(nextOpen) => {
         setOpen(nextOpen);
@@ -124,6 +125,7 @@ export function ApplicationNotificationsControl() {
         <DropdownMenu.Content
           align="end"
           sideOffset={8}
+          collisionPadding={12}
           data-testid="application-notifications-menu"
           className="z-50 w-80 max-w-[calc(100vw-2rem)] rounded-[18px] border border-border/80 bg-surface p-2 shadow-[var(--shadow-card-hover)]"
         >

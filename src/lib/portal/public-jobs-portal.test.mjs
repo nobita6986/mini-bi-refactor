@@ -1901,3 +1901,51 @@ test("Portal Noel defaults apply tuned hat & snow settings and render direct 1-c
   assert.match(cssSrc, /\.jobs-portal\[data-noel="on"\]\s+\.portal-info-footer::before/);
   assert.match(cssSrc, /@media \(prefers-reduced-motion: no-preference\)\s*\{\s*\.portal-noel-santa-hat\[data-sway="true"\]/);
 });
+
+test("portal.css applies high-contrast night mode overrides on drawer context header and portal-themed worker menus", () => {
+  const cssSrc = source("../../app/portal/portal.css");
+
+  // Bug 1: drawer-context-header night overrides
+  const nightBlock = cssSrc.match(/\.spatial-shell\[data-lighting="night"\]\s*\{[\s\S]*?\}/)?.[0] ?? "";
+  assert.match(nightBlock, /--hud-active-row:\s*rgba\(24,\s*37,\s*62,\s*0\.94\);/);
+  assert.match(cssSrc, /\.drawer-context-header\s*\{[\s\S]*?background:\s*var\(--hud-active-row\);/);
+  assert.match(
+    cssSrc,
+    /\.spatial-shell\[data-lighting="night"\]\s+\.context-back-btn,[\s\S]*?\.spatial-shell\[data-lighting="night"\]\s+\.context-count-pill,[\s\S]*?\.spatial-shell\[data-lighting="night"\]\s+\.gps-map-link\s*\{[\s\S]*?background:\s*rgba\(15,\s*23,\s*42,\s*0\.88\);[\s\S]*?border-color:\s*rgba\(148,\s*163,\s*184,\s*0\.36\);/,
+  );
+  assert.match(cssSrc, /\.spatial-shell\[data-lighting="night"\]\s+\.context-back-btn\s*\{\s*color:\s*#E2E8F0;\s*\}/);
+  assert.match(
+    cssSrc,
+    /\.spatial-shell\[data-lighting="night"\]\s+\.context-count-pill,[\s\S]*?\.spatial-shell\[data-lighting="night"\]\s+\.gps-map-link\s*\{\s*color:\s*#93C5FD;\s*\}/,
+  );
+  assert.match(
+    cssSrc,
+    /\.spatial-shell\[data-lighting="night"\]\s+\.context-back-btn:hover,[\s\S]*?\.spatial-shell\[data-lighting="night"\]\s+\.gps-map-link:hover\s*\{[\s\S]*?background:\s*rgba\(56,\s*189,\s*248,\s*0\.22\);[\s\S]*?border-color:\s*rgba\(125,\s*211,\s*252,\s*0\.6\);[\s\S]*?color:\s*#F8FAFC;/,
+  );
+  assert.match(
+    cssSrc,
+    /\.spatial-shell\[data-lighting="night"\]\s+\.context-back-btn:focus-visible,[\s\S]*?\.spatial-shell\[data-lighting="night"\]\s+\.gps-map-link:focus-visible\s*\{[\s\S]*?outline:\s*2px solid #93C5FD;[\s\S]*?outline-offset:\s*2px;/,
+  );
+
+  // Bug 2: worker & work menus replace hardcoded #ffffff and support portal day/night + mobile bounds
+  assert.doesNotMatch(
+    cssSrc,
+    /\.worker-(?:work-)?menu-popover[^{]*\{[^}]*background:\s*#ffffff;/i,
+  );
+  assert.match(
+    cssSrc,
+    /\.worker-menu-popover,\s*\.worker-work-menu-popover\s*\{[\s\S]*?background:\s*var\(--hud-surface-elevated\);[\s\S]*?z-index:\s*120;/,
+  );
+  assert.match(cssSrc, /\.jobs-portal\s+\.worker-menu-trigger/);
+  assert.match(cssSrc, /\.spatial-shell\s+\.worker-work-menu-trigger/);
+  assert.match(cssSrc, /\.jobs-portal\s+\.worker-menu-header/);
+  assert.match(cssSrc, /\.jobs-portal\s+\.worker-menu-divider/);
+  assert.match(cssSrc, /\.spatial-shell\[data-lighting="night"\]\s+\.worker-menu-trigger/);
+  assert.match(cssSrc, /\.spatial-shell\[data-lighting="night"\]\s+\.worker-menu-popover/);
+  assert.match(cssSrc, /\.spatial-shell\[data-lighting="night"\]\s+\.worker-menu-item\.worker-menu-logout\s*\{\s*color:\s*#FCA5A5;/);
+  assert.match(cssSrc, /\.spatial-shell\[data-lighting="night"\]\s+\.worker-menu-error\s*\{\s*color:\s*#FECACA;/);
+  assert.match(
+    cssSrc,
+    /@media \(max-width: 899px\)[\s\S]*?\.worker-menu-popover,\s*\.worker-work-menu-popover\s*\{[\s\S]*?right:\s*12px;[\s\S]*?left:\s*auto;[\s\S]*?max-width:\s*calc\(100vw - 24px\);[\s\S]*?background:\s*var\(--hud-surface-elevated\);[\s\S]*?z-index:\s*120;/,
+  );
+});
