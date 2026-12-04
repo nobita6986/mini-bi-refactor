@@ -2,7 +2,7 @@
  * App Shell — Server Component bọc quanh Dashboard / Direct Entry.
  *
  * Cấu trúc:
- * - Header: logo "HR Partner" + ThemeSelector hiện có + trigger Sheet cho mobile.
+ * - Header: logo "HRPartner" + ThemeSelector hiện có + trigger Sheet cho mobile.
  * - Desktop: hiển thị header + nội dung (children). Không sidebar cố định ở FT0
  *   (giao diện là "compact navigation" trên header — desktop chỉ có nav bar trên).
  * - Mobile: Sheet (shadcn-style, dựa trên `radix-ui` Dialog) bên trái.
@@ -15,7 +15,8 @@
  *   không có email, không có PII khác.
  * - Filter cùng `NAV_ENTRIES` qua `filterEntriesForActor` cho desktop và
  *   mobile — không tạo registry thứ hai.
- * - `actor === null` (page chưa resolve được) → chỉ `any` còn hiện (Dashboard).
+ * - `actor === null` (page chưa resolve được) → chỉ `any` còn hiện (Dashboard)
+ *   trên bề mặt nội bộ BI; các portal chuyên biệt fail-closed không fallback /dashboard.
  *
  * P3-W06A R1:
  * - Tầng chịu trách nhiệm viewport: `filterEntriesForActor` (dùng
@@ -30,13 +31,20 @@
  * - ThemeSelector giữ nguyên (W05 R1 đã ổn định).
  */
 
-import { Suspense, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import Link from "next/link";
-import Image from "next/image";
 import { connection } from "next/server";
 import { Bell } from "lucide-react";
 
 import { ThemeSelector } from "@/components/dashboard/theme-selector";
+import {
+  isAppShellEntryAllowedInSurface,
+  isBiInternalSurface,
+  resolveAppShellBrandHref,
+  resolveAppShellSurface,
+  type AppShellSurface,
+} from "@/lib/app-shell/surface-scope";
+import { isDirectEntryUiEnabled } from "@/lib/direct-entry/ui-model";
 import {
   filterEntriesForActor,
   projectNavMenuEntries,
@@ -46,17 +54,15 @@ import {
   decideNavEntryVisibility,
   type NavActorProjection,
 } from "@/lib/navigation/registry-capability";
-import { isDirectEntryUiEnabled } from "@/lib/direct-entry/ui-model";
 import { resolvePublicPortalUrl } from "@/lib/portal/host";
 import {
   isWorkerAttendanceEnabled,
   isWorkerPortalEnabled,
 } from "@/lib/worker-portal/feature-flags";
 
-import { ActivePageLabel } from "./active-page-label";
 import { ApplicationNotificationsControl } from "./application-notifications-control";
-import { DesktopNav } from "./desktop-nav";
-import { MobileNav } from "./mobile-nav";
+import type { AppShellNavigationModel } from "./shell-types";
+import { TopNavShell } from "./top-nav-shell";
 import { UserSessionControl } from "./user-session-control";
 
 const WORK_REPORTS_NAV_ENTRY_IDS = new Set([
@@ -89,9 +95,10 @@ const WORKER_NAV_ENTRY_IDS = new Set([
  * - headerActions: các action do route hiện tại cung cấp, nếu có.
  *   P3-W06A Scope B: AI deferred → header actions chỉ render khi page truyền vào.
  * - actor: projection tối thiểu từ page boundary (đã resolve ở layout). Có thể
- *   null khi page không resolve được session — AppShell vẫn render Dashboard.
+ *   null khi page không resolve được session — AppShell giữ đúng surface boundary.
  * - publicPortalHost: true khi đang render Partner Portal trên Public Jobs Host;
  *   giới hạn nav chỉ còn các mục partner, không fallback /dashboard.
+ * - surface: bề mặt UI tường minh từ route boundary (tùy chọn).
  *
  * P2.5-W06A-R1: highlight active link tinh bang usePathname() trong nav/client
  * (layout khong biet route con) thay vi tinh active path tu server layout.
@@ -101,13 +108,21 @@ export async function AppShell({
   headerActions,
   actor,
   publicPortalHost = false,
+  surface,
 }: {
   children: ReactNode;
   headerActions?: ReactNode;
   actor: NavActorProjection | null;
   publicPortalHost?: boolean;
+  surface?: AppShellSurface;
 }) {
   await connection();
+  const effectiveSurface = resolveAppShellSurface({
+    surface,
+    publicPortalHost,
+    actor,
+  });
+
   const directEntryEnabled = isDirectEntryUiEnabled(process.env.DIRECT_ENTRY_UI_ENABLED);
   const workReportsEnabled = process.env.WORK_REPORTS_API_ENABLED === "true";
   const vendorFinanceEnabled = process.env.DIRECT_ENTRY_API_ENABLED === "true";
@@ -124,10 +139,15 @@ export async function AppShell({
     process.env.DIRECT_ENTRY_API_ENABLED === "true" &&
     process.env.WORKER_ATTENDANCE_ENABLED === "true";
   const isEntryFeatureEnabled = (entry: { id: string }) => {
-    if (publicPortalHost && (!PARTNER_NAV_ENTRY_IDS.has(entry.id) || !actor?.partner_account)) {
-      return false;
-    }
-    if (!publicPortalHost && WORKER_NAV_ENTRY_IDS.has(entry.id) && !actor?.worker_account) {
+    if (
+      !isAppShellEntryAllowedInSurface({
+        surface: effectiveSurface,
+        entryId: entry.id,
+        actor,
+        partnerNavEntryIds: PARTNER_NAV_ENTRY_IDS,
+        workerNavEntryIds: WORKER_NAV_ENTRY_IDS,
+      })
+    ) {
       return false;
     }
     return (
@@ -207,95 +227,70 @@ export async function AppShell({
       ]),
     ).values(),
   );
-  const brandHref = publicPortalHost
-    ? actor?.partner_account
-      ? "/partner"
-      : "/viec-lam"
-    : actor?.worker_account
-      ? "/worker/profile"
-      : actor?.partner_account
-        ? "/partner"
-        : "/dashboard";
+  const brandHref = resolveAppShellBrandHref({
+    surface: effectiveSurface,
+    publicPortalHost,
+    actor,
+  });
 
   const canViewBulletins =
     desktopMenuItems.some((item) => item.id === "bulletins") ||
     mobileMenuItems.some((item) => item.id === "bulletins");
 
+  const biInternalSurface = isBiInternalSurface(effectiveSurface);
+
+  const notificationsControl =
+    !biInternalSurface || Boolean(actor?.worker_account)
+      ? null
+      : recruitmentPostsEnabled && actor !== null && !actor.partner_account ? (
+          <ApplicationNotificationsControl />
+        ) : null;
+
+  const bulletinsControl =
+    biInternalSurface && !(publicPortalHost || actor?.worker_account) && canViewBulletins ? (
+      <Link
+        href="/bulletins"
+        aria-label="Bản tin HRPartner"
+        title="Bản tin HRPartner"
+        data-testid="bulletins-header-link"
+        className="relative inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-border/80 bg-surface text-foreground shadow-[var(--shadow-card)] transition-colors hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 lg:h-9 lg:w-9 xl:h-10 xl:w-10"
+      >
+        <Bell className="h-4 w-4" aria-hidden="true" />
+      </Link>
+    ) : null;
+
+  const sessionControl = publicPortalHost ? (
+    <UserSessionControl publicPortalHost />
+  ) : (
+    <UserSessionControl />
+  );
+
+  const navigation: AppShellNavigationModel = {
+    surface: effectiveSurface,
+    brand: {
+      href: brandHref,
+      logoSrc: "/brand/hrpartner-logo.png",
+      logoAlt: "HRPartner",
+      logoWidth: 2166,
+      logoHeight: 1706,
+      unoptimized: publicPortalHost,
+      name: "HRPartner",
+    },
+    desktopItems: desktopMenuItems,
+    mobileItems: mobileMenuItems,
+    activeLabelItems,
+  };
+
   return (
-    <div className="flex min-h-full flex-1 flex-col">
-      <header className="sticky top-0 z-20 border-b border-border/60 bg-background/88 backdrop-blur-md print:hidden">
-        <div className="mx-auto flex min-h-14 w-full max-w-[1440px] flex-wrap items-center gap-1 px-3 py-2 sm:gap-1.5 sm:px-4 lg:flex-nowrap lg:gap-1 lg:px-2.5 xl:gap-1.5 xl:px-4 2xl:gap-2.5 2xl:px-6">
-          {/* Mobile: hamburger trigger */}
-          <Suspense fallback={null}>
-            <MobileNav items={mobileMenuItems} />
-          </Suspense>
-
-          {/* Logo HRPartner */}
-          <Link
-            href={brandHref}
-            className="inline-flex shrink-0 whitespace-nowrap items-center gap-1 rounded-full py-0.5 text-xs font-semibold tracking-tight text-[var(--navy)] focus:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 sm:gap-1.5 xl:text-[13px] 2xl:gap-2 2xl:text-sm"
-          >
-            <Image
-              src="/brand/hrpartner-logo.png"
-              alt="HRPartner"
-              width={2166}
-              height={1706}
-              unoptimized={publicPortalHost}
-              className="h-6 w-auto xl:h-7 2xl:h-9"
-            />
-            <span>HRPartner</span>
-          </Link>
-
-          {/* Desktop nav — ẩn trên mobile */}
-          <Suspense fallback={null}>
-            <DesktopNav items={desktopMenuItems} />
-          </Suspense>
-
-          {/* Spacer */}
-          <div className="flex-1" />
-
-          {headerActions ? (
-            <div className="order-last flex basis-full items-center justify-end gap-2 lg:order-none lg:basis-auto">
-              {headerActions}
-            </div>
-          ) : null}
-
-          {/* Personal job-application notifications (scoped to current actor) */}
-          {publicPortalHost || actor?.worker_account
-            ? null
-            : recruitmentPostsEnabled && actor !== null && !actor.partner_account ? (
-                <ApplicationNotificationsControl />
-              ) : null}
-
-          {/* HRPartner bulletins quick link (scoped identically to Bản tin HRPartner nav entry) */}
-          {!publicPortalHost && !actor?.worker_account && canViewBulletins ? (
-            <Link
-              href="/bulletins"
-              aria-label="Bản tin HRPartner"
-              title="Bản tin HRPartner"
-              data-testid="bulletins-header-link"
-              className="relative inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-border/80 bg-surface text-foreground shadow-[var(--shadow-card)] transition-colors hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 lg:h-9 lg:w-9 xl:h-10 xl:w-10"
-            >
-              <Bell className="h-4 w-4" aria-hidden="true" />
-            </Link>
-          ) : null}
-
-          {/* Session control — login/logout UX (route/RPC van la authority) */}
-          {publicPortalHost ? <UserSessionControl publicPortalHost /> : <UserSessionControl />}
-
-          {/* Desktop theme selector — mobile & tablet dùng footer trong drawer. */}
-          <div className="hidden lg:block">
-            <ThemeSelector />
-          </div>
-        </div>
-
-        {/* Active page label — phụ trợ a11y cho screen-reader (A2: chỉ đọc từ danh sách đã lọc) */}
-        <Suspense fallback={null}>
-          <ActivePageLabel items={activeLabelItems} />
-        </Suspense>
-      </header>
-
-      <main className="flex-1">{children}</main>
-    </div>
+    <TopNavShell
+      navigation={navigation}
+      headerActions={headerActions}
+      notificationsControl={notificationsControl}
+      bulletinsControl={bulletinsControl}
+      sessionControl={sessionControl}
+      themeSelector={<ThemeSelector />}
+    >
+      {children}
+    </TopNavShell>
   );
 }

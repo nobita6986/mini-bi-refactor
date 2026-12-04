@@ -1883,6 +1883,7 @@ test("Portal Noel defaults apply tuned hat & snow settings and render direct 1-c
   const portalHeaderSrc = source("../../components/portal/portal-header.tsx");
   const cssSrc = source("../../app/portal/portal.css");
 
+  assert.match(portalLayoutSrc, /<div data-ui-surface="public_jobs"[^>]*>[\s\S]*?<PortalNoelProvider>/);
   assert.match(portalLayoutSrc, /<PortalNoelProvider>/);
   assert.doesNotMatch(rootLayoutSrc, /PortalNoelProvider|portal-noel/);
   assert.match(explorerSrc, /<PortalNoelLogoBadge>[\s\S]*?hrpartner-logo\.png/);

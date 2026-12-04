@@ -32,16 +32,18 @@ export default async function PortalLayout({
 }) {
   const workerNav = await getPublicWorkerNavContext();
   return (
-    <PortalNoelProvider>
-      <PortalHeader
-        loginEnabled={workerNav.loginEnabled}
-        workerLoginEnabled={workerNav.workerLoginEnabled}
-        attendanceEnabled={workerNav.attendanceEnabled}
-        worker={workerNav.worker}
-        partner={workerNav.partner}
-      />
-      {children}
-      <FloatingContactActions />
-    </PortalNoelProvider>
+    <div data-ui-surface="public_jobs" className="flex min-h-full flex-1 flex-col">
+      <PortalNoelProvider>
+        <PortalHeader
+          loginEnabled={workerNav.loginEnabled}
+          workerLoginEnabled={workerNav.workerLoginEnabled}
+          attendanceEnabled={workerNav.attendanceEnabled}
+          worker={workerNav.worker}
+          partner={workerNav.partner}
+        />
+        {children}
+        <FloatingContactActions />
+      </PortalNoelProvider>
+    </div>
   );
 }

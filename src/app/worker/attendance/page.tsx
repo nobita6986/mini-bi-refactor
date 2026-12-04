@@ -51,7 +51,7 @@ export default async function WorkerAttendancePage() {
     case "ACCOUNT_UNAVAILABLE":
       return <AccountUnavailable />;
     case "TEMPORARY_UNAVAILABLE":
-      return <TemporaryUnavailable />;
+      return <TemporaryUnavailable backHref="/worker/profile" backLabel="Về Cổng NLĐ" />;
     case "WORKER_FORBIDDEN":
       return <AccessDenied {...resolvePortalAccessDeniedProps({ publicPortalHost, actor })} />;
     case "ALLOW":

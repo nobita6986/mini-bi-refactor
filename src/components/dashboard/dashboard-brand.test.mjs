@@ -10,6 +10,7 @@ const logoPath = join(repoRoot, "public", "brand", "hrpartner-logo.png");
 const viewPath = join(repoRoot, "src", "components", "dashboard", "dashboard-view.tsx");
 const filtersPath = join(repoRoot, "src", "components", "dashboard", "dashboard-filters.tsx");
 const appShellPath = join(repoRoot, "src", "components", "app-shell", "app-shell.tsx");
+const topNavShellPath = join(repoRoot, "src", "components", "app-shell", "top-nav-shell.tsx");
 const themeSelectorPath = join(repoRoot, "src", "components", "dashboard", "theme-selector.tsx");
 
 const PNG_SIG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
@@ -33,19 +34,21 @@ test("dashboard hero does not duplicate the global logo or theme selector", () =
 
 test("AppShell remains the single global home for HRPartner brand and ThemeSelector", () => {
   const src = readFileSync(appShellPath, "utf8");
-  assert.ok(src.includes("<span>HRPartner</span>"), "AppShell must retain the global brand");
+  const chromeSrc = readFileSync(topNavShellPath, "utf8");
+  assert.ok(src.includes('name: "HRPartner"'), "AppShell must retain the global brand");
+  assert.ok(chromeSrc.includes("<span>{navigation.brand.name}</span>"), "TopNavShell must render the global brand");
   assert.ok(src.includes('import { ThemeSelector } from "@/components/dashboard/theme-selector"'));
-  assert.ok(src.includes('<div className="hidden lg:block">'), "desktop selector must be hidden below lg");
+  assert.ok(chromeSrc.includes('<div className="hidden lg:block">{themeSelector}</div>'), "desktop selector must be hidden below lg");
   assert.ok(src.includes("<ThemeSelector />"), "AppShell must retain the desktop theme selector");
   assert.equal(src.split("<ThemeSelector />").length - 1, 1, "AppShell must render one desktop ThemeSelector");
-  assert.ok(src.includes('src="/brand/hrpartner-logo.png"'));
-  assert.ok(src.includes('alt="HRPartner"'));
-  assert.ok(src.includes("width={2166}") && src.includes("height={1706}"));
-  assert.ok(!src.includes("rounded-md bg-primary"), "AppShell must not render a placeholder logo");
-  assert.ok(src.includes("max-w-[1440px]") && !src.includes("max-w-7xl"));
-  assert.ok(src.includes("min-h-14") && src.includes("px-3") && src.includes("xl:px-6"));
-  assert.equal(src.split("{headerActions}").length - 1, 1, "headerActions must have one render site");
-  assert.ok(!src.includes("overflow-hidden"), "navbar ancestors must not clip the theme menu");
+  assert.ok(src.includes('logoSrc: "/brand/hrpartner-logo.png"'));
+  assert.ok(src.includes('logoAlt: "HRPartner"'));
+  assert.ok(src.includes("logoWidth: 2166") && src.includes("logoHeight: 1706"));
+  assert.ok(!src.includes("rounded-md bg-primary") && !chromeSrc.includes("rounded-md bg-primary"), "AppShell must not render a placeholder logo");
+  assert.ok(chromeSrc.includes("max-w-[1440px]") && !chromeSrc.includes("max-w-7xl"));
+  assert.ok(chromeSrc.includes("min-h-14") && chromeSrc.includes("px-3") && chromeSrc.includes("xl:px-6"));
+  assert.equal(chromeSrc.split("{headerActions}").length - 1, 1, "headerActions must have one render site");
+  assert.ok(!src.includes("overflow-hidden") && !chromeSrc.includes("overflow-hidden"), "navbar ancestors must not clip the theme menu");
 });
 
 test("no local filesystem or Desktop source path leaks into dashboard source", () => {

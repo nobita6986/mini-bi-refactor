@@ -36,31 +36,35 @@ export default async function LoginPage() {
       ...(partnerPortalEnabled ? (["partner"] as const) : []),
     ];
     return (
-      <PublicWorkerLogin
-        allowedModes={allowedModes}
-        workerPortalEnabled={workerPortalEnabled}
-        partnerPortalEnabled={partnerPortalEnabled}
-        workerAttendanceEnabled={workerAttendanceEnabled}
-      />
+      <div data-ui-surface="public_jobs" className="flex min-h-full flex-1 flex-col">
+        <PublicWorkerLogin
+          allowedModes={allowedModes}
+          workerPortalEnabled={workerPortalEnabled}
+          partnerPortalEnabled={partnerPortalEnabled}
+          workerAttendanceEnabled={workerAttendanceEnabled}
+        />
+      </div>
     );
   }
 
   const homeHref = resolvePublicPortalUrl("/", { publicPortalHost: false });
 
   return (
-    <ChristmasLoginShell
-      portalKind="bi"
-      subtitle="Đăng nhập để tiếp tục sử dụng hệ thống điều hành HRPartner."
-      backHref={homeHref}
-      backLabel="Về trang chủ"
-    >
-      <Suspense fallback={<p className="xmas-gate-status">Đang tải…</p>}>
-        <LoginGate
-          allowedModes={["hrp", "partner"]}
-          workerPortalEnabled={workerPortalEnabled}
-          workerAttendanceEnabled={workerAttendanceEnabled}
-        />
-      </Suspense>
-    </ChristmasLoginShell>
+    <div data-ui-surface="bi_login" className="flex min-h-full flex-1 flex-col">
+      <ChristmasLoginShell
+        portalKind="bi"
+        subtitle="Đăng nhập để tiếp tục sử dụng hệ thống điều hành HRPartner."
+        backHref={homeHref}
+        backLabel="Về trang chủ"
+      >
+        <Suspense fallback={<p className="xmas-gate-status">Đang tải…</p>}>
+          <LoginGate
+            allowedModes={["hrp", "partner"]}
+            workerPortalEnabled={workerPortalEnabled}
+            workerAttendanceEnabled={workerAttendanceEnabled}
+          />
+        </Suspense>
+      </ChristmasLoginShell>
+    </div>
   );
 }

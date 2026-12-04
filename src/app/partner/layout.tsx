@@ -19,7 +19,7 @@ export default async function PartnerLayout({ children }: { children: ReactNode 
     adminNavigationEnabled: !publicPortalHost,
   });
   return (
-    <AppShell actor={actor} publicPortalHost={publicPortalHost}>
+    <AppShell actor={actor} publicPortalHost={publicPortalHost} surface="partner_portal">
       {children}
     </AppShell>
   );

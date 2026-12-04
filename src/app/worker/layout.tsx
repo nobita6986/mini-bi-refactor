@@ -17,7 +17,7 @@ export default async function WorkerLayout({ children }: { children: ReactNode }
   if (isPublicJobHost(host, process.env.PUBLIC_JOBS_PREVIEW_HOST)) {
     const workerNav = await getPublicWorkerNavContext({ host });
     return (
-      <>
+      <div data-ui-surface="worker_portal" className="flex min-h-full flex-1 flex-col">
         <PublicWorkerNav
           worker={workerNav.worker}
           partner={workerNav.partner}
@@ -25,7 +25,7 @@ export default async function WorkerLayout({ children }: { children: ReactNode }
           attendanceEnabled={workerNav.attendanceEnabled}
         />
         {children}
-      </>
+      </div>
     );
   }
   const directEntryEnabled = isDirectEntryUiEnabled(
@@ -35,5 +35,9 @@ export default async function WorkerLayout({ children }: { children: ReactNode }
     directEntryEnabled,
     adminNavigationEnabled: true,
   });
-  return <AppShell actor={actor}>{children}</AppShell>;
+  return (
+    <AppShell actor={actor} surface="worker_portal">
+      {children}
+    </AppShell>
+  );
 }
