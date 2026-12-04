@@ -664,7 +664,11 @@ export const NAV_ENTRIES: ReadonlyArray<NavEntry> = [
     id: "admin-settings-appearance",
     label: "Cài đặt",
     path: "/admin/settings/appearance",
-    matchPaths: ["/admin/settings", "/admin/settings/appearance"],
+    matchPaths: [
+      "/admin/settings",
+      "/admin/settings/appearance",
+      "/admin/settings/portal-branding",
+    ],
     description: "Cấu hình thương hiệu, logo, favicon và bộ màu mặc định Web BI.",
     icon: Palette,
     status: "current",

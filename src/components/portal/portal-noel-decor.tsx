@@ -126,10 +126,16 @@ function SantaHatSvg({ uid }: { uid: string }) {
 }
 
 /**
- * Wraps the portal brand logo `<Image>` and overlays the tilted Santa hat when
+ * Wraps the portal brand logo and overlays the tilted Santa hat when
  * mounted inside `PortalNoelProvider` and Noel effects are enabled.
  */
-export function PortalNoelLogoBadge({ children }: { children: ReactNode }) {
+export function PortalNoelLogoBadge({
+  children,
+  isCustomLogo = false,
+}: {
+  children: ReactNode;
+  isCustomLogo?: boolean;
+}) {
   const noel = useOptionalPortalNoel();
   const uid = useId();
 
@@ -138,7 +144,10 @@ export function PortalNoelLogoBadge({ children }: { children: ReactNode }) {
   }
 
   return (
-    <span className="portal-noel-logo-wrap">
+    <span
+      className="portal-noel-logo-wrap"
+      data-custom-logo={isCustomLogo ? "true" : "false"}
+    >
       {children}
       {noel.enabled ? (
         <span

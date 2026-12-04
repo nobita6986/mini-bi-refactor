@@ -1,6 +1,5 @@
 "use client";
 
-import Image from "next/image";
 import Link from "next/link";
 import {
   useCallback,
@@ -10,7 +9,11 @@ import {
   useState,
   type ComponentType,
 } from "react";
-import { JOB_PORTAL_NAME } from "@/lib/portal/brand";
+import {
+  DEFAULT_PORTAL_BRANDING,
+  DEFAULT_PORTAL_LOGO_SRC,
+  type PublicPortalBranding,
+} from "@/lib/portal/portal-branding-contract";
 import type {
   JobsQuery,
   PublicJob,
@@ -38,6 +41,7 @@ import {
 import { useTheme } from "@/lib/theme/theme-provider";
 import { THEMES } from "@/lib/theme/theme-registry";
 import { JobDetailModal, type JobDetailModalMode } from "./job-detail-modal";
+import { PortalBrandLogo } from "./portal-brand-logo";
 import {
   PortalNoelControlButton,
   PortalNoelFooterSnowOverlay,
@@ -91,6 +95,7 @@ export type SpatialExplorerProps = {
   worker?: PublicWorkerMenuUser | null;
   partner?: PublicPortalMenuPartner | null;
   workerApplicant?: SafeWorkerApplicant | null;
+  portalBranding?: PublicPortalBranding;
 };
 
 const COMPASS_DIRS = ["B", "ĐB", "Đ", "ĐN", "N", "TN", "T", "TB"] as const;
@@ -317,6 +322,7 @@ export function SpatialExplorer({
   worker = null,
   partner = null,
   workerApplicant = null,
+  portalBranding = DEFAULT_PORTAL_BRANDING,
 }: SpatialExplorerProps) {
   const { themeId, setTheme } = useTheme();
   const [Scene, setScene] = useState<ComponentType<SpatialSceneProps> | null>(
@@ -1006,21 +1012,18 @@ export function SpatialExplorer({
             title="Về toàn cảnh Miền Bắc"
             onClick={() => selectLevel1("ALL")}
           >
-            <PortalNoelLogoBadge>
-              <Image
-                unoptimized
-                src="/brand/hrpartner-logo.png"
-                alt="HR Partner"
-                width={2166}
-                height={1706}
-                className="h-9 w-auto shrink-0"
+            <PortalNoelLogoBadge
+              isCustomLogo={portalBranding.logoUrl !== DEFAULT_PORTAL_LOGO_SRC}
+            >
+              <PortalBrandLogo
+                src={portalBranding.logoUrl}
+                alt={portalBranding.brandName}
+                className="brand-portal-logo"
               />
             </PortalNoelLogoBadge>
             <span className="brand-text-wrap">
-              <span className="brand-title">{JOB_PORTAL_NAME}</span>
-              <span className="brand-subtitle">
-                Bản đồ 3D Khu công nghiệp &amp; Nhà máy
-              </span>
+              <span className="brand-title">{portalBranding.brandName}</span>
+              <span className="brand-subtitle">{portalBranding.slogan}</span>
             </span>
           </button>
 

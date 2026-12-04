@@ -1,11 +1,11 @@
 "use client";
 
-import Image from "next/image";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Briefcase, Info, Phone } from "lucide-react";
 
 import { ThemeSelector } from "@/components/dashboard/theme-selector";
+import { PortalBrandLogo } from "@/components/portal/portal-brand-logo";
 import {
   PortalNoelControlButton,
   PortalNoelLogoBadge,
@@ -15,7 +15,11 @@ import {
   type PublicPortalMenuPartner,
   type PublicWorkerMenuUser,
 } from "@/components/worker-portal/public-worker-nav";
-import { JOB_PORTAL_NAME } from "@/lib/portal/brand";
+import {
+  DEFAULT_PORTAL_BRANDING,
+  DEFAULT_PORTAL_LOGO_SRC,
+  type PublicPortalBranding,
+} from "@/lib/portal/portal-branding-contract";
 import { useOptionalTheme } from "@/lib/theme/theme-provider";
 
 const PORTAL_TOP_LINKS = [
@@ -30,12 +34,14 @@ export function PortalHeader({
   attendanceEnabled = false,
   worker = null,
   partner = null,
+  portalBranding = DEFAULT_PORTAL_BRANDING,
 }: {
   loginEnabled?: boolean;
   workerLoginEnabled?: boolean;
   attendanceEnabled?: boolean;
   worker?: PublicWorkerMenuUser | null;
   partner?: PublicPortalMenuPartner | null;
+  portalBranding?: PublicPortalBranding;
 }) {
   const pathname = usePathname();
   const theme = useOptionalTheme();
@@ -48,25 +54,25 @@ export function PortalHeader({
   ) {
     return null;
   }
+  const isCustomLogo = portalBranding.logoUrl !== DEFAULT_PORTAL_LOGO_SRC;
 
   return (
     <header className="sticky top-0 z-20 border-b border-border/60 bg-background/88 backdrop-blur-md print:hidden">
       <div className="mx-auto flex min-h-14 w-full max-w-7xl flex-wrap items-center gap-3 px-4 py-2.5 sm:px-6">
         <Link
           href="/viec-lam"
-          className="inline-flex shrink-0 items-center gap-2 rounded-full py-0.5 text-sm font-semibold tracking-tight text-[var(--navy)] focus:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+          className="inline-flex min-w-0 max-w-full shrink-0 items-center gap-2 rounded-full py-0.5 text-sm font-semibold tracking-tight text-[var(--navy)] focus:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
         >
-          <PortalNoelLogoBadge>
-            <Image
-              unoptimized
-              src="/brand/hrpartner-logo.png"
-              alt="HR Partner"
-              width={2166}
-              height={1706}
-              className="h-9 w-auto"
+          <PortalNoelLogoBadge isCustomLogo={isCustomLogo}>
+            <PortalBrandLogo
+              src={portalBranding.logoUrl}
+              alt={portalBranding.brandName}
+              className="portal-header-brand-logo"
             />
           </PortalNoelLogoBadge>
-          <span>{JOB_PORTAL_NAME}</span>
+          <span className="truncate max-w-[170px] sm:max-w-[260px]">
+            {portalBranding.brandName}
+          </span>
         </Link>
 
         <nav

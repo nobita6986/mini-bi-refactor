@@ -4,7 +4,11 @@ import Link from "next/link";
 import { ArrowLeft } from "lucide-react";
 
 import { BiBrandLogo, BiBrandName } from "@/components/appearance/bi-brand-logo";
-import { JOB_PORTAL_NAME } from "@/lib/portal/brand";
+import { PortalBrandLogo } from "@/components/portal/portal-brand-logo";
+import {
+  DEFAULT_PORTAL_BRAND_NAME,
+  DEFAULT_PORTAL_LOGO_SRC,
+} from "@/lib/portal/portal-branding-contract";
 import "./christmas-2006.css";
 
 export function ChristmasLoginShell({
@@ -28,10 +32,10 @@ export function ChristmasLoginShell({
 }) {
   const isJobs = portalKind === "jobs";
   const resolvedBrandName = isJobs
-    ? JOB_PORTAL_NAME
+    ? brandName?.trim() || DEFAULT_PORTAL_BRAND_NAME
     : brandName?.trim() || "HRPartner";
   const resolvedLogoSrc = isJobs
-    ? "/brand/hrpartner-logo.png"
+    ? logoSrc?.trim() || DEFAULT_PORTAL_LOGO_SRC
     : logoSrc?.trim() || "/brand/hrpartner-logo.png";
 
   return (
@@ -43,16 +47,14 @@ export function ChristmasLoginShell({
             <div className="xmas-brand-pill">
               {isJobs ? (
                 <>
-                  <Image
-                    unoptimized
-                    src="/brand/hrpartner-logo.png"
-                    alt="HRPartner"
-                    width={2166}
-                    height={1706}
+                  <PortalBrandLogo
+                    src={resolvedLogoSrc}
+                    fallbackSrc={fallbackLogoSrc}
+                    alt={resolvedBrandName}
                     className="xmas-brand-logo"
                   />
                   <div className="xmas-brand-text">
-                    <span className="xmas-brand-name">{JOB_PORTAL_NAME}</span>
+                    <span className="xmas-brand-name">{resolvedBrandName}</span>
                   </div>
                 </>
               ) : (
@@ -154,7 +156,7 @@ export function ChristmasLoginShell({
 
       <footer className="xmas-footer">
         <span>© 2026 HRPartner</span>
-        <span>{isJobs ? JOB_PORTAL_NAME : "Hệ thống điều hành"}</span>
+        <span>{isJobs ? resolvedBrandName : "Hệ thống điều hành"}</span>
       </footer>
     </main>
   );

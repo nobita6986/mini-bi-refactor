@@ -10,6 +10,7 @@ import {
   AppearanceValidationError,
   FAVICON_MAX_BYTES,
   LOGO_MAX_BYTES,
+  PORTAL_LOGO_MAX_BYTES,
   SKIN_PACKAGE_MAX_BODY_BYTES,
   SKIN_RASTER_MAX_BYTES,
   appearanceHttpStatusForError,
@@ -294,7 +295,11 @@ export async function handleUploadBrandingAsset(
 
   const declaredLength = request.headers.get("content-length");
   if (declaredLength !== null && /^\d+$/.test(declaredLength.trim())) {
-    const maxMultipartBase = Math.max(LOGO_MAX_BYTES, SKIN_RASTER_MAX_BYTES);
+    const maxMultipartBase = Math.max(
+      LOGO_MAX_BYTES,
+      SKIN_RASTER_MAX_BYTES,
+      PORTAL_LOGO_MAX_BYTES,
+    );
     if (Number(declaredLength.trim()) > maxMultipartBase + MULTIPART_OVERHEAD_BYTES) {
       return appearanceError("BRANDING_ASSET_TOO_LARGE");
     }
@@ -325,7 +330,12 @@ export async function handleUploadBrandingAsset(
     return appearanceError("BRANDING_ASSET_INVALID");
   }
   const rawKind = kindValues[0].trim();
-  if (rawKind !== "logo" && rawKind !== "favicon" && rawKind !== "skin_raster") {
+  if (
+    rawKind !== "logo" &&
+    rawKind !== "favicon" &&
+    rawKind !== "skin_raster" &&
+    rawKind !== "portal_logo"
+  ) {
     return appearanceError("BRANDING_ASSET_INVALID");
   }
   const kind: BrandingAssetKind = rawKind;
@@ -348,7 +358,9 @@ export async function handleUploadBrandingAsset(
       ? FAVICON_MAX_BYTES
       : kind === "skin_raster"
         ? SKIN_RASTER_MAX_BYTES
-        : LOGO_MAX_BYTES;
+        : kind === "portal_logo"
+          ? PORTAL_LOGO_MAX_BYTES
+          : LOGO_MAX_BYTES;
   if (typeof fileBlob.size === "number" && fileBlob.size > maxAllowedBytes) {
     return appearanceError("BRANDING_ASSET_TOO_LARGE");
   }

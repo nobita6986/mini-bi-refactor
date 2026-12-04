@@ -230,6 +230,8 @@ test("portalRoute isolates public production/preview hosts from internal staff h
       "/api/public/jobs",
       "/api/public/jobs/",
       "/api/public/jobs/cong-nhan-123",
+      "/api/branding/assets/11111111-2222-4333-8444-555555555555",
+      "/api/branding/assets/11111111-2222-4333-8444-555555555555/",
       "/_next/static/chunks/app.js",
       "/brand/hrpartner-logo.png",
       "/skins/christmas-2006/christmas-festive-garden-day-v1-2x.jpg",
@@ -252,6 +254,10 @@ test("portalRoute isolates public production/preview hosts from internal staff h
       "/portal",
       "/portal/viec-lam",
       "/api/recruitment-posts",
+      "/api/admin/settings/portal-branding",
+      "/api/admin/settings/appearance/assets/11111111-2222-4333-8444-555555555555",
+      "/api/branding/assets/not-a-uuid",
+      "/api/branding/assets/11111111-2222-4333-8444-555555555555/extra",
       "/api/public/jobs/a/b",
       "/viec-lam/a/b",
       "/gioi-thieu/extra",
@@ -373,10 +379,30 @@ test("resolvePortalProxyDecision enforces no-store, noindex on non-prod, rewrite
     headers: { "Cache-Control": "no-store" },
   });
 
+  for (const method of ["GET", "HEAD"]) {
+    assert.deepEqual(
+      resolvePortalProxyDecision({
+        host: PUBLIC_JOB_HOST,
+        path: "/api/branding/assets/11111111-2222-4333-8444-555555555555",
+        method,
+        preview: undefined,
+      }),
+      {
+        kind: "next",
+        headers: { "Cache-Control": "no-store" },
+      },
+    );
+  }
+
   // Non-GET/HEAD methods and denied paths return 404 with no-store
   for (const denied of [
     { host: PUBLIC_JOB_HOST, path: "/viec-lam", method: "POST" },
     { host: PUBLIC_JOB_HOST, path: "/api/public/jobs", method: "DELETE" },
+    { host: PUBLIC_JOB_HOST, path: "/api/branding/assets/11111111-2222-4333-8444-555555555555", method: "POST" },
+    { host: PUBLIC_JOB_HOST, path: "/api/branding/assets/11111111-2222-4333-8444-555555555555", method: "DELETE" },
+    { host: PUBLIC_JOB_HOST, path: "/api/branding/assets/not-a-uuid", method: "GET" },
+    { host: PUBLIC_JOB_HOST, path: "/api/admin/settings/portal-branding", method: "GET" },
+    { host: PUBLIC_JOB_HOST, path: "/api/admin/settings/appearance/assets/11111111-2222-4333-8444-555555555555", method: "GET" },
     { host: PUBLIC_JOB_HOST, path: "/dashboard", method: "GET" },
     { host: PUBLIC_JOB_HOST, path: "/portal/viec-lam", method: "GET" },
     { host: "bi.hrpartner.vn", path: "/viec-lam", method: "GET" },
@@ -1886,10 +1912,10 @@ test("Portal Noel defaults apply tuned hat & snow settings and render direct 1-c
   assert.match(portalLayoutSrc, /<div data-ui-surface="public_jobs"[^>]*>[\s\S]*?<PortalNoelProvider>/);
   assert.match(portalLayoutSrc, /<PortalNoelProvider>/);
   assert.doesNotMatch(rootLayoutSrc, /PortalNoelProvider|portal-noel/);
-  assert.match(explorerSrc, /<PortalNoelLogoBadge>[\s\S]*?hrpartner-logo\.png/);
+  assert.match(explorerSrc, /<PortalNoelLogoBadge[\s\S]*?>[\s\S]*?<PortalBrandLogo/);
   assert.match(explorerSrc, /id="lighting-toggle-btn"[\s\S]*?<PortalNoelControlButton[\s\S]*?view-mode-switcher/);
   assert.match(explorerSrc, /<div className="bottom-carousel-shell">[\s\S]*?<PortalNoelFooterSnowOverlay \/>/);
-  assert.match(portalHeaderSrc, /<PortalNoelLogoBadge>/);
+  assert.match(portalHeaderSrc, /<PortalNoelLogoBadge[\s\S]*?>[\s\S]*?<PortalBrandLogo/);
   assert.match(portalHeaderSrc, /<PortalNoelControlButton variant="subpage"/);
 
   // Accumulated snow caps gated strictly on [data-noel="on"] so toggling Noel OFF hides hat + snow + snow caps together

@@ -1,5 +1,6 @@
 import { redirect } from "next/navigation";
 
+import { AdminSettingsSubnav } from "@/components/admin/admin-settings-subnav";
 import { AppearanceSettingsManager } from "@/components/admin/appearance-settings-manager";
 import { AccessDenied, AccountUnavailable } from "@/components/auth/access-denied";
 import { TemporaryUnavailable } from "@/components/auth/temporary-unavailable";
@@ -23,6 +24,11 @@ export default async function AdminAppearanceSettingsPage() {
     case "NOT_FOUND":
       return <AccessDenied />;
     case "ALLOW":
-      return <AppearanceSettingsManager />;
+      return (
+        <>
+          <AdminSettingsSubnav active="appearance" />
+          <AppearanceSettingsManager />
+        </>
+      );
   }
 }
