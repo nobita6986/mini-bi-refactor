@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import sharp from "sharp";
 
@@ -68,6 +69,19 @@ function makeValidManifest(overrides = {}) {
     ...overrides,
   };
 }
+
+test("the shipped HRPartner Glass skin is valid and readable in both BI layouts", () => {
+  const raw = JSON.parse(readFileSync(new URL("./skins/hrpartner-glass.json", import.meta.url), "utf8"));
+  const validated = validateSkinPackageManifest(raw);
+  assert.equal(validated.id, "hrpartner-glass");
+  assert.deepEqual(validated.supportedLayouts, ["topnav", "sidebar"]);
+
+  for (const tokens of [validated.tokens.light, validated.tokens.dark]) {
+    assert.equal(tokens.chart.length, 8);
+    assert.ok(computeContrastRatio(tokens.muted, tokens.surface) >= 4.5);
+    assert.ok(computeContrastRatio(tokens.primary, tokens.surface) >= 4.5);
+  }
+});
 
 test("computeContrastRatio calculates WCAG 2.1 contrast accurately", () => {
   const bw = computeContrastRatio("#000000", "#ffffff");

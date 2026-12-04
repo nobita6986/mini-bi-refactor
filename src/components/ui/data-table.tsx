@@ -25,6 +25,7 @@ export function DataTableContainer({
 }) {
   return (
     <div
+      data-bi-panel="table"
       data-testid={dataTestId}
       className={cn(
         "relative overflow-hidden rounded-xl [border-radius:22px] border border-border/80 bg-surface shadow-[var(--shadow-card)]",

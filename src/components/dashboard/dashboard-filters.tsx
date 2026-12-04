@@ -119,7 +119,7 @@ export function DashboardFilters({
 
   return (
     <>
-      <section aria-label="Bộ lọc báo cáo" className="rounded-[10px] border border-border bg-surface/95 p-4 shadow-[var(--shadow-card)] md:sticky md:top-2 md:z-20 md:backdrop-blur">
+      <section data-bi-panel="filters" aria-label="Bộ lọc báo cáo" className="rounded-[10px] border border-border bg-surface/95 p-4 shadow-[var(--shadow-card)] md:sticky md:top-2 md:z-20 md:backdrop-blur">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <h2 className="text-sm font-semibold text-[var(--navy)]">Bộ lọc</h2>
@@ -150,7 +150,7 @@ export function DashboardFilters({
         </div>
       </section>
 
-      <div id="advanced-filters" hidden={!advancedOpen} data-ui-panel-motion="true" className="mt-2 rounded-[10px] border border-border bg-surface p-4 shadow-[var(--shadow-card)]">
+      <div id="advanced-filters" hidden={!advancedOpen} data-ui-panel-motion="true" data-bi-panel="filters" className="mt-2 rounded-[10px] border border-border bg-surface p-4 shadow-[var(--shadow-card)]">
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <Field id="f-from" label="Từ ngày">
             <input

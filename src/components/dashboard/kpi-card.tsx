@@ -128,6 +128,7 @@ export function KpiCard({
 
   return (
     <div
+      data-bi-kpi="true"
       className={
         compact
           ? "group relative flex h-full min-h-28 flex-col overflow-hidden rounded-[20px] border border-border/80 bg-surface p-4 shadow-[var(--shadow-card)] transition-[box-shadow,border-color,transform] duration-[var(--ui-motion-hover,160ms)] hover:-translate-y-[1px] hover:border-[var(--line-strong)] hover:shadow-[var(--shadow-card-hover)]"
@@ -135,6 +136,7 @@ export function KpiCard({
       }
     >
       <div
+        data-bi-kpi-decoration="true"
         className="pointer-events-none absolute -right-5 -top-5 h-24 w-24 rounded-full opacity-[0.14] transition-opacity duration-200 group-hover:opacity-25"
         style={{
           backgroundImage: `repeating-linear-gradient(135deg, ${accent} 0px, ${accent} 1.5px, transparent 1.5px, transparent 6px)`,
@@ -151,13 +153,14 @@ export function KpiCard({
             style={{ background: accent }}
           />
         </span>
-        <span className="truncate">{label}</span>
+        <span data-bi-kpi-label="true" className="truncate">{label}</span>
       </p>
       <div
         className={
           "mt-2.5 font-semibold tracking-tight tabular-nums text-[var(--navy)] transition-opacity duration-[var(--ui-motion-kpi,220ms)] ease-[var(--ui-motion-ease,cubic-bezier(0.22,1,0.36,1))] motion-reduce:transition-none " +
           (compact ? "text-2xl" : "text-3xl")
         }
+        data-bi-kpi-value="true"
         data-kpi-final-value={authoritativeNumericText}
       >
         {renderedValue}

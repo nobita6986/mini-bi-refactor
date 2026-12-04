@@ -185,6 +185,7 @@ export function UserSessionControl({
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>
         <DropdownMenu.Content
+          data-bi-overlay="true"
           align="end"
           sideOffset={8}
           className="z-50 min-w-48 rounded-[18px] border border-border/80 bg-surface p-1.5 shadow-[var(--shadow-card-hover)]"

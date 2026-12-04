@@ -30,6 +30,7 @@ export function TopNavHeaderBar({
       {/* Logo HRPartner */}
       <Link
         href={navigation.brand.href}
+        data-bi-brand-link="true"
         className="inline-flex shrink-0 whitespace-nowrap items-center gap-1 rounded-full py-0.5 text-xs font-semibold tracking-tight text-[var(--navy)] focus:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 sm:gap-1.5 xl:text-[13px] 2xl:gap-2 2xl:text-sm"
       >
         <BiBrandLogo
