@@ -809,6 +809,41 @@ describe("Worker Portal route guards & PII/secret safety invariants", () => {
     );
     assert.doesNotMatch(desktopVendorHtml, /Công việc của tôi/);
   });
+
+  it("PublicWorkerMenu exposes semantic menu hooks and uses pointerdown for mobile-safe outside dismissal", () => {
+    const workerHtml = renderToStaticMarkup(
+      createElement(PublicWorkerMenu, {
+        worker: { displayName: "Nguyễn Thế Vũ" },
+        partner: null,
+        loginEnabled: true,
+        workerLoginEnabled: true,
+        attendanceEnabled: true,
+        showWorkMenu: true,
+      }),
+    );
+    assert.match(workerHtml, /class="worker-work-menu-trigger[^"]*rounded-full[^"]*bg-surface[^"]*text-foreground/);
+    assert.match(workerHtml, /class="worker-menu-trigger[^"]*rounded-full[^"]*bg-surface[^"]*text-foreground/);
+    assert.match(workerHtml, /worker-menu-icon/);
+    assert.match(workerHtml, /worker-menu-chevron/);
+
+    const navMenuSrc = readRel("src/components/worker-portal/public-worker-nav.tsx");
+    assert.match(navMenuSrc, /window\.addEventListener\("pointerdown",\s*onPointerDown\)/);
+    assert.match(navMenuSrc, /window\.removeEventListener\("pointerdown",\s*onPointerDown\)/);
+    assert.doesNotMatch(navMenuSrc, /window\.addEventListener\("mousedown"/);
+    for (const classHook of [
+      "worker-menu-icon",
+      "worker-menu-chevron",
+      "worker-menu-header",
+      "worker-menu-role",
+      "worker-menu-name",
+      "worker-menu-divider",
+      "worker-menu-item-icon",
+      "worker-menu-logout",
+      "worker-menu-error",
+    ]) {
+      assert.ok(navMenuSrc.includes(classHook), `missing semantic class hook ${classHook}`);
+    }
+  });
 });
 
 describe("WorkerAttendanceView read-only cross-project history & lookup", () => {

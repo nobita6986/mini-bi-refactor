@@ -200,7 +200,7 @@ function PublicWorkerMenuInner({
 
   useEffect(() => {
     if (!open && !workOpen) return;
-    const onPointerDown = (event: MouseEvent) => {
+    const onPointerDown = (event: PointerEvent) => {
       const target = event.target as Node;
       if (open && wrapRef.current && !wrapRef.current.contains(target)) {
         setOpen(false);
@@ -223,10 +223,10 @@ function PublicWorkerMenuInner({
         if (focusInsideAccount) triggerRef.current?.focus();
       }
     };
-    window.addEventListener("mousedown", onPointerDown);
+    window.addEventListener("pointerdown", onPointerDown);
     window.addEventListener("keydown", onKeyDown);
     return () => {
-      window.removeEventListener("mousedown", onPointerDown);
+      window.removeEventListener("pointerdown", onPointerDown);
       window.removeEventListener("keydown", onKeyDown);
     };
   }, [open, workOpen]);
@@ -300,10 +300,10 @@ function PublicWorkerMenuInner({
         }}
         className="worker-menu-trigger inline-flex min-h-11 sm:h-10 sm:min-h-0 max-w-[140px] sm:max-w-[200px] items-center gap-1.5 sm:gap-2 rounded-full border border-border/80 bg-surface px-3 sm:px-3.5 text-xs sm:text-sm font-medium text-foreground shadow-[var(--shadow-card)] transition hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
       >
-        <User className="h-4 w-4 shrink-0 text-primary" aria-hidden />
+        <User className="worker-menu-icon h-4 w-4 shrink-0 text-primary" aria-hidden />
         <span className="truncate">{displayName}</span>
         <ChevronDown
-          className={`h-3.5 w-3.5 shrink-0 text-muted transition-transform ${open ? "rotate-180" : ""}`}
+          className={`worker-menu-chevron h-3.5 w-3.5 shrink-0 text-muted transition-transform ${open ? "rotate-180" : ""}`}
           aria-hidden
         />
       </button>
@@ -316,11 +316,11 @@ function PublicWorkerMenuInner({
           aria-label={activePartner ? "Menu tài khoản đối tác" : "Menu tài khoản người lao động"}
           className="worker-menu-popover absolute right-0 top-[calc(100%+8px)] z-[65] flex min-w-[232px] max-w-[calc(100vw-24px)] flex-col gap-0.5 rounded-2xl border border-border/80 bg-surface p-1.5 text-foreground shadow-[var(--shadow-popover)]"
         >
-          <div className="border-b border-border/60 px-3 py-2 text-xs text-muted">
-            <span className="block text-[11px] uppercase tracking-wide text-muted">
+          <div className="worker-menu-header border-b border-border/60 px-3 py-2 text-xs text-muted">
+            <span className="worker-menu-role block text-[11px] uppercase tracking-wide text-muted">
               {roleLabel}
             </span>
-            <span className="block truncate font-semibold text-foreground">
+            <span className="worker-menu-name block truncate font-semibold text-foreground">
               {displayName}
             </span>
           </div>
@@ -334,24 +334,24 @@ function PublicWorkerMenuInner({
                 onClick={() => setOpen(false)}
                 className="worker-menu-item flex min-h-11 items-center gap-2.5 rounded-xl px-3 py-2 text-sm font-medium text-foreground no-underline transition hover:bg-[var(--selected-bg)] hover:text-primary hover:!no-underline"
               >
-                <Icon className="h-4 w-4 shrink-0 text-muted" aria-hidden />
+                <Icon className="worker-menu-item-icon h-4 w-4 shrink-0 text-muted" aria-hidden />
                 <span>{item.label}</span>
               </Link>
             );
           })}
-          <div className="my-1 border-t border-border/60" />
+          <div className="worker-menu-divider my-1 border-t border-border/60" />
           <button
             role="menuitem"
             type="button"
             disabled={busy}
             onClick={() => void handleLogout()}
-            className="worker-menu-item flex min-h-11 w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm font-medium text-status-danger-text transition hover:bg-status-danger-bg disabled:opacity-60"
+            className="worker-menu-item worker-menu-logout flex min-h-11 w-full items-center gap-2.5 rounded-xl px-3 py-2 text-left text-sm font-medium text-status-danger-text transition hover:bg-status-danger-bg disabled:opacity-60"
           >
             <LogOut className="h-4 w-4 shrink-0" aria-hidden />
             <span>{busy ? "Đang đăng xuất…" : "Đăng xuất"}</span>
           </button>
           {error ? (
-            <p role="alert" className="px-3 py-1 text-xs text-status-danger-text">
+            <p role="alert" className="worker-menu-error px-3 py-1 text-xs text-status-danger-text">
               Chưa đăng xuất được. Vui lòng thử lại.
             </p>
           ) : null}
@@ -379,10 +379,10 @@ function PublicWorkerMenuInner({
           }}
           className="worker-work-menu-trigger inline-flex min-h-11 sm:h-10 sm:min-h-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-border/80 bg-surface px-3 sm:px-3.5 text-xs sm:text-sm font-medium text-foreground shadow-[var(--shadow-card)] transition hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
         >
-          <Briefcase className="h-4 w-4 shrink-0 text-primary" aria-hidden />
+          <Briefcase className="worker-menu-icon h-4 w-4 shrink-0 text-primary" aria-hidden />
           <span>Công việc của tôi</span>
           <ChevronDown
-            className={`h-3.5 w-3.5 shrink-0 text-muted transition-transform ${workOpen ? "rotate-180" : ""}`}
+            className={`worker-menu-chevron h-3.5 w-3.5 shrink-0 text-muted transition-transform ${workOpen ? "rotate-180" : ""}`}
             aria-hidden
           />
         </button>
@@ -403,7 +403,7 @@ function PublicWorkerMenuInner({
                   onClick={() => setWorkOpen(false)}
                   className="worker-menu-item flex min-h-11 items-center gap-2.5 rounded-xl px-3 py-2 text-sm font-medium text-foreground no-underline transition hover:bg-[var(--selected-bg)] hover:text-primary hover:!no-underline"
                 >
-                  <Icon className="h-4 w-4 shrink-0 text-muted" aria-hidden />
+                  <Icon className="worker-menu-item-icon h-4 w-4 shrink-0 text-muted" aria-hidden />
                   <span>{item.label}</span>
                 </Link>
               );

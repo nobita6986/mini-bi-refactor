@@ -2663,6 +2663,12 @@ describe("Phase 3 — Recruitment Posts UI & Architecture Gate", () => {
     assert.match(bellSrc, /from "lucide-react"/);
     assert.match(bellSrc, /FileText/);
     assert.match(bellSrc, /DropdownMenu/);
+    assert.match(bellSrc, /<DropdownMenu\.Root[\s\S]*?modal=\{false\}/);
+    assert.match(
+      bellSrc,
+      /<DropdownMenu\.Content[\s\S]*?align="end"[\s\S]*?sideOffset=\{8\}[\s\S]*?collisionPadding=\{12\}/,
+    );
+    assert.match(bellSrc, /Mở hộp thư Đơn ứng tuyển/);
     assert.match(bellSrc, /\/api\/recruitment-posts\/applications\/notifications/);
     assert.match(bellSrc, /cache:\s*"no-store"/);
     assert.match(bellSrc, /"bi:job-applications-changed"/);
