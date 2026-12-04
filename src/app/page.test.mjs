@@ -68,7 +68,7 @@ test("login page remains a server page with Suspense around LoginGate", () => {
   // Confirm we have not regressed the login host: it must remain a
   // server component so the next= query is read on the server and the
   // client gate is only responsible for the in-page session check.
-  assert.match(loginPage, /export const metadata/);
+  assert.match(loginPage, /export (?:const metadata\b|async function generateMetadata\b)/);
   assert.match(loginPage, /<Suspense/);
   assert.match(loginPage, /<LoginGate\b/);
 });
