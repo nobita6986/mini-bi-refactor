@@ -1878,7 +1878,7 @@ describe("Phase 4 Worker Identity — Backend HTTP + PG18 Acceptance Suite", () 
     assert.equal(curAfterVoid.body.data.kpi.hired_in_period_count, 2, "Voided B must contribute +0 even after A leaves");
   });
 
-  it("7. Multi-source A/B/C ambiguous hold -> GET /review-holds + POST /resolve (CONFIRMED_TARGET)", async () => {
+  it("7. Multi-source A/B/C hold, KEPT_PENDING stays OPEN, ASSIGN_SOURCE (ON/OFF), CONFIRMED_TARGET gating & SOURCE_ENTRY_VOIDED", async () => {
     const w = await httpCreateProfile({ actor: ADMIN, displayName: "Ngô Song Song ABC Hold" });
     const epA = await httpAttachProject({ workerId: w.workerId, projectId: PRJ_A, firstWorkDate: YESTERDAY_VN, recruiterId: REC_PM_A });
     const epB = await httpAttachProject({ workerId: w.workerId, projectId: PRJ_B, firstWorkDate: TODAY_VN, recruiterId: REC_PM_B });
@@ -1897,13 +1897,19 @@ describe("Phase 4 Worker Identity — Backend HTTP + PG18 Acceptance Suite", () 
     assert.equal(hold.hold_reason, "AMBIGUOUS_MULTI_SOURCE_TRANSFER");
     assert.equal(hold.target_entry_id, epC.entry_id);
     assert.deepEqual([...hold.source_entry_ids].sort(), [epA.entry_id, epB.entry_id].sort());
+    assert.equal(hold.active_cross_project_on_count, 2);
+    assert.equal(hold.can_confirm_target_now, false);
+    assert.equal(hold.source_entries.length, 2);
+    assert.ok(hold.source_entries.every((s) => s.latest_status === "ON" && s.voided === false));
 
-    // P1 #1b regression: contradictory (resolution, confirm_target_entry) pairs fail with 400 WORKER_REVIEW_HOLD_PAYLOAD_INVALID
+    // Contradictory payloads fail with 400 WORKER_REVIEW_HOLD_PAYLOAD_INVALID
     for (const badPayload of [
       { resolution: "KEPT_PENDING", confirm_target_entry: true },
       { resolution: "DISMISSED", confirm_target_entry: true },
       { resolution: "CONFIRMED_TARGET", confirm_target_entry: false },
       { resolution: "CONFIRMED_TARGET" },
+      { resolution: "ASSIGN_SOURCE" },
+      { resolution: "ASSIGN_SOURCE", source_entry_id: epA.entry_id, confirm_target_entry: true },
     ]) {
       const badRes = await readJsonResponse(
         await postResolveWorkerReviewHold(
@@ -1917,11 +1923,12 @@ describe("Phase 4 Worker Identity — Backend HTTP + PG18 Acceptance Suite", () 
       assert.equal(badRes.body.code, "WORKER_REVIEW_HOLD_PAYLOAD_INVALID");
     }
 
-    const resolved = await readJsonResponse(
+    // PR #87 Fix #1: CONFIRMED_TARGET while A & B are still ON MUST fail with 409 REVIEW_HOLD_SOURCE_STILL_ACTIVE
+    const blockedConfirm = await readJsonResponse(
       await postResolveWorkerReviewHold(
         jsonReq(`/api/direct-entry/worker-profiles/review-holds/${hold.hold_id}/resolve`, {
           resolution: "CONFIRMED_TARGET",
-          note: "Đã đối chiếu xác nhận đợt C",
+          note: "Không được xác nhận khi nguồn ON",
           confirm_target_entry: true,
         }),
         hold.hold_id,
@@ -1929,12 +1936,93 @@ describe("Phase 4 Worker Identity — Backend HTTP + PG18 Acceptance Suite", () 
         holdDeps(ADMIN),
       ),
     );
-    assert.equal(resolved.status, 200);
-    assert.equal(resolved.body.hold_status, "RESOLVED");
-    assert.equal(resolved.body.resolution, "CONFIRMED_TARGET");
-    assert.equal(resolved.body.target_entry_confirmed, true);
-    assert.equal(resolved.body.target_intake_confirmation_status, "CONFIRMED");
-    assert.ok(resolved.body.target_intake_confirmed_at);
+    assert.equal(blockedConfirm.status, 409);
+    assert.equal(blockedConfirm.body.code, "REVIEW_HOLD_SOURCE_STILL_ACTIVE");
+
+    // PR #87 Fix #1: DISMISSED / RESOLVED on unlinked PENDING transfer hold MUST fail with 409 REVIEW_HOLD_TRANSFER_UNRESOLVED
+    for (const forbiddenRes of ["DISMISSED", "RESOLVED"]) {
+      const blockedDrop = await readJsonResponse(
+        await postResolveWorkerReviewHold(
+          jsonReq(`/api/direct-entry/worker-profiles/review-holds/${hold.hold_id}/resolve`, {
+            resolution: forbiddenRes,
+            note: "Không được bỏ qua",
+          }),
+          hold.hold_id,
+          "true",
+          holdDeps(ADMIN),
+        ),
+      );
+      assert.equal(blockedDrop.status, 409, `${forbiddenRes} on active unlinked transfer hold must be 409`);
+      assert.equal(blockedDrop.body.code, "REVIEW_HOLD_TRANSFER_UNRESOLVED");
+    }
+
+    // PR #87 Fix #1: KEPT_PENDING keeps hold_status = OPEN and stays visible in OPEN list
+    const keptPending = await readJsonResponse(
+      await postResolveWorkerReviewHold(
+        jsonReq(`/api/direct-entry/worker-profiles/review-holds/${hold.hold_id}/resolve`, {
+          resolution: "KEPT_PENDING",
+          note: "Chờ PM A và PM B xác nhận",
+          confirm_target_entry: false,
+        }),
+        hold.hold_id,
+        "true",
+        holdDeps(ADMIN),
+      ),
+    );
+    assert.equal(keptPending.status, 200);
+    assert.equal(keptPending.body.hold_status, "OPEN");
+    assert.equal(keptPending.body.resolved_by_user_id, null);
+    assert.equal(keptPending.body.resolved_at, null);
+    assert.equal(keptPending.body.target_entry_confirmed, false);
+    assert.equal(keptPending.body.resolution_note, "[KEPT_PENDING] Chờ PM A và PM B xác nhận");
+
+    const stillOpenList = await readJsonResponse(
+      await getWorkerReviewHolds(getReq("/api/direct-entry/worker-profiles/review-holds?status=OPEN"), "true", holdDeps(ADMIN)),
+    );
+    assert.equal(
+      stillOpenList.body.items.some((h) => h.hold_id === hold.hold_id && h.resolution_note === "[KEPT_PENDING] Chờ PM A và PM B xác nhận"),
+      true,
+      "KEPT_PENDING hold must stay OPEN in GET /review-holds?status=OPEN",
+    );
+
+    // Invalid source_entry_id (target itself) -> 400 WORKER_REVIEW_HOLD_SOURCE_INVALID
+    const invalidAssign = await readJsonResponse(
+      await postResolveWorkerReviewHold(
+        jsonReq(`/api/direct-entry/worker-profiles/review-holds/${hold.hold_id}/resolve`, {
+          resolution: "ASSIGN_SOURCE",
+          source_entry_id: epC.entry_id,
+          note: "Nguồn không hợp lệ",
+        }),
+        hold.hold_id,
+        "true",
+        holdDeps(ADMIN),
+      ),
+    );
+    assert.equal(invalidAssign.status, 400);
+    assert.equal(invalidAssign.body.code, "WORKER_REVIEW_HOLD_SOURCE_INVALID");
+
+    // ASSIGN_SOURCE choosing still-ON epA -> links C->A, notifies PM_A, keeps C PENDING (+0), marks hold RESOLVED
+    const assigned = await readJsonResponse(
+      await postResolveWorkerReviewHold(
+        jsonReq(`/api/direct-entry/worker-profiles/review-holds/${hold.hold_id}/resolve`, {
+          resolution: "ASSIGN_SOURCE",
+          source_entry_id: epA.entry_id,
+          note: "NLĐ chuyển từ Dự án A",
+        }),
+        hold.hold_id,
+        "true",
+        holdDeps(ADMIN),
+      ),
+    );
+    assert.equal(assigned.status, 200);
+    assert.equal(assigned.body.hold_status, "RESOLVED");
+    assert.equal(assigned.body.resolution, "ASSIGN_SOURCE");
+    assert.equal(assigned.body.assigned_source_entry_id, epA.entry_id);
+    assert.equal(assigned.body.source_current_status, "ON");
+    assert.equal(assigned.body.target_entry_confirmed, false);
+    assert.equal(assigned.body.target_intake_confirmation_status, "PENDING");
+    assert.equal(assigned.body.target_intake_confirmed_at, null);
+    assert.ok((assigned.body.notifications_enqueued_count ?? 0) >= 1);
 
     // Re-resolving already-resolved hold returns 409
     const doubleResolve = await readJsonResponse(
@@ -1959,10 +2047,16 @@ describe("Phase 4 Worker Identity — Backend HTTP + PG18 Acceptance Suite", () 
     );
     assert.equal(resolvedList.body.items.some((h) => h.hold_id === hold.hold_id && h.resolved_by_user_id === ADMIN.app), true);
 
-    // P1 #1a regression: multi-source target C works (ON) then goes OFF BEFORE Ops resolves hold -> CONFIRMED while staying OFF
+    // PM_A offboards epA -> epC auto-confirms (+1)!
+    assert.equal((await httpOffboardEntry({ actor: PM_A, entryId: epA.entry_id, leaveReason: "Nghỉ sau khi gán nguồn" })).status, 200);
+    const stCConfirmed = await readEntryState(epC.entry_id);
+    assert.equal(stCConfirmed.intake_confirmation_status, "CONFIRMED");
+    assert.ok(stCConfirmed.intake_confirmed_at);
+
+    // Worked-then-OFF hold target C2: blocked while A2/B2 are ON; succeeds once BOTH A2 and B2 are OFF, keeping latest_status = OFF
     const wOff = await httpCreateProfile({ actor: ADMIN, displayName: "Ngô Song Song Nghỉ Trước Đối Chiếu" });
-    await httpAttachProject({ workerId: wOff.workerId, projectId: PRJ_A, firstWorkDate: YESTERDAY_VN, recruiterId: REC_PM_A });
-    await httpAttachProject({ workerId: wOff.workerId, projectId: PRJ_B, firstWorkDate: TODAY_VN, recruiterId: REC_PM_B });
+    const epA2 = await httpAttachProject({ workerId: wOff.workerId, projectId: PRJ_A, firstWorkDate: YESTERDAY_VN, recruiterId: REC_PM_A });
+    const epB2 = await httpAttachProject({ workerId: wOff.workerId, projectId: PRJ_B, firstWorkDate: TODAY_VN, recruiterId: REC_PM_B });
     const epC2 = await httpAttachProject({ workerId: wOff.workerId, projectId: PRJ_C, firstWorkDate: TODAY_VN, recruiterId: REC_PM_C });
     assert.equal(epC2.intake_confirmation_status, "PENDING");
     assert.ok(epC2.reconciliation_hold_id);
@@ -1970,6 +2064,32 @@ describe("Phase 4 Worker Identity — Backend HTTP + PG18 Acceptance Suite", () 
     const offC2 = await httpOffboardEntry({ actor: PM_C, entryId: epC2.entry_id, leaveReason: "Nghỉ trước khi đối chiếu hold" });
     assert.equal(offC2.status, 200);
     assert.equal((await readEntryState(epC2.entry_id)).latest_status, "OFF");
+
+    // Still blocked while A2 & B2 are ON
+    const blockedOffC2 = await readJsonResponse(
+      await postResolveWorkerReviewHold(
+        jsonReq(`/api/direct-entry/worker-profiles/review-holds/${epC2.reconciliation_hold_id}/resolve`, {
+          resolution: "CONFIRMED_TARGET",
+          confirm_target_entry: true,
+        }),
+        epC2.reconciliation_hold_id,
+        "true",
+        holdDeps(ADMIN),
+      ),
+    );
+    assert.equal(blockedOffC2.status, 409);
+    assert.equal(blockedOffC2.body.code, "REVIEW_HOLD_SOURCE_STILL_ACTIVE");
+
+    // Offboard both A2 and B2 -> active_cross_project_on_count drops to 0 -> can_confirm_target_now = true
+    assert.equal((await httpOffboardEntry({ actor: PM_A, entryId: epA2.entry_id, leaveReason: "A2 nghỉ" })).status, 200);
+    assert.equal((await httpOffboardEntry({ actor: PM_B, entryId: epB2.entry_id, leaveReason: "B2 nghỉ" })).status, 200);
+
+    const openC2 = await readJsonResponse(
+      await getWorkerReviewHolds(getReq("/api/direct-entry/worker-profiles/review-holds?status=OPEN"), "true", holdDeps(ADMIN)),
+    );
+    const holdC2 = openC2.body.items.find((h) => h.hold_id === epC2.reconciliation_hold_id);
+    assert.equal(holdC2?.active_cross_project_on_count, 0);
+    assert.equal(holdC2?.can_confirm_target_now, true);
 
     const resolvedOff = await readJsonResponse(
       await postResolveWorkerReviewHold(
@@ -1993,6 +2113,60 @@ describe("Phase 4 Worker Identity — Backend HTTP + PG18 Acceptance Suite", () 
     assert.equal(stC2Final.intake_confirmation_status, "CONFIRMED");
     assert.ok(stC2Final.intake_confirmed_at);
     assert.equal(stC2Final.latest_status, "OFF", "Resolving worked-then-OFF hold target must keep latest_status = OFF");
+
+    // PR #87 Fix #1 HTTP acceptance: voiding source A opens SOURCE_ENTRY_VOIDED hold (NEVER auto-confirms B)
+    const wSv = await httpCreateProfile({ actor: ADMIN, displayName: "Ngô Nguồn Bị Hủy HTTP" });
+    const svA = await httpAttachProject({ actor: PM_A, workerId: wSv.workerId, projectId: PRJ_A, firstWorkDate: YESTERDAY_VN, recruiterId: REC_PM_A });
+    const svB = await httpAttachProject({ workerId: wSv.workerId, projectId: PRJ_B, firstWorkDate: TODAY_VN, recruiterId: REC_PM_B });
+    assert.equal(svB.intake_confirmation_status, "PENDING");
+    assert.equal(svB.transfer_source_entry_id, svA.entry_id);
+
+    const crSv = await mustRpc("direct_entry_create_change_request", {
+      p_auth_subject: PM_A.auth,
+      p_app_user_id: PM_A.app,
+      p_items: [{ entry_id: svA.entry_id, target_kind: "ENTRY_VOID", expected_version: 1, proposal: {} }],
+      p_reason: "Hủy đợt nguồn A sai",
+      p_idempotency_key: nextKey("cr_sv_a"),
+    });
+    await mustRpc("direct_entry_approve_change_request", {
+      p_auth_subject: ADMIN.auth,
+      p_app_user_id: ADMIN.app,
+      p_request_id: crSv.request_id,
+      p_expected_version: 1,
+      p_reason: "Duyệt hủy nguồn A",
+      p_idempotency_key: nextKey("cr_sv_a_app"),
+    });
+    const stSvB = await readEntryState(svB.entry_id);
+    assert.equal(stSvB.intake_confirmation_status, "PENDING", "Voiding source A must keep B PENDING");
+    assert.equal(stSvB.intake_confirmed_at, null);
+    assert.equal(stSvB.transfer_source_entry_id, null);
+
+    const svHolds = await readJsonResponse(
+      await getWorkerReviewHolds(getReq("/api/direct-entry/worker-profiles/review-holds?status=OPEN"), "true", holdDeps(ADMIN)),
+    );
+    const svHold = svHolds.body.items.find((h) => h.target_entry_id === svB.entry_id);
+    assert.ok(svHold, "SOURCE_ENTRY_VOIDED hold must appear in GET /review-holds?status=OPEN");
+    assert.equal(svHold.hold_reason, "SOURCE_ENTRY_VOIDED");
+    assert.equal(svHold.active_cross_project_on_count, 0);
+    assert.equal(svHold.can_confirm_target_now, true);
+    assert.equal(svHold.source_entries.find((s) => s.entry_id === svA.entry_id)?.voided, true);
+
+    const svConfirmed = await readJsonResponse(
+      await postResolveWorkerReviewHold(
+        jsonReq(`/api/direct-entry/worker-profiles/review-holds/${svHold.hold_id}/resolve`, {
+          resolution: "CONFIRMED_TARGET",
+          note: "Xác nhận tiếp nhận B sau khi nguồn A đã hủy",
+          confirm_target_entry: true,
+        }),
+        svHold.hold_id,
+        "true",
+        holdDeps(ADMIN),
+      ),
+    );
+    assert.equal(svConfirmed.status, 200);
+    assert.equal(svConfirmed.body.hold_status, "RESOLVED");
+    assert.equal(svConfirmed.body.target_entry_confirmed, true);
+    assert.equal((await readEntryState(svB.entry_id)).intake_confirmation_status, "CONFIRMED");
   });
 
   it("8. Excel batch-preview & batch-commit: leading-zero CCCD 001234567890, mixed valid/invalid atomic rollback with row_index, valid commit, idempotent replay + 409 conflict", async () => {
@@ -2562,12 +2736,39 @@ describe("Phase 4 Worker Identity — Backend HTTP + PG18 Acceptance Suite", () 
     assert.equal(ep2Detail.status, 200);
     assert.equal(ep2Detail.body.entry.can_self_withdraw, true);
 
-    // Phase 5: directory RPCs emit additive can_self_withdraw=true across list, filtered, and by-entry paths
+    // PR #87 Fix #3: GET /api/direct-entry/workers?search=<cccd> MUST NOT match raw CCCD
+    const cccdGetBlocked = await readJsonResponse(
+      await listWorkers(
+        getReq(`/api/direct-entry/workers?scope=managed&project_id=${PRJ_A}&search=${swCccd}`),
+        "true",
+        dirDeps(PM_A),
+      ),
+    );
+    assert.equal(cccdGetBlocked.status, 200);
+    assert.equal(cccdGetBlocked.body.items.length, 0, "GET /api/direct-entry/workers?search= must NEVER match CCCD");
+
+    // Non-intake VIEWER searching in-scope worker via POST /worker-profiles/search receives masked CCCD & null phone/address
+    const viewerCccdSearch = await readJsonResponse(
+      await postWorkerProfileSearch(
+        jsonReq("/api/direct-entry/worker-profiles/search", { query: "002095000288" }),
+        "true",
+        identityDeps(VIEWER),
+      ),
+    );
+    assert.equal(viewerCccdSearch.status, 200);
+    assert.equal(viewerCccdSearch.body.items.length, 1);
+    assert.equal(viewerCccdSearch.body.items[0].national_id, null);
+    assert.equal(viewerCccdSearch.body.items[0].phone, null);
+    assert.equal(viewerCccdSearch.body.items[0].address, null);
+    assert.equal(viewerCccdSearch.body.items[0].national_id_masked, "002******288");
+
+    // Phase 5: directory RPCs emit additive can_self_withdraw=true across list, filtered, and by-entry paths (searching by name, NOT CCCD)
+    const swNameQuery = encodeURIComponent("Nguyễn Rút Trùng Mobile");
     for (const [label, url] of [
-      ["list", `/api/direct-entry/workers?scope=managed&project_id=${PRJ_A}&search=${swCccd}`],
+      ["list", `/api/direct-entry/workers?scope=managed&project_id=${PRJ_A}&search=${swNameQuery}`],
       [
         "filtered",
-        `/api/direct-entry/workers?scope=managed&project_id=${PRJ_A}&intake_confirmation_status=CONFIRMED&search=${swCccd}`,
+        `/api/direct-entry/workers?scope=managed&project_id=${PRJ_A}&intake_confirmation_status=CONFIRMED&search=${swNameQuery}`,
       ],
       ["by-entry", `/api/direct-entry/workers?scope=managed&project_id=${PRJ_A}&entry_id=${swEntries[1]}`],
     ]) {
@@ -2599,10 +2800,10 @@ describe("Phase 4 Worker Identity — Backend HTTP + PG18 Acceptance Suite", () 
     assert.equal(ep1AfterSw.body.entry.can_self_withdraw, false);
 
     for (const [label, url] of [
-      ["list", `/api/direct-entry/workers?scope=managed&project_id=${PRJ_A}&search=${swCccd}`],
+      ["list", `/api/direct-entry/workers?scope=managed&project_id=${PRJ_A}&search=${swNameQuery}`],
       [
         "filtered",
-        `/api/direct-entry/workers?scope=managed&project_id=${PRJ_A}&intake_confirmation_status=CONFIRMED&search=${swCccd}`,
+        `/api/direct-entry/workers?scope=managed&project_id=${PRJ_A}&intake_confirmation_status=CONFIRMED&search=${swNameQuery}`,
       ],
       ["by-entry", `/api/direct-entry/workers?scope=managed&project_id=${PRJ_A}&entry_id=${swEntries[0]}`],
     ]) {

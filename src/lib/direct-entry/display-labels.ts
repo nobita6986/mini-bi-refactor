@@ -89,6 +89,7 @@ export function workerEpisodeWorkStatusLabel(
 const REVIEW_HOLD_REASON_UI_LABELS: Readonly<Record<string, string>> = Object.freeze({
   NEEDS_RECONCILIATION: "Cần đối chiếu hồ sơ",
   AMBIGUOUS_MULTI_SOURCE_TRANSFER: "Chuyển dự án từ nhiều đợt đang làm",
+  SOURCE_ENTRY_VOIDED: "Đợt nguồn đã hủy — cần quyết định",
 });
 
 export function reviewHoldReasonUiLabel(reason: string | null | undefined): string {

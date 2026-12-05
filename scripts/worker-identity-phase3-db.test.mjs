@@ -1552,8 +1552,10 @@ describe("Phase 3 Worker Identity Transfers, Notifications & Reporting (PG18, LC
     assert.ok(stB3.intake_confirmed_at);
     assert.equal(await countConfirmedForEntry(b3.entry_id), 1);
 
-    // Path 4: direct_entry_apply_change_item ENTRY_VOID on source A4 -> SOURCE_VOIDED auto-confirms B4 (+1 ONCE)
-    const w4 = await createWorkerProfile({ displayName: "Đặng AutoConfirm SourceVoid" });
+    // Path 4 (PR #87 Fix #1): ENTRY_VOID on source A4 must NOT auto-confirm B4!
+    // Resolves PM-of-A alert (SOURCE_VOIDED), keeps B4 PENDING (+0), clears transfer_source_entry_id,
+    // opens non-blocking SOURCE_ENTRY_VOIDED review hold, and lets Ops confirm only when 0 active ON sources remain.
+    const w4 = await createWorkerProfile({ displayName: "Đặng SourceVoid Hold" });
     const a4 = await attachProject({ actor: PM_A, workerId: w4.workerId, projectId: PRJ_A, firstWorkDate: YESTERDAY_VN, recruiterId: REC_PM_A });
     const b4 = await attachProject({ workerId: w4.workerId, projectId: PRJ_B, firstWorkDate: TODAY_VN, recruiterId: REC_PM_B });
     assert.equal(await countConfirmedForEntry(b4.entry_id), 0);
@@ -1575,8 +1577,64 @@ describe("Phase 3 Worker Identity Transfers, Notifications & Reporting (PG18, LC
       ["uuid", "uuid", "uuid", "integer", "text", "text"],
     );
     const stB4 = await readEntryState(b4.entry_id);
-    assert.equal(stB4.intake_confirmation_status, "CONFIRMED");
-    assert.ok(stB4.intake_confirmed_at);
+    assert.equal(stB4.intake_confirmation_status, "PENDING", "Voiding source A4 must NOT auto-confirm target B4");
+    assert.equal(stB4.intake_confirmed_at, null);
+    assert.equal(stB4.transfer_source_entry_id, null);
+    assert.equal(await countConfirmedForEntry(b4.entry_id), 0);
+
+    const { rows: [notifA4] } = await setup.query(
+      `select channel_state, resolution_reason
+         from public.worker_identity_transfer_notifications
+        where source_entry_id = $1::uuid and target_entry_id = $2::uuid
+        limit 1`,
+      [a4.entry_id, b4.entry_id],
+    );
+    assert.equal(notifA4.channel_state, "RESOLVED");
+    assert.equal(notifA4.resolution_reason, "SOURCE_VOIDED");
+
+    const { rows: voidHolds } = await setup.query(
+      `select hold_id::text, hold_status, hold_reason, source_entry_ids::text[]
+         from public.worker_identity_review_holds
+        where target_entry_id = $1::uuid`,
+      [b4.entry_id],
+    );
+    assert.equal(voidHolds.length, 1);
+    assert.equal(voidHolds[0].hold_status, "OPEN");
+    assert.equal(voidHolds[0].hold_reason, "SOURCE_ENTRY_VOIDED");
+    assert.deepEqual(voidHolds[0].source_entry_ids, [a4.entry_id]);
+
+    // SOURCE_ENTRY_VOIDED must NOT block Phase 1/2 lookup or intake profile update
+    const lookupWhileVoidHold = await serviceRpc(
+      "worker_identity_lookup_by_cccd",
+      [ADMIN.auth, ADMIN.app, w4.cccd],
+      ["uuid", "uuid", "text"],
+    );
+    assert.equal(lookupWhileVoidHold.status, "EXISTING_PROFILE");
+    const updWhileVoidHold = await serviceRpc(
+      "worker_identity_update_profile_intake",
+      [ADMIN.auth, ADMIN.app, w4.workerId, 1, JSON.stringify({ phone: "0903000444" }), nextKey("upd_void_hold")],
+      ["uuid", "uuid", "uuid", "integer", "jsonb", "text"],
+    );
+    assert.equal(updWhileVoidHold.version, 2);
+
+    // Since 0 active cross-project ON sources remain, list shows can_confirm_target_now = true and Ops can confirm B4
+    const listVoidHold = await serviceRpc("worker_identity_list_review_holds", [ADMIN.app, "OPEN", 50], ["uuid", "text", "integer"]);
+    const holdB4Item = listVoidHold.items.find((h) => h.hold_id === voidHolds[0].hold_id);
+    assert.ok(holdB4Item);
+    assert.equal(holdB4Item.active_cross_project_on_count, 0);
+    assert.equal(holdB4Item.can_confirm_target_now, true);
+    assert.equal(holdB4Item.source_entries.length, 1);
+    assert.equal(holdB4Item.source_entries[0].entry_id, a4.entry_id);
+    assert.equal(holdB4Item.source_entries[0].voided, true);
+
+    const confB4 = await serviceRpc(
+      "worker_identity_resolve_review_hold",
+      [ADMIN.app, voidHolds[0].hold_id, "CONFIRMED_TARGET", "Nguồn A4 đã hủy nhầm, xác nhận B4", true],
+      ["uuid", "uuid", "text", "text", "boolean"],
+    );
+    assert.equal(confB4.hold_status, "RESOLVED");
+    assert.equal(confB4.target_entry_confirmed, true);
+    assert.equal((await readEntryState(b4.entry_id)).intake_confirmation_status, "CONFIRMED");
     assert.equal(await countConfirmedForEntry(b4.entry_id), 1);
 
     // Existing leave-date guard: future leave date (tomorrow_vn) is still rejected on privileged_edit & attach_project
@@ -1968,6 +2026,7 @@ describe("Phase 3 Worker Identity Transfers, Notifications & Reporting (PG18, LC
       "public.worker_identity_complete_notification_delivery(uuid, boolean, text, text, boolean)",
       "public.worker_identity_list_transfer_notifications(uuid, boolean, integer)",
       "public.worker_identity_mark_transfer_notification_read(uuid, uuid)",
+      "public.worker_identity_assign_review_hold_source(uuid, uuid, uuid, text)",
     ];
 
     for (const sig of newRpcs) {
@@ -1998,6 +2057,7 @@ describe("Phase 3 Worker Identity Transfers, Notifications & Reporting (PG18, LC
         ["worker_identity_claim_notification_deliveries", [10, "bad"], ["integer", "text"]],
         ["worker_identity_list_transfer_notifications", [PM_A.app, false, 10], ["uuid", "boolean", "integer"]],
         ["worker_identity_get_worker_directory_by_entry", [PM_A.app, "managed", nextUuid(), PRJ_A, null], ["uuid", "text", "uuid", "text", "date"]],
+        ["worker_identity_assign_review_hold_source", [ADMIN.app, nextUuid(), nextUuid(), null], ["uuid", "uuid", "uuid", "text"]],
       ]) {
         await assert.rejects(
           () => roleRpcOn(setup, role, fn, args, casts),
@@ -2051,6 +2111,8 @@ describe("Phase 3 Worker Identity Transfers, Notifications & Reporting (PG18, LC
       "worker_identity__internal_sync_transfer_notifications",
       "worker_identity__internal_evaluate_transfer_on_start",
       "worker_identity__internal_reconcile_source_off",
+      "worker_identity__internal_handle_source_voided",
+      "worker_identity__internal_count_active_cross_project_on",
       "worker_identity__trg_status_event_transfer",
       "worker_identity__trg_direct_entry_transfer",
       "worker_identity__trg_submission_transfer",
@@ -2220,5 +2282,313 @@ describe("Phase 3 Worker Identity Transfers, Notifications & Reporting (PG18, LC
       [[futA.entry_id, futB.entry_id]],
     );
     assert.equal(futNotifs.cnt, 0, "0 PM notifications may be sent for same-day dual future activation");
+  });
+
+  it("11. PR #87 Review Fixes (#1 multi-source/KEPT_PENDING/SOURCE_ENTRY_VOIDED, #2 REVOKED auto-link guard, #3 zero-CCCD GET search & viewer/recruiter profile search)", async () => {
+    // --- Fix #1a: A/B/C multi-source hold: KEPT_PENDING keeps OPEN, CONFIRMED_TARGET blocked while ON, ASSIGN_SOURCE -> PM notify -> A OFF auto-confirms ---
+    const wAbc = await createWorkerProfile({ displayName: "Phạm T0 MultiSource Assign" });
+    const epA = await attachProject({ workerId: wAbc.workerId, projectId: PRJ_A, firstWorkDate: YESTERDAY_VN, recruiterId: REC_PM_A });
+    const epB = await attachProject({ workerId: wAbc.workerId, projectId: PRJ_B, firstWorkDate: TODAY_VN, recruiterId: REC_PM_B });
+    const epC = await attachProject({ workerId: wAbc.workerId, projectId: PRJ_C, firstWorkDate: TODAY_VN, recruiterId: REC_PM_C });
+    assert.ok(epC.reconciliation_hold_id);
+
+    const openList1 = await serviceRpc("worker_identity_list_review_holds", [ADMIN.app, "OPEN", 50], ["uuid", "text", "integer"]);
+    const holdAbc = openList1.items.find((h) => h.hold_id === epC.reconciliation_hold_id);
+    assert.ok(holdAbc);
+    assert.equal(holdAbc.active_cross_project_on_count, 2);
+    assert.equal(holdAbc.can_confirm_target_now, false);
+    assert.equal(holdAbc.source_entries.length, 2);
+    assert.ok(holdAbc.source_entries.some((s) => s.entry_id === epB.entry_id && s.latest_status === "ON"));
+    assert.ok(holdAbc.source_entries.every((s) => s.latest_status === "ON" && s.voided === false));
+
+    // CONFIRMED_TARGET while A & B still ON -> PT409 REVIEW_HOLD_SOURCE_STILL_ACTIVE (hold stays OPEN)
+    await expectRpcError(
+      "worker_identity_resolve_review_hold",
+      [ADMIN.app, holdAbc.hold_id, "CONFIRMED_TARGET", "Cố xác nhận khi nguồn đang ON", true],
+      ["uuid", "uuid", "text", "text", "boolean"],
+      "PT409",
+      /REVIEW_HOLD_SOURCE_STILL_ACTIVE/,
+    );
+
+    // DISMISSED / RESOLVED while target C is active unlinked PENDING -> PT409 REVIEW_HOLD_TRANSFER_UNRESOLVED
+    for (const badRes of ["DISMISSED", "RESOLVED"]) {
+      await expectRpcError(
+        "worker_identity_resolve_review_hold",
+        [ADMIN.app, holdAbc.hold_id, badRes, "Thử đóng nhầm", false],
+        ["uuid", "uuid", "text", "text", "boolean"],
+        "PT409",
+        /REVIEW_HOLD_TRANSFER_UNRESOLVED/,
+      );
+    }
+
+    // KEPT_PENDING keeps hold_status = 'OPEN' and updates resolution_note
+    const kept = await serviceRpc(
+      "worker_identity_resolve_review_hold",
+      [ADMIN.app, holdAbc.hold_id, "KEPT_PENDING", "Đang gọi PM đối chiếu", false],
+      ["uuid", "uuid", "text", "text", "boolean"],
+    );
+    assert.equal(kept.hold_status, "OPEN");
+    assert.equal(kept.resolved_by_user_id, null);
+    assert.equal(kept.resolved_at, null);
+    assert.equal(kept.target_entry_confirmed, false);
+    assert.equal(kept.resolution_note, "[KEPT_PENDING] Đang gọi PM đối chiếu");
+
+    const openAfterKeep = await serviceRpc("worker_identity_list_review_holds", [ADMIN.app, "OPEN", 50], ["uuid", "text", "integer"]);
+    const stillOpen = openAfterKeep.items.find((h) => h.hold_id === holdAbc.hold_id);
+    assert.ok(stillOpen, "KEPT_PENDING hold MUST remain visible in OPEN queue");
+    assert.equal(stillOpen.resolution_note, "[KEPT_PENDING] Đang gọi PM đối chiếu");
+
+    // Invalid source on assign_review_hold_source -> 22023 REVIEW_HOLD_SOURCE_INVALID
+    await expectRpcError(
+      "worker_identity_assign_review_hold_source",
+      [ADMIN.app, holdAbc.hold_id, epC.entry_id, "Trùng target"],
+      ["uuid", "uuid", "uuid", "text"],
+      "22023",
+      /REVIEW_HOLD_SOURCE_INVALID/,
+    );
+
+    // Assign still-ON source A -> links C->A, keeps C PENDING (+0), notifies PM_A, resolves ambiguity hold
+    const assignedOn = await serviceRpc(
+      "worker_identity_assign_review_hold_source",
+      [ADMIN.app, holdAbc.hold_id, epA.entry_id, "Xác định chuyển từ Dự án A"],
+      ["uuid", "uuid", "uuid", "text"],
+    );
+    assert.equal(assignedOn.hold_status, "RESOLVED");
+    assert.equal(assignedOn.resolution, "ASSIGN_SOURCE");
+    assert.equal(assignedOn.assigned_source_entry_id, epA.entry_id);
+    assert.equal(assignedOn.source_current_status, "ON");
+    assert.equal(assignedOn.target_entry_confirmed, false);
+    assert.equal(assignedOn.target_intake_confirmation_status, "PENDING");
+    assert.equal(assignedOn.target_intake_confirmed_at, null);
+    assert.ok(assignedOn.notifications_enqueued_count >= 1);
+
+    const stCMid = await readEntryState(epC.entry_id);
+    assert.equal(stCMid.transfer_source_entry_id, epA.entry_id);
+    assert.equal(stCMid.intake_confirmation_status, "PENDING");
+    assert.equal(stCMid.intake_confirmed_at, null);
+
+    // PM_A marks A -> OFF -> C auto-confirms (+1)!
+    await markEntryOff({ actor: PM_A, entryId: epA.entry_id, leaveReason: "Nghỉ sau khi gán nguồn A" });
+    const stCFinal = await readEntryState(epC.entry_id);
+    assert.equal(stCFinal.intake_confirmation_status, "CONFIRMED");
+    assert.ok(stCFinal.intake_confirmed_at);
+
+    // --- Fix #1b: ASSIGN_SOURCE when chosen source is ALREADY OFF -> immediate confirmation (+1), 0 PM notifications ---
+    const wOffSrc = await createWorkerProfile({ displayName: "Phạm T0 Assign AlreadyOff" });
+    const sA = await attachProject({ workerId: wOffSrc.workerId, projectId: PRJ_A, firstWorkDate: YESTERDAY_VN, recruiterId: REC_PM_A });
+    const sB = await attachProject({ workerId: wOffSrc.workerId, projectId: PRJ_B, firstWorkDate: TODAY_VN, recruiterId: REC_PM_B });
+    const sC = await attachProject({ workerId: wOffSrc.workerId, projectId: PRJ_C, firstWorkDate: TODAY_VN, recruiterId: REC_PM_C });
+    assert.ok(sC.reconciliation_hold_id);
+
+    await markEntryOff({ actor: PM_A, entryId: sA.entry_id, leaveReason: "A đã nghỉ trước khi gán nguồn" });
+    // Even with B still ON (active_cross_project_on_count=1), CONFIRMED_TARGET directly is blocked,
+    // while assigning ALREADY-OFF source A confirms C immediately!
+    const listOffSrc = await serviceRpc("worker_identity_list_review_holds", [ADMIN.app, "OPEN", 50], ["uuid", "text", "integer"]);
+    const holdOffSrc = listOffSrc.items.find((h) => h.hold_id === sC.reconciliation_hold_id);
+    assert.equal(holdOffSrc.active_cross_project_on_count, 1);
+    assert.equal(holdOffSrc.can_confirm_target_now, false);
+    assert.equal(holdOffSrc.source_entries.find((s) => s.entry_id === sA.entry_id)?.latest_status, "OFF");
+    assert.equal(holdOffSrc.source_entries.find((s) => s.entry_id === sB.entry_id)?.latest_status, "ON");
+
+    const assignedOff = await serviceRpc(
+      "worker_identity_assign_review_hold_source",
+      [ADMIN.app, sC.reconciliation_hold_id, sA.entry_id, "Nguồn A đã OFF"],
+      ["uuid", "uuid", "uuid", "text"],
+    );
+    assert.equal(assignedOff.hold_status, "RESOLVED");
+    assert.equal(assignedOff.assigned_source_entry_id, sA.entry_id);
+    assert.equal(assignedOff.source_current_status, "OFF");
+    assert.equal(assignedOff.target_entry_confirmed, true);
+    assert.equal(assignedOff.target_intake_confirmation_status, "CONFIRMED");
+    assert.ok(assignedOff.target_intake_confirmed_at);
+    assert.equal(assignedOff.notifications_enqueued_count, 0);
+
+    // --- Fix #2: REVOKED worker_account_entry_links must NOT be auto-re-linked on subsequent triggers ---
+    const wRev = await createWorkerProfile({ displayName: "Lê T0 Revoked Link Guard" });
+    const revA = await attachProject({ workerId: wRev.workerId, projectId: PRJ_A, firstWorkDate: YESTERDAY_VN, recruiterId: REC_PM_A });
+    const waRev = await provisionWorkerAccountWithSession(revA.entry_id, 1);
+    assert.ok(waRev.workerAccountId);
+
+    const revB = await attachProject({ workerId: wRev.workerId, projectId: PRJ_B, firstWorkDate: TODAY_VN, recruiterId: REC_PM_B });
+    const { rows: linksBeforeRevoke } = await setup.query(
+      `select link_id::text, link_state
+         from public.worker_account_entry_links
+        where entry_id = $1::uuid`,
+      [revB.entry_id],
+    );
+    assert.equal(linksBeforeRevoke.length, 1);
+    assert.equal(linksBeforeRevoke[0].link_state, "VERIFIED");
+
+    // Admin revokes B's link
+    await setup.query(
+      `update public.worker_account_entry_links
+          set link_state = 'REVOKED',
+              revoked_at = now(),
+              revoked_by_app_user_id = $2::uuid,
+              revocation_reason = 'Thu hồi liên kết bởi Admin'
+        where entry_id = $1::uuid`,
+      [revB.entry_id, ADMIN.app],
+    );
+
+    // Fire trigger + explicit internal call simulation via privileged_edit first_work_date change on B
+    await serviceRpc(
+      "direct_entry_privileged_edit",
+      [
+        ADMIN.auth,
+        ADMIN.app,
+        revB.entry_id,
+        1,
+        JSON.stringify({ first_work_date: YESTERDAY_VN }),
+        "Trigger entry update after link revocation",
+        nextKey("rev_b_upd"),
+      ],
+      ["uuid", "uuid", "uuid", "integer", "jsonb", "text", "text"],
+    );
+
+    const { rows: linksAfterTrigger } = await setup.query(
+      `select link_state, revoked_at
+         from public.worker_account_entry_links
+        where entry_id = $1::uuid`,
+      [revB.entry_id],
+    );
+    assert.equal(linksAfterTrigger.length, 1, "Trigger must NOT insert a new VERIFIED link over a REVOKED entry");
+    assert.equal(linksAfterTrigger[0].link_state, "REVOKED");
+    assert.ok(linksAfterTrigger[0].revoked_at);
+
+    // A brand-new episode C for the same worker (no REVOKED row on C) still auto-links cleanly
+    const revC = await attachProject({ workerId: wRev.workerId, projectId: PRJ_C, firstWorkDate: TODAY_VN, recruiterId: REC_PM_C });
+    const { rows: linksC } = await setup.query(
+      `select link_state from public.worker_account_entry_links where entry_id = $1::uuid`,
+      [revC.entry_id],
+    );
+    assert.equal(linksC.length, 1);
+    assert.equal(linksC[0].link_state, "VERIFIED");
+
+    // --- Fix #3: Zero CCCD matching in directory GET ?search= + Recruiter/Viewer profile search & PII masking ---
+    const wDir = await createWorkerProfile({
+      displayName: "Vũ T0 ZeroCccd Directory",
+      phone: "0987654321",
+      address: "123 Lê Lợi, Hà Nội",
+    });
+    const pureRec = await seedPerson({ slug: "pure_rec_fix3", displayName: "Pure Recruiter NoIntake", deptId: deptByKey.RECRUITMENT });
+    const pureRecId = await seedRecruiterAndPm({ name: "Rec Pure Fix3", appUserId: pureRec.app, projectIds: [] });
+
+    const dirEp = await attachProject({
+      actor: ADMIN,
+      workerId: wDir.workerId,
+      projectId: PRJ_A,
+      firstWorkDate: YESTERDAY_VN,
+      recruiterId: pureRecId,
+    });
+
+    // Neither direct_entry_list_workers nor worker_identity_list_workers_filtered may match by CCCD in p_search
+    const listByCccd = await serviceRpc(
+      "direct_entry_list_workers",
+      [ADMIN.auth, ADMIN.app, "all", null, null, null, null, 25, wDir.cccd, null, null, null, null],
+      ["uuid", "uuid", "text", "text", "uuid", "text", "text", "integer", "text", "date", "date", "text", "text"],
+    );
+    assert.equal(listByCccd.items.length, 0, "direct_entry_list_workers must NEVER match raw CCCD via p_search");
+
+    const filteredByCccd = await serviceRpc(
+      "worker_identity_list_workers_filtered",
+      [ADMIN.app, "all", null, null, null, wDir.cccd, 25, null, null, null, null, null, null, null, null, false],
+      ["uuid", "text", "uuid", "text", "text", "text", "integer", "date", "uuid", "text", "text", "date", "date", "text", "text", "boolean"],
+    );
+    assert.equal(filteredByCccd.items.length, 0, "worker_identity_list_workers_filtered must NEVER match raw CCCD via p_search");
+
+    // Name, employee_code, and NLD- worker_code continue to match
+    for (const q of ["ZeroCccd Directory", dirEp.employee_code, wDir.workerCode]) {
+      const hit = await serviceRpc(
+        "direct_entry_list_workers",
+        [ADMIN.auth, ADMIN.app, "all", null, null, null, null, 25, q, null, null, null, null],
+        ["uuid", "uuid", "text", "text", "uuid", "text", "text", "integer", "text", "date", "date", "text", "text"],
+      );
+      assert.ok(hit.items.some((i) => i.entry_id === dirEp.entry_id), `p_search='${q}' must match`);
+    }
+
+    // Pure Recruiter (no intake capability) CAN search recruited worker by CCCD via worker_identity_search_profiles,
+    // receives ONLY masked CCCD (national_id/phone/address strictly null!), and CANNOT fish out-of-scope profiles!
+    const recSearchHit = await serviceRpc(
+      "worker_identity_search_profiles",
+      [pureRec.auth, pureRec.app, wDir.cccd, null, null, 20, 0],
+      ["uuid", "uuid", "text", "text", "text", "integer", "integer"],
+    );
+    assert.equal(recSearchHit.total, 1);
+    assert.equal(recSearchHit.items[0].worker_id, wDir.workerId);
+    assert.equal(recSearchHit.items[0].worker_code, wDir.workerCode);
+    assert.equal(recSearchHit.items[0].matched_via, "CCCD");
+    assert.equal(recSearchHit.items[0].national_id, null, "Non-intake recruiter must NOT receive raw national_id");
+    assert.equal(recSearchHit.items[0].phone, null, "Non-intake recruiter must NOT receive raw phone");
+    assert.equal(recSearchHit.items[0].address, null, "Non-intake recruiter must NOT receive raw address");
+    assert.ok(recSearchHit.items[0].national_id_masked?.includes("******"));
+
+    const recSearchOutOfScope = await serviceRpc(
+      "worker_identity_search_profiles",
+      [pureRec.auth, pureRec.app, wAbc.cccd, null, null, 20, 0],
+      ["uuid", "uuid", "text", "text", "text", "integer", "integer"],
+    );
+    assert.equal(recSearchOutOfScope.total, 0, "Pure recruiter must NOT fish out-of-scope profiles via CCCD");
+
+    // Follow-up directory filter by matched worker_id returns the exact recruited row
+    const recDirByWorkerId = await serviceRpc(
+      "worker_identity_list_workers_filtered",
+      [pureRec.app, "recruited", wDir.workerId, null, null, null, 25, null, null, null, null, null, null, null, null, false],
+      ["uuid", "text", "uuid", "text", "text", "text", "integer", "date", "uuid", "text", "text", "date", "date", "text", "text", "boolean"],
+    );
+    assert.equal(recDirByWorkerId.items.length, 1);
+    assert.equal(recDirByWorkerId.items[0].entry_id, dirEp.entry_id);
+
+    // --- Fix #1c: Voiding source A when ANOTHER cross-project episode D is still ON -> SOURCE_ENTRY_VOIDED lists both A(voided) & D(ON) and blocks CONFIRMED_TARGET ---
+    const wVoidMulti = await createWorkerProfile({ displayName: "Phạm T0 VoidSource PlusActive" });
+    const vmA = await attachProject({ actor: PM_A, workerId: wVoidMulti.workerId, projectId: PRJ_A, firstWorkDate: YESTERDAY_VN, recruiterId: REC_PM_A });
+    const vmB = await attachProject({ workerId: wVoidMulti.workerId, projectId: PRJ_B, firstWorkDate: TODAY_VN, recruiterId: REC_PM_B });
+    // vmB is linked to vmA (PENDING). Now also attach vmD on PRJ_C (which opens an ambiguous hold for vmD), then void vmA -> vmB gets SOURCE_ENTRY_VOIDED with [vmA, vmD]!
+    const vmD = await attachProject({ workerId: wVoidMulti.workerId, projectId: PRJ_C, firstWorkDate: TODAY_VN, recruiterId: REC_PM_C });
+    assert.equal((await readEntryState(vmB.entry_id)).transfer_source_entry_id, vmA.entry_id);
+    const crVmA = await serviceRpc(
+      "direct_entry_create_change_request",
+      [
+        PM_A.auth,
+        PM_A.app,
+        JSON.stringify([{ entry_id: vmA.entry_id, target_kind: "ENTRY_VOID", expected_version: 1, proposal: {} }]),
+        "Void source vmA with vmD active",
+        nextKey("cr_void_vma"),
+      ],
+      ["uuid", "uuid", "jsonb", "text", "text"],
+    );
+    await serviceRpc(
+      "direct_entry_approve_change_request",
+      [ADMIN.auth, ADMIN.app, crVmA.request_id, 1, "Approve void vmA", nextKey("cr_void_app_vma")],
+      ["uuid", "uuid", "uuid", "integer", "text", "text"],
+    );
+    const listVm = await serviceRpc("worker_identity_list_review_holds", [ADMIN.app, "OPEN", 50], ["uuid", "text", "integer"]);
+    const holdVmB = listVm.items.find((h) => h.target_entry_id === vmB.entry_id && h.hold_reason === "SOURCE_ENTRY_VOIDED");
+    assert.ok(holdVmB, "Voiding vmA must open SOURCE_ENTRY_VOIDED hold for vmB");
+    assert.equal(holdVmB.active_cross_project_on_count, 1, "vmD is still active ON cross-project");
+    assert.equal(holdVmB.can_confirm_target_now, false);
+    assert.deepEqual([...holdVmB.source_entry_ids].sort(), [vmA.entry_id, vmD.entry_id].sort());
+    await expectRpcError(
+      "worker_identity_resolve_review_hold",
+      [ADMIN.app, holdVmB.hold_id, "CONFIRMED_TARGET", "Không được xác nhận khi vmD còn ON", true],
+      ["uuid", "uuid", "text", "text", "boolean"],
+      "PT409",
+      /REVIEW_HOLD_SOURCE_STILL_ACTIVE/,
+    );
+
+    // 9-digit CMND legacy profile search via p_query
+    const cmnd9 = "123456789";
+    const cmndCreated = await serviceRpc(
+      "worker_identity_create_profile_guarded",
+      ["LEGACY_UNVERIFIED", "Nguyễn CMND Chín Số", cmnd9, "CMND_9", "1990-01-01", "MALE", null, null, null, null, null, ADMIN.app],
+      ["text", "text", "text", "text", "date", "text", "text", "text", "date", "text", "uuid", "uuid"],
+    );
+    const cmndSearch = await serviceRpc(
+      "worker_identity_search_profiles",
+      [ADMIN.auth, ADMIN.app, cmnd9, null, null, 20, 0],
+      ["uuid", "uuid", "text", "text", "text", "integer", "integer"],
+    );
+    assert.equal(cmndSearch.total, 1);
+    assert.equal(cmndSearch.items[0].worker_id, cmndCreated.worker_id);
+    assert.equal(cmndSearch.items[0].matched_via, "CCCD");
   });
 });

@@ -656,6 +656,10 @@ test("Phase 5.3: display-labels helpers render Vietnamese intake confirmation, 0
     labels.reviewHoldReasonUiLabel("AMBIGUOUS_MULTI_SOURCE_TRANSFER"),
     "Chuyển dự án từ nhiều đợt đang làm",
   );
+  assert.equal(
+    labels.reviewHoldReasonUiLabel("SOURCE_ENTRY_VOIDED"),
+    "Đợt nguồn đã hủy — cần quyết định",
+  );
 });
 
 test("Phase 5.3: bidirectional URL sync & root profile search payload helpers preserve deep-links and keep raw CCCD out of URLs", async () => {
@@ -1229,6 +1233,438 @@ test("Phase 5.3 regressions: popstate clears deep-link filters, explicit can_sel
     assert.match(source, /trimmedReason\.length > DIRECT_OFFBOARD_REASON_MAX/);
     assert.match(source, /Lý do nghỉ không được vượt quá 1\.000 ký tự\./);
     assert.match(source, /data-testid="direct-offboard-reason"\s+maxLength=\{DIRECT_OFFBOARD_REASON_MAX\}/);
+  } finally {
+    if (mountedInst) {
+      mountedInst.unmounted = true;
+      for (const cleanup of [...mountedInst.cleanups]) cleanup();
+    }
+    delete req.cache[workerOpsPath];
+    Module._load = origLoad;
+    Module._extensions[".ts"] = origTs;
+    Module._extensions[".tsx"] = origTsx;
+    globalThis.fetch = origFetch;
+    globalThis.window = origWindow;
+  }
+});
+
+test("PR87 Fix #3: main workers search resolves CCCD strictly via POST JSON body and never puts CCCD into GET or history URLs", async () => {
+  const Module = (await import("node:module")).default;
+  const path = (await import("node:path")).default;
+  const ts = (await import("typescript")).default;
+  const repoRoot = path.resolve(import.meta.dirname, "../../..");
+  const origLoad = Module._load;
+  const origTs = Module._extensions[".ts"];
+  const origTsx = Module._extensions[".tsx"];
+  const origFetch = globalThis.fetch;
+  const origWindow = globalThis.window;
+
+  let activeInst = null;
+  const equalDeps = (a, b) =>
+    Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((v, i) => Object.is(v, b[i]));
+  const reactShim = {
+    __esModule: true,
+    Fragment: "Fragment",
+    useState(initial) {
+      const inst = activeInst;
+      const i = inst.cursor++;
+      if (!inst.slots[i]) inst.slots[i] = { value: typeof initial === "function" ? initial() : initial };
+      const slot = inst.slots[i];
+      return [
+        slot.value,
+        (next) => {
+          if (inst.unmounted) return;
+          const v = typeof next === "function" ? next(slot.value) : next;
+          if (!Object.is(v, slot.value)) {
+            slot.value = v;
+            inst.dirty = true;
+          }
+        },
+      ];
+    },
+    useRef(initial) {
+      const inst = activeInst;
+      const i = inst.cursor++;
+      if (!inst.slots[i]) inst.slots[i] = { current: initial };
+      return inst.slots[i];
+    },
+    useMemo(fn, deps) {
+      const inst = activeInst;
+      const i = inst.cursor++;
+      const slot = inst.slots[i];
+      if (!slot || deps === undefined || !equalDeps(slot.deps, deps)) {
+        const value = fn();
+        inst.slots[i] = { deps, value };
+        return value;
+      }
+      return slot.value;
+    },
+    useCallback(fn, deps) {
+      const inst = activeInst;
+      const i = inst.cursor++;
+      const slot = inst.slots[i];
+      if (!slot || deps === undefined || !equalDeps(slot.deps, deps)) {
+        inst.slots[i] = { deps, value: fn };
+        return fn;
+      }
+      return slot.value;
+    },
+    useEffect(effect, deps) {
+      const inst = activeInst;
+      const i = inst.cursor++;
+      const prev = inst.slots[i];
+      if (!prev || deps === undefined || !equalDeps(prev.deps, deps)) {
+        const slot = { deps, cleanup: prev?.cleanup ?? null, setupFn: effect, registered: false };
+        inst.slots[i] = slot;
+        inst.pendingEffects.push(() => {
+          if (typeof slot.cleanup === "function") {
+            const fn = slot.cleanup;
+            slot.cleanup = null;
+            fn();
+          }
+          if (inst.unmounted) return;
+          const cleanup = slot.setupFn();
+          slot.cleanup = typeof cleanup === "function" ? cleanup : null;
+          if (!slot.registered) {
+            slot.registered = true;
+            inst.cleanups.add(() => {
+              if (typeof slot.cleanup === "function") {
+                const fn = slot.cleanup;
+                slot.cleanup = null;
+                fn();
+              }
+            });
+          }
+        });
+      } else {
+        prev.setupFn = effect;
+      }
+    },
+    useId() {
+      return reactShim.useRef(`cccd-id-${activeInst.cursor}`).current;
+    },
+  };
+  const jsx = (type, props, key) => ({ type, props: props ?? {}, key: key ?? null });
+  const makeStub = (name) => {
+    const fn = ({ children }) => jsx("div", { children });
+    Object.defineProperty(fn, "name", { value: name });
+    return fn;
+  };
+  const LinkStub = ({ href, children, ...rest }) => jsx("a", { href, ...rest, children });
+  const DialogStub = new Proxy({}, { get: (_, p) => (p === "__esModule" ? true : makeStub(String(p))) });
+  const collectNodes = (node, out = []) => {
+    if (node == null || typeof node !== "object") return out;
+    if (Array.isArray(node)) {
+      for (const item of node) collectNodes(item, out);
+      return out;
+    }
+    if ("type" in node) {
+      out.push(node);
+      if (typeof node.type === "function") {
+        try {
+          collectNodes(node.type(node.props ?? {}), out);
+        } catch {
+          // ignore stateful child components
+        }
+      } else {
+        for (const value of Object.values(node.props ?? {})) {
+          if (value && typeof value === "object") collectNodes(value, out);
+        }
+      }
+    }
+    return out;
+  };
+  const textOf = (node) => {
+    if (node == null || typeof node === "boolean") return "";
+    if (typeof node === "string" || typeof node === "number") return String(node);
+    if (Array.isArray(node)) return node.map(textOf).join("");
+    if (typeof node === "object" && "props" in node) return textOf(node.props?.children);
+    return "";
+  };
+
+  const WORKER_1 = "33333333-3333-4333-8333-333333333333";
+  const WORKER_2 = "66666666-6666-4666-8666-666666666666";
+  const CCCD_12 = "001234567890";
+  const replaceStateCalls = [];
+  const fakeWindow = {
+    location: { pathname: "/direct-entry/workers", search: "?scope=managed" },
+    history: {
+      replaceState(_state, _title, url) {
+        replaceStateCalls.push(String(url));
+        const parsed = new URL(String(url), "https://app.example");
+        fakeWindow.location.pathname = parsed.pathname;
+        fakeWindow.location.search = parsed.search;
+      },
+    },
+    addEventListener() {},
+    removeEventListener() {},
+  };
+
+  let postSearchHandler = async () => Response.json({ ok: true, items: [], total: 0, page_size: 25, offset: 0 });
+  const requests = [];
+  const workerOpsPath = path.join(repoRoot, "src", "components", "direct-entry", "worker-operations.tsx");
+  const req = Module.createRequire(path.join(repoRoot, "package.json"));
+  delete req.cache[workerOpsPath];
+
+  let mountedInst = null;
+  try {
+    globalThis.window = fakeWindow;
+    globalThis.fetch = async (url, init) => {
+      const urlStr = String(url);
+      const method = init?.method ?? "GET";
+      const body = init?.body ? JSON.parse(String(init.body)) : null;
+      requests.push({ url: urlStr, method, body });
+      if (urlStr === "/api/direct-entry/worker-profiles/search" && method === "POST") {
+        return postSearchHandler(body);
+      }
+      if (urlStr.startsWith("/api/direct-entry/workers?")) {
+        return Response.json(
+          {
+            ok: true,
+            items: [],
+            scope: "managed",
+            page_size: 25,
+            has_more: false,
+            next_cursor: null,
+            authorization_date: "2026-12-06",
+            summary: { total_workers: 0, project_count: 0, recruiter_count: 0 },
+          },
+          { status: 200 },
+        );
+      }
+      return Response.json({ ok: true }, { status: 200 });
+    };
+
+    Module._load = function patchedLoad(request, parent, isMain) {
+      if (request === "react") return reactShim;
+      if (request === "react/jsx-runtime") return { jsx, jsxs: jsx, Fragment: "Fragment" };
+      if (request === "next/link") return { __esModule: true, default: LinkStub };
+      if (request === "radix-ui") return { __esModule: true, Dialog: DialogStub };
+      if (request.endsWith(".css")) return new Proxy({}, { get: (_, p) => String(p) });
+      if (request === "@/components/direct-entry/worker-review-holds-panel") {
+        return { __esModule: true, WorkerReviewHoldsPanel: makeStub("WorkerReviewHoldsPanel") };
+      }
+      if (request === "@/components/ui/notify-provider") {
+        const noop = () => {};
+        return { __esModule: true, useNotify: () => ({ success: noop, error: noop, warning: noop, info: noop }) };
+      }
+      if (request === "@/components/ui/button") return { __esModule: true, buttonClasses: () => "btn" };
+      if (request === "@/components/ui/badge") {
+        return {
+          __esModule: true,
+          StatusBadge: ({ children }) => jsx("span", { children }),
+          submissionStateBadgeProps: () => ({ tone: "neutral", label: "" }),
+        };
+      }
+      if (request === "@/components/ui/filter-toolbar") {
+        return {
+          __esModule: true,
+          FilterToolbar: ({ children, summary, actions }) => jsx("div", { children: [summary, actions, children] }),
+        };
+      }
+      if (request === "@/components/ui/data-table") {
+        return new Proxy(
+          {},
+          {
+            get(_, prop) {
+              if (prop === "__esModule") return true;
+              if (typeof prop === "string" && prop.startsWith("DATA_TABLE_")) return prop;
+              return ({ children }) => jsx("div", { children });
+            },
+          },
+        );
+      }
+      if (request === "@/components/app-shell/transfer-notifications-control") {
+        return { __esModule: true, WORKER_TRANSFER_NOTIFICATIONS_CHANGED_EVENT: "evt" };
+      }
+      if (request === "@/lib/direct-entry/worker-detail-projection") {
+        return { __esModule: true, fetchWorkerDetail: async () => null };
+      }
+      if (request.startsWith("@/components/")) {
+        return new Proxy(
+          {},
+          {
+            get(_, prop) {
+              if (prop === "__esModule") return true;
+              if (prop === "WORKER_LOCKED_NATIONAL_ID_HINT") return "locked";
+              return makeStub(String(prop));
+            },
+          },
+        );
+      }
+      if (request.startsWith("@/")) {
+        return origLoad.call(this, path.join(repoRoot, "src", request.slice(2)), parent, isMain);
+      }
+      return origLoad.call(this, request, parent, isMain);
+    };
+    for (const ext of [".ts", ".tsx"]) {
+      Module._extensions[ext] = (mod, filename) => {
+        const compiled = ts.transpileModule(readFileSync(filename, "utf8"), {
+          fileName: filename,
+          compilerOptions: {
+            module: ts.ModuleKind.CommonJS,
+            target: ts.ScriptTarget.ES2022,
+            jsx: ts.JsxEmit.ReactJSX,
+            esModuleInterop: true,
+            allowImportingTsExtensions: true,
+          },
+        });
+        mod._compile(compiled.outputText, filename);
+      };
+    }
+
+    const { WorkerOperations } = req("./src/components/direct-entry/worker-operations.tsx");
+    const inst = {
+      slots: [],
+      cursor: 0,
+      dirty: true,
+      unmounted: false,
+      pendingEffects: [],
+      cleanups: new Set(),
+      tree: null,
+    };
+    mountedInst = inst;
+    const ALLOWED_TABS = ["managed"];
+    const render = () => {
+      inst.cursor = 0;
+      inst.dirty = false;
+      activeInst = inst;
+      try {
+        inst.tree = WorkerOperations({
+          allowedTabs: ALLOWED_TABS,
+          canReadCatalog: false,
+          initialScope: "managed",
+        });
+      } finally {
+        activeInst = null;
+      }
+    };
+    const flush = async () => {
+      for (let i = 0; i < 6; i += 1) {
+        let guard = 0;
+        while (!inst.unmounted && guard++ < 30) {
+          if (inst.dirty) render();
+          const effects = inst.pendingEffects.splice(0);
+          if (effects.length === 0) break;
+          for (const eff of effects) eff();
+        }
+        if (inst.dirty && !inst.unmounted) render();
+        await new Promise((resolve) => setImmediate(resolve));
+      }
+    };
+    const findMainSearchInput = () =>
+      collectNodes(inst.tree).find(
+        (n) => n.type === "input" && n.props?.type === "search" && n.props?.maxLength === 100,
+      );
+
+    await flush();
+
+    // 1. Single matched profile (0 episodes) -> POST JSON body -> auto GET ?worker_id=<W1> + "Chưa vào dự án" + attach link
+    requests.length = 0;
+    postSearchHandler = async () =>
+      Response.json({
+        ok: true,
+        items: [
+          {
+            worker_id: WORKER_1,
+            worker_code: "NLD-0000101",
+            display_name: "Nguyễn Văn A",
+            national_id: null,
+            national_id_masked: "001******890",
+            episode_count: 0,
+            matched_via: "CCCD",
+          },
+        ],
+        total: 1,
+        page_size: 25,
+        offset: 0,
+      });
+    findMainSearchInput().props.onChange({ target: { value: "001 234 567 890" } });
+    await flush();
+
+    const post1 = requests.find((r) => r.method === "POST");
+    assert.ok(post1);
+    assert.equal(post1.url, "/api/direct-entry/worker-profiles/search");
+    assert.deepEqual(post1.body, { national_id: CCCD_12, page_size: 25, offset: 0 });
+    const get1 = requests.filter((r) => r.method === "GET" && r.url.startsWith("/api/direct-entry/workers?"));
+    assert.equal(get1.length, 1);
+    assert.equal(new URL(`https://app.example${get1[0].url}`).searchParams.get("worker_id"), WORKER_1);
+    assert.equal(new URL(`https://app.example${get1[0].url}`).searchParams.get("search"), null);
+    assert.match(textOf(collectNodes(inst.tree).find((n) => n.props?.["data-testid"] === "worker-cccd-search-match")), /Chưa vào dự án/);
+    const attachLink = collectNodes(inst.tree).find((n) => n.props?.["data-testid"] === "worker-cccd-search-attach-link");
+    assert.ok(attachLink);
+    assert.equal(attachLink.props.href, `/direct-entry?worker_id=${WORKER_1}`);
+
+    // 2. Multiple matched profiles -> inline selector, no GET until user selects one
+    requests.length = 0;
+    postSearchHandler = async () =>
+      Response.json({
+        ok: true,
+        items: [
+          {
+            worker_id: WORKER_1,
+            worker_code: "NLD-0000101",
+            display_name: "Nguyễn Văn A",
+            national_id: null,
+            national_id_masked: "001******890",
+            episode_count: 1,
+            matched_via: "CCCD",
+          },
+          {
+            worker_id: WORKER_2,
+            worker_code: "NLD-0000202",
+            display_name: "Nguyễn Văn B",
+            national_id: null,
+            national_id_masked: "001******891",
+            episode_count: 2,
+            matched_via: "CCCD",
+          },
+        ],
+        total: 2,
+        page_size: 25,
+        offset: 0,
+      });
+    findMainSearchInput().props.onChange({ target: { value: "001234567891" } });
+    await flush();
+    assert.equal(requests.filter((r) => r.method === "GET").length, 0);
+    const selectBtn = collectNodes(inst.tree).find(
+      (n) => n.props?.["data-testid"] === `worker-cccd-select-${WORKER_2}`,
+    );
+    assert.ok(selectBtn);
+    selectBtn.props.onClick();
+    await flush();
+    const getAfterSelect = requests.filter((r) => r.method === "GET" && r.url.startsWith("/api/direct-entry/workers?"));
+    assert.equal(getAfterSelect.length, 1);
+    assert.equal(new URL(`https://app.example${getAfterSelect[0].url}`).searchParams.get("worker_id"), WORKER_2);
+
+    // 3. 0 profiles match -> empty banner, ZERO GET requests
+    requests.length = 0;
+    postSearchHandler = async () => Response.json({ ok: true, items: [], total: 0, page_size: 25, offset: 0 });
+    findMainSearchInput().props.onChange({ target: { value: "001234567899" } });
+    await flush();
+    assert.equal(requests.filter((r) => r.method === "GET").length, 0);
+    assert.ok(collectNodes(inst.tree).find((n) => n.props?.["data-testid"] === "worker-cccd-search-empty"));
+
+    // 4. 403 permission denied -> forbidden banner, ZERO GET requests
+    requests.length = 0;
+    postSearchHandler = async () => Response.json({ ok: false, code: "WORKER_IDENTITY_ACCESS_DENIED" }, { status: 403 });
+    findMainSearchInput().props.onChange({ target: { value: "001234567888" } });
+    await flush();
+    assert.equal(requests.filter((r) => r.method === "GET").length, 0);
+    assert.ok(collectNodes(inst.tree).find((n) => n.props?.["data-testid"] === "worker-cccd-search-forbidden"));
+
+    // 5. Non-CCCD search (name & NLD code) still uses GET ?search=...
+    requests.length = 0;
+    findMainSearchInput().props.onChange({ target: { value: "NLD-0000101" } });
+    await flush();
+    assert.equal(requests.filter((r) => r.method === "POST").length, 0);
+    const getName = requests.filter((r) => r.method === "GET" && r.url.startsWith("/api/direct-entry/workers?"));
+    assert.equal(getName.length, 1);
+    assert.equal(new URL(`https://app.example${getName[0].url}`).searchParams.get("search"), "NLD-0000101");
+
+    // Hard guarantee: NO replaceState call ever contained any CCCD digits
+    for (const url of replaceStateCalls) {
+      assert.doesNotMatch(url, /0012345678/);
+    }
   } finally {
     if (mountedInst) {
       mountedInst.unmounted = true;

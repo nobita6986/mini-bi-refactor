@@ -68,6 +68,7 @@ import {
   hasActiveWorkerDirectoryFilters,
   initialDirectEditBankQueryText,
   initialWorkerTab,
+  isCccdLikeSearchQuery,
   mergeVietQrBankCatalog,
   parseSessionWorkerPermissionsResponse,
   parseSubmissionPageResponse,
@@ -174,6 +175,19 @@ type Incoming<T> = {
   has_more: boolean;
   summary?: WorkerDirectorySummary;
 };
+type DirectoryCccdSearchState =
+  | { status: "idle" }
+  | { status: "searching"; queryKey: string }
+  | { status: "matched_single"; queryKey: string; profile: RootProfileSearchResultItem }
+  | {
+      status: "matched_multiple";
+      queryKey: string;
+      profiles: readonly RootProfileSearchResultItem[];
+      selectedWorkerId: string | null;
+    }
+  | { status: "empty"; queryKey: string }
+  | { status: "forbidden"; queryKey: string }
+  | { status: "error"; queryKey: string };
 type FetchOutcome<T> = { ok: true; page: Incoming<T> } | { ok: false; state: PageState; message: string | null };
 
 const tabClass =
@@ -309,6 +323,8 @@ export function WorkerOperations({
   const [intakeConfirmationStatus, setIntakeConfirmationStatus] = useState<
     "" | WorkerDirectoryIntakeConfirmationStatus
   >(() => initialIntakeConfirmationStatus ?? "");
+  const [cccdSearch, setCccdSearch] = useState<DirectoryCccdSearchState>({ status: "idle" });
+  const [cccdSearchRetryTick, setCccdSearchRetryTick] = useState(0);
   const [reviewHoldsAutoOpen, setReviewHoldsAutoOpen] = useState(false);
   const [directOffboardRow, setDirectOffboardRow] = useState<WorkerDirectoryRow | null>(null);
   const [selfWithdrawRow, setSelfWithdrawRow] = useState<WorkerDirectoryRow | null>(null);
@@ -653,6 +669,88 @@ export function WorkerOperations({
     reviewHoldsAutoOpen,
   ]);
 
+  const trimmedMainSearch = filters.search.trim();
+  const isCccdMainSearch = tab !== null && tab !== "uploader" && isCccdLikeSearchQuery(trimmedMainSearch);
+  const cccdQueryKey = isCccdMainSearch ? trimmedMainSearch.replace(/[\s.-]+/g, "") : "";
+  const activeCccdSearch: DirectoryCccdSearchState =
+    isCccdMainSearch && cccdSearch.status !== "idle" && cccdSearch.queryKey === cccdQueryKey
+      ? cccdSearch
+      : isCccdMainSearch
+        ? { status: "searching", queryKey: cccdQueryKey }
+        : { status: "idle" };
+  const selectedCccdProfile: RootProfileSearchResultItem | null =
+    activeCccdSearch.status === "matched_single"
+      ? activeCccdSearch.profile
+      : activeCccdSearch.status === "matched_multiple" && activeCccdSearch.selectedWorkerId !== null
+        ? (activeCccdSearch.profiles.find((p) => p.worker_id === activeCccdSearch.selectedWorkerId) ?? null)
+        : null;
+  const resolvedCccdWorkerId = selectedCccdProfile?.worker_id ?? "";
+  const cccdSearchBlocksDirectory = isCccdMainSearch && resolvedCccdWorkerId === "";
+  const effectiveDirectoryFilters = useMemo<WorkerDirectoryFilters>(
+    () =>
+      isCccdMainSearch
+        ? {
+            ...filters,
+            search: "",
+            workerId: resolvedCccdWorkerId,
+          }
+        : filters,
+    [filters, isCccdMainSearch, resolvedCccdWorkerId],
+  );
+
+  /* ---------- effect: CCCD-like search resolved strictly via POST JSON body (never GET URL) ---------- */
+
+  useEffect(() => {
+    if (!isCccdMainSearch || cccdQueryKey === "") return;
+    const controller = new AbortController();
+    const requestPayload = buildRootProfileSearchPayload(cccdQueryKey);
+    fetch(API + "/worker-profiles/search", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        accept: "application/json",
+      },
+      credentials: "same-origin",
+      signal: controller.signal,
+      body: JSON.stringify(requestPayload),
+    })
+      .then(async (response) => {
+        if (controller.signal.aborted) return;
+        if (response.status === 403) {
+          setCccdSearch({ status: "forbidden", queryKey: cccdQueryKey });
+          return;
+        }
+        const body = await readJson(response);
+        if (controller.signal.aborted) return;
+        const parsed = response.status === 200 ? parseRootProfileSearchItems(body) : null;
+        if (parsed === null) {
+          setCccdSearch({ status: "error", queryKey: cccdQueryKey });
+          return;
+        }
+        if (parsed.length === 0) {
+          setCccdSearch({ status: "empty", queryKey: cccdQueryKey });
+          return;
+        }
+        if (parsed.length === 1) {
+          setCccdSearch({ status: "matched_single", queryKey: cccdQueryKey, profile: parsed[0] });
+          return;
+        }
+        setCccdSearch({
+          status: "matched_multiple",
+          queryKey: cccdQueryKey,
+          profiles: parsed,
+          selectedWorkerId: null,
+        });
+      })
+      .catch(() => {
+        if (controller.signal.aborted) return;
+        setCccdSearch({ status: "error", queryKey: cccdQueryKey });
+      });
+    return () => {
+      controller.abort();
+    };
+  }, [isCccdMainSearch, cccdQueryKey, cccdSearchRetryTick]);
+
   /* ---------- effect: page 1 cho tab hien tai (moi tab doc lap) ---------- */
 
   useEffect(() => {
@@ -664,14 +762,17 @@ export function WorkerOperations({
         () => { if (active) setSubmissionPage((page) => failLoad(page, "unavailable", WORKER_LOAD_FAILED_MESSAGE)); },
       );
     } else {
+      if (cccdSearchBlocksDirectory) {
+        return () => { active = false; };
+      }
       const scope = tab as WorkerScopeTab;
-      fetchWorkers(scope, filters, null, intakeConfirmationStatus).then(
+      fetchWorkers(scope, effectiveDirectoryFilters, null, intakeConfirmationStatus).then(
         (outcome) => { if (active) applyWorkerPage(scope, outcome, false); },
         () => { if (active) applyWorkerPage(scope, { ok: false, state: "unavailable", message: WORKER_LOAD_FAILED_MESSAGE }, false); },
       );
     }
     return () => { active = false; };
-  }, [tab, tabs, filters, intakeConfirmationStatus, fetchSubmissions, fetchWorkers, applySubmissionPage, applyWorkerPage]);
+  }, [tab, tabs, cccdSearchBlocksDirectory, effectiveDirectoryFilters, intakeConfirmationStatus, fetchSubmissions, fetchWorkers, applySubmissionPage, applyWorkerPage]);
 
   useEffect(() => {
     const focusedId = (filters.entryId ?? "").trim();
@@ -720,6 +821,7 @@ export function WorkerOperations({
     workerQueryGeneration.current += 1;
     cancelQuickOffboarding();
     setWorkerSummary(null);
+    setCccdSearch({ status: "idle" });
     setFilters({ ...EMPTY_WORKER_DIRECTORY_FILTERS });
     setIntakeConfirmationStatus("");
     if (next === "uploader") setSubmissionPage(resetTabPage());
@@ -754,6 +856,12 @@ export function WorkerOperations({
     if (field !== "entryId" && field !== "workerId" && (next.filters.entryId || next.filters.workerId)) {
       next.filters = { ...next.filters, entryId: "", workerId: "" };
     }
+    if (field === "search" && !isCccdLikeSearchQuery(value)) {
+      setCccdSearch({ status: "idle" });
+    } else if (field === "workerId" && isCccdLikeSearchQuery(next.filters.search)) {
+      next.filters = { ...next.filters, search: "" };
+      setCccdSearch({ status: "idle" });
+    }
     setFilters(next.filters);
     setWorkerPages((pages) => ({ ...pages, [scope]: next.page }));
   }
@@ -765,6 +873,7 @@ export function WorkerOperations({
     workerQueryGeneration.current += 1;
     cancelQuickOffboarding();
     setWorkerSummary(null);
+    setCccdSearch({ status: "idle" });
     setFilters({ ...EMPTY_WORKER_DIRECTORY_FILTERS });
     setIntakeConfirmationStatus("");
     setWorkerPages((pages) => ({ ...pages, [scope]: resetTabPage() }));
@@ -782,7 +891,12 @@ export function WorkerOperations({
         () => ({ ok: false as const, state: "unavailable" as PageState, message: WORKER_LOAD_FAILED_MESSAGE })), false);
     } else {
       const scope = tab as WorkerScopeTab;
-      const dateError = validateWorkerDirectoryDateRange(filters);
+      if (cccdSearchBlocksDirectory) {
+        setWorkerSummary(null);
+        setCccdSearchRetryTick((tick) => tick + 1);
+        return;
+      }
+      const dateError = validateWorkerDirectoryDateRange(effectiveDirectoryFilters);
       if (dateError !== null) {
         setWorkerSummary(null);
         setWorkerPages((pages) => ({
@@ -795,7 +909,7 @@ export function WorkerOperations({
       const generation = workerQueryGeneration.current;
       setWorkerSummary(null);
       setWorkerPages((pages) => ({ ...pages, [scope]: resetTabPage() }));
-      const outcome = await fetchWorkers(scope, filters, null, intakeConfirmationStatus).catch(
+      const outcome = await fetchWorkers(scope, effectiveDirectoryFilters, null, intakeConfirmationStatus).catch(
         () => ({ ok: false as const, state: "unavailable" as PageState, message: WORKER_LOAD_FAILED_MESSAGE }));
       if (generation === workerQueryGeneration.current) applyWorkerPage(scope, outcome, false);
     }
@@ -1028,7 +1142,7 @@ export function WorkerOperations({
         aria-labelledby={"workers-tab-" + tab}
         data-ui-panel-motion="true"
         className="flex flex-col gap-3.5"
-        aria-busy={activePage.state === "loading"}
+        aria-busy={activePage.state === "loading" || activeCccdSearch.status === "searching"}
       >
         <p className="sr-only">{WORKER_OPERATIONS_TAB_HINTS[tab]}</p>
 
@@ -1076,7 +1190,13 @@ export function WorkerOperations({
                 <>
                   <p role="status" aria-live="polite" data-testid="worker-filter-summary"
                     className="text-sm sm:text-base font-bold text-foreground">
-                    {workerSummary === null ? "Đang tính tổng theo bộ lọc…" : (
+                    {cccdSearchBlocksDirectory ? (
+                      activeCccdSearch.status === "searching"
+                        ? "Đang tra cứu hồ sơ theo số CCCD…"
+                        : activeCccdSearch.status === "matched_multiple"
+                          ? `Tìm thấy ${activeCccdSearch.profiles.length} hồ sơ phù hợp — vui lòng chọn 1 hồ sơ bên dưới.`
+                          : "0 người lao động phù hợp theo tra cứu CCCD."
+                    ) : workerSummary === null ? "Đang tính tổng theo bộ lọc…" : (
                       <>
                         Tổng số NLĐ:{" "}
                         <span className="text-red-600 dark:text-red-400">
@@ -1100,7 +1220,13 @@ export function WorkerOperations({
                             {(filters.firstWorkDateTo ?? "") !== "" ? filters.firstWorkDateTo : "…"}.
                           </>
                         ) : null}
-                        {filters.search.trim() === "" ? null : <> Từ khóa: “{filters.search.trim()}”.</>}
+                        {isCccdMainSearch
+                          ? selectedCccdProfile
+                            ? <> Hồ sơ: {selectedCccdProfile.worker_code}.</>
+                            : null
+                          : filters.search.trim() === ""
+                            ? null
+                            : <> Từ khóa: “{filters.search.trim()}”.</>}
                       </>
                     )}
                   </p>
@@ -1147,7 +1273,7 @@ export function WorkerOperations({
                   <label htmlFor={searchId} className="text-xs font-medium text-muted">Tìm kiếm người lao động</label>
                   <div className="flex items-center gap-2">
                     <input id={searchId} type="search" className={inputClass}
-                      placeholder="Tìm theo tên hoặc mã người lao động..."
+                      placeholder="Tìm theo tên, mã NLĐ (NLD-/hrp-) hoặc CCCD..."
                       maxLength={100} value={filters.search}
                       onChange={(event) => changeFilter("search", event.target.value)} />
                     <button type="button" className={buttonClass} disabled={filters.search === ""}
@@ -1298,18 +1424,152 @@ export function WorkerOperations({
           </>
         )}
 
-        {activePage.state === "loading" || activePage.state === "idle" ? (
+        {isCccdMainSearch ? (
+          <>
+            {activeCccdSearch.status === "searching" ? (
+              <p role="status" data-testid="worker-cccd-search-loading" className={infoClass}>
+                Đang tra cứu hồ sơ theo số CCCD qua kênh bảo mật…
+              </p>
+            ) : null}
+            {activeCccdSearch.status === "empty" ? (
+              <p role="status" data-testid="worker-cccd-search-empty" className={infoClass}>
+                Không tìm thấy hồ sơ người lao động phù hợp với số CCCD/CMND đã nhập.
+                {cccdQueryKey.length < 12 ? " Nếu tra cứu CCCD mới, vui lòng nhập đủ 12 chữ số." : ""}
+              </p>
+            ) : null}
+            {activeCccdSearch.status === "forbidden" ? (
+              <p role="alert" data-testid="worker-cccd-search-forbidden" className={errorClass}>
+                Tài khoản hiện tại không có quyền tra cứu hồ sơ theo số CCCD. Vui lòng tìm theo họ tên hoặc mã người lao động (NLD- / hrp-).
+              </p>
+            ) : null}
+            {activeCccdSearch.status === "error" ? (
+              <div role="alert" data-testid="worker-cccd-search-error" className={"flex flex-col gap-2 " + errorClass}>
+                <span>Không thể tra cứu hồ sơ theo số CCCD lúc này. Vui lòng thử lại.</span>
+                <button
+                  type="button"
+                  className={buttonClass}
+                  onClick={() => setCccdSearchRetryTick((tick) => tick + 1)}
+                >
+                  Thử lại
+                </button>
+              </div>
+            ) : null}
+            {activeCccdSearch.status === "matched_multiple" ? (
+              <div
+                role="region"
+                aria-label="Chọn hồ sơ người lao động theo CCCD"
+                data-testid="worker-cccd-search-selector"
+                className={styles.rootSearchCard}
+              >
+                <p className="text-sm font-medium text-navy">
+                  Tìm thấy {activeCccdSearch.profiles.length} hồ sơ phù hợp. Chọn 1 hồ sơ để lọc danh sách đợt làm việc:
+                </p>
+                <ul className={styles.rootSearchList}>
+                  {activeCccdSearch.profiles.map((profile) => {
+                    const isSelected = activeCccdSearch.selectedWorkerId === profile.worker_id;
+                    return (
+                      <li key={profile.worker_id} className={styles.rootSearchItem}>
+                        <div className={styles.rootSearchMeta}>
+                          <div className={styles.rootSearchBadges}>
+                            <strong className="text-sm text-navy">{profile.display_name}</strong>
+                            <span className="inline-flex items-center rounded-md border border-border bg-surface px-2 py-0.5 font-mono text-xs font-semibold text-navy">
+                              {profile.worker_code}
+                            </span>
+                            {profile.episode_count === 0 ? (
+                              <StatusBadge tone="warning">{WORKER_NO_PROJECT_LABEL}</StatusBadge>
+                            ) : (
+                              <StatusBadge tone="neutral">{profile.episode_count} đợt làm việc</StatusBadge>
+                            )}
+                          </div>
+                          <span className="font-mono text-xs text-muted">
+                            CCCD: {profile.national_id_masked ?? "—"}
+                          </span>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            data-testid={`worker-cccd-select-${profile.worker_id}`}
+                            className={isSelected ? primaryClass : buttonClass}
+                            onClick={() => {
+                              if (scope !== null) {
+                                workerQueryGeneration.current += 1;
+                                setWorkerSummary(null);
+                                setWorkerPages((pages) => ({ ...pages, [scope]: resetTabPage() }));
+                              }
+                              setCccdSearch({
+                                ...activeCccdSearch,
+                                selectedWorkerId: profile.worker_id,
+                              });
+                            }}
+                          >
+                            {isSelected ? "Đang lọc hồ sơ này" : "Chọn hồ sơ"}
+                          </button>
+                          {profile.episode_count === 0 ? (
+                            <Link
+                              href={`/direct-entry?worker_id=${encodeURIComponent(profile.worker_id)}`}
+                              className={primaryClass}
+                            >
+                              Thêm vào dự án
+                            </Link>
+                          ) : null}
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            ) : null}
+            {selectedCccdProfile !== null ? (
+              <div role="status" data-testid="worker-cccd-search-match" className={styles.focusBanner}>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span>
+                    Đã khớp hồ sơ: <strong>{selectedCccdProfile.display_name}</strong>{" "}
+                    <span className="font-mono text-xs">({selectedCccdProfile.worker_code})</span>
+                    {selectedCccdProfile.national_id_masked ? (
+                      <> · CCCD: <span className="font-mono text-xs">{selectedCccdProfile.national_id_masked}</span></>
+                    ) : null}
+                  </span>
+                  {selectedCccdProfile.episode_count === 0 || (workerPage !== null && workerPage.state === "empty") ? (
+                    <StatusBadge tone="warning">{WORKER_NO_PROJECT_LABEL}</StatusBadge>
+                  ) : null}
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  {selectedCccdProfile.episode_count === 0 || (workerPage !== null && workerPage.state === "empty") ? (
+                    <Link
+                      href={`/direct-entry?worker_id=${encodeURIComponent(selectedCccdProfile.worker_id)}`}
+                      data-testid="worker-cccd-search-attach-link"
+                      className={primaryClass}
+                    >
+                      Thêm vào dự án
+                    </Link>
+                  ) : null}
+                  <button
+                    type="button"
+                    className={buttonClass}
+                    onClick={() => changeFilter("search", "")}
+                  >
+                    Xóa tìm kiếm
+                  </button>
+                </div>
+              </div>
+            ) : null}
+          </>
+        ) : null}
+
+        {!cccdSearchBlocksDirectory && (activePage.state === "loading" || activePage.state === "idle") ? (
           <p role="status" className={infoClass}>Đang tải dữ liệu…</p>
         ) : null}
-        {activePage.state === "empty" ? (
+        {!cccdSearchBlocksDirectory && activePage.state === "empty" ? (
           <p role="status" className={infoClass}>
-            {filters.search.trim() === ""
-              ? "0 người lao động trong quan hệ này."
-              : "Không tìm thấy người lao động phù hợp với từ khóa và bộ lọc hiện tại."}
+            {isCccdMainSearch && selectedCccdProfile !== null
+              ? "Hồ sơ này chưa có đợt làm việc trong phạm vi tab hiện tại."
+              : filters.search.trim() === ""
+                ? "0 người lao động trong quan hệ này."
+                : "Không tìm thấy người lao động phù hợp với từ khóa và bộ lọc hiện tại."}
           </p>
         ) : null}
-        {activePage.state === "error" || activePage.state === "denied" ||
-         activePage.state === "unavailable" ? (
+        {!cccdSearchBlocksDirectory && (activePage.state === "error" || activePage.state === "denied" ||
+         activePage.state === "unavailable") ? (
           <div role="alert"
             className={"flex flex-col gap-2 " + errorClass}>
             <span>{activePage.message ?? "Không tải được danh sách trong quan hệ này."}</span>
@@ -1320,7 +1580,7 @@ export function WorkerOperations({
         ) : null}
 
         {/* P2.5-HF-R5A: "Tai them" loi thi GIU rows da tai va phai BAO cho nguoi dung. */}
-        {activePage.state === "ready" && activePage.message !== null ? (
+        {!cccdSearchBlocksDirectory && activePage.state === "ready" && activePage.message !== null ? (
           <div role="alert" className={"flex flex-col gap-2 " + errorClass}>
             <span>{activePage.message}</span>
             <button type="button" className={buttonClass} onClick={() => void reload()}>
@@ -1337,7 +1597,7 @@ export function WorkerOperations({
               onLoadMore={() => void loadMore(submissionPage, fetchSubmissions, applySubmissionPage)} />
           </>
         ) : null}
-        {workerPage !== null && workerPage.state === "ready" ? (
+        {!cccdSearchBlocksDirectory && workerPage !== null && workerPage.state === "ready" ? (
           <>
             <WorkerTable rows={workerPage.items}
               focusedEntryId={(filters.entryId ?? "").trim()}
@@ -1376,7 +1636,7 @@ export function WorkerOperations({
             <LoadMore state={workerPage.state} hasMore={workerPage.hasMore}
               busy={busyRequestId === "more"}
               onLoadMore={() => void loadMore(workerPage, (cursor) =>
-                fetchWorkers(tab as WorkerScopeTab, filters, cursor, intakeConfirmationStatus), (outcome, append) =>
+                fetchWorkers(tab as WorkerScopeTab, effectiveDirectoryFilters, cursor, intakeConfirmationStatus), (outcome, append) =>
                 applyWorkerPage(tab as WorkerScopeTab, outcome, append),
               () => workerQueryGeneration.current === workerPageGeneration)} />
           </>
@@ -1402,7 +1662,7 @@ export function WorkerOperations({
         key={exportOpen ? "export-open" : "export-closed"}
         open={exportOpen}
         scope={exportScope}
-        filters={filters}
+        filters={effectiveDirectoryFilters}
         onOpenChange={(open) => { if (!open) setExportOpen(false); }}
         onDone={(message) => {
           setExportOpen(false);

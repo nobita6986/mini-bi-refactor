@@ -12,21 +12,38 @@
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { access } from "node:fs/promises";
+import { access, mkdtemp, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
+import process from "node:process";
 import { after, before, describe, it } from "node:test";
+import { fileURLToPath } from "node:url";
 
 import {
   applyWorkerIdentityBackfill,
   bootEphemeralPg18Cluster,
   captureReconciliationSnapshot,
   compareReconciliationSnapshots,
+  parsePeriodKeys,
   renderPhase6RehearsalMarkdown,
   rollbackWorkerIdentityBackfill,
   runPhase6Rehearsal,
   seedPhase6RehearsalFixture,
 } from "./worker-identity-phase6-rehearsal.mjs";
 import { runWorkerIdentityDryRun } from "./worker-identity-phase1-dry-run.mjs";
+
+const REHEARSAL_SCRIPT = path.join(
+  path.dirname(fileURLToPath(import.meta.url)),
+  "worker-identity-phase6-rehearsal.mjs",
+);
+
+function runRehearsalCli(args) {
+  return spawnSync(process.execPath, [REHEARSAL_SCRIPT, ...args], {
+    encoding: "utf8",
+    windowsHide: true,
+    maxBuffer: 10 * 1024 * 1024,
+  });
+}
 
 function hasPg18Binaries() {
   const binDir =
@@ -292,7 +309,19 @@ describe("Phase 6.1 Worker Identity Rehearsal — Dry-Run, Idempotent Backfill, 
 
   it("Standalone end-to-end runner (`runPhase6Rehearsal`) passes all 5 stages, emits zero PII in JSON/Markdown, and tears down cleanly", async () => {
     const result = await runPhase6Rehearsal({ ephemeral: true });
+    assert.equal(result.verdict, "FULL_PASS");
     assert.equal(result.allPassed, true);
+    assert.equal(result.executedChecksPassed, true);
+    assert.equal(result.fullCoverage, true);
+    assert.equal(result.skippedGroups.length, 0);
+    assert.equal(result.coverage.reportingScopedFactsAndOverview.status, "PASSED");
+    assert.equal(result.coverage.reportingScopedFactsAndOverview.periodsCheckedCount, 3);
+    assert.equal(result.coverage.editHistoryAndPermissions.status, "PASSED");
+    assert.equal(result.coverage.partnerVendorSummary.status, "PASSED");
+    assert.equal(result.coverage.partnerVendorSummary.periodsCheckedCount, 3);
+    for (const [groupName, group] of Object.entries(result.coverage)) {
+      assert.equal(group.status, "PASSED", `Expected ephemeral coverage group ${groupName} to be PASSED`);
+    }
     assert.equal(result.environment.liveDatabasesTouched, false);
     assert.equal(result.environment.liveWebhookTouched, false);
     assert.deepEqual(result.environment.locale, { collate: "C", ctype: "C" });
@@ -333,6 +362,8 @@ describe("Phase 6.1 Worker Identity Rehearsal — Dry-Run, Idempotent Backfill, 
       }
     }
 
+    assert.match(mdText, /FULL_PASS/);
+    assert.match(mdText, /Coverage & Skipped Checks Table/);
     assert.match(mdText, /BEFORE/);
     assert.match(mdText, /AFTER Run #1/);
     assert.match(mdText, /AFTER Run #2/);
@@ -341,5 +372,182 @@ describe("Phase 6.1 Worker Identity Rehearsal — Dry-Run, Idempotent Backfill, 
     assert.match(mdText, /LEGACY_IDENTITY_CONFLICT/);
     assert.match(mdText, /LEGACY_MISSING_DOB/);
     assert.match(mdText, /--confirm-isolated-copy/);
+    assert.match(mdText, /--admin-app-user-id/);
+    assert.match(mdText, /--non-admin-app-user-id/);
+    assert.match(mdText, /--partner-app-user-id/);
+    assert.match(mdText, /--periods/);
+  });
+
+  it("External isolated-copy CLI WITHOUT actor/period flags fails closed (PARTIAL_INCOMPLETE, exit != 0, skips reported)", async () => {
+    const extCluster = await bootEphemeralPg18Cluster();
+    const extTmpDir = extCluster.tmpDir;
+    try {
+      await seedPhase6RehearsalFixture(extCluster.client);
+
+      const cliRes = runRehearsalCli([
+        "--database-url",
+        extCluster.databaseUrl,
+        "--confirm-isolated-copy",
+        "--json",
+      ]);
+
+      assert.notEqual(cliRes.status, 0, "External rehearsal omitting actor/period flags MUST fail closed (exit !== 0)");
+      assert.match(cliRes.stderr, /PARTIAL_INCOMPLETE/);
+      assert.match(cliRes.stderr, /reportingScopedFactsAndOverview/);
+      assert.match(cliRes.stderr, /editHistoryAndPermissions/);
+      assert.match(cliRes.stderr, /partnerVendorSummary/);
+
+      const result = JSON.parse(cliRes.stdout);
+      assert.equal(result.allPassed, false);
+      assert.equal(result.executedChecksPassed, true);
+      assert.equal(result.fullCoverage, false);
+      assert.equal(result.verdict, "PARTIAL_INCOMPLETE");
+      assert.deepEqual(
+        [...result.skippedGroups].sort(),
+        ["editHistoryAndPermissions", "partnerVendorSummary", "reportingScopedFactsAndOverview"],
+      );
+      assert.equal(result.coverage.reportingScopedFactsAndOverview.status, "SKIPPED_MISSING_INPUT");
+      assert.equal(result.coverage.reportingScopedFactsAndOverview.periodsCheckedCount, 0);
+      assert.equal(result.coverage.editHistoryAndPermissions.status, "SKIPPED_MISSING_INPUT");
+      assert.equal(result.coverage.partnerVendorSummary.status, "SKIPPED_MISSING_INPUT");
+      assert.equal(result.coverage.partnerVendorSummary.periodsCheckedCount, 0);
+      assert.equal(result.coverage.dryRun.status, "PASSED");
+      assert.equal(result.coverage.identityAndEpisodes.status, "PASSED");
+      assert.equal(result.coverage.legacyCodeResolution.status, "PASSED");
+      assert.equal(result.coverage.linkedSubsystems.status, "PASSED");
+      assert.equal(result.coverage.reportingSqlBaseline.status, "PASSED");
+      assert.equal(result.coverage.idempotencyAndRollback.status, "PASSED");
+
+      const mdText = renderPhase6RehearsalMarkdown(result);
+      assert.match(mdText, /PARTIAL_INCOMPLETE/);
+      assert.match(mdText, /SKIPPED_MISSING_INPUT/);
+      assert.match(mdText, /reportingScopedFactsAndOverview/);
+      assert.match(mdText, /editHistoryAndPermissions/);
+      assert.match(mdText, /partnerVendorSummary/);
+      assert.match(mdText, /0 periods checked/);
+      assert.match(mdText, /--admin-app-user-id/);
+      assert.match(mdText, /--non-admin-app-user-id/);
+      assert.match(mdText, /--partner-app-user-id/);
+
+      // Rewind Run #3 and verify --allow-partial permits exit 0 WITHOUT flipping allPassed to true
+      await rollbackWorkerIdentityBackfill(extCluster.client, result.runs.run3.runId);
+      const partialRes = runRehearsalCli([
+        "--database-url",
+        extCluster.databaseUrl,
+        "--confirm-isolated-copy",
+        "--allow-partial",
+        "--json",
+      ]);
+      assert.equal(partialRes.status, 0, "--allow-partial should permit exit code 0 on PARTIAL_INCOMPLETE");
+      const partialJson = JSON.parse(partialRes.stdout);
+      assert.equal(partialJson.allPassed, false, "--allow-partial MUST NEVER flip allPassed to true");
+      assert.equal(partialJson.verdict, "PARTIAL_INCOMPLETE");
+      assert.equal(partialJson.skippedGroups.length, 3);
+
+      // Unknown actor UUID MUST fail fast with ACTOR_NOT_FOUND
+      const badActorRes = runRehearsalCli([
+        "--database-url",
+        extCluster.databaseUrl,
+        "--confirm-isolated-copy",
+        "--admin-app-user-id",
+        "00000000-0000-4000-8000-000000000999",
+        "--json",
+      ]);
+      assert.notEqual(badActorRes.status, 0);
+      assert.match(badActorRes.stderr, /ACTOR_NOT_FOUND/);
+    } finally {
+      await extCluster.cleanup();
+    }
+    await assert.rejects(() => access(extTmpDir), "External test 6 temp PG18 dir must be removed");
+  });
+
+  it("External isolated-copy CLI WITH full actor & period flags achieves FULL_PASS (exit 0, 3 periods, 0 skipped) plus --config/--auto-periods/--skip-partner-check", async () => {
+    // Pure period parsing checks including exact 2026-10,2026-11,2026-12 month ranges and leap-year February
+    assert.deepEqual(parsePeriodKeys("2026-10,2026-11,2026-12"), [
+      { key: "2026-10", from: "2026-10-01", to: "2026-10-31" },
+      { key: "2026-11", from: "2026-11-01", to: "2026-11-30" },
+      { key: "2026-12", from: "2026-12-01", to: "2026-12-31" },
+    ]);
+    assert.deepEqual(parsePeriodKeys("2024-02"), [{ key: "2024-02", from: "2024-02-01", to: "2024-02-29" }]);
+    assert.throws(() => parsePeriodKeys("2026-13"), /Invalid period key/);
+    assert.throws(() => parsePeriodKeys(""), /Invalid period key/);
+
+    const extCluster = await bootEphemeralPg18Cluster();
+    const extTmpDir = extCluster.tmpDir;
+    const cfgDir = await mkdtemp(path.join(os.tmpdir(), "worker-id-p6-cfg-"));
+    try {
+      const extFixture = await seedPhase6RehearsalFixture(extCluster.client);
+      const periodsArg = extFixture.periods.map((p) => p.key).join(",");
+
+      // Full external CLI run (auto-resolving auth_subject from direct_entry_app_users for all 3 actors)
+      const fullRes = runRehearsalCli([
+        "--database-url",
+        extCluster.databaseUrl,
+        "--confirm-isolated-copy",
+        "--admin-app-user-id",
+        extFixture.actors.admin.app,
+        "--non-admin-app-user-id",
+        extFixture.actors.viewer.app,
+        "--partner-app-user-id",
+        extFixture.actors.partner.app,
+        "--periods",
+        periodsArg,
+        "--json",
+      ]);
+
+      assert.equal(fullRes.status, 0, `Expected exit 0, got ${fullRes.status}. stderr:\n${fullRes.stderr}`);
+      const fullJson = JSON.parse(fullRes.stdout);
+      assert.equal(fullJson.allPassed, true);
+      assert.equal(fullJson.executedChecksPassed, true);
+      assert.equal(fullJson.fullCoverage, true);
+      assert.equal(fullJson.verdict, "FULL_PASS");
+      assert.equal(fullJson.skippedGroups.length, 0);
+      assert.equal(fullJson.coverage.reportingScopedFactsAndOverview.status, "PASSED");
+      assert.equal(fullJson.coverage.reportingScopedFactsAndOverview.periodsCheckedCount, 3);
+      assert.equal(fullJson.coverage.editHistoryAndPermissions.status, "PASSED");
+      assert.equal(fullJson.coverage.partnerVendorSummary.status, "PASSED");
+      assert.equal(fullJson.coverage.partnerVendorSummary.periodsCheckedCount, 3);
+      for (const [groupName, group] of Object.entries(fullJson.coverage)) {
+        assert.equal(group.status, "PASSED", `Expected external full coverage group ${groupName} to be PASSED`);
+      }
+
+      // Rewind Run #3 and verify --config JSON + --auto-periods + --skip-partner-check
+      await rollbackWorkerIdentityBackfill(extCluster.client, fullJson.runs.run3.runId);
+      const cfgPath = path.join(cfgDir, "rehearsal-config.json");
+      await writeFile(
+        cfgPath,
+        JSON.stringify({
+          adminAppUserId: extFixture.actors.admin.app,
+          nonAdminAppUserId: extFixture.actors.viewer.app,
+          autoPeriods: true,
+          skipPartnerCheck: true,
+        }),
+        "utf8",
+      );
+
+      const cfgRes = runRehearsalCli([
+        "--database-url",
+        extCluster.databaseUrl,
+        "--confirm-isolated-copy",
+        "--config",
+        cfgPath,
+        "--json",
+      ]);
+      assert.equal(cfgRes.status, 0, `Expected exit 0 with --config, got ${cfgRes.status}. stderr:\n${cfgRes.stderr}`);
+      const cfgJson = JSON.parse(cfgRes.stdout);
+      assert.equal(cfgJson.allPassed, true);
+      assert.equal(cfgJson.verdict, "FULL_PASS");
+      assert.equal(cfgJson.skippedGroups.length, 0);
+      assert.deepEqual(cfgJson.explicitlySkippedGroups, ["partnerVendorSummary"]);
+      assert.equal(cfgJson.coverage.reportingScopedFactsAndOverview.status, "PASSED");
+      assert.ok(cfgJson.coverage.reportingScopedFactsAndOverview.periodsCheckedCount >= 3);
+      assert.equal(cfgJson.coverage.editHistoryAndPermissions.status, "PASSED");
+      assert.equal(cfgJson.coverage.partnerVendorSummary.status, "SKIPPED_EXPLICIT");
+      assert.equal(cfgJson.coverage.partnerVendorSummary.periodsCheckedCount, 0);
+    } finally {
+      await rm(cfgDir, { recursive: true, force: true }).catch(() => {});
+      await extCluster.cleanup();
+    }
+    await assert.rejects(() => access(extTmpDir), "External test 7 temp PG18 dir must be removed");
   });
 });

@@ -8,7 +8,12 @@
  *      node scripts/worker-identity-phase6-rehearsal.mjs --ephemeral [--json | --markdown] [--out <file>]
  *   2. Operator mode against an isolated UAT/staging PostgreSQL copy (NEVER run on live prod!):
  *      node scripts/worker-identity-phase6-rehearsal.mjs --database-url <url> --confirm-isolated-copy \
- *        [--rehearse-all | --apply | --rollback-run <run_id>] [--run-label <label>] [--json | --markdown] [--out <file>]
+ *        [--rehearse-all | --apply | --rollback-run <run_id>] [--config <json-path>] \
+ *        [--admin-app-user-id <uuid> [--admin-auth-user-id <uuid>]] \
+ *        [--non-admin-app-user-id <uuid> [--non-admin-auth-user-id <uuid>]] \
+ *        [--partner-app-user-id <uuid> [--partner-auth-user-id <uuid>] | --skip-partner-check] \
+ *        [--periods <YYYY-MM,...> | --auto-periods] [--allow-partial] \
+ *        [--run-label <label>] [--json | --markdown] [--out <file>]
  *
  * Security & Privacy:
  *   - Serialized JSON/Markdown reports contain ZERO raw 12-digit CCCDs, 9-digit CMNDs, DOBs, phones, or full names.
@@ -18,6 +23,7 @@
  */
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import net from "node:net";
 import os from "node:os";
@@ -37,6 +43,122 @@ const MONITORED_TRIGGERS = Object.freeze([
   { table: "public.direct_entries", name: "worker_identity_direct_entry_transfer_trg" },
   { table: "public.worker_profile_revisions", name: "worker_profile_revisions_immutable" },
 ]);
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const PERIOD_KEY_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
+
+function assertUuid(value, label) {
+  if (typeof value !== "string" || !UUID_RE.test(value.trim())) {
+    throw new Error(`Invalid UUID for ${label}: ${JSON.stringify(value)}`);
+  }
+  return value.trim();
+}
+
+export function parsePeriodKeys(input) {
+  const tokens = Array.isArray(input)
+    ? input.map((v) => String(v))
+    : typeof input === "string"
+      ? input.split(",")
+      : [];
+  if (tokens.length === 0) {
+    throw new Error("Invalid --periods: provide at least one YYYY-MM month key (e.g. 2026-10,2026-11,2026-12).");
+  }
+  const seen = new Set();
+  const keys = [];
+  for (const raw of tokens) {
+    const key = raw.trim();
+    if (!PERIOD_KEY_RE.test(key)) {
+      throw new Error(`Invalid period key ${JSON.stringify(raw)}: expected YYYY-MM (e.g. 2026-10).`);
+    }
+    if (!seen.has(key)) {
+      seen.add(key);
+      keys.push(key);
+    }
+  }
+  keys.sort();
+  return keys.map((key) => {
+    const year = Number(key.slice(0, 4));
+    const month = Number(key.slice(5, 7));
+    const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
+    return {
+      key,
+      from: `${key}-01`,
+      to: `${key}-${String(lastDay).padStart(2, "0")}`,
+    };
+  });
+}
+
+async function resolveActorRecord(client, roleName, appUserId, explicitAuthUserId) {
+  if (!appUserId) {
+    if (explicitAuthUserId) {
+      throw new Error(`--${roleName}-auth-user-id requires --${roleName}-app-user-id.`);
+    }
+    return null;
+  }
+  const app = assertUuid(appUserId, `--${roleName}-app-user-id`);
+  const explicitAuth = explicitAuthUserId ? assertUuid(explicitAuthUserId, `--${roleName}-auth-user-id`) : null;
+  const { rows: [row] } = await client.query(
+    `select app_user_id::text as app_user_id, auth_subject::text as auth_subject
+       from public.direct_entry_app_users
+      where app_user_id = $1::uuid`,
+    [app],
+  );
+  if (!row) {
+    throw new Error(
+      `ACTOR_NOT_FOUND: --${roleName}-app-user-id ${app} does not exist in public.direct_entry_app_users.`,
+    );
+  }
+  const auth = explicitAuth ?? row.auth_subject;
+  if (!auth) {
+    throw new Error(
+      `ACTOR_AUTH_MISSING: public.direct_entry_app_users row ${app} has no auth_subject; pass --${roleName}-auth-user-id.`,
+    );
+  }
+  return { app: row.app_user_id, auth };
+}
+
+export async function resolveRehearsalActors(client, config = null) {
+  if (!config) return null;
+  const resolveSlot = async (roleName, existing, appId, authId) => {
+    if (existing?.app && existing?.auth) return existing;
+    return resolveActorRecord(
+      client,
+      roleName,
+      existing?.app ?? appId ?? null,
+      existing?.auth ?? authId ?? null,
+    );
+  };
+  const admin = await resolveSlot("admin", config.admin, config.adminAppUserId, config.adminAuthUserId);
+  const viewer = await resolveSlot(
+    "non-admin",
+    config.viewer ?? config.nonAdmin,
+    config.nonAdminAppUserId,
+    config.nonAdminAuthUserId,
+  );
+  const partner = await resolveSlot("partner", config.partner, config.partnerAppUserId, config.partnerAuthUserId);
+  if (!admin && !viewer && !partner) return null;
+  return { admin, viewer, partner };
+}
+
+export async function resolveRehearsalPeriods(client, { periods = null, autoPeriods = false } = {}) {
+  if (Array.isArray(periods)) {
+    if (periods.length === 0) return [];
+    return typeof periods[0] === "string" ? parsePeriodKeys(periods) : periods;
+  }
+  if (typeof periods === "string") {
+    return parsePeriodKeys(periods);
+  }
+  if (autoPeriods) {
+    const { rows } = await client.query(`
+      select distinct to_char(first_work_date, 'YYYY-MM') as period_key
+        from public.direct_entries
+       where first_work_date is not null
+       order by period_key asc
+    `);
+    return rows.length > 0 ? parsePeriodKeys(rows.map((r) => r.period_key)) : [];
+  }
+  return [];
+}
 
 function resolvePgBinary(name) {
   const binDir =
@@ -1068,24 +1190,11 @@ export async function captureReconciliationSnapshot(client, options = {}) {
     select
       d.today_vn::text as today_vn,
       (d.today_vn - 30)::text as hist_from,
-      d.today_vn::text as hist_to,
-      date_trunc('month', d.today_vn)::date::text as m0_start,
-      ((date_trunc('month', d.today_vn) + interval '1 month' - interval '1 day')::date)::text as m0_end,
-      to_char(date_trunc('month', d.today_vn)::date, 'YYYY-MM') as m0_key,
-      (date_trunc('month', d.today_vn) - interval '1 month')::date::text as m1_start,
-      (date_trunc('month', d.today_vn)::date - 1)::text as m1_end,
-      to_char((date_trunc('month', d.today_vn) - interval '1 month')::date, 'YYYY-MM') as m1_key,
-      (date_trunc('month', d.today_vn) - interval '2 months')::date::text as m2_start,
-      ((date_trunc('month', d.today_vn) - interval '1 month')::date - 1)::text as m2_end,
-      to_char((date_trunc('month', d.today_vn) - interval '2 months')::date, 'YYYY-MM') as m2_key
+      d.today_vn::text as hist_to
     from d
   `);
 
-  const targetPeriods = periods ?? [
-    { key: anchor.m2_key, from: anchor.m2_start, to: anchor.m2_end },
-    { key: anchor.m1_key, from: anchor.m1_start, to: anchor.m1_end },
-    { key: anchor.m0_key, from: anchor.m0_start, to: anchor.m0_end },
-  ];
+  const targetPeriods = Array.isArray(periods) ? periods : [];
 
   // 1. Identity & canonical tables
   const { rows: [idRow] } = await client.query(`
@@ -1447,9 +1556,9 @@ export async function captureReconciliationSnapshot(client, options = {}) {
     }
   }
 
-  if (actors?.partner) {
-    const firstFrom = targetPeriods[0]?.from ?? null;
-    const lastTo = targetPeriods[targetPeriods.length - 1]?.to ?? null;
+  if (actors?.partner && targetPeriods.length > 0) {
+    const firstFrom = targetPeriods[0].from;
+    const lastTo = targetPeriods[targetPeriods.length - 1].to;
     const pv = await callServiceRpc(
       client,
       "partner_vendor_recruitment_summary",
@@ -1641,6 +1750,14 @@ export function compareReconciliationSnapshots(before, after, mode = "after_appl
   eq("historyAndPerms.workerEditHistoryRevisionIds", before.historyAndPerms.workerEditHistoryRevisionIds, after.historyAndPerms.workerEditHistoryRevisionIds);
   eq("historyAndPerms.nonAdminDeniedHistory", before.historyAndPerms.nonAdminDeniedHistory, after.historyAndPerms.nonAdminDeniedHistory);
   eq("historyAndPerms.nonAdminDeniedHolds", before.historyAndPerms.nonAdminDeniedHolds, after.historyAndPerms.nonAdminDeniedHolds);
+  if (before.historyAndPerms.nonAdminDeniedHistory !== null) {
+    eq("historyAndPerms.nonAdminDeniedHistory.beforeEnforced", true, before.historyAndPerms.nonAdminDeniedHistory);
+    eq("historyAndPerms.nonAdminDeniedHistory.afterEnforced", true, after.historyAndPerms.nonAdminDeniedHistory);
+  }
+  if (before.historyAndPerms.nonAdminDeniedHolds !== null) {
+    eq("historyAndPerms.nonAdminDeniedHolds.beforeEnforced", true, before.historyAndPerms.nonAdminDeniedHolds);
+    eq("historyAndPerms.nonAdminDeniedHolds.afterEnforced", true, after.historyAndPerms.nonAdminDeniedHolds);
+  }
 
   // Recruitment counts by source & period across SQL + 3 live RPCs (ZERO drift!)
   eq("recruitment.sqlByPeriodAndChannel", before.recruitment.sqlByPeriodAndChannel, after.recruitment.sqlByPeriodAndChannel);
@@ -2175,12 +2292,265 @@ export async function rollbackWorkerIdentityBackfill(client, runId) {
   }
 }
 
+function collectAuditDiffs(auditsList, prefixes) {
+  const matched = [];
+  for (const { label, audit } of auditsList) {
+    for (const diff of audit.diffs) {
+      if (prefixes.some((p) => diff === p || diff.startsWith(`${p}.`) || diff.startsWith(`${p}:`))) {
+        matched.push(`${label}: ${diff}`);
+      }
+    }
+  }
+  return matched;
+}
+
+function buildRehearsalCoverage({
+  stage1DryRun,
+  snapshots,
+  runs,
+  audits,
+  actors,
+  periods,
+  skipPartnerCheck,
+}) {
+  const { before, afterRun1, afterRun2 } = snapshots;
+  const s = stage1DryRun.summary;
+  const allAudits = [
+    { label: "auditRun1", audit: audits.auditRun1 },
+    { label: "auditRun2", audit: audits.auditRun2 },
+    { label: "auditRollback", audit: audits.auditRollback },
+    { label: "auditRun3", audit: audits.auditRun3 },
+  ];
+
+  // 1. dryRun
+  const dryRunFailures = [];
+  if (!stage1DryRun.readOnlyVerified) dryRunFailures.push("readOnlyVerified !== true");
+  if (stage1DryRun.transactionIsolation !== "REPEATABLE READ READ ONLY") {
+    dryRunFailures.push(`unexpected transactionIsolation=${stage1DryRun.transactionIsolation}`);
+  }
+  for (const [k, ok] of Object.entries(audits.dryRunProjectionParity)) {
+    if (!ok) dryRunFailures.push(`dryRunProjectionParity.${k} === false`);
+  }
+
+  // 2. identityAndEpisodes
+  const identityFailures = collectAuditDiffs(allAudits, ["episodes", "identity", "triggers"]);
+
+  // 3. legacyCodeResolution
+  const legacyFailures = collectAuditDiffs(allAudits, ["legacyCodeResolution"]);
+
+  // 4. linkedSubsystems
+  const linkedFailures = collectAuditDiffs(allAudits, ["downstream"]);
+
+  // 5. editHistoryAndPermissions
+  const historyMissing = [];
+  if (!actors?.admin) historyMissing.push("--admin-app-user-id <uuid>");
+  if (!actors?.viewer) historyMissing.push("--non-admin-app-user-id <uuid>");
+  const historyFailures = collectAuditDiffs(allAudits, ["historyAndPerms"]);
+  const historyStatus =
+    historyFailures.length > 0
+      ? "FAILED"
+      : historyMissing.length > 0
+        ? "SKIPPED_MISSING_INPUT"
+        : "PASSED";
+
+  // 6. reportingSqlBaseline
+  const sqlBaselineFailures = collectAuditDiffs(allAudits, [
+    "recruitment.sqlByPeriodAndChannel",
+    "recruitment.sqlTotalsByChannel",
+  ]);
+
+  // 7. reportingScopedFactsAndOverview
+  const scopedMissing = [];
+  if (!actors?.admin) scopedMissing.push("--admin-app-user-id <uuid>");
+  if (periods.length === 0) scopedMissing.push("--periods <YYYY-MM,...> (or --auto-periods)");
+  const scopedPeriodsCheckedCount =
+    actors?.admin && periods.length > 0
+      ? Object.keys(before.recruitment.scopedFactsByPeriod).length
+      : 0;
+  const scopedFailures = collectAuditDiffs(allAudits, [
+    "recruitment.scopedFactsByPeriod",
+    "recruitment.reportingOverviewByPeriod",
+  ]);
+  const scopedStatus =
+    scopedFailures.length > 0
+      ? "FAILED"
+      : scopedMissing.length > 0 || scopedPeriodsCheckedCount === 0
+        ? "SKIPPED_MISSING_INPUT"
+        : "PASSED";
+
+  // 8. partnerVendorSummary
+  let partnerGroup;
+  if (skipPartnerCheck) {
+    partnerGroup = {
+      status: "SKIPPED_EXPLICIT",
+      periodsCheckedCount: 0,
+      periodKeys: [],
+      vendorId: null,
+      totalWorkers: null,
+      missingInputs: [],
+      failureReasons: [],
+      note: "Explicitly opted out via --skip-partner-check",
+    };
+  } else {
+    const partnerMissing = [];
+    if (!actors?.partner) partnerMissing.push("--partner-app-user-id <uuid> (or --skip-partner-check)");
+    if (periods.length === 0) partnerMissing.push("--periods <YYYY-MM,...> (or --auto-periods)");
+    const partnerPeriodsCheckedCount =
+      actors?.partner && periods.length > 0 && before.recruitment.partnerVendorSummary !== null
+        ? periods.length
+        : 0;
+    const partnerFailures = collectAuditDiffs(allAudits, ["recruitment.partnerVendorSummary"]);
+    const partnerStatus =
+      partnerFailures.length > 0
+        ? "FAILED"
+        : partnerMissing.length > 0 || partnerPeriodsCheckedCount === 0
+          ? "SKIPPED_MISSING_INPUT"
+          : "PASSED";
+    partnerGroup = {
+      status: partnerStatus,
+      periodsCheckedCount: partnerPeriodsCheckedCount,
+      periodKeys: partnerPeriodsCheckedCount > 0 ? periods.map((p) => p.key) : [],
+      vendorId: before.recruitment.partnerVendorSummary?.vendorId ?? null,
+      totalWorkers: before.recruitment.partnerVendorSummary?.totalWorkers ?? null,
+      missingInputs: partnerMissing,
+      failureReasons: partnerFailures,
+    };
+  }
+
+  // 9. idempotencyAndRollback
+  const idempFailures = [];
+  if (!audits.idempotencyZeroDelta) idempFailures.push("Run #2 produced non-zero backfill delta");
+  if (runs.rollback1.status !== "ROLLED_BACK") idempFailures.push(`rollback1 status=${runs.rollback1.status}`);
+  if (!audits.auditRollback.ok) {
+    idempFailures.push(...audits.auditRollback.diffs.map((d) => `rollback: ${d}`));
+  }
+  if (!audits.run3MatchesRun1) idempFailures.push("Run #3 counts/counter did not match Run #1");
+  if (
+    JSON.stringify(afterRun2.identity) !== JSON.stringify(afterRun1.identity) ||
+    JSON.stringify(afterRun2.episodes) !== JSON.stringify(afterRun1.episodes)
+  ) {
+    idempFailures.push("Run #2 mutated identity or episodes snapshot");
+  }
+
+  const coverage = {
+    dryRun: {
+      status: dryRunFailures.length === 0 ? "PASSED" : "FAILED",
+      totalRows: s.totalRows,
+      activeSubmitted: s.activeSubmitted,
+      projectedProfiles: s.projected.projected_root_profiles,
+      projectedAliases: s.projected.projected_aliases,
+      projectedHolds: s.projected.pending_review_holds,
+      missingInputs: [],
+      failureReasons: dryRunFailures,
+    },
+    identityAndEpisodes: {
+      status: identityFailures.length === 0 ? "PASSED" : "FAILED",
+      totalEpisodes: before.episodes.total,
+      activeSubmitted: before.episodes.byLifecycle.activeSubmitted,
+      mappedAfterRun1: afterRun1.episodes.mapped,
+      triggersMonitored: MONITORED_TRIGGERS.length,
+      missingInputs: [],
+      failureReasons: identityFailures,
+    },
+    legacyCodeResolution: {
+      status: legacyFailures.length === 0 ? "PASSED" : "FAILED",
+      totalLegacyCodes: afterRun1.legacyCodeResolution.totalCodes,
+      resolvedPercent: afterRun1.legacyCodeResolution.resolvedPercent,
+      nldTotal: afterRun1.legacyCodeResolution.nldTotal,
+      nldResolvedFound: afterRun1.legacyCodeResolution.nldResolvedFound,
+      missingInputs: [],
+      failureReasons: legacyFailures,
+    },
+    linkedSubsystems: {
+      status: linkedFailures.length === 0 ? "PASSED" : "FAILED",
+      workerAccounts: before.downstream.workerAccounts.total,
+      workerAccountLinks: before.downstream.workerAccountEntryLinks.total,
+      attendanceEvents: before.downstream.workerAttendanceEvents.total,
+      salaryAdvanceRequests: before.downstream.salaryAdvanceRequests.total,
+      documentVersions: before.downstream.documents.versionsTotal,
+      employmentStatusEvents: before.downstream.employmentStatusEvents.total,
+      missingInputs: [],
+      failureReasons: linkedFailures,
+    },
+    editHistoryAndPermissions: {
+      status: historyStatus,
+      adminRpcChecked: Boolean(actors?.admin),
+      nonAdminDenialChecked: Boolean(actors?.viewer),
+      entryRevisionsTotal: before.historyAndPerms.entryRevisionsTotal,
+      historySearchCount: before.historyAndPerms.workerEditHistorySearchCount,
+      profileHistoryAfterRun1: afterRun1.historyAndPerms.profileEditHistoryCount,
+      nonAdminDeniedHistory: afterRun1.historyAndPerms.nonAdminDeniedHistory,
+      nonAdminDeniedHolds: afterRun1.historyAndPerms.nonAdminDeniedHolds,
+      missingInputs: historyMissing,
+      failureReasons: historyFailures,
+    },
+    reportingSqlBaseline: {
+      status: sqlBaselineFailures.length === 0 ? "PASSED" : "FAILED",
+      periodsObservedCount: Object.keys(before.recruitment.sqlByPeriodAndChannel).length,
+      totalsByChannel: before.recruitment.sqlTotalsByChannel,
+      missingInputs: [],
+      failureReasons: sqlBaselineFailures,
+    },
+    reportingScopedFactsAndOverview: {
+      status: scopedStatus,
+      periodsCheckedCount: scopedPeriodsCheckedCount,
+      periodKeys: scopedPeriodsCheckedCount > 0 ? periods.map((p) => p.key) : [],
+      androidInvariantsVerified: scopedStatus === "PASSED",
+      missingInputs: scopedMissing,
+      failureReasons: scopedFailures,
+    },
+    partnerVendorSummary: partnerGroup,
+    idempotencyAndRollback: {
+      status: idempFailures.length === 0 ? "PASSED" : "FAILED",
+      run2ZeroDelta: audits.idempotencyZeroDelta,
+      rollbackExactMatch: audits.auditRollback.ok,
+      run3MatchesRun1: audits.run3MatchesRun1,
+      missingInputs: [],
+      failureReasons: idempFailures,
+    },
+  };
+
+  const skippedGroups = Object.entries(coverage)
+    .filter(([, g]) => g.status === "SKIPPED_MISSING_INPUT")
+    .map(([name]) => name);
+  const explicitlySkippedGroups = Object.entries(coverage)
+    .filter(([, g]) => g.status === "SKIPPED_EXPLICIT")
+    .map(([name]) => name);
+  const failedGroups = Object.entries(coverage)
+    .filter(([, g]) => g.status === "FAILED")
+    .map(([name]) => name);
+
+  const executedChecksPassed =
+    failedGroups.length === 0 &&
+    audits.auditRun1.ok &&
+    audits.auditRun2.ok &&
+    audits.idempotencyZeroDelta &&
+    Object.values(audits.dryRunProjectionParity).every(Boolean) &&
+    audits.auditRollback.ok &&
+    audits.auditRun3.ok &&
+    audits.run3MatchesRun1;
+  const fullCoverage = skippedGroups.length === 0;
+  const allPassed = executedChecksPassed && fullCoverage;
+  const verdict = allPassed ? "FULL_PASS" : !executedChecksPassed ? "FAILED" : "PARTIAL_INCOMPLETE";
+
+  return {
+    coverage,
+    skippedGroups,
+    explicitlySkippedGroups,
+    failedGroups,
+    executedChecksPassed,
+    fullCoverage,
+    allPassed,
+    verdict,
+  };
+}
+
 /**
  * Executes the complete 5-stage Phase 6.1 rehearsal against an open `pg.Client`
  * (or boots + tears down an isolated ephemeral PG18 `LC_COLLATE='C'` cluster when `ephemeral: true`).
  */
 export async function runPhase6Rehearsal(options = {}) {
-  const { ephemeral = true, databaseUrl = null } = options;
+  const { ephemeral = true, databaseUrl = null, skipPartnerCheck = false } = options;
 
   let cluster = null;
   let client = options.client ?? null;
@@ -2226,9 +2596,33 @@ export async function runPhase6Rehearsal(options = {}) {
       };
     }
 
+    let resolvedActors;
+    let resolvedPeriods;
+    if (fixture) {
+      resolvedActors = {
+        ...fixture.actors,
+        partner: skipPartnerCheck ? null : fixture.actors.partner,
+      };
+      resolvedPeriods = options.periods
+        ? await resolveRehearsalPeriods(client, { periods: options.periods })
+        : fixture.periods;
+    } else {
+      const rawActors = await resolveRehearsalActors(client, options.actors ?? null);
+      if (skipPartnerCheck && rawActors?.partner) {
+        throw new Error("Cannot combine --skip-partner-check with a partner actor.");
+      }
+      resolvedActors = rawActors
+        ? { ...rawActors, partner: skipPartnerCheck ? null : rawActors.partner }
+        : null;
+      resolvedPeriods = await resolveRehearsalPeriods(client, {
+        periods: options.periods ?? null,
+        autoPeriods: Boolean(options.autoPeriods),
+      });
+    }
+
     const snapOpts = {
-      actors: fixture?.actors ?? options.actors ?? null,
-      periods: fixture?.periods ?? options.periods ?? null,
+      actors: resolvedActors,
+      periods: resolvedPeriods,
       preExistingWorkerId: fixture?.preExistingProfile?.workerId ?? options.preExistingWorkerId ?? null,
     };
 
@@ -2320,48 +2714,60 @@ export async function runPhase6Rehearsal(options = {}) {
        order by hold_reason asc, cccd_hash_ref asc
     `);
 
-    const allPassed =
-      auditRun1.ok &&
-      auditRun2.ok &&
-      idempotencyZeroDelta &&
-      Object.values(dryRunProjectionParity).every(Boolean) &&
-      auditRollback.ok &&
-      auditRun3.ok &&
-      run3MatchesRun1;
+    const snapshots = {
+      before: stage2Before,
+      afterRun1,
+      afterRun2,
+      postRollback,
+      afterRun3,
+    };
+    const runs = {
+      run1,
+      run2,
+      rollback1,
+      run3,
+      ledger: backfillRuns,
+    };
+    const audits = {
+      auditRun1,
+      auditRun2,
+      idempotencyZeroDelta,
+      dryRunProjectionParity,
+      auditRollback,
+      auditRun3,
+      run3MatchesRun1,
+    };
+
+    const verdictSummary = buildRehearsalCoverage({
+      stage1DryRun,
+      snapshots,
+      runs,
+      audits,
+      actors: resolvedActors,
+      periods: resolvedPeriods,
+      skipPartnerCheck,
+    });
 
     return {
       schemaVersion: "worker-identity-phase6-rehearsal/1.0",
       generatedAt: new Date().toISOString(),
-      allPassed,
+      verdict: verdictSummary.verdict,
+      allPassed: verdictSummary.allPassed,
+      executedChecksPassed: verdictSummary.executedChecksPassed,
+      fullCoverage: verdictSummary.fullCoverage,
+      skippedGroups: verdictSummary.skippedGroups,
+      explicitlySkippedGroups: verdictSummary.explicitlySkippedGroups,
+      failedGroups: verdictSummary.failedGroups,
+      coverage: verdictSummary.coverage,
       environment,
       stage1DryRun: {
         readOnlyVerified: stage1DryRun.readOnlyVerified,
         transactionIsolation: stage1DryRun.transactionIsolation,
         summary: stage1DryRun.summary,
       },
-      snapshots: {
-        before: stage2Before,
-        afterRun1,
-        afterRun2,
-        postRollback,
-        afterRun3,
-      },
-      runs: {
-        run1,
-        run2,
-        rollback1,
-        run3,
-        ledger: backfillRuns,
-      },
-      audits: {
-        auditRun1,
-        auditRun2,
-        idempotencyZeroDelta,
-        dryRunProjectionParity,
-        auditRollback,
-        auditRun3,
-        run3MatchesRun1,
-      },
+      snapshots,
+      runs,
+      audits,
       quarantinedHolds,
     };
   } finally {
@@ -2375,12 +2781,12 @@ export async function runPhase6Rehearsal(options = {}) {
 }
 
 /**
- * Renders the concise, PII-safe T0-ready Markdown report covering all 5 stages,
- * the full BEFORE / Run #1 / Run #2 / POST-ROLLBACK / Run #3 reconciliation table,
+ * Renders the concise, PII-safe T0-ready Markdown report covering coverage matrix,
+ * all 5 stages, the full BEFORE / Run #1 / Run #2 / POST-ROLLBACK / Run #3 reconciliation table,
  * dry-run bucket & holds summary, environment scope note, and T0 UAT-copy runbook.
  */
 export function renderPhase6RehearsalMarkdown(result) {
-  const { snapshots, stage1DryRun, runs, audits, quarantinedHolds, environment } = result;
+  const { snapshots, stage1DryRun, runs, audits, quarantinedHolds, environment, coverage } = result;
   const { before: b, afterRun1: r1, afterRun2: r2, postRollback: rb, afterRun3: r3 } = snapshots;
   const s = stage1DryRun.summary;
   const periods = b.recruitment.periods;
@@ -2392,22 +2798,133 @@ export function renderPhase6RehearsalMarkdown(result) {
 
   const chFmt = (ch) => `D:${ch?.hrp_direct ?? 0} / CTV:${ch?.hrp_ctv ?? 0} / V:${ch?.vendor ?? 0}`;
   const pvPeriodFmt = (snap, key) => {
-    const x = snap.recruitment.partnerVendorSummary?.byPeriod?.[key];
+    if (!snap.recruitment.partnerVendorSummary) return "n/a";
+    const x = snap.recruitment.partnerVendorSummary.byPeriod?.[key];
     return x ? `${x.total} (ON:${x.on}/OFF:${x.off})` : "0";
   };
+
+  const verdictLine =
+    result.verdict === "FULL_PASS"
+      ? `**FULL_PASS** (0 drift across all executed dimensions; 0 required groups skipped${result.explicitlySkippedGroups?.length ? `; explicitly opted-out: ${result.explicitlySkippedGroups.join(", ")}` : ""})`
+      : result.verdict === "PARTIAL_INCOMPLETE"
+        ? `**PARTIAL_INCOMPLETE** (\`allPassed: false\` — executed checks passed, but ${result.skippedGroups.length} required coverage group(s) were skipped: ${result.skippedGroups.map((g) => `\`${g}\``).join(", ")})`
+        : `**FAILED** (\`allPassed: false\` — failed group(s): ${(result.failedGroups ?? []).map((g) => `\`${g}\``).join(", ") || "unknown"})`;
+
+  const scopeNotice =
+    environment.mode === "ephemeral-pg18-synthetic"
+      ? `> This rehearsal executed exclusively against an **isolated ephemeral local PostgreSQL 18 cluster** (\`LC_COLLATE='${environment.locale.collate}'\`, \`LC_CTYPE='${environment.locale.ctype}'\`, all ${environment.migrationsApplied} migrations applied, torn down cleanly on exit) populated with a deterministic synthetic UAT-like dataset. **No live UAT database, no live production database, and no live \`HRpartner-survey\` webhook were touched.** Use the Operator Runbook in Section 6 when T0 authorizes running against an isolated UAT copy.`
+      : `> This rehearsal executed against an **isolated external database copy** (\`mode='${environment.mode}'\`, \`LC_COLLATE='${environment.locale.collate}'\`, \`LC_CTYPE='${environment.locale.ctype}'\`). **No live \`HRpartner-survey\` webhook was touched.** Verify Section 1 Coverage Matrix before accepting this run.`;
+
+  const fmtNotes = (g) => {
+    if (g.status === "FAILED") return `Failures: ${g.failureReasons.slice(0, 3).join("; ")}`;
+    if (g.status === "SKIPPED_MISSING_INPUT") return `Missing: ${g.missingInputs.map((f) => `\`${f}\``).join(", ")}`;
+    if (g.status === "SKIPPED_EXPLICIT") return g.note ?? "Explicitly skipped";
+    return "-";
+  };
+
+  const c = coverage;
+  const coverageRows = c
+    ? [
+        `| \`dryRun\` | \`${c.dryRun.status}\` | ${c.dryRun.totalRows} rows (${c.dryRun.activeSubmitted} active; projected ${c.dryRun.projectedProfiles} profiles, ${c.dryRun.projectedAliases} aliases, ${c.dryRun.projectedHolds} holds) | ${fmtNotes(c.dryRun)} |`,
+        `| \`identityAndEpisodes\` | \`${c.identityAndEpisodes.status}\` | ${c.identityAndEpisodes.totalEpisodes} episodes (${c.identityAndEpisodes.mappedAfterRun1} mapped after Run #1), ${c.identityAndEpisodes.triggersMonitored} triggers monitored | ${fmtNotes(c.identityAndEpisodes)} |`,
+        `| \`legacyCodeResolution\` | \`${c.legacyCodeResolution.status}\` | ${c.legacyCodeResolution.totalLegacyCodes} \`hrp-\` (${c.legacyCodeResolution.resolvedPercent}%), ${c.legacyCodeResolution.nldResolvedFound}/${c.legacyCodeResolution.nldTotal} \`NLD-\` | ${fmtNotes(c.legacyCodeResolution)} |`,
+        `| \`linkedSubsystems\` | \`${c.linkedSubsystems.status}\` | ${c.linkedSubsystems.workerAccounts} accts, ${c.linkedSubsystems.workerAccountLinks} links, ${c.linkedSubsystems.attendanceEvents} attend, ${c.linkedSubsystems.salaryAdvanceRequests} sal-adv, ${c.linkedSubsystems.documentVersions} docs, ${c.linkedSubsystems.employmentStatusEvents} status events | ${fmtNotes(c.linkedSubsystems)} |`,
+        `| \`editHistoryAndPermissions\` | \`${c.editHistoryAndPermissions.status}\` | admin RPC: ${c.editHistoryAndPermissions.adminRpcChecked ? `checked (${c.editHistoryAndPermissions.historySearchCount} rows)` : "not run"}; non-admin denial: ${c.editHistoryAndPermissions.nonAdminDenialChecked ? `checked (${c.editHistoryAndPermissions.nonAdminDeniedHistory}/${c.editHistoryAndPermissions.nonAdminDeniedHolds})` : "not run"} | ${fmtNotes(c.editHistoryAndPermissions)} |`,
+        `| \`reportingSqlBaseline\` | \`${c.reportingSqlBaseline.status}\` | ${c.reportingSqlBaseline.periodsObservedCount} period(s) observed (${chFmt(c.reportingSqlBaseline.totalsByChannel)}) | ${fmtNotes(c.reportingSqlBaseline)} |`,
+        `| \`reportingScopedFactsAndOverview\` | \`${c.reportingScopedFactsAndOverview.status}\` | ${c.reportingScopedFactsAndOverview.periodsCheckedCount} periods checked${c.reportingScopedFactsAndOverview.periodKeys.length ? ` (${c.reportingScopedFactsAndOverview.periodKeys.join(", ")})` : ""}${c.reportingScopedFactsAndOverview.androidInvariantsVerified ? "; Android invariants PASS" : ""} | ${fmtNotes(c.reportingScopedFactsAndOverview)} |`,
+        `| \`partnerVendorSummary\` | \`${c.partnerVendorSummary.status}\` | ${c.partnerVendorSummary.periodsCheckedCount} periods checked${c.partnerVendorSummary.periodKeys.length ? ` (${c.partnerVendorSummary.periodKeys.join(", ")})` : ""}${c.partnerVendorSummary.vendorId ? `; vendor \`${c.partnerVendorSummary.vendorId}\`` : ""} | ${fmtNotes(c.partnerVendorSummary)} |`,
+        `| \`idempotencyAndRollback\` | \`${c.idempotencyAndRollback.status}\` | Run #1 -> Run #2 (${c.idempotencyAndRollback.run2ZeroDelta ? "0 delta" : "DRIFT"}) -> Rollback (${c.idempotencyAndRollback.rollbackExactMatch ? "=== BEFORE" : "DRIFT"}) -> Run #3 (${c.idempotencyAndRollback.run3MatchesRun1 ? "=== Run #1" : "DRIFT"}) | ${fmtNotes(c.idempotencyAndRollback)} |`,
+      ]
+    : [];
+
+  const scopedPeriodRows =
+    periods.length > 0
+      ? periods.map((p) =>
+          row(
+            `\`scoped_facts\` ${p.key} (\`D/CTV/V\`)`,
+            (x) => {
+              const sf = x.recruitment.scopedFactsByPeriod[p.key];
+              return sf ? chFmt(sf.byChannel) : "n/a";
+            },
+            c?.reportingScopedFactsAndOverview?.status === "PASSED"
+              ? "`BEFORE === AFTER` + entry_id hash match"
+              : `\`${c?.reportingScopedFactsAndOverview?.status ?? "SKIPPED_MISSING_INPUT"}\``,
+          ),
+        )
+      : [
+          row(
+            "`scoped_facts` (0 periods checked)",
+            () => "n/a",
+            `\`${c?.reportingScopedFactsAndOverview?.status ?? "SKIPPED_MISSING_INPUT"}\``,
+          ),
+        ];
+
+  const overviewPeriodRows =
+    periods.length > 0
+      ? periods.map((p) =>
+          row(
+            `\`reporting_overview\` ${p.key} (hired / working / \`D/CTV/V\`)`,
+            (x) => {
+              const ov = x.recruitment.reportingOverviewByPeriod[p.key];
+              return ov ? `${ov.hiredInPeriod} / ${ov.workingCount} / ${chFmt(ov.byChannel)}` : "n/a";
+            },
+            c?.reportingScopedFactsAndOverview?.status === "PASSED"
+              ? "`BEFORE === AFTER` + Android invariants PASS"
+              : `\`${c?.reportingScopedFactsAndOverview?.status ?? "SKIPPED_MISSING_INPUT"}\``,
+          ),
+        )
+      : [
+          row(
+            "`reporting_overview` (0 periods checked)",
+            () => "n/a",
+            `\`${c?.reportingScopedFactsAndOverview?.status ?? "SKIPPED_MISSING_INPUT"}\``,
+          ),
+        ];
+
+  const partnerPeriodRows =
+    periods.length > 0
+      ? periods.map((p) =>
+          row(
+            `\`partner_vendor_recruitment_summary\` ${p.key}`,
+            (x) => pvPeriodFmt(x, p.key),
+            c?.partnerVendorSummary?.status === "PASSED"
+              ? "`BEFORE === AFTER` (0 vendor drift)"
+              : `\`${c?.partnerVendorSummary?.status ?? "SKIPPED_MISSING_INPUT"}\``,
+          ),
+        )
+      : [
+          row(
+            "`partner_vendor_recruitment_summary` (0 periods checked)",
+            () => "n/a",
+            `\`${c?.partnerVendorSummary?.status ?? "SKIPPED_MISSING_INPUT"}\``,
+          ),
+        ];
 
   const lines = [
     "# Phase 6.1 Worker Identity — Data Dry-Run, Idempotent Backfill, Reconciliation Audit & Safe Rollback Rehearsal Report",
     "",
-    `- **Overall Verdict**: ${result.allPassed ? "**PASS** (0 drift across all dimensions)" : "**FAIL**"}`,
+    `- **Overall Verdict**: ${verdictLine}`,
+    `- **allPassed / fullCoverage / executedChecksPassed**: \`${result.allPassed}\` / \`${result.fullCoverage}\` / \`${result.executedChecksPassed}\``,
     `- **Generated At**: \`${result.generatedAt}\``,
     `- **Environment Mode**: \`${environment.mode}\` (\`LC_COLLATE='${environment.locale.collate}'\`, \`LC_CTYPE='${environment.locale.ctype}'\`, migrations applied: \`${environment.migrationsApplied ?? "pre-migrated"}\`)`,
     `- **PII Safety**: Zero raw 12-digit CCCDs, 9-digit CMNDs, DOBs, phones, or full names emitted in this report.`,
     "",
     "> **Environment Scope Notice (Honest Boundary)**",
-    "> This rehearsal executed exclusively against an **isolated ephemeral local PostgreSQL 18 cluster** (`LC_COLLATE='C'`, `LC_CTYPE='C'`, all 295 migrations applied, torn down cleanly on exit) populated with a deterministic synthetic UAT-like dataset. **No live UAT database, no live production database, and no live `HRpartner-survey` webhook were touched.** Use the Operator Runbook in Section 5 when T0 authorizes running against an isolated UAT copy.",
+    scopeNotice,
     "",
-    "## 1. Stage-by-Stage Execution Ledger",
+    "## 1. Coverage & Skipped Checks Table",
+    "",
+    "| Verification Group | Status | Checked / Scope | Missing CLI Flags / Notes |",
+    "| --- | --- | --- | --- |",
+    ...coverageRows,
+    ...(result.skippedGroups?.length
+      ? [
+          "",
+          `> **Skipped Required Groups (${result.skippedGroups.length})**: ${result.skippedGroups.map((g) => `\`${g}\``).join(", ")}. Re-run with the missing CLI flags listed above to achieve \`verdict: FULL_PASS\` (\`allPassed: true\`).`,
+        ]
+      : []),
+    "",
+    "## 2. Stage-by-Stage Execution Ledger",
     "",
     "| Stage / Run | Status | Profiles Δ | Aliases Δ | Holds Δ | Entries Linked Δ | `NLD-` Counter | Verdict |",
     "| --- | --- | ---: | ---: | ---: | ---: | --- | --- |",
@@ -2417,65 +2934,41 @@ export function renderPhase6RehearsalMarkdown(result) {
     `| Stage 5a — Safe Rollback of Run #1 | \`${runs.rollback1.status}\` | -${runs.rollback1.deletedProfiles} | -${runs.rollback1.deletedAliases} | -${runs.rollback1.deletedHolds} | -${runs.rollback1.unlinkedEntries} | ${runs.run1.counterAfter} → ${runs.rollback1.counterAfterRollback} | ${audits.auditRollback.ok ? "PASS (`POST_ROLLBACK === BEFORE`)" : "FAIL"} |`,
     `| Stage 5b — Clean Re-Apply (Run #3) | \`${runs.run3.status}\` | +${runs.run3.createdProfiles} | +${runs.run3.createdAliases} | +${runs.run3.createdHolds} | +${runs.run3.linkedEntries} | ${runs.run3.counterBefore} → ${runs.run3.counterAfter} | ${audits.auditRun3.ok && audits.run3MatchesRun1 ? "PASS (repeatable recovery)" : "FAIL"} |`,
     "",
-    "## 2. Full Reconciliation Audit Table (`BEFORE` → `Run #1` → `Run #2` → `POST-ROLLBACK` → `Run #3`)",
+    "## 3. Full Reconciliation Audit Table (`BEFORE` → `Run #1` → `Run #2` → `POST-ROLLBACK` → `Run #3`)",
     "",
     "| Dimension / Metric | BEFORE | AFTER Run #1 | AFTER Run #2 | POST-ROLLBACK | AFTER Run #3 | Audit Check |",
     "| --- | ---: | ---: | ---: | ---: | ---: | --- |",
-    row("Canonical `worker_profiles` (active)", (x) => x.identity.activeProfiles, "Pre-existing 1 + backfilled; exact revert"),
+    row("Canonical `worker_profiles` (active)", (x) => x.identity.activeProfiles, "Pre-existing + backfilled; exact revert"),
     row("Profiles by status (`VERIFIED` / `PENDING` / `LEGACY`)", (x) => `${x.identity.byStatus.VERIFIED}/${x.identity.byStatus.PENDING_VERIFICATION}/${x.identity.byStatus.LEGACY_UNVERIFIED}`, "QR+docs → VERIFIED; others → PENDING"),
     row("Zero-episode canonical profiles", (x) => x.identity.zeroEpisodeProfiles, "Pre-existing 0-ep profile preserved"),
     row("`worker_code_counters` (`NLD-` last_value)", (x) => x.identity.counterLastValue, "Idempotent on Run #2; rewound safely on rollback"),
     row("Active `worker_code_aliases` (`LEGACY_ENTRY_CODE`)", (x) => x.identity.activeLegacyAliases, "Matches mapped active episodes"),
     row("OPEN `worker_identity_review_holds` (Conflict / MissingDOB / Transfer)", (x) => `${x.identity.openHoldsByReason.LEGACY_IDENTITY_CONFLICT}/${x.identity.openHoldsByReason.LEGACY_MISSING_DOB}/${x.identity.openHoldsByReason.AMBIGUOUS_MULTI_SOURCE_TRANSFER}`, "Quarantined only; 0 spurious transfer holds"),
-    row("`worker_profile_revisions` rows", (x) => x.identity.profileRevisions, "1 pre-existing + 1 per backfilled profile"),
+    row("`worker_profile_revisions` rows", (x) => x.identity.profileRevisions, "Pre-existing + 1 per backfilled profile"),
     row("`worker_identity_transfer_notifications` rows", (x) => x.identity.transferNotifications, "0 drift (no retroactive PM spam)"),
     row("Total `direct_entries` episodes", (x) => x.episodes.total, "`BEFORE === AFTER` (0 deleted/created)"),
-    row("`direct_entries` mapped / unmapped (`worker_id`)", (x) => `${x.episodes.mapped}/${x.episodes.unmapped}`, "Mapped on Apply; 0 mapped on Rollback"),
+    row("`direct_entries` mapped / unmapped (`worker_id`)", (x) => `${x.episodes.mapped}/${x.episodes.unmapped}`, "Mapped on Apply; restored on Rollback"),
     row("Lifecycle: Active Submitted / Draft / Review / Voided / Deleted", (x) => `${x.episodes.byLifecycle.activeSubmitted}/${x.episodes.byLifecycle.draft}/${x.episodes.byLifecycle.review}/${x.episodes.byLifecycle.voided}/${x.episodes.byLifecycle.deleted}`, "`BEFORE === AFTER`"),
     row("Active status: ON(started) / ON(future) / OFF / UNCONFIRMED", (x) => `${x.episodes.activeByEmploymentStatus.ON_STARTED}/${x.episodes.activeByEmploymentStatus.ON_FUTURE}/${x.episodes.activeByEmploymentStatus.OFF}/${x.episodes.activeByEmploymentStatus.UNCONFIRMED}`, "`BEFORE === AFTER`"),
     row("`intake_confirmation_status`: CONFIRMED / PENDING / FuturePending", (x) => `${x.episodes.byIntakeConfirmation.CONFIRMED}/${x.episodes.byIntakeConfirmation.PENDING}/${x.episodes.byIntakeConfirmation.transferActivationPending}`, "`BEFORE === AFTER` (0 historical flip)"),
     row("`direct_entries` immutable SHA-256 (prefix)", (x) => `\`${x.episodes.immutableFingerprintSha256.slice(0, 12)}\``, "Byte-for-byte identical across all 5 states"),
     row("Legacy `hrp-` resolution (`found` / total, alias / unmapped)", (x) => `${x.legacyCodeResolution.resolvedFound}/${x.legacyCodeResolution.totalCodes} (${x.legacyCodeResolution.resolvedViaAlias}/${x.legacyCodeResolution.resolvedUnmapped})`, "100% resolved, 0 mismatches"),
     row("Canonical `NLD-` resolution (`found` / total)", (x) => `${x.legacyCodeResolution.nldResolvedFound}/${x.legacyCodeResolution.nldTotal}`, "100% resolved"),
-    row("Edit history (`direct_entry_revisions` / `worker_edit_history_search`)", (x) => `${x.historyAndPerms.entryRevisionsTotal}/${x.historyAndPerms.workerEditHistorySearchCount ?? "n/a"}`, "`BEFORE === AFTER`"),
-    row("Profile edit history RPC (`worker_identity_list_profile_edit_history`)", (x) => x.historyAndPerms.profileEditHistoryCount ?? "n/a", "Includes BACKFILL_APPLY revisions; reverts cleanly"),
-    row("Permission boundary (non-admin denied history / holds)", (x) => `${x.historyAndPerms.nonAdminDeniedHistory ?? "n/a"}/${x.historyAndPerms.nonAdminDeniedHolds ?? "n/a"}`, "`true/true` across all 5 states"),
+    row("Edit history (`direct_entry_revisions` / `worker_edit_history_search`)", (x) => `${x.historyAndPerms.entryRevisionsTotal}/${x.historyAndPerms.workerEditHistorySearchCount ?? "n/a"}`, c?.editHistoryAndPermissions?.adminRpcChecked ? "`BEFORE === AFTER`" : "`SKIPPED_MISSING_INPUT`"),
+    row("Profile edit history RPC (`worker_identity_list_profile_edit_history`)", (x) => x.historyAndPerms.profileEditHistoryCount ?? "n/a", c?.editHistoryAndPermissions?.adminRpcChecked ? "Includes BACKFILL_APPLY revisions; reverts cleanly" : "`SKIPPED_MISSING_INPUT`"),
+    row("Permission boundary (non-admin denied history / holds)", (x) => `${x.historyAndPerms.nonAdminDeniedHistory ?? "n/a"}/${x.historyAndPerms.nonAdminDeniedHolds ?? "n/a"}`, c?.editHistoryAndPermissions?.nonAdminDenialChecked ? "`true/true` across all 5 states" : "`SKIPPED_MISSING_INPUT`"),
     row("`worker_accounts` (total / ACTIVE) & `links` (total / VERIFIED)", (x) => `${x.downstream.workerAccounts.total}(${x.downstream.workerAccounts.active}) / ${x.downstream.workerAccountEntryLinks.total}(${x.downstream.workerAccountEntryLinks.verified})`, "`BEFORE === AFTER` (hashes match)"),
     row("`worker_attendance_events` (total / distinct entries)", (x) => `${x.downstream.workerAttendanceEvents.total}/${x.downstream.workerAttendanceEvents.distinctEntries}`, "`BEFORE === AFTER` (hash match)"),
     row("`salary_advance_requests` (total / VND)", (x) => `${x.downstream.salaryAdvanceRequests.total}/${x.downstream.salaryAdvanceRequests.sumVnd}`, "`BEFORE === AFTER` (hash match)"),
     row("Documents (`CCCD_F/B/PORTRAIT/CONTRACT` / current)", (x) => `${x.downstream.documents.byType.CCCD_FRONT}/${x.downstream.documents.byType.CCCD_BACK}/${x.downstream.documents.byType.WORKER_PORTRAIT}/${x.downstream.documents.byType.EMPLOYMENT_CONTRACT} (${x.downstream.documents.currentDocsTotal})`, "`BEFORE === AFTER`"),
     row("`direct_entry_employment_status_events` (total)", (x) => x.downstream.employmentStatusEvents.total, "`BEFORE === AFTER` (hash match)"),
     row("Recruitment SQL totals (`D` / `CTV` / `V`)", (x) => chFmt(x.recruitment.sqlTotalsByChannel), "`BEFORE === AFTER` (0 drift)"),
-    ...periods.map((p) =>
-      row(
-        `\`scoped_facts\` ${p.key} (\`D/CTV/V\`)`,
-        (x) => {
-          const sf = x.recruitment.scopedFactsByPeriod[p.key];
-          return sf ? chFmt(sf.byChannel) : "n/a";
-        },
-        "`BEFORE === AFTER` + entry_id hash match",
-      ),
-    ),
-    ...periods.map((p) =>
-      row(
-        `\`reporting_overview\` ${p.key} (hired / working / \`D/CTV/V\`)`,
-        (x) => {
-          const ov = x.recruitment.reportingOverviewByPeriod[p.key];
-          return ov ? `${ov.hiredInPeriod} / ${ov.workingCount} / ${chFmt(ov.byChannel)}` : "n/a";
-        },
-        "`BEFORE === AFTER` + Android invariants PASS",
-      ),
-    ),
-    ...periods.map((p) =>
-      row(
-        `\`partner_vendor_recruitment_summary\` ${p.key}`,
-        (x) => pvPeriodFmt(x, p.key),
-        "`BEFORE === AFTER` (0 vendor drift)",
-      ),
-    ),
+    ...scopedPeriodRows,
+    ...overviewPeriodRows,
+    ...partnerPeriodRows,
     row("DB Triggers enabled (`version_guard`/`transfer_trg`/`rev_immut`)", (x) => `${x.triggers.direct_entry_version_guard}/${x.triggers.worker_identity_direct_entry_transfer_trg}/${x.triggers.worker_profile_revisions_immutable}`, "All `O` (origin/enabled)"),
     "",
-    "## 3. Dry-Run Bucket Summary (Stage 1 — Read-Only)",
+    "## 4. Dry-Run Bucket Summary (Stage 1 — Read-Only)",
     "",
     "| Dry-Run Bucket / Metric | Entries | Action During Backfill |",
     "| --- | ---: | --- |",
@@ -2488,7 +2981,7 @@ export function renderPhase6RehearsalMarkdown(result) {
     `| Excluded: \`DRAFT\` / \`REVIEW\` | ${s.unsubmittedDraft} | Untouched (\`worker_id IS NULL\`) |`,
     `| Excluded: \`VOIDED\` / \`DELETED\` | ${s.deletedOrVoided} | Untouched (\`worker_id IS NULL\`) |`,
     "",
-    "## 4. Quarantined Review Holds Summary (PII-Masked)",
+    "## 5. Quarantined Review Holds Summary (PII-Masked)",
     "",
     "| Hold Reason | Status | Masked CCCD | Hash Ref | Source Episodes |",
     "| --- | --- | --- | --- | ---: |",
@@ -2499,7 +2992,7 @@ export function renderPhase6RehearsalMarkdown(result) {
         )
       : ["| *(none)* | - | - | - | 0 |"]),
     "",
-    "## 5. Operator Runbook — Executing Against an Isolated UAT Copy (T0 Approval Required)",
+    "## 6. Operator Runbook — Executing Against an Isolated UAT Copy (T0 Approval Required)",
     "",
     "When T0 prepares a dedicated **isolated UAT PostgreSQL copy** (never run rehearsal/rollback on live UAT/Prod):",
     "",
@@ -2507,17 +3000,29 @@ export function renderPhase6RehearsalMarkdown(result) {
     "# 1. Read-only Phase 1 Dry-Run first (strict REPEATABLE READ READ ONLY, zero mutations):",
     "node scripts/worker-identity-phase1-dry-run.mjs --database-url \"$ISOLATED_UAT_COPY_URL\" --markdown --out /tmp/phase1-dry-run-uat-copy.md",
     "",
-    "# 2. Full 5-stage rehearsal (Dry-Run -> BEFORE -> Run #1 -> Run #2 idempotency -> AFTER audit -> Safe Rollback -> Run #3 re-apply):",
-    "node scripts/worker-identity-phase6-rehearsal.mjs --database-url \"$ISOLATED_UAT_COPY_URL\" --confirm-isolated-copy --rehearse-all --markdown --out /tmp/phase6-rehearsal-uat-copy.md",
+    "# 2. Full 5-stage rehearsal with 100% actor, permission & reporting coverage (fails closed with exit 1 if any required group is skipped):",
+    "node scripts/worker-identity-phase6-rehearsal.mjs \\",
+    "  --database-url \"$ISOLATED_UAT_COPY_URL\" \\",
+    "  --confirm-isolated-copy \\",
+    "  --rehearse-all \\",
+    "  --admin-app-user-id \"$UAT_ADMIN_APP_USER_ID\" \\",
+    "  --non-admin-app-user-id \"$UAT_NON_ADMIN_APP_USER_ID\" \\",
+    "  --partner-app-user-id \"$UAT_PARTNER_APP_USER_ID\" \\",
+    "  --periods \"2026-10,2026-11,2026-12\" \\",
+    "  --markdown --out /tmp/phase6-rehearsal-uat-copy.md",
+    "#   Notes: auth_subject is auto-resolved from public.direct_entry_app_users (override via --*-auth-user-id if needed).",
+    "#   Use --auto-periods to derive all YYYY-MM months present in direct_entries.first_work_date, --config <json> to load flags from JSON,",
+    "#   --skip-partner-check ONLY if target has 0 partner accounts, or --allow-partial to allow exit 0 on PARTIAL_INCOMPLETE (allPassed stays false).",
     "",
-    "# 3. Apply-only (single idempotent production/UAT backfill apply after dry-run sign-off):",
-    "node scripts/worker-identity-phase6-rehearsal.mjs --database-url \"$TARGET_DB_URL\" --confirm-isolated-copy --apply --run-label \"uat-backfill-$(date +%Y%m%d)\" --json",
+    "# 3. Apply-only (single idempotent production/UAT backfill apply after dry-run & rehearsal sign-off):",
+    "node scripts/worker-identity-phase6-rehearsal.mjs --database-url \"$TARGET_DB_URL\" --confirm-isolated-copy --apply --admin-app-user-id \"$UAT_ADMIN_APP_USER_ID\" --run-label \"uat-backfill-$(date +%Y%m%d)\" --json",
     "",
     "# 4. Emergency rollback of a specific run_id (fails closed if any post-apply live edits occurred on backfilled profiles):",
     "node scripts/worker-identity-phase6-rehearsal.mjs --database-url \"$TARGET_DB_URL\" --confirm-isolated-copy --rollback-run \"<RUN_UUID>\" --json",
     "```",
     "",
     "### Operational Caveats for T0",
+    "- **Fail-Closed Coverage Gate:** External-copy rehearsals exit `1` with `verdict: PARTIAL_INCOMPLETE` and `allPassed: false` whenever `--admin-app-user-id`, `--non-admin-app-user-id`, `--partner-app-user-id` (unless `--skip-partner-check`), or `--periods` / `--auto-periods` are omitted.",
     "- **Trigger Lock Window:** Linking historical `direct_entries.worker_id` temporarily disables `worker_identity_direct_entry_transfer_trg` inside the single apply transaction (requiring table-owner role such as `postgres` and taking a brief `ACCESS EXCLUSIVE` lock on `public.direct_entries`) so existing multi-active clusters (`multiActiveOnClusters`) are NOT retroactively flipped from `CONFIRMED` to `PENDING` and PMs are NOT spammed. Schedule apply during a short maintenance window.",
     "- **Rollback Safety Barrier:** `rollbackWorkerIdentityBackfill` fails closed if any backfilled `worker_profiles` row has `version > 1`, was merged, gained external episodes, or triggered transfer notifications after apply; it also leaves `worker_code_counters` monotonic if concurrent `NLD-` allocations occurred after the run.",
     "",
@@ -2526,34 +3031,131 @@ export function renderPhase6RehearsalMarkdown(result) {
   return lines.join("\n");
 }
 
-function parseCliArgs(argv) {
-  const opts = {
-    ephemeral: false,
-    databaseUrl: process.env.DATABASE_URL ?? null,
-    confirmIsolatedCopy: false,
-    mode: "rehearse-all", // rehearse-all | apply | rollback-run
-    rollbackRunId: null,
-    runLabel: "phase6-operator-backfill",
-    format: "markdown",
-    outFile: null,
+function loadConfigJson(configPath) {
+  const raw = readFileSync(configPath, "utf8");
+  const parsed = JSON.parse(raw);
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error(`Invalid --config JSON in ${configPath}: expected a JSON object.`);
+  }
+  return {
+    adminAppUserId: parsed.adminAppUserId ?? parsed.admin_app_user_id ?? undefined,
+    adminAuthUserId: parsed.adminAuthUserId ?? parsed.admin_auth_user_id ?? undefined,
+    nonAdminAppUserId: parsed.nonAdminAppUserId ?? parsed.non_admin_app_user_id ?? undefined,
+    nonAdminAuthUserId: parsed.nonAdminAuthUserId ?? parsed.non_admin_auth_user_id ?? undefined,
+    partnerAppUserId: parsed.partnerAppUserId ?? parsed.partner_app_user_id ?? undefined,
+    partnerAuthUserId: parsed.partnerAuthUserId ?? parsed.partner_auth_user_id ?? undefined,
+    periods: parsed.periods ?? undefined,
+    autoPeriods: parsed.autoPeriods ?? parsed.auto_periods ?? undefined,
+    skipPartnerCheck: parsed.skipPartnerCheck ?? parsed.skip_partner_check ?? undefined,
+    allowPartial: parsed.allowPartial ?? parsed.allow_partial ?? undefined,
+    runLabel: parsed.runLabel ?? parsed.run_label ?? undefined,
+  };
+}
+
+export function parseCliArgs(argv) {
+  const cli = {};
+  const takeValue = (flag, inlineVal, idx) => {
+    const val = inlineVal !== undefined ? inlineVal : argv[idx + 1];
+    if (val === undefined || val === "" || (inlineVal === undefined && val.startsWith("--"))) {
+      throw new Error(`Missing value for CLI argument: ${flag}`);
+    }
+    return { val, advance: inlineVal === undefined ? 1 : 0 };
   };
 
   for (let i = 0; i < argv.length; i += 1) {
-    const arg = argv[i];
-    if (arg === "--ephemeral") opts.ephemeral = true;
-    else if (arg === "--database-url") opts.databaseUrl = argv[++i] ?? null;
-    else if (arg === "--confirm-isolated-copy") opts.confirmIsolatedCopy = true;
-    else if (arg === "--rehearse-all") opts.mode = "rehearse-all";
-    else if (arg === "--apply") opts.mode = "apply";
-    else if (arg === "--rollback-run") {
-      opts.mode = "rollback-run";
-      opts.rollbackRunId = argv[++i] ?? null;
-    } else if (arg === "--run-label") opts.runLabel = argv[++i] ?? opts.runLabel;
-    else if (arg === "--json") opts.format = "json";
-    else if (arg === "--markdown") opts.format = "markdown";
-    else if (arg === "--out") opts.outFile = argv[++i] ?? null;
-    else throw new Error(`Unknown CLI argument: ${arg}`);
+    const token = argv[i];
+    const eqIdx = token.startsWith("--") ? token.indexOf("=") : -1;
+    const flag = eqIdx > 0 ? token.slice(0, eqIdx) : token;
+    const inlineVal = eqIdx > 0 ? token.slice(eqIdx + 1) : undefined;
+
+    if (flag === "--ephemeral") cli.ephemeral = true;
+    else if (flag === "--confirm-isolated-copy") cli.confirmIsolatedCopy = true;
+    else if (flag === "--rehearse-all") cli.mode = "rehearse-all";
+    else if (flag === "--apply") cli.mode = "apply";
+    else if (flag === "--json") cli.format = "json";
+    else if (flag === "--markdown") cli.format = "markdown";
+    else if (flag === "--auto-periods") cli.autoPeriods = true;
+    else if (flag === "--skip-partner-check") cli.skipPartnerCheck = true;
+    else if (flag === "--allow-partial") cli.allowPartial = true;
+    else {
+      const valueMap = {
+        "--database-url": "databaseUrl",
+        "--rollback-run": "rollbackRunId",
+        "--run-label": "runLabel",
+        "--out": "outFile",
+        "--config": "configPath",
+        "--admin-app-user-id": "adminAppUserId",
+        "--admin-auth-user-id": "adminAuthUserId",
+        "--non-admin-app-user-id": "nonAdminAppUserId",
+        "--non-admin-auth-user-id": "nonAdminAuthUserId",
+        "--partner-app-user-id": "partnerAppUserId",
+        "--partner-auth-user-id": "partnerAuthUserId",
+        "--periods": "periods",
+      };
+      const targetKey = valueMap[flag];
+      if (!targetKey) {
+        throw new Error(`Unknown CLI argument: ${token}`);
+      }
+      const { val, advance } = takeValue(flag, inlineVal, i);
+      i += advance;
+      cli[targetKey] = val;
+      if (flag === "--rollback-run") cli.mode = "rollback-run";
+    }
   }
+
+  const cfg = cli.configPath ? loadConfigJson(cli.configPath) : {};
+  const pick = (key, fallback = null) => (cli[key] !== undefined ? cli[key] : cfg[key] !== undefined ? cfg[key] : fallback);
+
+  const opts = {
+    ephemeral: Boolean(cli.ephemeral),
+    databaseUrl: cli.databaseUrl ?? process.env.DATABASE_URL ?? null,
+    confirmIsolatedCopy: Boolean(cli.confirmIsolatedCopy),
+    mode: cli.mode ?? "rehearse-all", // rehearse-all | apply | rollback-run
+    rollbackRunId: cli.rollbackRunId ?? null,
+    runLabel: pick("runLabel", "phase6-operator-backfill"),
+    format: cli.format ?? "markdown",
+    outFile: cli.outFile ?? null,
+    configPath: cli.configPath ?? null,
+    adminAppUserId: pick("adminAppUserId", null),
+    adminAuthUserId: pick("adminAuthUserId", null),
+    nonAdminAppUserId: pick("nonAdminAppUserId", null),
+    nonAdminAuthUserId: pick("nonAdminAuthUserId", null),
+    partnerAppUserId: pick("partnerAppUserId", null),
+    partnerAuthUserId: pick("partnerAuthUserId", null),
+    periods: pick("periods", null),
+    autoPeriods: Boolean(pick("autoPeriods", false)),
+    skipPartnerCheck: Boolean(pick("skipPartnerCheck", false)),
+    allowPartial: Boolean(pick("allowPartial", false)),
+  };
+
+  // Validate formats and flag combinations upfront before opening any DB connection
+  for (const [key, flag] of [
+    ["adminAppUserId", "--admin-app-user-id"],
+    ["adminAuthUserId", "--admin-auth-user-id"],
+    ["nonAdminAppUserId", "--non-admin-app-user-id"],
+    ["nonAdminAuthUserId", "--non-admin-auth-user-id"],
+    ["partnerAppUserId", "--partner-app-user-id"],
+    ["partnerAuthUserId", "--partner-auth-user-id"],
+    ["rollbackRunId", "--rollback-run"],
+  ]) {
+    if (opts[key] !== null) opts[key] = assertUuid(opts[key], flag);
+  }
+  if (opts.adminAuthUserId && !opts.adminAppUserId) {
+    throw new Error("--admin-auth-user-id requires --admin-app-user-id.");
+  }
+  if (opts.nonAdminAuthUserId && !opts.nonAdminAppUserId) {
+    throw new Error("--non-admin-auth-user-id requires --non-admin-app-user-id.");
+  }
+  if (opts.partnerAuthUserId && !opts.partnerAppUserId) {
+    throw new Error("--partner-auth-user-id requires --partner-app-user-id.");
+  }
+  if (opts.skipPartnerCheck && (opts.partnerAppUserId || opts.partnerAuthUserId)) {
+    throw new Error("Cannot combine --skip-partner-check with --partner-app-user-id / --partner-auth-user-id.");
+  }
+  if (opts.periods !== null) {
+    opts.periods = parsePeriodKeys(opts.periods);
+  }
+
   return opts;
 }
 
@@ -2573,15 +3175,62 @@ async function main() {
 
   let output;
   if (opts.mode === "rehearse-all") {
-    const result = await runPhase6Rehearsal({
-      ephemeral: opts.ephemeral,
-      databaseUrl: opts.databaseUrl,
-    });
+    let result;
+    if (opts.ephemeral) {
+      result = await runPhase6Rehearsal({
+        ephemeral: true,
+        periods: opts.periods,
+        skipPartnerCheck: opts.skipPartnerCheck,
+      });
+    } else {
+      const client = new Client({
+        connectionString: opts.databaseUrl,
+        ssl: resolveSslForUrl(opts.databaseUrl),
+        application_name: "worker_identity_phase6_rehearsal",
+      });
+      await client.connect();
+      try {
+        const actors = await resolveRehearsalActors(client, opts);
+        const periods = await resolveRehearsalPeriods(client, {
+          periods: opts.periods,
+          autoPeriods: opts.autoPeriods,
+        });
+        result = await runPhase6Rehearsal({
+          ephemeral: false,
+          client,
+          actors,
+          periods,
+          skipPartnerCheck: opts.skipPartnerCheck,
+        });
+      } finally {
+        await client.end().catch(() => {});
+      }
+    }
+
     output =
       opts.format === "json" ? JSON.stringify(result, null, 2) : renderPhase6RehearsalMarkdown(result);
-    if (!result.allPassed) {
-      process.stderr.write("Phase 6.1 rehearsal reported audit failures.\n");
+
+    if (!result.executedChecksPassed) {
+      const skipSuffix =
+        result.skippedGroups.length > 0 ? `, skippedGroups=[${result.skippedGroups.join(", ")}]` : "";
+      process.stderr.write(
+        `Phase 6.1 rehearsal FAILED (verdict=${result.verdict}, failedGroups=[${result.failedGroups.join(", ")}]${skipSuffix}).\n`,
+      );
       process.exitCode = 1;
+    } else if (!result.fullCoverage) {
+      const skipDetail = result.skippedGroups
+        .map((g) => `${g} (missing: ${result.coverage[g].missingInputs.join(", ")})`)
+        .join("; ");
+      if (opts.allowPartial) {
+        process.stderr.write(
+          `Phase 6.1 rehearsal PARTIAL_INCOMPLETE (exit 0 permitted via --allow-partial; allPassed=false). Skipped groups: ${skipDetail}\n`,
+        );
+      } else {
+        process.stderr.write(
+          `Phase 6.1 rehearsal INCOMPLETE (verdict=${result.verdict}, allPassed=false). Skipped required groups: ${skipDetail}\n`,
+        );
+        process.exitCode = 1;
+      }
     }
   } else {
     const client = new Client({
@@ -2591,9 +3240,16 @@ async function main() {
     });
     await client.connect();
     try {
+      const admin =
+        opts.mode === "apply" && opts.adminAppUserId
+          ? await resolveActorRecord(client, "admin", opts.adminAppUserId, opts.adminAuthUserId)
+          : null;
       const payload =
         opts.mode === "apply"
-          ? await applyWorkerIdentityBackfill(client, { runLabel: opts.runLabel })
+          ? await applyWorkerIdentityBackfill(client, {
+              runLabel: opts.runLabel,
+              actorUserId: admin?.app ?? null,
+            })
           : await rollbackWorkerIdentityBackfill(client, opts.rollbackRunId);
       output = JSON.stringify(payload, null, 2);
     } finally {

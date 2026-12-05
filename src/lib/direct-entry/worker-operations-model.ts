@@ -725,6 +725,20 @@ export function failLoad<T>(
   return { ...page, state, message };
 }
 
+const CCCD_LIKE_SEARCH_RE = /^[0-9][0-9\s.-]*[0-9]$/;
+
+/**
+ * Detects raw/spaced/dashed/dotted 9-12 digit CCCD/CMND inputs so GET /workers URLs
+ * never carry raw national IDs. Excludes NLD-/hrp- codes and short numeric fragments.
+ */
+export function isCccdLikeSearchQuery(raw: string | undefined | null): boolean {
+  if (typeof raw !== "string") return false;
+  const trimmed = raw.trim();
+  if (!CCCD_LIKE_SEARCH_RE.test(trimmed)) return false;
+  const digits = trimmed.replace(/[\s.-]+/g, "");
+  return digits.length >= 9 && digits.length <= 12;
+}
+
 export function workersQuery(input: {
   scope: WorkerDirectoryScope;
   search?: string;
@@ -741,7 +755,10 @@ export function workersQuery(input: {
 }): string {
   let query = "?scope=" + input.scope + "&page_size=" + String(WORKER_PAGE_SIZE);
   if (input.status !== "") query += "&employment_status=" + encodeURIComponent(input.status);
-  if (input.search?.trim()) query += "&search=" + encodeURIComponent(input.search.trim());
+  const trimmedSearch = input.search?.trim() ?? "";
+  if (trimmedSearch !== "" && !isCccdLikeSearchQuery(trimmedSearch)) {
+    query += "&search=" + encodeURIComponent(trimmedSearch);
+  }
   if (input.projectId) query += "&project_id=" + encodeURIComponent(input.projectId);
   if (input.recruiterId) query += "&recruiter_id=" + encodeURIComponent(input.recruiterId);
   if (input.firstWorkDateFrom?.trim()) {

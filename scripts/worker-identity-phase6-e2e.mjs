@@ -768,6 +768,7 @@ async function launchBrowser(tmpDir) {
     }
 
     let fetchHandler = null;
+    const networkRequests = [];
     const unsub = cdp.onEvent((msg) => {
       if (msg.sessionId !== sessionId) return;
       if (msg.method === "Runtime.exceptionThrown") {
@@ -784,6 +785,15 @@ async function launchBrowser(tmpDir) {
           .join(" ");
         if (telemetry.allowExpectedErrorDepth === 0) {
           telemetry.consoleErrors.push(argsText);
+        }
+      } else if (msg.method === "Network.requestWillBeSent") {
+        const req = msg.params?.request;
+        if (req?.url) {
+          networkRequests.push({
+            method: req.method ?? "GET",
+            url: req.url,
+            postData: typeof req.postData === "string" ? req.postData : null,
+          });
         }
       } else if (msg.method === "Network.responseReceived") {
         const status = msg.params?.response?.status ?? 0;
@@ -861,6 +871,12 @@ async function launchBrowser(tmpDir) {
       },
       async url() {
         return evaluate(() => location.href);
+      },
+      clearNetworkRequests() {
+        networkRequests.length = 0;
+      },
+      getNetworkRequests() {
+        return networkRequests.slice();
       },
       async waitForSelector(selector, timeoutMs = 15_000) {
         await waitFor((sel) => Boolean(document.querySelector(sel)), selector, {
@@ -1842,10 +1858,10 @@ async function main() {
       cccd: "001610000777",
       displayName: "Ngô Song Song ABC Hold P6",
     });
-    await seedAttachProject({ actor: OPS_ADMIN, workerId: wHoldAbc.workerId, projectId: PRJ_A, firstWorkDate: YESTERDAY_VN, recruiterId: REC_PM_A });
-    await seedAttachProject({ actor: OPS_ADMIN, workerId: wHoldAbc.workerId, projectId: PRJ_B, firstWorkDate: TODAY_VN, recruiterId: REC_PM_B });
+    const epHoldA = await seedAttachProject({ actor: OPS_ADMIN, workerId: wHoldAbc.workerId, projectId: PRJ_A, firstWorkDate: YESTERDAY_VN, recruiterId: REC_PM_A });
+    const epHoldB = await seedAttachProject({ actor: OPS_ADMIN, workerId: wHoldAbc.workerId, projectId: PRJ_B, firstWorkDate: TODAY_VN, recruiterId: REC_PM_B });
     const epHoldC = await seedAttachProject({ actor: OPS_ADMIN, workerId: wHoldAbc.workerId, projectId: PRJ_C, firstWorkDate: TODAY_VN, recruiterId: REC_PM_C });
-    assert.ok(epHoldC.reconciliation_hold_id, "A/B/C seed must open AMBIGUOUS_MULTI_SOURCE_TRANSFER hold");
+    assert.ok(epHoldA.entry_id && epHoldB.entry_id && epHoldC.reconciliation_hold_id, "A/B/C seed must open AMBIGUOUS_MULTI_SOURCE_TRANSFER hold");
 
     const invalidQrImagePath = path.join(tmpDir, "invalid-qr.png");
     await writeFile(invalidQrImagePath, BLANK_PNG);
@@ -2832,28 +2848,180 @@ async function main() {
       return "voided B stays +0 (vendor hires=2)";
     });
 
-    await recordCase("EXTRA-ABC-HOLD", "A/B/C ambiguous transfer hold visible & resolvable in <WorkerReviewHoldsPanel />", async () => {
+    await recordCase("EXTRA-ABC-HOLD", "A/B/C hold: CONFIRMED_TARGET blocked while ON, KEPT_PENDING stays OPEN, ASSIGN_SOURCE -> PM A notified -> offboard A confirms C (+1 hire)", async () => {
+      const prjCHiresFrom = (ovRes) =>
+        ovRes.json.data.breakdowns.by_project.find((p) => p.project_id === PRJ_C)?.count ?? 0;
+
       await adminPage.goto(`${nextServer.baseUrl}/direct-entry/workers?tab=review-holds`);
       await adminPage.waitForSelector('[data-testid="worker-review-holds-panel"]');
       const holdItemSel = `[data-testid="worker-review-hold-item-${epHoldC.reconciliation_hold_id}"]`;
       await adminPage.waitForSelector(holdItemSel);
       await adminPage.click(`[data-testid="worker-review-hold-resolve-btn-${epHoldC.reconciliation_hold_id}"]`);
       await adminPage.waitForSelector('[data-testid="worker-review-hold-resolve-dialog"]');
-      await adminPage.selectOption('[data-testid="worker-review-hold-resolution-select"]', "CONFIRMED_TARGET");
-      await adminPage.fill('[data-testid="worker-review-hold-note"]', "Đã xác nhận đối chiếu đa nguồn A/B/C");
+
+      // 1) Assert "Xác nhận tiếp nhận" option is disabled while A & B are ON + direct POST returns 409 REVIEW_HOLD_SOURCE_STILL_ACTIVE
+      const confirmDisabledState = await adminPage.evaluate(() => {
+        const opt = document.querySelector(
+          '[data-testid="worker-review-hold-resolution-select"] option[value="CONFIRMED_TARGET"]',
+        );
+        const hint = document.querySelector('[data-testid="worker-review-hold-confirm-disabled-hint"]');
+        return {
+          exists: Boolean(opt),
+          disabled: Boolean(opt?.disabled),
+          label: opt?.textContent?.trim() ?? "",
+          hintText: hint?.textContent?.trim() ?? "",
+        };
+      });
+      assert.equal(confirmDisabledState.exists, true, "CONFIRMED_TARGET option must exist");
+      assert.equal(confirmDisabledState.disabled, true, "CONFIRMED_TARGET option must be disabled while A & B are ON");
+      assert.equal(confirmDisabledState.label, "Xác nhận tiếp nhận");
+      assert.ok(confirmDisabledState.hintText.includes("Còn đợt nguồn đang ON"), `Unexpected disabled hint: ${confirmDisabledState.hintText}`);
+
+      const directEarlyConfirm = await adminPage.browserFetchJson(
+        `/api/direct-entry/worker-profiles/review-holds/${epHoldC.reconciliation_hold_id}/resolve`,
+        {
+          method: "POST",
+          body: {
+            resolution: "CONFIRMED_TARGET",
+            confirm_target_entry: true,
+            note: "Thử xác nhận khi nguồn A/B còn ON",
+          },
+        },
+      );
+      assert.equal(directEarlyConfirm.status, 409, `Expected 409 on early CONFIRMED_TARGET, got ${directEarlyConfirm.status}`);
+      assert.equal(directEarlyConfirm.json?.code, "REVIEW_HOLD_SOURCE_STILL_ACTIVE");
+
+      // 2) Select KEPT_PENDING ("Giữ chờ xác nhận") with note -> hold remains OPEN with saved note
+      const keptNote = "Chờ xác minh đợt nguồn A/B trước khi gắn";
+      await adminPage.selectOption('[data-testid="worker-review-hold-resolution-select"]', "KEPT_PENDING");
+      assert.equal(
+        (await adminPage.textContent('[data-testid="worker-review-hold-submit"]')).trim(),
+        "Giữ chờ xác nhận",
+      );
+      await adminPage.fill('[data-testid="worker-review-hold-note"]', keptNote);
+      await adminPage.click('[data-testid="worker-review-hold-submit"]');
+      await adminPage.waitFor(
+        () => !document.querySelector('[data-testid="worker-review-hold-resolve-dialog"]'),
+        undefined,
+        { label: "resolve dialog closed after KEPT_PENDING" },
+      );
+      await adminPage.waitForSelector(holdItemSel);
+      const openNoteSel = `[data-testid="worker-review-hold-open-note-${epHoldC.reconciliation_hold_id}"]`;
+      await adminPage.waitForText(keptNote, openNoteSel);
+
+      // 3) Reopen dialog, select source A & click "Gắn đợt nguồn" (ASSIGN_SOURCE)
+      const ovBefore = await adminPage.browserFetchJson(
+        `/api/reporting/overview?from=${CUR_MONTH_START}&to=${CUR_MONTH_END}&provider=all`,
+      );
+      assert.equal(ovBefore.status, 200);
+      const hiresCBefore = prjCHiresFrom(ovBefore);
+
+      await adminPage.click(`[data-testid="worker-review-hold-resolve-btn-${epHoldC.reconciliation_hold_id}"]`);
+      await adminPage.waitForSelector('[data-testid="worker-review-hold-resolve-dialog"]');
+      await adminPage.selectOption('[data-testid="worker-review-hold-resolution-select"]', "ASSIGN_SOURCE");
+      await adminPage.selectOption('[data-testid="worker-review-hold-source-select"]', epHoldA.entry_id);
+      assert.equal(
+        (await adminPage.textContent('[data-testid="worker-review-hold-submit"]')).trim(),
+        "Gắn đợt nguồn",
+      );
+      await adminPage.fill('[data-testid="worker-review-hold-note"]', "Gắn nguồn Dự Án P6 A để PM A cho nghỉ");
       await adminPage.click('[data-testid="worker-review-hold-submit"]');
       await adminPage.waitFor(
         (sel) => !document.querySelector(sel),
         holdItemSel,
-        { label: "resolved hold removed from OPEN list" },
+        { label: "assigned hold removed from OPEN list" },
       );
       await adminPage.selectOption('[data-testid="worker-review-holds-status-filter"]', "RESOLVED");
       await adminPage.waitForSelector(holdItemSel);
       await snap(adminPage, "07-desktop-review-holds-resolved.png");
 
-      const stC = await readEntryState(epHoldC.entry_id);
-      assert.equal(stC.intake_confirmation_status, "CONFIRMED");
-      return `hold=${epHoldC.reconciliation_hold_id} RESOLVED, entryC=CONFIRMED`;
+      // C stays PENDING (+0 hire) linked to A, and PM of A is notified
+      const stCMid = await readEntryState(epHoldC.entry_id);
+      assert.equal(stCMid.intake_confirmation_status, "PENDING", "C must stay PENDING while assigned source A is ON");
+      assert.equal(stCMid.transfer_source_entry_id, epHoldA.entry_id, "C must be linked to assigned source A");
+
+      const ovMid = await adminPage.browserFetchJson(
+        `/api/reporting/overview?from=${CUR_MONTH_START}&to=${CUR_MONTH_END}&provider=all`,
+      );
+      assert.equal(ovMid.status, 200);
+      assertAndroidOverviewInvariants(ovMid.json.data, "extra_abc_assign_source");
+      assert.equal(prjCHiresFrom(ovMid), hiresCBefore, "C must contribute +0 hire before source A offboards");
+
+      const pmANotifs = await pmAPage.browserFetchJson(
+        "/api/direct-entry/worker-profiles/notifications?include_resolved=false&limit=50",
+      );
+      assert.equal(pmANotifs.status, 200);
+      const assignedAlert = (pmANotifs.json?.items ?? []).find(
+        (item) => item.source_entry_id === epHoldA.entry_id && item.target_entry_id === epHoldC.entry_id,
+      );
+      assert.ok(assignedAlert, "PM of A must receive active transfer notification for assigned target C");
+
+      // Offboard A -> C auto-confirms (CONFIRMED, +1 hire)
+      const stABefore = await readEntryState(epHoldA.entry_id);
+      const offA = await pmAPage.browserFetchJson(`/api/direct-entry/entries/${epHoldA.entry_id}/privileged-edit`, {
+        method: "POST",
+        headers: { "idempotency-key": nextKey("abc_off_a") },
+        body: {
+          expected_entry_version: stABefore.version,
+          patch: { employment_status: { status: "OFF", effective_date: TODAY_VN, leave_reason: "PM A cho nghỉ sau khi gắn nguồn ABC" } },
+          reason: "PM A offboard assigned source A",
+        },
+      });
+      assert.equal(offA.status, 200, `PM A offboard of epHoldA failed: ${JSON.stringify(offA)}`);
+
+      const stCFinal = await readEntryState(epHoldC.entry_id);
+      assert.equal(stCFinal.intake_confirmation_status, "CONFIRMED", "C must auto-confirm once assigned source A goes OFF");
+
+      const ovAfter = await adminPage.browserFetchJson(
+        `/api/reporting/overview?from=${CUR_MONTH_START}&to=${CUR_MONTH_END}&provider=all`,
+      );
+      assert.equal(ovAfter.status, 200);
+      assertAndroidOverviewInvariants(ovAfter.json.data, "extra_abc_after_off_a");
+      assert.equal(prjCHiresFrom(ovAfter), hiresCBefore + 1, "C must credit +1 hire once source A offboards");
+
+      return `earlyConfirm=409(REVIEW_HOLD_SOURCE_STILL_ACTIVE), KEPT_PENDING=OPEN+note, ASSIGN_SOURCE=A(PM_A notified, C=PENDING +0), offboardA->C=CONFIRMED(PRJ_C hires ${hiresCBefore}->${hiresCBefore + 1})`;
+    });
+
+    await recordCase("EXTRA-CCCD-OUTSIDE-URL", "Main /direct-entry/workers search resolves 12-digit CCCD via POST JSON + worker_id (0 raw CCCD in GET URLs)", async () => {
+      await adminPage.goto(`${nextServer.baseUrl}/direct-entry/workers?scope=all`);
+      await adminPage.waitForText("Tổng số NLĐ:", '[data-testid="worker-filter-summary"]');
+      adminPage.clearNetworkRequests();
+
+      const mainSearchSel = 'input[type="search"]:not([data-testid="root-profile-search-input"])';
+      await adminPage.fill(mainSearchSel, LEAD_ZERO_CCCD);
+      await adminPage.waitForText(wLead.workerCode, '[data-testid="worker-cccd-search-match"]');
+      await adminPage.waitForText("Tổng số NLĐ:", '[data-testid="worker-filter-summary"]');
+      await adminPage.waitForText(wLead.workerCode, "table");
+
+      const reqs = adminPage.getNetworkRequests();
+      const workerGets = reqs.filter((r) => r.method === "GET" && r.url.includes("/api/direct-entry/workers"));
+      const leakedGets = workerGets.filter((r) => {
+        let decoded = r.url;
+        try {
+          decoded = decodeURIComponent(r.url);
+        } catch {
+          // keep raw URL
+        }
+        return r.url.includes(LEAD_ZERO_CCCD) || decoded.includes(LEAD_ZERO_CCCD);
+      });
+      assert.deepEqual(leakedGets, [], `Raw 12-digit CCCD leaked into GET /api/direct-entry/workers URL(s): ${JSON.stringify(leakedGets)}`);
+
+      const postSearches = reqs.filter(
+        (r) =>
+          r.method === "POST" &&
+          r.url.includes("/api/direct-entry/worker-profiles/search") &&
+          typeof r.postData === "string" &&
+          r.postData.includes(LEAD_ZERO_CCCD),
+      );
+      assert.ok(postSearches.length >= 1, "Expected POST /api/direct-entry/worker-profiles/search carrying CCCD in JSON body");
+
+      const workerIdGets = workerGets.filter((r) => r.url.includes(`worker_id=${wLead.workerId}`));
+      assert.ok(workerIdGets.length >= 1, `Expected GET /api/direct-entry/workers?...&worker_id=${wLead.workerId}`);
+
+      const currentUrl = await adminPage.url();
+      assert.equal(currentUrl.includes(LEAD_ZERO_CCCD), false, `Browser address bar must not contain raw CCCD: ${currentUrl}`);
+
+      return `POST search=${postSearches.length}, GET worker_id=${workerIdGets.length}, leakedGETs=0, displayed=${wLead.workerCode}`;
     });
 
     await recordCase("EXTRA-SELF-WITHDRAW", "Rút trùng button on same-project duplicate row voids entry cleanly", async () => {

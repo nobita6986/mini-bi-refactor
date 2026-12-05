@@ -26,6 +26,7 @@ export const WORKER_REVIEW_HOLD_STATUS_FILTERS = ["OPEN", "RESOLVED", "ALL"] as 
 export type WorkerReviewHoldStatusFilter = (typeof WORKER_REVIEW_HOLD_STATUS_FILTERS)[number];
 
 export const WORKER_REVIEW_HOLD_RESOLUTIONS = [
+  "ASSIGN_SOURCE",
   "RESOLVED",
   "CONFIRMED_TARGET",
   "KEPT_PENDING",
@@ -33,6 +34,16 @@ export const WORKER_REVIEW_HOLD_RESOLUTIONS = [
   "DISMISSED",
 ] as const;
 export type WorkerReviewHoldResolution = (typeof WORKER_REVIEW_HOLD_RESOLUTIONS)[number];
+
+export type WorkerReviewHoldSourceEntry = {
+  entry_id: string;
+  employee_code: string | null;
+  project_id: string | null;
+  project_name: string | null;
+  first_work_date: string | null;
+  latest_status: string | null;
+  voided: boolean;
+};
 
 export type WorkerReviewHoldItem = {
   hold_id: string;
@@ -50,6 +61,9 @@ export type WorkerReviewHoldItem = {
   target_project_name: string | null;
   target_intake_confirmation_status: WorkerIntakeConfirmationStatus | null;
   source_entry_ids: string[];
+  source_entries: WorkerReviewHoldSourceEntry[];
+  active_cross_project_on_count: number;
+  can_confirm_target_now: boolean;
   source_reconciliation_ids: string[];
   resolved_worker_id: string | null;
   resolved_by_user_id: string | null;
@@ -72,6 +86,9 @@ export type WorkerReviewHoldResolveResult = {
   target_entry_confirmed: boolean;
   target_intake_confirmation_status: WorkerIntakeConfirmationStatus | null;
   target_intake_confirmed_at: string | null;
+  assigned_source_entry_id: string | null;
+  source_current_status: string | null;
+  notifications_enqueued_count?: number;
 };
 
 const MAX_JSON_BODY_BYTES = 16 * 1024;
@@ -79,7 +96,12 @@ const DEFAULT_LIST_LIMIT = 50;
 const MAX_LIMIT = 100;
 const LIMIT_TEXT_RE = /^[1-9][0-9]{0,2}$/;
 const WORKER_CODE_RE = /^NLD-[0-9]{7,}$/;
-const RESOLVE_ALLOWED_KEYS = new Set(["resolution", "note", "confirm_target_entry"]);
+const RESOLVE_ALLOWED_KEYS = new Set([
+  "resolution",
+  "note",
+  "confirm_target_entry",
+  "source_entry_id",
+]);
 const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -198,8 +220,38 @@ async function resolveStaffActor(
   return { ok: true, app_user_id: actor.app_user_id };
 }
 
+function projectReviewHoldSourceEntries(raw: unknown): WorkerReviewHoldSourceEntry[] | null {
+  if (!Array.isArray(raw)) return null;
+  const out: WorkerReviewHoldSourceEntry[] = [];
+  for (const item of raw) {
+    if (
+      !isRecord(item) ||
+      !isUuid(item.entry_id) ||
+      !isNullableString(item.employee_code ?? null) ||
+      !isNullableString(item.project_id ?? null) ||
+      !isNullableString(item.project_name ?? null) ||
+      !isNullableString(item.first_work_date ?? null) ||
+      !isNullableString(item.latest_status ?? null) ||
+      typeof item.voided !== "boolean"
+    ) {
+      return null;
+    }
+    out.push({
+      entry_id: item.entry_id,
+      employee_code: (item.employee_code ?? null) as string | null,
+      project_id: (item.project_id ?? null) as string | null,
+      project_name: (item.project_name ?? null) as string | null,
+      first_work_date: (item.first_work_date ?? null) as string | null,
+      latest_status: (item.latest_status ?? null) as string | null,
+      voided: item.voided,
+    });
+  }
+  return out;
+}
+
 function projectReviewHoldItem(raw: unknown): WorkerReviewHoldItem | null {
   if (!isRecord(raw)) return null;
+  const sourceEntries = projectReviewHoldSourceEntries(raw.source_entries);
   if (
     !isUuid(raw.hold_id) ||
     (raw.hold_status !== "OPEN" && raw.hold_status !== "RESOLVED") ||
@@ -219,6 +271,11 @@ function projectReviewHoldItem(raw: unknown): WorkerReviewHoldItem | null {
     !isNullableString(raw.target_project_name ?? null) ||
     !isNullableConfirmationStatus(raw.target_intake_confirmation_status ?? null) ||
     !isUuidArray(raw.source_entry_ids) ||
+    sourceEntries === null ||
+    typeof raw.active_cross_project_on_count !== "number" ||
+    !Number.isSafeInteger(raw.active_cross_project_on_count) ||
+    raw.active_cross_project_on_count < 0 ||
+    typeof raw.can_confirm_target_now !== "boolean" ||
     !isUuidArray(raw.source_reconciliation_ids) ||
     !isNullableUuid(raw.resolved_worker_id ?? null) ||
     !isNullableUuid(raw.resolved_by_user_id ?? null) ||
@@ -247,6 +304,9 @@ function projectReviewHoldItem(raw: unknown): WorkerReviewHoldItem | null {
     target_intake_confirmation_status: (raw.target_intake_confirmation_status ??
       null) as WorkerIntakeConfirmationStatus | null,
     source_entry_ids: [...raw.source_entry_ids],
+    source_entries: sourceEntries,
+    active_cross_project_on_count: raw.active_cross_project_on_count,
+    can_confirm_target_now: raw.can_confirm_target_now,
     source_reconciliation_ids: [...raw.source_reconciliation_ids],
     resolved_worker_id: (raw.resolved_worker_id ?? null) as string | null,
     resolved_by_user_id: (raw.resolved_by_user_id ?? null) as string | null,
@@ -258,23 +318,43 @@ function projectReviewHoldItem(raw: unknown): WorkerReviewHoldItem | null {
   };
 }
 
-function projectResolveReviewHoldResult(raw: unknown): WorkerReviewHoldResolveResult | null {
+function projectResolveReviewHoldResult(
+  raw: unknown,
+  requestedResolution: WorkerReviewHoldResolution,
+): WorkerReviewHoldResolveResult | null {
   if (!isRecord(raw)) return null;
   if (Object.hasOwn(raw, "ok") && raw.ok !== true) return null;
+  const resolvedResolution =
+    raw.resolution === undefined && requestedResolution === "ASSIGN_SOURCE"
+      ? "ASSIGN_SOURCE"
+      : raw.resolution;
   if (
     !isUuid(raw.hold_id) ||
     (raw.hold_status !== "OPEN" && raw.hold_status !== "RESOLVED") ||
     typeof raw.hold_reason !== "string" ||
     raw.hold_reason.trim().length === 0 ||
-    typeof raw.resolution !== "string" ||
-    !(WORKER_REVIEW_HOLD_RESOLUTIONS as readonly string[]).includes(raw.resolution) ||
+    typeof resolvedResolution !== "string" ||
+    !(WORKER_REVIEW_HOLD_RESOLUTIONS as readonly string[]).includes(resolvedResolution) ||
     !isNullableString(raw.resolution_note ?? null) ||
     !isNullableUuid(raw.resolved_by_user_id ?? null) ||
     !isNullableString(raw.resolved_at ?? null) ||
     !isNullableUuid(raw.target_entry_id ?? null) ||
     typeof raw.target_entry_confirmed !== "boolean" ||
     !isNullableConfirmationStatus(raw.target_intake_confirmation_status ?? null) ||
-    !isNullableString(raw.target_intake_confirmed_at ?? null)
+    !isNullableString(raw.target_intake_confirmed_at ?? null) ||
+    !isNullableUuid(raw.assigned_source_entry_id ?? null) ||
+    !isNullableString(raw.source_current_status ?? null)
+  ) {
+    return null;
+  }
+  if (resolvedResolution === "ASSIGN_SOURCE" && !isUuid(raw.assigned_source_entry_id)) {
+    return null;
+  }
+  if (
+    raw.notifications_enqueued_count !== undefined &&
+    (typeof raw.notifications_enqueued_count !== "number" ||
+      !Number.isSafeInteger(raw.notifications_enqueued_count) ||
+      raw.notifications_enqueued_count < 0)
   ) {
     return null;
   }
@@ -282,7 +362,7 @@ function projectResolveReviewHoldResult(raw: unknown): WorkerReviewHoldResolveRe
     hold_id: raw.hold_id,
     hold_status: raw.hold_status,
     hold_reason: raw.hold_reason,
-    resolution: raw.resolution as WorkerReviewHoldResolution,
+    resolution: resolvedResolution as WorkerReviewHoldResolution,
     resolution_note: (raw.resolution_note ?? null) as string | null,
     resolved_by_user_id: (raw.resolved_by_user_id ?? null) as string | null,
     resolved_at: (raw.resolved_at ?? null) as string | null,
@@ -291,6 +371,11 @@ function projectResolveReviewHoldResult(raw: unknown): WorkerReviewHoldResolveRe
     target_intake_confirmation_status: (raw.target_intake_confirmation_status ??
       null) as WorkerIntakeConfirmationStatus | null,
     target_intake_confirmed_at: (raw.target_intake_confirmed_at ?? null) as string | null,
+    assigned_source_entry_id: (raw.assigned_source_entry_id ?? null) as string | null,
+    source_current_status: (raw.source_current_status ?? null) as string | null,
+    ...(raw.notifications_enqueued_count !== undefined
+      ? { notifications_enqueued_count: raw.notifications_enqueued_count }
+      : {}),
   };
 }
 
@@ -309,11 +394,16 @@ function classifyReviewHoldError(
   if (sqlstate === "PT409" || sqlstate === "40001") {
     if (
       message === "REVIEW_HOLD_ALREADY_RESOLVED" ||
-      message === "WORKER_REVIEW_HOLD_ALREADY_RESOLVED"
+      message === "WORKER_REVIEW_HOLD_ALREADY_RESOLVED" ||
+      message === "REVIEW_HOLD_SOURCE_STILL_ACTIVE" ||
+      message === "REVIEW_HOLD_TRANSFER_UNRESOLVED"
     ) {
       return { status: 409, code: message };
     }
     return { status: 409, code: "WORKER_REVIEW_HOLD_CONFLICT" };
+  }
+  if (sqlstate === "22023" && message === "REVIEW_HOLD_SOURCE_INVALID") {
+    return { status: 400, code: "WORKER_REVIEW_HOLD_SOURCE_INVALID" };
   }
   if (sqlstate === "22023" || sqlstate === "23514" || message === "REVIEW_HOLD_RESOLUTION_INVALID") {
     return { status: 400, code: invalidFallbackCode };
@@ -469,11 +559,32 @@ export async function postResolveWorkerReviewHold(
     confirmTargetEntry = body.value.confirm_target_entry;
   }
 
-  if (
-    ((resolution === "KEPT_PENDING" || resolution === "DISMISSED") && confirmTargetEntry) ||
-    (resolution === "CONFIRMED_TARGET" && !confirmTargetEntry)
-  ) {
-    return failJson("WORKER_REVIEW_HOLD_PAYLOAD_INVALID", 400);
+  let sourceEntryId: string | null = null;
+  if (body.value.source_entry_id !== undefined && body.value.source_entry_id !== null) {
+    if (typeof body.value.source_entry_id !== "string") {
+      return failJson("WORKER_REVIEW_HOLD_PAYLOAD_INVALID", 400);
+    }
+    const trimmedSource = body.value.source_entry_id.trim();
+    if (!isUuid(trimmedSource)) {
+      return failJson("WORKER_REVIEW_HOLD_PAYLOAD_INVALID", 400);
+    }
+    sourceEntryId = trimmedSource;
+  }
+
+  if (resolution === "ASSIGN_SOURCE") {
+    if (sourceEntryId === null || confirmTargetEntry) {
+      return failJson("WORKER_REVIEW_HOLD_PAYLOAD_INVALID", 400);
+    }
+  } else {
+    if (sourceEntryId !== null) {
+      return failJson("WORKER_REVIEW_HOLD_PAYLOAD_INVALID", 400);
+    }
+    if (
+      ((resolution === "KEPT_PENDING" || resolution === "DISMISSED") && confirmTargetEntry) ||
+      (resolution === "CONFIRMED_TARGET" && !confirmTargetEntry)
+    ) {
+      return failJson("WORKER_REVIEW_HOLD_PAYLOAD_INVALID", 400);
+    }
   }
 
   const actor = await resolveStaffActor("resolve", deps.resolveSession);
@@ -481,13 +592,21 @@ export async function postResolveWorkerReviewHold(
 
   try {
     const rpc = resolveRpc(deps.rpc);
-    const { data, error } = await rpc("worker_identity_resolve_review_hold", {
-      p_actor_app_user_id: actor.app_user_id,
-      p_hold_id: holdId,
-      p_resolution: resolution,
-      p_note: note,
-      p_confirm_target_entry: confirmTargetEntry,
-    });
+    const { data, error } =
+      resolution === "ASSIGN_SOURCE"
+        ? await rpc("worker_identity_assign_review_hold_source", {
+            p_actor_app_user_id: actor.app_user_id,
+            p_hold_id: holdId,
+            p_source_entry_id: sourceEntryId,
+            p_note: note,
+          })
+        : await rpc("worker_identity_resolve_review_hold", {
+            p_actor_app_user_id: actor.app_user_id,
+            p_hold_id: holdId,
+            p_resolution: resolution,
+            p_note: note,
+            p_confirm_target_entry: confirmTargetEntry,
+          });
     if (error) {
       const classified = classifyReviewHoldError(error, "WORKER_REVIEW_HOLD_PAYLOAD_INVALID");
       if (classified.status >= 500) {
@@ -498,7 +617,7 @@ export async function postResolveWorkerReviewHold(
       }
       return failJson(classified.code, classified.status);
     }
-    const projected = projectResolveReviewHoldResult(data);
+    const projected = projectResolveReviewHoldResult(data, resolution);
     if (!projected) {
       console.error("[direct-entry][worker-identity-review-holds] resolve RPC malformed projection");
       return failJson("WORKER_IDENTITY_SERVICE_UNAVAILABLE", 503);

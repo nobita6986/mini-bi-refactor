@@ -25,6 +25,7 @@ import {
   fallbackWorkerTab,
   hasActiveWorkerDirectoryFilters,
   initialWorkerTab,
+  isCccdLikeSearchQuery,
   isWorkerOperationsTab,
   parseChangeRequestPageResponse,
   parseSessionWorkerPermissionsResponse,
@@ -1734,6 +1735,51 @@ test("WP8C-1: canReviewChangeRequests and canViewGlobalChangeRequestHistory enfo
   assert.equal(
     canViewGlobalChangeRequestHistory(["change_review", "entry_admin"], [{ kind: "all" }], null),
     false,
+  );
+});
+
+test("PR87 Fix #3: isCccdLikeSearchQuery detects 9-12 digit CCCD/CMND inputs and workersQuery never leaks CCCD into GET URL", () => {
+  for (const cccdLike of [
+    "001234567890",
+    "  001234567890  ",
+    "001 234 567 890",
+    "001-234-567-890",
+    "001.234.567.890",
+    "012345678",
+    "012 345 678",
+    "0012345678",
+    "00123456789",
+    "000000000000",
+  ]) {
+    assert.equal(isCccdLikeSearchQuery(cccdLike), true, `expected true for ${cccdLike}`);
+    const query = workersQuery({ scope: "managed", search: cccdLike, status: "", cursor: null });
+    assert.equal(query.includes("search="), false, `workersQuery must omit search for ${cccdLike}: ${query}`);
+    assert.equal(query.includes(cccdLike.replace(/[\s.-]+/g, "")), false);
+  }
+
+  for (const nonCccd of [
+    null,
+    undefined,
+    "",
+    "   ",
+    "Nguyễn Văn A",
+    "NLD-0000123",
+    "NLD-0000001234",
+    "hrp-2026-000123",
+    "000021",
+    "2026-10-01",
+    "0012345678901",
+  ]) {
+    assert.equal(isCccdLikeSearchQuery(nonCccd), false, `expected false for ${String(nonCccd)}`);
+  }
+
+  assert.equal(
+    workersQuery({ scope: "managed", search: "NLD-0000123", status: "", cursor: null }),
+    "?scope=managed&page_size=25&search=NLD-0000123",
+  );
+  assert.equal(
+    workersQuery({ scope: "managed", search: "hrp-2026-000123", status: "", cursor: null }),
+    "?scope=managed&page_size=25&search=hrp-2026-000123",
   );
 });
 
