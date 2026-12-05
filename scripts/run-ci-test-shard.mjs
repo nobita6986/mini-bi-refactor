@@ -71,6 +71,7 @@ const POSTGRES_TEST_FILES = new Set([
   "scripts/reporting-overview-db.test.mjs",
   "scripts/finance-v2-ctv-periods-overdue-db.test.mjs",
   "scripts/finance-v2-period-close-concurrency.test.mjs",
+  "scripts/worker-identity-phase1-db.test.mjs",
 ]);
 // shortcut: weights come from the latest successful main CI run; refresh when shard times drift.
 const TEST_WEIGHTS = {
