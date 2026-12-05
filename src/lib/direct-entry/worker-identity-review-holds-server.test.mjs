@@ -1,0 +1,287 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+
+import {
+  getWorkerReviewHolds,
+  postResolveWorkerReviewHold,
+} from "./worker-identity-review-holds-server.ts";
+
+const AUTH_SUB = "91000000-0000-4000-8000-000000000001";
+const APP_USER_ID = "92000000-0000-4000-8000-000000000001";
+const HOLD_ID = "a2000000-0000-4000-8000-000000000001";
+const WORKER_ID = "a1000000-0000-4000-8000-000000000001";
+const SOURCE_ENTRY_ID = "b1000000-0000-4000-8000-000000000001";
+const TARGET_ENTRY_ID = "b1000000-0000-4000-8000-000000000002";
+
+const listRouteSource = readFileSync(
+  new URL("../../app/api/direct-entry/worker-profiles/review-holds/route.ts", import.meta.url),
+  "utf8",
+);
+const resolveRouteSource = readFileSync(
+  new URL("../../app/api/direct-entry/worker-profiles/review-holds/[holdId]/resolve/route.ts", import.meta.url),
+  "utf8",
+);
+
+function okSession(overrides = {}) {
+  return async () => ({
+    actor: {
+      ok: true,
+      actor: {
+        auth_subject: AUTH_SUB,
+        app_user_id: APP_USER_ID,
+        enabled: true,
+        ...overrides,
+      },
+    },
+    response_headers: {},
+  });
+}
+
+function makeHoldItem(overrides = {}) {
+  return {
+    hold_id: HOLD_ID,
+    hold_status: "OPEN",
+    hold_reason: "AMBIGUOUS_MULTI_SOURCE_TRANSFER",
+    national_id: "001095000123",
+    national_id_masked: "001******123",
+    cccd_ref: "CCCD#deadbeef",
+    worker_id: WORKER_ID,
+    worker_code: "NLD-0000001",
+    worker_display_name: "Nguyễn Văn An",
+    target_entry_id: TARGET_ENTRY_ID,
+    target_employee_code: "hrp-2026-000002",
+    target_project_id: "proj_b",
+    target_project_name: "Dự án B",
+    target_intake_confirmation_status: "PENDING",
+    source_entry_ids: [SOURCE_ENTRY_ID],
+    source_reconciliation_ids: [],
+    resolved_worker_id: null,
+    resolved_by_user_id: null,
+    resolved_by_display_name: null,
+    resolved_at: null,
+    resolution_note: null,
+    created_at: "2026-12-06T01:00:00Z",
+    updated_at: "2026-12-06T01:00:00Z",
+    ...overrides,
+  };
+}
+
+test("review-holds routes enforce Next.js 16 async params, server-only, nodejs, force-dynamic, and flag gate", () => {
+  assert.match(listRouteSource, /import "server-only";/);
+  assert.match(listRouteSource, /export const runtime = "nodejs";/);
+  assert.match(listRouteSource, /export const dynamic = "force-dynamic";/);
+  assert.match(listRouteSource, /DIRECT_ENTRY_API_ENABLED !== "true"/);
+  assert.match(listRouteSource, /export async function GET\(/);
+
+  assert.match(resolveRouteSource, /import "server-only";/);
+  assert.match(resolveRouteSource, /export const runtime = "nodejs";/);
+  assert.match(resolveRouteSource, /export const dynamic = "force-dynamic";/);
+  assert.match(resolveRouteSource, /DIRECT_ENTRY_API_ENABLED !== "true"/);
+  assert.match(resolveRouteSource, /Promise<\{ holdId: string \}>/);
+  assert.match(resolveRouteSource, /await context\.params/);
+});
+
+test("getWorkerReviewHolds validates gate, query params, staff auth, and projects review holds", async () => {
+  const calls = [];
+  const holdItem = makeHoldItem();
+  const rpc = async (name, args) => {
+    calls.push({ name, args });
+    return { data: { ok: true, items: [holdItem] }, error: null };
+  };
+
+  assert.equal(
+    (await getWorkerReviewHolds(new Request("https://bi.example/api/direct-entry/worker-profiles/review-holds"), undefined, {
+      resolveSession: okSession(),
+      rpc,
+    })).status,
+    404,
+  );
+
+  for (const badUrl of [
+    "https://bi.example/api/direct-entry/worker-profiles/review-holds?status=INVALID",
+    "https://bi.example/api/direct-entry/worker-profiles/review-holds?limit=0",
+    "https://bi.example/api/direct-entry/worker-profiles/review-holds?limit=101",
+    "https://bi.example/api/direct-entry/worker-profiles/review-holds?app_user_id=" + APP_USER_ID,
+    "https://bi.example/api/direct-entry/worker-profiles/review-holds?status=OPEN&status=ALL",
+  ]) {
+    const res = await getWorkerReviewHolds(new Request(badUrl), "true", { resolveSession: okSession(), rpc });
+    assert.equal(res.status, 400, badUrl);
+  }
+  assert.equal(calls.length, 0);
+
+  // Unauth 401 & worker portal account 403
+  assert.equal(
+    (await getWorkerReviewHolds(new Request("https://bi.example/api/direct-entry/worker-profiles/review-holds"), "true", {
+      resolveSession: async () => ({ actor: { ok: false, reason: "UNAUTHENTICATED" }, response_headers: {} }),
+      rpc,
+    })).status,
+    401,
+  );
+  assert.equal(
+    (await getWorkerReviewHolds(new Request("https://bi.example/api/direct-entry/worker-profiles/review-holds"), "true", {
+      resolveSession: okSession({ worker_account: { worker_account_id: WORKER_ID } }),
+      rpc,
+    })).status,
+    403,
+  );
+
+  // Happy path
+  const okRes = await getWorkerReviewHolds(
+    new Request("https://bi.example/api/direct-entry/worker-profiles/review-holds?status=ALL&limit=25"),
+    "true",
+    { resolveSession: okSession(), rpc },
+  );
+  assert.equal(okRes.status, 200);
+  assert.equal(okRes.headers.get("cache-control"), "private, no-store");
+  assert.deepEqual(await okRes.json(), { ok: true, items: [holdItem] });
+  assert.deepEqual(calls, [
+    {
+      name: "worker_identity_list_review_holds",
+      args: {
+        p_actor_app_user_id: APP_USER_ID,
+        p_status: "ALL",
+        p_limit: 25,
+      },
+    },
+  ]);
+
+  // Privileged role denial from RPC -> 403 preserving WORKER_REVIEW_HOLD_ACCESS_DENIED
+  const deniedRes = await getWorkerReviewHolds(
+    new Request("https://bi.example/api/direct-entry/worker-profiles/review-holds"),
+    "true",
+    {
+      resolveSession: okSession(),
+      rpc: async () => ({ data: null, error: { code: "42501", message: "WORKER_REVIEW_HOLD_ACCESS_DENIED" } }),
+    },
+  );
+  assert.equal(deniedRes.status, 403);
+  assert.deepEqual(await deniedRes.json(), { ok: false, code: "WORKER_REVIEW_HOLD_ACCESS_DENIED" });
+});
+
+test("postResolveWorkerReviewHold enforces UUID, CSRF, payload validation, and calls resolve RPC", async () => {
+  const calls = [];
+  const resolveData = {
+    ok: true,
+    hold_id: HOLD_ID,
+    hold_status: "RESOLVED",
+    hold_reason: "AMBIGUOUS_MULTI_SOURCE_TRANSFER",
+    resolution: "CONFIRMED_TARGET",
+    resolution_note: "Đã xác nhận dự án mới",
+    resolved_by_user_id: APP_USER_ID,
+    resolved_at: "2026-12-06T02:00:00Z",
+    target_entry_id: TARGET_ENTRY_ID,
+    target_entry_confirmed: true,
+    target_intake_confirmation_status: "CONFIRMED",
+    target_intake_confirmed_at: "2026-12-06T02:00:00Z",
+  };
+  const rpc = async (name, args) => {
+    calls.push({ name, args });
+    return { data: resolveData, error: null };
+  };
+  const makeReq = (body, headers = {}) =>
+    new Request(`https://bi.example/api/direct-entry/worker-profiles/review-holds/${HOLD_ID}/resolve`, {
+      method: "POST",
+      headers: {
+        origin: "https://bi.example",
+        host: "bi.example",
+        "content-type": "application/json",
+        ...headers,
+      },
+      body: JSON.stringify(body),
+    });
+
+  // Invalid holdId UUID -> 400
+  assert.equal(
+    (await postResolveWorkerReviewHold(makeReq({ resolution: "RESOLVED" }), "not-a-uuid", "true", {
+      resolveSession: okSession(),
+      rpc,
+    })).status,
+    400,
+  );
+  // CSRF -> 403
+  assert.equal(
+    (await postResolveWorkerReviewHold(makeReq({ resolution: "RESOLVED" }, { origin: "https://evil.example" }), HOLD_ID, "true", {
+      resolveSession: okSession(),
+      rpc,
+    })).status,
+    403,
+  );
+  // Client authority field -> 400
+  assert.equal(
+    (await postResolveWorkerReviewHold(
+      makeReq({ resolution: "RESOLVED", app_user_id: APP_USER_ID }),
+      HOLD_ID,
+      "true",
+      { resolveSession: okSession(), rpc },
+    )).status,
+    400,
+  );
+  // Invalid resolution / unknown key / non-bool or contradictory confirm_target_entry -> 400
+  for (const badBody of [
+    { resolution: "NOPE" },
+    { resolution: "RESOLVED", confirm_target_entry: "true" },
+    { resolution: "RESOLVED", extra: 1 },
+    { resolution: "KEPT_PENDING", confirm_target_entry: true },
+    { resolution: "DISMISSED", confirm_target_entry: true },
+    { resolution: "CONFIRMED_TARGET", confirm_target_entry: false },
+    { resolution: "CONFIRMED_TARGET" },
+  ]) {
+    const res = await postResolveWorkerReviewHold(makeReq(badBody), HOLD_ID, "true", {
+      resolveSession: okSession(),
+      rpc,
+    });
+    assert.equal(res.status, 400, JSON.stringify(badBody));
+    assert.deepEqual(await res.json(), { ok: false, code: "WORKER_REVIEW_HOLD_PAYLOAD_INVALID" }, JSON.stringify(badBody));
+  }
+  assert.equal(calls.length, 0);
+
+  // Happy path
+  const okRes = await postResolveWorkerReviewHold(
+    makeReq({
+      resolution: "CONFIRMED_TARGET",
+      note: "  Đã xác nhận dự án mới  ",
+      confirm_target_entry: true,
+    }),
+    HOLD_ID,
+    "true",
+    { resolveSession: okSession(), rpc },
+  );
+  assert.equal(okRes.status, 200);
+  assert.equal(okRes.headers.get("cache-control"), "private, no-store");
+  assert.deepEqual(await okRes.json(), resolveData);
+  assert.deepEqual(calls, [
+    {
+      name: "worker_identity_resolve_review_hold",
+      args: {
+        p_actor_app_user_id: APP_USER_ID,
+        p_hold_id: HOLD_ID,
+        p_resolution: "CONFIRMED_TARGET",
+        p_note: "Đã xác nhận dự án mới",
+        p_confirm_target_entry: true,
+      },
+    },
+  ]);
+
+  // 400, 404 & 409 error mapping
+  const invalidResolutionRes = await postResolveWorkerReviewHold(makeReq({ resolution: "RESOLVED" }), HOLD_ID, "true", {
+    resolveSession: okSession(),
+    rpc: async () => ({ data: null, error: { code: "22023", message: "REVIEW_HOLD_RESOLUTION_INVALID" } }),
+  });
+  assert.equal(invalidResolutionRes.status, 400);
+  assert.deepEqual(await invalidResolutionRes.json(), { ok: false, code: "WORKER_REVIEW_HOLD_PAYLOAD_INVALID" });
+  assert.equal(
+    (await postResolveWorkerReviewHold(makeReq({ resolution: "RESOLVED" }), HOLD_ID, "true", {
+      resolveSession: okSession(),
+      rpc: async () => ({ data: null, error: { code: "P0002", message: "not found" } }),
+    })).status,
+    404,
+  );
+  assert.equal(
+    (await postResolveWorkerReviewHold(makeReq({ resolution: "RESOLVED" }), HOLD_ID, "true", {
+      resolveSession: okSession(),
+      rpc: async () => ({ data: null, error: { code: "PT409", message: "REVIEW_HOLD_ALREADY_RESOLVED" } }),
+    })).status,
+    409,
+  );
+});

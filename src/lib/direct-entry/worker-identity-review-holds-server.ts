@@ -1,0 +1,511 @@
+import "server-only";
+
+import { checkSameOriginRequest } from "../ai/gateway/http-guards.mjs";
+import type { DirectEntrySessionResult } from "../auth/direct-entry-session-core.ts";
+import { validateClientBusinessPayload } from "../auth/direct-entry-v2.ts";
+import { failJson, isUuid, noStoreJson } from "../http/direct-entry-api-guard.ts";
+import {
+  classifyWorkerIdentityRpcError,
+  type WorkerIntakeConfirmationStatus,
+} from "./worker-identity-contract.ts";
+
+export type WorkerIdentityReviewHoldRpc = (
+  name: string,
+  args: Record<string, unknown>,
+) => Promise<{
+  data: unknown;
+  error: { code?: string; message?: string } | null;
+}>;
+
+export type WorkerIdentityReviewHoldsApiDependencies = {
+  resolveSession(): Promise<DirectEntrySessionResult>;
+  rpc?: WorkerIdentityReviewHoldRpc;
+};
+
+export const WORKER_REVIEW_HOLD_STATUS_FILTERS = ["OPEN", "RESOLVED", "ALL"] as const;
+export type WorkerReviewHoldStatusFilter = (typeof WORKER_REVIEW_HOLD_STATUS_FILTERS)[number];
+
+export const WORKER_REVIEW_HOLD_RESOLUTIONS = [
+  "RESOLVED",
+  "CONFIRMED_TARGET",
+  "KEPT_PENDING",
+  "MERGED",
+  "DISMISSED",
+] as const;
+export type WorkerReviewHoldResolution = (typeof WORKER_REVIEW_HOLD_RESOLUTIONS)[number];
+
+export type WorkerReviewHoldItem = {
+  hold_id: string;
+  hold_status: "OPEN" | "RESOLVED";
+  hold_reason: string;
+  national_id: string | null;
+  national_id_masked: string | null;
+  cccd_ref: string | null;
+  worker_id: string | null;
+  worker_code: string | null;
+  worker_display_name: string | null;
+  target_entry_id: string | null;
+  target_employee_code: string | null;
+  target_project_id: string | null;
+  target_project_name: string | null;
+  target_intake_confirmation_status: WorkerIntakeConfirmationStatus | null;
+  source_entry_ids: string[];
+  source_reconciliation_ids: string[];
+  resolved_worker_id: string | null;
+  resolved_by_user_id: string | null;
+  resolved_by_display_name: string | null;
+  resolved_at: string | null;
+  resolution_note: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type WorkerReviewHoldResolveResult = {
+  hold_id: string;
+  hold_status: "OPEN" | "RESOLVED";
+  hold_reason: string;
+  resolution: WorkerReviewHoldResolution;
+  resolution_note: string | null;
+  resolved_by_user_id: string | null;
+  resolved_at: string | null;
+  target_entry_id: string | null;
+  target_entry_confirmed: boolean;
+  target_intake_confirmation_status: WorkerIntakeConfirmationStatus | null;
+  target_intake_confirmed_at: string | null;
+};
+
+const MAX_JSON_BODY_BYTES = 16 * 1024;
+const DEFAULT_LIST_LIMIT = 50;
+const MAX_LIMIT = 100;
+const LIMIT_TEXT_RE = /^[1-9][0-9]{0,2}$/;
+const WORKER_CODE_RE = /^NLD-[0-9]{7,}$/;
+const RESOLVE_ALLOWED_KEYS = new Set(["resolution", "note", "confirm_target_entry"]);
+const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/;
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isNullableString(value: unknown): value is string | null {
+  return value === null || typeof value === "string";
+}
+
+function isNullableUuid(value: unknown): value is string | null {
+  return value === null || isUuid(value);
+}
+
+function isUuidArray(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((item) => isUuid(item));
+}
+
+function isNullableConfirmationStatus(
+  value: unknown,
+): value is WorkerIntakeConfirmationStatus | null {
+  return value === null || value === "PENDING" || value === "CONFIRMED";
+}
+
+function createServiceRoleRpc(): WorkerIdentityReviewHoldRpc {
+  const clientPromise = import("../supabase/server").then(({ createServiceSupabaseClient }) =>
+    createServiceSupabaseClient(),
+  );
+  return async (name, args) => (await clientPromise).rpc(name as never, args as never);
+}
+
+function resolveRpc(rpc?: WorkerIdentityReviewHoldRpc): WorkerIdentityReviewHoldRpc {
+  return rpc ?? createServiceRoleRpc();
+}
+
+async function readBoundedJson(
+  request: Request,
+): Promise<{ ok: true; value: unknown } | { ok: false; response: Response }> {
+  const declaredLength = request.headers.get("content-length");
+  if (declaredLength !== null) {
+    const trimmed = declaredLength.trim();
+    if (!/^\d+$/.test(trimmed)) {
+      return { ok: false, response: failJson("INVALID_JSON", 400) };
+    }
+    if (Number(trimmed) > MAX_JSON_BODY_BYTES) {
+      return { ok: false, response: failJson("PAYLOAD_TOO_LARGE", 400) };
+    }
+  }
+  if (!request.body) {
+    return { ok: false, response: failJson("INVALID_JSON", 400) };
+  }
+
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > MAX_JSON_BODY_BYTES) {
+        await reader.cancel();
+        return { ok: false, response: failJson("PAYLOAD_TOO_LARGE", 400) };
+      }
+      chunks.push(value);
+    }
+    if (size === 0) {
+      return { ok: false, response: failJson("INVALID_JSON", 400) };
+    }
+    const bytes = new Uint8Array(size);
+    let offset = 0;
+    for (const chunk of chunks) {
+      bytes.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    return { ok: true, value: JSON.parse(text) as unknown };
+  } catch {
+    return { ok: false, response: failJson("INVALID_JSON", 400) };
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+async function resolveStaffActor(
+  action: string,
+  resolveSession: () => Promise<DirectEntrySessionResult>,
+): Promise<{ ok: true; app_user_id: string } | { ok: false; response: Response }> {
+  let session: DirectEntrySessionResult;
+  try {
+    session = await resolveSession();
+  } catch {
+    console.error(`[direct-entry][worker-identity-review-holds] ${action} session unavailable`);
+    return { ok: false, response: failJson("WORKER_IDENTITY_SERVICE_UNAVAILABLE", 503) };
+  }
+  if (!session.actor.ok) {
+    return {
+      ok: false,
+      response:
+        session.actor.reason === "UNAUTHENTICATED"
+          ? failJson("UNAUTHENTICATED", 401)
+          : failJson("ACTOR_NOT_AVAILABLE", 403),
+    };
+  }
+  const actor = session.actor.actor;
+  if (
+    !actor ||
+    actor.enabled === false ||
+    actor.partner_account !== undefined ||
+    actor.worker_account !== undefined ||
+    !isUuid(actor.auth_subject) ||
+    !isUuid(actor.app_user_id)
+  ) {
+    return { ok: false, response: failJson("ACTOR_NOT_AVAILABLE", 403) };
+  }
+  return { ok: true, app_user_id: actor.app_user_id };
+}
+
+function projectReviewHoldItem(raw: unknown): WorkerReviewHoldItem | null {
+  if (!isRecord(raw)) return null;
+  if (
+    !isUuid(raw.hold_id) ||
+    (raw.hold_status !== "OPEN" && raw.hold_status !== "RESOLVED") ||
+    typeof raw.hold_reason !== "string" ||
+    raw.hold_reason.trim().length === 0 ||
+    !isNullableString(raw.national_id ?? null) ||
+    !isNullableString(raw.national_id_masked ?? null) ||
+    !isNullableString(raw.cccd_ref ?? null) ||
+    !isNullableUuid(raw.worker_id ?? null) ||
+    (raw.worker_code !== null &&
+      raw.worker_code !== undefined &&
+      (typeof raw.worker_code !== "string" || !WORKER_CODE_RE.test(raw.worker_code))) ||
+    !isNullableString(raw.worker_display_name ?? null) ||
+    !isNullableUuid(raw.target_entry_id ?? null) ||
+    !isNullableString(raw.target_employee_code ?? null) ||
+    !isNullableString(raw.target_project_id ?? null) ||
+    !isNullableString(raw.target_project_name ?? null) ||
+    !isNullableConfirmationStatus(raw.target_intake_confirmation_status ?? null) ||
+    !isUuidArray(raw.source_entry_ids) ||
+    !isUuidArray(raw.source_reconciliation_ids) ||
+    !isNullableUuid(raw.resolved_worker_id ?? null) ||
+    !isNullableUuid(raw.resolved_by_user_id ?? null) ||
+    !isNullableString(raw.resolved_by_display_name ?? null) ||
+    !isNullableString(raw.resolved_at ?? null) ||
+    !isNullableString(raw.resolution_note ?? null) ||
+    typeof raw.created_at !== "string" ||
+    typeof raw.updated_at !== "string"
+  ) {
+    return null;
+  }
+  return {
+    hold_id: raw.hold_id,
+    hold_status: raw.hold_status,
+    hold_reason: raw.hold_reason,
+    national_id: (raw.national_id ?? null) as string | null,
+    national_id_masked: (raw.national_id_masked ?? null) as string | null,
+    cccd_ref: (raw.cccd_ref ?? null) as string | null,
+    worker_id: (raw.worker_id ?? null) as string | null,
+    worker_code: (raw.worker_code ?? null) as string | null,
+    worker_display_name: (raw.worker_display_name ?? null) as string | null,
+    target_entry_id: (raw.target_entry_id ?? null) as string | null,
+    target_employee_code: (raw.target_employee_code ?? null) as string | null,
+    target_project_id: (raw.target_project_id ?? null) as string | null,
+    target_project_name: (raw.target_project_name ?? null) as string | null,
+    target_intake_confirmation_status: (raw.target_intake_confirmation_status ??
+      null) as WorkerIntakeConfirmationStatus | null,
+    source_entry_ids: [...raw.source_entry_ids],
+    source_reconciliation_ids: [...raw.source_reconciliation_ids],
+    resolved_worker_id: (raw.resolved_worker_id ?? null) as string | null,
+    resolved_by_user_id: (raw.resolved_by_user_id ?? null) as string | null,
+    resolved_by_display_name: (raw.resolved_by_display_name ?? null) as string | null,
+    resolved_at: (raw.resolved_at ?? null) as string | null,
+    resolution_note: (raw.resolution_note ?? null) as string | null,
+    created_at: raw.created_at,
+    updated_at: raw.updated_at,
+  };
+}
+
+function projectResolveReviewHoldResult(raw: unknown): WorkerReviewHoldResolveResult | null {
+  if (!isRecord(raw)) return null;
+  if (Object.hasOwn(raw, "ok") && raw.ok !== true) return null;
+  if (
+    !isUuid(raw.hold_id) ||
+    (raw.hold_status !== "OPEN" && raw.hold_status !== "RESOLVED") ||
+    typeof raw.hold_reason !== "string" ||
+    raw.hold_reason.trim().length === 0 ||
+    typeof raw.resolution !== "string" ||
+    !(WORKER_REVIEW_HOLD_RESOLUTIONS as readonly string[]).includes(raw.resolution) ||
+    !isNullableString(raw.resolution_note ?? null) ||
+    !isNullableUuid(raw.resolved_by_user_id ?? null) ||
+    !isNullableString(raw.resolved_at ?? null) ||
+    !isNullableUuid(raw.target_entry_id ?? null) ||
+    typeof raw.target_entry_confirmed !== "boolean" ||
+    !isNullableConfirmationStatus(raw.target_intake_confirmation_status ?? null) ||
+    !isNullableString(raw.target_intake_confirmed_at ?? null)
+  ) {
+    return null;
+  }
+  return {
+    hold_id: raw.hold_id,
+    hold_status: raw.hold_status,
+    hold_reason: raw.hold_reason,
+    resolution: raw.resolution as WorkerReviewHoldResolution,
+    resolution_note: (raw.resolution_note ?? null) as string | null,
+    resolved_by_user_id: (raw.resolved_by_user_id ?? null) as string | null,
+    resolved_at: (raw.resolved_at ?? null) as string | null,
+    target_entry_id: (raw.target_entry_id ?? null) as string | null,
+    target_entry_confirmed: raw.target_entry_confirmed,
+    target_intake_confirmation_status: (raw.target_intake_confirmation_status ??
+      null) as WorkerIntakeConfirmationStatus | null,
+    target_intake_confirmed_at: (raw.target_intake_confirmed_at ?? null) as string | null,
+  };
+}
+
+function classifyReviewHoldError(
+  error: { code?: string; message?: string },
+  invalidFallbackCode: string,
+): { status: number; code: string } {
+  const sqlstate = typeof error.code === "string" ? error.code : "";
+  const message = typeof error.message === "string" ? error.message.trim() : "";
+  if (sqlstate === "42501" && message === "WORKER_REVIEW_HOLD_ACCESS_DENIED") {
+    return { status: 403, code: "WORKER_REVIEW_HOLD_ACCESS_DENIED" };
+  }
+  if (sqlstate === "P0002") {
+    return { status: 404, code: "WORKER_REVIEW_HOLD_NOT_FOUND" };
+  }
+  if (sqlstate === "PT409" || sqlstate === "40001") {
+    if (
+      message === "REVIEW_HOLD_ALREADY_RESOLVED" ||
+      message === "WORKER_REVIEW_HOLD_ALREADY_RESOLVED"
+    ) {
+      return { status: 409, code: message };
+    }
+    return { status: 409, code: "WORKER_REVIEW_HOLD_CONFLICT" };
+  }
+  if (sqlstate === "22023" || sqlstate === "23514" || message === "REVIEW_HOLD_RESOLUTION_INVALID") {
+    return { status: 400, code: invalidFallbackCode };
+  }
+  const classified = classifyWorkerIdentityRpcError(error);
+  return { status: classified.status, code: classified.code };
+}
+
+export async function getWorkerReviewHolds(
+  request: Request,
+  flag: string | undefined,
+  deps: WorkerIdentityReviewHoldsApiDependencies,
+): Promise<Response> {
+  if (flag !== "true") return failJson("NOT_FOUND", 404);
+
+  let statusFilter: WorkerReviewHoldStatusFilter = "OPEN";
+  let limit = DEFAULT_LIST_LIMIT;
+  try {
+    const params = new URL(request.url).searchParams;
+    const keys = [...params.keys()];
+    if (keys.length !== new Set(keys).size) {
+      return failJson("WORKER_REVIEW_HOLD_QUERY_INVALID", 400);
+    }
+    for (const key of keys) {
+      if (key !== "status" && key !== "limit") {
+        return failJson("WORKER_REVIEW_HOLD_QUERY_INVALID", 400);
+      }
+    }
+    const rawStatus = params.get("status");
+    if (rawStatus !== null) {
+      if (!(WORKER_REVIEW_HOLD_STATUS_FILTERS as readonly string[]).includes(rawStatus)) {
+        return failJson("WORKER_REVIEW_HOLD_QUERY_INVALID", 400);
+      }
+      statusFilter = rawStatus as WorkerReviewHoldStatusFilter;
+    }
+    const rawLimit = params.get("limit");
+    if (rawLimit !== null) {
+      if (!LIMIT_TEXT_RE.test(rawLimit)) {
+        return failJson("WORKER_REVIEW_HOLD_QUERY_INVALID", 400);
+      }
+      const parsed = Number(rawLimit);
+      if (parsed < 1 || parsed > MAX_LIMIT) {
+        return failJson("WORKER_REVIEW_HOLD_QUERY_INVALID", 400);
+      }
+      limit = parsed;
+    }
+  } catch {
+    return failJson("WORKER_REVIEW_HOLD_QUERY_INVALID", 400);
+  }
+
+  const actor = await resolveStaffActor("list", deps.resolveSession);
+  if (!actor.ok) return actor.response;
+
+  try {
+    const rpc = resolveRpc(deps.rpc);
+    const { data, error } = await rpc("worker_identity_list_review_holds", {
+      p_actor_app_user_id: actor.app_user_id,
+      p_status: statusFilter,
+      p_limit: limit,
+    });
+    if (error) {
+      const classified = classifyReviewHoldError(error, "WORKER_REVIEW_HOLD_QUERY_INVALID");
+      if (classified.status >= 500) {
+        console.error("[direct-entry][worker-identity-review-holds] list RPC failed", {
+          code: classified.code,
+          sqlstate: error.code ?? "UNKNOWN",
+        });
+      }
+      return failJson(classified.code, classified.status);
+    }
+    if (!isRecord(data) || (Object.hasOwn(data, "ok") && data.ok !== true) || !Array.isArray(data.items)) {
+      console.error("[direct-entry][worker-identity-review-holds] list RPC malformed projection");
+      return failJson("WORKER_IDENTITY_SERVICE_UNAVAILABLE", 503);
+    }
+    const items: WorkerReviewHoldItem[] = [];
+    for (const rawItem of data.items) {
+      const projected = projectReviewHoldItem(rawItem);
+      if (!projected) {
+        console.error("[direct-entry][worker-identity-review-holds] list item malformed");
+        return failJson("WORKER_IDENTITY_SERVICE_UNAVAILABLE", 503);
+      }
+      items.push(projected);
+    }
+    return noStoreJson({ ok: true, items }, 200);
+  } catch {
+    console.error("[direct-entry][worker-identity-review-holds] list RPC threw");
+    return failJson("WORKER_IDENTITY_SERVICE_UNAVAILABLE", 503);
+  }
+}
+
+export async function postResolveWorkerReviewHold(
+  request: Request,
+  holdIdRaw: string,
+  flag: string | undefined,
+  deps: WorkerIdentityReviewHoldsApiDependencies,
+): Promise<Response> {
+  if (flag !== "true") return failJson("NOT_FOUND", 404);
+
+  const holdId = typeof holdIdRaw === "string" ? holdIdRaw.trim() : "";
+  if (!isUuid(holdId)) {
+    return failJson("WORKER_REVIEW_HOLD_ID_INVALID", 400);
+  }
+
+  const origin = checkSameOriginRequest({
+    origin: request.headers.get("origin"),
+    host: request.headers.get("host"),
+    secFetchSite: request.headers.get("sec-fetch-site"),
+  });
+  if (!origin.ok) return failJson("CSRF_REJECTED", 403);
+
+  const mediaType = request.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase();
+  if (mediaType !== "application/json") {
+    return failJson("CONTENT_TYPE_INVALID", 400);
+  }
+
+  const body = await readBoundedJson(request);
+  if (!body.ok) return body.response;
+  if (!isRecord(body.value)) {
+    return failJson("WORKER_REVIEW_HOLD_PAYLOAD_INVALID", 400);
+  }
+  if (!validateClientBusinessPayload(body.value).ok) {
+    return failJson("CLIENT_AUTHORITY_FIELD_FORBIDDEN", 400);
+  }
+  if (Object.keys(body.value).some((key) => !RESOLVE_ALLOWED_KEYS.has(key))) {
+    return failJson("WORKER_REVIEW_HOLD_PAYLOAD_INVALID", 400);
+  }
+
+  if (
+    typeof body.value.resolution !== "string" ||
+    !(WORKER_REVIEW_HOLD_RESOLUTIONS as readonly string[]).includes(body.value.resolution)
+  ) {
+    return failJson("WORKER_REVIEW_HOLD_PAYLOAD_INVALID", 400);
+  }
+  const resolution = body.value.resolution as WorkerReviewHoldResolution;
+
+  let note: string | null = null;
+  if (body.value.note !== undefined && body.value.note !== null) {
+    if (typeof body.value.note !== "string") {
+      return failJson("WORKER_REVIEW_HOLD_PAYLOAD_INVALID", 400);
+    }
+    const trimmed = body.value.note.trim();
+    if (trimmed.length > 1000 || CONTROL_CHAR_RE.test(trimmed)) {
+      return failJson("WORKER_REVIEW_HOLD_PAYLOAD_INVALID", 400);
+    }
+    note = trimmed.length === 0 ? null : trimmed;
+  }
+
+  let confirmTargetEntry = false;
+  if (body.value.confirm_target_entry !== undefined) {
+    if (typeof body.value.confirm_target_entry !== "boolean") {
+      return failJson("WORKER_REVIEW_HOLD_PAYLOAD_INVALID", 400);
+    }
+    confirmTargetEntry = body.value.confirm_target_entry;
+  }
+
+  if (
+    ((resolution === "KEPT_PENDING" || resolution === "DISMISSED") && confirmTargetEntry) ||
+    (resolution === "CONFIRMED_TARGET" && !confirmTargetEntry)
+  ) {
+    return failJson("WORKER_REVIEW_HOLD_PAYLOAD_INVALID", 400);
+  }
+
+  const actor = await resolveStaffActor("resolve", deps.resolveSession);
+  if (!actor.ok) return actor.response;
+
+  try {
+    const rpc = resolveRpc(deps.rpc);
+    const { data, error } = await rpc("worker_identity_resolve_review_hold", {
+      p_actor_app_user_id: actor.app_user_id,
+      p_hold_id: holdId,
+      p_resolution: resolution,
+      p_note: note,
+      p_confirm_target_entry: confirmTargetEntry,
+    });
+    if (error) {
+      const classified = classifyReviewHoldError(error, "WORKER_REVIEW_HOLD_PAYLOAD_INVALID");
+      if (classified.status >= 500) {
+        console.error("[direct-entry][worker-identity-review-holds] resolve RPC failed", {
+          code: classified.code,
+          sqlstate: error.code ?? "UNKNOWN",
+        });
+      }
+      return failJson(classified.code, classified.status);
+    }
+    const projected = projectResolveReviewHoldResult(data);
+    if (!projected) {
+      console.error("[direct-entry][worker-identity-review-holds] resolve RPC malformed projection");
+      return failJson("WORKER_IDENTITY_SERVICE_UNAVAILABLE", 503);
+    }
+    return noStoreJson({ ok: true, ...projected }, 200);
+  } catch {
+    console.error("[direct-entry][worker-identity-review-holds] resolve RPC threw");
+    return failJson("WORKER_IDENTITY_SERVICE_UNAVAILABLE", 503);
+  }
+}

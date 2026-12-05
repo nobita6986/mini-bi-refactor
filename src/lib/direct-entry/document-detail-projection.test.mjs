@@ -32,6 +32,18 @@ test("projection hop le: chi giu cac truong trong allow-list", () => {
   assert.deepEqual(Object.keys(result.documents[0]).sort(),
     ["document_id", "document_type", "mime_type", "scan_status", "size_bytes", "upload_status",
       "validation_status", "version"]);
+
+  const sourceEntryId = "c1000000-0000-4000-8000-000000000099";
+  const inherited = projectEntryDetail(
+    body({ documents: [document({ inherited_from_entry_id: sourceEntryId })] }),
+    ENTRY,
+  );
+  assert.ok(inherited);
+  assert.equal(inherited.documents[0].inherited_from_entry_id, sourceEntryId);
+  assert.equal(
+    projectEntryDetail(body({ documents: [document({ inherited_from_entry_id: "not-a-uuid" })] }), ENTRY),
+    null,
+  );
 });
 
 test("entry detail preserves the validated worker portrait projection for the edit panel", () => {

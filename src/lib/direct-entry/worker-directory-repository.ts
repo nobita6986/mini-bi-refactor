@@ -38,6 +38,7 @@ export const WORKER_DIRECTORY_RPC_NAMES: readonly string[] = Object.freeze([
   "direct_entry_list_workers",
   "direct_entry_list_workers_with_account_state",
   "worker_identity_get_worker_directory_by_entry",
+  "worker_identity_list_workers_filtered",
 ]);
 
 export type WorkerDirectoryListInput = ActorRef &
@@ -83,19 +84,13 @@ function summarizeRows(items: readonly WorkerDirectoryRow[]) {
   };
 }
 
-function applyOptionalIdentityFilters(
+function applySingleEntryDeepLinkFilters(
   page: WorkerDirectoryPage,
   input: Pick<WorkerDirectoryListInput, "worker_id" | "intake_confirmation_status" | "employment_status">,
-  applyEmploymentStatus: boolean,
 ): WorkerDirectoryPage {
-  if (
-    !input.worker_id &&
-    !input.intake_confirmation_status &&
-    (!applyEmploymentStatus || !input.employment_status)
-  ) {
+  if (!input.worker_id && !input.intake_confirmation_status && !input.employment_status) {
     return page;
   }
-  // shortcut: post-filter worker_id / intake_confirmation_status until direct_entry_list_workers adds SQL filter params in Phase 4
   const items = page.items.filter((row) => {
     if (input.worker_id && row.worker_id !== input.worker_id) return false;
     if (
@@ -104,7 +99,7 @@ function applyOptionalIdentityFilters(
     ) {
       return false;
     }
-    if (applyEmploymentStatus && input.employment_status && row.employment_status !== input.employment_status) {
+    if (input.employment_status && row.employment_status !== input.employment_status) {
       return false;
     }
     return true;
@@ -112,7 +107,7 @@ function applyOptionalIdentityFilters(
   return {
     ...page,
     items,
-    summary: page.has_more ? page.summary : summarizeRows(items),
+    summary: summarizeRows(items),
   };
 }
 
@@ -161,7 +156,34 @@ export function createWorkerDirectoryRepository(
             { scope: input.scope, page_size: input.page_size },
           );
           if (!normalized) return { ok: false, kind: "unavailable" };
-          return { ok: true, data: applyOptionalIdentityFilters(normalized, input, true) };
+          return { ok: true, data: applySingleEntryDeepLinkFilters(normalized, input) };
+        }
+
+        if (input.worker_id || input.intake_confirmation_status) {
+          const { data, error } = await callRpc("worker_identity_list_workers_filtered", {
+            p_actor_app_user_id: input.app_user_id,
+            p_scope: input.scope,
+            p_worker_id: input.worker_id ?? null,
+            p_intake_confirmation_status: input.intake_confirmation_status ?? null,
+            p_project_id: input.project_id,
+            p_search: input.search,
+            p_page_size: input.page_size,
+            p_authorization_date: null,
+            p_recruiter_id: input.recruiter_id,
+            p_employment_status: input.employment_status,
+            p_cursor: input.cursor,
+            p_first_work_date_from: input.first_work_date_from ?? null,
+            p_first_work_date_to: input.first_work_date_to ?? null,
+            p_provider_type: input.provider_type ?? null,
+            p_labor_type: input.labor_type ?? null,
+            p_include_worker_account_state: includeWorkerAccountState,
+          });
+          if (error) return { ok: false, kind: normalizeKind(classifyWorkerDirectoryError(error)) };
+          const page = projectWorkerDirectoryPage(data, {
+            scope: input.scope,
+            page_size: input.page_size,
+          });
+          return page ? { ok: true, data: page } : { ok: false, kind: "unavailable" };
         }
 
         const rpcName = includeWorkerAccountState
@@ -187,9 +209,7 @@ export function createWorkerDirectoryRepository(
           scope: input.scope,
           page_size: input.page_size,
         });
-        return page
-          ? { ok: true, data: applyOptionalIdentityFilters(page, input, false) }
-          : { ok: false, kind: "unavailable" };
+        return page ? { ok: true, data: page } : { ok: false, kind: "unavailable" };
       } catch {
         console.error("[direct-entry] worker directory RPC failed");
         return { ok: false, kind: "unavailable" };

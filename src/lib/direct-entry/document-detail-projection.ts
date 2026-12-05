@@ -12,7 +12,9 @@ import { projectWorkerPortrait, type WorkerPortraitProjection } from "./worker-d
 const DOCUMENT_KEYS = new Set([
   "document_id", "document_type", "version", "size_bytes", "mime_type",
   "upload_status", "scan_status", "validation_status", "created_at", "updated_at",
+  "inherited_from_entry_id",
 ]);
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 export const DETAIL_DOCUMENT_TYPES: readonly DocumentType[] = Object.freeze([
   "CCCD_FRONT",
@@ -29,6 +31,7 @@ export type DocumentDetailSummary = {
   upload_status: string;
   scan_status: string;
   validation_status: string;
+  inherited_from_entry_id?: string | null;
 };
 
 export type EntryDetailProjection = {
@@ -71,6 +74,11 @@ export function projectEntryDetail(
         typeof document.upload_status !== "string" ||
         typeof document.scan_status !== "string" ||
         typeof document.validation_status !== "string") return null;
+    if (Object.hasOwn(document, "inherited_from_entry_id") &&
+        document.inherited_from_entry_id !== null &&
+        (typeof document.inherited_from_entry_id !== "string" || !UUID.test(document.inherited_from_entry_id))) {
+      return null;
+    }
     documents.push({
       document_id: document.document_id,
       document_type: document.document_type,
@@ -80,6 +88,9 @@ export function projectEntryDetail(
       upload_status: document.upload_status,
       scan_status: document.scan_status,
       validation_status: document.validation_status,
+      ...(Object.hasOwn(document, "inherited_from_entry_id")
+        ? { inherited_from_entry_id: document.inherited_from_entry_id as string | null }
+        : {}),
     });
   }
   let workerPortrait: WorkerPortraitProjection | null | undefined;

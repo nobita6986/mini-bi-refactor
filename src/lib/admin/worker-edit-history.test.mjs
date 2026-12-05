@@ -534,6 +534,122 @@ test("repository & API: forwards p_employee_code, projects resolved maps, and pr
   assert.equal(detailBody.data.resolved_teams[TEAM_1_ID], "Nhóm 1");
 });
 
+test("profile edit history: accepts NLD- employee_code and worker_id, invokes worker_identity_list_profile_edit_history without breaking hrp- contract", async () => {
+  const WORKER_ID = "66666666-6666-4666-8666-666666666666";
+  const PROFILE_REV_ID = "77777777-7777-4777-8777-777777777777";
+  const profileRev = {
+    revision_id: PROFILE_REV_ID,
+    worker_id: WORKER_ID,
+    worker_code: "NLD-0000042",
+    revision_no: 2,
+    edit_channel: "PRIVILEGED_EDIT",
+    reason: "Cập nhật số điện thoại",
+    changed_fields: ["phone"],
+    before_snapshot: { phone: "0900000001" },
+    after_snapshot: { phone: "0900000002" },
+    actor_app_user_id: USER_ID,
+    actor_display_name: "Admin Mẫu",
+    created_at: "2026-12-06T02:00:00.000Z",
+  };
+
+  // Query parser accepts worker_id standalone and NLD- standalone, rejects invalid worker_id
+  const workerIdOnly = parseWorkerEditHistorySearchQuery(
+    new URL(`https://app.example/api/admin/worker-edit-history?worker_id=${WORKER_ID}`),
+  );
+  assert.equal(workerIdOnly.ok, true);
+  assert.equal(workerIdOnly.value.worker_id, WORKER_ID);
+  assert.equal(workerIdOnly.value.from_date, null);
+  assert.equal(workerIdOnly.value.to_date, null);
+
+  const nldOnly = parseWorkerEditHistorySearchQuery(
+    new URL("https://app.example/api/admin/worker-edit-history?employee_code=nld-0000042"),
+  );
+  assert.equal(nldOnly.ok, true);
+  assert.equal(nldOnly.value.employee_code, "nld-0000042");
+
+  const badWorkerId = parseWorkerEditHistorySearchQuery(
+    new URL("https://app.example/api/admin/worker-edit-history?from_date=2026-10-01&to_date=2026-10-31&worker_id=not-uuid"),
+  );
+  assert.deepEqual(badWorkerId, { ok: false, code: "WORKER_EDIT_HISTORY_QUERY_INVALID" });
+
+  // Non-NLD employee_code still requires from_date & to_date
+  assert.deepEqual(
+    parseWorkerEditHistorySearchQuery(
+      new URL("https://app.example/api/admin/worker-edit-history?employee_code=hrp-2026-000123"),
+    ),
+    { ok: false, code: "WORKER_EDIT_HISTORY_QUERY_INVALID" },
+  );
+
+  const calls = [];
+  const repo = createWorkerEditHistoryRepository(async (name, args) => {
+    calls.push({ name, args });
+    if (name === "worker_identity_list_profile_edit_history") {
+      return { data: { ok: true, items: [profileRev] }, error: null };
+    }
+    if (name === "worker_edit_history_search") {
+      return { data: { rows: [makeSearchRow()], has_more: false, next_cursor: null }, error: null };
+    }
+    return { data: null, error: { code: "P0002" } };
+  });
+  const validSession = async () => ({
+    actor: { ok: true, actor: { auth_subject: AUTH_SUB, app_user_id: USER_ID } },
+  });
+
+  // 1. worker_id lookup (does NOT call unscoped worker_edit_history_search)
+  const byWorkerId = await getWorkerEditHistory(
+    new Request(`https://app.example/api/admin/worker-edit-history?worker_id=${WORKER_ID}&page_size=25`),
+    { resolveSession: validSession, repository: repo },
+  );
+  assert.equal(byWorkerId.status, 200);
+  assert.deepEqual(await byWorkerId.json(), {
+    ok: true,
+    data: { rows: [], has_more: false, next_cursor: null, profile_revisions: [profileRev] },
+  });
+  assert.deepEqual(calls, [
+    {
+      name: "worker_identity_list_profile_edit_history",
+      args: {
+        p_actor_app_user_id: USER_ID,
+        p_worker_code: null,
+        p_worker_id: WORKER_ID,
+        p_limit: 25,
+      },
+    },
+  ]);
+
+  // 2. NLD- with date range calls BOTH profile history and entry history and combines additively
+  calls.length = 0;
+  const combined = await getWorkerEditHistory(
+    new Request("https://app.example/api/admin/worker-edit-history?from_date=2026-10-01&to_date=2026-10-31&employee_code=nld-0000042"),
+    { resolveSession: validSession, repository: repo },
+  );
+  assert.equal(combined.status, 200);
+  const combinedBody = await combined.json();
+  assert.equal(combinedBody.ok, true);
+  assert.equal(combinedBody.data.rows.length, 1);
+  assert.deepEqual(combinedBody.data.profile_revisions, [profileRev]);
+  assert.deepEqual(calls.map((c) => c.name), [
+    "worker_identity_list_profile_edit_history",
+    "worker_edit_history_search",
+  ]);
+  assert.equal(calls[0].args.p_worker_code, "NLD-0000042");
+  assert.equal(calls[1].args.p_employee_code, "nld-0000042");
+
+  // 3. Storage key in profile revision fails closed (503)
+  const leakyRepo = createWorkerEditHistoryRepository(async () => ({
+    data: {
+      ok: true,
+      items: [{ ...profileRev, after_snapshot: { storage_key: "secret/key.jpg" } }],
+    },
+    error: null,
+  }));
+  const leakyRes = await getWorkerEditHistory(
+    new Request(`https://app.example/api/admin/worker-edit-history?worker_id=${WORKER_ID}`),
+    { resolveSession: validSession, repository: leakyRepo },
+  );
+  assert.equal(leakyRes.status, 503);
+});
+
 // --- UI component mount harness (verifies WorkerEditHistoryManager rendering, zero auto-load, Mã NLĐ filter, pagination, clear, and 3-panel snapshot resolution) ---
 const repoRoot = path.resolve(import.meta.dirname, "../../..");
 let activeHookInstance = null;
