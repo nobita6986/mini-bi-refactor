@@ -135,6 +135,7 @@ export async function AppShell({
   });
 
   const directEntryEnabled = isDirectEntryUiEnabled(process.env.DIRECT_ENTRY_UI_ENABLED);
+  const directEntryApiEnabled = process.env.DIRECT_ENTRY_API_ENABLED === "true";
   const workReportsEnabled = process.env.WORK_REPORTS_API_ENABLED === "true";
   const vendorFinanceEnabled = process.env.DIRECT_ENTRY_API_ENABLED === "true";
   const recruitmentPostsEnabled = process.env.DIRECT_ENTRY_API_ENABLED === "true";
@@ -250,15 +251,29 @@ export async function AppShell({
 
   const biInternalSurface = isBiInternalSurface(effectiveSurface);
 
-  const notificationsControl =
+  const applicationNotificationsControl =
     !biInternalSurface || Boolean(actor?.worker_account)
       ? null
       : recruitmentPostsEnabled && actor !== null && !actor.partner_account ? (
-          <>
-            <TransferNotificationsControl />
-            <ApplicationNotificationsControl />
-          </>
+          <ApplicationNotificationsControl />
         ) : null;
+
+  const transferNotificationsControl =
+    !biInternalSurface || Boolean(actor?.worker_account)
+      ? null
+      : directEntryApiEnabled && actor !== null && !actor.partner_account ? (
+          <TransferNotificationsControl />
+        ) : null;
+
+  const notificationsControl =
+    applicationNotificationsControl && transferNotificationsControl ? (
+      <>
+        {transferNotificationsControl}
+        {applicationNotificationsControl}
+      </>
+    ) : (
+      transferNotificationsControl ?? applicationNotificationsControl
+    );
 
   const bulletinsControl =
     biInternalSurface && !(publicPortalHost || actor?.worker_account) && canViewBulletins ? (
