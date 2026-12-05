@@ -240,6 +240,9 @@ export function classifyWorkerPortalRpcError(
         details: parseWorkerErrorDetails(error.details, code),
       };
     }
+    if (msg.includes("WORKER_IDENTITY_REVIEW_REQUIRED")) {
+      return { code: "WORKER_IDENTITY_REVIEW_REQUIRED" };
+    }
     if (msg.includes("WORKER_RECONCILIATION_REQUIRED")) {
       const code = "WORKER_RECONCILIATION_REQUIRED";
       return {

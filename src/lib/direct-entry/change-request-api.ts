@@ -115,10 +115,30 @@ async function callRepository<T>(
   }
 }
 
-function mapOutcome(kind: OutcomeKind, notFoundCode: string, conflictCode?: string): Response {
-  if (kind === "denied") return fail("CHANGE_REQUEST_DENIED", 403);
+const SAFE_CHANGE_REQUEST_CONFLICT_CODES = new Set([
+  "WORKER_CCCD_LOCKED_BY_ACCOUNT",
+  "WORKER_IDENTITY_REVIEW_REQUIRED",
+  "WORKER_IDENTITY_DUPLICATE_CCCD",
+]);
+
+function mapOutcome(kind: OutcomeKind, notFoundCode: string, detailCode?: string): Response {
+  if (kind === "denied") {
+    return fail(
+      detailCode === "WORKER_PROFILE_MULTI_EPISODE_EDIT_DENIED"
+        ? detailCode
+        : "CHANGE_REQUEST_DENIED",
+      403,
+    );
+  }
   if (kind === "not-found") return fail(notFoundCode, 404);
-  if (kind === "conflict") return fail(conflictCode ?? "CHANGE_REQUEST_CONFLICT", 409);
+  if (kind === "conflict") {
+    return fail(
+      detailCode && SAFE_CHANGE_REQUEST_CONFLICT_CODES.has(detailCode)
+        ? detailCode
+        : "CHANGE_REQUEST_CONFLICT",
+      409,
+    );
+  }
   if (kind === "invalid") return fail("CHANGE_REQUEST_INVALID", 400);
   console.error("[direct-entry] change request unavailable");
   return fail("CHANGE_REQUEST_UNAVAILABLE", 500);

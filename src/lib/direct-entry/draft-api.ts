@@ -20,6 +20,15 @@ import { readBoundedJson } from "./write-api.ts";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const CATALOG_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
+const SAFE_IDENTITY_CONFLICT_CODES = new Set([
+  "WORKER_IDENTITY_REVIEW_REQUIRED",
+  "WORKER_IDENTITY_DUPLICATE_CCCD",
+  "WORKER_CCCD_LOCKED_BY_ACCOUNT",
+]);
+const SAFE_IDENTITY_DENIED_CODES = new Set([
+  "WORKER_CCCD_IMMUTABLE_IN_INTAKE",
+]);
+
 const PATCH_KEYS = new Set([
   "project_id", "first_work_date", "employee_code", "worker_details", "recruiter_id", "labor_type",
   "collaborator_id", "general_note", "payment",
@@ -363,8 +372,18 @@ export async function patchDraftEntry(
       idempotency_key: idempotencyKey,
     });
     if (!result.ok) {
-      if (result.kind === "conflict") return fail("DRAFT_CONFLICT", 409);
-      if (result.kind === "denied") return fail("ACTOR_DENIED", 403);
+      if (result.kind === "conflict") {
+        const code = result.code && SAFE_IDENTITY_CONFLICT_CODES.has(result.code)
+          ? result.code
+          : "DRAFT_CONFLICT";
+        return fail(code, 409);
+      }
+      if (result.kind === "denied") {
+        const code = result.code && SAFE_IDENTITY_DENIED_CODES.has(result.code)
+          ? result.code
+          : "ACTOR_DENIED";
+        return fail(code, 403);
+      }
       if (result.kind === "not-found") return fail("ENTRY_NOT_FOUND", 404);
       if (result.kind === "invalid") return fail("DRAFT_PATCH_INVALID", 400);
       console.error("[direct-entry] draft update unavailable");

@@ -27,12 +27,34 @@ export type CccdReviewApiDependencies = {
   reviewRepository: CccdReviewRepository;
 };
 
+const SAFE_REVIEW_CONFLICT_CODES = new Set([
+  "WORKER_IDENTITY_REVIEW_REQUIRED",
+  "WORKER_IDENTITY_DUPLICATE_CCCD",
+  "WORKER_CCCD_LOCKED_BY_ACCOUNT",
+  "IDEMPOTENCY_CONFLICT",
+]);
+
 function mapReviewFailure(
   kind: Exclude<OperationResult<unknown>, { ok: true }>["kind"],
   errorCode?: string,
 ): Response {
-  if (kind === "conflict") return fail("ENTRY_VERSION_CONFLICT", 409);
-  if (kind === "denied" || kind === "not-found") return fail("ENTRY_NOT_FOUND", 404);
+  if (kind === "conflict") {
+    return fail(
+      errorCode && SAFE_REVIEW_CONFLICT_CODES.has(errorCode)
+        ? errorCode
+        : "ENTRY_VERSION_CONFLICT",
+      409,
+    );
+  }
+  if (kind === "denied") {
+    return fail(
+      errorCode === "WORKER_PROFILE_MULTI_EPISODE_EDIT_DENIED"
+        ? errorCode
+        : "CCCD_REVIEW_DENIED",
+      403,
+    );
+  }
+  if (kind === "not-found") return fail("ENTRY_NOT_FOUND", 404);
   if (kind === "invalid") return fail(errorCode ?? "CCCD_REVIEW_REQUEST_INVALID", 400);
   console.error("[direct-entry] cccd review operation unavailable");
   return fail("CCCD_REVIEW_UNAVAILABLE", 500);

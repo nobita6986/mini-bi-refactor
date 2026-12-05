@@ -34,6 +34,7 @@ export type OperationResult<T = unknown> =
   | {
       ok: false;
       kind: "conflict" | "denied" | "final-row" | "invalid" | "not-found" | "too-large" | "unavailable";
+      code?: string;
     };
 
 export type DocumentLifecycle = {
@@ -500,12 +501,21 @@ function serviceRoleRpc(): Rpc {
   return async (name, args) => (await client).rpc(name, args);
 }
 
+const SAFE_IDENTITY_CONFLICT_CODES = new Set([
+  "WORKER_IDENTITY_REVIEW_REQUIRED",
+  "WORKER_IDENTITY_DUPLICATE_CCCD",
+  "WORKER_CCCD_LOCKED_BY_ACCOUNT",
+]);
+const SAFE_IDENTITY_DENIED_CODES = new Set([
+  "WORKER_CCCD_IMMUTABLE_IN_INTAKE",
+]);
+
 function classify(
   error: { code?: string; message?: string },
   operation: "create" | "read" | "catalog" | "list" | "update" | "delete" | "payment" | "document" | "status",
 ) {
   if (operation === "create") {
-    if (error.code === "23505") return "conflict";
+    if (error.code === "PT409" || error.code === "23505") return "conflict";
     if (error.code === "42501") return "denied";
     if (error.code === "22023") {
       return error.message === "idempotency key reused with different input"
@@ -533,6 +543,20 @@ function classify(
   return "unavailable";
 }
 
+function classifyFailure(
+  error: { code?: string; message?: string },
+  operation: "create" | "update",
+): Exclude<OperationResult<never>, { ok: true }> {
+  const kind = classify(error, operation);
+  if (kind === "conflict" && error.message && SAFE_IDENTITY_CONFLICT_CODES.has(error.message)) {
+    return { ok: false, kind, code: error.message };
+  }
+  if (kind === "denied" && error.message && SAFE_IDENTITY_DENIED_CODES.has(error.message)) {
+    return { ok: false, kind, code: error.message };
+  }
+  return { ok: false, kind };
+}
+
 export function createDirectEntryWriteRepository(rpc?: Rpc): DirectEntryRepository {
   let resolvedRpc: Rpc | undefined = rpc;
   const callRpc: Rpc = async (name, args) => {
@@ -548,7 +572,7 @@ export function createDirectEntryWriteRepository(rpc?: Rpc): DirectEntryReposito
           p_rows: input.rows,
           p_idempotency_key: input.idempotency_key,
         });
-        return error ? { ok: false, kind: classify(error, "create") } : { ok: true, data };
+        return error ? classifyFailure(error, "create") : { ok: true, data };
       } catch {
         console.error("[direct-entry] create batch RPC failed");
         return { ok: false, kind: "unavailable" };
@@ -610,7 +634,7 @@ export function createDirectEntryWriteRepository(rpc?: Rpc): DirectEntryReposito
           p_patch: input.patch,
           p_idempotency_key: input.idempotency_key,
         });
-        if (error) return { ok: false, kind: classify(error, "update") };
+        if (error) return classifyFailure(error, "update");
         const projection = projectDraftUpdate(data, input.entry_id);
         return projection
           ? { ok: true, data: projection }

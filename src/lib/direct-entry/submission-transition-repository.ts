@@ -26,7 +26,7 @@ export type SubmissionTransitionOutcome<T = SubmissionTransitionResult> =
   | { ok: true; data: T }
   | { ok: false; kind:
       | "conflict" | "denied" | "invalid" | "not-found" | "unavailable"
-      | "duplicate-confirmation" };
+      | "duplicate-confirmation"; code?: string };
 
 export type SubmissionTransitionInput = ActorRef & {
   submission_id: string;
@@ -116,6 +116,10 @@ export function createSubmissionTransitionRepository(
           if (error.code === "22023" &&
               error.message === "duplicate cccd acknowledgement required") {
             return { ok: false, kind: "duplicate-confirmation" };
+          }
+          if (error.code === "PT409" &&
+              error.message === "WORKER_IDENTITY_REVIEW_REQUIRED") {
+            return { ok: false, kind: "conflict", code: "WORKER_IDENTITY_REVIEW_REQUIRED" };
           }
           return { ok: false, kind: classifySubmissionTransitionError(error) };
         }

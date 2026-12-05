@@ -120,7 +120,14 @@ export async function transitionSubmission(
     if (!result.ok) {
       if (result.kind === "denied") return fail("SUBMISSION_DENIED", 403);
       if (result.kind === "not-found") return fail("SUBMISSION_NOT_FOUND", 404);
-      if (result.kind === "conflict") return fail("SUBMISSION_CONFLICT", 409);
+      if (result.kind === "conflict") {
+        return fail(
+          result.code === "WORKER_IDENTITY_REVIEW_REQUIRED"
+            ? result.code
+            : "SUBMISSION_CONFLICT",
+          409,
+        );
+      }
       if (result.kind === "duplicate-confirmation") {
         // Tap conflict da thay doi: khong submit, client phai preflight lai va xac nhan lai.
         return fail("DUPLICATE_CCCD_CONFIRMATION_REQUIRED", 409);
