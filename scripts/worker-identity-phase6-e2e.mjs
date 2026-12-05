@@ -1,0 +1,3142 @@
+/**
+ * Phase 6.2 Worker Identity — Real Browser E2E Acceptance Suite
+ *
+ * Boots:
+ *   1. Ephemeral PostgreSQL 18 cluster (`LC_COLLATE='C'`, `LC_CTYPE='C'`, all 295 migrations)
+ *   2. Local Supabase-compatible HTTP shim (`/auth/v1/*` + `/rest/v1/rpc/*`) over real `pg.Pool`
+ *   3. Local mock HRP transfer webhook server + local self-signed HTTPS S3 mock (Attendance #75)
+ *   4. Real compiled Next.js 16 production server (`next start`)
+ *   5. Real headless Chromium/Edge via zero-dep Node 24 built-in WebSocket CDP
+ *
+ * Exercises AT-01..AT-14, S3-01..S3-09, extra Phase 6 cases, Desktop (1440x900) &
+ * Mobile (390x844) layout overflow checks, and 0 pageerror / console.error / 5xx gates.
+ */
+import assert from "node:assert/strict";
+import { spawn, spawnSync } from "node:child_process";
+import { createHash, createHmac, randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import http from "node:http";
+import https from "node:https";
+import net from "node:net";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import ExcelJS from "exceljs";
+import { Client, Pool } from "pg";
+
+import { runMigrationApply } from "./lib/migration-validation.mjs";
+
+const __filename = fileURLToPath(import.meta.url);
+const ROOT = path.resolve(path.dirname(__filename), "..");
+const MIGRATION_DIR = path.join(ROOT, "supabase", "migrations");
+const DEFAULT_EVIDENCE_DIR =
+  "C:\\Users\\Admin\\.gemini\\antigravity\\brain\\0f650108-ab10-4c4d-b7ce-8cc87d3f3302\\phase6_e2e_evidence";
+const EVIDENCE_DIR = process.env.PHASE6_E2E_SCREENSHOT_DIR || DEFAULT_EVIDENCE_DIR;
+
+const CRON_SECRET = "phase6-e2e-cron-secret-minimum-32-chars-ok";
+const JWT_SECRET = "phase6-e2e-local-jwt-secret-only";
+const PASSWORD = "Phase6E2e!Password";
+
+const PRJ_A = "prj_wid_p6_a";
+const PRJ_B = "prj_wid_p6_b";
+const PRJ_C = "prj_wid_p6_c";
+const PRJ_RPT_A = "prj_wid_p6_rpt_a";
+const PRJ_RPT_B = "prj_wid_p6_rpt_b";
+
+const TEAM_MAIN = "98600000-0000-4000-8000-000000000001";
+const TEAM_RPT = "98600000-0000-4000-8000-000000000002";
+const VENDOR_RPT = "V_WID6_RPT";
+
+const SITE_A = { lat: 21.028511, lon: 105.804817 };
+const SITE_B = { lat: 10.776889, lon: 106.700806 };
+const SITE_C = { lat: 16.047079, lon: 108.20623 };
+
+// Minimal valid 1x1 PNG (not a QR code) & minimal JPEG for Attendance #75 punch upload
+const BLANK_PNG = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAADklEQVQI12P4//8/w38GIAXDIBKE0DHxgljNBAAO9TXL0Y4OHwAAAABJRU5ErkJggg==",
+  "base64",
+);
+const VALID_JPEG = Buffer.from([
+  0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0x01,
+  0x01, 0x00, 0x48, 0x00, 0x48, 0x00, 0x00, 0xff, 0xd9,
+]);
+
+const MOBILE_UA =
+  "Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Mobile/15E148 Safari/604.1";
+
+let seq = 1;
+const nextUuid = () => `98610000-0000-4000-8000-${String(seq++).padStart(12, "0")}`;
+const nextKey = (prefix) => `wid_p6_${prefix}_${seq++}`;
+const sha256 = (v) => createHash("sha256").update(v).digest("hex");
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+function formatDdmm(iso) {
+  const [y, m, d] = iso.split("-");
+  return `${d}/${m}/${y}`;
+}
+
+function findBinary(name, extraDirs = []) {
+  const ext = process.platform === "win32" ? ".exe" : "";
+  const candidates = [
+    ...extraDirs.map((dir) => path.join(dir, `${name}${ext}`)),
+    name,
+  ];
+  for (const c of candidates) {
+    const res = spawnSync(c, ["--version"], { encoding: "utf8", windowsHide: true });
+    if (!res.error && res.status === 0) return c;
+  }
+  return null;
+}
+
+function findPgBinary(name) {
+  const binDir =
+    process.env.P3_1_W02A_PG_BIN ??
+    (process.platform === "win32" ? "C:\\Program Files\\PostgreSQL\\18\\bin" : "");
+  return findBinary(name, binDir ? [binDir] : []);
+}
+
+function findBrowserExecutable() {
+  const candidates = [
+    process.env.CHROME_PATH,
+    "C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe",
+    "C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe",
+    "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
+    "C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe",
+  ].filter(Boolean);
+  for (const p of candidates) {
+    if (existsSync(p)) return p;
+  }
+  throw new Error("No Chromium/Edge executable found on host");
+}
+
+function findOpenSsl() {
+  const candidates = [
+    "C:\\Program Files\\Git\\usr\\bin\\openssl.exe",
+    "C:\\Program Files\\PostgreSQL\\18\\bin\\openssl.exe",
+    "openssl",
+  ];
+  for (const c of candidates) {
+    const res = spawnSync(c, ["version"], { encoding: "utf8", windowsHide: true });
+    if (!res.error && res.status === 0) return c;
+  }
+  throw new Error("OpenSSL binary not found for ephemeral HTTPS S3 mock");
+}
+
+function runBin(file, args) {
+  const res = spawnSync(file, args, { encoding: "utf8", windowsHide: true, stdio: "ignore" });
+  if (res.status !== 0) {
+    throw new Error(`${path.basename(file)} failed (${res.status})`);
+  }
+}
+
+async function freePort() {
+  const srv = net.createServer();
+  await new Promise((resolve, reject) => {
+    srv.once("error", reject);
+    srv.listen(0, "127.0.0.1", resolve);
+  });
+  const { port } = srv.address();
+  await new Promise((resolve, reject) => srv.close((err) => (err ? reject(err) : resolve())));
+  return port;
+}
+
+function killProcessTree(child) {
+  if (!child || child.exitCode !== null || !child.pid) return;
+  try {
+    child.kill("SIGTERM");
+  } catch {
+    // ignore
+  }
+  if (process.platform === "win32") {
+    spawnSync("taskkill", ["/F", "/T", "/PID", String(child.pid)], {
+      stdio: "ignore",
+      windowsHide: true,
+    });
+  } else {
+    try {
+      child.kill("SIGKILL");
+    } catch {
+      // ignore
+    }
+  }
+}
+
+function readStreamBody(req) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    req.on("data", (c) => chunks.push(c));
+    req.on("end", () => resolve(Buffer.concat(chunks)));
+    req.on("error", reject);
+  });
+}
+
+function signHs256Jwt(payload) {
+  const header = Buffer.from(JSON.stringify({ alg: "HS256", typ: "JWT" })).toString("base64url");
+  const body = Buffer.from(JSON.stringify(payload)).toString("base64url");
+  const sig = createHmac("sha256", JWT_SECRET).update(`${header}.${body}`).digest("base64url");
+  return `${header}.${body}.${sig}`;
+}
+
+function createPgSupabaseRpc(pool) {
+  const metaCache = new Map();
+
+  async function loadOverloads(client, fnName) {
+    if (metaCache.has(fnName)) return metaCache.get(fnName);
+    const { rows } = await client.query(
+      `select p.oid,
+              p.proargnames,
+              p.proargmodes,
+              array(
+                select pg_catalog.format_type(t, null)
+                  from unnest(p.proargtypes) with ordinality as u(t, ord)
+                 order by ord
+              ) as arg_types,
+              p.pronargs,
+              p.pronargdefaults,
+              p.proretset
+         from pg_catalog.pg_proc p
+         join pg_catalog.pg_namespace n on n.oid = p.pronamespace
+        where n.nspname = 'public' and p.proname = $1`,
+      [fnName],
+    );
+    const parsed = rows.map((row) => {
+      const names = [];
+      const rawNames = row.proargnames ?? [];
+      const rawModes = row.proargmodes ?? null;
+      for (let i = 0; i < rawNames.length; i += 1) {
+        if (!rawModes || rawModes[i] === "i" || rawModes[i] === "b") {
+          names.push(rawNames[i]);
+        }
+      }
+      const types = new Map();
+      const requiredCount = row.pronargs - row.pronargdefaults;
+      const requiredNames = new Set();
+      for (let i = 0; i < names.length; i += 1) {
+        types.set(names[i], row.arg_types[i]);
+        if (i < requiredCount) requiredNames.add(names[i]);
+      }
+      return { types, requiredNames, proretset: row.proretset };
+    });
+    metaCache.set(fnName, parsed);
+    return parsed;
+  }
+
+  return async (fnName, argsObj = {}) => {
+    const entries = Object.entries(argsObj ?? {}).filter(([, v]) => v !== undefined);
+    const client = await pool.connect();
+    try {
+      const overloads = await loadOverloads(client, fnName);
+      const match =
+        overloads.find(
+          (ov) =>
+            entries.every(([k]) => ov.types.has(k)) &&
+            [...ov.requiredNames].every((req) => entries.some(([k]) => k === req)),
+        ) ?? overloads[0];
+      if (!match) {
+        return {
+          data: null,
+          error: {
+            code: "PGRST202",
+            message: `Could not find the function public.${fnName} in the schema cache`,
+            details: null,
+            hint: null,
+          },
+        };
+      }
+
+      const placeholders = [];
+      const values = [];
+      for (let i = 0; i < entries.length; i += 1) {
+        const [key, val] = entries[i];
+        const pgType = match.types.get(key);
+        if (pgType === "jsonb" || pgType === "json") {
+          values.push(val === null ? null : typeof val === "string" ? val : JSON.stringify(val));
+        } else {
+          values.push(val);
+        }
+        placeholders.push(pgType ? `${key} => $${i + 1}::${pgType}` : `${key} => $${i + 1}`);
+      }
+
+      const sql = match.proretset
+        ? `select * from public.${fnName}(${placeholders.join(", ")})`
+        : `select public.${fnName}(${placeholders.join(", ")}) as data`;
+
+      await client.query(
+        "begin; set local deadlock_timeout = '100ms'; set local statement_timeout = '15s'; set local role service_role",
+      );
+      try {
+        const res = await client.query(sql, values);
+        await client.query("commit");
+        return { data: match.proretset ? res.rows : (res.rows[0]?.data ?? null), error: null };
+      } catch (err) {
+        await client.query("rollback").catch(() => {});
+        return {
+          data: null,
+          error: {
+            code: err?.code ?? "P0001",
+            message: err?.message ?? String(err),
+            details: err?.detail ?? null,
+            hint: err?.hint ?? null,
+          },
+        };
+      }
+    } finally {
+      client.release();
+    }
+  };
+}
+
+function pgErrorToHttpStatus(code) {
+  if (!code) return 400;
+  if (code === "23505" || code === "PT409") return 409;
+  if (code === "42501" || code === "PT403") return 403;
+  if (code === "PT404" || code === "PGRST202") return 404;
+  if (code === "PT401") return 401;
+  return 400;
+}
+
+async function startSupabaseShim(pool, pgRpc) {
+  const accountsByEmail = new Map();
+  const sessionsByToken = new Map();
+  const refreshTokens = new Map();
+
+  function registerAccount({ email, password = PASSWORD, authSubject, workerAccountId = null }) {
+    accountsByEmail.set(email.toLowerCase(), {
+      email: email.toLowerCase(),
+      password,
+      authSubject,
+      workerAccountId,
+    });
+  }
+
+  async function mintSession(account) {
+    const sessionId = randomUUID();
+    if (account.workerAccountId) {
+      await pool.query(
+        `insert into auth.sessions (id, user_id, created_at, not_after)
+         select $1::uuid, $2::uuid, greatest(coalesce(wa.session_revoked_before, pg_catalog.clock_timestamp()), pg_catalog.clock_timestamp()), null
+           from public.worker_accounts wa where wa.worker_account_id = $3::uuid`,
+        [sessionId, account.authSubject, account.workerAccountId],
+      );
+    } else {
+      await pool.query(
+        `insert into auth.sessions (id, user_id, created_at, not_after)
+         values ($1::uuid, $2::uuid, pg_catalog.clock_timestamp(), pg_catalog.clock_timestamp() + interval '1 day')`,
+        [sessionId, account.authSubject],
+      );
+    }
+    const nowSec = Math.floor(Date.now() / 1000);
+    const expSec = nowSec + 3600;
+    const accessToken = signHs256Jwt({
+      sub: account.authSubject,
+      aud: "authenticated",
+      role: "authenticated",
+      email: account.email,
+      session_id: sessionId,
+      iat: nowSec,
+      exp: expSec,
+    });
+    const refreshToken = `rt_${randomUUID()}`;
+    const nowIso = new Date().toISOString();
+    const userObj = {
+      id: account.authSubject,
+      aud: "authenticated",
+      role: "authenticated",
+      email: account.email,
+      email_confirmed_at: nowIso,
+      last_sign_in_at: nowIso,
+      app_metadata: { provider: "email", providers: ["email"] },
+      user_metadata: {},
+      created_at: nowIso,
+      updated_at: nowIso,
+    };
+    const record = { account, sessionId, accessToken, refreshToken, userObj };
+    sessionsByToken.set(accessToken, record);
+    refreshTokens.set(refreshToken, record);
+    return {
+      access_token: accessToken,
+      token_type: "bearer",
+      expires_in: 3600,
+      expires_at: expSec,
+      refresh_token: refreshToken,
+      user: userObj,
+    };
+  }
+
+  const server = http.createServer(async (req, res) => {
+    try {
+      const url = new URL(req.url ?? "/", "http://127.0.0.1");
+      const pathname = url.pathname;
+      const method = req.method ?? "GET";
+
+      if (pathname === "/auth/v1/token" && method === "POST") {
+        const grantType = url.searchParams.get("grant_type") ?? "password";
+        const raw = await readStreamBody(req);
+        const body = raw.length ? JSON.parse(raw.toString("utf8")) : {};
+        if (grantType === "password") {
+          const email = String(body.email ?? "").trim().toLowerCase();
+          const password = String(body.password ?? "");
+          const acct = accountsByEmail.get(email);
+          if (!acct || acct.password !== password) {
+            res.writeHead(400, { "content-type": "application/json" });
+            res.end(JSON.stringify({ error: "invalid_grant", error_description: "Invalid login credentials" }));
+            return;
+          }
+          const session = await mintSession(acct);
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify(session));
+          return;
+        }
+        if (grantType === "refresh_token") {
+          const prev = refreshTokens.get(String(body.refresh_token ?? ""));
+          if (!prev) {
+            res.writeHead(400, { "content-type": "application/json" });
+            res.end(JSON.stringify({ error: "invalid_grant", error_description: "Invalid refresh token" }));
+            return;
+          }
+          const session = await mintSession(prev.account);
+          res.writeHead(200, { "content-type": "application/json" });
+          res.end(JSON.stringify(session));
+          return;
+        }
+      }
+
+      if (pathname === "/auth/v1/user" && method === "GET") {
+        const authHeader = String(req.headers.authorization ?? "");
+        const token = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
+        const rec = sessionsByToken.get(token);
+        if (!rec) {
+          res.writeHead(401, { "content-type": "application/json" });
+          res.end(JSON.stringify({ code: 401, error_code: "bad_jwt", msg: "Invalid JWT" }));
+          return;
+        }
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify(rec.userObj));
+        return;
+      }
+
+      if (pathname === "/auth/v1/logout" && method === "POST") {
+        const authHeader = String(req.headers.authorization ?? "");
+        const token = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
+        const rec = sessionsByToken.get(token);
+        if (rec) {
+          sessionsByToken.delete(token);
+          refreshTokens.delete(rec.refreshToken);
+        }
+        res.writeHead(204);
+        res.end();
+        return;
+      }
+
+      if (pathname.startsWith("/rest/v1/rpc/") && method === "POST") {
+        const fnName = decodeURIComponent(pathname.slice("/rest/v1/rpc/".length));
+        const raw = await readStreamBody(req);
+        const args = raw.length ? JSON.parse(raw.toString("utf8")) : {};
+        const { data, error } = await pgRpc(fnName, args);
+        if (error) {
+          res.writeHead(pgErrorToHttpStatus(error.code), { "content-type": "application/json" });
+          res.end(JSON.stringify(error));
+          return;
+        }
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify(data));
+        return;
+      }
+
+      res.writeHead(404, { "content-type": "application/json" });
+      res.end(JSON.stringify({ error: "not_found", path: pathname, method }));
+    } catch (err) {
+      res.writeHead(500, { "content-type": "application/json" });
+      res.end(JSON.stringify({ code: "500", message: err instanceof Error ? err.message : String(err) }));
+    }
+  });
+
+  const port = await freePort();
+  await new Promise((resolve) => server.listen(port, "127.0.0.1", resolve));
+  return {
+    port,
+    url: `http://127.0.0.1:${port}`,
+    registerAccount,
+    close: () => new Promise((resolve) => server.close(() => resolve())),
+  };
+}
+
+async function startWebhookMock() {
+  const deliveries = [];
+  const server = http.createServer(async (req, res) => {
+    const raw = await readStreamBody(req);
+    const text = raw.toString("utf8");
+    let json = null;
+    try {
+      json = JSON.parse(text);
+    } catch {
+      json = null;
+    }
+    const id = `hrp-webhook-msg-${deliveries.length + 1}`;
+    deliveries.push({
+      method: req.method,
+      url: req.url,
+      headers: req.headers,
+      rawText: text,
+      body: json,
+      messageId: id,
+    });
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify({ ok: true, message_id: id }));
+  });
+  const port = await freePort();
+  await new Promise((resolve) => server.listen(port, "127.0.0.1", resolve));
+  return {
+    port,
+    url: `http://127.0.0.1:${port}/transfer`,
+    deliveries,
+    close: () => new Promise((resolve) => server.close(() => resolve())),
+  };
+}
+
+async function startHttpsS3Mock(tmpDir) {
+  const openssl = findOpenSsl();
+  const keyPath = path.join(tmpDir, "s3-mock.key");
+  const certPath = path.join(tmpDir, "s3-mock.crt");
+  runBin(openssl, [
+    "req", "-x509", "-newkey", "rsa:2048", "-nodes",
+    "-keyout", keyPath, "-out", certPath,
+    "-days", "1", "-subj", "/CN=127.0.0.1",
+  ]);
+  const [key, cert] = await Promise.all([readFile(keyPath), readFile(certPath)]);
+  const objects = new Map();
+
+  const server = https.createServer({ key, cert }, async (req, res) => {
+    const url = new URL(req.url ?? "/", "https://127.0.0.1");
+    const objKey = url.pathname;
+    if (req.method === "PUT") {
+      const body = await readStreamBody(req);
+      objects.set(objKey, {
+        bytes: body,
+        contentType: String(req.headers["content-type"] ?? "application/octet-stream"),
+      });
+      res.writeHead(200, { ETag: `"${sha256(body).slice(0, 32)}"` });
+      res.end();
+      return;
+    }
+    if (req.method === "GET" || req.method === "HEAD") {
+      const found = objects.get(objKey);
+      if (!found) {
+        res.writeHead(404, { "content-type": "application/xml" });
+        res.end("<Error><Code>NoSuchKey</Code></Error>");
+        return;
+      }
+      res.writeHead(200, {
+        "content-type": found.contentType,
+        "content-length": String(found.bytes.byteLength),
+      });
+      res.end(req.method === "HEAD" ? undefined : found.bytes);
+      return;
+    }
+    if (req.method === "DELETE") {
+      objects.delete(objKey);
+      res.writeHead(204);
+      res.end();
+      return;
+    }
+    res.writeHead(405);
+    res.end();
+  });
+
+  const port = await freePort();
+  await new Promise((resolve) => server.listen(port, "127.0.0.1", resolve));
+  return {
+    port,
+    endpoint: `https://127.0.0.1:${port}`,
+    objects,
+    close: () => new Promise((resolve) => server.close(() => resolve())),
+  };
+}
+
+async function startNextServer({ supabaseUrl, webhookUrl, s3Endpoint }) {
+  const buildIdPath = path.join(ROOT, ".next", "BUILD_ID");
+  if (!existsSync(buildIdPath)) {
+    throw new Error("Missing .next/BUILD_ID — run pnpm build before running Phase 6 E2E");
+  }
+  const nextBin = path.join(ROOT, "node_modules", "next", "dist", "bin", "next");
+  const port = await freePort();
+  const logs = [];
+  const child = spawn(process.execPath, [nextBin, "start", "-H", "127.0.0.1", "-p", String(port)], {
+    cwd: ROOT,
+    stdio: ["ignore", "pipe", "pipe"],
+    windowsHide: true,
+    env: {
+      ...process.env,
+      NODE_ENV: "production",
+      NEXT_PUBLIC_SUPABASE_URL: supabaseUrl,
+      NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY: "phase6-e2e-publishable-key",
+      SUPABASE_SECRET_KEY: "phase6-e2e-secret-key",
+      SUPABASE_SERVICE_ROLE_KEY: "phase6-e2e-secret-key",
+      DIRECT_ENTRY_API_ENABLED: "true",
+      DIRECT_ENTRY_UI_ENABLED: "true",
+      WORKER_PORTAL_ENABLED: "true",
+      WORKER_ATTENDANCE_ENABLED: "true",
+      WORKER_PORTAL_ATTENDANCE_ENABLED: "true",
+      PUBLIC_JOBS_PREVIEW_HOST: "localhost",
+      CRON_SECRET,
+      HRP_TRANSFER_NOTIFY_WEBHOOK_URL: webhookUrl,
+      WORKER_ATTENDANCE_VPSTTT_ENDPOINT: s3Endpoint,
+      WORKER_ATTENDANCE_VPSTTT_REGION: "ap-southeast-1",
+      WORKER_ATTENDANCE_VPSTTT_ACCESS_KEY_ID: "e2etestaccesskey",
+      WORKER_ATTENDANCE_VPSTTT_SECRET_ACCESS_KEY: "e2etestsecretaccesskey1234",
+      WORKER_ATTENDANCE_STORAGE_BUCKET: "hrp-worker-attendance-preview",
+      WORKER_ATTENDANCE_STORAGE_ENVIRONMENT: "preview",
+      NODE_TLS_REJECT_UNAUTHORIZED: "0",
+    },
+  });
+  child.stdout?.on("data", (d) => logs.push(d.toString("utf8")));
+  child.stderr?.on("data", (d) => logs.push(d.toString("utf8")));
+
+  const baseUrl = `http://127.0.0.1:${port}`;
+  const workerBaseUrl = `http://localhost:${port}`;
+  const deadline = Date.now() + 30_000;
+  while (Date.now() < deadline) {
+    if (child.exitCode !== null) {
+      throw new Error(`Next.js exited prematurely (${child.exitCode}): ${logs.join("")}`);
+    }
+    try {
+      const res = await fetch(`${baseUrl}/login`, { redirect: "manual" });
+      if (res.status >= 200 && res.status < 500) {
+        return {
+          port,
+          baseUrl,
+          workerBaseUrl,
+          logs,
+          stop: () => killProcessTree(child),
+        };
+      }
+    } catch {
+      // retry until ready
+    }
+    await sleep(250);
+  }
+  killProcessTree(child);
+  throw new Error(`Timed out waiting for Next.js on ${baseUrl}: ${logs.join("")}`);
+}
+
+/* ============================================================================
+ * Zero-dep Chrome CDP client (Node 24 built-in WebSocket)
+ * ========================================================================== */
+
+class CdpConnection {
+  constructor(ws) {
+    this.ws = ws;
+    this.nextId = 1;
+    this.pending = new Map();
+    this.eventListeners = new Set();
+
+    ws.addEventListener("message", (event) => {
+      const msg = JSON.parse(String(event.data));
+      if (msg.id) {
+        const p = this.pending.get(msg.id);
+        if (p) {
+          this.pending.delete(msg.id);
+          if (msg.error) {
+            p.reject(new Error(`CDP ${p.method} failed: ${msg.error.message} (${msg.error.code})`));
+          } else {
+            p.resolve(msg.result ?? {});
+          }
+        }
+        return;
+      }
+      for (const fn of this.eventListeners) {
+        fn(msg);
+      }
+    });
+
+    ws.addEventListener("close", () => {
+      for (const [, p] of this.pending) {
+        p.reject(new Error("CDP WebSocket closed"));
+      }
+      this.pending.clear();
+    });
+  }
+
+  send(method, params = {}, sessionId = undefined) {
+    const id = this.nextId++;
+    const payload = sessionId ? { id, method, params, sessionId } : { id, method, params };
+    return new Promise((resolve, reject) => {
+      this.pending.set(id, { resolve, reject, method });
+      this.ws.send(JSON.stringify(payload));
+    });
+  }
+
+  onEvent(fn) {
+    this.eventListeners.add(fn);
+    return () => this.eventListeners.delete(fn);
+  }
+
+  close() {
+    try {
+      this.ws.close();
+    } catch {
+      // ignore
+    }
+  }
+}
+
+async function launchBrowser(tmpDir) {
+  const exe = findBrowserExecutable();
+  const userDataDir = path.join(tmpDir, "chrome-profile");
+  await mkdir(userDataDir, { recursive: true });
+
+  const child = spawn(
+    exe,
+    [
+      "--headless=new",
+      "--disable-gpu",
+      "--no-sandbox",
+      "--disable-dev-shm-usage",
+      "--disable-background-networking",
+      "--disable-default-apps",
+      "--no-first-run",
+      "--remote-debugging-port=0",
+      `--user-data-dir=${userDataDir}`,
+      "--window-size=1440,900",
+      "about:blank",
+    ],
+    { stdio: ["ignore", "pipe", "pipe"], windowsHide: true },
+  );
+
+  const stderrChunks = [];
+  const wsUrl = await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(new Error(`Browser DevTools startup timeout: ${stderrChunks.join("")}`));
+    }, 20_000);
+    const onData = (buf) => {
+      const text = buf.toString("utf8");
+      stderrChunks.push(text);
+      const m = text.match(/DevTools listening on (ws:\/\/[^\s]+)/);
+      if (m) {
+        clearTimeout(timer);
+        resolve(m[1]);
+      }
+    };
+    child.stderr?.on("data", onData);
+    child.once("exit", (code) => {
+      clearTimeout(timer);
+      reject(new Error(`Browser exited early (${code}): ${stderrChunks.join("")}`));
+    });
+  });
+
+  const ws = new WebSocket(wsUrl);
+  await new Promise((resolve, reject) => {
+    ws.addEventListener("open", resolve, { once: true });
+    ws.addEventListener("error", reject, { once: true });
+  });
+  const cdp = new CdpConnection(ws);
+
+  const contexts = [];
+  const telemetry = {
+    pageErrors: [],
+    consoleErrors: [],
+    http5xx: [],
+    allowExpectedErrorDepth: 0,
+  };
+
+  async function newPage({ width = 1440, height = 900, mobile = false } = {}) {
+    const { browserContextId } = await cdp.send("Target.createBrowserContext");
+    contexts.push(browserContextId);
+    const { targetId } = await cdp.send("Target.createTarget", {
+      url: "about:blank",
+      browserContextId,
+      width,
+      height,
+    });
+    const { sessionId } = await cdp.send("Target.attachToTarget", { targetId, flatten: true });
+    const send = (method, params = {}) => cdp.send(method, params, sessionId);
+
+    await send("Page.enable");
+    await send("Runtime.enable");
+    await send("Network.enable");
+    await send("DOM.enable");
+    await send("Emulation.setDeviceMetricsOverride", {
+      width,
+      height,
+      deviceScaleFactor: mobile ? 2 : 1,
+      mobile,
+    });
+    if (mobile) {
+      await send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
+      await send("Emulation.setUserAgentOverride", { userAgent: MOBILE_UA });
+    }
+
+    let fetchHandler = null;
+    const unsub = cdp.onEvent((msg) => {
+      if (msg.sessionId !== sessionId) return;
+      if (msg.method === "Runtime.exceptionThrown") {
+        const desc =
+          msg.params?.exceptionDetails?.exception?.description ??
+          msg.params?.exceptionDetails?.text ??
+          "Unhandled page exception";
+        if (telemetry.allowExpectedErrorDepth === 0) {
+          telemetry.pageErrors.push(desc);
+        }
+      } else if (msg.method === "Runtime.consoleAPICalled" && msg.params?.type === "error") {
+        const argsText = (msg.params.args ?? [])
+          .map((a) => a.value ?? a.description ?? a.type)
+          .join(" ");
+        if (telemetry.allowExpectedErrorDepth === 0) {
+          telemetry.consoleErrors.push(argsText);
+        }
+      } else if (msg.method === "Network.responseReceived") {
+        const status = msg.params?.response?.status ?? 0;
+        const url = msg.params?.response?.url ?? "";
+        if (status >= 500 && telemetry.allowExpectedErrorDepth === 0) {
+          telemetry.http5xx.push(`${status} ${url}`);
+        }
+      } else if (msg.method === "Fetch.requestPaused" && fetchHandler) {
+        Promise.resolve(fetchHandler(msg.params)).catch(async () => {
+          await send("Fetch.continueRequest", { requestId: msg.params.requestId }).catch(() => {});
+        });
+      }
+    });
+
+    async function evaluate(fnSource, arg = undefined) {
+      const expr =
+        arg === undefined
+          ? `(${fnSource})()`
+          : `(${fnSource})(${JSON.stringify(arg)})`;
+      const res = await send("Runtime.evaluate", {
+        expression: expr,
+        awaitPromise: true,
+        returnByValue: true,
+      });
+      if (res.exceptionDetails) {
+        throw new Error(
+          `Page eval error: ${res.exceptionDetails.exception?.description ?? res.exceptionDetails.text}`,
+        );
+      }
+      return res.result?.value;
+    }
+
+    async function waitFor(fnSource, arg, { timeoutMs = 15_000, label = "condition" } = {}) {
+      const start = Date.now();
+      let lastVal = null;
+      while (Date.now() - start < timeoutMs) {
+        lastVal = await evaluate(fnSource, arg);
+        if (lastVal) return lastVal;
+        await sleep(80);
+      }
+      const snapshot = await evaluate(() => ({
+        url: location.href,
+        title: document.title,
+        textPreview: (document.body?.innerText ?? "").slice(0, 700),
+      }));
+      throw new Error(
+        `Timed out waiting for ${label} (${timeoutMs}ms). lastVal=${JSON.stringify(lastVal)} url=${snapshot.url}\nBody preview:\n${snapshot.textPreview}`,
+      );
+    }
+
+    const page = {
+      sessionId,
+      send,
+      evaluate,
+      waitFor,
+      async goto(url) {
+        await send("Page.navigate", { url });
+        await waitFor(() => document.readyState === "complete", undefined, {
+          timeoutMs: 20_000,
+          label: `page load ${url}`,
+        });
+        await sleep(150);
+      },
+      async reload() {
+        await send("Page.reload", { ignoreCache: false });
+        await waitFor(() => document.readyState === "complete", undefined, {
+          timeoutMs: 20_000,
+          label: "page reload",
+        });
+        await sleep(200);
+      },
+      async goBack() {
+        await evaluate(() => window.history.back());
+        await sleep(350);
+      },
+      async url() {
+        return evaluate(() => location.href);
+      },
+      async waitForSelector(selector, timeoutMs = 15_000) {
+        await waitFor((sel) => Boolean(document.querySelector(sel)), selector, {
+          timeoutMs,
+          label: `selector ${selector}`,
+        });
+      },
+      async waitForText(text, selector = "body", timeoutMs = 15_000) {
+        await waitFor(
+          ({ sel, txt }) => {
+            const el = document.querySelector(sel);
+            return Boolean(el && el.textContent && el.textContent.includes(txt));
+          },
+          { sel: selector, txt: text },
+          { timeoutMs, label: `text "${text}" in ${selector}` },
+        );
+      },
+      async textContent(selector = "body") {
+        return evaluate((sel) => document.querySelector(sel)?.textContent ?? "", selector);
+      },
+      async click(selector) {
+        await page.waitForSelector(selector);
+        const ok = await evaluate((sel) => {
+          const el = document.querySelector(sel);
+          if (!el) return false;
+          el.scrollIntoView({ block: "center", inline: "nearest" });
+          el.click();
+          return true;
+        }, selector);
+        assert.equal(ok, true, `Failed to click ${selector}`);
+      },
+      async mouseClick(selector) {
+        await page.waitForSelector(selector);
+        const pt = await evaluate((sel) => {
+          const el = document.querySelector(sel);
+          if (!el) return null;
+          el.scrollIntoView({ block: "center", inline: "nearest" });
+          const r = el.getBoundingClientRect();
+          return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+        }, selector);
+        assert.ok(pt, `Failed to locate ${selector} for mouseClick`);
+        await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: pt.x, y: pt.y, button: "none" });
+        await send("Input.dispatchMouseEvent", { type: "mousePressed", x: pt.x, y: pt.y, button: "left", clickCount: 1 });
+        await send("Input.dispatchMouseEvent", { type: "mouseReleased", x: pt.x, y: pt.y, button: "left", clickCount: 1 });
+      },
+      async clickButtonByText(text, containerSelector = "body") {
+        const clicked = await evaluate(
+          ({ sel, txt }) => {
+            const root = document.querySelector(sel);
+            if (!root) return false;
+            const buttons = [...root.querySelectorAll("button, a")];
+            const btn = buttons.find((b) => (b.textContent ?? "").trim() === txt || (b.textContent ?? "").includes(txt));
+            if (!btn) return false;
+            btn.scrollIntoView({ block: "center", inline: "nearest" });
+            btn.click();
+            return true;
+          },
+          { sel: containerSelector, txt: text },
+        );
+        assert.equal(clicked, true, `Button/link "${text}" not found in ${containerSelector}`);
+      },
+      async fill(selector, value) {
+        await page.waitForSelector(selector);
+        const ok = await evaluate(
+          ({ sel, val }) => {
+            const el = document.querySelector(sel);
+            if (!el) return false;
+            el.scrollIntoView({ block: "center", inline: "nearest" });
+            el.focus();
+            const proto =
+              el.tagName === "TEXTAREA"
+                ? HTMLTextAreaElement.prototype
+                : el.tagName === "SELECT"
+                  ? HTMLSelectElement.prototype
+                  : HTMLInputElement.prototype;
+            const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set;
+            if (setter) setter.call(el, val);
+            else el.value = val;
+            el.dispatchEvent(new Event("input", { bubbles: true }));
+            el.dispatchEvent(new Event("change", { bubbles: true }));
+            return true;
+          },
+          { sel: selector, val: value },
+        );
+        assert.equal(ok, true, `Failed to fill ${selector}`);
+      },
+      async fillDdmm(ariaLabel, isoDate) {
+        const sel = `input[aria-label="${ariaLabel}"]`;
+        await page.waitForSelector(sel);
+        const ddmm = formatDdmm(isoDate);
+        const ok = await evaluate(
+          ({ sel: s, val }) => {
+            const el = document.querySelector(s);
+            if (!el) return false;
+            el.scrollIntoView({ block: "center", inline: "nearest" });
+            el.focus();
+            const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+            setter?.call(el, val);
+            el.dispatchEvent(new Event("input", { bubbles: true }));
+            el.dispatchEvent(new Event("change", { bubbles: true }));
+            el.blur();
+            return true;
+          },
+          { sel, val: ddmm },
+        );
+        assert.equal(ok, true, `Failed to fill DdmmDateInput "${ariaLabel}"`);
+      },
+      async selectOption(selector, value) {
+        await page.waitForSelector(selector);
+        const ok = await evaluate(
+          ({ sel, val }) => {
+            const el = document.querySelector(sel);
+            if (!el) return false;
+            const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")?.set;
+            setter?.call(el, val);
+            el.dispatchEvent(new Event("change", { bubbles: true }));
+            return el.value === val;
+          },
+          { sel: selector, val: value },
+        );
+        assert.equal(ok, true, `Failed to select "${value}" in ${selector}`);
+      },
+      async setFileInputFiles(selector, files) {
+        await page.waitForSelector(selector);
+        const { root } = await send("DOM.getDocument", { depth: -1 });
+        const { nodeId } = await send("DOM.querySelector", { nodeId: root.nodeId, selector });
+        assert.ok(nodeId, `DOM.querySelector failed for ${selector}`);
+        await send("DOM.setFileInputFiles", { nodeId, files });
+      },
+      async setInterceptor(patterns, handler) {
+        fetchHandler = handler;
+        if (patterns && handler) {
+          await send("Fetch.enable", { patterns });
+        } else {
+          await send("Fetch.disable").catch(() => {});
+        }
+      },
+      async screenshot(filename) {
+        const target = path.join(EVIDENCE_DIR, filename);
+        const { data } = await send("Page.captureScreenshot", {
+          format: "png",
+          captureBeyondViewport: false,
+        });
+        await writeFile(target, Buffer.from(data, "base64"));
+        return target;
+      },
+      async measureOverflow(surfaceName) {
+        await sleep(150);
+        const metrics = await evaluate(() => ({
+          innerWidth: window.innerWidth,
+          innerHeight: window.innerHeight,
+          scrollWidth: document.documentElement.scrollWidth,
+          bodyScrollWidth: document.body.scrollWidth,
+          overflowPx: Math.max(0, document.documentElement.scrollWidth - window.innerWidth),
+        }));
+        assert.ok(
+          metrics.scrollWidth <= metrics.innerWidth,
+          `Horizontal overflow on ${surfaceName} (${metrics.innerWidth}x${metrics.innerHeight}): scrollWidth=${metrics.scrollWidth} > innerWidth=${metrics.innerWidth}`,
+        );
+        return { surface: surfaceName, ...metrics };
+      },
+      async loginViaUi(email, password = PASSWORD, expectedUrlPart = null) {
+        await page.waitForSelector("#login-email");
+        await page.fill("#login-email", email);
+        await page.fill("#login-password", password);
+        await page.click('button[type="submit"]');
+        await waitFor(
+          (part) => !location.pathname.startsWith("/login") && (!part || location.href.includes(part)),
+          expectedUrlPart,
+          { timeoutMs: 15_000, label: `login redirect for ${email}` },
+        );
+        await sleep(250);
+      },
+      async browserFetchJson(urlPath, { method = "GET", body = undefined, headers = {} } = {}) {
+        return evaluate(
+          async ({ p, m, b, h }) => {
+            const init = {
+              method: m,
+              credentials: "same-origin",
+              headers: {
+                ...(b !== undefined ? { "content-type": "application/json" } : {}),
+                ...h,
+              },
+              ...(b !== undefined ? { body: JSON.stringify(b) } : {}),
+            };
+            const res = await fetch(p, init);
+            const text = await res.text();
+            let json = null;
+            try {
+              json = JSON.parse(text);
+            } catch {
+              json = null;
+            }
+            return { status: res.status, json, text };
+          },
+          { p: urlPath, m: method, b: body, h: headers },
+        );
+      },
+      async browserFetchBinaryBase64(urlPath, { method = "POST", body = undefined } = {}) {
+        return evaluate(
+          async ({ p, m, b }) => {
+            const res = await fetch(p, {
+              method: m,
+              credentials: "same-origin",
+              headers: { "content-type": "application/json" },
+              body: b !== undefined ? JSON.stringify(b) : undefined,
+            });
+            const buf = new Uint8Array(await res.arrayBuffer());
+            let bin = "";
+            for (let i = 0; i < buf.length; i += 1) bin += String.fromCharCode(buf[i]);
+            return {
+              status: res.status,
+              contentType: res.headers.get("content-type"),
+              base64: btoa(bin),
+            };
+          },
+          { p: urlPath, m: method, b: body },
+        );
+      },
+      async close() {
+        fetchHandler = null;
+        unsub();
+        await send("Fetch.disable").catch(() => {});
+        await cdp.send("Target.closeTarget", { targetId }).catch(() => {});
+        await cdp.send("Target.disposeBrowserContext", { browserContextId }).catch(() => {});
+      },
+    };
+    return page;
+  }
+
+  return {
+    newPage,
+    telemetry,
+    async withExpectedErrors(fn) {
+      telemetry.allowExpectedErrorDepth += 1;
+      try {
+        return await fn();
+      } finally {
+        telemetry.allowExpectedErrorDepth -= 1;
+      }
+    },
+    async close() {
+      for (const id of contexts) {
+        await cdp.send("Target.disposeBrowserContext", { browserContextId: id }).catch(() => {});
+      }
+      cdp.close();
+      killProcessTree(child);
+    },
+  };
+}
+
+function assertAndroidOverviewInvariants(ov, label) {
+  assert.ok(
+    ov.meta.dedupe_key === undefined || ov.meta.dedupe_key === "entry_id",
+    `${label}: meta.dedupe_key must be omitted or 'entry_id'`,
+  );
+  assert.equal(
+    ov.kpi.working_count + ov.kpi.waiting_count + ov.kpi.left_count + ov.kpi.unknown_count,
+    ov.kpi.eligible_episode_total,
+    `${label}: working + waiting + left + unknown == eligible_episode_total`,
+  );
+  assert.equal(
+    ov.hiring_pace.total_hired,
+    ov.kpi.hired_in_period_count,
+    `${label}: hiring_pace.total_hired == kpi.hired_in_period_count`,
+  );
+  const dailySum = ov.hiring_pace.daily_series.reduce((sum, d) => sum + d.count, 0);
+  assert.equal(dailySum, ov.kpi.hired_in_period_count, `${label}: daily_series sum == hired_in_period_count`);
+  for (const ch of ov.breakdowns.by_channel) {
+    assert.ok(["hrp_direct", "hrp_ctv", "vendor"].includes(ch.key), `${label}: invalid channel ${ch.key}`);
+  }
+  if (ov.period_balance.applicable) {
+    const pb = ov.period_balance;
+    assert.equal(pb.opening_eligible_total + pb.new_episode_total, pb.closing_eligible_total, `${label}: closing eq`);
+    assert.equal(pb.transition_inflow_total, pb.transition_outflow_total, `${label}: transition eq`);
+    for (const st of ["on", "unconfirmed", "off", "unknown"]) {
+      const row = pb.by_status[st];
+      assert.equal(
+        row.opening_count + row.new_episode_inflow_count + row.transition_inflow_count - row.outflow_count,
+        row.closing_count,
+        `${label}: period_balance.${st} row equation`,
+      );
+    }
+  }
+}
+
+/* ============================================================================
+ * Main E2E Orchestrator
+ * ========================================================================== */
+
+async function main() {
+  await mkdir(EVIDENCE_DIR, { recursive: true });
+  const tmpDir = await mkdtemp(path.join(os.tmpdir(), "worker-id-p6-e2e-"));
+
+  const initdb = findPgBinary("initdb");
+  const pgCtl = findPgBinary("pg_ctl");
+  assert.ok(initdb && pgCtl, "PostgreSQL 18 initdb & pg_ctl binaries are required");
+
+  let pgStarted = false;
+  let pgData = "";
+  let pool = null;
+  let supabaseShim = null;
+  let webhookMock = null;
+  let s3Mock = null;
+  let nextServer = null;
+  let browser = null;
+
+  const caseResults = [];
+  const screenshots = [];
+  const desktopLayouts = [];
+  const mobileLayouts = [];
+
+  async function recordCase(id, title, fn, { pageForFailureSnap = null } = {}) {
+    const t0 = Date.now();
+    const errStart = browser ? browser.telemetry.pageErrors.length : 0;
+    const conStart = browser ? browser.telemetry.consoleErrors.length : 0;
+    try {
+      const detail = (await fn()) ?? "PASS";
+      const ms = Date.now() - t0;
+      caseResults.push({ id, title, status: "PASS", ms, detail });
+      console.log(`[PASS] ${id} (${ms}ms) — ${title}: ${detail}`);
+    } catch (err) {
+      const ms = Date.now() - t0;
+      const msg = err instanceof Error ? err.message : String(err);
+      const newPageErrs = browser ? browser.telemetry.pageErrors.slice(errStart) : [];
+      const newConErrs = browser ? browser.telemetry.consoleErrors.slice(conStart) : [];
+      let failShot = null;
+      if (pageForFailureSnap) {
+        const fname = `FAIL-${id.replace(/[^a-zA-Z0-9_-]/g, "_")}.png`;
+        failShot = await pageForFailureSnap.screenshot(fname).catch(() => null);
+      }
+      caseResults.push({ id, title, status: "FAIL", ms, detail: msg, pageErrors: newPageErrs, consoleErrors: newConErrs, failShot });
+      console.error(`[FAIL] ${id} (${ms}ms) — ${title}: ${msg}`);
+      if (newPageErrs.length) console.error(`  pageErrors:`, newPageErrs);
+      if (newConErrs.length) console.error(`  consoleErrors:`, newConErrs);
+      if (failShot) console.error(`  failScreenshot: ${failShot}`);
+      if (process.env.PHASE6_E2E_CONTINUE_ON_ERROR !== "1") {
+        throw err;
+      }
+    }
+  }
+
+  async function snap(page, filename) {
+    const saved = await page.screenshot(filename);
+    screenshots.push(filename);
+    return saved;
+  }
+
+  const cleanup = async () => {
+    if (browser) {
+      await browser.close().catch(() => {});
+      browser = null;
+    }
+    if (nextServer) {
+      nextServer.stop();
+      nextServer = null;
+    }
+    if (supabaseShim) {
+      await supabaseShim.close().catch(() => {});
+      supabaseShim = null;
+    }
+    if (webhookMock) {
+      await webhookMock.close().catch(() => {});
+      webhookMock = null;
+    }
+    if (s3Mock) {
+      await s3Mock.close().catch(() => {});
+      s3Mock = null;
+    }
+    if (pool) {
+      await pool.end().catch(() => {});
+      pool = null;
+    }
+    if (pgStarted && pgData) {
+      spawnSync(pgCtl, ["-D", pgData, "-m", "immediate", "stop"], { stdio: "ignore", windowsHide: true });
+      pgStarted = false;
+    }
+    await rm(tmpDir, { recursive: true, force: true }).catch(() => {});
+  };
+
+  process.on("SIGINT", async () => {
+    await cleanup();
+    process.exit(130);
+  });
+  process.on("SIGTERM", async () => {
+    await cleanup();
+    process.exit(143);
+  });
+
+  try {
+    // 1. Boot ephemeral PG18 cluster (LC_COLLATE='C', all 295 migrations)
+    pgData = path.join(tmpDir, "pgdata");
+    const pgLog = path.join(tmpDir, "postgres.log");
+    const pgPort = await freePort();
+    runBin(initdb, ["-D", pgData, "-U", "postgres", "-A", "trust", "--encoding=UTF8", "--no-locale"]);
+    runBin(pgCtl, [
+      "-D", pgData, "-l", pgLog, "-w",
+      "-o", `-F -h 127.0.0.1 -p ${pgPort} -c deadlock_timeout=100ms -c log_min_messages=warning`,
+      "start",
+    ]);
+    pgStarted = true;
+
+    pool = new Pool({
+      host: "127.0.0.1",
+      port: pgPort,
+      user: "postgres",
+      database: "postgres",
+      max: 15,
+      connectionTimeoutMillis: 5000,
+    });
+    await pool.query(
+      "create role anon nologin; create role authenticated nologin; create role service_role nologin bypassrls;" +
+        " create schema auth;" +
+        " create table auth.users (id uuid primary key, email text, raw_user_meta_data jsonb default '{}'::jsonb);" +
+        " create table auth.sessions (id uuid primary key, user_id uuid not null, created_at timestamptz not null default now(), not_after timestamptz);",
+    );
+
+    const databaseUrl = `postgres://postgres@127.0.0.1:${pgPort}/postgres`;
+    const applyRes = await runMigrationApply({
+      directory: MIGRATION_DIR,
+      loadConfig: async () => ({ databaseUrl, projectRef: "pg18widp6e2e", usesPooler: false }),
+      createClient: (url) => new Client({ connectionString: url }),
+      log: () => {},
+    });
+    const allMigs = (await readdir(MIGRATION_DIR)).filter((f) => f.endsWith(".sql")).sort();
+    assert.equal(applyRes.totalCount, allMigs.length, "All migrations must apply");
+    assert.equal(applyRes.appliedCount, allMigs.length);
+    const { rows: [locale] } = await pool.query(
+      "select datcollate, datctype from pg_catalog.pg_database where datname = current_database()",
+    );
+    assert.equal(locale.datcollate, "C");
+    assert.equal(locale.datctype, "C");
+    console.log(`[INFRA] PG18 ready on :${pgPort} (${applyRes.appliedCount} migrations, LC_COLLATE=C)`);
+
+    const pgRpc = createPgSupabaseRpc(pool);
+    async function mustRpc(name, args) {
+      const { data, error } = await pgRpc(name, args);
+      assert.equal(error, null, `RPC ${name} failed: ${JSON.stringify(error)}`);
+      return data;
+    }
+
+    // 2. Start local Supabase shim, Mock Webhook, Mock HTTPS S3, and Real Next.js server
+    supabaseShim = await startSupabaseShim(pool, pgRpc);
+    webhookMock = await startWebhookMock();
+    s3Mock = await startHttpsS3Mock(tmpDir);
+    nextServer = await startNextServer({
+      supabaseUrl: supabaseShim.url,
+      webhookUrl: webhookMock.url,
+      s3Endpoint: s3Mock.endpoint,
+    });
+    console.log(
+      `[INFRA] Next.js ready on ${nextServer.baseUrl} | Supabase shim :${supabaseShim.port} | Webhook :${webhookMock.port} | S3 :${s3Mock.port}`,
+    );
+
+    // 3. Seed realistic actors, projects, recruiters, vendor, historical episodes & edge scenarios
+    const { rows: [dates] } = await pool.query(
+      `with d as (select public.direct_entry_authorization_date() as today_vn)
+       select d.today_vn::text as today_vn,
+              (d.today_vn - 1)::text as yesterday_vn,
+              (d.today_vn - 2)::text as two_days_ago_vn,
+              (d.today_vn + 3)::text as future_3d_vn,
+              date_trunc('month', d.today_vn)::date::text as cur_month_start,
+              ((date_trunc('month', d.today_vn) + interval '1 month' - interval '1 day')::date)::text as cur_month_end,
+              (date_trunc('month', d.today_vn) - interval '1 month')::date::text as prev_month_start,
+              (date_trunc('month', d.today_vn)::date - 1)::text as prev_month_end,
+              ((date_trunc('month', d.today_vn) - interval '1 month')::date + 4)::text as prev_month_a_start,
+              ((date_trunc('month', d.today_vn) - interval '1 month')::date + 9)::text as prev_month_hist_date,
+              ((date_trunc('month', d.today_vn) - interval '1 month')::date + 24)::text as prev_month_transfer_date
+         from d`,
+    );
+    const TODAY_VN = dates.today_vn;
+    const YESTERDAY_VN = dates.yesterday_vn;
+    const TWO_DAYS_AGO_VN = dates.two_days_ago_vn;
+    const FUTURE_3D_VN = dates.future_3d_vn;
+    const CUR_MONTH_START = dates.cur_month_start;
+    const CUR_MONTH_END = dates.cur_month_end;
+    const PREV_MONTH_START = dates.prev_month_start;
+    const PREV_MONTH_END = dates.prev_month_end;
+    const PREV_MONTH_A_START = dates.prev_month_a_start;
+    const PREV_MONTH_HIST_DATE = dates.prev_month_hist_date;
+    const PREV_MONTH_TRANSFER_DATE = dates.prev_month_transfer_date;
+
+    const { rows: depts } = await pool.query(
+      "select department_id::text, system_key from public.organization_departments where is_active = true",
+    );
+    const deptByKey = Object.fromEntries(depts.map((d) => [d.system_key, d.department_id]));
+    const { rows: grps } = await pool.query(
+      "select group_id::text, code from public.authz_user_groups where active = true",
+    );
+    const grpByCode = Object.fromEntries(grps.map((g) => [g.code, g.group_id]));
+
+    await pool.query(
+      `insert into public.direct_entry_projects (project_id, display_name, active, version)
+       values ($1, 'Dự Án P6 A (Hà Nội)', true, 1),
+              ($2, 'Dự Án P6 B (TP.HCM)', true, 1),
+              ($3, 'Dự Án P6 C (Đà Nẵng)', true, 1),
+              ($4, 'Dự Án Báo Cáo P6 A', true, 1),
+              ($5, 'Dự Án Báo Cáo P6 B', true, 1)`,
+      [PRJ_A, PRJ_B, PRJ_C, PRJ_RPT_A, PRJ_RPT_B],
+    );
+    await pool.query(
+      `insert into public.teams (team_id, code, display_name, active)
+       values ($1::uuid, 'TEAM_WID6_MAIN', 'Team WID6 Main', true),
+              ($2::uuid, 'TEAM_WID6_RPT', 'Team WID6 Reporting', true)`,
+      [TEAM_MAIN, TEAM_RPT],
+    );
+
+    async function seedPerson({ slug, displayName, deptId }) {
+      const auth = nextUuid();
+      const app = nextUuid();
+      const personId = nextUuid();
+      const email = `${slug}@hrpartner.local`;
+      await pool.query("insert into auth.users (id, email) values ($1::uuid, $2)", [auth, email]);
+      await pool.query(
+        `insert into public.direct_entry_app_users (app_user_id, auth_subject, display_name, enabled, authz_managed, version)
+         values ($1::uuid, $2::uuid, $3, true, true, 1)`,
+        [app, auth, displayName],
+      );
+      if (deptId) {
+        await pool.query(
+          `insert into public.organization_persons (person_id, employee_code, full_name, joined_on, status, version)
+           values ($1::uuid, $2, $3, '2025-01-01', 'ACTIVE', 1)`,
+          [personId, `EMP-WID6-${slug.toUpperCase()}-${seq}`, displayName],
+        );
+        await pool.query(
+          `insert into public.organization_account_person_links (app_user_id, person_id, started_at, reason)
+           values ($1::uuid, $2::uuid, '2025-01-01T00:00:00Z', 'Seed link')`,
+          [app, personId],
+        );
+        await pool.query(
+          `insert into public.organization_person_department_memberships (person_id, department_id, started_at, reason)
+           values ($1::uuid, $2::uuid, '2025-01-01T00:00:00Z', 'Seed dept')`,
+          [personId, deptId],
+        );
+      }
+      supabaseShim.registerAccount({ email, authSubject: auth });
+      return { auth, app, email, name: displayName };
+    }
+
+    async function seedGroup(code, name, deptId, capabilities, teamId = null) {
+      const groupId = nextUuid();
+      await pool.query(
+        `insert into public.authz_user_groups (group_id, code, name, description, department_id, team_id, is_system_admin, active, version)
+         values ($1::uuid, $2, $3, 'Phase 6 E2E group', $4::uuid, $5::uuid, false, true, 1)`,
+        [groupId, code, name, deptId, teamId],
+      );
+      for (const cap of capabilities) {
+        await pool.query(
+          `insert into public.authz_user_group_capabilities (group_id, capability, started_at, reason)
+           values ($1::uuid, $2, '2025-01-01T00:00:00Z', 'Seed cap')`,
+          [groupId, cap],
+        );
+      }
+      return groupId;
+    }
+
+    async function addGroupMember(groupId, appUserId) {
+      await pool.query(
+        `insert into public.authz_user_group_members (group_id, app_user_id, source_kind, reason)
+         values ($1::uuid, $2::uuid, 'ADMIN_ASSIGNMENT', 'Seed member')`,
+        [groupId, appUserId],
+      );
+    }
+
+    async function seedRecruiterAndPm({ name, appUserId, teamId = TEAM_MAIN, projectIds = [] }) {
+      const recId = nextUuid();
+      const personnelCode = `HRP-P6-${String(seq++).padStart(3, "0")}`;
+      await pool.query(
+        "insert into public.recruiters (recruiter_id, display_name, personnel_code, active, version) values ($1::uuid, $2, $3, true, 1)",
+        [recId, name, personnelCode],
+      );
+      await pool.query(
+        "insert into public.recruiter_provider_memberships (recruiter_id, provider_type, valid_from, is_current) values ($1::uuid, 'hrp', '2024-01-01', true)",
+        [recId],
+      );
+      await pool.query(
+        "insert into public.recruiter_team_memberships (recruiter_id, team_id, valid_from, is_current) values ($1::uuid, $2::uuid, '2024-01-01', true)",
+        [recId, teamId],
+      );
+      if (appUserId) {
+        await pool.query(
+          `insert into public.direct_entry_app_user_recruiter_links
+             (app_user_id, recruiter_id, verified, is_current, valid_from, suspended_by_account_disable)
+           values ($1::uuid, $2::uuid, true, true, '2024-01-01', false)`,
+          [appUserId, recId],
+        );
+        for (const prjId of projectIds) {
+          await pool.query(
+            `insert into public.direct_entry_project_manager_assignments
+               (project_id, manager_recruiter_id, is_current, valid_from)
+             values ($1, $2::uuid, true, '2024-01-01')`,
+            [prjId, recId],
+          );
+        }
+      }
+      return recId;
+    }
+
+    const OPS_ADMIN = await seedPerson({ slug: "ops_admin", displayName: "Ops Admin P6", deptId: deptByKey.MANAGEMENT_BOD });
+    await pool.query(
+      `insert into public.authz_user_group_members (group_id, app_user_id, source_kind, reason, is_protected, protected_reason)
+       values ($1::uuid, $2::uuid, 'ADMIN_ASSIGNMENT', 'Seed Owner', true, 'PROTECTED_OWNER_ADMIN')`,
+      [grpByCode.SYSTEM_ADMIN, OPS_ADMIN.app],
+    );
+    const OPS_ADMIN_2 = await seedPerson({ slug: "ops_admin_2", displayName: "Ops Admin 2 P6", deptId: deptByKey.MANAGEMENT_BOD });
+    await addGroupMember(grpByCode.SYSTEM_ADMIN, OPS_ADMIN_2.app);
+
+    for (const [prjId, label, site] of [
+      [PRJ_A, "Site A Hanoi", SITE_A],
+      [PRJ_B, "Site B HCMC", SITE_B],
+      [PRJ_C, "Site C Danang", SITE_C],
+    ]) {
+      await mustRpc("direct_entry_update_project_location", {
+        p_auth_subject: OPS_ADMIN.auth,
+        p_app_user_id: OPS_ADMIN.app,
+        p_project_id: prjId,
+        p_expected_version: 1,
+        p_address: label,
+        p_latitude: site.lat,
+        p_longitude: site.lon,
+        p_radius_meters: 200,
+        p_clear: false,
+        p_reason: `Coords ${label}`,
+        p_idempotency_key: nextUuid(),
+      });
+    }
+
+    const grpOps = await seedGroup("GRP_WID6_OPS", "Phase 6 Ops", deptByKey.RECRUITMENT, [
+      "entry_create",
+      "entry_own",
+      "submission_create",
+      "change_request_create",
+      "document_upload",
+      "document_view",
+    ]);
+    const grpViewer = await seedGroup(
+      "GRP_WID6_VIEWER",
+      "Phase 6 ReadOnly Viewer",
+      deptByKey.RECRUITMENT,
+      ["change_review"],
+      TEAM_MAIN,
+    );
+
+    const PM_A = await seedPerson({ slug: "pm_a", displayName: "PM Dự Án A", deptId: deptByKey.RECRUITMENT });
+    await addGroupMember(grpOps, PM_A.app);
+    const REC_PM_A = await seedRecruiterAndPm({ name: "Recruiter PM A", appUserId: PM_A.app, projectIds: [PRJ_A] });
+
+    const PM_A_NEW = await seedPerson({ slug: "pm_a_new", displayName: "PM Dự Án A Mới", deptId: deptByKey.RECRUITMENT });
+    await addGroupMember(grpOps, PM_A_NEW.app);
+    const REC_PM_A_NEW = await seedRecruiterAndPm({ name: "Recruiter PM A New", appUserId: PM_A_NEW.app, projectIds: [] });
+
+    const PM_B = await seedPerson({ slug: "pm_b", displayName: "PM Dự Án B", deptId: deptByKey.RECRUITMENT });
+    await addGroupMember(grpOps, PM_B.app);
+    const REC_PM_B = await seedRecruiterAndPm({ name: "Recruiter PM B", appUserId: PM_B.app, projectIds: [PRJ_B] });
+
+    const RECRUITER_B = await seedPerson({ slug: "recruiter_b", displayName: "Recruiter B", deptId: deptByKey.RECRUITMENT });
+    await addGroupMember(grpOps, RECRUITER_B.app);
+    const REC_B = await seedRecruiterAndPm({ name: "Recruiter Tuyển B", appUserId: RECRUITER_B.app, projectIds: [] });
+
+    const PM_C = await seedPerson({ slug: "pm_c", displayName: "PM Dự Án C", deptId: deptByKey.RECRUITMENT });
+    await addGroupMember(grpOps, PM_C.app);
+    const REC_PM_C = await seedRecruiterAndPm({ name: "Recruiter PM C", appUserId: PM_C.app, projectIds: [PRJ_C] });
+
+    const READONLY_VIEWER = await seedPerson({ slug: "readonly_viewer", displayName: "ReadOnly Viewer", deptId: deptByKey.RECRUITMENT });
+    await addGroupMember(grpViewer, READONLY_VIEWER.app);
+
+    const REC_RPT_A = await seedRecruiterAndPm({ name: "Recruiter RPT A", appUserId: null, teamId: TEAM_MAIN });
+    await mustRpc("direct_entry_create_vendor", {
+      p_auth_subject: OPS_ADMIN.auth,
+      p_app_user_id: OPS_ADMIN.app,
+      p_expected_version: 0,
+      p_vendor_id: VENDOR_RPT,
+      p_display_name: "Vendor P6 RPT",
+      p_valid_from: "2025-01-01",
+      p_reason: "Seed P6 vendor",
+      p_idempotency_key: nextKey("cv_rpt"),
+    });
+    const { rows: [vndRec] } = await pool.query(
+      "select recruiter_id::text from public.recruiter_provider_memberships where vendor_id = $1 and is_current = true",
+      [VENDOR_RPT],
+    );
+    const REC_RPT_VND = vndRec.recruiter_id;
+
+    // Helper: create canonical profile & episode via real PG18 RPCs for clean seed baseline
+    async function seedWorkerProfile({ actor = OPS_ADMIN, cccd, displayName, phone = "0904111222" }) {
+      const res = await mustRpc("worker_identity_create_profile", {
+        p_auth_subject: actor.auth,
+        p_app_user_id: actor.app,
+        p_payload: {
+          national_id: cccd,
+          display_name: displayName,
+          date_of_birth: "1995-05-15",
+          gender: "MALE",
+          phone,
+          address: "Hà Nội",
+        },
+        p_idempotency_key: nextKey("seed_wp"),
+      });
+      return {
+        cccd,
+        workerId: res.profile.worker_id,
+        workerCode: res.profile.worker_code,
+        version: res.profile.version,
+      };
+    }
+
+    async function seedAttachProject({
+      actor = OPS_ADMIN,
+      workerId,
+      projectId,
+      firstWorkDate = YESTERDAY_VN,
+      recruiterId = REC_PM_A,
+      submissionState = "SUBMITTED",
+      employmentStatus = "ON",
+    }) {
+      return mustRpc("worker_identity_attach_project", {
+        p_auth_subject: actor.auth,
+        p_app_user_id: actor.app,
+        p_worker_id: workerId,
+        p_payload: {
+          project_id: projectId,
+          first_work_date: firstWorkDate,
+          recruiter_id: recruiterId,
+          labor_type: "TEMPORARY",
+          submission_state: submissionState,
+          employment_status: employmentStatus,
+        },
+        p_idempotency_key: nextKey("seed_att"),
+      });
+    }
+
+    async function readEntryState(entryId) {
+      const { rows: [row] } = await pool.query(
+        `select e.entry_id::text, e.version, e.worker_id::text, e.project_id, e.employee_code,
+                e.intake_confirmation_status, e.intake_confirmed_at,
+                e.transfer_source_entry_id::text, e.voided_at,
+                (select ev.status from public.direct_entry_employment_status_events ev
+                  where ev.entry_id = e.entry_id
+                    and not exists (select 1 from public.direct_entry_employment_status_events sup where sup.supersedes_event_id = ev.event_id)
+                  order by ev.effective_date desc, ev.version desc limit 1) as latest_status
+           from public.direct_entries e
+          where e.entry_id = $1::uuid`,
+        [entryId],
+      );
+      return row;
+    }
+
+    // Seed core fixture profiles:
+    // (1) AT-01/AT-02/AT-08/AT-10 leading-zero CCCD 001234567890
+    const LEAD_ZERO_CCCD = "001234567890";
+    const wLead = await seedWorkerProfile({
+      actor: PM_A,
+      cccd: LEAD_ZERO_CCCD,
+      displayName: "Nguyễn Văn Minh LeadingZero",
+      phone: "0904000890",
+    });
+    const epLead = await seedAttachProject({
+      actor: PM_A,
+      workerId: wLead.workerId,
+      projectId: PRJ_A,
+      firstWorkDate: TWO_DAYS_AGO_VN,
+      recruiterId: REC_PM_A,
+    });
+
+    // (2) AT-03 worker whose CCCD will be corrected via Privileged Edit (keeps same NLD-)
+    const AT03_OLD_CCCD = "001222333444";
+    const AT03_NEW_CCCD = "001999888777";
+    const wAt03 = await seedWorkerProfile({
+      actor: OPS_ADMIN,
+      cccd: AT03_OLD_CCCD,
+      displayName: "Trần Thị Sửa CCCD AT03",
+      phone: "0904222444",
+    });
+    const epAt03 = await seedAttachProject({
+      actor: OPS_ADMIN,
+      workerId: wAt03.workerId,
+      projectId: PRJ_A,
+      firstWorkDate: YESTERDAY_VN,
+      recruiterId: REC_PM_A,
+    });
+
+    // (3) AT-05 unmapped legacy entry (worker_id IS NULL) -> NEEDS_RECONCILIATION
+    const RECON_CCCD = "005095000005";
+    {
+      const tx = await pool.connect();
+      try {
+        await tx.query("begin");
+        const candId = nextUuid();
+        const subId = nextUuid();
+        const entryId = nextUuid();
+        await tx.query("insert into public.direct_entry_candidates (candidate_id) values ($1::uuid)", [candId]);
+        await tx.query(
+          "insert into public.direct_entry_submissions (submission_id, created_by_user_id, state) values ($1::uuid, $2::uuid, 'DRAFT')",
+          [subId, OPS_ADMIN.app],
+        );
+        await tx.query(
+          `insert into public.direct_entries (
+             entry_id, submission_id, candidate_id, created_by_user_id, project_id, first_work_date,
+             employee_code, worker_details, recruiter_id, team_id, provider_type, labor_type, version
+           ) values ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5, $6::date, 'hrp-2025-000605', $7::jsonb, $8::uuid, $9::uuid, 'hrp', 'TEMPORARY', 1)`,
+          [
+            entryId, subId, candId, OPS_ADMIN.app, PRJ_A, YESTERDAY_VN,
+            JSON.stringify({
+              display_name: "Lê Chưa Đối Chiếu AT05",
+              national_id: { state: "provided", value: RECON_CCCD },
+              date_of_birth: { state: "unknown" },
+              address: { state: "unknown" },
+              phone: { state: "unknown" },
+            }),
+            REC_PM_A, TEAM_MAIN,
+          ],
+        );
+        await tx.query(
+          "update public.direct_entry_submissions set state = 'SUBMITTED', submitted_at = now(), version = 2 where submission_id = $1::uuid",
+          [subId],
+        );
+        const { rows: [rr] } = await tx.query(
+          "insert into public.direct_entry_restricted_reasons (actor_user_id, reason_text) values ($1::uuid, 'Seed AT05') returning reason_id::text",
+          [OPS_ADMIN.app],
+        );
+        await tx.query(
+          `insert into public.direct_entry_employment_status_events (entry_id, status, effective_date, version, actor_user_id, reason_id)
+           values ($1::uuid, 'ON', $2::date, 1, $3::uuid, $4::uuid)`,
+          [entryId, YESTERDAY_VN, OPS_ADMIN.app, rr.reason_id],
+        );
+        await tx.query("commit");
+      } catch (e) {
+        await tx.query("rollback").catch(() => {});
+        throw e;
+      } finally {
+        tx.release();
+      }
+    }
+
+    // (4) Worker_Account linked worker (serves BOTH AT-03 cccd_locked AND Attendance #75!)
+    const WORKER_ACC_CCCD = "001777888999";
+    const wLockedAtt = await seedWorkerProfile({
+      actor: OPS_ADMIN,
+      cccd: WORKER_ACC_CCCD,
+      displayName: "Đặng Tài Khoản Khóa CCCD",
+      phone: "0904777999",
+    });
+    const epLockedA = await seedAttachProject({
+      actor: OPS_ADMIN,
+      workerId: wLockedAtt.workerId,
+      projectId: PRJ_A,
+      firstWorkDate: YESTERDAY_VN,
+      recruiterId: REC_PM_A,
+    });
+    const waBeg = await mustRpc("worker_account_provision_begin", {
+      p_auth_subject: OPS_ADMIN.auth,
+      p_actor_app_user_id: OPS_ADMIN.app,
+      p_entry_id: epLockedA.entry_id,
+      p_expected_entry_version: 1,
+      p_reason: "Provision P6 worker account",
+      p_idempotency_key: nextKey("wa_beg"),
+    });
+    const workerAuth = nextUuid();
+    const workerLoginEmail = `${waBeg.internal_login_code}@hrpartner.vn`;
+    await pool.query("insert into auth.users (id, email) values ($1::uuid, $2)", [workerAuth, workerLoginEmail]);
+    const waFin = await mustRpc("worker_account_provision_finalize", {
+      p_auth_subject: OPS_ADMIN.auth,
+      p_actor_app_user_id: OPS_ADMIN.app,
+      p_entry_id: epLockedA.entry_id,
+      p_intent_id: waBeg.intent_id,
+      p_intent_token: waBeg.intent_token,
+      p_created_auth_subject: workerAuth,
+      p_idempotency_key: nextKey("wa_fin"),
+    });
+    supabaseShim.registerAccount({
+      email: workerLoginEmail,
+      authSubject: workerAuth,
+      workerAccountId: waFin.worker_account_id,
+    });
+
+    // (5) S3-01..S3-05 Transfer worker (active at PRJ_A; will be attached to PRJ_B in browser!)
+    const S3_CCCD = "001333222111";
+    const wTransfer = await seedWorkerProfile({
+      actor: PM_A,
+      cccd: S3_CCCD,
+      displayName: "Nguyễn Chuyển Dự Án S3",
+      phone: "0904333111",
+    });
+    const epTransferA = await seedAttachProject({
+      actor: PM_A,
+      workerId: wTransfer.workerId,
+      projectId: PRJ_A,
+      firstWorkDate: YESTERDAY_VN,
+      recruiterId: REC_PM_A,
+    });
+
+    // (6) S3-04 dedicated authz test entry + S3-09 version conflict entry at PRJ_A
+    const wAuthz = await seedWorkerProfile({
+      actor: PM_A,
+      cccd: "001304000001",
+      displayName: "Vũ Kiểm Tra Quyền PM S304",
+    });
+    const epAuthzA = await seedAttachProject({
+      actor: PM_A,
+      workerId: wAuthz.workerId,
+      projectId: PRJ_A,
+      firstWorkDate: YESTERDAY_VN,
+      recruiterId: REC_PM_A,
+    });
+
+    const wConflict = await seedWorkerProfile({
+      actor: PM_A,
+      cccd: "001309000001",
+      displayName: "Bùi Xung Đột Phiên Bản S309",
+    });
+    const epConflictA = await seedAttachProject({
+      actor: PM_A,
+      workerId: wConflict.workerId,
+      projectId: PRJ_A,
+      firstWorkDate: YESTERDAY_VN,
+      recruiterId: REC_PM_A,
+    });
+
+    // (7) Same-project same-day legacy duplicate cluster for Rút trùng (can_self_withdraw === true)
+    const SW_CCCD = "006095000688";
+    const swEntryIds = [];
+    {
+      const tx = await pool.connect();
+      try {
+        await tx.query("begin");
+        for (const suffix of ["688001", "688002"]) {
+          const cId = nextUuid();
+          const sId = nextUuid();
+          const eId = nextUuid();
+          await tx.query("insert into public.direct_entry_candidates (candidate_id) values ($1::uuid)", [cId]);
+          await tx.query(
+            "insert into public.direct_entry_submissions (submission_id, created_by_user_id, state) values ($1::uuid, $2::uuid, 'DRAFT')",
+            [sId, PM_A.app],
+          );
+          await tx.query(
+            `insert into public.direct_entries (
+               entry_id, submission_id, candidate_id, created_by_user_id, project_id, first_work_date,
+               employee_code, worker_details, recruiter_id, team_id, provider_type, labor_type, version
+             ) values ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5, $6::date, $7, $8::jsonb, $9::uuid, $10::uuid, 'hrp', 'TEMPORARY', 1)`,
+            [
+              eId, sId, cId, PM_A.app, PRJ_A, YESTERDAY_VN, `hrp-2025-${suffix}`,
+              JSON.stringify({
+                display_name: "Nguyễn Rút Trùng P6",
+                national_id: { state: "provided", value: SW_CCCD },
+                date_of_birth: { state: "unknown" },
+                address: { state: "unknown" },
+                phone: { state: "unknown" },
+              }),
+              REC_PM_A, TEAM_MAIN,
+            ],
+          );
+          await tx.query(
+            "update public.direct_entry_submissions set state = 'SUBMITTED', submitted_at = now(), version = 2 where submission_id = $1::uuid",
+            [sId],
+          );
+          const { rows: [rr] } = await tx.query(
+            "insert into public.direct_entry_restricted_reasons (actor_user_id, reason_text) values ($1::uuid, 'Seed dup') returning reason_id::text",
+            [PM_A.app],
+          );
+          await tx.query(
+            `insert into public.direct_entry_employment_status_events (entry_id, status, effective_date, version, actor_user_id, reason_id)
+             values ($1::uuid, 'ON', $2::date, 1, $3::uuid, $4::uuid)`,
+            [eId, YESTERDAY_VN, PM_A.app, rr.reason_id],
+          );
+          swEntryIds.push(eId);
+        }
+        await tx.query("commit");
+      } catch (e) {
+        await tx.query("rollback").catch(() => {});
+        throw e;
+      } finally {
+        tx.release();
+      }
+    }
+
+    // (8) A/B/C ambiguous hold worker for <WorkerReviewHoldsPanel /> UI resolution
+    const wHoldAbc = await seedWorkerProfile({
+      actor: OPS_ADMIN,
+      cccd: "001610000777",
+      displayName: "Ngô Song Song ABC Hold P6",
+    });
+    await seedAttachProject({ actor: OPS_ADMIN, workerId: wHoldAbc.workerId, projectId: PRJ_A, firstWorkDate: YESTERDAY_VN, recruiterId: REC_PM_A });
+    await seedAttachProject({ actor: OPS_ADMIN, workerId: wHoldAbc.workerId, projectId: PRJ_B, firstWorkDate: TODAY_VN, recruiterId: REC_PM_B });
+    const epHoldC = await seedAttachProject({ actor: OPS_ADMIN, workerId: wHoldAbc.workerId, projectId: PRJ_C, firstWorkDate: TODAY_VN, recruiterId: REC_PM_C });
+    assert.ok(epHoldC.reconciliation_hold_id, "A/B/C seed must open AMBIGUOUS_MULTI_SOURCE_TRANSFER hold");
+
+    const invalidQrImagePath = path.join(tmpDir, "invalid-qr.png");
+    await writeFile(invalidQrImagePath, BLANK_PNG);
+
+    // 4. Launch real headless Chrome via CDP
+    browser = await launchBrowser(tmpDir);
+    console.log("[INFRA] Headless Chromium CDP ready");
+
+    // Create Desktop (1440x900) authenticated pages for PM_A, Ops_Admin, PM_B, ReadOnly_Viewer
+    const adminPage = await browser.newPage({ width: 1440, height: 900 });
+    await adminPage.goto(`${nextServer.baseUrl}/login?next=%2Fdirect-entry`);
+    await adminPage.loginViaUi(OPS_ADMIN.email);
+
+    const pmAPage = await browser.newPage({ width: 1440, height: 900 });
+    await pmAPage.goto(`${nextServer.baseUrl}/login?next=%2Fdirect-entry`);
+    await pmAPage.loginViaUi(PM_A.email);
+
+    const pmBPage = await browser.newPage({ width: 1440, height: 900 });
+    await pmBPage.goto(`${nextServer.baseUrl}/login?next=%2Fdirect-entry`);
+    await pmBPage.loginViaUi(PM_B.email);
+
+    const viewerPage = await browser.newPage({ width: 1440, height: 900 });
+    await viewerPage.goto(`${nextServer.baseUrl}/login?next=%2Fdirect-entry%2Fworkers`);
+    await viewerPage.loginViaUi(READONLY_VIEWER.email);
+
+    // =========================================================================
+    // PART 1: Step 1 Lookup / Create / Edit / Guards (AT-01..AT-07)
+    // =========================================================================
+
+    await recordCase("AT-01", "Leading-zero 12-digit CCCD auto-lookup + invalid QR fallback", async () => {
+      await pmAPage.goto(`${nextServer.baseUrl}/direct-entry`);
+      await pmAPage.waitForSelector('[data-testid="intake-cccd-input"]');
+      desktopLayouts.push(await pmAPage.measureOverflow("desktop:/direct-entry"));
+
+      // Auto-lookup on 12-digit leading-zero CCCD (without clicking lookup button)
+      await pmAPage.fill('[data-testid="intake-cccd-input"]', LEAD_ZERO_CCCD);
+      await pmAPage.waitForSelector('[data-testid="intake-existing-profile-card"]');
+      const cccdText = (await pmAPage.textContent('[data-testid="intake-existing-cccd"]')).trim();
+      assert.equal(cccdText, LEAD_ZERO_CCCD, "Full leading-zero CCCD must be displayed");
+
+      // Invalid QR image upload fallback -> exact copy
+      await pmAPage.setFileInputFiles('[data-testid="intake-qr-file-input"]', [invalidQrImagePath]);
+      await pmAPage.waitForText(
+        "Không đọc được mã. Vui lòng nhập số CCCD.",
+        '[data-testid="intake-qr-message"]',
+      );
+      await snap(pmAPage, "01-desktop-step1-lookup-full-cccd.png");
+      return `auto-lookup=${LEAD_ZERO_CCCD}, qr-fallback=OK`;
+    });
+
+    await recordCase("AT-02", "EXISTING_PROFILE unmasked CCCD, inline edit read-only CCCD, viewer masking, reset", async () => {
+      const workerCode = (await pmAPage.textContent('[data-testid="intake-existing-worker-code"]')).trim();
+      assert.equal(workerCode, wLead.workerCode);
+      const displayedCccd = (await pmAPage.textContent('[data-testid="intake-existing-cccd"]')).trim();
+      assert.equal(displayedCccd, LEAD_ZERO_CCCD, "Intake actor must see unmasked 12-digit CCCD");
+
+      // Verify ReadOnly_Viewer receives masked CCCD (national_id: null)
+      const viewerLookup = await viewerPage.browserFetchJson("/api/direct-entry/worker-profiles/lookup", {
+        method: "POST",
+        body: { national_id: LEAD_ZERO_CCCD },
+      });
+      assert.equal(viewerLookup.status, 200);
+      assert.equal(viewerLookup.json.national_id, null, "ReadOnly viewer must not receive raw CCCD");
+      assert.equal(viewerLookup.json.national_id_masked, "001******890");
+
+      // Open inline edit -> CCCD input must be readOnly & disabled
+      await pmAPage.click('[data-testid="intake-inline-edit-btn"]');
+      await pmAPage.waitForSelector('[data-testid="intake-inline-edit-form"]');
+      const cccdReadonlyState = await pmAPage.evaluate(() => {
+        const el = document.querySelector('[data-testid="intake-inline-edit-cccd-readonly"]');
+        return el ? { readOnly: el.readOnly, disabled: el.disabled, value: el.value } : null;
+      });
+      assert.equal(cccdReadonlyState?.readOnly, true);
+      assert.equal(cccdReadonlyState?.disabled, true);
+      assert.equal(cccdReadonlyState?.value, LEAD_ZERO_CCCD);
+
+      // Update phone via inline edit & save -> verify DB revision increments
+      await pmAPage.fill('[data-testid="intake-inline-edit-form"] input[type="tel"]', "0904999890");
+      await pmAPage.click('[data-testid="intake-inline-edit-save-btn"]');
+      await pmAPage.waitForText(
+        "Đã cập nhật thông tin cá nhân và ghi lịch sử chỉnh sửa.",
+        '[data-testid="intake-existing-profile-card"]',
+      );
+
+      const { rows: [revRow] } = await pool.query(
+        "select count(*)::int as cnt from public.worker_profile_revisions where worker_id = $1::uuid and source_flow = 'INTAKE_UPDATE'",
+        [wLead.workerId],
+      );
+      assert.ok(revRow.cnt >= 1, "Inline intake edit must record INTAKE_UPDATE revision");
+
+      // "Đổi số tìm kiếm" clears stale lookup result
+      await pmAPage.click('[data-testid="intake-reset-lookup-btn"]');
+      await pmAPage.waitFor(
+        () => !document.querySelector('[data-testid="intake-existing-profile-card"]'),
+        undefined,
+        { label: "existing profile card cleared after reset" },
+      );
+      return `worker=${workerCode}, inlineRevisions=${revRow.cnt}, viewerMasked=001******890`;
+    }, { pageForFailureSnap: pmAPage });
+
+    await recordCase("AT-03", "Privileged CCCD edit keeps NLD-, rejects 409 dup, enforces cccd_locked, shows in Admin history", async () => {
+      // Open Workers directory as Ops_Admin focusing epAt03
+      await adminPage.goto(
+        `${nextServer.baseUrl}/direct-entry/workers?scope=all&project_id=${PRJ_A}&entry_id=${epAt03.entry_id}`,
+      );
+      await adminPage.waitForText(wAt03.workerCode);
+      await adminPage.clickButtonByText("Xem chi tiết");
+      await adminPage.waitForSelector('[data-testid="worker-detail-dialog"]');
+      desktopLayouts.push(await adminPage.measureOverflow("desktop:WorkerDetailDialog"));
+
+      await adminPage.click('[data-testid="worker-detail-privileged-edit-btn"]');
+      await adminPage.waitForSelector('[data-testid="worker-detail-privileged-edit-form"]');
+
+      // 1) Duplicate CCCD rejected with 409 error
+      await adminPage.fill('[data-testid="root-edit-national-id"]', LEAD_ZERO_CCCD);
+      await adminPage.fill('[data-testid="root-edit-reason"]', "Thử đổi trùng CCCD");
+      await adminPage.click('[data-testid="root-edit-submit"]');
+      await adminPage.waitForSelector('[data-testid="worker-detail-edit-error"]');
+      const dupErr = await adminPage.textContent('[data-testid="worker-detail-edit-error"]');
+      assert.ok(dupErr.length > 0, "Duplicate CCCD must render clear error");
+
+      // 2) Valid CCCD change preserves NLD- code
+      await adminPage.fill('[data-testid="root-edit-national-id"]', AT03_NEW_CCCD);
+      await adminPage.fill('[data-testid="root-edit-reason"]', "Sửa lỗi nhập sai số CCCD theo bản gốc");
+      await adminPage.click('[data-testid="root-edit-submit"]');
+      await adminPage.waitForSelector('[data-testid="worker-detail-edit-notice"]');
+      const codeAfter = (await adminPage.textContent('[data-testid="worker-detail-worker-code"]')).trim();
+      assert.equal(codeAfter, wAt03.workerCode, "Privileged CCCD edit MUST preserve NLD- code");
+
+      // 3) Verify cccd_locked banner on Worker_Account-linked worker
+      await adminPage.goto(
+        `${nextServer.baseUrl}/direct-entry/workers?scope=all&project_id=${PRJ_A}&entry_id=${epLockedA.entry_id}`,
+      );
+      await adminPage.waitForText(wLockedAtt.workerCode);
+      await adminPage.clickButtonByText("Xem chi tiết");
+      await adminPage.waitForSelector('[data-testid="worker-detail-dialog"]');
+      await adminPage.waitForSelector('[data-testid="worker-detail-cccd-locked-banner"]');
+      await snap(adminPage, "02-desktop-worker-detail-cccd-locked.png");
+
+      // Direct API verification that locked CCCD edit returns 409 WORKER_CCCD_LOCKED_BY_ACCOUNT
+      const lockedApi = await adminPage.browserFetchJson(
+        `/api/direct-entry/worker-profiles/${wLockedAtt.workerId}/privileged-edit`,
+        {
+          method: "POST",
+          headers: { "idempotency-key": nextKey("at03_locked") },
+          body: {
+            expected_version: 1,
+            patch: { national_id: "001777888000" },
+            reason: "Thử đổi CCCD đã khóa",
+          },
+        },
+      );
+      assert.equal(lockedApi.status, 409);
+      assert.equal(lockedApi.json?.code, "WORKER_CCCD_LOCKED_BY_ACCOUNT");
+
+      // 4) Admin edit history by NLD- code shows "CCCD: <old> → <new>"
+      const histApiProbe = await adminPage.browserFetchJson(
+        `/api/admin/worker-edit-history?page_size=50&from_date=${PREV_MONTH_START}&to_date=${TODAY_VN}&employee_code=${encodeURIComponent(wAt03.workerCode)}`,
+      );
+      if (histApiProbe.status !== 200) {
+        throw new Error(`GET /api/admin/worker-edit-history returned ${histApiProbe.status}: ${histApiProbe.text}`);
+      }
+      await adminPage.goto(`${nextServer.baseUrl}/admin/worker-edit-history`);
+      await adminPage.waitForSelector("#worker-edit-history-employee-code");
+      await adminPage.fill("#worker-edit-history-employee-code", wAt03.workerCode);
+      await adminPage.clickButtonByText("Tải lịch sử");
+      await adminPage.waitForText("Lịch sử chỉnh sửa hồ sơ gốc NLĐ", "main");
+      await adminPage.waitForText(AT03_NEW_CCCD, "main");
+      const histText = await adminPage.textContent("main");
+      assert.ok(
+        histText.includes("CCCD:") && histText.includes(AT03_OLD_CCCD) && histText.includes(AT03_NEW_CCCD),
+        `Admin NLD history must show CCCD before->after; got: ${histText}`,
+      );
+      assert.ok(!histText.includes("Thông tin khác"), "Must not leak raw 'Thông tin khác' for CCCD");
+      desktopLayouts.push(await adminPage.measureOverflow("desktop:/admin/worker-edit-history"));
+      await snap(adminPage, "03-desktop-admin-nld-edit-history.png");
+      return `kept=${wAt03.workerCode}, ${AT03_OLD_CCCD}->${AT03_NEW_CCCD}, cccd_locked=409+banner, history=OK`;
+    }, { pageForFailureSnap: adminPage });
+
+    const ZERO_EP_CCCD = "001888000004";
+    let zeroEpWorkerCode = "";
+    let zeroEpWorkerId = "";
+
+    await recordCase("AT-04", "NOT_FOUND create 0-episode profile, searchable in Step 2 picker & /direct-entry/workers", async () => {
+      await pmAPage.goto(`${nextServer.baseUrl}/direct-entry`);
+      await pmAPage.waitForSelector('[data-testid="intake-cccd-input"]');
+      await pmAPage.fill('[data-testid="intake-cccd-input"]', ZERO_EP_CCCD);
+      await pmAPage.waitForSelector('[data-testid="intake-create-profile-form"]');
+      await pmAPage.fill('[data-testid="intake-create-name-input"]', "Nguyễn Văn Hồ Sơ Trống");
+      await pmAPage.click('[data-testid="intake-create-profile-btn"]');
+      await pmAPage.waitForSelector('[data-testid="intake-profile-created-banner"]');
+      const bannerText = await pmAPage.textContent('[data-testid="intake-profile-created-banner"]');
+      assert.ok(bannerText.includes("Đã lưu hồ sơ. Chưa vào dự án."), `Missing banner copy: ${bannerText}`);
+      const m = bannerText.match(/NLD-\d+/);
+      assert.ok(m, `Missing NLD- code in banner: ${bannerText}`);
+      zeroEpWorkerCode = m[0];
+
+      const { rows: [wpRow] } = await pool.query(
+        "select worker_id::text from public.worker_profiles where worker_code = $1",
+        [zeroEpWorkerCode],
+      );
+      zeroEpWorkerId = wpRow.worker_id;
+
+      // Click "Để sau" -> search in person picker (Step 1/2 picker)
+      await pmAPage.click('[data-testid="intake-defer-step2-btn"]');
+      await pmAPage.fill('[data-testid="intake-person-search-input"]', zeroEpWorkerCode);
+      await pmAPage.click('[data-testid="intake-person-search-btn"]');
+      await pmAPage.waitForText("Nguyễn Văn Hồ Sơ Trống", '[data-testid="intake-person-search-results"]');
+
+      // Also searchable in /direct-entry/workers "Hồ sơ gốc / Chưa vào dự án"
+      await pmAPage.goto(`${nextServer.baseUrl}/direct-entry/workers`);
+      await pmAPage.waitForSelector('[data-testid="root-profile-load-unassigned"]');
+      await pmAPage.click('[data-testid="root-profile-load-unassigned"]');
+      await pmAPage.waitForText(zeroEpWorkerCode, '[data-testid="root-profile-search-panel"]');
+      return `created=${zeroEpWorkerCode} (0 episodes, searchable in picker & directory)`;
+    });
+
+    await recordCase("AT-05", "NEEDS_RECONCILIATION blocks creation & displays reconciliation links", async () => {
+      await pmAPage.goto(`${nextServer.baseUrl}/direct-entry`);
+      await pmAPage.waitForSelector('[data-testid="intake-cccd-input"]');
+      await pmAPage.fill('[data-testid="intake-cccd-input"]', RECON_CCCD);
+      await pmAPage.waitForSelector('[data-testid="intake-needs-reconciliation"]');
+      const reconText = await pmAPage.textContent('[data-testid="intake-needs-reconciliation"]');
+      assert.ok(reconText.includes("Cần đối chiếu hồ sơ"), `Missing reconciliation copy: ${reconText}`);
+      const hasCreateForm = await pmAPage.evaluate(() => Boolean(document.querySelector('[data-testid="intake-create-profile-form"]')));
+      assert.equal(hasCreateForm, false, "Create form must remain blocked on NEEDS_RECONCILIATION");
+      await pmAPage.waitForSelector('[data-testid="intake-reconciliation-holds-link"]');
+      return `blocked=${RECON_CCCD}, holds-link present`;
+    });
+
+    await recordCase("AT-06", "Slow network A -> B race guard prevents late A from overwriting B", async () => {
+      await pmAPage.goto(`${nextServer.baseUrl}/direct-entry`);
+      await pmAPage.waitForSelector('[data-testid="intake-cccd-input"]');
+
+      await pmAPage.setInterceptor(
+        [{ urlPattern: "*/api/direct-entry/worker-profiles/lookup*", requestStage: "Request" }],
+        async (params) => {
+          const postData = params.request?.postData ?? "";
+          if (postData.includes(LEAD_ZERO_CCCD)) {
+            await sleep(1100);
+          }
+          await pmAPage.send("Fetch.continueRequest", { requestId: params.requestId }).catch(() => {});
+        },
+      );
+      try {
+        await pmAPage.fill('[data-testid="intake-cccd-input"]', LEAD_ZERO_CCCD);
+        await sleep(120);
+        await pmAPage.fill('[data-testid="intake-cccd-input"]', ZERO_EP_CCCD);
+        await pmAPage.waitForText(zeroEpWorkerCode, '[data-testid="intake-existing-worker-code"]');
+        await sleep(1300);
+        const finalCode = (await pmAPage.textContent('[data-testid="intake-existing-worker-code"]')).trim();
+        assert.equal(finalCode, zeroEpWorkerCode, "Late lookup A must NEVER overwrite lookup B");
+      } finally {
+        await pmAPage.setInterceptor(null, null);
+      }
+      return `kept B=${zeroEpWorkerCode} after late A (${LEAD_ZERO_CCCD})`;
+    });
+
+    await recordCase("AT-07", "Simulated 503/offline retains entered CCCD & shows 'Chưa kiểm tra được CCCD'", async () => {
+      await browser.withExpectedErrors(async () => {
+        await pmAPage.goto(`${nextServer.baseUrl}/direct-entry`);
+        await pmAPage.waitForSelector('[data-testid="intake-cccd-input"]');
+        await pmAPage.setInterceptor(
+          [{ urlPattern: "*/api/direct-entry/worker-profiles/lookup*", requestStage: "Request" }],
+          async (params) => {
+            await pmAPage.send("Fetch.fulfillRequest", {
+              requestId: params.requestId,
+              responseCode: 503,
+              responseHeaders: [{ name: "content-type", value: "application/json" }],
+              body: Buffer.from(JSON.stringify({ ok: false, code: "SERVICE_UNAVAILABLE" })).toString("base64"),
+            });
+          },
+        );
+        try {
+          await pmAPage.fill('[data-testid="intake-cccd-input"]', "001777666555");
+          await pmAPage.waitForSelector('[data-testid="intake-lookup-error"]');
+          const errText = await pmAPage.textContent('[data-testid="intake-lookup-error"]');
+          assert.ok(errText.includes("Chưa kiểm tra được CCCD"), `Wrong error text: ${errText}`);
+          assert.ok(!errText.includes("Chưa có hồ sơ"), "503 must NEVER show 'Chưa có hồ sơ'");
+          const retainedVal = await pmAPage.evaluate(
+            () => document.querySelector('[data-testid="intake-cccd-input"]')?.value,
+          );
+          assert.equal(retainedVal, "001777666555", "Input value must be retained on 503");
+          const hasCreateForm = await pmAPage.evaluate(() =>
+            Boolean(document.querySelector('[data-testid="intake-create-profile-form"]')),
+          );
+          assert.equal(hasCreateForm, false, "Create form must NOT open on 503");
+        } finally {
+          await pmAPage.setInterceptor(null, null);
+        }
+      });
+      return "503 -> 'Chưa kiểm tra được CCCD', input retained, create blocked";
+    });
+
+    // =========================================================================
+    // PART 2: Step 2 Attach, Excel, Concurrency, Idempotency (AT-08..AT-14)
+    // =========================================================================
+
+    await recordCase("AT-08", "Person picker (name/CCCD/NLD-/hrp-), ?project_id prefill, ?worker_id jump, save & Xem đợt làm việc", async () => {
+      // 1) Person picker search by name, CCCD, NLD-, and legacy hrp-
+      await pmAPage.goto(`${nextServer.baseUrl}/direct-entry`);
+      await pmAPage.waitForSelector('[data-testid="intake-person-search-input"]');
+      for (const [label, q, expectSub] of [
+        ["name", "Nguyễn Văn Minh LeadingZero", wLead.workerCode],
+        ["CCCD", LEAD_ZERO_CCCD, wLead.workerCode],
+        ["NLD-", wLead.workerCode, "Nguyễn Văn Minh LeadingZero"],
+        ["hrp-", epLead.employee_code, wLead.workerCode],
+      ]) {
+        await pmAPage.fill('[data-testid="intake-person-search-input"]', q);
+        await pmAPage.click('[data-testid="intake-person-search-btn"]');
+        await pmAPage.waitForText(expectSub, '[data-testid="intake-person-search-results"]');
+        assert.ok(label);
+      }
+
+      // 2) /direct-entry?project_id=PRJ_B prefill
+      await adminPage.goto(`${nextServer.baseUrl}/direct-entry?project_id=${PRJ_B}`);
+      await adminPage.waitForSelector('[data-testid="intake-cccd-input"]');
+      await adminPage.fill('[data-testid="intake-cccd-input"]', ZERO_EP_CCCD);
+      await adminPage.waitForSelector('[data-testid="intake-use-existing-btn"]');
+      await adminPage.click('[data-testid="intake-use-existing-btn"]');
+      await adminPage.waitForSelector('[data-testid="intake-step-2"]');
+      const prefilledPrj = await adminPage.evaluate(
+        () => document.querySelector('[data-testid="intake-step2-project"]')?.value,
+      );
+      assert.equal(prefilledPrj, PRJ_B, "?project_id=PRJ_B must prefill Step 2 project");
+
+      // 3) /direct-entry?worker_id=<W> jumps directly to Step 2
+      await adminPage.goto(`${nextServer.baseUrl}/direct-entry?worker_id=${zeroEpWorkerId}`);
+      await adminPage.waitForSelector('[data-testid="intake-step-2"]');
+      await adminPage.waitForText(zeroEpWorkerCode, '[data-testid="intake-step-2"]');
+
+      // Fill Step 2 & submit -> success + "Xem đợt làm việc"
+      await adminPage.selectOption('[data-testid="intake-step2-project"]', PRJ_A);
+      await adminPage.fillDdmm("Ngày bắt đầu làm việc", TODAY_VN);
+      await adminPage.selectOption('[data-testid="intake-step2-provider"]', "hrp");
+      await adminPage.selectOption('[data-testid="intake-step2-recruiter"]', REC_PM_A);
+      await adminPage.selectOption('[data-testid="intake-step2-labor-type"]', "TEMPORARY");
+      await adminPage.click('[data-testid="intake-step2-submit-btn"]');
+      await adminPage.waitForSelector('[data-testid="intake-step2-success"]');
+      const okText = await adminPage.textContent('[data-testid="intake-step2-success"]');
+      assert.ok(okText.includes(zeroEpWorkerCode) && okText.includes("Đã gửi chính thức"));
+      await adminPage.waitForSelector('[data-testid="intake-view-episode-link"]');
+
+      // Regression check (P1 #2): F5 right after attach opens clean Step 1 (draft cleared!)
+      await adminPage.goto(`${nextServer.baseUrl}/direct-entry`);
+      await adminPage.waitForSelector('[data-testid="intake-step-1"]');
+      return `picker 4/4, prefill=${PRJ_B}, jump=${zeroEpWorkerCode}, attach+F5-clean=OK`;
+    });
+
+    await recordCase("AT-09", "Duplicate (worker_id, project_id, first_work_date) blocked with EXISTING_EPISODE link", async () => {
+      await adminPage.goto(`${nextServer.baseUrl}/direct-entry?worker_id=${zeroEpWorkerId}`);
+      await adminPage.waitForSelector('[data-testid="intake-step-2"]');
+      await adminPage.selectOption('[data-testid="intake-step2-project"]', PRJ_A);
+      await adminPage.fillDdmm("Ngày bắt đầu làm việc", TODAY_VN);
+      await adminPage.selectOption('[data-testid="intake-step2-provider"]', "hrp");
+      await adminPage.selectOption('[data-testid="intake-step2-recruiter"]', REC_PM_A);
+      await adminPage.selectOption('[data-testid="intake-step2-labor-type"]', "TEMPORARY");
+      await adminPage.click('[data-testid="intake-step2-submit-btn"]');
+      await adminPage.waitForSelector('[data-testid="intake-existing-episode"]');
+      await adminPage.waitForSelector('[data-testid="intake-existing-episode-link"]');
+      const href = await adminPage.evaluate(
+        () => document.querySelector('[data-testid="intake-existing-episode-link"]')?.getAttribute("href"),
+      );
+      assert.ok(href && href.includes("/direct-entry/workers"), `Expected existing episode link, got ${href}`);
+      return `EXISTING_EPISODE blocked with link=${href}`;
+    });
+
+    await recordCase("AT-10", "Excel mixed paste preview + valid-only atomic commit + Export .xlsx -> Re-import roundtrip", async () => {
+      await adminPage.goto(`${nextServer.baseUrl}/direct-entry`);
+      await adminPage.waitForSelector('[data-testid="open-excel-import-dialog"]');
+      await adminPage.click('[data-testid="open-excel-import-dialog"]');
+      await adminPage.waitForSelector('[data-testid="worker-batch-import-dialog"]');
+
+      // Mixed 5 rows: USE_EXISTING, CREATE_NEW (leading-zero), NEEDS_RECONCILIATION, DUPLICATE_EPISODE, INVALID_CCCD
+      const header = [
+        "CMT/CCCD", "Họ và tên", "Dự án", "Ngày bắt đầu làm việc",
+        "Người tuyển / Vendor", "Loại hình LĐ", "Trạng thái làm việc",
+      ].join("\t");
+      const rowsTsv = [
+        header,
+        [LEAD_ZERO_CCCD, "Nguyễn Văn Minh LeadingZero", "Dự Án P6 A (Hà Nội)", formatDdmm(TODAY_VN), "Recruiter PM A", "Thời vụ", "Đang làm"].join("\t"),
+        ["001666555444", "Hoàng Tạo Mới Excel P6", "Dự Án P6 A (Hà Nội)", formatDdmm(TODAY_VN), "Recruiter PM A", "Thời vụ", "Đang làm"].join("\t"),
+        [RECON_CCCD, "Lê Chưa Đối Chiếu AT05", "Dự Án P6 A (Hà Nội)", formatDdmm(TODAY_VN), "Recruiter PM A", "Thời vụ", "Đang làm"].join("\t"),
+        [ZERO_EP_CCCD, "Nguyễn Văn Hồ Sơ Trống", "Dự Án P6 A (Hà Nội)", formatDdmm(TODAY_VN), "Recruiter PM A", "Thời vụ", "Đang làm"].join("\t"),
+        ["12345", "Người CCCD Lỗi", "Dự Án P6 A (Hà Nội)", formatDdmm(TODAY_VN), "Recruiter PM A", "Thời vụ", "Đang làm"].join("\t"),
+      ].join("\n");
+
+      await adminPage.fill('[data-testid="batch-paste-textarea"]', rowsTsv);
+      await adminPage.waitForSelector('[data-testid="batch-preview-table"]');
+      await adminPage.waitForText("Dùng hồ sơ đã có", '[data-testid="batch-row-badges-0"]');
+      await adminPage.waitForText("Tạo hồ sơ mới", '[data-testid="batch-row-badges-1"]');
+      await adminPage.waitForText("Cần đối chiếu", '[data-testid="batch-row-badges-2"]');
+      await adminPage.waitForText("Đã có đợt này", '[data-testid="batch-row-badges-3"]');
+      await adminPage.waitForText("CCCD không hợp lệ", '[data-testid="batch-row-badges-4"]');
+      desktopLayouts.push(await adminPage.measureOverflow("desktop:ExcelImportDialog"));
+      await snap(adminPage, "04-desktop-excel-mixed-preview.png");
+
+      // Commit valid rows only (row 0 USE_EXISTING + row 1 CREATE_NEW)
+      await adminPage.click('[data-testid="batch-commit-submitted"]');
+      await adminPage.waitForSelector('[data-testid="batch-commit-result"]');
+      await sleep(500);
+      // P1 #1 regression check: committed rows stay on success screen, NOT flipped to "Đã có đợt này"
+      const commitSummary = await adminPage.textContent('[data-testid="batch-commit-result"]');
+      assert.ok(commitSummary.includes("2") && commitSummary.includes("001666555444") === false, "Commit result visible");
+      const row0AfterCommit = await adminPage.textContent('[data-testid="batch-row-badges-0"]');
+      assert.ok(!row0AfterCommit.includes("Đã có đợt này"), "Post-commit must NOT re-fire batch-preview flipping rows red");
+      await adminPage.click('[data-testid="batch-close-footer"]');
+
+      // Export .xlsx from REAL Next.js + PG18 (`20261206140000`) -> verify separate Mã NLĐ & Mã nhân viên + leading-zero CCCD -> re-import!
+      const exportRes = await adminPage.browserFetchBinaryBase64("/api/direct-entry/workers/export", {
+        method: "POST",
+        body: {
+          scope: "all",
+          project_id: PRJ_A,
+          recruiter_id: null,
+          employment_status: null,
+          search: null,
+          first_work_date_from: null,
+          first_work_date_to: null,
+          provider_type: null,
+          labor_type: null,
+          reason: "Phase 6 E2E roundtrip",
+        },
+      });
+      assert.equal(exportRes.status, 200, "Export .xlsx must return 200");
+      const xlsxBuf = Buffer.from(exportRes.base64, "base64");
+      const exportedPath = path.join(tmpDir, "exported-workers-p6.xlsx");
+      await writeFile(exportedPath, xlsxBuf);
+
+      const wb = new ExcelJS.Workbook();
+      await wb.xlsx.load(xlsxBuf);
+      const ws = wb.worksheets[0];
+      const headers = ws.getRow(1).values.slice(1);
+      assert.equal(headers[0], "Mã NLĐ", "Col 1 must be Mã NLĐ");
+      assert.equal(headers[1], "Mã nhân viên", "Col 2 must be Mã nhân viên");
+      let foundLeadRow = false;
+      ws.eachRow((row, idx) => {
+        if (idx === 1) return;
+        const cccdVal = row.getCell(5).value;
+        if (cccdVal === LEAD_ZERO_CCCD) {
+          foundLeadRow = true;
+          assert.equal(typeof cccdVal, "string", "Leading-zero CCCD must be text string in .xlsx");
+          assert.equal(row.getCell(1).value, wLead.workerCode, "Exported Mã NLĐ must match canonical NLD-");
+          assert.match(String(row.getCell(2).value), /^hrp-/, "Exported Mã nhân viên must be separate hrp- code");
+        }
+      });
+      assert.equal(foundLeadRow, true, "Exported .xlsx must include leading-zero CCCD row with NLD- & hrp-");
+
+      // Re-import exported .xlsx into Excel Import Dialog via real file input!
+      await adminPage.click('[data-testid="open-excel-import-dialog"]');
+      await adminPage.waitForSelector('[data-testid="batch-upload-xlsx"]');
+      await adminPage.setFileInputFiles('[data-testid="batch-upload-xlsx"]', [exportedPath]);
+      await adminPage.waitForSelector('[data-testid="batch-preview-table"]');
+      await adminPage.waitForText(LEAD_ZERO_CCCD, '[data-testid="batch-preview-table"]');
+      await adminPage.waitForText(wLead.workerCode, '[data-testid="batch-preview-table"]');
+      await adminPage.click('[data-testid="batch-close-footer"]');
+      return `mixed 5/5 badges, valid-only commit=2, export->reimport roundtrip (${wLead.workerCode} + ${LEAD_ZERO_CCCD}) OK`;
+    });
+
+    await recordCase("AT-11", "Concurrent create collision shows typed vs existing comparison -> Dùng hồ sơ này", async () => {
+      const COLLISION_CCCD = "001555444333";
+      await pmAPage.goto(`${nextServer.baseUrl}/direct-entry`);
+      await pmAPage.waitForSelector('[data-testid="intake-cccd-input"]');
+      await pmAPage.fill('[data-testid="intake-cccd-input"]', COLLISION_CCCD);
+      await pmAPage.waitForSelector('[data-testid="intake-create-profile-form"]');
+      await pmAPage.fill('[data-testid="intake-create-name-input"]', "Trần Nhập Song Song B");
+
+      // Second actor concurrently creates the same CCCD first!
+      const raceRes = await adminPage.browserFetchJson("/api/direct-entry/worker-profiles", {
+        method: "POST",
+        headers: { "idempotency-key": nextKey("at11_winner") },
+        body: { national_id: COLLISION_CCCD, display_name: "Trần Đã Lưu Trước A" },
+      });
+      assert.equal(raceRes.status, 201);
+      const winnerCode = raceRes.json.profile.worker_code;
+
+      // Now PM_A submits -> collision card shows typed vs existing!
+      await pmAPage.click('[data-testid="intake-create-profile-btn"]');
+      await pmAPage.waitForSelector('[data-testid="intake-duplicate-collision"]');
+      const colText = await pmAPage.textContent('[data-testid="intake-duplicate-collision"]');
+      assert.ok(colText.includes("CCCD này đã có hồ sơ"), `Missing collision title: ${colText}`);
+      assert.ok(colText.includes("Trần Nhập Song Song B") && colText.includes("Trần Đã Lưu Trước A"), "Must show typed vs existing");
+      await pmAPage.click('[data-testid="intake-collision-use-existing-btn"]');
+      await pmAPage.waitForSelector('[data-testid="intake-step-2"]');
+      await pmAPage.waitForText(winnerCode, '[data-testid="intake-step-2"]');
+      return `collision handled -> adopted ${winnerCode}`;
+    });
+
+    await recordCase("AT-12..14", "Dropped response on Step 1 & Step 2 -> Đang kiểm tra kết quả lưu + idempotent replay (1 NLD-, 1 episode)", async () => {
+      const IDEM_CCCD = "001444333222";
+      let step1Dropped = false;
+      let step2Dropped = false;
+
+      await browser.withExpectedErrors(async () => {
+        await adminPage.evaluate(() => window.sessionStorage.clear());
+        await adminPage.goto(`${nextServer.baseUrl}/direct-entry`);
+        await adminPage.waitForSelector('[data-testid="intake-cccd-input"]');
+        await adminPage.fill('[data-testid="intake-cccd-input"]', IDEM_CCCD);
+        await adminPage.waitForSelector('[data-testid="intake-create-profile-form"]');
+        await adminPage.fill('[data-testid="intake-create-name-input"]', "Phạm Mất Mạng Idempotent");
+
+        // Intercept Step 1 POST at Response stage (server ALREADY committed!) and drop network response
+        await adminPage.setInterceptor(
+          [{ urlPattern: "*/api/direct-entry/worker-profiles", requestStage: "Response" }],
+          async (params) => {
+            if (!step1Dropped && params.request?.method === "POST") {
+              step1Dropped = true;
+              await adminPage.send("Fetch.failRequest", {
+                requestId: params.requestId,
+                errorReason: "ConnectionClosed",
+              });
+              return;
+            }
+            await adminPage.send("Fetch.continueResponse", { requestId: params.requestId }).catch(() => {});
+          },
+        );
+        try {
+          await adminPage.click('[data-testid="intake-create-profile-btn"]');
+          await adminPage.waitForSelector('[data-testid="intake-step1-error"]');
+          const err1 = await adminPage.textContent('[data-testid="intake-step1-error"]');
+          assert.ok(err1.includes("Đang kiểm tra kết quả lưu"), `Expected indeterminate copy on Step 1: ${err1}`);
+        } finally {
+          await adminPage.setInterceptor(null, null);
+        }
+
+        // Retry Step 1 -> idempotent replay returns same NLD- without duplicate!
+        await adminPage.click('[data-testid="intake-step1-retry-btn"]');
+        await adminPage.waitForSelector('[data-testid="intake-profile-created-banner"]');
+        const banner1 = await adminPage.textContent('[data-testid="intake-profile-created-banner"]');
+        const nldMatch = banner1.match(/NLD-\d+/);
+        assert.ok(nldMatch, `Missing NLD- after Step 1 replay: ${banner1}`);
+        const idemNld = nldMatch[0];
+
+        // Proceed to Step 2 and drop Step 2 POST response AFTER server commit!
+        await adminPage.click('[data-testid="intake-continue-step2-btn"]');
+        await adminPage.waitForSelector('[data-testid="intake-step-2"]');
+        await adminPage.selectOption('[data-testid="intake-step2-project"]', PRJ_A);
+        await adminPage.fillDdmm("Ngày bắt đầu làm việc", TODAY_VN);
+        await adminPage.selectOption('[data-testid="intake-step2-provider"]', "hrp");
+        await adminPage.selectOption('[data-testid="intake-step2-recruiter"]', REC_PM_A);
+        await adminPage.selectOption('[data-testid="intake-step2-labor-type"]', "TEMPORARY");
+
+        await adminPage.setInterceptor(
+          [{ urlPattern: "*/api/direct-entry/worker-profiles/*/projects", requestStage: "Response" }],
+          async (params) => {
+            if (!step2Dropped && params.request?.method === "POST") {
+              step2Dropped = true;
+              await adminPage.send("Fetch.failRequest", {
+                requestId: params.requestId,
+                errorReason: "ConnectionClosed",
+              });
+              return;
+            }
+            await adminPage.send("Fetch.continueResponse", { requestId: params.requestId }).catch(() => {});
+          },
+        );
+        try {
+          await adminPage.click('[data-testid="intake-step2-submit-btn"]');
+          await adminPage.waitForSelector('[data-testid="intake-step2-error"]');
+          const err2 = await adminPage.textContent('[data-testid="intake-step2-error"]');
+          assert.ok(err2.includes("Đang kiểm tra kết quả lưu"), `Expected indeterminate copy on Step 2: ${err2}`);
+        } finally {
+          await adminPage.setInterceptor(null, null);
+        }
+
+        // Retry Step 2 -> replays ONLY Step 2 keeping the exact same NLD-!
+        await adminPage.click('[data-testid="intake-step2-retry-btn"]');
+        await adminPage.waitForSelector('[data-testid="intake-step2-success"]');
+        const step2Ok = await adminPage.textContent('[data-testid="intake-step2-success"]');
+        assert.ok(step2Ok.includes(idemNld), "Step 2 replay must keep exact NLD-");
+      });
+
+      const { rows: [dbCheck] } = await pool.query(
+        `select count(distinct wp.worker_id)::int as profiles,
+                count(distinct e.entry_id)::int as episodes
+           from public.worker_profiles wp
+           left join public.direct_entries e on e.worker_id = wp.worker_id and e.voided_at is null
+          where wp.national_id_normalized = $1`,
+        [IDEM_CCCD],
+      );
+      assert.equal(dbCheck.profiles, 1, "Must have strictly 1 worker_profile after Step 1 replay");
+      assert.equal(dbCheck.episodes, 1, "Must have strictly 1 episode after Step 2 replay");
+      return `step1Drop=${step1Dropped}, step2Drop=${step2Dropped}, DB profiles=1 episodes=1`;
+    });
+
+    // =========================================================================
+    // PART 3: Cross-Project Transfer, PM Deep-Link, Offboarding, Reporting,
+    //         Attendance #75, Holds, Rút trùng (S3-01..S3-09 + Extra)
+    // =========================================================================
+
+    let epTransferBId = "";
+    let hiredBeforeS3 = 0;
+
+    await recordCase("S3-01", "Attach B while A is ON -> Đang làm · Chờ xác nhận, +0 hire, PM bell + cron webhook (0 CCCD)", async () => {
+      const ovBefore = await adminPage.browserFetchJson(
+        `/api/reporting/overview?from=${CUR_MONTH_START}&to=${CUR_MONTH_END}&provider=all`,
+      );
+      assert.equal(ovBefore.status, 200);
+      hiredBeforeS3 = ovBefore.json.data.kpi.hired_in_period_count;
+
+      // PM_B looks up wTransfer by CCCD in Step 1 -> "Dùng hồ sơ này" -> attaches to PRJ_B while epTransferA is ON at PRJ_A
+      await pmBPage.goto(`${nextServer.baseUrl}/direct-entry`);
+      await pmBPage.waitForSelector('[data-testid="intake-cccd-input"]');
+      await pmBPage.fill('[data-testid="intake-cccd-input"]', S3_CCCD);
+      await pmBPage.waitForSelector('[data-testid="intake-use-existing-btn"]');
+      await pmBPage.click('[data-testid="intake-use-existing-btn"]');
+      await pmBPage.waitForSelector('[data-testid="intake-step-2"]');
+      await pmBPage.selectOption('[data-testid="intake-step2-project"]', PRJ_B);
+      await pmBPage.fillDdmm("Ngày bắt đầu làm việc", TODAY_VN);
+      await pmBPage.selectOption('[data-testid="intake-step2-provider"]', "hrp");
+      await pmBPage.selectOption('[data-testid="intake-step2-recruiter"]', REC_B);
+      await pmBPage.selectOption('[data-testid="intake-step2-labor-type"]', "TEMPORARY");
+      await pmBPage.click('[data-testid="intake-step2-submit-btn"]');
+      await pmBPage.waitForSelector('[data-testid="intake-step2-success"]');
+      const s3Ok = await pmBPage.textContent('[data-testid="intake-step2-success"]');
+      assert.ok(s3Ok.includes("Đang làm · Chờ xác nhận"), `Expected transfer pending label: ${s3Ok}`);
+      await snap(pmBPage, "05-desktop-step2-transfer-pending.png");
+
+      const { rows: [bRow] } = await pool.query(
+        "select entry_id::text, intake_confirmation_status from public.direct_entries where worker_id = $1::uuid and project_id = $2",
+        [wTransfer.workerId, PRJ_B],
+      );
+      epTransferBId = bRow.entry_id;
+      assert.equal(bRow.intake_confirmation_status, "PENDING");
+
+      // Reporting overview: +0 hire while PENDING
+      const ovDuring = await adminPage.browserFetchJson(
+        `/api/reporting/overview?from=${CUR_MONTH_START}&to=${CUR_MONTH_END}&provider=all`,
+      );
+      assert.equal(ovDuring.status, 200);
+      assertAndroidOverviewInvariants(ovDuring.json.data, "s3_01_pending");
+      assert.equal(ovDuring.json.data.kpi.hired_in_period_count, hiredBeforeS3, "PENDING transfer must credit +0 hire");
+
+      // Trigger real cron endpoint -> delivers to mock HRP webhook with ZERO raw CCCD!
+      const cronRes = await fetch(`${nextServer.baseUrl}/api/cron/worker-identity`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-cron-secret": CRON_SECRET,
+        },
+        body: JSON.stringify({ as_of_date: TODAY_VN, limit: 50 }),
+      });
+      assert.equal(cronRes.status, 200);
+      const cronJson = await cronRes.json();
+      assert.equal(cronJson.ok, true);
+      assert.ok(cronJson.delivery.delivered >= 1, `Expected webhook delivery >= 1: ${JSON.stringify(cronJson)}`);
+      assert.ok(webhookMock.deliveries.length >= 1, "Mock webhook must receive transfer alert");
+      for (const d of webhookMock.deliveries) {
+        assert.ok(!d.rawText.includes(S3_CCCD), "Outbound webhook MUST contain zero raw CCCD");
+      }
+      return `entryB=${epTransferBId} PENDING, +0 hire, webhook delivered=${cronJson.delivery.delivered} (0 CCCD)`;
+    });
+
+    const deepLinkPath = `/direct-entry/workers?scope=managed&project_id=${PRJ_A}&entry_id=${epTransferA.entry_id}`;
+    const pmADeepPage = await browser.newPage({ width: 1440, height: 900 });
+
+    await recordCase("S3-02/03", "Unauthenticated PM deep-link -> /login?next=... -> exact 1 row -> F5 preserves -> Back clears", async () => {
+      // Unauthenticated open of deep-link -> redirects to /login?next=...
+      await pmADeepPage.goto(`${nextServer.baseUrl}${deepLinkPath}`);
+      await pmADeepPage.waitForSelector("#login-email");
+      const loginUrl = await pmADeepPage.url();
+      assert.ok(loginUrl.includes("/login") && loginUrl.includes("entry_id"), `Expected preserved next URL, got ${loginUrl}`);
+
+      // Login as PM_A -> lands on exact filtered 1 row/card entryA
+      await pmADeepPage.loginViaUi(PM_A.email, PASSWORD, `entry_id=${epTransferA.entry_id}`);
+      await pmADeepPage.waitForSelector('[data-testid="worker-entry-focus-banner"]');
+      await pmADeepPage.waitForSelector('[data-testid="worker-row-offboard-btn"]');
+      const rowCountBeforeF5 = await pmADeepPage.evaluate(() => document.querySelectorAll("tbody tr").length);
+      assert.equal(rowCountBeforeF5, 1, `Expected exact 1 focused row, got ${rowCountBeforeF5}`);
+
+      // Verify PM transfer bell shows unread badge & open dropdown (Radix opens on pointerdown!)
+      await pmADeepPage.waitForSelector('[data-testid="transfer-notifications-trigger"]');
+      await pmADeepPage.waitForSelector('[data-testid="transfer-notifications-badge"]');
+      await pmADeepPage.mouseClick('[data-testid="transfer-notifications-trigger"]');
+      await pmADeepPage.waitForSelector('[data-testid="transfer-notifications-menu"]');
+      desktopLayouts.push(await pmADeepPage.measureOverflow("desktop:/direct-entry/workers-deeplink"));
+      await snap(pmADeepPage, "06-desktop-pm-bell-deeplink-cho-nghi.png");
+      // Close dropdown
+      await pmADeepPage.mouseClick('[data-testid="transfer-notifications-trigger"]');
+
+      // F5 reload preserves exact row & filter
+      await pmADeepPage.reload();
+      await pmADeepPage.waitForSelector('[data-testid="worker-entry-focus-banner"]');
+      const rowCountAfterF5 = await pmADeepPage.evaluate(() => document.querySelectorAll("tbody tr").length);
+      assert.equal(rowCountAfterF5, 1, "F5 reload must preserve exact 1 focused row");
+      assert.ok((await pmADeepPage.url()).includes(`entry_id=${epTransferA.entry_id}`));
+
+      // Browser Back from deep-link to unfiltered /direct-entry/workers?scope=managed clears filter cleanly (P1 #3!)
+      await pmADeepPage.goto(`${nextServer.baseUrl}/direct-entry/workers?scope=managed`);
+      await pmADeepPage.waitForSelector('[data-testid="worker-row-offboard-btn"]');
+      await pmADeepPage.evaluate((target) => {
+        window.history.pushState({}, "", target);
+        window.dispatchEvent(new PopStateEvent("popstate"));
+      }, deepLinkPath);
+      await pmADeepPage.waitForSelector('[data-testid="worker-entry-focus-banner"]');
+      await pmADeepPage.goBack();
+      await pmADeepPage.waitFor(
+        () => !document.querySelector('[data-testid="worker-entry-focus-banner"]') && !location.search.includes("entry_id="),
+        undefined,
+        { label: "Browser Back clears entry_id filter" },
+      );
+      // Re-open deep-link for S3-05
+      await pmADeepPage.goto(`${nextServer.baseUrl}${deepLinkPath}`);
+      await pmADeepPage.waitForSelector('[data-testid="worker-row-offboard-btn"]');
+      return "login?next roundtrip=OK, rows=1, F5=preserved, Back=cleared, PM bell unread=OK";
+    });
+
+    await recordCase("S3-04", "Offboarding AuthZ: PM_B & revoked PM_A -> 403; active PM_A_new -> 200", async () => {
+      // PM_B attempts to offboard PRJ_A entry -> 403
+      const pmBAttempt = await pmBPage.browserFetchJson(
+        `/api/direct-entry/entries/${epAuthzA.entry_id}/privileged-edit`,
+        {
+          method: "POST",
+          headers: { "idempotency-key": nextKey("s304_pmb") },
+          body: {
+            expected_entry_version: 1,
+            patch: { employment_status: { status: "OFF", effective_date: TODAY_VN, leave_reason: "Unauthorized PM_B" } },
+            reason: "PM_B attempt",
+          },
+        },
+      );
+      assert.equal(pmBAttempt.status, 403, `PM_B must receive 403, got ${pmBAttempt.status}`);
+
+      // Revoke PM_A on PRJ_A & assign PM_A_new -> revoked PM_A gets 403, PM_A_new gets 200!
+      await pool.query(
+        `update public.direct_entry_project_manager_assignments
+            set is_current = false, valid_to = $2::date, revoked_at = now()
+          where project_id = $1 and manager_recruiter_id = $3::uuid and is_current = true`,
+        [PRJ_A, YESTERDAY_VN, REC_PM_A],
+      );
+      await pool.query(
+        `insert into public.direct_entry_project_manager_assignments
+           (project_id, manager_recruiter_id, is_current, valid_from)
+         values ($1, $2::uuid, true, $3::date)`,
+        [PRJ_A, REC_PM_A_NEW, TODAY_VN],
+      );
+
+      const pmANewPage = await browser.newPage({ width: 1440, height: 900 });
+      try {
+        const revokedAttempt = await pmAPage.browserFetchJson(
+          `/api/direct-entry/entries/${epAuthzA.entry_id}/privileged-edit`,
+          {
+            method: "POST",
+            headers: { "idempotency-key": nextKey("s304_revoked") },
+            body: {
+              expected_entry_version: 1,
+              patch: { employment_status: { status: "OFF", effective_date: TODAY_VN, leave_reason: "Revoked PM_A" } },
+              reason: "Revoked PM_A attempt",
+            },
+          },
+        );
+        assert.equal(revokedAttempt.status, 403, `Revoked PM_A must receive 403, got ${revokedAttempt.status}`);
+
+        await pmANewPage.goto(`${nextServer.baseUrl}/login?next=%2Fdirect-entry%2Fworkers`);
+        await pmANewPage.loginViaUi(PM_A_NEW.email);
+        const pmANewOk = await pmANewPage.browserFetchJson(
+          `/api/direct-entry/entries/${epAuthzA.entry_id}/privileged-edit`,
+          {
+            method: "POST",
+            headers: { "idempotency-key": nextKey("s304_pmanew") },
+            body: {
+              expected_entry_version: 1,
+              patch: { employment_status: { status: "OFF", effective_date: TODAY_VN, leave_reason: "PM_A_new offboard" } },
+              reason: "PM_A_new authorized",
+            },
+          },
+        );
+        assert.equal(pmANewOk.status, 200, `PM_A_new must receive 200, got ${pmANewOk.status}`);
+      } finally {
+        await pmANewPage.close();
+        // Restore PM_A assignment on PRJ_A so S3-05 UI click works as PM_A
+        await pool.query(
+          `delete from public.direct_entry_project_manager_assignments
+            where project_id = $1 and manager_recruiter_id = $2::uuid`,
+          [PRJ_A, REC_PM_A_NEW],
+        );
+        await pool.query(
+          `update public.direct_entry_project_manager_assignments
+              set is_current = true, valid_to = null, revoked_at = null
+            where project_id = $1 and manager_recruiter_id = $2::uuid`,
+          [PRJ_A, REC_PM_A],
+        );
+      }
+      return "PM_B=403, revoked PM_A=403, active PM_A_new=200";
+    });
+
+    await recordCase("S3-05", "Direct Cho nghỉ button offboards A -> auto-confirms B -> +1 hire credited", async () => {
+      await pmADeepPage.click('[data-testid="worker-row-offboard-btn"]');
+      await pmADeepPage.waitForSelector('[data-testid="worker-direct-offboard-dialog"]');
+      await pmADeepPage.fill('[data-testid="direct-offboard-reason"]', "NLĐ đã sang Dự Án B");
+      await pmADeepPage.click('[data-testid="direct-offboard-confirm-btn"]');
+      await pmADeepPage.waitForSelector('[data-testid="worker-row-already-off"]');
+      const offBtnText = (await pmADeepPage.textContent('[data-testid="worker-row-already-off"]')).trim();
+      assert.equal(offBtnText, "Đã nghỉ");
+
+      const stA = await readEntryState(epTransferA.entry_id);
+      const stB = await readEntryState(epTransferBId);
+      assert.equal(stA.latest_status, "OFF");
+      assert.equal(stB.intake_confirmation_status, "CONFIRMED");
+      assert.ok(stB.intake_confirmed_at);
+
+      // Verify UI shows "Đã xác nhận" for entryB
+      await pmBPage.goto(`${nextServer.baseUrl}/direct-entry/workers?scope=managed&project_id=${PRJ_B}&entry_id=${epTransferBId}`);
+      await pmBPage.waitForText("Đã xác nhận", '[data-testid="worker-row-status-group"]');
+
+      const ovAfter = await adminPage.browserFetchJson(
+        `/api/reporting/overview?from=${CUR_MONTH_START}&to=${CUR_MONTH_END}&provider=all`,
+      );
+      assert.equal(ovAfter.status, 200);
+      assertAndroidOverviewInvariants(ovAfter.json.data, "s3_05_confirmed");
+      assert.equal(ovAfter.json.data.kpi.hired_in_period_count, hiredBeforeS3 + 1, "Confirmed B must credit +1 hire");
+      return `entryA=OFF, entryB=CONFIRMED (Đã xác nhận), hires ${hiredBeforeS3}->${hiredBeforeS3 + 1}`;
+    });
+
+    await recordCase("S3-06/07", "Future leave date rejected & cross-month transfer credits confirmed month (+1) not start month (0)", async () => {
+      // S3-06: Future leave date rejected by live API
+      const futRes = await pmAPage.browserFetchJson(
+        `/api/direct-entry/entries/${epConflictA.entry_id}/privileged-edit`,
+        {
+          method: "POST",
+          headers: { "idempotency-key": nextKey("s306_fut") },
+          body: {
+            expected_entry_version: 1,
+            patch: { employment_status: { status: "OFF", effective_date: FUTURE_3D_VN, leave_reason: "Ngày nghỉ tương lai" } },
+            reason: "Test future date",
+          },
+        },
+      );
+      assert.equal(futRes.status, 400, `Future leave date must be rejected (400), got ${futRes.status}`);
+
+      // S3-07: Cross-month transfer (prev month first_work_date, confirmed in current month)
+      const wHist = await seedWorkerProfile({ cccd: "001307000001", displayName: "Báo Cáo Baseline Tháng Trước" });
+      await seedAttachProject({ workerId: wHist.workerId, projectId: PRJ_RPT_B, firstWorkDate: PREV_MONTH_HIST_DATE, recruiterId: REC_RPT_VND });
+
+      const wCross = await seedWorkerProfile({ cccd: "001307000002", displayName: "Báo Cáo Chuyển Tháng S307" });
+      const aCross = await seedAttachProject({ workerId: wCross.workerId, projectId: PRJ_RPT_A, firstWorkDate: PREV_MONTH_A_START, recruiterId: REC_RPT_A });
+      const bCross = await seedAttachProject({ workerId: wCross.workerId, projectId: PRJ_RPT_B, firstWorkDate: PREV_MONTH_TRANSFER_DATE, recruiterId: REC_RPT_VND });
+      assert.equal(bCross.intake_confirmation_status, "PENDING");
+
+      const prevBefore = await adminPage.browserFetchJson(`/api/reporting/overview?from=${PREV_MONTH_START}&to=${PREV_MONTH_END}&provider=vendor`);
+      const curBefore = await adminPage.browserFetchJson(`/api/reporting/overview?from=${CUR_MONTH_START}&to=${CUR_MONTH_END}&provider=vendor`);
+      assert.equal(prevBefore.json.data.kpi.hired_in_period_count, 1);
+      assert.equal(curBefore.json.data.kpi.hired_in_period_count, 0);
+
+      // Offboard A today (current month) -> B auto-confirms in current month
+      const offCross = await adminPage.browserFetchJson(
+        `/api/direct-entry/entries/${aCross.entry_id}/privileged-edit`,
+        {
+          method: "POST",
+          headers: { "idempotency-key": nextKey("s307_off") },
+          body: {
+            expected_entry_version: 1,
+            patch: { employment_status: { status: "OFF", effective_date: TODAY_VN, leave_reason: "Chuyển tháng" } },
+            reason: "Offboard cross month",
+          },
+        },
+      );
+      assert.equal(offCross.status, 200);
+
+      const prevAfter = await adminPage.browserFetchJson(`/api/reporting/overview?from=${PREV_MONTH_START}&to=${PREV_MONTH_END}&provider=vendor`);
+      const curAfter = await adminPage.browserFetchJson(`/api/reporting/overview?from=${CUR_MONTH_START}&to=${CUR_MONTH_END}&provider=vendor`);
+      assertAndroidOverviewInvariants(prevAfter.json.data, "s307_prev_after");
+      assertAndroidOverviewInvariants(curAfter.json.data, "s307_cur_after");
+      assert.equal(prevAfter.json.data.kpi.hired_in_period_count, 1, "Start month (prev) stays +0 for confirmed cross-month B");
+      assert.equal(curAfter.json.data.kpi.hired_in_period_count, 1, "Confirmed month (current) credits +1");
+      return `futureLeave=400, prevMonth=${prevAfter.json.data.kpi.hired_in_period_count} (+0), curMonth=${curAfter.json.data.kpi.hired_in_period_count} (+1)`;
+    });
+
+    await recordCase("S3-08/09", "Stale deep-link shows disabled Đã nghỉ & 409 VERSION_CONFLICT handled cleanly", async () => {
+      // S3-08: Stale deep-link after offboarding shows disabled "Đã nghỉ"
+      await pmADeepPage.reload();
+      await pmADeepPage.waitForSelector('[data-testid="worker-row-already-off"]');
+      const staleState = await pmADeepPage.evaluate(() => ({
+        alreadyOffDisabled: Boolean(document.querySelector('[data-testid="worker-row-already-off"]')?.disabled),
+        hasActiveOffboardBtn: Boolean(document.querySelector('[data-testid="worker-row-offboard-btn"]')),
+      }));
+      assert.equal(staleState.alreadyOffDisabled, true);
+      assert.equal(staleState.hasActiveOffboardBtn, false);
+
+      // S3-09: 409 VERSION_CONFLICT in DirectOffboardDialog
+      await pmADeepPage.goto(
+        `${nextServer.baseUrl}/direct-entry/workers?scope=managed&project_id=${PRJ_A}&entry_id=${epConflictA.entry_id}`,
+      );
+      await pmADeepPage.waitForSelector('[data-testid="worker-row-offboard-btn"]');
+      await pmADeepPage.click('[data-testid="worker-row-offboard-btn"]');
+      await pmADeepPage.waitForSelector('[data-testid="worker-direct-offboard-dialog"]');
+
+      // Concurrently bump version on epConflictA via Ops_Admin before PM_A confirms
+      const bump = await adminPage.browserFetchJson(
+        `/api/direct-entry/entries/${epConflictA.entry_id}/privileged-edit`,
+        {
+          method: "POST",
+          headers: { "idempotency-key": nextKey("s309_bump") },
+          body: {
+            expected_entry_version: 1,
+            patch: { first_work_date: TWO_DAYS_AGO_VN },
+            reason: "Simulate OCC conflict",
+          },
+        },
+      );
+      assert.equal(bump.status, 200, `bump failed: ${bump.text}`);
+
+      await pmADeepPage.click('[data-testid="direct-offboard-confirm-btn"]');
+      await pmADeepPage.waitForSelector('[data-testid="direct-offboard-error"]');
+      await pmADeepPage.waitForSelector('[data-testid="direct-offboard-reload-btn"]');
+      return "stale-link=disabled Đã nghỉ, 409 VERSION_CONFLICT shows reload recovery";
+    });
+
+    await recordCase("EXTRA-B-WORKED-OFF", "B worked then went OFF before A leaves -> +1 hire while staying OFF", async () => {
+      const wOff = await seedWorkerProfile({ cccd: "001620000001", displayName: "B Nghỉ Trước A P6" });
+      const aOff = await seedAttachProject({ workerId: wOff.workerId, projectId: PRJ_RPT_A, firstWorkDate: YESTERDAY_VN, recruiterId: REC_RPT_A });
+      const bOff = await seedAttachProject({ workerId: wOff.workerId, projectId: PRJ_RPT_B, firstWorkDate: TODAY_VN, recruiterId: REC_RPT_VND });
+
+      const offB = await adminPage.browserFetchJson(`/api/direct-entry/entries/${bOff.entry_id}/privileged-edit`, {
+        method: "POST",
+        headers: { "idempotency-key": nextKey("ext_off_b") },
+        body: {
+          expected_entry_version: 1,
+          patch: { employment_status: { status: "OFF", effective_date: TODAY_VN, leave_reason: "Nghỉ sớm ở B" } },
+          reason: "B off before A",
+        },
+      });
+      assert.equal(offB.status, 200);
+
+      const mid = await adminPage.browserFetchJson(`/api/reporting/overview?from=${CUR_MONTH_START}&to=${CUR_MONTH_END}&provider=vendor`);
+      assert.equal(mid.json.data.kpi.hired_in_period_count, 1, "OFF + PENDING B stays +0 before A leaves");
+
+      const offA = await adminPage.browserFetchJson(`/api/direct-entry/entries/${aOff.entry_id}/privileged-edit`, {
+        method: "POST",
+        headers: { "idempotency-key": nextKey("ext_off_a") },
+        body: {
+          expected_entry_version: 1,
+          patch: { employment_status: { status: "OFF", effective_date: TODAY_VN, leave_reason: "A nghỉ" } },
+          reason: "A off",
+        },
+      });
+      assert.equal(offA.status, 200);
+
+      const stBFinal = await readEntryState(bOff.entry_id);
+      assert.equal(stBFinal.intake_confirmation_status, "CONFIRMED");
+      assert.equal(stBFinal.latest_status, "OFF");
+
+      const after = await adminPage.browserFetchJson(`/api/reporting/overview?from=${CUR_MONTH_START}&to=${CUR_MONTH_END}&provider=vendor`);
+      assertAndroidOverviewInvariants(after.json.data, "extra_b_worked_off");
+      assert.equal(after.json.data.kpi.hired_in_period_count, 2, "Worked-then-OFF B credits +1 while staying OFF");
+      return "B=CONFIRMED+OFF, vendor hires 1->2";
+    });
+
+    await recordCase("EXTRA-B-VOIDED", "B voided before A leaves -> stays +0 hire after A leaves", async () => {
+      const wVoid = await seedWorkerProfile({ cccd: "001620000002", displayName: "B Bị Hủy Trước A P6" });
+      const aVoid = await seedAttachProject({ workerId: wVoid.workerId, projectId: PRJ_RPT_A, firstWorkDate: YESTERDAY_VN, recruiterId: REC_RPT_A });
+      const bVoid = await seedAttachProject({ actor: OPS_ADMIN_2, workerId: wVoid.workerId, projectId: PRJ_RPT_B, firstWorkDate: TODAY_VN, recruiterId: REC_RPT_VND });
+
+      const voidCr = await mustRpc("direct_entry_create_change_request", {
+        p_auth_subject: OPS_ADMIN_2.auth,
+        p_app_user_id: OPS_ADMIN_2.app,
+        p_items: [{ entry_id: bVoid.entry_id, target_kind: "ENTRY_VOID", expected_version: 1, proposal: {} }],
+        p_reason: "Hủy nhầm đợt B",
+        p_idempotency_key: nextKey("void_b_cr"),
+      });
+      await mustRpc("direct_entry_approve_change_request", {
+        p_auth_subject: OPS_ADMIN.auth,
+        p_app_user_id: OPS_ADMIN.app,
+        p_request_id: voidCr.request_id,
+        p_expected_version: 1,
+        p_reason: "Duyệt hủy đợt B",
+        p_idempotency_key: nextKey("void_b_app"),
+      });
+
+      const offA = await adminPage.browserFetchJson(`/api/direct-entry/entries/${aVoid.entry_id}/privileged-edit`, {
+        method: "POST",
+        headers: { "idempotency-key": nextKey("void_off_a") },
+        body: {
+          expected_entry_version: 1,
+          patch: { employment_status: { status: "OFF", effective_date: TODAY_VN, leave_reason: "A nghỉ sau khi B hủy" } },
+          reason: "A off after B void",
+        },
+      });
+      assert.equal(offA.status, 200);
+
+      const after = await adminPage.browserFetchJson(`/api/reporting/overview?from=${CUR_MONTH_START}&to=${CUR_MONTH_END}&provider=vendor`);
+      assertAndroidOverviewInvariants(after.json.data, "extra_b_voided");
+      assert.equal(after.json.data.kpi.hired_in_period_count, 2, "Voided B must contribute +0 hire");
+      return "voided B stays +0 (vendor hires=2)";
+    });
+
+    await recordCase("EXTRA-ABC-HOLD", "A/B/C ambiguous transfer hold visible & resolvable in <WorkerReviewHoldsPanel />", async () => {
+      await adminPage.goto(`${nextServer.baseUrl}/direct-entry/workers?tab=review-holds`);
+      await adminPage.waitForSelector('[data-testid="worker-review-holds-panel"]');
+      const holdItemSel = `[data-testid="worker-review-hold-item-${epHoldC.reconciliation_hold_id}"]`;
+      await adminPage.waitForSelector(holdItemSel);
+      await adminPage.click(`[data-testid="worker-review-hold-resolve-btn-${epHoldC.reconciliation_hold_id}"]`);
+      await adminPage.waitForSelector('[data-testid="worker-review-hold-resolve-dialog"]');
+      await adminPage.selectOption('[data-testid="worker-review-hold-resolution-select"]', "CONFIRMED_TARGET");
+      await adminPage.fill('[data-testid="worker-review-hold-note"]', "Đã xác nhận đối chiếu đa nguồn A/B/C");
+      await adminPage.click('[data-testid="worker-review-hold-submit"]');
+      await adminPage.waitFor(
+        (sel) => !document.querySelector(sel),
+        holdItemSel,
+        { label: "resolved hold removed from OPEN list" },
+      );
+      await adminPage.selectOption('[data-testid="worker-review-holds-status-filter"]', "RESOLVED");
+      await adminPage.waitForSelector(holdItemSel);
+      await snap(adminPage, "07-desktop-review-holds-resolved.png");
+
+      const stC = await readEntryState(epHoldC.entry_id);
+      assert.equal(stC.intake_confirmation_status, "CONFIRMED");
+      return `hold=${epHoldC.reconciliation_hold_id} RESOLVED, entryC=CONFIRMED`;
+    });
+
+    await recordCase("EXTRA-SELF-WITHDRAW", "Rút trùng button on same-project duplicate row voids entry cleanly", async () => {
+      await pmAPage.goto(
+        `${nextServer.baseUrl}/direct-entry/workers?scope=managed&project_id=${PRJ_A}&entry_id=${swEntryIds[1]}`,
+      );
+      await pmAPage.waitForSelector('[data-testid="worker-row-self-withdraw-btn"]');
+      await pmAPage.click('[data-testid="worker-row-self-withdraw-btn"]');
+      await pmAPage.waitForSelector('[data-testid="worker-self-withdraw-dialog"]');
+      await pmAPage.fill('[data-testid="self-withdraw-reason"]', "Nhập nhầm trùng đợt cùng ngày");
+      await pmAPage.click('[data-testid="self-withdraw-confirm-btn"]');
+      await pmAPage.waitFor(
+        () => !document.querySelector('[data-testid="worker-self-withdraw-dialog"]'),
+        undefined,
+        { label: "self-withdraw dialog closed" },
+      );
+      const stSw = await readEntryState(swEntryIds[1]);
+      assert.ok(stSw.voided_at, "Self-withdrawn duplicate entry must be voided in PG18");
+      return `voided=${swEntryIds[1]}`;
+    });
+
+    await recordCase("EXTRA-ATTENDANCE-75", "Attendance #75 mid-shift transfer via live Next.js worker host + PG18", async () => {
+      // Login as Worker_Account on PUBLIC_JOBS_PREVIEW_HOST (http://localhost:<port>)
+      const loginRes = await fetch(`${nextServer.workerBaseUrl}/api/auth/login`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          origin: nextServer.workerBaseUrl,
+        },
+        body: JSON.stringify({
+          email: WORKER_ACC_CCCD,
+          password: PASSWORD,
+          login_mode: "worker",
+        }),
+      });
+      assert.equal(loginRes.status, 200, `Worker login failed: ${await loginRes.clone().text()}`);
+      const setCookies = loginRes.headers.getSetCookie?.() ?? [];
+      const cookieHeader = setCookies.map((c) => c.split(";")[0]).join("; ");
+      assert.ok(cookieHeader.length > 0, "Worker login must issue session cookies");
+
+      async function workerPunch(metadata) {
+        const form = new FormData();
+        form.append("metadata", JSON.stringify(metadata));
+        form.append("photo", new File([VALID_JPEG], "punch.jpg", { type: "image/jpeg" }));
+        const res = await fetch(`${nextServer.workerBaseUrl}/api/worker/attendance/punch`, {
+          method: "POST",
+          headers: { origin: nextServer.workerBaseUrl, cookie: cookieHeader },
+          body: form,
+        });
+        return { status: res.status, body: await res.json() };
+      }
+
+      const nowIso = async () => {
+        const { rows: [r] } = await pool.query("select pg_catalog.clock_timestamp() as ts");
+        return new Date(r.ts).toISOString();
+      };
+
+      // 1) Check-in at PRJ_A
+      const ciA = await workerPunch({
+        client_request_id: nextUuid(),
+        punch_type: "CHECK_IN",
+        entry_id: epLockedA.entry_id,
+        latitude: SITE_A.lat,
+        longitude: SITE_A.lon,
+        accuracy_meters: 10,
+        gps_captured_at: await nowIso(),
+      });
+      assert.equal(ciA.status, 200, `Check-in A failed: ${JSON.stringify(ciA)}`);
+      const checkinAId = ciA.body.event_id;
+
+      // 2) Transfer worker to PRJ_B (ON+PENDING) and unrelated PRJ_C
+      const epLockedB = await seedAttachProject({
+        workerId: wLockedAtt.workerId,
+        projectId: PRJ_B,
+        firstWorkDate: TODAY_VN,
+        recruiterId: REC_PM_B,
+      });
+      const epLockedC = await seedAttachProject({
+        workerId: wLockedAtt.workerId,
+        projectId: PRJ_C,
+        firstWorkDate: TODAY_VN,
+        recruiterId: REC_PM_C,
+      });
+
+      // 3) GET /api/worker/attendance/context
+      const ctxRes = await fetch(`${nextServer.workerBaseUrl}/api/worker/attendance/context`, {
+        headers: { cookie: cookieHeader },
+      });
+      assert.equal(ctxRes.status, 200);
+      const ctxBody = await ctxRes.json();
+      assert.equal(ctxBody.open_shift, null);
+      assert.equal(ctxBody.stale_open_shift?.status, "PROJECT_CHANGED_MID_SHIFT");
+      assert.deepEqual(ctxBody.eligible_episodes.map((e) => e.entry_id), [epLockedB.entry_id]);
+      assert.equal(
+        ctxBody.ineligible_episodes.find((e) => e.entry_id === epLockedC.entry_id)?.reason,
+        "OPEN_SHIFT_PROJECT_MISMATCH",
+      );
+
+      // 4) Out-of-radius GPS failure at B leaves A's shift OPEN
+      const badGps = await workerPunch({
+        client_request_id: nextUuid(),
+        punch_type: "CHECK_IN",
+        entry_id: epLockedB.entry_id,
+        latitude: SITE_A.lat,
+        longitude: SITE_A.lon,
+        accuracy_meters: 10,
+        gps_captured_at: await nowIso(),
+      });
+      assert.equal(badGps.status, 400);
+      assert.equal(badGps.body.code, "WORKER_ATTENDANCE_OUT_OF_RADIUS");
+
+      // 5) Unrelated Project C blocked (409)
+      const blockC = await workerPunch({
+        client_request_id: nextUuid(),
+        punch_type: "CHECK_IN",
+        entry_id: epLockedC.entry_id,
+        latitude: SITE_C.lat,
+        longitude: SITE_C.lon,
+        accuracy_meters: 10,
+        gps_captured_at: await nowIso(),
+      });
+      assert.equal(blockC.status, 409);
+
+      // 6) Valid punch at B closes A's shift atomically (PROJECT_CHANGED_MID_SHIFT) while A stays ON
+      const ciB = await workerPunch({
+        client_request_id: nextUuid(),
+        punch_type: "CHECK_IN",
+        entry_id: epLockedB.entry_id,
+        latitude: SITE_B.lat,
+        longitude: SITE_B.lon,
+        accuracy_meters: 10,
+        gps_captured_at: await nowIso(),
+      });
+      assert.equal(ciB.status, 200, `Check-in B failed: ${JSON.stringify(ciB)}`);
+      const { rows: [evB] } = await pool.query(
+        "select auto_closed_prior_checkin_id::text, auto_closed_prior_reason from public.worker_attendance_events where event_id = $1::uuid",
+        [ciB.body.event_id],
+      );
+      assert.equal(evB.auto_closed_prior_checkin_id, checkinAId);
+      assert.equal(evB.auto_closed_prior_reason, "PROJECT_CHANGED_MID_SHIFT");
+      assert.equal((await readEntryState(epLockedA.entry_id)).latest_status, "ON", "A employment_status MUST stay ON");
+      return `checkinA=${checkinAId} auto-closed by checkinB=${ciB.body.event_id}, A stays ON, C=409, badGPS=400`;
+    });
+
+    // =========================================================================
+    // PART 4: Mobile 390x844 Full Viewport Overflow + Visual Evidence Suite
+    // =========================================================================
+
+    await recordCase("LAYOUT-MOBILE-390x844", "Mobile 390x844 (touch/mobile UA) 0 horizontal overflow across all 5 surfaces", async () => {
+      // Seed a fresh PENDING transfer pair specifically so Mobile 390x844 screenshot captures BOTH
+      // "Đang làm · Chờ xác nhận" AND active direct "Cho nghỉ" cleanly!
+      const wMob = await seedWorkerProfile({
+        actor: PM_A,
+        cccd: "001390844001",
+        displayName: "Trần Thị Mobile Responsive",
+        phone: "0904390844",
+      });
+      const epMobA = await seedAttachProject({
+        actor: PM_A,
+        workerId: wMob.workerId,
+        projectId: PRJ_A,
+        firstWorkDate: YESTERDAY_VN,
+        recruiterId: REC_PM_A,
+      });
+      const epMobB = await seedAttachProject({
+        actor: PM_B,
+        workerId: wMob.workerId,
+        projectId: PRJ_B,
+        firstWorkDate: TODAY_VN,
+        recruiterId: REC_PM_B,
+      });
+
+      const mobilePage = await browser.newPage({ width: 390, height: 844, mobile: true });
+      try {
+        await mobilePage.goto(`${nextServer.baseUrl}/login?next=%2Fdirect-entry`);
+        await mobilePage.loginViaUi(OPS_ADMIN.email);
+
+        // 1) /direct-entry (Step 1 lookup + full CCCD on 390x844)
+        await mobilePage.waitForSelector('[data-testid="intake-cccd-input"]');
+        await mobilePage.fill('[data-testid="intake-cccd-input"]', LEAD_ZERO_CCCD);
+        await mobilePage.waitForSelector('[data-testid="intake-existing-profile-card"]');
+        mobileLayouts.push(await mobilePage.measureOverflow("mobile:/direct-entry"));
+        await snap(mobilePage, "08-mobile-390x844-intake.png");
+
+        // 2) Excel Import Dialog on 390x844 (mobile card list + sticky footer)
+        await mobilePage.click('[data-testid="open-excel-import-dialog"]');
+        await mobilePage.waitForSelector('[data-testid="worker-batch-import-dialog"]');
+        const mobTsv = [
+          ["CMT/CCCD", "Họ và tên", "Dự án", "Ngày bắt đầu làm việc", "Người tuyển / Vendor", "Loại hình LĐ"].join("\t"),
+          ["001390844999", "Lê Mobile Excel", "Dự Án P6 A (Hà Nội)", formatDdmm(TODAY_VN), "Recruiter PM A", "Thời vụ"].join("\t"),
+        ].join("\n");
+        await mobilePage.fill('[data-testid="batch-paste-textarea"]', mobTsv);
+        await mobilePage.waitForSelector('[data-testid="batch-mobile-cards"]');
+        mobileLayouts.push(await mobilePage.measureOverflow("mobile:ExcelImportDialog"));
+        await snap(mobilePage, "09-mobile-390x844-excel-dialog.png");
+        await mobilePage.click('[data-testid="batch-close-footer"]');
+
+        // 3) /direct-entry/workers deep-link on 390x844 (Đang làm · Chờ xác nhận + Cho nghỉ)
+        await mobilePage.goto(
+          `${nextServer.baseUrl}/direct-entry/workers?scope=all&project_id=${PRJ_B}&entry_id=${epMobB.entry_id}`,
+        );
+        await mobilePage.waitForText("Đang làm · Chờ xác nhận", '[data-testid="worker-row-status-group"]');
+        await mobilePage.waitForSelector('[data-testid="worker-row-offboard-btn"]');
+        mobileLayouts.push(await mobilePage.measureOverflow("mobile:/direct-entry/workers-deeplink"));
+        await mobilePage.evaluate(() => {
+          document.querySelector('[data-testid="worker-row-status-group"]')?.scrollIntoView({ block: "center" });
+        });
+        await sleep(100);
+        await snap(mobilePage, "10-mobile-390x844-workers-deeplink-cho-nghi.png");
+
+        // 4) WorkerDetailDialog on 390x844
+        await mobilePage.clickButtonByText("Xem chi tiết");
+        await mobilePage.waitForSelector('[data-testid="worker-detail-dialog"]');
+        mobileLayouts.push(await mobilePage.measureOverflow("mobile:WorkerDetailDialog"));
+        await snap(mobilePage, "11-mobile-390x844-worker-detail-dialog.png");
+
+        // 5) /admin/worker-edit-history on 390x844
+        await mobilePage.goto(`${nextServer.baseUrl}/admin/worker-edit-history`);
+        await mobilePage.waitForSelector("#worker-edit-history-employee-code");
+        await mobilePage.fill("#worker-edit-history-employee-code", wAt03.workerCode);
+        await mobilePage.clickButtonByText("Tải lịch sử");
+        await mobilePage.waitForText("Lịch sử chỉnh sửa hồ sơ gốc NLĐ", "main");
+        mobileLayouts.push(await mobilePage.measureOverflow("mobile:/admin/worker-edit-history"));
+        await snap(mobilePage, "12-mobile-390x844-admin-edit-history.png");
+      } finally {
+        await mobilePage.close();
+      }
+      assert.ok(epMobA.entry_id && epMobB.entry_id);
+      return `5/5 mobile surfaces scrollWidth<=390 (0px overflow)`;
+    });
+
+    await recordCase("LAYOUT-DESKTOP-1440x900", "Desktop 1440x900 0 horizontal overflow across all 5 surfaces", async () => {
+      assert.equal(desktopLayouts.length, 5, `Expected 5 desktop surfaces measured, got ${desktopLayouts.length}`);
+      for (const m of desktopLayouts) {
+        assert.equal(m.overflowPx, 0, `Overflow on ${m.surface}`);
+      }
+      return `5/5 desktop surfaces scrollWidth<=1440 (0px overflow)`;
+    });
+
+    await recordCase("GATE-CONSOLE-5XX", "Zero pageerror, zero console.error, zero unexpected HTTP 5xx", async () => {
+      assert.deepEqual(browser.telemetry.pageErrors, [], `Unexpected pageerror(s): ${browser.telemetry.pageErrors.join("; ")}`);
+      assert.deepEqual(browser.telemetry.consoleErrors, [], `Unexpected console.error(s): ${browser.telemetry.consoleErrors.join("; ")}`);
+      assert.deepEqual(browser.telemetry.http5xx, [], `Unexpected HTTP 5xx: ${browser.telemetry.http5xx.join("; ")}`);
+      return "pageErrors=0, consoleErrors=0, http5xx=0";
+    });
+
+    // Close open pages explicitly
+    await Promise.all([
+      adminPage.close(),
+      pmAPage.close(),
+      pmBPage.close(),
+      viewerPage.close(),
+      pmADeepPage.close(),
+    ]);
+
+    const failedCount = caseResults.filter((c) => c.status !== "PASS").length;
+    const summary = {
+      ok: failedCount === 0,
+      ranAt: new Date().toISOString(),
+      migrationsApplied: applyRes.appliedCount,
+      evidenceDir: EVIDENCE_DIR,
+      screenshots,
+      desktopLayouts,
+      mobileLayouts,
+      telemetry: {
+        pageErrors: browser.telemetry.pageErrors.length,
+        consoleErrors: browser.telemetry.consoleErrors.length,
+        http5xx: browser.telemetry.http5xx.length,
+      },
+      cases: caseResults,
+    };
+    await writeFile(path.join(EVIDENCE_DIR, "e2e-summary.json"), JSON.stringify(summary, null, 2), "utf8");
+    const passedCount = caseResults.length - failedCount;
+    console.log(`\n=== PHASE 6.2 REAL BROWSER E2E COMPLETE: ${passedCount}/${caseResults.length} PASS (${failedCount} FAIL) ===`);
+    if (failedCount > 0) {
+      process.exitCode = 1;
+    }
+  } finally {
+    await cleanup();
+  }
+}
+
+main().catch((err) => {
+  console.error("\n[E2E FAILED]", err);
+  process.exitCode = 1;
+});

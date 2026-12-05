@@ -1888,12 +1888,13 @@ export function WorkerIntakeTwoStep({
                         required
                         className={styles.input}
                         value={inlineEditForm.display_name}
-                        onChange={(event) =>
+                        onChange={(event) => {
+                          const value = event.currentTarget.value;
                           setInlineEditForm((curr) => ({
                             ...curr,
-                            display_name: event.currentTarget.value,
-                          }))
-                        }
+                            display_name: value,
+                          }));
+                        }}
                       />
                     </label>
 
@@ -1903,12 +1904,13 @@ export function WorkerIntakeTwoStep({
                         type="tel"
                         className={styles.input}
                         value={inlineEditForm.phone}
-                        onChange={(event) =>
+                        onChange={(event) => {
+                          const value = event.currentTarget.value;
                           setInlineEditForm((curr) => ({
                             ...curr,
-                            phone: event.currentTarget.value,
-                          }))
-                        }
+                            phone: value,
+                          }));
+                        }}
                       />
                     </label>
 
@@ -1917,12 +1919,13 @@ export function WorkerIntakeTwoStep({
                       <select
                         className={styles.select}
                         value={inlineEditForm.gender}
-                        onChange={(event) =>
+                        onChange={(event) => {
+                          const value = event.currentTarget.value;
                           setInlineEditForm((curr) => ({
                             ...curr,
-                            gender: normalizeGenderOption(event.currentTarget.value),
-                          }))
-                        }
+                            gender: normalizeGenderOption(value),
+                          }));
+                        }}
                       >
                         <option value="">— Chọn —</option>
                         <option value="MALE">Nam</option>
@@ -1959,12 +1962,13 @@ export function WorkerIntakeTwoStep({
                         type="text"
                         className={styles.input}
                         value={inlineEditForm.address}
-                        onChange={(event) =>
+                        onChange={(event) => {
+                          const value = event.currentTarget.value;
                           setInlineEditForm((curr) => ({
                             ...curr,
-                            address: event.currentTarget.value,
-                          }))
-                        }
+                            address: value,
+                          }));
+                        }}
                       />
                     </label>
                   </div>

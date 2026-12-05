@@ -76,6 +76,7 @@ const POSTGRES_TEST_FILES = new Set([
   "scripts/worker-identity-phase2-db.test.mjs",
   "scripts/worker-identity-phase3-db.test.mjs",
   "scripts/worker-identity-phase4-acceptance.test.mjs",
+  "scripts/worker-identity-phase6-rehearsal.test.mjs",
 ]);
 // shortcut: median suite durations (s) from green CI runs #368-#374
 // (47466900370, 47472539908, 47473567193, 47491478395, 47526693625, 47528150508, 47529970104);

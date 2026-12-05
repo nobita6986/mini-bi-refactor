@@ -167,3 +167,114 @@ test("Review #664 regressions: post-attach skips draft persistence/beforeunload,
     /bank_name: bankId === "" \? "" : \(bank\?\.display_name \?\? ""\)/,
   );
 });
+
+function findCurrentTargetInFunctionalStateUpdaters(source) {
+  const hits = [];
+  const pattern = /\b(set[A-Z][A-Za-z0-9_]*)\s*\(\s*(?:\([^)]*\)\s*=>|[A-Za-z_$][A-Za-z0-9_$]*\s*=>|function\b)/g;
+  for (const match of source.matchAll(pattern)) {
+    const startIdx = match.index;
+    const openParenIdx = source.indexOf("(", startIdx);
+    let depth = 0;
+    let endIdx = -1;
+    let inQuote = null;
+    let inLineComment = false;
+    let inBlockComment = false;
+    for (let i = openParenIdx; i < source.length; i += 1) {
+      const ch = source[i];
+      const next = source[i + 1];
+      if (inLineComment) {
+        if (ch === "\n") inLineComment = false;
+        continue;
+      }
+      if (inBlockComment) {
+        if (ch === "*" && next === "/") {
+          inBlockComment = false;
+          i += 1;
+        }
+        continue;
+      }
+      if (inQuote) {
+        if (ch === "\\") {
+          i += 1;
+          continue;
+        }
+        if (ch === inQuote) inQuote = null;
+        continue;
+      }
+      if (ch === "/" && next === "/") {
+        inLineComment = true;
+        i += 1;
+        continue;
+      }
+      if (ch === "/" && next === "*") {
+        inBlockComment = true;
+        i += 1;
+        continue;
+      }
+      if (ch === '"' || ch === "'" || ch === "`") {
+        inQuote = ch;
+        continue;
+      }
+      if (ch === "(") depth += 1;
+      else if (ch === ")") {
+        depth -= 1;
+        if (depth === 0) {
+          endIdx = i;
+          break;
+        }
+      }
+    }
+    if (endIdx === -1) continue;
+    const callText = source.slice(startIdx, endIdx + 1);
+    if (/\bcurrentTarget\b/.test(callText)) {
+      const line = source.slice(0, startIdx).split("\n").length;
+      hits.push({ setter: match[1], line });
+    }
+  }
+  return hits;
+}
+
+test("React 19 AT-02 regression: never read event.currentTarget inside setInlineEditForm or any functional state updater", () => {
+  // Self-check that the detector catches the exact React 19 post-dispatch crash pattern
+  const brokenSample = `onChange={(event) => setInlineEditForm((curr) => ({ ...curr, display_name: event.currentTarget.value }))}`;
+  assert.equal(findCurrentTargetInFunctionalStateUpdaters(brokenSample).length, 1);
+
+  // Verify all 4 AT-02 inline edit handlers capture event.currentTarget.value synchronously
+  // before invoking setInlineEditForm((curr) => ...).
+  assert.match(
+    component,
+    /const value = event\.currentTarget\.value;\s*setInlineEditForm\(\(curr\) => \(\{\s*\.\.\.curr,\s*display_name: value,\s*\}\)\);/,
+  );
+  assert.match(
+    component,
+    /const value = event\.currentTarget\.value;\s*setInlineEditForm\(\(curr\) => \(\{\s*\.\.\.curr,\s*phone: value,\s*\}\)\);/,
+  );
+  assert.match(
+    component,
+    /const value = event\.currentTarget\.value;\s*setInlineEditForm\(\(curr\) => \(\{\s*\.\.\.curr,\s*gender: normalizeGenderOption\(value\),\s*\}\)\);/,
+  );
+  assert.match(
+    component,
+    /const value = event\.currentTarget\.value;\s*setInlineEditForm\(\(curr\) => \(\{\s*\.\.\.curr,\s*address: value,\s*\}\)\);/,
+  );
+
+  const phase5Files = [
+    "./worker-intake-two-step.tsx",
+    "./worker-profile-excel-import-dialog.tsx",
+    "./worker-operations.tsx",
+    "./worker-detail-dialog.tsx",
+    "./worker-review-holds-panel.tsx",
+    "../app-shell/transfer-notifications-control.tsx",
+    "../admin/worker-edit-history-manager.tsx",
+    "./direct-entry-live.tsx",
+  ];
+  for (const relPath of phase5Files) {
+    const src = readFileSync(new URL(relPath, import.meta.url), "utf8");
+    const hits = findCurrentTargetInFunctionalStateUpdaters(src);
+    assert.deepEqual(
+      hits,
+      [],
+      `${relPath} must capture event.currentTarget synchronously before calling a functional state updater: ${JSON.stringify(hits)}`,
+    );
+  }
+});

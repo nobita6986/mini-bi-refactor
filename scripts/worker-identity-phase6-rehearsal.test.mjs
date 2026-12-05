@@ -1,0 +1,345 @@
+/**
+ * Phase 6.1 Worker Identity — Real PostgreSQL 18 End-to-End Rehearsal Suite.
+ *
+ * Wraps the 5-stage Phase 6.1 rehearsal against an isolated ephemeral PG18 cluster
+ * (`LC_COLLATE='C'`, `LC_CTYPE='C'`, all 295 migrations applied, torn down cleanly):
+ *   1. Stage 1 — Phase 1 Read-Only Dry-Run (`REPEATABLE READ READ ONLY`, zero mutations).
+ *   2. Stage 2 — BEFORE Reconciliation Snapshot across identity, episodes, downstream, history/perms, & 3 reporting paths.
+ *   3. Stage 3 — Backfill Apply (Run #1) + Idempotent Re-Run (Run #2: 0 new profiles/aliases/holds/modified entries).
+ *   4. Stage 4 — AFTER Reconciliation Audit (`BEFORE === AFTER`, 100% legacy `hrp-` resolution, 0 historical recruitment drift).
+ *   5. Stage 5 — Safe Rollback Rehearsal (`POST_ROLLBACK === BEFORE`, pre-existing 0-ep profile intact) + Run #3 repeatable re-apply + fail-closed post-mutation rollback barrier.
+ *   6. PII-Safety & Zero-Leakage verification on JSON + Markdown reports + trigger integrity + clean temp-cluster teardown.
+ */
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { access } from "node:fs/promises";
+import path from "node:path";
+import { after, before, describe, it } from "node:test";
+
+import {
+  applyWorkerIdentityBackfill,
+  bootEphemeralPg18Cluster,
+  captureReconciliationSnapshot,
+  compareReconciliationSnapshots,
+  renderPhase6RehearsalMarkdown,
+  rollbackWorkerIdentityBackfill,
+  runPhase6Rehearsal,
+  seedPhase6RehearsalFixture,
+} from "./worker-identity-phase6-rehearsal.mjs";
+import { runWorkerIdentityDryRun } from "./worker-identity-phase1-dry-run.mjs";
+
+function hasPg18Binaries() {
+  const binDir =
+    process.env.P3_1_W02A_PG_BIN ??
+    (process.platform === "win32" ? "C:\\Program Files\\PostgreSQL\\18\\bin" : "");
+  for (const name of ["initdb", "pg_ctl"]) {
+    const candidate = binDir
+      ? path.join(binDir, `${name}${process.platform === "win32" ? ".exe" : ""}`)
+      : name;
+    const res = spawnSync(candidate, ["--version"], { encoding: "utf8", windowsHide: true });
+    if (res.error || res.status !== 0) return false;
+  }
+  return true;
+}
+
+const HAS_PG18 = hasPg18Binaries();
+
+describe("Phase 6.1 Worker Identity Rehearsal — Dry-Run, Idempotent Backfill, Audit & Rollback (PG18, LC_COLLATE=C)", { skip: !HAS_PG18 }, () => {
+  let cluster = null;
+  let fixture = null;
+  let stage1DryRun = null;
+  let beforeSnap = null;
+  let run1 = null;
+  let afterRun1 = null;
+  let run2 = null;
+  let afterRun2 = null;
+  let rollback1 = null;
+  let postRollback = null;
+  let run3 = null;
+  let afterRun3 = null;
+
+  before(async () => {
+    cluster = await bootEphemeralPg18Cluster();
+    fixture = await seedPhase6RehearsalFixture(cluster.client);
+  });
+
+  after(async () => {
+    const tmpDir = cluster?.tmpDir;
+    if (cluster) {
+      await cluster.cleanup();
+      cluster = null;
+    }
+    if (tmpDir) {
+      await assert.rejects(() => access(tmpDir), "Temp PG18 directory must be cleanly removed after teardown");
+    }
+  });
+
+  it("Stage 1 & 2: Phase 1 read-only dry-run & BEFORE snapshot match realistic UAT-like dataset on LC_COLLATE=C", async () => {
+    assert.deepEqual(cluster.locale, { collate: "C", ctype: "C" });
+    assert.ok(cluster.migrationsCount >= 295, `Expected >=295 migrations applied, got ${cluster.migrationsCount}`);
+
+    stage1DryRun = await runWorkerIdentityDryRun(cluster.client, { sourceMode: "fixture" });
+    assert.equal(stage1DryRun.readOnlyVerified, true);
+    assert.equal(stage1DryRun.transactionIsolation, "REPEATABLE READ READ ONLY");
+
+    const s = stage1DryRun.summary;
+    assert.equal(s.totalRows, 24);
+    assert.equal(s.activeSubmitted, 20);
+    assert.equal(s.unsubmittedDraft, 2, "1 DRAFT + 1 REVIEW");
+    assert.equal(s.deletedOrVoided, 2, "1 VOIDED + 1 DELETED submission");
+
+    assert.equal(s.activeBuckets.PROVISIONAL_SINGLE_CCCD12, 3);
+    assert.equal(s.activeBuckets.PROVISIONAL_CLUSTER_CLEAN, 9, "2 (Ánh) + 2 (A+B) + 2 (future) + 3 (A/B/C)");
+    assert.equal(s.activeBuckets.REVIEW_IDENTITY_CONFLICT, 2, "conflicting names on same CCCD");
+    assert.equal(s.activeBuckets.REVIEW_MISSING_DOB, 2, "missing DOB in multi-episode cluster");
+    assert.equal(s.activeBuckets.LEGACY_CMND_9, 2, "valid 9-digit CMNDs");
+    assert.equal(s.activeBuckets.MISSING_OR_INVALID_CCCD, 2, "000000000 CMND + omitted CCCD");
+
+    assert.equal(s.projected.projected_root_profiles, 7, "3 single + 4 clean multi-episode clusters");
+    assert.equal(s.projected.projected_aliases, 12, "3 single + 9 clean multi-episode episodes");
+    assert.equal(s.projected.pending_review_holds, 2, "1 conflict + 1 missing DOB");
+
+    beforeSnap = await captureReconciliationSnapshot(cluster.client, {
+      actors: fixture.actors,
+      periods: fixture.periods,
+      preExistingWorkerId: fixture.preExistingProfile.workerId,
+    });
+
+    assert.equal(beforeSnap.identity.activeProfiles, 1, "Only pre-existing 0-episode canonical profile exists before backfill");
+    assert.equal(beforeSnap.identity.zeroEpisodeProfiles, 1);
+    assert.equal(beforeSnap.identity.counterLastValue, 1);
+    assert.equal(beforeSnap.episodes.total, 24);
+    assert.equal(beforeSnap.episodes.mapped, 0);
+    assert.equal(beforeSnap.episodes.unmapped, 24);
+    assert.equal(beforeSnap.episodes.activeByEmploymentStatus.ON_FUTURE, 1, "1 future-dated ON episode");
+    assert.equal(beforeSnap.downstream.workerAccounts.active, 1);
+    assert.equal(beforeSnap.downstream.workerAccountEntryLinks.verified, 1);
+    assert.equal(beforeSnap.downstream.workerAttendanceEvents.total, 1);
+    assert.equal(beforeSnap.downstream.salaryAdvanceRequests.total, 1);
+    assert.equal(beforeSnap.downstream.documents.byType.CCCD_FRONT, 2);
+    assert.equal(beforeSnap.downstream.documents.byType.CCCD_BACK, 2);
+    assert.equal(beforeSnap.downstream.documents.byType.WORKER_PORTRAIT, 2);
+    assert.equal(beforeSnap.downstream.documents.byType.EMPLOYMENT_CONTRACT, 2);
+    assert.equal(beforeSnap.historyAndPerms.workerEditHistorySearchCount, 3);
+    assert.equal(beforeSnap.historyAndPerms.nonAdminDeniedHistory, true);
+    assert.equal(beforeSnap.historyAndPerms.nonAdminDeniedHolds, true);
+    assert.equal(beforeSnap.recruitment.sqlTotalsByChannel.hrp_direct > 0, true);
+    assert.equal(beforeSnap.recruitment.sqlTotalsByChannel.hrp_ctv > 0, true);
+    assert.equal(beforeSnap.recruitment.sqlTotalsByChannel.vendor > 0, true);
+    assert.equal(beforeSnap.recruitment.partnerVendorSummary.totalWorkers > 0, true);
+
+    // Cross-path parity across SQL, scoped_facts, reporting_overview & partner_vendor_recruitment_summary
+    for (const p of fixture.periods) {
+      const sf = beforeSnap.recruitment.scopedFactsByPeriod[p.key];
+      const ov = beforeSnap.recruitment.reportingOverviewByPeriod[p.key];
+      const pv = beforeSnap.recruitment.partnerVendorSummary.byPeriod[p.key];
+      assert.deepEqual(sf.byChannel, ov.byChannel, `scoped_facts vs reporting_overview channel parity for ${p.key}`);
+      assert.equal(pv?.total ?? 0, ov.byChannel.vendor, `partner_vendor_recruitment_summary vs overview vendor parity for ${p.key}`);
+    }
+  });
+
+  it("Stage 3: Transactional backfill apply (Run #1) matches dry-run projections & Run #2 is strictly idempotent (0 deltas)", async () => {
+    const snapOpts = {
+      actors: fixture.actors,
+      periods: fixture.periods,
+      preExistingWorkerId: fixture.preExistingProfile.workerId,
+    };
+
+    run1 = await applyWorkerIdentityBackfill(cluster.client, {
+      runLabel: "test-run1",
+      actorUserId: fixture.actors.admin.app,
+      dryRunSummary: stage1DryRun.summary,
+    });
+    assert.equal(run1.status, "APPLIED");
+    assert.equal(run1.createdProfiles, 7);
+    assert.equal(run1.createdAliases, 12);
+    assert.equal(run1.createdHolds, 2);
+    assert.equal(run1.linkedEntries, 12);
+    assert.equal(run1.counterBefore, 1);
+    assert.equal(run1.counterAfter, 8);
+
+    afterRun1 = await captureReconciliationSnapshot(cluster.client, snapOpts);
+
+    // Verify leading-zero CCCD 001234567890 + Vietnamese case/whitespace/NFD variants consolidated into 1 VERIFIED NLD- profile
+    const { rows: anhRows } = await cluster.client.query(`
+      select wp.worker_id::text, wp.worker_code, wp.identity_status, wp.national_id_normalized,
+             count(e.entry_id)::int as episode_count
+        from public.worker_profiles wp
+        join public.direct_entries e on e.worker_id = wp.worker_id
+       where wp.national_id_normalized = '001234567890'
+       group by wp.worker_id, wp.worker_code, wp.identity_status, wp.national_id_normalized
+    `);
+    assert.equal(anhRows.length, 1);
+    assert.equal(anhRows[0].identity_status, "VERIFIED");
+    assert.equal(anhRows[0].national_id_normalized, "001234567890");
+    assert.equal(anhRows[0].episode_count, 2);
+
+    // Verify active A+B, future-dated, and A/B/C clusters each mapped to 1 profile with CONFIRMED preserved
+    for (const [cccd, expectedEpisodes] of [
+      ["001095100201", 2],
+      ["001095100202", 2],
+      ["001095100203", 3],
+    ]) {
+      const { rows } = await cluster.client.query(`
+        select count(distinct e.worker_id)::int as worker_cnt,
+               count(*)::int as ep_cnt,
+               bool_and(e.intake_confirmation_status = 'CONFIRMED') as all_confirmed
+          from public.direct_entries e
+          join public.worker_profiles wp on wp.worker_id = e.worker_id
+         where wp.national_id_normalized = $1
+      `, [cccd]);
+      assert.equal(rows[0].worker_cnt, 1, `CCCD ${cccd} must map to 1 canonical worker`);
+      assert.equal(rows[0].ep_cnt, expectedEpisodes, `CCCD ${cccd} must preserve all ${expectedEpisodes} episodes`);
+      assert.equal(rows[0].all_confirmed, true, `Historical episodes for ${cccd} must stay CONFIRMED (0 drift)`);
+    }
+
+    // Verify quarantined conflict CCCD fails closed against profile creation (PT409 WORKER_IDENTITY_REVIEW_REQUIRED)
+    await cluster.client.query("begin; set local role service_role");
+    try {
+      await assert.rejects(
+        () =>
+          cluster.client.query(
+            "select public.worker_identity_create_profile_guarded('PENDING_VERIFICATION', 'Conflict Test', '001095100301', 'CCCD_12')",
+          ),
+        (err) => err.code === "PT409" && /WORKER_IDENTITY_REVIEW_REQUIRED/.test(err.message),
+      );
+    } finally {
+      await cluster.client.query("rollback");
+    }
+
+    // Run #2 immediately: MUST be 100% idempotent (0 new profiles, 0 new aliases, 0 new holds, 0 modified entries)
+    run2 = await applyWorkerIdentityBackfill(cluster.client, {
+      runLabel: "test-run2-idempotency",
+      actorUserId: fixture.actors.admin.app,
+      dryRunSummary: stage1DryRun.summary,
+    });
+    assert.equal(run2.status, "APPLIED");
+    assert.equal(run2.createdProfiles, 0);
+    assert.equal(run2.createdAliases, 0);
+    assert.equal(run2.createdHolds, 0);
+    assert.equal(run2.linkedEntries, 0);
+    assert.equal(run2.counterBefore, run2.counterAfter);
+
+    afterRun2 = await captureReconciliationSnapshot(cluster.client, snapOpts);
+    assert.deepEqual(afterRun2.identity, afterRun1.identity);
+    assert.deepEqual(afterRun2.episodes, afterRun1.episodes);
+  });
+
+  it("Stage 4: AFTER reconciliation audit asserts BEFORE === AFTER across episodes, status, 100% hrp- resolution, downstream, edit history & all 3 reporting paths", () => {
+    const audit1 = compareReconciliationSnapshots(beforeSnap, afterRun1, "after_apply");
+    assert.equal(audit1.ok, true, `Run #1 audit drift:\n${audit1.diffs.join("\n")}`);
+
+    const audit2 = compareReconciliationSnapshots(beforeSnap, afterRun2, "after_apply");
+    assert.equal(audit2.ok, true, `Run #2 audit drift:\n${audit2.diffs.join("\n")}`);
+
+    assert.equal(afterRun1.legacyCodeResolution.resolvedPercent, 100);
+    assert.equal(afterRun1.legacyCodeResolution.resolvedViaAlias, 12);
+    assert.equal(afterRun1.legacyCodeResolution.resolvedUnmapped, 12);
+    assert.equal(afterRun1.legacyCodeResolution.mismatchedTargets, 0);
+    assert.equal(afterRun1.legacyCodeResolution.nldResolvedFound, 8);
+    assert.equal(afterRun1.identity.transferNotifications, 0);
+  });
+
+  it("Stage 5: Safe rollback restores POST_ROLLBACK === BEFORE, Run #3 re-applies cleanly, and post-apply mutation blocks unsafe rollback", async () => {
+    const snapOpts = {
+      actors: fixture.actors,
+      periods: fixture.periods,
+      preExistingWorkerId: fixture.preExistingProfile.workerId,
+    };
+
+    rollback1 = await rollbackWorkerIdentityBackfill(cluster.client, run1.runId);
+    assert.equal(rollback1.status, "ROLLED_BACK");
+    assert.equal(rollback1.unlinkedEntries, 12);
+    assert.equal(rollback1.deletedAliases, 12);
+    assert.equal(rollback1.deletedHolds, 2);
+    assert.equal(rollback1.deletedRevisions, 7);
+    assert.equal(rollback1.deletedProfiles, 7);
+    assert.equal(rollback1.counterRewound, true);
+    assert.equal(rollback1.counterAfterRollback, 1);
+
+    postRollback = await captureReconciliationSnapshot(cluster.client, snapOpts);
+    const auditRb = compareReconciliationSnapshots(beforeSnap, postRollback, "exact_rollback");
+    assert.equal(auditRb.ok, true, `Rollback mismatch:\n${auditRb.diffs.join("\n")}`);
+    assert.equal(postRollback.identity.preExistingProfileIntact.worker_code, fixture.preExistingProfile.workerCode);
+
+    // Run #3: clean re-apply proves repeatable recovery
+    run3 = await applyWorkerIdentityBackfill(cluster.client, {
+      runLabel: "test-run3-reapply",
+      actorUserId: fixture.actors.admin.app,
+      dryRunSummary: stage1DryRun.summary,
+    });
+    assert.equal(run3.createdProfiles, run1.createdProfiles);
+    assert.equal(run3.createdAliases, run1.createdAliases);
+    assert.equal(run3.createdHolds, run1.createdHolds);
+    assert.equal(run3.linkedEntries, run1.linkedEntries);
+    assert.equal(run3.counterAfter, run1.counterAfter);
+
+    afterRun3 = await captureReconciliationSnapshot(cluster.client, snapOpts);
+    const audit3 = compareReconciliationSnapshots(beforeSnap, afterRun3, "after_apply");
+    assert.equal(audit3.ok, true, `Run #3 audit drift:\n${audit3.diffs.join("\n")}`);
+
+    // Fail-closed rollback safety barrier: simulate a live edit (version = 2) on one backfilled profile
+    const { rows: [mutated] } = await cluster.client.query(
+      "update public.worker_profiles set version = version + 1 where worker_id <> $1::uuid returning worker_id::text",
+      [fixture.preExistingProfile.workerId],
+    );
+    assert.ok(mutated?.worker_id);
+    await assert.rejects(
+      () => rollbackWorkerIdentityBackfill(cluster.client, run3.runId),
+      /BACKFILL_ROLLBACK_BLOCKED_POST_APPLY_MUTATIONS/,
+    );
+  });
+
+  it("Standalone end-to-end runner (`runPhase6Rehearsal`) passes all 5 stages, emits zero PII in JSON/Markdown, and tears down cleanly", async () => {
+    const result = await runPhase6Rehearsal({ ephemeral: true });
+    assert.equal(result.allPassed, true);
+    assert.equal(result.environment.liveDatabasesTouched, false);
+    assert.equal(result.environment.liveWebhookTouched, false);
+    assert.deepEqual(result.environment.locale, { collate: "C", ctype: "C" });
+
+    const jsonText = JSON.stringify(result, null, 2);
+    const mdText = renderPhase6RehearsalMarkdown(result);
+
+    const forbiddenPii = [
+      "001234567890",
+      "001095100201",
+      "001095100202",
+      "001095100203",
+      "001095100101",
+      "001095100102",
+      "001095100103",
+      "001095100301",
+      "001095100302",
+      "001999000001",
+      "246813579",
+      "135792468",
+      "1994-04-12",
+      "1996-08-20",
+      "0901000001",
+      "Nguyễn Văn Ánh",
+      "Phạm Thị Lan",
+      "Lê Văn Cường",
+      "Lê Văn Dũng",
+      "Trịnh Thị Nga",
+    ];
+
+    for (const [label, text] of [
+      ["JSON", jsonText],
+      ["Markdown", mdText],
+    ]) {
+      assert.equal(/\b\d{12}\b/.test(text), false, `${label} must not contain raw 12-digit numbers`);
+      for (const literal of forbiddenPii) {
+        assert.equal(text.includes(literal), false, `${label} leaked PII literal: ${literal}`);
+      }
+    }
+
+    assert.match(mdText, /BEFORE/);
+    assert.match(mdText, /AFTER Run #1/);
+    assert.match(mdText, /AFTER Run #2/);
+    assert.match(mdText, /POST-ROLLBACK/);
+    assert.match(mdText, /AFTER Run #3/);
+    assert.match(mdText, /LEGACY_IDENTITY_CONFLICT/);
+    assert.match(mdText, /LEGACY_MISSING_DOB/);
+    assert.match(mdText, /--confirm-isolated-copy/);
+  });
+});
