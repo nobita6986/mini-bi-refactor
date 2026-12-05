@@ -98,9 +98,24 @@ function classifyReviewError(error: { code?: string; message?: string }): {
   kind: Exclude<OperationResult, { ok: true }>["kind"];
   error_code?: string;
 } {
-  if (error.code === "42501") return { kind: "denied" };
+  if (error.code === "42501") {
+    if (error.message === "WORKER_PROFILE_MULTI_EPISODE_EDIT_DENIED") {
+      return { kind: "denied", error_code: "WORKER_PROFILE_MULTI_EPISODE_EDIT_DENIED" };
+    }
+    return { kind: "denied" };
+  }
   if (error.code === "P0002") return { kind: "not-found" };
-  if (error.code === "PT409" || error.code === "40001") return { kind: "conflict" };
+  if (error.code === "PT409") {
+    if (
+      error.message === "WORKER_IDENTITY_REVIEW_REQUIRED" ||
+      error.message === "WORKER_CCCD_LOCKED_BY_ACCOUNT" ||
+      error.message === "WORKER_DUPLICATE_EPISODE"
+    ) {
+      return { kind: "conflict", error_code: error.message };
+    }
+    return { kind: "conflict" };
+  }
+  if (error.code === "40001") return { kind: "conflict" };
   if (error.code === "23505") {
     if (error.message === "worker_active_episode_exists") {
       return { kind: "invalid", error_code: "WORKER_ACTIVE_EPISODE_EXISTS" };
@@ -108,9 +123,15 @@ function classifyReviewError(error: { code?: string; message?: string }): {
     if (error.message === "worker_episode_reopen_forbidden") {
       return { kind: "invalid", error_code: "WORKER_EPISODE_REOPEN_FORBIDDEN" };
     }
+    if (error.message === "WORKER_IDENTITY_DUPLICATE_CCCD") {
+      return { kind: "conflict", error_code: "WORKER_IDENTITY_DUPLICATE_CCCD" };
+    }
     return { kind: "conflict" };
   }
   if (error.code === "22023") {
+    if (error.message === "idempotency key reused with different input") {
+      return { kind: "conflict", error_code: "IDEMPOTENCY_CONFLICT" };
+    }
     if (error.message === "NATIONAL_ID_INVALID") {
       return { kind: "invalid", error_code: "NATIONAL_ID_INVALID" };
     }

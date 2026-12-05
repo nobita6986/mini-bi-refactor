@@ -15,6 +15,13 @@ import type { createWorkerPortraitStageRepository } from "./worker-portrait-stag
 import { finalizeDirectEntryDocument, type CccdFinalizeTriggerInput } from "./document-finalize-api.ts";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const SAFE_CONFLICT_CODES = new Set([
+  "WORKER_IDENTITY_REVIEW_REQUIRED",
+  "WORKER_IDENTITY_DUPLICATE_CCCD",
+  "WORKER_CCCD_LOCKED_BY_ACCOUNT",
+  "WORKER_DUPLICATE_EPISODE",
+]);
+
 const SAFE_CLIENT_CODES = new Set([
   "BANK_NOT_ACTIVE", "BATCH_INVALID", "BATCH_SIZE_INVALID",
   "CLIENT_AUTHORITY_FIELD_FORBIDDEN", "COLLABORATOR_INVALID", "COLLABORATOR_NOT_ACTIVE",
@@ -330,7 +337,12 @@ export async function postFullProfileBatch(
           }
         }
       }
-      if (result.kind === "conflict") return fail("IDEMPOTENCY_CONFLICT", 409);
+      if (result.kind === "conflict") {
+        const code = result.code && SAFE_CONFLICT_CODES.has(result.code)
+          ? result.code
+          : "IDEMPOTENCY_CONFLICT";
+        return fail(code, 409);
+      }
       if (result.kind === "denied") return fail("ACTOR_DENIED", 403);
       if (result.kind === "invalid") {
         const code = result.code && SAFE_CLIENT_CODES.has(result.code)

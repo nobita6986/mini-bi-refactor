@@ -42,6 +42,27 @@ export type ChangeRequestOutcome<T> =
  */
 export const classifyChangeRequestError = classifySubmissionTransitionError;
 
+const SAFE_CHANGE_REQUEST_PT409_CODES = new Set([
+  "WORKER_CCCD_LOCKED_BY_ACCOUNT",
+  "WORKER_IDENTITY_REVIEW_REQUIRED",
+  "WORKER_DUPLICATE_EPISODE",
+]);
+
+function classifyChangeRequestFailure(
+  error: { code?: string; message?: string },
+): Exclude<ChangeRequestOutcome<never>, { ok: true }> {
+  if (error.code === "PT409" && error.message && SAFE_CHANGE_REQUEST_PT409_CODES.has(error.message)) {
+    return { ok: false, kind: "conflict", code: error.message };
+  }
+  if (error.code === "23505" && error.message === "WORKER_IDENTITY_DUPLICATE_CCCD") {
+    return { ok: false, kind: "conflict", code: "WORKER_IDENTITY_DUPLICATE_CCCD" };
+  }
+  if (error.code === "42501" && error.message === "WORKER_PROFILE_MULTI_EPISODE_EDIT_DENIED") {
+    return { ok: false, kind: "denied", code: "WORKER_PROFILE_MULTI_EPISODE_EDIT_DENIED" };
+  }
+  return { ok: false, kind: classifyChangeRequestError(error) };
+}
+
 export type ChangeRequestRepository = {
   createChangeRequest(input: ActorRef & {
     items: readonly Record<string, unknown>[];
@@ -88,12 +109,7 @@ export function createChangeRequestRepository(rpc?: Rpc): ChangeRequestRepositor
           p_reason: input.reason,
           p_idempotency_key: input.idempotency_key,
         });
-        if (error) {
-          if (error.code === "PT409" && error.message === "WORKER_CCCD_LOCKED_BY_ACCOUNT") {
-            return { ok: false, kind: "conflict", code: "WORKER_CCCD_LOCKED_BY_ACCOUNT" };
-          }
-          return { ok: false, kind: classifyChangeRequestError(error) };
-        }
+        if (error) return classifyChangeRequestFailure(error);
         const projection = projectChangeRequestCreated(data, input.items.length);
         return projection ? { ok: true, data: projection } : { ok: false, kind: "unavailable" };
       } catch {
@@ -110,12 +126,7 @@ export function createChangeRequestRepository(rpc?: Rpc): ChangeRequestRepositor
           p_expected_version: input.expected_version,
           p_idempotency_key: input.idempotency_key,
         });
-        if (error) {
-          if (error.code === "PT409" && error.message === "WORKER_CCCD_LOCKED_BY_ACCOUNT") {
-            return { ok: false, kind: "conflict", code: "WORKER_CCCD_LOCKED_BY_ACCOUNT" };
-          }
-          return { ok: false, kind: classifyChangeRequestError(error) };
-        }
+        if (error) return classifyChangeRequestFailure(error);
         const projection = projectChangeRequestStateResult(data, {
           request_id: input.request_id,
           expected_version: input.expected_version,
@@ -151,12 +162,7 @@ async function decide(
       p_reason: input.reason,
       p_idempotency_key: input.idempotency_key,
     });
-    if (error) {
-      if (error.code === "PT409" && error.message === "WORKER_CCCD_LOCKED_BY_ACCOUNT") {
-        return { ok: false, kind: "conflict", code: "WORKER_CCCD_LOCKED_BY_ACCOUNT" };
-      }
-      return { ok: false, kind: classifyChangeRequestError(error) };
-    }
+    if (error) return classifyChangeRequestFailure(error);
     const projection = projectChangeRequestStateResult(data, {
       request_id: input.request_id,
       expected_version: input.expected_version,
