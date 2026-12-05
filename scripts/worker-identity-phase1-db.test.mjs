@@ -4,9 +4,10 @@
  * Verifies:
  *   1. Existing `direct_entries` + linked status events / worker accounts / salary advances / attendance events survive migration intact (`worker_id IS NULL`).
  *   2. Leading-zero CCCD (`001234567890`) preservation, invalid CCCD rejection (`000000000000`, short/alpha), and Vietnamese NFC diacritic-preserving `worker_identity_normalize_name`.
- *   3. Partial unique index rejects duplicate 12-digit CCCD across `VERIFIED` and `PENDING_VERIFICATION` (and mixed pairs).
+ *   3. Partial unique index + CHECK constraints reject duplicate 12-digit CCCD across ALL unmerged
+ *      statuses (VERIFIED, PENDING_VERIFICATION, LEGACY_UNVERIFIED) and reject invalid (kind, number) pairs.
  *   4. Parallel `pg.Client` connections racing with the same CCCD via `worker_identity_create_profile_guarded`: strictly 1 succeeds, 1 fails cleanly (`23505`), 0 deadlocks, only 1 `NLD-` code consumed.
- *   5. OPEN `worker_identity_review_holds` blocks profile creation under single & 2 concurrent connections (`PT409 WORKER_IDENTITY_REVIEW_REQUIRED`), then succeeds once resolved.
+ *   5. OPEN `worker_identity_review_holds` blocks profile creation under single & 2 concurrent connections (`PT409 WORKER_IDENTITY_REVIEW_REQUIRED`), including `LEGACY_UNVERIFIED` CCCD-12, then succeeds once resolved.
  *   6. Concurrent `worker_identity_allocate_worker_code()` across 6 parallel connections produces strictly unique contiguous `NLD-` codes, and `worker_code` cannot be altered on `UPDATE`.
  *   7. `worker_identity_resolve_code()` for unmapped `hrp-YYYY-NNNNNN`, mapped `hrp-YYYY-NNNNNN`, active `NLD-xxxxxxx`, and merged `NLD-xxxxxxx`.
  *   8. `worker_profile_revisions` rejects `UPDATE` and `DELETE` (`55000`).
@@ -348,29 +349,48 @@ describe("Phase 1 Worker Identity Schema (PG18)", { skip: !HAS_PG18 }, () => {
     assert.equal(rows[0].nfd_name, "nguyễn văn ánh");
   });
 
-  it("3. Partial unique index rejects duplicate 12-digit CCCD across BOTH VERIFIED and PENDING_VERIFICATION (and mixed pairs)", async () => {
+  it("3. Unique index & CHECK constraints enforce 1 unmerged root profile per CCCD-12 across ALL statuses (incl. LEGACY_UNVERIFIED) and reject malformed (kind, number) pairs", async () => {
     const pairs = [
       ["VERIFIED", "VERIFIED", "002000000001"],
       ["PENDING_VERIFICATION", "PENDING_VERIFICATION", "002000000002"],
       ["VERIFIED", "PENDING_VERIFICATION", "002000000003"],
       ["PENDING_VERIFICATION", "VERIFIED", "002000000004"],
+      ["VERIFIED", "LEGACY_UNVERIFIED", "002000000005"],
+      ["PENDING_VERIFICATION", "LEGACY_UNVERIFIED", "002000000006"],
+      ["LEGACY_UNVERIFIED", "VERIFIED", "002000000007"],
+      ["LEGACY_UNVERIFIED", "LEGACY_UNVERIFIED", "002000000008"],
     ];
 
     for (const [firstStatus, secondStatus, cccd] of pairs) {
       const r1 = await callAsServiceRole(
         setup,
-        `select public.worker_identity_create_profile_guarded($1, 'Worker One', $2) as data`,
+        `select public.worker_identity_create_profile_guarded($1, 'Worker One', $2, 'CCCD_12') as data`,
         [firstStatus, cccd],
       );
       assert.equal(r1.ok, true, `first ${firstStatus} insert should succeed: ${r1.message}`);
 
+      const counterBeforeDup = Number(
+        (await setup.query("select last_value from public.worker_code_counters where counter_key = 'NLD'"))
+          .rows[0].last_value,
+      );
+
       const r2 = await callAsServiceRole(
         setup,
-        `select public.worker_identity_create_profile_guarded($1, 'Worker Two', $2) as data`,
+        `select public.worker_identity_create_profile_guarded($1, 'Worker Two', $2, 'CCCD_12') as data`,
         [secondStatus, cccd],
       );
       assert.equal(r2.ok, false, `duplicate ${firstStatus}+${secondStatus} must fail`);
       assert.equal(r2.code, "23505");
+
+      const counterAfterDup = Number(
+        (await setup.query("select last_value from public.worker_code_counters where counter_key = 'NLD'"))
+          .rows[0].last_value,
+      );
+      assert.equal(
+        counterAfterDup,
+        counterBeforeDup,
+        `rejected ${firstStatus}+${secondStatus} must not consume NLD- code`,
+      );
 
       // Direct INSERT bypassing guarded RPC must also hit partial unique index 23505
       const rDirect = await callAsServiceRole(
@@ -384,12 +404,29 @@ describe("Phase 1 Worker Identity Schema (PG18)", { skip: !HAS_PG18 }, () => {
       assert.equal(rDirect.code, "23505");
     }
 
-    // LEGACY_UNVERIFIED with same CCCD does NOT collide with active index
-    const rLegacy = await callAsServiceRole(
-      setup,
-      `select public.worker_identity_create_profile_guarded('LEGACY_UNVERIFIED', 'Legacy Copy', '002000000001') as data`,
-    );
-    assert.equal(rLegacy.ok, true, `LEGACY_UNVERIFIED should be allowed: ${rLegacy.message}`);
+    // Malformed (national_id_kind, national_id_normalized) pairs & active-status CMND/NULL checks must fail closed (23514)
+    const invalidPairs = [
+      ["LEGACY_UNVERIFIED", null, "002000000091", "NULL kind with non-null number"],
+      ["LEGACY_UNVERIFIED", "CCCD_12", null, "CCCD_12 kind with NULL number"],
+      ["LEGACY_UNVERIFIED", "CMND_9", null, "CMND_9 kind with NULL number"],
+      ["LEGACY_UNVERIFIED", "CCCD_12", "123456789", "CCCD_12 kind with 9 digits"],
+      ["LEGACY_UNVERIFIED", "CCCD_12", "000000000000", "CCCD_12 all zeros"],
+      ["LEGACY_UNVERIFIED", "CMND_9", "001234567890", "CMND_9 kind with 12 digits"],
+      ["LEGACY_UNVERIFIED", "CMND_9", "000000000", "CMND_9 all zeros"],
+      ["VERIFIED", "CMND_9", "123456789", "VERIFIED with CMND_9"],
+      ["PENDING_VERIFICATION", null, null, "PENDING_VERIFICATION with NULL id"],
+    ];
+    for (const [status, kind, nid, label] of invalidPairs) {
+      const badRow = await callAsServiceRole(
+        setup,
+        `insert into public.worker_profiles (
+           worker_code, identity_status, national_id_kind, national_id_normalized, display_name, display_name_norm
+         ) values (public.worker_identity_allocate_worker_code(), $1, $2, $3, 'Bad Pair', 'bad pair')`,
+        [status, kind, nid],
+      );
+      assert.equal(badRow.ok, false, `${label} must fail CHECK constraint`);
+      assert.equal(badRow.code, "23514", `${label} expected SQLSTATE 23514, got ${badRow.code}`);
+    }
   });
 
   it("4. Two parallel pg.Client connections racing with the same CCCD: strictly 1 succeeds, 1 fails cleanly, 0 deadlocks", async () => {
@@ -447,15 +484,17 @@ describe("Phase 1 Worker Identity Schema (PG18)", { skip: !HAS_PG18 }, () => {
       [holdCccd, legacyIds.entryId],
     );
 
-    // Single connection blocked with PT409
-    const singleBlocked = await callAsServiceRole(
-      setup,
-      `select public.worker_identity_create_profile_guarded('VERIFIED', 'Blocked By Hold', $1) as data`,
-      [holdCccd],
-    );
-    assert.equal(singleBlocked.ok, false);
-    assert.equal(singleBlocked.code, "PT409");
-    assert.match(singleBlocked.message, /WORKER_IDENTITY_REVIEW_REQUIRED/);
+    // Single connection blocked with PT409 (both VERIFIED and LEGACY_UNVERIFIED CCCD_12)
+    for (const status of ["VERIFIED", "LEGACY_UNVERIFIED"]) {
+      const singleBlocked = await callAsServiceRole(
+        setup,
+        `select public.worker_identity_create_profile_guarded($1, 'Blocked By Hold', $2, 'CCCD_12') as data`,
+        [status, holdCccd],
+      );
+      assert.equal(singleBlocked.ok, false, `${status} must be blocked by OPEN hold`);
+      assert.equal(singleBlocked.code, "PT409");
+      assert.match(singleBlocked.message, /WORKER_IDENTITY_REVIEW_REQUIRED/);
+    }
 
     // Two concurrent connections both blocked with PT409, zero deadlocks
     const c1 = await connect(port, "hold_race_1");
@@ -497,7 +536,7 @@ describe("Phase 1 Worker Identity Schema (PG18)", { skip: !HAS_PG18 }, () => {
     await setup.query("commit");
     assert.match(created.data.worker_code, /^NLD-[0-9]{7,}$/);
 
-    // Subsequent OPEN hold for an already-active CCCD profile fails closed
+    // Subsequent OPEN hold for an already-existing CCCD_12 profile (VERIFIED or LEGACY_UNVERIFIED) fails closed
     const badHold = await callAsServiceRole(
       setup,
       `insert into public.worker_identity_review_holds (national_id_normalized, hold_status, hold_reason)
@@ -507,6 +546,15 @@ describe("Phase 1 Worker Identity Schema (PG18)", { skip: !HAS_PG18 }, () => {
     assert.equal(badHold.ok, false);
     assert.equal(badHold.code, "PT409");
     assert.match(badHold.message, /WORKER_IDENTITY_PROFILE_ALREADY_EXISTS/);
+
+    const badHoldForLegacy = await callAsServiceRole(
+      setup,
+      `insert into public.worker_identity_review_holds (national_id_normalized, hold_status, hold_reason)
+       values ('002000000007', 'OPEN', 'MANUAL_REVIEW')`,
+    );
+    assert.equal(badHoldForLegacy.ok, false);
+    assert.equal(badHoldForLegacy.code, "PT409");
+    assert.match(badHoldForLegacy.message, /WORKER_IDENTITY_PROFILE_ALREADY_EXISTS/);
   });
 
   it("6. Concurrent worker_identity_allocate_worker_code() across 6 parallel connections produces unique contiguous codes, and worker_code is immutable on UPDATE", async () => {
@@ -912,5 +960,172 @@ describe("Phase 1 Worker Identity Dry-Run (PG18)", { skip: !HAS_PG18 }, () => {
     assert.match(mdOutput, /worker_code_aliases/);
     assert.match(mdOutput, /worker_profile_revisions/);
     assert.match(mdOutput, /worker_identity_review_holds/);
+    assert.equal(report.transactionIsolation, "REPEATABLE READ READ ONLY");
+    assert.ok(Array.isArray(report.baselineComparison.criteriaNotes) && report.baselineComparison.criteriaNotes.length >= 2);
+  });
+
+  it("12. COLLATE \"C\" (UAT-equivalent locale) preserves Vietnamese case-folding & diacritics in normalize_name and read-only role dry-run", async () => {
+    await setup.query(
+      "create database uat_c_locale template template0 encoding 'UTF8' lc_collate 'C' lc_ctype 'C'",
+    );
+
+    const cClient = new Client({
+      host: "127.0.0.1",
+      port,
+      user: "postgres",
+      database: "uat_c_locale",
+      application_name: "uat_c_locale_test",
+    });
+    await cClient.connect();
+    try {
+      await cClient.query(
+        "create role readonly_auditor nologin;" +
+          " create schema auth;" +
+          " create table auth.users (id uuid primary key, email text, raw_user_meta_data jsonb default '{}'::jsonb);" +
+          " create table auth.sessions (id uuid primary key, user_id uuid not null, created_at timestamptz not null default now(), not_after timestamptz);",
+      );
+
+      const uatUrl = `postgres://postgres@127.0.0.1:${port}/uat_c_locale`;
+      await runMigrationApply({
+        directory: MIGRATION_DIR,
+        loadConfig: async () => ({ databaseUrl: uatUrl, projectRef: "uatclocale", usesPooler: false }),
+        createClient: (url) => new Client({ connectionString: url }),
+        log: () => {},
+      });
+
+      const { rows: [colMeta] } = await cClient.query(
+        "select datcollate, datctype from pg_database where datname = current_database()",
+      );
+      assert.equal(colMeta.datcollate, "C");
+      assert.equal(colMeta.datctype, "C");
+
+      // Explicit COLLATE "C" and full Vietnamese uppercase diacritic table must fold identically
+      const fullUpper = "ÀÁẢÃẠĂẰẮẲẴẶÂẦẤẨẪẬĐÈÉẺẼẸÊỀẾỂỄỆÌÍỈĨỊÒÓỎÕỌÔỒỐỔỖỘƠỜỚỞỠỢÙÚỦŨỤƯỪỨỬỮỰỲÝỶỸỴ";
+      const fullLower = "àáảãạăằắẳẵặâầấẩẫậđèéẻẽẹêềếểễệìíỉĩịòóỏõọôồốổỗộơờớởỡợùúủũụưừứửữựỳýỷỹỵ";
+      const nfdUpper = "NGUYE\u0302\u0303N VA\u0306N A\u0301NH";
+      const { rows: [normRow] } = await cClient.query(
+        `select
+           public.worker_identity_normalize_name($1::text collate "C") as nfc_upper,
+           public.worker_identity_normalize_name($2::text collate "C") as nfc_mixed,
+           public.worker_identity_normalize_name($3::text collate "C") as nfd_upper,
+           public.worker_identity_normalize_name('  nguyễn   văn  ánh  '::text collate "C") as spaced_lower,
+           public.worker_identity_normalize_name($4::text collate "C") as full_vi_upper,
+           public.worker_identity_normalize_name('Nguyễn Văn An'::text collate "C") as an_name,
+           public.worker_identity_normalize_name('Nguyễn Văn Ân'::text collate "C") as an_hat_name,
+           public.worker_identity_normalize_name('Đỗ Thị Mai'::text collate "C") as d_stroke_name,
+           public.worker_identity_normalize_name('Dỗ Thị Mai'::text collate "C") as d_plain_name`,
+        ["NGUYỄN VĂN ÁNH", "Nguyễn Văn Ánh", nfdUpper, fullUpper],
+      );
+      assert.equal(normRow.nfc_upper, "nguyễn văn ánh");
+      assert.equal(normRow.nfc_mixed, "nguyễn văn ánh");
+      assert.equal(normRow.nfd_upper, "nguyễn văn ánh");
+      assert.equal(normRow.spaced_lower, "nguyễn văn ánh");
+      assert.equal(normRow.full_vi_upper, fullLower);
+      assert.notEqual(normRow.an_name, normRow.an_hat_name);
+      assert.notEqual(normRow.d_stroke_name, normRow.d_plain_name);
+
+      // Seed direct_entries into uat_c_locale with uppercase/lowercase Vietnamese cluster & diacritic-only mismatch
+      const authId = "b1c20000-0000-4000-8000-dead00000001";
+      const appId = "b1c20000-0000-4000-8000-dead00000002";
+      const recId = "b1c20000-0000-4000-8000-dead00000003";
+      const teamId = "b1c20000-0000-4000-8000-dead00000009";
+      const subId = "b1c20000-0000-4000-8000-dead00000004";
+      const cand1 = "b1c20000-0000-4000-8000-dead00000005";
+      const cand2 = "b1c20000-0000-4000-8000-dead00000006";
+      const cand3 = "b1c20000-0000-4000-8000-dead00000007";
+      const cand4 = "b1c20000-0000-4000-8000-dead00000008";
+
+      await cClient.query("begin");
+      await cClient.query("insert into auth.users (id, email) values ($1::uuid, 'uat@c.vn')", [authId]);
+      await cClient.query(
+        `insert into public.direct_entry_app_users (app_user_id, auth_subject, display_name, enabled, authz_managed, version)
+         values ($1::uuid, $2::uuid, 'UAT C Op', true, true, 1)`,
+        [appId, authId],
+      );
+      await cClient.query(
+        `insert into public.recruiters (recruiter_id, display_name, active, version)
+         values ($1::uuid, 'UAT C Recruiter', true, 1)`,
+        [recId],
+      );
+      await cClient.query(
+        `insert into public.teams (team_id, code, display_name, active, version)
+         values ($1::uuid, 'TEAM_CLOCALE', 'Team C Locale', true, 1)`,
+        [teamId],
+      );
+      await cClient.query(
+        `insert into public.recruiter_provider_memberships (recruiter_id, provider_type, valid_from)
+         values ($1::uuid, 'hrp', '2026-01-01')`,
+        [recId],
+      );
+      await cClient.query(
+        `insert into public.recruiter_team_memberships (recruiter_id, team_id, valid_from)
+         values ($1::uuid, $2::uuid, '2026-01-01')`,
+        [recId, teamId],
+      );
+      await cClient.query(
+        `insert into public.direct_entry_projects (project_id, display_name, active, version)
+         values ('prj_c1', 'Project C1', true, 1), ('prj_c2', 'Project C2', true, 1)`,
+      );
+      await cClient.query(
+        `insert into public.direct_entry_submissions (submission_id, created_by_user_id, state, submitted_at)
+         values ($1::uuid, $2::uuid, 'SUBMITTED', '2026-03-01T00:00:00Z')`,
+        [subId, appId],
+      );
+      for (const cid of [cand1, cand2, cand3, cand4]) {
+        await cClient.query(`insert into public.direct_entry_candidates (candidate_id) values ($1::uuid)`, [cid]);
+      }
+
+      const seedRows = [
+        [cand1, "hrp-2026-880001", "prj_c1", "2026-03-01", "005095000001", "NGUYỄN VĂN ÁNH", "1995-04-12"],
+        [cand2, "hrp-2026-880002", "prj_c2", "2026-06-01", "005095000001", "nguyễn văn ánh", "1995-04-12"],
+        [cand3, "hrp-2026-880003", "prj_c1", "2026-03-02", "005095000002", "Nguyễn Văn An", "1995-04-12"],
+        [cand4, "hrp-2026-880004", "prj_c2", "2026-06-02", "005095000002", "Nguyễn Văn Ân", "1995-04-12"],
+      ];
+      for (const [cid, code, prj, fwd, cccd, name, dob] of seedRows) {
+        await cClient.query(
+          `insert into public.direct_entries (
+             submission_id, candidate_id, employee_code, project_id, first_work_date,
+             recruiter_id, team_id, provider_type, labor_type, version, created_by_user_id, worker_details
+           ) values (
+             $1::uuid, $2::uuid, $3, $4, $5::date, $6::uuid, $7::uuid, 'hrp', 'TEMPORARY', 1, $8::uuid,
+             jsonb_build_object(
+               'display_name', $9::text,
+               'national_id', jsonb_build_object('state', 'provided', 'value', $10::text),
+               'date_of_birth', jsonb_build_object('state', 'provided', 'value', $11::text),
+               'address', jsonb_build_object('state', 'provided', 'value', 'Hà Nội'),
+               'phone', jsonb_build_object('state', 'provided', 'value', '0900000009')
+             )
+           )`,
+          [subId, cid, code, prj, fwd, recId, teamId, appId, name, cccd, dob],
+        );
+      }
+      await cClient.query("commit");
+
+      // Grant ONLY table SELECT to restricted read-only role (NO service_role function EXECUTE)
+      await cClient.query(
+        "grant usage on schema public to readonly_auditor;" +
+          " grant select on all tables in schema public to readonly_auditor;" +
+          " set role readonly_auditor;",
+      );
+
+      // Without BYPASSRLS, dry-run must fail closed instead of silently returning 0 rows
+      await assert.rejects(
+        () => runWorkerIdentityDryRun(cClient, { sourceMode: "database" }),
+        /DRY_RUN_RLS_ACTIVE/,
+      );
+
+      await cClient.query("reset role");
+      await cClient.query("alter role readonly_auditor bypassrls; set role readonly_auditor;");
+
+      const cReport = await runWorkerIdentityDryRun(cClient, { sourceMode: "database" });
+      await cClient.query("reset role");
+
+      assert.equal(cReport.transactionIsolation, "REPEATABLE READ READ ONLY");
+      assert.equal(cReport.summary.activeBuckets.PROVISIONAL_CLUSTER_CLEAN, 2, "NGUYỄN VĂN ÁNH == nguyễn văn ánh on COLLATE C");
+      assert.equal(cReport.summary.activeBuckets.REVIEW_IDENTITY_CONFLICT, 2, "Nguyễn Văn An <> Nguyễn Văn Ân on COLLATE C");
+    } finally {
+      await cClient.end().catch(() => {});
+      await setup.query("drop database if exists uat_c_locale").catch(() => {});
+    }
   });
 });

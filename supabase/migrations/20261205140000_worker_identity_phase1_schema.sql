@@ -57,13 +57,15 @@ language sql
 immutable
 set search_path = pg_catalog
 as $$
+  -- Force ICU case-folding so UAT databases with LC_COLLATE = 'C' fold Vietnamese
+  -- uppercase characters identically while preserving diacritics.
   select pg_catalog.lower(
     pg_catalog.regexp_replace(
       pg_catalog.btrim(normalize(p_raw, NFC)),
       '\s+',
       ' ',
       'g'
-    )
+    ) collate "und-x-icu"
   );
 $$;
 
@@ -110,28 +112,38 @@ create table public.worker_profiles (
   constraint worker_profiles_national_id_format_check check (
     (national_id_kind is null and national_id_normalized is null)
     or (
-      national_id_kind = 'CCCD_12'
+      national_id_kind is not null
       and national_id_normalized is not null
-      and national_id_normalized ~ '^[0-9]{12}$'
-      and national_id_normalized <> '000000000000'
-    )
-    or (
-      national_id_kind = 'CMND_9'
-      and national_id_normalized is not null
-      and national_id_normalized ~ '^[0-9]{9}$'
+      and (
+        (
+          national_id_kind = 'CCCD_12'
+          and national_id_normalized ~ '^[0-9]{12}$'
+          and national_id_normalized <> '000000000000'
+        )
+        or (
+          national_id_kind = 'CMND_9'
+          and national_id_normalized ~ '^[0-9]{9}$'
+          and national_id_normalized <> '000000000'
+        )
+      )
     )
   ),
   constraint worker_profiles_active_status_cccd_check check (
     identity_status not in ('VERIFIED', 'PENDING_VERIFICATION')
-    or (national_id_kind = 'CCCD_12' and national_id_normalized is not null)
+    or (
+      national_id_kind is not null
+      and national_id_normalized is not null
+      and national_id_kind = 'CCCD_12'
+    )
   )
 );
 
+-- Enforce one unmerged root profile per 12-digit CCCD regardless of identity_status
+-- (covers VERIFIED, PENDING_VERIFICATION, and LEGACY_UNVERIFIED alike).
 create unique index worker_profiles_active_cccd12_uidx
   on public.worker_profiles (national_id_normalized)
   where national_id_normalized is not null
     and national_id_kind = 'CCCD_12'
-    and identity_status in ('VERIFIED', 'PENDING_VERIFICATION')
     and merged_into_worker_id is null;
 
 create index worker_profiles_merged_into_idx
@@ -211,7 +223,6 @@ begin
 
   if new.national_id_kind = 'CCCD_12'
      and new.national_id_normalized is not null
-     and new.identity_status in ('VERIFIED', 'PENDING_VERIFICATION')
      and new.merged_into_worker_id is null then
     perform pg_catalog.pg_advisory_xact_lock(
       public.worker_identity_cccd_lock_key(new.national_id_normalized)
@@ -256,7 +267,6 @@ begin
         from public.worker_profiles wp
        where wp.national_id_normalized = new.national_id_normalized
          and wp.national_id_kind = 'CCCD_12'
-         and wp.identity_status in ('VERIFIED', 'PENDING_VERIFICATION')
          and wp.merged_into_worker_id is null
     ) then
       raise exception 'WORKER_IDENTITY_PROFILE_ALREADY_EXISTS' using errcode = 'PT409';
@@ -631,7 +641,7 @@ begin
     else
       v_stripped_nid := pg_catalog.regexp_replace(p_national_id, '[\s.-]+', '', 'g');
       if p_national_id_kind = 'CMND_9' then
-        if v_stripped_nid !~ '^[0-9]{9}$' then
+        if v_stripped_nid !~ '^[0-9]{9}$' or v_stripped_nid = '000000000' then
           raise exception 'WORKER_CMND_9_INVALID' using errcode = '22023';
         end if;
         v_nid_kind := 'CMND_9';
@@ -646,7 +656,7 @@ begin
         v_nid_norm := public.worker_identity_normalize_cccd_12(p_national_id);
         if v_nid_norm is not null then
           v_nid_kind := 'CCCD_12';
-        elsif v_stripped_nid ~ '^[0-9]{9}$' then
+        elsif v_stripped_nid ~ '^[0-9]{9}$' and v_stripped_nid <> '000000000' then
           v_nid_kind := 'CMND_9';
           v_nid_norm := v_stripped_nid;
         else
@@ -673,15 +683,13 @@ begin
       raise exception 'WORKER_IDENTITY_REVIEW_REQUIRED' using errcode = 'PT409';
     end if;
 
-    if p_identity_status in ('VERIFIED', 'PENDING_VERIFICATION')
-       and exists (
-         select 1
-           from public.worker_profiles wp
-          where wp.national_id_normalized = v_nid_norm
-            and wp.national_id_kind = 'CCCD_12'
-            and wp.identity_status in ('VERIFIED', 'PENDING_VERIFICATION')
-            and wp.merged_into_worker_id is null
-       ) then
+    if exists (
+      select 1
+        from public.worker_profiles wp
+       where wp.national_id_normalized = v_nid_norm
+         and wp.national_id_kind = 'CCCD_12'
+         and wp.merged_into_worker_id is null
+    ) then
       raise exception 'WORKER_IDENTITY_DUPLICATE_CCCD' using errcode = '23505';
     end if;
   end if;

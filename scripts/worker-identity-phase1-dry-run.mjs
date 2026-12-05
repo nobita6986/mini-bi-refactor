@@ -3,8 +3,8 @@
  * Phase 1 Worker Identity — Read-Only Dry-Run & Baseline Reconciliation CLI.
  *
  * Inspects `public.direct_entries` and linked identity/operational tables inside a
- * strict `BEGIN TRANSACTION READ ONLY` transaction without consuming `NLD-` codes,
- * mutating `worker_code_counters`, or writing `worker_profiles`.
+ * strict `BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY` transaction without
+ * consuming `NLD-` codes, mutating `worker_code_counters`, or writing `worker_profiles`.
  *
  * Usage:
  *   node scripts/worker-identity-phase1-dry-run.mjs --fixture [--json | --markdown] [--out <file>]
@@ -115,7 +115,40 @@ async function checkOptionalTables(client) {
       to_regclass('public.worker_code_counters') is not null as has_worker_counters,
       to_regclass('public.worker_identity_review_holds') is not null as has_review_holds,
       to_regclass('public.worker_code_aliases') is not null as has_code_aliases,
-      to_regclass('public.worker_profile_revisions') is not null as has_profile_revisions
+      to_regclass('public.worker_profile_revisions') is not null as has_profile_revisions,
+      pg_catalog.row_security_active('public.direct_entries') as direct_entries_rls_active,
+      pg_catalog.row_security_active('public.direct_entry_submissions') as submissions_rls_active,
+      exists (
+        select 1
+        from information_schema.columns
+        where table_schema = 'public'
+          and table_name = 'direct_entries'
+          and column_name = 'worker_id'
+      ) as has_entry_worker_id_col,
+      coalesce(
+        (
+          select pg_catalog.has_function_privilege(p.oid, 'EXECUTE')
+          from pg_catalog.pg_proc p
+          join pg_catalog.pg_namespace n on n.oid = p.pronamespace
+          where n.nspname = 'public'
+            and p.proname = 'worker_identity_normalize_cccd_12'
+            and pg_catalog.pg_get_function_identity_arguments(p.oid) = 'p_raw text'
+          limit 1
+        ),
+        false
+      ) as can_exec_normalize_cccd12,
+      coalesce(
+        (
+          select pg_catalog.has_function_privilege(p.oid, 'EXECUTE')
+          from pg_catalog.pg_proc p
+          join pg_catalog.pg_namespace n on n.oid = p.pronamespace
+          where n.nspname = 'public'
+            and p.proname = 'worker_identity_normalize_name'
+            and pg_catalog.pg_get_function_identity_arguments(p.oid) = 'p_raw text'
+          limit 1
+        ),
+        false
+      ) as can_exec_normalize_name
   `);
   return rows[0];
 }
@@ -172,6 +205,37 @@ async function fetchMaskedEntrySignals(client, tables) {
        ) as has_attendance_events`
     : `false as has_attendance_events`;
 
+  const workerIdExpr = tables.has_entry_worker_id_col
+    ? `e.worker_id::text as existing_worker_id`
+    : `null::text as existing_worker_id`;
+
+  const rawNidExpr = `case
+          when e.worker_details->'national_id'->>'state' = 'provided'
+            then e.worker_details->'national_id'->>'value'
+          else null
+        end`;
+
+  const cccd12Expr = tables.can_exec_normalize_cccd12
+    ? `public.worker_identity_normalize_cccd_12(${rawNidExpr})`
+    : `case
+          when (${rawNidExpr}) is null then null
+          when pg_catalog.regexp_replace((${rawNidExpr}), '[\\s.-]+', '', 'g') ~ '^[0-9]{12}$'
+            and pg_catalog.regexp_replace((${rawNidExpr}), '[\\s.-]+', '', 'g') <> '000000000000'
+            then pg_catalog.regexp_replace((${rawNidExpr}), '[\\s.-]+', '', 'g')
+          else null
+        end`;
+
+  const nameNormExpr = tables.can_exec_normalize_name
+    ? `public.worker_identity_normalize_name(coalesce(e.worker_details->>'display_name', ''))`
+    : `pg_catalog.lower(
+          pg_catalog.regexp_replace(
+            pg_catalog.btrim(normalize(coalesce(e.worker_details->>'display_name', ''), NFC)),
+            '\\s+',
+            ' ',
+            'g'
+          ) collate "und-x-icu"
+        )`;
+
   const sql = `
     with base as (
       select
@@ -179,7 +243,7 @@ async function fetchMaskedEntrySignals(client, tables) {
         e.employee_code,
         e.project_id,
         to_char(e.first_work_date, 'YYYY-MM-DD') as first_work_date,
-        e.worker_id::text as existing_worker_id,
+        ${workerIdExpr},
         s.state as submission_state,
         (s.state = 'DELETED' or e.deleted_at is not null or e.voided_at is not null) as is_deleted_or_voided,
         coalesce(st.status, 'UNKNOWN') as employment_status,
@@ -188,19 +252,10 @@ async function fetchMaskedEntrySignals(client, tables) {
             then nullif(pg_catalog.btrim(coalesce(e.worker_details->'national_id'->>'value', '')), '')
           else null
         end as raw_nid,
-        public.worker_identity_normalize_cccd_12(
-          case
-            when e.worker_details->'national_id'->>'state' = 'provided'
-              then e.worker_details->'national_id'->>'value'
-            else null
-          end
-        ) as cccd_12,
+        ${cccd12Expr} as cccd_12,
         pg_catalog.encode(
           pg_catalog.sha256(
-            pg_catalog.convert_to(
-              coalesce(public.worker_identity_normalize_name(coalesce(e.worker_details->>'display_name', '')), ''),
-              'UTF8'
-            )
+            pg_catalog.convert_to(coalesce(${nameNormExpr}, ''), 'UTF8')
           ),
           'hex'
         ) as name_norm_hash,
@@ -227,7 +282,10 @@ async function fetchMaskedEntrySignals(client, tables) {
             from public.direct_entry_employment_status_events repl
             where repl.supersedes_event_id = ev.event_id
           )
-        order by ev.version desc
+        order by
+          (ev.effective_date <= (pg_catalog.now() at time zone 'Asia/Ho_Chi_Minh')::date) desc,
+          ev.effective_date desc,
+          ev.version desc
         limit 1
       ) st on true
       ${qrJoin}
@@ -313,11 +371,17 @@ async function fetchDownstreamMetrics(client, tables) {
 
   const directEntries = await safeCount(
     true,
-    `select
-       count(*)::int as total_rows,
-       count(*) filter (where worker_id is null)::int as unmapped_rows,
-       count(*) filter (where worker_id is not null)::int as mapped_rows
-     from public.direct_entries`,
+    tables.has_entry_worker_id_col
+      ? `select
+           count(*)::int as total_rows,
+           count(*) filter (where worker_id is null)::int as unmapped_rows,
+           count(*) filter (where worker_id is not null)::int as mapped_rows
+         from public.direct_entries`
+      : `select
+           count(*)::int as total_rows,
+           count(*)::int as unmapped_rows,
+           0::int as mapped_rows
+         from public.direct_entries`,
   );
   const workerAccounts = await safeCount(
     tables.has_worker_accounts,
@@ -533,6 +597,8 @@ function classifyEntries(rows) {
     cleanScreenedClusters: 0,
     cleanWithDobClusters: 0,
     reviewMissingDobClusters: 0,
+    reviewPartialMissingDobClusters: 0,
+    reviewAllMissingDobClusters: 0,
     reviewIdentityConflictClusters: 0,
   };
 
@@ -656,6 +722,11 @@ function classifyEntries(rows) {
       approvalStatus = "HOLD_MISSING_DOB";
       holdReason = "LEGACY_MISSING_DOB";
       clusterMetrics.reviewMissingDobClusters += 1;
+      if (nonNullDobs.size === 0) {
+        clusterMetrics.reviewAllMissingDobClusters += 1;
+      } else {
+        clusterMetrics.reviewPartialMissingDobClusters += 1;
+      }
       clusterMetrics.cleanScreenedClusters += 1;
     } else {
       bucket = "PROVISIONAL_CLUSTER_CLEAN";
@@ -891,12 +962,19 @@ function buildBaselineComparison(summary, sourceMode) {
       ? "Running against isolated `--fixture` synthetic PG18 dataset; counts are deterministic test-coverage fixtures and intentionally differ from T0's 05/12/2026 live UAT baseline."
       : "Running against live/target PostgreSQL snapshot; non-zero deltas vs T0's 05/12/2026 UAT baseline reflect entries, voids, or corrections occurring after baseline capture.";
 
+  const criteriaNotes = [
+    "Name comparison uses worker_identity_normalize_name (Unicode NFC, whitespace-collapsed, lower-cased with COLLATE \"und-x-icu\", preserving Vietnamese diacritics) across all database collations including COLLATE \"C\".",
+    "Dry-run partitions all multi-episode CCCD-12 clusters exhaustively into conflict (name or distinct DOB mismatch), missing DOB (partial or total), and clean-with-DOB; T0's 05/12/2026 baseline reported 271 conflicts + 188 initial-screened (of which 37 partial missing DOB) + 34 uncategorized clusters out of 493.",
+    "Phase 2 precondition: before enabling new profile creation, worker_identity_review_holds must be seeded from approved dry-run holds OR Phase 2 lookup/save must also scan unreconciled direct_entries clusters.",
+  ];
+
   return {
     baselineCapturedAt: b.capturedAt,
     sourceMode,
     baseline: baselineFlat,
     current,
     delta,
+    criteriaNotes,
     note,
   };
 }
@@ -924,7 +1002,7 @@ export async function runWorkerIdentityDryRun(client, options = {}) {
   const sourceMode = options.sourceMode ?? "database";
   const generatedAt = new Date().toISOString();
 
-  await client.query("BEGIN TRANSACTION READ ONLY");
+  await client.query("BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY");
   await client.query("SET LOCAL default_transaction_read_only = on");
   await client.query("SET LOCAL statement_timeout = '30s'");
 
@@ -933,6 +1011,11 @@ export async function runWorkerIdentityDryRun(client, options = {}) {
   let downstreamMetrics;
   try {
     tables = await checkOptionalTables(client);
+    if (tables.direct_entries_rls_active || tables.submissions_rls_active) {
+      throw new Error(
+        "DRY_RUN_RLS_ACTIVE: current PostgreSQL role does not bypass RLS on direct_entries/direct_entry_submissions. Run with a read-only role that has BYPASSRLS so inventory counts are not silently filtered to 0.",
+      );
+    }
     rows = await fetchMaskedEntrySignals(client, tables);
     downstreamMetrics = await fetchDownstreamMetrics(client, tables);
     await client.query("COMMIT");
@@ -947,6 +1030,7 @@ export async function runWorkerIdentityDryRun(client, options = {}) {
   return {
     schemaVersion: "worker-identity-phase1-dry-run/1.0",
     readOnlyVerified: true,
+    transactionIsolation: "REPEATABLE READ READ ONLY",
     sourceMode,
     generatedAt,
     notes: {
@@ -975,7 +1059,7 @@ export function renderDryRunMarkdown(report) {
     "",
     `- **Source Mode**: \`${report.sourceMode}\``,
     `- **Generated At**: \`${report.generatedAt}\``,
-    `- **Read-Only Transaction**: \`${report.readOnlyVerified}\` (\`BEGIN TRANSACTION READ ONLY\`, zero mutations, \`NLD-\` counter untouched: \`${downstreamMetrics.phase1TablesBeforeApply.workerCodeCounterLastValue}\`, \`worker_profiles\`: \`${downstreamMetrics.phase1TablesBeforeApply.workerProfilesCount}\`)`,
+    `- **Read-Only Snapshot**: \`${report.readOnlyVerified}\` (\`${report.transactionIsolation}\`, zero mutations, \`NLD-\` counter untouched: \`${downstreamMetrics.phase1TablesBeforeApply.workerCodeCounterLastValue}\`, \`worker_profiles\`: \`${downstreamMetrics.phase1TablesBeforeApply.workerProfilesCount}\`)`,
     "",
     "> **Important**: " + report.notes.cleanClusterVerificationCaveat,
     "",
@@ -1011,6 +1095,7 @@ export function renderDryRunMarkdown(report) {
     "## 2. Side-by-Side vs T0 05/12/2026 UAT Baseline",
     "",
     `> ${cmp.note}`,
+    ...(cmp.criteriaNotes ?? []).map((n) => `> - ${n}`),
     "",
     "| Metric | T0 Baseline (05/12/2026) | Current Run | Delta |",
     "| --- | ---: | ---: | ---: |",
