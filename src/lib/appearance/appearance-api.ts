@@ -20,6 +20,7 @@ import {
   isCanonicalThemeId,
   isPlainRecord,
   isValidSkinId,
+  readBrandingHistoryCursor,
   validateBrandingMutationBody,
   validatePositiveVersion,
   validateSaveThemeSettingsBody,
@@ -74,6 +75,12 @@ function appearanceError(
   currentVersion?: number,
 ): Response {
   const status = appearanceHttpStatusForError(code);
+  if (code === "BRANDING_REVISION_ACTIVE") {
+    return noStoreJson(
+      { ok: false, code, message: "Không thể xóa phiên bản đang áp dụng." },
+      status,
+    );
+  }
   if (currentVersion !== undefined) {
     return noStoreJson({ ok: false, code, current_version: currentVersion }, status);
   }
@@ -255,8 +262,15 @@ export async function handleGetAdminAppearance(
   );
   if (!adminOutcome.ok) return adminOutcome.response;
 
+  let beforeRevisionNumber: number | undefined;
+  try {
+    beforeRevisionNumber = readBrandingHistoryCursor(request);
+  } catch {
+    return appearanceError("APPEARANCE_VALIDATION_ERROR");
+  }
   const result = await dependencies.repository.getAdminSettings(
     adminOutcome.actor.app_user_id,
+    beforeRevisionNumber,
   );
   if (!result.ok) {
     return appearanceError(result.code, result.current_version);
@@ -455,7 +469,9 @@ export async function handleMutateAdminBranding(
             logoAssetId: parsed.logo_asset_id,
             faviconAssetId: parsed.favicon_asset_id,
           })
-        : await dependencies.repository.restoreBrandingRevision({
+        : await dependencies.repository[
+            parsed.action === "restore" ? "restoreBrandingRevision" : "deleteBrandingRevision"
+          ]({
             actorUserId: adminOutcome.actor.app_user_id,
             expectedVersion: parsed.expected_version,
             targetRevisionId: parsed.target_revision_id,

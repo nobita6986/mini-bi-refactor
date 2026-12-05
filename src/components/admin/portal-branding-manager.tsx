@@ -18,6 +18,11 @@ import {
   Upload,
 } from "lucide-react";
 
+import { BrandingRevisionDeleteButton } from "@/components/admin/branding-revision-delete-button";
+import {
+  BrandingRevisionHistoryMore,
+  useBrandingRevisionHistory,
+} from "@/components/admin/branding-revision-history";
 import { PortalBrandLogo } from "@/components/portal/portal-brand-logo";
 import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -38,6 +43,7 @@ import {
   PORTAL_SLOGAN_MAX_LENGTH,
   resolvePortalLoginDocumentTitle,
   type AdminPortalBrandingSettingsPayload,
+  type PortalBrandingMutationBody,
   type PortalBrandingRevisionSummary,
   type PublicPortalBranding,
 } from "@/lib/portal/portal-branding-contract";
@@ -518,24 +524,32 @@ function PortalLivePreviewPanel({
 function PortalRevisionHistoryList({
   revisions,
   restoringRevisionId,
+  deletingRevisionId,
+  historyHeadingId,
+  history,
   disabled,
   onRestore,
+  onDelete,
 }: {
   revisions: PortalBrandingRevisionSummary[];
   restoringRevisionId: string | null;
+  deletingRevisionId: string | null;
+  historyHeadingId: string;
+  history: ReturnType<typeof useBrandingRevisionHistory<PortalBrandingRevisionSummary>>;
   disabled: boolean;
   onRestore: (revisionId: string, revisionNumber: number) => void;
+  onDelete: (revisionId: string, revisionNumber: number) => void;
 }) {
   return (
     <div className="space-y-3 border-t border-border/70 pt-4">
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <History className="h-4 w-4 text-primary" aria-hidden="true" />
-          <h3 className="text-sm font-semibold text-[var(--navy)]">
+          <h3 id={historyHeadingId} tabIndex={-1} className="text-sm font-semibold text-[var(--navy)]">
             Lịch sử phiên bản
           </h3>
         </div>
-        <span className="text-xs text-muted">{revisions.length} phiên bản gần nhất</span>
+        <span className="text-xs text-muted">{revisions.length} phiên bản</span>
       </div>
 
       {revisions.length === 0 ? (
@@ -594,23 +608,33 @@ function PortalRevisionHistoryList({
                 </div>
 
                 {!rev.isActive ? (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    className="min-h-11 shrink-0"
-                    loading={isRestoringThis}
-                    disabled={disabled}
-                    onClick={() => onRestore(rev.revisionId, rev.revisionNumber)}
-                  >
-                    <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-                    {isRestoringThis ? "Đang khôi phục..." : "Khôi phục bản này"}
-                  </Button>
+                  <div className="flex shrink-0 flex-wrap gap-2">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      className="min-h-11 shrink-0"
+                      loading={isRestoringThis}
+                      disabled={disabled}
+                      onClick={() => onRestore(rev.revisionId, rev.revisionNumber)}
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                      {isRestoringThis ? "Đang khôi phục..." : "Khôi phục bản này"}
+                    </Button>
+                    <BrandingRevisionDeleteButton
+                      revision={rev}
+                      disabled={disabled}
+                      loading={deletingRevisionId === rev.revisionId}
+                      historyHeadingId={historyHeadingId}
+                      onDelete={() => onDelete(rev.revisionId, rev.revisionNumber)}
+                    />
+                  </div>
                 ) : null}
               </li>
             );
           })}
         </ul>
       )}
+      <BrandingRevisionHistoryMore history={history} disabled={disabled} />
     </div>
   );
 }
@@ -629,6 +653,12 @@ export function PortalBrandingManager() {
 
   const [loadState, setLoadState] = useState<LoadState>({ kind: "loading" });
   const [reloadToken, setReloadToken] = useState(0);
+  const savedSettings = loadState.kind === "ready" ? loadState.data : undefined;
+  const history = useBrandingRevisionHistory(
+    "/api/admin/settings/portal-branding",
+    savedSettings?.active.version,
+    savedSettings?.revisions,
+  );
 
   // Independent draft state for Public Jobs Portal (never touches BI Appearance preview)
   const [draftBrandName, setDraftBrandName] = useState(DEFAULT_PORTAL_BRAND_NAME);
@@ -641,6 +671,8 @@ export function PortalBrandingManager() {
   const [uploadingLogo, setUploadingLogo] = useState(false);
   const [saving, setSaving] = useState(false);
   const [restoringRevisionId, setRestoringRevisionId] = useState<string | null>(null);
+  const [deletingRevisionId, setDeletingRevisionId] = useState<string | null>(null);
+  const historyHeadingId = useId();
   const [reloadingLatest, setReloadingLatest] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [conflict, setConflict] = useState<ConflictState | null>(null);
@@ -814,20 +846,7 @@ export function PortalBrandingManager() {
 
   const submitMutation = useCallback(
     async (
-      bodyPayload:
-        | {
-            action: "apply";
-            expected_version: number;
-            brand_name: string;
-            app_title: string;
-            slogan: string;
-            logo_asset_id: string | null;
-          }
-        | {
-            action: "restore";
-            expected_version: number;
-            target_revision_id: string;
-          },
+      bodyPayload: PortalBrandingMutationBody,
       successMessage: string,
     ) => {
       const res = await fetch("/api/admin/settings/portal-branding", {
@@ -838,7 +857,7 @@ export function PortalBrandingManager() {
       });
       const json = (await res.json().catch(() => null)) as ApiEnvelope<AdminPortalBrandingSettingsPayload> | null;
 
-      if (res.status === 409) {
+      if (res.status === 409 && json?.code !== "PORTAL_BRANDING_REVISION_ACTIVE") {
         // Preserve current unsaved draft values while surfacing latest server version
         setConflict({
           message: resolveErrorMessage(
@@ -859,9 +878,9 @@ export function PortalBrandingManager() {
       }
 
       const updated = json.data;
-      syncDraftFromPayload(updated);
+      if (bodyPayload.action !== "delete") syncDraftFromPayload(updated);
       setLoadState({ kind: "ready", data: updated });
-      router.refresh();
+      if (bodyPayload.action !== "delete") router.refresh();
       notify.success({ title: successMessage });
     },
     [notify, router, syncDraftFromPayload],
@@ -916,24 +935,54 @@ export function PortalBrandingManager() {
   ]);
 
   const handleRestoreRevision = useCallback(
-    async (revisionId: string, successTitle: string) => {
+    async (revisionId: string | null, successTitle: string) => {
       if (loadState.kind !== "ready") return;
       setFormError(null);
       setConflict(null);
-      setRestoringRevisionId(revisionId);
+      setRestoringRevisionId(revisionId ?? "default");
+      const expected_version = loadState.data.active.version;
       try {
         await submitMutation(
-          {
-            action: "restore",
-            expected_version: loadState.data.active.version,
-            target_revision_id: revisionId,
-          },
+          revisionId === null
+            ? {
+                action: "apply",
+                expected_version,
+                brand_name: DEFAULT_PORTAL_BRAND_NAME,
+                app_title: DEFAULT_PORTAL_APP_TITLE,
+                slogan: DEFAULT_PORTAL_SLOGAN,
+                logo_asset_id: null,
+              }
+            : { action: "restore", expected_version, target_revision_id: revisionId },
           successTitle,
         );
       } catch {
         setFormError("Không thể kết nối máy chủ khi khôi phục phiên bản.");
       } finally {
         setRestoringRevisionId(null);
+      }
+    },
+    [loadState, submitMutation],
+  );
+
+  const handleDeleteRevision = useCallback(
+    async (revisionId: string, revisionNumber: number) => {
+      if (loadState.kind !== "ready" || loadState.data.active.revisionId === revisionId) return;
+      setFormError(null);
+      setConflict(null);
+      setDeletingRevisionId(revisionId);
+      try {
+        await submitMutation(
+          {
+            action: "delete",
+            expected_version: loadState.data.active.version,
+            target_revision_id: revisionId,
+          },
+          `Đã xóa phiên bản #${revisionNumber}`,
+        );
+      } catch {
+        setFormError("Không thể kết nối máy chủ khi xóa phiên bản.");
+      } finally {
+        setDeletingRevisionId(null);
       }
     },
     [loadState, submitMutation],
@@ -1013,33 +1062,13 @@ export function PortalBrandingManager() {
     );
   }
 
-  const { active, defaultRevisionId, revisions } = loadState.data;
+  const { active, defaultRevisionId } = loadState.data;
   const isBusy =
-    uploadingLogo || saving || restoringRevisionId !== null || reloadingLatest;
+    uploadingLogo || saving || restoringRevisionId !== null || deletingRevisionId !== null || reloadingLatest;
 
   return (
     <PageShell dataTestId="portal-branding-workspace">
-      <PageHeader
-        eyebrow="Quản trị · Cài đặt"
-        title="Thương hiệu cổng Việc làm"
-        badge={
-          <Badge tone="primary" dot>
-            Phiên bản v{active.version} · Bản #{active.revisionNumber}
-          </Badge>
-        }
-        description="Tùy biến logo, tên hiển thị, tiêu đề tab và slogan riêng cho Cổng Việc làm công khai và màn Đăng nhập Việc làm."
-        actions={
-          <Button
-            type="button"
-            variant="secondary"
-            disabled={isBusy}
-            onClick={handleReload}
-          >
-            <RefreshCw className="h-4 w-4" aria-hidden="true" />
-            Tải lại
-          </Button>
-        }
-      />
+      <h1 className="sr-only">Thương hiệu cổng Việc làm</h1>
 
       <div className="grid grid-cols-1 items-start gap-5 xl:grid-cols-12">
         {/* Form & Revision History */}
@@ -1048,9 +1077,10 @@ export function PortalBrandingManager() {
             title="Nhận diện cổng Việc làm công khai"
             description="Hoàn toàn độc lập với Giao diện & thương hiệu (Web BI). Thay đổi chỉ có hiệu lực công khai sau khi nhấn Áp dụng."
             action={
-              <Badge tone={active.isDefault ? "neutral" : "info"}>
-                {active.isDefault ? "Đang dùng mặc định" : "Đã tùy chỉnh"}
-              </Badge>
+              <Button type="button" size="sm" variant="outline" disabled={isBusy} onClick={handleReload}>
+                <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                Tải lại
+              </Button>
             }
           />
 
@@ -1270,8 +1300,8 @@ export function PortalBrandingManager() {
             <Button
               type="button"
               variant="outline"
-              loading={restoringRevisionId === defaultRevisionId}
-              disabled={isBusy || active.isDefault || !defaultRevisionId}
+              loading={restoringRevisionId === (defaultRevisionId ?? "default")}
+              disabled={isBusy || active.isDefault}
               onClick={() =>
                 handleRestoreRevision(
                   defaultRevisionId,
@@ -1307,9 +1337,13 @@ export function PortalBrandingManager() {
           </div>
 
           <PortalRevisionHistoryList
-            revisions={revisions}
+            revisions={history.revisions}
+            history={history}
             restoringRevisionId={restoringRevisionId}
+            deletingRevisionId={deletingRevisionId}
+            historyHeadingId={historyHeadingId}
             disabled={isBusy}
+            onDelete={handleDeleteRevision}
             onRestore={(revisionId, revisionNumber) =>
               handleRestoreRevision(
                 revisionId,

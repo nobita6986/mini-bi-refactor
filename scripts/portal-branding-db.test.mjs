@@ -22,6 +22,7 @@ const SERVICE_RPCS = [
   "public.portal_branding_admin_get_v1(uuid)",
   "public.portal_branding_save_revision_v1(uuid,integer,text,text,text,uuid)",
   "public.portal_branding_restore_revision_v1(uuid,integer,uuid)",
+  "public.portal_branding_delete_revision_v1(uuid,integer,uuid)",
   "public.org_branding_register_asset_v1(uuid,uuid,text,text,text,integer,integer,integer,text)",
   "public.org_branding_get_asset_v1(uuid)",
 ];

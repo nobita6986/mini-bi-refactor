@@ -129,6 +129,14 @@ function makePgliteRpc(db) {
             args.p_favicon_asset_id,
           ];
           break;
+        case "branding_revisions_before_v1":
+          query = "select public.branding_revisions_before_v1($1::uuid, $2::text, $3::integer) as res";
+          params = [args.p_actor_user_id, args.p_scope, args.p_before_revision_number];
+          break;
+        case "org_branding_delete_revision_v1":
+          query = "select public.org_branding_delete_revision_v1($1::uuid, $2::integer, $3::uuid) as res";
+          params = [args.p_actor_user_id, args.p_expected_version, args.p_target_revision_id];
+          break;
         case "org_branding_restore_revision_v1":
           query =
             "select public.org_branding_restore_revision_v1($1::uuid, $2::integer, $3::uuid) as res";
@@ -670,6 +678,56 @@ test("branding upload, apply, restore, theme save, 409 conflicts, cache invalida
     { repository, storage },
   );
   assert.equal(asset404Res.status, 404);
+
+  const olderRes = await handleGetAdminAppearance(
+    makeRequest("/api/admin/settings/appearance?before_revision_number=3"),
+    deps,
+  );
+  assert.equal(olderRes.status, 200);
+  const older = (await olderRes.json()).data;
+  assert.equal(older.branding.revisionNumber, restored.branding.revisionNumber);
+  assert.deepEqual(older.revisions.map((revision) => revision.revisionNumber), [2, 1]);
+  const invalidHistoryRes = await handleGetAdminAppearance(
+    makeRequest("/api/admin/settings/appearance?before_revision_number=2.5"),
+    deps,
+  );
+  assert.equal(invalidHistoryRes.status, 400);
+
+  const deleteRevision = (targetRevisionId, expectedVersion, dependencies = deps) =>
+    handleMutateAdminBranding(
+      makeRequest("/api/admin/settings/appearance/branding", {
+        method: "POST",
+        json: {
+          action: "delete",
+          expected_version: expectedVersion,
+          target_revision_id: targetRevisionId,
+        },
+      }),
+      dependencies,
+    );
+
+  const activeRevisionId = restored.revisions[0].revisionId;
+  const activeDelete = await deleteRevision(activeRevisionId, 3);
+  assert.equal(activeDelete.status, 409);
+  assert.equal((await activeDelete.json()).code, "BRANDING_REVISION_ACTIVE");
+  const staleDelete = await deleteRevision(rev1Id, 2);
+  assert.equal(staleDelete.status, 409);
+  assert.equal((await staleDelete.json()).code, "ORG_BRANDING_VERSION_CONFLICT");
+  const deniedDelete = await deleteRevision(rev1Id, 3, {
+    ...deps,
+    resolveSession: nonFullAdminHrSession(),
+  });
+  assert.equal(deniedDelete.status, 403);
+
+  const deletedRes = await deleteRevision(rev1Id, 3);
+  assert.equal(deletedRes.status, 200);
+  const { data: afterDelete } = await deletedRes.json();
+  assert.equal(afterDelete.revisions[0].revisionId, activeRevisionId);
+  assert.equal(afterDelete.branding.version, 4);
+  assert.deepEqual(afterDelete.revisions.map((revision) => revision.revisionNumber), [3, 2]);
+  assert.equal(afterDelete.revisions[0].sourceRevisionId, null);
+  assert.equal((await deleteRevision(rev1Id, 4)).status, 404);
+  assert.deepEqual(afterDelete.theme, restored.theme);
 });
 
 test("server-appearance caches for 5s, invalidates immediately, and falls back safely", async () => {

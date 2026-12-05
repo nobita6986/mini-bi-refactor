@@ -136,6 +136,14 @@ function makePgliteRpc(db) {
             args.p_logo_asset_id,
           ];
           break;
+        case "branding_revisions_before_v1":
+          query = "select public.branding_revisions_before_v1($1::uuid, $2::text, $3::integer) as res";
+          params = [args.p_actor_user_id, args.p_scope, args.p_before_revision_number];
+          break;
+        case "portal_branding_delete_revision_v1":
+          query = "select public.portal_branding_delete_revision_v1($1::uuid, $2::integer, $3::uuid) as res";
+          params = [args.p_actor_user_id, args.p_expected_version, args.p_target_revision_id];
+          break;
         case "portal_branding_restore_revision_v1":
           query =
             "select public.portal_branding_restore_revision_v1($1::uuid, $2::integer, $3::uuid) as res";
@@ -584,6 +592,86 @@ test("portal_logo sanitization, object key prefix, and admin portal-branding API
   assert.equal(restored.active.version, 3);
   assert.equal(invalidatedCount, 2);
   assert.equal(revalidatedCount, 2);
+
+  const olderRes = await handleGetAdminPortalBranding(
+    makeRequest("/api/admin/settings/portal-branding?before_revision_number=3"),
+    portalDeps,
+  );
+  assert.equal(olderRes.status, 200);
+  const older = (await olderRes.json()).data;
+  assert.equal(older.active.revisionId, restored.active.revisionId);
+  assert.deepEqual(older.revisions.map((revision) => revision.revisionNumber), [2, 1]);
+  const invalidHistoryRes = await handleGetAdminPortalBranding(
+    makeRequest("/api/admin/settings/portal-branding?before_revision_number=2.5"),
+    portalDeps,
+  );
+  assert.equal(invalidHistoryRes.status, 400);
+
+  const deleteRevision = (targetRevisionId, expectedVersion, dependencies = portalDeps) =>
+    handleMutateAdminPortalBranding(
+      makeRequest("/api/admin/settings/portal-branding", {
+        method: "POST",
+        json: {
+          action: "delete",
+          expected_version: expectedVersion,
+          target_revision_id: targetRevisionId,
+        },
+      }),
+      dependencies,
+    );
+
+  const activeDelete = await deleteRevision(restored.active.revisionId, 3);
+  assert.equal(activeDelete.status, 409);
+  assert.equal((await activeDelete.json()).code, "PORTAL_BRANDING_REVISION_ACTIVE");
+  const staleDelete = await deleteRevision(applied.defaultRevisionId, 2);
+  assert.equal(staleDelete.status, 409);
+  assert.equal((await staleDelete.json()).code, "PORTAL_BRANDING_VERSION_CONFLICT");
+  const deniedDelete = await deleteRevision(applied.defaultRevisionId, 3, {
+    ...portalDeps,
+    resolveSession: nonFullAdminHrSession(),
+  });
+  assert.equal(deniedDelete.status, 403);
+
+  const deletedRes = await deleteRevision(applied.defaultRevisionId, 3);
+  assert.equal(deletedRes.status, 200);
+  const { data: afterDelete } = await deletedRes.json();
+  assert.equal(afterDelete.active.revisionId, restored.active.revisionId);
+  assert.equal(afterDelete.active.version, 4);
+  assert.deepEqual(afterDelete.revisions.map((revision) => revision.revisionNumber), [3, 2]);
+  assert.equal(afterDelete.revisions[0].sourceRevisionId, null);
+  assert.equal((await deleteRevision(applied.defaultRevisionId, 4)).status, 404);
+  assert.equal(afterDelete.defaultRevisionId, null);
+
+  // Recreate the built-in defaults after the original default snapshot was removed.
+  const restoredCustom = await handleMutateAdminPortalBranding(
+    makeRequest("/api/admin/settings/portal-branding", {
+      method: "POST",
+      json: { action: "restore", expected_version: 4, target_revision_id: applied.active.revisionId },
+    }),
+    portalDeps,
+  );
+  assert.equal(restoredCustom.status, 200);
+  assert.equal((await restoredCustom.json()).data.active.logoAssetId, uploaded.assetId);
+
+  const rebuiltDefaults = await handleMutateAdminPortalBranding(
+    makeRequest("/api/admin/settings/portal-branding", {
+      method: "POST",
+      json: {
+        action: "apply",
+        expected_version: 5,
+        brand_name: DEFAULT_PORTAL_BRAND_NAME,
+        app_title: DEFAULT_PORTAL_APP_TITLE,
+        slogan: DEFAULT_PORTAL_SLOGAN,
+        logo_asset_id: null,
+      },
+    }),
+    portalDeps,
+  );
+  assert.equal(rebuiltDefaults.status, 200);
+  const { data: newDefaults } = await rebuiltDefaults.json();
+  assert.equal(newDefaults.active.isDefault, true);
+  assert.equal(newDefaults.active.revisionNumber, 5);
+  assert.equal(newDefaults.defaultRevisionId, null);
 });
 
 test("server-portal-branding caches for 5s, invalidates immediately, and fails safe to default", async () => {

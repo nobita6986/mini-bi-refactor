@@ -1,7 +1,7 @@
 import "server-only";
 
 import { hasPairedFullAdminAuthority } from "../admin/effective-access-page-guard.ts";
-import { isAppearanceUuid } from "../appearance/contract.ts";
+import { isAppearanceUuid, readBrandingHistoryCursor } from "../appearance/contract.ts";
 import type { DirectEntrySessionResult } from "../auth/direct-entry-session-core.ts";
 import { isSameOriginAuthRequest } from "../auth/same-origin-auth-request.ts";
 import { noStoreJson } from "../http/direct-entry-api-guard.ts";
@@ -228,8 +228,15 @@ export async function handleGetAdminPortalBranding(
   );
   if (!adminOutcome.ok) return adminOutcome.response;
 
+  let beforeRevisionNumber: number | undefined;
+  try {
+    beforeRevisionNumber = readBrandingHistoryCursor(request);
+  } catch {
+    return portalBrandingError("PORTAL_BRANDING_VALIDATION_ERROR");
+  }
   const result = await dependencies.repository.getAdminSettings(
     adminOutcome.actor.app_user_id,
+    beforeRevisionNumber,
   );
   if (!result.ok) {
     return portalBrandingError(result.code, result.current_version);
@@ -271,7 +278,9 @@ export async function handleMutateAdminPortalBranding(
             slogan: parsed.slogan,
             logoAssetId: parsed.logo_asset_id,
           })
-        : await dependencies.repository.restoreRevision({
+        : await dependencies.repository[
+            parsed.action === "restore" ? "restoreRevision" : "deleteRevision"
+          ]({
             actorUserId: adminOutcome.actor.app_user_id,
             expectedVersion: parsed.expected_version,
             targetRevisionId: parsed.target_revision_id,

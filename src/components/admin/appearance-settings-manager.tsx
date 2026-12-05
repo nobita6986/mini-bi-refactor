@@ -25,6 +25,11 @@ import {
   useOptionalBiAppearancePreview,
   type BiAppearancePreviewContextValue,
 } from "@/components/appearance/bi-appearance-preview";
+import { BrandingRevisionDeleteButton } from "@/components/admin/branding-revision-delete-button";
+import {
+  BrandingRevisionHistoryMore,
+  useBrandingRevisionHistory,
+} from "@/components/admin/branding-revision-history";
 import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -47,6 +52,7 @@ import {
   type AdminAppearanceSettingsPayload,
   type BiLayoutId,
   type BrandingAssetKind,
+  type BrandingMutationBody,
   type InstalledSkinPackagePublic,
   type UploadedBrandingAsset,
 } from "@/lib/appearance/contract";
@@ -297,6 +303,12 @@ export function AppearanceSettingsManager() {
 
   const [loadState, setLoadState] = useState<LoadState>({ kind: "loading" });
   const [reloadToken, setReloadToken] = useState(0);
+  const savedSettings = loadState.kind === "ready" ? loadState.data : undefined;
+  const history = useBrandingRevisionHistory(
+    "/api/admin/settings/appearance",
+    savedSettings?.branding.version,
+    savedSettings?.revisions,
+  );
 
   // Card 1 — Branding draft state
   const [draftBrandName, setDraftBrandName] = useState(DEFAULT_BI_BRAND_NAME);
@@ -311,6 +323,8 @@ export function AppearanceSettingsManager() {
   const [uploadingKind, setUploadingKind] = useState<BrandingAssetKind | null>(null);
   const [savingBranding, setSavingBranding] = useState(false);
   const [restoringRevisionId, setRestoringRevisionId] = useState<string | null>(null);
+  const [deletingRevisionId, setDeletingRevisionId] = useState<string | null>(null);
+  const historyHeadingId = useId();
   const [brandingError, setBrandingError] = useState<string | null>(null);
   const [brandingConflict, setBrandingConflict] = useState<ConflictState | null>(null);
 
@@ -594,20 +608,7 @@ export function AppearanceSettingsManager() {
 
   const submitBrandingMutation = useCallback(
     async (
-      bodyPayload:
-        | {
-            action: "apply";
-            expected_version: number;
-            brand_name: string;
-            app_title: string;
-            logo_asset_id: string | null;
-            favicon_asset_id: string | null;
-          }
-        | {
-            action: "restore";
-            expected_version: number;
-            target_revision_id: string;
-          },
+      bodyPayload: BrandingMutationBody,
       successMessage: string,
     ) => {
       const res = await fetch("/api/admin/settings/appearance/branding", {
@@ -618,7 +619,7 @@ export function AppearanceSettingsManager() {
       });
       const json = (await res.json().catch(() => null)) as ApiEnvelope<AdminAppearanceSettingsPayload> | null;
 
-      if (res.status === 409) {
+      if (res.status === 409 && json?.code !== "BRANDING_REVISION_ACTIVE") {
         setBrandingConflict({
           message: resolveErrorMessage(
             json,
@@ -635,7 +636,7 @@ export function AppearanceSettingsManager() {
       }
 
       const updated = json.data;
-      syncBrandingDraftFromPayload(updated);
+      if (bodyPayload.action !== "delete") syncBrandingDraftFromPayload(updated);
       setLoadState((prev) =>
         prev.kind === "ready"
           ? {
@@ -648,8 +649,10 @@ export function AppearanceSettingsManager() {
             }
           : { kind: "ready", data: updated },
       );
-      clearPreviewSection(previewContext, "branding");
-      router.refresh();
+      if (bodyPayload.action !== "delete") {
+        clearPreviewSection(previewContext, "branding");
+        router.refresh();
+      }
       notify.success({ title: successMessage });
     },
     [notify, previewContext, router, syncBrandingDraftFromPayload],
@@ -716,6 +719,31 @@ export function AppearanceSettingsManager() {
         setBrandingError("Không thể kết nối máy chủ khi khôi phục phiên bản.");
       } finally {
         setRestoringRevisionId(null);
+      }
+    },
+    [loadState, submitBrandingMutation],
+  );
+
+  const handleDeleteRevision = useCallback(
+    async (revisionId: string, revisionNumber: number) => {
+      if (loadState.kind !== "ready") return;
+      if (loadState.data.revisions.some((revision) => revision.isActive && revision.revisionId === revisionId)) return;
+      setBrandingError(null);
+      setBrandingConflict(null);
+      setDeletingRevisionId(revisionId);
+      try {
+        await submitBrandingMutation(
+          {
+            action: "delete",
+            expected_version: loadState.data.branding.version,
+            target_revision_id: revisionId,
+          },
+          `Đã xóa phiên bản #${revisionNumber}`,
+        );
+      } catch {
+        setBrandingError("Không thể kết nối máy chủ khi xóa phiên bản.");
+      } finally {
+        setDeletingRevisionId(null);
       }
     },
     [loadState, submitBrandingMutation],
@@ -1291,27 +1319,14 @@ export function AppearanceSettingsManager() {
     );
   }
 
-  const { branding, theme, revisions } = loadState.data;
-  const isBusyBranding = uploadingKind !== null || savingBranding || restoringRevisionId !== null;
+  const { theme } = loadState.data;
+  const { revisions } = history;
+  const isBusyBranding =
+    uploadingKind !== null || savingBranding || restoringRevisionId !== null || deletingRevisionId !== null;
 
   return (
     <PageShell dataTestId="appearance-settings-workspace">
-      <PageHeader
-        eyebrow="Quản trị · Cài đặt"
-        title="Giao diện & thương hiệu"
-        badge={
-          <Badge tone="primary" dot>
-            Thương hiệu v{branding.version} · Giao diện v{theme.version}
-          </Badge>
-        }
-        description="Tùy biến tên hệ thống, logo, favicon, bố cục Web BI (Menu ngang / Thanh bên), bộ màu mặc định và gói skin JSON cho Web BI nội bộ."
-        actions={
-          <Button type="button" variant="secondary" onClick={handleReload}>
-            <RefreshCw className="h-4 w-4" aria-hidden="true" />
-            Tải lại
-          </Button>
-        }
-      />
+      <h1 className="sr-only">Giao diện & thương hiệu</h1>
 
       {previewContext?.isPreviewActive ? (
         <StatusBanner
@@ -1334,7 +1349,10 @@ export function AppearanceSettingsManager() {
             title="Thương hiệu (chỉ BI nội bộ & Login BI)"
             description="Cập nhật tên hiển thị, tiêu đề tab trình duyệt, logo và favicon cho toàn tổ chức."
             action={
-              <Badge tone="neutral">Bản #{branding.revisionNumber}</Badge>
+              <Button type="button" size="sm" variant="outline" disabled={isBusyBranding} onClick={handleReload}>
+                <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                Tải lại
+              </Button>
             }
           />
 
@@ -1593,11 +1611,11 @@ export function AppearanceSettingsManager() {
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <History className="h-4 w-4 text-primary" aria-hidden="true" />
-                <h3 className="text-sm font-semibold text-[var(--navy)]">
-                  Khôi phục bản trước (Lịch sử nhận diện)
+                <h3 id={historyHeadingId} tabIndex={-1} className="text-sm font-semibold text-[var(--navy)]">
+                  Lịch sử nhận diện
                 </h3>
               </div>
-              <span className="text-xs text-muted">{revisions.length} phiên bản gần nhất</span>
+              <span className="text-xs text-muted">{revisions.length} phiên bản</span>
             </div>
 
             {revisions.length === 0 ? (
@@ -1648,23 +1666,33 @@ export function AppearanceSettingsManager() {
                       </div>
 
                       {!rev.isActive ? (
-                        <Button
-                          type="button"
-                          variant="outline"
-                          className="min-h-11 shrink-0"
-                          loading={isRestoringThis}
-                          disabled={isBusyBranding}
-                          onClick={() => handleRestoreRevision(rev.revisionId, rev.revisionNumber)}
-                        >
-                          <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-                          {isRestoringThis ? "Đang khôi phục..." : "Khôi phục"}
-                        </Button>
+                        <div className="flex shrink-0 flex-wrap gap-2">
+                          <Button
+                            type="button"
+                            variant="outline"
+                            className="min-h-11 shrink-0"
+                            loading={isRestoringThis}
+                            disabled={isBusyBranding}
+                            onClick={() => handleRestoreRevision(rev.revisionId, rev.revisionNumber)}
+                          >
+                            <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                            {isRestoringThis ? "Đang khôi phục..." : "Khôi phục"}
+                          </Button>
+                          <BrandingRevisionDeleteButton
+                            revision={rev}
+                            disabled={isBusyBranding}
+                            loading={deletingRevisionId === rev.revisionId}
+                            historyHeadingId={historyHeadingId}
+                            onDelete={() => handleDeleteRevision(rev.revisionId, rev.revisionNumber)}
+                          />
+                        </div>
                       ) : null}
                     </li>
                   );
                 })}
               </ul>
             )}
+            <BrandingRevisionHistoryMore history={history} disabled={isBusyBranding} />
           </div>
         </Card>
 

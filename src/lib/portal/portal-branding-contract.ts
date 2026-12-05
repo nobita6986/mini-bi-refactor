@@ -42,6 +42,7 @@ export const PORTAL_BRANDING_ERROR_CODES = [
   "PORTAL_BRANDING_ASSET_INVALID",
   "PORTAL_BRANDING_ASSET_NOT_FOUND",
   "PORTAL_BRANDING_REVISION_NOT_FOUND",
+  "PORTAL_BRANDING_REVISION_ACTIVE",
   "PORTAL_BRANDING_VERSION_CONFLICT",
   "PORTAL_BRANDING_UNAVAILABLE",
 ] as const;
@@ -62,6 +63,7 @@ export function portalBrandingHttpStatusForError(
     case "PORTAL_BRANDING_ASSET_NOT_FOUND":
     case "PORTAL_BRANDING_REVISION_NOT_FOUND":
       return 404;
+    case "PORTAL_BRANDING_REVISION_ACTIVE":
     case "PORTAL_BRANDING_VERSION_CONFLICT":
       return 409;
     case "BODY_TOO_LARGE":
@@ -105,7 +107,9 @@ export function portalBrandingMessageForError(
     case "PORTAL_BRANDING_ASSET_NOT_FOUND":
       return "Không tìm thấy logo đã chọn.";
     case "PORTAL_BRANDING_REVISION_NOT_FOUND":
-      return "Không tìm thấy phiên bản thương hiệu để khôi phục.";
+      return "Không tìm thấy phiên bản thương hiệu.";
+    case "PORTAL_BRANDING_REVISION_ACTIVE":
+      return "Không thể xóa phiên bản đang áp dụng.";
     case "PORTAL_BRANDING_VERSION_CONFLICT":
       return currentVersion !== undefined
         ? `Cấu hình đã được cập nhật bởi quản trị viên khác (phiên bản hiện tại: v${currentVersion}). Vui lòng tải bản mới nhất trước khi áp dụng.`
@@ -166,7 +170,7 @@ export type PortalBrandingRevisionSummary = {
 
 export type AdminPortalBrandingSettingsPayload = {
   active: PublicPortalBranding;
-  defaultRevisionId: string;
+  defaultRevisionId: string | null;
   revisions: PortalBrandingRevisionSummary[];
 };
 
@@ -185,9 +189,16 @@ export type RestorePortalBrandingBody = {
   target_revision_id: string;
 };
 
+type DeletePortalBrandingBody = {
+  action: "delete";
+  expected_version: number;
+  target_revision_id: string;
+};
+
 export type PortalBrandingMutationBody =
   | ApplyPortalBrandingBody
-  | RestorePortalBrandingBody;
+  | RestorePortalBrandingBody
+  | DeletePortalBrandingBody;
 
 export const DEFAULT_PORTAL_BRANDING: PublicPortalBranding = {
   brandName: DEFAULT_PORTAL_BRAND_NAME,
@@ -324,7 +335,7 @@ export function validatePortalBrandingMutationBody(
     };
   }
 
-  if (action === "restore") {
+  if (action === "restore" || action === "delete") {
     const allowedKeys = new Set([
       "action",
       "expected_version",
@@ -345,7 +356,7 @@ export function validatePortalBrandingMutationBody(
       );
     }
     return {
-      action: "restore",
+      action,
       expected_version,
       target_revision_id: raw.target_revision_id.trim().toLowerCase(),
     };
@@ -445,7 +456,7 @@ export function projectAdminPortalBrandingPayload(
 
   const defaultRevisionId = isAppearanceUuid(raw.default_revision_id)
     ? raw.default_revision_id.trim().toLowerCase()
-    : DEFAULT_PORTAL_REVISION_ID;
+    : null;
 
   const rawRevisions = Array.isArray(raw.revisions) ? raw.revisions : [];
   const revisions: PortalBrandingRevisionSummary[] = [];

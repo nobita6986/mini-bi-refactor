@@ -28,6 +28,7 @@ export type PortalBrandingRepository = {
   getPublicPortalBranding(): Promise<PortalBrandingOutcome<PublicPortalBranding>>;
   getAdminSettings(
     actorUserId: string,
+    beforeRevisionNumber?: number,
   ): Promise<PortalBrandingOutcome<AdminPortalBrandingSettingsPayload>>;
   saveRevision(input: {
     actorUserId: string;
@@ -38,6 +39,11 @@ export type PortalBrandingRepository = {
     logoAssetId: string | null;
   }): Promise<PortalBrandingOutcome<AdminPortalBrandingSettingsPayload>>;
   restoreRevision(input: {
+    actorUserId: string;
+    expectedVersion: number;
+    targetRevisionId: string;
+  }): Promise<PortalBrandingOutcome<AdminPortalBrandingSettingsPayload>>;
+  deleteRevision(input: {
     actorUserId: string;
     expectedVersion: number;
     targetRevisionId: string;
@@ -74,6 +80,9 @@ export function classifyPortalBrandingRpcError(
   }
   if (rawMessage.includes("PORTAL_BRANDING_REVISION_NOT_FOUND")) {
     return { code: "PORTAL_BRANDING_REVISION_NOT_FOUND" };
+  }
+  if (rawMessage.includes("PORTAL_BRANDING_REVISION_ACTIVE")) {
+    return { code: "PORTAL_BRANDING_REVISION_ACTIVE" };
   }
   if (rawMessage.includes("PORTAL_BRANDING_ASSET_INVALID")) {
     return { code: "PORTAL_BRANDING_ASSET_INVALID" };
@@ -155,7 +164,18 @@ export function createServicePortalBrandingRepository(
       );
     },
 
-    getAdminSettings(actorUserId) {
+    getAdminSettings(actorUserId, beforeRevisionNumber) {
+      if (beforeRevisionNumber !== undefined) {
+        return invoke(
+          "branding_revisions_before_v1",
+          {
+            p_actor_user_id: actorUserId,
+            p_scope: "portal",
+            p_before_revision_number: beforeRevisionNumber,
+          },
+          projectAdminPortalBrandingPayload,
+        );
+      }
       return invoke(
         "portal_branding_admin_get_v1",
         { p_actor_user_id: actorUserId },
@@ -181,6 +201,18 @@ export function createServicePortalBrandingRepository(
     restoreRevision(input) {
       return invoke(
         "portal_branding_restore_revision_v1",
+        {
+          p_actor_user_id: input.actorUserId,
+          p_expected_version: input.expectedVersion,
+          p_target_revision_id: input.targetRevisionId,
+        },
+        projectAdminPortalBrandingPayload,
+      );
+    },
+
+    deleteRevision(input) {
+      return invoke(
+        "portal_branding_delete_revision_v1",
         {
           p_actor_user_id: input.actorUserId,
           p_expected_version: input.expectedVersion,

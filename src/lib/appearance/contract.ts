@@ -104,6 +104,14 @@ export type PublicOrgAppearance = {
   skins: InstalledSkinPackagePublic[];
 };
 
+export const BRANDING_REVISION_PAGE_SIZE = 20;
+
+export function readBrandingHistoryCursor(request: Request): number | undefined {
+  const value = new URL(request.url).searchParams.get("before_revision_number");
+  if (value === null) return undefined;
+  return validatePositiveVersion(/^\d+$/.test(value) ? Number(value) : NaN);
+}
+
 export type BrandingRevisionSummary = {
   revisionId: string;
   revisionNumber: number;
@@ -164,7 +172,16 @@ export type RestoreBrandingBody = {
   target_revision_id: string;
 };
 
-export type BrandingMutationBody = ApplyBrandingBody | RestoreBrandingBody;
+type DeleteBrandingBody = {
+  action: "delete";
+  expected_version: number;
+  target_revision_id: string;
+};
+
+export type BrandingMutationBody =
+  | ApplyBrandingBody
+  | RestoreBrandingBody
+  | DeleteBrandingBody;
 
 export type SaveThemeSettingsBody = {
   expected_version: number;
@@ -333,7 +350,7 @@ export function validateBrandingMutationBody(raw: unknown): BrandingMutationBody
     };
   }
 
-  if (action === "restore") {
+  if (action === "restore" || action === "delete") {
     const allowedKeys = new Set([
       "action",
       "expected_version",
@@ -354,7 +371,7 @@ export function validateBrandingMutationBody(raw: unknown): BrandingMutationBody
       );
     }
     return {
-      action: "restore",
+      action,
       expected_version,
       target_revision_id: raw.target_revision_id.trim().toLowerCase(),
     };
