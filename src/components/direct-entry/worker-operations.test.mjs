@@ -321,8 +321,11 @@ test("W06: page boundary cung flag + actor resolver nhu /direct-entry", () => {
   assert.match(page, /canSeeTeamWorkers=\{canSeeTeamWorkers\}/);
   assert.doesNotMatch(page, /workerOperationsReviewPredicate|canReview/);
   assert.match(page, /case "NOT_FOUND":[\s\S]{0,40}notFound\(\)/);
-  assert.match(page, /redirect\("\/login\?next=\/direct-entry\/workers"\)/);
-  assert.match(page, /case "ALLOW":[\s\S]{0,1200}<WorkerOperations/);
+  assert.match(page, /resolveSafeWorkersLoginNext\(/);
+  assert.match(page, /redirect\(`\/login\?next=\$\{encodeURIComponent\(safeNext\)\}`\)/);
+  assert.match(page, /parseWorkerOperationsDeepLink\(/);
+  assert.match(page, /initialEntryId=\{deepLink\.initialEntryId\}/);
+  assert.match(page, /case "ALLOW":[\s\S]{0,1600}<WorkerOperations/);
 });
 
 test("W06: nav entry 'worker-operations' duoc dang ky trong registry hien co", () => {

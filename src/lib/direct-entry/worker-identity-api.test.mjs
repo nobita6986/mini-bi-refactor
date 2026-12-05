@@ -1009,7 +1009,83 @@ test("9. Attach project: 201 CREATED vs 200 EXISTING_EPISODE (incl. visible:fals
   assert.equal(createdRes.status, 201);
   assert.equal((await createdRes.json()).employee_code, "hrp-2026-000009");
 
-  // 200 EXISTING_EPISODE (hidden draft owned by another user: visible: false, null ids)
+  // 201 CREATED with Phase 3 additive transfer confirmation fields
+  const transferSourceEntryId = "b1000000-0000-4000-8000-000000000099";
+  const pendingTransferRes = await postAttachWorkerProject(
+    attachReq("attach-key-transfer-1"),
+    WORKER_ID,
+    "true",
+    makeDeps(async () => ({
+      data: {
+        outcome: "CREATED",
+        created: true,
+        replayed: false,
+        worker_id: WORKER_ID,
+        worker_code: "NLD-0000001",
+        entry_id: ENTRY_ID,
+        employee_code: "hrp-2026-000010",
+        submission_id: SUBMISSION_ID,
+        submission_state: "SUBMITTED",
+        project_id: "proj_beta",
+        first_work_date: "2026-12-05",
+        visible: true,
+        intake_confirmation_status: "PENDING",
+        intake_confirmed_at: null,
+        transfer_source_entry_id: transferSourceEntryId,
+        conflicting_episode: {
+          entry_id: transferSourceEntryId,
+          project_id: "proj_alpha",
+          project_name: "Dự án Alpha",
+        },
+        reconciliation_hold_id: null,
+      },
+      error: null,
+    })),
+  );
+  assert.equal(pendingTransferRes.status, 201);
+  const pendingTransferBody = await pendingTransferRes.json();
+  assert.equal(pendingTransferBody.intake_confirmation_status, "PENDING");
+  assert.equal(pendingTransferBody.intake_confirmed_at, null);
+  assert.equal(pendingTransferBody.transfer_source_entry_id, transferSourceEntryId);
+  assert.deepEqual(pendingTransferBody.conflicting_episode, {
+    entry_id: transferSourceEntryId,
+    project_id: "proj_alpha",
+    project_name: "Dự án Alpha",
+  });
+  assert.equal(pendingTransferBody.reconciliation_hold_id, null);
+
+  // Ambiguous multi-source hold with reconciliation_hold_id
+  const holdTransferRes = await postAttachWorkerProject(
+    attachReq("attach-key-transfer-hold"),
+    WORKER_ID,
+    "true",
+    makeDeps(async () => ({
+      data: {
+        outcome: "CREATED",
+        created: true,
+        replayed: false,
+        worker_id: WORKER_ID,
+        worker_code: "NLD-0000001",
+        entry_id: ENTRY_ID,
+        employee_code: "hrp-2026-000011",
+        submission_id: SUBMISSION_ID,
+        submission_state: "SUBMITTED",
+        project_id: "proj_gamma",
+        first_work_date: "2026-12-05",
+        visible: true,
+        intake_confirmation_status: "PENDING",
+        intake_confirmed_at: null,
+        transfer_source_entry_id: null,
+        conflicting_episode: null,
+        reconciliation_hold_id: HOLD_ID,
+      },
+      error: null,
+    })),
+  );
+  assert.equal(holdTransferRes.status, 201);
+  assert.equal((await holdTransferRes.json()).reconciliation_hold_id, HOLD_ID);
+
+  // 200 EXISTING_EPISODE (hidden draft owned by another user: visible: false, null ids & Phase 3 null fields)
   const existingHiddenRes = await postAttachWorkerProject(
     attachReq("attach-key-2"),
     WORKER_ID,
@@ -1028,6 +1104,11 @@ test("9. Attach project: 201 CREATED vs 200 EXISTING_EPISODE (incl. visible:fals
         project_id: "proj_beta",
         first_work_date: "2026-12-05",
         visible: false,
+        intake_confirmation_status: null,
+        intake_confirmed_at: null,
+        transfer_source_entry_id: null,
+        conflicting_episode: null,
+        reconciliation_hold_id: null,
       },
       error: null,
     })),
@@ -1037,6 +1118,11 @@ test("9. Attach project: 201 CREATED vs 200 EXISTING_EPISODE (incl. visible:fals
   assert.equal(existingHiddenBody.outcome, "EXISTING_EPISODE");
   assert.equal(existingHiddenBody.visible, false);
   assert.equal(existingHiddenBody.entry_id, null);
+  assert.equal(existingHiddenBody.intake_confirmation_status, null);
+  assert.equal(existingHiddenBody.intake_confirmed_at, null);
+  assert.equal(existingHiddenBody.transfer_source_entry_id, null);
+  assert.equal(existingHiddenBody.conflicting_episode, null);
+  assert.equal(existingHiddenBody.reconciliation_hold_id, null);
 
   // 200 idempotent replay (same attach key)
   const replayRes = await postAttachWorkerProject(

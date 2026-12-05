@@ -608,6 +608,8 @@ export type WorkerDirectoryFilters = {
   firstWorkDateTo?: string;
   providerType?: string;
   laborType?: string;
+  entryId?: string;
+  workerId?: string;
 };
 
 export const EMPTY_WORKER_DIRECTORY_FILTERS: Readonly<WorkerDirectoryFilters> = Object.freeze({
@@ -651,7 +653,9 @@ export function hasActiveWorkerDirectoryFilters(filters: WorkerDirectoryFilters)
     (filters.firstWorkDateFrom ?? "").trim() !== "" ||
     (filters.firstWorkDateTo ?? "").trim() !== "" ||
     (filters.providerType ?? "").trim() !== "" ||
-    (filters.laborType ?? "").trim() !== ""
+    (filters.laborType ?? "").trim() !== "" ||
+    (filters.entryId ?? "").trim() !== "" ||
+    (filters.workerId ?? "").trim() !== ""
   );
 }
 
@@ -731,6 +735,8 @@ export function workersQuery(input: {
   firstWorkDateTo?: string;
   providerType?: string;
   laborType?: string;
+  entryId?: string;
+  workerId?: string;
   cursor: string | null;
 }): string {
   let query = "?scope=" + input.scope + "&page_size=" + String(WORKER_PAGE_SIZE);
@@ -749,6 +755,12 @@ export function workersQuery(input: {
   }
   if (input.laborType?.trim()) {
     query += "&labor_type=" + encodeURIComponent(input.laborType.trim());
+  }
+  if (input.entryId?.trim()) {
+    query += "&entry_id=" + encodeURIComponent(input.entryId.trim());
+  }
+  if (input.workerId?.trim()) {
+    query += "&worker_id=" + encodeURIComponent(input.workerId.trim());
   }
   if (input.cursor !== null) query += "&cursor=" + encodeURIComponent(input.cursor);
   return query;

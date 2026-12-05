@@ -201,6 +201,10 @@ export function WorkerOperations({
   actor = null,
   workerPortalEnabled = false,
   canResetWorkerPassword = false,
+  initialScope,
+  initialProjectId,
+  initialEntryId,
+  initialWorkerId,
 }: {
   /** Server-authorized list of genuinely usable tabs; client never assumes `managed` or `uploader`. */
   allowedTabs?: readonly WorkerOperationsTab[];
@@ -218,6 +222,11 @@ export function WorkerOperations({
   workerPortalEnabled?: boolean;
   /** Full Admin only (`entry_admin` + `recruiter_master_manage` + `team_master_manage` @ ALL). */
   canResetWorkerPassword?: boolean;
+  /** Sanitized deep-link query params from server page. */
+  initialScope?: WorkerScopeTab;
+  initialProjectId?: string;
+  initialEntryId?: string;
+  initialWorkerId?: string;
 }) {
   const [revokedTabs, setRevokedTabs] = useState<readonly WorkerOperationsTab[]>([]);
   const propAllowedTabs = useMemo(
@@ -260,15 +269,20 @@ export function WorkerOperations({
   const mayReadCatalog = activeSessionOverride
     ? activeSessionOverride.canReadCatalog
     : propCanReadCatalog;
-  const [selectedTab, setTab] = useState<WorkerOperationsTab | null>(() =>
-    initialWorkerTab(actor, canSeeAllWorkers, canSeeTeamWorkers, undefined, undefined, undefined, allowedTabs),
-  );
+  const [selectedTab, setTab] = useState<WorkerOperationsTab | null>(() => {
+    const fallback = initialWorkerTab(actor, canSeeAllWorkers, canSeeTeamWorkers, undefined, undefined, undefined, allowedTabs);
+    return initialScope && propAllowedTabs.includes(initialScope) ? initialScope : fallback;
+  });
   const tab: WorkerOperationsTab | null =
     selectedTab !== null && (tabs.includes(selectedTab) || revokedTabs.includes(selectedTab))
       ? selectedTab
       : resolveInitialWorkerTab(tabs);
-  const [filters, setFilters] = useState<WorkerDirectoryFilters>(
-    () => ({ ...EMPTY_WORKER_DIRECTORY_FILTERS }));
+  const [filters, setFilters] = useState<WorkerDirectoryFilters>(() => ({
+    ...EMPTY_WORKER_DIRECTORY_FILTERS,
+    ...(initialProjectId ? { projectId: initialProjectId } : {}),
+    ...(initialEntryId ? { entryId: initialEntryId } : {}),
+    ...(initialWorkerId ? { workerId: initialWorkerId } : {}),
+  }));
   const [filterCatalogState, setFilterCatalogState] =
     useState<"loading" | "ready" | "denied" | "unavailable">(
       () => (mayReadCatalog ? "loading" : "denied"),
@@ -570,6 +584,9 @@ export function WorkerOperations({
     const next = updateWorkerDirectoryFilter({
       page: workerPages[scope], filters, field, value,
     });
+    if (field !== "entryId" && field !== "workerId" && (next.filters.entryId || next.filters.workerId)) {
+      next.filters = { ...next.filters, entryId: "", workerId: "" };
+    }
     setFilters(next.filters);
     setWorkerPages((pages) => ({ ...pages, [scope]: next.page }));
   }

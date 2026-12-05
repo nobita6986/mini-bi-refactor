@@ -274,6 +274,11 @@ test("W06-R2: query builder chi gui cursor khi co (khong mang cursor scope cu)",
   assert.equal(hasActiveWorkerDirectoryFilters(EMPTY_WORKER_DIRECTORY_FILTERS), false);
   assert.equal(hasActiveWorkerDirectoryFilters({ ...EMPTY_WORKER_DIRECTORY_FILTERS, providerType: "vendor" }), true);
   assert.equal(hasActiveWorkerDirectoryFilters({ ...EMPTY_WORKER_DIRECTORY_FILTERS, laborType: "TEMPORARY" }), true);
+  assert.equal(hasActiveWorkerDirectoryFilters({ ...EMPTY_WORKER_DIRECTORY_FILTERS, entryId: ENTRY }), true);
+  assert.equal(
+    workersQuery({ scope: "managed", status: "", projectId: "proj_a", entryId: ENTRY, cursor: null }),
+    "?scope=managed&page_size=25&project_id=proj_a&entry_id=" + ENTRY,
+  );
   assert.equal(workerProviderTypeLabel("hrp"), "HRP");
   assert.equal(workerProviderTypeLabel("vendor"), "Vendor");
   assert.equal(workerProviderTypeLabel(""), "Tất cả");

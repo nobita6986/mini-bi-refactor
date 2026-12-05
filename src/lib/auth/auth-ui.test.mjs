@@ -6,9 +6,11 @@ import {
   SAFE_WORKER_DESTINATIONS,
   authUiErrorMessage,
   authUiLoginErrorMessage,
+  parseWorkerOperationsDeepLink,
   resolvePostLoginDestination,
   resolveSafeAdminLoginNext,
   resolveSafeAuthDestination,
+  resolveSafeWorkersLoginNext,
 } from "./auth-ui.ts";
 
 test("safe destination allowlist: static routes, allowlisted tabs, and canonical /admin/departments/<uuid>", () => {
@@ -241,4 +243,81 @@ test("worker portal destinations & worker login error messages stay isolated and
 
   // Non-worker employees cannot be redirected into /worker/*
   assert.equal(resolvePostLoginDestination({ partner_account: undefined }, "/worker/profile"), "/dashboard");
+});
+
+test("PM deep-link preservation on /direct-entry/workers and /direct-entry rejects raw CCCD and unknown params", () => {
+  const entryId = "c1000000-0000-4000-8000-000000000001";
+  const workerId = "a1000000-0000-4000-8000-000000000001";
+  const projUuid = "40000000-0000-4000-8000-000000000002";
+
+  // Preserves allowlisted params on /direct-entry/workers (both catalog ID and UUID project_id)
+  assert.equal(
+    resolveSafeAuthDestination(
+      `/direct-entry/workers?scope=managed&project_id=proj_a&entry_id=${entryId.toUpperCase()}&worker_id=${workerId}&intake_confirmation_status=PENDING&cccd=001095000123&evil=1`,
+    ),
+    `/direct-entry/workers?scope=managed&project_id=proj_a&entry_id=${entryId}&worker_id=${workerId}&intake_confirmation_status=PENDING`,
+  );
+  assert.equal(
+    resolveSafeAuthDestination(
+      `/direct-entry/workers?scope=all&project_id=${projUuid.toUpperCase()}&intake_confirmation_status=CONFIRMED`,
+    ),
+    `/direct-entry/workers?scope=all&project_id=${projUuid}&intake_confirmation_status=CONFIRMED`,
+  );
+
+  // Rejects raw CCCD disguised as project_id, invalid scope, invalid UUID, invalid confirmation status
+  assert.equal(
+    resolveSafeAuthDestination(
+      "/direct-entry/workers?scope=uploader&project_id=001095000123&entry_id=not-uuid&worker_id=001095000123&intake_confirmation_status=DRAFT&national_id=001095000123",
+    ),
+    "/direct-entry/workers",
+  );
+
+  // Preserves project_id & worker_id on /direct-entry and strips everything else
+  assert.equal(
+    resolveSafeAuthDestination(
+      `/direct-entry?project_id=proj_alpha&worker_id=${workerId}&scope=managed&cccd=001095000123`,
+    ),
+    `/direct-entry?project_id=proj_alpha&worker_id=${workerId}`,
+  );
+  assert.equal(
+    resolveSafeAuthDestination("/direct-entry?project_id=001095000123&worker_id=bad"),
+    "/direct-entry",
+  );
+
+  // resolveSafeWorkersLoginNext prefers sanitized header path, falls back to searchParams, rejects external paths
+  assert.equal(
+    resolveSafeWorkersLoginNext(
+      `/direct-entry/workers?scope=managed&project_id=proj_a&entry_id=${entryId}&cccd=001095000123`,
+    ),
+    `/direct-entry/workers?scope=managed&project_id=proj_a&entry_id=${entryId}`,
+  );
+  assert.equal(
+    resolveSafeWorkersLoginNext(null, {
+      scope: "managed",
+      project_id: "proj_a",
+      entry_id: entryId,
+      cccd: "001095000123",
+    }),
+    `/direct-entry/workers?scope=managed&project_id=proj_a&entry_id=${entryId}`,
+  );
+  assert.equal(resolveSafeWorkersLoginNext("//evil.example/direct-entry/workers"), "/direct-entry/workers");
+  assert.equal(resolveSafeWorkersLoginNext("/dashboard?tab=general"), "/direct-entry/workers");
+
+  assert.deepEqual(
+    parseWorkerOperationsDeepLink({
+      scope: "managed",
+      project_id: "proj_a",
+      entry_id: entryId.toUpperCase(),
+      worker_id: workerId,
+      intake_confirmation_status: "PENDING",
+      national_id: "001095000123",
+    }),
+    {
+      initialScope: "managed",
+      initialProjectId: "proj_a",
+      initialEntryId: entryId,
+      initialWorkerId: workerId,
+      initialIntakeConfirmationStatus: "PENDING",
+    },
+  );
 });

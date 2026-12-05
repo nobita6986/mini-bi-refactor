@@ -334,6 +334,14 @@ export type WorkerPrivilegedEditResult = {
   profile: WorkerProfileSummary;
 };
 
+export type WorkerIntakeConfirmationStatus = "CONFIRMED" | "PENDING";
+
+export type WorkerAttachConflictingEpisode = {
+  entry_id: string;
+  project_id: string;
+  project_name: string;
+};
+
 export type WorkerAttachProjectResult = {
   outcome: "CREATED" | "EXISTING_EPISODE";
   created: boolean;
@@ -347,6 +355,11 @@ export type WorkerAttachProjectResult = {
   project_id: string;
   first_work_date: string;
   visible: boolean;
+  intake_confirmation_status?: WorkerIntakeConfirmationStatus | null;
+  intake_confirmed_at?: string | null;
+  transfer_source_entry_id?: string | null;
+  conflicting_episode?: WorkerAttachConflictingEpisode | null;
+  reconciliation_hold_id?: string | null;
 };
 
 export type WorkerLookupRequest = { national_id: string };
@@ -1530,6 +1543,62 @@ export function projectWorkerAttachProjectResult(
   ) {
     return null;
   }
+
+  let intakeConfirmationStatus: WorkerIntakeConfirmationStatus | null | undefined;
+  if (Object.hasOwn(value, "intake_confirmation_status")) {
+    if (
+      value.intake_confirmation_status !== null &&
+      value.intake_confirmation_status !== "CONFIRMED" &&
+      value.intake_confirmation_status !== "PENDING"
+    ) {
+      return null;
+    }
+    intakeConfirmationStatus = value.intake_confirmation_status;
+  }
+
+  let intakeConfirmedAt: string | null | undefined;
+  if (Object.hasOwn(value, "intake_confirmed_at")) {
+    if (!isNullableString(value.intake_confirmed_at)) return null;
+    intakeConfirmedAt = value.intake_confirmed_at;
+  }
+
+  let transferSourceEntryId: string | null | undefined;
+  if (Object.hasOwn(value, "transfer_source_entry_id")) {
+    if (value.transfer_source_entry_id !== null && !isUuid(value.transfer_source_entry_id)) {
+      return null;
+    }
+    transferSourceEntryId = value.transfer_source_entry_id;
+  }
+
+  let conflictingEpisode: WorkerAttachConflictingEpisode | null | undefined;
+  if (Object.hasOwn(value, "conflicting_episode")) {
+    if (value.conflicting_episode === null) {
+      conflictingEpisode = null;
+    } else if (
+      isRecord(value.conflicting_episode) &&
+      isUuid(value.conflicting_episode.entry_id) &&
+      typeof value.conflicting_episode.project_id === "string" &&
+      value.conflicting_episode.project_id.length > 0 &&
+      typeof value.conflicting_episode.project_name === "string"
+    ) {
+      conflictingEpisode = {
+        entry_id: value.conflicting_episode.entry_id,
+        project_id: value.conflicting_episode.project_id,
+        project_name: value.conflicting_episode.project_name,
+      };
+    } else {
+      return null;
+    }
+  }
+
+  let reconciliationHoldId: string | null | undefined;
+  if (Object.hasOwn(value, "reconciliation_hold_id")) {
+    if (value.reconciliation_hold_id !== null && !isUuid(value.reconciliation_hold_id)) {
+      return null;
+    }
+    reconciliationHoldId = value.reconciliation_hold_id;
+  }
+
   return {
     outcome: value.outcome,
     created: value.created,
@@ -1543,5 +1612,16 @@ export function projectWorkerAttachProjectResult(
     project_id: value.project_id,
     first_work_date: value.first_work_date,
     visible: value.visible,
+    ...(intakeConfirmationStatus !== undefined
+      ? { intake_confirmation_status: intakeConfirmationStatus }
+      : {}),
+    ...(intakeConfirmedAt !== undefined ? { intake_confirmed_at: intakeConfirmedAt } : {}),
+    ...(transferSourceEntryId !== undefined
+      ? { transfer_source_entry_id: transferSourceEntryId }
+      : {}),
+    ...(conflictingEpisode !== undefined ? { conflicting_episode: conflictingEpisode } : {}),
+    ...(reconciliationHoldId !== undefined
+      ? { reconciliation_hold_id: reconciliationHoldId }
+      : {}),
   };
 }

@@ -249,3 +249,64 @@ test("directory projects verified-link, reset-password, and cccd_locked booleans
     assert.equal(projectWorkerDirectoryRow({ ...row, [field]: null }), null, field);
   }
 });
+
+test("Phase 3: query accepts entry_id, worker_id, intake_confirmation_status and row projects additive identity/transfer fields", () => {
+  const workerId = "a1000000-0000-4000-8000-000000000001";
+  const sourceEntryId = "c1000000-0000-4000-8000-000000000099";
+
+  const parsed = query(
+    `scope=managed&project_id=proj_a&entry_id=${entryId}&worker_id=${workerId}&intake_confirmation_status=PENDING`,
+  );
+  assert.equal(parsed.ok, true);
+  assert.equal(parsed.value.entry_id, entryId);
+  assert.equal(parsed.value.worker_id, workerId);
+  assert.equal(parsed.value.intake_confirmation_status, "PENDING");
+
+  for (const invalid of [
+    "scope=managed&entry_id=not-a-uuid",
+    "scope=managed&worker_id=001095000123",
+    "scope=managed&intake_confirmation_status=UNKNOWN",
+    "scope=managed&intake_confirmation_status=pending",
+  ]) {
+    assert.deepEqual(query(invalid), { ok: false, code: "WORKER_QUERY_INVALID" }, invalid);
+  }
+
+  const projected = projectWorkerDirectoryRow({
+    ...row,
+    worker_id: workerId,
+    worker_code: "NLD-0000042",
+    intake_confirmation_status: "PENDING",
+    intake_confirmed_at: null,
+    transfer_source_entry_id: sourceEntryId,
+  });
+  assert.equal(projected?.worker_id, workerId);
+  assert.equal(projected?.worker_code, "NLD-0000042");
+  assert.equal(projected?.intake_confirmation_status, "PENDING");
+  assert.equal(projected?.intake_confirmed_at, null);
+  assert.equal(projected?.transfer_source_entry_id, sourceEntryId);
+  assert.equal(projected?.employment_status, "ON");
+
+  // Confirmed with timestamp
+  const confirmed = projectWorkerDirectoryRow({
+    ...row,
+    worker_id: workerId,
+    worker_code: "NLD-0000042",
+    intake_confirmation_status: "CONFIRMED",
+    intake_confirmed_at: "2026-12-06T08:00:00.000000Z",
+    transfer_source_entry_id: null,
+  });
+  assert.equal(confirmed?.intake_confirmation_status, "CONFIRMED");
+  assert.equal(confirmed?.intake_confirmed_at, "2026-12-06T08:00:00.000000Z");
+
+  // Malformed additive identity/transfer fields fail closed
+  for (const [label, bad] of Object.entries({
+    "bad worker_id": { ...row, worker_id: "not-uuid" },
+    "bad worker_code": { ...row, worker_code: "hrp-2026-000001" },
+    "bad intake_confirmation_status": { ...row, intake_confirmation_status: "WAITING" },
+    "bad intake_confirmed_at": { ...row, intake_confirmed_at: "not-a-date" },
+    "bad transfer_source_entry_id": { ...row, transfer_source_entry_id: "nope" },
+    "employment_status must not become PENDING": { ...row, employment_status: "PENDING" },
+  })) {
+    assert.equal(projectWorkerDirectoryRow(bad), null, label);
+  }
+});

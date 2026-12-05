@@ -78,6 +78,71 @@ const ADMIN_PERSON_DETAIL_PATH_RE =
 const ADMIN_PERSON_ACCOUNT_DETAIL_PATH_RE =
   /^\/admin\/organization\/persons\/account\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
 
+const UUID_PARAM_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const SAFE_PROJECT_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
+const RAW_NATIONAL_ID_RE = /^[0-9]{9,12}$/;
+const WORKER_DIRECTORY_SCOPES = new Set(["managed", "recruited", "team", "all"]);
+const INTAKE_CONFIRMATION_STATUSES = new Set(["PENDING", "CONFIRMED"]);
+
+function sanitizeUuidParam(raw: string | null | undefined): string | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  return UUID_PARAM_RE.test(trimmed) ? trimmed.toLowerCase() : null;
+}
+
+function sanitizeProjectIdParam(raw: string | null | undefined): string | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!SAFE_PROJECT_ID_RE.test(trimmed) || RAW_NATIONAL_ID_RE.test(trimmed)) {
+    return null;
+  }
+  return UUID_PARAM_RE.test(trimmed) ? trimmed.toLowerCase() : trimmed;
+}
+
+export type WorkerOperationsDeepLinkParams = {
+  initialScope?: "managed" | "recruited" | "team" | "all";
+  initialProjectId?: string;
+  initialEntryId?: string;
+  initialWorkerId?: string;
+  initialIntakeConfirmationStatus?: "PENDING" | "CONFIRMED";
+};
+
+function firstParamValue(
+  source: URLSearchParams | Record<string, string | string[] | undefined>,
+  key: string,
+): string | null {
+  if (source instanceof URLSearchParams) {
+    return source.get(key);
+  }
+  const value = source[key];
+  if (typeof value === "string") return value;
+  if (Array.isArray(value) && typeof value[0] === "string") return value[0];
+  return null;
+}
+
+export function parseWorkerOperationsDeepLink(
+  source: URLSearchParams | Record<string, string | string[] | undefined>,
+): WorkerOperationsDeepLinkParams {
+  const out: WorkerOperationsDeepLinkParams = {};
+  const rawScope = firstParamValue(source, "scope")?.trim();
+  if (rawScope && WORKER_DIRECTORY_SCOPES.has(rawScope)) {
+    out.initialScope = rawScope as WorkerOperationsDeepLinkParams["initialScope"];
+  }
+  const projectId = sanitizeProjectIdParam(firstParamValue(source, "project_id"));
+  if (projectId) out.initialProjectId = projectId;
+  const entryId = sanitizeUuidParam(firstParamValue(source, "entry_id"));
+  if (entryId) out.initialEntryId = entryId;
+  const workerId = sanitizeUuidParam(firstParamValue(source, "worker_id"));
+  if (workerId) out.initialWorkerId = workerId;
+  const rawStatus = firstParamValue(source, "intake_confirmation_status")?.trim();
+  if (rawStatus && INTAKE_CONFIRMATION_STATUSES.has(rawStatus)) {
+    out.initialIntakeConfirmationStatus =
+      rawStatus as WorkerOperationsDeepLinkParams["initialIntakeConfirmationStatus"];
+  }
+  return out;
+}
+
 export const SAFE_PARTNER_DESTINATIONS = [
   "/partner",
   "/partner/recruitment",
@@ -153,6 +218,30 @@ export function resolveSafeAuthDestination(next: string | null | undefined): str
     return "/dashboard";
   }
 
+  if (path === "/direct-entry/workers") {
+    const deep = parseWorkerOperationsDeepLink(searchParams);
+    const reconstructed = new URLSearchParams();
+    if (deep.initialScope) reconstructed.set("scope", deep.initialScope);
+    if (deep.initialProjectId) reconstructed.set("project_id", deep.initialProjectId);
+    if (deep.initialEntryId) reconstructed.set("entry_id", deep.initialEntryId);
+    if (deep.initialWorkerId) reconstructed.set("worker_id", deep.initialWorkerId);
+    if (deep.initialIntakeConfirmationStatus) {
+      reconstructed.set("intake_confirmation_status", deep.initialIntakeConfirmationStatus);
+    }
+    const qs = reconstructed.toString();
+    return qs ? `${path}?${qs}` : path;
+  }
+
+  if (path === "/direct-entry") {
+    const reconstructed = new URLSearchParams();
+    const projectId = sanitizeProjectIdParam(searchParams.get("project_id"));
+    if (projectId) reconstructed.set("project_id", projectId);
+    const workerId = sanitizeUuidParam(searchParams.get("worker_id"));
+    if (workerId) reconstructed.set("worker_id", workerId);
+    const qs = reconstructed.toString();
+    return qs ? `${path}?${qs}` : path;
+  }
+
   const allowedTabs = ALLOWED_ROUTE_TABS[path];
   if (!allowedTabs) {
     return path;
@@ -168,6 +257,33 @@ export function resolveSafeAuthDestination(next: string | null | undefined): str
 export function resolveSafeAdminLoginNext(rawPath: string | null | undefined): string {
   const safe = resolveSafeAuthDestination(rawPath);
   return safe.startsWith("/admin") ? safe : "/admin";
+}
+
+/** Resolves a safe `/direct-entry/workers` login redirect target, preserving allowlisted deep-link params. */
+export function resolveSafeWorkersLoginNext(
+  rawHeaderPath: string | null | undefined,
+  searchParams?: Record<string, string | string[] | undefined>,
+): string {
+  if (typeof rawHeaderPath === "string" && rawHeaderPath.length > 0) {
+    const safe = resolveSafeAuthDestination(rawHeaderPath);
+    if (safe === "/direct-entry/workers" || safe.startsWith("/direct-entry/workers?")) {
+      return safe;
+    }
+  }
+  if (searchParams) {
+    const deep = parseWorkerOperationsDeepLink(searchParams);
+    const reconstructed = new URLSearchParams();
+    if (deep.initialScope) reconstructed.set("scope", deep.initialScope);
+    if (deep.initialProjectId) reconstructed.set("project_id", deep.initialProjectId);
+    if (deep.initialEntryId) reconstructed.set("entry_id", deep.initialEntryId);
+    if (deep.initialWorkerId) reconstructed.set("worker_id", deep.initialWorkerId);
+    if (deep.initialIntakeConfirmationStatus) {
+      reconstructed.set("intake_confirmation_status", deep.initialIntakeConfirmationStatus);
+    }
+    const qs = reconstructed.toString();
+    return qs ? `/direct-entry/workers?${qs}` : "/direct-entry/workers";
+  }
+  return "/direct-entry/workers";
 }
 
 export type PostLoginActorLike = {
