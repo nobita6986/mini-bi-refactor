@@ -6,7 +6,8 @@ import path from "node:path";
 
 import { assertZeroOrphanTests } from "./ci-test-manifest.mjs";
 
-const SHARD_COUNT = 6;
+const PGLITE_SHARD_COUNT = 10;
+const POSTGRES_SHARD_COUNT = 2;
 const POSTGRES_TARGET = "postgres";
 const POSTGRES_TEST_FILES = new Set([
   "scripts/s0-t1-c-rpc-acl.test.mjs",
@@ -316,13 +317,21 @@ const POSTGRES_TEST_WEIGHTS = {
   "test:vfin-01": 2.4,
 };
 
-const target = process.argv[2];
-const shard = Number(target);
-const listOnly = process.argv.includes("--list");
+const rawArgs = process.argv.slice(2);
+const listOnly = rawArgs.includes("--list");
+const positionalArgs = rawArgs.filter((arg) => arg !== "--list");
+const isPostgres = positionalArgs[0] === POSTGRES_TARGET;
+const targetShardCount = isPostgres ? POSTGRES_SHARD_COUNT : PGLITE_SHARD_COUNT;
+const expectedArgCount = isPostgres ? 2 : 1;
+const shardArg = isPostgres ? positionalArgs[1] : positionalArgs[0];
+const shard = /^\d+$/.test(shardArg ?? "") ? Number(shardArg) : Number.NaN;
 
-if (target !== POSTGRES_TARGET &&
-    (!Number.isInteger(shard) || shard < 1 || shard > SHARD_COUNT)) {
-  throw new Error(`Target must be an integer from 1 to ${SHARD_COUNT}, or postgres.`);
+if (positionalArgs.length !== expectedArgCount ||
+    !Number.isInteger(shard) || shard < 1 || shard > targetShardCount) {
+  throw new Error(
+    `Target must be <1..${PGLITE_SHARD_COUNT}> or `
+      + `${POSTGRES_TARGET} <1..${POSTGRES_SHARD_COUNT}> (optional --list).`,
+  );
 }
 
 const packageJson = JSON.parse(
@@ -421,26 +430,37 @@ assertZeroOrphanTests({
   postgresTestFiles: POSTGRES_TEST_FILES,
 });
 
-const pgliteShards = Array.from({ length: SHARD_COUNT }, () => ({ plans: [], weight: 0 }));
-for (const plan of [...pglitePlans].sort((left, right) =>
-  (PGLITE_TEST_WEIGHTS[right.name] ?? 1) - (PGLITE_TEST_WEIGHTS[left.name] ?? 1) || left.index - right.index)) {
-  const destination = pgliteShards.reduce((lightest, candidate) =>
-    candidate.weight < lightest.weight ? candidate : lightest);
-  destination.plans.push(plan);
-  destination.weight += PGLITE_TEST_WEIGHTS[plan.name] ?? 1;
-}
+const packShards = (plans, shardCount, weights) => {
+  const shards = Array.from({ length: shardCount }, () => ({ plans: [], weight: 0 }));
+  for (const plan of [...plans].sort((left, right) =>
+    (weights[right.name] ?? 1) - (weights[left.name] ?? 1) || left.index - right.index)) {
+    const destination = shards.reduce((lightest, candidate) =>
+      candidate.weight < lightest.weight ? candidate : lightest);
+    destination.plans.push(plan);
+    destination.weight += weights[plan.name] ?? 1;
+  }
+  return shards;
+};
+
+const pgliteShards = packShards(pglitePlans, PGLITE_SHARD_COUNT, PGLITE_TEST_WEIGHTS);
+const postgresShards = packShards(postgresPlans, POSTGRES_SHARD_COUNT, POSTGRES_TEST_WEIGHTS);
 
 if (pgliteShards.reduce((total, item) => total + countTests(item.plans), 0) !== pgliteTestCount) {
   throw new Error("CI PGlite sharding produced an inconsistent test plan.");
 }
-
-const isPostgres = target === POSTGRES_TARGET;
-const activeWeights = isPostgres ? POSTGRES_TEST_WEIGHTS : PGLITE_TEST_WEIGHTS;
-const selected = isPostgres ? postgresPlans : pgliteShards[shard - 1].plans;
-
-if (selected.length === 0) {
-  throw new Error(`CI test shard ${shard} is empty.`);
+if (postgresShards.reduce((total, item) => total + countTests(item.plans), 0) !== postgresTestCount) {
+  throw new Error("CI PostgreSQL sharding produced an inconsistent test plan.");
 }
+if (pgliteShards.some((item) => item.plans.length === 0)) {
+  throw new Error("CI PGlite sharding produced an empty shard.");
+}
+if (postgresShards.some((item) => item.plans.length === 0)) {
+  throw new Error("CI PostgreSQL sharding produced an empty shard.");
+}
+
+const activeWeights = isPostgres ? POSTGRES_TEST_WEIGHTS : PGLITE_TEST_WEIGHTS;
+const selectedShard = (isPostgres ? postgresShards : pgliteShards)[shard - 1];
+const selected = selectedShard.plans;
 
 const selectedCommandCount = selected.reduce(
   (total, plan) => total + plan.commands.length,
@@ -453,9 +473,6 @@ const selectedTestCount = selected.reduce(
   ),
   0,
 );
-const selectedWeight = isPostgres
-  ? postgresPlans.reduce((total, plan) => total + (POSTGRES_TEST_WEIGHTS[plan.name] ?? 1), 0)
-  : pgliteShards[shard - 1].weight;
 
 console.log(
   `CI test plan: ${pgliteTestCount} PGlite and ${postgresTestCount} real PostgreSQL `
@@ -463,11 +480,11 @@ console.log(
     + `${duplicateTestCount} exact duplicates removed from ${originalTestCount}`,
 );
 const targetLabel = isPostgres
-  ? "Real PostgreSQL concurrency"
-  : `PGlite shard ${shard}/${SHARD_COUNT}`;
+  ? `Real PostgreSQL concurrency shard ${shard}/${POSTGRES_SHARD_COUNT}`
+  : `PGlite shard ${shard}/${PGLITE_SHARD_COUNT}`;
 console.log(`${targetLabel}: ${selected.length} package scripts, `
   + `${selectedCommandCount} node commands, ${selectedTestCount} file invocations, `
-  + `${selectedWeight.toFixed(1)}s estimated`);
+  + `${selectedShard.weight.toFixed(1)}s estimated`);
 if (listOnly) {
   for (const plan of selected) {
     for (const command of plan.commands) {
@@ -480,7 +497,7 @@ if (listOnly) {
 const summaryPath = process.env.GITHUB_STEP_SUMMARY;
 if (summaryPath) {
   appendFileSync(summaryPath,
-    `### ${targetLabel} (${selectedWeight.toFixed(1)}s estimated)\n\n| Test suite | Actual | Estimated | Result |\n`
+    `### ${targetLabel} (${selectedShard.weight.toFixed(1)}s estimated)\n\n| Test suite | Actual | Estimated | Result |\n`
       + "|---|---:|---:|---|\n", "utf8");
 }
 
