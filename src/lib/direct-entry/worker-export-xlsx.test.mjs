@@ -44,15 +44,19 @@ async function reload(bytes) {
   return { excel, sheet: workbook.getWorksheet("Người lao động") };
 }
 
-test("the workbook has exactly the 23 headers in order", async () => {
-  const { sheet } = await reload(await buildWorkerExportXlsx([row()]));
+test("the workbook has exactly the 24 headers in order with separate Mã NLĐ and Mã nhân viên", async () => {
+  const { sheet } = await reload(await buildWorkerExportXlsx([row({ worker_code: "NLD-0000001" })]));
   const header = sheet.getRow(1);
   assert.deepEqual(
     WORKER_EXPORT_COLUMNS.map((_, index) => header.getCell(index + 1).value),
     WORKER_EXPORT_COLUMNS.map((column) => column.header));
-  assert.equal(WORKER_EXPORT_COLUMNS.length, 23);
-  assert.equal(header.getCell(14).value, "Tài khoản đăng nhập");
-  assert.equal(header.getCell(23).value, "Giới tính");
+  assert.equal(WORKER_EXPORT_COLUMNS.length, 24);
+  assert.equal(header.getCell(1).value, "Mã NLĐ");
+  assert.equal(header.getCell(2).value, "Mã nhân viên");
+  assert.equal(header.getCell(15).value, "Tài khoản đăng nhập");
+  assert.equal(header.getCell(24).value, "Giới tính");
+  assert.equal(sheet.getRow(2).getCell(1).value, "NLD-0000001");
+  assert.equal(sheet.getRow(2).getCell(2).value, "hrp-2026-300001");
 });
 
 test("exports the 3 worker_login_account_status values as literal text", async () => {
@@ -68,7 +72,7 @@ test("exports the 3 worker_login_account_status values as literal text", async (
   assert.equal(sheet.getRow(2).getCell(colIndex).numFmt, "@");
 });
 
-test("exports Giới tính at column 23 for MALE, FEMALE, OTHER, and missing/null", async () => {
+test("exports Giới tính at column 24 for MALE, FEMALE, OTHER, and missing/null", async () => {
   const { sheet } = await reload(await buildWorkerExportXlsx([
     row({ gender: "MALE", worker_login_account_status: "Đã có tài khoản" }),
     row({ gender: "FEMALE", worker_login_account_status: "Chưa có tài khoản" }),
@@ -78,8 +82,8 @@ test("exports Giới tính at column 23 for MALE, FEMALE, OTHER, and missing/nul
   ]));
   const genderIndex = WORKER_EXPORT_COLUMNS.findIndex((c) => c.key === "gender") + 1;
   const loginIndex = WORKER_EXPORT_COLUMNS.findIndex((c) => c.key === "worker_login_account_status") + 1;
-  assert.equal(genderIndex, 23);
-  assert.equal(loginIndex, 14);
+  assert.equal(genderIndex, 24);
+  assert.equal(loginIndex, 15);
   assert.equal(sheet.getRow(2).getCell(genderIndex).value, "Nam");
   assert.equal(sheet.getRow(2).getCell(loginIndex).value, "Đã có tài khoản");
   assert.equal(sheet.getRow(3).getCell(genderIndex).value, "Nữ");
@@ -93,12 +97,20 @@ test("exports Giới tính at column 23 for MALE, FEMALE, OTHER, and missing/nul
   assert.equal(sheet.getRow(2).getCell(genderIndex).numFmt, "@");
 });
 
-test("all exported columns use Excel text format and leading zeros survive", async () => {
-  const { sheet } = await reload(await buildWorkerExportXlsx([row()]));
+test("all exported columns use Excel text format and leading zeros survive as string cells", async () => {
+  const bytes = await buildWorkerExportXlsx([
+    row({ worker_code: "NLD-0000042", national_id: "001234567890" }),
+  ]);
+  assert.equal(Buffer.from(bytes).includes("xl/sharedStrings.xml"), true, "workbook uses shared strings (t=s)");
+  const { excel, sheet } = await reload(bytes);
   const dataRow = sheet.getRow(2);
   const index = (key) => WORKER_EXPORT_COLUMNS.findIndex((c) => c.key === key) + 1;
 
-  assert.equal(dataRow.getCell(index("national_id")).value, "012345678901");
+  const cccdCell = dataRow.getCell(index("national_id"));
+  assert.equal(cccdCell.type, excel.ValueType.String);
+  assert.equal(cccdCell.value, "001234567890");
+  assert.equal(dataRow.getCell(index("worker_code")).value, "NLD-0000042");
+  assert.equal(dataRow.getCell(index("employee_code")).value, "hrp-2026-300001");
   assert.equal(dataRow.getCell(index("phone")).value, "0900000001");
   assert.equal(dataRow.getCell(index("account_number")).value, "012345678901");
   for (const column of WORKER_EXPORT_COLUMNS) {

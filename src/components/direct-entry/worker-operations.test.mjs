@@ -587,14 +587,658 @@ test("T1A UI Polish Task 4: WorkerTable status cell removes bank account summary
   assert.doesNotMatch(tableSource, /const bank\s*=/);
   assert.doesNotMatch(source, /\bbankAccountSummary\b/);
 
-  // Status badge remains intact in WorkerTable
+  // Status badge remains intact in WorkerTable inside a flex-wrap container
   assert.match(
     tableSource,
-    /<td className=\{DATA_TABLE_TD_CLASS \+ " whitespace-nowrap"\} data-label="Trạng thái">\s*<StatusBadge tone=\{statusTone\} dot>\s*\{workerStatusLabel\(row\.employment_status\)\}\s*<\/StatusBadge>\s*<\/td>/,
+    /<td className=\{DATA_TABLE_TD_CLASS\} data-label="Trạng thái">\s*<div className=\{styles\.statusBadgeGroup\} data-testid="worker-row-status-group">[\s\S]*?workerEpisodeWorkStatusLabel\(row\.employment_status, row\.intake_confirmation_status\)[\s\S]*?workerStatusLabel\(row\.employment_status\)/,
   );
 
   // Bank section in drawer (#worker-bank-fields) and worker detail dialog remain intact
   assert.match(source, /id="worker-bank-fields"[^>]*>\{BANK_ACCOUNT_SECTION_LABEL\}<\/h3>/);
   assert.match(workerDetailDialog, /bankAccountSummary\(row\.payment\)/);
   assert.match(workerDetailDialog, /id="worker-detail-payment">Thanh toán<\/h3>/);
+});
+
+test("Phase 5.3: bidirectional URL sync, focused entry highlight, flex-wrap confirmation badges, direct Cho nghỉ, Rút trùng, root search & review holds", () => {
+  const cssSource = readFileSync(new URL("./worker-operations.module.css", import.meta.url), "utf8");
+
+  // Bidirectional URL query sync (no raw CCCD in URL)
+  assert.match(source, /readWorkerDirectoryQueryFromSearch\(window\.location\.search\)/);
+  assert.match(source, /buildWorkerDirectoryUrlSearch\(\{/);
+  assert.match(source, /window\.history\.replaceState\(null, "", nextRelativeUrl\)/);
+  assert.match(source, /window\.addEventListener\("popstate", applyFromLocation\)/);
+  assert.match(source, /data-testid="worker-filter-intake-confirmation"/);
+  assert.match(source, /intake_confirmation_status=/);
+
+  // Focused entry highlight + reset chip
+  assert.match(source, /data-testid="worker-entry-focus-banner"/);
+  assert.match(source, /data-testid="worker-clear-entry-focus"/);
+  assert.match(source, /Bỏ lọc đợt cụ thể/);
+  assert.match(source, /data-focused-entry=\{isFocused \? "true" : undefined\}/);
+
+  // Flex-wrap status container + worker_code alongside legacy employee_code
+  assert.match(cssSource, /\.statusBadgeGroup\s*\{[\s\S]*flex-wrap:\s*wrap;/);
+  assert.match(source, /data-testid="worker-row-worker-code"/);
+  assert.match(source, /Mã đợt cũ:/);
+
+  // Direct Cho nghỉ + disabled Đã nghỉ + Rút trùng + Thêm vào dự án
+  assert.match(source, /data-testid="worker-row-offboard-btn"/);
+  assert.match(source, /data-testid="worker-row-already-off"/);
+  assert.match(source, /data-testid="worker-direct-offboard-dialog"/);
+  assert.match(source, /data-testid="direct-offboard-leave-date"/);
+  assert.match(source, /data-testid="direct-offboard-reload-btn"/);
+  assert.match(source, /data-testid="worker-row-self-withdraw-btn"/);
+  assert.match(source, /duplicate-cccd-report\/self-withdraw/);
+  assert.match(source, /data-testid="worker-row-attach-project-link"/);
+  assert.match(source, /href=\{`\/direct-entry\?worker_id=\$\{encodeURIComponent\(row\.worker_id\)\}`\}/);
+
+  // Root profile / 0-episode search panel + Review Holds panel
+  assert.match(source, /data-testid="root-profile-search-panel"/);
+  assert.match(source, /\/worker-profiles\/search/);
+  assert.match(source, /WORKER_NO_PROJECT_LABEL/);
+  assert.match(source, /<WorkerReviewHoldsPanel/);
+  assert.match(source, /defaultExpanded=\{reviewHoldsAutoOpen\}/);
+});
+
+test("Phase 5.3: display-labels helpers render Vietnamese intake confirmation, 0-episode, inherited-doc and review-hold labels", async () => {
+  const labels = await import("../../lib/direct-entry/display-labels.ts");
+  assert.equal(labels.workerEpisodeWorkStatusLabel("ON", "PENDING"), "Đang làm · Chờ xác nhận");
+  assert.equal(labels.workerEpisodeWorkStatusLabel("ON", "CONFIRMED"), "Đang làm");
+  assert.equal(labels.workerEpisodeWorkStatusLabel("OFF", "CONFIRMED"), "Đã nghỉ");
+  assert.equal(labels.intakeConfirmationStatusUiLabel("PENDING"), "Chờ xác nhận");
+  assert.equal(labels.intakeConfirmationStatusUiLabel("CONFIRMED"), "Đã xác nhận");
+  assert.equal(labels.intakeConfirmationStatusUiLabel(null), "");
+  assert.equal(labels.WORKER_NO_PROJECT_LABEL, "Chưa vào dự án");
+  assert.equal(labels.WORKER_INHERITED_DOCUMENT_LABEL, "Dùng từ hồ sơ gốc");
+  assert.equal(labels.WORKER_EPISODE_CONTRACT_LABEL, "Theo đợt làm việc này");
+  assert.equal(labels.reviewHoldReasonUiLabel("NEEDS_RECONCILIATION"), "Cần đối chiếu hồ sơ");
+  assert.equal(
+    labels.reviewHoldReasonUiLabel("AMBIGUOUS_MULTI_SOURCE_TRANSFER"),
+    "Chuyển dự án từ nhiều đợt đang làm",
+  );
+});
+
+test("Phase 5.3: bidirectional URL sync & root profile search payload helpers preserve deep-links and keep raw CCCD out of URLs", async () => {
+  const Module = (await import("node:module")).default;
+  const path = (await import("node:path")).default;
+  const ts = (await import("typescript")).default;
+  const repoRoot = path.resolve(import.meta.dirname, "../../..");
+  const origLoad = Module._load;
+  const origTs = Module._extensions[".ts"];
+  const origTsx = Module._extensions[".tsx"];
+  const proxyStub = new Proxy({}, { get: (_, prop) => (prop === "__esModule" ? true : () => null) });
+
+  try {
+    Module._load = function patchedLoad(request, parent, isMain) {
+      if (
+        request === "react" ||
+        request === "react/jsx-runtime" ||
+        request === "next/link" ||
+        request === "radix-ui" ||
+        request.endsWith(".css") ||
+        request.startsWith("@/components/")
+      ) {
+        return proxyStub;
+      }
+      if (request.startsWith("@/")) {
+        return origLoad.call(this, path.join(repoRoot, "src", request.slice(2)), parent, isMain);
+      }
+      return origLoad.call(this, request, parent, isMain);
+    };
+    for (const ext of [".ts", ".tsx"]) {
+      Module._extensions[ext] = (mod, filename) => {
+        const compiled = ts.transpileModule(readFileSync(filename, "utf8"), {
+          fileName: filename,
+          compilerOptions: {
+            module: ts.ModuleKind.CommonJS,
+            target: ts.ScriptTarget.ES2022,
+            jsx: ts.JsxEmit.ReactJSX,
+            esModuleInterop: true,
+            allowImportingTsExtensions: true,
+          },
+        });
+        mod._compile(compiled.outputText, filename);
+      };
+    }
+
+    const {
+      readWorkerDirectoryQueryFromSearch,
+      buildWorkerDirectoryUrlSearch,
+      buildRootProfileSearchPayload,
+    } = Module.createRequire(path.join(repoRoot, "package.json"))(
+      "./src/components/direct-entry/worker-operations.tsx",
+    );
+
+    const entryId = "11111111-1111-4111-8111-111111111111";
+    const workerId = "22222222-2222-4222-8222-222222222222";
+    const parsed = readWorkerDirectoryQueryFromSearch(
+      `?scope=managed&project_id=PRJ_A&entry_id=${entryId}&worker_id=${workerId}&intake_confirmation_status=PENDING&tab=review-holds`,
+    );
+    assert.equal(parsed.scope, "managed");
+    assert.equal(parsed.projectId, "PRJ_A");
+    assert.equal(parsed.entryId, entryId);
+    assert.equal(parsed.workerId, workerId);
+    assert.equal(parsed.intakeConfirmationStatus, "PENDING");
+    assert.equal(parsed.tab, "review-holds");
+
+    // Reject raw 12-digit CCCD smuggled into project_id
+    const rejectedCccd = readWorkerDirectoryQueryFromSearch("?scope=managed&project_id=001234567890");
+    assert.equal(rejectedCccd.projectId, undefined);
+
+    const rebuilt = buildWorkerDirectoryUrlSearch({
+      tab: "managed",
+      projectId: "PRJ_A",
+      entryId,
+      workerId: "",
+      intakeConfirmationStatus: "PENDING",
+      keepReviewHoldsTab: false,
+    });
+    assert.equal(
+      rebuilt,
+      `scope=managed&project_id=PRJ_A&entry_id=${entryId}&intake_confirmation_status=PENDING`,
+    );
+
+    // Root profile search routes leading-zero CCCD strictly to POST JSON body
+    assert.deepEqual(buildRootProfileSearchPayload("001234567890"), {
+      national_id: "001234567890",
+      page_size: 25,
+      offset: 0,
+    });
+    assert.deepEqual(buildRootProfileSearchPayload("NLD-0000123"), {
+      code: "NLD-0000123",
+      page_size: 25,
+      offset: 0,
+    });
+    assert.deepEqual(buildRootProfileSearchPayload("hrp-2026-000123"), {
+      code: "hrp-2026-000123",
+      page_size: 25,
+      offset: 0,
+    });
+    assert.deepEqual(buildRootProfileSearchPayload("Nguyễn Văn A"), {
+      query: "Nguyễn Văn A",
+      page_size: 25,
+      offset: 0,
+    });
+  } finally {
+    Module._load = origLoad;
+    Module._extensions[".ts"] = origTs;
+    Module._extensions[".tsx"] = origTsx;
+  }
+});
+
+test("Phase 5.3 regressions: popstate clears deep-link filters, explicit can_self_withdraw=false wins, and DirectOffboardDialog caps reason at 1000 chars", async () => {
+  const Module = (await import("node:module")).default;
+  const path = (await import("node:path")).default;
+  const ts = (await import("typescript")).default;
+  const repoRoot = path.resolve(import.meta.dirname, "../../..");
+  const origLoad = Module._load;
+  const origTs = Module._extensions[".ts"];
+  const origTsx = Module._extensions[".tsx"];
+  const origFetch = globalThis.fetch;
+  const origWindow = globalThis.window;
+
+  let activeInst = null;
+  let idSeq = 0;
+  function equalDeps(prev, next) {
+    return (
+      Array.isArray(prev) &&
+      Array.isArray(next) &&
+      prev.length === next.length &&
+      prev.every((v, i) => Object.is(v, next[i]))
+    );
+  }
+  const reactShim = {
+    __esModule: true,
+    Fragment: "Fragment",
+    useId() {
+      const inst = activeInst;
+      const idx = inst.cursor++;
+      if (!inst.slots[idx]) inst.slots[idx] = { id: `uid-${++idSeq}` };
+      return inst.slots[idx].id;
+    },
+    useState(initial) {
+      const inst = activeInst;
+      const idx = inst.cursor++;
+      if (!inst.slots[idx]) {
+        inst.slots[idx] = { value: typeof initial === "function" ? initial() : initial };
+      }
+      const slot = inst.slots[idx];
+      const setter = (next) => {
+        if (inst.unmounted) return;
+        const computed = typeof next === "function" ? next(slot.value) : next;
+        if (!Object.is(computed, slot.value)) {
+          slot.value = computed;
+          inst.dirty = true;
+        }
+      };
+      return [slot.value, setter];
+    },
+    useRef(initial) {
+      const inst = activeInst;
+      const idx = inst.cursor++;
+      if (!inst.slots[idx]) inst.slots[idx] = { current: initial };
+      return inst.slots[idx];
+    },
+    useMemo(factory, deps) {
+      const inst = activeInst;
+      const idx = inst.cursor++;
+      const slot = inst.slots[idx];
+      if (!slot || deps === undefined || !equalDeps(slot.deps, deps)) {
+        const value = factory();
+        inst.slots[idx] = { deps, value };
+        return value;
+      }
+      return slot.value;
+    },
+    useCallback(fn, deps) {
+      return reactShim.useMemo(() => fn, deps);
+    },
+    useEffect(effect, deps) {
+      const inst = activeInst;
+      const idx = inst.cursor++;
+      const prev = inst.slots[idx];
+      if (!prev || deps === undefined || !equalDeps(prev.deps, deps)) {
+        const slot = { deps, cleanup: prev?.cleanup ?? null, setupFn: effect, registered: false };
+        inst.slots[idx] = slot;
+        inst.pendingEffects.push(() => {
+          if (typeof slot.cleanup === "function") {
+            const fn = slot.cleanup;
+            slot.cleanup = null;
+            fn();
+          }
+          if (inst.unmounted) return;
+          const cleanup = slot.setupFn();
+          slot.cleanup = typeof cleanup === "function" ? cleanup : null;
+          if (!slot.registered) {
+            slot.registered = true;
+            inst.cleanups.add(() => {
+              if (typeof slot.cleanup === "function") {
+                const fn = slot.cleanup;
+                slot.cleanup = null;
+                fn();
+              }
+            });
+          }
+        });
+      } else {
+        prev.setupFn = effect;
+      }
+    },
+  };
+  function jsx(type, props, key) {
+    return { type, props: props ?? {}, key: key ?? null };
+  }
+  function makeStub(label) {
+    const fn = () => null;
+    fn.__stubName = label;
+    return fn;
+  }
+  const ReviewHoldsStub = makeStub("WorkerReviewHoldsPanel");
+  const LinkStub = makeStub("Link");
+  const DialogStub = {
+    Root: ({ open, children }) => (open ? jsx("div", { "data-dialog": "root", children }) : null),
+    Portal: ({ children }) => jsx("div", { children }),
+    Overlay: () => null,
+    Content: ({ children, ...rest }) => jsx("div", { ...rest, children }),
+    Title: ({ children }) => jsx("h2", { children }),
+    Description: ({ children }) => jsx("p", { children }),
+  };
+
+  function collectNodes(node, out = []) {
+    if (node == null || typeof node !== "object") return out;
+    if (Array.isArray(node)) {
+      for (const item of node) collectNodes(item, out);
+      return out;
+    }
+    if ("type" in node) {
+      out.push(node);
+      if (typeof node.type === "function" && !node.type.__stubName) {
+        try {
+          const rendered = node.type(node.props ?? {});
+          collectNodes(rendered, out);
+        } catch {
+          // stateful child components (e.g. dialogs using hooks) are inspected separately
+        }
+      } else {
+        for (const value of Object.values(node.props ?? {})) {
+          if (value && typeof value === "object") collectNodes(value, out);
+        }
+      }
+    }
+    return out;
+  }
+
+  const ENTRY_1 = "11111111-1111-4111-8111-111111111111";
+  const ENTRY_2 = "22222222-2222-4222-8222-222222222222";
+  const ENTRY_3 = "55555555-5555-4555-8555-555555555555";
+  const WORKER_1 = "33333333-3333-4333-8333-333333333333";
+  const RECRUITER_1 = "44444444-4444-4444-8444-444444444444";
+
+  const makeRow = (overrides = {}) => ({
+    entry_id: ENTRY_1,
+    entry_version: 2,
+    submission_state: "SUBMITTED",
+    worker_id: WORKER_1,
+    worker_code: "NLD-0000101",
+    employee_code: "hrp-2026-000101",
+    display_name: "Nguyễn Văn A",
+    project_id: "PRJ_A",
+    project_display: "Dự án A",
+    provider_type: "hrp",
+    recruiter_id: RECRUITER_1,
+    recruiter_display: "Tuyển dụng A",
+    first_work_date: "2026-12-01",
+    employment_status: "ON",
+    labor_type: "TEMPORARY",
+    labor_type_display: "Thời vụ",
+    intake_confirmation_status: "PENDING",
+    intake_confirmed_at: null,
+    transfer_source_entry_id: null,
+    is_project_manager: true,
+    payment: null,
+    pending_request: null,
+    last_decision: null,
+    allowed_actions: {
+      view: true,
+      view_pii: true,
+      view_payment: true,
+      propose_change: false,
+      propose_change_code: null,
+      direct_edit: true,
+    },
+    ...overrides,
+  });
+
+  const popListeners = new Set();
+  const replaceStateCalls = [];
+  const fakeWindow = {
+    location: {
+      pathname: "/direct-entry/workers",
+      search: `?scope=managed&project_id=PRJ_A&entry_id=${ENTRY_1}&worker_id=${WORKER_1}&intake_confirmation_status=PENDING&tab=review-holds`,
+    },
+    history: {
+      replaceState(_state, _title, url) {
+        replaceStateCalls.push(String(url));
+        const parsed = new URL(String(url), "https://app.example");
+        fakeWindow.location.pathname = parsed.pathname;
+        fakeWindow.location.search = parsed.search;
+      },
+    },
+    addEventListener(type, fn) {
+      if (type === "popstate") popListeners.add(fn);
+    },
+    removeEventListener(type, fn) {
+      if (type === "popstate") popListeners.delete(fn);
+    },
+    dispatchEvent(event) {
+      if (event.type === "popstate") {
+        for (const fn of [...popListeners]) fn(event);
+      }
+      return true;
+    },
+  };
+
+  const workerListRows = [
+    makeRow({ entry_id: ENTRY_1, can_self_withdraw: false }),
+    makeRow({ entry_id: ENTRY_2, employee_code: "hrp-2026-000102", can_self_withdraw: true }),
+    makeRow({ entry_id: ENTRY_3, employee_code: "hrp-2026-000103" }),
+  ];
+  const fetchedUrls = [];
+  const workerOpsPath = path.join(repoRoot, "src", "components", "direct-entry", "worker-operations.tsx");
+  const req = Module.createRequire(path.join(repoRoot, "package.json"));
+  delete req.cache[workerOpsPath];
+
+  let mountedInst = null;
+  try {
+    globalThis.window = fakeWindow;
+    globalThis.fetch = async (url) => {
+      const urlStr = String(url);
+      fetchedUrls.push(urlStr);
+      if (urlStr.startsWith("/api/direct-entry/workers?")) {
+        return Response.json(
+          {
+            ok: true,
+            items: workerListRows,
+            scope: "managed",
+            page_size: 25,
+            has_more: false,
+            next_cursor: null,
+            authorization_date: "2026-12-06",
+            summary: {
+              total_workers: workerListRows.length,
+              project_count: 1,
+              recruiter_count: 1,
+            },
+          },
+          { status: 200 },
+        );
+      }
+      if (urlStr.includes("/api/direct-entry/entries/") && urlStr.endsWith("/detail")) {
+        return Response.json(
+          {
+            ok: true,
+            detail: {
+              entry_id: ENTRY_1,
+              entry_version: 2,
+              can_self_withdraw: true,
+            },
+          },
+          { status: 200 },
+        );
+      }
+      return Response.json({ ok: true }, { status: 200 });
+    };
+
+    Module._load = function patchedLoad(request, parent, isMain) {
+      if (request === "react") return reactShim;
+      if (request === "react/jsx-runtime") return { jsx, jsxs: jsx, Fragment: "Fragment" };
+      if (request === "next/link") return { __esModule: true, default: LinkStub };
+      if (request === "radix-ui") return { __esModule: true, Dialog: DialogStub };
+      if (request.endsWith(".css")) return new Proxy({}, { get: (_, p) => String(p) });
+      if (request === "@/components/direct-entry/worker-review-holds-panel") {
+        return { __esModule: true, WorkerReviewHoldsPanel: ReviewHoldsStub };
+      }
+      if (request === "@/components/ui/notify-provider") {
+        const noop = () => {};
+        return {
+          __esModule: true,
+          useNotify: () => ({ success: noop, error: noop, warning: noop, info: noop }),
+        };
+      }
+      if (request === "@/components/ui/button") {
+        return { __esModule: true, buttonClasses: () => "btn" };
+      }
+      if (request === "@/components/ui/badge") {
+        return {
+          __esModule: true,
+          StatusBadge: makeStub("StatusBadge"),
+          submissionStateBadgeProps: () => ({ tone: "neutral", label: "" }),
+        };
+      }
+      if (request === "@/components/ui/data-table") {
+        return new Proxy(
+          {},
+          {
+            get(_, prop) {
+              if (prop === "__esModule") return true;
+              if (typeof prop === "string" && prop.startsWith("DATA_TABLE_")) return prop;
+              return ({ children }) => jsx("div", { children });
+            },
+          },
+        );
+      }
+      if (request === "@/components/app-shell/transfer-notifications-control") {
+        return {
+          __esModule: true,
+          WORKER_TRANSFER_NOTIFICATIONS_CHANGED_EVENT: "worker-transfer-notifications-changed",
+        };
+      }
+      if (request === "@/lib/direct-entry/worker-detail-projection") {
+        return {
+          __esModule: true,
+          fetchWorkerDetail: async () => ({ canSelfWithdraw: true }),
+        };
+      }
+      if (request.startsWith("@/components/")) {
+        return new Proxy(
+          {},
+          {
+            get(_, prop) {
+              if (prop === "__esModule") return true;
+              if (prop === "WORKER_LOCKED_NATIONAL_ID_HINT") return "locked";
+              return makeStub(String(prop));
+            },
+          },
+        );
+      }
+      if (request.startsWith("@/")) {
+        return origLoad.call(this, path.join(repoRoot, "src", request.slice(2)), parent, isMain);
+      }
+      return origLoad.call(this, request, parent, isMain);
+    };
+    for (const ext of [".ts", ".tsx"]) {
+      Module._extensions[ext] = (mod, filename) => {
+        const compiled = ts.transpileModule(readFileSync(filename, "utf8"), {
+          fileName: filename,
+          compilerOptions: {
+            module: ts.ModuleKind.CommonJS,
+            target: ts.ScriptTarget.ES2022,
+            jsx: ts.JsxEmit.ReactJSX,
+            esModuleInterop: true,
+            allowImportingTsExtensions: true,
+          },
+        });
+        mod._compile(compiled.outputText, filename);
+      };
+    }
+
+    const { WorkerOperations } = req("./src/components/direct-entry/worker-operations.tsx");
+    const inst = {
+      slots: [],
+      cursor: 0,
+      dirty: true,
+      unmounted: false,
+      pendingEffects: [],
+      cleanups: new Set(),
+      tree: null,
+    };
+    mountedInst = inst;
+    const render = () => {
+      inst.cursor = 0;
+      inst.dirty = false;
+      activeInst = inst;
+      try {
+        inst.tree = WorkerOperations({
+          allowedTabs: ["managed", "recruited"],
+          canReadCatalog: false,
+          initialScope: "managed",
+          initialProjectId: "PRJ_A",
+          initialEntryId: ENTRY_1,
+          initialWorkerId: WORKER_1,
+          initialIntakeConfirmationStatus: "PENDING",
+        });
+      } finally {
+        activeInst = null;
+      }
+    };
+    const flush = async () => {
+      for (let i = 0; i < 6; i += 1) {
+        let guard = 0;
+        while (!inst.unmounted && guard++ < 30) {
+          if (inst.dirty) render();
+          const effects = inst.pendingEffects.splice(0);
+          if (effects.length === 0) break;
+          for (const eff of effects) eff();
+        }
+        if (inst.dirty && !inst.unmounted) render();
+        await new Promise((resolve) => setImmediate(resolve));
+      }
+    };
+
+    await flush();
+
+    // Verify initial deep-link loaded with all filters & review holds auto-open
+    const initialWorkerFetch = fetchedUrls.filter((u) => u.startsWith("/api/direct-entry/workers?")).at(-1);
+    assert.ok(initialWorkerFetch);
+    const initialParams = new URL(`https://app.example${initialWorkerFetch}`).searchParams;
+    assert.equal(initialParams.get("scope"), "managed");
+    assert.equal(initialParams.get("project_id"), "PRJ_A");
+    assert.equal(initialParams.get("entry_id"), ENTRY_1);
+    assert.equal(initialParams.get("worker_id"), WORKER_1);
+    assert.equal(initialParams.get("intake_confirmation_status"), "PENDING");
+
+    const holdsBeforeBack = collectNodes(inst.tree).find((n) => n.type === ReviewHoldsStub);
+    assert.ok(holdsBeforeBack);
+    assert.equal(holdsBeforeBack.props.defaultExpanded, true);
+
+    // P2a: ENTRY_1 has explicit can_self_withdraw: false (even though fetchWorkerDetail returned canSelfWithdraw: true!)
+    // ENTRY_2 has can_self_withdraw: true -> only 1 self-withdraw button renders!
+    const selfWithdrawBtns = collectNodes(inst.tree).filter(
+      (n) => n.props?.["data-testid"] === "worker-row-self-withdraw-btn",
+    );
+    assert.equal(selfWithdrawBtns.length, 1);
+
+    // P1 #3: Simulate Browser Back to unfiltered `/direct-entry/workers?scope=managed`
+    fetchedUrls.length = 0;
+    replaceStateCalls.length = 0;
+    fakeWindow.location.search = "?scope=managed";
+    fakeWindow.dispatchEvent({ type: "popstate" });
+    await flush();
+
+    // Must NOT rewrite stale deep-link query params back onto the Back URL
+    assert.equal(replaceStateCalls.length, 0);
+    assert.equal(fakeWindow.location.search, "?scope=managed");
+
+    // Subsequent fetch must have cleared project_id, entry_id, worker_id, intake_confirmation_status
+    const afterBackFetch = fetchedUrls.filter((u) => u.startsWith("/api/direct-entry/workers?")).at(-1);
+    assert.ok(afterBackFetch);
+    const afterBackParams = new URL(`https://app.example${afterBackFetch}`).searchParams;
+    assert.equal(afterBackParams.get("scope"), "managed");
+    assert.equal(afterBackParams.get("project_id"), null);
+    assert.equal(afterBackParams.get("entry_id"), null);
+    assert.equal(afterBackParams.get("worker_id"), null);
+    assert.equal(afterBackParams.get("intake_confirmation_status"), null);
+
+    // Review holds panel must collapse back (defaultExpanded === false)
+    const holdsAfterBack = collectNodes(inst.tree).find((n) => n.type === ReviewHoldsStub);
+    assert.ok(holdsAfterBack);
+    assert.equal(holdsAfterBack.props.defaultExpanded, false);
+
+    // Simulate Browser Forward back to deep-link URL -> restores filters & review holds
+    fetchedUrls.length = 0;
+    fakeWindow.location.search = `?scope=managed&project_id=PRJ_A&entry_id=${ENTRY_3}&tab=review-holds`;
+    fakeWindow.dispatchEvent({ type: "popstate" });
+    await flush();
+    const afterForwardFetch = fetchedUrls.filter((u) => u.startsWith("/api/direct-entry/workers?")).at(-1);
+    assert.ok(afterForwardFetch);
+    const afterForwardParams = new URL(`https://app.example${afterForwardFetch}`).searchParams;
+    assert.equal(afterForwardParams.get("project_id"), "PRJ_A");
+    assert.equal(afterForwardParams.get("entry_id"), ENTRY_3);
+    assert.equal(
+      collectNodes(inst.tree).find((n) => n.type === ReviewHoldsStub)?.props.defaultExpanded,
+      true,
+    );
+    // P2a fallback: ENTRY_3 has can_self_withdraw === undefined -> uses selfWithdrawEntryIds (now 2 buttons: ENTRY_2 + ENTRY_3, still NOT ENTRY_1!)
+    const selfWithdrawBtnsAfterEntry3 = collectNodes(inst.tree).filter(
+      (n) => n.props?.["data-testid"] === "worker-row-self-withdraw-btn",
+    );
+    assert.equal(selfWithdrawBtnsAfterEntry3.length, 2);
+
+    // P2b: DirectOffboardDialog caps reason at 1,000 chars matching /privileged-edit API limit
+    assert.match(source, /const DIRECT_OFFBOARD_REASON_MAX = 1000;/);
+    assert.match(source, /trimmedReason\.length > DIRECT_OFFBOARD_REASON_MAX/);
+    assert.match(source, /Lý do nghỉ không được vượt quá 1\.000 ký tự\./);
+    assert.match(source, /data-testid="direct-offboard-reason"\s+maxLength=\{DIRECT_OFFBOARD_REASON_MAX\}/);
+  } finally {
+    if (mountedInst) {
+      mountedInst.unmounted = true;
+      for (const cleanup of [...mountedInst.cleanups]) cleanup();
+    }
+    delete req.cache[workerOpsPath];
+    Module._load = origLoad;
+    Module._extensions[".ts"] = origTs;
+    Module._extensions[".tsx"] = origTsx;
+    globalThis.fetch = origFetch;
+    globalThis.window = origWindow;
+  }
 });

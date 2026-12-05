@@ -54,15 +54,31 @@ const EXTRA_DOCUMENT_STATUS_LABELS: Readonly<Record<string, string>> = Object.fr
   VOIDED: "Đã hủy",
 });
 
+const NATIONAL_ID_KIND_LABELS: Readonly<Record<string, string>> = Object.freeze({
+  CCCD_12: "CCCD 12 số",
+  CMND_9: "CMND 9 số",
+});
+
+const WORKER_IDENTITY_STATUS_LABELS: Readonly<Record<string, string>> = Object.freeze({
+  VERIFIED: "Đã xác minh",
+  PENDING_VERIFICATION: "Chờ xác minh",
+  LEGACY_UNVERIFIED: "Chưa xác minh (dữ liệu cũ)",
+});
+
 export const WORKER_HISTORY_FIELD_LABELS: Readonly<Record<string, string>> = Object.freeze({
   display_name: "Họ và tên",
   gender: "Giới tính",
   date_of_birth: "Ngày sinh",
   national_id: "CCCD",
+  national_id_normalized: "CCCD",
+  national_id_kind: "Loại giấy tờ",
   national_id_issued_at: "Ngày cấp CCCD",
   national_id_issued_place: "Nơi cấp CCCD",
   address: "Địa chỉ",
   phone: "Số điện thoại",
+  worker_code: "Mã NLĐ",
+  identity_status: "Trạng thái định danh",
+  profile_candidate_id: "Hồ sơ ứng viên liên kết",
   employee_code: "Mã NLĐ",
   project_id: "Dự án",
   project_name: "Dự án",
@@ -323,6 +339,36 @@ export function formatDocumentStatusLabel(raw: unknown): string {
   return EXTRA_DOCUMENT_STATUS_LABELS[upper] ?? workerDocumentStatusLabel(upper);
 }
 
+/** Format national ID kind (`CCCD_12`/`CMND_9`) in Vietnamese. */
+export function formatNationalIdKindValue(raw: unknown): string {
+  const unwrapped = unwrapOptionalWrapper(raw);
+  if (unwrapped.resolved) return unwrapped.label;
+
+  const value = unwrapped.value;
+  if (value === null || value === undefined) return "—";
+  if (isRecord(value) || Array.isArray(value)) return NON_DISPLAYABLE_OBJECT_LABEL;
+  if (typeof value !== "string") return "Không xác định";
+
+  const upper = value.trim().toUpperCase();
+  if (upper === "") return "—";
+  return NATIONAL_ID_KIND_LABELS[upper] ?? "Không xác định";
+}
+
+/** Format root worker profile identity status in Vietnamese. */
+export function formatIdentityStatusValue(raw: unknown): string {
+  const unwrapped = unwrapOptionalWrapper(raw);
+  if (unwrapped.resolved) return unwrapped.label;
+
+  const value = unwrapped.value;
+  if (value === null || value === undefined) return "—";
+  if (isRecord(value) || Array.isArray(value)) return NON_DISPLAYABLE_OBJECT_LABEL;
+  if (typeof value !== "string") return "Không xác định";
+
+  const upper = value.trim().toUpperCase();
+  if (upper === "") return "—";
+  return WORKER_IDENTITY_STATUS_LABELS[upper] ?? "Không xác định";
+}
+
 /** Format a snapshot field value by leaf field semantics while unwrapping `{ state }` objects. */
 export function formatSnapshotFieldValue(
   field: string,
@@ -341,6 +387,10 @@ export function formatSnapshotFieldValue(
   switch (leaf) {
     case "gender":
       return formatGenderValue(value);
+    case "national_id_kind":
+      return formatNationalIdKindValue(value);
+    case "identity_status":
+      return formatIdentityStatusValue(value);
     case "labor_type":
       return formatLaborTypeValue(value, options?.laborTypes);
     case "provider_type":

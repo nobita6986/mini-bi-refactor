@@ -1779,15 +1779,15 @@ describe("Worker Portal Phase 1 — PG18 Integration, Authz, Isolation & Concurr
     const wb = new excel.Workbook();
     await wb.xlsx.load(Buffer.from(xlsxBytes));
     const sheet = wb.getWorksheet("Người lao động");
-    assert.equal(WORKER_EXPORT_COLUMNS.length, 23);
-    assert.equal(sheet.getRow(1).getCell(14).value, "Tài khoản đăng nhập");
-    assert.equal(sheet.getRow(1).getCell(23).value, "Giới tính");
+    assert.equal(WORKER_EXPORT_COLUMNS.length, 24);
+    assert.equal(sheet.getRow(1).getCell(15).value, "Tài khoản đăng nhập");
+    assert.equal(sheet.getRow(1).getCell(24).value, "Giới tính");
     const xlsxByName = new Map();
     for (let r = 2; r <= sheet.actualRowCount; r += 1) {
       const row = sheet.getRow(r);
-      xlsxByName.set(row.getCell(2).value, {
-        login: row.getCell(14).value,
-        gender: row.getCell(23).value,
+      xlsxByName.set(row.getCell(3).value, {
+        login: row.getCell(15).value,
+        gender: row.getCell(24).value,
       });
     }
     assert.deepEqual(xlsxByName.get("NLĐ Có Tài Khoản"), { login: "Đã có tài khoản", gender: "Nam" });

@@ -264,6 +264,7 @@ export type WorkerDirectoryRow = {
   intake_confirmation_status?: WorkerDirectoryIntakeConfirmationStatus;
   intake_confirmed_at?: string | null;
   transfer_source_entry_id?: string | null;
+  can_self_withdraw?: boolean;
   payment: WorkerDirectoryPayment | null;
   pending_request: WorkerDirectoryPendingRequest | null;
   last_decision: WorkerDirectoryLastDecision | null;
@@ -387,6 +388,7 @@ export const WORKER_DIRECTORY_OPTIONAL_ROW_KEYS = [
   "intake_confirmation_status",
   "intake_confirmed_at",
   "transfer_source_entry_id",
+  "can_self_withdraw",
 ] as const;
 
 export function projectWorkerDirectoryRow(value: unknown): WorkerDirectoryRow | null {
@@ -410,7 +412,12 @@ export function projectWorkerDirectoryRow(value: unknown): WorkerDirectoryRow | 
   }
   if (Object.hasOwn(value, "worker_account_state") &&
       !(WORKER_ACCOUNT_STATES as readonly unknown[]).includes(value.worker_account_state)) return null;
-  for (const boolKey of ["worker_account_linked", "can_reset_worker_password", "cccd_locked"] as const) {
+  for (const boolKey of [
+    "worker_account_linked",
+    "can_reset_worker_password",
+    "cccd_locked",
+    "can_self_withdraw",
+  ] as const) {
     if (Object.hasOwn(value, boolKey) && typeof value[boolKey] !== "boolean") return null;
   }
   if (Object.hasOwn(value, "worker_id") && value.worker_id !== null &&
@@ -529,6 +536,9 @@ export function projectWorkerDirectoryRow(value: unknown): WorkerDirectoryRow | 
       : {}),
     ...(Object.hasOwn(value, "transfer_source_entry_id")
       ? { transfer_source_entry_id: value.transfer_source_entry_id as string | null }
+      : {}),
+    ...(Object.hasOwn(value, "can_self_withdraw")
+      ? { can_self_withdraw: value.can_self_withdraw as boolean }
       : {}),
     payment,
     pending_request: pending,

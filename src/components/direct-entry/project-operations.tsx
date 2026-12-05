@@ -26,6 +26,7 @@ import {
   UsersRound,
   X,
 } from "lucide-react";
+import Link from "next/link";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Dialog } from "radix-ui";
 
@@ -672,6 +673,17 @@ export function ProjectOperations({ canManageProjectMasterForEmptyList }: { canM
                               {project.location.latitude.toFixed(6)}, {project.location.longitude.toFixed(6)} · {project.location.radius_meters} m
                             </span>
                           ) : null}
+                          {project.active ? (
+                            <div className="mt-2">
+                              <Link
+                                href={`/direct-entry?project_id=${encodeURIComponent(project.project_id)}`}
+                                className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-primary/30 bg-primary/10 px-2.5 py-1 text-xs font-semibold text-primary transition-colors hover:bg-primary/15 focus:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                              >
+                                <UserPlus aria-hidden="true" className="h-3.5 w-3.5" />
+                                Thêm người lao động
+                              </Link>
+                            </div>
+                          ) : null}
                         </td>
                         <td data-label="Trạng thái" className="px-3 py-3"><ProjectStatusBadge active={project.active} /></td>
                         <td className="px-3 py-3">
@@ -777,8 +789,17 @@ export function ProjectOperations({ canManageProjectMasterForEmptyList }: { canM
               <div>
                 <p className="font-semibold text-foreground">{detail.display_name}</p>
                 <p className="mt-0.5 font-mono text-xs text-muted">{detail.project_id}</p>
-                <div className="mt-2 flex items-center gap-2">
+                <div className="mt-2 flex flex-wrap items-center gap-2">
                   <ProjectStatusBadge active={detail.project_active} />
+                  {detail.project_active ? (
+                    <Link
+                      href={`/direct-entry?project_id=${encodeURIComponent(detail.project_id)}`}
+                      className="inline-flex min-h-8 items-center gap-1.5 rounded-lg border border-primary/30 bg-primary/10 px-2.5 py-1 text-xs font-semibold text-primary transition-colors hover:bg-primary/15 focus:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                    >
+                      <UserPlus aria-hidden="true" className="h-3.5 w-3.5" />
+                      Thêm người lao động
+                    </Link>
+                  ) : null}
                 </div>
               </div>
               <ProjectLocationSection

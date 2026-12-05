@@ -67,6 +67,7 @@ import {
 } from "@/lib/worker-portal/feature-flags";
 
 import { ApplicationNotificationsControl } from "./application-notifications-control";
+import { TransferNotificationsControl } from "./transfer-notifications-control";
 import { BiShellSwitcher } from "./bi-shell-switcher";
 import type {
   AppShellBrandModel,
@@ -253,7 +254,10 @@ export async function AppShell({
     !biInternalSurface || Boolean(actor?.worker_account)
       ? null
       : recruitmentPostsEnabled && actor !== null && !actor.partner_account ? (
-          <ApplicationNotificationsControl />
+          <>
+            <TransferNotificationsControl />
+            <ApplicationNotificationsControl />
+          </>
         ) : null;
 
   const bulletinsControl =

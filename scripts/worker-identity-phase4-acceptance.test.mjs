@@ -38,6 +38,8 @@ import { transitionSubmission } from "../src/lib/direct-entry/submission-transit
 import { createSubmissionTransitionRepository } from "../src/lib/direct-entry/submission-transition-repository.ts";
 import { listWorkers } from "../src/lib/direct-entry/worker-directory-api.ts";
 import { createWorkerDirectoryRepository } from "../src/lib/direct-entry/worker-directory-repository.ts";
+import { createWorkerExportRepository } from "../src/lib/direct-entry/worker-export-repository.ts";
+import { buildWorkerExportXlsx } from "../src/lib/direct-entry/worker-export-xlsx.ts";
 import {
   getWorkerProfileDetail,
   patchWorkerProfileIntake,
@@ -2560,6 +2562,21 @@ describe("Phase 4 Worker Identity — Backend HTTP + PG18 Acceptance Suite", () 
     assert.equal(ep2Detail.status, 200);
     assert.equal(ep2Detail.body.entry.can_self_withdraw, true);
 
+    // Phase 5: directory RPCs emit additive can_self_withdraw=true across list, filtered, and by-entry paths
+    for (const [label, url] of [
+      ["list", `/api/direct-entry/workers?scope=managed&project_id=${PRJ_A}&search=${swCccd}`],
+      [
+        "filtered",
+        `/api/direct-entry/workers?scope=managed&project_id=${PRJ_A}&intake_confirmation_status=CONFIRMED&search=${swCccd}`,
+      ],
+      ["by-entry", `/api/direct-entry/workers?scope=managed&project_id=${PRJ_A}&entry_id=${swEntries[1]}`],
+    ]) {
+      const dirRes = await readJsonResponse(await listWorkers(getReq(url), "true", dirDeps(PM_A)));
+      assert.equal(dirRes.status, 200, `pre-withdraw ${label}`);
+      const row = dirRes.body.items.find((r) => r.entry_id === swEntries[1]);
+      assert.equal(row?.can_self_withdraw, true, `pre-withdraw ${label} must emit can_self_withdraw=true`);
+    }
+
     const swRes = await readJsonResponse(
       await duplicateCccdSelfWithdraw(
         jsonReq("/api/direct-entry/duplicate-cccd-report/self-withdraw", {
@@ -2581,6 +2598,20 @@ describe("Phase 4 Worker Identity — Backend HTTP + PG18 Acceptance Suite", () 
     assert.equal(ep1AfterSw.status, 200);
     assert.equal(ep1AfterSw.body.entry.can_self_withdraw, false);
 
+    for (const [label, url] of [
+      ["list", `/api/direct-entry/workers?scope=managed&project_id=${PRJ_A}&search=${swCccd}`],
+      [
+        "filtered",
+        `/api/direct-entry/workers?scope=managed&project_id=${PRJ_A}&intake_confirmation_status=CONFIRMED&search=${swCccd}`,
+      ],
+      ["by-entry", `/api/direct-entry/workers?scope=managed&project_id=${PRJ_A}&entry_id=${swEntries[0]}`],
+    ]) {
+      const dirRes = await readJsonResponse(await listWorkers(getReq(url), "true", dirDeps(PM_A)));
+      assert.equal(dirRes.status, 200, `post-withdraw ${label}`);
+      const row = dirRes.body.items.find((r) => r.entry_id === swEntries[0]);
+      assert.equal(row?.can_self_withdraw, false, `post-withdraw ${label} must emit can_self_withdraw=false`);
+    }
+
     // 10e. GET /api/direct-entry/workers: employment_status strictly in ON|OFF|UNCONFIRMED, non-empty non-UUID employee_code
     const dirAll = await readJsonResponse(
       await listWorkers(getReq("/api/direct-entry/workers?scope=all&page_size=50"), "true", dirDeps(ADMIN)),
@@ -2591,6 +2622,32 @@ describe("Phase 4 Worker Identity — Backend HTTP + PG18 Acceptance Suite", () 
       assert.ok(UUID_RE.test(item.entry_id), `entry_id must be UUID: ${item.entry_id}`);
       assert.ok(item.employee_code && !UUID_RE.test(item.employee_code), `employee_code non-UUID: ${item.employee_code}`);
       assert.ok(ALLOWED_EMP_STATUSES.has(item.employment_status), `Illegal employment_status: ${item.employment_status}`);
+      assert.equal(typeof item.can_self_withdraw, "boolean", `can_self_withdraw must be boolean on ${item.entry_id}`);
     }
+
+    // 10f. Phase 5: direct_entry_export_workers emits worker_code (NLD-) alongside employee_code into exported .xlsx
+    const exportRepo = createWorkerExportRepository(pgRpc);
+    const exported = await exportRepo.exportWorkers({
+      auth_subject: ADMIN.auth,
+      app_user_id: ADMIN.app,
+      scope: "all",
+      project_id: null,
+      recruiter_id: null,
+      employment_status: null,
+      reason: "Phase 5 worker_code export roundtrip check",
+    });
+    assert.equal(exported.ok, true);
+    assert.equal(exported.envelope.status, "ok");
+    const linkedExportRow = exported.envelope.rows.find((r) => typeof r.worker_code === "string" && /^NLD-\d{7,}$/.test(r.worker_code));
+    assert.ok(linkedExportRow, "direct_entry_export_workers must populate worker_code (NLD-) on linked workers");
+    const xlsxBytes = await buildWorkerExportXlsx([linkedExportRow]);
+    const excel = (await import("exceljs")).default;
+    const wb = new excel.Workbook();
+    await wb.xlsx.load(Buffer.from(xlsxBytes));
+    const sheet = wb.getWorksheet("Người lao động");
+    assert.equal(sheet.getRow(1).getCell(1).value, "Mã NLĐ");
+    assert.equal(sheet.getRow(1).getCell(2).value, "Mã nhân viên");
+    assert.equal(sheet.getRow(2).getCell(1).value, linkedExportRow.worker_code);
+    assert.equal(sheet.getRow(2).getCell(2).value, linkedExportRow.employee_code);
   });
 });

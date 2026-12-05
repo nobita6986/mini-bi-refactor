@@ -1,0 +1,169 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+
+const component = readFileSync(new URL("./worker-intake-two-step.tsx", import.meta.url), "utf8");
+const css = readFileSync(new URL("./worker-intake-two-step.module.css", import.meta.url), "utf8");
+const live = readFileSync(new URL("./direct-entry-live.tsx", import.meta.url), "utf8");
+const shell = readFileSync(new URL("./direct-entry-shell.tsx", import.meta.url), "utf8");
+
+test("client boundary, zero server-only, zero console logs, zero native date inputs", () => {
+  assert.ok(component.includes('"use client"'));
+  assert.equal(component.includes("server-only"), false);
+  assert.doesNotMatch(component, /console\.(?:log|warn|error|info)\(/);
+  assert.doesNotMatch(component, /type="date"/);
+  assert.match(component, /<DdmmDateInput/);
+});
+
+test("AT-01: CCCD 12-digit leading-zero input, auto-lookup + button + Enter, QR camera & capture=environment fallback", () => {
+  assert.match(component, /inputMode="numeric"/);
+  assert.match(component, /extractCccdDigits/);
+  assert.match(component, /Tra cứu CCCD/);
+  assert.match(component, /Quét QR CCCD/);
+  assert.match(component, /accept="image\/\*"/);
+  assert.match(component, /capture="environment"/);
+  assert.match(component, /BarcodeDetector/);
+  assert.match(component, /import jsQR from "jsqr"/);
+  assert.match(component, /decodeCccdQrText/);
+  assert.match(component, /QR_UNREADABLE_MESSAGE/);
+});
+
+test("AT-02: EXISTING_PROFILE shows full unmasked CCCD, inline edit with readOnly/disabled CCCD, and reset lookup", () => {
+  assert.match(component, /data-testid="intake-existing-profile-card"/);
+  assert.match(
+    component,
+    /lookupState\.profile\.national_id \?\?\s*lookupState\.profile\.national_id_masked/,
+  );
+  assert.match(component, /Dùng hồ sơ này/);
+  assert.match(component, /Sửa thông tin cá nhân/);
+  assert.match(component, /Đổi số tìm kiếm/);
+  assert.match(component, /data-testid="intake-inline-edit-cccd-readonly"/);
+  assert.match(component, /readOnly\s+disabled\s+data-testid="intake-inline-edit-cccd-readonly"/);
+  assert.match(component, /updateWorkerProfileIntake\(/);
+  assert.match(component, /VERSION_CONFLICT/);
+});
+
+test("AT-04, AT-05, AT-07, AT-11: create gated strictly on NOT_FOUND, reconciliation blocks create, error never fakes NOT_FOUND, collision comparison", () => {
+  // Create form rendered strictly when lookupState.kind === "not_found"
+  assert.match(component, /lookupState\.kind === "not_found" && !collision/);
+  assert.match(component, /if \(step1Busy \|\| lookupState\.kind !== "not_found"\) return;/);
+  assert.match(component, /Đã lưu hồ sơ\. Chưa vào dự án\./);
+  assert.match(component, /Tiếp tục chọn dự án/);
+  assert.match(component, /Để sau/);
+
+  // AT-05: NEEDS_RECONCILIATION blocks create and links to review holds & duplicate report
+  assert.match(component, /lookupState\.kind === "needs_reconciliation"/);
+  assert.match(component, /Cần đối chiếu hồ sơ/);
+  assert.match(component, /\/direct-entry\/workers\?tab=review-holds/);
+  assert.match(component, /\/dashboard\?tab=duplicate-cccd/);
+
+  // AT-07: Lookup failure displays "Chưa kiểm tra được CCCD" + re-login on 401
+  assert.match(component, /Chưa kiểm tra được CCCD/);
+  assert.match(component, /lookupState\.error\.requiresReauth/);
+  assert.match(component, /Đăng nhập lại/);
+
+  // AT-11: Concurrent create collision keeps typed form side-by-side + "Dùng hồ sơ này"
+  assert.match(component, /data-testid="intake-duplicate-collision"/);
+  assert.match(component, /DUPLICATE_CCCD_MESSAGE/);
+  assert.match(component, /Thông tin bạn vừa nhập/);
+  assert.match(component, /Hồ sơ hiện có/);
+  assert.match(component, /data-testid="intake-collision-use-existing-btn"/);
+});
+
+test("AT-08, AT-09, AT-12..14, S3-01: Person picker, Step 2 attach, post-attach uploads, pending transfer, duplicate episode, draft/beforeunload & idempotency retry", () => {
+  // Person picker search
+  assert.match(component, /searchWorkerProfiles\(/);
+  assert.match(component, /data-testid="intake-person-picker"/);
+
+  // Entrypoints: initialProjectId & initialWorkerId
+  assert.match(component, /initialProjectId\?: string/);
+  assert.match(component, /initialWorkerId\?: string/);
+  assert.match(component, /getWorkerProfileById\(\{\s*workerId: initialWorkerId/);
+
+  // Step 2 controls & separate idempotency prefix
+  assert.match(component, /prefix: "step1"/);
+  assert.match(component, /prefix: "step2"/);
+  assert.match(component, /Lưu nháp/);
+  assert.match(component, /Gửi chính thức/);
+  assert.match(component, /submitAttachProject\("DRAFT"\)/);
+  assert.match(component, /submitAttachProject\("SUBMITTED"\)/);
+
+  // Post-attach upload reuse via FormSaveUploadJobManager
+  assert.match(component, /getDefaultFormSaveUploadJobManager/);
+  assert.match(component, /uploadManager\.startPostSaveUploadJob\(/);
+  assert.match(component, /<FormDocumentUploadSlot/);
+
+  // S3-01 pending transfer notice & AT-08 post-save links
+  assert.match(component, /Đang làm · Chờ xác nhận/);
+  assert.match(component, /conflicting_episode\?\.project_name/);
+  assert.match(component, /Xem đợt làm việc/);
+  assert.match(component, /Thêm người khác/);
+  assert.match(component, /buildWorkerEpisodeLink\(/);
+
+  // AT-09 existing episode block
+  assert.match(component, /data-testid="intake-existing-episode"/);
+  assert.match(component, /step2Outcome\.result\.visible && step2Outcome\.result\.entry_id/);
+  assert.match(component, /Xem đợt làm việc đã có/);
+
+  // AT-12..14 sessionStorage draft + beforeunload + indeterminate replay
+  assert.match(component, /loadWorkerIntakeDraft\(/);
+  assert.match(component, /saveWorkerIntakeDraft\(/);
+  assert.match(component, /hasUnsavedWorkerIntakeDraft\(/);
+  assert.match(component, /window\.addEventListener\("beforeunload"/);
+  assert.match(component, /Đang kiểm tra kết quả lưu/);
+  assert.match(component, /data-testid="intake-step1-retry-btn"/);
+  assert.match(component, /data-testid="intake-step2-retry-btn"/);
+});
+
+test("Responsive Desktop & Mobile <768px styling: sticky bottom bar with safe-area-inset-bottom and flex-wrap badges", () => {
+  assert.match(css, /env\(safe-area-inset-bottom\)/);
+  assert.match(css, /\.stickyBar\s*\{[\s\S]*?position:\s*sticky/);
+  assert.match(css, /\.badgeRow\s*\{[\s\S]*?flex-wrap:\s*wrap/);
+  assert.match(css, /@media\s*\(max-width:\s*767px\)/);
+  assert.match(css, /\.legacyWorkspaceHidden\s*\{[\s\S]*?display:\s*none/);
+});
+
+test("Shell & live wiring mounts WorkerIntakeTwoStep as default two-step mode and wires WorkerProfileExcelImportDialog", () => {
+  assert.match(shell, /initialProjectId\?: string;\s*initialWorkerId\?: string;/);
+  assert.match(shell, /<DirectEntryLive[\s\S]*?initialProjectId=\{initialProjectId\}[\s\S]*?initialWorkerId=\{initialWorkerId\}/);
+
+  assert.match(live, /const \[workspaceMode, setWorkspaceMode\] = useState<"two-step" \| "legacy">\("two-step"\)/);
+  assert.match(live, /const excelCatalogFor = useCallback\(\s*\(date: string\) => catalogs\[date\] \?\? currentCatalog \?\? undefined,\s*\[catalogs, currentCatalog\],?\s*\)/);
+  assert.match(live, /<WorkerIntakeTwoStep[\s\S]*?initialProjectId=\{initialProjectId\}[\s\S]*?initialWorkerId=\{initialWorkerId\}[\s\S]*?onSaved=\{handleWorkerIntakeSaved\}/);
+  assert.match(live, /<WorkerProfileExcelImportDialog[\s\S]*?open=\{excelImportOpen\}[\s\S]*?onOpenChange=\{setExcelImportOpen\}[\s\S]*?referenceDate=\{today\}[\s\S]*?ensureCatalog=\{ensureCatalog\}[\s\S]*?catalogFor=\{excelCatalogFor\}[\s\S]*?onSaved=\{handleWorkerIntakeSaved\}/);
+  assert.match(live, /data-testid="open-excel-import-dialog"/);
+  assert.match(live, /data-testid="workspace-mode-two-step"/);
+  assert.match(live, /data-testid="workspace-mode-legacy"/);
+});
+
+test("Review #664 regressions: post-attach skips draft persistence/beforeunload, worker_id deep-link clears stale state, clearing Bank clears bank_name", () => {
+  // P1 #2: attached outcome clears storage and skips both saveWorkerIntakeDraft and beforeunload
+  assert.match(
+    component,
+    /if \(step2Outcome\.kind === "attached"\) \{\s*clearWorkerIntakeDraft\(\);\s*return;\s*\}/,
+  );
+  assert.match(
+    component,
+    /if \(step2Outcome\.kind === "attached" \|\| !hasUnsavedWorkerIntakeDraft\(draft\)\) return;/,
+  );
+
+  // P2a: worker_id deep-link skips stale draft for other worker and resets lookupState + step2IdempotencyKey
+  assert.match(
+    component,
+    /!initialWorkerId \|\| saved\.selectedProfile\?\.worker_id === initialWorkerId/,
+  );
+  assert.match(
+    component,
+    /const sameWorker = current\.selectedProfile\?\.worker_id === summary\.worker_id;/,
+  );
+  assert.match(
+    component,
+    /step2IdempotencyKey: sameWorker \? current\.step2IdempotencyKey : null/,
+  );
+
+  // P2b: clearing Bank select clears bank_name to empty string
+  assert.match(
+    component,
+    /bank_name: bankId === "" \? "" : \(bank\?\.display_name \?\? ""\)/,
+  );
+});

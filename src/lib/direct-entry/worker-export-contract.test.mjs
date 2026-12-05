@@ -164,15 +164,18 @@ test("the envelope accepts exactly ok/rows or too_many_rows/limit", () => {
   }
 });
 
-test("the XLSX column contract has 23 ordered text columns with Giới tính at the end", () => {
-  assert.equal(WORKER_EXPORT_COLUMNS.length, 23);
+test("the XLSX column contract has 24 ordered text columns with Mã NLĐ, Mã nhân viên and Giới tính", () => {
+  assert.equal(WORKER_EXPORT_COLUMNS.length, 24);
   assert.deepEqual(WORKER_EXPORT_COLUMNS.map((c) => c.header), [
-    "Mã NLĐ", "Họ và tên", "Ngày sinh", "CCCD", "Ngày cấp CCCD", "Số điện thoại", "Địa chỉ", "Dự án",
+    "Mã NLĐ", "Mã nhân viên", "Họ và tên", "Ngày sinh", "CCCD", "Ngày cấp CCCD", "Số điện thoại", "Địa chỉ", "Dự án",
     "Ngày bắt đầu", "Loại hình lao động", "Người tuyển", "Nhà cung cấp", "CTV", "Tài khoản đăng nhập",
     "Trạng thái làm việc", "Ngày nghỉ", "Lý do nghỉ", "Số tài khoản", "Ngân hàng",
     "Chủ tài khoản", "Ghi chú thanh toán", "Ghi chú", "Giới tính",
   ]);
   assert.ok(WORKER_EXPORT_COLUMNS.every((column) => column.text));
+  assert.equal(projectWorkerExportRow(validRow({ worker_code: "NLD-0000001" }))?.worker_code, "NLD-0000001");
+  assert.equal(projectWorkerExportRow(validRow({ worker_code: null }))?.worker_code, null);
+  assert.equal(projectWorkerExportRow(validRow({ worker_code: 123 })), null);
 
   for (const status of ["Đã có tài khoản", "Chưa có tài khoản", "Thiếu CCCD"]) {
     assert.equal(

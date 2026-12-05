@@ -148,6 +148,9 @@ import {
   hasInitialWorkerUploads,
   type InitialWorkerUploadFiles,
 } from "@/lib/direct-entry/worker-initial-upload-queue";
+import { WorkerIntakeTwoStep } from "./worker-intake-two-step";
+import { WorkerProfileExcelImportDialog } from "./worker-profile-excel-import-dialog";
+import intakeStyles from "./worker-intake-two-step.module.css";
 import styles from "./direct-entry-shell.module.css";
 
 /** Message tu choi paste, da duoc viet san; khong chua gia tri nguoi dung. */
@@ -323,7 +326,13 @@ function Field({
   return <label className={styles.field}><span>{label}</span>{children}</label>;
 }
 
-export function DirectEntryLive() {
+export function DirectEntryLive({
+  initialProjectId,
+  initialWorkerId,
+}: {
+  initialProjectId?: string;
+  initialWorkerId?: string;
+} = {}) {
   const [today] = useState(hcmDate);
   const [rows, setRows] = useState<LiveDraftRow[]>([]);
   const rowsRef = useRef(rows);
@@ -891,6 +900,8 @@ export function DirectEntryLive() {
 
   const [stagedModel, setStagedModel] = useState<SpreadsheetRowModel>(() => createSpreadsheetRowModel());
   const [inputMode, setInputMode] = useState<"form" | "grid">("grid");
+  const [workspaceMode, setWorkspaceMode] = useState<"two-step" | "legacy">("two-step");
+  const [excelImportOpen, setExcelImportOpen] = useState(false);
   const [visibleFormRowIds, setVisibleFormRowIds] = useState<string[]>(() =>
     stagedModel.rows[0] ? [stagedModel.rows[0].clientRowId] : []);
   const [pendingInitialUploadsByEntryId, setPendingInitialUploadsByEntryId] = useState<
@@ -938,6 +949,7 @@ export function DirectEntryLive() {
       setStagedModel(createSpreadsheetRowModel());
       setStagedValidationTriggered(false);
       setEditingDraftSubmissionId(submission.submission_id);
+      setWorkspaceMode("legacy");
       setInputMode("grid");
       setSelectedClientRowIdInternal(refreshed[0]?.rowId ?? null);
       setLifecycleMessage("Đã tải lại " + refreshed.length + " dòng của bản nháp để sửa.");
@@ -1338,6 +1350,13 @@ export function DirectEntryLive() {
    */
   const currentCatalog = useMemo(() => catalogs[today] ?? Object.values(catalogs).find(
     (catalog) => catalog !== undefined) ?? null, [catalogs, today]);
+  const excelCatalogFor = useCallback(
+    (date: string) => catalogs[date] ?? currentCatalog ?? undefined,
+    [catalogs, currentCatalog],
+  );
+  const handleWorkerIntakeSaved = useCallback(() => {
+    void Promise.all([reloadDrafts(), loadSubmissions("replace")]);
+  }, [loadSubmissions, reloadDrafts]);
   const hasActiveLaborTypes = (currentCatalog?.labor_types?.length ?? 0) > 0;
 
   // Ham khong nhan tham so ngay: catalog luon la catalog hien tai (P3-W07C-R6).
@@ -2656,6 +2675,66 @@ export function DirectEntryLive() {
 
       {loadState === "ready" && (
         <>
+          <div
+            className={intakeStyles.workspaceBar}
+            role="region"
+            aria-label="Chế độ nhập liệu"
+            data-testid="direct-entry-workspace-bar"
+          >
+            <div className={intakeStyles.workspaceModeGroup} role="group" aria-label="Chọn giao diện nhập">
+              <button
+                type="button"
+                data-testid="workspace-mode-two-step"
+                className={workspaceMode === "two-step" ? styles.primaryButton : styles.secondaryButton}
+                aria-pressed={workspaceMode === "two-step"}
+                onClick={() => setWorkspaceMode("two-step")}
+              >
+                Nhập 2 bước (mới)
+              </button>
+              <button
+                type="button"
+                data-testid="workspace-mode-legacy"
+                className={workspaceMode === "legacy" ? styles.primaryButton : styles.secondaryButton}
+                aria-pressed={workspaceMode === "legacy"}
+                onClick={() => setWorkspaceMode("legacy")}
+              >
+                Bảng nhập cũ (Lưới / Biểu mẫu)
+              </button>
+            </div>
+            <div className={intakeStyles.workspaceActionGroup}>
+              <button
+                type="button"
+                data-testid="open-excel-import-dialog"
+                className={styles.secondaryButton}
+                onClick={() => setExcelImportOpen(true)}
+              >
+                Nhập Excel / Dán
+              </button>
+            </div>
+          </div>
+
+          {workspaceMode === "two-step" && (
+            <WorkerIntakeTwoStep
+              today={today}
+              catalog={currentCatalog}
+              capabilities={capabilities}
+              initialProjectId={initialProjectId}
+              initialWorkerId={initialWorkerId}
+              onSaved={handleWorkerIntakeSaved}
+            />
+          )}
+
+          <WorkerProfileExcelImportDialog
+            open={excelImportOpen}
+            onOpenChange={setExcelImportOpen}
+            referenceDate={today}
+            ensureCatalog={ensureCatalog}
+            catalogFor={excelCatalogFor}
+            capabilities={capabilities}
+            defaultProjectId={initialProjectId}
+            onSaved={handleWorkerIntakeSaved}
+          />
+
           <DirectEntryDuplicateCccdDialog
             preflight={pendingFormDuplicate?.preflight ?? null}
             submitting={pendingFormDuplicate !== null &&
@@ -2678,6 +2757,11 @@ export function DirectEntryLive() {
               {submissionDeleteNotice.message}
             </p>
           )}
+          <div
+            className={workspaceMode === "legacy" ? undefined : intakeStyles.legacyWorkspaceHidden}
+            hidden={workspaceMode !== "legacy"}
+            data-testid="legacy-direct-entry-workspace"
+          >
           <section className={styles.gridSection} data-input-mode={inputMode}
             aria-label="Bảng nhập liệu Direct Entry">
             {(() => {
@@ -3179,6 +3263,7 @@ export function DirectEntryLive() {
               })}
             </ul>
           </section>
+          </div>
         </>
       )}
 

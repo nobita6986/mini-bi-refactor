@@ -150,21 +150,23 @@ test("the too_many_rows envelope is carried through, never turned into a file", 
   assert.equal("rows" in result.envelope, false);
 });
 
-test("exportWorkers preserves valid gender and Tài khoản đăng nhập projections", async () => {
+test("exportWorkers preserves valid worker_code, gender, and Tài khoản đăng nhập projections", async () => {
   const repository = createWorkerExportRepository(async () => ({
     data: {
       status: "ok",
       rows: [
-        { ...row, gender: "FEMALE", worker_login_account_status: "Đã có tài khoản" },
-        { ...row, gender: null, worker_login_account_status: "Chưa có tài khoản" },
+        { ...row, worker_code: "NLD-0000042", gender: "FEMALE", worker_login_account_status: "Đã có tài khoản" },
+        { ...row, worker_code: null, gender: null, worker_login_account_status: "Chưa có tài khoản" },
       ],
     },
     error: null,
   }));
   const result = await repository.exportWorkers({ ...actor, ...request });
   assert.equal(result.ok, true);
+  assert.equal(result.envelope.rows[0].worker_code, "NLD-0000042");
   assert.equal(result.envelope.rows[0].gender, "FEMALE");
   assert.equal(result.envelope.rows[0].worker_login_account_status, "Đã có tài khoản");
+  assert.equal(result.envelope.rows[1].worker_code, null);
   assert.equal(result.envelope.rows[1].gender, null);
   assert.equal(result.envelope.rows[1].worker_login_account_status, "Chưa có tài khoản");
 });
