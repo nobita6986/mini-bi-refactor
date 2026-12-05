@@ -30,6 +30,8 @@ export const WORKER_PORTAL_ERROR_MESSAGES: Readonly<
     "Hồ sơ NLĐ vừa thay đổi trong lúc xem. Vui lòng tải lại hồ sơ và đối chiếu lại.",
   WORKER_RECONCILIATION_REQUIRED:
     "Hồ sơ đang có vướng mắc đối soát nên chưa thể cấp tài khoản hoặc gắn đợt làm việc.",
+  WORKER_IDENTITY_REVIEW_REQUIRED:
+    "Số CCCD này đang có hồ sơ chờ đối soát định danh. Vui lòng hoàn tất đối soát trước khi cập nhật.",
   WORKER_ACCOUNT_NOT_FOUND: "Không tìm thấy tài khoản Người lao động.",
   WORKER_ACCOUNT_LOCKED: "Tài khoản NLĐ của số CCCD này hiện đang bị khóa.",
   WORKER_ACCOUNT_ALREADY_PROVISIONED: "Hồ sơ đợt này đã được gắn với tài khoản NLĐ.",

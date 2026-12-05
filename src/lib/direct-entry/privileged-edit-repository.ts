@@ -25,27 +25,40 @@ export const PRIVILEGED_EDIT_RPC_NAMES: readonly string[] = Object.freeze([
   "direct_entry_privileged_edit",
 ]);
 
-/** Episode guard messages (#58-#60) keep their public codes on this path too. */
+/** Episode guard messages (#58-#60) and Phase 2 identity duplicate CCCD keep their public codes. */
 const SAFE_GUARD_CODES: Record<string, string> = {
   worker_active_episode_exists: "WORKER_ACTIVE_EPISODE_EXISTS",
   worker_episode_reopen_forbidden: "WORKER_EPISODE_REOPEN_FORBIDDEN",
+  WORKER_IDENTITY_DUPLICATE_CCCD: "WORKER_IDENTITY_DUPLICATE_CCCD",
 };
+
+const SAFE_PT409_CODES = new Set([
+  "WORKER_CCCD_LOCKED_BY_ACCOUNT",
+  "WORKER_IDENTITY_REVIEW_REQUIRED",
+  "WORKER_DUPLICATE_EPISODE",
+]);
 
 export function classifyPrivilegedEditError(
   error: { code?: string; message?: string },
 ): PrivilegedEditOutcome {
   if (error.code === "42501") {
+    if (error.message === "WORKER_PROFILE_MULTI_EPISODE_EDIT_DENIED") {
+      return { ok: false, kind: "denied", code: "WORKER_PROFILE_MULTI_EPISODE_EDIT_DENIED" };
+    }
     const stateLock = typeof error.message === "string" &&
       error.message.includes("draft or submitted");
     return { ok: false, kind: "denied",
       code: stateLock ? "PRIVILEGED_EDIT_STATE_LOCKED" : "PRIVILEGED_EDIT_DENIED" };
   }
   if (error.code === "PT409" || error.code === "40001") {
-    const cccdLocked = error.code === "PT409" && error.message === "WORKER_CCCD_LOCKED_BY_ACCOUNT";
+    const safePt409 = error.code === "PT409" &&
+      typeof error.message === "string" && SAFE_PT409_CODES.has(error.message)
+      ? error.message
+      : undefined;
     return {
       ok: false,
       kind: "conflict",
-      code: cccdLocked ? "WORKER_CCCD_LOCKED_BY_ACCOUNT" : "VERSION_CONFLICT",
+      code: safePt409 ?? "VERSION_CONFLICT",
     };
   }
   if (error.code === "22023" || error.code === "23514" || error.code === "22008") {

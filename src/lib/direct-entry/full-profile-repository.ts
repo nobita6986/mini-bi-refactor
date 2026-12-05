@@ -91,9 +91,21 @@ function safeInvalidCode(message: string | undefined): string {
   return SAFE_INVALID_CODES.has(message) ? message : "BATCH_INVALID";
 }
 
+const SAFE_CONFLICT_CODES = new Set([
+  "WORKER_IDENTITY_REVIEW_REQUIRED",
+  "WORKER_IDENTITY_DUPLICATE_CCCD",
+  "WORKER_CCCD_LOCKED_BY_ACCOUNT",
+  "WORKER_DUPLICATE_EPISODE",
+]);
+
 function classify(error: { code?: string; message?: string }): FullProfileRepositoryResult {
   if (error.code === "42501") return { ok: false, kind: "denied" };
-  if (error.code === "PT409" || error.code === "40001" ||
+  if (error.code === "PT409") {
+    return error.message && SAFE_CONFLICT_CODES.has(error.message)
+      ? { ok: false, kind: "conflict", code: error.message }
+      : { ok: false, kind: "conflict" };
+  }
+  if (error.code === "40001" ||
       (error.code === "22023" && error.message === "idempotency key reused with different input")) {
     return { ok: false, kind: "conflict" };
   }
@@ -101,6 +113,9 @@ function classify(error: { code?: string; message?: string }): FullProfileReposi
     return { ok: false, kind: "invalid", code: safeInvalidCode(error.message) };
   }
   if (error.code === "23505") {
+    if (error.message && SAFE_CONFLICT_CODES.has(error.message)) {
+      return { ok: false, kind: "conflict", code: error.message };
+    }
     return { ok: false, kind: "invalid", code: safeInvalidCode(error.message) };
   }
   return { ok: false, kind: "unavailable" };
