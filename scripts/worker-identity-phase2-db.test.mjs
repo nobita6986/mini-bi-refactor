@@ -15,6 +15,10 @@
  *      `transition_submission` + `duplicate_cccd_confirmed`, `privileged_edit`, `change_request` create+approve,
  *      `resolve_cccd_review` + `apply_cccd_manual_resolution`, `worker_account_correct_cccd_admin`) + legacy reads.
  *   7. Fail-closed ACL isolation on all 7 `worker_identity_*` RPCs and all `worker_identity__internal_*` functions.
+ *   8. Regression guards: coexisting unmapped legacy barrier, cross-PM DRAFT privacy, LEGACY_UNVERIFIED CCCD guard,
+ *      and 2-connection deadlock-free concurrency.
+ *   9. T0 review regressions: cross-project intake edit pre-attach, view-only lookup scope tightening,
+ *      legacy duplicate-episode barrier (`PT409 WORKER_DUPLICATE_EPISODE`), and legacy edit personal-info sync.
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -648,21 +652,19 @@ describe("Phase 2 Worker Identity Backend (PG18, LC_COLLATE=C)", () => {
     assert.equal(intakeLookup.profile.national_id_masked, "001******123");
     assert.equal(intakeLookup.profile.cccd_ref, expectedRef);
 
-    // EXISTING_PROFILE for view-only non-intake user -> national_id = null, masked + cccd_ref preserved
-    const viewerLookup = await serviceRpc(
+    // Out-of-scope view-only non-intake user BEFORE attaching TEAM_A episode -> 42501 WORKER_PROFILE_ACCESS_DENIED (0 PII leaked)
+    const viewerPreAttachErr = await expectRpcError(
       "worker_identity_lookup_by_cccd",
       [VIEWER.auth, VIEWER.app, cccd],
       ["uuid", "uuid", "text"],
+      "42501",
+      /WORKER_PROFILE_ACCESS_DENIED/,
     );
-    assert.equal(viewerLookup.status, "EXISTING_PROFILE");
-    assert.equal(viewerLookup.national_id, null);
-    assert.equal(viewerLookup.national_id_masked, "001******123");
-    assert.equal(viewerLookup.cccd_ref, expectedRef);
-    assert.equal(viewerLookup.profile.national_id, null);
-    assert.equal(viewerLookup.profile.national_id_masked, "001******123");
-    assert.equal(viewerLookup.profile.cccd_ref, expectedRef);
+    for (const secret of ["Nguyễn Văn Một", "0901000123", "Hà Nội", "1995-01-15", shared.profile1Id]) {
+      assert.equal(viewerPreAttachErr.message.includes(secret), false, `Out-of-scope error must not leak ${secret}`);
+    }
 
-    // Attach a TEAM_A episode so team-scoped VIEWER can also read get_profile with masked revision snapshots
+    // Attach a TEAM_A episode so team-scoped VIEWER is now in scope for lookup_by_cccd and get_profile
     await serviceRpc(
       "worker_identity_attach_project",
       [
@@ -680,6 +682,20 @@ describe("Phase 2 Worker Identity Backend (PG18, LC_COLLATE=C)", () => {
       ],
       ["uuid", "uuid", "uuid", "jsonb", "text"],
     );
+
+    // In-scope view-only non-intake lookup_by_cccd -> national_id = null, masked + cccd_ref preserved
+    const viewerLookup = await serviceRpc(
+      "worker_identity_lookup_by_cccd",
+      [VIEWER.auth, VIEWER.app, cccd],
+      ["uuid", "uuid", "text"],
+    );
+    assert.equal(viewerLookup.status, "EXISTING_PROFILE");
+    assert.equal(viewerLookup.national_id, null);
+    assert.equal(viewerLookup.national_id_masked, "001******123");
+    assert.equal(viewerLookup.cccd_ref, expectedRef);
+    assert.equal(viewerLookup.profile.national_id, null);
+    assert.equal(viewerLookup.profile.national_id_masked, "001******123");
+    assert.equal(viewerLookup.profile.cccd_ref, expectedRef);
 
     // View-only non-intake get_profile with revisions masks raw CCCD in both summary and revision snapshots
     const viewerDetail = await serviceRpc(
@@ -2406,7 +2422,16 @@ describe("Phase 2 Worker Identity Backend (PG18, LC_COLLATE=C)", () => {
           and p.proname like 'worker\\_identity\\_\\_internal\\_%' escape '\\'
         order by 1`,
     );
-    assert.ok(internalFns.length >= 19, `Expected >=19 worker_identity__internal_* functions, found ${internalFns.length}`);
+    assert.ok(internalFns.length >= 23, `Expected >=23 worker_identity__internal_* functions, found ${internalFns.length}`);
+    for (const helperName of [
+      "worker_identity__internal_assert_no_duplicate_episode",
+      "worker_identity__internal_sync_profile_from_entry_edit",
+    ]) {
+      assert.ok(
+        internalFns.some((fn) => fn.sig.includes(helperName)),
+        `Expected ${helperName} to be covered by internal ACL isolation check`,
+      );
+    }
     for (const fn of internalFns) {
       assert.equal(fn.pub_exec, false, `${fn.sig} zero PUBLIC EXECUTE`);
       assert.equal(fn.anon_exec, false, `${fn.sig} zero anon EXECUTE`);
@@ -2501,7 +2526,7 @@ describe("Phase 2 Worker Identity Backend (PG18, LC_COLLATE=C)", () => {
       ["uuid", "uuid", "uuid", "jsonb", "text"],
     );
 
-    // Draft-only profile: OP_B denied on get_profile and sees 0 episodes / can_intake_edit=false on lookup_by_cccd
+    // Draft-only profile: OP_B denied on get_profile, sees 0 episodes (draft hidden) & can_intake_edit=true on lookup_by_cccd
     await expectRpcError(
       "worker_identity_get_profile",
       [OP_B.auth, OP_B.app, draftPrivId, false],
@@ -2515,8 +2540,9 @@ describe("Phase 2 Worker Identity Backend (PG18, LC_COLLATE=C)", () => {
       ["uuid", "uuid", "text"],
     );
     assert.equal(opBLookupDraftOnly.status, "EXISTING_PROFILE");
+    assert.equal(opBLookupDraftOnly.profile.episode_count, 0);
     assert.equal(opBLookupDraftOnly.profile.active_episodes.length, 0);
-    assert.equal(opBLookupDraftOnly.profile.allowed_actions.can_intake_edit, false);
+    assert.equal(opBLookupDraftOnly.profile.allowed_actions.can_intake_edit, true);
 
     // After attaching a SUBMITTED episode on PRJ_1, OP_B can view profile, sees ONLY SUBMITTED episode (not OP_A's DRAFT)
     const opASubmittedEp = await serviceRpc(
@@ -2812,6 +2838,774 @@ describe("Phase 2 Worker Identity Backend (PG18, LC_COLLATE=C)", () => {
       assert.equal(b2.ok, true, `Batch [B,A] failed: ${JSON.stringify(b2)}`);
       assert.notEqual(b1.code, "40P01");
       assert.notEqual(b2.code, "40P01");
+    }
+  });
+
+  it("9. T0 review regressions: cross-project intake edit, view-only lookup scope, legacy duplicate-episode barrier, and legacy edit personal-info sync", async () => {
+    // 9(a) Project B intake edit pre-attach: worker has SUBMITTED episode on PRJ_2 (OP_A);
+    //      OP_B (scoped only to PRJ_1, no view scope on PRJ_2) looks up by exact CCCD,
+    //      edits personal info pre-attach, still cannot alter CCCD, then attaches PRJ_1 with updated info.
+    const cccd9a = "009095000101";
+    const w9aCreated = await serviceRpc(
+      "worker_identity_create_profile",
+      [
+        OP_A.auth,
+        OP_A.app,
+        JSON.stringify({
+          national_id: cccd9a,
+          display_name: "Nguyễn Dự Án A",
+          date_of_birth: "1994-03-10",
+          gender: "MALE",
+          phone: "0909100001",
+          address: "Số 1 Dự Án A, Hà Nội",
+        }),
+        nextKey("s9a_create"),
+      ],
+      ["uuid", "uuid", "jsonb", "text"],
+    );
+    const w9aId = w9aCreated.profile.worker_id;
+
+    await serviceRpc(
+      "worker_identity_attach_project",
+      [
+        OP_A.auth,
+        OP_A.app,
+        w9aId,
+        JSON.stringify({
+          project_id: PRJ_2,
+          first_work_date: "2026-10-01",
+          recruiter_id: REC_A,
+          labor_type: "TEMPORARY",
+          submission_state: "SUBMITTED",
+        }),
+        nextKey("s9a_attach_a"),
+      ],
+      ["uuid", "uuid", "uuid", "jsonb", "text"],
+    );
+
+    // OP_B has no view scope on PRJ_2 -> get_profile denied, but lookup_by_cccd allows pre-attach intake edit while hiding PRJ_2
+    await expectRpcError(
+      "worker_identity_get_profile",
+      [OP_B.auth, OP_B.app, w9aId, false],
+      ["uuid", "uuid", "uuid", "boolean"],
+      "42501",
+      /WORKER_PROFILE_ACCESS_DENIED/,
+    );
+    const opB9aLookup = await serviceRpc(
+      "worker_identity_lookup_by_cccd",
+      [OP_B.auth, OP_B.app, cccd9a],
+      ["uuid", "uuid", "text"],
+    );
+    assert.equal(opB9aLookup.status, "EXISTING_PROFILE");
+    assert.equal(opB9aLookup.profile.worker_id, w9aId);
+    assert.equal(opB9aLookup.profile.allowed_actions.can_intake_edit, true);
+    assert.equal(opB9aLookup.profile.episode_count, 0);
+    assert.equal(opB9aLookup.profile.active_episodes.length, 0);
+
+    // Pre-attach intake edit by OP_B succeeds & records INTAKE_UPDATE revision with actor + before/after
+    const opB9aEdit = await serviceRpc(
+      "worker_identity_update_profile_intake",
+      [
+        OP_B.auth,
+        OP_B.app,
+        w9aId,
+        1,
+        JSON.stringify({
+          display_name: "Nguyễn Dự Án B Mới",
+          phone: "0909200002",
+          address: "Số 2 Dự Án B, TP.HCM",
+        }),
+        nextKey("s9a_edit_b"),
+      ],
+      ["uuid", "uuid", "uuid", "integer", "jsonb", "text"],
+    );
+    assert.equal(opB9aEdit.version, 2);
+    assert.equal(opB9aEdit.profile.display_name, "Nguyễn Dự Án B Mới");
+    assert.equal(opB9aEdit.profile.phone, "0909200002");
+    assert.equal(opB9aEdit.profile.address, "Số 2 Dự Án B, TP.HCM");
+
+    const { rows: [rev9a] } = await setup.query(
+      `select source_flow, actor_user_id::text, changed_fields, before_snapshot, after_snapshot
+         from public.worker_profile_revisions
+        where worker_id = $1::uuid and version = 2`,
+      [w9aId],
+    );
+    assert.equal(rev9a.source_flow, "INTAKE_UPDATE");
+    assert.equal(rev9a.actor_user_id, OP_B.app);
+    assert.deepEqual([...rev9a.changed_fields].sort(), ["address", "display_name", "phone"]);
+    assert.equal(rev9a.before_snapshot.display_name, "Nguyễn Dự Án A");
+    assert.equal(rev9a.before_snapshot.phone, "0909100001");
+    assert.equal(rev9a.before_snapshot.address, "Số 1 Dự Án A, Hà Nội");
+    assert.equal(rev9a.after_snapshot.display_name, "Nguyễn Dự Án B Mới");
+    assert.equal(rev9a.after_snapshot.phone, "0909200002");
+    assert.equal(rev9a.after_snapshot.address, "Số 2 Dự Án B, TP.HCM");
+
+    // Trying to alter CCCD in intake edit still fails with 42501 WORKER_CCCD_IMMUTABLE_IN_INTAKE
+    await expectRpcError(
+      "worker_identity_update_profile_intake",
+      [OP_B.auth, OP_B.app, w9aId, 2, JSON.stringify({ national_id: "009095000199" }), nextKey("s9a_cccd_blk")],
+      ["uuid", "uuid", "uuid", "integer", "jsonb", "text"],
+      "42501",
+      /WORKER_CCCD_IMMUTABLE_IN_INTAKE/,
+    );
+
+    // OP_B attaches Project B (PRJ_1) and receives the updated personal info
+    const opB9aAttach = await serviceRpc(
+      "worker_identity_attach_project",
+      [
+        OP_B.auth,
+        OP_B.app,
+        w9aId,
+        JSON.stringify({
+          project_id: PRJ_1,
+          first_work_date: "2026-10-02",
+          recruiter_id: REC_B,
+          labor_type: "TEMPORARY",
+          submission_state: "SUBMITTED",
+        }),
+        nextKey("s9a_attach_b"),
+      ],
+      ["uuid", "uuid", "uuid", "jsonb", "text"],
+    );
+    assert.equal(opB9aAttach.outcome, "CREATED");
+    const { rows: [ep9aB] } = await setup.query(
+      "select worker_id::text, worker_details from public.direct_entries where entry_id = $1::uuid",
+      [opB9aAttach.entry_id],
+    );
+    assert.equal(ep9aB.worker_id, w9aId);
+    assert.equal(ep9aB.worker_details.display_name, "Nguyễn Dự Án B Mới");
+    assert.equal(ep9aB.worker_details.phone.value, "0909200002");
+    assert.equal(ep9aB.worker_details.address.value, "Số 2 Dự Án B, TP.HCM");
+
+    // 9(b) View-only out-of-scope lookup tightened: view-only user scoped to TEAM_B (outside worker's TEAM_A episodes)
+    //      is rejected with 42501 WORKER_PROFILE_ACCESS_DENIED with zero PII leaked.
+    const TEAM_B = "98800000-0000-4000-8000-000000000002";
+    await setup.query(
+      "insert into public.teams (team_id, code, display_name) values ($1::uuid, 'TEAM_WID2_B', 'Team WID2 B')",
+      [TEAM_B],
+    );
+    const grpViewerB = await seedGroup(
+      "GRP_WID2_VIEWER_B",
+      "View Only Team B",
+      deptByKey.RECRUITMENT,
+      ["change_review"],
+      TEAM_B,
+    );
+    const VIEWER_B = await seedPerson({
+      slug: "viewer_b",
+      displayName: "Viewer Out Of Scope",
+      deptId: deptByKey.RECRUITMENT,
+    });
+    await addGroupMember(grpViewerB, VIEWER_B.app);
+
+    const viewerBErr = await expectRpcError(
+      "worker_identity_lookup_by_cccd",
+      [VIEWER_B.auth, VIEWER_B.app, cccd9a],
+      ["uuid", "uuid", "text"],
+      "42501",
+      /WORKER_PROFILE_ACCESS_DENIED/,
+    );
+    for (const secret of ["Nguyễn Dự Án B Mới", "0909200002", "TP.HCM", "1994-03-10", w9aId]) {
+      assert.equal(viewerBErr.message.includes(secret), false, `Out-of-scope lookup error must not leak ${secret}`);
+    }
+    const viewerInScope = await serviceRpc(
+      "worker_identity_lookup_by_cccd",
+      [VIEWER.auth, VIEWER.app, cccd9a],
+      ["uuid", "uuid", "text"],
+    );
+    assert.equal(viewerInScope.status, "EXISTING_PROFILE");
+    assert.equal(viewerInScope.national_id, null);
+    assert.equal(viewerInScope.national_id_masked, "009******101");
+
+    // 9(c) Legacy duplicate-episode barrier (PT409 WORKER_DUPLICATE_EPISODE)
+    const cccd9c = "009095000201";
+    const dateD = "2026-10-05";
+    const dateD2 = "2026-10-07";
+    const dateD3 = "2026-10-08";
+    const dateD4 = "2026-10-09";
+    const w9cCreated = await serviceRpc(
+      "worker_identity_create_profile",
+      [
+        OP_A.auth,
+        OP_A.app,
+        JSON.stringify({ national_id: cccd9c, display_name: "Lê Trùng Ca", date_of_birth: "1995-04-04" }),
+        nextKey("s9c_create"),
+      ],
+      ["uuid", "uuid", "jsonb", "text"],
+    );
+    const w9cId = w9cCreated.profile.worker_id;
+
+    await serviceRpc(
+      "worker_identity_attach_project",
+      [
+        OP_A.auth,
+        OP_A.app,
+        w9cId,
+        JSON.stringify({
+          project_id: PRJ_1,
+          first_work_date: dateD,
+          recruiter_id: REC_A,
+          labor_type: "TEMPORARY",
+          submission_state: "SUBMITTED",
+        }),
+        nextKey("s9c_attach_d"),
+      ],
+      ["uuid", "uuid", "uuid", "jsonb", "text"],
+    );
+
+    const makeFullProfileRow = (displayName, firstWorkDate) => ({
+      project_id: PRJ_1,
+      first_work_date: firstWorkDate,
+      recruiter_id: REC_A,
+      provider_type: "hrp",
+      labor_type: "TEMPORARY",
+      display_name: displayName,
+      worker_details: {
+        gender: { state: "omitted" },
+        date_of_birth: { state: "omitted" },
+        national_id: { state: "provided", value: cccd9c },
+        national_id_issued_at: { state: "omitted" },
+        national_id_issued_place: { state: "omitted" },
+        address: { state: "omitted" },
+        phone: { state: "omitted" },
+      },
+      general_note: { state: "omitted" },
+      payment: null,
+      employment: { initial_status: "ON" },
+    });
+    const makeBatchRow = ({ projectId = PRJ_1, firstWorkDate, cccd = cccd9c, displayName = "Lê Trùng Ca" }) => ({
+      project_id: projectId,
+      first_work_date: firstWorkDate,
+      employee_code: nextEmpCode("2026"),
+      recruiter_id: REC_A,
+      labor_type: "TEMPORARY",
+      worker_details: {
+        display_name: displayName,
+        national_id: cccd ? { state: "provided", value: cccd } : { state: "omitted" },
+        date_of_birth: { state: "omitted" },
+        address: { state: "omitted" },
+        phone: { state: "omitted" },
+      },
+    });
+
+    // Re-enter same (W, PRJ_1, D) via full_profile_batch_v2 (v1.1 and v1.2) -> PT409 WORKER_DUPLICATE_EPISODE
+    for (const [schemaVer, name] of [
+      ["worker-profile/1.1", "Lê Trùng Ca"],
+      ["worker-profile/1.2", ""],
+    ]) {
+      await expectRpcError(
+        "direct_entry_create_full_profile_batch_v2",
+        [OP_A.auth, OP_A.app, schemaVer, JSON.stringify([makeFullProfileRow(name, dateD)]), nextUuid()],
+        ["uuid", "uuid", "text", "jsonb", "text"],
+        "PT409",
+        /WORKER_DUPLICATE_EPISODE/,
+      );
+    }
+
+    // Re-enter same (W, PRJ_1, D) via direct_entry_create_batch -> PT409 WORKER_DUPLICATE_EPISODE
+    await expectRpcError(
+      "direct_entry_create_batch",
+      [OP_A.auth, OP_A.app, JSON.stringify([makeBatchRow({ firstWorkDate: dateD })]), nextKey("s9c_batch_dup")],
+      ["uuid", "uuid", "jsonb", "text"],
+      "PT409",
+      /WORKER_DUPLICATE_EPISODE/,
+    );
+
+    // Re-enter same (W, PRJ_1, D) via direct_entry_update_own_draft_row (moving date onto D & linking CCCD onto D)
+    const draftOtherDate = await serviceRpc(
+      "direct_entry_create_batch",
+      [OP_A.auth, OP_A.app, JSON.stringify([makeBatchRow({ firstWorkDate: "2026-10-06" })]), nextKey("s9c_draft_mv")],
+      ["uuid", "uuid", "jsonb", "text"],
+    );
+    await expectRpcError(
+      "direct_entry_update_own_draft_row",
+      [OP_A.auth, OP_A.app, draftOtherDate.entry_ids[0], 1, JSON.stringify({ first_work_date: dateD }), nextKey("s9c_upd_dt")],
+      ["uuid", "uuid", "uuid", "integer", "jsonb", "text"],
+      "PT409",
+      /WORKER_DUPLICATE_EPISODE/,
+    );
+    const draftNoCccdOnD = await serviceRpc(
+      "direct_entry_create_batch",
+      [OP_A.auth, OP_A.app, JSON.stringify([makeBatchRow({ firstWorkDate: dateD, cccd: null })]), nextKey("s9c_draft_nc")],
+      ["uuid", "uuid", "jsonb", "text"],
+    );
+    await expectRpcError(
+      "direct_entry_update_own_draft_row",
+      [
+        OP_A.auth,
+        OP_A.app,
+        draftNoCccdOnD.entry_ids[0],
+        1,
+        JSON.stringify({ worker_details: { national_id: { state: "provided", value: cccd9c } } }),
+        nextKey("s9c_upd_cccd"),
+      ],
+      ["uuid", "uuid", "uuid", "integer", "jsonb", "text"],
+      "PT409",
+      /WORKER_DUPLICATE_EPISODE/,
+    );
+
+    // Intra-batch duplicate: 2 rows for same (CCCD, PRJ_1, D2) in one direct_entry_create_batch -> PT409 WORKER_DUPLICATE_EPISODE
+    await expectRpcError(
+      "direct_entry_create_batch",
+      [
+        OP_A.auth,
+        OP_A.app,
+        JSON.stringify([makeBatchRow({ firstWorkDate: dateD2 }), makeBatchRow({ firstWorkDate: dateD2 })]),
+        nextKey("s9c_intrabatch"),
+      ],
+      ["uuid", "uuid", "jsonb", "text"],
+      "PT409",
+      /WORKER_DUPLICATE_EPISODE/,
+    );
+    const { rows: [d2Count] } = await setup.query(
+      "select count(*)::int as cnt from public.direct_entries where worker_id = $1::uuid and project_id = $2 and first_work_date = $3::date",
+      [w9cId, PRJ_1, dateD2],
+    );
+    assert.equal(d2Count.cnt, 0);
+
+    // Two independent DRAFTs for same (W, PRJ_1, D3): 1st submits, 2nd fails even with duplicate_cccd_confirmed
+    const d3Draft1 = await serviceRpc(
+      "direct_entry_create_batch",
+      [OP_A.auth, OP_A.app, JSON.stringify([makeBatchRow({ firstWorkDate: dateD3 })]), nextKey("s9c_d3_1")],
+      ["uuid", "uuid", "jsonb", "text"],
+    );
+    const d3Draft2 = await serviceRpc(
+      "direct_entry_create_batch",
+      [OP_A.auth, OP_A.app, JSON.stringify([makeBatchRow({ firstWorkDate: dateD3 })]), nextKey("s9c_d3_2")],
+      ["uuid", "uuid", "jsonb", "text"],
+    );
+    const { rows: [d3State1] } = await setup.query(
+      "select public.direct_entry_submission_duplicate_cccd_state($1::uuid) as st",
+      [d3Draft1.submission_id],
+    );
+    assert.ok(Number(d3State1.st.conflict_count) >= 1);
+    const d3Sub1 = await serviceRpc(
+      "direct_entry_transition_submission_duplicate_cccd_confirmed",
+      [
+        OP_A.auth,
+        OP_A.app,
+        d3Draft1.submission_id,
+        1,
+        "SUBMITTED",
+        nextKey("s9c_d3_sub1"),
+        d3State1.st.fingerprint,
+        Number(d3State1.st.conflict_count),
+      ],
+      ["uuid", "uuid", "uuid", "integer", "text", "text", "text", "integer"],
+    );
+    assert.equal(d3Sub1.state, "SUBMITTED");
+
+    const { rows: [d3State2] } = await setup.query(
+      "select public.direct_entry_submission_duplicate_cccd_state($1::uuid) as st",
+      [d3Draft2.submission_id],
+    );
+    assert.ok(Number(d3State2.st.conflict_count) >= 1);
+    await expectRpcError(
+      "direct_entry_transition_submission_duplicate_cccd_confirmed",
+      [
+        OP_A.auth,
+        OP_A.app,
+        d3Draft2.submission_id,
+        1,
+        "SUBMITTED",
+        nextKey("s9c_d3_sub2"),
+        d3State2.st.fingerprint,
+        Number(d3State2.st.conflict_count),
+      ],
+      ["uuid", "uuid", "uuid", "integer", "text", "text", "text", "integer"],
+      "PT409",
+      /WORKER_DUPLICATE_EPISODE/,
+    );
+    const { rows: [d3SubmittedCnt] } = await setup.query(
+      `select count(*)::int as cnt
+         from public.direct_entries e
+         join public.direct_entry_submissions s on s.submission_id = e.submission_id
+        where e.worker_id = $1::uuid
+          and e.project_id = $2
+          and e.first_work_date = $3::date
+          and e.deleted_at is null
+          and e.voided_at is null
+          and s.state = 'SUBMITTED'`,
+      [w9cId, PRJ_1, dateD3],
+    );
+    assert.equal(d3SubmittedCnt.cnt, 1, "DB must have strictly 1 SUBMITTED episode for (W, PRJ_1, D3)");
+
+    // Control check: SAME worker on DIFFERENT project_id OR DIFFERENT first_work_date with duplicate_cccd_confirmed STILL succeeds
+    for (const [label, projectId, firstWorkDate] of [
+      ["diff_prj", PRJ_2, dateD3],
+      ["diff_date", PRJ_1, dateD4],
+    ]) {
+      const ctrlDraft = await serviceRpc(
+        "direct_entry_create_batch",
+        [OP_A.auth, OP_A.app, JSON.stringify([makeBatchRow({ projectId, firstWorkDate })]), nextKey(`s9c_ctrl_${label}`)],
+        ["uuid", "uuid", "jsonb", "text"],
+      );
+      const { rows: [ctrlDup] } = await setup.query(
+        "select public.direct_entry_submission_duplicate_cccd_state($1::uuid) as st",
+        [ctrlDraft.submission_id],
+      );
+      assert.ok(Number(ctrlDup.st.conflict_count) >= 1);
+      const ctrlSub = await serviceRpc(
+        "direct_entry_transition_submission_duplicate_cccd_confirmed",
+        [
+          OP_A.auth,
+          OP_A.app,
+          ctrlDraft.submission_id,
+          1,
+          "SUBMITTED",
+          nextKey(`s9c_ctrl_sub_${label}`),
+          ctrlDup.st.fingerprint,
+          Number(ctrlDup.st.conflict_count),
+        ],
+        ["uuid", "uuid", "uuid", "integer", "text", "text", "text", "integer"],
+      );
+      assert.equal(ctrlSub.state, "SUBMITTED");
+    }
+
+    // 9(d) Legacy edit screen sync to worker_profiles + worker_profile_revisions + 0 deadlocks
+    const cccd9d = "009095000301";
+    const w9dCreated = await serviceRpc(
+      "worker_identity_create_profile",
+      [
+        ADMIN.auth,
+        ADMIN.app,
+        JSON.stringify({
+          national_id: cccd9d,
+          display_name: "Phạm Tên Cũ",
+          date_of_birth: "1993-04-12",
+          gender: "FEMALE",
+          phone: "0909300001",
+          address: "Địa Chỉ Cũ",
+        }),
+        nextKey("s9d_create"),
+      ],
+      ["uuid", "uuid", "jsonb", "text"],
+    );
+    const w9dId = w9dCreated.profile.worker_id;
+
+    const ep9dA = await serviceRpc(
+      "worker_identity_attach_project",
+      [
+        ADMIN.auth,
+        ADMIN.app,
+        w9dId,
+        JSON.stringify({
+          project_id: PRJ_1,
+          first_work_date: "2026-10-10",
+          recruiter_id: REC_A,
+          labor_type: "TEMPORARY",
+          submission_state: "SUBMITTED",
+        }),
+        nextKey("s9d_ep_a"),
+      ],
+      ["uuid", "uuid", "uuid", "jsonb", "text"],
+    );
+
+    const readEntry9d = async (entryId) => {
+      const { rows: [row] } = await setup.query(
+        "select version, worker_details from public.direct_entries where entry_id = $1::uuid",
+        [entryId],
+      );
+      return row;
+    };
+
+    // (1) direct_entry_privileged_edit updating display_name + phone + address -> syncs worker_profiles & revisions;
+    //     subsequent attach_project automatically receives updated info.
+    const epA1 = await readEntry9d(ep9dA.entry_id);
+    await serviceRpc(
+      "direct_entry_privileged_edit",
+      [
+        ADMIN.auth,
+        ADMIN.app,
+        ep9dA.entry_id,
+        epA1.version,
+        JSON.stringify({
+          worker_details: {
+            ...epA1.worker_details,
+            display_name: "Phạm Tên Mới Priv",
+            phone: { state: "provided", value: "0909300002" },
+            address: { state: "provided", value: "Địa Chỉ Mới Priv" },
+          },
+        }),
+        "Privileged personal info edit",
+        nextKey("s9d_pe_info"),
+      ],
+      ["uuid", "uuid", "uuid", "integer", "jsonb", "text", "text"],
+    );
+
+    const epA2 = await readEntry9d(ep9dA.entry_id);
+    assert.equal(epA2.worker_details.display_name, "Phạm Tên Mới Priv");
+    assert.equal(epA2.worker_details.phone.value, "0909300002");
+    assert.equal(epA2.worker_details.address.value, "Địa Chỉ Mới Priv");
+
+    const { rows: [wp9d2] } = await setup.query(
+      "select display_name, display_name_norm, phone, address, version from public.worker_profiles where worker_id = $1::uuid",
+      [w9dId],
+    );
+    assert.equal(wp9d2.display_name, "Phạm Tên Mới Priv");
+    assert.equal(wp9d2.display_name_norm, "phạm tên mới priv");
+    assert.equal(wp9d2.phone, "0909300002");
+    assert.equal(wp9d2.address, "Địa Chỉ Mới Priv");
+    assert.equal(wp9d2.version, 2);
+
+    const { rows: [rev9d2] } = await setup.query(
+      "select changed_fields, before_snapshot, after_snapshot from public.worker_profile_revisions where worker_id = $1::uuid and version = 2",
+      [w9dId],
+    );
+    assert.deepEqual([...rev9d2.changed_fields].sort(), ["address", "display_name", "phone"]);
+    assert.equal(rev9d2.before_snapshot.display_name, "Phạm Tên Cũ");
+    assert.equal(rev9d2.after_snapshot.display_name, "Phạm Tên Mới Priv");
+    assert.equal(rev9d2.before_snapshot.phone, "0909300001");
+    assert.equal(rev9d2.after_snapshot.phone, "0909300002");
+
+    const ep9dB = await serviceRpc(
+      "worker_identity_attach_project",
+      [
+        ADMIN.auth,
+        ADMIN.app,
+        w9dId,
+        JSON.stringify({
+          project_id: PRJ_2,
+          first_work_date: "2026-10-11",
+          recruiter_id: REC_A,
+          labor_type: "TEMPORARY",
+          submission_state: "SUBMITTED",
+        }),
+        nextKey("s9d_ep_b"),
+      ],
+      ["uuid", "uuid", "uuid", "jsonb", "text"],
+    );
+    const epB1 = await readEntry9d(ep9dB.entry_id);
+    assert.equal(epB1.worker_details.display_name, "Phạm Tên Mới Priv");
+    assert.equal(epB1.worker_details.phone.value, "0909300002");
+    assert.equal(epB1.worker_details.address.value, "Địa Chỉ Mới Priv");
+
+    // (2) Approved change_request (ENTRY_FIELD) updating display_name -> syncs worker_profiles & revisions atomically
+    const cr9d = await serviceRpc(
+      "direct_entry_create_change_request",
+      [
+        OP_A.auth,
+        OP_A.app,
+        JSON.stringify([
+          {
+            entry_id: ep9dA.entry_id,
+            target_kind: "ENTRY_FIELD",
+            expected_version: epA2.version,
+            proposal: { worker_details: { ...epA2.worker_details, display_name: "Phạm Tên Mới CR" } },
+          },
+        ]),
+        "CR personal display_name sync",
+        nextKey("s9d_cr_create"),
+      ],
+      ["uuid", "uuid", "jsonb", "text", "text"],
+    );
+    await serviceRpc(
+      "direct_entry_approve_change_request",
+      [ADMIN.auth, ADMIN.app, cr9d.request_id, 1, "Approve display_name CR", nextKey("s9d_cr_approve")],
+      ["uuid", "uuid", "uuid", "integer", "text", "text"],
+    );
+    const { rows: [wp9d3] } = await setup.query(
+      "select display_name, display_name_norm, version from public.worker_profiles where worker_id = $1::uuid",
+      [w9dId],
+    );
+    assert.equal(wp9d3.display_name, "Phạm Tên Mới CR");
+    assert.equal(wp9d3.display_name_norm, "phạm tên mới cr");
+    assert.equal(wp9d3.version, 3);
+    const { rows: [rev9d3] } = await setup.query(
+      "select changed_fields, before_snapshot->>'display_name' as before_name, after_snapshot->>'display_name' as after_name from public.worker_profile_revisions where worker_id = $1::uuid and version = 3",
+      [w9dId],
+    );
+    assert.deepEqual(rev9d3.changed_fields, ["display_name"]);
+    assert.equal(rev9d3.before_name, "Phạm Tên Mới Priv");
+    assert.equal(rev9d3.after_name, "Phạm Tên Mới CR");
+
+    // (3) direct_entry_apply_cccd_manual_resolution updating display_name -> syncs worker_profiles & revisions atomically
+    const epA3 = await readEntry9d(ep9dA.entry_id);
+    await serviceRpc(
+      "direct_entry_apply_cccd_manual_resolution",
+      [
+        ADMIN.auth,
+        ADMIN.app,
+        ep9dA.entry_id,
+        epA3.version,
+        JSON.stringify({
+          national_id: cccd9d,
+          display_name: "Phạm Tên Mới Manual",
+          date_of_birth: "1993-04-12",
+          gender: "FEMALE",
+          address: "Địa Chỉ Mới Priv",
+          reason: "Manual resolution display_name sync",
+        }),
+        nextKey("s9d_manual"),
+      ],
+      ["uuid", "uuid", "uuid", "integer", "jsonb", "text"],
+    );
+    const { rows: [wp9d4] } = await setup.query(
+      "select display_name, display_name_norm, version from public.worker_profiles where worker_id = $1::uuid",
+      [w9dId],
+    );
+    assert.equal(wp9d4.display_name, "Phạm Tên Mới Manual");
+    assert.equal(wp9d4.display_name_norm, "phạm tên mới manual");
+    assert.equal(wp9d4.version, 4);
+    const { rows: [rev9d4] } = await setup.query(
+      "select changed_fields, before_snapshot->>'display_name' as before_name, after_snapshot->>'display_name' as after_name from public.worker_profile_revisions where worker_id = $1::uuid and version = 4",
+      [w9dId],
+    );
+    assert.deepEqual(rev9d4.changed_fields, ["display_name"]);
+    assert.equal(rev9d4.before_name, "Phạm Tên Mới CR");
+    assert.equal(rev9d4.after_name, "Phạm Tên Mới Manual");
+
+    // (4) Combined edit changing BOTH national_id AND display_name in ONE direct_entry_privileged_edit ->
+    //     strictly ONE version bump (+1) and ONE worker_profile_revisions row listing both changed fields.
+    const epA4 = await readEntry9d(ep9dA.entry_id);
+    const { rows: [revCntBefore] } = await setup.query(
+      "select count(*)::int as cnt from public.worker_profile_revisions where worker_id = $1::uuid",
+      [w9dId],
+    );
+    const cccd9dNew = "009095000302";
+    await serviceRpc(
+      "direct_entry_privileged_edit",
+      [
+        ADMIN.auth,
+        ADMIN.app,
+        ep9dA.entry_id,
+        epA4.version,
+        JSON.stringify({
+          worker_details: {
+            ...epA4.worker_details,
+            national_id: { state: "provided", value: cccd9dNew },
+            display_name: "Phạm Tên Và CCCD Mới",
+          },
+        }),
+        "Combined CCCD and display_name edit",
+        nextKey("s9d_combo"),
+      ],
+      ["uuid", "uuid", "uuid", "integer", "jsonb", "text", "text"],
+    );
+
+    const { rows: [wp9d5] } = await setup.query(
+      "select national_id_normalized, display_name, display_name_norm, version from public.worker_profiles where worker_id = $1::uuid",
+      [w9dId],
+    );
+    assert.equal(wp9d5.version, 5, "Combined CCCD+display_name edit must bump worker_profiles.version by strictly 1");
+    assert.equal(wp9d5.national_id_normalized, cccd9dNew);
+    assert.equal(wp9d5.display_name, "Phạm Tên Và CCCD Mới");
+    assert.equal(wp9d5.display_name_norm, "phạm tên và cccd mới");
+
+    const { rows: [revCntAfter] } = await setup.query(
+      "select count(*)::int as cnt from public.worker_profile_revisions where worker_id = $1::uuid",
+      [w9dId],
+    );
+    assert.equal(revCntAfter.cnt, revCntBefore.cnt + 1, "Combined edit must insert strictly 1 worker_profile_revisions row");
+
+    const { rows: [rev9d5] } = await setup.query(
+      "select changed_fields, before_snapshot, after_snapshot from public.worker_profile_revisions where worker_id = $1::uuid and version = 5",
+      [w9dId],
+    );
+    assert.deepEqual([...rev9d5.changed_fields].sort(), ["display_name", "national_id_normalized"]);
+    assert.equal(rev9d5.before_snapshot.national_id_normalized, cccd9d);
+    assert.equal(rev9d5.after_snapshot.national_id_normalized, cccd9dNew);
+    assert.equal(rev9d5.before_snapshot.display_name, "Phạm Tên Mới Manual");
+    assert.equal(rev9d5.after_snapshot.display_name, "Phạm Tên Và CCCD Mới");
+
+    const epB2 = await readEntry9d(ep9dB.entry_id);
+    assert.equal(epB2.worker_details.national_id.value, cccd9dNew);
+
+    // (5) 2-connection concurrency stress: direct_entry_privileged_edit (personal-info) vs
+    //     worker_identity_update_profile_intake & worker_identity_attach_project -> 0 40P01 deadlocks
+    const s1 = await connect(port, "wid_p2_s9d_1");
+    const s2 = await connect(port, "wid_p2_s9d_2");
+    clients.push(s1, s2);
+
+    for (let round = 0; round < 3; round += 1) {
+      const epCur = await readEntry9d(ep9dA.entry_id);
+      const { rows: [wpCur] } = await setup.query(
+        "select version from public.worker_profiles where worker_id = $1::uuid",
+        [w9dId],
+      );
+      const [peRes, intakeRes] = await Promise.all([
+        tryServiceRpc(
+          "direct_entry_privileged_edit",
+          [
+            ADMIN.auth,
+            ADMIN.app,
+            ep9dA.entry_id,
+            epCur.version,
+            JSON.stringify({
+              worker_details: {
+                ...epCur.worker_details,
+                display_name: `Phạm Stress PE ${round}`,
+                phone: { state: "provided", value: `090930010${round}` },
+              },
+            }),
+            `Stress personal edit vs intake r${round}`,
+            nextKey(`s9d_stress_pe_i_${round}`),
+          ],
+          ["uuid", "uuid", "uuid", "integer", "jsonb", "text", "text"],
+          s1,
+        ),
+        tryServiceRpc(
+          "worker_identity_update_profile_intake",
+          [
+            ADMIN.auth,
+            ADMIN.app,
+            w9dId,
+            wpCur.version,
+            JSON.stringify({ address: `Stress Intake Addr ${round}` }),
+            nextKey(`s9d_stress_i_${round}`),
+          ],
+          ["uuid", "uuid", "uuid", "integer", "jsonb", "text"],
+          s2,
+        ),
+      ]);
+      assert.notEqual(peRes.code, "40P01", `Round ${round} direct_entry_privileged_edit deadlocked vs intake`);
+      assert.notEqual(intakeRes.code, "40P01", `Round ${round} worker_identity_update_profile_intake deadlocked vs PE`);
+      assert.ok(peRes.ok || intakeRes.ok, `Round ${round} expected at least one winner: ${JSON.stringify([peRes, intakeRes])}`);
+
+      const epCur2 = await readEntry9d(ep9dA.entry_id);
+      const [peRes2, attachRes] = await Promise.all([
+        tryServiceRpc(
+          "direct_entry_privileged_edit",
+          [
+            ADMIN.auth,
+            ADMIN.app,
+            ep9dA.entry_id,
+            epCur2.version,
+            JSON.stringify({
+              worker_details: {
+                ...epCur2.worker_details,
+                display_name: `Phạm Stress Attach ${round}`,
+              },
+            }),
+            `Stress personal edit vs attach r${round}`,
+            nextKey(`s9d_stress_pe_a_${round}`),
+          ],
+          ["uuid", "uuid", "uuid", "integer", "jsonb", "text", "text"],
+          s1,
+        ),
+        tryServiceRpc(
+          "worker_identity_attach_project",
+          [
+            ADMIN.auth,
+            ADMIN.app,
+            w9dId,
+            JSON.stringify({
+              project_id: PRJ_2,
+              first_work_date: `2026-10-${20 + round}`,
+              recruiter_id: REC_A,
+              labor_type: "TEMPORARY",
+              submission_state: "SUBMITTED",
+            }),
+            nextKey(`s9d_stress_a_${round}`),
+          ],
+          ["uuid", "uuid", "uuid", "jsonb", "text"],
+          s2,
+        ),
+      ]);
+      assert.notEqual(peRes2.code, "40P01", `Round ${round} direct_entry_privileged_edit deadlocked vs attach`);
+      assert.notEqual(attachRes.code, "40P01", `Round ${round} worker_identity_attach_project deadlocked vs PE`);
+      assert.equal(peRes2.ok, true, `Round ${round} direct_entry_privileged_edit failed: ${JSON.stringify(peRes2)}`);
+      assert.equal(attachRes.ok, true, `Round ${round} worker_identity_attach_project failed: ${JSON.stringify(attachRes)}`);
     }
   });
 });

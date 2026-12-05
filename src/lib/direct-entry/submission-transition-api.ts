@@ -23,6 +23,10 @@ import { projectSubmissionTransitionRequest } from "./submission-transition-cont
 import type { SubmissionTransitionRepository } from "./submission-transition-repository.ts";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const SAFE_SUBMISSION_CONFLICT_CODES = new Set([
+  "WORKER_IDENTITY_REVIEW_REQUIRED",
+  "WORKER_DUPLICATE_EPISODE",
+]);
 
 export type SubmissionTransitionDependencies = {
   resolveSession(): Promise<DirectEntrySessionResult>;
@@ -122,7 +126,7 @@ export async function transitionSubmission(
       if (result.kind === "not-found") return fail("SUBMISSION_NOT_FOUND", 404);
       if (result.kind === "conflict") {
         return fail(
-          result.code === "WORKER_IDENTITY_REVIEW_REQUIRED"
+          result.code && SAFE_SUBMISSION_CONFLICT_CODES.has(result.code)
             ? result.code
             : "SUBMISSION_CONFLICT",
           409,

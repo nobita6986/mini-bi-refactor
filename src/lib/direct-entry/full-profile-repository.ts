@@ -95,6 +95,7 @@ const SAFE_CONFLICT_CODES = new Set([
   "WORKER_IDENTITY_REVIEW_REQUIRED",
   "WORKER_IDENTITY_DUPLICATE_CCCD",
   "WORKER_CCCD_LOCKED_BY_ACCOUNT",
+  "WORKER_DUPLICATE_EPISODE",
 ]);
 
 function classify(error: { code?: string; message?: string }): FullProfileRepositoryResult {

@@ -119,6 +119,7 @@ const SAFE_CHANGE_REQUEST_CONFLICT_CODES = new Set([
   "WORKER_CCCD_LOCKED_BY_ACCOUNT",
   "WORKER_IDENTITY_REVIEW_REQUIRED",
   "WORKER_IDENTITY_DUPLICATE_CCCD",
+  "WORKER_DUPLICATE_EPISODE",
 ]);
 
 function mapOutcome(kind: OutcomeKind, notFoundCode: string, detailCode?: string): Response {

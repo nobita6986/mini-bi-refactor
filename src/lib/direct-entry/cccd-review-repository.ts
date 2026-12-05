@@ -108,7 +108,8 @@ function classifyReviewError(error: { code?: string; message?: string }): {
   if (error.code === "PT409") {
     if (
       error.message === "WORKER_IDENTITY_REVIEW_REQUIRED" ||
-      error.message === "WORKER_CCCD_LOCKED_BY_ACCOUNT"
+      error.message === "WORKER_CCCD_LOCKED_BY_ACCOUNT" ||
+      error.message === "WORKER_DUPLICATE_EPISODE"
     ) {
       return { kind: "conflict", error_code: error.message };
     }

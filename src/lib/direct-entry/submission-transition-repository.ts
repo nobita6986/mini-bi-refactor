@@ -78,6 +78,11 @@ export function classifySubmissionTransitionError(
   return "unavailable";
 }
 
+const SAFE_SUBMISSION_PT409_CODES = new Set([
+  "WORKER_IDENTITY_REVIEW_REQUIRED",
+  "WORKER_DUPLICATE_EPISODE",
+]);
+
 export function createSubmissionTransitionRepository(
   rpc?: Rpc,
 ): SubmissionTransitionRepository {
@@ -118,8 +123,8 @@ export function createSubmissionTransitionRepository(
             return { ok: false, kind: "duplicate-confirmation" };
           }
           if (error.code === "PT409" &&
-              error.message === "WORKER_IDENTITY_REVIEW_REQUIRED") {
-            return { ok: false, kind: "conflict", code: "WORKER_IDENTITY_REVIEW_REQUIRED" };
+              error.message && SAFE_SUBMISSION_PT409_CODES.has(error.message)) {
+            return { ok: false, kind: "conflict", code: error.message };
           }
           return { ok: false, kind: classifySubmissionTransitionError(error) };
         }

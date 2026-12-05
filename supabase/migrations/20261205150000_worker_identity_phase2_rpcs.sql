@@ -916,6 +916,54 @@ $function$;
 revoke all on function public.worker_identity__internal_link_entry(uuid, text, jsonb, uuid, text, boolean)
   from public, anon, authenticated, service_role;
 
+create or replace function public.worker_identity__internal_assert_no_duplicate_episode(
+  p_worker_id uuid,
+  p_project_id text,
+  p_first_work_date date,
+  p_exclude_entry_id uuid default null,
+  p_same_submission_id uuid default null
+)
+returns void
+language plpgsql
+security definer
+set search_path = pg_catalog, public
+as $function$
+declare
+  v_worker_id uuid;
+begin
+  if p_worker_id is null or p_project_id is null or p_first_work_date is null then
+    return;
+  end if;
+
+  v_worker_id := coalesce(
+    public.worker_identity__internal_resolve_canonical_worker_id(p_worker_id),
+    p_worker_id
+  );
+
+  if exists (
+    select 1
+      from public.direct_entries e
+      join public.direct_entry_submissions s
+        on s.submission_id = e.submission_id
+     where e.worker_id = v_worker_id
+       and e.project_id = p_project_id
+       and e.first_work_date = p_first_work_date
+       and e.deleted_at is null
+       and e.voided_at is null
+       and (
+         s.state in ('SUBMITTED', 'REVIEW')
+         or (p_same_submission_id is not null and e.submission_id = p_same_submission_id)
+       )
+       and (p_exclude_entry_id is null or e.entry_id <> p_exclude_entry_id)
+  ) then
+    raise exception 'WORKER_DUPLICATE_EPISODE' using errcode = 'PT409';
+  end if;
+end;
+$function$;
+
+revoke all on function public.worker_identity__internal_assert_no_duplicate_episode(uuid, text, date, uuid, uuid)
+  from public, anon, authenticated, service_role;
+
 create or replace function public.worker_identity__internal_build_profile_summary(
   p_auth_subject uuid,
   p_app_user_id uuid,
@@ -931,7 +979,6 @@ as $function$
 declare
   v_wp public.worker_profiles%rowtype;
   v_can_intake boolean := false;
-  v_can_view boolean := false;
   v_global_view boolean := false;
   v_authz_managed boolean := false;
   v_tl_team_id uuid := null;
@@ -950,7 +997,6 @@ begin
   end if;
 
   v_can_intake := public.worker_identity__internal_can_intake(p_auth_subject, p_app_user_id);
-  v_can_view := public.worker_identity__internal_can_view_profile(p_auth_subject, p_app_user_id, p_worker_id);
   v_global_view := public.worker_identity__internal_has_global_view(p_app_user_id);
   v_priv_auth := public.worker_identity__internal_can_privileged_edit_profile(p_auth_subject, p_app_user_id, p_worker_id);
   v_cccd_locked := public.worker_identity__internal_profile_cccd_locked(p_worker_id);
@@ -968,14 +1014,62 @@ begin
     v_tl_team_id := null;
   end;
 
-  select count(*)::integer
-    into v_episode_count
-    from public.direct_entries e
-   where e.worker_id = p_worker_id
-     and e.deleted_at is null
-     and e.voided_at is null;
-
-  select coalesce(
+  with visible_episodes as (
+    select e.entry_id,
+           e.employee_code,
+           e.project_id,
+           coalesce(pr.display_name, e.project_id) as project_name,
+           e.first_work_date,
+           e.submission_id,
+           s.state as submission_state,
+           coalesce(st.status, 'ON') as employment_status,
+           e.labor_type,
+           e.provider_type,
+           e.recruiter_id,
+           e.team_id,
+           e.version,
+           e.created_at
+      from public.direct_entries e
+      join public.direct_entry_submissions s
+        on s.submission_id = e.submission_id
+      left join public.direct_entry_projects pr
+        on pr.project_id = e.project_id
+      left join lateral (
+        select ev.status
+          from public.direct_entry_employment_status_events ev
+         where ev.entry_id = e.entry_id
+         order by ev.version desc
+         limit 1
+      ) st on true
+     where e.worker_id = p_worker_id
+       and e.deleted_at is null
+       and e.voided_at is null
+       and (
+         v_global_view
+         or e.created_by_user_id = p_app_user_id
+         or (
+           s.state <> 'DRAFT'
+           and (
+             public.direct_entry_actor_can_access_project(p_app_user_id, e.project_id)
+             or (v_tl_team_id is not null and e.team_id = v_tl_team_id)
+             or (
+               coalesce(v_authz_managed, false)
+               and e.team_id is not null
+               and (
+                 public.direct_entry_authz__internal_has_paired_capability(
+                   p_app_user_id, 'entry_privileged_edit', 'CONTEXT_TEAM', e.team_id::text
+                 )
+                 or public.direct_entry_authz__internal_has_paired_capability(
+                   p_app_user_id, 'change_review', 'CONTEXT_TEAM', e.team_id::text
+                 )
+               )
+             )
+           )
+         )
+       )
+  )
+  select count(*)::integer,
+         coalesce(
            pg_catalog.jsonb_agg(
              pg_catalog.jsonb_build_object(
                'entry_id', ep.entry_id,
@@ -994,65 +1088,11 @@ begin
                'created_at', ep.created_at
              )
              order by ep.first_work_date desc, ep.created_at desc, ep.entry_id desc
-           ),
+           ) filter (where not coalesce(p_active_only_episodes, true) or ep.employment_status <> 'OFF'),
            '[]'::jsonb
          )
-    into v_episodes
-    from (
-      select e.entry_id,
-             e.employee_code,
-             e.project_id,
-             coalesce(pr.display_name, e.project_id) as project_name,
-             e.first_work_date,
-             e.submission_id,
-             s.state as submission_state,
-             coalesce(st.status, 'ON') as employment_status,
-             e.labor_type,
-             e.provider_type,
-             e.recruiter_id,
-             e.team_id,
-             e.version,
-             e.created_at
-        from public.direct_entries e
-        join public.direct_entry_submissions s
-          on s.submission_id = e.submission_id
-        left join public.direct_entry_projects pr
-          on pr.project_id = e.project_id
-        left join lateral (
-          select ev.status
-            from public.direct_entry_employment_status_events ev
-           where ev.entry_id = e.entry_id
-           order by ev.version desc
-           limit 1
-        ) st on true
-       where e.worker_id = p_worker_id
-         and e.deleted_at is null
-         and e.voided_at is null
-         and (not coalesce(p_active_only_episodes, true) or coalesce(st.status, 'ON') <> 'OFF')
-         and (
-           v_global_view
-           or e.created_by_user_id = p_app_user_id
-           or (
-             s.state <> 'DRAFT'
-             and (
-               public.direct_entry_actor_can_access_project(p_app_user_id, e.project_id)
-               or (v_tl_team_id is not null and e.team_id = v_tl_team_id)
-               or (
-                 coalesce(v_authz_managed, false)
-                 and e.team_id is not null
-                 and (
-                   public.direct_entry_authz__internal_has_paired_capability(
-                     p_app_user_id, 'entry_privileged_edit', 'CONTEXT_TEAM', e.team_id::text
-                   )
-                   or public.direct_entry_authz__internal_has_paired_capability(
-                     p_app_user_id, 'change_review', 'CONTEXT_TEAM', e.team_id::text
-                   )
-                 )
-               )
-             )
-           )
-         )
-    ) ep;
+    into v_episode_count, v_episodes
+    from visible_episodes ep;
 
   return pg_catalog.jsonb_build_object(
     'worker_id', v_wp.worker_id,
@@ -1074,7 +1114,7 @@ begin
     'created_at', v_wp.created_at,
     'updated_at', v_wp.updated_at,
     'allowed_actions', pg_catalog.jsonb_build_object(
-      'can_intake_edit', (v_can_intake and v_can_view and v_wp.merged_into_worker_id is null),
+      'can_intake_edit', (v_can_intake and v_wp.merged_into_worker_id is null),
       'can_privileged_edit', (v_priv_auth is not null and v_wp.merged_into_worker_id is null),
       'can_privileged_edit_cccd', (v_priv_auth is not null and not v_cccd_locked and v_wp.merged_into_worker_id is null),
       'can_attach_project', (v_can_intake and v_wp.merged_into_worker_id is null)
@@ -1209,11 +1249,13 @@ revoke all on function public.worker_identity__internal_assert_entry_cccd_mutati
   uuid, uuid, public.direct_entries, jsonb, boolean
 ) from public, anon, authenticated, service_role;
 
-create or replace function public.worker_identity__internal_sync_profile_after_entry_cccd_change(
+create or replace function public.worker_identity__internal_sync_profile_from_entry_edit(
   p_entry_id uuid,
   p_worker_id uuid,
   p_employee_code text,
+  p_prev_worker_details jsonb,
   p_next_worker_details jsonb,
+  p_cccd_changed boolean,
   p_new_cccd text,
   p_actor_user_id uuid,
   p_source_flow text,
@@ -1231,108 +1273,287 @@ declare
   v_sib record;
   v_sib_before jsonb;
   v_sib_after jsonb;
-  v_next_nid jsonb;
-  v_linked_id uuid := p_worker_id;
+  v_next_nid_json jsonb;
+  v_linked_id uuid := null;
   v_before_guc_key text;
   v_had_before_guc boolean;
+  v_next_nid text;
+  v_next_nid_kind text;
+  v_next_display_name text;
+  v_next_display_name_norm text;
+  v_next_dob date;
+  v_next_gender text;
+  v_next_phone text;
+  v_next_address text;
+  v_next_issued_at date;
+  v_next_issued_place text;
+  v_changed_fields text[] := '{}'::text[];
+  v_f_state text;
+  v_raw_text text;
+  v_raw_name_norm text;
+  v_parsed_date date;
 begin
   if p_worker_id is not null then
+    v_linked_id := public.worker_identity__internal_resolve_canonical_worker_id(p_worker_id);
+  end if;
+
+  if v_linked_id is not null then
     select wp.*
       into v_wp
       from public.worker_profiles wp
-     where wp.worker_id = p_worker_id
+     where wp.worker_id = v_linked_id
      for update;
 
-    if found then
-      v_before_wp := pg_catalog.to_jsonb(v_wp);
+    if found and v_wp.merged_into_worker_id is null then
+      v_next_nid := v_wp.national_id_normalized;
+      v_next_nid_kind := v_wp.national_id_kind;
+      v_next_display_name := v_wp.display_name;
+      v_next_display_name_norm := v_wp.display_name_norm;
+      v_next_dob := v_wp.date_of_birth;
+      v_next_gender := v_wp.gender;
+      v_next_phone := v_wp.phone;
+      v_next_address := v_wp.address;
+      v_next_issued_at := v_wp.national_id_issued_at;
+      v_next_issued_place := v_wp.national_id_issued_place;
 
-      if p_new_cccd is not null then
-        if v_wp.national_id_normalized is distinct from p_new_cccd
-           or v_wp.national_id_kind is distinct from 'CCCD_12' then
-          update public.worker_profiles
-             set national_id_normalized = p_new_cccd,
-                 national_id_kind = 'CCCD_12',
-                 version = version + 1,
-                 updated_by_user_id = p_actor_user_id
-           where worker_id = v_wp.worker_id
-           returning * into v_wp;
-
-          insert into public.worker_profile_revisions (
-            worker_id, version, source_flow, actor_user_id, changed_fields,
-            before_snapshot, after_snapshot, reason_id, reason_note
-          ) values (
-            v_wp.worker_id, v_wp.version, p_source_flow, p_actor_user_id,
-            array['national_id_normalized', 'national_id_kind'],
-            v_before_wp, pg_catalog.to_jsonb(v_wp), p_reason_id, p_reason_note
-          );
-        end if;
-        v_next_nid := pg_catalog.jsonb_build_object('state', 'provided', 'value', p_new_cccd);
-      else
-        v_next_nid := coalesce(p_next_worker_details->'national_id', '{"state":"omitted"}'::jsonb);
-        if v_wp.identity_status = 'LEGACY_UNVERIFIED'
-           and (v_wp.national_id_normalized is not null or v_wp.national_id_kind is not null) then
-          update public.worker_profiles
-             set national_id_normalized = null,
-                 national_id_kind = null,
-                 version = version + 1,
-                 updated_by_user_id = p_actor_user_id
-           where worker_id = v_wp.worker_id
-           returning * into v_wp;
-
-          insert into public.worker_profile_revisions (
-            worker_id, version, source_flow, actor_user_id, changed_fields,
-            before_snapshot, after_snapshot, reason_id, reason_note
-          ) values (
-            v_wp.worker_id, v_wp.version, p_source_flow, p_actor_user_id,
-            array['national_id_normalized', 'national_id_kind'],
-            v_before_wp, pg_catalog.to_jsonb(v_wp), p_reason_id, p_reason_note
-          );
+      if coalesce(p_cccd_changed, false) then
+        if p_new_cccd is not null then
+          if v_wp.national_id_normalized is distinct from p_new_cccd
+             or v_wp.national_id_kind is distinct from 'CCCD_12' then
+            v_next_nid := p_new_cccd;
+            v_next_nid_kind := 'CCCD_12';
+            v_changed_fields := pg_catalog.array_append(v_changed_fields, 'national_id_normalized');
+            if v_wp.national_id_kind is distinct from 'CCCD_12' then
+              v_changed_fields := pg_catalog.array_append(v_changed_fields, 'national_id_kind');
+            end if;
+          end if;
+          v_next_nid_json := pg_catalog.jsonb_build_object('state', 'provided', 'value', p_new_cccd);
+        else
+          v_next_nid_json := coalesce(p_next_worker_details->'national_id', '{"state":"omitted"}'::jsonb);
+          if v_wp.identity_status = 'LEGACY_UNVERIFIED'
+             and (v_wp.national_id_normalized is not null or v_wp.national_id_kind is not null) then
+            v_next_nid := null;
+            v_next_nid_kind := null;
+            v_changed_fields := pg_catalog.array_append(v_changed_fields, 'national_id_normalized');
+            v_changed_fields := pg_catalog.array_append(v_changed_fields, 'national_id_kind');
+          end if;
         end if;
       end if;
 
-      for v_sib in
-        select e.entry_id, e.version, e.worker_details
-          from public.direct_entries e
-         where e.worker_id = v_wp.worker_id
-           and e.entry_id <> p_entry_id
-           and e.deleted_at is null
-           and e.voided_at is null
-         order by e.entry_id asc
-         for update
-      loop
-        if v_sib.worker_details->'national_id' is distinct from v_next_nid then
-          v_sib_before := public.direct_entry_entry_snapshot(v_sib.entry_id);
-
-          update public.direct_entries
-             set worker_details = pg_catalog.jsonb_set(worker_details, '{national_id}', v_next_nid, true),
-                 version = version + 1
-           where entry_id = v_sib.entry_id;
-
-          v_sib_after := public.direct_entry_entry_snapshot(v_sib.entry_id);
-          perform public.direct_entry_write_revision(
-            v_sib.entry_id,
-            p_actor_user_id,
-            p_reason_id,
-            v_sib_before,
-            v_sib_after,
-            v_sib.version + 1
+      if p_next_worker_details is not null and jsonb_typeof(p_next_worker_details) = 'object' then
+        -- Only propagate personal fields that actually changed on the entry so unchanged
+        -- omitted/historical episode fields never clobber newer canonical profile data.
+        if p_prev_worker_details is null
+           or (p_prev_worker_details->>'display_name') is distinct from (p_next_worker_details->>'display_name') then
+          v_raw_text := pg_catalog.regexp_replace(
+            pg_catalog.btrim(normalize(coalesce(p_next_worker_details->>'display_name', ''), NFC)),
+            '\s+', ' ', 'g'
           );
-
-          if p_new_cccd is not null then
-            update public.direct_entry_cccd_reconciliations
-               set entered_national_id = p_new_cccd,
-                   updated_at = pg_catalog.clock_timestamp()
-             where entry_id = v_sib.entry_id;
+          if pg_catalog.length(v_raw_text) between 1 and 256 and v_raw_text !~ '[[:cntrl:]]' then
+            v_raw_name_norm := public.worker_identity_normalize_name(v_raw_text);
+            if pg_catalog.length(pg_catalog.btrim(coalesce(v_raw_name_norm, ''))) between 1 and 256
+               and v_raw_text is distinct from v_wp.display_name then
+              v_next_display_name := v_raw_text;
+              v_next_display_name_norm := v_raw_name_norm;
+              v_changed_fields := pg_catalog.array_append(v_changed_fields, 'display_name');
+            end if;
           end if;
         end if;
-      end loop;
+
+        if p_prev_worker_details is null
+           or coalesce(p_prev_worker_details->'date_of_birth', '{"state":"omitted"}'::jsonb)
+              is distinct from coalesce(p_next_worker_details->'date_of_birth', '{"state":"omitted"}'::jsonb) then
+          v_f_state := coalesce(p_next_worker_details->'date_of_birth'->>'state', 'omitted');
+          if v_f_state = 'provided' then
+            v_parsed_date := public.worker_identity__internal_try_parse_iso_date(
+              p_next_worker_details->'date_of_birth'->>'value'
+            );
+            if v_parsed_date is not null then
+              v_next_dob := v_parsed_date;
+            end if;
+          elsif p_prev_worker_details is not null
+                and v_f_state in ('intentionally_blank', 'unknown', 'omitted') then
+            v_next_dob := null;
+          end if;
+          if v_next_dob is distinct from v_wp.date_of_birth then
+            v_changed_fields := pg_catalog.array_append(v_changed_fields, 'date_of_birth');
+          end if;
+        end if;
+
+        if p_prev_worker_details is null
+           or coalesce(p_prev_worker_details->'gender', '{"state":"omitted"}'::jsonb)
+              is distinct from coalesce(p_next_worker_details->'gender', '{"state":"omitted"}'::jsonb) then
+          v_f_state := coalesce(p_next_worker_details->'gender'->>'state', 'omitted');
+          if v_f_state = 'provided' then
+            v_raw_text := nullif(pg_catalog.btrim(coalesce(p_next_worker_details->'gender'->>'value', '')), '');
+            if v_raw_text in ('MALE', 'FEMALE', 'OTHER') then
+              v_next_gender := v_raw_text;
+            end if;
+          elsif p_prev_worker_details is not null
+                and v_f_state in ('intentionally_blank', 'unknown', 'omitted') then
+            v_next_gender := null;
+          end if;
+          if v_next_gender is distinct from v_wp.gender then
+            v_changed_fields := pg_catalog.array_append(v_changed_fields, 'gender');
+          end if;
+        end if;
+
+        if p_prev_worker_details is null
+           or coalesce(p_prev_worker_details->'phone', '{"state":"omitted"}'::jsonb)
+              is distinct from coalesce(p_next_worker_details->'phone', '{"state":"omitted"}'::jsonb) then
+          v_f_state := coalesce(p_next_worker_details->'phone'->>'state', 'omitted');
+          if v_f_state = 'provided' then
+            v_raw_text := nullif(pg_catalog.btrim(coalesce(p_next_worker_details->'phone'->>'value', '')), '');
+            if v_raw_text is not null
+               and pg_catalog.length(v_raw_text) <= 64
+               and v_raw_text !~ '[[:cntrl:]]' then
+              v_next_phone := v_raw_text;
+            end if;
+          elsif p_prev_worker_details is not null
+                and v_f_state in ('intentionally_blank', 'unknown', 'omitted') then
+            v_next_phone := null;
+          end if;
+          if v_next_phone is distinct from v_wp.phone then
+            v_changed_fields := pg_catalog.array_append(v_changed_fields, 'phone');
+          end if;
+        end if;
+
+        if p_prev_worker_details is null
+           or coalesce(p_prev_worker_details->'address', '{"state":"omitted"}'::jsonb)
+              is distinct from coalesce(p_next_worker_details->'address', '{"state":"omitted"}'::jsonb) then
+          v_f_state := coalesce(p_next_worker_details->'address'->>'state', 'omitted');
+          if v_f_state = 'provided' then
+            v_raw_text := nullif(pg_catalog.btrim(coalesce(p_next_worker_details->'address'->>'value', '')), '');
+            if v_raw_text is not null
+               and pg_catalog.length(v_raw_text) <= 1024
+               and v_raw_text !~ '[[:cntrl:]]' then
+              v_next_address := v_raw_text;
+            end if;
+          elsif p_prev_worker_details is not null
+                and v_f_state in ('intentionally_blank', 'unknown', 'omitted') then
+            v_next_address := null;
+          end if;
+          if v_next_address is distinct from v_wp.address then
+            v_changed_fields := pg_catalog.array_append(v_changed_fields, 'address');
+          end if;
+        end if;
+
+        if p_prev_worker_details is null
+           or coalesce(p_prev_worker_details->'national_id_issued_at', '{"state":"omitted"}'::jsonb)
+              is distinct from coalesce(p_next_worker_details->'national_id_issued_at', '{"state":"omitted"}'::jsonb) then
+          v_f_state := coalesce(p_next_worker_details->'national_id_issued_at'->>'state', 'omitted');
+          if v_f_state = 'provided' then
+            v_parsed_date := public.worker_identity__internal_try_parse_iso_date(
+              p_next_worker_details->'national_id_issued_at'->>'value'
+            );
+            if v_parsed_date is not null then
+              v_next_issued_at := v_parsed_date;
+            end if;
+          elsif p_prev_worker_details is not null
+                and v_f_state in ('intentionally_blank', 'unknown', 'omitted') then
+            v_next_issued_at := null;
+          end if;
+          if v_next_issued_at is distinct from v_wp.national_id_issued_at then
+            v_changed_fields := pg_catalog.array_append(v_changed_fields, 'national_id_issued_at');
+          end if;
+        end if;
+
+        if p_prev_worker_details is null
+           or coalesce(p_prev_worker_details->'national_id_issued_place', '{"state":"omitted"}'::jsonb)
+              is distinct from coalesce(p_next_worker_details->'national_id_issued_place', '{"state":"omitted"}'::jsonb) then
+          v_f_state := coalesce(p_next_worker_details->'national_id_issued_place'->>'state', 'omitted');
+          if v_f_state = 'provided' then
+            v_raw_text := nullif(pg_catalog.btrim(coalesce(p_next_worker_details->'national_id_issued_place'->>'value', '')), '');
+            if v_raw_text is not null
+               and pg_catalog.length(v_raw_text) <= 256
+               and v_raw_text !~ '[[:cntrl:]]' then
+              v_next_issued_place := v_raw_text;
+            end if;
+          elsif p_prev_worker_details is not null
+                and v_f_state in ('intentionally_blank', 'unknown', 'omitted') then
+            v_next_issued_place := null;
+          end if;
+          if v_next_issued_place is distinct from v_wp.national_id_issued_place then
+            v_changed_fields := pg_catalog.array_append(v_changed_fields, 'national_id_issued_place');
+          end if;
+        end if;
+      end if;
+
+      if pg_catalog.cardinality(v_changed_fields) > 0 then
+        v_before_wp := pg_catalog.to_jsonb(v_wp);
+
+        update public.worker_profiles
+           set national_id_normalized = v_next_nid,
+               national_id_kind = v_next_nid_kind,
+               display_name = v_next_display_name,
+               display_name_norm = v_next_display_name_norm,
+               date_of_birth = v_next_dob,
+               gender = v_next_gender,
+               phone = v_next_phone,
+               address = v_next_address,
+               national_id_issued_at = v_next_issued_at,
+               national_id_issued_place = v_next_issued_place,
+               version = version + 1,
+               updated_by_user_id = p_actor_user_id,
+               updated_at = now()
+         where worker_id = v_wp.worker_id
+         returning * into v_wp;
+
+        insert into public.worker_profile_revisions (
+          worker_id, version, source_flow, actor_user_id, changed_fields,
+          before_snapshot, after_snapshot, reason_id, reason_note
+        ) values (
+          v_wp.worker_id, v_wp.version, p_source_flow, p_actor_user_id, v_changed_fields,
+          v_before_wp, pg_catalog.to_jsonb(v_wp), p_reason_id, p_reason_note
+        );
+      end if;
+
+      if coalesce(p_cccd_changed, false) then
+        for v_sib in
+          select e.entry_id, e.version, e.worker_details
+            from public.direct_entries e
+           where e.worker_id = v_wp.worker_id
+             and e.entry_id <> p_entry_id
+             and e.deleted_at is null
+             and e.voided_at is null
+           order by e.entry_id asc
+           for update
+        loop
+          if v_sib.worker_details->'national_id' is distinct from v_next_nid_json then
+            v_sib_before := public.direct_entry_entry_snapshot(v_sib.entry_id);
+
+            update public.direct_entries
+               set worker_details = pg_catalog.jsonb_set(worker_details, '{national_id}', v_next_nid_json, true),
+                   version = version + 1
+             where entry_id = v_sib.entry_id;
+
+            v_sib_after := public.direct_entry_entry_snapshot(v_sib.entry_id);
+            perform public.direct_entry_write_revision(
+              v_sib.entry_id,
+              p_actor_user_id,
+              p_reason_id,
+              v_sib_before,
+              v_sib_after,
+              v_sib.version + 1
+            );
+
+            if p_new_cccd is not null then
+              update public.direct_entry_cccd_reconciliations
+                 set entered_national_id = p_new_cccd,
+                     updated_at = pg_catalog.clock_timestamp()
+               where entry_id = v_sib.entry_id;
+            end if;
+          end if;
+        end loop;
+      end if;
 
       perform public.worker_identity__internal_register_entry_alias(
         v_wp.worker_id, p_entry_id, p_employee_code
       );
       return v_wp.worker_id;
     end if;
-  elsif p_new_cccd is not null
+  elsif coalesce(p_cccd_changed, false)
+        and p_new_cccd is not null
         and length(pg_catalog.btrim(coalesce(p_next_worker_details->>'display_name', ''))) between 1 and 256 then
     v_linked_id := public.worker_identity__internal_link_entry(
       p_entry_id,
@@ -1364,8 +1585,8 @@ begin
 end;
 $function$;
 
-revoke all on function public.worker_identity__internal_sync_profile_after_entry_cccd_change(
-  uuid, uuid, text, jsonb, text, uuid, text, uuid, text
+revoke all on function public.worker_identity__internal_sync_profile_from_entry_edit(
+  uuid, uuid, text, jsonb, jsonb, boolean, text, uuid, text, uuid, text
 ) from public, anon, authenticated, service_role;
 
 create or replace function public.worker_identity__internal_prelock_change_request_draft(
@@ -1717,6 +1938,7 @@ as $function$
 declare
   v_cccd_12 text;
   v_can_intake boolean := false;
+  v_can_view boolean := false;
   v_cccd_ref text;
   v_masked text;
   v_inspect jsonb;
@@ -1738,6 +1960,17 @@ begin
   v_status := v_inspect->>'status';
 
   if v_status = 'EXISTING_PROFILE' then
+    if not v_can_intake then
+      v_can_view := public.worker_identity__internal_can_view_profile(
+        p_auth_subject,
+        p_app_user_id,
+        (v_inspect->>'worker_id')::uuid
+      );
+      if not v_can_view then
+        raise exception 'WORKER_PROFILE_ACCESS_DENIED' using errcode = '42501';
+      end if;
+    end if;
+
     return pg_catalog.jsonb_build_object(
       'status', 'EXISTING_PROFILE',
       'cccd_ref', v_cccd_ref,
@@ -2353,10 +2586,6 @@ begin
   v_worker_id := public.worker_identity__internal_resolve_canonical_worker_id(p_worker_id);
   if v_worker_id is null then
     raise exception 'WORKER_PROFILE_NOT_FOUND' using errcode = 'P0002';
-  end if;
-
-  if not public.worker_identity__internal_can_view_profile(p_auth_subject, p_app_user_id, v_worker_id) then
-    raise exception 'WORKER_PROFILE_ACCESS_DENIED' using errcode = '42501';
   end if;
 
   v_prior := public.direct_entry_idempotency_begin(
@@ -4047,6 +4276,9 @@ begin
     v_worker_id := public.worker_identity__internal_link_entry(
       null, null, v_worker_details, p_app_user_id, 'INTAKE_CREATE', true
     );
+    perform public.worker_identity__internal_assert_no_duplicate_episode(
+      v_worker_id, v_project_id, v_first_work_date, null, v_submission_id
+    );
 
     insert into public.direct_entry_candidates default values
       returning candidate_id into v_candidate_id;
@@ -4252,6 +4484,9 @@ begin
     v_worker_id := public.worker_identity__internal_link_entry(
       null, null, v_worker_details, p_app_user_id, 'INTAKE_CREATE', true
     );
+    perform public.worker_identity__internal_assert_no_duplicate_episode(
+      v_worker_id, v_project_id, v_first_work_date, null, v_submission_id
+    );
     insert into public.direct_entry_candidates default values returning candidate_id into v_candidate_id;
     insert into public.direct_entries (
       submission_id, candidate_id, created_by_user_id, project_id, first_work_date,
@@ -4423,6 +4658,9 @@ begin
   v_worker_id := public.worker_identity__internal_link_entry(
     null, null, v_worker_details, p_app_user_id, 'INTAKE_CREATE', true
   );
+  perform public.worker_identity__internal_assert_no_duplicate_episode(
+    v_worker_id, v_project_id, v_first_work_date, null, p_submission_id
+  );
   insert into public.direct_entry_candidates default values returning candidate_id into v_candidate_id;
   insert into public.direct_entries (
     submission_id, candidate_id, created_by_user_id, project_id, first_work_date,
@@ -4524,6 +4762,7 @@ declare
   v_peek_wp_cccd text := null;
   v_patch_cccd text := null;
   v_peek_worker_id uuid := null;
+  v_peek_canon_worker_id uuid := null;
   v_nid_changed boolean := false;
   v_count integer;
 begin
@@ -4621,16 +4860,19 @@ begin
   );
   if v_prior is not null then return v_prior; end if;
 
-  -- Tier 2a: pre-lock all CCCDs (entry + linked profile + patch) in ascending order BEFORE Tier 4b/4c
+  -- Tier 2a/2b: pre-lock all CCCDs (entry + linked profile + patch) and null-CCCD profile BEFORE Tier 4b/4c
   v_peek_worker_id := v_entry.worker_id;
   if v_entry.worker_details->'national_id'->>'state' = 'provided' then
     v_peek_entry_cccd := public.worker_identity_normalize_cccd_12(v_entry.worker_details->'national_id'->>'value');
   end if;
   if v_peek_worker_id is not null then
-    select case when wp.national_id_kind = 'CCCD_12' then wp.national_id_normalized else null end
-      into v_peek_wp_cccd
-      from public.worker_profiles wp
-     where wp.worker_id = public.worker_identity__internal_resolve_canonical_worker_id(v_peek_worker_id);
+    v_peek_canon_worker_id := public.worker_identity__internal_resolve_canonical_worker_id(v_peek_worker_id);
+    if v_peek_canon_worker_id is not null then
+      select case when wp.national_id_kind = 'CCCD_12' then wp.national_id_normalized else null end
+        into v_peek_wp_cccd
+        from public.worker_profiles wp
+       where wp.worker_id = v_peek_canon_worker_id;
+    end if;
   end if;
   if p_patch ? 'worker_details'
      and jsonb_typeof(p_patch->'worker_details'->'national_id') = 'object'
@@ -4639,6 +4881,11 @@ begin
     v_patch_cccd := public.worker_identity_normalize_cccd_12(p_patch->'worker_details'->'national_id'->>'value');
   end if;
   perform public.worker_identity__internal_lock_cccds(array[v_peek_entry_cccd, v_peek_wp_cccd, v_patch_cccd]);
+  if v_peek_canon_worker_id is not null and v_peek_wp_cccd is null then
+    perform pg_catalog.pg_advisory_xact_lock(
+      pg_catalog.hashtextextended('worker_identity_profile:' || v_peek_canon_worker_id::text, 0)
+    );
+  end if;
 
   -- Tier 4b -> Tier 4c: lock submission BEFORE entry
   select * into v_submission from public.direct_entry_submissions
@@ -4746,6 +4993,16 @@ begin
         true
       );
     end if;
+  end if;
+
+  if v_next_worker_id is not null then
+    perform public.worker_identity__internal_assert_no_duplicate_episode(
+      v_next_worker_id,
+      coalesce(p_patch->>'project_id', v_entry.project_id),
+      v_new_work_date,
+      p_entry_id,
+      v_entry.submission_id
+    );
   end if;
 
   update public.direct_entries set
@@ -4864,8 +5121,10 @@ declare
   v_entry_rec record;
   v_entry_cccd text;
   v_prelocked_cccds text[] := '{}'::text[];
+  v_null_wp_id uuid;
   v_inspect jsonb;
   v_linked_worker_id uuid;
+  v_effective_worker_id uuid;
   v_before_guc_key text;
   v_had_before_guc boolean;
 begin
@@ -4950,6 +5209,24 @@ begin
       ) d;
 
     perform public.worker_identity__internal_lock_cccds(v_prelocked_cccds);
+
+    -- Tier 2b: profile advisory locks for any null-CCCD canonical profiles in this submission
+    for v_null_wp_id in
+      select distinct wp.worker_id
+        from public.direct_entries e
+        join public.worker_profiles wp
+          on wp.worker_id = public.worker_identity__internal_resolve_canonical_worker_id(e.worker_id)
+       where e.submission_id = p_submission_id
+         and e.deleted_at is null
+         and e.voided_at is null
+         and e.worker_id is not null
+         and (wp.national_id_kind is distinct from 'CCCD_12' or wp.national_id_normalized is null)
+       order by wp.worker_id asc
+    loop
+      perform pg_catalog.pg_advisory_xact_lock(
+        pg_catalog.hashtextextended('worker_identity_profile:' || v_null_wp_id::text, 0)
+      );
+    end loop;
   end if;
 
   -- Tier 4b: lock submission
@@ -4992,7 +5269,7 @@ begin
     -- Tier 4c: lock entries in strict ORDER BY entry_id ASC
     -- Canonical identity barrier & linking (never bypassed by duplicate_cccd_confirmed)
     for v_entry_rec in
-      select e.entry_id, e.employee_code, e.worker_details, e.worker_id
+      select e.entry_id, e.project_id, e.first_work_date, e.employee_code, e.worker_details, e.worker_id
         from public.direct_entries e
        where e.submission_id = p_submission_id
          and e.deleted_at is null
@@ -5000,6 +5277,7 @@ begin
        order by e.entry_id asc
        for update
     loop
+      v_effective_worker_id := v_entry_rec.worker_id;
       v_entry_cccd := case
         when coalesce(v_entry_rec.worker_details->'national_id'->>'state', 'omitted') = 'provided'
           then public.worker_identity_normalize_cccd_12(v_entry_rec.worker_details->'national_id'->>'value')
@@ -5036,6 +5314,14 @@ begin
           end if;
 
           if v_linked_worker_id is not null then
+            perform public.worker_identity__internal_assert_no_duplicate_episode(
+              v_linked_worker_id,
+              v_entry_rec.project_id,
+              v_entry_rec.first_work_date,
+              v_entry_rec.entry_id,
+              p_submission_id
+            );
+
             v_before_guc_key := 'bi.worker_edit_history_before_' || pg_catalog.replace(v_entry_rec.entry_id::text, '-', '');
             v_had_before_guc := nullif(pg_catalog.current_setting(v_before_guc_key, true), '') is not null;
 
@@ -5053,12 +5339,23 @@ begin
             perform public.worker_identity__internal_register_entry_alias(
               v_linked_worker_id, v_entry_rec.entry_id, v_entry_rec.employee_code
             );
+            v_effective_worker_id := v_linked_worker_id;
           end if;
         else
           perform public.worker_identity__internal_register_entry_alias(
             v_entry_rec.worker_id, v_entry_rec.entry_id, v_entry_rec.employee_code
           );
         end if;
+      end if;
+
+      if v_entry_rec.worker_id is not null then
+        perform public.worker_identity__internal_assert_no_duplicate_episode(
+          v_effective_worker_id,
+          v_entry_rec.project_id,
+          v_entry_rec.first_work_date,
+          v_entry_rec.entry_id,
+          p_submission_id
+        );
       end if;
     end loop;
   end if;
@@ -5343,12 +5640,15 @@ begin
     );
   end if;
 
-  -- Tier 3b: lock canonical worker_profile BEFORE Tier 4b/4c when CCCD may change
+  -- Tier 3b: lock canonical worker_profile BEFORE Tier 4b/4c whenever worker_details is edited
   select public.worker_identity__internal_resolve_canonical_worker_id(e.worker_id)
     into v_lock_worker_id
     from public.direct_entries e
    where e.entry_id = p_entry_id;
-  if v_may_change_cccd and v_lock_worker_id is not null then
+  if v_lock_worker_id is not null and v_lock_worker_id is distinct from v_peek_canon_worker_id then
+    raise exception 'entry version conflict' using errcode = 'PT409';
+  end if;
+  if (p_patch ? 'worker_details') and v_lock_worker_id is not null then
     select wp.*
       into v_wp_lock
       from public.worker_profiles wp
@@ -5481,6 +5781,17 @@ begin
     );
   end if;
 
+  if v_entry.worker_id is not null
+     and (
+       v_target_project_id is distinct from v_entry.project_id
+       or v_target_date is distinct from v_entry.first_work_date
+       or (v_cccd_check is not null and coalesce((v_cccd_check->>'cccd_changed')::boolean, false))
+     ) then
+    perform public.worker_identity__internal_assert_no_duplicate_episode(
+      v_entry.worker_id, v_target_project_id, v_target_date, p_entry_id, v_entry.submission_id
+    );
+  end if;
+
   update public.direct_entries set
     project_id = case when p_patch ? 'project_id' then p_patch->>'project_id' else project_id end,
     first_work_date = v_target_date,
@@ -5564,12 +5875,18 @@ begin
     p_entry_id, p_app_user_id, v_reason_id, v_before, v_after, v_entry.version + 1
   );
 
-  if v_cccd_check is not null and coalesce((v_cccd_check->>'cccd_changed')::boolean, false) then
-    perform public.worker_identity__internal_sync_profile_after_entry_cccd_change(
+  if (p_patch ? 'worker_details')
+     and (
+       v_entry.worker_id is not null
+       or (v_cccd_check is not null and coalesce((v_cccd_check->>'cccd_changed')::boolean, false))
+     ) then
+    perform public.worker_identity__internal_sync_profile_from_entry_edit(
       p_entry_id,
-      nullif(v_cccd_check->>'worker_id', '')::uuid,
+      coalesce(nullif(v_cccd_check->>'worker_id', '')::uuid, v_entry.worker_id),
       case when p_patch ? 'employee_code' then p_patch->>'employee_code' else v_entry.employee_code end,
+      v_entry.worker_details,
       p_patch->'worker_details',
+      coalesce((v_cccd_check->>'cccd_changed')::boolean, false),
       nullif(v_cccd_check->>'new_cccd', ''),
       p_app_user_id,
       'PRIVILEGED_EDIT',
@@ -5925,6 +6242,17 @@ begin
       );
     end if;
 
+    if p_entry.worker_id is not null
+       and (
+         v_target_project_id is distinct from p_entry.project_id
+         or v_date is distinct from p_entry.first_work_date
+         or (v_cccd_check is not null and coalesce((v_cccd_check->>'cccd_changed')::boolean, false))
+       ) then
+      perform public.worker_identity__internal_assert_no_duplicate_episode(
+        p_entry.worker_id, v_target_project_id, v_date, p_entry.entry_id, p_entry.submission_id
+      );
+    end if;
+
     update public.direct_entries set
       project_id = v_target_project_id,
       first_work_date = v_date,
@@ -5994,12 +6322,19 @@ begin
     p_entry.entry_id, p_app_user_id, v_reason_id, v_before, v_after, p_entry.version + 1
   );
 
-  if v_cccd_check is not null and coalesce((v_cccd_check->>'cccd_changed')::boolean, false) then
-    perform public.worker_identity__internal_sync_profile_after_entry_cccd_change(
+  if p_target_kind = 'ENTRY_FIELD'
+     and (p_proposal ? 'worker_details')
+     and (
+       p_entry.worker_id is not null
+       or (v_cccd_check is not null and coalesce((v_cccd_check->>'cccd_changed')::boolean, false))
+     ) then
+    perform public.worker_identity__internal_sync_profile_from_entry_edit(
       p_entry.entry_id,
-      nullif(v_cccd_check->>'worker_id', '')::uuid,
+      coalesce(nullif(v_cccd_check->>'worker_id', '')::uuid, p_entry.worker_id),
       case when p_proposal ? 'employee_code' then p_proposal->>'employee_code' else p_entry.employee_code end,
+      p_entry.worker_details,
       p_proposal->'worker_details',
+      coalesce((v_cccd_check->>'cccd_changed')::boolean, false),
       nullif(v_cccd_check->>'new_cccd', ''),
       p_app_user_id,
       'PRIVILEGED_EDIT',
@@ -6066,6 +6401,7 @@ declare
   v_requested_fields text[] := '{}'::text[];
   v_field text;
   v_field_state text;
+  v_prev_worker jsonb;
   v_next_worker jsonb;
   v_changed_fields text[] := '{}'::text[];
   v_before jsonb;
@@ -6220,6 +6556,9 @@ begin
     into v_lock_worker_id
     from public.direct_entries e
    where e.entry_id = p_entry_id;
+  if v_lock_worker_id is not null and v_lock_worker_id is distinct from v_peek_canon_worker_id then
+    raise exception 'entry version conflict' using errcode = '40001';
+  end if;
   if v_lock_worker_id is not null then
     select wp.*
       into v_wp_lock
@@ -6300,6 +6639,7 @@ begin
     end if;
   end if;
 
+  v_prev_worker := v_entry.worker_details;
   v_next_worker := v_entry.worker_details;
 
   if p_action = 'UPDATE_ENTERED_CCCD' then
@@ -6530,12 +6870,15 @@ begin
     v_before, v_after, v_entry.version
   );
 
-  if v_cccd_check is not null and coalesce((v_cccd_check->>'cccd_changed')::boolean, false) then
-    perform public.worker_identity__internal_sync_profile_after_entry_cccd_change(
+  if v_entry.worker_id is not null
+     or (v_cccd_check is not null and coalesce((v_cccd_check->>'cccd_changed')::boolean, false)) then
+    perform public.worker_identity__internal_sync_profile_from_entry_edit(
       v_entry.entry_id,
-      nullif(v_cccd_check->>'worker_id', '')::uuid,
+      coalesce(nullif(v_cccd_check->>'worker_id', '')::uuid, v_entry.worker_id),
       v_entry.employee_code,
+      v_prev_worker,
       v_next_worker,
+      coalesce((v_cccd_check->>'cccd_changed')::boolean, false),
       nullif(v_cccd_check->>'new_cccd', ''),
       p_app_user_id,
       'PRIVILEGED_EDIT',
@@ -6549,6 +6892,9 @@ begin
       v_entry.entry_id, v_entry.employee_code, v_next_worker, p_app_user_id, 'INTAKE_CREATE', true
     );
     if v_linked_id is not null then
+      perform public.worker_identity__internal_assert_no_duplicate_episode(
+        v_linked_id, v_entry.project_id, v_entry.first_work_date, v_entry.entry_id, v_entry.submission_id
+      );
       v_before_guc_key := 'bi.worker_edit_history_before_' || pg_catalog.replace(v_entry.entry_id::text, '-', '');
       v_had_before_guc := nullif(pg_catalog.current_setting(v_before_guc_key, true), '') is not null;
       perform pg_catalog.set_config('app.worker_identity_linking', 'true', true);
@@ -6694,6 +7040,7 @@ declare
   v_issued_at text;
   v_field text;
   v_field_value text;
+  v_prev_worker jsonb;
   v_next_worker jsonb;
   v_changed_fields text[] := '{}'::text[];
   v_before jsonb;
@@ -6836,6 +7183,9 @@ begin
     into v_lock_worker_id
     from public.direct_entries e
    where e.entry_id = p_entry_id;
+  if v_lock_worker_id is not null and v_lock_worker_id is distinct from v_peek_canon_worker_id then
+    raise exception 'entry version conflict' using errcode = '40001';
+  end if;
   if v_lock_worker_id is not null then
     select wp.*
       into v_wp_lock
@@ -6900,6 +7250,7 @@ begin
     v_qr_national_id := nullif(btrim(v_best_qr.candidate_data->>'national_id'), '');
   end if;
 
+  v_prev_worker := v_entry.worker_details;
   v_next_worker := v_entry.worker_details;
   if v_next_worker->>'display_name' is distinct from v_display_name then
     v_next_worker := jsonb_set(v_next_worker, '{display_name}', to_jsonb(v_display_name), true);
@@ -6965,12 +7316,15 @@ begin
     p_entry_id, p_app_user_id, v_reason_id, v_before, v_after, v_entry.version
   );
 
-  if v_cccd_check is not null and coalesce((v_cccd_check->>'cccd_changed')::boolean, false) then
-    perform public.worker_identity__internal_sync_profile_after_entry_cccd_change(
+  if v_entry.worker_id is not null
+     or (v_cccd_check is not null and coalesce((v_cccd_check->>'cccd_changed')::boolean, false)) then
+    perform public.worker_identity__internal_sync_profile_from_entry_edit(
       v_entry.entry_id,
-      nullif(v_cccd_check->>'worker_id', '')::uuid,
+      coalesce(nullif(v_cccd_check->>'worker_id', '')::uuid, v_entry.worker_id),
       v_entry.employee_code,
+      v_prev_worker,
       v_next_worker,
+      coalesce((v_cccd_check->>'cccd_changed')::boolean, false),
       nullif(v_cccd_check->>'new_cccd', ''),
       p_app_user_id,
       'PRIVILEGED_EDIT',
@@ -6984,6 +7338,9 @@ begin
       v_entry.entry_id, v_entry.employee_code, v_next_worker, p_app_user_id, 'INTAKE_CREATE', true
     );
     if v_linked_id is not null then
+      perform public.worker_identity__internal_assert_no_duplicate_episode(
+        v_linked_id, v_entry.project_id, v_entry.first_work_date, v_entry.entry_id, v_entry.submission_id
+      );
       v_before_guc_key := 'bi.worker_edit_history_before_' || pg_catalog.replace(v_entry.entry_id::text, '-', '');
       v_had_before_guc := nullif(pg_catalog.current_setting(v_before_guc_key, true), '') is not null;
       perform pg_catalog.set_config('app.worker_identity_linking', 'true', true);
@@ -7999,9 +8356,10 @@ declare
     'public.worker_identity__internal_can_privileged_edit_profile(uuid, uuid, uuid)',
     'public.worker_identity__internal_register_entry_alias(uuid, uuid, text)',
     'public.worker_identity__internal_link_entry(uuid, text, jsonb, uuid, text, boolean)',
+    'public.worker_identity__internal_assert_no_duplicate_episode(uuid, text, date, uuid, uuid)',
     'public.worker_identity__internal_build_profile_summary(uuid, uuid, uuid, boolean)',
     'public.worker_identity__internal_assert_entry_cccd_mutation_allowed(uuid, uuid, public.direct_entries, jsonb, boolean)',
-    'public.worker_identity__internal_sync_profile_after_entry_cccd_change(uuid, uuid, text, jsonb, text, uuid, text, uuid, text)',
+    'public.worker_identity__internal_sync_profile_from_entry_edit(uuid, uuid, text, jsonb, jsonb, boolean, text, uuid, text, uuid, text)',
     'public.worker_identity__internal_prelock_change_request_draft(jsonb)',
     'public.worker_identity__internal_prelock_change_request_decision(uuid)',
     'public.worker_identity__internal_prelock_change_request_entries(uuid)',

@@ -480,6 +480,46 @@ test("4. Lookup tri-state, role-based CCCD visibility, and zero raw PII in struc
   assert.equal(maskedBody.national_id_masked, "001******123");
   assert.equal(maskedBody.profile.national_id, null);
 
+  // Out-of-scope view-only role -> 403 WORKER_PROFILE_ACCESS_DENIED (zero raw CCCD/PII in response or logs)
+  const deniedLogged = [];
+  const origWarnDenied = console.warn;
+  const origErrDenied = console.error;
+  console.warn = (...args) => deniedLogged.push(JSON.stringify(args));
+  console.error = (...args) => deniedLogged.push(JSON.stringify(args));
+  try {
+    const outOfScopeDeps = makeDeps(
+      async () => ({
+        data: null,
+        error: { code: "42501", message: "WORKER_PROFILE_ACCESS_DENIED" },
+      }),
+      okSession({
+        capabilities: [],
+        effective_grants: [{ capability: "entry_team", scope_kind: "TEAM", scope_id: TEAM_ID }],
+      }),
+    );
+    const outOfScopeRes = await postWorkerProfileLookup(
+      makeRequest("/api/direct-entry/worker-profiles/lookup", {
+        body: { national_id: LEADING_ZERO_CCCD },
+      }),
+      "true",
+      outOfScopeDeps,
+    );
+    assert.equal(outOfScopeRes.status, 403);
+    assert.equal(outOfScopeRes.headers.get("cache-control"), "private, no-store");
+    const outOfScopeBody = await outOfScopeRes.json();
+    assert.deepEqual(outOfScopeBody, { ok: false, code: "WORKER_PROFILE_ACCESS_DENIED" });
+    assert.equal(JSON.stringify(outOfScopeBody).includes(LEADING_ZERO_CCCD), false);
+    assert.equal(JSON.stringify(outOfScopeBody).includes(WORKER_ID), false);
+    assert.equal(deniedLogged.length, 1);
+    assert.match(deniedLogged[0], /CCCD#[a-f0-9]{8}/);
+    assert.match(deniedLogged[0], /error_fingerprint/);
+    assert.equal(deniedLogged[0].includes(LEADING_ZERO_CCCD), false);
+    assert.equal(deniedLogged[0].includes(WORKER_ID), false);
+  } finally {
+    console.warn = origWarnDenied;
+    console.error = origErrDenied;
+  }
+
   // NOT_FOUND
   const notFoundDeps = makeDeps(async () => ({
     data: {
@@ -1071,6 +1111,7 @@ test("10. SQL error classifier maps every Phase 2 SQLSTATE/message token without
     [{ code: "40001", message: "VERSION_CONFLICT" }, 409, "VERSION_CONFLICT"],
     [{ code: "PT409", message: "WORKER_IDENTITY_REVIEW_REQUIRED" }, 409, "WORKER_IDENTITY_REVIEW_REQUIRED"],
     [{ code: "PT409", message: "WORKER_CCCD_LOCKED_BY_ACCOUNT" }, 409, "WORKER_CCCD_LOCKED_BY_ACCOUNT"],
+    [{ code: "PT409", message: "WORKER_DUPLICATE_EPISODE" }, 409, "WORKER_DUPLICATE_EPISODE"],
     [{ code: "23505", message: "WORKER_IDENTITY_DUPLICATE_CCCD" }, 409, "WORKER_IDENTITY_DUPLICATE_CCCD"],
     [{ code: "22023", message: "idempotency key reused with different input" }, 409, "IDEMPOTENCY_CONFLICT"],
     [{ code: "22023", message: "WORKER_NATIONAL_ID_INVALID" }, 400, "WORKER_NATIONAL_ID_INVALID"],
@@ -1135,8 +1176,13 @@ test("11. Legacy write-path error allowlist regression: Phase 2.2 identity error
   for (const [sqlError, expectedCode] of [
     [{ code: "23505", message: "WORKER_IDENTITY_DUPLICATE_CCCD" }, "WORKER_IDENTITY_DUPLICATE_CCCD"],
     [{ code: "PT409", message: "WORKER_CCCD_LOCKED_BY_ACCOUNT" }, "WORKER_CCCD_LOCKED_BY_ACCOUNT"],
+    [{ code: "PT409", message: "WORKER_DUPLICATE_EPISODE" }, "WORKER_DUPLICATE_EPISODE"],
   ]) {
-    const repo = createFullProfileRepository(async () => ({ data: null, error: sqlError }));
+    const calls = [];
+    const repo = createFullProfileRepository(async (name, args) => {
+      calls.push({ name, version: args.p_contract_version });
+      return { data: null, error: sqlError };
+    });
     const res = await postFullProfileBatch(
       makeRequest("/api/direct-entry/batches/full-profile", {
         body: fpPayload,
@@ -1147,67 +1193,71 @@ test("11. Legacy write-path error allowlist regression: Phase 2.2 identity error
     );
     assert.equal(res.status, 409);
     assert.deepEqual(await res.json(), { ok: false, code: expectedCode });
+    assert.equal(calls.length, 1, `must NOT fallback v1.2 -> v1.1 on ${expectedCode}`);
   }
 
-  // (b) write-repository + write-api: PT409 WORKER_IDENTITY_REVIEW_REQUIRED -> 409 (not 500 or IDEMPOTENCY_CONFLICT!)
-  const writeRepo = createDirectEntryWriteRepository(async (name) => {
-    if (name === "direct_entry_input_catalog") {
-      return {
-        data: {
-          effective_date: "2026-12-01",
-          projects: [{ project_id: "proj_alpha", display_name: "Alpha" }],
-          recruiters: [
+  // (b) write-repository + write-api: PT409 identity & duplicate-episode codes -> 409 (not 500 or IDEMPOTENCY_CONFLICT!)
+  for (const expectedCode of ["WORKER_IDENTITY_REVIEW_REQUIRED", "WORKER_DUPLICATE_EPISODE"]) {
+    const writeRepo = createDirectEntryWriteRepository(async (name) => {
+      if (name === "direct_entry_input_catalog") {
+        return {
+          data: {
+            effective_date: "2026-12-01",
+            projects: [{ project_id: "proj_alpha", display_name: "Alpha" }],
+            recruiters: [
+              {
+                recruiter_id: RECRUITER_ID,
+                display_name: "Recruiter",
+                personnel_code: "hrp.td",
+                provider_type: "hrp",
+                vendor_id: null,
+                team_id: TEAM_ID,
+                team_display_name: "Team 1",
+                label: "Recruiter · hrp.td · Team 1",
+              },
+            ],
+            banks: [],
+          },
+          error: null,
+        };
+      }
+      return { data: null, error: { code: "PT409", message: expectedCode } };
+    });
+    const batchRes = await postDirectEntryBatch(
+      makeRequest("/api/direct-entry/batches", {
+        body: {
+          rows: [
             {
+              project_id: "proj_alpha",
+              first_work_date: "2026-12-01",
+              employee_code: "hrp-2026-000001",
               recruiter_id: RECRUITER_ID,
-              display_name: "Recruiter",
-              personnel_code: "hrp.td",
-              provider_type: "hrp",
-              vendor_id: null,
-              team_id: TEAM_ID,
-              team_display_name: "Team 1",
-              label: "Recruiter · hrp.td · Team 1",
+              labor_type: "TEMPORARY",
+              worker: {
+                display_name: "Nguyễn Văn An",
+                date_of_birth: { state: "omitted" },
+                national_id: { state: "provided", value: LEADING_ZERO_CCCD },
+                address: { state: "omitted" },
+                phone: { state: "omitted" },
+              },
             },
           ],
-          banks: [],
         },
-        error: null,
-      };
-    }
-    return { data: null, error: { code: "PT409", message: "WORKER_IDENTITY_REVIEW_REQUIRED" } };
-  });
-  const batchRes = await postDirectEntryBatch(
-    makeRequest("/api/direct-entry/batches", {
-      body: {
-        rows: [
-          {
-            project_id: "proj_alpha",
-            first_work_date: "2026-12-01",
-            employee_code: "hrp-2026-000001",
-            recruiter_id: RECRUITER_ID,
-            labor_type: "TEMPORARY",
-            worker: {
-              display_name: "Nguyễn Văn An",
-              date_of_birth: { state: "omitted" },
-              national_id: { state: "provided", value: LEADING_ZERO_CCCD },
-              address: { state: "omitted" },
-              phone: { state: "omitted" },
-            },
-          },
-        ],
-      },
-      headers: { "idempotency-key": "batch-idem-1" },
-    }),
-    "true",
-    { resolveSession: okSession(), repository: writeRepo },
-  );
-  assert.equal(batchRes.status, 409);
-  assert.deepEqual(await batchRes.json(), { ok: false, code: "WORKER_IDENTITY_REVIEW_REQUIRED" });
+        headers: { "idempotency-key": `batch-idem-${expectedCode}` },
+      }),
+      "true",
+      { resolveSession: okSession(), repository: writeRepo },
+    );
+    assert.equal(batchRes.status, 409, expectedCode);
+    assert.deepEqual(await batchRes.json(), { ok: false, code: expectedCode });
+  }
 
-  // (c) write-repository + draft-api: 42501 WORKER_CCCD_IMMUTABLE_IN_INTAKE -> 403, PT409 WORKER_CCCD_LOCKED_BY_ACCOUNT -> 409
+  // (c) write-repository + draft-api: 42501 WORKER_CCCD_IMMUTABLE_IN_INTAKE -> 403, PT409 codes -> 409
   for (const [sqlError, expectedStatus, expectedCode] of [
     [{ code: "42501", message: "WORKER_CCCD_IMMUTABLE_IN_INTAKE" }, 403, "WORKER_CCCD_IMMUTABLE_IN_INTAKE"],
     [{ code: "PT409", message: "WORKER_CCCD_LOCKED_BY_ACCOUNT" }, 409, "WORKER_CCCD_LOCKED_BY_ACCOUNT"],
     [{ code: "PT409", message: "WORKER_IDENTITY_REVIEW_REQUIRED" }, 409, "WORKER_IDENTITY_REVIEW_REQUIRED"],
+    [{ code: "PT409", message: "WORKER_DUPLICATE_EPISODE" }, 409, "WORKER_DUPLICATE_EPISODE"],
   ]) {
     const draftRepo = createDirectEntryWriteRepository(async () => ({ data: null, error: sqlError }));
     const draftRes = await patchDraftEntry(
@@ -1227,30 +1277,44 @@ test("11. Legacy write-path error allowlist regression: Phase 2.2 identity error
     assert.deepEqual(await draftRes.json(), { ok: false, code: expectedCode });
   }
 
-  // (d) submission-transition-repository + submission-transition-api: PT409 WORKER_IDENTITY_REVIEW_REQUIRED -> 409
-  const subRepo = createSubmissionTransitionRepository(async () => ({
-    data: null,
-    error: { code: "PT409", message: "WORKER_IDENTITY_REVIEW_REQUIRED" },
-  }));
-  const subRes = await transitionSubmission(
-    makeRequest(`/api/direct-entry/submissions/${SUBMISSION_ID}/transition`, {
-      body: {
-        expected_version: 1,
-        target_state: "SUBMITTED",
-        idempotency_key: "sub-idem-1",
-      },
-    }),
-    SUBMISSION_ID,
-    "true",
-    { resolveSession: okSession(), repository: subRepo },
-  );
-  assert.equal(subRes.status, 409);
-  assert.deepEqual(await subRes.json(), { ok: false, code: "WORKER_IDENTITY_REVIEW_REQUIRED" });
+  // (d) submission-transition-repository + submission-transition-api: PT409 codes (standard + duplicate_cccd_confirmed) -> 409
+  for (const [expectedCode, extraBody] of [
+    ["WORKER_IDENTITY_REVIEW_REQUIRED", {}],
+    ["WORKER_DUPLICATE_EPISODE", {}],
+    [
+      "WORKER_DUPLICATE_EPISODE",
+      { duplicate_cccd_fingerprint: "a".repeat(64), duplicate_cccd_count: 1 },
+    ],
+  ]) {
+    const subRepo = createSubmissionTransitionRepository(async () => ({
+      data: null,
+      error: { code: "PT409", message: expectedCode },
+    }));
+    const subRes = await transitionSubmission(
+      makeRequest(`/api/direct-entry/submissions/${SUBMISSION_ID}/transition`, {
+        body: {
+          expected_version: 1,
+          target_state: "SUBMITTED",
+          idempotency_key: `sub-idem-${expectedCode}`,
+          ...extraBody,
+        },
+      }),
+      SUBMISSION_ID,
+      "true",
+      { resolveSession: okSession(), repository: subRepo },
+    );
+    assert.equal(subRes.status, 409, expectedCode);
+    assert.deepEqual(await subRes.json(), { ok: false, code: expectedCode });
+  }
 
   // (e) privileged-edit-repository + privileged-edit-api
   assert.deepEqual(
     classifyPrivilegedEditError({ code: "PT409", message: "WORKER_IDENTITY_REVIEW_REQUIRED" }),
     { ok: false, kind: "conflict", code: "WORKER_IDENTITY_REVIEW_REQUIRED" },
+  );
+  assert.deepEqual(
+    classifyPrivilegedEditError({ code: "PT409", message: "WORKER_DUPLICATE_EPISODE" }),
+    { ok: false, kind: "conflict", code: "WORKER_DUPLICATE_EPISODE" },
   );
   assert.deepEqual(
     classifyPrivilegedEditError({ code: "23505", message: "WORKER_IDENTITY_DUPLICATE_CCCD" }),
@@ -1260,36 +1324,42 @@ test("11. Legacy write-path error allowlist regression: Phase 2.2 identity error
     classifyPrivilegedEditError({ code: "42501", message: "WORKER_PROFILE_MULTI_EPISODE_EDIT_DENIED" }),
     { ok: false, kind: "denied", code: "WORKER_PROFILE_MULTI_EPISODE_EDIT_DENIED" },
   );
-  const privEntryRes = await privilegedEditEntry(
-    makeRequest(`/api/direct-entry/entries/${ENTRY_ID}/privileged-edit`, {
-      body: {
-        expected_entry_version: 1,
-        patch: { worker_details: { national_id: { state: "provided", value: OTHER_CCCD } } },
-        reason: "fix cccd",
+  for (const [sqlError, expectedStatus, expectedCode] of [
+    [{ code: "42501", message: "WORKER_PROFILE_MULTI_EPISODE_EDIT_DENIED" }, 403, "WORKER_PROFILE_MULTI_EPISODE_EDIT_DENIED"],
+    [{ code: "PT409", message: "WORKER_DUPLICATE_EPISODE" }, 409, "WORKER_DUPLICATE_EPISODE"],
+  ]) {
+    const privEntryRes = await privilegedEditEntry(
+      makeRequest(`/api/direct-entry/entries/${ENTRY_ID}/privileged-edit`, {
+        body: {
+          expected_entry_version: 1,
+          patch: { worker_details: { national_id: { state: "provided", value: OTHER_CCCD } } },
+          reason: "fix cccd",
+        },
+        headers: { "idempotency-key": `priv-entry-${expectedCode}` },
+      }),
+      ENTRY_ID,
+      "true",
+      {
+        resolveSession: okSession(),
+        repository: createPrivilegedEditRepository(async () => ({
+          data: null,
+          error: sqlError,
+        })),
       },
-      headers: { "idempotency-key": "priv-entry-1" },
-    }),
-    ENTRY_ID,
-    "true",
-    {
-      resolveSession: okSession(),
-      repository: createPrivilegedEditRepository(async () => ({
-        data: null,
-        error: { code: "42501", message: "WORKER_PROFILE_MULTI_EPISODE_EDIT_DENIED" },
-      })),
-    },
-  );
-  assert.equal(privEntryRes.status, 403);
-  assert.deepEqual(await privEntryRes.json(), {
-    ok: false,
-    code: "WORKER_PROFILE_MULTI_EPISODE_EDIT_DENIED",
-  });
+    );
+    assert.equal(privEntryRes.status, expectedStatus, expectedCode);
+    assert.deepEqual(await privEntryRes.json(), {
+      ok: false,
+      code: expectedCode,
+    });
+  }
 
   // (f) change-request-repository + change-request-api
   for (const [sqlError, expectedCode] of [
     [{ code: "PT409", message: "WORKER_IDENTITY_REVIEW_REQUIRED" }, "WORKER_IDENTITY_REVIEW_REQUIRED"],
     [{ code: "23505", message: "WORKER_IDENTITY_DUPLICATE_CCCD" }, "WORKER_IDENTITY_DUPLICATE_CCCD"],
     [{ code: "PT409", message: "WORKER_CCCD_LOCKED_BY_ACCOUNT" }, "WORKER_CCCD_LOCKED_BY_ACCOUNT"],
+    [{ code: "PT409", message: "WORKER_DUPLICATE_EPISODE" }, "WORKER_DUPLICATE_EPISODE"],
   ]) {
     const crRepo = createChangeRequestRepository(async () => ({ data: null, error: sqlError }));
     const createCrRes = await createChangeRequest(
@@ -1335,6 +1405,7 @@ test("11. Legacy write-path error allowlist regression: Phase 2.2 identity error
     [{ code: "PT409", message: "WORKER_IDENTITY_REVIEW_REQUIRED" }, 409, "WORKER_IDENTITY_REVIEW_REQUIRED"],
     [{ code: "23505", message: "WORKER_IDENTITY_DUPLICATE_CCCD" }, 409, "WORKER_IDENTITY_DUPLICATE_CCCD"],
     [{ code: "PT409", message: "WORKER_CCCD_LOCKED_BY_ACCOUNT" }, 409, "WORKER_CCCD_LOCKED_BY_ACCOUNT"],
+    [{ code: "PT409", message: "WORKER_DUPLICATE_EPISODE" }, 409, "WORKER_DUPLICATE_EPISODE"],
     [{ code: "22023", message: "idempotency key reused with different input" }, 409, "IDEMPOTENCY_CONFLICT"],
     [{ code: "42501", message: "CCCD_REVIEW_DENIED" }, 403, "CCCD_REVIEW_DENIED"],
     [{ code: "42501", message: "WORKER_PROFILE_MULTI_EPISODE_EDIT_DENIED" }, 403, "WORKER_PROFILE_MULTI_EPISODE_EDIT_DENIED"],
@@ -1358,6 +1429,29 @@ test("11. Legacy write-path error allowlist regression: Phase 2.2 identity error
     assert.equal(revRes.status, expectedStatus, expectedCode);
     assert.deepEqual(await revRes.json(), { ok: false, code: expectedCode });
   }
+  const manualRevRes = await postDirectEntryCccdReviewResolution(
+    makeRequest(`/api/direct-entry/entries/${ENTRY_ID}/cccd-review`, {
+      body: {
+        expected_entry_version: 1,
+        action: "MANUAL_UPDATE_DETAILS",
+        national_id: OTHER_CCCD,
+        display_name: "Nguyễn Văn An",
+        reason: "manual fix",
+      },
+      headers: { "idempotency-key": "rev-manual-dup-episode" },
+    }),
+    ENTRY_ID,
+    "true",
+    {
+      resolveSession: okSession(),
+      reviewRepository: createCccdReviewRepository(async () => ({
+        data: null,
+        error: { code: "PT409", message: "WORKER_DUPLICATE_EPISODE" },
+      })),
+    },
+  );
+  assert.equal(manualRevRes.status, 409);
+  assert.deepEqual(await manualRevRes.json(), { ok: false, code: "WORKER_DUPLICATE_EPISODE" });
 
   // (h) worker-portal/repository + worker-portal/api: PT409 WORKER_IDENTITY_REVIEW_REQUIRED -> 409
   assert.deepEqual(

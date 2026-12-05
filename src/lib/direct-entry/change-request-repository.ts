@@ -45,6 +45,7 @@ export const classifyChangeRequestError = classifySubmissionTransitionError;
 const SAFE_CHANGE_REQUEST_PT409_CODES = new Set([
   "WORKER_CCCD_LOCKED_BY_ACCOUNT",
   "WORKER_IDENTITY_REVIEW_REQUIRED",
+  "WORKER_DUPLICATE_EPISODE",
 ]);
 
 function classifyChangeRequestFailure(

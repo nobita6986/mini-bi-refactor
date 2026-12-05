@@ -185,6 +185,7 @@ export type WorkerIdentityErrorCode =
   | "WORKER_IDENTITY_REVIEW_REQUIRED"
   | "WORKER_IDENTITY_DUPLICATE_CCCD"
   | "WORKER_CCCD_LOCKED_BY_ACCOUNT"
+  | "WORKER_DUPLICATE_EPISODE"
   | "WORKER_IDENTITY_SERVICE_UNAVAILABLE";
 
 export type WorkerIdentityStatus =
@@ -1047,7 +1048,8 @@ export function workerIdentityHttpStatusForError(code: WorkerIdentityErrorCode):
     code === "IDEMPOTENCY_CONFLICT" ||
     code === "WORKER_IDENTITY_REVIEW_REQUIRED" ||
     code === "WORKER_IDENTITY_DUPLICATE_CCCD" ||
-    code === "WORKER_CCCD_LOCKED_BY_ACCOUNT"
+    code === "WORKER_CCCD_LOCKED_BY_ACCOUNT" ||
+    code === "WORKER_DUPLICATE_EPISODE"
   ) {
     return 409;
   }
@@ -1077,7 +1079,8 @@ export function classifyWorkerIdentityRpcError(error: {
     if (
       message === "WORKER_IDENTITY_REVIEW_REQUIRED" ||
       message === "WORKER_CCCD_LOCKED_BY_ACCOUNT" ||
-      message === "WORKER_IDENTITY_DUPLICATE_CCCD"
+      message === "WORKER_IDENTITY_DUPLICATE_CCCD" ||
+      message === "WORKER_DUPLICATE_EPISODE"
     ) {
       return { status: 409, code: message };
     }
