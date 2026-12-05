@@ -1128,4 +1128,232 @@ describe("Phase 1 Worker Identity Dry-Run (PG18)", { skip: !HAS_PG18 }, () => {
       await setup.query("drop database if exists uat_c_locale").catch(() => {});
     }
   });
+
+  it("13. Dry-run excludes future-dated/not-yet-effective episodes from active ON count and flags 000000000 CMND as invalid", async () => {
+    await setup.query(
+      "create database dryrun_regressions template template0 encoding 'UTF8' lc_collate 'C' lc_ctype 'C'",
+    );
+
+    const rClient = new Client({
+      host: "127.0.0.1",
+      port,
+      user: "postgres",
+      database: "dryrun_regressions",
+      application_name: "dryrun_regressions_test",
+    });
+    await rClient.connect();
+    try {
+      await rClient.query(
+        "drop role if exists readonly_auditor_reg;" +
+          " create role readonly_auditor_reg nologin;" +
+          " create schema auth;" +
+          " create table auth.users (id uuid primary key, email text, raw_user_meta_data jsonb default '{}'::jsonb);" +
+          " create table auth.sessions (id uuid primary key, user_id uuid not null, created_at timestamptz not null default now(), not_after timestamptz);",
+      );
+
+      const regUrl = `postgres://postgres@127.0.0.1:${port}/dryrun_regressions`;
+      await runMigrationApply({
+        directory: MIGRATION_DIR,
+        loadConfig: async () => ({ databaseUrl: regUrl, projectRef: "dryrunreg", usesPooler: false }),
+        createClient: (url) => new Client({ connectionString: url }),
+        log: () => {},
+      });
+
+      const authId = "d1e20000-0000-4000-8000-cafe00000001";
+      const appId = "d1e20000-0000-4000-8000-cafe00000002";
+      const recId = "d1e20000-0000-4000-8000-cafe00000003";
+      const teamId = "d1e20000-0000-4000-8000-cafe00000004";
+      const reasonId = "d1e20000-0000-4000-8000-cafe00000005";
+      const subId = "d1e20000-0000-4000-8000-cafe00000006";
+
+      await rClient.query("begin");
+      await rClient.query("insert into auth.users (id, email) values ($1::uuid, 'reg@c.vn')", [authId]);
+      await rClient.query(
+        `insert into public.direct_entry_app_users (app_user_id, auth_subject, display_name, enabled, authz_managed, version)
+         values ($1::uuid, $2::uuid, 'Reg Op', true, true, 1)`,
+        [appId, authId],
+      );
+      await rClient.query(
+        `insert into public.recruiters (recruiter_id, display_name, active, version)
+         values ($1::uuid, 'Reg Recruiter', true, 1)`,
+        [recId],
+      );
+      await rClient.query(
+        `insert into public.teams (team_id, code, display_name, active, version)
+         values ($1::uuid, 'TEAM_REG', 'Team Regression', true, 1)`,
+        [teamId],
+      );
+      await rClient.query(
+        `insert into public.recruiter_provider_memberships (recruiter_id, provider_type, valid_from)
+         values ($1::uuid, 'hrp', '2026-01-01')`,
+        [recId],
+      );
+      await rClient.query(
+        `insert into public.recruiter_team_memberships (recruiter_id, team_id, valid_from)
+         values ($1::uuid, $2::uuid, '2026-01-01')`,
+        [recId, teamId],
+      );
+      await rClient.query(
+        `insert into public.direct_entry_projects (project_id, display_name, active, version)
+         values ('prj_reg_1', 'Project Reg 1', true, 1), ('prj_reg_2', 'Project Reg 2', true, 1)`,
+      );
+      await rClient.query(
+        `insert into public.direct_entry_restricted_reasons (reason_id, actor_user_id, reason_text)
+         values ($1::uuid, $2::uuid, 'Regression test reason')`,
+        [reasonId, appId],
+      );
+      await rClient.query(
+        `insert into public.direct_entry_submissions (submission_id, created_by_user_id, state, submitted_at)
+         values ($1::uuid, $2::uuid, 'SUBMITTED', now())`,
+        [subId, appId],
+      );
+
+      const cases = [
+        // Case A: already started 5 days ago, effective ON
+        {
+          candId: "d1e20000-0000-4000-8000-cafe00000101",
+          entryId: "d1e20000-0000-4000-8000-cafe00000201",
+          code: "hrp-2026-990001",
+          project: "prj_reg_1",
+          dayOffset: -5,
+          nid: "005096000001",
+          name: "Trần Văn Hùng",
+          dob: "1996-05-10",
+        },
+        // Case B: same worker starts on a 2nd project in +3 days VN time, status ON not yet started/effective
+        {
+          candId: "d1e20000-0000-4000-8000-cafe00000102",
+          entryId: "d1e20000-0000-4000-8000-cafe00000202",
+          code: "hrp-2026-990002",
+          project: "prj_reg_2",
+          dayOffset: 3,
+          nid: "005096000001",
+          name: "Trần Văn Hùng",
+          dob: "1996-05-10",
+        },
+        // Invalid all-zero 9-digit CMND
+        {
+          candId: "d1e20000-0000-4000-8000-cafe00000103",
+          entryId: "d1e20000-0000-4000-8000-cafe00000203",
+          code: "hrp-2026-990003",
+          project: "prj_reg_1",
+          dayOffset: -2,
+          nid: "000000000",
+          name: "Lê Thị Hạnh",
+          dob: "1994-03-18",
+        },
+        // Valid 9-digit legacy CMND
+        {
+          candId: "d1e20000-0000-4000-8000-cafe00000104",
+          entryId: "d1e20000-0000-4000-8000-cafe00000204",
+          code: "hrp-2026-990004",
+          project: "prj_reg_2",
+          dayOffset: -1,
+          nid: "246813579",
+          name: "Phạm Văn Minh",
+          dob: "1991-09-22",
+        },
+      ];
+
+      for (const c of cases) {
+        await rClient.query(`insert into public.direct_entry_candidates (candidate_id) values ($1::uuid)`, [
+          c.candId,
+        ]);
+        await rClient.query(
+          `insert into public.direct_entries (
+             entry_id, submission_id, candidate_id, employee_code, project_id, first_work_date,
+             recruiter_id, team_id, provider_type, labor_type, version, created_by_user_id, worker_details
+           ) values (
+             $1::uuid, $2::uuid, $3::uuid, $4, $5,
+             (pg_catalog.now() at time zone 'Asia/Ho_Chi_Minh')::date + $6::int,
+             $7::uuid, $8::uuid, 'hrp', 'TEMPORARY', 1, $9::uuid,
+             jsonb_build_object(
+               'display_name', $10::text,
+               'national_id', jsonb_build_object('state', 'provided', 'value', $11::text),
+               'date_of_birth', jsonb_build_object('state', 'provided', 'value', $12::text),
+               'address', jsonb_build_object('state', 'provided', 'value', 'Hà Nội'),
+               'phone', jsonb_build_object('state', 'provided', 'value', '0900000099')
+             )
+           )`,
+          [c.entryId, subId, c.candId, c.code, c.project, c.dayOffset, recId, teamId, appId, c.name, c.nid, c.dob],
+        );
+        await rClient.query(
+          `insert into public.direct_entry_employment_status_events (
+             entry_id, status, effective_date, version, actor_user_id, reason_id
+           ) values (
+             $1::uuid, 'ON',
+             (pg_catalog.now() at time zone 'Asia/Ho_Chi_Minh')::date + $2::int,
+             1, $3::uuid, $4::uuid
+           )`,
+          [c.entryId, c.dayOffset, appId, reasonId],
+        );
+      }
+      await rClient.query("commit");
+
+      await rClient.query(
+        "grant usage on schema public to readonly_auditor_reg;" +
+          " grant select on all tables in schema public to readonly_auditor_reg;" +
+          " alter role readonly_auditor_reg bypassrls;" +
+          " set role readonly_auditor_reg;",
+      );
+
+      const regReport = await runWorkerIdentityDryRun(rClient, { sourceMode: "database" });
+      await rClient.query("reset role");
+
+      assert.equal(regReport.transactionIsolation, "REPEATABLE READ READ ONLY");
+      assert.equal(regReport.summary.activeSubmitted, 4);
+
+      const futureRows = regReport.rowClassifications.filter(
+        (r) => r.employee_code === "hrp-2026-990001" || r.employee_code === "hrp-2026-990002",
+      );
+      assert.equal(futureRows.length, 2, "both started and future episodes remain in dry-run report");
+      for (const row of futureRows) {
+        assert.equal(row.proposed_basis, "SAME_CCCD12_NAME_DOB_MATCH");
+        assert.equal(row.approval_status, "READY_FOR_PROVISIONAL_LINK");
+        assert.equal(row.employment_status, "ON");
+        assert.ok(row.flags.includes("VALID_MULTI_EPISODE_HISTORY"));
+        assert.equal(row.flags.includes("MULTI_ACTIVE_PROJECTS"), false);
+      }
+
+      const futureCluster = regReport.clusters.find((c) => c.bucket === "PROVISIONAL_CLUSTER_CLEAN");
+      assert.ok(futureCluster);
+      assert.equal(futureCluster.episode_count, 2);
+      assert.equal(futureCluster.distinct_project_count, 2);
+      assert.equal(futureCluster.active_on_project_count, 1);
+      assert.equal(futureCluster.multi_active_on_projects, false);
+      assert.equal(regReport.summary.clusterMetrics.multiActiveOnClusters, 0);
+
+      const zeroCmndRow = regReport.rowClassifications.find((r) => r.employee_code === "hrp-2026-990003");
+      assert.ok(zeroCmndRow);
+      assert.equal(zeroCmndRow.proposed_basis, "MISSING_OR_INVALID_CCCD");
+      assert.equal(zeroCmndRow.approval_status, "NEEDS_IDENTITY_VERIFICATION");
+      assert.equal(zeroCmndRow.national_id_masked, "<invalid:all_zeros>");
+
+      const zeroCmndCluster = regReport.clusters.find((c) => c.bucket === "MISSING_OR_INVALID_CCCD");
+      assert.ok(zeroCmndCluster);
+      assert.equal(zeroCmndCluster.id_kind, "INVALID");
+      assert.equal(zeroCmndCluster.national_id_masked, "<invalid:all_zeros>");
+
+      const validCmndRow = regReport.rowClassifications.find((r) => r.employee_code === "hrp-2026-990004");
+      assert.ok(validCmndRow);
+      assert.equal(validCmndRow.proposed_basis, "LEGACY_CMND_9");
+      assert.equal(validCmndRow.approval_status, "HOLD_LEGACY_CCCD");
+      assert.equal(validCmndRow.national_id_masked, "246***579");
+
+      const validCmndCluster = regReport.clusters.find((c) => c.bucket === "LEGACY_CMND_9");
+      assert.ok(validCmndCluster);
+      assert.equal(validCmndCluster.id_kind, "CMND_9");
+      assert.equal(validCmndCluster.national_id_masked, "246***579");
+
+      assert.equal(regReport.summary.activeBuckets.MISSING_OR_INVALID_CCCD, 1);
+      assert.equal(regReport.summary.activeBuckets.LEGACY_CMND_9, 1);
+
+      const serialized = JSON.stringify(regReport);
+      assert.equal(serialized.includes("000000000"), false);
+      assert.equal(serialized.includes("246813579"), false);
+    } finally {
+      await rClient.end().catch(() => {});
+      await setup.query("drop database if exists dryrun_regressions").catch(() => {});
+    }
+  });
 });

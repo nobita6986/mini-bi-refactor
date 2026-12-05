@@ -269,7 +269,11 @@ async function fetchMaskedEntrySignals(client, tables) {
         ${docsSelect},
         ${linkSelect},
         ${advanceSelect},
-        ${attendanceSelect}
+        ${attendanceSelect},
+        (
+          e.first_work_date <= (pg_catalog.now() at time zone 'Asia/Ho_Chi_Minh')::date
+          and coalesce(st_eff.status, '') = 'ON'
+        ) as is_currently_active_on
       from public.direct_entries e
       join public.direct_entry_submissions s
         on s.submission_id = e.submission_id
@@ -288,6 +292,21 @@ async function fetchMaskedEntrySignals(client, tables) {
           ev.version desc
         limit 1
       ) st on true
+      left join lateral (
+        select ev.status
+        from public.direct_entry_employment_status_events ev
+        where ev.entry_id = e.entry_id
+          and ev.effective_date <= (pg_catalog.now() at time zone 'Asia/Ho_Chi_Minh')::date
+          and not exists (
+            select 1
+            from public.direct_entry_employment_status_events repl
+            where repl.supersedes_event_id = ev.event_id
+          )
+        order by
+          ev.effective_date desc,
+          ev.version desc
+        limit 1
+      ) st_eff on true
       ${qrJoin}
       ${docsJoin}
     ),
@@ -313,19 +332,20 @@ async function fetchMaskedEntrySignals(client, tables) {
       n.submission_state,
       n.is_deleted_or_voided,
       n.employment_status,
+      n.is_currently_active_on,
       case
         when n.cccd_12 is not null then 'CCCD_12'
         when n.raw_nid is null then 'MISSING'
-        when n.cleaned_nid ~ '^[0-9]{9}$' then 'CMND_9'
+        when n.cleaned_nid ~ '^[0-9]{9}$' and n.cleaned_nid <> '000000000' then 'CMND_9'
         else 'INVALID'
       end as id_kind,
       case
         when n.cccd_12 is not null
           then pg_catalog.left(n.cccd_12, 3) || '******' || pg_catalog.right(n.cccd_12, 3)
         when n.raw_nid is null then '<missing>'
-        when n.cleaned_nid ~ '^[0-9]{9}$'
+        when n.cleaned_nid ~ '^[0-9]{9}$' and n.cleaned_nid <> '000000000'
           then pg_catalog.left(n.cleaned_nid, 3) || '***' || pg_catalog.right(n.cleaned_nid, 3)
-        when n.cleaned_nid = '000000000000' then '<invalid:all_zeros>'
+        when n.cleaned_nid in ('000000000000', '000000000') then '<invalid:all_zeros>'
         else '<invalid:len=' || pg_catalog.length(n.cleaned_nid)::text || '>'
       end as national_id_masked,
       case
@@ -336,7 +356,7 @@ async function fetchMaskedEntrySignals(client, tables) {
       case
         when n.cccd_12 is not null
           then pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to('CCCD_12:' || n.cccd_12, 'UTF8')), 'hex')
-        when n.raw_nid is not null and n.cleaned_nid ~ '^[0-9]{9}$'
+        when n.raw_nid is not null and n.cleaned_nid ~ '^[0-9]{9}$' and n.cleaned_nid <> '000000000'
           then pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to('CMND_9:' || n.cleaned_nid, 'UTF8')), 'hex')
         else null
       end as nid_group_hash,
@@ -487,7 +507,7 @@ function buildRowFlags(row, clusterContext = null) {
   const flags = [];
   if (clusterContext?.validMultiEpisodeHistory) flags.push("VALID_MULTI_EPISODE_HISTORY");
   if (clusterContext?.isDuplicateEpisode) flags.push("SUSPECTED_DUPLICATE_EPISODE");
-  if (clusterContext?.multiActiveOnProjects && row.employment_status === "ON") {
+  if (clusterContext?.multiActiveOnProjects && row.is_currently_active_on) {
     flags.push("MULTI_ACTIVE_PROJECTS");
   }
   if (row.missing_identity_docs) flags.push("MISSING_IDENTITY_DOCS");
@@ -645,7 +665,7 @@ function classifyEntries(rows) {
         cccd_hash_ref: row.cccd_hash_ref,
         episode_count: 1,
         distinct_project_count: 1,
-        active_on_project_count: row.employment_status === "ON" ? 1 : 0,
+        active_on_project_count: row.is_currently_active_on ? 1 : 0,
         valid_multi_episode_history: false,
         has_suspected_duplicate_episode: false,
         multi_active_on_projects: false,
@@ -676,7 +696,7 @@ function classifyEntries(rows) {
       [...episodeCounts.entries()].filter(([, count]) => count >= 2).map(([k]) => k),
     );
     const activeOnProjects = new Set(
-      groupRows.filter((r) => r.employment_status === "ON").map((r) => r.project_id),
+      groupRows.filter((r) => r.is_currently_active_on).map((r) => r.project_id),
     );
 
     const validMultiEpisodeHistory = episodeCounts.size >= 2;
@@ -811,7 +831,7 @@ function classifyEntries(rows) {
       episode_count: groupRows.length,
       distinct_project_count: new Set(groupRows.map((r) => r.project_id)).size,
       active_on_project_count: new Set(
-        groupRows.filter((r) => r.employment_status === "ON").map((r) => r.project_id),
+        groupRows.filter((r) => r.is_currently_active_on).map((r) => r.project_id),
       ).size,
       valid_multi_episode_history: groupRows.length >= 2,
       has_suspected_duplicate_episode: false,
@@ -851,7 +871,7 @@ function classifyEntries(rows) {
       cccd_hash_ref: null,
       episode_count: 1,
       distinct_project_count: 1,
-      active_on_project_count: row.employment_status === "ON" ? 1 : 0,
+      active_on_project_count: row.is_currently_active_on ? 1 : 0,
       valid_multi_episode_history: false,
       has_suspected_duplicate_episode: false,
       multi_active_on_projects: false,
