@@ -327,8 +327,8 @@ describe("Phase 2 Worker Identity Backend (PG18, LC_COLLATE=C)", () => {
       await setup.query("insert into public.direct_entry_candidates (candidate_id) values ($1::uuid)", [candidateId]);
       await setup.query(
         `insert into public.direct_entry_submissions (submission_id, created_by_user_id, state, submitted_at)
-         values ($1::uuid, $2::uuid, 'DRAFT', null)`,
-        [submissionId, createdByAppUserId],
+         values ($1::uuid, $2::uuid, $3, null)`,
+        [submissionId, createdByAppUserId, state === "REVIEW" ? "REVIEW" : "DRAFT"],
       );
       await setup.query(
         `insert into public.direct_entries (
@@ -3607,5 +3607,291 @@ describe("Phase 2 Worker Identity Backend (PG18, LC_COLLATE=C)", () => {
       assert.equal(peRes2.ok, true, `Round ${round} direct_entry_privileged_edit failed: ${JSON.stringify(peRes2)}`);
       assert.equal(attachRes.ok, true, `Round ${round} worker_identity_attach_project failed: ${JSON.stringify(attachRes)}`);
     }
+  });
+
+  it("10. T0 submit-gate regressions: REVIEW -> SUBMITTED links worker & blocks dup episodes, and v1.2 blank-name awaits QR still blocks dup episodes", async () => {
+    // 10(a) Legacy REVIEW -> SUBMITTED must inspect, link canonical worker_id, register alias, and pass lookup
+    const revCccd = "010095000101";
+    const revOne = await seedRawLegacyEntry({
+      cccd: revCccd,
+      displayName: "Nguyễn Review Một",
+      projectId: PRJ_1,
+      firstWorkDate: "2026-10-20",
+      createdByAppUserId: OP_A.app,
+      recruiterId: REC_A,
+      state: "REVIEW",
+      workerId: null,
+    });
+
+    const revTransRes = await serviceRpc(
+      "direct_entry_transition_submission",
+      [OP_A.auth, OP_A.app, revOne.submissionId, 1, "SUBMITTED", nextKey("t10_rev_submit")],
+      ["uuid", "uuid", "uuid", "integer", "text", "text"],
+    );
+    assert.equal(revTransRes.state, "SUBMITTED");
+
+    const { rows: [revEntry] } = await setup.query(
+      "select worker_id::text, version from public.direct_entries where entry_id = $1::uuid",
+      [revOne.entryId],
+    );
+    assert.ok(revEntry.worker_id, "REVIEW -> SUBMITTED must link canonical worker_id");
+    assert.equal(revEntry.version, 1, "linking worker_id on REVIEW -> SUBMITTED must preserve entry.version");
+
+    const revAlias = await serviceRpc("worker_identity_resolve_code", [revOne.empCode], ["text"]);
+    assert.equal(revAlias.found, true);
+    assert.equal(revAlias.worker_id, revEntry.worker_id);
+    assert.equal(revAlias.entry_id, revOne.entryId);
+
+    const revLookup = await serviceRpc(
+      "worker_identity_lookup_by_cccd",
+      [OP_A.auth, OP_A.app, revCccd],
+      ["uuid", "uuid", "text"],
+    );
+    assert.equal(revLookup.status, "EXISTING_PROFILE", "REVIEW -> SUBMITTED must leave lookup in EXISTING_PROFILE, not NEEDS_RECONCILIATION");
+    assert.equal(revLookup.profile.worker_id, revEntry.worker_id);
+    assert.equal(revLookup.profile.worker_code, revAlias.worker_code);
+
+    // 10(b) Second REVIEW submission with same (CCCD, PRJ_1, 2026-10-20) -> SUBMITTED must fail PT409 WORKER_DUPLICATE_EPISODE
+    const revTwo = await seedRawLegacyEntry({
+      cccd: revCccd,
+      displayName: "Nguyễn Review Một",
+      projectId: PRJ_1,
+      firstWorkDate: "2026-10-20",
+      createdByAppUserId: OP_A.app,
+      recruiterId: REC_A,
+      state: "REVIEW",
+      workerId: null,
+    });
+    await expectRpcError(
+      "direct_entry_transition_submission",
+      [OP_A.auth, OP_A.app, revTwo.submissionId, 1, "SUBMITTED", nextKey("t10_rev_dup")],
+      ["uuid", "uuid", "uuid", "integer", "text", "text"],
+      "PT409",
+      /WORKER_DUPLICATE_EPISODE/,
+    );
+    const { rows: [revCount] } = await setup.query(
+      `select count(*)::int as cnt
+         from public.direct_entries e
+         join public.direct_entry_submissions s on s.submission_id = e.submission_id
+        where e.project_id = $1 and e.first_work_date = '2026-10-20'::date
+          and s.state = 'SUBMITTED' and e.deleted_at is null and e.voided_at is null
+          and public.worker_identity_normalize_cccd_12(e.worker_details->'national_id'->>'value') = $2`,
+      [PRJ_1, revCccd],
+    );
+    assert.equal(revCount.cnt, 1, "strictly 1 SUBMITTED episode allowed for (revCccd, PRJ_1, 2026-10-20)");
+
+    // (c) v1.2 blank-name awaiting QR (worker_id IS NULL) duplicate-episode barriers
+    const v12Cccd = "010095000202";
+    const mkV12BlankRow = (firstWorkDate, cccd = v12Cccd) => ({
+      project_id: PRJ_1,
+      first_work_date: firstWorkDate,
+      recruiter_id: REC_A,
+      provider_type: "hrp",
+      labor_type: "TEMPORARY",
+      display_name: "",
+      worker_details: {
+        gender: { state: "omitted" },
+        date_of_birth: { state: "omitted" },
+        national_id: { state: "provided", value: cccd },
+        national_id_issued_at: { state: "omitted" },
+        national_id_issued_place: { state: "omitted" },
+        address: { state: "omitted" },
+        phone: { state: "omitted" },
+      },
+      general_note: { state: "omitted" },
+      payment: null,
+      employment: { initial_status: "ON" },
+    });
+
+    // Intra-batch 2 blank-name rows on same (CCCD, PRJ_1, 2026-10-21) blocked atomically
+    await expectRpcError(
+      "direct_entry_create_full_profile_batch_v2",
+      [
+        OP_A.auth,
+        OP_A.app,
+        "worker-profile/1.2",
+        JSON.stringify([mkV12BlankRow("2026-10-21"), mkV12BlankRow("2026-10-21")]),
+        nextUuid(),
+      ],
+      ["uuid", "uuid", "text", "jsonb", "text"],
+      "PT409",
+      /WORKER_DUPLICATE_EPISODE/,
+    );
+
+    // Subsequent v1.2 blank-name batch against an already SUBMITTED blank-name episode on (CCCD, PRJ_1, 2026-10-22) blocks at write time!
+    const v12Sub1 = await serviceRpc(
+      "direct_entry_create_full_profile_batch_v2",
+      [OP_A.auth, OP_A.app, "worker-profile/1.2", JSON.stringify([mkV12BlankRow("2026-10-22")]), nextUuid()],
+      ["uuid", "uuid", "text", "jsonb", "text"],
+    );
+    const v12Sub1Res = await serviceRpc(
+      "direct_entry_transition_submission",
+      [OP_A.auth, OP_A.app, v12Sub1.submission_id, v12Sub1.version, "SUBMITTED", nextKey("t10_v12_sub1")],
+      ["uuid", "uuid", "uuid", "integer", "text", "text"],
+    );
+    assert.equal(v12Sub1Res.state, "SUBMITTED");
+
+    await expectRpcError(
+      "direct_entry_create_full_profile_batch_v2",
+      [OP_A.auth, OP_A.app, "worker-profile/1.2", JSON.stringify([mkV12BlankRow("2026-10-22")]), nextUuid()],
+      ["uuid", "uuid", "text", "jsonb", "text"],
+      "PT409",
+      /WORKER_DUPLICATE_EPISODE/,
+    );
+
+    // Two concurrent v1.2 blank-name DRAFT submissions created before submit on same (v12RaceCccd, PRJ_1, 2026-10-24):
+    // 1st confirms warning & becomes SUBMITTED; 2nd (even with duplicate_cccd_confirmed) MUST fail PT409 WORKER_DUPLICATE_EPISODE!
+    const v12RaceCccd = "010095000204";
+    const v12RaceA = await serviceRpc(
+      "direct_entry_create_full_profile_batch_v2",
+      [OP_A.auth, OP_A.app, "worker-profile/1.2", JSON.stringify([mkV12BlankRow("2026-10-24", v12RaceCccd)]), nextUuid()],
+      ["uuid", "uuid", "text", "jsonb", "text"],
+    );
+    const v12RaceB = await serviceRpc(
+      "direct_entry_create_full_profile_batch_v2",
+      [OP_A.auth, OP_A.app, "worker-profile/1.2", JSON.stringify([mkV12BlankRow("2026-10-24", v12RaceCccd)]), nextUuid()],
+      ["uuid", "uuid", "text", "jsonb", "text"],
+    );
+
+    const { rows: [raceADup] } = await setup.query(
+      "select public.direct_entry_submission_duplicate_cccd_state($1::uuid) as st",
+      [v12RaceA.submission_id],
+    );
+    const raceARes = raceADup.st.conflict_count > 0
+      ? await serviceRpc(
+          "direct_entry_transition_submission_duplicate_cccd_confirmed",
+          [
+            OP_A.auth,
+            OP_A.app,
+            v12RaceA.submission_id,
+            v12RaceA.version,
+            "SUBMITTED",
+            nextKey("t10_v12_race_a"),
+            raceADup.st.fingerprint,
+            Number(raceADup.st.conflict_count),
+          ],
+          ["uuid", "uuid", "uuid", "integer", "text", "text", "text", "integer"],
+        )
+      : await serviceRpc(
+          "direct_entry_transition_submission",
+          [OP_A.auth, OP_A.app, v12RaceA.submission_id, v12RaceA.version, "SUBMITTED", nextKey("t10_v12_race_a")],
+          ["uuid", "uuid", "uuid", "integer", "text", "text"],
+        );
+    assert.equal(raceARes.state, "SUBMITTED");
+
+    const { rows: [v12DupState] } = await setup.query(
+      "select public.direct_entry_submission_duplicate_cccd_state($1::uuid) as st",
+      [v12RaceB.submission_id],
+    );
+    assert.ok(Number(v12DupState.st.conflict_count) >= 1, "expected duplicate CCCD warning against submitted blank-name row");
+
+    await expectRpcError(
+      "direct_entry_transition_submission_duplicate_cccd_confirmed",
+      [
+        OP_A.auth,
+        OP_A.app,
+        v12RaceB.submission_id,
+        v12RaceB.version,
+        "SUBMITTED",
+        nextKey("t10_v12_race_b_dup"),
+        v12DupState.st.fingerprint,
+        Number(v12DupState.st.conflict_count),
+      ],
+      ["uuid", "uuid", "uuid", "integer", "text", "text", "text", "integer"],
+      "PT409",
+      /WORKER_DUPLICATE_EPISODE/,
+    );
+
+    const { rows: [v12Count] } = await setup.query(
+      `select count(*)::int as cnt
+         from public.direct_entries e
+         join public.direct_entry_submissions s on s.submission_id = e.submission_id
+        where e.project_id = $1 and e.first_work_date = '2026-10-24'::date
+          and s.state = 'SUBMITTED' and e.deleted_at is null and e.voided_at is null
+          and public.worker_identity_normalize_cccd_12(e.worker_details->'national_id'->>'value') = $2`,
+      [PRJ_1, v12RaceCccd],
+    );
+    assert.equal(v12Count.cnt, 1, "strictly 1 SUBMITTED episode allowed for blank-name v1.2 (v12RaceCccd, PRJ_1, 2026-10-24)");
+
+    // Single DRAFT submission with 2 raw-seeded blank-name entries for same (v12Cccd, PRJ_1, 2026-10-23) must fail on submit
+    const multiSubId = nextUuid();
+    const multiC1 = nextUuid();
+    const multiC2 = nextUuid();
+    const multiE1 = nextUuid();
+    const multiE2 = nextUuid();
+    const blankDetailsJson = JSON.stringify({
+      display_name: "",
+      ...mkV12BlankRow("2026-10-23").worker_details,
+      national_id: { state: "provided", value: "010095000203" },
+    });
+    await setup.query("begin");
+    try {
+      await setup.query("insert into public.direct_entry_candidates (candidate_id) values ($1::uuid), ($2::uuid)", [
+        multiC1,
+        multiC2,
+      ]);
+      await setup.query(
+        `insert into public.direct_entry_submissions (submission_id, created_by_user_id, state, submitted_at)
+         values ($1::uuid, $2::uuid, 'DRAFT', null)`,
+        [multiSubId, OP_A.app],
+      );
+      for (const [eid, cid] of [
+        [multiE1, multiC1],
+        [multiE2, multiC2],
+      ]) {
+        await setup.query(
+          `insert into public.direct_entries (
+             entry_id, submission_id, candidate_id, created_by_user_id,
+             project_id, first_work_date, employee_code, worker_details,
+             recruiter_id, team_id, provider_type, labor_type, version, worker_id
+           ) values (
+             $1::uuid, $2::uuid, $3::uuid, $4::uuid,
+             $5, '2026-10-23'::date, $6, $7::jsonb,
+             $8::uuid, $9::uuid, 'hrp', 'TEMPORARY', 1, null
+           )`,
+          [eid, multiSubId, cid, OP_A.app, PRJ_1, nextEmpCode("2026"), blankDetailsJson, REC_A, TEAM_A],
+        );
+        await setup.query(
+          `insert into public.direct_entry_employment_status_events (
+             entry_id, status, effective_date, version, actor_user_id, reason_id
+           ) values ($1::uuid, 'ON', '2026-10-23'::date, 1, $2::uuid, null)`,
+          [eid, OP_A.app],
+        );
+      }
+      await setup.query("commit");
+    } catch (err) {
+      await setup.query("rollback").catch(() => {});
+      throw err;
+    }
+    const { rows: [multiDupState] } = await setup.query(
+      "select public.direct_entry_submission_duplicate_cccd_state($1::uuid) as st",
+      [multiSubId],
+    );
+    assert.ok(Number(multiDupState.st.conflict_count) >= 1, "expected intra-submission duplicate CCCD warning");
+    await expectRpcError(
+      "direct_entry_transition_submission_duplicate_cccd_confirmed",
+      [
+        OP_A.auth,
+        OP_A.app,
+        multiSubId,
+        1,
+        "SUBMITTED",
+        nextKey("t10_multi_blank_dup"),
+        multiDupState.st.fingerprint,
+        Number(multiDupState.st.conflict_count),
+      ],
+      ["uuid", "uuid", "uuid", "integer", "text", "text", "text", "integer"],
+      "PT409",
+      /WORKER_DUPLICATE_EPISODE/,
+    );
+    const { rows: [multiCount] } = await setup.query(
+      `select count(*)::int as cnt
+         from public.direct_entries e
+         join public.direct_entry_submissions s on s.submission_id = e.submission_id
+        where e.project_id = $1 and e.first_work_date = '2026-10-23'::date
+          and s.state = 'SUBMITTED' and e.deleted_at is null and e.voided_at is null`,
+      [PRJ_1],
+    );
+    assert.equal(multiCount.cnt, 0, "neither duplicate blank-name row may transition to SUBMITTED");
   });
 });

@@ -921,7 +921,8 @@ create or replace function public.worker_identity__internal_assert_no_duplicate_
   p_project_id text,
   p_first_work_date date,
   p_exclude_entry_id uuid default null,
-  p_same_submission_id uuid default null
+  p_same_submission_id uuid default null,
+  p_national_id_12 text default null
 )
 returns void
 language plpgsql
@@ -930,23 +931,47 @@ set search_path = pg_catalog, public
 as $function$
 declare
   v_worker_id uuid;
+  v_cccd_12 text;
 begin
-  if p_worker_id is null or p_project_id is null or p_first_work_date is null then
+  if p_project_id is null or p_first_work_date is null then
     return;
   end if;
 
-  v_worker_id := coalesce(
-    public.worker_identity__internal_resolve_canonical_worker_id(p_worker_id),
-    p_worker_id
-  );
+  v_worker_id := case
+    when p_worker_id is not null then coalesce(
+      public.worker_identity__internal_resolve_canonical_worker_id(p_worker_id),
+      p_worker_id
+    )
+    else null
+  end;
+
+  v_cccd_12 := public.worker_identity_normalize_cccd_12(p_national_id_12);
+  if v_cccd_12 is null and v_worker_id is not null then
+    select wp.national_id_normalized
+      into v_cccd_12
+      from public.worker_profiles wp
+     where wp.worker_id = v_worker_id
+       and wp.national_id_kind = 'CCCD_12';
+  elsif v_worker_id is null and v_cccd_12 is not null then
+    select wp.worker_id
+      into v_worker_id
+      from public.worker_profiles wp
+     where wp.national_id_kind = 'CCCD_12'
+       and wp.national_id_normalized = v_cccd_12
+       and wp.merged_into_worker_id is null
+     limit 1;
+  end if;
+
+  if v_worker_id is null and v_cccd_12 is null then
+    return;
+  end if;
 
   if exists (
     select 1
       from public.direct_entries e
       join public.direct_entry_submissions s
         on s.submission_id = e.submission_id
-     where e.worker_id = v_worker_id
-       and e.project_id = p_project_id
+     where e.project_id = p_project_id
        and e.first_work_date = p_first_work_date
        and e.deleted_at is null
        and e.voided_at is null
@@ -955,13 +980,21 @@ begin
          or (p_same_submission_id is not null and e.submission_id = p_same_submission_id)
        )
        and (p_exclude_entry_id is null or e.entry_id <> p_exclude_entry_id)
+       and (
+         (v_worker_id is not null and e.worker_id = v_worker_id)
+         or (
+           v_cccd_12 is not null
+           and coalesce(e.worker_details->'national_id'->>'state', 'omitted') = 'provided'
+           and public.worker_identity_normalize_cccd_12(e.worker_details->'national_id'->>'value') = v_cccd_12
+         )
+       )
   ) then
     raise exception 'WORKER_DUPLICATE_EPISODE' using errcode = 'PT409';
   end if;
 end;
 $function$;
 
-revoke all on function public.worker_identity__internal_assert_no_duplicate_episode(uuid, text, date, uuid, uuid)
+revoke all on function public.worker_identity__internal_assert_no_duplicate_episode(uuid, text, date, uuid, uuid, text)
   from public, anon, authenticated, service_role;
 
 create or replace function public.worker_identity__internal_build_profile_summary(
@@ -4273,11 +4306,20 @@ begin
       end if;
     end if;
 
+    perform public.worker_identity__internal_assert_no_duplicate_episode(
+      null,
+      v_project_id,
+      v_first_work_date,
+      null,
+      v_submission_id,
+      case
+        when coalesce(v_worker_details->'national_id'->>'state', 'omitted') = 'provided'
+          then public.worker_identity_normalize_cccd_12(v_worker_details->'national_id'->>'value')
+        else null
+      end
+    );
     v_worker_id := public.worker_identity__internal_link_entry(
       null, null, v_worker_details, p_app_user_id, 'INTAKE_CREATE', true
-    );
-    perform public.worker_identity__internal_assert_no_duplicate_episode(
-      v_worker_id, v_project_id, v_first_work_date, null, v_submission_id
     );
 
     insert into public.direct_entry_candidates default values
@@ -4481,11 +4523,20 @@ begin
       v_provider_type,
       true
     );
+    perform public.worker_identity__internal_assert_no_duplicate_episode(
+      null,
+      v_project_id,
+      v_first_work_date,
+      null,
+      v_submission_id,
+      case
+        when coalesce(v_worker_details->'national_id'->>'state', 'omitted') = 'provided'
+          then public.worker_identity_normalize_cccd_12(v_worker_details->'national_id'->>'value')
+        else null
+      end
+    );
     v_worker_id := public.worker_identity__internal_link_entry(
       null, null, v_worker_details, p_app_user_id, 'INTAKE_CREATE', true
-    );
-    perform public.worker_identity__internal_assert_no_duplicate_episode(
-      v_worker_id, v_project_id, v_first_work_date, null, v_submission_id
     );
     insert into public.direct_entry_candidates default values returning candidate_id into v_candidate_id;
     insert into public.direct_entries (
@@ -4655,11 +4706,20 @@ begin
     v_provider_type,
     true
   );
+  perform public.worker_identity__internal_assert_no_duplicate_episode(
+    null,
+    v_project_id,
+    v_first_work_date,
+    null,
+    p_submission_id,
+    case
+      when coalesce(v_worker_details->'national_id'->>'state', 'omitted') = 'provided'
+        then public.worker_identity_normalize_cccd_12(v_worker_details->'national_id'->>'value')
+      else null
+    end
+  );
   v_worker_id := public.worker_identity__internal_link_entry(
     null, null, v_worker_details, p_app_user_id, 'INTAKE_CREATE', true
-  );
-  perform public.worker_identity__internal_assert_no_duplicate_episode(
-    v_worker_id, v_project_id, v_first_work_date, null, p_submission_id
   );
   insert into public.direct_entry_candidates default values returning candidate_id into v_candidate_id;
   insert into public.direct_entries (
@@ -4984,6 +5044,14 @@ begin
        and (v_next_cccd is null or v_next_cccd is distinct from v_cur_cccd) then
       raise exception 'WORKER_CCCD_IMMUTABLE_IN_INTAKE' using errcode = '42501';
     elsif v_entry.worker_id is null and v_next_cccd is not null then
+      perform public.worker_identity__internal_assert_no_duplicate_episode(
+        null,
+        coalesce(p_patch->>'project_id', v_entry.project_id),
+        v_new_work_date,
+        p_entry_id,
+        v_entry.submission_id,
+        v_next_cccd
+      );
       v_next_worker_id := public.worker_identity__internal_link_entry(
         p_entry_id,
         coalesce(p_patch->>'employee_code', v_entry.employee_code),
@@ -4995,13 +5063,20 @@ begin
     end if;
   end if;
 
-  if v_next_worker_id is not null then
+  if v_next_worker_id is not null
+     or (coalesce(v_next_worker_details->'national_id'->>'state', 'omitted') = 'provided'
+         and public.worker_identity_normalize_cccd_12(v_next_worker_details->'national_id'->>'value') is not null) then
     perform public.worker_identity__internal_assert_no_duplicate_episode(
       v_next_worker_id,
       coalesce(p_patch->>'project_id', v_entry.project_id),
       v_new_work_date,
       p_entry_id,
-      v_entry.submission_id
+      v_entry.submission_id,
+      case
+        when coalesce(v_next_worker_details->'national_id'->>'state', 'omitted') = 'provided'
+          then public.worker_identity_normalize_cccd_12(v_next_worker_details->'national_id'->>'value')
+        else null
+      end
     );
   end if;
 
@@ -5180,7 +5255,7 @@ begin
   if v_prior_result is not null then return v_prior_result; end if;
 
   -- Tier 2a: pre-lock all distinct normalized CCCDs across the submission BEFORE Tier 4b/4c row locks
-  if v_submission.state = 'DRAFT' and p_target_state = 'SUBMITTED' then
+  if p_target_state = 'SUBMITTED' and v_submission.state <> 'SUBMITTED' then
     with sub_cccds as (
       select public.worker_identity_normalize_cccd_12(e.worker_details->'national_id'->>'value') as c
         from public.direct_entries e
@@ -5265,9 +5340,11 @@ begin
       end if;
       v_acknowledged := true;
     end if;
+  end if;
 
+  if p_target_state = 'SUBMITTED' then
     -- Tier 4c: lock entries in strict ORDER BY entry_id ASC
-    -- Canonical identity barrier & linking (never bypassed by duplicate_cccd_confirmed)
+    -- Canonical identity barrier & linking for ALL transitions to SUBMITTED (DRAFT/REVIEW; never bypassed by duplicate_cccd_confirmed)
     for v_entry_rec in
       select e.entry_id, e.project_id, e.first_work_date, e.employee_code, e.worker_details, e.worker_id
         from public.direct_entries e
@@ -5288,6 +5365,15 @@ begin
         if not (v_entry_cccd = any(v_prelocked_cccds)) then
           raise exception 'submission version conflict' using errcode = 'PT409';
         end if;
+
+        perform public.worker_identity__internal_assert_no_duplicate_episode(
+          v_effective_worker_id,
+          v_entry_rec.project_id,
+          v_entry_rec.first_work_date,
+          v_entry_rec.entry_id,
+          p_submission_id,
+          v_entry_cccd
+        );
 
         v_inspect := public.worker_identity__internal_inspect_cccd(
           v_entry_cccd,
@@ -5319,7 +5405,8 @@ begin
               v_entry_rec.project_id,
               v_entry_rec.first_work_date,
               v_entry_rec.entry_id,
-              p_submission_id
+              p_submission_id,
+              v_entry_cccd
             );
 
             v_before_guc_key := 'bi.worker_edit_history_before_' || pg_catalog.replace(v_entry_rec.entry_id::text, '-', '');
@@ -5348,13 +5435,14 @@ begin
         end if;
       end if;
 
-      if v_entry_rec.worker_id is not null then
+      if v_effective_worker_id is not null or v_entry_cccd is not null then
         perform public.worker_identity__internal_assert_no_duplicate_episode(
           v_effective_worker_id,
           v_entry_rec.project_id,
           v_entry_rec.first_work_date,
           v_entry_rec.entry_id,
-          p_submission_id
+          p_submission_id,
+          v_entry_cccd
         );
       end if;
     end loop;
@@ -5781,14 +5869,27 @@ begin
     );
   end if;
 
-  if v_entry.worker_id is not null
+  if (
+       v_entry.worker_id is not null
+       or (coalesce((case when p_patch ? 'worker_details' then p_patch->'worker_details' else v_entry.worker_details end)->'national_id'->>'state', 'omitted') = 'provided'
+           and public.worker_identity_normalize_cccd_12((case when p_patch ? 'worker_details' then p_patch->'worker_details' else v_entry.worker_details end)->'national_id'->>'value') is not null)
+     )
      and (
        v_target_project_id is distinct from v_entry.project_id
        or v_target_date is distinct from v_entry.first_work_date
        or (v_cccd_check is not null and coalesce((v_cccd_check->>'cccd_changed')::boolean, false))
      ) then
     perform public.worker_identity__internal_assert_no_duplicate_episode(
-      v_entry.worker_id, v_target_project_id, v_target_date, p_entry_id, v_entry.submission_id
+      v_entry.worker_id,
+      v_target_project_id,
+      v_target_date,
+      p_entry_id,
+      v_entry.submission_id,
+      case
+        when coalesce((case when p_patch ? 'worker_details' then p_patch->'worker_details' else v_entry.worker_details end)->'national_id'->>'state', 'omitted') = 'provided'
+          then public.worker_identity_normalize_cccd_12((case when p_patch ? 'worker_details' then p_patch->'worker_details' else v_entry.worker_details end)->'national_id'->>'value')
+        else null
+      end
     );
   end if;
 
@@ -6242,14 +6343,27 @@ begin
       );
     end if;
 
-    if p_entry.worker_id is not null
+    if (
+         p_entry.worker_id is not null
+         or (coalesce((case when p_proposal ? 'worker_details' then p_proposal->'worker_details' else p_entry.worker_details end)->'national_id'->>'state', 'omitted') = 'provided'
+             and public.worker_identity_normalize_cccd_12((case when p_proposal ? 'worker_details' then p_proposal->'worker_details' else p_entry.worker_details end)->'national_id'->>'value') is not null)
+       )
        and (
          v_target_project_id is distinct from p_entry.project_id
          or v_date is distinct from p_entry.first_work_date
          or (v_cccd_check is not null and coalesce((v_cccd_check->>'cccd_changed')::boolean, false))
        ) then
       perform public.worker_identity__internal_assert_no_duplicate_episode(
-        p_entry.worker_id, v_target_project_id, v_date, p_entry.entry_id, p_entry.submission_id
+        p_entry.worker_id,
+        v_target_project_id,
+        v_date,
+        p_entry.entry_id,
+        p_entry.submission_id,
+        case
+          when coalesce((case when p_proposal ? 'worker_details' then p_proposal->'worker_details' else p_entry.worker_details end)->'national_id'->>'state', 'omitted') = 'provided'
+            then public.worker_identity_normalize_cccd_12((case when p_proposal ? 'worker_details' then p_proposal->'worker_details' else p_entry.worker_details end)->'national_id'->>'value')
+          else null
+        end
       );
     end if;
 
@@ -6888,12 +7002,21 @@ begin
   elsif v_entry.worker_id is null
         and public.worker_identity_normalize_cccd_12(v_next_worker->'national_id'->>'value') is not null
         and pg_catalog.length(pg_catalog.btrim(coalesce(v_next_worker->>'display_name', ''))) between 1 and 256 then
+    perform public.worker_identity__internal_assert_no_duplicate_episode(
+      null,
+      v_entry.project_id,
+      v_entry.first_work_date,
+      v_entry.entry_id,
+      v_entry.submission_id,
+      public.worker_identity_normalize_cccd_12(v_next_worker->'national_id'->>'value')
+    );
     v_linked_id := public.worker_identity__internal_link_entry(
       v_entry.entry_id, v_entry.employee_code, v_next_worker, p_app_user_id, 'INTAKE_CREATE', true
     );
     if v_linked_id is not null then
       perform public.worker_identity__internal_assert_no_duplicate_episode(
-        v_linked_id, v_entry.project_id, v_entry.first_work_date, v_entry.entry_id, v_entry.submission_id
+        v_linked_id, v_entry.project_id, v_entry.first_work_date, v_entry.entry_id, v_entry.submission_id,
+        public.worker_identity_normalize_cccd_12(v_next_worker->'national_id'->>'value')
       );
       v_before_guc_key := 'bi.worker_edit_history_before_' || pg_catalog.replace(v_entry.entry_id::text, '-', '');
       v_had_before_guc := nullif(pg_catalog.current_setting(v_before_guc_key, true), '') is not null;
@@ -7334,12 +7457,21 @@ begin
   elsif v_entry.worker_id is null
         and public.worker_identity_normalize_cccd_12(v_next_worker->'national_id'->>'value') is not null
         and pg_catalog.length(pg_catalog.btrim(coalesce(v_next_worker->>'display_name', ''))) between 1 and 256 then
+    perform public.worker_identity__internal_assert_no_duplicate_episode(
+      null,
+      v_entry.project_id,
+      v_entry.first_work_date,
+      v_entry.entry_id,
+      v_entry.submission_id,
+      public.worker_identity_normalize_cccd_12(v_next_worker->'national_id'->>'value')
+    );
     v_linked_id := public.worker_identity__internal_link_entry(
       v_entry.entry_id, v_entry.employee_code, v_next_worker, p_app_user_id, 'INTAKE_CREATE', true
     );
     if v_linked_id is not null then
       perform public.worker_identity__internal_assert_no_duplicate_episode(
-        v_linked_id, v_entry.project_id, v_entry.first_work_date, v_entry.entry_id, v_entry.submission_id
+        v_linked_id, v_entry.project_id, v_entry.first_work_date, v_entry.entry_id, v_entry.submission_id,
+        public.worker_identity_normalize_cccd_12(v_next_worker->'national_id'->>'value')
       );
       v_before_guc_key := 'bi.worker_edit_history_before_' || pg_catalog.replace(v_entry.entry_id::text, '-', '');
       v_had_before_guc := nullif(pg_catalog.current_setting(v_before_guc_key, true), '') is not null;
@@ -8356,7 +8488,7 @@ declare
     'public.worker_identity__internal_can_privileged_edit_profile(uuid, uuid, uuid)',
     'public.worker_identity__internal_register_entry_alias(uuid, uuid, text)',
     'public.worker_identity__internal_link_entry(uuid, text, jsonb, uuid, text, boolean)',
-    'public.worker_identity__internal_assert_no_duplicate_episode(uuid, text, date, uuid, uuid)',
+    'public.worker_identity__internal_assert_no_duplicate_episode(uuid, text, date, uuid, uuid, text)',
     'public.worker_identity__internal_build_profile_summary(uuid, uuid, uuid, boolean)',
     'public.worker_identity__internal_assert_entry_cccd_mutation_allowed(uuid, uuid, public.direct_entries, jsonb, boolean)',
     'public.worker_identity__internal_sync_profile_from_entry_edit(uuid, uuid, text, jsonb, jsonb, boolean, text, uuid, text, uuid, text)',
