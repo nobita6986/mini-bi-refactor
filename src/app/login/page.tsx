@@ -9,6 +9,11 @@ import type { LoginMode } from "@/components/auth/login-form";
 import { PublicWorkerLogin } from "@/components/worker-portal/public-worker-login";
 import { getPublicOrgAppearance } from "@/lib/appearance/server-appearance";
 import { isPublicJobHost, resolvePublicPortalUrl } from "@/lib/portal/host";
+import {
+  DEFAULT_PORTAL_BRANDING,
+  resolvePortalLoginDocumentTitle,
+} from "@/lib/portal/portal-branding-contract";
+import { getPublicPortalBranding } from "@/lib/portal/server-portal-branding";
 import { isPublicWorkerAttendanceEnabled } from "@/lib/worker-attendance/route-deps";
 import {
   isWorkerAttendanceEnabled,
@@ -25,7 +30,12 @@ export async function generateMetadata(): Promise<Metadata> {
     return { title: { absolute: "Đăng nhập — HRPartner" } };
   }
   if (isPublicJobHost(host, process.env.PUBLIC_JOBS_PREVIEW_HOST)) {
-    return { title: { absolute: "Đăng nhập — HRPartner" } };
+    const portalBranding = await getPublicPortalBranding().catch(
+      () => DEFAULT_PORTAL_BRANDING,
+    );
+    return {
+      title: { absolute: resolvePortalLoginDocumentTitle(portalBranding) },
+    };
   }
   const appearance = await getPublicOrgAppearance().catch(() => null);
   const appTitle = appearance?.branding.appTitle ?? "Hệ thống báo cáo HRP";
@@ -49,6 +59,9 @@ export default async function LoginPage() {
       ...(workerPortalEnabled ? (["worker"] as const) : []),
       ...(partnerPortalEnabled ? (["partner"] as const) : []),
     ];
+    const portalBranding = await getPublicPortalBranding().catch(
+      () => DEFAULT_PORTAL_BRANDING,
+    );
     return (
       <div data-ui-surface="public_jobs" className="flex min-h-full flex-1 flex-col">
         <PublicWorkerLogin
@@ -56,6 +69,8 @@ export default async function LoginPage() {
           workerPortalEnabled={workerPortalEnabled}
           partnerPortalEnabled={partnerPortalEnabled}
           workerAttendanceEnabled={workerAttendanceEnabled}
+          brandName={portalBranding.brandName}
+          logoSrc={portalBranding.logoUrl}
         />
       </div>
     );

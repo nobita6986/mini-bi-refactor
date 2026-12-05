@@ -41,6 +41,7 @@ export type AppearanceRepository = {
   ): Promise<AppearanceOutcome<StoredBrandingAssetRecord | null>>;
   getAdminSettings(
     actorUserId: string,
+    beforeRevisionNumber?: number,
   ): Promise<AppearanceOutcome<AdminAppearanceSettingsPayload>>;
   registerBrandingAsset(input: {
     actorUserId: string;
@@ -62,6 +63,11 @@ export type AppearanceRepository = {
     faviconAssetId: string | null;
   }): Promise<AppearanceOutcome<AdminAppearanceSettingsPayload>>;
   restoreBrandingRevision(input: {
+    actorUserId: string;
+    expectedVersion: number;
+    targetRevisionId: string;
+  }): Promise<AppearanceOutcome<AdminAppearanceSettingsPayload>>;
+  deleteBrandingRevision(input: {
     actorUserId: string;
     expectedVersion: number;
     targetRevisionId: string;
@@ -153,6 +159,9 @@ export function classifyAppearanceRpcError(
   }
   if (rawMessage.includes("BRANDING_REVISION_NOT_FOUND")) {
     return { code: "BRANDING_REVISION_NOT_FOUND" };
+  }
+  if (rawMessage.includes("BRANDING_REVISION_ACTIVE")) {
+    return { code: "BRANDING_REVISION_ACTIVE" };
   }
   if (rawMessage.includes("BRANDING_ASSET_TOO_LARGE")) {
     return { code: "BRANDING_ASSET_TOO_LARGE" };
@@ -278,7 +287,18 @@ export function createServiceAppearanceRepository(
       }
     },
 
-    getAdminSettings(actorUserId) {
+    getAdminSettings(actorUserId, beforeRevisionNumber) {
+      if (beforeRevisionNumber !== undefined) {
+        return invoke(
+          "branding_revisions_before_v1",
+          {
+            p_actor_user_id: actorUserId,
+            p_scope: "bi",
+            p_before_revision_number: beforeRevisionNumber,
+          },
+          projectAdminAppearancePayload,
+        );
+      }
       return invoke(
         "org_appearance_admin_get_v1",
         { p_actor_user_id: actorUserId },
@@ -322,6 +342,18 @@ export function createServiceAppearanceRepository(
     restoreBrandingRevision(input) {
       return invoke(
         "org_branding_restore_revision_v1",
+        {
+          p_actor_user_id: input.actorUserId,
+          p_expected_version: input.expectedVersion,
+          p_target_revision_id: input.targetRevisionId,
+        },
+        projectAdminAppearancePayload,
+      );
+    },
+
+    deleteBrandingRevision(input) {
+      return invoke(
+        "org_branding_delete_revision_v1",
         {
           p_actor_user_id: input.actorUserId,
           p_expected_version: input.expectedVersion,

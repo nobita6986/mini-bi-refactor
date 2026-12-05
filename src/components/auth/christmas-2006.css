@@ -114,6 +114,7 @@
   align-items: center;
   gap: 10px;
   min-width: 0;
+  max-width: 100%;
   text-decoration: none;
   color: var(--xmas-ink);
 }
@@ -122,6 +123,8 @@
   display: block;
   height: 36px;
   width: auto;
+  max-width: 144px;
+  object-fit: contain;
   flex-shrink: 0;
 }
 
@@ -137,6 +140,10 @@
   line-height: 1.2;
   letter-spacing: -0.01em;
   color: #1e3a5f;
+  max-width: 240px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .xmas-login-shell .xmas-brand-tag {
@@ -622,6 +629,16 @@
   font-size: 12px;
   font-weight: 600;
   color: #2c4352;
+}
+
+@media (max-width: 900px) {
+  .xmas-login-shell .xmas-brand-logo {
+    max-width: 108px;
+  }
+
+  .xmas-login-shell .xmas-brand-name {
+    max-width: 190px;
+  }
 }
 
 @media (max-width: 850px) {

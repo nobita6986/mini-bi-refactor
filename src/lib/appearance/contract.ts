@@ -60,11 +60,14 @@ export const BRAND_NAME_MAX_LENGTH = 80;
 export const APP_TITLE_MAX_LENGTH = 120;
 export const LOGO_MAX_BYTES = 2 * 1024 * 1024;
 export const SKIN_RASTER_MAX_BYTES = 2 * 1024 * 1024;
+export const PORTAL_LOGO_MAX_BYTES = 2 * 1024 * 1024;
 export const FAVICON_MAX_BYTES = 512 * 1024;
 export const LOGO_MIN_DIMENSION = 16;
 export const LOGO_MAX_DIMENSION = 4096;
 export const SKIN_RASTER_MIN_DIMENSION = 16;
 export const SKIN_RASTER_MAX_DIMENSION = 4096;
+export const PORTAL_LOGO_MIN_DIMENSION = 16;
+export const PORTAL_LOGO_MAX_DIMENSION = 4096;
 export const FAVICON_PNG_MIN_DIMENSION = 16;
 export const FAVICON_PNG_MAX_DIMENSION = 512;
 export const FAVICON_ICO_MIN_DIMENSION = 16;
@@ -73,7 +76,7 @@ export const FAVICON_ICO_MAX_IMAGES = 32;
 export const APPEARANCE_JSON_MAX_BODY_BYTES = 8192;
 export const APPEARANCE_REVISIONS_HISTORY_LIMIT = 20;
 
-export type BrandingAssetKind = "logo" | "favicon" | "skin_raster";
+export type BrandingAssetKind = "logo" | "favicon" | "skin_raster" | "portal_logo";
 export type BrandingAssetMimeType = "image/png" | "image/webp" | "image/x-icon";
 
 export type OrgBrandingPublic = {
@@ -100,6 +103,14 @@ export type PublicOrgAppearance = {
   theme: OrgThemePolicyPublic;
   skins: InstalledSkinPackagePublic[];
 };
+
+export const BRANDING_REVISION_PAGE_SIZE = 20;
+
+export function readBrandingHistoryCursor(request: Request): number | undefined {
+  const value = new URL(request.url).searchParams.get("before_revision_number");
+  if (value === null) return undefined;
+  return validatePositiveVersion(/^\d+$/.test(value) ? Number(value) : NaN);
+}
 
 export type BrandingRevisionSummary = {
   revisionId: string;
@@ -161,7 +172,16 @@ export type RestoreBrandingBody = {
   target_revision_id: string;
 };
 
-export type BrandingMutationBody = ApplyBrandingBody | RestoreBrandingBody;
+type DeleteBrandingBody = {
+  action: "delete";
+  expected_version: number;
+  target_revision_id: string;
+};
+
+export type BrandingMutationBody =
+  | ApplyBrandingBody
+  | RestoreBrandingBody
+  | DeleteBrandingBody;
 
 export type SaveThemeSettingsBody = {
   expected_version: number;
@@ -330,7 +350,7 @@ export function validateBrandingMutationBody(raw: unknown): BrandingMutationBody
     };
   }
 
-  if (action === "restore") {
+  if (action === "restore" || action === "delete") {
     const allowedKeys = new Set([
       "action",
       "expected_version",
@@ -351,7 +371,7 @@ export function validateBrandingMutationBody(raw: unknown): BrandingMutationBody
       );
     }
     return {
-      action: "restore",
+      action,
       expected_version,
       target_revision_id: raw.target_revision_id.trim().toLowerCase(),
     };
@@ -683,7 +703,10 @@ export function projectStoredAssetRecord(
   if (!isPlainRecord(raw)) return null;
   if (
     !isAppearanceUuid(raw.asset_id) ||
-    (raw.kind !== "logo" && raw.kind !== "favicon" && raw.kind !== "skin_raster") ||
+    (raw.kind !== "logo" &&
+      raw.kind !== "favicon" &&
+      raw.kind !== "skin_raster" &&
+      raw.kind !== "portal_logo") ||
     typeof raw.object_key !== "string" ||
     raw.object_key.trim() === "" ||
     (raw.mime_type !== "image/png" &&

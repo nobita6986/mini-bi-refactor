@@ -1192,11 +1192,31 @@ html[data-theme="executive-gold"],
   padding: 4px 8px;
   border-radius: 10px;
   transition: background-color var(--transition-fast);
+  min-width: 0;
+  max-width: 100%;
   flex-shrink: 0;
 }
 
 .brand-identity:hover {
   background: var(--hud-primary-soft);
+}
+
+.brand-portal-logo {
+  display: block;
+  height: 34px;
+  width: auto;
+  max-width: 148px;
+  object-fit: contain;
+  flex-shrink: 0;
+}
+
+.portal-header-brand-logo {
+  display: block;
+  height: 34px;
+  width: auto;
+  max-width: 152px;
+  object-fit: contain;
+  flex-shrink: 0;
 }
 
 .brand-beacon {
@@ -1221,6 +1241,7 @@ html[data-theme="executive-gold"],
 .brand-text-wrap {
   display: flex;
   flex-direction: column;
+  min-width: 0;
 }
 
 .brand-title {
@@ -1229,12 +1250,20 @@ html[data-theme="executive-gold"],
   letter-spacing: -0.01em;
   color: var(--navy, var(--hud-text));
   line-height: 1.2;
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .brand-subtitle {
   font-size: 11px;
   color: var(--hud-muted);
   font-weight: 500;
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .topbar-divider {
@@ -3530,6 +3559,11 @@ html[data-theme="executive-gold"],
     gap: 8px;
   }
 
+  .brand-identity {
+    flex-shrink: 1;
+    max-width: 100%;
+  }
+
   .topbar-divider {
     display: none;
   }
@@ -3653,6 +3687,22 @@ html[data-theme="executive-gold"],
   }
 }
 
+@media (max-width: 640px) {
+  .brand-portal-logo {
+    height: 28px;
+    max-width: 108px;
+  }
+
+  .portal-header-brand-logo {
+    height: 30px;
+    max-width: 112px;
+  }
+
+  .brand-title {
+    max-width: 190px;
+  }
+}
+
 /* ==========================================================================
    8. NOEL SEASONAL EFFECTS (Strictly scoped to Jobs Web .jobs-portal)
       - Falling snow canvas (z-index: 55, pointer-events: none)
@@ -3680,6 +3730,13 @@ html[data-theme="executive-gold"],
   overflow: visible;
   flex-shrink: 0;
   line-height: 0;
+}
+
+.portal-noel-logo-wrap[data-custom-logo="true"] .portal-noel-santa-hat {
+  left: 1px;
+  top: -6px;
+  width: 18px;
+  max-width: 18px;
 }
 
 .portal-noel-santa-hat {

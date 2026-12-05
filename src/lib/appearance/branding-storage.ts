@@ -26,6 +26,9 @@ import {
   LOGO_MAX_BYTES,
   LOGO_MAX_DIMENSION,
   LOGO_MIN_DIMENSION,
+  PORTAL_LOGO_MAX_BYTES,
+  PORTAL_LOGO_MAX_DIMENSION,
+  PORTAL_LOGO_MIN_DIMENSION,
   SKIN_RASTER_MAX_BYTES,
   SKIN_RASTER_MAX_DIMENSION,
   SKIN_RASTER_MIN_DIMENSION,
@@ -237,7 +240,8 @@ export async function sanitizeBrandingAsset(input: {
   if (
     input.kind !== "logo" &&
     input.kind !== "favicon" &&
-    input.kind !== "skin_raster"
+    input.kind !== "skin_raster" &&
+    input.kind !== "portal_logo"
   ) {
     throw new AppearanceValidationError(
       "BRANDING_ASSET_INVALID",
@@ -261,7 +265,9 @@ export async function sanitizeBrandingAsset(input: {
       ? FAVICON_MAX_BYTES
       : input.kind === "skin_raster"
         ? SKIN_RASTER_MAX_BYTES
-        : LOGO_MAX_BYTES;
+        : input.kind === "portal_logo"
+          ? PORTAL_LOGO_MAX_BYTES
+          : LOGO_MAX_BYTES;
   if (buf.byteLength > maxBytes) {
     throw new AppearanceValidationError(
       "BRANDING_ASSET_TOO_LARGE",
@@ -269,7 +275,9 @@ export async function sanitizeBrandingAsset(input: {
         ? "Favicon exceeds 512 KB limit"
         : input.kind === "skin_raster"
           ? "Skin raster exceeds 2 MB limit"
-          : "Logo exceeds 2 MB limit",
+          : input.kind === "portal_logo"
+            ? "Portal logo exceeds 2 MB limit"
+            : "Logo exceeds 2 MB limit",
     );
   }
 
@@ -289,7 +297,9 @@ export async function sanitizeBrandingAsset(input: {
   }
 
   if (
-    (input.kind === "logo" || input.kind === "skin_raster") &&
+    (input.kind === "logo" ||
+      input.kind === "skin_raster" ||
+      input.kind === "portal_logo") &&
     detectedMime !== "image/png" &&
     detectedMime !== "image/webp"
   ) {
@@ -297,7 +307,9 @@ export async function sanitizeBrandingAsset(input: {
       "BRANDING_ASSET_INVALID",
       input.kind === "skin_raster"
         ? "Skin raster must be PNG or WebP"
-        : "Logo must be PNG or WebP",
+        : input.kind === "portal_logo"
+          ? "Portal logo must be PNG or WebP"
+          : "Logo must be PNG or WebP",
     );
   }
 
@@ -353,13 +365,17 @@ export async function sanitizeBrandingAsset(input: {
       ? FAVICON_PNG_MIN_DIMENSION
       : input.kind === "skin_raster"
         ? SKIN_RASTER_MIN_DIMENSION
-        : LOGO_MIN_DIMENSION;
+        : input.kind === "portal_logo"
+          ? PORTAL_LOGO_MIN_DIMENSION
+          : LOGO_MIN_DIMENSION;
   const maxDim =
     input.kind === "favicon"
       ? FAVICON_PNG_MAX_DIMENSION
       : input.kind === "skin_raster"
         ? SKIN_RASTER_MAX_DIMENSION
-        : LOGO_MAX_DIMENSION;
+        : input.kind === "portal_logo"
+          ? PORTAL_LOGO_MAX_DIMENSION
+          : LOGO_MAX_DIMENSION;
   const expectedSharpFormat = detectedMime === "image/png" ? "png" : "webp";
 
   let sanitizedBuffer: Buffer;
@@ -467,7 +483,11 @@ export function buildBrandingObjectKey(
     );
   }
   const ext = MIME_TO_EXT[mimeType];
-  return `${environment}/org-branding/${kind}/${assetId.trim().toLowerCase()}.${ext}`;
+  const normalizedId = assetId.trim().toLowerCase();
+  if (kind === "portal_logo") {
+    return `branding/${environment}/portal-logos/${normalizedId}.${ext}`;
+  }
+  return `${environment}/org-branding/${kind}/${normalizedId}.${ext}`;
 }
 
 function isS3NotFound(error: unknown): boolean {

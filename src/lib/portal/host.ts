@@ -8,6 +8,8 @@ const publicVanityPage = new RegExp(`^/viec-lam(?:/${SEGMENT})?/?$`);
 const publicInfoPage = /^\/(?:gioi-thieu|lien-he)\/?$/;
 const publicApi = new RegExp(`^/api/public/jobs(?:/${SEGMENT})?/?$`);
 const publicApplyApi = new RegExp(`^/api/public/jobs/${SEGMENT}/apply/?$`);
+const publicBrandingAssetApi =
+  /^\/api\/branding\/assets\/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\/?$/;
 const legacyRedirectPath = new RegExp(`^(?:/|/viec-lam(?:/${SEGMENT})?/?|/(?:gioi-thieu|lien-he)/?)$`);
 
 const portalAuthReadPaths = /^\/(?:login|api\/auth\/session)\/?$/;
@@ -190,6 +192,7 @@ export function portalRoute(
   }
   if (
     publicApi.test(path) ||
+    publicBrandingAssetApi.test(path) ||
     path.startsWith("/_next/static/") ||
     path === "/brand/hrpartner-logo.png" ||
     christmasLoginSkinAsset.test(path) ||

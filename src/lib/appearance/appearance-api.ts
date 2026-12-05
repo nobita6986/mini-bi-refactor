@@ -10,6 +10,7 @@ import {
   AppearanceValidationError,
   FAVICON_MAX_BYTES,
   LOGO_MAX_BYTES,
+  PORTAL_LOGO_MAX_BYTES,
   SKIN_PACKAGE_MAX_BODY_BYTES,
   SKIN_RASTER_MAX_BYTES,
   appearanceHttpStatusForError,
@@ -19,6 +20,7 @@ import {
   isCanonicalThemeId,
   isPlainRecord,
   isValidSkinId,
+  readBrandingHistoryCursor,
   validateBrandingMutationBody,
   validatePositiveVersion,
   validateSaveThemeSettingsBody,
@@ -73,6 +75,12 @@ function appearanceError(
   currentVersion?: number,
 ): Response {
   const status = appearanceHttpStatusForError(code);
+  if (code === "BRANDING_REVISION_ACTIVE") {
+    return noStoreJson(
+      { ok: false, code, message: "Không thể xóa phiên bản đang áp dụng." },
+      status,
+    );
+  }
   if (currentVersion !== undefined) {
     return noStoreJson({ ok: false, code, current_version: currentVersion }, status);
   }
@@ -254,8 +262,15 @@ export async function handleGetAdminAppearance(
   );
   if (!adminOutcome.ok) return adminOutcome.response;
 
+  let beforeRevisionNumber: number | undefined;
+  try {
+    beforeRevisionNumber = readBrandingHistoryCursor(request);
+  } catch {
+    return appearanceError("APPEARANCE_VALIDATION_ERROR");
+  }
   const result = await dependencies.repository.getAdminSettings(
     adminOutcome.actor.app_user_id,
+    beforeRevisionNumber,
   );
   if (!result.ok) {
     return appearanceError(result.code, result.current_version);
@@ -294,7 +309,11 @@ export async function handleUploadBrandingAsset(
 
   const declaredLength = request.headers.get("content-length");
   if (declaredLength !== null && /^\d+$/.test(declaredLength.trim())) {
-    const maxMultipartBase = Math.max(LOGO_MAX_BYTES, SKIN_RASTER_MAX_BYTES);
+    const maxMultipartBase = Math.max(
+      LOGO_MAX_BYTES,
+      SKIN_RASTER_MAX_BYTES,
+      PORTAL_LOGO_MAX_BYTES,
+    );
     if (Number(declaredLength.trim()) > maxMultipartBase + MULTIPART_OVERHEAD_BYTES) {
       return appearanceError("BRANDING_ASSET_TOO_LARGE");
     }
@@ -325,7 +344,12 @@ export async function handleUploadBrandingAsset(
     return appearanceError("BRANDING_ASSET_INVALID");
   }
   const rawKind = kindValues[0].trim();
-  if (rawKind !== "logo" && rawKind !== "favicon" && rawKind !== "skin_raster") {
+  if (
+    rawKind !== "logo" &&
+    rawKind !== "favicon" &&
+    rawKind !== "skin_raster" &&
+    rawKind !== "portal_logo"
+  ) {
     return appearanceError("BRANDING_ASSET_INVALID");
   }
   const kind: BrandingAssetKind = rawKind;
@@ -348,7 +372,9 @@ export async function handleUploadBrandingAsset(
       ? FAVICON_MAX_BYTES
       : kind === "skin_raster"
         ? SKIN_RASTER_MAX_BYTES
-        : LOGO_MAX_BYTES;
+        : kind === "portal_logo"
+          ? PORTAL_LOGO_MAX_BYTES
+          : LOGO_MAX_BYTES;
   if (typeof fileBlob.size === "number" && fileBlob.size > maxAllowedBytes) {
     return appearanceError("BRANDING_ASSET_TOO_LARGE");
   }
@@ -443,7 +469,9 @@ export async function handleMutateAdminBranding(
             logoAssetId: parsed.logo_asset_id,
             faviconAssetId: parsed.favicon_asset_id,
           })
-        : await dependencies.repository.restoreBrandingRevision({
+        : await dependencies.repository[
+            parsed.action === "restore" ? "restoreBrandingRevision" : "deleteBrandingRevision"
+          ]({
             actorUserId: adminOutcome.actor.app_user_id,
             expectedVersion: parsed.expected_version,
             targetRevisionId: parsed.target_revision_id,

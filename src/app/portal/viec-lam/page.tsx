@@ -1,5 +1,7 @@
 import { parseJobsQuery } from "@/lib/portal/jobs-contract";
 import { listPublicJobsWithMapSummary } from "@/lib/portal/jobs-reader";
+import { DEFAULT_PORTAL_BRANDING } from "@/lib/portal/portal-branding-contract";
+import { getPublicPortalBranding } from "@/lib/portal/server-portal-branding";
 import {
   getPublicWorkerNavContext,
   resolveSafeWorkerApplicant,
@@ -31,9 +33,10 @@ export default async function JobsPage({
     );
   }
 
-  const [result, workerNav] = await Promise.all([
+  const [result, workerNav, portalBranding] = await Promise.all([
     listPublicJobsWithMapSummary(filters).catch(() => null),
     getPublicWorkerNavContext(),
+    getPublicPortalBranding().catch(() => DEFAULT_PORTAL_BRANDING),
   ]);
   if (!result) {
     return (
@@ -61,6 +64,7 @@ export default async function JobsPage({
       worker={workerNav.worker}
       partner={workerNav.partner}
       workerApplicant={workerApplicant}
+      portalBranding={portalBranding}
     />
   );
 }

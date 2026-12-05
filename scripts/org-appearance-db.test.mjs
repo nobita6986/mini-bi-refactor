@@ -27,6 +27,8 @@ const PUBLIC_SERVICE_RPCS = [
   "public.org_branding_register_asset_v1(uuid,uuid,text,text,text,integer,integer,integer,text)",
   "public.org_branding_save_revision_v1(uuid,integer,text,text,uuid,uuid)",
   "public.org_branding_restore_revision_v1(uuid,integer,uuid)",
+  "public.org_branding_delete_revision_v1(uuid,integer,uuid)",
+  "public.branding_revisions_before_v1(uuid,text,integer)",
   "public.org_theme_settings_save_v1(uuid,integer,text,text[],boolean)",
 ];
 

@@ -5,6 +5,7 @@ import { ChristmasLoginShell } from "@/components/auth/christmas-login-shell";
 import { LoginGate } from "@/components/auth/login-gate";
 import type { LoginMode } from "@/components/auth/login-form";
 import { resolvePublicPortalUrl } from "@/lib/portal/host";
+import { DEFAULT_PORTAL_LOGO_SRC } from "@/lib/portal/portal-branding-contract";
 import { isWorkerPortalEnabled } from "@/lib/worker-portal/feature-flags";
 
 export function PublicWorkerLogin({
@@ -12,11 +13,15 @@ export function PublicWorkerLogin({
   workerPortalEnabled,
   partnerPortalEnabled,
   workerAttendanceEnabled = false,
+  brandName,
+  logoSrc,
 }: {
   allowedModes?: ReadonlyArray<LoginMode>;
   workerPortalEnabled?: boolean;
   partnerPortalEnabled?: boolean;
   workerAttendanceEnabled?: boolean;
+  brandName?: string;
+  logoSrc?: string;
 } = {}) {
   const resolvedWorkerEnabled =
     workerPortalEnabled ?? isWorkerPortalEnabled(process.env.WORKER_PORTAL_ENABLED);
@@ -46,6 +51,9 @@ export function PublicWorkerLogin({
       subtitle={subtitle}
       backHref={resolvePublicPortalUrl("/", { publicPortalHost: true })}
       backLabel="Về trang chủ"
+      brandName={brandName}
+      logoSrc={logoSrc}
+      fallbackLogoSrc={DEFAULT_PORTAL_LOGO_SRC}
     >
       <Suspense fallback={<p className="xmas-gate-status">Đang tải…</p>}>
         <LoginGate

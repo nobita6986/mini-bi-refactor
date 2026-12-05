@@ -100,6 +100,8 @@ test("session control: logout 204 -> /login, khong gia vo thanh cong, 44px touch
 test("login page la server page mong + Suspense + truyen allowedModes cho BI & Public host", () => {
   assert.match(page, /export async function generateMetadata/);
   assert.match(page, /Đăng nhập — HRPartner/);
+  assert.match(page, /getPublicPortalBranding/);
+  assert.match(page, /resolvePortalLoginDocumentTitle\(portalBranding\)/);
   assert.match(page, /<ChristmasLoginShell/);
   assert.match(page, /<Suspense/);
   assert.match(page, /<LoginGate/);
@@ -123,6 +125,9 @@ test("public jobs host login uses LoginGate inside shared ChristmasLoginShell wi
   assert.match(publicWorkerLogin, /<Suspense[\s\S]*?<LoginGate[\s\S]*?publicPortalHost/);
   assert.match(publicWorkerLogin, /resolvePublicPortalUrl\("\/",\s*\{\s*publicPortalHost:\s*true\s*\}\)/);
   assert.match(publicWorkerLogin, /backLabel="Về trang chủ"/);
+  assert.match(publicWorkerLogin, /brandName=\{brandName\}/);
+  assert.match(publicWorkerLogin, /logoSrc=\{logoSrc\}/);
+  assert.match(publicWorkerLogin, /fallbackLogoSrc=\{DEFAULT_PORTAL_LOGO_SRC\}/);
 });
 
 test("Về trang chủ link renders outside <form>, visible on desktop and mobile, resolving Jobs '/' and BI canonical origin", () => {
@@ -162,8 +167,10 @@ test("shared Christmas 2006 skin uses strictly scoped CSS, HRPartner brand text,
   assert.match(shell, /portalKind === "jobs"/);
   assert.match(shell, /"HRPartner"/);
   assert.doesNotMatch(shell, /HR Partner/);
-  assert.match(shell, /src="\/brand\/hrpartner-logo\.png"/);
-  assert.match(shell, /alt="HRPartner"/);
+  assert.match(shell, /DEFAULT_PORTAL_BRAND_NAME/);
+  assert.match(shell, /DEFAULT_PORTAL_LOGO_SRC/);
+  assert.match(shell, /<PortalBrandLogo[\s\S]*?src=\{resolvedLogoSrc\}[\s\S]*?fallbackSrc=\{fallbackLogoSrc\}[\s\S]*?alt=\{resolvedBrandName\}/);
+  assert.match(shell, /<BiBrandLogo/);
   assert.match(shell, /import "\.\/christmas-2006\.css"/);
   assert.doesNotMatch(globalsCss, /christmas-2006/);
 

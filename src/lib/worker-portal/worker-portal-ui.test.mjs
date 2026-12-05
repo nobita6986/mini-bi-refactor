@@ -668,7 +668,26 @@ describe("Worker Portal route guards & PII/secret safety invariants", () => {
     const publicBrandHtml = renderToStaticMarkup(createElement(PublicPortalBrand));
     assert.match(publicBrandHtml, /<span>Việc làm HRPartner<\/span>/);
     const portalHeaderHtml = renderToStaticMarkup(createElement(PortalHeader));
-    assert.match(portalHeaderHtml, /<span>Việc làm HRPartner<\/span>/);
+    assert.match(portalHeaderHtml, /<span[^>]*>Việc làm HRPartner<\/span>/);
+    const customPortalHeaderHtml = renderToStaticMarkup(
+      createElement(PortalHeader, {
+        portalBranding: {
+          brandName: "Tuyển dụng ABC",
+          appTitle: "Tuyển dụng ABC",
+          slogan: "Việc làm KCN",
+          logoUrl: "/api/portal/branding/assets/demo",
+          logoAssetId: "00000000-0000-4000-8000-000000000201",
+          logoSha256: null,
+          revisionId: "00000000-0000-4000-8000-000000000202",
+          revisionNumber: 2,
+          version: 2,
+          isDefault: false,
+        },
+      }),
+    );
+    assert.match(customPortalHeaderHtml, /<span[^>]*>Tuyển dụng ABC<\/span>/);
+    assert.match(customPortalHeaderHtml, /src="\/api\/portal\/branding\/assets\/demo"/);
+    assert.match(navHtml, /\/brand\/hrpartner-logo\.png/);
 
     const navMenuSrc = readRel("src/components/worker-portal/public-worker-nav.tsx");
     assert.match(navMenuSrc, /href: "\/worker\/profile"/);
