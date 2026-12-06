@@ -145,6 +145,28 @@ test("unsaved DRAFT rows block submit before preflight or confirmation", async (
     node.props.children.includes("Còn dòng chưa được máy chủ xác nhận")));
 });
 
+test("missing CCCD blocks DRAFT -> SUBMITTED and REVIEW -> SUBMITTED with clear Vietnamese notice", async () => {
+  const draftUi = renderList({ missingCccdSubmissionIds: new Set([submission.submission_id]) });
+  await draftUi.submit("SUBMITTED");
+  assert.equal(draftUi.reads.length, 0);
+  assert.equal(draftUi.writes.length, 0);
+  assert.equal(draftUi.duplicate().preflight, null);
+  assert.ok(findElement(draftUi.tree(), (node) => typeof node.props?.children === "string" &&
+    node.props.children.includes("bắt buộc đủ 12 chữ số")));
+
+  const reviewUi = renderList({
+    submissions: [{ ...submission, state: "REVIEW", allowed_transitions: ["DRAFT", "SUBMITTED"] }],
+    missingCccdSubmissionIds: new Set([submission.submission_id]),
+  });
+  await reviewUi.submit("SUBMITTED");
+  assert.equal(reviewUi.reads.length, 0);
+  assert.equal(reviewUi.writes.length, 0);
+  assert.ok(findElement(reviewUi.tree(), (node) => typeof node.props?.children === "string" &&
+    node.props.children.includes("bắt buộc đủ 12 chữ số")));
+  await reviewUi.submit("DRAFT");
+  assert.equal(reviewUi.writes.length, 1, "returning REVIEW -> DRAFT remains allowed");
+});
+
 test("preflight unavailable keeps both confirmation paths closed", async () => {
   const ui = renderList({ onPreflight: async () => null });
   await ui.submit();

@@ -1032,6 +1032,10 @@ async function launchBrowser(tmpDir) {
         await evaluate(() => window.history.back());
         await sleep(350);
       },
+      async goForward() {
+        await evaluate(() => window.history.forward());
+        await sleep(350);
+      },
       async url() {
         return evaluate(() => location.href);
       },
@@ -1076,14 +1080,49 @@ async function launchBrowser(tmpDir) {
         const pt = await evaluate((sel) => {
           const el = document.querySelector(sel);
           if (!el) return null;
-          el.scrollIntoView({ block: "center", inline: "nearest" });
-          const r = el.getBoundingClientRect();
+          let r = el.getBoundingClientRect();
+          if (r.top < 0 || r.bottom > window.innerHeight || r.left < 0 || r.right > window.innerWidth) {
+            el.scrollIntoView({ block: "center", inline: "nearest" });
+            r = el.getBoundingClientRect();
+          }
           return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
         }, selector);
         assert.ok(pt, `Failed to locate ${selector} for mouseClick`);
         await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: pt.x, y: pt.y, button: "none" });
         await send("Input.dispatchMouseEvent", { type: "mousePressed", x: pt.x, y: pt.y, button: "left", clickCount: 1 });
         await send("Input.dispatchMouseEvent", { type: "mouseReleased", x: pt.x, y: pt.y, button: "left", clickCount: 1 });
+      },
+      async dblClick(selector) {
+        await page.waitForSelector(selector);
+        const pt = await evaluate((sel) => {
+          const el = document.querySelector(sel);
+          if (!el) return null;
+          el.scrollIntoView({ block: "center", inline: "nearest" });
+          const r = el.getBoundingClientRect();
+          return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+        }, selector);
+        assert.ok(pt, `Failed to locate ${selector} for dblClick`);
+        await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: pt.x, y: pt.y, button: "none" });
+        await send("Input.dispatchMouseEvent", { type: "mousePressed", x: pt.x, y: pt.y, button: "left", clickCount: 1 });
+        await send("Input.dispatchMouseEvent", { type: "mouseReleased", x: pt.x, y: pt.y, button: "left", clickCount: 1 });
+        await send("Input.dispatchMouseEvent", { type: "mousePressed", x: pt.x, y: pt.y, button: "left", clickCount: 2 });
+        await send("Input.dispatchMouseEvent", { type: "mouseReleased", x: pt.x, y: pt.y, button: "left", clickCount: 2 });
+      },
+      async pressKey(key, code, vk) {
+        await send("Input.dispatchKeyEvent", {
+          type: "rawKeyDown",
+          key,
+          code,
+          windowsVirtualKeyCode: vk,
+          nativeVirtualKeyCode: vk,
+        });
+        await send("Input.dispatchKeyEvent", {
+          type: "keyUp",
+          key,
+          code,
+          windowsVirtualKeyCode: vk,
+          nativeVirtualKeyCode: vk,
+        });
       },
       async clickButtonByText(text, containerSelector = "body") {
         const clicked = await evaluate(
@@ -1760,6 +1799,28 @@ async function main() {
     );
     const REC_RPT_VND = vndRec.recruiter_id;
 
+    // Seed active CTV collaborators for Req 3 (legacy grid & quick edit) & Req 4 (two-step intake)
+    const CTV_01_ID = "CTV_E2E_01";
+    const CTV_01_NAME = "Trần Thị CTV E2E";
+    await mustRpc("direct_entry_create_collaborator", {
+      p_auth_subject: OPS_ADMIN.auth,
+      p_app_user_id: OPS_ADMIN.app,
+      p_expected_version: 0,
+      p_collaborator_id: CTV_01_ID,
+      p_display_name: CTV_01_NAME,
+      p_reason: "Seed P6 CTV 01",
+      p_idempotency_key: nextKey("ctv_01"),
+    });
+    await mustRpc("direct_entry_create_collaborator", {
+      p_auth_subject: OPS_ADMIN.auth,
+      p_app_user_id: OPS_ADMIN.app,
+      p_expected_version: 0,
+      p_collaborator_id: "CTV_E2E_02",
+      p_display_name: "Lê Văn CTV E2E 02",
+      p_reason: "Seed P6 CTV 02",
+      p_idempotency_key: nextKey("ctv_02"),
+    });
+
     // Helper: create canonical profile & episode via real PG18 RPCs for clean seed baseline
     async function seedWorkerProfile({
       actor = OPS_ADMIN,
@@ -2176,12 +2237,20 @@ async function main() {
       );
       assert.ok(revRow.cnt >= 1, "Inline intake edit must record INTAKE_UPDATE revision");
 
-      // "Đổi số tìm kiếm" clears stale lookup result
-      await pmAPage.click('[data-testid="intake-reset-lookup-btn"]');
+      // Req 4: zero "Đổi số tìm kiếm" buttons & editing search input clears stale lookup immediately
+      const resetBtnCount = await pmAPage.evaluate(
+        () =>
+          document.querySelectorAll('[data-testid="intake-reset-lookup-btn"]').length +
+          [...document.querySelectorAll("button")].filter(
+            (b) => (b.textContent ?? "").trim() === "Đổi số tìm kiếm",
+          ).length,
+      );
+      assert.equal(resetBtnCount, 0, 'Must have 0 "Đổi số tìm kiếm" buttons');
+      await pmAPage.fill('[data-testid="intake-cccd-input"]', "0012345");
       await pmAPage.waitFor(
         () => !document.querySelector('[data-testid="intake-existing-profile-card"]'),
         undefined,
-        { label: "existing profile card cleared after reset" },
+        { label: "existing profile card cleared immediately when editing search text" },
       );
       return `worker=${workerCode}, inlineRevisions=${revRow.cnt}, viewerMasked=001******890`;
     }, { pageForFailureSnap: pmAPage });
@@ -2297,6 +2366,7 @@ async function main() {
 
       // Also searchable in /direct-entry/workers "Hồ sơ gốc / Chưa vào dự án"
       await pmAPage.goto(`${nextServer.baseUrl}/direct-entry/workers`);
+      await pmAPage.click('[data-testid="workers-page-tab-profiles"]');
       await pmAPage.waitForSelector('[data-testid="root-profile-load-unassigned"]');
       await pmAPage.click('[data-testid="root-profile-load-unassigned"]');
       await pmAPage.waitForText(zeroEpWorkerCode, '[data-testid="root-profile-search-panel"]');
@@ -2402,8 +2472,13 @@ async function main() {
         "Unified Step-1 exact 12-digit CCCD must preserve leading zero",
       );
 
-      // Reset & verify valid QR PNG upload preserves leading 0 and finds profile
-      await pmAPage.click('[data-testid="intake-reset-lookup-btn"]');
+      // Clear search input (invalidates previous lookup card) & verify valid QR PNG upload preserves leading 0 and finds profile
+      await pmAPage.fill('[data-testid="intake-cccd-input"]', "");
+      await pmAPage.waitFor(
+        () => !document.querySelector('[data-testid="intake-existing-profile-card"]'),
+        undefined,
+        { label: "existing profile card cleared on empty search" },
+      );
       await pmAPage.setFileInputFiles('[data-testid="intake-qr-file-input"]', [validLeadZeroQrPath]);
       await pmAPage.waitForSelector('[data-testid="intake-existing-profile-card"]');
       const qrInputVal = await pmAPage.evaluate(
@@ -2793,8 +2868,39 @@ async function main() {
       await pmADeepPage.waitForSelector('[data-testid="transfer-notifications-menu"]');
       desktopLayouts.push(await pmADeepPage.measureOverflow("desktop:/direct-entry/workers-deeplink"));
       await snap(pmADeepPage, "06-desktop-pm-bell-deeplink-cho-nghi.png");
-      // Close dropdown
+      // Click PM transfer notification item (Radix DropdownMenu.Item selects via mouseClick) -> opens Tab 1 filtered to exact source entry_id
+      const notifRes = await pmADeepPage.browserFetchJson("/api/direct-entry/worker-profiles/notifications");
+      assert.equal(notifRes.status, 200);
+      const targetNotif = (notifRes.json?.items ?? []).find((it) =>
+        typeof it.deep_link_path === "string" && it.deep_link_path.includes(epTransferA.entry_id),
+      );
+      assert.ok(targetNotif, `Expected transfer notification for ${epTransferA.entry_id}`);
+      await pmADeepPage.goto(`${nextServer.baseUrl}/direct-entry/workers?scope=managed&tab=profiles`);
+      await pmADeepPage.waitForSelector('[data-testid="root-profile-search-panel"]');
+      await pmADeepPage.waitForSelector('[data-testid="transfer-notifications-badge"]');
       await pmADeepPage.mouseClick('[data-testid="transfer-notifications-trigger"]');
+      const notifSel = `[data-testid="transfer-notification-item-${targetNotif.notification_id}"]`;
+      await pmADeepPage.waitFor(
+        (sel) => {
+          const el = document.querySelector(sel);
+          if (!el) return false;
+          const r = el.getBoundingClientRect();
+          return r.width > 0 && r.height > 0 && r.top > 30 && r.bottom < window.innerHeight;
+        },
+        notifSel,
+        { label: "positioned transfer notification item" },
+      );
+      await sleep(150);
+      await pmADeepPage.mouseClick(notifSel);
+      await pmADeepPage.waitForSelector('[data-testid="worker-entry-focus-banner"]');
+      await pmADeepPage.waitForSelector('[data-testid="worker-row-offboard-btn"]');
+      assert.ok((await pmADeepPage.url()).includes(`entry_id=${epTransferA.entry_id}`), "Bell notification must navigate to source entry_id");
+      assert.equal(
+        await pmADeepPage.evaluate(() => document.querySelector('[data-testid="workers-page-tab-workers"]')?.getAttribute("aria-selected")),
+        "true",
+        "Bell notification deep-link must open Tab 1 (Danh sách NLĐ)",
+      );
+      assert.equal(await pmADeepPage.evaluate(() => document.querySelectorAll("tbody tr").length), 1);
 
       // F5 reload preserves exact row & filter
       await pmADeepPage.reload();
@@ -3584,7 +3690,8 @@ async function main() {
 
       await adminPage.goto(`${nextServer.baseUrl}/direct-entry/workers?tab=review-holds`);
       await adminPage.waitForSelector('[data-testid="worker-review-holds-panel"]');
-      await adminPage.waitForText("55 chờ xử lý", '[data-testid="worker-review-holds-toggle"]');
+      await adminPage.waitForText("55", '[data-testid="workers-page-tab-review-holds-badge"]');
+      await adminPage.waitForText("55 chờ xử lý", '[data-testid="worker-review-holds-panel"]');
       await adminPage.waitForText("Đang hiển thị 1–50 / 55", '[data-testid="worker-review-holds-range"]');
 
       // Page 2 via "Trang sau" -> 51–55 / 55
@@ -3640,7 +3747,8 @@ async function main() {
       );
 
       // Total stays 55 and hold card remains OPEN with "Đã có hồ sơ gốc NLD-..." badge
-      await adminPage.waitForText("55 chờ xử lý", '[data-testid="worker-review-holds-toggle"]');
+      await adminPage.waitForText("55", '[data-testid="workers-page-tab-review-holds-badge"]');
+      await adminPage.waitForText("55 chờ xử lý", '[data-testid="worker-review-holds-panel"]');
       await adminPage.waitForSelector(`[data-testid="worker-review-hold-item-${mergeHoldId}"]`);
       await adminPage.waitForText(
         `Đã có hồ sơ gốc ${mergedNldCode}`,
@@ -3695,7 +3803,8 @@ async function main() {
       );
 
       // Total must now decrement cleanly 55 -> 54
-      await adminPage.waitForText("54 chờ xử lý", '[data-testid="worker-review-holds-toggle"]');
+      await adminPage.waitForText("54", '[data-testid="workers-page-tab-review-holds-badge"]');
+      await adminPage.waitForText("54 chờ xử lý", '[data-testid="worker-review-holds-panel"]');
       await adminPage.waitForText("Đang hiển thị 1–50 / 54", '[data-testid="worker-review-holds-range"]');
 
       // Verify PG18: hold RESOLVED, both episodes linked, both hrp- aliases recorded, and BOTH episodes auto-linked VERIFIED to worker_accounts
@@ -3801,7 +3910,7 @@ async function main() {
         });
       }
 
-      await adminPage.goto(`${nextServer.baseUrl}/direct-entry/workers?scope=all`);
+      await adminPage.goto(`${nextServer.baseUrl}/direct-entry/workers?scope=all&tab=profiles`);
       await adminPage.waitForSelector('[data-testid="root-profile-search-panel"]');
 
       // Unfiltered search -> page 1 shows 1–25 / >=30 and does NOT contain wZeroBeyond
@@ -4228,6 +4337,1182 @@ async function main() {
     }, { pageForFailureSnap: adminPage });
 
     // =========================================================================
+    // PART 3C: Phase 6.3 R2 Requirements (Req 1..4 Real Browser Acceptance)
+    // =========================================================================
+
+    await recordCase("REQ1-WORKERS-TABS-ROLES", "3 tabs for OPS_ADMIN (exact OPEN badge, deep-link, F5, Back/Forward, profiles->Xem đợt làm việc); Tab 3 hidden + 0 HTTP 403 for PM_A & pure recruiter", async () => {
+      const { rows: [openHoldCountRow] } = await pool.query(
+        "select count(*)::int as cnt from public.worker_identity_review_holds where hold_status = 'OPEN'",
+      );
+      const expectedOpenCount = openHoldCountRow.cnt;
+
+      // 1) OPS_ADMIN sees all 3 tabs, default = Danh sách NLĐ, exact badge count
+      await adminPage.goto(`${nextServer.baseUrl}/direct-entry/workers?scope=all`);
+      await adminPage.waitForSelector('[data-testid="workers-page-tab-workers"]');
+      await adminPage.waitForSelector('[data-testid="workers-page-tab-profiles"]');
+      await adminPage.waitForSelector('[data-testid="workers-page-tab-review-holds"]');
+      await adminPage.waitForText(String(expectedOpenCount), '[data-testid="workers-page-tab-review-holds-badge"]');
+
+      const defaultSelected = await adminPage.evaluate(
+        () => document.querySelector('[data-testid="workers-page-tab-workers"]')?.getAttribute("aria-selected"),
+      );
+      assert.equal(defaultSelected, "true", "Default tab on /direct-entry/workers must be Danh sách NLĐ");
+
+      // 2) Click Tab 2 (Hồ sơ gốc) -> URL ?tab=profiles, search + Chưa vào dự án + Thêm vào dự án + Xem đợt làm việc
+      await adminPage.click('[data-testid="workers-page-tab-profiles"]');
+      await adminPage.waitForSelector('[data-testid="root-profile-search-panel"]');
+      assert.ok((await adminPage.url()).includes("tab=profiles"), "URL must update to tab=profiles");
+      await adminPage.waitForSelector('[data-testid="root-profile-only-unassigned"]');
+      await adminPage.fill('[data-testid="root-profile-search-input"]', wLead.workerCode);
+      await adminPage.click('[data-testid="root-profile-search-submit"]');
+      await adminPage.waitForSelector(`[data-testid="root-profile-item-${wLead.workerCode}"]`);
+      await adminPage.waitForSelector(`[data-testid="root-profile-attach-${wLead.workerCode}"]`);
+      await adminPage.clickButtonByText("Xem đợt làm việc", `[data-testid="root-profile-item-${wLead.workerCode}"]`);
+      await adminPage.waitForSelector('[data-testid="worker-profile-focus-banner"]');
+      assert.ok((await adminPage.url()).includes(`worker_id=${wLead.workerId}`), "Xem đợt làm việc must jump to Danh sách NLĐ filtered by worker_id");
+      assert.equal(
+        await adminPage.evaluate(() => document.querySelector('[data-testid="workers-page-tab-workers"]')?.getAttribute("aria-selected")),
+        "true",
+      );
+
+      // Browser Back -> back to Hồ sơ gốc, Forward -> back to Danh sách NLĐ (worker_id)
+      await adminPage.goBack();
+      await adminPage.waitForSelector('[data-testid="root-profile-search-panel"]');
+      assert.ok((await adminPage.url()).includes("tab=profiles"));
+      await adminPage.goForward();
+      await adminPage.waitForSelector('[data-testid="worker-profile-focus-banner"]');
+      assert.ok((await adminPage.url()).includes(`worker_id=${wLead.workerId}`));
+
+      // 3) Tab transitions + Back/Forward + F5 reload preservation
+      await adminPage.goto(`${nextServer.baseUrl}/direct-entry/workers?scope=all`);
+      await adminPage.waitForSelector('[data-testid="workers-page-tab-workers"]');
+      await adminPage.click('[data-testid="workers-page-tab-profiles"]');
+      await adminPage.waitForSelector('[data-testid="root-profile-search-panel"]');
+      await adminPage.click('[data-testid="workers-page-tab-review-holds"]');
+      await adminPage.waitForSelector('[data-testid="worker-review-holds-panel"]');
+      assert.ok((await adminPage.url()).includes("tab=review-holds"));
+      const hasLegacyToggle = await adminPage.evaluate(() => Boolean(document.querySelector('[data-testid="worker-review-holds-toggle"]')));
+      assert.equal(hasLegacyToggle, false, "Tab 3 must render embedded expanded without legacy toggle button");
+
+      await adminPage.reload();
+      await adminPage.waitForSelector('[data-testid="worker-review-holds-panel"]');
+      assert.ok((await adminPage.url()).includes("tab=review-holds"), "F5 reload must preserve ?tab=review-holds");
+
+      await adminPage.goBack();
+      await adminPage.waitForSelector('[data-testid="root-profile-search-panel"]');
+      assert.ok((await adminPage.url()).includes("tab=profiles"), "Back must return to ?tab=profiles");
+      await adminPage.reload();
+      await adminPage.waitForSelector('[data-testid="root-profile-search-panel"]');
+      assert.ok((await adminPage.url()).includes("tab=profiles"), "F5 reload must preserve ?tab=profiles");
+
+      await adminPage.goBack();
+      await adminPage.waitForSelector('[data-testid="worker-filter-summary"]');
+      assert.equal((await adminPage.url()).includes("tab=profiles"), false);
+      await adminPage.goForward();
+      await adminPage.waitForSelector('[data-testid="root-profile-search-panel"]');
+      assert.ok((await adminPage.url()).includes("tab=profiles"));
+
+      // Deep-link episode focus + F5 reload
+      await adminPage.goto(`${nextServer.baseUrl}/direct-entry/workers?scope=all&project_id=${PRJ_A}&entry_id=${epLead.entry_id}`);
+      await adminPage.waitForSelector('[data-testid="worker-entry-focus-banner"]');
+      await adminPage.reload();
+      await adminPage.waitForSelector('[data-testid="worker-entry-focus-banner"]');
+      assert.equal(await adminPage.evaluate(() => document.querySelectorAll("tbody tr").length), 1);
+
+      // 4) PM_A (project manager) & RECRUITER_B (pure intake recruiter): Tab 3 HIDDEN + ZERO /review-holds requests!
+      const recruiterBPage = await browser.newPage({ width: 1440, height: 900 });
+      try {
+        await recruiterBPage.goto(`${nextServer.baseUrl}/login?next=%2Fdirect-entry%2Fworkers`);
+        await recruiterBPage.loginViaUi(RECRUITER_B.email);
+
+        for (const [roleLabel, actorPage] of [
+          ["PM_A", pmAPage],
+          ["RECRUITER_B", recruiterBPage],
+        ]) {
+          actorPage.clearNetworkRequests();
+          await actorPage.goto(`${nextServer.baseUrl}/direct-entry/workers`);
+          await actorPage.waitForSelector('[data-testid="workers-page-tab-workers"]');
+          await actorPage.waitForSelector('[data-testid="workers-page-tab-profiles"]');
+          const tab3Count = await actorPage.evaluate(
+            () => document.querySelectorAll('[data-testid="workers-page-tab-review-holds"]').length,
+          );
+          assert.equal(tab3Count, 0, `${roleLabel}: Tab 3 (Đối chiếu & chuyển dự án) must be HIDDEN`);
+
+          await actorPage.goto(`${nextServer.baseUrl}/direct-entry/workers?tab=review-holds`);
+          await actorPage.waitForSelector('[data-testid="workers-page-tab-workers"]');
+          const panel3Count = await actorPage.evaluate(
+            () => document.querySelectorAll('[data-testid="worker-review-holds-panel"]').length,
+          );
+          assert.equal(panel3Count, 0, `${roleLabel}: review-holds panel must NOT render on ?tab=review-holds`);
+          const holdReqs = actorPage
+            .getNetworkRequests()
+            .filter((r) => r.url.includes("/review-holds"));
+          assert.deepEqual(holdReqs, [], `${roleLabel}: expected 0 /review-holds requests (no 403), got ${JSON.stringify(holdReqs)}`);
+        }
+      } finally {
+        await recruiterBPage.close();
+      }
+
+      return `OPS_ADMIN 3 tabs (badge=${expectedOpenCount}, deep-link+F5+Back/Forward=OK); PM_A & RECRUITER_B Tab 3 hidden + 0 /review-holds reqs`;
+    }, { pageForFailureSnap: adminPage });
+
+    await recordCase("REQ2-WORKERS-2ROW-FILTERS-RESPONSIVE", "2-row desktop filters (getBoundingClientRect), Xóa bộ lọc vs Xóa tìm kiếm, 0px overflow on Desktop & Mobile across all 3 tabs", async () => {
+      await adminPage.goto(`${nextServer.baseUrl}/direct-entry/workers?scope=all`);
+      await adminPage.waitForText("Tổng số NLĐ:", '[data-testid="worker-filter-summary"]');
+      await adminPage.waitForSelector('[data-testid="worker-filter-labor-type"]');
+      await adminPage.waitForSelector('[data-testid="worker-clear-filters"]');
+      await adminPage.waitForSelector('[data-testid="worker-quick-offboarding-start"]');
+
+      const geom = await adminPage.evaluate(() => {
+        const searchInput = document.querySelector('input[type="search"]');
+        const clearSearchBtn = [...document.querySelectorAll("button")].find(
+          (b) => (b.textContent ?? "").trim() === "Xóa tìm kiếm",
+        );
+        const statusSel = searchInput?.closest(".grid")?.querySelectorAll("select")?.[0] ?? null;
+        const providerSel = document.querySelector('[data-testid="worker-filter-provider-type"]');
+        const dateFrom = document.querySelector('[data-testid="worker-filter-date-from"]');
+        const dateTo = document.querySelector('[data-testid="worker-filter-date-to"]');
+        const projectInput = document.querySelector('input[placeholder="Gõ tên hoặc mã dự án"]');
+        const recruiterInput = document.querySelector('input[placeholder="Gõ tên, mã hoặc login người tuyển"]');
+        const laborSel = document.querySelector('[data-testid="worker-filter-labor-type"]');
+        const confirmSel = document.querySelector('[data-testid="worker-filter-intake-confirmation"]');
+        const clearFiltersBtn = document.querySelector('[data-testid="worker-clear-filters"]');
+        const quickOffBtn = document.querySelector('[data-testid="worker-quick-offboarding-start"]');
+        const summaryEl = document.querySelector('[data-testid="worker-filter-summary"]');
+
+        const r = (el) => {
+          if (!el) return null;
+          const b = el.getBoundingClientRect();
+          return { top: b.top, bottom: b.bottom, left: b.left, right: b.right, height: b.height, width: b.width };
+        };
+        return {
+          searchInput: r(searchInput),
+          clearSearchBtn: r(clearSearchBtn),
+          statusSel: r(statusSel),
+          providerSel: r(providerSel),
+          dateFrom: r(dateFrom),
+          dateTo: r(dateTo),
+          projectInput: r(projectInput),
+          recruiterInput: r(recruiterInput),
+          laborSel: r(laborSel),
+          confirmSel: r(confirmSel),
+          clearFiltersBtn: r(clearFiltersBtn),
+          quickOffBtn: r(quickOffBtn),
+          summaryEl: r(summaryEl),
+        };
+      });
+
+      for (const [k, v] of Object.entries(geom)) {
+        assert.ok(v && v.width > 0 && v.height > 0, `Missing geometry for ${k}`);
+      }
+      const row1 = [geom.searchInput, geom.clearSearchBtn, geom.statusSel, geom.providerSel, geom.dateFrom, geom.dateTo];
+      const row1MinTop = Math.min(...row1.map((x) => x.top));
+      const row1MaxTop = Math.max(...row1.map((x) => x.top));
+      const row1MaxBottom = Math.max(...row1.map((x) => x.bottom));
+      assert.ok(row1MaxTop - row1MinTop <= 6, `Row 1 controls must align on 1 row, diff=${row1MaxTop - row1MinTop}`);
+      assert.ok(geom.clearSearchBtn.left >= geom.searchInput.right - 1, "Xóa tìm kiếm must sit right of search input");
+
+      const row2 = [geom.projectInput, geom.recruiterInput, geom.laborSel, geom.confirmSel];
+      const row2MinTop = Math.min(...row2.map((x) => x.top));
+      const row2MaxTop = Math.max(...row2.map((x) => x.top));
+      assert.ok(row2MinTop >= row1MaxBottom - 1, `Row 2 must sit below Row 1 (${row2MinTop} < ${row1MaxBottom})`);
+      assert.ok(row2MaxTop - row2MinTop <= 6, `Row 2 controls must align on 1 row, diff=${row2MaxTop - row2MinTop}`);
+
+      assert.ok(
+        geom.clearFiltersBtn.right <= geom.quickOffBtn.left + 1,
+        "Xóa bộ lọc must sit immediately left of Cho nghỉ nhanh",
+      );
+      assert.ok(
+        Math.abs(geom.clearFiltersBtn.top - geom.quickOffBtn.top) <= 6,
+        "Xóa bộ lọc & Cho nghỉ nhanh must align on the same horizontal row",
+      );
+      assert.ok(
+        geom.clearFiltersBtn.bottom >= geom.summaryEl.top && geom.clearFiltersBtn.top <= geom.summaryEl.bottom,
+        "Xóa bộ lọc & Cho nghỉ nhanh must share the same horizontal row as Tổng số NLĐ",
+      );
+
+      // Distinct effect: Xóa tìm kiếm vs Xóa bộ lọc
+      await adminPage.fill('input[type="search"]', "LeadingZero");
+      await adminPage.selectOption('[data-testid="worker-filter-provider-type"]', "hrp");
+      await adminPage.clickButtonByText("Xóa tìm kiếm");
+      const afterClearSearch = await adminPage.evaluate(() => ({
+        search: document.querySelector('input[type="search"]')?.value ?? "",
+        provider: document.querySelector('[data-testid="worker-filter-provider-type"]')?.value ?? "",
+      }));
+      assert.equal(afterClearSearch.search, "", "Xóa tìm kiếm must clear search input");
+      assert.equal(afterClearSearch.provider, "hrp", "Xóa tìm kiếm must NOT clear Nguồn tuyển filter");
+
+      await adminPage.fill('input[type="search"]', "LeadingZero");
+      await adminPage.click('[data-testid="worker-clear-filters"]');
+      const afterClearAll = await adminPage.evaluate(() => ({
+        search: document.querySelector('input[type="search"]')?.value ?? "",
+        provider: document.querySelector('[data-testid="worker-filter-provider-type"]')?.value ?? "",
+      }));
+      assert.equal(afterClearAll.search, "", "Xóa bộ lọc must clear search input");
+      assert.equal(afterClearAll.provider, "", "Xóa bộ lọc must clear Nguồn tuyển filter");
+
+      // Desktop 1440x900 0px overflow across all 3 tabs + screenshots
+      desktopLayouts.push(await adminPage.measureOverflow("desktop:/direct-entry/workers-tab1-2row"));
+      await snap(adminPage, "17-desktop-workers-2row-filters.png");
+
+      await adminPage.click('[data-testid="workers-page-tab-profiles"]');
+      await adminPage.waitForSelector('[data-testid="root-profile-search-panel"]');
+      desktopLayouts.push(await adminPage.measureOverflow("desktop:/direct-entry/workers-tab2-profiles"));
+      await snap(adminPage, "18-desktop-workers-profiles-tab.png");
+
+      await adminPage.click('[data-testid="workers-page-tab-review-holds"]');
+      await adminPage.waitForSelector('[data-testid="worker-review-holds-panel"]');
+      desktopLayouts.push(await adminPage.measureOverflow("desktop:/direct-entry/workers-tab3-holds"));
+
+      // Mobile 390x844 0px overflow across all 3 tabs
+      const mobileWorkersPage = await browser.newPage({ width: 390, height: 844, mobile: true });
+      try {
+        await mobileWorkersPage.goto(`${nextServer.baseUrl}/login?next=${encodeURIComponent("/direct-entry/workers?scope=all")}`);
+        await mobileWorkersPage.loginViaUi(OPS_ADMIN.email);
+        await mobileWorkersPage.waitForText("Tổng số NLĐ:", '[data-testid="worker-filter-summary"]');
+        mobileLayouts.push(await mobileWorkersPage.measureOverflow("mobile:/direct-entry/workers-tab1"));
+        await snap(mobileWorkersPage, "19-mobile-390x844-workers-tabs.png");
+
+        await mobileWorkersPage.click('[data-testid="workers-page-tab-profiles"]');
+        await mobileWorkersPage.waitForSelector('[data-testid="root-profile-search-panel"]');
+        mobileLayouts.push(await mobileWorkersPage.measureOverflow("mobile:/direct-entry/workers-tab2"));
+
+        await mobileWorkersPage.click('[data-testid="workers-page-tab-review-holds"]');
+        await mobileWorkersPage.waitForSelector('[data-testid="worker-review-holds-panel"]');
+        mobileLayouts.push(await mobileWorkersPage.measureOverflow("mobile:/direct-entry/workers-tab3"));
+      } finally {
+        await mobileWorkersPage.close();
+      }
+
+      return "2-row desktop filter rects=OK, Xóa tìm kiếm vs Xóa bộ lọc=OK, 0px overflow Desktop+Mobile across 3 tabs";
+    }, { pageForFailureSnap: adminPage });
+
+    await recordCase("REQ3-LEGACY-GRID-19COLS-PROXY-CTV-CCCD", "Legacy Grid 19 cols + separate CTV col, HRP-first gating, A->B+X proxy (Grid + Quick Edit + Sửa bản nháp), reload-failure notice, missing-CCCD draft, TSV paste, nav, Mobile 0px", async () => {
+      async function clickSubmissionButtonByRef(page, submissionId, buttonText) {
+        const ref = submissionId.slice(0, 8);
+        await page.waitFor(
+          ({ refCode, txt }) => {
+            const cards = [...document.querySelectorAll('[aria-label="Danh sách đợt nhập liệu"] li')];
+            const card = cards.find((li) => (li.textContent ?? "").includes(`Mã ${refCode}`));
+            if (!card) return false;
+            const btn = [...card.querySelectorAll("button")].find(
+              (b) => (b.textContent ?? "").trim() === txt || (b.textContent ?? "").includes(txt),
+            );
+            return Boolean(btn && !btn.disabled);
+          },
+          { refCode: ref, txt: buttonText },
+          { timeoutMs: 8000, label: `enabled button "${buttonText}" on submission Mã ${ref}` },
+        );
+        const ok = await page.evaluate(({ refCode, txt }) => {
+          const cards = [...document.querySelectorAll('[aria-label="Danh sách đợt nhập liệu"] li')];
+          const card = cards.find((li) => (li.textContent ?? "").includes(`Mã ${refCode}`));
+          if (!card) return false;
+          const btn = [...card.querySelectorAll("button")].find(
+            (b) => (b.textContent ?? "").trim() === txt || (b.textContent ?? "").includes(txt),
+          );
+          if (!btn || btn.disabled) return false;
+          btn.scrollIntoView({ block: "center", inline: "nearest" });
+          btn.click();
+          return true;
+        }, { refCode: ref, txt: buttonText });
+        assert.equal(ok, true, `Button "${buttonText}" not found/enabled on submission Mã ${ref}`);
+      }
+
+      async function waitForSubmissionCardById(page, submissionId) {
+        const ref = submissionId.slice(0, 8);
+        await page.waitForText(`Mã ${ref}`, '[aria-label="Danh sách đợt nhập liệu"]');
+      }
+
+      async function waitForSubmissionStateInDb(submissionId, targetState) {
+        for (let i = 0; i < 60; i += 1) {
+          const { rows: [subNow] } = await pool.query(
+            "select state from public.direct_entry_submissions where submission_id = $1::uuid",
+            [submissionId],
+          );
+          if (subNow?.state === targetState) return;
+          await sleep(100);
+        }
+        const { rows: [subEnd] } = await pool.query(
+          "select state from public.direct_entry_submissions where submission_id = $1::uuid",
+          [submissionId],
+        );
+        assert.equal(subEnd?.state, targetState, `Submission ${submissionId} did not reach ${targetState}`);
+      }
+
+      async function scrollGridToCell(page, row1Based, col1Based) {
+        const found = await page.evaluate(async ({ rIdx, cIdx }) => {
+          const grid = document.querySelector('[data-testid="spreadsheet-grid"] [role="grid"]');
+          if (!grid) return false;
+          const cellSel = `[role="row"][aria-rowindex="${rIdx + 1}"] [role="gridcell"][aria-colindex="${cIdx}"]`;
+          const maxScroll = Math.max(0, grid.scrollWidth - grid.clientWidth);
+          if (!grid.querySelector(cellSel)) {
+            const step = Math.max(200, Math.floor(grid.clientWidth * 0.5));
+            for (let x = 0; x <= maxScroll + step; x += step) {
+              grid.scrollLeft = Math.min(maxScroll, x);
+              await new Promise((r) => setTimeout(r, 40));
+              if (grid.querySelector(cellSel)) break;
+              if (grid.scrollLeft >= maxScroll) break;
+            }
+          }
+          const cell = grid.querySelector(cellSel);
+          if (!cell) return false;
+          cell.scrollIntoView({ block: "center", inline: "center" });
+          return true;
+        }, { rIdx: row1Based, cIdx: col1Based });
+        assert.equal(found, true, `Could not scroll to grid cell r=${row1Based}, c=${col1Based}`);
+      }
+
+      async function readGridCellText(page, row1Based, col1Based) {
+        await scrollGridToCell(page, row1Based, col1Based);
+        return page.evaluate(({ rIdx, cIdx }) => {
+          const grid = document.querySelector('[data-testid="spreadsheet-grid"] [role="grid"]');
+          const cell = grid?.querySelector(`[role="row"][aria-rowindex="${rIdx + 1}"] [role="gridcell"][aria-colindex="${cIdx}"]`);
+          return cell ? (cell.textContent ?? "").trim() : null;
+        }, { rIdx: row1Based, cIdx: col1Based });
+      }
+
+      async function openGridCellEditor(page, row1Based, col1Based) {
+        await scrollGridToCell(page, row1Based, col1Based);
+        await sleep(40);
+        const sel = `[data-testid="spreadsheet-grid"] [role="row"][aria-rowindex="${row1Based + 1}"] [role="gridcell"][aria-colindex="${col1Based}"]`;
+        await page.dblClick(sel);
+      }
+
+      async function pickCatalogOptionInGrid(page, row1Based, col1Based, optionTextSubstring) {
+        await openGridCellEditor(page, row1Based, col1Based);
+        await page.waitForSelector('[data-testid="catalog-search-popup"] button');
+        const clicked = await page.evaluate((sub) => {
+          const btns = [...document.querySelectorAll('[data-testid="catalog-search-popup"] button')];
+          const target = btns.find((b) => (b.textContent ?? "").includes(sub));
+          if (!target) return false;
+          target.click();
+          return true;
+        }, optionTextSubstring);
+        assert.equal(clicked, true, `Catalog option "${optionTextSubstring}" not found in col ${col1Based}`);
+      }
+
+      async function pickSelectOptionInGrid(page, row1Based, col1Based, ariaLabel, value) {
+        await openGridCellEditor(page, row1Based, col1Based);
+        await page.selectOption(`select[aria-label="${ariaLabel}"]`, value);
+      }
+
+      async function fillTextCellInGrid(page, row1Based, col1Based, value) {
+        await openGridCellEditor(page, row1Based, col1Based);
+        const inputSel = `[data-testid="spreadsheet-grid"] [role="row"][aria-rowindex="${row1Based + 1}"] [role="gridcell"][aria-colindex="${col1Based}"] input`;
+        await page.fill(inputSel, value);
+        await page.pressEnter();
+      }
+
+      async function fillDateCellInGrid(page, row1Based, col1Based, isoDate) {
+        await openGridCellEditor(page, row1Based, col1Based);
+        await page.fillDdmm("first_work_date", isoDate);
+      }
+
+      // 1) PM_A opens /direct-entry -> switch to legacy workspace & grid mode
+      await pmAPage.goto(`${nextServer.baseUrl}/direct-entry`);
+      await pmAPage.waitForSelector('[data-testid="workspace-mode-legacy"]');
+      await pmAPage.click('[data-testid="workspace-mode-legacy"]');
+      await pmAPage.waitForSelector('[data-testid="input-mode-grid"]');
+      await pmAPage.click('[data-testid="input-mode-grid"]');
+      await pmAPage.waitForSelector('[data-testid="spreadsheet-grid"] [role="grid"]');
+
+      // Collect all 19 headers across horizontal scroll
+      const scrollAndHeaders = await pmAPage.evaluate(async () => {
+        const grid = document.querySelector('[data-testid="spreadsheet-grid"] [role="grid"]');
+        if (!grid) return null;
+        const collected = new Map();
+        const collectVisible = () => {
+          for (const el of grid.querySelectorAll('[role="columnheader"]')) {
+            const idx = Number(el.getAttribute("aria-colindex"));
+            if (!Number.isFinite(idx)) continue;
+            const text = (el.textContent ?? "").replace(/\s*\(bắt buộc\)/g, "").replace(/\s+/g, " ").trim();
+            collected.set(idx, text);
+          }
+        };
+        const maxScroll = Math.max(0, grid.scrollWidth - grid.clientWidth);
+        grid.scrollLeft = 0;
+        await new Promise((r) => setTimeout(r, 60));
+        collectVisible();
+        const step = Math.max(250, Math.floor(grid.clientWidth * 0.6));
+        for (let x = step; x <= maxScroll + step; x += step) {
+          grid.scrollLeft = Math.min(maxScroll, x);
+          await new Promise((r) => setTimeout(r, 60));
+          collectVisible();
+          if (grid.scrollLeft >= maxScroll) break;
+        }
+        const finalScrollLeft = grid.scrollLeft;
+        grid.scrollLeft = 0;
+        await new Promise((r) => setTimeout(r, 60));
+        return {
+          maxScroll,
+          finalScrollLeft,
+          headers: [...collected.entries()].sort((a, b) => a[0] - b[0]).map(([, v]) => v),
+        };
+      });
+      assert.ok(scrollAndHeaders && scrollAndHeaders.maxScroll > 0 && scrollAndHeaders.finalScrollLeft > 0, "Grid must scroll horizontally across 19 columns");
+      assert.deepEqual(scrollAndHeaders.headers, [
+        "STT",
+        "Dự án *",
+        "Nguồn *",
+        "Người tuyển / Vendor *",
+        "CTV",
+        "Loại hình LĐ *",
+        "Ngày bắt đầu làm việc *",
+        "CCCD *",
+        "Họ và tên *",
+        "Số điện thoại",
+        "Giới tính",
+        "Ngày sinh",
+        "Ngày cấp",
+        "Địa chỉ",
+        "Trạng thái làm việc",
+        "STK",
+        "Tên ngân hàng",
+        "Tên chủ tài khoản",
+        "Ghi chú",
+      ]);
+
+      // 2) Verify HRP-before-CTV gating & source-switch clearing in Grid
+      await pickSelectOptionInGrid(pmAPage, 1, 3, "Nguồn", "ctv");
+      // Without HRP recruiter selected, CTV cell (col 5) must NOT open an editor
+      await openGridCellEditor(pmAPage, 1, 5);
+      await sleep(80);
+      const ctvPopupWithoutHrp = await pmAPage.evaluate(() =>
+        Boolean(document.querySelector('[data-testid="catalog-search-popup"]') || document.querySelector('input[aria-label="CTV"]')),
+      );
+      assert.equal(ctvPopupWithoutHrp, false, "CTV cell must NOT be editable without HRP recruiter selected");
+
+      // Pick HRP B -> now CTV cell becomes editable -> pick CTV_E2E_01
+      await pickCatalogOptionInGrid(pmAPage, 1, 4, "Recruiter Tuyển B");
+      assert.ok((await readGridCellText(pmAPage, 1, 4)).includes("Recruiter Tuyển B"));
+      await pickCatalogOptionInGrid(pmAPage, 1, 5, CTV_01_NAME);
+      assert.ok((await readGridCellText(pmAPage, 1, 5)).includes(CTV_01_NAME));
+
+      // Switch CTV -> Vendor -> must clear BOTH Người tuyển / Vendor (col 4) and CTV (col 5)
+      await pickSelectOptionInGrid(pmAPage, 1, 3, "Nguồn", "vendor");
+      assert.equal(await readGridCellText(pmAPage, 1, 4), "", "Switching CTV -> Vendor must clear Người tuyển / Vendor");
+      assert.equal(await readGridCellText(pmAPage, 1, 5), "", "Switching CTV -> Vendor must clear CTV");
+      await pickCatalogOptionInGrid(pmAPage, 1, 4, "Vendor P6 RPT");
+      assert.ok((await readGridCellText(pmAPage, 1, 4)).includes("Vendor P6 RPT"));
+
+      // Switch Vendor -> HRP -> must clear Người tuyển / Vendor
+      await pickSelectOptionInGrid(pmAPage, 1, 3, "Nguồn", "hrp");
+      assert.equal(await readGridCellText(pmAPage, 1, 4), "", "Switching Vendor -> HRP must clear Người tuyển / Vendor");
+
+      // 3) Save 3 draft rows: HRP (row 1), Vendor (row 2), and Proxy Entry #1 CTV A->B+X (row 3)
+      const gridHrpCccd = "001811000001";
+      const gridVndCccd = "001811000002";
+      const gridProxyCtvCccd = "001811000003";
+
+      // Row 1: HRP (PM_A own recruiter)
+      await pickCatalogOptionInGrid(pmAPage, 1, 2, "Dự Án P6 A");
+      await pickSelectOptionInGrid(pmAPage, 1, 3, "Nguồn", "hrp");
+      await pickCatalogOptionInGrid(pmAPage, 1, 4, "Recruiter PM A");
+      await pickSelectOptionInGrid(pmAPage, 1, 6, "Loại hình LĐ", "TEMPORARY");
+      await fillDateCellInGrid(pmAPage, 1, 7, TODAY_VN);
+      await fillTextCellInGrid(pmAPage, 1, 8, gridHrpCccd);
+      await fillTextCellInGrid(pmAPage, 1, 9, "Grid Nguồn HRP E2E");
+
+      // Row 2: Vendor
+      await pickCatalogOptionInGrid(pmAPage, 2, 2, "Dự Án P6 A");
+      await pickSelectOptionInGrid(pmAPage, 2, 3, "Nguồn", "vendor");
+      await pickCatalogOptionInGrid(pmAPage, 2, 4, "Vendor P6 RPT");
+      await pickSelectOptionInGrid(pmAPage, 2, 6, "Loại hình LĐ", "TEMPORARY");
+      await fillDateCellInGrid(pmAPage, 2, 7, TODAY_VN);
+      await fillTextCellInGrid(pmAPage, 2, 8, gridVndCccd);
+      await fillTextCellInGrid(pmAPage, 2, 9, "Grid Nguồn Vendor E2E");
+
+      // Row 3: Proxy Entry Test #1 (Actor PM_A picks HRP REC_B + CTV_E2E_01!)
+      await pickCatalogOptionInGrid(pmAPage, 3, 2, "Dự Án P6 A");
+      await pickSelectOptionInGrid(pmAPage, 3, 3, "Nguồn", "ctv");
+      await pickCatalogOptionInGrid(pmAPage, 3, 4, "Recruiter Tuyển B");
+      await pickCatalogOptionInGrid(pmAPage, 3, 5, CTV_01_NAME);
+      await pickSelectOptionInGrid(pmAPage, 3, 6, "Loại hình LĐ", "TEMPORARY");
+      await fillDateCellInGrid(pmAPage, 3, 7, TODAY_VN);
+      await fillTextCellInGrid(pmAPage, 3, 8, gridProxyCtvCccd);
+      await fillTextCellInGrid(pmAPage, 3, 9, "Grid Proxy B CTV X E2E");
+
+      await snap(pmAPage, "20-desktop-legacy-grid-19cols.png");
+
+      await pmAPage.click('[data-testid="spreadsheet-save"]');
+      await pmAPage.waitForText("Đã lưu", '[data-testid="spreadsheet-save-message"]');
+
+      const { rows: savedGridRows } = await pool.query(
+        `select e.submission_id::text, e.provider_type, e.recruiter_id::text, e.collaborator_id,
+                e.worker_details->'national_id'->>'value' as cccd,
+                s.state as submission_state
+           from public.direct_entries e
+           join public.direct_entry_submissions s on s.submission_id = e.submission_id
+          where e.worker_details->'national_id'->>'value' = any($1::text[])
+            and e.voided_at is null`,
+        [[gridHrpCccd, gridVndCccd, gridProxyCtvCccd]],
+      );
+      assert.equal(savedGridRows.length, 3, `Expected 3 saved grid rows in DB, got ${savedGridRows.length}`);
+      const byCccd = Object.fromEntries(savedGridRows.map((r) => [r.cccd, r]));
+      assert.equal(byCccd[gridHrpCccd].provider_type, "hrp");
+      assert.equal(byCccd[gridHrpCccd].recruiter_id, REC_PM_A);
+      assert.equal(byCccd[gridHrpCccd].collaborator_id, null);
+      assert.equal(byCccd[gridVndCccd].provider_type, "vendor");
+      assert.equal(byCccd[gridVndCccd].recruiter_id, REC_RPT_VND);
+      assert.equal(byCccd[gridVndCccd].collaborator_id, null);
+      assert.equal(byCccd[gridProxyCtvCccd].provider_type, "hrp");
+      assert.equal(byCccd[gridProxyCtvCccd].recruiter_id, REC_B);
+      assert.equal(byCccd[gridProxyCtvCccd].collaborator_id, CTV_01_ID);
+      assert.equal(byCccd[gridProxyCtvCccd].submission_state, "DRAFT");
+
+      const gridSubId = byCccd[gridProxyCtvCccd].submission_id;
+      await waitForSubmissionCardById(pmAPage, gridSubId);
+
+      // Reopen draft in Grid verifying CTV + B + X, then Submit -> PG18 SUBMITTED
+      await clickSubmissionButtonByRef(pmAPage, gridSubId, "Sửa");
+      await pmAPage.waitForText("Grid Proxy B CTV X E2E", '[data-testid="spreadsheet-grid"]');
+      let proxyRowIdx = -1;
+      for (const candidateRow of [1, 2, 3]) {
+        if ((await readGridCellText(pmAPage, candidateRow, 9)) === "Grid Proxy B CTV X E2E") {
+          proxyRowIdx = candidateRow;
+          break;
+        }
+      }
+      assert.ok(proxyRowIdx >= 1, "Could not locate reopened Grid Proxy B CTV X E2E row");
+      assert.equal(await readGridCellText(pmAPage, proxyRowIdx, 3), "CTV");
+      assert.ok((await readGridCellText(pmAPage, proxyRowIdx, 4)).includes("Recruiter Tuyển B"));
+      assert.ok((await readGridCellText(pmAPage, proxyRowIdx, 5)).includes(CTV_01_NAME));
+
+      await clickSubmissionButtonByRef(pmAPage, gridSubId, "Gửi duyệt");
+      await waitForSubmissionStateInDb(gridSubId, "SUBMITTED");
+      const { rows: [gridProxySubmitted] } = await pool.query(
+        `select e.recruiter_id::text, e.collaborator_id, s.state as submission_state
+           from public.direct_entries e
+           join public.direct_entry_submissions s on s.submission_id = e.submission_id
+          where e.worker_details->'national_id'->>'value' = $1 and e.voided_at is null`,
+        [gridProxyCtvCccd],
+      );
+      assert.equal(gridProxySubmitted.recruiter_id, REC_B);
+      assert.equal(gridProxySubmitted.collaborator_id, CTV_01_ID);
+      assert.equal(gridProxySubmitted.submission_state, "SUBMITTED");
+
+      // 4) Proxy Entry Test #2 ("Thêm nhanh NLĐ" -> Save Draft -> "Sửa nhanh" / "Sửa bản nháp" -> Update & Submit)
+      const quickProxyCccd = "001811000004";
+      await pmAPage.click('[data-testid="quick-add-row"]');
+      await pmAPage.waitForSelector('[data-testid="quick-edit-drawer"]');
+
+      // Verify CTV dropdown disabled until HRP is chosen + source switches clear incompatible values
+      assert.equal(
+        await pmAPage.evaluate(() => Boolean(document.querySelector('[data-testid="quick-edit-collaborator"]')?.disabled)),
+        true,
+        "quick-edit-collaborator must start disabled",
+      );
+      await pmAPage.selectOption('[data-testid="quick-edit-provider"]', "hrp");
+      await pmAPage.selectOption('[data-testid="quick-edit-recruiter"]', REC_PM_A);
+      assert.equal(
+        await pmAPage.evaluate(() => Boolean(document.querySelector('[data-testid="quick-edit-collaborator"]')?.disabled)),
+        true,
+        "quick-edit-collaborator must remain disabled for HRP source",
+      );
+      await pmAPage.selectOption('[data-testid="quick-edit-provider"]', "vendor");
+      assert.equal(
+        await pmAPage.evaluate(() => document.querySelector('[data-testid="quick-edit-recruiter"]')?.value),
+        "",
+        "Quick Edit: switching HRP -> Vendor must clear recruiter",
+      );
+      await pmAPage.selectOption('[data-testid="quick-edit-recruiter"]', REC_RPT_VND);
+      await pmAPage.selectOption('[data-testid="quick-edit-provider"]', "ctv");
+      assert.equal(
+        await pmAPage.evaluate(() => document.querySelector('[data-testid="quick-edit-recruiter"]')?.value),
+        "",
+        "Quick Edit: switching Vendor -> CTV must clear recruiter",
+      );
+      assert.equal(
+        await pmAPage.evaluate(() => Boolean(document.querySelector('[data-testid="quick-edit-collaborator"]')?.disabled)),
+        true,
+        "Quick Edit: CTV dropdown must remain disabled until HRP recruiter is chosen",
+      );
+
+      // Select HRP B (REC_B) + CTV X (CTV_E2E_01) + fill remaining fields
+      await pmAPage.selectOption('[data-testid="quick-edit-recruiter"]', REC_B);
+      assert.equal(
+        await pmAPage.evaluate(() => Boolean(document.querySelector('[data-testid="quick-edit-collaborator"]')?.disabled)),
+        false,
+        "Quick Edit: CTV dropdown must unlock once HRP recruiter is chosen",
+      );
+      await pmAPage.selectOption('[data-testid="quick-edit-collaborator"]', CTV_01_ID);
+      await pmAPage.selectOption('[data-testid="quick-edit-drawer"] select[aria-label="Dự án"]', PRJ_A);
+      await pmAPage.fillDdmm("Ngày bắt đầu làm việc", TODAY_VN);
+      await pmAPage.fill('[data-testid="quick-edit-national-id"]', quickProxyCccd);
+
+      // Fill Họ và tên and Loại hình LĐ inside quick-edit-drawer
+      await pmAPage.evaluate((nameVal) => {
+        const drawer = document.querySelector('[data-testid="quick-edit-drawer"]');
+        const labelSpan = [...(drawer?.querySelectorAll("label") ?? [])].find((l) => (l.textContent ?? "").includes("Họ và tên"));
+        const inp = labelSpan?.querySelector("input");
+        if (!inp) throw new Error("Quick edit display_name input not found");
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+        setter?.call(inp, nameVal);
+        inp.dispatchEvent(new Event("input", { bubbles: true }));
+        inp.dispatchEvent(new Event("change", { bubbles: true }));
+      }, "Quick Proxy B CTV X E2E");
+      await pmAPage.evaluate((ltVal) => {
+        const drawer = document.querySelector('[data-testid="quick-edit-drawer"]');
+        const labelSpan = [...(drawer?.querySelectorAll("label") ?? [])].find((l) => (l.textContent ?? "").includes("Loại hình LĐ"));
+        const sel = labelSpan?.querySelector("select");
+        if (!sel) throw new Error("Quick edit labor_type select not found");
+        const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")?.set;
+        setter?.call(sel, ltVal);
+        sel.dispatchEvent(new Event("change", { bubbles: true }));
+      }, "TEMPORARY");
+
+      await snap(pmAPage, "21-desktop-quick-edit-ctv-proxy.png");
+
+      await pmAPage.click('[data-testid="quick-edit-save"]');
+      await pmAPage.waitFor(
+        () => !document.querySelector('[data-testid="quick-edit-drawer"]'),
+        undefined,
+        { label: "quick-edit-drawer closes after save" },
+      );
+
+      const { rows: [quickDraftRow] } = await pool.query(
+        `select e.submission_id::text, e.entry_id::text, e.recruiter_id::text, e.collaborator_id, s.state as submission_state
+           from public.direct_entries e
+           join public.direct_entry_submissions s on s.submission_id = e.submission_id
+          where e.worker_details->'national_id'->>'value' = $1 and e.voided_at is null`,
+        [quickProxyCccd],
+      );
+      assert.ok(quickDraftRow, "Quick Edit save must persist draft row in PG18");
+      assert.equal(quickDraftRow.recruiter_id, REC_B);
+      assert.equal(quickDraftRow.collaborator_id, CTV_01_ID);
+      assert.equal(quickDraftRow.submission_state, "DRAFT");
+
+      // Draft list updates immediately -> click "Sửa" on that submission card to load persisted draft into Grid & select it
+      await waitForSubmissionCardById(pmAPage, quickDraftRow.submission_id);
+      await clickSubmissionButtonByRef(pmAPage, quickDraftRow.submission_id, "Sửa");
+      await pmAPage.waitForText("Quick Proxy B CTV X E2E", '[data-testid="spreadsheet-grid"]');
+
+      // Reopen draft in "Sửa bản nháp" drawer via "Sửa nhanh" -> verify CTV + B + X -> update & save -> submit
+      await pmAPage.waitFor(
+        () => !document.querySelector('[data-testid="contextual-quick-edit"]')?.disabled,
+        undefined,
+        { label: "contextual-quick-edit enabled on saved persisted row" },
+      );
+      await pmAPage.click('[data-testid="contextual-quick-edit"]');
+      await pmAPage.waitForSelector('[data-testid="persisted-provider"]');
+      const persistedState = await pmAPage.evaluate(() => ({
+        provider: document.querySelector('[data-testid="persisted-provider"]')?.value ?? "",
+        recruiter: document.querySelector('[data-testid="persisted-recruiter"]')?.value ?? "",
+        collaborator: document.querySelector('[data-testid="persisted-collaborator"]')?.value ?? "",
+      }));
+      assert.equal(persistedState.provider, "ctv", "Sửa bản nháp must restore CTV source");
+      assert.equal(persistedState.recruiter, REC_B, "Sửa bản nháp must restore HRP B");
+      assert.equal(persistedState.collaborator, CTV_01_ID, "Sửa bản nháp must restore CTV X");
+
+      await pmAPage.fill('input[aria-label="Họ tên người lao động"]', "Quick Proxy B CTV X Updated");
+      await pmAPage.clickButtonByText("Lưu nháp", '[role="dialog"]');
+      for (let i = 0; i < 40; i += 1) {
+        const { rows: [rNow] } = await pool.query(
+          "select worker_details->>'display_name' as name from public.direct_entries where entry_id = $1::uuid",
+          [quickDraftRow.entry_id],
+        );
+        if (rNow?.name === "Quick Proxy B CTV X Updated") break;
+        await sleep(100);
+      }
+      const { rows: [afterQuickEditPatch] } = await pool.query(
+        "select worker_details->>'display_name' as name, recruiter_id::text, collaborator_id from public.direct_entries where entry_id = $1::uuid",
+        [quickDraftRow.entry_id],
+      );
+      assert.equal(afterQuickEditPatch.name, "Quick Proxy B CTV X Updated");
+      assert.equal(afterQuickEditPatch.recruiter_id, REC_B);
+      assert.equal(afterQuickEditPatch.collaborator_id, CTV_01_ID);
+
+      // 5) Reload-Failure Notice Test: update same persisted draft while GET /api/direct-entry/submissions returns 500
+      await browser.withExpectedErrors(async () => {
+        await pmAPage.fill('input[aria-label="Họ tên người lao động"]', "Quick Proxy Reload Failure Check");
+        await pmAPage.setInterceptor(
+          [{ urlPattern: "*/api/direct-entry/submissions*", requestStage: "Request" }],
+          async (params) => {
+            if ((params.request?.method ?? "GET") === "GET") {
+              await pmAPage.send("Fetch.fulfillRequest", {
+                requestId: params.requestId,
+                responseCode: 500,
+                responseHeaders: [{ name: "content-type", value: "application/json" }],
+                body: Buffer.from(JSON.stringify({ ok: false, error: "SIMULATED_SUBMISSIONS_RELOAD_500" })).toString("base64"),
+              });
+              return;
+            }
+            await pmAPage.send("Fetch.continueRequest", { requestId: params.requestId }).catch(() => {});
+          },
+        );
+        try {
+          await pmAPage.clickButtonByText("Lưu nháp", '[role="dialog"]');
+          await pmAPage.waitForText(
+            "Đã cập nhật bản nháp, nhưng không tải lại được danh sách. Hãy làm mới trang để đồng bộ.",
+            "main",
+          );
+        } finally {
+          await pmAPage.setInterceptor(null, null);
+        }
+      });
+      const { rows: [afterReloadFailPatch] } = await pool.query(
+        "select worker_details->>'display_name' as name from public.direct_entries where entry_id = $1::uuid",
+        [quickDraftRow.entry_id],
+      );
+      assert.equal(
+        afterReloadFailPatch.name,
+        "Quick Proxy Reload Failure Check",
+        "PATCH must commit in PG18 even when submissions reload returns 500",
+      );
+
+      // Close drawer, submit the Quick Edit proxy draft, and verify PG18 SUBMITTED
+      await pmAPage.clickButtonByText("Quay lại danh sách", '[role="dialog"]');
+      await pmAPage.waitFor(
+        () => !document.querySelector('[data-testid="persisted-provider"]'),
+        undefined,
+        { label: "Sửa bản nháp drawer closed" },
+      );
+      await clickSubmissionButtonByRef(pmAPage, quickDraftRow.submission_id, "Gửi duyệt");
+      await waitForSubmissionStateInDb(quickDraftRow.submission_id, "SUBMITTED");
+      const { rows: [quickProxySubmitted] } = await pool.query(
+        `select e.recruiter_id::text, e.collaborator_id, s.state as submission_state
+           from public.direct_entries e
+           join public.direct_entry_submissions s on s.submission_id = e.submission_id
+          where e.entry_id = $1::uuid`,
+        [quickDraftRow.entry_id],
+      );
+      assert.equal(quickProxySubmitted.recruiter_id, REC_B);
+      assert.equal(quickProxySubmitted.collaborator_id, CTV_01_ID);
+      assert.equal(quickProxySubmitted.submission_state, "SUBMITTED");
+
+      // 6) Clipboard TSV paste at new column positions (col 7 Ngày bắt đầu làm việc -> col 8 CCCD -> col 9 Họ và tên -> col 10 SĐT)
+      //    + invalid 9-digit CCCD paste validation error + keyboard navigation + Delete
+      await scrollGridToCell(pmAPage, 1, 7);
+      await pmAPage.mouseClick('[data-testid="spreadsheet-grid"] [role="row"][aria-rowindex="2"] [role="gridcell"][aria-colindex="7"]');
+      await sleep(80);
+      await pmAPage.pressKey("ArrowRight", "ArrowRight", 39);
+      await pmAPage.pressKey("Tab", "Tab", 9);
+      await pmAPage.mouseClick('[data-testid="spreadsheet-grid"] [role="row"][aria-rowindex="2"] [role="gridcell"][aria-colindex="7"]');
+      await sleep(80);
+      const tsvPayload = [formatDdmm(TODAY_VN), "001811000099", "Nguyễn Văn Paste 19Cols", "0909111222"].join("\t");
+      const pasteOk = await pmAPage.evaluate((tsv) => {
+        const cell = document.querySelector('[data-testid="spreadsheet-grid"] [role="row"][aria-rowindex="2"] [role="gridcell"][aria-colindex="7"]');
+        const target = document.activeElement ?? cell;
+        if (!target) return false;
+        const dt = new DataTransfer();
+        dt.setData("text/plain", tsv);
+        const ev = new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: dt });
+        target.dispatchEvent(ev);
+        return true;
+      }, tsvPayload);
+      assert.equal(pasteOk, true);
+      await pmAPage.waitForSelector('[data-testid="spreadsheet-paste-notice"]');
+      assert.equal(await readGridCellText(pmAPage, 1, 8), "001811000099");
+      assert.equal(await readGridCellText(pmAPage, 1, 9), "Nguyễn Văn Paste 19Cols");
+      assert.equal(await readGridCellText(pmAPage, 1, 10), "0909111222");
+
+      // Delete key clears editable cell on row 1 col 10 (Số điện thoại)
+      await scrollGridToCell(pmAPage, 1, 10);
+      await pmAPage.mouseClick('[data-testid="spreadsheet-grid"] [role="row"][aria-rowindex="2"] [role="gridcell"][aria-colindex="10"]');
+      await sleep(80);
+      await pmAPage.pressKey("Delete", "Delete", 46);
+      assert.equal(await readGridCellText(pmAPage, 1, 10), "");
+
+      // Invalid 9-digit CCCD paste into col 8 triggers validation error in grid
+      await scrollGridToCell(pmAPage, 1, 8);
+      await pmAPage.mouseClick('[data-testid="spreadsheet-grid"] [role="row"][aria-rowindex="2"] [role="gridcell"][aria-colindex="8"]');
+      await sleep(80);
+      await pmAPage.evaluate(() => {
+        const cell = document.querySelector('[data-testid="spreadsheet-grid"] [role="row"][aria-rowindex="2"] [role="gridcell"][aria-colindex="8"]');
+        const target = document.activeElement ?? cell;
+        const dt = new DataTransfer();
+        dt.setData("text/plain", "123456789");
+        target.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: dt }));
+      });
+      await pmAPage.waitForText("1 dòng có lỗi", '[data-testid="spreadsheet-error-summary"]');
+      const cccdCellErrTitle = await pmAPage.evaluate(() => {
+        const el = document.querySelector(
+          '[data-testid="spreadsheet-grid"] [role="row"][aria-rowindex="2"] [role="gridcell"][aria-colindex="8"] [data-cell-state="error"]',
+        );
+        return el?.getAttribute("title") ?? "";
+      });
+      assert.ok(cccdCellErrTitle.includes("12") || cccdCellErrTitle.includes("CCCD"), `Expected 9-digit CCCD validation error title, got: ${cccdCellErrTitle}`);
+
+      // 7) Legacy draft WITHOUT national_id: opens cleanly in Grid, blocks official submit, then fill leading-0 CCCD in col 8 -> save -> submit succeeds!
+      const legDraftSubId = randomUUID();
+      const legDraftCandId = nextUuid();
+      const legDraftEntryId = nextUuid();
+      {
+        const tx = await pool.connect();
+        try {
+          await tx.query("begin");
+          await tx.query("insert into public.direct_entry_candidates (candidate_id) values ($1::uuid)", [legDraftCandId]);
+          await tx.query(
+            "insert into public.direct_entry_submissions (submission_id, created_by_user_id, state) values ($1::uuid, $2::uuid, 'DRAFT')",
+            [legDraftSubId, OPS_ADMIN.app],
+          );
+          await tx.query(
+            `insert into public.direct_entries (
+               entry_id, submission_id, candidate_id, created_by_user_id, project_id, first_work_date,
+               employee_code, worker_details, recruiter_id, team_id, provider_type, labor_type, version
+             ) values ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5, $6::date, 'hrp-2025-880001', $7::jsonb, $8::uuid, $9::uuid, 'hrp', 'TEMPORARY', 1)`,
+            [
+              legDraftEntryId,
+              legDraftSubId,
+              legDraftCandId,
+              OPS_ADMIN.app,
+              PRJ_A,
+              TODAY_VN,
+              JSON.stringify({
+                display_name: "Lê Nháp Thiếu CCCD E2E",
+                national_id: { state: "omitted" },
+                date_of_birth: { state: "unknown" },
+                address: { state: "unknown" },
+                phone: { state: "unknown" },
+              }),
+              REC_PM_A,
+              TEAM_MAIN,
+            ],
+          );
+          await tx.query(
+            `insert into public.direct_entry_employment_status_events (entry_id, status, effective_date, version, actor_user_id)
+             values ($1::uuid, 'ON', $2::date, 1, $3::uuid)`,
+            [legDraftEntryId, TODAY_VN, OPS_ADMIN.app],
+          );
+          await tx.query("commit");
+        } catch (err) {
+          await tx.query("rollback").catch(() => {});
+          throw err;
+        } finally {
+          tx.release();
+        }
+      }
+
+      await adminPage.goto(`${nextServer.baseUrl}/direct-entry`);
+      await adminPage.waitForSelector('[data-testid="workspace-mode-legacy"]');
+      await adminPage.click('[data-testid="workspace-mode-legacy"]');
+      await adminPage.waitForSelector('[data-testid="input-mode-grid"]');
+      await adminPage.click('[data-testid="input-mode-grid"]');
+
+      await waitForSubmissionCardById(adminPage, legDraftSubId);
+      await clickSubmissionButtonByRef(adminPage, legDraftSubId, "Sửa");
+      await adminPage.waitForText("Lê Nháp Thiếu CCCD E2E", '[data-testid="spreadsheet-grid"]');
+
+      await clickSubmissionButtonByRef(adminPage, legDraftSubId, "Gửi duyệt");
+      await adminPage.waitForText("thiếu hoặc sai số CCCD", '[aria-label="Danh sách đợt nhập liệu"]');
+      const { rows: [subBeforeFix] } = await pool.query(
+        "select state from public.direct_entry_submissions where submission_id = $1::uuid",
+        [legDraftSubId],
+      );
+      assert.equal(subBeforeFix.state, "DRAFT", "Missing-CCCD draft must remain DRAFT when submit is blocked");
+
+      const LEG_FIXED_CCCD = "001999111222";
+      await fillTextCellInGrid(adminPage, 1, 8, LEG_FIXED_CCCD);
+      await adminPage.click('[data-testid="spreadsheet-save"]');
+      await adminPage.waitForText("Đã cập nhật bản nháp thành công.", "main");
+
+      const { rows: [entryAfterFix] } = await pool.query(
+        "select worker_details->'national_id'->>'value' as cccd from public.direct_entries where entry_id = $1::uuid",
+        [legDraftEntryId],
+      );
+      assert.equal(entryAfterFix.cccd, LEG_FIXED_CCCD, "Leading-zero CCCD must be preserved in DB after grid draft save");
+
+      await clickSubmissionButtonByRef(adminPage, legDraftSubId, "Gửi chính thức");
+      await waitForSubmissionStateInDb(legDraftSubId, "SUBMITTED");
+
+      // 8) Mobile 390x844 legacy workspace 0px overflow
+      const mobileLegacyPage = await browser.newPage({ width: 390, height: 844, mobile: true });
+      try {
+        await mobileLegacyPage.goto(`${nextServer.baseUrl}/login?next=%2Fdirect-entry`);
+        await mobileLegacyPage.loginViaUi(OPS_ADMIN.email);
+        await mobileLegacyPage.click('[data-testid="workspace-mode-legacy"]');
+        await mobileLegacyPage.waitForSelector('[data-testid="legacy-direct-entry-workspace"]');
+        mobileLayouts.push(await mobileLegacyPage.measureOverflow("mobile:/direct-entry-legacy"));
+      } finally {
+        await mobileLegacyPage.close();
+      }
+
+      return "19 cols verified, HRP-before-CTV gating, A->B+X proxy (Grid + Quick Edit + Sửa bản nháp), reload-failure notice, missing-CCCD->SUBMITTED, 19-col TSV paste+9-digit error+nav+mobile 0px OK";
+    }, { pageForFailureSnap: pmAPage });
+
+    await recordCase("REQ4-TWO-STEP-ALIGNMENT-QR-PROXY-CTV", "Two-Step Intake: Step 1 alignment & both QR paths (file + live camera) + stale clear (Desktop+Mobile); Step 2 separate HRP B + CTV X proxy save draft -> reopen -> submit", async () => {
+      async function assertStep1Alignment(page, label) {
+        const g = await page.evaluate(() => {
+          const input = document.querySelector('[data-testid="intake-cccd-input"]');
+          const btn = document.querySelector('[data-testid="intake-cccd-lookup-btn"]');
+          const form = document.querySelector('[data-testid="intake-unified-search-form"]');
+          const hint = [...(form?.querySelectorAll("span, p") ?? [])].find((el) =>
+            (el.textContent ?? "").includes("Nhập đủ 12 số CCCD"),
+          );
+          const resetCount =
+            document.querySelectorAll('[data-testid="intake-reset-lookup-btn"]').length +
+            [...document.querySelectorAll("button")].filter(
+              (b) => (b.textContent ?? "").trim() === "Đổi số tìm kiếm",
+            ).length;
+          if (!input || !btn || !hint) return { missing: true, resetCount };
+          const ir = input.getBoundingClientRect();
+          const br = btn.getBoundingClientRect();
+          const hr = hint.getBoundingClientRect();
+          return {
+            missing: false,
+            resetCount,
+            input: { top: ir.top, bottom: ir.bottom, left: ir.left, right: ir.right, height: ir.height },
+            btn: { top: br.top, bottom: br.bottom, left: br.left, right: br.right, height: br.height },
+            hint: { top: hr.top, bottom: hr.bottom },
+          };
+        });
+        assert.equal(g.missing, false, `${label}: missing Step 1 search geometry`);
+        assert.equal(g.resetCount, 0, `${label}: must have 0 'Đổi số tìm kiếm' buttons`);
+        assert.ok(g.btn.left >= g.input.right - 1, `${label}: Tìm kiếm button must sit directly right of input`);
+        assert.ok(Math.abs(g.btn.height - g.input.height) <= 2, `${label}: button height (${g.btn.height}) != input height (${g.input.height})`);
+        assert.ok(Math.abs(g.btn.top - g.input.top) <= 2, `${label}: button top (${g.btn.top}) != input top (${g.input.top})`);
+        assert.ok(Math.abs(g.btn.bottom - g.input.bottom) <= 2, `${label}: button bottom (${g.btn.bottom}) != input bottom (${g.input.bottom})`);
+        assert.ok(g.hint.top >= g.input.bottom - 1, `${label}: .fieldHint must sit strictly below lookup row`);
+      }
+
+      // 1) Step 1 alignment + 0 reset buttons + Enter + Button + auto-lookup + stale clear + BOTH QR paths
+      await adminPage.goto(`${nextServer.baseUrl}/direct-entry`);
+      await adminPage.waitForSelector('[data-testid="intake-cccd-input"]');
+      await assertStep1Alignment(adminPage, "Desktop 1440x900");
+      await snap(adminPage, "24-desktop-step1-aligned.png");
+
+      // Enter key triggers search
+      await adminPage.fill('[data-testid="intake-cccd-input"]', wLead.workerCode);
+      await adminPage.pressEnter();
+      await adminPage.waitForText(wLead.workerCode, '[data-testid="intake-person-search-results"]');
+
+      // Typing immediately clears stale search results
+      await adminPage.fill('[data-testid="intake-cccd-input"]', "nguyen van anh");
+      await adminPage.waitFor(
+        () => !document.querySelector('[data-testid="intake-person-search-results"]'),
+        undefined,
+        { label: "search results cleared immediately on input edit" },
+      );
+      await adminPage.click('[data-testid="intake-cccd-lookup-btn"]');
+      await adminPage.waitForText("Nguyễn Văn Ánh", '[data-testid="intake-person-search-results"]');
+
+      // QR Path 1: image file upload (handleQrImageSelected)
+      await adminPage.fill('[data-testid="intake-cccd-input"]', "");
+      await adminPage.setFileInputFiles('[data-testid="intake-qr-file-input"]', [validLeadZeroQrPath]);
+      await adminPage.waitForSelector('[data-testid="intake-existing-profile-card"]');
+      assert.equal(
+        await adminPage.evaluate(() => document.querySelector('[data-testid="intake-cccd-input"]')?.value),
+        LEAD_ZERO_CCCD,
+        "QR file upload must populate leading-zero CCCD",
+      );
+
+      // QR Path 2: live camera scan (startCameraScan with mocked getUserMedia + BarcodeDetector)
+      await adminPage.fill('[data-testid="intake-cccd-input"]', "");
+      await adminPage.waitFor(
+        () => !document.querySelector('[data-testid="intake-existing-profile-card"]'),
+        undefined,
+        { label: "existing profile card cleared before live camera QR test" },
+      );
+      await adminPage.evaluate((qrRaw) => {
+        const canvas = document.createElement("canvas");
+        canvas.width = 64;
+        canvas.height = 64;
+        const ctx = canvas.getContext("2d");
+        let tick = 0;
+        const drawFrame = () => {
+          if (!ctx) return;
+          ctx.fillStyle = tick % 2 === 0 ? "#ffffff" : "#f8fafc";
+          ctx.fillRect(0, 0, 64, 64);
+          tick += 1;
+        };
+        drawFrame();
+        const timer = window.setInterval(drawFrame, 50);
+        const stream = canvas.captureStream(15);
+        for (const track of stream.getTracks()) {
+          const origStop = track.stop.bind(track);
+          track.stop = () => {
+            window.clearInterval(timer);
+            origStop();
+          };
+        }
+        Object.defineProperty(navigator, "mediaDevices", {
+          configurable: true,
+          value: {
+            getUserMedia: async () => stream,
+          },
+        });
+        window.BarcodeDetector = class MockBarcodeDetector {
+          async detect() {
+            return [{ rawValue: qrRaw }];
+          }
+        };
+      }, `${LEAD_ZERO_CCCD}||Nguyễn Văn Minh LeadingZero|15051995|Nam|Hà Nội|20102021`);
+      await adminPage.click('[data-testid="intake-qr-camera-btn"]');
+      await adminPage.waitForSelector('[data-testid="intake-existing-profile-card"]');
+      assert.equal(
+        await adminPage.evaluate(() => document.querySelector('[data-testid="intake-cccd-input"]')?.value),
+        LEAD_ZERO_CCCD,
+        "Live camera QR scan must populate leading-zero CCCD and trigger lookup",
+      );
+      assert.equal(
+        await adminPage.evaluate(() => Boolean(document.querySelector('[data-testid="intake-qr-camera-box"]'))),
+        false,
+        "Live camera box must auto-close after QR decode",
+      );
+
+      // Mobile 390x844 Step 1 alignment + screenshot
+      const mobileIntakePage = await browser.newPage({ width: 390, height: 844, mobile: true });
+      try {
+        await mobileIntakePage.goto(`${nextServer.baseUrl}/login?next=%2Fdirect-entry`);
+        await mobileIntakePage.loginViaUi(OPS_ADMIN.email);
+        await mobileIntakePage.waitForSelector('[data-testid="intake-cccd-input"]');
+        await assertStep1Alignment(mobileIntakePage, "Mobile 390x844");
+        mobileLayouts.push(await mobileIntakePage.measureOverflow("mobile:/direct-entry-step1-aligned"));
+        await snap(mobileIntakePage, "22-mobile-390x844-step1-aligned.png");
+      } finally {
+        await mobileIntakePage.close();
+      }
+
+      // 2) Step 2 HRP & Vendor + Proxy Entry Test #3 (Actor PM_A picks HRP REC_B + CTV_E2E_01 -> Save Draft -> Reopen -> Submit)
+      const wStep2Rec = await seedWorkerProfile({
+        actor: PM_A,
+        cccd: "001822000001",
+        displayName: "Đặng Step2 Separate CTV Proxy",
+      });
+
+      // Submit HRP and Vendor sources directly first
+      for (const [src, workDate, partnerId, expDbProvider, expRec] of [
+        ["hrp", YESTERDAY_VN, REC_PM_A, "hrp", REC_PM_A],
+        ["vendor", TWO_DAYS_AGO_VN, REC_RPT_VND, "vendor", REC_RPT_VND],
+      ]) {
+        await pmAPage.goto(`${nextServer.baseUrl}/direct-entry?worker_id=${wStep2Rec.workerId}`);
+        await pmAPage.waitForSelector('[data-testid="intake-step-2"]');
+        await pmAPage.selectOption('[data-testid="intake-step2-project"]', PRJ_A);
+        await pmAPage.fillDdmm("Ngày bắt đầu làm việc", workDate);
+        await pmAPage.selectOption('[data-testid="intake-step2-provider"]', src);
+        await pmAPage.selectOption('[data-testid="intake-step2-recruiter"]', partnerId);
+        await pmAPage.selectOption('[data-testid="intake-step2-labor-type"]', "TEMPORARY");
+        await pmAPage.click('[data-testid="intake-step2-submit-btn"]');
+        await pmAPage.waitForSelector('[data-testid="intake-step2-success"]');
+        const { rows: [epRow] } = await pool.query(
+          `select provider_type, recruiter_id::text, collaborator_id
+             from public.direct_entries
+            where worker_id = $1::uuid and project_id = $2 and first_work_date = $3::date and voided_at is null`,
+          [wStep2Rec.workerId, PRJ_A, workDate],
+        );
+        assert.equal(epRow.provider_type, expDbProvider);
+        assert.equal(epRow.recruiter_id, expRec);
+        assert.equal(epRow.collaborator_id, null);
+      }
+
+      // Proxy Entry Test #3 (Step 2 Save Draft -> Immediate List Update -> Reopen -> Submit)
+      const wStep2Proxy = await seedWorkerProfile({
+        actor: PM_A,
+        cccd: "001822000003",
+        displayName: "Đặng Step2 Proxy CTV Draft",
+      });
+      await pmAPage.goto(`${nextServer.baseUrl}/direct-entry?worker_id=${wStep2Proxy.workerId}`);
+      await pmAPage.waitForSelector('[data-testid="intake-step-2"]');
+      await pmAPage.selectOption('[data-testid="intake-step2-project"]', PRJ_A);
+      await pmAPage.fillDdmm("Ngày bắt đầu làm việc", TODAY_VN);
+
+      // Verify Vendor -> CTV clears recruiter AND intake-step2-collaborator is disabled until HRP is selected
+      await pmAPage.selectOption('[data-testid="intake-step2-provider"]', "vendor");
+      await pmAPage.selectOption('[data-testid="intake-step2-recruiter"]', REC_RPT_VND);
+      await pmAPage.selectOption('[data-testid="intake-step2-provider"]', "ctv");
+      assert.equal(
+        await pmAPage.evaluate(() => document.querySelector('[data-testid="intake-step2-recruiter"]')?.value),
+        "",
+        "Step 2: Vendor -> CTV must clear recruiter",
+      );
+      await pmAPage.waitForSelector('[data-testid="intake-step2-collaborator"]');
+      assert.equal(
+        await pmAPage.evaluate(() => Boolean(document.querySelector('[data-testid="intake-step2-collaborator"]')?.disabled)),
+        true,
+        "Step 2: intake-step2-collaborator must be disabled until HRP is selected",
+      );
+
+      // Pick HRP B (REC_B) -> CTV X (CTV_E2E_01) -> Save Draft
+      await pmAPage.selectOption('[data-testid="intake-step2-recruiter"]', REC_B);
+      assert.equal(
+        await pmAPage.evaluate(() => Boolean(document.querySelector('[data-testid="intake-step2-collaborator"]')?.disabled)),
+        false,
+        "Step 2: intake-step2-collaborator must unlock once HRP B is selected",
+      );
+      await pmAPage.selectOption('[data-testid="intake-step2-collaborator"]', CTV_01_ID);
+      await pmAPage.selectOption('[data-testid="intake-step2-labor-type"]', "TEMPORARY");
+      await snap(pmAPage, "23-desktop-step2-ctv-proxy.png");
+
+      await pmAPage.click('[data-testid="intake-step2-save-draft-btn"]');
+      await pmAPage.waitForSelector('[data-testid="intake-step2-success"]');
+
+      const { rows: [step2DraftRow] } = await pool.query(
+        `select e.submission_id::text, e.provider_type, e.recruiter_id::text, e.collaborator_id, s.state as submission_state
+           from public.direct_entries e
+           join public.direct_entry_submissions s on s.submission_id = e.submission_id
+          where e.worker_id = $1::uuid and e.project_id = $2 and e.first_work_date = $3::date and e.voided_at is null`,
+        [wStep2Proxy.workerId, PRJ_A, TODAY_VN],
+      );
+      assert.equal(step2DraftRow.provider_type, "hrp");
+      assert.equal(step2DraftRow.recruiter_id, REC_B);
+      assert.equal(step2DraftRow.collaborator_id, CTV_01_ID);
+      assert.equal(step2DraftRow.submission_state, "DRAFT");
+
+      // Draft list updates immediately -> click "Sửa" on that card -> verify CTV + B + X -> Submit
+      const step2Ref = step2DraftRow.submission_id.slice(0, 8);
+      await pmAPage.waitForText(`Mã ${step2Ref}`, '[aria-label="Danh sách đợt nhập liệu"]');
+      const editClicked = await pmAPage.evaluate((refCode) => {
+        const cards = [...document.querySelectorAll('[aria-label="Danh sách đợt nhập liệu"] li')];
+        const card = cards.find((li) => (li.textContent ?? "").includes(`Mã ${refCode}`));
+        const btn = card && [...card.querySelectorAll("button")].find((b) => (b.textContent ?? "").trim() === "Sửa");
+        if (!btn) return false;
+        btn.click();
+        return true;
+      }, step2Ref);
+      assert.equal(editClicked, true, `Could not click Sửa on Step 2 draft Mã ${step2Ref}`);
+
+      await pmAPage.waitForText("Đặng Step2 Proxy CTV Draft", '[data-testid="spreadsheet-grid"]');
+      await pmAPage.waitForSelector('[data-testid="contextual-quick-edit"]:not([disabled])');
+      await pmAPage.click('[data-testid="contextual-quick-edit"]');
+      await pmAPage.waitForSelector('[data-testid="persisted-provider"]');
+      const reopenedStep2 = await pmAPage.evaluate(() => ({
+        provider: document.querySelector('[data-testid="persisted-provider"]')?.value ?? "",
+        recruiter: document.querySelector('[data-testid="persisted-recruiter"]')?.value ?? "",
+        collaborator: document.querySelector('[data-testid="persisted-collaborator"]')?.value ?? "",
+      }));
+      assert.equal(reopenedStep2.provider, "ctv");
+      assert.equal(reopenedStep2.recruiter, REC_B);
+      assert.equal(reopenedStep2.collaborator, CTV_01_ID);
+      await pmAPage.clickButtonByText("Quay lại danh sách", '[role="dialog"]');
+      await pmAPage.waitFor(
+        () => !document.querySelector('[data-testid="persisted-provider"]'),
+        undefined,
+        { label: "Step 2 reopened drawer closed" },
+      );
+
+      const submitClicked = await pmAPage.evaluate((refCode) => {
+        const cards = [...document.querySelectorAll('[aria-label="Danh sách đợt nhập liệu"] li')];
+        const card = cards.find((li) => (li.textContent ?? "").includes(`Mã ${refCode}`));
+        const btn = card && [...card.querySelectorAll("button")].find((b) => (b.textContent ?? "").trim() === "Gửi duyệt");
+        if (!btn) return false;
+        btn.click();
+        return true;
+      }, step2Ref);
+      assert.equal(submitClicked, true, `Could not click Gửi duyệt on Step 2 draft Mã ${step2Ref}`);
+
+      for (let i = 0; i < 60; i += 1) {
+        const { rows: [subNow] } = await pool.query(
+          "select state from public.direct_entry_submissions where submission_id = $1::uuid",
+          [step2DraftRow.submission_id],
+        );
+        if (subNow?.state === "SUBMITTED") break;
+        await sleep(100);
+      }
+      const { rows: [step2SubmittedRow] } = await pool.query(
+        `select e.recruiter_id::text, e.collaborator_id, s.state as submission_state
+           from public.direct_entries e
+           join public.direct_entry_submissions s on s.submission_id = e.submission_id
+          where e.worker_id = $1::uuid and e.project_id = $2 and e.first_work_date = $3::date and e.voided_at is null`,
+        [wStep2Proxy.workerId, PRJ_A, TODAY_VN],
+      );
+      assert.equal(step2SubmittedRow.recruiter_id, REC_B);
+      assert.equal(step2SubmittedRow.collaborator_id, CTV_01_ID);
+      assert.equal(step2SubmittedRow.submission_state, "SUBMITTED");
+
+      return "Step 1 alignment + Enter + Button + auto-lookup + stale clear + QR file & live camera OK; Step 2 HRP/Vendor + A->B+X proxy save draft -> reopen -> SUBMITTED OK";
+    }, { pageForFailureSnap: adminPage });
+
+    // =========================================================================
     // PART 4: Mobile 390x844 Full Viewport Overflow + Visual Evidence Suite
     // =========================================================================
 
@@ -4311,15 +5596,18 @@ async function main() {
         await mobilePage.close();
       }
       assert.ok(epMobA.entry_id && epMobB.entry_id);
-      return `5/5 mobile surfaces scrollWidth<=390 (0px overflow)`;
+      for (const m of mobileLayouts) {
+        assert.equal(m.overflowPx, 0, `Overflow on ${m.surface}`);
+      }
+      return `${mobileLayouts.length}/${mobileLayouts.length} mobile surfaces scrollWidth<=390 (0px overflow)`;
     });
 
-    await recordCase("LAYOUT-DESKTOP-1440x900", "Desktop 1440x900 0 horizontal overflow across all 5 surfaces", async () => {
-      assert.equal(desktopLayouts.length, 5, `Expected 5 desktop surfaces measured, got ${desktopLayouts.length}`);
+    await recordCase("LAYOUT-DESKTOP-1440x900", "Desktop 1440x900 0 horizontal overflow across all surfaces", async () => {
+      assert.ok(desktopLayouts.length >= 5, `Expected >=5 desktop surfaces measured, got ${desktopLayouts.length}`);
       for (const m of desktopLayouts) {
         assert.equal(m.overflowPx, 0, `Overflow on ${m.surface}`);
       }
-      return `5/5 desktop surfaces scrollWidth<=1440 (0px overflow)`;
+      return `${desktopLayouts.length}/${desktopLayouts.length} desktop surfaces scrollWidth<=1440 (0px overflow)`;
     });
 
     await recordCase("GATE-CONSOLE-5XX", "Zero pageerror, zero console.error, zero unexpected HTTP 5xx", async () => {

@@ -9,6 +9,7 @@ import { mapClipboardFromAnchor } from "./direct-entry-grid-clipboard.ts";
 import {
   DRAFT_EDITABLE_GRID_FIELDS,
   applyLiveGridPaste,
+  patchLiveDraftRowFromGrid,
   undoLiveGridPaste,
 } from "./live-grid-paste.ts";
 import { createSpreadsheetRowModel } from "./spreadsheet-row-model.ts";
@@ -272,4 +273,78 @@ test("paste đổi định danh làm binding cũ không còn bindable cho portra
       stageId: "44444444-4444-4444-8444-444444444444",
     }]]),
   }).size, 0);
+});
+
+test("patchLiveDraftRowFromGrid never auto-picks recruiter, clears CTV on incompatible switch/clear, and preserves leading-zero CCCD", () => {
+  const recruiters = [
+    {
+      recruiter_id: "33333333-3333-4333-8333-333333333333",
+      display_name: "HRP A",
+      label: "HRP A",
+      provider_type: "hrp",
+      team_id: null,
+      team_display_name: null,
+      personnel_code: "hrp.a",
+      vendor_id: null,
+      active: true,
+    },
+    {
+      recruiter_id: "44444444-4444-4444-8444-444444444444",
+      display_name: "Vendor V",
+      label: "Vendor V",
+      provider_type: "vendor",
+      team_id: null,
+      team_display_name: null,
+      personnel_code: null,
+      vendor_id: "VENDOR_V",
+      active: true,
+    },
+  ];
+  const base = liveRow({
+    providerType: "hrp",
+    recruiterId: "33333333-3333-4333-8333-333333333333",
+    collaboratorId: null,
+  });
+
+  // HRP -> CTV keeps matching HRP recruiter without auto-picking another
+  const hrpToCtv = patchLiveDraftRowFromGrid(base, { provider_type: "ctv" }, recruiters);
+  assert.equal(hrpToCtv.providerType, "ctv");
+  assert.equal(hrpToCtv.recruiterId, "33333333-3333-4333-8333-333333333333");
+
+  // CTV -> Vendor clears recruiterId (never auto-picks Vendor V!) and clears collaboratorId
+  const ctvRow = liveRow({
+    providerType: "ctv",
+    recruiterId: "33333333-3333-4333-8333-333333333333",
+    collaboratorId: "CTV001",
+  });
+  const ctvToVendor = patchLiveDraftRowFromGrid(ctvRow, { provider_type: "vendor" }, recruiters);
+  assert.equal(ctvToVendor.providerType, "vendor");
+  assert.equal(ctvToVendor.recruiterId, "");
+  assert.equal(ctvToVendor.collaboratorId, null);
+
+  // Vendor -> CTV clears vendor recruiterId (never auto-picks HRP A!)
+  const vendorRow = liveRow({
+    providerType: "vendor",
+    recruiterId: "44444444-4444-4444-8444-444444444444",
+    collaboratorId: null,
+  });
+  const vendorToCtv = patchLiveDraftRowFromGrid(vendorRow, { provider_type: "ctv" }, recruiters);
+  assert.equal(vendorToCtv.providerType, "ctv");
+  assert.equal(vendorToCtv.recruiterId, "");
+  assert.equal(vendorToCtv.collaboratorId, null);
+
+  // Clearing recruiter_id clears collaboratorId
+  const clearRec = patchLiveDraftRowFromGrid(ctvRow, { recruiter_id: "" }, recruiters);
+  assert.equal(clearRec.recruiterId, "");
+  assert.equal(clearRec.collaboratorId, null);
+
+  // Leading-zero national_id preserved across pasted columns
+  const pastedCccd = patchLiveDraftRowFromGrid(base, {
+    national_id: "001234567890",
+    display_name: "Trần Thị 0",
+  }, recruiters);
+  assert.deepEqual(pastedCccd.profile.worker_details.national_id, {
+    state: "provided",
+    value: "001234567890",
+  });
 });

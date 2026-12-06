@@ -10,6 +10,7 @@
  */
 import {
   buildSpreadsheetValidation,
+  spreadsheetValidationIssueMessage,
   type SpreadsheetCellIssue,
   type SpreadsheetValidation,
   type SpreadsheetValidationRow,
@@ -18,7 +19,6 @@ import { CCCD_REQUIRED_FULL_PROFILE_CONTRACT_VERSION } from "./full-profile-cont
 import type { SpreadsheetStagedRow } from "./spreadsheet-row-model.ts";
 import {
   issue,
-  workerProfileIssueMessage,
   type WorkerProfileIssue,
 } from "./worker-profile-import-contract.ts";
 import type {
@@ -171,11 +171,7 @@ export function buildFormProfileValidation(input: {
       columnKey: item.field === null ? null : item.field,
       code: item.code,
       severity: item.severity,
-      message: item.code === "CTV_REQUIRED"
-        ? "Vui lòng chọn CTV khi nguồn là CTV."
-        : item.field === "collaborator_id" && item.code === "PASTE_CATALOG_MISSING"
-          ? "CTV không tồn tại hoặc đã ngừng hoạt động."
-          : workerProfileIssueMessage(item.code),
+      message: spreadsheetValidationIssueMessage(item.code, item.field),
     });
     if (item.row >= 2 && mapped.clientRowId !== null) cellIssues.push(mapped);
     else headerIssues.push(mapped);

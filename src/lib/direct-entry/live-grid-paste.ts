@@ -86,29 +86,52 @@ export function patchLiveDraftRowFromGrid(
   if (safePatch.first_work_date !== undefined) draftPatch.firstWorkDate = safePatch.first_work_date;
   if (safePatch.display_name !== undefined) draftPatch.workerName = safePatch.display_name;
   if (safePatch.project_id !== undefined) draftPatch.projectId = safePatch.project_id;
-  if (safePatch.recruiter_id !== undefined) {
+  if (safePatch.provider_type !== undefined) {
+    if (safePatch.provider_type === "hrp" || safePatch.provider_type === "vendor" || safePatch.provider_type === "ctv") {
+      const targetRecruiterProvider = safePatch.provider_type === "ctv" ? "hrp" : safePatch.provider_type;
+      const nextRecruiterId = safePatch.recruiter_id !== undefined
+        ? safePatch.recruiter_id
+        : (recruiters.some((option) =>
+            option.recruiter_id === row.recruiterId &&
+            option.provider_type === targetRecruiterProvider)
+          ? row.recruiterId
+          : "");
+      if (safePatch.provider_type !== (row.providerType ?? "") || nextRecruiterId !== row.recruiterId) {
+        draftPatch.providerType = safePatch.provider_type;
+        draftPatch.recruiterId = nextRecruiterId;
+        if (safePatch.provider_type !== "ctv" || nextRecruiterId.trim() === "") {
+          draftPatch.collaboratorId = null;
+        }
+      }
+    } else if (safePatch.provider_type === "" && row.providerType !== null) {
+      draftPatch.providerType = null;
+      draftPatch.recruiterId = "";
+      draftPatch.collaboratorId = null;
+    }
+  } else if (safePatch.recruiter_id !== undefined) {
     draftPatch.recruiterId = safePatch.recruiter_id;
-    const recruiter = recruiters.find((option) => option.recruiter_id === safePatch.recruiter_id);
-    if (recruiter) {
-      if (recruiter.provider_type === "vendor") {
-        draftPatch.providerType = recruiter.provider_type;
-        draftPatch.collaboratorId = null;
-      } else if (!row.collaboratorId && safePatch.collaborator_id === undefined) {
-        draftPatch.providerType = recruiter.provider_type;
+    if (safePatch.recruiter_id.trim() === "") {
+      draftPatch.collaboratorId = null;
+    } else {
+      const recruiter = recruiters.find((option) => option.recruiter_id === safePatch.recruiter_id);
+      if (recruiter) {
+        if (recruiter.provider_type === "vendor") {
+          draftPatch.providerType = recruiter.provider_type;
+          draftPatch.collaboratorId = null;
+        } else if (!row.collaboratorId && safePatch.collaborator_id === undefined) {
+          draftPatch.providerType = recruiter.provider_type;
+        }
       }
     }
   }
   if (safePatch.labor_type !== undefined) draftPatch.laborType = safePatch.labor_type;
-  if (safePatch.provider_type === "hrp" || safePatch.provider_type === "vendor" || safePatch.provider_type === "ctv") {
-    const targetRecruiterProvider = safePatch.provider_type === "ctv" ? "hrp" : safePatch.provider_type;
-    const recruiter = recruiters.find((option) => option.provider_type === targetRecruiterProvider);
-    if (!recruiter) return row;
-    draftPatch.providerType = safePatch.provider_type;
-    draftPatch.recruiterId = recruiter.recruiter_id;
-    if (safePatch.provider_type !== "ctv") draftPatch.collaboratorId = null;
-  }
-  if (safePatch.collaborator_id !== undefined) {
-    draftPatch.collaboratorId = safePatch.collaborator_id.trim() || null;
+  if (safePatch.collaborator_id !== undefined && draftPatch.collaboratorId === undefined) {
+    const effectiveProvider = draftPatch.providerType !== undefined ? draftPatch.providerType : row.providerType;
+    const effectiveRecruiter = draftPatch.recruiterId !== undefined ? draftPatch.recruiterId : row.recruiterId;
+    draftPatch.collaboratorId =
+      effectiveProvider === "ctv" && effectiveRecruiter.trim() !== ""
+        ? (safePatch.collaborator_id.trim() || null)
+        : null;
   }
   const workerKeys = [
     "phone", "national_id", "gender", "date_of_birth", "national_id_issued_at",

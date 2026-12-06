@@ -329,12 +329,20 @@ export function updateSpreadsheetRowCells(
     : model;
   const rows = baseModel.rows.map((row) => {
     if (row.clientRowId !== clientRowId) return row;
+    const clearingRecruiter =
+      Object.hasOwn(patch, "recruiter_id") && (patch.recruiter_id ?? "").trim() === "";
+    const nextCells = { ...row.cells, ...patch };
+    if (clearingRecruiter) {
+      nextCells.collaborator_id = "";
+    }
     return {
       ...row,
-      cells: { ...row.cells, ...patch },
-      ...(Object.hasOwn(patch, "collaborator_id")
-        ? { collaboratorId: patch.collaborator_id }
-        : {}),
+      cells: nextCells,
+      ...(clearingRecruiter
+        ? { collaboratorId: "" }
+        : Object.hasOwn(patch, "collaborator_id")
+          ? { collaboratorId: patch.collaborator_id }
+          : {}),
       defaultLaborType: Object.hasOwn(patch, "labor_type") ? "" : row.defaultLaborType,
       lazyDefaultsApplied: true,
     };

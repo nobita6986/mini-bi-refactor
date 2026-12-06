@@ -51,7 +51,7 @@ test("Status badge colors (ON=green, OFF=gray, UNCONFIRMED=amber), dark-mode sem
   assert.match(css, /@media \(prefers-color-scheme: dark\)/);
 });
 
-test("AT-02: EXISTING_PROFILE shows full unmasked CCCD, inline edit with readOnly/disabled CCCD, and reset lookup", () => {
+test("AT-02: EXISTING_PROFILE shows full unmasked CCCD, inline edit with readOnly/disabled CCCD, and no reset lookup buttons", () => {
   assert.match(component, /data-testid="intake-existing-profile-card"/);
   assert.match(
     component,
@@ -59,11 +59,97 @@ test("AT-02: EXISTING_PROFILE shows full unmasked CCCD, inline edit with readOnl
   );
   assert.match(component, /Dùng hồ sơ này/);
   assert.match(component, /Sửa thông tin cá nhân/);
-  assert.match(component, /Đổi số tìm kiếm/);
+  assert.doesNotMatch(component, /Đổi số tìm kiếm/);
+  assert.doesNotMatch(component, /intake-reset-lookup-btn/);
+  assert.doesNotMatch(component, /handleResetLookup/);
   assert.match(component, /data-testid="intake-inline-edit-cccd-readonly"/);
   assert.match(component, /readOnly\s+disabled\s+data-testid="intake-inline-edit-cccd-readonly"/);
   assert.match(component, /updateWorkerProfileIntake\(/);
   assert.match(component, /VERSION_CONFLICT/);
+});
+
+test("Req 4 Step 1: aligned search row (1440px & 390px single row, <340px wrap), hint below row, both QR paths, and immediate stale-result invalidation", () => {
+  assert.match(
+    component,
+    /<label[^>]*htmlFor="intake-cccd-input"[^>]*>[\s\S]*?Tìm hồ sơ NLĐ[\s\S]*?<\/label>\s*<div className=\{styles\.lookupRow\}>[\s\S]*?data-testid="intake-cccd-input"[\s\S]*?data-testid="intake-cccd-lookup-btn"[\s\S]*?<\/div>\s*<span className=\{styles\.fieldHint\}>/,
+  );
+  assert.match(
+    css,
+    /\.lookupRow\s*\{[\s\S]*?display:\s*grid;[\s\S]*?grid-template-columns:\s*minmax\(0,\s*1fr\)\s*auto;[\s\S]*?align-items:\s*stretch;/,
+  );
+  assert.match(
+    css,
+    /\.lookupControl\s*\{[\s\S]*?height:\s*44px;[\s\S]*?min-height:\s*44px;[\s\S]*?box-sizing:\s*border-box;[\s\S]*?margin:\s*0;/,
+  );
+  const mobileMediaStart = css.indexOf("@media (max-width: 767px)");
+  const ultraNarrowStart = css.indexOf("@media (max-width: 340px)");
+  assert.ok(mobileMediaStart !== -1 && ultraNarrowStart > mobileMediaStart);
+  const mobileMediaOnly = css.slice(mobileMediaStart, ultraNarrowStart);
+  assert.doesNotMatch(mobileMediaOnly, /\.lookupRow\s*\{/);
+  const ultraNarrowMedia = css.slice(ultraNarrowStart);
+  assert.match(ultraNarrowMedia, /\.lookupRow\s*\{[\s\S]*?grid-template-columns:\s*minmax\(0,\s*1fr\);/);
+
+  // AbortController + sequence guard + immediate invalidation on unifiedQuery change
+  assert.match(component, /searchAbortRef/);
+  assert.match(component, /searchSeqRef/);
+  assert.match(component, /signal:\s*controller\.signal/);
+  assert.match(
+    component,
+    /handleUnifiedInputChange[\s\S]*?cancelInFlightSearch\(\);\s*lookupController\.cancel\(\);[\s\S]*?setSearchResults\(null\);[\s\S]*?setSearchError\(null\);[\s\S]*?setCollision\(null\);[\s\S]*?setInlineEditOpen\(false\);[\s\S]*?setInlineEditError\(null\);[\s\S]*?setInlineEditMessage\(""\);[\s\S]*?setStep1Error\(null\);[\s\S]*?setQrMessage\(null\);/,
+  );
+  assert.match(
+    component,
+    /handleUnifiedInputChange[\s\S]*?selectedProfile:\s*null,\s*step1JustCreated:\s*false,\s*step1Indeterminate:\s*false,/,
+  );
+
+  // Both QR paths route through applyDecodedQrRaw -> runCccdLookup (preserving leading 0)
+  assert.match(component, /handleQrImageSelected[\s\S]*?applyDecodedQrRaw\(rawText\)/);
+  assert.match(component, /startCameraScan[\s\S]*?applyDecodedQrRaw\(found\)/);
+  assert.match(component, /applyDecodedQrRaw[\s\S]*?runCccdLookup\(qr\.national_id\)/);
+});
+
+test("Req 3 Step 2: separate Người tuyển / Vendor and CTV selects with HRP-first gating, source-switch clearing, and exact payload", () => {
+  assert.doesNotMatch(component, /selfRecruiterSuggestion/);
+  assert.doesNotMatch(component, /selfHrpRecruiterId/);
+  assert.match(component, /data-testid="intake-step2-provider"/);
+  assert.match(component, /data-testid="intake-step2-recruiter"/);
+  assert.match(component, /data-testid="intake-step2-collaborator"/);
+
+  // Recruiter placeholder for each provider_type & clearing collaborator_id when recruiter_id is cleared
+  assert.match(component, /Chọn nguồn tuyển trước/);
+  assert.match(component, /Chọn nhân viên HRP/);
+  assert.match(component, /Chọn Vendor/);
+  assert.match(component, /Chọn nhân viên HRP phụ trách/);
+  assert.match(component, /collaborator_id:\s*value === "" \? "" : curr\.step2Form\.collaborator_id/);
+
+  // CTV select strictly gated on recruiter_id (HRP-first rule)
+  assert.match(
+    component,
+    /data-testid="intake-step2-collaborator"[\s\S]*?disabled=\{step2Busy \|\| !draft\.step2Form\.recruiter_id\}/,
+  );
+  assert.match(
+    component,
+    /!draft\.step2Form\.recruiter_id\s*\?\s*"Chọn nhân viên HRP phụ trách trước"\s*:\s*"Chọn CTV"/,
+  );
+
+  // Source-switch clearing rules
+  assert.match(
+    component,
+    /prevProvider === "hrp" \|\| prevProvider === "ctv"/,
+  );
+  assert.match(
+    component,
+    /nextProvider === "ctv" && prevProvider === "ctv"\s*\?\s*curr\.step2Form\.collaborator_id\s*:\s*""/,
+  );
+
+  // Validation messages & untouched payload + await onSaved?.()
+  assert.match(component, /Vui lòng chọn Nguồn tuyển \(HRP \/ Vendor \/ CTV\)\./);
+  assert.match(component, /Vui lòng chọn nhân viên HRP phụ trách trước\./);
+  assert.match(component, /Vui lòng chọn Người tuyển \/ Vendor\./);
+  assert.match(component, /Vui lòng chọn Cộng tác viên \(CTV\)\./);
+  assert.match(component, /recruiter_id:\s*f2\.recruiter_id/);
+  assert.match(component, /f2\.provider_type === "ctv" \? \{ collaborator_id: f2\.collaborator_id \} : \{\}/);
+  assert.match(component, /await onSaved\?\.\(\);/);
 });
 
 test("AT-04, AT-05, AT-07, AT-11: create gated strictly on NOT_FOUND, reconciliation blocks create, error never fakes NOT_FOUND, collision comparison", () => {

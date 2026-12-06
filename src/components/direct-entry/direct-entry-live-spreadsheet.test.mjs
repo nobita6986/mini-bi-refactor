@@ -146,7 +146,7 @@ test("409 khong auto-retry, network/5xx giu intent key", () => {
 
 test("success reload tu server va chi clear staged sau khi server xac nhan", () => {
   assert.match(saveHandler, /if \(result\.kind === "saved"\)/);
-  assert.match(saveHandler, /await reloadDrafts\(\);/);
+  assert.match(saveHandler, /await syncDraftsAndSubmissions\(\);/);
   const savedBranch = saveHandler.indexOf('if (result.kind === "saved")');
   const removeSavedRows = saveHandler.indexOf("deleteSpreadsheetRow(model, clientRowId)", savedBranch);
   assert.ok(removeSavedRows > savedBranch, "chi bo cac dong server da xac nhan trong nhanh saved");
@@ -333,3 +333,40 @@ test("khong co N+1 entry-detail fetch trong duong staged", () => {
 //   circular import.
 // - Không thay đổi `package.json` / `pnpm-lock.yaml`.
 import "./direct-entry-text-cell-regression.test.mjs";
+
+test("syncDraftsAndSubmissions, reload-failure surface, HRP-first quick/persisted drawer, and CCCD submit guard are wired in live", () => {
+  assert.match(live, /const loadSubmissions = useCallback[\s\S]*?\): Promise<boolean>/);
+  assert.match(live, /const syncDraftsAndSubmissions = useCallback\(async \(\): Promise<boolean> =>/);
+  assert.match(live, /const RELOAD_SYNC_FAILURE_MESSAGE =\s*"Đã cập nhật bản nháp, nhưng không tải lại được danh sách\. Hãy làm mới trang để đồng bộ\."/);
+  assert.match(live, /const surfaceReloadSyncFailure = useCallback\(\(\) => \{\s*setLifecycleMessage\(RELOAD_SYNC_FAILURE_MESSAGE\);\s*setStagedMessageWithTone\(RELOAD_SYNC_FAILURE_MESSAGE, "info"\);\s*\}/);
+
+  // syncDraftsAndSubmissions awaited before final status in onStagedSave (draft edit + new batch), onQuickSaveRow, drawer save, and handleWorkerIntakeSaved
+  assert.match(saveHandler, /const synced = await syncDraftsAndSubmissions\(\);[\s\S]*?if \(!synced\) \{\s*surfaceReloadSyncFailure\(\);/);
+  assert.match(live, /const onSavePersistedDrawerRow = useCallback\(async \(rowId: string\) => \{[\s\S]*?await syncDraftsAndSubmissions\(\)/);
+  assert.match(live, /const handleWorkerIntakeSaved = useCallback\(async \(\) => \{\s*const synced = await syncDraftsAndSubmissions\(\);\s*if \(!synced\) surfaceReloadSyncFailure\(\);/);
+
+  // Persisted provider change never auto-picks arbitrary recruiter
+  assert.equal(/existingRecruiter \?\? currentCatalog\?\.recruiters\.find/.test(providerEditHandler), false);
+  assert.match(providerEditHandler, /recruiterId: keptRecruiter \? keptRecruiter\.recruiter_id : ""/);
+
+  // Quick editor & persisted drawer testids + HRP-first CTV gating + contextual-quick-edit
+  for (const testId of [
+    "quick-edit-national-id",
+    "quick-edit-provider",
+    "quick-edit-recruiter",
+    "quick-edit-collaborator",
+    "quick-edit-save",
+    "persisted-national-id",
+    "persisted-provider",
+    "persisted-recruiter",
+    "persisted-collaborator",
+    "contextual-quick-edit",
+  ]) {
+    assert.match(live, new RegExp(`data-testid="${testId}"`), testId);
+  }
+  assert.match(live, /Chọn nhân viên HRP phụ trách trước/);
+  assert.match(live, /issue\.clientRowId === target\.clientRowId && issue\.severity === "error"/);
+  assert.match(live, /missingCccdSubmissionIds=\{missingCccdSubmissionIds\}/);
+  assert.match(live, /officialSubmitCccdBlockReason\(/);
+  assert.match(live, /rowHasValidOfficialCccd\(current\)/);
+});

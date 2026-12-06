@@ -190,7 +190,7 @@ test("buildFormProfileValidation requires 12-digit CCCD and allows blank display
     ),
   );
 
-  // Grid mode: still requires displayName and allows empty nationalId
+  // Grid mode: requires BOTH displayName and strict 12-digit CCCD
   const gridWithBlankName = buildSpreadsheetValidation({
     rows: [rowBlankNameWithCccd],
     referenceDate: "2026-04-10",
@@ -208,7 +208,27 @@ test("buildFormProfileValidation requires 12-digit CCCD and allows blank display
     referenceDate: "2026-04-10",
     catalogFor: () => PASTE_CATALOG,
   });
-  assert.equal(gridWithNameWithoutCccd.canSave, true);
+  assert.equal(gridWithNameWithoutCccd.canSave, false);
+  assert.ok(
+    gridWithNameWithoutCccd.cellIssues.some(
+      (issue) => issue.clientRowId === "r1" && issue.columnKey === "national_id" && issue.code === "PASTE_VALUE_REQUIRED",
+    ),
+  );
+
+  const rowNameWithCccd = {
+    ...rowBlankNameWithCccd,
+    cells: {
+      ...rowBlankNameWithCccd.cells,
+      display_name: "Nguyễn Văn Lưới",
+      national_id: "079095008811",
+    },
+  };
+  const gridValid = buildSpreadsheetValidation({
+    rows: [rowNameWithCccd],
+    referenceDate: "2026-04-10",
+    catalogFor: () => PASTE_CATALOG,
+  });
+  assert.equal(gridValid.canSave, true);
 });
 
 test("cccd-review-contract parses queue query and resolve requests", () => {

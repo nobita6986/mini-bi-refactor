@@ -60,14 +60,14 @@ test("only the approved 19 data columns render; action rail is outside that set"
   // "Bộ Công An" cho ho so moi).
   assert.deepEqual(DIRECT_ENTRY_DEFAULT_GRID_COLUMN_KEYS, [
     "row_index", "project_id", "provider_type", "recruiter_id", "collaborator_id", "labor_type",
-    "first_work_date", "initial_status", "display_name", "phone", "national_id", "gender", "date_of_birth",
-    "national_id_issued_at", "address", "account_number", "bank_name",
+    "first_work_date", "national_id", "display_name", "phone", "gender", "date_of_birth",
+    "national_id_issued_at", "address", "initial_status", "account_number", "bank_name",
     "account_holder_name", "general_note",
   ]);
   assert.equal(DIRECT_ENTRY_DEFAULT_GRID_COLUMN_KEYS.length, 19);
   assert.equal(DIRECT_ENTRY_DEFAULT_GRID_COLUMN_KEYS.includes("national_id_issued_place"), false,
     "national_id_issued_place khong con la cot UI");
-  // R1: DataGrid chi nhan 18 default columns. ACTION_RAIL chi con la tap
+  // R1: DataGrid chi nhan 19 default columns. ACTION_RAIL chi con la tap
   // metadata ngoai DataGrid (cho action rail ben ngoai).
   assert.deepEqual(DIRECT_ENTRY_ACTION_RAIL_COLUMN_KEYS, ["save_status", "row_actions"]);
   assert.equal(DIRECT_ENTRY_DEFAULT_GRID_COLUMN_KEYS.some((key) =>

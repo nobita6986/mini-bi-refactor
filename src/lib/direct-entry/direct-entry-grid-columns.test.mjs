@@ -20,6 +20,7 @@ import { workerProfileField } from "./worker-profile-import-contract.ts";
 const H05_LABEL_OVERRIDES = Object.freeze({
   address: "Địa chỉ",
   phone: "Số điện thoại",
+  national_id: "CCCD",
   provider_hint: "HRP/Vendor",
   recruiter_id: "Người tuyển / Vendor",
   initial_status: "Trạng thái làm việc",
@@ -59,11 +60,20 @@ test("registry tai su dung worker-profile spec thay vi nhan ban contract", () =>
     } else if (column.key !== "provider_hint" && column.key !== "recruiter_id") {
       assert.equal(column.label, contractField.canonicalHeader, column.key);
     }
-    assert.equal(column.required, contractField.requirement === "required", column.key);
+    const expectedRequired = column.key === "national_id"
+      ? true
+      : contractField.requirement === "required";
+    assert.equal(column.required, expectedRequired, column.key);
   }
   for (const key of ["cccd_documents", "save_status", "row_actions"]) {
     assert.equal(directEntryGridColumn(key)?.contractField, null, key);
   }
+  assert.equal(directEntryGridColumn("provider_type")?.label, "Nguồn");
+  assert.equal(directEntryGridColumn("provider_type")?.required, true);
+  assert.equal(directEntryGridColumn("national_id")?.label, "CCCD");
+  assert.equal(directEntryGridColumn("national_id")?.required, true);
+  assert.equal(directEntryGridColumn("collaborator_id")?.label, "CTV");
+  assert.equal(directEntryGridColumn("collaborator_id")?.required, false);
   assert.equal(directEntryGridColumn("provider_hint")?.label, "HRP/Vendor");
   assert.equal(directEntryGridColumn("recruiter_id")?.label, "Người tuyển / Vendor");
 });
@@ -76,8 +86,8 @@ test("default grid includes employment status and excludes the action rail", () 
   // còn trong template Excel mới.
   assert.deepEqual(DIRECT_ENTRY_DEFAULT_GRID_COLUMN_KEYS, [
     "row_index", "project_id", "provider_type", "recruiter_id", "collaborator_id", "labor_type",
-    "first_work_date", "initial_status", "display_name", "phone", "national_id", "gender", "date_of_birth",
-    "national_id_issued_at", "address", "account_number", "bank_name",
+    "first_work_date", "national_id", "display_name", "phone", "gender", "date_of_birth",
+    "national_id_issued_at", "address", "initial_status", "account_number", "bank_name",
     "account_holder_name", "general_note",
   ]);
   assert.equal(DIRECT_ENTRY_DEFAULT_GRID_COLUMN_KEYS.length, 19);
@@ -87,9 +97,10 @@ test("default grid includes employment status and excludes the action rail", () 
   assert.equal(DIRECT_ENTRY_DEFAULT_GRID_COLUMN_KEYS[projectIndex + 2], "recruiter_id");
   assert.equal(DIRECT_ENTRY_DEFAULT_GRID_COLUMN_KEYS[projectIndex + 3], "collaborator_id");
   assert.equal(DIRECT_ENTRY_DEFAULT_GRID_COLUMN_KEYS[projectIndex + 4], "labor_type");
-  const nameIndex = DIRECT_ENTRY_DEFAULT_GRID_COLUMN_KEYS.indexOf("display_name");
-  assert.equal(DIRECT_ENTRY_DEFAULT_GRID_COLUMN_KEYS[nameIndex + 1], "phone");
-  assert.equal(DIRECT_ENTRY_DEFAULT_GRID_COLUMN_KEYS[nameIndex + 2], "national_id");
+  const startDateIndex = DIRECT_ENTRY_DEFAULT_GRID_COLUMN_KEYS.indexOf("first_work_date");
+  assert.equal(DIRECT_ENTRY_DEFAULT_GRID_COLUMN_KEYS[startDateIndex + 1], "national_id");
+  assert.equal(DIRECT_ENTRY_DEFAULT_GRID_COLUMN_KEYS[startDateIndex + 2], "display_name");
+  assert.equal(DIRECT_ENTRY_DEFAULT_GRID_COLUMN_KEYS[startDateIndex + 3], "phone");
   // Ma NLĐ khong xuat hien tren grid va khong cho nhap o day; server tu sinh.
   assert.equal(DIRECT_ENTRY_DEFAULT_GRID_COLUMN_KEYS.includes("employee_code"), false);
   // P3-W07C-R3: `Nơi cấp` không còn hiện trên grid mặc định.

@@ -195,18 +195,35 @@
   color: var(--semantic-error, #be123c);
 }
 
-.lookupRow {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 10px;
-  align-items: end;
-}
-
-.cccdInputWrap {
+.searchForm {
   display: flex;
   flex-direction: column;
   gap: 6px;
   min-width: 0;
+}
+
+.fieldLabel {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--foreground);
+}
+
+.lookupRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: stretch;
+}
+
+.lookupControl {
+  height: 44px;
+  min-height: 44px;
+  box-sizing: border-box;
+  margin: 0;
+}
+
+.lookupRow .primaryBtn {
+  white-space: nowrap;
 }
 
 .field {
@@ -594,10 +611,6 @@
     padding: 14px;
   }
 
-  .lookupRow {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
   .formGrid,
   .compareGrid,
   .uploadGrid {
@@ -627,5 +640,11 @@
   .linkBtn {
     white-space: normal;
     text-align: center;
+  }
+}
+
+@media (max-width: 340px) {
+  .lookupRow {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
