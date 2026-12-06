@@ -2402,23 +2402,18 @@ export function DirectEntryLive({
             },
           });
         }
+        const invalidRowCount = stagedValidation.rows.filter((row) => !row.canProceed).length;
+        setStagedValidationTriggered(invalidRowCount > 0);
         // The newly created row belongs to a newly created DRAFT submission.
         // Refresh both projections before resolving selection: document upload
         // stays fail-closed unless isRowEditable can confirm that submission is
         // DRAFT, and the list loaded at page entry cannot contain this batch.
-        const synced = await syncDraftsAndSubmissions();
-        const invalidRowCount = stagedValidation.rows.filter((row) => !row.canProceed).length;
-        setStagedValidationTriggered(invalidRowCount > 0);
-        if (!synced) {
-          surfaceReloadSyncFailure();
-        } else {
-          setStagedMessageWithTone(
-            "Đã lưu " + result.entryIds.length + " hồ sơ người lao động." +
-              (invalidRowCount > 0
-                ? " Còn " + invalidRowCount + " dòng chưa hợp lệ; hãy sửa các lỗi đang hiển thị rồi lưu tiếp."
-                : ""),
-            invalidRowCount > 0 ? "info" : "success",
-          );
+        let synced = false;
+        try {
+          const [, submissionsOk] = await Promise.all([reloadDrafts(), loadSubmissions("replace")]);
+          synced = submissionsOk;
+        } catch {
+          synced = false;
         }
         // Map lai selection: chi giu persisted row co entry_id trung khop;
         // KHONG doan theo row index/ho ten/CCCD.
@@ -2431,6 +2426,17 @@ export function DirectEntryLive({
             setSelectedClientRowId(null);
             setSavedCtaClientRowId(null);
           }
+        }
+        if (!synced) {
+          surfaceReloadSyncFailure();
+        } else {
+          setStagedMessageWithTone(
+            "Đã lưu " + result.entryIds.length + " hồ sơ người lao động." +
+              (invalidRowCount > 0
+                ? " Còn " + invalidRowCount + " dòng chưa hợp lệ; hãy sửa các lỗi đang hiển thị rồi lưu tiếp."
+                : ""),
+            invalidRowCount > 0 ? "info" : "success",
+          );
         }
         return { submissionId: result.submissionId, entryIds: savedEntryIds };
       }
@@ -2449,7 +2455,7 @@ export function DirectEntryLive({
       setStagedBusy(false);
     }
   }, [editingDraftSubmissionId, hasActiveLaborTypes, inputMode, invalidateStagedUndo,
-    onPaymentEntryVersionChange,
+    loadSubmissions, onPaymentEntryVersionChange, reloadDrafts,
     cccdBackStages, cccdFrontStages, contractStages, documentStageIdsBySourceRow,
     portraitStageIdsBySourceRow, portraitStages, reconcileStagedDocuments, saveRow,
     selectedClientRowId, setSelectedClientRowId, setStagedMessage, setStagedModel, stagedModel,
