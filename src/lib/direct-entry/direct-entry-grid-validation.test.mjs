@@ -10,6 +10,7 @@ import {
 import {
   createSpreadsheetRowModel,
   updateSpreadsheetRowCells,
+  updateSpreadsheetRowProviderType,
 } from "./spreadsheet-row-model.ts";
 
 const REFERENCE_DATE = "2026-10-16";
@@ -26,10 +27,11 @@ const catalogFor = () => ({
   labor_types: [{ id: "TEMPORARY", label: "Thời vụ" }],
 });
 
-function withRow(model, index, patch) {
+function withRow(model, index, patch, providerType = "hrp") {
   const row = model.rows[index];
   assert.ok(row);
-  return updateSpreadsheetRowCells(model, row.clientRowId, patch);
+  const next = providerType ? updateSpreadsheetRowProviderType(model, row.clientRowId, providerType) : model;
+  return updateSpreadsheetRowCells(next, row.clientRowId, patch);
 }
 function rowIdAt(model, index) {
   const row = model.rows[index];
@@ -90,6 +92,7 @@ test("dong hop le duoc resolve catalog va khong co issue", () => {
   model = withRow(model, 0, {
     project_id: PROJECT.label,
     first_work_date: REFERENCE_DATE,
+    national_id: "079095008811",
     display_name: "Nguyễn Văn Giả A",
     recruiter_id: RECRUITER.label,
     labor_type: "Thời vụ",
@@ -110,6 +113,7 @@ test("issue duoc gan dung clientRowId va column key; dong hop le van duoc phep l
   model = withRow(model, 0, {
     project_id: PROJECT.label,
     first_work_date: REFERENCE_DATE,
+    national_id: "079095008811",
     display_name: "Nguyễn Văn Giả A",
     recruiter_id: RECRUITER.label,
     labor_type: "Thời vụ",
@@ -144,6 +148,7 @@ test("employee code is omitted from client-side validation because server assign
     model = withRow(model, index, {
       project_id: PROJECT.label,
       first_work_date: REFERENCE_DATE,
+      national_id: index === 0 ? "079095008811" : "079095008812",
       display_name: "Nguyễn Văn Giả " + index,
       recruiter_id: RECRUITER.label,
       labor_type: "Thời vụ",
@@ -156,6 +161,71 @@ test("employee code is omitted from client-side validation because server assign
   assert.equal(validation.canSave, true);
   assert.equal(validation.rows[0]?.employeeCode, "");
   assert.equal(validation.rows[1]?.employeeCode, "");
+});
+
+test("grid enforces Nguồn *, strict 12-digit CCCD (no 000000000000, preserves leading 0)", () => {
+  let model = createSpreadsheetRowModel();
+  model = withRow(model, 0, {
+    project_id: PROJECT.label,
+    first_work_date: REFERENCE_DATE,
+    national_id: "079095008811",
+    display_name: "Nguyễn Văn Giả A",
+    recruiter_id: RECRUITER.label,
+    labor_type: "Thời vụ",
+  }, "");
+  const missingProvider = buildSpreadsheetValidation({
+    rows: model.rows, referenceDate: REFERENCE_DATE, catalogFor,
+  });
+  assert.equal(missingProvider.canSave, false);
+  assert.ok(spreadsheetCellIssuesFor(missingProvider, rowIdAt(model, 0), "provider_type")
+    .some((issue) => issue.code === "PROVIDER_REQUIRED"));
+
+  let zeroCccdModel = createSpreadsheetRowModel();
+  zeroCccdModel = withRow(zeroCccdModel, 0, {
+    project_id: PROJECT.label,
+    first_work_date: REFERENCE_DATE,
+    national_id: "000000000000",
+    display_name: "Nguyễn Văn Giả A",
+    recruiter_id: RECRUITER.label,
+    labor_type: "Thời vụ",
+  });
+  const zeroCccd = buildSpreadsheetValidation({
+    rows: zeroCccdModel.rows, referenceDate: REFERENCE_DATE, catalogFor,
+  });
+  assert.equal(zeroCccd.canSave, false);
+  assert.ok(spreadsheetCellIssuesFor(zeroCccd, rowIdAt(zeroCccdModel, 0), "national_id")
+    .some((issue) => issue.code === "PASTE_NATIONAL_ID_INVALID"));
+
+  let nineDigitModel = createSpreadsheetRowModel();
+  nineDigitModel = withRow(nineDigitModel, 0, {
+    project_id: PROJECT.label,
+    first_work_date: REFERENCE_DATE,
+    national_id: "123456789",
+    display_name: "Nguyễn Văn Giả A",
+    recruiter_id: RECRUITER.label,
+    labor_type: "Thời vụ",
+  });
+  const nineDigit = buildSpreadsheetValidation({
+    rows: nineDigitModel.rows, referenceDate: REFERENCE_DATE, catalogFor,
+  });
+  assert.equal(nineDigit.canSave, false);
+  assert.ok(spreadsheetCellIssuesFor(nineDigit, rowIdAt(nineDigitModel, 0), "national_id")
+    .some((issue) => issue.code === "PASTE_NATIONAL_ID_INVALID"));
+
+  let missingCccdModel = createSpreadsheetRowModel();
+  missingCccdModel = withRow(missingCccdModel, 0, {
+    project_id: PROJECT.label,
+    first_work_date: REFERENCE_DATE,
+    display_name: "Nguyễn Văn Giả A",
+    recruiter_id: RECRUITER.label,
+    labor_type: "Thời vụ",
+  });
+  const missingCccd = buildSpreadsheetValidation({
+    rows: missingCccdModel.rows, referenceDate: REFERENCE_DATE, catalogFor,
+  });
+  assert.equal(missingCccd.canSave, false);
+  assert.ok(spreadsheetCellIssuesFor(missingCccd, rowIdAt(missingCccdModel, 0), "national_id")
+    .some((issue) => issue.code === "PASTE_VALUE_REQUIRED"));
 });
 
 test("catalog missing duoc bao tai dung cot va chan save", () => {

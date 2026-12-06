@@ -116,9 +116,10 @@ test("catalog parsers keep backward compatibility when collaborators omitted and
 
 test("grid columns and spreadsheet row model handle 3 sources and clear CTV on source switch", () => {
   assert.deepEqual([...DIRECT_ENTRY_PROVIDER_OPTIONS], ["HRP", "Vendor", "CTV"]);
-  const colIdx = DIRECT_ENTRY_DEFAULT_GRID_COLUMN_KEYS.indexOf("collaborator_id");
+  assert.equal(DIRECT_ENTRY_DEFAULT_GRID_COLUMN_KEYS.includes("collaborator_id"), false);
+  const provIdx = DIRECT_ENTRY_DEFAULT_GRID_COLUMN_KEYS.indexOf("provider_type");
   const recIdx = DIRECT_ENTRY_DEFAULT_GRID_COLUMN_KEYS.indexOf("recruiter_id");
-  assert.equal(colIdx, recIdx + 1);
+  assert.equal(recIdx, provIdx + 1);
   assert.equal(DIRECT_ENTRY_GRID_COLUMNS.length, 29);
 
   const recruiters = [
@@ -137,14 +138,20 @@ test("grid columns and spreadsheet row model handle 3 sources and clear CTV on s
   assert.equal(model.rows[0].providerType, "ctv");
   assert.equal(model.rows[0].cells.collaborator_id, "CTV001");
 
-  // Switching CTV -> HRP preserves HRP recruiter and clears collaborator_id
+  // Switching CTV -> HRP clears BOTH recruiter_id and collaborator_id
   model = updateSpreadsheetRowProviderType(model, rowId, "hrp");
   assert.equal(model.rows[0].providerType, "hrp");
-  assert.equal(model.rows[0].cells.recruiter_id, HRP_RECRUITER_ID);
+  assert.equal(model.rows[0].cells.recruiter_id, "");
+  assert.equal(model.rows[0].cells.collaborator_id, "");
+
+  // Switching HRP -> CTV clears recruiter_id and collaborator_id
+  model = updateSpreadsheetRowCells(model, rowId, { recruiter_id: HRP_RECRUITER_ID });
+  model = updateSpreadsheetRowProviderType(model, rowId, "ctv");
+  assert.equal(model.rows[0].providerType, "ctv");
+  assert.equal(model.rows[0].cells.recruiter_id, "");
   assert.equal(model.rows[0].cells.collaborator_id, "");
 
   // Switching CTV -> Vendor clears BOTH recruiter_id and collaborator_id
-  model = updateSpreadsheetRowProviderType(model, rowId, "ctv");
   model = updateSpreadsheetRowCells(model, rowId, {
     recruiter_id: HRP_RECRUITER_ID,
     collaborator_id: "CTV001",
@@ -188,7 +195,7 @@ test("grid and form validation enforce active CTV when providerType === ctv", ()
     existing: [],
   });
   assert.equal(missingCtv.canSave, false);
-  assert.ok(missingCtv.cellIssues.some((i) => i.columnKey === "collaborator_id" && i.code === "CTV_REQUIRED"));
+  assert.ok(missingCtv.cellIssues.some((i) => i.columnKey === "recruiter_id" && i.code === "CTV_REQUIRED"));
 
   const missingCtvForm = buildFormProfileValidation({
     rows: [model.rows[0]],
@@ -199,6 +206,20 @@ test("grid and form validation enforce active CTV when providerType === ctv", ()
   assert.equal(missingCtvForm.canSave, false);
   assert.ok(missingCtvForm.cellIssues.some((i) => i.columnKey === "collaborator_id" && i.code === "CTV_REQUIRED"));
 
+  const unlinkedCtvModel = updateSpreadsheetRowCells(model, rowId, {
+    recruiter_id: "",
+    collaborator_id: "CTV001",
+  });
+  const unlinkedCtv = buildSpreadsheetValidation({
+    rows: [unlinkedCtvModel.rows[0]],
+    referenceDate: "2026-11-28",
+    catalogFor,
+    existing: [],
+  });
+  assert.equal(unlinkedCtv.canSave, false);
+  assert.ok(unlinkedCtv.cellIssues.some((i) =>
+    i.columnKey === "recruiter_id" && i.code === "CTV_RECRUITER_REQUIRED"));
+
   const inactiveModel = updateSpreadsheetRowCells(model, rowId, { collaborator_id: "CTV002" });
   const inactiveCtv = buildSpreadsheetValidation({
     rows: [inactiveModel.rows[0]],
@@ -207,7 +228,7 @@ test("grid and form validation enforce active CTV when providerType === ctv", ()
     existing: [],
   });
   assert.equal(inactiveCtv.canSave, false);
-  assert.ok(inactiveCtv.cellIssues.some((i) => i.columnKey === "collaborator_id"));
+  assert.ok(inactiveCtv.cellIssues.some((i) => i.columnKey === "recruiter_id"));
 
   const validModel = updateSpreadsheetRowCells(model, rowId, { collaborator_id: "CTV001" });
   const validGrid = buildSpreadsheetValidation({
@@ -575,13 +596,15 @@ test("worker detail, directory, export, and edit options support active and deac
   assert.equal(options[1].value, "CTV001");
 });
 
-test("UI components wire 3 source options and dependent CTV controls", () => {
+test("UI components wire 3 source options and merged HRP/Đối tác CTV controls", () => {
   const gridSrc = readFileSync(new URL("../../components/direct-entry/direct-entry-spreadsheet-grid.tsx", import.meta.url), "utf8");
   const formSrc = readFileSync(new URL("../../components/direct-entry/direct-entry-multi-entry-form.tsx", import.meta.url), "utf8");
   const liveSrc = readFileSync(new URL("../../components/direct-entry/direct-entry-live.tsx", import.meta.url), "utf8");
   assert.match(gridSrc, /<option value="ctv">CTV<\/option>/);
-  assert.match(gridSrc, /column\.key !== "collaborator_id" \|\| row\.providerType === "ctv"/);
+  assert.match(gridSrc, /props\.columnKey === "recruiter_id" && props\.row\.providerType === "ctv"/);
+  assert.match(gridSrc, /aria-label="HRP\/Đối tác"/);
   assert.match(formSrc, /<option value="ctv">CTV<\/option>/);
   assert.match(formSrc, /disabled=\{row\.providerType !== "ctv"\}/);
   assert.match(liveSrc, /collaborator_id/);
+  assert.match(liveSrc, /HRP\/Đối tác/);
 });

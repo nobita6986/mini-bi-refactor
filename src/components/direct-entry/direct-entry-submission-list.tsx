@@ -15,6 +15,7 @@ import { DirectEntryQueueTabs } from "@/components/direct-entry/direct-entry-que
 import {
   actionsForSubmission,
   formatHcmDateTime,
+  MISSING_CCCD_SUBMIT_MESSAGE,
   shortRef,
   SUBMISSION_STATE_LABELS,
   type SubmissionAction,
@@ -49,6 +50,7 @@ export type SubmissionListProps = {
   hasMore: boolean;
   busySubmissionId: string | null;
   blockedSubmissionIds: ReadonlySet<string>;
+  missingCccdSubmissionIds?: ReadonlySet<string>;
   compact?: boolean;
   preflightBeforeSubmit?: boolean;
   officialSubmitLabel?: string;
@@ -85,6 +87,7 @@ export function DirectEntrySubmissionList({
   hasMore,
   busySubmissionId,
   blockedSubmissionIds,
+  missingCccdSubmissionIds,
   compact = false,
   preflightBeforeSubmit = true,
   officialSubmitLabel,
@@ -121,10 +124,17 @@ export function DirectEntrySubmissionList({
       return;
     }
     const submittingDraft = submission.state === "DRAFT" && action.target_state === "SUBMITTED";
+    const submittingOfficial =
+      (submission.state === "DRAFT" || submission.state === "REVIEW") &&
+      action.target_state === "SUBMITTED";
     if (submittingDraft && blockedSubmissionIds.has(submissionId)) {
       setBlockedNotice(
         "Còn dòng chưa được máy chủ xác nhận trong đợt này. Hãy lưu nháp trước khi gửi chính thức.",
       );
+      return;
+    }
+    if (submittingOfficial && missingCccdSubmissionIds?.has(submissionId)) {
+      setBlockedNotice(MISSING_CCCD_SUBMIT_MESSAGE);
       return;
     }
     setBlockedNotice(null);

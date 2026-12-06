@@ -1479,3 +1479,101 @@ test("WorkerReviewHoldsPanel surfaces 409 REVIEW_HOLD_LEGACY_UNRESOLVED cleanly 
 
   handle.unmount();
 });
+
+test("WorkerReviewHoldsPanel embeddedInTab renders expanded without toggle button, updates onOpenCountChange live, and fires onAccessDenied on 403", async () => {
+  let holds = [
+    makeHold({
+      source_entries: [
+        {
+          entry_id: SOURCE_B,
+          employee_code: "hrp-2026-000202",
+          project_id: "PRJ_B",
+          project_name: "Dự án B",
+          first_work_date: "2026-11-15",
+          latest_status: "OFF",
+          voided: false,
+        },
+      ],
+      active_cross_project_on_count: 0,
+      can_confirm_target_now: true,
+    }),
+  ];
+  let totalCount = 12;
+  const openCounts = [];
+  let deniedCalls = 0;
+
+  globalThis.fetch = async (_url, init) => {
+    const method = init?.method ?? "GET";
+    if (method === "GET") {
+      return Response.json(
+        { ok: true, total_count: totalCount, limit: 50, offset: 0, items: holds },
+        { status: 200 },
+      );
+    }
+    totalCount = 11;
+    holds = [];
+    return Response.json(
+      {
+        ok: true,
+        hold_id: HOLD_ID,
+        hold_status: "RESOLVED",
+        hold_reason: "AMBIGUOUS_MULTI_SOURCE_TRANSFER",
+        resolution: "CONFIRMED_TARGET",
+        target_entry_confirmed: true,
+      },
+      { status: 200 },
+    );
+  };
+
+  const handle = mount(WorkerReviewHoldsPanel, {
+    embeddedInTab: true,
+    onOpenCountChange: (count) => openCounts.push(count),
+    onAccessDenied: () => {
+      deniedCalls += 1;
+    },
+  });
+  await handle.flush();
+
+  const toggleBtn = collectNodes(handle.tree).find(
+    (n) => n.props["data-testid"] === "worker-review-holds-toggle",
+  );
+  assert.equal(toggleBtn, undefined);
+  assert.ok(
+    collectNodes(handle.tree).find(
+      (n) => n.props["data-testid"] === "worker-review-holds-panel",
+    ),
+  );
+  assert.ok(
+    collectNodes(handle.tree).find(
+      (n) => n.props["data-testid"] === `worker-review-hold-item-${HOLD_ID}`,
+    ),
+  );
+  assert.deepEqual(openCounts, [12]);
+
+  // Resolving updates onOpenCountChange live to 11
+  collectNodes(handle.tree)
+    .find((n) => n.props["data-testid"] === `worker-review-hold-resolve-btn-${HOLD_ID}`)
+    .props.onClick({ currentTarget: null });
+  await handle.flush();
+  collectNodes(handle.tree)
+    .find((n) => n.type === "form")
+    .props.onSubmit({ preventDefault() {} });
+  await handle.flush();
+  assert.deepEqual(openCounts, [12, 11]);
+  assert.equal(deniedCalls, 0);
+  handle.unmount();
+
+  // 403 fail-closed triggers onAccessDenied
+  globalThis.fetch = async () =>
+    Response.json({ ok: false, code: "WORKER_REVIEW_HOLD_ACCESS_DENIED" }, { status: 403 });
+  const deniedHandle = mount(WorkerReviewHoldsPanel, {
+    embeddedInTab: true,
+    onAccessDenied: () => {
+      deniedCalls += 1;
+    },
+  });
+  await deniedHandle.flush();
+  assert.equal(deniedHandle.tree, null);
+  assert.equal(deniedCalls, 1);
+  deniedHandle.unmount();
+});

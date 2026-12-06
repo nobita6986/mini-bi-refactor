@@ -142,8 +142,9 @@ describe("R2.2 — Direct Entry Grid No-Touch & CSS Isolation Guard", () => {
 
       assert.ok(curToolbarIdx > 0 && curViewportIdx > curToolbarIdx);
       assert.match(currentGrid, /"hrp" \| "vendor" \| "ctv" \| ""/);
-      assert.match(currentGrid, /column\.key === "collaborator_id"/);
+      assert.match(currentGrid, /props\.columnKey === "recruiter_id" && props\.row\.providerType === "ctv"/);
       assert.match(currentGrid, /aria-label="Nguồn"/);
+      assert.match(currentGrid, /aria-label="HRP\/Đối tác"/);
 
       for (const relPath of CTV_EXTENDED_GRID_FILES) {
         const content = readWorkingFile(relPath);
@@ -239,7 +240,7 @@ describe("R2.2 — Direct Entry Grid No-Touch & CSS Isolation Guard", () => {
       assert.match(gridSlice, /data-testid="spreadsheet-save"/);
     });
 
-    it("preserves mobileSection drawer/dialog structure with Nguồn (HRP/Vendor/CTV) and CTV selector", () => {
+    it("preserves mobileSection drawer/dialog structure with Nguồn (HRP/Vendor/CTV) and merged HRP/Đối tác selector", () => {
       const currentSource = readWorkingFile(relPath);
       const currentMobileSlice = extractMobileSectionToEofSlice(currentSource);
 
@@ -247,7 +248,8 @@ describe("R2.2 — Direct Entry Grid No-Touch & CSS Isolation Guard", () => {
       assert.match(currentMobileSlice, /<option value="hrp">/);
       assert.match(currentMobileSlice, /<option value="vendor">/);
       assert.match(currentMobileSlice, /<option value="ctv">/);
-      assert.match(currentMobileSlice, /Cộng tác viên \(CTV\)/);
+      assert.match(currentMobileSlice, /HRP\/Đối tác/);
+      assert.match(currentMobileSlice, /Nhân viên HRP phụ trách CTV/);
       assert.match(currentMobileSlice, /collaborator_id/);
     });
   });

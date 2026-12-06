@@ -110,9 +110,11 @@ test("R6-B7: doi ngay khong phat request catalog theo ngay moi", () => {
 test("R6-B8/B9: catalog hien tai resolve UUID recruiter thanh label, khong bao thieu danh muc cho ngay lich su", () => {
   let model = createSpreadsheetRowModel();
   const rowId = model.rows[0].clientRowId;
+  model = updateSpreadsheetRowProviderType(model, rowId, "hrp");
   model = updateSpreadsheetRowCells(model, rowId, {
     project_id: PROJECT.label,
     first_work_date: "2026-10-02",
+    national_id: "079095008811",
     display_name: "Nguyễn Văn Giả A",
     recruiter_id: RECRUITER.label,
     labor_type: "Thời vụ",
