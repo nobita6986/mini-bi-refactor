@@ -2252,6 +2252,11 @@ export function DirectEntryLive({
             return;
           }
         }
+        try {
+          await Promise.all([reloadDrafts(), loadSubmissions("replace")]);
+        } catch {
+          setLifecycleMessage("Đã lưu thay đổi. Không tải lại được danh sách; hãy làm mới trang để đồng bộ.");
+        }
         setEditingDraftSubmissionId(null);
         if (!hasStagedRows) setStagedModel(createSpreadsheetRowModel());
         setStagedValidationTriggered(false);
@@ -2260,11 +2265,6 @@ export function DirectEntryLive({
         setStagedMessageWithTone(hasStagedRows
           ? "Đã cập nhật bản nháp. Các dòng mới vẫn được giữ để lưu thành lượt nhập riêng."
           : "Đã cập nhật bản nháp thành công.", "success");
-        try {
-          await Promise.all([reloadDrafts(), loadSubmissions("replace")]);
-        } catch {
-          setLifecycleMessage("Đã lưu thay đổi. Không tải lại được danh sách; hãy làm mới trang để đồng bộ.");
-        }
       } finally {
         stagedInFlight.current = false;
         setStagedBusy(false);

@@ -4861,16 +4861,6 @@ async function main() {
       await fillTextCellInGrid(adminPage, 1, 7, LEG_FIXED_CCCD);
       await adminPage.click('[data-testid="spreadsheet-save"]');
       await adminPage.waitForText("Đã cập nhật bản nháp thành công.", "main");
-      // Wait for post-save reloadDrafts() + loadSubmissions("replace") to finish updating submission version
-      await sleep(600);
-      await adminPage.waitFor(
-        () => {
-          const panel = document.querySelector('[aria-label="Danh sách đợt nhập liệu"]');
-          return Boolean(panel && !panel.textContent?.includes("Đang tải danh sách đợt nhập liệu"));
-        },
-        undefined,
-        { label: "submission list refreshed after draft save" },
-      );
 
       const { rows: [entryAfterFix] } = await pool.query(
         "select worker_details->'national_id'->>'value' as cccd from public.direct_entries where entry_id = $1::uuid",
