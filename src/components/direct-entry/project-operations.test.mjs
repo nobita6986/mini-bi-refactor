@@ -291,3 +291,12 @@ test("project location UI: hien thi toa do/ban kinh/confirmed_at, cap nhat + xoa
   assert.match(source, /radius_meters/);
   assert.match(source, /canManageProjectMaster=\{detail\.can_manage_project_master\}/);
 });
+
+test("AT-08: active project items expose a direct 'Thêm người lao động' link prefilling project_id", () => {
+  assert.match(source, /import Link from "next\/link"/);
+  assert.match(
+    source,
+    /href=\{`\/direct-entry\?project_id=\$\{encodeURIComponent\(project\.project_id\)\}`\}/,
+  );
+  assert.match(source, /Thêm người lao động/);
+});

@@ -65,7 +65,7 @@ test("W2S1: dialog đủ các nhóm dữ liệu đã chốt và trạng thái t�
   assert.match(dialog, /<dt>CCCD<\/dt>/);
 });
 
-test("W2S1: quyền chỉ đến từ capability server-resolved, không suy từ tab/role; Xem chi tiết chỉ đọc", () => {
+test("W2S1 + Phase 5.3: quyền chỉ đến từ capability server-resolved, portrait chỉ đọc và root profile edit dùng đúng API", () => {
   assert.match(operations, /actor\?\.capabilities\.includes\("document_upload"\) === true/);
   const proposeDrawerCall = operations.match(/<ProposeDrawer[\s\S]*?\n      \/>/)?.[0] ?? "";
   const detailDialogCall = operations.match(/<WorkerDetailDialog[\s\S]*?\n      \/>/)?.[0] ?? "";
@@ -73,14 +73,15 @@ test("W2S1: quyền chỉ đến từ capability server-resolved, không suy t�
   assert.doesNotMatch(detailDialogCall, /canUploadDocuments/);
   assert.doesNotMatch(dialog, /canUploadDocuments/);
   assert.match(dialog, /canUpload=\{false\}/);
-  assert.doesNotMatch(dialog, /type="file"|privileged-edit|change-requests/);
+  assert.doesNotMatch(dialog, /type="file"|change-requests/);
   assert.doesNotMatch(dialog, /\.role\b/);
   assert.doesNotMatch(dialog, /allowed_actions\.view_pii/);
 });
 
-test("W2S1: dialog dùng đúng projection server, không gọi API/RPC trực tiếp hay gọi nhiều nguồn", () => {
+test("W2S1 + Phase 5.3: dialog dùng projection server cho entry detail và worker-profiles cho root edit", () => {
   assert.match(dialog, /fetchWorkerDetail\(row\.entry_id, fetch\)/);
-  assert.doesNotMatch(dialog, /fetch\("\/api/);
+  assert.match(dialog, /\/api\/direct-entry\/worker-profiles\/\$\{encodeURIComponent\(/);
+  assert.match(dialog, /\/privileged-edit`/);
   assert.doesNotMatch(dialog, /\.rpc\(/);
   assert.doesNotMatch(dialog, /storage_key|X-Amz|signedUrl|signed_url/);
   assert.doesNotMatch(dialog, /from "next\/image"/);
@@ -88,7 +89,7 @@ test("W2S1: dialog dùng đúng projection server, không gọi API/RPC trực t
   assert.match(dialog, /detail\.worker\.national_id/);
   assert.match(dialog, /detail\.worker\.date_of_birth/);
   assert.match(dialog, /Thời gian nhập liệu/);
-  assert.match(dialog, /formatHcmDateTime\(detail\.createdAt\)/);
+  assert.match(dialog, /formatVnDateTime\(detail\.createdAt\)/);
   assert.match(dialog, /Người nhập liệu/);
   assert.match(dialog, /detail\.createdBy\.displayName/);
 });
@@ -100,7 +101,6 @@ test("W2S1: CCCD preview dùng route riêng; KHÔNG dùng portrait preview cho C
   assert.match(dialog, /data-testid=\{`cccd-preview-\$\{documentId\}`\}/);
   // URL do projection module quyet dinh, khong hardcode trong dialog; khong dung portrait preview.
   assert.doesNotMatch(dialog, /workerPortraitPreviewUrl/);
-  assert.doesNotMatch(dialog, /fetch\("\/api\/direct-entry/);
   assert.match(dialog, /workerDocumentReady\(document\)/);
   assert.match(dialog, /type === "EMPLOYMENT_CONTRACT"/);
   assert.match(dialog, /\/documents\/\$\{encodeURIComponent\(document\.document_id\)\}\/download/);
@@ -1058,4 +1058,118 @@ test("NLĐ: WorkerAccountResetPasswordDialog tải chi tiết lười, chặn h�
   assert.equal(notifications.success.length, 1);
   assert.match(notifications.success[0].title, /thu hồi phiên đăng nhập cũ/);
   handle.unmount();
+});
+
+test("Phase 5.3: WorkerDetailDialog root profile patch helpers enforce read-only CCCD in intake, privileged CCCD edit, lock banner, duplicate CCCD 409, inherited docs & sticky safe-area footer", () => {
+  const {
+    buildRootProfilePatch,
+    projectRootProfileForEdit,
+    rootProfileEditErrorMessage,
+    rootProfileFormFromSnapshot,
+  } = Module.createRequire(path.join(repoRoot, "package.json"))(
+    "./src/components/direct-entry/worker-detail-dialog.tsx",
+  );
+
+  const projected = projectRootProfileForEdit({
+    ok: true,
+    profile: {
+      worker_id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+      worker_code: "NLD-0000101",
+      version: 3,
+      display_name: "Nguyễn Văn Gốc",
+      gender: "MALE",
+      date_of_birth: "1995-02-03",
+      national_id: "001234567890",
+      national_id_masked: "001******890",
+      national_id_issued_at: "2022-01-10",
+      national_id_issued_place: "Cục CS QLHC",
+      address: "Hà Nội",
+      phone: "0901234567",
+      cccd_locked: false,
+      allowed_actions: {
+        can_intake_edit: true,
+        can_privileged_edit: true,
+        can_privileged_edit_cccd: true,
+        can_attach_project: true,
+      },
+    },
+  });
+  assert.ok(projected);
+  assert.equal(projected.worker_code, "NLD-0000101");
+
+  const form = rootProfileFormFromSnapshot(projected);
+  // Intake mode ignores CCCD modifications and only emits personal fields
+  const intakeAttempt = buildRootProfilePatch(
+    projected,
+    { ...form, phone: "0988777666", national_id: "009999999999" },
+    false,
+  );
+  assert.equal(intakeAttempt.ok, true);
+  assert.deepEqual(intakeAttempt.patch, { phone: "0988777666" });
+  assert.equal("national_id" in intakeAttempt.patch, false);
+
+  // Privileged mode validates 12-digit leading-zero CCCD
+  const invalidCccd = buildRootProfilePatch(projected, { ...form, national_id: "000000000000" }, true);
+  assert.equal(invalidCccd.ok, false);
+  const validPrivileged = buildRootProfilePatch(
+    projected,
+    { ...form, national_id: "001999888777" },
+    true,
+  );
+  assert.equal(validPrivileged.ok, true);
+  assert.deepEqual(validPrivileged.patch, { national_id: "001999888777" });
+
+  // Error mappings for AT-02 & AT-03
+  assert.match(rootProfileEditErrorMessage(409, "WORKER_IDENTITY_DUPLICATE_CCCD"), /trùng CCCD|hồ sơ NLĐ khác/);
+  assert.match(rootProfileEditErrorMessage(409, "WORKER_CCCD_LOCKED_BY_ACCOUNT"), /khóa/);
+  assert.match(rootProfileEditErrorMessage(403, "WORKER_CCCD_IMMUTABLE_IN_INTAKE"), /chế độ cập nhật thông tin cá nhân/);
+  assert.match(rootProfileEditErrorMessage(409, "VERSION_CONFLICT"), /tải lại/);
+
+  // Structural checks for Phase 5.3 UI elements
+  assert.match(dialog, /data-testid="worker-detail-worker-code"/);
+  assert.match(dialog, /WORKER_INHERITED_DOCUMENT_LABEL/);
+  assert.match(dialog, /WORKER_EPISODE_CONTRACT_LABEL/);
+  assert.match(dialog, /workerEpisodeWorkStatusLabel\(/);
+  assert.match(dialog, /data-testid="worker-detail-cccd-locked-banner"/);
+  assert.match(dialog, /data-testid="worker-detail-intake-edit-btn"/);
+  assert.match(dialog, /data-testid="worker-detail-privileged-edit-btn"/);
+  assert.match(dialog, /data-testid="worker-detail-sticky-footer"/);
+  assert.match(dialog, /env\(safe-area-inset-bottom\)/);
+});
+
+test("Part 3C: WorkerDetailDialog uses flex-column non-overlapping footer, StatusBadge for work status, and DD/MM/YYYY date formatting", () => {
+  const shellCss = readFileSync(
+    new URL("./direct-entry-shell.module.css", import.meta.url),
+    "utf8",
+  );
+  // Flex-column shell with dedicated scrollable body & compact right-aligned non-sticky footer
+  assert.match(
+    shellCss,
+    /\.documentsDialog\[data-testid="worker-detail-dialog"\]\s*\{[\s\S]*overflow:\s*hidden;[\s\S]*padding:\s*0;/,
+  );
+  assert.match(dialog, /<header className="shrink-0 border-b border-border bg-surface/);
+  assert.match(
+    dialog,
+    /data-testid="worker-detail-scroll-body"\s+className="min-h-0 flex-1 overflow-y-auto/,
+  );
+  assert.match(
+    dialog,
+    /<footer\s+data-testid="worker-detail-sticky-footer"\s+className="flex shrink-0 items-center justify-end gap-2 border-t border-border bg-surface/,
+  );
+  assert.doesNotMatch(dialog, /sticky bottom-0/);
+  assert.doesNotMatch(dialog, /styles\.drawerActions/);
+
+  // Work status badge tone mapping
+  assert.match(dialog, /import \{ StatusBadge, type BadgeTone \} from "@\/components\/ui\/badge"/);
+  assert.match(dialog, /<StatusBadge tone=\{workStatusTone\} dot>/);
+  assert.match(dialog, /if \(status === "OFF"\) return "neutral"/);
+  assert.match(dialog, /status === "UNCONFIRMED" \|\| \(status === "ON" && confirmationStatus === "PENDING"\)/);
+  assert.match(dialog, /if \(status === "ON"\) return "success"/);
+
+  // All displayed dates use formatVnDate / formatVnDateTime
+  assert.match(dialog, /formatVnDate\(detail\.worker\.date_of_birth, "Chưa khai báo"\)/);
+  assert.match(dialog, /formatVnDate\(detail\.worker\.national_id_issued_at, "Chưa khai báo"\)/);
+  assert.match(dialog, /formatVnDate\(row\.first_work_date\)/);
+  assert.match(dialog, /formatVnDate\(detail\.employment\.effective_date\)/);
+  assert.match(dialog, /formatVnDateTime\(detail\.createdAt\)/);
 });

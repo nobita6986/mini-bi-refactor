@@ -1,8 +1,13 @@
+import { headers } from "next/headers";
 import { notFound, redirect } from "next/navigation";
 
 import { AccessDenied, AccountUnavailable } from "@/components/auth/access-denied";
 import { TemporaryUnavailable } from "@/components/auth/temporary-unavailable";
 import { WorkerOperations } from "@/components/direct-entry/worker-operations";
+import {
+  parseWorkerOperationsDeepLink,
+  resolveSafeWorkersLoginNext,
+} from "@/lib/auth/auth-ui";
 import { decideWorkerOperationsPageAccess } from "@/lib/auth/direct-entry-page-access";
 import {
   projectClientCapabilities,
@@ -11,6 +16,7 @@ import {
 import { canExportAllWorkers, canExportWorkers } from "@/lib/direct-entry/worker-export-ui-model";
 import {
   adminSecurityNavPredicate,
+  canManageWorkerReviewHolds,
   canReadWorkerDirectoryCatalog,
   resolveAllowedWorkerOperationsTabs,
   workerOperationsAllScopePredicate,
@@ -34,7 +40,11 @@ export const dynamic = "force-dynamic";
 
 export const metadata = { title: "Người lao động" };
 
-export default async function WorkerOperationsPage() {
+export default async function WorkerOperationsPage({
+  searchParams,
+}: {
+  searchParams?: Promise<Record<string, string | string[] | undefined>>;
+}) {
   const uiEnabled = isDirectEntryUiEnabled(process.env.DIRECT_ENTRY_UI_ENABLED);
   const workerPortalEnabled = isWorkerPortalEnabled(process.env.WORKER_PORTAL_ENABLED);
   const actor = uiEnabled ? await resolveActorForRequest().catch(() => null) : null;
@@ -42,8 +52,17 @@ export default async function WorkerOperationsPage() {
   switch (decideWorkerOperationsPageAccess({ uiEnabled, actor })) {
     case "NOT_FOUND":
       notFound();
-    case "REDIRECT_LOGIN":
-      redirect("/login?next=/direct-entry/workers");
+    case "REDIRECT_LOGIN": {
+      const [headerStore, resolvedSearchParams] = await Promise.all([
+        headers(),
+        searchParams ?? Promise.resolve(undefined),
+      ]);
+      const safeNext = resolveSafeWorkersLoginNext(
+        headerStore.get("x-hrp-request-path"),
+        resolvedSearchParams,
+      );
+      redirect(`/login?next=${encodeURIComponent(safeNext)}`);
+    }
     case "ACCOUNT_UNAVAILABLE":
       return <AccountUnavailable />;
     case "TEMPORARY_UNAVAILABLE":
@@ -51,6 +70,7 @@ export default async function WorkerOperationsPage() {
     case "ACCESS_DENIED":
       return <AccessDenied />;
     case "ALLOW": {
+      const deepLink = parseWorkerOperationsDeepLink((await searchParams) ?? {});
       const projection = actor !== null && actor.ok ? actor.actor : null;
       const allowedTabs = resolveAllowedWorkerOperationsTabs(projection);
       const canSeeAllWorkers = projection !== null &&
@@ -68,17 +88,34 @@ export default async function WorkerOperationsPage() {
       };
       const canExport = canExportWorkers(actorProjection);
       const canExportAll = canExportAllWorkers(projection);
+      const canManageReviewHolds = canManageWorkerReviewHolds(projection);
+      const deepLinkKey = [
+        deepLink.initialPageTab ?? "",
+        deepLink.initialScope ?? "",
+        deepLink.initialProjectId ?? "",
+        deepLink.initialEntryId ?? "",
+        deepLink.initialWorkerId ?? "",
+        deepLink.initialIntakeConfirmationStatus ?? "",
+      ].join("|");
       return (
         <WorkerOperations
+          key={deepLinkKey}
           allowedTabs={allowedTabs}
           canReadCatalog={canReadCatalog}
           canSeeAllWorkers={canSeeAllWorkers}
           canSeeTeamWorkers={canSeeTeamWorkers}
           canExport={canExport}
           canExportAll={canExportAll}
+          canManageReviewHolds={canManageReviewHolds}
           actor={actorProjection}
           workerPortalEnabled={workerPortalEnabled}
           canResetWorkerPassword={workerPortalEnabled && projection !== null && adminSecurityNavPredicate(projection)}
+          initialPageTab={deepLink.initialPageTab}
+          initialScope={deepLink.initialScope}
+          initialProjectId={deepLink.initialProjectId}
+          initialEntryId={deepLink.initialEntryId}
+          initialWorkerId={deepLink.initialWorkerId}
+          initialIntakeConfirmationStatus={deepLink.initialIntakeConfirmationStatus}
         />
       );
     }

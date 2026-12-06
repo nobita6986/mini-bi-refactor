@@ -283,6 +283,24 @@ function DemoDirectEntryShell() {
   );
 }
 
-export function DirectEntryShell({ mode }: { mode: "demo" | "live" }) {
-  return mode === "live" ? <DirectEntryLive /> : <DemoDirectEntryShell />;
+export function DirectEntryShell({
+  mode,
+  initialProjectId,
+  initialWorkerId,
+  canManageReviewHolds,
+}: {
+  mode: "demo" | "live";
+  initialProjectId?: string;
+  initialWorkerId?: string;
+  canManageReviewHolds?: boolean;
+}) {
+  return mode === "live" ? (
+    <DirectEntryLive
+      initialProjectId={initialProjectId}
+      initialWorkerId={initialWorkerId}
+      canManageReviewHolds={canManageReviewHolds}
+    />
+  ) : (
+    <DemoDirectEntryShell />
+  );
 }

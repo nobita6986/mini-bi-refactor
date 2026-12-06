@@ -1879,6 +1879,14 @@
   box-shadow: var(--shadow-dialog, 0 28px 100px rgba(4, 18, 66, 0.32));
 }
 
+/* WorkerDetailDialog uses dedicated flex header + scrollable body + fixed footer; keep WorkerDocumentsDialog padding/scroll intact. */
+.documentsDialog[data-testid="worker-detail-dialog"] {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 0;
+}
+
 .documentsDialogHeader {
   display: flex;
   align-items: center;
@@ -1961,6 +1969,12 @@
     border-radius: 16px 16px 0 0;
     padding: 16px;
     padding-bottom: max(16px, env(safe-area-inset-bottom));
+  }
+
+  .documentsDialog[data-testid="worker-detail-dialog"] {
+    overflow: hidden;
+    padding: 0;
+    padding-bottom: 0;
   }
 }
 

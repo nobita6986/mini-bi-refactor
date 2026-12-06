@@ -1,4 +1,6 @@
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const WORKER_PROFILE_CODE = /^NLD-[0-9]{7,}$/i;
+const CANONICAL_WORKER_CODE = /^NLD-[0-9]{7,}$/;
 const DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
 const CURSOR = /^(\d{4}-\d{2}-\d{2}T(\d{2}):(\d{2}):(\d{2})\.\d{6}Z)\|([0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$/i;
 const ACTION_GROUPS = ["NEW_ENTRY", "DUPLICATE_WITHDRAWN", "PROFILE_EDIT", "STATUS_CHANGE", "DOCUMENT_CHANGE"] as const;
@@ -8,14 +10,30 @@ export const MISSING_TEAM_NAME_LABEL = "Không tìm thấy tên nhóm";
 
 export type WorkerEditHistoryActionGroup = (typeof ACTION_GROUPS)[number];
 export type WorkerEditHistorySearchQuery = {
-  from_date: string;
-  to_date: string;
+  from_date: string | null;
+  to_date: string | null;
   action_group: WorkerEditHistoryActionGroup | null;
   project_id: string | null;
   recruiter_id: string | null;
   employee_code: string | null;
+  worker_id?: string | null;
   page_size: number;
   cursor: string | null;
+};
+
+export type WorkerProfileEditHistoryItem = {
+  revision_id: string;
+  worker_id: string;
+  worker_code: string;
+  revision_no: number;
+  edit_channel: string;
+  reason: string | null;
+  changed_fields: string[];
+  before_snapshot: Record<string, unknown> | null;
+  after_snapshot: Record<string, unknown>;
+  actor_app_user_id: string | null;
+  actor_display_name: string | null;
+  created_at: string;
 };
 
 export type WorkerEditHistoryRow = {
@@ -43,6 +61,7 @@ export type WorkerEditHistorySearch = {
   rows: WorkerEditHistoryRow[];
   has_more: boolean;
   next_cursor: string | null;
+  profile_revisions?: WorkerProfileEditHistoryItem[];
 };
 
 export type WorkerEditHistoryRevision = {
@@ -73,6 +92,10 @@ export type WorkerEditHistoryError =
 
 export function isWorkerEditHistoryUuid(value: unknown): value is string {
   return typeof value === "string" && UUID.test(value);
+}
+
+export function isWorkerProfileCode(value: string | null | undefined): boolean {
+  return typeof value === "string" && WORKER_PROFILE_CODE.test(value.trim());
 }
 
 function isCalendarDate(value: string): boolean {
@@ -114,7 +137,10 @@ export function normalizeWorkerEditHistoryEmployeeCode(raw: string):
 export function parseWorkerEditHistorySearchQuery(url: URL):
   | { ok: true; value: WorkerEditHistorySearchQuery }
   | { ok: false; code: "WORKER_EDIT_HISTORY_QUERY_INVALID" } {
-  const keys = new Set(["from_date", "to_date", "action_group", "project_id", "recruiter_id", "employee_code", "page_size", "cursor"]);
+  const keys = new Set([
+    "from_date", "to_date", "action_group", "project_id", "recruiter_id",
+    "employee_code", "worker_id", "page_size", "cursor",
+  ]);
   if ([...url.searchParams.keys()].some((key) => !keys.has(key))) {
     return { ok: false, code: "WORKER_EDIT_HISTORY_QUERY_INVALID" };
   }
@@ -127,6 +153,8 @@ export function parseWorkerEditHistorySearchQuery(url: URL):
   const rawAction = typeof values.action_group === "string" && values.action_group !== "" ? values.action_group : null;
   const projectId = typeof values.project_id === "string" ? values.project_id.trim() : "";
   const recruiterId = typeof values.recruiter_id === "string" ? values.recruiter_id.trim() : "";
+  const rawWorkerId = typeof values.worker_id === "string" ? values.worker_id.trim() : "";
+  const workerId = rawWorkerId !== "" ? rawWorkerId : null;
   const parsedEmployeeCode = typeof values.employee_code === "string"
     ? normalizeWorkerEditHistoryEmployeeCode(values.employee_code)
     : { ok: true as const, value: null };
@@ -138,12 +166,17 @@ export function parseWorkerEditHistorySearchQuery(url: URL):
     isCalendarDate(cursorMatch[1].slice(0, 10)) &&
     Number(cursorMatch[2]) < 24 && Number(cursorMatch[3]) < 60 && Number(cursorMatch[4]) < 60;
 
-  if (fromDate === null || toDate === null ||
+  const isProfileLookup = workerId !== null || (parsedEmployeeCode.ok && isWorkerProfileCode(parsedEmployeeCode.value));
+  const hasOneDateOnly = (fromDate === null) !== (toDate === null);
+  const missingRequiredDates = fromDate === null && toDate === null && !isProfileLookup;
+
+  if (hasOneDateOnly || missingRequiredDates ||
       (fromDate !== null && (!isCalendarDate(fromDate) || !isCalendarDate(toDate!) ||
         calendarDay(toDate!) < calendarDay(fromDate) || calendarDay(toDate!) - calendarDay(fromDate) > 92)) ||
       (rawAction !== null && !(ACTION_GROUPS as readonly string[]).includes(rawAction)) ||
       (projectId !== "" && !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(projectId)) ||
       (recruiterId !== "" && !UUID.test(recruiterId)) ||
+      (workerId !== null && !UUID.test(workerId)) ||
       !parsedEmployeeCode.ok ||
       !Number.isSafeInteger(pageSize) || pageSize < 1 || pageSize > 100 ||
       (cursor !== null && (cursor.length > 160 || !cursorTimeValid))) {
@@ -153,12 +186,13 @@ export function parseWorkerEditHistorySearchQuery(url: URL):
   return {
     ok: true,
     value: {
-      from_date: fromDate!,
-      to_date: toDate!,
+      from_date: fromDate,
+      to_date: toDate,
       action_group: rawAction as WorkerEditHistoryActionGroup | null,
       project_id: projectId || null,
       recruiter_id: recruiterId || null,
       employee_code: parsedEmployeeCode.value,
+      ...(workerId !== null ? { worker_id: workerId } : {}),
       page_size: pageSize,
       cursor,
     },
@@ -265,13 +299,83 @@ function projectRow(value: unknown): WorkerEditHistoryRow | null {
   return value as unknown as WorkerEditHistoryRow;
 }
 
+function projectProfileRevisionItem(value: unknown): WorkerProfileEditHistoryItem | null {
+  if (
+    !isRecord(value) ||
+    !isWorkerEditHistoryUuid(value.revision_id) ||
+    !isWorkerEditHistoryUuid(value.worker_id) ||
+    typeof value.worker_code !== "string" ||
+    !CANONICAL_WORKER_CODE.test(value.worker_code) ||
+    typeof value.revision_no !== "number" ||
+    !Number.isSafeInteger(value.revision_no) ||
+    value.revision_no < 1 ||
+    typeof value.edit_channel !== "string" ||
+    value.edit_channel.trim().length === 0 ||
+    (value.reason !== null && typeof value.reason !== "string") ||
+    !stringArray(value.changed_fields) ||
+    (value.before_snapshot !== null && !isRecord(value.before_snapshot)) ||
+    !isRecord(value.after_snapshot) ||
+    (value.actor_app_user_id !== null && !isWorkerEditHistoryUuid(value.actor_app_user_id)) ||
+    (value.actor_display_name !== null && typeof value.actor_display_name !== "string") ||
+    typeof value.created_at !== "string" ||
+    !hasNoStorageKeys(value)
+  ) {
+    return null;
+  }
+  return {
+    revision_id: value.revision_id,
+    worker_id: value.worker_id,
+    worker_code: value.worker_code,
+    revision_no: value.revision_no,
+    edit_channel: value.edit_channel,
+    reason: value.reason,
+    changed_fields: [...value.changed_fields],
+    before_snapshot: value.before_snapshot ? { ...value.before_snapshot } : null,
+    after_snapshot: { ...value.after_snapshot },
+    actor_app_user_id: value.actor_app_user_id,
+    actor_display_name: value.actor_display_name,
+    created_at: value.created_at,
+  };
+}
+
+export function projectWorkerProfileEditHistoryItems(
+  value: unknown,
+): WorkerProfileEditHistoryItem[] | null {
+  if (!Array.isArray(value)) return null;
+  const items: WorkerProfileEditHistoryItem[] = [];
+  for (const raw of value) {
+    const projected = projectProfileRevisionItem(raw);
+    if (!projected) return null;
+    items.push(projected);
+  }
+  return items;
+}
+
+export function projectWorkerProfileEditHistoryList(
+  value: unknown,
+): WorkerProfileEditHistoryItem[] | null {
+  if (!isRecord(value) || (Object.hasOwn(value, "ok") && value.ok !== true)) return null;
+  return projectWorkerProfileEditHistoryItems(value.items);
+}
+
 export function projectWorkerEditHistorySearch(value: unknown): WorkerEditHistorySearch | null {
   if (!isRecord(value) || !Array.isArray(value.rows) || typeof value.has_more !== "boolean" ||
       (value.next_cursor !== null && typeof value.next_cursor !== "string")) return null;
   if (value.next_cursor !== null && !CURSOR.test(value.next_cursor)) return null;
   const rows = value.rows.map(projectRow);
   if (rows.some((row) => row === null) || (value.has_more && !value.next_cursor) || (!value.has_more && value.next_cursor !== null)) return null;
-  return { rows: rows as WorkerEditHistoryRow[], has_more: value.has_more, next_cursor: value.next_cursor as string | null };
+  let profileRevisions: WorkerProfileEditHistoryItem[] | undefined;
+  if (Object.hasOwn(value, "profile_revisions")) {
+    const projected = projectWorkerProfileEditHistoryItems(value.profile_revisions);
+    if (!projected) return null;
+    profileRevisions = projected;
+  }
+  return {
+    rows: rows as WorkerEditHistoryRow[],
+    has_more: value.has_more,
+    next_cursor: value.next_cursor as string | null,
+    ...(profileRevisions !== undefined ? { profile_revisions: profileRevisions } : {}),
+  };
 }
 
 export function projectWorkerEditHistoryRevision(value: unknown): WorkerEditHistoryRevision | null {

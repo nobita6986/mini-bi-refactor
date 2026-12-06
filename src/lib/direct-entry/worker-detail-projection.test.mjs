@@ -406,4 +406,33 @@ test("projectWorkerDetail: chấp nhận address tới 1024 ký tự và chuẩn
   assert.equal(projectWorkerDetail(entryBody({ cccd_locked: true }), ENTRY_ID)?.cccdLocked, true);
   assert.equal(projectWorkerDetail(entryBody({ cccd_locked: false }), ENTRY_ID)?.cccdLocked, false);
   assert.equal(projectWorkerDetail(entryBody({ cccd_locked: "yes" }), ENTRY_ID), null);
+
+  const workerId = "a1000000-0000-4000-8000-000000000001";
+  const sourceEntryId = "c2000000-0000-4000-8000-000000000099";
+  const withIdentity = projectWorkerDetail(
+    entryBody({
+      worker_id: workerId,
+      worker_code: "NLD-0000001",
+      intake_confirmation_status: "CONFIRMED",
+      intake_confirmed_at: "2026-12-06T01:00:00.000Z",
+      transfer_source_entry_id: sourceEntryId,
+      can_self_withdraw: false,
+      documents: [documentFixture({ inherited_from_entry_id: sourceEntryId })],
+    }),
+    ENTRY_ID,
+  );
+  assert.ok(withIdentity);
+  assert.equal(withIdentity.workerId, workerId);
+  assert.equal(withIdentity.workerCode, "NLD-0000001");
+  assert.equal(withIdentity.intakeConfirmationStatus, "CONFIRMED");
+  assert.equal(withIdentity.intakeConfirmedAt, "2026-12-06T01:00:00.000Z");
+  assert.equal(withIdentity.transferSourceEntryId, sourceEntryId);
+  assert.equal(withIdentity.canSelfWithdraw, false);
+  assert.equal(withIdentity.documents[0].inherited_from_entry_id, sourceEntryId);
+
+  assert.equal(projectWorkerDetail(entryBody({ worker_code: "INVALID" }), ENTRY_ID), null);
+  assert.equal(
+    projectWorkerDetail(entryBody({ documents: [documentFixture({ inherited_from_entry_id: "bad" })] }), ENTRY_ID),
+    null,
+  );
 });

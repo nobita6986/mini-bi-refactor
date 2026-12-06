@@ -27,8 +27,6 @@ const BASELINE_COMMIT = "8bf16afe9360e5eebe0dd9183c8ef9d85fc39b0c";
 
 const LOCKED_FILES = [
   "src/components/direct-entry/direct-entry-ddmm-date-input.tsx",
-  "src/components/direct-entry/direct-entry-excel-paste-dialog.tsx",
-  "src/components/direct-entry/direct-entry-worker-profile-paste-dialog.tsx",
   "src/components/direct-entry/direct-entry-initial-worker-uploads.tsx",
   "src/components/direct-entry/worker-portrait-stage-slot.tsx",
   "src/components/direct-entry/use-worker-portrait-stages.ts",
@@ -171,6 +169,38 @@ describe("R2.2 — Direct Entry Grid No-Touch & CSS Isolation Guard", () => {
       const baseIdx = baselineGridCss.indexOf(viewportMarker);
       assert.ok(curIdx > 0 && baseIdx > 0);
       assert.equal(currentGridCss.slice(curIdx), baselineGridCss.slice(baseIdx));
+    });
+  });
+
+  describe("1b. Legacy Paste Dialogs — VN Date Preview & Flow Invariants", () => {
+    it("formats preview dates via formatVnDate and preserves testids/submit flow in direct-entry-worker-profile-paste-dialog.tsx", () => {
+      const source = readWorkingFile("src/components/direct-entry/direct-entry-worker-profile-paste-dialog.tsx");
+      assert.match(source, /import \{ formatVnDate \} from "@\/lib\/vn-date-format"/);
+      assert.match(source, /\["Ngày bắt đầu làm việc", formatVnDate\(row\.row\.first_work_date\)\]/);
+      assert.match(source, /\{formatVnDate\(row\.row\.first_work_date\)\}/);
+      assert.match(source, /\["DOB", optionalDateText\(worker\.date_of_birth\)\]/);
+      assert.match(source, /\["Ngày cấp", optionalDateText\(worker\.national_id_issued_at\)\]/);
+      assert.match(source, /\["Ngày nghỉ thực tế", optionalDateText\(employment\.leave_date\)\]/);
+      assert.match(source, /function optionalDateText\([^)]*\)[^{]*\{\s*return value\.state === "provided" \? formatVnDate\(value\.value\) : "—";\s*\}/);
+      assert.match(source, /data-testid="profile-paste-dialog"/);
+      assert.match(source, /data-testid="profile-paste-panel"/);
+      assert.match(source, /data-testid="profile-paste-textarea"/);
+      assert.match(source, /data-testid="profile-summary"/);
+      assert.match(source, /data-testid="profile-rows"/);
+      assert.match(source, /data-testid="profile-submit"/);
+      assert.match(source, /postFullProfileBatch\(/);
+    });
+
+    it("formats preview dates via formatVnDate and preserves testids/submit flow in direct-entry-excel-paste-dialog.tsx", () => {
+      const source = readWorkingFile("src/components/direct-entry/direct-entry-excel-paste-dialog.tsx");
+      assert.match(source, /import \{ formatVnDate \} from "@\/lib\/vn-date-format"/);
+      assert.match(source, /<td>\{formatVnDate\(row\.firstWorkDate\)\}<\/td>/);
+      assert.match(source, /data-testid="paste-totals"/);
+      assert.match(source, /data-testid="paste-preview"/);
+      assert.match(source, /data-testid="paste-line-errors"/);
+      assert.match(source, /data-testid="paste-submit"/);
+      assert.match(source, /buildPastePreview\(/);
+      assert.match(source, /await onSubmit\(preview\.rows\)/);
     });
   });
 

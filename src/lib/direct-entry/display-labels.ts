@@ -47,3 +47,53 @@ export function genderUiLabel(gender: string | null | undefined): string {
     Object.values(GENDER_UI_LABELS).find((label) => label.toUpperCase() === key) ??
     GENDER_UI_FALLBACK;
 }
+
+export type IntakeConfirmationStatusUiCode = "PENDING" | "CONFIRMED";
+
+export const INTAKE_CONFIRMATION_STATUS_UI_LABELS: Readonly<
+  Record<IntakeConfirmationStatusUiCode, string>
+> = Object.freeze({
+  PENDING: "Chờ xác nhận",
+  CONFIRMED: "Đã xác nhận",
+});
+
+/** Nhan gop khi dot lam viec dang ON nhung cho QLDA du an cu xac nhan cho nghi (S3-01). */
+export const WORKER_ACTIVE_PENDING_CONFIRMATION_LABEL = "Đang làm · Chờ xác nhận";
+
+/** Nhan cho ho so goc chua gan vao du an nao (AT-04). */
+export const WORKER_NO_PROJECT_LABEL = "Chưa vào dự án";
+
+/** Nhan nguon tai lieu dinh danh (CCCD/anh) duoc ke thua tu ho so goc vs hop dong theo dot. */
+export const WORKER_INHERITED_DOCUMENT_LABEL = "Dùng từ hồ sơ gốc";
+export const WORKER_EPISODE_CONTRACT_LABEL = "Theo đợt làm việc này";
+
+export function intakeConfirmationStatusUiLabel(status: string | null | undefined): string {
+  if (status === null || status === undefined) return "";
+  const key = status.trim().toUpperCase();
+  return INTAKE_CONFIRMATION_STATUS_UI_LABELS[key as IntakeConfirmationStatusUiCode] ?? "";
+}
+
+export function workerEpisodeWorkStatusLabel(
+  employmentStatus: string | null | undefined,
+  intakeConfirmationStatus?: string | null | undefined,
+): string {
+  if (
+    employmentStatus?.trim().toUpperCase() === "ON" &&
+    intakeConfirmationStatus?.trim().toUpperCase() === "PENDING"
+  ) {
+    return WORKER_ACTIVE_PENDING_CONFIRMATION_LABEL;
+  }
+  return workStatusUiLabel(employmentStatus);
+}
+
+const REVIEW_HOLD_REASON_UI_LABELS: Readonly<Record<string, string>> = Object.freeze({
+  NEEDS_RECONCILIATION: "Cần đối chiếu hồ sơ",
+  AMBIGUOUS_MULTI_SOURCE_TRANSFER: "Chuyển dự án từ nhiều đợt đang làm",
+  SOURCE_ENTRY_VOIDED: "Đợt nguồn đã hủy — cần quyết định",
+});
+
+export function reviewHoldReasonUiLabel(reason: string | null | undefined): string {
+  if (reason === null || reason === undefined) return "Cần đối chiếu hồ sơ";
+  const key = reason.trim().toUpperCase();
+  return REVIEW_HOLD_REASON_UI_LABELS[key] ?? "Cần đối chiếu hồ sơ";
+}

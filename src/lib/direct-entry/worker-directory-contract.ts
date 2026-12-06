@@ -25,6 +25,7 @@ export const WORKER_DIRECTORY_MAX_PAGE_SIZE = 100;
 export const WORKER_DIRECTORY_QUERY_KEYS = [
   "scope", "project_id", "recruiter_id", "employment_status", "search",
   "first_work_date_from", "first_work_date_to", "provider_type", "labor_type",
+  "entry_id", "worker_id", "intake_confirmation_status",
   "cursor", "page_size",
 ] as const;
 
@@ -51,6 +52,9 @@ export const WORKER_DIRECTORY_ACTION_KEYS = [
 ] as const;
 
 export const WORKER_EMPLOYMENT_STATUSES = ["UNCONFIRMED", "ON", "OFF"] as const;
+export const WORKER_INTAKE_CONFIRMATION_STATUSES = ["PENDING", "CONFIRMED"] as const;
+export type WorkerDirectoryIntakeConfirmationStatus =
+  (typeof WORKER_INTAKE_CONFIRMATION_STATUSES)[number];
 export const WORKER_DIRECTORY_SEARCH_MAX_LENGTH = 100;
 export const WORKER_PAYMENT_STATES = [
   "omitted", "unknown", "intentionally_blank", "provided",
@@ -60,6 +64,7 @@ export const WORKER_DECISION_STATES = ["APPROVED", "REJECTED"] as const;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const PROJECT_ID = /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$/;
 const EMPLOYEE_CODE = /^hrp-[0-9]{4}-[0-9]{6}$/;
+const WORKER_CODE = /^NLD-[0-9]{7,}$/;
 const ISO_DATE = /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/;
 const ISO_UTC_MICROS = /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{6}Z$/;
 const CURSOR = /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{6}Z\|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -84,6 +89,9 @@ export type WorkerDirectoryQuery = {
   first_work_date_to: string | null;
   provider_type: WorkerProviderType | null;
   labor_type: LaborType | null;
+  entry_id?: string | null;
+  worker_id?: string | null;
+  intake_confirmation_status?: WorkerDirectoryIntakeConfirmationStatus | null;
   cursor: string | null;
   page_size: number;
 };
@@ -138,6 +146,17 @@ export function projectWorkerDirectoryQuery(
   if (rawLaborType !== null && !isCanonicalLaborTypeKey(rawLaborType)) {
     return QUERY_INVALID;
   }
+  const rawEntryId = searchParams.get("entry_id");
+  if (rawEntryId !== null && !UUID.test(rawEntryId)) return QUERY_INVALID;
+  const rawWorkerId = searchParams.get("worker_id");
+  if (rawWorkerId !== null && !UUID.test(rawWorkerId)) return QUERY_INVALID;
+  const rawIntakeStatus = searchParams.get("intake_confirmation_status");
+  if (
+    rawIntakeStatus !== null &&
+    !(WORKER_INTAKE_CONFIRMATION_STATUSES as readonly string[]).includes(rawIntakeStatus)
+  ) {
+    return QUERY_INVALID;
+  }
   const rawCursor = searchParams.get("cursor");
   if (rawCursor !== null && !CURSOR.test(rawCursor)) return QUERY_INVALID;
   const rawSearch = searchParams.get("search");
@@ -169,6 +188,11 @@ export function projectWorkerDirectoryQuery(
       first_work_date_to: rawDateTo,
       provider_type: rawProviderType as WorkerProviderType | null,
       labor_type: rawLaborType,
+      ...(rawEntryId !== null ? { entry_id: rawEntryId } : {}),
+      ...(rawWorkerId !== null ? { worker_id: rawWorkerId } : {}),
+      ...(rawIntakeStatus !== null
+        ? { intake_confirmation_status: rawIntakeStatus as WorkerDirectoryIntakeConfirmationStatus }
+        : {}),
       cursor: rawCursor,
       page_size: pageSize,
     },
@@ -235,6 +259,12 @@ export type WorkerDirectoryRow = {
   worker_account_linked?: boolean;
   can_reset_worker_password?: boolean;
   cccd_locked?: boolean;
+  worker_id?: string | null;
+  worker_code?: string | null;
+  intake_confirmation_status?: WorkerDirectoryIntakeConfirmationStatus;
+  intake_confirmed_at?: string | null;
+  transfer_source_entry_id?: string | null;
+  can_self_withdraw?: boolean;
   payment: WorkerDirectoryPayment | null;
   pending_request: WorkerDirectoryPendingRequest | null;
   last_decision: WorkerDirectoryLastDecision | null;
@@ -345,7 +375,7 @@ function projectActions(value: unknown): WorkerDirectoryAllowedActions | undefin
   };
 }
 
-const WORKER_DIRECTORY_OPTIONAL_ROW_KEYS = [
+export const WORKER_DIRECTORY_OPTIONAL_ROW_KEYS = [
   "provider_type",
   "collaborator_id",
   "collaborator_display_name",
@@ -353,6 +383,12 @@ const WORKER_DIRECTORY_OPTIONAL_ROW_KEYS = [
   "worker_account_linked",
   "can_reset_worker_password",
   "cccd_locked",
+  "worker_id",
+  "worker_code",
+  "intake_confirmation_status",
+  "intake_confirmed_at",
+  "transfer_source_entry_id",
+  "can_self_withdraw",
 ] as const;
 
 export function projectWorkerDirectoryRow(value: unknown): WorkerDirectoryRow | null {
@@ -376,8 +412,37 @@ export function projectWorkerDirectoryRow(value: unknown): WorkerDirectoryRow | 
   }
   if (Object.hasOwn(value, "worker_account_state") &&
       !(WORKER_ACCOUNT_STATES as readonly unknown[]).includes(value.worker_account_state)) return null;
-  for (const boolKey of ["worker_account_linked", "can_reset_worker_password", "cccd_locked"] as const) {
+  for (const boolKey of [
+    "worker_account_linked",
+    "can_reset_worker_password",
+    "cccd_locked",
+    "can_self_withdraw",
+  ] as const) {
     if (Object.hasOwn(value, boolKey) && typeof value[boolKey] !== "boolean") return null;
+  }
+  if (Object.hasOwn(value, "worker_id") && value.worker_id !== null &&
+      (typeof value.worker_id !== "string" || !UUID.test(value.worker_id))) {
+    return null;
+  }
+  if (Object.hasOwn(value, "worker_code") && value.worker_code !== null &&
+      (typeof value.worker_code !== "string" || !WORKER_CODE.test(value.worker_code))) {
+    return null;
+  }
+  if (Object.hasOwn(value, "intake_confirmation_status") &&
+      !(WORKER_INTAKE_CONFIRMATION_STATUSES as readonly unknown[]).includes(
+        value.intake_confirmation_status,
+      )) {
+    return null;
+  }
+  if (Object.hasOwn(value, "intake_confirmed_at") && value.intake_confirmed_at !== null &&
+      (typeof value.intake_confirmed_at !== "string" ||
+        Number.isNaN(Date.parse(value.intake_confirmed_at)))) {
+    return null;
+  }
+  if (Object.hasOwn(value, "transfer_source_entry_id") && value.transfer_source_entry_id !== null &&
+      (typeof value.transfer_source_entry_id !== "string" ||
+        !UUID.test(value.transfer_source_entry_id))) {
+    return null;
   }
   if (typeof value.entry_id !== "string" || !UUID.test(value.entry_id)) return null;
   if (typeof value.entry_version !== "number" || !Number.isSafeInteger(value.entry_version) ||
@@ -453,6 +518,27 @@ export function projectWorkerDirectoryRow(value: unknown): WorkerDirectoryRow | 
       : {}),
     ...(Object.hasOwn(value, "cccd_locked")
       ? { cccd_locked: value.cccd_locked as boolean }
+      : {}),
+    ...(Object.hasOwn(value, "worker_id")
+      ? { worker_id: value.worker_id as string | null }
+      : {}),
+    ...(Object.hasOwn(value, "worker_code")
+      ? { worker_code: value.worker_code as string | null }
+      : {}),
+    ...(Object.hasOwn(value, "intake_confirmation_status")
+      ? {
+          intake_confirmation_status:
+            value.intake_confirmation_status as WorkerDirectoryIntakeConfirmationStatus,
+        }
+      : {}),
+    ...(Object.hasOwn(value, "intake_confirmed_at")
+      ? { intake_confirmed_at: value.intake_confirmed_at as string | null }
+      : {}),
+    ...(Object.hasOwn(value, "transfer_source_entry_id")
+      ? { transfer_source_entry_id: value.transfer_source_entry_id as string | null }
+      : {}),
+    ...(Object.hasOwn(value, "can_self_withdraw")
+      ? { can_self_withdraw: value.can_self_withdraw as boolean }
       : {}),
     payment,
     pending_request: pending,

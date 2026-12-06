@@ -200,8 +200,8 @@ test("GET /api/workforce/offboarding/export generates Excel with Báo cáo NLĐ 
       "Số ngày đã nghỉ",
       "Số điện thoại",
     ],
-    ["Trần Thị Không ĐT", "hrp-2026-000010", "Dự án A", "Tuyển dụng A", "2026-10-19", 5, ""],
-    ["Lê Văn Có ĐT", "hrp-2026-000011", "Dự án B", "Tuyển dụng A", "2026-10-20", 4, "0912345678"],
+    ["Trần Thị Không ĐT", "hrp-2026-000010", "Dự án A", "Tuyển dụng A", "19/10/2026", 5, ""],
+    ["Lê Văn Có ĐT", "hrp-2026-000011", "Dự án B", "Tuyển dụng A", "20/10/2026", 4, "0912345678"],
   ]);
 
   const serializedCells = JSON.stringify(rows);

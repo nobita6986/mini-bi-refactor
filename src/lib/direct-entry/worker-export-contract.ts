@@ -55,17 +55,19 @@ export const WORKER_EXPORT_ROW_KEYS = [
 export const WORKER_EXPORT_OK_KEYS = ["status", "rows"] as const;
 export const WORKER_EXPORT_TOO_MANY_KEYS = ["status", "limit"] as const;
 
-/** 23 cot XLSX theo dung thu tu; moi gia tri duoc giu dang text (numFmt "@"). */
+/** 24 cot XLSX theo dung thu tu; moi gia tri duoc giu dang text (numFmt "@"). */
 export const WORKER_EXPORT_COLUMNS: ReadonlyArray<{
   header: string;
   key:
     | (typeof WORKER_EXPORT_ROW_KEYS)[number]
+    | "worker_code"
     | "collaborator_display_name"
     | "worker_login_account_status"
     | "gender";
   text: boolean;
 }> = Object.freeze([
-  { header: "Mã NLĐ", key: "employee_code", text: true },
+  { header: "Mã NLĐ", key: "worker_code", text: true },
+  { header: "Mã nhân viên", key: "employee_code", text: true },
   { header: "Họ và tên", key: "display_name", text: true },
   { header: "Ngày sinh", key: "date_of_birth", text: true },
   { header: "CCCD", key: "national_id", text: true },
@@ -203,6 +205,7 @@ export function projectWorkerExportRequest(body: unknown): WorkerExportRequest |
 }
 
 export type WorkerExportRow = {
+  worker_code?: string | null;
   employee_code: string | null;
   display_name: string | null;
   date_of_birth: string | null;
@@ -234,6 +237,7 @@ export type WorkerExportEnvelope =
   | { status: "too_many_rows"; limit: number };
 
 const WORKER_EXPORT_OPTIONAL_ROW_KEYS = [
+  "worker_code",
   "collaborator_id",
   "collaborator_display_name",
   "worker_login_account_status",
@@ -246,6 +250,7 @@ export function projectWorkerExportRow(value: unknown): WorkerExportRow | null {
   const allowedKeys = new Set<string>([...WORKER_EXPORT_ROW_KEYS, ...WORKER_EXPORT_OPTIONAL_ROW_KEYS]);
   if (!WORKER_EXPORT_ROW_KEYS.every((key) => Object.hasOwn(value, key)) ||
       rowKeys.some((key) => !allowedKeys.has(key))) return null;
+  if (Object.hasOwn(value, "worker_code") && !isNullableText(value.worker_code, 64)) return null;
   if (Object.hasOwn(value, "collaborator_id") && !isNullableText(value.collaborator_id, 128)) return null;
   if (Object.hasOwn(value, "collaborator_display_name") &&
       !isNullableText(value.collaborator_display_name, 256)) return null;
@@ -297,6 +302,9 @@ export function projectWorkerExportRow(value: unknown): WorkerExportRow | null {
   if (!isNullableText(value.general_note, 4000)) return null;
 
   return {
+    ...(Object.hasOwn(value, "worker_code")
+      ? { worker_code: value.worker_code as string | null }
+      : {}),
     employee_code: value.employee_code,
     display_name: value.display_name,
     date_of_birth: value.date_of_birth,

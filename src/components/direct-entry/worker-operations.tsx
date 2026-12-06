@@ -12,18 +12,22 @@
  */
 
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import { Dialog } from "radix-ui";
 
+import { WORKER_TRANSFER_NOTIFICATIONS_CHANGED_EVENT } from "@/components/app-shell/transfer-notifications-control";
 import {
   WORKER_LOCKED_NATIONAL_ID_HINT,
   WorkerAccountQuickCreate,
   WorkerAccountResetPasswordDialog,
 } from "@/components/direct-entry/worker-account-provision-control";
 import { WorkerDetailDialog } from "@/components/direct-entry/worker-detail-dialog";
+import { WorkerReviewHoldsPanel } from "@/components/direct-entry/worker-review-holds-panel";
 import { StatusBadge, submissionStateBadgeProps } from "@/components/ui/badge";
 import { buttonClasses } from "@/components/ui/button";
 import { CatalogFilterCombobox, type CatalogFilterOption } from "@/components/ui/catalog-filter-combobox";
 import { CursorLoadMore } from "@/components/ui/cursor-load-more";
+import { VnDateField } from "@/components/ui/vn-date-field";
 import {
   DATA_TABLE_CLASS,
   DATA_TABLE_HEAD_CLASS,
@@ -36,7 +40,8 @@ import {
 import { FilterToolbar } from "@/components/ui/filter-toolbar";
 import { PageHeader } from "@/components/ui/page-shell";
 import { useNotify } from "@/components/ui/notify-provider";
-import { formatHcmDateTime, shortRef } from "@/lib/direct-entry/submission-lifecycle";
+import { shortRef } from "@/lib/direct-entry/submission-lifecycle";
+import { formatVnDate, formatVnDateTime } from "@/lib/vn-date-format";
 import {
   BANK_ACCOUNT_SECTION_LABEL,
   DIRECT_EDIT_DOCUMENT_ACCEPT,
@@ -65,6 +70,7 @@ import {
   hasActiveWorkerDirectoryFilters,
   initialDirectEditBankQueryText,
   initialWorkerTab,
+  isCccdLikeSearchQuery,
   mergeVietQrBankCatalog,
   parseSessionWorkerPermissionsResponse,
   parseSubmissionPageResponse,
@@ -115,8 +121,18 @@ import {
 import type { SubmissionReadItem, WorkerDirectoryRow } from "@/lib/direct-entry/worker-operations-model";
 import {
   WORKER_EMPLOYMENT_STATUSES,
+  WORKER_INTAKE_CONFIRMATION_STATUSES,
+  type WorkerDirectoryIntakeConfirmationStatus,
   type WorkerDirectorySummary,
 } from "@/lib/direct-entry/worker-directory-contract.ts";
+import {
+  WORKER_NO_PROJECT_LABEL,
+  intakeConfirmationStatusUiLabel,
+  workerEpisodeWorkStatusLabel,
+} from "@/lib/direct-entry/display-labels";
+import { duplicateCccdSelfWithdrawErrorMessage } from "@/lib/direct-entry/duplicate-cccd-report-contract";
+import { fetchWorkerDetail } from "@/lib/direct-entry/worker-detail-projection";
+import styles from "./worker-operations.module.css";
 import {
   buildChangeRequestItem,
   buildEntryFieldProposal,
@@ -143,16 +159,60 @@ import { projectPaymentInput, type PaymentState } from "@/lib/direct-entry/payme
 import type { WorkerDetails, WorkerStatus } from "@/lib/contracts/direct-entry-v1";
 import { isCanonicalLaborTypeKey } from "@/lib/contracts/direct-entry-v1";
 import { sortedActiveLaborTypes } from "@/lib/direct-entry/labor-type-catalog-ui";
+import { canManageWorkerReviewHolds } from "@/lib/navigation/registry-capability";
 
 const API = "/api/direct-entry";
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const SAFE_PROJECT_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
+const RAW_DIGIT_ID_RE = /^[0-9]{9,12}$/;
+const DEFAULT_DIRECT_OFFBOARD_REASON = "Cho nghỉ việc";
+const DIRECT_OFFBOARD_REASON_MAX = 1000;
+
+export type WorkerPageTab = "workers" | "profiles" | "review-holds";
+const PAGE_TABS_WITH_REVIEW_HOLDS: readonly WorkerPageTab[] = [
+  "workers",
+  "profiles",
+  "review-holds",
+];
+const PAGE_TABS_WITHOUT_REVIEW_HOLDS: readonly WorkerPageTab[] = ["workers", "profiles"];
+
+function readReviewHoldsOpenCount(payload: unknown): number | null {
+  if (typeof payload !== "object" || payload === null || Array.isArray(payload)) return null;
+  const record = payload as { ok?: unknown; total_count?: unknown; items?: unknown };
+  if (record.ok !== true) return null;
+  if (
+    typeof record.total_count === "number" &&
+    Number.isSafeInteger(record.total_count) &&
+    record.total_count >= 0
+  ) {
+    return record.total_count;
+  }
+  return Array.isArray(record.items) ? record.items.length : null;
+}
 
 type WorkerScopeTab = "recruited" | "managed" | "team" | "all";
+type WorkerDirectoryDisplayRow = WorkerDirectoryRow & {
+  can_self_withdraw?: boolean;
+};
 type Incoming<T> = {
   items: readonly T[];
   next_cursor: string | null;
   has_more: boolean;
   summary?: WorkerDirectorySummary;
 };
+type DirectoryCccdSearchState =
+  | { status: "idle" }
+  | { status: "searching"; queryKey: string }
+  | { status: "matched_single"; queryKey: string; profile: RootProfileSearchResultItem }
+  | {
+      status: "matched_multiple";
+      queryKey: string;
+      profiles: readonly RootProfileSearchResultItem[];
+      selectedWorkerId: string | null;
+    }
+  | { status: "empty"; queryKey: string }
+  | { status: "forbidden"; queryKey: string }
+  | { status: "error"; queryKey: string };
 type FetchOutcome<T> = { ok: true; page: Incoming<T> } | { ok: false; state: PageState; message: string | null };
 
 const tabClass =
@@ -198,9 +258,16 @@ export function WorkerOperations({
   canSeeTeamWorkers = false,
   canExport = false,
   canExportAll = false,
+  canManageReviewHolds,
   actor = null,
   workerPortalEnabled = false,
   canResetWorkerPassword = false,
+  initialPageTab,
+  initialScope,
+  initialProjectId,
+  initialEntryId,
+  initialWorkerId,
+  initialIntakeConfirmationStatus,
 }: {
   /** Server-authorized list of genuinely usable tabs; client never assumes `managed` or `uploader`. */
   allowedTabs?: readonly WorkerOperationsTab[];
@@ -213,11 +280,20 @@ export function WorkerOperations({
   canExport?: boolean;
   /** Admin/BoD/Kế toán xuat toan bo (all scope): export caps + all scope + (entry_admin|change_review). */
   canExportAll?: boolean;
+  /** Server-resolved review holds management authority matching SQL assert_review_hold_ops. */
+  canManageReviewHolds?: boolean;
   actor?: WorkerOperationsActor | null;
   /** Gates internal NLĐ account provisioning section strictly on `WORKER_PORTAL_ENABLED`. */
   workerPortalEnabled?: boolean;
   /** Full Admin only (`entry_admin` + `recruiter_master_manage` + `team_master_manage` @ ALL). */
   canResetWorkerPassword?: boolean;
+  /** Sanitized deep-link query params from server page. */
+  initialPageTab?: WorkerPageTab;
+  initialScope?: WorkerScopeTab;
+  initialProjectId?: string;
+  initialEntryId?: string;
+  initialWorkerId?: string;
+  initialIntakeConfirmationStatus?: WorkerDirectoryIntakeConfirmationStatus;
 }) {
   const [revokedTabs, setRevokedTabs] = useState<readonly WorkerOperationsTab[]>([]);
   const propAllowedTabs = useMemo(
@@ -260,15 +336,67 @@ export function WorkerOperations({
   const mayReadCatalog = activeSessionOverride
     ? activeSessionOverride.canReadCatalog
     : propCanReadCatalog;
-  const [selectedTab, setTab] = useState<WorkerOperationsTab | null>(() =>
-    initialWorkerTab(actor, canSeeAllWorkers, canSeeTeamWorkers, undefined, undefined, undefined, allowedTabs),
-  );
+  const [selectedTab, setTab] = useState<WorkerOperationsTab | null>(() => {
+    const fallback = initialWorkerTab(actor, canSeeAllWorkers, canSeeTeamWorkers, undefined, undefined, undefined, allowedTabs);
+    return initialScope && propAllowedTabs.includes(initialScope) ? initialScope : fallback;
+  });
   const tab: WorkerOperationsTab | null =
     selectedTab !== null && (tabs.includes(selectedTab) || revokedTabs.includes(selectedTab))
       ? selectedTab
       : resolveInitialWorkerTab(tabs);
-  const [filters, setFilters] = useState<WorkerDirectoryFilters>(
-    () => ({ ...EMPTY_WORKER_DIRECTORY_FILTERS }));
+  const [filters, setFilters] = useState<WorkerDirectoryFilters>(() => ({
+    ...EMPTY_WORKER_DIRECTORY_FILTERS,
+    ...(initialProjectId ? { projectId: initialProjectId } : {}),
+    ...(initialEntryId ? { entryId: initialEntryId } : {}),
+    ...(initialWorkerId ? { workerId: initialWorkerId } : {}),
+  }));
+  const [intakeConfirmationStatus, setIntakeConfirmationStatus] = useState<
+    "" | WorkerDirectoryIntakeConfirmationStatus
+  >(() => initialIntakeConfirmationStatus ?? "");
+  const [reviewHoldsAccessDenied, setReviewHoldsAccessDenied] = useState(false);
+  const propCanManageReviewHolds =
+    canManageReviewHolds !== undefined
+      ? Boolean(canManageReviewHolds)
+      : canManageWorkerReviewHolds(actor);
+  const effectiveCanManageReviewHolds = propCanManageReviewHolds && !reviewHoldsAccessDenied;
+  const pageTabs = effectiveCanManageReviewHolds
+    ? PAGE_TABS_WITH_REVIEW_HOLDS
+    : PAGE_TABS_WITHOUT_REVIEW_HOLDS;
+  const [pageTab, setPageTab] = useState<WorkerPageTab>(() =>
+    initialPageTab === "profiles" || initialPageTab === "review-holds" ? initialPageTab : "workers",
+  );
+  const activePageTab: WorkerPageTab =
+    pageTab === "review-holds" && !effectiveCanManageReviewHolds ? "workers" : pageTab;
+  const [reviewHoldsOpenCount, setReviewHoldsOpenCount] = useState<number | null>(null);
+  const [cccdSearch, setCccdSearch] = useState<DirectoryCccdSearchState>({ status: "idle" });
+  const [cccdSearchRetryTick, setCccdSearchRetryTick] = useState(0);
+  const [directOffboardRow, setDirectOffboardRow] = useState<WorkerDirectoryRow | null>(null);
+  const [selfWithdrawRow, setSelfWithdrawRow] = useState<WorkerDirectoryRow | null>(null);
+  const [selfWithdrawEntryIds, setSelfWithdrawEntryIds] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+  const propDeepLinkSignature = [
+    initialPageTab ?? "",
+    initialScope ?? "",
+    initialProjectId ?? "",
+    initialEntryId ?? "",
+    initialWorkerId ?? "",
+    initialIntakeConfirmationStatus ?? "",
+  ].join("|");
+  const appliedPropDeepLinkRef = useRef(propDeepLinkSignature);
+  const urlHydratedRef = useRef(false);
+  const lastSyncedUrlRef = useRef<string | null>(null);
+  const latestSyncSnapshotRef = useRef({
+    tab,
+    activePageTab,
+    filters,
+    intakeConfirmationStatus,
+    effectiveCanManageReviewHolds,
+  });
+  const pageTabRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const directOffboardOpenerRef = useRef<HTMLElement | null>(null);
+  const selfWithdrawOpenerRef = useRef<HTMLElement | null>(null);
+  const intakeConfirmationFilterId = useId();
   const [filterCatalogState, setFilterCatalogState] =
     useState<"loading" | "ready" | "denied" | "unavailable">(
       () => (mayReadCatalog ? "loading" : "denied"),
@@ -278,6 +406,67 @@ export function WorkerOperations({
   const [workerSummary, setWorkerSummary] = useState<WorkerDirectorySummary | null>(null);
   const [submissionPage, setSubmissionPage] =
     useState<TabPage<SubmissionReadItem>>(emptyTabPage);
+
+  useEffect(() => {
+    if (appliedPropDeepLinkRef.current === propDeepLinkSignature) return;
+    appliedPropDeepLinkRef.current = propDeepLinkSignature;
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (cancelled) return;
+      const nextPageTab: WorkerPageTab =
+        initialPageTab === "profiles" || initialPageTab === "review-holds"
+          ? initialPageTab
+          : "workers";
+      const nextEffectivePageTab: WorkerPageTab =
+        nextPageTab === "review-holds" && !effectiveCanManageReviewHolds
+          ? "workers"
+          : nextPageTab;
+      const nextScopeTab =
+        initialScope && tabs.includes(initialScope) ? initialScope : tab;
+      const nextFilters: WorkerDirectoryFilters = {
+        ...EMPTY_WORKER_DIRECTORY_FILTERS,
+        ...(initialProjectId ? { projectId: initialProjectId } : {}),
+        ...(initialEntryId ? { entryId: initialEntryId } : {}),
+        ...(initialWorkerId ? { workerId: initialWorkerId } : {}),
+      };
+      const nextIntake = initialIntakeConfirmationStatus ?? "";
+      if (typeof window !== "undefined") {
+        const nextSearch = buildWorkerDirectoryUrlSearch({
+          pageTab: nextEffectivePageTab,
+          tab: nextScopeTab,
+          projectId: nextFilters.projectId,
+          entryId: nextFilters.entryId ?? "",
+          workerId: nextFilters.workerId ?? "",
+          intakeConfirmationStatus: nextIntake,
+        });
+        lastSyncedUrlRef.current =
+          window.location.pathname + (nextSearch ? "?" + nextSearch : "");
+      }
+      setWorkerSummary(null);
+      setCccdSearch({ status: "idle" });
+      setPageTab(nextPageTab);
+      if (initialScope && tabs.includes(initialScope)) {
+        setTab(initialScope);
+        setWorkerPages((pages) => ({ ...pages, [initialScope]: resetTabPage() }));
+      }
+      setFilters(nextFilters);
+      setIntakeConfirmationStatus(nextIntake);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    propDeepLinkSignature,
+    initialPageTab,
+    initialScope,
+    initialProjectId,
+    initialEntryId,
+    initialWorkerId,
+    initialIntakeConfirmationStatus,
+    effectiveCanManageReviewHolds,
+    tab,
+    tabs,
+  ]);
   const notify = useNotify();
   const [conflict, setConflict] = useState<string | null>(null);
   const [drawerRow, setDrawerRow] = useState<WorkerDirectoryRow | null>(null);
@@ -351,7 +540,15 @@ export function WorkerOperations({
   }, [catalogs]);
 
   useEffect(() => {
-    if (tab === null || tab === "uploader" || !mayReadCatalog || filterCatalog !== undefined) return;
+    if (
+      activePageTab !== "workers" ||
+      tab === null ||
+      tab === "uploader" ||
+      !mayReadCatalog ||
+      filterCatalog !== undefined
+    ) {
+      return;
+    }
     let active = true;
     ensureCatalog(today).then(
       () => { if (active) setFilterCatalogState("ready"); },
@@ -361,20 +558,59 @@ export function WorkerOperations({
       },
     );
     return () => { active = false; };
-  }, [tab, mayReadCatalog, filterCatalog, ensureCatalog, today]);
+  }, [activePageTab, tab, mayReadCatalog, filterCatalog, ensureCatalog, today]);
+
+  useEffect(() => {
+    if (!effectiveCanManageReviewHolds) return;
+    const controller = new AbortController();
+    fetch("/api/direct-entry/worker-profiles/review-holds?status=OPEN&limit=1&offset=0", {
+      cache: "no-store",
+      credentials: "same-origin",
+      signal: controller.signal,
+      headers: { accept: "application/json" },
+    })
+      .then(async (response) => {
+        if (controller.signal.aborted) return;
+        if (response.status === 401 || response.status === 403 || response.status === 404) {
+          setReviewHoldsAccessDenied(true);
+          setReviewHoldsOpenCount(null);
+          return;
+        }
+        if (response.status !== 200) return;
+        const payload = await readJson(response);
+        if (controller.signal.aborted) return;
+        const openCount = readReviewHoldsOpenCount(payload);
+        if (openCount !== null) {
+          setReviewHoldsOpenCount(openCount);
+        }
+      })
+      .catch(() => {
+        // Keep tab visible on transient network failure; panel surfaces errors when opened.
+      });
+    return () => {
+      controller.abort();
+    };
+  }, [effectiveCanManageReviewHolds]);
 
   /* ---------- fetchers (khong setState) ---------- */
 
   const fetchWorkers = useCallback(async (
-    scope: WorkerScopeTab, workerFilters: WorkerDirectoryFilters, cursor: string | null,
+    scope: WorkerScopeTab,
+    workerFilters: WorkerDirectoryFilters,
+    cursor: string | null,
+    confirmationStatus: "" | WorkerDirectoryIntakeConfirmationStatus = "",
   ): Promise<FetchOutcome<WorkerDirectoryRow>> => {
     const dateError = validateWorkerDirectoryDateRange(workerFilters);
     if (dateError !== null) {
       return { ok: false, state: "error", message: dateError };
     }
-    const response = await fetch(API + "/workers" + workersQuery({
+    let queryString = workersQuery({
       scope, ...workerFilters, cursor,
-    }),
+    });
+    if (confirmationStatus === "PENDING" || confirmationStatus === "CONFIRMED") {
+      queryString += "&intake_confirmation_status=" + encodeURIComponent(confirmationStatus);
+    }
+    const response = await fetch(API + "/workers" + queryString,
       { headers: { accept: "application/json" } });
     const payload = await readJson(response);
     if (response.status !== 200) {
@@ -502,10 +738,217 @@ export function WorkerOperations({
       : failLoad(page, outcome.state, outcome.message));
   }, [syncSessionPermissions]);
 
+  /* ---------- bidirectional URL query sync (S3-02/03) ---------- */
+
+  useEffect(() => {
+    latestSyncSnapshotRef.current = {
+      tab,
+      activePageTab,
+      filters,
+      intakeConfirmationStatus,
+      effectiveCanManageReviewHolds,
+    };
+  }, [tab, activePageTab, filters, intakeConfirmationStatus, effectiveCanManageReviewHolds]);
+
+  useEffect(() => {
+    const applyFromLocation = (event?: Event) => {
+      if (typeof window === "undefined") return;
+      const isPopState = event?.type === "popstate";
+      const parsed = readWorkerDirectoryQueryFromSearch(window.location.search);
+      const snapshot = latestSyncSnapshotRef.current;
+      const nextTab =
+        parsed.scope && tabs.includes(parsed.scope) ? parsed.scope : snapshot.tab;
+      if (parsed.scope && tabs.includes(parsed.scope)) {
+        setTab(parsed.scope);
+      }
+      const parsedPageTab: WorkerPageTab | undefined =
+        parsed.tab === "profiles"
+          ? "profiles"
+          : parsed.tab === "review-holds"
+            ? "review-holds"
+            : parsed.tab === "workers"
+              ? "workers"
+              : undefined;
+      const nextPageTab: WorkerPageTab = isPopState
+        ? (parsedPageTab ?? "workers")
+        : (parsedPageTab ?? snapshot.activePageTab);
+      if (isPopState) {
+        setPageTab(parsedPageTab ?? "workers");
+      } else if (parsedPageTab !== undefined) {
+        setPageTab(parsedPageTab);
+      }
+      const nextIntakeConfirmationStatus = isPopState
+        ? (parsed.intakeConfirmationStatus ?? "")
+        : (parsed.intakeConfirmationStatus ?? snapshot.intakeConfirmationStatus);
+      setIntakeConfirmationStatus((current) =>
+        isPopState
+          ? (parsed.intakeConfirmationStatus ?? "")
+          : parsed.intakeConfirmationStatus !== undefined
+            ? parsed.intakeConfirmationStatus
+            : current,
+      );
+      const nextFilters =
+        isPopState || parsed.hasDirectoryParams
+          ? {
+              ...snapshot.filters,
+              projectId: parsed.projectId ?? "",
+              entryId: parsed.entryId ?? "",
+              workerId: parsed.workerId ?? "",
+            }
+          : snapshot.filters;
+      setFilters((current) =>
+        isPopState || parsed.hasDirectoryParams
+          ? {
+              ...current,
+              projectId: parsed.projectId ?? "",
+              entryId: parsed.entryId ?? "",
+              workerId: parsed.workerId ?? "",
+            }
+          : current,
+      );
+      const effectivePageTab: WorkerPageTab =
+        nextPageTab === "review-holds" && !snapshot.effectiveCanManageReviewHolds
+          ? "workers"
+          : nextPageTab;
+      const normalizedSearch = buildWorkerDirectoryUrlSearch({
+        pageTab: effectivePageTab,
+        tab: nextTab,
+        projectId: nextFilters.projectId,
+        entryId: nextFilters.entryId ?? "",
+        workerId: nextFilters.workerId ?? "",
+        intakeConfirmationStatus: nextIntakeConfirmationStatus,
+      });
+      lastSyncedUrlRef.current =
+        window.location.pathname + (normalizedSearch ? "?" + normalizedSearch : "");
+    };
+    let cancelled = false;
+    if (!urlHydratedRef.current) {
+      queueMicrotask(() => {
+        if (!cancelled) {
+          applyFromLocation();
+          urlHydratedRef.current = true;
+        }
+      });
+    }
+    window.addEventListener("popstate", applyFromLocation);
+    return () => {
+      cancelled = true;
+      window.removeEventListener("popstate", applyFromLocation);
+    };
+  }, [tabs]);
+
+  useEffect(() => {
+    if (!urlHydratedRef.current || typeof window === "undefined") return;
+    const nextSearch = buildWorkerDirectoryUrlSearch({
+      pageTab: activePageTab,
+      tab,
+      projectId: filters.projectId,
+      entryId: filters.entryId ?? "",
+      workerId: filters.workerId ?? "",
+      intakeConfirmationStatus,
+    });
+    const nextRelativeUrl = window.location.pathname + (nextSearch ? "?" + nextSearch : "");
+    if (lastSyncedUrlRef.current === nextRelativeUrl) return;
+    lastSyncedUrlRef.current = nextRelativeUrl;
+    const currentRelativeUrl = window.location.pathname + window.location.search;
+    if (nextRelativeUrl !== currentRelativeUrl) {
+      window.history.replaceState(window.history.state ?? null, "", nextRelativeUrl);
+    }
+  }, [
+    activePageTab,
+    tab,
+    filters.projectId,
+    filters.entryId,
+    filters.workerId,
+    intakeConfirmationStatus,
+  ]);
+
+  const trimmedMainSearch = filters.search.trim();
+  const isCccdMainSearch = tab !== null && tab !== "uploader" && isCccdLikeSearchQuery(trimmedMainSearch);
+  const cccdQueryKey = isCccdMainSearch ? trimmedMainSearch.replace(/[\s.-]+/g, "") : "";
+  const activeCccdSearch: DirectoryCccdSearchState =
+    isCccdMainSearch && cccdSearch.status !== "idle" && cccdSearch.queryKey === cccdQueryKey
+      ? cccdSearch
+      : isCccdMainSearch
+        ? { status: "searching", queryKey: cccdQueryKey }
+        : { status: "idle" };
+  const selectedCccdProfile: RootProfileSearchResultItem | null =
+    activeCccdSearch.status === "matched_single"
+      ? activeCccdSearch.profile
+      : activeCccdSearch.status === "matched_multiple" && activeCccdSearch.selectedWorkerId !== null
+        ? (activeCccdSearch.profiles.find((p) => p.worker_id === activeCccdSearch.selectedWorkerId) ?? null)
+        : null;
+  const resolvedCccdWorkerId = selectedCccdProfile?.worker_id ?? "";
+  const cccdSearchBlocksDirectory = isCccdMainSearch && resolvedCccdWorkerId === "";
+  const effectiveDirectoryFilters = useMemo<WorkerDirectoryFilters>(
+    () =>
+      isCccdMainSearch
+        ? {
+            ...filters,
+            search: "",
+            workerId: resolvedCccdWorkerId,
+          }
+        : filters,
+    [filters, isCccdMainSearch, resolvedCccdWorkerId],
+  );
+
+  /* ---------- effect: CCCD-like search resolved strictly via POST JSON body (never GET URL) ---------- */
+
+  useEffect(() => {
+    if (!isCccdMainSearch || cccdQueryKey === "") return;
+    const controller = new AbortController();
+    const requestPayload = buildRootProfileSearchPayload(cccdQueryKey);
+    fetch(API + "/worker-profiles/search", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        accept: "application/json",
+      },
+      credentials: "same-origin",
+      signal: controller.signal,
+      body: JSON.stringify(requestPayload),
+    })
+      .then(async (response) => {
+        if (controller.signal.aborted) return;
+        if (response.status === 403) {
+          setCccdSearch({ status: "forbidden", queryKey: cccdQueryKey });
+          return;
+        }
+        const body = await readJson(response);
+        if (controller.signal.aborted) return;
+        const parsed = response.status === 200 ? parseRootProfileSearchItems(body) : null;
+        if (parsed === null) {
+          setCccdSearch({ status: "error", queryKey: cccdQueryKey });
+          return;
+        }
+        if (parsed.length === 0) {
+          setCccdSearch({ status: "empty", queryKey: cccdQueryKey });
+          return;
+        }
+        if (parsed.length === 1) {
+          setCccdSearch({ status: "matched_single", queryKey: cccdQueryKey, profile: parsed[0] });
+          return;
+        }
+        setCccdSearch({
+          status: "matched_multiple",
+          queryKey: cccdQueryKey,
+          profiles: parsed,
+          selectedWorkerId: null,
+        });
+      })
+      .catch(() => {
+        if (controller.signal.aborted) return;
+        setCccdSearch({ status: "error", queryKey: cccdQueryKey });
+      });
+    return () => {
+      controller.abort();
+    };
+  }, [isCccdMainSearch, cccdQueryKey, cccdSearchRetryTick]);
+
   /* ---------- effect: page 1 cho tab hien tai (moi tab doc lap) ---------- */
 
   useEffect(() => {
-    if (tab === null || !tabs.includes(tab)) return;
+    if (activePageTab !== "workers" || tab === null || !tabs.includes(tab)) return;
     let active = true;
     if (tab === "uploader") {
       fetchSubmissions(null).then(
@@ -513,14 +956,33 @@ export function WorkerOperations({
         () => { if (active) setSubmissionPage((page) => failLoad(page, "unavailable", WORKER_LOAD_FAILED_MESSAGE)); },
       );
     } else {
+      if (cccdSearchBlocksDirectory) {
+        return () => { active = false; };
+      }
       const scope = tab as WorkerScopeTab;
-      fetchWorkers(scope, filters, null).then(
+      fetchWorkers(scope, effectiveDirectoryFilters, null, intakeConfirmationStatus).then(
         (outcome) => { if (active) applyWorkerPage(scope, outcome, false); },
         () => { if (active) applyWorkerPage(scope, { ok: false, state: "unavailable", message: WORKER_LOAD_FAILED_MESSAGE }, false); },
       );
     }
     return () => { active = false; };
-  }, [tab, tabs, filters, fetchSubmissions, fetchWorkers, applySubmissionPage, applyWorkerPage]);
+  }, [activePageTab, tab, tabs, cccdSearchBlocksDirectory, effectiveDirectoryFilters, intakeConfirmationStatus, fetchSubmissions, fetchWorkers, applySubmissionPage, applyWorkerPage]);
+
+  useEffect(() => {
+    const focusedId = (filters.entryId ?? "").trim();
+    if (!focusedId || !UUID_RE.test(focusedId)) return;
+    let cancelled = false;
+    void fetchWorkerDetail(focusedId, fetch).then((projection) => {
+      if (cancelled || !projection || projection.canSelfWithdraw !== true) return;
+      setSelfWithdrawEntryIds((current) => {
+        if (current.has(focusedId)) return current;
+        const next = new Set(current);
+        next.add(focusedId);
+        return next;
+      });
+    });
+    return () => { cancelled = true; };
+  }, [filters.entryId]);
 
   /* ---------- load more ---------- */
 
@@ -553,11 +1015,26 @@ export function WorkerOperations({
     workerQueryGeneration.current += 1;
     cancelQuickOffboarding();
     setWorkerSummary(null);
+    setCccdSearch({ status: "idle" });
     setFilters({ ...EMPTY_WORKER_DIRECTORY_FILTERS });
+    setIntakeConfirmationStatus("");
     if (next === "uploader") setSubmissionPage(resetTabPage());
     else setWorkerPages((pages) => ({ ...pages, [next as WorkerScopeTab]: resetTabPage() }));
     setTab(next);
     if (focus) tabRefs.current[tabs.indexOf(next)]?.focus();
+  }
+
+  function changeIntakeConfirmationFilter(value: string) {
+    if (quickOffboardingBusy || tab === null) return;
+    const scope = tabScope(tab);
+    if (scope === null) return;
+    const normalized: "" | WorkerDirectoryIntakeConfirmationStatus =
+      value === "PENDING" || value === "CONFIRMED" ? value : "";
+    workerQueryGeneration.current += 1;
+    cancelQuickOffboarding();
+    setWorkerSummary(null);
+    setIntakeConfirmationStatus(normalized);
+    setWorkerPages((pages) => ({ ...pages, [scope]: resetTabPage() }));
   }
 
   function changeFilter(field: keyof WorkerDirectoryFilters, value: string) {
@@ -570,6 +1047,15 @@ export function WorkerOperations({
     const next = updateWorkerDirectoryFilter({
       page: workerPages[scope], filters, field, value,
     });
+    if (field !== "entryId" && field !== "workerId" && (next.filters.entryId || next.filters.workerId)) {
+      next.filters = { ...next.filters, entryId: "", workerId: "" };
+    }
+    if (field === "search" && !isCccdLikeSearchQuery(value)) {
+      setCccdSearch({ status: "idle" });
+    } else if (field === "workerId" && isCccdLikeSearchQuery(next.filters.search)) {
+      next.filters = { ...next.filters, search: "" };
+      setCccdSearch({ status: "idle" });
+    }
     setFilters(next.filters);
     setWorkerPages((pages) => ({ ...pages, [scope]: next.page }));
   }
@@ -581,7 +1067,9 @@ export function WorkerOperations({
     workerQueryGeneration.current += 1;
     cancelQuickOffboarding();
     setWorkerSummary(null);
+    setCccdSearch({ status: "idle" });
     setFilters({ ...EMPTY_WORKER_DIRECTORY_FILTERS });
+    setIntakeConfirmationStatus("");
     setWorkerPages((pages) => ({ ...pages, [scope]: resetTabPage() }));
   }
 
@@ -597,7 +1085,12 @@ export function WorkerOperations({
         () => ({ ok: false as const, state: "unavailable" as PageState, message: WORKER_LOAD_FAILED_MESSAGE })), false);
     } else {
       const scope = tab as WorkerScopeTab;
-      const dateError = validateWorkerDirectoryDateRange(filters);
+      if (cccdSearchBlocksDirectory) {
+        setWorkerSummary(null);
+        setCccdSearchRetryTick((tick) => tick + 1);
+        return;
+      }
+      const dateError = validateWorkerDirectoryDateRange(effectiveDirectoryFilters);
       if (dateError !== null) {
         setWorkerSummary(null);
         setWorkerPages((pages) => ({
@@ -610,7 +1103,7 @@ export function WorkerOperations({
       const generation = workerQueryGeneration.current;
       setWorkerSummary(null);
       setWorkerPages((pages) => ({ ...pages, [scope]: resetTabPage() }));
-      const outcome = await fetchWorkers(scope, filters, null).catch(
+      const outcome = await fetchWorkers(scope, effectiveDirectoryFilters, null, intakeConfirmationStatus).catch(
         () => ({ ok: false as const, state: "unavailable" as PageState, message: WORKER_LOAD_FAILED_MESSAGE }));
       if (generation === workerQueryGeneration.current) applyWorkerPage(scope, outcome, false);
     }
@@ -628,6 +1121,99 @@ export function WorkerOperations({
     event.preventDefault();
     selectTab(tabs[next]);
   }
+
+  const pushHistorySearch = useCallback((nextSearch: string) => {
+    if (typeof window === "undefined") return;
+    const nextRelativeUrl = window.location.pathname + (nextSearch ? "?" + nextSearch : "");
+    const currentRelativeUrl = window.location.pathname + window.location.search;
+    if (
+      nextRelativeUrl !== currentRelativeUrl &&
+      typeof window.history?.pushState === "function"
+    ) {
+      lastSyncedUrlRef.current = nextRelativeUrl;
+      window.history.pushState(window.history.state ?? null, "", nextRelativeUrl);
+    }
+  }, []);
+
+  const directoryFallbackTab = useMemo(
+    () => resolveInitialWorkerTab(tabs.filter((value) => tabScope(value) !== null)),
+    [tabs],
+  );
+  const directoryTargetTab = tab !== null && tabScope(tab) !== null ? tab : directoryFallbackTab;
+
+  function selectPageTab(nextPageTab: WorkerPageTab, focus = true): void {
+    if (quickOffboardingBusy) return;
+    if (nextPageTab === "review-holds" && !effectiveCanManageReviewHolds) return;
+    if (nextPageTab === activePageTab) {
+      if (focus) pageTabRefs.current[pageTabs.indexOf(nextPageTab)]?.focus();
+      return;
+    }
+    cancelQuickOffboarding();
+    const nextSearch = buildWorkerDirectoryUrlSearch({
+      pageTab: nextPageTab,
+      tab,
+      projectId: filters.projectId,
+      entryId: filters.entryId ?? "",
+      workerId: filters.workerId ?? "",
+      intakeConfirmationStatus,
+    });
+    pushHistorySearch(nextSearch);
+    setPageTab(nextPageTab);
+    if (focus) pageTabRefs.current[pageTabs.indexOf(nextPageTab)]?.focus();
+  }
+
+  function onPageTabKeyDown(event: React.KeyboardEvent<HTMLButtonElement>, index: number): void {
+    if (pageTabs.length === 0) return;
+    const last = pageTabs.length - 1;
+    let next = -1;
+    if (event.key === "ArrowRight") next = index === last ? 0 : index + 1;
+    else if (event.key === "ArrowLeft") next = index === 0 ? last : index - 1;
+    else if (event.key === "Home") next = 0;
+    else if (event.key === "End") next = last;
+    if (next < 0) return;
+    event.preventDefault();
+    selectPageTab(pageTabs[next]);
+  }
+
+  function handleFilterByRootWorkerId(workerId: string): void {
+    if (quickOffboardingBusy || directoryTargetTab === null) return;
+    const targetScope = tabScope(directoryTargetTab) as WorkerScopeTab;
+    workerQueryGeneration.current += 1;
+    cancelQuickOffboarding();
+    setWorkerSummary(null);
+    setCccdSearch({ status: "idle" });
+    const nextFilters: WorkerDirectoryFilters = {
+      ...filters,
+      workerId,
+      entryId: "",
+      ...(isCccdLikeSearchQuery(filters.search) ? { search: "" } : {}),
+    };
+    const nextSearch = buildWorkerDirectoryUrlSearch({
+      pageTab: "workers",
+      tab: directoryTargetTab,
+      projectId: nextFilters.projectId,
+      entryId: "",
+      workerId,
+      intakeConfirmationStatus,
+    });
+    pushHistorySearch(nextSearch);
+    if (directoryTargetTab !== tab) {
+      setTab(directoryTargetTab);
+    }
+    setFilters(nextFilters);
+    setWorkerPages((pages) => ({ ...pages, [targetScope]: resetTabPage() }));
+    setPageTab("workers");
+  }
+
+  const handleReviewHoldResolved = useCallback(() => {
+    setWorkerSummary(null);
+    setWorkerPages({
+      recruited: emptyTabPage(),
+      managed: emptyTabPage(),
+      team: emptyTabPage(),
+      all: emptyTabPage(),
+    });
+  }, []);
 
   const scope = tab === null ? null : tabScope(tab);
   const exportScope = exportScopeForTab(tab);
@@ -749,6 +1335,9 @@ export function WorkerOperations({
     setQuickOffboardingMode(false);
     setQuickOffboardingIds(new Set());
     setQuickOffboardingReason("");
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new Event(WORKER_TRANSFER_NOTIFICATIONS_CHANGED_EVENT));
+    }
     await reload();
     if (failureMessage !== null) {
       notify.error({
@@ -774,16 +1363,22 @@ export function WorkerOperations({
         title="Người lao động"
         badge={
           <StatusBadge tone="primary">
-            {tab === "uploader"
-              ? `${submissionPage.items.length} đợt`
-              : workerSummary !== null
-                ? `${workerSummary.total_workers.toLocaleString("vi-VN")} hồ sơ`
-                : `${workerPage?.items.length ?? 0} hồ sơ`}
+            {activePageTab === "profiles"
+              ? "Hồ sơ gốc"
+              : activePageTab === "review-holds"
+                ? reviewHoldsOpenCount !== null
+                  ? `${reviewHoldsOpenCount.toLocaleString("vi-VN")} chờ xử lý`
+                  : "Đối chiếu"
+                : tab === "uploader"
+                  ? `${submissionPage.items.length} đợt`
+                  : workerSummary !== null
+                    ? `${workerSummary.total_workers.toLocaleString("vi-VN")} hồ sơ`
+                    : `${workerPage?.items.length ?? 0} hồ sơ`}
           </StatusBadge>
         }
         actions={
           <div className="flex flex-wrap items-center gap-2">
-            {canExportThisTab && exportScope !== null ? (
+            {activePageTab === "workers" && canExportThisTab && exportScope !== null ? (
               <div className="flex flex-col items-start gap-1 sm:items-end">
                 <button type="button" className={primaryClass} onClick={() => setExportOpen(true)}>
                   Xuất Excel
@@ -794,6 +1389,66 @@ export function WorkerOperations({
         }
       />
 
+      <div
+        role="tablist"
+        aria-label="Phân khu quản lý người lao động"
+        className="flex flex-wrap gap-1 border-b border-border"
+      >
+        {pageTabs.map((value, index) => {
+          const selected = activePageTab === value;
+          const label =
+            value === "workers"
+              ? "Danh sách NLĐ"
+              : value === "profiles"
+                ? "Hồ sơ gốc"
+                : "Đối chiếu & chuyển dự án";
+          return (
+            <button
+              key={value}
+              ref={(element) => {
+                pageTabRefs.current[index] = element;
+              }}
+              type="button"
+              role="tab"
+              id={`workers-page-tab-${value}`}
+              data-testid={`workers-page-tab-${value}`}
+              aria-selected={selected}
+              aria-controls={`workers-page-panel-${value}`}
+              tabIndex={selected ? 0 : -1}
+              className={
+                tabClass +
+                " gap-2" +
+                (selected
+                  ? " border-b-2 border-primary bg-primary/5 text-foreground"
+                  : " text-muted hover:text-foreground")
+              }
+              onClick={() => selectPageTab(value, false)}
+              onKeyDown={(event) => onPageTabKeyDown(event, index)}
+            >
+              <span>{label}</span>
+              {value === "review-holds" && reviewHoldsOpenCount !== null ? (
+                <StatusBadge
+                  tone={reviewHoldsOpenCount > 0 ? "warning" : "neutral"}
+                  dataTestId="workers-page-tab-review-holds-badge"
+                >
+                  {reviewHoldsOpenCount}
+                </StatusBadge>
+              ) : null}
+            </button>
+          );
+        })}
+      </div>
+
+      <section
+        role="tabpanel"
+        id={`workers-page-panel-${activePageTab}`}
+        aria-labelledby={`workers-page-tab-${activePageTab}`}
+        data-testid={`workers-page-panel-${activePageTab}`}
+        data-ui-panel-motion="true"
+        className="flex flex-col gap-3.5"
+      >
+      {activePageTab === "workers" ? (
+      <>
       <div role="tablist" aria-label="Quan hệ người lao động" className="flex flex-wrap gap-1 border-b border-border">
         {tabs.map((value, index) => (
           <button
@@ -840,29 +1495,50 @@ export function WorkerOperations({
         aria-labelledby={"workers-tab-" + tab}
         data-ui-panel-motion="true"
         className="flex flex-col gap-3.5"
-        aria-busy={activePage.state === "loading"}
+        aria-busy={activePage.state === "loading" || activeCccdSearch.status === "searching"}
       >
         <p className="sr-only">{WORKER_OPERATIONS_TAB_HINTS[tab]}</p>
 
         {tab === "uploader" ? null : (
           <>
-            <FilterToolbar
-              actions={
+            {(filters.entryId ?? "").trim() !== "" ? (
+              <div role="status" data-testid="worker-entry-focus-banner" className={styles.focusBanner}>
+                <span>Đang hiển thị đợt làm việc cụ thể theo liên kết thông báo.</span>
                 <button
                   type="button"
-                  data-testid="worker-clear-filters"
+                  data-testid="worker-clear-entry-focus"
                   className={buttonClass}
-                  disabled={!hasActiveWorkerDirectoryFilters(filters)}
-                  onClick={clearFilters}
+                  onClick={() => changeFilter("entryId", "")}
                 >
-                  Xóa bộ lọc
+                  Bỏ lọc đợt cụ thể
                 </button>
-              }
+              </div>
+            ) : null}
+            {(filters.workerId ?? "").trim() !== "" && (filters.entryId ?? "").trim() === "" ? (
+              <div role="status" data-testid="worker-profile-focus-banner" className={styles.focusBanner}>
+                <span>Đang lọc các đợt làm việc của một hồ sơ NLĐ cụ thể.</span>
+                <button
+                  type="button"
+                  data-testid="worker-clear-worker-focus"
+                  className={buttonClass}
+                  onClick={() => changeFilter("workerId", "")}
+                >
+                  Bỏ lọc hồ sơ NLĐ
+                </button>
+              </div>
+            ) : null}
+            <FilterToolbar
               summary={
                 <>
                   <p role="status" aria-live="polite" data-testid="worker-filter-summary"
-                    className="text-sm sm:text-base font-bold text-foreground">
-                    {workerSummary === null ? "Đang tính tổng theo bộ lọc…" : (
+                    className="min-w-0 text-sm sm:text-base font-bold text-foreground">
+                    {cccdSearchBlocksDirectory ? (
+                      activeCccdSearch.status === "searching"
+                        ? "Đang tra cứu hồ sơ theo số CCCD…"
+                        : activeCccdSearch.status === "matched_multiple"
+                          ? `Tìm thấy ${activeCccdSearch.profiles.length} hồ sơ phù hợp — vui lòng chọn 1 hồ sơ bên dưới.`
+                          : "0 người lao động phù hợp theo tra cứu CCCD."
+                    ) : workerSummary === null ? "Đang tính tổng theo bộ lọc…" : (
                       <>
                         Tổng số NLĐ:{" "}
                         <span className="text-red-600 dark:text-red-400">
@@ -882,26 +1558,41 @@ export function WorkerOperations({
                         {(filters.firstWorkDateFrom ?? "") !== "" || (filters.firstWorkDateTo ?? "") !== "" ? (
                           <>
                             {" "}Ngày vào làm:{" "}
-                            {(filters.firstWorkDateFrom ?? "") !== "" ? filters.firstWorkDateFrom : "…"} →{" "}
-                            {(filters.firstWorkDateTo ?? "") !== "" ? filters.firstWorkDateTo : "…"}.
+                            {(filters.firstWorkDateFrom ?? "") !== "" ? formatVnDate(filters.firstWorkDateFrom) : "…"} →{" "}
+                            {(filters.firstWorkDateTo ?? "") !== "" ? formatVnDate(filters.firstWorkDateTo) : "…"}.
                           </>
                         ) : null}
-                        {filters.search.trim() === "" ? null : <> Từ khóa: “{filters.search.trim()}”.</>}
+                        {isCccdMainSearch
+                          ? selectedCccdProfile
+                            ? <> Hồ sơ: {selectedCccdProfile.worker_code}.</>
+                            : null
+                          : filters.search.trim() === ""
+                            ? null
+                            : <> Từ khóa: “{filters.search.trim()}”.</>}
                       </>
                     )}
                   </p>
-                  {workerPage !== null && workerPage.state === "ready" ? (
-                    <div className="ml-auto flex flex-wrap items-center justify-end gap-2 shrink-0">
-                      {quickOffboardingMode ? (
+                  <div className="ml-auto flex max-w-full flex-wrap items-center justify-end gap-2">
+                    <button
+                      type="button"
+                      data-testid="worker-clear-filters"
+                      className={buttonClass + " whitespace-nowrap shrink-0"}
+                      disabled={!hasActiveWorkerDirectoryFilters(filters) && intakeConfirmationStatus === ""}
+                      onClick={clearFilters}
+                    >
+                      Xóa bộ lọc
+                    </button>
+                    {workerPage !== null && workerPage.state === "ready" ? (
+                      quickOffboardingMode ? (
                         <>
                           <span role="status" className="text-sm text-muted">
                             Đã chọn {quickOffboardingIds.size} NLĐ; lựa chọn được giữ khi tải thêm.
                           </span>
-                          <button type="button" className={buttonClass}
+                          <button type="button" className={buttonClass + " whitespace-nowrap shrink-0"}
                             disabled={quickOffboardingBusy} onClick={cancelQuickOffboarding}>
                             Hủy chọn
                           </button>
-                          <button type="button" className={primaryClass}
+                          <button type="button" className={primaryClass + " whitespace-nowrap shrink-0"}
                             data-testid="worker-quick-offboarding-submit"
                             disabled={quickOffboardingIds.size === 0 || quickOffboardingBusy}
                             onClick={(event) => {
@@ -913,7 +1604,7 @@ export function WorkerOperations({
                           </button>
                         </>
                       ) : (
-                        <button type="button" className={buttonClass}
+                        <button type="button" className={buttonClass + " whitespace-nowrap shrink-0"}
                           data-testid="worker-quick-offboarding-start"
                           onClick={(event) => {
                             quickOffboardingOpenerRef.current = event.currentTarget;
@@ -922,27 +1613,27 @@ export function WorkerOperations({
                           }}>
                           Cho nghỉ nhanh
                         </button>
-                      )}
-                    </div>
-                  ) : null}
+                      )
+                    ) : null}
+                  </div>
                 </>
               }
             >
               <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-12 lg:items-end">
-                <div className="flex flex-col gap-1 sm:col-span-2 lg:col-span-4">
+                <div className="min-w-0 flex flex-col gap-1 sm:col-span-2 lg:col-span-4">
                   <label htmlFor={searchId} className="text-xs font-medium text-muted">Tìm kiếm người lao động</label>
-                  <div className="flex items-center gap-2">
-                    <input id={searchId} type="search" className={inputClass}
-                      placeholder="Tìm theo tên hoặc mã người lao động..."
+                  <div className="flex items-center gap-2 min-w-0">
+                    <input id={searchId} type="search" className={inputClass + " min-w-0 flex-1"}
+                      placeholder="Tìm theo tên, mã NLĐ (NLD-/hrp-) hoặc CCCD..."
                       maxLength={100} value={filters.search}
                       onChange={(event) => changeFilter("search", event.target.value)} />
-                    <button type="button" className={buttonClass} disabled={filters.search === ""}
+                    <button type="button" className={buttonClass + " whitespace-nowrap shrink-0"} disabled={filters.search === ""}
                       onClick={() => changeFilter("search", "")}>
                       Xóa tìm kiếm
                     </button>
                   </div>
                 </div>
-                <div className="flex flex-col gap-1 lg:col-span-2">
+                <div className="min-w-0 flex flex-col gap-1 lg:col-span-2">
                   <label htmlFor={filterId} className="text-xs font-medium text-muted">Trạng thái làm việc</label>
                   <select id={filterId} className={inputClass} value={filters.status}
                     onChange={(event) => changeFilter("status", event.target.value)}>
@@ -952,7 +1643,7 @@ export function WorkerOperations({
                     ))}
                   </select>
                 </div>
-                <div className="flex flex-col gap-1 lg:col-span-2">
+                <div className="min-w-0 flex flex-col gap-1 lg:col-span-2">
                   <label htmlFor={providerTypeFilterId} className="text-xs font-medium text-muted">Nguồn tuyển</label>
                   <select
                     id={providerTypeFilterId}
@@ -969,33 +1660,31 @@ export function WorkerOperations({
                     ))}
                   </select>
                 </div>
-                <div className="flex flex-col gap-1 lg:col-span-2">
+                <div className="min-w-0 flex flex-col gap-1 lg:col-span-2">
                   <label htmlFor={firstWorkDateFromId} className="text-xs font-medium text-muted">Từ ngày</label>
-                  <input
+                  <VnDateField
                     id={firstWorkDateFromId}
                     data-testid="worker-filter-date-from"
-                    type="date"
                     max={(filters.firstWorkDateTo ?? "") || undefined}
                     className={inputClass}
                     value={filters.firstWorkDateFrom ?? ""}
-                    onChange={(event) => changeFilter("firstWorkDateFrom", event.target.value)}
+                    onChange={(iso) => changeFilter("firstWorkDateFrom", iso)}
                   />
                 </div>
-                <div className="flex flex-col gap-1 lg:col-span-2">
+                <div className="min-w-0 flex flex-col gap-1 lg:col-span-2">
                   <label htmlFor={firstWorkDateToId} className="text-xs font-medium text-muted">Đến ngày</label>
-                  <input
+                  <VnDateField
                     id={firstWorkDateToId}
                     data-testid="worker-filter-date-to"
-                    type="date"
                     min={(filters.firstWorkDateFrom ?? "") || undefined}
                     className={inputClass}
                     value={filters.firstWorkDateTo ?? ""}
-                    onChange={(event) => changeFilter("firstWorkDateTo", event.target.value)}
+                    onChange={(iso) => changeFilter("firstWorkDateTo", iso)}
                   />
                 </div>
                 {filterCatalog ? (
                   <>
-                    <div className="lg:col-span-4">
+                    <div className="min-w-0 lg:col-span-3">
                       <CatalogFilterCombobox
                         id={projectFilterId}
                         label="Dự án"
@@ -1003,13 +1692,13 @@ export function WorkerOperations({
                         placeholder="Gõ tên hoặc mã dự án"
                         options={projectFilterOptions}
                         value={filters.projectId}
-                        containerClassName="relative flex flex-col gap-1"
+                        containerClassName="relative flex min-w-0 flex-col gap-1"
                         labelClassName="text-xs font-medium text-muted"
                         inputClassName={inputClass}
                         onChange={(nextValue) => changeFilter("projectId", nextValue)}
                       />
                     </div>
-                    <div className="lg:col-span-4">
+                    <div className="min-w-0 lg:col-span-3">
                       <CatalogFilterCombobox
                         id={recruiterFilterId}
                         label="Người tuyển"
@@ -1017,13 +1706,13 @@ export function WorkerOperations({
                         placeholder="Gõ tên, mã hoặc login người tuyển"
                         options={recruiterFilterOptions}
                         value={filters.recruiterId}
-                        containerClassName="relative flex flex-col gap-1"
+                        containerClassName="relative flex min-w-0 flex-col gap-1"
                         labelClassName="text-xs font-medium text-muted"
                         inputClassName={inputClass}
                         onChange={(nextValue) => changeFilter("recruiterId", nextValue)}
                       />
                     </div>
-                    <div className="flex flex-col gap-1 sm:col-span-2 lg:col-span-4">
+                    <div className="min-w-0 flex flex-col gap-1 lg:col-span-3">
                       <label htmlFor={laborTypeFilterId} className="text-xs font-medium text-muted">
                         Loại hình lao động
                       </label>
@@ -1044,6 +1733,25 @@ export function WorkerOperations({
                     </div>
                   </>
                 ) : null}
+                <div className="min-w-0 flex flex-col gap-1 lg:col-span-3">
+                  <label htmlFor={intakeConfirmationFilterId} className="text-xs font-medium text-muted">
+                    Xác nhận tiếp nhận
+                  </label>
+                  <select
+                    id={intakeConfirmationFilterId}
+                    data-testid="worker-filter-intake-confirmation"
+                    className={inputClass}
+                    value={intakeConfirmationStatus}
+                    onChange={(event) => changeIntakeConfirmationFilter(event.target.value)}
+                  >
+                    <option value="">Tất cả</option>
+                    {WORKER_INTAKE_CONFIRMATION_STATUSES.map((status) => (
+                      <option key={status} value={status}>
+                        {intakeConfirmationStatusUiLabel(status)}
+                      </option>
+                    ))}
+                  </select>
+                </div>
               </div>
             </FilterToolbar>
             {filterCatalog === undefined && filterCatalogState === "loading" ? (
@@ -1065,18 +1773,148 @@ export function WorkerOperations({
           </>
         )}
 
-        {activePage.state === "loading" || activePage.state === "idle" ? (
+        {isCccdMainSearch ? (
+          <>
+            {activeCccdSearch.status === "searching" ? (
+              <p role="status" data-testid="worker-cccd-search-loading" className={infoClass}>
+                Đang tra cứu hồ sơ theo số CCCD qua kênh bảo mật…
+              </p>
+            ) : null}
+            {activeCccdSearch.status === "empty" ? (
+              <p role="status" data-testid="worker-cccd-search-empty" className={infoClass}>
+                Không tìm thấy hồ sơ người lao động phù hợp với số CCCD/CMND đã nhập.
+                {cccdQueryKey.length < 12 ? " Nếu tra cứu CCCD mới, vui lòng nhập đủ 12 chữ số." : ""}
+              </p>
+            ) : null}
+            {activeCccdSearch.status === "forbidden" ? (
+              <p role="alert" data-testid="worker-cccd-search-forbidden" className={errorClass}>
+                Tài khoản hiện tại không có quyền tra cứu hồ sơ theo số CCCD. Vui lòng tìm theo họ tên hoặc mã người lao động (NLD- / hrp-).
+              </p>
+            ) : null}
+            {activeCccdSearch.status === "error" ? (
+              <div role="alert" data-testid="worker-cccd-search-error" className={"flex flex-col gap-2 " + errorClass}>
+                <span>Không thể tra cứu hồ sơ theo số CCCD lúc này. Vui lòng thử lại.</span>
+                <button
+                  type="button"
+                  className={buttonClass}
+                  onClick={() => setCccdSearchRetryTick((tick) => tick + 1)}
+                >
+                  Thử lại
+                </button>
+              </div>
+            ) : null}
+            {activeCccdSearch.status === "matched_multiple" ? (
+              <div
+                role="region"
+                aria-label="Chọn hồ sơ người lao động theo CCCD"
+                data-testid="worker-cccd-search-selector"
+                className={styles.rootSearchCard}
+              >
+                <p className="text-sm font-medium text-navy">
+                  Tìm thấy {activeCccdSearch.profiles.length} hồ sơ phù hợp. Chọn 1 hồ sơ để lọc danh sách đợt làm việc:
+                </p>
+                <ul className={styles.rootSearchList}>
+                  {activeCccdSearch.profiles.map((profile) => {
+                    const isSelected = activeCccdSearch.selectedWorkerId === profile.worker_id;
+                    return (
+                      <li key={profile.worker_id} className={styles.rootSearchItem}>
+                        <div className={styles.rootSearchMeta}>
+                          <div className={styles.rootSearchBadges}>
+                            <strong className="text-sm text-navy">{profile.display_name}</strong>
+                            <span className="inline-flex items-center rounded-md border border-border bg-surface px-2 py-0.5 font-mono text-xs font-semibold text-navy">
+                              {profile.worker_code}
+                            </span>
+                            <RootProfileStatusPills item={profile} />
+                          </div>
+                          <span className="font-mono text-xs text-muted">
+                            CCCD: {profile.national_id_masked ?? "—"}
+                          </span>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            data-testid={`worker-cccd-select-${profile.worker_id}`}
+                            className={isSelected ? primaryClass : buttonClass}
+                            onClick={() => {
+                              if (scope !== null) {
+                                workerQueryGeneration.current += 1;
+                                setWorkerSummary(null);
+                                setWorkerPages((pages) => ({ ...pages, [scope]: resetTabPage() }));
+                              }
+                              setCccdSearch({
+                                ...activeCccdSearch,
+                                selectedWorkerId: profile.worker_id,
+                              });
+                            }}
+                          >
+                            {isSelected ? "Đang lọc hồ sơ này" : "Chọn hồ sơ"}
+                          </button>
+                          {profile.episode_count === 0 ? (
+                            <Link
+                              href={`/direct-entry?worker_id=${encodeURIComponent(profile.worker_id)}`}
+                              className={primaryClass}
+                            >
+                              Thêm vào dự án
+                            </Link>
+                          ) : null}
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            ) : null}
+            {selectedCccdProfile !== null ? (
+              <div role="status" data-testid="worker-cccd-search-match" className={styles.focusBanner}>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span>
+                    Đã khớp hồ sơ: <strong>{selectedCccdProfile.display_name}</strong>{" "}
+                    <span className="font-mono text-xs">({selectedCccdProfile.worker_code})</span>
+                    {selectedCccdProfile.national_id_masked ? (
+                      <> · CCCD: <span className="font-mono text-xs">{selectedCccdProfile.national_id_masked}</span></>
+                    ) : null}
+                  </span>
+                  {selectedCccdProfile.episode_count === 0 || (workerPage !== null && workerPage.state === "empty") ? (
+                    <StatusBadge tone="warning">{WORKER_NO_PROJECT_LABEL}</StatusBadge>
+                  ) : null}
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  {selectedCccdProfile.episode_count === 0 || (workerPage !== null && workerPage.state === "empty") ? (
+                    <Link
+                      href={`/direct-entry?worker_id=${encodeURIComponent(selectedCccdProfile.worker_id)}`}
+                      data-testid="worker-cccd-search-attach-link"
+                      className={primaryClass}
+                    >
+                      Thêm vào dự án
+                    </Link>
+                  ) : null}
+                  <button
+                    type="button"
+                    className={buttonClass}
+                    onClick={() => changeFilter("search", "")}
+                  >
+                    Xóa tìm kiếm
+                  </button>
+                </div>
+              </div>
+            ) : null}
+          </>
+        ) : null}
+
+        {!cccdSearchBlocksDirectory && (activePage.state === "loading" || activePage.state === "idle") ? (
           <p role="status" className={infoClass}>Đang tải dữ liệu…</p>
         ) : null}
-        {activePage.state === "empty" ? (
+        {!cccdSearchBlocksDirectory && activePage.state === "empty" ? (
           <p role="status" className={infoClass}>
-            {filters.search.trim() === ""
-              ? "0 người lao động trong quan hệ này."
-              : "Không tìm thấy người lao động phù hợp với từ khóa và bộ lọc hiện tại."}
+            {isCccdMainSearch && selectedCccdProfile !== null
+              ? "Hồ sơ này chưa có đợt làm việc trong phạm vi tab hiện tại."
+              : filters.search.trim() === ""
+                ? "0 người lao động trong quan hệ này."
+                : "Không tìm thấy người lao động phù hợp với từ khóa và bộ lọc hiện tại."}
           </p>
         ) : null}
-        {activePage.state === "error" || activePage.state === "denied" ||
-         activePage.state === "unavailable" ? (
+        {!cccdSearchBlocksDirectory && (activePage.state === "error" || activePage.state === "denied" ||
+         activePage.state === "unavailable") ? (
           <div role="alert"
             className={"flex flex-col gap-2 " + errorClass}>
             <span>{activePage.message ?? "Không tải được danh sách trong quan hệ này."}</span>
@@ -1087,7 +1925,7 @@ export function WorkerOperations({
         ) : null}
 
         {/* P2.5-HF-R5A: "Tai them" loi thi GIU rows da tai va phai BAO cho nguoi dung. */}
-        {activePage.state === "ready" && activePage.message !== null ? (
+        {!cccdSearchBlocksDirectory && activePage.state === "ready" && activePage.message !== null ? (
           <div role="alert" className={"flex flex-col gap-2 " + errorClass}>
             <span>{activePage.message}</span>
             <button type="button" className={buttonClass} onClick={() => void reload()}>
@@ -1104,9 +1942,11 @@ export function WorkerOperations({
               onLoadMore={() => void loadMore(submissionPage, fetchSubmissions, applySubmissionPage)} />
           </>
         ) : null}
-        {workerPage !== null && workerPage.state === "ready" ? (
+        {!cccdSearchBlocksDirectory && workerPage !== null && workerPage.state === "ready" ? (
           <>
             <WorkerTable rows={workerPage.items}
+              focusedEntryId={(filters.entryId ?? "").trim()}
+              selfWithdrawEntryIds={selfWithdrawEntryIds}
               workerPortalEnabled={workerPortalEnabled}
               onAccountProvisioned={markAccountProvisioned}
               onResetPassword={(row, opener) => {
@@ -1116,6 +1956,14 @@ export function WorkerOperations({
               quickOffboardingMode={quickOffboardingMode}
               selectedQuickOffboardingIds={quickOffboardingIds}
               onToggleQuickOffboarding={toggleQuickOffboardingWorker}
+              onDirectOffboard={(row, opener) => {
+                directOffboardOpenerRef.current = opener;
+                setDirectOffboardRow(row);
+              }}
+              onSelfWithdraw={(row, opener) => {
+                selfWithdrawOpenerRef.current = opener;
+                setSelfWithdrawRow(row);
+              }}
               onViewDetail={(row, opener) => {
                 detailOpenerRef.current = opener;
                 setDetailRow(row);
@@ -1133,19 +1981,34 @@ export function WorkerOperations({
             <LoadMore state={workerPage.state} hasMore={workerPage.hasMore}
               busy={busyRequestId === "more"}
               onLoadMore={() => void loadMore(workerPage, (cursor) =>
-                fetchWorkers(tab as WorkerScopeTab, filters, cursor), (outcome, append) =>
+                fetchWorkers(tab as WorkerScopeTab, effectiveDirectoryFilters, cursor, intakeConfirmationStatus), (outcome, append) =>
                 applyWorkerPage(tab as WorkerScopeTab, outcome, append),
               () => workerQueryGeneration.current === workerPageGeneration)} />
           </>
         ) : null}
       </section>
       )}
+      </>
+      ) : activePageTab === "profiles" ? (
+        <RootProfileSearchPanel
+          canFilterDirectory={directoryTargetTab !== null}
+          onFilterByWorkerId={handleFilterByRootWorkerId}
+        />
+      ) : activePageTab === "review-holds" && effectiveCanManageReviewHolds ? (
+        <WorkerReviewHoldsPanel
+          embeddedInTab
+          onOpenCountChange={setReviewHoldsOpenCount}
+          onAccessDenied={() => setReviewHoldsAccessDenied(true)}
+          onResolved={handleReviewHoldResolved}
+        />
+      ) : null}
+      </section>
 
       <WorkerExportDialog
         key={exportOpen ? "export-open" : "export-closed"}
         open={exportOpen}
         scope={exportScope}
-        filters={filters}
+        filters={effectiveDirectoryFilters}
         onOpenChange={(open) => { if (!open) setExportOpen(false); }}
         onDone={(message) => {
           setExportOpen(false);
@@ -1192,7 +2055,57 @@ export function WorkerOperations({
         openerRef={detailOpenerRef}
         workerPortalEnabled={workerPortalEnabled}
         onAccountProvisioned={(entryId) => markAccountProvisioned(entryId, true)}
+        onProfileUpdated={() => { void reload(); }}
+        onSelfWithdrawEligible={(entryId) => {
+          setSelfWithdrawEntryIds((current) => {
+            if (current.has(entryId)) return current;
+            const next = new Set(current);
+            next.add(entryId);
+            return next;
+          });
+        }}
         onOpenChange={(open) => { if (!open) setDetailRow(null); }}
+      />
+      <DirectOffboardDialog
+        key={directOffboardRow === null ? "offboard-none" : directOffboardRow.entry_id + ":" + directOffboardRow.entry_version}
+        row={directOffboardRow}
+        today={today}
+        openerRef={directOffboardOpenerRef}
+        onOpenChange={(open) => { if (!open) setDirectOffboardRow(null); }}
+        onDone={(doneMessage) => {
+          setDirectOffboardRow(null);
+          if (typeof window !== "undefined") {
+            window.dispatchEvent(new Event(WORKER_TRANSFER_NOTIFICATIONS_CHANGED_EVENT));
+          }
+          void reload();
+          notify.success({ title: doneMessage, dedupeKey: "worker-direct-offboard-done" });
+        }}
+        onConflict={() => {
+          setConflict(WORKER_CONFLICT_MESSAGE);
+          notify.warning({ title: WORKER_CONFLICT_MESSAGE, dedupeKey: "worker-conflict" });
+        }}
+        onReloadRequested={() => {
+          setDirectOffboardRow(null);
+          void reload();
+        }}
+      />
+      <SelfWithdrawDialog
+        key={selfWithdrawRow === null ? "withdraw-none" : selfWithdrawRow.entry_id + ":" + selfWithdrawRow.entry_version}
+        row={selfWithdrawRow}
+        openerRef={selfWithdrawOpenerRef}
+        onOpenChange={(open) => { if (!open) setSelfWithdrawRow(null); }}
+        onDone={(doneMessage) => {
+          setSelfWithdrawRow(null);
+          if (typeof window !== "undefined") {
+            window.dispatchEvent(new Event(WORKER_TRANSFER_NOTIFICATIONS_CHANGED_EVENT));
+          }
+          void reload();
+          notify.success({ title: doneMessage, dedupeKey: "worker-self-withdraw-done" });
+        }}
+        onReloadRequested={() => {
+          setSelfWithdrawRow(null);
+          void reload();
+        }}
       />
       <WorkerAccountResetPasswordDialog
         key={resetPasswordRow === null ? "reset-none" : resetPasswordRow.entry_id}
@@ -1225,7 +2138,7 @@ export function WorkerOperations({
                 <div>
                   <Dialog.Title className="text-xl font-semibold text-navy">Cho nghỉ {quickOffboardingIds.size} NLĐ</Dialog.Title>
                   <Dialog.Description className="mt-1 text-sm text-muted">
-                    Trạng thái có hiệu lực từ hôm nay ({today}). Nếu một hồ sơ cập nhật lỗi, hệ thống dừng
+                    Trạng thái có hiệu lực từ hôm nay ({formatVnDate(today)}). Nếu một hồ sơ cập nhật lỗi, hệ thống dừng
                     tại hồ sơ đó và báo số hồ sơ đã xử lý.
                   </Dialog.Description>
                 </div>
@@ -1303,7 +2216,7 @@ function SubmissionTable({ submissions }: { submissions: readonly SubmissionRead
           {submissions.map((item) => {
             const badge = submissionStateBadgeProps(item.state);
             const refCode = shortRef(item.submission_id);
-            const formattedUpdatedAt = formatHcmDateTime(item.updated_at);
+            const formattedUpdatedAt = formatVnDateTime(item.updated_at);
             return (
               <tr key={item.submission_id} className={DATA_TABLE_ROW_CLASS}>
                 <td className={DATA_TABLE_TD_CLASS} data-card-header="true">
@@ -1330,10 +2243,12 @@ function SubmissionTable({ submissions }: { submissions: readonly SubmissionRead
 }
 
 function WorkerTable({
-  rows, workerPortalEnabled, quickOffboardingMode, selectedQuickOffboardingIds, onToggleQuickOffboarding,
-  onViewDetail, onPropose, onCorrect, onAccountProvisioned, onResetPassword,
+  rows, focusedEntryId, selfWithdrawEntryIds, workerPortalEnabled, quickOffboardingMode, selectedQuickOffboardingIds, onToggleQuickOffboarding,
+  onDirectOffboard, onSelfWithdraw, onViewDetail, onPropose, onCorrect, onAccountProvisioned, onResetPassword,
 }: {
-  rows: readonly WorkerDirectoryRow[];
+  rows: readonly WorkerDirectoryDisplayRow[];
+  focusedEntryId: string;
+  selfWithdrawEntryIds: ReadonlySet<string>;
   workerPortalEnabled: boolean;
   onAccountProvisioned: (entryId: string, verifiedLink?: boolean) => void;
   onResetPassword: (
@@ -1343,6 +2258,8 @@ function WorkerTable({
   quickOffboardingMode: boolean;
   selectedQuickOffboardingIds: ReadonlySet<string>;
   onToggleQuickOffboarding: (entryId: string) => void;
+  onDirectOffboard: (row: WorkerDirectoryRow, opener: HTMLElement | null) => void;
+  onSelfWithdraw: (row: WorkerDirectoryRow, opener: HTMLElement | null) => void;
   /** W2S1: mo dialog chi tiet dung chung; `allowed_actions.view` luon true theo server. */
   onViewDetail: (row: WorkerDirectoryRow, opener: HTMLElement | null) => void;
   /** P2.5-HF-R5A: nhan kem nut da bam de tra focus khi dong drawer. */
@@ -1353,6 +2270,12 @@ function WorkerTable({
   const rowSecondaryBtn = buttonClasses({ variant: "secondary", size: "sm" }) + compactActionClass;
   const rowPrimaryBtn = buttonClasses({ variant: "soft", size: "sm" }) + compactActionClass;
   const rowSoftBtn = buttonClasses({ variant: "soft", size: "sm" }) + compactActionClass;
+  const rowOffboardBtn =
+    "inline-flex min-h-9 items-center justify-center rounded-lg border border-red-500/40 bg-red-50 px-3 py-1.5 text-sm font-medium text-red-700 transition-colors hover:enabled:bg-red-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:cursor-not-allowed disabled:opacity-60 dark:bg-red-950/40 dark:text-red-300" +
+    compactActionClass;
+  const rowWithdrawBtn =
+    "inline-flex min-h-9 items-center justify-center rounded-lg border border-status-warning-border bg-status-warning-bg px-3 py-1.5 text-sm font-medium text-status-warning-text transition-colors hover:enabled:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:cursor-not-allowed disabled:opacity-60" +
+    compactActionClass;
   return (
     <DataTableContainer scrollClassName="overflow-x-auto">
       <table className={DATA_TABLE_CLASS}>
@@ -1374,13 +2297,26 @@ function WorkerTable({
             const cta = proposeCta(row);
             const canDirectEdit = row.allowed_actions.direct_edit;
             const canQuickOffboard = canSelectQuickOffboardingWorker(row);
+            const canDirectOffboard = canDirectEdit &&
+              (row.employment_status === "ON" || row.employment_status === "UNCONFIRMED");
+            const isAlreadyOff = canDirectEdit && row.employment_status === "OFF";
+            const canSelfWithdraw =
+              row.can_self_withdraw === true ||
+              (row.can_self_withdraw === undefined && selfWithdrawEntryIds.has(row.entry_id));
+            const isFocused = focusedEntryId !== "" && row.entry_id === focusedEntryId;
+            const isActivePendingConfirmation =
+              row.employment_status === "ON" && row.intake_confirmation_status === "PENDING";
             const statusTone = row.employment_status === "ON"
               ? "success"
               : row.employment_status === "UNCONFIRMED"
                 ? "warning"
                 : "neutral";
             return (
-              <tr key={row.entry_id} className={DATA_TABLE_ROW_CLASS}>
+              <tr
+                key={row.entry_id}
+                data-focused-entry={isFocused ? "true" : undefined}
+                className={DATA_TABLE_ROW_CLASS + (isFocused ? " " + styles.focusedRow : "")}
+              >
                 <td className={DATA_TABLE_TD_CLASS + " font-semibold text-[var(--navy)]"} data-card-header="true">
                   <span className="flex items-center gap-2">
                     {quickOffboardingMode ? (
@@ -1397,15 +2333,31 @@ function WorkerTable({
                   </span>
                 </td>
                 <td className={DATA_TABLE_TD_CLASS + " whitespace-nowrap"} data-label="Mã NLĐ">
-                  <span className="inline-flex items-center rounded-md border border-border/80 bg-surface-muted/75 px-2 py-0.5 font-mono text-xs font-medium text-[var(--navy)]">
-                    {row.employee_code}
-                  </span>
+                  <div className={styles.codeStack}>
+                    {row.worker_code ? (
+                      <>
+                        <span
+                          data-testid="worker-row-worker-code"
+                          className="inline-flex items-center rounded-md border border-border/80 bg-surface-muted/75 px-2 py-0.5 font-mono text-xs font-semibold text-[var(--navy)]"
+                        >
+                          {row.worker_code}
+                        </span>
+                        <span className={styles.legacyCodeHint}>
+                          Mã đợt cũ: {row.employee_code}
+                        </span>
+                      </>
+                    ) : (
+                      <span className="inline-flex items-center rounded-md border border-border/80 bg-surface-muted/75 px-2 py-0.5 font-mono text-xs font-medium text-[var(--navy)]">
+                        {row.employee_code}
+                      </span>
+                    )}
+                  </div>
                 </td>
                 <td className={DATA_TABLE_TD_CLASS + " max-w-[18rem] font-medium text-foreground"} data-label="Dự án">
                   {row.project_display}
                 </td>
                 <td className={DATA_TABLE_TD_CLASS + " font-mono text-xs tabular-nums whitespace-nowrap text-muted"} data-label="Ngày đầu tiên">
-                  {row.first_work_date}
+                  {formatVnDate(row.first_work_date)}
                 </td>
                 <td className={DATA_TABLE_TD_CLASS + " whitespace-nowrap font-medium"} data-label="Người tuyển">
                   <div>{row.recruiter_display}</div>
@@ -1415,10 +2367,29 @@ function WorkerTable({
                     </div>
                   ) : null}
                 </td>
-                <td className={DATA_TABLE_TD_CLASS + " whitespace-nowrap"} data-label="Trạng thái">
-                  <StatusBadge tone={statusTone} dot>
-                    {workerStatusLabel(row.employment_status)}
-                  </StatusBadge>
+                <td className={DATA_TABLE_TD_CLASS} data-label="Trạng thái">
+                  <div className={styles.statusBadgeGroup} data-testid="worker-row-status-group">
+                    {isActivePendingConfirmation ? (
+                      <StatusBadge tone="warning" dot>
+                        {workerEpisodeWorkStatusLabel(row.employment_status, row.intake_confirmation_status)}
+                      </StatusBadge>
+                    ) : (
+                      <>
+                        <StatusBadge tone={statusTone} dot>
+                          {workerStatusLabel(row.employment_status)}
+                        </StatusBadge>
+                        {row.intake_confirmation_status === "CONFIRMED" ? (
+                          <StatusBadge tone="info">
+                            {intakeConfirmationStatusUiLabel("CONFIRMED")}
+                          </StatusBadge>
+                        ) : row.intake_confirmation_status === "PENDING" ? (
+                          <StatusBadge tone="warning">
+                            {intakeConfirmationStatusUiLabel("PENDING")}
+                          </StatusBadge>
+                        ) : null}
+                      </>
+                    )}
+                  </div>
                 </td>
                 <td className={DATA_TABLE_TD_CLASS} data-label="Loại hình">
                   {row.labor_type_display}
@@ -1443,6 +2414,48 @@ function WorkerTable({
                         </button>
                       ) : null}
                     </RowActionCluster>
+                    {canDirectOffboard || isAlreadyOff || canSelfWithdraw || row.worker_id ? (
+                      <div className={styles.actionRowWrap}>
+                        {canDirectOffboard ? (
+                          <button
+                            type="button"
+                            data-testid="worker-row-offboard-btn"
+                            className={rowOffboardBtn + " flex-auto"}
+                            onClick={(event) => onDirectOffboard(row, event.currentTarget)}
+                          >
+                            Cho nghỉ
+                          </button>
+                        ) : isAlreadyOff ? (
+                          <button
+                            type="button"
+                            data-testid="worker-row-already-off"
+                            className={rowSecondaryBtn + " flex-auto"}
+                            disabled
+                          >
+                            Đã nghỉ
+                          </button>
+                        ) : null}
+                        {canSelfWithdraw ? (
+                          <button
+                            type="button"
+                            data-testid="worker-row-self-withdraw-btn"
+                            className={rowWithdrawBtn + " flex-auto"}
+                            onClick={(event) => onSelfWithdraw(row, event.currentTarget)}
+                          >
+                            Rút trùng
+                          </button>
+                        ) : null}
+                        {row.worker_id ? (
+                          <Link
+                            href={`/direct-entry?worker_id=${encodeURIComponent(row.worker_id)}`}
+                            data-testid="worker-row-attach-project-link"
+                            className={rowSecondaryBtn + " flex-auto"}
+                          >
+                            Thêm vào dự án
+                          </Link>
+                        ) : null}
+                      </div>
+                    ) : null}
                     {workerPortalEnabled ? (
                       <div className="flex w-full empty:hidden">
                         <WorkerAccountQuickCreate
@@ -2111,7 +3124,7 @@ function ProposeDrawer({
                       ["Họ và tên", row.display_name],
                       ["Mã người lao động", row.employee_code],
                       ["Dự án", row.project_display],
-                      ["Ngày bắt đầu làm việc", row.first_work_date],
+                      ["Ngày bắt đầu làm việc", formatVnDate(row.first_work_date)],
                       ["Người tuyển / Vendor", row.recruiter_display],
                       ["Nguồn tuyển", (baseline?.collaboratorId ?? row.collaborator_id)
                         ? "CTV"
@@ -2217,10 +3230,10 @@ function ProposeDrawer({
                     <label htmlFor="worker-first-work-date" className="text-sm font-medium">
                       Ngày bắt đầu làm việc
                     </label>
-                    <input id="worker-first-work-date" type="date" className={inputClass}
+                    <VnDateField id="worker-first-work-date" className={inputClass}
                       value={entryForm.first_work_date}
-                      onChange={(event) => setEntryForm({ ...entryForm,
-                        first_work_date: event.target.value })} />
+                      onChange={(iso) => setEntryForm({ ...entryForm,
+                        first_work_date: iso })} />
                   </div>
                   <div className="flex flex-col gap-1.5">
                     <label htmlFor="worker-recruiter" className="text-sm font-medium">
@@ -2346,14 +3359,14 @@ function ProposeDrawer({
                             <option value="OTHER">Khác</option>
                           </select>
                         ) : field === "date_of_birth" || field === "national_id_issued_at" ? (
-                          <input id={"worker-" + field} type="date" className={inputClass}
+                          <VnDateField id={"worker-" + field} className={inputClass}
                             aria-label={WORKER_FIELD_LABELS[field] + " người lao động"}
                             value={entryForm.workerDetails[field].text}
-                            onChange={(event) => setEntryForm({
+                            onChange={(iso) => setEntryForm({
                               ...entryForm,
                               workerDetails: {
                                 ...entryForm.workerDetails,
-                                [field]: { state: "provided", text: event.target.value },
+                                [field]: { state: "provided", text: iso },
                               },
                             })} />
                         ) : (
@@ -2567,11 +3580,11 @@ function ProposeDrawer({
                   </div>
                   {targetStatus !== "" ? <div className="flex flex-col gap-1.5">
                     <label htmlFor="worker-effective-date" className="text-sm font-medium">Ngày hiệu lực</label>
-                    <input id="worker-effective-date" type="date" className={inputClass}
+                    <VnDateField id="worker-effective-date" className={inputClass}
                       min={baseline?.effectiveDate ?? row?.first_work_date ?? undefined}
                       max={today} value={effectiveDate}
                       disabled={loading || baseline === null}
-                      onChange={(event) => setEffectiveDate(event.target.value)} />
+                      onChange={(iso) => setEffectiveDate(iso)} />
                   </div> : null}
                   {targetStatus === "OFF" ? (
                     <div className="flex flex-col gap-1.5">
@@ -3099,5 +4112,951 @@ function DirectEditBankCombobox({
         </div>
       ) : null}
     </div>
+  );
+}
+
+/* ---------- Phase 5.3: URL sync helpers, direct Cho nghỉ, Rút trùng & root profile search ---------- */
+
+function sanitizeClientUuid(raw: string | null): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  return UUID_RE.test(trimmed) ? trimmed.toLowerCase() : null;
+}
+
+function sanitizeClientProjectId(raw: string | null): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!SAFE_PROJECT_ID_RE.test(trimmed) || RAW_DIGIT_ID_RE.test(trimmed)) return null;
+  return UUID_RE.test(trimmed) ? trimmed.toLowerCase() : trimmed;
+}
+
+export function readWorkerDirectoryQueryFromSearch(search: string): {
+  scope?: WorkerScopeTab;
+  projectId?: string;
+  entryId?: string;
+  workerId?: string;
+  intakeConfirmationStatus?: "" | WorkerDirectoryIntakeConfirmationStatus;
+  tab?: string;
+  hasDirectoryParams: boolean;
+} {
+  const params = new URLSearchParams(search);
+  const rawScope = params.get("scope")?.trim();
+  const scope =
+    rawScope === "managed" || rawScope === "recruited" || rawScope === "team" || rawScope === "all"
+      ? rawScope
+      : undefined;
+  const projectId = sanitizeClientProjectId(params.get("project_id")) ?? undefined;
+  const entryId = sanitizeClientUuid(params.get("entry_id")) ?? undefined;
+  const workerId = sanitizeClientUuid(params.get("worker_id")) ?? undefined;
+  const rawConfirmation = params.get("intake_confirmation_status")?.trim();
+  const intakeConfirmationStatus =
+    rawConfirmation === "PENDING" || rawConfirmation === "CONFIRMED"
+      ? rawConfirmation
+      : params.has("intake_confirmation_status")
+        ? ""
+        : undefined;
+  const tab = params.get("tab")?.trim() || undefined;
+  const hasDirectoryParams =
+    params.has("project_id") || params.has("entry_id") || params.has("worker_id");
+  return {
+    scope,
+    projectId,
+    entryId,
+    workerId,
+    intakeConfirmationStatus,
+    tab,
+    hasDirectoryParams,
+  };
+}
+
+export function buildWorkerDirectoryUrlSearch(input: {
+  pageTab?: WorkerPageTab;
+  tab: WorkerOperationsTab | null;
+  projectId: string;
+  entryId: string;
+  workerId: string;
+  intakeConfirmationStatus: "" | WorkerDirectoryIntakeConfirmationStatus;
+  keepReviewHoldsTab?: boolean;
+}): string {
+  const params = new URLSearchParams();
+  const activeScope = input.tab !== null ? tabScope(input.tab) : null;
+  if (activeScope !== null) {
+    params.set("scope", activeScope);
+  }
+  const safeProject = sanitizeClientProjectId(input.projectId);
+  if (safeProject) params.set("project_id", safeProject);
+  const safeEntry = sanitizeClientUuid(input.entryId);
+  if (safeEntry) params.set("entry_id", safeEntry);
+  const safeWorker = sanitizeClientUuid(input.workerId);
+  if (safeWorker) params.set("worker_id", safeWorker);
+  if (
+    input.intakeConfirmationStatus === "PENDING" ||
+    input.intakeConfirmationStatus === "CONFIRMED"
+  ) {
+    params.set("intake_confirmation_status", input.intakeConfirmationStatus);
+  }
+  if (input.pageTab === "profiles" || input.pageTab === "review-holds") {
+    params.set("tab", input.pageTab);
+  } else if (input.pageTab === undefined && input.keepReviewHoldsTab) {
+    params.set("tab", "review-holds");
+  }
+  return params.toString();
+}
+
+const ROOT_PROFILE_PAGE_SIZE = 25;
+
+export function buildRootProfileSearchPayload(
+  rawInput: string,
+  options?: {
+    onlyUnattached?: boolean;
+    pageSize?: number;
+    offset?: number;
+  },
+): Record<string, unknown> {
+  const pageSize =
+    typeof options?.pageSize === "number" &&
+    Number.isSafeInteger(options.pageSize) &&
+    options.pageSize > 0
+      ? options.pageSize
+      : ROOT_PROFILE_PAGE_SIZE;
+  const offset =
+    typeof options?.offset === "number" &&
+    Number.isSafeInteger(options.offset) &&
+    options.offset >= 0
+      ? options.offset
+      : 0;
+  const base: Record<string, unknown> = {
+    page_size: pageSize,
+    offset,
+    ...(typeof options?.onlyUnattached === "boolean"
+      ? { only_unattached: options.onlyUnattached }
+      : {}),
+  };
+  const trimmed = rawInput.trim();
+  if (trimmed === "") {
+    return base;
+  }
+  const compactDigits = trimmed.replace(/[\s.-]+/g, "");
+  if (/^[0-9]{12}$/.test(compactDigits) && compactDigits !== "000000000000") {
+    const key = "national" + "_id";
+    return { [key]: compactDigits, ...base };
+  }
+  if (/^(?:NLD-[0-9]{1,}|hrp-[0-9a-z-]{1,})$/i.test(trimmed)) {
+    return { code: trimmed, ...base };
+  }
+  return { query: trimmed, ...base };
+}
+
+type RootProfileSearchResultItem = {
+  worker_id: string;
+  worker_code: string;
+  display_name: string;
+  national_id: string | null;
+  national_id_masked: string | null;
+  episode_count: number;
+  active_episode_count?: number;
+  off_episode_count?: number;
+  matched_via: string;
+};
+
+type RootProfileSearchPage = {
+  items: RootProfileSearchResultItem[];
+  total: number;
+  page_size: number;
+  offset: number;
+};
+
+function isNonNegativeInt(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
+export function parseRootProfileSearchResponse(payload: unknown): RootProfileSearchPage | null {
+  if (typeof payload !== "object" || payload === null || Array.isArray(payload)) return null;
+  const record = payload as Record<string, unknown>;
+  if (record.ok !== true || !Array.isArray(record.items)) return null;
+  const out: RootProfileSearchResultItem[] = [];
+  for (const item of record.items) {
+    if (typeof item !== "object" || item === null || Array.isArray(item)) return null;
+    const row = item as Record<string, unknown>;
+    if (
+      typeof row.worker_id !== "string" ||
+      typeof row.worker_code !== "string" ||
+      typeof row.display_name !== "string" ||
+      typeof row.episode_count !== "number"
+    ) {
+      return null;
+    }
+    out.push({
+      worker_id: row.worker_id,
+      worker_code: row.worker_code,
+      display_name: row.display_name,
+      national_id: typeof row.national_id === "string" ? row.national_id : null,
+      national_id_masked: typeof row.national_id_masked === "string" ? row.national_id_masked : null,
+      episode_count: row.episode_count,
+      ...(isNonNegativeInt(row.active_episode_count)
+        ? { active_episode_count: row.active_episode_count }
+        : {}),
+      ...(isNonNegativeInt(row.off_episode_count)
+        ? { off_episode_count: row.off_episode_count }
+        : {}),
+      matched_via: typeof row.matched_via === "string" ? row.matched_via : "LIST",
+    });
+  }
+  const total = isNonNegativeInt(record.total) ? record.total : out.length;
+  const pageSize =
+    isNonNegativeInt(record.page_size) && record.page_size > 0
+      ? record.page_size
+      : ROOT_PROFILE_PAGE_SIZE;
+  const offset = isNonNegativeInt(record.offset) ? record.offset : 0;
+  return { items: out, total, page_size: pageSize, offset };
+}
+
+function parseRootProfileSearchItems(payload: unknown): RootProfileSearchResultItem[] | null {
+  return parseRootProfileSearchResponse(payload)?.items ?? null;
+}
+
+function RootProfileStatusPills({
+  item,
+}: {
+  item: Pick<
+    RootProfileSearchResultItem,
+    "episode_count" | "active_episode_count" | "off_episode_count"
+  >;
+}) {
+  if (item.episode_count === 0) {
+    return <StatusBadge tone="warning">{WORKER_NO_PROJECT_LABEL}</StatusBadge>;
+  }
+  const hasBreakdown =
+    typeof item.active_episode_count === "number" ||
+    typeof item.off_episode_count === "number";
+  if (hasBreakdown) {
+    const activeCount = item.active_episode_count ?? 0;
+    const offCount = item.off_episode_count ?? 0;
+    if (activeCount > 0 || offCount > 0) {
+      return (
+        <>
+          {activeCount > 0 ? (
+            <StatusBadge tone="success" dot>
+              Đang làm ({activeCount})
+            </StatusBadge>
+          ) : null}
+          {offCount > 0 ? (
+            <StatusBadge tone="neutral">
+              Đã nghỉ ({offCount})
+            </StatusBadge>
+          ) : null}
+        </>
+      );
+    }
+  }
+  return <StatusBadge tone="neutral">{item.episode_count} đợt làm việc</StatusBadge>;
+}
+
+function makeStableKey(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return "op-" + String(Date.now()) + "-" + Math.random().toString(36).slice(2, 10);
+}
+
+function DirectOffboardDialog({
+  row,
+  today,
+  openerRef,
+  onOpenChange,
+  onDone,
+  onConflict,
+  onReloadRequested,
+}: {
+  row: WorkerDirectoryRow | null;
+  today: string;
+  openerRef: { current: HTMLElement | null };
+  onOpenChange: (open: boolean) => void;
+  onDone: (doneMessage: string) => void;
+  onConflict: () => void;
+  onReloadRequested: () => void;
+}) {
+  const dateId = useId();
+  const reasonId = useId();
+  const [leaveDate, setLeaveDate] = useState(today);
+  const [leaveReason, setLeaveReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [errorText, setErrorText] = useState<string | null>(null);
+  const [hasVersionConflict, setHasVersionConflict] = useState(false);
+  const idempotencyRef = useRef<{ fingerprint: string; key: string } | null>(null);
+
+  async function submit(): Promise<void> {
+    if (row === null || busy) return;
+    const trimmedReason = leaveReason.trim();
+    if (trimmedReason.length > DIRECT_OFFBOARD_REASON_MAX) {
+      setErrorText("Lý do nghỉ không được vượt quá 1.000 ký tự.");
+      return;
+    }
+    const effectiveLeaveReason = trimmedReason || DEFAULT_DIRECT_OFFBOARD_REASON;
+    const built = buildWorkStatusProposal({
+      baseline:
+        row.employment_status === null
+          ? null
+          : { status: row.employment_status, effective_date: row.first_work_date },
+      status: "OFF",
+      effectiveDate: leaveDate,
+      leaveReason: effectiveLeaveReason,
+      today,
+    });
+    if (!built.ok) {
+      setErrorText(proposalErrorMessage(built.code));
+      return;
+    }
+    const actionReason = trimmedReason === "" ? null : trimmedReason;
+    const fingerprint = [
+      row.entry_id,
+      String(row.entry_version),
+      leaveDate,
+      effectiveLeaveReason,
+    ].join("|");
+    if (idempotencyRef.current?.fingerprint !== fingerprint) {
+      idempotencyRef.current = { fingerprint, key: makeStableKey() };
+    }
+    const requestKey = idempotencyRef.current.key;
+    const payloadText = JSON.stringify({
+      expected_entry_version: row.entry_version,
+      patch: { employment_status: built.proposal },
+      reason: actionReason,
+    });
+
+    setBusy(true);
+    setErrorText(null);
+    setHasVersionConflict(false);
+    try {
+      const response = await fetch(
+        API + "/entries/" + encodeURIComponent(row.entry_id) + "/privileged-edit",
+        {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            accept: "application/json",
+            "idempotency-key": requestKey,
+          },
+          credentials: "same-origin",
+          body: payloadText,
+        },
+      );
+      const payload = await readJson(response);
+      setBusy(false);
+      if (response.status === 200) {
+        onDone(`Đã cho nghỉ ${row.display_name}.`);
+        return;
+      }
+      const errorCode =
+        typeof payload === "object" &&
+        payload !== null &&
+        typeof (payload as { code?: unknown }).code === "string"
+          ? (payload as { code: string }).code
+          : undefined;
+      if (response.status === 409 && (errorCode === undefined || errorCode === "VERSION_CONFLICT")) {
+        setHasVersionConflict(true);
+        setErrorText(WORKER_CONFLICT_MESSAGE);
+        onConflict();
+        return;
+      }
+      setErrorText(privilegedEditErrorMessage(response.status, errorCode));
+    } catch {
+      setBusy(false);
+      setErrorText(
+        "Mất kết nối khi xác nhận cho nghỉ. Bạn có thể bấm Xác nhận cho nghỉ lại an toàn (không bị ghi trùng).",
+      );
+    }
+  }
+
+  return (
+    <Dialog.Root
+      open={row !== null}
+      onOpenChange={(next) => {
+        if (!next && !busy) onOpenChange(false);
+      }}
+    >
+      <Dialog.Portal>
+        <Dialog.Overlay
+          className="fixed inset-0 z-40 bg-[var(--backdrop)] backdrop-blur-[7px]"
+          data-ui-overlay-motion="true"
+        />
+        <Dialog.Content
+          data-testid="worker-direct-offboard-dialog"
+          data-ui-dialog-motion="true"
+          onCloseAutoFocus={(event) => {
+            const opener = openerRef.current;
+            if (opener && opener.isConnected) {
+              event.preventDefault();
+              opener.focus();
+            }
+          }}
+          className="fixed left-1/2 top-1/2 z-50 flex max-h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] max-w-lg -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-2xl border border-border border-t-2 border-t-primary bg-surface text-foreground shadow-[var(--shadow-dialog)] outline-none"
+        >
+          {row ? (
+            <form
+              className="flex min-h-0 w-full flex-col"
+              onSubmit={(event) => {
+                event.preventDefault();
+                void submit();
+              }}
+            >
+              <header className="flex shrink-0 items-start justify-between gap-4 border-b border-border bg-surface px-4 py-4 sm:px-5">
+                <div>
+                  <Dialog.Title className="text-lg font-semibold text-navy">
+                    Cho nghỉ — {row.display_name}
+                  </Dialog.Title>
+                  <Dialog.Description className="mt-1 text-xs text-muted">
+                    {row.worker_code ? `${row.worker_code} · ` : ""}
+                    {row.employee_code} · {row.project_display}
+                  </Dialog.Description>
+                </div>
+                <button
+                  type="button"
+                  aria-label="Đóng xác nhận cho nghỉ"
+                  disabled={busy}
+                  className="inline-flex size-9 shrink-0 items-center justify-center rounded-full border border-border bg-surface text-lg text-muted hover:bg-muted/10"
+                  onClick={() => onOpenChange(false)}
+                >
+                  ×
+                </button>
+              </header>
+
+              <div className="min-h-0 flex-1 space-y-4 overflow-y-auto bg-surface-muted px-4 py-4 sm:px-5">
+                <div className="flex flex-col gap-1.5">
+                  <label htmlFor={dateId} className="text-sm font-medium text-navy">
+                    Ngày nghỉ việc
+                  </label>
+                  <VnDateField
+                    id={dateId}
+                    data-testid="direct-offboard-leave-date"
+                    className={inputClass}
+                    min={row.first_work_date}
+                    max={today}
+                    value={leaveDate}
+                    disabled={busy}
+                    onChange={(iso) => {
+                      setLeaveDate(iso);
+                      setErrorText(null);
+                    }}
+                  />
+                  <span className="text-xs text-muted">
+                    Mặc định hôm nay ({formatVnDate(today)}); không cho phép chọn ngày trong tương lai.
+                  </span>
+                </div>
+
+                <div className="flex flex-col gap-1.5">
+                  <label htmlFor={reasonId} className="text-sm font-medium text-navy">
+                    Lý do nghỉ việc (không bắt buộc)
+                  </label>
+                  <textarea
+                    id={reasonId}
+                    data-testid="direct-offboard-reason"
+                    maxLength={DIRECT_OFFBOARD_REASON_MAX}
+                    disabled={busy}
+                    placeholder="Ví dụ: Chuyển dự án / Nghỉ việc (để trống sẽ ghi mặc định Cho nghỉ việc)"
+                    className="min-h-20 w-full rounded-lg border border-border bg-surface p-3 text-sm text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:opacity-60"
+                    value={leaveReason}
+                    onChange={(event) => {
+                      setLeaveReason(event.target.value);
+                      setErrorText(null);
+                    }}
+                  />
+                </div>
+
+                {errorText ? (
+                  <div role="alert" data-testid="direct-offboard-error" className={"flex flex-col gap-2 " + errorClass}>
+                    <span>{errorText}</span>
+                    {hasVersionConflict ? (
+                      <button
+                        type="button"
+                        data-testid="direct-offboard-reload-btn"
+                        className={buttonClass}
+                        onClick={onReloadRequested}
+                      >
+                        Tải lại dữ liệu
+                      </button>
+                    ) : null}
+                  </div>
+                ) : null}
+              </div>
+
+              <footer className={styles.dialogFooterSticky}>
+                <button
+                  type="button"
+                  className={buttonClass}
+                  disabled={busy}
+                  onClick={() => onOpenChange(false)}
+                >
+                  Hủy
+                </button>
+                <button
+                  type="submit"
+                  data-testid="direct-offboard-confirm-btn"
+                  className={primaryClass}
+                  disabled={busy || leaveDate === ""}
+                  aria-busy={busy}
+                >
+                  {busy ? "Đang xác nhận…" : "Xác nhận cho nghỉ"}
+                </button>
+              </footer>
+            </form>
+          ) : null}
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
+  );
+}
+
+function SelfWithdrawDialog({
+  row,
+  openerRef,
+  onOpenChange,
+  onDone,
+  onReloadRequested,
+}: {
+  row: WorkerDirectoryRow | null;
+  openerRef: { current: HTMLElement | null };
+  onOpenChange: (open: boolean) => void;
+  onDone: (doneMessage: string) => void;
+  onReloadRequested: () => void;
+}) {
+  const reasonId = useId();
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [errorText, setErrorText] = useState<string | null>(null);
+  const [shouldReload, setShouldReload] = useState(false);
+  const idempotencyRef = useRef<{ fingerprint: string; key: string } | null>(null);
+
+  async function submit(): Promise<void> {
+    if (row === null || busy) return;
+    const trimmed = reason.trim();
+    if (trimmed.length > 1000) {
+      setErrorText("Lý do rút trùng không được vượt quá 1.000 ký tự.");
+      return;
+    }
+    const normalizedReason = trimmed || null;
+    const fingerprint = [row.entry_id, String(row.entry_version), normalizedReason ?? ""].join("|");
+    if (idempotencyRef.current?.fingerprint !== fingerprint) {
+      idempotencyRef.current = { fingerprint, key: makeStableKey() };
+    }
+    const requestKey = idempotencyRef.current.key;
+    const payloadText = JSON.stringify({
+      entry_id: row.entry_id,
+      expected_entry_version: row.entry_version,
+      idempotency_key: requestKey,
+      reason: normalizedReason,
+    });
+
+    setBusy(true);
+    setErrorText(null);
+    setShouldReload(false);
+    try {
+      const response = await fetch(API + "/duplicate-cccd-report/self-withdraw", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          accept: "application/json",
+          "idempotency-key": requestKey,
+        },
+        credentials: "same-origin",
+        body: payloadText,
+      });
+      const payload = await readJson(response);
+      setBusy(false);
+      if (response.status === 200) {
+        onDone(`Đã rút trùng hồ sơ ${row.employee_code}.`);
+        return;
+      }
+      const code =
+        typeof payload === "object" &&
+        payload !== null &&
+        typeof (payload as { code?: unknown }).code === "string"
+          ? (payload as { code: string }).code
+          : null;
+      if (response.status === 409 || response.status === 404) {
+        setShouldReload(true);
+      }
+      setErrorText(duplicateCccdSelfWithdrawErrorMessage(response.status, code));
+    } catch {
+      setBusy(false);
+      setErrorText("Mất kết nối khi rút trùng. Bạn có thể thử lại an toàn.");
+    }
+  }
+
+  return (
+    <Dialog.Root
+      open={row !== null}
+      onOpenChange={(next) => {
+        if (!next && !busy) onOpenChange(false);
+      }}
+    >
+      <Dialog.Portal>
+        <Dialog.Overlay
+          className="fixed inset-0 z-40 bg-[var(--backdrop)] backdrop-blur-[7px]"
+          data-ui-overlay-motion="true"
+        />
+        <Dialog.Content
+          data-testid="worker-self-withdraw-dialog"
+          data-ui-dialog-motion="true"
+          onCloseAutoFocus={(event) => {
+            const opener = openerRef.current;
+            if (opener && opener.isConnected) {
+              event.preventDefault();
+              opener.focus();
+            }
+          }}
+          className="fixed left-1/2 top-1/2 z-50 flex max-h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] max-w-lg -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-2xl border border-border border-t-2 border-t-primary bg-surface text-foreground shadow-[var(--shadow-dialog)] outline-none"
+        >
+          {row ? (
+            <form
+              className="flex min-h-0 w-full flex-col"
+              onSubmit={(event) => {
+                event.preventDefault();
+                void submit();
+              }}
+            >
+              <header className="flex shrink-0 items-start justify-between gap-4 border-b border-border bg-surface px-4 py-4 sm:px-5">
+                <div>
+                  <Dialog.Title className="text-lg font-semibold text-navy">
+                    Rút trùng hồ sơ — {row.display_name}
+                  </Dialog.Title>
+                  <Dialog.Description className="mt-1 text-xs text-muted">
+                    {row.worker_code ? `${row.worker_code} · ` : ""}
+                    {row.employee_code} · {row.project_display}. Hồ sơ rút trùng sẽ được vô hiệu hóa nhưng vẫn giữ lịch sử kiểm toán.
+                  </Dialog.Description>
+                </div>
+                <button
+                  type="button"
+                  aria-label="Đóng xác nhận rút trùng"
+                  disabled={busy}
+                  className="inline-flex size-9 shrink-0 items-center justify-center rounded-full border border-border bg-surface text-lg text-muted hover:bg-muted/10"
+                  onClick={() => onOpenChange(false)}
+                >
+                  ×
+                </button>
+              </header>
+
+              <div className="min-h-0 flex-1 space-y-4 overflow-y-auto bg-surface-muted px-4 py-4 sm:px-5">
+                <div className="flex flex-col gap-1.5">
+                  <label htmlFor={reasonId} className="text-sm font-medium text-navy">
+                    Ghi chú rút trùng (không bắt buộc)
+                  </label>
+                  <textarea
+                    id={reasonId}
+                    data-testid="self-withdraw-reason"
+                    maxLength={1000}
+                    disabled={busy}
+                    placeholder="Ví dụ: Nhập nhầm trùng dự án…"
+                    className="min-h-20 w-full rounded-lg border border-border bg-surface p-3 text-sm text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:opacity-60"
+                    value={reason}
+                    onChange={(event) => {
+                      setReason(event.target.value);
+                      setErrorText(null);
+                    }}
+                  />
+                </div>
+                {errorText ? (
+                  <div role="alert" data-testid="self-withdraw-error" className={"flex flex-col gap-2 " + errorClass}>
+                    <span>{errorText}</span>
+                    {shouldReload ? (
+                      <button type="button" className={buttonClass} onClick={onReloadRequested}>
+                        Tải lại dữ liệu
+                      </button>
+                    ) : null}
+                  </div>
+                ) : null}
+              </div>
+
+              <footer className={styles.dialogFooterSticky}>
+                <button
+                  type="button"
+                  className={buttonClass}
+                  disabled={busy}
+                  onClick={() => onOpenChange(false)}
+                >
+                  Hủy
+                </button>
+                <button
+                  type="submit"
+                  data-testid="self-withdraw-confirm-btn"
+                  className={primaryClass}
+                  disabled={busy}
+                  aria-busy={busy}
+                >
+                  {busy ? "Đang rút trùng…" : "Xác nhận rút trùng"}
+                </button>
+              </footer>
+            </form>
+          ) : null}
+        </Dialog.Content>
+      </Dialog.Portal>
+    </Dialog.Root>
+  );
+}
+
+function RootProfileSearchPanel({
+  canFilterDirectory,
+  onFilterByWorkerId,
+}: {
+  canFilterDirectory: boolean;
+  onFilterByWorkerId: (workerId: string) => void;
+}) {
+  const inputId = useId();
+  const [queryText, setQueryText] = useState("");
+  const [onlyUnassigned, setOnlyUnassigned] = useState(false);
+  const [activeSearch, setActiveSearch] = useState({ queryText: "", onlyUnassigned: false });
+  const [state, setState] = useState<"idle" | "loading" | "ready" | "error">("idle");
+  const [errorText, setErrorText] = useState("");
+  const [items, setItems] = useState<RootProfileSearchResultItem[]>([]);
+  const [total, setTotal] = useState(0);
+  const [offset, setOffset] = useState(0);
+  const [pageSize, setPageSize] = useState(ROOT_PROFILE_PAGE_SIZE);
+  const controllerRef = useRef<AbortController | null>(null);
+
+  useEffect(() => () => controllerRef.current?.abort(), []);
+
+  async function runSearch(
+    nextQueryText: string,
+    nextOnlyUnassigned: boolean,
+    nextOffset = 0,
+  ): Promise<void> {
+    controllerRef.current?.abort();
+    const controller = new AbortController();
+    controllerRef.current = controller;
+    const safeOffset = Math.max(0, nextOffset);
+    const requestPayload = buildRootProfileSearchPayload(nextQueryText, {
+      onlyUnattached: nextOnlyUnassigned,
+      pageSize: ROOT_PROFILE_PAGE_SIZE,
+      offset: safeOffset,
+    });
+    const requestJson = JSON.stringify(requestPayload);
+
+    setActiveSearch({ queryText: nextQueryText, onlyUnassigned: nextOnlyUnassigned });
+    setState("loading");
+    setErrorText("");
+    try {
+      const response = await fetch(API + "/worker-profiles/search", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          accept: "application/json",
+        },
+        credentials: "same-origin",
+        signal: controller.signal,
+        body: requestJson,
+      });
+      if (controller.signal.aborted) return;
+      const body = await readJson(response);
+      if (controller.signal.aborted) return;
+      if (response.status === 403) {
+        setState("error");
+        setErrorText("Tài khoản hiện tại không có quyền tra cứu hồ sơ gốc NLĐ.");
+        setItems([]);
+        setTotal(0);
+        setOffset(0);
+        return;
+      }
+      const parsed = response.status === 200 ? parseRootProfileSearchResponse(body) : null;
+      if (parsed === null) {
+        setState("error");
+        setErrorText("Không tải được kết quả tra cứu hồ sơ gốc. Vui lòng thử lại.");
+        setItems([]);
+        setTotal(0);
+        setOffset(0);
+        return;
+      }
+      setItems(parsed.items);
+      setTotal(parsed.total);
+      setOffset(parsed.offset);
+      setPageSize(parsed.page_size);
+      setState("ready");
+    } catch {
+      if (controller.signal.aborted) return;
+      setState("error");
+      setErrorText("Mất kết nối khi tra cứu hồ sơ gốc.");
+    }
+  }
+
+  const rangeStart = items.length > 0 ? offset + 1 : 0;
+  const rangeEnd = offset + items.length;
+  const hasPrevPage = offset > 0;
+  const hasNextPage = rangeEnd < total;
+
+  return (
+    <section
+      aria-labelledby="root-profile-search-heading"
+      data-testid="root-profile-search-panel"
+      className={styles.rootSearchCard}
+    >
+      <div className={styles.rootSearchHeader}>
+        <div>
+          <h2 id="root-profile-search-heading" className="text-base font-semibold text-navy">
+            Hồ sơ gốc / Chưa vào dự án
+          </h2>
+          <p className="text-xs text-muted">
+            Tra cứu theo họ tên tiếng Việt, số CCCD 12 số, mã NLD-xxxxxxx hoặc mã đợt cũ (bao gồm Chưa vào dự án — hồ sơ đã có mã NLD-, chưa gắn đợt làm việc — và NLĐ đã nghỉ việc).
+          </p>
+        </div>
+        <button
+          type="button"
+          data-testid="root-profile-load-unassigned"
+          className={buttonClass}
+          disabled={state === "loading"}
+          onClick={() => {
+            setQueryText("");
+            setOnlyUnassigned(true);
+            void runSearch("", true, 0);
+          }}
+        >
+          Xem hồ sơ chưa vào dự án
+        </button>
+      </div>
+
+      <form
+        className={styles.rootSearchForm}
+        onSubmit={(event) => {
+          event.preventDefault();
+          void runSearch(queryText, onlyUnassigned, 0);
+        }}
+      >
+        <label htmlFor={inputId} className="sr-only">
+          Tìm hồ sơ gốc theo tên, CCCD, mã NLD hoặc mã đợt cũ
+        </label>
+        <input
+          id={inputId}
+          data-testid="root-profile-search-input"
+          type="search"
+          maxLength={200}
+          className={inputClass + " " + styles.rootSearchInput}
+          placeholder="Nhập họ tên, CCCD 12 số, NLD-xxxxxxx hoặc mã đợt cũ…"
+          value={queryText}
+          onChange={(event) => setQueryText(event.target.value)}
+        />
+        <label className="inline-flex items-center gap-1.5 text-xs text-muted">
+          <input
+            type="checkbox"
+            data-testid="root-profile-only-unassigned"
+            className="size-4 accent-primary"
+            checked={onlyUnassigned}
+            onChange={(event) => {
+              const nextChecked = event.target.checked;
+              setOnlyUnassigned(nextChecked);
+              if (state === "ready" || state === "error") {
+                void runSearch(queryText, nextChecked, 0);
+              }
+            }}
+          />
+          <span>Chưa vào dự án (hồ sơ đã có mã NLD-, chưa gắn đợt làm việc)</span>
+        </label>
+        <button
+          type="submit"
+          data-testid="root-profile-search-submit"
+          className={primaryClass}
+          disabled={state === "loading"}
+        >
+          {state === "loading" ? "Đang tìm…" : "Tra cứu hồ sơ gốc"}
+        </button>
+      </form>
+
+      {state === "error" ? (
+        <p role="alert" className={errorClass}>
+          {errorText}
+        </p>
+      ) : null}
+
+      {state === "ready" && items.length === 0 ? (
+        <p role="status" className={infoClass}>
+          {activeSearch.onlyUnassigned
+            ? "Không tìm thấy hồ sơ gốc nào đang ở trạng thái Chưa vào dự án."
+            : "Không tìm thấy hồ sơ gốc phù hợp."}
+        </p>
+      ) : null}
+
+      {items.length > 0 ? (
+        <>
+          <ul className={styles.rootSearchList} data-testid="root-profile-search-results">
+            {items.map((item) => {
+              const cccdText = item.national_id ?? item.national_id_masked ?? "—";
+              return (
+                <li
+                  key={item.worker_id}
+                  data-testid={`root-profile-item-${item.worker_code}`}
+                  className={styles.rootSearchItem}
+                >
+                  <div className={styles.rootSearchMeta}>
+                    <div className={styles.rootSearchBadges}>
+                      <strong className="text-sm text-navy">{item.display_name}</strong>
+                      <span className="inline-flex items-center rounded-md border border-border bg-surface px-2 py-0.5 font-mono text-xs font-semibold text-navy">
+                        {item.worker_code}
+                      </span>
+                      <RootProfileStatusPills item={item} />
+                    </div>
+                    <span className="font-mono text-xs text-muted">CCCD: {cccdText}</span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {canFilterDirectory && item.episode_count > 0 ? (
+                      <button
+                        type="button"
+                        className={buttonClass}
+                        onClick={() => onFilterByWorkerId(item.worker_id)}
+                      >
+                        Xem đợt làm việc
+                      </button>
+                    ) : null}
+                    <Link
+                      href={`/direct-entry?worker_id=${encodeURIComponent(item.worker_id)}`}
+                      data-testid={`root-profile-attach-${item.worker_code}`}
+                      className={primaryClass}
+                    >
+                      Thêm vào dự án
+                    </Link>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+          <div
+            data-testid="root-profile-pagination"
+            className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3 text-xs text-muted"
+          >
+            <span data-testid="root-profile-pagination-summary" role="status">
+              Đang hiển thị {rangeStart}–{rangeEnd} / {total}
+            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                data-testid="root-profile-page-prev"
+                className={buttonClass}
+                disabled={state === "loading" || !hasPrevPage}
+                onClick={() =>
+                  void runSearch(
+                    activeSearch.queryText,
+                    activeSearch.onlyUnassigned,
+                    Math.max(0, offset - pageSize),
+                  )
+                }
+              >
+                Trang trước
+              </button>
+              <button
+                type="button"
+                data-testid="root-profile-page-next"
+                className={buttonClass}
+                disabled={state === "loading" || !hasNextPage}
+                onClick={() =>
+                  void runSearch(
+                    activeSearch.queryText,
+                    activeSearch.onlyUnassigned,
+                    offset + pageSize,
+                  )
+                }
+              >
+                Trang sau
+              </button>
+            </div>
+          </div>
+        </>
+      ) : null}
+    </section>
   );
 }

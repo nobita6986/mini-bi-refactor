@@ -9,6 +9,7 @@ import { StatusBadge } from "@/components/ui/badge";
 import { Button, buttonClasses } from "@/components/ui/button";
 import { FormDialog } from "@/components/ui/form-dialog";
 import { useNotify } from "@/components/ui/notify-provider";
+import { VnDateField } from "@/components/ui/vn-date-field";
 import type {
   NormalVendorFinanceEntryType,
   VendorFinanceClassifiedContractType,
@@ -1407,13 +1408,12 @@ export function RecordVendorEntryDialog({
                   <label htmlFor={dateInputId} className="block text-sm font-medium text-foreground">
                     Ngày hạch toán <span className="text-rose-600">*</span>
                   </label>
-                  <input
+                  <VnDateField
                     id={dateInputId}
-                    type="date"
                     value={effectiveDate}
                     disabled={submitting || ambiguousRetryLocked}
-                    onChange={(e) => {
-                      applyDraftEdit({ effective_date: e.target.value });
+                    onChange={(iso) => {
+                      applyDraftEdit({ effective_date: iso });
                     }}
                     className="min-h-11 sm:min-h-10 w-full rounded-lg border border-border bg-surface px-3 py-2 font-mono text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
                   />
@@ -1461,13 +1461,12 @@ export function RecordVendorEntryDialog({
                 <label htmlFor={dateInputId} className="block text-sm font-medium text-foreground">
                   Ngày hạch toán <span className="text-rose-600">*</span>
                 </label>
-                <input
+                <VnDateField
                   id={dateInputId}
-                  type="date"
                   value={effectiveDate}
                   disabled={submitting || ambiguousRetryLocked}
-                  onChange={(e) => {
-                    applyDraftEdit({ effective_date: e.target.value });
+                  onChange={(iso) => {
+                    applyDraftEdit({ effective_date: iso });
                   }}
                   className="min-h-11 sm:min-h-10 w-full rounded-lg border border-border bg-surface px-3 py-2 font-mono text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
                 />
@@ -1481,15 +1480,14 @@ export function RecordVendorEntryDialog({
                 <label htmlFor={dueDateInputId} className="block text-sm font-medium text-foreground">
                   Hạn phải trả (tùy chọn)
                 </label>
-                <input
+                <VnDateField
                   id={dueDateInputId}
                   data-testid="vfin-record-due-date-input"
-                  type="date"
                   value={dueDate}
                   min={effectiveDate || undefined}
                   disabled={submitting || ambiguousRetryLocked}
-                  onChange={(e) => {
-                    setDueDate(e.target.value);
+                  onChange={(iso) => {
+                    setDueDate(iso);
                     setErrorMsg(null);
                   }}
                   className="min-h-11 sm:min-h-10 w-full rounded-lg border border-border bg-surface px-3 py-2 font-mono text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
@@ -1795,13 +1793,12 @@ export function ReverseVendorEntryDialog({
             <label htmlFor={dateInputId} className="block text-sm font-medium text-foreground">
               Ngày hạch toán hoàn tác (để trống để lấy ngày nghiệp vụ hiện tại)
             </label>
-            <input
+            <VnDateField
               id={dateInputId}
-              type="date"
               value={effectiveDate}
               disabled={submitting}
-              onChange={(e) => {
-                setEffectiveDate(e.target.value);
+              onChange={(iso) => {
+                setEffectiveDate(iso);
                 setErrorMsg(null);
                 rotateKey();
               }}
@@ -2240,13 +2237,12 @@ export function CreateVendorReconciliationDialog({
               <label htmlFor={dateInputId} className="block text-sm font-medium text-foreground">
                 Ngày chốt đối soát <span className="text-rose-600">*</span>
               </label>
-              <input
+              <VnDateField
                 id={dateInputId}
-                type="date"
                 value={asOfDate}
                 disabled={submitting}
-                onChange={(e) => {
-                  setAsOfDate(e.target.value);
+                onChange={(iso) => {
+                  setAsOfDate(iso);
                   setErrorMsg(null);
                   rotateKey();
                 }}
@@ -2755,14 +2751,13 @@ export function FundVendorSharedAdvanceDialog({
             <label htmlFor={dateInputId} className="block text-sm font-medium text-foreground">
               Ngày hạch toán <span className="text-rose-600">*</span>
             </label>
-            <input
+            <VnDateField
               id={dateInputId}
               data-testid="vfin-fund-advance-date-input"
-              type="date"
               value={effectiveDate}
               disabled={submitting}
-              onChange={(e) => {
-                setEffectiveDate(e.target.value);
+              onChange={(iso) => {
+                setEffectiveDate(iso);
                 setErrorMsg(null);
                 rotateKey();
               }}
@@ -2994,14 +2989,13 @@ export function RecordVendorRefundDialog({
             <label htmlFor={dateInputId} className="block text-sm font-medium text-foreground">
               Ngày hạch toán <span className="text-rose-600">*</span>
             </label>
-            <input
+            <VnDateField
               id={dateInputId}
               data-testid="vfin-refund-date-input"
-              type="date"
               value={effectiveDate}
               disabled={submitting}
-              onChange={(e) => {
-                setEffectiveDate(e.target.value);
+              onChange={(iso) => {
+                setEffectiveDate(iso);
                 setErrorMsg(null);
                 rotateKey();
               }}
@@ -3206,14 +3200,13 @@ export function ReverseVendorSharedAdvanceMovementDialog({
             <label htmlFor={dateInputId} className="block text-sm font-medium text-foreground">
               Ngày hạch toán hoàn tác (để trống sẽ lấy ngày hiện tại máy chủ)
             </label>
-            <input
+            <VnDateField
               id={dateInputId}
               data-testid="vfin-reverse-shared-advance-date-input"
-              type="date"
               value={effectiveDate}
               disabled={submitting}
-              onChange={(e) => {
-                setEffectiveDate(e.target.value);
+              onChange={(iso) => {
+                setEffectiveDate(iso);
                 setErrorMsg(null);
                 rotateKey();
               }}

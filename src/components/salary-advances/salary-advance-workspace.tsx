@@ -15,6 +15,8 @@ import { FormDialog } from "@/components/ui/form-dialog";
 import { useNotify } from "@/components/ui/notify-provider";
 import { PageHeader, PageShell } from "@/components/ui/page-shell";
 import { StatusBanner } from "@/components/ui/status-banner";
+import { VnDateField } from "@/components/ui/vn-date-field";
+import { formatVnDate } from "@/lib/vn-date-format";
 import type {
   SalaryAdvanceActorContext,
   SalaryAdvanceEvidenceReviewDecision,
@@ -3597,7 +3599,7 @@ export function SalaryAdvanceWorkspace() {
                     value={worker.worker_entry_id}
                   >
                     {worker.display_name} ({worker.employee_code}) · Ngày công
-                    đầu: {worker.first_work_date} ·{" "}
+                    đầu: {formatVnDate(worker.first_work_date)} ·{" "}
                     {eligibility.isEligible
                       ? `${worker.has_portrait ? "Đã có ảnh hồ sơ" : "Chưa có ảnh hồ sơ"} · ${worker.bank_transfer_eligible ? "Có TK chính chủ" : "Chưa đủ TK chính chủ"}`
                       : `[Không đủ ĐK: ${eligibility.reasonLabels.join("; ") || eligibility.statusLabel}]`}
@@ -4095,14 +4097,11 @@ export function SalaryAdvanceWorkspace() {
                   >
                     Từ ngày
                   </label>
-                  <input
+                  <VnDateField
                     id="salary-advance-history-from-date"
                     data-testid="salary-advance-history-from-date"
-                    type="date"
                     value={historyFromDateInput}
-                    onChange={(event) =>
-                      setHistoryFromDateInput(event.target.value)
-                    }
+                    onChange={(iso) => setHistoryFromDateInput(iso)}
                     className="h-8 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-2.5 text-xs text-[var(--color-text-primary)]"
                   />
                 </div>
@@ -4113,14 +4112,11 @@ export function SalaryAdvanceWorkspace() {
                   >
                     Đến ngày
                   </label>
-                  <input
+                  <VnDateField
                     id="salary-advance-history-to-date"
                     data-testid="salary-advance-history-to-date"
-                    type="date"
                     value={historyToDateInput}
-                    onChange={(event) =>
-                      setHistoryToDateInput(event.target.value)
-                    }
+                    onChange={(iso) => setHistoryToDateInput(iso)}
                     className="h-8 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] px-2.5 text-xs text-[var(--color-text-primary)]"
                   />
                 </div>

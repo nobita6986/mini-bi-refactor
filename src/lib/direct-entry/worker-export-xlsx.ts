@@ -10,6 +10,7 @@
  * dung numFmt "@" de giu nguyen chuoi nguon.
  */
 import { genderUiLabel } from "./display-labels.ts";
+import { formatVnDateOrEmpty } from "../vn-date-format.ts";
 import type { WorkerExportRow } from "./worker-export-contract.ts";
 import { WORKER_EXPORT_COLUMNS } from "./worker-export-contract.ts";
 
@@ -18,10 +19,18 @@ export const WORKER_EXPORT_XLSX_CONTENT_TYPE =
 
 export const WORKER_EXPORT_XLSX_LIMIT = 10000;
 
+const DATE_EXPORT_KEYS = new Set<string>([
+  "date_of_birth",
+  "national_id_issued_at",
+  "first_work_date",
+  "leave_date",
+]);
+
 function cellText(row: WorkerExportRow, key: (typeof WORKER_EXPORT_COLUMNS)[number]["key"]): string {
   const value = row[key];
   if (key === "gender") return genderUiLabel(value);
-  return value === null || value === undefined ? "" : value;
+  if (DATE_EXPORT_KEYS.has(key)) return formatVnDateOrEmpty(value);
+  return value === null || value === undefined ? "" : String(value);
 }
 
 export async function buildWorkerExportXlsx(rows: readonly WorkerExportRow[]): Promise<Uint8Array> {
@@ -33,18 +42,25 @@ export async function buildWorkerExportXlsx(rows: readonly WorkerExportRow[]): P
   sheet.addRow(WORKER_EXPORT_COLUMNS.map((column) => column.header));
   sheet.views = [{ state: "frozen", ySplit: 1 }];
   for (let index = 1; index <= WORKER_EXPORT_COLUMNS.length; index += 1) {
-    sheet.getColumn(index).width = 22;
+    const column = WORKER_EXPORT_COLUMNS[index - 1];
+    const sheetColumn = sheet.getColumn(index);
+    sheetColumn.width = 22;
+    if (column?.text) {
+      sheetColumn.numFmt = "@";
+    }
     sheet.getRow(1).getCell(index).font = { bold: true };
   }
   for (const row of rows) {
     const added = sheet.addRow(WORKER_EXPORT_COLUMNS.map((column) => cellText(row, column.key)));
     WORKER_EXPORT_COLUMNS.forEach((column, index) => {
       if (!column.text) return;
-      // Text format: giu so 0 dau cho Mã NLĐ / CCCD / SĐT / STK.
-      added.getCell(index + 1).numFmt = "@";
+      // Text format + shared string (t="s") preserves leading zeros for Mã NLĐ / CCCD / SĐT / STK.
+      const cell = added.getCell(index + 1);
+      cell.value = cellText(row, column.key);
+      cell.numFmt = "@";
     });
   }
-  const buffer = await workbook.xlsx.writeBuffer();
+  const buffer = await workbook.xlsx.writeBuffer({ useSharedStrings: true });
   return new Uint8Array(buffer);
 }
 

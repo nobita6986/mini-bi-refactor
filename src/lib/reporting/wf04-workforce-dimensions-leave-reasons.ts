@@ -94,6 +94,7 @@ import type {
 } from "./wf01-workforce-snapshot.ts";
 import { formatWaitingDaysAverage } from "./wf02-workforce-balance-waiting.ts";
 import { formatRetentionRatePercent } from "./wf03-workforce-tenure-retention.ts";
+import { formatVnDate } from "../vn-date-format.ts";
 
 const VI_INT_FORMATTER = new Intl.NumberFormat("vi-VN");
 const VI_ONE_DECIMAL_FORMATTER = new Intl.NumberFormat("vi-VN", {
@@ -208,7 +209,7 @@ export function deriveWorkforceAttentionInsights(
         tone: "slate",
         badgeLabel: "Cơ cấu lực lượng",
         title: "Chưa có đợt làm việc đủ điều kiện tại ngày mốc",
-        detail: `Tại ngày mốc ${snapshot.asOfDate}, phạm vi lọc hiện hành có 0 đợt làm việc bắt đầu từ ngày mốc trở về trước.`,
+        detail: `Tại ngày mốc ${formatVnDate(snapshot.asOfDate)}, phạm vi lọc hiện hành có 0 đợt làm việc bắt đầu từ ngày mốc trở về trước.`,
       },
     ];
   }
@@ -345,7 +346,7 @@ export function deriveWorkforceAttentionInsights(
       tone: "emerald",
       badgeLabel: "Lý do nghỉ việc",
       title: "Chưa phát sinh đợt Đã nghỉ tại ngày mốc",
-      detail: `Tại ngày mốc ${snapshot.asOfDate}, có 0 đợt làm việc ở trạng thái Đã nghỉ.`,
+      detail: `Tại ngày mốc ${formatVnDate(snapshot.asOfDate)}, có 0 đợt làm việc ở trạng thái Đã nghỉ.`,
     });
   }
 

@@ -641,6 +641,32 @@ test("WF-04 (3): Deterministic 'Điểm cần chú ý' (deriveWorkforceAttention
     ),
   );
   assert.ok(!crossDimWaitingFocus.title.includes("Nhóm"));
+
+  // Case E: Empty scope and zero-leave-reason insights format snapshot.asOfDate as DD/MM/YYYY
+  const emptyRes = evaluateWorkforceSnapshotAndTransitions({
+    episodes: [],
+    events: [],
+    filters: { from: "2026-09-01", to: "2026-09-07" },
+  });
+  const emptyInsights = deriveWorkforceAttentionInsights({ status: "ready", ...emptyRes });
+  assert.equal(emptyInsights[0].id, "empty-scope");
+  assert.ok(emptyInsights[0].detail.includes("07/09/2026"));
+  assert.equal(emptyInsights[0].detail.includes("2026-09-07"), false);
+
+  const zeroOffRes = evaluateWorkforceSnapshotAndTransitions({
+    episodes: [
+      { entry_id: uuid(31), first_work_date: "2026-07-01", submission_state: "SUBMITTED", deleted_at: null, voided_at: null },
+    ],
+    events: [
+      { event_id: uuid(3101), entry_id: uuid(31), status: "ON", effective_date: "2026-07-01", version: 1 },
+    ],
+    filters: { from: "2026-07-01", to: "2026-07-09" },
+  });
+  const zeroOffInsights = deriveWorkforceAttentionInsights({ status: "ready", ...zeroOffRes });
+  const leaveZero = zeroOffInsights.find((i) => i.id === "leave-reason-zero");
+  assert.ok(leaveZero);
+  assert.ok(leaveZero.detail.includes("09/07/2026"));
+  assert.equal(leaveZero.detail.includes("2026-07-09"), false);
 });
 
 test("WF-04 (4): Fail-closed payload validation rejects broken dimension reconciliation, duplicate bucket keys, or raw leave reason leaks", () => {

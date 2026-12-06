@@ -28,6 +28,12 @@
   --semantic-error: #be123c;
   --semantic-running: #0369a1;
   --semantic-slate: #64748b;
+  --status-success-bg: #ecfdf5;
+  --status-success-border: #6ee7b7;
+  --status-success-text: #065f46;
+  --status-warning-bg: #fffbeb;
+  --status-warning-border: #fcd34d;
+  --status-warning-text: #92400e;
 
   /* R2.2 Modern Soft Enterprise & Editorial Royal Navy — Theme-derived surface & elevation tokens.
      Tự động thích ứng với cả 5 theme (hr-partner, ocean-trust, emerald-growth,
@@ -74,6 +80,12 @@
     --heading-ink: var(--foreground);
     --primary-hover: color-mix(in srgb, var(--primary) 88%, #ffffff 12%);
     --selected-bg: color-mix(in srgb, var(--primary) 16%, var(--surface) 84%);
+    --status-success-bg: rgba(16, 185, 129, 0.16);
+    --status-success-border: rgba(52, 211, 153, 0.38);
+    --status-success-text: #a7f3d0;
+    --status-warning-bg: rgba(245, 158, 11, 0.16);
+    --status-warning-border: rgba(251, 191, 36, 0.38);
+    --status-warning-text: #fde68a;
   }
 }
 
@@ -97,6 +109,12 @@
   --color-primary-foreground: var(--on-primary);
   --color-navy: var(--navy);
   --color-selected: var(--selected-bg);
+  --color-status-success-bg: var(--status-success-bg);
+  --color-status-success-border: var(--status-success-border);
+  --color-status-success-text: var(--status-success-text);
+  --color-status-warning-bg: var(--status-warning-bg);
+  --color-status-warning-border: var(--status-warning-border);
+  --color-status-warning-text: var(--status-warning-text);
   --font-sans: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
   --font-mono: var(--font-geist-mono), ui-monospace, monospace;
 }

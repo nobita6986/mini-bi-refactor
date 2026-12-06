@@ -45,6 +45,7 @@ export type WorkerDetailDocument = {
   upload_status: string;
   scan_status: string;
   validation_status: string;
+  inherited_from_entry_id?: string | null;
 };
 
 /** Complete worker profile returned after server-side view and row-scope authorization. */
@@ -84,6 +85,12 @@ export type WorkerDetailProjection = {
   collaboratorId?: string | null;
   collaboratorDisplayName?: string | null;
   cccdLocked?: boolean;
+  workerId?: string | null;
+  workerCode?: string | null;
+  intakeConfirmationStatus?: "PENDING" | "CONFIRMED" | null;
+  intakeConfirmedAt?: string | null;
+  transferSourceEntryId?: string | null;
+  canSelfWithdraw?: boolean;
   documents: WorkerDetailDocument[];
   /** null khi actor thieu `document_view` (server khong tra du lieu portrait). */
   portrait: WorkerPortraitProjection | null;
@@ -91,6 +98,7 @@ export type WorkerDetailProjection = {
 };
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const WORKER_CODE = /^NLD-[0-9]{7,}$/;
 const SHA256 = /^[a-f0-9]{64}$/;
 const ISO_DATE = /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/;
 const ISO_UTC_MICROS = /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{6}Z$/;
@@ -100,6 +108,7 @@ const DOCUMENT_TYPES: readonly WorkerDetailDocumentType[] = [
 const DOCUMENT_KEYS = [
   "document_id", "document_type", "version", "size_bytes", "mime_type",
   "upload_status", "scan_status", "validation_status", "created_at", "updated_at",
+  "inherited_from_entry_id",
 ] as const;
 const PORTRAIT_KEYS = ["origin", "added_at", "status", "current"] as const;
 const PORTRAIT_CURRENT_KEYS = [
@@ -248,6 +257,11 @@ function projectDocuments(value: unknown): WorkerDetailDocument[] | null {
     if (!isPositiveInt(raw.size_bytes)) return null;
     if (typeof raw.mime_type !== "string" || typeof raw.upload_status !== "string" ||
         typeof raw.scan_status !== "string" || typeof raw.validation_status !== "string") return null;
+    if (Object.hasOwn(raw, "inherited_from_entry_id") &&
+        raw.inherited_from_entry_id !== null &&
+        (typeof raw.inherited_from_entry_id !== "string" || !UUID.test(raw.inherited_from_entry_id))) {
+      return null;
+    }
     documents.push({
       document_id: raw.document_id,
       document_type: raw.document_type as WorkerDetailDocumentType,
@@ -257,6 +271,9 @@ function projectDocuments(value: unknown): WorkerDetailDocument[] | null {
       upload_status: raw.upload_status,
       scan_status: raw.scan_status,
       validation_status: raw.validation_status,
+      ...(Object.hasOwn(raw, "inherited_from_entry_id")
+        ? { inherited_from_entry_id: raw.inherited_from_entry_id as string | null }
+        : {}),
     });
   }
   return documents;
@@ -313,6 +330,29 @@ export function projectWorkerDetail(value: unknown, expectedEntryId: string): Wo
   if (Object.hasOwn(entry, "cccd_locked") && typeof entry.cccd_locked !== "boolean") {
     return null;
   }
+  if (Object.hasOwn(entry, "worker_id") && entry.worker_id !== null &&
+      (typeof entry.worker_id !== "string" || !UUID.test(entry.worker_id))) {
+    return null;
+  }
+  if (Object.hasOwn(entry, "worker_code") && entry.worker_code !== null &&
+      (typeof entry.worker_code !== "string" || !WORKER_CODE.test(entry.worker_code))) {
+    return null;
+  }
+  if (Object.hasOwn(entry, "intake_confirmation_status") && entry.intake_confirmation_status !== null &&
+      entry.intake_confirmation_status !== "PENDING" && entry.intake_confirmation_status !== "CONFIRMED") {
+    return null;
+  }
+  if (Object.hasOwn(entry, "intake_confirmed_at") && entry.intake_confirmed_at !== null &&
+      (typeof entry.intake_confirmed_at !== "string" || !Number.isFinite(Date.parse(entry.intake_confirmed_at)))) {
+    return null;
+  }
+  if (Object.hasOwn(entry, "transfer_source_entry_id") && entry.transfer_source_entry_id !== null &&
+      (typeof entry.transfer_source_entry_id !== "string" || !UUID.test(entry.transfer_source_entry_id))) {
+    return null;
+  }
+  if (Object.hasOwn(entry, "can_self_withdraw") && typeof entry.can_self_withdraw !== "boolean") {
+    return null;
+  }
   const collaboratorId = typeof entry.collaborator_id === "string"
     ? entry.collaborator_id.trim()
     : null;
@@ -343,6 +383,20 @@ export function projectWorkerDetail(value: unknown, expectedEntryId: string): Wo
     ...(Object.hasOwn(entry, "collaborator_id") ? { collaboratorId } : {}),
     ...(Object.hasOwn(entry, "collaborator_display_name") ? { collaboratorDisplayName } : {}),
     ...(Object.hasOwn(entry, "cccd_locked") ? { cccdLocked: entry.cccd_locked as boolean } : {}),
+    ...(Object.hasOwn(entry, "worker_id") ? { workerId: entry.worker_id as string | null } : {}),
+    ...(Object.hasOwn(entry, "worker_code") ? { workerCode: entry.worker_code as string | null } : {}),
+    ...(Object.hasOwn(entry, "intake_confirmation_status")
+      ? { intakeConfirmationStatus: entry.intake_confirmation_status as "PENDING" | "CONFIRMED" | null }
+      : {}),
+    ...(Object.hasOwn(entry, "intake_confirmed_at")
+      ? { intakeConfirmedAt: entry.intake_confirmed_at as string | null }
+      : {}),
+    ...(Object.hasOwn(entry, "transfer_source_entry_id")
+      ? { transferSourceEntryId: entry.transfer_source_entry_id as string | null }
+      : {}),
+    ...(Object.hasOwn(entry, "can_self_withdraw")
+      ? { canSelfWithdraw: entry.can_self_withdraw as boolean }
+      : {}),
     documents,
     portrait,
     ...(paymentBankName !== null ? { paymentBankName } : {}),

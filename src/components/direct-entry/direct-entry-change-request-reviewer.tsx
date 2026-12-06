@@ -55,6 +55,7 @@ import {
   type EntrySensitiveContext,
 } from "@/lib/direct-entry/change-request-read-projection";
 import { genderUiLabel } from "@/lib/direct-entry/display-labels";
+import { formatVnDate } from "@/lib/vn-date-format";
 import type { OptionalValue } from "@/lib/contracts/direct-entry-v1";
 import {
   clearIntentKey,
@@ -101,7 +102,9 @@ function historyRows(item: ChangeRequestDetailItem, catalog?: DraftCatalog): Arr
         const optionalValue = fieldValue as OptionalValue<string>;
         const valueText = field === "gender" && optionalValue.state === "provided"
           ? genderUiLabel(optionalValue.value)
-          : optionalValueText(optionalValue);
+          : (field === "date_of_birth" || field === "national_id_issued_at") && optionalValue.state === "provided"
+            ? formatVnDate(optionalValue.value)
+            : optionalValueText(optionalValue);
         return [WORKER_FIELD_LABELS[workerField], valueText];
       });
     }
@@ -121,6 +124,12 @@ function historyRows(item: ChangeRequestDetailItem, catalog?: DraftCatalog): Arr
     if (key === "status" && value === "UNCONFIRMED") return [[label, "Đang chờ việc"]];
     if (key === "status" && value === "OFF") return [[label, "Đã nghỉ"]];
     if (value === null) return [[label, "—"]];
+    if (
+      typeof value === "string" &&
+      (key === "first_work_date" || key === "effective_date" || key === "leave_date")
+    ) {
+      return [[label, formatVnDate(value)]];
+    }
     if (typeof value === "string" || typeof value === "number") return [[label, String(value)]];
     return [[label, "Đã có nội dung đề xuất"]];
   });
@@ -182,6 +191,7 @@ export function DirectEntryChangeRequestReviewer({
         return authoritativeDisplay ?? catalogCollaboratorLabel(catalog, value);
       }
       if (field === "labor_type") return authoritativeDisplay ?? null;
+      if (field === "first_work_date") return formatVnDate(value);
       return value;
     },
     [catalogFor],

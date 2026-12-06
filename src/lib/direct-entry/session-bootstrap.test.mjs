@@ -60,8 +60,13 @@ test("success returns only UI projection fields and disables caching", async () 
   assert.equal(response.headers.get("pragma"), "no-cache");
   const body = await response.json();
   assert.deepEqual(Object.keys(body.actor).sort(), [
-    "app_user_id", "capabilities", "scopes", "self_recruiter_suggestion",
+    "app_user_id",
+    "can_manage_worker_review_holds",
+    "capabilities",
+    "scopes",
+    "self_recruiter_suggestion",
   ]);
+  assert.equal(body.actor.can_manage_worker_review_holds, false);
   assert.equal(JSON.stringify(body).includes("auth_subject"), false);
   assert.equal(JSON.stringify(body).includes("token"), false);
   assert.equal(JSON.stringify(body).includes("email"), false);
@@ -120,8 +125,13 @@ test("WP8C-2: session bootstrap projects paired effective_grants without leaking
   assert.equal(canonicalRes.status, 200);
   const canonicalBody = await canonicalRes.json();
   assert.deepEqual(Object.keys(canonicalBody.actor).sort(), [
-    "app_user_id", "capabilities", "scopes", "self_recruiter_suggestion",
+    "app_user_id",
+    "can_manage_worker_review_holds",
+    "capabilities",
+    "scopes",
+    "self_recruiter_suggestion",
   ]);
+  assert.equal(canonicalBody.actor.can_manage_worker_review_holds, true);
   assert.deepEqual(canonicalBody.actor.capabilities, [
     "entry_admin",
     "document_upload",
@@ -155,6 +165,7 @@ test("WP8C-2: session bootstrap projects paired effective_grants without leaking
     }));
   assert.equal(staleRes.status, 200);
   const staleBody = await staleRes.json();
+  assert.equal(staleBody.actor.can_manage_worker_review_holds, false);
   assert.deepEqual(staleBody.actor.capabilities, []);
   assert.deepEqual(staleBody.actor.scopes, [
     { kind: "own", reference: safeActor.app_user_id, valid_from: "0001-01-01", valid_to: null },
@@ -212,6 +223,7 @@ test("WP8C-2: session bootstrap projects paired effective_grants without leaking
     }));
   assert.equal(invalidPairRes.status, 200);
   const invalidPairBody = await invalidPairRes.json();
+  assert.equal(invalidPairBody.actor.can_manage_worker_review_holds, false);
   assert.deepEqual(invalidPairBody.actor.capabilities, []);
   assert.deepEqual(invalidPairBody.actor.scopes, [
     { kind: "own", reference: safeActor.app_user_id, valid_from: "0001-01-01", valid_to: null },
@@ -220,4 +232,52 @@ test("WP8C-2: session bootstrap projects paired effective_grants without leaking
   assert.equal(invalidPairText.includes("effective_grants"), false);
   assert.equal(invalidPairText.includes("source_type"), false);
   assert.equal(invalidPairText.includes("source_id"), false);
+});
+
+test("mid-session global review hold revocation returns 200 with server-computed can_manage_worker_review_holds=false even when team change_review + all report_view coexist", async () => {
+  const teamId = "33333333-3333-4333-8333-333333333333";
+  const withGlobalGrantRes = await createDirectEntrySessionResponse("true", async () =>
+    sessionResult({
+      ok: true,
+      actor: {
+        ...safeActor,
+        capabilities: [],
+        scopes: [{ kind: "own", reference: safeActor.app_user_id, valid_from: "0001-01-01", valid_to: null }],
+        effective_grants: [
+          { capability: "entry_own", scope_kind: "OWN", scope_id: null, source_type: "ROLE_BUNDLE", source_id: null },
+          { capability: "change_review", scope_kind: "ALL", scope_id: null, source_type: "DIRECT_GRANT", source_id: null },
+          { capability: "change_review", scope_kind: "CONTEXT_TEAM", scope_id: teamId, source_type: "DIRECT_GRANT", source_id: null },
+          { capability: "report_view", scope_kind: "ALL", scope_id: null, source_type: "DIRECT_GRANT", source_id: null },
+        ],
+      },
+    }));
+  assert.equal(withGlobalGrantRes.status, 200);
+  const beforeBody = await withGlobalGrantRes.json();
+  assert.equal(beforeBody.actor.can_manage_worker_review_holds, true);
+
+  const afterRevocationRes = await createDirectEntrySessionResponse("true", async () =>
+    sessionResult({
+      ok: true,
+      actor: {
+        ...safeActor,
+        capabilities: [],
+        scopes: [{ kind: "own", reference: safeActor.app_user_id, valid_from: "0001-01-01", valid_to: null }],
+        effective_grants: [
+          { capability: "entry_own", scope_kind: "OWN", scope_id: null, source_type: "ROLE_BUNDLE", source_id: null },
+          { capability: "change_review", scope_kind: "CONTEXT_TEAM", scope_id: teamId, source_type: "DIRECT_GRANT", source_id: null },
+          { capability: "report_view", scope_kind: "ALL", scope_id: null, source_type: "DIRECT_GRANT", source_id: null },
+        ],
+      },
+    }));
+  assert.equal(afterRevocationRes.status, 200);
+  const afterBody = await afterRevocationRes.json();
+  assert.equal(afterBody.actor.capabilities.includes("change_review"), true);
+  assert.equal(afterBody.actor.capabilities.includes("report_view"), true);
+  assert.equal(afterBody.actor.scopes.some((scope) => scope.kind === "team"), true);
+  assert.equal(afterBody.actor.scopes.some((scope) => scope.kind === "all"), true);
+  assert.equal(afterBody.actor.can_manage_worker_review_holds, false);
+  const serialized = JSON.stringify(afterBody);
+  assert.equal(serialized.includes("effective_grants"), false);
+  assert.equal(serialized.includes("source_type"), false);
+  assert.equal(serialized.includes("source_id"), false);
 });

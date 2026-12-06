@@ -33,6 +33,7 @@ import { FormDialog } from "@/components/ui/form-dialog";
 import { useNotify } from "@/components/ui/notify-provider";
 import { OffsetPager } from "@/components/ui/offset-pager";
 import { PageHeader, PageShell } from "@/components/ui/page-shell";
+import { formatVnDate } from "@/lib/vn-date-format";
 import {
   ACCOUNTING_DEFAULT_POLICY_DESCRIPTION,
   DEPARTMENT_NAME_MAX_LENGTH,
@@ -1426,7 +1427,7 @@ function DepartmentHeadManagementSection({
                 <span className="font-mono text-xs text-muted">({activeHead.employee_code})</span>
               </div>
               <div className="font-mono text-xs text-muted">
-                Bắt đầu: {activeHead.started_at.slice(0, 10)}
+                Bắt đầu: {formatVnDate(activeHead.started_at)}
               </div>
             </div>
           ) : (
@@ -1499,10 +1500,10 @@ function DepartmentHeadManagementSection({
                       </StatusBadge>
                     </td>
                     <td data-label="Bắt đầu" className={`${DATA_TABLE_TD_CLASS} font-mono text-xs`}>
-                      {item.started_at.slice(0, 10)}
+                      {formatVnDate(item.started_at)}
                     </td>
                     <td data-label="Kết thúc" className={`${DATA_TABLE_TD_CLASS} font-mono text-xs`}>
-                      {item.ended_at ? item.ended_at.slice(0, 10) : "—"}
+                      {item.ended_at ? formatVnDate(item.ended_at) : "—"}
                     </td>
                   </tr>
                 ))}
@@ -2400,8 +2401,8 @@ function DepartmentPersonMembershipsSection({
                         </div>
                       </td>
                       <td data-label="Hiệu lực phòng ban" className={`${DATA_TABLE_TD_CLASS} font-mono text-xs`}>
-                        <div>Bắt đầu: {member.started_at.slice(0, 10)}</div>
-                        <div>Kết thúc: {member.ended_at ? member.ended_at.slice(0, 10) : "—"}</div>
+                        <div>Bắt đầu: {formatVnDate(member.started_at)}</div>
+                        <div>Kết thúc: {member.ended_at ? formatVnDate(member.ended_at) : "—"}</div>
                       </td>
                       <td data-card-actions="true" className={`${DATA_TABLE_TD_CLASS} text-right`}>
                         <RowActionCluster>
@@ -3300,7 +3301,7 @@ function AccountingDepartmentMembershipsSection({
                           data-label="Thời gian hiệu lực"
                           className={`${DATA_TABLE_TD_CLASS} font-mono text-xs sm:text-sm tabular-nums whitespace-nowrap`}
                         >
-                          {membership.valid_from} → {membership.valid_to ?? "Hiện tại"}
+                          {formatVnDate(membership.valid_from)} → {membership.valid_to ? formatVnDate(membership.valid_to) : "Hiện tại"}
                         </td>
                         <td data-label="Ghi nhận" className={DATA_TABLE_TD_CLASS}>
                           <div className="text-xs sm:text-sm text-foreground">
@@ -3623,19 +3624,19 @@ function AccountingDepartmentMembershipsSection({
                 </div>
               ) : null}
               <div className="font-mono text-xs tabular-nums text-muted">
-                Hiệu lực từ: {dialog.membership.valid_from}
+                Hiệu lực từ: {formatVnDate(dialog.membership.valid_from)}
               </div>
             </div>
 
             {dialog.membership.state === "CURRENT" ? (
               <div className="rounded-lg border border-border bg-surface-muted/60 px-3.5 py-2.5 text-xs text-muted">
                 Ngày kết thúc hiệu lực:{" "}
-                <strong className="font-mono text-foreground">{detail.authorization_date}</strong>{" "}
+                <strong className="font-mono text-foreground">{formatVnDate(detail.authorization_date)}</strong>{" "}
                 (kết thúc ngay trong ngày hiệu lực hệ thống).
               </div>
             ) : (
               <Alert tone="info" role="status" title="Hủy lịch tham gia sắp hiệu lực">
-                Bản ghi này chưa tới ngày bắt đầu ({dialog.membership.valid_from}) nên sẽ được
+                Bản ghi này chưa tới ngày bắt đầu ({formatVnDate(dialog.membership.valid_from)}) nên sẽ được
                 chuyển sang lịch sử ngay khi xác nhận.
               </Alert>
             )}

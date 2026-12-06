@@ -328,7 +328,7 @@ test("WF-01 (10): Frozen status vocabulary uses 'Đang chờ việc' for UNCONFI
   const sharedUi = readFileSync(new URL("../../components/dashboard/dashboard-shared.tsx", import.meta.url), "utf8");
   assert.ok(!sharedUi.includes("Chưa xác nhận"), "dashboard-shared.tsx must never render 'Chưa xác nhận'");
   assert.ok(!sharedUi.includes("INITIAL_OFF"), "dashboard-shared.tsx must not render INITIAL_OFF KPI");
-  assert.ok(sharedUi.includes("Tính đến ngày {snapshot.asOfDate}"));
+  assert.ok(sharedUi.includes("Tính đến ngày {formatVnDate(snapshot.asOfDate)}"));
   assert.ok(sharedUi.includes("WORKFORCE_SNAPSHOT_STATUS_LABELS.UNCONFIRMED"));
 });
 

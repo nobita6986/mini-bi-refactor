@@ -78,6 +78,7 @@ test("login gate: session goi mot lan, safe redirect, khong auto-loop, khong lin
   assert.equal((gate.match(/fetch\("\/api\/auth\/session"/g) ?? []).length, 1);
   assert.match(gate, /resolveSafeAuthDestination\(searchParams\.get\("next"\)\)/);
   assert.match(gate, /resolvePostLoginDestination/);
+  assert.match(gate, /\/login\?next=\$\{encodeURIComponent\(safeAuthDestination\)\}/);
   assert.match(gate, /ACCOUNT_PENDING_ACTIVATION/);
   assert.doesNotMatch(gate, /href="\/activate"/);
   assert.match(gate, /router\.replace\(destination\)/);

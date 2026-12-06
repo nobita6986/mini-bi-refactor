@@ -6,6 +6,7 @@ import { Card, CardHeader } from "@/components/ui/card";
 import { FormDialog } from "@/components/ui/form-dialog";
 import { useNotify } from "@/components/ui/notify-provider";
 import { OffsetPager } from "@/components/ui/offset-pager";
+import { VnDateField } from "@/components/ui/vn-date-field";
 import { EmptyState } from "@/components/reporting/empty-state";
 import { ErrorState } from "@/components/reporting/error-state";
 import {
@@ -499,9 +500,16 @@ export function VendorCatalogManager() {
                 </select>
               </label>
               {dialog?.kind === "create" ? (
-                <Field id="vendor-valid-from" label="Ngày hiệu lực" type="date"
-                  value={form.validFrom} maxLength={10} required
-                  onChange={(value) => changeForm("validFrom", value)} />
+                <label htmlFor="vendor-valid-from" className="flex flex-col gap-1 text-sm font-medium">
+                  Ngày hiệu lực
+                  <VnDateField
+                    id="vendor-valid-from"
+                    value={form.validFrom}
+                    required
+                    onChange={(iso) => changeForm("validFrom", iso)}
+                    className="min-h-11 rounded-md border border-border bg-surface px-3 text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:opacity-50"
+                  />
+                </label>
               ) : null}
               <ReasonField value={form.reason} onChange={(value) => changeForm("reason", value)} />
               {formError ? <p role="alert" className="text-sm text-red-700">{formError}</p> : null}
@@ -663,7 +671,7 @@ export function VendorCatalogManager() {
 
 function Field({ id, label, value, maxLength, required, type = "text", onChange }: {
   id: string; label: string; value: string; maxLength: number; required: boolean;
-  type?: "text" | "date" | "tel";
+  type?: "text" | "tel";
   onChange(value: string): void;
 }) {
   return (

@@ -34,6 +34,7 @@ import {
   projectTeamListForQuery,
 } from "@/lib/admin/team-catalog-model";
 import type { AdminTeam, AdminTeamList } from "@/lib/direct-entry/team-catalog-contract";
+import { formatVnDate } from "@/lib/vn-date-format";
 
 const button = "inline-flex min-h-11 md:min-h-8 items-center justify-center whitespace-nowrap shrink-0 rounded-md border border-border bg-surface px-3 text-sm font-medium text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:cursor-not-allowed disabled:opacity-50";
 const primary = "inline-flex min-h-11 sm:min-h-10 items-center justify-center whitespace-nowrap shrink-0 rounded-md bg-primary px-4 text-sm font-medium text-on-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:cursor-not-allowed disabled:opacity-50";
@@ -322,7 +323,7 @@ export function ProjectTeamScopeManager() {
                   <tr key={m.mapping_id} className="border-b border-border/80 last:border-0 transition-colors hover:bg-surface-hover">
                     <td data-card-header="true" className="px-3.5 py-2.5 font-medium">{m.project_display_name}</td>
                     <td data-label="Tổ đội" className="px-3.5 py-2.5">{m.team_display_name} ({m.team_code})</td>
-                    <td data-label="Hiệu lực" className="px-3.5 py-2.5 font-mono tabular-nums whitespace-nowrap">{m.valid_from} → {m.valid_to ?? "∞"}</td>
+                    <td data-label="Hiệu lực" className="px-3.5 py-2.5 font-mono tabular-nums whitespace-nowrap">{formatVnDate(m.valid_from)} → {m.valid_to ? formatVnDate(m.valid_to) : "∞"}</td>
                     <td data-label="Trạng thái" className="px-3.5 py-2.5">
                       <StatusBadge tone={scopeMappingStateBadgeProps(m.state).tone} dot>
                         {scopeMappingStateBadgeProps(m.state).label}

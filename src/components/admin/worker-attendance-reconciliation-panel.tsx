@@ -26,6 +26,7 @@ import {
 import { FilterToolbar } from "@/components/ui/filter-toolbar";
 import { useNotify } from "@/components/ui/notify-provider";
 import { OffsetPager } from "@/components/ui/offset-pager";
+import { VnDateField } from "@/components/ui/vn-date-field";
 import {
   ATTENDANCE_BUSINESS_TIMEZONE,
   ATTENDANCE_REPORT_MAX_RANGE_DAYS,
@@ -89,7 +90,7 @@ function extractApiErrorCode(payload: unknown): string | null {
 
 function validateDateRange(fromDate: string, toDate: string): string | null {
   if (!isValidIsoCalendarDate(fromDate) || !isValidIsoCalendarDate(toDate)) {
-    return "Ngày lọc không hợp lệ (định dạng YYYY-MM-DD).";
+    return "Ngày lọc không hợp lệ (định dạng dd/mm/yyyy).";
   }
   if (fromDate > toDate) {
     return "Ngày bắt đầu không được lớn hơn ngày kết thúc.";
@@ -467,12 +468,11 @@ export function WorkerAttendanceReconciliationPanel({
                 <label htmlFor={`${baseId}-from`} className="text-xs font-medium text-muted">
                   Từ ngày
                 </label>
-                <input
+                <VnDateField
                   id={`${baseId}-from`}
-                  type="date"
                   value={draft.fromDate}
-                  onChange={(event) =>
-                    setDraft((cur) => ({ ...cur, fromDate: event.target.value }))
+                  onChange={(iso) =>
+                    setDraft((cur) => ({ ...cur, fromDate: iso }))
                   }
                   className={FILTER_CONTROL_CLASS}
                 />
@@ -482,12 +482,11 @@ export function WorkerAttendanceReconciliationPanel({
                 <label htmlFor={`${baseId}-to`} className="text-xs font-medium text-muted">
                   Đến ngày
                 </label>
-                <input
+                <VnDateField
                   id={`${baseId}-to`}
-                  type="date"
                   value={draft.toDate}
-                  onChange={(event) =>
-                    setDraft((cur) => ({ ...cur, toDate: event.target.value }))
+                  onChange={(iso) =>
+                    setDraft((cur) => ({ ...cur, toDate: iso }))
                   }
                   className={FILTER_CONTROL_CLASS}
                 />

@@ -8,6 +8,7 @@ import { Card, CardHeader } from "@/components/ui/card";
 import { DATA_TABLE_CLASS, DATA_TABLE_HEAD_CLASS, DATA_TABLE_ROW_CLASS, DATA_TABLE_TD_CLASS, DATA_TABLE_TH_CLASS, DataTableContainer } from "@/components/ui/data-table";
 import { CatalogFilterCombobox, type CatalogFilterOption } from "@/components/ui/catalog-filter-combobox";
 import { FormDialog } from "@/components/ui/form-dialog";
+import { VnDateField } from "@/components/ui/vn-date-field";
 import { parseDirectEntryCatalogResponse } from "@/lib/direct-entry/catalog-response";
 import { hcmTodayDate } from "@/lib/direct-entry/change-request-proposal-builders";
 import {
@@ -19,6 +20,8 @@ import {
   type WorkerEditHistoryRevision,
   type WorkerEditHistoryRow,
   type WorkerEditHistorySearch,
+  type WorkerProfileEditHistoryItem,
+  isWorkerProfileCode,
   normalizeWorkerEditHistoryEmployeeCode,
   projectWorkerEditHistoryRevision,
   projectWorkerEditHistorySearch,
@@ -38,6 +41,7 @@ import {
   formatSnapshotFieldValue,
 } from "@/lib/admin/worker-edit-history-display";
 import type { DraftCatalog, DraftCatalogLaborType } from "@/lib/direct-entry/write-repository";
+import { formatVnDate, formatVnDateTime } from "@/lib/vn-date-format";
 
 type SearchDraft = {
   fromDate: string;
@@ -62,6 +66,11 @@ const WORKER_DETAIL_FIELDS = new Set([
   "display_name", "gender", "date_of_birth", "national_id", "national_id_issued_at",
   "national_id_issued_place", "address", "phone",
 ]);
+const PROFILE_SNAPSHOT_FALLBACK_FIELDS = new Set([
+  ...WORKER_DETAIL_FIELDS,
+  "national_id_normalized",
+  "national_id_kind",
+]);
 const PAYMENT_FIELDS = new Set(["state", "account_number", "account_holder_name", "bank_id", "bank_name"]);
 const EMPLOYMENT_STATUS_FIELDS = new Set(["status", "effective_date", "leave_date", "leave_reason_text"]);
 const CURRENT_WORKER_FIELDS = [
@@ -75,6 +84,116 @@ const CURRENT_WORKER_FIELDS = [
 
 const INPUT_CLASS = "min-h-11 w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground placeholder:text-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40";
 const ACTION_OPTIONS = Object.entries(ACTION_LABELS) as [WorkerEditHistoryActionGroup, string][];
+
+const PROFILE_EDIT_CHANNEL_LABELS: Readonly<Record<string, string>> = Object.freeze({
+  INTAKE_UPDATE: "Cập nhật thông tin cá nhân",
+  PRIVILEGED_EDIT: "Sửa thông tin NLĐ (đặc quyền)",
+  ADMIN_CCCD_CORRECT: "Sửa số CCCD (đặc quyền)",
+  CREATE: "Tạo hồ sơ gốc",
+  INTAKE_CREATE: "Tạo hồ sơ gốc",
+  LEGACY_EDIT: "Cập nhật hồ sơ (kênh cũ)",
+  BACKFILL: "Đồng bộ dữ liệu lịch sử",
+  BACKFILL_APPLY: "Đồng bộ dữ liệu lịch sử",
+  MERGE: "Hợp nhất hồ sơ",
+  RECONCILE_MERGE: "Hợp nhất đối chiếu hồ sơ",
+  MAPPING_CORRECTION: "Điều chỉnh liên kết hồ sơ",
+});
+
+export function formatProfileEditChannelLabel(channel: string): string {
+  const key = channel.trim().toUpperCase();
+  return PROFILE_EDIT_CHANNEL_LABELS[key] ?? "Chỉnh sửa hồ sơ gốc";
+}
+
+function ProfileEditHistoryCard({
+  items,
+  laborTypes,
+}: {
+  items: readonly WorkerProfileEditHistoryItem[];
+  laborTypes?: readonly DraftCatalogLaborType[];
+}) {
+  return (
+    <Card data-testid="worker-profile-revisions-card">
+      <CardHeader
+        title="Lịch sử chỉnh sửa hồ sơ gốc NLĐ"
+        description={`${items.length} lần chỉnh sửa hồ sơ gốc theo mã NLD`}
+      />
+      {items.length === 0 ? (
+        <p className="text-sm text-muted">Không có lần chỉnh sửa hồ sơ gốc khớp mã NLĐ đã chọn.</p>
+      ) : (
+        <DataTableContainer>
+          <table className={DATA_TABLE_CLASS}>
+            <thead className={DATA_TABLE_HEAD_CLASS}>
+              <tr>
+                <th className={DATA_TABLE_TH_CLASS}>Lần / Thời gian</th>
+                <th className={DATA_TABLE_TH_CLASS}>Mã NLĐ</th>
+                <th className={DATA_TABLE_TH_CLASS}>Kênh chỉnh sửa</th>
+                <th className={DATA_TABLE_TH_CLASS}>Người thực hiện / Lý do</th>
+                <th className={DATA_TABLE_TH_CLASS}>Chi tiết thay đổi (Trước → Sau)</th>
+              </tr>
+            </thead>
+            <tbody>
+              {items.map((item) => {
+                const fields = item.changed_fields.length > 0
+                  ? item.changed_fields
+                  : Object.keys(item.after_snapshot).filter((key) =>
+                      PROFILE_SNAPSHOT_FALLBACK_FIELDS.has(key),
+                    );
+                return (
+                  <tr key={item.revision_id} className={DATA_TABLE_ROW_CLASS}>
+                    <td className={DATA_TABLE_TD_CLASS}>
+                      <div className="font-mono text-xs font-semibold">{`Lần #${item.revision_no}`}</div>
+                      <div className="text-xs text-muted">{formatDateTime(item.created_at)}</div>
+                    </td>
+                    <td className={DATA_TABLE_TD_CLASS + " font-mono text-xs font-semibold whitespace-nowrap"}>
+                      {item.worker_code}
+                    </td>
+                    <td className={DATA_TABLE_TD_CLASS}>
+                      <span className="inline-flex rounded-full border border-border bg-surface-muted px-2.5 py-0.5 text-xs font-medium text-foreground">
+                        {formatProfileEditChannelLabel(item.edit_channel)}
+                      </span>
+                    </td>
+                    <td className={DATA_TABLE_TD_CLASS}>
+                      <div>{item.actor_display_name ?? "Hệ thống"}</div>
+                      <div className="text-xs text-muted">{item.reason || "Không có lý do"}</div>
+                    </td>
+                    <td className={DATA_TABLE_TD_CLASS}>
+                      {fields.length === 0 ? (
+                        <span className="text-xs text-muted">Không ghi nhận trường thay đổi</span>
+                      ) : (
+                        <ul className="space-y-1 text-xs">
+                          {fields.map((field) => {
+                            const beforeVal = item.before_snapshot
+                              ? formatSnapshotFieldValue(field, item.before_snapshot[field], {
+                                  laborTypes,
+                                  formatDateTime,
+                                })
+                              : "—";
+                            const afterVal = formatSnapshotFieldValue(field, item.after_snapshot[field], {
+                              laborTypes,
+                              formatDateTime,
+                            });
+                            return (
+                              <li key={field} className="break-words">
+                                <span className="font-medium text-foreground">{formatFieldLabel(field)}:</span>{" "}
+                                <span className="text-muted">{beforeVal}</span>{" "}
+                                <span aria-hidden="true">→</span>{" "}
+                                <span className="font-medium text-foreground">{afterVal}</span>
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </DataTableContainer>
+      )}
+    </Card>
+  );
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -92,10 +211,7 @@ function errorMessage(code: unknown): string {
 }
 
 function formatDateTime(value: string): string {
-  const date = new Date(value);
-  return Number.isNaN(date.valueOf()) ? value : new Intl.DateTimeFormat("vi-VN", {
-    dateStyle: "short", timeStyle: "medium", timeZone: "Asia/Ho_Chi_Minh",
-  }).format(date);
+  return formatVnDateTime(value, value);
 }
 
 function defaultHistoryDates(): { fromDate: string; toDate: string } {
@@ -281,7 +397,19 @@ export function WorkerEditHistoryManager() {
       if (!response.ok || !isRecord(payload) || payload.ok !== true) throw new Error(errorMessage(isRecord(payload) ? payload.code : null));
       const data = projectWorkerEditHistorySearch(payload.data);
       if (!data) throw new Error("Dữ liệu lịch sử trả về không đúng định dạng.");
-      setResult((previous) => append && previous ? { ...data, rows: [...previous.rows, ...data.rows] } : data);
+      setResult((previous) =>
+        append && previous
+          ? {
+              ...data,
+              rows: [...previous.rows, ...data.rows],
+              ...(data.profile_revisions !== undefined
+                ? { profile_revisions: data.profile_revisions }
+                : previous.profile_revisions !== undefined
+                  ? { profile_revisions: previous.profile_revisions }
+                  : {}),
+            }
+          : data,
+      );
       setListState("ready");
     } catch (error) {
       if (controller.signal.aborted) return;
@@ -311,25 +439,34 @@ export function WorkerEditHistoryManager() {
     listRequest.current = null;
     const fromDate = draft.fromDate;
     const toDate = draft.toDate;
-    if (!fromDate || !toDate) {
-      setListError("Vui lòng chọn đủ ngày bắt đầu và ngày kết thúc.");
-      setListState("error");
-      return;
-    }
-    const fromDay = Date.parse(`${fromDate}T00:00:00Z`);
-    const toDay = Date.parse(`${toDate}T00:00:00Z`);
-    if (!Number.isFinite(fromDay) || !Number.isFinite(toDay) || toDay < fromDay || toDay - fromDay > 92 * 86_400_000) {
-      setListError("Khoảng ngày không hợp lệ hoặc dài quá 93 ngày.");
-      setListState("error");
-      return;
-    }
     const parsedEmployeeCode = normalizeWorkerEditHistoryEmployeeCode(draft.employeeCode);
     if (!parsedEmployeeCode.ok) {
       setListError("Mã NLĐ không hợp lệ (tối đa 64 ký tự và không chứa khoảng trắng).");
       setListState("error");
       return;
     }
-    const query = new URLSearchParams({ page_size: "50", from_date: fromDate, to_date: toDate });
+    const isProfileCodeSearch =
+      parsedEmployeeCode.value !== null && isWorkerProfileCode(parsedEmployeeCode.value);
+    const hasAnyDate = fromDate !== "" || toDate !== "";
+    if ((!fromDate || !toDate) && (!isProfileCodeSearch || hasAnyDate)) {
+      setListError("Vui lòng chọn đủ ngày bắt đầu và ngày kết thúc.");
+      setListState("error");
+      return;
+    }
+    if (fromDate && toDate) {
+      const fromDay = Date.parse(`${fromDate}T00:00:00Z`);
+      const toDay = Date.parse(`${toDate}T00:00:00Z`);
+      if (!Number.isFinite(fromDay) || !Number.isFinite(toDay) || toDay < fromDay || toDay - fromDay > 92 * 86_400_000) {
+        setListError("Khoảng ngày không hợp lệ hoặc dài quá 93 ngày.");
+        setListState("error");
+        return;
+      }
+    }
+    const query = new URLSearchParams({ page_size: "50" });
+    if (fromDate && toDate) {
+      query.set("from_date", fromDate);
+      query.set("to_date", toDate);
+    }
     if (parsedEmployeeCode.value !== null) query.set("employee_code", parsedEmployeeCode.value);
     if (draft.projectId) query.set("project_id", draft.projectId);
     if (draft.recruiterId) query.set("recruiter_id", draft.recruiterId);
@@ -421,10 +558,10 @@ export function WorkerEditHistoryManager() {
         <search>
           <form onSubmit={submitSearch} className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
             <label className="space-y-1 text-sm font-medium">Từ ngày
-              <input className={INPUT_CLASS} type="date" value={draft.fromDate} onChange={(event) => setDraft({ ...draft, fromDate: event.target.value })} />
+              <VnDateField className={INPUT_CLASS} value={draft.fromDate} onChange={(iso) => setDraft((current) => ({ ...current, fromDate: iso }))} />
             </label>
             <label className="space-y-1 text-sm font-medium">Đến ngày
-              <input className={INPUT_CLASS} type="date" value={draft.toDate} onChange={(event) => setDraft({ ...draft, toDate: event.target.value })} />
+              <VnDateField className={INPUT_CLASS} value={draft.toDate} onChange={(iso) => setDraft((current) => ({ ...current, toDate: iso }))} />
             </label>
             <CatalogFilterCombobox id="worker-edit-history-project" label="Dự án" allLabel="Tất cả dự án" placeholder={catalogState === "loading" ? "Đang tải danh mục…" : "Gõ tên dự án để tìm"} options={projectOptions} value={draft.projectId} disabled={catalogState !== "ready"} onChange={(projectId) => setDraft((current) => ({ ...current, projectId }))} />
             <CatalogFilterCombobox id="worker-edit-history-recruiter" label="Người tuyển" allLabel="Tất cả người tuyển" placeholder={catalogState === "loading" ? "Đang tải danh mục…" : "Gõ tên hoặc mã người tuyển"} options={recruiterOptions} value={draft.recruiterId} disabled={catalogState !== "ready"} onChange={(recruiterId) => setDraft((current) => ({ ...current, recruiterId }))} />
@@ -445,6 +582,9 @@ export function WorkerEditHistoryManager() {
                 value={draft.employeeCode}
                 onChange={(event) => setDraft((current) => ({ ...current, employeeCode: event.target.value }))}
               />
+              <span className="text-xs font-normal text-muted">
+                Hỗ trợ mã hồ sơ gốc NLD-xxxxxxx hoặc mã đợt HRP.
+              </span>
             </div>
             <label className="space-y-1 text-sm font-medium">Nhóm thay đổi
               <select className={INPUT_CLASS} value={draft.actionGroup} onChange={(event) => setDraft({ ...draft, actionGroup: event.target.value as SearchDraft["actionGroup"] })}>
@@ -463,6 +603,13 @@ export function WorkerEditHistoryManager() {
 
       {catalogState === "unavailable" ? <Alert tone="warning" title="Không tải được danh mục dự án và người tuyển">Có thể lọc theo ngày và nhóm thay đổi. Hãy thử tải lại trang để dùng bộ lọc dự án/người tuyển.</Alert> : null}
       {listState === "idle" ? <Card><p className="text-sm text-muted">Chọn khoảng ngày (mặc định 30 ngày gần nhất) và bấm “Tải lịch sử” để xem các chỉnh sửa của mọi NLĐ.</p></Card> : null}
+
+      {result && result.profile_revisions !== undefined ? (
+        <ProfileEditHistoryCard
+          items={result.profile_revisions}
+          laborTypes={catalog?.labor_types}
+        />
+      ) : null}
 
       {result ? <Card>
         <CardHeader title="Kết quả lịch sử" description={`${result.rows.length} lần chỉnh sửa trên trang hiện tại${result.has_more ? " · còn kết quả tiếp theo" : ""}`} />
@@ -571,7 +718,7 @@ export function WorkerEditHistoryManager() {
                         : "";
                       return (
                         <div key={`${String(event.event_id)}-${index}`} className="min-w-0 break-words rounded-lg border border-border p-3 text-sm">
-                          {formatEmploymentStatusValue(event.status)} · hiệu lực {formatPlainValue(event.effective_date)} · người thực hiện {formatPlainValue(event.actor_display_name)} · {reasonText === "—" ? "Không có lý do" : reasonText}
+                          {formatEmploymentStatusValue(event.status)} · hiệu lực {typeof event.effective_date === "string" ? formatVnDate(event.effective_date) : formatPlainValue(event.effective_date)} · người thực hiện {formatPlainValue(event.actor_display_name)} · {reasonText === "—" ? "Không có lý do" : reasonText}
                           {leaveDate || leaveReason ? (
                             <div className="mt-1 break-words text-xs text-muted">
                               {leaveDate ? `Ngày nghỉ việc: ${leaveDate}` : ""}

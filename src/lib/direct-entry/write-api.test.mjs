@@ -341,6 +341,36 @@ test("read validates UUID before session and keeps the restricted projection", a
   assert.equal(projectEntry({ ...projection, cccd_locked: true })?.cccd_locked, true);
   assert.equal(projectEntry({ ...projection, cccd_locked: "true" }), null);
 
+  // Phase 4 additive identity fields on entry & inherited_from_entry_id on documents
+  const workerId = "a1000000-0000-4000-8000-000000000001";
+  const sourceEntryId = "a2000000-0000-4000-8000-000000000099";
+  const additiveEntry = projectEntry({
+    ...projection,
+    worker_id: workerId,
+    worker_code: "NLD-0000001",
+    intake_confirmation_status: "PENDING",
+    intake_confirmed_at: null,
+    transfer_source_entry_id: sourceEntryId,
+    can_self_withdraw: true,
+    documents: [{ ...completedDocument, inherited_from_entry_id: sourceEntryId }],
+  });
+  assert.ok(additiveEntry);
+  assert.equal(additiveEntry.worker_id, workerId);
+  assert.equal(additiveEntry.worker_code, "NLD-0000001");
+  assert.equal(additiveEntry.intake_confirmation_status, "PENDING");
+  assert.equal(additiveEntry.intake_confirmed_at, null);
+  assert.equal(additiveEntry.transfer_source_entry_id, sourceEntryId);
+  assert.equal(additiveEntry.can_self_withdraw, true);
+  assert.equal(additiveEntry.documents[0].inherited_from_entry_id, sourceEntryId);
+
+  assert.equal(projectEntry({ ...projection, worker_code: "bad-code" }), null);
+  assert.equal(projectEntry({ ...projection, intake_confirmation_status: "MAYBE" }), null);
+  assert.equal(projectEntry({ ...projection, can_self_withdraw: "yes" }), null);
+  assert.equal(
+    projectEntry({ ...projection, documents: [{ ...completedDocument, inherited_from_entry_id: "not-a-uuid" }] }),
+    null,
+  );
+
   deps.repository.readEntry = async () => ({
     ok: true,
     data: {

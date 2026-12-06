@@ -8,6 +8,7 @@ import { DataTableContainer, DATA_TABLE_CLASS, DATA_TABLE_HEAD_CLASS, DATA_TABLE
 import { FilterToolbar } from "@/components/ui/filter-toolbar";
 import { FormDialog } from "@/components/ui/form-dialog";
 import { StatusBanner } from "@/components/ui/status-banner";
+import { VnDateField } from "@/components/ui/vn-date-field";
 import {
   findCurrentRevision,
   formatReaderDateTime,
@@ -181,12 +182,12 @@ export function ReadableSubmissions() {
             </select>
           </label>
           <label className="flex flex-col gap-1 text-xs font-medium text-muted lg:col-span-2">Từ ngày
-            <input className={inputClass} type="date" value={draft.from}
-              onChange={(event) => setDraft((current) => ({ ...current, from: event.target.value }))} />
+            <VnDateField className={inputClass} value={draft.from}
+              onChange={(iso) => setDraft((current) => ({ ...current, from: iso }))} />
           </label>
           <label className="flex flex-col gap-1 text-xs font-medium text-muted lg:col-span-2">Đến ngày
-            <input className={inputClass} type="date" value={draft.to}
-              onChange={(event) => setDraft((current) => ({ ...current, to: event.target.value }))} />
+            <VnDateField className={inputClass} value={draft.to}
+              onChange={(iso) => setDraft((current) => ({ ...current, to: iso }))} />
           </label>
           <label className="flex flex-col gap-1 text-xs font-medium text-muted lg:col-span-2">Nhóm
             <select className={inputClass} value={draft.teamId}

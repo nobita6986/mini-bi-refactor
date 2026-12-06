@@ -1,3 +1,5 @@
+import { formatVnDateOrEmpty } from "../vn-date-format.ts";
+
 export const LEAVE_EXPORT_XLSX_CONTENT_TYPE =
   "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 
@@ -200,7 +202,7 @@ export function formatLeaveDaysSummaryText(
   return entries
     .map(
       (entry) =>
-        `${entry.leave_date}: ${formatExportLeaveTypeLabel(entry.leave_type)} (${formatExportSessionLabel(entry.session_code)})`,
+        `${formatVnDateOrEmpty(entry.leave_date)}: ${formatExportLeaveTypeLabel(entry.leave_type)} (${formatExportSessionLabel(entry.session_code)})`,
     )
     .join("; ");
 }
@@ -285,10 +287,10 @@ export async function buildLeaveMonthlyReportXlsx(
       unitKind,
       teamName,
       safeText(row.employment_status),
-      safeText(row.work_start_date),
-      safeText(row.official_effective_date),
+      formatVnDateOrEmpty(safeText(row.work_start_date)),
+      formatVnDateOrEmpty(safeText(row.official_effective_date)),
       String(Number.isFinite(attendanceCount) ? attendanceCount : 0),
-      attendanceDates.join(", "),
+      attendanceDates.map((d) => formatVnDateOrEmpty(d)).join(", "),
       formatLeaveDaysSummaryText(approvedLeaveDays),
       formatHalfDayUnitsAsDays(row.month_annual_leave_units),
       formatHalfDayUnitsAsDays(row.month_bereavement_leave_units),
@@ -338,7 +340,7 @@ export async function buildLeaveMonthlyReportXlsx(
         loginId,
         unitKind,
         teamName,
-        leaveEntry.leave_date,
+        formatVnDateOrEmpty(leaveEntry.leave_date),
         hasAtt ? "Có chấm công" : "",
         hasAtt ? String(checkinCountByDate.get(leaveEntry.leave_date) ?? 1) : "0",
         formatExportLeaveTypeLabel(leaveEntry.leave_type),
@@ -361,7 +363,7 @@ export async function buildLeaveMonthlyReportXlsx(
         loginId,
         unitKind,
         teamName,
-        pendingEntry.leave_date,
+        formatVnDateOrEmpty(pendingEntry.leave_date),
         hasAtt ? "Có chấm công" : "",
         hasAtt ? String(checkinCountByDate.get(pendingEntry.leave_date) ?? 1) : "0",
         formatExportLeaveTypeLabel(pendingEntry.leave_type),
@@ -383,7 +385,7 @@ export async function buildLeaveMonthlyReportXlsx(
         loginId,
         unitKind,
         teamName,
-        attDate,
+        formatVnDateOrEmpty(attDate),
         "Có chấm công",
         String(checkinCountByDate.get(attDate) ?? 1),
         "",

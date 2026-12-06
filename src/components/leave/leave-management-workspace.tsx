@@ -33,6 +33,7 @@ import { FilterToolbar } from "@/components/ui/filter-toolbar";
 import { FormDialog } from "@/components/ui/form-dialog";
 import { useNotify } from "@/components/ui/notify-provider";
 import { OffsetPager } from "@/components/ui/offset-pager";
+import { VnDateField } from "@/components/ui/vn-date-field";
 import { PageHeader, PageShell } from "@/components/ui/page-shell";
 import { StatusBanner } from "@/components/ui/status-banner";
 import styles from "./leave-admin-profiles-table.module.css";
@@ -1715,11 +1716,10 @@ export function LeaveManagementWorkspace({
                             <label className="block text-xs text-muted mb-1">
                               Ngày nghỉ #{idx + 1}
                             </label>
-                            <input
-                              type="date"
+                            <VnDateField
                               required
                               value={dayRow.leave_date}
-                              onChange={(e) => handleChangeDraftDayDate(idx, e.target.value)}
+                              onChange={(iso) => handleChangeDraftDayDate(idx, iso)}
                               data-testid={`leave-day-date-${idx}`}
                               className="w-full min-h-10 rounded-lg border border-border bg-surface px-3 py-1.5 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
                             />
@@ -3787,11 +3787,10 @@ export function LeaveManagementWorkspace({
                     <label className="block text-xs font-medium text-muted mb-1">
                       Ngày bắt đầu làm việc
                     </label>
-                    <input
-                      type="date"
+                    <VnDateField
                       required={profileStatus !== "UNCONFIGURED"}
                       value={profileWorkStartDate}
-                      onChange={(e) => setProfileWorkStartDate(e.target.value)}
+                      onChange={(iso) => setProfileWorkStartDate(iso)}
                       data-testid="leave-profile-start-date-input"
                       className="w-full min-h-10 rounded-lg border border-border bg-surface px-3 py-1.5 text-sm text-foreground"
                     />
@@ -3801,12 +3800,11 @@ export function LeaveManagementWorkspace({
                     <label className="block text-xs font-medium text-muted mb-1">
                       Ngày lên chính thức
                     </label>
-                    <input
-                      type="date"
+                    <VnDateField
                       required={profileStatus === "OFFICIAL"}
                       disabled={profileStatus !== "OFFICIAL"}
                       value={profileOfficialDate}
-                      onChange={(e) => setProfileOfficialDate(e.target.value)}
+                      onChange={(iso) => setProfileOfficialDate(iso)}
                       data-testid="leave-profile-official-date-input"
                       className="w-full min-h-10 rounded-lg border border-border bg-surface px-3 py-1.5 text-sm text-foreground disabled:opacity-50"
                     />
@@ -3823,11 +3821,10 @@ export function LeaveManagementWorkspace({
                       <label className="block text-xs text-muted mb-1">
                         Ngày hiệu lực tăng phép tiếp theo
                       </label>
-                      <input
-                        type="date"
+                      <VnDateField
                         disabled={!authority?.is_full_admin && !authority?.is_bod}
                         value={profileSeniorityDate}
-                        onChange={(e) => setProfileSeniorityDate(e.target.value)}
+                        onChange={(iso) => setProfileSeniorityDate(iso)}
                         data-testid="leave-profile-seniority-date-input"
                         className="w-full min-h-10 rounded-lg border border-border bg-surface px-3 py-1.5 text-sm text-foreground disabled:opacity-50"
                       />
