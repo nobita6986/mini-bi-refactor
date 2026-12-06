@@ -30,6 +30,7 @@ import { FloatingTableNav } from "@/components/ui/floating-table-nav";
 import { FormDialog } from "@/components/ui/form-dialog";
 import { useNotify } from "@/components/ui/notify-provider";
 import { OffsetPager } from "@/components/ui/offset-pager";
+import { VnDateField } from "@/components/ui/vn-date-field";
 import {
   ATTENDANCE_BUSINESS_TIMEZONE,
   ATTENDANCE_REPORT_DEFAULT_PAGE_SIZE,
@@ -1595,13 +1596,12 @@ export function AttendanceSlotPolicySummaryCard({
             >
               Ngày bắt đầu hiệu lực (dd/mm/yyyy, từ hôm nay và sau phiên bản mới nhất)
             </label>
-            <input
+            <VnDateField
               id="slot-policy-effective-from"
-              type="date"
               required
               value={effectiveFromInput}
               disabled={mutationBusy}
-              onChange={(event) => setEffectiveFromInput(event.target.value)}
+              onChange={(iso) => setEffectiveFromInput(iso)}
               className={INPUT_CLASS}
             />
           </div>

@@ -14,6 +14,7 @@ import { StatusBadge, type BadgeTone } from "@/components/ui/badge";
 import { Button, buttonClasses } from "@/components/ui/button";
 import { FormDialog } from "@/components/ui/form-dialog";
 import { useNotify } from "@/components/ui/notify-provider";
+import { VnDateField } from "@/components/ui/vn-date-field";
 import {
   buildLinkAccountPersonRequest,
   classifyAccountOrgMutation,
@@ -3340,12 +3341,11 @@ export function AccountProvisionAndLinkStepper({
               </div>
               <div className="flex flex-col gap-1 text-sm font-medium text-foreground">
                 <label htmlFor="create-person-joined-on">Ngày gia nhập (tùy chọn)</label>
-                <input
+                <VnDateField
                   id="create-person-joined-on"
-                  type="date"
                   value={joinedOn}
                   disabled={step1Locked}
-                  onChange={(e) => setJoinedOn(e.target.value)}
+                  onChange={(iso) => setJoinedOn(iso)}
                   className="min-h-11 sm:min-h-10 rounded-xl border border-border bg-surface px-3 text-base sm:text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:opacity-60"
                 />
               </div>

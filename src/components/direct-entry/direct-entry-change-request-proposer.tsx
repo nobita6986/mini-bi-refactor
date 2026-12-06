@@ -14,6 +14,7 @@ import { AlertDialog, Dialog } from "radix-ui";
 import { DdmmDateInput } from "@/components/direct-entry/direct-entry-ddmm-date-input";
 import { RecruiterTypeahead, type PickerOption } from "@/components/direct-entry/typeahead-picker-smoke";
 import { useNotify } from "@/components/ui/notify-provider";
+import { VnDateField } from "@/components/ui/vn-date-field";
 import { formatVnDate } from "@/lib/vn-date-format";
 import {
   buildProposerItems,
@@ -837,12 +838,12 @@ export function DirectEntryChangeRequestProposer({
                     </div>
                     <div className={styles.field}>
                       <label htmlFor="status-date">Ngày hiệu lực</label>
-                      <input id="status-date" type="date" aria-label="Ngày hiệu lực"
+                      <VnDateField id="status-date" aria-label="Ngày hiệu lực"
                         value={statusDraft.effectiveDate}
                         min={contexts[singleEntry.entry_id]?.employmentStatus?.effective_date}
                         max={hcmTodayDate()}
-                        onChange={(event) => setStatusDraft({ ...statusDraft,
-                          effectiveDate: event.target.value })} />
+                        onChange={(iso) => setStatusDraft({ ...statusDraft,
+                          effectiveDate: iso })} />
                     </div>
                     {statusDraft.status === "OFF" && (
                       <div className={styles.field}>

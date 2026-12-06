@@ -28,6 +28,7 @@ import {
 } from "@/components/ui/data-table";
 import { FormDialog } from "@/components/ui/form-dialog";
 import { useNotify } from "@/components/ui/notify-provider";
+import { VnDateField } from "@/components/ui/vn-date-field";
 import { PageHeader, PageShell } from "@/components/ui/page-shell";
 import { StatusBanner } from "@/components/ui/status-banner";
 import {
@@ -2111,12 +2112,11 @@ export function PersonDetailManager({
                   >
                     Ngày gia nhập (tùy chọn)
                   </label>
-                  <input
+                  <VnDateField
                     id="edit-person-joined-on"
-                    type="date"
                     disabled={isFormInputLocked}
                     value={joinedOn}
-                    onChange={(event) => setJoinedOn(event.target.value)}
+                    onChange={(iso) => setJoinedOn(iso)}
                     className="min-h-11 sm:min-h-10 w-full rounded-lg border border-border bg-surface px-3 font-mono text-sm text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-ring/30 disabled:opacity-60"
                   />
                 </div>

@@ -3414,4 +3414,411 @@ describe("Phase 3 Worker Identity Transfers, Notifications & Reporting (PG18, LC
     assert.equal(foundUnattached.active_episode_count, 0);
     assert.equal(foundUnattached.off_episode_count, 0);
   });
+
+  it("17. UAT Hotfix R2 (T0 Bugs #1-#3): fail-closed hold scope/CCCD, partial-merge OPEN hold + direct-close guard, and post-resolve worker account auto-link", async () => {
+    // Verify internal trigger guards stay SECURITY DEFINER + 0 EXECUTE (including service_role) + 1 overload
+    for (const sig of [
+      "public.worker_identity__trg_review_holds_guard()",
+      "public.worker_identity__trg_worker_profiles_guard()",
+    ]) {
+      const { rows: [fn] } = await setup.query(
+        `select p.prosecdef,
+                p.proconfig,
+                pg_catalog.has_function_privilege('public', p.oid, 'EXECUTE') as pub_exec,
+                pg_catalog.has_function_privilege('anon', p.oid, 'EXECUTE') as anon_exec,
+                pg_catalog.has_function_privilege('authenticated', p.oid, 'EXECUTE') as auth_exec,
+                pg_catalog.has_function_privilege('service_role', p.oid, 'EXECUTE') as svc_exec
+           from pg_catalog.pg_proc p
+          where p.oid = $1::pg_catalog.regprocedure`,
+        [sig],
+      );
+      assert.ok(fn, `Internal trigger fn missing: ${sig}`);
+      assert.equal(fn.prosecdef, true);
+      assert.ok(fn.proconfig?.includes("search_path=pg_catalog, public"));
+      assert.equal(fn.pub_exec, false);
+      assert.equal(fn.anon_exec, false);
+      assert.equal(fn.auth_exec, false);
+      assert.equal(fn.svc_exec, false);
+    }
+
+    async function seedLegacyEntry({ cccd, projectId, firstWorkDate, displayName, dob = "1993-04-12" }) {
+      const candId = nextUuid();
+      const subId = nextUuid();
+      const entryId = nextUuid();
+      const reasonId = nextUuid();
+      const empCode = `hrp-2025-${String(850000 + seq++).padStart(6, "0")}`;
+      await setup.query("begin");
+      try {
+        await setup.query("insert into public.direct_entry_candidates (candidate_id) values ($1::uuid)", [candId]);
+        await setup.query(
+          `insert into public.direct_entry_submissions (submission_id, created_by_user_id, state, submitted_at)
+           values ($1::uuid, $2::uuid, 'SUBMITTED', now())`,
+          [subId, ADMIN.app],
+        );
+        await setup.query(
+          `insert into public.direct_entries (
+             entry_id, submission_id, candidate_id, created_by_user_id,
+             project_id, first_work_date, employee_code, worker_details,
+             recruiter_id, team_id, provider_type, labor_type, version,
+             intake_confirmation_status, intake_confirmed_at
+           ) values (
+             $1::uuid, $2::uuid, $3::uuid, $4::uuid,
+             $5, $6::date, $7, $8::jsonb,
+             $9::uuid, $10::uuid, 'hrp', 'TEMPORARY', 1,
+             'CONFIRMED', now()
+           )`,
+          [
+            entryId,
+            subId,
+            candId,
+            ADMIN.app,
+            projectId,
+            firstWorkDate,
+            empCode,
+            JSON.stringify({
+              display_name: displayName,
+              national_id: cccd ? { state: "provided", value: cccd } : { state: "omitted" },
+              date_of_birth: dob ? { state: "provided", value: dob } : { state: "omitted" },
+              gender: { state: "provided", value: "MALE" },
+              phone: { state: "provided", value: "0915000111" },
+              address: { state: "provided", value: "Hà Nội" },
+            }),
+            REC_PM_A,
+            TEAM_MAIN,
+          ],
+        );
+        await setup.query("commit");
+      } catch (err) {
+        await setup.query("rollback").catch(() => {});
+        throw err;
+      }
+      await setup.query(
+        `insert into public.direct_entry_restricted_reasons (reason_id, actor_user_id, reason_text)
+         values ($1::uuid, $2::uuid, 'Seed R2 legacy status')`,
+        [reasonId, ADMIN.app],
+      );
+      await setup.query(
+        `insert into public.direct_entry_employment_status_events (
+           entry_id, status, effective_date, version, actor_user_id, reason_id
+         ) values ($1::uuid, 'ON', $2::date, 1, $3::uuid, $4::uuid)`,
+        [entryId, firstWorkDate, ADMIN.app, reasonId],
+      );
+      return { entryId, empCode };
+    }
+
+    async function seedActiveWorkerAccount(cccd, displayName) {
+      const authId = nextUuid();
+      const appUserId = nextUuid();
+      const workerAccountId = nextUuid();
+      const loginCode = `nld_${sha256(`r2_${cccd}_${seq++}`).slice(0, 32)}`;
+      await setup.query("insert into auth.users (id, email) values ($1::uuid, $2)", [
+        authId,
+        `${loginCode}@worker.hrpartner.local`,
+      ]);
+      await setup.query(
+        `insert into public.direct_entry_app_users (app_user_id, auth_subject, display_name, enabled, authz_managed, version)
+         values ($1::uuid, $2::uuid, $3, true, true, 1)`,
+        [appUserId, authId, displayName],
+      );
+      await setup.query(
+        `insert into public.worker_accounts (
+           worker_account_id, cccd_normalized, cccd_last4, internal_login_code,
+           app_user_id, display_name, account_state, activated_at
+         ) values ($1::uuid, $2, $3, $4, $5::uuid, $6, 'ACTIVE', now())`,
+        [workerAccountId, cccd, cccd.slice(-4), loginCode, appUserId, displayName],
+      );
+      return { workerAccountId, appUserId, authId };
+    }
+
+    const reconcileCasts = [
+      "uuid", "uuid", "uuid[]", "text", "uuid", "text", "date", "text", "text", "text", "date", "text", "text",
+    ];
+
+    // --- Bug #1: Fail-closed scope & CCCD verification (3-valued NULL & mismatched CCCD rejected) ---
+    const b1Cccd = nextCccd();
+    const b1OtherCccd = nextCccd();
+    const b1InScope = await seedLegacyEntry({ cccd: b1Cccd, projectId: PRJ_A, firstWorkDate: YESTERDAY_VN, displayName: "Bug1 Trong Phieu" });
+    const b1OutNullCccd = await seedLegacyEntry({ cccd: null, projectId: PRJ_B, firstWorkDate: TODAY_VN, displayName: "Bug1 Ngoai Phieu Null CCCD" });
+    const b1OutDiffCccd = await seedLegacyEntry({ cccd: b1OtherCccd, projectId: PRJ_C, firstWorkDate: TODAY_VN, displayName: "Bug1 Ngoai Phieu Khac CCCD" });
+    const b1OutSameCccd = await seedLegacyEntry({ cccd: b1Cccd, projectId: PRJ_B, firstWorkDate: PREV_MONTH_HIST_DATE, displayName: "Bug1 Ngoai Phieu Cung CCCD" });
+    const { rows: [b1Hold] } = await setup.query(
+      `insert into public.worker_identity_review_holds (
+         national_id_normalized, hold_status, hold_reason, source_entry_ids
+       ) values ($1, 'OPEN', 'LEGACY_IDENTITY_CONFLICT', array[$2::uuid])
+       returning hold_id::text`,
+      [b1Cccd, b1InScope.entryId],
+    );
+
+    for (const badEntry of [b1OutNullCccd, b1OutDiffCccd, b1OutSameCccd]) {
+      await expectRpcError(
+        "worker_identity_reconcile_legacy_hold",
+        [
+          ADMIN.app, b1Hold.hold_id, [b1InScope.entryId, badEntry.entryId], "CREATE_NEW", null,
+          "Bug1 Canonical", "1993-04-12", "MALE", null, null, null, null, "Attempt out-of-scope entry",
+        ],
+        reconcileCasts,
+        "22023",
+        /REVIEW_HOLD_RESOLUTION_INVALID/,
+      );
+    }
+
+    // Verify 0 profile/link mutations & hold stays OPEN
+    const { rows: [b1ProfCnt] } = await setup.query(
+      "select count(*)::int as cnt from public.worker_profiles where national_id_normalized = $1",
+      [b1Cccd],
+    );
+    assert.equal(b1ProfCnt.cnt, 0, "Bug #1 rejection must create 0 worker_profiles");
+    for (const e of [b1InScope, b1OutNullCccd, b1OutDiffCccd, b1OutSameCccd]) {
+      assert.equal((await readEntryState(e.entryId)).worker_id, null, "Bug #1 rejection must mutate 0 entry worker_ids");
+    }
+    const { rows: [b1HoldRow] } = await setup.query(
+      "select hold_status from public.worker_identity_review_holds where hold_id = $1::uuid",
+      [b1Hold.hold_id],
+    );
+    assert.equal(b1HoldRow.hold_status, "OPEN", "Bug #1 hold must remain OPEN");
+
+    // Clean up Bug #1 hold via valid reconcile of in-scope entry only
+    const b1Clean = await serviceRpc(
+      "worker_identity_reconcile_legacy_hold",
+      [
+        ADMIN.app, b1Hold.hold_id, [b1InScope.entryId], "CREATE_NEW", null,
+        "Bug1 Canonical", "1993-04-12", "MALE", null, null, null, null, "Valid in-scope reconcile",
+      ],
+      reconcileCasts,
+    );
+    assert.equal(b1Clean.hold_status, "RESOLVED");
+    assert.equal(b1Clean.remaining_count, 0);
+
+    // --- Bug #2: Partial reconcile keeps hold OPEN + existing_canonical_worker_code + direct close PT409 ---
+    const b2Cccd = nextCccd();
+    const b2E1 = await seedLegacyEntry({ cccd: b2Cccd, projectId: PRJ_A, firstWorkDate: PREV_MONTH_HIST_DATE, displayName: "Bug2 Dot 1" });
+    const b2E2 = await seedLegacyEntry({ cccd: b2Cccd, projectId: PRJ_B, firstWorkDate: TODAY_VN, displayName: "Bug2 Dot 2" });
+    const { rows: [b2Hold] } = await setup.query(
+      `insert into public.worker_identity_review_holds (
+         national_id_normalized, hold_status, hold_reason, source_entry_ids, created_at
+       ) values ($1, 'OPEN', 'LEGACY_IDENTITY_CONFLICT', array[$2::uuid, $3::uuid], now() + interval '10 seconds')
+       returning hold_id::text`,
+      [b2Cccd, b2E1.entryId, b2E2.entryId],
+    );
+
+    // Reconcile ONLY [E1] -> E1 gets NLD-, hold stays OPEN with remaining_entry_ids = [E2]
+    const b2Part1 = await serviceRpc(
+      "worker_identity_reconcile_legacy_hold",
+      [
+        ADMIN.app, b2Hold.hold_id, [b2E1.entryId], "CREATE_NEW", null,
+        "Nguyễn Văn Phần 1", "1994-05-10", "MALE", "0915111222", "Hà Nội", null, null, "Xác minh đợt 1 trước",
+      ],
+      reconcileCasts,
+    );
+    assert.equal(b2Part1.ok, true);
+    assert.equal(b2Part1.hold_status, "OPEN");
+    assert.match(b2Part1.worker_code, /^NLD-\d{7,}$/);
+    assert.equal(b2Part1.created_profile, true);
+    assert.equal(b2Part1.attached_count, 1);
+    assert.deepEqual(b2Part1.attached_entry_ids, [b2E1.entryId]);
+    assert.deepEqual(b2Part1.remaining_entry_ids, [b2E2.entryId]);
+    assert.equal(b2Part1.remaining_count, 1);
+    assert.equal(b2Part1.account_links_created_count, 0);
+    assert.equal(b2Part1.resolved_at, null);
+    assert.equal(b2Part1.resolved_by_user_id, null);
+    assert.match(b2Part1.resolution_note, /^\[RECONCILE_PARTIAL\]/);
+    assert.equal((await readEntryState(b2E1.entryId)).worker_id, b2Part1.worker_id);
+    assert.equal((await readEntryState(b2E2.entryId)).worker_id, null);
+
+    // list_review_holds_paged returns existing_canonical_worker_id & existing_canonical_worker_code === NLD-...
+    const b2Listed = await serviceRpc(
+      "worker_identity_list_review_holds_paged",
+      [ADMIN.app, "OPEN", 50, 0],
+      ["uuid", "text", "integer", "integer"],
+    );
+    const b2Item = b2Listed.items.find((x) => x.hold_id === b2Hold.hold_id);
+    assert.ok(b2Item, "Partially reconciled hold must remain in OPEN review holds list");
+    assert.equal(b2Item.hold_status, "OPEN");
+    assert.deepEqual(b2Item.source_entry_ids, [b2E2.entryId]);
+    assert.equal(b2Item.existing_canonical_worker_id, b2Part1.worker_id);
+    assert.equal(b2Item.existing_canonical_worker_code, b2Part1.worker_code);
+
+    // KEPT_PENDING still works cleanly on partially reconciled hold
+    const b2Kept = await serviceRpc(
+      "worker_identity_resolve_review_hold",
+      [ADMIN.app, b2Hold.hold_id, "KEPT_PENDING", "Chờ xác minh đợt 2", false],
+      ["uuid", "uuid", "text", "text", "boolean"],
+    );
+    assert.equal(b2Kept.hold_status, "OPEN");
+
+    // Direct RESOLVED and DISMISSED MUST reject with PT409 REVIEW_HOLD_LEGACY_UNRESOLVED while E2 remains unlinked
+    for (const directRes of ["RESOLVED", "DISMISSED"]) {
+      await expectRpcError(
+        "worker_identity_resolve_review_hold",
+        [ADMIN.app, b2Hold.hold_id, directRes, `Attempt direct ${directRes}`, false],
+        ["uuid", "uuid", "text", "text", "boolean"],
+        "PT409",
+        /REVIEW_HOLD_LEGACY_UNRESOLVED/,
+      );
+    }
+
+    // Reconcile [E2] via USE_EXISTING -> hold becomes RESOLVED, remaining_count === 0
+    const b2Part2 = await serviceRpc(
+      "worker_identity_reconcile_legacy_hold",
+      [
+        ADMIN.app, b2Hold.hold_id, [b2E2.entryId], "USE_EXISTING", b2Part1.worker_id,
+        null, null, null, null, null, null, null, "Xác minh nốt đợt 2",
+      ],
+      reconcileCasts,
+    );
+    assert.equal(b2Part2.ok, true);
+    assert.equal(b2Part2.hold_status, "RESOLVED");
+    assert.equal(b2Part2.worker_id, b2Part1.worker_id);
+    assert.equal(b2Part2.worker_code, b2Part1.worker_code);
+    assert.equal(b2Part2.created_profile, false);
+    assert.equal(b2Part2.attached_count, 1);
+    assert.deepEqual(b2Part2.remaining_entry_ids, []);
+    assert.equal(b2Part2.remaining_count, 0);
+    assert.equal((await readEntryState(b2E2.entryId)).worker_id, b2Part1.worker_id);
+
+    // --- Bug #3a: Full reconcile auto-links unlinked E1 AFTER hold becomes RESOLVED while preserving REVOKED E2 ---
+    const b3aCccd = nextCccd();
+    const b3aAcc = await seedActiveWorkerAccount(b3aCccd, "Tài Khoản Bug3A");
+    const b3aE1 = await seedLegacyEntry({ cccd: b3aCccd, projectId: PRJ_A, firstWorkDate: PREV_MONTH_HIST_DATE, displayName: "Bug3A Dot 1" });
+    const b3aE2 = await seedLegacyEntry({ cccd: b3aCccd, projectId: PRJ_B, firstWorkDate: TODAY_VN, displayName: "Bug3A Dot 2" });
+    await setup.query(
+      `insert into public.worker_account_entry_links (
+         worker_account_id, entry_id, link_state, verified_cccd_snapshot, verified_entry_version,
+         verified_at, verified_by_app_user_id, revoked_at, revoked_by_app_user_id, revocation_reason
+       ) values ($1::uuid, $2::uuid, 'REVOKED', $3, 1, now() - interval '1 day', $4::uuid, now(), $4::uuid, 'Thu hồi trước khi gộp')`,
+      [b3aAcc.workerAccountId, b3aE2.entryId, b3aCccd, ADMIN.app],
+    );
+    const { rows: [b3aHold] } = await setup.query(
+      `insert into public.worker_identity_review_holds (
+         national_id_normalized, hold_status, hold_reason, source_entry_ids
+       ) values ($1, 'OPEN', 'LEGACY_IDENTITY_CONFLICT', array[$2::uuid, $3::uuid])
+       returning hold_id::text`,
+      [b3aCccd, b3aE1.entryId, b3aE2.entryId],
+    );
+
+    const b3aRes = await serviceRpc(
+      "worker_identity_reconcile_legacy_hold",
+      [
+        ADMIN.app, b3aHold.hold_id, [b3aE1.entryId, b3aE2.entryId], "CREATE_NEW", null,
+        "Tài Khoản Bug3A", "1995-02-02", "MALE", null, null, null, null, "Gộp cả 2 đợt với 1 REVOKED",
+      ],
+      reconcileCasts,
+    );
+    assert.equal(b3aRes.hold_status, "RESOLVED");
+    assert.equal(b3aRes.remaining_count, 0);
+    assert.equal(b3aRes.account_links_created_count, 1, "Only unlinked E1 gets auto-linked; REVOKED E2 must NOT revive");
+
+    const { rows: b3aLinksE1 } = await setup.query(
+      "select worker_account_id::text, link_state from public.worker_account_entry_links where entry_id = $1::uuid",
+      [b3aE1.entryId],
+    );
+    assert.equal(b3aLinksE1.length, 1);
+    assert.equal(b3aLinksE1[0].worker_account_id, b3aAcc.workerAccountId);
+    assert.equal(b3aLinksE1[0].link_state, "VERIFIED");
+
+    const { rows: b3aLinksE2 } = await setup.query(
+      "select link_state, revoked_at from public.worker_account_entry_links where entry_id = $1::uuid",
+      [b3aE2.entryId],
+    );
+    assert.equal(b3aLinksE2.length, 1, "REVOKED E2 must NOT get a duplicate VERIFIED link");
+    assert.equal(b3aLinksE2[0].link_state, "REVOKED");
+    assert.ok(b3aLinksE2[0].revoked_at);
+
+    // --- Bug #3b: Partial [E1] creates 0 links while OPEN, then [E2] via USE_EXISTING creates VERIFIED links for BOTH E1 & E2 ---
+    const b3bCccd = nextCccd();
+    const b3bAcc = await seedActiveWorkerAccount(b3bCccd, "Tài Khoản Bug3B");
+    const b3bE1 = await seedLegacyEntry({ cccd: b3bCccd, projectId: PRJ_A, firstWorkDate: PREV_MONTH_HIST_DATE, displayName: "Bug3B Dot 1" });
+    const b3bE2 = await seedLegacyEntry({ cccd: b3bCccd, projectId: PRJ_B, firstWorkDate: TODAY_VN, displayName: "Bug3B Dot 2" });
+    const { rows: [b3bHold] } = await setup.query(
+      `insert into public.worker_identity_review_holds (
+         national_id_normalized, hold_status, hold_reason, source_entry_ids
+       ) values ($1, 'OPEN', 'LEGACY_IDENTITY_CONFLICT', array[$2::uuid, $3::uuid])
+       returning hold_id::text`,
+      [b3bCccd, b3bE1.entryId, b3bE2.entryId],
+    );
+
+    const b3bPart1 = await serviceRpc(
+      "worker_identity_reconcile_legacy_hold",
+      [
+        ADMIN.app, b3bHold.hold_id, [b3bE1.entryId], "CREATE_NEW", null,
+        "Tài Khoản Bug3B", "1996-06-06", "FEMALE", null, null, null, null, "Partial 1",
+      ],
+      reconcileCasts,
+    );
+    assert.equal(b3bPart1.hold_status, "OPEN");
+    assert.equal(b3bPart1.remaining_count, 1);
+    assert.equal(b3bPart1.account_links_created_count, 0);
+    const { rows: b3bLinksMid } = await setup.query(
+      "select link_state from public.worker_account_entry_links where entry_id = any($1::uuid[])",
+      [[b3bE1.entryId, b3bE2.entryId]],
+    );
+    assert.equal(b3bLinksMid.length, 0, "0 account links while legacy hold remains OPEN");
+
+    const b3bPart2 = await serviceRpc(
+      "worker_identity_reconcile_legacy_hold",
+      [
+        ADMIN.app, b3bHold.hold_id, [b3bE2.entryId], "USE_EXISTING", b3bPart1.worker_id,
+        null, null, null, null, null, null, null, "Partial 2 completes",
+      ],
+      reconcileCasts,
+    );
+    assert.equal(b3bPart2.hold_status, "RESOLVED");
+    assert.equal(b3bPart2.remaining_count, 0);
+    assert.equal(b3bPart2.account_links_created_count, 2, "Completing partial reconcile must auto-link BOTH E1 and E2");
+    const { rows: b3bLinksEnd } = await setup.query(
+      `select entry_id::text, worker_account_id::text, link_state
+         from public.worker_account_entry_links
+        where entry_id = any($1::uuid[])
+        order by entry_id asc`,
+      [[b3bE1.entryId, b3bE2.entryId]],
+    );
+    assert.equal(b3bLinksEnd.length, 2);
+    for (const row of b3bLinksEnd) {
+      assert.equal(row.worker_account_id, b3bAcc.workerAccountId);
+      assert.equal(row.link_state, "VERIFIED");
+    }
+
+    // --- Bug #3c: Partial [E1] -> remaining [E2] voided -> direct RESOLVED/DISMISSED also auto-links E1 ---
+    const b3cCccd = nextCccd();
+    const b3cAcc = await seedActiveWorkerAccount(b3cCccd, "Tài Khoản Bug3C Voided");
+    const b3cE1 = await seedLegacyEntry({ cccd: b3cCccd, projectId: PRJ_A, firstWorkDate: PREV_MONTH_HIST_DATE, displayName: "Bug3C Dot 1" });
+    const b3cE2 = await seedLegacyEntry({ cccd: b3cCccd, projectId: PRJ_B, firstWorkDate: TODAY_VN, displayName: "Bug3C Dot 2 Void" });
+    const { rows: [b3cHold] } = await setup.query(
+      `insert into public.worker_identity_review_holds (
+         national_id_normalized, hold_status, hold_reason, source_entry_ids
+       ) values ($1, 'OPEN', 'LEGACY_IDENTITY_CONFLICT', array[$2::uuid, $3::uuid])
+       returning hold_id::text`,
+      [b3cCccd, b3cE1.entryId, b3cE2.entryId],
+    );
+
+    const b3cPart1 = await serviceRpc(
+      "worker_identity_reconcile_legacy_hold",
+      [
+        ADMIN.app, b3cHold.hold_id, [b3cE1.entryId], "CREATE_NEW", null,
+        "Tài Khoản Bug3C", "1997-07-07", "MALE", null, null, null, null, "Partial before void",
+      ],
+      reconcileCasts,
+    );
+    assert.equal(b3cPart1.hold_status, "OPEN");
+    assert.equal(b3cPart1.account_links_created_count, 0);
+
+    // Void remaining E2 (bypass edit-history version guard directly as test fixture), then close hold via RESOLVED
+    await setup.query(
+      "update public.direct_entries set voided_at = now(), voided_by_user_id = $2::uuid, version = version + 1 where entry_id = $1::uuid",
+      [b3cE2.entryId, ADMIN.app],
+    );
+    const b3cClosed = await serviceRpc(
+      "worker_identity_resolve_review_hold",
+      [ADMIN.app, b3cHold.hold_id, "RESOLVED", "Đợt 2 đã huỷ, đóng phiếu", false],
+      ["uuid", "uuid", "text", "text", "boolean"],
+    );
+    assert.equal(b3cClosed.hold_status, "RESOLVED");
+    const { rows: b3cLinks } = await setup.query(
+      "select worker_account_id::text, link_state from public.worker_account_entry_links where entry_id = $1::uuid",
+      [b3cE1.entryId],
+    );
+    assert.equal(b3cLinks.length, 1, "Closing partially-reconciled hold after voiding remaining E2 must auto-link E1");
+    assert.equal(b3cLinks[0].worker_account_id, b3cAcc.workerAccountId);
+    assert.equal(b3cLinks[0].link_state, "VERIFIED");
+  });
 });

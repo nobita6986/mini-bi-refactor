@@ -20,6 +20,7 @@ import { Alert } from "@/components/ui/alert";
 import { StatusBadge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardHeader } from "@/components/ui/card";
+import { VnDateField } from "@/components/ui/vn-date-field";
 import {
   DATA_TABLE_CLASS,
   DATA_TABLE_HEAD_CLASS,
@@ -1825,11 +1826,10 @@ export function AttendanceReportManager({
               >
                 Từ ngày (giờ nghiệp vụ)
               </label>
-              <input
+              <VnDateField
                 id="attendance-from-date"
-                type="date"
                 value={fromInput}
-                onChange={(event) => setFromInput(event.target.value)}
+                onChange={(iso) => setFromInput(iso)}
                 className={INPUT_CLASS}
               />
             </div>
@@ -1840,11 +1840,10 @@ export function AttendanceReportManager({
               >
                 Đến ngày (giờ nghiệp vụ)
               </label>
-              <input
+              <VnDateField
                 id="attendance-to-date"
-                type="date"
                 value={toInput}
-                onChange={(event) => setToInput(event.target.value)}
+                onChange={(iso) => setToInput(iso)}
                 className={INPUT_CLASS}
               />
             </div>

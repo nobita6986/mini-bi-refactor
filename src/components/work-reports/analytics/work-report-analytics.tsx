@@ -14,6 +14,7 @@ import { CursorLoadMore } from "@/components/ui/cursor-load-more";
 import { FilterToolbar } from "@/components/ui/filter-toolbar";
 import { useNotify } from "@/components/ui/notify-provider";
 import { StatusBanner } from "@/components/ui/status-banner";
+import { VnDateField } from "@/components/ui/vn-date-field";
 import {
   ReportReadonlyContent,
   ReportReviewHistory,
@@ -485,22 +486,20 @@ export function WorkReportAnalytics({ canViewSubmissions = true }: { canViewSubm
 
             <label className="space-y-1 text-xs font-medium">
               Từ ngày
-              <input
+              <VnDateField
                 className={inputClass}
-                type="date"
                 value={draft.from}
-                onChange={(event) => setDraft({ ...draft, from: event.target.value })}
+                onChange={(iso) => setDraft({ ...draft, from: iso })}
                 aria-label="Từ ngày"
               />
             </label>
 
             <label className="space-y-1 text-xs font-medium">
               Đến ngày
-              <input
+              <VnDateField
                 className={inputClass}
-                type="date"
                 value={draft.to}
-                onChange={(event) => setDraft({ ...draft, to: event.target.value })}
+                onChange={(iso) => setDraft({ ...draft, to: iso })}
                 aria-label="Đến ngày"
               />
             </label>

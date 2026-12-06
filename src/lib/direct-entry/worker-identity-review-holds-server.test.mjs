@@ -755,3 +755,187 @@ test("postResolveWorkerReviewHold supports RECONCILE_MERGE validation, RPC routi
     assert.deepEqual(await errRes.json(), { ok: false, code: expectedCode }, expectedCode);
   }
 });
+
+test("review-holds server projects existing_canonical_worker_*, partial/full RECONCILE_MERGE fields, and maps 409 REVIEW_HOLD_LEGACY_UNRESOLVED", async () => {
+  const makeReq = (body) =>
+    new Request(`https://bi.example/api/direct-entry/worker-profiles/review-holds/${HOLD_ID}/resolve`, {
+      method: "POST",
+      headers: {
+        origin: "https://bi.example",
+        host: "bi.example",
+        "content-type": "application/json",
+      },
+      body: JSON.stringify(body),
+    });
+
+  // 1. GET /review-holds projects optional existing_canonical_worker_id / existing_canonical_worker_code
+  const holdWithExistingCanonical = makeHoldItem({
+    hold_reason: "LEGACY_IDENTITY_CONFLICT",
+    existing_canonical_worker_id: WORKER_ID,
+    existing_canonical_worker_code: "NLD-0000123",
+  });
+  const listRes = await getWorkerReviewHolds(
+    new Request("https://bi.example/api/direct-entry/worker-profiles/review-holds"),
+    "true",
+    {
+      resolveSession: okSession(),
+      rpc: async () => ({
+        data: {
+          ok: true,
+          total_count: 1,
+          limit: 50,
+          offset: 0,
+          items: [holdWithExistingCanonical],
+        },
+        error: null,
+      }),
+    },
+  );
+  assert.equal(listRes.status, 200);
+  const listBody = await listRes.json();
+  assert.equal(listBody.items[0].existing_canonical_worker_id, WORKER_ID);
+  assert.equal(listBody.items[0].existing_canonical_worker_code, "NLD-0000123");
+
+  // Fail-closed on malformed existing_canonical_worker_* values
+  for (const badOverrides of [
+    { existing_canonical_worker_id: "not-a-uuid" },
+    { existing_canonical_worker_code: "BAD-123" },
+  ]) {
+    const badRes = await getWorkerReviewHolds(
+      new Request("https://bi.example/api/direct-entry/worker-profiles/review-holds"),
+      "true",
+      {
+        resolveSession: okSession(),
+        rpc: async () => ({
+          data: {
+            ok: true,
+            total_count: 1,
+            limit: 50,
+            offset: 0,
+            items: [makeHoldItem(badOverrides)],
+          },
+          error: null,
+        }),
+      },
+    );
+    assert.equal(badRes.status, 503, JSON.stringify(badOverrides));
+  }
+
+  // 2. Partial RECONCILE_MERGE returns hold_status: "OPEN", remaining_entry_ids, remaining_count: 1, account_links_created_count: 0
+  const partialData = {
+    ok: true,
+    hold_id: HOLD_ID,
+    hold_status: "OPEN",
+    hold_reason: "LEGACY_IDENTITY_CONFLICT",
+    resolution: "RECONCILE_MERGE",
+    resolution_note: "[RECONCILE_PARTIAL] Đã gắn 1 đợt",
+    resolved_by_user_id: null,
+    resolved_at: null,
+    worker_id: WORKER_ID,
+    worker_code: "NLD-0000123",
+    created_profile: true,
+    attached_entry_ids: [SOURCE_ENTRY_ID],
+    attached_count: 1,
+    aliases_created_count: 1,
+    remaining_entry_ids: [SOURCE_ENTRY_ID_2],
+    remaining_count: 1,
+    account_links_created_count: 0,
+  };
+  const partialRes = await postResolveWorkerReviewHold(
+    makeReq({
+      resolution: "RECONCILE_MERGE",
+      entry_ids: [SOURCE_ENTRY_ID],
+      profile_mode: "CREATE_NEW",
+      display_name: "Nguyễn Văn An",
+    }),
+    HOLD_ID,
+    "true",
+    {
+      resolveSession: okSession(),
+      rpc: async () => ({ data: partialData, error: null }),
+    },
+  );
+  assert.equal(partialRes.status, 200);
+  assert.deepEqual(await partialRes.json(), partialData);
+
+  // 3. Full RECONCILE_MERGE returns hold_status: "RESOLVED", remaining_count: 0, account_links_created_count: 2
+  const fullData = {
+    ok: true,
+    hold_id: HOLD_ID,
+    hold_status: "RESOLVED",
+    hold_reason: "LEGACY_IDENTITY_CONFLICT",
+    resolution: "RECONCILE_MERGE",
+    resolution_note: "[RECONCILE_MERGE]",
+    resolved_by_user_id: APP_USER_ID,
+    resolved_at: "2026-12-06T03:05:00Z",
+    worker_id: WORKER_ID,
+    worker_code: "NLD-0000123",
+    created_profile: false,
+    attached_entry_ids: [SOURCE_ENTRY_ID_2],
+    attached_count: 1,
+    aliases_created_count: 1,
+    remaining_entry_ids: [],
+    remaining_count: 0,
+    account_links_created_count: 2,
+  };
+  const fullRes = await postResolveWorkerReviewHold(
+    makeReq({
+      resolution: "RECONCILE_MERGE",
+      entry_ids: [SOURCE_ENTRY_ID_2],
+      profile_mode: "USE_EXISTING",
+      existing_worker_id: WORKER_ID,
+    }),
+    HOLD_ID,
+    "true",
+    {
+      resolveSession: okSession(),
+      rpc: async () => ({ data: fullData, error: null }),
+    },
+  );
+  assert.equal(fullRes.status, 200);
+  assert.deepEqual(await fullRes.json(), fullData);
+
+  // Fail-closed on malformed partial/account-link fields in RECONCILE_MERGE result
+  for (const badMergeOverrides of [
+    { remaining_entry_ids: ["not-a-uuid"] },
+    { remaining_count: -1 },
+    { account_links_created_count: "2" },
+  ]) {
+    const badMergeRes = await postResolveWorkerReviewHold(
+      makeReq({
+        resolution: "RECONCILE_MERGE",
+        entry_ids: [SOURCE_ENTRY_ID_2],
+        profile_mode: "USE_EXISTING",
+        existing_worker_id: WORKER_ID,
+      }),
+      HOLD_ID,
+      "true",
+      {
+        resolveSession: okSession(),
+        rpc: async () => ({ data: { ...fullData, ...badMergeOverrides }, error: null }),
+      },
+    );
+    assert.equal(badMergeRes.status, 503, JSON.stringify(badMergeOverrides));
+  }
+
+  // 4. SQL PT409 REVIEW_HOLD_LEGACY_UNRESOLVED -> HTTP 409 with exact Vietnamese message
+  const legacyUnresolvedRes = await postResolveWorkerReviewHold(
+    makeReq({ resolution: "RESOLVED", confirm_target_entry: false }),
+    HOLD_ID,
+    "true",
+    {
+      resolveSession: okSession(),
+      rpc: async () => ({
+        data: null,
+        error: { code: "PT409", message: "REVIEW_HOLD_LEGACY_UNRESOLVED" },
+      }),
+    },
+  );
+  assert.equal(legacyUnresolvedRes.status, 409);
+  assert.equal(legacyUnresolvedRes.headers.get("cache-control"), "private, no-store");
+  assert.deepEqual(await legacyUnresolvedRes.json(), {
+    ok: false,
+    code: "REVIEW_HOLD_LEGACY_UNRESOLVED",
+    message: "Không thể đóng phiếu khi vẫn còn đợt làm việc chưa gắn hồ sơ gốc (NLD-).",
+  });
+});

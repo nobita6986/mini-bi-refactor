@@ -393,6 +393,10 @@ test("pure pair validation enforces valid (resolution, confirm_target_entry) pai
     reviewHoldResolveErrorMessage(409, "REVIEW_HOLD_SOURCE_CYCLE"),
     "Không thể gắn đợt nguồn này vì sẽ tạo vòng phụ thuộc giữa các đợt chuyển dự án.",
   );
+  assert.equal(
+    reviewHoldResolveErrorMessage(409, "REVIEW_HOLD_LEGACY_UNRESOLVED"),
+    "Không thể đóng phiếu khi vẫn còn đợt làm việc chưa gắn hồ sơ gốc (NLD-).",
+  );
   assert.match(reviewHoldResolveErrorMessage(409, "REVIEW_HOLD_ALREADY_RESOLVED"), /đã được xử lý/);
   assert.match(
     reviewHoldResolveErrorMessage(409, "REVIEW_HOLD_SOURCE_STILL_ACTIVE"),
@@ -1194,8 +1198,284 @@ test("WorkerReviewHoldsPanel Legacy Merge workflow: episode details, 1-click cop
   assert.equal(posts.length, 2);
   assert.equal(posts[1].body.profile_mode, "USE_EXISTING");
   assert.equal(posts[1].body.existing_worker_id, WORKER_ID);
-  assert.match(notifications.success.at(-1).title, /NLD-0000777/);
-  assert.match(notifications.success.at(-1).title, /2 đợt làm việc/);
+  assert.equal(
+    notifications.success.at(-1).title,
+    "Đã hợp nhất vào NLD-0000777 (gắn 2 đợt, liên kết 0 tài khoản NLĐ).",
+  );
+
+  handle.unmount();
+});
+
+test("WorkerReviewHoldsPanel partial reconcile feedback, existing_canonical_worker_code 1-click pre-fill, full reconcile account links feedback, and 409 REVIEW_HOLD_LEGACY_UNRESOLVED handling", async () => {
+  const posts = [];
+  let resolvedCount = 0;
+  let holds = [
+    makeHold({
+      hold_reason: "LEGACY_IDENTITY_CONFLICT",
+      worker_id: null,
+      worker_code: null,
+      worker_display_name: null,
+      existing_canonical_worker_id: null,
+      existing_canonical_worker_code: null,
+      target_entry_id: null,
+      target_employee_code: null,
+      target_project_id: null,
+      target_project_name: null,
+      target_intake_confirmation_status: null,
+      active_cross_project_on_count: 0,
+      source_entry_ids: [SOURCE_A, SOURCE_B],
+      source_entries: [
+        {
+          entry_id: SOURCE_A,
+          employee_code: "hrp-2025-000101",
+          project_id: "PRJ_A",
+          project_name: "Dự án A",
+          first_work_date: "2025-09-07",
+          latest_status: "ON",
+          voided: false,
+          display_name: "Nguyễn Văn Chuẩn",
+          date_of_birth: "1992-07-09",
+          gender: "MALE",
+          phone: "0901234567",
+          address: "123 Lê Lợi, Q1",
+          worker_id: null,
+        },
+        {
+          entry_id: SOURCE_B,
+          employee_code: "hrp-2024-000202",
+          project_id: "PRJ_B",
+          project_name: "Dự án B",
+          first_work_date: "2024-03-15",
+          latest_status: "OFF",
+          voided: false,
+          display_name: "Nguyễn Văn Cũ",
+          date_of_birth: "1992-07-09",
+          gender: "MALE",
+          phone: "0909999999",
+          address: "Hà Nội",
+          worker_id: null,
+        },
+      ],
+    }),
+  ];
+
+  let step = 0;
+  globalThis.fetch = async (url, init) => {
+    const method = init?.method ?? "GET";
+    if (method === "GET") {
+      return Response.json(
+        { ok: true, total_count: holds.length, limit: 50, offset: 0, items: holds },
+        { status: 200 },
+      );
+    }
+    const body = JSON.parse(String(init.body));
+    posts.push({ url: String(url), body });
+    step += 1;
+    if (step === 1) {
+      // Partial reconcile: only SOURCE_A attached, SOURCE_B stays OPEN with existing_canonical_worker_*
+      holds = [
+        {
+          ...holds[0],
+          worker_id: WORKER_ID,
+          worker_code: "NLD-0000123",
+          worker_display_name: "Nguyễn Văn Chuẩn",
+          existing_canonical_worker_id: WORKER_ID,
+          existing_canonical_worker_code: "NLD-0000123",
+          source_entry_ids: [SOURCE_B],
+          source_entries: [holds[0].source_entries[1]],
+          resolution_note: "[RECONCILE_PARTIAL]",
+        },
+      ];
+      return Response.json(
+        {
+          ok: true,
+          hold_id: HOLD_ID,
+          hold_status: "OPEN",
+          hold_reason: "LEGACY_IDENTITY_CONFLICT",
+          resolution: "RECONCILE_MERGE",
+          resolution_note: "[RECONCILE_PARTIAL]",
+          resolved_by_user_id: null,
+          resolved_at: null,
+          worker_id: WORKER_ID,
+          worker_code: "NLD-0000123",
+          created_profile: true,
+          attached_entry_ids: [SOURCE_A],
+          attached_count: 1,
+          aliases_created_count: 1,
+          remaining_entry_ids: [SOURCE_B],
+          remaining_count: 1,
+          account_links_created_count: 0,
+        },
+        { status: 200 },
+      );
+    }
+    // Step 2: Full reconcile of remaining SOURCE_B into existing NLD-0000123
+    holds = [];
+    return Response.json(
+      {
+        ok: true,
+        hold_id: HOLD_ID,
+        hold_status: "RESOLVED",
+        hold_reason: "LEGACY_IDENTITY_CONFLICT",
+        resolution: "RECONCILE_MERGE",
+        resolution_note: "[RECONCILE_MERGE]",
+        resolved_by_user_id: null,
+        resolved_at: "2026-12-06T04:00:00.000Z",
+        worker_id: WORKER_ID,
+        worker_code: "NLD-0000123",
+        created_profile: false,
+        attached_entry_ids: [SOURCE_B],
+        attached_count: 1,
+        aliases_created_count: 1,
+        remaining_entry_ids: [],
+        remaining_count: 0,
+        account_links_created_count: 2,
+      },
+      { status: 200 },
+    );
+  };
+
+  const handle = mount(WorkerReviewHoldsPanel, {
+    defaultExpanded: true,
+    onResolved: () => {
+      resolvedCount += 1;
+    },
+  });
+  await handle.flush();
+
+  // Open dialog and uncheck SOURCE_B -> partial reconcile of SOURCE_A only
+  collectNodes(handle.tree)
+    .find((n) => n.props["data-testid"] === `worker-review-hold-resolve-btn-${HOLD_ID}`)
+    .props.onClick({ currentTarget: null });
+  await handle.flush();
+
+  // Direct close (RESOLVED/DISMISSED) is absent while unlinked episodes remain
+  const resSelect = collectNodes(handle.tree).find(
+    (n) => n.props["data-testid"] === "worker-review-hold-resolution-select",
+  );
+  assert.deepEqual(
+    collectNodes(resSelect)
+      .filter((n) => n.type === "option")
+      .map((o) => o.props.value),
+    ["RECONCILE_MERGE", "KEPT_PENDING"],
+  );
+
+  collectNodes(handle.tree)
+    .find((n) => n.props["data-testid"] === `worker-review-hold-merge-entry-${SOURCE_B}`)
+    .props.onChange({ target: { checked: false } });
+  await handle.flush();
+
+  collectNodes(handle.tree)
+    .find((n) => n.props["data-testid"] === `worker-review-hold-copy-entry-${SOURCE_A}`)
+    .props.onClick();
+  await handle.flush();
+
+  collectNodes(handle.tree)
+    .find((n) => n.type === "form")
+    .props.onSubmit({ preventDefault() {} });
+  await handle.flush();
+
+  // Partial reconcile feedback & hold remains OPEN with "Đã có hồ sơ gốc NLD-0000123" badge
+  assert.equal(
+    notifications.success.at(-1).title,
+    "Đã gắn 1 đợt vào NLD-0000123. Còn 1 đợt chưa xác minh vẫn giữ mở trong hàng đợi.",
+  );
+  assert.equal(resolvedCount, 0);
+  const cardBadge = collectNodes(handle.tree).find(
+    (n) => n.props.dataTestId === `worker-review-hold-existing-canonical-badge-${HOLD_ID}`,
+  );
+  assert.ok(cardBadge);
+  assert.equal(textOf(cardBadge), "Đã có hồ sơ gốc NLD-0000123");
+
+  // Re-open dialog -> pre-filled USE_EXISTING with existing_canonical_worker_id & dialog badge!
+  collectNodes(handle.tree)
+    .find((n) => n.props["data-testid"] === `worker-review-hold-resolve-btn-${HOLD_ID}`)
+    .props.onClick({ currentTarget: null });
+  await handle.flush();
+
+  const dialogBadge = collectNodes(handle.tree).find(
+    (n) => n.props.dataTestId === "worker-review-hold-dialog-existing-canonical-badge",
+  );
+  assert.ok(dialogBadge);
+  assert.equal(textOf(dialogBadge), "Đã có hồ sơ gốc NLD-0000123");
+  const useExistingRadio = collectNodes(handle.tree).find(
+    (n) => n.props["data-testid"] === "worker-review-hold-mode-use-existing",
+  );
+  assert.equal(useExistingRadio.props.checked, true);
+  const existingIdInput = collectNodes(handle.tree).find(
+    (n) => n.props["data-testid"] === "worker-review-hold-existing-worker-id",
+  );
+  assert.equal(existingIdInput.props.value, WORKER_ID);
+
+  // 1-click submit attaches remaining SOURCE_B without clobbering canonical profile fields
+  collectNodes(handle.tree)
+    .find((n) => n.type === "form")
+    .props.onSubmit({ preventDefault() {} });
+  await handle.flush();
+
+  assert.equal(posts.length, 2);
+  assert.deepEqual(posts[1].body, {
+    resolution: "RECONCILE_MERGE",
+    entry_ids: [SOURCE_B],
+    profile_mode: "USE_EXISTING",
+    existing_worker_id: WORKER_ID,
+  });
+  assert.equal(
+    notifications.success.at(-1).title,
+    "Đã hợp nhất vào NLD-0000123 (gắn 1 đợt, liên kết 2 tài khoản NLĐ).",
+  );
+  assert.equal(resolvedCount, 1);
+
+  handle.unmount();
+});
+
+test("WorkerReviewHoldsPanel surfaces 409 REVIEW_HOLD_LEGACY_UNRESOLVED cleanly without closing dialog", async () => {
+  const LEGACY_UNRESOLVED_MSG =
+    "Không thể đóng phiếu khi vẫn còn đợt làm việc chưa gắn hồ sơ gốc (NLD-).";
+  const hold = makeHold({
+    hold_reason: "LEGACY_IDENTITY_CONFLICT",
+    target_entry_id: null,
+    source_entry_ids: [],
+    source_entries: [],
+  });
+  globalThis.fetch = async (_url, init) => {
+    const method = init?.method ?? "GET";
+    if (method === "GET") {
+      return Response.json(
+        { ok: true, total_count: 1, limit: 50, offset: 0, items: [hold] },
+        { status: 200 },
+      );
+    }
+    return Response.json(
+      { ok: false, code: "REVIEW_HOLD_LEGACY_UNRESOLVED", message: LEGACY_UNRESOLVED_MSG },
+      { status: 409 },
+    );
+  };
+
+  const handle = mount(WorkerReviewHoldsPanel, { defaultExpanded: true });
+  await handle.flush();
+
+  collectNodes(handle.tree)
+    .find((n) => n.props["data-testid"] === `worker-review-hold-resolve-btn-${HOLD_ID}`)
+    .props.onClick({ currentTarget: null });
+  await handle.flush();
+
+  // Select RESOLVED (only available because client received empty source_entries) and trigger server 409
+  collectNodes(handle.tree)
+    .find((n) => n.props["data-testid"] === "worker-review-hold-resolution-select")
+    .props.onChange({ target: { value: "RESOLVED" } });
+  await handle.flush();
+
+  collectNodes(handle.tree)
+    .find((n) => n.type === "form")
+    .props.onSubmit({ preventDefault() {} });
+  await handle.flush();
+
+  const errNode = collectNodes(handle.tree).find(
+    (n) => n.props["data-testid"] === "worker-review-hold-error",
+  );
+  assert.ok(errNode);
+  assert.equal(textOf(errNode), LEGACY_UNRESOLVED_MSG);
 
   handle.unmount();
 });

@@ -17,6 +17,7 @@ import { FilterToolbar } from "@/components/ui/filter-toolbar";
 import { FormDialog } from "@/components/ui/form-dialog";
 import { OffsetPager } from "@/components/ui/offset-pager";
 import { StatusBanner } from "@/components/ui/status-banner";
+import { VnDateField } from "@/components/ui/vn-date-field";
 import {
   APPLICATION_EXPORT_ROW_LIMIT,
   APPLICATION_READ_STATUSES,
@@ -549,16 +550,15 @@ export function RecruitmentPostApplicationsPanel({
             >
               Từ ngày
             </label>
-            <input
+            <VnDateField
               id="applications-filter-date-from"
               data-testid="applications-filter-date-from"
-              type="date"
               value={filters.dateFrom}
               max={filters.dateTo || undefined}
-              onChange={(event) => {
+              onChange={(iso) => {
                 setFilters((prev) => ({
                   ...prev,
-                  dateFrom: event.target.value,
+                  dateFrom: iso,
                 }));
                 setPage(1);
               }}
@@ -573,16 +573,15 @@ export function RecruitmentPostApplicationsPanel({
             >
               Đến ngày
             </label>
-            <input
+            <VnDateField
               id="applications-filter-date-to"
               data-testid="applications-filter-date-to"
-              type="date"
               value={filters.dateTo}
               min={filters.dateFrom || undefined}
-              onChange={(event) => {
+              onChange={(iso) => {
                 setFilters((prev) => ({
                   ...prev,
-                  dateTo: event.target.value,
+                  dateTo: iso,
                 }));
                 setPage(1);
               }}

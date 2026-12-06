@@ -65,6 +65,8 @@ export type ReviewHoldItem = {
   worker_id: string | null;
   worker_code: string | null;
   worker_display_name: string | null;
+  existing_canonical_worker_id?: string | null;
+  existing_canonical_worker_code?: string | null;
   target_entry_id: string | null;
   target_employee_code: string | null;
   target_project_id: string | null;
@@ -102,6 +104,16 @@ type LegacyMergeFormState = {
   address: string;
   national_id_issued_at: string;
   national_id_issued_place: string;
+};
+
+const EMPTY_LEGACY_MERGE_FORM: LegacyMergeFormState = {
+  display_name: "",
+  date_of_birth: "",
+  gender: "",
+  phone: "",
+  address: "",
+  national_id_issued_at: "",
+  national_id_issued_place: "",
 };
 
 export const REVIEW_HOLD_RESOLUTION_LABELS: Readonly<Record<ReviewHoldResolution, string>> =
@@ -149,6 +161,12 @@ export function isTransferReviewHoldReason(reason: string): boolean {
 
 export function isLegacyReviewHoldReason(reason: string): boolean {
   return LEGACY_HOLD_REASONS.has(reason);
+}
+
+function hasUnlinkedLegacySourceEntries(
+  item: Pick<ReviewHoldItem, "source_entries">,
+): boolean {
+  return item.source_entries.some((entry) => !entry.voided && !entry.worker_id);
 }
 
 function formatHoldReasonLabel(reason: string): string {
@@ -366,7 +384,11 @@ export function defaultReviewHoldResolution(
   >,
 ): { resolution: ReviewHoldResolution; confirmTargetEntry: boolean; sourceEntryId: string } {
   if (isLegacyReviewHoldReason(item.hold_reason)) {
-    return { resolution: "RECONCILE_MERGE", confirmTargetEntry: false, sourceEntryId: "" };
+    return {
+      resolution: hasUnlinkedLegacySourceEntries(item) ? "RECONCILE_MERGE" : "RESOLVED",
+      confirmTargetEntry: false,
+      sourceEntryId: "",
+    };
   }
   if (isTransferReviewHoldReason(item.hold_reason) && item.target_entry_id !== null) {
     const firstAssignable = item.source_entries.find(
@@ -391,6 +413,9 @@ export function defaultReviewHoldResolution(
       confirmTargetEntry: false,
       sourceEntryId: "",
     };
+  }
+  if (item.source_entries.some((entry) => !entry.voided && !entry.worker_id)) {
+    return { resolution: "KEPT_PENDING", confirmTargetEntry: false, sourceEntryId: "" };
   }
   return { resolution: "RESOLVED", confirmTargetEntry: false, sourceEntryId: "" };
 }
@@ -479,6 +504,22 @@ export function projectReviewHoldsListPage(payload: unknown): ReviewHoldsListPag
       worker_code: typeof raw.worker_code === "string" ? raw.worker_code : null,
       worker_display_name:
         typeof raw.worker_display_name === "string" ? raw.worker_display_name : null,
+      ...(raw.existing_canonical_worker_id !== undefined
+        ? {
+            existing_canonical_worker_id:
+              typeof raw.existing_canonical_worker_id === "string"
+                ? raw.existing_canonical_worker_id
+                : null,
+          }
+        : {}),
+      ...(raw.existing_canonical_worker_code !== undefined
+        ? {
+            existing_canonical_worker_code:
+              typeof raw.existing_canonical_worker_code === "string"
+                ? raw.existing_canonical_worker_code
+                : null,
+          }
+        : {}),
       target_entry_id: typeof raw.target_entry_id === "string" ? raw.target_entry_id : null,
       target_employee_code:
         typeof raw.target_employee_code === "string" ? raw.target_employee_code : null,
@@ -526,6 +567,9 @@ export function projectReviewHoldsListResponse(payload: unknown): ReviewHoldItem
 export function reviewHoldResolveErrorMessage(status: number, code?: string | null): string {
   if (code === "REVIEW_HOLD_SOURCE_CYCLE") {
     return "Không thể gắn đợt nguồn này vì sẽ tạo vòng phụ thuộc giữa các đợt chuyển dự án.";
+  }
+  if (code === "REVIEW_HOLD_LEGACY_UNRESOLVED") {
+    return "Không thể đóng phiếu khi vẫn còn đợt làm việc chưa gắn hồ sơ gốc (NLD-).";
   }
   if (code === "REVIEW_HOLD_SOURCE_STILL_ACTIVE") {
     return "Còn đợt nguồn đang làm — hãy chọn đợt nguồn để gửi quản lý dự án cho nghỉ trước.";
@@ -623,15 +667,7 @@ export function WorkerReviewHoldsPanel({
     null,
   );
   const [existingSearchError, setExistingSearchError] = useState<string | null>(null);
-  const [mergeForm, setMergeForm] = useState<LegacyMergeFormState>({
-    display_name: "",
-    date_of_birth: "",
-    gender: "",
-    phone: "",
-    address: "",
-    national_id_issued_at: "",
-    national_id_issued_place: "",
-  });
+  const [mergeForm, setMergeForm] = useState<LegacyMergeFormState>(EMPTY_LEGACY_MERGE_FORM);
 
   const loadHolds = useCallback(
     async (filter: ReviewHoldStatusFilter, requestedOffset: number) => {
@@ -738,14 +774,34 @@ export function WorkerReviewHoldsPanel({
       const selectableIds = item.source_entries
         .filter((entry) => !entry.voided && !entry.worker_id)
         .map((entry) => entry.entry_id);
+      const existingCanonicalId =
+        item.hold_status === "OPEN" &&
+        typeof item.existing_canonical_worker_id === "string" &&
+        UUID_RE.test(item.existing_canonical_worker_id.trim())
+          ? item.existing_canonical_worker_id.trim()
+          : "";
+      const existingCanonicalCode = item.existing_canonical_worker_code?.trim() ?? "";
       setSelectedMergeEntryIds(selectableIds);
-      setProfileMode("CREATE_NEW");
-      setExistingWorkerId("");
-      setExistingWorkerLabel(null);
+      if (existingCanonicalId) {
+        setProfileMode("USE_EXISTING");
+        setExistingWorkerId(existingCanonicalId);
+        setExistingWorkerLabel(
+          existingCanonicalCode
+            ? item.worker_display_name
+              ? `${existingCanonicalCode} · ${item.worker_display_name}`
+              : existingCanonicalCode
+            : null,
+        );
+        setMergeForm(EMPTY_LEGACY_MERGE_FORM);
+      } else {
+        setProfileMode("CREATE_NEW");
+        setExistingWorkerId("");
+        setExistingWorkerLabel(null);
+        setMergeForm(buildInitialLegacyMergeForm(item));
+      }
       setExistingSearchQuery(item.national_id ?? "");
       setExistingSearchResults(null);
       setExistingSearchError(null);
-      setMergeForm(buildInitialLegacyMergeForm(item));
     }
   }
 
@@ -858,6 +914,14 @@ export function WorkerReviewHoldsPanel({
       };
     } else {
       if (
+        (normalized.resolution === "RESOLVED" || normalized.resolution === "DISMISSED") &&
+        !isTransferHold &&
+        hasUnlinkedLegacySourceEntries(activeHold)
+      ) {
+        setSubmitError(reviewHoldResolveErrorMessage(409, "REVIEW_HOLD_LEGACY_UNRESOLVED"));
+        return;
+      }
+      if (
         normalized.resolution === "CONFIRMED_TARGET" &&
         isTransferHold &&
         !activeHold.can_confirm_target_now
@@ -924,11 +988,13 @@ export function WorkerReviewHoldsPanel({
         worker_code?: unknown;
         created_profile?: unknown;
         attached_count?: unknown;
+        remaining_count?: unknown;
+        account_links_created_count?: unknown;
       } | null;
       if (response.status !== 200 || payload?.ok !== true) {
         const code = typeof payload?.code === "string" ? payload.code : null;
         const serverMessage =
-          code === "REVIEW_HOLD_SOURCE_CYCLE" &&
+          (code === "REVIEW_HOLD_SOURCE_CYCLE" || code === "REVIEW_HOLD_LEGACY_UNRESOLVED") &&
           typeof payload?.message === "string" &&
           payload.message.trim().length > 0
             ? payload.message.trim()
@@ -952,8 +1018,19 @@ export function WorkerReviewHoldsPanel({
           typeof payload.attached_count === "number"
             ? payload.attached_count
             : selectedMergeEntryIds.length;
-        const actionVerb = payload.created_profile === false ? "Đã gắn vào" : "Đã tạo";
-        successTitle = `${actionVerb} hồ sơ gốc ${workerCode} và gắn ${attachedCount} đợt làm việc.`;
+        const remainingCount =
+          typeof payload.remaining_count === "number" && Number.isSafeInteger(payload.remaining_count)
+            ? payload.remaining_count
+            : 0;
+        const accountLinksCreatedCount =
+          typeof payload.account_links_created_count === "number" &&
+          Number.isSafeInteger(payload.account_links_created_count)
+            ? payload.account_links_created_count
+            : 0;
+        successTitle =
+          payload.hold_status === "OPEN" || remainingCount > 0
+            ? `Đã gắn ${attachedCount} đợt vào ${workerCode}. Còn ${remainingCount} đợt chưa xác minh vẫn giữ mở trong hàng đợi.`
+            : `Đã hợp nhất vào ${workerCode} (gắn ${attachedCount} đợt, liên kết ${accountLinksCreatedCount} tài khoản NLĐ).`;
         setLastSuccessMessage(successTitle);
       } else if (normalized.resolution === "ASSIGN_SOURCE") {
         successTitle =
@@ -984,6 +1061,8 @@ export function WorkerReviewHoldsPanel({
     activeHold !== null && isTransferReviewHoldReason(activeHold.hold_reason);
   const activeIsLegacyHold =
     activeHold !== null && isLegacyReviewHoldReason(activeHold.hold_reason);
+  const activeHasUnlinkedLegacyEntries =
+    activeHold !== null && hasUnlinkedLegacySourceEntries(activeHold);
   const assignableSources = activeHold
     ? activeHold.source_entries.filter((entry) => !entry.voided)
     : [];
@@ -993,7 +1072,9 @@ export function WorkerReviewHoldsPanel({
     ) ?? null;
   const availableResolutions: readonly ReviewHoldResolution[] = activeHold
     ? activeIsLegacyHold
-      ? LEGACY_RESOLUTION_ORDER
+      ? activeHasUnlinkedLegacyEntries
+        ? LEGACY_RESOLUTION_ORDER
+        : (["RESOLVED", "DISMISSED", "KEPT_PENDING"] as const)
       : activeIsTransferHold
         ? [
             ...TRANSFER_RESOLUTION_ORDER,
@@ -1004,8 +1085,10 @@ export function WorkerReviewHoldsPanel({
           ]
         : GENERAL_RESOLUTION_ORDER.filter(
             (option) =>
-              option !== "CONFIRMED_TARGET" ||
-              (activeHold.target_entry_id !== null && activeHold.can_confirm_target_now),
+              (option !== "CONFIRMED_TARGET" ||
+                (activeHold.target_entry_id !== null && activeHold.can_confirm_target_now)) &&
+              (!activeHasUnlinkedLegacyEntries ||
+                (option !== "RESOLVED" && option !== "DISMISSED")),
           )
     : [];
 
@@ -1175,6 +1258,18 @@ export function WorkerReviewHoldsPanel({
                           <StatusBadge tone={item.hold_status === "OPEN" ? "warning" : "neutral"}>
                             {formatHoldReasonLabel(item.hold_reason)}
                           </StatusBadge>
+                          {item.hold_status === "OPEN" &&
+                          isLegacy &&
+                          item.existing_canonical_worker_id ? (
+                            <StatusBadge
+                              tone="info"
+                              dataTestId={`worker-review-hold-existing-canonical-badge-${item.hold_id}`}
+                            >
+                              {item.existing_canonical_worker_code
+                                ? `Đã có hồ sơ gốc ${item.existing_canonical_worker_code}`
+                                : "Đã có hồ sơ gốc"}
+                            </StatusBadge>
+                          ) : null}
                           {item.worker_code ? (
                             <span className="inline-flex items-center rounded-md border border-border/80 bg-surface px-2 py-0.5 font-mono text-xs font-medium text-[var(--navy)]">
                               {item.worker_code}
@@ -1533,6 +1628,22 @@ export function WorkerReviewHoldsPanel({
                         <span className="text-sm font-medium text-navy">
                           2. Chế độ gắn hồ sơ gốc
                         </span>
+                        {activeHold.hold_status === "OPEN" &&
+                        activeHold.existing_canonical_worker_id ? (
+                          <div className="flex flex-wrap items-center gap-2">
+                            <StatusBadge
+                              tone="info"
+                              dataTestId="worker-review-hold-dialog-existing-canonical-badge"
+                            >
+                              {activeHold.existing_canonical_worker_code
+                                ? `Đã có hồ sơ gốc ${activeHold.existing_canonical_worker_code}`
+                                : "Đã có hồ sơ gốc"}
+                            </StatusBadge>
+                            <span className="text-xs text-muted">
+                              Đã chọn sẵn hồ sơ gốc khớp CCCD để gắn ngay các đợt còn lại.
+                            </span>
+                          </div>
+                        ) : null}
                         <div className={styles.modeToggle}>
                           <label className={styles.modeOption}>
                             <input

@@ -24,6 +24,7 @@ import {
 } from "@/components/ui/data-table";
 import { FormDialog } from "@/components/ui/form-dialog";
 import { useNotify } from "@/components/ui/notify-provider";
+import { VnDateField } from "@/components/ui/vn-date-field";
 import {
   getVietnamTodayIsoDate,
   newAttendanceHqIntentKey,
@@ -568,14 +569,14 @@ export function AttendanceExplanationWorkspace({
           <div className="flex flex-wrap items-center gap-2">
             <label className="flex items-center gap-2 text-xs font-medium text-foreground">
               <span>Ngày chấm công:</span>
-              <input
-                type="date"
+              <VnDateField
                 aria-label="Chọn ngày chấm công cần xem hoặc giải trình"
                 value={selectedDate}
                 max={getVietnamTodayIsoDate()}
-                onChange={(event) => {
-                  if (event.target.value) {
-                    setSelectedDate(event.target.value);
+                required
+                onChange={(iso) => {
+                  if (iso) {
+                    setSelectedDate(iso);
                   }
                 }}
                 className="rounded-lg border border-border bg-surface px-2.5 py-1.5 font-mono text-xs text-foreground"

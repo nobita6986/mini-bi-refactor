@@ -2,7 +2,7 @@
  * Phase 6.2 Worker Identity — Real Browser E2E Acceptance Suite
  *
  * Boots:
- *   1. Ephemeral PostgreSQL 18 cluster (`LC_COLLATE='C'`, `LC_CTYPE='C'`, all 298 migrations)
+ *   1. Ephemeral PostgreSQL 18 cluster (`LC_COLLATE='C'`, `LC_CTYPE='C'`, all 299 migrations)
  *   2. Local Supabase-compatible HTTP shim (`/auth/v1/*` + `/rest/v1/rpc/*`) over real `pg.Pool`
  *   3. Local mock HRP transfer webhook server + local self-signed HTTPS S3 mock (Attendance #75)
  *   4. Real compiled Next.js 16 production server (`next start`)
@@ -3404,7 +3404,7 @@ async function main() {
     // PART 3B: PR #87 UAT Hotfix Browser Acceptance (30/30 suite)
     // =========================================================================
 
-    await recordCase("HOTFIX-HOLD-PAGINATION-MERGE", "55 OPEN holds pagination (1-50/55 -> 51-55/55), clean VN summary (0 raw 'đang ON'), real RECONCILE_MERGE -> NLD- + aliases + 55->54", async () => {
+    await recordCase("HOTFIX-HOLD-PAGINATION-MERGE", "55 OPEN holds pagination (1-50/55 -> 51-55/55), clean VN summary, partial legacy merge keeps OPEN (0 links) -> prefilled USE_EXISTING closes RESOLVED + 2 VERIFIED account links + 55->54", async () => {
       async function seedLegacyUnlinkedEntry({
         cccd,
         projectId,
@@ -3511,6 +3511,28 @@ async function main() {
       }
 
       const MERGE_CCCD = "001555999001";
+      // Seed an ACTIVE worker_accounts row for MERGE_CCCD to verify post-resolve atomic auto-link (0 while OPEN -> 2 VERIFIED once RESOLVED)
+      const mergeAccountAuthId = nextUuid();
+      const mergeAccountAppUserId = nextUuid();
+      const mergeWorkerAccountId = nextUuid();
+      const mergeLoginCode = `nld_${sha256(`e2e_merge_${MERGE_CCCD}`).slice(0, 32)}`;
+      await pool.query("insert into auth.users (id, email) values ($1::uuid, $2)", [
+        mergeAccountAuthId,
+        `${mergeLoginCode}@worker.hrpartner.local`,
+      ]);
+      await pool.query(
+        `insert into public.direct_entry_app_users (app_user_id, auth_subject, display_name, enabled, authz_managed, version)
+         values ($1::uuid, $2::uuid, $3, true, true, 1)`,
+        [mergeAccountAppUserId, mergeAccountAuthId, "Trần Thị Hợp Nhất Cũ"],
+      );
+      await pool.query(
+        `insert into public.worker_accounts (
+           worker_account_id, cccd_normalized, cccd_last4, internal_login_code,
+           app_user_id, display_name, account_state, activated_at
+         ) values ($1::uuid, $2, $3, $4, $5::uuid, $6, 'ACTIVE', now())`,
+        [mergeWorkerAccountId, MERGE_CCCD, MERGE_CCCD.slice(-4), mergeLoginCode, mergeAccountAppUserId, "Trần Thị Hợp Nhất Cũ"],
+      );
+
       const legEp1 = await seedLegacyUnlinkedEntry({
         cccd: MERGE_CCCD,
         projectId: PRJ_A,
@@ -3572,35 +3594,95 @@ async function main() {
       assert.equal(panelText.includes("đang ON"), false, "Review holds panel must have ZERO raw 'đang ON'");
       assert.equal(panelText.includes("(ON)"), false, "Review holds panel must have ZERO raw '(ON)'");
 
-      // Open merge dialog -> copy episode 1 info -> submit real RECONCILE_MERGE
+      // Step A (Partial reconcile): open merge dialog -> uncheck episode 2 -> copy episode 1 info -> submit
+      // Must keep hold OPEN (total stays 55), show remaining count + existing canonical badge, and create 0 account links while OPEN
       await adminPage.click(`[data-testid="worker-review-hold-resolve-btn-${mergeHoldId}"]`);
       await adminPage.waitForSelector('[data-testid="worker-review-hold-legacy-merge-section"]');
+      await adminPage.click(`[data-testid="worker-review-hold-merge-entry-${legEp2.entryId}"]`);
       await adminPage.click(`[data-testid="worker-review-hold-copy-entry-${legEp1.entryId}"]`);
-      await adminPage.fill('[data-testid="worker-review-hold-note"]', "Xác minh 2 đợt cùng 1 NLĐ và hợp nhất tạo NLD-");
+      await adminPage.fill('[data-testid="worker-review-hold-note"]', "Xác minh đợt 1 trước, giữ lại đợt 2 kiểm tra thêm");
       await adminPage.click('[data-testid="worker-review-hold-submit"]');
       await adminPage.waitFor(
         () => !document.querySelector('[data-testid="worker-review-hold-resolve-dialog"]'),
         undefined,
-        { label: "legacy merge dialog closed" },
+        { label: "partial legacy merge dialog closed" },
       );
 
       await adminPage.waitForSelector('[data-testid="worker-review-hold-last-success"]');
-      const mergeSuccessText = (await adminPage.textContent('[data-testid="worker-review-hold-last-success"]')).trim();
-      const nldMatch = mergeSuccessText.match(/NLD-\d+/);
-      assert.ok(nldMatch, `Expected created NLD- code in success banner, got: ${mergeSuccessText}`);
+      const partialSuccessText = (await adminPage.textContent('[data-testid="worker-review-hold-last-success"]')).trim();
+      const nldMatch = partialSuccessText.match(/NLD-\d+/);
+      assert.ok(nldMatch, `Expected created NLD- code in partial merge banner, got: ${partialSuccessText}`);
       const mergedNldCode = nldMatch[0];
+      assert.ok(
+        partialSuccessText.includes("Còn 1 đợt chưa xác minh vẫn giữ mở"),
+        `Expected partial reconcile remaining banner, got: ${partialSuccessText}`,
+      );
 
-      // Total must decrement cleanly 55 -> 54
-      await adminPage.waitForText("54 chờ xử lý", '[data-testid="worker-review-holds-toggle"]');
-      await adminPage.waitForText("Đang hiển thị 1–50 / 54", '[data-testid="worker-review-holds-range"]');
+      // Total stays 55 and hold card remains OPEN with "Đã có hồ sơ gốc NLD-..." badge
+      await adminPage.waitForText("55 chờ xử lý", '[data-testid="worker-review-holds-toggle"]');
+      await adminPage.waitForSelector(`[data-testid="worker-review-hold-item-${mergeHoldId}"]`);
+      await adminPage.waitForText(
+        `Đã có hồ sơ gốc ${mergedNldCode}`,
+        `[data-testid="worker-review-hold-existing-canonical-badge-${mergeHoldId}"]`,
+      );
 
-      // Verify PG18 canonical profile, both attached episodes, and both LEGACY_ENTRY_CODE hrp- aliases
+      // Verify PG18: canonical profile created, ep1 attached, ep2 still unlinked, hold still OPEN, 0 account links while OPEN
       const { rows: [mergedProfile] } = await pool.query(
         "select worker_id::text, worker_code, national_id_normalized from public.worker_profiles where worker_code = $1",
         [mergedNldCode],
       );
       assert.ok(mergedProfile, `Canonical profile ${mergedNldCode} must exist in PG18`);
       assert.equal(mergedProfile.national_id_normalized, MERGE_CCCD);
+
+      const { rows: linksWhileOpen } = await pool.query(
+        "select link_state from public.worker_account_entry_links where entry_id = any($1::uuid[])",
+        [[legEp1.entryId, legEp2.entryId]],
+      );
+      assert.equal(linksWhileOpen.length, 0, "0 worker_account_entry_links must be created while legacy hold remains OPEN");
+
+      // Step B (Complete remaining episode via prefilled USE_EXISTING): reopen dialog -> verify prefilled mode/UUID/badge -> 1-click attach
+      await adminPage.click(`[data-testid="worker-review-hold-resolve-btn-${mergeHoldId}"]`);
+      await adminPage.waitForSelector('[data-testid="worker-review-hold-legacy-merge-section"]');
+      await adminPage.waitForText(
+        `Đã có hồ sơ gốc ${mergedNldCode}`,
+        '[data-testid="worker-review-hold-dialog-existing-canonical-badge"]',
+      );
+      const prefilledState = await adminPage.evaluate(() => ({
+        useExistingChecked: Boolean(
+          document.querySelector('[data-testid="worker-review-hold-mode-use-existing"]')?.checked,
+        ),
+        existingWorkerId:
+          document.querySelector('[data-testid="worker-review-hold-existing-worker-id"]')?.value ?? "",
+        displayNameOverride:
+          document.querySelector('[data-testid="worker-review-hold-merge-display-name"]')?.value ?? "",
+      }));
+      assert.equal(prefilledState.useExistingChecked, true, "Dialog must pre-select USE_EXISTING when canonical worker exists");
+      assert.equal(prefilledState.existingWorkerId, mergedProfile.worker_id, "Dialog must pre-fill existing_worker_id");
+      assert.equal(prefilledState.displayNameOverride, "", "USE_EXISTING prefill must leave profile override fields blank");
+
+      await adminPage.fill('[data-testid="worker-review-hold-note"]', "Hoàn tất xác minh đợt 2 vào hồ sơ gốc");
+      await adminPage.click('[data-testid="worker-review-hold-submit"]');
+      await adminPage.waitFor(
+        () => !document.querySelector('[data-testid="worker-review-hold-resolve-dialog"]'),
+        undefined,
+        { label: "final legacy merge dialog closed" },
+      );
+
+      await adminPage.waitForText(
+        `Đã hợp nhất vào ${mergedNldCode} (gắn 1 đợt, liên kết 2 tài khoản NLĐ).`,
+        '[data-testid="worker-review-hold-last-success"]',
+      );
+
+      // Total must now decrement cleanly 55 -> 54
+      await adminPage.waitForText("54 chờ xử lý", '[data-testid="worker-review-holds-toggle"]');
+      await adminPage.waitForText("Đang hiển thị 1–50 / 54", '[data-testid="worker-review-holds-range"]');
+
+      // Verify PG18: hold RESOLVED, both episodes linked, both hrp- aliases recorded, and BOTH episodes auto-linked VERIFIED to worker_accounts
+      const { rows: [closedHold] } = await pool.query(
+        "select hold_status from public.worker_identity_review_holds where hold_id = $1::uuid",
+        [mergeHoldId],
+      );
+      assert.equal(closedHold?.hold_status, "RESOLVED", "Hold must be RESOLVED after remaining episode attached");
 
       const { rows: attachedEps } = await pool.query(
         "select entry_id::text, worker_id::text, employee_code from public.direct_entries where entry_id = any($1::uuid[]) order by employee_code asc",
@@ -3619,7 +3701,22 @@ async function main() {
         "Both legacy hrp- codes must be recorded as LEGACY_ENTRY_CODE aliases",
       );
 
-      return `paged 1-50/55 -> 51-55/55, summary='${summaryText}' (0 'đang ON'), merged -> ${mergedNldCode} (2 eps + 2 hrp- aliases), total 55->54`;
+      const { rows: linksAfterResolve } = await pool.query(
+        `select entry_id::text, worker_account_id::text, link_state
+           from public.worker_account_entry_links
+          where entry_id = any($1::uuid[])
+          order by entry_id asc`,
+        [[legEp1.entryId, legEp2.entryId]],
+      );
+      assert.equal(linksAfterResolve.length, 2, "Both episodes must auto-link to active worker account on hold RESOLVED");
+      assert.ok(
+        linksAfterResolve.every(
+          (r) => r.worker_account_id === mergeWorkerAccountId && r.link_state === "VERIFIED",
+        ),
+        `Expected 2 VERIFIED links to ${mergeWorkerAccountId}, got ${JSON.stringify(linksAfterResolve)}`,
+      );
+
+      return `paged 1-50/55 -> 51-55/55, summary='${summaryText}' (0 'đang ON'), partial->OPEN(0 links)->prefilled USE_EXISTING->RESOLVED(${mergedNldCode}, 2 eps, 2 hrp- aliases, 2 VERIFIED account links), total 55->54`;
     }, { pageForFailureSnap: adminPage });
 
     await recordCase("HOTFIX-UNATTACHED-BEYOND-PAGE1", "28 attached workers + 0-episode worker beyond page 1 + offboarded history; pre-pagination 'Chưa vào dự án' filter finds it", async () => {
@@ -3987,7 +4084,52 @@ async function main() {
         await mobileDetailPage.close();
       }
 
-      return `dates 07/09/2026 & 09/07/2026 UI+Excel OK (2 eps shared ${wDates.workerCode} + unlinked ${UNLINKED_CODE} blank NLD-), Desktop(${desktopGeom.docsBottom}<=${desktopGeom.footerTop})+Mobile(${mobileGeom.docsBottom}<=${mobileGeom.footerTop}) 0-overlap + Escape OK`;
+      // 4) Verify <VnDateField> (0 native input[type="date"] & d/m/yyyy -> dd/mm/yyyy) on /direct-entry/workers, /direct-entry, and /admin/worker-edit-history
+      const workersNativeDateCount = await adminPage.evaluate(
+        () => document.querySelectorAll('input[type="date"]').length,
+      );
+      assert.equal(workersNativeDateCount, 0, "/direct-entry/workers must render 0 native input[type=date]");
+      await adminPage.fill('[data-testid="worker-filter-date-from"]', "7/9/2026");
+      await sleep(50);
+      const workersNormDate = await adminPage.evaluate(() => {
+        const el = document.querySelector('[data-testid="worker-filter-date-from"]');
+        if (!el) return null;
+        el.blur();
+        return { type: el.type, placeholder: el.placeholder };
+      });
+      await sleep(50);
+      const workersDateVal = await adminPage.evaluate(
+        () => document.querySelector('[data-testid="worker-filter-date-from"]')?.value ?? "",
+      );
+      assert.equal(workersNormDate?.type, "text");
+      assert.equal(workersNormDate?.placeholder, "dd/mm/yyyy");
+      assert.equal(workersDateVal, "07/09/2026", `Workers VnDateField must zero-pad 7/9/2026 -> 07/09/2026, got: ${workersDateVal}`);
+
+      await adminPage.goto(`${nextServer.baseUrl}/direct-entry`);
+      await adminPage.waitForSelector('[data-testid="intake-cccd-input"]');
+      const intakeNativeDateCount = await adminPage.evaluate(
+        () => document.querySelectorAll('input[type="date"]').length,
+      );
+      assert.equal(intakeNativeDateCount, 0, "/direct-entry must render 0 native input[type=date]");
+
+      await adminPage.goto(`${nextServer.baseUrl}/admin/worker-edit-history`);
+      await adminPage.waitForSelector("#worker-edit-history-employee-code");
+      const editHistDateCheck = await adminPage.evaluate(() => ({
+        nativeDateCount: document.querySelectorAll('input[type="date"]').length,
+        vnDateCount: document.querySelectorAll('input[placeholder="dd/mm/yyyy"]').length,
+      }));
+      assert.equal(editHistDateCheck.nativeDateCount, 0, "/admin/worker-edit-history must render 0 native input[type=date]");
+      assert.ok(editHistDateCheck.vnDateCount >= 2, "Expected >=2 VnDateField inputs on /admin/worker-edit-history");
+      await adminPage.fill('input[placeholder="dd/mm/yyyy"]', "7/9/2026");
+      await sleep(50);
+      await adminPage.evaluate(() => document.querySelector('input[placeholder="dd/mm/yyyy"]')?.blur());
+      await sleep(50);
+      const editHistNormVal = await adminPage.evaluate(
+        () => document.querySelector('input[placeholder="dd/mm/yyyy"]')?.value ?? "",
+      );
+      assert.equal(editHistNormVal, "07/09/2026", `Edit History VnDateField must normalize 7/9/2026 -> 07/09/2026, got: ${editHistNormVal}`);
+
+      return `dates 07/09/2026 & 09/07/2026 UI+Excel+VnDateField(Workers/Intake/EditHistory 0 native date) OK (2 eps shared ${wDates.workerCode} + unlinked ${UNLINKED_CODE} blank NLD-), Desktop(${desktopGeom.docsBottom}<=${desktopGeom.footerTop})+Mobile(${mobileGeom.docsBottom}<=${mobileGeom.footerTop}) 0-overlap + Escape OK`;
     }, { pageForFailureSnap: adminPage });
 
     // =========================================================================

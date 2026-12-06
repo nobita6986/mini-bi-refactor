@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { useNotify } from "@/components/ui/notify-provider";
 import { StatusBanner } from "@/components/ui/status-banner";
+import { VnDateField } from "@/components/ui/vn-date-field";
 import { formatVnDateTime } from "@/lib/vn-date-format";
 import { validateWorkReportSubmission } from "@/lib/work-reports/schema-validator.ts";
 import type { WorkReportTemplateSchema, WorkReportField } from "@/lib/work-reports/contracts.ts";
@@ -54,8 +55,8 @@ function fieldControl(field: WorkReportField, value: unknown, setValue: (value: 
     onChange={(event) => setValue(Array.from(event.currentTarget.selectedOptions, (option) => option.value))}>
     {(field.options ?? []).filter((item) => item.active).map((item) => <option key={item.option_key} value={item.option_key}>{item.label}</option>)}
   </select>;
-  if (field.field_type === "date") return <input {...common} type="date" value={typeof value === "string" ? value : ""}
-    onChange={(event) => setValue(event.target.value || null)} />;
+  if (field.field_type === "date") return <VnDateField {...common} value={typeof value === "string" ? value : ""}
+    onChange={(iso) => setValue(iso || null)} />;
   if (field.field_type === "integer" || field.field_type === "decimal") return <input {...common} type="number"
     min={Number(field.validation.min_value)} max={Number(field.validation.max_value)}
     step={field.field_type === "integer" ? "1" : `0.${"0".repeat(Math.max(0, Number(field.validation.decimal_places) - 1))}1`}

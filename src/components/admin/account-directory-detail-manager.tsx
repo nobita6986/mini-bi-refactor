@@ -19,6 +19,7 @@ import { Card, CardHeader } from "@/components/ui/card";
 import { FormDialog } from "@/components/ui/form-dialog";
 import { useNotify } from "@/components/ui/notify-provider";
 import { PageHeader, PageShell } from "@/components/ui/page-shell";
+import { VnDateField } from "@/components/ui/vn-date-field";
 import {
   buildAccountStateRequest,
   buildLinkAccountPersonRequest,
@@ -1544,12 +1545,11 @@ export function AccountDirectoryDetailManager({
                     <label htmlFor={joinedOnId} className="block text-sm font-medium text-foreground">
                       Ngày gia nhập (tùy chọn)
                     </label>
-                    <input
+                    <VnDateField
                       id={joinedOnId}
-                      type="date"
                       value={joinedOnInput}
                       disabled={busy || conflictLocked || pendingCompleteKey !== null}
-                      onChange={(e) => setJoinedOnInput(e.target.value)}
+                      onChange={(iso) => setJoinedOnInput(iso)}
                       className="min-h-11 sm:min-h-10 w-full rounded-lg border border-border bg-surface px-3 font-mono text-sm text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-ring/30 disabled:opacity-60"
                     />
                   </div>

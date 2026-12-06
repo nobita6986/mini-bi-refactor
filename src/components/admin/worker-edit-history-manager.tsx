@@ -8,6 +8,7 @@ import { Card, CardHeader } from "@/components/ui/card";
 import { DATA_TABLE_CLASS, DATA_TABLE_HEAD_CLASS, DATA_TABLE_ROW_CLASS, DATA_TABLE_TD_CLASS, DATA_TABLE_TH_CLASS, DataTableContainer } from "@/components/ui/data-table";
 import { CatalogFilterCombobox, type CatalogFilterOption } from "@/components/ui/catalog-filter-combobox";
 import { FormDialog } from "@/components/ui/form-dialog";
+import { VnDateField } from "@/components/ui/vn-date-field";
 import { parseDirectEntryCatalogResponse } from "@/lib/direct-entry/catalog-response";
 import { hcmTodayDate } from "@/lib/direct-entry/change-request-proposal-builders";
 import {
@@ -557,10 +558,10 @@ export function WorkerEditHistoryManager() {
         <search>
           <form onSubmit={submitSearch} className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
             <label className="space-y-1 text-sm font-medium">Từ ngày
-              <input className={INPUT_CLASS} type="date" value={draft.fromDate} onChange={(event) => setDraft((current) => ({ ...current, fromDate: event.target.value }))} />
+              <VnDateField className={INPUT_CLASS} value={draft.fromDate} onChange={(iso) => setDraft((current) => ({ ...current, fromDate: iso }))} />
             </label>
             <label className="space-y-1 text-sm font-medium">Đến ngày
-              <input className={INPUT_CLASS} type="date" value={draft.toDate} onChange={(event) => setDraft((current) => ({ ...current, toDate: event.target.value }))} />
+              <VnDateField className={INPUT_CLASS} value={draft.toDate} onChange={(iso) => setDraft((current) => ({ ...current, toDate: iso }))} />
             </label>
             <CatalogFilterCombobox id="worker-edit-history-project" label="Dự án" allLabel="Tất cả dự án" placeholder={catalogState === "loading" ? "Đang tải danh mục…" : "Gõ tên dự án để tìm"} options={projectOptions} value={draft.projectId} disabled={catalogState !== "ready"} onChange={(projectId) => setDraft((current) => ({ ...current, projectId }))} />
             <CatalogFilterCombobox id="worker-edit-history-recruiter" label="Người tuyển" allLabel="Tất cả người tuyển" placeholder={catalogState === "loading" ? "Đang tải danh mục…" : "Gõ tên hoặc mã người tuyển"} options={recruiterOptions} value={draft.recruiterId} disabled={catalogState !== "ready"} onChange={(recruiterId) => setDraft((current) => ({ ...current, recruiterId }))} />

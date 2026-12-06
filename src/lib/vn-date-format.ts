@@ -5,7 +5,9 @@
  * ISO timestamps are formatted explicitly in `Asia/Ho_Chi_Minh` (GMT+7, 24-hour).
  */
 
-const ISO_DATE_ONLY_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
+const ISO_DATE_ONLY_RE = /^(\d{4})-(\d{1,2})-(\d{1,2})$/;
+const VN_DATE_ONLY_RE = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/;
+const VN_DATETIME_RE = /^(\d{1,2})\/(\d{1,2})\/(\d{4})\s+(\d{1,2}):(\d{1,2})$/;
 const ISO_TIMESTAMP_RE = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}/;
 
 const VN_DATE_FORMATTER = new Intl.DateTimeFormat("en-GB", {
@@ -25,8 +27,12 @@ const VN_DATETIME_FORMATTER = new Intl.DateTimeFormat("en-GB", {
   hourCycle: "h23",
 });
 
+function pad2(n: number): string {
+  return String(n).padStart(2, "0");
+}
+
 function isValidCalendarDateParts(year: number, month: number, day: number): boolean {
-  if (month < 1 || month > 12 || day < 1) return false;
+  if (year < 1 || month < 1 || month > 12 || day < 1) return false;
   const isLeap = (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
   const maxDay =
     month === 2
@@ -39,14 +45,58 @@ function isValidCalendarDateParts(year: number, month: number, day: number): boo
   return day <= maxDay;
 }
 
-function parseIsoDateOnly(trimmed: string): string | null {
-  const match = ISO_DATE_ONLY_RE.exec(trimmed);
+function parseCalendarDateParts(
+  trimmed: string,
+): { year: number; month: number; day: number } | null {
+  const isoMatch = ISO_DATE_ONLY_RE.exec(trimmed);
+  if (isoMatch) {
+    const year = Number(isoMatch[1]);
+    const month = Number(isoMatch[2]);
+    const day = Number(isoMatch[3]);
+    return isValidCalendarDateParts(year, month, day) ? { year, month, day } : null;
+  }
+
+  const vnMatch = VN_DATE_ONLY_RE.exec(trimmed);
+  if (vnMatch) {
+    const day = Number(vnMatch[1]);
+    const month = Number(vnMatch[2]);
+    const year = Number(vnMatch[3]);
+    return isValidCalendarDateParts(year, month, day) ? { year, month, day } : null;
+  }
+
+  return null;
+}
+
+function parseDateOnlyToVn(trimmed: string): string | null {
+  const parts = parseCalendarDateParts(trimmed);
+  if (parts === null) return null;
+  return `${pad2(parts.day)}/${pad2(parts.month)}/${String(parts.year).padStart(4, "0")}`;
+}
+
+function parseVnDateTimeOnly(trimmed: string): string | null {
+  const match = VN_DATETIME_RE.exec(trimmed);
   if (!match) return null;
-  const year = Number(match[1]);
+  const day = Number(match[1]);
   const month = Number(match[2]);
-  const day = Number(match[3]);
+  const year = Number(match[3]);
+  const hour = Number(match[4]);
+  const minute = Number(match[5]);
   if (!isValidCalendarDateParts(year, month, day)) return null;
-  return `${match[3]}/${match[2]}/${match[1]}`;
+  if (hour < 0 || hour > 23 || minute < 0 || minute > 59) return null;
+  return `${pad2(day)}/${pad2(month)}/${String(year).padStart(4, "0")} ${pad2(hour)}:${pad2(minute)}`;
+}
+
+/**
+ * Parses `D/M/YYYY`, `DD/MM/YYYY`, `YYYY-M-D`, or `YYYY-MM-DD` (validating real calendar dates)
+ * into strict ISO `YYYY-MM-DD`, or `null` when empty/invalid.
+ */
+export function parseVnDateInputToIso(raw: string): string | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (trimmed === "") return null;
+  const parts = parseCalendarDateParts(trimmed);
+  if (parts === null) return null;
+  return `${String(parts.year).padStart(4, "0")}-${pad2(parts.month)}-${pad2(parts.day)}`;
 }
 
 function extractParts(
@@ -61,9 +111,10 @@ function extractParts(
 }
 
 /**
- * Formats `YYYY-MM-DD` via pure string parsing to `DD/MM/YYYY` (zero TZ drift),
- * ISO timestamps (`YYYY-MM-DDTHH:mm...`) in `Asia/Ho_Chi_Minh` to `DD/MM/YYYY`,
- * preserves non-ISO legacy strings verbatim, and returns `fallback` for null/empty.
+ * Formats `YYYY-M-D` / `YYYY-MM-DD` and `D/M/YYYY` / `DD/MM/YYYY` via pure string parsing
+ * to strictly zero-padded `DD/MM/YYYY` (zero TZ drift), ISO timestamps (`YYYY-MM-DDTHH:mm...`)
+ * in `Asia/Ho_Chi_Minh` to `DD/MM/YYYY`, preserves invalid/legacy strings verbatim, and
+ * returns `fallback` for null/empty.
  */
 export function formatVnDate(
   value: string | null | undefined,
@@ -73,7 +124,7 @@ export function formatVnDate(
   const trimmed = value.trim();
   if (trimmed === "") return fallback;
 
-  const dateOnly = parseIsoDateOnly(trimmed);
+  const dateOnly = parseDateOnlyToVn(trimmed);
   if (dateOnly !== null) return dateOnly;
 
   if (ISO_TIMESTAMP_RE.test(trimmed)) {
@@ -88,8 +139,9 @@ export function formatVnDate(
 }
 
 /**
- * Formats ISO timestamps in `Asia/Ho_Chi_Minh` as `DD/MM/YYYY HH:mm` (24-hour, zero-padded).
- * For date-only `YYYY-MM-DD`, returns `DD/MM/YYYY`. Preserves non-ISO strings verbatim.
+ * Formats ISO timestamps in `Asia/Ho_Chi_Minh` and `D/M/YYYY H:m` / `DD/MM/YYYY HH:mm`
+ * as strictly zero-padded `DD/MM/YYYY HH:mm` (24-hour). For date-only inputs, returns
+ * `DD/MM/YYYY`. Preserves invalid/non-date strings verbatim.
  */
 export function formatVnDateTime(
   value: string | null | undefined,
@@ -99,8 +151,11 @@ export function formatVnDateTime(
   const trimmed = value.trim();
   if (trimmed === "") return fallback;
 
-  const dateOnly = parseIsoDateOnly(trimmed);
+  const dateOnly = parseDateOnlyToVn(trimmed);
   if (dateOnly !== null) return dateOnly;
+
+  const vnDateTime = parseVnDateTimeOnly(trimmed);
+  if (vnDateTime !== null) return vnDateTime;
 
   if (ISO_TIMESTAMP_RE.test(trimmed)) {
     const parsed = new Date(trimmed);

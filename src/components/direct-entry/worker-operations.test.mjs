@@ -296,11 +296,12 @@ test("W06 hotfix: modal opaque, correctly layered, scroll body only, theme token
   }
 });
 
-test("W06 hotfix: status choices use loaded baseline and a bounded native date input", () => {
+test("W06 hotfix: status choices use loaded baseline and a bounded VnDateField input", () => {
   assert.match(source, /allowedWorkStatusTargets\(baseline\?\.status \?\? null\)/);
   assert.match(source, /projectWorkerDetailsForProposal\(row\.worker_details\)/);
   assert.match(source, /expectedVersion: baseline\.version/);
-  assert.match(source, /id="worker-effective-date" type="date"/);
+  assert.match(source, /<VnDateField id="worker-effective-date"/);
+  assert.doesNotMatch(source, /type="date"/);
   assert.match(source, /min=\{baseline\?\.effectiveDate/);
   assert.match(source, /max=\{today\}/);
   assert.match(source, /setEffectiveDate\(hcmTodayDate\(\)\)/);
@@ -509,11 +510,12 @@ test("HF Worker Profile: Xem chi tiết chỉ đọc; Sửa trực tiếp đủ 
   assert.doesNotMatch(source, /\.name\b/);
 });
 
-test("HF Edit Values: Sửa trực tiếp bỏ các bộ chọn trạng thái dữ liệu, dùng ô nhập trực tiếp, type='date' và combobox ngân hàng VietQR", () => {
+test("HF Edit Values: Sửa trực tiếp bỏ các bộ chọn trạng thái dữ liệu, dùng ô nhập trực tiếp, VnDateField dd/mm/yyyy và combobox ngân hàng VietQR", () => {
   // mode === "correction" renders direct value inputs without state dropdowns
   assert.match(source, /mode === "correction" \? \(\s*field === "gender"/);
   assert.match(source, /field === "date_of_birth" \|\| field === "national_id_issued_at"/);
-  assert.match(source, /type="date"/);
+  assert.match(source, /<VnDateField id=\{"worker-" \+ field\}/);
+  assert.doesNotMatch(source, /type="date"/);
   assert.match(source, /<DirectEditBankCombobox/);
   assert.match(source, /buildDirectEditEntryFieldProposal\(/);
   assert.match(source, /buildDirectEditPaymentPatch\(/);

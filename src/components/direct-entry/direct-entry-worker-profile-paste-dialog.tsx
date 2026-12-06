@@ -59,6 +59,7 @@ import {
   type TransitionIntentKeyState,
 } from "@/lib/direct-entry/submission-lifecycle";
 import { genderUiLabel, workStatusUiLabel } from "@/lib/direct-entry/display-labels";
+import { formatVnDate } from "@/lib/vn-date-format";
 import type { WorkerProfileOptional } from "@/lib/direct-entry/worker-profile-paste";
 import type { DraftCatalog } from "@/lib/direct-entry/write-repository";
 import styles from "./direct-entry-shell.module.css";
@@ -242,6 +243,10 @@ function optionalText(value: WorkerProfileOptional<string>): string {
   return value.state === "provided" ? value.value : "—";
 }
 
+function optionalDateText(value: WorkerProfileOptional<string>): string {
+  return value.state === "provided" ? formatVnDate(value.value) : "—";
+}
+
 function issueText(entry: WorkerProfileIssue): string {
   const field = entry.field === null
     ? null
@@ -285,7 +290,7 @@ function RowDetail({ row }: { row: WorkerProfilePreviewRow }) {
         <DefinitionList entries={[
           ["Mã NLĐ", row.row.employee_code],
           ["Dự án", row.row.project_label + " · " + resolved(row.resolved.project_id, "danh mục")],
-          ["Ngày bắt đầu làm việc", row.row.first_work_date || "—"],
+          ["Ngày bắt đầu làm việc", formatVnDate(row.row.first_work_date)],
           ["Người tuyển", row.row.recruiter_label + " · " + resolved(row.resolved.recruiter_id, "danh mục")],
           ["Loại hình LĐ", row.labels.laborType || "—"],
           ["Ghi chú", optionalText(row.row.general_note)],
@@ -297,10 +302,10 @@ function RowDetail({ row }: { row: WorkerProfilePreviewRow }) {
           ["Họ và tên", row.row.display_name],
           ["Giới tính", worker.gender.state === "provided"
             ? genderUiLabel(worker.gender.value) : "—"],
-          ["DOB", optionalText(worker.date_of_birth)],
+          ["DOB", optionalDateText(worker.date_of_birth)],
           ["CMT/CCCD", worker.national_id.state === "provided"
             ? maskNationalId(worker.national_id.value) : "—"],
-          ["Ngày cấp", optionalText(worker.national_id_issued_at)],
+          ["Ngày cấp", optionalDateText(worker.national_id_issued_at)],
           ["Địa chỉ hiện tại", optionalText(worker.address)],
           ["Số điện thoại", optionalText(worker.phone)],
         ]} />
@@ -311,7 +316,7 @@ function RowDetail({ row }: { row: WorkerProfilePreviewRow }) {
         <DefinitionList entries={[
           ["Tình trạng làm việc hiện tại", employment.initial_status.state === "provided"
             ? workStatusUiLabel(employment.initial_status.value) : "—"],
-          ["Ngày nghỉ thực tế", optionalText(employment.leave_date)],
+          ["Ngày nghỉ thực tế", optionalDateText(employment.leave_date)],
           ["Ghi chú về nghỉ việc", optionalText(employment.leave_reason_text)],
         ]} />
       </section>
@@ -469,7 +474,7 @@ export function WorkerProfilePastePanel({
                   </div>
                   <p className={styles.profileMeta}>
                     {row.row.display_name || "—"} · {row.row.project_label || "—"} ·{" "}
-                    {row.row.first_work_date || "—"} · {row.row.recruiter_label || "—"}
+                    {formatVnDate(row.row.first_work_date)} · {row.row.recruiter_label || "—"}
                   </p>
                   {(row.issues.length > 0 || row.warnings.length > 0) && (
                     <ul className={styles.profileIssueList}>

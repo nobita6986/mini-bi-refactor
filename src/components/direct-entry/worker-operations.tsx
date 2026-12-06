@@ -27,6 +27,7 @@ import { StatusBadge, submissionStateBadgeProps } from "@/components/ui/badge";
 import { buttonClasses } from "@/components/ui/button";
 import { CatalogFilterCombobox, type CatalogFilterOption } from "@/components/ui/catalog-filter-combobox";
 import { CursorLoadMore } from "@/components/ui/cursor-load-more";
+import { VnDateField } from "@/components/ui/vn-date-field";
 import {
   DATA_TABLE_CLASS,
   DATA_TABLE_HEAD_CLASS,
@@ -1312,26 +1313,24 @@ export function WorkerOperations({
                 </div>
                 <div className="flex flex-col gap-1 lg:col-span-2">
                   <label htmlFor={firstWorkDateFromId} className="text-xs font-medium text-muted">Từ ngày</label>
-                  <input
+                  <VnDateField
                     id={firstWorkDateFromId}
                     data-testid="worker-filter-date-from"
-                    type="date"
                     max={(filters.firstWorkDateTo ?? "") || undefined}
                     className={inputClass}
                     value={filters.firstWorkDateFrom ?? ""}
-                    onChange={(event) => changeFilter("firstWorkDateFrom", event.target.value)}
+                    onChange={(iso) => changeFilter("firstWorkDateFrom", iso)}
                   />
                 </div>
                 <div className="flex flex-col gap-1 lg:col-span-2">
                   <label htmlFor={firstWorkDateToId} className="text-xs font-medium text-muted">Đến ngày</label>
-                  <input
+                  <VnDateField
                     id={firstWorkDateToId}
                     data-testid="worker-filter-date-to"
-                    type="date"
                     min={(filters.firstWorkDateFrom ?? "") || undefined}
                     className={inputClass}
                     value={filters.firstWorkDateTo ?? ""}
-                    onChange={(event) => changeFilter("firstWorkDateTo", event.target.value)}
+                    onChange={(iso) => changeFilter("firstWorkDateTo", iso)}
                   />
                 </div>
                 {filterCatalog ? (
@@ -2881,10 +2880,10 @@ function ProposeDrawer({
                     <label htmlFor="worker-first-work-date" className="text-sm font-medium">
                       Ngày bắt đầu làm việc
                     </label>
-                    <input id="worker-first-work-date" type="date" className={inputClass}
+                    <VnDateField id="worker-first-work-date" className={inputClass}
                       value={entryForm.first_work_date}
-                      onChange={(event) => setEntryForm({ ...entryForm,
-                        first_work_date: event.target.value })} />
+                      onChange={(iso) => setEntryForm({ ...entryForm,
+                        first_work_date: iso })} />
                   </div>
                   <div className="flex flex-col gap-1.5">
                     <label htmlFor="worker-recruiter" className="text-sm font-medium">
@@ -3010,14 +3009,14 @@ function ProposeDrawer({
                             <option value="OTHER">Khác</option>
                           </select>
                         ) : field === "date_of_birth" || field === "national_id_issued_at" ? (
-                          <input id={"worker-" + field} type="date" className={inputClass}
+                          <VnDateField id={"worker-" + field} className={inputClass}
                             aria-label={WORKER_FIELD_LABELS[field] + " người lao động"}
                             value={entryForm.workerDetails[field].text}
-                            onChange={(event) => setEntryForm({
+                            onChange={(iso) => setEntryForm({
                               ...entryForm,
                               workerDetails: {
                                 ...entryForm.workerDetails,
-                                [field]: { state: "provided", text: event.target.value },
+                                [field]: { state: "provided", text: iso },
                               },
                             })} />
                         ) : (
@@ -3231,11 +3230,11 @@ function ProposeDrawer({
                   </div>
                   {targetStatus !== "" ? <div className="flex flex-col gap-1.5">
                     <label htmlFor="worker-effective-date" className="text-sm font-medium">Ngày hiệu lực</label>
-                    <input id="worker-effective-date" type="date" className={inputClass}
+                    <VnDateField id="worker-effective-date" className={inputClass}
                       min={baseline?.effectiveDate ?? row?.first_work_date ?? undefined}
                       max={today} value={effectiveDate}
                       disabled={loading || baseline === null}
-                      onChange={(event) => setEffectiveDate(event.target.value)} />
+                      onChange={(iso) => setEffectiveDate(iso)} />
                   </div> : null}
                   {targetStatus === "OFF" ? (
                     <div className="flex flex-col gap-1.5">
@@ -4174,17 +4173,16 @@ function DirectOffboardDialog({
                   <label htmlFor={dateId} className="text-sm font-medium text-navy">
                     Ngày nghỉ việc
                   </label>
-                  <input
+                  <VnDateField
                     id={dateId}
                     data-testid="direct-offboard-leave-date"
-                    type="date"
                     className={inputClass}
                     min={row.first_work_date}
                     max={today}
                     value={leaveDate}
                     disabled={busy}
-                    onChange={(event) => {
-                      setLeaveDate(event.target.value);
+                    onChange={(iso) => {
+                      setLeaveDate(iso);
                       setErrorText(null);
                     }}
                   />

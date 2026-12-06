@@ -69,6 +69,8 @@ export type WorkerReviewHoldItem = {
   worker_id: string | null;
   worker_code: string | null;
   worker_display_name: string | null;
+  existing_canonical_worker_id?: string | null;
+  existing_canonical_worker_code?: string | null;
   target_entry_id: string | null;
   target_employee_code: string | null;
   target_project_id: string | null;
@@ -93,7 +95,7 @@ export type WorkerReviewHoldItem = {
 
 export type WorkerReviewHoldReconcileMergeResult = {
   hold_id: string;
-  hold_status: "RESOLVED";
+  hold_status: "OPEN" | "RESOLVED";
   hold_reason: string;
   resolution: "RECONCILE_MERGE";
   resolution_note: string | null;
@@ -105,6 +107,9 @@ export type WorkerReviewHoldReconcileMergeResult = {
   attached_entry_ids: string[];
   attached_count: number;
   aliases_created_count: number;
+  remaining_entry_ids?: string[];
+  remaining_count?: number;
+  account_links_created_count?: number;
 };
 
 export type WorkerReviewHoldResolveResult =
@@ -157,6 +162,8 @@ const RECONCILE_MERGE_ALLOWED_KEYS = new Set([
 const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/;
 const REVIEW_HOLD_SOURCE_CYCLE_MESSAGE =
   "Không thể gắn đợt nguồn này vì sẽ tạo vòng phụ thuộc giữa các đợt chuyển dự án.";
+const REVIEW_HOLD_LEGACY_UNRESOLVED_MESSAGE =
+  "Không thể đóng phiếu khi vẫn còn đợt làm việc chưa gắn hồ sơ gốc (NLD-).";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -351,6 +358,12 @@ function projectReviewHoldItem(raw: unknown): WorkerReviewHoldItem | null {
       raw.worker_code !== undefined &&
       (typeof raw.worker_code !== "string" || !WORKER_CODE_RE.test(raw.worker_code))) ||
     !isNullableString(raw.worker_display_name ?? null) ||
+    (raw.existing_canonical_worker_id !== undefined &&
+      !isNullableUuid(raw.existing_canonical_worker_id)) ||
+    (raw.existing_canonical_worker_code !== undefined &&
+      raw.existing_canonical_worker_code !== null &&
+      (typeof raw.existing_canonical_worker_code !== "string" ||
+        !WORKER_CODE_RE.test(raw.existing_canonical_worker_code))) ||
     !isNullableUuid(raw.target_entry_id ?? null) ||
     !isNullableString(raw.target_employee_code ?? null) ||
     !isNullableString(raw.target_project_id ?? null) ||
@@ -385,6 +398,12 @@ function projectReviewHoldItem(raw: unknown): WorkerReviewHoldItem | null {
     worker_id: (raw.worker_id ?? null) as string | null,
     worker_code: (raw.worker_code ?? null) as string | null,
     worker_display_name: (raw.worker_display_name ?? null) as string | null,
+    ...(raw.existing_canonical_worker_id !== undefined
+      ? { existing_canonical_worker_id: raw.existing_canonical_worker_id }
+      : {}),
+    ...(raw.existing_canonical_worker_code !== undefined
+      ? { existing_canonical_worker_code: raw.existing_canonical_worker_code }
+      : {}),
     target_entry_id: (raw.target_entry_id ?? null) as string | null,
     target_employee_code: (raw.target_employee_code ?? null) as string | null,
     target_project_id: (raw.target_project_id ?? null) as string | null,
@@ -418,7 +437,7 @@ function projectReconcileMergeResult(raw: unknown): WorkerReviewHoldReconcileMer
   if (Object.hasOwn(raw, "ok") && raw.ok !== true) return null;
   if (
     !isUuid(raw.hold_id) ||
-    raw.hold_status !== "RESOLVED" ||
+    (raw.hold_status !== "OPEN" && raw.hold_status !== "RESOLVED") ||
     typeof raw.hold_reason !== "string" ||
     raw.hold_reason.trim().length === 0 ||
     raw.resolution !== "RECONCILE_MERGE" ||
@@ -431,13 +450,17 @@ function projectReconcileMergeResult(raw: unknown): WorkerReviewHoldReconcileMer
     typeof raw.created_profile !== "boolean" ||
     !isUuidArray(raw.attached_entry_ids) ||
     !isNonNegativeSafeInt(raw.attached_count) ||
-    !isNonNegativeSafeInt(raw.aliases_created_count)
+    !isNonNegativeSafeInt(raw.aliases_created_count) ||
+    (raw.remaining_entry_ids !== undefined && !isUuidArray(raw.remaining_entry_ids)) ||
+    (raw.remaining_count !== undefined && !isNonNegativeSafeInt(raw.remaining_count)) ||
+    (raw.account_links_created_count !== undefined &&
+      !isNonNegativeSafeInt(raw.account_links_created_count))
   ) {
     return null;
   }
   return {
     hold_id: raw.hold_id,
-    hold_status: "RESOLVED",
+    hold_status: raw.hold_status,
     hold_reason: raw.hold_reason,
     resolution: "RECONCILE_MERGE",
     resolution_note: (raw.resolution_note ?? null) as string | null,
@@ -449,6 +472,13 @@ function projectReconcileMergeResult(raw: unknown): WorkerReviewHoldReconcileMer
     attached_entry_ids: [...raw.attached_entry_ids],
     attached_count: raw.attached_count,
     aliases_created_count: raw.aliases_created_count,
+    ...(raw.remaining_entry_ids !== undefined
+      ? { remaining_entry_ids: [...raw.remaining_entry_ids] }
+      : {}),
+    ...(raw.remaining_count !== undefined ? { remaining_count: raw.remaining_count } : {}),
+    ...(raw.account_links_created_count !== undefined
+      ? { account_links_created_count: raw.account_links_created_count }
+      : {}),
   };
 }
 
@@ -536,6 +566,13 @@ function classifyReviewHoldError(
         status: 409,
         code: "REVIEW_HOLD_SOURCE_CYCLE",
         message: REVIEW_HOLD_SOURCE_CYCLE_MESSAGE,
+      };
+    }
+    if (message === "REVIEW_HOLD_LEGACY_UNRESOLVED") {
+      return {
+        status: 409,
+        code: "REVIEW_HOLD_LEGACY_UNRESOLVED",
+        message: REVIEW_HOLD_LEGACY_UNRESOLVED_MESSAGE,
       };
     }
     if (

@@ -40,6 +40,7 @@ import {
   workerEpisodeWorkStatusLabel,
 } from "@/lib/direct-entry/display-labels";
 import { StatusBadge, type BadgeTone } from "@/components/ui/badge";
+import { VnDateField } from "@/components/ui/vn-date-field";
 import { formatVnDate, formatVnDateTime } from "@/lib/vn-date-format";
 import {
   bankAccountSummary,
@@ -769,13 +770,12 @@ function WorkerDetailBody({
 
               <div className={styles.field}>
                 <label htmlFor="root-edit-dob">Ngày sinh</label>
-                <input
+                <VnDateField
                   id="root-edit-dob"
-                  type="date"
                   value={editForm.date_of_birth}
                   disabled={editBusy}
-                  onChange={(event) =>
-                    setEditForm({ ...editForm, date_of_birth: event.target.value })
+                  onChange={(iso) =>
+                    setEditForm({ ...editForm, date_of_birth: iso })
                   }
                 />
               </div>
@@ -804,13 +804,12 @@ function WorkerDetailBody({
 
               <div className={styles.field}>
                 <label htmlFor="root-edit-issued-at">Ngày cấp</label>
-                <input
+                <VnDateField
                   id="root-edit-issued-at"
-                  type="date"
                   value={editForm.national_id_issued_at}
                   disabled={editBusy}
-                  onChange={(event) =>
-                    setEditForm({ ...editForm, national_id_issued_at: event.target.value })
+                  onChange={(iso) =>
+                    setEditForm({ ...editForm, national_id_issued_at: iso })
                   }
                 />
               </div>

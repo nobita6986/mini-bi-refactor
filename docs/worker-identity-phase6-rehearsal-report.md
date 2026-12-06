@@ -2,12 +2,12 @@
 
 - **Overall Verdict**: **FULL_PASS** (0 drift across all executed dimensions; 0 required groups skipped)
 - **allPassed / fullCoverage / executedChecksPassed**: `true` / `true` / `true`
-- **Generated At**: `2026-12-06T04:05:16.312Z`
-- **Environment Mode**: `ephemeral-pg18-synthetic` (`LC_COLLATE='C'`, `LC_CTYPE='C'`, migrations applied: `298`)
+- **Generated At**: `2026-12-06T05:06:55.253Z`
+- **Environment Mode**: `ephemeral-pg18-synthetic` (`LC_COLLATE='C'`, `LC_CTYPE='C'`, migrations applied: `299`)
 - **PII Safety**: Zero raw 12-digit CCCDs, 9-digit CMNDs, DOBs, phones, or full names emitted in this report.
 
 > **Environment Scope Notice (Honest Boundary)**
-> This rehearsal executed exclusively against an **isolated ephemeral local PostgreSQL 18 cluster** (`LC_COLLATE='C'`, `LC_CTYPE='C'`, all 298 migrations applied, torn down cleanly on exit) populated with a deterministic synthetic UAT-like dataset. **No live UAT database, no live production database, and no live `HRpartner-survey` webhook were touched.** Use the Operator Runbook in Section 6 when T0 authorizes running against an isolated UAT copy.
+> This rehearsal executed exclusively against an **isolated ephemeral local PostgreSQL 18 cluster** (`LC_COLLATE='C'`, `LC_CTYPE='C'`, all 299 migrations applied, torn down cleanly on exit) populated with a deterministic synthetic UAT-like dataset. **No live UAT database, no live production database, and no live `HRpartner-survey` webhook were touched.** Use the Operator Runbook in Section 6 when T0 authorizes running against an isolated UAT copy.
 
 ## 1. Coverage & Skipped Checks Table
 
@@ -50,7 +50,7 @@
 | Lifecycle: Active Submitted / Draft / Review / Voided / Deleted | 20/1/1/1/1 | 20/1/1/1/1 | 20/1/1/1/1 | 20/1/1/1/1 | 20/1/1/1/1 | `BEFORE === AFTER` |
 | Active status: ON(started) / ON(future) / OFF / UNCONFIRMED | 12/1/6/1 | 12/1/6/1 | 12/1/6/1 | 12/1/6/1 | 12/1/6/1 | `BEFORE === AFTER` |
 | `intake_confirmation_status`: CONFIRMED / PENDING / FuturePending | 24/0/0 | 24/0/0 | 24/0/0 | 24/0/0 | 24/0/0 | `BEFORE === AFTER` (0 historical flip) |
-| `direct_entries` immutable SHA-256 (prefix) | `bc693021b3af` | `bc693021b3af` | `bc693021b3af` | `bc693021b3af` | `bc693021b3af` | Byte-for-byte identical across all 5 states |
+| `direct_entries` immutable SHA-256 (prefix) | `054c94b2ba8c` | `054c94b2ba8c` | `054c94b2ba8c` | `054c94b2ba8c` | `054c94b2ba8c` | Byte-for-byte identical across all 5 states |
 | Legacy `hrp-` resolution (`found` / total, alias / unmapped) | 24/24 (0/24) | 24/24 (12/12) | 24/24 (12/12) | 24/24 (0/24) | 24/24 (12/12) | 100% resolved, 0 mismatches |
 | Canonical `NLD-` resolution (`found` / total) | 1/1 | 8/8 | 8/8 | 1/1 | 8/8 | 100% resolved |
 | Edit history (`direct_entry_revisions` / `worker_edit_history_search`) | 3/3 | 3/3 | 3/3 | 3/3 | 3/3 | `BEFORE === AFTER` |

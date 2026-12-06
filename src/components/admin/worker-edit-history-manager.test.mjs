@@ -344,10 +344,10 @@ test("WorkerEditHistoryManager supports standalone NLD-xxxxxxx lookup and render
   await handle.flush();
 
   // Clear both dates and search standalone by NLD-0000123
-  const dateInputs = collectNodes(handle.tree).filter((n) => n.type === "input" && n.props.type === "date");
+  const dateInputs = collectNodes(handle.tree).filter((n) => n.type?.name === "VnDateField");
   assert.equal(dateInputs.length, 2);
-  dateInputs[0].props.onChange({ target: { value: "" } });
-  dateInputs[1].props.onChange({ target: { value: "" } });
+  dateInputs[0].props.onChange("");
+  dateInputs[1].props.onChange("");
   const codeInput = collectNodes(handle.tree).find(
     (n) => n.type === "input" && n.props.id === "worker-edit-history-employee-code",
   );
@@ -459,9 +459,10 @@ test("WorkerEditHistoryManager renders SQL national_id_normalized, national_id_k
   const handle = mount(WorkerEditHistoryManager);
   await handle.flush();
 
-  const dateInputs = collectNodes(handle.tree).filter((n) => n.type === "input" && n.props.type === "date");
-  dateInputs[0].props.onChange({ target: { value: "" } });
-  dateInputs[1].props.onChange({ target: { value: "" } });
+  const dateInputs = collectNodes(handle.tree).filter((n) => n.type?.name === "VnDateField");
+  assert.equal(dateInputs.length, 2);
+  dateInputs[0].props.onChange("");
+  dateInputs[1].props.onChange("");
   const codeInput = collectNodes(handle.tree).find(
     (n) => n.type === "input" && n.props.id === "worker-edit-history-employee-code",
   );

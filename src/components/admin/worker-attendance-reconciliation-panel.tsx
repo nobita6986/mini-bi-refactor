@@ -26,6 +26,7 @@ import {
 import { FilterToolbar } from "@/components/ui/filter-toolbar";
 import { useNotify } from "@/components/ui/notify-provider";
 import { OffsetPager } from "@/components/ui/offset-pager";
+import { VnDateField } from "@/components/ui/vn-date-field";
 import {
   ATTENDANCE_BUSINESS_TIMEZONE,
   ATTENDANCE_REPORT_MAX_RANGE_DAYS,
@@ -467,12 +468,11 @@ export function WorkerAttendanceReconciliationPanel({
                 <label htmlFor={`${baseId}-from`} className="text-xs font-medium text-muted">
                   Từ ngày
                 </label>
-                <input
+                <VnDateField
                   id={`${baseId}-from`}
-                  type="date"
                   value={draft.fromDate}
-                  onChange={(event) =>
-                    setDraft((cur) => ({ ...cur, fromDate: event.target.value }))
+                  onChange={(iso) =>
+                    setDraft((cur) => ({ ...cur, fromDate: iso }))
                   }
                   className={FILTER_CONTROL_CLASS}
                 />
@@ -482,12 +482,11 @@ export function WorkerAttendanceReconciliationPanel({
                 <label htmlFor={`${baseId}-to`} className="text-xs font-medium text-muted">
                   Đến ngày
                 </label>
-                <input
+                <VnDateField
                   id={`${baseId}-to`}
-                  type="date"
                   value={draft.toDate}
-                  onChange={(event) =>
-                    setDraft((cur) => ({ ...cur, toDate: event.target.value }))
+                  onChange={(iso) =>
+                    setDraft((cur) => ({ ...cur, toDate: iso }))
                   }
                   className={FILTER_CONTROL_CLASS}
                 />

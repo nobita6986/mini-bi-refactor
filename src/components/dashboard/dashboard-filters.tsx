@@ -5,6 +5,7 @@ import { parseAsString, useQueryStates } from "nuqs";
 
 import { CatalogFilterCombobox } from "@/components/ui/catalog-filter-combobox";
 import { useNotify } from "@/components/ui/notify-provider";
+import { VnDateField } from "@/components/ui/vn-date-field";
 import { buildCompanyDisplayNames } from "@/lib/display/company-display-name";
 import { EMPLOYMENT_OPTIONS, PROVIDER_OPTIONS, WORK_STATUS_OPTIONS } from "@/lib/reporting/p1-dashboard";
 import type { ReportingOptionsCatalog } from "@/lib/reporting/p1-dashboard";
@@ -153,13 +154,12 @@ export function DashboardFilters({
       <div id="advanced-filters" hidden={!advancedOpen} data-ui-panel-motion="true" className="mt-2 rounded-[10px] border border-border bg-surface p-4 shadow-[var(--shadow-card)]">
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <Field id="f-from" label="Từ ngày">
-            <input
+            <VnDateField
               id="f-from"
-              type="date"
               className={inputClass}
               value={effectiveFrom ?? ""}
-              onChange={(e) => {
-                const nextFrom = e.target.value || null;
+              onChange={(iso) => {
+                const nextFrom = iso || null;
                 const nextTo = effectiveTo;
                 applyFilters({
                   from: nextFrom,
@@ -170,14 +170,13 @@ export function DashboardFilters({
             />
           </Field>
           <Field id="f-to" label="Đến ngày">
-            <input
+            <VnDateField
               id="f-to"
-              type="date"
               className={inputClass}
               value={effectiveTo ?? ""}
-              onChange={(e) => {
+              onChange={(iso) => {
                 const nextFrom = effectiveFrom;
-                const nextTo = e.target.value || null;
+                const nextTo = iso || null;
                 applyFilters({
                   from: nextFrom,
                   to: nextTo,

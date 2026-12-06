@@ -7,6 +7,7 @@ import { StatusBadge, type BadgeTone } from "@/components/ui/badge";
 import { Card, CardHeader } from "@/components/ui/card";
 import { FormDialog } from "@/components/ui/form-dialog";
 import { useNotify } from "@/components/ui/notify-provider";
+import { VnDateField } from "@/components/ui/vn-date-field";
 import { EmptyState } from "@/components/reporting/empty-state";
 import { ErrorState } from "@/components/reporting/error-state";
 import {
@@ -602,14 +603,13 @@ export function DuplicateCccdReportPanel() {
 
             <label className="flex flex-col gap-1.5 text-sm font-medium">
               <span>Ngày nghỉ việc <span className="text-status-danger-text">*</span></span>
-              <input
-                type="date"
+              <VnDateField
                 value={effectiveDate}
                 min={markOffTarget.first_work_date ?? undefined}
                 max={today}
                 required
                 disabled={markOffSubmitting}
-                onChange={(event) => setEffectiveDate(event.target.value)}
+                onChange={(iso) => setEffectiveDate(iso)}
                 className="min-h-10 rounded-md border border-border bg-surface px-3 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:opacity-50"
               />
             </label>
