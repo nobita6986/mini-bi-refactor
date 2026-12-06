@@ -13,7 +13,6 @@ import { DirectEntrySubmissionList, type SubmissionTransitionRequest,
 import { DirectEntryDuplicateCccdDialog } from "@/components/direct-entry/direct-entry-duplicate-cccd-dialog";
 import { DirectEntryWorkerDocuments } from "@/components/direct-entry/direct-entry-worker-documents";
 import { useNotify } from "@/components/ui/notify-provider";
-import { canManageWorkerReviewHolds } from "@/lib/navigation/registry-capability";
 import { isRealCalendarDate } from "@/lib/analytics/identity/identity-shared.mjs";
 import {
   validateEmployeeCode,
@@ -321,20 +320,7 @@ function Field({
 }
 
 function parseSessionCanManageReviewHolds(actor: Record<string, unknown>): boolean {
-  const { capabilities } = actor;
-  if (
-    !Array.isArray(capabilities) ||
-    !capabilities.every((capability): capability is string => typeof capability === "string") ||
-    !Array.isArray(actor.scopes)
-  ) {
-    return false;
-  }
-  const scopes = actor.scopes.filter(
-    (scope): scope is { kind: string } =>
-      isRecord(scope) && typeof scope.kind === "string",
-  );
-  if (scopes.length !== actor.scopes.length) return false;
-  return canManageWorkerReviewHolds({ capabilities, scopes });
+  return actor.can_manage_worker_review_holds === true;
 }
 
 export function DirectEntryLive({
@@ -359,9 +345,9 @@ export function DirectEntryLive({
   const [capabilities, setCapabilities] = useState<string[]>([]);
   const [sessionCanManageReviewHolds, setSessionCanManageReviewHolds] = useState<boolean | null>(null);
   const effectiveCanManageReviewHolds =
-    canManageReviewHolds !== undefined
-      ? Boolean(canManageReviewHolds) && sessionCanManageReviewHolds !== false
-      : sessionCanManageReviewHolds === true;
+    sessionCanManageReviewHolds !== null
+      ? sessionCanManageReviewHolds
+      : Boolean(canManageReviewHolds);
   const inFlight = useRef(new Set<string>());
   const [submissions, setSubmissions] = useState<SubmissionReadItem[]>([]);
   const submissionsRef = useRef<SubmissionReadItem[]>([]);
@@ -2828,6 +2814,7 @@ export function DirectEntryLive({
               initialProjectId={initialProjectId}
               initialWorkerId={initialWorkerId}
               onSaved={handleWorkerIntakeSaved}
+              onRefreshSession={refreshSessionCapabilities}
             />
           )}
 

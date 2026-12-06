@@ -2,7 +2,7 @@
 
 **Status:** **34/34 PASS (100%)**  
 **Branch / Worktree:** `codex/worker-identity-phase3-6` (`C:\CodeApp\BI-refactor-worktrees\worker-identity-phase3-6`)  
-**Execution Timestamp:** `2026-12-06T14:24:34.147Z`  
+**Execution Timestamp:** `2026-12-06T15:05:58.262Z`  
 **Runner:** `node scripts/worker-identity-phase6-e2e.mjs`  
 **Evidence Directory (outside git repo):** `C:\Users\Admin\.gemini\antigravity\brain\0f650108-ab10-4c4d-b7ce-8cc87d3f3302\phase6_e2e_evidence\`
 
@@ -36,7 +36,7 @@
 | `AT-02` | PASS | 238ms | `worker=NLD-0000001, inlineRevisions=1, viewerMasked=001******890` |
 | `AT-03` | PASS | 2510ms | `kept=NLD-0000002, 001222333444->001999888777, cccd_locked=409+banner, history=OK` |
 | `AT-04` | PASS | 987ms | `created=NLD-0000009 (0 episodes, searchable in picker & directory)` |
-| `AT-05` | PASS | 1098ms | `blocked=005095000005, pm-guidance-only=ok, admin-holds-cta-nav=ok` |
+| `AT-05` | PASS | 2361ms | `blocked=005095000005, pm-guidance-only=ok, admin-holds-cta-nav=ok, revoked-all-review-200-guidance=ok` |
 | `AT-06` | PASS | 1870ms | `kept B=NLD-0000009 after late A (001234567890)` |
 | `AT-07` | PASS | 395ms | `503 -> 'Chưa kiểm tra được CCCD', input retained, create blocked` |
 | `AT-08` | PASS | 2022ms | `unified 4/4 (CCCD+QR leading-0, NLD-, hrp-, 'nguyen van anh'->Nguyễn Văn Ánh), prefill=prj_wid_p6_b, jump=NLD-0000009, attach+F5-clean=OK` |
@@ -146,6 +146,7 @@ Saved in `C:\Users\Admin\.gemini\antigravity\brain\0f650108-ab10-4c4d-b7ce-8cc87
 24. `24-desktop-step1-aligned.png`
 25. `25-desktop-at05-pm-reconciliation-guidance.png`
 26. `26-desktop-at05-admin-reconciliation-link.png`
+27. `27-desktop-at05-revoked-reviewer-guidance.png`
 
 ---
 

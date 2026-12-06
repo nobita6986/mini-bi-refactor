@@ -6,6 +6,7 @@ const component = readFileSync(new URL("./worker-intake-two-step.tsx", import.me
 const css = readFileSync(new URL("./worker-intake-two-step.module.css", import.meta.url), "utf8");
 const live = readFileSync(new URL("./direct-entry-live.tsx", import.meta.url), "utf8");
 const shell = readFileSync(new URL("./direct-entry-shell.tsx", import.meta.url), "utf8");
+const sessionBootstrap = readFileSync(new URL("../../lib/direct-entry/session-bootstrap.ts", import.meta.url), "utf8");
 
 test("client boundary, zero server-only, zero console logs, zero native date inputs", () => {
   assert.ok(component.includes('"use client"'));
@@ -242,15 +243,22 @@ test("Responsive Desktop & Mobile <768px styling: sticky bottom bar with safe-ar
 });
 
 test("Shell & live wiring mounts WorkerIntakeTwoStep as default two-step mode and wires WorkerProfileExcelImportDialog", () => {
+  assert.match(sessionBootstrap, /can_manage_worker_review_holds:\s*canManageWorkerReviewHolds\(result\.actor\.actor\)/);
+
   assert.match(shell, /initialProjectId\?: string;\s*initialWorkerId\?: string;/);
   assert.match(shell, /canManageReviewHolds\?: boolean;/);
   assert.match(shell, /<DirectEntryLive[\s\S]*?initialProjectId=\{initialProjectId\}[\s\S]*?initialWorkerId=\{initialWorkerId\}[\s\S]*?canManageReviewHolds=\{canManageReviewHolds\}/);
 
-  assert.match(live, /canManageWorkerReviewHolds/);
+  assert.match(live, /actor\.can_manage_worker_review_holds === true/);
+  assert.doesNotMatch(live, /canManageWorkerReviewHolds\(/);
   assert.match(live, /effectiveCanManageReviewHolds/);
   assert.match(live, /const \[workspaceMode, setWorkspaceMode\] = useState<"two-step" \| "legacy">\("two-step"\)/);
   assert.match(live, /const excelCatalogFor = useCallback\(\s*\(date: string\) => catalogs\[date\] \?\? currentCatalog \?\? undefined,\s*\[catalogs, currentCatalog\],?\s*\)/);
-  assert.match(live, /<WorkerIntakeTwoStep[\s\S]*?canManageReviewHolds=\{effectiveCanManageReviewHolds\}[\s\S]*?initialProjectId=\{initialProjectId\}[\s\S]*?initialWorkerId=\{initialWorkerId\}[\s\S]*?onSaved=\{handleWorkerIntakeSaved\}/);
+  assert.match(live, /<WorkerIntakeTwoStep[\s\S]*?canManageReviewHolds=\{effectiveCanManageReviewHolds\}[\s\S]*?initialProjectId=\{initialProjectId\}[\s\S]*?initialWorkerId=\{initialWorkerId\}[\s\S]*?onSaved=\{handleWorkerIntakeSaved\}[\s\S]*?onRefreshSession=\{refreshSessionCapabilities\}/);
+  assert.match(
+    component,
+    /data\.status === "NEEDS_RECONCILIATION"[\s\S]*?await onRefreshSession\?\.\(\);[\s\S]*?if \(lookupRunSeqRef\.current !== runSeq\) return;/,
+  );
   assert.match(live, /<WorkerProfileExcelImportDialog[\s\S]*?open=\{excelImportOpen\}[\s\S]*?onOpenChange=\{setExcelImportOpen\}[\s\S]*?referenceDate=\{today\}[\s\S]*?ensureCatalog=\{ensureCatalog\}[\s\S]*?catalogFor=\{excelCatalogFor\}[\s\S]*?onSaved=\{handleWorkerIntakeSaved\}/);
   assert.match(live, /data-testid="open-excel-import-dialog"/);
   assert.match(live, /data-testid="workspace-mode-two-step"/);

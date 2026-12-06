@@ -114,6 +114,7 @@ export type WorkerIntakeTwoStepProps = {
   initialProjectId?: string;
   initialWorkerId?: string;
   onSaved?: () => void | Promise<void>;
+  onRefreshSession?: () => void | Promise<void>;
 };
 
 function genderLabel(value: string | null | undefined): string {
@@ -237,6 +238,7 @@ export function WorkerIntakeTwoStep({
   initialProjectId,
   initialWorkerId,
   onSaved,
+  onRefreshSession,
 }: WorkerIntakeTwoStepProps) {
   const notify = useNotify();
   const uploadManager = useMemo(() => getDefaultFormSaveUploadJobManager(), []);
@@ -300,6 +302,7 @@ export function WorkerIntakeTwoStep({
   const [lookupController] = useState<CccdLookupController>(() => createCccdLookupController());
   const searchAbortRef = useRef<AbortController | null>(null);
   const searchSeqRef = useRef(0);
+  const lookupRunSeqRef = useRef(0);
 
   const projectOptions = useMemo(() => {
     const projects = catalog?.projects ?? [];
@@ -559,6 +562,7 @@ export function WorkerIntakeTwoStep({
   }, [cancelInFlightSearch, defaultLaborType, initialProjectId, initialWorkerId, lookupController]);
 
   const runCccdLookup = useCallback(async (rawCccd: string) => {
+    const runSeq = ++lookupRunSeqRef.current;
     const normalized = normalizeCccd12(rawCccd);
     if (normalized === null) {
       setLookupState({
@@ -584,7 +588,7 @@ export function WorkerIntakeTwoStep({
     setLookupState({ kind: "loading", cccd: normalized });
 
     const outcome = await lookupController.lookup(normalized);
-    if (outcome.kind === "stale") return;
+    if (outcome.kind === "stale" || lookupRunSeqRef.current !== runSeq) return;
 
     if (outcome.kind === "invalid") {
       setLookupState({
@@ -625,6 +629,8 @@ export function WorkerIntakeTwoStep({
       return;
     }
     if (data.status === "NEEDS_RECONCILIATION") {
+      await onRefreshSession?.();
+      if (lookupRunSeqRef.current !== runSeq) return;
       setLookupState({ kind: "needs_reconciliation", cccd: normalized, result: data });
       setDraft((current) => ({
         ...current,
@@ -641,13 +647,14 @@ export function WorkerIntakeTwoStep({
       selectedProfile: null,
       step1JustCreated: false,
     }));
-  }, [lookupController]);
+  }, [lookupController, onRefreshSession]);
 
   const handleUnifiedInputChange = useCallback(
     (event: ChangeEvent<HTMLInputElement>) => {
       const value = event.currentTarget.value;
       cancelInFlightSearch();
       lookupController.cancel();
+      lookupRunSeqRef.current += 1;
 
       setUnifiedQuery(value);
       setSearchResults(null);
@@ -1093,6 +1100,7 @@ export function WorkerIntakeTwoStep({
       }
       cancelInFlightSearch();
       lookupController.cancel();
+      lookupRunSeqRef.current += 1;
       const seq = searchSeqRef.current;
       const controller = new AbortController();
       searchAbortRef.current = controller;

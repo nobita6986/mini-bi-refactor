@@ -4,6 +4,7 @@ import {
   type DirectEntryActor,
 } from "../auth/direct-entry-v2.ts";
 import type { DirectEntrySessionResult } from "../auth/direct-entry-session-core";
+import { canManageWorkerReviewHolds } from "../navigation/registry-capability.ts";
 
 const NO_STORE = "private, no-store";
 
@@ -45,11 +46,14 @@ export async function createDirectEntrySessionResponse(
       | "self_recruiter_suggestion"
       | "effective_report_review_scopes"
       | "allowed_worker_tabs"
-    > = {
+    > & {
+      can_manage_worker_review_holds: boolean;
+    } = {
       app_user_id: result.actor.actor.app_user_id,
       capabilities: projectClientCapabilities(result.actor.actor),
       scopes: projectClientScopes(result.actor.actor),
       self_recruiter_suggestion: result.actor.actor.self_recruiter_suggestion,
+      can_manage_worker_review_holds: canManageWorkerReviewHolds(result.actor.actor),
       ...(result.actor.actor.effective_report_review_scopes !== undefined
         ? { effective_report_review_scopes: result.actor.actor.effective_report_review_scopes }
         : {}),

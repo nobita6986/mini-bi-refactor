@@ -1782,6 +1782,30 @@ async function main() {
     const READONLY_VIEWER = await seedPerson({ slug: "readonly_viewer", displayName: "ReadOnly Viewer", deptId: deptByKey.RECRUITMENT });
     await addGroupMember(grpViewer, READONLY_VIEWER.app);
 
+    const grpTeamReview = await seedGroup(
+      "GRP_WID6_TEAM_REVIEW",
+      "Phase 6 Team Review",
+      deptByKey.RECRUITMENT,
+      ["change_review"],
+      TEAM_MAIN,
+    );
+    const grpAllFormManage = await seedGroup(
+      "GRP_WID6_ALL_FORM",
+      "Phase 6 All Form Manage",
+      deptByKey.RECRUITMENT,
+      ["report_form_manage"],
+      null,
+    );
+    const REVOKED_REVIEWER = await seedPerson({
+      slug: "revoked_reviewer",
+      displayName: "Revoked Reviewer P6",
+      deptId: deptByKey.RECRUITMENT,
+    });
+    await addGroupMember(grpOps, REVOKED_REVIEWER.app);
+    await addGroupMember(grpByCode.SYSTEM_ADMIN, REVOKED_REVIEWER.app);
+    await addGroupMember(grpTeamReview, REVOKED_REVIEWER.app);
+    await addGroupMember(grpAllFormManage, REVOKED_REVIEWER.app);
+
     const REC_RPT_A = await seedRecruiterAndPm({ name: "Recruiter RPT A", appUserId: null, teamId: TEAM_MAIN });
     await mustRpc("direct_entry_create_vendor", {
       p_auth_subject: OPS_ADMIN.auth,
@@ -2434,7 +2458,79 @@ async function main() {
       assert.equal(navResult.pathname, "/direct-entry/workers", `Expected /direct-entry/workers, got ${navResult.pathname}`);
       assert.ok(navResult.search.includes("tab=review-holds"), `Expected tab=review-holds in ${navResult.search}`);
       assert.equal(navResult.tabSelected, "true", "Review-holds tab must be selected after navigating from CTA");
-      return `blocked=${RECON_CCCD}, pm-guidance-only=ok, admin-holds-cta-nav=ok`;
+
+      // Session 3: Global review-hold grant revoked mid-session while leaving team change_review + global report_view -> /api/direct-entry/session returns 200 & Step 1 hides CTA and shows contact guidance without reload
+      const revokedPage = await browser.newPage({ width: 1440, height: 900 });
+      try {
+        await revokedPage.goto(`${nextServer.baseUrl}/login?next=%2Fdirect-entry`);
+        await revokedPage.loginViaUi(REVOKED_REVIEWER.email);
+        await revokedPage.waitForSelector('[data-testid="intake-cccd-input"]');
+        await revokedPage.fill('[data-testid="intake-cccd-input"]', RECON_CCCD);
+        await revokedPage.waitForSelector('[data-testid="intake-reconciliation-holds-link"]');
+        const initialGuidanceCount = await revokedPage.evaluate(
+          () => document.querySelectorAll('[data-testid="intake-reconciliation-guidance"]').length,
+        );
+        assert.equal(initialGuidanceCount, 0, "Guidance must stay hidden before global review revocation");
+
+        // Revoke only the global SYSTEM_ADMIN membership while page stays open (keeping team change_review + all report_form_manage)
+        await pool.query(
+          `update public.authz_user_group_members
+              set ended_at = pg_catalog.clock_timestamp(),
+                  ended_reason = 'Revoke global review hold for AT-05 regression',
+                  ended_by_app_user_id = $3::uuid
+            where group_id = $1::uuid
+              and app_user_id = $2::uuid
+              and ended_at is null`,
+          [grpByCode.SYSTEM_ADMIN, REVOKED_REVIEWER.app, OPS_ADMIN.app],
+        );
+
+        const refreshedSession = await revokedPage.browserFetchJson("/api/direct-entry/session");
+        assert.equal(refreshedSession.status, 200, "Session API must remain 200 OK after revoking global review hold membership");
+        assert.equal(refreshedSession.json?.ok, true);
+        assert.equal(refreshedSession.json?.actor?.capabilities?.includes("change_review"), true);
+        assert.equal(refreshedSession.json?.actor?.capabilities?.includes("report_form_manage"), true);
+        assert.equal(
+          refreshedSession.json?.actor?.scopes?.some((scope) => scope?.kind === "team"),
+          true,
+        );
+        assert.equal(
+          refreshedSession.json?.actor?.scopes?.some((scope) => scope?.kind === "all"),
+          true,
+        );
+        assert.equal(
+          refreshedSession.json?.actor?.can_manage_worker_review_holds,
+          false,
+          "Server-computed can_manage_worker_review_holds must flip to false despite team change_review + global report_view",
+        );
+
+        // Re-trigger Step 1 lookup on the same open page (no page reload)
+        await revokedPage.click('[data-testid="intake-cccd-lookup-btn"]');
+        await revokedPage.waitForSelector('[data-testid="intake-reconciliation-guidance"]');
+        const revokedGuidanceText = (
+          await revokedPage.textContent('[data-testid="intake-reconciliation-guidance"]')
+        ).trim();
+        assert.equal(
+          revokedGuidanceText,
+          "Liên hệ người có quyền đối chiếu để xử lý hồ sơ này.",
+          `Unexpected guidance after mid-session revocation: ${revokedGuidanceText}`,
+        );
+        const revokedUiChecks = await revokedPage.evaluate(() => ({
+          createForm: document.querySelectorAll('[data-testid="intake-create-profile-form"]').length,
+          holdsLink: document.querySelectorAll('[data-testid="intake-reconciliation-holds-link"]').length,
+          reviewHoldsHref: document.querySelectorAll('a[href*="tab=review-holds"]').length,
+          holdsButtonOrLinkText: [...document.querySelectorAll("button, a")].filter((el) =>
+            (el.textContent ?? "").includes("Mở danh sách cần đối chiếu"),
+          ).length,
+        }));
+        assert.equal(revokedUiChecks.createForm, 0, "Create form must stay blocked after revocation");
+        assert.equal(revokedUiChecks.holdsLink, 0, "Review-holds link must disappear after mid-session revocation");
+        assert.equal(revokedUiChecks.reviewHoldsHref, 0, "No tab=review-holds anchor may remain after revocation");
+        assert.equal(revokedUiChecks.holdsButtonOrLinkText, 0, "Mở danh sách cần đối chiếu text must disappear after revocation");
+        await snap(revokedPage, "27-desktop-at05-revoked-reviewer-guidance.png");
+      } finally {
+        await revokedPage.close();
+      }
+      return `blocked=${RECON_CCCD}, pm-guidance-only=ok, admin-holds-cta-nav=ok, revoked-all-review-200-guidance=ok`;
     });
 
     await recordCase("AT-06", "Slow network A -> B race guard prevents late A from overwriting B", async () => {
