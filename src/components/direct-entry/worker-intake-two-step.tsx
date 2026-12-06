@@ -112,7 +112,6 @@ export type WorkerIntakeTwoStepProps = {
   capabilities: readonly string[];
   initialProjectId?: string;
   initialWorkerId?: string;
-  selfRecruiterSuggestion?: string | null;
   onSaved?: () => void;
 };
 
@@ -235,7 +234,6 @@ export function WorkerIntakeTwoStep({
   capabilities,
   initialProjectId,
   initialWorkerId,
-  selfRecruiterSuggestion = null,
   onSaved,
 }: WorkerIntakeTwoStepProps) {
   const notify = useNotify();
@@ -298,8 +296,7 @@ export function WorkerIntakeTwoStep({
   const [step2ValidationMessage, setStep2ValidationMessage] = useState<string | null>(null);
 
   const [lookupController] = useState<CccdLookupController>(() => createCccdLookupController());
-  const searchAbortRef = useRef<AbortController | null>(null);
-  const searchSeqRef = useRef(0);
+  const lastAutoLookedUpRef = useRef<string | null>(null);
 
   const projectOptions = useMemo(() => {
     const projects = catalog?.projects ?? [];
@@ -318,24 +315,12 @@ export function WorkerIntakeTwoStep({
     [catalog],
   );
 
-  const hrpRecruiters = useMemo(
-    () => (catalog?.recruiters ?? []).filter((recruiter) => recruiter.provider_type === "hrp"),
-    [catalog],
-  );
-
-  const vendorRecruiters = useMemo(
-    () => (catalog?.recruiters ?? []).filter((recruiter) => recruiter.provider_type === "vendor"),
-    [catalog],
-  );
-
-  const selfHrpRecruiterId = useMemo(() => {
-    if (!selfRecruiterSuggestion || !catalog) return null;
-    const match = catalog.recruiters.find(
-      (recruiter) =>
-        recruiter.recruiter_id === selfRecruiterSuggestion && recruiter.provider_type === "hrp",
-    );
-    return match ? match.recruiter_id : null;
-  }, [catalog, selfRecruiterSuggestion]);
+  const filteredRecruiters = useMemo(() => {
+    const provider = draft.step2Form.provider_type;
+    if (!catalog || provider === "") return [];
+    const targetProvider = provider === "ctv" ? "hrp" : provider;
+    return catalog.recruiters.filter((recruiter) => recruiter.provider_type === targetProvider);
+  }, [catalog, draft.step2Form.provider_type]);
 
   const activeCollaborators = useMemo(
     () => (catalog?.collaborators ?? []).filter((c) => c.active),
@@ -347,13 +332,6 @@ export function WorkerIntakeTwoStep({
     ? `intake-step2:${draft.selectedProfile.worker_id}`
     : "intake-step2:pending";
   const step2UploadSlots = uploadManager.getRowSlots(uploadRowKey);
-
-  const cancelInFlightSearch = useCallback(() => {
-    searchSeqRef.current += 1;
-    searchAbortRef.current?.abort();
-    searchAbortRef.current = null;
-    setSearchBusy(false);
-  }, []);
 
   const stopCamera = useCallback(() => {
     if (scanTimerRef.current !== null) {
@@ -372,10 +350,9 @@ export function WorkerIntakeTwoStep({
   useEffect(() => {
     return () => {
       lookupController.cancel();
-      cancelInFlightSearch();
       stopCamera();
     };
-  }, [cancelInFlightSearch, lookupController, stopCamera]);
+  }, [lookupController, stopCamera]);
 
   // Restore tab-scoped draft after mount (avoids SSR hydration mismatch).
   useEffect(() => {
@@ -505,7 +482,6 @@ export function WorkerIntakeTwoStep({
     void Promise.resolve().then(async () => {
       if (!active) return;
       lookupController.cancel();
-      cancelInFlightSearch();
       setInitialWorkerLoading(true);
       setInitialWorkerLoadError(null);
       setCollision(null);
@@ -567,7 +543,7 @@ export function WorkerIntakeTwoStep({
       active = false;
       abortController.abort();
     };
-  }, [cancelInFlightSearch, defaultLaborType, initialProjectId, initialWorkerId, lookupController]);
+  }, [defaultLaborType, initialProjectId, initialWorkerId, lookupController]);
 
   const runCccdLookup = useCallback(async (rawCccd: string) => {
     const normalized = normalizeCccd12(rawCccd);
@@ -587,6 +563,7 @@ export function WorkerIntakeTwoStep({
       return;
     }
 
+    lastAutoLookedUpRef.current = normalized;
     setStep1Error(null);
     setCollision(null);
     setInlineEditOpen(false);
@@ -657,32 +634,32 @@ export function WorkerIntakeTwoStep({
   const handleUnifiedInputChange = useCallback(
     (event: ChangeEvent<HTMLInputElement>) => {
       const value = event.currentTarget.value;
-      cancelInFlightSearch();
-      lookupController.cancel();
-
       setUnifiedQuery(value);
-      setSearchResults(null);
-      setSearchError(null);
+      setQrMessage(null);
+      setStep1Error(null);
       setCollision(null);
       setInlineEditOpen(false);
-      setInlineEditError(null);
-      setInlineEditMessage("");
-      setStep1Error(null);
-      setQrMessage(null);
+      setSearchError(null);
+      setSearchResults(null);
 
       const action = resolveStep1SearchAction(value);
       if (action.kind === "cccd_lookup") {
         setDraft((current) => ({
           ...current,
           cccdInput: action.nationalId,
-          selectedProfile: null,
+          selectedProfile:
+            current.cccdInput === action.nationalId ? current.selectedProfile : null,
           step1JustCreated: false,
           step1Indeterminate: false,
         }));
-        void runCccdLookup(action.nationalId);
+        if (lastAutoLookedUpRef.current !== action.nationalId) {
+          void runCccdLookup(action.nationalId);
+        }
         return;
       }
 
+      lookupController.cancel();
+      lastAutoLookedUpRef.current = null;
       if (action.kind === "invalid_cccd") {
         setDraft((current) => ({
           ...current,
@@ -715,8 +692,35 @@ export function WorkerIntakeTwoStep({
         step1Indeterminate: false,
       }));
     },
-    [cancelInFlightSearch, lookupController, runCccdLookup],
+    [lookupController, runCccdLookup],
   );
+
+  const handleResetLookup = useCallback(() => {
+    lookupController.cancel();
+    lastAutoLookedUpRef.current = null;
+    setUnifiedQuery("");
+    setSearchResults(null);
+    setSearchError(null);
+    setLookupState({ kind: "idle" });
+    setCollision(null);
+    setStep1Error(null);
+    setQrMessage(null);
+    setInlineEditOpen(false);
+    setInlineEditError(null);
+    setInlineEditMessage("");
+    setDraft((current) => ({
+      ...current,
+      step: 1,
+      cccdInput: "",
+      createForm: createEmptyStep1Form(),
+      step1IdempotencyKey: null,
+      step1PayloadDigest: null,
+      step1Indeterminate: false,
+      step1JustCreated: false,
+      selectedProfile: null,
+    }));
+    cccdInputRef.current?.focus();
+  }, [lookupController]);
 
   const applyDecodedQrRaw = useCallback(
     (rawText: string | null) => {
@@ -727,7 +731,6 @@ export function WorkerIntakeTwoStep({
         return false;
       }
       const qr = parsed.data;
-      cancelInFlightSearch();
       setUnifiedQuery(qr.national_id);
       setSearchResults(null);
       setSearchError(null);
@@ -738,9 +741,6 @@ export function WorkerIntakeTwoStep({
       setDraft((current) => ({
         ...current,
         cccdInput: qr.national_id,
-        selectedProfile: null,
-        step1JustCreated: false,
-        step1Indeterminate: false,
         createForm: {
           ...current.createForm,
           display_name: qr.display_name,
@@ -753,7 +753,7 @@ export function WorkerIntakeTwoStep({
       void runCccdLookup(qr.national_id);
       return true;
     },
-    [cancelInFlightSearch, runCccdLookup, today],
+    [runCccdLookup, today],
   );
 
   const handleQrImageSelected = useCallback(
@@ -1078,14 +1078,12 @@ export function WorkerIntakeTwoStep({
       const action = resolveStep1SearchAction(unifiedQuery);
       if (action.kind === "empty") return;
       if (action.kind === "cccd_lookup") {
-        cancelInFlightSearch();
         setSearchResults(null);
         setSearchError(null);
         void runCccdLookup(action.nationalId);
         return;
       }
       if (action.kind === "invalid_cccd") {
-        cancelInFlightSearch();
         setSearchResults(null);
         setSearchError(null);
         setLookupState({
@@ -1102,52 +1100,38 @@ export function WorkerIntakeTwoStep({
         });
         return;
       }
-      cancelInFlightSearch();
+      if (searchBusy) return;
       lookupController.cancel();
-      const seq = searchSeqRef.current;
-      const controller = new AbortController();
-      searchAbortRef.current = controller;
-
+      lastAutoLookedUpRef.current = null;
       setLookupState({ kind: "idle" });
       setCollision(null);
       setStep1Error(null);
       setInlineEditOpen(false);
-      setInlineEditError(null);
-      setInlineEditMessage("");
       setSearchBusy(true);
       setSearchError(null);
-      setSearchResults(null);
       try {
         const res = await searchWorkerProfiles({
           rawText: action.rawText,
           pageSize: 20,
           offset: 0,
-          signal: controller.signal,
         });
-        if (seq !== searchSeqRef.current || controller.signal.aborted) return;
         if (!res.ok) {
-          if (res.error.kind === "ABORTED") return;
           setSearchError(res.error.message);
           return;
         }
         setSearchResults(res.data.items);
       } finally {
-        if (seq === searchSeqRef.current) {
-          searchAbortRef.current = null;
-          setSearchBusy(false);
-        }
+        setSearchBusy(false);
       }
     },
-    [cancelInFlightSearch, lookupController, runCccdLookup, unifiedQuery],
+    [lookupController, runCccdLookup, searchBusy, unifiedQuery],
   );
 
   const selectSearchedWorker = useCallback(async (item: WorkerSearchItem) => {
-    const seq = searchSeqRef.current;
     setLoadingWorkerId(item.worker_id);
     setSearchError(null);
     try {
       const res = await getWorkerProfileById({ workerId: item.worker_id });
-      if (seq !== searchSeqRef.current) return;
       if (!res.ok) {
         setSearchError(res.error.message);
         return;
@@ -1226,11 +1210,6 @@ export function WorkerIntakeTwoStep({
       if (step2Busy || !profile) return;
 
       const f2 = draft.step2Form;
-      const effectiveRecruiterId =
-        f2.provider_type === "ctv"
-          ? f2.recruiter_id || selfHrpRecruiterId || ""
-          : f2.recruiter_id;
-
       if (!f2.project_id) {
         setStep2ValidationMessage("Vui lòng chọn Dự án.");
         return;
@@ -1243,19 +1222,12 @@ export function WorkerIntakeTwoStep({
         setStep2ValidationMessage("Vui lòng chọn Nguồn tuyển (HRP / Vendor / CTV).");
         return;
       }
-      if (f2.provider_type === "ctv") {
-        if (!f2.collaborator_id) {
-          setStep2ValidationMessage("Vui lòng chọn Cộng tác viên (CTV).");
-          return;
-        }
-        if (!effectiveRecruiterId) {
-          setStep2ValidationMessage("Vui lòng chọn Nhân viên HRP phụ trách CTV.");
-          return;
-        }
-      } else if (!effectiveRecruiterId) {
-        setStep2ValidationMessage(
-          f2.provider_type === "vendor" ? "Vui lòng chọn Vendor." : "Vui lòng chọn nhân viên HRP.",
-        );
+      if (!f2.recruiter_id) {
+        setStep2ValidationMessage("Vui lòng chọn Người tuyển / Vendor.");
+        return;
+      }
+      if (f2.provider_type === "ctv" && !f2.collaborator_id) {
+        setStep2ValidationMessage("Vui lòng chọn Cộng tác viên (CTV).");
         return;
       }
       if (!f2.labor_type) {
@@ -1275,7 +1247,7 @@ export function WorkerIntakeTwoStep({
       const payload: WorkerAttachProjectRequest = {
         project_id: f2.project_id,
         first_work_date: f2.first_work_date,
-        recruiter_id: effectiveRecruiterId,
+        recruiter_id: f2.recruiter_id,
         labor_type: f2.labor_type,
         provider_type: f2.provider_type,
         ...(f2.provider_type === "ctv" ? { collaborator_id: f2.collaborator_id } : {}),
@@ -1420,7 +1392,6 @@ export function WorkerIntakeTwoStep({
       notify,
       onSaved,
       projectOptions,
-      selfHrpRecruiterId,
       step2Busy,
       step2UploadSlots,
       uploadManager,
@@ -1432,7 +1403,7 @@ export function WorkerIntakeTwoStep({
     uploadManager.clearRowFiles(uploadRowKey);
     clearWorkerIntakeDraft();
     lookupController.cancel();
-    cancelInFlightSearch();
+    lastAutoLookedUpRef.current = null;
     setUnifiedQuery("");
     setSearchResults(null);
     setSearchError(null);
@@ -1450,7 +1421,7 @@ export function WorkerIntakeTwoStep({
         laborType: defaultLaborType,
       }),
     );
-  }, [cancelInFlightSearch, defaultLaborType, initialProjectId, lookupController, today, uploadManager, uploadRowKey]);
+  }, [defaultLaborType, initialProjectId, lookupController, today, uploadManager, uploadRowKey]);
 
   const activeUploadJob = useMemo(() => {
     if (step2Outcome.kind !== "attached" || !step2Outcome.result.entry_id) return null;
@@ -1545,41 +1516,41 @@ export function WorkerIntakeTwoStep({
           </div>
 
           <form
-            className={styles.searchForm}
+            className={styles.lookupRow}
             data-testid="intake-unified-search-form"
             onSubmit={(event) => void handleUnifiedSearchSubmit(event)}
           >
-            <label className={styles.fieldLabel} htmlFor="intake-cccd-input">
-              Tìm hồ sơ NLĐ
-            </label>
-            <div className={styles.lookupRow}>
-              <input
-                ref={cccdInputRef}
-                id="intake-cccd-input"
-                data-testid="intake-cccd-input"
-                className={`${styles.input} ${styles.lookupControl}`}
-                type="text"
-                autoComplete="off"
-                placeholder="Nhập 12 số CCCD, họ tên, mã NLD- hoặc mã hrp-…"
-                value={unifiedQuery}
-                onChange={handleUnifiedInputChange}
-              />
-              <button
-                type="submit"
-                data-testid="intake-cccd-lookup-btn"
-                className={`${styles.primaryBtn} ${styles.lookupControl}`}
-                disabled={
-                  lookupState.kind === "loading" || searchBusy || unifiedQuery.trim().length === 0
-                }
-              >
-                <Search aria-hidden="true" className="h-4 w-4" />
-                {lookupState.kind === "loading" || searchBusy ? "Đang tìm…" : "Tìm kiếm"}
-              </button>
+            <div className={styles.cccdInputWrap}>
+              <label className={styles.field} htmlFor="intake-cccd-input">
+                <span>Tìm hồ sơ NLĐ</span>
+                <input
+                  ref={cccdInputRef}
+                  id="intake-cccd-input"
+                  data-testid="intake-cccd-input"
+                  className={styles.input}
+                  type="text"
+                  autoComplete="off"
+                  placeholder="Nhập 12 số CCCD, họ tên, mã NLD- hoặc mã hrp-…"
+                  value={unifiedQuery}
+                  onChange={handleUnifiedInputChange}
+                />
+                <span className={styles.fieldHint}>
+                  Nhập đủ 12 số CCCD để tự động tra cứu (mở tạo hồ sơ mới nếu chưa có) hoặc nhập họ
+                  tên, mã NLD- / hrp-, số CMND rồi bấm Tìm kiếm.
+                </span>
+              </label>
             </div>
-            <span className={styles.fieldHint}>
-              Nhập đủ 12 số CCCD để tự động tra cứu (mở tạo hồ sơ mới nếu chưa có) hoặc nhập họ
-              tên, mã NLD- / hrp-, số CMND rồi bấm Tìm kiếm.
-            </span>
+            <button
+              type="submit"
+              data-testid="intake-cccd-lookup-btn"
+              className={styles.primaryBtn}
+              disabled={
+                lookupState.kind === "loading" || searchBusy || unifiedQuery.trim().length === 0
+              }
+            >
+              <Search aria-hidden="true" className="h-4 w-4" />
+              {lookupState.kind === "loading" || searchBusy ? "Đang tìm…" : "Tìm kiếm"}
+            </button>
           </form>
 
           {/* QR Scan & Image Fallback (AT-01) */}
@@ -1614,6 +1585,19 @@ export function WorkerIntakeTwoStep({
                 onChange={(event) => void handleQrImageSelected(event)}
               />
             </label>
+
+            {(unifiedQuery.trim().length > 0 ||
+              lookupState.kind !== "idle" ||
+              searchResults !== null) && (
+              <button
+                type="button"
+                data-testid="intake-reset-lookup-btn"
+                className={styles.secondaryBtn}
+                onClick={handleResetLookup}
+              >
+                Đổi số tìm kiếm
+              </button>
+            )}
           </div>
 
           {searchError && (
@@ -1802,6 +1786,13 @@ export function WorkerIntakeTwoStep({
                 >
                   Mở báo cáo CCCD trùng
                 </Link>
+                <button
+                  type="button"
+                  className={styles.secondaryBtn}
+                  onClick={handleResetLookup}
+                >
+                  Đổi số tìm kiếm
+                </button>
               </div>
             </div>
           )}
@@ -1899,6 +1890,13 @@ export function WorkerIntakeTwoStep({
                       Sửa thông tin cá nhân
                     </button>
                   )}
+                  <button
+                    type="button"
+                    className={styles.secondaryBtn}
+                    onClick={handleResetLookup}
+                  >
+                    Đổi số tìm kiếm
+                  </button>
                 </div>
               </div>
 
@@ -2419,6 +2417,14 @@ export function WorkerIntakeTwoStep({
                   <UserPlus aria-hidden="true" className="h-4 w-4" />
                   {step1Busy ? "Đang tạo hồ sơ…" : "Tạo hồ sơ"}
                 </button>
+                <button
+                  type="button"
+                  className={styles.secondaryBtn}
+                  disabled={step1Busy}
+                  onClick={handleResetLookup}
+                >
+                  Đổi số tìm kiếm
+                </button>
               </div>
             </form>
           )}
@@ -2708,7 +2714,6 @@ export function WorkerIntakeTwoStep({
                         raw === "hrp" || raw === "vendor" || raw === "ctv" ? raw : "";
                       setStep2ValidationMessage(null);
                       setStep2Error(null);
-                      setStep2Outcome({ kind: "none" });
                       setDraft((curr) => ({
                         ...curr,
                         step2Indeterminate: false,
@@ -2716,7 +2721,7 @@ export function WorkerIntakeTwoStep({
                           ...curr.step2Form,
                           provider_type: nextProvider,
                           recruiter_id: "",
-                          collaborator_id: "",
+                          collaborator_id: nextProvider === "ctv" ? curr.step2Form.collaborator_id : "",
                         },
                       }));
                     }}
@@ -2730,92 +2735,48 @@ export function WorkerIntakeTwoStep({
 
                 <label className={styles.field}>
                   <span>
-                    HRP/Đối tác <span className={styles.requiredMark}>*</span>
+                    Người tuyển / Vendor <span className={styles.requiredMark}>*</span>
                   </span>
                   <select
                     data-testid="intake-step2-recruiter"
                     className={styles.select}
-                    value={
-                      draft.step2Form.provider_type === "ctv"
-                        ? draft.step2Form.collaborator_id
-                        : draft.step2Form.recruiter_id
-                    }
+                    value={draft.step2Form.recruiter_id}
                     disabled={step2Busy || draft.step2Form.provider_type === ""}
-                    onChange={(event) => {
-                      const value = event.currentTarget.value;
-                      setStep2ValidationMessage(null);
-                      setStep2Error(null);
-                      setStep2Outcome({ kind: "none" });
-                      setDraft((curr) => {
-                        if (curr.step2Form.provider_type === "ctv") {
-                          return {
-                            ...curr,
-                            step2Indeterminate: false,
-                            step2Form: {
-                              ...curr.step2Form,
-                              collaborator_id: value,
-                              recruiter_id: selfHrpRecruiterId ?? curr.step2Form.recruiter_id,
-                            },
-                          };
-                        }
-                        return {
-                          ...curr,
-                          step2Indeterminate: false,
-                          step2Form: {
-                            ...curr.step2Form,
-                            recruiter_id: value,
-                            collaborator_id: "",
-                          },
-                        };
-                      });
-                    }}
+                    onChange={(event) =>
+                      updateStep2Field("recruiter_id", event.currentTarget.value)
+                    }
                   >
                     <option value="">
-                      {draft.step2Form.provider_type === "hrp"
-                        ? "Chọn nhân viên HRP"
-                        : draft.step2Form.provider_type === "vendor"
-                          ? "Chọn Vendor"
-                          : draft.step2Form.provider_type === "ctv"
-                            ? "Chọn CTV"
-                            : "Chọn nguồn tuyển trước"}
+                      {draft.step2Form.provider_type === ""
+                        ? "Chọn nguồn tuyển trước"
+                        : "Chọn người tuyển / Vendor"}
                     </option>
-                    {draft.step2Form.provider_type === "ctv"
-                      ? activeCollaborators.map((collab) => (
-                          <option key={collab.collaborator_id} value={collab.collaborator_id}>
-                            {collab.display_name} ({collab.collaborator_id})
-                          </option>
-                        ))
-                      : (draft.step2Form.provider_type === "vendor"
-                          ? vendorRecruiters
-                          : draft.step2Form.provider_type === "hrp"
-                            ? hrpRecruiters
-                            : []
-                        ).map((recruiter) => (
-                          <option key={recruiter.recruiter_id} value={recruiter.recruiter_id}>
-                            {recruiter.label}
-                          </option>
-                        ))}
+                    {filteredRecruiters.map((recruiter) => (
+                      <option key={recruiter.recruiter_id} value={recruiter.recruiter_id}>
+                        {recruiter.label}
+                      </option>
+                    ))}
                   </select>
                 </label>
 
-                {draft.step2Form.provider_type === "ctv" && !selfHrpRecruiterId && (
+                {draft.step2Form.provider_type === "ctv" && (
                   <label className={styles.field}>
                     <span>
-                      Nhân viên HRP phụ trách CTV <span className={styles.requiredMark}>*</span>
+                      Cộng tác viên (CTV) <span className={styles.requiredMark}>*</span>
                     </span>
                     <select
-                      data-testid="intake-step2-ctv-recruiter"
+                      data-testid="intake-step2-collaborator"
                       className={styles.select}
-                      value={draft.step2Form.recruiter_id}
+                      value={draft.step2Form.collaborator_id}
                       disabled={step2Busy}
                       onChange={(event) =>
-                        updateStep2Field("recruiter_id", event.currentTarget.value)
+                        updateStep2Field("collaborator_id", event.currentTarget.value)
                       }
                     >
-                      <option value="">Chọn nhân viên HRP phụ trách</option>
-                      {hrpRecruiters.map((recruiter) => (
-                        <option key={recruiter.recruiter_id} value={recruiter.recruiter_id}>
-                          {recruiter.label}
+                      <option value="">Chọn CTV</option>
+                      {activeCollaborators.map((collab) => (
+                        <option key={collab.collaborator_id} value={collab.collaborator_id}>
+                          {collab.display_name} ({collab.collaborator_id})
                         </option>
                       ))}
                     </select>

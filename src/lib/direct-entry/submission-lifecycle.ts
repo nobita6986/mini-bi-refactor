@@ -106,36 +106,6 @@ export function unsavedRowCount(
     row.submissionId === submissionId && isUnsavedRowState(row.state)).length;
 }
 
-export const MISSING_CCCD_SUBMIT_MESSAGE =
-  "Đợt nhập liệu còn hồ sơ thiếu hoặc sai số CCCD (bắt buộc đủ 12 chữ số, không chấp nhận 000000000000). Hãy mở “Sửa” để bổ sung CCCD trước khi gửi chính thức.";
-
-/**
- * Strict 12-digit Vietnamese CCCD validation preserving leading zeros as plain text
- * and rejecting the all-zero placeholder `000000000000`.
- */
-export function isStrictOfficialCccd12(value: unknown): boolean {
-  return typeof value === "string" &&
-    /^[0-9]{12}$/.test(value) &&
-    value !== "000000000000";
-}
-
-export function rowHasValidOfficialCccd(
-  row: Pick<LiveDraftRow, "profile">,
-): boolean {
-  const field = row.profile.worker_details.national_id;
-  if (field.state === "provided") return isStrictOfficialCccd12(field.value);
-  if (field.state === "redacted") return field.present;
-  return false;
-}
-
-export function missingCccdRowCount(
-  rows: readonly Pick<LiveDraftRow, "submissionId" | "profile">[],
-  submissionId: string,
-): number {
-  return rows.filter((row) =>
-    row.submissionId === submissionId && !rowHasValidOfficialCccd(row)).length;
-}
-
 /**
  * UX protection truoc khi gui duyet: chi la lop bao ve giao dien, KHONG phai authorization.
  * Tra ly do chan hoac null khi duoc phep mo confirm.
@@ -145,13 +115,6 @@ export function confirmBlockReason(
   submissionId: string,
 ): "UNSAVED_ROWS" | null {
   return unsavedRowCount(rows, submissionId) > 0 ? "UNSAVED_ROWS" : null;
-}
-
-export function officialSubmitCccdBlockReason(
-  rows: readonly Pick<LiveDraftRow, "submissionId" | "profile">[],
-  submissionId: string,
-): "MISSING_CCCD" | null {
-  return missingCccdRowCount(rows, submissionId) > 0 ? "MISSING_CCCD" : null;
 }
 
 export function dropSubmissionRows(

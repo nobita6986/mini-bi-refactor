@@ -368,15 +368,21 @@ export function updateSpreadsheetRowProviderType(
 
   const rows = baseModel.rows.map((row) => {
     if (row.clientRowId !== clientRowId || row.providerType === providerType) return row;
+    const prevRecruiterScope = row.providerType === "ctv" ? "hrp" : row.providerType;
+    const nextRecruiterScope = providerType === "ctv" ? "hrp" : providerType;
+    const keepRecruiter = prevRecruiterScope !== "" && prevRecruiterScope === nextRecruiterScope;
+    const nextCollaboratorId = providerType === "ctv" ? (row.collaboratorId ?? "") : "";
     const nextCells: Record<string, string> = {
       ...row.cells,
-      recruiter_id: "",
-      ...(Object.hasOwn(row.cells, "collaborator_id") ? { collaborator_id: "" } : {}),
+      recruiter_id: keepRecruiter ? (row.cells.recruiter_id ?? "") : "",
     };
+    if (providerType !== "ctv" && Object.hasOwn(nextCells, "collaborator_id")) {
+      nextCells.collaborator_id = "";
+    }
     return {
       ...row,
       providerType,
-      collaboratorId: "",
+      collaboratorId: nextCollaboratorId,
       cells: nextCells,
       // P3-W07C-R1: danh dau activated de row khong reset ve placeholder.
       lazyDefaultsApplied: true,

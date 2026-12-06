@@ -163,22 +163,12 @@ export function buildSpreadsheetValidation(input: {
     const staged = clientRowId !== null ? stagedByClientId.get(clientRowId) : undefined;
     if (!staged) return previewRow;
 
-    let extraIssues = [...previewRow.issues];
+    const extraIssues = [...previewRow.issues];
     const catalog = input.catalogFor(previewRow.row.first_work_date || input.referenceDate);
     let resolvedCollaboratorId: string | null = null;
-    const expectedRecruiterProvider =
-      staged.providerType === "ctv" ? "hrp" : staged.providerType;
 
-    if (staged.providerType === "") {
-      extraIssues.push(profileIssue("PROVIDER_REQUIRED", "error", previewRow.sourceRow, "provider_type"));
-    } else if (staged.providerType === "ctv") {
-      const collabId = (staged.collaboratorId ?? staged.cells.collaborator_id ?? "").trim();
-      const recruiterId = (staged.cells.recruiter_id ?? "").trim();
-      if (recruiterId === "") {
-        // For CTV, missing HRP recruiter is reported either as CTV_REQUIRED (no CTV chosen yet)
-        // or CTV_RECRUITER_REQUIRED (CTV chosen by unlinked admin without supervising HRP).
-        extraIssues = extraIssues.filter((item) => item.field !== "recruiter_id");
-      }
+    if (staged.providerType === "ctv") {
+      const collabId = (staged.collaboratorId ?? "").trim();
       if (collabId === "") {
         extraIssues.push(profileIssue("CTV_REQUIRED", "error", previewRow.sourceRow, "collaborator_id"));
       } else if (catalog?.collaborators &&
@@ -187,28 +177,9 @@ export function buildSpreadsheetValidation(input: {
       } else {
         resolvedCollaboratorId = collabId;
       }
-      if (recruiterId === "") {
-        if (collabId !== "") {
-          extraIssues.push(profileIssue("CTV_RECRUITER_REQUIRED", "error", previewRow.sourceRow, "recruiter_id"));
-        }
-      } else if (previewRow.resolved.provider_type === "vendor" &&
-                 !extraIssues.some((item) => item.field === "recruiter_id")) {
+      if (previewRow.resolved.provider_type === "vendor" &&
+          !extraIssues.some((item) => item.field === "recruiter_id")) {
         extraIssues.push(profileIssue("PASTE_CATALOG_MISSING", "error", previewRow.sourceRow, "recruiter_id"));
-      }
-    } else if (
-      previewRow.resolved.provider_type !== null &&
-      previewRow.resolved.provider_type !== expectedRecruiterProvider &&
-      !extraIssues.some((item) => item.field === "recruiter_id")
-    ) {
-      extraIssues.push(profileIssue("PASTE_CATALOG_MISSING", "error", previewRow.sourceRow, "recruiter_id"));
-    }
-
-    const rawNationalId = (staged.cells.national_id ?? "").trim();
-    if (!extraIssues.some((item) => item.field === "national_id")) {
-      if (rawNationalId === "") {
-        extraIssues.push(profileIssue("PASTE_VALUE_REQUIRED", "error", previewRow.sourceRow, "national_id"));
-      } else if (!/^[0-9]{12}$/.test(rawNationalId) || rawNationalId === "000000000000") {
-        extraIssues.push(profileIssue("PASTE_NATIONAL_ID_INVALID", "error", previewRow.sourceRow, "national_id"));
       }
     }
 
@@ -244,25 +215,16 @@ export function buildSpreadsheetValidation(input: {
   const cellIssues: SpreadsheetCellIssue[] = [];
   const headerIssues: SpreadsheetCellIssue[] = [];
   for (const issue of preview.issues) {
-    const columnKey = issue.field === "collaborator_id"
-      ? "recruiter_id"
-      : (issue.field === null ? null : issue.field);
     const mapped: SpreadsheetCellIssue = Object.freeze({
       clientRowId: issue.row >= 2 ? clientRowIdForSourceRow(issue.row) : null,
-      columnKey,
+      columnKey: issue.field === null ? null : issue.field,
       code: issue.code,
       severity: issue.severity,
-      message: issue.code === "PROVIDER_REQUIRED"
-        ? "Vui lòng chọn nguồn tuyển."
-        : issue.code === "CTV_RECRUITER_REQUIRED"
-          ? "Chưa có nhân viên HRP phụ trách CTV. Mở Sửa nhanh để chọn nhân viên HRP phụ trách."
-          : issue.code === "CTV_REQUIRED"
-            ? "Vui lòng chọn CTV khi nguồn là CTV."
-            : issue.field === "collaborator_id" && issue.code === "PASTE_CATALOG_MISSING"
-              ? "CTV không tồn tại hoặc đã ngừng hoạt động."
-              : issue.field === "national_id" && issue.code === "PASTE_NATIONAL_ID_INVALID"
-                ? "CCCD phải gồm đúng 12 chữ số (giữ số 0 đầu, không chấp nhận 000000000000)."
-                : workerProfileIssueMessage(issue.code),
+      message: issue.code === "CTV_REQUIRED"
+        ? "Vui lòng chọn CTV khi nguồn là CTV."
+        : issue.field === "collaborator_id" && issue.code === "PASTE_CATALOG_MISSING"
+          ? "CTV không tồn tại hoặc đã ngừng hoạt động."
+          : workerProfileIssueMessage(issue.code),
     });
     if (issue.row >= 2 && mapped.clientRowId !== null) cellIssues.push(mapped);
     else headerIssues.push(mapped);

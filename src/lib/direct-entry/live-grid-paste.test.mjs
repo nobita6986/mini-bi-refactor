@@ -9,7 +9,6 @@ import { mapClipboardFromAnchor } from "./direct-entry-grid-clipboard.ts";
 import {
   DRAFT_EDITABLE_GRID_FIELDS,
   applyLiveGridPaste,
-  patchLiveDraftRowFromGrid,
   undoLiveGridPaste,
 } from "./live-grid-paste.ts";
 import { createSpreadsheetRowModel } from "./spreadsheet-row-model.ts";
@@ -273,54 +272,4 @@ test("paste đổi định danh làm binding cũ không còn bindable cho portra
       stageId: "44444444-4444-4444-8444-444444444444",
     }]]),
   }).size, 0);
-});
-
-test("clipboard TSV paste on reordered columns preserves leading zeros in CCCD and phone", () => {
-  const model = createSpreadsheetRowModel();
-  const result = apply({
-    model,
-    map: mapping([["2026-11-28", "001095008811", "Nguyễn Văn Mới", "0912345678"]], 0, "first_work_date"),
-  });
-  assert.equal(result.ok, true);
-  assert.equal(result.stagedModel.rows[0].cells.first_work_date, "2026-11-28");
-  assert.equal(result.stagedModel.rows[0].cells.national_id, "001095008811");
-  assert.equal(result.stagedModel.rows[0].cells.display_name, "Nguyễn Văn Mới");
-  assert.equal(result.stagedModel.rows[0].cells.phone, "0912345678");
-});
-
-test("patchLiveDraftRowFromGrid clears incompatible recruiter and collaborator on source switch without auto-picking", () => {
-  const row = liveRow({ collaboratorId: "CTV001", providerType: "ctv" });
-  const recruiters = [
-    {
-      recruiter_id: "33333333-3333-4333-8333-333333333333",
-      display_name: "Recruiter 1",
-      label: "Recruiter 1",
-      provider_type: "hrp",
-      team_id: "team-1",
-      team_display_name: "Team 1",
-      personnel_code: "r1",
-      vendor_id: null,
-      active: true,
-    },
-    {
-      recruiter_id: "44444444-4444-4444-8444-444444444444",
-      display_name: "Vendor 1",
-      label: "Vendor 1",
-      provider_type: "vendor",
-      team_id: null,
-      team_display_name: null,
-      personnel_code: null,
-      vendor_id: "V1",
-      active: true,
-    },
-  ];
-  const switchedToVendor = patchLiveDraftRowFromGrid(row, { provider_type: "vendor" }, recruiters);
-  assert.equal(switchedToVendor.providerType, "vendor");
-  assert.equal(switchedToVendor.recruiterId, "");
-  assert.equal(switchedToVendor.collaboratorId, null);
-
-  const switchedToHrp = patchLiveDraftRowFromGrid(row, { provider_type: "hrp" }, recruiters);
-  assert.equal(switchedToHrp.providerType, "hrp");
-  assert.equal(switchedToHrp.recruiterId, "");
-  assert.equal(switchedToHrp.collaboratorId, null);
 });

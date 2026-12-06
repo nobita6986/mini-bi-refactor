@@ -16,7 +16,6 @@ import {
 import { canExportAllWorkers, canExportWorkers } from "@/lib/direct-entry/worker-export-ui-model";
 import {
   adminSecurityNavPredicate,
-  canManageWorkerReviewHolds,
   canReadWorkerDirectoryCatalog,
   resolveAllowedWorkerOperationsTabs,
   workerOperationsAllScopePredicate,
@@ -88,7 +87,6 @@ export default async function WorkerOperationsPage({
       };
       const canExport = canExportWorkers(actorProjection);
       const canExportAll = canExportAllWorkers(projection);
-      const canManageReviewHolds = canManageWorkerReviewHolds(projection);
       return (
         <WorkerOperations
           allowedTabs={allowedTabs}
@@ -97,16 +95,13 @@ export default async function WorkerOperationsPage({
           canSeeTeamWorkers={canSeeTeamWorkers}
           canExport={canExport}
           canExportAll={canExportAll}
-          canManageReviewHolds={canManageReviewHolds}
           actor={actorProjection}
           workerPortalEnabled={workerPortalEnabled}
           canResetWorkerPassword={workerPortalEnabled && projection !== null && adminSecurityNavPredicate(projection)}
-          initialPageTab={deepLink.initialPageTab}
           initialScope={deepLink.initialScope}
           initialProjectId={deepLink.initialProjectId}
           initialEntryId={deepLink.initialEntryId}
           initialWorkerId={deepLink.initialWorkerId}
-          initialIntakeConfirmationStatus={deepLink.initialIntakeConfirmationStatus}
         />
       );
     }

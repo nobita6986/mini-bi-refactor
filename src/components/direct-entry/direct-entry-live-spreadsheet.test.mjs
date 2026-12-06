@@ -333,12 +333,3 @@ test("khong co N+1 entry-detail fetch trong duong staged", () => {
 //   circular import.
 // - Không thay đổi `package.json` / `pnpm-lock.yaml`.
 import "./direct-entry-text-cell-regression.test.mjs";
-
-test("self_recruiter_suggestion, merged HRP/Đối tác, and official submit CCCD guard are wired in live", () => {
-  assert.match(live, /self_recruiter_suggestion/);
-  assert.match(live, /selfRecruiterSuggestion=\{selfRecruiterSuggestion\}/);
-  assert.match(live, /selfHrpRecruiterId=\{selfHrpRecruiterId\}/);
-  assert.match(live, /missingCccdSubmissionIds=\{missingCccdSubmissionIds\}/);
-  assert.match(live, /officialSubmitCccdBlockReason\(/);
-  assert.match(live, /Nhân viên HRP phụ trách CTV/);
-});

@@ -162,39 +162,6 @@ export const externalAccountProvisionerNavPredicate: NavCapabilityPredicate = (a
 /** Security administration remains limited to the canonical Full Admin triple. */
 export const adminSecurityNavPredicate = adminAuthorityNavPredicate;
 
-export type ReviewHoldAuthorityActor =
-  | NavActorProjection
-  | {
-      capabilities: readonly string[];
-      scopes: readonly { kind: string }[];
-      effective_grants?: readonly {
-        capability: string;
-        scope_kind: string;
-        scope_id?: string | null;
-      }[];
-      partner_account?: NavPartnerAccountProjection | null;
-      worker_account?: NavWorkerAccountProjection | null;
-    };
-
-/**
- * Mirrors SQL `worker_identity__internal_assert_review_hold_ops`:
- * Full Admin (`adminSecurityNavPredicate`) OR paired `ALL` grant on
- * `entry_admin` | `entry_privileged_edit` | `change_review`.
- */
-export function canManageWorkerReviewHolds(
-  actor: ReviewHoldAuthorityActor | null | undefined,
-): boolean {
-  if (!actor) return false;
-  const normalized = actor as NavActorProjection;
-  if (!isInternalBiActor(normalized)) return false;
-  return (
-    adminSecurityNavPredicate(normalized) ||
-    hasNavAllCapability(normalized, "entry_admin") ||
-    hasNavAllCapability(normalized, "entry_privileged_edit") ||
-    hasNavAllCapability(normalized, "change_review")
-  );
-}
-
 /** Admin area catalog tabs remain available to catalog operators or Full Admin. */
 export const adminAreaNavPredicate: NavCapabilityPredicate = (actor) =>
   catalogOperatorNavPredicate(actor) || adminSecurityNavPredicate(actor);

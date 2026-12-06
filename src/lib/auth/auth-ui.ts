@@ -84,8 +84,6 @@ const SAFE_PROJECT_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const RAW_NATIONAL_ID_RE = /^[0-9]{9,12}$/;
 const WORKER_DIRECTORY_SCOPES = new Set(["managed", "recruited", "team", "all"]);
 const INTAKE_CONFIRMATION_STATUSES = new Set(["PENDING", "CONFIRMED"]);
-const WORKER_OPERATIONS_PAGE_TABS = new Set(["profiles", "review-holds"]);
-export type WorkerOperationsPageTab = "workers" | "profiles" | "review-holds";
 
 function sanitizeUuidParam(raw: string | null | undefined): string | null {
   if (typeof raw !== "string") return null;
@@ -103,7 +101,6 @@ function sanitizeProjectIdParam(raw: string | null | undefined): string | null {
 }
 
 export type WorkerOperationsDeepLinkParams = {
-  initialPageTab?: WorkerOperationsPageTab;
   initialScope?: "managed" | "recruited" | "team" | "all";
   initialProjectId?: string;
   initialEntryId?: string;
@@ -128,10 +125,6 @@ export function parseWorkerOperationsDeepLink(
   source: URLSearchParams | Record<string, string | string[] | undefined>,
 ): WorkerOperationsDeepLinkParams {
   const out: WorkerOperationsDeepLinkParams = {};
-  const rawTab = firstParamValue(source, "tab")?.trim();
-  if (rawTab && WORKER_OPERATIONS_PAGE_TABS.has(rawTab)) {
-    out.initialPageTab = rawTab as "profiles" | "review-holds";
-  }
   const rawScope = firstParamValue(source, "scope")?.trim();
   if (rawScope && WORKER_DIRECTORY_SCOPES.has(rawScope)) {
     out.initialScope = rawScope as WorkerOperationsDeepLinkParams["initialScope"];
@@ -148,21 +141,6 @@ export function parseWorkerOperationsDeepLink(
       rawStatus as WorkerOperationsDeepLinkParams["initialIntakeConfirmationStatus"];
   }
   return out;
-}
-
-function serializeWorkerOperationsDeepLink(deep: WorkerOperationsDeepLinkParams): string {
-  const reconstructed = new URLSearchParams();
-  if (deep.initialScope) reconstructed.set("scope", deep.initialScope);
-  if (deep.initialProjectId) reconstructed.set("project_id", deep.initialProjectId);
-  if (deep.initialEntryId) reconstructed.set("entry_id", deep.initialEntryId);
-  if (deep.initialWorkerId) reconstructed.set("worker_id", deep.initialWorkerId);
-  if (deep.initialIntakeConfirmationStatus) {
-    reconstructed.set("intake_confirmation_status", deep.initialIntakeConfirmationStatus);
-  }
-  if (deep.initialPageTab === "profiles" || deep.initialPageTab === "review-holds") {
-    reconstructed.set("tab", deep.initialPageTab);
-  }
-  return reconstructed.toString();
 }
 
 export const SAFE_PARTNER_DESTINATIONS = [
@@ -241,7 +219,16 @@ export function resolveSafeAuthDestination(next: string | null | undefined): str
   }
 
   if (path === "/direct-entry/workers") {
-    const qs = serializeWorkerOperationsDeepLink(parseWorkerOperationsDeepLink(searchParams));
+    const deep = parseWorkerOperationsDeepLink(searchParams);
+    const reconstructed = new URLSearchParams();
+    if (deep.initialScope) reconstructed.set("scope", deep.initialScope);
+    if (deep.initialProjectId) reconstructed.set("project_id", deep.initialProjectId);
+    if (deep.initialEntryId) reconstructed.set("entry_id", deep.initialEntryId);
+    if (deep.initialWorkerId) reconstructed.set("worker_id", deep.initialWorkerId);
+    if (deep.initialIntakeConfirmationStatus) {
+      reconstructed.set("intake_confirmation_status", deep.initialIntakeConfirmationStatus);
+    }
+    const qs = reconstructed.toString();
     return qs ? `${path}?${qs}` : path;
   }
 
@@ -284,7 +271,16 @@ export function resolveSafeWorkersLoginNext(
     }
   }
   if (searchParams) {
-    const qs = serializeWorkerOperationsDeepLink(parseWorkerOperationsDeepLink(searchParams));
+    const deep = parseWorkerOperationsDeepLink(searchParams);
+    const reconstructed = new URLSearchParams();
+    if (deep.initialScope) reconstructed.set("scope", deep.initialScope);
+    if (deep.initialProjectId) reconstructed.set("project_id", deep.initialProjectId);
+    if (deep.initialEntryId) reconstructed.set("entry_id", deep.initialEntryId);
+    if (deep.initialWorkerId) reconstructed.set("worker_id", deep.initialWorkerId);
+    if (deep.initialIntakeConfirmationStatus) {
+      reconstructed.set("intake_confirmation_status", deep.initialIntakeConfirmationStatus);
+    }
+    const qs = reconstructed.toString();
     return qs ? `/direct-entry/workers?${qs}` : "/direct-entry/workers";
   }
   return "/direct-entry/workers";

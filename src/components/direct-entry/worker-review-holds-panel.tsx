@@ -620,18 +620,12 @@ const inputClass =
 
 export type WorkerReviewHoldsPanelProps = {
   defaultExpanded?: boolean;
-  embeddedInTab?: boolean;
   onResolved?: () => void;
-  onOpenCountChange?: (openCount: number) => void;
-  onAccessDenied?: () => void;
 };
 
 export function WorkerReviewHoldsPanel({
   defaultExpanded = false,
-  embeddedInTab = false,
   onResolved,
-  onOpenCountChange,
-  onAccessDenied,
 }: WorkerReviewHoldsPanelProps) {
   const notify = useNotify();
   const statusFilterId = useId();
@@ -641,16 +635,10 @@ export function WorkerReviewHoldsPanel({
   const existingWorkerIdInputId = useId();
   const openerRef = useRef<HTMLElement | null>(null);
   const loadSeqRef = useRef(0);
-  const onOpenCountChangeRef = useRef(onOpenCountChange);
-  const onAccessDeniedRef = useRef(onAccessDenied);
-  useEffect(() => {
-    onOpenCountChangeRef.current = onOpenCountChange;
-    onAccessDeniedRef.current = onAccessDenied;
-  });
 
   const [accessState, setAccessState] = useState<"checking" | "allowed" | "hidden">("checking");
   const [userExpanded, setUserExpanded] = useState<boolean | null>(null);
-  const expanded = embeddedInTab ? true : (userExpanded ?? defaultExpanded);
+  const expanded = userExpanded ?? defaultExpanded;
   const [statusFilter, setStatusFilter] = useState<ReviewHoldStatusFilter>("OPEN");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -703,7 +691,6 @@ export function WorkerReviewHoldsPanel({
             setItems([]);
             setTotalCount(0);
             setOffset(0);
-            onAccessDeniedRef.current?.();
             return;
           }
           const payload = (await response.json().catch(() => null)) as unknown;
@@ -739,9 +726,6 @@ export function WorkerReviewHoldsPanel({
           setTotalCount(projected.total_count);
           setPageLimit(projected.limit);
           setOffset(projected.offset);
-          if (filter === "OPEN") {
-            onOpenCountChangeRef.current?.(projected.total_count);
-          }
           return;
         }
       } catch {
@@ -1063,27 +1047,6 @@ export function WorkerReviewHoldsPanel({
         dedupeKey: "worker-review-hold-resolved",
       });
       await loadHolds(statusFilter, offset);
-      if (statusFilter !== "OPEN" && onOpenCountChangeRef.current) {
-        try {
-          const countRes = await fetch(
-            `${REVIEW_HOLDS_ENDPOINT}?status=OPEN&limit=1&offset=0`,
-            {
-              cache: "no-store",
-              credentials: "same-origin",
-              headers: { accept: "application/json" },
-            },
-          );
-          if (countRes.status === 200) {
-            const countPayload = (await countRes.json().catch(() => null)) as unknown;
-            const projectedCount = projectReviewHoldsListPage(countPayload);
-            if (projectedCount) {
-              onOpenCountChangeRef.current(projectedCount.total_count);
-            }
-          }
-        } catch {
-          // Best-effort badge sync when resolving from non-OPEN filter.
-        }
-      }
       if (payload.hold_status !== "OPEN") {
         onResolved?.();
       }
@@ -1168,40 +1131,24 @@ export function WorkerReviewHoldsPanel({
       className={styles.panel}
     >
       <div className={styles.header}>
-        {embeddedInTab ? (
-          <div className="flex flex-wrap items-center gap-2">
-            <h2
-              id="worker-review-holds-heading"
-              className="text-base font-semibold text-navy"
-            >
-              Hàng đợi đối chiếu hồ sơ & chuyển dự án
-            </h2>
-            {accessState === "allowed" ? (
-              <StatusBadge tone={totalCount > 0 && statusFilter === "OPEN" ? "warning" : "neutral"}>
-                {statusFilter === "OPEN" ? `${totalCount} chờ xử lý` : `${totalCount} mục`}
-              </StatusBadge>
-            ) : null}
-          </div>
-        ) : (
-          <button
-            type="button"
-            id="worker-review-holds-heading"
-            data-testid="worker-review-holds-toggle"
-            aria-expanded={expanded}
-            className={styles.toggleButton}
-            onClick={() => setUserExpanded(!expanded)}
-          >
-            <span>Hàng đợi đối chiếu hồ sơ & chuyển dự án</span>
-            {accessState === "allowed" ? (
-              <StatusBadge tone={totalCount > 0 && statusFilter === "OPEN" ? "warning" : "neutral"}>
-                {statusFilter === "OPEN" ? `${totalCount} chờ xử lý` : `${totalCount} mục`}
-              </StatusBadge>
-            ) : null}
-            <span className="text-xs font-normal text-muted">
-              {expanded ? "Thu gọn" : "Mở rộng"}
-            </span>
-          </button>
-        )}
+        <button
+          type="button"
+          id="worker-review-holds-heading"
+          data-testid="worker-review-holds-toggle"
+          aria-expanded={expanded}
+          className={styles.toggleButton}
+          onClick={() => setUserExpanded(!expanded)}
+        >
+          <span>Hàng đợi đối chiếu hồ sơ & chuyển dự án</span>
+          {accessState === "allowed" ? (
+            <StatusBadge tone={totalCount > 0 && statusFilter === "OPEN" ? "warning" : "neutral"}>
+              {statusFilter === "OPEN" ? `${totalCount} chờ xử lý` : `${totalCount} mục`}
+            </StatusBadge>
+          ) : null}
+          <span className="text-xs font-normal text-muted">
+            {expanded ? "Thu gọn" : "Mở rộng"}
+          </span>
+        </button>
       </div>
 
       {expanded ? (

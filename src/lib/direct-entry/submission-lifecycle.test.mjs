@@ -9,14 +9,9 @@ import {
   EMPTY_INTENT_KEY,
   formatHcmDateTime,
   isRowEditable,
-  isStrictOfficialCccd12,
   isSubmissionEditable,
   mergeReloadedDrafts,
-  MISSING_CCCD_SUBMIT_MESSAGE,
-  missingCccdRowCount,
-  officialSubmitCccdBlockReason,
   resolveIntentKey,
-  rowHasValidOfficialCccd,
   shortRef,
   SUBMISSION_STATE_LABELS,
   transitionErrorMessage,
@@ -210,48 +205,4 @@ test("messages and formatting stay sanitized and deterministic", () => {
   assert.equal(formatHcmDateTime("2026-10-04T17:30:00.000000Z"), "05/10/2026 00:30");
   assert.equal(formatHcmDateTime("not-a-date"), "—");
   assert.equal(shortRef(submissionId), "b1000000");
-});
-
-test("official submit CCCD check preserves leading zeros, rejects 000000000000/9-digit/missing, allows redacted present", () => {
-  assert.equal(isStrictOfficialCccd12("079095008811"), true);
-  assert.equal(isStrictOfficialCccd12("000000000000"), false);
-  assert.equal(isStrictOfficialCccd12("123456789"), false);
-  assert.equal(isStrictOfficialCccd12(""), false);
-  assert.equal(isStrictOfficialCccd12(null), false);
-
-  const withNationalId = (nationalIdField, overrides = {}) => {
-    const base = row(overrides);
-    return {
-      ...base,
-      profile: {
-        ...base.profile,
-        worker_details: {
-          ...base.profile.worker_details,
-          national_id: nationalIdField,
-        },
-      },
-    };
-  };
-
-  assert.equal(rowHasValidOfficialCccd(withNationalId({ state: "provided", value: "079095008811" })), true);
-  assert.equal(rowHasValidOfficialCccd(withNationalId({ state: "provided", value: "000000000000" })), false);
-  assert.equal(rowHasValidOfficialCccd(withNationalId({ state: "provided", value: "123456789" })), false);
-  assert.equal(rowHasValidOfficialCccd(withNationalId({ state: "omitted" })), false);
-  assert.equal(rowHasValidOfficialCccd(withNationalId({ state: "intentionally_blank" })), false);
-  assert.equal(rowHasValidOfficialCccd(withNationalId({ state: "redacted", present: true })), true);
-  assert.equal(rowHasValidOfficialCccd(withNationalId({ state: "redacted", present: false })), false);
-
-  const rows = [
-    withNationalId({ state: "provided", value: "079095008811" }, { rowId: entryA }),
-    withNationalId({ state: "omitted" }, { rowId: entryB }),
-    withNationalId({ state: "provided", value: "000000000000" }, {
-      rowId: "c1000000-0000-4000-8000-000000000003",
-      submissionId: otherSubmissionId,
-    }),
-  ];
-  assert.equal(missingCccdRowCount(rows, submissionId), 1);
-  assert.equal(officialSubmitCccdBlockReason(rows, submissionId), "MISSING_CCCD");
-  assert.equal(officialSubmitCccdBlockReason(rows, otherSubmissionId), "MISSING_CCCD");
-  assert.equal(officialSubmitCccdBlockReason([rows[0]], submissionId), null);
-  assert.match(MISSING_CCCD_SUBMIT_MESSAGE, /12 chữ số/);
 });

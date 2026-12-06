@@ -132,7 +132,7 @@ test("parseFullProfilePayload enforces 12-digit CCCD and allows blank display_na
   assert.equal(v11ValidGrid.ok, true);
 });
 
-test("buildFormProfileValidation requires 12-digit CCCD and allows blank display_name in Form mode while buildSpreadsheetValidation requires both 12-digit CCCD and display_name in Grid mode", () => {
+test("buildFormProfileValidation requires 12-digit CCCD and allows blank display_name in Form mode while buildSpreadsheetValidation (Grid mode) stays unchanged", () => {
   const rowBlankNameWithCccd = {
     clientRowId: "r1",
     defaultLaborType: "TEMPORARY",
@@ -190,7 +190,7 @@ test("buildFormProfileValidation requires 12-digit CCCD and allows blank display
     ),
   );
 
-  // Grid mode: requires both display_name and 12-digit national_id
+  // Grid mode: still requires displayName and allows empty nationalId
   const gridWithBlankName = buildSpreadsheetValidation({
     rows: [rowBlankNameWithCccd],
     referenceDate: "2026-04-10",
@@ -208,12 +208,7 @@ test("buildFormProfileValidation requires 12-digit CCCD and allows blank display
     referenceDate: "2026-04-10",
     catalogFor: () => PASTE_CATALOG,
   });
-  assert.equal(gridWithNameWithoutCccd.canSave, false);
-  assert.ok(
-    gridWithNameWithoutCccd.cellIssues.some(
-      (issue) => issue.clientRowId === "r1" && issue.columnKey === "national_id",
-    ),
-  );
+  assert.equal(gridWithNameWithoutCccd.canSave, true);
 });
 
 test("cccd-review-contract parses queue query and resolve requests", () => {

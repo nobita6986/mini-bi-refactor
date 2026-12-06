@@ -51,7 +51,7 @@ test("Status badge colors (ON=green, OFF=gray, UNCONFIRMED=amber), dark-mode sem
   assert.match(css, /@media \(prefers-color-scheme: dark\)/);
 });
 
-test("AT-02: EXISTING_PROFILE shows full unmasked CCCD, inline edit with readOnly/disabled CCCD, and no reset lookup buttons", () => {
+test("AT-02: EXISTING_PROFILE shows full unmasked CCCD, inline edit with readOnly/disabled CCCD, and reset lookup", () => {
   assert.match(component, /data-testid="intake-existing-profile-card"/);
   assert.match(
     component,
@@ -59,69 +59,11 @@ test("AT-02: EXISTING_PROFILE shows full unmasked CCCD, inline edit with readOnl
   );
   assert.match(component, /Dùng hồ sơ này/);
   assert.match(component, /Sửa thông tin cá nhân/);
-  assert.doesNotMatch(component, /Đổi số tìm kiếm/);
-  assert.doesNotMatch(component, /intake-reset-lookup-btn/);
-  assert.doesNotMatch(component, /handleResetLookup/);
+  assert.match(component, /Đổi số tìm kiếm/);
   assert.match(component, /data-testid="intake-inline-edit-cccd-readonly"/);
   assert.match(component, /readOnly\s+disabled\s+data-testid="intake-inline-edit-cccd-readonly"/);
   assert.match(component, /updateWorkerProfileIntake\(/);
   assert.match(component, /VERSION_CONFLICT/);
-});
-
-test("Req 4.1: Aligned Step-1 search row (desktop & mobile), hint below row, and immediate stale-result invalidation", () => {
-  // Label above lookupRow, input+button inside lookupRow, hint below lookupRow
-  assert.match(
-    component,
-    /<label[^>]*htmlFor="intake-cccd-input"[^>]*>[\s\S]*?Tìm hồ sơ NLĐ[\s\S]*?<\/label>\s*<div className=\{styles\.lookupRow\}>[\s\S]*?data-testid="intake-cccd-input"[\s\S]*?data-testid="intake-cccd-lookup-btn"[\s\S]*?<\/div>\s*<span className=\{styles\.fieldHint\}>/,
-  );
-  assert.match(
-    css,
-    /\.lookupRow\s*\{[\s\S]*?display:\s*grid;[\s\S]*?grid-template-columns:\s*minmax\(0,\s*1fr\)\s*auto;[\s\S]*?align-items:\s*stretch;/,
-  );
-  assert.match(
-    css,
-    /\.lookupControl\s*\{[\s\S]*?height:\s*44px;[\s\S]*?min-height:\s*44px;[\s\S]*?box-sizing:\s*border-box;[\s\S]*?margin:\s*0;/,
-  );
-  const mobileMedia = css.slice(css.indexOf("@media (max-width: 767px)"));
-  assert.doesNotMatch(mobileMedia, /\.lookupRow\s*\{/);
-
-  // AbortController + sequence guard + immediate invalidation on unifiedQuery change
-  assert.match(component, /searchAbortRef/);
-  assert.match(component, /searchSeqRef/);
-  assert.match(component, /signal:\s*controller\.signal/);
-  assert.match(
-    component,
-    /handleUnifiedInputChange[\s\S]*?cancelInFlightSearch\(\);\s*lookupController\.cancel\(\);[\s\S]*?setSearchResults\(null\);[\s\S]*?setSearchError\(null\);[\s\S]*?setCollision\(null\);[\s\S]*?setInlineEditOpen\(false\);[\s\S]*?setInlineEditError\(null\);[\s\S]*?setInlineEditMessage\(""\);[\s\S]*?setStep1Error\(null\);[\s\S]*?setQrMessage\(null\);/,
-  );
-  assert.match(
-    component,
-    /handleUnifiedInputChange[\s\S]*?selectedProfile:\s*null,\s*step1JustCreated:\s*false,\s*step1Indeterminate:\s*false,/,
-  );
-});
-
-test("Req 4.2: Merged Step-2 HRP/Đối tác select (HRP/Vendor/CTV) without intake-step2-collaborator and conditional CTV HRP owner", () => {
-  assert.match(component, /selfRecruiterSuggestion\?:\s*string \| null/);
-  assert.doesNotMatch(component, /intake-step2-collaborator/);
-  assert.match(component, /HRP\/Đối tác/);
-  assert.match(component, /data-testid="intake-step2-recruiter"/);
-  assert.match(component, /Chọn nhân viên HRP/);
-  assert.match(component, /Chọn Vendor/);
-  assert.match(component, /Chọn CTV/);
-  assert.match(component, /Chọn nguồn tuyển trước/);
-
-  // Switching provider_type always resets both recruiter_id and collaborator_id
-  assert.match(
-    component,
-    /provider_type:\s*nextProvider,\s*recruiter_id:\s*"",\s*collaborator_id:\s*"",/,
-  );
-
-  // Unlinked Admin/PM conditional HRP owner select shown ONLY when provider_type === "ctv" && !selfHrpRecruiterId
-  assert.match(
-    component,
-    /draft\.step2Form\.provider_type === "ctv" && !selfHrpRecruiterId/,
-  );
-  assert.match(component, /data-testid="intake-step2-ctv-recruiter"/);
-  assert.match(component, /Nhân viên HRP phụ trách CTV/);
 });
 
 test("AT-04, AT-05, AT-07, AT-11: create gated strictly on NOT_FOUND, reconciliation blocks create, error never fakes NOT_FOUND, collision comparison", () => {

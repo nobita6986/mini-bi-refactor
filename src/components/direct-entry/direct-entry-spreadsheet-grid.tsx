@@ -184,7 +184,6 @@ export type DirectEntrySpreadsheetGridProps = {
   zoomLevel?: number;
   onZoomChange?(level: number): void;
   toolbarActions?: ReactNode;
-  selfHrpRecruiterId?: string | null;
 };
 
 const PROVIDER_OPTIONS = ["hrp", "vendor", "ctv"] as const;
@@ -211,12 +210,12 @@ export function spreadsheetSelectOptions(
     return ["", ...(catalogs?.projects ?? []).map((option) => option.id)];
   }
   if (columnKey === "recruiter_id") {
-    if (providerType === "ctv") {
-      return (catalogs?.collaborators ?? [])
-        .filter((option) => option.active !== false)
-        .map((option) => option.id);
-    }
     return recruitersForProvider(catalogs?.recruiters ?? [], providerType).map((option) => option.id);
+  }
+  if (columnKey === "collaborator_id") {
+    return providerType === "ctv"
+      ? (catalogs?.collaborators ?? []).filter((option) => option.active !== false).map((option) => option.id)
+      : [];
   }
   return null;
 }
@@ -229,23 +228,19 @@ function SelectCellEditor(
   props: RenderEditCellProps<SpreadsheetGridRow> & {
     columnKey: string;
     catalogs: SpreadsheetCatalogOptions | undefined;
-    selfHrpRecruiterId?: string | null;
   },
 ) {
   const rowCatalogs = props.row.catalogOptions ?? props.catalogs;
   const options = spreadsheetSelectOptions(
     props.columnKey, rowCatalogs, props.row.providerType,
   ) ?? [];
-  const isCtvRecruiterCell = props.columnKey === "recruiter_id" && props.row.providerType === "ctv";
   const recruiter = rowCatalogs?.recruiters.find((option) =>
     option.id === props.row.cells.recruiter_id);
   const value = props.columnKey === "provider_type"
     ? props.row.providerType
-    : isCtvRecruiterCell
-      ? (props.row.cells.collaborator_id ?? "")
-      : props.columnKey === "recruiter_id"
-        ? recruiter?.id ?? ""
-        : props.row.cells[props.columnKey] ?? "";
+    : props.columnKey === "recruiter_id"
+      ? recruiter?.id ?? ""
+      : props.row.cells[props.columnKey] ?? "";
 
   // P3-W07A dropdown contract:
   //   1. Selecting an option commits via `onRowChange(row, true)`.
@@ -272,12 +267,12 @@ function SelectCellEditor(
           const providerType =
             next === "hrp" || next === "vendor" || next === "ctv" ? next : "";
           props.onRowChange(
-            providerType === props.row.providerType
-              ? props.row
+            providerType === "ctv"
+              ? { ...props.row, providerType }
               : {
                   ...props.row,
                   providerType,
-                  cells: { ...props.row.cells, recruiter_id: "", collaborator_id: "" },
+                  cells: { ...props.row.cells, collaborator_id: "" },
                 },
             true,
           );
@@ -291,37 +286,9 @@ function SelectCellEditor(
     );
   }
   if (props.columnKey === "recruiter_id") {
-    if (props.row.providerType === "ctv") {
-      const collaborators = (rowCatalogs?.collaborators ?? []).filter(
-        (option) => option.active !== false,
-      );
-      return (
-        <select aria-label="HRP/Đối tác" autoFocus value={value}
-          onChange={(event) => {
-            const collaboratorId = event.currentTarget.value;
-            props.onRowChange(
-              {
-                ...props.row,
-                cells: {
-                  ...props.row.cells,
-                  collaborator_id: collaboratorId,
-                  ...(props.selfHrpRecruiterId ? { recruiter_id: props.selfHrpRecruiterId } : {}),
-                },
-              },
-              true,
-            );
-          }}
-          onBlur={commitBlur}>
-          <option value="">—</option>
-          {collaborators.map((option) => (
-            <option key={option.id} value={option.id}>{option.label}</option>
-          ))}
-        </select>
-      );
-    }
     const recruiters = recruitersForProvider(rowCatalogs?.recruiters ?? [], props.row.providerType);
     return (
-      <select aria-label="HRP/Đối tác" autoFocus value={value}
+      <select aria-label="Người tuyển / Vendor" autoFocus value={value}
         disabled={props.row.providerType === ""}
         onChange={(event) => commit(event.currentTarget.value)}
         onBlur={commitBlur}>
@@ -396,16 +363,12 @@ function SelectCellEditor(
  */
 function SearchableCatalogCellEditor(
   props: RenderEditCellProps<SpreadsheetGridRow> & {
-    columnKey: "project_id" | "recruiter_id";
+    columnKey: "project_id" | "recruiter_id" | "collaborator_id";
     catalogs: SpreadsheetCatalogOptions | undefined;
-    selfHrpRecruiterId?: string | null;
   },
 ) {
   const rowCatalogs = props.row.catalogOptions ?? props.catalogs;
-  const isCtvRecruiterCell = props.columnKey === "recruiter_id" && props.row.providerType === "ctv";
-  const storedValue = isCtvRecruiterCell
-    ? (props.row.cells.collaborator_id ?? "")
-    : (props.row.cells[props.columnKey] ?? "");
+  const storedValue = props.row.cells[props.columnKey] ?? "";
 
   const options = useMemo<readonly CatalogSearchOption[]>(() => {
     if (props.columnKey === "project_id") {
@@ -413,7 +376,8 @@ function SearchableCatalogCellEditor(
         id: project.id, label: project.label, keywords: project.keywords,
       }));
     }
-    if (isCtvRecruiterCell) {
+    if (props.columnKey === "collaborator_id") {
+      if (props.row.providerType !== "ctv") return [];
       return (rowCatalogs?.collaborators ?? [])
         .filter((collaborator) => collaborator.active !== false)
         .map((collaborator) => ({
@@ -428,7 +392,7 @@ function SearchableCatalogCellEditor(
         label: recruiter.label,
         keywords: [recruiter.personnel_code, recruiter.vendor_id].filter(Boolean).join(" "),
       }));
-  }, [isCtvRecruiterCell, props.columnKey, props.row.providerType, rowCatalogs]);
+  }, [props.columnKey, props.row.providerType, rowCatalogs]);
 
   /** Ca hai cot deu luu stable catalog ID; label/keywords chi de hien thi/nhan dien row cu. */
   const selected = findCatalogOptionByStoredValue(options, storedValue);
@@ -491,20 +455,9 @@ function SearchableCatalogCellEditor(
   }, [updatePopup]);
 
   const commit = (option: CatalogSearchOption) => {
-    const nextCells = isCtvRecruiterCell
-      ? {
-          ...props.row.cells,
-          collaborator_id: option.id,
-          ...(props.selfHrpRecruiterId ? { recruiter_id: props.selfHrpRecruiterId } : {}),
-        }
-      : {
-          ...props.row.cells,
-          [props.columnKey]: option.id,
-          ...(props.columnKey === "recruiter_id" ? { collaborator_id: "" } : {}),
-        };
     props.onRowChange({
       ...props.row,
-      cells: nextCells,
+      cells: { ...props.row.cells, [props.columnKey]: option.id },
     }, true);
   };
 
@@ -537,7 +490,13 @@ function SearchableCatalogCellEditor(
   return (
     <div className={styles.searchEditor}>
       <input
-        aria-label={props.columnKey === "project_id" ? "Dự án" : "HRP/Đối tác"}
+        aria-label={
+          props.columnKey === "project_id"
+            ? "Dự án"
+            : props.columnKey === "collaborator_id"
+              ? "CTV"
+              : "Người tuyển / Vendor"
+        }
         autoFocus
         role="combobox"
         aria-expanded="true"
@@ -744,7 +703,6 @@ export function DirectEntrySpreadsheetGrid(props: DirectEntrySpreadsheetGridProp
     notice, canUndo, onUndo, saveMessage, saveTone,
     selectedClientRowId, onSelectedClientRowChange,
     zoomLevel, onZoomChange, toolbarActions,
-    selfHrpRecruiterId = null,
   } = props;
 
   // P3-W07C-R1 zoom: chi chap nhan cac muc co dinh; mac dinh 100.
@@ -791,7 +749,8 @@ export function DirectEntrySpreadsheetGrid(props: DirectEntrySpreadsheetGridProp
   const columns = useMemo<readonly Column<SpreadsheetGridRow>[]>(() => {
     const build = (column: DirectEntryGridColumn): Column<SpreadsheetGridRow> => {
       const editable = column.editor !== "readonly" && column.editor !== "action" &&
-        (column.key === "provider_type" || column.pasteMode === "write");
+        (column.key === "provider_type" || column.key === "collaborator_id" ||
+          column.pasteMode === "write");
       const headerLabel = column.required
         ? <span><span>{column.label}</span><span className={styles.requiredMark} aria-hidden="true"> *</span><span className={styles.srOnly}> (bắt buộc)</span></span>
         : column.label;
@@ -820,8 +779,13 @@ export function DirectEntrySpreadsheetGrid(props: DirectEntrySpreadsheetGridProp
             if (row.providerType === "vendor") return "Vendor";
             return "";
           }
-          if (column.key === "recruiter_id") {
-            return row.providerType === "ctv" ? (row.collaboratorLabel ?? "") : row.recruiterLabel;
+          if (column.key === "recruiter_id") return row.recruiterLabel;
+          if (column.key === "collaborator_id") {
+            const code = row.cells.collaborator_id ?? "";
+            if (code === "") return "";
+            const match = (row.catalogOptions?.collaborators ?? catalogOptions?.collaborators)
+              ?.find((item) => item.id === code);
+            return row.collaboratorLabel || match?.label || code;
           }
           if (column.key === "labor_type") {
             const key = row.cells.labor_type ?? "";
@@ -871,15 +835,16 @@ export function DirectEntrySpreadsheetGrid(props: DirectEntrySpreadsheetGridProp
         return {
           key: column.key, name: headerLabel, width: scaledWidth, resizable: true,
           editable: (row: SpreadsheetGridRow) => isEditable(row, column.key) &&
-            (column.key !== "recruiter_id" || row.providerType !== ""),
+            (column.key !== "recruiter_id" || row.providerType !== "") &&
+            (column.key !== "collaborator_id" || row.providerType === "ctv"),
           renderCell,
           renderEditCell: (editProps: RenderEditCellProps<SpreadsheetGridRow>) => (
-            column.key === "project_id" || column.key === "recruiter_id"
+            column.key === "project_id" || column.key === "recruiter_id" ||
+            column.key === "collaborator_id"
               // P3-W07C-R4: cac cot catalog dung dropdown co tim kiem.
               ? <SearchableCatalogCellEditor {...editProps} columnKey={column.key}
-                  catalogs={catalogOptions} selfHrpRecruiterId={selfHrpRecruiterId} />
-              : <SelectCellEditor {...editProps} columnKey={column.key} catalogs={catalogOptions}
-                  selfHrpRecruiterId={selfHrpRecruiterId} />
+                  catalogs={catalogOptions} />
+              : <SelectCellEditor {...editProps} columnKey={column.key} catalogs={catalogOptions} />
           ),
         };
       }
@@ -914,7 +879,7 @@ export function DirectEntrySpreadsheetGrid(props: DirectEntrySpreadsheetGridProp
       .map((key) => directEntryGridColumn(key))
       .filter((column): column is DirectEntryGridColumn => column !== undefined);
     return dataColumns.map(build);
-  }, [catalogOptions, isEditable, issueFor, rowIndexOf, selfHrpRecruiterId, zoomFactor]);
+  }, [catalogOptions, isEditable, issueFor, rowIndexOf, zoomFactor]);
 
   const onRowsChange = useCallback((next: SpreadsheetGridRow[]) => {
     for (const row of next) {
@@ -989,16 +954,8 @@ export function DirectEntrySpreadsheetGrid(props: DirectEntrySpreadsheetGridProp
     if (!column || !row) return;
     if (!isEditable(row, column.key)) return;
     event.preventGridDefault();
-    if (column.key === "provider_type") {
-      onProviderTypeChange(row.clientRowId, "");
-      return;
-    }
-    if (column.key === "recruiter_id") {
-      onCellsChange(row.clientRowId, { recruiter_id: "", collaborator_id: "" });
-      return;
-    }
     onCellsChange(row.clientRowId, { [column.key]: "" });
-  }, [isEditable, onCellsChange, onProviderTypeChange, onSelectedClientRowChange, selectedClientRowId]);
+  }, [isEditable, onCellsChange, onSelectedClientRowChange, selectedClientRowId]);
 
   const onCellClick = useCallback((args: { row: SpreadsheetGridRow }) => {
     // P1.7-H07: click cell dong thoi chon row chua cell do, cap nhat
