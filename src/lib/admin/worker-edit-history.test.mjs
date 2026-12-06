@@ -684,6 +684,9 @@ const reactShim = {
     if (!instance.slots[index]) instance.slots[index] = { current: initial };
     return instance.slots[index];
   },
+  useId() {
+    return reactShim.useRef(`weh-id-${activeHookInstance.cursor}`).current;
+  },
   useMemo(factory, deps) {
     const instance = activeHookInstance;
     const index = instance.cursor++;
