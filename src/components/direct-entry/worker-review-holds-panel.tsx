@@ -35,6 +35,7 @@ export type ReviewHoldSourceEntry = {
   first_work_date: string | null;
   latest_status: string | null;
   voided: boolean;
+  would_create_cycle?: boolean;
 };
 
 export type ReviewHoldItem = {
@@ -131,7 +132,8 @@ function projectReviewHoldSourceEntries(raw: unknown): ReviewHoldSourceEntry[] |
     if (
       !isRecord(item) ||
       typeof item.entry_id !== "string" ||
-      typeof item.voided !== "boolean"
+      typeof item.voided !== "boolean" ||
+      (item.would_create_cycle !== undefined && typeof item.would_create_cycle !== "boolean")
     ) {
       return null;
     }
@@ -143,6 +145,9 @@ function projectReviewHoldSourceEntries(raw: unknown): ReviewHoldSourceEntry[] |
       first_work_date: typeof item.first_work_date === "string" ? item.first_work_date : null,
       latest_status: typeof item.latest_status === "string" ? item.latest_status : null,
       voided: item.voided,
+      ...(item.would_create_cycle !== undefined
+        ? { would_create_cycle: item.would_create_cycle }
+        : {}),
     });
   }
   return out;
@@ -187,7 +192,9 @@ export function defaultReviewHoldResolution(
   >,
 ): { resolution: ReviewHoldResolution; confirmTargetEntry: boolean; sourceEntryId: string } {
   if (isTransferReviewHoldReason(item.hold_reason) && item.target_entry_id !== null) {
-    const firstAssignable = item.source_entries.find((entry) => !entry.voided);
+    const firstAssignable = item.source_entries.find(
+      (entry) => !entry.voided && !entry.would_create_cycle,
+    );
     if (item.can_confirm_target_now) {
       return {
         resolution: "CONFIRMED_TARGET",
@@ -274,6 +281,9 @@ export function projectReviewHoldsListResponse(payload: unknown): ReviewHoldItem
 }
 
 export function reviewHoldResolveErrorMessage(status: number, code?: string | null): string {
+  if (code === "REVIEW_HOLD_SOURCE_CYCLE") {
+    return "Không thể gắn đợt nguồn này vì sẽ tạo vòng phụ thuộc giữa các đợt chuyển dự án.";
+  }
   if (code === "REVIEW_HOLD_SOURCE_STILL_ACTIVE") {
     return "Còn đợt nguồn đang ON — hãy chọn đợt nguồn để gửi PM cho nghỉ trước.";
   }
@@ -416,7 +426,9 @@ export function WorkerReviewHoldsPanel({
     setResolution(normalized.resolution);
     setConfirmTargetEntry(normalized.confirm_target_entry);
     if (normalized.resolution === "ASSIGN_SOURCE" && selectedSourceEntryId === "" && activeHold) {
-      const firstAssignable = activeHold.source_entries.find((entry) => !entry.voided);
+      const firstAssignable = activeHold.source_entries.find(
+        (entry) => !entry.voided && !entry.would_create_cycle,
+      );
       setSelectedSourceEntryId(firstAssignable?.entry_id ?? "");
     }
     setSubmitError(null);
@@ -435,9 +447,18 @@ export function WorkerReviewHoldsPanel({
       setSubmitError("Còn đợt nguồn đang ON — hãy chọn đợt nguồn để gửi PM cho nghỉ trước.");
       return;
     }
-    if (normalized.resolution === "ASSIGN_SOURCE" && selectedSourceEntryId.trim() === "") {
-      setSubmitError("Vui lòng chọn đợt nguồn cần gắn trước khi xác nhận.");
-      return;
+    if (normalized.resolution === "ASSIGN_SOURCE") {
+      const chosenSource = activeHold.source_entries.find(
+        (entry) => !entry.voided && entry.entry_id === selectedSourceEntryId.trim(),
+      );
+      if (!chosenSource) {
+        setSubmitError("Vui lòng chọn đợt nguồn cần gắn trước khi xác nhận.");
+        return;
+      }
+      if (chosenSource.would_create_cycle === true) {
+        setSubmitError(reviewHoldResolveErrorMessage(409, "REVIEW_HOLD_SOURCE_CYCLE"));
+        return;
+      }
     }
     if (!isReviewHoldResolutionPairValid(normalized.resolution, normalized.confirm_target_entry)) {
       setSubmitError("Cặp lựa chọn xử lý và xác nhận đợt tiếp nhận không hợp lệ.");
@@ -480,6 +501,7 @@ export function WorkerReviewHoldsPanel({
       const payload = (await response.json().catch(() => null)) as {
         ok?: unknown;
         code?: unknown;
+        message?: unknown;
         hold_status?: unknown;
         resolution?: unknown;
         target_entry_confirmed?: unknown;
@@ -487,7 +509,13 @@ export function WorkerReviewHoldsPanel({
       } | null;
       if (response.status !== 200 || payload?.ok !== true) {
         const code = typeof payload?.code === "string" ? payload.code : null;
-        const message = reviewHoldResolveErrorMessage(response.status, code);
+        const serverMessage =
+          code === "REVIEW_HOLD_SOURCE_CYCLE" &&
+          typeof payload?.message === "string" &&
+          payload.message.trim().length > 0
+            ? payload.message.trim()
+            : null;
+        const message = serverMessage ?? reviewHoldResolveErrorMessage(response.status, code);
         setSubmitError(message);
         if (response.status === 409 || response.status === 404) {
           void loadHolds(statusFilter);
@@ -526,7 +554,9 @@ export function WorkerReviewHoldsPanel({
     ? activeHold.source_entries.filter((entry) => !entry.voided)
     : [];
   const selectedSourceEntry =
-    assignableSources.find((entry) => entry.entry_id === selectedSourceEntryId) ?? null;
+    assignableSources.find(
+      (entry) => entry.entry_id === selectedSourceEntryId && !entry.would_create_cycle,
+    ) ?? null;
   const availableResolutions: readonly ReviewHoldResolution[] = activeHold
     ? activeIsTransferHold
       ? [
@@ -918,9 +948,14 @@ export function WorkerReviewHoldsPanel({
                                 source.first_work_date ?? "—",
                                 badge.label,
                               ];
+                              const wouldCreateCycle = source.would_create_cycle === true;
                               return (
-                                <option key={source.entry_id} value={source.entry_id}>
-                                  {labelParts.join(" · ")}
+                                <option
+                                  key={source.entry_id}
+                                  value={source.entry_id}
+                                  disabled={wouldCreateCycle}
+                                >
+                                  {`${labelParts.join(" · ")}${wouldCreateCycle ? " (tạo vòng phụ thuộc)" : ""}`}
                                 </option>
                               );
                             })}
@@ -930,6 +965,10 @@ export function WorkerReviewHoldsPanel({
                               {selectedSourceEntry.latest_status?.toUpperCase() === "OFF"
                                 ? "Đợt nguồn đã nghỉ: hệ thống sẽ gắn đợt nguồn và xác nhận tiếp nhận ngay cho đợt mới."
                                 : "Đợt nguồn đang làm: hệ thống sẽ gắn đợt nguồn, gửi thông báo cho QLDA đợt nguồn cho nghỉ và giữ đợt mới ở trạng thái Chờ xác nhận."}
+                            </p>
+                          ) : assignableSources.length > 0 ? (
+                            <p className="text-xs text-muted">
+                              Các đợt nguồn hiện có đều tạo vòng phụ thuộc nên không thể gắn.
                             </p>
                           ) : null}
                         </>

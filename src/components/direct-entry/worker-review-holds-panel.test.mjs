@@ -366,6 +366,31 @@ test("pure pair validation enforces valid (resolution, confirm_target_entry) pai
     }),
     { resolution: "CONFIRMED_TARGET", confirmTargetEntry: true, sourceEntryId: "" },
   );
+  assert.deepEqual(
+    defaultReviewHoldResolution({
+      hold_reason: "AMBIGUOUS_MULTI_SOURCE_TRANSFER",
+      target_entry_id: TARGET_ENTRY,
+      can_confirm_target_now: false,
+      source_entries: [
+        { ...makeHold().source_entries[0], would_create_cycle: true },
+        { ...makeHold().source_entries[1], would_create_cycle: false },
+      ],
+    }),
+    { resolution: "ASSIGN_SOURCE", confirmTargetEntry: false, sourceEntryId: SOURCE_B },
+  );
+  assert.deepEqual(
+    defaultReviewHoldResolution({
+      hold_reason: "AMBIGUOUS_MULTI_SOURCE_TRANSFER",
+      target_entry_id: TARGET_ENTRY,
+      can_confirm_target_now: false,
+      source_entries: [{ ...makeHold().source_entries[0], would_create_cycle: true }],
+    }),
+    { resolution: "KEPT_PENDING", confirmTargetEntry: false, sourceEntryId: "" },
+  );
+  assert.equal(
+    reviewHoldResolveErrorMessage(409, "REVIEW_HOLD_SOURCE_CYCLE"),
+    "Không thể gắn đợt nguồn này vì sẽ tạo vòng phụ thuộc giữa các đợt chuyển dự án.",
+  );
   assert.match(reviewHoldResolveErrorMessage(409, "REVIEW_HOLD_ALREADY_RESOLVED"), /đã được xử lý/);
   assert.match(reviewHoldResolveErrorMessage(409, "REVIEW_HOLD_SOURCE_STILL_ACTIVE"), /Còn đợt nguồn đang ON/);
   assert.match(reviewHoldResolveErrorMessage(409, "REVIEW_HOLD_TRANSFER_UNRESOLVED"), /chưa có đợt nguồn/);
@@ -724,5 +749,77 @@ test("WorkerReviewHoldsPanel shows immediate confirmation feedback when ASSIGN_S
     source_entry_id: SOURCE_B,
   });
   assert.match(notifications.success.at(-1).title, /xác nhận tiếp nhận ngay/);
+  handle.unmount();
+});
+
+test("WorkerReviewHoldsPanel disables would_create_cycle source options, skips them in default selection, and surfaces 409 REVIEW_HOLD_SOURCE_CYCLE keeping hold OPEN", async () => {
+  const CYCLE_MSG =
+    "Không thể gắn đợt nguồn này vì sẽ tạo vòng phụ thuộc giữa các đợt chuyển dự án.";
+  let resolvedCount = 0;
+  const hold = makeHold({
+    source_entries: [
+      { ...makeHold().source_entries[0], would_create_cycle: true },
+      { ...makeHold().source_entries[1], would_create_cycle: false },
+    ],
+  });
+  globalThis.fetch = async (_url, init) => {
+    const method = init?.method ?? "GET";
+    if (method === "GET") {
+      return Response.json({ ok: true, items: [hold] }, { status: 200 });
+    }
+    return Response.json(
+      { ok: false, code: "REVIEW_HOLD_SOURCE_CYCLE", message: CYCLE_MSG },
+      { status: 409 },
+    );
+  };
+
+  const handle = mount(WorkerReviewHoldsPanel, {
+    defaultExpanded: true,
+    onResolved: () => {
+      resolvedCount += 1;
+    },
+  });
+  await handle.flush();
+
+  collectNodes(handle.tree)
+    .find((n) => n.props["data-testid"] === `worker-review-hold-resolve-btn-${HOLD_ID}`)
+    .props.onClick({ currentTarget: null });
+  await handle.flush();
+
+  const sourceSelect = collectNodes(handle.tree).find(
+    (n) => n.props["data-testid"] === "worker-review-hold-source-select",
+  );
+  assert.ok(sourceSelect);
+  // Default selection skips SOURCE_A (would_create_cycle: true) and selects SOURCE_B
+  assert.equal(sourceSelect.props.value, SOURCE_B);
+
+  const options = collectNodes(sourceSelect).filter((n) => n.type === "option");
+  assert.equal(options.length, 2);
+  assert.equal(options[0].props.value, SOURCE_A);
+  assert.equal(options[0].props.disabled, true);
+  assert.match(textOf(options[0]), / \(tạo vòng phụ thuộc\)$/);
+  assert.equal(options[1].props.value, SOURCE_B);
+  assert.equal(options[1].props.disabled, false);
+  assert.doesNotMatch(textOf(options[1]), /tạo vòng phụ thuộc/);
+
+  // Submitting SOURCE_B when server races & returns 409 REVIEW_HOLD_SOURCE_CYCLE keeps hold OPEN with exact error
+  collectNodes(handle.tree)
+    .find((n) => n.type === "form")
+    .props.onSubmit({ preventDefault() {} });
+  await handle.flush();
+
+  const errNode = collectNodes(handle.tree).find(
+    (n) => n.props["data-testid"] === "worker-review-hold-error",
+  );
+  assert.ok(errNode);
+  assert.equal(textOf(errNode), CYCLE_MSG);
+  assert.equal(resolvedCount, 0);
+  // Hold remains OPEN in panel list (still has resolve button)
+  assert.ok(
+    collectNodes(handle.tree).find(
+      (n) => n.props["data-testid"] === `worker-review-hold-resolve-btn-${HOLD_ID}`,
+    ),
+  );
+
   handle.unmount();
 });

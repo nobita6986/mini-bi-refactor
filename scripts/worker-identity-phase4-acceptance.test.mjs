@@ -2151,6 +2151,54 @@ describe("Phase 4 Worker Identity — Backend HTTP + PG18 Acceptance Suite", () 
     assert.equal(svHold.can_confirm_target_now, true);
     assert.equal(svHold.source_entries.find((s) => s.entry_id === svA.entry_id)?.voided, true);
 
+    // PR #87 R2 Fix 1 HTTP acceptance: editing B.first_work_date via privileged-edit while SOURCE_ENTRY_VOIDED hold is OPEN
+    // must keep B PENDING (intake_confirmed_at: null), hold OPEN, and reporting overview hired_in_period_count unchanged (+0).
+    const ovBeforeDateEdit = await readJsonResponse(
+      await callOverview(ADMIN, `?from=${YESTERDAY_VN}&to=${TODAY_VN}&provider=all`),
+    );
+    assert.equal(ovBeforeDateEdit.status, 200);
+    const dateEditRes = await readJsonResponse(
+      await privilegedEditEntry(
+        jsonReq(
+          `/api/direct-entry/entries/${svB.entry_id}/privileged-edit`,
+          {
+            expected_entry_version: 1,
+            patch: { first_work_date: YESTERDAY_VN },
+            reason: "Sửa ngày bắt đầu B khi SOURCE_ENTRY_VOIDED hold đang OPEN",
+          },
+          { headers: { "idempotency-key": nextKey("r2_svb_date_edit") } },
+        ),
+        svB.entry_id,
+        "true",
+        privEditDeps(ADMIN),
+      ),
+    );
+    assert.equal(dateEditRes.status, 200, `privileged-edit first_work_date failed: ${JSON.stringify(dateEditRes.body)}`);
+
+    const stSvBAfterDateEdit = await readEntryState(svB.entry_id);
+    assert.equal(stSvBAfterDateEdit.intake_confirmation_status, "PENDING", "HTTP privileged-edit date change under OPEN hold must keep B PENDING");
+    assert.equal(stSvBAfterDateEdit.intake_confirmed_at, null);
+    assert.equal(stSvBAfterDateEdit.transfer_source_entry_id, null);
+
+    const svHoldsAfterDateEdit = await readJsonResponse(
+      await getWorkerReviewHolds(getReq("/api/direct-entry/worker-profiles/review-holds?status=OPEN"), "true", holdDeps(ADMIN)),
+    );
+    assert.equal(
+      svHoldsAfterDateEdit.body.items.some((h) => h.hold_id === svHold.hold_id && h.hold_status === "OPEN"),
+      true,
+      "SOURCE_ENTRY_VOIDED hold must stay OPEN after privileged-edit date change",
+    );
+
+    const ovAfterDateEdit = await readJsonResponse(
+      await callOverview(ADMIN, `?from=${YESTERDAY_VN}&to=${TODAY_VN}&provider=all`),
+    );
+    assert.equal(ovAfterDateEdit.status, 200);
+    assert.equal(
+      ovAfterDateEdit.body.data.kpi.hired_in_period_count,
+      ovBeforeDateEdit.body.data.kpi.hired_in_period_count,
+      "GET /api/reporting/overview hired_in_period_count must stay unchanged (+0) under OPEN hold",
+    );
+
     const svConfirmed = await readJsonResponse(
       await postResolveWorkerReviewHold(
         jsonReq(`/api/direct-entry/worker-profiles/review-holds/${svHold.hold_id}/resolve`, {
@@ -2167,6 +2215,165 @@ describe("Phase 4 Worker Identity — Backend HTTP + PG18 Acceptance Suite", () 
     assert.equal(svConfirmed.body.hold_status, "RESOLVED");
     assert.equal(svConfirmed.body.target_entry_confirmed, true);
     assert.equal((await readEntryState(svB.entry_id)).intake_confirmation_status, "CONFIRMED");
+
+    // PR #87 R2 Fix 2 HTTP acceptance: 3-project batch A -> B -> C -> A cycle returns HTTP 409 REVIEW_HOLD_SOURCE_CYCLE,
+    // leaving hold_C OPEN, C unlinked PENDING, and 0 notifications to PM_A.
+    const cycCccd = nextCccd();
+    const makeBatchRow3 = (projectId, recruiterId) => ({
+      project_id: projectId,
+      first_work_date: TODAY_VN,
+      recruiter_id: recruiterId,
+      provider_type: "hrp",
+      labor_type: "TEMPORARY",
+      display_name: "Nguyễn Lô Ba Dự Án Cycle HTTP",
+      worker_details: {
+        gender: { state: "provided", value: "MALE" },
+        date_of_birth: { state: "provided", value: "1994-06-20" },
+        national_id: { state: "provided", value: cycCccd },
+        national_id_issued_at: { state: "omitted" },
+        national_id_issued_place: { state: "provided", value: "Bộ Công An" },
+        address: { state: "provided", value: "Hà Nội" },
+        phone: { state: "provided", value: "0904888003" },
+      },
+      general_note: { state: "omitted" },
+      payment: null,
+      employment: { initial_status: "ON" },
+    });
+
+    const batch3Draft = await mustRpc("direct_entry_create_full_profile_batch_v2", {
+      p_auth_subject: ADMIN.auth,
+      p_app_user_id: ADMIN.app,
+      p_contract_version: "worker-profile/1.2",
+      p_rows: [
+        makeBatchRow3(PRJ_A, REC_PM_A),
+        makeBatchRow3(PRJ_B, REC_PM_B),
+        makeBatchRow3(PRJ_C, REC_PM_C),
+      ],
+      p_idempotency_key: nextUuid(),
+    });
+    assert.equal(batch3Draft.entry_ids.length, 3);
+
+    const { rows: [dup3State] } = await pool.query(
+      "select public.direct_entry_submission_duplicate_cccd_state($1::uuid) as st",
+      [batch3Draft.submission_id],
+    );
+    const sub3Res = Number(dup3State.st.conflict_count) > 0
+      ? await mustRpc("direct_entry_transition_submission_duplicate_cccd_confirmed", {
+          p_auth_subject: ADMIN.auth,
+          p_app_user_id: ADMIN.app,
+          p_submission_id: batch3Draft.submission_id,
+          p_expected_version: batch3Draft.version,
+          p_target_state: "SUBMITTED",
+          p_idempotency_key: nextKey("r2_http_batch3"),
+          p_ack_fingerprint: dup3State.st.fingerprint,
+          p_ack_conflict_count: Number(dup3State.st.conflict_count),
+        })
+      : await mustRpc("direct_entry_transition_submission", {
+          p_auth_subject: ADMIN.auth,
+          p_app_user_id: ADMIN.app,
+          p_submission_id: batch3Draft.submission_id,
+          p_expected_version: batch3Draft.version,
+          p_target_state: "SUBMITTED",
+          p_idempotency_key: nextKey("r2_http_batch3"),
+        });
+    assert.equal(sub3Res.state, "SUBMITTED");
+
+    const { rows: batch3Entries } = await pool.query(
+      `select entry_id::text, project_id
+         from public.direct_entries
+        where entry_id = any($1::uuid[])`,
+      [batch3Draft.entry_ids],
+    );
+    const cycA = batch3Entries.find((e) => e.project_id === PRJ_A).entry_id;
+    const cycB = batch3Entries.find((e) => e.project_id === PRJ_B).entry_id;
+    const cycC = batch3Entries.find((e) => e.project_id === PRJ_C).entry_id;
+
+    const { rows: cycHolds } = await pool.query(
+      `select hold_id::text, target_entry_id::text
+         from public.worker_identity_review_holds
+        where target_entry_id = any($1::uuid[]) and hold_status = 'OPEN'`,
+      [[cycA, cycB, cycC]],
+    );
+    assert.equal(cycHolds.length, 3);
+    const holdAId = cycHolds.find((h) => h.target_entry_id === cycA).hold_id;
+    const holdBId = cycHolds.find((h) => h.target_entry_id === cycB).hold_id;
+    const holdCId = cycHolds.find((h) => h.target_entry_id === cycC).hold_id;
+
+    const resAB = await readJsonResponse(
+      await postResolveWorkerReviewHold(
+        jsonReq(`/api/direct-entry/worker-profiles/review-holds/${holdAId}/resolve`, {
+          resolution: "ASSIGN_SOURCE",
+          source_entry_id: cycB,
+          note: "Gán A từ B",
+        }),
+        holdAId,
+        "true",
+        holdDeps(ADMIN),
+      ),
+    );
+    assert.equal(resAB.status, 200);
+    assert.equal(resAB.body.hold_status, "RESOLVED");
+
+    const resBC = await readJsonResponse(
+      await postResolveWorkerReviewHold(
+        jsonReq(`/api/direct-entry/worker-profiles/review-holds/${holdBId}/resolve`, {
+          resolution: "ASSIGN_SOURCE",
+          source_entry_id: cycC,
+          note: "Gán B từ C",
+        }),
+        holdBId,
+        "true",
+        holdDeps(ADMIN),
+      ),
+    );
+    assert.equal(resBC.status, 200);
+    assert.equal(resBC.body.hold_status, "RESOLVED");
+
+    const openCycleList = await readJsonResponse(
+      await getWorkerReviewHolds(getReq("/api/direct-entry/worker-profiles/review-holds?status=OPEN"), "true", holdDeps(ADMIN)),
+    );
+    assert.equal(openCycleList.status, 200);
+    const holdCItem = openCycleList.body.items.find((h) => h.hold_id === holdCId);
+    assert.ok(holdCItem, "hold_C must be OPEN before cycle check");
+    assert.equal(
+      holdCItem.source_entries.find((s) => s.entry_id === cycA)?.would_create_cycle,
+      true,
+      "GET /review-holds must project would_create_cycle: true for cycA on hold_C",
+    );
+
+    const resCA = await readJsonResponse(
+      await postResolveWorkerReviewHold(
+        jsonReq(`/api/direct-entry/worker-profiles/review-holds/${holdCId}/resolve`, {
+          resolution: "ASSIGN_SOURCE",
+          source_entry_id: cycA,
+          note: "Thử gắn vòng A->B->C->A",
+        }),
+        holdCId,
+        "true",
+        holdDeps(ADMIN),
+      ),
+    );
+    assert.equal(resCA.status, 409, `Cycle assignment must return HTTP 409, got ${JSON.stringify(resCA.body)}`);
+    assert.equal(resCA.body.code, "REVIEW_HOLD_SOURCE_CYCLE");
+
+    const openAfterCycle = await readJsonResponse(
+      await getWorkerReviewHolds(getReq("/api/direct-entry/worker-profiles/review-holds?status=OPEN"), "true", holdDeps(ADMIN)),
+    );
+    assert.equal(
+      openAfterCycle.body.items.some((h) => h.hold_id === holdCId && h.hold_status === "OPEN"),
+      true,
+      "hold_C must remain OPEN after 409 REVIEW_HOLD_SOURCE_CYCLE",
+    );
+    const stCycC = await readEntryState(cycC);
+    assert.equal(stCycC.transfer_source_entry_id, null);
+    assert.equal(stCycC.intake_confirmation_status, "PENDING");
+    const { rows: [pmANotifs] } = await pool.query(
+      `select count(*)::int as cnt
+         from public.worker_identity_transfer_notifications
+        where source_entry_id = $1::uuid or target_entry_id = $2::uuid`,
+      [cycA, cycC],
+    );
+    assert.equal(pmANotifs.cnt, 0, "0 notifications may be sent to PM_A when cycle is rejected");
   });
 
   it("8. Excel batch-preview & batch-commit: leading-zero CCCD 001234567890, mixed valid/invalid atomic rollback with row_index, valid commit, idempotent replay + 409 conflict", async () => {

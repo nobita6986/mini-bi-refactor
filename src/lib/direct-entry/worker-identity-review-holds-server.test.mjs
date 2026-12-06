@@ -341,6 +341,24 @@ test("postResolveWorkerReviewHold enforces UUID, CSRF, payload validation, and c
   );
   assert.equal(sourceInvalidRes.status, 400);
   assert.deepEqual(await sourceInvalidRes.json(), { ok: false, code: "WORKER_REVIEW_HOLD_SOURCE_INVALID" });
+
+  // PR #87 R2: SQL PT409 REVIEW_HOLD_SOURCE_CYCLE -> HTTP 409 with exact Vietnamese message
+  const cycleRes = await postResolveWorkerReviewHold(
+    makeReq({ resolution: "ASSIGN_SOURCE", source_entry_id: SOURCE_ENTRY_ID }),
+    HOLD_ID,
+    "true",
+    {
+      resolveSession: okSession(),
+      rpc: async () => ({ data: null, error: { code: "PT409", message: "REVIEW_HOLD_SOURCE_CYCLE" } }),
+    },
+  );
+  assert.equal(cycleRes.status, 409);
+  assert.equal(cycleRes.headers.get("cache-control"), "private, no-store");
+  assert.deepEqual(await cycleRes.json(), {
+    ok: false,
+    code: "REVIEW_HOLD_SOURCE_CYCLE",
+    message: "Không thể gắn đợt nguồn này vì sẽ tạo vòng phụ thuộc giữa các đợt chuyển dự án.",
+  });
 });
 
 test("postResolveWorkerReviewHold routes ASSIGN_SOURCE to worker_identity_assign_review_hold_source and preserves OPEN status on KEPT_PENDING", async () => {
@@ -470,4 +488,63 @@ test("postResolveWorkerReviewHold routes ASSIGN_SOURCE to worker_identity_assign
     },
   );
   assert.equal(malformedListRes.status, 503);
+
+  // 5. Optional additive would_create_cycle projection on source_entries[] (+ fail-closed on non-boolean)
+  const holdWithCycleFlags = makeHoldItem({
+    source_entry_ids: [SOURCE_ENTRY_ID, SOURCE_ENTRY_ID_2],
+    source_entries: [
+      {
+        entry_id: SOURCE_ENTRY_ID,
+        employee_code: "hrp-2026-000001",
+        project_id: "proj_a",
+        project_name: "Dự án A",
+        first_work_date: "2026-11-01",
+        latest_status: "ON",
+        voided: false,
+        would_create_cycle: true,
+      },
+      {
+        entry_id: SOURCE_ENTRY_ID_2,
+        employee_code: "hrp-2026-000009",
+        project_id: "proj_c",
+        project_name: "Dự án C",
+        first_work_date: "2026-11-02",
+        latest_status: "OFF",
+        voided: false,
+        would_create_cycle: false,
+      },
+    ],
+  });
+  const cycleListRes = await getWorkerReviewHolds(
+    new Request("https://bi.example/api/direct-entry/worker-profiles/review-holds"),
+    "true",
+    {
+      resolveSession: okSession(),
+      rpc: async () => ({ data: { ok: true, items: [holdWithCycleFlags] }, error: null }),
+    },
+  );
+  assert.equal(cycleListRes.status, 200);
+  const cycleListBody = await cycleListRes.json();
+  assert.equal(cycleListBody.items[0].source_entries[0].would_create_cycle, true);
+  assert.equal(cycleListBody.items[0].source_entries[1].would_create_cycle, false);
+
+  const malformedCycleRes = await getWorkerReviewHolds(
+    new Request("https://bi.example/api/direct-entry/worker-profiles/review-holds"),
+    "true",
+    {
+      resolveSession: okSession(),
+      rpc: async () => ({
+        data: {
+          ok: true,
+          items: [
+            makeHoldItem({
+              source_entries: [{ ...makeHoldItem().source_entries[0], would_create_cycle: "yes" }],
+            }),
+          ],
+        },
+        error: null,
+      }),
+    },
+  );
+  assert.equal(malformedCycleRes.status, 503);
 });

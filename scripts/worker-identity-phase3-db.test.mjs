@@ -187,6 +187,7 @@ describe("Phase 3 Worker Identity Transfers, Notifications & Reporting (PG18, LC
   let TODAY_VN = "";
   let YESTERDAY_VN = "";
   let TOMORROW_VN = "";
+  let FUTURE_2D_VN = "";
   let FUTURE_3D_VN = "";
   let PREV_MONTH_START = "";
   let PREV_MONTH_END = "";
@@ -616,6 +617,7 @@ describe("Phase 3 Worker Identity Transfers, Notifications & Reporting (PG18, LC
        select d.today_vn::text as today_vn,
               (d.today_vn - 1)::text as yesterday_vn,
               (d.today_vn + 1)::text as tomorrow_vn,
+              (d.today_vn + 2)::text as future_2d_vn,
               (d.today_vn + 3)::text as future_3d_vn,
               date_trunc('month', d.today_vn)::date::text as cur_month_start,
               ((date_trunc('month', d.today_vn) + interval '1 month' - interval '1 day')::date)::text as cur_month_end,
@@ -629,6 +631,7 @@ describe("Phase 3 Worker Identity Transfers, Notifications & Reporting (PG18, LC
     TODAY_VN = dates.today_vn;
     YESTERDAY_VN = dates.yesterday_vn;
     TOMORROW_VN = dates.tomorrow_vn;
+    FUTURE_2D_VN = dates.future_2d_vn;
     FUTURE_3D_VN = dates.future_3d_vn;
     CUR_MONTH_START = dates.cur_month_start;
     CUR_MONTH_END = dates.cur_month_end;
@@ -2113,6 +2116,7 @@ describe("Phase 3 Worker Identity Transfers, Notifications & Reporting (PG18, LC
       "worker_identity__internal_reconcile_source_off",
       "worker_identity__internal_handle_source_voided",
       "worker_identity__internal_count_active_cross_project_on",
+      "worker_identity__internal_would_create_transfer_cycle",
       "worker_identity__trg_status_event_transfer",
       "worker_identity__trg_direct_entry_transfer",
       "worker_identity__trg_submission_transfer",
@@ -2590,5 +2594,319 @@ describe("Phase 3 Worker Identity Transfers, Notifications & Reporting (PG18, LC
     assert.equal(cmndSearch.total, 1);
     assert.equal(cmndSearch.items[0].worker_id, cmndCreated.worker_id);
     assert.equal(cmndSearch.items[0].matched_via, "CCCD");
+  });
+
+  it("12. PR #87 R2 Fixes: open transfer hold preserves PENDING across date edit + due-transfer cron & 3-project batch A->B->C->A recursive cycle guard", async () => {
+    // --- 12a: Date edit after source void (both past & future + due-transfer cron) keeps B PENDING (+0 hires) ---
+    const wHoldDate = await createWorkerProfile({ displayName: "Phạm R2 OpenHold DateEdit" });
+    const hdA = await attachProject({
+      actor: PM_A,
+      workerId: wHoldDate.workerId,
+      projectId: PRJ_A,
+      firstWorkDate: YESTERDAY_VN,
+      recruiterId: REC_PM_A,
+    });
+    const hdB = await attachProject({
+      workerId: wHoldDate.workerId,
+      projectId: PRJ_B,
+      firstWorkDate: TODAY_VN,
+      recruiterId: REC_PM_B,
+    });
+    assert.equal(hdB.intake_confirmation_status, "PENDING");
+    assert.equal(hdB.transfer_source_entry_id, hdA.entry_id);
+
+    // Void source A -> B stays PENDING (unlinked) with OPEN SOURCE_ENTRY_VOIDED hold
+    const crVoidA = await serviceRpc(
+      "direct_entry_create_change_request",
+      [
+        PM_A.auth,
+        PM_A.app,
+        JSON.stringify([{ entry_id: hdA.entry_id, target_kind: "ENTRY_VOID", expected_version: 1, proposal: {} }]),
+        "Void source A before editing B first_work_date",
+        nextKey("r2_void_hda"),
+      ],
+      ["uuid", "uuid", "jsonb", "text", "text"],
+    );
+    await serviceRpc(
+      "direct_entry_approve_change_request",
+      [ADMIN.auth, ADMIN.app, crVoidA.request_id, 1, "Approve void A for R2 12a", nextKey("r2_void_hda_app")],
+      ["uuid", "uuid", "uuid", "integer", "text", "text"],
+    );
+
+    const checkHoldOpen = async () => {
+      const { rows } = await setup.query(
+        `select hold_id::text, hold_status, hold_reason
+           from public.worker_identity_review_holds
+          where target_entry_id = $1::uuid
+            and hold_reason = 'SOURCE_ENTRY_VOIDED'`,
+        [hdB.entry_id],
+      );
+      assert.equal(rows.length, 1);
+      assert.equal(rows[0].hold_status, "OPEN");
+      return rows[0];
+    };
+    const isBCountedInScopedFacts = async () => {
+      const facts = await serviceRpc(
+        "direct_entry_reporting_scoped_facts",
+        [ADMIN.auth, ADMIN.app, JSON.stringify({ from: YESTERDAY_VN, to: FUTURE_2D_VN })],
+        ["uuid", "uuid", "jsonb"],
+      );
+      return facts.facts.some((f) => f.entry_id === hdB.entry_id);
+    };
+    const readOverviewHired = async () => {
+      const ov = await serviceRpc(
+        "direct_entry_reporting_overview",
+        [ADMIN.auth, ADMIN.app, YESTERDAY_VN, FUTURE_2D_VN, "all"],
+        ["uuid", "uuid", "date", "date", "text"],
+      );
+      return ov.kpi.hired_in_period_count;
+    };
+
+    await checkHoldOpen();
+    const baseOverviewHired = await readOverviewHired();
+    assert.equal(await isBCountedInScopedFacts(), false, "Pending B with open SOURCE_ENTRY_VOIDED hold must count 0 in scoped_facts");
+
+    // 1) Privileged edit moving B.first_work_date -> today_vn - 1 (YESTERDAY_VN)
+    await serviceRpc(
+      "direct_entry_privileged_edit",
+      [
+        ADMIN.auth,
+        ADMIN.app,
+        hdB.entry_id,
+        1,
+        JSON.stringify({ first_work_date: YESTERDAY_VN }),
+        "Edit B first_work_date to yesterday while SOURCE_ENTRY_VOIDED hold is OPEN",
+        nextKey("r2_edit_b_past"),
+      ],
+      ["uuid", "uuid", "uuid", "integer", "jsonb", "text", "text"],
+    );
+
+    const stBPast = await readEntryState(hdB.entry_id);
+    assert.equal(stBPast.intake_confirmation_status, "PENDING", "Past date edit under open hold must keep B PENDING");
+    assert.equal(stBPast.intake_confirmed_at, null);
+    assert.equal(stBPast.transfer_source_entry_id, null);
+    assert.equal(stBPast.transfer_activation_pending, false);
+    await checkHoldOpen();
+    assert.equal(await isBCountedInScopedFacts(), false);
+    assert.equal(await readOverviewHired(), baseOverviewHired, "reporting_overview hired_in_period_count must stay +0 after past date edit");
+
+    // 2) Privileged edit moving B.first_work_date -> today_vn + 2 (FUTURE_2D_VN)
+    await serviceRpc(
+      "direct_entry_privileged_edit",
+      [
+        ADMIN.auth,
+        ADMIN.app,
+        hdB.entry_id,
+        stBPast.version,
+        JSON.stringify({ first_work_date: FUTURE_2D_VN }),
+        "Move B first_work_date to future while SOURCE_ENTRY_VOIDED hold is OPEN",
+        nextKey("r2_edit_b_fut"),
+      ],
+      ["uuid", "uuid", "uuid", "integer", "jsonb", "text", "text"],
+    );
+
+    const stBFut = await readEntryState(hdB.entry_id);
+    assert.equal(stBFut.intake_confirmation_status, "PENDING", "Future date edit under open hold must NEVER flip B to CONFIRMED");
+    assert.equal(stBFut.intake_confirmed_at, null);
+    assert.equal(stBFut.transfer_source_entry_id, null);
+    assert.equal(stBFut.transfer_activation_pending, true);
+    await checkHoldOpen();
+    assert.equal(await isBCountedInScopedFacts(), false);
+    assert.equal(await readOverviewHired(), baseOverviewHired);
+
+    // 3) Due-transfer cron activation on FUTURE_2D_VN must keep B PENDING & count under ambiguous_hold_count (NOT confirmed_count)
+    const actFut = await serviceRpc("worker_identity_activate_due_transfers", [FUTURE_2D_VN], ["date"]);
+    assert.equal(actFut.ok, true);
+    assert.ok(actFut.processed_count >= 1);
+    assert.equal(actFut.confirmed_count, 0, "activate_due_transfers must NOT confirm an entry with an OPEN transfer review hold");
+    assert.ok(actFut.ambiguous_hold_count >= 1, "HELD_OPEN_REVIEW_HOLD must increment ambiguous_hold_count");
+    assert.equal(actFut.notifications_enqueued_count, 0);
+
+    const stBAfterCron = await readEntryState(hdB.entry_id);
+    assert.equal(stBAfterCron.intake_confirmation_status, "PENDING");
+    assert.equal(stBAfterCron.intake_confirmed_at, null);
+    assert.equal(stBAfterCron.transfer_source_entry_id, null);
+    assert.equal(stBAfterCron.transfer_activation_pending, false);
+    await checkHoldOpen();
+    assert.equal(await isBCountedInScopedFacts(), false);
+    assert.equal(await readOverviewHired(), baseOverviewHired, "reporting_overview must still count 0 hires for B after due-transfer cron");
+
+    // --- 12b: 3-project batch (PRJ_A, PRJ_B, PRJ_C) recursive source-chain cycle guard (A -> B -> C -> A) ---
+    const cycCccd = nextCccd();
+    const makeBatchRow3 = (projectId, recruiterId) => ({
+      project_id: projectId,
+      first_work_date: TODAY_VN,
+      recruiter_id: recruiterId,
+      provider_type: "hrp",
+      labor_type: "TEMPORARY",
+      display_name: "Nguyễn Lô Ba Dự Án Cycle",
+      worker_details: {
+        gender: { state: "provided", value: "MALE" },
+        date_of_birth: { state: "provided", value: "1994-05-15" },
+        national_id: { state: "provided", value: cycCccd },
+        national_id_issued_at: { state: "omitted" },
+        national_id_issued_place: { state: "provided", value: "Bộ Công An" },
+        address: { state: "provided", value: "Hà Nội" },
+        phone: { state: "provided", value: "0903888002" },
+      },
+      general_note: { state: "omitted" },
+      payment: null,
+      employment: { initial_status: "ON" },
+    });
+
+    const batch3Draft = await serviceRpc(
+      "direct_entry_create_full_profile_batch_v2",
+      [
+        ADMIN.auth,
+        ADMIN.app,
+        "worker-profile/1.2",
+        JSON.stringify([
+          makeBatchRow3(PRJ_A, REC_PM_A),
+          makeBatchRow3(PRJ_B, REC_PM_B),
+          makeBatchRow3(PRJ_C, REC_PM_C),
+        ]),
+        nextUuid(),
+      ],
+      ["uuid", "uuid", "text", "jsonb", "text"],
+    );
+    assert.equal(batch3Draft.entry_ids.length, 3);
+
+    const { rows: [dup3State] } = await setup.query(
+      "select public.direct_entry_submission_duplicate_cccd_state($1::uuid) as st",
+      [batch3Draft.submission_id],
+    );
+    const sub3Res = Number(dup3State.st.conflict_count) > 0
+      ? await serviceRpc(
+          "direct_entry_transition_submission_duplicate_cccd_confirmed",
+          [
+            ADMIN.auth,
+            ADMIN.app,
+            batch3Draft.submission_id,
+            batch3Draft.version,
+            "SUBMITTED",
+            nextKey("r2_batch3_sub"),
+            dup3State.st.fingerprint,
+            Number(dup3State.st.conflict_count),
+          ],
+          ["uuid", "uuid", "uuid", "integer", "text", "text", "text", "integer"],
+        )
+      : await serviceRpc(
+          "direct_entry_transition_submission",
+          [ADMIN.auth, ADMIN.app, batch3Draft.submission_id, batch3Draft.version, "SUBMITTED", nextKey("r2_batch3_sub")],
+          ["uuid", "uuid", "uuid", "integer", "text", "text"],
+        );
+    assert.equal(sub3Res.state, "SUBMITTED");
+
+    const { rows: batch3Entries } = await setup.query(
+      `select entry_id::text, project_id
+         from public.direct_entries
+        where entry_id = any($1::uuid[])`,
+      [batch3Draft.entry_ids],
+    );
+    const cycA = batch3Entries.find((e) => e.project_id === PRJ_A).entry_id;
+    const cycB = batch3Entries.find((e) => e.project_id === PRJ_B).entry_id;
+    const cycC = batch3Entries.find((e) => e.project_id === PRJ_C).entry_id;
+
+    const { rows: cycHolds } = await setup.query(
+      `select hold_id::text, target_entry_id::text, hold_status, hold_reason
+         from public.worker_identity_review_holds
+        where target_entry_id = any($1::uuid[])`,
+      [[cycA, cycB, cycC]],
+    );
+    assert.equal(cycHolds.length, 3, "3-project batch must open 3 AMBIGUOUS_MULTI_SOURCE_TRANSFER holds");
+    for (const h of cycHolds) {
+      assert.equal(h.hold_status, "OPEN");
+      assert.equal(h.hold_reason, "AMBIGUOUS_MULTI_SOURCE_TRANSFER");
+    }
+    const holdA = cycHolds.find((h) => h.target_entry_id === cycA);
+    const holdB = cycHolds.find((h) => h.target_entry_id === cycB);
+    const holdC = cycHolds.find((h) => h.target_entry_id === cycC);
+
+    // Assign hold_A -> B (OK, hold_A RESOLVED, PM_B notified)
+    const assignAB = await serviceRpc(
+      "worker_identity_assign_review_hold_source",
+      [ADMIN.app, holdA.hold_id, cycB, "Gán A chuyển từ B"],
+      ["uuid", "uuid", "uuid", "text"],
+    );
+    assert.equal(assignAB.hold_status, "RESOLVED");
+    assert.equal(assignAB.assigned_source_entry_id, cycB);
+    assert.ok(assignAB.notifications_enqueued_count >= 1);
+    const { rows: [notifB] } = await setup.query(
+      `select count(*)::int as cnt
+         from public.worker_identity_transfer_notifications
+        where source_entry_id = $1::uuid and target_entry_id = $2::uuid and recipient_app_user_id = $3::uuid`,
+      [cycB, cycA, PM_B.app],
+    );
+    assert.equal(notifB.cnt, 1, "PM_B must be notified for A -> B");
+
+    // Assign hold_B -> C (OK, hold_B RESOLVED, PM_C notified)
+    const assignBC = await serviceRpc(
+      "worker_identity_assign_review_hold_source",
+      [ADMIN.app, holdB.hold_id, cycC, "Gán B chuyển từ C"],
+      ["uuid", "uuid", "uuid", "text"],
+    );
+    assert.equal(assignBC.hold_status, "RESOLVED");
+    assert.equal(assignBC.assigned_source_entry_id, cycC);
+    assert.ok(assignBC.notifications_enqueued_count >= 1);
+    const { rows: [notifC] } = await setup.query(
+      `select count(*)::int as cnt
+         from public.worker_identity_transfer_notifications
+        where source_entry_id = $1::uuid and target_entry_id = $2::uuid and recipient_app_user_id = $3::uuid`,
+      [cycC, cycB, PM_C.app],
+    );
+    assert.equal(notifC.cnt, 1, "PM_C must be notified for B -> C");
+
+    // Inspect hold_C in worker_identity_list_review_holds -> A (3-cycle) & B (2-cycle) must have would_create_cycle: true
+    const openForC = await serviceRpc("worker_identity_list_review_holds", [ADMIN.app, "OPEN", 50], ["uuid", "text", "integer"]);
+    const holdCItem = openForC.items.find((h) => h.hold_id === holdC.hold_id);
+    assert.ok(holdCItem, "hold_C must remain in OPEN review holds list");
+    const srcA = holdCItem.source_entries.find((s) => s.entry_id === cycA);
+    const srcB = holdCItem.source_entries.find((s) => s.entry_id === cycB);
+    assert.equal(srcA?.would_create_cycle, true, "A must be flagged would_create_cycle: true on hold_C (A->B->C->A)");
+    assert.equal(srcB?.would_create_cycle, true, "B must be flagged would_create_cycle: true on hold_C (B<->C)");
+
+    // Attempting hold_C -> A (length-3 cycle) MUST fail atomically with PT409 REVIEW_HOLD_SOURCE_CYCLE
+    await expectRpcError(
+      "worker_identity_assign_review_hold_source",
+      [ADMIN.app, holdC.hold_id, cycA, "Cố tạo vòng A->B->C->A"],
+      ["uuid", "uuid", "uuid", "text"],
+      "PT409",
+      /REVIEW_HOLD_SOURCE_CYCLE/,
+    );
+
+    // Attempting hold_C -> B (length-2 cycle) MUST also fail atomically with PT409 REVIEW_HOLD_SOURCE_CYCLE
+    await expectRpcError(
+      "worker_identity_assign_review_hold_source",
+      [ADMIN.app, holdC.hold_id, cycB, "Cố tạo vòng B<->C"],
+      ["uuid", "uuid", "uuid", "text"],
+      "PT409",
+      /REVIEW_HOLD_SOURCE_CYCLE/,
+    );
+
+    // Verify atomic rollback: hold_C stays OPEN, C.transfer_source_entry_id === null, 0 notifications to PM_A
+    const { rows: [holdCAfter] } = await setup.query(
+      `select hold_status, resolved_at, resolved_by_user_id
+         from public.worker_identity_review_holds
+        where hold_id = $1::uuid`,
+      [holdC.hold_id],
+    );
+    assert.equal(holdCAfter.hold_status, "OPEN");
+    assert.equal(holdCAfter.resolved_at, null);
+    assert.equal(holdCAfter.resolved_by_user_id, null);
+
+    const stCAfterCycle = await readEntryState(cycC);
+    assert.equal(stCAfterCycle.transfer_source_entry_id, null);
+    assert.equal(stCAfterCycle.intake_confirmation_status, "PENDING");
+    assert.equal(stCAfterCycle.intake_confirmed_at, null);
+
+    const { rows: [notifA] } = await setup.query(
+      `select count(*)::int as cnt
+         from public.worker_identity_transfer_notifications
+        where source_entry_id = $1::uuid
+           or target_entry_id = $3::uuid
+           or (recipient_app_user_id = $2::uuid and target_entry_id = $3::uuid)`,
+      [cycA, PM_A.app, cycC],
+    );
+    assert.equal(notifA.cnt, 0, "0 notifications may be sent to PM_A when cycle assignment is rejected");
   });
 });

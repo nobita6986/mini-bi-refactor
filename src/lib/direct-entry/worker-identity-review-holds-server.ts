@@ -43,6 +43,7 @@ export type WorkerReviewHoldSourceEntry = {
   first_work_date: string | null;
   latest_status: string | null;
   voided: boolean;
+  would_create_cycle?: boolean;
 };
 
 export type WorkerReviewHoldItem = {
@@ -103,6 +104,8 @@ const RESOLVE_ALLOWED_KEYS = new Set([
   "source_entry_id",
 ]);
 const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/;
+const REVIEW_HOLD_SOURCE_CYCLE_MESSAGE =
+  "Không thể gắn đợt nguồn này vì sẽ tạo vòng phụ thuộc giữa các đợt chuyển dự án.";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -232,7 +235,8 @@ function projectReviewHoldSourceEntries(raw: unknown): WorkerReviewHoldSourceEnt
       !isNullableString(item.project_name ?? null) ||
       !isNullableString(item.first_work_date ?? null) ||
       !isNullableString(item.latest_status ?? null) ||
-      typeof item.voided !== "boolean"
+      typeof item.voided !== "boolean" ||
+      (item.would_create_cycle !== undefined && typeof item.would_create_cycle !== "boolean")
     ) {
       return null;
     }
@@ -244,6 +248,9 @@ function projectReviewHoldSourceEntries(raw: unknown): WorkerReviewHoldSourceEnt
       first_work_date: (item.first_work_date ?? null) as string | null,
       latest_status: (item.latest_status ?? null) as string | null,
       voided: item.voided,
+      ...(item.would_create_cycle !== undefined
+        ? { would_create_cycle: item.would_create_cycle }
+        : {}),
     });
   }
   return out;
@@ -382,7 +389,7 @@ function projectResolveReviewHoldResult(
 function classifyReviewHoldError(
   error: { code?: string; message?: string },
   invalidFallbackCode: string,
-): { status: number; code: string } {
+): { status: number; code: string; message?: string } {
   const sqlstate = typeof error.code === "string" ? error.code : "";
   const message = typeof error.message === "string" ? error.message.trim() : "";
   if (sqlstate === "42501" && message === "WORKER_REVIEW_HOLD_ACCESS_DENIED") {
@@ -392,6 +399,13 @@ function classifyReviewHoldError(
     return { status: 404, code: "WORKER_REVIEW_HOLD_NOT_FOUND" };
   }
   if (sqlstate === "PT409" || sqlstate === "40001") {
+    if (message === "REVIEW_HOLD_SOURCE_CYCLE") {
+      return {
+        status: 409,
+        code: "REVIEW_HOLD_SOURCE_CYCLE",
+        message: REVIEW_HOLD_SOURCE_CYCLE_MESSAGE,
+      };
+    }
     if (
       message === "REVIEW_HOLD_ALREADY_RESOLVED" ||
       message === "WORKER_REVIEW_HOLD_ALREADY_RESOLVED" ||
@@ -472,7 +486,12 @@ export async function getWorkerReviewHolds(
           sqlstate: error.code ?? "UNKNOWN",
         });
       }
-      return failJson(classified.code, classified.status);
+      return classified.message
+        ? noStoreJson(
+            { ok: false, code: classified.code, message: classified.message },
+            classified.status,
+          )
+        : failJson(classified.code, classified.status);
     }
     if (!isRecord(data) || (Object.hasOwn(data, "ok") && data.ok !== true) || !Array.isArray(data.items)) {
       console.error("[direct-entry][worker-identity-review-holds] list RPC malformed projection");
@@ -615,7 +634,12 @@ export async function postResolveWorkerReviewHold(
           sqlstate: error.code ?? "UNKNOWN",
         });
       }
-      return failJson(classified.code, classified.status);
+      return classified.message
+        ? noStoreJson(
+            { ok: false, code: classified.code, message: classified.message },
+            classified.status,
+          )
+        : failJson(classified.code, classified.status);
     }
     const projected = projectResolveReviewHoldResult(data, resolution);
     if (!projected) {
