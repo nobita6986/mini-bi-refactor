@@ -163,6 +163,7 @@ export function DirectEntryChangeRequestProposer({
   const [statusMessage, setStatusMessage] = useState("");
   const [busy, setBusy] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
+  const [statusDateInvalid, setStatusDateInvalid] = useState(false);
   const notify = useNotify();
   const intentKey = useRef<TransitionIntentKeyState>(EMPTY_INTENT_KEY);
   const loadedSubmission = useRef<string | null>(null);
@@ -333,7 +334,7 @@ export function DirectEntryChangeRequestProposer({
   }, [buildResult, kind, sensitiveBuild]);
 
   const canSubmit = itemsToSend !== null && reason.length <= REASON_MAX_LENGTH && !busy &&
-    entryState === "ready";
+    entryState === "ready" && !(kind === "WORK_STATUS" && statusDateInvalid);
 
   /** Chọn một dòng cho target kind nhạy cảm và khởi tạo form từ context server đã xác thực. */
   function selectSingleEntry(entry: ProposerEntryProjection) {
@@ -355,6 +356,7 @@ export function DirectEntryChangeRequestProposer({
       ? { status: allowedWorkStatusTargets(status.status)[0] ?? status.status,
         effectiveDate: hcmTodayDate(), leaveReason: "" }
       : null);
+    setStatusDateInvalid(false);
     setStatusMessage("");
   }
 
@@ -376,6 +378,10 @@ export function DirectEntryChangeRequestProposer({
   }
 
   const submit = useCallback(async () => {
+    if (kind === "WORK_STATUS" && statusDateInvalid) {
+      setStatusMessage("Vui lòng nhập ngày hiệu lực hợp lệ (dd/mm/yyyy).");
+      return;
+    }
     if (itemsToSend === null) {
       setStatusMessage(kind === "ENTRY_FIELD"
         ? proposerErrorMessage(buildResult.ok ? "NO_ENTRY" : buildResult.code)
@@ -463,7 +469,7 @@ export function DirectEntryChangeRequestProposer({
       setBusy(false);
     }
   }, [buildResult, itemsToSend, kind, notify, onConflict, onCreated, onOpenChange, onUnauthorized,
-    reason, sensitiveBuild]);
+    reason, sensitiveBuild, statusDateInvalid]);
 
   const summaryLines = kind === "ENTRY_VOID"
     ? (singleEntry === null ? [] : [
@@ -840,8 +846,10 @@ export function DirectEntryChangeRequestProposer({
                       <label htmlFor="status-date">Ngày hiệu lực</label>
                       <VnDateField id="status-date" aria-label="Ngày hiệu lực"
                         value={statusDraft.effectiveDate}
+                        required
                         min={contexts[singleEntry.entry_id]?.employmentStatus?.effective_date}
                         max={hcmTodayDate()}
+                        onValidityChange={(valid) => setStatusDateInvalid(!valid)}
                         onChange={(iso) => setStatusDraft({ ...statusDraft,
                           effectiveDate: iso })} />
                     </div>
@@ -929,6 +937,10 @@ export function DirectEntryChangeRequestProposer({
               aria-busy={busy}
               disabled={!canSubmit}
               onClick={() => {
+                if (kind === "WORK_STATUS" && statusDateInvalid) {
+                  setStatusMessage("Vui lòng nhập ngày hiệu lực hợp lệ (dd/mm/yyyy).");
+                  return;
+                }
                 if (itemsToSend === null) {
                   setStatusMessage(kind === "ENTRY_FIELD"
                     ? proposerErrorMessage(buildResult.ok ? "NO_ENTRY" : buildResult.code)

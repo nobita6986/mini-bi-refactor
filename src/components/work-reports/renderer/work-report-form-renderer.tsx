@@ -30,7 +30,7 @@ function initialPayload(detail: WorkReportRendererDetail): Record<string, unknow
   return payload;
 }
 
-function fieldControl(field: WorkReportField, value: unknown, setValue: (value: unknown) => void, disabled: boolean) {
+function fieldControl(field: WorkReportField, value: unknown, setValue: (value: unknown) => void, disabled: boolean, onDateValidityChange?: (fieldKey: string, valid: boolean) => void) {
   const common = {
     id: field.field_key,
     disabled,
@@ -56,6 +56,8 @@ function fieldControl(field: WorkReportField, value: unknown, setValue: (value: 
     {(field.options ?? []).filter((item) => item.active).map((item) => <option key={item.option_key} value={item.option_key}>{item.label}</option>)}
   </select>;
   if (field.field_type === "date") return <VnDateField {...common} value={typeof value === "string" ? value : ""}
+    required={field.required}
+    onValidityChange={(valid) => onDateValidityChange?.(field.field_key, valid)}
     onChange={(iso) => setValue(iso || null)} />;
   if (field.field_type === "integer" || field.field_type === "decimal") return <input {...common} type="number"
     min={Number(field.validation.min_value)} max={Number(field.validation.max_value)}
@@ -74,6 +76,14 @@ export function WorkReportFormRenderer({ detail, onSaved }: { detail: WorkReport
   const [error, setError] = useState<string | null>(null);
   const [now, setNow] = useState<number | null>(null);
   const [serverDeadlinePassed, setServerDeadlinePassed] = useState(false);
+  const [invalidDateKeys, setInvalidDateKeys] = useState<string[]>([]);
+
+  const handleDateValidityChange = (fieldKey: string, valid: boolean) => {
+    setInvalidDateKeys((current) => {
+      if (valid) return current.includes(fieldKey) ? current.filter((item) => item !== fieldKey) : current;
+      return current.includes(fieldKey) ? current : [...current, fieldKey];
+    });
+  };
 
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 60_000);
@@ -88,6 +98,10 @@ export function WorkReportFormRenderer({ detail, onSaved }: { detail: WorkReport
 
   async function save(action: "draft" | "submit") {
     if (!canEdit) return;
+    if (invalidDateKeys.length > 0) {
+      setError("Vui lòng sửa các trường ngày không hợp lệ (dd/mm/yyyy) trước khi lưu.");
+      return;
+    }
     setBusy(true); setError(null);
     if (action === "submit") {
       const validation = validateWorkReportSubmission(schema, payload, {
@@ -143,7 +157,7 @@ export function WorkReportFormRenderer({ detail, onSaved }: { detail: WorkReport
       {section.fields.map((field) => <div key={field.field_key} className="space-y-1.5">
         <label htmlFor={field.field_key} className="block whitespace-pre-line break-words text-sm font-medium">{field.label}{field.required ? " *" : ""}</label>
         {field.description ? <p className="text-xs text-muted">{field.description}</p> : null}
-        {fieldControl(field, payload[field.field_key] ?? field.default_value, (value) => setPayload((current) => ({ ...current, [field.field_key]: value })), !canEdit || busy)}
+        {fieldControl(field, payload[field.field_key] ?? field.default_value, (value) => setPayload((current) => ({ ...current, [field.field_key]: value })), !canEdit || busy, handleDateValidityChange)}
       </div>)}
     </fieldset>)}
     {detail.revisions.length > 0 ? <details data-ui-disclosure="true"><summary className="cursor-pointer rounded-md py-1 text-sm font-medium hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40">Lịch sử các lần nộp ({detail.revisions.length})</summary>

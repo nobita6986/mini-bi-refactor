@@ -494,6 +494,7 @@ export function FinanceAccountingPeriodManagerDialog({
               <VnDateField
                 data-testid="vfin-period-create-start"
                 value={startDate}
+                required
                 disabled={creating}
                 onChange={(iso) => {
                   setStartDate(iso);
@@ -508,6 +509,7 @@ export function FinanceAccountingPeriodManagerDialog({
               <VnDateField
                 data-testid="vfin-period-create-end"
                 value={endDate}
+                required
                 disabled={creating}
                 onChange={(iso) => {
                   setEndDate(iso);

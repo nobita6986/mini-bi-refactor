@@ -1185,6 +1185,27 @@ async function launchBrowser(tmpDir) {
           nativeVirtualKeyCode: 27,
         });
       },
+      async pressEnter() {
+        await send("Input.dispatchKeyEvent", {
+          type: "rawKeyDown",
+          key: "Enter",
+          code: "Enter",
+          windowsVirtualKeyCode: 13,
+          nativeVirtualKeyCode: 13,
+        });
+        await send("Input.dispatchKeyEvent", {
+          type: "char",
+          text: "\r",
+          unmodifiedText: "\r",
+        });
+        await send("Input.dispatchKeyEvent", {
+          type: "keyUp",
+          key: "Enter",
+          code: "Enter",
+          windowsVirtualKeyCode: 13,
+          nativeVirtualKeyCode: 13,
+        });
+      },
       async setInterceptor(patterns, handler) {
         fetchHandler = handler;
         if (patterns && handler) {
@@ -4129,7 +4150,81 @@ async function main() {
       );
       assert.equal(editHistNormVal, "07/09/2026", `Edit History VnDateField must normalize 7/9/2026 -> 07/09/2026, got: ${editHistNormVal}`);
 
-      return `dates 07/09/2026 & 09/07/2026 UI+Excel+VnDateField(Workers/Intake/EditHistory 0 native date) OK (2 eps shared ${wDates.workerCode} + unlinked ${UNLINKED_CODE} blank NLD-), Desktop(${desktopGeom.docsBottom}<=${desktopGeom.footerTop})+Mobile(${mobileGeom.docsBottom}<=${mobileGeom.footerTop}) 0-overlap + Escape OK`;
+      // 5) Real Chromium reproduction of <form noValidate> "Tạo kỳ công nợ" on /finance/vendors:
+      //    start with valid 01/12/2026 -> type invalid 31/02/2026 -> input MUST keep 31/02/2026,
+      //    show inline error, and block BOTH Enter and Save button click until fixed to 05/12/2026!
+      await adminPage.goto(`${nextServer.baseUrl}/finance/vendors`);
+      await adminPage.waitForSelector('[data-testid="vfin-open-period-manager-btn"]');
+      await adminPage.click('[data-testid="vfin-open-period-manager-btn"]');
+      await adminPage.waitForSelector('[data-testid="vfin-period-create-start"]');
+      await adminPage.fill('[data-testid="vfin-period-create-code"]', "2026-12-E2E");
+      await adminPage.fill('[data-testid="vfin-period-create-label"]', "Kỳ 12/2026 E2E");
+      await adminPage.fill('[data-testid="vfin-period-create-start"]', "01/12/2026");
+      await adminPage.fill('[data-testid="vfin-period-create-end"]', "31/12/2026");
+
+      let periodCreatePosts = [];
+      await adminPage.setInterceptor([{ urlPattern: "*vendor-finance/periods*" }], async (evt) => {
+        if (evt.request.method === "POST") {
+          periodCreatePosts.push({
+            url: evt.request.url,
+            body: evt.request.postData ? JSON.parse(evt.request.postData) : null,
+          });
+        }
+        return { action: "continue" };
+      });
+      try {
+        // Type invalid 31/02/2026
+        await adminPage.fill('[data-testid="vfin-period-create-start"]', "31/02/2026");
+        await adminPage.waitForSelector('[data-testid="vfin-period-create-start-error"]');
+        const afterTypeStart = await adminPage.evaluate(
+          () => document.querySelector('[data-testid="vfin-period-create-start"]')?.value ?? "",
+        );
+        assert.equal(afterTypeStart, "31/02/2026", `VnDateField must keep invalid 31/02/2026, got ${afterTypeStart}`);
+
+        // Press Enter inside the invalid field -> MUST NOT submit
+        await adminPage.evaluate(() => document.querySelector('[data-testid="vfin-period-create-start"]')?.focus());
+        await adminPage.pressEnter();
+        await sleep(200);
+        assert.equal(periodCreatePosts.length, 0, "Enter on invalid VnDateField must block form submission");
+        const afterEnterStart = await adminPage.evaluate(
+          () => document.querySelector('[data-testid="vfin-period-create-start"]')?.value ?? "",
+        );
+        assert.equal(afterEnterStart, "31/02/2026", "VnDateField must keep 31/02/2026 after Enter");
+
+        // Click Save button -> MUST blur without reverting and block React noValidate form submit
+        await adminPage.click('[data-testid="vfin-period-create-submit"]');
+        await sleep(250);
+        assert.equal(periodCreatePosts.length, 0, "Save button click on invalid VnDateField must block form submission (no fallback to old 2026-12-01)");
+        const afterClickStart = await adminPage.evaluate(
+          () => document.querySelector('[data-testid="vfin-period-create-start"]')?.value ?? "",
+        );
+        assert.equal(afterClickStart, "31/02/2026", "VnDateField must NOT revert 31/02/2026 back to 01/12/2026 on blur/Save");
+        await adminPage.waitForSelector('[data-testid="vfin-period-create-start-error"]');
+
+        // Fix to valid 05/12/2026 -> error disappears and Save submits 2026-12-05 cleanly!
+        await adminPage.fill('[data-testid="vfin-period-create-start"]', "05/12/2026");
+        await adminPage.waitFor(
+          () => !document.querySelector('[data-testid="vfin-period-create-start-error"]'),
+          undefined,
+          { label: "Start date error clears after fixing to 05/12/2026" },
+        );
+        await adminPage.click('[data-testid="vfin-period-create-submit"]');
+        for (let i = 0; i < 60 && periodCreatePosts.length < 1; i += 1) {
+          await sleep(100);
+        }
+        assert.equal(
+          periodCreatePosts.length,
+          1,
+          `Expected exactly 1 POST to accounting-periods after fixing start_date to 05/12/2026, got ${periodCreatePosts.length}`,
+        );
+        await sleep(300);
+        assert.equal(periodCreatePosts[0].body?.start_date, "2026-12-05");
+        assert.equal(periodCreatePosts[0].body?.end_date, "2026-12-31");
+      } finally {
+        await adminPage.setInterceptor(null, null);
+      }
+
+      return `dates 07/09/2026 & 09/07/2026 UI+Excel+VnDateField(Workers/Intake/EditHistory+FinanceCreatePeriod invalid 31/02/2026 blocked Enter+Save) OK (2 eps shared ${wDates.workerCode} + unlinked ${UNLINKED_CODE} blank NLD-), Desktop(${desktopGeom.docsBottom}<=${desktopGeom.footerTop})+Mobile(${mobileGeom.docsBottom}<=${mobileGeom.footerTop}) 0-overlap + Escape OK`;
     }, { pageForFailureSnap: adminPage });
 
     // =========================================================================

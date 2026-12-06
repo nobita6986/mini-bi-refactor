@@ -13,13 +13,46 @@ function loadVnDateFieldWithHarness() {
   const originalTsx = Module._extensions[".tsx"];
 
   let stateSlots = [];
-  let cursor = 0;
+  let refSlots = [];
+  let effectSlots = [];
+  let pendingEffects = [];
+  let cleanupFns = [];
+  let stateCursor = 0;
+  let refCursor = 0;
+  let effectCursor = 0;
   let dirty = false;
+
+  let formListeners = new Map();
+  let customValidity = "";
+  let focusedCount = 0;
+
+  const mockForm = {
+    addEventListener(type, listener, useCapture) {
+      formListeners.set(`${type}:${Boolean(useCapture)}`, listener);
+    },
+    removeEventListener(type, listener, useCapture) {
+      const key = `${type}:${Boolean(useCapture)}`;
+      if (formListeners.get(key) === listener) {
+        formListeners.delete(key);
+      }
+    },
+  };
+
+  const mockInputEl = {
+    form: mockForm,
+    setCustomValidity(message) {
+      customValidity = String(message ?? "");
+    },
+    focus() {
+      focusedCount += 1;
+    },
+  };
 
   const reactStub = {
     __esModule: true,
+    useId: () => ":vn-date-err:",
     useState(initial) {
-      const idx = cursor++;
+      const idx = stateCursor++;
       if (!(idx in stateSlots)) {
         stateSlots[idx] = typeof initial === "function" ? initial() : initial;
       }
@@ -31,6 +64,26 @@ function loadVnDateFieldWithHarness() {
         }
       };
       return [stateSlots[idx], setter];
+    },
+    useRef(initial) {
+      const idx = refCursor++;
+      if (!(idx in refSlots)) {
+        refSlots[idx] = { current: initial };
+      }
+      return refSlots[idx];
+    },
+    useEffect(effect, deps) {
+      const idx = effectCursor++;
+      const prev = effectSlots[idx];
+      const depsChanged =
+        !prev ||
+        !deps ||
+        !prev.deps ||
+        deps.length !== prev.deps.length ||
+        deps.some((d, i) => !Object.is(d, prev.deps[i]));
+      if (depsChanged) {
+        pendingEffects.push({ idx, effect, deps });
+      }
     },
   };
 
@@ -64,21 +117,84 @@ function loadVnDateFieldWithHarness() {
     "./src/components/ui/vn-date-field.tsx",
   );
 
+  function extractElements(tree) {
+    const children = Array.isArray(tree.props?.children)
+      ? tree.props.children.filter(Boolean)
+      : tree.props?.children
+        ? [tree.props.children]
+        : [];
+    const input = children.find((c) => c?.type === "input") ?? null;
+    const errorEl = children.find((c) => c?.type === "p") ?? null;
+    return { wrapper: tree, input, errorEl };
+  }
+
   return {
     ...mod,
     resetSlots() {
+      for (const cleanup of cleanupFns) {
+        if (typeof cleanup === "function") cleanup();
+      }
       stateSlots = [];
-      cursor = 0;
+      refSlots = [];
+      effectSlots = [];
+      pendingEffects = [];
+      cleanupFns = [];
+      formListeners = new Map();
+      customValidity = "";
+      focusedCount = 0;
+      stateCursor = 0;
+      refCursor = 0;
+      effectCursor = 0;
     },
     render(props) {
       let tree = null;
       let guard = 0;
       do {
         dirty = false;
-        cursor = 0;
+        stateCursor = 0;
+        refCursor = 0;
+        effectCursor = 0;
+        pendingEffects = [];
         tree = mod.VnDateField(props);
-      } while (dirty && guard++ < 5);
-      return tree;
+        if (refSlots[0] && refSlots[0].current === null) {
+          refSlots[0].current = mockInputEl;
+        }
+        const toRun = pendingEffects;
+        pendingEffects = [];
+        for (const item of toRun) {
+          const prevCleanup = effectSlots[item.idx]?.cleanup;
+          if (typeof prevCleanup === "function") prevCleanup();
+          const cleanup = item.effect();
+          effectSlots[item.idx] = { deps: item.deps, cleanup };
+          if (typeof cleanup === "function") cleanupFns.push(cleanup);
+        }
+      } while (dirty && guard++ < 8);
+      return extractElements(tree);
+    },
+    dispatchCaptureSubmit() {
+      const listener = formListeners.get("submit:true");
+      let defaultPrevented = false;
+      let propagationStopped = false;
+      let immediateStopped = false;
+      if (listener) {
+        listener({
+          preventDefault() { defaultPrevented = true; },
+          stopPropagation() { propagationStopped = true; },
+          stopImmediatePropagation() { immediateStopped = true; },
+        });
+      }
+      return {
+        hasListener: Boolean(listener),
+        defaultPrevented,
+        propagationStopped,
+        immediateStopped,
+      };
+    },
+    getCustomValidity() {
+      return customValidity;
+    },
+    getFocusedCount() {
+      return focusedCount;
     },
     restore() {
       Module._load = originalLoad;
@@ -100,40 +216,44 @@ test("VnDateField source never uses native input type=date", () => {
   assert.match(codeOnly, /placeholder = "dd\/mm\/yyyy"/);
 });
 
-test("VnDateField renders strict dd/mm/yyyy text input with attributes", () => {
+test("VnDateField renders strict dd/mm/yyyy text input with attributes inside span wrapper", () => {
   harness.resetSlots();
-  const el = harness.render({
+  const { wrapper, input, errorEl } = harness.render({
     id: "filter-from",
     name: "from_date",
     value: "2026-09-07",
     onChange: () => {},
     ariaLabel: "Từ ngày",
-    className: "field-class",
+    className: "w-full field-class",
     "data-testid": "filter-from-input",
     required: true,
     title: "Chọn từ ngày",
   });
-  assert.equal(el.type, "input");
-  assert.equal(el.props.type, "text");
-  assert.equal(el.props.inputMode, "numeric");
-  assert.equal(el.props.placeholder, "dd/mm/yyyy");
-  assert.equal(el.props.value, "07/09/2026");
-  assert.equal(el.props.id, "filter-from");
-  assert.equal(el.props.name, "from_date");
-  assert.equal(el.props["aria-label"], "Từ ngày");
-  assert.equal(el.props.className, "field-class");
-  assert.equal(el.props["data-testid"], "filter-from-input");
-  assert.equal(el.props.required, true);
-  assert.equal(el.props.title, "Chọn từ ngày");
+  assert.equal(wrapper.type, "span");
+  assert.match(wrapper.props.className, /\bw-full\b/);
+  assert.equal(input.type, "input");
+  assert.equal(input.props.type, "text");
+  assert.equal(input.props.inputMode, "numeric");
+  assert.equal(input.props.placeholder, "dd/mm/yyyy");
+  assert.equal(input.props.value, "07/09/2026");
+  assert.equal(input.props.id, "filter-from");
+  assert.equal(input.props.name, "from_date");
+  assert.equal(input.props["aria-label"], "Từ ngày");
+  assert.equal(input.props.className, "w-full field-class");
+  assert.equal(input.props["data-testid"], "filter-from-input");
+  assert.equal(input.props.required, true);
+  assert.equal(input.props.title, "Chọn từ ngày");
+  assert.equal(errorEl, null);
 
   harness.resetSlots();
-  const emptyEl = harness.render({
+  const emptyRendered = harness.render({
     value: "",
     onChange: () => {},
     "aria-label": "Đến ngày",
   });
-  assert.equal(emptyEl.props.value, "");
-  assert.equal(emptyEl.props["aria-label"], "Đến ngày");
+  assert.equal(emptyRendered.input.props.value, "");
+  assert.equal(emptyRendered.input.props["aria-label"], "Đến ngày");
+  assert.equal(emptyRendered.errorEl, null);
 });
 
 test("isWithinVnDateBounds enforces inclusive min/max ISO boundaries", () => {
@@ -147,7 +267,7 @@ test("isWithinVnDateBounds enforces inclusive min/max ISO boundaries", () => {
   assert.equal(isWithinVnDateBounds("2026-06-01", "", ""), true);
 });
 
-test("decideVnDateCommit handles VN/ISO input, zero-padding, clearing, required, min/max, and invalid revert", () => {
+test("decideVnDateCommit preserves invalid draft with clear Vietnamese error (never reverts silently)", () => {
   const { decideVnDateCommit } = harness;
   assert.deepEqual(
     decideVnDateCommit({ draft: "4/12/2026", currentValue: "" }),
@@ -167,11 +287,11 @@ test("decideVnDateCommit handles VN/ISO input, zero-padding, clearing, required,
   );
   assert.deepEqual(
     decideVnDateCommit({ draft: "", currentValue: "2026-09-07", required: true }),
-    { kind: "revert", display: "07/09/2026" },
+    { kind: "invalid", error: "Vui lòng nhập ngày hợp lệ (dd/mm/yyyy).", display: "" },
   );
   assert.deepEqual(
-    decideVnDateCommit({ draft: "31/02/2024", currentValue: "2026-09-07" }),
-    { kind: "revert", display: "07/09/2026" },
+    decideVnDateCommit({ draft: "31/02/2026", currentValue: "2026-12-01" }),
+    { kind: "invalid", error: "Ngày không hợp lệ (định dạng dd/mm/yyyy).", display: "31/02/2026" },
   );
   assert.deepEqual(
     decideVnDateCommit({
@@ -180,7 +300,7 @@ test("decideVnDateCommit handles VN/ISO input, zero-padding, clearing, required,
       min: "2026-05-01",
       max: "2026-05-31",
     }),
-    { kind: "revert", display: "10/05/2026" },
+    { kind: "invalid", error: "Ngày không được trước 01/05/2026.", display: "01/01/2026" },
   );
   assert.deepEqual(
     decideVnDateCommit({
@@ -189,19 +309,21 @@ test("decideVnDateCommit handles VN/ISO input, zero-padding, clearing, required,
       min: "2026-05-01",
       max: "2026-05-31",
     }),
-    { kind: "revert", display: "10/05/2026" },
+    { kind: "invalid", error: "Ngày không được sau 31/05/2026.", display: "15/06/2026" },
   );
 });
 
-test("VnDateField interactive lifecycle: typing, Enter, blur revert, Escape, min/max, clear, and external value sync", () => {
+test("VnDateField preserves invalid draft 31/02/2026, renders inline error, and blocks Save/Enter submit until fixed", () => {
   harness.resetSlots();
-  let currentIso = "2026-09-07";
+  let currentIso = "2026-12-01";
   const committed = [];
+  const validityLog = [];
   let props = {
+    id: "vfin-start",
+    "data-testid": "vfin-period-create-start",
     value: currentIso,
-    min: "2026-01-01",
-    max: "2026-12-31",
-    required: false,
+    required: true,
+    onValidityChange: (valid) => validityLog.push(valid),
     onChange: (iso) => {
       committed.push(iso);
       currentIso = iso;
@@ -209,72 +331,138 @@ test("VnDateField interactive lifecycle: typing, Enter, blur revert, Escape, min
     },
   };
 
-  // Initial render formats ISO -> DD/MM/YYYY
-  let el = harness.render(props);
-  assert.equal(el.props.value, "07/09/2026");
+  // 1. Initial render displays 01/12/2026 cleanly
+  let view = harness.render(props);
+  assert.equal(view.input.props.value, "01/12/2026");
+  assert.equal(view.errorEl, null);
+  assert.equal(harness.getCustomValidity(), "");
+  assert.deepEqual(validityLog, [true]);
 
-  // Partial typing does not fire onChange
-  el.props.onChange({ currentTarget: { value: "4/12/202" } });
-  el = harness.render(props);
-  assert.equal(el.props.value, "4/12/202");
+  // 2. Typing complete invalid date 31/02/2026 keeps 31/02/2026, shows inline error immediately, sets invalid
+  view.input.props.onChange({ currentTarget: { value: "31/02/2026" } });
+  view = harness.render(props);
+  assert.equal(view.input.props.value, "31/02/2026");
+  assert.equal(view.input.props["aria-invalid"], "true");
+  assert.ok(view.errorEl);
+  assert.equal(view.errorEl.props.role, "alert");
+  assert.equal(view.errorEl.props["data-testid"], "vfin-period-create-start-error");
+  assert.match(view.errorEl.props.children, /Ngày không hợp lệ/);
+  assert.notEqual(harness.getCustomValidity(), "");
+  assert.deepEqual(committed, []);
+  assert.deepEqual(validityLog, [true, false]);
+
+  // 3. Blurring keeps 31/02/2026 (NEVER reverts to 01/12/2026!) and keeps error visible
+  view.input.props.onBlur();
+  view = harness.render(props);
+  assert.equal(view.input.props.value, "31/02/2026");
+  assert.ok(view.errorEl);
   assert.deepEqual(committed, []);
 
-  // Completing valid unpadded date commits ISO immediately, preserves draft while typing
-  el.props.onChange({ currentTarget: { value: "4/12/2026" } });
-  el = harness.render(props);
-  assert.equal(el.props.value, "4/12/2026");
-  assert.deepEqual(committed, ["2026-12-04"]);
+  // 4. Pressing Enter blocks submit (preventDefault + stopPropagation) and preserves 31/02/2026
+  let enterPrevented = false;
+  let enterStopped = false;
+  view.input.props.onKeyDown({
+    key: "Enter",
+    preventDefault: () => { enterPrevented = true; },
+    stopPropagation: () => { enterStopped = true; },
+  });
+  view = harness.render(props);
+  assert.equal(enterPrevented, true);
+  assert.equal(enterStopped, true);
+  assert.equal(view.input.props.value, "31/02/2026");
+  assert.ok(view.errorEl);
 
-  // Blur zero-pads display to DD/MM/YYYY without duplicate onChange
-  el.props.onBlur();
-  el = harness.render(props);
-  assert.equal(el.props.value, "04/12/2026");
-  assert.deepEqual(committed, ["2026-12-04"]);
+  // 5. Clicking Save on a <form noValidate> fires capture submit listener -> blocks propagation & focuses input
+  const submitAttempt = harness.dispatchCaptureSubmit();
+  assert.equal(submitAttempt.hasListener, true);
+  assert.equal(submitAttempt.defaultPrevented, true);
+  assert.equal(submitAttempt.propagationStopped, true);
+  assert.equal(submitAttempt.immediateStopped, true);
+  assert.equal(harness.getFocusedCount(), 1);
+  view = harness.render(props);
+  assert.equal(view.input.props.value, "31/02/2026");
 
-  // Invalid date on blur reverts to synced ISO display
-  el.props.onChange({ currentTarget: { value: "31/02/2026" } });
-  el = harness.render(props);
-  assert.equal(el.props.value, "31/02/2026");
-  el.props.onBlur();
-  el = harness.render(props);
-  assert.equal(el.props.value, "04/12/2026");
-  assert.deepEqual(committed, ["2026-12-04"]);
+  // 6. Fixing draft to valid unpadded 5/12/2026 clears error, commits 2026-12-05, and unblocks submit
+  view.input.props.onChange({ currentTarget: { value: "5/12/2026" } });
+  view = harness.render(props);
+  assert.equal(view.errorEl, null);
+  assert.equal(view.input.props["aria-invalid"], undefined);
+  assert.equal(harness.getCustomValidity(), "");
+  assert.deepEqual(committed, ["2026-12-05"]);
+  assert.deepEqual(validityLog, [true, false, true]);
 
-  // Escape reverts in-progress edit without committing
-  el.props.onChange({ currentTarget: { value: "99/99" } });
-  el = harness.render(props);
-  el.props.onKeyDown({ key: "Escape", preventDefault: () => {} });
-  el = harness.render(props);
-  assert.equal(el.props.value, "04/12/2026");
+  view.input.props.onBlur();
+  view = harness.render(props);
+  assert.equal(view.input.props.value, "05/12/2026");
 
-  // Out-of-bounds date is rejected on change and reverted on Enter (preventDefault called)
-  el.props.onChange({ currentTarget: { value: "01/01/2027" } });
-  el = harness.render(props);
-  assert.deepEqual(committed, ["2026-12-04"]);
-  let prevented = false;
-  el.props.onKeyDown({ key: "Enter", preventDefault: () => { prevented = true; } });
-  el = harness.render(props);
-  assert.equal(prevented, true);
-  assert.equal(el.props.value, "04/12/2026");
+  const validSubmit = harness.dispatchCaptureSubmit();
+  assert.equal(validSubmit.defaultPrevented, false);
+  assert.equal(validSubmit.propagationStopped, false);
+});
 
-  // Clearing optional field commits ""
-  el.props.onChange({ currentTarget: { value: "" } });
-  el = harness.render(props);
-  assert.equal(el.props.value, "");
-  assert.deepEqual(committed, ["2026-12-04", ""]);
+test("VnDateField enforces min/max bounds, required clearing, and Escape restore", () => {
+  harness.resetSlots();
+  let currentIso = "2026-05-10";
+  const committed = [];
+  let props = {
+    value: currentIso,
+    min: "2026-05-01",
+    max: "2026-05-31",
+    required: true,
+    onChange: (iso) => {
+      committed.push(iso);
+      currentIso = iso;
+      props = { ...props, value: iso };
+    },
+  };
 
-  // External parent prop update syncs display
-  currentIso = "2026-07-09";
-  props = { ...props, value: currentIso, required: true };
-  el = harness.render(props);
-  assert.equal(el.props.value, "09/07/2026");
+  let view = harness.render(props);
+  assert.equal(view.input.props.value, "10/05/2026");
 
-  // Clearing required field does not commit "" and reverts on blur
-  el.props.onChange({ currentTarget: { value: "" } });
-  el = harness.render(props);
-  assert.equal(el.props.value, "");
-  assert.deepEqual(committed, ["2026-12-04", ""]);
-  el.props.onBlur();
-  el = harness.render(props);
-  assert.equal(el.props.value, "09/07/2026");
+  // Out-of-bounds complete date stays as typed, renders bound error, and blocks form submit
+  view.input.props.onChange({ currentTarget: { value: "01/01/2027" } });
+  view = harness.render(props);
+  assert.equal(view.input.props.value, "01/01/2027");
+  assert.ok(view.errorEl);
+  assert.match(view.errorEl.props.children, /31\/05\/2026/);
+  assert.deepEqual(committed, []);
+  assert.equal(harness.dispatchCaptureSubmit().defaultPrevented, true);
+
+  // Escape explicitly restores last valid display and clears error
+  view.input.props.onKeyDown({ key: "Escape", preventDefault: () => {} });
+  view = harness.render(props);
+  assert.equal(view.input.props.value, "10/05/2026");
+  assert.equal(view.errorEl, null);
+  assert.equal(harness.dispatchCaptureSubmit().defaultPrevented, false);
+
+  // Partial typing (incomplete) shows error on blur/submit and preserves typed text
+  view.input.props.onChange({ currentTarget: { value: "31/02" } });
+  view = harness.render(props);
+  assert.equal(view.errorEl, null);
+  const blockedPartial = harness.dispatchCaptureSubmit();
+  assert.equal(blockedPartial.defaultPrevented, true);
+  view = harness.render(props);
+  assert.equal(view.input.props.value, "31/02");
+  assert.ok(view.errorEl);
+
+  // Required empty keeps "", shows required error, and blocks submit
+  view.input.props.onChange({ currentTarget: { value: "" } });
+  view = harness.render(props);
+  assert.equal(view.input.props.value, "");
+  view.input.props.onBlur();
+  view = harness.render(props);
+  assert.equal(view.input.props.value, "");
+  assert.ok(view.errorEl);
+  assert.match(view.errorEl.props.children, /Vui lòng nhập ngày hợp lệ/);
+  assert.equal(harness.dispatchCaptureSubmit().defaultPrevented, true);
+  assert.deepEqual(committed, []);
+
+  // Optional clear commits "" without error on blur/change
+  props = { ...props, required: false };
+  view = harness.render(props);
+  view.input.props.onBlur();
+  view = harness.render(props);
+  assert.equal(view.errorEl, null);
+  assert.deepEqual(committed, [""]);
+  assert.equal(harness.dispatchCaptureSubmit().defaultPrevented, false);
 });
