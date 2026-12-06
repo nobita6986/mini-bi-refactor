@@ -321,9 +321,10 @@ function Field({
 }
 
 function parseSessionCanManageReviewHolds(actor: Record<string, unknown>): boolean {
+  const { capabilities } = actor;
   if (
-    !Array.isArray(actor.capabilities) ||
-    !actor.capabilities.every((capability): capability is string => typeof capability === "string") ||
+    !Array.isArray(capabilities) ||
+    !capabilities.every((capability): capability is string => typeof capability === "string") ||
     !Array.isArray(actor.scopes)
   ) {
     return false;
@@ -333,10 +334,7 @@ function parseSessionCanManageReviewHolds(actor: Record<string, unknown>): boole
       isRecord(scope) && typeof scope.kind === "string",
   );
   if (scopes.length !== actor.scopes.length) return false;
-  return canManageWorkerReviewHolds({
-    capabilities: actor.capabilities,
-    scopes,
-  });
+  return canManageWorkerReviewHolds({ capabilities, scopes });
 }
 
 export function DirectEntryLive({

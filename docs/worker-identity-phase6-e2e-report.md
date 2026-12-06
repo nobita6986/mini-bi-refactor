@@ -2,7 +2,7 @@
 
 **Status:** **34/34 PASS (100%)**  
 **Branch / Worktree:** `codex/worker-identity-phase3-6` (`C:\CodeApp\BI-refactor-worktrees\worker-identity-phase3-6`)  
-**Execution Timestamp:** `2026-12-06T14:11:26.040Z`  
+**Execution Timestamp:** `2026-12-06T14:24:34.147Z`  
 **Runner:** `node scripts/worker-identity-phase6-e2e.mjs`  
 **Evidence Directory (outside git repo):** `C:\Users\Admin\.gemini\antigravity\brain\0f650108-ab10-4c4d-b7ce-8cc87d3f3302\phase6_e2e_evidence\`
 
@@ -32,48 +32,48 @@
 
 | ID | Result | Time | Observed Outcome |
 |---|---|---:|---|
-| `AT-01` | PASS | 834ms | `auto-lookup=001234567890, qr-fallback=OK` |
-| `AT-02` | PASS | 161ms | `worker=NLD-0000001, inlineRevisions=1, viewerMasked=001******890` |
-| `AT-03` | PASS | 2406ms | `kept=NLD-0000002, 001222333444->001999888777, cccd_locked=409+banner, history=OK` |
-| `AT-04` | PASS | 1021ms | `created=NLD-0000009 (0 episodes, searchable in picker & directory)` |
-| `AT-05` | PASS | 1080ms | `blocked=005095000005, pm-guidance-only=ok, admin-holds-cta-nav=ok` |
-| `AT-06` | PASS | 1845ms | `kept B=NLD-0000009 after late A (001234567890)` |
-| `AT-07` | PASS | 403ms | `503 -> 'Chưa kiểm tra được CCCD', input retained, create blocked` |
-| `AT-08` | PASS | 2011ms | `unified 4/4 (CCCD+QR leading-0, NLD-, hrp-, 'nguyen van anh'->Nguyễn Văn Ánh), prefill=prj_wid_p6_b, jump=NLD-0000009, attach+F5-clean=OK` |
-| `AT-09` | PASS | 422ms | `EXISTING_EPISODE blocked with link=/direct-entry/workers?project_id=prj_wid_p6_a&entry_id=7a6f59eb-542b-46a6-bb43-8dade6461408` |
-| `AT-10` | PASS | 1821ms | `mixed 5/5 badges, valid-only commit=2, export->reimport roundtrip (NLD-0000001 + 001234567890) OK` |
-| `AT-11` | PASS | 551ms | `collision handled -> adopted NLD-0000011` |
-| `AT-12..14` | PASS | 793ms | `step1Drop=true, step2Drop=true, DB profiles=1 episodes=1` |
-| `S3-01` | PASS | 801ms | `entryB=b33bfe2e-7d80-401b-961d-44008d416317 PENDING, +0 hire, webhook delivered=2 (0 CCCD)` |
-| `S3-02/03` | PASS | 3135ms | `login?next roundtrip=OK, rows=1, F5=preserved, Back=cleared, PM bell unread=OK` |
-| `S3-04` | PASS | 1143ms | `PM_B=403, revoked PM_A=403, active PM_A_new=200` |
-| `S3-05` | PASS | 466ms | `entryA=OFF, entryB=CONFIRMED (Đã xác nhận), hires 14->15` |
-| `S3-06/07` | PASS | 337ms | `futureLeave=400, prevMonth=1 (+0), curMonth=1 (+1)` |
-| `S3-08/09` | PASS | 819ms | `stale-link=disabled Đã nghỉ, 409 VERSION_CONFLICT shows reload recovery` |
+| `AT-01` | PASS | 905ms | `auto-lookup=001234567890, qr-fallback=OK` |
+| `AT-02` | PASS | 238ms | `worker=NLD-0000001, inlineRevisions=1, viewerMasked=001******890` |
+| `AT-03` | PASS | 2510ms | `kept=NLD-0000002, 001222333444->001999888777, cccd_locked=409+banner, history=OK` |
+| `AT-04` | PASS | 987ms | `created=NLD-0000009 (0 episodes, searchable in picker & directory)` |
+| `AT-05` | PASS | 1098ms | `blocked=005095000005, pm-guidance-only=ok, admin-holds-cta-nav=ok` |
+| `AT-06` | PASS | 1870ms | `kept B=NLD-0000009 after late A (001234567890)` |
+| `AT-07` | PASS | 395ms | `503 -> 'Chưa kiểm tra được CCCD', input retained, create blocked` |
+| `AT-08` | PASS | 2022ms | `unified 4/4 (CCCD+QR leading-0, NLD-, hrp-, 'nguyen van anh'->Nguyễn Văn Ánh), prefill=prj_wid_p6_b, jump=NLD-0000009, attach+F5-clean=OK` |
+| `AT-09` | PASS | 428ms | `EXISTING_EPISODE blocked with link=/direct-entry/workers?project_id=prj_wid_p6_a&entry_id=e9fa46bb-9db4-40ab-ae4d-1dbdcd32c61e` |
+| `AT-10` | PASS | 1837ms | `mixed 5/5 badges, valid-only commit=2, export->reimport roundtrip (NLD-0000001 + 001234567890) OK` |
+| `AT-11` | PASS | 559ms | `collision handled -> adopted NLD-0000011` |
+| `AT-12..14` | PASS | 803ms | `step1Drop=true, step2Drop=true, DB profiles=1 episodes=1` |
+| `S3-01` | PASS | 786ms | `entryB=8198de8e-f2a4-4a91-9bdd-a9757851c456 PENDING, +0 hire, webhook delivered=2 (0 CCCD)` |
+| `S3-02/03` | PASS | 3299ms | `login?next roundtrip=OK, rows=1, F5=preserved, Back=cleared, PM bell unread=OK` |
+| `S3-04` | PASS | 1105ms | `PM_B=403, revoked PM_A=403, active PM_A_new=200` |
+| `S3-05` | PASS | 569ms | `entryA=OFF, entryB=CONFIRMED (Đã xác nhận), hires 14->15` |
+| `S3-06/07` | PASS | 379ms | `futureLeave=400, prevMonth=1 (+0), curMonth=1 (+1)` |
+| `S3-08/09` | PASS | 814ms | `stale-link=disabled Đã nghỉ, 409 VERSION_CONFLICT shows reload recovery` |
 
 ### Part 3B — Extra Scenarios & Hotfixes
 
 | ID | Result | Time | Observed Outcome |
 |---|---|---:|---|
-| `EXTRA-B-WORKED-OFF` | PASS | 188ms | `B=CONFIRMED+OFF, vendor hires 1->2` |
-| `EXTRA-B-VOIDED` | PASS | 135ms | `voided B stays +0 (vendor hires=2)` |
-| `EXTRA-ABC-HOLD` | PASS | 1136ms | `earlyConfirm=409(REVIEW_HOLD_SOURCE_STILL_ACTIVE), KEPT_PENDING=OPEN+note, ASSIGN_SOURCE=A(PM_A notified, C=PENDING +0), offboardA->C=CONFIRMED(PRJ_C hires 0->1)` |
-| `EXTRA-CCCD-OUTSIDE-URL` | PASS | 504ms | `POST search=1, GET worker_id=1, leakedGETs=0, displayed=NLD-0000001` |
-| `EXTRA-SELF-WITHDRAW` | PASS | 422ms | `voided=98610000-0000-4000-8000-000000000068` |
-| `EXTRA-ATTENDANCE-75` | PASS | 642ms | `checkinA=8301f9b7-9856-4ff3-9da0-38465d573251 auto-closed by checkinB=ce8103f3-e412-4651-a36e-ea3ba981bdbb, A stays ON, C=409, badGPS=400` |
-| `HOTFIX-HOLD-PAGINATION-MERGE` | PASS | 1212ms | `paged 1-50/55 -> 51-55/55, summary='2 đợt liên quan · 1 đang làm · 1 đã nghỉ' (0 'đang ON'), partial->OPEN(0 links)->prefilled USE_EXISTING->RESOLVED(NLD-0000017, 2 eps, 2 hrp- aliases, 2 VERIFIED account links), total 55->54` |
-| `HOTFIX-UNATTACHED-BEYOND-PAGE1` | PASS | 858ms | `28 attached + offboarded=NLD-0000019 ('Đã nghỉ' preserved) + beyond-page1 zero-ep=NLD-0000018 returned via server filter` |
-| `HOTFIX-DATES-EXCEL-POPUP` | PASS | 4771ms | `dates 07/09/2026 & 09/07/2026 UI+Excel+VnDateField(Workers/Intake/EditHistory+FinanceCreatePeriod invalid 31/02/2026 blocked Enter+Save) OK (2 eps shared NLD-0000048 + unlinked hrp-2025-907079 blank NLD-), Desktop(721.3<=760)+Mobile(735.8<=775) 0-overlap + Escape OK` |
+| `EXTRA-B-WORKED-OFF` | PASS | 230ms | `B=CONFIRMED+OFF, vendor hires 1->2` |
+| `EXTRA-B-VOIDED` | PASS | 134ms | `voided B stays +0 (vendor hires=2)` |
+| `EXTRA-ABC-HOLD` | PASS | 1123ms | `earlyConfirm=409(REVIEW_HOLD_SOURCE_STILL_ACTIVE), KEPT_PENDING=OPEN+note, ASSIGN_SOURCE=A(PM_A notified, C=PENDING +0), offboardA->C=CONFIRMED(PRJ_C hires 0->1)` |
+| `EXTRA-CCCD-OUTSIDE-URL` | PASS | 518ms | `POST search=1, GET worker_id=1, leakedGETs=0, displayed=NLD-0000001` |
+| `EXTRA-SELF-WITHDRAW` | PASS | 421ms | `voided=98610000-0000-4000-8000-000000000068` |
+| `EXTRA-ATTENDANCE-75` | PASS | 631ms | `checkinA=1a514ff2-22b3-40e1-b588-2a4e3bd76240 auto-closed by checkinB=6f145e22-3a1f-4da0-83de-f91ed8775ba5, A stays ON, C=409, badGPS=400` |
+| `HOTFIX-HOLD-PAGINATION-MERGE` | PASS | 1209ms | `paged 1-50/55 -> 51-55/55, summary='2 đợt liên quan · 1 đang làm · 1 đã nghỉ' (0 'đang ON'), partial->OPEN(0 links)->prefilled USE_EXISTING->RESOLVED(NLD-0000017, 2 eps, 2 hrp- aliases, 2 VERIFIED account links), total 55->54` |
+| `HOTFIX-UNATTACHED-BEYOND-PAGE1` | PASS | 907ms | `28 attached + offboarded=NLD-0000019 ('Đã nghỉ' preserved) + beyond-page1 zero-ep=NLD-0000018 returned via server filter` |
+| `HOTFIX-DATES-EXCEL-POPUP` | PASS | 4804ms | `dates 07/09/2026 & 09/07/2026 UI+Excel+VnDateField(Workers/Intake/EditHistory+FinanceCreatePeriod invalid 31/02/2026 blocked Enter+Save) OK (2 eps shared NLD-0000048 + unlinked hrp-2025-907079 blank NLD-), Desktop(721.3<=760)+Mobile(735.8<=775) 0-overlap + Escape OK` |
 
 ### Part 3C — R2 Acceptance Requirements & Quality Gates
 
 | ID | Result | Time | Observed Outcome |
 |---|---|---:|---|
-| `REQ1-WORKERS-TABS-ROLES` | PASS | 5898ms | `OPS_ADMIN 3 tabs (badge=54, deep-link+F5+Back/Forward=OK); PM_A & RECRUITER_B Tab 3 hidden + 0 /review-holds reqs` |
-| `REQ2-WORKERS-2ROW-FILTERS-RESPONSIVE` | PASS | 2498ms | `2-row desktop filter rects=OK, Xóa tìm kiếm vs Xóa bộ lọc=OK, 0px overflow Desktop+Mobile across 3 tabs` |
-| `REQ3-LEGACY-GRID-19COLS-PROXY-CTV-CCCD` | PASS | 7174ms | `19 cols verified, HRP-before-CTV gating, A->B+X proxy (Grid + Quick Edit + Sửa bản nháp), reload-failure notice, missing-CCCD->SUBMITTED, 19-col TSV paste+9-digit error+nav+mobile 0px OK` |
-| `REQ4-TWO-STEP-ALIGNMENT-QR-PROXY-CTV` | PASS | 4131ms | `Step 1 alignment + Enter + Button + auto-lookup + stale clear + QR file & live camera OK; Step 2 HRP/Vendor + A->B+X proxy save draft -> reopen -> SUBMITTED OK` |
-| `LAYOUT-MOBILE-390x844` | PASS | 3336ms | `10/10 mobile surfaces scrollWidth<=390 (0px overflow)` |
+| `REQ1-WORKERS-TABS-ROLES` | PASS | 6009ms | `OPS_ADMIN 3 tabs (badge=54, deep-link+F5+Back/Forward=OK); PM_A & RECRUITER_B Tab 3 hidden + 0 /review-holds reqs` |
+| `REQ2-WORKERS-2ROW-FILTERS-RESPONSIVE` | PASS | 2876ms | `2-row desktop filter rects=OK, Xóa tìm kiếm vs Xóa bộ lọc=OK, 0px overflow Desktop+Mobile across 3 tabs` |
+| `REQ3-LEGACY-GRID-19COLS-PROXY-CTV-CCCD` | PASS | 6958ms | `19 cols verified, HRP-before-CTV gating, A->B+X proxy (Grid + Quick Edit + Sửa bản nháp), reload-failure notice, missing-CCCD->SUBMITTED, 19-col TSV paste+9-digit error+nav+mobile 0px OK` |
+| `REQ4-TWO-STEP-ALIGNMENT-QR-PROXY-CTV` | PASS | 3931ms | `Step 1 alignment + Enter + Button + auto-lookup + stale clear + QR file & live camera OK; Step 2 HRP/Vendor + A->B+X proxy save draft -> reopen -> SUBMITTED OK` |
+| `LAYOUT-MOBILE-390x844` | PASS | 3361ms | `10/10 mobile surfaces scrollWidth<=390 (0px overflow)` |
 | `LAYOUT-DESKTOP-1440x900` | PASS | 0ms | `8/8 desktop surfaces scrollWidth<=1440 (0px overflow)` |
 | `GATE-CONSOLE-5XX` | PASS | 0ms | `pageErrors=0, consoleErrors=0, http5xx=0` |
 
