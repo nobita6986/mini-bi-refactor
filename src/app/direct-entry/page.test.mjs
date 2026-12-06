@@ -22,4 +22,6 @@ test("direct-entry route reads async headers/searchParams, preserves safe login 
   assert.match(source, /redirect\(`\/login\?next=\$\{encodeURIComponent\(safeNext\)\}`\)/);
   assert.match(source, /initialProjectId=\{initialProjectId\}/);
   assert.match(source, /initialWorkerId=\{initialWorkerId\}/);
+  assert.match(source, /canManageWorkerReviewHolds\(projection\)/);
+  assert.match(source, /canManageReviewHolds=\{canManageReviewHolds\}/);
 });

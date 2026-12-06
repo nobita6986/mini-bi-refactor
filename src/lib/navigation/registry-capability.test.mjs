@@ -2420,6 +2420,54 @@ test("canManageWorkerReviewHolds mirrors SQL worker_identity__internal_assert_re
     false,
   );
 
+  // Cross-grant paired effective_grants must fail closed (never combine capability@team/own with another cap@ALL)
+  assert.equal(
+    canManageWorkerReviewHolds({
+      capabilities: ["change_review", "report_view"],
+      scopes: [{ kind: "team" }, { kind: "all" }],
+      effective_grants: [
+        {
+          capability: "change_review",
+          scope_kind: "CONTEXT_TEAM",
+          scope_id: "team-1",
+          source_type: "GROUP",
+          source_id: "00000000-0000-4000-8000-000000000002",
+        },
+        {
+          capability: "report_view",
+          scope_kind: "ALL",
+          scope_id: null,
+          source_type: "GROUP",
+          source_id: "00000000-0000-4000-8000-000000000003",
+        },
+      ],
+    }),
+    false,
+  );
+  assert.equal(
+    canManageWorkerReviewHolds({
+      capabilities: ["entry_privileged_edit", "report_view"],
+      scopes: [{ kind: "own" }, { kind: "all" }],
+      effective_grants: [
+        {
+          capability: "entry_privileged_edit",
+          scope_kind: "OWN",
+          scope_id: null,
+          source_type: "GROUP",
+          source_id: "00000000-0000-4000-8000-000000000004",
+        },
+        {
+          capability: "report_view",
+          scope_kind: "ALL",
+          scope_id: null,
+          source_type: "GROUP",
+          source_id: "00000000-0000-4000-8000-000000000003",
+        },
+      ],
+    }),
+    false,
+  );
+
   // Legacy projection without effective_grants fallback (for unit test actor stubs)
   assert.equal(
     canManageWorkerReviewHolds({ capabilities: ["change_review"], scopes: [{ kind: "all" }] }),

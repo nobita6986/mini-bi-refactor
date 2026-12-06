@@ -2373,17 +2373,68 @@ async function main() {
       return `created=${zeroEpWorkerCode} (0 episodes, searchable in picker & directory)`;
     });
 
-    await recordCase("AT-05", "NEEDS_RECONCILIATION blocks creation & displays reconciliation links", async () => {
+    await recordCase("AT-05", "NEEDS_RECONCILIATION blocks creation & gates review-holds CTA by authority", async () => {
+      // Non-reviewer/non-admin PM session: guidance shown, review-holds CTA completely absent
       await pmAPage.goto(`${nextServer.baseUrl}/direct-entry`);
       await pmAPage.waitForSelector('[data-testid="intake-cccd-input"]');
       await pmAPage.fill('[data-testid="intake-cccd-input"]', RECON_CCCD);
       await pmAPage.waitForSelector('[data-testid="intake-needs-reconciliation"]');
-      const reconText = await pmAPage.textContent('[data-testid="intake-needs-reconciliation"]');
-      assert.ok(reconText.includes("Cần đối chiếu hồ sơ"), `Missing reconciliation copy: ${reconText}`);
-      const hasCreateForm = await pmAPage.evaluate(() => Boolean(document.querySelector('[data-testid="intake-create-profile-form"]')));
-      assert.equal(hasCreateForm, false, "Create form must remain blocked on NEEDS_RECONCILIATION");
-      await pmAPage.waitForSelector('[data-testid="intake-reconciliation-holds-link"]');
-      return `blocked=${RECON_CCCD}, holds-link present`;
+      const pmReconText = await pmAPage.textContent('[data-testid="intake-needs-reconciliation"]');
+      assert.ok(pmReconText.includes("Cần đối chiếu hồ sơ"), `Missing reconciliation copy: ${pmReconText}`);
+      const pmBlocked = await pmAPage.evaluate(() => ({
+        createForm: document.querySelectorAll('[data-testid="intake-create-profile-form"]').length,
+        continueStep2: document.querySelectorAll('[data-testid="intake-continue-step2-btn"]').length,
+        step2Submit: document.querySelectorAll('[data-testid="intake-step2-submit-btn"]').length,
+        holdsLink: document.querySelectorAll('[data-testid="intake-reconciliation-holds-link"]').length,
+        reviewHoldsHref: document.querySelectorAll('a[href*="tab=review-holds"]').length,
+        holdsButtonOrLinkText: [...document.querySelectorAll("button, a")].filter((el) =>
+          (el.textContent ?? "").includes("Mở danh sách cần đối chiếu"),
+        ).length,
+      }));
+      assert.equal(pmBlocked.createForm, 0, "Create form must remain blocked on NEEDS_RECONCILIATION (PM)");
+      assert.equal(pmBlocked.continueStep2, 0, "Continue Step 2 CTA must remain absent on NEEDS_RECONCILIATION (PM)");
+      assert.equal(pmBlocked.step2Submit, 0, "Step 2 submit CTA must remain absent on NEEDS_RECONCILIATION (PM)");
+      await pmAPage.waitForSelector('[data-testid="intake-reconciliation-guidance"]');
+      const guidanceText = (await pmAPage.textContent('[data-testid="intake-reconciliation-guidance"]')).trim();
+      assert.equal(
+        guidanceText,
+        "Liên hệ người có quyền đối chiếu để xử lý hồ sơ này.",
+        `Unexpected guidance copy: ${guidanceText}`,
+      );
+      assert.equal(pmBlocked.holdsLink, 0, "PM without review-hold authority must not see holds-link");
+      assert.equal(pmBlocked.reviewHoldsHref, 0, "PM without review-hold authority must not see tab=review-holds link");
+      assert.equal(pmBlocked.holdsButtonOrLinkText, 0, "PM without review-hold authority must not see Mở danh sách cần đối chiếu");
+      await snap(pmAPage, "25-desktop-at05-pm-reconciliation-guidance.png");
+
+      // Admin/reviewer OPS_ADMIN session: review-holds CTA shown, guidance absent, navigates to review-holds tab
+      await adminPage.goto(`${nextServer.baseUrl}/direct-entry`);
+      await adminPage.waitForSelector('[data-testid="intake-cccd-input"]');
+      await adminPage.fill('[data-testid="intake-cccd-input"]', RECON_CCCD);
+      await adminPage.waitForSelector('[data-testid="intake-needs-reconciliation"]');
+      const adminReconText = await adminPage.textContent('[data-testid="intake-needs-reconciliation"]');
+      assert.ok(adminReconText.includes("Cần đối chiếu hồ sơ"), `Missing reconciliation copy (admin): ${adminReconText}`);
+      const adminChecks = await adminPage.evaluate(() => ({
+        createForm: document.querySelectorAll('[data-testid="intake-create-profile-form"]').length,
+        guidance: document.querySelectorAll('[data-testid="intake-reconciliation-guidance"]').length,
+      }));
+      assert.equal(adminChecks.createForm, 0, "Create form must remain blocked on NEEDS_RECONCILIATION (Admin)");
+      assert.equal(adminChecks.guidance, 0, "Admin with review-hold authority must not see non-authorized guidance");
+      await adminPage.waitForSelector('[data-testid="intake-reconciliation-holds-link"]');
+      const holdsLinkText = (await adminPage.textContent('[data-testid="intake-reconciliation-holds-link"]')).trim();
+      assert.ok(holdsLinkText.includes("Mở danh sách cần đối chiếu"), `Unexpected holds link text: ${holdsLinkText}`);
+      await snap(adminPage, "26-desktop-at05-admin-reconciliation-link.png");
+
+      await adminPage.click('[data-testid="intake-reconciliation-holds-link"]');
+      await adminPage.waitForSelector('[data-testid="worker-review-holds-panel"]');
+      const navResult = await adminPage.evaluate(() => ({
+        pathname: window.location.pathname,
+        search: window.location.search,
+        tabSelected: document.querySelector('[data-testid="workers-page-tab-review-holds"]')?.getAttribute("aria-selected"),
+      }));
+      assert.equal(navResult.pathname, "/direct-entry/workers", `Expected /direct-entry/workers, got ${navResult.pathname}`);
+      assert.ok(navResult.search.includes("tab=review-holds"), `Expected tab=review-holds in ${navResult.search}`);
+      assert.equal(navResult.tabSelected, "true", "Review-holds tab must be selected after navigating from CTA");
+      return `blocked=${RECON_CCCD}, pm-guidance-only=ok, admin-holds-cta-nav=ok`;
     });
 
     await recordCase("AT-06", "Slow network A -> B race guard prevents late A from overwriting B", async () => {
@@ -4892,6 +4943,20 @@ async function main() {
       assert.equal(gridProxySubmitted.submission_state, "SUBMITTED");
 
       // 4) Proxy Entry Test #2 ("Thêm nhanh NLĐ" -> Save Draft -> "Sửa nhanh" / "Sửa bản nháp" -> Update & Submit)
+      await pmAPage.waitFor(
+        (refCode) => {
+          const gridText = document.querySelector('[data-testid="spreadsheet-grid"]')?.textContent ?? "";
+          const subText = document.querySelector('[aria-label="Danh sách đợt nhập liệu"]')?.textContent ?? "";
+          return (
+            !gridText.includes("Grid Proxy B CTV X E2E") &&
+            !subText.includes(refCode) &&
+            !subText.includes("Đang tải")
+          );
+        },
+        gridSubId.slice(0, 8),
+        { label: "submitted grid draft settled in UI before quick-add-row" },
+      );
+      await sleep(100);
       const quickProxyCccd = "001811000004";
       await pmAPage.click('[data-testid="quick-add-row"]');
       await pmAPage.waitForSelector('[data-testid="quick-edit-drawer"]');

@@ -13,6 +13,7 @@ import { DirectEntrySubmissionList, type SubmissionTransitionRequest,
 import { DirectEntryDuplicateCccdDialog } from "@/components/direct-entry/direct-entry-duplicate-cccd-dialog";
 import { DirectEntryWorkerDocuments } from "@/components/direct-entry/direct-entry-worker-documents";
 import { useNotify } from "@/components/ui/notify-provider";
+import { canManageWorkerReviewHolds } from "@/lib/navigation/registry-capability";
 import { isRealCalendarDate } from "@/lib/analytics/identity/identity-shared.mjs";
 import {
   validateEmployeeCode,
@@ -319,12 +320,33 @@ function Field({
   return <label className={styles.field}><span>{label}</span>{children}</label>;
 }
 
+function parseSessionCanManageReviewHolds(actor: Record<string, unknown>): boolean {
+  if (
+    !Array.isArray(actor.capabilities) ||
+    !actor.capabilities.every((capability): capability is string => typeof capability === "string") ||
+    !Array.isArray(actor.scopes)
+  ) {
+    return false;
+  }
+  const scopes = actor.scopes.filter(
+    (scope): scope is { kind: string } =>
+      isRecord(scope) && typeof scope.kind === "string",
+  );
+  if (scopes.length !== actor.scopes.length) return false;
+  return canManageWorkerReviewHolds({
+    capabilities: actor.capabilities,
+    scopes,
+  });
+}
+
 export function DirectEntryLive({
   initialProjectId,
   initialWorkerId,
+  canManageReviewHolds,
 }: {
   initialProjectId?: string;
   initialWorkerId?: string;
+  canManageReviewHolds?: boolean;
 } = {}) {
   const [today] = useState(hcmDate);
   const [rows, setRows] = useState<LiveDraftRow[]>([]);
@@ -337,6 +359,11 @@ export function DirectEntryLive({
   const [loadState, setLoadState] = useState<"loading" | "ready" | "error">("loading");
   const [loadMessage, setLoadMessage] = useState("");
   const [capabilities, setCapabilities] = useState<string[]>([]);
+  const [sessionCanManageReviewHolds, setSessionCanManageReviewHolds] = useState<boolean | null>(null);
+  const effectiveCanManageReviewHolds =
+    canManageReviewHolds !== undefined
+      ? Boolean(canManageReviewHolds) && sessionCanManageReviewHolds !== false
+      : sessionCanManageReviewHolds === true;
   const inFlight = useRef(new Set<string>());
   const [submissions, setSubmissions] = useState<SubmissionReadItem[]>([]);
   const submissionsRef = useRef<SubmissionReadItem[]>([]);
@@ -525,6 +552,7 @@ export function DirectEntryLive({
       });
       if (response.status === 401 || response.status === 403) {
         setCapabilities([]);
+        setSessionCanManageReviewHolds(false);
         return;
       }
       if (!response.ok) return;
@@ -537,6 +565,7 @@ export function DirectEntryLive({
         session.actor.capabilities.every((capability) => typeof capability === "string")
       ) {
         setCapabilities(session.actor.capabilities);
+        setSessionCanManageReviewHolds(parseSessionCanManageReviewHolds(session.actor));
       }
     } catch {
       // Network failure keeps existing UI state until next server response.
@@ -844,6 +873,7 @@ export function DirectEntryLive({
           throw new Error("SESSION_UNAVAILABLE");
         }
         setCapabilities(session.actor.capabilities);
+        setSessionCanManageReviewHolds(parseSessionCanManageReviewHolds(session.actor));
         void loadSubmissions("replace");
         const [draftResponse, catalog] = await Promise.all([
           fetch("/api/direct-entry/drafts", { cache: "no-store", credentials: "same-origin" }),
@@ -2796,6 +2826,7 @@ export function DirectEntryLive({
               today={today}
               catalog={currentCatalog}
               capabilities={capabilities}
+              canManageReviewHolds={effectiveCanManageReviewHolds}
               initialProjectId={initialProjectId}
               initialWorkerId={initialWorkerId}
               onSaved={handleWorkerIntakeSaved}

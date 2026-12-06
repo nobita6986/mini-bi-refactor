@@ -110,6 +110,7 @@ export type WorkerIntakeTwoStepProps = {
   today: string;
   catalog: DraftCatalog | null;
   capabilities: readonly string[];
+  canManageReviewHolds?: boolean;
   initialProjectId?: string;
   initialWorkerId?: string;
   onSaved?: () => void | Promise<void>;
@@ -232,6 +233,7 @@ export function WorkerIntakeTwoStep({
   today,
   catalog,
   capabilities,
+  canManageReviewHolds = false,
   initialProjectId,
   initialWorkerId,
   onSaved,
@@ -1767,14 +1769,21 @@ export function WorkerIntakeTwoStep({
                   : "đang có phiếu chờ đối chiếu"}
                 ). Không thể tạo hồ sơ mới trước khi hoàn tất đối chiếu.
               </span>
+              {!canManageReviewHolds && (
+                <span data-testid="intake-reconciliation-guidance">
+                  Liên hệ người có quyền đối chiếu để xử lý hồ sơ này.
+                </span>
+              )}
               <div className={styles.actionRow}>
-                <Link
-                  href="/direct-entry/workers?tab=review-holds"
-                  className={styles.primaryBtn}
-                  data-testid="intake-reconciliation-holds-link"
-                >
-                  Mở danh sách cần đối chiếu
-                </Link>
+                {canManageReviewHolds && (
+                  <Link
+                    href="/direct-entry/workers?tab=review-holds"
+                    className={styles.primaryBtn}
+                    data-testid="intake-reconciliation-holds-link"
+                  >
+                    Mở danh sách cần đối chiếu
+                  </Link>
+                )}
                 <Link
                   href="/dashboard?tab=duplicate-cccd"
                   className={styles.linkBtn}

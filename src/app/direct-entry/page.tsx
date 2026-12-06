@@ -6,6 +6,7 @@ import { TemporaryUnavailable } from "@/components/auth/temporary-unavailable";
 import { DirectEntryShell } from "@/components/direct-entry/direct-entry-shell";
 import { resolveSafeAuthDestination } from "@/lib/auth/auth-ui";
 import { decideDirectEntryPageAccess } from "@/lib/auth/direct-entry-page-access";
+import { canManageWorkerReviewHolds } from "@/lib/navigation/registry-capability";
 import { resolveActorForRequest } from "@/lib/navigation/resolve-nav-actor";
 import { isDirectEntryUiEnabled } from "@/lib/direct-entry/ui-model";
 
@@ -89,6 +90,8 @@ export default async function DirectEntryPage({
     case "ACCESS_DENIED":
       return <AccessDenied />;
     case "ALLOW": {
+      const projection = actor !== null && actor.ok ? actor.actor : null;
+      const canManageReviewHolds = canManageWorkerReviewHolds(projection);
       const resolvedSearchParams = searchParams ? await searchParams : undefined;
       const safePath = buildSafeDirectEntryPath(resolvedSearchParams);
       const queryIndex = safePath.indexOf("?");
@@ -100,6 +103,7 @@ export default async function DirectEntryPage({
           mode={process.env.DIRECT_ENTRY_API_ENABLED === "true" ? "live" : "demo"}
           initialProjectId={initialProjectId}
           initialWorkerId={initialWorkerId}
+          canManageReviewHolds={canManageReviewHolds}
         />
       );
     }

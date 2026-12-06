@@ -160,10 +160,19 @@ test("AT-04, AT-05, AT-07, AT-11: create gated strictly on NOT_FOUND, reconcilia
   assert.match(component, /Tiếp tục chọn dự án/);
   assert.match(component, /Để sau/);
 
-  // AT-05: NEEDS_RECONCILIATION blocks create and links to review holds & duplicate report
+  // AT-05: NEEDS_RECONCILIATION blocks create, gates review-holds CTA by authority, and keeps duplicate report link
+  assert.match(component, /canManageReviewHolds\?: boolean;/);
+  assert.match(component, /canManageReviewHolds = false,/);
   assert.match(component, /lookupState\.kind === "needs_reconciliation"/);
   assert.match(component, /Cần đối chiếu hồ sơ/);
-  assert.match(component, /\/direct-entry\/workers\?tab=review-holds/);
+  assert.match(
+    component,
+    /\{!canManageReviewHolds && \(\s*<span data-testid="intake-reconciliation-guidance">\s*Liên hệ người có quyền đối chiếu để xử lý hồ sơ này\.\s*<\/span>\s*\)\}/,
+  );
+  assert.match(
+    component,
+    /\{canManageReviewHolds && \(\s*<Link\s+href="\/direct-entry\/workers\?tab=review-holds"\s+className=\{styles\.primaryBtn\}\s+data-testid="intake-reconciliation-holds-link"\s*>/,
+  );
   assert.match(component, /\/dashboard\?tab=duplicate-cccd/);
 
   // AT-07: Lookup failure displays "Chưa kiểm tra được CCCD" + re-login on 401
@@ -234,11 +243,14 @@ test("Responsive Desktop & Mobile <768px styling: sticky bottom bar with safe-ar
 
 test("Shell & live wiring mounts WorkerIntakeTwoStep as default two-step mode and wires WorkerProfileExcelImportDialog", () => {
   assert.match(shell, /initialProjectId\?: string;\s*initialWorkerId\?: string;/);
-  assert.match(shell, /<DirectEntryLive[\s\S]*?initialProjectId=\{initialProjectId\}[\s\S]*?initialWorkerId=\{initialWorkerId\}/);
+  assert.match(shell, /canManageReviewHolds\?: boolean;/);
+  assert.match(shell, /<DirectEntryLive[\s\S]*?initialProjectId=\{initialProjectId\}[\s\S]*?initialWorkerId=\{initialWorkerId\}[\s\S]*?canManageReviewHolds=\{canManageReviewHolds\}/);
 
+  assert.match(live, /canManageWorkerReviewHolds/);
+  assert.match(live, /effectiveCanManageReviewHolds/);
   assert.match(live, /const \[workspaceMode, setWorkspaceMode\] = useState<"two-step" \| "legacy">\("two-step"\)/);
   assert.match(live, /const excelCatalogFor = useCallback\(\s*\(date: string\) => catalogs\[date\] \?\? currentCatalog \?\? undefined,\s*\[catalogs, currentCatalog\],?\s*\)/);
-  assert.match(live, /<WorkerIntakeTwoStep[\s\S]*?initialProjectId=\{initialProjectId\}[\s\S]*?initialWorkerId=\{initialWorkerId\}[\s\S]*?onSaved=\{handleWorkerIntakeSaved\}/);
+  assert.match(live, /<WorkerIntakeTwoStep[\s\S]*?canManageReviewHolds=\{effectiveCanManageReviewHolds\}[\s\S]*?initialProjectId=\{initialProjectId\}[\s\S]*?initialWorkerId=\{initialWorkerId\}[\s\S]*?onSaved=\{handleWorkerIntakeSaved\}/);
   assert.match(live, /<WorkerProfileExcelImportDialog[\s\S]*?open=\{excelImportOpen\}[\s\S]*?onOpenChange=\{setExcelImportOpen\}[\s\S]*?referenceDate=\{today\}[\s\S]*?ensureCatalog=\{ensureCatalog\}[\s\S]*?catalogFor=\{excelCatalogFor\}[\s\S]*?onSaved=\{handleWorkerIntakeSaved\}/);
   assert.match(live, /data-testid="open-excel-import-dialog"/);
   assert.match(live, /data-testid="workspace-mode-two-step"/);
