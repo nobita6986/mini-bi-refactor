@@ -40,6 +40,7 @@ import {
   formatSnapshotFieldValue,
 } from "@/lib/admin/worker-edit-history-display";
 import type { DraftCatalog, DraftCatalogLaborType } from "@/lib/direct-entry/write-repository";
+import { formatVnDate, formatVnDateTime } from "@/lib/vn-date-format";
 
 type SearchDraft = {
   fromDate: string;
@@ -209,10 +210,7 @@ function errorMessage(code: unknown): string {
 }
 
 function formatDateTime(value: string): string {
-  const date = new Date(value);
-  return Number.isNaN(date.valueOf()) ? value : new Intl.DateTimeFormat("vi-VN", {
-    dateStyle: "short", timeStyle: "medium", timeZone: "Asia/Ho_Chi_Minh",
-  }).format(date);
+  return formatVnDateTime(value, value);
 }
 
 function defaultHistoryDates(): { fromDate: string; toDate: string } {
@@ -719,7 +717,7 @@ export function WorkerEditHistoryManager() {
                         : "";
                       return (
                         <div key={`${String(event.event_id)}-${index}`} className="min-w-0 break-words rounded-lg border border-border p-3 text-sm">
-                          {formatEmploymentStatusValue(event.status)} · hiệu lực {formatPlainValue(event.effective_date)} · người thực hiện {formatPlainValue(event.actor_display_name)} · {reasonText === "—" ? "Không có lý do" : reasonText}
+                          {formatEmploymentStatusValue(event.status)} · hiệu lực {typeof event.effective_date === "string" ? formatVnDate(event.effective_date) : formatPlainValue(event.effective_date)} · người thực hiện {formatPlainValue(event.actor_display_name)} · {reasonText === "—" ? "Không có lý do" : reasonText}
                           {leaveDate || leaveReason ? (
                             <div className="mt-1 break-words text-xs text-muted">
                               {leaveDate ? `Ngày nghỉ việc: ${leaveDate}` : ""}

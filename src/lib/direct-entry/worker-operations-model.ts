@@ -30,6 +30,7 @@ import {
   type ChangeRequestQueueFilter,
 } from "./change-request-read-contract.ts";
 import { WORK_STATUS_UI_LABELS, workStatusUiLabel } from "./display-labels.ts";
+import { formatVnDate } from "../vn-date-format.ts";
 import { isRealCalendarDate } from "../analytics/identity/identity-shared.mjs";
 import {
   isCanonicalLaborTypeKey,
@@ -426,7 +427,7 @@ export function lastDecisionLabel(
 ): string | null {
   const decision = row.last_decision;
   if (decision === null) return null;
-  const day = decision.decided_at.slice(0, 10);
+  const day = formatVnDate(decision.decided_at);
   return (decision.state === "APPROVED" ? "Đã duyệt" : "Đã từ chối") + " ngày " + day;
 }
 

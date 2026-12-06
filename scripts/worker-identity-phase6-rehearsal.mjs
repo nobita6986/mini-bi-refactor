@@ -34,7 +34,7 @@ import { Client } from "pg";
 
 import { runMigrationApply } from "./lib/migration-validation.mjs";
 import { buildSslOptions } from "./lib/supabase-tls.mjs";
-import { runWorkerIdentityDryRun } from "./worker-identity-phase1-dry-run.mjs";
+import { legacyWorkerDateSql, runWorkerIdentityDryRun } from "./worker-identity-phase1-dry-run.mjs";
 
 const MIGRATION_DIR = path.join(process.cwd(), "supabase", "migrations");
 
@@ -208,15 +208,6 @@ function resolveSslForUrl(databaseUrl) {
 
 function sha256Hex(value) {
   return createHash("sha256").update(String(value), "utf8").digest("hex");
-}
-
-function normalizeDob(rawDob) {
-  if (!rawDob) return null;
-  const trimmed = String(rawDob).trim();
-  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed;
-  const dm = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(trimmed);
-  if (dm) return `${dm[3]}-${dm[2]}-${dm[1]}`;
-  return null;
 }
 
 function extractProvidedField(workerDetails, key) {
@@ -638,6 +629,7 @@ export async function seedPhase6RehearsalFixture(client) {
     displayName,
     nationalId,
     dob = { state: "provided", value: "1995-05-05" },
+    issuedAt = { state: "omitted" },
     gender = { state: "provided", value: "MALE" },
     employmentStatus = "ON",
     leaveDate = null,
@@ -685,6 +677,7 @@ export async function seedPhase6RehearsalFixture(client) {
         JSON.stringify({
           display_name: displayName,
           date_of_birth: dob,
+          national_id_issued_at: issuedAt,
           gender,
           national_id: nationalId,
           address: { state: "provided", value: "Hà Nội" },
@@ -825,7 +818,7 @@ export async function seedPhase6RehearsalFixture(client) {
     channel: "hrp_direct",
     displayName: "  NGUYE\u0302\u0303N   VĂN   ÁNH  ",
     nationalId: { state: "provided", value: "001234567890" },
-    dob: { state: "provided", value: "1994-04-12" },
+    dob: { state: "provided", value: "12/04/1994" },
     employmentStatus: "ON",
     docTypes: ["EMPLOYMENT_CONTRACT"],
     withEditHistory: true,
@@ -967,6 +960,7 @@ export async function seedPhase6RehearsalFixture(client) {
     displayName: "Đỗ Thị Mai",
     nationalId: { state: "provided", value: "001095100101" },
     dob: { state: "provided", value: "1997-01-19" },
+    issuedAt: { state: "provided", value: "29/02/2024" },
     gender: { state: "provided", value: "FEMALE" },
     employmentStatus: "ON",
     docTypes: ["CCCD_FRONT", "CCCD_BACK", "WORKER_PORTRAIT"],
@@ -990,7 +984,8 @@ export async function seedPhase6RehearsalFixture(client) {
     channel: "vendor",
     displayName: "Vũ Thị Hoa",
     nationalId: { state: "provided", value: "001095100103" },
-    dob: { state: "omitted" },
+    dob: { state: "provided", value: "2002-28-12" },
+    issuedAt: { state: "provided", value: "29/02/2023" },
     gender: { state: "provided", value: "FEMALE" },
     employmentStatus: "OFF",
     leaveDate: dates.m1_d1,
@@ -1039,7 +1034,7 @@ export async function seedPhase6RehearsalFixture(client) {
     channel: "hrp_direct",
     displayName: "Trịnh Thị Nga",
     nationalId: { state: "provided", value: "001095100302" },
-    dob: { state: "omitted" },
+    dob: { state: "provided", value: "31/02/2024" },
     gender: { state: "provided", value: "FEMALE" },
     employmentStatus: "ON",
   });
@@ -1827,6 +1822,10 @@ export async function applyWorkerIdentityBackfill(client, options = {}) {
         to_char(e.first_work_date, 'YYYY-MM-DD') as first_work_date,
         e.worker_id::text as existing_worker_id,
         e.worker_details,
+        ${legacyWorkerDateSql(`case when e.worker_details->'date_of_birth'->>'state' = 'provided'
+          then e.worker_details->'date_of_birth'->>'value' end`)} as dob_norm,
+        ${legacyWorkerDateSql(`case when e.worker_details->'national_id_issued_at'->>'state' = 'provided'
+          then e.worker_details->'national_id_issued_at'->>'value' end`)} as id_issued_at_norm,
         public.worker_identity_normalize_cccd_12(
           case
             when e.worker_details->'national_id'->>'state' = 'provided'
@@ -1898,7 +1897,7 @@ export async function applyWorkerIdentityBackfill(client, options = {}) {
       if (groupRows.length >= 2) {
         const distinctNames = new Set(groupRows.map((r) => r.name_norm));
         const hasBlankName = groupRows.some((r) => !r.has_display_name);
-        const dobs = groupRows.map((r) => normalizeDob(extractProvidedField(r.worker_details, "date_of_birth")));
+        const dobs = groupRows.map((row) => row.dob_norm);
         const nonNullDobs = new Set(dobs.filter(Boolean));
         const missingDobCount = dobs.filter((d) => !d).length;
 
@@ -1984,11 +1983,11 @@ export async function applyWorkerIdentityBackfill(client, options = {}) {
           stats.skippedLegacyOrMissingEntries += groupRows.length;
           continue;
         }
-        const dob = normalizeDob(pickField("date_of_birth"));
+        const dob = ranked.find((row) => row.dob_norm)?.dob_norm ?? null;
         const gender = pickField("gender");
         const phone = pickField("phone");
         const address = pickField("address");
-        const issuedAt = normalizeDob(pickField("national_id_issued_at"));
+        const issuedAt = ranked.find((row) => row.id_issued_at_norm)?.id_issued_at_norm ?? null;
         const issuedPlace = pickField("national_id_issued_place");
 
         const { rows: [created] } = await client.query(

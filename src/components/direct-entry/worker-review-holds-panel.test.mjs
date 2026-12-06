@@ -161,9 +161,11 @@ installHarness();
 const {
   WorkerReviewHoldsPanel,
   defaultReviewHoldResolution,
+  formatReviewHoldSourcesSummary,
   isReviewHoldResolutionPairValid,
   normalizeReviewHoldResolutionPair,
   reviewHoldResolveErrorMessage,
+  reviewHoldSourceBadge,
 } = Module.createRequire(path.join(repoRoot, "package.json"))(
   "./src/components/direct-entry/worker-review-holds-panel.tsx",
 );
@@ -392,9 +394,48 @@ test("pure pair validation enforces valid (resolution, confirm_target_entry) pai
     "Không thể gắn đợt nguồn này vì sẽ tạo vòng phụ thuộc giữa các đợt chuyển dự án.",
   );
   assert.match(reviewHoldResolveErrorMessage(409, "REVIEW_HOLD_ALREADY_RESOLVED"), /đã được xử lý/);
-  assert.match(reviewHoldResolveErrorMessage(409, "REVIEW_HOLD_SOURCE_STILL_ACTIVE"), /Còn đợt nguồn đang ON/);
+  assert.match(
+    reviewHoldResolveErrorMessage(409, "REVIEW_HOLD_SOURCE_STILL_ACTIVE"),
+    /Còn đợt nguồn đang làm — hãy chọn đợt nguồn để gửi quản lý dự án cho nghỉ trước\./,
+  );
+  assert.match(reviewHoldResolveErrorMessage(409, "WORKER_IDENTITY_DUPLICATE_CCCD"), /Gắn vào hồ sơ gốc đã có/);
   assert.match(reviewHoldResolveErrorMessage(409, "REVIEW_HOLD_TRANSFER_UNRESOLVED"), /chưa có đợt nguồn/);
   assert.match(reviewHoldResolveErrorMessage(400, "WORKER_REVIEW_HOLD_SOURCE_INVALID"), /không hợp lệ hoặc đã bị hủy/);
+
+  // Status badge colors: ON=success(green), OFF=neutral(gray), UNCONFIRMED/PENDING=warning(amber), voided=danger
+  assert.deepEqual(reviewHoldSourceBadge({ latest_status: "ON", voided: false }), {
+    label: "Đang làm",
+    tone: "success",
+  });
+  assert.deepEqual(reviewHoldSourceBadge({ latest_status: "OFF", voided: false }), {
+    label: "Đã nghỉ",
+    tone: "neutral",
+  });
+  assert.deepEqual(reviewHoldSourceBadge({ latest_status: "UNCONFIRMED", voided: false }), {
+    label: "Đang chờ việc",
+    tone: "warning",
+  });
+  assert.deepEqual(reviewHoldSourceBadge({ latest_status: "PENDING", voided: false }), {
+    label: "Đang chờ việc",
+    tone: "warning",
+  });
+  assert.deepEqual(reviewHoldSourceBadge({ latest_status: "ON", voided: true }), {
+    label: "Đã hủy",
+    tone: "danger",
+  });
+
+  // Summary line uses real counts and NEVER outputs raw "ON"
+  const legacySummary = formatReviewHoldSourcesSummary({
+    hold_reason: "LEGACY_IDENTITY_CONFLICT",
+    source_entries: makeHold().source_entries,
+    source_entry_ids: [SOURCE_A, SOURCE_B, SOURCE_VOIDED],
+    active_cross_project_on_count: 0,
+    active_source_on_count: 1,
+    off_source_count: 2,
+    unconfirmed_source_count: 0,
+  });
+  assert.equal(legacySummary, "2 đợt liên quan · 1 đang làm · 2 đã nghỉ");
+  assert.doesNotMatch(legacySummary, /\bON\b/);
 });
 
 test("WorkerReviewHoldsPanel gracefully hides completely on 403 without errors", async () => {
@@ -434,7 +475,10 @@ test("WorkerReviewHoldsPanel gates CONFIRMED_TARGET when can_confirm_target_now=
     const body = init?.body ? JSON.parse(String(init.body)) : null;
     requests.push({ url: String(url), method, body });
     if (method === "GET") {
-      return Response.json({ ok: true, items: holds }, { status: 200 });
+      return Response.json(
+        { ok: true, total_count: holds.length, limit: 50, offset: 0, items: holds },
+        { status: 200 },
+      );
     }
     if (body.resolution === "KEPT_PENDING") {
       holds = [
@@ -529,7 +573,14 @@ test("WorkerReviewHoldsPanel gates CONFIRMED_TARGET when can_confirm_target_now=
     (n) => n.props["data-testid"] === "worker-review-hold-confirm-disabled-hint",
   );
   assert.ok(disabledHint);
-  assert.match(textOf(disabledHint), /Còn đợt nguồn đang ON — hãy chọn đợt nguồn để gửi PM cho nghỉ trước\./);
+  assert.match(
+    textOf(disabledHint),
+    /Còn đợt nguồn đang làm — hãy chọn đợt nguồn để gửi quản lý dự án cho nghỉ trước\./,
+  );
+  assert.doesNotMatch(textOf(handle.tree), /đang ON|\(ON\)/);
+  // Dates rendered in DD/MM/YYYY format (not raw ISO YYYY-MM-DD)
+  assert.match(textOf(handle.tree), /01\/11\/2026/);
+  assert.doesNotMatch(textOf(handle.tree), /2026-11-01/);
 
   // Source dropdown excludes voided entry (only SOURCE_A and SOURCE_B)
   const sourceSelect = collectNodes(handle.tree).find(
@@ -616,7 +667,10 @@ test("WorkerReviewHoldsPanel enables CONFIRMED_TARGET when can_confirm_target_no
     const body = init?.body ? JSON.parse(String(init.body)) : null;
     requests.push({ url: String(url), method, body });
     if (method === "GET") {
-      return Response.json({ ok: true, items: holds }, { status: 200 });
+      return Response.json(
+        { ok: true, total_count: holds.length, limit: 50, offset: 0, items: holds },
+        { status: 200 },
+      );
     }
     holds = [];
     return Response.json(
@@ -700,7 +754,10 @@ test("WorkerReviewHoldsPanel shows immediate confirmation feedback when ASSIGN_S
     const body = init?.body ? JSON.parse(String(init.body)) : null;
     requests.push({ url: String(url), method, body });
     if (method === "GET") {
-      return Response.json({ ok: true, items: holds }, { status: 200 });
+      return Response.json(
+        { ok: true, total_count: holds.length, limit: 50, offset: 0, items: holds },
+        { status: 200 },
+      );
     }
     holds = [];
     return Response.json(
@@ -820,6 +877,325 @@ test("WorkerReviewHoldsPanel disables would_create_cycle source options, skips t
       (n) => n.props["data-testid"] === `worker-review-hold-resolve-btn-${HOLD_ID}`,
     ),
   );
+
+  handle.unmount();
+});
+
+test("WorkerReviewHoldsPanel paginates with exact total_count (243 chờ xử lý), range bar, Trang trước/sau, and clamps offset after resolving last item on last page", async () => {
+  const fetchedUrls = [];
+  let totalCount = 51;
+  const page0Items = Array.from({ length: 50 }, (_, idx) =>
+    makeHold({ hold_id: `11111111-1111-4111-8111-${String(idx).padStart(12, "0")}` }),
+  );
+  let page1Items = [
+    makeHold({
+      hold_id: "11111111-1111-4111-8111-000000000050",
+      hold_reason: "LEGACY_MISSING_DOB",
+      target_entry_id: null,
+      source_entries: [
+        {
+          entry_id: SOURCE_A,
+          employee_code: "hrp-2026-000101",
+          project_id: "PRJ_A",
+          project_name: "Dự án A",
+          first_work_date: "2026-11-01",
+          latest_status: "ON",
+          voided: false,
+          display_name: "Nguyễn Văn C",
+          date_of_birth: null,
+          gender: "MALE",
+          phone: "0911111111",
+          address: "Hà Nội",
+          worker_id: null,
+        },
+      ],
+      active_source_on_count: 1,
+      off_source_count: 0,
+      unconfirmed_source_count: 0,
+    }),
+  ];
+
+  globalThis.fetch = async (url, init) => {
+    const method = init?.method ?? "GET";
+    fetchedUrls.push(String(url));
+    if (method === "GET") {
+      const parsed = new URL(String(url), "http://localhost");
+      const reqOffset = Number(parsed.searchParams.get("offset") ?? "0");
+      const reqItems = reqOffset === 0 ? page0Items : page1Items;
+      return Response.json(
+        { ok: true, total_count: totalCount, limit: 50, offset: reqOffset, items: reqItems },
+        { status: 200 },
+      );
+    }
+    // Resolve last item on page 2 -> total drops from 51 to 50 and page 2 becomes empty
+    totalCount = 50;
+    page1Items = [];
+    return Response.json(
+      {
+        ok: true,
+        hold_id: "11111111-1111-4111-8111-000000000050",
+        hold_status: "RESOLVED",
+        hold_reason: "LEGACY_MISSING_DOB",
+        resolution: "RECONCILE_MERGE",
+        resolution_note: null,
+        resolved_by_user_id: null,
+        resolved_at: "2026-12-06T03:30:00.000Z",
+        worker_id: WORKER_ID,
+        worker_code: "NLD-0000999",
+        created_profile: true,
+        attached_entry_ids: [SOURCE_A],
+        attached_count: 1,
+        aliases_created_count: 1,
+      },
+      { status: 200 },
+    );
+  };
+
+  const handle = mount(WorkerReviewHoldsPanel, { defaultExpanded: true });
+  await handle.flush();
+
+  // Header badge shows exact total_count (51), range shows 1–50 / 51
+  assert.match(textOf(handle.tree), /51 chờ xử lý/);
+  const range0 = collectNodes(handle.tree).find(
+    (n) => n.props["data-testid"] === "worker-review-holds-range",
+  );
+  assert.equal(textOf(range0), "Đang hiển thị 1–50 / 51");
+
+  const prevBtn = collectNodes(handle.tree).find(
+    (n) => n.props["data-testid"] === "worker-review-holds-prev-btn",
+  );
+  const nextBtn = collectNodes(handle.tree).find(
+    (n) => n.props["data-testid"] === "worker-review-holds-next-btn",
+  );
+  assert.equal(prevBtn.props.disabled, true);
+  assert.equal(nextBtn.props.disabled, false);
+
+  // Navigate to page 2 (offset=50)
+  nextBtn.props.onClick();
+  await handle.flush();
+  assert.ok(fetchedUrls.some((u) => u.includes("limit=50&offset=50")));
+  const range1 = collectNodes(handle.tree).find(
+    (n) => n.props["data-testid"] === "worker-review-holds-range",
+  );
+  assert.equal(textOf(range1), "Đang hiển thị 51–51 / 51");
+
+  // Resolve the single item on page 2 -> offset clamps back to 0 and shows 1–50 / 50!
+  collectNodes(handle.tree)
+    .find(
+      (n) =>
+        n.props["data-testid"] ===
+        "worker-review-hold-resolve-btn-11111111-1111-4111-8111-000000000050",
+    )
+    .props.onClick({ currentTarget: null });
+  await handle.flush();
+  collectNodes(handle.tree)
+    .find((n) => n.type === "form")
+    .props.onSubmit({ preventDefault() {} });
+  await handle.flush();
+
+  assert.match(textOf(handle.tree), /50 chờ xử lý/);
+  const rangeClamped = collectNodes(handle.tree).find(
+    (n) => n.props["data-testid"] === "worker-review-holds-range",
+  );
+  assert.equal(textOf(rangeClamped), "Đang hiển thị 1–50 / 50");
+  assert.match(textOf(handle.tree), /NLD-0000999/);
+
+  handle.unmount();
+});
+
+test("WorkerReviewHoldsPanel Legacy Merge workflow: episode details, 1-click copy, CREATE_NEW / USE_EXISTING, duplicate CCCD error keeps form intact, and KEPT_PENDING", async () => {
+  const posts = [];
+  const legacyHold = makeHold({
+    hold_reason: "LEGACY_IDENTITY_CONFLICT",
+    worker_id: null,
+    worker_code: null,
+    worker_display_name: null,
+    target_entry_id: null,
+    target_employee_code: null,
+    target_project_id: null,
+    target_project_name: null,
+    target_intake_confirmation_status: null,
+    active_cross_project_on_count: 0,
+    active_source_on_count: 1,
+    off_source_count: 1,
+    unconfirmed_source_count: 0,
+    source_entries: [
+      {
+        entry_id: SOURCE_A,
+        employee_code: "hrp-2025-000101",
+        project_id: "PRJ_A",
+        project_name: "Dự án A",
+        first_work_date: "2025-09-07",
+        latest_status: "ON",
+        voided: false,
+        display_name: "Nguyễn Văn Chuẩn",
+        date_of_birth: "1992-07-09",
+        gender: "MALE",
+        phone: "0901234567",
+        address: "123 Lê Lợi, Q1",
+        national_id_issued_at: "2021-05-10",
+        national_id_issued_place: "Cục CSQLHC",
+        worker_id: null,
+      },
+      {
+        entry_id: SOURCE_B,
+        employee_code: "hrp-2024-000202",
+        project_id: "PRJ_B",
+        project_name: "Dự án B",
+        first_work_date: "2024-03-15",
+        latest_status: "OFF",
+        voided: false,
+        display_name: "Nguyễn Văn Cũ",
+        date_of_birth: "1992-07-09",
+        gender: "MALE",
+        phone: "0909999999",
+        address: "Hà Nội",
+        national_id_issued_at: null,
+        national_id_issued_place: null,
+        worker_id: null,
+      },
+    ],
+  });
+
+  let nextPostMode = "duplicate_error";
+  globalThis.fetch = async (url, init) => {
+    const method = init?.method ?? "GET";
+    if (method === "GET") {
+      return Response.json(
+        { ok: true, total_count: 1, limit: 50, offset: 0, items: [legacyHold] },
+        { status: 200 },
+      );
+    }
+    const body = JSON.parse(String(init.body));
+    posts.push({ url: String(url), body });
+    if (nextPostMode === "duplicate_error") {
+      return Response.json(
+        { ok: false, code: "WORKER_IDENTITY_DUPLICATE_CCCD" },
+        { status: 409 },
+      );
+    }
+    return Response.json(
+      {
+        ok: true,
+        hold_id: HOLD_ID,
+        hold_status: "RESOLVED",
+        hold_reason: "LEGACY_IDENTITY_CONFLICT",
+        resolution: "RECONCILE_MERGE",
+        resolution_note: body.note ?? null,
+        resolved_by_user_id: null,
+        resolved_at: "2026-12-06T03:45:00.000Z",
+        worker_id: WORKER_ID,
+        worker_code: "NLD-0000777",
+        created_profile: body.profile_mode === "CREATE_NEW",
+        attached_entry_ids: body.entry_ids,
+        attached_count: body.entry_ids.length,
+        aliases_created_count: body.entry_ids.length,
+      },
+      { status: 200 },
+    );
+  };
+
+  const handle = mount(WorkerReviewHoldsPanel, { defaultExpanded: true });
+  await handle.flush();
+
+  // Summary line uses real counts (never "0 đang ON") and dates in DD/MM/YYYY
+  const summaryNode = collectNodes(handle.tree).find(
+    (n) => n.props["data-testid"] === `worker-review-hold-summary-${HOLD_ID}`,
+  );
+  assert.equal(textOf(summaryNode), "2 đợt liên quan · 1 đang làm · 1 đã nghỉ");
+  assert.match(textOf(handle.tree), /09\/07\/1992/);
+  assert.match(textOf(handle.tree), /07\/09\/2025/);
+
+  // Open Legacy Merge dialog -> defaults to RECONCILE_MERGE, no bare MERGED option
+  collectNodes(handle.tree)
+    .find((n) => n.props["data-testid"] === `worker-review-hold-resolve-btn-${HOLD_ID}`)
+    .props.onClick({ currentTarget: null });
+  await handle.flush();
+
+  const resSelect = collectNodes(handle.tree).find(
+    (n) => n.props["data-testid"] === "worker-review-hold-resolution-select",
+  );
+  assert.equal(resSelect.props.value, "RECONCILE_MERGE");
+  const optionValues = collectNodes(resSelect)
+    .filter((n) => n.type === "option")
+    .map((o) => o.props.value);
+  assert.deepEqual(optionValues, ["RECONCILE_MERGE", "KEPT_PENDING"]);
+
+  // Both unlinked episodes are pre-checked by default
+  const checkA = collectNodes(handle.tree).find(
+    (n) => n.props["data-testid"] === `worker-review-hold-merge-entry-${SOURCE_A}`,
+  );
+  const checkB = collectNodes(handle.tree).find(
+    (n) => n.props["data-testid"] === `worker-review-hold-merge-entry-${SOURCE_B}`,
+  );
+  assert.equal(checkA.props.checked, true);
+  assert.equal(checkB.props.checked, true);
+
+  // 1-click "Lấy thông tin từ đợt này" on episode A populates verified fields
+  collectNodes(handle.tree)
+    .find((n) => n.props["data-testid"] === `worker-review-hold-copy-entry-${SOURCE_A}`)
+    .props.onClick();
+  await handle.flush();
+
+  const nameInput = collectNodes(handle.tree).find(
+    (n) => n.props["data-testid"] === "worker-review-hold-merge-display-name",
+  );
+  assert.equal(nameInput.props.value, "Nguyễn Văn Chuẩn");
+
+  // Submitting CREATE_NEW when server returns 409 WORKER_IDENTITY_DUPLICATE_CCCD shows error and keeps form & dialog intact
+  collectNodes(handle.tree)
+    .find((n) => n.type === "form")
+    .props.onSubmit({ preventDefault() {} });
+  await handle.flush();
+
+  assert.equal(posts.length, 1);
+  assert.deepEqual(posts[0].body, {
+    resolution: "RECONCILE_MERGE",
+    entry_ids: [SOURCE_A, SOURCE_B],
+    profile_mode: "CREATE_NEW",
+    display_name: "Nguyễn Văn Chuẩn",
+    date_of_birth: "1992-07-09",
+    gender: "MALE",
+    phone: "0901234567",
+    address: "123 Lê Lợi, Q1",
+    national_id_issued_at: "2021-05-10",
+    national_id_issued_place: "Cục CSQLHC",
+  });
+
+  const errNode = collectNodes(handle.tree).find(
+    (n) => n.props["data-testid"] === "worker-review-hold-error",
+  );
+  assert.match(textOf(errNode), /Gắn vào hồ sơ gốc đã có/);
+  // Form & dialog stayed intact!
+  assert.equal(
+    collectNodes(handle.tree).find(
+      (n) => n.props["data-testid"] === "worker-review-hold-merge-display-name",
+    ).props.value,
+    "Nguyễn Văn Chuẩn",
+  );
+
+  // Switch to USE_EXISTING mode, set existing_worker_id, and succeed
+  nextPostMode = "ok";
+  collectNodes(handle.tree)
+    .find((n) => n.props["data-testid"] === "worker-review-hold-mode-use-existing")
+    .props.onChange();
+  await handle.flush();
+
+  collectNodes(handle.tree)
+    .find((n) => n.props["data-testid"] === "worker-review-hold-existing-worker-id")
+    .props.onChange({ target: { value: WORKER_ID } });
+  await handle.flush();
+
+  collectNodes(handle.tree)
+    .find((n) => n.type === "form")
+    .props.onSubmit({ preventDefault() {} });
+  await handle.flush();
+
+  assert.equal(posts.length, 2);
+  assert.equal(posts[1].body.profile_mode, "USE_EXISTING");
+  assert.equal(posts[1].body.existing_worker_id, WORKER_ID);
+  assert.match(notifications.success.at(-1).title, /NLD-0000777/);
+  assert.match(notifications.success.at(-1).title, /2 đợt làm việc/);
 
   handle.unmount();
 });

@@ -30,7 +30,7 @@ import { DdmmDateInput } from "@/components/direct-entry/direct-entry-ddmm-date-
 import { FormDocumentUploadSlot } from "@/components/direct-entry/direct-entry-multi-entry-form";
 import { useNotify } from "@/components/ui/notify-provider";
 import { buildCompanyDisplayNames } from "@/lib/display/company-display-name";
-import { formatDateToDDMM } from "@/lib/direct-entry/direct-entry-date-format";
+import { formatVnDate } from "@/lib/vn-date-format";
 import {
   FORM_DOCUMENT_TYPES,
   getDefaultFormSaveUploadJobManager,
@@ -60,12 +60,12 @@ import {
   createEmptyWorkerIntakeDraft,
   createWorkerProfile,
   decodeCccdQrText,
-  extractCccdDigits,
   getWorkerProfileById,
   hasUnsavedWorkerIntakeDraft,
   loadWorkerIntakeDraft,
   normalizeCccd12,
   profileSummaryFromDetail,
+  resolveStep1SearchAction,
   resolveStepIdempotencyKey,
   saveWorkerIntakeDraft,
   searchWorkerProfiles,
@@ -123,10 +123,18 @@ function genderLabel(value: string | null | undefined): string {
 }
 
 function episodeStatusLabel(status: string): string {
-  if (status === "ON") return "Đang làm";
-  if (status === "OFF") return "Đã nghỉ";
-  if (status === "UNCONFIRMED") return "Đang chờ việc";
+  const normalized = status.trim().toUpperCase();
+  if (normalized === "ON") return "Đang làm";
+  if (normalized === "OFF") return "Đã nghỉ";
+  if (normalized === "UNCONFIRMED" || normalized === "PENDING") return "Đang chờ việc";
   return status;
+}
+
+function episodeStatusBadgeClass(status: string): string {
+  const normalized = status.trim().toUpperCase();
+  if (normalized === "ON") return styles.badgeSuccess;
+  if (normalized === "UNCONFIRMED" || normalized === "PENDING") return styles.badgeWarning;
+  return styles.badge;
 }
 
 function normalizeGenderOption(raw: string | null | undefined): "" | WorkerGender {
@@ -270,8 +278,8 @@ export function WorkerIntakeTwoStep({
   const scanTimerRef = useRef<number | null>(null);
   const cccdInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Person picker search state (AT-08)
-  const [searchQuery, setSearchQuery] = useState("");
+  // Unified Step-1 search box state (CCCD 12-digit auto-lookup + Vietnamese name / NLD- / hrp- / CMND search)
+  const [unifiedQuery, setUnifiedQuery] = useState("");
   const [searchBusy, setSearchBusy] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
   const [searchResults, setSearchResults] = useState<WorkerSearchItem[] | null>(null);
@@ -356,6 +364,9 @@ export function WorkerIntakeTwoStep({
         saved !== null &&
         (!initialWorkerId || saved.selectedProfile?.worker_id === initialWorkerId);
       if (shouldRestore) {
+        if (saved.cccdInput) {
+          setUnifiedQuery(saved.cccdInput);
+        }
         setDraft((current) => ({
           ...saved,
           step2Form: {
@@ -487,6 +498,9 @@ export function WorkerIntakeTwoStep({
         return;
       }
       const summary = profileSummaryFromDetail(res.profile);
+      setUnifiedQuery(summary.national_id ?? summary.worker_code);
+      setSearchResults(null);
+      setSearchError(null);
       setLookupState({
         kind: "existing",
         cccd: summary.national_id ?? "",
@@ -617,46 +631,66 @@ export function WorkerIntakeTwoStep({
     }));
   }, [lookupController]);
 
-  const handleCccdChange = useCallback(
+  const handleUnifiedInputChange = useCallback(
     (event: ChangeEvent<HTMLInputElement>) => {
-      const digits = extractCccdDigits(event.currentTarget.value);
+      const value = event.currentTarget.value;
+      setUnifiedQuery(value);
       setQrMessage(null);
       setStep1Error(null);
       setCollision(null);
       setInlineEditOpen(false);
-      setDraft((current) => ({
-        ...current,
-        cccdInput: digits,
-        selectedProfile: current.cccdInput === digits ? current.selectedProfile : null,
-        step1JustCreated: false,
-        step1Indeterminate: false,
-      }));
+      setSearchError(null);
+      setSearchResults(null);
 
-      if (digits.length < 12) {
-        lookupController.cancel();
-        lastAutoLookedUpRef.current = null;
-        setLookupState({ kind: "idle" });
+      const action = resolveStep1SearchAction(value);
+      if (action.kind === "cccd_lookup") {
+        setDraft((current) => ({
+          ...current,
+          cccdInput: action.nationalId,
+          selectedProfile:
+            current.cccdInput === action.nationalId ? current.selectedProfile : null,
+          step1JustCreated: false,
+          step1Indeterminate: false,
+        }));
+        if (lastAutoLookedUpRef.current !== action.nationalId) {
+          void runCccdLookup(action.nationalId);
+        }
         return;
       }
 
-      if (digits.length === 12 && lastAutoLookedUpRef.current !== digits) {
-        if (normalizeCccd12(digits) !== null) {
-          void runCccdLookup(digits);
-        } else {
-          setLookupState({
-            kind: "error",
-            cccd: digits,
-            error: {
-              kind: "VALIDATION",
-              status: 400,
-              code: "WORKER_NATIONAL_ID_INVALID",
-              message: "Số CCCD không hợp lệ (không được gồm toàn số 0).",
-              retryable: false,
-              requiresReauth: false,
-            },
-          });
-        }
+      lookupController.cancel();
+      lastAutoLookedUpRef.current = null;
+      if (action.kind === "invalid_cccd") {
+        setDraft((current) => ({
+          ...current,
+          cccdInput: action.rawText,
+          selectedProfile: null,
+          step1JustCreated: false,
+          step1Indeterminate: false,
+        }));
+        setLookupState({
+          kind: "error",
+          cccd: action.rawText,
+          error: {
+            kind: "VALIDATION",
+            status: 400,
+            code: "WORKER_NATIONAL_ID_INVALID",
+            message: action.message,
+            retryable: false,
+            requiresReauth: false,
+          },
+        });
+        return;
       }
+
+      setLookupState({ kind: "idle" });
+      setDraft((current) => ({
+        ...current,
+        cccdInput: "",
+        selectedProfile: null,
+        step1JustCreated: false,
+        step1Indeterminate: false,
+      }));
     },
     [lookupController, runCccdLookup],
   );
@@ -664,6 +698,9 @@ export function WorkerIntakeTwoStep({
   const handleResetLookup = useCallback(() => {
     lookupController.cancel();
     lastAutoLookedUpRef.current = null;
+    setUnifiedQuery("");
+    setSearchResults(null);
+    setSearchError(null);
     setLookupState({ kind: "idle" });
     setCollision(null);
     setStep1Error(null);
@@ -694,6 +731,9 @@ export function WorkerIntakeTwoStep({
         return false;
       }
       const qr = parsed.data;
+      setUnifiedQuery(qr.national_id);
+      setSearchResults(null);
+      setSearchError(null);
       setQrMessage({
         tone: "success",
         text: `Đã đọc mã QR CCCD ${qr.national_id} (${qr.display_name}). Đang tra cứu hồ sơ…`,
@@ -1031,15 +1071,50 @@ export function WorkerIntakeTwoStep({
     [inlineEditBusy, inlineEditForm, notify],
   );
 
-  // Person picker search (AT-08)
-  const submitPersonSearch = useCallback(
+  // Unified Step-1 submit: exact 12-digit CCCD -> POST /lookup; otherwise -> POST /search (fuzzy Vietnamese / NLD- / hrp- / CMND)
+  const handleUnifiedSearchSubmit = useCallback(
     async (event?: FormEvent) => {
       event?.preventDefault();
+      const action = resolveStep1SearchAction(unifiedQuery);
+      if (action.kind === "empty") return;
+      if (action.kind === "cccd_lookup") {
+        setSearchResults(null);
+        setSearchError(null);
+        void runCccdLookup(action.nationalId);
+        return;
+      }
+      if (action.kind === "invalid_cccd") {
+        setSearchResults(null);
+        setSearchError(null);
+        setLookupState({
+          kind: "error",
+          cccd: action.rawText,
+          error: {
+            kind: "VALIDATION",
+            status: 400,
+            code: "WORKER_NATIONAL_ID_INVALID",
+            message: action.message,
+            retryable: false,
+            requiresReauth: false,
+          },
+        });
+        return;
+      }
       if (searchBusy) return;
+      lookupController.cancel();
+      lastAutoLookedUpRef.current = null;
+      setLookupState({ kind: "idle" });
+      setCollision(null);
+      setStep1Error(null);
+      setInlineEditOpen(false);
       setSearchBusy(true);
       setSearchError(null);
       try {
-        const res = await searchWorkerProfiles({ rawText: searchQuery, pageSize: 20, offset: 0 });
+        const res = await searchWorkerProfiles({
+          rawText: action.rawText,
+          pageSize: 20,
+          offset: 0,
+        });
         if (!res.ok) {
           setSearchError(res.error.message);
           return;
@@ -1049,7 +1124,7 @@ export function WorkerIntakeTwoStep({
         setSearchBusy(false);
       }
     },
-    [searchBusy, searchQuery],
+    [lookupController, runCccdLookup, searchBusy, unifiedQuery],
   );
 
   const selectSearchedWorker = useCallback(async (item: WorkerSearchItem) => {
@@ -1062,6 +1137,8 @@ export function WorkerIntakeTwoStep({
         return;
       }
       const summary = profileSummaryFromDetail(res.profile);
+      setUnifiedQuery(summary.national_id ?? summary.worker_code);
+      setSearchResults(null);
       setLookupState({
         kind: "existing",
         cccd: summary.national_id ?? "",
@@ -1327,6 +1404,9 @@ export function WorkerIntakeTwoStep({
     clearWorkerIntakeDraft();
     lookupController.cancel();
     lastAutoLookedUpRef.current = null;
+    setUnifiedQuery("");
+    setSearchResults(null);
+    setSearchError(null);
     setLookupState({ kind: "idle" });
     setCollision(null);
     setStep1Error(null);
@@ -1429,39 +1509,34 @@ export function WorkerIntakeTwoStep({
             <div>
               <h2 className={styles.cardTitle}>Bước 1: Tra cứu hoặc tạo hồ sơ người lao động</h2>
               <p className={styles.cardSubtitle}>
-                Nhập đủ 12 số CCCD (giữ nguyên số 0 ở đầu) hoặc quét mã QR trên thẻ CCCD để kiểm tra
-                hồ sơ trước khi tạo mới.
+                Nhập 12 số CCCD (giữ nguyên số 0 ở đầu), quét mã QR, hoặc tìm theo họ tên, mã
+                NLD- / hrp-, số CMND.
               </p>
             </div>
           </div>
 
           <form
             className={styles.lookupRow}
-            onSubmit={(event) => {
-              event.preventDefault();
-              void runCccdLookup(draft.cccdInput);
-            }}
+            data-testid="intake-unified-search-form"
+            onSubmit={(event) => void handleUnifiedSearchSubmit(event)}
           >
             <div className={styles.cccdInputWrap}>
               <label className={styles.field} htmlFor="intake-cccd-input">
-                <span>
-                  Số CCCD (12 chữ số) <span className={styles.requiredMark}>*</span>
-                </span>
+                <span>Tìm hồ sơ NLĐ</span>
                 <input
                   ref={cccdInputRef}
                   id="intake-cccd-input"
                   data-testid="intake-cccd-input"
-                  className={`${styles.input} ${styles.inputMono}`}
+                  className={styles.input}
                   type="text"
-                  inputMode="numeric"
                   autoComplete="off"
-                  maxLength={16}
-                  placeholder="Ví dụ: 001234567890"
-                  value={draft.cccdInput}
-                  onChange={handleCccdChange}
+                  placeholder="Nhập 12 số CCCD, họ tên, mã NLD- hoặc mã hrp-…"
+                  value={unifiedQuery}
+                  onChange={handleUnifiedInputChange}
                 />
                 <span className={styles.fieldHint}>
-                  Đã nhập {draft.cccdInput.length}/12 chữ số. Tự động tra cứu khi đủ 12 chữ số hoặc nhấn Enter.
+                  Nhập đủ 12 số CCCD để tự động tra cứu (mở tạo hồ sơ mới nếu chưa có) hoặc nhập họ
+                  tên, mã NLD- / hrp-, số CMND rồi bấm Tìm kiếm.
                 </span>
               </label>
             </div>
@@ -1469,10 +1544,12 @@ export function WorkerIntakeTwoStep({
               type="submit"
               data-testid="intake-cccd-lookup-btn"
               className={styles.primaryBtn}
-              disabled={lookupState.kind === "loading" || draft.cccdInput.length !== 12}
+              disabled={
+                lookupState.kind === "loading" || searchBusy || unifiedQuery.trim().length === 0
+              }
             >
               <Search aria-hidden="true" className="h-4 w-4" />
-              {lookupState.kind === "loading" ? "Đang tra cứu…" : "Tra cứu CCCD"}
+              {lookupState.kind === "loading" || searchBusy ? "Đang tìm…" : "Tìm kiếm"}
             </button>
           </form>
 
@@ -1509,7 +1586,9 @@ export function WorkerIntakeTwoStep({
               />
             </label>
 
-            {draft.cccdInput.length > 0 && (
+            {(unifiedQuery.trim().length > 0 ||
+              lookupState.kind !== "idle" ||
+              searchResults !== null) && (
               <button
                 type="button"
                 data-testid="intake-reset-lookup-btn"
@@ -1520,6 +1599,83 @@ export function WorkerIntakeTwoStep({
               </button>
             )}
           </div>
+
+          {searchError && (
+            <div className={`${styles.alertBox} ${styles.alertError}`} role="alert">
+              {searchError}
+            </div>
+          )}
+
+          {searchResults !== null &&
+            (searchResults.length === 0 ? (
+              <div
+                className={`${styles.alertBox} ${styles.alertInfo}`}
+                role="status"
+                data-testid="intake-search-empty"
+              >
+                Không tìm thấy hồ sơ phù hợp. Nhập đủ 12 số CCCD hoặc quét QR để tra cứu và tạo hồ sơ mới.
+              </div>
+            ) : (
+              <ul className={styles.searchResultList} data-testid="intake-person-search-results">
+                {searchResults.map((item) => {
+                  const hasSplitCounts =
+                    typeof item.active_episode_count === "number" ||
+                    typeof item.off_episode_count === "number";
+                  const activeCount = item.active_episode_count ?? 0;
+                  const offCount = item.off_episode_count ?? 0;
+                  return (
+                    <li key={item.worker_id} className={styles.searchResultItem}>
+                      <div className={styles.searchResultInfo}>
+                        <strong>{item.display_name}</strong>
+                        <div className={styles.badgeRow}>
+                          <span className={`${styles.badge} ${styles.badgePrimary}`}>
+                            {item.worker_code}
+                          </span>
+                          <span className={`${styles.badge} ${styles.inputMono}`}>
+                            {item.national_id ?? item.national_id_masked ?? "Chưa có CCCD"}
+                          </span>
+                          {item.episode_count === 0 ? (
+                            <span className={styles.badge}>Chưa vào dự án</span>
+                          ) : hasSplitCounts ? (
+                            <>
+                              {activeCount > 0 && (
+                                <span className={`${styles.badge} ${styles.badgeSuccess}`}>
+                                  {activeCount === 1 && offCount === 0
+                                    ? "Đang làm"
+                                    : `${activeCount} đang làm`}
+                                </span>
+                              )}
+                              {offCount > 0 && (
+                                <span className={styles.badge}>
+                                  {offCount === 1 && activeCount === 0
+                                    ? "Đã nghỉ"
+                                    : `${offCount} đã nghỉ`}
+                                </span>
+                              )}
+                              {activeCount === 0 && offCount === 0 && (
+                                <span className={styles.badge}>
+                                  {item.episode_count} đợt làm việc
+                                </span>
+                              )}
+                            </>
+                          ) : (
+                            <span className={styles.badge}>{item.episode_count} đợt làm việc</span>
+                          )}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        className={styles.secondaryBtn}
+                        disabled={loadingWorkerId === item.worker_id}
+                        onClick={() => void selectSearchedWorker(item)}
+                      >
+                        {loadingWorkerId === item.worker_id ? "Đang mở…" : "Chọn hồ sơ"}
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            ))}
 
           {cameraOpen && (
             <div className={styles.cameraBox} data-testid="intake-qr-camera-box">
@@ -1699,7 +1855,15 @@ export function WorkerIntakeTwoStep({
                         : `${lookupState.profile.episode_count} đợt làm việc`}
                     </span>
                     {lookupState.profile.active_episodes.length > 0 && (
-                      <span className={`${styles.badge} ${styles.badgeWarning}`}>
+                      <span
+                        className={`${styles.badge} ${
+                          lookupState.profile.active_episodes.some(
+                            (ep) => ep.employment_status.trim().toUpperCase() === "ON",
+                          )
+                            ? styles.badgeSuccess
+                            : styles.badgeWarning
+                        }`}
+                      >
                         {lookupState.profile.active_episodes.length} đợt đang hoạt động
                       </span>
                     )}
@@ -1747,11 +1911,7 @@ export function WorkerIntakeTwoStep({
                 </div>
                 <div>
                   <dt>Ngày sinh</dt>
-                  <dd>
-                    {lookupState.profile.date_of_birth
-                      ? formatDateToDDMM(lookupState.profile.date_of_birth)
-                      : "—"}
-                  </dd>
+                  <dd>{formatVnDate(lookupState.profile.date_of_birth)}</dd>
                 </div>
                 <div>
                   <dt>Giới tính</dt>
@@ -1763,11 +1923,7 @@ export function WorkerIntakeTwoStep({
                 </div>
                 <div>
                   <dt>Ngày cấp CCCD</dt>
-                  <dd>
-                    {lookupState.profile.national_id_issued_at
-                      ? formatDateToDDMM(lookupState.profile.national_id_issued_at)
-                      : "—"}
-                  </dd>
+                  <dd>{formatVnDate(lookupState.profile.national_id_issued_at)}</dd>
                 </div>
                 <div>
                   <dt>Địa chỉ</dt>
@@ -1786,9 +1942,11 @@ export function WorkerIntakeTwoStep({
                         <span>
                           <strong>{episode.project_name}</strong> ·{" "}
                           <span className={styles.inputMono}>{episode.employee_code}</span> · Từ{" "}
-                          {formatDateToDDMM(episode.first_work_date)}
+                          {formatVnDate(episode.first_work_date)}
                         </span>
-                        <span className={`${styles.badge} ${styles.badgeWarning}`}>
+                        <span
+                          className={`${styles.badge} ${episodeStatusBadgeClass(episode.employment_status)}`}
+                        >
                           {episodeStatusLabel(episode.employment_status)}
                         </span>
                       </li>
@@ -2012,12 +2170,7 @@ export function WorkerIntakeTwoStep({
                 <div className={styles.compareCol}>
                   <h4>Thông tin bạn vừa nhập</h4>
                   <span>Họ tên: {collision.typedForm.display_name || "—"}</span>
-                  <span>
-                    Ngày sinh:{" "}
-                    {collision.typedForm.date_of_birth
-                      ? formatDateToDDMM(collision.typedForm.date_of_birth)
-                      : "—"}
-                  </span>
+                  <span>Ngày sinh: {formatVnDate(collision.typedForm.date_of_birth)}</span>
                   <span>SĐT: {collision.typedForm.phone || "—"}</span>
                   <span>Địa chỉ: {collision.typedForm.address || "—"}</span>
                 </div>
@@ -2029,12 +2182,7 @@ export function WorkerIntakeTwoStep({
                   {collision.existingProfile ? (
                     <>
                       <span>Họ tên: {collision.existingProfile.display_name}</span>
-                      <span>
-                        Ngày sinh:{" "}
-                        {collision.existingProfile.date_of_birth
-                          ? formatDateToDDMM(collision.existingProfile.date_of_birth)
-                          : "—"}
-                      </span>
+                      <span>Ngày sinh: {formatVnDate(collision.existingProfile.date_of_birth)}</span>
                       <span>SĐT: {collision.existingProfile.phone || "—"}</span>
                       <span>Địa chỉ: {collision.existingProfile.address || "—"}</span>
                     </>
@@ -2280,78 +2428,6 @@ export function WorkerIntakeTwoStep({
               </div>
             </form>
           )}
-
-          {/* AT-08: Person Picker Search (Vietnamese name / CCCD / NLD- / hrp-) */}
-          <div className={styles.searchSection} data-testid="intake-person-picker">
-            <form className={styles.lookupRow} onSubmit={(event) => void submitPersonSearch(event)}>
-              <label className={styles.field} htmlFor="intake-person-search-input">
-                <span>Tìm hồ sơ đã có (Tên, số CCCD, mã NLD- hoặc mã hrp-)</span>
-                <input
-                  id="intake-person-search-input"
-                  data-testid="intake-person-search-input"
-                  type="text"
-                  className={styles.input}
-                  placeholder="Ví dụ: Nguyễn Văn A, NLD-0000123 hoặc hrp-2026-000123"
-                  value={searchQuery}
-                  onChange={(event) => setSearchQuery(event.currentTarget.value)}
-                />
-              </label>
-              <button
-                type="submit"
-                data-testid="intake-person-search-btn"
-                className={styles.secondaryBtn}
-                disabled={searchBusy}
-              >
-                <Search aria-hidden="true" className="h-4 w-4" />
-                {searchBusy ? "Đang tìm…" : "Tìm kiếm"}
-              </button>
-            </form>
-
-            {searchError && (
-              <div className={`${styles.alertBox} ${styles.alertError}`} role="alert">
-                {searchError}
-              </div>
-            )}
-
-            {searchResults !== null && (
-              searchResults.length === 0 ? (
-                <p className={styles.fieldHint} role="status">
-                  Không tìm thấy hồ sơ phù hợp. Hãy nhập số CCCD 12 số ở trên để kiểm tra và tạo mới.
-                </p>
-              ) : (
-                <ul className={styles.searchResultList} data-testid="intake-person-search-results">
-                  {searchResults.map((item) => (
-                    <li key={item.worker_id} className={styles.searchResultItem}>
-                      <div className={styles.searchResultInfo}>
-                        <strong>{item.display_name}</strong>
-                        <div className={styles.badgeRow}>
-                          <span className={`${styles.badge} ${styles.badgePrimary}`}>
-                            {item.worker_code}
-                          </span>
-                          <span className={`${styles.badge} ${styles.inputMono}`}>
-                            {item.national_id ?? item.national_id_masked ?? "Chưa có CCCD"}
-                          </span>
-                          <span className={styles.badge}>
-                            {item.episode_count === 0
-                              ? "Chưa vào dự án"
-                              : `${item.episode_count} đợt làm việc`}
-                          </span>
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        className={styles.secondaryBtn}
-                        disabled={loadingWorkerId === item.worker_id}
-                        onClick={() => void selectSearchedWorker(item)}
-                      >
-                        {loadingWorkerId === item.worker_id ? "Đang mở…" : "Chọn hồ sơ"}
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              )
-            )}
-          </div>
         </div>
       )}
 
@@ -2437,7 +2513,7 @@ export function WorkerIntakeTwoStep({
 
               <span>
                 Dự án: <strong>{step2Outcome.projectName}</strong> · Ngày bắt đầu:{" "}
-                <strong>{formatDateToDDMM(step2Outcome.result.first_work_date)}</strong>
+                <strong>{formatVnDate(step2Outcome.result.first_work_date)}</strong>
               </span>
 
               {step2Outcome.result.intake_confirmation_status === "PENDING" && (
@@ -2507,7 +2583,7 @@ export function WorkerIntakeTwoStep({
               <span>
                 Người lao động {step2Outcome.result.worker_code} đã có đợt làm việc tại{" "}
                 <strong>{step2Outcome.projectName}</strong> ngày{" "}
-                <strong>{formatDateToDDMM(step2Outcome.result.first_work_date)}</strong>
+                <strong>{formatVnDate(step2Outcome.result.first_work_date)}</strong>
                 {step2Outcome.result.visible && step2Outcome.result.employee_code
                   ? ` (${step2Outcome.result.employee_code})`
                   : ""}

@@ -1,26 +1,12 @@
-/** Định dạng timestamp hiển thị, không phụ thuộc timezone trình duyệt/người dùng. */
-const GMT7_FORMATTER = new Intl.DateTimeFormat("en-CA", {
-  timeZone: "Asia/Ho_Chi_Minh",
-  year: "numeric",
-  month: "2-digit",
-  day: "2-digit",
-  hour: "2-digit",
-  minute: "2-digit",
-  second: "2-digit",
-  hourCycle: "h23",
-});
+import { formatVnDateTime } from "./vn-date-format.ts";
 
-/** ISO timestamp (UTC) -> "YYYY-MM-DD HH:mm:ss (GMT+7)". Trả "—" khi rỗng/sai. */
+/** ISO timestamp (UTC) -> "DD/MM/YYYY HH:mm (GMT+7)". Trả "—" khi rỗng/sai. */
 export function formatTimestamp(iso: string | null | undefined): string {
-  if (!iso) return "—";
+  if (!iso || iso.trim() === "") return "—";
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return "—";
-  const parts = GMT7_FORMATTER.formatToParts(date);
-  const get = (type: string) => parts.find((p) => p.type === type)?.value ?? "";
-  return (
-    get("year") + "-" + get("month") + "-" + get("day") +
-    " " + get("hour") + ":" + get("minute") + ":" + get("second") + " (GMT+7)"
-  );
+  const formatted = formatVnDateTime(iso, "");
+  return formatted ? `${formatted} (GMT+7)` : "—";
 }
 
 /** Ngày "hôm nay" theo Asia/Ho_Chi_Minh (YYYY-MM-DD) — không dùng toISOString().slice(0,10) (UTC). */

@@ -15,10 +15,20 @@ test("client boundary, zero server-only, zero console logs, zero native date inp
   assert.match(component, /<DdmmDateInput/);
 });
 
-test("AT-01: CCCD 12-digit leading-zero input, auto-lookup + button + Enter, QR camera & capture=environment fallback", () => {
-  assert.match(component, /inputMode="numeric"/);
-  assert.match(component, /extractCccdDigits/);
-  assert.match(component, /Tra cứu CCCD/);
+test("AT-01: Unified Step-1 single search box with 12-digit CCCD auto-lookup, fuzzy search routing, QR camera & capture=environment fallback", () => {
+  assert.match(component, /Tìm hồ sơ NLĐ/);
+  assert.match(component, /resolveStep1SearchAction/);
+  assert.match(component, /data-testid="intake-cccd-input"/);
+  assert.match(component, /data-testid="intake-cccd-lookup-btn"/);
+  assert.match(component, /Tìm kiếm/);
+  // Merged into ONE search box (no second person-picker input)
+  assert.doesNotMatch(component, /data-testid="intake-person-search-input"/);
+  assert.doesNotMatch(component, /data-testid="intake-person-search-btn"/);
+  // 0-match prompt never unlocks create without explicit 200 OK NOT_FOUND on 12-digit CCCD
+  assert.match(
+    component,
+    /Không tìm thấy hồ sơ phù hợp\. Nhập đủ 12 số CCCD hoặc quét QR để tra cứu và tạo hồ sơ mới\./,
+  );
   assert.match(component, /Quét QR CCCD/);
   assert.match(component, /accept="image\/\*"/);
   assert.match(component, /capture="environment"/);
@@ -26,6 +36,19 @@ test("AT-01: CCCD 12-digit leading-zero input, auto-lookup + button + Enter, QR 
   assert.match(component, /import jsQR from "jsqr"/);
   assert.match(component, /decodeCccdQrText/);
   assert.match(component, /QR_UNREADABLE_MESSAGE/);
+});
+
+test("Status badge colors (ON=green, OFF=gray, UNCONFIRMED=amber), dark-mode semantic tokens, and formatVnDate usage", () => {
+  assert.match(component, /if \(normalized === "ON"\) return styles\.badgeSuccess;/);
+  assert.match(
+    component,
+    /if \(normalized === "UNCONFIRMED" \|\| normalized === "PENDING"\) return styles\.badgeWarning;/,
+  );
+  assert.match(component, /import \{ formatVnDate \} from "@\/lib\/vn-date-format"/);
+  assert.doesNotMatch(component, /formatDateToDDMM/);
+  assert.match(css, /--status-success-text/);
+  assert.match(css, /--semantic-success/);
+  assert.match(css, /@media \(prefers-color-scheme: dark\)/);
 });
 
 test("AT-02: EXISTING_PROFILE shows full unmasked CCCD, inline edit with readOnly/disabled CCCD, and reset lookup", () => {
@@ -70,10 +93,10 @@ test("AT-04, AT-05, AT-07, AT-11: create gated strictly on NOT_FOUND, reconcilia
   assert.match(component, /data-testid="intake-collision-use-existing-btn"/);
 });
 
-test("AT-08, AT-09, AT-12..14, S3-01: Person picker, Step 2 attach, post-attach uploads, pending transfer, duplicate episode, draft/beforeunload & idempotency retry", () => {
-  // Person picker search
+test("AT-08, AT-09, AT-12..14, S3-01: Unified person search results, Step 2 attach, post-attach uploads, pending transfer, duplicate episode, draft/beforeunload & idempotency retry", () => {
+  // Unified Step-1 search results list
   assert.match(component, /searchWorkerProfiles\(/);
-  assert.match(component, /data-testid="intake-person-picker"/);
+  assert.match(component, /data-testid="intake-person-search-results"/);
 
   // Entrypoints: initialProjectId & initialWorkerId
   assert.match(component, /initialProjectId\?: string/);

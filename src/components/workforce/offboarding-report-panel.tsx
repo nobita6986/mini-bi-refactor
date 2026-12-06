@@ -13,6 +13,7 @@ import {
 } from "@/components/ui/data-table";
 import { FormDialog } from "@/components/ui/form-dialog";
 import { StatusBanner } from "@/components/ui/status-banner";
+import { formatVnDate } from "@/lib/vn-date-format";
 import {
   OFFBOARDING_HIDE_REASON_MAX_LENGTH,
   newOffboardingHideIntentKey,
@@ -326,7 +327,7 @@ export function OffboardingReportPanel() {
                     className={DATA_TABLE_TD_CLASS + " whitespace-nowrap"}
                     data-label="Ngày nghỉ"
                   >
-                    {item.off_effective_date}
+                    {formatVnDate(item.off_effective_date)}
                   </td>
                   <td
                     className={DATA_TABLE_TD_CLASS + " font-mono tabular-nums"}
@@ -393,7 +394,7 @@ export function OffboardingReportPanel() {
               </div>
               <p className="mt-1 text-xs text-muted">
                 Dự án cuối: {hideDialog.item.project_display} · Nghỉ từ{" "}
-                {hideDialog.item.off_effective_date} ({hideDialog.item.days_since_off} ngày)
+                {formatVnDate(hideDialog.item.off_effective_date)} ({hideDialog.item.days_since_off} ngày)
               </p>
             </div>
 

@@ -1678,3 +1678,122 @@ test("PR87 Fix #3: main workers search resolves CCCD strictly via POST JSON body
     globalThis.window = origWindow;
   }
 });
+
+test("Part 2 + Part 3B: RootProfileSearchPanel filters only_unattached server-side before pagination, renders exact total/paging & active/off status pills, and formats displayed dates as DD/MM/YYYY", async () => {
+  const Module = (await import("node:module")).default;
+  const path = (await import("node:path")).default;
+  const ts = (await import("typescript")).default;
+  const repoRoot = path.resolve(import.meta.dirname, "../../..");
+  const origLoad = Module._load;
+  const origTs = Module._extensions[".ts"];
+  const origTsx = Module._extensions[".tsx"];
+  const proxyStub = new Proxy({}, { get: (_, prop) => (prop === "__esModule" ? true : () => null) });
+
+  try {
+    Module._load = function patchedLoad(request, parent, isMain) {
+      if (
+        request === "react" ||
+        request === "react/jsx-runtime" ||
+        request === "next/link" ||
+        request === "radix-ui" ||
+        request.endsWith(".css") ||
+        request.startsWith("@/components/")
+      ) {
+        return proxyStub;
+      }
+      if (request.startsWith("@/")) {
+        return origLoad.call(this, path.join(repoRoot, "src", request.slice(2)), parent, isMain);
+      }
+      return origLoad.call(this, request, parent, isMain);
+    };
+    for (const ext of [".ts", ".tsx"]) {
+      Module._extensions[ext] = (mod, filename) => {
+        const compiled = ts.transpileModule(readFileSync(filename, "utf8"), {
+          fileName: filename,
+          compilerOptions: {
+            module: ts.ModuleKind.CommonJS,
+            target: ts.ScriptTarget.ES2022,
+            jsx: ts.JsxEmit.ReactJSX,
+            esModuleInterop: true,
+            allowImportingTsExtensions: true,
+          },
+        });
+        mod._compile(compiled.outputText, filename);
+      };
+    }
+
+    const { buildRootProfileSearchPayload, parseRootProfileSearchResponse } = Module.createRequire(
+      path.join(repoRoot, "package.json"),
+    )("./src/components/direct-entry/worker-operations.tsx");
+
+    // Pre-pagination server filter + offset/page_size contract
+    assert.deepEqual(
+      buildRootProfileSearchPayload("", { onlyUnattached: true, pageSize: 25, offset: 25 }),
+      { only_unattached: true, page_size: 25, offset: 25 },
+    );
+    assert.deepEqual(
+      buildRootProfileSearchPayload("Nguyễn Văn A", { onlyUnattached: false, pageSize: 25, offset: 50 }),
+      { query: "Nguyễn Văn A", only_unattached: false, page_size: 25, offset: 50 },
+    );
+
+    const parsed = parseRootProfileSearchResponse({
+      ok: true,
+      total: 42,
+      page_size: 25,
+      offset: 25,
+      items: [
+        {
+          worker_id: "11111111-1111-4111-8111-111111111111",
+          worker_code: "NLD-0000101",
+          display_name: "Nguyễn Văn A",
+          national_id: null,
+          national_id_masked: "001******890",
+          episode_count: 3,
+          active_episode_count: 1,
+          off_episode_count: 2,
+          matched_via: "LIST",
+        },
+        {
+          worker_id: "22222222-2222-4222-8222-222222222222",
+          worker_code: "NLD-0000102",
+          display_name: "Trần Thị B",
+          national_id: null,
+          national_id_masked: "001******891",
+          episode_count: 1,
+          active_episode_count: 0,
+          off_episode_count: 1,
+          matched_via: "LIST",
+        },
+      ],
+    });
+    assert.ok(parsed);
+    assert.equal(parsed.total, 42);
+    assert.equal(parsed.offset, 25);
+    assert.equal(parsed.page_size, 25);
+    assert.equal(parsed.items[0].active_episode_count, 1);
+    assert.equal(parsed.items[0].off_episode_count, 2);
+    assert.equal(parsed.items[1].active_episode_count, 0);
+    assert.equal(parsed.items[1].off_episode_count, 1);
+  } finally {
+    Module._load = origLoad;
+    Module._extensions[".ts"] = origTs;
+    Module._extensions[".tsx"] = origTsx;
+  }
+
+  // Structural guarantees: no client-side episode_count===0 filtering, exact copy, pagination, pills & VN dates
+  assert.doesNotMatch(source, /items\.filter\(\(item\)\s*=>\s*item\.episode_count === 0\)/);
+  assert.match(source, /Chưa vào dự án \(hồ sơ đã có mã NLD-, chưa gắn đợt làm việc\)/);
+  assert.match(source, /onlyUnattached:\s*nextOnlyUnassigned/);
+  assert.match(source, /Đang hiển thị \{rangeStart\}–\{rangeEnd\} \/ \{total\}/);
+  assert.match(source, /data-testid="root-profile-page-prev"[\s\S]{0,500}Trang trước/);
+  assert.match(source, /data-testid="root-profile-page-next"[\s\S]{0,500}Trang sau/);
+  assert.match(source, /<StatusBadge tone="success" dot>\s*Đang làm \(\{activeCount\}\)/);
+  assert.match(source, /<StatusBadge tone="neutral">\s*Đã nghỉ \(\{offCount\}\)/);
+
+  // Displayed dates use formatVnDate / formatVnDateTime
+  assert.match(source, /formatVnDate\(filters\.firstWorkDateFrom\)/);
+  assert.match(source, /formatVnDate\(filters\.firstWorkDateTo\)/);
+  assert.match(source, /formatVnDate\(today\)/);
+  assert.match(source, /formatVnDate\(row\.first_work_date\)/);
+  assert.match(source, /formatVnDateTime\(item\.updated_at\)/);
+});

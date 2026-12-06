@@ -30,7 +30,7 @@ import {
   runPhase6Rehearsal,
   seedPhase6RehearsalFixture,
 } from "./worker-identity-phase6-rehearsal.mjs";
-import { runWorkerIdentityDryRun } from "./worker-identity-phase1-dry-run.mjs";
+import { legacyWorkerDateSql, runWorkerIdentityDryRun } from "./worker-identity-phase1-dry-run.mjs";
 
 const REHEARSAL_SCRIPT = path.join(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -108,9 +108,36 @@ describe("Phase 6.1 Worker Identity Rehearsal — Dry-Run, Idempotent Backfill, 
     assert.equal(s.activeBuckets.PROVISIONAL_SINGLE_CCCD12, 3);
     assert.equal(s.activeBuckets.PROVISIONAL_CLUSTER_CLEAN, 9, "2 (Ánh) + 2 (A+B) + 2 (future) + 3 (A/B/C)");
     assert.equal(s.activeBuckets.REVIEW_IDENTITY_CONFLICT, 2, "conflicting names on same CCCD");
-    assert.equal(s.activeBuckets.REVIEW_MISSING_DOB, 2, "missing DOB in multi-episode cluster");
+    assert.equal(s.activeBuckets.REVIEW_MISSING_DOB, 2, "missing or invalid DOB in multi-episode cluster");
     assert.equal(s.activeBuckets.LEGACY_CMND_9, 2, "valid 9-digit CMNDs");
     assert.equal(s.activeBuckets.MISSING_OR_INVALID_CCCD, 2, "000000000 CMND + omitted CCCD");
+
+    // Verify legacyWorkerDateSql calendar validation across ISO, DD/MM/YYYY, leap-year, and malformed inputs
+    const { rows: [dateCheck] } = await cluster.client.query(`
+      select
+        ${legacyWorkerDateSql("'1994-04-12'")} as valid_iso,
+        ${legacyWorkerDateSql("'12/04/1994'")} as valid_dmy,
+        ${legacyWorkerDateSql("'29/02/2024'")} as valid_leap,
+        ${legacyWorkerDateSql("'2002-28-12'")} as invalid_swapped_iso,
+        ${legacyWorkerDateSql("'29/02/2023'")} as invalid_non_leap,
+        ${legacyWorkerDateSql("'31/02/2024'")} as invalid_feb_31,
+        ${legacyWorkerDateSql("'not-a-date'")} as invalid_garbage
+    `);
+    assert.deepEqual(dateCheck, {
+      valid_iso: "1994-04-12",
+      valid_dmy: "1994-04-12",
+      valid_leap: "2024-02-29",
+      invalid_swapped_iso: null,
+      invalid_non_leap: null,
+      invalid_feb_31: null,
+      invalid_garbage: null,
+    });
+
+    // Multi-episode group with invalid DOB (31/02/2024) must route to REVIEW_MISSING_DOB in dry-run
+    const invalidClusterEntry = fixture.seededEntries.find((entry) => entry.tag === "missing_dob_2");
+    const invalidClusterRow = stage1DryRun.rowClassifications.find((r) => r.entry_id === invalidClusterEntry.entryId);
+    assert.equal(invalidClusterRow?.proposed_basis, "MISSING_DOB_IN_CLUSTER");
+    assert.equal(invalidClusterRow?.approval_status, "HOLD_MISSING_DOB");
 
     assert.equal(s.projected.projected_root_profiles, 7, "3 single + 4 clean multi-episode clusters");
     assert.equal(s.projected.projected_aliases, 12, "3 single + 9 clean multi-episode episodes");
@@ -175,20 +202,67 @@ describe("Phase 6.1 Worker Identity Rehearsal — Dry-Run, Idempotent Backfill, 
     assert.equal(run1.counterBefore, 1);
     assert.equal(run1.counterAfter, 8);
 
+    // Malformed legacy dates stay intact in direct_entries.worker_details while canonical worker_profiles stores NULL
+    const malformedDatesEntry = fixture.seededEntries.find((entry) => entry.tag === "single_no_dob_off");
+    const { rows: [dates] } = await cluster.client.query(`
+      select e.worker_details->'date_of_birth'->>'value' as stored_dob,
+             e.worker_details->'national_id_issued_at'->>'value' as stored_issue_date,
+             p.date_of_birth, p.national_id_issued_at
+        from public.direct_entries e
+        join public.worker_profiles p on p.worker_id = e.worker_id
+       where e.entry_id = $1
+    `, [malformedDatesEntry.entryId]);
+    assert.equal(dates.stored_dob, "2002-28-12");
+    assert.equal(dates.stored_issue_date, "29/02/2023");
+    assert.equal(dates.date_of_birth, null);
+    assert.equal(dates.national_id_issued_at, null);
+
+    // Valid leap-year DD/MM/YYYY (29/02/2024) is accepted into worker_profiles.national_id_issued_at
+    const leapDateEntry = fixture.seededEntries.find((entry) => entry.tag === "single_qr_verified");
+    const { rows: [leapDates] } = await cluster.client.query(`
+      select e.worker_details->'national_id_issued_at'->>'value' as stored_issue_date,
+             p.date_of_birth::text as profile_dob,
+             p.national_id_issued_at::text as profile_issue_date
+        from public.direct_entries e
+        join public.worker_profiles p on p.worker_id = e.worker_id
+       where e.entry_id = $1
+    `, [leapDateEntry.entryId]);
+    assert.equal(leapDates.stored_issue_date, "29/02/2024");
+    assert.equal(leapDates.profile_dob, "1997-01-19");
+    assert.equal(leapDates.profile_issue_date, "2024-02-29");
+
+    // Multi-episode invalid DOB (31/02/2024) stays preserved in worker_details, unlinked, and quarantined in LEGACY_MISSING_DOB hold
+    const invalidMultiDobEntry = fixture.seededEntries.find((entry) => entry.tag === "missing_dob_2");
+    const { rows: [invalidDobState] } = await cluster.client.query(`
+      select e.worker_id,
+             e.worker_details->'date_of_birth'->>'value' as stored_dob,
+             h.hold_status,
+             h.hold_reason
+        from public.direct_entries e
+        join public.worker_identity_review_holds h on h.national_id_normalized = '001095100302'
+       where e.entry_id = $1
+    `, [invalidMultiDobEntry.entryId]);
+    assert.equal(invalidDobState.worker_id, null);
+    assert.equal(invalidDobState.stored_dob, "31/02/2024");
+    assert.equal(invalidDobState.hold_status, "OPEN");
+    assert.equal(invalidDobState.hold_reason, "LEGACY_MISSING_DOB");
+
     afterRun1 = await captureReconciliationSnapshot(cluster.client, snapOpts);
 
-    // Verify leading-zero CCCD 001234567890 + Vietnamese case/whitespace/NFD variants consolidated into 1 VERIFIED NLD- profile
+    // Verify leading-zero CCCD 001234567890 + Vietnamese case/whitespace/NFD + DD/MM/YYYY (12/04/1994) variants consolidated into 1 VERIFIED NLD- profile
     const { rows: anhRows } = await cluster.client.query(`
       select wp.worker_id::text, wp.worker_code, wp.identity_status, wp.national_id_normalized,
+             wp.date_of_birth::text as profile_dob,
              count(e.entry_id)::int as episode_count
         from public.worker_profiles wp
         join public.direct_entries e on e.worker_id = wp.worker_id
        where wp.national_id_normalized = '001234567890'
-       group by wp.worker_id, wp.worker_code, wp.identity_status, wp.national_id_normalized
+       group by wp.worker_id, wp.worker_code, wp.identity_status, wp.national_id_normalized, wp.date_of_birth
     `);
     assert.equal(anhRows.length, 1);
     assert.equal(anhRows[0].identity_status, "VERIFIED");
     assert.equal(anhRows[0].national_id_normalized, "001234567890");
+    assert.equal(anhRows[0].profile_dob, "1994-04-12");
     assert.equal(anhRows[0].episode_count, 2);
 
     // Verify active A+B, future-dated, and A/B/C clusters each mapped to 1 profile with CONFIRMED preserved

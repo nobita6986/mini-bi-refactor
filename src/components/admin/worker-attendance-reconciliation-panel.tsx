@@ -89,7 +89,7 @@ function extractApiErrorCode(payload: unknown): string | null {
 
 function validateDateRange(fromDate: string, toDate: string): string | null {
   if (!isValidIsoCalendarDate(fromDate) || !isValidIsoCalendarDate(toDate)) {
-    return "Ngày lọc không hợp lệ (định dạng YYYY-MM-DD).";
+    return "Ngày lọc không hợp lệ (định dạng dd/mm/yyyy).";
   }
   if (fromDate > toDate) {
     return "Ngày bắt đầu không được lớn hơn ngày kết thúc.";

@@ -181,6 +181,38 @@ export function normalizeCccd12(raw: string): string | null {
   return normalizeWorkerCccd12(raw);
 }
 
+export type Step1SearchAction =
+  | { kind: "empty" }
+  | { kind: "cccd_lookup"; nationalId: string }
+  | { kind: "invalid_cccd"; rawText: string; message: string }
+  | { kind: "profile_search"; rawText: string };
+
+const ALL_ZERO_CCCD_RE = /^0{12}$/;
+
+/**
+ * Unified Step-1 search router:
+ * - Exact valid 12-digit CCCD (preserving leading zeros, tolerating spaces/dots/dashes) -> `cccd_lookup` (`POST /lookup`).
+ * - All-zero 12-digit placeholder `000000000000` -> `invalid_cccd`.
+ * - Anything else (Vietnamese name with/without accents, NLD-/hrp- code, 9-digit CMND, partial digits) -> `profile_search` (`POST /search`).
+ */
+export function resolveStep1SearchAction(rawInput: string): Step1SearchAction {
+  const trimmed = rawInput.trim();
+  if (trimmed === "") return { kind: "empty" };
+  const normalized = normalizeWorkerCccd12(trimmed);
+  if (normalized !== null) {
+    return { kind: "cccd_lookup", nationalId: normalized };
+  }
+  const stripped = trimmed.replace(/[\s.-]+/g, "");
+  if (ALL_ZERO_CCCD_RE.test(stripped)) {
+    return {
+      kind: "invalid_cccd",
+      rawText: stripped,
+      message: "Số CCCD không hợp lệ (không được gồm toàn số 0).",
+    };
+  }
+  return { kind: "profile_search", rawText: trimmed };
+}
+
 export function expectedMaskedCccd12(cccd12: string): string {
   return `${cccd12.slice(0, 3)}******${cccd12.slice(-3)}`;
 }

@@ -14,6 +14,7 @@ import { AlertDialog, Dialog } from "radix-ui";
 import { DdmmDateInput } from "@/components/direct-entry/direct-entry-ddmm-date-input";
 import { RecruiterTypeahead, type PickerOption } from "@/components/direct-entry/typeahead-picker-smoke";
 import { useNotify } from "@/components/ui/notify-provider";
+import { formatVnDate } from "@/lib/vn-date-format";
 import {
   buildProposerItems,
   changeRequestErrorMessage,
@@ -466,7 +467,7 @@ export function DirectEntryChangeRequestProposer({
   const summaryLines = kind === "ENTRY_VOID"
     ? (singleEntry === null ? [] : [
       (contexts[singleEntry.entry_id]?.workerDetails?.display_name ?? "Người lao động") +
-      " · " + singleEntry.employee_code + " · " + singleEntry.first_work_date +
+      " · " + singleEntry.employee_code + " · " + formatVnDate(singleEntry.first_work_date) +
       " · " + (catalogFor(hcmTodayDate())?.projects.find((item) =>
         item.project_id === singleEntry.project_id)?.display_name ?? "Dự án đã chọn"),
     ])
@@ -545,7 +546,7 @@ export function DirectEntryChangeRequestProposer({
                     />
                     <span>
                       <strong>{entry.employee_code}</strong>
-                      {" · "}{entry.first_work_date}
+                      {" · "}{formatVnDate(entry.first_work_date)}
                     </span>
                   </label>
                   {isSelected && (
@@ -695,7 +696,7 @@ export function DirectEntryChangeRequestProposer({
                     />
                     <span>
                       <strong>{entry.employee_code}</strong>
-                      {" · "}{entry.first_work_date}
+                      {" · "}{formatVnDate(entry.first_work_date)}
                     </span>
                   </label>
                 ))}

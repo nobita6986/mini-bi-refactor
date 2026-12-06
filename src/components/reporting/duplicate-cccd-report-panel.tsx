@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 
 import { Alert } from "@/components/ui/alert";
+import { StatusBadge, type BadgeTone } from "@/components/ui/badge";
 import { Card, CardHeader } from "@/components/ui/card";
 import { FormDialog } from "@/components/ui/form-dialog";
 import { useNotify } from "@/components/ui/notify-provider";
@@ -27,6 +28,7 @@ import type {
 } from "@/lib/direct-entry/duplicate-cccd-report-contract";
 import { privilegedEditErrorMessage } from "@/lib/direct-entry/worker-operations-model";
 import { todayDateIso } from "@/lib/format";
+import { formatVnDate } from "@/lib/vn-date-format";
 
 type ReportState =
   | { kind: "loading" }
@@ -69,15 +71,12 @@ async function readErrorCode(response: Response): Promise<string | null> {
   }
 }
 
-function StatusBadge({ status }: { status: DuplicateCccdReportEpisode["latest_status"] }) {
-  const active = status !== "OFF";
-  return (
-    <span className={active
-      ? "inline-flex whitespace-nowrap rounded-full border border-status-success-border bg-status-success-bg px-2.5 py-1 text-xs font-medium text-status-success-text"
-      : "inline-flex whitespace-nowrap rounded-full border border-border bg-surface-muted px-2.5 py-1 text-xs font-medium text-muted"}>
-      {employmentStatusLabel(status)}
-    </span>
-  );
+function employmentStatusTone(
+  status: DuplicateCccdReportEpisode["latest_status"],
+): BadgeTone {
+  if (status === "ON") return "success";
+  if (status === "UNCONFIRMED") return "warning";
+  return "neutral";
 }
 
 function StatusCell({
@@ -87,8 +86,10 @@ function StatusCell({
   episode: DuplicateCccdReportEpisode;
   onMarkOff: (target: DuplicateCccdReportEpisode) => void;
 }) {
+  const tone = employmentStatusTone(episode.latest_status);
+  const label = employmentStatusLabel(episode.latest_status);
   if (!episode.can_mark_off) {
-    return <StatusBadge status={episode.latest_status} />;
+    return <StatusBadge tone={tone}>{label}</StatusBadge>;
   }
   const workerLabel = episode.display_name ?? episode.employee_code ?? "hồ sơ";
   return (
@@ -97,9 +98,11 @@ function StatusCell({
       onClick={() => onMarkOff(episode)}
       title="Đổi trạng thái sang Đã nghỉ"
       aria-label={`Đổi trạng thái sang Đã nghỉ cho ${workerLabel}`}
-      className="inline-flex min-h-8 cursor-pointer items-center gap-1 whitespace-nowrap rounded-full border border-status-success-border bg-status-success-bg px-2.5 py-1 text-xs font-medium text-status-success-text underline decoration-dotted underline-offset-2 transition-[opacity,transform] duration-[var(--ui-motion-hover,160ms)] ease-[var(--ui-motion-ease,cubic-bezier(0.22,1,0.36,1))] hover:opacity-85 active:scale-[0.99] motion-reduce:transition-none motion-reduce:transform-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+      className="inline-flex cursor-pointer rounded-full transition-[opacity,transform] duration-[var(--ui-motion-hover,160ms)] ease-[var(--ui-motion-ease,cubic-bezier(0.22,1,0.36,1))] hover:opacity-85 active:scale-[0.99] motion-reduce:transition-none motion-reduce:transform-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
     >
-      <span>{employmentStatusLabel(episode.latest_status)}</span>
+      <StatusBadge tone={tone} className="min-h-8 underline decoration-dotted underline-offset-2">
+        {label}
+      </StatusBadge>
     </button>
   );
 }
@@ -124,7 +127,7 @@ function GroupCard({
         }
       />
       <p className="mb-3 text-sm text-muted">
-        Vào làm sớm nhất: <span className="font-mono tabular-nums whitespace-nowrap">{group.first_work_date ?? "—"}</span> · gần nhất: <span className="font-mono tabular-nums whitespace-nowrap">{group.latest_first_work_date ?? "—"}</span>
+        Vào làm sớm nhất: <span className="font-mono tabular-nums whitespace-nowrap">{formatVnDate(group.first_work_date)}</span> · gần nhất: <span className="font-mono tabular-nums whitespace-nowrap">{formatVnDate(group.latest_first_work_date)}</span>
       </p>
       <div className="overflow-x-auto rounded-xl border border-border bg-surface">
         <table className="r22-report-table w-full min-w-[640px] text-left text-sm">
@@ -147,7 +150,7 @@ function GroupCard({
                 <td className="px-3 py-3 font-medium">{episode.display_name ?? "—"}</td>
                 <td className="px-3 py-3 font-mono tabular-nums whitespace-nowrap text-xs">{episode.employee_code ?? "—"}</td>
                 <td className="px-3 py-3">{episode.project_display ?? "—"}</td>
-                <td className="px-3 py-3 font-mono tabular-nums whitespace-nowrap text-xs">{episode.first_work_date ?? "—"}</td>
+                <td className="px-3 py-3 font-mono tabular-nums whitespace-nowrap text-xs">{formatVnDate(episode.first_work_date)}</td>
                 <td className="px-3 py-3">
                   <StatusCell episode={episode} onMarkOff={onMarkOff} />
                 </td>
@@ -317,7 +320,7 @@ export function DuplicateCccdReportPanel() {
       return;
     }
     if (markOffTarget.first_work_date && effectiveDate < markOffTarget.first_work_date) {
-      setMarkOffError(`Ngày nghỉ việc không được trước ngày vào làm (${markOffTarget.first_work_date}).`);
+      setMarkOffError(`Ngày nghỉ việc không được trước ngày vào làm (${formatVnDate(markOffTarget.first_work_date)}).`);
       return;
     }
     if (markOffActionReason.length > 1000) {

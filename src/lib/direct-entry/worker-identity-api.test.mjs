@@ -374,6 +374,14 @@ test("3. Leading-zero CCCD preservation, validation guards (400), authority reje
     ok: true,
     value: { query: null, national_id: null, code: null, page_size: 20, offset: 0 },
   });
+  assert.deepEqual(parseWorkerSearchRequest({ only_unattached: true }), {
+    ok: true,
+    value: { query: null, national_id: null, code: null, page_size: 20, offset: 0, only_unattached: true },
+  });
+  assert.deepEqual(parseWorkerSearchRequest({ only_unattached: "true" }), {
+    ok: false,
+    code: "WORKER_SEARCH_QUERY_INVALID",
+  });
 
   // HTTP-level validation: Content-Type, invalid JSON, payload too large, missing Idempotency-Key
   const deps = makeDeps(async () => ({ data: null, error: null }));
@@ -662,7 +670,9 @@ test("5. Search profiles (POST /search) & Get profile detail (GET /[workerId]?in
           cccd_ref: "CCCD#deadbeef",
           version: 2,
           cccd_locked: false,
-          episode_count: 1,
+          episode_count: 2,
+          active_episode_count: 1,
+          off_episode_count: 1,
           matched_via: "CODE",
           matched_entry_id: ENTRY_ID,
           created_at: "2026-12-05T10:00:00Z",
@@ -687,7 +697,107 @@ test("5. Search profiles (POST /search) & Get profile detail (GET /[workerId]?in
   assert.equal(searchBody.ok, true);
   assert.equal(searchBody.items.length, 1);
   assert.equal(searchBody.items[0].matched_via, "CODE");
-  assert.equal(searchDeps.calls[0].name, "worker_identity_search_profiles");
+  assert.equal(searchBody.items[0].active_episode_count, 1);
+  assert.equal(searchBody.items[0].off_episode_count, 1);
+  assert.equal(searchDeps.calls[0].name, "worker_identity_search_profiles_v2");
+  assert.equal(searchDeps.calls[0].args.p_only_unattached, false);
+
+  // Search with only_unattached=true and empty query/code/national_id
+  const unattachedDeps = makeDeps(async () => ({
+    data: {
+      items: [
+        {
+          worker_id: WORKER_ID,
+          worker_code: "NLD-0000002",
+          identity_status: "PENDING_VERIFICATION",
+          display_name: "Nguyễn Văn Chưa Vào Dự Án",
+          date_of_birth: null,
+          gender: null,
+          phone: null,
+          address: null,
+          national_id_kind: "CCCD_12",
+          national_id_masked: "001******123",
+          national_id: LEADING_ZERO_CCCD,
+          cccd_ref: "CCCD#deadbeef",
+          version: 1,
+          cccd_locked: false,
+          episode_count: 0,
+          active_episode_count: 0,
+          off_episode_count: 0,
+          matched_via: "LIST",
+          matched_entry_id: null,
+          created_at: "2026-12-05T10:00:00Z",
+          updated_at: "2026-12-05T10:00:00Z",
+        },
+      ],
+      total: 1,
+      page_size: 25,
+      offset: 25,
+    },
+    error: null,
+  }));
+  const unattachedRes = await postWorkerProfileSearch(
+    makeRequest("/api/direct-entry/worker-profiles/search", {
+      body: { only_unattached: true, page_size: 25, offset: 25 },
+    }),
+    "true",
+    unattachedDeps,
+  );
+  assert.equal(unattachedRes.status, 200);
+  const unattachedBody = await unattachedRes.json();
+  assert.equal(unattachedBody.items[0].active_episode_count, 0);
+  assert.equal(unattachedBody.items[0].off_episode_count, 0);
+  assert.equal(unattachedDeps.calls[0].args.p_only_unattached, true);
+  assert.equal(unattachedDeps.calls[0].args.p_query, null);
+  assert.equal(unattachedDeps.calls[0].args.p_offset, 25);
+
+  // Malformed active_episode_count fails closed (503)
+  const origErr = console.error;
+  console.error = () => {};
+  try {
+    const badCountRes = await postWorkerProfileSearch(
+      makeRequest("/api/direct-entry/worker-profiles/search", {
+        body: { only_unattached: true },
+      }),
+      "true",
+      makeDeps(async () => ({
+        data: {
+          items: [
+            {
+              worker_id: WORKER_ID,
+              worker_code: "NLD-0000002",
+              identity_status: "VERIFIED",
+              display_name: "Bad Count",
+              date_of_birth: null,
+              gender: null,
+              phone: null,
+              address: null,
+              national_id_kind: "CCCD_12",
+              national_id_masked: "001******123",
+              national_id: LEADING_ZERO_CCCD,
+              cccd_ref: "CCCD#deadbeef",
+              version: 1,
+              cccd_locked: false,
+              episode_count: 1,
+              active_episode_count: -1,
+              off_episode_count: 0,
+              matched_via: "LIST",
+              matched_entry_id: null,
+              created_at: "2026-12-05T10:00:00Z",
+              updated_at: "2026-12-05T10:00:00Z",
+            },
+          ],
+          total: 1,
+          page_size: 20,
+          offset: 0,
+        },
+        error: null,
+      })),
+    );
+    assert.equal(badCountRes.status, 503);
+  } finally {
+    console.error = origErr;
+  }
 
   // Get detail with include_revisions=true & merged_from_worker_id
   const detailDeps = makeDeps(async () => ({

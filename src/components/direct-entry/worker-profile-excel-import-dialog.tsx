@@ -4,6 +4,7 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "rea
 import { Dialog } from "radix-ui";
 
 import { normalizePasteDate } from "@/lib/direct-entry/paste-primitives";
+import { formatVnDate } from "@/lib/vn-date-format";
 import {
   clearIntentKey,
   EMPTY_INTENT_KEY,
@@ -338,9 +339,9 @@ function InlineRowEditor({
               });
             }}
           >
-            <option value="ON">Đang làm (ON)</option>
-            <option value="UNCONFIRMED">Đang chờ việc (UNCONFIRMED)</option>
-            <option value="OFF">Đã nghỉ (OFF)</option>
+            <option value="ON">Đang làm</option>
+            <option value="UNCONFIRMED">Đang chờ việc</option>
+            <option value="OFF">Đã nghỉ</option>
           </select>
         </label>
 
@@ -1123,7 +1124,7 @@ export function WorkerProfileExcelImportDialog({
                               <td>
                                 <div>{item.resolved.projectDisplay || "—"}</div>
                                 <div className={styles.rowNoteText}>
-                                  {item.draft.firstWorkDate || item.draft.firstWorkDateRaw || "—"}
+                                  {formatVnDate(item.draft.firstWorkDate || item.draft.firstWorkDateRaw)}
                                 </div>
                               </td>
                               <td>
@@ -1222,7 +1223,7 @@ export function WorkerProfileExcelImportDialog({
                           </span>
                           <span>
                             Dự án: {item.resolved.projectDisplay || "—"} · Ngày:{" "}
-                            {item.draft.firstWorkDate || item.draft.firstWorkDateRaw || "—"}
+                            {formatVnDate(item.draft.firstWorkDate || item.draft.firstWorkDateRaw)}
                           </span>
                           <span>
                             Người tuyển: {item.resolved.recruiterDisplay || "—"} · Loại hình:{" "}

@@ -65,9 +65,20 @@ function makeHoldItem(overrides = {}) {
         first_work_date: "2026-11-01",
         latest_status: "ON",
         voided: false,
+        display_name: "Nguyễn Văn An",
+        date_of_birth: "1995-08-15",
+        gender: "MALE",
+        phone: "0901234567",
+        address: "Hà Nội",
+        national_id_issued_at: "2021-05-01",
+        national_id_issued_place: "Cục CSQLHC về TTXH",
+        worker_id: WORKER_ID,
       },
     ],
     active_cross_project_on_count: 1,
+    active_source_on_count: 1,
+    off_source_count: 0,
+    unconfirmed_source_count: 0,
     can_confirm_target_now: false,
     source_reconciliation_ids: [],
     resolved_worker_id: null,
@@ -96,12 +107,21 @@ test("review-holds routes enforce Next.js 16 async params, server-only, nodejs, 
   assert.match(resolveRouteSource, /await context\.params/);
 });
 
-test("getWorkerReviewHolds validates gate, query params, staff auth, and projects review holds", async () => {
+test("getWorkerReviewHolds validates gate, query params (incl. offset), staff auth, and projects paginated review holds", async () => {
   const calls = [];
   const holdItem = makeHoldItem();
   const rpc = async (name, args) => {
     calls.push({ name, args });
-    return { data: { ok: true, items: [holdItem] }, error: null };
+    return {
+      data: {
+        ok: true,
+        total_count: 243,
+        limit: args.p_limit,
+        offset: args.p_offset,
+        items: [holdItem],
+      },
+      error: null,
+    };
   };
 
   assert.equal(
@@ -116,6 +136,10 @@ test("getWorkerReviewHolds validates gate, query params, staff auth, and project
     "https://bi.example/api/direct-entry/worker-profiles/review-holds?status=INVALID",
     "https://bi.example/api/direct-entry/worker-profiles/review-holds?limit=0",
     "https://bi.example/api/direct-entry/worker-profiles/review-holds?limit=101",
+    "https://bi.example/api/direct-entry/worker-profiles/review-holds?offset=-1",
+    "https://bi.example/api/direct-entry/worker-profiles/review-holds?offset=01",
+    "https://bi.example/api/direct-entry/worker-profiles/review-holds?offset=abc",
+    "https://bi.example/api/direct-entry/worker-profiles/review-holds?offset=0&offset=50",
     "https://bi.example/api/direct-entry/worker-profiles/review-holds?app_user_id=" + APP_USER_ID,
     "https://bi.example/api/direct-entry/worker-profiles/review-holds?status=OPEN&status=ALL",
   ]) {
@@ -140,22 +164,29 @@ test("getWorkerReviewHolds validates gate, query params, staff auth, and project
     403,
   );
 
-  // Happy path
+  // Happy path with explicit status, limit & offset
   const okRes = await getWorkerReviewHolds(
-    new Request("https://bi.example/api/direct-entry/worker-profiles/review-holds?status=ALL&limit=25"),
+    new Request("https://bi.example/api/direct-entry/worker-profiles/review-holds?status=ALL&limit=25&offset=50"),
     "true",
     { resolveSession: okSession(), rpc },
   );
   assert.equal(okRes.status, 200);
   assert.equal(okRes.headers.get("cache-control"), "private, no-store");
-  assert.deepEqual(await okRes.json(), { ok: true, items: [holdItem] });
+  assert.deepEqual(await okRes.json(), {
+    ok: true,
+    total_count: 243,
+    limit: 25,
+    offset: 50,
+    items: [holdItem],
+  });
   assert.deepEqual(calls, [
     {
-      name: "worker_identity_list_review_holds",
+      name: "worker_identity_list_review_holds_paged",
       args: {
         p_actor_app_user_id: APP_USER_ID,
         p_status: "ALL",
         p_limit: 25,
+        p_offset: 50,
       },
     },
   ]);
@@ -475,19 +506,32 @@ test("postResolveWorkerReviewHold routes ASSIGN_SOURCE to worker_identity_assign
   assert.equal(keptRes.status, 200);
   assert.deepEqual(await keptRes.json(), keptPendingData);
 
-  // 4. Fail-closed on malformed list item missing source_entries / can_confirm_target_now
+  // 4. Fail-closed on malformed list item missing source_entries / total_count
   const malformedListRes = await getWorkerReviewHolds(
     new Request("https://bi.example/api/direct-entry/worker-profiles/review-holds"),
     "true",
     {
       resolveSession: okSession(),
       rpc: async () => ({
-        data: { ok: true, items: [{ ...makeHoldItem(), source_entries: "bad" }] },
+        data: { ok: true, total_count: 1, limit: 50, offset: 0, items: [{ ...makeHoldItem(), source_entries: "bad" }] },
         error: null,
       }),
     },
   );
   assert.equal(malformedListRes.status, 503);
+
+  const missingTotalRes = await getWorkerReviewHolds(
+    new Request("https://bi.example/api/direct-entry/worker-profiles/review-holds"),
+    "true",
+    {
+      resolveSession: okSession(),
+      rpc: async () => ({
+        data: { ok: true, items: [makeHoldItem()] },
+        error: null,
+      }),
+    },
+  );
+  assert.equal(missingTotalRes.status, 503);
 
   // 5. Optional additive would_create_cycle projection on source_entries[] (+ fail-closed on non-boolean)
   const holdWithCycleFlags = makeHoldItem({
@@ -520,11 +564,15 @@ test("postResolveWorkerReviewHold routes ASSIGN_SOURCE to worker_identity_assign
     "true",
     {
       resolveSession: okSession(),
-      rpc: async () => ({ data: { ok: true, items: [holdWithCycleFlags] }, error: null }),
+      rpc: async () => ({
+        data: { ok: true, total_count: 1, limit: 50, offset: 0, items: [holdWithCycleFlags] },
+        error: null,
+      }),
     },
   );
   assert.equal(cycleListRes.status, 200);
   const cycleListBody = await cycleListRes.json();
+  assert.equal(cycleListBody.total_count, 1);
   assert.equal(cycleListBody.items[0].source_entries[0].would_create_cycle, true);
   assert.equal(cycleListBody.items[0].source_entries[1].would_create_cycle, false);
 
@@ -536,6 +584,9 @@ test("postResolveWorkerReviewHold routes ASSIGN_SOURCE to worker_identity_assign
       rpc: async () => ({
         data: {
           ok: true,
+          total_count: 1,
+          limit: 50,
+          offset: 0,
           items: [
             makeHoldItem({
               source_entries: [{ ...makeHoldItem().source_entries[0], would_create_cycle: "yes" }],
@@ -547,4 +598,160 @@ test("postResolveWorkerReviewHold routes ASSIGN_SOURCE to worker_identity_assign
     },
   );
   assert.equal(malformedCycleRes.status, 503);
+});
+
+test("postResolveWorkerReviewHold supports RECONCILE_MERGE validation, RPC routing, and legacy merge error mappings", async () => {
+  const makeReq = (body) =>
+    new Request(`https://bi.example/api/direct-entry/worker-profiles/review-holds/${HOLD_ID}/resolve`, {
+      method: "POST",
+      headers: {
+        origin: "https://bi.example",
+        host: "bi.example",
+        "content-type": "application/json",
+      },
+      body: JSON.stringify(body),
+    });
+
+  const calls = [];
+  const mergeData = {
+    ok: true,
+    hold_id: HOLD_ID,
+    hold_status: "RESOLVED",
+    hold_reason: "LEGACY_IDENTITY_CONFLICT",
+    resolution: "RECONCILE_MERGE",
+    resolution_note: "[RECONCILE_MERGE] Đã gộp 2 hồ sơ cũ",
+    resolved_by_user_id: APP_USER_ID,
+    resolved_at: "2026-12-06T03:00:00Z",
+    worker_id: WORKER_ID,
+    worker_code: "NLD-0000123",
+    created_profile: true,
+    attached_entry_ids: [SOURCE_ENTRY_ID, SOURCE_ENTRY_ID_2],
+    attached_count: 2,
+    aliases_created_count: 2,
+  };
+  const rpc = async (name, args) => {
+    calls.push({ name, args });
+    return { data: mergeData, error: null };
+  };
+
+  // Invalid RECONCILE_MERGE payloads -> 400 before RPC
+  for (const badBody of [
+    { resolution: "RECONCILE_MERGE", entry_ids: [], profile_mode: "CREATE_NEW", display_name: "An" },
+    { resolution: "RECONCILE_MERGE", entry_ids: [SOURCE_ENTRY_ID, SOURCE_ENTRY_ID], profile_mode: "CREATE_NEW", display_name: "An" },
+    { resolution: "RECONCILE_MERGE", entry_ids: ["not-uuid"], profile_mode: "CREATE_NEW", display_name: "An" },
+    { resolution: "RECONCILE_MERGE", entry_ids: [SOURCE_ENTRY_ID], profile_mode: "INVALID", display_name: "An" },
+    { resolution: "RECONCILE_MERGE", entry_ids: [SOURCE_ENTRY_ID], profile_mode: "CREATE_NEW" },
+    { resolution: "RECONCILE_MERGE", entry_ids: [SOURCE_ENTRY_ID], profile_mode: "CREATE_NEW", display_name: "An", existing_worker_id: WORKER_ID },
+    { resolution: "RECONCILE_MERGE", entry_ids: [SOURCE_ENTRY_ID], profile_mode: "USE_EXISTING" },
+    { resolution: "RECONCILE_MERGE", entry_ids: [SOURCE_ENTRY_ID], profile_mode: "CREATE_NEW", display_name: "An", date_of_birth: "2026-02-30" },
+    { resolution: "RECONCILE_MERGE", entry_ids: [SOURCE_ENTRY_ID], profile_mode: "CREATE_NEW", display_name: "An", national_id_issued_at: "14/10/2021" },
+    { resolution: "RECONCILE_MERGE", entry_ids: [SOURCE_ENTRY_ID], profile_mode: "CREATE_NEW", display_name: "An", gender: "UNKNOWN" },
+    { resolution: "RECONCILE_MERGE", entry_ids: [SOURCE_ENTRY_ID], profile_mode: "CREATE_NEW", display_name: "An", source_entry_id: SOURCE_ENTRY_ID },
+    { resolution: "RESOLVED", entry_ids: [SOURCE_ENTRY_ID] },
+  ]) {
+    const res = await postResolveWorkerReviewHold(makeReq(badBody), HOLD_ID, "true", {
+      resolveSession: okSession(),
+      rpc,
+    });
+    assert.equal(res.status, 400, JSON.stringify(badBody));
+    assert.deepEqual(await res.json(), { ok: false, code: "WORKER_REVIEW_HOLD_PAYLOAD_INVALID" }, JSON.stringify(badBody));
+  }
+  assert.equal(calls.length, 0);
+
+  // Happy path CREATE_NEW
+  const createRes = await postResolveWorkerReviewHold(
+    makeReq({
+      resolution: "RECONCILE_MERGE",
+      entry_ids: [SOURCE_ENTRY_ID, SOURCE_ENTRY_ID_2],
+      profile_mode: "CREATE_NEW",
+      display_name: "  Nguyễn   Văn An ",
+      date_of_birth: "1995-08-15",
+      gender: "MALE",
+      phone: " 0901234567 ",
+      address: " Hà Nội ",
+      national_id_issued_at: "2021-05-01",
+      national_id_issued_place: " Cục CSQLHC về TTXH ",
+      note: " Đã gộp 2 hồ sơ cũ ",
+    }),
+    HOLD_ID,
+    "true",
+    { resolveSession: okSession(), rpc },
+  );
+  assert.equal(createRes.status, 200);
+  assert.deepEqual(await createRes.json(), mergeData);
+  assert.deepEqual(calls[0], {
+    name: "worker_identity_reconcile_legacy_hold",
+    args: {
+      p_actor_app_user_id: APP_USER_ID,
+      p_hold_id: HOLD_ID,
+      p_entry_ids: [SOURCE_ENTRY_ID, SOURCE_ENTRY_ID_2],
+      p_profile_mode: "CREATE_NEW",
+      p_existing_worker_id: null,
+      p_display_name: "Nguyễn Văn An",
+      p_date_of_birth: "1995-08-15",
+      p_gender: "MALE",
+      p_phone: "0901234567",
+      p_address: "Hà Nội",
+      p_national_id_issued_at: "2021-05-01",
+      p_national_id_issued_place: "Cục CSQLHC về TTXH",
+      p_note: "Đã gộp 2 hồ sơ cũ",
+    },
+  });
+
+  // Happy path USE_EXISTING
+  const existingRes = await postResolveWorkerReviewHold(
+    makeReq({
+      resolution: "RECONCILE_MERGE",
+      entry_ids: [SOURCE_ENTRY_ID],
+      profile_mode: "USE_EXISTING",
+      existing_worker_id: WORKER_ID,
+    }),
+    HOLD_ID,
+    "true",
+    {
+      resolveSession: okSession(),
+      rpc: async (name, args) => {
+        calls.push({ name, args });
+        return { data: { ...mergeData, created_profile: false, attached_entry_ids: [SOURCE_ENTRY_ID], attached_count: 1, aliases_created_count: 1 }, error: null };
+      },
+    },
+  );
+  assert.equal(existingRes.status, 200);
+  assert.equal(calls[1].args.p_profile_mode, "USE_EXISTING");
+  assert.equal(calls[1].args.p_existing_worker_id, WORKER_ID);
+
+  // Error mappings for RECONCILE_MERGE & bare MERGED on legacy hold
+  for (const [sqlError, expectedStatus, expectedCode, body] of [
+    [
+      { code: "PT409", message: "WORKER_IDENTITY_DUPLICATE_CCCD" },
+      409,
+      "WORKER_IDENTITY_DUPLICATE_CCCD",
+      { resolution: "RECONCILE_MERGE", entry_ids: [SOURCE_ENTRY_ID], profile_mode: "CREATE_NEW", display_name: "An" },
+    ],
+    [
+      { code: "PT409", message: "REVIEW_HOLD_ENTRY_ALREADY_LINKED" },
+      409,
+      "REVIEW_HOLD_ENTRY_ALREADY_LINKED",
+      { resolution: "RECONCILE_MERGE", entry_ids: [SOURCE_ENTRY_ID], profile_mode: "CREATE_NEW", display_name: "An" },
+    ],
+    [
+      { code: "22023", message: "REVIEW_HOLD_LEGACY_MERGE_REQUIRED" },
+      400,
+      "WORKER_REVIEW_HOLD_LEGACY_MERGE_REQUIRED",
+      { resolution: "MERGED" },
+    ],
+    [
+      { code: "P0002", message: "WORKER_PROFILE_NOT_FOUND" },
+      404,
+      "WORKER_PROFILE_NOT_FOUND",
+      { resolution: "RECONCILE_MERGE", entry_ids: [SOURCE_ENTRY_ID], profile_mode: "USE_EXISTING", existing_worker_id: WORKER_ID },
+    ],
+  ]) {
+    const errRes = await postResolveWorkerReviewHold(makeReq(body), HOLD_ID, "true", {
+      resolveSession: okSession(),
+      rpc: async () => ({ data: null, error: sqlError }),
+    });
+    assert.equal(errRes.status, expectedStatus, expectedCode);
+    assert.deepEqual(await errRes.json(), { ok: false, code: expectedCode }, expectedCode);
+  }
 });

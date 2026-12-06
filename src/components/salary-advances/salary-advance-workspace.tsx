@@ -15,6 +15,7 @@ import { FormDialog } from "@/components/ui/form-dialog";
 import { useNotify } from "@/components/ui/notify-provider";
 import { PageHeader, PageShell } from "@/components/ui/page-shell";
 import { StatusBanner } from "@/components/ui/status-banner";
+import { formatVnDate } from "@/lib/vn-date-format";
 import type {
   SalaryAdvanceActorContext,
   SalaryAdvanceEvidenceReviewDecision,
@@ -3597,7 +3598,7 @@ export function SalaryAdvanceWorkspace() {
                     value={worker.worker_entry_id}
                   >
                     {worker.display_name} ({worker.employee_code}) · Ngày công
-                    đầu: {worker.first_work_date} ·{" "}
+                    đầu: {formatVnDate(worker.first_work_date)} ·{" "}
                     {eligibility.isEligible
                       ? `${worker.has_portrait ? "Đã có ảnh hồ sơ" : "Chưa có ảnh hồ sơ"} · ${worker.bank_transfer_eligible ? "Có TK chính chủ" : "Chưa đủ TK chính chủ"}`
                       : `[Không đủ ĐK: ${eligibility.reasonLabels.join("; ") || eligibility.statusLabel}]`}

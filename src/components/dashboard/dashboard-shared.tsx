@@ -8,6 +8,7 @@ import { StatusBadge } from "@/components/ui/badge";
 import { Card, CardHeader } from "@/components/ui/card";
 import { useNotify } from "@/components/ui/notify-provider";
 import { formatTimestamp } from "@/lib/format";
+import { formatVnDate } from "@/lib/vn-date-format";
 import { sortBuckets } from "@/lib/reporting/p1-dashboard";
 import {
   formatPeriodComparisonSummary,
@@ -245,7 +246,7 @@ export function WorkforceSnapshotSection({
           <CardHeader title="Hiện trạng & biến động trạng thái lao động" />
           <div className="shrink-0">
             <StatusBadge tone="neutral" dot>
-              Tính đến ngày {snapshot.asOfDate} ({asOfSourceLabel})
+              Tính đến ngày {formatVnDate(snapshot.asOfDate)} ({asOfSourceLabel})
             </StatusBadge>
           </div>
         </div>
@@ -263,11 +264,11 @@ export function WorkforceSnapshotSection({
                 Trạng thái lao động tại ngày chốt
               </h3>
               <span className="text-xs tabular-nums text-muted">
-                Tính đến ngày {snapshot.asOfDate}
+                Tính đến ngày {formatVnDate(snapshot.asOfDate)}
               </span>
             </div>
             <p className="mt-0.5 text-xs text-muted">
-              Các đợt làm việc hợp lệ trong phạm vi có ngày bắt đầu làm việc ≤ {snapshot.asOfDate} (tính theo ngày trạng thái có hiệu lực).
+              Các đợt làm việc hợp lệ trong phạm vi có ngày bắt đầu làm việc ≤ {formatVnDate(snapshot.asOfDate)} (tính theo ngày trạng thái có hiệu lực).
             </p>
 
             {/* Thanh cơ cấu 100% trạng thái tại ngày mốc */}
@@ -389,7 +390,7 @@ export function WorkforceSnapshotSection({
 
             {snapshot.futureEpisodeCount > 0 ? (
               <p className="mt-2 text-xs text-muted">
-                Chưa bắt đầu làm việc tại ngày {snapshot.asOfDate} (ngày bắt đầu làm việc sau {snapshot.asOfDate}):{" "}
+                Chưa bắt đầu làm việc tại ngày {formatVnDate(snapshot.asOfDate)} (ngày bắt đầu làm việc sau {formatVnDate(snapshot.asOfDate)}):{" "}
                 <span className="font-medium tabular-nums text-foreground">{snapshot.futureEpisodeCount}</span> đợt làm việc (tách riêng, không cộng vào snapshot).
               </p>
             ) : null}
@@ -402,7 +403,7 @@ export function WorkforceSnapshotSection({
               </h3>
               {transitions.applicable ? (
                 <span className="text-xs tabular-nums text-muted">
-                  Kỳ {transitions.fromDate} → {transitions.toDate}
+                  Kỳ {formatVnDate(transitions.fromDate)} → {formatVnDate(transitions.toDate)}
                 </span>
               ) : null}
             </div>
@@ -474,7 +475,7 @@ export function WorkforceSnapshotSection({
                 <div className="overflow-x-auto rounded-lg border border-border bg-surface">
                   <table className="r22-report-table w-full text-left text-xs">
                     <caption className="sr-only">
-                      Bảng chuyển tiếp trạng thái lao động trong kỳ {transitions.fromDate} đến {transitions.toDate}
+                      Bảng chuyển tiếp trạng thái lao động trong kỳ {formatVnDate(transitions.fromDate)} đến {formatVnDate(transitions.toDate)}
                     </caption>
                     <thead className="bg-surface-muted uppercase tracking-wide text-muted">
                       <tr className="border-b border-border">
@@ -841,7 +842,7 @@ export function WorkforceDeepSection({
           <CardHeader title="Phân tích chuyên sâu vòng đời & chất lượng lao động" />
           <div className="shrink-0">
             <StatusBadge tone="neutral" dot>
-              Tính đến ngày {snapshot.asOfDate} ({asOfSourceLabel})
+              Tính đến ngày {formatVnDate(snapshot.asOfDate)} ({asOfSourceLabel})
             </StatusBadge>
           </div>
         </div>
@@ -859,7 +860,7 @@ export function WorkforceDeepSection({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h3 className="text-sm font-semibold text-foreground">
-                Điểm cần chú ý tại ngày mốc {snapshot.asOfDate}
+                Điểm cần chú ý tại ngày mốc {formatVnDate(snapshot.asOfDate)}
               </h3>
               <p className="mt-0.5 text-xs text-muted">
                 Tổng hợp tự động theo quy tắc tất định từ số liệu đang hiển thị (ngưỡng mẫu tối thiểu ≥ {WORKFORCE_HIGHLIGHT_MIN_SAMPLE_SIZE} đợt làm việc khi xếp hạng dự án/nhóm).
@@ -928,11 +929,11 @@ export function WorkforceDeepSection({
                 <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-surface px-3 py-1.5 text-xs text-muted">
                   <span>
                     Mốc đầu kỳ:{" "}
-                    <strong className="tabular-nums text-foreground">{balance.openingAsOfDate}</strong> (trước kỳ 1 ngày)
+                    <strong className="tabular-nums text-foreground">{formatVnDate(balance.openingAsOfDate)}</strong> (trước kỳ 1 ngày)
                   </span>
                   <span>
                     Mốc cuối kỳ:{" "}
-                    <strong className="tabular-nums text-foreground">{balance.closingAsOfDate}</strong>
+                    <strong className="tabular-nums text-foreground">{formatVnDate(balance.closingAsOfDate)}</strong>
                   </span>
                 </div>
 
@@ -962,7 +963,7 @@ export function WorkforceDeepSection({
                 <div className="overflow-x-auto rounded-lg border border-border bg-surface">
                   <table className="r22-report-table w-full text-left text-xs">
                     <caption className="sr-only">
-                      Bảng đối soát cân bằng biến động trạng thái đầu kỳ {balance.openingAsOfDate} và cuối kỳ {balance.closingAsOfDate}
+                      Bảng đối soát cân bằng biến động trạng thái đầu kỳ {formatVnDate(balance.openingAsOfDate)} và cuối kỳ {formatVnDate(balance.closingAsOfDate)}
                     </caption>
                     <thead className="bg-surface-muted uppercase tracking-wide text-muted">
                       <tr className="border-b border-border">
@@ -1050,7 +1051,7 @@ export function WorkforceDeepSection({
                   Thời gian chờ việc &amp; tỷ lệ bố trí việc
                 </h3>
                 <p className="mt-0.5 text-xs text-muted">
-                  Đo trên các khoảng {WORKFORCE_SNAPSHOT_STATUS_LABELS.UNCONFIRMED} liên tiếp đã khử hiệu chỉnh tính đến {waiting.asOfDate}.
+                  Đo trên các khoảng {WORKFORCE_SNAPSHOT_STATUS_LABELS.UNCONFIRMED} liên tiếp đã khử hiệu chỉnh tính đến {formatVnDate(waiting.asOfDate)}.
                 </p>
               </div>
               <span className="text-xs tabular-nums text-muted">
@@ -1153,7 +1154,7 @@ export function WorkforceDeepSection({
             <div className="mt-2 overflow-x-auto rounded-lg border border-border bg-surface">
               <table className="r22-report-table w-full text-left text-xs">
                 <caption className="sr-only">
-                  Bảng phân rã thời gian chờ việc theo từng nhóm mẫu tại ngày {waiting.asOfDate}
+                  Bảng phân rã thời gian chờ việc theo từng nhóm mẫu tại ngày {formatVnDate(waiting.asOfDate)}
                 </caption>
                 <thead className="bg-surface-muted uppercase tracking-wide text-muted">
                   <tr className="border-b border-border">
@@ -1198,7 +1199,7 @@ export function WorkforceDeepSection({
 
             {waiting.periodWaiting.applicable ? (
               <p className="mt-2 rounded-lg border border-border bg-surface px-3 py-1.5 text-xs text-muted">
-                Trong kỳ lọc ({waiting.periodWaiting.fromDate} → {waiting.periodWaiting.toDate}):{" "}
+                Trong kỳ lọc ({formatVnDate(waiting.periodWaiting.fromDate)} → {formatVnDate(waiting.periodWaiting.toDate)}):{" "}
                 <strong className="tabular-nums text-foreground">{waiting.periodWaiting.activeWaitingEpisodeCount}</strong> hồ sơ có ngày chờ (
                 <strong className="tabular-nums text-foreground">{waiting.periodWaiting.inPeriodWaitingDays}</strong> ngày chờ trong kỳ, TB{" "}
                 <strong className="tabular-nums text-foreground">
@@ -1229,7 +1230,7 @@ export function WorkforceDeepSection({
                   Thâm niên làm việc &amp; ngày hiện diện theo trạng thái
                 </h3>
                 <p className="mt-0.5 text-xs text-muted">
-                  Tính trên các khoảng {WORKFORCE_SNAPSHOT_STATUS_LABELS.ON} liên tiếp (đã loại các bản ghi bị thay thế hoặc điều chỉnh) đến ngày {duration.asOfDate}.
+                  Tính trên các khoảng {WORKFORCE_SNAPSHOT_STATUS_LABELS.ON} liên tiếp (đã loại các bản ghi bị thay thế hoặc điều chỉnh) đến ngày {formatVnDate(duration.asOfDate)}.
                 </p>
               </div>
               <span className="text-xs tabular-nums text-muted">
@@ -1279,7 +1280,7 @@ export function WorkforceDeepSection({
             <div className="mt-2 overflow-x-auto rounded-lg border border-border bg-surface">
               <table className="r22-report-table w-full text-left text-xs">
                 <caption className="sr-only">
-                  Bảng phân rã thâm niên làm việc theo nhóm mẫu tại ngày {duration.asOfDate}
+                  Bảng phân rã thâm niên làm việc theo nhóm mẫu tại ngày {formatVnDate(duration.asOfDate)}
                 </caption>
                 <thead className="bg-surface-muted uppercase tracking-wide text-muted">
                   <tr className="border-b border-border">
@@ -1358,7 +1359,7 @@ export function WorkforceDeepSection({
 
             {duration.periodPresence.applicable ? (
               <p className="mt-2 rounded-lg border border-border bg-surface px-3 py-1.5 text-xs text-muted">
-                Ngày hiện diện theo trạng thái trong kỳ ({duration.periodPresence.fromDate} → {duration.periodPresence.toDate}):{" "}
+                Ngày hiện diện theo trạng thái trong kỳ ({formatVnDate(duration.periodPresence.fromDate)} → {formatVnDate(duration.periodPresence.toDate)}):{" "}
                 <strong className="tabular-nums text-foreground">{duration.periodPresence.activeOnEpisodeCount}</strong> đợt làm việc có mặt ở {WORKFORCE_SNAPSHOT_STATUS_LABELS.ON} (
                 <strong className="tabular-nums text-foreground">{duration.periodPresence.inPeriodOnDays}</strong> ngày hiện diện theo trạng thái trong kỳ, TB{" "}
                 <strong className="tabular-nums text-foreground">
@@ -1380,7 +1381,7 @@ export function WorkforceDeepSection({
                   Nghỉ sớm &amp; giữ chân theo mốc D7 / D30 / D90
                 </h3>
                 <p className="mt-0.5 text-xs text-muted">
-                  Đoàn hệ tính theo duy trì liên tục ở trạng thái {WORKFORCE_SNAPSHOT_STATUS_LABELS.ON} từ lần đầu vào làm của từng đợt làm việc (tính đến {retention.asOfDate}).
+                  Đoàn hệ tính theo duy trì liên tục ở trạng thái {WORKFORCE_SNAPSHOT_STATUS_LABELS.ON} từ lần đầu vào làm của từng đợt làm việc (tính đến {formatVnDate(retention.asOfDate)}).
                 </p>
               </div>
               <span className="text-xs tabular-nums text-muted">
@@ -1435,7 +1436,7 @@ export function WorkforceDeepSection({
             <div className="mt-2 overflow-x-auto rounded-lg border border-border bg-surface">
               <table className="r22-report-table w-full text-left text-xs">
                 <caption className="sr-only">
-                  Bảng giữ chân liên tục và nghỉ sớm theo mốc D7, D30, D90 tính đến ngày {retention.asOfDate}
+                  Bảng giữ chân liên tục và nghỉ sớm theo mốc D7, D30, D90 tính đến ngày {formatVnDate(retention.asOfDate)}
                 </caption>
                 <thead className="bg-surface-muted uppercase tracking-wide text-muted">
                   <tr className="border-b border-border">
@@ -1492,7 +1493,7 @@ export function WorkforceDeepSection({
               </span>
               {retention.periodCohort.applicable ? (
                 <span className="mt-1 block">
-                  Đoàn hệ bắt đầu vào {WORKFORCE_SNAPSHOT_STATUS_LABELS.ON} trong kỳ ({retention.periodCohort.fromDate} → {retention.periodCohort.toDate}):{" "}
+                  Đoàn hệ bắt đầu vào {WORKFORCE_SNAPSHOT_STATUS_LABELS.ON} trong kỳ ({formatVnDate(retention.periodCohort.fromDate)} → {formatVnDate(retention.periodCohort.toDate)}):{" "}
                   <strong className="tabular-nums text-foreground">{retention.periodCohort.enteredOnCount}</strong> đợt làm việc (duy trì liên tục đến cuối kỳ:{" "}
                   <strong className="tabular-nums text-foreground">{retention.periodCohort.retainedAtToCount}</strong>, đã rời trước cuối kỳ:{" "}
                   <strong className="tabular-nums text-foreground">{retention.periodCohort.exitedByToCount}</strong>, tỷ lệ duy trì liên tục cuối kỳ:{" "}
@@ -1514,7 +1515,7 @@ export function WorkforceDeepSection({
                 Chất lượng lực lượng theo chiều phân tích (Dự án / Nhóm / Người tuyển / HRP-Vendor)
               </h3>
               <p className="mt-0.5 text-xs text-muted">
-                Đối soát đồng nhất hiện trạng tại ngày {dimensions.asOfDate}, tỷ lệ bố trí việc từ chờ việc, thâm niên {WORKFORCE_SNAPSHOT_STATUS_LABELS.ON} và giữ chân liên tục D7 / D30 / D90 theo từng chiều.
+                Đối soát đồng nhất hiện trạng tại ngày {formatVnDate(dimensions.asOfDate)}, tỷ lệ bố trí việc từ chờ việc, thâm niên {WORKFORCE_SNAPSHOT_STATUS_LABELS.ON} và giữ chân liên tục D7 / D30 / D90 theo từng chiều.
               </p>
             </div>
 
@@ -1564,7 +1565,7 @@ export function WorkforceDeepSection({
 
           {activeDimensionGroup.buckets.length === 0 ? (
             <p className="mt-2 rounded-lg border border-dashed border-border bg-surface px-3 py-4 text-xs text-muted">
-              Chưa có đợt làm việc đủ điều kiện tại ngày mốc {dimensions.asOfDate} cho chiều phân tích này.
+              Chưa có đợt làm việc đủ điều kiện tại ngày mốc {formatVnDate(dimensions.asOfDate)} cho chiều phân tích này.
             </p>
           ) : (
             <div className="mt-2.5 space-y-3">
@@ -1670,7 +1671,7 @@ export function WorkforceDeepSection({
               <div className="overflow-x-auto rounded-lg border border-border bg-surface">
                 <table className="r22-report-table w-full text-left text-xs">
                   <caption className="sr-only">
-                    Bảng chất lượng lực lượng lao động {activeDimensionTab.label} tính đến ngày {dimensions.asOfDate}
+                    Bảng chất lượng lực lượng lao động {activeDimensionTab.label} tính đến ngày {formatVnDate(dimensions.asOfDate)}
                   </caption>
                   <thead className="bg-surface-muted uppercase tracking-wide text-muted">
                     <tr className="border-b border-border">
@@ -1871,7 +1872,7 @@ export function WorkforceDeepSection({
                 Phân tích lý do nghỉ việc &amp; độ phủ dữ liệu
               </h3>
               <p className="mt-0.5 text-xs text-muted">
-                Tổng hợp từ các đợt làm việc đang ở trạng thái {WORKFORCE_SNAPSHOT_STATUS_LABELS.OFF} tại ngày mốc {leaveReasons.asOfDate} và các lần chuyển sang {WORKFORCE_SNAPSHOT_STATUS_LABELS.OFF} trong kỳ lọc.
+                Tổng hợp từ các đợt làm việc đang ở trạng thái {WORKFORCE_SNAPSHOT_STATUS_LABELS.OFF} tại ngày mốc {formatVnDate(leaveReasons.asOfDate)} và các lần chuyển sang {WORKFORCE_SNAPSHOT_STATUS_LABELS.OFF} trong kỳ lọc.
               </p>
             </div>
             <span className="text-xs tabular-nums text-muted">
@@ -1930,7 +1931,7 @@ export function WorkforceDeepSection({
           {leaveReasons.offEpisodeTotal > 0 ? (
             <div className="mt-2.5 rounded-lg border border-border bg-surface p-3">
               <p className="text-xs font-medium text-foreground">
-                Phân bổ tỷ trọng các nhóm lý do nghỉ việc tại ngày mốc ({leaveReasons.asOfDate})
+                Phân bổ tỷ trọng các nhóm lý do nghỉ việc tại ngày mốc ({formatVnDate(leaveReasons.asOfDate)})
               </p>
               <div className="mt-2 space-y-1.5">
                 {leaveReasons.byCategory
@@ -1970,7 +1971,7 @@ export function WorkforceDeepSection({
           <div className="mt-2.5 overflow-x-auto rounded-lg border border-border bg-surface">
             <table className="r22-report-table w-full text-left text-xs">
               <caption className="sr-only">
-                Bảng phân tích lý do nghỉ việc theo 10 nhóm chuẩn hóa tại ngày {leaveReasons.asOfDate}
+                Bảng phân tích lý do nghỉ việc theo 10 nhóm chuẩn hóa tại ngày {formatVnDate(leaveReasons.asOfDate)}
               </caption>
               <thead className="bg-surface-muted uppercase tracking-wide text-muted">
                 <tr className="border-b border-border">
@@ -2065,7 +2066,7 @@ export function WorkforceDeepSection({
 
           {leaveReasons.periodLeaveReasons.applicable ? (
             <p className="mt-2 rounded-lg border border-border bg-surface px-3 py-1.5 text-xs text-muted">
-              Biến động chuyển sang {WORKFORCE_SNAPSHOT_STATUS_LABELS.OFF} trong kỳ ({leaveReasons.periodLeaveReasons.fromDate} → {leaveReasons.periodLeaveReasons.toDate}):{" "}
+              Biến động chuyển sang {WORKFORCE_SNAPSHOT_STATUS_LABELS.OFF} trong kỳ ({formatVnDate(leaveReasons.periodLeaveReasons.fromDate)} → {formatVnDate(leaveReasons.periodLeaveReasons.toDate)}):{" "}
               <strong className="tabular-nums text-foreground">{leaveReasons.periodLeaveReasons.offTransitionEventTotal}</strong> lần chuyển trên{" "}
               <strong className="tabular-nums text-foreground">{leaveReasons.periodLeaveReasons.offTransitionEpisodeTotal}</strong> đợt làm việc ({WORKFORCE_TRANSITION_PAIR_LABELS.ON_TO_OFF}:{" "}
               <strong className="tabular-nums text-foreground">{leaveReasons.periodLeaveReasons.onToOffEventTotal}</strong> lần · {WORKFORCE_TRANSITION_PAIR_LABELS.UNCONFIRMED_TO_OFF}:{" "}

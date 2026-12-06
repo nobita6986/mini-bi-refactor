@@ -40,6 +40,7 @@ import {
   resolveAttendanceEmployeeDisplayIdentity,
   shiftIsoDateDays,
 } from "@/lib/attendance/attendance-report-contract";
+import { formatVnDate } from "@/lib/vn-date-format";
 import {
   ATTENDANCE_SLOT_MAX_COUNT,
   ATTENDANCE_SLOT_MIN_COUNT,
@@ -996,7 +997,7 @@ export function AttendanceSlotPolicySummaryCard({
       setAssignEmployeeIdInput("");
       notify.success({
         title: "Đã cập nhật cấu hình khung giờ cho nhân viên",
-        description: `${projected.assignment.employee_display_name} → ${projected.assignment.profile_name} (từ ${projected.assignment.valid_from})`,
+        description: `${projected.assignment.employee_display_name} → ${projected.assignment.profile_name} (từ ${formatVnDate(projected.assignment.valid_from)})`,
       });
       void fetchSlotPolicies("assignments");
       onPolicyCreated?.();
@@ -1592,7 +1593,7 @@ export function AttendanceSlotPolicySummaryCard({
               htmlFor="slot-policy-effective-from"
               className="mb-1 block text-xs font-medium text-muted"
             >
-              Ngày bắt đầu hiệu lực (YYYY-MM-DD, từ hôm nay và sau phiên bản mới nhất)
+              Ngày bắt đầu hiệu lực (dd/mm/yyyy, từ hôm nay và sau phiên bản mới nhất)
             </label>
             <input
               id="slot-policy-effective-from"
@@ -2341,7 +2342,7 @@ export function AttendanceMonthlyMatrixSection() {
                   {activeReport?.filters.year_month ?? appliedFilters.yearMonth}
                 </strong>
                 {activeReport
-                  ? ` (${activeReport.filters.from_date} → ${activeReport.filters.to_date})`
+                  ? ` (${formatVnDate(activeReport.filters.from_date)} → ${formatVnDate(activeReport.filters.to_date)})`
                   : ""}
               </span>
               <span>Múi giờ nghiệp vụ: {ATTENDANCE_BUSINESS_TIMEZONE}</span>
@@ -2672,14 +2673,14 @@ export function AttendanceMonthlyMatrixSection() {
                       <th
                         key={calDay.business_date}
                         scope="col"
-                        title={calDay.business_date}
+                        title={formatVnDate(calDay.business_date)}
                         className="min-w-[14.5rem] border-b border-r border-border bg-surface px-2 py-2 text-center text-xs font-semibold text-foreground last:border-r-0"
                       >
                         <div className="font-mono text-sm">
                           Ngày {String(calDay.day_of_month).padStart(2, "0")}
                         </div>
                         <div className="text-[11px] font-normal text-muted">
-                          {formatMatrixWeekdayLabel(calDay.day_of_week)} · {calDay.business_date.slice(5)}
+                          {formatMatrixWeekdayLabel(calDay.day_of_week)} · {formatVnDate(calDay.business_date).slice(0, 5)}
                         </div>
                       </th>
                     ))}
@@ -3178,7 +3179,7 @@ export function AttendanceBranchesAdminSection() {
       setDialogMode({ kind: "closed" });
       notify.success({
         title: "Đã gán nhân viên vào chi nhánh HRP",
-        description: `Chi nhánh ${projected.assignment.branch_code} · hiệu lực từ ${projected.assignment.valid_from}`,
+        description: `Chi nhánh ${projected.assignment.branch_code} · hiệu lực từ ${formatVnDate(projected.assignment.valid_from)}`,
       });
       requestReload();
     } catch {
@@ -3261,7 +3262,7 @@ export function AttendanceBranchesAdminSection() {
       setDialogMode({ kind: "closed" });
       notify.success({
         title: "Đã kết thúc phân công chi nhánh",
-        description: `Hiệu lực đến ngày ${projected.assignment.valid_to ?? ""}`,
+        description: `Hiệu lực đến ngày ${formatVnDate(projected.assignment.valid_to, "")}`,
       });
       requestReload();
     } catch {
@@ -3458,7 +3459,7 @@ export function AttendanceBranchesAdminSection() {
                           <p className="font-medium text-foreground">
                             {branch.updated_by_display_name}
                           </p>
-                          <p className="font-mono text-muted">{branch.updated_at.slice(0, 10)}</p>
+                          <p className="font-mono text-muted">{formatVnDate(branch.updated_at)}</p>
                         </div>
                       </td>
                       <td data-label="Thao tác" className={DATA_TABLE_TD_CLASS}>
@@ -3883,7 +3884,7 @@ export function AttendanceBranchesAdminSection() {
           <div className="rounded-lg border border-border bg-surface-muted/40 px-3 py-2 text-xs text-muted">
             Phân công có hiệu lực ngay từ ngày nghiệp vụ hiện tại ({" "}
             <strong className="font-mono text-foreground">
-              {activeData?.business_date ?? getVietnamTodayIsoDate()}
+              {formatVnDate(activeData?.business_date ?? getVietnamTodayIsoDate())}
             </strong>
             ).
           </div>
@@ -3925,7 +3926,7 @@ export function AttendanceBranchesAdminSection() {
                   displayName: dialogMode.assignment.employee_display_name,
                   personnelCode: dialogMode.assignment.personnel_code,
                 }).displayName
-              } · Chi nhánh: ${dialogMode.assignment.branch_code} (hiệu lực từ ${dialogMode.assignment.valid_from})`
+              } · Chi nhánh: ${dialogMode.assignment.branch_code} (hiệu lực từ ${formatVnDate(dialogMode.assignment.valid_from)})`
             : undefined
         }
         closeAriaLabel="Đóng hộp thoại kết thúc phân công"
@@ -3940,7 +3941,7 @@ export function AttendanceBranchesAdminSection() {
           <div className="rounded-lg border border-border bg-surface-muted/40 px-3 py-2 text-xs text-muted">
             Việc kết thúc phân công có hiệu lực ngay tại ngày nghiệp vụ hiện tại ({" "}
             <strong className="font-mono text-foreground">
-              {activeData?.business_date ?? getVietnamTodayIsoDate()}
+              {formatVnDate(activeData?.business_date ?? getVietnamTodayIsoDate())}
             </strong>
             ).
           </div>

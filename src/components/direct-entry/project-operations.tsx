@@ -33,6 +33,7 @@ import { Dialog } from "radix-ui";
 import { AccessDenied } from "@/components/auth/access-denied";
 import { TemporaryUnavailable } from "@/components/auth/temporary-unavailable";
 import { useNotify } from "@/components/ui/notify-provider";
+import { formatVnDate, formatVnDateTime } from "@/lib/vn-date-format";
 import {
   buildAssignRequest,
   buildCreateRequest,
@@ -1204,14 +1205,7 @@ function ProjectStatusBadge({ active }: { active: boolean }) {
 }
 
 function formatProjectLocationTimestamp(iso: string | null): string {
-  if (!iso) return "—";
-  const parsed = new Date(iso);
-  if (Number.isNaN(parsed.getTime())) return iso;
-  return new Intl.DateTimeFormat("vi-VN", {
-    timeZone: "Asia/Ho_Chi_Minh",
-    dateStyle: "short",
-    timeStyle: "short",
-  }).format(parsed);
+  return formatVnDateTime(iso);
 }
 
 function ProjectLocationSection({
@@ -1319,12 +1313,12 @@ function AssignmentGroup({
               </span>
               <span className="mt-1 block text-xs text-muted">
                 {assignment.revoked_at !== null
-                  ? "Đã thu hồi · " + assignment.valid_from + " → " + assignment.valid_to
+                  ? "Đã thu hồi · " + formatVnDate(assignment.valid_from) + " → " + formatVnDate(assignment.valid_to)
                   : assignment.valid_to !== null
-                    ? "Đã kết thúc · " + assignment.valid_from + " → " + assignment.valid_to
+                    ? "Đã kết thúc · " + formatVnDate(assignment.valid_from) + " → " + formatVnDate(assignment.valid_to)
                     : assignment.effective
-                      ? "Hiệu lực từ " + assignment.valid_from
-                      : "Sắp hiệu lực từ " + assignment.valid_from}
+                      ? "Hiệu lực từ " + formatVnDate(assignment.valid_from)
+                      : "Sắp hiệu lực từ " + formatVnDate(assignment.valid_from)}
               </span>
               {onRevoke ? (
                 <div className="mt-2.5 flex justify-end">

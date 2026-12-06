@@ -3058,4 +3058,342 @@ describe("Phase 4 Worker Identity — Backend HTTP + PG18 Acceptance Suite", () 
     assert.equal(sheet.getRow(2).getCell(1).value, linkedExportRow.worker_code);
     assert.equal(sheet.getRow(2).getCell(2).value, linkedExportRow.employee_code);
   });
+
+  it("11. PR #87 UAT Hotfix HTTP + PG18: paginated review holds, real legacy merge (+ 2-conn race), OFF-source transfer guard, accent-insensitive search & pre-pagination only_unattached", async () => {
+    async function seedLegacyUnmappedEntry({
+      cccd,
+      projectId,
+      firstWorkDate,
+      displayName,
+      dob = "1993-07-09",
+      gender = "MALE",
+      phone = "0905111222",
+      address = "Hà Nội",
+      issuedAt = "2022-09-07",
+      issuedPlace = "Cục CSQLHC",
+      status = "ON",
+    }) {
+      const candId = nextUuid();
+      const subId = nextUuid();
+      const entryId = nextUuid();
+      const reasonId = nextUuid();
+      const empCode = `hrp-2025-${String(900000 + seq++).padStart(6, "0")}`;
+      const client = await pool.connect();
+      try {
+        await client.query("begin");
+        await client.query("insert into public.direct_entry_candidates (candidate_id) values ($1::uuid)", [candId]);
+        await client.query(
+          `insert into public.direct_entry_submissions (submission_id, created_by_user_id, state, submitted_at)
+           values ($1::uuid, $2::uuid, 'SUBMITTED', now())`,
+          [subId, ADMIN.app],
+        );
+        await client.query(
+          `insert into public.direct_entries (
+             entry_id, submission_id, candidate_id, created_by_user_id,
+             project_id, first_work_date, employee_code, worker_details,
+             recruiter_id, team_id, provider_type, labor_type, version,
+             intake_confirmation_status, intake_confirmed_at
+           ) values (
+             $1::uuid, $2::uuid, $3::uuid, $4::uuid,
+             $5, $6::date, $7, $8::jsonb,
+             $9::uuid, $10::uuid, 'hrp', 'TEMPORARY', 1,
+             'CONFIRMED', now()
+           )`,
+          [
+            entryId,
+            subId,
+            candId,
+            ADMIN.app,
+            projectId,
+            firstWorkDate,
+            empCode,
+            JSON.stringify({
+              display_name: displayName,
+              national_id: { state: "provided", value: cccd },
+              date_of_birth: { state: "provided", value: dob },
+              gender: { state: "provided", value: gender },
+              phone: { state: "provided", value: phone },
+              address: { state: "provided", value: address },
+              national_id_issued_at: { state: "provided", value: issuedAt },
+              national_id_issued_place: { state: "provided", value: issuedPlace },
+            }),
+            REC_PM_A,
+            TEAM_MAIN,
+          ],
+        );
+        await client.query("commit");
+      } catch (err) {
+        await client.query("rollback").catch(() => {});
+        throw err;
+      } finally {
+        client.release();
+      }
+      await pool.query(
+        `insert into public.direct_entry_restricted_reasons (reason_id, actor_user_id, reason_text)
+         values ($1::uuid, $2::uuid, 'Seed UAT hotfix legacy status')`,
+        [reasonId, ADMIN.app],
+      );
+      await pool.query(
+        `insert into public.direct_entry_employment_status_events (
+           entry_id, status, effective_date, version, actor_user_id, reason_id
+         ) values ($1::uuid, 'ON', $2::date, 1, $3::uuid, $4::uuid)`,
+        [entryId, firstWorkDate, ADMIN.app, reasonId],
+      );
+      if (status === "OFF") {
+        await pool.query(
+          `insert into public.direct_entry_employment_status_events (
+             entry_id, status, effective_date, version, actor_user_id, reason_id, leave_date, leave_reason_text
+           ) values ($1::uuid, 'OFF', $2::date, 2, $3::uuid, $4::uuid, $2::date, 'Nghỉ việc cũ')`,
+          [entryId, firstWorkDate, ADMIN.app, reasonId],
+        );
+      }
+      return { entryId, empCode };
+    }
+
+    // 11a. 60+ OPEN review holds pagination + enriched source_entries + accurate ON/OFF counts
+    const legacyCccd = nextCccd();
+    const leg1 = await seedLegacyUnmappedEntry({
+      cccd: legacyCccd,
+      projectId: PRJ_A,
+      firstWorkDate: PREV_MONTH_HIST_DATE,
+      displayName: "Nguyễn Văn Gộp 1",
+      dob: "1991-09-07",
+      status: "OFF",
+    });
+    const leg2 = await seedLegacyUnmappedEntry({
+      cccd: legacyCccd,
+      projectId: PRJ_B,
+      firstWorkDate: YESTERDAY_VN,
+      displayName: "Nguyễn Văn Gộp 2",
+      dob: "1991-07-09",
+      status: "OFF",
+    });
+    const leg3 = await seedLegacyUnmappedEntry({
+      cccd: legacyCccd,
+      projectId: PRJ_C,
+      firstWorkDate: TODAY_VN,
+      displayName: "Nguyễn Văn Gộp 3",
+      dob: "1991-09-07",
+      status: "ON",
+    });
+
+    const extraHoldIds = [];
+    for (let i = 0; i < 59; i += 1) {
+      const { rows: [r] } = await pool.query(
+        `insert into public.worker_identity_review_holds (
+           national_id_normalized, hold_status, hold_reason, source_entry_ids, created_at
+         ) values ($1, 'OPEN', 'LEGACY_MISSING_DOB', '{}'::uuid[], now() - ($2 || ' seconds')::interval)
+         returning hold_id::text`,
+        [nextCccd(), String(100 + i)],
+      );
+      extraHoldIds.push(r.hold_id);
+    }
+
+    const { rows: [legacyHold] } = await pool.query(
+      `insert into public.worker_identity_review_holds (
+         national_id_normalized, hold_status, hold_reason, source_entry_ids, created_at
+       ) values ($1, 'OPEN', 'LEGACY_IDENTITY_CONFLICT', array[$2::uuid, $3::uuid, $4::uuid], now() + interval '5 seconds')
+       returning hold_id::text`,
+      [legacyCccd, leg1.entryId, leg2.entryId, leg3.entryId],
+    );
+
+    const p1 = await readJsonResponse(
+      await getWorkerReviewHolds(
+        getReq("/api/direct-entry/worker-profiles/review-holds?status=OPEN&limit=50&offset=0"),
+        "true",
+        holdDeps(ADMIN),
+      ),
+    );
+    assert.equal(p1.status, 200);
+    assert.equal(p1.body.limit, 50);
+    assert.equal(p1.body.offset, 0);
+    assert.ok(p1.body.total_count >= 60, `Expected total_count >= 60, got ${p1.body.total_count}`);
+    assert.equal(p1.body.items.length, 50);
+
+    const p2 = await readJsonResponse(
+      await getWorkerReviewHolds(
+        getReq("/api/direct-entry/worker-profiles/review-holds?status=OPEN&limit=50&offset=50"),
+        "true",
+        holdDeps(ADMIN),
+      ),
+    );
+    assert.equal(p2.status, 200);
+    assert.equal(p2.body.total_count, p1.body.total_count);
+    assert.equal(p2.body.items.length, p1.body.total_count - 50);
+
+    const holdItem = p1.body.items.find((x) => x.hold_id === legacyHold.hold_id);
+    assert.ok(holdItem);
+    assert.equal(holdItem.active_source_on_count, 1);
+    assert.equal(holdItem.off_source_count, 2);
+    assert.equal(holdItem.unconfirmed_source_count, 0);
+    assert.equal(holdItem.source_entries.find((s) => s.entry_id === leg3.entryId)?.display_name, "Nguyễn Văn Gộp 3");
+
+    // 11b. Bare MERGED rejected (400), RECONCILE_MERGE succeeds (200) and decrements total_count by 1
+    const bareMerged = await readJsonResponse(
+      await postResolveWorkerReviewHold(
+        jsonReq(`/api/direct-entry/worker-profiles/review-holds/${legacyHold.hold_id}/resolve`, {
+          resolution: "MERGED",
+          note: "Bare merge",
+        }),
+        legacyHold.hold_id,
+        "true",
+        holdDeps(ADMIN),
+      ),
+    );
+    assert.equal(bareMerged.status, 400);
+    assert.equal(bareMerged.body.code, "WORKER_REVIEW_HOLD_LEGACY_MERGE_REQUIRED");
+
+    const reconciled = await readJsonResponse(
+      await postResolveWorkerReviewHold(
+        jsonReq(`/api/direct-entry/worker-profiles/review-holds/${legacyHold.hold_id}/resolve`, {
+          resolution: "RECONCILE_MERGE",
+          entry_ids: [leg1.entryId, leg2.entryId, leg3.entryId],
+          profile_mode: "CREATE_NEW",
+          display_name: "Nguyễn Văn Gộp",
+          date_of_birth: "1991-09-07",
+          gender: "MALE",
+          phone: "0905111222",
+          address: "Hà Nội",
+          national_id_issued_at: "2022-09-07",
+          national_id_issued_place: "Cục CSQLHC",
+          note: "Xác nhận gộp 3 đợt",
+        }),
+        legacyHold.hold_id,
+        "true",
+        holdDeps(ADMIN),
+      ),
+    );
+    assert.equal(reconciled.status, 200, `RECONCILE_MERGE failed: ${JSON.stringify(reconciled.body)}`);
+    assert.equal(reconciled.body.hold_status, "RESOLVED");
+    assert.equal(reconciled.body.resolution, "RECONCILE_MERGE");
+    assert.equal(reconciled.body.attached_count, 3);
+    assert.equal(reconciled.body.aliases_created_count, 3);
+    assert.match(reconciled.body.worker_code, /^NLD-\d{7,}$/);
+
+    const p1After = await readJsonResponse(
+      await getWorkerReviewHolds(
+        getReq("/api/direct-entry/worker-profiles/review-holds?status=OPEN&limit=50&offset=0"),
+        "true",
+        holdDeps(ADMIN),
+      ),
+    );
+    assert.equal(p1After.body.total_count, p1.body.total_count - 1);
+
+    // 11c. 2-request concurrent HTTP RECONCILE_MERGE race -> 1x 200 + 1x 409 REVIEW_HOLD_ALREADY_RESOLVED
+    const raceCccd = nextCccd();
+    const raceEp1 = await seedLegacyUnmappedEntry({ cccd: raceCccd, projectId: PRJ_A, firstWorkDate: YESTERDAY_VN, displayName: "Đua HTTP 1" });
+    const raceEp2 = await seedLegacyUnmappedEntry({ cccd: raceCccd, projectId: PRJ_B, firstWorkDate: TODAY_VN, displayName: "Đua HTTP 2" });
+    const { rows: [raceHold] } = await pool.query(
+      `insert into public.worker_identity_review_holds (
+         national_id_normalized, hold_status, hold_reason, source_entry_ids
+       ) values ($1, 'OPEN', 'LEGACY_IDENTITY_CONFLICT', array[$2::uuid, $3::uuid])
+       returning hold_id::text`,
+      [raceCccd, raceEp1.entryId, raceEp2.entryId],
+    );
+    const racePayload = {
+      resolution: "RECONCILE_MERGE",
+      entry_ids: [raceEp1.entryId, raceEp2.entryId],
+      profile_mode: "CREATE_NEW",
+      display_name: "Đua HTTP Chuẩn",
+      date_of_birth: "1995-05-05",
+      gender: "FEMALE",
+      note: "Concurrent HTTP merge",
+    };
+    const [httpR1, httpR2] = await Promise.all([
+      readJsonResponse(
+        await postResolveWorkerReviewHold(
+          jsonReq(`/api/direct-entry/worker-profiles/review-holds/${raceHold.hold_id}/resolve`, racePayload),
+          raceHold.hold_id,
+          "true",
+          holdDeps(ADMIN),
+        ),
+      ),
+      readJsonResponse(
+        await postResolveWorkerReviewHold(
+          jsonReq(`/api/direct-entry/worker-profiles/review-holds/${raceHold.hold_id}/resolve`, racePayload),
+          raceHold.hold_id,
+          "true",
+          holdDeps(ADMIN),
+        ),
+      ),
+    ]);
+    const okRace = [httpR1, httpR2].filter((r) => r.status === 200);
+    const conflictRace = [httpR1, httpR2].filter((r) => r.status === 409);
+    assert.equal(okRace.length, 1);
+    assert.equal(conflictRace.length, 1);
+    assert.equal(conflictRace[0].body.code, "REVIEW_HOLD_ALREADY_RESOLVED");
+
+    await pool.query(
+      "update public.worker_identity_review_holds set hold_status = 'RESOLVED', resolved_at = now(), resolution_note = '[CLEANUP]' where hold_id = any($1::uuid[])",
+      [extraHoldIds],
+    );
+
+    // 11d. Transfer hold: picking OFF source while another cross-project ON source exists -> HTTP 409 REVIEW_HOLD_SOURCE_STILL_ACTIVE
+    const wBypass = await httpCreateProfile({ displayName: "Bùi Chặn Lách OFF" });
+    const bA = await httpAttachProject({ workerId: wBypass.workerId, projectId: PRJ_A, firstWorkDate: PREV_MONTH_HIST_DATE, recruiterId: REC_PM_A });
+    await httpAttachProject({ workerId: wBypass.workerId, projectId: PRJ_B, firstWorkDate: YESTERDAY_VN, recruiterId: REC_PM_B });
+    const bC = await httpAttachProject({ workerId: wBypass.workerId, projectId: PRJ_C, firstWorkDate: TODAY_VN, recruiterId: REC_PM_C });
+    assert.ok(bC.reconciliation_hold_id);
+    await httpOffboardEntry({ entryId: bA.entry_id, leaveReason: "Nghỉ A" });
+
+    const blockedOff = await readJsonResponse(
+      await postResolveWorkerReviewHold(
+        jsonReq(`/api/direct-entry/worker-profiles/review-holds/${bC.reconciliation_hold_id}/resolve`, {
+          resolution: "ASSIGN_SOURCE",
+          source_entry_id: bA.entry_id,
+          note: "Thử chọn A đã OFF khi B đang ON",
+        }),
+        bC.reconciliation_hold_id,
+        "true",
+        holdDeps(ADMIN),
+      ),
+    );
+    assert.equal(blockedOff.status, 409);
+    assert.equal(blockedOff.body.code, "REVIEW_HOLD_SOURCE_STILL_ACTIVE");
+    assert.equal((await readEntryState(bC.entry_id)).intake_confirmation_status, "PENDING");
+
+    // 11e. Accent-insensitive Vietnamese search + offboarded counts + pre-pagination only_unattached=true
+    const unattached = await httpCreateProfile({ displayName: "Đỗ Chưa Gắn Dự Án" });
+    await pool.query(
+      "update public.worker_profiles set updated_at = now() - interval '30 days' where worker_id = $1::uuid",
+      [unattached.workerId],
+    );
+
+    const offWorker = await httpCreateProfile({ displayName: "Nguyễn Văn Ánh" });
+    const offEp = await httpAttachProject({ workerId: offWorker.workerId, projectId: PRJ_A, firstWorkDate: PREV_MONTH_HIST_DATE, recruiterId: REC_PM_A });
+    await httpOffboardEntry({ entryId: offEp.entry_id, leaveReason: "Nghỉ việc" });
+
+    for (let i = 0; i < 30; i += 1) {
+      const filler = await httpCreateProfile({ displayName: `Hồ Sơ Đã Gắn ${String(i + 1).padStart(2, "0")}` });
+      await httpAttachProject({ workerId: filler.workerId, projectId: PRJ_A, firstWorkDate: TODAY_VN, recruiterId: REC_PM_A });
+    }
+
+    const fuzzyRes = await readJsonResponse(
+      await postWorkerProfileSearch(
+        jsonReq("/api/direct-entry/worker-profiles/search", { query: "nguyen van anh", page_size: 20, offset: 0 }),
+        "true",
+        identityDeps(ADMIN),
+      ),
+    );
+    assert.equal(fuzzyRes.status, 200);
+    const fuzzyHit = fuzzyRes.body.items.find((x) => x.worker_id === offWorker.workerId);
+    assert.ok(fuzzyHit, "Accentless search 'nguyen van anh' must match 'Nguyễn Văn Ánh'");
+    assert.equal(fuzzyHit.episode_count, 1);
+    assert.equal(fuzzyHit.active_episode_count, 0);
+    assert.equal(fuzzyHit.off_episode_count, 1);
+
+    const unattachedRes = await readJsonResponse(
+      await postWorkerProfileSearch(
+        jsonReq("/api/direct-entry/worker-profiles/search", { only_unattached: true, page_size: 25, offset: 0 }),
+        "true",
+        identityDeps(ADMIN),
+      ),
+    );
+    assert.equal(unattachedRes.status, 200);
+    assert.ok(unattachedRes.body.items.every((x) => x.episode_count === 0));
+    assert.ok(
+      unattachedRes.body.items.some((x) => x.worker_id === unattached.workerId),
+      "Pre-pagination only_unattached must return 0-episode worker positioned past 30 attached workers on page 1",
+    );
+  });
 });

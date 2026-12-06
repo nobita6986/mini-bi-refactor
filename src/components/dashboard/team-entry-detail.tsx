@@ -7,6 +7,7 @@ import { Card, CardHeader } from "@/components/ui/card";
 import { useNotify } from "@/components/ui/notify-provider";
 import { UNKNOWN_TEAM_BUCKET_KEY, type ReportingData } from "@/lib/reporting/p1-reporting";
 import type { TeamReportDetail, TeamReportRow } from "@/lib/reporting/p3-w06d-team-report-server";
+import { formatVnDate } from "@/lib/vn-date-format";
 
 import { teamReportUrl } from "./team-report-request";
 
@@ -60,13 +61,13 @@ function DetailTable({ rows, caption }: { rows: TeamReportRow[]; caption: string
         <tbody className="divide-y divide-border">
           {rows.map((row, index) => (
             <tr key={`${row.business_date}-${row.first_work_date}-${index}`} className="hover:bg-surface-hover">
-              <td className="px-3 py-3 font-mono tabular-nums whitespace-nowrap text-xs">{row.business_date}</td>
+              <td className="px-3 py-3 font-mono tabular-nums whitespace-nowrap text-xs">{formatVnDate(row.business_date)}</td>
               <td className="px-3 py-3">{row.project_display}</td>
               <td className="px-3 py-3">{row.recruiter_display}</td>
               <td className="px-3 py-3">{row.provider_type_display}</td>
               <td className="px-3 py-3">{row.employment_type_display}</td>
               <td className="px-3 py-3 text-right font-mono tabular-nums whitespace-nowrap">{row.recruited_count}</td>
-              <td className="px-3 py-3 font-mono tabular-nums whitespace-nowrap text-xs">{row.first_work_date}</td>
+              <td className="px-3 py-3 font-mono tabular-nums whitespace-nowrap text-xs">{formatVnDate(row.first_work_date)}</td>
             </tr>
           ))}
         </tbody>

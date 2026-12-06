@@ -1582,6 +1582,13 @@ test("display: Vietnamese formatters localize optional states, privacy tokens, e
     }),
     "VN:2026-11-10",
   );
+  assert.equal(formatSnapshotFieldValue("voided_at", "2026-09-07T07:35:00.000Z"), "07/09/2026 14:35");
+  assert.equal(formatSnapshotFieldValue("deleted_at", "2026-07-09T17:05:00.000Z"), "10/07/2026 00:05");
+  assert.equal(formatSnapshotFieldValue("first_work_date", "2026-09-07"), "07/09/2026");
+  assert.equal(formatSnapshotFieldValue("worker_details.date_of_birth", { state: "provided", value: "2026-07-09" }), "09/07/2026");
+  assert.equal(formatSnapshotFieldValue("worker_details.national_id_issued_at", { state: "provided", value: "2021-05-01" }), "01/05/2021");
+  assert.equal(formatSnapshotFieldValue("employment_status.effective_date", "2026-09-07"), "07/09/2026");
+  assert.equal(formatSnapshotFieldValue("employment_status.leave_date", "2026-07-09"), "09/07/2026");
 
   // Field, summary & audit log localization
   assert.equal(WORKER_HISTORY_FIELD_LABELS.recruiter_id, "Người tuyển");

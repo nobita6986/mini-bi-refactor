@@ -50,7 +50,7 @@ export type WorkerIdentityRepoOutcome<T> =
 
 export const WORKER_IDENTITY_RPC_NAMES: readonly string[] = Object.freeze([
   "worker_identity_lookup_by_cccd",
-  "worker_identity_search_profiles",
+  "worker_identity_search_profiles_v2",
   "worker_identity_get_profile",
   "worker_identity_create_profile",
   "worker_identity_update_profile_intake",
@@ -174,7 +174,7 @@ export function createWorkerIdentityRepository(
 
     searchProfiles(input) {
       return invoke(
-        "worker_identity_search_profiles",
+        "worker_identity_search_profiles_v2",
         {
           p_auth_subject: input.auth_subject,
           p_app_user_id: input.app_user_id,
@@ -183,6 +183,7 @@ export function createWorkerIdentityRepository(
           p_code: input.code,
           p_page_size: input.page_size,
           p_offset: input.offset,
+          p_only_unattached: input.only_unattached === true,
         },
         projectWorkerSearchResult,
       );

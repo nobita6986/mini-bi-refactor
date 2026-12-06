@@ -12,6 +12,7 @@ import {
   type KeyboardEvent,
 } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { formatVnDate } from "@/lib/vn-date-format";
 
 import { EmptyState } from "@/components/reporting/empty-state";
 import { ErrorState } from "@/components/reporting/error-state";
@@ -192,7 +193,7 @@ function parseCoordinateField(
 
 function validateClientDateRange(fromDate: string, toDate: string): string | null {
   if (!isValidIsoCalendarDate(fromDate) || !isValidIsoCalendarDate(toDate)) {
-    return "Ngày lọc không hợp lệ (định dạng YYYY-MM-DD).";
+    return "Ngày lọc không hợp lệ (định dạng dd/mm/yyyy).";
   }
   if (fromDate > toDate) {
     return "Ngày bắt đầu không được lớn hơn ngày kết thúc.";
@@ -675,7 +676,7 @@ function AttendanceCheckinDetailBody({
             </dd>
             <dd className="mt-0.5 text-xs text-muted">
               Ngày nghiệp vụ:{" "}
-              <span className="font-mono text-foreground">{item.business_date}</span> · Lần #
+              <span className="font-mono text-foreground">{formatVnDate(item.business_date)}</span> · Lần #
               {item.sequence_in_day} trong ngày
             </dd>
           </div>
@@ -1801,11 +1802,11 @@ export function AttendanceReportManager({
               <span>
                 Khoảng ngày nghiệp vụ đang xem:{" "}
                 <strong className="font-mono text-foreground">
-                  {activeReport?.filters.from_date ?? appliedFilters.fromDate}
+                  {formatVnDate(activeReport?.filters.from_date ?? appliedFilters.fromDate)}
                 </strong>{" "}
                 đến{" "}
                 <strong className="font-mono text-foreground">
-                  {activeReport?.filters.to_date ?? appliedFilters.toDate}
+                  {formatVnDate(activeReport?.filters.to_date ?? appliedFilters.toDate)}
                 </strong>
                 {" · Nhân viên: "}
                 <strong className="text-foreground">
@@ -2002,7 +2003,7 @@ export function AttendanceReportManager({
                             </p>
                             <p className="text-xs text-muted">
                               Ngày NV:{" "}
-                              <span className="font-mono">{item.business_date}</span> · Lần #
+                              <span className="font-mono">{formatVnDate(item.business_date)}</span> · Lần #
                               {item.sequence_in_day}
                             </p>
                           </div>

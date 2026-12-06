@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { useNotify } from "@/components/ui/notify-provider";
 import { StatusBanner } from "@/components/ui/status-banner";
+import { formatVnDateTime } from "@/lib/vn-date-format";
 import { validateWorkReportSubmission } from "@/lib/work-reports/schema-validator.ts";
 import type { WorkReportTemplateSchema, WorkReportField } from "@/lib/work-reports/contracts.ts";
 
@@ -123,7 +124,7 @@ export function WorkReportFormRenderer({ detail, onSaved }: { detail: WorkReport
 
   return <section className="space-y-5" aria-labelledby="work-report-form-title">
     <div><h2 id="work-report-form-title" className="text-lg font-semibold">{detail.template.display_name}</h2>
-      <p className="mt-1 text-sm text-muted">Kỳ {detail.obligation.period_key} · Hạn nộp {new Date(detail.obligation.due_at).toLocaleString("vi-VN", { timeZone: "Asia/Ho_Chi_Minh" })}{isOverdue ? " · Quá hạn" : ""}</p>
+      <p className="mt-1 text-sm text-muted">Kỳ {detail.obligation.period_key} · Hạn nộp {formatVnDateTime(detail.obligation.due_at)}{isOverdue ? " · Quá hạn" : ""}</p>
       {detail.submission ? <p className="mt-1 text-sm text-muted">Trạng thái: {detail.submission.state}{detail.submission.is_late ? " · Nộp muộn" : ""}{detail.submission.has_post_deadline_amendment ? " · Có chỉnh sửa sau hạn" : ""}</p> : null}
     </div>
     {detail.submission?.state === "REJECTED" ? <StatusBanner tone="warning" title="Báo cáo cần nộp lại">
@@ -145,7 +146,7 @@ export function WorkReportFormRenderer({ detail, onSaved }: { detail: WorkReport
       </div>)}
     </fieldset>)}
     {detail.revisions.length > 0 ? <details data-ui-disclosure="true"><summary className="cursor-pointer rounded-md py-1 text-sm font-medium hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40">Lịch sử các lần nộp ({detail.revisions.length})</summary>
-      <ol data-ui-disclosure-body="true" className="mt-2 space-y-2 text-sm text-muted">{detail.revisions.map((revision) => <li key={revision.revision_id}>Lần {revision.revision_no} · {new Date(revision.created_at).toLocaleString("vi-VN")}</li>)}</ol>
+      <ol data-ui-disclosure-body="true" className="mt-2 space-y-2 text-sm text-muted">{detail.revisions.map((revision) => <li key={revision.revision_id}>Lần {revision.revision_no} · {formatVnDateTime(revision.created_at)}</li>)}</ol>
     </details> : null}
     {canEdit ? <div className="flex flex-wrap gap-2">
       <Button variant="secondary" disabled={busy} onClick={() => void save("draft")}>{busy ? "Đang lưu…" : "Lưu nháp"}</Button>

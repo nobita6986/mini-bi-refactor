@@ -39,7 +39,8 @@ import {
 import { FilterToolbar } from "@/components/ui/filter-toolbar";
 import { PageHeader } from "@/components/ui/page-shell";
 import { useNotify } from "@/components/ui/notify-provider";
-import { formatHcmDateTime, shortRef } from "@/lib/direct-entry/submission-lifecycle";
+import { shortRef } from "@/lib/direct-entry/submission-lifecycle";
+import { formatVnDate, formatVnDateTime } from "@/lib/vn-date-format";
 import {
   BANK_ACCOUNT_SECTION_LABEL,
   DIRECT_EDIT_DOCUMENT_ACCEPT,
@@ -1216,8 +1217,8 @@ export function WorkerOperations({
                         {(filters.firstWorkDateFrom ?? "") !== "" || (filters.firstWorkDateTo ?? "") !== "" ? (
                           <>
                             {" "}Ngày vào làm:{" "}
-                            {(filters.firstWorkDateFrom ?? "") !== "" ? filters.firstWorkDateFrom : "…"} →{" "}
-                            {(filters.firstWorkDateTo ?? "") !== "" ? filters.firstWorkDateTo : "…"}.
+                            {(filters.firstWorkDateFrom ?? "") !== "" ? formatVnDate(filters.firstWorkDateFrom) : "…"} →{" "}
+                            {(filters.firstWorkDateTo ?? "") !== "" ? formatVnDate(filters.firstWorkDateTo) : "…"}.
                           </>
                         ) : null}
                         {isCccdMainSearch
@@ -1475,11 +1476,7 @@ export function WorkerOperations({
                             <span className="inline-flex items-center rounded-md border border-border bg-surface px-2 py-0.5 font-mono text-xs font-semibold text-navy">
                               {profile.worker_code}
                             </span>
-                            {profile.episode_count === 0 ? (
-                              <StatusBadge tone="warning">{WORKER_NO_PROJECT_LABEL}</StatusBadge>
-                            ) : (
-                              <StatusBadge tone="neutral">{profile.episode_count} đợt làm việc</StatusBadge>
-                            )}
+                            <RootProfileStatusPills item={profile} />
                           </div>
                           <span className="font-mono text-xs text-muted">
                             CCCD: {profile.national_id_masked ?? "—"}
@@ -1792,7 +1789,7 @@ export function WorkerOperations({
                 <div>
                   <Dialog.Title className="text-xl font-semibold text-navy">Cho nghỉ {quickOffboardingIds.size} NLĐ</Dialog.Title>
                   <Dialog.Description className="mt-1 text-sm text-muted">
-                    Trạng thái có hiệu lực từ hôm nay ({today}). Nếu một hồ sơ cập nhật lỗi, hệ thống dừng
+                    Trạng thái có hiệu lực từ hôm nay ({formatVnDate(today)}). Nếu một hồ sơ cập nhật lỗi, hệ thống dừng
                     tại hồ sơ đó và báo số hồ sơ đã xử lý.
                   </Dialog.Description>
                 </div>
@@ -1870,7 +1867,7 @@ function SubmissionTable({ submissions }: { submissions: readonly SubmissionRead
           {submissions.map((item) => {
             const badge = submissionStateBadgeProps(item.state);
             const refCode = shortRef(item.submission_id);
-            const formattedUpdatedAt = formatHcmDateTime(item.updated_at);
+            const formattedUpdatedAt = formatVnDateTime(item.updated_at);
             return (
               <tr key={item.submission_id} className={DATA_TABLE_ROW_CLASS}>
                 <td className={DATA_TABLE_TD_CLASS} data-card-header="true">
@@ -2011,7 +2008,7 @@ function WorkerTable({
                   {row.project_display}
                 </td>
                 <td className={DATA_TABLE_TD_CLASS + " font-mono text-xs tabular-nums whitespace-nowrap text-muted"} data-label="Ngày đầu tiên">
-                  {row.first_work_date}
+                  {formatVnDate(row.first_work_date)}
                 </td>
                 <td className={DATA_TABLE_TD_CLASS + " whitespace-nowrap font-medium"} data-label="Người tuyển">
                   <div>{row.recruiter_display}</div>
@@ -2778,7 +2775,7 @@ function ProposeDrawer({
                       ["Họ và tên", row.display_name],
                       ["Mã người lao động", row.employee_code],
                       ["Dự án", row.project_display],
-                      ["Ngày bắt đầu làm việc", row.first_work_date],
+                      ["Ngày bắt đầu làm việc", formatVnDate(row.first_work_date)],
                       ["Người tuyển / Vendor", row.recruiter_display],
                       ["Nguồn tuyển", (baseline?.collaboratorId ?? row.collaborator_id)
                         ? "CTV"
@@ -3854,20 +3851,48 @@ export function buildWorkerDirectoryUrlSearch(input: {
   return params.toString();
 }
 
-export function buildRootProfileSearchPayload(rawInput: string): Record<string, unknown> {
+const ROOT_PROFILE_PAGE_SIZE = 25;
+
+export function buildRootProfileSearchPayload(
+  rawInput: string,
+  options?: {
+    onlyUnattached?: boolean;
+    pageSize?: number;
+    offset?: number;
+  },
+): Record<string, unknown> {
+  const pageSize =
+    typeof options?.pageSize === "number" &&
+    Number.isSafeInteger(options.pageSize) &&
+    options.pageSize > 0
+      ? options.pageSize
+      : ROOT_PROFILE_PAGE_SIZE;
+  const offset =
+    typeof options?.offset === "number" &&
+    Number.isSafeInteger(options.offset) &&
+    options.offset >= 0
+      ? options.offset
+      : 0;
+  const base: Record<string, unknown> = {
+    page_size: pageSize,
+    offset,
+    ...(typeof options?.onlyUnattached === "boolean"
+      ? { only_unattached: options.onlyUnattached }
+      : {}),
+  };
   const trimmed = rawInput.trim();
   if (trimmed === "") {
-    return { page_size: 25, offset: 0 };
+    return base;
   }
   const compactDigits = trimmed.replace(/[\s.-]+/g, "");
   if (/^[0-9]{12}$/.test(compactDigits) && compactDigits !== "000000000000") {
     const key = "national" + "_id";
-    return { [key]: compactDigits, page_size: 25, offset: 0 };
+    return { [key]: compactDigits, ...base };
   }
   if (/^(?:NLD-[0-9]{1,}|hrp-[0-9a-z-]{1,})$/i.test(trimmed)) {
-    return { code: trimmed, page_size: 25, offset: 0 };
+    return { code: trimmed, ...base };
   }
-  return { query: trimmed, page_size: 25, offset: 0 };
+  return { query: trimmed, ...base };
 }
 
 type RootProfileSearchResultItem = {
@@ -3877,10 +3902,23 @@ type RootProfileSearchResultItem = {
   national_id: string | null;
   national_id_masked: string | null;
   episode_count: number;
+  active_episode_count?: number;
+  off_episode_count?: number;
   matched_via: string;
 };
 
-function parseRootProfileSearchItems(payload: unknown): RootProfileSearchResultItem[] | null {
+type RootProfileSearchPage = {
+  items: RootProfileSearchResultItem[];
+  total: number;
+  page_size: number;
+  offset: number;
+};
+
+function isNonNegativeInt(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
+export function parseRootProfileSearchResponse(payload: unknown): RootProfileSearchPage | null {
   if (typeof payload !== "object" || payload === null || Array.isArray(payload)) return null;
   const record = payload as Record<string, unknown>;
   if (record.ok !== true || !Array.isArray(record.items)) return null;
@@ -3903,10 +3941,63 @@ function parseRootProfileSearchItems(payload: unknown): RootProfileSearchResultI
       national_id: typeof row.national_id === "string" ? row.national_id : null,
       national_id_masked: typeof row.national_id_masked === "string" ? row.national_id_masked : null,
       episode_count: row.episode_count,
+      ...(isNonNegativeInt(row.active_episode_count)
+        ? { active_episode_count: row.active_episode_count }
+        : {}),
+      ...(isNonNegativeInt(row.off_episode_count)
+        ? { off_episode_count: row.off_episode_count }
+        : {}),
       matched_via: typeof row.matched_via === "string" ? row.matched_via : "LIST",
     });
   }
-  return out;
+  const total = isNonNegativeInt(record.total) ? record.total : out.length;
+  const pageSize =
+    isNonNegativeInt(record.page_size) && record.page_size > 0
+      ? record.page_size
+      : ROOT_PROFILE_PAGE_SIZE;
+  const offset = isNonNegativeInt(record.offset) ? record.offset : 0;
+  return { items: out, total, page_size: pageSize, offset };
+}
+
+function parseRootProfileSearchItems(payload: unknown): RootProfileSearchResultItem[] | null {
+  return parseRootProfileSearchResponse(payload)?.items ?? null;
+}
+
+function RootProfileStatusPills({
+  item,
+}: {
+  item: Pick<
+    RootProfileSearchResultItem,
+    "episode_count" | "active_episode_count" | "off_episode_count"
+  >;
+}) {
+  if (item.episode_count === 0) {
+    return <StatusBadge tone="warning">{WORKER_NO_PROJECT_LABEL}</StatusBadge>;
+  }
+  const hasBreakdown =
+    typeof item.active_episode_count === "number" ||
+    typeof item.off_episode_count === "number";
+  if (hasBreakdown) {
+    const activeCount = item.active_episode_count ?? 0;
+    const offCount = item.off_episode_count ?? 0;
+    if (activeCount > 0 || offCount > 0) {
+      return (
+        <>
+          {activeCount > 0 ? (
+            <StatusBadge tone="success" dot>
+              Đang làm ({activeCount})
+            </StatusBadge>
+          ) : null}
+          {offCount > 0 ? (
+            <StatusBadge tone="neutral">
+              Đã nghỉ ({offCount})
+            </StatusBadge>
+          ) : null}
+        </>
+      );
+    }
+  }
+  return <StatusBadge tone="neutral">{item.episode_count} đợt làm việc</StatusBadge>;
 }
 
 function makeStableKey(): string {
@@ -4098,7 +4189,7 @@ function DirectOffboardDialog({
                     }}
                   />
                   <span className="text-xs text-muted">
-                    Mặc định hôm nay ({today}); không cho phép chọn ngày trong tương lai.
+                    Mặc định hôm nay ({formatVnDate(today)}); không cho phép chọn ngày trong tương lai.
                   </span>
                 </div>
 
@@ -4362,20 +4453,34 @@ function RootProfileSearchPanel({
   const inputId = useId();
   const [queryText, setQueryText] = useState("");
   const [onlyUnassigned, setOnlyUnassigned] = useState(false);
+  const [activeSearch, setActiveSearch] = useState({ queryText: "", onlyUnassigned: false });
   const [state, setState] = useState<"idle" | "loading" | "ready" | "error">("idle");
   const [errorText, setErrorText] = useState("");
   const [items, setItems] = useState<RootProfileSearchResultItem[]>([]);
+  const [total, setTotal] = useState(0);
+  const [offset, setOffset] = useState(0);
+  const [pageSize, setPageSize] = useState(ROOT_PROFILE_PAGE_SIZE);
   const controllerRef = useRef<AbortController | null>(null);
 
   useEffect(() => () => controllerRef.current?.abort(), []);
 
-  async function runSearch(nextQueryText: string): Promise<void> {
+  async function runSearch(
+    nextQueryText: string,
+    nextOnlyUnassigned: boolean,
+    nextOffset = 0,
+  ): Promise<void> {
     controllerRef.current?.abort();
     const controller = new AbortController();
     controllerRef.current = controller;
-    const requestPayload = buildRootProfileSearchPayload(nextQueryText);
+    const safeOffset = Math.max(0, nextOffset);
+    const requestPayload = buildRootProfileSearchPayload(nextQueryText, {
+      onlyUnattached: nextOnlyUnassigned,
+      pageSize: ROOT_PROFILE_PAGE_SIZE,
+      offset: safeOffset,
+    });
     const requestJson = JSON.stringify(requestPayload);
 
+    setActiveSearch({ queryText: nextQueryText, onlyUnassigned: nextOnlyUnassigned });
     setState("loading");
     setErrorText("");
     try {
@@ -4396,16 +4501,23 @@ function RootProfileSearchPanel({
         setState("error");
         setErrorText("Tài khoản hiện tại không có quyền tra cứu hồ sơ gốc NLĐ.");
         setItems([]);
+        setTotal(0);
+        setOffset(0);
         return;
       }
-      const parsed = response.status === 200 ? parseRootProfileSearchItems(body) : null;
+      const parsed = response.status === 200 ? parseRootProfileSearchResponse(body) : null;
       if (parsed === null) {
         setState("error");
         setErrorText("Không tải được kết quả tra cứu hồ sơ gốc. Vui lòng thử lại.");
         setItems([]);
+        setTotal(0);
+        setOffset(0);
         return;
       }
-      setItems(parsed);
+      setItems(parsed.items);
+      setTotal(parsed.total);
+      setOffset(parsed.offset);
+      setPageSize(parsed.page_size);
       setState("ready");
     } catch {
       if (controller.signal.aborted) return;
@@ -4414,9 +4526,10 @@ function RootProfileSearchPanel({
     }
   }
 
-  const displayedItems = onlyUnassigned
-    ? items.filter((item) => item.episode_count === 0)
-    : items;
+  const rangeStart = items.length > 0 ? offset + 1 : 0;
+  const rangeEnd = offset + items.length;
+  const hasPrevPage = offset > 0;
+  const hasNextPage = rangeEnd < total;
 
   return (
     <section
@@ -4430,7 +4543,7 @@ function RootProfileSearchPanel({
             Hồ sơ gốc / Chưa vào dự án
           </h2>
           <p className="text-xs text-muted">
-            Tra cứu theo họ tên tiếng Việt, số CCCD 12 số, mã NLD-xxxxxxx hoặc mã đợt cũ (bao gồm hồ sơ chưa gắn dự án).
+            Tra cứu theo họ tên tiếng Việt, số CCCD 12 số, mã NLD-xxxxxxx hoặc mã đợt cũ (bao gồm Chưa vào dự án — hồ sơ đã có mã NLD-, chưa gắn đợt làm việc — và NLĐ đã nghỉ việc).
           </p>
         </div>
         <button
@@ -4441,7 +4554,7 @@ function RootProfileSearchPanel({
           onClick={() => {
             setQueryText("");
             setOnlyUnassigned(true);
-            void runSearch("");
+            void runSearch("", true, 0);
           }}
         >
           Xem hồ sơ chưa vào dự án
@@ -4452,7 +4565,7 @@ function RootProfileSearchPanel({
         className={styles.rootSearchForm}
         onSubmit={(event) => {
           event.preventDefault();
-          void runSearch(queryText);
+          void runSearch(queryText, onlyUnassigned, 0);
         }}
       >
         <label htmlFor={inputId} className="sr-only">
@@ -4471,11 +4584,18 @@ function RootProfileSearchPanel({
         <label className="inline-flex items-center gap-1.5 text-xs text-muted">
           <input
             type="checkbox"
+            data-testid="root-profile-only-unassigned"
             className="size-4 accent-primary"
             checked={onlyUnassigned}
-            onChange={(event) => setOnlyUnassigned(event.target.checked)}
+            onChange={(event) => {
+              const nextChecked = event.target.checked;
+              setOnlyUnassigned(nextChecked);
+              if (state === "ready" || state === "error") {
+                void runSearch(queryText, nextChecked, 0);
+              }
+            }}
           />
-          <span>Chỉ hiện chưa vào dự án</span>
+          <span>Chưa vào dự án (hồ sơ đã có mã NLD-, chưa gắn đợt làm việc)</span>
         </label>
         <button
           type="submit"
@@ -4493,60 +4613,98 @@ function RootProfileSearchPanel({
         </p>
       ) : null}
 
-      {state === "ready" && displayedItems.length === 0 ? (
+      {state === "ready" && items.length === 0 ? (
         <p role="status" className={infoClass}>
-          {onlyUnassigned
+          {activeSearch.onlyUnassigned
             ? "Không tìm thấy hồ sơ gốc nào đang ở trạng thái Chưa vào dự án."
             : "Không tìm thấy hồ sơ gốc phù hợp."}
         </p>
       ) : null}
 
-      {displayedItems.length > 0 ? (
-        <ul className={styles.rootSearchList} data-testid="root-profile-search-results">
-          {displayedItems.map((item) => {
-            const cccdText = item.national_id ?? item.national_id_masked ?? "—";
-            return (
-              <li
-                key={item.worker_id}
-                data-testid={`root-profile-item-${item.worker_code}`}
-                className={styles.rootSearchItem}
-              >
-                <div className={styles.rootSearchMeta}>
-                  <div className={styles.rootSearchBadges}>
-                    <strong className="text-sm text-navy">{item.display_name}</strong>
-                    <span className="inline-flex items-center rounded-md border border-border bg-surface px-2 py-0.5 font-mono text-xs font-semibold text-navy">
-                      {item.worker_code}
-                    </span>
-                    {item.episode_count === 0 ? (
-                      <StatusBadge tone="warning">{WORKER_NO_PROJECT_LABEL}</StatusBadge>
-                    ) : (
-                      <StatusBadge tone="neutral">{item.episode_count} đợt làm việc</StatusBadge>
-                    )}
+      {items.length > 0 ? (
+        <>
+          <ul className={styles.rootSearchList} data-testid="root-profile-search-results">
+            {items.map((item) => {
+              const cccdText = item.national_id ?? item.national_id_masked ?? "—";
+              return (
+                <li
+                  key={item.worker_id}
+                  data-testid={`root-profile-item-${item.worker_code}`}
+                  className={styles.rootSearchItem}
+                >
+                  <div className={styles.rootSearchMeta}>
+                    <div className={styles.rootSearchBadges}>
+                      <strong className="text-sm text-navy">{item.display_name}</strong>
+                      <span className="inline-flex items-center rounded-md border border-border bg-surface px-2 py-0.5 font-mono text-xs font-semibold text-navy">
+                        {item.worker_code}
+                      </span>
+                      <RootProfileStatusPills item={item} />
+                    </div>
+                    <span className="font-mono text-xs text-muted">CCCD: {cccdText}</span>
                   </div>
-                  <span className="font-mono text-xs text-muted">CCCD: {cccdText}</span>
-                </div>
-                <div className="flex flex-wrap items-center gap-2">
-                  {canFilterDirectory && item.episode_count > 0 ? (
-                    <button
-                      type="button"
-                      className={buttonClass}
-                      onClick={() => onFilterByWorkerId(item.worker_id)}
+                  <div className="flex flex-wrap items-center gap-2">
+                    {canFilterDirectory && item.episode_count > 0 ? (
+                      <button
+                        type="button"
+                        className={buttonClass}
+                        onClick={() => onFilterByWorkerId(item.worker_id)}
+                      >
+                        Xem đợt làm việc
+                      </button>
+                    ) : null}
+                    <Link
+                      href={`/direct-entry?worker_id=${encodeURIComponent(item.worker_id)}`}
+                      data-testid={`root-profile-attach-${item.worker_code}`}
+                      className={primaryClass}
                     >
-                      Xem đợt làm việc
-                    </button>
-                  ) : null}
-                  <Link
-                    href={`/direct-entry?worker_id=${encodeURIComponent(item.worker_id)}`}
-                    data-testid={`root-profile-attach-${item.worker_code}`}
-                    className={primaryClass}
-                  >
-                    Thêm vào dự án
-                  </Link>
-                </div>
-              </li>
-            );
-          })}
-        </ul>
+                      Thêm vào dự án
+                    </Link>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+          <div
+            data-testid="root-profile-pagination"
+            className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3 text-xs text-muted"
+          >
+            <span data-testid="root-profile-pagination-summary" role="status">
+              Đang hiển thị {rangeStart}–{rangeEnd} / {total}
+            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                data-testid="root-profile-page-prev"
+                className={buttonClass}
+                disabled={state === "loading" || !hasPrevPage}
+                onClick={() =>
+                  void runSearch(
+                    activeSearch.queryText,
+                    activeSearch.onlyUnassigned,
+                    Math.max(0, offset - pageSize),
+                  )
+                }
+              >
+                Trang trước
+              </button>
+              <button
+                type="button"
+                data-testid="root-profile-page-next"
+                className={buttonClass}
+                disabled={state === "loading" || !hasNextPage}
+                onClick={() =>
+                  void runSearch(
+                    activeSearch.queryText,
+                    activeSearch.onlyUnassigned,
+                    offset + pageSize,
+                  )
+                }
+              >
+                Trang sau
+              </button>
+            </div>
+          </div>
+        </>
       ) : null}
     </section>
   );

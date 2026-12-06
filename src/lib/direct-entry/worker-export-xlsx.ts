@@ -10,6 +10,7 @@
  * dung numFmt "@" de giu nguyen chuoi nguon.
  */
 import { genderUiLabel } from "./display-labels.ts";
+import { formatVnDateOrEmpty } from "../vn-date-format.ts";
 import type { WorkerExportRow } from "./worker-export-contract.ts";
 import { WORKER_EXPORT_COLUMNS } from "./worker-export-contract.ts";
 
@@ -18,9 +19,17 @@ export const WORKER_EXPORT_XLSX_CONTENT_TYPE =
 
 export const WORKER_EXPORT_XLSX_LIMIT = 10000;
 
+const DATE_EXPORT_KEYS = new Set<string>([
+  "date_of_birth",
+  "national_id_issued_at",
+  "first_work_date",
+  "leave_date",
+]);
+
 function cellText(row: WorkerExportRow, key: (typeof WORKER_EXPORT_COLUMNS)[number]["key"]): string {
   const value = row[key];
   if (key === "gender") return genderUiLabel(value);
+  if (DATE_EXPORT_KEYS.has(key)) return formatVnDateOrEmpty(value);
   return value === null || value === undefined ? "" : String(value);
 }
 

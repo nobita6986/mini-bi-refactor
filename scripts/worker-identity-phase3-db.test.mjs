@@ -2385,8 +2385,8 @@ describe("Phase 3 Worker Identity Transfers, Notifications & Reporting (PG18, LC
     assert.ok(sC.reconciliation_hold_id);
 
     await markEntryOff({ actor: PM_A, entryId: sA.entry_id, leaveReason: "A đã nghỉ trước khi gán nguồn" });
-    // Even with B still ON (active_cross_project_on_count=1), CONFIRMED_TARGET directly is blocked,
-    // while assigning ALREADY-OFF source A confirms C immediately!
+    // UAT Hotfix: with B still ON (active_cross_project_on_count=1), BOTH CONFIRMED_TARGET AND
+    // picking ALREADY-OFF source A must fail closed with PT409 REVIEW_HOLD_SOURCE_STILL_ACTIVE!
     const listOffSrc = await serviceRpc("worker_identity_list_review_holds", [ADMIN.app, "OPEN", 50], ["uuid", "text", "integer"]);
     const holdOffSrc = listOffSrc.items.find((h) => h.hold_id === sC.reconciliation_hold_id);
     assert.equal(holdOffSrc.active_cross_project_on_count, 1);
@@ -2394,9 +2394,19 @@ describe("Phase 3 Worker Identity Transfers, Notifications & Reporting (PG18, LC
     assert.equal(holdOffSrc.source_entries.find((s) => s.entry_id === sA.entry_id)?.latest_status, "OFF");
     assert.equal(holdOffSrc.source_entries.find((s) => s.entry_id === sB.entry_id)?.latest_status, "ON");
 
+    await expectRpcError(
+      "worker_identity_assign_review_hold_source",
+      [ADMIN.app, sC.reconciliation_hold_id, sA.entry_id, "Cố chọn A đã OFF khi B vẫn ON"],
+      ["uuid", "uuid", "uuid", "text"],
+      "PT409",
+      /REVIEW_HOLD_SOURCE_STILL_ACTIVE/,
+    );
+
+    // Once B is also OFF (active_cross_project_on_count=0), assigning ALREADY-OFF source A confirms C immediately!
+    await markEntryOff({ actor: PM_B, entryId: sB.entry_id, leaveReason: "B cũng đã nghỉ trước khi gán nguồn" });
     const assignedOff = await serviceRpc(
       "worker_identity_assign_review_hold_source",
-      [ADMIN.app, sC.reconciliation_hold_id, sA.entry_id, "Nguồn A đã OFF"],
+      [ADMIN.app, sC.reconciliation_hold_id, sA.entry_id, "Cả A và B đã OFF"],
       ["uuid", "uuid", "uuid", "text"],
     );
     assert.equal(assignedOff.hold_status, "RESOLVED");
@@ -2908,5 +2918,500 @@ describe("Phase 3 Worker Identity Transfers, Notifications & Reporting (PG18, LC
       [cycA, PM_A.app, cycC],
     );
     assert.equal(notifA.cnt, 0, "0 notifications may be sent to PM_A when cycle assignment is rejected");
+  });
+
+  it("14. UAT Hotfix: paginated review holds (60+ OPEN), enriched legacy episode fields & accurate ON/OFF counts + ACL lock", async () => {
+    // 14a. Verify strict ACL on all new PR #87 UAT hotfix functions
+    for (const sig of [
+      "public.worker_identity_list_review_holds_paged(uuid, text, integer, integer)",
+      "public.worker_identity_reconcile_legacy_hold(uuid, uuid, uuid[], text, uuid, text, date, text, text, text, date, text, text)",
+      "public.worker_identity_search_profiles_v2(uuid, uuid, text, text, text, integer, integer, boolean, date)",
+    ]) {
+      const { rows: [fn] } = await setup.query(
+        `select p.prosecdef,
+                p.proconfig,
+                pg_catalog.has_function_privilege('public', p.oid, 'EXECUTE') as pub_exec,
+                pg_catalog.has_function_privilege('anon', p.oid, 'EXECUTE') as anon_exec,
+                pg_catalog.has_function_privilege('authenticated', p.oid, 'EXECUTE') as auth_exec,
+                pg_catalog.has_function_privilege('service_role', p.oid, 'EXECUTE') as svc_exec
+           from pg_catalog.pg_proc p
+          where p.oid = $1::pg_catalog.regprocedure`,
+        [sig],
+      );
+      assert.ok(fn, `RPC missing: ${sig}`);
+      assert.equal(fn.prosecdef, true, `${sig} must be SECURITY DEFINER`);
+      assert.ok(fn.proconfig?.includes("search_path=pg_catalog, public"), `${sig} must pin search_path`);
+      assert.equal(fn.pub_exec, false, `${sig}: 0 PUBLIC EXECUTE`);
+      assert.equal(fn.anon_exec, false, `${sig}: 0 anon EXECUTE`);
+      assert.equal(fn.auth_exec, false, `${sig}: 0 authenticated EXECUTE`);
+      assert.equal(fn.svc_exec, true, `${sig}: service_role EXECUTE required`);
+    }
+
+    const { rows: [foldFn] } = await setup.query(
+      `select p.provolatile,
+              p.proconfig,
+              pg_catalog.has_function_privilege('public', p.oid, 'EXECUTE') as pub_exec,
+              pg_catalog.has_function_privilege('anon', p.oid, 'EXECUTE') as anon_exec,
+              pg_catalog.has_function_privilege('authenticated', p.oid, 'EXECUTE') as auth_exec,
+              pg_catalog.has_function_privilege('service_role', p.oid, 'EXECUTE') as svc_exec
+         from pg_catalog.pg_proc p
+        where p.oid = 'public.worker_identity_fold_vietnamese(text)'::pg_catalog.regprocedure`,
+    );
+    assert.equal(foldFn.provolatile, "i");
+    assert.ok(foldFn.proconfig?.includes("search_path=pg_catalog"));
+    assert.equal(foldFn.pub_exec, false);
+    assert.equal(foldFn.anon_exec, false);
+    assert.equal(foldFn.auth_exec, false);
+    assert.equal(foldFn.svc_exec, true);
+
+    async function seedLegacyUnmappedEntry({
+      cccd,
+      projectId,
+      firstWorkDate,
+      displayName,
+      dob = "1994-03-10",
+      gender = "MALE",
+      phone = "0912000111",
+      address = "Hà Nội",
+      issuedAt = "2022-05-01",
+      issuedPlace = "Cục CSQLHC",
+      status = "ON",
+    }) {
+      const candId = nextUuid();
+      const subId = nextUuid();
+      const entryId = nextUuid();
+      const reasonId = nextUuid();
+      const empCode = `hrp-2025-${String(800000 + seq++).padStart(6, "0")}`;
+      await setup.query("begin");
+      try {
+        await setup.query("insert into public.direct_entry_candidates (candidate_id) values ($1::uuid)", [candId]);
+        await setup.query(
+          `insert into public.direct_entry_submissions (submission_id, created_by_user_id, state, submitted_at)
+           values ($1::uuid, $2::uuid, 'SUBMITTED', now())`,
+          [subId, ADMIN.app],
+        );
+        await setup.query(
+          `insert into public.direct_entries (
+             entry_id, submission_id, candidate_id, created_by_user_id,
+             project_id, first_work_date, employee_code, worker_details,
+             recruiter_id, team_id, provider_type, labor_type, version,
+             intake_confirmation_status, intake_confirmed_at
+           ) values (
+             $1::uuid, $2::uuid, $3::uuid, $4::uuid,
+             $5, $6::date, $7, $8::jsonb,
+             $9::uuid, $10::uuid, 'hrp', 'TEMPORARY', 1,
+             'CONFIRMED', now()
+           )`,
+          [
+            entryId,
+            subId,
+            candId,
+            ADMIN.app,
+            projectId,
+            firstWorkDate,
+            empCode,
+            JSON.stringify({
+              display_name: displayName,
+              national_id: { state: "provided", value: cccd },
+              date_of_birth: dob ? { state: "provided", value: dob } : { state: "omitted" },
+              gender: gender ? { state: "provided", value: gender } : { state: "omitted" },
+              phone: phone ? { state: "provided", value: phone } : { state: "omitted" },
+              address: address ? { state: "provided", value: address } : { state: "omitted" },
+              national_id_issued_at: issuedAt ? { state: "provided", value: issuedAt } : { state: "omitted" },
+              national_id_issued_place: issuedPlace ? { state: "provided", value: issuedPlace } : { state: "omitted" },
+            }),
+            REC_PM_A,
+            TEAM_MAIN,
+          ],
+        );
+        await setup.query("commit");
+      } catch (err) {
+        await setup.query("rollback").catch(() => {});
+        throw err;
+      }
+      await setup.query(
+        `insert into public.direct_entry_restricted_reasons (reason_id, actor_user_id, reason_text)
+         values ($1::uuid, $2::uuid, 'Seed legacy status')`,
+        [reasonId, ADMIN.app],
+      );
+      await setup.query(
+        `insert into public.direct_entry_employment_status_events (
+           entry_id, status, effective_date, version, actor_user_id, reason_id
+         ) values ($1::uuid, 'ON', $2::date, 1, $3::uuid, $4::uuid)`,
+        [entryId, firstWorkDate, ADMIN.app, reasonId],
+      );
+      if (status === "OFF") {
+        await setup.query(
+          `insert into public.direct_entry_employment_status_events (
+             entry_id, status, effective_date, version, actor_user_id, reason_id, leave_date, leave_reason_text
+           ) values ($1::uuid, 'OFF', $2::date, 2, $3::uuid, $4::uuid, $2::date, 'Nghỉ việc cũ')`,
+          [entryId, firstWorkDate, ADMIN.app, reasonId],
+        );
+      }
+      return { entryId, empCode };
+    }
+
+    // Seed 1 rich 3-episode legacy hold (1 ON + 2 OFF) + 59 extra OPEN legacy holds (>= 60 OPEN total)
+    const richCccd = nextCccd();
+    const ep1 = await seedLegacyUnmappedEntry({
+      cccd: richCccd,
+      projectId: PRJ_A,
+      firstWorkDate: PREV_MONTH_HIST_DATE,
+      displayName: "Nguyễn Văn Gốc",
+      dob: "1992-08-14",
+      gender: "MALE",
+      phone: "0911000222",
+      address: "Quận 1, TP.HCM",
+      issuedAt: "2021-06-15",
+      issuedPlace: "CA TP.HCM",
+      status: "OFF",
+    });
+    const ep2 = await seedLegacyUnmappedEntry({
+      cccd: richCccd,
+      projectId: PRJ_B,
+      firstWorkDate: YESTERDAY_VN,
+      displayName: "Nguyễn Văn Gốc (Đợt 2)",
+      dob: "1992-08-15",
+      gender: "MALE",
+      phone: "0911000333",
+      address: "Quận 3, TP.HCM",
+      issuedAt: "2021-06-15",
+      issuedPlace: "Cục CSQLHC",
+      status: "OFF",
+    });
+    const ep3 = await seedLegacyUnmappedEntry({
+      cccd: richCccd,
+      projectId: PRJ_C,
+      firstWorkDate: TODAY_VN,
+      displayName: "Nguyễn Văn Gốc (Đợt 3)",
+      dob: "1992-08-14",
+      gender: "MALE",
+      phone: "0911000444",
+      address: "Quận 7, TP.HCM",
+      issuedAt: "2021-06-15",
+      issuedPlace: "Cục CSQLHC",
+      status: "ON",
+    });
+
+    const extraHoldIds = [];
+    for (let i = 0; i < 59; i += 1) {
+      const c = nextCccd();
+      const { rows: [r] } = await setup.query(
+        `insert into public.worker_identity_review_holds (
+           national_id_normalized, hold_status, hold_reason, source_entry_ids, created_at
+         ) values ($1, 'OPEN', 'LEGACY_MISSING_DOB', '{}'::uuid[], now() - ($2 || ' seconds')::interval)
+         returning hold_id::text`,
+        [c, String(100 + i)],
+      );
+      extraHoldIds.push(r.hold_id);
+    }
+
+    const { rows: [richHold] } = await setup.query(
+      `insert into public.worker_identity_review_holds (
+         national_id_normalized, hold_status, hold_reason, source_entry_ids, created_at
+       ) values ($1, 'OPEN', 'LEGACY_IDENTITY_CONFLICT', array[$2::uuid, $3::uuid, $4::uuid], now() + interval '5 seconds')
+       returning hold_id::text`,
+      [richCccd, ep1.entryId, ep2.entryId, ep3.entryId],
+    );
+
+    const page1 = await serviceRpc(
+      "worker_identity_list_review_holds_paged",
+      [ADMIN.app, "OPEN", 50, 0],
+      ["uuid", "text", "integer", "integer"],
+    );
+    assert.equal(page1.ok, true);
+    assert.equal(page1.limit, 50);
+    assert.equal(page1.offset, 0);
+    assert.ok(page1.total_count >= 60, `Expected total_count >= 60, got ${page1.total_count}`);
+    assert.equal(page1.items.length, 50);
+
+    const page2 = await serviceRpc(
+      "worker_identity_list_review_holds_paged",
+      [ADMIN.app, "OPEN", 50, 50],
+      ["uuid", "text", "integer", "integer"],
+    );
+    assert.equal(page2.ok, true);
+    assert.equal(page2.total_count, page1.total_count);
+    assert.equal(page2.offset, 50);
+    assert.equal(page2.items.length, page1.total_count - 50);
+
+    const ids1 = new Set(page1.items.map((x) => x.hold_id));
+    for (const item of page2.items) {
+      assert.equal(ids1.has(item.hold_id), false, `Duplicate hold_id across pages: ${item.hold_id}`);
+    }
+
+    // Rich 3-episode legacy hold must be on page 1 with exact ON=1, OFF=2, UNCONFIRMED=0 & personal fields
+    const richItem = page1.items.find((x) => x.hold_id === richHold.hold_id);
+    assert.ok(richItem, "Rich legacy hold must appear on page 1");
+    assert.equal(richItem.active_source_on_count, 1, "Must report 1 active ON episode");
+    assert.equal(richItem.off_source_count, 2, "Must report 2 OFF episodes");
+    assert.equal(richItem.unconfirmed_source_count, 0);
+    assert.equal(richItem.source_entries.length, 3);
+    const src3 = richItem.source_entries.find((s) => s.entry_id === ep3.entryId);
+    assert.equal(src3.display_name, "Nguyễn Văn Gốc (Đợt 3)");
+    assert.equal(src3.date_of_birth, "1992-08-14");
+    assert.equal(src3.gender, "MALE");
+    assert.equal(src3.phone, "0911000444");
+    assert.equal(src3.address, "Quận 7, TP.HCM");
+    assert.equal(src3.national_id_issued_at, "2021-06-15");
+    assert.equal(src3.national_id_issued_place, "Cục CSQLHC");
+    assert.equal(src3.worker_id, null);
+    assert.equal(src3.latest_status, "ON");
+
+    // 14b. Bare MERGED on legacy hold is rejected with 22023 REVIEW_HOLD_LEGACY_MERGE_REQUIRED, while KEPT_PENDING keeps hold OPEN
+    await expectRpcError(
+      "worker_identity_resolve_review_hold",
+      [ADMIN.app, richHold.hold_id, "MERGED", "Bare merge attempt", false],
+      ["uuid", "uuid", "text", "text", "boolean"],
+      "22023",
+      /REVIEW_HOLD_LEGACY_MERGE_REQUIRED/,
+    );
+    const kept = await serviceRpc(
+      "worker_identity_resolve_review_hold",
+      [ADMIN.app, richHold.hold_id, "KEPT_PENDING", "Chờ xác minh thêm", false],
+      ["uuid", "uuid", "text", "text", "boolean"],
+    );
+    assert.equal(kept.hold_status, "OPEN");
+
+    // 14c. Atomic rollback on invalid input leaves hold OPEN & 0 worker_profiles created
+    await expectRpcError(
+      "worker_identity_reconcile_legacy_hold",
+      [
+        ADMIN.app, richHold.hold_id, [ep1.entryId, nextUuid()], "CREATE_NEW", null,
+        "Nguyễn Văn Gốc", "1992-08-14", "MALE", "0911000444", "Quận 7, TP.HCM", "2021-06-15", "Cục CSQLHC", "Invalid entry",
+      ],
+      ["uuid", "uuid", "uuid[]", "text", "uuid", "text", "date", "text", "text", "text", "date", "text", "text"],
+      "22023",
+      /REVIEW_HOLD_RESOLUTION_INVALID/,
+    );
+    const { rows: [noProfileYet] } = await setup.query(
+      "select count(*)::int as cnt from public.worker_profiles where national_id_normalized = $1",
+      [richCccd],
+    );
+    assert.equal(noProfileYet.cnt, 0);
+
+    // 14d. Real atomic legacy merge creates 1 NLD-, attaches all 3 episodes (preserving CONFIRMED), creates 3 hrp- aliases & revision v1
+    const merged = await serviceRpc(
+      "worker_identity_reconcile_legacy_hold",
+      [
+        ADMIN.app, richHold.hold_id, [ep1.entryId, ep2.entryId, ep3.entryId], "CREATE_NEW", null,
+        "Nguyễn Văn Gốc", "1992-08-14", "MALE", "0911000444", "Quận 7, TP.HCM", "2021-06-15", "Cục CSQLHC", "Đối chiếu CCCD gốc",
+      ],
+      ["uuid", "uuid", "uuid[]", "text", "uuid", "text", "date", "text", "text", "text", "date", "text", "text"],
+    );
+    assert.equal(merged.ok, true);
+    assert.equal(merged.hold_status, "RESOLVED");
+    assert.equal(merged.resolution, "RECONCILE_MERGE");
+    assert.equal(merged.created_profile, true);
+    assert.match(merged.worker_code, /^NLD-\d{7,}$/);
+    assert.equal(merged.attached_count, 3);
+    assert.equal(merged.aliases_created_count, 3);
+
+    for (const ep of [ep1, ep2, ep3]) {
+      const st = await readEntryState(ep.entryId);
+      assert.equal(st.worker_id, merged.worker_id, `${ep.empCode} must link to canonical worker_id`);
+      assert.equal(st.intake_confirmation_status, "CONFIRMED", "Historical legacy link must NOT retroactively flip CONFIRMED to PENDING");
+      const resolvedCode = await serviceRpc("worker_identity_resolve_code", [ep.empCode], ["text"]);
+      assert.equal(resolvedCode.found, true);
+      assert.equal(resolvedCode.worker_id, merged.worker_id);
+      assert.equal(resolvedCode.worker_code, merged.worker_code);
+    }
+
+    const { rows: revRows } = await setup.query(
+      `select version, source_flow, actor_user_id::text, reason_note
+         from public.worker_profile_revisions
+        where worker_id = $1::uuid`,
+      [merged.worker_id],
+    );
+    assert.equal(revRows.length, 1);
+    assert.equal(revRows[0].source_flow, "RECONCILE_MERGE");
+    assert.equal(revRows[0].actor_user_id, ADMIN.app);
+    assert.match(revRows[0].reason_note, /\[RECONCILE_MERGE\]/);
+
+    // Verify OPEN total_count dropped by exactly 1
+    const afterResolve = await serviceRpc(
+      "worker_identity_list_review_holds_paged",
+      [ADMIN.app, "OPEN", 50, 0],
+      ["uuid", "text", "integer", "integer"],
+    );
+    assert.equal(afterResolve.total_count, page1.total_count - 1, "total_count must decrement by 1 after resolving 1 hold");
+
+    // 14e. 2-connection concurrent merge race -> strictly 1 winner + 1 PT409 REVIEW_HOLD_ALREADY_RESOLVED + strictly 1 NLD-
+    const raceCccd = nextCccd();
+    const rEp1 = await seedLegacyUnmappedEntry({ cccd: raceCccd, projectId: PRJ_A, firstWorkDate: YESTERDAY_VN, displayName: "Phạm Thị Đua 1" });
+    const rEp2 = await seedLegacyUnmappedEntry({ cccd: raceCccd, projectId: PRJ_B, firstWorkDate: TODAY_VN, displayName: "Phạm Thị Đua 2" });
+    const { rows: [raceHold] } = await setup.query(
+      `insert into public.worker_identity_review_holds (
+         national_id_normalized, hold_status, hold_reason, source_entry_ids
+       ) values ($1, 'OPEN', 'LEGACY_IDENTITY_CONFLICT', array[$2::uuid, $3::uuid])
+       returning hold_id::text`,
+      [raceCccd, rEp1.entryId, rEp2.entryId],
+    );
+
+    const connA = await connect(port, "legacy_merge_race_a");
+    const connB = await connect(port, "legacy_merge_race_b");
+    clients.push(connA, connB);
+    const raceArgs = [
+      ADMIN.app, raceHold.hold_id, [rEp1.entryId, rEp2.entryId], "CREATE_NEW", null,
+      "Phạm Thị Đua", "1996-04-20", "FEMALE", "0988111222", "Đà Nẵng", "2022-01-10", "Cục CSQLHC", "Concurrent merge",
+    ];
+    const raceCasts = ["uuid", "uuid", "uuid[]", "text", "uuid", "text", "date", "text", "text", "text", "date", "text", "text"];
+    const [race1, race2] = await Promise.all([
+      tryServiceRpc("worker_identity_reconcile_legacy_hold", raceArgs, raceCasts, connA),
+      tryServiceRpc("worker_identity_reconcile_legacy_hold", raceArgs, raceCasts, connB),
+    ]);
+    const winners = [race1, race2].filter((r) => r.ok);
+    const losers = [race1, race2].filter((r) => !r.ok);
+    assert.equal(winners.length, 1, `Expected 1 winner, got ${JSON.stringify([race1, race2])}`);
+    assert.equal(losers.length, 1);
+    assert.equal(losers[0].code, "PT409");
+    assert.match(losers[0].message, /REVIEW_HOLD_ALREADY_RESOLVED/);
+    const { rows: [raceProfCnt] } = await setup.query(
+      "select count(*)::int as cnt from public.worker_profiles where national_id_normalized = $1 and merged_into_worker_id is null",
+      [raceCccd],
+    );
+    assert.equal(raceProfCnt.cnt, 1, "Concurrent legacy merge must produce strictly 1 canonical NLD- profile");
+
+    // Clean up extra synthetic empty holds so later tests aren't cluttered
+    await setup.query(
+      "update public.worker_identity_review_holds set hold_status = 'RESOLVED', resolved_at = now(), resolution_note = '[CLEANUP]' where hold_id = any($1::uuid[])",
+      [extraHoldIds],
+    );
+  });
+
+  it("15. UAT Hotfix: assign_review_hold_source blocks picking an OFF source while another cross-project ON source is still active", async () => {
+    const wp = await createWorkerProfile({ displayName: "Lê Văn Đa Nguồn" });
+    const srcA = await attachProject({ workerId: wp.workerId, projectId: PRJ_A, firstWorkDate: PREV_MONTH_HIST_DATE, recruiterId: REC_PM_A });
+    const srcB = await attachProject({ workerId: wp.workerId, projectId: PRJ_B, firstWorkDate: YESTERDAY_VN, recruiterId: REC_PM_B });
+    const tgtC = await attachProject({ workerId: wp.workerId, projectId: PRJ_C, firstWorkDate: TODAY_VN, recruiterId: REC_PM_C });
+    assert.equal(tgtC.intake_confirmation_status, "PENDING");
+    assert.ok(tgtC.reconciliation_hold_id, "OPEN AMBIGUOUS_MULTI_SOURCE_TRANSFER hold expected");
+    const holdId = tgtC.reconciliation_hold_id;
+
+    // Mark Source A OFF while Source B remains ON
+    await markEntryOff({ entryId: srcA.entry_id, leaveReason: "Kết thúc A", reason: "Mark A OFF while B still ON" });
+
+    // Trying to pick OFF Source A while Source B is still ON MUST fail closed with PT409 REVIEW_HOLD_SOURCE_STILL_ACTIVE
+    await expectRpcError(
+      "worker_identity_assign_review_hold_source",
+      [ADMIN.app, holdId, srcA.entry_id, "Cố chọn nguồn A đã nghỉ để lách B đang ON"],
+      ["uuid", "uuid", "uuid", "text"],
+      "PT409",
+      /REVIEW_HOLD_SOURCE_STILL_ACTIVE/,
+    );
+    const stCAfterReject = await readEntryState(tgtC.entry_id);
+    assert.equal(stCAfterReject.intake_confirmation_status, "PENDING", "Target C must remain PENDING");
+    assert.equal(stCAfterReject.transfer_source_entry_id, null);
+
+    // Once Source B is also marked OFF, picking OFF Source A succeeds and confirms C
+    await markEntryOff({ entryId: srcB.entry_id, leaveReason: "Kết thúc B", reason: "Mark B OFF too" });
+    const assigned = await serviceRpc(
+      "worker_identity_assign_review_hold_source",
+      [ADMIN.app, holdId, srcA.entry_id, "Cả A và B đều đã OFF"],
+      ["uuid", "uuid", "uuid", "text"],
+    );
+    assert.equal(assigned.ok, true);
+    assert.equal(assigned.hold_status, "RESOLVED");
+    assert.equal(assigned.target_entry_confirmed, true);
+    assert.equal(assigned.target_intake_confirmation_status, "CONFIRMED");
+  });
+
+  it("16. UAT Hotfix: Vietnamese accent-insensitive fuzzy search, exact CCCD/code, offboarded counts & pre-pagination only_unattached", async () => {
+    // Direct fold helper checks under LC_CTYPE='C'
+    for (const [input, expected] of [
+      ["Nguyễn Văn Ánh", "nguyen van anh"],
+      ["ĐẶNG THỊ PHƯỢNG", "dang thi phuong"],
+      ["  Lê   Đức   Thọ  ", "le duc tho"],
+      ["Trần Quốc Toản", "tran quoc toan"],
+    ]) {
+      const folded = await serviceRpc("worker_identity_fold_vietnamese", [input], ["text"]);
+      assert.equal(folded, expected, `worker_identity_fold_vietnamese(${JSON.stringify(input)})`);
+    }
+
+    // Create 1 unattached (0-episode) worker first with an older updated_at
+    const unattachedWp = await createWorkerProfile({ displayName: "Trần Quốc Toản Chưa Gắn" });
+    await setup.query(
+      "update public.worker_profiles set updated_at = now() - interval '30 days' where worker_id = $1::uuid",
+      [unattachedWp.workerId],
+    );
+
+    // Create accented offboarded worker (0 ON, 1 OFF) + accented active worker (1 ON, 0 OFF)
+    const offWp = await createWorkerProfile({ displayName: "Nguyễn Văn Ánh" });
+    const offEntry = await attachProject({
+      workerId: offWp.workerId,
+      projectId: PRJ_A,
+      firstWorkDate: PREV_MONTH_HIST_DATE,
+      recruiterId: REC_PM_A,
+    });
+    await markEntryOff({ entryId: offEntry.entry_id, leaveReason: "Nghỉ việc", reason: "Offboard search test" });
+
+    const activeWp = await createWorkerProfile({ displayName: "Đặng Thị Phượng" });
+    await attachProject({
+      workerId: activeWp.workerId,
+      projectId: PRJ_A,
+      firstWorkDate: TODAY_VN,
+      recruiterId: REC_PM_A,
+    });
+
+    // Create 30 MORE attached workers updated AFTER unattachedWp so unattachedWp is past page_size=25
+    for (let i = 0; i < 30; i += 1) {
+      const filler = await createWorkerProfile({ displayName: `Công Nhân Đã Gắn ${String(i + 1).padStart(2, "0")}` });
+      await attachProject({
+        workerId: filler.workerId,
+        projectId: PRJ_A,
+        firstWorkDate: TODAY_VN,
+        recruiterId: REC_PM_A,
+      });
+    }
+
+    // Accentless + mixed-case + extra-whitespace fuzzy token search -> Nguyễn Văn Ánh (OFF worker still returned!)
+    for (const q of ["nguyen van anh", "NGUYEN   ANH", "Nguyễn Ánh"]) {
+      const res = await serviceRpc(
+        "worker_identity_search_profiles_v2",
+        [ADMIN.auth, ADMIN.app, q, null, null, 20, 0, false, TODAY_VN],
+        ["uuid", "uuid", "text", "text", "text", "integer", "integer", "boolean", "date"],
+      );
+      const hit = res.items.find((x) => x.worker_id === offWp.workerId);
+      assert.ok(hit, `Query ${JSON.stringify(q)} must match Nguyễn Văn Ánh`);
+      assert.equal(hit.episode_count, 1);
+      assert.equal(hit.active_episode_count, 0);
+      assert.equal(hit.off_episode_count, 1);
+      assert.equal(hit.national_id, offWp.cccd, "Intake admin must receive unmasked national_id");
+    }
+
+    // đ/Đ folding -> Đặng Thị Phượng (1 ON, 0 OFF)
+    const dangRes = await serviceRpc(
+      "worker_identity_search_profiles_v2",
+      [ADMIN.auth, ADMIN.app, "dang phuong", null, null, 20, 0, false, TODAY_VN],
+      ["uuid", "uuid", "text", "text", "text", "integer", "integer", "boolean", "date"],
+    );
+    const dangHit = dangRes.items.find((x) => x.worker_id === activeWp.workerId);
+    assert.ok(dangHit, "Query 'dang phuong' must match Đặng Thị Phượng");
+    assert.equal(dangHit.episode_count, 1);
+    assert.equal(dangHit.active_episode_count, 1);
+    assert.equal(dangHit.off_episode_count, 0);
+
+    // Exact CCCD, NLD-, and hrp- queries all match accurately
+    for (const exactQ of [offWp.cccd, offWp.workerCode, offEntry.employee_code]) {
+      const res = await serviceRpc(
+        "worker_identity_search_profiles_v2",
+        [ADMIN.auth, ADMIN.app, exactQ, null, null, 20, 0, false, TODAY_VN],
+        ["uuid", "uuid", "text", "text", "text", "integer", "integer", "boolean", "date"],
+      );
+      assert.equal(res.total, 1, `Exact query ${exactQ} must match 1 worker`);
+      assert.equal(res.items[0].worker_id, offWp.workerId);
+    }
+
+    // Pre-pagination only_unattached=true MUST find unattachedWp on page 1 (page_size=25) despite 30+ newer attached workers
+    const unattachedRes = await serviceRpc(
+      "worker_identity_search_profiles_v2",
+      [ADMIN.auth, ADMIN.app, null, null, null, 25, 0, true, TODAY_VN],
+      ["uuid", "uuid", "text", "text", "text", "integer", "integer", "boolean", "date"],
+    );
+    assert.ok(unattachedRes.items.every((x) => x.episode_count === 0), "only_unattached must return strictly 0-episode profiles");
+    const foundUnattached = unattachedRes.items.find((x) => x.worker_id === unattachedWp.workerId);
+    assert.ok(foundUnattached, "0-episode worker positioned past 30 attached workers must appear on page 1 when only_unattached=true");
+    assert.equal(foundUnattached.active_episode_count, 0);
+    assert.equal(foundUnattached.off_episode_count, 0);
   });
 });

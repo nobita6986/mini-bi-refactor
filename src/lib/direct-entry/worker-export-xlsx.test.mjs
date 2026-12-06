@@ -118,14 +118,88 @@ test("all exported columns use Excel text format and leading zeros survive as st
   }
 });
 
-test("historical date text is exported literally", async () => {
-  const { sheet } = await reload(await buildWorkerExportXlsx([
-    row({ date_of_birth: "14/10/1990", national_id_issued_at: "19901014" }),
+test("historical date text is exported literally while ISO YYYY-MM-DD dates normalize to DD/MM/YYYY text", async () => {
+  const { excel, sheet } = await reload(await buildWorkerExportXlsx([
+    row({
+      date_of_birth: "14/10/1990",
+      national_id_issued_at: "19901014",
+      first_work_date: "2026-09-07",
+      leave_date: "2026-07-09",
+    }),
+    row({
+      date_of_birth: "2026-09-07",
+      national_id_issued_at: "2026-07-09",
+      first_work_date: "2026-07-09",
+      leave_date: "2026-09-07",
+    }),
   ]));
-  const dobIndex = WORKER_EXPORT_COLUMNS.findIndex((c) => c.key === "date_of_birth") + 1;
-  const idDateIndex = WORKER_EXPORT_COLUMNS.findIndex((c) => c.key === "national_id_issued_at") + 1;
-  assert.equal(sheet.getRow(2).getCell(dobIndex).value, "14/10/1990");
-  assert.equal(sheet.getRow(2).getCell(idDateIndex).value, "19901014");
+  const col = (key) => WORKER_EXPORT_COLUMNS.findIndex((c) => c.key === key) + 1;
+  // Row 2: legacy verbatim + ISO normalized
+  assert.equal(sheet.getRow(2).getCell(col("date_of_birth")).value, "14/10/1990");
+  assert.equal(sheet.getRow(2).getCell(col("national_id_issued_at")).value, "19901014");
+  assert.equal(sheet.getRow(2).getCell(col("first_work_date")).value, "07/09/2026");
+  assert.equal(sheet.getRow(2).getCell(col("leave_date")).value, "09/07/2026");
+  // Row 3: all 4 ISO date columns normalized cleanly without month/day swap
+  assert.equal(sheet.getRow(3).getCell(col("date_of_birth")).value, "07/09/2026");
+  assert.equal(sheet.getRow(3).getCell(col("national_id_issued_at")).value, "09/07/2026");
+  assert.equal(sheet.getRow(3).getCell(col("first_work_date")).value, "09/07/2026");
+  assert.equal(sheet.getRow(3).getCell(col("leave_date")).value, "07/09/2026");
+  for (const key of ["date_of_birth", "national_id_issued_at", "first_work_date", "leave_date"]) {
+    const cell = sheet.getRow(3).getCell(col(key));
+    assert.equal(cell.type, excel.ValueType.String, `${key} must remain literal string`);
+    assert.equal(cell.numFmt, "@", `${key} must keep text numFmt`);
+  }
+});
+
+test("multi-episode worker exports 1 row per episode sharing Mã NLĐ and unlinked row exports empty Mã NLĐ", async () => {
+  const { sheet } = await reload(await buildWorkerExportXlsx([
+    row({
+      worker_code: "NLD-0000010",
+      employee_code: "hrp-2026-300001",
+      project_display: "Dự án A",
+      employment_status: "ON",
+      first_work_date: "2026-09-07",
+      leave_date: null,
+    }),
+    row({
+      worker_code: "NLD-0000010",
+      employee_code: "hrp-2026-300002",
+      project_display: "Dự án B",
+      employment_status: "OFF",
+      first_work_date: "2026-07-09",
+      leave_date: "2026-08-15",
+      leave_reason: "Nghỉ việc",
+    }),
+    row({
+      worker_code: null,
+      employee_code: "hrp-2026-300003",
+      project_display: "Dự án C",
+      employment_status: "ON",
+      first_work_date: "2026-10-01",
+      leave_date: null,
+    }),
+  ]));
+  const col = (key) => WORKER_EXPORT_COLUMNS.findIndex((c) => c.key === key) + 1;
+  assert.equal(sheet.actualRowCount, 4); // header + 3 episodes
+
+  // Episode 1 (ON) & Episode 2 (OFF) share Mã NLĐ with separate Mã nhân viên, project & status
+  assert.equal(sheet.getRow(2).getCell(col("worker_code")).value, "NLD-0000010");
+  assert.equal(sheet.getRow(2).getCell(col("employee_code")).value, "hrp-2026-300001");
+  assert.equal(sheet.getRow(2).getCell(col("project_display")).value, "Dự án A");
+  assert.equal(sheet.getRow(2).getCell(col("employment_status")).value, "ON");
+  assert.equal(sheet.getRow(2).getCell(col("first_work_date")).value, "07/09/2026");
+
+  assert.equal(sheet.getRow(3).getCell(col("worker_code")).value, "NLD-0000010");
+  assert.equal(sheet.getRow(3).getCell(col("employee_code")).value, "hrp-2026-300002");
+  assert.equal(sheet.getRow(3).getCell(col("project_display")).value, "Dự án B");
+  assert.equal(sheet.getRow(3).getCell(col("employment_status")).value, "OFF");
+  assert.equal(sheet.getRow(3).getCell(col("first_work_date")).value, "09/07/2026");
+  assert.equal(sheet.getRow(3).getCell(col("leave_date")).value, "15/08/2026");
+
+  // Unlinked row keeps Mã nhân viên with empty Mã NLĐ
+  const unlinkedWorkerCode = sheet.getRow(4).getCell(col("worker_code")).value;
+  assert.ok(unlinkedWorkerCode === "" || unlinkedWorkerCode === null);
+  assert.equal(sheet.getRow(4).getCell(col("employee_code")).value, "hrp-2026-300003");
 });
 
 test("no cell is a formula/hyperlink/error; dangerous strings stay literal", async () => {

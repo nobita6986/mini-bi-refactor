@@ -89,7 +89,7 @@ test("W2S1 + Phase 5.3: dialog dùng projection server cho entry detail và work
   assert.match(dialog, /detail\.worker\.national_id/);
   assert.match(dialog, /detail\.worker\.date_of_birth/);
   assert.match(dialog, /Thời gian nhập liệu/);
-  assert.match(dialog, /formatHcmDateTime\(detail\.createdAt\)/);
+  assert.match(dialog, /formatVnDateTime\(detail\.createdAt\)/);
   assert.match(dialog, /Người nhập liệu/);
   assert.match(dialog, /detail\.createdBy\.displayName/);
 });
@@ -1135,4 +1135,41 @@ test("Phase 5.3: WorkerDetailDialog root profile patch helpers enforce read-only
   assert.match(dialog, /data-testid="worker-detail-privileged-edit-btn"/);
   assert.match(dialog, /data-testid="worker-detail-sticky-footer"/);
   assert.match(dialog, /env\(safe-area-inset-bottom\)/);
+});
+
+test("Part 3C: WorkerDetailDialog uses flex-column non-overlapping footer, StatusBadge for work status, and DD/MM/YYYY date formatting", () => {
+  const shellCss = readFileSync(
+    new URL("./direct-entry-shell.module.css", import.meta.url),
+    "utf8",
+  );
+  // Flex-column shell with dedicated scrollable body & compact right-aligned non-sticky footer
+  assert.match(
+    shellCss,
+    /\.documentsDialog\[data-testid="worker-detail-dialog"\]\s*\{[\s\S]*overflow:\s*hidden;[\s\S]*padding:\s*0;/,
+  );
+  assert.match(dialog, /<header className="shrink-0 border-b border-border bg-surface/);
+  assert.match(
+    dialog,
+    /data-testid="worker-detail-scroll-body"\s+className="min-h-0 flex-1 overflow-y-auto/,
+  );
+  assert.match(
+    dialog,
+    /<footer\s+data-testid="worker-detail-sticky-footer"\s+className="flex shrink-0 items-center justify-end gap-2 border-t border-border bg-surface/,
+  );
+  assert.doesNotMatch(dialog, /sticky bottom-0/);
+  assert.doesNotMatch(dialog, /styles\.drawerActions/);
+
+  // Work status badge tone mapping
+  assert.match(dialog, /import \{ StatusBadge, type BadgeTone \} from "@\/components\/ui\/badge"/);
+  assert.match(dialog, /<StatusBadge tone=\{workStatusTone\} dot>/);
+  assert.match(dialog, /if \(status === "OFF"\) return "neutral"/);
+  assert.match(dialog, /status === "UNCONFIRMED" \|\| \(status === "ON" && confirmationStatus === "PENDING"\)/);
+  assert.match(dialog, /if \(status === "ON"\) return "success"/);
+
+  // All displayed dates use formatVnDate / formatVnDateTime
+  assert.match(dialog, /formatVnDate\(detail\.worker\.date_of_birth, "Chưa khai báo"\)/);
+  assert.match(dialog, /formatVnDate\(detail\.worker\.national_id_issued_at, "Chưa khai báo"\)/);
+  assert.match(dialog, /formatVnDate\(row\.first_work_date\)/);
+  assert.match(dialog, /formatVnDate\(detail\.employment\.effective_date\)/);
+  assert.match(dialog, /formatVnDateTime\(detail\.createdAt\)/);
 });

@@ -447,9 +447,9 @@ test("W06: pending/last decision doc tu server data", () => {
     /chờ duyệt/i);
   assert.equal(lastDecisionLabel(row()), null);
   assert.match(lastDecisionLabel(row({ last_decision: { state: "APPROVED", decided_at: "2026-10-05T01:02:03.000000Z" } })),
-    /Đã duyệt ngày 2026-10-05/);
+    /Đã duyệt ngày 05\/10\/2026/);
   assert.match(lastDecisionLabel(row({ last_decision: { state: "REJECTED", decided_at: "2026-10-06T01:02:03.000000Z" } })),
-    /Đã từ chối ngày 2026-10-06/);
+    /Đã từ chối ngày 06\/10\/2026/);
 });
 
 test("W06: bank account copy dung nghiep vu, chi STK/ngan hang/chu tai khoan", () => {

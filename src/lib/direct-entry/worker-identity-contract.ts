@@ -40,6 +40,7 @@ const SEARCH_ALLOWED_KEYS = new Set([
   "code",
   "page_size",
   "offset",
+  "only_unattached",
 ]);
 
 const ATTACH_ALLOWED_KEYS = new Set([
@@ -276,6 +277,8 @@ export type WorkerSearchItem = {
   version: number;
   cccd_locked: boolean;
   episode_count: number;
+  active_episode_count?: number;
+  off_episode_count?: number;
   matched_via: "CCCD" | "CODE" | "NAME" | "LIST";
   matched_entry_id: string | null;
   created_at: string;
@@ -370,6 +373,7 @@ export type WorkerSearchRequest = {
   code: string | null;
   page_size: number;
   offset: number;
+  only_unattached?: boolean;
 };
 
 export type WorkerCreateProfileRequest = {
@@ -610,6 +614,14 @@ export function parseWorkerSearchRequest(body: unknown): ParseResult<WorkerSearc
     }
   }
 
+  let onlyUnattached: boolean | undefined;
+  if (body.only_unattached !== undefined) {
+    if (typeof body.only_unattached !== "boolean") {
+      return { ok: false, code: "WORKER_SEARCH_QUERY_INVALID" };
+    }
+    onlyUnattached = body.only_unattached;
+  }
+
   return {
     ok: true,
     value: {
@@ -618,6 +630,7 @@ export function parseWorkerSearchRequest(body: unknown): ParseResult<WorkerSearc
       code: code.value,
       page_size: pageSize,
       offset,
+      ...(onlyUnattached !== undefined ? { only_unattached: onlyUnattached } : {}),
     },
   };
 }
@@ -1347,6 +1360,8 @@ export function projectWorkerSearchResult(value: unknown): WorkerSearchResult | 
       !isPositiveSafeInt(raw.version) ||
       typeof raw.cccd_locked !== "boolean" ||
       !isNonNegativeSafeInt(raw.episode_count) ||
+      (raw.active_episode_count !== undefined && !isNonNegativeSafeInt(raw.active_episode_count)) ||
+      (raw.off_episode_count !== undefined && !isNonNegativeSafeInt(raw.off_episode_count)) ||
       (raw.matched_via !== "CCCD" &&
         raw.matched_via !== "CODE" &&
         raw.matched_via !== "NAME" &&
@@ -1373,6 +1388,10 @@ export function projectWorkerSearchResult(value: unknown): WorkerSearchResult | 
       version: raw.version,
       cccd_locked: raw.cccd_locked,
       episode_count: raw.episode_count,
+      ...(raw.active_episode_count !== undefined
+        ? { active_episode_count: raw.active_episode_count }
+        : {}),
+      ...(raw.off_episode_count !== undefined ? { off_episode_count: raw.off_episode_count } : {}),
       matched_via: raw.matched_via,
       matched_entry_id: raw.matched_entry_id,
       created_at: raw.created_at,

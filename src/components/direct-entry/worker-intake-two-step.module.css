@@ -83,9 +83,15 @@
 }
 
 .stepItemDone {
-  border-color: color-mix(in srgb, #15803d 35%, var(--border));
-  background: color-mix(in srgb, #15803d 10%, var(--surface));
-  color: #166534;
+  border-color: var(
+    --status-success-border,
+    color-mix(in srgb, var(--semantic-success, #047857) 38%, var(--border))
+  );
+  background: var(
+    --status-success-bg,
+    color-mix(in srgb, var(--semantic-success, #047857) 12%, var(--surface))
+  );
+  color: var(--status-success-text, var(--semantic-success, #047857));
 }
 
 .stepNumber {
@@ -166,9 +172,15 @@
 }
 
 .badgeSuccess {
-  border-color: color-mix(in srgb, #15803d 35%, var(--border));
-  background: color-mix(in srgb, #15803d 12%, var(--surface));
-  color: #166534;
+  border-color: var(
+    --status-success-border,
+    color-mix(in srgb, var(--semantic-success, #047857) 38%, var(--border))
+  );
+  background: var(
+    --status-success-bg,
+    color-mix(in srgb, var(--semantic-success, #047857) 12%, var(--surface))
+  );
+  color: var(--status-success-text, var(--semantic-success, #047857));
 }
 
 .badgeWarning {
@@ -371,9 +383,25 @@
 }
 
 .alertSuccess {
-  border-color: color-mix(in srgb, #15803d 40%, var(--border));
-  background: color-mix(in srgb, #15803d 10%, var(--surface));
-  color: #166534;
+  border-color: var(
+    --status-success-border,
+    color-mix(in srgb, var(--semantic-success, #047857) 40%, var(--border))
+  );
+  background: var(
+    --status-success-bg,
+    color-mix(in srgb, var(--semantic-success, #047857) 10%, var(--surface))
+  );
+  color: var(--status-success-text, var(--semantic-success, #047857));
+}
+
+@media (prefers-color-scheme: dark) {
+  .stepItemDone,
+  .badgeSuccess,
+  .alertSuccess {
+    border-color: var(--status-success-border, color-mix(in srgb, #34d399 42%, var(--border)));
+    background: var(--status-success-bg, color-mix(in srgb, #34d399 16%, var(--surface)));
+    color: var(--status-success-text, #6ee7b7);
+  }
 }
 
 .alertInfo {

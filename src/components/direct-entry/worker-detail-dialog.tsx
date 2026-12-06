@@ -39,7 +39,8 @@ import {
   intakeConfirmationStatusUiLabel,
   workerEpisodeWorkStatusLabel,
 } from "@/lib/direct-entry/display-labels";
-import { formatHcmDateTime } from "@/lib/direct-entry/submission-lifecycle";
+import { StatusBadge, type BadgeTone } from "@/components/ui/badge";
+import { formatVnDate, formatVnDateTime } from "@/lib/vn-date-format";
 import {
   bankAccountSummary,
   lastDecisionLabel,
@@ -268,6 +269,18 @@ function fieldValue(value: string | null): string {
   return value === null || value.trim() === "" ? "Chưa khai báo" : value;
 }
 
+function workerDetailStatusTone(
+  status: string,
+  confirmationStatus?: string | null,
+): BadgeTone {
+  if (status === "OFF") return "neutral";
+  if (status === "UNCONFIRMED" || (status === "ON" && confirmationStatus === "PENDING")) {
+    return "warning";
+  }
+  if (status === "ON") return "success";
+  return "neutral";
+}
+
 function latestByType(
   documents: readonly WorkerDetailDocument[],
   type: WorkerDetailDocumentType,
@@ -367,42 +380,49 @@ export function WorkerDetailDialog({
                 openerRef.current.focus();
               }
             }}>
-            <div className={styles.documentsDialogHeader}>
-              <Dialog.Title className={styles.drawerTitle}>
-                Chi tiết người lao động — {row.display_name}
-              </Dialog.Title>
-              <Dialog.Close asChild>
-                <button type="button" className={styles.secondaryButton}>Đóng</button>
-              </Dialog.Close>
-            </div>
-            <Dialog.Description id="worker-detail-description" className={styles.drawerDescription}>
-              {row.worker_code ? (
-                <>
-                  Mã NLĐ: <strong data-testid="worker-detail-worker-code">{row.worker_code}</strong>
-                  {" · "}Mã đợt cũ: <strong>{row.employee_code}</strong>
-                </>
-              ) : (
-                <>
-                  Mã người lao động: <strong>{row.employee_code}</strong>
-                </>
-              )}
-            </Dialog.Description>
-            <WorkerDetailBody
-              key={row.entry_id}
-              row={row}
-              workerPortalEnabled={workerPortalEnabled}
-              onAccountProvisioned={onAccountProvisioned}
-              onProfileUpdated={onProfileUpdated}
-              onSelfWithdrawEligible={onSelfWithdrawEligible}
-            />
+            <header className="shrink-0 border-b border-border bg-surface px-5 pt-4 pb-3 sm:px-6 sm:pt-5">
+              <div className="flex items-start justify-between gap-3">
+                <Dialog.Title className={styles.drawerTitle}>
+                  Chi tiết người lao động — {row.display_name}
+                </Dialog.Title>
+                <Dialog.Close asChild>
+                  <button type="button" className={styles.secondaryButton}>Đóng</button>
+                </Dialog.Close>
+              </div>
+              <Dialog.Description id="worker-detail-description" className={`${styles.drawerDescription} mt-1 mb-0`}>
+                {row.worker_code ? (
+                  <>
+                    Mã NLĐ: <strong data-testid="worker-detail-worker-code">{row.worker_code}</strong>
+                    {" · "}Mã đợt cũ: <strong>{row.employee_code}</strong>
+                  </>
+                ) : (
+                  <>
+                    Mã người lao động: <strong>{row.employee_code}</strong>
+                  </>
+                )}
+              </Dialog.Description>
+            </header>
             <div
+              data-testid="worker-detail-scroll-body"
+              className="min-h-0 flex-1 overflow-y-auto px-5 py-4 pb-6 sm:px-6"
+            >
+              <WorkerDetailBody
+                key={row.entry_id}
+                row={row}
+                workerPortalEnabled={workerPortalEnabled}
+                onAccountProvisioned={onAccountProvisioned}
+                onProfileUpdated={onProfileUpdated}
+                onSelfWithdrawEligible={onSelfWithdrawEligible}
+              />
+            </div>
+            <footer
               data-testid="worker-detail-sticky-footer"
-              className={`${styles.drawerActions} sticky bottom-0 z-10 border-t border-border bg-surface pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]`}
+              className="flex shrink-0 items-center justify-end gap-2 border-t border-border bg-surface px-5 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-6"
             >
               <Dialog.Close asChild>
                 <button type="button" className={styles.secondaryButton}>Đóng</button>
               </Dialog.Close>
-            </div>
+            </footer>
           </Dialog.Content>
         ) : null}
       </Dialog.Portal>
@@ -602,6 +622,10 @@ function WorkerDetailBody({
     detail.intakeConfirmationStatus ?? row.intake_confirmation_status,
   );
   const workStatusDisplay = workerEpisodeWorkStatusLabel(
+    detail.employment.status,
+    detail.intakeConfirmationStatus ?? row.intake_confirmation_status,
+  );
+  const workStatusTone = workerDetailStatusTone(
     detail.employment.status,
     detail.intakeConfirmationStatus ?? row.intake_confirmation_status,
   );
@@ -876,11 +900,11 @@ function WorkerDetailBody({
               <dt>Giới tính</dt>
               <dd>{genderUiLabel(detail.worker.gender) || "Chưa khai báo"}</dd>
               <dt>Ngày sinh</dt>
-              <dd>{fieldValue(detail.worker.date_of_birth)}</dd>
+              <dd>{formatVnDate(detail.worker.date_of_birth, "Chưa khai báo")}</dd>
               <dt>CCCD</dt>
               <dd>{fieldValue(displayCccd)}</dd>
               <dt>Ngày cấp</dt>
-              <dd>{fieldValue(detail.worker.national_id_issued_at)}</dd>
+              <dd>{formatVnDate(detail.worker.national_id_issued_at, "Chưa khai báo")}</dd>
               <dt>Nơi cấp</dt>
               <dd>{fieldValue(detail.worker.national_id_issued_place)}</dd>
               <dt>Địa chỉ</dt>
@@ -908,7 +932,7 @@ function WorkerDetailBody({
             <dt>Dự án</dt>
             <dd>{row.project_display}</dd>
             <dt>Ngày bắt đầu làm việc</dt>
-            <dd>{row.first_work_date}</dd>
+            <dd>{formatVnDate(row.first_work_date)}</dd>
             <dt>Loại hình lao động</dt>
             <dd>{row.labor_type_display}</dd>
             <dt>Người tuyển / nhà cung cấp</dt>
@@ -924,8 +948,13 @@ function WorkerDetailBody({
               </>
             )}
             <dt>Trạng thái làm việc</dt>
-            <dd data-testid="worker-detail-work-status">
-              {workStatusDisplay + " (hiệu lực " + detail.employment.effective_date + ")"}
+            <dd data-testid="worker-detail-work-status" className="flex flex-wrap items-center gap-1.5">
+              <StatusBadge tone={workStatusTone} dot>
+                {workStatusDisplay}
+              </StatusBadge>
+              <span className="text-xs text-muted">
+                (hiệu lực {formatVnDate(detail.employment.effective_date)})
+              </span>
             </dd>
             {confirmationLabel ? (
               <>
@@ -934,7 +963,7 @@ function WorkerDetailBody({
               </>
             ) : null}
             <dt>Thời gian nhập liệu</dt>
-            <dd>{formatHcmDateTime(detail.createdAt)}</dd>
+            <dd>{formatVnDateTime(detail.createdAt)}</dd>
             <dt>Người nhập liệu</dt>
             <dd>{detail.createdBy.displayName ?? detail.createdBy.loginId ?? "Không xác định"}
               {detail.createdBy.displayName && detail.createdBy.loginId &&

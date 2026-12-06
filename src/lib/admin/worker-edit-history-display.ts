@@ -13,6 +13,7 @@ import { workerDocumentStatusLabel } from "../direct-entry/worker-detail-project
 import { WORKER_PROVIDER_TYPE_LABELS } from "../direct-entry/worker-operations-model.ts";
 import { activeLaborTypeLabel } from "../direct-entry/labor-type-catalog-ui.ts";
 import type { DraftCatalogLaborType } from "../direct-entry/write-repository.ts";
+import { formatVnDate, formatVnDateTime } from "../vn-date-format.ts";
 
 const OPTIONAL_STATE_LABELS: Readonly<Record<string, string>> = Object.freeze({
   omitted: "Chưa cung cấp",
@@ -407,9 +408,23 @@ export function formatSnapshotFieldValue(
     case "scan_status":
     case "validation_status":
       return formatDocumentStatusLabel(value);
-    case "voided_at":
+    case "first_work_date":
+    case "date_of_birth":
+    case "national_id_issued_at":
+    case "effective_date":
+    case "leave_date":
       if (typeof value === "string" && value.trim() !== "") {
-        return options?.formatDateTime ? options.formatDateTime(value) : value;
+        return formatVnDate(value);
+      }
+      return formatPlainValue(value);
+    case "voided_at":
+    case "deleted_at":
+    case "created_at":
+    case "updated_at":
+    case "intake_confirmed_at":
+    case "resolved_at":
+      if (typeof value === "string" && value.trim() !== "") {
+        return options?.formatDateTime ? options.formatDateTime(value) : formatVnDateTime(value);
       }
       return formatPlainValue(value);
     default:

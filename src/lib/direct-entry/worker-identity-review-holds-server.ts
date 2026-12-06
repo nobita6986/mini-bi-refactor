@@ -1,6 +1,7 @@
 import "server-only";
 
 import { checkSameOriginRequest } from "../ai/gateway/http-guards.mjs";
+import { isRealCalendarDate } from "../analytics/identity/identity-shared.mjs";
 import type { DirectEntrySessionResult } from "../auth/direct-entry-session-core.ts";
 import { validateClientBusinessPayload } from "../auth/direct-entry-v2.ts";
 import { failJson, isUuid, noStoreJson } from "../http/direct-entry-api-guard.ts";
@@ -27,6 +28,7 @@ export type WorkerReviewHoldStatusFilter = (typeof WORKER_REVIEW_HOLD_STATUS_FIL
 
 export const WORKER_REVIEW_HOLD_RESOLUTIONS = [
   "ASSIGN_SOURCE",
+  "RECONCILE_MERGE",
   "RESOLVED",
   "CONFIRMED_TARGET",
   "KEPT_PENDING",
@@ -34,6 +36,9 @@ export const WORKER_REVIEW_HOLD_RESOLUTIONS = [
   "DISMISSED",
 ] as const;
 export type WorkerReviewHoldResolution = (typeof WORKER_REVIEW_HOLD_RESOLUTIONS)[number];
+
+export const WORKER_REVIEW_HOLD_PROFILE_MODES = ["CREATE_NEW", "USE_EXISTING"] as const;
+export type WorkerReviewHoldProfileMode = (typeof WORKER_REVIEW_HOLD_PROFILE_MODES)[number];
 
 export type WorkerReviewHoldSourceEntry = {
   entry_id: string;
@@ -44,6 +49,14 @@ export type WorkerReviewHoldSourceEntry = {
   latest_status: string | null;
   voided: boolean;
   would_create_cycle?: boolean;
+  display_name?: string | null;
+  date_of_birth?: string | null;
+  gender?: string | null;
+  phone?: string | null;
+  address?: string | null;
+  national_id_issued_at?: string | null;
+  national_id_issued_place?: string | null;
+  worker_id?: string | null;
 };
 
 export type WorkerReviewHoldItem = {
@@ -64,6 +77,9 @@ export type WorkerReviewHoldItem = {
   source_entry_ids: string[];
   source_entries: WorkerReviewHoldSourceEntry[];
   active_cross_project_on_count: number;
+  active_source_on_count?: number;
+  off_source_count?: number;
+  unconfirmed_source_count?: number;
   can_confirm_target_now: boolean;
   source_reconciliation_ids: string[];
   resolved_worker_id: string | null;
@@ -75,33 +91,68 @@ export type WorkerReviewHoldItem = {
   updated_at: string;
 };
 
-export type WorkerReviewHoldResolveResult = {
+export type WorkerReviewHoldReconcileMergeResult = {
   hold_id: string;
-  hold_status: "OPEN" | "RESOLVED";
+  hold_status: "RESOLVED";
   hold_reason: string;
-  resolution: WorkerReviewHoldResolution;
+  resolution: "RECONCILE_MERGE";
   resolution_note: string | null;
   resolved_by_user_id: string | null;
   resolved_at: string | null;
-  target_entry_id: string | null;
-  target_entry_confirmed: boolean;
-  target_intake_confirmation_status: WorkerIntakeConfirmationStatus | null;
-  target_intake_confirmed_at: string | null;
-  assigned_source_entry_id: string | null;
-  source_current_status: string | null;
-  notifications_enqueued_count?: number;
+  worker_id: string;
+  worker_code: string;
+  created_profile: boolean;
+  attached_entry_ids: string[];
+  attached_count: number;
+  aliases_created_count: number;
 };
+
+export type WorkerReviewHoldResolveResult =
+  | {
+      hold_id: string;
+      hold_status: "OPEN" | "RESOLVED";
+      hold_reason: string;
+      resolution: Exclude<WorkerReviewHoldResolution, "RECONCILE_MERGE">;
+      resolution_note: string | null;
+      resolved_by_user_id: string | null;
+      resolved_at: string | null;
+      target_entry_id: string | null;
+      target_entry_confirmed: boolean;
+      target_intake_confirmation_status: WorkerIntakeConfirmationStatus | null;
+      target_intake_confirmed_at: string | null;
+      assigned_source_entry_id: string | null;
+      source_current_status: string | null;
+      notifications_enqueued_count?: number;
+    }
+  | WorkerReviewHoldReconcileMergeResult;
 
 const MAX_JSON_BODY_BYTES = 16 * 1024;
 const DEFAULT_LIST_LIMIT = 50;
 const MAX_LIMIT = 100;
+const MAX_RECONCILE_ENTRY_IDS = 100;
 const LIMIT_TEXT_RE = /^[1-9][0-9]{0,2}$/;
+const OFFSET_TEXT_RE = /^(?:0|[1-9][0-9]{0,6})$/;
+const ISO_DATE_RE = /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/;
 const WORKER_CODE_RE = /^NLD-[0-9]{7,}$/;
 const RESOLVE_ALLOWED_KEYS = new Set([
   "resolution",
   "note",
   "confirm_target_entry",
   "source_entry_id",
+]);
+const RECONCILE_MERGE_ALLOWED_KEYS = new Set([
+  "resolution",
+  "entry_ids",
+  "profile_mode",
+  "existing_worker_id",
+  "display_name",
+  "date_of_birth",
+  "gender",
+  "phone",
+  "address",
+  "national_id_issued_at",
+  "national_id_issued_place",
+  "note",
 ]);
 const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/;
 const REVIEW_HOLD_SOURCE_CYCLE_MESSAGE =
@@ -121,6 +172,14 @@ function isNullableUuid(value: unknown): value is string | null {
 
 function isUuidArray(value: unknown): value is string[] {
   return Array.isArray(value) && value.every((item) => isUuid(item));
+}
+
+function isNonNegativeSafeInt(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
+function isPositiveSafeInt(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 1;
 }
 
 function isNullableConfirmationStatus(
@@ -236,7 +295,15 @@ function projectReviewHoldSourceEntries(raw: unknown): WorkerReviewHoldSourceEnt
       !isNullableString(item.first_work_date ?? null) ||
       !isNullableString(item.latest_status ?? null) ||
       typeof item.voided !== "boolean" ||
-      (item.would_create_cycle !== undefined && typeof item.would_create_cycle !== "boolean")
+      (item.would_create_cycle !== undefined && typeof item.would_create_cycle !== "boolean") ||
+      (item.display_name !== undefined && !isNullableString(item.display_name)) ||
+      (item.date_of_birth !== undefined && !isNullableString(item.date_of_birth)) ||
+      (item.gender !== undefined && !isNullableString(item.gender)) ||
+      (item.phone !== undefined && !isNullableString(item.phone)) ||
+      (item.address !== undefined && !isNullableString(item.address)) ||
+      (item.national_id_issued_at !== undefined && !isNullableString(item.national_id_issued_at)) ||
+      (item.national_id_issued_place !== undefined && !isNullableString(item.national_id_issued_place)) ||
+      (item.worker_id !== undefined && !isNullableUuid(item.worker_id))
     ) {
       return null;
     }
@@ -251,6 +318,18 @@ function projectReviewHoldSourceEntries(raw: unknown): WorkerReviewHoldSourceEnt
       ...(item.would_create_cycle !== undefined
         ? { would_create_cycle: item.would_create_cycle }
         : {}),
+      ...(item.display_name !== undefined ? { display_name: item.display_name } : {}),
+      ...(item.date_of_birth !== undefined ? { date_of_birth: item.date_of_birth } : {}),
+      ...(item.gender !== undefined ? { gender: item.gender } : {}),
+      ...(item.phone !== undefined ? { phone: item.phone } : {}),
+      ...(item.address !== undefined ? { address: item.address } : {}),
+      ...(item.national_id_issued_at !== undefined
+        ? { national_id_issued_at: item.national_id_issued_at }
+        : {}),
+      ...(item.national_id_issued_place !== undefined
+        ? { national_id_issued_place: item.national_id_issued_place }
+        : {}),
+      ...(item.worker_id !== undefined ? { worker_id: item.worker_id } : {}),
     });
   }
   return out;
@@ -279,9 +358,11 @@ function projectReviewHoldItem(raw: unknown): WorkerReviewHoldItem | null {
     !isNullableConfirmationStatus(raw.target_intake_confirmation_status ?? null) ||
     !isUuidArray(raw.source_entry_ids) ||
     sourceEntries === null ||
-    typeof raw.active_cross_project_on_count !== "number" ||
-    !Number.isSafeInteger(raw.active_cross_project_on_count) ||
-    raw.active_cross_project_on_count < 0 ||
+    !isNonNegativeSafeInt(raw.active_cross_project_on_count) ||
+    (raw.active_source_on_count !== undefined && !isNonNegativeSafeInt(raw.active_source_on_count)) ||
+    (raw.off_source_count !== undefined && !isNonNegativeSafeInt(raw.off_source_count)) ||
+    (raw.unconfirmed_source_count !== undefined &&
+      !isNonNegativeSafeInt(raw.unconfirmed_source_count)) ||
     typeof raw.can_confirm_target_now !== "boolean" ||
     !isUuidArray(raw.source_reconciliation_ids) ||
     !isNullableUuid(raw.resolved_worker_id ?? null) ||
@@ -313,6 +394,13 @@ function projectReviewHoldItem(raw: unknown): WorkerReviewHoldItem | null {
     source_entry_ids: [...raw.source_entry_ids],
     source_entries: sourceEntries,
     active_cross_project_on_count: raw.active_cross_project_on_count,
+    ...(raw.active_source_on_count !== undefined
+      ? { active_source_on_count: raw.active_source_on_count }
+      : {}),
+    ...(raw.off_source_count !== undefined ? { off_source_count: raw.off_source_count } : {}),
+    ...(raw.unconfirmed_source_count !== undefined
+      ? { unconfirmed_source_count: raw.unconfirmed_source_count }
+      : {}),
     can_confirm_target_now: raw.can_confirm_target_now,
     source_reconciliation_ids: [...raw.source_reconciliation_ids],
     resolved_worker_id: (raw.resolved_worker_id ?? null) as string | null,
@@ -325,10 +413,52 @@ function projectReviewHoldItem(raw: unknown): WorkerReviewHoldItem | null {
   };
 }
 
+function projectReconcileMergeResult(raw: unknown): WorkerReviewHoldReconcileMergeResult | null {
+  if (!isRecord(raw)) return null;
+  if (Object.hasOwn(raw, "ok") && raw.ok !== true) return null;
+  if (
+    !isUuid(raw.hold_id) ||
+    raw.hold_status !== "RESOLVED" ||
+    typeof raw.hold_reason !== "string" ||
+    raw.hold_reason.trim().length === 0 ||
+    raw.resolution !== "RECONCILE_MERGE" ||
+    !isNullableString(raw.resolution_note ?? null) ||
+    !isNullableUuid(raw.resolved_by_user_id ?? null) ||
+    !isNullableString(raw.resolved_at ?? null) ||
+    !isUuid(raw.worker_id) ||
+    typeof raw.worker_code !== "string" ||
+    !WORKER_CODE_RE.test(raw.worker_code) ||
+    typeof raw.created_profile !== "boolean" ||
+    !isUuidArray(raw.attached_entry_ids) ||
+    !isNonNegativeSafeInt(raw.attached_count) ||
+    !isNonNegativeSafeInt(raw.aliases_created_count)
+  ) {
+    return null;
+  }
+  return {
+    hold_id: raw.hold_id,
+    hold_status: "RESOLVED",
+    hold_reason: raw.hold_reason,
+    resolution: "RECONCILE_MERGE",
+    resolution_note: (raw.resolution_note ?? null) as string | null,
+    resolved_by_user_id: (raw.resolved_by_user_id ?? null) as string | null,
+    resolved_at: (raw.resolved_at ?? null) as string | null,
+    worker_id: raw.worker_id,
+    worker_code: raw.worker_code,
+    created_profile: raw.created_profile,
+    attached_entry_ids: [...raw.attached_entry_ids],
+    attached_count: raw.attached_count,
+    aliases_created_count: raw.aliases_created_count,
+  };
+}
+
 function projectResolveReviewHoldResult(
   raw: unknown,
   requestedResolution: WorkerReviewHoldResolution,
 ): WorkerReviewHoldResolveResult | null {
+  if (requestedResolution === "RECONCILE_MERGE") {
+    return projectReconcileMergeResult(raw);
+  }
   if (!isRecord(raw)) return null;
   if (Object.hasOwn(raw, "ok") && raw.ok !== true) return null;
   const resolvedResolution =
@@ -341,6 +471,7 @@ function projectResolveReviewHoldResult(
     typeof raw.hold_reason !== "string" ||
     raw.hold_reason.trim().length === 0 ||
     typeof resolvedResolution !== "string" ||
+    resolvedResolution === "RECONCILE_MERGE" ||
     !(WORKER_REVIEW_HOLD_RESOLUTIONS as readonly string[]).includes(resolvedResolution) ||
     !isNullableString(raw.resolution_note ?? null) ||
     !isNullableUuid(raw.resolved_by_user_id ?? null) ||
@@ -359,9 +490,7 @@ function projectResolveReviewHoldResult(
   }
   if (
     raw.notifications_enqueued_count !== undefined &&
-    (typeof raw.notifications_enqueued_count !== "number" ||
-      !Number.isSafeInteger(raw.notifications_enqueued_count) ||
-      raw.notifications_enqueued_count < 0)
+    !isNonNegativeSafeInt(raw.notifications_enqueued_count)
   ) {
     return null;
   }
@@ -369,7 +498,7 @@ function projectResolveReviewHoldResult(
     hold_id: raw.hold_id,
     hold_status: raw.hold_status,
     hold_reason: raw.hold_reason,
-    resolution: resolvedResolution as WorkerReviewHoldResolution,
+    resolution: resolvedResolution as Exclude<WorkerReviewHoldResolution, "RECONCILE_MERGE">,
     resolution_note: (raw.resolution_note ?? null) as string | null,
     resolved_by_user_id: (raw.resolved_by_user_id ?? null) as string | null,
     resolved_at: (raw.resolved_at ?? null) as string | null,
@@ -396,6 +525,9 @@ function classifyReviewHoldError(
     return { status: 403, code: "WORKER_REVIEW_HOLD_ACCESS_DENIED" };
   }
   if (sqlstate === "P0002") {
+    if (message === "WORKER_PROFILE_NOT_FOUND") {
+      return { status: 404, code: "WORKER_PROFILE_NOT_FOUND" };
+    }
     return { status: 404, code: "WORKER_REVIEW_HOLD_NOT_FOUND" };
   }
   if (sqlstate === "PT409" || sqlstate === "40001") {
@@ -410,20 +542,145 @@ function classifyReviewHoldError(
       message === "REVIEW_HOLD_ALREADY_RESOLVED" ||
       message === "WORKER_REVIEW_HOLD_ALREADY_RESOLVED" ||
       message === "REVIEW_HOLD_SOURCE_STILL_ACTIVE" ||
-      message === "REVIEW_HOLD_TRANSFER_UNRESOLVED"
+      message === "REVIEW_HOLD_TRANSFER_UNRESOLVED" ||
+      message === "WORKER_IDENTITY_DUPLICATE_CCCD" ||
+      message === "REVIEW_HOLD_ENTRY_ALREADY_LINKED"
     ) {
       return { status: 409, code: message };
     }
     return { status: 409, code: "WORKER_REVIEW_HOLD_CONFLICT" };
   }
+  if (sqlstate === "23505" && message === "WORKER_IDENTITY_DUPLICATE_CCCD") {
+    return { status: 409, code: "WORKER_IDENTITY_DUPLICATE_CCCD" };
+  }
   if (sqlstate === "22023" && message === "REVIEW_HOLD_SOURCE_INVALID") {
     return { status: 400, code: "WORKER_REVIEW_HOLD_SOURCE_INVALID" };
+  }
+  if (sqlstate === "22023" && message === "REVIEW_HOLD_LEGACY_MERGE_REQUIRED") {
+    return { status: 400, code: "WORKER_REVIEW_HOLD_LEGACY_MERGE_REQUIRED" };
   }
   if (sqlstate === "22023" || sqlstate === "23514" || message === "REVIEW_HOLD_RESOLUTION_INVALID") {
     return { status: 400, code: invalidFallbackCode };
   }
   const classified = classifyWorkerIdentityRpcError(error);
   return { status: classified.status, code: classified.code };
+}
+
+type ParsedReconcileMergePayload = {
+  entry_ids: string[];
+  profile_mode: WorkerReviewHoldProfileMode;
+  existing_worker_id: string | null;
+  display_name: string | null;
+  date_of_birth: string | null;
+  gender: "MALE" | "FEMALE" | "OTHER" | null;
+  phone: string | null;
+  address: string | null;
+  national_id_issued_at: string | null;
+  national_id_issued_place: string | null;
+};
+
+function parseOptionalReconcileText(raw: unknown, maxLen: number): { ok: true; value: string | null } | { ok: false } {
+  if (raw === undefined || raw === null) return { ok: true, value: null };
+  if (typeof raw !== "string") return { ok: false };
+  const trimmed = raw.trim();
+  if (trimmed === "") return { ok: true, value: null };
+  if (trimmed.length > maxLen || CONTROL_CHAR_RE.test(trimmed)) return { ok: false };
+  return { ok: true, value: trimmed };
+}
+
+function parseOptionalReconcileIsoDate(raw: unknown): { ok: true; value: string | null } | { ok: false } {
+  if (raw === undefined || raw === null) return { ok: true, value: null };
+  if (typeof raw !== "string") return { ok: false };
+  const trimmed = raw.trim();
+  if (trimmed === "") return { ok: true, value: null };
+  if (!ISO_DATE_RE.test(trimmed) || !isRealCalendarDate(trimmed)) return { ok: false };
+  return { ok: true, value: trimmed };
+}
+
+function parseReconcileMergePayload(body: Record<string, unknown>): ParsedReconcileMergePayload | null {
+  if (Object.keys(body).some((key) => !RECONCILE_MERGE_ALLOWED_KEYS.has(key))) {
+    return null;
+  }
+
+  if (
+    !Array.isArray(body.entry_ids) ||
+    body.entry_ids.length < 1 ||
+    body.entry_ids.length > MAX_RECONCILE_ENTRY_IDS
+  ) {
+    return null;
+  }
+  const entryIds: string[] = [];
+  const seenEntries = new Set<string>();
+  for (const rawEntryId of body.entry_ids) {
+    if (typeof rawEntryId !== "string") return null;
+    const trimmedId = rawEntryId.trim();
+    if (!isUuid(trimmedId) || seenEntries.has(trimmedId)) return null;
+    seenEntries.add(trimmedId);
+    entryIds.push(trimmedId);
+  }
+
+  if (body.profile_mode !== "CREATE_NEW" && body.profile_mode !== "USE_EXISTING") {
+    return null;
+  }
+  const profileMode: WorkerReviewHoldProfileMode = body.profile_mode;
+
+  let existingWorkerId: string | null = null;
+  if (body.existing_worker_id !== undefined && body.existing_worker_id !== null) {
+    if (typeof body.existing_worker_id !== "string") return null;
+    const trimmedWorkerId = body.existing_worker_id.trim();
+    if (!isUuid(trimmedWorkerId)) return null;
+    existingWorkerId = trimmedWorkerId;
+  }
+  if (profileMode === "USE_EXISTING" && existingWorkerId === null) return null;
+  if (profileMode === "CREATE_NEW" && existingWorkerId !== null) return null;
+
+  let displayName: string | null = null;
+  if (body.display_name !== undefined && body.display_name !== null) {
+    if (typeof body.display_name !== "string") return null;
+    const normalized = body.display_name.normalize("NFC").trim().replace(/\s+/g, " ");
+    if (normalized !== "") {
+      if (normalized.length > 256 || CONTROL_CHAR_RE.test(normalized)) return null;
+      displayName = normalized;
+    }
+  }
+  if (profileMode === "CREATE_NEW" && displayName === null) return null;
+
+  const dob = parseOptionalReconcileIsoDate(body.date_of_birth);
+  if (!dob.ok) return null;
+
+  let gender: "MALE" | "FEMALE" | "OTHER" | null = null;
+  if (body.gender !== undefined && body.gender !== null) {
+    if (typeof body.gender !== "string") return null;
+    const trimmedGender = body.gender.trim();
+    if (trimmedGender !== "") {
+      if (trimmedGender !== "MALE" && trimmedGender !== "FEMALE" && trimmedGender !== "OTHER") {
+        return null;
+      }
+      gender = trimmedGender;
+    }
+  }
+
+  const phone = parseOptionalReconcileText(body.phone, 64);
+  if (!phone.ok) return null;
+  const address = parseOptionalReconcileText(body.address, 1024);
+  if (!address.ok) return null;
+  const issuedAt = parseOptionalReconcileIsoDate(body.national_id_issued_at);
+  if (!issuedAt.ok) return null;
+  const issuedPlace = parseOptionalReconcileText(body.national_id_issued_place, 256);
+  if (!issuedPlace.ok) return null;
+
+  return {
+    entry_ids: entryIds,
+    profile_mode: profileMode,
+    existing_worker_id: existingWorkerId,
+    display_name: displayName,
+    date_of_birth: dob.value,
+    gender,
+    phone: phone.value,
+    address: address.value,
+    national_id_issued_at: issuedAt.value,
+    national_id_issued_place: issuedPlace.value,
+  };
 }
 
 export async function getWorkerReviewHolds(
@@ -435,6 +692,7 @@ export async function getWorkerReviewHolds(
 
   let statusFilter: WorkerReviewHoldStatusFilter = "OPEN";
   let limit = DEFAULT_LIST_LIMIT;
+  let offset = 0;
   try {
     const params = new URL(request.url).searchParams;
     const keys = [...params.keys()];
@@ -442,7 +700,7 @@ export async function getWorkerReviewHolds(
       return failJson("WORKER_REVIEW_HOLD_QUERY_INVALID", 400);
     }
     for (const key of keys) {
-      if (key !== "status" && key !== "limit") {
+      if (key !== "status" && key !== "limit" && key !== "offset") {
         return failJson("WORKER_REVIEW_HOLD_QUERY_INVALID", 400);
       }
     }
@@ -464,6 +722,13 @@ export async function getWorkerReviewHolds(
       }
       limit = parsed;
     }
+    const rawOffset = params.get("offset");
+    if (rawOffset !== null) {
+      if (!OFFSET_TEXT_RE.test(rawOffset)) {
+        return failJson("WORKER_REVIEW_HOLD_QUERY_INVALID", 400);
+      }
+      offset = Number(rawOffset);
+    }
   } catch {
     return failJson("WORKER_REVIEW_HOLD_QUERY_INVALID", 400);
   }
@@ -473,10 +738,11 @@ export async function getWorkerReviewHolds(
 
   try {
     const rpc = resolveRpc(deps.rpc);
-    const { data, error } = await rpc("worker_identity_list_review_holds", {
+    const { data, error } = await rpc("worker_identity_list_review_holds_paged", {
       p_actor_app_user_id: actor.app_user_id,
       p_status: statusFilter,
       p_limit: limit,
+      p_offset: offset,
     });
     if (error) {
       const classified = classifyReviewHoldError(error, "WORKER_REVIEW_HOLD_QUERY_INVALID");
@@ -493,7 +759,14 @@ export async function getWorkerReviewHolds(
           )
         : failJson(classified.code, classified.status);
     }
-    if (!isRecord(data) || (Object.hasOwn(data, "ok") && data.ok !== true) || !Array.isArray(data.items)) {
+    if (
+      !isRecord(data) ||
+      (Object.hasOwn(data, "ok") && data.ok !== true) ||
+      !Array.isArray(data.items) ||
+      !isNonNegativeSafeInt(data.total_count) ||
+      !isPositiveSafeInt(data.limit) ||
+      !isNonNegativeSafeInt(data.offset)
+    ) {
       console.error("[direct-entry][worker-identity-review-holds] list RPC malformed projection");
       return failJson("WORKER_IDENTITY_SERVICE_UNAVAILABLE", 503);
     }
@@ -506,7 +779,16 @@ export async function getWorkerReviewHolds(
       }
       items.push(projected);
     }
-    return noStoreJson({ ok: true, items }, 200);
+    return noStoreJson(
+      {
+        ok: true,
+        total_count: data.total_count,
+        limit: data.limit,
+        offset: data.offset,
+        items,
+      },
+      200,
+    );
   } catch {
     console.error("[direct-entry][worker-identity-review-holds] list RPC threw");
     return failJson("WORKER_IDENTITY_SERVICE_UNAVAILABLE", 503);
@@ -546,9 +828,6 @@ export async function postResolveWorkerReviewHold(
   if (!validateClientBusinessPayload(body.value).ok) {
     return failJson("CLIENT_AUTHORITY_FIELD_FORBIDDEN", 400);
   }
-  if (Object.keys(body.value).some((key) => !RESOLVE_ALLOWED_KEYS.has(key))) {
-    return failJson("WORKER_REVIEW_HOLD_PAYLOAD_INVALID", 400);
-  }
 
   if (
     typeof body.value.resolution !== "string" ||
@@ -571,38 +850,51 @@ export async function postResolveWorkerReviewHold(
   }
 
   let confirmTargetEntry = false;
-  if (body.value.confirm_target_entry !== undefined) {
-    if (typeof body.value.confirm_target_entry !== "boolean") {
-      return failJson("WORKER_REVIEW_HOLD_PAYLOAD_INVALID", 400);
-    }
-    confirmTargetEntry = body.value.confirm_target_entry;
-  }
-
   let sourceEntryId: string | null = null;
-  if (body.value.source_entry_id !== undefined && body.value.source_entry_id !== null) {
-    if (typeof body.value.source_entry_id !== "string") {
-      return failJson("WORKER_REVIEW_HOLD_PAYLOAD_INVALID", 400);
-    }
-    const trimmedSource = body.value.source_entry_id.trim();
-    if (!isUuid(trimmedSource)) {
-      return failJson("WORKER_REVIEW_HOLD_PAYLOAD_INVALID", 400);
-    }
-    sourceEntryId = trimmedSource;
-  }
+  let reconcileMergePayload: ParsedReconcileMergePayload | null = null;
 
-  if (resolution === "ASSIGN_SOURCE") {
-    if (sourceEntryId === null || confirmTargetEntry) {
+  if (resolution === "RECONCILE_MERGE") {
+    reconcileMergePayload = parseReconcileMergePayload(body.value);
+    if (!reconcileMergePayload) {
       return failJson("WORKER_REVIEW_HOLD_PAYLOAD_INVALID", 400);
     }
   } else {
-    if (sourceEntryId !== null) {
+    if (Object.keys(body.value).some((key) => !RESOLVE_ALLOWED_KEYS.has(key))) {
       return failJson("WORKER_REVIEW_HOLD_PAYLOAD_INVALID", 400);
     }
-    if (
-      ((resolution === "KEPT_PENDING" || resolution === "DISMISSED") && confirmTargetEntry) ||
-      (resolution === "CONFIRMED_TARGET" && !confirmTargetEntry)
-    ) {
-      return failJson("WORKER_REVIEW_HOLD_PAYLOAD_INVALID", 400);
+
+    if (body.value.confirm_target_entry !== undefined) {
+      if (typeof body.value.confirm_target_entry !== "boolean") {
+        return failJson("WORKER_REVIEW_HOLD_PAYLOAD_INVALID", 400);
+      }
+      confirmTargetEntry = body.value.confirm_target_entry;
+    }
+
+    if (body.value.source_entry_id !== undefined && body.value.source_entry_id !== null) {
+      if (typeof body.value.source_entry_id !== "string") {
+        return failJson("WORKER_REVIEW_HOLD_PAYLOAD_INVALID", 400);
+      }
+      const trimmedSource = body.value.source_entry_id.trim();
+      if (!isUuid(trimmedSource)) {
+        return failJson("WORKER_REVIEW_HOLD_PAYLOAD_INVALID", 400);
+      }
+      sourceEntryId = trimmedSource;
+    }
+
+    if (resolution === "ASSIGN_SOURCE") {
+      if (sourceEntryId === null || confirmTargetEntry) {
+        return failJson("WORKER_REVIEW_HOLD_PAYLOAD_INVALID", 400);
+      }
+    } else {
+      if (sourceEntryId !== null) {
+        return failJson("WORKER_REVIEW_HOLD_PAYLOAD_INVALID", 400);
+      }
+      if (
+        ((resolution === "KEPT_PENDING" || resolution === "DISMISSED") && confirmTargetEntry) ||
+        (resolution === "CONFIRMED_TARGET" && !confirmTargetEntry)
+      ) {
+        return failJson("WORKER_REVIEW_HOLD_PAYLOAD_INVALID", 400);
+      }
     }
   }
 
@@ -612,20 +904,36 @@ export async function postResolveWorkerReviewHold(
   try {
     const rpc = resolveRpc(deps.rpc);
     const { data, error } =
-      resolution === "ASSIGN_SOURCE"
-        ? await rpc("worker_identity_assign_review_hold_source", {
+      resolution === "RECONCILE_MERGE" && reconcileMergePayload !== null
+        ? await rpc("worker_identity_reconcile_legacy_hold", {
             p_actor_app_user_id: actor.app_user_id,
             p_hold_id: holdId,
-            p_source_entry_id: sourceEntryId,
+            p_entry_ids: reconcileMergePayload.entry_ids,
+            p_profile_mode: reconcileMergePayload.profile_mode,
+            p_existing_worker_id: reconcileMergePayload.existing_worker_id,
+            p_display_name: reconcileMergePayload.display_name,
+            p_date_of_birth: reconcileMergePayload.date_of_birth,
+            p_gender: reconcileMergePayload.gender,
+            p_phone: reconcileMergePayload.phone,
+            p_address: reconcileMergePayload.address,
+            p_national_id_issued_at: reconcileMergePayload.national_id_issued_at,
+            p_national_id_issued_place: reconcileMergePayload.national_id_issued_place,
             p_note: note,
           })
-        : await rpc("worker_identity_resolve_review_hold", {
-            p_actor_app_user_id: actor.app_user_id,
-            p_hold_id: holdId,
-            p_resolution: resolution,
-            p_note: note,
-            p_confirm_target_entry: confirmTargetEntry,
-          });
+        : resolution === "ASSIGN_SOURCE"
+          ? await rpc("worker_identity_assign_review_hold_source", {
+              p_actor_app_user_id: actor.app_user_id,
+              p_hold_id: holdId,
+              p_source_entry_id: sourceEntryId,
+              p_note: note,
+            })
+          : await rpc("worker_identity_resolve_review_hold", {
+              p_actor_app_user_id: actor.app_user_id,
+              p_hold_id: holdId,
+              p_resolution: resolution,
+              p_note: note,
+              p_confirm_target_entry: confirmTargetEntry,
+            });
     if (error) {
       const classified = classifyReviewHoldError(error, "WORKER_REVIEW_HOLD_PAYLOAD_INVALID");
       if (classified.status >= 500) {

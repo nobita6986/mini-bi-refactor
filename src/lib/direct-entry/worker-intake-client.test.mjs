@@ -22,6 +22,7 @@ import {
   loadWorkerIntakeDraft,
   lookupWorkerProfileByCccd,
   normalizeCccd12,
+  resolveStep1SearchAction,
   resolveStepIdempotencyKey,
   saveWorkerIntakeDraft,
   searchWorkerProfiles,
@@ -103,6 +104,51 @@ test("AT-01: CCCD normalization preserves leading zero as text and QR parser han
   if (!badQr.ok) {
     assert.equal(badQr.message, QR_UNREADABLE_MESSAGE);
   }
+});
+
+test("Unified Step-1 search router: exact 12-digit CCCD -> cccd_lookup; all-zero -> invalid_cccd; name/code/CMND -> profile_search", () => {
+  assert.deepEqual(resolveStep1SearchAction(""), { kind: "empty" });
+  assert.deepEqual(resolveStep1SearchAction("   "), { kind: "empty" });
+
+  // Exact 12-digit CCCD (leading zero preserved, formatted spaces/dots/dashes allowed)
+  assert.deepEqual(resolveStep1SearchAction("001234567890"), {
+    kind: "cccd_lookup",
+    nationalId: "001234567890",
+  });
+  assert.deepEqual(resolveStep1SearchAction("  0012 3456-7890 "), {
+    kind: "cccd_lookup",
+    nationalId: "001234567890",
+  });
+
+  // All-zero placeholder rejected cleanly
+  const allZero = resolveStep1SearchAction("000000000000");
+  assert.equal(allZero.kind, "invalid_cccd");
+
+  // Vietnamese name (accented / unaccented / mixed case / extra spaces), NLD-, hrp-, 9-digit CMND, partial digits
+  assert.deepEqual(resolveStep1SearchAction("  Nguyen   Van A "), {
+    kind: "profile_search",
+    rawText: "Nguyen   Van A",
+  });
+  assert.deepEqual(resolveStep1SearchAction("Nguyễn Văn A"), {
+    kind: "profile_search",
+    rawText: "Nguyễn Văn A",
+  });
+  assert.deepEqual(resolveStep1SearchAction("NLD-0000123"), {
+    kind: "profile_search",
+    rawText: "NLD-0000123",
+  });
+  assert.deepEqual(resolveStep1SearchAction("hrp-2026-000123"), {
+    kind: "profile_search",
+    rawText: "hrp-2026-000123",
+  });
+  assert.deepEqual(resolveStep1SearchAction("123456789"), {
+    kind: "profile_search",
+    rawText: "123456789",
+  });
+  assert.deepEqual(resolveStep1SearchAction("00123456789"), {
+    kind: "profile_search",
+    rawText: "00123456789",
+  });
 });
 
 test("AT-06: createCccdLookupController guards slow A -> fast B race via AbortController, querySeq, and echo CCCD", async () => {
