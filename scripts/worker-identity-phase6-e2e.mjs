@@ -2387,6 +2387,8 @@ async function main() {
       await adminPage.waitForSelector('[data-testid="worker-detail-dialog"]');
       desktopLayouts.push(await adminPage.measureOverflow("desktop:WorkerDetailDialog"));
 
+      await adminPage.waitForSelector('[data-testid="worker-detail-edit-btn"]');
+
       // Assert unified single button ("Sửa thông tin NLĐ") and legacy 2-button split is absent
       const editBtnCheck = await adminPage.evaluate(() => ({
         unified: document.querySelectorAll('[data-testid="worker-detail-edit-btn"]').length,
