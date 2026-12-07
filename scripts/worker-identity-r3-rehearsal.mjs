@@ -302,7 +302,20 @@ async function runEphemeral(apply) {
   try {
     runBin(initdb, ["-D", pgData, "-U", "postgres", "-A", "trust", "--encoding=UTF8", "--locale=C"], { ignoreOutput: true });
     const port = await freePort();
-    runBin(pgCtl, ["-D", pgData, "-l", pgLog, "-o", `-p ${port} -h 127.0.0.1 -F`, "-w", "start"], { ignoreOutput: true });
+    runBin(
+      pgCtl,
+      [
+        "-D",
+        pgData,
+        "-l",
+        pgLog,
+        "-o",
+        `-F -h 127.0.0.1 -p ${port} ${process.platform === "win32" ? "" : '-k "" '}-c deadlock_timeout=100ms -c log_min_messages=warning`,
+        "-w",
+        "start",
+      ],
+      { ignoreOutput: true },
+    );
     started = true;
 
     const databaseUrl = `postgres://postgres@127.0.0.1:${port}/postgres`;
