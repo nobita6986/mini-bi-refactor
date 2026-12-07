@@ -6,7 +6,7 @@
  * - Never sends client authority fields (`app_user_id`, `auth_subject`, `capabilities`, etc.).
  * - Preserves 12-digit CCCD leading zeros strictly as text (never coerces numeric cells silently).
  * - Parses legacy templates, new Phase 5.2 templates, and exported worker directory `.xlsx` sheets
- *   (recognizing separate `Mã NLĐ` [`worker_code`] and `Mã nhân viên` / `Mã đợt cũ` [`employee_code`]).
+ *   (recognizing separate `Mã NLĐ` [`worker_code`] and `Mã nhân viên` / `Mã đợt` [`employee_code`]).
  * - Never logs raw CCCD or PII; uses deterministic SHA-256 intent digests for idempotent retries.
  */
 import { isRealCalendarDate } from "../analytics/identity/identity-shared.mjs";
@@ -106,7 +106,7 @@ type TemplateColumnDef = {
 
 export const WORKER_BATCH_TEMPLATE_COLUMNS: readonly TemplateColumnDef[] = Object.freeze([
   { key: "worker_code", header: "Mã NLĐ", text: true },
-  { key: "employee_code", header: "Mã đợt cũ", text: true },
+  { key: "employee_code", header: "Mã đợt", text: true },
   { key: "project_id", header: "Dự án" },
   { key: "provider_type", header: "HRP/Vendor" },
   { key: "recruiter_id", header: "Người tuyển / Vendor" },
@@ -135,7 +135,7 @@ export const WORKER_BATCH_TEMPLATE_HEADERS: readonly string[] = Object.freeze(
 
 const HEADER_ALIASES: Readonly<Record<WorkerBatchColumnKey, readonly string[]>> = Object.freeze({
   worker_code: ["Mã NLĐ", "Mã người lao động", "Mã hồ sơ", "worker_code"],
-  employee_code: ["Mã đợt cũ", "Mã nhân viên", "Mã số ứng viên", "employee_code"],
+  employee_code: ["Mã đợt", "Mã đợt cũ", "Mã nhân viên", "Mã số ứng viên", "employee_code"],
   project_id: [
     "Dự án",
     "Tên Công ty/Dự án làm việc",
@@ -759,7 +759,7 @@ export async function parseWorkerBatchXlsxFile(file: File): Promise<WorkerBatchP
 
 /**
  * Generates an `.xlsx` import template with strict Text (`@`) CCCD formatting
- * and separate `Mã NLĐ` / `Mã đợt cũ` columns (compatible with legacy templates too).
+ * and separate `Mã NLĐ` / `Mã đợt` columns (compatible with legacy templates too).
  */
 export async function createWorkerBatchImportTemplate(): Promise<Uint8Array> {
   const excel = (await import("exceljs")).default;
@@ -809,7 +809,7 @@ export async function createWorkerBatchImportTemplate(): Promise<Uint8Array> {
   const guide = workbook.addWorksheet("Hướng dẫn");
   guide.addRow(["Cột", "Quy tắc nhập liệu"]);
   guide.addRow(["CMT/CCCD", "Bắt buộc 12 chữ số dạng Văn bản (Text, định dạng @) để giữ số 0 đầu (VD: 001234567890)."]);
-  guide.addRow(["Mã NLĐ / Mã đợt cũ", "Tùy chọn tham chiếu (khi tái nhập từ file xuất); hệ thống luôn đối chiếu hồ sơ gốc theo số CCCD."]);
+  guide.addRow(["Mã NLĐ / Mã đợt", "Tùy chọn tham chiếu (khi tái nhập từ file xuất); hệ thống luôn đối chiếu hồ sơ NLĐ theo số CCCD."]);
   guide.addRow(["Dự án", "Bắt buộc; khớp mã hoặc tên dự án đang hoạt động."]);
   guide.addRow(["Người tuyển / Vendor", "Bắt buộc; khớp mã, tên hiển thị hoặc nhãn danh mục người tuyển."]);
   guide.addRow(["CTV", "Bắt buộc khi cột HRP/Vendor là CTV (người tuyển phải thuộc HRP)."]);

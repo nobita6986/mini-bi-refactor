@@ -628,10 +628,14 @@ test("Phase 5.3: bidirectional URL sync, focused entry highlight, flex-wrap conf
   assert.match(source, /Bỏ lọc đợt cụ thể/);
   assert.match(source, /data-focused-entry=\{isFocused \? "true" : undefined\}/);
 
-  // Flex-wrap status container + worker_code alongside legacy employee_code
+  // Flex-wrap status container + worker_code alongside employee_code ("Mã đợt")
   assert.match(cssSource, /\.statusBadgeGroup\s*\{[\s\S]*flex-wrap:\s*wrap;/);
   assert.match(source, /data-testid="worker-row-worker-code"/);
-  assert.match(source, /Mã đợt cũ:/);
+  assert.match(source, /Mã đợt:/);
+  assert.doesNotMatch(source, /Mã đợt cũ/);
+  assert.match(source, /data-label=\{row\.worker_code \? "Mã NLĐ" : "Mã đợt"\}/);
+  assert.match(source, /title="Mã đợt"/);
+  assert.match(source, /Tìm theo tên, mã NLĐ \(NLD-\), mã đợt \(hrp-\) hoặc CCCD\.\.\./);
 
   // Direct Cho nghỉ + disabled Đã nghỉ + Rút trùng + Thêm vào dự án
   assert.match(source, /data-testid="worker-row-offboard-btn"/);
@@ -1832,6 +1836,9 @@ test("Part 2 + Part 3B: RootProfileSearchPanel filters only_unattached server-si
 
   // Structural guarantees: no client-side episode_count===0 filtering, exact copy, pagination, pills & VN dates
   assert.doesNotMatch(source, /items\.filter\(\(item\)\s*=>\s*item\.episode_count === 0\)/);
+  assert.match(source, /Hồ sơ NLĐ \/ Chưa vào dự án/);
+  assert.match(source, /Tìm hồ sơ NLĐ theo tên, CCCD, mã NLD hoặc mã đợt/);
+  assert.match(source, /Tra cứu hồ sơ NLĐ/);
   assert.match(source, /Chưa vào dự án \(hồ sơ đã có mã NLD-, chưa gắn đợt làm việc\)/);
   assert.match(source, /onlyUnattached:\s*nextOnlyUnassigned/);
   assert.match(source, /Đang hiển thị \{rangeStart\}–\{rangeEnd\} \/ \{total\}/);
@@ -2205,8 +2212,12 @@ test("Req 1-3: 3-tab Workers page gates review-holds with 0 HTTP 403, pushes his
       initialScope: "managed",
     });
     assert.equal(fetchedUrls.some((u) => u.includes("review-holds")), false);
-    assert.ok(collectNodes(pmMount.inst.tree).find((n) => n.props?.["data-testid"] === "workers-page-tab-workers"));
-    assert.ok(collectNodes(pmMount.inst.tree).find((n) => n.props?.["data-testid"] === "workers-page-tab-profiles"));
+    const pmTabWorkers = collectNodes(pmMount.inst.tree).find((n) => n.props?.["data-testid"] === "workers-page-tab-workers");
+    const pmTabProfiles = collectNodes(pmMount.inst.tree).find((n) => n.props?.["data-testid"] === "workers-page-tab-profiles");
+    assert.ok(pmTabWorkers);
+    assert.ok(pmTabProfiles);
+    assert.equal(textOf(pmTabWorkers), "Đợt làm việc");
+    assert.equal(textOf(pmTabProfiles), "Hồ sơ NLĐ");
     assert.equal(collectNodes(pmMount.inst.tree).find((n) => n.props?.["data-testid"] === "workers-page-tab-review-holds"), undefined);
     assert.ok(collectNodes(pmMount.inst.tree).find((n) => n.props?.["data-testid"] === "workers-page-panel-workers"));
 
@@ -2268,7 +2279,7 @@ test("Req 1-3: 3-tab Workers page gates review-holds with 0 HTTP 403, pushes his
     assert.equal(searchInput().props.value, "");
     assert.equal(statusSelect().props.value, "");
 
-    // Click Hồ sơ gốc -> pushState preserves scope=managed, hides Xuất Excel, mounts RootProfileSearchPanel
+    // Click Hồ sơ NLĐ -> pushState preserves scope=managed, hides Xuất Excel, updates PageHeader badge, mounts RootProfileSearchPanel
     pushStateCalls.length = 0;
     collectNodes(adminMount.inst.tree)
       .find((n) => n.props?.["data-testid"] === "workers-page-tab-profiles")
@@ -2280,12 +2291,15 @@ test("Req 1-3: 3-tab Workers page gates review-holds with 0 HTTP 403, pushes his
       collectNodes(adminMount.inst.tree).find((n) => n.type === "button" && textOf(n) === "Xuất Excel"),
       undefined,
     );
+    const profilesHeader = collectNodes(adminMount.inst.tree).find((n) => n.type === "header");
+    assert.ok(profilesHeader);
+    assert.ok(textOf(profilesHeader).includes("Hồ sơ NLĐ"));
     const rootPanel = collectNodes(adminMount.inst.tree).find(
       (n) => typeof n.type === "function" && n.type.name === "RootProfileSearchPanel",
     );
     assert.ok(rootPanel);
 
-    // Clicking "Xem đợt làm việc" (onFilterByWorkerId) pushes history & switches back to Danh sách NLĐ with worker_id
+    // Clicking "Xem đợt làm việc" (onFilterByWorkerId) pushes history & switches back to Đợt làm việc with worker_id
     pushStateCalls.length = 0;
     rootPanel.props.onFilterByWorkerId(WORKER_1);
     await adminMount.flush();

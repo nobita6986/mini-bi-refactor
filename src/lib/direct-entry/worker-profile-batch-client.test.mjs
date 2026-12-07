@@ -76,9 +76,9 @@ const CATALOG = {
 
 const catalogFor = (date) => (date === "2026-12-06" ? CATALOG : undefined);
 
-test("parseWorkerBatchPasteText parses separate Mã NLĐ & Mã đợt cũ, preserves leading-zero CCCD, and handles legacy headers", () => {
+test("parseWorkerBatchPasteText parses separate Mã NLĐ & Mã đợt / Mã đợt cũ / Mã nhân viên, preserves leading-zero CCCD, and handles legacy headers", () => {
   const tsv = [
-    "Mã NLĐ\tMã đợt cũ\tCMT/CCCD\tHọ và tên\tDự án\tNgày bắt đầu làm việc\tNgười tuyển / Vendor\tLoại hình LĐ\tGiới tính\tNgày sinh\tCTV\tHRP/Vendor",
+    "Mã NLĐ\tMã đợt\tCMT/CCCD\tHọ và tên\tDự án\tNgày bắt đầu làm việc\tNgười tuyển / Vendor\tLoại hình LĐ\tGiới tính\tNgày sinh\tCTV\tHRP/Vendor",
     "NLD-0000001\thrp-2026-300001\t001234567890\tNguyễn Văn An\tDự án Alpha\t06/12/2026\tNguyễn Tuyển\tThời vụ\tNam\t15/08/1995\tLê CTV\tCTV",
   ].join("\n");
 
@@ -90,6 +90,28 @@ test("parseWorkerBatchPasteText parses separate Mã NLĐ & Mã đợt cũ, prese
   assert.equal(parsed.rows[0].sourceEmployeeCode, "hrp-2026-300001");
   assert.equal(parsed.rows[0].nationalId, "001234567890");
   assert.equal(parsed.rows[0].firstWorkDate, "2026-12-06");
+
+  // Previous template ("Mã NLĐ" + "Mã đợt cũ")
+  const prevTsv = [
+    "Mã NLĐ\tMã đợt cũ\tCMT/CCCD\tHọ và tên\tDự án\tNgày bắt đầu làm việc\tNgười tuyển / Vendor\tLoại hình LĐ",
+    "NLD-0000002\thrp-2026-300002\t001234567891\tLê Thị Bình\tDự án Alpha\t06/12/2026\tNguyễn Tuyển\tThời vụ",
+  ].join("\n");
+  const prevParsed = parseWorkerBatchPasteText(prevTsv);
+  assert.equal(prevParsed.ok, true);
+  assert.deepEqual(prevParsed.unknownHeaders, []);
+  assert.equal(prevParsed.rows[0].sourceWorkerCode, "NLD-0000002");
+  assert.equal(prevParsed.rows[0].sourceEmployeeCode, "hrp-2026-300002");
+
+  // Export header pair ("Mã NLĐ" + "Mã nhân viên")
+  const exportHeaderTsv = [
+    "Mã NLĐ\tMã nhân viên\tCMT/CCCD\tHọ và tên\tDự án\tNgày bắt đầu làm việc\tNgười tuyển / Vendor\tLoại hình LĐ",
+    "NLD-0000003\thrp-2026-300003\t001234567892\tPhạm Văn Cường\tDự án Alpha\t06/12/2026\tNguyễn Tuyển\tThời vụ",
+  ].join("\n");
+  const exportHeaderParsed = parseWorkerBatchPasteText(exportHeaderTsv);
+  assert.equal(exportHeaderParsed.ok, true);
+  assert.deepEqual(exportHeaderParsed.unknownHeaders, []);
+  assert.equal(exportHeaderParsed.rows[0].sourceWorkerCode, "NLD-0000003");
+  assert.equal(exportHeaderParsed.rows[0].sourceEmployeeCode, "hrp-2026-300003");
 
   // Legacy sheet putting hrp-YYYY-NNNNNN under "Mã NLĐ" maps cleanly to sourceEmployeeCode
   const legacyTsv = [
@@ -187,7 +209,11 @@ test("new Phase 5.2 template and legacy template .xlsx both roundtrip cleanly, a
   assert.ok(cccdCol > 0);
   assert.equal(sheet.getColumn(cccdCol).numFmt, "@");
   assert.equal(sheet.getRow(1).getCell(1).value, "Mã NLĐ");
-  assert.equal(sheet.getRow(1).getCell(2).value, "Mã đợt cũ");
+  assert.equal(sheet.getRow(1).getCell(2).value, "Mã đợt");
+  const guideSheet = wb.getWorksheet("Hướng dẫn");
+  const guideRow3 = guideSheet.getRow(3).values;
+  assert.equal(guideRow3[1], "Mã NLĐ / Mã đợt");
+  assert.match(String(guideRow3[2]), /hệ thống luôn đối chiếu hồ sơ NLĐ theo số CCCD/);
 
   sheet.addRow([
     "NLD-0000010",
@@ -216,9 +242,34 @@ test("new Phase 5.2 template and legacy template .xlsx both roundtrip cleanly, a
   const filledNew = new Uint8Array(await wb.xlsx.writeBuffer({ useSharedStrings: true }));
   const parsedNew = await parseWorkerBatchXlsxBuffer(filledNew, "mau-nhap.xlsx");
   assert.equal(parsedNew.ok, true);
+  assert.deepEqual(parsedNew.unknownHeaders, []);
   assert.equal(parsedNew.rows[0].nationalId, "001090000111");
   assert.equal(parsedNew.rows[0].sourceWorkerCode, "NLD-0000010");
   assert.equal(parsedNew.rows[0].sourceEmployeeCode, "hrp-2025-000010");
+
+  // 1b) Previous template .xlsx ("Mã NLĐ" + "Mã đợt cũ")
+  const wbPrev = new excel.Workbook();
+  const prevSheet = wbPrev.addWorksheet("Direct Entry");
+  prevSheet.addRow(["Mã NLĐ", "Mã đợt cũ", "CMT/CCCD", "Họ và tên", "Dự án", "Ngày bắt đầu làm việc", "Người tuyển / Vendor", "Loại hình LĐ"]);
+  prevSheet.addRow(["NLD-0000011", "hrp-2025-000011", "001090000112", "Trần Văn Đạt", "Dự án Alpha", "2026-12-06", "Nguyễn Tuyển", "Thời vụ"]);
+  const prevBytes = new Uint8Array(await wbPrev.xlsx.writeBuffer({ useSharedStrings: true }));
+  const parsedPrev = await parseWorkerBatchXlsxBuffer(prevBytes, "prev-template.xlsx");
+  assert.equal(parsedPrev.ok, true);
+  assert.deepEqual(parsedPrev.unknownHeaders, []);
+  assert.equal(parsedPrev.rows[0].sourceWorkerCode, "NLD-0000011");
+  assert.equal(parsedPrev.rows[0].sourceEmployeeCode, "hrp-2025-000011");
+
+  // 1c) Export/legacy single-column .xlsx ("Mã NLĐ" containing hrp-YYYY-NNNNNN)
+  const wbLegacySingle = new excel.Workbook();
+  const legacySingleSheet = wbLegacySingle.addWorksheet("Direct Entry");
+  legacySingleSheet.addRow(["Mã NLĐ", "CMT/CCCD", "Họ và tên", "Dự án", "Ngày bắt đầu làm việc", "Người tuyển", "Loại hình LĐ"]);
+  legacySingleSheet.addRow(["hrp-2025-000012", "001090000113", "Hoàng Thị Em", "Dự án Alpha", "2026-12-06", "Nguyễn Tuyển", "Thời vụ"]);
+  const legacySingleBytes = new Uint8Array(await wbLegacySingle.xlsx.writeBuffer({ useSharedStrings: true }));
+  const parsedLegacySingle = await parseWorkerBatchXlsxBuffer(legacySingleBytes, "legacy-single.xlsx");
+  assert.equal(parsedLegacySingle.ok, true);
+  assert.deepEqual(parsedLegacySingle.unknownHeaders, []);
+  assert.equal(parsedLegacySingle.rows[0].sourceWorkerCode, "");
+  assert.equal(parsedLegacySingle.rows[0].sourceEmployeeCode, "hrp-2025-000012");
 
   // 2) Legacy locked template (read-only import from worker-profile-xlsx.ts)
   const legacyBytes = await createWorkerProfileTemplate();

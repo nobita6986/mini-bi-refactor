@@ -6,7 +6,7 @@
  * - MOT Radix Dialog duy nhat cho moi danh sach (recruited/managed/team/all); khong tao
  *   route/page chi tiet thu hai. Mobile: `styles.documentsDialog` chuyen toan chieu rong
  *   kem sticky footer + `env(safe-area-inset-bottom)`.
- * - Hien thi ma ho so goc (`NLD-xxxxxxx`) cung ma dot cu (`employee_code`), trang thai
+ * - Hien thi ma ho so goc (`NLD-xxxxxxx`) cung ma dot (`employee_code`), trang thai
  *   xac nhan tiep nhan (`Đang làm · Chờ xác nhận` / `Đã xác nhận`), nhan nguon tai lieu
  *   dinh danh ke thua (`Dùng từ hồ sơ gốc`) va hop dong theo tung dot (`Theo đợt làm việc này`).
  * - Ho tro sua thong tin ca nhan tren ho so goc (`PATCH /api/direct-entry/worker-profiles/[workerId]`,
@@ -419,11 +419,11 @@ export function WorkerDetailDialog({
                 {row.worker_code ? (
                   <>
                     Mã NLĐ: <strong data-testid="worker-detail-worker-code">{row.worker_code}</strong>
-                    {" · "}Mã đợt cũ: <strong>{row.employee_code}</strong>
+                    {" · "}Mã đợt: <strong>{row.employee_code}</strong>
                   </>
                 ) : (
                   <>
-                    Mã người lao động: <strong>{row.employee_code}</strong>
+                    Mã đợt: <strong>{row.employee_code}</strong>
                   </>
                 )}
               </Dialog.Description>
@@ -977,7 +977,7 @@ function WorkerDetailBody({
                   <dd className="font-mono font-semibold">{displayWorkerCode}</dd>
                 </>
               ) : null}
-              <dt>Mã đợt cũ</dt>
+              <dt>Mã đợt</dt>
               <dd className="font-mono">{row.employee_code}</dd>
               <dt>Họ tên</dt>
               <dd>{displayName}</dd>

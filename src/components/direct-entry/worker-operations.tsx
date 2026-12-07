@@ -1450,7 +1450,7 @@ export function WorkerOperations({
         badge={
           <StatusBadge tone="primary">
             {activePageTab === "profiles"
-              ? "Hồ sơ gốc"
+              ? "Hồ sơ NLĐ"
               : activePageTab === "review-holds"
                 ? reviewHoldsOpenCount !== null
                   ? `${reviewHoldsOpenCount.toLocaleString("vi-VN")} chờ xử lý`
@@ -1484,9 +1484,9 @@ export function WorkerOperations({
           const selected = activePageTab === value;
           const label =
             value === "workers"
-              ? "Danh sách NLĐ"
+              ? "Đợt làm việc"
               : value === "profiles"
-                ? "Hồ sơ gốc"
+                ? "Hồ sơ NLĐ"
                 : "Đối chiếu & chuyển dự án";
           return (
             <button
@@ -1710,7 +1710,7 @@ export function WorkerOperations({
                   <label htmlFor={searchId} className="text-xs font-medium text-muted">Tìm kiếm người lao động</label>
                   <div className="flex items-center gap-2 min-w-0">
                     <input id={searchId} type="search" className={inputClass + " min-w-0 flex-1"}
-                      placeholder="Tìm theo tên, mã NLĐ (NLD-/hrp-) hoặc CCCD..."
+                      placeholder="Tìm theo tên, mã NLĐ (NLD-), mã đợt (hrp-) hoặc CCCD..."
                       maxLength={100} value={filters.search}
                       onChange={(event) => changeFilter("search", event.target.value)} />
                     <button type="button" className={buttonClass + " whitespace-nowrap shrink-0"} disabled={filters.search === ""}
@@ -2420,7 +2420,7 @@ function WorkerTable({
                     <span>{row.display_name}</span>
                   </span>
                 </td>
-                <td className={DATA_TABLE_TD_CLASS + " whitespace-nowrap"} data-label="Mã NLĐ">
+                <td className={DATA_TABLE_TD_CLASS + " whitespace-nowrap"} data-label={row.worker_code ? "Mã NLĐ" : "Mã đợt"}>
                   <div className={styles.codeStack}>
                     {row.worker_code ? (
                       <>
@@ -2431,11 +2431,14 @@ function WorkerTable({
                           {row.worker_code}
                         </span>
                         <span className={styles.legacyCodeHint}>
-                          Mã đợt cũ: {row.employee_code}
+                          Mã đợt: {row.employee_code}
                         </span>
                       </>
                     ) : (
-                      <span className="inline-flex items-center rounded-md border border-border/80 bg-surface-muted/75 px-2 py-0.5 font-mono text-xs font-medium text-[var(--navy)]">
+                      <span
+                        title="Mã đợt"
+                        className="inline-flex items-center rounded-md border border-border/80 bg-surface-muted/75 px-2 py-0.5 font-mono text-xs font-medium text-[var(--navy)]"
+                      >
                         {row.employee_code}
                       </span>
                     )}
@@ -5027,7 +5030,7 @@ function RootProfileSearchPanel({
       notify.success({
         title:
           res.data.mode === "ALREADY_ACTIVE"
-            ? `Đã có tài khoản gắn với hồ sơ gốc ${item.worker_code}`
+            ? `Đã có tài khoản gắn với hồ sơ NLĐ ${item.worker_code}`
             : `Đã tạo tài khoản NLĐ cho ${item.worker_code}`,
       });
       return;
@@ -5042,7 +5045,7 @@ function RootProfileSearchPanel({
       onAccountProvisioned?.("", false, item.worker_id);
     }
     if (res.kind === "stale_profile") {
-      notify.error({ title: "Hồ sơ vừa thay đổi. Đang tải lại danh sách hồ sơ gốc…" });
+      notify.error({ title: "Hồ sơ vừa thay đổi. Đang tải lại danh sách hồ sơ NLĐ…" });
       void runSearch(activeSearch.queryText, activeSearch.onlyUnassigned, offset);
       return;
     }
@@ -5088,7 +5091,7 @@ function RootProfileSearchPanel({
       if (controller.signal.aborted) return;
       if (response.status === 403) {
         setState("error");
-        setErrorText("Tài khoản hiện tại không có quyền tra cứu hồ sơ gốc NLĐ.");
+        setErrorText("Tài khoản hiện tại không có quyền tra cứu hồ sơ NLĐ.");
         setItems([]);
         setTotal(0);
         setOffset(0);
@@ -5097,7 +5100,7 @@ function RootProfileSearchPanel({
       const parsed = response.status === 200 ? parseRootProfileSearchResponse(body) : null;
       if (parsed === null) {
         setState("error");
-        setErrorText("Không tải được kết quả tra cứu hồ sơ gốc. Vui lòng thử lại.");
+        setErrorText("Không tải được kết quả tra cứu hồ sơ NLĐ. Vui lòng thử lại.");
         setItems([]);
         setTotal(0);
         setOffset(0);
@@ -5111,7 +5114,7 @@ function RootProfileSearchPanel({
     } catch {
       if (controller.signal.aborted) return;
       setState("error");
-      setErrorText("Mất kết nối khi tra cứu hồ sơ gốc.");
+      setErrorText("Mất kết nối khi tra cứu hồ sơ NLĐ.");
     }
   }
 
@@ -5129,10 +5132,10 @@ function RootProfileSearchPanel({
       <div className={styles.rootSearchHeader}>
         <div>
           <h2 id="root-profile-search-heading" className="text-base font-semibold text-navy">
-            Hồ sơ gốc / Chưa vào dự án
+            Hồ sơ NLĐ / Chưa vào dự án
           </h2>
           <p className="text-xs text-muted">
-            Tra cứu theo họ tên tiếng Việt, số CCCD 12 số, mã NLD-xxxxxxx hoặc mã đợt cũ (bao gồm Chưa vào dự án — hồ sơ đã có mã NLD-, chưa gắn đợt làm việc — và NLĐ đã nghỉ việc).
+            Tra cứu theo họ tên tiếng Việt, số CCCD 12 số, mã NLD-xxxxxxx hoặc mã đợt (bao gồm Chưa vào dự án — hồ sơ đã có mã NLD-, chưa gắn đợt làm việc — và NLĐ đã nghỉ việc).
           </p>
         </div>
         <button
@@ -5158,7 +5161,7 @@ function RootProfileSearchPanel({
         }}
       >
         <label htmlFor={inputId} className="sr-only">
-          Tìm hồ sơ gốc theo tên, CCCD, mã NLD hoặc mã đợt cũ
+          Tìm hồ sơ NLĐ theo tên, CCCD, mã NLD hoặc mã đợt
         </label>
         <input
           id={inputId}
@@ -5166,7 +5169,7 @@ function RootProfileSearchPanel({
           type="search"
           maxLength={200}
           className={inputClass + " " + styles.rootSearchInput}
-          placeholder="Nhập họ tên, CCCD 12 số, NLD-xxxxxxx hoặc mã đợt cũ…"
+          placeholder="Nhập họ tên, CCCD 12 số, NLD-xxxxxxx hoặc mã đợt…"
           value={queryText}
           onChange={(event) => setQueryText(event.target.value)}
         />
@@ -5192,7 +5195,7 @@ function RootProfileSearchPanel({
           className={primaryClass}
           disabled={state === "loading"}
         >
-          {state === "loading" ? "Đang tìm…" : "Tra cứu hồ sơ gốc"}
+          {state === "loading" ? "Đang tìm…" : "Tra cứu hồ sơ NLĐ"}
         </button>
       </form>
 
@@ -5205,8 +5208,8 @@ function RootProfileSearchPanel({
       {state === "ready" && items.length === 0 ? (
         <p role="status" className={infoClass}>
           {activeSearch.onlyUnassigned
-            ? "Không tìm thấy hồ sơ gốc nào đang ở trạng thái Chưa vào dự án."
-            : "Không tìm thấy hồ sơ gốc phù hợp."}
+            ? "Không tìm thấy hồ sơ NLĐ nào đang ở trạng thái Chưa vào dự án."
+            : "Không tìm thấy hồ sơ NLĐ phù hợp."}
         </p>
       ) : null}
 

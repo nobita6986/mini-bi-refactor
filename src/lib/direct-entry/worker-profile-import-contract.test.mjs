@@ -53,6 +53,14 @@ test("header canonical cua template dung danh sach T0-locked, khong co alias imp
 test("alias import van duoc nhan, ke ca 'Ma so ung vien' -> employee_code", () => {
   assert.equal(isKnownWorkerProfileHeader("Mã số ứng viên"), true);
   assert.equal(isKnownWorkerProfileHeader("  mã   SỐ   ứng   viên  "), true);
+  assert.equal(isKnownWorkerProfileHeader("Mã đợt"), true);
+  assert.equal(isKnownWorkerProfileHeader("Mã đợt cũ"), true);
+  assert.equal(resolveWorkerProfileHeader([
+    "Mã đợt", "Dự án", "Ngày bắt đầu làm việc", "Họ và tên", "Tên NV Tuyển dụng", "Loại hình LĐ",
+  ]).columns[0].key, "employee_code");
+  assert.equal(resolveWorkerProfileHeader([
+    "Mã đợt cũ", "Dự án", "Ngày bắt đầu làm việc", "Họ và tên", "Tên NV Tuyển dụng", "Loại hình LĐ",
+  ]).columns[0].key, "employee_code");
   assert.equal(isKnownWorkerProfileHeader("Ngày vào"), true);
   assert.equal(isKnownWorkerProfileHeader("Tên Công ty/Dự án làm việc"), true);
   assert.equal(isKnownWorkerProfileHeader("Họ tên NLĐ"), true);

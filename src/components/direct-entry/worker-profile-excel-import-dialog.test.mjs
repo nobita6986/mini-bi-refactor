@@ -97,4 +97,6 @@ test("P1 #1 & P2 regressions: skips post-commit auto-preview on re-render and pr
   assert.match(dialogCode, /value=\{draft\.firstWorkDateRaw \|\| draft\.firstWorkDate\}/);
   assert.match(dialogCode, /value=\{draft\.leaveDateRaw\}/);
   assert.match(dialogCode, /normalizePasteDate\(raw\)/);
+  assert.match(dialog, /có riêng cột Mã NLĐ và Mã đợt\)/);
+  assert.doesNotMatch(dialog, /Mã đợt cũ/);
 });

@@ -967,7 +967,7 @@ export function WorkerProfileExcelImportDialog({
               </label>
 
               <p className={styles.hintText}>
-                Hỗ trợ tệp mẫu cũ, tệp mẫu mới (có riêng cột Mã NLĐ và Mã đợt cũ) và tệp xuất Excel từ
+                Hỗ trợ tệp mẫu cũ, tệp mẫu mới (có riêng cột Mã NLĐ và Mã đợt) và tệp xuất Excel từ
                 danh sách NLĐ. Cột CCCD luôn được giữ đúng 12 chữ số dạng văn bản (không mất số 0 đầu).
               </p>
             </section>

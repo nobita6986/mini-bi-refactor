@@ -21,6 +21,7 @@ import { formatVnDate, formatVnDateTime } from "@/lib/vn-date-format";
 import styles from "./worker-review-holds-panel.module.css";
 
 const REVIEW_HOLDS_ENDPOINT = "/api/direct-entry/worker-profiles/review-holds";
+const AUTO_MERGE_ENDPOINT = `${REVIEW_HOLDS_ENDPOINT}/auto-merge`;
 export const REVIEW_HOLDS_PAGE_SIZE = 50;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -116,6 +117,33 @@ export type ReviewHoldsListPage = {
   items: ReviewHoldItem[];
 };
 
+export type AutoMergeSkippedItem = {
+  hold_id: string;
+  hold_reason: string;
+  cccd_masked: string | null;
+  cccd_ref: string | null;
+  reason: string;
+  acct_reason: string | null;
+};
+
+export type AutoMergeResult = {
+  ok: true;
+  dry_run: boolean;
+  total_open_legacy_holds: number;
+  transfer_holds_untouched_count: number;
+  eligible_count: number;
+  needs_manual_count: number;
+  merged_count: number;
+  created_profiles_count: number;
+  reused_profiles_count: number;
+  attached_entries_count: number;
+  account_links_created_count: number;
+  skipped_count: number;
+  remaining_open_holds_count: number;
+  remaining_by_reason: Record<string, number>;
+  skipped_items: AutoMergeSkippedItem[];
+};
+
 type LegacyMergeFormState = {
   display_name: string;
   date_of_birth: string;
@@ -197,6 +225,58 @@ function formatHoldReasonLabel(reason: string): string {
     return "Hồ sơ cũ thiếu ngày sinh — cần xác minh";
   }
   return reviewHoldReasonUiLabel(reason);
+}
+
+const AUTO_MERGE_ACCOUNT_REASON_LABELS: Readonly<Record<string, string>> = Object.freeze({
+  ACCOUNT_HAS_OTHER_PROFILE_VERIFIED_LINK:
+    "Xung đột tài khoản Cổng NLĐ (đã có đợt xác minh thuộc hồ sơ NLĐ khác)",
+  ACCOUNT_OWNED_BY_OTHER_PROFILE:
+    "Xung đột tài khoản Cổng NLĐ (tài khoản đã gắn hồ sơ NLĐ khác)",
+  ACCOUNT_CCCD_MISMATCH: "Xung đột tài khoản Cổng NLĐ (CCCD không khớp)",
+  MULTIPLE_WORKER_ACCOUNTS: "Xung đột tài khoản Cổng NLĐ (có nhiều tài khoản trùng khớp)",
+  ACCOUNT_MAPPING_REVIEW_CONFLICT:
+    "Xung đột tài khoản Cổng NLĐ (đang chờ đối chiếu tài khoản)",
+});
+
+const AUTO_MERGE_SKIP_REASON_LABELS: Readonly<Record<string, string>> = Object.freeze({
+  NAME_CONFLICT: "Khác họ tên giữa các đợt / hồ sơ",
+  DOB_CONFLICT: "Khác ngày sinh giữa các đợt / hồ sơ",
+  INSUFFICIENT_DOB_EVIDENCE: "Thiếu ngày sinh đã xác minh",
+  MULTIPLE_EXISTING_PROFILES: "Có nhiều hơn 1 hồ sơ gốc trùng khớp",
+  MISSING_DISPLAY_NAME: "Thiếu họ tên đã xác minh",
+  ALIAS_CONFLICT: "Mã đợt trùng với hồ sơ NLĐ khác",
+  ENTRY_CCCD_MISMATCH: "CCCD trên đợt làm việc không khớp phiếu",
+  NO_UNLINKED_ENTRIES: "Không còn đợt làm việc chưa gắn hồ sơ",
+  INVALID_HOLD_CCCD: "CCCD trên phiếu không hợp lệ (không đủ 12 số)",
+  INVALID_HOLD_REASON: "Loại phiếu không thuộc phạm vi hợp nhất tự động",
+  ALREADY_RESOLVED_CONCURRENTLY: "Đã được xử lý đồng thời trước đó",
+  CONCURRENT_CONFLICT: "Xung đột cập nhật đồng thời — cần kiểm tra lại",
+});
+
+export function autoMergeSkipReasonUiLabel(
+  reason: string,
+  acctReason?: string | null,
+): string {
+  const normalizedReason = reason.trim().toUpperCase();
+  if (normalizedReason === "ACCOUNT_LINK_CONFLICT") {
+    const normalizedAcct = acctReason?.trim().toUpperCase() ?? "";
+    return (
+      AUTO_MERGE_ACCOUNT_REASON_LABELS[normalizedAcct] ??
+      "Xung đột liên kết tài khoản Cổng NLĐ"
+    );
+  }
+  return AUTO_MERGE_SKIP_REASON_LABELS[normalizedReason] ?? "Cần xác minh thủ công";
+}
+
+function summarizeAutoMergeSkippedReasons(
+  items: readonly AutoMergeSkippedItem[],
+): Array<{ label: string; count: number }> {
+  const counts = new Map<string, number>();
+  for (const item of items) {
+    const label = autoMergeSkipReasonUiLabel(item.reason, item.acct_reason);
+    counts.set(label, (counts.get(label) ?? 0) + 1);
+  }
+  return Array.from(counts.entries()).map(([label, count]) => ({ label, count }));
 }
 
 export function reviewHoldSourceBadge(
@@ -844,7 +924,84 @@ export function projectReviewHoldsListResponse(payload: unknown): ReviewHoldItem
   return projectReviewHoldsListPage(payload)?.items ?? null;
 }
 
+export function projectAutoMergeResponse(payload: unknown): AutoMergeResult | null {
+  if (
+    !isRecord(payload) ||
+    payload.ok !== true ||
+    typeof payload.dry_run !== "boolean" ||
+    !isNonNegativeSafeInt(payload.total_open_legacy_holds) ||
+    !isNonNegativeSafeInt(payload.transfer_holds_untouched_count) ||
+    !isNonNegativeSafeInt(payload.eligible_count) ||
+    !isNonNegativeSafeInt(payload.needs_manual_count) ||
+    !isNonNegativeSafeInt(payload.merged_count) ||
+    !isNonNegativeSafeInt(payload.created_profiles_count) ||
+    !isNonNegativeSafeInt(payload.reused_profiles_count) ||
+    !isNonNegativeSafeInt(payload.attached_entries_count) ||
+    !isNonNegativeSafeInt(payload.account_links_created_count) ||
+    !isNonNegativeSafeInt(payload.skipped_count) ||
+    !isNonNegativeSafeInt(payload.remaining_open_holds_count) ||
+    !isRecord(payload.remaining_by_reason) ||
+    !Array.isArray(payload.skipped_items)
+  ) {
+    return null;
+  }
+
+  const remainingByReason: Record<string, number> = {};
+  for (const [key, val] of Object.entries(payload.remaining_by_reason)) {
+    if (!isNonNegativeSafeInt(val)) return null;
+    remainingByReason[key] = val;
+  }
+
+  const skippedItems: AutoMergeSkippedItem[] = [];
+  for (const item of payload.skipped_items) {
+    if (
+      !isRecord(item) ||
+      typeof item.hold_id !== "string" ||
+      typeof item.hold_reason !== "string" ||
+      typeof item.reason !== "string" ||
+      (item.cccd_masked !== undefined &&
+        item.cccd_masked !== null &&
+        typeof item.cccd_masked !== "string") ||
+      (item.cccd_ref !== undefined && item.cccd_ref !== null && typeof item.cccd_ref !== "string") ||
+      (item.acct_reason !== undefined &&
+        item.acct_reason !== null &&
+        typeof item.acct_reason !== "string")
+    ) {
+      return null;
+    }
+    skippedItems.push({
+      hold_id: item.hold_id,
+      hold_reason: item.hold_reason,
+      cccd_masked: item.cccd_masked ?? null,
+      cccd_ref: item.cccd_ref ?? null,
+      reason: item.reason,
+      acct_reason: item.acct_reason ?? null,
+    });
+  }
+
+  return {
+    ok: true,
+    dry_run: payload.dry_run,
+    total_open_legacy_holds: payload.total_open_legacy_holds,
+    transfer_holds_untouched_count: payload.transfer_holds_untouched_count,
+    eligible_count: payload.eligible_count,
+    needs_manual_count: payload.needs_manual_count,
+    merged_count: payload.merged_count,
+    created_profiles_count: payload.created_profiles_count,
+    reused_profiles_count: payload.reused_profiles_count,
+    attached_entries_count: payload.attached_entries_count,
+    account_links_created_count: payload.account_links_created_count,
+    skipped_count: payload.skipped_count,
+    remaining_open_holds_count: payload.remaining_open_holds_count,
+    remaining_by_reason: remainingByReason,
+    skipped_items: skippedItems,
+  };
+}
+
 export function reviewHoldResolveErrorMessage(status: number, code?: string | null): string {
+  if (code === "REVIEW_HOLD_ACCOUNT_CONFLICT") {
+    return "Không thể đóng phiếu đối chiếu vì tài khoản Cổng NLĐ đang có đợt làm việc đã xác minh thuộc hồ sơ NLĐ khác.";
+  }
   if (code === "REVIEW_HOLD_SOURCE_CYCLE") {
     return "Không thể gắn đợt nguồn này vì sẽ tạo vòng phụ thuộc giữa các đợt chuyển dự án.";
   }
@@ -918,9 +1075,12 @@ export function WorkerReviewHoldsPanel({
   const resolutionSelectId = useId();
   const sourceSelectId = useId();
   const noteId = useId();
+  const autoMergeNoteId = useId();
   const existingWorkerIdInputId = useId();
   const openerRef = useRef<HTMLElement | null>(null);
+  const autoMergeOpenerRef = useRef<HTMLElement | null>(null);
   const loadSeqRef = useRef(0);
+  const autoMergePreviewSeqRef = useRef(0);
   const onOpenCountChangeRef = useRef(onOpenCountChange);
   const onAccessDeniedRef = useRef(onAccessDenied);
   useEffect(() => {
@@ -963,6 +1123,16 @@ export function WorkerReviewHoldsPanel({
   const [dirtyMergeFields, setDirtyMergeFields] = useState<ReadonlySet<LegacyMergeFieldKey>>(
     () => new Set(),
   );
+
+  // Batch Auto-Merge dialog & result state
+  const [autoMergeOpen, setAutoMergeOpen] = useState(false);
+  const [autoMergePreviewLoading, setAutoMergePreviewLoading] = useState(false);
+  const [autoMergePreviewError, setAutoMergePreviewError] = useState<string | null>(null);
+  const [autoMergePreview, setAutoMergePreview] = useState<AutoMergeResult | null>(null);
+  const [autoMergeNote, setAutoMergeNote] = useState("");
+  const [autoMergeSubmitting, setAutoMergeSubmitting] = useState(false);
+  const [autoMergeSubmitError, setAutoMergeSubmitError] = useState<string | null>(null);
+  const [autoMergeResult, setAutoMergeResult] = useState<AutoMergeResult | null>(null);
 
   const loadHolds = useCallback(
     async (filter: ReviewHoldStatusFilter, requestedOffset: number) => {
@@ -1058,6 +1228,124 @@ export function WorkerReviewHoldsPanel({
 
   const secondaryBtn = buttonClasses({ variant: "secondary", size: "sm" });
   const primaryBtn = buttonClasses({ variant: "primary", size: "sm" });
+
+  async function loadAutoMergePreview(): Promise<void> {
+    const seq = ++autoMergePreviewSeqRef.current;
+    setAutoMergePreviewLoading(true);
+    setAutoMergePreviewError(null);
+    setAutoMergePreview(null);
+    try {
+      const response = await fetch(AUTO_MERGE_ENDPOINT, {
+        cache: "no-store",
+        credentials: "same-origin",
+        headers: { accept: "application/json" },
+      });
+      if (seq !== autoMergePreviewSeqRef.current) return;
+      if (response.status === 401 || response.status === 403 || response.status === 404) {
+        setAutoMergeOpen(false);
+        setAccessState("hidden");
+        onAccessDeniedRef.current?.();
+        return;
+      }
+      const payload = (await response.json().catch(() => null)) as unknown;
+      if (seq !== autoMergePreviewSeqRef.current) return;
+      if (response.status !== 200) {
+        setAutoMergePreviewError("Không tải được bản xem trước hợp nhất tự động.");
+        return;
+      }
+      const projected = projectAutoMergeResponse(payload);
+      if (!projected || !projected.dry_run) {
+        setAutoMergePreviewError("Dữ liệu xem trước hợp nhất tự động không đúng định dạng.");
+        return;
+      }
+      setAutoMergePreview(projected);
+    } catch {
+      if (seq !== autoMergePreviewSeqRef.current) return;
+      setAutoMergePreviewError("Mất kết nối khi tải bản xem trước hợp nhất tự động.");
+    } finally {
+      if (seq === autoMergePreviewSeqRef.current) {
+        setAutoMergePreviewLoading(false);
+      }
+    }
+  }
+
+  function openAutoMergeDialog(trigger: HTMLElement | null): void {
+    autoMergeOpenerRef.current = trigger;
+    setAutoMergeOpen(true);
+    setAutoMergeNote("");
+    setAutoMergeSubmitError(null);
+    void loadAutoMergePreview();
+  }
+
+  async function submitAutoMerge(event: React.FormEvent<HTMLFormElement>): Promise<void> {
+    event.preventDefault();
+    if (
+      autoMergePreviewLoading ||
+      autoMergeSubmitting ||
+      !autoMergePreview ||
+      autoMergePreview.eligible_count === 0
+    ) {
+      return;
+    }
+    const trimmedNote = autoMergeNote.trim();
+    if (trimmedNote.length > 1000) {
+      setAutoMergeSubmitError("Ghi chú xử lý không được vượt quá 1.000 ký tự.");
+      return;
+    }
+    setAutoMergeSubmitting(true);
+    setAutoMergeSubmitError(null);
+    try {
+      const response = await fetch(AUTO_MERGE_ENDPOINT, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          accept: "application/json",
+        },
+        credentials: "same-origin",
+        body: JSON.stringify(trimmedNote ? { note: trimmedNote } : {}),
+      });
+      const payload = (await response.json().catch(() => null)) as {
+        ok?: unknown;
+        code?: unknown;
+        message?: unknown;
+      } | null;
+      if (response.status !== 200 || payload?.ok !== true) {
+        const code = typeof payload?.code === "string" ? payload.code : null;
+        if (response.status === 401 || response.status === 403 || response.status === 404) {
+          setAutoMergeOpen(false);
+          setAccessState("hidden");
+          onAccessDeniedRef.current?.();
+          return;
+        }
+        const serverMessage =
+          typeof payload?.message === "string" && payload.message.trim().length > 0
+            ? payload.message.trim()
+            : null;
+        setAutoMergeSubmitError(
+          serverMessage ?? reviewHoldResolveErrorMessage(response.status, code),
+        );
+        return;
+      }
+      const projected = projectAutoMergeResponse(payload);
+      if (!projected || projected.dry_run !== false) {
+        setAutoMergeSubmitError("Kết quả hợp nhất tự động trả về không đúng định dạng.");
+        return;
+      }
+      setAutoMergeOpen(false);
+      setAutoMergeResult(projected);
+      notify.success({
+        title: `Đã hợp nhất tự động ${projected.merged_count} cụm hồ sơ cũ (gắn ${projected.attached_entries_count} đợt, còn ${projected.remaining_open_holds_count} phiếu mở).`,
+        dedupeKey: "worker-review-holds-auto-merge",
+      });
+      await loadHolds(statusFilter, 0);
+      onOpenCountChangeRef.current?.(projected.remaining_open_holds_count);
+      onResolved?.();
+    } catch {
+      setAutoMergeSubmitError("Mất kết nối khi chạy hợp nhất tự động. Vui lòng thử lại.");
+    } finally {
+      setAutoMergeSubmitting(false);
+    }
+  }
 
   function openResolveDialog(item: ReviewHoldItem, trigger: HTMLElement | null): void {
     openerRef.current = trigger;
@@ -1329,7 +1617,9 @@ export function WorkerReviewHoldsPanel({
       if (response.status !== 200 || payload?.ok !== true) {
         const code = typeof payload?.code === "string" ? payload.code : null;
         const serverMessage =
-          (code === "REVIEW_HOLD_SOURCE_CYCLE" || code === "REVIEW_HOLD_LEGACY_UNRESOLVED") &&
+          (code === "REVIEW_HOLD_SOURCE_CYCLE" ||
+            code === "REVIEW_HOLD_LEGACY_UNRESOLVED" ||
+            code === "REVIEW_HOLD_ACCOUNT_CONFLICT") &&
           typeof payload?.message === "string" &&
           payload.message.trim().length > 0
             ? payload.message.trim()
@@ -1483,6 +1773,17 @@ export function WorkerReviewHoldsPanel({
   const rangeEnd = offset + items.length;
   const hasPrevPage = offset > 0;
   const hasNextPage = offset + pageLimit < totalCount;
+  const autoMergePreviewSkippedSummary = autoMergePreview
+    ? summarizeAutoMergeSkippedReasons(autoMergePreview.skipped_items)
+    : [];
+  const autoMergeResultSkippedSummary = autoMergeResult
+    ? summarizeAutoMergeSkippedReasons(autoMergeResult.skipped_items)
+    : [];
+  const autoMergeConfirmDisabled =
+    autoMergePreviewLoading ||
+    autoMergeSubmitting ||
+    !autoMergePreview ||
+    autoMergePreview.eligible_count === 0;
 
   return (
     <section
@@ -1550,6 +1851,17 @@ export function WorkerReviewHoldsPanel({
                 <option value="RESOLVED">Đã xử lý</option>
                 <option value="ALL">Tất cả</option>
               </select>
+              {accessState === "allowed" ? (
+                <button
+                  type="button"
+                  data-testid="worker-review-holds-auto-merge-btn"
+                  className={secondaryBtn}
+                  disabled={loading}
+                  onClick={(event) => openAutoMergeDialog(event.currentTarget)}
+                >
+                  Hợp nhất tự động
+                </button>
+              ) : null}
             </div>
             <button
               type="button"
@@ -1560,6 +1872,41 @@ export function WorkerReviewHoldsPanel({
               Tải lại
             </button>
           </div>
+
+          {autoMergeResult ? (
+            <div
+              role="status"
+              data-testid="worker-review-holds-auto-merge-result"
+              className="rounded-lg border border-emerald-500/40 bg-emerald-50 p-3 text-sm text-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-100"
+            >
+              <p className="font-semibold">
+                Đã hợp nhất tự động {autoMergeResult.merged_count} cụm hồ sơ cũ (tạo mới{" "}
+                {autoMergeResult.created_profiles_count}, dùng lại{" "}
+                {autoMergeResult.reused_profiles_count} hồ sơ gốc, gắn{" "}
+                {autoMergeResult.attached_entries_count} đợt làm việc, liên kết{" "}
+                {autoMergeResult.account_links_created_count} tài khoản NLĐ).
+              </p>
+              <p className="mt-1 text-xs">
+                Còn {autoMergeResult.remaining_open_holds_count} phiếu đang chờ xử lý
+                {autoMergeResult.needs_manual_count > 0
+                  ? ` (trong đó ${autoMergeResult.needs_manual_count} cụm hồ sơ cũ cần xác minh thủ công)`
+                  : ""}
+                {autoMergeResult.transfer_holds_untouched_count > 0
+                  ? ` · ${autoMergeResult.transfer_holds_untouched_count} phiếu chuyển dự án giữ nguyên luồng xác nhận`
+                  : ""}
+                .
+              </p>
+              {autoMergeResultSkippedSummary.length > 0 ? (
+                <ul className="mt-1.5 list-disc space-y-0.5 pl-5 text-xs">
+                  {autoMergeResultSkippedSummary.map((item) => (
+                    <li key={item.label}>
+                      {item.label}: {item.count} cụm
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+            </div>
+          ) : null}
 
           {lastSuccessMessage ? (
             <p
@@ -1691,7 +2038,7 @@ export function WorkerReviewHoldsPanel({
                             <dt>Dự án tiếp nhận</dt>
                             <dd>
                               {item.target_project_name ?? "—"}
-                              {item.target_employee_code ? ` · ${item.target_employee_code}` : ""}
+                              {item.target_employee_code ? ` · Mã đợt: ${item.target_employee_code}` : ""}
                               {targetStatusLabel ? ` (${targetStatusLabel})` : ""}
                             </dd>
                           </div>
@@ -1731,7 +2078,7 @@ export function WorkerReviewHoldsPanel({
                                   </strong>
                                   {source.employee_code ? (
                                     <span className="font-mono text-xs text-muted">
-                                      {source.employee_code}
+                                      Mã đợt: {source.employee_code}
                                     </span>
                                   ) : null}
                                   {source.first_work_date ? (
@@ -1865,7 +2212,7 @@ export function WorkerReviewHoldsPanel({
                                 </strong>
                                 {source.employee_code ? (
                                   <span className="font-mono text-xs text-muted">
-                                    {source.employee_code}
+                                    Mã đợt: {source.employee_code}
                                   </span>
                                 ) : null}
                                 {source.first_work_date ? (
@@ -1964,7 +2311,7 @@ export function WorkerReviewHoldsPanel({
                                       </span>
                                       {source.employee_code ? (
                                         <span className="ml-1 font-mono text-xs text-muted">
-                                          ({source.employee_code})
+                                          (Mã đợt: {source.employee_code})
                                         </span>
                                       ) : null}
                                     </span>
@@ -2425,6 +2772,166 @@ export function WorkerReviewHoldsPanel({
                 </footer>
               </form>
             ) : null}
+          </Dialog.Content>
+        </Dialog.Portal>
+      </Dialog.Root>
+
+      <Dialog.Root
+        open={autoMergeOpen}
+        onOpenChange={(nextOpen) => {
+          if (!nextOpen && !autoMergeSubmitting) {
+            setAutoMergeOpen(false);
+            setAutoMergeSubmitError(null);
+          }
+        }}
+      >
+        <Dialog.Portal>
+          <Dialog.Overlay
+            className="fixed inset-0 z-40 bg-[var(--backdrop)] backdrop-blur-[7px]"
+            data-ui-overlay-motion="true"
+          />
+          <Dialog.Content
+            data-testid="worker-review-holds-auto-merge-dialog"
+            data-ui-dialog-motion="true"
+            onCloseAutoFocus={(event) => {
+              const opener = autoMergeOpenerRef.current;
+              if (opener && opener.isConnected) {
+                event.preventDefault();
+                opener.focus();
+              }
+            }}
+            className="fixed left-1/2 top-1/2 z-50 flex max-h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] max-w-lg -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-2xl border border-border border-t-2 border-t-primary bg-surface text-foreground shadow-[var(--shadow-dialog)] outline-none"
+          >
+            <form
+              className="flex min-h-0 w-full flex-col"
+              onSubmit={(event) => void submitAutoMerge(event)}
+            >
+              <header className="flex shrink-0 items-start justify-between gap-4 border-b border-border bg-surface px-4 py-4">
+                <div>
+                  <Dialog.Title className="text-lg font-semibold text-navy">
+                    Hợp nhất tự động hồ sơ cũ
+                  </Dialog.Title>
+                  <Dialog.Description className="mt-1 text-xs text-muted">
+                    Quét toàn bộ hàng đợi hồ sơ cũ đang mở (không phụ thuộc trang hiện tại) và chỉ
+                    tự động gắn những cụm khớp 100% họ tên, ngày sinh, CCCD và tài khoản NLĐ.
+                  </Dialog.Description>
+                </div>
+                <button
+                  type="button"
+                  aria-label="Đóng hộp thoại hợp nhất tự động"
+                  disabled={autoMergeSubmitting}
+                  className="inline-flex size-9 shrink-0 items-center justify-center rounded-full border border-border bg-surface text-lg text-muted hover:bg-muted/10"
+                  onClick={() => setAutoMergeOpen(false)}
+                >
+                  ×
+                </button>
+              </header>
+
+              <div className="min-h-0 flex-1 space-y-4 overflow-y-auto bg-surface-muted px-4 py-4">
+                {autoMergePreviewLoading ? (
+                  <p role="status" className="text-sm text-muted">
+                    Đang kiểm tra toàn bộ hàng đợi hồ sơ cũ…
+                  </p>
+                ) : autoMergePreviewError ? (
+                  <div className="space-y-2 rounded-lg border border-red-500/40 bg-red-50 p-3 text-sm text-red-700 dark:bg-red-950/40 dark:text-red-300">
+                    <p role="alert">{autoMergePreviewError}</p>
+                    <button
+                      type="button"
+                      className={secondaryBtn}
+                      onClick={() => void loadAutoMergePreview()}
+                    >
+                      Thử lại
+                    </button>
+                  </div>
+                ) : autoMergePreview ? (
+                  <div className="space-y-3" data-testid="worker-review-holds-auto-merge-preview">
+                    <div className="rounded-lg border border-border bg-surface p-3 text-sm">
+                      <p className="font-medium text-foreground">
+                        Tổng {autoMergePreview.total_open_legacy_holds} cụm hồ sơ cũ đang mở trên toàn
+                        hàng đợi:
+                      </p>
+                      <ul className="mt-2 space-y-1 text-sm">
+                        <li className="text-emerald-700 dark:text-emerald-300">
+                          <strong>{autoMergePreview.eligible_count}</strong> cụm đủ điều kiện tự động
+                          hợp nhất
+                        </li>
+                        <li className="text-amber-700 dark:text-amber-300">
+                          <strong>{autoMergePreview.needs_manual_count}</strong> cụm còn cần xác minh
+                          thủ công
+                        </li>
+                      </ul>
+
+                      {autoMergePreviewSkippedSummary.length > 0 ? (
+                        <div className="mt-2.5 border-t border-border pt-2">
+                          <p className="text-xs font-medium text-muted">
+                            Lý do các cụm cần xác minh thủ công:
+                          </p>
+                          <ul className="mt-1 list-disc space-y-0.5 pl-5 text-xs text-muted">
+                            {autoMergePreviewSkippedSummary.map((item) => (
+                              <li key={item.label}>
+                                {item.label}: {item.count} cụm
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      ) : null}
+                    </div>
+
+                    <p className="rounded-lg border border-border bg-surface p-2.5 text-xs text-muted">
+                      Lưu ý: <strong>{autoMergePreview.transfer_holds_untouched_count}</strong>{" "}
+                      phiếu chuyển dự án vẫn giữ nguyên luồng xác nhận hiện hành và không bị ảnh
+                      hưởng.
+                    </p>
+                  </div>
+                ) : null}
+
+                <div className="flex flex-col gap-1.5">
+                  <label htmlFor={autoMergeNoteId} className="text-sm font-medium text-navy">
+                    Ghi chú hợp nhất tự động (không bắt buộc)
+                  </label>
+                  <textarea
+                    id={autoMergeNoteId}
+                    data-testid="worker-review-holds-auto-merge-note"
+                    maxLength={1000}
+                    disabled={autoMergePreviewLoading || autoMergeSubmitting}
+                    placeholder="Nhập ghi chú kiểm tra hàng loạt nếu cần…"
+                    className="min-h-20 w-full rounded-lg border border-border bg-surface p-3 text-sm text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:opacity-60"
+                    value={autoMergeNote}
+                    onChange={(event) => setAutoMergeNote(event.target.value)}
+                  />
+                </div>
+
+                {autoMergeSubmitError ? (
+                  <p
+                    role="alert"
+                    data-testid="worker-review-holds-auto-merge-error"
+                    className="rounded-lg border border-red-500/40 bg-red-50 p-3 text-sm text-red-700 dark:bg-red-950/40 dark:text-red-300"
+                  >
+                    {autoMergeSubmitError}
+                  </p>
+                ) : null}
+              </div>
+
+              <footer className={styles.dialogFooter}>
+                <button
+                  type="button"
+                  className={secondaryBtn}
+                  disabled={autoMergeSubmitting}
+                  onClick={() => setAutoMergeOpen(false)}
+                >
+                  Đóng
+                </button>
+                <button
+                  type="submit"
+                  data-testid="worker-review-holds-auto-merge-confirm"
+                  className={primaryBtn}
+                  disabled={autoMergeConfirmDisabled}
+                  aria-busy={autoMergeSubmitting}
+                >
+                  {autoMergeSubmitting ? "Đang hợp nhất…" : "Chạy hợp nhất tự động"}
+                </button>
+              </footer>
+            </form>
           </Dialog.Content>
         </Dialog.Portal>
       </Dialog.Root>

@@ -1699,7 +1699,15 @@ export function WorkerIntakeTwoStep({
                   Đóng
                 </button>
               </div>
-              <video ref={videoRef} className={styles.cameraVideo} playsInline muted />
+              <div className={styles.cameraStage} data-testid="intake-qr-camera-stage">
+                <video
+                  ref={videoRef}
+                  className={styles.cameraVideo}
+                  data-testid="intake-qr-camera-video"
+                  playsInline
+                  muted
+                />
+              </div>
             </div>
           )}
 

@@ -3,8 +3,10 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 
 import {
+  executeWorkerReviewHoldsAutoMerge,
   getWorkerReviewHolds,
   postResolveWorkerReviewHold,
+  previewWorkerReviewHoldsAutoMerge,
 } from "./worker-identity-review-holds-server.ts";
 
 const AUTH_SUB = "91000000-0000-4000-8000-000000000001";
@@ -21,6 +23,10 @@ const listRouteSource = readFileSync(
 );
 const resolveRouteSource = readFileSync(
   new URL("../../app/api/direct-entry/worker-profiles/review-holds/[holdId]/resolve/route.ts", import.meta.url),
+  "utf8",
+);
+const autoMergeRouteSource = readFileSync(
+  new URL("../../app/api/direct-entry/worker-profiles/review-holds/auto-merge/route.ts", import.meta.url),
   "utf8",
 );
 
@@ -105,6 +111,13 @@ test("review-holds routes enforce Next.js 16 async params, server-only, nodejs, 
   assert.match(resolveRouteSource, /DIRECT_ENTRY_API_ENABLED !== "true"/);
   assert.match(resolveRouteSource, /Promise<\{ holdId: string \}>/);
   assert.match(resolveRouteSource, /await context\.params/);
+
+  assert.match(autoMergeRouteSource, /import "server-only";/);
+  assert.match(autoMergeRouteSource, /export const runtime = "nodejs";/);
+  assert.match(autoMergeRouteSource, /export const dynamic = "force-dynamic";/);
+  assert.match(autoMergeRouteSource, /DIRECT_ENTRY_API_ENABLED !== "true"/);
+  assert.match(autoMergeRouteSource, /export async function GET\(/);
+  assert.match(autoMergeRouteSource, /export async function POST\(/);
 });
 
 test("getWorkerReviewHolds validates gate, query params (incl. offset), staff auth, and projects paginated review holds", async () => {
@@ -1094,4 +1107,314 @@ test("review-holds server projects R3 per-field merge proposals, entry field_can
   );
   assert.equal(mergeRes.status, 200);
   assert.deepEqual(await mergeRes.json(), mergeWithProvenance);
+});
+
+test("postResolveWorkerReviewHold maps SQL PT409 REVIEW_HOLD_ACCOUNT_CONFLICT to 409 with Vietnamese message", async () => {
+  const res = await postResolveWorkerReviewHold(
+    new Request(`https://bi.example/api/direct-entry/worker-profiles/review-holds/${HOLD_ID}/resolve`, {
+      method: "POST",
+      headers: {
+        origin: "https://bi.example",
+        host: "bi.example",
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        resolution: "RECONCILE_MERGE",
+        entry_ids: [SOURCE_ENTRY_ID],
+        profile_mode: "USE_EXISTING",
+        existing_worker_id: WORKER_ID,
+      }),
+    }),
+    HOLD_ID,
+    "true",
+    {
+      resolveSession: okSession(),
+      rpc: async () => ({
+        data: null,
+        error: { code: "PT409", message: "REVIEW_HOLD_ACCOUNT_CONFLICT" },
+      }),
+    },
+  );
+  assert.equal(res.status, 409);
+  assert.equal(res.headers.get("cache-control"), "private, no-store");
+  assert.deepEqual(await res.json(), {
+    ok: false,
+    code: "REVIEW_HOLD_ACCOUNT_CONFLICT",
+    message:
+      "Không thể đóng phiếu đối chiếu vì tài khoản Cổng NLĐ đang có đợt làm việc đã xác minh thuộc hồ sơ NLĐ khác.",
+  });
+});
+
+test("previewWorkerReviewHoldsAutoMerge & executeWorkerReviewHoldsAutoMerge enforce guards, RPC contract, and zero-PII projection", async () => {
+  const previewUrl = "https://bi.example/api/direct-entry/worker-profiles/review-holds/auto-merge";
+  const calls = [];
+  const samplePreviewRpc = {
+    ok: true,
+    dry_run: true,
+    total_open_legacy_holds: 4,
+    transfer_holds_untouched_count: 2,
+    eligible_count: 2,
+    needs_manual_count: 2,
+    merged_count: 0,
+    created_profiles_count: 0,
+    reused_profiles_count: 0,
+    attached_entries_count: 0,
+    account_links_created_count: 0,
+    skipped_count: 2,
+    remaining_open_holds_count: 6,
+    remaining_by_reason: {
+      LEGACY_IDENTITY_CONFLICT: 3,
+      LEGACY_MISSING_DOB: 1,
+      AMBIGUOUS_MULTI_SOURCE_TRANSFER: 2,
+    },
+    eligible_items: [
+      {
+        hold_id: HOLD_ID,
+        hold_reason: "LEGACY_IDENTITY_CONFLICT",
+        cccd_masked: "001******123",
+        cccd_ref: "CCCD#deadbeef",
+        profile_mode: "CREATE_NEW",
+        existing_worker_id: null,
+        existing_worker_code: null,
+        unlinked_entry_count: 2,
+        active_entry_count: 2,
+        national_id: "001095000123",
+        display_name: "PII Should Strip",
+      },
+    ],
+    merged_items: [],
+    skipped_items: [
+      {
+        hold_id: "a2000000-0000-4000-8000-000000000002",
+        hold_reason: "LEGACY_IDENTITY_CONFLICT",
+        cccd_masked: "001******456",
+        cccd_ref: "CCCD#cafebabe",
+        reason: "ACCOUNT_LINK_CONFLICT",
+        acct_reason: "ACCOUNT_HAS_OTHER_PROFILE_VERIFIED_LINK",
+        phone: "0901234567",
+      },
+    ],
+    extra_pii_leak: "001095000123",
+  };
+
+  // GET gate & query validation
+  assert.equal(
+    (await previewWorkerReviewHoldsAutoMerge(new Request(previewUrl), undefined, {
+      resolveSession: okSession(),
+    })).status,
+    404,
+  );
+  for (const badUrl of [
+    `${previewUrl}?dry_run=false`,
+    `${previewUrl}?foo=bar`,
+    `${previewUrl}?foo=1&foo=2`,
+  ]) {
+    const res = await previewWorkerReviewHoldsAutoMerge(new Request(badUrl), "true", {
+      resolveSession: okSession(),
+      rpc: async () => {
+        throw new Error("should not call RPC");
+      },
+    });
+    assert.equal(res.status, 400, badUrl);
+    assert.deepEqual(await res.json(), { ok: false, code: "WORKER_REVIEW_HOLD_QUERY_INVALID" });
+  }
+
+  // GET auth 401 / 403 (worker account & RPC 42501)
+  assert.equal(
+    (await previewWorkerReviewHoldsAutoMerge(new Request(previewUrl), "true", {
+      resolveSession: async () => ({ actor: { ok: false, reason: "UNAUTHENTICATED" }, response_headers: {} }),
+    })).status,
+    401,
+  );
+  assert.equal(
+    (await previewWorkerReviewHoldsAutoMerge(new Request(previewUrl), "true", {
+      resolveSession: okSession({ worker_account: { worker_account_id: WORKER_ID } }),
+    })).status,
+    403,
+  );
+  const previewDenied = await previewWorkerReviewHoldsAutoMerge(new Request(previewUrl), "true", {
+    resolveSession: okSession(),
+    rpc: async () => ({ data: null, error: { code: "42501", message: "WORKER_REVIEW_HOLD_ACCESS_DENIED" } }),
+  });
+  assert.equal(previewDenied.status, 403);
+  assert.deepEqual(await previewDenied.json(), { ok: false, code: "WORKER_REVIEW_HOLD_ACCESS_DENIED" });
+
+  // GET happy path + strict zero-PII projection
+  const previewRes = await previewWorkerReviewHoldsAutoMerge(new Request(previewUrl), "true", {
+    resolveSession: okSession(),
+    rpc: async (name, args) => {
+      calls.push({ name, args });
+      return { data: samplePreviewRpc, error: null };
+    },
+  });
+  assert.equal(previewRes.status, 200);
+  assert.equal(previewRes.headers.get("cache-control"), "private, no-store");
+  const previewJson = await previewRes.json();
+  assert.equal(previewJson.eligible_count, 2);
+  assert.equal(previewJson.needs_manual_count, 2);
+  assert.equal(previewJson.transfer_holds_untouched_count, 2);
+  assert.equal("extra_pii_leak" in previewJson, false);
+  assert.equal("national_id" in previewJson.eligible_items[0], false);
+  assert.equal("display_name" in previewJson.eligible_items[0], false);
+  assert.equal("phone" in previewJson.skipped_items[0], false);
+  assert.deepEqual(calls[0], {
+    name: "worker_identity_auto_merge_legacy_holds",
+    args: {
+      p_actor_app_user_id: APP_USER_ID,
+      p_dry_run: true,
+      p_note: null,
+    },
+  });
+
+  // GET fail-closed on dry_run mismatch or malformed projection -> 503
+  assert.equal(
+    (await previewWorkerReviewHoldsAutoMerge(new Request(previewUrl), "true", {
+      resolveSession: okSession(),
+      rpc: async () => ({ data: { ...samplePreviewRpc, dry_run: false }, error: null }),
+    })).status,
+    503,
+  );
+
+  // POST guards
+  const makePostReq = (body, headers = {}, rawBody) =>
+    new Request(previewUrl, {
+      method: "POST",
+      headers: {
+        origin: "https://bi.example",
+        host: "bi.example",
+        ...(rawBody === undefined && body === undefined ? {} : { "content-type": "application/json" }),
+        ...headers,
+      },
+      ...(rawBody !== undefined
+        ? { body: rawBody }
+        : body !== undefined
+          ? { body: JSON.stringify(body) }
+          : {}),
+    });
+
+  assert.equal(
+    (await executeWorkerReviewHoldsAutoMerge(makePostReq({}), undefined, {
+      resolveSession: okSession(),
+    })).status,
+    404,
+  );
+  assert.equal(
+    (await executeWorkerReviewHoldsAutoMerge(makePostReq({}, { origin: "https://evil.example" }), "true", {
+      resolveSession: okSession(),
+    })).status,
+    403,
+  );
+  assert.equal(
+    (await executeWorkerReviewHoldsAutoMerge(
+      makePostReq({}, { "content-type": "text/plain" }, "{}"),
+      "true",
+      { resolveSession: okSession() },
+    )).status,
+    400,
+  );
+  assert.equal(
+    (await executeWorkerReviewHoldsAutoMerge(makePostReq({ app_user_id: APP_USER_ID }), "true", {
+      resolveSession: okSession(),
+    })).status,
+    400,
+  );
+  for (const badPayload of [
+    { extra: 1 },
+    { note: 123 },
+    { note: "x".repeat(1001) },
+    { note: "line1\u0007line2" },
+    ["array"],
+  ]) {
+    const res = await executeWorkerReviewHoldsAutoMerge(makePostReq(badPayload), "true", {
+      resolveSession: okSession(),
+    });
+    assert.equal(res.status, 400, JSON.stringify(badPayload));
+    assert.deepEqual(await res.json(), { ok: false, code: "WORKER_REVIEW_HOLD_PAYLOAD_INVALID" });
+  }
+
+  // POST unauthorized RPC 403
+  const execDenied = await executeWorkerReviewHoldsAutoMerge(makePostReq({}), "true", {
+    resolveSession: okSession(),
+    rpc: async () => ({ data: null, error: { code: "42501", message: "WORKER_REVIEW_HOLD_ACCESS_DENIED" } }),
+  });
+  assert.equal(execDenied.status, 403);
+
+  // POST happy path with empty body AND with trimmed note
+  const sampleExecuteRpc = {
+    ok: true,
+    dry_run: false,
+    total_open_legacy_holds: 4,
+    transfer_holds_untouched_count: 2,
+    eligible_count: 2,
+    needs_manual_count: 2,
+    merged_count: 2,
+    created_profiles_count: 1,
+    reused_profiles_count: 1,
+    attached_entries_count: 4,
+    account_links_created_count: 1,
+    skipped_count: 2,
+    remaining_open_holds_count: 4,
+    remaining_by_reason: {
+      LEGACY_IDENTITY_CONFLICT: 2,
+      AMBIGUOUS_MULTI_SOURCE_TRANSFER: 2,
+    },
+    eligible_items: [],
+    merged_items: [
+      {
+        hold_id: HOLD_ID,
+        hold_reason: "LEGACY_IDENTITY_CONFLICT",
+        cccd_masked: "001******123",
+        cccd_ref: "CCCD#deadbeef",
+        profile_mode: "CREATE_NEW",
+        created_profile: true,
+        worker_id: WORKER_ID,
+        worker_code: "NLD-0000123",
+        attached_count: 2,
+        aliases_created_count: 2,
+        account_links_created_count: 1,
+        national_id: "001095000123",
+      },
+    ],
+    skipped_items: [
+      {
+        hold_id: "a2000000-0000-4000-8000-000000000002",
+        hold_reason: "LEGACY_MISSING_DOB",
+        cccd_masked: "001******789",
+        cccd_ref: "CCCD#11223344",
+        reason: "INSUFFICIENT_DOB_EVIDENCE",
+        acct_reason: null,
+      },
+    ],
+  };
+
+  const emptyPostRes = await executeWorkerReviewHoldsAutoMerge(makePostReq(undefined), "true", {
+    resolveSession: okSession(),
+    rpc: async (name, args) => {
+      calls.push({ name, args });
+      return { data: sampleExecuteRpc, error: null };
+    },
+  });
+  assert.equal(emptyPostRes.status, 200);
+  assert.equal(calls[1].args.p_dry_run, false);
+  assert.equal(calls[1].args.p_note, null);
+
+  const notePostRes = await executeWorkerReviewHoldsAutoMerge(
+    makePostReq({ note: "  Gộp tự động đợt R4  " }),
+    "true",
+    {
+      resolveSession: okSession(),
+      rpc: async (name, args) => {
+        calls.push({ name, args });
+        return { data: sampleExecuteRpc, error: null };
+      },
+    },
+  );
+  assert.equal(notePostRes.status, 200);
+  assert.equal(notePostRes.headers.get("cache-control"), "private, no-store");
+  const notePostJson = await notePostRes.json();
+  assert.equal(notePostJson.merged_count, 2);
+  assert.equal(notePostJson.remaining_open_holds_count, 4);
+  assert.equal("national_id" in notePostJson.merged_items[0], false);
+  assert.equal(calls[2].args.p_dry_run, false);
+  assert.equal(calls[2].args.p_note, "Gộp tự động đợt R4");
 });

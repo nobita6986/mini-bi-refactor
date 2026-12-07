@@ -107,6 +107,21 @@ test("Req 4 Step 1: aligned search row (1440px & 390px single row, <340px wrap),
   assert.match(component, /handleQrImageSelected[\s\S]*?applyDecodedQrRaw\(rawText\)/);
   assert.match(component, /startCameraScan[\s\S]*?applyDecodedQrRaw\(found\)/);
   assert.match(component, /applyDecodedQrRaw[\s\S]*?runCccdLookup\(qr\.national_id\)/);
+
+  // Part 3: QR camera preview preserves intrinsic landscape & portrait aspect ratio inside centered bounded stage
+  assert.match(
+    css,
+    /\.cameraStage\s*\{[\s\S]*?display:\s*flex;[\s\S]*?align-items:\s*center;[\s\S]*?justify-content:\s*center;[\s\S]*?width:\s*100%;[\s\S]*?max-width:\s*480px;[\s\S]*?margin:\s*0 auto;/,
+  );
+  assert.match(
+    css,
+    /\.cameraVideo\s*\{[\s\S]*?display:\s*block;[\s\S]*?width:\s*auto;[\s\S]*?max-width:\s*100%;[\s\S]*?height:\s*auto;[\s\S]*?max-height:\s*min\(60vh,\s*420px\);[\s\S]*?object-fit:\s*contain;/,
+  );
+  assert.doesNotMatch(css, /object-fit:\s*cover/);
+  assert.match(
+    component,
+    /<div className=\{styles\.cameraStage\} data-testid="intake-qr-camera-stage">\s*<video[\s\S]*?ref=\{videoRef\}[\s\S]*?className=\{styles\.cameraVideo\}[\s\S]*?data-testid="intake-qr-camera-video"/,
+  );
 });
 
 test("Req 3 Step 2: separate Người tuyển / Vendor and CTV selects with HRP-first gating, source-switch clearing, and exact payload", () => {

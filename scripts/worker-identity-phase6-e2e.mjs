@@ -2520,13 +2520,20 @@ async function main() {
       await pmAPage.click('[data-testid="intake-cccd-lookup-btn"]');
       await pmAPage.waitForText("Nguyễn Văn Hồ Sơ Trống", '[data-testid="intake-person-search-results"]');
 
-      // Also searchable in /direct-entry/workers "Hồ sơ gốc / Chưa vào dự án"
+      // Also searchable in /direct-entry/workers "Hồ sơ NLĐ / Chưa vào dự án" (has ONLY NLD-, no hrp-)
       await pmAPage.goto(`${nextServer.baseUrl}/direct-entry/workers`);
       await pmAPage.click('[data-testid="workers-page-tab-profiles"]');
       await pmAPage.waitForSelector('[data-testid="root-profile-load-unassigned"]');
       await pmAPage.click('[data-testid="root-profile-load-unassigned"]');
-      await pmAPage.waitForText(zeroEpWorkerCode, '[data-testid="root-profile-search-panel"]');
-      return `created=${zeroEpWorkerCode} (0 episodes, searchable in picker & directory)`;
+      await pmAPage.waitForText(zeroEpWorkerCode, `[data-testid="root-profile-item-${zeroEpWorkerCode}"]`);
+      const zeroEpItemText = await pmAPage.textContent(`[data-testid="root-profile-item-${zeroEpWorkerCode}"]`);
+      assert.ok(zeroEpItemText.includes("Chưa vào dự án"), `Expected 'Chưa vào dự án' badge on 0-episode item: ${zeroEpItemText}`);
+      assert.equal(/hrp-\d{4}-\d+/i.test(zeroEpItemText), false, `0-episode profile must have ONLY NLD- (no hrp-): ${zeroEpItemText}`);
+      await pmAPage.click('[data-testid="root-profile-only-unassigned"]');
+      await pmAPage.fill('[data-testid="root-profile-search-input"]', zeroEpWorkerCode);
+      await pmAPage.click('[data-testid="root-profile-search-submit"]');
+      await pmAPage.waitForText(zeroEpWorkerCode, `[data-testid="root-profile-item-${zeroEpWorkerCode}"]`);
+      return `created=${zeroEpWorkerCode} (0 episodes, NLD- only, searchable in picker & Hồ sơ NLĐ)`;
     });
 
     await recordCase("AT-05", "NEEDS_RECONCILIATION blocks creation & gates review-holds CTA by authority", async () => {
@@ -3177,7 +3184,11 @@ async function main() {
       assert.equal(
         await pmADeepPage.evaluate(() => document.querySelector('[data-testid="workers-page-tab-workers"]')?.getAttribute("aria-selected")),
         "true",
-        "Bell notification deep-link must open Tab 1 (Danh sách NLĐ)",
+        "Bell notification deep-link must open Tab 1 (Đợt làm việc)",
+      );
+      assert.ok(
+        (await pmADeepPage.textContent('[data-testid="workers-page-tab-workers"]')).includes("Đợt làm việc"),
+        "Tab 1 label must be Đợt làm việc",
       );
       assert.equal(await pmADeepPage.evaluate(() => document.querySelectorAll("tbody tr").length), 1);
 
@@ -4648,22 +4659,40 @@ async function main() {
       );
       const expectedOpenCount = openHoldCountRow.cnt;
 
-      // 1) OPS_ADMIN sees all 3 tabs, default = Danh sách NLĐ, exact badge count
+      // 1) OPS_ADMIN sees all 3 tabs, default = Đợt làm việc, exact badge count, zero "Mã đợt cũ"
       await adminPage.goto(`${nextServer.baseUrl}/direct-entry/workers?scope=all`);
       await adminPage.waitForSelector('[data-testid="workers-page-tab-workers"]');
       await adminPage.waitForSelector('[data-testid="workers-page-tab-profiles"]');
       await adminPage.waitForSelector('[data-testid="workers-page-tab-review-holds"]');
       await adminPage.waitForText(String(expectedOpenCount), '[data-testid="workers-page-tab-review-holds-badge"]');
 
-      const defaultSelected = await adminPage.evaluate(
-        () => document.querySelector('[data-testid="workers-page-tab-workers"]')?.getAttribute("aria-selected"),
-      );
-      assert.equal(defaultSelected, "true", "Default tab on /direct-entry/workers must be Danh sách NLĐ");
+      const tabLabelsCheck = await adminPage.evaluate(() => ({
+        tab1: document.querySelector('[data-testid="workers-page-tab-workers"]')?.textContent?.trim() ?? "",
+        tab2: document.querySelector('[data-testid="workers-page-tab-profiles"]')?.textContent?.trim() ?? "",
+        tab3: document.querySelector('[data-testid="workers-page-tab-review-holds"]')?.textContent?.trim() ?? "",
+        defaultSelected: document.querySelector('[data-testid="workers-page-tab-workers"]')?.getAttribute("aria-selected"),
+        hasLegacyLabel: (document.body.innerText ?? "").includes("Mã đợt cũ"),
+      }));
+      assert.equal(tabLabelsCheck.defaultSelected, "true", "Default tab on /direct-entry/workers must be Đợt làm việc");
+      assert.ok(tabLabelsCheck.tab1.includes("Đợt làm việc") && !tabLabelsCheck.tab1.includes("Danh sách NLĐ"), `Unexpected Tab 1 label: ${tabLabelsCheck.tab1}`);
+      assert.ok(tabLabelsCheck.tab2.includes("Hồ sơ NLĐ") && !tabLabelsCheck.tab2.includes("Hồ sơ gốc"), `Unexpected Tab 2 label: ${tabLabelsCheck.tab2}`);
+      assert.ok(tabLabelsCheck.tab3.includes("Đối chiếu & chuyển dự án"), `Unexpected Tab 3 label: ${tabLabelsCheck.tab3}`);
+      assert.equal(tabLabelsCheck.hasLegacyLabel, false, "Tab 1 must have zero visible 'Mã đợt cũ' text");
 
-      // 2) Click Tab 2 (Hồ sơ gốc) -> URL ?tab=profiles, search + Chưa vào dự án + Thêm vào dự án + Xem đợt làm việc
+      // 2) Click Tab 2 (Hồ sơ NLĐ) -> URL ?tab=profiles, PageHeader badge/heading/button + search + Chưa vào dự án + Xem đợt làm việc
       await adminPage.click('[data-testid="workers-page-tab-profiles"]');
       await adminPage.waitForSelector('[data-testid="root-profile-search-panel"]');
       assert.ok((await adminPage.url()).includes("tab=profiles"), "URL must update to tab=profiles");
+      const tab2UiCheck = await adminPage.evaluate(() => ({
+        headerText: document.querySelector('[data-bi-page-frame="true"] header')?.textContent ?? "",
+        headingText: document.querySelector("#root-profile-search-heading")?.textContent?.trim() ?? "",
+        submitText: document.querySelector('[data-testid="root-profile-search-submit"]')?.textContent?.trim() ?? "",
+        hasLegacyLabel: (document.body.innerText ?? "").includes("Mã đợt cũ"),
+      }));
+      assert.ok(tab2UiCheck.headerText.includes("Hồ sơ NLĐ"), `PageHeader profiles badge must show 'Hồ sơ NLĐ', got: ${tab2UiCheck.headerText}`);
+      assert.equal(tab2UiCheck.headingText, "Hồ sơ NLĐ / Chưa vào dự án", `Unexpected Tab 2 heading: ${tab2UiCheck.headingText}`);
+      assert.equal(tab2UiCheck.submitText, "Tra cứu hồ sơ NLĐ", `Unexpected Tab 2 search button: ${tab2UiCheck.submitText}`);
+      assert.equal(tab2UiCheck.hasLegacyLabel, false, "Tab 2 must have zero visible 'Mã đợt cũ' text");
       await adminPage.waitForSelector('[data-testid="root-profile-only-unassigned"]');
       await adminPage.fill('[data-testid="root-profile-search-input"]', wLead.workerCode);
       await adminPage.click('[data-testid="root-profile-search-submit"]');
@@ -4671,13 +4700,13 @@ async function main() {
       await adminPage.waitForSelector(`[data-testid="root-profile-attach-${wLead.workerCode}"]`);
       await adminPage.clickButtonByText("Xem đợt làm việc", `[data-testid="root-profile-item-${wLead.workerCode}"]`);
       await adminPage.waitForSelector('[data-testid="worker-profile-focus-banner"]');
-      assert.ok((await adminPage.url()).includes(`worker_id=${wLead.workerId}`), "Xem đợt làm việc must jump to Danh sách NLĐ filtered by worker_id");
+      assert.ok((await adminPage.url()).includes(`worker_id=${wLead.workerId}`), "Xem đợt làm việc must jump to Đợt làm việc filtered by worker_id");
       assert.equal(
         await adminPage.evaluate(() => document.querySelector('[data-testid="workers-page-tab-workers"]')?.getAttribute("aria-selected")),
         "true",
       );
 
-      // Browser Back -> back to Hồ sơ gốc, Forward -> back to Danh sách NLĐ (worker_id)
+      // Browser Back -> back to Hồ sơ NLĐ, Forward -> back to Đợt làm việc (worker_id)
       await adminPage.goBack();
       await adminPage.waitForSelector('[data-testid="root-profile-search-panel"]');
       assert.ok((await adminPage.url()).includes("tab=profiles"));
@@ -4693,6 +4722,11 @@ async function main() {
       await adminPage.click('[data-testid="workers-page-tab-review-holds"]');
       await adminPage.waitForSelector('[data-testid="worker-review-holds-panel"]');
       assert.ok((await adminPage.url()).includes("tab=review-holds"));
+      assert.equal(
+        await adminPage.evaluate(() => (document.body.innerText ?? "").includes("Mã đợt cũ")),
+        false,
+        "Tab 3 must have zero visible 'Mã đợt cũ' text",
+      );
       const hasLegacyToggle = await adminPage.evaluate(() => Boolean(document.querySelector('[data-testid="worker-review-holds-toggle"]')));
       assert.equal(hasLegacyToggle, false, "Tab 3 must render embedded expanded without legacy toggle button");
 
@@ -5612,61 +5646,152 @@ async function main() {
         "QR file upload must populate leading-zero CCCD",
       );
 
-      // QR Path 2: live camera scan (startCameraScan with mocked getUserMedia + BarcodeDetector)
+      // QR Path 2: live camera scan (Desktop 4:3 320x240 aspect ratio, objectFit=contain, centered .cameraStage, manual close + auto-decode)
+      async function installCameraMock(targetPage, { width, height, qrRaw }) {
+        await targetPage.evaluate(({ w, h, raw }) => {
+          const canvas = document.createElement("canvas");
+          canvas.width = w;
+          canvas.height = h;
+          const ctx = canvas.getContext("2d");
+          let tick = 0;
+          const drawFrame = () => {
+            if (!ctx) return;
+            ctx.fillStyle = tick % 2 === 0 ? "#0f172a" : "#1e293b";
+            ctx.fillRect(0, 0, w, h);
+            ctx.fillStyle = "#38bdf8";
+            ctx.fillRect(Math.floor(w * 0.25), Math.floor(h * 0.25), Math.floor(w * 0.5), Math.floor(h * 0.5));
+            tick += 1;
+          };
+          drawFrame();
+          const timer = window.setInterval(drawFrame, 50);
+          window.__qrTrackStopCount = 0;
+          window.__qrAllowDetect = false;
+          Object.defineProperty(navigator, "mediaDevices", {
+            configurable: true,
+            value: {
+              getUserMedia: async () => {
+                const stream = canvas.captureStream(15);
+                for (const track of stream.getTracks()) {
+                  const origStop = track.stop.bind(track);
+                  track.stop = () => {
+                    window.__qrTrackStopCount += 1;
+                    origStop();
+                  };
+                }
+                window.__qrCanvasTimer = timer;
+                return stream;
+              },
+            },
+          });
+          window.BarcodeDetector = class MockBarcodeDetector {
+            async detect() {
+              if (!window.__qrAllowDetect) return [];
+              return [{ rawValue: raw }];
+            }
+          };
+        }, { w: width, h: height, raw: qrRaw });
+      }
+
+      async function verifyCameraAspectAndClose(targetPage, { expectedW, expectedH, label, screenshotName }) {
+        await targetPage.click('[data-testid="intake-qr-camera-btn"]');
+        await targetPage.waitFor(
+          () => {
+            const v = document.querySelector('[data-testid="intake-qr-camera-video"]');
+            return Boolean(v && v.videoWidth > 0 && v.videoHeight > 0);
+          },
+          undefined,
+          { label: `${label}: camera video playing with non-zero dimensions` },
+        );
+        await sleep(120);
+        const camMetrics = await targetPage.evaluate(() => {
+          const box = document.querySelector('[data-testid="intake-qr-camera-box"]');
+          const stage = document.querySelector('[data-testid="intake-qr-camera-stage"]');
+          const video = document.querySelector('[data-testid="intake-qr-camera-video"]');
+          if (!box || !stage || !video) return null;
+          const br = box.getBoundingClientRect();
+          const sr = stage.getBoundingClientRect();
+          const vr = video.getBoundingClientRect();
+          const cs = getComputedStyle(video);
+          return {
+            objectFit: cs.objectFit,
+            videoWidth: video.videoWidth,
+            videoHeight: video.videoHeight,
+            stageWidth: sr.width,
+            stageCenterOffset: Math.abs((sr.left + sr.width / 2) - (br.left + br.width / 2)),
+            videoWidthPx: vr.width,
+            videoHeightPx: vr.height,
+            overflowPx: Math.max(0, document.documentElement.scrollWidth - window.innerWidth),
+          };
+        });
+        assert.ok(camMetrics, `${label}: missing camera metrics`);
+        assert.equal(camMetrics.objectFit, "contain", `${label}: camera video objectFit must be contain`);
+        assert.equal(camMetrics.videoWidth, expectedW, `${label}: unexpected natural videoWidth`);
+        assert.equal(camMetrics.videoHeight, expectedH, `${label}: unexpected natural videoHeight`);
+        assert.ok(camMetrics.stageWidth <= 480, `${label}: cameraStage width ${camMetrics.stageWidth} > 480`);
+        assert.ok(camMetrics.stageCenterOffset <= 2, `${label}: cameraStage not centered (offset=${camMetrics.stageCenterOffset})`);
+        assert.equal(camMetrics.overflowPx, 0, `${label}: camera preview caused horizontal overflow`);
+        const naturalRatio = camMetrics.videoWidth / camMetrics.videoHeight;
+        const renderedRatio = camMetrics.videoWidthPx / camMetrics.videoHeightPx;
+        assert.ok(
+          Math.abs(renderedRatio - naturalRatio) < 0.08,
+          `${label}: aspect ratio mismatch rendered=${renderedRatio.toFixed(3)} vs natural=${naturalRatio.toFixed(3)}`,
+        );
+        await snap(targetPage, screenshotName);
+
+        // Manual close stops stream & unmounts video
+        await targetPage.click('[data-testid="intake-qr-camera-box"] button[aria-label="Đóng camera"]');
+        await targetPage.waitFor(
+          () => !document.querySelector('[data-testid="intake-qr-camera-video"]'),
+          undefined,
+          { label: `${label}: camera video unmounted after manual close` },
+        );
+        const stopsAfterManual = await targetPage.evaluate(() => window.__qrTrackStopCount);
+        assert.ok(stopsAfterManual >= 1, `${label}: manual close must call track.stop()`);
+
+        // Reopen camera -> allow live BarcodeDetector decode -> auto-fills CCCD, triggers lookup, auto-closes camera
+        await targetPage.click('[data-testid="intake-qr-camera-btn"]');
+        await targetPage.waitFor(
+          () => {
+            const v = document.querySelector('[data-testid="intake-qr-camera-video"]');
+            return Boolean(v && v.videoWidth > 0);
+          },
+          undefined,
+          { label: `${label}: camera reopened for live QR decode` },
+        );
+        await targetPage.evaluate(() => {
+          window.__qrAllowDetect = true;
+        });
+        await targetPage.waitForSelector('[data-testid="intake-existing-profile-card"]');
+        assert.equal(
+          await targetPage.evaluate(() => document.querySelector('[data-testid="intake-cccd-input"]')?.value),
+          LEAD_ZERO_CCCD,
+          `${label}: live camera QR scan must populate leading-zero CCCD`,
+        );
+        assert.equal(
+          await targetPage.evaluate(() => Boolean(document.querySelector('[data-testid="intake-qr-camera-box"]'))),
+          false,
+          `${label}: live camera box must auto-close after QR decode`,
+        );
+        const stopsAfterDecode = await targetPage.evaluate(() => window.__qrTrackStopCount);
+        assert.ok(stopsAfterDecode >= 2, `${label}: auto-close after QR decode must call track.stop()`);
+      }
+
+      const qrPayloadLeadZero = `${LEAD_ZERO_CCCD}||Nguyễn Văn Minh LeadingZero|15051995|Nam|Hà Nội|20102021`;
       await adminPage.fill('[data-testid="intake-cccd-input"]', "");
       await adminPage.waitFor(
         () => !document.querySelector('[data-testid="intake-existing-profile-card"]'),
         undefined,
         { label: "existing profile card cleared before live camera QR test" },
       );
-      await adminPage.evaluate((qrRaw) => {
-        const canvas = document.createElement("canvas");
-        canvas.width = 64;
-        canvas.height = 64;
-        const ctx = canvas.getContext("2d");
-        let tick = 0;
-        const drawFrame = () => {
-          if (!ctx) return;
-          ctx.fillStyle = tick % 2 === 0 ? "#ffffff" : "#f8fafc";
-          ctx.fillRect(0, 0, 64, 64);
-          tick += 1;
-        };
-        drawFrame();
-        const timer = window.setInterval(drawFrame, 50);
-        const stream = canvas.captureStream(15);
-        for (const track of stream.getTracks()) {
-          const origStop = track.stop.bind(track);
-          track.stop = () => {
-            window.clearInterval(timer);
-            origStop();
-          };
-        }
-        Object.defineProperty(navigator, "mediaDevices", {
-          configurable: true,
-          value: {
-            getUserMedia: async () => stream,
-          },
-        });
-        window.BarcodeDetector = class MockBarcodeDetector {
-          async detect() {
-            return [{ rawValue: qrRaw }];
-          }
-        };
-      }, `${LEAD_ZERO_CCCD}||Nguyễn Văn Minh LeadingZero|15051995|Nam|Hà Nội|20102021`);
-      await adminPage.click('[data-testid="intake-qr-camera-btn"]');
-      await adminPage.waitForSelector('[data-testid="intake-existing-profile-card"]');
-      assert.equal(
-        await adminPage.evaluate(() => document.querySelector('[data-testid="intake-cccd-input"]')?.value),
-        LEAD_ZERO_CCCD,
-        "Live camera QR scan must populate leading-zero CCCD and trigger lookup",
-      );
-      assert.equal(
-        await adminPage.evaluate(() => Boolean(document.querySelector('[data-testid="intake-qr-camera-box"]'))),
-        false,
-        "Live camera box must auto-close after QR decode",
-      );
+      await installCameraMock(adminPage, { width: 320, height: 240, qrRaw: qrPayloadLeadZero });
+      await verifyCameraAspectAndClose(adminPage, {
+        expectedW: 320,
+        expectedH: 240,
+        label: "Desktop 1440x900 (4:3)",
+        screenshotName: "34-desktop-qr-camera-4x3.png",
+      });
 
-      // Mobile 390x844 Step 1 alignment + screenshot
+      // Mobile 390x844 Step 1 alignment + portrait 3:4 (240x320) QR camera + file upload fallback
       const mobileIntakePage = await browser.newPage({ width: 390, height: 844, mobile: true });
       try {
         await mobileIntakePage.goto(`${nextServer.baseUrl}/login?next=%2Fdirect-entry`);
@@ -5675,6 +5800,30 @@ async function main() {
         await assertStep1Alignment(mobileIntakePage, "Mobile 390x844");
         mobileLayouts.push(await mobileIntakePage.measureOverflow("mobile:/direct-entry-step1-aligned"));
         await snap(mobileIntakePage, "22-mobile-390x844-step1-aligned.png");
+
+        await installCameraMock(mobileIntakePage, { width: 240, height: 320, qrRaw: qrPayloadLeadZero });
+        await verifyCameraAspectAndClose(mobileIntakePage, {
+          expectedW: 240,
+          expectedH: 320,
+          label: "Mobile 390x844 (3:4 portrait)",
+          screenshotName: "35-mobile-390x844-qr-camera-3x4.png",
+        });
+        mobileLayouts.push(await mobileIntakePage.measureOverflow("mobile:/direct-entry-qr-camera"));
+
+        // Verify "Chụp / Chọn ảnh QR" file upload fallback on mobile still decodes & triggers lookup
+        await mobileIntakePage.fill('[data-testid="intake-cccd-input"]', "");
+        await mobileIntakePage.waitFor(
+          () => !document.querySelector('[data-testid="intake-existing-profile-card"]'),
+          undefined,
+          { label: "mobile existing profile card cleared before QR file fallback" },
+        );
+        await mobileIntakePage.setFileInputFiles('[data-testid="intake-qr-file-input"]', [validLeadZeroQrPath]);
+        await mobileIntakePage.waitForSelector('[data-testid="intake-existing-profile-card"]');
+        assert.equal(
+          await mobileIntakePage.evaluate(() => document.querySelector('[data-testid="intake-cccd-input"]')?.value),
+          LEAD_ZERO_CCCD,
+          "Mobile QR image file fallback must decode leading-zero CCCD & run lookup",
+        );
       } finally {
         await mobileIntakePage.close();
       }
@@ -5868,7 +6017,7 @@ async function main() {
       assert.equal(pmCccdBtnCount, 0, "PM without can_privileged_edit_cccd must NOT see Đổi số CCCD");
       await pmAPage.pressEscape();
 
-      // 2) 0-episode verified profile in Tab "Hồ sơ gốc" provisions account -> logs into Worker Portal seeing clean empty history
+      // 2) 0-episode verified profile in Tab "Hồ sơ NLĐ" provisions account -> logs into Worker Portal seeing clean empty history
       const ZERO_R3_CCCD = "001888999001";
       const wZeroR3 = await seedWorkerProfile({
         actor: OPS_ADMIN,
@@ -5894,7 +6043,7 @@ async function main() {
         await zeroPortalPage.close();
       }
 
-      // 3) Multi-episode rows for same worker share root-profile account state in "Danh sách NLĐ"
+      // 3) Multi-episode rows for same worker share root-profile account state in "Đợt làm việc"
       await adminPage.goto(
         `${nextServer.baseUrl}/direct-entry/workers?scope=all&worker_id=${encodeURIComponent(wMulti.workerId)}`,
       );
@@ -5912,6 +6061,676 @@ async function main() {
         { label: "Provisioning one row updates all rows sharing worker_id immediately" },
       );
       return `PM hides Đổi số CCCD; 0-ep ${wZeroR3.workerCode} provisioned + /worker/history empty; multi-episode ${wMulti.workerCode} synced`;
+    }, { pageForFailureSnap: adminPage });
+
+    await recordCase("R4-MA-NLD-MA-DOT-EXCEL", "R4: 2-episode shared NLD-/distinct Mã đợt hrp-, historical unlinked hrp- search & WorkerDetailDialog, live Excel template col 1/2 + legacy ('Mã đợt cũ'/'Mã nhân viên') & new ('Mã đợt') imports", async () => {
+      // 1) 1 worker with 2 episodes -> shared NLD- & distinct Mã đợt: hrp-YYYY-NNNNNN on Desktop + Mobile + WorkerDetailDialog
+      const wR4TwoEps = await seedWorkerProfile({
+        actor: OPS_ADMIN,
+        cccd: "001944000010",
+        displayName: "Nguyễn Hai Đợt Mã Đợt R4",
+        phone: "0909440010",
+      });
+      const epR4One = await seedAttachProject({
+        actor: OPS_ADMIN,
+        workerId: wR4TwoEps.workerId,
+        projectId: PRJ_A,
+        firstWorkDate: TWO_DAYS_AGO_VN,
+        recruiterId: REC_PM_A,
+      });
+      const epR4Two = await seedAttachProject({
+        actor: OPS_ADMIN,
+        workerId: wR4TwoEps.workerId,
+        projectId: PRJ_B,
+        firstWorkDate: TODAY_VN,
+        recruiterId: REC_PM_B,
+      });
+      const epR4OneRow = await readEntryState(epR4One.entry_id);
+      const epR4TwoRow = await readEntryState(epR4Two.entry_id);
+      assert.notEqual(epR4OneRow.employee_code, epR4TwoRow.employee_code);
+
+      await adminPage.goto(
+        `${nextServer.baseUrl}/direct-entry/workers?scope=all&worker_id=${encodeURIComponent(wR4TwoEps.workerId)}`,
+      );
+      await adminPage.waitFor(
+        () => document.querySelectorAll("tbody tr").length === 2,
+        undefined,
+        { label: "2 episodes rendered for wR4TwoEps" },
+      );
+      const twoEpTableCheck = await adminPage.evaluate(() => {
+        const rows = [...document.querySelectorAll("tbody tr")].map((tr) => ({
+          workerCode: tr.querySelector('[data-testid="worker-row-worker-code"]')?.textContent?.trim() ?? "",
+          text: tr.textContent ?? "",
+        }));
+        return {
+          rows,
+          hasLegacyLabel: (document.body.innerText ?? "").includes("Mã đợt cũ"),
+        };
+      });
+      assert.equal(twoEpTableCheck.hasLegacyLabel, false, "Đợt làm việc table must have zero 'Mã đợt cũ' text");
+      assert.ok(
+        twoEpTableCheck.rows.every((r) => r.workerCode === wR4TwoEps.workerCode),
+        `Both rows must share ${wR4TwoEps.workerCode}: ${JSON.stringify(twoEpTableCheck.rows)}`,
+      );
+      const allRowTexts = twoEpTableCheck.rows.map((r) => r.text).join("\n");
+      assert.ok(allRowTexts.includes(`Mã đợt: ${epR4OneRow.employee_code}`), "Missing first Mã đợt line");
+      assert.ok(allRowTexts.includes(`Mã đợt: ${epR4TwoRow.employee_code}`), "Missing second Mã đợt line");
+      await snap(adminPage, "28-desktop-workers-madot-2episodes.png");
+
+      await adminPage.clickButtonByText("Xem chi tiết");
+      await adminPage.waitForSelector('[data-testid="worker-detail-dialog"]');
+      await adminPage.waitForSelector('[data-testid="worker-detail-documents"]');
+      const detailTwoEpCheck = await adminPage.evaluate(() => {
+        const dlg = document.querySelector('[data-testid="worker-detail-dialog"]');
+        const desc = document.querySelector("#worker-detail-description")?.textContent ?? "";
+        const dts = [...(dlg?.querySelectorAll("dt") ?? [])].map((el) => el.textContent?.trim() ?? "");
+        return {
+          desc,
+          dts,
+          hasLegacyLabel: (dlg?.textContent ?? "").includes("Mã đợt cũ"),
+        };
+      });
+      assert.ok(
+        detailTwoEpCheck.desc.includes(`Mã NLĐ: ${wR4TwoEps.workerCode} · Mã đợt: hrp-`),
+        `Unexpected WorkerDetailDialog description: ${detailTwoEpCheck.desc}`,
+      );
+      assert.ok(detailTwoEpCheck.dts.includes("Mã đợt"), `Expected <dt>Mã đợt</dt> in ${JSON.stringify(detailTwoEpCheck.dts)}`);
+      assert.equal(detailTwoEpCheck.hasLegacyLabel, false, "WorkerDetailDialog must have zero 'Mã đợt cũ' text");
+      await snap(adminPage, "30-desktop-worker-detail-madot.png");
+      await adminPage.pressEscape();
+      await adminPage.waitFor(
+        () => !document.querySelector('[data-testid="worker-detail-dialog"]'),
+        undefined,
+        { label: "WorkerDetailDialog closed after Escape" },
+      );
+
+      const mobMadotPage = await browser.newPage({ width: 390, height: 844, mobile: true });
+      try {
+        await mobMadotPage.goto(
+          `${nextServer.baseUrl}/login?next=${encodeURIComponent(`/direct-entry/workers?scope=all&worker_id=${wR4TwoEps.workerId}`)}`,
+        );
+        await mobMadotPage.loginViaUi(OPS_ADMIN.email);
+        await mobMadotPage.waitForText(wR4TwoEps.workerCode);
+        mobileLayouts.push(await mobMadotPage.measureOverflow("mobile:/direct-entry/workers-madot-2episodes"));
+        await snap(mobMadotPage, "29-mobile-390x844-workers-madot-2episodes.png");
+        await mobMadotPage.clickButtonByText("Xem chi tiết");
+        await mobMadotPage.waitForSelector('[data-testid="worker-detail-dialog"]');
+        await mobMadotPage.waitForSelector('[data-testid="worker-detail-documents"]');
+        mobileLayouts.push(await mobMadotPage.measureOverflow("mobile:WorkerDetailDialog-madot"));
+        await snap(mobMadotPage, "31-mobile-390x844-worker-detail-madot.png");
+      } finally {
+        await mobMadotPage.close();
+      }
+
+      // 2) Historical unlinked row (no NLD-): searchable by hrp- in directory search & WorkerDetailDialog shows Mã đợt: hrp-...
+      const R4_UNLINKED_CODE = "hrp-2025-940099";
+      {
+        const tx = await pool.connect();
+        try {
+          await tx.query("begin");
+          const cId = nextUuid();
+          const sId = nextUuid();
+          const eId = nextUuid();
+          const rId = nextUuid();
+          await tx.query("insert into public.direct_entry_candidates (candidate_id) values ($1::uuid)", [cId]);
+          await tx.query(
+            "insert into public.direct_entry_submissions (submission_id, created_by_user_id, state, submitted_at) values ($1::uuid, $2::uuid, 'SUBMITTED', now())",
+            [sId, OPS_ADMIN.app],
+          );
+          await tx.query(
+            `insert into public.direct_entries (
+               entry_id, submission_id, candidate_id, created_by_user_id,
+               project_id, first_work_date, employee_code, worker_details,
+               recruiter_id, team_id, provider_type, labor_type, version,
+               intake_confirmation_status, intake_confirmed_at
+             ) values ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5, $6::date, $7, $8::jsonb, $9::uuid, $10::uuid, 'hrp', 'TEMPORARY', 1, 'CONFIRMED', now())`,
+            [
+              eId,
+              sId,
+              cId,
+              OPS_ADMIN.app,
+              PRJ_A,
+              YESTERDAY_VN,
+              R4_UNLINKED_CODE,
+              JSON.stringify({
+                display_name: "Lê Lịch Sử Chưa Gắn NLD R4",
+                national_id: { state: "provided", value: "001944000099" },
+                date_of_birth: { state: "provided", value: "1992-05-10" },
+                phone: { state: "unknown" },
+                address: { state: "unknown" },
+              }),
+              REC_PM_A,
+              TEAM_MAIN,
+            ],
+          );
+          await tx.query(
+            "insert into public.direct_entry_restricted_reasons (reason_id, actor_user_id, reason_text) values ($1::uuid, $2::uuid, 'Seed R4 unlinked')",
+            [rId, OPS_ADMIN.app],
+          );
+          await tx.query(
+            `insert into public.direct_entry_employment_status_events (entry_id, status, effective_date, version, actor_user_id, reason_id)
+             values ($1::uuid, 'ON', $2::date, 1, $3::uuid, $4::uuid)`,
+            [eId, YESTERDAY_VN, OPS_ADMIN.app, rId],
+          );
+          await tx.query("commit");
+        } catch (err) {
+          await tx.query("rollback").catch(() => {});
+          throw err;
+        } finally {
+          tx.release();
+        }
+      }
+
+      await adminPage.goto(`${nextServer.baseUrl}/direct-entry/workers?scope=all`);
+      const mainSearchSel = 'input[type="search"]:not([data-testid="root-profile-search-input"])';
+      await adminPage.fill(mainSearchSel, R4_UNLINKED_CODE);
+      await adminPage.waitFor(
+        (code) => {
+          const rows = [...document.querySelectorAll("tbody tr")];
+          return rows.length === 1 && (rows[0].textContent ?? "").includes(code);
+        },
+        R4_UNLINKED_CODE,
+        { label: `Directory search by ${R4_UNLINKED_CODE} returns exact unlinked row` },
+      );
+      const unlinkedRowCheck = await adminPage.evaluate(() => {
+        const tr = document.querySelector("tbody tr");
+        return {
+          workerCodeBadges: tr?.querySelectorAll('[data-testid="worker-row-worker-code"]').length ?? 0,
+          madotSpanTitle: tr?.querySelector('span[title="Mã đợt"]')?.textContent?.trim() ?? "",
+        };
+      });
+      assert.equal(unlinkedRowCheck.workerCodeBadges, 0, "Unlinked row must have 0 NLD- badges");
+      assert.equal(unlinkedRowCheck.madotSpanTitle, R4_UNLINKED_CODE, "Unlinked row must show hrp- Mã đợt");
+
+      await adminPage.clickButtonByText("Xem chi tiết");
+      await adminPage.waitForSelector('[data-testid="worker-detail-dialog"]');
+      await adminPage.waitForSelector('[data-testid="worker-detail-documents"]');
+      const unlinkedDetailCheck = await adminPage.evaluate(() => {
+        const dlg = document.querySelector('[data-testid="worker-detail-dialog"]');
+        return {
+          desc: document.querySelector("#worker-detail-description")?.textContent?.trim() ?? "",
+          dts: [...(dlg?.querySelectorAll("dt") ?? [])].map((el) => el.textContent?.trim() ?? ""),
+          hasLegacyLabel: (dlg?.textContent ?? "").includes("Mã đợt cũ"),
+        };
+      });
+      assert.equal(unlinkedDetailCheck.desc, `Mã đợt: ${R4_UNLINKED_CODE}`, `Unexpected unlinked dialog description: ${unlinkedDetailCheck.desc}`);
+      assert.ok(unlinkedDetailCheck.dts.includes("Mã đợt"), `Expected <dt>Mã đợt</dt> in unlinked dialog: ${JSON.stringify(unlinkedDetailCheck.dts)}`);
+      assert.equal(unlinkedDetailCheck.hasLegacyLabel, false, "Unlinked WorkerDetailDialog must have zero 'Mã đợt cũ' text");
+      await adminPage.pressEscape();
+      await adminPage.waitFor(
+        () => !document.querySelector('[data-testid="worker-detail-dialog"]'),
+        undefined,
+        { label: "Unlinked WorkerDetailDialog closed" },
+      );
+
+      // 3) Downloaded/generated Excel template col 1 = Mã NLĐ, col 2 = Mã đợt + live UI Excel imports (Mã đợt cũ, Mã nhân viên, Mã đợt)
+      await adminPage.goto(`${nextServer.baseUrl}/direct-entry`);
+      await adminPage.waitForSelector('[data-testid="open-excel-import-dialog"]');
+      await adminPage.click('[data-testid="open-excel-import-dialog"]');
+      await adminPage.waitForSelector('[data-testid="batch-download-template"]');
+
+      await adminPage.evaluate(() => {
+        window.__capturedTemplateBlob = null;
+        if (!window.__origCreateObjectURL) {
+          window.__origCreateObjectURL = URL.createObjectURL.bind(URL);
+        }
+        URL.createObjectURL = (blob) => {
+          window.__capturedTemplateBlob = blob;
+          return window.__origCreateObjectURL(blob);
+        };
+      });
+      await adminPage.click('[data-testid="batch-download-template"]');
+      await adminPage.waitFor(() => Boolean(window.__capturedTemplateBlob), undefined, {
+        label: "Generated .xlsx template blob captured",
+      });
+      const templateBase64 = await adminPage.evaluate(async () => {
+        const buf = new Uint8Array(await window.__capturedTemplateBlob.arrayBuffer());
+        let bin = "";
+        for (let i = 0; i < buf.length; i += 1) bin += String.fromCharCode(buf[i]);
+        return btoa(bin);
+      });
+      const tplWb = new ExcelJS.Workbook();
+      await tplWb.xlsx.load(Buffer.from(templateBase64, "base64"));
+      const tplHeaders = tplWb.worksheets[0].getRow(1).values.slice(1);
+      assert.equal(tplHeaders[0], "Mã NLĐ", `Template Col 1 must be 'Mã NLĐ', got: ${tplHeaders[0]}`);
+      assert.equal(tplHeaders[1], "Mã đợt", `Template Col 2 must be 'Mã đợt', got: ${tplHeaders[1]}`);
+      await adminPage.click('[data-testid="batch-close-footer"]');
+
+      // Live UI import of ALL 3 template header variants ("Mã đợt cũ", "Mã nhân viên", "Mã đợt")
+      const importVariants = [
+        { label: "legacy-madotcu", codeHeader: "Mã đợt cũ", cccd: "001944110001", name: "Nguyễn Import Mẫu Cũ 1", empCode: "hrp-2025-941001" },
+        { label: "legacy-manhanvien", codeHeader: "Mã nhân viên", cccd: "001944110002", name: "Trần Import Nhân Viên 2", empCode: "hrp-2025-941002" },
+        { label: "new-madot", codeHeader: "Mã đợt", cccd: "001944110003", name: "Phạm Import Mã Đợt Mới 3", empCode: "hrp-2025-941003" },
+      ];
+      for (const v of importVariants) {
+        const wbVar = new ExcelJS.Workbook();
+        const wsVar = wbVar.addWorksheet("Import");
+        wsVar.addRow([
+          "Mã NLĐ",
+          v.codeHeader,
+          "CMT/CCCD",
+          "Họ và tên",
+          "Dự án",
+          "Ngày bắt đầu làm việc",
+          "Người tuyển / Vendor",
+          "Loại hình LĐ",
+          "Trạng thái làm việc",
+        ]);
+        const dataRow = wsVar.addRow([
+          "",
+          v.empCode,
+          v.cccd,
+          v.name,
+          "Dự Án P6 A (Hà Nội)",
+          formatDdmm(TODAY_VN),
+          "Recruiter PM A",
+          "Thời vụ",
+          "Đang làm",
+        ]);
+        dataRow.getCell(3).numFmt = "@";
+        const filePath = path.join(tmpDir, `r4-import-${v.label}.xlsx`);
+        await wbVar.xlsx.writeFile(filePath);
+
+        await adminPage.click('[data-testid="open-excel-import-dialog"]');
+        await adminPage.waitForSelector('[data-testid="batch-upload-xlsx"]');
+        const hasClearBtn = await adminPage.evaluate(
+          () => Boolean(document.querySelector('[data-testid="batch-clear"]')),
+        );
+        if (hasClearBtn) {
+          await adminPage.click('[data-testid="batch-clear"]');
+          await adminPage.waitFor(
+            () =>
+              !document.querySelector('[data-testid="batch-preview-table"]') &&
+              !document.querySelector('[data-testid="batch-commit-result"]'),
+            undefined,
+            { label: `${v.label}: cleared previous Excel batch state` },
+          );
+        }
+        await adminPage.setFileInputFiles('[data-testid="batch-upload-xlsx"]', [filePath]);
+        await adminPage.waitForSelector('[data-testid="batch-preview-table"]');
+        await adminPage.waitForText(v.cccd, '[data-testid="batch-preview-table"]');
+        const unknownCount = await adminPage.evaluate(
+          () => document.querySelectorAll('[data-testid="batch-unknown-headers"]').length,
+        );
+        assert.equal(unknownCount, 0, `${v.label} (${v.codeHeader}) must produce 0 unknownHeaders`);
+        await adminPage.waitForText("Tạo hồ sơ mới", '[data-testid="batch-row-badges-0"]');
+        await adminPage.waitForSelector('[data-testid="batch-commit-submitted"]:not([disabled])');
+        await adminPage.click('[data-testid="batch-commit-submitted"]');
+        await adminPage.waitForSelector('[data-testid="batch-commit-result"]');
+        await adminPage.click('[data-testid="batch-close-footer"]');
+
+        const { rows: [committedRow] } = await pool.query(
+          `select wp.worker_code, de.employee_code
+             from public.worker_profiles wp
+             join public.direct_entries de on de.worker_id = wp.worker_id and de.voided_at is null
+            where wp.national_id_normalized = $1 and wp.merged_into_worker_id is null`,
+          [v.cccd],
+        );
+        assert.ok(committedRow?.worker_code?.startsWith("NLD-"), `${v.label}: expected committed NLD- profile`);
+        assert.ok(committedRow?.employee_code?.startsWith("hrp-"), `${v.label}: expected committed hrp- episode`);
+      }
+
+      return `2-eps shared=${wR4TwoEps.workerCode}, unlinked=${R4_UNLINKED_CODE}, template col1='Mã NLĐ' col2='Mã đợt', 3/3 Excel header variants ('Mã đợt cũ','Mã nhân viên','Mã đợt') zero unknownHeaders + committed`;
+    }, { pageForFailureSnap: adminPage });
+
+    await recordCase("R4-AUTO-MERGE-AND-ACCOUNT-CONFLICT", "R4: Hợp nhất tự động (beyond page 1, preview reasons, PM 403, badge update, idempotent rerun) + R3 verified account-link conflict guard (409 REVIEW_HOLD_ACCOUNT_CONFLICT)", async () => {
+      async function seedR4LegacyEntry({
+        workerId = null,
+        cccd,
+        displayName,
+        dob = "1993-04-12",
+        projectId = PRJ_A,
+        firstWorkDate = YESTERDAY_VN,
+        employeeCode,
+      }) {
+        const tx = await pool.connect();
+        try {
+          await tx.query("begin");
+          const cId = nextUuid();
+          const sId = nextUuid();
+          const eId = nextUuid();
+          const rId = nextUuid();
+          await tx.query("insert into public.direct_entry_candidates (candidate_id) values ($1::uuid)", [cId]);
+          await tx.query(
+            "insert into public.direct_entry_submissions (submission_id, created_by_user_id, state, submitted_at) values ($1::uuid, $2::uuid, 'SUBMITTED', now())",
+            [sId, OPS_ADMIN.app],
+          );
+          await tx.query(
+            `insert into public.direct_entries (
+               entry_id, submission_id, candidate_id, created_by_user_id,
+               project_id, first_work_date, employee_code, worker_details,
+               recruiter_id, team_id, provider_type, labor_type, version, worker_id
+             ) values ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5, $6::date, $7, $8::jsonb, $9::uuid, $10::uuid, 'hrp', 'TEMPORARY', 1, $11::uuid)`,
+            [
+              eId,
+              sId,
+              cId,
+              OPS_ADMIN.app,
+              projectId,
+              firstWorkDate,
+              employeeCode,
+              JSON.stringify({
+                display_name: displayName,
+                national_id: { state: "provided", value: cccd },
+                date_of_birth: dob ? { state: "provided", value: dob } : { state: "unknown" },
+                phone: { state: "provided", value: "0909555123" },
+                address: { state: "provided", value: "Hà Nội" },
+              }),
+              REC_PM_A,
+              TEAM_MAIN,
+              workerId,
+            ],
+          );
+          await tx.query(
+            "insert into public.direct_entry_restricted_reasons (reason_id, actor_user_id, reason_text) values ($1::uuid, $2::uuid, 'Seed R4 hold entry')",
+            [rId, OPS_ADMIN.app],
+          );
+          await tx.query(
+            `insert into public.direct_entry_employment_status_events (entry_id, status, effective_date, version, actor_user_id, reason_id)
+             values ($1::uuid, 'ON', $2::date, 1, $3::uuid, $4::uuid)`,
+            [eId, firstWorkDate, OPS_ADMIN.app, rId],
+          );
+          await tx.query("commit");
+          return eId;
+        } catch (err) {
+          await tx.query("rollback").catch(() => {});
+          throw err;
+        } finally {
+          tx.release();
+        }
+      }
+
+      // 1) Eligible cluster 1 placed BEYOND page 1 (created_at = now() - interval '10 days')
+      const R4_ELIG_1_CCCD = "001950000001";
+      const eElig1a = await seedR4LegacyEntry({
+        cccd: R4_ELIG_1_CCCD,
+        displayName: "Nguyễn Tự Động Một",
+        dob: "1992-03-14",
+        projectId: PRJ_A,
+        firstWorkDate: TWO_DAYS_AGO_VN,
+        employeeCode: "hrp-2025-950001",
+      });
+      const eElig1b = await seedR4LegacyEntry({
+        cccd: R4_ELIG_1_CCCD,
+        displayName: "NGUYỄN TỰ ĐỘNG MỘT",
+        dob: "1992-03-14",
+        projectId: PRJ_B,
+        firstWorkDate: YESTERDAY_VN,
+        employeeCode: "hrp-2025-950002",
+      });
+      const { rows: [hElig1] } = await pool.query(
+        `insert into public.worker_identity_review_holds (
+           national_id_normalized, hold_status, hold_reason, source_entry_ids, created_at
+         ) values ($1, 'OPEN', 'LEGACY_IDENTITY_CONFLICT', array[$2::uuid, $3::uuid], now() - interval '10 days')
+         returning hold_id::text`,
+        [R4_ELIG_1_CCCD, eElig1a, eElig1b],
+      );
+
+      // 2) Eligible cluster 2 on page 1 with clean unlinked worker_accounts row -> auto-creates VERIFIED link
+      const R4_ELIG_2_CCCD = "001950000002";
+      const eElig2 = await seedR4LegacyEntry({
+        cccd: R4_ELIG_2_CCCD,
+        displayName: "Trần Tự Động Hai",
+        dob: "1993-07-22",
+        projectId: PRJ_A,
+        firstWorkDate: YESTERDAY_VN,
+        employeeCode: "hrp-2025-950003",
+      });
+      const elig2Auth = nextUuid();
+      const elig2App = nextUuid();
+      const elig2WaId = nextUuid();
+      const elig2Login = `nld_${sha256(`r4_elig2_${R4_ELIG_2_CCCD}`).slice(0, 32)}`;
+      await pool.query("insert into auth.users (id, email) values ($1::uuid, $2)", [elig2Auth, `${elig2Login}@worker.hrpartner.local`]);
+      await pool.query(
+        "insert into public.direct_entry_app_users (app_user_id, auth_subject, display_name, enabled, authz_managed, version) values ($1::uuid, $2::uuid, 'Trần Tự Động Hai', true, true, 1)",
+        [elig2App, elig2Auth],
+      );
+      await pool.query(
+        `insert into public.worker_accounts (
+           worker_account_id, cccd_normalized, cccd_last4, internal_login_code, app_user_id, display_name, account_state, activated_at
+         ) values ($1::uuid, $2, $3, $4, $5::uuid, 'Trần Tự Động Hai', 'ACTIVE', now())`,
+        [elig2WaId, R4_ELIG_2_CCCD, R4_ELIG_2_CCCD.slice(-4), elig2Login, elig2App],
+      );
+      const { rows: [hElig2] } = await pool.query(
+        `insert into public.worker_identity_review_holds (
+           national_id_normalized, hold_status, hold_reason, source_entry_ids, created_at
+         ) values ($1, 'OPEN', 'LEGACY_IDENTITY_CONFLICT', array[$2::uuid], now() + interval '20 seconds')
+         returning hold_id::text`,
+        [R4_ELIG_2_CCCD, eElig2],
+      );
+
+      // 3) Name/DOB conflict cluster (NAME_CONFLICT)
+      const R4_NAME_CONF_CCCD = "001950000003";
+      const eName1 = await seedR4LegacyEntry({
+        cccd: R4_NAME_CONF_CCCD,
+        displayName: "Lê Xung Đột Tên A",
+        dob: "1991-01-01",
+        projectId: PRJ_A,
+        employeeCode: "hrp-2025-950004",
+      });
+      const eName2 = await seedR4LegacyEntry({
+        cccd: R4_NAME_CONF_CCCD,
+        displayName: "Phạm Xung Đột Tên B",
+        dob: "1991-01-01",
+        projectId: PRJ_B,
+        employeeCode: "hrp-2025-950005",
+      });
+      const { rows: [hNameConf] } = await pool.query(
+        `insert into public.worker_identity_review_holds (
+           national_id_normalized, hold_status, hold_reason, source_entry_ids, created_at
+         ) values ($1, 'OPEN', 'LEGACY_IDENTITY_CONFLICT', array[$2::uuid, $3::uuid], now() + interval '22 seconds')
+         returning hold_id::text`,
+        [R4_NAME_CONF_CCCD, eName1, eName2],
+      );
+
+      // 4) R3 account-link conflict cluster (verified worker_account_entry_links row belongs to another worker_id)
+      const wOtherAccountOwner = await seedWorkerProfile({
+        actor: OPS_ADMIN,
+        cccd: "001950000099",
+        displayName: "Hồ Sơ Chủ Sở Hữu Tài Khoản R3",
+      });
+      const epOtherAccountOwner = await seedAttachProject({
+        actor: OPS_ADMIN,
+        workerId: wOtherAccountOwner.workerId,
+        projectId: PRJ_A,
+        firstWorkDate: TWO_DAYS_AGO_VN,
+        recruiterId: REC_PM_A,
+      });
+      const R4_ACC_CONF_CCCD = "001950000004";
+      const eAccConf = await seedR4LegacyEntry({
+        cccd: R4_ACC_CONF_CCCD,
+        displayName: "Đặng Xung Đột Tài Khoản R3",
+        dob: "1994-05-05",
+        projectId: PRJ_A,
+        employeeCode: "hrp-2025-950006",
+      });
+      const confAuth = nextUuid();
+      const confApp = nextUuid();
+      const confWaId = nextUuid();
+      const confLogin = `nld_${sha256(`r4_conf_${R4_ACC_CONF_CCCD}`).slice(0, 32)}`;
+      await pool.query("insert into auth.users (id, email) values ($1::uuid, $2)", [confAuth, `${confLogin}@worker.hrpartner.local`]);
+      await pool.query(
+        "insert into public.direct_entry_app_users (app_user_id, auth_subject, display_name, enabled, authz_managed, version) values ($1::uuid, $2::uuid, 'Đặng Xung Đột Tài Khoản R3', true, true, 1)",
+        [confApp, confAuth],
+      );
+      await pool.query(
+        `insert into public.worker_accounts (
+           worker_account_id, cccd_normalized, cccd_last4, internal_login_code, app_user_id, display_name, account_state, activated_at
+         ) values ($1::uuid, $2, $3, $4, $5::uuid, 'Đặng Xung Đột Tài Khoản R3', 'ACTIVE', now())`,
+        [confWaId, R4_ACC_CONF_CCCD, R4_ACC_CONF_CCCD.slice(-4), confLogin, confApp],
+      );
+      await pool.query(
+        `insert into public.worker_account_entry_links (
+           worker_account_id, entry_id, link_state, verified_cccd_snapshot,
+           verified_entry_version, verified_at, verified_by_app_user_id
+         ) values ($1::uuid, $2::uuid, 'VERIFIED', $3, 1, now(), $4::uuid)`,
+        [confWaId, epOtherAccountOwner.entry_id, R4_ACC_CONF_CCCD, OPS_ADMIN.app],
+      );
+      const { rows: [hAccConf] } = await pool.query(
+        `insert into public.worker_identity_review_holds (
+           national_id_normalized, hold_status, hold_reason, source_entry_ids, created_at
+         ) values ($1, 'OPEN', 'LEGACY_IDENTITY_CONFLICT', array[$2::uuid], now() + interval '30 seconds')
+         returning hold_id::text`,
+        [R4_ACC_CONF_CCCD, eAccConf],
+      );
+
+      // 5) Transfer hold (AMBIGUOUS_MULTI_SOURCE_TRANSFER)
+      const wTransferR4 = await seedWorkerProfile({
+        actor: OPS_ADMIN,
+        cccd: "001950000005",
+        displayName: "Ngô Chuyển Dự Án R4",
+      });
+      await seedAttachProject({ actor: OPS_ADMIN, workerId: wTransferR4.workerId, projectId: PRJ_A, firstWorkDate: TWO_DAYS_AGO_VN, recruiterId: REC_PM_A });
+      await seedAttachProject({ actor: OPS_ADMIN, workerId: wTransferR4.workerId, projectId: PRJ_B, firstWorkDate: YESTERDAY_VN, recruiterId: REC_PM_B });
+      const epTransferR4C = await seedAttachProject({ actor: OPS_ADMIN, workerId: wTransferR4.workerId, projectId: PRJ_C, firstWorkDate: TODAY_VN, recruiterId: REC_PM_C });
+      const hTransferR4Id = epTransferR4C.reconciliation_hold_id;
+      assert.ok(hTransferR4Id, "Expected AMBIGUOUS_MULTI_SOURCE_TRANSFER hold");
+
+      // PM_A (non-review user): button hidden + direct GET/POST auto-merge returns 403
+      await pmAPage.goto(`${nextServer.baseUrl}/direct-entry/workers?tab=review-holds`);
+      await pmAPage.waitForSelector('[data-testid="workers-page-tab-workers"]');
+      assert.equal(
+        await pmAPage.evaluate(() => document.querySelectorAll('[data-testid="worker-review-holds-auto-merge-btn"]').length),
+        0,
+        "Non-review PM must NOT see worker-review-holds-auto-merge-btn",
+      );
+      const pmGetAutoMerge = await pmAPage.browserFetchJson("/api/direct-entry/worker-profiles/review-holds/auto-merge");
+      assert.equal(pmGetAutoMerge.status, 403, `Expected 403 on PM GET auto-merge, got ${pmGetAutoMerge.status}`);
+      const pmPostAutoMerge = await pmAPage.browserFetchJson("/api/direct-entry/worker-profiles/review-holds/auto-merge", {
+        method: "POST",
+        body: { note: "PM unauthorized test" },
+      });
+      assert.equal(pmPostAutoMerge.status, 403, `Expected 403 on PM POST auto-merge, got ${pmPostAutoMerge.status}`);
+
+      // OPS_ADMIN opens Hợp nhất tự động dialog
+      const { rows: [openBeforeRow] } = await pool.query(
+        "select count(*)::int as cnt from public.worker_identity_review_holds where hold_status = 'OPEN'",
+      );
+      const initialOpenCount = openBeforeRow.cnt;
+      assert.ok(initialOpenCount > 50, `Expected >50 OPEN holds to verify full-queue scan beyond page 1, got ${initialOpenCount}`);
+
+      await adminPage.goto(`${nextServer.baseUrl}/direct-entry/workers?tab=review-holds`);
+      await adminPage.waitForSelector('[data-testid="worker-review-holds-auto-merge-btn"]');
+      await adminPage.waitForText(String(initialOpenCount), '[data-testid="workers-page-tab-review-holds-badge"]');
+
+      // Confirm beyond-page-1 eligible hold hElig1 is NOT on page 1
+      const elig1OnPage1 = await adminPage.evaluate(
+        (id) => Boolean(document.querySelector(`[data-testid="worker-review-hold-item-${id}"]`)),
+        hElig1.hold_id,
+      );
+      assert.equal(elig1OnPage1, false, "Eligible cluster 1 must sit beyond page 1 before auto-merge");
+
+      await adminPage.click('[data-testid="worker-review-holds-auto-merge-btn"]');
+      await adminPage.waitForSelector('[data-testid="worker-review-holds-auto-merge-dialog"]');
+      await adminPage.waitForSelector('[data-testid="worker-review-holds-auto-merge-preview"]');
+      const previewText = await adminPage.textContent('[data-testid="worker-review-holds-auto-merge-preview"]');
+      assert.ok(previewText.includes("2 cụm đủ điều kiện tự động hợp nhất"), `Expected 2 eligible in preview: ${previewText}`);
+      assert.ok(previewText.includes("Khác họ tên giữa các đợt / hồ sơ"), `Expected Vietnamese NAME_CONFLICT reason: ${previewText}`);
+      assert.ok(
+        previewText.includes("Xung đột tài khoản Cổng NLĐ (đã có đợt xác minh thuộc hồ sơ NLĐ khác)"),
+        `Expected Vietnamese R3 account-link conflict reason: ${previewText}`,
+      );
+      assert.ok(previewText.includes("phiếu chuyển dự án vẫn giữ nguyên"), `Expected transfer hold untouched notice: ${previewText}`);
+      await snap(adminPage, "32-desktop-auto-merge-preview.png");
+
+      await adminPage.fill('[data-testid="worker-review-holds-auto-merge-note"]', "R4 E2E batch auto-merge");
+      await adminPage.click('[data-testid="worker-review-holds-auto-merge-confirm"]');
+      await adminPage.waitFor(
+        () => !document.querySelector('[data-testid="worker-review-holds-auto-merge-dialog"]'),
+        undefined,
+        { label: "Auto-merge dialog closed after confirm" },
+      );
+      await adminPage.waitForSelector('[data-testid="worker-review-holds-auto-merge-result"]');
+      const resultText = await adminPage.textContent('[data-testid="worker-review-holds-auto-merge-result"]');
+      assert.ok(resultText.includes("Đã hợp nhất tự động 2 cụm hồ sơ cũ"), `Unexpected auto-merge result banner: ${resultText}`);
+      assert.ok(resultText.includes("tạo mới 2"), `Expected 2 created profiles in banner: ${resultText}`);
+      assert.ok(resultText.includes("gắn 3 đợt làm việc"), `Expected 3 attached entries in banner: ${resultText}`);
+      assert.ok(resultText.includes("liên kết 1 tài khoản NLĐ"), `Expected 1 linked account in banner: ${resultText}`);
+      await snap(adminPage, "33-desktop-auto-merge-result.png");
+
+      const expectedAfterCount = initialOpenCount - 2;
+      await adminPage.waitForText(String(expectedAfterCount), '[data-testid="workers-page-tab-review-holds-badge"]');
+
+      // Verify PG18 state: both eligible clusters merged (including beyond page 1), conflicts + transfer remain OPEN
+      const { rows: holdStates } = await pool.query(
+        "select hold_id::text, hold_status from public.worker_identity_review_holds where hold_id = any($1::uuid[])",
+        [[hElig1.hold_id, hElig2.hold_id, hNameConf.hold_id, hAccConf.hold_id, hTransferR4Id]],
+      );
+      const stateById = new Map(holdStates.map((r) => [r.hold_id, r.hold_status]));
+      assert.equal(stateById.get(hElig1.hold_id), "RESOLVED", "Beyond-page-1 eligible hold must be RESOLVED");
+      assert.equal(stateById.get(hElig2.hold_id), "RESOLVED", "Page-1 eligible hold must be RESOLVED");
+      assert.equal(stateById.get(hNameConf.hold_id), "OPEN", "NAME_CONFLICT hold must remain OPEN");
+      assert.equal(stateById.get(hAccConf.hold_id), "OPEN", "R3 account-conflict hold must remain OPEN");
+      assert.equal(stateById.get(hTransferR4Id), "OPEN", "Transfer hold must remain OPEN");
+
+      const { rows: [elig2LinkRow] } = await pool.query(
+        "select link_state from public.worker_account_entry_links where worker_account_id = $1::uuid and entry_id = $2::uuid",
+        [elig2WaId, eElig2],
+      );
+      assert.equal(elig2LinkRow?.link_state, "VERIFIED", "Eligible cluster 2 clean account must be auto-linked VERIFIED");
+
+      // Idempotent rerun: dialog shows 0 eligible (confirm disabled) & POST returns merged_count === 0
+      await adminPage.click('[data-testid="worker-review-holds-auto-merge-btn"]');
+      await adminPage.waitForSelector('[data-testid="worker-review-holds-auto-merge-preview"]');
+      await adminPage.waitForText("0 cụm đủ điều kiện tự động hợp nhất", '[data-testid="worker-review-holds-auto-merge-preview"]');
+      assert.equal(
+        await adminPage.evaluate(() => Boolean(document.querySelector('[data-testid="worker-review-holds-auto-merge-confirm"]')?.disabled)),
+        true,
+        "Confirm button must be disabled when 0 eligible clusters remain",
+      );
+      await adminPage.pressEscape();
+      const rerunRes = await adminPage.browserFetchJson("/api/direct-entry/worker-profiles/review-holds/auto-merge", {
+        method: "POST",
+        body: { note: "Idempotent rerun check" },
+      });
+      assert.equal(rerunRes.status, 200);
+      assert.equal(rerunRes.json?.ok, true);
+      assert.equal(rerunRes.json?.merged_count, 0, "Idempotent rerun must return merged_count === 0");
+
+      // Manual reconcile on R3 account-conflict hold -> 409 REVIEW_HOLD_ACCOUNT_CONFLICT (both API & UI) without closing hold
+      const directAccConf = await adminPage.browserFetchJson(
+        `/api/direct-entry/worker-profiles/review-holds/${hAccConf.hold_id}/resolve`,
+        {
+          method: "POST",
+          body: {
+            resolution: "RECONCILE_MERGE",
+            entry_ids: [eAccConf],
+            profile_mode: "CREATE_NEW",
+            display_name: "Đặng Xung Đột Tài Khoản R3",
+            date_of_birth: "1994-05-05",
+            note: "Thử gộp thủ công trên cụm xung đột tài khoản",
+          },
+        },
+      );
+      assert.equal(directAccConf.status, 409, `Expected 409 on account-conflict manual reconcile, got ${directAccConf.status}`);
+      assert.equal(directAccConf.json?.code, "REVIEW_HOLD_ACCOUNT_CONFLICT");
+
+      await adminPage.click(`[data-testid="worker-review-hold-resolve-btn-${hAccConf.hold_id}"]`);
+      await adminPage.waitForSelector('[data-testid="worker-review-hold-resolve-dialog"]');
+      await adminPage.click('[data-testid="worker-review-hold-submit"]');
+      await adminPage.waitForText(
+        "Không thể đóng phiếu đối chiếu vì tài khoản Cổng NLĐ đang có đợt làm việc đã xác minh thuộc hồ sơ NLĐ khác.",
+        '[data-testid="worker-review-hold-resolve-dialog"]',
+      );
+      await adminPage.pressEscape();
+      await adminPage.waitFor(
+        () => !document.querySelector('[data-testid="worker-review-hold-resolve-dialog"]'),
+        undefined,
+        { label: "Account-conflict resolve dialog closed" },
+      );
+
+      const { rows: [accHoldAfter] } = await pool.query(
+        "select hold_status from public.worker_identity_review_holds where hold_id = $1::uuid",
+        [hAccConf.hold_id],
+      );
+      assert.equal(accHoldAfter?.hold_status, "OPEN", "Account-conflict hold must stay OPEN after 409");
+      const { rows: [accEpAfter] } = await pool.query(
+        "select worker_id from public.direct_entries where entry_id = $1::uuid",
+        [eAccConf],
+      );
+      assert.equal(accEpAfter?.worker_id, null, "Account-conflict entry must stay unlinked after 409");
+
+      return `PM=403, full-queue auto-merge=2 (beyond-page1+page1, 3 eps, 1 VERIFIED link), badge=${initialOpenCount}->${expectedAfterCount}, idempotent=0, manual account-conflict=409(REVIEW_HOLD_ACCOUNT_CONFLICT)`;
     }, { pageForFailureSnap: adminPage });
 
     // =========================================================================

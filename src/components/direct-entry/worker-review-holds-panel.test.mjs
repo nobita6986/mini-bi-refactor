@@ -160,6 +160,7 @@ installHarness();
 
 const {
   WorkerReviewHoldsPanel,
+  autoMergeSkipReasonUiLabel,
   computeLegacyMergeFieldProposals,
   defaultReviewHoldResolution,
   formatReviewHoldSourcesSummary,
@@ -399,6 +400,19 @@ test("pure pair validation enforces valid (resolution, confirm_target_entry) pai
     reviewHoldResolveErrorMessage(409, "REVIEW_HOLD_LEGACY_UNRESOLVED"),
     "Không thể đóng phiếu khi vẫn còn đợt làm việc chưa gắn hồ sơ gốc (NLD-).",
   );
+  assert.equal(
+    reviewHoldResolveErrorMessage(409, "REVIEW_HOLD_ACCOUNT_CONFLICT"),
+    "Không thể đóng phiếu đối chiếu vì tài khoản Cổng NLĐ đang có đợt làm việc đã xác minh thuộc hồ sơ NLĐ khác.",
+  );
+  assert.match(
+    autoMergeSkipReasonUiLabel("ACCOUNT_LINK_CONFLICT", "ACCOUNT_HAS_OTHER_PROFILE_VERIFIED_LINK"),
+    /tài khoản Cổng NLĐ/,
+  );
+  assert.match(autoMergeSkipReasonUiLabel("NAME_CONFLICT"), /Khác họ tên/);
+  assert.match(autoMergeSkipReasonUiLabel("DOB_CONFLICT"), /Khác ngày sinh/);
+  assert.match(autoMergeSkipReasonUiLabel("INSUFFICIENT_DOB_EVIDENCE"), /Thiếu ngày sinh/);
+  assert.match(autoMergeSkipReasonUiLabel("MULTIPLE_EXISTING_PROFILES"), /nhiều hơn 1 hồ sơ gốc/);
+  assert.equal(autoMergeSkipReasonUiLabel("ALIAS_CONFLICT"), "Mã đợt trùng với hồ sơ NLĐ khác");
   assert.match(reviewHoldResolveErrorMessage(409, "REVIEW_HOLD_ALREADY_RESOLVED"), /đã được xử lý/);
   assert.match(
     reviewHoldResolveErrorMessage(409, "REVIEW_HOLD_SOURCE_STILL_ACTIVE"),
@@ -549,6 +563,10 @@ test("WorkerReviewHoldsPanel gates CONFIRMED_TARGET when can_confirm_target_now=
   // Renders SOURCE_ENTRY_VOIDED label and candidate source entries with Đã hủy / Đang làm / Đã nghỉ badges
   const text = textOf(handle.tree);
   assert.match(text, /Đợt nguồn đã hủy — cần quyết định/);
+  assert.match(text, /· Mã đợt: hrp-2026-000555/);
+  assert.match(text, /Mã đợt: hrp-2026-000099/);
+  assert.match(text, /Mã đợt: hrp-2026-000101/);
+  assert.match(text, /Mã đợt: hrp-2026-000202/);
   assert.match(text, /Dự án Cũ/);
   assert.match(text, /Đã hủy/);
   assert.match(text, /Dự án A/);
@@ -1136,6 +1154,8 @@ test("WorkerReviewHoldsPanel Legacy Merge workflow: episode details, 1-click cop
   );
   assert.equal(checkA.props.checked, true);
   assert.equal(checkB.props.checked, true);
+  assert.match(textOf(handle.tree), /\(Mã đợt: hrp-2025-000101\)/);
+  assert.match(textOf(handle.tree), /\(Mã đợt: hrp-2024-000202\)/);
 
   // 1-click "Lấy thông tin từ đợt này" on episode A populates verified fields
   collectNodes(handle.tree)
@@ -1738,4 +1758,288 @@ test("R3: computeLegacyMergeFieldProposals & projectReviewHoldsListPage pick per
     "0999000111",
   );
   handle.unmount();
+});
+
+test("WorkerReviewHoldsPanel Auto-Merge dialog: preview across queue, error retry, confirm -> inline result summary, onOpenCountChange, onResolved, and 403 isolation", async () => {
+  const requests = [];
+  const openCounts = [];
+  let resolvedCalls = 0;
+  let deniedCalls = 0;
+  let previewAttempt = 0;
+
+  let holds = [
+    makeHold({
+      hold_id: HOLD_ID,
+      hold_reason: "LEGACY_IDENTITY_CONFLICT",
+      target_entry_id: null,
+      source_entries: [],
+    }),
+    makeHold({
+      hold_id: "11111111-1111-4111-8111-000000000009",
+      hold_reason: "AMBIGUOUS_MULTI_SOURCE_TRANSFER",
+    }),
+  ];
+  let totalCount = 2;
+
+  const previewDto = {
+    ok: true,
+    dry_run: true,
+    total_open_legacy_holds: 3,
+    transfer_holds_untouched_count: 1,
+    eligible_count: 1,
+    needs_manual_count: 2,
+    merged_count: 0,
+    created_profiles_count: 0,
+    reused_profiles_count: 0,
+    attached_entries_count: 0,
+    account_links_created_count: 0,
+    skipped_count: 2,
+    remaining_open_holds_count: 4,
+    remaining_by_reason: {
+      LEGACY_IDENTITY_CONFLICT: 2,
+      LEGACY_MISSING_DOB: 1,
+      AMBIGUOUS_MULTI_SOURCE_TRANSFER: 1,
+    },
+    eligible_items: [
+      {
+        hold_id: HOLD_ID,
+        hold_reason: "LEGACY_IDENTITY_CONFLICT",
+        cccd_masked: "001******890",
+        cccd_ref: "CCCD#12345678",
+        profile_mode: "CREATE_NEW",
+        existing_worker_id: null,
+        existing_worker_code: null,
+        unlinked_entry_count: 2,
+        active_entry_count: 2,
+      },
+    ],
+    merged_items: [],
+    skipped_items: [
+      {
+        hold_id: "11111111-1111-4111-8111-000000000002",
+        hold_reason: "LEGACY_IDENTITY_CONFLICT",
+        cccd_masked: "001******111",
+        cccd_ref: "CCCD#aaaaaaaa",
+        reason: "ACCOUNT_LINK_CONFLICT",
+        acct_reason: "ACCOUNT_HAS_OTHER_PROFILE_VERIFIED_LINK",
+      },
+      {
+        hold_id: "11111111-1111-4111-8111-000000000003",
+        hold_reason: "LEGACY_MISSING_DOB",
+        cccd_masked: "001******222",
+        cccd_ref: "CCCD#bbbbbbbb",
+        reason: "INSUFFICIENT_DOB_EVIDENCE",
+        acct_reason: null,
+      },
+    ],
+  };
+
+  const executeDto = {
+    ok: true,
+    dry_run: false,
+    total_open_legacy_holds: 3,
+    transfer_holds_untouched_count: 1,
+    eligible_count: 1,
+    needs_manual_count: 2,
+    merged_count: 1,
+    created_profiles_count: 1,
+    reused_profiles_count: 0,
+    attached_entries_count: 2,
+    account_links_created_count: 1,
+    skipped_count: 2,
+    remaining_open_holds_count: 3,
+    remaining_by_reason: {
+      LEGACY_IDENTITY_CONFLICT: 1,
+      LEGACY_MISSING_DOB: 1,
+      AMBIGUOUS_MULTI_SOURCE_TRANSFER: 1,
+    },
+    eligible_items: previewDto.eligible_items,
+    merged_items: [
+      {
+        hold_id: HOLD_ID,
+        hold_reason: "LEGACY_IDENTITY_CONFLICT",
+        cccd_masked: "001******890",
+        cccd_ref: "CCCD#12345678",
+        profile_mode: "CREATE_NEW",
+        created_profile: true,
+        worker_id: WORKER_ID,
+        worker_code: "NLD-0000123",
+        attached_count: 2,
+        aliases_created_count: 2,
+        account_links_created_count: 1,
+      },
+    ],
+    skipped_items: previewDto.skipped_items,
+  };
+
+  globalThis.fetch = async (url, init) => {
+    const method = init?.method ?? "GET";
+    const body = init?.body ? JSON.parse(String(init.body)) : null;
+    requests.push({ url: String(url), method, body });
+    if (String(url).endsWith("/auto-merge")) {
+      if (method === "GET") {
+        previewAttempt += 1;
+        if (previewAttempt === 1) {
+          return Response.json({ ok: false, code: "WORKER_IDENTITY_SERVICE_UNAVAILABLE" }, { status: 503 });
+        }
+        return Response.json(previewDto, { status: 200 });
+      }
+      holds = [holds[1]];
+      totalCount = 3;
+      return Response.json(executeDto, { status: 200 });
+    }
+    return Response.json(
+      { ok: true, total_count: totalCount, limit: 50, offset: 0, items: holds },
+      { status: 200 },
+    );
+  };
+
+  const handle = mount(WorkerReviewHoldsPanel, {
+    embeddedInTab: true,
+    onOpenCountChange: (count) => openCounts.push(count),
+    onResolved: () => {
+      resolvedCalls += 1;
+    },
+    onAccessDenied: () => {
+      deniedCalls += 1;
+    },
+  });
+  await handle.flush();
+
+  const autoMergeBtn = collectNodes(handle.tree).find(
+    (n) => n.props["data-testid"] === "worker-review-holds-auto-merge-btn",
+  );
+  assert.ok(autoMergeBtn);
+  assert.equal(textOf(autoMergeBtn), "Hợp nhất tự động");
+
+  // Open dialog -> first preview fails -> retry button succeeds
+  autoMergeBtn.props.onClick({ currentTarget: null });
+  await handle.flush();
+
+  const dialog = collectNodes(handle.tree).find(
+    (n) => n.props["data-testid"] === "worker-review-holds-auto-merge-dialog",
+  );
+  assert.ok(dialog);
+  assert.match(textOf(dialog), /Không tải được bản xem trước hợp nhất tự động\./);
+
+  const retryBtn = collectNodes(dialog).find(
+    (n) => n.type === "button" && textOf(n) === "Thử lại",
+  );
+  assert.ok(retryBtn);
+  retryBtn.props.onClick();
+  await handle.flush();
+
+  const previewNode = collectNodes(handle.tree).find(
+    (n) => n.props["data-testid"] === "worker-review-holds-auto-merge-preview",
+  );
+  assert.ok(previewNode);
+  const previewText = textOf(previewNode);
+  assert.match(previewText, /1 cụm đủ điều kiện tự động hợp nhất/);
+  assert.match(previewText, /2 cụm còn cần xác minh thủ công/);
+  assert.match(previewText, /Xung đột tài khoản Cổng NLĐ/);
+  assert.match(previewText, /Thiếu ngày sinh đã xác minh/);
+  assert.match(previewText, /1 phiếu chuyển dự án vẫn giữ nguyên luồng xác nhận/);
+
+  const confirmBtn = collectNodes(handle.tree).find(
+    (n) => n.props["data-testid"] === "worker-review-holds-auto-merge-confirm",
+  );
+  assert.equal(confirmBtn.props.disabled, false);
+
+  // Enter optional note & confirm
+  collectNodes(handle.tree)
+    .find((n) => n.props["data-testid"] === "worker-review-holds-auto-merge-note")
+    .props.onChange({ target: { value: "  Chạy gộp tự động R4  " } });
+  await handle.flush();
+
+  const autoMergeForm = collectNodes(
+    collectNodes(handle.tree).find(
+      (n) => n.props["data-testid"] === "worker-review-holds-auto-merge-dialog",
+    ),
+  ).find((n) => n.type === "form");
+  autoMergeForm.props.onSubmit({ preventDefault() {} });
+  await handle.flush();
+
+  const postReq = requests.find(
+    (r) => r.method === "POST" && r.url.endsWith("/auto-merge"),
+  );
+  assert.ok(postReq);
+  assert.deepEqual(postReq.body, { note: "Chạy gộp tự động R4" });
+
+  // Inline result summary banner + toast + list reload + onOpenCountChange(3) + onResolved()
+  const resultBanner = collectNodes(handle.tree).find(
+    (n) => n.props["data-testid"] === "worker-review-holds-auto-merge-result",
+  );
+  assert.ok(resultBanner);
+  const resultText = textOf(resultBanner);
+  assert.match(resultText, /Đã hợp nhất tự động 1 cụm hồ sơ cũ/);
+  assert.match(resultText, /Còn 3 phiếu đang chờ xử lý/);
+  assert.match(resultText, /2 cụm hồ sơ cũ cần xác minh thủ công/);
+  assert.match(notifications.success.at(-1).title, /Đã hợp nhất tự động 1 cụm hồ sơ cũ/);
+  assert.equal(openCounts.at(-1), 3);
+  assert.equal(resolvedCalls, 1);
+  assert.equal(deniedCalls, 0);
+  handle.unmount();
+
+  // Disabled confirm when eligible_count === 0
+  globalThis.fetch = async (url) => {
+    if (String(url).endsWith("/auto-merge")) {
+      return Response.json(
+        {
+          ...previewDto,
+          eligible_count: 0,
+          eligible_items: [],
+        },
+        { status: 200 },
+      );
+    }
+    return Response.json(
+      { ok: true, total_count: 2, limit: 50, offset: 0, items: [holds[0]] },
+      { status: 200 },
+    );
+  };
+  const zeroHandle = mount(WorkerReviewHoldsPanel, { embeddedInTab: true });
+  await zeroHandle.flush();
+  collectNodes(zeroHandle.tree)
+    .find((n) => n.props["data-testid"] === "worker-review-holds-auto-merge-btn")
+    .props.onClick({ currentTarget: null });
+  await zeroHandle.flush();
+  assert.equal(
+    collectNodes(zeroHandle.tree).find(
+      (n) => n.props["data-testid"] === "worker-review-holds-auto-merge-confirm",
+    ).props.disabled,
+    true,
+  );
+  zeroHandle.unmount();
+
+  // Unauthorized on auto-merge preview (403) hides panel and fires onAccessDenied
+  let hiddenDeniedCalls = 0;
+  globalThis.fetch = async (url) => {
+    if (String(url).endsWith("/auto-merge")) {
+      return Response.json({ ok: false, code: "WORKER_REVIEW_HOLD_ACCESS_DENIED" }, { status: 403 });
+    }
+    return Response.json(
+      { ok: true, total_count: 1, limit: 50, offset: 0, items: [holds[0]] },
+      { status: 200 },
+    );
+  };
+  const deniedPreviewHandle = mount(WorkerReviewHoldsPanel, {
+    embeddedInTab: true,
+    onAccessDenied: () => {
+      hiddenDeniedCalls += 1;
+    },
+  });
+  await deniedPreviewHandle.flush();
+  collectNodes(deniedPreviewHandle.tree)
+    .find((n) => n.props["data-testid"] === "worker-review-holds-auto-merge-btn")
+    .props.onClick({ currentTarget: null });
+  await deniedPreviewHandle.flush();
+  assert.equal(deniedPreviewHandle.tree, null);
+  assert.equal(hiddenDeniedCalls, 1);
+  deniedPreviewHandle.unmount();
+
+  const reviewHoldsSource = readFileSync(
+    new URL("./worker-review-holds-panel.tsx", import.meta.url),
+    "utf8",
+  );
+  assert.doesNotMatch(reviewHoldsSource, /Mã đợt cũ/);
 });

@@ -1468,3 +1468,16 @@ test("R3: WorkerAccountProvisionControl & WorkerAccountQuickCreate use root-prof
   ]);
   quickHandle.unmount();
 });
+
+test("WorkerDetailDialog uses 'Mã đợt' labels in Dialog.Description (linked & unlinked) and <dl>, with zero 'Mã đợt cũ'", () => {
+  assert.doesNotMatch(dialog, /Mã đợt cũ/);
+  assert.match(
+    dialog,
+    /Mã NLĐ: <strong data-testid="worker-detail-worker-code">\{row\.worker_code\}<\/strong>\s*\{" · "\}Mã đợt: <strong>\{row\.employee_code\}<\/strong>/,
+  );
+  assert.match(
+    dialog,
+    /\)\s*:\s*\(\s*<>\s*Mã đợt: <strong>\{row\.employee_code\}<\/strong>\s*<\/>\s*\)/,
+  );
+  assert.match(dialog, /<dt>Mã đợt<\/dt>/);
+});
