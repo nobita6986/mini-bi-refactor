@@ -6,6 +6,7 @@ import {
   hasExactKeysWithOptionalReason,
   projectOptionalActionReason,
 } from "../direct-entry/action-reason.ts";
+import type { WorkerIdentityStatus } from "../direct-entry/worker-identity-contract.ts";
 import { isUuid } from "../http/direct-entry-api-guard.ts";
 
 /**
@@ -210,21 +211,28 @@ export type ProvisionWorkerBody = {
   idempotency_key: string;
 };
 
-export function parseProvisionWorkerBody(
+export type ProvisionWorkerProfileBody = {
+  expected_profile_version: number;
+  reason: string | null;
+  idempotency_key: string;
+};
+
+function parseProvisionVersionedBody(
   body: unknown,
-): WorkerParseResult<ProvisionWorkerBody> {
+  versionKey: "expected_entry_version" | "expected_profile_version",
+): WorkerParseResult<{
+  version: number;
+  reason: string | null;
+  idempotency_key: string;
+}> {
   if (
     !isRecord(body) ||
-    !hasExactKeysWithOptionalReason(body, [
-      "expected_entry_version",
-      "reason",
-      "idempotency_key",
-    ])
+    !hasExactKeysWithOptionalReason(body, [versionKey, "reason", "idempotency_key"])
   ) {
     return { ok: false, code: "WORKER_INVALID", status: 400 };
   }
-  const expected_entry_version = parsePositiveSafeInt(body.expected_entry_version);
-  if (expected_entry_version === null) {
+  const version = parsePositiveSafeInt(body[versionKey]);
+  if (version === null) {
     return { ok: false, code: "WORKER_INVALID", status: 400 };
   }
   const reason = projectOptionalActionReason(body.reason, 4000);
@@ -235,9 +243,39 @@ export function parseProvisionWorkerBody(
   return {
     ok: true,
     value: {
-      expected_entry_version,
+      version,
       reason: reason.value,
       idempotency_key,
+    },
+  };
+}
+
+export function parseProvisionWorkerBody(
+  body: unknown,
+): WorkerParseResult<ProvisionWorkerBody> {
+  const parsed = parseProvisionVersionedBody(body, "expected_entry_version");
+  if (!parsed.ok) return parsed;
+  return {
+    ok: true,
+    value: {
+      expected_entry_version: parsed.value.version,
+      reason: parsed.value.reason,
+      idempotency_key: parsed.value.idempotency_key,
+    },
+  };
+}
+
+export function parseProvisionWorkerProfileBody(
+  body: unknown,
+): WorkerParseResult<ProvisionWorkerProfileBody> {
+  const parsed = parseProvisionVersionedBody(body, "expected_profile_version");
+  if (!parsed.ok) return parsed;
+  return {
+    ok: true,
+    value: {
+      expected_profile_version: parsed.value.version,
+      reason: parsed.value.reason,
+      idempotency_key: parsed.value.idempotency_key,
     },
   };
 }
@@ -497,6 +535,7 @@ export type WorkerEntryUiState =
 
 export type WorkerAccountSummaryDto = {
   worker_account_id: string;
+  worker_id?: string | null;
   app_user_id: string | null;
   display_name: string;
   cccd_masked: string;
@@ -525,6 +564,10 @@ export type WorkerEntryLinkSummaryDto = {
 export type WorkerEntryAccountStatusDto = {
   entry_id: string;
   entry_version: number;
+  worker_id?: string | null;
+  worker_code?: string | null;
+  profile_version?: number | null;
+  identity_status?: WorkerIdentityStatus | null;
   display_name: string;
   project_id: string;
   employee_code: string;
@@ -539,6 +582,24 @@ export type WorkerEntryAccountStatusDto = {
   links: WorkerEntryLinkSummaryDto[];
 };
 
+export type WorkerProfileAccountStatusDto = {
+  worker_id: string;
+  worker_code: string;
+  profile_version: number;
+  identity_status: WorkerIdentityStatus;
+  display_name: string;
+  cccd_masked: string;
+  cccd_last4: string | null;
+  cccd_valid: boolean;
+  ui_state: WorkerEntryUiState;
+  can_provision: boolean;
+  account_linked: boolean;
+  reconciliation_reasons: string[];
+  eligible_episode_count: number;
+  verified_episode_count: number;
+  existing_account: WorkerAccountSummaryDto | null;
+};
+
 export type WorkerProvisionBeginData = {
   mode: "PROVISION_AUTH" | "ALREADY_ACTIVE";
   internal_login_code: string;
@@ -546,17 +607,26 @@ export type WorkerProvisionBeginData = {
   intent_id: string | null;
   intent_token: string | null;
   worker_account_id: string;
+  worker_id?: string | null;
+  worker_code?: string | null;
+  profile_version?: number | null;
+  identity_status?: WorkerIdentityStatus | null;
   app_user_id: string | null;
   link_id: string | null;
   cccd_masked: string;
   cccd_last4: string;
   display_name: string;
   account_state: WorkerAccountState;
+  auto_links_created_count?: number;
   resumed: boolean;
 };
 
 export type WorkerProvisionFinalizeData = {
   worker_account_id: string;
+  worker_id?: string | null;
+  worker_code?: string | null;
+  profile_version?: number | null;
+  identity_status?: WorkerIdentityStatus | null;
   app_user_id: string;
   auth_subject: string;
   cccd_masked: string;
@@ -566,10 +636,12 @@ export type WorkerProvisionFinalizeData = {
   must_change_password: boolean;
   activated_at: string;
   version: number;
-  link_id: string;
-  entry_id: string;
-  revision_id: string;
+  link_id: string | null;
+  entry_id: string | null;
+  revision_id: string | null;
   intent_id: string;
+  auto_links_created_count?: number;
+  resumed?: boolean;
 };
 
 export type WorkerReconcileLinkResult =
@@ -650,6 +722,8 @@ export type WorkerCorrectCccdResult = {
 
 export type WorkerPortalProfile = {
   worker_account_id: string;
+  worker_id?: string | null;
+  worker_code?: string | null;
   app_user_id: string;
   display_name: string;
   cccd_masked: string;
@@ -769,8 +843,66 @@ function employmentStatusVal(v: unknown): "ON" | "OFF" | "UNCONFIRMED" | null {
   return v === "ON" || v === "OFF" || v === "UNCONFIRMED" ? v : null;
 }
 
+function identityStatusVal(v: unknown): WorkerIdentityStatus | null {
+  return v === "VERIFIED" || v === "PENDING_VERIFICATION" || v === "LEGACY_UNVERIFIED"
+    ? v
+    : null;
+}
+
+function nullableIdentityStatusVal(v: unknown): WorkerIdentityStatus | null | undefined {
+  if (v === null || v === undefined) return null;
+  return identityStatusVal(v) ?? undefined;
+}
+
+function uiStateVal(v: unknown): WorkerEntryUiState | null {
+  return v === "NOT_CREATED" || v === "ALREADY_CREATED" || v === "NEEDS_RECONCILIATION"
+    ? v
+    : null;
+}
+
+function projectOptionalRootProfileFields(raw: Record<string, unknown>): {
+  ok: true;
+  fields: {
+    worker_id?: string | null;
+    worker_code?: string | null;
+    profile_version?: number | null;
+    identity_status?: WorkerIdentityStatus | null;
+  };
+} | { ok: false } {
+  const fields: {
+    worker_id?: string | null;
+    worker_code?: string | null;
+    profile_version?: number | null;
+    identity_status?: WorkerIdentityStatus | null;
+  } = {};
+  if (raw.worker_id !== undefined) {
+    const worker_id = nullableUuid(raw.worker_id);
+    if (worker_id === undefined) return { ok: false };
+    fields.worker_id = worker_id;
+  }
+  if (raw.worker_code !== undefined) {
+    const worker_code = nullableStr(raw.worker_code);
+    if (worker_code === undefined || (worker_code !== null && worker_code.trim() === "")) {
+      return { ok: false };
+    }
+    fields.worker_code = worker_code;
+  }
+  if (raw.profile_version !== undefined) {
+    const profile_version = nullablePosInt(raw.profile_version);
+    if (profile_version === undefined) return { ok: false };
+    fields.profile_version = profile_version;
+  }
+  if (raw.identity_status !== undefined) {
+    const identity_status = nullableIdentityStatusVal(raw.identity_status);
+    if (identity_status === undefined) return { ok: false };
+    fields.identity_status = identity_status;
+  }
+  return { ok: true, fields };
+}
+
 function projectWorkerAccountSummary(raw: unknown): WorkerAccountSummaryDto | null {
   if (!isRecord(raw)) return null;
+  const worker_id = raw.worker_id !== undefined ? nullableUuid(raw.worker_id) : undefined;
   const app_user_id = nullableUuid(raw.app_user_id);
   const display_name = nonEmptyStr(raw.display_name);
   const cccd_masked = cccdMaskedVal(raw.cccd_masked);
@@ -784,6 +916,7 @@ function projectWorkerAccountSummary(raw: unknown): WorkerAccountSummaryDto | nu
   const verified_episode_count = nonNegInt(raw.verified_episode_count);
   if (
     !isUuid(raw.worker_account_id) ||
+    (raw.worker_id !== undefined && worker_id === undefined) ||
     app_user_id === undefined ||
     !display_name ||
     !cccd_masked ||
@@ -801,6 +934,7 @@ function projectWorkerAccountSummary(raw: unknown): WorkerAccountSummaryDto | nu
   }
   return {
     worker_account_id: raw.worker_account_id,
+    ...(raw.worker_id !== undefined ? { worker_id: worker_id as string | null } : {}),
     app_user_id,
     display_name,
     cccd_masked,
@@ -858,20 +992,17 @@ export function projectEntryWorkerAccountStatus(
 ): WorkerEntryAccountStatusDto | null {
   if (!isRecord(raw)) return null;
   const entry_version = posInt(raw.entry_version);
+  const rootMeta = projectOptionalRootProfileFields(raw);
   const display_name = nonEmptyStr(raw.display_name);
   const project_id = nonEmptyStr(raw.project_id);
   const employee_code = nonEmptyStr(raw.employee_code);
   const cccd_masked = cccdMaskedVal(raw.cccd_masked);
   const cccd_last4 = nullableCccdLast4Val(raw.cccd_last4);
-  const ui_state =
-    raw.ui_state === "NOT_CREATED" ||
-    raw.ui_state === "ALREADY_CREATED" ||
-    raw.ui_state === "NEEDS_RECONCILIATION"
-      ? raw.ui_state
-      : null;
+  const ui_state = uiStateVal(raw.ui_state);
   if (
     !isUuid(raw.entry_id) ||
     entry_version === null ||
+    !rootMeta.ok ||
     !display_name ||
     !project_id ||
     !employee_code ||
@@ -904,6 +1035,7 @@ export function projectEntryWorkerAccountStatus(
   return {
     entry_id: raw.entry_id,
     entry_version,
+    ...rootMeta.fields,
     display_name,
     project_id,
     employee_code,
@@ -919,6 +1051,64 @@ export function projectEntryWorkerAccountStatus(
   };
 }
 
+export function projectProfileWorkerAccountStatus(
+  raw: unknown,
+): WorkerProfileAccountStatusDto | null {
+  if (!isRecord(raw)) return null;
+  const worker_code = nonEmptyStr(raw.worker_code);
+  const profile_version = posInt(raw.profile_version);
+  const identity_status = identityStatusVal(raw.identity_status);
+  const display_name = nonEmptyStr(raw.display_name);
+  const cccd_masked = cccdMaskedVal(raw.cccd_masked);
+  const cccd_last4 = nullableCccdLast4Val(raw.cccd_last4);
+  const ui_state = uiStateVal(raw.ui_state);
+  const eligible_episode_count = nonNegInt(raw.eligible_episode_count);
+  const verified_episode_count = nonNegInt(raw.verified_episode_count);
+  if (
+    !isUuid(raw.worker_id) ||
+    !worker_code ||
+    profile_version === null ||
+    !identity_status ||
+    !display_name ||
+    !cccd_masked ||
+    cccd_last4 === undefined ||
+    typeof raw.cccd_valid !== "boolean" ||
+    !ui_state ||
+    typeof raw.can_provision !== "boolean" ||
+    typeof raw.account_linked !== "boolean" ||
+    !Array.isArray(raw.reconciliation_reasons) ||
+    !raw.reconciliation_reasons.every((r) => typeof r === "string") ||
+    eligible_episode_count === null ||
+    verified_episode_count === null
+  ) {
+    return null;
+  }
+
+  let existing_account: WorkerAccountSummaryDto | null = null;
+  if (raw.existing_account !== null && raw.existing_account !== undefined) {
+    existing_account = projectWorkerAccountSummary(raw.existing_account);
+    if (!existing_account) return null;
+  }
+
+  return {
+    worker_id: raw.worker_id,
+    worker_code,
+    profile_version,
+    identity_status,
+    display_name,
+    cccd_masked,
+    cccd_last4,
+    cccd_valid: raw.cccd_valid,
+    ui_state,
+    can_provision: raw.can_provision,
+    account_linked: raw.account_linked,
+    reconciliation_reasons: [...raw.reconciliation_reasons],
+    eligible_episode_count,
+    verified_episode_count,
+    existing_account,
+  };
+}
+
 export function projectWorkerProvisionBegin(
   raw: unknown,
 ): WorkerProvisionBeginData | null {
@@ -927,12 +1117,17 @@ export function projectWorkerProvisionBegin(
     raw.mode === "PROVISION_AUTH" || raw.mode === "ALREADY_ACTIVE" ? raw.mode : null;
   const intent_id = nullableUuid(raw.intent_id);
   const intent_token = nullableUuid(raw.intent_token);
+  const rootMeta = projectOptionalRootProfileFields(raw);
   const app_user_id = nullableUuid(raw.app_user_id);
   const link_id = nullableUuid(raw.link_id);
   const cccd_masked = cccdMaskedVal(raw.cccd_masked);
   const cccd_last4 = cccdLast4Val(raw.cccd_last4);
   const display_name = nonEmptyStr(raw.display_name);
   const account_state = workerStateVal(raw.account_state);
+  const auto_links_created_count =
+    raw.auto_links_created_count !== undefined
+      ? nonNegInt(raw.auto_links_created_count)
+      : undefined;
   if (
     !mode ||
     typeof raw.internal_login_code !== "string" ||
@@ -941,12 +1136,14 @@ export function projectWorkerProvisionBegin(
     intent_id === undefined ||
     intent_token === undefined ||
     !isUuid(raw.worker_account_id) ||
+    !rootMeta.ok ||
     app_user_id === undefined ||
     link_id === undefined ||
     !cccd_masked ||
     !cccd_last4 ||
     !display_name ||
     !account_state ||
+    (raw.auto_links_created_count !== undefined && auto_links_created_count === null) ||
     typeof raw.resumed !== "boolean"
   ) {
     return null;
@@ -954,7 +1151,7 @@ export function projectWorkerProvisionBegin(
   if (mode === "PROVISION_AUTH" && (!intent_id || !intent_token)) {
     return null;
   }
-  if (mode === "ALREADY_ACTIVE" && (!app_user_id || !link_id)) {
+  if (mode === "ALREADY_ACTIVE" && !app_user_id) {
     return null;
   }
   return {
@@ -964,12 +1161,16 @@ export function projectWorkerProvisionBegin(
     intent_id,
     intent_token,
     worker_account_id: raw.worker_account_id,
+    ...rootMeta.fields,
     app_user_id,
     link_id,
     cccd_masked,
     cccd_last4,
     display_name,
     account_state,
+    ...(auto_links_created_count !== undefined && auto_links_created_count !== null
+      ? { auto_links_created_count }
+      : {}),
     resumed: raw.resumed,
   };
 }
@@ -978,13 +1179,22 @@ export function projectWorkerProvisionFinalize(
   raw: unknown,
 ): WorkerProvisionFinalizeData | null {
   if (!isRecord(raw)) return null;
+  const rootMeta = projectOptionalRootProfileFields(raw);
   const cccd_masked = cccdMaskedVal(raw.cccd_masked);
   const cccd_last4 = cccdLast4Val(raw.cccd_last4);
   const display_name = nonEmptyStr(raw.display_name);
   const activated_at = nonEmptyStr(raw.activated_at);
   const version = posInt(raw.version);
+  const link_id = nullableUuid(raw.link_id);
+  const entry_id = nullableUuid(raw.entry_id);
+  const revision_id = nullableUuid(raw.revision_id);
+  const auto_links_created_count =
+    raw.auto_links_created_count !== undefined
+      ? nonNegInt(raw.auto_links_created_count)
+      : undefined;
   if (
     !isUuid(raw.worker_account_id) ||
+    !rootMeta.ok ||
     !isUuid(raw.app_user_id) ||
     !isUuid(raw.auth_subject) ||
     !cccd_masked ||
@@ -994,15 +1204,18 @@ export function projectWorkerProvisionFinalize(
     typeof raw.must_change_password !== "boolean" ||
     !activated_at ||
     version === null ||
-    !isUuid(raw.link_id) ||
-    !isUuid(raw.entry_id) ||
-    !isUuid(raw.revision_id) ||
-    !isUuid(raw.intent_id)
+    link_id === undefined ||
+    entry_id === undefined ||
+    revision_id === undefined ||
+    !isUuid(raw.intent_id) ||
+    (raw.auto_links_created_count !== undefined && auto_links_created_count === null) ||
+    (raw.resumed !== undefined && typeof raw.resumed !== "boolean")
   ) {
     return null;
   }
   return {
     worker_account_id: raw.worker_account_id,
+    ...rootMeta.fields,
     app_user_id: raw.app_user_id,
     auth_subject: raw.auth_subject,
     cccd_masked,
@@ -1012,10 +1225,14 @@ export function projectWorkerProvisionFinalize(
     must_change_password: raw.must_change_password,
     activated_at,
     version,
-    link_id: raw.link_id,
-    entry_id: raw.entry_id,
-    revision_id: raw.revision_id,
+    link_id,
+    entry_id,
+    revision_id,
     intent_id: raw.intent_id,
+    ...(auto_links_created_count !== undefined && auto_links_created_count !== null
+      ? { auto_links_created_count }
+      : {}),
+    ...(raw.resumed !== undefined ? { resumed: raw.resumed } : {}),
   };
 }
 
@@ -1223,6 +1440,8 @@ export function projectWorkerPortalProfile(
   raw: unknown,
 ): WorkerPortalProfile | null {
   if (!isRecord(raw)) return null;
+  const worker_id = raw.worker_id !== undefined ? nullableUuid(raw.worker_id) : undefined;
+  const worker_code = raw.worker_code !== undefined ? nullableStr(raw.worker_code) : undefined;
   const display_name = nonEmptyStr(raw.display_name);
   const cccd_masked = cccdMaskedVal(raw.cccd_masked);
   const cccd_last4 = cccdLast4Val(raw.cccd_last4);
@@ -1233,6 +1452,9 @@ export function projectWorkerPortalProfile(
   const version = posInt(raw.version);
   if (
     !isUuid(raw.worker_account_id) ||
+    (raw.worker_id !== undefined && worker_id === undefined) ||
+    (raw.worker_code !== undefined &&
+      (worker_code === undefined || (worker_code !== null && worker_code.trim() === ""))) ||
     !isUuid(raw.app_user_id) ||
     !display_name ||
     !cccd_masked ||
@@ -1248,6 +1470,8 @@ export function projectWorkerPortalProfile(
   }
   return {
     worker_account_id: raw.worker_account_id,
+    ...(raw.worker_id !== undefined ? { worker_id: worker_id as string | null } : {}),
+    ...(raw.worker_code !== undefined ? { worker_code: worker_code as string | null } : {}),
     app_user_id: raw.app_user_id,
     display_name,
     cccd_masked,

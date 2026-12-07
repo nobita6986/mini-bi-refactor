@@ -220,6 +220,31 @@ export function buildRootProfilePatch(
   return { ok: true, patch };
 }
 
+export function resolveRootEditSubmissionPlan(params: {
+  snapshot: RootProfileEditSnapshot;
+  form: RootProfileFormState;
+  changingCccd: boolean;
+  cccdLocked: boolean;
+}): {
+  canEditCccd: boolean;
+  isCccdChanging: boolean;
+  isPrivileged: boolean;
+  showReason: boolean;
+} {
+  const canEditCccd =
+    params.snapshot.allowed_actions.can_privileged_edit_cccd && !params.cccdLocked;
+  const cleanedCccd = params.form.national_id.replace(/[\s.-]+/g, "");
+  const baseCccd = params.snapshot.national_id ?? "";
+  const isCccdChanging = canEditCccd && params.changingCccd && cleanedCccd !== baseCccd;
+  const lacksIntakeEdit = !params.snapshot.allowed_actions.can_intake_edit;
+  return {
+    canEditCccd,
+    isCccdChanging,
+    isPrivileged: isCccdChanging || lacksIntakeEdit,
+    showReason: (canEditCccd && params.changingCccd) || lacksIntakeEdit,
+  };
+}
+
 export function rootProfileEditErrorMessage(status: number, code?: string | null): string {
   if (code === "WORKER_IDENTITY_DUPLICATE_CCCD") {
     return "Số CCCD mới đã thuộc về một hồ sơ NLĐ khác. Không thể lưu trùng CCCD.";
@@ -350,7 +375,7 @@ export type WorkerDetailDialogProps = {
   /** Tra focus ve nut da mo dialog khi dong (Radix khong tu lam khi khong dung Trigger). */
   openerRef?: { current: HTMLElement | null };
   workerPortalEnabled?: boolean;
-  onAccountProvisioned?: (entryId: string) => void;
+  onAccountProvisioned?: (entryId: string, workerId?: string | null) => void;
   onProfileUpdated?: () => void;
   onSelfWithdrawEligible?: (entryId: string) => void;
 };
@@ -440,7 +465,7 @@ function WorkerDetailBody({
 }: {
   row: WorkerDirectoryRow;
   workerPortalEnabled?: boolean;
-  onAccountProvisioned?: (entryId: string) => void;
+  onAccountProvisioned?: (entryId: string, workerId?: string | null) => void;
   onProfileUpdated?: () => void;
   onSelfWithdrawEligible?: (entryId: string) => void;
 }) {
@@ -449,7 +474,8 @@ function WorkerDetailBody({
   const [rootProfile, setRootProfile] = useState<RootProfileEditSnapshot | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
 
-  const [editMode, setEditMode] = useState<"none" | "intake" | "privileged">("none");
+  const [editing, setEditing] = useState(false);
+  const [changingCccd, setChangingCccd] = useState(false);
   const [editForm, setEditForm] = useState<RootProfileFormState | null>(null);
   const [editReason, setEditReason] = useState("");
   const [editBusy, setEditBusy] = useState(false);
@@ -500,9 +526,10 @@ function WorkerDetailBody({
     return () => { cancelled = true; };
   }, [row.entry_id, row.worker_id, reloadKey, onSelfWithdrawEligible]);
 
-  function startRootEdit(mode: "intake" | "privileged"): void {
+  function startRootEdit(): void {
     if (!rootProfile) return;
-    setEditMode(mode);
+    setEditing(true);
+    setChangingCccd(false);
     setEditForm(rootProfileFormFromSnapshot(rootProfile));
     setEditReason("");
     setEditError(null);
@@ -513,29 +540,36 @@ function WorkerDetailBody({
 
   async function submitRootEdit(event: React.FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault();
-    if (!rootProfile || !editForm || editMode === "none" || editBusy) return;
-    const isPrivileged = editMode === "privileged";
+    if (!rootProfile || !editForm || !editing || editBusy) return;
     const cccdLockedNow = rootProfile.cccd_locked || detail?.cccdLocked === true;
-    const canEditCccd =
-      isPrivileged && rootProfile.allowed_actions.can_privileged_edit_cccd && !cccdLockedNow;
+    const plan = resolveRootEditSubmissionPlan({
+      snapshot: rootProfile,
+      form: editForm,
+      changingCccd,
+      cccdLocked: cccdLockedNow,
+    });
 
-    const built = buildRootProfilePatch(rootProfile, editForm, canEditCccd);
+    const built = buildRootProfilePatch(
+      rootProfile,
+      editForm,
+      plan.canEditCccd && changingCccd,
+    );
     if (!built.ok) {
       setEditError(built.message);
       return;
     }
 
     const trimmedReason = editReason.trim();
-    if (isPrivileged && trimmedReason.length === 0) {
+    if (plan.isPrivileged && trimmedReason.length === 0) {
       setEditError("Vui lòng nhập lý do chỉnh sửa thông tin NLĐ.");
       return;
     }
 
-    const endpoint = isPrivileged
+    const endpoint = plan.isPrivileged
       ? `/api/direct-entry/worker-profiles/${encodeURIComponent(rootProfile.worker_id)}/privileged-edit`
       : `/api/direct-entry/worker-profiles/${encodeURIComponent(rootProfile.worker_id)}`;
-    const method = isPrivileged ? "POST" : "PATCH";
-    const requestPayload = isPrivileged
+    const method = plan.isPrivileged ? "POST" : "PATCH";
+    const requestPayload = plan.isPrivileged
       ? {
           expected_version: rootProfile.version,
           patch: built.patch,
@@ -545,7 +579,7 @@ function WorkerDetailBody({
           expected_version: rootProfile.version,
           patch: built.patch,
         };
-    const fingerprint = `${editMode}:${rootProfile.worker_id}:${rootProfile.version}:${JSON.stringify(requestPayload)}`;
+    const fingerprint = `${method}:${rootProfile.worker_id}:${rootProfile.version}:${JSON.stringify(requestPayload)}`;
     if (editKeyRef.current?.fingerprint !== fingerprint) {
       editKeyRef.current = { fingerprint, key: makeEditIdempotencyKey() };
     }
@@ -582,11 +616,12 @@ function WorkerDetailBody({
       if (refreshed) {
         setRootProfile(refreshed);
       }
-      setEditMode("none");
+      setEditing(false);
+      setChangingCccd(false);
       setEditForm(null);
       setEditReason("");
       setEditNotice(
-        isPrivileged
+        plan.isPrivileged
           ? "Đã cập nhật hồ sơ gốc NLĐ (giữ nguyên mã NLD) và đồng bộ sang các đợt làm việc."
           : "Đã cập nhật thông tin cá nhân trên hồ sơ gốc NLĐ.",
       );
@@ -599,10 +634,10 @@ function WorkerDetailBody({
     }
   }
 
-  if (state === "loading") {
+  if (state === "loading" && detail === null) {
     return <p role="status" className={styles.documentStatus}>Đang tải chi tiết người lao động…</p>;
   }
-  if (state === "error" || detail === null) {
+  if ((state === "error" && detail === null) || detail === null) {
     return (
       <div role="alert" className={styles.documentError}>
         <p>{WORKER_DETAIL_LOAD_FAILED_MESSAGE}</p>
@@ -616,9 +651,34 @@ function WorkerDetailBody({
 
   const bank = bankAccountSummary(row.payment);
   const displayWorkerCode = detail.workerCode ?? rootProfile?.worker_code ?? row.worker_code ?? null;
+  const displayName = rootProfile?.display_name ?? detail.worker.display_name;
+  const displayGender = rootProfile ? rootProfile.gender : detail.worker.gender;
+  const displayDob = rootProfile ? rootProfile.date_of_birth : detail.worker.date_of_birth;
+  const displayIssuedAt = rootProfile
+    ? rootProfile.national_id_issued_at
+    : detail.worker.national_id_issued_at;
+  const displayIssuedPlace = rootProfile
+    ? rootProfile.national_id_issued_place
+    : detail.worker.national_id_issued_place;
+  const displayAddress = rootProfile ? rootProfile.address : detail.worker.address;
+  const displayPhone = rootProfile ? rootProfile.phone : detail.worker.phone;
   const displayCccd =
     rootProfile?.national_id ?? detail.worker.national_id ?? rootProfile?.national_id_masked ?? null;
   const isCccdLocked = rootProfile?.cccd_locked === true || detail.cccdLocked === true;
+  const canOpenRootEdit = Boolean(
+    rootProfile &&
+      (rootProfile.allowed_actions.can_intake_edit ||
+        rootProfile.allowed_actions.can_privileged_edit),
+  );
+  const editPlan =
+    rootProfile && editForm
+      ? resolveRootEditSubmissionPlan({
+          snapshot: rootProfile,
+          form: editForm,
+          changingCccd,
+          cccdLocked: isCccdLocked,
+        })
+      : null;
   const confirmationLabel = intakeConfirmationStatusUiLabel(
     detail.intakeConfirmationStatus ?? row.intake_confirmation_status,
   );
@@ -646,29 +706,15 @@ function WorkerDetailBody({
         <section className={styles.documentSection} aria-labelledby="worker-detail-person">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className={styles.documentTitle} id="worker-detail-person">Thông tin người lao động</h3>
-            {rootProfile && editMode === "none" ? (
-              <div className="flex flex-wrap gap-1.5">
-                {rootProfile.allowed_actions.can_intake_edit ? (
-                  <button
-                    type="button"
-                    data-testid="worker-detail-intake-edit-btn"
-                    className={styles.secondaryButton}
-                    onClick={() => startRootEdit("intake")}
-                  >
-                    Sửa thông tin cá nhân
-                  </button>
-                ) : null}
-                {rootProfile.allowed_actions.can_privileged_edit ? (
-                  <button
-                    type="button"
-                    data-testid="worker-detail-privileged-edit-btn"
-                    className={styles.secondaryButton}
-                    onClick={() => startRootEdit("privileged")}
-                  >
-                    Sửa thông tin NLĐ
-                  </button>
-                ) : null}
-              </div>
+            {canOpenRootEdit && !editing ? (
+              <button
+                type="button"
+                data-testid="worker-detail-edit-btn"
+                className={styles.secondaryButton}
+                onClick={() => startRootEdit()}
+              >
+                Sửa thông tin NLĐ
+              </button>
             ) : null}
           </div>
 
@@ -688,20 +734,18 @@ function WorkerDetailBody({
             </p>
           ) : null}
 
-          {editMode !== "none" && rootProfile && editForm ? (
+          {editing && rootProfile && editForm && editPlan ? (
             <form
-              data-testid={
-                editMode === "privileged"
-                  ? "worker-detail-privileged-edit-form"
-                  : "worker-detail-intake-edit-form"
-              }
+              data-testid="worker-detail-edit-form"
               className="mt-3 space-y-3"
               onSubmit={(event) => void submitRootEdit(event)}
             >
               <p className="text-xs text-muted">
-                {editMode === "privileged"
-                  ? `Chỉnh sửa hồ sơ gốc ${rootProfile.worker_code} (giữ nguyên mã NLĐ, đồng bộ toàn bộ đợt liên kết).`
-                  : `Cập nhật thông tin cá nhân trên hồ sơ gốc ${rootProfile.worker_code}. Số CCCD chỉ đọc.`}
+                {`Chỉnh sửa hồ sơ gốc ${rootProfile.worker_code}. ${
+                  changingCccd
+                    ? "Đổi số CCCD cần nhập lý do và sẽ đồng bộ sang các đợt liên kết."
+                    : "Số CCCD mặc định chỉ đọc."
+                }`}
               </p>
 
               <div className={styles.field}>
@@ -711,55 +755,83 @@ function WorkerDetailBody({
                   data-testid="root-edit-display-name"
                   value={editForm.display_name}
                   disabled={editBusy}
-                  onChange={(event) =>
-                    setEditForm({ ...editForm, display_name: event.target.value })
-                  }
+                  onChange={(event) => {
+                    const value = event.target.value;
+                    setEditForm((curr) => (curr ? { ...curr, display_name: value } : curr));
+                  }}
                 />
               </div>
 
               <div className={styles.field}>
                 <label htmlFor="root-edit-national-id">CCCD</label>
-                <input
-                  id="root-edit-national-id"
-                  data-testid="root-edit-national-id"
-                  inputMode="numeric"
-                  readOnly={
-                    editMode !== "privileged" ||
-                    !rootProfile.allowed_actions.can_privileged_edit_cccd ||
-                    isCccdLocked
-                  }
-                  disabled={
-                    editBusy ||
-                    editMode !== "privileged" ||
-                    !rootProfile.allowed_actions.can_privileged_edit_cccd ||
-                    isCccdLocked
-                  }
-                  value={editForm.national_id}
-                  onChange={(event) => {
-                    if (
-                      editMode !== "privileged" ||
-                      !rootProfile.allowed_actions.can_privileged_edit_cccd ||
-                      isCccdLocked
-                    ) {
-                      return;
-                    }
-                    setEditForm({ ...editForm, national_id: event.target.value });
-                  }}
-                />
-                {editMode === "intake" ? (
-                  <small className="text-xs text-muted">
-                    Số CCCD chỉ đọc khi sửa thông tin cá nhân.
-                  </small>
-                ) : null}
+                {changingCccd && editPlan.canEditCccd ? (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <input
+                      id="root-edit-national-id"
+                      data-testid="root-edit-national-id"
+                      inputMode="numeric"
+                      className="min-w-0 flex-1"
+                      value={editForm.national_id}
+                      disabled={editBusy}
+                      onChange={(event) => {
+                        const value = event.target.value;
+                        setEditForm((curr) => (curr ? { ...curr, national_id: value } : curr));
+                      }}
+                    />
+                    <button
+                      type="button"
+                      data-testid="root-edit-cancel-cccd-btn"
+                      className={styles.secondaryButton}
+                      disabled={editBusy}
+                      onClick={() => {
+                        setChangingCccd(false);
+                        setEditForm((curr) =>
+                          curr ? { ...curr, national_id: rootProfile.national_id ?? "" } : curr,
+                        );
+                        setEditError(null);
+                      }}
+                    >
+                      Hủy đổi CCCD
+                    </button>
+                  </div>
+                ) : (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-surface-muted/60 px-3 py-2">
+                    <span
+                      id="root-edit-national-id"
+                      data-testid="root-edit-national-id-readonly"
+                      className="font-mono text-sm text-foreground"
+                    >
+                      {rootProfile.national_id ?? rootProfile.national_id_masked ?? "Chưa khai báo"}
+                    </span>
+                    {editPlan.canEditCccd ? (
+                      <button
+                        type="button"
+                        data-testid="root-edit-change-cccd-btn"
+                        className={styles.secondaryButton}
+                        disabled={editBusy}
+                        onClick={() => {
+                          setChangingCccd(true);
+                          setEditError(null);
+                        }}
+                      >
+                        Đổi số CCCD
+                      </button>
+                    ) : null}
+                  </div>
+                )}
               </div>
 
               <div className={styles.field}>
                 <label htmlFor="root-edit-gender">Giới tính</label>
                 <select
                   id="root-edit-gender"
+                  data-testid="root-edit-gender"
                   value={editForm.gender}
                   disabled={editBusy}
-                  onChange={(event) => setEditForm({ ...editForm, gender: event.target.value })}
+                  onChange={(event) => {
+                    const value = event.target.value;
+                    setEditForm((curr) => (curr ? { ...curr, gender: value } : curr));
+                  }}
                 >
                   <option value="">Chưa chọn</option>
                   <option value="FEMALE">Nữ</option>
@@ -775,7 +847,7 @@ function WorkerDetailBody({
                   value={editForm.date_of_birth}
                   disabled={editBusy}
                   onChange={(iso) =>
-                    setEditForm({ ...editForm, date_of_birth: iso })
+                    setEditForm((curr) => (curr ? { ...curr, date_of_birth: iso } : curr))
                   }
                 />
               </div>
@@ -788,7 +860,10 @@ function WorkerDetailBody({
                   inputMode="numeric"
                   value={editForm.phone}
                   disabled={editBusy}
-                  onChange={(event) => setEditForm({ ...editForm, phone: event.target.value })}
+                  onChange={(event) => {
+                    const value = event.target.value;
+                    setEditForm((curr) => (curr ? { ...curr, phone: value } : curr));
+                  }}
                 />
               </div>
 
@@ -796,9 +871,13 @@ function WorkerDetailBody({
                 <label htmlFor="root-edit-address">Địa chỉ</label>
                 <input
                   id="root-edit-address"
+                  data-testid="root-edit-address"
                   value={editForm.address}
                   disabled={editBusy}
-                  onChange={(event) => setEditForm({ ...editForm, address: event.target.value })}
+                  onChange={(event) => {
+                    const value = event.target.value;
+                    setEditForm((curr) => (curr ? { ...curr, address: value } : curr));
+                  }}
                 />
               </div>
 
@@ -809,7 +888,7 @@ function WorkerDetailBody({
                   value={editForm.national_id_issued_at}
                   disabled={editBusy}
                   onChange={(iso) =>
-                    setEditForm({ ...editForm, national_id_issued_at: iso })
+                    setEditForm((curr) => (curr ? { ...curr, national_id_issued_at: iso } : curr))
                   }
                 />
               </div>
@@ -818,22 +897,26 @@ function WorkerDetailBody({
                 <label htmlFor="root-edit-issued-place">Nơi cấp</label>
                 <input
                   id="root-edit-issued-place"
+                  data-testid="root-edit-issued-place"
                   value={editForm.national_id_issued_place}
                   disabled={editBusy}
-                  onChange={(event) =>
-                    setEditForm({ ...editForm, national_id_issued_place: event.target.value })
-                  }
+                  onChange={(event) => {
+                    const value = event.target.value;
+                    setEditForm((curr) =>
+                      curr ? { ...curr, national_id_issued_place: value } : curr,
+                    );
+                  }}
                 />
               </div>
 
-              {editMode === "privileged" ? (
+              {editPlan.showReason ? (
                 <div className={styles.field}>
                   <label htmlFor={reasonFieldId}>Lý do chỉnh sửa</label>
                   <textarea
                     id={reasonFieldId}
                     data-testid="root-edit-reason"
                     maxLength={1000}
-                    required
+                    required={editPlan.isPrivileged}
                     disabled={editBusy}
                     placeholder="Nhập lý do chỉnh sửa thông tin NLĐ…"
                     value={editReason}
@@ -850,7 +933,8 @@ function WorkerDetailBody({
                       type="button"
                       className={styles.secondaryButton}
                       onClick={() => {
-                        setEditMode("none");
+                        setEditing(false);
+                        setChangingCccd(false);
                         setState("loading");
                         setReloadKey((value) => value + 1);
                       }}
@@ -867,7 +951,8 @@ function WorkerDetailBody({
                   className={styles.secondaryButton}
                   disabled={editBusy}
                   onClick={() => {
-                    setEditMode("none");
+                    setEditing(false);
+                    setChangingCccd(false);
                     setEditForm(null);
                     setEditError(null);
                   }}
@@ -895,21 +980,21 @@ function WorkerDetailBody({
               <dt>Mã đợt cũ</dt>
               <dd className="font-mono">{row.employee_code}</dd>
               <dt>Họ tên</dt>
-              <dd>{detail.worker.display_name}</dd>
+              <dd>{displayName}</dd>
               <dt>Giới tính</dt>
-              <dd>{genderUiLabel(detail.worker.gender) || "Chưa khai báo"}</dd>
+              <dd>{genderUiLabel(displayGender) || "Chưa khai báo"}</dd>
               <dt>Ngày sinh</dt>
-              <dd>{formatVnDate(detail.worker.date_of_birth, "Chưa khai báo")}</dd>
+              <dd>{formatVnDate(displayDob, "Chưa khai báo")}</dd>
               <dt>CCCD</dt>
               <dd>{fieldValue(displayCccd)}</dd>
               <dt>Ngày cấp</dt>
-              <dd>{formatVnDate(detail.worker.national_id_issued_at, "Chưa khai báo")}</dd>
+              <dd>{formatVnDate(displayIssuedAt, "Chưa khai báo")}</dd>
               <dt>Nơi cấp</dt>
-              <dd>{fieldValue(detail.worker.national_id_issued_place)}</dd>
+              <dd>{fieldValue(displayIssuedPlace)}</dd>
               <dt>Địa chỉ</dt>
-              <dd>{fieldValue(detail.worker.address)}</dd>
+              <dd>{fieldValue(displayAddress)}</dd>
               <dt>Số điện thoại</dt>
-              <dd>{fieldValue(detail.worker.phone)}</dd>
+              <dd>{fieldValue(displayPhone)}</dd>
             </dl>
           )}
         </section>
@@ -920,6 +1005,8 @@ function WorkerDetailBody({
           <WorkerAccountProvisionControl
             entryId={detail.entryId}
             entryVersion={detail.entryVersion}
+            workerId={rootProfile?.worker_id ?? detail.workerId ?? row.worker_id ?? null}
+            profileVersion={rootProfile?.version ?? null}
             onProvisioned={onAccountProvisioned}
             onReloadProfile={() => { setState("loading"); setReloadKey((v) => v + 1); }}
           />

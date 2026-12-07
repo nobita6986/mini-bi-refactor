@@ -40,12 +40,29 @@ export type WorkerReviewHoldResolution = (typeof WORKER_REVIEW_HOLD_RESOLUTIONS)
 export const WORKER_REVIEW_HOLD_PROFILE_MODES = ["CREATE_NEW", "USE_EXISTING"] as const;
 export type WorkerReviewHoldProfileMode = (typeof WORKER_REVIEW_HOLD_PROFILE_MODES)[number];
 
+export type WorkerReviewHoldFieldCandidate = {
+  value: string | null;
+  last_modified_at: string | null;
+  selected: boolean;
+};
+
+export type WorkerReviewHoldFieldProvenance = {
+  source_kind?: string | null;
+  source_entry_id?: string | null;
+  source_employee_code?: string | null;
+  chosen_at?: string | null;
+  first_work_date?: string | null;
+  entry_created_at?: string | null;
+  value: string | null;
+};
+
 export type WorkerReviewHoldSourceEntry = {
   entry_id: string;
   employee_code: string | null;
   project_id: string | null;
   project_name: string | null;
   first_work_date: string | null;
+  created_at?: string | null;
   latest_status: string | null;
   voided: boolean;
   would_create_cycle?: boolean;
@@ -57,6 +74,7 @@ export type WorkerReviewHoldSourceEntry = {
   national_id_issued_at?: string | null;
   national_id_issued_place?: string | null;
   worker_id?: string | null;
+  field_candidates?: Record<string, WorkerReviewHoldFieldCandidate>;
 };
 
 export type WorkerReviewHoldItem = {
@@ -78,6 +96,8 @@ export type WorkerReviewHoldItem = {
   target_intake_confirmation_status: WorkerIntakeConfirmationStatus | null;
   source_entry_ids: string[];
   source_entries: WorkerReviewHoldSourceEntry[];
+  proposed_fields?: Record<string, string | null>;
+  proposed_field_provenance?: Record<string, WorkerReviewHoldFieldProvenance>;
   active_cross_project_on_count: number;
   active_source_on_count?: number;
   off_source_count?: number;
@@ -110,6 +130,7 @@ export type WorkerReviewHoldReconcileMergeResult = {
   remaining_entry_ids?: string[];
   remaining_count?: number;
   account_links_created_count?: number;
+  field_provenance?: Record<string, WorkerReviewHoldFieldProvenance>;
 };
 
 export type WorkerReviewHoldResolveResult =
@@ -289,6 +310,76 @@ async function resolveStaffActor(
   return { ok: true, app_user_id: actor.app_user_id };
 }
 
+function projectProposedFields(
+  raw: unknown,
+): Record<string, string | null> | null {
+  if (!isRecord(raw)) return null;
+  const out: Record<string, string | null> = {};
+  for (const [key, value] of Object.entries(raw)) {
+    if (!isNullableString(value)) return null;
+    out[key] = value;
+  }
+  return out;
+}
+
+function projectFieldCandidates(
+  raw: unknown,
+): Record<string, WorkerReviewHoldFieldCandidate> | null {
+  if (!isRecord(raw)) return null;
+  const out: Record<string, WorkerReviewHoldFieldCandidate> = {};
+  for (const [key, item] of Object.entries(raw)) {
+    if (
+      !isRecord(item) ||
+      !isNullableString(item.value ?? null) ||
+      !isNullableString(item.last_modified_at ?? null) ||
+      typeof item.selected !== "boolean"
+    ) {
+      return null;
+    }
+    out[key] = {
+      value: (item.value ?? null) as string | null,
+      last_modified_at: (item.last_modified_at ?? null) as string | null,
+      selected: item.selected,
+    };
+  }
+  return out;
+}
+
+function projectFieldProvenance(
+  raw: unknown,
+): Record<string, WorkerReviewHoldFieldProvenance> | null {
+  if (!isRecord(raw)) return null;
+  const out: Record<string, WorkerReviewHoldFieldProvenance> = {};
+  for (const [key, item] of Object.entries(raw)) {
+    if (
+      !isRecord(item) ||
+      !isNullableString(item.value ?? null) ||
+      (item.source_kind !== undefined && !isNullableString(item.source_kind)) ||
+      (item.source_entry_id !== undefined && !isNullableUuid(item.source_entry_id)) ||
+      (item.source_employee_code !== undefined && !isNullableString(item.source_employee_code)) ||
+      (item.chosen_at !== undefined && !isNullableString(item.chosen_at)) ||
+      (item.first_work_date !== undefined && !isNullableString(item.first_work_date)) ||
+      (item.entry_created_at !== undefined && !isNullableString(item.entry_created_at))
+    ) {
+      return null;
+    }
+    out[key] = {
+      value: (item.value ?? null) as string | null,
+      ...(item.source_kind !== undefined ? { source_kind: item.source_kind } : {}),
+      ...(item.source_entry_id !== undefined ? { source_entry_id: item.source_entry_id } : {}),
+      ...(item.source_employee_code !== undefined
+        ? { source_employee_code: item.source_employee_code }
+        : {}),
+      ...(item.chosen_at !== undefined ? { chosen_at: item.chosen_at } : {}),
+      ...(item.first_work_date !== undefined ? { first_work_date: item.first_work_date } : {}),
+      ...(item.entry_created_at !== undefined
+        ? { entry_created_at: item.entry_created_at }
+        : {}),
+    };
+  }
+  return out;
+}
+
 function projectReviewHoldSourceEntries(raw: unknown): WorkerReviewHoldSourceEntry[] | null {
   if (!Array.isArray(raw)) return null;
   const out: WorkerReviewHoldSourceEntry[] = [];
@@ -300,6 +391,7 @@ function projectReviewHoldSourceEntries(raw: unknown): WorkerReviewHoldSourceEnt
       !isNullableString(item.project_id ?? null) ||
       !isNullableString(item.project_name ?? null) ||
       !isNullableString(item.first_work_date ?? null) ||
+      (item.created_at !== undefined && !isNullableString(item.created_at)) ||
       !isNullableString(item.latest_status ?? null) ||
       typeof item.voided !== "boolean" ||
       (item.would_create_cycle !== undefined && typeof item.would_create_cycle !== "boolean") ||
@@ -314,12 +406,20 @@ function projectReviewHoldSourceEntries(raw: unknown): WorkerReviewHoldSourceEnt
     ) {
       return null;
     }
+    const fieldCandidates =
+      item.field_candidates !== undefined
+        ? projectFieldCandidates(item.field_candidates)
+        : undefined;
+    if (item.field_candidates !== undefined && fieldCandidates === null) {
+      return null;
+    }
     out.push({
       entry_id: item.entry_id,
       employee_code: (item.employee_code ?? null) as string | null,
       project_id: (item.project_id ?? null) as string | null,
       project_name: (item.project_name ?? null) as string | null,
       first_work_date: (item.first_work_date ?? null) as string | null,
+      ...(item.created_at !== undefined ? { created_at: item.created_at } : {}),
       latest_status: (item.latest_status ?? null) as string | null,
       voided: item.voided,
       ...(item.would_create_cycle !== undefined
@@ -337,6 +437,7 @@ function projectReviewHoldSourceEntries(raw: unknown): WorkerReviewHoldSourceEnt
         ? { national_id_issued_place: item.national_id_issued_place }
         : {}),
       ...(item.worker_id !== undefined ? { worker_id: item.worker_id } : {}),
+      ...(fieldCandidates ? { field_candidates: fieldCandidates } : {}),
     });
   }
   return out;
@@ -345,6 +446,12 @@ function projectReviewHoldSourceEntries(raw: unknown): WorkerReviewHoldSourceEnt
 function projectReviewHoldItem(raw: unknown): WorkerReviewHoldItem | null {
   if (!isRecord(raw)) return null;
   const sourceEntries = projectReviewHoldSourceEntries(raw.source_entries);
+  const proposedFields =
+    raw.proposed_fields !== undefined ? projectProposedFields(raw.proposed_fields) : undefined;
+  const proposedProvenance =
+    raw.proposed_field_provenance !== undefined
+      ? projectFieldProvenance(raw.proposed_field_provenance)
+      : undefined;
   if (
     !isUuid(raw.hold_id) ||
     (raw.hold_status !== "OPEN" && raw.hold_status !== "RESOLVED") ||
@@ -371,6 +478,8 @@ function projectReviewHoldItem(raw: unknown): WorkerReviewHoldItem | null {
     !isNullableConfirmationStatus(raw.target_intake_confirmation_status ?? null) ||
     !isUuidArray(raw.source_entry_ids) ||
     sourceEntries === null ||
+    (raw.proposed_fields !== undefined && proposedFields === null) ||
+    (raw.proposed_field_provenance !== undefined && proposedProvenance === null) ||
     !isNonNegativeSafeInt(raw.active_cross_project_on_count) ||
     (raw.active_source_on_count !== undefined && !isNonNegativeSafeInt(raw.active_source_on_count)) ||
     (raw.off_source_count !== undefined && !isNonNegativeSafeInt(raw.off_source_count)) ||
@@ -412,6 +521,8 @@ function projectReviewHoldItem(raw: unknown): WorkerReviewHoldItem | null {
       null) as WorkerIntakeConfirmationStatus | null,
     source_entry_ids: [...raw.source_entry_ids],
     source_entries: sourceEntries,
+    ...(proposedFields ? { proposed_fields: proposedFields } : {}),
+    ...(proposedProvenance ? { proposed_field_provenance: proposedProvenance } : {}),
     active_cross_project_on_count: raw.active_cross_project_on_count,
     ...(raw.active_source_on_count !== undefined
       ? { active_source_on_count: raw.active_source_on_count }
@@ -435,6 +546,8 @@ function projectReviewHoldItem(raw: unknown): WorkerReviewHoldItem | null {
 function projectReconcileMergeResult(raw: unknown): WorkerReviewHoldReconcileMergeResult | null {
   if (!isRecord(raw)) return null;
   if (Object.hasOwn(raw, "ok") && raw.ok !== true) return null;
+  const fieldProvenance =
+    raw.field_provenance !== undefined ? projectFieldProvenance(raw.field_provenance) : undefined;
   if (
     !isUuid(raw.hold_id) ||
     (raw.hold_status !== "OPEN" && raw.hold_status !== "RESOLVED") ||
@@ -454,7 +567,8 @@ function projectReconcileMergeResult(raw: unknown): WorkerReviewHoldReconcileMer
     (raw.remaining_entry_ids !== undefined && !isUuidArray(raw.remaining_entry_ids)) ||
     (raw.remaining_count !== undefined && !isNonNegativeSafeInt(raw.remaining_count)) ||
     (raw.account_links_created_count !== undefined &&
-      !isNonNegativeSafeInt(raw.account_links_created_count))
+      !isNonNegativeSafeInt(raw.account_links_created_count)) ||
+    (raw.field_provenance !== undefined && fieldProvenance === null)
   ) {
     return null;
   }
@@ -479,6 +593,7 @@ function projectReconcileMergeResult(raw: unknown): WorkerReviewHoldReconcileMer
     ...(raw.account_links_created_count !== undefined
       ? { account_links_created_count: raw.account_links_created_count }
       : {}),
+    ...(fieldProvenance ? { field_provenance: fieldProvenance } : {}),
   };
 }
 

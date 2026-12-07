@@ -939,3 +939,159 @@ test("review-holds server projects existing_canonical_worker_*, partial/full REC
     message: "Không thể đóng phiếu khi vẫn còn đợt làm việc chưa gắn hồ sơ gốc (NLD-).",
   });
 });
+
+test("review-holds server projects R3 per-field merge proposals, entry field_candidates/created_at, and RECONCILE_MERGE field_provenance", async () => {
+  const holdWithMergeProposal = makeHoldItem({
+    hold_reason: "LEGACY_IDENTITY_CONFLICT",
+    proposed_fields: {
+      display_name: "Nguyễn Văn An",
+      date_of_birth: "1995-05-20",
+      phone: null,
+    },
+    proposed_field_provenance: {
+      display_name: {
+        source_entry_id: SOURCE_ENTRY_ID,
+        source_employee_code: "hrp-2026-000101",
+        chosen_at: "2026-12-06T03:00:00.000000Z",
+        first_work_date: "2026-01-01",
+        entry_created_at: "2026-01-01T00:00:00.000000Z",
+        value: "Nguyễn Văn An",
+      },
+    },
+    source_entries: [
+      {
+        entry_id: SOURCE_ENTRY_ID,
+        employee_code: "hrp-2026-000101",
+        project_id: "proj-a",
+        project_name: "Dự án A",
+        first_work_date: "2026-01-01",
+        created_at: "2026-01-01T00:00:00.000000Z",
+        latest_status: "OFF",
+        voided: false,
+        field_candidates: {
+          display_name: {
+            value: "Nguyễn Văn An",
+            last_modified_at: "2026-12-06T03:00:00.000000Z",
+            selected: true,
+          },
+          phone: {
+            value: null,
+            last_modified_at: null,
+            selected: false,
+          },
+        },
+      },
+    ],
+  });
+
+  const listRes = await getWorkerReviewHolds(
+    new Request("https://bi.example/api/direct-entry/worker-profiles/review-holds"),
+    "true",
+    {
+      resolveSession: okSession(),
+      rpc: async () => ({
+        data: {
+          ok: true,
+          total_count: 1,
+          limit: 50,
+          offset: 0,
+          items: [holdWithMergeProposal],
+        },
+        error: null,
+      }),
+    },
+  );
+  assert.equal(listRes.status, 200);
+  const listBody = await listRes.json();
+  assert.deepEqual(listBody.items[0].proposed_fields, holdWithMergeProposal.proposed_fields);
+  assert.deepEqual(
+    listBody.items[0].proposed_field_provenance,
+    holdWithMergeProposal.proposed_field_provenance,
+  );
+  assert.equal(listBody.items[0].source_entries[0].created_at, "2026-01-01T00:00:00.000000Z");
+  assert.equal(
+    listBody.items[0].source_entries[0].field_candidates.display_name.selected,
+    true,
+  );
+
+  // Malformed proposed_fields / field_candidates / field_provenance fail closed (503)
+  const badListRes = await getWorkerReviewHolds(
+    new Request("https://bi.example/api/direct-entry/worker-profiles/review-holds"),
+    "true",
+    {
+      resolveSession: okSession(),
+      rpc: async () => ({
+        data: {
+          ok: true,
+          total_count: 1,
+          limit: 50,
+          offset: 0,
+          items: [
+            makeHoldItem({
+              proposed_fields: { display_name: 123 },
+            }),
+          ],
+        },
+        error: null,
+      }),
+    },
+  );
+  assert.equal(badListRes.status, 503);
+
+  const mergeWithProvenance = {
+    ok: true,
+    hold_id: HOLD_ID,
+    hold_status: "RESOLVED",
+    hold_reason: "LEGACY_IDENTITY_CONFLICT",
+    resolution: "RECONCILE_MERGE",
+    resolution_note: "[RECONCILE_MERGE]",
+    resolved_by_user_id: APP_USER_ID,
+    resolved_at: "2026-12-07T03:05:00Z",
+    worker_id: WORKER_ID,
+    worker_code: "NLD-0000123",
+    created_profile: true,
+    attached_entry_ids: [SOURCE_ENTRY_ID],
+    attached_count: 1,
+    aliases_created_count: 1,
+    remaining_entry_ids: [],
+    remaining_count: 0,
+    account_links_created_count: 1,
+    field_provenance: {
+      display_name: {
+        source_kind: "EPISODE_SELECTION",
+        source_entry_id: SOURCE_ENTRY_ID,
+        source_employee_code: "hrp-2026-000101",
+        chosen_at: "2026-12-06T03:00:00.000000Z",
+        first_work_date: "2026-01-01",
+        entry_created_at: "2026-01-01T00:00:00.000000Z",
+        value: "Nguyễn Văn An",
+      },
+      phone: { source_kind: "EMPTY", value: null },
+    },
+  };
+
+  const mergeRes = await postResolveWorkerReviewHold(
+    new Request(`https://bi.example/api/direct-entry/worker-profiles/review-holds/${HOLD_ID}/resolve`, {
+      method: "POST",
+      headers: {
+        origin: "https://bi.example",
+        host: "bi.example",
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({
+        resolution: "RECONCILE_MERGE",
+        entry_ids: [SOURCE_ENTRY_ID],
+        profile_mode: "CREATE_NEW",
+        display_name: "Nguyễn Văn An",
+      }),
+    }),
+    HOLD_ID,
+    "true",
+    {
+      resolveSession: okSession(),
+      rpc: async () => ({ data: mergeWithProvenance, error: null }),
+    },
+  );
+  assert.equal(mergeRes.status, 200);
+  assert.deepEqual(await mergeRes.json(), mergeWithProvenance);
+});

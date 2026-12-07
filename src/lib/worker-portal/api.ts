@@ -12,15 +12,19 @@ import {
   parseAdminResetWorkerPasswordBody,
   parseAdminWorkerReasonIdempotencyBody,
   parseProvisionWorkerBody,
+  parseProvisionWorkerProfileBody,
   parseReconcileWorkerLinkBody,
   parseWorkerEpisodesQuery,
   workerPortalHttpStatusForError,
   type WorkerErrorDetails,
+  type WorkerParseResult,
   type WorkerPortalErrorCode,
 } from "./contract.ts";
 import {
   provisionWorkerAccount,
+  provisionWorkerProfileAccount,
   type WorkerProvisionAuth,
+  type WorkerProvisioningDeps,
 } from "./provisioning.ts";
 import type { WorkerPortalRepository } from "./repository.ts";
 import {
@@ -231,7 +235,7 @@ async function resolvePortalWorker(
   return { ok: true, worker: resolved.worker };
 }
 
-/* ---------- 1. Entry Worker Account Status (T1B) ---------- */
+/* ---------- 1. Entry & Root-Profile Worker Account Status (T1B / R3) ---------- */
 
 export async function handleGetEntryWorkerAccountStatus(
   request: Request,
@@ -260,7 +264,99 @@ export async function handleGetEntryWorkerAccountStatus(
   return workerOk({ status: outcome.data });
 }
 
-/* ---------- 2. Provision Worker Account & Link Entry (T1B) ---------- */
+export async function handleGetProfileWorkerAccountStatus(
+  request: Request,
+  workerId: string,
+  enabledFlag: string | undefined,
+  deps: Pick<WorkerPortalApiDependencies, "resolveSession" | "repository">,
+): Promise<Response> {
+  const guard = checkGuards(request, enabledFlag);
+  if (guard) return guard;
+
+  if (!isUuid(workerId)) {
+    return workerFail("WORKER_INVALID", 400);
+  }
+
+  const operator = await resolveOperatorOrAdminActor(deps);
+  if (!operator.ok) return operator.response;
+
+  const outcome = await deps.repository.getProfileWorkerAccountStatus({
+    auth_subject: operator.actor.auth_subject,
+    actor_app_user_id: operator.actor.app_user_id,
+    worker_id: workerId,
+  });
+  if (!outcome.ok) {
+    return workerFail(outcome.code, undefined, outcome.details);
+  }
+  return workerOk({ status: outcome.data });
+}
+
+/* ---------- 2. Provision Worker Account (Entry & Root Profile) ---------- */
+
+async function readValidatedProvisionContext<T extends { idempotency_key: string }>(
+  request: Request,
+  targetId: string,
+  enabledFlag: string | undefined,
+  deps: WorkerPortalApiDependencies,
+  parseBody: (raw: unknown) => WorkerParseResult<T>,
+): Promise<
+  | {
+      ok: true;
+      parsed: T;
+      actor: DirectEntryActor;
+      auth: WorkerProvisioningDeps["auth"];
+    }
+  | { ok: false; response: Response }
+> {
+  const guard = checkGuards(request, enabledFlag, { requireSameOrigin: true });
+  if (guard) return { ok: false, response: guard };
+
+  if (!isUuid(targetId)) {
+    return { ok: false, response: workerFail("WORKER_INVALID", 400) };
+  }
+
+  const body = await readBoundedWorkerJson(request);
+  if (!body.ok) return { ok: false, response: body.response };
+  if (containsForbiddenWorkerPayloadKey(body.value)) {
+    return {
+      ok: false,
+      response: workerFail("CLIENT_AUTHORITY_FIELD_FORBIDDEN", 400),
+    };
+  }
+
+  const parsed = parseBody(body.value);
+  if (!parsed.ok) {
+    return { ok: false, response: workerFail(parsed.code, parsed.status) };
+  }
+
+  const mismatch = checkIdempotencyHeaderMismatch(
+    request,
+    parsed.value.idempotency_key,
+  );
+  if (mismatch) return { ok: false, response: mismatch };
+
+  if (
+    !deps.auth?.createAuthAccount ||
+    !deps.auth?.findAuthUserByLoginId ||
+    !deps.auth?.readAuthUserProvenance
+  ) {
+    return { ok: false, response: workerFail("WORKER_UNAVAILABLE", 503) };
+  }
+
+  const operator = await resolveOperatorOrAdminActor(deps);
+  if (!operator.ok) return { ok: false, response: operator.response };
+
+  return {
+    ok: true,
+    parsed: parsed.value,
+    actor: operator.actor,
+    auth: {
+      createAuthAccount: deps.auth.createAuthAccount,
+      findAuthUserByLoginId: deps.auth.findAuthUserByLoginId,
+      readAuthUserProvenance: deps.auth.readAuthUserProvenance,
+    },
+  };
+}
 
 export async function handleProvisionEntryWorkerAccount(
   request: Request,
@@ -268,56 +364,57 @@ export async function handleProvisionEntryWorkerAccount(
   enabledFlag: string | undefined,
   deps: WorkerPortalApiDependencies,
 ): Promise<Response> {
-  const guard = checkGuards(request, enabledFlag, { requireSameOrigin: true });
-  if (guard) return guard;
-
-  if (!isUuid(entryId)) {
-    return workerFail("WORKER_INVALID", 400);
-  }
-
-  const body = await readBoundedWorkerJson(request);
-  if (!body.ok) return body.response;
-  if (containsForbiddenWorkerPayloadKey(body.value)) {
-    return workerFail("CLIENT_AUTHORITY_FIELD_FORBIDDEN", 400);
-  }
-
-  const parsed = parseProvisionWorkerBody(body.value);
-  if (!parsed.ok) return workerFail(parsed.code, parsed.status);
-
-  const mismatch = checkIdempotencyHeaderMismatch(
+  const ctx = await readValidatedProvisionContext(
     request,
-    parsed.value.idempotency_key,
+    entryId,
+    enabledFlag,
+    deps,
+    parseProvisionWorkerBody,
   );
-  if (mismatch) return mismatch;
-
-  if (
-    !deps.auth?.createAuthAccount ||
-    !deps.auth?.findAuthUserByLoginId ||
-    !deps.auth?.readAuthUserProvenance
-  ) {
-    return workerFail("WORKER_UNAVAILABLE", 503);
-  }
-
-  const operator = await resolveOperatorOrAdminActor(deps);
-  if (!operator.ok) return operator.response;
+  if (!ctx.ok) return ctx.response;
 
   const outcome = await provisionWorkerAccount(
     {
-      auth_subject: operator.actor.auth_subject,
-      actor_app_user_id: operator.actor.app_user_id,
+      auth_subject: ctx.actor.auth_subject,
+      actor_app_user_id: ctx.actor.app_user_id,
       entry_id: entryId,
-      expected_entry_version: parsed.value.expected_entry_version,
-      reason: parsed.value.reason,
-      idempotency_key: parsed.value.idempotency_key,
+      expected_entry_version: ctx.parsed.expected_entry_version,
+      reason: ctx.parsed.reason,
+      idempotency_key: ctx.parsed.idempotency_key,
     },
+    { repository: deps.repository, auth: ctx.auth },
+  );
+  if (!outcome.ok) {
+    return workerFail(outcome.code, undefined, outcome.details);
+  }
+  return workerOk({ provision: outcome.provision });
+}
+
+export async function handleProvisionProfileWorkerAccount(
+  request: Request,
+  workerId: string,
+  enabledFlag: string | undefined,
+  deps: WorkerPortalApiDependencies,
+): Promise<Response> {
+  const ctx = await readValidatedProvisionContext(
+    request,
+    workerId,
+    enabledFlag,
+    deps,
+    parseProvisionWorkerProfileBody,
+  );
+  if (!ctx.ok) return ctx.response;
+
+  const outcome = await provisionWorkerProfileAccount(
     {
-      repository: deps.repository,
-      auth: {
-        createAuthAccount: deps.auth.createAuthAccount,
-        findAuthUserByLoginId: deps.auth.findAuthUserByLoginId,
-        readAuthUserProvenance: deps.auth.readAuthUserProvenance,
-      },
+      auth_subject: ctx.actor.auth_subject,
+      actor_app_user_id: ctx.actor.app_user_id,
+      worker_id: workerId,
+      expected_profile_version: ctx.parsed.expected_profile_version,
+      reason: ctx.parsed.reason,
+      idempotency_key: ctx.parsed.idempotency_key,
     },
+    { repository: deps.repository, auth: ctx.auth },
   );
   if (!outcome.ok) {
     return workerFail(outcome.code, undefined, outcome.details);

@@ -160,10 +160,12 @@ installHarness();
 
 const {
   WorkerReviewHoldsPanel,
+  computeLegacyMergeFieldProposals,
   defaultReviewHoldResolution,
   formatReviewHoldSourcesSummary,
   isReviewHoldResolutionPairValid,
   normalizeReviewHoldResolutionPair,
+  projectReviewHoldsListPage,
   reviewHoldResolveErrorMessage,
   reviewHoldSourceBadge,
 } = Module.createRequire(path.join(repoRoot, "package.json"))(
@@ -1576,4 +1578,164 @@ test("WorkerReviewHoldsPanel embeddedInTab renders expanded without toggle butto
   assert.equal(deniedHandle.tree, null);
   assert.equal(deniedCalls, 1);
   deniedHandle.unmount();
+});
+
+test("R3: computeLegacyMergeFieldProposals & projectReviewHoldsListPage pick per-field latest valid values, show source hints, and preserve manual edits on checkbox toggle", async () => {
+  const projectedPage = projectReviewHoldsListPage({
+    ok: true,
+    total_count: 1,
+    limit: 50,
+    offset: 0,
+    items: [
+      makeHold({
+        hold_reason: "LEGACY_IDENTITY_CONFLICT",
+        worker_id: null,
+        worker_code: null,
+        worker_display_name: null,
+        target_entry_id: null,
+        target_employee_code: null,
+        target_project_id: null,
+        target_project_name: null,
+        target_intake_confirmation_status: null,
+        active_cross_project_on_count: 0,
+        proposed_fields: {
+          display_name: "Nguyễn Văn A Mới",
+          date_of_birth: "1993-04-12",
+          gender: "MALE",
+          phone: "0908887776",
+          address: null,
+          national_id_issued_at: "2022-08-15",
+          national_id_issued_place: null,
+        },
+        proposed_field_provenance: {
+          display_name: {
+            source_entry_id: SOURCE_A,
+            source_employee_code: "hrp-2025-000101",
+            chosen_at: "2026-12-01T10:00:00.000Z",
+            first_work_date: "2025-11-01",
+            value: "Nguyễn Văn A Mới",
+          },
+          date_of_birth: {
+            source_entry_id: SOURCE_B,
+            source_employee_code: "hrp-2024-000202",
+            chosen_at: "2025-01-01T10:00:00.000Z",
+            first_work_date: "2024-03-15",
+            value: "1993-04-12",
+          },
+        },
+        source_entries: [
+          {
+            entry_id: SOURCE_A,
+            employee_code: "hrp-2025-000101",
+            project_id: "PRJ_A",
+            project_name: "Dự án A",
+            first_work_date: "2025-11-01",
+            created_at: "2025-11-01T08:00:00.000Z",
+            latest_status: "ON",
+            voided: false,
+            display_name: "Nguyễn Văn A Mới",
+            date_of_birth: "1993-02-31", // invalid calendar date -> skipped
+            gender: "MALE",
+            phone: "0908887776",
+            address: "",
+            national_id_issued_at: "2022-08-15",
+            national_id_issued_place: null,
+            worker_id: null,
+            field_candidates: {
+              display_name: { value: "Nguyễn Văn A Mới", last_modified_at: "2026-12-01T10:00:00.000Z", selected: true },
+              date_of_birth: { value: null, last_modified_at: null, selected: false },
+              phone: { value: "0908887776", last_modified_at: "2026-12-01T10:00:00.000Z", selected: true },
+            },
+          },
+          {
+            entry_id: SOURCE_B,
+            employee_code: "hrp-2024-000202",
+            project_id: "PRJ_B",
+            project_name: "Dự án B",
+            first_work_date: "2024-03-15",
+            created_at: "2024-03-15T08:00:00.000Z",
+            latest_status: "OFF",
+            voided: false,
+            display_name: "Nguyễn Văn A Cũ",
+            date_of_birth: "12/04/1993",
+            gender: "MALE",
+            phone: "0901112223",
+            address: null,
+            national_id_issued_at: null,
+            national_id_issued_place: "Cục CSQLHC",
+            worker_id: null,
+            field_candidates: {
+              display_name: { value: "Nguyễn Văn A Cũ", last_modified_at: "2024-03-15T08:00:00.000Z", selected: false },
+              date_of_birth: { value: "1993-04-12", last_modified_at: "2025-01-01T10:00:00.000Z", selected: true },
+              national_id_issued_place: { value: "Cục CSQLHC", last_modified_at: "2024-03-15T08:00:00.000Z", selected: true },
+            },
+          },
+        ],
+      }),
+    ],
+  });
+  assert.ok(projectedPage);
+  const hold = projectedPage.items[0];
+  assert.equal(hold.proposed_fields?.date_of_birth, "1993-04-12");
+  assert.equal(hold.source_entries[0].created_at, "2025-11-01T08:00:00.000Z");
+  assert.equal(hold.source_entries[1].field_candidates?.date_of_birth?.selected, true);
+
+  // Per-field proposal picks distinct winning episodes and leaves blank-for-all fields empty
+  const proposedBoth = computeLegacyMergeFieldProposals(hold, [SOURCE_A, SOURCE_B]);
+  assert.deepEqual(proposedBoth.fields, {
+    display_name: "Nguyễn Văn A Mới",
+    date_of_birth: "1993-04-12",
+    gender: "MALE",
+    phone: "0908887776",
+    address: "",
+    national_id_issued_at: "2022-08-15",
+    national_id_issued_place: "Cục CSQLHC",
+  });
+  assert.equal(proposedBoth.provenance.display_name?.source_employee_code, "hrp-2025-000101");
+  assert.equal(proposedBoth.provenance.date_of_birth?.source_employee_code, "hrp-2024-000202");
+
+  // Mount panel, open modal, verify source hints + manual edit preservation across checkbox toggles
+  globalThis.fetch = async () =>
+    Response.json({ ok: true, total_count: 1, limit: 50, offset: 0, items: [hold] }, { status: 200 });
+  const handle = mount(WorkerReviewHoldsPanel, { defaultExpanded: true });
+  await handle.flush();
+
+  collectNodes(handle.tree)
+    .find((n) => n.props["data-testid"] === `worker-review-hold-resolve-btn-${HOLD_ID}`)
+    .props.onClick({ currentTarget: null });
+  await handle.flush();
+
+  const nameHint = collectNodes(handle.tree).find(
+    (n) => n.props["data-testid"] === "worker-review-hold-merge-source-display_name",
+  );
+  const dobHint = collectNodes(handle.tree).find(
+    (n) => n.props["data-testid"] === "worker-review-hold-merge-source-date_of_birth",
+  );
+  assert.equal(textOf(nameHint), "Nguồn: hrp-2025-000101 · 01/11/2025");
+  assert.equal(textOf(dobHint), "Nguồn: hrp-2024-000202 · 15/03/2024");
+
+  // User manually edits phone -> unchecking SOURCE_A updates unedited display_name to SOURCE_B, while preserving manual phone!
+  collectNodes(handle.tree)
+    .find((n) => n.props["data-testid"] === "worker-review-hold-merge-phone")
+    .props.onChange({ target: { value: "0999000111" } });
+  await handle.flush();
+
+  collectNodes(handle.tree)
+    .find((n) => n.props["data-testid"] === `worker-review-hold-merge-entry-${SOURCE_A}`)
+    .props.onChange({ target: { checked: false } });
+  await handle.flush();
+
+  assert.equal(
+    collectNodes(handle.tree).find(
+      (n) => n.props["data-testid"] === "worker-review-hold-merge-display-name",
+    ).props.value,
+    "Nguyễn Văn A Cũ",
+  );
+  assert.equal(
+    collectNodes(handle.tree).find(
+      (n) => n.props["data-testid"] === "worker-review-hold-merge-phone",
+    ).props.value,
+    "0999000111",
+  );
+  handle.unmount();
 });

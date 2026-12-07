@@ -43,6 +43,18 @@ import { useNotify } from "@/components/ui/notify-provider";
 import { shortRef } from "@/lib/direct-entry/submission-lifecycle";
 import { formatVnDate, formatVnDateTime } from "@/lib/vn-date-format";
 import {
+  fetchWorkerProfileAccountStatus,
+  submitWorkerProfileAccountProvision,
+} from "@/lib/worker-portal/client";
+import {
+  describeReconciliationReason,
+  sanitizeWorkerSensitiveText,
+} from "@/lib/worker-portal/ui-helpers";
+import type {
+  WorkerIdentityStatus,
+  WorkerSearchAccountState,
+} from "@/lib/direct-entry/worker-identity-contract";
+import {
   BANK_ACCOUNT_SECTION_LABEL,
   DIRECT_EDIT_DOCUMENT_ACCEPT,
   DIRECT_EDIT_DOCUMENT_LABELS,
@@ -1246,14 +1258,31 @@ export function WorkerOperations({
     });
   }
 
-  function markAccountProvisioned(entryId: string, verifiedLink = false): void {
+  function markAccountProvisioned(
+    entryId: string,
+    verifiedLink = false,
+    workerId?: string | null,
+  ): void {
+    let resolvedWorkerId =
+      typeof workerId === "string" && workerId.trim() !== "" ? workerId.trim() : null;
     setWorkerPages((pages) => {
+      if (!resolvedWorkerId && entryId) {
+        for (const scope of ["recruited", "managed", "team", "all"] as const) {
+          const match = pages[scope].items.find((r) => r.entry_id === entryId && r.worker_id);
+          if (match?.worker_id) {
+            resolvedWorkerId = match.worker_id;
+            break;
+          }
+        }
+      }
       const next = { ...pages };
       for (const scope of ["recruited", "managed", "team", "all"] as const) {
         next[scope] = {
           ...pages[scope],
           items: pages[scope].items.map((row) => {
-            if (row.entry_id !== entryId) return row;
+            const sameEntry = Boolean(entryId && row.entry_id === entryId);
+            const sameWorker = Boolean(resolvedWorkerId && row.worker_id === resolvedWorkerId);
+            if (!sameEntry && !sameWorker) return row;
             if (verifiedLink) {
               return {
                 ...row,
@@ -1268,6 +1297,63 @@ export function WorkerOperations({
         };
       }
       return next;
+    });
+    if (resolvedWorkerId) {
+      setCccdSearch((curr) => {
+        if (curr.status === "matched_single" && curr.profile.worker_id === resolvedWorkerId) {
+          return {
+            ...curr,
+            profile: {
+              ...curr.profile,
+              worker_account_state: "EXISTS",
+              ...(verifiedLink
+                ? {
+                    worker_account_linked: true,
+                    can_reset_worker_password: canResetWorkerPassword,
+                  }
+                : {}),
+            },
+          };
+        }
+        if (curr.status === "matched_multiple") {
+          return {
+            ...curr,
+            profiles: curr.profiles.map((profile) =>
+              profile.worker_id === resolvedWorkerId
+                ? {
+                    ...profile,
+                    worker_account_state: "EXISTS",
+                    ...(verifiedLink
+                      ? {
+                          worker_account_linked: true,
+                          can_reset_worker_password: canResetWorkerPassword,
+                        }
+                      : {}),
+                  }
+                : profile,
+            ),
+          };
+        }
+        return curr;
+      });
+    }
+    setDetailRow((curr) => {
+      if (!curr) return curr;
+      const sameEntry = Boolean(entryId && curr.entry_id === entryId);
+      const sameWorker = Boolean(resolvedWorkerId && curr.worker_id === resolvedWorkerId);
+      if (!sameEntry && !sameWorker) return curr;
+      if (verifiedLink) {
+        return {
+          ...curr,
+          worker_account_state: "EXISTS",
+          worker_account_linked: true,
+          can_reset_worker_password: canResetWorkerPassword,
+          cccd_locked: true,
+        };
+      }
+      return curr.worker_account_state === "AVAILABLE"
+        ? { ...curr, worker_account_state: "EXISTS" }
+        : curr;
     });
   }
 
@@ -1992,7 +2078,9 @@ export function WorkerOperations({
       ) : activePageTab === "profiles" ? (
         <RootProfileSearchPanel
           canFilterDirectory={directoryTargetTab !== null}
+          workerPortalEnabled={workerPortalEnabled}
           onFilterByWorkerId={handleFilterByRootWorkerId}
+          onAccountProvisioned={markAccountProvisioned}
         />
       ) : activePageTab === "review-holds" && effectiveCanManageReviewHolds ? (
         <WorkerReviewHoldsPanel
@@ -2054,7 +2142,7 @@ export function WorkerOperations({
         row={detailRow}
         openerRef={detailOpenerRef}
         workerPortalEnabled={workerPortalEnabled}
-        onAccountProvisioned={(entryId) => markAccountProvisioned(entryId, true)}
+        onAccountProvisioned={(entryId, workerId) => markAccountProvisioned(entryId, true, workerId)}
         onProfileUpdated={() => { void reload(); }}
         onSelfWithdrawEligible={(entryId) => {
           setSelfWithdrawEntryIds((current) => {
@@ -2250,7 +2338,7 @@ function WorkerTable({
   focusedEntryId: string;
   selfWithdrawEntryIds: ReadonlySet<string>;
   workerPortalEnabled: boolean;
-  onAccountProvisioned: (entryId: string, verifiedLink?: boolean) => void;
+  onAccountProvisioned: (entryId: string, verifiedLink?: boolean, workerId?: string | null) => void;
   onResetPassword: (
     row: Pick<WorkerDirectoryRow, "entry_id" | "entry_version" | "display_name">,
     opener: HTMLElement | null,
@@ -4253,6 +4341,12 @@ type RootProfileSearchResultItem = {
   display_name: string;
   national_id: string | null;
   national_id_masked: string | null;
+  version?: number;
+  identity_status?: WorkerIdentityStatus;
+  worker_account_id?: string | null;
+  worker_account_linked?: boolean;
+  can_reset_worker_password?: boolean;
+  worker_account_state?: WorkerSearchAccountState | null;
   episode_count: number;
   active_episode_count?: number;
   off_episode_count?: number;
@@ -4268,6 +4362,20 @@ type RootProfileSearchPage = {
 
 function isNonNegativeInt(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
+function readSearchAccountState(value: unknown): WorkerSearchAccountState | null | undefined {
+  if (value === undefined) return undefined;
+  if (value === null) return null;
+  if (
+    value === "AVAILABLE" ||
+    value === "MISSING_CCCD" ||
+    value === "EXISTS" ||
+    value === "NEEDS_VERIFICATION"
+  ) {
+    return value;
+  }
+  return undefined;
 }
 
 export function parseRootProfileSearchResponse(payload: unknown): RootProfileSearchPage | null {
@@ -4286,12 +4394,33 @@ export function parseRootProfileSearchResponse(payload: unknown): RootProfileSea
     ) {
       return null;
     }
+    const accountState = readSearchAccountState(row.worker_account_state);
+    const identityStatus =
+      row.identity_status === "VERIFIED" ||
+      row.identity_status === "PENDING_VERIFICATION" ||
+      row.identity_status === "LEGACY_UNVERIFIED"
+        ? row.identity_status
+        : undefined;
     out.push({
       worker_id: row.worker_id,
       worker_code: row.worker_code,
       display_name: row.display_name,
       national_id: typeof row.national_id === "string" ? row.national_id : null,
       national_id_masked: typeof row.national_id_masked === "string" ? row.national_id_masked : null,
+      ...(typeof row.version === "number" && Number.isSafeInteger(row.version) && row.version >= 1
+        ? { version: row.version }
+        : {}),
+      ...(identityStatus !== undefined ? { identity_status: identityStatus } : {}),
+      ...(typeof row.worker_account_id === "string" || row.worker_account_id === null
+        ? { worker_account_id: row.worker_account_id }
+        : {}),
+      ...(typeof row.worker_account_linked === "boolean"
+        ? { worker_account_linked: row.worker_account_linked }
+        : {}),
+      ...(typeof row.can_reset_worker_password === "boolean"
+        ? { can_reset_worker_password: row.can_reset_worker_password }
+        : {}),
+      ...(accountState !== undefined ? { worker_account_state: accountState } : {}),
       episode_count: row.episode_count,
       ...(isNonNegativeInt(row.active_episode_count)
         ? { active_episode_count: row.active_episode_count }
@@ -4794,13 +4923,56 @@ function SelfWithdrawDialog({
   );
 }
 
+function RootProfileAccountStatusBadge({
+  item,
+}: {
+  item: Pick<RootProfileSearchResultItem, "worker_code" | "worker_account_state">;
+}) {
+  if (item.worker_account_state === "EXISTS") {
+    return (
+      <StatusBadge
+        tone="success"
+        dataTestId={`root-profile-account-exists-${item.worker_code}`}
+      >
+        Đã có tài khoản
+      </StatusBadge>
+    );
+  }
+  if (item.worker_account_state === "MISSING_CCCD") {
+    return (
+      <StatusBadge
+        tone="warning"
+        dataTestId={`root-profile-account-missing-cccd-${item.worker_code}`}
+      >
+        Thiếu CCCD
+      </StatusBadge>
+    );
+  }
+  if (item.worker_account_state === "NEEDS_VERIFICATION") {
+    return (
+      <StatusBadge
+        tone="warning"
+        dataTestId={`root-profile-account-needs-verification-${item.worker_code}`}
+      >
+        Cần xác minh CCCD / hồ sơ
+      </StatusBadge>
+    );
+  }
+  return null;
+}
+
 function RootProfileSearchPanel({
   canFilterDirectory,
+  workerPortalEnabled = false,
   onFilterByWorkerId,
+  onAccountProvisioned,
 }: {
   canFilterDirectory: boolean;
+  workerPortalEnabled?: boolean;
   onFilterByWorkerId: (workerId: string) => void;
+  onAccountProvisioned?: (entryId: string, verifiedLink?: boolean, workerId?: string | null) => void;
 }) {
+  const notify = useNotify();
   const inputId = useId();
   const [queryText, setQueryText] = useState("");
   const [onlyUnassigned, setOnlyUnassigned] = useState(false);
@@ -4811,9 +4983,75 @@ function RootProfileSearchPanel({
   const [total, setTotal] = useState(0);
   const [offset, setOffset] = useState(0);
   const [pageSize, setPageSize] = useState(ROOT_PROFILE_PAGE_SIZE);
+  const [provisioningWorkerId, setProvisioningWorkerId] = useState<string | null>(null);
   const controllerRef = useRef<AbortController | null>(null);
 
   useEffect(() => () => controllerRef.current?.abort(), []);
+
+  async function provisionRootProfile(item: RootProfileSearchResultItem): Promise<void> {
+    if (provisioningWorkerId !== null || item.worker_account_state !== "AVAILABLE") return;
+    setProvisioningWorkerId(item.worker_id);
+    let expectedVersion = item.version ?? null;
+    if (expectedVersion === null) {
+      const statusRes = await fetchWorkerProfileAccountStatus(item.worker_id);
+      if (!statusRes.ok) {
+        setProvisioningWorkerId(null);
+        notify.error({ title: sanitizeWorkerSensitiveText(statusRes.message) });
+        return;
+      }
+      expectedVersion = statusRes.data.profile_version;
+    }
+
+    const res = await submitWorkerProfileAccountProvision(item.worker_id, {
+      expected_profile_version: expectedVersion,
+      idempotency_key: makeStableKey(),
+    });
+    setProvisioningWorkerId(null);
+
+    if (res.ok) {
+      const nextVersion = res.data.profile_version ?? item.version;
+      setItems((curr) =>
+        curr.map((row) =>
+          row.worker_id === item.worker_id
+            ? {
+                ...row,
+                worker_account_state: "EXISTS",
+                worker_account_linked: true,
+                worker_account_id: res.data.worker_account_id,
+                ...(nextVersion !== undefined ? { version: nextVersion } : {}),
+              }
+            : row,
+        ),
+      );
+      onAccountProvisioned?.("", true, item.worker_id);
+      notify.success({
+        title:
+          res.data.mode === "ALREADY_ACTIVE"
+            ? `Đã có tài khoản gắn với hồ sơ gốc ${item.worker_code}`
+            : `Đã tạo tài khoản NLĐ cho ${item.worker_code}`,
+      });
+      return;
+    }
+
+    if (res.kind === "already_provisioned" || res.kind === "account_locked") {
+      setItems((curr) =>
+        curr.map((row) =>
+          row.worker_id === item.worker_id ? { ...row, worker_account_state: "EXISTS" } : row,
+        ),
+      );
+      onAccountProvisioned?.("", false, item.worker_id);
+    }
+    if (res.kind === "stale_profile") {
+      notify.error({ title: "Hồ sơ vừa thay đổi. Đang tải lại danh sách hồ sơ gốc…" });
+      void runSearch(activeSearch.queryText, activeSearch.onlyUnassigned, offset);
+      return;
+    }
+    const errMsg =
+      res.kind === "reconciliation_required" && res.reasons.length > 0
+        ? res.reasons.map(describeReconciliationReason).join(" ")
+        : sanitizeWorkerSensitiveText(res.message);
+    notify.error({ title: errMsg });
+  }
 
   async function runSearch(
     nextQueryText: string,
@@ -4990,10 +5228,24 @@ function RootProfileSearchPanel({
                         {item.worker_code}
                       </span>
                       <RootProfileStatusPills item={item} />
+                      {workerPortalEnabled ? <RootProfileAccountStatusBadge item={item} /> : null}
                     </div>
                     <span className="font-mono text-xs text-muted">CCCD: {cccdText}</span>
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
+                    {workerPortalEnabled && item.worker_account_state === "AVAILABLE" ? (
+                      <button
+                        type="button"
+                        data-testid={`root-profile-provision-${item.worker_code}`}
+                        className={buttonClass}
+                        disabled={provisioningWorkerId === item.worker_id}
+                        onClick={() => void provisionRootProfile(item)}
+                      >
+                        {provisioningWorkerId === item.worker_id
+                          ? "Đang tạo…"
+                          : "Tạo tài khoản đăng nhập"}
+                      </button>
+                    ) : null}
                     {canFilterDirectory && item.episode_count > 0 ? (
                       <button
                         type="button"

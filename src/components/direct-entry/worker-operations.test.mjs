@@ -1795,6 +1795,35 @@ test("Part 2 + Part 3B: RootProfileSearchPanel filters only_unattached server-si
     assert.equal(parsed.items[0].off_episode_count, 2);
     assert.equal(parsed.items[1].active_episode_count, 0);
     assert.equal(parsed.items[1].off_episode_count, 1);
+
+    const parsedWithAccount = parseRootProfileSearchResponse({
+      ok: true,
+      total: 1,
+      page_size: 25,
+      offset: 0,
+      items: [
+        {
+          worker_id: "33333333-3333-4333-8333-333333333333",
+          worker_code: "NLD-0000103",
+          identity_status: "VERIFIED",
+          display_name: "Lê Văn R3",
+          national_id: "001234567892",
+          national_id_masked: "001******892",
+          version: 2,
+          worker_account_id: null,
+          worker_account_linked: false,
+          can_reset_worker_password: false,
+          worker_account_state: "AVAILABLE",
+          episode_count: 0,
+          matched_via: "LIST",
+        },
+      ],
+    });
+    assert.ok(parsedWithAccount);
+    assert.equal(parsedWithAccount.items[0].version, 2);
+    assert.equal(parsedWithAccount.items[0].identity_status, "VERIFIED");
+    assert.equal(parsedWithAccount.items[0].worker_account_state, "AVAILABLE");
+    assert.equal(parsedWithAccount.items[0].worker_account_linked, false);
   } finally {
     Module._load = origLoad;
     Module._extensions[".ts"] = origTs;
@@ -1817,6 +1846,13 @@ test("Part 2 + Part 3B: RootProfileSearchPanel filters only_unattached server-si
   assert.match(source, /formatVnDate\(today\)/);
   assert.match(source, /formatVnDate\(row\.first_work_date\)/);
   assert.match(source, /formatVnDateTime\(item\.updated_at\)/);
+
+  // R3 root-profile account provisioning & multi-episode shared worker_id sync
+  assert.match(source, /data-testid=\{`root-profile-provision-\$\{item\.worker_code\}`\}/);
+  assert.match(source, /Tạo tài khoản đăng nhập/);
+  assert.match(source, /Cần xác minh CCCD \/ hồ sơ/);
+  assert.match(source, /submitWorkerProfileAccountProvision/);
+  assert.match(source, /const sameWorker = Boolean\(resolvedWorkerId && row\.worker_id === resolvedWorkerId\)/);
 });
 
 test("Req 1-3: 3-tab Workers page gates review-holds with 0 HTTP 403, pushes history on tab clicks, updates live OPEN badge, and keeps Xóa bộ lọc vs Xóa tìm kiếm distinct", async () => {

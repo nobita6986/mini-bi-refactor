@@ -288,15 +288,17 @@ test("Phase 3: query accepts entry_id, worker_id, intake_confirmation_status and
   assert.equal(projected?.transfer_source_entry_id, sourceEntryId);
   assert.equal(projected?.employment_status, "ON");
 
-  // Confirmed with timestamp
+  // Confirmed with timestamp + additive R3 worker_profile_version
   const confirmed = projectWorkerDirectoryRow({
     ...row,
     worker_id: workerId,
     worker_code: "NLD-0000042",
+    worker_profile_version: 3,
     intake_confirmation_status: "CONFIRMED",
     intake_confirmed_at: "2026-12-06T08:00:00.000000Z",
     transfer_source_entry_id: null,
   });
+  assert.equal(confirmed?.worker_profile_version, 3);
   assert.equal(confirmed?.intake_confirmation_status, "CONFIRMED");
   assert.equal(confirmed?.intake_confirmed_at, "2026-12-06T08:00:00.000000Z");
 
@@ -304,6 +306,7 @@ test("Phase 3: query accepts entry_id, worker_id, intake_confirmation_status and
   for (const [label, bad] of Object.entries({
     "bad worker_id": { ...row, worker_id: "not-uuid" },
     "bad worker_code": { ...row, worker_code: "hrp-2026-000001" },
+    "bad worker_profile_version": { ...row, worker_profile_version: 0 },
     "bad intake_confirmation_status": { ...row, intake_confirmation_status: "WAITING" },
     "bad intake_confirmed_at": { ...row, intake_confirmed_at: "not-a-date" },
     "bad transfer_source_entry_id": { ...row, transfer_source_entry_id: "nope" },

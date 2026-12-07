@@ -795,9 +795,97 @@ test("5. Search profiles (POST /search) & Get profile detail (GET /[workerId]?in
       })),
     );
     assert.equal(badCountRes.status, 503);
+
+    const badAccountStateRes = await postWorkerProfileSearch(
+      makeRequest("/api/direct-entry/worker-profiles/search", { body: {} }),
+      "true",
+      makeDeps(async () => ({
+        data: {
+          items: [
+            {
+              worker_id: WORKER_ID,
+              worker_code: "NLD-0000002",
+              identity_status: "VERIFIED",
+              display_name: "Bad Account State",
+              date_of_birth: null,
+              gender: null,
+              phone: null,
+              address: null,
+              national_id_kind: "CCCD_12",
+              national_id_masked: "001******123",
+              national_id: LEADING_ZERO_CCCD,
+              cccd_ref: "CCCD#deadbeef",
+              version: 1,
+              cccd_locked: false,
+              worker_account_id: null,
+              worker_account_linked: false,
+              can_reset_worker_password: false,
+              worker_account_state: "BOGUS_STATE",
+              episode_count: 0,
+              matched_via: "LIST",
+              matched_entry_id: null,
+              created_at: "2026-12-05T10:00:00Z",
+              updated_at: "2026-12-05T10:00:00Z",
+            },
+          ],
+          total: 1,
+          page_size: 20,
+          offset: 0,
+        },
+        error: null,
+      })),
+    );
+    assert.equal(badAccountStateRes.status, 503);
   } finally {
     console.error = origErr;
   }
+
+  // R3 additive account fields on search_profiles_v2
+  const searchAccountRes = await postWorkerProfileSearch(
+    makeRequest("/api/direct-entry/worker-profiles/search", { body: {} }),
+    "true",
+    makeDeps(async () => ({
+      data: {
+        items: [
+          {
+            worker_id: WORKER_ID,
+            worker_code: "NLD-0000002",
+            identity_status: "LEGACY_UNVERIFIED",
+            display_name: "Legacy Worker",
+            date_of_birth: null,
+            gender: null,
+            phone: null,
+            address: null,
+            national_id_kind: "CCCD_12",
+            national_id_masked: "001******123",
+            national_id: LEADING_ZERO_CCCD,
+            cccd_ref: "CCCD#deadbeef",
+            version: 1,
+            cccd_locked: false,
+            worker_account_id: "55555555-5555-4555-8555-555555555555",
+            worker_account_linked: true,
+            can_reset_worker_password: true,
+            worker_account_state: "NEEDS_VERIFICATION",
+            episode_count: 0,
+            matched_via: "LIST",
+            matched_entry_id: null,
+            created_at: "2026-12-05T10:00:00Z",
+            updated_at: "2026-12-05T10:00:00Z",
+          },
+        ],
+        total: 1,
+        page_size: 20,
+        offset: 0,
+      },
+      error: null,
+    })),
+  );
+  assert.equal(searchAccountRes.status, 200);
+  const searchAccountBody = await searchAccountRes.json();
+  assert.equal(searchAccountBody.items[0].worker_account_id, "55555555-5555-4555-8555-555555555555");
+  assert.equal(searchAccountBody.items[0].worker_account_linked, true);
+  assert.equal(searchAccountBody.items[0].can_reset_worker_password, true);
+  assert.equal(searchAccountBody.items[0].worker_account_state, "NEEDS_VERIFICATION");
 
   // Get detail with include_revisions=true & merged_from_worker_id
   const detailDeps = makeDeps(async () => ({

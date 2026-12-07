@@ -4,6 +4,7 @@ import { isUuid } from "../http/direct-entry-api-guard.ts";
 import {
   isRecord,
   projectEntryWorkerAccountStatus,
+  projectProfileWorkerAccountStatus,
   projectWorkerCorrectCccd,
   projectWorkerPasswordResetBegin,
   projectWorkerPasswordResetFinalize,
@@ -24,6 +25,7 @@ import {
   type WorkerPortalEpisodeList,
   type WorkerPortalErrorCode,
   type WorkerPortalProfile,
+  type WorkerProfileAccountStatusDto,
   type WorkerProvisionBeginData,
   type WorkerProvisionFinalizeData,
   type WorkerReconcileLinkResult,
@@ -61,6 +63,11 @@ export type WorkerPortalRepository = {
     actor_app_user_id: string;
     entry_id: string;
   }): Promise<WorkerPortalRepoOutcome<WorkerEntryAccountStatusDto>>;
+  getProfileWorkerAccountStatus(input: {
+    auth_subject: string;
+    actor_app_user_id: string;
+    worker_id: string;
+  }): Promise<WorkerPortalRepoOutcome<WorkerProfileAccountStatusDto>>;
   provisionBegin(input: {
     auth_subject: string;
     actor_app_user_id: string;
@@ -73,6 +80,23 @@ export type WorkerPortalRepository = {
     auth_subject: string;
     actor_app_user_id: string;
     entry_id: string;
+    intent_id: string;
+    intent_token: string;
+    created_auth_subject: string;
+    idempotency_key: string;
+  }): Promise<WorkerPortalRepoOutcome<WorkerProvisionFinalizeData>>;
+  provisionProfileBegin(input: {
+    auth_subject: string;
+    actor_app_user_id: string;
+    worker_id: string;
+    expected_profile_version: number;
+    reason: string | null;
+    idempotency_key: string;
+  }): Promise<WorkerPortalRepoOutcome<WorkerProvisionBeginData>>;
+  provisionProfileFinalize(input: {
+    auth_subject: string;
+    actor_app_user_id: string;
+    worker_id: string;
     intent_id: string;
     intent_token: string;
     created_auth_subject: string;
@@ -370,6 +394,17 @@ export function createWorkerPortalRepository(
         projectEntryWorkerAccountStatus,
       );
     },
+    getProfileWorkerAccountStatus(input) {
+      return call(
+        "worker_account_get_profile_status",
+        {
+          p_auth_subject: input.auth_subject,
+          p_actor_app_user_id: input.actor_app_user_id,
+          p_worker_id: input.worker_id,
+        },
+        projectProfileWorkerAccountStatus,
+      );
+    },
     provisionBegin(input) {
       return call(
         "worker_account_provision_begin",
@@ -391,6 +426,35 @@ export function createWorkerPortalRepository(
           p_auth_subject: input.auth_subject,
           p_actor_app_user_id: input.actor_app_user_id,
           p_entry_id: input.entry_id,
+          p_intent_id: input.intent_id,
+          p_intent_token: input.intent_token,
+          p_created_auth_subject: input.created_auth_subject,
+          p_idempotency_key: input.idempotency_key,
+        },
+        projectWorkerProvisionFinalize,
+      );
+    },
+    provisionProfileBegin(input) {
+      return call(
+        "worker_account_provision_profile_begin",
+        {
+          p_auth_subject: input.auth_subject,
+          p_actor_app_user_id: input.actor_app_user_id,
+          p_worker_id: input.worker_id,
+          p_expected_profile_version: input.expected_profile_version,
+          p_reason: input.reason,
+          p_idempotency_key: input.idempotency_key,
+        },
+        projectWorkerProvisionBegin,
+      );
+    },
+    provisionProfileFinalize(input) {
+      return call(
+        "worker_account_provision_profile_finalize",
+        {
+          p_auth_subject: input.auth_subject,
+          p_actor_app_user_id: input.actor_app_user_id,
+          p_worker_id: input.worker_id,
           p_intent_id: input.intent_id,
           p_intent_token: input.intent_token,
           p_created_auth_subject: input.created_auth_subject,

@@ -36,12 +36,29 @@ export type ReviewHoldResolution =
   | "DISMISSED";
 export type ReviewHoldProfileMode = "CREATE_NEW" | "USE_EXISTING";
 
+export type ReviewHoldFieldCandidate = {
+  value: string | null;
+  last_modified_at: string | null;
+  selected: boolean;
+};
+
+export type ReviewHoldFieldProvenance = {
+  source_kind?: string | null;
+  source_entry_id?: string | null;
+  source_employee_code?: string | null;
+  chosen_at?: string | null;
+  first_work_date?: string | null;
+  entry_created_at?: string | null;
+  value: string | null;
+};
+
 export type ReviewHoldSourceEntry = {
   entry_id: string;
   employee_code: string | null;
   project_id: string | null;
   project_name: string | null;
   first_work_date: string | null;
+  created_at?: string | null;
   latest_status: string | null;
   voided: boolean;
   would_create_cycle?: boolean;
@@ -53,6 +70,7 @@ export type ReviewHoldSourceEntry = {
   national_id_issued_at?: string | null;
   national_id_issued_place?: string | null;
   worker_id?: string | null;
+  field_candidates?: Record<string, ReviewHoldFieldCandidate>;
 };
 
 export type ReviewHoldItem = {
@@ -74,6 +92,8 @@ export type ReviewHoldItem = {
   target_intake_confirmation_status: "PENDING" | "CONFIRMED" | null;
   source_entry_ids: string[];
   source_entries: ReviewHoldSourceEntry[];
+  proposed_fields?: Record<string, string | null>;
+  proposed_field_provenance?: Record<string, ReviewHoldFieldProvenance>;
   active_cross_project_on_count: number;
   active_source_on_count?: number;
   off_source_count?: number;
@@ -277,10 +297,113 @@ function normalizeGenderOption(raw: string | null | undefined): "" | WorkerGende
   return "";
 }
 
+function isRealIsoCalendarDate(year: number, month: number, day: number): boolean {
+  if (year < 1900 || year > 2100 || month < 1 || month > 12 || day < 1 || day > 31) return false;
+  const d = new Date(Date.UTC(year, month - 1, day));
+  return (
+    d.getUTCFullYear() === year &&
+    d.getUTCMonth() === month - 1 &&
+    d.getUTCDate() === day
+  );
+}
+
 function toIsoDateOrEmpty(raw: string | null | undefined): string {
   if (typeof raw !== "string") return "";
   const trimmed = raw.trim();
-  return ISO_DATE_RE.test(trimmed) ? trimmed : "";
+  if (ISO_DATE_RE.test(trimmed)) {
+    const [y, m, d] = trimmed.split("-").map(Number);
+    return isRealIsoCalendarDate(y, m, d) ? trimmed : "";
+  }
+  const slashIso = /^(\d{4})\/(\d{1,2})\/(\d{1,2})$/.exec(trimmed);
+  if (slashIso) {
+    const y = Number(slashIso[1]);
+    const m = Number(slashIso[2]);
+    const d = Number(slashIso[3]);
+    return isRealIsoCalendarDate(y, m, d)
+      ? `${String(y).padStart(4, "0")}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`
+      : "";
+  }
+  const vnDate = /^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/.exec(trimmed);
+  if (vnDate) {
+    const d = Number(vnDate[1]);
+    const m = Number(vnDate[2]);
+    const y = Number(vnDate[3]);
+    return isRealIsoCalendarDate(y, m, d)
+      ? `${String(y).padStart(4, "0")}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`
+      : "";
+  }
+  return "";
+}
+
+function projectFieldCandidates(
+  raw: unknown,
+): Record<string, ReviewHoldFieldCandidate> | undefined | null {
+  if (raw === undefined) return undefined;
+  if (!isRecord(raw)) return null;
+  const out: Record<string, ReviewHoldFieldCandidate> = {};
+  for (const [key, item] of Object.entries(raw)) {
+    if (
+      !isRecord(item) ||
+      (item.value !== null && typeof item.value !== "string") ||
+      (item.last_modified_at !== null && typeof item.last_modified_at !== "string") ||
+      typeof item.selected !== "boolean"
+    ) {
+      return null;
+    }
+    out[key] = {
+      value: item.value,
+      last_modified_at: item.last_modified_at,
+      selected: item.selected,
+    };
+  }
+  return out;
+}
+
+function projectProposedFields(
+  raw: unknown,
+): Record<string, string | null> | undefined | null {
+  if (raw === undefined) return undefined;
+  if (!isRecord(raw)) return null;
+  const out: Record<string, string | null> = {};
+  for (const [key, val] of Object.entries(raw)) {
+    if (val !== null && typeof val !== "string") return null;
+    out[key] = val;
+  }
+  return out;
+}
+
+function projectFieldProvenance(
+  raw: unknown,
+): Record<string, ReviewHoldFieldProvenance> | undefined | null {
+  if (raw === undefined) return undefined;
+  if (!isRecord(raw)) return null;
+  const out: Record<string, ReviewHoldFieldProvenance> = {};
+  for (const [key, item] of Object.entries(raw)) {
+    if (
+      !isRecord(item) ||
+      (item.value !== null && typeof item.value !== "string") ||
+      (item.source_kind !== undefined && item.source_kind !== null && typeof item.source_kind !== "string") ||
+      (item.source_entry_id !== undefined && item.source_entry_id !== null && typeof item.source_entry_id !== "string") ||
+      (item.source_employee_code !== undefined && item.source_employee_code !== null && typeof item.source_employee_code !== "string") ||
+      (item.chosen_at !== undefined && item.chosen_at !== null && typeof item.chosen_at !== "string") ||
+      (item.first_work_date !== undefined && item.first_work_date !== null && typeof item.first_work_date !== "string") ||
+      (item.entry_created_at !== undefined && item.entry_created_at !== null && typeof item.entry_created_at !== "string")
+    ) {
+      return null;
+    }
+    out[key] = {
+      value: item.value,
+      ...(item.source_kind !== undefined ? { source_kind: item.source_kind } : {}),
+      ...(item.source_entry_id !== undefined ? { source_entry_id: item.source_entry_id } : {}),
+      ...(item.source_employee_code !== undefined
+        ? { source_employee_code: item.source_employee_code }
+        : {}),
+      ...(item.chosen_at !== undefined ? { chosen_at: item.chosen_at } : {}),
+      ...(item.first_work_date !== undefined ? { first_work_date: item.first_work_date } : {}),
+      ...(item.entry_created_at !== undefined ? { entry_created_at: item.entry_created_at } : {}),
+    };
+  }
+  return out;
 }
 
 function projectReviewHoldSourceEntries(raw: unknown): ReviewHoldSourceEntry[] | null {
@@ -295,12 +418,19 @@ function projectReviewHoldSourceEntries(raw: unknown): ReviewHoldSourceEntry[] |
     ) {
       return null;
     }
+    const fieldCandidates = projectFieldCandidates(item.field_candidates);
+    if (fieldCandidates === null) {
+      return null;
+    }
     out.push({
       entry_id: item.entry_id,
       employee_code: typeof item.employee_code === "string" ? item.employee_code : null,
       project_id: typeof item.project_id === "string" ? item.project_id : null,
       project_name: typeof item.project_name === "string" ? item.project_name : null,
       first_work_date: typeof item.first_work_date === "string" ? item.first_work_date : null,
+      ...(item.created_at !== undefined
+        ? { created_at: typeof item.created_at === "string" ? item.created_at : null }
+        : {}),
       latest_status: typeof item.latest_status === "string" ? item.latest_status : null,
       voided: item.voided,
       ...(item.would_create_cycle !== undefined
@@ -338,6 +468,7 @@ function projectReviewHoldSourceEntries(raw: unknown): ReviewHoldSourceEntry[] |
       ...(item.worker_id !== undefined
         ? { worker_id: typeof item.worker_id === "string" ? item.worker_id : null }
         : {}),
+      ...(fieldCandidates !== undefined ? { field_candidates: fieldCandidates } : {}),
     });
   }
   return out;
@@ -420,31 +551,172 @@ export function defaultReviewHoldResolution(
   return { resolution: "RESOLVED", confirmTargetEntry: false, sourceEntryId: "" };
 }
 
-function unanimousValue(values: Array<string | null | undefined>): string {
-  const nonEmpty = values
-    .map((v) => (typeof v === "string" ? v.trim() : ""))
-    .filter((v) => v.length > 0);
-  if (nonEmpty.length === 0) return "";
-  const firstLower = nonEmpty[0].toLowerCase();
-  return nonEmpty.every((v) => v.toLowerCase() === firstLower) ? nonEmpty[0] : "";
+const LEGACY_MERGE_FIELDS = [
+  "display_name",
+  "date_of_birth",
+  "gender",
+  "phone",
+  "address",
+  "national_id_issued_at",
+  "national_id_issued_place",
+] as const;
+
+type LegacyMergeFieldKey = (typeof LEGACY_MERGE_FIELDS)[number];
+
+function normalizeLegacyMergeFieldValue(
+  field: LegacyMergeFieldKey,
+  raw: string | null | undefined,
+): string {
+  if (typeof raw !== "string") return "";
+  if (field === "date_of_birth" || field === "national_id_issued_at") {
+    return toIsoDateOrEmpty(raw);
+  }
+  if (field === "gender") {
+    return normalizeGenderOption(raw);
+  }
+  if (field === "display_name") {
+    return raw.normalize("NFC").trim().replace(/\s+/g, " ");
+  }
+  return raw.trim();
 }
 
-function buildInitialLegacyMergeForm(item: ReviewHoldItem): LegacyMergeFormState {
-  const selectable = item.source_entries.filter((entry) => !entry.voided && !entry.worker_id);
-  const agreedName = unanimousValue(selectable.map((entry) => entry.display_name));
-  return {
-    display_name: agreedName || item.worker_display_name || "",
-    date_of_birth: toIsoDateOrEmpty(unanimousValue(selectable.map((entry) => entry.date_of_birth))),
-    gender: normalizeGenderOption(unanimousValue(selectable.map((entry) => entry.gender))),
-    phone: unanimousValue(selectable.map((entry) => entry.phone)),
-    address: unanimousValue(selectable.map((entry) => entry.address)),
-    national_id_issued_at: toIsoDateOrEmpty(
-      unanimousValue(selectable.map((entry) => entry.national_id_issued_at)),
-    ),
-    national_id_issued_place: unanimousValue(
-      selectable.map((entry) => entry.national_id_issued_place),
-    ),
-  };
+function compareTimestampDesc(
+  a: string | null | undefined,
+  b: string | null | undefined,
+): number {
+  const aMs = typeof a === "string" && a.trim() !== "" ? Date.parse(a) : Number.NaN;
+  const bMs = typeof b === "string" && b.trim() !== "" ? Date.parse(b) : Number.NaN;
+  const aValid = Number.isFinite(aMs);
+  const bValid = Number.isFinite(bMs);
+  if (aValid && bValid) return bMs - aMs;
+  if (aValid) return -1;
+  if (bValid) return 1;
+  return 0;
+}
+
+function compareTextDesc(
+  a: string | null | undefined,
+  b: string | null | undefined,
+): number {
+  const aVal = typeof a === "string" && a.trim() !== "" ? a.trim() : null;
+  const bVal = typeof b === "string" && b.trim() !== "" ? b.trim() : null;
+  if (aVal !== null && bVal !== null) {
+    return aVal > bVal ? -1 : aVal < bVal ? 1 : 0;
+  }
+  if (aVal !== null) return -1;
+  if (bVal !== null) return 1;
+  return 0;
+}
+
+export function computeLegacyMergeFieldProposals(
+  item: Pick<
+    ReviewHoldItem,
+    "source_entries" | "proposed_fields" | "proposed_field_provenance"
+  >,
+  selectedIds: readonly string[],
+): {
+  fields: LegacyMergeFormState;
+  provenance: Partial<Record<LegacyMergeFieldKey, ReviewHoldFieldProvenance | null>>;
+} {
+  const selectedSet = new Set(selectedIds);
+  const activeUnlinked = item.source_entries.filter(
+    (entry) => !entry.voided && !entry.worker_id,
+  );
+  const selectedEntries = activeUnlinked.filter((entry) =>
+    selectedSet.has(entry.entry_id),
+  );
+  const isFullSelection =
+    activeUnlinked.length > 0 &&
+    selectedEntries.length === activeUnlinked.length;
+
+  const fields: LegacyMergeFormState = { ...EMPTY_LEGACY_MERGE_FORM };
+  const provenance: Partial<Record<LegacyMergeFieldKey, ReviewHoldFieldProvenance | null>> = {};
+
+  for (const field of LEGACY_MERGE_FIELDS) {
+    type Candidate = {
+      entry: ReviewHoldSourceEntry;
+      value: string;
+      chosenAt: string | null;
+    };
+    const candidates: Candidate[] = [];
+    for (const entry of selectedEntries) {
+      const cand = entry.field_candidates?.[field];
+      const rawValue = cand !== undefined ? cand.value : entry[field];
+      const normalized = normalizeLegacyMergeFieldValue(field, rawValue);
+      if (normalized === "") continue;
+      candidates.push({
+        entry,
+        value: normalized,
+        chosenAt: cand?.last_modified_at ?? entry.created_at ?? null,
+      });
+    }
+
+    if (candidates.length > 0) {
+      candidates.sort((left, right) => {
+        const byChosen = compareTimestampDesc(left.chosenAt, right.chosenAt);
+        if (byChosen !== 0) return byChosen;
+        const byFirstWork = compareTextDesc(
+          left.entry.first_work_date,
+          right.entry.first_work_date,
+        );
+        if (byFirstWork !== 0) return byFirstWork;
+        const byCreated = compareTimestampDesc(
+          left.entry.created_at ?? null,
+          right.entry.created_at ?? null,
+        );
+        if (byCreated !== 0) return byCreated;
+        return compareTextDesc(left.entry.entry_id, right.entry.entry_id);
+      });
+      const winner = candidates[0];
+      if (field === "gender") {
+        fields.gender = normalizeGenderOption(winner.value);
+      } else {
+        fields[field] = winner.value;
+      }
+      provenance[field] = {
+        source_entry_id: winner.entry.entry_id,
+        source_employee_code: winner.entry.employee_code,
+        chosen_at: winner.chosenAt,
+        first_work_date: winner.entry.first_work_date,
+        entry_created_at: winner.entry.created_at ?? null,
+        value: winner.value,
+      };
+    } else if (isFullSelection && item.proposed_fields) {
+      const serverNormalized = normalizeLegacyMergeFieldValue(
+        field,
+        item.proposed_fields[field],
+      );
+      if (serverNormalized !== "") {
+        if (field === "gender") {
+          fields.gender = normalizeGenderOption(serverNormalized);
+        } else {
+          fields[field] = serverNormalized;
+        }
+        provenance[field] = item.proposed_field_provenance?.[field] ?? null;
+      } else {
+        provenance[field] = null;
+      }
+    } else {
+      provenance[field] = null;
+    }
+  }
+
+  return { fields, provenance };
+}
+
+function formatProposalSourceHint(
+  prov: ReviewHoldFieldProvenance | null | undefined,
+): string | null {
+  if (!prov) return null;
+  const code =
+    prov.source_employee_code?.trim() ||
+    (prov.source_entry_id ? prov.source_entry_id.slice(0, 8) : "");
+  const rawDate =
+    prov.first_work_date ??
+    (typeof prov.chosen_at === "string" ? prov.chosen_at.slice(0, 10) : null);
+  const dateText = rawDate ? formatVnDate(rawDate, "") : "";
+  if (!code && !dateText) return null;
+  return code && dateText ? `Nguồn: ${code} · ${dateText}` : `Nguồn: ${code || dateText}`;
 }
 
 export function projectReviewHoldsListPage(payload: unknown): ReviewHoldsListPage | null {
@@ -468,12 +740,16 @@ export function projectReviewHoldsListPage(payload: unknown): ReviewHoldsListPag
   for (const raw of payload.items) {
     if (!isRecord(raw)) return null;
     const sourceEntries = projectReviewHoldSourceEntries(raw.source_entries);
+    const proposedFields = projectProposedFields(raw.proposed_fields);
+    const proposedFieldProvenance = projectFieldProvenance(raw.proposed_field_provenance);
     if (
       typeof raw.hold_id !== "string" ||
       (raw.hold_status !== "OPEN" && raw.hold_status !== "RESOLVED") ||
       typeof raw.hold_reason !== "string" ||
       !isStringArray(raw.source_entry_ids) ||
       sourceEntries === null ||
+      proposedFields === null ||
+      proposedFieldProvenance === null ||
       !isNonNegativeSafeInt(raw.active_cross_project_on_count) ||
       (raw.active_source_on_count !== undefined &&
         !isNonNegativeSafeInt(raw.active_source_on_count)) ||
@@ -529,6 +805,10 @@ export function projectReviewHoldsListPage(payload: unknown): ReviewHoldsListPag
       target_intake_confirmation_status: targetStatus,
       source_entry_ids: [...raw.source_entry_ids],
       source_entries: sourceEntries,
+      ...(proposedFields !== undefined ? { proposed_fields: proposedFields } : {}),
+      ...(proposedFieldProvenance !== undefined
+        ? { proposed_field_provenance: proposedFieldProvenance }
+        : {}),
       active_cross_project_on_count: raw.active_cross_project_on_count,
       ...(raw.active_source_on_count !== undefined
         ? { active_source_on_count: raw.active_source_on_count }
@@ -680,6 +960,9 @@ export function WorkerReviewHoldsPanel({
   );
   const [existingSearchError, setExistingSearchError] = useState<string | null>(null);
   const [mergeForm, setMergeForm] = useState<LegacyMergeFormState>(EMPTY_LEGACY_MERGE_FORM);
+  const [dirtyMergeFields, setDirtyMergeFields] = useState<ReadonlySet<LegacyMergeFieldKey>>(
+    () => new Set(),
+  );
 
   const loadHolds = useCallback(
     async (filter: ReviewHoldStatusFilter, requestedOffset: number) => {
@@ -798,6 +1081,7 @@ export function WorkerReviewHoldsPanel({
           : "";
       const existingCanonicalCode = item.existing_canonical_worker_code?.trim() ?? "";
       setSelectedMergeEntryIds(selectableIds);
+      setDirtyMergeFields(new Set());
       if (existingCanonicalId) {
         setProfileMode("USE_EXISTING");
         setExistingWorkerId(existingCanonicalId);
@@ -813,7 +1097,7 @@ export function WorkerReviewHoldsPanel({
         setProfileMode("CREATE_NEW");
         setExistingWorkerId("");
         setExistingWorkerLabel(null);
-        setMergeForm(buildInitialLegacyMergeForm(item));
+        setMergeForm(computeLegacyMergeFieldProposals(item, selectableIds).fields);
       }
       setExistingSearchQuery(item.national_id ?? "");
       setExistingSearchResults(null);
@@ -823,24 +1107,59 @@ export function WorkerReviewHoldsPanel({
 
   function applyEpisodeToMergeForm(source: ReviewHoldSourceEntry): void {
     setMergeForm({
-      display_name: source.display_name?.trim() ?? "",
-      date_of_birth: toIsoDateOrEmpty(source.date_of_birth),
+      display_name: normalizeLegacyMergeFieldValue("display_name", source.display_name),
+      date_of_birth: normalizeLegacyMergeFieldValue("date_of_birth", source.date_of_birth),
       gender: normalizeGenderOption(source.gender),
-      phone: source.phone?.trim() ?? "",
-      address: source.address?.trim() ?? "",
-      national_id_issued_at: toIsoDateOrEmpty(source.national_id_issued_at),
-      national_id_issued_place: source.national_id_issued_place?.trim() ?? "",
+      phone: normalizeLegacyMergeFieldValue("phone", source.phone),
+      address: normalizeLegacyMergeFieldValue("address", source.address),
+      national_id_issued_at: normalizeLegacyMergeFieldValue(
+        "national_id_issued_at",
+        source.national_id_issued_at,
+      ),
+      national_id_issued_place: normalizeLegacyMergeFieldValue(
+        "national_id_issued_place",
+        source.national_id_issued_place,
+      ),
     });
+    setDirtyMergeFields(new Set(LEGACY_MERGE_FIELDS));
     setSubmitError(null);
   }
 
-  function toggleMergeEntryId(entryId: string, checked: boolean): void {
-    setSelectedMergeEntryIds((curr) => {
-      if (checked) {
-        return curr.includes(entryId) ? curr : [...curr, entryId];
-      }
-      return curr.filter((id) => id !== entryId);
+  function editMergeField<K extends LegacyMergeFieldKey>(
+    field: K,
+    value: LegacyMergeFormState[K],
+  ): void {
+    setMergeForm((curr) => ({ ...curr, [field]: value }));
+    setDirtyMergeFields((curr) => {
+      if (curr.has(field)) return curr;
+      const next = new Set(curr);
+      next.add(field);
+      return next;
     });
+  }
+
+  function toggleMergeEntryId(entryId: string, checked: boolean): void {
+    const nextSelectedIds = checked
+      ? selectedMergeEntryIds.includes(entryId)
+        ? selectedMergeEntryIds
+        : [...selectedMergeEntryIds, entryId]
+      : selectedMergeEntryIds.filter((id) => id !== entryId);
+    setSelectedMergeEntryIds(nextSelectedIds);
+    if (activeHold && profileMode === "CREATE_NEW") {
+      const nextProposals = computeLegacyMergeFieldProposals(activeHold, nextSelectedIds);
+      setMergeForm((curr) => {
+        const updated: LegacyMergeFormState = { ...curr };
+        for (const field of LEGACY_MERGE_FIELDS) {
+          if (dirtyMergeFields.has(field)) continue;
+          if (field === "gender") {
+            updated.gender = nextProposals.fields.gender;
+          } else {
+            updated[field] = nextProposals.fields[field];
+          }
+        }
+        return updated;
+      });
+    }
     setSubmitError(null);
   }
 
@@ -1098,6 +1417,10 @@ export function WorkerReviewHoldsPanel({
     activeHold !== null && isTransferReviewHoldReason(activeHold.hold_reason);
   const activeIsLegacyHold =
     activeHold !== null && isLegacyReviewHoldReason(activeHold.hold_reason);
+  const activeLegacyProposals =
+    activeHold !== null && activeIsLegacyHold
+      ? computeLegacyMergeFieldProposals(activeHold, selectedMergeEntryIds)
+      : null;
   const activeHasUnlinkedLegacyEntries =
     activeHold !== null && hasUnlinkedLegacySourceEntries(activeHold);
   const assignableSources = activeHold
@@ -1707,6 +2030,14 @@ export function WorkerReviewHoldsPanel({
                               disabled={submitting}
                               onChange={() => {
                                 setProfileMode("CREATE_NEW");
+                                if (activeHold && dirtyMergeFields.size === 0) {
+                                  setMergeForm(
+                                    computeLegacyMergeFieldProposals(
+                                      activeHold,
+                                      selectedMergeEntryIds,
+                                    ).fields,
+                                  );
+                                }
                                 setSubmitError(null);
                               }}
                             />
@@ -1721,6 +2052,9 @@ export function WorkerReviewHoldsPanel({
                               disabled={submitting}
                               onChange={() => {
                                 setProfileMode("USE_EXISTING");
+                                if (dirtyMergeFields.size === 0) {
+                                  setMergeForm(EMPTY_LEGACY_MERGE_FORM);
+                                }
                                 setSubmitError(null);
                               }}
                             />
@@ -1836,121 +2170,127 @@ export function WorkerReviewHoldsPanel({
                           3. Thông tin hồ sơ gốc đã xác minh
                         </span>
                         <div className={styles.mergeFormGrid}>
-                          <label className="flex flex-col gap-1 text-xs font-medium text-muted">
-                            <span>
-                              Họ và tên{profileMode === "CREATE_NEW" ? " *" : " (tùy chọn)"}
-                            </span>
-                            <input
-                              type="text"
-                              data-testid="worker-review-hold-merge-display-name"
-                              className={inputClass}
-                              value={mergeForm.display_name}
-                              disabled={submitting}
-                              placeholder="Nguyễn Văn A"
-                              onChange={(event) => {
-                                const value = event.target.value;
-                                setMergeForm((curr) => ({ ...curr, display_name: value }));
-                              }}
-                            />
-                          </label>
-
-                          <label className="flex flex-col gap-1 text-xs font-medium text-muted">
-                            <span>Ngày sinh (DD/MM/YYYY)</span>
-                            <DdmmDateInput
-                              ariaLabel="Ngày sinh"
-                              className={inputClass}
-                              value={mergeForm.date_of_birth}
-                              disabled={submitting}
-                              onCommit={(iso) =>
-                                setMergeForm((curr) => ({ ...curr, date_of_birth: iso }))
-                              }
-                            />
-                          </label>
-
-                          <label className="flex flex-col gap-1 text-xs font-medium text-muted">
-                            <span>Giới tính</span>
-                            <select
-                              data-testid="worker-review-hold-merge-gender"
-                              className={inputClass}
-                              value={mergeForm.gender}
-                              disabled={submitting}
-                              onChange={(event) => {
-                                const value = normalizeGenderOption(event.target.value);
-                                setMergeForm((curr) => ({ ...curr, gender: value }));
-                              }}
-                            >
-                              <option value="">— Chọn —</option>
-                              <option value="MALE">Nam</option>
-                              <option value="FEMALE">Nữ</option>
-                              <option value="OTHER">Khác</option>
-                            </select>
-                          </label>
-
-                          <label className="flex flex-col gap-1 text-xs font-medium text-muted">
-                            <span>Số điện thoại</span>
-                            <input
-                              type="tel"
-                              data-testid="worker-review-hold-merge-phone"
-                              className={inputClass}
-                              value={mergeForm.phone}
-                              disabled={submitting}
-                              placeholder="09xxxxxxxx"
-                              onChange={(event) => {
-                                const value = event.target.value;
-                                setMergeForm((curr) => ({ ...curr, phone: value }));
-                              }}
-                            />
-                          </label>
-
-                          <label className="flex flex-col gap-1 text-xs font-medium text-muted">
-                            <span>Ngày cấp CCCD (DD/MM/YYYY)</span>
-                            <DdmmDateInput
-                              ariaLabel="Ngày cấp CCCD"
-                              className={inputClass}
-                              value={mergeForm.national_id_issued_at}
-                              disabled={submitting}
-                              onCommit={(iso) =>
-                                setMergeForm((curr) => ({ ...curr, national_id_issued_at: iso }))
-                              }
-                            />
-                          </label>
-
-                          <label className="flex flex-col gap-1 text-xs font-medium text-muted">
-                            <span>Nơi cấp CCCD</span>
-                            <input
-                              type="text"
-                              data-testid="worker-review-hold-merge-issued-place"
-                              className={inputClass}
-                              value={mergeForm.national_id_issued_place}
-                              disabled={submitting}
-                              placeholder="Cục Cảnh sát QLHC về TTXH"
-                              onChange={(event) => {
-                                const value = event.target.value;
-                                setMergeForm((curr) => ({
-                                  ...curr,
-                                  national_id_issued_place: value,
-                                }));
-                              }}
-                            />
-                          </label>
-
-                          <label
-                            className={`flex flex-col gap-1 text-xs font-medium text-muted ${styles.mergeFormFull}`}
-                          >
-                            <span>Địa chỉ</span>
-                            <input
-                              type="text"
-                              data-testid="worker-review-hold-merge-address"
-                              className={inputClass}
-                              value={mergeForm.address}
-                              disabled={submitting}
-                              placeholder="Số nhà, xã/phường, tỉnh/thành…"
-                              onChange={(event) => {
-                                const value = event.target.value;
-                                setMergeForm((curr) => ({ ...curr, address: value }));
-                              }}
-                            />
-                          </label>
+                          {(
+                            [
+                              ["display_name", "Họ và tên" + (profileMode === "CREATE_NEW" ? " *" : " (tùy chọn)")],
+                              ["date_of_birth", "Ngày sinh (DD/MM/YYYY)"],
+                              ["gender", "Giới tính"],
+                              ["phone", "Số điện thoại"],
+                              ["national_id_issued_at", "Ngày cấp CCCD (DD/MM/YYYY)"],
+                              ["national_id_issued_place", "Nơi cấp CCCD"],
+                              ["address", "Địa chỉ"],
+                            ] as const
+                          ).map(([fieldKey, labelText]) => {
+                            const hint =
+                              profileMode === "CREATE_NEW" && !dirtyMergeFields.has(fieldKey)
+                                ? formatProposalSourceHint(activeLegacyProposals?.provenance[fieldKey])
+                                : null;
+                            const fullSpan = fieldKey === "address" ? ` ${styles.mergeFormFull}` : "";
+                            return (
+                              <label
+                                key={fieldKey}
+                                className={`flex flex-col gap-1 text-xs font-medium text-muted${fullSpan}`}
+                              >
+                                <span>{labelText}</span>
+                                {fieldKey === "display_name" ? (
+                                  <input
+                                    type="text"
+                                    data-testid="worker-review-hold-merge-display-name"
+                                    className={inputClass}
+                                    value={mergeForm.display_name}
+                                    disabled={submitting}
+                                    placeholder="Nguyễn Văn A"
+                                    onChange={(event) =>
+                                      editMergeField("display_name", event.target.value)
+                                    }
+                                  />
+                                ) : fieldKey === "date_of_birth" ? (
+                                  <DdmmDateInput
+                                    ariaLabel="Ngày sinh"
+                                    className={inputClass}
+                                    value={mergeForm.date_of_birth}
+                                    disabled={submitting}
+                                    onCommit={(iso) => editMergeField("date_of_birth", iso)}
+                                  />
+                                ) : fieldKey === "gender" ? (
+                                  <select
+                                    data-testid="worker-review-hold-merge-gender"
+                                    className={inputClass}
+                                    value={mergeForm.gender}
+                                    disabled={submitting}
+                                    onChange={(event) =>
+                                      editMergeField(
+                                        "gender",
+                                        normalizeGenderOption(event.target.value),
+                                      )
+                                    }
+                                  >
+                                    <option value="">— Chọn —</option>
+                                    <option value="MALE">Nam</option>
+                                    <option value="FEMALE">Nữ</option>
+                                    <option value="OTHER">Khác</option>
+                                  </select>
+                                ) : fieldKey === "phone" ? (
+                                  <input
+                                    type="tel"
+                                    data-testid="worker-review-hold-merge-phone"
+                                    className={inputClass}
+                                    value={mergeForm.phone}
+                                    disabled={submitting}
+                                    placeholder="09xxxxxxxx"
+                                    onChange={(event) =>
+                                      editMergeField("phone", event.target.value)
+                                    }
+                                  />
+                                ) : fieldKey === "national_id_issued_at" ? (
+                                  <DdmmDateInput
+                                    ariaLabel="Ngày cấp CCCD"
+                                    className={inputClass}
+                                    value={mergeForm.national_id_issued_at}
+                                    disabled={submitting}
+                                    onCommit={(iso) =>
+                                      editMergeField("national_id_issued_at", iso)
+                                    }
+                                  />
+                                ) : fieldKey === "national_id_issued_place" ? (
+                                  <input
+                                    type="text"
+                                    data-testid="worker-review-hold-merge-issued-place"
+                                    className={inputClass}
+                                    value={mergeForm.national_id_issued_place}
+                                    disabled={submitting}
+                                    placeholder="Cục Cảnh sát QLHC về TTXH"
+                                    onChange={(event) =>
+                                      editMergeField(
+                                        "national_id_issued_place",
+                                        event.target.value,
+                                      )
+                                    }
+                                  />
+                                ) : (
+                                  <input
+                                    type="text"
+                                    data-testid="worker-review-hold-merge-address"
+                                    className={inputClass}
+                                    value={mergeForm.address}
+                                    disabled={submitting}
+                                    placeholder="Số nhà, xã/phường, tỉnh/thành…"
+                                    onChange={(event) =>
+                                      editMergeField("address", event.target.value)
+                                    }
+                                  />
+                                )}
+                                {hint ? (
+                                  <span
+                                    data-testid={`worker-review-hold-merge-source-${fieldKey}`}
+                                    className="text-[11px] font-normal text-muted"
+                                  >
+                                    {hint}
+                                  </span>
+                                ) : null}
+                              </label>
+                            );
+                          })}
                         </div>
                       </div>
                     </div>

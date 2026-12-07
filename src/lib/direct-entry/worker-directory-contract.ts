@@ -261,6 +261,7 @@ export type WorkerDirectoryRow = {
   cccd_locked?: boolean;
   worker_id?: string | null;
   worker_code?: string | null;
+  worker_profile_version?: number | null;
   intake_confirmation_status?: WorkerDirectoryIntakeConfirmationStatus;
   intake_confirmed_at?: string | null;
   transfer_source_entry_id?: string | null;
@@ -385,6 +386,7 @@ export const WORKER_DIRECTORY_OPTIONAL_ROW_KEYS = [
   "cccd_locked",
   "worker_id",
   "worker_code",
+  "worker_profile_version",
   "intake_confirmation_status",
   "intake_confirmed_at",
   "transfer_source_entry_id",
@@ -426,6 +428,12 @@ export function projectWorkerDirectoryRow(value: unknown): WorkerDirectoryRow | 
   }
   if (Object.hasOwn(value, "worker_code") && value.worker_code !== null &&
       (typeof value.worker_code !== "string" || !WORKER_CODE.test(value.worker_code))) {
+    return null;
+  }
+  if (Object.hasOwn(value, "worker_profile_version") && value.worker_profile_version !== null &&
+      (typeof value.worker_profile_version !== "number" ||
+       !Number.isSafeInteger(value.worker_profile_version) ||
+       value.worker_profile_version < 1)) {
     return null;
   }
   if (Object.hasOwn(value, "intake_confirmation_status") &&
@@ -524,6 +532,9 @@ export function projectWorkerDirectoryRow(value: unknown): WorkerDirectoryRow | 
       : {}),
     ...(Object.hasOwn(value, "worker_code")
       ? { worker_code: value.worker_code as string | null }
+      : {}),
+    ...(Object.hasOwn(value, "worker_profile_version")
+      ? { worker_profile_version: value.worker_profile_version as number | null }
       : {}),
     ...(Object.hasOwn(value, "intake_confirmation_status")
       ? {

@@ -461,26 +461,59 @@ function pgErrorToHttpStatus(code) {
 
 async function startSupabaseShim(pool, pgRpc) {
   const accountsByEmail = new Map();
+  const adminUsersById = new Map();
   const sessionsByToken = new Map();
   const refreshTokens = new Map();
 
-  function registerAccount({ email, password = PASSWORD, authSubject, workerAccountId = null }) {
-    accountsByEmail.set(email.toLowerCase(), {
-      email: email.toLowerCase(),
+  function registerAccount({
+    email,
+    password = PASSWORD,
+    authSubject,
+    workerAccountId = null,
+    appMetadata = {},
+  }) {
+    const normalizedEmail = email.toLowerCase();
+    accountsByEmail.set(normalizedEmail, {
+      email: normalizedEmail,
       password,
       authSubject,
       workerAccountId,
+    });
+    const nowIso = new Date().toISOString();
+    adminUsersById.set(authSubject, {
+      id: authSubject,
+      aud: "authenticated",
+      role: "authenticated",
+      email: normalizedEmail,
+      email_confirmed_at: nowIso,
+      app_metadata: { provider: "email", providers: ["email"], ...appMetadata },
+      user_metadata: {},
+      created_at: nowIso,
+      updated_at: nowIso,
     });
   }
 
   async function mintSession(account) {
     const sessionId = randomUUID();
-    if (account.workerAccountId) {
+    let workerAccountId = account.workerAccountId;
+    if (!workerAccountId) {
+      const { rows: [waRow] } = await pool.query(
+        `select wa.worker_account_id::text
+           from public.worker_accounts wa
+           join public.direct_entry_app_users u on u.app_user_id = wa.app_user_id
+          where u.auth_subject = $1::uuid`,
+        [account.authSubject],
+      );
+      if (waRow) {
+        workerAccountId = waRow.worker_account_id;
+      }
+    }
+    if (workerAccountId) {
       await pool.query(
         `insert into auth.sessions (id, user_id, created_at, not_after)
          select $1::uuid, $2::uuid, greatest(coalesce(wa.session_revoked_before, pg_catalog.clock_timestamp()), pg_catalog.clock_timestamp()), null
            from public.worker_accounts wa where wa.worker_account_id = $3::uuid`,
-        [sessionId, account.authSubject, account.workerAccountId],
+        [sessionId, account.authSubject, workerAccountId],
       );
     } else {
       await pool.query(
@@ -589,6 +622,69 @@ async function startSupabaseShim(pool, pgRpc) {
         }
         res.writeHead(204);
         res.end();
+        return;
+      }
+
+      if (pathname === "/auth/v1/admin/users" && method === "POST") {
+        const raw = await readStreamBody(req);
+        const body = raw.length ? JSON.parse(raw.toString("utf8")) : {};
+        const email = String(body.email ?? "").trim().toLowerCase();
+        if (!email) {
+          res.writeHead(400, { "content-type": "application/json" });
+          res.end(JSON.stringify({ code: "validation_failed", msg: "Email required" }));
+          return;
+        }
+        if (accountsByEmail.has(email)) {
+          res.writeHead(422, { "content-type": "application/json" });
+          res.end(JSON.stringify({ code: "email_exists", msg: "User already registered" }));
+          return;
+        }
+        const authSubject = randomUUID();
+        await pool.query("insert into auth.users (id, email) values ($1::uuid, $2)", [
+          authSubject,
+          email,
+        ]);
+        registerAccount({
+          email,
+          password: String(body.password ?? PASSWORD),
+          authSubject,
+          appMetadata:
+            body.app_metadata && typeof body.app_metadata === "object" ? body.app_metadata : {},
+        });
+        const createdUser = adminUsersById.get(authSubject);
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify(createdUser));
+        return;
+      }
+
+      if (pathname === "/auth/v1/admin/users" && method === "GET") {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ users: [...adminUsersById.values()], aud: "authenticated" }));
+        return;
+      }
+
+      if (pathname.startsWith("/auth/v1/admin/users/") && (method === "GET" || method === "PUT")) {
+        const userId = decodeURIComponent(pathname.slice("/auth/v1/admin/users/".length));
+        const existingUser = adminUsersById.get(userId);
+        if (!existingUser) {
+          res.writeHead(404, { "content-type": "application/json" });
+          res.end(JSON.stringify({ code: "user_not_found", msg: "User not found" }));
+          return;
+        }
+        if (method === "PUT") {
+          const raw = await readStreamBody(req);
+          const body = raw.length ? JSON.parse(raw.toString("utf8")) : {};
+          if (typeof body.password === "string") {
+            const acct = accountsByEmail.get(existingUser.email);
+            if (acct) acct.password = body.password;
+          }
+          if (body.app_metadata && typeof body.app_metadata === "object") {
+            existingUser.app_metadata = { ...existingUser.app_metadata, ...body.app_metadata };
+          }
+          existingUser.updated_at = new Date().toISOString();
+        }
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify(existingUser));
         return;
       }
 
@@ -934,7 +1030,9 @@ async function launchBrowser(tmpDir) {
     const networkRequests = [];
     const unsub = cdp.onEvent((msg) => {
       if (msg.sessionId !== sessionId) return;
-      if (msg.method === "Runtime.exceptionThrown") {
+      if (msg.method === "Page.javascriptDialogOpening" && msg.params?.type === "beforeunload") {
+        void send("Page.handleJavaScriptDialog", { accept: true }).catch(() => {});
+      } else if (msg.method === "Runtime.exceptionThrown") {
         const desc =
           msg.params?.exceptionDetails?.exception?.description ??
           msg.params?.exceptionDetails?.text ??
@@ -2279,7 +2377,7 @@ async function main() {
       return `worker=${workerCode}, inlineRevisions=${revRow.cnt}, viewerMasked=001******890`;
     }, { pageForFailureSnap: pmAPage });
 
-    await recordCase("AT-03", "Privileged CCCD edit keeps NLD-, rejects 409 dup, enforces cccd_locked, shows in Admin history", async () => {
+    await recordCase("AT-03", "Unified edit (PATCH personal info + Đổi số CCCD privileged-edit) keeps NLD-, rejects 409 dup, enforces cccd_locked, shows in Admin history", async () => {
       // Open Workers directory as Ops_Admin focusing epAt03
       await adminPage.goto(
         `${nextServer.baseUrl}/direct-entry/workers?scope=all&project_id=${PRJ_A}&entry_id=${epAt03.entry_id}`,
@@ -2289,8 +2387,41 @@ async function main() {
       await adminPage.waitForSelector('[data-testid="worker-detail-dialog"]');
       desktopLayouts.push(await adminPage.measureOverflow("desktop:WorkerDetailDialog"));
 
-      await adminPage.click('[data-testid="worker-detail-privileged-edit-btn"]');
-      await adminPage.waitForSelector('[data-testid="worker-detail-privileged-edit-form"]');
+      // Assert unified single button ("Sửa thông tin NLĐ") and legacy 2-button split is absent
+      const editBtnCheck = await adminPage.evaluate(() => ({
+        unified: document.querySelectorAll('[data-testid="worker-detail-edit-btn"]').length,
+        legacyIntake: document.querySelectorAll('[data-testid="worker-detail-intake-edit-btn"]').length,
+        legacyPriv: document.querySelectorAll('[data-testid="worker-detail-privileged-edit-btn"]').length,
+      }));
+      assert.equal(editBtnCheck.unified, 1, "Must render unified worker-detail-edit-btn");
+      assert.equal(editBtnCheck.legacyIntake, 0, "worker-detail-intake-edit-btn must NOT render");
+      assert.equal(editBtnCheck.legacyPriv, 0, "worker-detail-privileged-edit-btn must NOT render");
+
+      await adminPage.click('[data-testid="worker-detail-edit-btn"]');
+      await adminPage.waitForSelector('[data-testid="worker-detail-edit-form"]');
+
+      // Personal-info edit via PATCH (reason hidden, CCCD read-only until Đổi số CCCD is clicked)
+      const initialFormCheck = await adminPage.evaluate(() => ({
+        reasonVisible: document.querySelectorAll('[data-testid="root-edit-reason"]').length,
+        changeCccdBtn: document.querySelectorAll('[data-testid="root-edit-change-cccd-btn"]').length,
+        readOnlyCccd:
+          document.querySelector('[data-testid="root-edit-national-id-readonly"]')?.textContent?.trim() ?? "",
+      }));
+      assert.equal(initialFormCheck.reasonVisible, 0, "Reason field must stay hidden for personal-info edit");
+      assert.equal(initialFormCheck.changeCccdBtn, 1, "Authorized admin must see Đổi số CCCD");
+      assert.equal(initialFormCheck.readOnlyCccd, AT03_OLD_CCCD);
+
+      await adminPage.fill('[data-testid="root-edit-phone"]', "0904222555");
+      await adminPage.click('[data-testid="root-edit-submit"]');
+      await adminPage.waitForSelector('[data-testid="worker-detail-edit-notice"]');
+      await adminPage.waitForText("0904222555", '[data-testid="worker-detail-dialog"]');
+
+      // Re-open unified edit -> click Đổi số CCCD -> reveals editable CCCD + mandatory reason
+      await adminPage.click('[data-testid="worker-detail-edit-btn"]');
+      await adminPage.waitForSelector('[data-testid="worker-detail-edit-form"]');
+      await adminPage.click('[data-testid="root-edit-change-cccd-btn"]');
+      await adminPage.waitForSelector('[data-testid="root-edit-national-id"]');
+      await adminPage.waitForSelector('[data-testid="root-edit-reason"]');
 
       // 1) Duplicate CCCD rejected with 409 error
       await adminPage.fill('[data-testid="root-edit-national-id"]', LEAD_ZERO_CCCD);
@@ -2352,6 +2483,7 @@ async function main() {
         histText.includes("CCCD:") && histText.includes(AT03_OLD_CCCD) && histText.includes(AT03_NEW_CCCD),
         `Admin NLD history must show CCCD before->after; got: ${histText}`,
       );
+      assert.ok(histText.includes("0904222555"), "Admin NLD history must also record PATCH personal-info edit");
       assert.ok(!histText.includes("Thông tin khác"), "Must not leak raw 'Thông tin khác' for CCCD");
       desktopLayouts.push(await adminPage.measureOverflow("desktop:/admin/worker-edit-history"));
       await snap(adminPage, "03-desktop-admin-nld-edit-history.png");
@@ -3693,6 +3825,7 @@ async function main() {
         issuedPlace = "Cục CS QLHC",
         status = "ON",
         leaveDate = null,
+        createdAt = null,
       }) {
         const candId = nextUuid();
         const subId = nextUuid();
@@ -3703,20 +3836,20 @@ async function main() {
           await tx.query("begin");
           await tx.query("insert into public.direct_entry_candidates (candidate_id) values ($1::uuid)", [candId]);
           await tx.query(
-            "insert into public.direct_entry_submissions (submission_id, created_by_user_id, state, submitted_at) values ($1::uuid, $2::uuid, 'SUBMITTED', now())",
-            [subId, OPS_ADMIN.app],
+            "insert into public.direct_entry_submissions (submission_id, created_by_user_id, state, submitted_at) values ($1::uuid, $2::uuid, 'SUBMITTED', coalesce($3::timestamptz, now()))",
+            [subId, OPS_ADMIN.app, createdAt],
           );
           await tx.query(
             `insert into public.direct_entries (
                entry_id, submission_id, candidate_id, created_by_user_id,
                project_id, first_work_date, employee_code, worker_details,
                recruiter_id, team_id, provider_type, labor_type, version,
-               intake_confirmation_status, intake_confirmed_at
+               intake_confirmation_status, intake_confirmed_at, created_at, updated_at
              ) values (
                $1::uuid, $2::uuid, $3::uuid, $4::uuid,
                $5, $6::date, $7, $8::jsonb,
                $9::uuid, $10::uuid, 'hrp', 'TEMPORARY', 1,
-               'CONFIRMED', now()
+               'CONFIRMED', coalesce($11::timestamptz, now()), coalesce($11::timestamptz, now()), coalesce($11::timestamptz, now())
              )`,
             [
               entryId,
@@ -3738,6 +3871,7 @@ async function main() {
               }),
               REC_PM_A,
               TEAM_MAIN,
+              createdAt,
             ],
           );
           await tx.query(
@@ -3813,8 +3947,11 @@ async function main() {
         firstWorkDate: "2026-09-07",
         employeeCode: "hrp-2025-990001",
         displayName: "Trần Thị Hợp Nhất Cũ",
+        dob: null,
+        issuedPlace: null,
         phone: "0905559001",
         status: "ON",
+        createdAt: "2026-09-07T02:00:00Z",
       });
       const legEp2 = await seedLegacyUnlinkedEntry({
         cccd: MERGE_CCCD,
@@ -3822,9 +3959,12 @@ async function main() {
         firstWorkDate: "2026-07-09",
         employeeCode: "hrp-2025-990002",
         displayName: "Trần Thị Hợp Nhất Cũ B",
+        dob: "1994-09-07",
+        issuedPlace: "Cục CS QLHC Mới",
         phone: "0905559002",
         status: "OFF",
         leaveDate: "2026-09-07",
+        createdAt: "2026-07-09T02:00:00Z",
       });
       const { rows: [mergeHoldRow] } = await pool.query(
         `insert into public.worker_identity_review_holds (
@@ -3869,10 +4009,25 @@ async function main() {
       assert.equal(panelText.includes("đang ON"), false, "Review holds panel must have ZERO raw 'đang ON'");
       assert.equal(panelText.includes("(ON)"), false, "Review holds panel must have ZERO raw '(ON)'");
 
-      // Step A (Partial reconcile): open merge dialog -> uncheck episode 2 -> copy episode 1 info -> submit
+      // Step A (Partial reconcile): open merge dialog -> verify per-field proposals from distinct episodes -> uncheck episode 2 -> submit
       // Must keep hold OPEN (total stays 55), show remaining count + existing canonical badge, and create 0 account links while OPEN
       await adminPage.click(`[data-testid="worker-review-hold-resolve-btn-${mergeHoldId}"]`);
       await adminPage.waitForSelector('[data-testid="worker-review-hold-legacy-merge-section"]');
+      const perFieldCheck = await adminPage.evaluate(() => ({
+        displayName: document.querySelector('[data-testid="worker-review-hold-merge-display-name"]')?.value ?? "",
+        phone: document.querySelector('[data-testid="worker-review-hold-merge-phone"]')?.value ?? "",
+        issuedPlace: document.querySelector('[data-testid="worker-review-hold-merge-issued-place"]')?.value ?? "",
+        dob: document.querySelector('input[aria-label="Ngày sinh"]')?.value ?? "",
+        nameHint: document.querySelector('[data-testid="worker-review-hold-merge-source-display_name"]')?.textContent ?? "",
+        issuedPlaceHint: document.querySelector('[data-testid="worker-review-hold-merge-source-national_id_issued_place"]')?.textContent ?? "",
+      }));
+      assert.equal(perFieldCheck.displayName, "Trần Thị Hợp Nhất Cũ");
+      assert.equal(perFieldCheck.phone, "0905559001");
+      assert.equal(perFieldCheck.issuedPlace, "Cục CS QLHC Mới");
+      assert.equal(perFieldCheck.dob, "07/09/1994");
+      assert.ok(perFieldCheck.nameHint.includes("hrp-2025-990001"), `Expected name hint from ep1, got: ${perFieldCheck.nameHint}`);
+      assert.ok(perFieldCheck.issuedPlaceHint.includes("hrp-2025-990002"), `Expected issuedPlace hint from ep2, got: ${perFieldCheck.issuedPlaceHint}`);
+
       await adminPage.click(`[data-testid="worker-review-hold-merge-entry-${legEp2.entryId}"]`);
       await adminPage.click(`[data-testid="worker-review-hold-copy-entry-${legEp1.entryId}"]`);
       await adminPage.fill('[data-testid="worker-review-hold-note"]', "Xác minh đợt 1 trước, giữ lại đợt 2 kiểm tra thêm");
@@ -5671,6 +5826,92 @@ async function main() {
       assert.equal(step2SubmittedRow.submission_state, "SUBMITTED");
 
       return "Step 1 alignment + Enter + Button + auto-lookup + stale clear + QR file & live camera OK; Step 2 HRP/Vendor + A->B+X proxy save draft -> reopen -> SUBMITTED OK";
+    }, { pageForFailureSnap: adminPage });
+
+    await recordCase("R3-ROOT-ACCOUNT-AND-EDIT-GATES", "R3: unauthorized actor hides Đổi số CCCD; 0-episode root provision + Worker Portal empty history; multi-episode shared state", async () => {
+      // Seed a multi-project worker (PRJ_A + PRJ_B) so PM_A has can_intake_edit=true on PRJ_A
+      // while lacking cross-project privileged CCCD authority (can_privileged_edit_cccd=false).
+      const MULTI_CCCD = "001666777888";
+      const wMulti = await seedWorkerProfile({
+        actor: OPS_ADMIN,
+        cccd: MULTI_CCCD,
+        displayName: "Phạm Hai Đợt Cùng Hồ Sơ",
+        phone: "0906667888",
+      });
+      const epMultiA = await seedAttachProject({
+        actor: PM_A,
+        workerId: wMulti.workerId,
+        projectId: PRJ_A,
+        firstWorkDate: TWO_DAYS_AGO_VN,
+        recruiterId: REC_PM_A,
+      });
+      await seedAttachProject({
+        actor: OPS_ADMIN,
+        workerId: wMulti.workerId,
+        projectId: PRJ_B,
+        firstWorkDate: YESTERDAY_VN,
+        recruiterId: REC_PM_B,
+      });
+
+      // 1) Unauthorized actor (PM_A on multi-project worker) does NOT see "Đổi số CCCD" in unified edit form
+      await pmAPage.goto(
+        `${nextServer.baseUrl}/direct-entry/workers?scope=recruited&project_id=${PRJ_A}&entry_id=${epMultiA.entry_id}`,
+      );
+      await pmAPage.waitForText(wMulti.workerCode);
+      await pmAPage.clickButtonByText("Xem chi tiết");
+      await pmAPage.waitForSelector('[data-testid="worker-detail-dialog"]');
+      await pmAPage.click('[data-testid="worker-detail-edit-btn"]');
+      await pmAPage.waitForSelector('[data-testid="worker-detail-edit-form"]');
+      const pmCccdBtnCount = await pmAPage.evaluate(
+        () => document.querySelectorAll('[data-testid="root-edit-change-cccd-btn"]').length,
+      );
+      assert.equal(pmCccdBtnCount, 0, "PM without can_privileged_edit_cccd must NOT see Đổi số CCCD");
+      await pmAPage.pressEscape();
+
+      // 2) 0-episode verified profile in Tab "Hồ sơ gốc" provisions account -> logs into Worker Portal seeing clean empty history
+      const ZERO_R3_CCCD = "001888999001";
+      const wZeroR3 = await seedWorkerProfile({
+        actor: OPS_ADMIN,
+        cccd: ZERO_R3_CCCD,
+        displayName: "Nguyễn Văn Không Đợt R3",
+        phone: "0908889001",
+      });
+      await adminPage.goto(`${nextServer.baseUrl}/direct-entry/workers?tab=profiles`);
+      await adminPage.waitForSelector('[data-testid="root-profile-search-panel"]');
+      await adminPage.fill('[data-testid="root-profile-search-input"]', wZeroR3.workerCode);
+      await adminPage.click('[data-testid="root-profile-search-submit"]');
+      await adminPage.waitForSelector(`[data-testid="root-profile-provision-${wZeroR3.workerCode}"]`);
+      await adminPage.click(`[data-testid="root-profile-provision-${wZeroR3.workerCode}"]`);
+      await adminPage.waitForSelector(`[data-testid="root-profile-account-exists-${wZeroR3.workerCode}"]`);
+
+      const zeroPortalPage = await browser.newPage({ width: 1280, height: 800 });
+      try {
+        await zeroPortalPage.goto(`${nextServer.workerBaseUrl}/login`);
+        await zeroPortalPage.loginViaUi(ZERO_R3_CCCD, "hrp12345", "/worker");
+        await zeroPortalPage.goto(`${nextServer.workerBaseUrl}/worker/history`);
+        await zeroPortalPage.waitForText("Chưa có đợt làm việc đã xác minh");
+      } finally {
+        await zeroPortalPage.close();
+      }
+
+      // 3) Multi-episode rows for same worker share root-profile account state in "Danh sách NLĐ"
+      await adminPage.goto(
+        `${nextServer.baseUrl}/direct-entry/workers?scope=all&worker_id=${encodeURIComponent(wMulti.workerId)}`,
+      );
+      await adminPage.waitFor(
+        () => document.querySelectorAll('[data-account-action="provision"]').length === 2,
+        undefined,
+        { label: "Both episodes of wMulti show provision button before provisioning" },
+      );
+      await adminPage.click('[data-account-action="provision"]');
+      await adminPage.waitFor(
+        () =>
+          document.querySelectorAll('[data-account-action="provision"]').length === 0 &&
+          document.querySelectorAll('[data-account-action="reset-password"]').length === 2,
+        undefined,
+        { label: "Provisioning one row updates all rows sharing worker_id immediately" },
+      );
+      return `PM hides Đổi số CCCD; 0-ep ${wZeroR3.workerCode} provisioned + /worker/history empty; multi-episode ${wMulti.workerCode} synced`;
     }, { pageForFailureSnap: adminPage });
 
     // =========================================================================
