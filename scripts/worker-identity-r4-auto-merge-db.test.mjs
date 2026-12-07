@@ -633,11 +633,11 @@ describe("UAT Hotfix Round 4 — Auto-Merge Legacy Holds & Account Conflict Guar
     assert.equal(profilesAfter[0].cnt, 1);
   });
 
-  it("2. Scans beyond page 1 (>50 holds) & USE_EXISTING preserves INTAKE_UPDATE/PRIVILEGED_EDIT fields while filling empty unprotected fields with accurate provenance", async () => {
+  it("2. Scans beyond page 1 (>50 holds) & USE_EXISTING preserves INTAKE_UPDATE/PRIVILEGED_EDIT fields and selects the newest valid value for other fields with accurate provenance", async () => {
     await clearOpenReviewHolds();
 
     // Case A: USE_EXISTING profile where `address` was cleared by INTAKE_UPDATE, `phone` was never edited (empty),
-    // `gender` was already filled, and `epExisting` is already linked while `epNew` is unlinked on the hold.
+    // The newer episode supplies a corrected gender while the direct clear stays protected.
     const cccdUse = "009096000010";
     const wpExisting = await seedProfile({
       status: "LEGACY_UNVERIFIED",
@@ -669,7 +669,7 @@ describe("UAT Hotfix Round 4 — Auto-Merge Legacy Holds & Account Conflict Guar
       cccd: cccdUse,
       displayName: "TRẦN VĂN BÌNH",
       dob: null,
-      gender: "FEMALE", // existing wpExisting.gender = MALE must be preserved
+      gender: "FEMALE", // newer valid value replaces the unprotected profile value
       phone: "0912000002", // newer valid phone -> fills empty unprotected wpExisting.phone
       address: "Should Not Overwrite Direct Clear",
       issuedAt: null,
@@ -729,7 +729,7 @@ describe("UAT Hotfix Round 4 — Auto-Merge Legacy Holds & Account Conflict Guar
       [wpExisting.worker_id],
     );
     assert.equal(wpAfter.identity_status, "VERIFIED");
-    assert.equal(wpAfter.gender, "MALE", "Existing non-null gender preserved");
+    assert.equal(wpAfter.gender, "FEMALE", "Latest valid gender replaces the existing value");
     assert.equal(wpAfter.phone, "0912000002", "Empty unprotected phone filled from newer unlinked episode");
     assert.equal(wpAfter.issued_at_str, "2021-01-10", "Empty unprotected issued_at filled from existing episode");
     assert.equal(wpAfter.address, null, "INTAKE_UPDATE cleared address must stay null");
@@ -744,7 +744,8 @@ describe("UAT Hotfix Round 4 — Auto-Merge Legacy Holds & Account Conflict Guar
     assert.equal(revMerge.field_provenance.phone.source_entry_id, epNew.entryId);
     assert.equal(revMerge.field_provenance.national_id_issued_at.source_kind, "EPISODE_SELECTION");
     assert.equal(revMerge.field_provenance.national_id_issued_at.source_entry_id, epExisting.entryId);
-    assert.equal(revMerge.field_provenance.gender.source_kind, "EXISTING_PROFILE");
+    assert.equal(revMerge.field_provenance.gender.source_kind, "EPISODE_SELECTION");
+    assert.equal(revMerge.field_provenance.gender.source_entry_id, epNew.entryId);
     assert.equal(revMerge.field_provenance.address.source_kind, "EMPTY");
 
     // Also check manual reconcile USE_EXISTING captures EPISODE_SELECTION for existing linked episode
@@ -788,22 +789,34 @@ describe("UAT Hotfix Round 4 — Auto-Merge Legacy Holds & Account Conflict Guar
     assert.ok(holdUse);
   });
 
-  it("3. Leaves conflicting clusters (NAME_CONFLICT, DOB_CONFLICT, INSUFFICIENT_DOB_EVIDENCE) & transfer holds untouched/OPEN", async () => {
+  it("3. Merges different names and birth dates by CCCD, leaves missing DOB null and preserves transfer holds", async () => {
     await clearOpenReviewHolds();
 
-    // NAME_CONFLICT
+    // A newer name wins even when the newer episode has no DOB.
     const cccdName = "009096000021";
-    const eName1 = await seedEntry({ cccd: cccdName, displayName: "Nguyễn Văn X", dob: "1990-01-01", projectId: PRJ_A });
-    const eName2 = await seedEntry({ cccd: cccdName, displayName: "Trần Thị Y", dob: "1990-01-01", projectId: PRJ_B });
+    const eName1 = await seedEntry({
+      cccd: cccdName, displayName: "Nguyễn Văn X", dob: "1990-01-01", projectId: PRJ_A,
+      createdAt: "2026-09-01T10:00:00Z",
+    });
+    const eName2 = await seedEntry({
+      cccd: cccdName, displayName: "Trần Thị Y", dob: null, projectId: PRJ_B,
+      createdAt: "2026-10-01T10:00:00Z",
+    });
     const hName = await seedLegacyHold({ holdReason: "LEGACY_IDENTITY_CONFLICT", cccd: cccdName, sourceEntryIds: [eName1.entryId, eName2.entryId] });
 
-    // DOB_CONFLICT
+    // The last valid supplied DOB wins, including a year-first slash date.
     const cccdDob = "009096000022";
-    const eDob1 = await seedEntry({ cccd: cccdDob, displayName: "Lê Văn Z", dob: "1990-01-01", projectId: PRJ_A });
-    const eDob2 = await seedEntry({ cccd: cccdDob, displayName: "Lê Văn Z", dob: "1991-02-02", projectId: PRJ_B });
+    const eDob1 = await seedEntry({
+      cccd: cccdDob, displayName: "Lê Văn Z", dob: "01/01/1990", projectId: PRJ_A,
+      createdAt: "2026-09-01T10:00:00Z",
+    });
+    const eDob2 = await seedEntry({
+      cccd: cccdDob, displayName: "Lê Văn Z", dob: "1991/02/02", projectId: PRJ_B,
+      createdAt: "2026-10-01T10:00:00Z",
+    });
     const hDob = await seedLegacyHold({ holdReason: "LEGACY_IDENTITY_CONFLICT", cccd: cccdDob, sourceEntryIds: [eDob1.entryId, eDob2.entryId] });
 
-    // INSUFFICIENT_DOB_EVIDENCE
+    // No source supplies a birth date.
     const cccdNoDob = "009096000023";
     const eNoDob = await seedEntry({ cccd: cccdNoDob, displayName: "Hoàng Văn K", dob: null, projectId: PRJ_A });
     const hNoDob = await seedLegacyHold({ holdReason: "LEGACY_MISSING_DOB", cccd: cccdNoDob, sourceEntryIds: [eNoDob.entryId] });
@@ -824,31 +837,32 @@ describe("UAT Hotfix Round 4 — Auto-Merge Legacy Holds & Account Conflict Guar
     const preview = await serviceRpc("worker_identity_auto_merge_legacy_holds", [OWNER.app, true, null], ["uuid", "boolean", "text"]);
     assert.equal(preview.total_open_legacy_holds, 3);
     assert.equal(preview.transfer_holds_untouched_count, 1);
-    assert.equal(preview.eligible_count, 0);
-    assert.equal(preview.needs_manual_count, 3);
-    assert.equal(preview.skipped_count, 3);
+    assert.equal(preview.eligible_count, 3);
+    assert.equal(preview.needs_manual_count, 0);
+    assert.equal(preview.skipped_count, 0);
 
     const execRes = await serviceRpc("worker_identity_auto_merge_legacy_holds", [OWNER.app, false, null], ["uuid", "boolean", "text"]);
-    assert.equal(execRes.merged_count, 0);
-    assert.equal(execRes.needs_manual_count, 3);
+    assert.equal(execRes.merged_count, 3);
+    assert.equal(execRes.attached_entries_count, 5);
+    assert.equal(execRes.needs_manual_count, 0);
     assert.equal(execRes.transfer_holds_untouched_count, 1);
-    assert.equal(execRes.remaining_open_holds_count, 4);
-    assert.deepEqual(execRes.remaining_by_reason, {
-      LEGACY_IDENTITY_CONFLICT: 2,
-      LEGACY_MISSING_DOB: 1,
-      AMBIGUOUS_MULTI_SOURCE_TRANSFER: 1,
-    });
+    assert.equal(execRes.remaining_open_holds_count, 1);
+    assert.deepEqual(execRes.remaining_by_reason, { AMBIGUOUS_MULTI_SOURCE_TRANSFER: 1 });
 
-    const skipMap = new Map(execRes.skipped_items.map((s) => [s.hold_id, s.reason]));
-    assert.equal(skipMap.get(hName), "NAME_CONFLICT");
-    assert.equal(skipMap.get(hDob), "DOB_CONFLICT");
-    assert.equal(skipMap.get(hNoDob), "INSUFFICIENT_DOB_EVIDENCE");
-
-    const { rows: stillOpen } = await setup.query(
-      `select hold_id from public.worker_identity_review_holds where hold_id = any($1::uuid[]) and hold_status = 'OPEN'`,
+    const { rows } = await setup.query(
+      `select h.hold_id, h.hold_status, p.display_name, to_char(p.date_of_birth, 'YYYY-MM-DD') as dob
+         from public.worker_identity_review_holds h
+         left join public.worker_profiles p on p.worker_id=h.resolved_worker_id
+        where h.hold_id=any($1::uuid[])`,
       [[hName, hDob, hNoDob, hTransfer]],
     );
-    assert.equal(stillOpen.length, 4);
+    const byHold = new Map(rows.map(row => [row.hold_id, row]));
+    assert.equal(byHold.get(hName).display_name, "Trần Thị Y");
+    assert.equal(byHold.get(hName).dob, "1990-01-01", "A newer blank DOB does not erase a valid DOB");
+    assert.equal(byHold.get(hDob).dob, "1991-02-02");
+    assert.equal(byHold.get(hNoDob).dob, null);
+    assert.equal(byHold.get(hTransfer).hold_status, "OPEN");
+
   });
 
   it("4. Enforces verified account link conflict guard in manual reconcile, auto-link, and batch auto-merge while valid clusters in same batch still merge", async () => {
@@ -951,6 +965,52 @@ describe("UAT Hotfix Round 4 — Auto-Merge Legacy Holds & Account Conflict Guar
       [epAutoConflict.entryId],
     );
     assert.equal(autoRes.linked, false);
+  });
+
+
+  it("Keeps the hold open when rebinding would hide an already verified episode outside the hold", async () => {
+    await clearOpenReviewHolds();
+    const cccd = "009096000085";
+    const held = await seedEntry({ cccd, displayName: "Hồ Sơ Thử", projectId: PRJ_A });
+    const verified = await seedEntry({ cccd, displayName: "Hồ Sơ Thử", projectId: PRJ_B });
+    const holdId = await seedLegacyHold({ cccd, sourceEntryIds: [held.entryId] });
+    const account = await seedWorkerAccount({
+      cccd,
+      verifiedEntryIds: [verified.entryId],
+      mappingReviewReason: "IDENTITY_REVIEW_HOLD_OPEN",
+    });
+    const { rows: [user] } = await setup.query(
+      "select auth_subject from public.direct_entry_app_users where app_user_id=$1",
+      [account.appUserId],
+    );
+    const portalArgs = [user.auth_subject, account.appUserId, 1, 25];
+    const portalCasts = ["uuid", "uuid", "integer", "integer"];
+    const before = await serviceRpc("worker_portal_list_episodes", portalArgs, portalCasts);
+    assert.deepEqual(before.episodes.map(episode => episode.entry_id), [verified.entryId]);
+
+    for (const dryRun of [true, false]) {
+      const result = await serviceRpc(
+        "worker_identity_auto_merge_legacy_holds",
+        [OWNER.app, dryRun, null],
+        ["uuid", "boolean", "text"],
+      );
+      const skipped = result.skipped_items.find(item => item.hold_id === holdId);
+      assert.equal(skipped?.reason, "ACCOUNT_LINK_CONFLICT");
+      assert.equal(skipped?.acct_reason, "ACCOUNT_HAS_UNLINKED_VERIFIED_HISTORY");
+      assert.equal(result.merged_count, 0);
+    }
+
+    const after = await serviceRpc("worker_portal_list_episodes", portalArgs, portalCasts);
+    assert.deepEqual(after.episodes.map(episode => episode.entry_id), [verified.entryId]);
+    const { rows: [state] } = await setup.query(
+      `select h.hold_status, wa.worker_id, mr.review_status
+         from public.worker_identity_review_holds h
+         join public.worker_accounts wa on wa.worker_account_id=$2
+         join public.worker_account_mapping_reviews mr using(worker_account_id)
+        where h.hold_id=$1`,
+      [holdId, account.workerAccountId],
+    );
+    assert.deepEqual(state, { hold_status: "OPEN", worker_id: null, review_status: "OPEN" });
   });
 
   it("5. Converges cleanly under two concurrent Promise.all auto-merge calls with 0 errors and 1 profile per CCCD", async () => {

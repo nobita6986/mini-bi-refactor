@@ -230,6 +230,8 @@ function formatHoldReasonLabel(reason: string): string {
 const AUTO_MERGE_ACCOUNT_REASON_LABELS: Readonly<Record<string, string>> = Object.freeze({
   ACCOUNT_HAS_OTHER_PROFILE_VERIFIED_LINK:
     "Xung đột tài khoản Cổng NLĐ (đã có đợt xác minh thuộc hồ sơ NLĐ khác)",
+  ACCOUNT_HAS_UNLINKED_VERIFIED_HISTORY:
+    "Tài khoản Cổng NLĐ còn đợt đã xác minh chưa gắn vào hồ sơ này",
   ACCOUNT_OWNED_BY_OTHER_PROFILE:
     "Xung đột tài khoản Cổng NLĐ (tài khoản đã gắn hồ sơ NLĐ khác)",
   ACCOUNT_CCCD_MISMATCH: "Xung đột tài khoản Cổng NLĐ (CCCD không khớp)",
@@ -239,11 +241,8 @@ const AUTO_MERGE_ACCOUNT_REASON_LABELS: Readonly<Record<string, string>> = Objec
 });
 
 const AUTO_MERGE_SKIP_REASON_LABELS: Readonly<Record<string, string>> = Object.freeze({
-  NAME_CONFLICT: "Khác họ tên giữa các đợt / hồ sơ",
-  DOB_CONFLICT: "Khác ngày sinh giữa các đợt / hồ sơ",
-  INSUFFICIENT_DOB_EVIDENCE: "Thiếu ngày sinh đã xác minh",
   MULTIPLE_EXISTING_PROFILES: "Có nhiều hơn 1 hồ sơ gốc trùng khớp",
-  MISSING_DISPLAY_NAME: "Thiếu họ tên đã xác minh",
+  MISSING_DISPLAY_NAME: "Thiếu họ tên để tạo hồ sơ NLĐ",
   ALIAS_CONFLICT: "Mã đợt trùng với hồ sơ NLĐ khác",
   ENTRY_CCCD_MISMATCH: "CCCD trên đợt làm việc không khớp phiếu",
   NO_UNLINKED_ENTRIES: "Không còn đợt làm việc chưa gắn hồ sơ",
@@ -2812,8 +2811,9 @@ export function WorkerReviewHoldsPanel({
                     Hợp nhất tự động hồ sơ cũ
                   </Dialog.Title>
                   <Dialog.Description className="mt-1 text-xs text-muted">
-                    Quét toàn bộ hàng đợi hồ sơ cũ đang mở (không phụ thuộc trang hiện tại) và chỉ
-                    tự động gắn những cụm khớp 100% họ tên, ngày sinh, CCCD và tài khoản NLĐ.
+                    Quét toàn bộ hàng đợi để hợp nhất các đợt cùng CCCD hợp lệ. Mỗi trường lấy giá trị hợp lệ
+                    từ lần nhập gần nhất. Hồ sơ thiếu ngày sinh để trống. Các trường đã chỉnh trực tiếp trên
+                    hồ sơ được giữ nguyên.
                   </Dialog.Description>
                 </div>
                 <button

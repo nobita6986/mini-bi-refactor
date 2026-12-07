@@ -6499,7 +6499,7 @@ async function main() {
         [R4_ELIG_2_CCCD, eElig2],
       );
 
-      // 3) Name/DOB conflict cluster (NAME_CONFLICT)
+      // 3) Same-CCCD cluster with different names must merge using the latest name
       const R4_NAME_CONF_CCCD = "001950000003";
       const eName1 = await seedR4LegacyEntry({
         cccd: R4_NAME_CONF_CCCD,
@@ -6624,8 +6624,8 @@ async function main() {
       await adminPage.waitForSelector('[data-testid="worker-review-holds-auto-merge-dialog"]');
       await adminPage.waitForSelector('[data-testid="worker-review-holds-auto-merge-preview"]');
       const previewText = await adminPage.textContent('[data-testid="worker-review-holds-auto-merge-preview"]');
-      assert.ok(previewText.includes("2 cụm đủ điều kiện tự động hợp nhất"), `Expected 2 eligible in preview: ${previewText}`);
-      assert.ok(previewText.includes("Khác họ tên giữa các đợt / hồ sơ"), `Expected Vietnamese NAME_CONFLICT reason: ${previewText}`);
+      assert.ok(previewText.includes("3 cụm đủ điều kiện tự động hợp nhất"), `Expected 3 eligible in preview: ${previewText}`);
+      assert.doesNotMatch(previewText, /Khác họ tên giữa các đợt|Khác ngày sinh giữa các đợt|Thiếu ngày sinh đã xác minh/);
       assert.ok(
         previewText.includes("Xung đột tài khoản Cổng NLĐ (đã có đợt xác minh thuộc hồ sơ NLĐ khác)"),
         `Expected Vietnamese R3 account-link conflict reason: ${previewText}`,
@@ -6642,16 +6642,16 @@ async function main() {
       );
       await adminPage.waitForSelector('[data-testid="worker-review-holds-auto-merge-result"]');
       const resultText = await adminPage.textContent('[data-testid="worker-review-holds-auto-merge-result"]');
-      assert.ok(resultText.includes("Đã hợp nhất tự động 2 cụm hồ sơ cũ"), `Unexpected auto-merge result banner: ${resultText}`);
-      assert.ok(resultText.includes("tạo mới 2"), `Expected 2 created profiles in banner: ${resultText}`);
-      assert.ok(resultText.includes("gắn 3 đợt làm việc"), `Expected 3 attached entries in banner: ${resultText}`);
+      assert.ok(resultText.includes("Đã hợp nhất tự động 3 cụm hồ sơ cũ"), `Unexpected auto-merge result banner: ${resultText}`);
+      assert.ok(resultText.includes("tạo mới 3"), `Expected 3 created profiles in banner: ${resultText}`);
+      assert.ok(resultText.includes("gắn 5 đợt làm việc"), `Expected 5 attached entries in banner: ${resultText}`);
       assert.ok(resultText.includes("liên kết 1 tài khoản NLĐ"), `Expected 1 linked account in banner: ${resultText}`);
       await snap(adminPage, "33-desktop-auto-merge-result.png");
 
-      const expectedAfterCount = initialOpenCount - 2;
+      const expectedAfterCount = initialOpenCount - 3;
       await adminPage.waitForText(String(expectedAfterCount), '[data-testid="workers-page-tab-review-holds-badge"]');
 
-      // Verify PG18 state: both eligible clusters merged (including beyond page 1), conflicts + transfer remain OPEN
+      // Verify every eligible cluster merged, including the cluster with different names.
       const { rows: holdStates } = await pool.query(
         "select hold_id::text, hold_status from public.worker_identity_review_holds where hold_id = any($1::uuid[])",
         [[hElig1.hold_id, hElig2.hold_id, hNameConf.hold_id, hAccConf.hold_id, hTransferR4Id]],
@@ -6659,7 +6659,7 @@ async function main() {
       const stateById = new Map(holdStates.map((r) => [r.hold_id, r.hold_status]));
       assert.equal(stateById.get(hElig1.hold_id), "RESOLVED", "Beyond-page-1 eligible hold must be RESOLVED");
       assert.equal(stateById.get(hElig2.hold_id), "RESOLVED", "Page-1 eligible hold must be RESOLVED");
-      assert.equal(stateById.get(hNameConf.hold_id), "OPEN", "NAME_CONFLICT hold must remain OPEN");
+      assert.equal(stateById.get(hNameConf.hold_id), "RESOLVED", "Different names with the same CCCD must merge");
       assert.equal(stateById.get(hAccConf.hold_id), "OPEN", "R3 account-conflict hold must remain OPEN");
       assert.equal(stateById.get(hTransferR4Id), "OPEN", "Transfer hold must remain OPEN");
 
@@ -6730,7 +6730,7 @@ async function main() {
       );
       assert.equal(accEpAfter?.worker_id, null, "Account-conflict entry must stay unlinked after 409");
 
-      return `PM=403, full-queue auto-merge=2 (beyond-page1+page1, 3 eps, 1 VERIFIED link), badge=${initialOpenCount}->${expectedAfterCount}, idempotent=0, manual account-conflict=409(REVIEW_HOLD_ACCOUNT_CONFLICT)`;
+      return `PM=403, full-queue auto-merge=3 (including different names, 5 eps, 1 VERIFIED link), badge=${initialOpenCount}->${expectedAfterCount}, idempotent=0, manual account-conflict=409(REVIEW_HOLD_ACCOUNT_CONFLICT)`;
     }, { pageForFailureSnap: adminPage });
 
     // =========================================================================

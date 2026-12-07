@@ -408,9 +408,11 @@ test("pure pair validation enforces valid (resolution, confirm_target_entry) pai
     autoMergeSkipReasonUiLabel("ACCOUNT_LINK_CONFLICT", "ACCOUNT_HAS_OTHER_PROFILE_VERIFIED_LINK"),
     /tài khoản Cổng NLĐ/,
   );
-  assert.match(autoMergeSkipReasonUiLabel("NAME_CONFLICT"), /Khác họ tên/);
-  assert.match(autoMergeSkipReasonUiLabel("DOB_CONFLICT"), /Khác ngày sinh/);
-  assert.match(autoMergeSkipReasonUiLabel("INSUFFICIENT_DOB_EVIDENCE"), /Thiếu ngày sinh/);
+  assert.match(autoMergeSkipReasonUiLabel("MISSING_DISPLAY_NAME"), /Thiếu họ tên/);
+  assert.match(
+    autoMergeSkipReasonUiLabel("ACCOUNT_LINK_CONFLICT", "ACCOUNT_HAS_UNLINKED_VERIFIED_HISTORY"),
+    /còn đợt đã xác minh/,
+  );
   assert.match(autoMergeSkipReasonUiLabel("MULTIPLE_EXISTING_PROFILES"), /nhiều hơn 1 hồ sơ gốc/);
   assert.equal(autoMergeSkipReasonUiLabel("ALIAS_CONFLICT"), "Mã đợt trùng với hồ sơ NLĐ khác");
   assert.match(reviewHoldResolveErrorMessage(409, "REVIEW_HOLD_ALREADY_RESOLVED"), /đã được xử lý/);
@@ -1828,7 +1830,7 @@ test("WorkerReviewHoldsPanel Auto-Merge dialog: preview across queue, error retr
         hold_reason: "LEGACY_MISSING_DOB",
         cccd_masked: "001******222",
         cccd_ref: "CCCD#bbbbbbbb",
-        reason: "INSUFFICIENT_DOB_EVIDENCE",
+        reason: "MISSING_DISPLAY_NAME",
         acct_reason: null,
       },
     ],
@@ -1937,7 +1939,7 @@ test("WorkerReviewHoldsPanel Auto-Merge dialog: preview across queue, error retr
   assert.match(previewText, /1 cụm đủ điều kiện tự động hợp nhất/);
   assert.match(previewText, /2 cụm còn cần xác minh thủ công/);
   assert.match(previewText, /Xung đột tài khoản Cổng NLĐ/);
-  assert.match(previewText, /Thiếu ngày sinh đã xác minh/);
+  assert.match(previewText, /Thiếu họ tên để tạo hồ sơ NLĐ/);
   assert.match(previewText, /1 phiếu chuyển dự án vẫn giữ nguyên luồng xác nhận/);
 
   const confirmBtn = collectNodes(handle.tree).find(

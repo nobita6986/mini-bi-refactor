@@ -1381,7 +1381,7 @@ test("previewWorkerReviewHoldsAutoMerge & executeWorkerReviewHoldsAutoMerge enfo
         hold_reason: "LEGACY_MISSING_DOB",
         cccd_masked: "001******789",
         cccd_ref: "CCCD#11223344",
-        reason: "INSUFFICIENT_DOB_EVIDENCE",
+        reason: "MISSING_DISPLAY_NAME",
         acct_reason: null,
       },
     ],
