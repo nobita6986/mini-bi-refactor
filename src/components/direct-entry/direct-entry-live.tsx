@@ -3,7 +3,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { AlertDialog, Dialog } from "radix-ui";
 
-import { RecruiterTypeahead, type PickerOption } from "@/components/direct-entry/typeahead-picker-smoke";
 import { DirectEntryPaymentEditor } from "@/components/direct-entry/direct-entry-payment-editor";
 import { DirectEntryDocumentEditor } from "@/components/direct-entry/direct-entry-document-editor";
 import { DirectEntryMultiEntryForm } from "@/components/direct-entry/direct-entry-multi-entry-form";
@@ -44,7 +43,10 @@ import {
   EMPTY_INTENT_KEY,
   isRowEditable,
   mergeReloadedDrafts,
+  MISSING_CCCD_SUBMIT_MESSAGE,
+  officialSubmitCccdBlockReason,
   resolveIntentKey,
+  rowHasValidOfficialCccd,
   shortRef,
   actionsForSubmission,
   transitionErrorMessage,
@@ -148,6 +150,9 @@ import {
   hasInitialWorkerUploads,
   type InitialWorkerUploadFiles,
 } from "@/lib/direct-entry/worker-initial-upload-queue";
+import { WorkerIntakeTwoStep } from "./worker-intake-two-step";
+import { WorkerProfileExcelImportDialog } from "./worker-profile-excel-import-dialog";
+import intakeStyles from "./worker-intake-two-step.module.css";
 import styles from "./direct-entry-shell.module.css";
 
 /** Message tu choi paste, da duoc viet san; khong chua gia tri nguoi dung. */
@@ -165,6 +170,8 @@ const PASTE_REJECTION_MESSAGES: Record<SpreadsheetPasteRejection, string> = {
 const SUBMISSION_PAGE_SIZE = 50;
 const SUBMISSION_LIST_KEYS = ["items", "page_size", "has_more", "next_cursor"] as const;
 const SUBMISSION_TRANSITION_KEYS = ["submission_id", "state", "version"] as const;
+const RELOAD_SYNC_FAILURE_MESSAGE =
+  "Đã cập nhật bản nháp, nhưng không tải lại được danh sách. Hãy làm mới trang để đồng bộ.";
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -278,17 +285,6 @@ function createPayload(row: LiveDraftRow) {
   };
 }
 
-function optionsFor(catalog: DraftCatalog | undefined): PickerOption[] {
-  return catalog?.recruiters.map((recruiter) => ({
-    id: recruiter.recruiter_id,
-    // P3-W07A: server-side `label` is the canonical UI string.
-    label: recruiter.label,
-    groupLabel: `${recruiter.provider_type.toUpperCase()} · ${recruiter.team_display_name ?? "—"}`,
-    provider: recruiter.provider_type.toUpperCase(),
-    team: recruiter.team_display_name ?? "—",
-  })) ?? [];
-}
-
 function displayProject(row: LiveDraftRow, catalog: DraftCatalog | undefined): string {
   return findCatalogOptionByStoredValue(spreadsheetProjectOptions(catalog), row.projectId)?.label ??
     row.projectDisplayName;
@@ -323,7 +319,19 @@ function Field({
   return <label className={styles.field}><span>{label}</span>{children}</label>;
 }
 
-export function DirectEntryLive() {
+function parseSessionCanManageReviewHolds(actor: Record<string, unknown>): boolean {
+  return actor.can_manage_worker_review_holds === true;
+}
+
+export function DirectEntryLive({
+  initialProjectId,
+  initialWorkerId,
+  canManageReviewHolds,
+}: {
+  initialProjectId?: string;
+  initialWorkerId?: string;
+  canManageReviewHolds?: boolean;
+} = {}) {
   const [today] = useState(hcmDate);
   const [rows, setRows] = useState<LiveDraftRow[]>([]);
   const rowsRef = useRef(rows);
@@ -335,6 +343,11 @@ export function DirectEntryLive() {
   const [loadState, setLoadState] = useState<"loading" | "ready" | "error">("loading");
   const [loadMessage, setLoadMessage] = useState("");
   const [capabilities, setCapabilities] = useState<string[]>([]);
+  const [sessionCanManageReviewHolds, setSessionCanManageReviewHolds] = useState<boolean | null>(null);
+  const effectiveCanManageReviewHolds =
+    sessionCanManageReviewHolds !== null
+      ? sessionCanManageReviewHolds
+      : Boolean(canManageReviewHolds);
   const inFlight = useRef(new Set<string>());
   const [submissions, setSubmissions] = useState<SubmissionReadItem[]>([]);
   const submissionsRef = useRef<SubmissionReadItem[]>([]);
@@ -456,7 +469,7 @@ export function DirectEntryLive() {
   const loadSubmissions = useCallback(async (
     mode: "replace" | "append",
     queue: SubmissionQueueFilter = submissionQueueRef.current,
-  ) => {
+  ): Promise<boolean> => {
     const requestId = ++submissionLoadRequestRef.current;
     setSubmissionListState("loading");
     try {
@@ -475,7 +488,7 @@ export function DirectEntryLive() {
         { page_size: SUBMISSION_PAGE_SIZE },
       );
       if (!response.ok || !page) throw new Error("SUBMISSIONS_UNAVAILABLE");
-      if (requestId !== submissionLoadRequestRef.current) return;
+      if (requestId !== submissionLoadRequestRef.current) return false;
       const nextItems = mode === "replace"
         ? page.items
         : [...submissionsRef.current, ...page.items.filter((item) =>
@@ -487,10 +500,12 @@ export function DirectEntryLive() {
       setSubmissionHasMore(page.has_more);
       setSubmissionListState("ready");
       setSubmissionListMessage("");
+      return true;
     } catch (cause) {
-      if (requestId !== submissionLoadRequestRef.current) return;
+      if (requestId !== submissionLoadRequestRef.current) return false;
       setSubmissionListState("error");
       setSubmissionListMessage(cause instanceof Error ? cause.message : "SUBMISSIONS_UNAVAILABLE");
+      return false;
     }
   }, []);
 
@@ -505,6 +520,14 @@ export function DirectEntryLive() {
     setRows((current) => mergeReloadedDrafts(current, serverRows));
   }, []);
 
+  const syncDraftsAndSubmissions = useCallback(async (): Promise<boolean> => {
+    const [draftsOk, submissionsOk] = await Promise.all([
+      reloadDrafts().then(() => true, () => false),
+      loadSubmissions("replace"),
+    ]);
+    return draftsOk && submissionsOk;
+  }, [loadSubmissions, reloadDrafts]);
+
   const refreshSessionCapabilities = useCallback(async () => {
     try {
       const response = await fetch("/api/direct-entry/session", {
@@ -513,6 +536,7 @@ export function DirectEntryLive() {
       });
       if (response.status === 401 || response.status === 403) {
         setCapabilities([]);
+        setSessionCanManageReviewHolds(false);
         return;
       }
       if (!response.ok) return;
@@ -525,6 +549,7 @@ export function DirectEntryLive() {
         session.actor.capabilities.every((capability) => typeof capability === "string")
       ) {
         setCapabilities(session.actor.capabilities);
+        setSessionCanManageReviewHolds(parseSessionCanManageReviewHolds(session.actor));
       }
     } catch {
       // Network failure keeps existing UI state until next server response.
@@ -540,6 +565,14 @@ export function DirectEntryLive() {
   ): Promise<TransitionOutcome> => {
     const { submission, action, acknowledgement } = input;
     const submissionId = submission.submission_id;
+    if (
+      (submission.state === "DRAFT" || submission.state === "REVIEW") &&
+      action.target_state === "SUBMITTED" &&
+      officialSubmitCccdBlockReason(rowsRef.current, submissionId) !== null
+    ) {
+      setLifecycleMessage(MISSING_CCCD_SUBMIT_MESSAGE);
+      return "failed";
+    }
     if (transitionInFlightRef.current.has(submissionId)) return "failed";
     transitionInFlightRef.current.add(submissionId);
     const intent = submissionId + ":" + action.target_state;
@@ -671,6 +704,16 @@ export function DirectEntryLive() {
     return blocked;
   }, [rows, submissions]);
 
+  const missingCccdSubmissionIds = useMemo(() => {
+    const missing = new Set<string>();
+    for (const submission of submissions) {
+      if (officialSubmitCccdBlockReason(rows, submission.submission_id) !== null) {
+        missing.add(submission.submission_id);
+      }
+    }
+    return missing;
+  }, [rows, submissions]);
+
   const preflightDuplicateCccd = useCallback(async (
     submission: SubmissionReadItem,
   ): Promise<DuplicateCccdPreflight | null> => {
@@ -745,6 +788,13 @@ export function DirectEntryLive() {
       setLifecycleMessage("Còn hồ sơ chưa lưu trong đợt này. Hãy lưu nháp trước khi gửi chính thức.");
       return;
     }
+    if (
+      missingCccdSubmissionIds.has(submissionId) ||
+      officialSubmitCccdBlockReason(rowsRef.current, submissionId) !== null
+    ) {
+      setLifecycleMessage(MISSING_CCCD_SUBMIT_MESSAGE);
+      return;
+    }
     const action = actionsForSubmission(submission).find((item) => item.target_state === "SUBMITTED");
     if (!action) {
       setLifecycleMessage("Bản nháp này hiện không được phép gửi chính thức.");
@@ -756,7 +806,7 @@ export function DirectEntryLive() {
     } else if (outcome === "applied") {
       setLastSavedFormDraft(null);
     }
-  }, [blockedSubmissionIds, loadSubmissions, openFormDuplicateConfirmation, runTransition]);
+  }, [blockedSubmissionIds, loadSubmissions, missingCccdSubmissionIds, openFormDuplicateConfirmation, runTransition]);
 
   const confirmFormDuplicateSubmission = useCallback(async () => {
     const current = pendingFormDuplicate;
@@ -807,6 +857,7 @@ export function DirectEntryLive() {
           throw new Error("SESSION_UNAVAILABLE");
         }
         setCapabilities(session.actor.capabilities);
+        setSessionCanManageReviewHolds(parseSessionCanManageReviewHolds(session.actor));
         void loadSubmissions("replace");
         const [draftResponse, catalog] = await Promise.all([
           fetch("/api/direct-entry/drafts", { cache: "no-store", credentials: "same-origin" }),
@@ -891,6 +942,8 @@ export function DirectEntryLive() {
 
   const [stagedModel, setStagedModel] = useState<SpreadsheetRowModel>(() => createSpreadsheetRowModel());
   const [inputMode, setInputMode] = useState<"form" | "grid">("grid");
+  const [workspaceMode, setWorkspaceMode] = useState<"two-step" | "legacy">("two-step");
+  const [excelImportOpen, setExcelImportOpen] = useState(false);
   const [visibleFormRowIds, setVisibleFormRowIds] = useState<string[]>(() =>
     stagedModel.rows[0] ? [stagedModel.rows[0].clientRowId] : []);
   const [pendingInitialUploadsByEntryId, setPendingInitialUploadsByEntryId] = useState<
@@ -938,6 +991,7 @@ export function DirectEntryLive() {
       setStagedModel(createSpreadsheetRowModel());
       setStagedValidationTriggered(false);
       setEditingDraftSubmissionId(submission.submission_id);
+      setWorkspaceMode("legacy");
       setInputMode("grid");
       setSelectedClientRowIdInternal(refreshed[0]?.rowId ?? null);
       setLifecycleMessage("Đã tải lại " + refreshed.length + " dòng của bản nháp để sửa.");
@@ -974,32 +1028,49 @@ export function DirectEntryLive() {
     }
     const validEmployeeCode = current.entryId !== null ||
       validateEmployeeCode(current.employeeCode, current.firstWorkDate).length === 0;
+    const validProvider =
+      current.providerType === "hrp" ||
+      current.providerType === "vendor" ||
+      current.providerType === "ctv";
+    const expectedRecruiterProvider =
+      current.providerType === "ctv" ? "hrp" : current.providerType;
     const selectedRecruiter = catalog.recruiters.find(
       ({ recruiter_id }) => recruiter_id === current.recruiterId,
     );
+    const recruiterMatchesProvider =
+      validProvider &&
+      selectedRecruiter !== undefined &&
+      selectedRecruiter.provider_type === expectedRecruiterProvider;
     const collaboratorChanged = current.collaboratorId !== (current.saved?.collaboratorId ?? null);
     const validCollaborator =
-      (current.providerType !== "ctv" || Boolean(current.collaboratorId)) &&
-      (current.collaboratorId === null ||
-        (selectedRecruiter?.provider_type === "hrp" &&
+      current.providerType === "ctv"
+        ? Boolean(current.collaboratorId) &&
+          recruiterMatchesProvider &&
           (!collaboratorChanged ||
             (catalog.collaborators ?? []).some(
               (c) => c.collaborator_id === current.collaboratorId && c.active,
-            ))));
-    const valid = isRealCalendarDate(current.firstWorkDate) &&
+            ))
+        : current.collaboratorId === null;
+    const validNationalId = rowHasValidOfficialCccd(current);
+    const validBaseFields = isRealCalendarDate(current.firstWorkDate) &&
       current.workerName.trim().length > 0 &&
       catalog.projects.some(({ project_id }) => project_id === current.projectId) &&
-      selectedRecruiter !== undefined &&
-      validCollaborator &&
       (catalog.labor_types ?? []).some(({ labor_type_key }) =>
         labor_type_key === current.laborType) &&
       validEmployeeCode;
-    if (!valid) {
-      updateRow(rowId, { recruiterId: catalog.recruiters.some(({ recruiter_id }) =>
-        recruiter_id === current.recruiterId) ? current.recruiterId : "",
-      });
+    if (!validProvider || !recruiterMatchesProvider || !validCollaborator ||
+        !validNationalId || !validBaseFields) {
+      const errorMessage = !validProvider
+        ? "Vui lòng chọn nguồn tuyển."
+        : !recruiterMatchesProvider
+          ? "Vui lòng chọn người tuyển / Vendor phù hợp với nguồn đã chọn."
+          : !validCollaborator
+            ? "Vui lòng chọn CTV đang hoạt động khi nguồn là CTV."
+            : !validNationalId
+              ? "CCCD phải gồm đúng 12 chữ số (giữ số 0 đầu, không chấp nhận 000000000000)."
+              : "Kiểm tra ngày, mã, họ tên, dự án và loại hình lao động.";
       setRows((existing) => existing.map((row) => row.rowId === rowId
-        ? { ...row, state: "error", message: "Kiểm tra ngày, mã, họ tên, dự án và người tuyển." }
+        ? { ...row, state: "error", message: errorMessage }
         : row));
       return false;
     }
@@ -1136,7 +1207,7 @@ export function DirectEntryLive() {
     } finally {
       inFlight.current.delete(rowId);
     }
-  }, [fetchConflictCopy, invalidateStagedUndo, updateRow]);
+  }, [fetchConflictCopy, invalidateStagedUndo]);
 
   const setCccdStatus = useCallback((
     entryId: string,
@@ -1212,6 +1283,10 @@ export function DirectEntryLive() {
     setStagedMessageRaw(message);
     setStagedTone(tone);
   }, []);
+  const surfaceReloadSyncFailure = useCallback(() => {
+    setLifecycleMessage(RELOAD_SYNC_FAILURE_MESSAGE);
+    setStagedMessageWithTone(RELOAD_SYNC_FAILURE_MESSAGE, "info");
+  }, [setStagedMessageWithTone]);
   // P1.7-H07: batch save validation chi chay sau khi user bam "Lưu các dòng
   // hợp lệ". Truoc do chi hien thi loi format/catalog (co the gap ngay khi
   // go), con loi required-missing bi tri hoan. Sau khi save attempt, neu
@@ -1288,6 +1363,10 @@ export function DirectEntryLive() {
    */
   const openQuickEditor = useCallback((clientRowId: string) => {
     invalidateStagedUndo();
+    if (rowsRef.current.some((row) => row.rowId === clientRowId)) {
+      setSelectedRowId(clientRowId);
+      return;
+    }
     activateStagedRowLazyDefaults(clientRowId);
     setQuickEditClientRowId(clientRowId);
   }, [activateStagedRowLazyDefaults, invalidateStagedUndo, setQuickEditClientRowId]);
@@ -1338,6 +1417,14 @@ export function DirectEntryLive() {
    */
   const currentCatalog = useMemo(() => catalogs[today] ?? Object.values(catalogs).find(
     (catalog) => catalog !== undefined) ?? null, [catalogs, today]);
+  const excelCatalogFor = useCallback(
+    (date: string) => catalogs[date] ?? currentCatalog ?? undefined,
+    [catalogs, currentCatalog],
+  );
+  const handleWorkerIntakeSaved = useCallback(async () => {
+    const synced = await syncDraftsAndSubmissions();
+    if (!synced) surfaceReloadSyncFailure();
+  }, [surfaceReloadSyncFailure, syncDraftsAndSubmissions]);
   const hasActiveLaborTypes = (currentCatalog?.labor_types?.length ?? 0) > 0;
 
   // Ham khong nhan tham so ngay: catalog luon la catalog hien tai (P3-W07C-R6).
@@ -1452,12 +1539,10 @@ export function DirectEntryLive() {
   const stagedValidationForDisplay = useMemo(() => {
     if (stagedValidationTriggered) return stagedValidation;
     const filteredIssues = stagedValidation.cellIssues.filter((issue) =>
-      issue.code !== "PASTE_VALUE_REQUIRED");
-    const filteredFirstError = stagedValidation.firstError && filteredIssues.some((issue) =>
-      issue === stagedValidation.firstError
-      || (issue.clientRowId === stagedValidation.firstError?.clientRowId &&
-        issue.columnKey === stagedValidation.firstError?.columnKey &&
-        issue.code === "PASTE_VALUE_REQUIRED"))
+      issue.code !== "PASTE_VALUE_REQUIRED" && issue.code !== "PROVIDER_REQUIRED");
+    const filteredFirstError = stagedValidation.firstError && !filteredIssues.some((issue) =>
+      issue.clientRowId === stagedValidation.firstError?.clientRowId &&
+      issue.columnKey === stagedValidation.firstError?.columnKey)
       ? null
       : stagedValidation.firstError;
     return {
@@ -1497,6 +1582,9 @@ export function DirectEntryLive() {
       // Gioi tinh luu canonical (MALE/FEMALE/OTHER) o draft; grid chi hien nhan tieng Viet.
       const genderCell = profileCells.cells.gender;
       const cccdStatus = readCccdStatus(cccdCache, row.entryId, row.entryVersion);
+      const matchedCollaborator = (fallbackCatalog?.collaborators ?? []).find(
+        (option) => option.collaborator_id === row.collaboratorId,
+      );
       // Chi 6 field da co safe mutation path duoc sua; field full-profile khac read-only (W03).
       return {
         clientRowId: row.rowId,
@@ -1538,9 +1626,11 @@ export function DirectEntryLive() {
         displayName: row.workerName,
         projectLabel: projectLabelFor(row.projectId, row.projectDisplayName),
         recruiterLabel: displayRecruiter(row, fallbackCatalog ?? undefined),
-        collaboratorLabel: row.collaboratorDisplayName
-          ? `${row.collaboratorDisplayName} (${row.collaboratorId ?? ""})`
-          : (row.collaboratorId ?? ""),
+        collaboratorLabel: matchedCollaborator
+          ? `${matchedCollaborator.display_name} (${matchedCollaborator.collaborator_id})`
+          : row.collaboratorDisplayName
+            ? `${row.collaboratorDisplayName} (${row.collaboratorId ?? ""})`
+            : (row.collaboratorId ?? ""),
         saveStatus: stateText(row.state),
       };
     });
@@ -1550,8 +1640,9 @@ export function DirectEntryLive() {
       const recruiter = catalog?.recruiters.find((option) =>
         option.recruiter_id === row.cells.recruiter_id ||
         option.label === row.cells.recruiter_id);
+      const collaboratorId = row.collaboratorId || row.cells.collaborator_id || "";
       const collaborator = (catalog?.collaborators ?? []).find((option) =>
-        option.collaborator_id === row.cells.collaborator_id);
+        option.collaborator_id === collaboratorId);
       const providerType = row.providerType || recruiter?.provider_type || "";
       // P3-W07C: lazy default placeholders. Neu row CHUA kich hoat, cell
       // default `first_work_date` hien placeholder mo (italic, color muted).
@@ -1582,7 +1673,7 @@ export function DirectEntryLive() {
       catalogOptions: spreadsheetCatalogOptions(catalog),
       cells: {
         ...row.cells,
-        ...(row.collaboratorId ? { collaborator_id: row.collaboratorId } : {}),
+        ...(collaboratorId ? { collaborator_id: collaboratorId } : {}),
       },
       displayValues: Object.keys(placeholderValues).length > 0
         ? placeholderValues : undefined,
@@ -1593,7 +1684,7 @@ export function DirectEntryLive() {
       recruiterLabel: recruiter?.label ?? row.cells.recruiter_id ?? "",
       collaboratorLabel: collaborator
         ? `${collaborator.display_name} (${collaborator.collaborator_id})`
-        : (row.cells.collaborator_id ?? ""),
+        : collaboratorId,
       saveStatus: spreadsheetRowIsBlank(row) ? "" : "Chưa lưu",
     }); });
     return [...persisted, ...staged];
@@ -1694,19 +1785,24 @@ export function DirectEntryLive() {
   ) => {
     const persistedRow = rows.find((row) => row.rowId === clientRowId);
     if (persistedRow) {
-      if (!providerType) return;
+      if ((persistedRow.providerType ?? "") === providerType) return;
+      invalidateStagedUndo();
+      if (!providerType) {
+        setRows((current) => updateLiveDraftRow(current, clientRowId, {
+          providerType: null,
+          recruiterId: "",
+          collaboratorId: null,
+        }));
+        return;
+      }
       const targetRecruiterProvider = providerType === "ctv" ? "hrp" : providerType;
-      const existingRecruiter = currentCatalog?.recruiters.find((option) =>
+      const keptRecruiter = currentCatalog?.recruiters.find((option) =>
         option.recruiter_id === persistedRow.recruiterId &&
         option.provider_type === targetRecruiterProvider);
-      const recruiter = existingRecruiter ?? currentCatalog?.recruiters.find((option) =>
-        option.provider_type === targetRecruiterProvider);
-      if (!recruiter) return;
-      invalidateStagedUndo();
       setRows((current) => updateLiveDraftRow(current, clientRowId, {
         providerType,
-        recruiterId: recruiter.recruiter_id,
-        collaboratorId: providerType === "ctv" ? persistedRow.collaboratorId : null,
+        recruiterId: keptRecruiter ? keptRecruiter.recruiter_id : "",
+        collaboratorId: providerType === "ctv" && keptRecruiter ? persistedRow.collaboratorId : null,
       }));
       return;
     }
@@ -2168,18 +2264,18 @@ export function DirectEntryLive() {
             return;
           }
         }
+        const synced = await syncDraftsAndSubmissions();
         setEditingDraftSubmissionId(null);
         if (!hasStagedRows) setStagedModel(createSpreadsheetRowModel());
         setStagedValidationTriggered(false);
         setInputMode("form");
         setSelectedClientRowId(null);
-        setStagedMessageWithTone(hasStagedRows
-          ? "Đã cập nhật bản nháp. Các dòng mới vẫn được giữ để lưu thành lượt nhập riêng."
-          : "Đã cập nhật bản nháp thành công.", "success");
-        try {
-          await Promise.all([reloadDrafts(), loadSubmissions("replace")]);
-        } catch {
-          setLifecycleMessage("Đã lưu thay đổi. Không tải lại được danh sách; hãy làm mới trang để đồng bộ.");
+        if (!synced) {
+          surfaceReloadSyncFailure();
+        } else {
+          setStagedMessageWithTone(hasStagedRows
+            ? "Đã cập nhật bản nháp. Các dòng mới vẫn được giữ để lưu thành lượt nhập riêng."
+            : "Đã cập nhật bản nháp thành công.", "success");
         }
       } finally {
         stagedInFlight.current = false;
@@ -2316,27 +2412,22 @@ export function DirectEntryLive() {
               onPaymentEntryVersionChange(uploadedEntryId, latestVersion);
             },
             onJobCompleted: () => {
-              void Promise.all([reloadDrafts(), loadSubmissions("replace")]);
+              void syncDraftsAndSubmissions();
             },
           });
         }
         const invalidRowCount = stagedValidation.rows.filter((row) => !row.canProceed).length;
         setStagedValidationTriggered(invalidRowCount > 0);
-        setStagedMessageWithTone(
-          "Đã lưu " + result.entryIds.length + " hồ sơ người lao động." +
-            (invalidRowCount > 0
-              ? " Còn " + invalidRowCount + " dòng chưa hợp lệ; hãy sửa các lỗi đang hiển thị rồi lưu tiếp."
-              : ""),
-          invalidRowCount > 0 ? "info" : "success",
-        );
         // The newly created row belongs to a newly created DRAFT submission.
         // Refresh both projections before resolving selection: document upload
         // stays fail-closed unless isRowEditable can confirm that submission is
         // DRAFT, and the list loaded at page entry cannot contain this batch.
+        let synced = false;
         try {
-          await Promise.all([reloadDrafts(), loadSubmissions("replace")]);
+          const [, submissionsOk] = await Promise.all([reloadDrafts(), loadSubmissions("replace")]);
+          synced = submissionsOk;
         } catch {
-          setLifecycleMessage("Đã lưu hồ sơ. Không tải lại được danh sách; hãy làm mới trang để đồng bộ.");
+          synced = false;
         }
         // Map lai selection: chi giu persisted row co entry_id trung khop;
         // KHONG doan theo row index/ho ten/CCCD.
@@ -2350,10 +2441,21 @@ export function DirectEntryLive() {
             setSavedCtaClientRowId(null);
           }
         }
+        if (!synced) {
+          surfaceReloadSyncFailure();
+        } else {
+          setStagedMessageWithTone(
+            "Đã lưu " + result.entryIds.length + " hồ sơ người lao động." +
+              (invalidRowCount > 0
+                ? " Còn " + invalidRowCount + " dòng chưa hợp lệ; hãy sửa các lỗi đang hiển thị rồi lưu tiếp."
+                : ""),
+            invalidRowCount > 0 ? "info" : "success",
+          );
+        }
         return { submissionId: result.submissionId, entryIds: savedEntryIds };
       }
       if (result.kind === "retry") {
-        void Promise.all([reloadDrafts(), loadSubmissions("replace")]);
+        void syncDraftsAndSubmissions();
         formUploadJobManager.failSaveProgress(saveToastId, fullProfileErrorMessage(result.code), "warning");
         const documentPending = await reconcileStagedDocuments();
         setStagedMessage(documentPending ?? fullProfileErrorMessage(result.code));
@@ -2371,7 +2473,7 @@ export function DirectEntryLive() {
     cccdBackStages, cccdFrontStages, contractStages, documentStageIdsBySourceRow,
     portraitStageIdsBySourceRow, portraitStages, reconcileStagedDocuments, saveRow,
     selectedClientRowId, setSelectedClientRowId, setStagedMessage, setStagedModel, stagedModel,
-    setStagedMessageWithTone, stagedValidation]);
+    setStagedMessageWithTone, stagedValidation, surfaceReloadSyncFailure, syncDraftsAndSubmissions]);
 
   const onSubmitOfficial = useCallback(async () => {
     if (officialSubmitBusy || stagedInFlight.current) return;
@@ -2500,8 +2602,12 @@ export function DirectEntryLive() {
           setSelectedClientRowId(null);
           setSavedCtaClientRowId(null);
         }
-        await reloadDrafts();
-        setStagedMessageWithTone("Đã lưu NLĐ bằng một yêu cầu atomic. Các dòng còn lại trong bảng giữ nguyên.", "success");
+        const synced = await syncDraftsAndSubmissions();
+        if (!synced) {
+          surfaceReloadSyncFailure();
+        } else {
+          setStagedMessageWithTone("Đã lưu NLĐ bằng một yêu cầu atomic. Các dòng còn lại trong bảng giữ nguyên.", "success");
+        }
         return;
       }
       if (result.kind === "retry") {
@@ -2519,9 +2625,16 @@ export function DirectEntryLive() {
     }
   }, [cccdBackStages, cccdFrontStages, contractStages, documentStageIdsBySourceRow,
     invalidateStagedUndo,
-    portraitStages, reconcileStagedDocuments, reloadDrafts, setSelectedClientRowId,
+    portraitStages, reconcileStagedDocuments, setSelectedClientRowId,
     setStagedMessage, setStagedModel, setStagedMessageWithTone, stagedModel,
-    stagedValidation, setQuickEditClientRowId]);
+    stagedValidation, surfaceReloadSyncFailure, syncDraftsAndSubmissions, setQuickEditClientRowId]);
+
+  const onSavePersistedDrawerRow = useCallback(async (rowId: string) => {
+    const ok = await saveRow(rowId);
+    if (!ok) return;
+    const synced = await syncDraftsAndSubmissions();
+    if (!synced) surfaceReloadSyncFailure();
+  }, [saveRow, surfaceReloadSyncFailure, syncDraftsAndSubmissions]);
 
   const updateDate = useCallback((rowId: string, firstWorkDate: string) => {
     // P3-W07C-R6: doi ngay bat dau lam viec KHONG xoa recruiter da chon va KHONG
@@ -2556,9 +2669,6 @@ export function DirectEntryLive() {
     catalog !== undefined) ?? null;
   // P3-W07C-R6: drawer/persisted editor dung catalog hien tai, khong theo ngay cua dong.
   const selectedRowCatalog = selectedRow ? defaultCatalog : null;
-  const currentOptions = selectedRowCatalog
-    ? optionsFor(selectedRowCatalog)
-    : [];
   const currentRecruiter = selectedRowCatalog?.recruiters.find(
     ({ recruiter_id }) => recruiter_id === selectedRow?.recruiterId,
   );
@@ -2621,6 +2731,7 @@ export function DirectEntryLive() {
             hasMore={submissionHasMore}
             busySubmissionId={busySubmissionId}
             blockedSubmissionIds={blockedSubmissionIds}
+            missingCccdSubmissionIds={missingCccdSubmissionIds}
             preflightBeforeSubmit={inputMode !== "form"}
             officialSubmitLabel={inputMode === "form" ? "Gửi chính thức" : undefined}
             duplicateConfirmationQuestion={inputMode === "form"
@@ -2656,6 +2767,68 @@ export function DirectEntryLive() {
 
       {loadState === "ready" && (
         <>
+          <div
+            className={intakeStyles.workspaceBar}
+            role="region"
+            aria-label="Chế độ nhập liệu"
+            data-testid="direct-entry-workspace-bar"
+          >
+            <div className={intakeStyles.workspaceModeGroup} role="group" aria-label="Chọn giao diện nhập">
+              <button
+                type="button"
+                data-testid="workspace-mode-two-step"
+                className={workspaceMode === "two-step" ? styles.primaryButton : styles.secondaryButton}
+                aria-pressed={workspaceMode === "two-step"}
+                onClick={() => setWorkspaceMode("two-step")}
+              >
+                Nhập 2 bước (mới)
+              </button>
+              <button
+                type="button"
+                data-testid="workspace-mode-legacy"
+                className={workspaceMode === "legacy" ? styles.primaryButton : styles.secondaryButton}
+                aria-pressed={workspaceMode === "legacy"}
+                onClick={() => setWorkspaceMode("legacy")}
+              >
+                Bảng nhập cũ (Lưới / Biểu mẫu)
+              </button>
+            </div>
+            <div className={intakeStyles.workspaceActionGroup}>
+              <button
+                type="button"
+                data-testid="open-excel-import-dialog"
+                className={styles.secondaryButton}
+                onClick={() => setExcelImportOpen(true)}
+              >
+                Nhập Excel / Dán
+              </button>
+            </div>
+          </div>
+
+          {workspaceMode === "two-step" && (
+            <WorkerIntakeTwoStep
+              today={today}
+              catalog={currentCatalog}
+              capabilities={capabilities}
+              canManageReviewHolds={effectiveCanManageReviewHolds}
+              initialProjectId={initialProjectId}
+              initialWorkerId={initialWorkerId}
+              onSaved={handleWorkerIntakeSaved}
+              onRefreshSession={refreshSessionCapabilities}
+            />
+          )}
+
+          <WorkerProfileExcelImportDialog
+            open={excelImportOpen}
+            onOpenChange={setExcelImportOpen}
+            referenceDate={today}
+            ensureCatalog={ensureCatalog}
+            catalogFor={excelCatalogFor}
+            capabilities={capabilities}
+            defaultProjectId={initialProjectId}
+            onSaved={handleWorkerIntakeSaved}
+          />
+
           <DirectEntryDuplicateCccdDialog
             preflight={pendingFormDuplicate?.preflight ?? null}
             submitting={pendingFormDuplicate !== null &&
@@ -2678,6 +2851,11 @@ export function DirectEntryLive() {
               {submissionDeleteNotice.message}
             </p>
           )}
+          <div
+            className={workspaceMode === "legacy" ? undefined : intakeStyles.legacyWorkspaceHidden}
+            hidden={workspaceMode !== "legacy"}
+            data-testid="legacy-direct-entry-workspace"
+          >
           <section className={styles.gridSection} data-input-mode={inputMode}
             aria-label="Bảng nhập liệu Direct Entry">
             {(() => {
@@ -2807,6 +2985,17 @@ export function DirectEntryLive() {
                           Bạn không có quyền xem hồ sơ.
                         </p>
                       ) : null}
+                      <button type="button"
+                        data-testid="contextual-quick-edit"
+                        className={styles.contextualActionButton}
+                        aria-label="Sửa nhanh"
+                        disabled={selected === null || (selectedIsPersisted && !selectedDraftEditable)}
+                        onClick={() => {
+                          if (selected === null) return;
+                          openQuickEditor(selected.clientRowId);
+                        }}>
+                        Sửa nhanh
+                      </button>
                       <button type="button"
                         data-testid="contextual-delete"
                         className={`${styles.contextualActionButton} ${styles.contextualActionButtonDanger}`}
@@ -3047,6 +3236,11 @@ export function DirectEntryLive() {
                             onCommit={(iso) => onMobileStagedChange(
                               stagedRow.clientRowId, "first_work_date", iso)} />
                         </Field>
+                        <Field label={<><span>CCCD</span><span className={styles.requiredStar} aria-hidden="true"> *</span></>}>
+                          <input type="text" inputMode="numeric" maxLength={12}
+                            value={cells.national_id ?? ""}
+                            onChange={handleMobileStagedFieldChange(stagedRow.clientRowId, "national_id")} />
+                        </Field>
                         <Field label={<><span>Dự án</span><span className={styles.requiredStar} aria-hidden="true"> *</span></>}>
                           <select value={cells.project_id ?? ""}
                             onChange={handleMobileStagedFieldChange(stagedRow.clientRowId, "project_id")}>
@@ -3076,10 +3270,6 @@ export function DirectEntryLive() {
                           <input type="text" inputMode="numeric" placeholder="DD/MM/YYYY"
                             value={formatFreeDateText(cells.date_of_birth ?? "")}
                             onChange={handleMobileStagedFieldChange(stagedRow.clientRowId, "date_of_birth")} />
-                        </Field>
-                        <Field label="CMT/CCCD">
-                          <input value={cells.national_id ?? ""}
-                            onChange={handleMobileStagedFieldChange(stagedRow.clientRowId, "national_id")} />
                         </Field>
                         <Field label="Ngày cấp">
                           <input type="text" inputMode="numeric" placeholder="DD/MM/YYYY"
@@ -3128,10 +3318,14 @@ export function DirectEntryLive() {
                         <Field label={<><span>CTV</span>{stagedRow.providerType === "ctv" && <span className={styles.requiredStar} aria-hidden="true"> *</span>}</>}>
                           <select
                             value={stagedRow.providerType === "ctv" ? (cells.collaborator_id ?? "") : ""}
-                            disabled={stagedRow.providerType !== "ctv"}
+                            disabled={stagedRow.providerType !== "ctv" || !(cells.recruiter_id ?? "").trim()}
                             onChange={handleMobileStagedFieldChange(stagedRow.clientRowId, "collaborator_id")}>
                             <option value="">
-                              {stagedRow.providerType === "ctv" ? "Chọn CTV" : "Chỉ áp dụng khi nguồn là CTV"}
+                              {stagedRow.providerType !== "ctv"
+                                ? "Chỉ áp dụng khi nguồn là CTV"
+                                : !(cells.recruiter_id ?? "").trim()
+                                  ? "Chọn nhân viên HRP phụ trách trước"
+                                  : "Chọn CTV"}
                             </option>
                             {(catalog?.collaborators ?? []).filter((c) => c.active)
                               .map((c) => <option key={c.collaborator_id} value={c.collaborator_id}>
@@ -3179,6 +3373,7 @@ export function DirectEntryLive() {
               })}
             </ul>
           </section>
+          </div>
         </>
       )}
 
@@ -3230,16 +3425,13 @@ export function DirectEntryLive() {
                   Lưu trước để tải hồ sơ.
                 </Dialog.Description>
                 {quickValidationTriggeredFor === target.clientRowId && (() => {
-                  // P1.7-H07: chi hien thi required-missing errors (PASTE_VALUE_REQUIRED)
-                  // cua row dang mo khi user da bam "Lưu NLĐ". Khi sua cell
-                  // va required value duoc dien, error tu bien mat.
                   const rowIssues = stagedValidation.cellIssues.filter((issue) =>
-                    issue.clientRowId === target.clientRowId
-                    && issue.code === "PASTE_VALUE_REQUIRED");
+                    issue.clientRowId === target.clientRowId && issue.severity === "error");
                   if (rowIssues.length === 0) return null;
                   const labels: Record<string, string> = {
                     project_id: "Dự án",
                     first_work_date: "Ngày bắt đầu làm việc",
+                    national_id: "CCCD",
                     display_name: "Họ và tên",
                     recruiter_id: "Người tuyển / Vendor",
                     collaborator_id: "CTV",
@@ -3249,8 +3441,8 @@ export function DirectEntryLive() {
                   return (
                     <ul className={styles.quickErrorList} role="alert"
                       data-testid="quick-edit-required-errors">
-                      {rowIssues.map((issue) => (
-                        <li key={(issue.columnKey ?? "") + "-" + issue.message}>
+                      {rowIssues.map((issue, issueIndex) => (
+                        <li key={(issue.columnKey ?? "") + "-" + issue.code + "-" + issueIndex}>
                           {labels[issue.columnKey ?? ""] ?? issue.columnKey}: {issue.message}
                         </li>
                       ))}
@@ -3282,28 +3474,36 @@ export function DirectEntryLive() {
                     </p>
                   )}
                   <Field label={<><span>Dự án</span><span className={styles.requiredStar} aria-hidden="true"> *</span></>}>
-                    {target.cells.first_work_date === undefined || target.cells.first_work_date === ""
-                      ? <p className={styles.derivedValue}>Nhập ngày bắt đầu trước</p>
-                      : isLoadingCatalog
-                        ? <p className={styles.derivedValue}>Đang tải danh mục…</p>
-                        : hasCatalogError
-                          ? <p className={styles.derivedValue} role="alert">Danh mục chưa khả dụng</p>
-                          : (rowCatalog?.projects.length ?? 0) === 0
-                            ? <p className={styles.derivedValue}>Chưa có dự án khả dụng</p>
-                            : <select aria-label="Dự án" value={target.cells.project_id ?? ""}
-                              onChange={handleMobileStagedProjectChange(target.clientRowId)}>
-                              <option value="">Chọn dự án</option>
-                              {rowCatalog?.projects.map((project) =>
-                                <option key={project.project_id} value={project.project_id}>
-                                  {project.display_name}
-                                </option>)}
-                            </select>}
+                    {isLoadingCatalog
+                      ? <p className={styles.derivedValue}>Đang tải danh mục…</p>
+                      : hasCatalogError
+                        ? <p className={styles.derivedValue} role="alert">Danh mục chưa khả dụng</p>
+                        : (rowCatalog?.projects.length ?? 0) === 0
+                          ? <p className={styles.derivedValue}>Chưa có dự án khả dụng</p>
+                          : <select aria-label="Dự án" value={target.cells.project_id ?? ""}
+                            onChange={handleMobileStagedProjectChange(target.clientRowId)}>
+                            <option value="">Chọn dự án</option>
+                            {rowCatalog?.projects.map((project) =>
+                              <option key={project.project_id} value={project.project_id}>
+                                {project.display_name}
+                              </option>)}
+                          </select>}
                   </Field>
                   <Field label={<><span>Ngày bắt đầu làm việc</span><span className={styles.requiredStar} aria-hidden="true"> *</span></>}>
                     <DdmmDateInput ariaLabel="Ngày bắt đầu làm việc"
                       value={target.cells.first_work_date ?? ""}
                       onCommit={(iso) => onMobileStagedChange(
                         target.clientRowId, "first_work_date", iso)} />
+                  </Field>
+                  <Field label={<><span>CCCD</span><span className={styles.requiredStar} aria-hidden="true"> *</span></>}>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      maxLength={12}
+                      data-testid="quick-edit-national-id"
+                      value={target.cells.national_id ?? ""}
+                      onChange={handleMobileStagedFieldChange(target.clientRowId, "national_id")}
+                    />
                   </Field>
                   <Field label={<><span>Họ và tên</span><span className={styles.requiredStar} aria-hidden="true"> *</span></>}>
                     <input value={target.cells.display_name ?? ""}
@@ -3326,10 +3526,6 @@ export function DirectEntryLive() {
                       value={formatFreeDateText(target.cells.date_of_birth ?? "")}
                       onChange={handleMobileStagedFieldChange(target.clientRowId, "date_of_birth")} />
                   </Field>
-                  <Field label="CMT/CCCD">
-                    <input value={target.cells.national_id ?? ""}
-                      onChange={handleMobileStagedFieldChange(target.clientRowId, "national_id")} />
-                  </Field>
                   <Field label="Ngày cấp">
                     <input type="text" inputMode="numeric" placeholder="DD/MM/YYYY"
                       value={formatFreeDateText(target.cells.national_id_issued_at ?? "")}
@@ -3345,7 +3541,9 @@ export function DirectEntryLive() {
                       onChange={handleMobileStagedFieldChange(target.clientRowId, "phone")} />
                   </Field>
                   <Field label={<><span>Nguồn tuyển</span><span className={styles.requiredStar} aria-hidden="true"> *</span></>}>
-                    <select value={target.providerType}
+                    <select
+                      data-testid="quick-edit-provider"
+                      value={target.providerType}
                       onChange={(event) => {
                         const next = event.currentTarget.value;
                         const providerType =
@@ -3359,7 +3557,9 @@ export function DirectEntryLive() {
                     </select>
                   </Field>
                   <Field label={<><span>Người tuyển / Vendor</span><span className={styles.requiredStar} aria-hidden="true"> *</span></>}>
-                    <select value={target.cells.recruiter_id ?? ""}
+                    <select
+                      data-testid="quick-edit-recruiter"
+                      value={target.cells.recruiter_id ?? ""}
                       disabled={target.providerType === ""}
                       onChange={handleMobileStagedFieldChange(target.clientRowId, "recruiter_id")}>
                       <option value="">—</option>
@@ -3373,11 +3573,16 @@ export function DirectEntryLive() {
                   </Field>
                   <Field label={<><span>CTV</span>{target.providerType === "ctv" && <span className={styles.requiredStar} aria-hidden="true"> *</span>}</>}>
                     <select
+                      data-testid="quick-edit-collaborator"
                       value={target.providerType === "ctv" ? (target.cells.collaborator_id ?? "") : ""}
-                      disabled={target.providerType !== "ctv"}
+                      disabled={target.providerType !== "ctv" || !(target.cells.recruiter_id ?? "").trim()}
                       onChange={handleMobileStagedFieldChange(target.clientRowId, "collaborator_id")}>
                       <option value="">
-                        {target.providerType === "ctv" ? "Chọn CTV" : "Chỉ áp dụng khi nguồn là CTV"}
+                        {target.providerType !== "ctv"
+                          ? "Chỉ áp dụng khi nguồn là CTV"
+                          : !(target.cells.recruiter_id ?? "").trim()
+                            ? "Chọn nhân viên HRP phụ trách trước"
+                            : "Chọn CTV"}
                       </option>
                       {(rowCatalog?.collaborators ?? []).filter((c) => c.active)
                         .map((c) => <option key={c.collaborator_id} value={c.collaborator_id}>
@@ -3414,7 +3619,7 @@ export function DirectEntryLive() {
                 </div>
                 <div className={styles.quickDrawerActions}>
                   <button type="button" className={styles.primaryButton}
-                    data-testid="quick-save-row"
+                    data-testid="quick-edit-save"
                     onClick={() => void onQuickSaveRow(target.clientRowId)}>
                     Lưu NLĐ
                   </button>
@@ -3468,6 +3673,38 @@ export function DirectEntryLive() {
                     disabled={selectedRow.state === "saving" || selectedRow.state === "conflict" || selectedRowLocked}
                     onCommit={(iso) => updateDate(selectedRow.rowId, iso)} />
                 </Field>
+                <Field label={<><span>CCCD</span><span className={styles.requiredStar} aria-hidden="true"> *</span></>}>
+                  <input
+                    aria-label="CCCD"
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={12}
+                    data-testid="persisted-national-id"
+                    placeholder={selectedRow.profile.worker_details.national_id.state === "redacted" &&
+                      selectedRow.profile.worker_details.national_id.present
+                      ? "Đã lưu CCCD (nhập 12 số mới để thay)"
+                      : "Nhập đủ 12 chữ số CCCD"}
+                    value={selectedRow.profile.worker_details.national_id.state === "provided"
+                      ? selectedRow.profile.worker_details.national_id.value
+                      : ""}
+                    disabled={selectedRow.state === "saving" || selectedRow.state === "conflict" ||
+                      selectedRowLocked}
+                    onChange={(event) => {
+                      const nextValue = event.currentTarget.value;
+                      updateRow(selectedRow.rowId, {
+                        profile: {
+                          ...selectedRow.profile,
+                          worker_details: {
+                            ...selectedRow.profile.worker_details,
+                            national_id: nextValue === ""
+                              ? { state: "intentionally_blank" }
+                              : { state: "provided", value: nextValue },
+                          },
+                        },
+                      });
+                    }}
+                  />
+                </Field>
                 <Field label={<><span>Họ tên người lao động</span><span className={styles.requiredStar} aria-hidden="true"> *</span></>}>
                   <input aria-label="Họ tên người lao động" value={selectedRow.workerName}
                     disabled={selectedRow.state === "saving" || selectedRow.state === "conflict" || selectedRowLocked}
@@ -3484,68 +3721,134 @@ export function DirectEntryLive() {
                     )}
                   </select>
                 </Field>
-                <div className={styles.field}>
-                  <RecruiterTypeahead
-                    id={`live-mobile-recruiter-${selectedRow.rowId}`}
-                    options={currentOptions}
-                    value={selectedRow.recruiterId}
+                <Field label={<><span>Nguồn tuyển</span><span className={styles.requiredStar} aria-hidden="true"> *</span></>}>
+                  <select
+                    aria-label="Nguồn tuyển"
+                    data-testid="persisted-provider"
+                    value={selectedRow.providerType ?? ""}
                     disabled={selectedRow.state === "saving" || selectedRow.state === "conflict" || selectedRowLocked}
-                    onChange={(recruiterId) => {
-                      const nextRecruiter = selectedRowCatalog?.recruiters.find(
-                        (item) => item.recruiter_id === recruiterId,
+                    onChange={(event) => {
+                      const next = event.currentTarget.value;
+                      const providerType =
+                        next === "hrp" || next === "vendor" || next === "ctv" ? next : null;
+                      if (!providerType) {
+                        updateRow(selectedRow.rowId, {
+                          providerType: null,
+                          recruiterId: "",
+                          collaboratorId: null,
+                        });
+                        return;
+                      }
+                      const targetRecruiterProvider = providerType === "ctv" ? "hrp" : providerType;
+                      const keptRecruiter = selectedRowCatalog?.recruiters.find(
+                        (item) => item.recruiter_id === selectedRow.recruiterId &&
+                          item.provider_type === targetRecruiterProvider,
                       );
                       updateRow(selectedRow.rowId, {
-                        recruiterId,
-                        ...(nextRecruiter?.provider_type === "vendor"
-                          ? { collaboratorId: null, providerType: "vendor" }
-                          : { providerType: selectedRow.collaboratorId ? "ctv" : "hrp" }),
+                        providerType,
+                        recruiterId: keptRecruiter ? keptRecruiter.recruiter_id : "",
+                        collaboratorId: providerType === "ctv" && keptRecruiter
+                          ? selectedRow.collaboratorId
+                          : null,
                       });
                     }}
-                  />
-                </div>
+                  >
+                    <option value="">Chọn nguồn</option>
+                    <option value="hrp">HRP (trực tiếp)</option>
+                    <option value="vendor">Vendor</option>
+                    <option value="ctv">CTV</option>
+                  </select>
+                </Field>
+                <Field label={<><span>Người tuyển / Vendor</span><span className={styles.requiredStar} aria-hidden="true"> *</span></>}>
+                  <select
+                    aria-label="Người tuyển / Vendor"
+                    data-testid="persisted-recruiter"
+                    value={selectedRow.recruiterId}
+                    disabled={selectedRow.state === "saving" || selectedRow.state === "conflict" ||
+                      selectedRowLocked || !selectedRow.providerType}
+                    onChange={(event) => {
+                      const nextRecruiterId = event.currentTarget.value;
+                      updateRow(selectedRow.rowId, {
+                        recruiterId: nextRecruiterId,
+                        ...(nextRecruiterId.trim() === "" ? { collaboratorId: null } : {}),
+                      });
+                    }}
+                  >
+                    <option value="">—</option>
+                    {selectedRow.recruiterId !== "" &&
+                      !(selectedRowCatalog?.recruiters ?? []).some(
+                        (item) => item.recruiter_id === selectedRow.recruiterId &&
+                          item.provider_type === (selectedRow.providerType === "ctv"
+                            ? "hrp" : selectedRow.providerType),
+                      ) && (
+                      <option value={selectedRow.recruiterId} disabled>
+                        {selectedRow.recruiterDisplayName || selectedRow.recruiterId}
+                      </option>
+                    )}
+                    {(selectedRowCatalog?.recruiters ?? [])
+                      .filter((item) => selectedRow.providerType !== null &&
+                        item.provider_type === (selectedRow.providerType === "ctv"
+                          ? "hrp" : selectedRow.providerType))
+                      .map((item) => (
+                        <option key={item.recruiter_id} value={item.recruiter_id}>
+                          {item.label}
+                        </option>
+                      ))}
+                  </select>
+                </Field>
                 <p className={styles.derivedValue}>
                   Nguồn: <strong>
-                    {selectedRow.collaboratorId
+                    {selectedRow.providerType === "ctv"
                       ? "CTV"
-                      : currentRecruiter?.provider_type.toUpperCase() ?? "Chưa chọn"}
+                      : selectedRow.providerType === "vendor"
+                        ? "Vendor"
+                        : selectedRow.providerType === "hrp"
+                          ? "HRP"
+                          : "Chưa chọn"}
                   </strong>
                   {" · "}Team: <strong>{currentRecruiter?.team_display_name ?? "—"}</strong>
                 </p>
-                {currentRecruiter?.provider_type !== "vendor" && (
-                  <Field label="Cộng tác viên (CTV)">
-                    <select
-                      aria-label="Cộng tác viên (CTV)"
-                      value={selectedRow.collaboratorId ?? ""}
-                      disabled={selectedRow.state === "saving" || selectedRow.state === "conflict" || selectedRowLocked}
-                      onChange={(event) => {
-                        const nextId = event.currentTarget.value === "" ? null : event.currentTarget.value;
-                        updateRow(selectedRow.rowId, {
-                          collaboratorId: nextId,
-                          providerType: nextId ? "ctv" : "hrp",
-                        });
-                      }}
-                    >
-                      <option value="">Không qua CTV</option>
-                      {selectedRow.collaboratorId !== null &&
-                        !(selectedRowCatalog?.collaborators ?? []).some(
-                          (c) => c.collaborator_id === selectedRow.collaboratorId && c.active,
-                        ) && (
-                        <option value={selectedRow.collaboratorId} disabled>
-                          {selectedRow.collaboratorDisplayName
-                            ? `${selectedRow.collaboratorDisplayName} (${selectedRow.collaboratorId}) — Ngừng hoạt động`
-                            : `${selectedRow.collaboratorId} — Ngừng hoạt động`}
+                <Field label={<><span>Cộng tác viên (CTV)</span>{selectedRow.providerType === "ctv" && <span className={styles.requiredStar} aria-hidden="true"> *</span>}</>}>
+                  <select
+                    aria-label="Cộng tác viên (CTV)"
+                    data-testid="persisted-collaborator"
+                    value={selectedRow.providerType === "ctv" ? (selectedRow.collaboratorId ?? "") : ""}
+                    disabled={selectedRow.state === "saving" || selectedRow.state === "conflict" ||
+                      selectedRowLocked || selectedRow.providerType !== "ctv" ||
+                      selectedRow.recruiterId.trim() === ""}
+                    onChange={(event) => {
+                      const nextId = event.currentTarget.value === "" ? null : event.currentTarget.value;
+                      updateRow(selectedRow.rowId, {
+                        collaboratorId: nextId,
+                      });
+                    }}
+                  >
+                    <option value="">
+                      {selectedRow.providerType !== "ctv"
+                        ? "Chỉ áp dụng khi nguồn là CTV"
+                        : selectedRow.recruiterId.trim() === ""
+                          ? "Chọn nhân viên HRP phụ trách trước"
+                          : "Chọn CTV"}
+                    </option>
+                    {selectedRow.providerType === "ctv" && selectedRow.collaboratorId !== null &&
+                      !(selectedRowCatalog?.collaborators ?? []).some(
+                        (c) => c.collaborator_id === selectedRow.collaboratorId && c.active,
+                      ) && (
+                      <option value={selectedRow.collaboratorId} disabled>
+                        {selectedRow.collaboratorDisplayName
+                          ? `${selectedRow.collaboratorDisplayName} (${selectedRow.collaboratorId}) — Ngừng hoạt động`
+                          : `${selectedRow.collaboratorId} — Ngừng hoạt động`}
+                      </option>
+                    )}
+                    {(selectedRowCatalog?.collaborators ?? [])
+                      .filter((c) => c.active)
+                      .map((c) => (
+                        <option key={c.collaborator_id} value={c.collaborator_id}>
+                          {c.display_name} ({c.collaborator_id})
                         </option>
-                      )}
-                      {(selectedRowCatalog?.collaborators ?? [])
-                        .filter((c) => c.active)
-                        .map((c) => (
-                          <option key={c.collaborator_id} value={c.collaborator_id}>
-                            {c.display_name} ({c.collaborator_id})
-                          </option>
-                        ))}
-                    </select>
-                  </Field>
-                )}
+                      ))}
+                  </select>
+                </Field>
                 <Field label={<><span>Loại hình lao động</span><span className={styles.requiredStar} aria-hidden="true"> *</span></>}>
                   <select aria-label="Loại hình lao động"
                     value={(selectedRowCatalog?.labor_types ?? []).some((option) =>
@@ -3636,9 +3939,9 @@ export function DirectEntryLive() {
                   </button>
                 )}
                 <button type="button" className={styles.primaryButton}
-                  onClick={() => void saveRow(selectedRow.rowId)}
+                  onClick={() => void onSavePersistedDrawerRow(selectedRow.rowId)}
                   disabled={selectedRow.state === "saving" || selectedRow.state === "conflict" ||
-                    selectedRow.state === "clean" || selectedRow.state === "saved"}>
+                    selectedRow.state === "clean" || selectedRow.state === "saved" || selectedRowLocked}>
                   {selectedRow.state === "saving" ? "Đang lưu…" : "Lưu nháp"}
                 </button>
               </div>

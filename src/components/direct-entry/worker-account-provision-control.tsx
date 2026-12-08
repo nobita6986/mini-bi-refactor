@@ -11,12 +11,16 @@ import { useNotify } from "@/components/ui/notify-provider";
 import type { WorkerDirectoryRow } from "@/lib/direct-entry/worker-directory-contract";
 import { newIdempotencyKey } from "@/lib/direct-entry/project-operations-model";
 import {
+  fetchWorkerProfileAccountStatus,
   fetchWorkerProvisionStatus,
   submitAdminResetWorkerPassword,
   submitWorkerAccountProvision,
+  submitWorkerProfileAccountProvision,
   type WorkerAccountState,
   type WorkerEntryAccountStatusDto,
   type WorkerPortalClientResult,
+  type WorkerProfileAccountStatusDto,
+  type WorkerProfileProvisionResponseDto,
   type WorkerProvisionResponseDto,
 } from "@/lib/worker-portal/client";
 import {
@@ -37,18 +41,26 @@ const ACCOUNT_STATE_BADGES: Readonly<
   LOCKED: { label: "Đã khóa", tone: "danger" },
 });
 
-type LoadState =
+type CommonLoadFailure =
   | { kind: "loading" }
   | { kind: "disabled" }
   | { kind: "forbidden"; message: string }
   | { kind: "session_expired"; message: string }
-  | { kind: "error"; message: string }
+  | { kind: "error"; message: string };
+
+type EntryLoadState =
+  | CommonLoadFailure
   | { kind: "ready"; status: WorkerEntryAccountStatusDto };
+
+type ProvisionLoadState =
+  | CommonLoadFailure
+  | { kind: "ready"; mode: "entry"; status: WorkerEntryAccountStatusDto }
+  | { kind: "ready"; mode: "profile"; status: WorkerProfileAccountStatusDto };
 
 type InlineNotice =
   | {
       kind: "success";
-      result: WorkerProvisionResponseDto;
+      result: WorkerProvisionResponseDto | WorkerProfileProvisionResponseDto;
     }
   | {
       kind: "stale_profile";
@@ -65,9 +77,9 @@ type InlineNotice =
       message: string;
     };
 
-function mapStatusLoadResult(
-  res: WorkerPortalClientResult<WorkerEntryAccountStatusDto>,
-): LoadState {
+function mapClientStatusResult<T>(
+  res: WorkerPortalClientResult<T>,
+): CommonLoadFailure | { kind: "ready"; status: T } {
   if (res.ok) {
     return { kind: "ready", status: res.data };
   }
@@ -92,9 +104,18 @@ export function WorkerAccountQuickCreate({
   onCreated,
   onResetPassword,
 }: {
-  row: Pick<WorkerDirectoryRow, "entry_id" | "entry_version" | "display_name" | "worker_account_state" | "can_reset_worker_password">;
+  row: Pick<
+    WorkerDirectoryRow,
+    | "entry_id"
+    | "entry_version"
+    | "display_name"
+    | "worker_account_state"
+    | "can_reset_worker_password"
+    | "worker_id"
+    | "worker_profile_version"
+  >;
   className: string;
-  onCreated: (entryId: string, verifiedLink?: boolean) => void;
+  onCreated: (entryId: string, verifiedLink?: boolean, workerId?: string | null) => void;
   onResetPassword?: (row: Pick<WorkerDirectoryRow, "entry_id" | "entry_version" | "display_name">, opener: HTMLElement | null) => void;
 }) {
   const notify = useNotify();
@@ -124,24 +145,41 @@ export function WorkerAccountQuickCreate({
   async function createAccount() {
     if (submitting || state !== "AVAILABLE") return;
     setSubmitting(true);
-    const result = await submitWorkerAccountProvision(row.entry_id, {
-      expected_entry_version: row.entry_version,
-      idempotency_key: newIdempotencyKey(),
-    });
+    const useRootProfile = Boolean(row.worker_id && row.worker_profile_version);
+    const result = useRootProfile
+      ? await submitWorkerProfileAccountProvision(row.worker_id as string, {
+          expected_profile_version: row.worker_profile_version as number,
+          idempotency_key: newIdempotencyKey(),
+        })
+      : await submitWorkerAccountProvision(row.entry_id, {
+          expected_entry_version: row.entry_version,
+          idempotency_key: newIdempotencyKey(),
+        });
     setSubmitting(false);
 
     if (result.ok) {
-      onCreated(row.entry_id, true);
-      notify.success({ title: result.data.mode === "ALREADY_ACTIVE"
-        ? "Đã gắn đợt làm việc vào tài khoản NLĐ"
-        : "Đã tạo tài khoản NLĐ" });
+      const targetWorkerId = result.data.worker_id ?? row.worker_id ?? null;
+      onCreated(row.entry_id, true, targetWorkerId);
+      const successTitle =
+        result.data.mode === "ALREADY_ACTIVE"
+          ? useRootProfile
+            ? result.data.worker_code
+              ? `Tài khoản NLĐ đã gắn với hồ sơ gốc ${result.data.worker_code}`
+              : "Tài khoản NLĐ đã gắn với hồ sơ gốc"
+            : "Đã gắn đợt làm việc vào tài khoản NLĐ"
+          : "Đã tạo tài khoản NLĐ";
+      notify.success({ title: successTitle });
     } else {
       if (result.kind === "already_provisioned" || result.kind === "account_locked") {
-        onCreated(row.entry_id);
+        onCreated(row.entry_id, false, row.worker_id ?? null);
       }
-      notify.error({ title: result.kind === "stale_profile"
-        ? "Hồ sơ vừa thay đổi. Tải lại danh sách rồi thử lại."
-        : sanitizeWorkerSensitiveText(result.message) });
+      const errorTitle =
+        result.kind === "stale_profile"
+          ? "Hồ sơ vừa thay đổi. Tải lại danh sách rồi thử lại."
+          : result.kind === "reconciliation_required" && result.reasons.length > 0
+            ? result.reasons.map(describeReconciliationReason).join(" ")
+            : sanitizeWorkerSensitiveText(result.message);
+      notify.error({ title: errorTitle });
     }
   }
 
@@ -177,7 +215,7 @@ export function WorkerAccountResetPasswordDialog({
   const newPasswordId = useId();
   const confirmPasswordId = useId();
 
-  const [loadState, setLoadState] = useState<LoadState>({ kind: "loading" });
+  const [loadState, setLoadState] = useState<EntryLoadState>({ kind: "loading" });
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [showNew, setShowNew] = useState(false);
@@ -196,7 +234,7 @@ export function WorkerAccountResetPasswordDialog({
 
     void fetchWorkerProvisionStatus(entryId).then((res) => {
       if (cancelled) return;
-      setLoadState(mapStatusLoadResult(res));
+      setLoadState(mapClientStatusResult(res));
     });
 
     return () => {
@@ -493,62 +531,108 @@ export function WorkerAccountResetPasswordDialog({
 }
 
 export type WorkerAccountProvisionControlProps = {
-  entryId: string;
-  entryVersion: number;
+  entryId?: string | null;
+  entryVersion?: number | null;
+  workerId?: string | null;
+  profileVersion?: number | null;
   onReloadProfile: () => void;
-  onProvisioned?: (entryId: string) => void;
+  onProvisioned?: (entryId: string, workerId?: string | null) => void;
 };
 
 export function WorkerAccountProvisionControl({
   entryId,
   entryVersion,
+  workerId,
+  profileVersion,
   onReloadProfile,
   onProvisioned,
 }: WorkerAccountProvisionControlProps) {
   const notify = useNotify();
   const sectionTitleId = useId();
 
-  const [loadState, setLoadState] = useState<LoadState>({ kind: "loading" });
+  const [loadState, setLoadState] = useState<ProvisionLoadState>({ kind: "loading" });
   const [refreshTick, setRefreshTick] = useState(0);
   const [submitting, setSubmitting] = useState(false);
   const [notice, setNotice] = useState<InlineNotice | null>(null);
 
+  const resolvedWorkerId =
+    typeof workerId === "string" && workerId.trim() !== "" ? workerId.trim() : null;
+  const resolvedEntryId =
+    typeof entryId === "string" && entryId.trim() !== "" ? entryId.trim() : null;
+
   useEffect(() => {
+    if (!resolvedWorkerId && !resolvedEntryId) return;
     let cancelled = false;
-    void fetchWorkerProvisionStatus(entryId).then((res) => {
-      if (cancelled) return;
-      setLoadState(mapStatusLoadResult(res));
-    });
+    if (resolvedWorkerId) {
+      void fetchWorkerProfileAccountStatus(resolvedWorkerId).then((res) => {
+        if (cancelled) return;
+        const mapped = mapClientStatusResult(res);
+        setLoadState(
+          mapped.kind === "ready"
+            ? { kind: "ready", mode: "profile", status: mapped.status }
+            : mapped,
+        );
+      });
+    } else if (resolvedEntryId) {
+      void fetchWorkerProvisionStatus(resolvedEntryId).then((res) => {
+        if (cancelled) return;
+        const mapped = mapClientStatusResult(res);
+        setLoadState(
+          mapped.kind === "ready"
+            ? { kind: "ready", mode: "entry", status: mapped.status }
+            : mapped,
+        );
+      });
+    }
     return () => {
       cancelled = true;
     };
-  }, [entryId, entryVersion, refreshTick]);
+  }, [resolvedWorkerId, profileVersion, resolvedEntryId, entryVersion, refreshTick]);
 
-  if (loadState.kind === "disabled" && notice === null) {
+  if ((!resolvedWorkerId && !resolvedEntryId) || (loadState.kind === "disabled" && notice === null)) {
     return null;
   }
 
+  const isProfileMode =
+    loadState.kind === "ready" ? loadState.mode === "profile" : Boolean(resolvedWorkerId);
+
   async function handleDirectProvision(expectedVersion: number, isLinkingExisting: boolean) {
-    if (submitting) return;
+    if (submitting || (!resolvedWorkerId && !resolvedEntryId)) return;
     setSubmitting(true);
     setNotice(null);
 
-    const res = await submitWorkerAccountProvision(entryId, {
-      expected_entry_version: expectedVersion,
-      reason: null,
-      idempotency_key: newIdempotencyKey(),
-    });
+    const res = resolvedWorkerId
+      ? await submitWorkerProfileAccountProvision(resolvedWorkerId, {
+          expected_profile_version: expectedVersion,
+          reason: null,
+          idempotency_key: newIdempotencyKey(),
+        })
+      : await submitWorkerAccountProvision(resolvedEntryId as string, {
+          expected_entry_version: expectedVersion,
+          reason: null,
+          idempotency_key: newIdempotencyKey(),
+        });
 
     setSubmitting(false);
 
     if (res.ok) {
+      const targetWorkerCode =
+        res.data.worker_code ??
+        (loadState.kind === "ready" && loadState.mode === "profile"
+          ? loadState.status.worker_code
+          : null);
       const toastTitle =
         res.data.mode === "ALREADY_ACTIVE" || isLinkingExisting
-          ? "Đã gắn đợt làm việc vào tài khoản NLĐ"
+          ? resolvedWorkerId
+            ? targetWorkerCode
+              ? `Đã có tài khoản gắn với hồ sơ gốc ${targetWorkerCode}`
+              : "Đã có tài khoản NLĐ"
+            : "Đã gắn đợt làm việc vào tài khoản NLĐ"
           : "Đã tạo tài khoản NLĐ";
       notify.success({ title: toastTitle });
       setNotice({ kind: "success", result: res.data });
-      onProvisioned?.(entryId);
+      onProvisioned?.(resolvedEntryId ?? "", resolvedWorkerId ?? res.data.worker_id ?? null);
+      onReloadProfile();
       setRefreshTick((value) => value + 1);
       return;
     }
@@ -591,7 +675,20 @@ export function WorkerAccountProvisionControl({
     onReloadProfile();
   }
 
-  const activeStatus = loadState.kind === "ready" ? loadState.status : null;
+  const readyState = loadState.kind === "ready" ? loadState : null;
+  const activeStatus = readyState ? readyState.status : null;
+  const profileStatus = readyState?.mode === "profile" ? readyState.status : null;
+  const entryStatus = readyState?.mode === "entry" ? readyState.status : null;
+  const expectedProvisionVersion = profileStatus
+    ? (profileVersion ?? profileStatus.profile_version)
+    : entryStatus
+      ? entryStatus.entry_version
+      : 1;
+  const isLinked = profileStatus
+    ? profileStatus.account_linked
+    : entryStatus
+      ? entryStatus.entry_linked
+      : false;
   const safeMaskedCccd = activeStatus
     ? maskWorkerCccdClient(
         activeStatus.existing_account?.cccd_masked ?? activeStatus.cccd_masked,
@@ -608,12 +705,12 @@ export function WorkerAccountProvisionControl({
   const isAlreadyLinked = Boolean(
     activeStatus &&
       activeStatus.ui_state === "ALREADY_CREATED" &&
-      activeStatus.entry_linked,
+      isLinked,
   );
   const isAlreadyCreatedUnlinkedActive = Boolean(
     activeStatus &&
       activeStatus.ui_state === "ALREADY_CREATED" &&
-      !activeStatus.entry_linked &&
+      !isLinked &&
       existingAccount?.account_state === "ACTIVE",
   );
   const isNotCreatedEligible = Boolean(
@@ -763,7 +860,9 @@ export function WorkerAccountProvisionControl({
                 >
                   {ACCOUNT_STATE_BADGES[existingAccount.account_state].label}
                 </StatusBadge>
-                <StatusBadge tone="success">Đã có tài khoản &amp; đã gắn đợt</StatusBadge>
+                <StatusBadge tone="success">
+                  {profileStatus ? "Đã có tài khoản" : "Đã có tài khoản & đã gắn đợt"}
+                </StatusBadge>
                 {safeMaskedCccd ? (
                   <span className="font-mono text-xs text-muted">
                     CCCD: {safeMaskedCccd}
@@ -775,8 +874,18 @@ export function WorkerAccountProvisionControl({
                 <strong className="font-medium text-foreground">
                   {sanitizeWorkerSensitiveText(existingAccount.display_name)}
                 </strong>{" "}
-                đã gắn {existingAccount.verified_episode_count} đợt làm việc xác minh. NLĐ đăng
-                nhập tại <span className="font-mono font-medium">/login</span> (mục{" "}
+                {profileStatus ? (
+                  <>
+                    gắn với hồ sơ gốc{" "}
+                    <strong className="font-mono font-medium text-foreground">
+                      {profileStatus.worker_code}
+                    </strong>{" "}
+                    ({existingAccount.verified_episode_count} đợt làm việc xác minh).
+                  </>
+                ) : (
+                  <>đã gắn {existingAccount.verified_episode_count} đợt làm việc xác minh.</>
+                )}{" "}
+                NLĐ đăng nhập tại <span className="font-mono font-medium">/login</span> (mục{" "}
                 <strong>NLĐ</strong>) bằng Số CCCD 12 số.
               </p>
             </div>
@@ -806,20 +915,25 @@ export function WorkerAccountProvisionControl({
                     size="sm"
                     disabled={submitting}
                     onClick={() =>
-                      void handleDirectProvision(activeStatus.entry_version, true)
+                      void handleDirectProvision(expectedProvisionVersion, true)
                     }
                   >
                     <UserPlus aria-hidden className="h-3.5 w-3.5" />
                     {submitting
-                      ? "Đang gắn đợt…"
-                      : "Gắn đợt này vào tài khoản NLĐ"}
+                      ? "Đang gắn…"
+                      : isProfileMode
+                        ? "Liên kết tài khoản với hồ sơ gốc"
+                        : "Gắn đợt này vào tài khoản NLĐ"}
                   </Button>
                 ) : null}
               </div>
               {activeStatus.can_provision ? (
                 <p className={styles.documentStatus}>
                   CCCD này đã có tài khoản đang hoạt động ({existingAccount.verified_episode_count}{" "}
-                  đợt). Đối chiếu CCCD và bấm để gắn thêm đợt làm việc này vào tài khoản hiện có.
+                  đợt). Đối chiếu CCCD và bấm để{" "}
+                  {isProfileMode
+                    ? "gắn tài khoản vào hồ sơ gốc hiện có."
+                    : "gắn thêm đợt làm việc này vào tài khoản hiện có."}
                 </p>
               ) : (
                 <Alert tone="warning" title="Không đủ quyền gắn đợt làm việc">
@@ -850,7 +964,7 @@ export function WorkerAccountProvisionControl({
                       size="sm"
                       disabled={submitting}
                       onClick={() =>
-                        void handleDirectProvision(activeStatus.entry_version, false)
+                        void handleDirectProvision(expectedProvisionVersion, false)
                       }
                     >
                       <UserPlus aria-hidden className="h-3.5 w-3.5" />
@@ -942,12 +1056,25 @@ export function WorkerAccountProvisionControl({
             <div className="min-w-0 space-y-1">
               <p className="font-semibold">
                 {notice.result.mode === "ALREADY_ACTIVE"
-                  ? "Đã gắn đợt làm việc vào tài khoản NLĐ"
+                  ? isProfileMode
+                    ? notice.result.worker_code
+                      ? `Đã có tài khoản gắn với hồ sơ gốc ${notice.result.worker_code}`
+                      : "Đã có tài khoản NLĐ"
+                    : "Đã gắn đợt làm việc vào tài khoản NLĐ"
                   : "Đã tạo tài khoản Cổng NLĐ thành công"}
               </p>
               <p className="text-xs">
                 Họ tên:{" "}
                 <strong>{sanitizeWorkerSensitiveText(notice.result.display_name)}</strong> ·
+                {notice.result.worker_code || profileStatus?.worker_code ? (
+                  <>
+                    {" "}Tài khoản gắn với hồ sơ gốc{" "}
+                    <strong className="font-mono">
+                      {notice.result.worker_code ?? profileStatus?.worker_code}
+                    </strong>{" "}
+                    ·
+                  </>
+                ) : null}{" "}
                 CCCD:{" "}
                 <span className="font-mono font-medium">
                   {maskWorkerCccdClient(notice.result.cccd_masked) ?? "********"}

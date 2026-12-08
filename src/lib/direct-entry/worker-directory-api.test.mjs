@@ -210,3 +210,31 @@ test("uses allowed worker tabs for early denial while keeping the directory scop
   assert.equal(res.status, 200);
   assert.equal(deps.calls[0]?.input.scope, "recruited");
 });
+
+test("entry_id, worker_id, and intake_confirmation_status are validated and forwarded to the repository", async () => {
+  const workerId = "a1000000-0000-4000-8000-000000000001";
+  const deps = dependencies();
+
+  for (const invalid of [
+    "/api/direct-entry/workers?scope=managed&entry_id=bad-uuid",
+    "/api/direct-entry/workers?scope=managed&worker_id=001095000123",
+    "/api/direct-entry/workers?scope=managed&intake_confirmation_status=INVALID",
+  ]) {
+    const res = await listWorkers(request(invalid), "true", deps);
+    assert.equal(res.status, 400, invalid);
+    assert.equal((await res.json()).code, "WORKER_QUERY_INVALID", invalid);
+  }
+  assert.equal(deps.calls.length, 0);
+
+  const okRes = await listWorkers(
+    request(
+      `/api/direct-entry/workers?scope=managed&project_id=proj_a&entry_id=${entryId}&worker_id=${workerId}&intake_confirmation_status=PENDING`,
+    ),
+    "true",
+    deps,
+  );
+  assert.equal(okRes.status, 200);
+  assert.equal(deps.calls[0].input.entry_id, entryId);
+  assert.equal(deps.calls[0].input.worker_id, workerId);
+  assert.equal(deps.calls[0].input.intake_confirmation_status, "PENDING");
+});

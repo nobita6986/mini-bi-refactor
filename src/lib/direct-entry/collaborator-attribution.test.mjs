@@ -535,8 +535,8 @@ test("worker detail, directory, export, and edit options support active and deac
   assert.equal(dirRow?.collaborator_id, "CTV002");
   assert.equal(dirRow?.collaborator_display_name, "Lê CTV Ngừng");
 
-  assert.equal(WORKER_EXPORT_COLUMNS.length, 23);
-  assert.equal(WORKER_EXPORT_COLUMNS[22]?.header, "Giới tính");
+  assert.equal(WORKER_EXPORT_COLUMNS.length, 24);
+  assert.equal(WORKER_EXPORT_COLUMNS[23]?.header, "Giới tính");
   const expRow = projectWorkerExportRow({
     employee_code: "hrp-2026-000001",
     display_name: "Nguyễn Văn A",
@@ -575,13 +575,104 @@ test("worker detail, directory, export, and edit options support active and deac
   assert.equal(options[1].value, "CTV001");
 });
 
-test("UI components wire 3 source options and dependent CTV controls", () => {
+test("UI components wire 3 source options and dependent HRP-first CTV controls", () => {
   const gridSrc = readFileSync(new URL("../../components/direct-entry/direct-entry-spreadsheet-grid.tsx", import.meta.url), "utf8");
   const formSrc = readFileSync(new URL("../../components/direct-entry/direct-entry-multi-entry-form.tsx", import.meta.url), "utf8");
   const liveSrc = readFileSync(new URL("../../components/direct-entry/direct-entry-live.tsx", import.meta.url), "utf8");
   assert.match(gridSrc, /<option value="ctv">CTV<\/option>/);
-  assert.match(gridSrc, /column\.key !== "collaborator_id" \|\| row\.providerType === "ctv"/);
+  assert.match(gridSrc, /column\.key !== "collaborator_id" \|\|\s*\(row\.providerType === "ctv" && \(row\.cells\.recruiter_id \?\? ""\)\.trim\(\) !== ""\)/);
   assert.match(formSrc, /<option value="ctv">CTV<\/option>/);
-  assert.match(formSrc, /disabled=\{row\.providerType !== "ctv"\}/);
+  assert.match(formSrc, /disabled=\{row\.providerType !== "ctv" \|\| !\(cells\.recruiter_id \?\? ""\)\.trim\(\)\}/);
   assert.match(liveSrc, /collaborator_id/);
+});
+
+test("A-for-B+X proxy roundtrip preserves HRP B + CTV X and source-switch/recruiter-clear clears CTV", () => {
+  const HRP_B_ID = "93000000-0000-4000-8000-000000000099";
+  const catalogFor = () => ({
+    projects: [{ id: "P1", label: "Compal" }],
+    recruiters: [
+      { id: HRP_RECRUITER_ID, label: "Nguyễn An", provider_type: "hrp", personnel_code: "nvtd01", vendor_id: null },
+      { id: HRP_B_ID, label: "Trần B", provider_type: "hrp", personnel_code: "nvtd02", vendor_id: null },
+      { id: VENDOR_RECRUITER_ID, label: "Vendor Alpha", provider_type: "vendor", personnel_code: null, vendor_id: "VENDOR_A" },
+    ],
+    labor_types: [{ id: "PERMANENT", label: "Chính thức" }],
+    collaborators: [
+      { id: "CTV001", label: "Trần CTV Một (CTV001)", active: true },
+    ],
+  });
+
+  // User A creates a CTV row attributing HRP B + CTV X ("CTV001")
+  let model = createSpreadsheetRowModel();
+  const rowId = model.rows[0].clientRowId;
+  model = updateSpreadsheetRowProviderType(model, rowId, "ctv");
+  model = updateSpreadsheetRowCells(model, rowId, {
+    project_id: "P1",
+    recruiter_id: HRP_B_ID,
+    collaborator_id: "CTV001",
+    labor_type: "PERMANENT",
+    first_work_date: "2026-11-28",
+    display_name: "Nguyễn Văn Proxy",
+    national_id: "079095008811",
+  });
+  const validated = buildSpreadsheetValidation({
+    rows: [model.rows[0]],
+    referenceDate: "2026-11-28",
+    catalogFor,
+    existing: [],
+  });
+  assert.equal(validated.canSave, true);
+  assert.equal(validated.preview?.rows[0]?.resolved.recruiter_id, HRP_B_ID);
+  assert.equal(validated.preview?.rows[0]?.resolved.collaborator_id, "CTV001");
+  const batchBody = buildServerGeneratedFullProfileRequestBody(validated.preview.rows);
+  assert.equal(batchBody?.rows[0]?.recruiter_id, HRP_B_ID);
+  assert.equal(batchBody?.rows[0]?.collaborator_id, "CTV001");
+
+  // Clearing recruiter_id clears collaborator_id too
+  const clearedRecruiter = updateSpreadsheetRowCells(model, rowId, { recruiter_id: "" });
+  assert.equal(clearedRecruiter.rows[0].collaboratorId, "");
+  assert.equal(clearedRecruiter.rows[0].cells.collaborator_id, "");
+
+  // Persisted draft projection & buildDraftUpdatePayload keep collaborator_id null unless providerType === "ctv"
+  const persistedCtv = draftRowFromProjection({
+    entry_id: ENTRY_ID,
+    submission_id: SUBMISSION_ID,
+    entry_version: 1,
+    submission_version: 1,
+    submission_state: "DRAFT",
+    project_id: "P1",
+    project_display_name: "Compal",
+    first_work_date: "2026-11-28",
+    employee_code: "hrp-2026-000001",
+    worker_display_name: "Nguyễn Văn Proxy",
+    recruiter_id: HRP_B_ID,
+    recruiter_display_name: "Trần B",
+    provider_type: "hrp",
+    team_id: "94000000-0000-4000-8000-000000000001",
+    team_display_name: "Team 1",
+    collaborator_id: "CTV001",
+    collaborator_display_name: "Trần CTV Một",
+    labor_type: "PERMANENT",
+    labor_type_display: "Chính thức",
+    employment_status: "ON",
+    profile: {
+      contract_version: "worker-profile/1.0",
+      worker_details: {
+        display_name: { state: "provided", value: "Nguyễn Văn Proxy" },
+        gender: { state: "omitted" },
+        date_of_birth: { state: "omitted" },
+        national_id: { state: "provided", value: "079095008811" },
+        national_id_issued_at: { state: "omitted" },
+        national_id_issued_place: { state: "omitted" },
+        address: { state: "omitted" },
+        phone: { state: "omitted" },
+      },
+      general_note: { state: "omitted" },
+      employment: null,
+      payment: null,
+    },
+  });
+  const switchedToHrp = updateLiveDraftRow([persistedCtv], persistedCtv.rowId, {
+    providerType: "hrp",
+  })[0];
+  assert.equal(buildDraftUpdatePayload(switchedToHrp, null)?.collaborator_id, null);
 });

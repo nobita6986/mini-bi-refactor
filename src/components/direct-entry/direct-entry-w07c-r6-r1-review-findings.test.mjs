@@ -90,14 +90,13 @@ test("R6-R1-2: chi catalog ngay HCM cua trang duoc load", () => {
   }
 });
 
-test("R6-R1-3: change request khong con native date input cho first_work_date", () => {
+test("R6-R1-3: change request khong con native date input cho first_work_date va status-date", () => {
   const text = stripComments(proposer);
-  assert.equal(/type="date"/.test(text.replace(/id="status-date"[\s\S]{0,200}/, "")), false,
-    "chi con status-date (field nghiep vu khac) duoc phep la native date");
+  assert.equal(/type="date"/.test(text), false,
+    "change request khong duoc dung native input type=date");
   assert.match(text, /<DdmmDateInput/);
   assert.match(text, /onCommit=\{\(iso\) => editEntry\(entry\.entry_id, \{ first_work_date: iso \}\)\}/);
-  // status-date (ngay hieu luc trang thai) KHONG bi doi.
-  assert.match(text, /id="status-date" type="date"/);
+  assert.match(text, /<VnDateField id="status-date"/);
 });
 
 test("R6-R1-4: ngay trong change request khong dieu khien catalog Du an / Nguoi tuyen", () => {
@@ -141,7 +140,7 @@ test("R6-R1-5/6/7/8: vong doi settle cua editor ngay", () => {
 });
 
 test("R6-R1-9: khong con native date input cho first_work_date tren moi be mat", () => {
-  for (const [name, source] of [["live", live], ["grid", grid], ["shell", shell], ["proposer", stripComments(proposer).replace(/id="status-date"[\s\S]{0,200}/, "")]]) {
+  for (const [name, source] of [["live", live], ["grid", grid], ["shell", shell], ["proposer", proposer]]) {
     assert.equal(/type="date"/.test(stripComments(source)), false, name + " con type=date");
   }
   assert.equal(formatDateToDDMM("2026-10-02"), "02/10/2026");

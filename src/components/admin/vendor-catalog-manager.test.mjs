@@ -49,8 +49,9 @@ test("create date defaults only from authoritative list data and is required API
   assert.match(source, /validFrom: listState\.list\.authorization_date/);
   assert.match(source, /if \(listState\.kind !== "loaded"\)[\s\S]{0,180}return/);
   assert.match(source, /pendingIntent !== null \|\| list === null/);
-  assert.match(source, /label="Ngày hiệu lực" type="date"/);
-  assert.match(source, /value=\{form\.validFrom\} maxLength=\{10\} required/);
+  assert.match(source, /Ngày hiệu lực[\s\S]{0,120}<VnDateField[\s\S]{0,160}id="vendor-valid-from"/);
+  assert.match(source, /value=\{form\.validFrom\}[\s\S]{0,60}required/);
+  assert.doesNotMatch(source, /type="date"/);
   assert.match(source, /effectiveDate: form\.validFrom/);
   assert.doesNotMatch(source, /new Date\(\)|toISOString\(\)/);
 });

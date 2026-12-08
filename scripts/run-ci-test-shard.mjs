@@ -74,6 +74,11 @@ const POSTGRES_TEST_FILES = new Set([
   "scripts/finance-v2-period-close-concurrency.test.mjs",
   "scripts/worker-identity-phase1-db.test.mjs",
   "scripts/worker-identity-phase2-db.test.mjs",
+  "scripts/worker-identity-phase3-db.test.mjs",
+  "scripts/worker-identity-phase4-acceptance.test.mjs",
+  "scripts/worker-identity-phase6-rehearsal.test.mjs",
+  "scripts/worker-identity-r3-db.test.mjs",
+  "scripts/worker-identity-r4-auto-merge-db.test.mjs",
 ]);
 // shortcut: median suite durations (s) from green CI runs #368-#374
 // (47466900370, 47472539908, 47473567193, 47491478395, 47526693625, 47528150508, 47529970104);
@@ -264,6 +269,8 @@ const POSTGRES_TEST_WEIGHTS = {
   "test:wp10-7-3d-archive-restore": 15.7,
   "test:offboarding-report": 12.7,
   "test:worker-identity-phase1": 12.3,
+  "test:worker-identity-phase4": 11,
+  "test:worker-identity-r4": 8,
   "test:wp10-7-3b-team-leader-authz-managed-cutover": 11.6,
   "test:pr28-cleanup-preflight": 9.2,
   "test:vendor-referrer-attribution": 9,

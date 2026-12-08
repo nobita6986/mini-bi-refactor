@@ -12,6 +12,7 @@ import {
   type KeyboardEvent,
 } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { formatVnDate } from "@/lib/vn-date-format";
 
 import { EmptyState } from "@/components/reporting/empty-state";
 import { ErrorState } from "@/components/reporting/error-state";
@@ -19,6 +20,7 @@ import { Alert } from "@/components/ui/alert";
 import { StatusBadge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardHeader } from "@/components/ui/card";
+import { VnDateField } from "@/components/ui/vn-date-field";
 import {
   DATA_TABLE_CLASS,
   DATA_TABLE_HEAD_CLASS,
@@ -192,7 +194,7 @@ function parseCoordinateField(
 
 function validateClientDateRange(fromDate: string, toDate: string): string | null {
   if (!isValidIsoCalendarDate(fromDate) || !isValidIsoCalendarDate(toDate)) {
-    return "Ngày lọc không hợp lệ (định dạng YYYY-MM-DD).";
+    return "Ngày lọc không hợp lệ (định dạng dd/mm/yyyy).";
   }
   if (fromDate > toDate) {
     return "Ngày bắt đầu không được lớn hơn ngày kết thúc.";
@@ -675,7 +677,7 @@ function AttendanceCheckinDetailBody({
             </dd>
             <dd className="mt-0.5 text-xs text-muted">
               Ngày nghiệp vụ:{" "}
-              <span className="font-mono text-foreground">{item.business_date}</span> · Lần #
+              <span className="font-mono text-foreground">{formatVnDate(item.business_date)}</span> · Lần #
               {item.sequence_in_day} trong ngày
             </dd>
           </div>
@@ -1801,11 +1803,11 @@ export function AttendanceReportManager({
               <span>
                 Khoảng ngày nghiệp vụ đang xem:{" "}
                 <strong className="font-mono text-foreground">
-                  {activeReport?.filters.from_date ?? appliedFilters.fromDate}
+                  {formatVnDate(activeReport?.filters.from_date ?? appliedFilters.fromDate)}
                 </strong>{" "}
                 đến{" "}
                 <strong className="font-mono text-foreground">
-                  {activeReport?.filters.to_date ?? appliedFilters.toDate}
+                  {formatVnDate(activeReport?.filters.to_date ?? appliedFilters.toDate)}
                 </strong>
                 {" · Nhân viên: "}
                 <strong className="text-foreground">
@@ -1824,11 +1826,10 @@ export function AttendanceReportManager({
               >
                 Từ ngày (giờ nghiệp vụ)
               </label>
-              <input
+              <VnDateField
                 id="attendance-from-date"
-                type="date"
                 value={fromInput}
-                onChange={(event) => setFromInput(event.target.value)}
+                onChange={(iso) => setFromInput(iso)}
                 className={INPUT_CLASS}
               />
             </div>
@@ -1839,11 +1840,10 @@ export function AttendanceReportManager({
               >
                 Đến ngày (giờ nghiệp vụ)
               </label>
-              <input
+              <VnDateField
                 id="attendance-to-date"
-                type="date"
                 value={toInput}
-                onChange={(event) => setToInput(event.target.value)}
+                onChange={(iso) => setToInput(iso)}
                 className={INPUT_CLASS}
               />
             </div>
@@ -2002,7 +2002,7 @@ export function AttendanceReportManager({
                             </p>
                             <p className="text-xs text-muted">
                               Ngày NV:{" "}
-                              <span className="font-mono">{item.business_date}</span> · Lần #
+                              <span className="font-mono">{formatVnDate(item.business_date)}</span> · Lần #
                               {item.sequence_in_day}
                             </p>
                           </div>

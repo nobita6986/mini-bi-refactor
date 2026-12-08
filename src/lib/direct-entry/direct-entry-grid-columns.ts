@@ -68,14 +68,14 @@ export const DIRECT_ENTRY_DEFAULT_GRID_COLUMN_KEYS: readonly string[] = Object.f
   "collaborator_id",
   "labor_type",
   "first_work_date",
-  "initial_status",
+  "national_id",
   "display_name",
   "phone",
-  "national_id",
   "gender",
   "date_of_birth",
   "national_id_issued_at",
   "address",
+  "initial_status",
   "account_number",
   "bank_name",
   "account_holder_name",
@@ -134,7 +134,7 @@ export function recruitersForProvider(
 }
 
 type FieldColumnOptions = Pick<DirectEntryGridColumn, "group" | "pasteMode" | "width" | "editor"> &
-  Partial<Pick<DirectEntryGridColumn, "editable" | "visibleByDefault" | "label">>;
+  Partial<Pick<DirectEntryGridColumn, "editable" | "visibleByDefault" | "label" | "required">>;
 
 function fieldColumn(key: string, options: FieldColumnOptions): DirectEntryGridColumn {
   const contractField = workerProfileField(key);
@@ -145,7 +145,7 @@ function fieldColumn(key: string, options: FieldColumnOptions): DirectEntryGridC
     group: options.group,
     editable: options.editable ?? options.pasteMode === "write",
     pasteMode: options.pasteMode,
-    required: contractField.requirement === "required",
+    required: options.required ?? contractField.requirement === "required",
     width: options.width,
     visibleByDefault: options.visibleByDefault ?? true,
     editor: options.editor,
@@ -184,7 +184,7 @@ export const DIRECT_ENTRY_GRID_COLUMNS: readonly DirectEntryGridColumn[] = Objec
   fieldColumn("age_years", { group: "derived", pasteMode: "validate-only", width: 88,
     editor: "readonly", editable: false }),
   fieldColumn("national_id", { group: "worker", pasteMode: "write", width: 150,
-    editor: "text" }),
+    editor: "text", label: "CCCD", required: true }),
   fieldColumn("national_id_issued_at", { group: "worker", pasteMode: "write", width: 130,
     // P3-W07C-R2: ordinary text through cell/payload/JSONB/read; no date parsing.
     editor: "text" }),
@@ -201,7 +201,7 @@ export const DIRECT_ENTRY_GRID_COLUMNS: readonly DirectEntryGridColumn[] = Objec
   fieldColumn("provider_hint", { group: "derived", pasteMode: "validate-only", width: 150,
     editor: "readonly", editable: false, label: "HRP/Vendor" }),
   uiColumn({ key: "provider_type", label: "Nguồn", group: "entry", editable: true,
-    pasteMode: "ignore", required: false, width: 140, visibleByDefault: true, editor: "select" }),
+    pasteMode: "ignore", required: true, width: 140, visibleByDefault: true, editor: "select" }),
   fieldColumn("recruiter_id", { group: "entry", pasteMode: "write", width: 210,
     editor: "catalog", label: "Người tuyển / Vendor" }),
   uiColumn({ key: "collaborator_id", label: "CTV", group: "entry", editable: true,

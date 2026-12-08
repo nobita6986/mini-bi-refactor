@@ -726,9 +726,9 @@ test("leave-api monthly report and .xlsx export return valid workbook with forma
   assert.equal(sheet.getRow(2).getCell(1).value, "NV001");
   assert.equal(sheet.getRow(2).getCell(2).value, "Nguyễn Văn A");
   assert.equal(sheet.getRow(2).getCell(9).value, "2"); // 2 attendance days
-  assert.equal(sheet.getRow(2).getCell(10).value, "2026-03-02, 2026-03-03");
+  assert.equal(sheet.getRow(2).getCell(10).value, "02/03/2026, 03/03/2026");
   assert.ok(
-    String(sheet.getRow(2).getCell(11).value).includes("2026-03-10: Phép năm (Cả ngày)"),
+    String(sheet.getRow(2).getCell(11).value).includes("10/03/2026: Phép năm (Cả ngày)"),
   );
   assert.equal(sheet.getRow(2).getCell(12).value, "1.5"); // 3 half-day units = 1.5 days Phép năm
   assert.equal(sheet.getRow(2).getCell(14).value, "1"); // 2 half-day units = 1 day Nghỉ cưới
@@ -737,7 +737,7 @@ test("leave-api monthly report and .xlsx export return valid workbook with forma
 
   const detailSheet = workbook.getWorksheet("Chi tiết ngày công & nghỉ");
   assert.ok(detailSheet, "Worksheet Chi tiết ngày công & nghỉ exists");
-  assert.equal(detailSheet.getRow(2).getCell(6).value, "2026-03-10");
+  assert.equal(detailSheet.getRow(2).getCell(6).value, "10/03/2026");
   assert.equal(detailSheet.getRow(2).getCell(9).value, "Phép năm");
   assert.equal(detailSheet.getRow(2).getCell(10).value, "Cả ngày");
 
@@ -1228,8 +1228,15 @@ test("WP10-3: repository patchAdminConfig UPSERT_EMPLOYEE_PROFILE passes p_unit_
         },
         unit_kind: "UNCLASSIFIED",
         employment_status: "OFFICIAL",
-        attendance_dates: [],
-        leave_days: [],
+        work_start_date: "2026-09-07",
+        official_effective_date: "2026-07-09",
+        attendance_dates: ["2026-09-07", "2026-07-09"],
+        leave_days: [
+          { leave_date: "2026-09-07", session_code: "AM", leave_type: "ANNUAL", half_day_units: 1 },
+        ],
+        pending_leave_days: [
+          { leave_date: "2026-11-12", session_code: "PM", leave_type: "SICK", half_day_units: 1 },
+        ],
         balance: {},
       },
       {
@@ -1247,5 +1254,13 @@ test("WP10-3: repository patchAdminConfig UPSERT_EMPLOYEE_PROFILE passes p_unit_
   await wb.xlsx.load(Buffer.from(bytes));
   const sheet = wb.getWorksheet("Nghỉ phép 2026-11");
   assert.equal(sheet.getRow(2).getCell(4).value, "Vận hành");
+  assert.equal(sheet.getRow(2).getCell(7).value, "07/09/2026");
+  assert.equal(sheet.getRow(2).getCell(8).value, "09/07/2026");
+  assert.equal(sheet.getRow(2).getCell(10).value, "07/09/2026, 09/07/2026");
+  assert.equal(sheet.getRow(2).getCell(11).value, "07/09/2026: Phép năm (Buổi sáng)");
   assert.equal(sheet.getRow(3).getCell(4).value, "MARKETING");
+  const detailSheet = wb.getWorksheet("Chi tiết ngày công & nghỉ");
+  assert.equal(detailSheet.getRow(2).getCell(6).value, "07/09/2026");
+  assert.equal(detailSheet.getRow(3).getCell(6).value, "12/11/2026");
+  assert.equal(detailSheet.getRow(4).getCell(6).value, "09/07/2026");
 });

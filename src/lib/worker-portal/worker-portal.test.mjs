@@ -6,6 +6,7 @@ import {
   isWorkerPortalEnabled,
 } from "./feature-flags.ts";
 import {
+  describeReconciliationReason,
   maskWorkerCccdClient,
   normalizeWorkerLoginCccd,
   sanitizeWorkerErrorMessage,
@@ -15,9 +16,11 @@ import {
   fetchWorkerPortalEpisodeDetail,
   fetchWorkerPortalEpisodes,
   fetchWorkerPortalProfile,
+  fetchWorkerProfileAccountStatus,
   fetchWorkerProvisionStatus,
   submitAdminResetWorkerPassword,
   submitWorkerAccountProvision,
+  submitWorkerProfileAccountProvision,
 } from "./client.ts";
 import { decideWorkerPortalPageAccess } from "./portal-access.ts";
 import { WORKER_PORTAL_UI_FIXTURES } from "./fixtures.ts";
@@ -334,4 +337,156 @@ test("submitAdminResetWorkerPassword handles success, replay, indeterminate 409,
   );
   assert.equal(disabled.ok, false);
   if (!disabled.ok) assert.equal(disabled.kind, "disabled");
+});
+
+test("R3 root-profile client helpers, 0-episode portal projection, and reconciliation reason labels", async () => {
+  const workerId = "10000000-0000-4000-8000-000000000901";
+
+  for (const reasonCode of [
+    "MISSING_CCCD",
+    "INVALID_CCCD",
+    "PROFILE_NOT_VERIFIED",
+    "IDENTITY_REVIEW_HOLD_OPEN",
+    "PROFILE_NOT_LINKED",
+    "ACCOUNT_MAPPING_REVIEW_REQUIRED",
+    "PROFILE_NOT_FOUND",
+  ]) {
+    const label = describeReconciliationReason(reasonCode);
+    assert.notEqual(label, reasonCode);
+    assert.ok(label.length > 5);
+  }
+
+  const profileStatusRes = await fetchWorkerProfileAccountStatus(workerId, async (url, init) => {
+    assert.equal(init.method, "GET");
+    assert.equal(url, `/api/direct-entry/worker-profiles/${encodeURIComponent(workerId)}/worker-account`);
+    return Response.json(
+      {
+        ok: true,
+        status: {
+          worker_id: workerId,
+          worker_code: "NLD-0003433",
+          profile_version: 2,
+          identity_status: "VERIFIED",
+          display_name: "Nguyễn Văn Gốc",
+          cccd_masked: "********0123",
+          cccd_last4: "0123",
+          cccd_valid: true,
+          ui_state: "NOT_CREATED",
+          can_provision: true,
+          account_linked: false,
+          reconciliation_reasons: [],
+          eligible_episode_count: 0,
+          verified_episode_count: 0,
+          existing_account: null,
+        },
+      },
+      { status: 200 },
+    );
+  });
+  assert.equal(profileStatusRes.ok, true);
+  if (profileStatusRes.ok) {
+    assert.equal(profileStatusRes.data.worker_code, "NLD-0003433");
+    assert.equal(profileStatusRes.data.eligible_episode_count, 0);
+  }
+
+  const reqPayload = {
+    expected_profile_version: 2,
+    reason: "Cấp từ hồ sơ gốc",
+    idempotency_key: "root-ui-key-001",
+  };
+  const profileProvisionRes = await submitWorkerProfileAccountProvision(
+    workerId,
+    reqPayload,
+    async (url, init) => {
+      assert.equal(
+        url,
+        `/api/direct-entry/worker-profiles/${encodeURIComponent(workerId)}/worker-account/provision`,
+      );
+      const headers = new Headers(init.headers);
+      assert.equal(headers.get("Idempotency-Key"), reqPayload.idempotency_key);
+      assert.deepEqual(JSON.parse(String(init.body)), reqPayload);
+      return Response.json(
+        {
+          ok: true,
+          provision: {
+            mode: "PROVISION_AUTH",
+            worker_account_id: "20000000-0000-4000-8000-000000000902",
+            worker_id: workerId,
+            worker_code: "NLD-0003433",
+            profile_version: 2,
+            identity_status: "VERIFIED",
+            app_user_id: "30000000-0000-4000-8000-000000000903",
+            entry_id: null,
+            link_id: null,
+            cccd_masked: "********0123",
+            cccd_last4: "0123",
+            display_name: "Nguyễn Văn Gốc",
+            account_state: "ACTIVE",
+            must_change_password: false,
+            activated_at: "2026-12-07T01:00:00.000Z",
+            auto_links_created_count: 2,
+            resumed: false,
+            default_password: "STRIPPED",
+          },
+        },
+        { status: 200 },
+      );
+    },
+  );
+  assert.equal(profileProvisionRes.ok, true);
+  if (profileProvisionRes.ok) {
+    assert.equal(profileProvisionRes.data.entry_id, null);
+    assert.equal(profileProvisionRes.data.link_id, null);
+    assert.equal(profileProvisionRes.data.auto_links_created_count, 2);
+    assert.equal("default_password" in profileProvisionRes.data, false);
+  }
+
+  const zeroEpisodeProfile = await fetchWorkerPortalProfile(async () =>
+    Response.json(
+      {
+        ok: true,
+        profile: {
+          worker_account_id: "20000000-0000-4000-8000-000000000902",
+          worker_id: workerId,
+          worker_code: "NLD-0003433",
+          app_user_id: "30000000-0000-4000-8000-000000000903",
+          display_name: "Nguyễn Văn Gốc",
+          cccd_masked: "********0123",
+          cccd_last4: "0123",
+          account_state: "ACTIVE",
+          activated_at: "2026-12-07T01:00:00.000Z",
+          must_change_password: false,
+          password_changed_at: null,
+          verified_episode_count: 0,
+          version: 1,
+        },
+      },
+      { status: 200 },
+    ),
+  );
+  assert.equal(zeroEpisodeProfile.ok, true);
+  if (zeroEpisodeProfile.ok) {
+    assert.equal(zeroEpisodeProfile.data.worker_id, workerId);
+    assert.equal(zeroEpisodeProfile.data.worker_code, "NLD-0003433");
+    assert.equal(zeroEpisodeProfile.data.verified_episode_count, 0);
+  }
+
+  const emptyEpisodes = await fetchWorkerPortalEpisodes(undefined, async () =>
+    Response.json(
+      {
+        ok: true,
+        worker_account_id: "20000000-0000-4000-8000-000000000902",
+        page: 1,
+        page_size: 25,
+        total: 0,
+        episodes: [],
+      },
+      { status: 200 },
+    ),
+  );
+  assert.equal(emptyEpisodes.ok, true);
+  if (emptyEpisodes.ok) {
+    assert.equal(emptyEpisodes.data.total, 0);
+    assert.deepEqual(emptyEpisodes.data.episodes, []);
+  }
 });

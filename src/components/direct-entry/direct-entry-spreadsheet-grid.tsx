@@ -377,7 +377,9 @@ function SearchableCatalogCellEditor(
       }));
     }
     if (props.columnKey === "collaborator_id") {
-      if (props.row.providerType !== "ctv") return [];
+      if (props.row.providerType !== "ctv" || (props.row.cells.recruiter_id ?? "").trim() === "") {
+        return [];
+      }
       return (rowCatalogs?.collaborators ?? [])
         .filter((collaborator) => collaborator.active !== false)
         .map((collaborator) => ({
@@ -392,7 +394,7 @@ function SearchableCatalogCellEditor(
         label: recruiter.label,
         keywords: [recruiter.personnel_code, recruiter.vendor_id].filter(Boolean).join(" "),
       }));
-  }, [props.columnKey, props.row.providerType, rowCatalogs]);
+  }, [props.columnKey, props.row.cells.recruiter_id, props.row.providerType, rowCatalogs]);
 
   /** Ca hai cot deu luu stable catalog ID; label/keywords chi de hien thi/nhan dien row cu. */
   const selected = findCatalogOptionByStoredValue(options, storedValue);
@@ -836,7 +838,8 @@ export function DirectEntrySpreadsheetGrid(props: DirectEntrySpreadsheetGridProp
           key: column.key, name: headerLabel, width: scaledWidth, resizable: true,
           editable: (row: SpreadsheetGridRow) => isEditable(row, column.key) &&
             (column.key !== "recruiter_id" || row.providerType !== "") &&
-            (column.key !== "collaborator_id" || row.providerType === "ctv"),
+            (column.key !== "collaborator_id" ||
+              (row.providerType === "ctv" && (row.cells.recruiter_id ?? "").trim() !== "")),
           renderCell,
           renderEditCell: (editProps: RenderEditCellProps<SpreadsheetGridRow>) => (
             column.key === "project_id" || column.key === "recruiter_id" ||

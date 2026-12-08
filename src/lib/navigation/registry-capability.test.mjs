@@ -46,6 +46,7 @@ const {
   salaryAdvanceNavPredicate,
   workerPortalNavPredicate,
   workerAttendanceNavPredicate,
+  canManageWorkerReviewHolds,
   resolveNavCapabilityPredicate,
 } = cap;
 const { CURRENT_NAV_ENTRIES, filterEntriesForActor, groupNavEntries, projectNavMenuEntries } = reg;
@@ -2374,6 +2375,106 @@ test("workerAttendanceReportNavPredicate opens /attendance/workers for BOTH PM-o
       worker_account: { account_state: "ACTIVE", must_change_password: false },
       hasWorkerAttendanceReportAccess: true,
     }),
+    false,
+  );
+});
+
+test("canManageWorkerReviewHolds mirrors SQL worker_identity__internal_assert_review_hold_ops", () => {
+  const all = [{ kind: "all", reference: "all" }];
+  const team = [{ kind: "team", reference: "team-1" }];
+  const own = [{ kind: "own", reference: "u-1" }];
+
+  assert.equal(canManageWorkerReviewHolds(null), false);
+  assert.equal(canManageWorkerReviewHolds(undefined), false);
+  assert.equal(
+    canManageWorkerReviewHolds(
+      makeActor(["entry_admin", "recruiter_master_manage", "team_master_manage"], all),
+    ),
+    true,
+  );
+  assert.equal(canManageWorkerReviewHolds(makeActor(["entry_admin"], all)), true);
+  assert.equal(canManageWorkerReviewHolds(makeActor(["entry_privileged_edit"], all)), true);
+  assert.equal(canManageWorkerReviewHolds(makeActor(["change_review"], all)), true);
+
+  // Non-ALL scopes & non-review-hold capabilities fail closed
+  assert.equal(canManageWorkerReviewHolds(makeActor(["entry_admin"], team)), false);
+  assert.equal(canManageWorkerReviewHolds(makeActor(["entry_privileged_edit"], team)), false);
+  assert.equal(canManageWorkerReviewHolds(makeActor(["change_review"], team)), false);
+  assert.equal(canManageWorkerReviewHolds(makeActor(["entry_own"], own)), false);
+  assert.equal(canManageWorkerReviewHolds(makeActor(["team_manager_assign"], team)), false);
+  assert.equal(canManageWorkerReviewHolds(makeActor(["report_view", "report_analytics_view"], all)), false);
+
+  // External partner/worker accounts fail closed
+  assert.equal(
+    canManageWorkerReviewHolds({
+      ...makeActor(["entry_admin"], all),
+      partner_account: { partner_kind: "VENDOR", must_change_password: false },
+    }),
+    false,
+  );
+  assert.equal(
+    canManageWorkerReviewHolds({
+      ...makeActor(["entry_admin"], all),
+      worker_account: { account_state: "ACTIVE", must_change_password: false },
+    }),
+    false,
+  );
+
+  // Cross-grant paired effective_grants must fail closed (never combine capability@team/own with another cap@ALL)
+  assert.equal(
+    canManageWorkerReviewHolds({
+      capabilities: ["change_review", "report_view"],
+      scopes: [{ kind: "team" }, { kind: "all" }],
+      effective_grants: [
+        {
+          capability: "change_review",
+          scope_kind: "CONTEXT_TEAM",
+          scope_id: "team-1",
+          source_type: "GROUP",
+          source_id: "00000000-0000-4000-8000-000000000002",
+        },
+        {
+          capability: "report_view",
+          scope_kind: "ALL",
+          scope_id: null,
+          source_type: "GROUP",
+          source_id: "00000000-0000-4000-8000-000000000003",
+        },
+      ],
+    }),
+    false,
+  );
+  assert.equal(
+    canManageWorkerReviewHolds({
+      capabilities: ["entry_privileged_edit", "report_view"],
+      scopes: [{ kind: "own" }, { kind: "all" }],
+      effective_grants: [
+        {
+          capability: "entry_privileged_edit",
+          scope_kind: "OWN",
+          scope_id: null,
+          source_type: "GROUP",
+          source_id: "00000000-0000-4000-8000-000000000004",
+        },
+        {
+          capability: "report_view",
+          scope_kind: "ALL",
+          scope_id: null,
+          source_type: "GROUP",
+          source_id: "00000000-0000-4000-8000-000000000003",
+        },
+      ],
+    }),
+    false,
+  );
+
+  // Legacy projection without effective_grants fallback (for unit test actor stubs)
+  assert.equal(
+    canManageWorkerReviewHolds({ capabilities: ["change_review"], scopes: [{ kind: "all" }] }),
+    true,
+  );
+  assert.equal(
+    canManageWorkerReviewHolds({ capabilities: ["change_review"], scopes: [{ kind: "team" }] }),
     false,
   );
 });

@@ -40,6 +40,7 @@ const SEARCH_ALLOWED_KEYS = new Set([
   "code",
   "page_size",
   "offset",
+  "only_unattached",
 ]);
 
 const ATTACH_ALLOWED_KEYS = new Set([
@@ -260,6 +261,12 @@ export type WorkerLookupResult = {
   reconciliation: WorkerLookupReconciliation | null;
 };
 
+export type WorkerSearchAccountState =
+  | "AVAILABLE"
+  | "MISSING_CCCD"
+  | "EXISTS"
+  | "NEEDS_VERIFICATION";
+
 export type WorkerSearchItem = {
   worker_id: string;
   worker_code: string;
@@ -275,7 +282,13 @@ export type WorkerSearchItem = {
   cccd_ref: string | null;
   version: number;
   cccd_locked: boolean;
+  worker_account_id?: string | null;
+  worker_account_linked?: boolean;
+  can_reset_worker_password?: boolean;
+  worker_account_state?: WorkerSearchAccountState | null;
   episode_count: number;
+  active_episode_count?: number;
+  off_episode_count?: number;
   matched_via: "CCCD" | "CODE" | "NAME" | "LIST";
   matched_entry_id: string | null;
   created_at: string;
@@ -334,6 +347,14 @@ export type WorkerPrivilegedEditResult = {
   profile: WorkerProfileSummary;
 };
 
+export type WorkerIntakeConfirmationStatus = "CONFIRMED" | "PENDING";
+
+export type WorkerAttachConflictingEpisode = {
+  entry_id: string;
+  project_id: string;
+  project_name: string;
+};
+
 export type WorkerAttachProjectResult = {
   outcome: "CREATED" | "EXISTING_EPISODE";
   created: boolean;
@@ -347,6 +368,11 @@ export type WorkerAttachProjectResult = {
   project_id: string;
   first_work_date: string;
   visible: boolean;
+  intake_confirmation_status?: WorkerIntakeConfirmationStatus | null;
+  intake_confirmed_at?: string | null;
+  transfer_source_entry_id?: string | null;
+  conflicting_episode?: WorkerAttachConflictingEpisode | null;
+  reconciliation_hold_id?: string | null;
 };
 
 export type WorkerLookupRequest = { national_id: string };
@@ -357,6 +383,7 @@ export type WorkerSearchRequest = {
   code: string | null;
   page_size: number;
   offset: number;
+  only_unattached?: boolean;
 };
 
 export type WorkerCreateProfileRequest = {
@@ -597,6 +624,14 @@ export function parseWorkerSearchRequest(body: unknown): ParseResult<WorkerSearc
     }
   }
 
+  let onlyUnattached: boolean | undefined;
+  if (body.only_unattached !== undefined) {
+    if (typeof body.only_unattached !== "boolean") {
+      return { ok: false, code: "WORKER_SEARCH_QUERY_INVALID" };
+    }
+    onlyUnattached = body.only_unattached;
+  }
+
   return {
     ok: true,
     value: {
@@ -605,6 +640,7 @@ export function parseWorkerSearchRequest(body: unknown): ParseResult<WorkerSearc
       code: code.value,
       page_size: pageSize,
       offset,
+      ...(onlyUnattached !== undefined ? { only_unattached: onlyUnattached } : {}),
     },
   };
 }
@@ -1302,6 +1338,21 @@ export function projectWorkerLookupResult(value: unknown): WorkerLookupResult | 
   };
 }
 
+function projectSearchAccountState(
+  value: unknown,
+): WorkerSearchAccountState | null | undefined {
+  if (value === null) return null;
+  if (
+    value === "AVAILABLE" ||
+    value === "MISSING_CCCD" ||
+    value === "EXISTS" ||
+    value === "NEEDS_VERIFICATION"
+  ) {
+    return value;
+  }
+  return undefined;
+}
+
 export function projectWorkerSearchResult(value: unknown): WorkerSearchResult | null {
   if (
     !isRecord(value) ||
@@ -1317,6 +1368,10 @@ export function projectWorkerSearchResult(value: unknown): WorkerSearchResult | 
     if (!isRecord(raw)) return null;
     const identityStatus = projectIdentityStatus(raw.identity_status);
     const nationalIdKind = projectNationalIdKind(raw.national_id_kind);
+    const searchAccountState =
+      raw.worker_account_state !== undefined
+        ? projectSearchAccountState(raw.worker_account_state)
+        : undefined;
     if (
       !isUuid(raw.worker_id) ||
       typeof raw.worker_code !== "string" ||
@@ -1333,7 +1388,17 @@ export function projectWorkerSearchResult(value: unknown): WorkerSearchResult | 
       !isNullableString(raw.cccd_ref) ||
       !isPositiveSafeInt(raw.version) ||
       typeof raw.cccd_locked !== "boolean" ||
+      (raw.worker_account_id !== undefined &&
+        raw.worker_account_id !== null &&
+        !isUuid(raw.worker_account_id)) ||
+      (raw.worker_account_linked !== undefined &&
+        typeof raw.worker_account_linked !== "boolean") ||
+      (raw.can_reset_worker_password !== undefined &&
+        typeof raw.can_reset_worker_password !== "boolean") ||
+      (raw.worker_account_state !== undefined && searchAccountState === undefined) ||
       !isNonNegativeSafeInt(raw.episode_count) ||
+      (raw.active_episode_count !== undefined && !isNonNegativeSafeInt(raw.active_episode_count)) ||
+      (raw.off_episode_count !== undefined && !isNonNegativeSafeInt(raw.off_episode_count)) ||
       (raw.matched_via !== "CCCD" &&
         raw.matched_via !== "CODE" &&
         raw.matched_via !== "NAME" &&
@@ -1359,7 +1424,23 @@ export function projectWorkerSearchResult(value: unknown): WorkerSearchResult | 
       cccd_ref: raw.cccd_ref,
       version: raw.version,
       cccd_locked: raw.cccd_locked,
+      ...(raw.worker_account_id !== undefined
+        ? { worker_account_id: raw.worker_account_id }
+        : {}),
+      ...(raw.worker_account_linked !== undefined
+        ? { worker_account_linked: raw.worker_account_linked }
+        : {}),
+      ...(raw.can_reset_worker_password !== undefined
+        ? { can_reset_worker_password: raw.can_reset_worker_password }
+        : {}),
+      ...(raw.worker_account_state !== undefined
+        ? { worker_account_state: searchAccountState as WorkerSearchAccountState | null }
+        : {}),
       episode_count: raw.episode_count,
+      ...(raw.active_episode_count !== undefined
+        ? { active_episode_count: raw.active_episode_count }
+        : {}),
+      ...(raw.off_episode_count !== undefined ? { off_episode_count: raw.off_episode_count } : {}),
       matched_via: raw.matched_via,
       matched_entry_id: raw.matched_entry_id,
       created_at: raw.created_at,
@@ -1530,6 +1611,62 @@ export function projectWorkerAttachProjectResult(
   ) {
     return null;
   }
+
+  let intakeConfirmationStatus: WorkerIntakeConfirmationStatus | null | undefined;
+  if (Object.hasOwn(value, "intake_confirmation_status")) {
+    if (
+      value.intake_confirmation_status !== null &&
+      value.intake_confirmation_status !== "CONFIRMED" &&
+      value.intake_confirmation_status !== "PENDING"
+    ) {
+      return null;
+    }
+    intakeConfirmationStatus = value.intake_confirmation_status;
+  }
+
+  let intakeConfirmedAt: string | null | undefined;
+  if (Object.hasOwn(value, "intake_confirmed_at")) {
+    if (!isNullableString(value.intake_confirmed_at)) return null;
+    intakeConfirmedAt = value.intake_confirmed_at;
+  }
+
+  let transferSourceEntryId: string | null | undefined;
+  if (Object.hasOwn(value, "transfer_source_entry_id")) {
+    if (value.transfer_source_entry_id !== null && !isUuid(value.transfer_source_entry_id)) {
+      return null;
+    }
+    transferSourceEntryId = value.transfer_source_entry_id;
+  }
+
+  let conflictingEpisode: WorkerAttachConflictingEpisode | null | undefined;
+  if (Object.hasOwn(value, "conflicting_episode")) {
+    if (value.conflicting_episode === null) {
+      conflictingEpisode = null;
+    } else if (
+      isRecord(value.conflicting_episode) &&
+      isUuid(value.conflicting_episode.entry_id) &&
+      typeof value.conflicting_episode.project_id === "string" &&
+      value.conflicting_episode.project_id.length > 0 &&
+      typeof value.conflicting_episode.project_name === "string"
+    ) {
+      conflictingEpisode = {
+        entry_id: value.conflicting_episode.entry_id,
+        project_id: value.conflicting_episode.project_id,
+        project_name: value.conflicting_episode.project_name,
+      };
+    } else {
+      return null;
+    }
+  }
+
+  let reconciliationHoldId: string | null | undefined;
+  if (Object.hasOwn(value, "reconciliation_hold_id")) {
+    if (value.reconciliation_hold_id !== null && !isUuid(value.reconciliation_hold_id)) {
+      return null;
+    }
+    reconciliationHoldId = value.reconciliation_hold_id;
+  }
+
   return {
     outcome: value.outcome,
     created: value.created,
@@ -1543,5 +1680,16 @@ export function projectWorkerAttachProjectResult(
     project_id: value.project_id,
     first_work_date: value.first_work_date,
     visible: value.visible,
+    ...(intakeConfirmationStatus !== undefined
+      ? { intake_confirmation_status: intakeConfirmationStatus }
+      : {}),
+    ...(intakeConfirmedAt !== undefined ? { intake_confirmed_at: intakeConfirmedAt } : {}),
+    ...(transferSourceEntryId !== undefined
+      ? { transfer_source_entry_id: transferSourceEntryId }
+      : {}),
+    ...(conflictingEpisode !== undefined ? { conflicting_episode: conflictingEpisode } : {}),
+    ...(reconciliationHoldId !== undefined
+      ? { reconciliation_hold_id: reconciliationHoldId }
+      : {}),
   };
 }

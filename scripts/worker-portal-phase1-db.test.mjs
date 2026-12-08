@@ -190,6 +190,8 @@ describe("Worker Portal Phase 1 — PG18 Integration, Authz, Isolation & Concurr
     createdByAppUserId = OWNER.app,
     employmentStatus = "ON",
     submitted = true,
+    linkProfile = true,
+    profileStatus = "VERIFIED",
   }) {
     const candidateId = nextUuid();
     const submissionId = nextUuid();
@@ -204,8 +206,39 @@ describe("Worker Portal Phase 1 — PG18 Integration, Authz, Isolation & Concurr
       phone: { state: "provided", value: "0912345678" },
     };
 
+    let workerId = null;
     await setup.query("begin");
     try {
+      if (linkProfile && cccd !== null) {
+        const { rows: [normRow] } = await setup.query(
+          `select public.worker_identity_normalize_cccd_12($1) as norm`,
+          [cccd],
+        );
+        if (normRow?.norm) {
+          const { rows: [existingWp] } = await setup.query(
+            `select worker_id
+               from public.worker_profiles
+              where national_id_kind = 'CCCD_12'
+                and national_id_normalized = $1
+                and merged_into_worker_id is null
+              limit 1`,
+            [normRow.norm],
+          );
+          if (existingWp) {
+            workerId = existingWp.worker_id;
+          } else {
+            const isoDob = typeof birthDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(birthDate) ? birthDate : null;
+            const { rows: [createdWp] } = await setup.query(
+              `select public.worker_identity_create_profile_guarded(
+                 $1, $2, $3, 'CCCD_12', $4::date, $5, '0912345678', 'Bac Ninh, VN',
+                 null, null, null, $6::uuid, 'BACKFILL_APPLY'
+               )->>'worker_id' as worker_id`,
+              [profileStatus, displayName, normRow.norm, isoDob, gender ?? null, createdByAppUserId],
+            );
+            workerId = createdWp.worker_id;
+          }
+        }
+      }
       await setup.query("insert into public.direct_entry_candidates (candidate_id) values ($1::uuid)", [
         candidateId,
       ]);
@@ -218,8 +251,8 @@ describe("Worker Portal Phase 1 — PG18 Integration, Authz, Isolation & Concurr
         `insert into public.direct_entries (
            entry_id, submission_id, candidate_id, created_by_user_id,
            project_id, first_work_date, employee_code, worker_details,
-           recruiter_id, team_id, provider_type, labor_type, version
-         ) values ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5, $6::date, $7, $8::jsonb, $9::uuid, $10::uuid, 'hrp', 'TEMPORARY', 1)`,
+           recruiter_id, team_id, provider_type, labor_type, version, worker_id
+         ) values ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5, $6::date, $7, $8::jsonb, $9::uuid, $10::uuid, 'hrp', 'TEMPORARY', 1, $11::uuid)`,
         [
           entryId,
           submissionId,
@@ -231,6 +264,7 @@ describe("Worker Portal Phase 1 — PG18 Integration, Authz, Isolation & Concurr
           JSON.stringify(details),
           REC_A,
           TEAM_A,
+          workerId,
         ],
       );
       if (submitted) {
@@ -260,7 +294,7 @@ describe("Worker Portal Phase 1 — PG18 Integration, Authz, Isolation & Concurr
       await setup.query("rollback").catch(() => {});
       throw err;
     }
-    return { entryId, submissionId, candidateId, empCode };
+    return { entryId, submissionId, candidateId, empCode, workerId };
   }
 
   async function seedSession(authSubject, createdAtIso) {
@@ -1003,7 +1037,8 @@ describe("Worker Portal Phase 1 — PG18 Integration, Authz, Isolation & Concurr
       ).reconciliation_reasons.includes("INVALID_CCCD"),
     );
 
-    // Same CCCD + conflicting display_name + conflicting DOB + same project active duplicate.
+    // R3 root-profile eligibility: same canonical VERIFIED profile across different historical
+    // display_name / DOB / same-project ON episodes is ELIGIBLE (no legacy entry conflicts).
     const epC1 = await seedEntry({
       cccd: cccdConf,
       displayName: "Lê Văn Một",
@@ -1016,24 +1051,49 @@ describe("Worker Portal Phase 1 — PG18 Integration, Authz, Isolation & Concurr
       birthDate: "1994-02-02",
       projectId: PRJ_A,
     });
+    assert.equal(epC1.workerId, epC2.workerId);
 
     const stConf = await serviceRpc(
       "worker_account_get_entry_status",
       [OWNER.auth, OWNER.app, epC1.entryId],
       ["uuid", "uuid", "uuid"],
     );
-    assert.equal(stConf.ui_state, "NEEDS_RECONCILIATION");
-    assert.ok(stConf.reconciliation_reasons.includes("CONFLICTING_DISPLAY_NAME"));
-    assert.ok(stConf.reconciliation_reasons.includes("CONFLICTING_BIRTH_DATE"));
-    assert.ok(stConf.reconciliation_reasons.includes("SAME_PROJECT_ACTIVE_DUPLICATE"));
+    assert.equal(stConf.ui_state, "NOT_CREATED");
+    assert.deepEqual(stConf.reconciliation_reasons, []);
 
-    // Provision fails while reconciliation conflicts exist.
-    const beginConfFail = await tryServiceRpc(
+    // Unlinked entry and LEGACY_UNVERIFIED profile still block provisioning via root-profile eligibility.
+    const epUnlinked = await seedEntry({
+      cccd: "002095000101",
+      displayName: "Chưa Link Hồ Sơ",
+      linkProfile: false,
+    });
+    const stUnlinked = await serviceRpc(
+      "worker_account_get_entry_status",
+      [OWNER.auth, OWNER.app, epUnlinked.entryId],
+      ["uuid", "uuid", "uuid"],
+    );
+    assert.equal(stUnlinked.ui_state, "NEEDS_RECONCILIATION");
+    assert.ok(stUnlinked.reconciliation_reasons.includes("PROFILE_NOT_LINKED"));
+
+    const beginUnlinkedFail = await tryServiceRpc(
       "worker_account_provision_begin",
-      [OWNER.auth, OWNER.app, epC1.entryId, 1, "Should block", nextKey("conf_blk")],
+      [OWNER.auth, OWNER.app, epUnlinked.entryId, 1, "Should block", nextKey("conf_blk")],
       ["uuid", "uuid", "uuid", "integer", "text", "text"],
     );
-    assert.equal(beginConfFail.ok, false);
+    assert.equal(beginUnlinkedFail.ok, false);
+
+    const epPendingProf = await seedEntry({
+      cccd: "002095000102",
+      displayName: "Hồ Sơ Chưa Xác Minh",
+      profileStatus: "LEGACY_UNVERIFIED",
+    });
+    const stPendingProf = await serviceRpc(
+      "worker_account_get_entry_status",
+      [OWNER.auth, OWNER.app, epPendingProf.entryId],
+      ["uuid", "uuid", "uuid"],
+    );
+    assert.equal(stPendingProf.ui_state, "NEEDS_RECONCILIATION");
+    assert.ok(stPendingProf.reconciliation_reasons.includes("PROFILE_NOT_VERIFIED"));
 
     // Test sync trigger auto-revocation + VERIFY_LINK + correct_cccd_admin on a clean pair.
     const oldCccd = "003095000200";
@@ -1589,12 +1649,14 @@ describe("Worker Portal Phase 1 — PG18 Integration, Authz, Isolation & Concurr
       `update public.direct_entry_submissions set state = 'SUBMITTED', version = 2 where submission_id = $1::uuid`,
       [draftSecond.submissionId],
     );
-    const linkedSecond = await serviceRpc(
-      "worker_account_provision_begin",
-      [OWNER.auth, OWNER.app, draftSecond.entryId, 1, "Link 2nd", nextKey("draft_link_sub")],
-      ["uuid", "uuid", "uuid", "integer", "text", "text"],
+    // Submitting a 2nd episode linked to the same root worker_id auto-links it to the active account!
+    const autoLinkedSecond = await serviceRpc(
+      "worker_account_get_entry_status",
+      [OWNER.auth, OWNER.app, draftSecond.entryId],
+      ["uuid", "uuid", "uuid"],
     );
-    assert.equal(linkedSecond.mode, "ALREADY_ACTIVE");
+    assert.equal(autoLinkedSecond.ui_state, "ALREADY_CREATED");
+    assert.equal(autoLinkedSecond.entry_linked, true);
     await setup.query("begin");
     await setup.query("set local session_replication_role = 'replica'");
     await setup.query(
@@ -1779,15 +1841,15 @@ describe("Worker Portal Phase 1 — PG18 Integration, Authz, Isolation & Concurr
     const wb = new excel.Workbook();
     await wb.xlsx.load(Buffer.from(xlsxBytes));
     const sheet = wb.getWorksheet("Người lao động");
-    assert.equal(WORKER_EXPORT_COLUMNS.length, 23);
-    assert.equal(sheet.getRow(1).getCell(14).value, "Tài khoản đăng nhập");
-    assert.equal(sheet.getRow(1).getCell(23).value, "Giới tính");
+    assert.equal(WORKER_EXPORT_COLUMNS.length, 24);
+    assert.equal(sheet.getRow(1).getCell(15).value, "Tài khoản đăng nhập");
+    assert.equal(sheet.getRow(1).getCell(24).value, "Giới tính");
     const xlsxByName = new Map();
     for (let r = 2; r <= sheet.actualRowCount; r += 1) {
       const row = sheet.getRow(r);
-      xlsxByName.set(row.getCell(2).value, {
-        login: row.getCell(14).value,
-        gender: row.getCell(23).value,
+      xlsxByName.set(row.getCell(3).value, {
+        login: row.getCell(15).value,
+        gender: row.getCell(24).value,
       });
     }
     assert.deepEqual(xlsxByName.get("NLĐ Có Tài Khoản"), { login: "Đã có tài khoản", gender: "Nam" });

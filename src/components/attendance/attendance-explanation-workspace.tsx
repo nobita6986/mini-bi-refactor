@@ -24,11 +24,13 @@ import {
 } from "@/components/ui/data-table";
 import { FormDialog } from "@/components/ui/form-dialog";
 import { useNotify } from "@/components/ui/notify-provider";
+import { VnDateField } from "@/components/ui/vn-date-field";
 import {
   getVietnamTodayIsoDate,
   newAttendanceHqIntentKey,
   resolveAttendanceEmployeeDisplayIdentity,
 } from "@/lib/attendance/attendance-report-contract";
+import { formatVnDate, formatVnDateTime } from "@/lib/vn-date-format";
 import {
   projectAttendanceExplanationApprovalInbox,
   projectAttendanceMyExplanationsOverview,
@@ -424,7 +426,7 @@ export function AttendanceExplanationWorkspace({
       setSubmitDialog({ kind: "closed" });
       notify.success({
         title: "Đã gửi giải trình chấm công",
-        description: `Ngày ${projected.explanation.business_date} · ${projected.explanation.slot_label} (${projected.explanation.target_time})`,
+        description: `Ngày ${formatVnDate(projected.explanation.business_date)} · ${projected.explanation.slot_label} (${projected.explanation.target_time})`,
       });
       requestReload();
       onExplanationChanged?.();
@@ -529,7 +531,7 @@ export function AttendanceExplanationWorkspace({
           decision === "APPROVE"
             ? "Đã duyệt giải trình chấm công"
             : "Đã từ chối giải trình chấm công",
-        description: `${projected.explanation.requester.display_name ?? projected.explanation.requester.login_id ?? "Nhân sự"} · Ngày ${projected.explanation.business_date} (${projected.explanation.slot_label})`,
+        description: `${projected.explanation.requester.display_name ?? projected.explanation.requester.login_id ?? "Nhân sự"} · Ngày ${formatVnDate(projected.explanation.business_date)} (${projected.explanation.slot_label})`,
       });
       requestReload();
       onExplanationChanged?.();
@@ -567,14 +569,14 @@ export function AttendanceExplanationWorkspace({
           <div className="flex flex-wrap items-center gap-2">
             <label className="flex items-center gap-2 text-xs font-medium text-foreground">
               <span>Ngày chấm công:</span>
-              <input
-                type="date"
+              <VnDateField
                 aria-label="Chọn ngày chấm công cần xem hoặc giải trình"
                 value={selectedDate}
                 max={getVietnamTodayIsoDate()}
-                onChange={(event) => {
-                  if (event.target.value) {
-                    setSelectedDate(event.target.value);
+                required
+                onChange={(iso) => {
+                  if (iso) {
+                    setSelectedDate(iso);
                   }
                 }}
                 className="rounded-lg border border-border bg-surface px-2.5 py-1.5 font-mono text-xs text-foreground"
@@ -627,7 +629,7 @@ export function AttendanceExplanationWorkspace({
               <div className="font-mono text-muted">
                 Ngày đang xem:{" "}
                 <strong className="text-foreground">
-                  {activeOverview.day_evaluation.business_date}
+                  {formatVnDate(activeOverview.day_evaluation.business_date)}
                 </strong>{" "}
                 · Khung giờ{" "}
                 <strong className="text-foreground">
@@ -834,7 +836,7 @@ export function AttendanceExplanationWorkspace({
                     >
                       <div className="space-y-0.5 text-xs">
                         <p className="font-mono font-semibold text-foreground">
-                          {item.business_date}
+                          {formatVnDate(item.business_date)}
                         </p>
                         <p className="text-foreground">
                           {item.slot_label} ({item.target_time}) ·{" "}
@@ -875,7 +877,7 @@ export function AttendanceExplanationWorkspace({
                       <div className="max-w-md space-y-1 text-xs">
                         <p className="text-foreground">{item.reason}</p>
                         <p className="font-mono text-[11px] text-muted">
-                          Gửi lúc: {item.submitted_at}
+                          Gửi lúc: {formatVnDateTime(item.submitted_at)}
                         </p>
                       </div>
                     </td>
@@ -1022,7 +1024,7 @@ export function AttendanceExplanationWorkspace({
                       >
                         <div className="space-y-0.5 text-xs">
                           <p className="font-mono font-semibold text-foreground">
-                            {item.business_date}
+                            {formatVnDate(item.business_date)}
                           </p>
                           <p className="text-foreground">
                             {item.slot_label} ({item.target_time}) ·{" "}
@@ -1136,7 +1138,7 @@ export function AttendanceExplanationWorkspace({
         }
         description={
           submitDialog.kind === "open"
-            ? `Ngày chấm công ${submitDialog.businessDate} · Khung giờ v${submitDialog.policyVersionUsed}`
+            ? `Ngày chấm công ${formatVnDate(submitDialog.businessDate)} · Khung giờ v${submitDialog.policyVersionUsed}`
             : undefined
         }
         closeAriaLabel="Đóng hộp thoại gửi giải trình chấm công"
@@ -1236,7 +1238,7 @@ export function AttendanceExplanationWorkspace({
                   personnelCode: decisionDialog.item.requester.personnel_code,
                   loginId: decisionDialog.item.requester.login_id,
                 }).displayName
-              } · Ngày ${decisionDialog.item.business_date} · ${decisionDialog.item.slot_label} (${decisionDialog.item.target_time})`
+              } · Ngày ${formatVnDate(decisionDialog.item.business_date)} · ${decisionDialog.item.slot_label} (${decisionDialog.item.target_time})`
             : undefined
         }
         closeAriaLabel="Đóng hộp thoại phê duyệt giải trình"
@@ -1274,7 +1276,7 @@ export function AttendanceExplanationWorkspace({
                 </strong>{" "}
                 ngày{" "}
                 <strong className="font-mono text-foreground">
-                  {decisionDialog.item.business_date}
+                  {formatVnDate(decisionDialog.item.business_date)}
                 </strong>
               </p>
               <p>

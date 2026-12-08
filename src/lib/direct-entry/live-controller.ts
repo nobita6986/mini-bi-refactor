@@ -191,7 +191,7 @@ export function buildDraftUpdatePayload(
     },
     recruiter_id: fields.recruiterId,
     labor_type: fields.laborType,
-    collaborator_id: fields.providerType === "vendor" ? null : (fields.collaboratorId ?? null),
+    collaborator_id: fields.providerType === "ctv" ? (fields.collaboratorId ?? null) : null,
     general_note: text(fields.profile.general_note),
     ...(paymentChanged && paymentText ? { payment: {
       state: hasPaymentText ? "provided" : "intentionally_blank",

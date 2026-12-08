@@ -299,8 +299,39 @@ describe("Đợt 2 Worker Attendance — Web attendance and PG18 regressions", (
       phone: { state: "provided", value: "0912345678" },
     });
 
+    let workerId = null;
     await setup.query("begin");
     try {
+      if (cccd !== null) {
+        const { rows: [normRow] } = await setup.query(
+          `select public.worker_identity_normalize_cccd_12($1) as norm`,
+          [cccd],
+        );
+        if (normRow?.norm) {
+          const { rows: [existingWp] } = await setup.query(
+            `select worker_id
+               from public.worker_profiles
+              where national_id_kind = 'CCCD_12'
+                and national_id_normalized = $1
+                and merged_into_worker_id is null
+              limit 1`,
+            [normRow.norm],
+          );
+          if (existingWp) {
+            workerId = existingWp.worker_id;
+          } else {
+            const isoDob = typeof birthDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(birthDate) ? birthDate : null;
+            const { rows: [createdWp] } = await setup.query(
+              `select public.worker_identity_create_profile_guarded(
+                 'VERIFIED', $1, $2, 'CCCD_12', $3::date, null, '0912345678', 'Bắc Ninh, VN',
+                 null, null, null, $4::uuid, 'BACKFILL_APPLY'
+               )->>'worker_id' as worker_id`,
+              [displayName, normRow.norm, isoDob, OWNER.app],
+            );
+            workerId = createdWp.worker_id;
+          }
+        }
+      }
       await setup.query(
         "insert into public.direct_entry_candidates(candidate_id) values ($1::uuid)",
         [candidateId],
@@ -313,8 +344,8 @@ describe("Đợt 2 Worker Attendance — Web attendance and PG18 regressions", (
         `insert into public.direct_entries (
            entry_id, submission_id, candidate_id, created_by_user_id, project_id,
            first_work_date, employee_code, worker_details, recruiter_id, team_id,
-           provider_type, vendor_id, labor_type
-         ) values ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5, $6::date, $7, $8::jsonb, $9::uuid, $10::uuid, $11, $12, 'TEMPORARY')`,
+           provider_type, vendor_id, labor_type, worker_id
+         ) values ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5, $6::date, $7, $8::jsonb, $9::uuid, $10::uuid, $11, $12, 'TEMPORARY', $13::uuid)`,
         [
           entryId,
           submissionId,
@@ -328,6 +359,7 @@ describe("Đợt 2 Worker Attendance — Web attendance and PG18 regressions", (
           teamId,
           providerType,
           vendorId,
+          workerId,
         ],
       );
       if (submissionState === "SUBMITTED") {
@@ -432,9 +464,15 @@ describe("Đợt 2 Worker Attendance — Web attendance and PG18 regressions", (
     );
     const authSubject = nextUuid();
 
+    const { rows: verRows } = await setup.query(
+      `select entry_id, version from public.direct_entries where entry_id = any($1::uuid[])`,
+      [entryIds],
+    );
+    const verById = new Map(verRows.map((r) => [r.entry_id, Number(r.version)]));
+
     const beginRes = await serviceRpc(
       "worker_account_provision_begin",
-      [OWNER.auth, OWNER.app, entryIds[0], 1, `Seed worker ${slug}`, nextKey(`wb_${slug}`)],
+      [OWNER.auth, OWNER.app, entryIds[0], verById.get(entryIds[0]) ?? 1, `Seed worker ${slug}`, nextKey(`wb_${slug}`)],
       ["uuid", "uuid", "uuid", "integer", "text", "text"],
     );
     assert.equal(beginRes.mode, "PROVISION_AUTH");
@@ -466,7 +504,7 @@ describe("Đợt 2 Worker Attendance — Web attendance and PG18 regressions", (
           OWNER.auth,
           OWNER.app,
           entryIds[idx],
-          1,
+          verById.get(entryIds[idx]) ?? 1,
           `Link ep ${idx + 1} ${slug}`,
           nextKey(`wl_${slug}`),
         ],
@@ -2230,12 +2268,13 @@ describe("Đợt 2 Worker Attendance — Web attendance and PG18 regressions", (
       displayName: "Lê Chuyển Đợt",
       status: "ON",
     });
-    const linkEpNew = await serviceRpc(
-      "worker_account_provision_begin",
-      [OWNER.auth, OWNER.app, epNew.entryId, 1, "Link transferred episode", nextKey("s9_link_new")],
-      ["uuid", "uuid", "uuid", "integer", "text", "text"],
+    const epNewStatus = await serviceRpc(
+      "worker_account_get_entry_status",
+      [OWNER.auth, OWNER.app, epNew.entryId],
+      ["uuid", "uuid", "uuid"],
     );
-    assert.equal(linkEpNew.mode, "ALREADY_ACTIVE");
+    assert.equal(epNewStatus.ui_state, "ALREADY_CREATED");
+    assert.equal(epNewStatus.entry_linked, true);
 
     const ctxNewEp = await callGetContextApi(wNewEp);
     assert.equal(ctxNewEp.open_shift, null);
@@ -2267,6 +2306,15 @@ describe("Đợt 2 Worker Attendance — Web attendance and PG18 regressions", (
       employeeCode: "hrp-2026-200905",
       displayName: "Phạm Song Song",
     });
+    // Confirm parEp2 as true parallel ON (not a PENDING transfer from parEp1)
+    await setup.query(
+      `update public.direct_entries
+          set transfer_source_entry_id = null,
+              intake_confirmation_status = 'CONFIRMED',
+              version = version + 1
+        where entry_id = $1::uuid`,
+      [parEp2.entryId],
+    );
     const wParallel = await seedWorkerAccount("s9_parallel", [parEp1, parEp2]);
     const ciPar1 = punchArgs({
       worker: wParallel,
@@ -2384,6 +2432,15 @@ describe("Đợt 2 Worker Attendance — Web attendance and PG18 regressions", (
       employeeCode: "hrp-2026-200908",
       displayName: "Nguyễn Song Song B-C",
     });
+    // Confirm epTrC as true parallel ON (not a PENDING transfer from epTrA)
+    await setup.query(
+      `update public.direct_entries
+          set transfer_source_entry_id = null,
+              intake_confirmation_status = 'CONFIRMED',
+              version = version + 1
+        where entry_id = $1::uuid`,
+      [epTrC.entryId],
+    );
     const wTrBC = await seedWorkerAccount("s9_tr_bc", [epTrA, epTrC]);
 
     const ciTrA = punchArgs({
@@ -2413,12 +2470,13 @@ describe("Đợt 2 Worker Attendance — Web attendance and PG18 regressions", (
       employeeCode: "hrp-2026-200909",
       displayName: "Nguyễn Song Song B-C",
     });
-    const linkTrB = await serviceRpc(
-      "worker_account_provision_begin",
-      [OWNER.auth, OWNER.app, epTrB.entryId, 1, "Link epTrB", nextKey("s9_link_trb")],
-      ["uuid", "uuid", "uuid", "integer", "text", "text"],
+    const epTrBStatus = await serviceRpc(
+      "worker_account_get_entry_status",
+      [OWNER.auth, OWNER.app, epTrB.entryId],
+      ["uuid", "uuid", "uuid"],
     );
-    assert.equal(linkTrB.mode, "ALREADY_ACTIVE");
+    assert.equal(epTrBStatus.ui_state, "ALREADY_CREATED");
+    assert.equal(epTrBStatus.entry_linked, true);
 
     const ctxTrBC = await callGetContextApi(wTrBC);
     assert.equal(ctxTrBC.open_shift, null);
@@ -2495,11 +2553,13 @@ describe("Đợt 2 Worker Attendance — Web attendance and PG18 regressions", (
       employeeCode: "hrp-2026-200910",
       displayName: "Nguyễn Song Song B-C",
     });
-    await serviceRpc(
-      "worker_account_provision_begin",
-      [OWNER.auth, OWNER.app, epTrA2.entryId, 1, "Link epTrA2", nextKey("s9_link_tra2")],
-      ["uuid", "uuid", "uuid", "integer", "text", "text"],
+    const epTrA2Status = await serviceRpc(
+      "worker_account_get_entry_status",
+      [OWNER.auth, OWNER.app, epTrA2.entryId],
+      ["uuid", "uuid", "uuid"],
     );
+    assert.equal(epTrA2Status.ui_state, "ALREADY_CREATED");
+    assert.equal(epTrA2Status.entry_linked, true);
     const recTrBC = await serviceRpc(
       "worker_attendance_reconciliation_list_v2",
       [OWNER.auth, OWNER.app, YESTERDAY_VN, TODAY_VN, null, "Nguyễn Song Song B-C", null, 1, 25, 16],

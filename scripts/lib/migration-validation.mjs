@@ -741,6 +741,14 @@ export const WORKER_ATTENDANCE_MID_SHIFT_TRANSFER_MIGRATION_NAME =
 export const WORKER_ATTENDANCE_MID_SHIFT_TRANSFER_RPC_SIGNATURES = Object.freeze([
   "public.worker_attendance_reconciliation_export(uuid, uuid, date, date, text, text, text, integer, integer)",
 ]);
+export const WORKER_IDENTITY_R3_ROOT_ACCOUNT_MIGRATION_NAME =
+  "20261207100000_worker_identity_uat_hotfix_r3_root_account_and_merge.sql";
+export const WORKER_IDENTITY_R3_ROOT_ACCOUNT_RPC_SIGNATURES = Object.freeze([
+  "public.worker_account_backfill_worker_id_links(boolean)",
+  "public.worker_account_get_profile_status(uuid, uuid, uuid)",
+  "public.worker_account_provision_profile_begin(uuid, uuid, uuid, integer, text, text)",
+  "public.worker_account_provision_profile_finalize(uuid, uuid, uuid, uuid, uuid, uuid, text)",
+]);
 export const HR_BULLETINS_RPC_SIGNATURES = Object.freeze([
   "public.hr_bulletin_list_mobile_feed(uuid, uuid, text, integer, boolean, timestamp with time zone, uuid, integer)",
   "public.hr_bulletin_get_detail(uuid, uuid, uuid, boolean)",
@@ -1132,6 +1140,9 @@ export function buildS0T1CAppliedFlags(appliedMapOrSet) {
     workerAttendanceMidShiftTransferApplied: has(
       WORKER_ATTENDANCE_MID_SHIFT_TRANSFER_MIGRATION_NAME,
     ),
+    workerIdentityR3RootAccountApplied: has(
+      WORKER_IDENTITY_R3_ROOT_ACCOUNT_MIGRATION_NAME,
+    ),
   };
 }
 
@@ -1228,6 +1239,7 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
     financeV2UatFixApplied = false,
     workerAttendanceReconciliationReportApplied = false,
     workerAttendanceMidShiftTransferApplied = false,
+    workerIdentityR3RootAccountApplied = false,
   } = flags ?? {};
 
   const rawBaseAllowlist = extractS0T1CAllowlistSignatures(migrationSql);
@@ -1425,6 +1437,9 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
       : []),
     ...(workerAttendanceMidShiftTransferApplied
       ? WORKER_ATTENDANCE_MID_SHIFT_TRANSFER_RPC_SIGNATURES
+      : []),
+    ...(workerIdentityR3RootAccountApplied
+      ? WORKER_IDENTITY_R3_ROOT_ACCOUNT_RPC_SIGNATURES
       : []),
   ]
     .filter((sig) => !pr28CleanupApplied || !PR28_CLEANUP_RETIRED_RPC_SIGNATURES.includes(sig))

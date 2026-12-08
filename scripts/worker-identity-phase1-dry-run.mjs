@@ -98,6 +98,22 @@ function resolveSslForUrl(databaseUrl) {
   return buildSslOptions();
 }
 
+// Both dry-run and backfill must classify the same historical date strings.
+export function legacyWorkerDateSql(expression) {
+  return `(
+    select case when pg_catalog.pg_input_is_valid(candidate.iso, 'date') then candidate.iso end
+    from (
+      select case
+        when input.raw ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' then input.raw
+        when input.raw ~ '^[0-9]{2}/[0-9]{2}/[0-9]{4}$'
+          then pg_catalog.substr(input.raw, 7, 4) || '-' || pg_catalog.substr(input.raw, 4, 2) || '-' || pg_catalog.substr(input.raw, 1, 2)
+        else null
+      end as iso
+      from (select pg_catalog.btrim(${expression}) as raw) input
+    ) candidate
+  )`;
+}
+
 /**
  * Queries table existence safely inside the read-only transaction so optional
  * downstream metrics degrade gracefully if inspected on an earlier snapshot.
@@ -314,13 +330,7 @@ async function fetchMaskedEntrySignals(client, tables) {
       select
         b.*,
         pg_catalog.regexp_replace(coalesce(b.raw_nid, ''), '[\\s.-]+', '', 'g') as cleaned_nid,
-        case
-          when b.raw_dob is null then null
-          when b.raw_dob ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' then b.raw_dob
-          when b.raw_dob ~ '^[0-9]{2}/[0-9]{2}/[0-9]{4}$'
-            then pg_catalog.substr(b.raw_dob, 7, 4) || '-' || pg_catalog.substr(b.raw_dob, 4, 2) || '-' || pg_catalog.substr(b.raw_dob, 1, 2)
-          else b.raw_dob
-        end as dob_norm
+        ${legacyWorkerDateSql("b.raw_dob")} as dob_norm
       from base b
     )
     select
@@ -1055,7 +1065,7 @@ export async function runWorkerIdentityDryRun(client, options = {}) {
     generatedAt,
     notes: {
       cleanClusterVerificationCaveat:
-        "PROVISIONAL_CLUSTER_CLEAN confirms matching normalized name (Vietnamese diacritics preserved via worker_identity_normalize_name) and matching non-null DOB across episodes; upgrading identity_status to VERIFIED still requires approved identity docs (CCCD_FRONT + CCCD_BACK) and/or QR reconciliation.",
+        "PROVISIONAL_CLUSTER_CLEAN confirms matching normalized name (Vietnamese diacritics preserved via worker_identity_normalize_name) and matching valid DOB across episodes; upgrading identity_status to VERIFIED still requires approved identity docs (CCCD_FRONT + CCCD_BACK) and/or QR reconciliation.",
     },
     summary,
     baselineComparison,
@@ -1099,7 +1109,7 @@ export function renderDryRunMarkdown(report) {
     "| --- | ---: | --- |",
     `| \`PROVISIONAL_SINGLE_CCCD12\` | ${s.activeBuckets.PROVISIONAL_SINGLE_CCCD12} | Single active submitted episode per CCCD-12 |`,
     `| \`PROVISIONAL_CLUSTER_CLEAN\` | ${s.activeBuckets.PROVISIONAL_CLUSTER_CLEAN} | Same CCCD-12, matching NFC name & non-null DOB (doc/QR still required for \`VERIFIED\`) |`,
-    `| \`REVIEW_MISSING_DOB\` | ${s.activeBuckets.REVIEW_MISSING_DOB} | Same CCCD-12, matching name, >=1 row missing DOB |`,
+    `| \`REVIEW_MISSING_DOB\` | ${s.activeBuckets.REVIEW_MISSING_DOB} | Same CCCD-12, matching name, >=1 row with a missing or invalid DOB |`,
     `| \`REVIEW_IDENTITY_CONFLICT\` | ${s.activeBuckets.REVIEW_IDENTITY_CONFLICT} | Same CCCD-12, conflicting normalized name or DOB (requires \`OPEN\` hold) |`,
     `| \`LEGACY_CMND_9\` | ${s.activeBuckets.LEGACY_CMND_9} | ON: ${s.legacyCmnd9ByEmploymentStatus.ON}, OFF: ${s.legacyCmnd9ByEmploymentStatus.OFF}, UNCONFIRMED: ${s.legacyCmnd9ByEmploymentStatus.UNCONFIRMED}, UNKNOWN: ${s.legacyCmnd9ByEmploymentStatus.UNKNOWN} |`,
     `| \`MISSING_OR_INVALID_CCCD\` | ${s.activeBuckets.MISSING_OR_INVALID_CCCD} | ON: ${s.missingOrInvalidByEmploymentStatus.ON}, OFF: ${s.missingOrInvalidByEmploymentStatus.OFF}, UNCONFIRMED: ${s.missingOrInvalidByEmploymentStatus.UNCONFIRMED}, UNKNOWN: ${s.missingOrInvalidByEmploymentStatus.UNKNOWN} |`,

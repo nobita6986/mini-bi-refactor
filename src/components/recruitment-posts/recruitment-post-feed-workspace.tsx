@@ -13,6 +13,7 @@ import { CursorLoadMore } from "@/components/ui/cursor-load-more";
 import { FilterToolbar } from "@/components/ui/filter-toolbar";
 import { PageHeader, PageShell } from "@/components/ui/page-shell";
 import { StatusBanner } from "@/components/ui/status-banner";
+import { VnDateField } from "@/components/ui/vn-date-field";
 import {
   DEFAULT_RECRUITMENT_POST_PAGE_SIZE,
   EMPTY_RECRUITMENT_POST_FILTERS,
@@ -1225,16 +1226,15 @@ export function RecruitmentPostFeedWorkspace({
                 >
                   Từ ngày cập nhật
                 </label>
-                <input
+                <VnDateField
                   id="recruitment-posts-filter-updated-from"
                   data-testid="recruitment-posts-filter-updated-from"
-                  type="date"
                   value={filters.updatedFrom}
                   max={filters.updatedTo || undefined}
-                  onChange={(event) =>
+                  onChange={(iso) =>
                     setFilters((prev) => ({
                       ...prev,
-                      updatedFrom: event.target.value,
+                      updatedFrom: iso,
                     }))
                   }
                   className={FILTER_DATE_INPUT_CLASS}
@@ -1248,16 +1248,15 @@ export function RecruitmentPostFeedWorkspace({
                 >
                   Đến ngày cập nhật
                 </label>
-                <input
+                <VnDateField
                   id="recruitment-posts-filter-updated-to"
                   data-testid="recruitment-posts-filter-updated-to"
-                  type="date"
                   value={filters.updatedTo}
                   min={filters.updatedFrom || undefined}
-                  onChange={(event) =>
+                  onChange={(iso) =>
                     setFilters((prev) => ({
                       ...prev,
-                      updatedTo: event.target.value,
+                      updatedTo: iso,
                     }))
                   }
                   className={FILTER_DATE_INPUT_CLASS}

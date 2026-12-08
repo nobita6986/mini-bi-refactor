@@ -65,7 +65,7 @@ test("W2S1: dialog đủ các nhóm dữ liệu đã chốt và trạng thái t�
   assert.match(dialog, /<dt>CCCD<\/dt>/);
 });
 
-test("W2S1: quyền chỉ đến từ capability server-resolved, không suy từ tab/role; Xem chi tiết chỉ đọc", () => {
+test("W2S1 + Phase 5.3: quyền chỉ đến từ capability server-resolved, portrait chỉ đọc và root profile edit dùng đúng API", () => {
   assert.match(operations, /actor\?\.capabilities\.includes\("document_upload"\) === true/);
   const proposeDrawerCall = operations.match(/<ProposeDrawer[\s\S]*?\n      \/>/)?.[0] ?? "";
   const detailDialogCall = operations.match(/<WorkerDetailDialog[\s\S]*?\n      \/>/)?.[0] ?? "";
@@ -73,14 +73,15 @@ test("W2S1: quyền chỉ đến từ capability server-resolved, không suy t�
   assert.doesNotMatch(detailDialogCall, /canUploadDocuments/);
   assert.doesNotMatch(dialog, /canUploadDocuments/);
   assert.match(dialog, /canUpload=\{false\}/);
-  assert.doesNotMatch(dialog, /type="file"|privileged-edit|change-requests/);
+  assert.doesNotMatch(dialog, /type="file"|change-requests/);
   assert.doesNotMatch(dialog, /\.role\b/);
   assert.doesNotMatch(dialog, /allowed_actions\.view_pii/);
 });
 
-test("W2S1: dialog dùng đúng projection server, không gọi API/RPC trực tiếp hay gọi nhiều nguồn", () => {
+test("W2S1 + Phase 5.3: dialog dùng projection server cho entry detail và worker-profiles cho root edit", () => {
   assert.match(dialog, /fetchWorkerDetail\(row\.entry_id, fetch\)/);
-  assert.doesNotMatch(dialog, /fetch\("\/api/);
+  assert.match(dialog, /\/api\/direct-entry\/worker-profiles\/\$\{encodeURIComponent\(/);
+  assert.match(dialog, /\/privileged-edit`/);
   assert.doesNotMatch(dialog, /\.rpc\(/);
   assert.doesNotMatch(dialog, /storage_key|X-Amz|signedUrl|signed_url/);
   assert.doesNotMatch(dialog, /from "next\/image"/);
@@ -88,7 +89,7 @@ test("W2S1: dialog dùng đúng projection server, không gọi API/RPC trực t
   assert.match(dialog, /detail\.worker\.national_id/);
   assert.match(dialog, /detail\.worker\.date_of_birth/);
   assert.match(dialog, /Thời gian nhập liệu/);
-  assert.match(dialog, /formatHcmDateTime\(detail\.createdAt\)/);
+  assert.match(dialog, /formatVnDateTime\(detail\.createdAt\)/);
   assert.match(dialog, /Người nhập liệu/);
   assert.match(dialog, /detail\.createdBy\.displayName/);
 });
@@ -100,7 +101,6 @@ test("W2S1: CCCD preview dùng route riêng; KHÔNG dùng portrait preview cho C
   assert.match(dialog, /data-testid=\{`cccd-preview-\$\{documentId\}`\}/);
   // URL do projection module quyet dinh, khong hardcode trong dialog; khong dung portrait preview.
   assert.doesNotMatch(dialog, /workerPortraitPreviewUrl/);
-  assert.doesNotMatch(dialog, /fetch\("\/api\/direct-entry/);
   assert.match(dialog, /workerDocumentReady\(document\)/);
   assert.match(dialog, /type === "EMPLOYMENT_CONTRACT"/);
   assert.match(dialog, /\/documents\/\$\{encodeURIComponent\(document\.document_id\)\}\/download/);
@@ -198,6 +198,8 @@ test("NLD Wave 1: WorkerDetailDialog tích hợp WorkerAccountProvisionControl k
   assert.match(dialog, /<WorkerAccountProvisionControl/);
   assert.match(dialog, /entryId=\{detail\.entryId\}/);
   assert.match(dialog, /entryVersion=\{detail\.entryVersion\}/);
+  assert.match(dialog, /workerId=\{rootProfile\?\.worker_id \?\? detail\.workerId \?\? row\.worker_id \?\? null\}/);
+  assert.match(dialog, /profileVersion=\{rootProfile\?\.version \?\? null\}/);
   assert.match(dialog, /onReloadProfile=\{\(\) => \{ setState\("loading"\); setReloadKey\(\(v\) => v \+ 1\); \}\}/);
   assert.doesNotMatch(dialog, /@\/lib\/worker-portal\/contract/);
 
@@ -1058,4 +1060,424 @@ test("NLĐ: WorkerAccountResetPasswordDialog tải chi tiết lười, chặn h�
   assert.equal(notifications.success.length, 1);
   assert.match(notifications.success[0].title, /thu hồi phiên đăng nhập cũ/);
   handle.unmount();
+});
+
+test("Phase 5.3: WorkerDetailDialog root profile patch helpers enforce read-only CCCD in intake, privileged CCCD edit, lock banner, duplicate CCCD 409, inherited docs & sticky safe-area footer", () => {
+  const {
+    buildRootProfilePatch,
+    projectRootProfileForEdit,
+    rootProfileEditErrorMessage,
+    rootProfileFormFromSnapshot,
+  } = Module.createRequire(path.join(repoRoot, "package.json"))(
+    "./src/components/direct-entry/worker-detail-dialog.tsx",
+  );
+
+  const projected = projectRootProfileForEdit({
+    ok: true,
+    profile: {
+      worker_id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+      worker_code: "NLD-0000101",
+      version: 3,
+      display_name: "Nguyễn Văn Gốc",
+      gender: "MALE",
+      date_of_birth: "1995-02-03",
+      national_id: "001234567890",
+      national_id_masked: "001******890",
+      national_id_issued_at: "2022-01-10",
+      national_id_issued_place: "Cục CS QLHC",
+      address: "Hà Nội",
+      phone: "0901234567",
+      cccd_locked: false,
+      allowed_actions: {
+        can_intake_edit: true,
+        can_privileged_edit: true,
+        can_privileged_edit_cccd: true,
+        can_attach_project: true,
+      },
+    },
+  });
+  assert.ok(projected);
+  assert.equal(projected.worker_code, "NLD-0000101");
+
+  const form = rootProfileFormFromSnapshot(projected);
+  // Intake mode ignores CCCD modifications and only emits personal fields
+  const intakeAttempt = buildRootProfilePatch(
+    projected,
+    { ...form, phone: "0988777666", national_id: "009999999999" },
+    false,
+  );
+  assert.equal(intakeAttempt.ok, true);
+  assert.deepEqual(intakeAttempt.patch, { phone: "0988777666" });
+  assert.equal("national_id" in intakeAttempt.patch, false);
+
+  // Privileged mode validates 12-digit leading-zero CCCD
+  const invalidCccd = buildRootProfilePatch(projected, { ...form, national_id: "000000000000" }, true);
+  assert.equal(invalidCccd.ok, false);
+  const validPrivileged = buildRootProfilePatch(
+    projected,
+    { ...form, national_id: "001999888777" },
+    true,
+  );
+  assert.equal(validPrivileged.ok, true);
+  assert.deepEqual(validPrivileged.patch, { national_id: "001999888777" });
+
+  // Error mappings for AT-02 & AT-03
+  assert.match(rootProfileEditErrorMessage(409, "WORKER_IDENTITY_DUPLICATE_CCCD"), /trùng CCCD|hồ sơ NLĐ khác/);
+  assert.match(rootProfileEditErrorMessage(409, "WORKER_CCCD_LOCKED_BY_ACCOUNT"), /khóa/);
+  assert.match(rootProfileEditErrorMessage(403, "WORKER_CCCD_IMMUTABLE_IN_INTAKE"), /chế độ cập nhật thông tin cá nhân/);
+  assert.match(rootProfileEditErrorMessage(409, "VERSION_CONFLICT"), /tải lại/);
+
+  // Structural checks for Phase 5.3 + R3 unified edit UI elements
+  assert.match(dialog, /data-testid="worker-detail-worker-code"/);
+  assert.match(dialog, /WORKER_INHERITED_DOCUMENT_LABEL/);
+  assert.match(dialog, /WORKER_EPISODE_CONTRACT_LABEL/);
+  assert.match(dialog, /workerEpisodeWorkStatusLabel\(/);
+  assert.match(dialog, /data-testid="worker-detail-cccd-locked-banner"/);
+  assert.match(dialog, /data-testid="worker-detail-edit-btn"/);
+  assert.match(dialog, /data-testid="worker-detail-edit-form"/);
+  assert.match(dialog, /data-testid="root-edit-change-cccd-btn"/);
+  assert.match(dialog, /data-testid="root-edit-cancel-cccd-btn"/);
+  assert.doesNotMatch(dialog, /worker-detail-intake-edit-btn|worker-detail-privileged-edit-btn/);
+  assert.match(dialog, /data-testid="worker-detail-sticky-footer"/);
+  assert.match(dialog, /env\(safe-area-inset-bottom\)/);
+});
+
+test("R3: WorkerDetailDialog unified edit merges intake + privileged edit, gates Đổi số CCCD, and routes PATCH vs privileged-edit", () => {
+  const {
+    projectRootProfileForEdit,
+    resolveRootEditSubmissionPlan,
+    rootProfileFormFromSnapshot,
+  } = Module.createRequire(path.join(repoRoot, "package.json"))(
+    "./src/components/direct-entry/worker-detail-dialog.tsx",
+  );
+
+  const baseProfile = {
+    worker_id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+    worker_code: "NLD-0000101",
+    version: 3,
+    display_name: "Nguyễn Văn Gốc",
+    gender: "MALE",
+    date_of_birth: "1995-02-03",
+    national_id: "001234567890",
+    national_id_masked: "001******890",
+    national_id_issued_at: "2022-01-10",
+    national_id_issued_place: "Cục CS QLHC",
+    address: "Hà Nội",
+    phone: "0901234567",
+    cccd_locked: false,
+    allowed_actions: {
+      can_intake_edit: true,
+      can_privileged_edit: true,
+      can_privileged_edit_cccd: true,
+      can_attach_project: true,
+    },
+  };
+
+  // 1) Admin with both intake + privileged CCCD edit: without clicking Đổi số CCCD -> PATCH, no reason needed
+  const fullSnap = projectRootProfileForEdit({ ok: true, profile: baseProfile });
+  const fullForm = rootProfileFormFromSnapshot(fullSnap);
+  const personalPlan = resolveRootEditSubmissionPlan({
+    snapshot: fullSnap,
+    form: { ...fullForm, phone: "0988111222" },
+    changingCccd: false,
+    cccdLocked: false,
+  });
+  assert.deepEqual(personalPlan, {
+    canEditCccd: true,
+    isCccdChanging: false,
+    isPrivileged: false,
+    showReason: false,
+  });
+
+  // 2) Clicking Đổi số CCCD reveals reason; changing CCCD routes to privileged-edit
+  const cccdOpenNoChangePlan = resolveRootEditSubmissionPlan({
+    snapshot: fullSnap,
+    form: fullForm,
+    changingCccd: true,
+    cccdLocked: false,
+  });
+  assert.equal(cccdOpenNoChangePlan.showReason, true);
+  assert.equal(cccdOpenNoChangePlan.isPrivileged, false);
+
+  const cccdChangedPlan = resolveRootEditSubmissionPlan({
+    snapshot: fullSnap,
+    form: { ...fullForm, national_id: "001999888777" },
+    changingCccd: true,
+    cccdLocked: false,
+  });
+  assert.deepEqual(cccdChangedPlan, {
+    canEditCccd: true,
+    isCccdChanging: true,
+    isPrivileged: true,
+    showReason: true,
+  });
+
+  // 3) Locked CCCD disables Đổi số CCCD
+  const lockedPlan = resolveRootEditSubmissionPlan({
+    snapshot: fullSnap,
+    form: { ...fullForm, national_id: "001999888777" },
+    changingCccd: true,
+    cccdLocked: true,
+  });
+  assert.equal(lockedPlan.canEditCccd, false);
+  assert.equal(lockedPlan.isCccdChanging, false);
+  assert.equal(lockedPlan.showReason, false);
+
+  // 4) Actor with only can_privileged_edit (lacks can_intake_edit) requires reason and routes to privileged-edit
+  const privOnlySnap = projectRootProfileForEdit({
+    ok: true,
+    profile: {
+      ...baseProfile,
+      allowed_actions: {
+        can_intake_edit: false,
+        can_privileged_edit: true,
+        can_privileged_edit_cccd: false,
+        can_attach_project: false,
+      },
+    },
+  });
+  const privOnlyPlan = resolveRootEditSubmissionPlan({
+    snapshot: privOnlySnap,
+    form: rootProfileFormFromSnapshot(privOnlySnap),
+    changingCccd: false,
+    cccdLocked: false,
+  });
+  assert.deepEqual(privOnlyPlan, {
+    canEditCccd: false,
+    isCccdChanging: false,
+    isPrivileged: true,
+    showReason: true,
+  });
+});
+
+test("Part 3C: WorkerDetailDialog uses flex-column non-overlapping footer, StatusBadge for work status, and DD/MM/YYYY date formatting", () => {
+  const shellCss = readFileSync(
+    new URL("./direct-entry-shell.module.css", import.meta.url),
+    "utf8",
+  );
+  // Flex-column shell with dedicated scrollable body & compact right-aligned non-sticky footer
+  assert.match(
+    shellCss,
+    /\.documentsDialog\[data-testid="worker-detail-dialog"\]\s*\{[\s\S]*overflow:\s*hidden;[\s\S]*padding:\s*0;/,
+  );
+  assert.match(dialog, /<header className="shrink-0 border-b border-border bg-surface/);
+  assert.match(
+    dialog,
+    /data-testid="worker-detail-scroll-body"\s+className="min-h-0 flex-1 overflow-y-auto/,
+  );
+  assert.match(
+    dialog,
+    /<footer\s+data-testid="worker-detail-sticky-footer"\s+className="flex shrink-0 items-center justify-end gap-2 border-t border-border bg-surface/,
+  );
+  assert.doesNotMatch(dialog, /sticky bottom-0/);
+  assert.doesNotMatch(dialog, /styles\.drawerActions/);
+
+  // Work status badge tone mapping
+  assert.match(dialog, /import \{ StatusBadge, type BadgeTone \} from "@\/components\/ui\/badge"/);
+  assert.match(dialog, /<StatusBadge tone=\{workStatusTone\} dot>/);
+  assert.match(dialog, /if \(status === "OFF"\) return "neutral"/);
+  assert.match(dialog, /status === "UNCONFIRMED" \|\| \(status === "ON" && confirmationStatus === "PENDING"\)/);
+  assert.match(dialog, /if \(status === "ON"\) return "success"/);
+
+  // All displayed dates use formatVnDate / formatVnDateTime
+  assert.match(dialog, /formatVnDate\(displayDob, "Chưa khai báo"\)/);
+  assert.match(dialog, /formatVnDate\(displayIssuedAt, "Chưa khai báo"\)/);
+  assert.match(dialog, /formatVnDate\(row\.first_work_date\)/);
+  assert.match(dialog, /formatVnDate\(detail\.employment\.effective_date\)/);
+  assert.match(dialog, /formatVnDateTime\(detail\.createdAt\)/);
+});
+
+test("R3: WorkerAccountProvisionControl & WorkerAccountQuickCreate use root-profile endpoints when workerId is present and surface root reconciliation reasons", async () => {
+  const WORKER_ID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+  const requests = [];
+  const provisionedCalls = [];
+  let reloaded = 0;
+
+  // 1) Root-profile NEEDS_RECONCILIATION surfaces exact Vietnamese blocking messages (PROFILE_NOT_VERIFIED, ACCOUNT_MAPPING_REVIEW_REQUIRED, etc.)
+  globalThis.fetch = async (url, init) => {
+    requests.push({ url: String(url), method: init?.method ?? "GET" });
+    return Response.json(
+      {
+        ok: true,
+        status: {
+          worker_id: WORKER_ID,
+          worker_code: "NLD-0000343",
+          profile_version: 4,
+          identity_status: "LEGACY_UNVERIFIED",
+          display_name: "Lê Thị Hồ Sơ Gốc",
+          cccd_masked: "********0343",
+          cccd_last4: "0343",
+          cccd_valid: true,
+          ui_state: "NEEDS_RECONCILIATION",
+          can_provision: true,
+          account_linked: false,
+          reconciliation_reasons: ["PROFILE_NOT_VERIFIED", "ACCOUNT_MAPPING_REVIEW_REQUIRED"],
+          eligible_episode_count: 1,
+          verified_episode_count: 0,
+          existing_account: null,
+        },
+      },
+      { status: 200 },
+    );
+  };
+
+  let handle = mount(
+    WorkerAccountProvisionControl,
+    baseProps({
+      workerId: WORKER_ID,
+      profileVersion: 4,
+      onReloadProfile: () => {
+        reloaded += 1;
+      },
+      onProvisioned: (entryId, workerId) => provisionedCalls.push({ entryId, workerId }),
+    }),
+  );
+  await handle.flush();
+  assert.equal(requests[0].url, `/api/direct-entry/worker-profiles/${WORKER_ID}/worker-account`);
+  const blockedText = textOf(handle.tree);
+  assert.match(blockedText, /Hồ sơ gốc chưa được xác minh CCCD/);
+  assert.match(blockedText, /Tài khoản NLĐ cũ theo số CCCD này đang cần đối chiếu lại/);
+  handle.unmount();
+
+  // 2) Eligible root profile provisions via /worker-profiles/:id/worker-account/provision, shows NLD code, and calls onProvisioned + onReloadProfile
+  requests.length = 0;
+  let profileStatus = {
+    worker_id: WORKER_ID,
+    worker_code: "NLD-0000343",
+    profile_version: 4,
+    identity_status: "VERIFIED",
+    display_name: "Lê Thị Hồ Sơ Gốc",
+    cccd_masked: "********0343",
+    cccd_last4: "0343",
+    cccd_valid: true,
+    ui_state: "NOT_CREATED",
+    can_provision: true,
+    account_linked: false,
+    reconciliation_reasons: [],
+    eligible_episode_count: 0,
+    verified_episode_count: 0,
+    existing_account: null,
+  };
+  globalThis.fetch = async (url, init) => {
+    const method = init?.method ?? "GET";
+    const body = init?.body ? JSON.parse(String(init.body)) : null;
+    requests.push({ url: String(url), method, body });
+    if (method === "GET") {
+      return Response.json({ ok: true, status: profileStatus }, { status: 200 });
+    }
+    profileStatus = {
+      ...profileStatus,
+      ui_state: "ALREADY_CREATED",
+      account_linked: true,
+      existing_account: {
+        worker_account_id: "20000000-0000-4000-8000-000000000299",
+        app_user_id: "30000000-0000-4000-8000-000000000399",
+        display_name: "Lê Thị Hồ Sơ Gốc",
+        cccd_masked: "********0343",
+        cccd_last4: "0343",
+        account_state: "ACTIVE",
+        must_change_password: true,
+        activated_at: "2026-12-07T01:00:00.000Z",
+        password_changed_at: null,
+        locked_at: null,
+        lock_reason: null,
+        version: 1,
+        verified_episode_count: 0,
+      },
+    };
+    return Response.json(
+      {
+        ok: true,
+        provision: {
+          mode: "PROVISION_AUTH",
+          worker_account_id: "20000000-0000-4000-8000-000000000299",
+          worker_id: WORKER_ID,
+          worker_code: "NLD-0000343",
+          profile_version: 4,
+          identity_status: "VERIFIED",
+          app_user_id: "30000000-0000-4000-8000-000000000399",
+          entry_id: null,
+          link_id: null,
+          cccd_masked: "********0343",
+          cccd_last4: "0343",
+          display_name: "Lê Thị Hồ Sơ Gốc",
+          account_state: "ACTIVE",
+          must_change_password: true,
+          activated_at: "2026-12-07T01:00:00.000Z",
+          auto_links_created_count: 0,
+          resumed: false,
+        },
+      },
+      { status: 200 },
+    );
+  };
+
+  handle = mount(
+    WorkerAccountProvisionControl,
+    baseProps({
+      workerId: WORKER_ID,
+      profileVersion: 4,
+      onReloadProfile: () => {
+        reloaded += 1;
+      },
+      onProvisioned: (entryId, workerId) => provisionedCalls.push({ entryId, workerId }),
+    }),
+  );
+  await handle.flush();
+  const provisionBtn = collectNodes(handle.tree).find(
+    (n) => textOf(n).includes("Tạo tài khoản NLĐ") && typeof n.props.onClick === "function",
+  );
+  assert.ok(provisionBtn);
+  await provisionBtn.props.onClick();
+  await handle.flush();
+
+  const postReq = requests.find((r) => r.method === "POST");
+  assert.ok(postReq);
+  assert.equal(postReq.url, `/api/direct-entry/worker-profiles/${WORKER_ID}/worker-account/provision`);
+  assert.equal(postReq.body.expected_profile_version, 4);
+  assert.match(textOf(handle.tree), /Tài khoản gắn với hồ sơ gốc\s*NLD-0000343/);
+  assert.equal(reloaded, 1);
+  assert.deepEqual(provisionedCalls, [{ entryId: baseProps().entryId, workerId: WORKER_ID }]);
+  handle.unmount();
+
+  // 3) WorkerAccountQuickCreate uses root-profile provision when worker_id & worker_profile_version are present
+  requests.length = 0;
+  const quickCreated = [];
+  const quickHandle = mount(WorkerAccountQuickCreate, {
+    row: {
+      entry_id: baseProps().entryId,
+      entry_version: 2,
+      display_name: "Lê Thị Hồ Sơ Gốc",
+      worker_account_state: "AVAILABLE",
+      worker_id: WORKER_ID,
+      worker_profile_version: 4,
+    },
+    className: "btn",
+    onCreated: (entryId, verifiedLink, workerId) =>
+      quickCreated.push({ entryId, verifiedLink, workerId }),
+  });
+  await quickHandle.tree.props.onClick();
+  await quickHandle.flush();
+  assert.equal(
+    requests[0].url,
+    `/api/direct-entry/worker-profiles/${WORKER_ID}/worker-account/provision`,
+  );
+  assert.equal(requests[0].body.expected_profile_version, 4);
+  assert.deepEqual(quickCreated, [
+    { entryId: baseProps().entryId, verifiedLink: true, workerId: WORKER_ID },
+  ]);
+  quickHandle.unmount();
+});
+
+test("WorkerDetailDialog uses 'Mã đợt' labels in Dialog.Description (linked & unlinked) and <dl>, with zero 'Mã đợt cũ'", () => {
+  assert.doesNotMatch(dialog, /Mã đợt cũ/);
+  assert.match(
+    dialog,
+    /Mã NLĐ: <strong data-testid="worker-detail-worker-code">\{row\.worker_code\}<\/strong>\s*\{" · "\}Mã đợt: <strong>\{row\.employee_code\}<\/strong>/,
+  );
+  assert.match(
+    dialog,
+    /\)\s*:\s*\(\s*<>\s*Mã đợt: <strong>\{row\.employee_code\}<\/strong>\s*<\/>\s*\)/,
+  );
+  assert.match(dialog, /<dt>Mã đợt<\/dt>/);
 });

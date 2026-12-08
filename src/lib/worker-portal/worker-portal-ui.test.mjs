@@ -385,6 +385,38 @@ describe("WorkerProfileView read-only profile & state transitions", () => {
     );
     assert.match(forbiddenHtml, /Không có quyền truy cập/);
   });
+
+  it("renders a logged-in worker with 0 verified episodes cleanly without runtime errors", () => {
+    const zeroState = resolveWorkerProfileLoadState(
+      {
+        ok: true,
+        data: {
+          ...WORKER_PORTAL_UI_FIXTURES.portalProfile,
+          worker_id: "10000000-0000-4000-8000-000000000901",
+          worker_code: "NLD-0003433",
+          verified_episode_count: 0,
+        },
+      },
+      {
+        ok: true,
+        data: {
+          worker_account_id: WORKER_PORTAL_UI_FIXTURES.portalProfile.worker_account_id,
+          page: 1,
+          page_size: 25,
+          total: 0,
+          episodes: [],
+        },
+      },
+      null,
+    );
+    assert.equal(zeroState.kind, "loaded");
+    const html = renderToStaticMarkup(
+      createElement(WorkerProfileView, { initialState: zeroState }),
+    );
+    assert.match(html, /Nguyễn Văn An/);
+    assert.match(html, /Chưa có đợt xác minh/);
+    assert.match(html, /0 đợt/);
+  });
 });
 
 describe("WorkerHistoryView read-only verified episodes rendering", () => {

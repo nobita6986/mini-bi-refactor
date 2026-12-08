@@ -245,8 +245,39 @@ describe("Worker Portal Phase 1 — Real API + Real PG18 UI Integration", () => 
       phone: { state: "provided", value: "0912345678" },
     };
 
+    let workerId = null;
     await setup.query("begin");
     try {
+      if (cccd !== null) {
+        const { rows: [normRow] } = await setup.query(
+          `select public.worker_identity_normalize_cccd_12($1) as norm`,
+          [cccd],
+        );
+        if (normRow?.norm) {
+          const { rows: [existingWp] } = await setup.query(
+            `select worker_id
+               from public.worker_profiles
+              where national_id_kind = 'CCCD_12'
+                and national_id_normalized = $1
+                and merged_into_worker_id is null
+              limit 1`,
+            [normRow.norm],
+          );
+          if (existingWp) {
+            workerId = existingWp.worker_id;
+          } else {
+            const isoDob = typeof birthDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(birthDate) ? birthDate : null;
+            const { rows: [createdWp] } = await setup.query(
+              `select public.worker_identity_create_profile_guarded(
+                 'VERIFIED', $1, $2, 'CCCD_12', $3::date, null, '0912345678', 'Bình Xuyên, Vĩnh Phúc',
+                 null, null, null, $4::uuid, 'BACKFILL_APPLY'
+               )->>'worker_id' as worker_id`,
+              [displayName, normRow.norm, isoDob, createdByAppUserId],
+            );
+            workerId = createdWp.worker_id;
+          }
+        }
+      }
       await setup.query(
         "insert into public.direct_entry_candidates (candidate_id) values ($1::uuid)",
         [candidateId],
@@ -260,8 +291,8 @@ describe("Worker Portal Phase 1 — Real API + Real PG18 UI Integration", () => 
         `insert into public.direct_entries (
            entry_id, submission_id, candidate_id, created_by_user_id,
            project_id, first_work_date, employee_code, worker_details,
-           recruiter_id, team_id, provider_type, labor_type, version
-         ) values ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5, $6::date, $7, $8::jsonb, $9::uuid, $10::uuid, 'hrp', 'TEMPORARY', 1)`,
+           recruiter_id, team_id, provider_type, labor_type, version, worker_id
+         ) values ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5, $6::date, $7, $8::jsonb, $9::uuid, $10::uuid, 'hrp', 'TEMPORARY', 1, $11::uuid)`,
         [
           entryId,
           submissionId,
@@ -273,6 +304,7 @@ describe("Worker Portal Phase 1 — Real API + Real PG18 UI Integration", () => 
           JSON.stringify(details),
           REC_A,
           TEAM_A,
+          workerId,
         ],
       );
       await setup.query(

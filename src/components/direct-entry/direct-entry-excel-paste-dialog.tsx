@@ -12,6 +12,7 @@ import {
   type PastePreviewRow,
 } from "@/lib/direct-entry/excel-paste-import";
 import type { DraftCatalog } from "@/lib/direct-entry/write-repository";
+import { formatVnDate } from "@/lib/vn-date-format";
 import styles from "./direct-entry-shell.module.css";
 
 export type PasteSubmitResult =
@@ -175,7 +176,7 @@ export function DirectEntryExcelPasteDialog({
                       <tr key={row.line} className={row.issues.length > 0 ? styles.pasteRowError : undefined}>
                         <td>{row.line}</td>
                         <td>{row.employeeCode}</td>
-                        <td>{row.firstWorkDate}</td>
+                        <td>{formatVnDate(row.firstWorkDate)}</td>
                         <td>{row.workerName}</td>
                         <td>{row.projectText}</td>
                         <td>{row.recruiterText}</td>

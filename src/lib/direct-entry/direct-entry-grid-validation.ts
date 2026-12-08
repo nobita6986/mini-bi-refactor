@@ -129,6 +129,21 @@ export function spreadsheetRowHasError(
     issue.clientRowId === clientRowId && issue.severity === "error");
 }
 
+export function spreadsheetValidationIssueMessage(
+  code: string,
+  field: string | null,
+): string {
+  if (code === "PROVIDER_REQUIRED") return "Vui lòng chọn nguồn tuyển.";
+  if (code === "CTV_REQUIRED") return "Vui lòng chọn CTV khi nguồn là CTV.";
+  if (field === "collaborator_id" && code === "PASTE_CATALOG_MISSING") {
+    return "CTV không tồn tại hoặc đã ngừng hoạt động.";
+  }
+  if (field === "national_id" && code === "PASTE_NATIONAL_ID_INVALID") {
+    return "CCCD phải gồm đúng 12 chữ số (giữ số 0 đầu, không chấp nhận 000000000000).";
+  }
+  return workerProfileIssueMessage(code);
+}
+
 /**
  * Chay validation tren cac dong staged KHONG trong.
  * Dong trong hoan toan khong duoc validate va khong bao gio tao issue.
@@ -166,9 +181,13 @@ export function buildSpreadsheetValidation(input: {
     const extraIssues = [...previewRow.issues];
     const catalog = input.catalogFor(previewRow.row.first_work_date || input.referenceDate);
     let resolvedCollaboratorId: string | null = null;
+    const expectedRecruiterProvider =
+      staged.providerType === "ctv" ? "hrp" : staged.providerType;
 
-    if (staged.providerType === "ctv") {
-      const collabId = (staged.collaboratorId ?? "").trim();
+    if (staged.providerType === "") {
+      extraIssues.push(profileIssue("PROVIDER_REQUIRED", "error", previewRow.sourceRow, "provider_type"));
+    } else if (staged.providerType === "ctv") {
+      const collabId = (staged.collaboratorId ?? staged.cells.collaborator_id ?? "").trim();
       if (collabId === "") {
         extraIssues.push(profileIssue("CTV_REQUIRED", "error", previewRow.sourceRow, "collaborator_id"));
       } else if (catalog?.collaborators &&
@@ -180,6 +199,32 @@ export function buildSpreadsheetValidation(input: {
       if (previewRow.resolved.provider_type === "vendor" &&
           !extraIssues.some((item) => item.field === "recruiter_id")) {
         extraIssues.push(profileIssue("PASTE_CATALOG_MISSING", "error", previewRow.sourceRow, "recruiter_id"));
+      }
+    } else if (
+      previewRow.resolved.provider_type !== null &&
+      previewRow.resolved.provider_type !== expectedRecruiterProvider &&
+      !extraIssues.some((item) => item.field === "recruiter_id")
+    ) {
+      extraIssues.push(profileIssue("PASTE_CATALOG_MISSING", "error", previewRow.sourceRow, "recruiter_id"));
+    }
+
+    const rawNationalId = (staged.cells.national_id ?? "").trim();
+    const hasBlockedNationalIdError = extraIssues.some(
+      (item) =>
+        item.field === "national_id" &&
+        (item.code === "PASTE_FORMULA_CELL" || item.code === "PASTE_TEXT_TOO_LONG"),
+    );
+    if (!hasBlockedNationalIdError) {
+      if (rawNationalId === "") {
+        if (!extraIssues.some((item) => item.field === "national_id")) {
+          extraIssues.push(profileIssue("PASTE_VALUE_REQUIRED", "error", previewRow.sourceRow, "national_id"));
+        }
+      } else if (!/^[0-9]{12}$/.test(rawNationalId) || rawNationalId === "000000000000") {
+        if (!extraIssues.some(
+          (item) => item.field === "national_id" && item.code === "PASTE_NATIONAL_ID_INVALID",
+        )) {
+          extraIssues.push(profileIssue("PASTE_NATIONAL_ID_INVALID", "error", previewRow.sourceRow, "national_id"));
+        }
       }
     }
 
@@ -220,11 +265,7 @@ export function buildSpreadsheetValidation(input: {
       columnKey: issue.field === null ? null : issue.field,
       code: issue.code,
       severity: issue.severity,
-      message: issue.code === "CTV_REQUIRED"
-        ? "Vui lòng chọn CTV khi nguồn là CTV."
-        : issue.field === "collaborator_id" && issue.code === "PASTE_CATALOG_MISSING"
-          ? "CTV không tồn tại hoặc đã ngừng hoạt động."
-          : workerProfileIssueMessage(issue.code),
+      message: spreadsheetValidationIssueMessage(issue.code, issue.field),
     });
     if (issue.row >= 2 && mapped.clientRowId !== null) cellIssues.push(mapped);
     else headerIssues.push(mapped);

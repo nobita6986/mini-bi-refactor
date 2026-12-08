@@ -10,6 +10,7 @@ import {
 import {
   createSpreadsheetRowModel,
   updateSpreadsheetRowCells,
+  updateSpreadsheetRowProviderType,
 } from "./spreadsheet-row-model.ts";
 
 const REFERENCE_DATE = "2026-10-16";
@@ -19,17 +20,29 @@ const RECRUITER = {
   label: "Tuyển Dụng Giả 1",
   provider_type: "hrp",
 };
+const VENDOR_RECRUITER = {
+  id: "33333333-3333-4333-8333-333333333333",
+  label: "Vendor Giả 1",
+  provider_type: "vendor",
+};
 
 const catalogFor = () => ({
   projects: [PROJECT],
-  recruiters: [RECRUITER],
+  recruiters: [RECRUITER, VENDOR_RECRUITER],
   labor_types: [{ id: "TEMPORARY", label: "Thời vụ" }],
+  collaborators: [
+    { id: "CTV001", label: "Trần CTV Một (CTV001)", active: true },
+    { id: "CTV002", label: "Lê CTV Ngừng (CTV002)", active: false },
+  ],
 });
 
-function withRow(model, index, patch) {
+function withRow(model, index, patch, providerType = "hrp") {
   const row = model.rows[index];
   assert.ok(row);
-  return updateSpreadsheetRowCells(model, row.clientRowId, patch);
+  const withProvider = providerType === undefined
+    ? model
+    : updateSpreadsheetRowProviderType(model, row.clientRowId, providerType);
+  return updateSpreadsheetRowCells(withProvider, row.clientRowId, patch);
 }
 function rowIdAt(model, index) {
   const row = model.rows[index];
@@ -93,6 +106,7 @@ test("dong hop le duoc resolve catalog va khong co issue", () => {
     display_name: "Nguyễn Văn Giả A",
     recruiter_id: RECRUITER.label,
     labor_type: "Thời vụ",
+    national_id: "079095008811",
   });
   const validation = buildSpreadsheetValidation({
     rows: model.rows, referenceDate: REFERENCE_DATE, catalogFor,
@@ -113,6 +127,7 @@ test("issue duoc gan dung clientRowId va column key; dong hop le van duoc phep l
     display_name: "Nguyễn Văn Giả A",
     recruiter_id: RECRUITER.label,
     labor_type: "Thời vụ",
+    national_id: "079095008811",
   });
   model = withRow(model, 3, {
     project_id: PROJECT.label,
@@ -129,6 +144,7 @@ test("issue duoc gan dung clientRowId va column key; dong hop le van duoc phep l
   const issues = spreadsheetCellIssuesFor(validation, targetId, "national_id");
   assert.equal(issues.length, 1);
   assert.equal(issues[0]?.severity, "error");
+  assert.equal(issues[0]?.code, "PASTE_NATIONAL_ID_INVALID");
   assert.equal(issues[0]?.message.includes("12345"), false, "message khong echo gia tri");
   assert.equal(validation.firstError?.clientRowId, targetId);
   assert.equal(validation.firstError?.columnKey, "national_id");
@@ -147,6 +163,7 @@ test("employee code is omitted from client-side validation because server assign
       display_name: "Nguyễn Văn Giả " + index,
       recruiter_id: RECRUITER.label,
       labor_type: "Thời vụ",
+      national_id: `07909500881${index}`,
     });
   }
   const validation = buildSpreadsheetValidation({
@@ -166,10 +183,105 @@ test("catalog missing duoc bao tai dung cot va chan save", () => {
     display_name: "Nguyễn Văn Giả A",
     recruiter_id: RECRUITER.label,
     labor_type: "Thời vụ",
+    national_id: "079095008811",
   });
   const validation = buildSpreadsheetValidation({
     rows: model.rows, referenceDate: REFERENCE_DATE, catalogFor,
   });
   assert.equal(validation.canSave, false);
   assert.ok(validation.cellIssues.some((issue) => issue.columnKey === "project_id"));
+});
+
+test("strict 12-digit CCCD, Nguồn required, and CTV HRP-first rules apply to grid validation", () => {
+  let model = createSpreadsheetRowModel();
+  model = withRow(model, 0, {
+    project_id: PROJECT.label,
+    first_work_date: REFERENCE_DATE,
+    display_name: "Nguyễn Văn Thiếu Nguồn",
+    recruiter_id: RECRUITER.label,
+    labor_type: "Thời vụ",
+    national_id: "079095008811",
+  }, "");
+  const missingProvider = buildSpreadsheetValidation({
+    rows: model.rows, referenceDate: REFERENCE_DATE, catalogFor,
+  });
+  assert.equal(missingProvider.canSave, false);
+  assert.ok(missingProvider.cellIssues.some(
+    (issue) => issue.columnKey === "provider_type" && issue.code === "PROVIDER_REQUIRED",
+  ));
+
+  let missingCccdModel = createSpreadsheetRowModel();
+  missingCccdModel = withRow(missingCccdModel, 0, {
+    project_id: PROJECT.label,
+    first_work_date: REFERENCE_DATE,
+    display_name: "Nguyễn Văn Thiếu CCCD",
+    recruiter_id: RECRUITER.label,
+    labor_type: "Thời vụ",
+    national_id: "",
+  });
+  const missingCccd = buildSpreadsheetValidation({
+    rows: missingCccdModel.rows, referenceDate: REFERENCE_DATE, catalogFor,
+  });
+  assert.equal(missingCccd.canSave, false);
+  assert.ok(missingCccd.cellIssues.some(
+    (issue) => issue.columnKey === "national_id" && issue.code === "PASTE_VALUE_REQUIRED",
+  ));
+
+  for (const badCccd of ["123456789", "000000000000", "07909500881A"]) {
+    let badModel = createSpreadsheetRowModel();
+    badModel = withRow(badModel, 0, {
+      project_id: PROJECT.label,
+      first_work_date: REFERENCE_DATE,
+      display_name: "Nguyễn Văn Sai CCCD",
+      recruiter_id: RECRUITER.label,
+      labor_type: "Thời vụ",
+      national_id: badCccd,
+    });
+    const badRes = buildSpreadsheetValidation({
+      rows: badModel.rows, referenceDate: REFERENCE_DATE, catalogFor,
+    });
+    assert.equal(badRes.canSave, false, badCccd);
+    assert.ok(badRes.cellIssues.some(
+      (issue) => issue.columnKey === "national_id" && issue.code === "PASTE_NATIONAL_ID_INVALID",
+    ), badCccd);
+  }
+
+  // CTV with vendor recruiter fails on recruiter_id AND missing CTV fails on collaborator_id (not remapped)
+  let ctvBadModel = createSpreadsheetRowModel();
+  ctvBadModel = withRow(ctvBadModel, 0, {
+    project_id: PROJECT.label,
+    first_work_date: REFERENCE_DATE,
+    display_name: "Nguyễn Văn CTV",
+    recruiter_id: VENDOR_RECRUITER.label,
+    labor_type: "Thời vụ",
+    national_id: "012345678901",
+  }, "ctv");
+  const ctvBad = buildSpreadsheetValidation({
+    rows: ctvBadModel.rows, referenceDate: REFERENCE_DATE, catalogFor,
+  });
+  assert.equal(ctvBad.canSave, false);
+  assert.ok(ctvBad.cellIssues.some(
+    (issue) => issue.columnKey === "recruiter_id" && issue.code === "PASTE_CATALOG_MISSING",
+  ));
+  assert.ok(ctvBad.cellIssues.some(
+    (issue) => issue.columnKey === "collaborator_id" && issue.code === "CTV_REQUIRED",
+  ));
+
+  // Valid CTV row preserves collaborator_id and keeps leading-zero national_id
+  let ctvOkModel = createSpreadsheetRowModel();
+  ctvOkModel = withRow(ctvOkModel, 0, {
+    project_id: PROJECT.label,
+    first_work_date: REFERENCE_DATE,
+    display_name: "Nguyễn Văn CTV Hợp Lệ",
+    recruiter_id: RECRUITER.label,
+    collaborator_id: "CTV001",
+    labor_type: "Thời vụ",
+    national_id: "012345678901",
+  }, "ctv");
+  const ctvOk = buildSpreadsheetValidation({
+    rows: ctvOkModel.rows, referenceDate: REFERENCE_DATE, catalogFor,
+  });
+  assert.equal(ctvOk.canSave, true);
+  assert.equal(ctvOk.preview?.rows[0]?.resolved.collaborator_id, "CTV001");
+  assert.equal(ctvOk.preview?.rows[0]?.row.worker.national_id.value, "012345678901");
 });

@@ -50,6 +50,15 @@ export const WORKER_RECONCILIATION_REASON_LABELS: Readonly<Record<string, string
   Object.freeze({
     MISSING_CCCD: "Hồ sơ chưa có số CCCD.",
     INVALID_CCCD: "Số CCCD chưa đúng định dạng 12 chữ số.",
+    PROFILE_NOT_FOUND: "Không tìm thấy hồ sơ gốc của người lao động.",
+    PROFILE_NOT_VERIFIED:
+      "Hồ sơ gốc chưa được xác minh CCCD (đang ở trạng thái hồ sơ cũ chưa xác minh). Vui lòng xác minh/đối soát hồ sơ trước khi cấp tài khoản.",
+    IDENTITY_REVIEW_HOLD_OPEN:
+      "Hồ sơ đang có phiếu đối soát định danh chờ xử lý. Vui lòng hoàn tất đối soát trước khi cấp tài khoản.",
+    PROFILE_NOT_LINKED:
+      "Đợt làm việc này chưa được gắn vào hồ sơ gốc (mã NLD-). Vui lòng gắn hồ sơ gốc trước khi cấp tài khoản.",
+    ACCOUNT_MAPPING_REVIEW_REQUIRED:
+      "Tài khoản NLĐ cũ theo số CCCD này đang cần đối chiếu lại với hồ sơ gốc trước khi liên kết.",
     ENTRY_DELETED: "Hồ sơ đợt làm việc đã bị xóa.",
     ENTRY_VOIDED: "Hồ sơ đợt làm việc đã bị hủy hiệu lực.",
     CONFLICTING_DISPLAY_NAME:

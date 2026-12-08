@@ -112,7 +112,11 @@ export function LoginGate({
       setBusy(false);
       setState("loading");
       setAttempt((value) => value + 1);
-      router.replace("/login");
+      const preservedNext =
+        !publicPortalHost && rawNext !== null && safeAuthDestination !== "/dashboard"
+          ? `/login?next=${encodeURIComponent(safeAuthDestination)}`
+          : "/login";
+      router.replace(preservedNext);
       router.refresh();
     }
   }

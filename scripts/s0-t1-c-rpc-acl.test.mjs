@@ -171,6 +171,8 @@ import {
   WORKER_ATTENDANCE_RECONCILIATION_REPORT_RPC_SIGNATURES,
   WORKER_ATTENDANCE_MID_SHIFT_TRANSFER_MIGRATION_NAME,
   WORKER_ATTENDANCE_MID_SHIFT_TRANSFER_RPC_SIGNATURES,
+  WORKER_IDENTITY_R3_ROOT_ACCOUNT_MIGRATION_NAME,
+  WORKER_IDENTITY_R3_ROOT_ACCOUNT_RPC_SIGNATURES,
   PUBLIC_JOB_APPLICATIONS_MIGRATION_NAME,
   PUBLIC_JOB_APPLICATIONS_RPC_SIGNATURES,
   WORK_REPORT_ASSIGNMENT_ACCESS_PROBE_RPC_SIGNATURE,
@@ -1251,6 +1253,9 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
         ...(names.includes(WORKER_ATTENDANCE_MID_SHIFT_TRANSFER_MIGRATION_NAME)
           ? WORKER_ATTENDANCE_MID_SHIFT_TRANSFER_RPC_SIGNATURES
           : []),
+        ...(names.includes(WORKER_IDENTITY_R3_ROOT_ACCOUNT_MIGRATION_NAME)
+          ? WORKER_IDENTITY_R3_ROOT_ACCOUNT_RPC_SIGNATURES
+          : []),
         WORK_REPORT_ASSIGNMENT_ACCESS_PROBE_RPC_SIGNATURE);
       const retireVendorReferrerApplied = names.includes(RETIRE_VENDOR_REFERRER_FLOW_MIGRATION_NAME);
       const financeV2RpcsApplied = names.includes(FINANCE_V2_RPCS_MIGRATION_NAME);
@@ -1378,6 +1383,9 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
             : []),
           ...(names.includes(WORKER_ATTENDANCE_MID_SHIFT_TRANSFER_MIGRATION_NAME)
             ? WORKER_ATTENDANCE_MID_SHIFT_TRANSFER_RPC_SIGNATURES
+            : []),
+          ...(names.includes(WORKER_IDENTITY_R3_ROOT_ACCOUNT_MIGRATION_NAME)
+            ? WORKER_IDENTITY_R3_ROOT_ACCOUNT_RPC_SIGNATURES
             : []),
           WORK_REPORT_ASSIGNMENT_ACCESS_PROBE_RPC_SIGNATURE]
           .filter((sig) => !PR28_CLEANUP_RETIRED_RPC_SIGNATURES.includes(sig))
@@ -2197,6 +2205,31 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
               `grant execute on function ${sig.toLowerCase()} to service_role;`,
             ),
             `Worker attendance transfer RPC ${sig} grants EXECUTE only to service_role`,
+          );
+        }
+      }
+      if (names.includes(WORKER_IDENTITY_R3_ROOT_ACCOUNT_MIGRATION_NAME)) {
+        const r3RootMigration = await readFile(
+          path.join(MIGRATION_DIR, WORKER_IDENTITY_R3_ROOT_ACCOUNT_MIGRATION_NAME),
+          "utf8",
+        );
+        const r3RootNormalized = r3RootMigration
+          .replace(/\s+/g, " ")
+          .replace(/\(\s+/g, "(")
+          .replace(/\s+\)/g, ")")
+          .toLowerCase();
+        for (const sig of WORKER_IDENTITY_R3_ROOT_ACCOUNT_RPC_SIGNATURES) {
+          assert.ok(
+            r3RootNormalized.includes(
+              `revoke all on function ${sig.toLowerCase()} from public, anon, authenticated, service_role;`,
+            ),
+            `Worker identity R3 RPC ${sig} revokes inherited RPC grants`,
+          );
+          assert.ok(
+            r3RootNormalized.includes(
+              `grant execute on function ${sig.toLowerCase()} to service_role;`,
+            ),
+            `Worker identity R3 RPC ${sig} grants EXECUTE only to service_role`,
           );
         }
       }

@@ -17,6 +17,7 @@ import { Button, buttonClasses } from "@/components/ui/button";
 import { Card, CardHeader } from "@/components/ui/card";
 import { OffsetPager } from "@/components/ui/offset-pager";
 import { PageHeader, PageShell } from "@/components/ui/page-shell";
+import { VnDateField } from "@/components/ui/vn-date-field";
 import { authUiErrorMessage } from "@/lib/auth/auth-ui";
 import {
   projectVendorWorkerList,
@@ -223,12 +224,11 @@ export function VendorWorkersView({
               <label htmlFor="partner-workers-from" className="text-xs font-medium text-muted">
                 Từ ngày vào làm
               </label>
-              <input
+              <VnDateField
                 id="partner-workers-from"
-                type="date"
                 value={draft.fromDate}
-                onChange={(event) =>
-                  setDraft((cur) => ({ ...cur, fromDate: event.target.value }))
+                onChange={(iso) =>
+                  setDraft((cur) => ({ ...cur, fromDate: iso }))
                 }
                 className={PARTNER_FILTER_CONTROL_CLASS}
               />
@@ -238,12 +238,11 @@ export function VendorWorkersView({
               <label htmlFor="partner-workers-to" className="text-xs font-medium text-muted">
                 Đến ngày vào làm
               </label>
-              <input
+              <VnDateField
                 id="partner-workers-to"
-                type="date"
                 value={draft.toDate}
-                onChange={(event) =>
-                  setDraft((cur) => ({ ...cur, toDate: event.target.value }))
+                onChange={(iso) =>
+                  setDraft((cur) => ({ ...cur, toDate: iso }))
                 }
                 className={PARTNER_FILTER_CONTROL_CLASS}
               />

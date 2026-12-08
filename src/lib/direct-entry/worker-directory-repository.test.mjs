@@ -52,7 +52,10 @@ const query = {
 
 test("the worker directory repository exposes only paginated read RPCs", () => {
   assert.deepEqual([...WORKER_DIRECTORY_RPC_NAMES], [
-    "direct_entry_list_workers", "direct_entry_list_workers_with_account_state",
+    "direct_entry_list_workers",
+    "direct_entry_list_workers_with_account_state",
+    "worker_identity_get_worker_directory_by_entry",
+    "worker_identity_list_workers_filtered",
   ]);
   for (const forbidden of [
     "direct_entry_assign_project_manager",
@@ -167,4 +170,187 @@ test("errors and malformed payloads never produce a success", async () => {
   });
   assert.deepEqual(await throwing.listWorkers({ ...actor, ...query }),
     { ok: false, kind: "unavailable" });
+});
+
+test("entry_id query delegates to worker_identity_get_worker_directory_by_entry and preserves OFF / 0-row / page_size shape", async () => {
+  const calls = [];
+  const offRow = {
+    ...row,
+    employment_status: "OFF",
+    worker_id: "a1000000-0000-4000-8000-000000000001",
+    worker_code: "NLD-0000001",
+    intake_confirmation_status: "CONFIRMED",
+    intake_confirmed_at: null,
+    transfer_source_entry_id: null,
+  };
+  const repository = createWorkerDirectoryRepository(async (name, args) => {
+    calls.push({ name, args });
+    return {
+      data: {
+        items: [offRow],
+        scope: "managed",
+        page_size: 1,
+        has_more: false,
+        next_cursor: null,
+        authorization_date: "2026-12-06",
+        summary: { total_workers: 1, project_count: 1, recruiter_count: 1 },
+      },
+      error: null,
+    };
+  });
+
+  const res = await repository.listWorkers({
+    ...actor,
+    ...query,
+    scope: "managed",
+    project_id: "proj_a",
+    entry_id: entryId,
+    page_size: 25,
+  });
+  assert.equal(res.ok, true);
+  assert.equal(res.data.page_size, 25);
+  assert.equal(res.data.has_more, false);
+  assert.equal(res.data.next_cursor, null);
+  assert.equal(res.data.items.length, 1);
+  assert.equal(res.data.items[0].employment_status, "OFF");
+  assert.equal(res.data.items[0].worker_code, "NLD-0000001");
+  assert.deepEqual(calls, [
+    {
+      name: "worker_identity_get_worker_directory_by_entry",
+      args: {
+        p_actor_app_user_id: actor.app_user_id,
+        p_scope: "managed",
+        p_entry_id: entryId,
+        p_project_id: "proj_a",
+        p_authorization_date: null,
+      },
+    },
+  ]);
+
+  // 0 rows when not in actor's live managed scope
+  const emptyRepo = createWorkerDirectoryRepository(async () => ({
+    data: {
+      items: [],
+      scope: "managed",
+      page_size: 1,
+      has_more: false,
+      next_cursor: null,
+      authorization_date: "2026-12-06",
+      summary: { total_workers: 0, project_count: 0, recruiter_count: 0 },
+    },
+    error: null,
+  }));
+  const emptyRes = await emptyRepo.listWorkers({
+    ...actor,
+    ...query,
+    scope: "managed",
+    entry_id: entryId,
+  });
+  assert.equal(emptyRes.ok, true);
+  assert.equal(emptyRes.data.items.length, 0);
+  assert.equal(emptyRes.data.summary.total_workers, 0);
+
+  // Malformed response (has_more: true or >1 row) fails closed
+  const malformedRepo = createWorkerDirectoryRepository(async () => ({
+    data: {
+      items: [offRow, offRow],
+      scope: "managed",
+      page_size: 25,
+      has_more: false,
+      next_cursor: null,
+      authorization_date: "2026-12-06",
+      summary: { total_workers: 2, project_count: 1, recruiter_count: 1 },
+    },
+    error: null,
+  }));
+  assert.deepEqual(
+    await malformedRepo.listWorkers({ ...actor, ...query, scope: "managed", entry_id: entryId }),
+    { ok: false, kind: "unavailable" },
+  );
+});
+
+test("worker_id and intake_confirmation_status delegate to worker_identity_list_workers_filtered SQL RPC", async () => {
+  const workerId = "a1000000-0000-4000-8000-000000000001";
+  const calls = [];
+  const pendingRow = {
+    ...row,
+    worker_id: workerId,
+    worker_code: "NLD-0000001",
+    intake_confirmation_status: "PENDING",
+    intake_confirmed_at: null,
+    transfer_source_entry_id: "c1000000-0000-4000-8000-000000000099",
+  };
+  const filteredPage = {
+    items: [pendingRow],
+    scope: "managed",
+    page_size: 25,
+    has_more: false,
+    next_cursor: null,
+    authorization_date: "2026-12-06",
+    summary: { total_workers: 1, project_count: 1, recruiter_count: 1 },
+  };
+  const repository = createWorkerDirectoryRepository(async (name, args) => {
+    calls.push({ name, args });
+    return { data: filteredPage, error: null };
+  }, true);
+
+  const res = await repository.listWorkers({
+    ...actor,
+    ...query,
+    scope: "managed",
+    project_id: "proj_a",
+    recruiter_id: recruiterId,
+    employment_status: "ON",
+    search: "NLD-0000001",
+    worker_id: workerId,
+    intake_confirmation_status: "PENDING",
+    first_work_date_from: "2026-12-01",
+    first_work_date_to: "2026-12-31",
+    provider_type: "hrp",
+    labor_type: "TEMPORARY",
+    page_size: 25,
+  });
+  assert.equal(res.ok, true);
+  assert.deepEqual(res.data, filteredPage);
+  assert.deepEqual(calls, [
+    {
+      name: "worker_identity_list_workers_filtered",
+      args: {
+        p_actor_app_user_id: actor.app_user_id,
+        p_scope: "managed",
+        p_worker_id: workerId,
+        p_intake_confirmation_status: "PENDING",
+        p_project_id: "proj_a",
+        p_search: "NLD-0000001",
+        p_page_size: 25,
+        p_authorization_date: null,
+        p_recruiter_id: recruiterId,
+        p_employment_status: "ON",
+        p_cursor: null,
+        p_first_work_date_from: "2026-12-01",
+        p_first_work_date_to: "2026-12-31",
+        p_provider_type: "hrp",
+        p_labor_type: "TEMPORARY",
+        p_include_worker_account_state: true,
+      },
+    },
+  ]);
+
+  // Error classification and malformed projection still fail closed
+  const deniedRepo = createWorkerDirectoryRepository(async () => ({
+    data: null,
+    error: { code: "42501" },
+  }));
+  assert.deepEqual(
+    await deniedRepo.listWorkers({ ...actor, ...query, intake_confirmation_status: "PENDING" }),
+    { ok: false, kind: "denied" },
+  );
+  const malformedRepo = createWorkerDirectoryRepository(async () => ({
+    data: { ...filteredPage, ok: true },
+    error: null,
+  }));
+  assert.deepEqual(
+    await malformedRepo.listWorkers({ ...actor, ...query, worker_id: workerId }),
+    { ok: false, kind: "unavailable" },
+  );
 });

@@ -19,6 +19,7 @@ import {
 } from "@/components/ui/floating-table-nav";
 import { useNotify } from "@/components/ui/notify-provider";
 import { formatTimestamp } from "@/lib/format";
+import { formatVnDate } from "@/lib/vn-date-format";
 import {
   ALL_RECRUITERS_TEAM_FILTER,
   buildDetailedMatrixTeamDropdownOptions,
@@ -647,7 +648,7 @@ export function DetailedRecruitmentMatrixPanel({
             <div className="flex flex-wrap items-center gap-2.5">
               {effectiveMatrix?.asOfDate ? (
                 <StatusBadge tone="neutral" dot>
-                  Thâm niên tính đến {effectiveMatrix.asOfDate}
+                  Thâm niên tính đến {formatVnDate(effectiveMatrix.asOfDate)}
                 </StatusBadge>
               ) : null}
 

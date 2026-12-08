@@ -1,20 +1,20 @@
 "use client";
 
 /**
- * W2S1 - Hop thoai chi tiet NLĐ dung chung, mo tu danh sach NLĐ.
+ * W2S1 + Phase 5.3 - Hop thoai chi tiet NLĐ dung chung, mo tu danh sach NLĐ.
  *
- * - MOT Radix Dialog duy nhat cho moi danh sach (recruited/managed/all); khong tao
- *   route/page chi tiet thu hai. Mobile: `styles.documentsDialog` chuyen toan chieu rong.
- * - Du lieu lay tu dung hai nguon server da phan quyen: row cua worker directory
- *   (`WorkerDirectoryRow`) va projection entry detail (`worker_portrait`). UI KHONG suy
- *   quyen tu tab/role, khong tu ghep du lieu, khong tu tinh lai so lieu.
- * - Worker profile and payment fields come from server-authorized row projections.
- * - Anh ho so: upload/xem qua pipeline WORKER_PORTRAIT + private preview route.
- * - CCCD: preview qua route riêng có guard. Hợp đồng: tải qua route download hiện hữu,
- *   giữ nguyên server authorization.
+ * - MOT Radix Dialog duy nhat cho moi danh sach (recruited/managed/team/all); khong tao
+ *   route/page chi tiet thu hai. Mobile: `styles.documentsDialog` chuyen toan chieu rong
+ *   kem sticky footer + `env(safe-area-inset-bottom)`.
+ * - Hien thi ma ho so goc (`NLD-xxxxxxx`) cung ma dot (`employee_code`), trang thai
+ *   xac nhan tiep nhan (`Đang làm · Chờ xác nhận` / `Đã xác nhận`), nhan nguon tai lieu
+ *   dinh danh ke thua (`Dùng từ hồ sơ gốc`) va hop dong theo tung dot (`Theo đợt làm việc này`).
+ * - Ho tro sua thong tin ca nhan tren ho so goc (`PATCH /api/direct-entry/worker-profiles/[workerId]`,
+ *   CCCD chi doc) va sua thong tin dac quyen (`POST .../privileged-edit`, ho tro doi CCCD khi
+ *   du quyen va chua bi khoa `cccd_locked`).
  */
 
-import { useEffect, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Dialog } from "radix-ui";
 
 import type { WorkerDirectoryRow } from "@/lib/direct-entry/worker-directory-contract";
@@ -32,15 +32,25 @@ import {
   DOCUMENT_TYPE_LABELS,
   PAYMENT_STATE_LABELS,
 } from "@/lib/direct-entry/change-request-read-projection";
-import { genderUiLabel } from "@/lib/direct-entry/display-labels";
-import { formatHcmDateTime } from "@/lib/direct-entry/submission-lifecycle";
+import {
+  WORKER_EPISODE_CONTRACT_LABEL,
+  WORKER_INHERITED_DOCUMENT_LABEL,
+  genderUiLabel,
+  intakeConfirmationStatusUiLabel,
+  workerEpisodeWorkStatusLabel,
+} from "@/lib/direct-entry/display-labels";
+import { StatusBadge, type BadgeTone } from "@/components/ui/badge";
+import { VnDateField } from "@/components/ui/vn-date-field";
+import { formatVnDate, formatVnDateTime } from "@/lib/vn-date-format";
 import {
   bankAccountSummary,
   lastDecisionLabel,
   pendingRequestLabel,
-  workerStatusLabel,
 } from "@/lib/direct-entry/worker-operations-model";
-import { WorkerAccountProvisionControl } from "./worker-account-provision-control";
+import {
+  WORKER_LOCKED_NATIONAL_ID_HINT,
+  WorkerAccountProvisionControl,
+} from "./worker-account-provision-control";
 import { WorkerPortraitPanel } from "./worker-portrait-panel";
 import styles from "./direct-entry-shell.module.css";
 
@@ -55,6 +65,227 @@ export const WORKER_DETAIL_PREVIEW_PENDING_NOTE =
 export const WORKER_DETAIL_LOAD_FAILED_MESSAGE = "Không tải được chi tiết người lao động.";
 
 const PAYMENT_STATE_FALLBACK = "Không xác định";
+const CCCD_12_RE = /^[0-9]{12}$/;
+
+export type RootProfileEditSnapshot = {
+  worker_id: string;
+  worker_code: string;
+  version: number;
+  display_name: string;
+  gender: "MALE" | "FEMALE" | "OTHER" | null;
+  date_of_birth: string | null;
+  national_id: string | null;
+  national_id_masked: string | null;
+  national_id_issued_at: string | null;
+  national_id_issued_place: string | null;
+  address: string | null;
+  phone: string | null;
+  cccd_locked: boolean;
+  allowed_actions: {
+    can_intake_edit: boolean;
+    can_privileged_edit: boolean;
+    can_privileged_edit_cccd: boolean;
+    can_attach_project: boolean;
+  };
+};
+
+export type RootProfileFormState = {
+  display_name: string;
+  gender: string;
+  date_of_birth: string;
+  national_id: string;
+  national_id_issued_at: string;
+  national_id_issued_place: string;
+  address: string;
+  phone: string;
+};
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function nullableString(value: unknown): string | null {
+  return typeof value === "string" ? value : null;
+}
+
+export function projectRootProfileForEdit(payload: unknown): RootProfileEditSnapshot | null {
+  if (!isRecord(payload) || payload.ok !== true || !isRecord(payload.profile)) return null;
+  const p = payload.profile;
+  if (
+    typeof p.worker_id !== "string" ||
+    typeof p.worker_code !== "string" ||
+    typeof p.version !== "number" ||
+    !Number.isSafeInteger(p.version) ||
+    p.version < 1 ||
+    typeof p.display_name !== "string" ||
+    !isRecord(p.allowed_actions)
+  ) {
+    return null;
+  }
+  const actions = p.allowed_actions;
+  const gender =
+    p.gender === "MALE" || p.gender === "FEMALE" || p.gender === "OTHER" ? p.gender : null;
+  return {
+    worker_id: p.worker_id,
+    worker_code: p.worker_code,
+    version: p.version,
+    display_name: p.display_name,
+    gender,
+    date_of_birth: nullableString(p.date_of_birth),
+    national_id: nullableString(p.national_id),
+    national_id_masked: nullableString(p.national_id_masked),
+    national_id_issued_at: nullableString(p.national_id_issued_at),
+    national_id_issued_place: nullableString(p.national_id_issued_place),
+    address: nullableString(p.address),
+    phone: nullableString(p.phone),
+    cccd_locked: p.cccd_locked === true,
+    allowed_actions: {
+      can_intake_edit: actions.can_intake_edit === true,
+      can_privileged_edit: actions.can_privileged_edit === true,
+      can_privileged_edit_cccd: actions.can_privileged_edit_cccd === true,
+      can_attach_project: actions.can_attach_project === true,
+    },
+  };
+}
+
+export function rootProfileFormFromSnapshot(
+  snapshot: RootProfileEditSnapshot,
+): RootProfileFormState {
+  return {
+    display_name: snapshot.display_name,
+    gender: snapshot.gender ?? "",
+    date_of_birth: snapshot.date_of_birth ?? "",
+    national_id: snapshot.national_id ?? "",
+    national_id_issued_at: snapshot.national_id_issued_at ?? "",
+    national_id_issued_place: snapshot.national_id_issued_place ?? "",
+    address: snapshot.address ?? "",
+    phone: snapshot.phone ?? "",
+  };
+}
+
+export function buildRootProfilePatch(
+  baseline: RootProfileEditSnapshot,
+  form: RootProfileFormState,
+  allowCccd: boolean,
+): { ok: true; patch: Record<string, string | null> } | { ok: false; message: string } {
+  const patch: Record<string, string | null> = {};
+  const nextName = form.display_name.normalize("NFC").trim().replace(/\s+/g, " ");
+  if (nextName.length < 1 || nextName.length > 256) {
+    return { ok: false, message: "Họ tên người lao động không được để trống." };
+  }
+  if (nextName !== baseline.display_name) {
+    patch.display_name = nextName;
+  }
+
+  const nextGender = form.gender.trim() === "" ? null : form.gender.trim();
+  if (nextGender !== null && nextGender !== "MALE" && nextGender !== "FEMALE" && nextGender !== "OTHER") {
+    return { ok: false, message: "Giới tính không hợp lệ." };
+  }
+  if (nextGender !== baseline.gender) {
+    patch.gender = nextGender;
+  }
+
+  const optionalPairs: Array<[keyof RootProfileFormState, string | null]> = [
+    ["date_of_birth", baseline.date_of_birth],
+    ["national_id_issued_at", baseline.national_id_issued_at],
+    ["national_id_issued_place", baseline.national_id_issued_place],
+    ["address", baseline.address],
+    ["phone", baseline.phone],
+  ];
+  for (const [key, baseVal] of optionalPairs) {
+    const trimmed = form[key].trim();
+    const nextVal = trimmed === "" ? null : trimmed;
+    if (nextVal !== (baseVal ?? null)) {
+      patch[key] = nextVal;
+    }
+  }
+
+  if (allowCccd) {
+    const cleanedCccd = form.national_id.replace(/[\s.-]+/g, "");
+    const baseCccd = baseline.national_id ?? "";
+    if (cleanedCccd !== baseCccd) {
+      if (!CCCD_12_RE.test(cleanedCccd) || cleanedCccd === "000000000000") {
+        return {
+          ok: false,
+          message: "Số CCCD phải gồm đúng 12 chữ số (giữ nguyên số 0 ở đầu nếu có).",
+        };
+      }
+      patch.national_id = cleanedCccd;
+    }
+  }
+
+  if (Object.keys(patch).length === 0) {
+    return { ok: false, message: "Chưa có thay đổi nào so với hồ sơ gốc hiện tại." };
+  }
+  return { ok: true, patch };
+}
+
+export function resolveRootEditSubmissionPlan(params: {
+  snapshot: RootProfileEditSnapshot;
+  form: RootProfileFormState;
+  changingCccd: boolean;
+  cccdLocked: boolean;
+}): {
+  canEditCccd: boolean;
+  isCccdChanging: boolean;
+  isPrivileged: boolean;
+  showReason: boolean;
+} {
+  const canEditCccd =
+    params.snapshot.allowed_actions.can_privileged_edit_cccd && !params.cccdLocked;
+  const cleanedCccd = params.form.national_id.replace(/[\s.-]+/g, "");
+  const baseCccd = params.snapshot.national_id ?? "";
+  const isCccdChanging = canEditCccd && params.changingCccd && cleanedCccd !== baseCccd;
+  const lacksIntakeEdit = !params.snapshot.allowed_actions.can_intake_edit;
+  return {
+    canEditCccd,
+    isCccdChanging,
+    isPrivileged: isCccdChanging || lacksIntakeEdit,
+    showReason: (canEditCccd && params.changingCccd) || lacksIntakeEdit,
+  };
+}
+
+export function rootProfileEditErrorMessage(status: number, code?: string | null): string {
+  if (code === "WORKER_IDENTITY_DUPLICATE_CCCD") {
+    return "Số CCCD mới đã thuộc về một hồ sơ NLĐ khác. Không thể lưu trùng CCCD.";
+  }
+  if (code === "WORKER_CCCD_LOCKED_BY_ACCOUNT") {
+    return "Số CCCD đã bị khóa vì hồ sơ đang gắn tài khoản Cổng NLĐ.";
+  }
+  if (code === "WORKER_CCCD_IMMUTABLE_IN_INTAKE") {
+    return "Không thể đổi số CCCD ở chế độ cập nhật thông tin cá nhân.";
+  }
+  if (code === "VERSION_CONFLICT" || status === 409) {
+    return "Hồ sơ gốc vừa thay đổi ở nơi khác. Vui lòng tải lại trước khi lưu.";
+  }
+  if (code === "WORKER_EDIT_REASON_REQUIRED") {
+    return "Vui lòng nhập lý do chỉnh sửa thông tin NLĐ.";
+  }
+  if (code === "WORKER_PROFILE_MULTI_EPISODE_EDIT_DENIED") {
+    return "Hồ sơ đang có nhiều đợt làm việc ở nhiều dự án; cần quyền quản trị cao hơn để chỉnh sửa.";
+  }
+  if (
+    code === "WORKER_PRIVILEGED_EDIT_DENIED" ||
+    code === "WORKER_IDENTITY_INTAKE_DENIED" ||
+    status === 403
+  ) {
+    return "Bạn không có quyền chỉnh sửa hồ sơ gốc này.";
+  }
+  if (status === 401) {
+    return "Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.";
+  }
+  if (code === "WORKER_NATIONAL_ID_INVALID") {
+    return "Số CCCD phải gồm đúng 12 chữ số.";
+  }
+  return "Không lưu được thay đổi hồ sơ gốc. Vui lòng kiểm tra lại dữ liệu và thử lại.";
+}
+
+function makeEditIdempotencyKey(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return `profile-edit-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
 
 function paymentStateLabel(state: string): string {
   return (PAYMENT_STATE_LABELS as Readonly<Record<string, string>>)[state] ?? PAYMENT_STATE_FALLBACK;
@@ -62,6 +293,18 @@ function paymentStateLabel(state: string): string {
 
 function fieldValue(value: string | null): string {
   return value === null || value.trim() === "" ? "Chưa khai báo" : value;
+}
+
+function workerDetailStatusTone(
+  status: string,
+  confirmationStatus?: string | null,
+): BadgeTone {
+  if (status === "OFF") return "neutral";
+  if (status === "UNCONFIRMED" || (status === "ON" && confirmationStatus === "PENDING")) {
+    return "warning";
+  }
+  if (status === "ON") return "success";
+  return "neutral";
 }
 
 function latestByType(
@@ -132,7 +375,9 @@ export type WorkerDetailDialogProps = {
   /** Tra focus ve nut da mo dialog khi dong (Radix khong tu lam khi khong dung Trigger). */
   openerRef?: { current: HTMLElement | null };
   workerPortalEnabled?: boolean;
-  onAccountProvisioned?: (entryId: string) => void;
+  onAccountProvisioned?: (entryId: string, workerId?: string | null) => void;
+  onProfileUpdated?: () => void;
+  onSelfWithdrawEligible?: (entryId: string) => void;
 };
 
 export function WorkerDetailDialog({
@@ -141,6 +386,8 @@ export function WorkerDetailDialog({
   openerRef,
   workerPortalEnabled = false,
   onAccountProvisioned,
+  onProfileUpdated,
+  onSelfWithdrawEligible,
 }: WorkerDetailDialogProps) {
   const open = row !== null;
   return (
@@ -159,28 +406,49 @@ export function WorkerDetailDialog({
                 openerRef.current.focus();
               }
             }}>
-            <div className={styles.documentsDialogHeader}>
-              <Dialog.Title className={styles.drawerTitle}>
-                Chi tiết người lao động — {row.display_name}
-              </Dialog.Title>
+            <header className="shrink-0 border-b border-border bg-surface px-5 pt-4 pb-3 sm:px-6 sm:pt-5">
+              <div className="flex items-start justify-between gap-3">
+                <Dialog.Title className={styles.drawerTitle}>
+                  Chi tiết người lao động — {row.display_name}
+                </Dialog.Title>
+                <Dialog.Close asChild>
+                  <button type="button" className={styles.secondaryButton}>Đóng</button>
+                </Dialog.Close>
+              </div>
+              <Dialog.Description id="worker-detail-description" className={`${styles.drawerDescription} mt-1 mb-0`}>
+                {row.worker_code ? (
+                  <>
+                    Mã NLĐ: <strong data-testid="worker-detail-worker-code">{row.worker_code}</strong>
+                    {" · "}Mã đợt: <strong>{row.employee_code}</strong>
+                  </>
+                ) : (
+                  <>
+                    Mã đợt: <strong>{row.employee_code}</strong>
+                  </>
+                )}
+              </Dialog.Description>
+            </header>
+            <div
+              data-testid="worker-detail-scroll-body"
+              className="min-h-0 flex-1 overflow-y-auto px-5 py-4 pb-6 sm:px-6"
+            >
+              <WorkerDetailBody
+                key={row.entry_id}
+                row={row}
+                workerPortalEnabled={workerPortalEnabled}
+                onAccountProvisioned={onAccountProvisioned}
+                onProfileUpdated={onProfileUpdated}
+                onSelfWithdrawEligible={onSelfWithdrawEligible}
+              />
+            </div>
+            <footer
+              data-testid="worker-detail-sticky-footer"
+              className="flex shrink-0 items-center justify-end gap-2 border-t border-border bg-surface px-5 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-6"
+            >
               <Dialog.Close asChild>
                 <button type="button" className={styles.secondaryButton}>Đóng</button>
               </Dialog.Close>
-            </div>
-            <Dialog.Description id="worker-detail-description" className={styles.drawerDescription}>
-              Mã người lao động: <strong>{row.employee_code}</strong>
-            </Dialog.Description>
-            <WorkerDetailBody
-              key={row.entry_id}
-              row={row}
-              workerPortalEnabled={workerPortalEnabled}
-              onAccountProvisioned={onAccountProvisioned}
-            />
-            <div className={styles.drawerActions}>
-              <Dialog.Close asChild>
-                <button type="button" className={styles.secondaryButton}>Đóng</button>
-              </Dialog.Close>
-            </div>
+            </footer>
           </Dialog.Content>
         ) : null}
       </Dialog.Portal>
@@ -192,33 +460,184 @@ function WorkerDetailBody({
   row,
   workerPortalEnabled = false,
   onAccountProvisioned,
+  onProfileUpdated,
+  onSelfWithdrawEligible,
 }: {
   row: WorkerDirectoryRow;
   workerPortalEnabled?: boolean;
-  onAccountProvisioned?: (entryId: string) => void;
+  onAccountProvisioned?: (entryId: string, workerId?: string | null) => void;
+  onProfileUpdated?: () => void;
+  onSelfWithdrawEligible?: (entryId: string) => void;
 }) {
   const [state, setState] = useState<"loading" | "ready" | "error">("loading");
   const [detail, setDetail] = useState<WorkerDetailProjection | null>(null);
+  const [rootProfile, setRootProfile] = useState<RootProfileEditSnapshot | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
+
+  const [editing, setEditing] = useState(false);
+  const [changingCccd, setChangingCccd] = useState(false);
+  const [editForm, setEditForm] = useState<RootProfileFormState | null>(null);
+  const [editReason, setEditReason] = useState("");
+  const [editBusy, setEditBusy] = useState(false);
+  const [editError, setEditError] = useState<string | null>(null);
+  const [editNotice, setEditNotice] = useState<string | null>(null);
+  const [editNeedsReload, setEditNeedsReload] = useState(false);
+  const editKeyRef = useRef<{ fingerprint: string; key: string } | null>(null);
+  const reasonFieldId = useId();
 
   useEffect(() => {
     let cancelled = false;
-    void fetchWorkerDetail(row.entry_id, fetch).then((projection) => {
+    void fetchWorkerDetail(row.entry_id, fetch).then(async (projection) => {
       if (cancelled) return;
       if (projection === null) {
         setState("error");
         return;
       }
       setDetail(projection);
-      setState("ready");
+      if (projection.canSelfWithdraw === true) {
+        onSelfWithdrawEligible?.(projection.entryId);
+      }
+      const targetWorkerId = projection.workerId ?? row.worker_id ?? null;
+      if (targetWorkerId) {
+        try {
+          const profileRes = await fetch(
+            `/api/direct-entry/worker-profiles/${encodeURIComponent(targetWorkerId)}`,
+            {
+              cache: "no-store",
+              credentials: "same-origin",
+              headers: { accept: "application/json" },
+            },
+          );
+          if (!cancelled && profileRes.ok) {
+            const rawProfile = (await profileRes.json().catch(() => null)) as unknown;
+            const projectedProfile = projectRootProfileForEdit(rawProfile);
+            if (!cancelled) {
+              setRootProfile(projectedProfile);
+            }
+          }
+        } catch {
+          // Root profile metadata is additive; keep entry detail usable.
+        }
+      }
+      if (!cancelled) {
+        setState("ready");
+      }
     });
     return () => { cancelled = true; };
-  }, [row.entry_id, reloadKey]);
+  }, [row.entry_id, row.worker_id, reloadKey, onSelfWithdrawEligible]);
 
-  if (state === "loading") {
+  function startRootEdit(): void {
+    if (!rootProfile) return;
+    setEditing(true);
+    setChangingCccd(false);
+    setEditForm(rootProfileFormFromSnapshot(rootProfile));
+    setEditReason("");
+    setEditError(null);
+    setEditNotice(null);
+    setEditNeedsReload(false);
+    editKeyRef.current = null;
+  }
+
+  async function submitRootEdit(event: React.FormEvent<HTMLFormElement>): Promise<void> {
+    event.preventDefault();
+    if (!rootProfile || !editForm || !editing || editBusy) return;
+    const cccdLockedNow = rootProfile.cccd_locked || detail?.cccdLocked === true;
+    const plan = resolveRootEditSubmissionPlan({
+      snapshot: rootProfile,
+      form: editForm,
+      changingCccd,
+      cccdLocked: cccdLockedNow,
+    });
+
+    const built = buildRootProfilePatch(
+      rootProfile,
+      editForm,
+      plan.canEditCccd && changingCccd,
+    );
+    if (!built.ok) {
+      setEditError(built.message);
+      return;
+    }
+
+    const trimmedReason = editReason.trim();
+    if (plan.isPrivileged && trimmedReason.length === 0) {
+      setEditError("Vui lòng nhập lý do chỉnh sửa thông tin NLĐ.");
+      return;
+    }
+
+    const endpoint = plan.isPrivileged
+      ? `/api/direct-entry/worker-profiles/${encodeURIComponent(rootProfile.worker_id)}/privileged-edit`
+      : `/api/direct-entry/worker-profiles/${encodeURIComponent(rootProfile.worker_id)}`;
+    const method = plan.isPrivileged ? "POST" : "PATCH";
+    const requestPayload = plan.isPrivileged
+      ? {
+          expected_version: rootProfile.version,
+          patch: built.patch,
+          reason: trimmedReason,
+        }
+      : {
+          expected_version: rootProfile.version,
+          patch: built.patch,
+        };
+    const fingerprint = `${method}:${rootProfile.worker_id}:${rootProfile.version}:${JSON.stringify(requestPayload)}`;
+    if (editKeyRef.current?.fingerprint !== fingerprint) {
+      editKeyRef.current = { fingerprint, key: makeEditIdempotencyKey() };
+    }
+
+    setEditBusy(true);
+    setEditError(null);
+    setEditNeedsReload(false);
+    try {
+      const response = await fetch(endpoint, {
+        method,
+        headers: {
+          "content-type": "application/json",
+          accept: "application/json",
+          "idempotency-key": editKeyRef.current.key,
+        },
+        credentials: "same-origin",
+        body: JSON.stringify(requestPayload),
+      });
+      const body = (await response.json().catch(() => null)) as {
+        ok?: unknown;
+        code?: unknown;
+        profile?: unknown;
+      } | null;
+      setEditBusy(false);
+      if (response.status !== 200 || body?.ok !== true) {
+        const code = typeof body?.code === "string" ? body.code : null;
+        if (response.status === 409 && code === "VERSION_CONFLICT") {
+          setEditNeedsReload(true);
+        }
+        setEditError(rootProfileEditErrorMessage(response.status, code));
+        return;
+      }
+      const refreshed = projectRootProfileForEdit({ ok: true, profile: body.profile });
+      if (refreshed) {
+        setRootProfile(refreshed);
+      }
+      setEditing(false);
+      setChangingCccd(false);
+      setEditForm(null);
+      setEditReason("");
+      setEditNotice(
+        plan.isPrivileged
+          ? "Đã cập nhật hồ sơ gốc NLĐ (giữ nguyên mã NLD) và đồng bộ sang các đợt làm việc."
+          : "Đã cập nhật thông tin cá nhân trên hồ sơ gốc NLĐ.",
+      );
+      setState("loading");
+      setReloadKey((value) => value + 1);
+      onProfileUpdated?.();
+    } catch {
+      setEditBusy(false);
+      setEditError("Mất kết nối khi lưu hồ sơ gốc. Bạn có thể bấm Lưu lại an toàn.");
+    }
+  }
+
+  if (state === "loading" && detail === null) {
     return <p role="status" className={styles.documentStatus}>Đang tải chi tiết người lao động…</p>;
   }
-  if (state === "error" || detail === null) {
+  if ((state === "error" && detail === null) || detail === null) {
     return (
       <div role="alert" className={styles.documentError}>
         <p>{WORKER_DETAIL_LOAD_FAILED_MESSAGE}</p>
@@ -231,6 +650,47 @@ function WorkerDetailBody({
   }
 
   const bank = bankAccountSummary(row.payment);
+  const displayWorkerCode = detail.workerCode ?? rootProfile?.worker_code ?? row.worker_code ?? null;
+  const displayName = rootProfile?.display_name ?? detail.worker.display_name;
+  const displayGender = rootProfile ? rootProfile.gender : detail.worker.gender;
+  const displayDob = rootProfile ? rootProfile.date_of_birth : detail.worker.date_of_birth;
+  const displayIssuedAt = rootProfile
+    ? rootProfile.national_id_issued_at
+    : detail.worker.national_id_issued_at;
+  const displayIssuedPlace = rootProfile
+    ? rootProfile.national_id_issued_place
+    : detail.worker.national_id_issued_place;
+  const displayAddress = rootProfile ? rootProfile.address : detail.worker.address;
+  const displayPhone = rootProfile ? rootProfile.phone : detail.worker.phone;
+  const displayCccd =
+    rootProfile?.national_id ?? detail.worker.national_id ?? rootProfile?.national_id_masked ?? null;
+  const isCccdLocked = rootProfile?.cccd_locked === true || detail.cccdLocked === true;
+  const canOpenRootEdit = Boolean(
+    rootProfile &&
+      (rootProfile.allowed_actions.can_intake_edit ||
+        rootProfile.allowed_actions.can_privileged_edit),
+  );
+  const editPlan =
+    rootProfile && editForm
+      ? resolveRootEditSubmissionPlan({
+          snapshot: rootProfile,
+          form: editForm,
+          changingCccd,
+          cccdLocked: isCccdLocked,
+        })
+      : null;
+  const confirmationLabel = intakeConfirmationStatusUiLabel(
+    detail.intakeConfirmationStatus ?? row.intake_confirmation_status,
+  );
+  const workStatusDisplay = workerEpisodeWorkStatusLabel(
+    detail.employment.status,
+    detail.intakeConfirmationStatus ?? row.intake_confirmation_status,
+  );
+  const workStatusTone = workerDetailStatusTone(
+    detail.employment.status,
+    detail.intakeConfirmationStatus ?? row.intake_confirmation_status,
+  );
+
   return (
     <div className={styles.workerDetailGrid}>
       <div className={styles.workerDetailSidebar}>
@@ -244,25 +704,299 @@ function WorkerDetailBody({
         />
 
         <section className={styles.documentSection} aria-labelledby="worker-detail-person">
-          <h3 className={styles.documentTitle} id="worker-detail-person">Thông tin người lao động</h3>
-          <dl className={styles.profileFieldList}>
-            <dt>Họ tên</dt>
-            <dd>{detail.worker.display_name}</dd>
-            <dt>Giới tính</dt>
-            <dd>{genderUiLabel(detail.worker.gender) || "Chưa khai báo"}</dd>
-            <dt>Ngày sinh</dt>
-            <dd>{fieldValue(detail.worker.date_of_birth)}</dd>
-            <dt>CCCD</dt>
-            <dd>{fieldValue(detail.worker.national_id)}</dd>
-            <dt>Ngày cấp</dt>
-            <dd>{fieldValue(detail.worker.national_id_issued_at)}</dd>
-            <dt>Nơi cấp</dt>
-            <dd>{fieldValue(detail.worker.national_id_issued_place)}</dd>
-            <dt>Địa chỉ</dt>
-            <dd>{fieldValue(detail.worker.address)}</dd>
-            <dt>Số điện thoại</dt>
-            <dd>{fieldValue(detail.worker.phone)}</dd>
-          </dl>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className={styles.documentTitle} id="worker-detail-person">Thông tin người lao động</h3>
+            {canOpenRootEdit && !editing ? (
+              <button
+                type="button"
+                data-testid="worker-detail-edit-btn"
+                className={styles.secondaryButton}
+                onClick={() => startRootEdit()}
+              >
+                Sửa thông tin NLĐ
+              </button>
+            ) : null}
+          </div>
+
+          {editNotice ? (
+            <p role="status" data-testid="worker-detail-edit-notice" className="mt-2 rounded-lg border border-emerald-500/40 bg-emerald-50 p-2.5 text-xs text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-200">
+              {editNotice}
+            </p>
+          ) : null}
+
+          {isCccdLocked ? (
+            <p
+              role="status"
+              data-testid="worker-detail-cccd-locked-banner"
+              className="mt-2 rounded-lg border border-sky-500/40 bg-sky-50 p-2.5 text-xs text-sky-800 dark:bg-sky-950/40 dark:text-sky-200"
+            >
+              {WORKER_LOCKED_NATIONAL_ID_HINT}
+            </p>
+          ) : null}
+
+          {editing && rootProfile && editForm && editPlan ? (
+            <form
+              data-testid="worker-detail-edit-form"
+              className="mt-3 space-y-3"
+              onSubmit={(event) => void submitRootEdit(event)}
+            >
+              <p className="text-xs text-muted">
+                {`Chỉnh sửa hồ sơ gốc ${rootProfile.worker_code}. ${
+                  changingCccd
+                    ? "Đổi số CCCD cần nhập lý do và sẽ đồng bộ sang các đợt liên kết."
+                    : "Số CCCD mặc định chỉ đọc."
+                }`}
+              </p>
+
+              <div className={styles.field}>
+                <label htmlFor="root-edit-display-name">Họ tên</label>
+                <input
+                  id="root-edit-display-name"
+                  data-testid="root-edit-display-name"
+                  value={editForm.display_name}
+                  disabled={editBusy}
+                  onChange={(event) => {
+                    const value = event.target.value;
+                    setEditForm((curr) => (curr ? { ...curr, display_name: value } : curr));
+                  }}
+                />
+              </div>
+
+              <div className={styles.field}>
+                <label htmlFor="root-edit-national-id">CCCD</label>
+                {changingCccd && editPlan.canEditCccd ? (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <input
+                      id="root-edit-national-id"
+                      data-testid="root-edit-national-id"
+                      inputMode="numeric"
+                      className="min-w-0 flex-1"
+                      value={editForm.national_id}
+                      disabled={editBusy}
+                      onChange={(event) => {
+                        const value = event.target.value;
+                        setEditForm((curr) => (curr ? { ...curr, national_id: value } : curr));
+                      }}
+                    />
+                    <button
+                      type="button"
+                      data-testid="root-edit-cancel-cccd-btn"
+                      className={styles.secondaryButton}
+                      disabled={editBusy}
+                      onClick={() => {
+                        setChangingCccd(false);
+                        setEditForm((curr) =>
+                          curr ? { ...curr, national_id: rootProfile.national_id ?? "" } : curr,
+                        );
+                        setEditError(null);
+                      }}
+                    >
+                      Hủy đổi CCCD
+                    </button>
+                  </div>
+                ) : (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-surface-muted/60 px-3 py-2">
+                    <span
+                      id="root-edit-national-id"
+                      data-testid="root-edit-national-id-readonly"
+                      className="font-mono text-sm text-foreground"
+                    >
+                      {rootProfile.national_id ?? rootProfile.national_id_masked ?? "Chưa khai báo"}
+                    </span>
+                    {editPlan.canEditCccd ? (
+                      <button
+                        type="button"
+                        data-testid="root-edit-change-cccd-btn"
+                        className={styles.secondaryButton}
+                        disabled={editBusy}
+                        onClick={() => {
+                          setChangingCccd(true);
+                          setEditError(null);
+                        }}
+                      >
+                        Đổi số CCCD
+                      </button>
+                    ) : null}
+                  </div>
+                )}
+              </div>
+
+              <div className={styles.field}>
+                <label htmlFor="root-edit-gender">Giới tính</label>
+                <select
+                  id="root-edit-gender"
+                  data-testid="root-edit-gender"
+                  value={editForm.gender}
+                  disabled={editBusy}
+                  onChange={(event) => {
+                    const value = event.target.value;
+                    setEditForm((curr) => (curr ? { ...curr, gender: value } : curr));
+                  }}
+                >
+                  <option value="">Chưa chọn</option>
+                  <option value="FEMALE">Nữ</option>
+                  <option value="MALE">Nam</option>
+                  <option value="OTHER">Khác</option>
+                </select>
+              </div>
+
+              <div className={styles.field}>
+                <label htmlFor="root-edit-dob">Ngày sinh</label>
+                <VnDateField
+                  id="root-edit-dob"
+                  value={editForm.date_of_birth}
+                  disabled={editBusy}
+                  onChange={(iso) =>
+                    setEditForm((curr) => (curr ? { ...curr, date_of_birth: iso } : curr))
+                  }
+                />
+              </div>
+
+              <div className={styles.field}>
+                <label htmlFor="root-edit-phone">Số điện thoại</label>
+                <input
+                  id="root-edit-phone"
+                  data-testid="root-edit-phone"
+                  inputMode="numeric"
+                  value={editForm.phone}
+                  disabled={editBusy}
+                  onChange={(event) => {
+                    const value = event.target.value;
+                    setEditForm((curr) => (curr ? { ...curr, phone: value } : curr));
+                  }}
+                />
+              </div>
+
+              <div className={styles.field}>
+                <label htmlFor="root-edit-address">Địa chỉ</label>
+                <input
+                  id="root-edit-address"
+                  data-testid="root-edit-address"
+                  value={editForm.address}
+                  disabled={editBusy}
+                  onChange={(event) => {
+                    const value = event.target.value;
+                    setEditForm((curr) => (curr ? { ...curr, address: value } : curr));
+                  }}
+                />
+              </div>
+
+              <div className={styles.field}>
+                <label htmlFor="root-edit-issued-at">Ngày cấp</label>
+                <VnDateField
+                  id="root-edit-issued-at"
+                  value={editForm.national_id_issued_at}
+                  disabled={editBusy}
+                  onChange={(iso) =>
+                    setEditForm((curr) => (curr ? { ...curr, national_id_issued_at: iso } : curr))
+                  }
+                />
+              </div>
+
+              <div className={styles.field}>
+                <label htmlFor="root-edit-issued-place">Nơi cấp</label>
+                <input
+                  id="root-edit-issued-place"
+                  data-testid="root-edit-issued-place"
+                  value={editForm.national_id_issued_place}
+                  disabled={editBusy}
+                  onChange={(event) => {
+                    const value = event.target.value;
+                    setEditForm((curr) =>
+                      curr ? { ...curr, national_id_issued_place: value } : curr,
+                    );
+                  }}
+                />
+              </div>
+
+              {editPlan.showReason ? (
+                <div className={styles.field}>
+                  <label htmlFor={reasonFieldId}>Lý do chỉnh sửa</label>
+                  <textarea
+                    id={reasonFieldId}
+                    data-testid="root-edit-reason"
+                    maxLength={1000}
+                    required={editPlan.isPrivileged}
+                    disabled={editBusy}
+                    placeholder="Nhập lý do chỉnh sửa thông tin NLĐ…"
+                    value={editReason}
+                    onChange={(event) => setEditReason(event.target.value)}
+                  />
+                </div>
+              ) : null}
+
+              {editError ? (
+                <div role="alert" data-testid="worker-detail-edit-error" className={styles.documentError}>
+                  <p>{editError}</p>
+                  {editNeedsReload ? (
+                    <button
+                      type="button"
+                      className={styles.secondaryButton}
+                      onClick={() => {
+                        setEditing(false);
+                        setChangingCccd(false);
+                        setState("loading");
+                        setReloadKey((value) => value + 1);
+                      }}
+                    >
+                      Tải lại hồ sơ
+                    </button>
+                  ) : null}
+                </div>
+              ) : null}
+
+              <div className="flex flex-wrap justify-end gap-2 pt-1">
+                <button
+                  type="button"
+                  className={styles.secondaryButton}
+                  disabled={editBusy}
+                  onClick={() => {
+                    setEditing(false);
+                    setChangingCccd(false);
+                    setEditForm(null);
+                    setEditError(null);
+                  }}
+                >
+                  Hủy
+                </button>
+                <button
+                  type="submit"
+                  data-testid="root-edit-submit"
+                  className={styles.primaryButton}
+                  disabled={editBusy}
+                >
+                  {editBusy ? "Đang lưu…" : "Lưu thay đổi"}
+                </button>
+              </div>
+            </form>
+          ) : (
+            <dl className={styles.profileFieldList}>
+              {displayWorkerCode ? (
+                <>
+                  <dt>Mã NLĐ</dt>
+                  <dd className="font-mono font-semibold">{displayWorkerCode}</dd>
+                </>
+              ) : null}
+              <dt>Mã đợt</dt>
+              <dd className="font-mono">{row.employee_code}</dd>
+              <dt>Họ tên</dt>
+              <dd>{displayName}</dd>
+              <dt>Giới tính</dt>
+              <dd>{genderUiLabel(displayGender) || "Chưa khai báo"}</dd>
+              <dt>Ngày sinh</dt>
+              <dd>{formatVnDate(displayDob, "Chưa khai báo")}</dd>
+              <dt>CCCD</dt>
+              <dd>{fieldValue(displayCccd)}</dd>
+              <dt>Ngày cấp</dt>
+              <dd>{formatVnDate(displayIssuedAt, "Chưa khai báo")}</dd>
+              <dt>Nơi cấp</dt>
+              <dd>{fieldValue(displayIssuedPlace)}</dd>
+              <dt>Địa chỉ</dt>
+              <dd>{fieldValue(displayAddress)}</dd>
+              <dt>Số điện thoại</dt>
+              <dd>{fieldValue(displayPhone)}</dd>
+            </dl>
+          )}
         </section>
       </div>
 
@@ -271,6 +1005,8 @@ function WorkerDetailBody({
           <WorkerAccountProvisionControl
             entryId={detail.entryId}
             entryVersion={detail.entryVersion}
+            workerId={rootProfile?.worker_id ?? detail.workerId ?? row.worker_id ?? null}
+            profileVersion={rootProfile?.version ?? null}
             onProvisioned={onAccountProvisioned}
             onReloadProfile={() => { setState("loading"); setReloadKey((v) => v + 1); }}
           />
@@ -282,7 +1018,7 @@ function WorkerDetailBody({
             <dt>Dự án</dt>
             <dd>{row.project_display}</dd>
             <dt>Ngày bắt đầu làm việc</dt>
-            <dd>{row.first_work_date}</dd>
+            <dd>{formatVnDate(row.first_work_date)}</dd>
             <dt>Loại hình lao động</dt>
             <dd>{row.labor_type_display}</dd>
             <dt>Người tuyển / nhà cung cấp</dt>
@@ -298,10 +1034,22 @@ function WorkerDetailBody({
               </>
             )}
             <dt>Trạng thái làm việc</dt>
-            <dd>{workerStatusLabel(detail.employment.status) +
-              " (hiệu lực " + detail.employment.effective_date + ")"}</dd>
+            <dd data-testid="worker-detail-work-status" className="flex flex-wrap items-center gap-1.5">
+              <StatusBadge tone={workStatusTone} dot>
+                {workStatusDisplay}
+              </StatusBadge>
+              <span className="text-xs text-muted">
+                (hiệu lực {formatVnDate(detail.employment.effective_date)})
+              </span>
+            </dd>
+            {confirmationLabel ? (
+              <>
+                <dt>Xác nhận tiếp nhận</dt>
+                <dd data-testid="worker-detail-confirmation-status">{confirmationLabel}</dd>
+              </>
+            ) : null}
             <dt>Thời gian nhập liệu</dt>
-            <dd>{formatHcmDateTime(detail.createdAt)}</dd>
+            <dd>{formatVnDateTime(detail.createdAt)}</dd>
             <dt>Người nhập liệu</dt>
             <dd>{detail.createdBy.displayName ?? detail.createdBy.loginId ?? "Không xác định"}
               {detail.createdBy.displayName && detail.createdBy.loginId &&
@@ -355,6 +1103,11 @@ function WorkerDetailBody({
           <ul className={styles.profileRowList} data-testid="worker-detail-documents">
             {DOCUMENT_ORDER.map((type) => {
               const document = latestByType(detail.documents, type);
+              const isInheritedIdentity =
+                type !== "EMPLOYMENT_CONTRACT" &&
+                document !== null &&
+                typeof document.inherited_from_entry_id === "string" &&
+                document.inherited_from_entry_id.length > 0;
               return (
                 <li key={type} className={styles.profileSection}>
                   <p className={styles.documentStatus}>
@@ -365,6 +1118,22 @@ function WorkerDetailBody({
                       : (workerDocumentReady(document) ? "Đã có · " : "Chưa sẵn sàng · ") +
                         workerDocumentStatusLabel(document.upload_status) +
                         " · v" + document.version}
+                    {isInheritedIdentity ? (
+                      <span
+                        data-testid={`worker-detail-doc-inherited-${type}`}
+                        className="ml-2 inline-flex rounded-full border border-sky-500/40 bg-sky-50 px-2 py-0.5 text-xs font-medium text-sky-800 dark:bg-sky-950/40 dark:text-sky-200"
+                      >
+                        {WORKER_INHERITED_DOCUMENT_LABEL}
+                      </span>
+                    ) : null}
+                    {type === "EMPLOYMENT_CONTRACT" ? (
+                      <span
+                        data-testid="worker-detail-doc-per-episode-contract"
+                        className="ml-2 inline-flex rounded-full border border-border bg-surface-muted px-2 py-0.5 text-xs text-muted"
+                      >
+                        {WORKER_EPISODE_CONTRACT_LABEL}
+                      </span>
+                    ) : null}
                   </p>
                   {document !== null && type !== "EMPLOYMENT_CONTRACT" &&
                    workerCccdPreviewable(document) ? (

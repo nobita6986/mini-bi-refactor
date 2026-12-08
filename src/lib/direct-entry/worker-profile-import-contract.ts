@@ -48,7 +48,7 @@ export type WorkerProfileFieldSpec = {
 /** A3: "Mã NLĐ" la header hien thi canonical; "Mã số ứng viên" chi la alias import. */
 export const WORKER_PROFILE_FIELDS: readonly WorkerProfileFieldSpec[] = Object.freeze([
   // --- B: entry / recruitment (bat buoc) ---
-  { key: "employee_code", canonicalHeader: "Mã NLĐ", aliases: ["Mã số ứng viên", "Mã nhân viên"],
+  { key: "employee_code", canonicalHeader: "Mã NLĐ", aliases: ["Mã số ứng viên", "Mã nhân viên", "Mã đợt", "Mã đợt cũ"],
     group: "entry", requirement: "required", sensitivity: "direct_pii", persisted: true,
     constrained: true, validator: "validateEmployeeCode", maxLength: 64 },
   { key: "project_id", canonicalHeader: "Dự án",

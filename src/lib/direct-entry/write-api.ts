@@ -275,11 +275,14 @@ export async function postDirectEntryBatch(
 }
 
 const ENTRY_UUID = UUID;
+const WORKER_CODE_PATTERN = /^NLD-[0-9]{7,}$/;
 const ENTRY_KEYS = new Set([
   "entry_id", "submission_id", "created_at", "created_by", "project_id", "first_work_date", "employee_code",
   "worker_details", "recruiter_id", "team_id", "provider_type", "collaborator_id", "collaborator_display_name",
   "labor_type", "labor_type_display", "general_note", "cccd_locked", "version", "scope_kind", "payment", "employment_status",
   "documents", "worker_portrait",
+  "worker_id", "worker_code", "intake_confirmation_status", "intake_confirmed_at",
+  "transfer_source_entry_id", "can_self_withdraw",
 ]);
 const WORKER_PROJECTION_KEYS = new Set([
   "display_name", "gender", "date_of_birth", "national_id", "national_id_issued_at",
@@ -289,6 +292,7 @@ const STATUS_KEYS = new Set(["status", "effective_date", "version"]);
 const DOCUMENT_KEYS = new Set([
   "document_id", "document_type", "version", "size_bytes", "mime_type",
   "upload_status", "scan_status", "validation_status", "created_at", "updated_at",
+  "inherited_from_entry_id",
 ]);
 const PORTRAIT_STATUSES = [
   "MISSING", "QUEUED", "UPLOADING", "QUARANTINED", "SCANNING", "READY", "FAILED", "SUPERSEDED",
@@ -379,6 +383,17 @@ export function projectEntry(value: unknown): Record<string, unknown> | null {
       // Thieu/rong => unavailable, khong de UI tu map key sang nhan.
       typeof value.labor_type_display !== "string" || value.labor_type_display.length < 1 ||
       (Object.hasOwn(value, "cccd_locked") && typeof value.cccd_locked !== "boolean") ||
+      (Object.hasOwn(value, "worker_id") && value.worker_id !== null &&
+        (typeof value.worker_id !== "string" || !ENTRY_UUID.test(value.worker_id))) ||
+      (Object.hasOwn(value, "worker_code") && value.worker_code !== null &&
+        (typeof value.worker_code !== "string" || !WORKER_CODE_PATTERN.test(value.worker_code))) ||
+      (Object.hasOwn(value, "intake_confirmation_status") && value.intake_confirmation_status !== null &&
+        value.intake_confirmation_status !== "PENDING" && value.intake_confirmation_status !== "CONFIRMED") ||
+      (Object.hasOwn(value, "intake_confirmed_at") && value.intake_confirmed_at !== null &&
+        (typeof value.intake_confirmed_at !== "string" || !Number.isFinite(Date.parse(value.intake_confirmed_at)))) ||
+      (Object.hasOwn(value, "transfer_source_entry_id") && value.transfer_source_entry_id !== null &&
+        (typeof value.transfer_source_entry_id !== "string" || !ENTRY_UUID.test(value.transfer_source_entry_id))) ||
+      (Object.hasOwn(value, "can_self_withdraw") && typeof value.can_self_withdraw !== "boolean") ||
       typeof value.version !== "number" || !Number.isSafeInteger(value.version) || value.version < 1 ||
       (value.scope_kind !== "own" && value.scope_kind !== "team" &&
         value.scope_kind !== "all" && value.scope_kind !== "project" &&
@@ -403,7 +418,10 @@ export function projectEntry(value: unknown): Record<string, unknown> | null {
       typeof document.mime_type !== "string" ||
       typeof document.upload_status !== "string" ||
       typeof document.scan_status !== "string" ||
-      typeof document.validation_status !== "string")) return null;
+      typeof document.validation_status !== "string" ||
+      (Object.hasOwn(document, "inherited_from_entry_id") &&
+        document.inherited_from_entry_id !== null &&
+        (typeof document.inherited_from_entry_id !== "string" || !UUID.test(document.inherited_from_entry_id))))) return null;
   return Object.fromEntries(Object.entries(value).map(([key, child]) => [key, child]));
 }
 

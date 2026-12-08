@@ -23,6 +23,7 @@ import { FilterToolbar } from "@/components/ui/filter-toolbar";
 import { OffsetPager } from "@/components/ui/offset-pager";
 import { PageHeader, PageShell } from "@/components/ui/page-shell";
 import { StatusBanner } from "@/components/ui/status-banner";
+import { VnDateField } from "@/components/ui/vn-date-field";
 import {
   BULLETIN_CATEGORY_FILTER_OPTIONS,
   BULLETIN_CATEGORY_LABELS,
@@ -769,16 +770,15 @@ export function BulletinWorkspace({
                     >
                       Từ ngày phát hành
                     </label>
-                    <input
+                    <VnDateField
                       id="bulletins-filter-from-date"
                       data-testid="bulletins-filter-from-date"
-                      type="date"
                       value={filters.fromDate}
                       max={filters.toDate || undefined}
-                      onChange={(event) =>
+                      onChange={(iso) =>
                         setFilters((prev) => ({
                           ...prev,
-                          fromDate: event.target.value,
+                          fromDate: iso,
                           page: 1,
                         }))
                       }
@@ -793,16 +793,15 @@ export function BulletinWorkspace({
                     >
                       Đến ngày phát hành
                     </label>
-                    <input
+                    <VnDateField
                       id="bulletins-filter-to-date"
                       data-testid="bulletins-filter-to-date"
-                      type="date"
                       value={filters.toDate}
                       min={filters.fromDate || undefined}
-                      onChange={(event) =>
+                      onChange={(iso) =>
                         setFilters((prev) => ({
                           ...prev,
-                          toDate: event.target.value,
+                          toDate: iso,
                           page: 1,
                         }))
                       }

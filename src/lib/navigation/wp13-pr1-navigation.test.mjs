@@ -782,6 +782,10 @@ test("Q2: RecruitmentPostFeedWorkspace derives live tab from useSearchParams, av
       "@/components/ui/filter-toolbar": { FilterToolbar: passthrough },
       "@/components/ui/page-shell": { PageHeader: passthrough, PageShell: passthrough },
       "@/components/ui/status-banner": { StatusBanner: ({ children, title, dataTestId }) => React.createElement("div", { "data-testid": dataTestId }, title, children) },
+      "@/components/ui/vn-date-field": {
+        VnDateField: ({ value, placeholder = "dd/mm/yyyy", ...props }) =>
+          React.createElement("input", { type: "text", placeholder, value: value ?? "", readOnly: true, ...props }),
+      },
       "./recruitment-post-card": {
         RecruitmentPostCard: ({ card }) => React.createElement("article", { "data-testid": `card-${card.briefId}` }, card.title),
       },

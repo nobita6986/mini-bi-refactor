@@ -8,6 +8,7 @@ import { StatusBadge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { FormDialog } from "@/components/ui/form-dialog";
 import { useNotify } from "@/components/ui/notify-provider";
+import { VnDateField } from "@/components/ui/vn-date-field";
 import type {
   FinanceAccountingPeriod,
   FinancePartnerSafeAccountingPeriod,
@@ -157,15 +158,14 @@ export function FinancePeriodFilterControls({
         >
           <div className="flex min-w-0 max-w-full flex-col gap-1">
             <label className="text-xs font-medium text-muted">Từ ngày</label>
-            <input
-              type="date"
+            <VnDateField
               aria-label="Từ ngày"
               data-testid="vfin-period-from-date-input"
               value={selection.from_date}
-              onChange={(e) =>
+              onChange={(iso) =>
                 onChange({
                   mode: "custom",
-                  from_date: e.target.value,
+                  from_date: iso,
                   to_date: selection.to_date,
                 })
               }
@@ -174,16 +174,15 @@ export function FinancePeriodFilterControls({
           </div>
           <div className="flex min-w-0 max-w-full flex-col gap-1">
             <label className="text-xs font-medium text-muted">Đến ngày</label>
-            <input
-              type="date"
+            <VnDateField
               aria-label="Đến ngày"
               data-testid="vfin-period-to-date-input"
               value={selection.to_date}
-              onChange={(e) =>
+              onChange={(iso) =>
                 onChange({
                   mode: "custom",
                   from_date: selection.from_date,
-                  to_date: e.target.value,
+                  to_date: iso,
                 })
               }
               className={`${PERIOD_FILTER_CONTROL_CLASS} font-mono`}
@@ -492,13 +491,13 @@ export function FinanceAccountingPeriodManagerDialog({
             </div>
             <div className="space-y-1">
               <label className="block text-xs font-medium text-muted">Từ ngày *</label>
-              <input
-                type="date"
+              <VnDateField
                 data-testid="vfin-period-create-start"
                 value={startDate}
+                required
                 disabled={creating}
-                onChange={(e) => {
-                  setStartDate(e.target.value);
+                onChange={(iso) => {
+                  setStartDate(iso);
                   setActionError(null);
                   setCreateKey(createClientIdempotencyKey());
                 }}
@@ -507,13 +506,13 @@ export function FinanceAccountingPeriodManagerDialog({
             </div>
             <div className="space-y-1">
               <label className="block text-xs font-medium text-muted">Đến ngày *</label>
-              <input
-                type="date"
+              <VnDateField
                 data-testid="vfin-period-create-end"
                 value={endDate}
+                required
                 disabled={creating}
-                onChange={(e) => {
-                  setEndDate(e.target.value);
+                onChange={(iso) => {
+                  setEndDate(iso);
                   setActionError(null);
                   setCreateKey(createClientIdempotencyKey());
                 }}

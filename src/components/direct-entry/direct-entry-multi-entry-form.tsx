@@ -417,12 +417,16 @@ export function DirectEntryMultiEntryForm({
                     <select
                       aria-label="CTV"
                       required={row.providerType === "ctv"}
-                      disabled={row.providerType !== "ctv"}
+                      disabled={row.providerType !== "ctv" || !(cells.recruiter_id ?? "").trim()}
                       value={row.providerType === "ctv" ? (cells.collaborator_id ?? "") : ""}
                       onChange={handleChange(rowId, "collaborator_id")}
                     >
                       <option value="">
-                        {row.providerType === "ctv" ? "Chọn CTV" : "Chỉ áp dụng khi nguồn là CTV"}
+                        {row.providerType !== "ctv"
+                          ? "Chỉ áp dụng khi nguồn là CTV"
+                          : !(cells.recruiter_id ?? "").trim()
+                            ? "Chọn nhân viên HRP phụ trách trước"
+                            : "Chọn CTV"}
                       </option>
                       {(catalog?.collaborators ?? [])
                         .filter((collaborator) => collaborator.active)

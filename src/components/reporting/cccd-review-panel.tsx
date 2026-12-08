@@ -10,6 +10,7 @@ import { useNotify } from "@/components/ui/notify-provider";
 import { EmptyState } from "@/components/reporting/empty-state";
 import { ErrorState } from "@/components/reporting/error-state";
 import { isCanonicalNationalId } from "@/lib/contracts/national-id";
+import { formatVnDate } from "@/lib/vn-date-format";
 import {
   CCCD_QR_EXTRACTION_STATUS_LABELS,
   CCCD_QR_FAILURE_LABELS,
@@ -1405,7 +1406,7 @@ export function CccdReviewPanel() {
                             <div>{item.project_display}</div>
                             <div className="text-xs text-muted">
                               Vào làm:{" "}
-                              <span className="font-mono tabular-nums">{item.first_work_date}</span>
+                              <span className="font-mono tabular-nums">{formatVnDate(item.first_work_date)}</span>
                               {item.recruiter_display ? ` · Tuyển: ${item.recruiter_display}` : ""}
                               {" · "}
                               <span className="font-medium text-foreground">
@@ -1551,7 +1552,7 @@ export function CccdReviewPanel() {
                         <div>{item.project_name ?? "—"}</div>
                         <div className="text-xs text-muted">
                           Vào làm:{" "}
-                          <span className="font-mono tabular-nums">{item.first_work_date ?? "—"}</span>
+                          <span className="font-mono tabular-nums">{formatVnDate(item.first_work_date)}</span>
                           {item.recruiter_name ? ` · ${item.recruiter_name}` : ""}
                         </div>
                       </td>
@@ -2162,7 +2163,7 @@ export function CccdReviewPanel() {
                 <div>
                   Ngày vào làm:{" "}
                   <strong className="font-mono text-foreground">
-                    {selectedMissingItem.first_work_date}
+                    {formatVnDate(selectedMissingItem.first_work_date)}
                   </strong>
                 </div>
                 <div>

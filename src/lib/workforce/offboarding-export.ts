@@ -1,5 +1,6 @@
 import ExcelJS from "exceljs";
 import type { OffboardingReportExport } from "./offboarding-report-contract.ts";
+import { formatVnDateOrEmpty } from "../vn-date-format.ts";
 
 const CONTENT_TYPE =
   "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
@@ -34,7 +35,7 @@ export async function buildOffboardingExcel(data: OffboardingReportExport): Prom
       employee_code: item.employee_code,
       project_display: item.project_display,
       recruiter_display: item.recruiter_display,
-      off_effective_date: item.off_effective_date,
+      off_effective_date: formatVnDateOrEmpty(item.off_effective_date),
       days_since_off: item.days_since_off,
       phone: item.phone ?? "",
     });
