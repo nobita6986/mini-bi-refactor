@@ -558,3 +558,239 @@ test("Finance v2 UAT R2: 2-row filter grid, Trạng thái đối tác, dedicated
   assert.match(listView, /data-testid="vfin-partner-search-listbox"/);
   assert.match(listView, /"Tất cả Vendor \/ CTV"/);
 });
+
+test("/finance/reports inline searchable Vendor / CTV combobox, login username search, kind reconciliation, and URL reload persistence", async () => {
+  const catalogComboboxSrc = read("../ui/catalog-filter-combobox.tsx");
+  const migrationSql = read("../../../supabase/migrations/20261208110000_vendor_finance_context_partner_login.sql");
+  const {
+    buildMonthlyReportPageUrlSearch,
+    buildMonthlyReportPartnerFilterOptions,
+    shouldKeepMonthlyPartnerForKind,
+  } = await import("../../lib/vendor-finance/ui-model.ts");
+
+  // 1. Source wiring on /finance/reports
+  assert.doesNotMatch(monthlyReportView, /<select\s+id=\{vendorSelectId\}/);
+  assert.match(monthlyReportView, /<CatalogFilterCombobox[\s\S]*?dataTestId="vfin-monthly-partner-combobox"/);
+  assert.match(monthlyReportView, /allowClear/);
+  assert.match(monthlyReportView, /allLabel="Tất cả Vendor \/ CTV"/);
+  assert.match(monthlyReportView, /buildMonthlyReportPartnerFilterOptions\(/);
+  assert.match(monthlyReportView, /shouldKeepMonthlyPartnerForKind\(/);
+  assert.match(monthlyReportView, /buildMonthlyReportPageUrlSearch\(/);
+  assert.match(monthlyReportView, /window\.history\.replaceState\(/);
+  assert.match(catalogComboboxSrc, /allowClear\?: boolean/);
+  assert.match(catalogComboboxSrc, /dataTestId\?: string/);
+
+  // 2. Migration projects partner_accounts.username as account_username with strict ACL
+  assert.match(migrationSql, /left join public\.partner_accounts pacc/);
+  assert.match(migrationSql, /'account_username',\s*pacc\.username/);
+  assert.match(
+    migrationSql.toLowerCase(),
+    /revoke all on function public\.vendor_finance_list_actor_context_options\(uuid, uuid\)\s+from public, anon, authenticated, service_role;/,
+  );
+  assert.match(
+    migrationSql.toLowerCase(),
+    /grant execute on function public\.vendor_finance_list_actor_context_options\(uuid, uuid\)\s+to service_role;/,
+  );
+
+  // 3. Partner options formatting, kind filtering, Vietnamese/login matching, and kind switch reset
+  const sampleContext = {
+    vendors: [
+      {
+        vendor_id: "VND-ACME",
+        display_name: "Công ty Đại Phát",
+        active: true,
+        tax_type: "VAT",
+        account_username: "daiphat.vd",
+      },
+    ],
+    collaborators: [
+      {
+        collaborator_id: "CTV-007",
+        display_name: "Nguyễn Văn Điệp",
+        active: true,
+        tax_type: "TNCN",
+        account_username: "diep.vd",
+      },
+    ],
+  };
+
+  const allOptions = buildMonthlyReportPartnerFilterOptions(sampleContext, "ALL");
+  assert.equal(allOptions.length, 2);
+  assert.equal(allOptions[0].label, "[Vendor] Công ty Đại Phát (VND-ACME)");
+  assert.equal(allOptions[1].label, "[CTV] Nguyễn Văn Điệp (CTV-007)");
+  assert.match(allOptions[1].keywords, /diep\.vd/);
+
+  const ctvOnlyOptions = buildMonthlyReportPartnerFilterOptions(sampleContext, "COLLABORATOR");
+  assert.deepEqual(ctvOnlyOptions.map((o) => o.id), ["CTV-007"]);
+
+  assert.equal(shouldKeepMonthlyPartnerForKind(sampleContext, "VND-ACME", "VENDOR"), true);
+  assert.equal(shouldKeepMonthlyPartnerForKind(sampleContext, "VND-ACME", "COLLABORATOR"), false);
+  assert.equal(shouldKeepMonthlyPartnerForKind(sampleContext, "CTV-007", "ALL"), true);
+  assert.equal(shouldKeepMonthlyPartnerForKind(sampleContext, "CTV-007", "VENDOR"), false);
+
+  // 4. URL query serialization round-trips selected partner for reload persistence
+  const qs = buildMonthlyReportPageUrlSearch({
+    periodMode: "month",
+    month: "2026-12",
+    partner_id: "CTV-007",
+    partner_kind: "COLLABORATOR",
+    group_by: "partner",
+  });
+  const parsedQs = new URLSearchParams(qs);
+  assert.equal(parsedQs.get("month"), "2026-12");
+  assert.equal(parsedQs.get("partnerId"), "CTV-007");
+  assert.equal(parsedQs.get("partnerKind"), "COLLABORATOR");
+  assert.equal(parsedQs.get("groupBy"), "partner");
+
+  // 5. Interactive CatalogFilterCombobox harness: typing Vietnamese/login, keyboard arrows + Enter, Escape, and quick clear
+  const Module = (await import("node:module")).default;
+  const path = await import("node:path");
+  const ts = (await import("typescript")).default;
+  const ROOT = path.resolve(import.meta.dirname, "../../..");
+  const origLoad = Module._load;
+  const origTs = Module._extensions[".ts"];
+  const origTsx = Module._extensions[".tsx"];
+
+  const stateSlots = [];
+  let stateCursor = 0;
+  let dirty = false;
+  const reactShim = {
+    __esModule: true,
+    useMemo: (fn) => fn(),
+    useState(initial) {
+      const idx = stateCursor++;
+      if (!(idx in stateSlots)) stateSlots[idx] = typeof initial === "function" ? initial() : initial;
+      const setter = (next) => {
+        const val = typeof next === "function" ? next(stateSlots[idx]) : next;
+        if (!Object.is(val, stateSlots[idx])) {
+          stateSlots[idx] = val;
+          dirty = true;
+        }
+      };
+      return [stateSlots[idx], setter];
+    },
+  };
+  const jsx = (type, props) => ({ type, props: props ?? {} });
+  const collect = (node, out = []) => {
+    if (!node || typeof node !== "object") return out;
+    out.push(node);
+    const ch = node.props?.children;
+    if (Array.isArray(ch)) ch.forEach((c) => collect(c, out));
+    else if (ch && typeof ch === "object") collect(ch, out);
+    return out;
+  };
+
+  try {
+    Module._load = function patched(request, parent, isMain) {
+      if (request === "react") return reactShim;
+      if (request === "react/jsx-runtime") return { jsx, jsxs: jsx, Fragment: "Fragment" };
+      if (request.startsWith("@/")) {
+        return origLoad.call(this, path.join(ROOT, "src", request.slice(2)), parent, isMain);
+      }
+      return origLoad.call(this, request, parent, isMain);
+    };
+    for (const ext of [".ts", ".tsx"]) {
+      Module._extensions[ext] = (mod, filename) => {
+        const compiled = ts.transpileModule(readFileSync(filename, "utf8"), {
+          fileName: filename,
+          compilerOptions: {
+            module: ts.ModuleKind.CommonJS,
+            target: ts.ScriptTarget.ES2022,
+            jsx: ts.JsxEmit.ReactJSX,
+            esModuleInterop: true,
+            allowImportingTsExtensions: true,
+          },
+        });
+        mod._compile(compiled.outputText, filename);
+      };
+    }
+
+    const { CatalogFilterCombobox } = Module.createRequire(path.join(ROOT, "package.json"))(
+      "./src/components/ui/catalog-filter-combobox.tsx",
+    );
+
+    let selectedPartner = "";
+    const renderCombo = () => {
+      let tree;
+      let guard = 0;
+      do {
+        dirty = false;
+        stateCursor = 0;
+        tree = CatalogFilterCombobox({
+          id: "partner-filter",
+          dataTestId: "vfin-monthly-partner-combobox",
+          label: "Đối tác (Vendor / CTV)",
+          allLabel: "Tất cả Vendor / CTV",
+          placeholder: "Gõ tên, mã hoặc login đối tác",
+          allowClear: true,
+          clearLabel: "Xóa bộ lọc đối tác",
+          options: allOptions,
+          value: selectedPartner,
+          onChange: (next) => { selectedPartner = next; },
+        });
+      } while (dirty && guard++ < 8);
+      return collect(tree);
+    };
+
+    let nodes = renderCombo();
+    const getInput = () => nodes.find((n) => n.props?.["data-testid"] === "vfin-monthly-partner-combobox");
+    const getOptions = () => nodes.filter((n) => n.props?.role === "option");
+
+    // Focus opens listbox, typing "diep.vd" filters to [CTV] Nguyễn Văn Điệp (CTV-007)
+    getInput().props.onFocus();
+    nodes = renderCombo();
+    assert.equal(getOptions().length, 3); // "Tất cả" + 2 partners
+
+    getInput().props.onChange({ target: { value: "diep.vd" } });
+    nodes = renderCombo();
+    assert.deepEqual(getOptions().map((o) => o.props.children), ["[CTV] Nguyễn Văn Điệp (CTV-007)"]);
+
+    // Keyboard ArrowDown + Enter selects CTV-007
+    getInput().props.onKeyDown({
+      key: "ArrowDown",
+      nativeEvent: { isComposing: false },
+      preventDefault: () => {},
+    });
+    nodes = renderCombo();
+    getInput().props.onKeyDown({
+      key: "Enter",
+      nativeEvent: { isComposing: false },
+      preventDefault: () => {},
+    });
+    nodes = renderCombo();
+    assert.equal(selectedPartner, "CTV-007");
+    assert.equal(getInput().props.value, "[CTV] Nguyễn Văn Điệp (CTV-007)");
+
+    // Quick clear button resets to ""
+    const clearBtn = nodes.find((n) => n.props?.["data-testid"] === "vfin-monthly-partner-combobox-clear");
+    assert.ok(clearBtn);
+    clearBtn.props.onClick();
+    nodes = renderCombo();
+    assert.equal(selectedPartner, "");
+
+    // Typing accented "ĐẠI" + mouse click selects VND-ACME, Escape closes dropdown
+    getInput().props.onFocus();
+    nodes = renderCombo();
+    getInput().props.onChange({ target: { value: "ĐẠI" } });
+    nodes = renderCombo();
+    assert.deepEqual(getOptions().map((o) => o.props.children), ["[Vendor] Công ty Đại Phát (VND-ACME)"]);
+    getOptions()[0].props.onClick();
+    nodes = renderCombo();
+    assert.equal(selectedPartner, "VND-ACME");
+
+    getInput().props.onFocus();
+    nodes = renderCombo();
+    assert.equal(getInput().props["aria-expanded"], true);
+    getInput().props.onKeyDown({
+      key: "Escape",
+      nativeEvent: { isComposing: false },
+      preventDefault: () => {},
+    });
+    nodes = renderCombo();
+    assert.equal(getInput().props["aria-expanded"], false);
+  } finally {
+    Module._load = origLoad;
+    Module._extensions[".ts"] = origTs;
+    Module._extensions[".tsx"] = origTsx;
+  }
+});

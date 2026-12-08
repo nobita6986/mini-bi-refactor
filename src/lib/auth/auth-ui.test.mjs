@@ -366,4 +366,29 @@ test("PM deep-link preservation on /direct-entry/workers and /direct-entry rejec
     initialPageTab: "profiles",
   });
   assert.deepEqual(parseWorkerOperationsDeepLink({ tab: "unknown" }), {});
+
+  assert.equal(
+    resolveSafeAuthDestination(
+      "/direct-entry/workers?scope=all&first_work_date_from=2026-12-05&first_work_date_to=2026-12-05&evil=1",
+    ),
+    "/direct-entry/workers?scope=all&first_work_date_from=2026-12-05&first_work_date_to=2026-12-05",
+  );
+  assert.equal(
+    resolveSafeAuthDestination(
+      "/direct-entry/workers?scope=all&first_work_date_from=2026-02-31&first_work_date_to=invalid",
+    ),
+    "/direct-entry/workers?scope=all",
+  );
+  assert.deepEqual(
+    parseWorkerOperationsDeepLink({
+      scope: "all",
+      first_work_date_from: "2026-12-05",
+      first_work_date_to: "2026-12-05",
+    }),
+    {
+      initialScope: "all",
+      initialFirstWorkDateFrom: "2026-12-05",
+      initialFirstWorkDateTo: "2026-12-05",
+    },
+  );
 });

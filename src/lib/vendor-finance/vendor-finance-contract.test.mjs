@@ -51,6 +51,7 @@ import {
   parseReverseVendorFinanceEntryBody,
   parseSignedMinorAmount,
   parseUpdatePartnerTaxTypeBody,
+  projectActorContextOptions,
   projectApplySharedAdvanceOffsetMutation,
   projectClassifySubLedgerMutation,
   projectFundSharedAdvanceMutation,
@@ -1596,6 +1597,46 @@ test("Finance v2 UAT R2: has_entries filter, group_by=project export projection,
       tax_type: "BAD",
       changed: true,
       replayed: false,
+    }),
+    null,
+  );
+
+  const ctxWithLogin = projectActorContextOptions({
+    authorization_date: "2026-12-08",
+    allowed_actions: {
+      visibility_scope: "ALL",
+      record_scope: "ALL",
+      reconcile_scope: "ALL",
+      can_view: true,
+      can_record: true,
+      can_reconcile: true,
+      can_manage_project_assignments: true,
+    },
+    has_legacy_unallocated: false,
+    projects: [],
+    vendors: [{ vendor_id: "VND-001", display_name: "Sao Việt", active: true, tax_type: "VAT", account_username: null }],
+    collaborators: [{ collaborator_id: "CTV-001", display_name: "Nguyễn Văn Điệp", active: true, tax_type: "TNCN", account_username: "diep.vd" }],
+    partners: [{ partner_kind: "COLLABORATOR", partner_id: "CTV-001", display_name: "Nguyễn Văn Điệp", active: true, tax_type: "TNCN", account_username: "diep.vd" }],
+    accountants: [],
+  });
+  assert.ok(ctxWithLogin);
+  assert.equal(ctxWithLogin.collaborators[0].account_username, "diep.vd");
+  assert.equal(
+    projectActorContextOptions({
+      authorization_date: "2026-12-08",
+      allowed_actions: {
+        visibility_scope: "ALL",
+        record_scope: "ALL",
+        reconcile_scope: "ALL",
+        can_view: true,
+        can_record: true,
+        can_reconcile: true,
+        can_manage_project_assignments: true,
+      },
+      has_legacy_unallocated: false,
+      projects: [],
+      vendors: [{ vendor_id: "VND-001", display_name: "Sao Việt", active: true, account_username: "" }],
+      accountants: [],
     }),
     null,
   );

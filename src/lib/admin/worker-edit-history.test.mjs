@@ -871,6 +871,17 @@ const originalFetch = globalThis.fetch;
 Module._load = function patchedLoad(request, parent, isMain) {
   if (request === "react") return reactShim;
   if (request === "react/jsx-runtime") return { jsx, jsxs: jsx, Fragment: "Fragment" };
+  if (request === "lucide-react") {
+    return new Proxy(
+      {},
+      {
+        get(_, prop) {
+          if (prop === "__esModule") return true;
+          return (props) => jsx(`lucide:${String(prop)}`, props);
+        },
+      },
+    );
+  }
   if (request === "server-only") return {};
   if (request in uiStubs) return uiStubs[request];
   if (request.startsWith("@/")) {

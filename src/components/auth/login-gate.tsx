@@ -14,26 +14,43 @@ import {
 } from "@/lib/auth/auth-ui";
 import { LoginForm, type LoginMode } from "./login-form";
 
+const BI_MAINTENANCE_ADMIN_PATH = "/admin/settings/maintenance";
+
 export function LoginGate({
   allowedModes,
   workerPortalEnabled = false,
   workerAttendanceEnabled = false,
   publicPortalHost = false,
+  biMaintenanceActive = false,
+  biMaintenanceMessage = null,
 }: {
   allowedModes?: ReadonlyArray<LoginMode>;
   workerPortalEnabled?: boolean;
   workerAttendanceEnabled?: boolean;
   publicPortalHost?: boolean;
+  biMaintenanceActive?: boolean;
+  biMaintenanceMessage?: string | null;
 }) {
   const router = useRouter();
   const searchParams = useSearchParams();
   const rawNext = searchParams.get("next");
   const safeAuthDestination = resolveSafeAuthDestination(searchParams.get("next"));
+  const resolvedBiDestination =
+    biMaintenanceActive && safeAuthDestination !== BI_MAINTENANCE_ADMIN_PATH
+      ? BI_MAINTENANCE_ADMIN_PATH
+      : safeAuthDestination;
   const fallbackDestination = publicPortalHost
     ? (allowedModes?.includes("worker") ? "/worker/profile" : "/partner")
-    : safeAuthDestination;
-  const [state, setState] = useState<"loading" | "form" | "unavailable" | "error">("loading");
-  const [unavailableCode, setUnavailableCode] = useState<"ACCOUNT_NOT_AVAILABLE" | "ACCOUNT_PENDING_ACTIVATION">("ACCOUNT_NOT_AVAILABLE");
+    : resolvedBiDestination;
+  const [state, setState] = useState<
+    "loading" | "form" | "unavailable" | "maintenance" | "error"
+  >("loading");
+  const [unavailableCode, setUnavailableCode] = useState<
+    "ACCOUNT_NOT_AVAILABLE" | "ACCOUNT_PENDING_ACTIVATION"
+  >("ACCOUNT_NOT_AVAILABLE");
+  const [maintenanceAlertText, setMaintenanceAlertText] = useState<string>(
+    biMaintenanceMessage ?? authUiErrorMessage("MAINTENANCE_MODE"),
+  );
   const [attempt, setAttempt] = useState(0);
   const [busy, setBusy] = useState(false);
 
@@ -52,11 +69,17 @@ export function LoginGate({
             payload = null;
           }
           if (cancelled) return;
-          const destination = payload
+          const rawDestination = payload
             ? resolvePostLoginDestination(payload as PostLoginActorInput, rawNext, {
                 workerAttendanceEnabled,
               })
             : fallbackDestination;
+          const destination =
+            !publicPortalHost &&
+            biMaintenanceActive &&
+            rawDestination !== BI_MAINTENANCE_ADMIN_PATH
+              ? BI_MAINTENANCE_ADMIN_PATH
+              : rawDestination;
           if (
             publicPortalHost &&
             (destination === "/dashboard" || destination.startsWith("/direct-entry"))
@@ -88,13 +111,45 @@ export function LoginGate({
           setState("unavailable");
           return;
         }
+        if (res.status === 503) {
+          let code = "";
+          let message: string | null = null;
+          try {
+            const payload: unknown = await res.json();
+            if (payload && typeof payload === "object") {
+              if ("code" in payload && typeof (payload as { code: unknown }).code === "string") {
+                code = (payload as { code: string }).code;
+              }
+              if ("message" in payload && typeof (payload as { message: unknown }).message === "string") {
+                const trimmed = (payload as { message: string }).message.trim();
+                if (trimmed) message = trimmed;
+              }
+            }
+          } catch { /* ignore */ }
+          if (cancelled) return;
+          if (code === "MAINTENANCE_MODE") {
+            setMaintenanceAlertText(
+              message ?? biMaintenanceMessage ?? authUiErrorMessage("MAINTENANCE_MODE"),
+            );
+            setState("maintenance");
+            return;
+          }
+        }
         setState("error");
       } catch {
         if (!cancelled) setState("error");
       }
     })();
     return () => { cancelled = true; };
-  }, [fallbackDestination, publicPortalHost, rawNext, router, workerAttendanceEnabled]);
+  }, [
+    biMaintenanceActive,
+    biMaintenanceMessage,
+    fallbackDestination,
+    publicPortalHost,
+    rawNext,
+    router,
+    workerAttendanceEnabled,
+  ]);
 
   useEffect(() => { return check(); }, [check, attempt]);
 
@@ -130,6 +185,35 @@ export function LoginGate({
       </div>
     );
   }
+  if (state === "maintenance") {
+    return (
+      <div role="alert" className="xmas-gate-alert">
+        <p className="font-semibold">Hệ thống đang bảo trì</p>
+        <p>{maintenanceAlertText}</p>
+        {!publicPortalHost && (
+          <button
+            type="button"
+            onClick={() => void logout()}
+            disabled={busy}
+            aria-busy={busy}
+            className="xmas-gate-btn"
+          >
+            Đăng xuất để đăng nhập Quản trị
+          </button>
+        )}
+        <button
+          type="button"
+          onClick={() => {
+            setState("loading");
+            setAttempt((value) => value + 1);
+          }}
+          className="xmas-gate-btn"
+        >
+          Thử lại
+        </button>
+      </div>
+    );
+  }
   if (state === "error") {
     return (
       <div role="alert" className="xmas-gate-alert">
@@ -143,12 +227,22 @@ export function LoginGate({
     );
   }
   return (
-    <LoginForm
-      destination={fallbackDestination}
-      rawNext={rawNext}
-      allowedModes={allowedModes}
-      workerPortalEnabled={workerPortalEnabled}
-      workerAttendanceEnabled={workerAttendanceEnabled}
-    />
+    <>
+      {biMaintenanceActive && !publicPortalHost && (
+        <div role="status" className="xmas-info-notice mb-3">
+          <p className="font-semibold">Web BI đang bật chế độ bảo trì</p>
+          {biMaintenanceMessage && <p>{biMaintenanceMessage}</p>}
+          <p>Chỉ Full Admin có thể đăng nhập để quản lý cài đặt bảo trì.</p>
+        </div>
+      )}
+      <LoginForm
+        destination={fallbackDestination}
+        rawNext={rawNext}
+        allowedModes={allowedModes}
+        workerPortalEnabled={workerPortalEnabled}
+        workerAttendanceEnabled={workerAttendanceEnabled}
+        biMaintenanceActive={biMaintenanceActive && !publicPortalHost}
+      />
+    </>
   );
 }

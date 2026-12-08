@@ -46,6 +46,7 @@ export function LoginForm({
   workerPortalEnabled = false,
   workerAttendanceEnabled = false,
   workerOnly = false,
+  biMaintenanceActive = false,
   onError,
 }: {
   destination: string;
@@ -54,6 +55,7 @@ export function LoginForm({
   workerPortalEnabled?: boolean;
   workerAttendanceEnabled?: boolean;
   workerOnly?: boolean;
+  biMaintenanceActive?: boolean;
   onError?: () => void;
 }) {
   void workerPortalEnabled;
@@ -101,27 +103,41 @@ export function LoginForm({
         } catch {
           payload = null;
         }
-        const target = payload
+        const resolved = payload
           ? resolvePostLoginDestination(
               payload as PostLoginActorInput,
               rawNext ?? destination,
               { workerAttendanceEnabled },
             )
           : destination;
+        const target =
+          biMaintenanceActive && resolved !== "/admin/settings/maintenance"
+            ? "/admin/settings/maintenance"
+            : resolved;
         router.replace(target);
         router.refresh();
         return;
       }
       let code = "AUTH_UNAVAILABLE";
+      let serverMessage: string | null = null;
       try {
         const payload: unknown = await response.json();
-        if (payload && typeof payload === "object" && "code" in payload &&
-            typeof (payload as { code: unknown }).code === "string") {
-          code = (payload as { code: string }).code;
+        if (payload && typeof payload === "object") {
+          if ("code" in payload && typeof (payload as { code: unknown }).code === "string") {
+            code = (payload as { code: string }).code;
+          }
+          if ("message" in payload && typeof (payload as { message: unknown }).message === "string") {
+            const trimmed = (payload as { message: string }).message.trim();
+            if (trimmed) serverMessage = trimmed;
+          }
         }
       } catch { /* ignore */ }
       setPassword("");
-      setError(authUiLoginErrorMessage(code, loginMode));
+      setError(
+        code === "MAINTENANCE_MODE" && serverMessage
+          ? serverMessage
+          : authUiLoginErrorMessage(code, loginMode),
+      );
       onError?.();
     } catch {
       setPassword("");

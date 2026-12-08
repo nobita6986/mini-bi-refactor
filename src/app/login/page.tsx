@@ -8,6 +8,7 @@ import { LoginGate } from "@/components/auth/login-gate";
 import type { LoginMode } from "@/components/auth/login-form";
 import { PublicWorkerLogin } from "@/components/worker-portal/public-worker-login";
 import { getPublicOrgAppearance } from "@/lib/appearance/server-appearance";
+import { getServerMaintenanceState } from "@/lib/maintenance/server-maintenance";
 import { isPublicJobHost, resolvePublicPortalUrl } from "@/lib/portal/host";
 import {
   DEFAULT_PORTAL_BRANDING,
@@ -77,7 +78,14 @@ export default async function LoginPage() {
   }
 
   const homeHref = resolvePublicPortalUrl("/", { publicPortalHost: false });
-  const appearance = await getPublicOrgAppearance().catch(() => null);
+  const [appearance, maintenance] = await Promise.all([
+    getPublicOrgAppearance().catch(() => null),
+    getServerMaintenanceState().catch(() => null),
+  ]);
+  const biMaintenanceActive = maintenance?.biEnabled === true;
+  const biMaintenanceMessage = biMaintenanceActive
+    ? maintenance.biMessage
+    : null;
 
   return (
     <div data-ui-surface="bi_login" className="flex min-h-full flex-1 flex-col">
@@ -95,6 +103,8 @@ export default async function LoginPage() {
             allowedModes={["hrp", "partner"]}
             workerPortalEnabled={workerPortalEnabled}
             workerAttendanceEnabled={workerAttendanceEnabled}
+            biMaintenanceActive={biMaintenanceActive}
+            biMaintenanceMessage={biMaintenanceMessage}
           />
         </Suspense>
       </ChristmasLoginShell>

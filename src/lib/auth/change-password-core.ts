@@ -22,6 +22,8 @@ import type {
   DirectEntryActor,
   SessionIdentity,
 } from "./direct-entry-v2";
+import { evaluateAuthActorMaintenance } from "../maintenance/maintenance-guard.ts";
+import type { OrgMaintenanceState } from "../maintenance/contract.ts";
 import { readVerifiedSupabaseSessionId } from "./direct-entry-session-core.ts";
 import { isForbiddenInitialPartnerPassword } from "../partner/contract.ts";
 import { isSameOriginAuthRequest } from "./same-origin-auth-request.ts";
@@ -82,6 +84,7 @@ export type PasswordChangeDeps = {
     auth_subject: string;
     app_user_id: string;
   }): Promise<{ ok: boolean }>;
+  getMaintenanceState?: () => Promise<OrgMaintenanceState>;
 };
 
 function json(body: unknown, status: number): Response {
@@ -291,6 +294,20 @@ export async function createChangePasswordResponse(
     }
     if (dependencies.hostScope === "bi" && resolvedActor?.worker_account) {
       return failure("ACCOUNT_NOT_AVAILABLE", 403);
+    }
+
+    if (dependencies.getMaintenanceState) {
+      const maintenance = await dependencies.getMaintenanceState().catch(() => null);
+      if (maintenance) {
+        const maintenanceResponse = evaluateAuthActorMaintenance({
+          actor: resolvedActor,
+          hostScope: dependencies.hostScope ?? "bi",
+          maintenance,
+        });
+        if (maintenanceResponse) {
+          return maintenanceResponse;
+        }
+      }
     }
 
     // 3) Re-authenticate with the supplied current password against the SAME

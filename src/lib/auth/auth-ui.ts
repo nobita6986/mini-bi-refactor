@@ -43,6 +43,10 @@ export const SAFE_AUTH_DESTINATIONS = [
   "/admin/catalog/collaborators",
   "/admin/attendance",
   "/admin/attendance/config",
+  "/admin/settings",
+  "/admin/settings/appearance",
+  "/admin/settings/portal-branding",
+  "/admin/settings/maintenance",
 ] as const;
 
 const STATIC_SAFE_AUTH_DESTINATION_SET: ReadonlySet<string> = new Set(SAFE_AUTH_DESTINATIONS);
@@ -102,6 +106,27 @@ function sanitizeProjectIdParam(raw: string | null | undefined): string | null {
   return UUID_PARAM_RE.test(trimmed) ? trimmed.toLowerCase() : trimmed;
 }
 
+const ISO_DATE_PARAM_RE = /^([0-9]{4})-([0-9]{2})-([0-9]{2})$/;
+
+function sanitizeIsoDateParam(raw: string | null | undefined): string | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  const match = ISO_DATE_PARAM_RE.exec(trimmed);
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const d = new Date(Date.UTC(year, month - 1, day));
+  if (
+    d.getUTCFullYear() !== year ||
+    d.getUTCMonth() + 1 !== month ||
+    d.getUTCDate() !== day
+  ) {
+    return null;
+  }
+  return trimmed;
+}
+
 export type WorkerOperationsDeepLinkParams = {
   initialPageTab?: WorkerOperationsPageTab;
   initialScope?: "managed" | "recruited" | "team" | "all";
@@ -109,6 +134,8 @@ export type WorkerOperationsDeepLinkParams = {
   initialEntryId?: string;
   initialWorkerId?: string;
   initialIntakeConfirmationStatus?: "PENDING" | "CONFIRMED";
+  initialFirstWorkDateFrom?: string;
+  initialFirstWorkDateTo?: string;
 };
 
 function firstParamValue(
@@ -147,6 +174,10 @@ export function parseWorkerOperationsDeepLink(
     out.initialIntakeConfirmationStatus =
       rawStatus as WorkerOperationsDeepLinkParams["initialIntakeConfirmationStatus"];
   }
+  const firstWorkDateFrom = sanitizeIsoDateParam(firstParamValue(source, "first_work_date_from"));
+  if (firstWorkDateFrom) out.initialFirstWorkDateFrom = firstWorkDateFrom;
+  const firstWorkDateTo = sanitizeIsoDateParam(firstParamValue(source, "first_work_date_to"));
+  if (firstWorkDateTo) out.initialFirstWorkDateTo = firstWorkDateTo;
   return out;
 }
 
@@ -158,6 +189,12 @@ function serializeWorkerOperationsDeepLink(deep: WorkerOperationsDeepLinkParams)
   if (deep.initialWorkerId) reconstructed.set("worker_id", deep.initialWorkerId);
   if (deep.initialIntakeConfirmationStatus) {
     reconstructed.set("intake_confirmation_status", deep.initialIntakeConfirmationStatus);
+  }
+  if (deep.initialFirstWorkDateFrom) {
+    reconstructed.set("first_work_date_from", deep.initialFirstWorkDateFrom);
+  }
+  if (deep.initialFirstWorkDateTo) {
+    reconstructed.set("first_work_date_to", deep.initialFirstWorkDateTo);
   }
   if (deep.initialPageTab === "profiles" || deep.initialPageTab === "review-holds") {
     reconstructed.set("tab", deep.initialPageTab);
@@ -408,6 +445,7 @@ export const AUTH_UI_ERROR_MESSAGES: Readonly<Record<string, string>> = Object.f
   WORKER_CCCD_INVALID: "Số CCCD không hợp lệ. Vui lòng nhập đúng 12 chữ số.",
   WORKER_FORBIDDEN: "Tài khoản của bạn không có quyền truy cập cổng Người lao động.",
   WORKER_PASSWORD_INVALID: "Không được đặt mật khẩu mới trùng mật khẩu khởi tạo mặc định.",
+  MAINTENANCE_MODE: "Hệ thống đang bảo trì. Vui lòng quay lại sau.",
   AUTH_UNAVAILABLE: "Hệ thống xác thực tạm thời không khả dụng.",
   CSRF_REJECTED: "Phiên hoặc yêu cầu không hợp lệ. Vui lòng tải lại trang.",
 });
