@@ -14,8 +14,6 @@ import {
 } from "@/lib/auth/auth-ui";
 import { LoginForm, type LoginMode } from "./login-form";
 
-const BI_MAINTENANCE_ADMIN_PATH = "/admin/settings/maintenance";
-
 export function LoginGate({
   allowedModes,
   workerPortalEnabled = false,
@@ -35,13 +33,10 @@ export function LoginGate({
   const searchParams = useSearchParams();
   const rawNext = searchParams.get("next");
   const safeAuthDestination = resolveSafeAuthDestination(searchParams.get("next"));
-  const resolvedBiDestination =
-    biMaintenanceActive && safeAuthDestination !== BI_MAINTENANCE_ADMIN_PATH
-      ? BI_MAINTENANCE_ADMIN_PATH
-      : safeAuthDestination;
+  const biMaintenanceRecovery = !publicPortalHost && biMaintenanceActive;
   const fallbackDestination = publicPortalHost
     ? (allowedModes?.includes("worker") ? "/worker/profile" : "/partner")
-    : resolvedBiDestination;
+    : safeAuthDestination;
   const [state, setState] = useState<
     "loading" | "form" | "unavailable" | "maintenance" | "error"
   >("loading");
@@ -69,17 +64,12 @@ export function LoginGate({
             payload = null;
           }
           if (cancelled) return;
-          const rawDestination = payload
+          const destination = payload
             ? resolvePostLoginDestination(payload as PostLoginActorInput, rawNext, {
                 workerAttendanceEnabled,
+                biMaintenanceActive: biMaintenanceRecovery,
               })
             : fallbackDestination;
-          const destination =
-            !publicPortalHost &&
-            biMaintenanceActive &&
-            rawDestination !== BI_MAINTENANCE_ADMIN_PATH
-              ? BI_MAINTENANCE_ADMIN_PATH
-              : rawDestination;
           if (
             publicPortalHost &&
             (destination === "/dashboard" || destination.startsWith("/direct-entry"))
@@ -142,8 +132,8 @@ export function LoginGate({
     })();
     return () => { cancelled = true; };
   }, [
-    biMaintenanceActive,
     biMaintenanceMessage,
+    biMaintenanceRecovery,
     fallbackDestination,
     publicPortalHost,
     rawNext,
@@ -228,7 +218,7 @@ export function LoginGate({
   }
   return (
     <>
-      {biMaintenanceActive && !publicPortalHost && (
+      {biMaintenanceRecovery && (
         <div role="status" className="xmas-info-notice mb-3">
           <p className="font-semibold">Web BI đang bật chế độ bảo trì</p>
           {biMaintenanceMessage && <p>{biMaintenanceMessage}</p>}
@@ -241,7 +231,7 @@ export function LoginGate({
         allowedModes={allowedModes}
         workerPortalEnabled={workerPortalEnabled}
         workerAttendanceEnabled={workerAttendanceEnabled}
-        biMaintenanceActive={biMaintenanceActive && !publicPortalHost}
+        biMaintenanceActive={biMaintenanceRecovery}
       />
     </>
   );

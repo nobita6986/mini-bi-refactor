@@ -1,6 +1,8 @@
 /**
  * P3-W03-S01B - Pure helpers cho login UI (khong I/O, khong framework).
  */
+export const BI_MAINTENANCE_ADMIN_PATH = "/admin/settings/maintenance";
+
 export const SAFE_AUTH_DESTINATIONS = [
   "/dashboard",
   "/dashboard/account/password",
@@ -328,6 +330,8 @@ export function resolveSafeWorkersLoginNext(
 }
 
 export type PostLoginActorLike = {
+  capabilities?: readonly string[] | null;
+  scopes?: readonly { kind?: string | null }[] | null;
   partner_account?: {
     partner_kind?: string;
     account_state?: string;
@@ -347,48 +351,56 @@ export type PostLoginActorInput =
   | null
   | undefined;
 
-function extractPartnerAccount(input: PostLoginActorInput): PostLoginActorLike["partner_account"] {
+const FULL_ADMIN_CAPABILITIES = [
+  "entry_admin",
+  "recruiter_master_manage",
+  "team_master_manage",
+] as const;
+
+function extractPostLoginActor(input: PostLoginActorInput): PostLoginActorLike | undefined {
   if (!input || typeof input !== "object") return undefined;
   if ("ok" in input && typeof input.ok === "boolean") {
-    return input.ok ? input.actor?.partner_account : undefined;
+    return input.ok && input.actor && typeof input.actor === "object" ? input.actor : undefined;
   }
-  if ("actor" in input && input.actor && typeof input.actor === "object") {
-    return input.actor.partner_account;
+  if ("actor" in input) {
+    return input.actor && typeof input.actor === "object" ? input.actor : undefined;
   }
-  if ("partner_account" in input) {
-    return input.partner_account;
-  }
-  return undefined;
+  return input as PostLoginActorLike;
 }
 
-function extractWorkerAccount(input: PostLoginActorInput): PostLoginActorLike["worker_account"] {
-  if (!input || typeof input !== "object") return undefined;
-  if ("ok" in input && typeof input.ok === "boolean") {
-    return input.ok ? input.actor?.worker_account : undefined;
+function isProjectedFullAdminActor(actor: PostLoginActorLike | undefined): boolean {
+  if (!actor || actor.partner_account || actor.worker_account) {
+    return false;
   }
-  if ("actor" in input && input.actor && typeof input.actor === "object") {
-    return input.actor.worker_account;
+  const { capabilities, scopes } = actor;
+  if (!Array.isArray(capabilities) || !Array.isArray(scopes)) {
+    return false;
   }
-  if ("worker_account" in input) {
-    return input.worker_account;
-  }
-  return undefined;
+  const hasAllCapabilities = FULL_ADMIN_CAPABILITIES.every((capability) =>
+    capabilities.includes(capability),
+  );
+  const hasAllScope = scopes.some(
+    (scope) => Boolean(scope && typeof scope === "object" && scope.kind === "all"),
+  );
+  return hasAllCapabilities && hasAllScope;
 }
 
 /**
  * Resolves the safe post-login redirect path for BI employees, Partner accounts, and Worker accounts.
  * - Worker accounts (`worker_account`): allows `SAFE_WORKER_DESTINATIONS` (gating `/worker/attendance`
- *   behind `options?.workerAttendanceEnabled === true`), defaulting to `/worker/profile`. Never routes to `/dashboard` or `/partner`.
- * - BI employees (no `partner_account` or `worker_account`): delegates strictly to `resolveSafeAuthDestination`.
+ *   behind `options?.workerAttendanceEnabled === true`), defaulting to `/worker/profile`. Never routes to `/dashboard` or `/partner` or maintenance recovery.
+ * - BI employees (no `partner_account` or `worker_account`): routes Full Admin actors to `BI_MAINTENANCE_ADMIN_PATH`
+ *   when `options?.biMaintenanceActive === true`, otherwise delegates strictly to `resolveSafeAuthDestination`.
  * - VENDOR accounts: allows `SAFE_PARTNER_DESTINATIONS`, defaulting to `/partner/recruitment`.
  * - COLLABORATOR accounts: allows `/partner`, `/partner/profile`, `/partner/finance`, `/partner/change-password`, defaulting to `/partner/profile`.
  */
 export function resolvePostLoginDestination(
   actorProjectionOrResolution: PostLoginActorInput,
   next?: string | null | undefined,
-  options?: { workerAttendanceEnabled?: boolean },
+  options?: { workerAttendanceEnabled?: boolean; biMaintenanceActive?: boolean },
 ): string {
-  const workerAccount = extractWorkerAccount(actorProjectionOrResolution);
+  const actor = extractPostLoginActor(actorProjectionOrResolution);
+  const workerAccount = actor?.worker_account;
   if (workerAccount) {
     const path = extractPathname(next);
     if (path && (SAFE_WORKER_DESTINATIONS as readonly string[]).includes(path)) {
@@ -400,8 +412,11 @@ export function resolvePostLoginDestination(
     return "/worker/profile";
   }
 
-  const partnerAccount = extractPartnerAccount(actorProjectionOrResolution);
+  const partnerAccount = actor?.partner_account;
   if (!partnerAccount) {
+    if (options?.biMaintenanceActive === true && isProjectedFullAdminActor(actor)) {
+      return BI_MAINTENANCE_ADMIN_PATH;
+    }
     return resolveSafeAuthDestination(next);
   }
   const defaultDest =

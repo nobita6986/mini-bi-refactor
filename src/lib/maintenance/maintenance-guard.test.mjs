@@ -5,7 +5,11 @@ import {
   createAuthLoginResponse,
   createAuthSessionResponse,
 } from "../auth/auth-session-core.ts";
-import { resolveSafeAuthDestination } from "../auth/auth-ui.ts";
+import {
+  BI_MAINTENANCE_ADMIN_PATH,
+  resolvePostLoginDestination,
+  resolveSafeAuthDestination,
+} from "../auth/auth-ui.ts";
 import { createChangePasswordResponse } from "../auth/change-password-core.ts";
 import { DEFAULT_ORG_MAINTENANCE_STATE } from "./contract.ts";
 import {
@@ -453,6 +457,154 @@ test("auth routes enforce maintenance scopes and Full Admin recovery path", asyn
     ).status,
     503,
   );
+
+  const CTV_ACTOR = {
+    auth_subject: "99999999-9999-4999-8999-999999999999",
+    app_user_id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+    display_name: "CTV One",
+    enabled: true,
+    capabilities: [],
+    scopes: [],
+    self_recruiter_suggestion: null,
+    partner_account: {
+      partner_kind: "COLLABORATOR",
+      partner_id: "ctv_one",
+      account_state: "ACTIVE",
+      must_change_password: false,
+    },
+    session: { provider: "supabase", verification: "getUser", authenticated_at: null },
+  };
+
+  // 4b. BI maintenance ON, Portal OFF: Vendor & CTV succeed on BI host and resolve to portal routes (never admin maintenance),
+  // Full Admin resolves to BI_MAINTENANCE_ADMIN_PATH, and non-Full-Admin staff receives 503 (client helper stays on /dashboard).
+  for (const [label, partnerActor, code, defaultPath] of [
+    ["Vendor", PARTNER_ACTOR, "vendor_a", "/partner/recruitment"],
+    ["CTV", CTV_ACTOR, "ctv_one", "/partner/profile"],
+  ]) {
+    const partnerLogin = await createAuthLoginResponse(
+      makeAuthReq("/api/auth/login", { email: code, password: "secret", login_mode: "partner" }),
+      {
+        createClient: makeClient(partnerActor.auth_subject),
+        repository: { loadByAuthSubject: async () => null },
+        resolveActor: async () => ({ ok: true, actor: partnerActor }),
+        now: () => "2026-12-08T00:00:00Z",
+        hostScope: "bi",
+        partnerPortalEnabled: true,
+        getMaintenanceState: async () => biMaintenance,
+      },
+    );
+    assert.equal(partnerLogin.status, 200, `${label} login allowed during BI-only maintenance`);
+    const partnerLoginJson = await partnerLogin.json();
+    assert.equal(
+      resolvePostLoginDestination(partnerLoginJson, null, { biMaintenanceActive: true }),
+      defaultPath,
+    );
+    assert.equal(
+      resolvePostLoginDestination(partnerLoginJson, "/partner/finance", { biMaintenanceActive: true }),
+      "/partner/finance",
+    );
+
+    const partnerSession = await createAuthSessionResponse(
+      async () => ({ actor: { ok: true, actor: partnerActor } }),
+      { hostScope: "bi", getMaintenanceState: async () => biMaintenance },
+    );
+    assert.equal(partnerSession.status, 200, `${label} session allowed during BI-only maintenance`);
+    const partnerSessionJson = await partnerSession.json();
+    assert.equal(
+      resolvePostLoginDestination(partnerSessionJson, null, { biMaintenanceActive: true }),
+      defaultPath,
+    );
+  }
+
+  assert.equal(
+    resolvePostLoginDestination(
+      { ok: true, actor: FULL_ADMIN_ACTOR },
+      null,
+      { biMaintenanceActive: true },
+    ),
+    BI_MAINTENANCE_ADMIN_PATH,
+  );
+  assert.equal(
+    resolvePostLoginDestination(
+      { ok: true, actor: STAFF_NON_ADMIN_ACTOR },
+      null,
+      { biMaintenanceActive: true },
+    ),
+    "/dashboard",
+  );
+
+  // 4c. Both BI & Portal maintenance ON: Full Admin allowed (200 -> maintenance path); normal HRP staff -> 503 (bi);
+  // Vendor & CTV -> 503 (portal).
+  const bothMaintenance = {
+    ...DEFAULT_ORG_MAINTENANCE_STATE,
+    biEnabled: true,
+    biMessage: "Web BI đang bảo trì.",
+    portalEnabled: true,
+    portalMessage: "Cổng Việc làm đang bảo trì.",
+  };
+
+  const bothAdminLogin = await createAuthLoginResponse(
+    makeAuthReq("/api/auth/login", { email: "admin@hrpartner.vn", password: "secret", login_mode: "hrp" }),
+    {
+      createClient: makeClient(FULL_ADMIN_ACTOR.auth_subject),
+      repository: { loadByAuthSubject: async () => null },
+      resolveActor: async () => ({ ok: true, actor: FULL_ADMIN_ACTOR }),
+      now: () => "2026-12-08T00:00:00Z",
+      hostScope: "bi",
+      getMaintenanceState: async () => bothMaintenance,
+    },
+  );
+  assert.equal(bothAdminLogin.status, 200);
+  assert.equal(
+    resolvePostLoginDestination(await bothAdminLogin.json(), null, { biMaintenanceActive: true }),
+    BI_MAINTENANCE_ADMIN_PATH,
+  );
+
+  const bothAdminSession = await createAuthSessionResponse(
+    async () => ({ actor: { ok: true, actor: FULL_ADMIN_ACTOR } }),
+    { hostScope: "bi", getMaintenanceState: async () => bothMaintenance },
+  );
+  assert.equal(bothAdminSession.status, 200);
+  assert.equal(
+    resolvePostLoginDestination(await bothAdminSession.json(), null, { biMaintenanceActive: true }),
+    BI_MAINTENANCE_ADMIN_PATH,
+  );
+
+  const bothStaffLogin = await createAuthLoginResponse(
+    makeAuthReq("/api/auth/login", { email: "hr@hrpartner.vn", password: "secret", login_mode: "hrp" }),
+    {
+      createClient: makeClient(STAFF_NON_ADMIN_ACTOR.auth_subject),
+      repository: { loadByAuthSubject: async () => null },
+      resolveActor: async () => ({ ok: true, actor: STAFF_NON_ADMIN_ACTOR }),
+      now: () => "2026-12-08T00:00:00Z",
+      hostScope: "bi",
+      getMaintenanceState: async () => bothMaintenance,
+    },
+  );
+  assert.equal(bothStaffLogin.status, 503);
+  assert.equal((await bothStaffLogin.json()).scope, "bi");
+
+  const bothStaffSession = await createAuthSessionResponse(
+    async () => ({ actor: { ok: true, actor: STAFF_NON_ADMIN_ACTOR } }),
+    { hostScope: "bi", getMaintenanceState: async () => bothMaintenance },
+  );
+  assert.equal(bothStaffSession.status, 503);
+  assert.equal((await bothStaffSession.json()).scope, "bi");
+
+  const ctvPortalBlocked = await createAuthLoginResponse(
+    makeAuthReq("/api/auth/login", { email: "ctv_one", password: "secret", login_mode: "partner" }),
+    {
+      createClient: makeClient(CTV_ACTOR.auth_subject),
+      repository: { loadByAuthSubject: async () => null },
+      resolveActor: async () => ({ ok: true, actor: CTV_ACTOR }),
+      now: () => "2026-12-08T00:00:00Z",
+      hostScope: "bi",
+      partnerPortalEnabled: true,
+      getMaintenanceState: async () => portalMaintenance,
+    },
+  );
+  assert.equal(ctvPortalBlocked.status, 503);
+  assert.equal((await ctvPortalBlocked.json()).scope, "portal");
 
   // 5. POST /api/auth/change-password enforcement
   const makePwClient = (authSubject, email) => async () => ({

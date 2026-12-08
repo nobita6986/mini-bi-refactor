@@ -103,17 +103,13 @@ export function LoginForm({
         } catch {
           payload = null;
         }
-        const resolved = payload
+        const target = payload
           ? resolvePostLoginDestination(
               payload as PostLoginActorInput,
-              rawNext ?? destination,
-              { workerAttendanceEnabled },
+              rawNext !== undefined ? rawNext : destination,
+              { workerAttendanceEnabled, biMaintenanceActive },
             )
           : destination;
-        const target =
-          biMaintenanceActive && resolved !== "/admin/settings/maintenance"
-            ? "/admin/settings/maintenance"
-            : resolved;
         router.replace(target);
         router.refresh();
         return;
