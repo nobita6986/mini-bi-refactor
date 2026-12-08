@@ -224,11 +224,18 @@ export function UserSessionControl({
               </DropdownMenu.Item>
             </>
           ) : !publicPortalHost ? (
-            <DropdownMenu.Item asChild>
-              <Link href="/dashboard/account/password" className={menuItemClass}>
-                Đổi mật khẩu
-              </Link>
-            </DropdownMenu.Item>
+            <>
+              <DropdownMenu.Item asChild>
+                <Link href="/profile" className={menuItemClass}>
+                  Hồ sơ của tôi
+                </Link>
+              </DropdownMenu.Item>
+              <DropdownMenu.Item asChild>
+                <Link href="/dashboard/account/password" className={menuItemClass}>
+                  Đổi mật khẩu
+                </Link>
+              </DropdownMenu.Item>
+            </>
           ) : null}
           <DropdownMenu.Item
             onSelect={(event) => {

@@ -177,6 +177,7 @@ Module._load = function patchedLoad(request, parent, isMain) {
   if (request === "next/link") return { __esModule: true, default: stubComponent("Link") };
   if (request === "lucide-react") return uiModuleProxy("lucide-react");
   if (request === "radix-ui/dialog") return dialogStub;
+  if (request.endsWith(".css")) return new Proxy({}, { get: (_, prop) => String(prop) });
   if (
     request.startsWith("@/components/ui/") ||
     request.startsWith("@/components/reporting/") ||

@@ -71,14 +71,18 @@ test("HF-R5: header renders one account trigger backed by Radix DropdownMenu", (
   assert.match(source, /<DropdownMenu\.Content/);
 });
 
-test("HF-R5: password and logout are submenu items, never top-level header items", () => {
+test("HF-R5: profile, password and logout are submenu items, never top-level header items", () => {
   const triggerIndex = source.indexOf("<DropdownMenu.Trigger");
   const contentIndex = source.indexOf("<DropdownMenu.Content");
+  const internalProfileIndex = source.indexOf('href="/profile"');
   const passwordIndex = source.indexOf("/dashboard/account/password");
   const logoutCallIndex = source.indexOf("void logout()");
   assert.ok(triggerIndex > -1 && contentIndex > triggerIndex, "content follows the trigger");
+  assert.ok(internalProfileIndex > contentIndex, "internal profile link lives inside the menu content");
+  assert.ok(internalProfileIndex < passwordIndex, "Hồ sơ của tôi appears right above Đổi mật khẩu");
   assert.ok(passwordIndex > contentIndex, "password link lives inside the menu content");
   assert.ok(logoutCallIndex > contentIndex, "logout is triggered from inside the menu content");
+  assert.match(source, /href="\/profile"[\s\S]*?Hồ sơ của tôi/);
   assert.match(source, /Đổi mật khẩu/);
   assert.match(source, /Đăng xuất/);
   assert.equal(source.includes('href="/dashboard/account/password"'), true);

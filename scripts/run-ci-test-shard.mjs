@@ -260,6 +260,7 @@ const PGLITE_TEST_WEIGHTS = {
   "test:salary-advance-wp2-ui": 0.5,
   "test:vfin-01-ui": 0.5,
   "test:worker-portal-phase1": 0.5,
+  "test:hrp-staff-profile-phase3": 1,
 };
 const POSTGRES_TEST_WEIGHTS = {
   "test:hf-nwc-acl-postcondition": 158.5,
