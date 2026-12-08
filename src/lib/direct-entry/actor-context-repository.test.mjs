@@ -39,3 +39,39 @@ test("malformed data, RPC errors, and thrown failures fail closed as invalid map
     assert.deepEqual(result, { ok: false, reason: "ACTOR_REPOSITORY_INVALID" });
   }
 });
+
+test("verifyInternalSession calls direct_entry_verify_internal_session and fails closed on errors", async () => {
+  const sid = "92000000-0000-4000-8000-000000000002";
+  const calls = [];
+  const okRepo = createDirectEntryActorRepository(undefined, async (name, args) => {
+    calls.push([name, args]);
+    return { data: { ok: true, session_created_at: "2026-12-08T07:00:00Z" }, error: null };
+  });
+  assert.deepEqual(await okRepo.verifyInternalSession(session.auth_subject, sid), { ok: true });
+  assert.deepEqual(calls, [[
+    "direct_entry_verify_internal_session",
+    { p_auth_subject: session.auth_subject, p_session_id: sid },
+  ]]);
+
+  const disabledRepo = createDirectEntryActorRepository(undefined, async () => ({
+    data: { ok: false, reason: "ACTOR_DISABLED" },
+    error: null,
+  }));
+  assert.deepEqual(await disabledRepo.verifyInternalSession(session.auth_subject, sid), {
+    ok: false,
+    reason: "ACTOR_DISABLED",
+  });
+
+  for (const namedRpc of [
+    async () => ({ data: { ok: false, reason: "UNAUTHENTICATED" }, error: null }),
+    async () => ({ data: null, error: new Error("db error") }),
+    async () => { throw new Error("transport"); },
+    async () => ({ data: "malformed", error: null }),
+  ]) {
+    const repo = createDirectEntryActorRepository(undefined, namedRpc);
+    assert.deepEqual(await repo.verifyInternalSession(session.auth_subject, sid), {
+      ok: false,
+      reason: "UNAUTHENTICATED",
+    });
+  }
+});

@@ -9,6 +9,7 @@ import {
   resetAuthPassword,
   readAuthUserProvenance,
   findAuthUserByLoginId,
+  invalidateAuthSessions,
 } from "@/lib/admin/account-operation-auth";
 
 export const runtime = "nodejs";
@@ -17,7 +18,13 @@ export const dynamic = "force-dynamic";
 const dependencies = {
   resolveSession: () => getDirectEntryActor(createDirectEntryActorRepository()),
   repository: createAccountOperationRepository(),
-  auth: { createAuthAccount, resetAuthPassword, readAuthUserProvenance, findAuthUserByLoginId },
+  auth: {
+    createAuthAccount,
+    resetAuthPassword,
+    readAuthUserProvenance,
+    findAuthUserByLoginId,
+    invalidateAuthSessions,
+  },
 };
 
 export async function POST(

@@ -212,7 +212,15 @@ export type ActorAuthorizationRecord = {
   assigned_roles?: unknown;
   partner_account?: unknown;
   worker_account?: unknown;
+  session_revoked_before?: string | null;
 };
+
+export type InternalSessionVerificationResult =
+  | { ok: true }
+  | {
+      ok: false;
+      reason: "UNAUTHENTICATED" | "ACTOR_DISABLED";
+    };
 
 export type PartnerSessionVerificationResult =
   | { ok: true }
@@ -250,6 +258,10 @@ export type ActorRepository = {
     authSubject: string,
     sessionId: string,
   ): Promise<WorkerSessionVerificationResult>;
+  verifyInternalSession?(
+    authSubject: string,
+    sessionId: string,
+  ): Promise<InternalSessionVerificationResult>;
   resolveWorkerLoginIdentifier?(
     cccdNormalized: string,
   ): Promise<WorkerLoginIdentifierResult>;
@@ -721,6 +733,39 @@ async function resolveActorInternal(input: {
     }
   }
 
+  const rawSessionRevokedBefore = (record as Record<string, unknown>).session_revoked_before;
+  if (
+    !workerAccount &&
+    !partnerAccount &&
+    rawSessionRevokedBefore !== undefined &&
+    rawSessionRevokedBefore !== null
+  ) {
+    if (
+      typeof rawSessionRevokedBefore !== "string" ||
+      !isValidSessionTimestamp(rawSessionRevokedBefore)
+    ) {
+      return { ok: false, reason: "ACTOR_REPOSITORY_INVALID" };
+    }
+    if (typeof input.repository.verifyInternalSession !== "function") {
+      return { ok: false, reason: "UNAUTHENTICATED" };
+    }
+    const resolvedSessionId = await resolveSessionIdFromIdentity(input.session);
+    if (resolvedSessionId === null) {
+      return { ok: false, reason: "UNAUTHENTICATED" };
+    }
+    try {
+      const sessionCheck = await input.repository.verifyInternalSession(
+        input.session.auth_subject,
+        resolvedSessionId,
+      );
+      if (!sessionCheck.ok) {
+        return { ok: false, reason: sessionCheck.reason };
+      }
+    } catch {
+      return { ok: false, reason: "UNAUTHENTICATED" };
+    }
+  }
+
   return {
     ok: true,
     actor: {
@@ -1008,6 +1053,14 @@ function isValidAuthorizationRecord(
     rawRecord.worker_account !== undefined &&
     rawRecord.worker_account !== null &&
     !isWorkerActorContext(rawRecord.worker_account)
+  ) {
+    return false;
+  }
+  if (
+    rawRecord.session_revoked_before !== undefined &&
+    rawRecord.session_revoked_before !== null &&
+    (typeof rawRecord.session_revoked_before !== "string" ||
+      !isValidSessionTimestamp(rawRecord.session_revoked_before))
   ) {
     return false;
   }
