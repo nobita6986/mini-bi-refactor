@@ -726,7 +726,6 @@ begin
       'app_user_id', u.app_user_id,
       'display_name', u.display_name,
       'enabled', u.enabled,
-      'session_revoked_before', u.session_revoked_before,
       'capabilities', coalesce(v_capabilities, '[]'::jsonb),
       'recruiter_links', coalesce(v_recruiter_links, '[]'::jsonb),
       'teams', coalesce(v_teams, '[]'::jsonb),
@@ -738,6 +737,10 @@ begin
     ) || case
       when pg_catalog.jsonb_array_length(v_review_scopes) > 0
         then pg_catalog.jsonb_build_object('effective_report_review_scopes', v_review_scopes)
+      else '{}'::jsonb
+    end || case
+      when u.session_revoked_before is not null
+        then pg_catalog.jsonb_build_object('session_revoked_before', u.session_revoked_before)
       else '{}'::jsonb
     end
     from public.direct_entry_app_users u

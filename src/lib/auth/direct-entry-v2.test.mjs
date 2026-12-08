@@ -1398,27 +1398,29 @@ test("internal HRP session_revoked_before enforces per-session verification and 
 
   // 1. session_revoked_before === null stays 100% backward-compatible (no verifyInternalSession required)
   let verifyCalls = 0;
-  const nullRevoke = await resolveActor({
-    session: {
-      auth_subject: fixture.staff.auth_subject,
-      provider: "supabase",
-      authenticated_at: null,
-    },
-    repository: {
-      loadByAuthSubject: async () => ({
-        ...structuredClone(fixture.staff.record),
-        session_revoked_before: null,
-      }),
-      verifyInternalSession: async () => {
-        verifyCalls += 1;
-        return { ok: true };
+  for (const unsetRecord of [
+    structuredClone(fixture.staff.record),
+    { ...structuredClone(fixture.staff.record), session_revoked_before: null },
+  ]) {
+    const unsetRevoke = await resolveActor({
+      session: {
+        auth_subject: fixture.staff.auth_subject,
+        provider: "supabase",
+        authenticated_at: null,
       },
-    },
-    at: timestamp,
-  });
-  assert.equal(nullRevoke.ok, true);
-  assert.equal(verifyCalls, 0);
-  assert.equal("session_revoked_before" in nullRevoke.actor, false);
+      repository: {
+        loadByAuthSubject: async () => unsetRecord,
+        verifyInternalSession: async () => {
+          verifyCalls += 1;
+          return { ok: true };
+        },
+      },
+      at: timestamp,
+    });
+    assert.equal(unsetRevoke.ok, true);
+    assert.equal(verifyCalls, 0);
+    assert.equal("session_revoked_before" in unsetRevoke.actor, false);
+  }
 
   // 2. Corrupt session_revoked_before fails closed as ACTOR_REPOSITORY_INVALID
   for (const bad of ["not-a-date", "", "2026-02-30T00:00:00Z", 12345]) {

@@ -485,7 +485,8 @@ describe("HRP Technical Bug Fixes — Session Revocation, PM Effectiveness & Wor
     );
 
     const ctxBefore = await serviceRpc("direct_entry_resolve_actor_context", [TARGET_HRP.auth], ["uuid"]);
-    assert.equal(ctxBefore.session_revoked_before, null);
+    assert.equal("session_revoked_before" in ctxBefore, false);
+    assert.equal(ctxBefore.session_revoked_before, undefined);
 
     const repo = makeLiveActorRepository();
     const preWebRes = await createAuthSessionResponse(
@@ -517,7 +518,8 @@ describe("HRP Technical Bug Fixes — Session Revocation, PM Effectiveness & Wor
       ["uuid", "uuid", "uuid", "text", "text"],
     );
     const ctxAfterFail = await serviceRpc("direct_entry_resolve_actor_context", [TARGET_HRP.auth], ["uuid"]);
-    assert.equal(ctxAfterFail.session_revoked_before, null, "FAILED reset must not revoke sessions");
+    assert.equal("session_revoked_before" in ctxAfterFail, false, "FAILED reset must not stamp session_revoked_before");
+    assert.equal(ctxAfterFail.session_revoked_before, undefined, "FAILED reset must not revoke sessions");
 
     // 3. Admin completes RESET_PASSWORD -> APPLIED without any target JWT
     const appliedIntent = await serviceRpc(
