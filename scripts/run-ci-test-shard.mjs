@@ -81,6 +81,7 @@ const POSTGRES_TEST_FILES = new Set([
   "scripts/worker-identity-r4-auto-merge-db.test.mjs",
   "scripts/hrp-staff-profile-phase1-db.test.mjs",
   "scripts/hrp-staff-profile-phase2-db.test.mjs",
+  "scripts/hrp-staff-profile-phase4-rehearsal.test.mjs",
 ]);
 // shortcut: median suite durations (s) from green CI runs #368-#374
 // (47466900370, 47472539908, 47473567193, 47491478395, 47526693625, 47528150508, 47529970104);
@@ -276,6 +277,7 @@ const POSTGRES_TEST_WEIGHTS = {
   "test:worker-identity-r4": 8,
   "test:hrp-staff-profile-phase1": 8,
   "test:hrp-staff-profile-phase2": 10,
+  "test:hrp-staff-profile-phase4": 12,
   "test:wp10-7-3b-team-leader-authz-managed-cutover": 11.6,
   "test:pr28-cleanup-preflight": 9.2,
   "test:vendor-referrer-attribution": 9,

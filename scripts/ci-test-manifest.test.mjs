@@ -85,6 +85,7 @@ test("R2.1 Zero-Orphan Test Manifest: every *.test.mjs file in src/ and scripts/
     "scripts/worker-identity-r4-auto-merge-db.test.mjs",
     "scripts/hrp-staff-profile-phase1-db.test.mjs",
     "scripts/hrp-staff-profile-phase2-db.test.mjs",
+    "scripts/hrp-staff-profile-phase4-rehearsal.test.mjs",
   ]);
 
   const summary = assertZeroOrphanTests({
