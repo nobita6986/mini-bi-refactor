@@ -3250,7 +3250,7 @@ export function parseVendorFinanceContextEnvelope(
       !requiredAndOptionalKeysOnly(
         rawVendor,
         ["vendor_id", "display_name", "active"],
-        ["tax_type"],
+        ["tax_type", "account_username"],
       )
     ) {
       return null;
@@ -3260,11 +3260,14 @@ export function parseVendorFinanceContextEnvelope(
     const active = boolVal(rawVendor.active);
     const hasTaxType = "tax_type" in rawVendor;
     const taxType = hasTaxType ? nullableTaxTypeVal(rawVendor.tax_type) : undefined;
+    const hasAccountUsername = "account_username" in rawVendor;
+    const accountUsername = hasAccountUsername ? nullableStr(rawVendor.account_username) : undefined;
     if (
       vendorId === null ||
       displayName === null ||
       active === null ||
-      (hasTaxType && taxType === undefined)
+      (hasTaxType && taxType === undefined) ||
+      (hasAccountUsername && accountUsername === undefined)
     ) {
       return null;
     }
@@ -3273,6 +3276,9 @@ export function parseVendorFinanceContextEnvelope(
       display_name: displayName,
       active,
       ...(hasTaxType && taxType !== undefined ? { tax_type: taxType } : {}),
+      ...(hasAccountUsername && accountUsername !== undefined
+        ? { account_username: accountUsername }
+        : {}),
     });
   }
 
@@ -3283,7 +3289,11 @@ export function parseVendorFinanceContextEnvelope(
     for (const rawCollab of data.collaborators) {
       if (
         !isRecord(rawCollab) ||
-        !exactKeys(rawCollab, ["collaborator_id", "display_name", "active", "tax_type"])
+        !requiredAndOptionalKeysOnly(
+          rawCollab,
+          ["collaborator_id", "display_name", "active", "tax_type"],
+          ["account_username"],
+        )
       ) {
         return null;
       }
@@ -3293,7 +3303,15 @@ export function parseVendorFinanceContextEnvelope(
       const displayName = nonEmptyStr(rawCollab.display_name);
       const active = boolVal(rawCollab.active);
       const taxType = nullableTaxTypeVal(rawCollab.tax_type);
-      if (collabId === null || displayName === null || active === null || taxType === undefined) {
+      const hasAccountUsername = "account_username" in rawCollab;
+      const accountUsername = hasAccountUsername ? nullableStr(rawCollab.account_username) : undefined;
+      if (
+        collabId === null ||
+        displayName === null ||
+        active === null ||
+        taxType === undefined ||
+        (hasAccountUsername && accountUsername === undefined)
+      ) {
         return null;
       }
       collaborators.push({
@@ -3301,6 +3319,9 @@ export function parseVendorFinanceContextEnvelope(
         display_name: displayName,
         active,
         tax_type: taxType,
+        ...(hasAccountUsername && accountUsername !== undefined
+          ? { account_username: accountUsername }
+          : {}),
       });
     }
   }
@@ -3312,7 +3333,11 @@ export function parseVendorFinanceContextEnvelope(
     for (const rawPartner of data.partners) {
       if (
         !isRecord(rawPartner) ||
-        !exactKeys(rawPartner, ["partner_kind", "partner_id", "display_name", "active", "tax_type"])
+        !requiredAndOptionalKeysOnly(
+          rawPartner,
+          ["partner_kind", "partner_id", "display_name", "active", "tax_type"],
+          ["account_username"],
+        )
       ) {
         return null;
       }
@@ -3321,12 +3346,15 @@ export function parseVendorFinanceContextEnvelope(
       const displayName = nonEmptyStr(rawPartner.display_name);
       const active = boolVal(rawPartner.active);
       const taxType = nullableTaxTypeVal(rawPartner.tax_type);
+      const hasAccountUsername = "account_username" in rawPartner;
+      const accountUsername = hasAccountUsername ? nullableStr(rawPartner.account_username) : undefined;
       if (
         partnerKind === null ||
         partnerId === null ||
         displayName === null ||
         active === null ||
-        taxType === undefined
+        taxType === undefined ||
+        (hasAccountUsername && accountUsername === undefined)
       ) {
         return null;
       }
@@ -3336,6 +3364,9 @@ export function parseVendorFinanceContextEnvelope(
         display_name: displayName,
         active,
         tax_type: taxType,
+        ...(hasAccountUsername && accountUsername !== undefined
+          ? { account_username: accountUsername }
+          : {}),
       });
     }
   }
@@ -9019,4 +9050,130 @@ export function summarizeMonthlyReportOpeningTotals(
     has_in_month_opening:
       openingPayableInMonth !== BigInt(0) || openingAdvanceInMonth !== BigInt(0),
   };
+}
+
+export type MonthlyReportPartnerFilterOption = {
+  id: string;
+  label: string;
+  keywords: string;
+  displayName: string;
+  kindLabel: "Vendor" | "CTV";
+  partnerKind: VendorFinancePartnerKind;
+  accountUsername: string | null;
+};
+
+/** Builds scope-filtered combobox options for Đối tác (Vendor / CTV) on `/finance/reports`. */
+export function buildMonthlyReportPartnerFilterOptions(
+  contextData: Pick<VendorFinanceActorContextOptionsResponse, "vendors" | "collaborators"> | null,
+  partnerKindFilter: VendorFinancePartnerKindFilter,
+): MonthlyReportPartnerFilterOption[] {
+  const list: MonthlyReportPartnerFilterOption[] = [];
+  const seen = new Set<string>();
+  if (partnerKindFilter === "ALL" || partnerKindFilter === "VENDOR") {
+    for (const vendor of contextData?.vendors ?? []) {
+      if (seen.has(vendor.vendor_id)) continue;
+      seen.add(vendor.vendor_id);
+      const accountUsername = vendor.account_username ?? null;
+      list.push({
+        id: vendor.vendor_id,
+        displayName: vendor.display_name,
+        kindLabel: "Vendor",
+        partnerKind: "VENDOR",
+        accountUsername,
+        label: `[Vendor] ${vendor.display_name} (${vendor.vendor_id})`,
+        keywords: [vendor.display_name, vendor.vendor_id, accountUsername ?? "", "vendor"]
+          .filter(Boolean)
+          .join(" "),
+      });
+    }
+  }
+  if (partnerKindFilter === "ALL" || partnerKindFilter === "COLLABORATOR") {
+    for (const ctv of contextData?.collaborators ?? []) {
+      if (seen.has(ctv.collaborator_id)) continue;
+      seen.add(ctv.collaborator_id);
+      const accountUsername = ctv.account_username ?? null;
+      list.push({
+        id: ctv.collaborator_id,
+        displayName: ctv.display_name,
+        kindLabel: "CTV",
+        partnerKind: "COLLABORATOR",
+        accountUsername,
+        label: `[CTV] ${ctv.display_name} (${ctv.collaborator_id})`,
+        keywords: [ctv.display_name, ctv.collaborator_id, accountUsername ?? "", "ctv"]
+          .filter(Boolean)
+          .join(" "),
+      });
+    }
+  }
+  return list.sort((a, b) => a.displayName.localeCompare(b.displayName, "vi"));
+}
+
+/** Keeps the selected partner ID across `Loại đối tác` switches only when it matches the new kind. */
+export function shouldKeepMonthlyPartnerForKind(
+  contextData: Pick<VendorFinanceActorContextOptionsResponse, "vendors" | "collaborators"> | null,
+  selectedPartnerId: string,
+  nextKind: VendorFinancePartnerKindFilter,
+): boolean {
+  if (!selectedPartnerId) return false;
+  if (nextKind === "ALL") return true;
+  if (!contextData) return false;
+  if (nextKind === "VENDOR") {
+    return contextData.vendors.some((vendor) => vendor.vendor_id === selectedPartnerId);
+  }
+  return (contextData.collaborators ?? []).some((ctv) => ctv.collaborator_id === selectedPartnerId);
+}
+
+/** Builds `/finance/reports` URL search string for reload persistence. */
+export function buildMonthlyReportPageUrlSearch(input: {
+  periodMode: "month" | "period" | "custom" | "all";
+  month?: string;
+  period_id?: string;
+  from_date?: string;
+  to_date?: string;
+  project_id?: string;
+  accountant_ref?: string;
+  partner_id?: string;
+  partner_kind?: VendorFinancePartnerKindFilter;
+  tax_type?: VendorFinanceTaxTypeFilter;
+  contract_type?: VendorFinanceContractTypeFilter;
+  group_by?: VendorFinanceGroupBy;
+}): string {
+  const sp = new URLSearchParams();
+  if (input.periodMode === "period" && input.period_id && isUuidString(input.period_id)) {
+    sp.set("period_id", input.period_id.toLowerCase());
+  } else if (
+    input.periodMode === "custom" &&
+    input.from_date &&
+    input.to_date &&
+    /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(input.from_date) &&
+    /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(input.to_date)
+  ) {
+    sp.set("from_date", input.from_date);
+    sp.set("to_date", input.to_date);
+  } else if (input.periodMode === "month" && input.month) {
+    const check = validateUiCalendarMonth(input.month);
+    if (check.ok) sp.set("month", check.month);
+  }
+  if (input.project_id && isCanonicalUiProjectId(input.project_id)) {
+    sp.set("projectId", input.project_id);
+  }
+  if (input.accountant_ref && isUuidString(input.accountant_ref)) {
+    sp.set("accountantRef", input.accountant_ref.toLowerCase());
+  }
+  if (input.partner_id && isCanonicalUiVendorId(input.partner_id)) {
+    sp.set("partnerId", input.partner_id);
+  }
+  if (input.partner_kind && input.partner_kind !== "ALL") {
+    sp.set("partnerKind", input.partner_kind);
+  }
+  if (input.tax_type && input.tax_type !== "all") {
+    sp.set("taxType", input.tax_type);
+  }
+  if (input.contract_type && input.contract_type !== "all") {
+    sp.set("contractType", input.contract_type);
+  }
+  if (input.group_by && input.group_by !== "project") {
+    sp.set("groupBy", input.group_by);
+  }
+  return sp.toString();
 }

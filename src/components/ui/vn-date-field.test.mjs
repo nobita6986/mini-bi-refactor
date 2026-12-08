@@ -88,10 +88,20 @@ function loadVnDateFieldWithHarness() {
   };
 
   const jsx = (type, props) => ({ type, props: props ?? {} });
+  const lucideStub = new Proxy(
+    {},
+    {
+      get(_, prop) {
+        if (prop === "__esModule") return true;
+        return (props) => jsx(`lucide:${String(prop)}`, props);
+      },
+    },
+  );
 
   Module._load = function patchedLoad(request, parent, isMain) {
     if (request === "react") return reactStub;
     if (request === "react/jsx-runtime") return { jsx, jsxs: jsx, Fragment: "Fragment" };
+    if (request === "lucide-react") return lucideStub;
     if (request.startsWith("@/")) {
       return originalLoad.call(this, path.join(ROOT, "src", request.slice(2)), parent, isMain);
     }
@@ -117,15 +127,23 @@ function loadVnDateFieldWithHarness() {
     "./src/components/ui/vn-date-field.tsx",
   );
 
+  function collectNodes(node, out = []) {
+    if (!node || typeof node !== "object") return out;
+    out.push(node);
+    const ch = node.props?.children;
+    if (Array.isArray(ch)) {
+      for (const item of ch) collectNodes(item, out);
+    } else if (ch && typeof ch === "object") {
+      collectNodes(ch, out);
+    }
+    return out;
+  }
+
   function extractElements(tree) {
-    const children = Array.isArray(tree.props?.children)
-      ? tree.props.children.filter(Boolean)
-      : tree.props?.children
-        ? [tree.props.children]
-        : [];
-    const input = children.find((c) => c?.type === "input") ?? null;
-    const errorEl = children.find((c) => c?.type === "p") ?? null;
-    return { wrapper: tree, input, errorEl };
+    const allNodes = collectNodes(tree);
+    const input = allNodes.find((c) => c?.type === "input") ?? null;
+    const errorEl = allNodes.find((c) => c?.type === "p") ?? null;
+    return { wrapper: tree, input, errorEl, allNodes };
   }
 
   return {
@@ -465,4 +483,152 @@ test("VnDateField enforces min/max bounds, required clearing, and Escape restore
   assert.equal(view.errorEl, null);
   assert.deepEqual(committed, [""]);
   assert.equal(harness.dispatchCaptureSubmit().defaultPrevented, false);
+});
+
+test("VnDateField optional calendar button opens Vietnamese popover, supports same-day min/max, and resetSeq clears invalid draft", () => {
+  harness.resetSlots();
+  let currentIso = "";
+  const committed = [];
+  let props = {
+    id: "worker-from",
+    "data-testid": "worker-filter-date-from",
+    value: currentIso,
+    className: "min-h-11 sm:min-h-10 w-full rounded-lg border px-3",
+    showCalendarButton: true,
+    resetSeq: 0,
+    max: "2026-10-15",
+    onChange: (iso) => {
+      committed.push(iso);
+      currentIso = iso;
+      props = { ...props, value: iso };
+    },
+  };
+
+  let view = harness.render(props);
+  assert.match(view.input.props.className, /\bpr-11 sm:pr-10\b/);
+  const calBtn = view.allNodes.find(
+    (n) => n.props?.["data-testid"] === "worker-filter-date-from-calendar-btn",
+  );
+  assert.ok(calBtn);
+  assert.equal(calBtn.props.type, "button");
+  assert.equal(calBtn.props["aria-label"], "Chọn ngày từ lịch");
+  assert.equal(calBtn.props["aria-expanded"], false);
+
+  // Open calendar -> defaults to max's month (October 2026) when today > max
+  calBtn.props.onClick();
+  view = harness.render(props);
+  const popover = view.allNodes.find(
+    (n) => n.props?.["data-testid"] === "worker-filter-date-from-calendar-popover",
+  );
+  assert.ok(popover);
+  assert.equal(popover.props.role, "dialog");
+  const titleEl = view.allNodes.find(
+    (n) => n.props?.["data-testid"] === "worker-filter-date-from-calendar-title",
+  );
+  assert.deepEqual(titleEl.props.children, ["Tháng ", 10, "/", 2026]);
+
+  // Same-day boundary max="2026-10-15" MUST allow selecting 2026-10-15 while disabling 2026-10-16
+  const sameDayBtn = view.allNodes.find(
+    (n) => n.props?.["data-testid"] === "worker-filter-date-from-day-2026-10-15",
+  );
+  const afterMaxBtn = view.allNodes.find(
+    (n) => n.props?.["data-testid"] === "worker-filter-date-from-day-2026-10-16",
+  );
+  assert.ok(sameDayBtn);
+  assert.equal(sameDayBtn.props.disabled, false);
+  assert.ok(afterMaxBtn);
+  assert.equal(afterMaxBtn.props.disabled, true);
+
+  // Prev/next month buttons shift month cleanly
+  const prevBtn = view.allNodes.find(
+    (n) => n.props?.["data-testid"] === "worker-filter-date-from-calendar-prev",
+  );
+  prevBtn.props.onClick();
+  view = harness.render(props);
+  assert.deepEqual(
+    view.allNodes.find((n) => n.props?.["data-testid"] === "worker-filter-date-from-calendar-title")
+      .props.children,
+    ["Tháng ", 9, "/", 2026],
+  );
+  const nextBtn = view.allNodes.find(
+    (n) => n.props?.["data-testid"] === "worker-filter-date-from-calendar-next",
+  );
+  nextBtn.props.onClick();
+  view = harness.render(props);
+
+  // Select 2026-10-15 from calendar -> displays 15/10/2026, commits 2026-10-15, closes popover
+  view.allNodes
+    .find((n) => n.props?.["data-testid"] === "worker-filter-date-from-day-2026-10-15")
+    .props.onClick();
+  view = harness.render(props);
+  assert.equal(view.input.props.value, "15/10/2026");
+  assert.deepEqual(committed, ["2026-10-15"]);
+  assert.equal(
+    view.allNodes.find(
+      (n) => n.props?.["data-testid"] === "worker-filter-date-from-calendar-popover",
+    ),
+    undefined,
+  );
+
+  // Reopen calendar and use "Xóa ngày" -> clears to ""
+  view.allNodes
+    .find((n) => n.props?.["data-testid"] === "worker-filter-date-from-calendar-btn")
+    .props.onClick();
+  view = harness.render(props);
+  view.allNodes
+    .find((n) => n.props?.["data-testid"] === "worker-filter-date-from-calendar-clear")
+    .props.onClick();
+  view = harness.render(props);
+  assert.equal(view.input.props.value, "");
+  assert.deepEqual(committed, ["2026-10-15", ""]);
+
+  // Typing invalid 31/02/2026 keeps draft & error while value remains "", then resetSeq bump clears draft
+  view.input.props.onChange({ currentTarget: { value: "31/02/2026" } });
+  view = harness.render(props);
+  assert.equal(view.input.props.value, "31/02/2026");
+  assert.ok(view.errorEl);
+  assert.deepEqual(committed, ["2026-10-15", ""]);
+
+  // Escape while calendar open closes only calendar without losing draft
+  view.allNodes
+    .find((n) => n.props?.["data-testid"] === "worker-filter-date-from-calendar-btn")
+    .props.onClick();
+  view = harness.render(props);
+  assert.ok(
+    view.allNodes.find(
+      (n) => n.props?.["data-testid"] === "worker-filter-date-from-calendar-popover",
+    ),
+  );
+  view.input.props.onKeyDown({
+    key: "Escape",
+    preventDefault: () => {},
+    stopPropagation: () => {},
+  });
+  view = harness.render(props);
+  assert.equal(
+    view.allNodes.find(
+      (n) => n.props?.["data-testid"] === "worker-filter-date-from-calendar-popover",
+    ),
+    undefined,
+  );
+  assert.equal(view.input.props.value, "31/02/2026");
+
+  // External resetSeq bump (e.g. Xóa bộ lọc) wipes invalid draft even though value stayed ""
+  props = { ...props, resetSeq: 1 };
+  view = harness.render(props);
+  assert.equal(view.input.props.value, "");
+  assert.equal(view.errorEl, null);
+
+  // Same-day min="2026-10-15" (Đến ngày when Từ ngày = 2026-10-15) allows picking 2026-10-15
+  const cells = harness.buildVnCalendarMonthCells({
+    year: 2026,
+    month: 10,
+    selectedIso: null,
+    todayIso: "2026-12-08",
+    min: "2026-10-15",
+  });
+  const day14 = cells.find((c) => c.kind === "day" && c.iso === "2026-10-14");
+  const day15 = cells.find((c) => c.kind === "day" && c.iso === "2026-10-15");
+  assert.equal(day14.disabled, true);
+  assert.equal(day15.disabled, false);
 });

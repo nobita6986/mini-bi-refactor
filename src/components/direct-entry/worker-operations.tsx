@@ -280,6 +280,8 @@ export function WorkerOperations({
   initialEntryId,
   initialWorkerId,
   initialIntakeConfirmationStatus,
+  initialFirstWorkDateFrom,
+  initialFirstWorkDateTo,
 }: {
   /** Server-authorized list of genuinely usable tabs; client never assumes `managed` or `uploader`. */
   allowedTabs?: readonly WorkerOperationsTab[];
@@ -306,6 +308,8 @@ export function WorkerOperations({
   initialEntryId?: string;
   initialWorkerId?: string;
   initialIntakeConfirmationStatus?: WorkerDirectoryIntakeConfirmationStatus;
+  initialFirstWorkDateFrom?: string;
+  initialFirstWorkDateTo?: string;
 }) {
   const [revokedTabs, setRevokedTabs] = useState<readonly WorkerOperationsTab[]>([]);
   const propAllowedTabs = useMemo(
@@ -361,6 +365,8 @@ export function WorkerOperations({
     ...(initialProjectId ? { projectId: initialProjectId } : {}),
     ...(initialEntryId ? { entryId: initialEntryId } : {}),
     ...(initialWorkerId ? { workerId: initialWorkerId } : {}),
+    ...(initialFirstWorkDateFrom ? { firstWorkDateFrom: initialFirstWorkDateFrom } : {}),
+    ...(initialFirstWorkDateTo ? { firstWorkDateTo: initialFirstWorkDateTo } : {}),
   }));
   const [intakeConfirmationStatus, setIntakeConfirmationStatus] = useState<
     "" | WorkerDirectoryIntakeConfirmationStatus
@@ -394,6 +400,8 @@ export function WorkerOperations({
     initialEntryId ?? "",
     initialWorkerId ?? "",
     initialIntakeConfirmationStatus ?? "",
+    initialFirstWorkDateFrom ?? "",
+    initialFirstWorkDateTo ?? "",
   ].join("|");
   const appliedPropDeepLinkRef = useRef(propDeepLinkSignature);
   const urlHydratedRef = useRef(false);
@@ -440,6 +448,8 @@ export function WorkerOperations({
         ...(initialProjectId ? { projectId: initialProjectId } : {}),
         ...(initialEntryId ? { entryId: initialEntryId } : {}),
         ...(initialWorkerId ? { workerId: initialWorkerId } : {}),
+        ...(initialFirstWorkDateFrom ? { firstWorkDateFrom: initialFirstWorkDateFrom } : {}),
+        ...(initialFirstWorkDateTo ? { firstWorkDateTo: initialFirstWorkDateTo } : {}),
       };
       const nextIntake = initialIntakeConfirmationStatus ?? "";
       if (typeof window !== "undefined") {
@@ -450,6 +460,8 @@ export function WorkerOperations({
           entryId: nextFilters.entryId ?? "",
           workerId: nextFilters.workerId ?? "",
           intakeConfirmationStatus: nextIntake,
+          firstWorkDateFrom: nextFilters.firstWorkDateFrom ?? "",
+          firstWorkDateTo: nextFilters.firstWorkDateTo ?? "",
         });
         lastSyncedUrlRef.current =
           window.location.pathname + (nextSearch ? "?" + nextSearch : "");
@@ -475,6 +487,8 @@ export function WorkerOperations({
     initialEntryId,
     initialWorkerId,
     initialIntakeConfirmationStatus,
+    initialFirstWorkDateFrom,
+    initialFirstWorkDateTo,
     effectiveCanManageReviewHolds,
     tab,
     tabs,
@@ -490,6 +504,8 @@ export function WorkerOperations({
   >(null);
   const [busyRequestId, setBusyRequestId] = useState<string | null>(null);
   const [exportOpen, setExportOpen] = useState(false);
+  const [dateFilterResetSeq, setDateFilterResetSeq] = useState(0);
+  const [dateFilterValidity, setDateFilterValidity] = useState({ from: true, to: true });
   const [quickOffboardingMode, setQuickOffboardingMode] = useState(false);
   const [quickOffboardingIds, setQuickOffboardingIds] = useState<Set<string>>(() => new Set());
   const [quickOffboardingOpen, setQuickOffboardingOpen] = useState(false);
@@ -806,6 +822,8 @@ export function WorkerOperations({
               projectId: parsed.projectId ?? "",
               entryId: parsed.entryId ?? "",
               workerId: parsed.workerId ?? "",
+              firstWorkDateFrom: parsed.firstWorkDateFrom ?? "",
+              firstWorkDateTo: parsed.firstWorkDateTo ?? "",
             }
           : snapshot.filters;
       setFilters((current) =>
@@ -815,6 +833,8 @@ export function WorkerOperations({
               projectId: parsed.projectId ?? "",
               entryId: parsed.entryId ?? "",
               workerId: parsed.workerId ?? "",
+              firstWorkDateFrom: parsed.firstWorkDateFrom ?? "",
+              firstWorkDateTo: parsed.firstWorkDateTo ?? "",
             }
           : current,
       );
@@ -829,6 +849,8 @@ export function WorkerOperations({
         entryId: nextFilters.entryId ?? "",
         workerId: nextFilters.workerId ?? "",
         intakeConfirmationStatus: nextIntakeConfirmationStatus,
+        firstWorkDateFrom: nextFilters.firstWorkDateFrom ?? "",
+        firstWorkDateTo: nextFilters.firstWorkDateTo ?? "",
       });
       lastSyncedUrlRef.current =
         window.location.pathname + (normalizedSearch ? "?" + normalizedSearch : "");
@@ -858,6 +880,8 @@ export function WorkerOperations({
       entryId: filters.entryId ?? "",
       workerId: filters.workerId ?? "",
       intakeConfirmationStatus,
+      firstWorkDateFrom: filters.firstWorkDateFrom ?? "",
+      firstWorkDateTo: filters.firstWorkDateTo ?? "",
     });
     const nextRelativeUrl = window.location.pathname + (nextSearch ? "?" + nextSearch : "");
     if (lastSyncedUrlRef.current === nextRelativeUrl) return;
@@ -872,6 +896,8 @@ export function WorkerOperations({
     filters.projectId,
     filters.entryId,
     filters.workerId,
+    filters.firstWorkDateFrom,
+    filters.firstWorkDateTo,
     intakeConfirmationStatus,
   ]);
 
@@ -1030,6 +1056,8 @@ export function WorkerOperations({
     setCccdSearch({ status: "idle" });
     setFilters({ ...EMPTY_WORKER_DIRECTORY_FILTERS });
     setIntakeConfirmationStatus("");
+    setDateFilterResetSeq((seq) => seq + 1);
+    setDateFilterValidity({ from: true, to: true });
     if (next === "uploader") setSubmissionPage(resetTabPage());
     else setWorkerPages((pages) => ({ ...pages, [next as WorkerScopeTab]: resetTabPage() }));
     setTab(next);
@@ -1082,6 +1110,8 @@ export function WorkerOperations({
     setCccdSearch({ status: "idle" });
     setFilters({ ...EMPTY_WORKER_DIRECTORY_FILTERS });
     setIntakeConfirmationStatus("");
+    setDateFilterResetSeq((seq) => seq + 1);
+    setDateFilterValidity({ from: true, to: true });
     setWorkerPages((pages) => ({ ...pages, [scope]: resetTabPage() }));
   }
 
@@ -1663,7 +1693,12 @@ export function WorkerOperations({
                       type="button"
                       data-testid="worker-clear-filters"
                       className={buttonClass + " whitespace-nowrap shrink-0"}
-                      disabled={!hasActiveWorkerDirectoryFilters(filters) && intakeConfirmationStatus === ""}
+                      disabled={
+                        !hasActiveWorkerDirectoryFilters(filters) &&
+                        intakeConfirmationStatus === "" &&
+                        dateFilterValidity.from &&
+                        dateFilterValidity.to
+                      }
                       onClick={clearFilters}
                     >
                       Xóa bộ lọc
@@ -1751,9 +1786,15 @@ export function WorkerOperations({
                   <VnDateField
                     id={firstWorkDateFromId}
                     data-testid="worker-filter-date-from"
+                    showCalendarButton
+                    calendarButtonAriaLabel="Chọn Từ ngày từ lịch"
+                    resetSeq={dateFilterResetSeq}
                     max={(filters.firstWorkDateTo ?? "") || undefined}
                     className={inputClass}
                     value={filters.firstWorkDateFrom ?? ""}
+                    onValidityChange={(valid) =>
+                      setDateFilterValidity((prev) => (prev.from === valid ? prev : { ...prev, from: valid }))
+                    }
                     onChange={(iso) => changeFilter("firstWorkDateFrom", iso)}
                   />
                 </div>
@@ -1762,9 +1803,15 @@ export function WorkerOperations({
                   <VnDateField
                     id={firstWorkDateToId}
                     data-testid="worker-filter-date-to"
+                    showCalendarButton
+                    calendarButtonAriaLabel="Chọn Đến ngày từ lịch"
+                    resetSeq={dateFilterResetSeq}
                     min={(filters.firstWorkDateFrom ?? "") || undefined}
                     className={inputClass}
                     value={filters.firstWorkDateTo ?? ""}
+                    onValidityChange={(valid) =>
+                      setDateFilterValidity((prev) => (prev.to === valid ? prev : { ...prev, to: valid }))
+                    }
                     onChange={(iso) => changeFilter("firstWorkDateTo", iso)}
                   />
                 </div>
@@ -4221,12 +4268,35 @@ function sanitizeClientProjectId(raw: string | null): string | null {
   return UUID_RE.test(trimmed) ? trimmed.toLowerCase() : trimmed;
 }
 
+const ISO_DATE_PARAM_RE = /^([0-9]{4})-([0-9]{2})-([0-9]{2})$/;
+
+function sanitizeClientIsoDate(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  const match = ISO_DATE_PARAM_RE.exec(trimmed);
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const d = new Date(Date.UTC(year, month - 1, day));
+  if (
+    d.getUTCFullYear() !== year ||
+    d.getUTCMonth() + 1 !== month ||
+    d.getUTCDate() !== day
+  ) {
+    return null;
+  }
+  return trimmed;
+}
+
 export function readWorkerDirectoryQueryFromSearch(search: string): {
   scope?: WorkerScopeTab;
   projectId?: string;
   entryId?: string;
   workerId?: string;
   intakeConfirmationStatus?: "" | WorkerDirectoryIntakeConfirmationStatus;
+  firstWorkDateFrom?: string;
+  firstWorkDateTo?: string;
   tab?: string;
   hasDirectoryParams: boolean;
 } {
@@ -4246,15 +4316,23 @@ export function readWorkerDirectoryQueryFromSearch(search: string): {
       : params.has("intake_confirmation_status")
         ? ""
         : undefined;
+  const firstWorkDateFrom = sanitizeClientIsoDate(params.get("first_work_date_from")) ?? undefined;
+  const firstWorkDateTo = sanitizeClientIsoDate(params.get("first_work_date_to")) ?? undefined;
   const tab = params.get("tab")?.trim() || undefined;
   const hasDirectoryParams =
-    params.has("project_id") || params.has("entry_id") || params.has("worker_id");
+    params.has("project_id") ||
+    params.has("entry_id") ||
+    params.has("worker_id") ||
+    params.has("first_work_date_from") ||
+    params.has("first_work_date_to");
   return {
     scope,
     projectId,
     entryId,
     workerId,
     intakeConfirmationStatus,
+    firstWorkDateFrom,
+    firstWorkDateTo,
     tab,
     hasDirectoryParams,
   };
@@ -4267,6 +4345,8 @@ export function buildWorkerDirectoryUrlSearch(input: {
   entryId: string;
   workerId: string;
   intakeConfirmationStatus: "" | WorkerDirectoryIntakeConfirmationStatus;
+  firstWorkDateFrom?: string;
+  firstWorkDateTo?: string;
   keepReviewHoldsTab?: boolean;
 }): string {
   const params = new URLSearchParams();
@@ -4285,6 +4365,12 @@ export function buildWorkerDirectoryUrlSearch(input: {
     input.intakeConfirmationStatus === "CONFIRMED"
   ) {
     params.set("intake_confirmation_status", input.intakeConfirmationStatus);
+  }
+  const safeDateFrom = sanitizeClientIsoDate(input.firstWorkDateFrom);
+  const safeDateTo = sanitizeClientIsoDate(input.firstWorkDateTo);
+  if (!safeDateFrom || !safeDateTo || safeDateFrom <= safeDateTo) {
+    if (safeDateFrom) params.set("first_work_date_from", safeDateFrom);
+    if (safeDateTo) params.set("first_work_date_to", safeDateTo);
   }
   if (input.pageTab === "profiles" || input.pageTab === "review-holds") {
     params.set("tab", input.pageTab);

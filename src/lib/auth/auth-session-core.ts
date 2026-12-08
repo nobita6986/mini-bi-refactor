@@ -6,6 +6,11 @@ import {
   type DirectEntryActor,
   type SessionIdentity,
 } from "./direct-entry-v2.ts";
+import {
+  createMaintenanceApiResponse,
+  evaluateAuthActorMaintenance,
+} from "../maintenance/maintenance-guard.ts";
+import type { OrgMaintenanceState } from "../maintenance/contract.ts";
 import { readVerifiedSupabaseSessionId } from "./direct-entry-session-core.ts";
 import { isSameOriginAuthRequest } from "./same-origin-auth-request.ts";
 import { z } from "zod";
@@ -60,6 +65,7 @@ export type AuthDependencies = {
   workerPortalEnabled?: boolean;
   partnerPortalEnabled?: boolean;
   workerOnly?: boolean;
+  getMaintenanceState?: () => Promise<OrgMaintenanceState>;
 };
 
 function json(body: unknown, status: number): Response {
@@ -262,6 +268,19 @@ export async function createAuthLoginResponse(
     return failure("AUTH_LOGIN_MODE_MISMATCH", 403);
   }
 
+  const maintenance = dependencies.getMaintenanceState
+    ? await dependencies.getMaintenanceState().catch(() => null)
+    : null;
+  if (maintenance?.portalEnabled) {
+    if (
+      dependencies.hostScope === "public-jobs" ||
+      credentials.loginMode === "partner" ||
+      credentials.loginMode === "worker"
+    ) {
+      return createMaintenanceApiResponse("portal", maintenance.portalMessage);
+    }
+  }
+
   try {
     let loginEmail: string;
     if (credentials.kind === "worker") {
@@ -342,6 +361,18 @@ export async function createAuthLoginResponse(
       if (signedOut.error) return failure("AUTH_UNAVAILABLE", 503);
       return failure("AUTH_LOGIN_MODE_MISMATCH", 403);
     }
+    if (maintenance) {
+      const maintenanceResponse = evaluateAuthActorMaintenance({
+        actor: actor.actor,
+        hostScope: dependencies.hostScope ?? "bi",
+        maintenance,
+      });
+      if (maintenanceResponse) {
+        const signedOut = await client.auth.signOut({ scope: "local" });
+        if (signedOut.error) return failure("AUTH_UNAVAILABLE", 503);
+        return maintenanceResponse;
+      }
+    }
     return json({ ok: true, actor: actorProjection(actor.actor) }, 200);
   } catch {
     return failure("AUTH_UNAVAILABLE", 503);
@@ -368,9 +399,19 @@ export async function createAuthSessionResponse(
   resolveSession: () => Promise<{
     actor: ActorResolution;
   }>,
-  options?: { hostScope?: AuthHostScope },
+  options?: {
+    hostScope?: AuthHostScope;
+    getMaintenanceState?: () => Promise<OrgMaintenanceState>;
+  },
 ): Promise<Response> {
   try {
+    const maintenance = options?.getMaintenanceState
+      ? await options.getMaintenanceState().catch(() => null)
+      : null;
+    if (options?.hostScope === "public-jobs" && maintenance?.portalEnabled) {
+      return createMaintenanceApiResponse("portal", maintenance.portalMessage);
+    }
+
     const result = await resolveSession();
     if (!result.actor.ok) {
       if (result.actor.reason === "UNAUTHENTICATED") {
@@ -389,6 +430,16 @@ export async function createAuthSessionResponse(
       (options?.hostScope === "bi" && isWorkerActor)
     ) {
       return failure("ACCOUNT_NOT_AVAILABLE", 403);
+    }
+    if (maintenance) {
+      const maintenanceResponse = evaluateAuthActorMaintenance({
+        actor: resolved,
+        hostScope: options?.hostScope ?? "bi",
+        maintenance,
+      });
+      if (maintenanceResponse) {
+        return maintenanceResponse;
+      }
     }
     return json({ ok: true, actor: actorProjection(resolved) }, 200);
   } catch {

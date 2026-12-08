@@ -96,6 +96,8 @@ export default async function WorkerOperationsPage({
         deepLink.initialEntryId ?? "",
         deepLink.initialWorkerId ?? "",
         deepLink.initialIntakeConfirmationStatus ?? "",
+        deepLink.initialFirstWorkDateFrom ?? "",
+        deepLink.initialFirstWorkDateTo ?? "",
       ].join("|");
       return (
         <WorkerOperations
@@ -116,6 +118,8 @@ export default async function WorkerOperationsPage({
           initialEntryId={deepLink.initialEntryId}
           initialWorkerId={deepLink.initialWorkerId}
           initialIntakeConfirmationStatus={deepLink.initialIntakeConfirmationStatus}
+          initialFirstWorkDateFrom={deepLink.initialFirstWorkDateFrom}
+          initialFirstWorkDateTo={deepLink.initialFirstWorkDateTo}
         />
       );
     }

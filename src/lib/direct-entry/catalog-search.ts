@@ -13,22 +13,30 @@ export type CatalogSearchOption = {
   keywords?: string;
 };
 
+function foldVietnameseSearchText(value: string): string {
+  return value
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/đ/g, "d")
+    .replace(/Đ/g, "D")
+    .toLocaleLowerCase("vi");
+}
+
 /**
  * Loc theo noi dung dang hien thi (label), tu khoa bo sung (keywords) va
- * ma/dinh danh (id). Khong phan biet hoa/thuong, chuan hoa NFC + locale "vi"
- * giong helper typeahead hien co. Query rong tra ve toan bo option.
+ * ma/dinh danh (id). Khong phan biet hoa/thuong va co/khong dau tieng Viet
+ * (bao gom đ/Đ -> d). Query rong tra ve toan bo option.
  */
 export function filterCatalogSearchOptions<
   T extends { id: string; label: string; keywords?: string },
 >(options: readonly T[], query: string): T[] {
-  const normalized = query.trim().normalize("NFC").toLocaleLowerCase("vi");
+  const normalized = foldVietnameseSearchText(query.trim());
   if (normalized === "") return [...options];
   const separator = " ";
   return options.filter((option) =>
-    (option.label + separator + (option.keywords ?? "") + separator + option.id)
-      .normalize("NFC")
-      .toLocaleLowerCase("vi")
-      .includes(normalized));
+    foldVietnameseSearchText(
+      option.label + separator + (option.keywords ?? "") + separator + option.id,
+    ).includes(normalized));
 }
 
 /**
