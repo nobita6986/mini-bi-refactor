@@ -180,6 +180,9 @@ Module._load = function patchedLoad(request, parent, isMain) {
   if (request === "react") return reactShim;
   if (request === "react/jsx-runtime") return { jsx, jsxs: jsx, Fragment: "Fragment" };
   if (request === "server-only") return {};
+  if (request.endsWith(".css")) {
+    return new Proxy({}, { get: (_t, prop) => String(prop) });
+  }
   if (request === "next/link") return { __esModule: true, default: stubComponent("Link") };
   if (request === "lucide-react") return uiModuleProxy("lucide-react");
   if (request === "radix-ui/dialog") return dialogStub;
