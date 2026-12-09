@@ -3,7 +3,7 @@ import { isUuid } from "../http/direct-entry-api-guard.ts";
 
 export { CAPABILITIES, type Capability };
 
-export const PERMISSION_GROUP_MODULE_CODES = ["vendor_finance", "leave"] as const;
+export const PERMISSION_GROUP_MODULE_CODES = ["vendor_finance", "leave", "crm"] as const;
 export type PermissionGroupModuleCode = (typeof PERMISSION_GROUP_MODULE_CODES)[number];
 
 export const VENDOR_FINANCE_MODULE_ROLES = [
@@ -21,9 +21,18 @@ export const LEAVE_MODULE_ROLES = [
 ] as const;
 export type LeaveModuleRoleCode = (typeof LEAVE_MODULE_ROLES)[number];
 
+export const CRM_MODULE_ROLES = [
+  "CRM_AGENT",
+  "CRM_MANAGER",
+  "CRM_ADMIN",
+  "CRM_BOD_VIEWER",
+] as const;
+export type CrmModuleRoleCode = (typeof CRM_MODULE_ROLES)[number];
+
 export type PermissionGroupModuleRole =
   | { module_code: "vendor_finance"; role_code: VendorFinanceModuleRoleCode }
-  | { module_code: "leave"; role_code: LeaveModuleRoleCode };
+  | { module_code: "leave"; role_code: LeaveModuleRoleCode }
+  | { module_code: "crm"; role_code: CrmModuleRoleCode };
 
 export const DEPARTMENT_GROUP_ALLOWED_CAPABILITIES = [
   "entry_create",
@@ -147,9 +156,7 @@ export function toggleCoupledCapabilities(
   return [...next];
 }
 
-export type ModuleRoleBusinessDescriptor = {
-  module_code: PermissionGroupModuleCode;
-  role_code: VendorFinanceModuleRoleCode | LeaveModuleRoleCode;
+export type ModuleRoleBusinessDescriptor = PermissionGroupModuleRole & {
   category: string;
   label: string;
   description: string;
@@ -204,6 +211,34 @@ export const MODULE_ROLE_BUSINESS_DESCRIPTORS: readonly ModuleRoleBusinessDescri
     category: "Nghỉ phép (Toàn công ty)",
     label: "Duyệt đơn nghỉ phép cấp Ban Giám đốc",
     description: "Phê duyệt hoặc từ chối đơn nghỉ phép và giải trình ở cấp Ban Giám đốc.",
+  },
+  {
+    module_code: "crm",
+    role_code: "CRM_AGENT",
+    category: "Chăm sóc NLĐ — CRM",
+    label: "Chuyên viên chăm sóc NLĐ (CRM)",
+    description: "Tiếp nhận, gọi điện và cập nhật quá trình chăm sóc hồ sơ NLĐ được phân công.",
+  },
+  {
+    module_code: "crm",
+    role_code: "CRM_MANAGER",
+    category: "Chăm sóc NLĐ — CRM",
+    label: "Quản lý đội chăm sóc NLĐ (CRM)",
+    description: "Điều phối hàng chờ, phân bổ hồ sơ và theo dõi hiệu suất đội chăm sóc NLĐ.",
+  },
+  {
+    module_code: "crm",
+    role_code: "CRM_ADMIN",
+    category: "Chăm sóc NLĐ — CRM",
+    label: "Quản trị phân hệ chăm sóc NLĐ (CRM)",
+    description: "Cấu hình danh mục, quy tắc phân bổ và quản trị toàn bộ dữ liệu chăm sóc NLĐ.",
+  },
+  {
+    module_code: "crm",
+    role_code: "CRM_BOD_VIEWER",
+    category: "Chăm sóc NLĐ — CRM",
+    label: "Xem báo cáo chăm sóc NLĐ (Ban Giám đốc)",
+    description: "Xem tổng quan phễu tiếp nhận, hiệu suất và báo cáo chăm sóc NLĐ toàn công ty.",
   },
 ];
 
@@ -394,6 +429,7 @@ export type AccountGroupsResponse = {
 const CAPABILITY_SET = new Set<string>(CAPABILITIES);
 const VFIN_ROLE_SET = new Set<string>(VENDOR_FINANCE_MODULE_ROLES);
 const LEAVE_ROLE_SET = new Set<string>(LEAVE_MODULE_ROLES);
+const CRM_ROLE_SET = new Set<string>(CRM_MODULE_ROLES);
 const FORBIDDEN_CLIENT_KEYS = new Set([
   "actor_id",
   "actor_app_user_id",
@@ -465,6 +501,12 @@ function parseModuleRolesArray(value: unknown): { ok: true; value: PermissionGro
       if (!seen.has(k)) {
         seen.add(k);
         out.push({ module_code: "leave", role_code: role as LeaveModuleRoleCode });
+      }
+    } else if (mod === "crm" && typeof role === "string" && CRM_ROLE_SET.has(role)) {
+      const k = `${mod}:${role}`;
+      if (!seen.has(k)) {
+        seen.add(k);
+        out.push({ module_code: "crm", role_code: role as CrmModuleRoleCode });
       }
     } else {
       return { ok: false, code: "GROUP_MODULE_ROLES_INVALID" };

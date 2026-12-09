@@ -251,7 +251,30 @@ test("public job applications lifecycle, idempotency, privacy, 2-account isolati
     assert.equal(apply1.status, "ACCEPTED");
     assert.equal(apply1.idempotent_replay, false);
 
-    // 2. Idempotent replay returns exact same application_id and idempotent_replay: true
+    // Quick-apply marks read_at immediately (silencing publisher bell) and routes into CRM QUEUED pool
+    const { rows: [app1Row] } = await db.query(
+      "select read_at from public.recruitment_job_applications where application_id = $1::uuid",
+      [apply1.application_id],
+    );
+    assert.ok(app1Row?.read_at, "quick-apply must set read_at IS NOT NULL immediately");
+
+    const { rows: crm1Rows } = await db.query(
+      `select c.care_cycle_id::text, c.contact_id::text, c.queue_state, c.stage,
+              c.latest_source_channel, c.target_brief_id::text, c.target_project_id,
+              ls.application_id::text
+         from public.crm_lead_sources ls
+         join public.crm_care_cycles c on c.care_cycle_id = ls.care_cycle_id
+        where ls.application_id = $1::uuid`,
+      [apply1.application_id],
+    );
+    assert.equal(crm1Rows.length, 1, "quick-apply must create 1 CRM lead_source & care cycle");
+    assert.equal(crm1Rows[0].queue_state, "QUEUED");
+    assert.equal(crm1Rows[0].stage, "NEW");
+    assert.equal(crm1Rows[0].latest_source_channel, "WEB_PORTAL");
+    assert.equal(crm1Rows[0].target_brief_id, briefA1);
+    assert.equal(crm1Rows[0].target_project_id, "PROJ_A");
+
+    // 2. Idempotent replay returns exact same application_id and idempotent_replay: true (no duplicate CRM rows)
     const replay1 = await rpc(
       db,
       "select public.recruitment_post_public_portal_apply_v1($1, $2, $3, $4) as result",
@@ -260,6 +283,11 @@ test("public job applications lifecycle, idempotency, privacy, 2-account isolati
     assert.equal(replay1.application_id, apply1.application_id);
     assert.equal(replay1.submitted_at, apply1.submitted_at);
     assert.equal(replay1.idempotent_replay, true);
+    const { rows: [crm1CountAfterReplay] } = await db.query(
+      "select count(*)::int as n from public.crm_lead_sources where care_cycle_id = $1::uuid",
+      [crm1Rows[0].care_cycle_id],
+    );
+    assert.equal(crm1CountAfterReplay.n, 1, "idempotent replay must not duplicate CRM lead_source");
 
     // 3. Idempotency conflict when same key is reused with different payload
     const conflictErr = await rpcError(
@@ -285,6 +313,35 @@ test("public job applications lifecycle, idempotency, privacy, 2-account isolati
       [slugB1, "Trần Thị Bê", "0933444555", "qa_idem_key_000003"],
     );
     assert.equal(applyB.status, "ACCEPTED");
+
+    // 4b. Repeated apply by same phone (0912345678) to another brief (slugB1) merges into same QUEUED CRM care cycle
+    const apply1Repeat = await rpc(
+      db,
+      "select public.recruitment_post_public_portal_apply_v1($1, $2, $3, $4) as result",
+      [slugB1, "Nguyễn Văn An", "0912345678", "qa_idem_key_000009"],
+    );
+    assert.equal(apply1Repeat.status, "ACCEPTED");
+    assert.equal(apply1Repeat.idempotent_replay, false);
+
+    const { rows: [app1RepeatRow] } = await db.query(
+      "select read_at from public.recruitment_job_applications where application_id = $1::uuid",
+      [apply1Repeat.application_id],
+    );
+    assert.ok(app1RepeatRow?.read_at, "repeated quick-apply must also set read_at IS NOT NULL");
+
+    const { rows: mergedCycles } = await db.query(
+      `select c.care_cycle_id::text, c.queue_state, c.stage, c.target_project_id,
+              (select count(*)::int from public.crm_lead_sources ls where ls.care_cycle_id = c.care_cycle_id) as source_count
+         from public.crm_care_cycles c
+        where c.contact_id = $1::uuid`,
+      [crm1Rows[0].contact_id],
+    );
+    assert.equal(mergedCycles.length, 1, "repeated quick-apply must merge into the existing QUEUED care cycle");
+    assert.equal(mergedCycles[0].care_cycle_id, crm1Rows[0].care_cycle_id);
+    assert.equal(mergedCycles[0].queue_state, "QUEUED");
+    assert.equal(mergedCycles[0].stage, "NEW");
+    assert.equal(mergedCycles[0].target_project_id, "PROJ_B");
+    assert.equal(mergedCycles[0].source_count, 2, "merged QUEUED cycle must hold both web applications");
 
     // 5. Validation failures
     for (const badArgs of [
@@ -329,7 +386,7 @@ test("public job applications lifecycle, idempotency, privacy, 2-account isolati
     );
     assert.equal(unknownSlugErr?.code, "P0002");
 
-    // 7. Notifications isolation: PM A sees 2 unread (0 PII), PM B sees 1 unread (0 PII)
+    // 7. Publisher bell notifications are silenced under CRM routing ({ unread_count: 0, items: [] })
     const notifA = projectApplicationNotifications(
       await rpc(
         db,
@@ -337,17 +394,7 @@ test("public job applications lifecycle, idempotency, privacy, 2-account isolati
         [PM_A.auth, PM_A.app],
       ),
     );
-    assert.ok(notifA);
-    assert.equal(notifA.unread_count, 2);
-    assert.equal(notifA.items.length, 2);
-    assert.deepEqual(
-      notifA.items.map((i) => i.application_id).sort(),
-      [apply1.application_id, apply2.application_id].sort(),
-    );
-    for (const item of notifA.items) {
-      assert.equal("applicant_name" in item, false);
-      assert.equal("applicant_phone" in item, false);
-    }
+    assert.deepEqual(notifA, { unread_count: 0, items: [] });
 
     const notifB = projectApplicationNotifications(
       await rpc(
@@ -356,12 +403,9 @@ test("public job applications lifecycle, idempotency, privacy, 2-account isolati
         [PM_B.auth, PM_B.app],
       ),
     );
-    assert.ok(notifB);
-    assert.equal(notifB.unread_count, 1);
-    assert.equal(notifB.items.length, 1);
-    assert.equal(notifB.items[0].application_id, applyB.application_id);
+    assert.deepEqual(notifB, { unread_count: 0, items: [] });
 
-    // 8. List privacy: unread items hide applicant_name & applicant_phone
+    // 8. List reflects read_at IS NOT NULL immediately on submit (unread_count = 0) while preserving recipient isolation
     const listABefore = projectApplicationList(
       await rpc(
         db,
@@ -370,7 +414,7 @@ test("public job applications lifecycle, idempotency, privacy, 2-account isolati
       ),
     );
     assert.ok(listABefore);
-    assert.equal(listABefore.unread_count, 2);
+    assert.equal(listABefore.unread_count, 0);
     assert.equal(listABefore.items.length, 2);
     assert.equal(listABefore.post_options.length, 2);
     assert.ok(
@@ -379,9 +423,9 @@ test("public job applications lifecycle, idempotency, privacy, 2-account isolati
       ),
     );
     for (const item of listABefore.items) {
-      assert.equal(item.read_at, null);
-      assert.equal(item.applicant_name, null);
-      assert.equal(item.applicant_phone, null);
+      assert.ok(item.read_at, "quick-apply items must have read_at set immediately");
+      assert.ok(item.applicant_name);
+      assert.ok(item.applicant_phone);
     }
 
     // 9. Cross-account open denied (P0002)
@@ -392,7 +436,7 @@ test("public job applications lifecycle, idempotency, privacy, 2-account isolati
     );
     assert.equal(crossOpenErr?.code, "P0002");
 
-    // 10. PM A opens apply1 -> decrements unread_count (2->1) and reveals PII
+    // 10. PM A opens apply1 -> preserves original read_at and unread_count = 0
     const opened1 = projectApplicationOpen(
       await rpc(
         db,
@@ -401,13 +445,13 @@ test("public job applications lifecycle, idempotency, privacy, 2-account isolati
       ),
     );
     assert.ok(opened1);
-    assert.equal(opened1.unread_count, 1);
+    assert.equal(opened1.unread_count, 0);
     assert.equal(opened1.application.applicant_name, "Nguyễn Văn An");
     assert.equal(opened1.application.applicant_phone, "0912345678");
     assert.equal(opened1.application.post_status, "WITHDRAWN");
     assert.ok(opened1.application.read_at);
 
-    // Re-open keeps original read_at and unread_count = 1
+    // Re-open keeps original read_at and unread_count = 0
     const reopened1 = projectApplicationOpen(
       await rpc(
         db,
@@ -416,10 +460,10 @@ test("public job applications lifecycle, idempotency, privacy, 2-account isolati
       ),
     );
     assert.ok(reopened1);
-    assert.equal(reopened1.unread_count, 1);
+    assert.equal(reopened1.unread_count, 0);
     assert.equal(reopened1.application.read_at, opened1.application.read_at);
 
-    // 11. List after open: read item reveals PII, unread item still hides PII
+    // 11. List after open: both items are read with full PII
     const listAAfter = projectApplicationList(
       await rpc(
         db,
@@ -428,12 +472,12 @@ test("public job applications lifecycle, idempotency, privacy, 2-account isolati
       ),
     );
     assert.ok(listAAfter);
-    const readRow = listAAfter.items.find((it) => it.application_id === apply1.application_id);
-    const unreadRow = listAAfter.items.find((it) => it.application_id === apply2.application_id);
-    assert.equal(readRow?.applicant_name, "Nguyễn Văn An");
-    assert.equal(readRow?.applicant_phone, "0912345678");
-    assert.equal(unreadRow?.applicant_name, null);
-    assert.equal(unreadRow?.applicant_phone, null);
+    const readRow1 = listAAfter.items.find((it) => it.application_id === apply1.application_id);
+    const readRow2 = listAAfter.items.find((it) => it.application_id === apply2.application_id);
+    assert.equal(readRow1?.applicant_name, "Nguyễn Văn An");
+    assert.equal(readRow1?.applicant_phone, "0912345678");
+    assert.equal(readRow2?.applicant_name, "=1+1 Test");
+    assert.equal(readRow2?.applicant_phone, "0987654321");
 
     // 12. Filters: withdrawn post brief_id, read_status = UNREAD / READ, VN timezone date range
     const filteredByWithdrawnPost = projectApplicationList(
@@ -453,8 +497,16 @@ test("public job applications lifecycle, idempotency, privacy, 2-account isolati
         [PM_A.auth, PM_A.app],
       ),
     );
-    assert.equal(filteredUnread?.items.length, 1);
-    assert.equal(filteredUnread?.items[0].application_id, apply2.application_id);
+    assert.equal(filteredUnread?.items.length, 0);
+
+    const filteredRead = projectApplicationList(
+      await rpc(
+        db,
+        "select public.recruitment_job_application_list_v1($1::uuid, $2::uuid, null, null, null, 'READ', 1, 20) as result",
+        [PM_A.auth, PM_A.app],
+      ),
+    );
+    assert.equal(filteredRead?.items.length, 2);
 
     // Move apply2 submitted_at to 2026-11-20 18:00:00Z (= 2026-11-21 01:00:00 Asia/Ho_Chi_Minh)
     await db.query(

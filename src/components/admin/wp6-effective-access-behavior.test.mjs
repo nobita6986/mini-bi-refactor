@@ -673,8 +673,14 @@ test("PR #28 [PermissionGroupsManager]: renders BoD/Admin as locked default, lis
         system_key: "ACCOUNTING",
         is_active: true,
         version: 1,
+        membership_mode: "MANAGED_MEMBERSHIP",
+        default_policy_code: "VENDOR_FINANCE_VIEW_AND_RECORD",
         active_member_count: 1,
+        team_count: null,
+        active_team_count: null,
         active_head: null,
+        created_at: "2026-12-01T00:00:00Z",
+        updated_at: "2026-12-09T00:00:00Z",
       },
     ],
   });
@@ -1153,4 +1159,74 @@ test("PR28-T0-R4 API -> Component: migrated direct-grant groups render plain Vie
     (n) => (n.type === "button" || n.type?.name === "Button") && textOf(n).trim() === "Gỡ khỏi nhóm",
   );
   assert.equal(removeButtons.length, 4, "Every coexisting independent membership must remain independently removable");
+});
+
+test("CRM v1 [PermissionGroupsManager]: renders CRM module role category in Vietnamese and submits module_code=crm without leaking raw role tokens", async () => {
+  const h = mount(PermissionGroupsManager);
+  await h.flush();
+
+  respond(findLastRequest((r) => r.url.startsWith("/api/admin/access/groups?")), 200, {
+    ok: true,
+    as_of: "2026-12-09T00:00:00Z",
+    groups: SAMPLE_GROUPS,
+  });
+  respond(findLastRequest((r) => r.url.startsWith("/api/admin/departments?")), 200, {
+    ok: true,
+    authorization_date: "2026-12-09",
+    as_of: "2026-12-09T00:00:00Z",
+    departments: [
+      {
+        department_id: DEPT_ACC_ID,
+        code: "ACCOUNTING",
+        name: "Kế toán",
+        system_key: "ACCOUNTING",
+        is_active: true,
+        version: 1,
+        membership_mode: "MANAGED_MEMBERSHIP",
+        default_policy_code: "VENDOR_FINANCE_VIEW_AND_RECORD",
+        active_member_count: 1,
+        team_count: null,
+        active_team_count: null,
+        active_head: null,
+        created_at: "2026-12-01T00:00:00Z",
+        updated_at: "2026-12-09T00:00:00Z",
+      },
+    ],
+  });
+  respond(findLastRequest((r) => r.url.startsWith("/api/admin/catalog/teams?")), 200, {
+    ok: true,
+    teams: [],
+  });
+  await h.flush();
+
+  findButton(h, "+ Tạo nhóm quyền").props.onClick();
+  await h.flush();
+
+  const modalText = textOf(h.tree);
+  assert.ok(modalText.includes("Chăm sóc NLĐ — CRM"));
+  assert.ok(modalText.includes("Chuyên viên chăm sóc NLĐ (CRM)"));
+  assert.ok(modalText.includes("Quản lý đội chăm sóc NLĐ (CRM)"));
+  assert.ok(modalText.includes("Quản trị phân hệ chăm sóc NLĐ (CRM)"));
+  assert.ok(modalText.includes("Xem báo cáo chăm sóc NLĐ (Ban Giám đốc)"));
+  assert.equal(modalText.includes("CRM_AGENT"), false);
+  assert.equal(modalText.includes("CRM_MANAGER"), false);
+  assert.equal(modalText.includes("CRM_ADMIN"), false);
+  assert.equal(modalText.includes("CRM_BOD_VIEWER"), false);
+
+  const nameInput = findNode(h, (n) => n.type === "input" && n.props?.placeholder?.includes("Kế toán"));
+  nameInput.props.onChange({ target: { value: "Đội Chăm sóc NLĐ" } });
+  await h.flush();
+
+  const crmAgentCheckbox = findNode(h, (n) => n.type === "input" && n.props?.id === "mod-crm:CRM_AGENT");
+  crmAgentCheckbox.props.onChange();
+  await h.flush();
+
+  findNode(h, (n) => n.type === "form").props.onSubmit({ preventDefault() {} });
+  await h.flush();
+
+  const postReq = findLastRequest((r) => r.method === "POST" && r.url === "/api/admin/access/groups");
+  assert.ok(postReq, "POST /api/admin/access/groups must be sent");
+  const parsedBody = parseCreateGroupBody(JSON.parse(postReq.options.body));
+  assert.equal(parsedBody.ok, true, "Submitted payload with CRM module role must pass server parser");
+  assert.deepEqual(parsedBody.value.module_roles, [{ module_code: "crm", role_code: "CRM_AGENT" }]);
 });
