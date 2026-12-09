@@ -37,7 +37,6 @@ import {
   type PermissionGroupSummary,
 } from "@/lib/admin/permission-group-ui-model";
 import {
-  EMPLOYEE_CODE_MAX_LENGTH,
   FULL_NAME_MAX_LENGTH,
   REASON_MAX_LENGTH,
   buildCreatePersonRequest,
@@ -370,7 +369,7 @@ export function AccountProvisionAndLinkStepper({
       setCheckpoint(cp);
       setWantLogin(cp.flow_kind !== "CREATE_EMPLOYEE_ONLY");
       setEmployeeCode(
-        cp.step1_person.payload_snapshot?.employee_code ?? cp.step1_person.existing_employee_code ?? "",
+        cp.step1_person.existing_employee_code ?? cp.step1_person.payload_snapshot?.employee_code ?? "",
       );
       setFullName(
         cp.step1_person.payload_snapshot?.full_name ?? cp.step1_person.existing_full_name ?? "",
@@ -463,6 +462,7 @@ export function AccountProvisionAndLinkStepper({
           setResumeServerError("Phản hồi xác minh hồ sơ nhân viên chưa đầy đủ.");
           return;
         }
+        setEmployeeCode(projected.person.employee_code);
         // P2 #12: Fail fast BEFORE Step 2 if person became INACTIVE or was already linked to another account on server (avoid orphan Auth account).
         if (
           cp.flow_kind !== "CREATE_EMPLOYEE_ONLY" &&
@@ -2188,6 +2188,7 @@ export function AccountProvisionAndLinkStepper({
             storage: resolveStorage(),
           });
           setCheckpoint(null);
+          setEmployeeCode("");
           onCheckpointChangedRef.current?.();
           setFeedback({
             tone: outcome.kind === "conflict" ? "warning" : "error",
@@ -2198,6 +2199,7 @@ export function AccountProvisionAndLinkStepper({
         }
 
         const createdPerson = (outcome.data as MutatePersonRpcProjection).person;
+        setEmployeeCode(createdPerson.employee_code);
         const afterStep1Cp = persistCpOrReport({
           ...baseCp,
           updated_at: nowIso(),
@@ -2308,7 +2310,7 @@ export function AccountProvisionAndLinkStepper({
         // Validate Step 1 + optional Step 2 BEFORE persisting checkpoint
         const personKey = newOrgIdempotencyKey();
         const step1Check = buildCreatePersonRequest({
-          employeeCode,
+          employeeCode: null,
           fullName,
           joinedOn: joinedOn.trim() || null,
           initialDepartmentRef: selectedDepartment?.department_id ?? null,
@@ -3042,6 +3044,8 @@ export function AccountProvisionAndLinkStepper({
       !resumeServerError);
 
   const committedPersonId = checkpoint?.step1_person.committed_person_id ?? null;
+  const committedEmployeeCode =
+    checkpoint?.step1_person.existing_employee_code ?? (employeeCode || null);
   const committedAccountRef = checkpoint?.step2_account.committed_account_ref ?? null;
 
   // Only allow "Đóng & Mở hồ sơ" (which clears checkpoint AND navigates to profile)
@@ -3292,8 +3296,14 @@ export function AccountProvisionAndLinkStepper({
         {committedPersonId ? (
           <Alert tone="info" role="status" title="Hồ sơ nhân viên đã lưu trên máy chủ">
             <p>
-              Người dùng <strong>{fullName || employeeCode}</strong> ({employeeCode}) đã được lưu
-              trên máy chủ và sẽ không bị tạo lại.{" "}
+              Người dùng <strong>{fullName || committedEmployeeCode}</strong>
+              {committedEmployeeCode ? (
+                <>
+                  {" "}
+                  (<span className="font-mono">{committedEmployeeCode}</span>)
+                </>
+              ) : null}{" "}
+              đã được lưu trên máy chủ và sẽ không bị tạo lại.{" "}
               <Link
                 href={`/admin/organization/persons/${encodeURIComponent(committedPersonId)}`}
                 className="font-medium text-primary underline"
@@ -3312,18 +3322,18 @@ export function AccountProvisionAndLinkStepper({
             </legend>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div className="flex flex-col gap-1 text-sm font-medium text-foreground">
-                <label htmlFor="create-person-employee-code">Mã nhân viên (bắt buộc)</label>
-                <input
+                <label htmlFor="create-person-employee-code">Mã nhân viên</label>
+                <output
                   id="create-person-employee-code"
-                  type="text"
-                  required
-                  value={employeeCode}
-                  maxLength={EMPLOYEE_CODE_MAX_LENGTH}
-                  disabled={step1Locked}
-                  placeholder="Nhập mã nhân sự nội bộ (2–64 ký tự)"
-                  onChange={(e) => setEmployeeCode(e.target.value)}
-                  className="min-h-11 sm:min-h-10 rounded-xl border border-border bg-surface px-3 text-base sm:text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:opacity-60"
-                />
+                  data-testid="create-person-employee-code-auto"
+                  className="flex min-h-11 sm:min-h-10 items-center rounded-xl border border-dashed border-border bg-surface-muted/50 px-3 text-base sm:text-sm text-muted"
+                >
+                  {committedEmployeeCode ? (
+                    <span className="font-mono font-semibold text-foreground">{committedEmployeeCode}</span>
+                  ) : (
+                    <span>Tự động cấp theo chuẩn HRP0001… khi lưu</span>
+                  )}
+                </output>
               </div>
               <div className="flex flex-col gap-1 text-sm font-medium text-foreground">
                 <label htmlFor="create-person-full-name">Họ và tên (bắt buộc)</label>

@@ -86,6 +86,7 @@ test("R2.1 Zero-Orphan Test Manifest: every *.test.mjs file in src/ and scripts/
     "scripts/hrp-staff-profile-phase1-db.test.mjs",
     "scripts/hrp-staff-profile-phase2-db.test.mjs",
     "scripts/hrp-staff-profile-phase4-rehearsal.test.mjs",
+    "scripts/hrp-auto-employee-code-and-backfill-db.test.mjs",
     "scripts/hrp-tech-fixes-db.test.mjs",
   ]);
 

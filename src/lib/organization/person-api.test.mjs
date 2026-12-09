@@ -12,6 +12,7 @@ import {
   unlinkAccountPersonAdmin,
   updatePersonAdmin,
 } from "./person-api.ts";
+import { createServiceOrganizationRepository } from "./person-repository.ts";
 
 const HOST = "bi.local";
 const ORIGIN = `https://${HOST}`;
@@ -664,4 +665,79 @@ test("organization API handlers return canonical status codes (200/201/replayed 
   assert.equal(repoFail.status, 503);
   const failBody = await repoFail.json();
   assert.deepEqual(failBody, { ok: false, code: "ORG_UNAVAILABLE" });
+});
+
+test("createPersonAdmin + repository normalize omitted/null/blank employee_code to null and return server-allocated HRPxxxx while rejecting invalid explicit codes", async () => {
+  for (const rawPayload of [
+    { full_name: "Nguyễn Tự Động", reason: "Tạo mới tự cấp mã", idempotency_key: IDEMP_KEY },
+    { employee_code: null, full_name: "Nguyễn Tự Động", reason: "Tạo mới tự cấp mã", idempotency_key: IDEMP_KEY },
+    { employee_code: "", full_name: "Nguyễn Tự Động", reason: "Tạo mới tự cấp mã", idempotency_key: IDEMP_KEY },
+  ]) {
+    const rpcCalls = [];
+    const repo = createServiceOrganizationRepository(async (fn, args) => {
+      rpcCalls.push({ fn, args });
+      return {
+        data: {
+          replayed: false,
+          person: {
+            ...samplePersonDetail(),
+            employee_code: "HRP0001",
+            full_name: "Nguyễn Tự Động",
+          },
+        },
+        error: null,
+      };
+    });
+    const res = await createPersonAdmin(
+      new Request(`${ORIGIN}/api/admin/organization/persons`, {
+        method: "POST",
+        headers: {
+          ...SAME_ORIGIN_POST_HEADERS,
+          "content-type": "application/json",
+          "idempotency-key": IDEMP_KEY,
+        },
+        body: JSON.stringify(rawPayload),
+      }),
+      "true",
+      {
+        resolveSession: async () => makeFullAdminSession(),
+        repository: repo,
+      },
+    );
+    assert.equal(res.status, 201);
+    const json = await res.json();
+    assert.equal(json.ok, true);
+    assert.equal(json.replayed, false);
+    assert.equal(json.person.employee_code, "HRP0001");
+    assert.equal(rpcCalls.length, 1);
+    assert.equal(rpcCalls[0].fn, "org_department_create_person_admin");
+    assert.equal(rpcCalls[0].args.p_employee_code, null);
+  }
+
+  // Invalid explicit employee_code still fails with 400 ORG_VALIDATION_ERROR before hitting repository
+  for (const badCode of ["hrp-2026-000001", "AB\u0007", "A"]) {
+    const badRes = await createPersonAdmin(
+      new Request(`${ORIGIN}/api/admin/organization/persons`, {
+        method: "POST",
+        headers: {
+          ...SAME_ORIGIN_POST_HEADERS,
+          "content-type": "application/json",
+          "idempotency-key": IDEMP_KEY,
+        },
+        body: JSON.stringify({
+          employee_code: badCode,
+          full_name: "Invalid Code",
+          reason: "Test",
+          idempotency_key: IDEMP_KEY,
+        }),
+      }),
+      "true",
+      {
+        resolveSession: async () => makeFullAdminSession(),
+        repository: failIfCalledRepository(),
+      },
+    );
+    assert.equal(badRes.status, 400);
+    assert.deepEqual(await badRes.json(), { ok: false, code: "ORG_VALIDATION_ERROR" });
+  }
 });

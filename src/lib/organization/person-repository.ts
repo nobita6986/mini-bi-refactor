@@ -49,7 +49,7 @@ export type GetPersonInput = OrganizationActorRef & {
 };
 
 export type CreatePersonInput = OrganizationActorRef & {
-  employee_code: string;
+  employee_code: string | null;
   full_name: string;
   joined_on: string | null;
   initial_department_id: string | null;

@@ -3103,6 +3103,44 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
           assert.equal(partnerOwnerCheck.rows[0]?.rolbypassrls, true, `${sig} owner must have BYPASSRLS`);
         }
 
+        // HRP auto employee code sequence & internal allocator strict ACL verification.
+        {
+          const { rows: [autoCodeAcl] } = await client.query(
+            `select
+               pg_catalog.has_sequence_privilege('public', 'public.organization_persons_employee_code_seq', 'USAGE, SELECT, UPDATE') as seq_pub,
+               pg_catalog.has_sequence_privilege('anon', 'public.organization_persons_employee_code_seq', 'USAGE, SELECT, UPDATE') as seq_anon,
+               pg_catalog.has_sequence_privilege('authenticated', 'public.organization_persons_employee_code_seq', 'USAGE, SELECT, UPDATE') as seq_auth,
+               pg_catalog.has_sequence_privilege('service_role', 'public.organization_persons_employee_code_seq', 'USAGE, SELECT, UPDATE') as seq_svc,
+               p.prosecdef as alloc_secdef,
+               ('search_path=pg_catalog, public' = any(coalesce(p.proconfig, array[]::text[]))) as alloc_search_path,
+               (r.rolsuper or r.rolbypassrls) as alloc_owner_bypassrls,
+               pg_catalog.has_function_privilege('public', p.oid, 'EXECUTE') as alloc_pub,
+               pg_catalog.has_function_privilege('anon', p.oid, 'EXECUTE') as alloc_anon,
+               pg_catalog.has_function_privilege('authenticated', p.oid, 'EXECUTE') as alloc_auth,
+               pg_catalog.has_function_privilege('service_role', p.oid, 'EXECUTE') as alloc_svc
+             from pg_catalog.pg_proc p
+             join pg_catalog.pg_roles r on r.oid = p.proowner
+            where p.oid = 'public.org_department__internal_allocate_employee_code()'::pg_catalog.regprocedure`,
+          );
+          assert.deepEqual(
+            autoCodeAcl,
+            {
+              seq_pub: false,
+              seq_anon: false,
+              seq_auth: false,
+              seq_svc: false,
+              alloc_secdef: true,
+              alloc_search_path: true,
+              alloc_owner_bypassrls: true,
+              alloc_pub: false,
+              alloc_anon: false,
+              alloc_auth: false,
+              alloc_svc: false,
+            },
+            "organization_persons_employee_code_seq and internal allocator enforce strict zero-exposure ACL",
+          );
+        }
+
         await client.query("begin");
         try {
           await client.query("alter role s0_t1c_runner nobypassrls");

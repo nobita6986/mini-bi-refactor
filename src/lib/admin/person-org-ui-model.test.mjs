@@ -116,7 +116,21 @@ test("buildPersonListQuery chuẩn hóa query và tuyệt đối không gửi se
   );
 });
 
-test("buildCreatePersonRequest & buildUpdatePersonRequest nhập tay mã NS, chặn mã NLĐ dự án và không chứa trường đặt lịch", () => {
+test("buildCreatePersonRequest hỗ trợ tự cấp mã (null/trống) lẫn nhập mã tường minh, chặn mã NLĐ dự án và không chứa trường đặt lịch", () => {
+  for (const autoCode of [undefined, null, "", "   "]) {
+    const createdAuto = buildCreatePersonRequest({
+      employeeCode: autoCode,
+      fullName: " Nguyễn Auto ",
+      reason: "Tạo hồ sơ tự cấp mã",
+      idempotencyKey: UUID_IDEM,
+    });
+    assert.equal(createdAuto.ok, true);
+    if (createdAuto.ok) {
+      assert.equal(createdAuto.body.employee_code, null);
+      assert.equal(createdAuto.body.full_name, "Nguyễn Auto");
+    }
+  }
+
   const created = buildCreatePersonRequest({
     employeeCode: " NS-2026-01 ",
     fullName: " Trần Thị B ",
@@ -165,6 +179,14 @@ test("buildCreatePersonRequest & buildUpdatePersonRequest nhập tay mã NS, ch�
     idempotencyKey: UUID_IDEM,
   });
   assert.equal(shortCodeRejected.ok, false);
+
+  const ctrlCodeRejected = buildCreatePersonRequest({
+    employeeCode: "NS\u0007",
+    fullName: "Trần Thị B",
+    reason: "Ký tự điều khiển",
+    idempotencyKey: UUID_IDEM,
+  });
+  assert.equal(ctrlCodeRejected.ok, false);
 
   const badJoinedOn = buildCreatePersonRequest({
     employeeCode: "NS-002",

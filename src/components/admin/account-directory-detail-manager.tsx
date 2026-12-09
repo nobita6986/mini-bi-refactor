@@ -37,7 +37,6 @@ import {
   buildCreatePersonRequest,
   classifyPersonOrgMutationResponse,
   classifyPersonOrgReadError,
-  EMPLOYEE_CODE_MAX_LENGTH,
   FULL_NAME_MAX_LENGTH,
   newOrgIdempotencyKey,
   REASON_MAX_LENGTH,
@@ -103,7 +102,6 @@ export function AccountDirectoryDetailManager({
 
   const [dialog, setDialog] = useState<DialogKind | null>(null);
   const [completeMode, setCompleteMode] = useState<CompleteProfileMode>("create");
-  const [employeeCodeInput, setEmployeeCodeInput] = useState("");
   const [fullNameInput, setFullNameInput] = useState("");
   const [joinedOnInput, setJoinedOnInput] = useState("");
   const [selectedDepartment, setSelectedDepartment] = useState<SelectedDepartmentOption | null>(null);
@@ -255,7 +253,6 @@ export function AccountDirectoryDetailManager({
   const openCompleteProfileDialog = useCallback(() => {
     if (!entry || !account || entry.person || entry.link_conflict || busy) return;
     setCompleteMode("create");
-    setEmployeeCodeInput("");
     setFullNameInput(account.display_name ?? entry.display_name ?? "");
     setJoinedOnInput("");
     setSelectedDepartment(null);
@@ -368,7 +365,7 @@ export function AccountDirectoryDetailManager({
     if (completeMode === "create") {
       const idempotencyKey = pendingCompleteKey ?? newOrgIdempotencyKey();
       const built = buildCreatePersonRequest({
-        employeeCode: employeeCodeInput,
+        employeeCode: null,
         fullName: fullNameInput,
         joinedOn: joinedOnInput || null,
         initialDepartmentRef: selectedDepartment?.department_id ?? null,
@@ -423,8 +420,7 @@ export function AccountDirectoryDetailManager({
           });
           notify.success({
             title: "Đã bổ sung hồ sơ nhân viên",
-            description:
-              "Hồ sơ nhân viên và phòng ban đã được gắn trực tiếp vào tài khoản đăng nhập hiện hữu.",
+            description: `Hồ sơ nhân viên (${created.person.employee_code}) và phòng ban đã được gắn trực tiếp vào tài khoản đăng nhập hiện hữu.`,
           });
           onNavigateToPerson?.(nextPersonId);
           reloadNow();
@@ -1524,22 +1520,15 @@ export function AccountDirectoryDetailManager({
                       htmlFor={employeeCodeId}
                       className="block text-sm font-medium text-foreground"
                     >
-                      Mã nhân viên <span className="text-red-600">*</span>
+                      Mã nhân viên
                     </label>
-                    <input
+                    <output
                       id={employeeCodeId}
-                      type="text"
-                      required
-                      maxLength={EMPLOYEE_CODE_MAX_LENGTH}
-                      autoCorrect="off"
-                      autoCapitalize="none"
-                      spellCheck={false}
-                      value={employeeCodeInput}
-                      disabled={busy || conflictLocked || pendingCompleteKey !== null}
-                      onChange={(e) => setEmployeeCodeInput(e.target.value)}
-                      placeholder="VD: NV001"
-                      className="min-h-11 sm:min-h-10 w-full rounded-lg border border-border bg-surface px-3 font-mono text-sm text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-ring/30 disabled:opacity-60"
-                    />
+                      data-testid="complete-profile-employee-code-auto"
+                      className="flex min-h-11 sm:min-h-10 w-full items-center rounded-lg border border-dashed border-border bg-surface-muted/50 px-3 text-sm text-muted"
+                    >
+                      Tự động cấp theo chuẩn HRP0001… khi lưu
+                    </output>
                   </div>
                   <div className="space-y-1.5">
                     <label htmlFor={joinedOnId} className="block text-sm font-medium text-foreground">

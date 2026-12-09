@@ -39,6 +39,7 @@ import {
   parseEmployeeCode,
   parseFullName,
   parseListPersonsQuery,
+  parseOptionalEmployeeCode,
   parseSafeReason,
   parseTransferPersonDepartmentBody,
   parseUpdatePersonBody,
@@ -340,7 +341,7 @@ function validateJoinedOnInput(raw: string | null | undefined):
 }
 
 export function buildCreatePersonRequest(input: {
-  employeeCode: string;
+  employeeCode?: string | null;
   fullName: string;
   joinedOn?: string | null;
   initialDepartmentRef?: string | null;
@@ -353,7 +354,7 @@ export function buildCreatePersonRequest(input: {
   const idem = normalizeOrgUuid(input.idempotencyKey);
   if (!idem) return { ok: false, message: "Khóa thao tác không hợp lệ." };
 
-  const codeCheck = parseEmployeeCode(input.employeeCode);
+  const codeCheck = parseOptionalEmployeeCode(input.employeeCode);
   if (!codeCheck.ok) return { ok: false, message: codeCheck.message };
 
   const nameCheck = parseFullName(input.fullName);
