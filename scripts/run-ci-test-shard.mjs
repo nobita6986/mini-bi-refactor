@@ -79,6 +79,11 @@ const POSTGRES_TEST_FILES = new Set([
   "scripts/worker-identity-phase6-rehearsal.test.mjs",
   "scripts/worker-identity-r3-db.test.mjs",
   "scripts/worker-identity-r4-auto-merge-db.test.mjs",
+  "scripts/hrp-staff-profile-phase1-db.test.mjs",
+  "scripts/hrp-staff-profile-phase2-db.test.mjs",
+  "scripts/hrp-staff-profile-phase4-rehearsal.test.mjs",
+  "scripts/hrp-auto-employee-code-and-backfill-db.test.mjs",
+  "scripts/hrp-unify-joined-on-work-start-db.test.mjs",
   "scripts/hrp-tech-fixes-db.test.mjs",
 ]);
 // shortcut: median suite durations (s) from green CI runs #368-#374
@@ -259,6 +264,7 @@ const PGLITE_TEST_WEIGHTS = {
   "test:salary-advance-wp2-ui": 0.5,
   "test:vfin-01-ui": 0.5,
   "test:worker-portal-phase1": 0.5,
+  "test:hrp-staff-profile-phase3": 1,
 };
 const POSTGRES_TEST_WEIGHTS = {
   "test:hf-nwc-acl-postcondition": 158.5,
@@ -272,6 +278,11 @@ const POSTGRES_TEST_WEIGHTS = {
   "test:worker-identity-phase1": 12.3,
   "test:worker-identity-phase4": 11,
   "test:worker-identity-r4": 8,
+  "test:hrp-staff-profile-phase1": 8,
+  "test:hrp-staff-profile-phase2": 10,
+  "test:hrp-staff-profile-phase4": 12,
+  "test:hrp-auto-employee-code-and-backfill": 8,
+  "test:hrp-unify-joined-on-work-start": 10,
   "test:hrp-tech-fixes": 6,
   "test:wp10-7-3b-team-leader-authz-managed-cutover": 11.6,
   "test:pr28-cleanup-preflight": 9.2,

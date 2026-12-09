@@ -180,6 +180,9 @@ Module._load = function patchedLoad(request, parent, isMain) {
   if (request === "react") return reactShim;
   if (request === "react/jsx-runtime") return { jsx, jsxs: jsx, Fragment: "Fragment" };
   if (request === "server-only") return {};
+  if (request.endsWith(".css")) {
+    return new Proxy({}, { get: (_t, prop) => String(prop) });
+  }
   if (request === "next/link") return { __esModule: true, default: stubComponent("Link") };
   if (request === "lucide-react") return uiModuleProxy("lucide-react");
   if (request === "radix-ui/dialog") return dialogStub;
@@ -1022,6 +1025,41 @@ test("Checkpoint V2 rejects secrets, fails closed on storage quota/readback mism
     readVerifiedCheckpoint({ expectedOrigin: ORIGIN, expectedActorScope: ACTOR_A_SCOPE, storage: legacyStorage }).kind,
     "valid",
   );
+
+  // Auto-code Checkpoint V2: payload_snapshot.employee_code = null persists cleanly, while empty string "" is rejected
+  const autoStorage = makeMemoryStorage();
+  const autoCp = {
+    ...validCp,
+    step1_person: {
+      ...validCp.step1_person,
+      payload_snapshot: {
+        ...validCp.step1_person.payload_snapshot,
+        employee_code: null,
+      },
+    },
+  };
+  const autoPersist = persistAndVerifyCheckpoint(autoCp, autoStorage);
+  assert.equal(autoPersist.ok, true);
+  assert.equal(autoPersist.checkpoint.step1_person.payload_snapshot.employee_code, null);
+  const readAuto = readVerifiedCheckpoint({
+    expectedOrigin: ORIGIN,
+    expectedActorScope: ACTOR_A_SCOPE,
+    storage: autoStorage,
+  });
+  assert.equal(readAuto.kind, "valid");
+  assert.equal(readAuto.checkpoint.step1_person.payload_snapshot.employee_code, null);
+
+  const emptyStringCodeCp = {
+    ...validCp,
+    step1_person: {
+      ...validCp.step1_person,
+      payload_snapshot: {
+        ...validCp.step1_person.payload_snapshot,
+        employee_code: "",
+      },
+    },
+  };
+  assert.equal(persistAndVerifyCheckpoint(emptyStringCodeCp, makeMemoryStorage()).ok, false);
 });
 
 test("Step 2 response classifier rejects malformed 200 and accepts strict FinalizeCreate & PR #13 fallback", () => {
@@ -1136,7 +1174,11 @@ test("Pre-Step-1 checkpoint persist failure (QuotaExceeded & read-back mismatch)
   findButton(pl, "+ Thêm người dùng").props.onClick();
   await pl.flush();
   const stepper = await syncChildFromTree(pl, AccountProvisionAndLinkStepper, null);
-  findNode(stepper, (n) => n.props?.id === "create-person-employee-code").props.onChange({ target: { value: "NS-200" } });
+  assert.equal(
+    findNode(stepper, (n) => n.props?.id === "create-person-employee-code").type,
+    "output",
+  );
+  assert.ok(textOf(stepper.tree).includes("Tự động cấp theo chuẩn HRP0001"));
   findNode(stepper, (n) => n.props?.id === "create-person-full-name").props.onChange({ target: { value: "Trần An" } });
   findNode(stepper, (n) => n.props?.id === "create-person-reason").props.onChange({ target: { value: "Tiếp nhận" } });
   await stepper.flush();
@@ -1168,7 +1210,6 @@ test("Happy path: Create employee WITH login + permission group executes Person 
   respond(findLastRequest((r) => r.url === "/api/admin/catalog/teams?include_inactive=false&page=1&page_size=100"), 200, makeTeamCatalogListEnvelope());
   await stepper.flush();
 
-  findNode(stepper, (n) => n.props?.id === "create-person-employee-code").props.onChange({ target: { value: "NS-101" } });
   findNode(stepper, (n) => n.props?.id === "create-person-full-name").props.onChange({ target: { value: "Nguyễn Văn An" } });
   findNode(stepper, (n) => n.props?.id === "create-person-reason").props.onChange({ target: { value: "Tiếp nhận mới" } });
   findNode(stepper, (n) => n.props?.id === "provision-want-login-toggle").props.onChange({ target: { checked: true } });
@@ -1189,12 +1230,18 @@ test("Happy path: Create employee WITH login + permission group executes Person 
   const cpBeforeStep1Done = storage.store.get(ACTOR_A_STORAGE_KEY);
   assert.ok(cpBeforeStep1Done);
   assert.equal(cpBeforeStep1Done.includes("TempPass!123"), false);
+  assert.equal(JSON.parse(cpBeforeStep1Done).step1_person.payload_snapshot.employee_code, null);
 
-  // Step 1: POST /api/admin/organization/persons
+  // Step 1: POST /api/admin/organization/persons with auto-code (employee_code: null)
   const req1 = findLastRequest((r) => r.method === "POST" && r.url === "/api/admin/organization/persons");
   assert.ok(req1);
-  respond(req1, 201, { ok: true, replayed: false, person: makePersonDetail() });
+  assert.equal(JSON.parse(req1.options.body).employee_code, null);
+  respond(req1, 201, { ok: true, replayed: false, person: makePersonDetail({ employee_code: "HRP0001" }) });
   await stepper.flush();
+  assert.equal(
+    JSON.parse(storage.store.get(ACTOR_A_STORAGE_KEY)).step1_person.existing_employee_code,
+    "HRP0001",
+  );
 
   // Step 2: POST /api/admin/access/accounts
   const req2 = findLastRequest((r) => r.method === "POST" && r.url === "/api/admin/access/accounts");
@@ -1246,7 +1293,6 @@ test("Fault recovery: Step 1 disconnect -> reload -> Admin B sees NO banner -> A
   findButton(plA, "+ Thêm người dùng").props.onClick();
   await plA.flush();
   const stepperA = await syncChildFromTree(plA, AccountProvisionAndLinkStepper, null);
-  findNode(stepperA, (n) => n.props?.id === "create-person-employee-code").props.onChange({ target: { value: "NS-501" } });
   findNode(stepperA, (n) => n.props?.id === "create-person-full-name").props.onChange({ target: { value: "Phạm Thị Bình" } });
   findNode(stepperA, (n) => n.props?.id === "create-person-reason").props.onChange({ target: { value: "Tiếp nhận" } });
   findNode(stepperA, (n) => n.props?.id === "provision-want-login-toggle").props.onChange({ target: { checked: true } });
@@ -1262,9 +1308,13 @@ test("Fault recovery: Step 1 disconnect -> reload -> Admin B sees NO banner -> A
   const step1Req1 = findLastRequest((r) => r.url === "/api/admin/organization/persons" && r.method === "POST");
   const kPerson = step1Req1.options.headers["Idempotency-Key"];
   const step1Body = step1Req1.options.body;
+  assert.equal(JSON.parse(step1Body).employee_code, null);
   // Network drops right after Step 1 committed on server!
   rejectNetwork(step1Req1);
   await stepperA.flush();
+  const uncertainCpAfterDrop = JSON.parse(storage.store.get(ACTOR_A_STORAGE_KEY));
+  assert.equal(uncertainCpAfterDrop.step1_person.payload_snapshot.employee_code, null);
+  assert.equal(uncertainCpAfterDrop.step1_person.existing_employee_code, null);
 
   // Simulate full browser reload (unmount Admin A)
   stepperA.unmount();
@@ -1306,9 +1356,14 @@ test("Fault recovery: Step 1 disconnect -> reload -> Admin B sees NO banner -> A
   respond(step1Replay, 200, {
     ok: true,
     replayed: true,
-    person: makePersonDetail({ employee_code: "NS-501", full_name: "Phạm Thị Bình" }),
+    person: makePersonDetail({ employee_code: "HRP0001", full_name: "Phạm Thị Bình" }),
   });
   await stepperA2.flush();
+  // Checkpoint now holds server-allocated HRP0001 and UI displays it!
+  const committedStep1Cp = JSON.parse(storage.store.get(ACTOR_A_STORAGE_KEY));
+  assert.equal(committedStep1Cp.step1_person.committed_person_id, PERSON_ID);
+  assert.equal(committedStep1Cp.step1_person.existing_employee_code, "HRP0001");
+  assert.ok(textOf(stepperA2.tree).includes("HRP0001"));
 
   // After Step 1 replay post-reload, password was NOT in storage -> Stepper asks to re-enter password (0 auto-search by login_id!)
   assert.equal(requests.some((r) => r.url.includes("search=binh.pt")), false);
@@ -1359,7 +1414,7 @@ test("Fault recovery: Step 1 disconnect -> reload -> Admin B sees NO banner -> A
   respond(linkReq, 201, makeLinkPersonEnvelope({
     account_version: 2,
     person_version: 2,
-    link: { employee_code: "NS-501", full_name: "Phạm Thị Bình" },
+    link: { employee_code: "HRP0001", full_name: "Phạm Thị Bình" },
   }));
   await stepperA2.flush();
   assert.equal(storage.store.has(ACTOR_A_STORAGE_KEY), false);
@@ -2142,9 +2197,6 @@ test("Regression: PersonListManager parent re-render and fresh inline callbacks 
   );
   const stepper = await syncChildFromTree(pl, AccountProvisionAndLinkStepper, null);
 
-  findNode(stepper, (n) => n.props?.id === "create-person-employee-code").props.onChange({
-    target: { value: "NS-777" },
-  });
   findNode(stepper, (n) => n.props?.id === "create-person-full-name").props.onChange({
     target: { value: "Lê Minh Đức" },
   });
@@ -2187,7 +2239,7 @@ test("Regression: PersonListManager parent re-render and fresh inline callbacks 
     {
       ok: true,
       replayed: false,
-      person: makePersonDetail({ person_id: PERSON_ID, employee_code: "NS-777", full_name: "Lê Minh Đức" }),
+      person: makePersonDetail({ person_id: PERSON_ID, employee_code: "HRP0007", full_name: "Lê Minh Đức" }),
     },
   );
   await stepper.flush();
@@ -2214,7 +2266,7 @@ test("Regression: PersonListManager parent re-render and fresh inline callbacks 
 
   const dialogText = textOf(stepper.tree);
   assert.equal(dialogText.includes("Kiểm tra lại kết quả mở đăng nhập"), true);
-  assert.equal(dialogText.includes("NS-777"), true);
+  assert.equal(dialogText.includes("HRP0007"), true);
   assert.equal(
     maybeNode(stepper, (n) => n.props?.id === "provision-password"),
     null,
@@ -2288,7 +2340,7 @@ test("Ponytail regressions (P1 #1-#5 & P2 #12): Step 1 resume hides required pas
   assert.equal(textOf(s1.tree).includes("Cần nhập lại mật khẩu tạm để tiếp tục sau khi tải lại trang"), false);
   assert.equal(findNode(s1, (n) => n.type?.name === "FormDialog").props.closeDisabled, true);
 
-  // (b) P1 #2: Deterministic 409 DUPLICATE_CODE during Step 1 resume keeps Part 1 visible & allows fresh submit!
+  // (b) P1 #2: Deterministic 409 DUPLICATE_CODE during Step 1 resume keeps Part 1 visible, resets to auto-code & allows fresh submit!
   findNode(s1, (n) => n.type === "form").props.onSubmit({ preventDefault() {} });
   await s1.flush();
   respond(
@@ -2298,7 +2350,8 @@ test("Ponytail regressions (P1 #1-#5 & P2 #12): Step 1 resume hides required pas
   );
   await s1.flush();
   const codeFieldAfter409 = findNode(s1, (n) => n.props?.id === "create-person-employee-code");
-  codeFieldAfter409.props.onChange({ target: { value: "NS-802" } });
+  assert.equal(codeFieldAfter409.type, "output");
+  assert.ok(textOf(codeFieldAfter409).includes("Tự động cấp theo chuẩn HRP0001"));
   findNode(s1, (n) => n.props?.id === "provision-password").props.onChange({ target: { value: "FreshPass!123" } });
   findNode(s1, (n) => n.props?.id === "provision-password-confirm").props.onChange({ target: { value: "FreshPass!123" } });
   await s1.flush();
@@ -2312,10 +2365,12 @@ test("Ponytail regressions (P1 #1-#5 & P2 #12): Step 1 resume hides required pas
   );
 
   // Settle Step 1 -> Step 2 BLOCKED (P1 #4): must unlock close & allow new login_id!
+  const freshStep1Req = findLastRequest((r) => r.url === "/api/admin/organization/persons" && r.method === "POST");
+  assert.equal(JSON.parse(freshStep1Req.options.body).employee_code, null);
   respond(
-    findLastRequest((r) => r.url === "/api/admin/organization/persons" && r.method === "POST"),
+    freshStep1Req,
     201,
-    { ok: true, replayed: false, person: makePersonDetail({ person_id: PERSON_ID, employee_code: "NS-802", full_name: "Đỗ Thị Lan" }) },
+    { ok: true, replayed: false, person: makePersonDetail({ person_id: PERSON_ID, employee_code: "HRP0002", full_name: "Đỗ Thị Lan" }) },
   );
   await s1.flush();
   respond(
@@ -2646,7 +2701,6 @@ test("PR27-R1/P1 regression: unresolved checkpoint of Admin A is NEVER overwritt
       onSessionLost: () => {},
     });
     await directStepper.flush();
-    findNode(directStepper, (n) => n.props?.id === "create-person-employee-code").props.onChange({ target: { value: "NS-BYPASS" } });
     findNode(directStepper, (n) => n.props?.id === "create-person-full-name").props.onChange({ target: { value: "Bypass Người" } });
     findNode(directStepper, (n) => n.props?.id === "create-person-reason").props.onChange({ target: { value: "Thử ghi đè cùng actor" } });
     await directStepper.flush();
@@ -2688,7 +2742,6 @@ test("PR27-R1/P1 regression: unresolved checkpoint of Admin A is NEVER overwritt
     addBtnB.props.onClick();
     await plB.flush();
     const stepperB = await syncChildFromTree(plB, AccountProvisionAndLinkStepper, null);
-    findNode(stepperB, (n) => n.props?.id === "create-person-employee-code").props.onChange({ target: { value: "NS-B-202" } });
     findNode(stepperB, (n) => n.props?.id === "create-person-full-name").props.onChange({ target: { value: "Nhân Viên Của B" } });
     findNode(stepperB, (n) => n.props?.id === "create-person-reason").props.onChange({ target: { value: "Admin B tạo mới độc lập" } });
     await stepperB.flush();
@@ -2701,10 +2754,11 @@ test("PR27-R1/P1 regression: unresolved checkpoint of Admin A is NEVER overwritt
 
     const postB = findLastRequest((r) => r.method === "POST" && r.url === "/api/admin/organization/persons");
     assert.ok(postB);
+    assert.equal(JSON.parse(postB.options.body).employee_code, null);
     respond(postB, 201, {
       ok: true,
       replayed: false,
-      person: makePersonDetail({ person_id: "40000000-0000-4000-8000-000000000202", employee_code: "NS-B-202", full_name: "Nhân Viên Của B" }),
+      person: makePersonDetail({ person_id: "40000000-0000-4000-8000-000000000202", employee_code: "HRP0002", full_name: "Nhân Viên Của B" }),
     });
     await stepperB.flush();
     await plB.flush();
@@ -3184,9 +3238,17 @@ test("UX-01/P1 regression: AccountDirectoryDetailManager supports inline person+
   respond(deptReq, 200, makeDeptListEnvelope());
   await deptPicker.flush();
 
-  // Fill employee_code (full_name is prefilled from account display_name!) & select department
-  const codeInput = findNode(adm, (n) => n.type === "input" && n.props?.placeholder === "VD: NV001");
-  codeInput.props.onChange({ target: { value: "NV-OLD-01" } });
+  // Employee code is auto-allocated by server (no manual input required); full_name is prefilled from account display_name!
+  const autoCodeNode = findNode(
+    adm,
+    (n) => n.props?.["data-testid"] === "complete-profile-employee-code-auto",
+  );
+  assert.equal(autoCodeNode.type, "output");
+  assert.ok(textOf(autoCodeNode).includes("Tự động cấp theo chuẩn HRP0001"));
+  assert.equal(
+    maybeNode(adm, (n) => n.type === "input" && n.props?.placeholder === "VD: NV001"),
+    null,
+  );
   const deptOpt = findNode(deptPicker, (n) => n.props?.role === "option" && textOf(n).includes("Phòng Tuyển dụng"));
   deptOpt.props.onClick();
   await adm.flush();
@@ -3199,7 +3261,7 @@ test("UX-01/P1 regression: AccountDirectoryDetailManager supports inline person+
   completeForm.props.onSubmit({ preventDefault() {} });
   await adm.flush();
 
-  // Assert exact POST /api/admin/organization/persons with account_ref + expected_account_version + 0 Auth calls!
+  // Assert exact POST /api/admin/organization/persons with employee_code: null + account_ref + expected_account_version + 0 Auth calls!
   const createReq1 = findLastRequest((r) => r.method === "POST" && r.url === "/api/admin/organization/persons");
   assert.ok(createReq1);
   assert.equal(requests.some((r) => r.method === "POST" && r.url === "/api/admin/access/accounts"), false);
@@ -3207,7 +3269,7 @@ test("UX-01/P1 regression: AccountDirectoryDetailManager supports inline person+
   const createBody = JSON.parse(createReq1.options.body);
   assert.equal(createBody.account_ref, ACCOUNT_ID);
   assert.equal(createBody.expected_account_version, 4);
-  assert.equal(createBody.employee_code, "NV-OLD-01");
+  assert.equal(createBody.employee_code, null);
   assert.equal(createBody.initial_department_ref, DEPT_ID);
 
   // Inject network failure -> frozen Idempotency-Key must be preserved and replayed on retry!
@@ -3225,14 +3287,16 @@ test("UX-01/P1 regression: AccountDirectoryDetailManager supports inline person+
   const createReq2 = findLastRequest((r) => r.method === "POST" && r.url === "/api/admin/organization/persons");
   assert.notEqual(createReq2, createReq1);
   assert.equal(createReq2.options.headers["Idempotency-Key"], frozenKey, "Retry MUST replay exact frozen Idempotency-Key");
+  assert.equal(JSON.parse(createReq2.options.body).employee_code, null);
 
   respond(createReq2, 201, {
     ok: true,
     replayed: false,
-    person: makePersonDetail({ person_id: PERSON_ID, employee_code: "NV-OLD-01", full_name: "Tài Khoản Cá Nhân Cũ" }),
+    person: makePersonDetail({ person_id: PERSON_ID, employee_code: "HRP0005", full_name: "Tài Khoản Cá Nhân Cũ" }),
   });
   await adm.flush();
   assert.deepEqual(navigated, [PERSON_ID]);
+  assert.ok(notifications.success.at(-1)?.description?.includes("HRP0005"));
   // Respond to post-completion detail reload with linked entry
   const reloadDetailReq = findLastRequest((r) => r.url === `/api/admin/organization/user-directory/detail?account_ref=${ACCOUNT_ID}`);
   respond(
@@ -3245,7 +3309,7 @@ test("UX-01/P1 regression: AccountDirectoryDetailManager supports inline person+
       active_link_id: LINK_ID,
       person: {
         person_id: PERSON_ID,
-        employee_code: "NV-OLD-01",
+        employee_code: "HRP0005",
         full_name: "Tài Khoản Cá Nhân Cũ",
         status: "ACTIVE",
         joined_on: "2026-01-10",
@@ -3271,6 +3335,7 @@ test("UX-01/P1 regression: AccountDirectoryDetailManager supports inline person+
     }),
   );
   await adm.flush();
+  assert.ok(textOf(adm.tree).includes("HRP0005"));
   assert.ok(textOf(adm.tree).includes("Mở hồ sơ nhân viên đầy đủ"));
   adm.unmount();
 
@@ -4211,7 +4276,6 @@ test("F-03 [Wizard Step 3]: 409 PERSON_HAS_ACTIVE_TEAM_ASSIGNMENT keeps Steps 1-
   respond(findLastRequest((r) => r.url === "/api/admin/catalog/teams?include_inactive=false&page=1&page_size=100"), 200, makeTeamCatalogListEnvelope());
   await stepper.flush();
 
-  findNode(stepper, (n) => n.props?.id === "create-person-employee-code").props.onChange({ target: { value: "NS-101" } });
   findNode(stepper, (n) => n.props?.id === "create-person-full-name").props.onChange({ target: { value: "Nguyễn Văn An" } });
   findNode(stepper, (n) => n.props?.id === "create-person-reason").props.onChange({ target: { value: "Tiếp nhận mới" } });
   findNode(stepper, (n) => n.props?.id === "provision-want-login-toggle").props.onChange({ target: { checked: true } });
@@ -4225,11 +4289,13 @@ test("F-03 [Wizard Step 3]: 409 PERSON_HAS_ACTIVE_TEAM_ASSIGNMENT keeps Steps 1-
   findNode(stepper, (n) => n.type === "form").props.onSubmit({ preventDefault() {} });
   await stepper.flush();
 
-  // Step 1 -> 201 COMMITTED
+  // Step 1 -> 201 COMMITTED (auto-allocated HRP0009)
+  const teamBlockStep1Req = findLastRequest((r) => r.method === "POST" && r.url === "/api/admin/organization/persons");
+  assert.equal(JSON.parse(teamBlockStep1Req.options.body).employee_code, null);
   respond(
-    findLastRequest((r) => r.method === "POST" && r.url === "/api/admin/organization/persons"),
+    teamBlockStep1Req,
     201,
-    { ok: true, replayed: false, person: makePersonDetail({ version: 1 }) },
+    { ok: true, replayed: false, person: makePersonDetail({ employee_code: "HRP0009", version: 1 }) },
   );
   await stepper.flush();
 
@@ -4265,6 +4331,7 @@ test("F-03 [Wizard Step 3]: 409 PERSON_HAS_ACTIVE_TEAM_ASSIGNMENT keeps Steps 1-
   });
   assert.equal(cpBlocked.kind, "valid");
   assert.equal(cpBlocked.checkpoint.step1_person.status, "COMMITTED");
+  assert.equal(cpBlocked.checkpoint.step1_person.existing_employee_code, "HRP0009");
   assert.equal(cpBlocked.checkpoint.step2_account.status, "COMMITTED");
   assert.equal(cpBlocked.checkpoint.step3_link.status, "IDLE");
   assert.equal(cpBlocked.checkpoint.step3_link.idempotency_key, null);

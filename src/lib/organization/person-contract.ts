@@ -400,6 +400,24 @@ export function parseEmployeeCode(
   return { ok: true, value: trimmed };
 }
 
+export function parseOptionalEmployeeCode(
+  value: unknown,
+): { ok: true; value: string | null } | { ok: false; message: string } {
+  if (value === undefined || value === null) {
+    return { ok: true, value: null };
+  }
+  if (typeof value !== "string") {
+    return { ok: false, message: "Mã nhân sự nội bộ phải là chuỗi hoặc để trống." };
+  }
+  if (CONTROL_CHAR_PATTERN.test(value)) {
+    return { ok: false, message: "Mã nhân sự không được chứa ký tự điều khiển." };
+  }
+  if (value.trim() === "") {
+    return { ok: true, value: null };
+  }
+  return parseEmployeeCode(value);
+}
+
 export function parseFullName(
   value: unknown,
 ): { ok: true; value: string } | { ok: false; message: string } {
@@ -678,7 +696,7 @@ export function parseUuidPathWithEmptyQuery(
 }
 
 export type CreatePersonBody = {
-  employee_code: string;
+  employee_code: string | null;
   full_name: string;
   joined_on: string | null;
   initial_department_ref: string | null;
@@ -700,14 +718,21 @@ export function parseCreatePersonBody(
   if (!forbidden.ok) return forbidden;
   const keyCheck = validateAllowedKeys(
     body,
-    ["employee_code", "full_name", "reason", "idempotency_key"],
-    ["joined_on", "initial_department_ref", "account_ref", "expected_account_version", "recruiter_id"],
+    ["full_name", "reason", "idempotency_key"],
+    [
+      "employee_code",
+      "joined_on",
+      "initial_department_ref",
+      "account_ref",
+      "expected_account_version",
+      "recruiter_id",
+    ],
   );
   if (!keyCheck.ok) return { ok: false, code: "ORG_VALIDATION_ERROR", message: keyCheck.message };
 
   const idem = parseMatchedIdempotencyKey(idempotencyHeader, body.idempotency_key);
   if (!idem.ok) return idem;
-  const code = parseEmployeeCode(body.employee_code);
+  const code = parseOptionalEmployeeCode(body.employee_code);
   if (!code.ok) return { ok: false, code: "ORG_VALIDATION_ERROR", message: code.message };
   const name = parseFullName(body.full_name);
   if (!name.ok) return { ok: false, code: "ORG_VALIDATION_ERROR", message: name.message };
@@ -1036,7 +1061,7 @@ export function computeCreatePersonFingerprint(
     v: 1,
     op: "PERSON_CREATED",
     actor_app_user_id: actorAppUserId.toLowerCase(),
-    employee_code: body.employee_code.trim().toLowerCase(),
+    employee_code: body.employee_code === null ? null : body.employee_code.trim().toLowerCase(),
     full_name: body.full_name,
     joined_on: body.joined_on,
     initial_department_ref: body.initial_department_ref?.toLowerCase() ?? null,

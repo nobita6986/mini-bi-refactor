@@ -93,7 +93,7 @@ export type ProvisionStep4Status =
   | "COMMITTED";
 
 export type ProvisionStep1PayloadSnapshot = {
-  employee_code: string;
+  employee_code: string | null;
   full_name: string;
   joined_on: string | null;
   initial_department_ref: string | null;
@@ -413,7 +413,7 @@ export function parseProvisionCheckpointV2(raw: unknown): ProvisionCheckpointV2 
       return null;
     }
     if (
-      !isNonEmptyString(p1.employee_code) ||
+      (p1.employee_code !== null && !isNonEmptyString(p1.employee_code)) ||
       !isNonEmptyString(p1.full_name) ||
       !isNullableString(p1.joined_on) ||
       !isNullableUuid(p1.initial_department_ref) ||

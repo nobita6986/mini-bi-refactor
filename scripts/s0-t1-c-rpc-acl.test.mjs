@@ -3103,6 +3103,87 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
           assert.equal(partnerOwnerCheck.rows[0]?.rolbypassrls, true, `${sig} owner must have BYPASSRLS`);
         }
 
+        // HRP auto employee code sequence & internal allocator strict ACL verification.
+        {
+          const { rows: [autoCodeAcl] } = await client.query(
+            `select
+               pg_catalog.has_sequence_privilege('public', 'public.organization_persons_employee_code_seq', 'USAGE, SELECT, UPDATE') as seq_pub,
+               pg_catalog.has_sequence_privilege('anon', 'public.organization_persons_employee_code_seq', 'USAGE, SELECT, UPDATE') as seq_anon,
+               pg_catalog.has_sequence_privilege('authenticated', 'public.organization_persons_employee_code_seq', 'USAGE, SELECT, UPDATE') as seq_auth,
+               pg_catalog.has_sequence_privilege('service_role', 'public.organization_persons_employee_code_seq', 'USAGE, SELECT, UPDATE') as seq_svc,
+               p.prosecdef as alloc_secdef,
+               ('search_path=pg_catalog, public' = any(coalesce(p.proconfig, array[]::text[]))) as alloc_search_path,
+               (r.rolsuper or r.rolbypassrls) as alloc_owner_bypassrls,
+               pg_catalog.has_function_privilege('public', p.oid, 'EXECUTE') as alloc_pub,
+               pg_catalog.has_function_privilege('anon', p.oid, 'EXECUTE') as alloc_anon,
+               pg_catalog.has_function_privilege('authenticated', p.oid, 'EXECUTE') as alloc_auth,
+               pg_catalog.has_function_privilege('service_role', p.oid, 'EXECUTE') as alloc_svc
+             from pg_catalog.pg_proc p
+             join pg_catalog.pg_roles r on r.oid = p.proowner
+            where p.oid = 'public.org_department__internal_allocate_employee_code()'::pg_catalog.regprocedure`,
+          );
+          assert.deepEqual(
+            autoCodeAcl,
+            {
+              seq_pub: false,
+              seq_anon: false,
+              seq_auth: false,
+              seq_svc: false,
+              alloc_secdef: true,
+              alloc_search_path: true,
+              alloc_owner_bypassrls: true,
+              alloc_pub: false,
+              alloc_anon: false,
+              alloc_auth: false,
+              alloc_svc: false,
+            },
+            "organization_persons_employee_code_seq and internal allocator enforce strict zero-exposure ACL",
+          );
+        }
+
+        // HRP unify joined_on/work_start_date write & unified read RPC strict ACL & volatility check.
+        {
+          const expectedRpcs = [
+            { sig: "public.leave_management_upsert_employee_profile_admin(uuid, uuid, uuid, text, text, date, date, date, integer, integer, text, text, text)", vol: "v", svc: true },
+            { sig: "public.org_department_create_person_admin(uuid, uuid, text, text, date, uuid, uuid, integer, uuid, text, uuid, text)", vol: "v", svc: true },
+            { sig: "public.org_department_update_person_admin(uuid, uuid, uuid, integer, text, text, date, text, text, uuid, text)", vol: "v", svc: true },
+            { sig: "public.org_department_link_account_person_admin(uuid, uuid, uuid, uuid, integer, integer, uuid, text, uuid, text)", vol: "v", svc: true },
+            { sig: "public.hrp_profile_get_me(uuid, uuid, date, date, date)", vol: "s", svc: true },
+            { sig: "public.hrp_profile_get_detail_admin(uuid, uuid, uuid, date, date, date)", vol: "s", svc: true },
+            { sig: "public.hrp_profile__internal_build_unified(uuid, uuid, text, boolean, date, date, date)", vol: "s", svc: false },
+          ];
+          for (const item of expectedRpcs) {
+            const { rows: [row] } = await client.query(
+              `select p.prosecdef as secdef,
+                      p.provolatile::text as vol,
+                      ('search_path=pg_catalog, public' = any(coalesce(p.proconfig, array[]::text[]))) as search_path_ok,
+                      (r.rolsuper or r.rolbypassrls) as owner_bypassrls,
+                      pg_catalog.has_function_privilege('public', p.oid, 'EXECUTE') as pub_exec,
+                      pg_catalog.has_function_privilege('anon', p.oid, 'EXECUTE') as anon_exec,
+                      pg_catalog.has_function_privilege('authenticated', p.oid, 'EXECUTE') as auth_exec,
+                      pg_catalog.has_function_privilege('service_role', p.oid, 'EXECUTE') as svc_exec
+                 from pg_catalog.pg_proc p
+                 join pg_catalog.pg_roles r on r.oid = p.proowner
+                where p.oid = $1::pg_catalog.regprocedure`,
+              [item.sig],
+            );
+            assert.deepEqual(
+              row,
+              {
+                secdef: true,
+                vol: item.vol,
+                search_path_ok: true,
+                owner_bypassrls: true,
+                pub_exec: false,
+                anon_exec: false,
+                auth_exec: false,
+                svc_exec: item.svc,
+              },
+              `${item.sig} must enforce strict ACL, SECURITY DEFINER, search_path, BYPASSRLS, and volatility=${item.vol}`,
+            );
+          }
+        }
+
         await client.query("begin");
         try {
           await client.query("alter role s0_t1c_runner nobypassrls");

@@ -109,6 +109,33 @@ test("organization mutation parsers enforce employee_code, idempotency, paired a
   assert.equal(createValid.value.employee_code, "TD-001");
   assert.equal(createValid.value.expected_account_version, 2);
 
+  // Auto-allocated employee_code: omitted, null, blank, or whitespace normalizes to null
+  for (const autoPayload of [
+    { full_name: "Auto Omitted", reason: "Auto code", idempotency_key: IDEMP_KEY },
+    { employee_code: null, full_name: "Auto Null", reason: "Auto code", idempotency_key: IDEMP_KEY },
+    { employee_code: "", full_name: "Auto Empty", reason: "Auto code", idempotency_key: IDEMP_KEY },
+    { employee_code: "   ", full_name: "Auto Spaces", reason: "Auto code", idempotency_key: IDEMP_KEY },
+  ]) {
+    const parsedAuto = parseCreatePersonBody(autoPayload, IDEMP_KEY);
+    assert.equal(parsedAuto.ok, true);
+    assert.equal(parsedAuto.value.employee_code, null);
+  }
+
+  // Control characters or non-string employee_code still fail cleanly
+  for (const badCode of ["\n", " \x07 ", 123, "A"]) {
+    const parsedBad = parseCreatePersonBody(
+      {
+        employee_code: badCode,
+        full_name: "Bad Code",
+        reason: "Test",
+        idempotency_key: IDEMP_KEY,
+      },
+      IDEMP_KEY,
+    );
+    assert.equal(parsedBad.ok, false);
+    assert.equal(parsedBad.code, "ORG_VALIDATION_ERROR");
+  }
+
   // Synthetic hrp-YYYY-NNNNNN rejected (OD-WP3-03)
   const syntheticHrp = parseCreatePersonBody(
     {
@@ -262,6 +289,28 @@ test("organization fingerprints isolate operation and target cleanly and error t
   });
   assert.notEqual(fCreate1, fCreate2);
   assert.equal(fCreate1, computeCreatePersonFingerprint(ACTOR_ID, createBody));
+  const createAutoBody = parseCreatePersonBody(
+    {
+      employee_code: null,
+      full_name: "Nguyễn Văn An",
+      reason: "Create",
+      idempotency_key: IDEMP_KEY,
+    },
+    IDEMP_KEY,
+  ).value;
+  const fCreateAuto = computeCreatePersonFingerprint(ACTOR_ID, createAutoBody);
+  assert.equal(fCreateAuto.length, 64);
+  assert.notEqual(fCreateAuto, fCreate1);
+  assert.equal(
+    fCreateAuto,
+    computeCreatePersonFingerprint(
+      ACTOR_ID,
+      parseCreatePersonBody(
+        { full_name: "Nguyễn Văn An", reason: "Create", idempotency_key: IDEMP_KEY },
+        IDEMP_KEY,
+      ).value,
+    ),
+  );
 
   const updBody = parseUpdatePersonBody(
     {

@@ -177,6 +177,7 @@ Module._load = function patchedLoad(request, parent, isMain) {
   if (request === "next/link") return { __esModule: true, default: stubComponent("Link") };
   if (request === "lucide-react") return uiModuleProxy("lucide-react");
   if (request === "radix-ui/dialog") return dialogStub;
+  if (request.endsWith(".css")) return new Proxy({}, { get: (_, prop) => String(prop) });
   if (
     request.startsWith("@/components/ui/") ||
     request.startsWith("@/components/reporting/") ||
@@ -975,9 +976,11 @@ test("Finding 2 [PersonListManager]: 403 aborts sibling list GET + blocks delaye
   findButton(h2, "+ Thêm người dùng").props.onClick();
   await h2.flush();
   const stepper2 = await syncChildFromTree(h2, AccountProvisionAndLinkStepper, null);
-  findNode(stepper2, (n) => n.props?.id === "create-person-employee-code").props.onChange({
-    target: { value: "NS-777" },
-  });
+  assert.ok(
+    textOf(findNode(stepper2, (n) => n.props?.id === "create-person-employee-code")).includes(
+      "Tự động cấp theo chuẩn HRP0001",
+    ),
+  );
   findNode(stepper2, (n) => n.props?.id === "create-person-full-name").props.onChange({
     target: { value: "Trần Thị B" },
   });
@@ -994,6 +997,7 @@ test("Finding 2 [PersonListManager]: 403 aborts sibling list GET + blocks delaye
   await stepper2.flush();
   const createPost = findLastRequest((r) => r.method === "POST");
   assert.ok(createPost);
+  assert.equal(JSON.parse(createPost.options.body).employee_code, null);
 
   // Meanwhile filter change triggers a GET that returns 403
   const statusSelect = collectNodes(h2.tree).find(
@@ -1117,9 +1121,6 @@ test("Finding 3 [PersonDetail & PersonList]: uncertain write keeps payload + Ide
   findButton(pl, "+ Thêm người dùng").props.onClick();
   await pl.flush();
   const stepper = await syncChildFromTree(pl, AccountProvisionAndLinkStepper, null);
-  findNode(stepper, (n) => n.props?.id === "create-person-employee-code").props.onChange({
-    target: { value: "NS-901" },
-  });
   findNode(stepper, (n) => n.props?.id === "create-person-full-name").props.onChange({
     target: { value: "Lê Văn C" },
   });
@@ -1138,6 +1139,7 @@ test("Finding 3 [PersonDetail & PersonList]: uncertain write keeps payload + Ide
   const createReq1 = findLastRequest((r) => r.method === "POST");
   const key1 = createReq1.options.headers["Idempotency-Key"];
   const body1 = createReq1.options.body;
+  assert.equal(JSON.parse(body1).employee_code, null);
   rejectNetwork(createReq1);
   await stepper.flush();
 
@@ -1411,9 +1413,6 @@ test("Finding 4 [Pickers across Person, Department Memberships, Account]: editin
 
   // Edit unrelated fields repeatedly across parent stepper form
   for (const suffix of ["1", "12", "123"]) {
-    findNode(stepper4, (n) => n.props?.id === "create-person-employee-code").props.onChange({
-      target: { value: `NS-${suffix}` },
-    });
     findNode(stepper4, (n) => n.props?.id === "create-person-full-name").props.onChange({
       target: { value: `Tên sửa ${suffix}` },
     });

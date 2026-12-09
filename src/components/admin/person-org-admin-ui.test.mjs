@@ -12,6 +12,10 @@ const detailPage = readFileSync(
 );
 const listManager = readFileSync(new URL("./person-list-manager.tsx", import.meta.url), "utf8");
 const detailManager = readFileSync(new URL("./person-detail-manager.tsx", import.meta.url), "utf8");
+const accountDirectoryDetail = readFileSync(
+  new URL("./account-directory-detail-manager.tsx", import.meta.url),
+  "utf8",
+);
 const provisionStepper = readFileSync(
   new URL("./account-provision-and-link-stepper.tsx", import.meta.url),
   "utf8",
@@ -49,13 +53,14 @@ test("WP4 UI & model tái sử dụng contract WP3B và an toàn bundle phía cl
   assert.doesNotMatch(clientBundleSources, /transition-all|localStorage|sessionStorage/);
 });
 
-test("WP4 Nhân sự nội bộ: mã nhân sự do Admin nhập tay, không tự sinh NV-xxxx, không gửi unassigned và không có trường đặt lịch", () => {
+test("WP4 Nhân sự nội bộ: tạo mới dùng mã tự cấp từ máy chủ HRP0001…, không tự sinh trên client, không gửi unassigned và không có trường đặt lịch", () => {
   const personUiSources = [listManager, detailManager, provisionStepper].join("\n");
 
-  // Không tự sinh / gợi ý mã NV-xxxx
+  // Không tự sinh / gợi ý mã trên client (máy chủ cấp phát HRPxxxx)
   assert.doesNotMatch(personUiSources, /NV-\d{3,}|generateEmployeeCode|nextEmployeeCode|suggestEmployeeCode/i);
   assert.match(personUiSources, /hrp-YYYY-XXXXXX/);
-  assert.match(provisionStepper, /Nhập mã nhân sự nội bộ/);
+  assert.match(provisionStepper, /Tự động cấp theo chuẩn HRP0001/);
+  assert.match(detailManager, /Nhập mã nhân sự nội bộ/);
 
   // Không gửi sentinel department_id=unassigned
   assert.doesNotMatch(personUiSources, /department_id=unassigned|value="unassigned"/);
@@ -103,4 +108,12 @@ test("WP4 bộ chọn dùng tìm kiếm (không bắt nhập UUID) và phân bi�
 
   assert.match(personnelCatalog, /Hồ sơ tính công tuyển dụng/);
   assert.match(personnelCatalog, /\/api\/admin\/catalog\/personnel/);
+});
+
+test("WP4 nhãn ngày bắt đầu làm việc của nhân sự nội bộ thống nhất dùng 'Ngày vào làm'", () => {
+  const orgSources = [detailManager, provisionStepper, accountDirectoryDetail, uiModel];
+  for (const src of orgSources) {
+    assert.doesNotMatch(src, /Ngày gia nhập/i);
+    assert.match(src, /Ngày vào làm/);
+  }
 });

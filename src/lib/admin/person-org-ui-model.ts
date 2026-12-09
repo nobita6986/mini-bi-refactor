@@ -39,6 +39,7 @@ import {
   parseEmployeeCode,
   parseFullName,
   parseListPersonsQuery,
+  parseOptionalEmployeeCode,
   parseSafeReason,
   parseTransferPersonDepartmentBody,
   parseUpdatePersonBody,
@@ -334,13 +335,13 @@ function validateJoinedOnInput(raw: string | null | undefined):
   const trimmed = raw.trim();
   if (trimmed === "") return { ok: true, value: null };
   if (!isValidIsoDate(trimmed)) {
-    return { ok: false, message: "Ngày gia nhập phải đúng định dạng YYYY-MM-DD." };
+    return { ok: false, message: "Ngày vào làm phải đúng định dạng YYYY-MM-DD." };
   }
   return { ok: true, value: trimmed };
 }
 
 export function buildCreatePersonRequest(input: {
-  employeeCode: string;
+  employeeCode?: string | null;
   fullName: string;
   joinedOn?: string | null;
   initialDepartmentRef?: string | null;
@@ -353,7 +354,7 @@ export function buildCreatePersonRequest(input: {
   const idem = normalizeOrgUuid(input.idempotencyKey);
   if (!idem) return { ok: false, message: "Khóa thao tác không hợp lệ." };
 
-  const codeCheck = parseEmployeeCode(input.employeeCode);
+  const codeCheck = parseOptionalEmployeeCode(input.employeeCode);
   if (!codeCheck.ok) return { ok: false, message: codeCheck.message };
 
   const nameCheck = parseFullName(input.fullName);

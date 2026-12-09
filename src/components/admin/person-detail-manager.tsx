@@ -8,6 +8,7 @@ import {
   type ProvisionStepperMode,
 } from "@/components/admin/account-provision-and-link-stepper";
 import { AccountGroupsSection } from "@/components/admin/account-groups-section";
+import { HrpProfileUnifiedView } from "@/components/hrp-profile/hrp-profile-unified-view";
 import {
   DepartmentSelectPicker,
   type SelectedDepartmentOption,
@@ -176,6 +177,7 @@ export function PersonDetailManager({
   const [reloadToken, setReloadToken] = useState(0);
   const [accountAccessReloadToken, setAccountAccessReloadToken] = useState(0);
   const [recruiterReloadToken, setRecruiterReloadToken] = useState(0);
+  const [unifiedProfileReloadToken, setUnifiedProfileReloadToken] = useState(0);
   const [latestAccountVersion, setLatestAccountVersion] = useState<number | null>(null);
   const [recruiterState, setRecruiterState] = useState<RecruiterLoadState>({ kind: "idle" });
 
@@ -336,7 +338,12 @@ export function PersonDetailManager({
     setReloadToken((v) => v + 1);
     setAccountAccessReloadToken((v) => v + 1);
     setRecruiterReloadToken((v) => v + 1);
+    setUnifiedProfileReloadToken((v) => v + 1);
   }, [refreshCheckpointBanner]);
+
+  const handleUnifiedProfileFieldsUpdated = useCallback(() => {
+    setReloadToken((v) => v + 1);
+  }, []);
 
   const handleAccountVersionChanged = useCallback((version: number) => {
     setLatestAccountVersion(version);
@@ -555,6 +562,7 @@ export function PersonDetailManager({
     setReloadToken((v) => v + 1);
     setAccountAccessReloadToken((v) => v + 1);
     setRecruiterReloadToken((v) => v + 1);
+    setUnifiedProfileReloadToken((v) => v + 1);
   }, [busy, pendingIntent]);
 
   const activeHeadAssignments = useMemo(
@@ -719,6 +727,7 @@ export function PersonDetailManager({
           closeDialog();
           setReloadToken((v) => v + 1);
           setAccountAccessReloadToken((v) => v + 1);
+          setUnifiedProfileReloadToken((v) => v + 1);
           return;
         }
         if (outcome.kind === "session-lost") {
@@ -755,6 +764,7 @@ export function PersonDetailManager({
           closeDialog();
           setReloadToken((v) => v + 1);
           setAccountAccessReloadToken((v) => v + 1);
+          setUnifiedProfileReloadToken((v) => v + 1);
           return;
         }
         if (
@@ -793,6 +803,7 @@ export function PersonDetailManager({
         setReloadToken((v) => v + 1);
         setAccountAccessReloadToken((v) => v + 1);
         setRecruiterReloadToken((v) => v + 1);
+        setUnifiedProfileReloadToken((v) => v + 1);
         return;
       }
       if (outcome.kind === "denied") {
@@ -996,6 +1007,7 @@ export function PersonDetailManager({
       });
       setAccountAccessReloadToken((v) => v + 1);
       setRecruiterReloadToken((v) => v + 1);
+      setUnifiedProfileReloadToken((v) => v + 1);
       if (hadPendingUncertain) {
         // WP12 §3.10 / R1-OCC: Reloading after 503/network drop NEVER wipes pendingIntent (frozen idempotency key & expected_version).
         setUncertainInspected(true);
@@ -1413,7 +1425,7 @@ export function PersonDetailManager({
                 )}
               </div>
             }
-            description={`Ngày gia nhập: ${formatOrgDate(person.joined_on)} · Ngày hiệu lực tổ chức: ${formatOrgDate(state.kind === "ready" ? state.authorizationDate : null)}`}
+            description={`Ngày vào làm: ${formatOrgDate(person.joined_on)} · Ngày hiệu lực tổ chức: ${formatOrgDate(state.kind === "ready" ? state.authorizationDate : null)}`}
             actions={
               <Button variant="primary" size="md" onClick={openEditDialog} disabled={isDialogLocked}>
                 Sửa hồ sơ
@@ -1463,7 +1475,7 @@ export function PersonDetailManager({
                     <dd className="font-mono font-semibold text-[var(--navy)]">{person.employee_code}</dd>
                   </div>
                   <div>
-                    <dt className="text-xs text-muted">Ngày gia nhập</dt>
+                    <dt className="text-xs text-muted">Ngày vào làm</dt>
                     <dd className="font-mono font-medium text-[var(--navy)]">{formatOrgDate(person.joined_on)}</dd>
                   </div>
                 </dl>
@@ -1954,6 +1966,21 @@ export function PersonDetailManager({
             )}
           </Card>
           </div>
+
+          {/* Unified 360° HRP Staff Profile (Phase 1–3) */}
+          <section
+            id="unified-profile"
+            data-testid="person-unified-profile-section"
+            className="pt-2"
+          >
+            <HrpProfileUnifiedView
+              key={person.person_id}
+              mode="admin"
+              personId={person.person_id}
+              reloadToken={unifiedProfileReloadToken}
+              onFieldsUpdated={handleUnifiedProfileFieldsUpdated}
+            />
+          </section>
         </>
       ) : null}
 
@@ -2110,7 +2137,7 @@ export function PersonDetailManager({
                     htmlFor="edit-person-joined-on"
                     className="mb-1 block text-sm font-medium text-foreground"
                   >
-                    Ngày gia nhập (tùy chọn)
+                    Ngày vào làm (tùy chọn)
                   </label>
                   <VnDateField
                     id="edit-person-joined-on"
