@@ -1,11 +1,11 @@
 "use client";
 
 import Link from "next/link";
-import { Globe2, Palette } from "lucide-react";
+import { Globe2, Palette, ShieldAlert } from "lucide-react";
 
 import { cn } from "@/lib/utils";
 
-export type AdminSettingsTab = "appearance" | "portal-branding";
+export type AdminSettingsTab = "appearance" | "portal-branding" | "maintenance";
 
 const SETTINGS_TABS: ReadonlyArray<{
   id: AdminSettingsTab;
@@ -27,6 +27,13 @@ const SETTINGS_TABS: ReadonlyArray<{
     href: "/admin/settings/portal-branding",
     scopeBadge: "Công khai",
     icon: Globe2,
+  },
+  {
+    id: "maintenance",
+    label: "Chế độ bảo trì",
+    href: "/admin/settings/maintenance",
+    scopeBadge: "Vận hành",
+    icon: ShieldAlert,
   },
 ];
 

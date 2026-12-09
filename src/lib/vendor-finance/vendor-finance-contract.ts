@@ -3813,6 +3813,7 @@ export type VendorFinanceContextVendorOption = {
   display_name: string;
   active: boolean;
   tax_type?: VendorFinanceTaxType | null;
+  account_username?: string | null;
 };
 
 export type VendorFinanceContextCollaboratorOption = {
@@ -3820,6 +3821,7 @@ export type VendorFinanceContextCollaboratorOption = {
   display_name: string;
   active: boolean;
   tax_type: VendorFinanceTaxType | null;
+  account_username?: string | null;
 };
 
 export type VendorFinanceContextPartnerOption = {
@@ -3828,6 +3830,7 @@ export type VendorFinanceContextPartnerOption = {
   display_name: string;
   active: boolean;
   tax_type: VendorFinanceTaxType | null;
+  account_username?: string | null;
 };
 
 export type VendorFinanceContextProjectOption = {
@@ -5462,7 +5465,11 @@ export function projectActorContextOptions(
   for (const rawVendor of value.vendors) {
     if (
       !isRecord(rawVendor) ||
-      !requiredAndOptionalKeysOnly(rawVendor, ["vendor_id", "display_name", "active"], ["tax_type"])
+      !requiredAndOptionalKeysOnly(
+        rawVendor,
+        ["vendor_id", "display_name", "active"],
+        ["tax_type", "account_username"],
+      )
     ) {
       return null;
     }
@@ -5471,11 +5478,14 @@ export function projectActorContextOptions(
     const active = boolVal(rawVendor.active);
     const hasTaxType = "tax_type" in rawVendor;
     const taxType = hasTaxType ? nullableTaxTypeVal(rawVendor.tax_type) : undefined;
+    const hasAccountUsername = "account_username" in rawVendor;
+    const accountUsername = hasAccountUsername ? nullableStr(rawVendor.account_username) : undefined;
     if (
       vendorId === null ||
       displayName === null ||
       active === null ||
-      (hasTaxType && taxType === undefined)
+      (hasTaxType && taxType === undefined) ||
+      (hasAccountUsername && accountUsername === undefined)
     ) {
       return null;
     }
@@ -5484,6 +5494,7 @@ export function projectActorContextOptions(
       display_name: displayName,
       active,
       ...(hasTaxType ? { tax_type: taxType } : {}),
+      ...(hasAccountUsername ? { account_username: accountUsername } : {}),
     });
   }
 
@@ -5494,7 +5505,11 @@ export function projectActorContextOptions(
     for (const rawCollab of value.collaborators) {
       if (
         !isRecord(rawCollab) ||
-        !exactKeys(rawCollab, ["collaborator_id", "display_name", "active", "tax_type"])
+        !requiredAndOptionalKeysOnly(
+          rawCollab,
+          ["collaborator_id", "display_name", "active", "tax_type"],
+          ["account_username"],
+        )
       ) {
         return null;
       }
@@ -5504,11 +5519,14 @@ export function projectActorContextOptions(
       const displayName = nonEmptyStr(rawCollab.display_name);
       const active = boolVal(rawCollab.active);
       const taxType = nullableTaxTypeVal(rawCollab.tax_type);
+      const hasAccountUsername = "account_username" in rawCollab;
+      const accountUsername = hasAccountUsername ? nullableStr(rawCollab.account_username) : undefined;
       if (
         collaboratorId === null ||
         displayName === null ||
         active === null ||
-        taxType === undefined
+        taxType === undefined ||
+        (hasAccountUsername && accountUsername === undefined)
       ) {
         return null;
       }
@@ -5517,6 +5535,7 @@ export function projectActorContextOptions(
         display_name: displayName,
         active,
         tax_type: taxType,
+        ...(hasAccountUsername ? { account_username: accountUsername } : {}),
       });
     }
   }
@@ -5528,13 +5547,11 @@ export function projectActorContextOptions(
     for (const rawPartner of value.partners) {
       if (
         !isRecord(rawPartner) ||
-        !exactKeys(rawPartner, [
-          "partner_kind",
-          "partner_id",
-          "display_name",
-          "active",
-          "tax_type",
-        ])
+        !requiredAndOptionalKeysOnly(
+          rawPartner,
+          ["partner_kind", "partner_id", "display_name", "active", "tax_type"],
+          ["account_username"],
+        )
       ) {
         return null;
       }
@@ -5545,12 +5562,15 @@ export function projectActorContextOptions(
       const displayName = nonEmptyStr(rawPartner.display_name);
       const active = boolVal(rawPartner.active);
       const taxType = nullableTaxTypeVal(rawPartner.tax_type);
+      const hasAccountUsername = "account_username" in rawPartner;
+      const accountUsername = hasAccountUsername ? nullableStr(rawPartner.account_username) : undefined;
       if (
         partnerKind === null ||
         partnerId === null ||
         displayName === null ||
         active === null ||
-        taxType === undefined
+        taxType === undefined ||
+        (hasAccountUsername && accountUsername === undefined)
       ) {
         return null;
       }
@@ -5560,6 +5580,7 @@ export function projectActorContextOptions(
         display_name: displayName,
         active,
         tax_type: taxType,
+        ...(hasAccountUsername ? { account_username: accountUsername } : {}),
       });
     }
   }
