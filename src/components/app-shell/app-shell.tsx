@@ -66,7 +66,6 @@ import {
   isWorkerPortalEnabled,
 } from "@/lib/worker-portal/feature-flags";
 
-import { ApplicationNotificationsControl } from "./application-notifications-control";
 import { TransferNotificationsControl } from "./transfer-notifications-control";
 import { BiShellSwitcher } from "./bi-shell-switcher";
 import type {
@@ -75,6 +74,13 @@ import type {
 } from "./shell-types";
 import { TopNavShell } from "./top-nav-shell";
 import { UserSessionControl } from "./user-session-control";
+
+const CRM_NAV_ENTRY_IDS = new Set([
+  "crm-today",
+  "crm-leads",
+  "crm-re-engagement",
+  "crm-management",
+]);
 
 const WORK_REPORTS_NAV_ENTRY_IDS = new Set([
   "work-reports",
@@ -164,6 +170,7 @@ export async function AppShell({
     }
     return (
       (!WORK_REPORTS_NAV_ENTRY_IDS.has(entry.id) || workReportsEnabled) &&
+      (!CRM_NAV_ENTRY_IDS.has(entry.id) || directEntryApiEnabled) &&
       ((entry.id !== "finance" && entry.id !== "finance-reports") ||
         vendorFinanceEnabled) &&
       ((entry.id !== "leave" &&
@@ -251,13 +258,6 @@ export async function AppShell({
 
   const biInternalSurface = isBiInternalSurface(effectiveSurface);
 
-  const applicationNotificationsControl =
-    !biInternalSurface || Boolean(actor?.worker_account)
-      ? null
-      : recruitmentPostsEnabled && actor !== null && !actor.partner_account ? (
-          <ApplicationNotificationsControl />
-        ) : null;
-
   const transferNotificationsControl =
     !biInternalSurface || Boolean(actor?.worker_account)
       ? null
@@ -265,15 +265,7 @@ export async function AppShell({
           <TransferNotificationsControl />
         ) : null;
 
-  const notificationsControl =
-    applicationNotificationsControl && transferNotificationsControl ? (
-      <>
-        {transferNotificationsControl}
-        {applicationNotificationsControl}
-      </>
-    ) : (
-      transferNotificationsControl ?? applicationNotificationsControl
-    );
+  const notificationsControl = transferNotificationsControl;
 
   const bulletinsControl =
     biInternalSurface && !(publicPortalHost || actor?.worker_account) && canViewBulletins ? (

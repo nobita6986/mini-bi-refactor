@@ -86,6 +86,7 @@ const POSTGRES_TEST_FILES = new Set([
   "scripts/hrp-unify-joined-on-work-start-db.test.mjs",
   "scripts/hrp-tech-fixes-db.test.mjs",
   "scripts/crm-v1-foundation-db.test.mjs",
+  "scripts/crm-v1-phase2-db.test.mjs",
 ]);
 // shortcut: median suite durations (s) from green CI runs #368-#374
 // (47466900370, 47472539908, 47473567193, 47491478395, 47526693625, 47528150508, 47529970104);
@@ -267,6 +268,7 @@ const PGLITE_TEST_WEIGHTS = {
   "test:worker-portal-phase1": 0.5,
   "test:hrp-staff-profile-phase3": 1,
   "test:crm-n8n-ingest": 0.6,
+  "test:crm-v1-workspace-api": 1,
 };
 const POSTGRES_TEST_WEIGHTS = {
   "test:hf-nwc-acl-postcondition": 158.5,
@@ -287,6 +289,7 @@ const POSTGRES_TEST_WEIGHTS = {
   "test:hrp-unify-joined-on-work-start": 10,
   "test:hrp-tech-fixes": 6,
   "test:crm-v1-foundation": 16,
+  "test:crm-v1-phase2-db": 12,
   "test:wp10-7-3b-team-leader-authz-managed-cutover": 11.6,
   "test:pr28-cleanup-preflight": 9.2,
   "test:vendor-referrer-attribution": 9,

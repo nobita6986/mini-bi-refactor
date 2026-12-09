@@ -407,7 +407,7 @@ test("PageShell & globals.css unify Web BI content frame at max-w-[1440px] witho
   }
 });
 
-test("header controls use FileText for Đơn ứng tuyển, Bell quick link for Bản tin HRPartner, and compact 1024px fit", () => {
+test("header controls keep Bell quick link for Bản tin HRPartner, remove ApplicationNotificationsControl from AppShell, and keep compact 1024px fit", () => {
   const notificationsSource = readFileSync(
     new URL("./application-notifications-control.tsx", import.meta.url),
     "utf8",
@@ -417,17 +417,9 @@ test("header controls use FileText for Đơn ứng tuyển, Bell quick link for 
     "utf8",
   );
 
-  assert.match(notificationsSource, /import \{ FileText \} from "lucide-react"/);
-  assert.match(notificationsSource, /<FileText className="h-4 w-4" aria-hidden="true" \/>/);
-  assert.match(notificationsSource, /`Đơn ứng tuyển \(\$\{unreadCount\} mới\)`/);
-  assert.match(notificationsSource, /: "Đơn ứng tuyển"/);
-  assert.match(notificationsSource, /Mở hộp thư Đơn ứng tuyển/);
-  assert.match(notificationsSource, /<DropdownMenu\.Root[\s\S]*?modal=\{false\}/);
-  assert.match(
-    notificationsSource,
-    /<DropdownMenu\.Content[\s\S]*?align="end"[\s\S]*?sideOffset=\{8\}[\s\S]*?collisionPadding=\{12\}[\s\S]*?z-50/,
-  );
-  assert.match(notificationsSource, /h-11 w-11 shrink-0[\s\S]*lg:h-9 lg:w-9 xl:h-10 xl:w-10/);
+  assert.match(notificationsSource, /export const JOB_APPLICATIONS_CHANGED_EVENT/);
+  assert.doesNotMatch(appShellSource, /ApplicationNotificationsControl/);
+  assert.doesNotMatch(appShellSource, /application-notifications-control/);
 
   assert.match(appShellSource, /import \{ Bell \} from "lucide-react"/);
   assert.match(

@@ -1,0 +1,494 @@
+.crmShell {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  overflow-x: clip;
+}
+
+.crmPanel {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 1.125rem;
+  box-shadow: var(--shadow-card);
+  min-width: 0;
+}
+
+.crmPanelMuted {
+  background: var(--surface-muted);
+  border: 1px solid var(--border);
+  border-radius: 0.9375rem;
+  min-width: 0;
+}
+
+:global(html[data-theme="hrpartner-glass"]) .crmPanel {
+  background: color-mix(in srgb, var(--surface) 84%, transparent);
+  backdrop-filter: blur(10px);
+  border-color: color-mix(in srgb, var(--border) 78%, var(--foreground) 12%);
+}
+
+/* KPI Strip */
+.kpiGrid {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 0.75rem;
+}
+
+@media (max-width: 1279.98px) {
+  .kpiGrid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 639.98px) {
+  .kpiGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.625rem;
+  }
+}
+
+.kpiCard {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.875rem 1rem;
+  border-radius: 1rem;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+  text-align: left;
+  transition:
+    border-color var(--ui-motion-hover, 160ms) var(--ui-motion-ease, cubic-bezier(0.22, 1, 0.36, 1)),
+    background-color var(--ui-motion-hover, 160ms) var(--ui-motion-ease, cubic-bezier(0.22, 1, 0.36, 1)),
+    transform var(--ui-motion-hover, 160ms) var(--ui-motion-ease, cubic-bezier(0.22, 1, 0.36, 1));
+  min-width: 0;
+}
+
+.kpiCard:hover {
+  border-color: var(--primary-soft-border);
+  background: var(--surface-hover);
+  transform: translateY(-1px);
+}
+
+.kpiCard[data-tone="danger"] {
+  border-color: color-mix(in srgb, #e11d48 32%, var(--border) 68%);
+  background: color-mix(in srgb, #e11d48 6%, var(--surface) 94%);
+}
+
+.kpiCard[data-tone="warning"] {
+  border-color: color-mix(in srgb, #d97706 32%, var(--border) 68%);
+  background: color-mix(in srgb, #d97706 6%, var(--surface) 94%);
+}
+
+.kpiCard[data-tone="success"] {
+  border-color: color-mix(in srgb, #059669 32%, var(--border) 68%);
+  background: color-mix(in srgb, #059669 6%, var(--surface) 94%);
+}
+
+.kpiCard[data-tone="primary"] {
+  border-color: var(--primary-soft-border);
+  background: color-mix(in srgb, var(--primary) 6%, var(--surface) 94%);
+}
+
+.kpiValue {
+  font-size: clamp(1.375rem, 1.15rem + 0.7vw, 1.75rem);
+  font-weight: 700;
+  line-height: 1.15;
+  color: var(--navy);
+  font-variant-numeric: tabular-nums;
+}
+
+.kpiLabel {
+  font-size: 0.75rem;
+  font-weight: 500;
+  line-height: 1.35;
+  color: var(--muted);
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Today 2-Column Workspace */
+.todayColumns {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 0.85fr);
+  gap: 1rem;
+  align-items: start;
+}
+
+@media (max-width: 1023.98px) {
+  .todayColumns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.queueList {
+  display: flex;
+  flex-direction: column;
+}
+
+.queueRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.875rem 1rem;
+  border-top: 1px solid var(--border);
+  transition: background-color 140ms ease;
+}
+
+.queueRow:first-child {
+  border-top: 0;
+}
+
+.queueRow:hover {
+  background: var(--surface-hover);
+}
+
+/* Filter Chips & Presets */
+.chipBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.filterChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  min-height: 2.125rem;
+  padding: 0.25rem 0.75rem;
+  border-radius: 9999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--foreground);
+  font-size: 0.75rem;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease,
+    color 140ms ease;
+}
+
+.filterChip:hover {
+  border-color: var(--primary-soft-border);
+  background: var(--surface-hover);
+}
+
+.filterChip[data-active="true"] {
+  border-color: var(--primary);
+  background: var(--primary);
+  color: var(--on-primary);
+  font-weight: 600;
+}
+
+@media (max-width: 767.98px) {
+  .filterChip {
+    min-height: 2.75rem;
+    padding-inline: 0.875rem;
+  }
+}
+
+/* Colored Tag Pill (10 palette tokens, skin + dark mode safe) */
+.tagPill {
+  --tag-tone: #2563eb;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  max-width: 100%;
+  padding: 0.1875rem 0.5625rem;
+  border-radius: 9999px;
+  border: 1px solid color-mix(in srgb, var(--tag-tone) 30%, var(--border) 70%);
+  background: color-mix(in srgb, var(--tag-tone) 12%, var(--surface) 88%);
+  color: color-mix(in srgb, var(--tag-tone) 72%, var(--foreground) 28%);
+  font-size: 0.72rem;
+  font-weight: 600;
+  line-height: 1.25;
+  white-space: nowrap;
+}
+
+.tagPill[data-compact="true"] {
+  padding: 0.125rem 0.45rem;
+  font-size: 0.6875rem;
+}
+
+.tagDot {
+  width: 0.45rem;
+  height: 0.45rem;
+  border-radius: 9999px;
+  background: var(--tag-tone);
+  flex-shrink: 0;
+}
+
+.tagRemoveBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1rem;
+  height: 1rem;
+  margin-right: -0.15rem;
+  border-radius: 9999px;
+  color: currentColor;
+  opacity: 0.72;
+  cursor: pointer;
+}
+
+.tagRemoveBtn:hover {
+  opacity: 1;
+  background: color-mix(in srgb, var(--tag-tone) 18%, transparent);
+}
+
+.tagPill[data-color="sky"],
+.tagDotSwatch[data-color="sky"] {
+  --tag-tone: #0284c7;
+}
+.tagPill[data-color="teal"],
+.tagDotSwatch[data-color="teal"] {
+  --tag-tone: #0d9488;
+}
+.tagPill[data-color="blue"],
+.tagDotSwatch[data-color="blue"] {
+  --tag-tone: #2563eb;
+}
+.tagPill[data-color="indigo"],
+.tagDotSwatch[data-color="indigo"] {
+  --tag-tone: #4f46e5;
+}
+.tagPill[data-color="amber"],
+.tagDotSwatch[data-color="amber"] {
+  --tag-tone: #d97706;
+}
+.tagPill[data-color="emerald"],
+.tagDotSwatch[data-color="emerald"] {
+  --tag-tone: #059669;
+}
+.tagPill[data-color="orange"],
+.tagDotSwatch[data-color="orange"] {
+  --tag-tone: #ea580c;
+}
+.tagPill[data-color="rose"],
+.tagDotSwatch[data-color="rose"] {
+  --tag-tone: #e11d48;
+}
+.tagPill[data-color="violet"],
+.tagDotSwatch[data-color="violet"] {
+  --tag-tone: #7c3aed;
+}
+.tagPill[data-color="slate"],
+.tagDotSwatch[data-color="slate"] {
+  --tag-tone: #64748b;
+}
+
+@media (prefers-color-scheme: dark) {
+  .tagPill {
+    border-color: color-mix(in srgb, var(--tag-tone) 42%, var(--border) 58%);
+    background: color-mix(in srgb, var(--tag-tone) 20%, var(--surface) 80%);
+    color: color-mix(in srgb, var(--tag-tone) 34%, var(--foreground) 66%);
+  }
+}
+
+/* 5-Column Kanban Board */
+.kanbanScroller {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
+  padding-bottom: 0.5rem;
+  -webkit-overflow-scrolling: touch;
+}
+
+.kanbanBoard {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(262px, 1fr));
+  gap: 0.75rem;
+  min-width: 1320px;
+}
+
+@media (max-width: 767.98px) {
+  .kanbanBoard {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+}
+
+.kanbanColumn {
+  display: flex;
+  flex-direction: column;
+  gap: 0.625rem;
+  padding: 0.75rem;
+  border-radius: 1rem;
+  border: 1px solid var(--border);
+  background: var(--surface-muted);
+  min-height: 18rem;
+  transition:
+    border-color 140ms ease,
+    background-color 140ms ease;
+}
+
+.kanbanColumn[data-drag-over="true"] {
+  border-color: var(--primary);
+  background: var(--primary-soft);
+}
+
+.kanbanColumnHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding-bottom: 0.375rem;
+  border-bottom: 1px solid var(--border);
+}
+
+.kanbanCard {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: 0.75rem;
+  border-radius: 0.875rem;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
+  transition:
+    border-color 140ms ease,
+    box-shadow 140ms ease,
+    opacity 140ms ease;
+}
+
+.kanbanCard:hover {
+  border-color: var(--primary-soft-border);
+  box-shadow: var(--shadow-card);
+}
+
+.kanbanCard[data-dragging="true"] {
+  opacity: 0.55;
+}
+
+/* Popovers & Slide-over Drawers */
+.popoverSurface {
+  z-index: 70;
+  width: min(22rem, calc(100vw - 1.5rem));
+  border-radius: 1rem;
+  border: 1px solid var(--border);
+  background: var(--surface-elevated);
+  color: var(--foreground);
+  padding: 0.875rem;
+  box-shadow: var(--shadow-dialog);
+}
+
+:global(html[data-theme="hrpartner-glass"]) .popoverSurface {
+  background: color-mix(in srgb, var(--surface) 94%, transparent);
+  backdrop-filter: blur(12px);
+}
+
+.drawerOverlay {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  background: var(--backdrop);
+  backdrop-filter: blur(5px);
+}
+
+.drawerContent {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 55;
+  display: flex;
+  flex-direction: column;
+  width: min(980px, 100vw);
+  max-width: 100vw;
+  background: var(--surface);
+  color: var(--foreground);
+  border-left: 1px solid var(--border);
+  box-shadow: var(--shadow-dialog);
+  outline: none;
+}
+
+.drawerContentNarrow {
+  width: min(560px, 100vw);
+}
+
+.drawerHeader {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.625rem;
+  padding: 0.875rem 1.25rem;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-elevated);
+}
+
+.drawerBody {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  padding: 1.125rem 1.25rem calc(1.5rem + env(safe-area-inset-bottom));
+}
+
+.drawerSplit {
+  display: grid;
+  grid-template-columns: minmax(0, 0.95fr) minmax(0, 1.05fr);
+  gap: 1.125rem;
+  align-items: start;
+}
+
+@media (max-width: 860px) {
+  .drawerSplit {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .drawerHeader,
+  .drawerBody {
+    padding-inline: 0.875rem;
+  }
+}
+
+.timelineList {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  padding-left: 1rem;
+  border-left: 1px solid var(--border);
+}
+
+.timelineItem {
+  position: relative;
+  padding: 0.625rem 0.75rem;
+  border-radius: 0.75rem;
+  border: 1px solid var(--border);
+  background: var(--surface-muted);
+}
+
+.timelineDot {
+  position: absolute;
+  left: -1.3125rem;
+  top: 0.875rem;
+  width: 0.5625rem;
+  height: 0.5625rem;
+  border-radius: 9999px;
+  border: 2px solid var(--surface);
+  background: var(--primary);
+}
+
+.touchTarget {
+  min-height: 2.25rem;
+}
+
+@media (max-width: 767.98px) {
+  .touchTarget {
+    min-height: 2.75rem;
+  }
+}

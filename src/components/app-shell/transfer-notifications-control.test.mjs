@@ -373,12 +373,12 @@ test("TransferNotificationsControl renders unread badge, marks read on click, na
   handle.unmount();
 });
 
-test("AppShell mounts TransferNotificationsControl alongside ApplicationNotificationsControl with zero console logs", () => {
+test("AppShell mounts TransferNotificationsControl without ApplicationNotificationsControl and with zero console logs", () => {
   const appShellSource = readFileSync(new URL("./app-shell.tsx", import.meta.url), "utf8");
   const controlSource = readFileSync(new URL("./transfer-notifications-control.tsx", import.meta.url), "utf8");
   assert.match(appShellSource, /import \{ TransferNotificationsControl \} from "\.\/transfer-notifications-control"/);
   assert.match(appShellSource, /<TransferNotificationsControl \/>/);
-  assert.match(appShellSource, /<ApplicationNotificationsControl \/>/);
+  assert.doesNotMatch(appShellSource, /<ApplicationNotificationsControl \/>/);
   assert.doesNotMatch(controlSource, /console\.(log|info|warn|error)/);
   assert.doesNotMatch(controlSource, /national_id/);
 });

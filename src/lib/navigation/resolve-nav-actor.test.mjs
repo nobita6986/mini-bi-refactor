@@ -325,3 +325,22 @@ test("WP8D-2 R1: resolveWorkReportAssignmentAccessForRequest & resolveWorkReport
   assert.match(resolveNavActor, /projection\.hasWorkReportAssignmentAccess\s*=\s*true/);
   assert.match(registryCapability, /hasWorkReportAssignmentAccess\?:\s*boolean;/);
 });
+
+test("CRM Gói 2: resolveCrmAccessForRequest is wrapped by React cache(), fails closed for external/disabled actors, and projects CRM flags", () => {
+  assert.match(
+    resolveNavActor,
+    /export\s+const\s+resolveCrmAccessForRequest\s*=\s*cache\(/,
+  );
+  assert.match(
+    resolveNavActor,
+    /createCrmRepository\(\)\.getActorAccess\(/,
+  );
+  assert.match(resolveNavActor, /projection\.hasCrmAccess\s*=\s*true/);
+  assert.match(resolveNavActor, /projection\.hasCrmOperateAccess\s*=\s*true/);
+  assert.match(resolveNavActor, /projection\.hasCrmManagementAccess\s*=\s*true/);
+  assert.match(resolveNavActor, /projection\.hasCrmBodAnalyticsAccess\s*=\s*true/);
+  assert.match(registryCapability, /hasCrmAccess\?:\s*boolean;/);
+  assert.match(registryCapability, /hasCrmOperateAccess\?:\s*boolean;/);
+  assert.match(registryCapability, /hasCrmManagementAccess\?:\s*boolean;/);
+  assert.match(registryCapability, /hasCrmBodAnalyticsAccess\?:\s*boolean;/);
+});

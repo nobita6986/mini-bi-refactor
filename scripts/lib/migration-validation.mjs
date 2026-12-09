@@ -778,6 +778,17 @@ export const CRM_V1_FOUNDATION_RPC_SIGNATURES = Object.freeze([
   "public.crm_enqueue_offboarding_candidates_v1(uuid, uuid, uuid[], boolean, text, uuid, uuid, text)",
   "public.crm_get_analytics_summary_v1(uuid, uuid, date, date, text, uuid, text)",
 ]);
+export const CRM_V1_PHASE2_MIGRATION_NAME =
+  "20261209180000_crm_v1_phase2_tags_masking_and_helpers.sql";
+export const CRM_V1_PHASE2_RPC_SIGNATURES = Object.freeze([
+  "public.crm_list_tags_v1(uuid, uuid, boolean)",
+  "public.crm_upsert_tag_v1(uuid, uuid, uuid, integer, text, text, text, text, integer, boolean, text)",
+  "public.crm_set_care_cycle_tags_v1(uuid, uuid, uuid[], uuid[], text, text)",
+  "public.crm_list_care_cycles_v2(uuid, uuid, text, text, text, uuid, text, uuid, uuid, text, boolean, boolean, boolean, integer, integer, uuid[], text)",
+  "public.crm_check_phone_live_v1(uuid, uuid, text)",
+  "public.crm_convert_tier1_by_cccd_v1(uuid, uuid, uuid, text, text, date, text, text, text, text, text, text)",
+  "public.crm_get_reference_catalogs_v1(uuid, uuid)",
+]);
 export const HR_BULLETINS_RPC_SIGNATURES = Object.freeze([
   "public.hr_bulletin_list_mobile_feed(uuid, uuid, text, integer, boolean, timestamp with time zone, uuid, integer)",
   "public.hr_bulletin_get_detail(uuid, uuid, uuid, boolean)",
@@ -1176,6 +1187,7 @@ export function buildS0T1CAppliedFlags(appliedMapOrSet) {
       HRP_TECH_FIXES_SESSION_PM_FILTER_MIGRATION_NAME,
     ),
     crmV1FoundationApplied: has(CRM_V1_FOUNDATION_MIGRATION_NAME),
+    crmV1Phase2Applied: has(CRM_V1_PHASE2_MIGRATION_NAME),
   };
 }
 
@@ -1275,6 +1287,7 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
     workerIdentityR3RootAccountApplied = false,
     hrpTechFixesSessionPmFilterApplied = false,
     crmV1FoundationApplied = false,
+    crmV1Phase2Applied = false,
   } = flags ?? {};
 
   const rawBaseAllowlist = extractS0T1CAllowlistSignatures(migrationSql);
@@ -1480,6 +1493,7 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
       ? [HRP_TECH_FIXES_SESSION_PM_FILTER_RPC_SIGNATURE]
       : []),
     ...(crmV1FoundationApplied ? CRM_V1_FOUNDATION_RPC_SIGNATURES : []),
+    ...(crmV1Phase2Applied ? CRM_V1_PHASE2_RPC_SIGNATURES : []),
   ]
     .filter((sig) => !pr28CleanupApplied || !PR28_CLEANUP_RETIRED_RPC_SIGNATURES.includes(sig))
     .filter(

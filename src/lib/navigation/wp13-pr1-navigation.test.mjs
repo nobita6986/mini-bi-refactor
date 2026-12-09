@@ -198,7 +198,8 @@ function simulateAppShellMenu({
     (entry.id !== "salary-advances" || directEntryApiEnabled) &&
     (entry.id !== "recruitment-posts" || directEntryApiEnabled) &&
     (entry.id !== "workforce-offboarding" || directEntryApiEnabled) &&
-    (entry.id !== "bulletins" || directEntryApiEnabled);
+    (entry.id !== "bulletins" || directEntryApiEnabled) &&
+    (!entry.id.startsWith("crm-") || directEntryApiEnabled);
 
   const filtered = filterEntriesForActor({
     viewport,
@@ -239,6 +240,7 @@ test("F1: 6 top-level items order Tổng quan → Tuyển dụng → Chấm côn
       [
         "Tổng quan",
         "group:Tuyển dụng",
+        "group:Chăm sóc NLĐ",
         "group:Chấm công & Nghỉ phép",
         "group:Công việc",
         "group:Tài chính",

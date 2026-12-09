@@ -137,6 +137,10 @@ test("proxy maintenance guard enforces independent BI and Portal scopes + exempt
     "/attendance/workers",
     "/leave",
     "/recruitment-posts",
+    "/crm",
+    "/crm/leads",
+    "/crm/re-engagement",
+    "/crm/management",
     "/work-reports/my-reports",
     "/salary-advances",
     "/bulletins",
@@ -175,6 +179,8 @@ test("proxy maintenance guard enforces independent BI and Portal scopes + exempt
     "/api/worker-attendance/reconciliation",
     "/api/workforce/offboarding",
     "/api/bulletins",
+    "/api/crm/today",
+    "/api/crm/leads",
   ]) {
     const res = evaluateProxyMaintenance({
       pathname: biApi,

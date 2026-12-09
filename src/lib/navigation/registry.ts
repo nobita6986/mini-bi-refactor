@@ -20,6 +20,7 @@ import {
   BarChart3,
   Briefcase,
   Building2,
+  CalendarClock,
   CalendarDays,
   CheckCircle2,
   ClipboardList,
@@ -30,6 +31,7 @@ import {
   FileDiff,
   FileSpreadsheet,
   GitCompareArrows,
+  HeartHandshake,
   History,
   KeyRound,
   LayoutDashboard,
@@ -41,13 +43,16 @@ import {
   Newspaper,
   NotebookPen,
   Palette,
+  PhoneCall,
   Receipt,
   ScanSearch,
   Settings,
   ShieldCheck,
+  SlidersHorizontal,
   Store,
   UserCheck,
   UserPlus,
+  UserSearch,
   Users,
   UserX,
   type LucideIcon,
@@ -98,6 +103,8 @@ export type NavCapability =
   | "work_report_templates"
   | "work_report_delegations"
   | "workforce_offboarding"
+  | "crm_operate"
+  | "crm_management_or_bod"
   | "leave"
   | "leave_approvals"
   | "attendance_explanations"
@@ -120,6 +127,7 @@ export type NavVisibility = {
 
 export type NavGroupId =
   | "recruitment"
+  | "crm"
   | "attendance-leave"
   | "work"
   | "finance"
@@ -128,6 +136,7 @@ export type NavGroupId =
 
 export const NAV_GROUP_LABELS: Readonly<Record<NavGroupId, string>> = {
   recruitment: "Tuyển dụng",
+  crm: "Chăm sóc NLĐ",
   "attendance-leave": "Chấm công & Nghỉ phép",
   work: "Công việc",
   finance: "Tài chính",
@@ -417,6 +426,53 @@ export const NAV_ENTRIES: ReadonlyArray<NavEntry> = [
     capability: "catalog_admin_area",
     group: "recruitment",
     subGroup: "recruitment-catalog",
+    visibility: { desktop: true, mobile: true },
+  },
+
+  // Chăm sóc NLĐ (CRM)
+  {
+    id: "crm-today",
+    label: "Hôm nay",
+    path: "/crm",
+    exactPaths: ["/crm"],
+    description: "Không gian làm việc trong ngày: lịch hẹn, gọi lại và dẫn nhập nhanh.",
+    icon: CalendarClock,
+    status: "current",
+    capability: "crm_operate",
+    group: "crm",
+    visibility: { desktop: true, mobile: true },
+  },
+  {
+    id: "crm-leads",
+    label: "Hồ sơ & Chăm sóc",
+    path: "/crm/leads",
+    description: "Hàng chờ, hồ sơ chăm sóc ứng viên và chuyển đổi theo CCCD.",
+    icon: PhoneCall,
+    status: "current",
+    capability: "crm_operate",
+    group: "crm",
+    visibility: { desktop: true, mobile: true },
+  },
+  {
+    id: "crm-re-engagement",
+    label: "Tái chăm sóc NLĐ nghỉ",
+    path: "/crm/re-engagement",
+    description: "Danh sách NLĐ đã nghỉ việc đủ điều kiện tái chăm sóc tuyển dụng.",
+    icon: UserSearch,
+    status: "current",
+    capability: "crm_operate",
+    group: "crm",
+    visibility: { desktop: true, mobile: true },
+  },
+  {
+    id: "crm-management",
+    label: "Đối soát & Quản lý",
+    path: "/crm/management",
+    description: "Điều phối hàng chờ, đối soát chuyển đổi, cấu hình chính sách và phân tích CRM.",
+    icon: SlidersHorizontal,
+    status: "current",
+    capability: "crm_management_or_bod",
+    group: "crm",
     visibility: { desktop: true, mobile: true },
   },
 

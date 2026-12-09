@@ -28,6 +28,17 @@ test("safe destination allowlist: static routes, allowlisted tabs, and canonical
 
   assert.equal(resolveSafeAuthDestination("/leave?tab=approvals"), "/leave?tab=approvals");
   assert.equal(resolveSafeAuthDestination("/leave?tab=explanations"), "/leave?tab=explanations");
+  assert.equal(resolveSafeAuthDestination("/crm"), "/crm");
+  assert.equal(resolveSafeAuthDestination("/crm/leads"), "/crm/leads");
+  assert.equal(resolveSafeAuthDestination("/crm/re-engagement"), "/crm/re-engagement");
+  assert.equal(resolveSafeAuthDestination("/crm/management"), "/crm/management");
+  for (const tab of ["queue", "reconcile", "settings", "analytics"]) {
+    assert.equal(
+      resolveSafeAuthDestination(`/crm/management?tab=${tab}&evil=1`),
+      `/crm/management?tab=${tab}`,
+    );
+  }
+  assert.equal(resolveSafeAuthDestination("/crm/management?tab=bad"), "/crm/management");
   assert.equal(resolveSafeAuthDestination("/leave?tab=personal"), "/leave");
   assert.equal(resolveSafeAuthDestination("/leave/admin?tab=reports"), "/leave/admin?tab=reports");
   assert.equal(resolveSafeAuthDestination("/work-reports/assignments?tab=groups"), "/work-reports/assignments?tab=groups");
