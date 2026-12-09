@@ -24,6 +24,8 @@ import {
 } from "lucide-react";
 
 import {
+  canActorMutateCycleTags,
+  canActorQuickMoveCycleStage,
   CRM_MUTABLE_STAGES,
   CRM_SOURCE_CHANNELS,
   CRM_STAGES,
@@ -293,6 +295,7 @@ export function CrmLeadsWorkspace({ access }: { access: CrmServerAccess }) {
   }, [loadLeads, loadMetadata]);
 
   const orderedIds = useMemo(() => items.map((i) => i.care_cycle_id), [items]);
+  const canManageCrm = Boolean(crmAccess?.can_manage_crm || access.canManageCrm);
   const activeTags = useMemo(
     () => (catalogs?.tags ?? []).filter((t) => t.active !== false),
     [catalogs],
@@ -1145,6 +1148,16 @@ export function CrmLeadsWorkspace({ access }: { access: CrmServerAccess }) {
                     <div className="flex flex-col gap-2">
                       {colItems.map((item) => {
                         const overdue = isOverdueIso(item.next_action_due_at);
+                        const canMutateTags = canActorMutateCycleTags({
+                          canManageCrm,
+                          queueState: item.queue_state,
+                          phoneMasked: item.phone_masked,
+                        });
+                        const canQuickMoveStage = canActorQuickMoveCycleStage({
+                          canManageCrm,
+                          queueState: item.queue_state,
+                          phoneMasked: item.phone_masked,
+                        });
                         const telHref = !item.phone_masked
                           ? toTelHref(item.primary_phone)
                           : null;
@@ -1155,7 +1168,7 @@ export function CrmLeadsWorkspace({ access }: { access: CrmServerAccess }) {
                         return (
                           <article
                             key={item.care_cycle_id}
-                            draggable={item.queue_state === "ASSIGNED"}
+                            draggable={canQuickMoveStage}
                             data-dragging={
                               draggingCycleId === item.care_cycle_id ? "true" : undefined
                             }
@@ -1221,16 +1234,27 @@ export function CrmLeadsWorkspace({ access }: { access: CrmServerAccess }) {
 
                             <div className="flex flex-wrap items-center gap-1">
                               {item.tags.map((tag) => (
-                                <CrmTagBadge key={tag.tag_id} tag={tag} compact />
+                                <CrmTagBadge
+                                  key={tag.tag_id}
+                                  tag={tag}
+                                  compact
+                                  onRemove={
+                                    canMutateTags
+                                      ? () => void handleToggleRowTag(item, tag.tag_id, false)
+                                      : undefined
+                                  }
+                                />
                               ))}
-                              <CrmTagPickerPopover
-                                tags={activeTags}
-                                selectedTagIds={item.tags.map((t) => t.tag_id)}
-                                currentStage={item.stage}
-                                onToggleTag={(tagId, nextSel) =>
-                                  void handleToggleRowTag(item, tagId, nextSel)
-                                }
-                              />
+                              {canMutateTags ? (
+                                <CrmTagPickerPopover
+                                  tags={activeTags}
+                                  selectedTagIds={item.tags.map((t) => t.tag_id)}
+                                  currentStage={item.stage}
+                                  onToggleTag={(tagId, nextSel) =>
+                                    void handleToggleRowTag(item, tagId, nextSel)
+                                  }
+                                />
+                              ) : null}
                             </div>
 
                             {item.next_action_due_at ? (
@@ -1255,10 +1279,11 @@ export function CrmLeadsWorkspace({ access }: { access: CrmServerAccess }) {
                               <select
                                 aria-label={`Đổi giai đoạn cho ${item.full_name}`}
                                 value={item.stage}
+                                disabled={!canQuickMoveStage}
                                 onChange={(e) =>
                                   void handleStageMove(item, e.target.value as CrmStage)
                                 }
-                                className="max-w-[8.5rem] border px-1.5 py-1 text-[11px]"
+                                className="max-w-[8.5rem] border px-1.5 py-1 text-[11px] disabled:cursor-not-allowed disabled:opacity-55"
                               >
                                 {CRM_KANBAN_STAGES.map((st) => (
                                   <option key={st} value={st}>
@@ -1350,6 +1375,11 @@ export function CrmLeadsWorkspace({ access }: { access: CrmServerAccess }) {
                   {items.map((item) => {
                     const checked = selectedIds.includes(item.care_cycle_id);
                     const overdue = isOverdueIso(item.next_action_due_at);
+                    const canMutateTags = canActorMutateCycleTags({
+                      canManageCrm,
+                      queueState: item.queue_state,
+                      phoneMasked: item.phone_masked,
+                    });
                     const telHref = !item.phone_masked
                       ? toTelHref(item.primary_phone)
                       : null;
@@ -1472,19 +1502,25 @@ export function CrmLeadsWorkspace({ access }: { access: CrmServerAccess }) {
                                 key={tag.tag_id}
                                 tag={tag}
                                 compact
-                                onRemove={() =>
-                                  void handleToggleRowTag(item, tag.tag_id, false)
+                                onRemove={
+                                  canMutateTags
+                                    ? () => void handleToggleRowTag(item, tag.tag_id, false)
+                                    : undefined
                                 }
                               />
                             ))}
-                            <CrmTagPickerPopover
-                              tags={activeTags}
-                              selectedTagIds={item.tags.map((t) => t.tag_id)}
-                              currentStage={item.stage}
-                              onToggleTag={(tagId, nextSel) =>
-                                void handleToggleRowTag(item, tagId, nextSel)
-                              }
-                            />
+                            {canMutateTags ? (
+                              <CrmTagPickerPopover
+                                tags={activeTags}
+                                selectedTagIds={item.tags.map((t) => t.tag_id)}
+                                currentStage={item.stage}
+                                onToggleTag={(tagId, nextSel) =>
+                                  void handleToggleRowTag(item, tagId, nextSel)
+                                }
+                              />
+                            ) : item.tags.length === 0 ? (
+                              <span className="text-[11px] text-muted">—</span>
+                            ) : null}
                           </div>
                         </td>
 

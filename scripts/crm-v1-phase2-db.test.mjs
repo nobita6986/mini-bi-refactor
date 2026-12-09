@@ -911,6 +911,49 @@ describe("CRM V1 Phase 2 — Real PG18 Tags, Masking, Helper RPCs & Additive Ana
     assert.equal(liveSerialized.includes("079200020001"), false, "crm_check_phone_live_v1 must contain 0 CCCD");
     assert.equal(liveSerialized.includes("ghi chú riêng tư"), false, "crm_check_phone_live_v1 must contain 0 private notes");
 
+    // 3a-bis. Unlinked historical direct_entries fallback (worker_id is null) + normalized phone expression indexes
+    const legacyOffEntry = await createSubmittedEntry({
+      projectId: "PROJ_P2_A",
+      displayName: "Trịnh Thị Lịch Sử Chưa Gắn",
+      phone: "0944111222",
+      cccd: "079200029999",
+      workerId: null,
+      firstWorkDate: workDate,
+      offEffectiveDate: offDate,
+      leaveReason: "Hết hạn thời vụ (ghi chú lịch sử kín)",
+    });
+    assert.ok(legacyOffEntry.entryId);
+    knownPiiTokens.add("079200029999");
+
+    const legacyLiveCheck = await rpcOn(
+      db,
+      "crm_check_phone_live_v1",
+      [actors.agent1.auth, actors.agent1.app, "+84 (944) 111-222"],
+      CASTS.checkPhoneLive,
+    );
+    assert.equal(legacyLiveCheck.phone_normalized, "0944111222");
+    assert.equal(legacyLiveCheck.former_worker.worker_id, null);
+    assert.equal(legacyLiveCheck.former_worker.worker_code, null);
+    assert.equal(legacyLiveCheck.former_worker.display_name, "Trịnh Thị Lịch Sử Chưa Gắn");
+    assert.equal(legacyLiveCheck.former_worker.current_status, "OFF");
+    assert.equal(legacyLiveCheck.former_worker.last_project_name, "Dự án Phase2 A");
+    assert.equal(JSON.stringify(legacyLiveCheck).includes("079200029999"), false);
+    assert.equal(JSON.stringify(legacyLiveCheck).includes("ghi chú lịch sử kín"), false);
+
+    const { rows: phoneIdxRows } = await db.query(
+      `select c.relname, i.indisvalid
+         from pg_catalog.pg_index i
+         join pg_catalog.pg_class c on c.oid = i.indexrelid
+         join pg_catalog.pg_namespace n on n.oid = c.relnamespace
+        where n.nspname = 'public'
+          and c.relname in ('worker_profiles_active_norm_phone_idx', 'direct_entries_provided_norm_phone_idx')
+        order by c.relname asc`,
+    );
+    assert.deepEqual(phoneIdxRows, [
+      { relname: "direct_entries_provided_norm_phone_idx", indisvalid: true },
+      { relname: "worker_profiles_active_norm_phone_idx", indisvalid: true },
+    ]);
+
     // 3b. crm_convert_tier1_by_cccd_v1
     const convLead1 = await rpcOn(
       db, "crm_create_manual_lead_v1",

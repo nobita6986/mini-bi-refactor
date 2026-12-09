@@ -2031,3 +2031,22 @@ export function parseAnalyticsSummaryQuery(
   }
   return { ok: true, data: parsed.data };
 }
+
+export function canActorMutateCycleTags(input: {
+  canManageCrm: boolean;
+  queueState: CrmQueueState;
+  phoneMasked: boolean;
+}): boolean {
+  if (input.canManageCrm) return true;
+  return !input.phoneMasked && input.queueState === "ASSIGNED";
+}
+
+export function canActorQuickMoveCycleStage(input: {
+  canManageCrm: boolean;
+  queueState: CrmQueueState;
+  phoneMasked: boolean;
+}): boolean {
+  if (input.queueState === "CLOSED") return false;
+  if (input.canManageCrm) return true;
+  return !input.phoneMasked && input.queueState === "ASSIGNED";
+}

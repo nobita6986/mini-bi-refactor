@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
+  canActorMutateCycleTags,
+  canActorQuickMoveCycleStage,
   crmAccessSchema,
   crmCareCycleDetailSchema,
   crmCatalogsSchema,
@@ -470,4 +472,50 @@ test("runtime Zod contract schemas match exact SQL shapes of detail, today works
     ],
   });
   assert.equal(catalogsParsed.success, true);
+});
+
+test("canActorMutateCycleTags & canActorQuickMoveCycleStage lock unclaimed QUEUED controls for CRM_AGENT", () => {
+  // CRM_AGENT on unclaimed QUEUED lead (phone_masked = true)
+  assert.equal(
+    canActorMutateCycleTags({ canManageCrm: false, queueState: "QUEUED", phoneMasked: true }),
+    false,
+  );
+  assert.equal(
+    canActorQuickMoveCycleStage({ canManageCrm: false, queueState: "QUEUED", phoneMasked: true }),
+    false,
+  );
+
+  // CRM_AGENT after claiming lead (ASSIGNED, phone_masked = false)
+  assert.equal(
+    canActorMutateCycleTags({ canManageCrm: false, queueState: "ASSIGNED", phoneMasked: false }),
+    true,
+  );
+  assert.equal(
+    canActorQuickMoveCycleStage({ canManageCrm: false, queueState: "ASSIGNED", phoneMasked: false }),
+    true,
+  );
+
+  // CRM_AGENT on CLOSED cycle
+  assert.equal(
+    canActorMutateCycleTags({ canManageCrm: false, queueState: "CLOSED", phoneMasked: false }),
+    false,
+  );
+  assert.equal(
+    canActorQuickMoveCycleStage({ canManageCrm: false, queueState: "CLOSED", phoneMasked: false }),
+    false,
+  );
+
+  // CRM_MANAGER / CRM_ADMIN can tag QUEUED/ASSIGNED/CLOSED and move QUEUED/ASSIGNED
+  assert.equal(
+    canActorMutateCycleTags({ canManageCrm: true, queueState: "QUEUED", phoneMasked: false }),
+    true,
+  );
+  assert.equal(
+    canActorQuickMoveCycleStage({ canManageCrm: true, queueState: "QUEUED", phoneMasked: false }),
+    true,
+  );
+  assert.equal(
+    canActorQuickMoveCycleStage({ canManageCrm: true, queueState: "CLOSED", phoneMasked: false }),
+    false,
+  );
 });

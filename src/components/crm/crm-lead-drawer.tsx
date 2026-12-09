@@ -18,6 +18,7 @@ import {
 import { Dialog } from "radix-ui";
 
 import {
+  canActorMutateCycleTags,
   CRM_ATTEMPT_CHANNELS,
   CRM_ATTEMPT_OUTCOMES,
   CRM_MUTABLE_STAGES,
@@ -592,6 +593,14 @@ export function CrmLeadDrawer({
   const canEditCycle = Boolean(
     detail && detail.cycle.queue_state === "ASSIGNED",
   );
+  const canMutateDrawerTags = Boolean(
+    detail &&
+      canActorMutateCycleTags({
+        canManageCrm: Boolean(access?.can_manage_crm),
+        queueState: detail.cycle.queue_state,
+        phoneMasked: detail.cycle.phone_masked,
+      }),
+  );
   const canSaveAttempt = Boolean(
     detail && detail.cycle.queue_state !== "CLOSED" &&
     (!detail.cycle.phone_masked || access?.can_manage_crm),
@@ -855,16 +864,24 @@ export function CrmLeadDrawer({
                             <CrmTagBadge
                               key={tag.tag_id}
                               tag={tag}
-                              onRemove={() => handleToggleTag(tag.tag_id, false)}
+                              onRemove={
+                                canMutateDrawerTags
+                                  ? () => handleToggleTag(tag.tag_id, false)
+                                  : undefined
+                              }
                             />
                           ))}
-                          <CrmTagPickerPopover
-                            tags={(catalogs?.tags ?? []).filter((t) => t.active !== false)}
-                            selectedTagIds={(detail.cycle.tags ?? []).map((t) => t.tag_id)}
-                            currentStage={detail.cycle.stage}
-                            onToggleTag={handleToggleTag}
-                            busy={tagging}
-                          />
+                          {canMutateDrawerTags ? (
+                            <CrmTagPickerPopover
+                              tags={(catalogs?.tags ?? []).filter((t) => t.active !== false)}
+                              selectedTagIds={(detail.cycle.tags ?? []).map((t) => t.tag_id)}
+                              currentStage={detail.cycle.stage}
+                              onToggleTag={handleToggleTag}
+                              busy={tagging}
+                            />
+                          ) : (detail.cycle.tags ?? []).length === 0 ? (
+                            <span className="text-xs text-muted">Nhận chăm sóc để gắn tag</span>
+                          ) : null}
                         </div>
                       </div>
                     </section>
