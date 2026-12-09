@@ -1391,3 +1391,183 @@ test("worker_account_provision and vendor_account_provision require ALL scope an
     { ok: false, reason: "ACTOR_REPOSITORY_INVALID" },
   );
 });
+
+test("internal HRP session_revoked_before enforces per-session verification and fails closed", async () => {
+  const sessionId = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeee1";
+  const revokedAt = "2026-12-08T06:56:25.123456+00:00";
+
+  // 1. session_revoked_before === null stays 100% backward-compatible (no verifyInternalSession required)
+  let verifyCalls = 0;
+  for (const unsetRecord of [
+    structuredClone(fixture.staff.record),
+    { ...structuredClone(fixture.staff.record), session_revoked_before: null },
+  ]) {
+    const unsetRevoke = await resolveActor({
+      session: {
+        auth_subject: fixture.staff.auth_subject,
+        provider: "supabase",
+        authenticated_at: null,
+      },
+      repository: {
+        loadByAuthSubject: async () => unsetRecord,
+        verifyInternalSession: async () => {
+          verifyCalls += 1;
+          return { ok: true };
+        },
+      },
+      at: timestamp,
+    });
+    assert.equal(unsetRevoke.ok, true);
+    assert.equal(verifyCalls, 0);
+    assert.equal("session_revoked_before" in unsetRevoke.actor, false);
+  }
+
+  // 2. Corrupt session_revoked_before fails closed as ACTOR_REPOSITORY_INVALID
+  for (const bad of ["not-a-date", "", "2026-02-30T00:00:00Z", 12345]) {
+    assert.deepEqual(
+      await resolveActor({
+        session: {
+          auth_subject: fixture.staff.auth_subject,
+          provider: "supabase",
+          authenticated_at: null,
+          session_id: sessionId,
+        },
+        repository: {
+          loadByAuthSubject: async () => ({
+            ...structuredClone(fixture.staff.record),
+            session_revoked_before: bad,
+          }),
+          verifyInternalSession: async () => ({ ok: true }),
+        },
+        at: timestamp,
+      }),
+      { ok: false, reason: "ACTOR_REPOSITORY_INVALID" },
+    );
+  }
+
+  // 3. Non-null session_revoked_before without verifyInternalSession -> UNAUTHENTICATED
+  assert.deepEqual(
+    await resolveActor({
+      session: {
+        auth_subject: fixture.staff.auth_subject,
+        provider: "supabase",
+        authenticated_at: null,
+        session_id: sessionId,
+      },
+      repository: {
+        loadByAuthSubject: async () => ({
+          ...structuredClone(fixture.staff.record),
+          session_revoked_before: revokedAt,
+        }),
+      },
+      at: timestamp,
+    }),
+    { ok: false, reason: "UNAUTHENTICATED" },
+  );
+
+  // 4. Non-null session_revoked_before without session_id -> UNAUTHENTICATED
+  assert.deepEqual(
+    await resolveActor({
+      session: {
+        auth_subject: fixture.staff.auth_subject,
+        provider: "supabase",
+        authenticated_at: null,
+      },
+      repository: {
+        loadByAuthSubject: async () => ({
+          ...structuredClone(fixture.staff.record),
+          session_revoked_before: revokedAt,
+        }),
+        verifyInternalSession: async () => ({ ok: true }),
+      },
+      at: timestamp,
+    }),
+    { ok: false, reason: "UNAUTHENTICATED" },
+  );
+
+  // 5. Rejected pre-reset session -> UNAUTHENTICATED; disabled -> ACTOR_DISABLED; thrown -> UNAUTHENTICATED
+  assert.deepEqual(
+    await resolveActor({
+      session: {
+        auth_subject: fixture.staff.auth_subject,
+        provider: "supabase",
+        authenticated_at: null,
+        read_session_id: async () => sessionId,
+      },
+      repository: {
+        loadByAuthSubject: async () => ({
+          ...structuredClone(fixture.staff.record),
+          session_revoked_before: revokedAt,
+        }),
+        verifyInternalSession: async () => ({ ok: false, reason: "UNAUTHENTICATED" }),
+      },
+      at: timestamp,
+    }),
+    { ok: false, reason: "UNAUTHENTICATED" },
+  );
+  assert.deepEqual(
+    await resolveActor({
+      session: {
+        auth_subject: fixture.staff.auth_subject,
+        provider: "supabase",
+        authenticated_at: null,
+        session_id: sessionId,
+      },
+      repository: {
+        loadByAuthSubject: async () => ({
+          ...structuredClone(fixture.staff.record),
+          session_revoked_before: revokedAt,
+        }),
+        verifyInternalSession: async () => ({ ok: false, reason: "ACTOR_DISABLED" }),
+      },
+      at: timestamp,
+    }),
+    { ok: false, reason: "ACTOR_DISABLED" },
+  );
+  assert.deepEqual(
+    await resolveActor({
+      session: {
+        auth_subject: fixture.staff.auth_subject,
+        provider: "supabase",
+        authenticated_at: null,
+        session_id: sessionId,
+      },
+      repository: {
+        loadByAuthSubject: async () => ({
+          ...structuredClone(fixture.staff.record),
+          session_revoked_before: revokedAt,
+        }),
+        verifyInternalSession: async () => {
+          throw new Error("rpc unavailable");
+        },
+      },
+      at: timestamp,
+    }),
+    { ok: false, reason: "UNAUTHENTICATED" },
+  );
+
+  // 6. Accepted post-reset session -> ok: true and session_revoked_before is NOT projected onto actor
+  const verifiedCalls = [];
+  const accepted = await resolveActor({
+    session: {
+      auth_subject: fixture.staff.auth_subject,
+      provider: "supabase",
+      authenticated_at: null,
+      read_session_id: async () => sessionId,
+    },
+    repository: {
+      loadByAuthSubject: async () => ({
+        ...structuredClone(fixture.staff.record),
+        session_revoked_before: revokedAt,
+      }),
+      verifyInternalSession: async (subject, sid) => {
+        verifiedCalls.push([subject, sid]);
+        return { ok: true };
+      },
+    },
+    at: timestamp,
+  });
+  assert.equal(accepted.ok, true);
+  assert.deepEqual(verifiedCalls, [[fixture.staff.auth_subject, sessionId]]);
+  assert.equal("session_revoked_before" in accepted.actor, false);
+});

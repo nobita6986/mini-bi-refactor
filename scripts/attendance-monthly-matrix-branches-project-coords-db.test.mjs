@@ -431,7 +431,9 @@ test("Migration 20261103120000 upgrades untouched Stage 1 default to 5 slots and
   }
 });
 
-test("HRP Branches, Branch Check-In Distance Snapshot Immutability, Project Coordinates, HRP Sync Catalog & Monthly Attendance Matrix Report", async () => {
+test("HRP Branches, Branch Check-In Distance Snapshot Immutability, Project Coordinates, HRP Sync Catalog & Monthly Attendance Matrix Report", async (t) => {
+  // Run between the historical October fixtures and the December policy changes.
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-12-07T05:00:00Z") });
   const { db } = await createDatabase();
   try {
     await seedActorsAndCatalog(db);

@@ -749,6 +749,10 @@ export const WORKER_IDENTITY_R3_ROOT_ACCOUNT_RPC_SIGNATURES = Object.freeze([
   "public.worker_account_provision_profile_begin(uuid, uuid, uuid, integer, text, text)",
   "public.worker_account_provision_profile_finalize(uuid, uuid, uuid, uuid, uuid, uuid, text)",
 ]);
+export const HRP_TECH_FIXES_SESSION_PM_FILTER_MIGRATION_NAME =
+  "20261208090000_hrp_tech_fixes_session_revoke_pm_and_workforce_filter.sql";
+export const HRP_TECH_FIXES_SESSION_PM_FILTER_RPC_SIGNATURE =
+  "public.direct_entry_verify_internal_session(uuid, uuid)";
 export const HR_BULLETINS_RPC_SIGNATURES = Object.freeze([
   "public.hr_bulletin_list_mobile_feed(uuid, uuid, text, integer, boolean, timestamp with time zone, uuid, integer)",
   "public.hr_bulletin_get_detail(uuid, uuid, uuid, boolean)",
@@ -1143,6 +1147,9 @@ export function buildS0T1CAppliedFlags(appliedMapOrSet) {
     workerIdentityR3RootAccountApplied: has(
       WORKER_IDENTITY_R3_ROOT_ACCOUNT_MIGRATION_NAME,
     ),
+    hrpTechFixesSessionPmFilterApplied: has(
+      HRP_TECH_FIXES_SESSION_PM_FILTER_MIGRATION_NAME,
+    ),
   };
 }
 
@@ -1240,6 +1247,7 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
     workerAttendanceReconciliationReportApplied = false,
     workerAttendanceMidShiftTransferApplied = false,
     workerIdentityR3RootAccountApplied = false,
+    hrpTechFixesSessionPmFilterApplied = false,
   } = flags ?? {};
 
   const rawBaseAllowlist = extractS0T1CAllowlistSignatures(migrationSql);
@@ -1440,6 +1448,9 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
       : []),
     ...(workerIdentityR3RootAccountApplied
       ? WORKER_IDENTITY_R3_ROOT_ACCOUNT_RPC_SIGNATURES
+      : []),
+    ...(hrpTechFixesSessionPmFilterApplied
+      ? [HRP_TECH_FIXES_SESSION_PM_FILTER_RPC_SIGNATURE]
       : []),
   ]
     .filter((sig) => !pr28CleanupApplied || !PR28_CLEANUP_RETIRED_RPC_SIGNATURES.includes(sig))

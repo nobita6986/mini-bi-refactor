@@ -173,6 +173,8 @@ import {
   WORKER_ATTENDANCE_MID_SHIFT_TRANSFER_RPC_SIGNATURES,
   WORKER_IDENTITY_R3_ROOT_ACCOUNT_MIGRATION_NAME,
   WORKER_IDENTITY_R3_ROOT_ACCOUNT_RPC_SIGNATURES,
+  HRP_TECH_FIXES_SESSION_PM_FILTER_MIGRATION_NAME,
+  HRP_TECH_FIXES_SESSION_PM_FILTER_RPC_SIGNATURE,
   PUBLIC_JOB_APPLICATIONS_MIGRATION_NAME,
   PUBLIC_JOB_APPLICATIONS_RPC_SIGNATURES,
   WORK_REPORT_ASSIGNMENT_ACCESS_PROBE_RPC_SIGNATURE,
@@ -1256,6 +1258,9 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
         ...(names.includes(WORKER_IDENTITY_R3_ROOT_ACCOUNT_MIGRATION_NAME)
           ? WORKER_IDENTITY_R3_ROOT_ACCOUNT_RPC_SIGNATURES
           : []),
+        ...(names.includes(HRP_TECH_FIXES_SESSION_PM_FILTER_MIGRATION_NAME)
+          ? [HRP_TECH_FIXES_SESSION_PM_FILTER_RPC_SIGNATURE]
+          : []),
         WORK_REPORT_ASSIGNMENT_ACCESS_PROBE_RPC_SIGNATURE);
       const retireVendorReferrerApplied = names.includes(RETIRE_VENDOR_REFERRER_FLOW_MIGRATION_NAME);
       const financeV2RpcsApplied = names.includes(FINANCE_V2_RPCS_MIGRATION_NAME);
@@ -1386,6 +1391,9 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
             : []),
           ...(names.includes(WORKER_IDENTITY_R3_ROOT_ACCOUNT_MIGRATION_NAME)
             ? WORKER_IDENTITY_R3_ROOT_ACCOUNT_RPC_SIGNATURES
+            : []),
+          ...(names.includes(HRP_TECH_FIXES_SESSION_PM_FILTER_MIGRATION_NAME)
+            ? [HRP_TECH_FIXES_SESSION_PM_FILTER_RPC_SIGNATURE]
             : []),
           WORK_REPORT_ASSIGNMENT_ACCESS_PROBE_RPC_SIGNATURE]
           .filter((sig) => !PR28_CLEANUP_RETIRED_RPC_SIGNATURES.includes(sig))
@@ -2232,6 +2240,29 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
             `Worker identity R3 RPC ${sig} grants EXECUTE only to service_role`,
           );
         }
+      }
+      if (names.includes(HRP_TECH_FIXES_SESSION_PM_FILTER_MIGRATION_NAME)) {
+        const hrpFixesMigration = await readFile(
+          path.join(MIGRATION_DIR, HRP_TECH_FIXES_SESSION_PM_FILTER_MIGRATION_NAME),
+          "utf8",
+        );
+        const hrpFixesNormalized = hrpFixesMigration
+          .replace(/\s+/g, " ")
+          .replace(/\(\s+/g, "(")
+          .replace(/\s+\)/g, ")")
+          .toLowerCase();
+        assert.ok(
+          hrpFixesNormalized.includes(
+            `revoke all on function ${HRP_TECH_FIXES_SESSION_PM_FILTER_RPC_SIGNATURE.toLowerCase()} from public, anon, authenticated, service_role;`,
+          ),
+          "HRP tech fixes session verify RPC revokes inherited RPC grants",
+        );
+        assert.ok(
+          hrpFixesNormalized.includes(
+            `grant execute on function ${HRP_TECH_FIXES_SESSION_PM_FILTER_RPC_SIGNATURE.toLowerCase()} to service_role;`,
+          ),
+          "HRP tech fixes session verify RPC grants EXECUTE only to service_role",
+        );
       }
       if (names.includes(WORKER_PORTAL_QUICK_APPLY_CONTACT_MIGRATION_NAME)) {
         const quickApplyContactMigration = await readFile(

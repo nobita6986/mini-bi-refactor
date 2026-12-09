@@ -435,6 +435,13 @@ async function runResetPassword(
     const finished = await deps.repository.finish({ ...actor.value, intent_id: intent.intent_id, outcome: "APPLIED", failure_code: null });
     logResetStage("finish", finished.ok ? "applied" : finished.kind);
     if (!finished.ok) return fail("ACCOUNT_OPERATION_AUTH_APPLIED_UNRECORDED", 500);
+    if (typeof auth.invalidateAuthSessions === "function") {
+      try {
+        await auth.invalidateAuthSessions({ auth_subject: read.data.auth_subject });
+      } catch {
+        // Best-effort only; DB session_revoked_before is authoritative.
+      }
+    }
     return respond({ ok: true }, 200);
   }
   if (reset.kind === "failure") {
