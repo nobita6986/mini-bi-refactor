@@ -1703,7 +1703,8 @@ describe("Vendor Referrer Attribution — PG18 Acceptance Suite", () => {
         : 0) +
       (postAppliedFlags.workerIdentityR3RootAccountApplied
         ? WORKER_IDENTITY_R3_ROOT_ACCOUNT_RPC_SIGNATURES.length
-        : 0);
+        : 0) +
+      (postAppliedFlags.hrpTechFixesSessionPmFilterApplied ? 1 : 0);
     assert.equal(postcond.details.expectedServiceCount, expectedPostServiceCount);
     assert.equal(postcond.details.actualServiceCount, expectedPostServiceCount);
 

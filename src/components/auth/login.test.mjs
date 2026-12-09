@@ -1,10 +1,18 @@
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
+import { registerHooks } from "node:module";
 import path from "node:path";
 import test from "node:test";
+import { pathToFileURL } from "node:url";
+import ts from "typescript";
 
 import { normalizeWorkerLoginCccd } from "../../lib/worker-portal/ui-helpers.ts";
 import { resolvePublicPortalUrl } from "../../lib/portal/host.ts";
+import {
+  createAuthLoginResponse,
+  createAuthSessionResponse,
+} from "../../lib/auth/auth-session-core.ts";
+import { DEFAULT_ORG_MAINTENANCE_STATE } from "../../lib/maintenance/contract.ts";
 
 function source(relative) {
   return readFileSync(new URL(relative, import.meta.url), "utf8");
@@ -86,6 +94,15 @@ test("login gate: session goi mot lan, safe redirect, khong auto-loop, khong lin
   assert.match(gate, /res\.status === 403/);
   assert.match(gate, /setAttempt\(\(value\) => value \+ 1\)/);
   assert.doesNotMatch(gate, /setTimeout|setInterval/);
+  assert.doesNotMatch(gate, /BI_MAINTENANCE_ADMIN_PATH|resolvedBiDestination|\/admin\/settings\/maintenance/);
+  assert.match(gate, /const biMaintenanceRecovery = !publicPortalHost && biMaintenanceActive;/);
+  assert.match(gate, /biMaintenanceActive:\s*biMaintenanceRecovery/);
+  assert.match(gate, /biMaintenanceActive=\{biMaintenanceRecovery\}/);
+  assert.match(gate, /destination=\{fallbackDestination\}/);
+  assert.match(gate, /rawNext=\{rawNext\}/);
+  assert.doesNotMatch(form, /\/admin\/settings\/maintenance/);
+  assert.match(form, /rawNext !== undefined \? rawNext : destination/);
+  assert.match(form, /\{\s*workerAttendanceEnabled,\s*biMaintenanceActive\s*\}/);
 });
 
 test("session control: logout 204 -> /login, khong gia vo thanh cong, 44px touch", () => {
@@ -200,4 +217,550 @@ test("shared Christmas 2006 skin uses strictly scoped CSS, HRPartner brand text,
       assert.doesNotMatch(svg, /<script\b/i, `${file} must not contain inline script`);
     }
   }
+});
+
+const REPO_ROOT = process.cwd();
+const hookState = {
+  slots: [],
+  cursor: 0,
+  effects: [],
+  nextParam: null,
+  replaced: [],
+  refreshed: 0,
+};
+
+function resetHookRuntime(nextParam = null) {
+  hookState.slots = [];
+  hookState.cursor = 0;
+  hookState.effects = [];
+  hookState.nextParam = nextParam;
+  hookState.replaced = [];
+  hookState.refreshed = 0;
+}
+
+function renderComponent(Component, props) {
+  hookState.cursor = 0;
+  hookState.effects = [];
+  return Component(props);
+}
+
+function findElement(node, predicate) {
+  if (!node || typeof node !== "object") return null;
+  if (Array.isArray(node)) {
+    for (const item of node) {
+      const found = findElement(item, predicate);
+      if (found) return found;
+    }
+    return null;
+  }
+  if (predicate(node)) return node;
+  if (node.props && "children" in node.props) {
+    return findElement(node.props.children, predicate);
+  }
+  return null;
+}
+
+function collectText(node) {
+  if (node == null || typeof node === "boolean") return "";
+  if (typeof node === "string" || typeof node === "number") return String(node);
+  if (Array.isArray(node)) return node.map(collectText).join("");
+  if (typeof node === "object" && node.props && "children" in node.props) {
+    return collectText(node.props.children);
+  }
+  return "";
+}
+
+globalThis.__loginTestRuntime = {
+  useState(initial) {
+    const idx = hookState.cursor++;
+    if (!(idx in hookState.slots)) {
+      hookState.slots[idx] = typeof initial === "function" ? initial() : initial;
+    }
+    const setState = (value) => {
+      hookState.slots[idx] = typeof value === "function" ? value(hookState.slots[idx]) : value;
+    };
+    return [hookState.slots[idx], setState];
+  },
+  useCallback(fn) {
+    return fn;
+  },
+  useEffect(effect) {
+    hookState.effects.push(effect);
+  },
+  useRouter() {
+    return {
+      replace(url) {
+        hookState.replaced.push(url);
+      },
+      refresh() {
+        hookState.refreshed += 1;
+      },
+    };
+  },
+  useSearchParams() {
+    return {
+      get(key) {
+        return key === "next" ? hookState.nextParam : null;
+      },
+    };
+  },
+  jsx(type, props) {
+    return { type, props: props ?? {} };
+  },
+  Fragment: Symbol.for("login-test.fragment"),
+  Image(props) {
+    return { type: "img", props };
+  },
+  Icon() {
+    return null;
+  },
+};
+
+registerHooks({
+  resolve(specifier, context, nextResolve) {
+    if (
+      specifier === "react" ||
+      specifier === "react/jsx-runtime" ||
+      specifier === "next/navigation" ||
+      specifier === "next/image" ||
+      specifier === "lucide-react"
+    ) {
+      return { format: "module", shortCircuit: true, url: `mock://${specifier}` };
+    }
+    if (specifier.startsWith("@/")) {
+      const target = path.join(REPO_ROOT, "src", specifier.slice(2));
+      for (const ext of ["", ".ts", ".tsx", ".js"]) {
+        const candidate = target + ext;
+        if (existsSync(candidate)) {
+          return nextResolve(pathToFileURL(candidate).href, context);
+        }
+      }
+    }
+    if (
+      (specifier.startsWith("./") || specifier.startsWith("../")) &&
+      !path.extname(specifier) &&
+      context.parentURL?.startsWith("file:")
+    ) {
+      const parentDir = path.dirname(new URL(context.parentURL).pathname.replace(/^\/([A-Za-z]:)/, "$1"));
+      const target = path.resolve(parentDir, specifier);
+      for (const ext of [".ts", ".tsx", ".js"]) {
+        const candidate = target + ext;
+        if (existsSync(candidate)) {
+          return nextResolve(pathToFileURL(candidate).href, context);
+        }
+      }
+    }
+    return nextResolve(specifier, context);
+  },
+  load(url, context, nextLoad) {
+    if (url === "mock://react") {
+      return {
+        format: "module",
+        shortCircuit: true,
+        source: `
+          const rt = globalThis.__loginTestRuntime;
+          export const useState = rt.useState;
+          export const useCallback = rt.useCallback;
+          export const useEffect = rt.useEffect;
+          export default { useState, useCallback, useEffect };
+        `,
+      };
+    }
+    if (url === "mock://react/jsx-runtime") {
+      return {
+        format: "module",
+        shortCircuit: true,
+        source: `
+          const rt = globalThis.__loginTestRuntime;
+          export const jsx = rt.jsx;
+          export const jsxs = rt.jsx;
+          export const Fragment = rt.Fragment;
+        `,
+      };
+    }
+    if (url === "mock://next/navigation") {
+      return {
+        format: "module",
+        shortCircuit: true,
+        source: `
+          const rt = globalThis.__loginTestRuntime;
+          export const useRouter = rt.useRouter;
+          export const useSearchParams = rt.useSearchParams;
+        `,
+      };
+    }
+    if (url === "mock://next/image") {
+      return {
+        format: "module",
+        shortCircuit: true,
+        source: `export default globalThis.__loginTestRuntime.Image;`,
+      };
+    }
+    if (url === "mock://lucide-react") {
+      return {
+        format: "module",
+        shortCircuit: true,
+        source: `
+          export const Eye = globalThis.__loginTestRuntime.Icon;
+          export const EyeOff = globalThis.__loginTestRuntime.Icon;
+        `,
+      };
+    }
+    if (url.endsWith(".tsx") || url.endsWith(".ts")) {
+      const fileSource = readFileSync(new URL(url), "utf8");
+      const { outputText } = ts.transpileModule(fileSource, {
+        compilerOptions: {
+          module: ts.ModuleKind.ESNext,
+          target: ts.ScriptTarget.ESNext,
+          jsx: ts.JsxEmit.ReactJSX,
+        },
+        fileName: url,
+      });
+      return { format: "module", shortCircuit: true, source: outputText };
+    }
+    return nextLoad(url, context);
+  },
+});
+
+const { LoginGate } = await import("./login-gate.tsx");
+const { LoginForm } = await import("./login-form.tsx");
+
+function makeAuthActors() {
+  const fullAdmin = {
+    auth_subject: "11111111-1111-4111-8111-111111111111",
+    app_user_id: "22222222-2222-4222-8222-222222222222",
+    display_name: "System Owner",
+    enabled: true,
+    capabilities: ["entry_admin", "recruiter_master_manage", "team_master_manage"],
+    scopes: [{ kind: "all", reference: "all", valid_from: "2026-01-01", valid_to: null }],
+    effective_grants: [
+      { capability: "entry_admin", scope_kind: "ALL", scope_id: null, source_type: "ROLE_BUNDLE", source_id: null },
+      { capability: "recruiter_master_manage", scope_kind: "ALL", scope_id: null, source_type: "ROLE_BUNDLE", source_id: null },
+      { capability: "team_master_manage", scope_kind: "ALL", scope_id: null, source_type: "ROLE_BUNDLE", source_id: null },
+    ],
+    self_recruiter_suggestion: null,
+    session: { provider: "supabase", verification: "getUser", authenticated_at: null },
+  };
+  const staffNonAdmin = {
+    auth_subject: "33333333-3333-4333-8333-333333333333",
+    app_user_id: "44444444-4444-4444-8444-444444444444",
+    display_name: "HR Staff",
+    enabled: true,
+    capabilities: ["entry_create", "recruiter_master_manage"],
+    scopes: [{ kind: "all", reference: "all", valid_from: "2026-01-01", valid_to: null }],
+    effective_grants: [
+      { capability: "entry_create", scope_kind: "ALL", scope_id: null, source_type: "ROLE_BUNDLE", source_id: null },
+    ],
+    self_recruiter_suggestion: null,
+    session: { provider: "supabase", verification: "getUser", authenticated_at: null },
+  };
+  const vendor = {
+    auth_subject: "55555555-5555-4555-8555-555555555555",
+    app_user_id: "66666666-6666-4666-8666-666666666666",
+    display_name: "Vendor A",
+    enabled: true,
+    capabilities: [],
+    scopes: [],
+    self_recruiter_suggestion: null,
+    partner_account: {
+      partner_kind: "VENDOR",
+      partner_id: "vendor_a",
+      account_state: "ACTIVE",
+      must_change_password: false,
+    },
+    session: { provider: "supabase", verification: "getUser", authenticated_at: null },
+  };
+  const ctv = {
+    auth_subject: "77777777-7777-4777-8777-777777777777",
+    app_user_id: "88888888-8888-4888-8888-888888888888",
+    display_name: "CTV One",
+    enabled: true,
+    capabilities: [],
+    scopes: [],
+    self_recruiter_suggestion: null,
+    partner_account: {
+      partner_kind: "COLLABORATOR",
+      partner_id: "ctv_one",
+      account_state: "ACTIVE",
+      must_change_password: false,
+    },
+    session: { provider: "supabase", verification: "getUser", authenticated_at: null },
+  };
+  return { fullAdmin, staffNonAdmin, vendor, ctv };
+}
+
+async function runGateSessionFlow({ nextParam, biMaintenanceActive, sessionResponse }) {
+  resetHookRuntime(nextParam);
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    assert.equal(url, "/api/auth/session");
+    return sessionResponse;
+  };
+  try {
+    renderComponent(LoginGate, {
+      allowedModes: ["hrp", "partner"],
+      biMaintenanceActive,
+      biMaintenanceMessage: biMaintenanceActive ? "Bảo trì Web BI." : null,
+    });
+    for (const effect of hookState.effects) {
+      effect();
+    }
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const tree = renderComponent(LoginGate, {
+      allowedModes: ["hrp", "partner"],
+      biMaintenanceActive,
+      biMaintenanceMessage: biMaintenanceActive ? "Bảo trì Web BI." : null,
+    });
+    return {
+      replaced: [...hookState.replaced],
+      loginFormEl: findElement(tree, (el) => el.type === LoginForm),
+      alertText: collectText(tree),
+    };
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+}
+
+async function runGatePlusFormSubmitFlow({
+  nextParam,
+  biMaintenanceActive,
+  loginMode,
+  identifier,
+  password,
+  loginResponse,
+}) {
+  const gateRes = await runGateSessionFlow({
+    nextParam,
+    biMaintenanceActive,
+    sessionResponse: new Response(JSON.stringify({ ok: false, code: "AUTH_UNAUTHENTICATED" }), {
+      status: 401,
+      headers: { "Content-Type": "application/json" },
+    }),
+  });
+  assert.ok(gateRes.loginFormEl, "401 session must render LoginForm");
+  const formProps = gateRes.loginFormEl.props;
+  assert.equal(formProps.rawNext, nextParam);
+  assert.equal(formProps.biMaintenanceActive, biMaintenanceActive);
+
+  resetHookRuntime(nextParam);
+  let tree = renderComponent(LoginForm, formProps);
+  if (loginMode) {
+    const modeBtn = findElement(
+      tree,
+      (el) =>
+        el.type === "button" &&
+        typeof el.props?.onClick === "function" &&
+        collectText(el) === (loginMode === "partner" ? "Vendor/CTV" : "HRP"),
+    );
+    assert.ok(modeBtn, `mode button for ${loginMode} must exist`);
+    modeBtn.props.onClick();
+    tree = renderComponent(LoginForm, formProps);
+  }
+  const emailInput = findElement(tree, (el) => el.type === "input" && el.props?.name === "email");
+  const passwordInput = findElement(tree, (el) => el.type === "input" && el.props?.name === "password");
+  emailInput.props.onChange({ target: { value: identifier } });
+  passwordInput.props.onChange({ target: { value: password } });
+  tree = renderComponent(LoginForm, formProps);
+
+  const formEl = findElement(tree, (el) => el.type === "form");
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    assert.equal(url, "/api/auth/login");
+    return loginResponse;
+  };
+  try {
+    await formEl.props.onSubmit({ preventDefault() {} });
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+  const afterTree = renderComponent(LoginForm, formProps);
+  return {
+    replaced: [...hookState.replaced],
+    errorText: collectText(findElement(afterTree, (el) => el.props?.id === "login-error")),
+  };
+}
+
+function makeServerLoginResponse({ actor, email, loginMode, maintenance }) {
+  return createAuthLoginResponse(
+    new Request("https://bi.hrpartner.vn/api/auth/login", {
+      method: "POST",
+      headers: {
+        Origin: "https://bi.hrpartner.vn",
+        Host: "bi.hrpartner.vn",
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ email, password: "secret", login_mode: loginMode }),
+    }),
+    {
+      createClient: async () => ({
+        auth: {
+          signInWithPassword: async () => ({
+            data: { user: { id: actor.auth_subject }, session: { access_token: "tok" } },
+            error: null,
+          }),
+          getUser: async () => ({ data: { user: { id: actor.auth_subject } }, error: null }),
+          signOut: async () => ({ error: null }),
+        },
+      }),
+      repository: { loadByAuthSubject: async () => null },
+      resolveActor: async () => ({ ok: true, actor }),
+      now: () => "2026-12-08T00:00:00Z",
+      hostScope: "bi",
+      partnerPortalEnabled: true,
+      getMaintenanceState: async () => maintenance,
+    },
+  );
+}
+
+test("LoginForm and LoginGate redirect Vendor, CTV, Full Admin, and non-admin staff consistently under BI and Portal maintenance", async () => {
+  const { fullAdmin, staffNonAdmin, vendor, ctv } = makeAuthActors();
+  const biOnly = { ...DEFAULT_ORG_MAINTENANCE_STATE, biEnabled: true, biMessage: "Bảo trì BI." };
+  const portalOnly = { ...DEFAULT_ORG_MAINTENANCE_STATE, portalEnabled: true, portalMessage: "Bảo trì Portal." };
+  const bothOn = {
+    ...DEFAULT_ORG_MAINTENANCE_STATE,
+    biEnabled: true,
+    biMessage: "Bảo trì BI.",
+    portalEnabled: true,
+    portalMessage: "Bảo trì Portal.",
+  };
+
+  // 1. BI maintenance ON, Portal OFF, BI host -> Vendor, CTV, Full Admin destinations match across LoginForm and LoginGate
+  for (const [label, actor, loginMode, identifier, nextParam, expectedUrl] of [
+    ["Vendor /login", vendor, "partner", "vendor_a", null, "/partner/recruitment"],
+    ["Vendor /login?next=/partner/finance", vendor, "partner", "vendor_a", "/partner/finance", "/partner/finance"],
+    ["CTV /login", ctv, "partner", "ctv_one", null, "/partner/profile"],
+    ["CTV /login?next=/partner/finance", ctv, "partner", "ctv_one", "/partner/finance", "/partner/finance"],
+    ["Full Admin /login", fullAdmin, "hrp", "admin@hrpartner.vn", null, "/admin/settings/maintenance"],
+  ]) {
+    const loginRes = await makeServerLoginResponse({
+      actor,
+      email: identifier,
+      loginMode,
+      maintenance: biOnly,
+    });
+    assert.equal(loginRes.status, 200, `${label} login API status`);
+    const formResult = await runGatePlusFormSubmitFlow({
+      nextParam,
+      biMaintenanceActive: true,
+      loginMode,
+      identifier,
+      password: "secret",
+      loginResponse: loginRes,
+    });
+    assert.deepEqual(formResult.replaced, [expectedUrl], `${label} LoginForm redirect`);
+
+    const sessionRes = await createAuthSessionResponse(
+      async () => ({ actor: { ok: true, actor } }),
+      { hostScope: "bi", getMaintenanceState: async () => biOnly },
+    );
+    assert.equal(sessionRes.status, 200, `${label} session API status`);
+    const gateResult = await runGateSessionFlow({
+      nextParam,
+      biMaintenanceActive: true,
+      sessionResponse: sessionRes,
+    });
+    assert.deepEqual(gateResult.replaced, [expectedUrl], `${label} LoginGate redirect`);
+  }
+
+  // Non-Full-Admin staff under BI maintenance: server returns 503 MAINTENANCE_MODE (scope: "bi")
+  const staffLoginRes = await makeServerLoginResponse({
+    actor: staffNonAdmin,
+    email: "hr@hrpartner.vn",
+    loginMode: "hrp",
+    maintenance: biOnly,
+  });
+  assert.equal(staffLoginRes.status, 503);
+  assert.equal((await staffLoginRes.clone().json()).scope, "bi");
+  const staffFormResult = await runGatePlusFormSubmitFlow({
+    nextParam: null,
+    biMaintenanceActive: true,
+    loginMode: "hrp",
+    identifier: "hr@hrpartner.vn",
+    password: "secret",
+    loginResponse: staffLoginRes,
+  });
+  assert.deepEqual(staffFormResult.replaced, []);
+  assert.match(staffFormResult.errorText, /Bảo trì BI\./);
+
+  const staffSessionRes = await createAuthSessionResponse(
+    async () => ({ actor: { ok: true, actor: staffNonAdmin } }),
+    { hostScope: "bi", getMaintenanceState: async () => biOnly },
+  );
+  assert.equal(staffSessionRes.status, 503);
+  const staffGateResult = await runGateSessionFlow({
+    nextParam: null,
+    biMaintenanceActive: true,
+    sessionResponse: staffSessionRes,
+  });
+  assert.deepEqual(staffGateResult.replaced, []);
+  assert.match(staffGateResult.alertText, /Bảo trì BI\./);
+
+  // 2. Portal maintenance ON -> Vendor & CTV receive 503 MAINTENANCE_MODE (scope: "portal")
+  for (const [label, actor, code] of [
+    ["Vendor", vendor, "vendor_a"],
+    ["CTV", ctv, "ctv_one"],
+  ]) {
+    const portalLoginRes = await makeServerLoginResponse({
+      actor,
+      email: code,
+      loginMode: "partner",
+      maintenance: portalOnly,
+    });
+    assert.equal(portalLoginRes.status, 503, `${label} login 503`);
+    assert.equal((await portalLoginRes.clone().json()).code, "MAINTENANCE_MODE");
+    assert.equal((await portalLoginRes.clone().json()).scope, "portal");
+
+    const portalSessionRes = await createAuthSessionResponse(
+      async () => ({ actor: { ok: true, actor } }),
+      { hostScope: "bi", getMaintenanceState: async () => portalOnly },
+    );
+    assert.equal(portalSessionRes.status, 503, `${label} session 503`);
+    assert.equal((await portalSessionRes.clone().json()).scope, "portal");
+  }
+
+  // 3. Both BI & Portal maintenance ON -> Full Admin 200 -> /admin/settings/maintenance; normal HRP staff 503 (scope: "bi")
+  const bothAdminLogin = await makeServerLoginResponse({
+    actor: fullAdmin,
+    email: "admin@hrpartner.vn",
+    loginMode: "hrp",
+    maintenance: bothOn,
+  });
+  assert.equal(bothAdminLogin.status, 200);
+  const bothAdminForm = await runGatePlusFormSubmitFlow({
+    nextParam: null,
+    biMaintenanceActive: true,
+    loginMode: "hrp",
+    identifier: "admin@hrpartner.vn",
+    password: "secret",
+    loginResponse: bothAdminLogin,
+  });
+  assert.deepEqual(bothAdminForm.replaced, ["/admin/settings/maintenance"]);
+
+  const bothAdminSession = await createAuthSessionResponse(
+    async () => ({ actor: { ok: true, actor: fullAdmin } }),
+    { hostScope: "bi", getMaintenanceState: async () => bothOn },
+  );
+  assert.equal(bothAdminSession.status, 200);
+  const bothAdminGate = await runGateSessionFlow({
+    nextParam: null,
+    biMaintenanceActive: true,
+    sessionResponse: bothAdminSession,
+  });
+  assert.deepEqual(bothAdminGate.replaced, ["/admin/settings/maintenance"]);
+
+  const bothStaffLogin = await makeServerLoginResponse({
+    actor: staffNonAdmin,
+    email: "hr@hrpartner.vn",
+    loginMode: "hrp",
+    maintenance: bothOn,
+  });
+  assert.equal(bothStaffLogin.status, 503);
+  assert.equal((await bothStaffLogin.json()).scope, "bi");
+
+  const bothStaffSession = await createAuthSessionResponse(
+    async () => ({ actor: { ok: true, actor: staffNonAdmin } }),
+    { hostScope: "bi", getMaintenanceState: async () => bothOn },
+  );
+  assert.equal(bothStaffSession.status, 503);
+  assert.equal((await bothStaffSession.json()).scope, "bi");
 });

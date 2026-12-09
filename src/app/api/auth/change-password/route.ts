@@ -2,6 +2,7 @@ import "server-only";
 
 import { createChangePasswordResponse } from "@/lib/auth/change-password-core";
 import { createChangePasswordDependencies } from "@/lib/auth/change-password-route-composition";
+import { getServerMaintenanceState } from "@/lib/maintenance/server-maintenance";
 import { resolvePortalHostRole } from "@/lib/portal/host";
 
 export const runtime = "nodejs";
@@ -13,5 +14,6 @@ export async function POST(request: Request): Promise<Response> {
   return createChangePasswordResponse(request, {
     ...createChangePasswordDependencies(),
     hostScope,
+    getMaintenanceState: () => getServerMaintenanceState(),
   });
 }

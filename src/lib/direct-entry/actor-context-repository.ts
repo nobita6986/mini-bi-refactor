@@ -2,6 +2,7 @@ import "server-only";
 
 import type {
   ActorRepository,
+  InternalSessionVerificationResult,
   PartnerSessionVerificationResult,
   WorkerLoginIdentifierResult,
   WorkerSessionVerificationResult,
@@ -67,6 +68,22 @@ function normalizePartnerSessionVerification(
 function normalizeWorkerSessionVerification(
   data: unknown,
 ): WorkerSessionVerificationResult {
+  if (typeof data !== "object" || data === null || Array.isArray(data)) {
+    return { ok: false, reason: "UNAUTHENTICATED" };
+  }
+  const record = data as Record<string, unknown>;
+  if (record.ok === true) {
+    return { ok: true };
+  }
+  if (record.reason === "ACTOR_DISABLED") {
+    return { ok: false, reason: "ACTOR_DISABLED" };
+  }
+  return { ok: false, reason: "UNAUTHENTICATED" };
+}
+
+function normalizeInternalSessionVerification(
+  data: unknown,
+): InternalSessionVerificationResult {
   if (typeof data !== "object" || data === null || Array.isArray(data)) {
     return { ok: false, reason: "UNAUTHENTICATED" };
   }
@@ -190,6 +207,29 @@ export function createDirectEntryActorRepository(
         return normalizeWorkerSessionVerification(data);
       } catch {
         console.error("[direct-entry] worker session verification RPC unavailable");
+        return { ok: false, reason: "UNAUTHENTICATED" };
+      }
+    },
+    async verifyInternalSession(
+      authSubject: string,
+      sessionId: string,
+    ): Promise<InternalSessionVerificationResult> {
+      try {
+        resolvedNamedRpc ??= createServiceRoleNamedRpc();
+        const { data, error } = await resolvedNamedRpc(
+          "direct_entry_verify_internal_session",
+          {
+            p_auth_subject: authSubject,
+            p_session_id: sessionId,
+          },
+        );
+        if (error) {
+          console.error("[direct-entry] internal session verification RPC failed");
+          return { ok: false, reason: "UNAUTHENTICATED" };
+        }
+        return normalizeInternalSessionVerification(data);
+      } catch {
+        console.error("[direct-entry] internal session verification RPC unavailable");
         return { ok: false, reason: "UNAUTHENTICATED" };
       }
     },

@@ -13,6 +13,9 @@ const inputClass =
 /** Searchable single-select; only the stable catalog id is committed as a filter. */
 export function CatalogFilterCombobox({
   id, label, allLabel, placeholder, options, value, disabled = false, onChange,
+  allowClear = false,
+  clearLabel = "Xóa lựa chọn",
+  dataTestId,
   containerClassName = "relative flex min-w-0 flex-col gap-1 text-sm",
   labelClassName = "font-medium text-muted",
   inputClassName = inputClass,
@@ -25,6 +28,9 @@ export function CatalogFilterCombobox({
   value: string;
   disabled?: boolean;
   onChange: (nextValue: string) => void;
+  allowClear?: boolean;
+  clearLabel?: string;
+  dataTestId?: string;
   containerClassName?: string;
   labelClassName?: string;
   inputClassName?: string;
@@ -41,6 +47,7 @@ export function CatalogFilterCombobox({
   const activeId = activeIndex >= 0 && activeIndex < visible.length ? visible[activeIndex].id : undefined;
   const selectedLabel = value === "" ? ""
     : (options.find((option) => option.id === value)?.label ?? "");
+  const showClearButton = allowClear && value !== "" && !disabled;
 
   const choose = (nextValue: string) => {
     setQuery("");
@@ -70,30 +77,47 @@ export function CatalogFilterCombobox({
   return (
     <div className={containerClassName}>
       <label htmlFor={id} className={labelClassName}>{label}</label>
-      <input
-        id={id}
-        type="text"
-        role="combobox"
-        aria-autocomplete="list"
-        aria-controls={listId}
-        aria-expanded={open}
-        aria-activedescendant={open && activeId !== undefined
-          ? listId + "-" + encodeURIComponent(activeId) : undefined}
-        className={inputClassName}
-        placeholder={placeholder}
-        disabled={disabled}
-        value={open ? query : selectedLabel}
-        onChange={(event) => {
-          setQuery(event.target.value);
-          setActiveIndex(-1);
-          setOpen(true);
-        }}
-        onFocus={() => { setQuery(""); setOpen(true); setActiveIndex(-1); }}
-        onKeyDown={onKeyDown}
-        onBlur={() => { setOpen(false); setActiveIndex(-1); }}
-      />
+      <div className="relative flex min-w-0 items-center">
+        <input
+          id={id}
+          data-testid={dataTestId}
+          type="text"
+          role="combobox"
+          aria-autocomplete="list"
+          aria-controls={listId}
+          aria-expanded={open}
+          aria-activedescendant={open && activeId !== undefined
+            ? listId + "-" + encodeURIComponent(activeId) : undefined}
+          className={showClearButton ? `${inputClassName} pr-8` : inputClassName}
+          placeholder={placeholder}
+          disabled={disabled}
+          value={open ? query : selectedLabel}
+          onChange={(event) => {
+            setQuery(event.target.value);
+            setActiveIndex(-1);
+            setOpen(true);
+          }}
+          onFocus={() => { setQuery(""); setOpen(true); setActiveIndex(-1); }}
+          onClick={() => { if (!open && !disabled) { setQuery(""); setOpen(true); setActiveIndex(-1); } }}
+          onKeyDown={onKeyDown}
+          onBlur={() => { setOpen(false); setActiveIndex(-1); }}
+        />
+        {showClearButton ? (
+          <button
+            type="button"
+            aria-label={clearLabel}
+            data-testid={dataTestId ? `${dataTestId}-clear` : undefined}
+            onMouseDown={(event) => event.preventDefault()}
+            onClick={() => choose("")}
+            className="absolute right-1.5 top-1/2 -translate-y-1/2 inline-flex h-7 w-7 items-center justify-center rounded-md text-sm font-medium text-muted transition hover:bg-surface-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+          >
+            <span aria-hidden="true">×</span>
+          </button>
+        ) : null}
+      </div>
       {open ? (
         <ul id={listId} role="listbox" aria-label={label + " — gợi ý"}
+          data-testid={dataTestId ? `${dataTestId}-listbox` : undefined}
           className="absolute top-full z-30 mt-1 max-h-64 w-full overflow-y-auto rounded-lg border border-border bg-surface py-1 shadow-lg">
           {visible.length === 0 ? (
             <li role="presentation" className="px-3 py-2 text-sm text-muted">Không có kết quả phù hợp</li>

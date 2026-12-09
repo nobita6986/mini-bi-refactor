@@ -119,6 +119,10 @@ test("worker directory displays server-filtered totals, not only the loaded page
   assert.match(source, /data-testid="worker-filter-labor-type"/);
   assert.match(source, /data-testid="worker-filter-date-from"/);
   assert.match(source, /data-testid="worker-filter-date-to"/);
+  assert.match(source, /data-testid="worker-filter-date-from"[\s\S]{0,200}showCalendarButton/);
+  assert.match(source, /data-testid="worker-filter-date-to"[\s\S]{0,200}showCalendarButton/);
+  assert.match(source, /resetSeq=\{dateFilterResetSeq\}/);
+  assert.match(source, /!dateFilterValidity\.from \|\| !dateFilterValidity\.to|dateFilterValidity\.from &&\s*dateFilterValidity\.to/);
   assert.match(source, /data-testid="worker-clear-filters"/);
   assert.match(source, /validateWorkerDirectoryDateRange/);
   assert.match(source, /setWorkerSummary\(null\)/,
@@ -755,6 +759,44 @@ test("Phase 5.3: bidirectional URL sync & root profile search payload helpers pr
     assert.equal(
       rebuilt,
       `scope=managed&project_id=PRJ_A&entry_id=${entryId}&intake_confirmation_status=PENDING`,
+    );
+
+    const parsedDates = readWorkerDirectoryQueryFromSearch(
+      "?scope=all&first_work_date_from=2026-12-05&first_work_date_to=2026-12-05",
+    );
+    assert.equal(parsedDates.firstWorkDateFrom, "2026-12-05");
+    assert.equal(parsedDates.firstWorkDateTo, "2026-12-05");
+    assert.equal(parsedDates.hasDirectoryParams, true);
+
+    const rejectedInvalidDates = readWorkerDirectoryQueryFromSearch(
+      "?scope=all&first_work_date_from=2026-02-31&first_work_date_to=31/02/2026",
+    );
+    assert.equal(rejectedInvalidDates.firstWorkDateFrom, undefined);
+    assert.equal(rejectedInvalidDates.firstWorkDateTo, undefined);
+
+    assert.equal(
+      buildWorkerDirectoryUrlSearch({
+        tab: "all",
+        projectId: "",
+        entryId: "",
+        workerId: "",
+        intakeConfirmationStatus: "",
+        firstWorkDateFrom: "2026-12-05",
+        firstWorkDateTo: "2026-12-05",
+      }),
+      "scope=all&first_work_date_from=2026-12-05&first_work_date_to=2026-12-05",
+    );
+    assert.equal(
+      buildWorkerDirectoryUrlSearch({
+        tab: "all",
+        projectId: "",
+        entryId: "",
+        workerId: "",
+        intakeConfirmationStatus: "",
+        firstWorkDateFrom: "2026-12-10",
+        firstWorkDateTo: "2026-12-05",
+      }),
+      "scope=all",
     );
 
     // Root profile search routes leading-zero CCCD strictly to POST JSON body

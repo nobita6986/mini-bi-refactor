@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  BI_MAINTENANCE_ADMIN_PATH,
   SAFE_PARTNER_DESTINATIONS,
   SAFE_WORKER_DESTINATIONS,
   authUiErrorMessage,
@@ -245,6 +246,139 @@ test("worker portal destinations & worker login error messages stay isolated and
   assert.equal(resolvePostLoginDestination({ partner_account: undefined }, "/worker/profile"), "/dashboard");
 });
 
+test("resolvePostLoginDestination only routes Full Admin BI staff to maintenance recovery when biMaintenanceActive is true", () => {
+  assert.equal(BI_MAINTENANCE_ADMIN_PATH, "/admin/settings/maintenance");
+
+  const fullAdmin = {
+    ok: true,
+    actor: {
+      capabilities: ["entry_admin", "recruiter_master_manage", "team_master_manage"],
+      scopes: [{ kind: "all", reference: "all" }],
+    },
+  };
+  const missingCapStaff = {
+    ok: true,
+    actor: {
+      capabilities: ["recruiter_master_manage", "team_master_manage"],
+      scopes: [{ kind: "all", reference: "all" }],
+    },
+  };
+  const teamScopedStaff = {
+    ok: true,
+    actor: {
+      capabilities: ["entry_admin", "recruiter_master_manage", "team_master_manage"],
+      scopes: [{ kind: "team", reference: "team-1" }],
+    },
+  };
+  const activeVendor = {
+    ok: true,
+    actor: {
+      capabilities: [],
+      scopes: [],
+      partner_account: { partner_kind: "VENDOR", account_state: "ACTIVE", must_change_password: false },
+    },
+  };
+  const activeCollab = {
+    ok: true,
+    actor: {
+      capabilities: [],
+      scopes: [],
+      partner_account: { partner_kind: "COLLABORATOR", account_state: "ACTIVE", must_change_password: false },
+    },
+  };
+  const activeWorker = {
+    ok: true,
+    actor: {
+      capabilities: [],
+      scopes: [],
+      worker_account: { account_state: "ACTIVE", must_change_password: false },
+    },
+  };
+
+  // Full Admin: redirected to maintenance recovery ONLY when biMaintenanceActive === true
+  assert.equal(
+    resolvePostLoginDestination(fullAdmin, null, { biMaintenanceActive: true }),
+    "/admin/settings/maintenance",
+  );
+  assert.equal(
+    resolvePostLoginDestination(fullAdmin, "/dashboard", { biMaintenanceActive: true }),
+    "/admin/settings/maintenance",
+  );
+  assert.equal(
+    resolvePostLoginDestination(fullAdmin, "/direct-entry", { biMaintenanceActive: true }),
+    "/admin/settings/maintenance",
+  );
+  assert.equal(
+    resolvePostLoginDestination(fullAdmin, null, { biMaintenanceActive: false }),
+    "/dashboard",
+  );
+  assert.equal(
+    resolvePostLoginDestination(fullAdmin, "/direct-entry", { biMaintenanceActive: false }),
+    "/direct-entry",
+  );
+
+  // Non-Full-Admin staff: never redirected to maintenance recovery
+  assert.equal(
+    resolvePostLoginDestination(missingCapStaff, null, { biMaintenanceActive: true }),
+    "/dashboard",
+  );
+  assert.equal(
+    resolvePostLoginDestination(missingCapStaff, "/direct-entry", { biMaintenanceActive: true }),
+    "/direct-entry",
+  );
+  assert.equal(
+    resolvePostLoginDestination(teamScopedStaff, null, { biMaintenanceActive: true }),
+    "/dashboard",
+  );
+  assert.equal(
+    resolvePostLoginDestination({ ok: true, actor: {} }, null, { biMaintenanceActive: true }),
+    "/dashboard",
+  );
+
+  // Vendor & CTV: never overridden to /admin/settings/maintenance when BI maintenance is active
+  assert.equal(
+    resolvePostLoginDestination(activeVendor, null, { biMaintenanceActive: true }),
+    "/partner/recruitment",
+  );
+  assert.equal(
+    resolvePostLoginDestination(activeVendor, "/partner/finance", { biMaintenanceActive: true }),
+    "/partner/finance",
+  );
+  assert.equal(
+    resolvePostLoginDestination(activeVendor, "/admin/settings/maintenance", { biMaintenanceActive: true }),
+    "/partner/recruitment",
+  );
+  assert.equal(
+    resolvePostLoginDestination(activeCollab, null, { biMaintenanceActive: true }),
+    "/partner/profile",
+  );
+  assert.equal(
+    resolvePostLoginDestination(activeCollab, "/partner/finance", { biMaintenanceActive: true }),
+    "/partner/finance",
+  );
+  assert.equal(
+    resolvePostLoginDestination(activeCollab, "/partner/recruitment", { biMaintenanceActive: true }),
+    "/partner/profile",
+  );
+  assert.equal(
+    resolvePostLoginDestination(activeCollab, "/admin/settings/maintenance", { biMaintenanceActive: true }),
+    "/partner/profile",
+  );
+
+  // Worker: never overridden to /admin/settings/maintenance
+  assert.equal(
+    resolvePostLoginDestination(activeWorker, null, { biMaintenanceActive: true }),
+    "/worker/profile",
+  );
+  assert.equal(
+    resolvePostLoginDestination(activeWorker, "/worker/attendance", {
+      workerAttendanceEnabled: true,
+      biMaintenanceActive: true,
+    }),
+    "/worker/attendance",
+  );
+});
+
 test("PM deep-link preservation on /direct-entry/workers and /direct-entry rejects raw CCCD and unknown params", () => {
   const entryId = "c1000000-0000-4000-8000-000000000001";
   const workerId = "a1000000-0000-4000-8000-000000000001";
@@ -366,4 +500,29 @@ test("PM deep-link preservation on /direct-entry/workers and /direct-entry rejec
     initialPageTab: "profiles",
   });
   assert.deepEqual(parseWorkerOperationsDeepLink({ tab: "unknown" }), {});
+
+  assert.equal(
+    resolveSafeAuthDestination(
+      "/direct-entry/workers?scope=all&first_work_date_from=2026-12-05&first_work_date_to=2026-12-05&evil=1",
+    ),
+    "/direct-entry/workers?scope=all&first_work_date_from=2026-12-05&first_work_date_to=2026-12-05",
+  );
+  assert.equal(
+    resolveSafeAuthDestination(
+      "/direct-entry/workers?scope=all&first_work_date_from=2026-02-31&first_work_date_to=invalid",
+    ),
+    "/direct-entry/workers?scope=all",
+  );
+  assert.deepEqual(
+    parseWorkerOperationsDeepLink({
+      scope: "all",
+      first_work_date_from: "2026-12-05",
+      first_work_date_to: "2026-12-05",
+    }),
+    {
+      initialScope: "all",
+      initialFirstWorkDateFrom: "2026-12-05",
+      initialFirstWorkDateTo: "2026-12-05",
+    },
+  );
 });

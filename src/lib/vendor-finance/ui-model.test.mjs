@@ -4026,4 +4026,30 @@ test("Finance v2 UAT R2: mixed PAYMENT_RECORDED/DEBT_RECORDED entry page (All-Ti
     }),
     null,
   );
+
+  const ctxWithLogin = parseVendorFinanceContextEnvelope({
+    ok: true,
+    data: {
+      authorization_date: "2026-12-08",
+      allowed_actions: {
+        visibility_scope: "ALL",
+        record_scope: "ALL",
+        reconcile_scope: "ALL",
+        can_view: true,
+        can_record: true,
+        can_reconcile: true,
+        can_manage_project_assignments: true,
+      },
+      has_legacy_unallocated: false,
+      projects: [],
+      vendors: [{ vendor_id: "VND-001", display_name: "Sao Việt", active: true, tax_type: "VAT", account_username: null }],
+      collaborators: [{ collaborator_id: "CTV-001", display_name: "Nguyễn Văn Điệp", active: true, tax_type: "TNCN", account_username: "diep.vd" }],
+      partners: [{ partner_kind: "COLLABORATOR", partner_id: "CTV-001", display_name: "Nguyễn Văn Điệp", active: true, tax_type: "TNCN", account_username: "diep.vd" }],
+      accountants: [],
+    },
+  });
+  assert.ok(ctxWithLogin);
+  assert.equal(ctxWithLogin.vendors[0].account_username, null);
+  assert.equal(ctxWithLogin.collaborators[0].account_username, "diep.vd");
+  assert.equal(ctxWithLogin.partners[0].account_username, "diep.vd");
 });

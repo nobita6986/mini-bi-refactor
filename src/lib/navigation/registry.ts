@@ -668,6 +668,7 @@ export const NAV_ENTRIES: ReadonlyArray<NavEntry> = [
       "/admin/settings",
       "/admin/settings/appearance",
       "/admin/settings/portal-branding",
+      "/admin/settings/maintenance",
     ],
     description: "Cấu hình thương hiệu, logo, favicon và bộ màu mặc định Web BI.",
     icon: Palette,

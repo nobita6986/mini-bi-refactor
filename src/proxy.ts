@@ -1,20 +1,47 @@
 import { NextRequest, NextResponse } from "next/server";
-import { resolvePortalProxyDecision } from "./lib/portal/host";
+import { evaluateProxyMaintenance } from "./lib/maintenance/maintenance-guard";
+import { getServerMaintenanceState } from "./lib/maintenance/server-maintenance";
+import {
+  resolvePortalHostRole,
+  resolvePortalProxyDecision,
+} from "./lib/portal/host";
 
-export function proxy(request: NextRequest) {
-  const decision = resolvePortalProxyDecision({
-    host: request.headers.get("host"),
-    path: request.nextUrl.pathname,
-    search: request.nextUrl.search,
-    method: request.method,
+export async function proxy(request: NextRequest) {
+  const host = request.headers.get("host");
+  const pathname = request.nextUrl.pathname;
+  const hostOptions = {
     preview: process.env.PUBLIC_JOBS_PREVIEW_HOST,
     canonicalHost: process.env.PUBLIC_JOBS_CANONICAL_HOST,
     redirectHosts: process.env.PUBLIC_JOBS_LEGACY_REDIRECT_HOSTS,
     biHosts: process.env.BI_INTERNAL_HOSTS,
+  };
+
+  const decision = resolvePortalProxyDecision({
+    host,
+    path: pathname,
+    search: request.nextUrl.search,
+    method: request.method,
+    ...hostOptions,
     noIndex: process.env.PUBLIC_JOBS_NOINDEX === "true",
     workerPortalEnabled: process.env.WORKER_PORTAL_ENABLED === "true",
     partnerPortalEnabled: process.env.DIRECT_ENTRY_API_ENABLED === "true",
   });
+
+  if (decision.kind === "deny") {
+    return new NextResponse(null, { status: decision.status, headers: decision.headers });
+  }
+
+  const hostRole = resolvePortalHostRole(host, hostOptions);
+  const maintenance = await getServerMaintenanceState();
+  const maintenanceBlock = evaluateProxyMaintenance({
+    pathname,
+    hostRole,
+    maintenance,
+  });
+  if (maintenanceBlock) {
+    return maintenanceBlock;
+  }
+
   if (decision.kind === "staff") {
     const requestHeaders = new Headers(request.headers);
     requestHeaders.set(
@@ -23,9 +50,7 @@ export function proxy(request: NextRequest) {
     );
     return NextResponse.next({ request: { headers: requestHeaders } });
   }
-  if (decision.kind === "deny") {
-    return new NextResponse(null, { status: decision.status, headers: decision.headers });
-  }
+
   let response: NextResponse;
   if (decision.kind === "redirect") {
     response = NextResponse.redirect(decision.location, decision.status);

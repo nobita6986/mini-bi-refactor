@@ -46,6 +46,8 @@ import type {
 } from "@/lib/vendor-finance/vendor-finance-contract";
 import {
   buildMonthlyReportExportUrl,
+  buildMonthlyReportPageUrlSearch,
+  buildMonthlyReportPartnerFilterOptions,
   buildMonthlyReportUrl,
   buildVendorEntriesUrl,
   buildVendorFinanceContextUrl,
@@ -71,6 +73,7 @@ import {
   parseVendorFinanceContextEnvelope,
   PARTNER_KIND_FILTER_LABELS_VI,
   resolveVendorFinanceMonthlyReportExportFilename,
+  shouldKeepMonthlyPartnerForKind,
   summarizeMonthlyReportOpeningTotals,
   TAX_TYPE_FILTER_LABELS_VI,
   validateUiCalendarMonth,
@@ -248,6 +251,40 @@ export function VendorFinanceMonthlyReportView({
       controller.abort();
     };
   }, [reloadNonce]);
+
+  // 1b. Keep /finance/reports URL query synchronized for clean reload persistence
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    if (periodFilter.mode === "month" && !periodFilter.month) return;
+    const nextSearch = buildMonthlyReportPageUrlSearch({
+      periodMode: periodFilter.mode,
+      month: periodFilter.mode === "month" ? periodFilter.month : undefined,
+      period_id: periodFilter.mode === "period" ? periodFilter.period_id : undefined,
+      from_date: periodFilter.mode === "custom" ? periodFilter.from_date : undefined,
+      to_date: periodFilter.mode === "custom" ? periodFilter.to_date : undefined,
+      project_id: projectFilter,
+      accountant_ref: accountantFilter,
+      partner_id: vendorFilter,
+      partner_kind: partnerKindFilter,
+      tax_type: taxTypeFilter,
+      contract_type: contractTypeFilter,
+      group_by: groupBy,
+    });
+    const nextRelativeUrl = window.location.pathname + (nextSearch ? `?${nextSearch}` : "");
+    const currentRelativeUrl = window.location.pathname + window.location.search;
+    if (nextRelativeUrl !== currentRelativeUrl) {
+      window.history.replaceState(window.history.state ?? null, "", nextRelativeUrl);
+    }
+  }, [
+    periodFilter,
+    projectFilter,
+    accountantFilter,
+    vendorFilter,
+    partnerKindFilter,
+    taxTypeFilter,
+    contractTypeFilter,
+    groupBy,
+  ]);
 
   // 2. Load Monthly / Period Debt Report
   useEffect(() => {
@@ -527,27 +564,10 @@ export function VendorFinanceMonthlyReportView({
   };
 
   // Partner options (Vendor + CTV) come from visible authority scope.
-  const partnerOptions = (() => {
-    const list: Array<{ id: string; label: string; kindLabel: string }> = [];
-    const seen = new Set<string>();
-    if (partnerKindFilter === "ALL" || partnerKindFilter === "VENDOR") {
-      for (const vendor of contextData?.vendors ?? []) {
-        if (!seen.has(vendor.vendor_id)) {
-          seen.add(vendor.vendor_id);
-          list.push({ id: vendor.vendor_id, label: vendor.display_name, kindLabel: "Vendor" });
-        }
-      }
-    }
-    if (partnerKindFilter === "ALL" || partnerKindFilter === "COLLABORATOR") {
-      for (const ctv of contextData?.collaborators ?? []) {
-        if (!seen.has(ctv.collaborator_id)) {
-          seen.add(ctv.collaborator_id);
-          list.push({ id: ctv.collaborator_id, label: ctv.display_name, kindLabel: "CTV" });
-        }
-      }
-    }
-    return list.sort((a, b) => a.label.localeCompare(b.label, "vi"));
-  })();
+  const partnerOptions = useMemo(
+    () => buildMonthlyReportPartnerFilterOptions(contextData, partnerKindFilter),
+    [contextData, partnerKindFilter],
+  );
 
   const canManage = reportData
     ? reportData.allowed_actions.can_manage_project_assignments
@@ -982,8 +1002,11 @@ export function VendorFinanceMonthlyReportView({
                 data-testid="vfin-monthly-partner-kind-filter"
                 value={partnerKindFilter}
                 onChange={(e) => {
-                  setPartnerKindFilter(e.target.value as VendorFinancePartnerKindFilter);
-                  setVendorFilter("");
+                  const nextKind = e.target.value as VendorFinancePartnerKindFilter;
+                  setPartnerKindFilter(nextKind);
+                  if (!shouldKeepMonthlyPartnerForKind(contextData, vendorFilter, nextKind)) {
+                    setVendorFilter("");
+                  }
                 }}
                 className="h-11 sm:h-10 w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
               >
@@ -1052,27 +1075,21 @@ export function VendorFinanceMonthlyReportView({
               </select>
             </div>
 
-            <div className="flex min-w-0 flex-col justify-between gap-1.5">
-              <label
-                htmlFor={vendorSelectId}
-                className="block text-xs sm:text-sm font-semibold leading-snug text-foreground"
-              >
-                Đối tác (Vendor / CTV)
-              </label>
-              <select
-                id={vendorSelectId}
-                value={vendorFilter}
-                onChange={(e) => setVendorFilter(e.target.value)}
-                className="h-11 sm:h-10 w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
-              >
-                <option value="">Tất cả Vendor / CTV</option>
-                {partnerOptions.map((item) => (
-                  <option key={`${item.kindLabel}:${item.id}`} value={item.id}>
-                    [{item.kindLabel}] {item.label} ({item.id})
-                  </option>
-                ))}
-              </select>
-            </div>
+            <CatalogFilterCombobox
+              id={vendorSelectId}
+              dataTestId="vfin-monthly-partner-combobox"
+              label="Đối tác (Vendor / CTV)"
+              allLabel="Tất cả Vendor / CTV"
+              placeholder="Gõ tên, mã hoặc login đối tác"
+              allowClear
+              clearLabel="Xóa bộ lọc đối tác"
+              options={partnerOptions}
+              value={vendorFilter}
+              containerClassName="relative flex min-w-0 flex-col justify-between gap-1.5"
+              labelClassName="block text-xs sm:text-sm font-semibold leading-snug text-foreground"
+              inputClassName="h-11 sm:h-10 w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+              onChange={(nextValue) => setVendorFilter(nextValue)}
+            />
 
             <div className="flex min-w-0 flex-col justify-between gap-1.5">
               <label

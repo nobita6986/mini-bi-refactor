@@ -1,6 +1,8 @@
 /**
  * P3-W03-S01B - Pure helpers cho login UI (khong I/O, khong framework).
  */
+export const BI_MAINTENANCE_ADMIN_PATH = "/admin/settings/maintenance";
+
 export const SAFE_AUTH_DESTINATIONS = [
   "/dashboard",
   "/dashboard/account/password",
@@ -43,6 +45,10 @@ export const SAFE_AUTH_DESTINATIONS = [
   "/admin/catalog/collaborators",
   "/admin/attendance",
   "/admin/attendance/config",
+  "/admin/settings",
+  "/admin/settings/appearance",
+  "/admin/settings/portal-branding",
+  "/admin/settings/maintenance",
 ] as const;
 
 const STATIC_SAFE_AUTH_DESTINATION_SET: ReadonlySet<string> = new Set(SAFE_AUTH_DESTINATIONS);
@@ -102,6 +108,27 @@ function sanitizeProjectIdParam(raw: string | null | undefined): string | null {
   return UUID_PARAM_RE.test(trimmed) ? trimmed.toLowerCase() : trimmed;
 }
 
+const ISO_DATE_PARAM_RE = /^([0-9]{4})-([0-9]{2})-([0-9]{2})$/;
+
+function sanitizeIsoDateParam(raw: string | null | undefined): string | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  const match = ISO_DATE_PARAM_RE.exec(trimmed);
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const d = new Date(Date.UTC(year, month - 1, day));
+  if (
+    d.getUTCFullYear() !== year ||
+    d.getUTCMonth() + 1 !== month ||
+    d.getUTCDate() !== day
+  ) {
+    return null;
+  }
+  return trimmed;
+}
+
 export type WorkerOperationsDeepLinkParams = {
   initialPageTab?: WorkerOperationsPageTab;
   initialScope?: "managed" | "recruited" | "team" | "all";
@@ -109,6 +136,8 @@ export type WorkerOperationsDeepLinkParams = {
   initialEntryId?: string;
   initialWorkerId?: string;
   initialIntakeConfirmationStatus?: "PENDING" | "CONFIRMED";
+  initialFirstWorkDateFrom?: string;
+  initialFirstWorkDateTo?: string;
 };
 
 function firstParamValue(
@@ -147,6 +176,10 @@ export function parseWorkerOperationsDeepLink(
     out.initialIntakeConfirmationStatus =
       rawStatus as WorkerOperationsDeepLinkParams["initialIntakeConfirmationStatus"];
   }
+  const firstWorkDateFrom = sanitizeIsoDateParam(firstParamValue(source, "first_work_date_from"));
+  if (firstWorkDateFrom) out.initialFirstWorkDateFrom = firstWorkDateFrom;
+  const firstWorkDateTo = sanitizeIsoDateParam(firstParamValue(source, "first_work_date_to"));
+  if (firstWorkDateTo) out.initialFirstWorkDateTo = firstWorkDateTo;
   return out;
 }
 
@@ -158,6 +191,12 @@ function serializeWorkerOperationsDeepLink(deep: WorkerOperationsDeepLinkParams)
   if (deep.initialWorkerId) reconstructed.set("worker_id", deep.initialWorkerId);
   if (deep.initialIntakeConfirmationStatus) {
     reconstructed.set("intake_confirmation_status", deep.initialIntakeConfirmationStatus);
+  }
+  if (deep.initialFirstWorkDateFrom) {
+    reconstructed.set("first_work_date_from", deep.initialFirstWorkDateFrom);
+  }
+  if (deep.initialFirstWorkDateTo) {
+    reconstructed.set("first_work_date_to", deep.initialFirstWorkDateTo);
   }
   if (deep.initialPageTab === "profiles" || deep.initialPageTab === "review-holds") {
     reconstructed.set("tab", deep.initialPageTab);
@@ -291,6 +330,8 @@ export function resolveSafeWorkersLoginNext(
 }
 
 export type PostLoginActorLike = {
+  capabilities?: readonly string[] | null;
+  scopes?: readonly { kind?: string | null }[] | null;
   partner_account?: {
     partner_kind?: string;
     account_state?: string;
@@ -310,48 +351,56 @@ export type PostLoginActorInput =
   | null
   | undefined;
 
-function extractPartnerAccount(input: PostLoginActorInput): PostLoginActorLike["partner_account"] {
+const FULL_ADMIN_CAPABILITIES = [
+  "entry_admin",
+  "recruiter_master_manage",
+  "team_master_manage",
+] as const;
+
+function extractPostLoginActor(input: PostLoginActorInput): PostLoginActorLike | undefined {
   if (!input || typeof input !== "object") return undefined;
   if ("ok" in input && typeof input.ok === "boolean") {
-    return input.ok ? input.actor?.partner_account : undefined;
+    return input.ok && input.actor && typeof input.actor === "object" ? input.actor : undefined;
   }
-  if ("actor" in input && input.actor && typeof input.actor === "object") {
-    return input.actor.partner_account;
+  if ("actor" in input) {
+    return input.actor && typeof input.actor === "object" ? input.actor : undefined;
   }
-  if ("partner_account" in input) {
-    return input.partner_account;
-  }
-  return undefined;
+  return input as PostLoginActorLike;
 }
 
-function extractWorkerAccount(input: PostLoginActorInput): PostLoginActorLike["worker_account"] {
-  if (!input || typeof input !== "object") return undefined;
-  if ("ok" in input && typeof input.ok === "boolean") {
-    return input.ok ? input.actor?.worker_account : undefined;
+function isProjectedFullAdminActor(actor: PostLoginActorLike | undefined): boolean {
+  if (!actor || actor.partner_account || actor.worker_account) {
+    return false;
   }
-  if ("actor" in input && input.actor && typeof input.actor === "object") {
-    return input.actor.worker_account;
+  const { capabilities, scopes } = actor;
+  if (!Array.isArray(capabilities) || !Array.isArray(scopes)) {
+    return false;
   }
-  if ("worker_account" in input) {
-    return input.worker_account;
-  }
-  return undefined;
+  const hasAllCapabilities = FULL_ADMIN_CAPABILITIES.every((capability) =>
+    capabilities.includes(capability),
+  );
+  const hasAllScope = scopes.some(
+    (scope) => Boolean(scope && typeof scope === "object" && scope.kind === "all"),
+  );
+  return hasAllCapabilities && hasAllScope;
 }
 
 /**
  * Resolves the safe post-login redirect path for BI employees, Partner accounts, and Worker accounts.
  * - Worker accounts (`worker_account`): allows `SAFE_WORKER_DESTINATIONS` (gating `/worker/attendance`
- *   behind `options?.workerAttendanceEnabled === true`), defaulting to `/worker/profile`. Never routes to `/dashboard` or `/partner`.
- * - BI employees (no `partner_account` or `worker_account`): delegates strictly to `resolveSafeAuthDestination`.
+ *   behind `options?.workerAttendanceEnabled === true`), defaulting to `/worker/profile`. Never routes to `/dashboard` or `/partner` or maintenance recovery.
+ * - BI employees (no `partner_account` or `worker_account`): routes Full Admin actors to `BI_MAINTENANCE_ADMIN_PATH`
+ *   when `options?.biMaintenanceActive === true`, otherwise delegates strictly to `resolveSafeAuthDestination`.
  * - VENDOR accounts: allows `SAFE_PARTNER_DESTINATIONS`, defaulting to `/partner/recruitment`.
  * - COLLABORATOR accounts: allows `/partner`, `/partner/profile`, `/partner/finance`, `/partner/change-password`, defaulting to `/partner/profile`.
  */
 export function resolvePostLoginDestination(
   actorProjectionOrResolution: PostLoginActorInput,
   next?: string | null | undefined,
-  options?: { workerAttendanceEnabled?: boolean },
+  options?: { workerAttendanceEnabled?: boolean; biMaintenanceActive?: boolean },
 ): string {
-  const workerAccount = extractWorkerAccount(actorProjectionOrResolution);
+  const actor = extractPostLoginActor(actorProjectionOrResolution);
+  const workerAccount = actor?.worker_account;
   if (workerAccount) {
     const path = extractPathname(next);
     if (path && (SAFE_WORKER_DESTINATIONS as readonly string[]).includes(path)) {
@@ -363,8 +412,11 @@ export function resolvePostLoginDestination(
     return "/worker/profile";
   }
 
-  const partnerAccount = extractPartnerAccount(actorProjectionOrResolution);
+  const partnerAccount = actor?.partner_account;
   if (!partnerAccount) {
+    if (options?.biMaintenanceActive === true && isProjectedFullAdminActor(actor)) {
+      return BI_MAINTENANCE_ADMIN_PATH;
+    }
     return resolveSafeAuthDestination(next);
   }
   const defaultDest =
@@ -408,6 +460,7 @@ export const AUTH_UI_ERROR_MESSAGES: Readonly<Record<string, string>> = Object.f
   WORKER_CCCD_INVALID: "Số CCCD không hợp lệ. Vui lòng nhập đúng 12 chữ số.",
   WORKER_FORBIDDEN: "Tài khoản của bạn không có quyền truy cập cổng Người lao động.",
   WORKER_PASSWORD_INVALID: "Không được đặt mật khẩu mới trùng mật khẩu khởi tạo mặc định.",
+  MAINTENANCE_MODE: "Hệ thống đang bảo trì. Vui lòng quay lại sau.",
   AUTH_UNAVAILABLE: "Hệ thống xác thực tạm thời không khả dụng.",
   CSRF_REJECTED: "Phiên hoặc yêu cầu không hợp lệ. Vui lòng tải lại trang.",
 });

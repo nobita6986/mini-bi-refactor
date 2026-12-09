@@ -75,6 +75,19 @@ test("W07C-R4: tim kiem theo ma/dinh danh va tu khoa bo sung", () => {
     ["vinht.td"]);
 });
 
+test("filterCatalogSearchOptions ho tro tim kiem tieng Viet co dau, khong dau (ke ca đ/Đ) va khong phan biet hoa thuong", () => {
+  const partners = [
+    { id: "CTV-001", label: "[CTV] Nguyễn Văn Điệp (CTV-001)", keywords: "Nguyễn Văn Điệp CTV-001 diep.vd CTV" },
+    { id: "VND-002", label: "[Vendor] Đại Phát Hưng (VND-002)", keywords: "Đại Phát Hưng VND-002 daiphat Vendor" },
+  ];
+  assert.deepEqual(filterCatalogSearchOptions(partners, "diep").map((o) => o.id), ["CTV-001"]);
+  assert.deepEqual(filterCatalogSearchOptions(partners, "ĐIỆP").map((o) => o.id), ["CTV-001"]);
+  assert.deepEqual(filterCatalogSearchOptions(partners, "điệp").map((o) => o.id), ["CTV-001"]);
+  assert.deepEqual(filterCatalogSearchOptions(partners, "diep.vd").map((o) => o.id), ["CTV-001"]);
+  assert.deepEqual(filterCatalogSearchOptions(partners, "dai phat").map((o) => o.id), ["VND-002"]);
+  assert.deepEqual(filterCatalogSearchOptions(partners, "ĐẠI PHÁT").map((o) => o.id), ["VND-002"]);
+});
+
 test("W07C-R4: query rong tra ve toan bo option, khong tu loc bot", () => {
   assert.equal(filterCatalogSearchOptions(PROJECTS, "").length, 3);
   assert.equal(filterCatalogSearchOptions(PROJECTS, "   ").length, 3);

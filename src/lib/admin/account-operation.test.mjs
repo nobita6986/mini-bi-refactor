@@ -272,16 +272,66 @@ test("D3: create account provenance mismatch is finalized as BLOCKED, not APPLIE
 });
 
 /* ---------- reset saga ---------- */
-test("D3: reset password applied calls updateUserById once and marks APPLIED", async () => {
-  let resets = 0;
+test("D3: reset password applied calls updateUserById once, marks APPLIED, and runs best-effort invalidateAuthSessions", async () => {
+  const order = [];
+  const invalidations = [];
   const d = deps({
-    auth: auth({ async resetAuthPassword() { resets += 1; return { kind: "applied" }; } }),
+    repository: repository({
+      async finish(input) {
+        order.push(`finish:${input.outcome}`);
+        return { ok: true, data: null };
+      },
+    }),
+    auth: auth({
+      async resetAuthPassword() {
+        order.push("reset");
+        return { kind: "applied" };
+      },
+      async invalidateAuthSessions(input) {
+        order.push("invalidate");
+        invalidations.push(input);
+        return { kind: "skipped" };
+      },
+    }),
   });
   const response = await resetPassword(fakeRequest({
     password: "new-pass-123", password_confirm: "new-pass-123", reason: "reset", idempotency_key: AUTH_SUBJECT,
   }), APP_USER, "true", d);
   assert.equal(response.status, 200);
-  assert.equal(resets, 1);
+  assert.deepEqual(await response.json(), { ok: true });
+  assert.deepEqual(order, ["reset", "finish:APPLIED", "invalidate"]);
+  assert.deepEqual(invalidations, [{ auth_subject: CREATED_AUTH }]);
+});
+
+test("D3: reset password stays 200 if best-effort invalidateAuthSessions throws, and skips it if finish fails", async () => {
+  const throwingDeps = deps({
+    auth: auth({
+      async invalidateAuthSessions() {
+        throw new Error("auth admin unreachable");
+      },
+    }),
+  });
+  const okRes = await resetPassword(fakeRequest({
+    password: "new-pass-123", password_confirm: "new-pass-123", reason: "reset", idempotency_key: AUTH_SUBJECT,
+  }), APP_USER, "true", throwingDeps);
+  assert.equal(okRes.status, 200);
+  assert.deepEqual(await okRes.json(), { ok: true });
+
+  let invalidateCalledOnFinishFail = false;
+  const finishFailDeps = deps({
+    repository: repository({ async finish() { return { ok: false, kind: "unavailable" }; } }),
+    auth: auth({
+      async invalidateAuthSessions() {
+        invalidateCalledOnFinishFail = true;
+        return { kind: "applied" };
+      },
+    }),
+  });
+  const failRes = await resetPassword(fakeRequest({
+    password: "new-pass-123", password_confirm: "new-pass-123", reason: "reset", idempotency_key: AUTH_SUBJECT,
+  }), APP_USER, "true", finishFailDeps);
+  assert.equal(failRes.status, 500);
+  assert.equal(invalidateCalledOnFinishFail, false);
 });
 
 test("D3: reset password unknown marks INDETERMINATE (no replay)", async () => {
