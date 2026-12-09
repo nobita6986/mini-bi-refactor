@@ -189,6 +189,7 @@ export function BodDashboardTabs({
       {showTabList ? (
         <div
           role="tablist"
+          data-bi-report-tabs="true"
           aria-label="Báo cáo"
           className="inline-flex max-w-full flex-nowrap items-center gap-1 self-start overflow-x-auto rounded-[20px] border border-border/80 bg-surface p-1 shadow-[var(--shadow-card)] md:rounded-full"
         >

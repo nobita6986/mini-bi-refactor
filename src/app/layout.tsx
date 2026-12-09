@@ -14,6 +14,7 @@ import {
   type CustomThemeDef,
 } from "@/lib/theme/theme-registry";
 import "./globals.css";
+import "./hrpartner-glass.css";
 
 const geistSans = Be_Vietnam_Pro({
   variable: "--font-geist-sans",

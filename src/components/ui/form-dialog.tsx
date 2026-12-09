@@ -55,6 +55,7 @@ export function FormDialog({
           className="fixed inset-0 z-40 bg-[var(--backdrop)] backdrop-blur-[7px]"
         />
         <Dialog.Content
+          data-bi-overlay="true"
           data-testid={dataTestId}
           data-ui-dialog-motion="true"
           aria-describedby={descriptionId}
