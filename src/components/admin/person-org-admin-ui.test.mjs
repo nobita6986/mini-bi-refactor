@@ -12,6 +12,10 @@ const detailPage = readFileSync(
 );
 const listManager = readFileSync(new URL("./person-list-manager.tsx", import.meta.url), "utf8");
 const detailManager = readFileSync(new URL("./person-detail-manager.tsx", import.meta.url), "utf8");
+const accountDirectoryDetail = readFileSync(
+  new URL("./account-directory-detail-manager.tsx", import.meta.url),
+  "utf8",
+);
 const provisionStepper = readFileSync(
   new URL("./account-provision-and-link-stepper.tsx", import.meta.url),
   "utf8",
@@ -104,4 +108,12 @@ test("WP4 bộ chọn dùng tìm kiếm (không bắt nhập UUID) và phân bi�
 
   assert.match(personnelCatalog, /Hồ sơ tính công tuyển dụng/);
   assert.match(personnelCatalog, /\/api\/admin\/catalog\/personnel/);
+});
+
+test("WP4 nhãn ngày bắt đầu làm việc của nhân sự nội bộ thống nhất dùng 'Ngày vào làm'", () => {
+  const orgSources = [detailManager, provisionStepper, accountDirectoryDetail, uiModel];
+  for (const src of orgSources) {
+    assert.doesNotMatch(src, /Ngày gia nhập/i);
+    assert.match(src, /Ngày vào làm/);
+  }
 });

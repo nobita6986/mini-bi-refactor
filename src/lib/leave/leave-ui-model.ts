@@ -1001,9 +1001,9 @@ export function leaveErrorMessage(code: string | null | undefined): string {
     case "LEAVE_PROFILE_ORG_FIELD_MANAGED_BY_ORG_ADMIN":
       return "Phòng ban của nhân sự này đang do mục Người dùng / Phòng ban quản lý. Vui lòng cập nhật tại quản trị Phòng ban.";
     case "LEAVE_PROFILE_WORK_START_DATE_REQUIRED":
-      return "Nhân sự Thử việc hoặc Chính thức bắt buộc phải có Ngày bắt đầu làm việc.";
+      return "Nhân sự Thử việc hoặc Chính thức bắt buộc phải có Ngày vào làm.";
     case "LEAVE_PROFILE_OFFICIAL_DATE_INVALID":
-      return "Ngày lên chính thức không hợp lệ (phải từ ngày bắt đầu làm việc trở đi).";
+      return "Ngày lên chính thức không hợp lệ (phải từ ngày vào làm trở đi).";
     case "LEAVE_SENIORITY_CONFIG_FORBIDDEN":
       return "Chỉ Admin hoặc Ban Giám đốc mới được cấu hình ngày và số phép tăng thâm niên tiếp theo.";
     case "LEAVE_DEPARTMENT_APPROVER_ADMIN_FORBIDDEN":

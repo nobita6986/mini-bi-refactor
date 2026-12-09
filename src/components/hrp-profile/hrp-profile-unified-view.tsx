@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 
 import { Alert } from "@/components/ui/alert";
-import { StatusBadge, type BadgeTone } from "@/components/ui/badge";
+import { StatusBadge } from "@/components/ui/badge";
 import { Button, buttonClasses } from "@/components/ui/button";
 import { Card, CardHeader } from "@/components/ui/card";
 import {
@@ -21,7 +21,6 @@ import { VnDateField } from "@/components/ui/vn-date-field";
 import {
   projectHrpProfilePatchResponse,
   projectHrpProfileResponse,
-  type HrpProfileDateSyncStatus,
   type HrpProfilePatchResult,
   type HrpProfilePayload,
 } from "@/lib/hrp-profile/hrp-profile-contract";
@@ -78,25 +77,6 @@ export function formatMissingText(value: string | null | undefined): string {
   return trimmed.length > 0 ? trimmed : "Chưa cập nhật";
 }
 
-export function dateSyncBadgeMeta(status: HrpProfileDateSyncStatus): {
-  label: string;
-  tone: BadgeTone;
-} {
-  switch (status) {
-    case "MATCH":
-      return { label: "Khớp ngày", tone: "success" };
-    case "ONLY_LEAVE_DATE":
-      return { label: "Chỉ có ở Nghỉ phép", tone: "info" };
-    case "ONLY_ORG_DATE":
-      return { label: "Chỉ có ở Tổ chức", tone: "info" };
-    case "MISMATCH":
-      return { label: "Lệch ngày — cần đối chiếu", tone: "warning" };
-    case "BOTH_MISSING":
-    default:
-      return { label: "Chưa có ngày vào làm", tone: "neutral" };
-  }
-}
-
 export function missingFieldLabel(field: string): string {
   switch (field) {
     case "phone":
@@ -108,11 +88,10 @@ export function missingFieldLabel(field: string): string {
     case "job_title":
       return "Chức danh";
     case "joined_on":
-      return "Ngày vào làm (Hồ sơ tổ chức)";
     case "leave_work_start_date":
-      return "Ngày bắt đầu làm việc (Hồ sơ nghỉ phép)";
+      return "Ngày vào làm";
     case "leave_official_effective_date":
-      return "Ngày chính thức (Hồ sơ nghỉ phép)";
+      return "Ngày chính thức";
     default:
       return field;
   }
@@ -798,7 +777,11 @@ export function HrpProfileUnifiedView({
   const showSection = (tab: Exclude<HrpProfileSectionTab, "all">) =>
     activeTab === "all" || activeTab === tab;
 
-  const dateSyncMeta = dateSyncBadgeMeta(data.employment_dates.date_sync_status);
+  const unifiedJoinedOn =
+    data.employment_dates.joined_on ??
+    data.person?.joined_on ??
+    data.employment_dates.org_joined_on ??
+    data.employment_dates.leave_work_start_date;
   const leaveStatusMeta = leaveEmploymentStatusBadge(data.attendance_leave_work.leave.employment_status);
   const canEdit = mode === "admin" && data.can_edit_fields && data.person !== null;
   const org = data.organization_and_projects;
@@ -932,7 +915,7 @@ export function HrpProfileUnifiedView({
                 description={
                   mode === "self"
                     ? "Thông tin nhân sự ở chế độ chỉ đọc. Liên hệ Quản trị viên khi cần điều chỉnh thông tin cá nhân."
-                    : "Thông tin liên hệ, chức danh và đối chiếu ngày vào làm giữa Hồ sơ tổ chức và Hồ sơ nghỉ phép."
+                    : "Thông tin liên hệ, chức danh và các mốc ngày công tác của nhân sự."
                 }
                 action={
                   canEdit && !editOpen ? (
@@ -955,7 +938,7 @@ export function HrpProfileUnifiedView({
                 }
               />
 
-              <div className="space-y-4">
+              <div className={styles.cardBody}>
                 {data.profile_state === "UNLINKED_ACCOUNT" ? (
                   <div className={styles.subSection}>
                     <p className={styles.subSectionHint}>
@@ -1072,7 +1055,7 @@ export function HrpProfileUnifiedView({
 
                     {data.person.missing_fields.length > 0 ? (
                       <div
-                        className="flex flex-wrap items-center gap-1.5 text-xs text-muted"
+                        className={styles.missingFieldsBar}
                         data-testid="hrp-profile-missing-fields"
                       >
                         <span className="font-medium text-foreground">Thông tin chưa cập nhật:</span>
@@ -1241,59 +1224,34 @@ export function HrpProfileUnifiedView({
                   </>
                 ) : null}
 
-                {/* Employment Dates & Sync Status */}
-                <div className={styles.subSection}>
+                {/* Employment Dates */}
+                <div className={styles.subSection} data-testid="hrp-profile-employment-dates">
                   <div className={styles.subSectionTitleRow}>
                     <h3 className={styles.subSectionTitle}>Quá trình công tác &amp; mốc ngày</h3>
-                    <StatusBadge
-                      tone={dateSyncMeta.tone}
-                      dot
-                      dataTestId="hrp-profile-date-sync-badge"
-                    >
-                      {dateSyncMeta.label}
-                    </StatusBadge>
                   </div>
 
                   <div className={styles.dateCardsGrid}>
-                    <div className={styles.dateCard}>
+                    <div className={styles.dateCard} data-testid="hrp-profile-date-card-joined-on">
                       <div className={styles.dateCardHeader}>
                         <span className={styles.fieldLabel}>Ngày vào làm</span>
-                        <StatusBadge tone="neutral">Hồ sơ tổ chức</StatusBadge>
                       </div>
                       <p className={styles.dateCardValue}>
-                        {data.employment_dates.org_joined_on
-                          ? formatVnDate(data.employment_dates.org_joined_on)
-                          : "Chưa cập nhật"}
+                        {unifiedJoinedOn ? formatVnDate(unifiedJoinedOn) : "Chưa cập nhật"}
                       </p>
                     </div>
 
-                    <div className={styles.dateCard}>
-                      <div className={styles.dateCardHeader}>
-                        <span className={styles.fieldLabel}>Ngày bắt đầu làm việc</span>
-                        <StatusBadge tone="info">Hồ sơ nghỉ phép</StatusBadge>
-                      </div>
-                      <p className={styles.dateCardValue}>
-                        {data.employment_dates.leave_work_start_date
-                          ? formatVnDate(data.employment_dates.leave_work_start_date)
-                          : "Chưa cập nhật"}
-                      </p>
-                    </div>
-
-                    <div className={styles.dateCard}>
+                    <div className={styles.dateCard} data-testid="hrp-profile-date-card-official">
                       <div className={styles.dateCardHeader}>
                         <span className={styles.fieldLabel}>Ngày chính thức</span>
-                        <StatusBadge tone="info">Hồ sơ nghỉ phép</StatusBadge>
+                        <StatusBadge tone={leaveStatusMeta.tone}>
+                          {leaveStatusMeta.label}
+                        </StatusBadge>
                       </div>
                       <p className={styles.dateCardValue}>
                         {data.employment_dates.leave_official_effective_date
                           ? formatVnDate(data.employment_dates.leave_official_effective_date)
                           : "Chưa cập nhật"}
                       </p>
-                      <div className="mt-0.5">
-                        <StatusBadge tone={leaveStatusMeta.tone}>
-                          {leaveStatusMeta.label}
-                        </StatusBadge>
-                      </div>
                     </div>
                   </div>
                 </div>
@@ -1311,7 +1269,7 @@ export function HrpProfileUnifiedView({
                 description="Phòng ban, hồ sơ tính công tuyển dụng, phân công dự án và tách bạch rõ giữa vai trò công việc với nhóm quyền ứng dụng."
               />
 
-              <div className="space-y-5">
+              <div className={styles.cardBody}>
                 {/* Active Department & Recruiter Summary */}
                 <div className={styles.splitGrid}>
                   <div className={styles.roleBox}>
@@ -1867,7 +1825,7 @@ export function HrpProfileUnifiedView({
                 description={`Tổng hợp theo hồ sơ tính công tuyển dụng từ ${formatVnDate(data.period.from_date)} đến ${formatVnDate(data.period.to_date)} (khớp 100% logic Dashboard).`}
               />
 
-              <div className="space-y-4">
+              <div className={styles.cardBody}>
                 {/* Period Filter */}
                 <form onSubmit={handleApplyPeriod} className={styles.periodBar}>
                   <div className={styles.periodField}>
@@ -2162,7 +2120,7 @@ export function HrpProfileUnifiedView({
                 description="Số dư phép năm (tính read-only), thông tin chấm công, nghĩa vụ báo cáo và quyền phê duyệt đang đảm nhiệm."
               />
 
-              <div className="space-y-5">
+              <div className={styles.cardBody}>
                 {/* Leave summary */}
                 <div className={styles.subSection}>
                   <div className={styles.subSectionTitleRow}>
@@ -2426,7 +2384,7 @@ export function HrpProfileUnifiedView({
                 description="Lịch sử liên kết tài khoản đăng nhập (hỗ trợ đổi tài khoản / tái tuyển) và nhật ký kiểm toán bất biến."
               />
 
-              <div className="space-y-5">
+              <div className={styles.cardBody}>
                 {/* Account Link History */}
                 <div className={styles.subSection}>
                   <h3 className={styles.subSectionTitle}>
@@ -2526,7 +2484,7 @@ export function HrpProfileUnifiedView({
                                   <StatusBadge
                                     tone={item.source === "ORG_AUDIT" ? "primary" : "info"}
                                   >
-                                    {item.source === "ORG_AUDIT" ? "Hồ sơ tổ chức" : "Tài khoản"}
+                                    {item.source === "ORG_AUDIT" ? "Hồ sơ nhân sự" : "Tài khoản"}
                                   </StatusBadge>
                                 </td>
                                 <td data-label="Thao tác" className={`${DATA_TABLE_TD_CLASS} font-medium`}>

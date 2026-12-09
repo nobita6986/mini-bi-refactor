@@ -594,9 +594,14 @@ describe("HRP Auto Employee Code & Idempotent Backfill (PG18)", () => {
       "select app_user_id::text, display_name, enabled, version from public.direct_entry_app_users order by app_user_id",
     );
 
-    // Apply target migration 20261209093000 via official runner
+    // Apply target migration 20261209093000 via official runner (bounded at TARGET_MIGRATION)
+    const targetMigDir = path.join(tmpDir, "upto-93000-migrations");
+    await mkdir(targetMigDir, { recursive: true });
+    for (const file of allSql.filter((f) => f <= TARGET_MIGRATION)) {
+      await copyFile(path.join(MIGRATION_DIR, file), path.join(targetMigDir, file));
+    }
     const upgradeApply = await runMigrationApply({
-      directory: MIGRATION_DIR,
+      directory: targetMigDir,
       loadConfig: async () => ({ databaseUrl: upUrl, projectRef: "hrpuppost", usesPooler: false }),
       createClient: (url) => new Client({ connectionString: url }),
       log: () => {},

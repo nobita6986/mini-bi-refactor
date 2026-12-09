@@ -240,3 +240,8 @@ test("Hotfix 2: leave-monthly-report-table regroups into 4 balanced columns, use
   assert.match(monthlyReportTableCss, /@media\s*\(\s*max-width:\s*767px\s*\)/);
   assert.match(monthlyReportTableCss, /flex-direction:\s*column/);
 });
+
+test("Leave Management unifies internal staff start-date labels to 'Ngày vào làm'", () => {
+  assert.doesNotMatch(workspaceSource, /Ngày bắt đầu làm việc|ngày bắt đầu làm việc/);
+  assert.match(workspaceSource, /Ngày vào làm/);
+});

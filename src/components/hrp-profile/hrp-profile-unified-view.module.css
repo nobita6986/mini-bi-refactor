@@ -118,6 +118,26 @@
   min-width: 0;
 }
 
+.cardBody {
+  display: flex;
+  flex-direction: column;
+  gap: 1.125rem;
+  min-width: 0;
+}
+
+.missingFieldsBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.625rem 0.875rem;
+  border-radius: 0.875rem;
+  border: 1px dashed var(--border);
+  background: color-mix(in srgb, var(--surface-muted) 65%, transparent);
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+
 .fieldGrid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 13.5rem), 1fr));
@@ -161,7 +181,7 @@
 
 .dateCardsGrid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 0.75rem;
 }
 
@@ -196,7 +216,6 @@
   display: flex;
   flex-direction: column;
   gap: 0.875rem;
-  margin-top: 1rem;
   padding: 1rem;
   border-radius: 1rem;
   border: 1px solid color-mix(in srgb, var(--primary) 30%, var(--border));
@@ -469,5 +488,9 @@
 
   .heroActions {
     width: 100%;
+  }
+
+  .dateCardsGrid {
+    grid-template-columns: 1fr;
   }
 }

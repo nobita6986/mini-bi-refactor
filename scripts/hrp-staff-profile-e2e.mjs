@@ -1255,12 +1255,26 @@ async function main() {
       await staffPage.waitForSelector('[data-testid="hrp-profile-section-work"]');
       await staffPage.waitForSelector('[data-testid="hrp-profile-section-history"]');
 
-      // Verify dd/mm/yyyy dates + source badges + zero edit buttons
+      // Verify unified 2-card dd/mm/yyyy dates + zero legacy split badges + zero edit buttons
       const personalText = await staffPage.textContent('[data-testid="hrp-profile-section-personal"]');
+      assert.ok(personalText.includes("Ngày vào làm"), "Expected unified 'Ngày vào làm' date card");
+      assert.ok(personalText.includes("Ngày chính thức"), "Expected 'Ngày chính thức' date card");
+      assert.ok(personalText.includes("Chính thức"), "Expected 'Chính thức' employment status badge");
       assert.ok(personalText.includes("15/02/2025"), "Expected dd/mm/yyyy 15/02/2025 in personal section");
       assert.ok(personalText.includes("15/04/2025"), "Expected dd/mm/yyyy 15/04/2025 in personal section");
-      assert.ok(personalText.includes("Hồ sơ tổ chức"), "Expected 'Hồ sơ tổ chức' source badge");
-      assert.ok(personalText.includes("Hồ sơ nghỉ phép"), "Expected 'Hồ sơ nghỉ phép' source badge");
+      assert.equal(personalText.includes("Hồ sơ tổ chức"), false, "Legacy 'Hồ sơ tổ chức' split badge must not appear");
+      assert.equal(personalText.includes("Hồ sơ nghỉ phép"), false, "Legacy 'Hồ sơ nghỉ phép' split badge must not appear");
+      assert.equal(personalText.includes("Ngày bắt đầu làm việc"), false, "Legacy 'Ngày bắt đầu làm việc' label must not appear");
+      const dateCardInfo = await staffPage.evaluate(() => ({
+        total: document.querySelectorAll('[data-testid^="hrp-profile-date-card-"]').length,
+        hasJoinedOn: Boolean(document.querySelector('[data-testid="hrp-profile-date-card-joined-on"]')),
+        hasOfficial: Boolean(document.querySelector('[data-testid="hrp-profile-date-card-official"]')),
+      }));
+      assert.deepEqual(
+        dateCardInfo,
+        { total: 2, hasJoinedOn: true, hasOfficial: true },
+        "Personal section must render exactly 2 unified date cards (joined-on + official)",
+      );
       const editBtnCount = await staffPage.evaluate(
         () => document.querySelectorAll('[data-testid="hrp-profile-edit-btn"]').length,
       );

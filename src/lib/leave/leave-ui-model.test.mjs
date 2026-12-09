@@ -1322,3 +1322,10 @@ test("Leave pending approval count sync: 1 -> 0 dispatches event cleanly and Lea
   }
 });
 
+test("leaveErrorMessage uses unified 'Ngày vào làm' wording for internal staff leave profiles", () => {
+  assert.match(leaveErrorMessage("LEAVE_PROFILE_WORK_START_DATE_REQUIRED"), /Ngày vào làm/);
+  assert.match(leaveErrorMessage("LEAVE_PROFILE_OFFICIAL_DATE_INVALID"), /ngày vào làm/);
+  assert.doesNotMatch(leaveErrorMessage("LEAVE_PROFILE_WORK_START_DATE_REQUIRED"), /bắt đầu làm việc/i);
+  assert.doesNotMatch(leaveErrorMessage("LEAVE_PROFILE_OFFICIAL_DATE_INVALID"), /bắt đầu làm việc/i);
+});
+

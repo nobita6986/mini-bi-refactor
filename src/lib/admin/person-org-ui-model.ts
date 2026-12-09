@@ -335,7 +335,7 @@ function validateJoinedOnInput(raw: string | null | undefined):
   const trimmed = raw.trim();
   if (trimmed === "") return { ok: true, value: null };
   if (!isValidIsoDate(trimmed)) {
-    return { ok: false, message: "Ngày gia nhập phải đúng định dạng YYYY-MM-DD." };
+    return { ok: false, message: "Ngày vào làm phải đúng định dạng YYYY-MM-DD." };
   }
   return { ok: true, value: trimmed };
 }

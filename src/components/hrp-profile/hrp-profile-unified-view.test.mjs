@@ -114,7 +114,15 @@ function stubComponent(name) {
   return fn;
 }
 
-const cssProxy = new Proxy({}, { get: (_, prop) => String(prop) });
+const cssProxy = new Proxy(
+  {},
+  {
+    get(_, prop) {
+      if (prop === "__esModule") return false;
+      return String(prop);
+    },
+  },
+);
 const uiProxy = new Proxy(
   {},
   {
@@ -163,7 +171,6 @@ const {
   classifyHrpProfileApiError,
   computeCurrentMonthRange,
   computeCurrentQuarterRange,
-  dateSyncBadgeMeta,
   formatRoutingSummary,
   missingFieldLabel,
   pmDriftReasonLabel,
@@ -289,11 +296,12 @@ function makeProfile(overrides = {}) {
       missing_fields: ["address"],
     },
     employment_dates: {
+      joined_on: "2025-02-01",
       org_joined_on: "2025-02-01",
-      leave_work_start_date: "2025-02-15",
+      leave_work_start_date: "2025-02-01",
       leave_official_effective_date: "2025-04-15",
       leave_employment_status: "OFFICIAL",
-      date_sync_status: "MISMATCH",
+      date_sync_status: "MATCH",
     },
     account: {
       app_user_id: APP_USER_ID,
@@ -488,7 +496,7 @@ function makeProfile(overrides = {}) {
       leave: {
         profile_configured: true,
         employment_status: "OFFICIAL",
-        work_start_date: "2025-02-15",
+        work_start_date: "2025-02-01",
         official_effective_date: "2025-04-15",
         next_seniority_effective_date: null,
         next_seniority_units: 0,
@@ -588,13 +596,10 @@ after(() => {
   globalThis.fetch = originalFetch;
 });
 
-test("pure helpers: date sync labels, quarter/month ranges, draft validation, error classification, and safe deep-links", () => {
-  assert.deepEqual(dateSyncBadgeMeta("MATCH"), { label: "Khớp ngày", tone: "success" });
-  assert.deepEqual(dateSyncBadgeMeta("ONLY_LEAVE_DATE"), { label: "Chỉ có ở Nghỉ phép", tone: "info" });
-  assert.deepEqual(dateSyncBadgeMeta("ONLY_ORG_DATE"), { label: "Chỉ có ở Tổ chức", tone: "info" });
-  assert.deepEqual(dateSyncBadgeMeta("MISMATCH"), { label: "Lệch ngày — cần đối chiếu", tone: "warning" });
-  assert.deepEqual(dateSyncBadgeMeta("BOTH_MISSING"), { label: "Chưa có ngày vào làm", tone: "neutral" });
-
+test("pure helpers: unified missing-field labels, quarter/month ranges, draft validation, error classification, and safe deep-links", () => {
+  assert.equal(missingFieldLabel("joined_on"), "Ngày vào làm");
+  assert.equal(missingFieldLabel("leave_work_start_date"), "Ngày vào làm");
+  assert.equal(missingFieldLabel("leave_official_effective_date"), "Ngày chính thức");
   assert.equal(missingFieldLabel("contact_email"), "Email liên hệ");
   assert.equal(pmDriftReasonLabel("ACCOUNT_DISABLED"), "Tài khoản đăng nhập đang bị khóa");
 
@@ -644,7 +649,7 @@ test("pure helpers: date sync labels, quarter/month ranges, draft validation, er
   assert.match(conflictErr.message, /tải lại hồ sơ/i);
 });
 
-test("HrpProfileUnifiedView mode='self' renders all 5 sections, dd/mm/yyyy dates, date sources, drift warnings, leave days, and strictly read-only UI", async () => {
+test("HrpProfileUnifiedView mode='self' renders all 5 sections, 2 unified date cards, spacing classes, drift warnings, leave days, and strictly read-only UI", async () => {
   const fetchedUrls = [];
   globalThis.fetch = async (url) => {
     fetchedUrls.push(String(url));
@@ -670,24 +675,38 @@ test("HrpProfileUnifiedView mode='self' renders all 5 sections, dd/mm/yyyy dates
     );
   }
 
+  // Spacing regression guard: missing-fields bar uses .missingFieldsBar and all 5 section Card bodies use .cardBody
+  const missingFieldsNode = nodes.find((n) => n.props["data-testid"] === "hrp-profile-missing-fields");
+  assert.ok(missingFieldsNode, "Missing hrp-profile-missing-fields node");
+  assert.equal(missingFieldsNode.props.className, "missingFieldsBar");
+  const cardBodyNodes = nodes.filter((n) => n.props?.className === "cardBody");
+  assert.equal(cardBodyNodes.length, 5, "All 5 section cards must use .cardBody");
+
   // Strictly read-only in self mode: no edit button or edit form
   assert.equal(nodes.find((n) => n.props["data-testid"] === "hrp-profile-edit-btn"), undefined);
   assert.equal(nodes.find((n) => n.props["data-testid"] === "hrp-profile-edit-form"), undefined);
   // Change password link present
   assert.ok(nodes.find((n) => n.props?.href === "/dashboard/account/password"));
 
+  // Exactly 2 date cards ("Ngày vào làm" and "Ngày chính thức"), zero legacy date-sync badge
+  assert.equal(nodes.find((n) => n.props?.dataTestId === "hrp-profile-date-sync-badge"), undefined);
+  const dateCardNodes = nodes.filter((n) => n.props?.className === "dateCard");
+  assert.equal(dateCardNodes.length, 2, "Must render exactly 2 date cards");
+  assert.match(textOf(dateCardNodes[0]), /Ngày vào làm/);
+  assert.match(textOf(dateCardNodes[0]), /01\/02\/2025/);
+  assert.match(textOf(dateCardNodes[1]), /Ngày chính thức/);
+  assert.match(textOf(dateCardNodes[1]), /15\/04\/2025/);
+  assert.match(textOf(dateCardNodes[1]), /Chính thức/);
+
   const fullText = textOf(h.tree);
   // Vietnamese dd/mm/yyyy dates & no raw YYYY-MM-DD leaked in rendered text
   assert.match(fullText, /01\/02\/2025/);
-  assert.match(fullText, /15\/02\/2025/);
   assert.match(fullText, /15\/04\/2025/);
   assert.match(fullText, /03\/12\/2026/);
-  assert.doesNotMatch(fullText, /2025-02-01|2025-02-15|2026-12-03/);
+  assert.doesNotMatch(fullText, /2025-02-01|2025-04-15|2026-12-03/);
 
-  // Explicit date sources & sync badge
-  assert.match(fullText, /Hồ sơ tổ chức/);
-  assert.match(fullText, /Hồ sơ nghỉ phép/);
-  assert.match(fullText, /Lệch ngày — cần đối chiếu/);
+  // Zero fragmented source / split date badges
+  assert.doesNotMatch(fullText, /Hồ sơ tổ chức|Hồ sơ nghỉ phép|Ngày bắt đầu làm việc|Chỉ có ở Nghỉ phép|Chỉ có ở Tổ chức/);
   assert.match(fullText, /Chưa cập nhật/);
 
   // Role separation + drift warnings
@@ -738,10 +757,16 @@ test("HrpProfileUnifiedView renders UNLINKED_ACCOUNT without fake HR fields and 
 
   const unlinked = mount(HrpProfileUnifiedView, { mode: "self" });
   await unlinked.flush();
+  const unlinkedNodes = collectNodes(unlinked.tree);
   const unlinkedText = textOf(unlinked.tree);
   assert.match(unlinkedText, /Chưa liên kết hồ sơ nhân sự/);
   assert.match(unlinkedText, /tuan\.nm/);
-  assert.match(unlinkedText, /Chỉ có ở Nghỉ phép/);
+  // Legacy payload without joined_on falls back cleanly to leave_work_start_date in the single "Ngày vào làm" card
+  const unlinkedDateCards = unlinkedNodes.filter((n) => n.props?.className === "dateCard");
+  assert.equal(unlinkedDateCards.length, 2);
+  assert.match(textOf(unlinkedDateCards[0]), /Ngày vào làm/);
+  assert.match(textOf(unlinkedDateCards[0]), /01\/03\/2025/);
+  assert.doesNotMatch(unlinkedText, /Chỉ có ở Nghỉ phép|Chỉ có ở Tổ chức|Hồ sơ nghỉ phép|Hồ sơ tổ chức|Ngày bắt đầu làm việc/);
   assert.equal(unlinkedText.includes("EMP-108"), false);
   unlinked.unmount();
 
@@ -921,6 +946,10 @@ test("Phase 3 security & wiring source contracts: /profile page, zero PII storag
     new URL("./hrp-profile-unified-view.tsx", import.meta.url),
     "utf8",
   );
+  const unifiedCss = readFileSync(
+    new URL("./hrp-profile-unified-view.module.css", import.meta.url),
+    "utf8",
+  );
   const profilePageSource = readFileSync(
     new URL("../../app/profile/page.tsx", import.meta.url),
     "utf8",
@@ -938,6 +967,13 @@ test("Phase 3 security & wiring source contracts: /profile page, zero PII storag
   assert.doesNotMatch(unifiedSource, /console\.(log|error|warn|debug|info)/);
   assert.doesNotMatch(unifiedSource, /localStorage|sessionStorage|document\.cookie/);
   assert.doesNotMatch(unifiedSource, /transition-all/);
+
+  // Unified spacing & 2-card date layout contracts (zero Tailwind v4 space-y collapse next to .fieldGrid)
+  assert.doesNotMatch(unifiedSource, /<div className="space-y-[45]">/);
+  assert.doesNotMatch(unifiedSource, /Hồ sơ tổ chức|Hồ sơ nghỉ phép|Ngày bắt đầu làm việc|Chỉ có ở Nghỉ phép|Chỉ có ở Tổ chức/);
+  assert.match(unifiedCss, /\.cardBody\s*\{[\s\S]*display:\s*flex;[\s\S]*flex-direction:\s*column;[\s\S]*gap:\s*1\.125rem;/);
+  assert.match(unifiedCss, /\.missingFieldsBar\s*\{[\s\S]*border:\s*1px dashed var\(--border\);/);
+  assert.match(unifiedCss, /\.dateCardsGrid\s*\{[\s\S]*repeat\(2,\s*minmax\(0,\s*1fr\)\)/);
 
   // /profile route guards & external account redirects
   assert.match(profilePageSource, /export const dynamic = "force-dynamic"/);

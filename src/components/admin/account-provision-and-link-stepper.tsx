@@ -3350,7 +3350,7 @@ export function AccountProvisionAndLinkStepper({
                 />
               </div>
               <div className="flex flex-col gap-1 text-sm font-medium text-foreground">
-                <label htmlFor="create-person-joined-on">Ngày gia nhập (tùy chọn)</label>
+                <label htmlFor="create-person-joined-on">Ngày vào làm (tùy chọn)</label>
                 <VnDateField
                   id="create-person-joined-on"
                   value={joinedOn}

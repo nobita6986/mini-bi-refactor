@@ -1532,7 +1532,7 @@ export function AccountDirectoryDetailManager({
                   </div>
                   <div className="space-y-1.5">
                     <label htmlFor={joinedOnId} className="block text-sm font-medium text-foreground">
-                      Ngày gia nhập (tùy chọn)
+                      Ngày vào làm (tùy chọn)
                     </label>
                     <VnDateField
                       id={joinedOnId}

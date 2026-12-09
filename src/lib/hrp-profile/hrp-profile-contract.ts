@@ -84,6 +84,7 @@ export type HrpProfilePerson = {
 };
 
 export type HrpProfileEmploymentDates = {
+  joined_on: string | null;
   org_joined_on: string | null;
   leave_work_start_date: string | null;
   leave_official_effective_date: string | null;
@@ -686,6 +687,20 @@ export function projectHrpProfileResponse(raw: unknown): HrpProfilePayload | nul
   if (raw.profile_state !== "UNLINKED_ACCOUNT" && raw.person === null) return null;
 
   if (!isRecord(raw.employment_dates)) return null;
+  const rawDates = raw.employment_dates;
+  if (
+    rawDates.joined_on !== undefined &&
+    rawDates.joined_on !== null &&
+    typeof rawDates.joined_on !== "string"
+  ) {
+    return null;
+  }
+  const effectiveJoinedOn =
+    (typeof rawDates.joined_on === "string" ? rawDates.joined_on : null) ??
+    (typeof rawDates.org_joined_on === "string" ? rawDates.org_joined_on : null) ??
+    (typeof rawDates.leave_work_start_date === "string" ? rawDates.leave_work_start_date : null) ??
+    null;
+
   if (raw.account !== null && (!isRecord(raw.account) || !isUuid(raw.account.app_user_id))) {
     return null;
   }
@@ -703,7 +718,13 @@ export function projectHrpProfileResponse(raw: unknown): HrpProfilePayload | nul
   }
   if (!Array.isArray(raw.audit_history)) return null;
 
-  return raw as HrpProfilePayload;
+  return {
+    ...(raw as HrpProfilePayload),
+    employment_dates: {
+      ...(rawDates as HrpProfileEmploymentDates),
+      joined_on: effectiveJoinedOn,
+    },
+  };
 }
 
 export function projectHrpProfilePatchResponse(raw: unknown): HrpProfilePatchResult | null {

@@ -1425,7 +1425,7 @@ export function PersonDetailManager({
                 )}
               </div>
             }
-            description={`Ngày gia nhập: ${formatOrgDate(person.joined_on)} · Ngày hiệu lực tổ chức: ${formatOrgDate(state.kind === "ready" ? state.authorizationDate : null)}`}
+            description={`Ngày vào làm: ${formatOrgDate(person.joined_on)} · Ngày hiệu lực tổ chức: ${formatOrgDate(state.kind === "ready" ? state.authorizationDate : null)}`}
             actions={
               <Button variant="primary" size="md" onClick={openEditDialog} disabled={isDialogLocked}>
                 Sửa hồ sơ
@@ -1475,7 +1475,7 @@ export function PersonDetailManager({
                     <dd className="font-mono font-semibold text-[var(--navy)]">{person.employee_code}</dd>
                   </div>
                   <div>
-                    <dt className="text-xs text-muted">Ngày gia nhập</dt>
+                    <dt className="text-xs text-muted">Ngày vào làm</dt>
                     <dd className="font-mono font-medium text-[var(--navy)]">{formatOrgDate(person.joined_on)}</dd>
                   </div>
                 </dl>
@@ -2137,7 +2137,7 @@ export function PersonDetailManager({
                     htmlFor="edit-person-joined-on"
                     className="mb-1 block text-sm font-medium text-foreground"
                   >
-                    Ngày gia nhập (tùy chọn)
+                    Ngày vào làm (tùy chọn)
                   </label>
                   <VnDateField
                     id="edit-person-joined-on"

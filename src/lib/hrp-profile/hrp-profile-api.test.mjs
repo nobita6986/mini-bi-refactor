@@ -9,6 +9,7 @@ import {
 import {
   parseHrpProfileQuery,
   parsePatchHrpProfileBody,
+  projectHrpProfileResponse,
 } from "./hrp-profile-contract.ts";
 import {
   classifyHrpProfileRpcError,
@@ -84,6 +85,7 @@ function makeSampleProfile(overrides = {}) {
       missing_fields: [],
     },
     employment_dates: {
+      joined_on: "2025-01-01",
       org_joined_on: "2025-01-01",
       leave_work_start_date: "2025-01-01",
       leave_official_effective_date: "2025-03-01",
@@ -376,7 +378,28 @@ describe("HRP Staff Profile Phase 2 — Contract, Repository & API Handlers", ()
     const meJson = await meRes.json();
     assert.equal(meJson.ok, true);
     assert.equal(meJson.profile.profile_state, "LINKED");
+    assert.equal(meJson.profile.employment_dates.joined_on, "2025-01-01");
     assert.equal(calls[0].name, "hrp_profile_get_me");
+
+    // projectHrpProfileResponse projects unified joined_on with legacy fallback and rejects invalid types
+    const projectedExplicit = projectHrpProfileResponse(makeSampleProfile());
+    assert.equal(projectedExplicit?.employment_dates.joined_on, "2025-01-01");
+
+    const legacyOrgOnly = makeSampleProfile();
+    delete legacyOrgOnly.employment_dates.joined_on;
+    legacyOrgOnly.employment_dates.org_joined_on = "2024-06-15";
+    legacyOrgOnly.employment_dates.leave_work_start_date = null;
+    assert.equal(projectHrpProfileResponse(legacyOrgOnly)?.employment_dates.joined_on, "2024-06-15");
+
+    const legacyLeaveOnly = makeSampleProfile();
+    delete legacyLeaveOnly.employment_dates.joined_on;
+    legacyLeaveOnly.employment_dates.org_joined_on = null;
+    legacyLeaveOnly.employment_dates.leave_work_start_date = "2024-07-01";
+    assert.equal(projectHrpProfileResponse(legacyLeaveOnly)?.employment_dates.joined_on, "2024-07-01");
+
+    const invalidJoinedOn = makeSampleProfile();
+    invalidJoinedOn.employment_dates.joined_on = 12345;
+    assert.equal(projectHrpProfileResponse(invalidJoinedOn), null);
 
     // Non-admin GET /api/hrp-profiles/[personId] passes through to DB so SELF can read own personId
     const detailRes = await getHrpProfileDetail(

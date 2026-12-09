@@ -83,6 +83,7 @@ const POSTGRES_TEST_FILES = new Set([
   "scripts/hrp-staff-profile-phase2-db.test.mjs",
   "scripts/hrp-staff-profile-phase4-rehearsal.test.mjs",
   "scripts/hrp-auto-employee-code-and-backfill-db.test.mjs",
+  "scripts/hrp-unify-joined-on-work-start-db.test.mjs",
   "scripts/hrp-tech-fixes-db.test.mjs",
 ]);
 // shortcut: median suite durations (s) from green CI runs #368-#374
@@ -281,6 +282,7 @@ const POSTGRES_TEST_WEIGHTS = {
   "test:hrp-staff-profile-phase2": 10,
   "test:hrp-staff-profile-phase4": 12,
   "test:hrp-auto-employee-code-and-backfill": 8,
+  "test:hrp-unify-joined-on-work-start": 10,
   "test:hrp-tech-fixes": 6,
   "test:wp10-7-3b-team-leader-authz-managed-cutover": 11.6,
   "test:pr28-cleanup-preflight": 9.2,

@@ -973,7 +973,10 @@ describe("HRP Staff Profile Phase 2 — Read-Only Unified Profile, Parity & Isol
     assert.equal(poRes.account, null);
     assert.equal(poRes.person.person_id, personOnlyId);
     assert.ok(poRes.person.missing_fields.includes("phone"));
-    assert.equal(poRes.employment_dates.date_sync_status, "ONLY_ORG_DATE");
+    assert.equal(poRes.person.missing_fields.includes("leave_work_start_date"), false);
+    assert.equal(poRes.person.missing_fields.includes("joined_on"), false);
+    assert.equal(poRes.employment_dates.joined_on, "2025-06-01");
+    assert.equal(poRes.employment_dates.date_sync_status, "MATCH");
     assert.equal(poRes.organization_and_projects.project_manager_assignments.length, 1);
     assert.equal(poRes.organization_and_projects.project_manager_assignments[0].runtime_effective, false);
     assert.equal(poRes.organization_and_projects.project_manager_assignments[0].drift_reason, "NO_ACTIVE_ACCOUNT_LINK");

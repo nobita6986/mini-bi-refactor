@@ -1586,7 +1586,7 @@ export function LeaveManagementWorkspace({
                       </dd>
                     </div>
                     <div className="rounded-lg border border-border/80 bg-surface-muted/40 p-2.5">
-                      <dt className="text-xs text-muted">Ngày bắt đầu làm việc</dt>
+                      <dt className="text-xs text-muted">Ngày vào làm</dt>
                       <dd className="mt-0.5 font-mono text-foreground">
                         {formatIsoDateVi(summary.balance.work_start_date)}
                       </dd>
@@ -3726,7 +3726,7 @@ export function LeaveManagementWorkspace({
           if (!open && !savingProfile) setEditingEmployee(null);
         }}
         title="Cấu hình hồ sơ nghỉ phép nhân sự"
-        description="Thiết lập trạng thái Thử việc / Chính thức, ngày bắt đầu làm việc và mốc tăng phép thâm niên tiếp theo. Phòng ban được lấy từ Quản trị Tổ chức."
+        description="Thiết lập trạng thái Thử việc / Chính thức, ngày vào làm và mốc tăng phép thâm niên tiếp theo. Phòng ban được lấy từ Quản trị Tổ chức."
         closeDisabled={savingProfile}
         dataTestId="leave-profile-dialog"
       >
@@ -3785,7 +3785,7 @@ export function LeaveManagementWorkspace({
 
                   <div>
                     <label className="block text-xs font-medium text-muted mb-1">
-                      Ngày bắt đầu làm việc
+                      Ngày vào làm
                     </label>
                     <VnDateField
                       required={profileStatus !== "UNCONFIGURED"}

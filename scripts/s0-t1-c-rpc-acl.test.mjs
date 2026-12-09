@@ -3141,6 +3141,49 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
           );
         }
 
+        // HRP unify joined_on/work_start_date write & unified read RPC strict ACL & volatility check.
+        {
+          const expectedRpcs = [
+            { sig: "public.leave_management_upsert_employee_profile_admin(uuid, uuid, uuid, text, text, date, date, date, integer, integer, text, text, text)", vol: "v", svc: true },
+            { sig: "public.org_department_create_person_admin(uuid, uuid, text, text, date, uuid, uuid, integer, uuid, text, uuid, text)", vol: "v", svc: true },
+            { sig: "public.org_department_update_person_admin(uuid, uuid, uuid, integer, text, text, date, text, text, uuid, text)", vol: "v", svc: true },
+            { sig: "public.org_department_link_account_person_admin(uuid, uuid, uuid, uuid, integer, integer, uuid, text, uuid, text)", vol: "v", svc: true },
+            { sig: "public.hrp_profile_get_me(uuid, uuid, date, date, date)", vol: "s", svc: true },
+            { sig: "public.hrp_profile_get_detail_admin(uuid, uuid, uuid, date, date, date)", vol: "s", svc: true },
+            { sig: "public.hrp_profile__internal_build_unified(uuid, uuid, text, boolean, date, date, date)", vol: "s", svc: false },
+          ];
+          for (const item of expectedRpcs) {
+            const { rows: [row] } = await client.query(
+              `select p.prosecdef as secdef,
+                      p.provolatile::text as vol,
+                      ('search_path=pg_catalog, public' = any(coalesce(p.proconfig, array[]::text[]))) as search_path_ok,
+                      (r.rolsuper or r.rolbypassrls) as owner_bypassrls,
+                      pg_catalog.has_function_privilege('public', p.oid, 'EXECUTE') as pub_exec,
+                      pg_catalog.has_function_privilege('anon', p.oid, 'EXECUTE') as anon_exec,
+                      pg_catalog.has_function_privilege('authenticated', p.oid, 'EXECUTE') as auth_exec,
+                      pg_catalog.has_function_privilege('service_role', p.oid, 'EXECUTE') as svc_exec
+                 from pg_catalog.pg_proc p
+                 join pg_catalog.pg_roles r on r.oid = p.proowner
+                where p.oid = $1::pg_catalog.regprocedure`,
+              [item.sig],
+            );
+            assert.deepEqual(
+              row,
+              {
+                secdef: true,
+                vol: item.vol,
+                search_path_ok: true,
+                owner_bypassrls: true,
+                pub_exec: false,
+                anon_exec: false,
+                auth_exec: false,
+                svc_exec: item.svc,
+              },
+              `${item.sig} must enforce strict ACL, SECURITY DEFINER, search_path, BYPASSRLS, and volatility=${item.vol}`,
+            );
+          }
+        }
+
         await client.query("begin");
         try {
           await client.query("alter role s0_t1c_runner nobypassrls");
