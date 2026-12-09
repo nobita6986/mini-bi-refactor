@@ -43,6 +43,7 @@ import { RecruiterBarChart } from "./recruiter-bar-chart";
 import { TeamDashboardView } from "./team-dashboard-view";
 import { TrendChart } from "./trend-chart";
 import { BodDashboardTabs } from "./bod-dashboard-tabs";
+import { DashboardDesk } from "./dashboard-desk";
 
 function FullList({ buckets }: { buckets: Record<string, ReportingBucket> }) {
   return <BucketList buckets={buckets} />;
@@ -163,7 +164,7 @@ export function DashboardView({
           data-bi-page-frame="true"
           className="mx-auto w-full max-w-[1440px] flex-1 px-4 py-4 sm:px-6 sm:py-6"
         >
-          <header className="rounded-[10px] border border-border border-l-4 border-l-primary bg-surface px-5 py-4 shadow-[var(--shadow-card)]">
+          <header data-bi-panel="overview" className="rounded-[10px] border border-border border-l-4 border-l-primary bg-surface px-5 py-4 shadow-[var(--shadow-card)]">
             <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
               <div className="min-w-0 flex-1">
                 <p className="inline-flex items-center rounded-md bg-[var(--selected-bg)] px-2.5 py-0.5 text-xs font-medium uppercase tracking-wider text-primary">BoD · Báo cáo điều hành</p>
@@ -174,7 +175,7 @@ export function DashboardView({
                 ) : null}
               </div>
               {showKpis ? (
-                <div aria-label="Chỉ số chính" className="grid w-full grid-cols-2 gap-2.5 sm:w-auto sm:min-w-72 sm:grid-cols-2">
+                <div data-bi-desk-intro-metrics aria-label="Chỉ số chính" className="grid w-full grid-cols-2 gap-2.5 sm:w-auto sm:min-w-72 sm:grid-cols-2">
                   <KpiCard variant="compact" label="Tổng tuyển mới" value={summary.recruitedTotal} hint="lượt tuyển ghi nhận" accent="var(--primary)" />
                   <KpiCard variant="compact" label="Số ngày có tuyển" value={summary.activeHiringDays} hint="trong khoảng hiển thị" accent="var(--secondary)" />
                 </div>
@@ -263,74 +264,83 @@ function DashboardBody({
 
   return (
     <div className="space-y-4">
-      <FiltersOrError optionsResult={optionsResult} />
-      <PeriodComparisonBanner comparison={comparison} />
-
       {data.empty.noMatches ? (
-        <NoMatchesBlock />
+        <>
+          <FiltersOrError optionsResult={optionsResult} />
+          <PeriodComparisonBanner comparison={comparison} />
+          <NoMatchesBlock />
+        </>
       ) : (
         <>
-          <section aria-label="Chỉ số tổng hợp tuyển dụng" className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-            <KpiCard
-              variant="compact"
-              label="Recruiter có phát sinh tuyển"
-              value={summary.activeRecruiterBucketCount}
-              hint="bucket theo khóa báo cáo"
-              accent="var(--primary)"
-            />
-            <KpiCard
-              variant="compact"
-              label="Dự án có tuyển"
-              value={summary.activeProjectBucketCount}
-              hint="dự án có phát sinh"
-              accent="var(--secondary)"
-            />
-            <KpiCard
-              variant="compact"
-              label="Trung bình/ngày có tuyển"
-              value={formatAvgPerActiveDay(summary.avgPerActiveDay)}
-              hint="lượt tuyển / ngày có tuyển"
-              accent="var(--primary)"
-            />
-            <KpiCard
-              variant="compact"
-              label="Đỉnh tuyển/ngày"
-              value={summary.peakDailyCount ?? "—"}
-              hint={formatPeakDayHint(summary)}
-              accent="var(--secondary)"
-            />
-          </section>
-
-          <section aria-label="Xu hướng tuyển dụng">
-            <Card className="p-4">
-              <CardHeader title="Xu hướng tuyển dụng" description="Số người tuyển theo ngày; những ngày không có record thể hiện là 0 trên biểu đồ." />
-              <TrendChart data={trend} from={data.applied.from} to={data.applied.to} />
-              <details className="mt-3">
-                <summary className="cursor-pointer text-sm font-medium text-primary">
-                  Xem chi tiết {dataDays.length} ngày
-                </summary>
-                <div className="mt-2 max-h-72 overflow-y-auto rounded-xl border border-border bg-surface">
-                  <table className="r22-report-table w-full min-w-[300px] text-left text-sm">
-                    <caption className="sr-only">Bảng số người tuyển theo ngày (chỉ các ngày có tuyển dụng)</caption>
-                    <thead className="sticky top-0 bg-surface-muted text-xs uppercase tracking-wide text-muted">
-                      <tr className="border-b border-border">
-                        <th className="px-3 py-1.5 font-medium">Ngày</th>
-                        <th className="px-3 py-1.5 text-right font-medium">Số người</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-border">
-                      {dataDays.map((p) => (
-                        <tr key={p.date} className="text-foreground hover:bg-surface-hover">
-                          <td className="px-3 py-1.5 font-mono tabular-nums whitespace-nowrap text-xs">{p.date}</td>
-                          <td className="px-3 py-1.5 text-right font-mono tabular-nums whitespace-nowrap">{p.count}</td>
+          <DashboardDesk
+            projects={projectSlices}
+            recruitedTotal={summary.recruitedTotal}
+            comparison={comparison}
+            filters={<FiltersOrError optionsResult={optionsResult} />}
+            metrics={
+                <section aria-label="Chỉ số tổng hợp tuyển dụng" className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                  <KpiCard
+                    variant="compact"
+                    label="Recruiter có phát sinh tuyển"
+                    value={summary.activeRecruiterBucketCount}
+                    hint="bucket theo khóa báo cáo"
+                    accent="var(--primary)"
+                  />
+                  <KpiCard
+                    variant="compact"
+                    label="Dự án có tuyển"
+                    value={summary.activeProjectBucketCount}
+                    hint="dự án có phát sinh"
+                    accent="var(--secondary)"
+                  />
+                  <KpiCard
+                    variant="compact"
+                    label="Trung bình/ngày có tuyển"
+                    value={formatAvgPerActiveDay(summary.avgPerActiveDay)}
+                    hint="lượt tuyển / ngày có tuyển"
+                    accent="var(--primary)"
+                  />
+                  <KpiCard
+                    variant="compact"
+                    label="Đỉnh tuyển/ngày"
+                    value={summary.peakDailyCount ?? "—"}
+                    hint={formatPeakDayHint(summary)}
+                    accent="var(--secondary)"
+                  />
+                </section>
+            }
+          >
+            <section aria-label="Xu hướng tuyển dụng">
+              <Card className="p-4">
+                <CardHeader title="Xu hướng tuyển dụng" description="Số người tuyển theo ngày; những ngày không có record thể hiện là 0 trên biểu đồ." />
+                <TrendChart data={trend} from={data.applied.from} to={data.applied.to} />
+                <details className="mt-3">
+                  <summary className="cursor-pointer text-sm font-medium text-primary">
+                    Xem chi tiết {dataDays.length} ngày
+                  </summary>
+                  <div className="mt-2 max-h-72 overflow-y-auto rounded-xl border border-border bg-surface">
+                    <table className="r22-report-table w-full min-w-[300px] text-left text-sm">
+                      <caption className="sr-only">Bảng số người tuyển theo ngày (chỉ các ngày có tuyển dụng)</caption>
+                      <thead className="sticky top-0 bg-surface-muted text-xs uppercase tracking-wide text-muted">
+                        <tr className="border-b border-border">
+                          <th className="px-3 py-1.5 font-medium">Ngày</th>
+                          <th className="px-3 py-1.5 text-right font-medium">Số người</th>
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </details>
-            </Card>
-          </section>
+                      </thead>
+                      <tbody className="divide-y divide-border">
+                        {dataDays.map((p) => (
+                          <tr key={p.date} className="text-foreground hover:bg-surface-hover">
+                            <td className="px-3 py-1.5 font-mono tabular-nums whitespace-nowrap text-xs">{p.date}</td>
+                            <td className="px-3 py-1.5 text-right font-mono tabular-nums whitespace-nowrap">{p.count}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </details>
+              </Card>
+            </section>
+          </DashboardDesk>
 
           <section aria-label="Phân bổ tuyển dụng" className="grid grid-cols-1 gap-4 lg:grid-cols-12">
             <Card className="p-4 lg:col-span-7">

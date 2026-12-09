@@ -1,0 +1,57 @@
+{
+  "schemaVersion": 1,
+  "id": "hrpartner-glass",
+  "name": "HRPartner Glass",
+  "supportedLayouts": [
+    "topnav",
+    "sidebar"
+  ],
+  "tokens": {
+    "light": {
+      "bg": "#F1F0EA",
+      "fg": "#252822",
+      "surface": "#FCFBF7",
+      "muted": "#575C51",
+      "border": "#C9CCC0",
+      "primary": "#A43A23",
+      "secondary": "#3C6252",
+      "accent": "#8B5530",
+      "ring": "#A43A23",
+      "tooltip": "#FCFBF7",
+      "onPrimary": "#FFFFFF",
+      "chart": [
+        "#A43A23",
+        "#3C6252",
+        "#35668A",
+        "#8B5530",
+        "#674284",
+        "#907219",
+        "#9A4868",
+        "#5B635B"
+      ]
+    },
+    "dark": {
+      "bg": "#191B18",
+      "fg": "#F3F1E9",
+      "surface": "#252823",
+      "muted": "#C2C7B8",
+      "border": "#565D50",
+      "primary": "#FFA082",
+      "secondary": "#A9CFB9",
+      "accent": "#E0B078",
+      "ring": "#FFA082",
+      "tooltip": "#2C302A",
+      "onPrimary": "#231712",
+      "chart": [
+        "#FFA082",
+        "#A9CFB9",
+        "#8DC4E8",
+        "#E0B078",
+        "#C3A2E3",
+        "#E6C866",
+        "#F0A0C0",
+        "#AAB8A7"
+      ]
+    }
+  }
+}

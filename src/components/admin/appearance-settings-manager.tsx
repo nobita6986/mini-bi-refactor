@@ -60,6 +60,7 @@ import {
   AppearanceValidationError,
   validateSkinPackageManifest,
 } from "@/lib/appearance/skin-package-contract";
+import hrpartnerGlass from "@/lib/appearance/skins/hrpartner-glass.json";
 import { useOptionalTheme } from "@/lib/theme/theme-provider";
 import {
   DEFAULT_THEME_ID,
@@ -125,60 +126,7 @@ const LAYOUT_METADATA: Record<
   },
 };
 
-const SAMPLE_SKIN_JSON = `{
-  "schemaVersion": 1,
-  "id": "tet-2027",
-  "name": "Tết Thịnh Vượng",
-  "supportedLayouts": ["topnav", "sidebar"],
-  "tokens": {
-    "light": {
-      "bg": "#FFF5EC",
-      "fg": "#1F1209",
-      "surface": "#FFFFFF",
-      "muted": "#6B4C35",
-      "border": "#F0D9C8",
-      "primary": "#B91C1C",
-      "secondary": "#92400E",
-      "accent": "#D97706",
-      "ring": "#B91C1C",
-      "tooltip": "#FFFFFF",
-      "onPrimary": "#FFFFFF",
-      "chart": [
-        "#B91C1C",
-        "#D97706",
-        "#059669",
-        "#0369A1",
-        "#7C3AED",
-        "#BE185D",
-        "#475569",
-        "#65A30D"
-      ]
-    },
-    "dark": {
-      "bg": "#160C08",
-      "fg": "#F8EDE3",
-      "surface": "#23140E",
-      "muted": "#D1B39E",
-      "border": "#40261B",
-      "primary": "#F87171",
-      "secondary": "#FBBF24",
-      "accent": "#FB923C",
-      "ring": "#F87171",
-      "tooltip": "#23140E",
-      "onPrimary": "#160C08",
-      "chart": [
-        "#F87171",
-        "#FBBF24",
-        "#34D399",
-        "#38BDF8",
-        "#A78BFA",
-        "#F472B6",
-        "#94A3B8",
-        "#A3E635"
-      ]
-    }
-  }
-}`;
+const SAMPLE_SKIN_JSON = JSON.stringify(hrpartnerGlass, null, 2);
 
 const APPEARANCE_ERROR_MESSAGES: Readonly<Record<string, string>> = {
   UNAUTHENTICATED: "Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.",
@@ -2010,7 +1958,7 @@ export function AppearanceSettingsManager() {
                   }}
                 >
                   <FileCode2 className="h-4 w-4" aria-hidden="true" />
-                  Chèn mẫu JSON
+                  Chèn mẫu HRPartner Glass
                 </Button>
               </div>
 

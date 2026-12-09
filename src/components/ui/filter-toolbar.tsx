@@ -17,6 +17,7 @@ export function FilterToolbar({
 }) {
   return (
     <section
+      data-bi-panel="filters"
       data-testid={dataTestId}
       className={cn(
         "rounded-[22px] border border-border/80 bg-surface px-4 py-3.5 shadow-[var(--shadow-card)] space-y-2.5",

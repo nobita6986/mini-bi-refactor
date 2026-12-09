@@ -17,6 +17,7 @@ export function ReportTableContainer({
 }) {
   return (
     <div
+      data-bi-panel="table"
       className={cn(
         "overflow-hidden rounded-[22px] border border-border/80 bg-surface shadow-[var(--shadow-card)]",
         className,
