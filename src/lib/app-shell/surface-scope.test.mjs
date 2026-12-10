@@ -103,11 +103,11 @@ test("resolveAppShellBrandHref: keeps portal surfaces isolated and never falls b
   );
   assert.equal(
     resolveAppShellBrandHref({ surface: "bi_internal", publicPortalHost: false, actor: null }),
-    "/dashboard",
+    "/",
   );
   assert.equal(
     resolveAppShellBrandHref({ surface: "bi_internal", publicPortalHost: false, actor: biActor }),
-    "/dashboard",
+    "/",
   );
   assert.equal(
     resolveAppShellBrandHref({ surface: "bi_internal", publicPortalHost: false, actor: workerActor }),

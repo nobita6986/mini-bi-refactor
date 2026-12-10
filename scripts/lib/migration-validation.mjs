@@ -882,6 +882,11 @@ export const CRM_V1_UNIFIED_POOL_REPLACED_RPC_SIGNATURES = Object.freeze([
   "public.crm_assign_or_claim_cycles_v1(uuid, uuid, text, uuid[], uuid, integer, text, text)",
   "public.crm_reclaim_expired_priority_cycles_internal_v1(integer)",
 ]);
+export const BI_UNIVERSAL_HOME_MIGRATION_NAME =
+  "20261211090000_bi_universal_home_summary_v1.sql";
+export const BI_UNIVERSAL_HOME_RPC_SIGNATURES = Object.freeze([
+  "public.bi_home_get_summary_v1(uuid, uuid)",
+]);
 export const HR_BULLETINS_RPC_SIGNATURES = Object.freeze([
   "public.hr_bulletin_list_mobile_feed(uuid, uuid, text, integer, boolean, timestamp with time zone, uuid, integer)",
   "public.hr_bulletin_get_detail(uuid, uuid, uuid, boolean)",

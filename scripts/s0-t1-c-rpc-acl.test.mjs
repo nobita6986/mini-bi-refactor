@@ -204,6 +204,8 @@ import {
   ELIMINATE_DUPLICATE_CCCD_RETIRED_RPC_SIGNATURES,
   OFFBOARDING_REPORT_MIGRATION_NAME,
   OFFBOARDING_REPORT_RPC_SIGNATURES,
+  BI_UNIVERSAL_HOME_MIGRATION_NAME,
+  BI_UNIVERSAL_HOME_RPC_SIGNATURES,
   migrationChecksum,
   migrationSqlForTransaction,
   runMigrationApply,
@@ -3657,6 +3659,78 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
               },
               `${item.sig} must enforce strict ACL, SECURITY DEFINER, search_path, BYPASSRLS, and volatility=${item.vol}`,
             );
+          }
+        }
+
+        // BI Universal Home Summary v1 strict security boundary: STABLE, SECURITY DEFINER,
+        // search_path=pg_catalog, public, BYPASSRLS owner, service_role-only EXECUTE, 0 overloads.
+        if (names.includes(BI_UNIVERSAL_HOME_MIGRATION_NAME)) {
+          for (const sig of BI_UNIVERSAL_HOME_RPC_SIGNATURES) {
+            const { rows: [row] } = await client.query(
+              `select p.prosecdef as secdef,
+                      p.provolatile::text as vol,
+                      ('search_path=pg_catalog, public' = any(coalesce(p.proconfig, array[]::text[]))) as search_path_ok,
+                      (r.rolsuper or r.rolbypassrls) as owner_bypassrls,
+                      pg_catalog.has_function_privilege('public', p.oid, 'EXECUTE') as pub_exec,
+                      pg_catalog.has_function_privilege('anon', p.oid, 'EXECUTE') as anon_exec,
+                      pg_catalog.has_function_privilege('authenticated', p.oid, 'EXECUTE') as auth_exec,
+                      pg_catalog.has_function_privilege('service_role', p.oid, 'EXECUTE') as svc_exec,
+                      exists (
+                        select 1
+                          from pg_catalog.aclexplode(coalesce(p.proacl, pg_catalog.acldefault('f', p.proowner))) a
+                         where a.grantee = 0 and a.privilege_type = 'EXECUTE'
+                      ) as public_acl_exec
+                 from pg_catalog.pg_proc p
+                 join pg_catalog.pg_roles r on r.oid = p.proowner
+                where p.oid = $1::pg_catalog.regprocedure`,
+              [sig],
+            );
+            assert.deepEqual(
+              row,
+              {
+                secdef: true,
+                vol: "s",
+                search_path_ok: true,
+                owner_bypassrls: true,
+                pub_exec: false,
+                anon_exec: false,
+                auth_exec: false,
+                svc_exec: true,
+                public_acl_exec: false,
+              },
+              `${sig} must enforce SECURITY DEFINER, search_path, BYPASSRLS owner, STABLE, and service_role-only EXECUTE`,
+            );
+          }
+
+          const { rows: biHomeOverloads } = await client.query(
+            `select p.proname
+               from pg_catalog.pg_proc p
+               join pg_catalog.pg_namespace n on n.oid = p.pronamespace
+              where n.nspname = 'public'
+                and p.proname like 'bi\\_home\\_%' escape '\\'
+              group by p.proname
+             having count(*) > 1`,
+          );
+          assert.equal(
+            biHomeOverloads.length,
+            0,
+            "zero PGRST203 overloads allowed on public.bi_home_* RPCs",
+          );
+
+          for (const role of ["anon", "authenticated"]) {
+            await client.query(`set role ${role}`);
+            try {
+              await assert.rejects(
+                client.query(
+                  "select public.bi_home_get_summary_v1($1::uuid, $2::uuid)",
+                  ["00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000002"],
+                ),
+                (error) => error?.code === "42501",
+                `${role} must be denied EXECUTE on bi_home_get_summary_v1`,
+              );
+            } finally {
+              await client.query("reset role");
+            }
           }
         }
 
