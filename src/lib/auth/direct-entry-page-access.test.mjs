@@ -18,7 +18,6 @@ import {
   resolveAdminLandingPath,
   canManageProjectMasterFromActor,
   canViewCccdReviewReport,
-  canViewDuplicateCccdReport,
   canViewOffboardingReport,
   HISTORICAL_CHANGE_REQUEST_QUEUES,
   probeHistoricalChangeRequestAccess,
@@ -755,6 +754,5 @@ test("non-admin external account provisioner accesses Vendor provisioning page o
   assert.equal(decideVendorCatalogPageAccess({ actor: workerActor }), "ACCESS_DENIED");
   assert.equal(decideDirectEntryPageAccess({ uiEnabled: true, actor: workerActor }), "ACCESS_DENIED");
   assert.equal(resolveAdminLandingPath(workerActor), null);
-  assert.equal(canViewDuplicateCccdReport(workerActor), false);
   assert.equal(canViewCccdReviewReport(workerActor), false);
 });

@@ -2172,30 +2172,11 @@ describe("Phase 3 Worker Identity Transfers, Notifications & Reporting (PG18, LC
     );
     assert.equal(batchDraft.entry_ids.length, 2);
 
-    const { rows: [dupState] } = await setup.query(
-      "select public.direct_entry_submission_duplicate_cccd_state($1::uuid) as st",
-      [batchDraft.submission_id],
+    const subRes = await serviceRpc(
+      "direct_entry_transition_submission",
+      [ADMIN.auth, ADMIN.app, batchDraft.submission_id, batchDraft.version, "SUBMITTED", nextKey("p10_batch_sub")],
+      ["uuid", "uuid", "uuid", "integer", "text", "text"],
     );
-    const subRes = Number(dupState.st.conflict_count) > 0
-      ? await serviceRpc(
-          "direct_entry_transition_submission_duplicate_cccd_confirmed",
-          [
-            ADMIN.auth,
-            ADMIN.app,
-            batchDraft.submission_id,
-            batchDraft.version,
-            "SUBMITTED",
-            nextKey("p10_batch_sub"),
-            dupState.st.fingerprint,
-            Number(dupState.st.conflict_count),
-          ],
-          ["uuid", "uuid", "uuid", "integer", "text", "text", "text", "integer"],
-        )
-      : await serviceRpc(
-          "direct_entry_transition_submission",
-          [ADMIN.auth, ADMIN.app, batchDraft.submission_id, batchDraft.version, "SUBMITTED", nextKey("p10_batch_sub")],
-          ["uuid", "uuid", "uuid", "integer", "text", "text"],
-        );
     assert.equal(subRes.state, "SUBMITTED");
 
     const [batchE1, batchE2] = batchDraft.entry_ids;
@@ -2781,30 +2762,11 @@ describe("Phase 3 Worker Identity Transfers, Notifications & Reporting (PG18, LC
     );
     assert.equal(batch3Draft.entry_ids.length, 3);
 
-    const { rows: [dup3State] } = await setup.query(
-      "select public.direct_entry_submission_duplicate_cccd_state($1::uuid) as st",
-      [batch3Draft.submission_id],
+    const sub3Res = await serviceRpc(
+      "direct_entry_transition_submission",
+      [ADMIN.auth, ADMIN.app, batch3Draft.submission_id, batch3Draft.version, "SUBMITTED", nextKey("r2_batch3_sub")],
+      ["uuid", "uuid", "uuid", "integer", "text", "text"],
     );
-    const sub3Res = Number(dup3State.st.conflict_count) > 0
-      ? await serviceRpc(
-          "direct_entry_transition_submission_duplicate_cccd_confirmed",
-          [
-            ADMIN.auth,
-            ADMIN.app,
-            batch3Draft.submission_id,
-            batch3Draft.version,
-            "SUBMITTED",
-            nextKey("r2_batch3_sub"),
-            dup3State.st.fingerprint,
-            Number(dup3State.st.conflict_count),
-          ],
-          ["uuid", "uuid", "uuid", "integer", "text", "text", "text", "integer"],
-        )
-      : await serviceRpc(
-          "direct_entry_transition_submission",
-          [ADMIN.auth, ADMIN.app, batch3Draft.submission_id, batch3Draft.version, "SUBMITTED", nextKey("r2_batch3_sub")],
-          ["uuid", "uuid", "uuid", "integer", "text", "text"],
-        );
     assert.equal(sub3Res.state, "SUBMITTED");
 
     const { rows: batch3Entries } = await setup.query(

@@ -1790,8 +1790,8 @@ export function WorkerIntakeTwoStep({
                   Liên hệ người có quyền đối chiếu để xử lý hồ sơ này.
                 </span>
               )}
-              <div className={styles.actionRow}>
-                {canManageReviewHolds && (
+              {canManageReviewHolds && (
+                <div className={styles.actionRow}>
                   <Link
                     href="/direct-entry/workers?tab=review-holds"
                     className={styles.primaryBtn}
@@ -1799,15 +1799,8 @@ export function WorkerIntakeTwoStep({
                   >
                     Mở danh sách cần đối chiếu
                   </Link>
-                )}
-                <Link
-                  href="/dashboard?tab=duplicate-cccd"
-                  className={styles.linkBtn}
-                  data-testid="intake-reconciliation-duplicate-link"
-                >
-                  Mở báo cáo CCCD trùng
-                </Link>
-              </div>
+                </div>
+              )}
             </div>
           )}
 

@@ -59,7 +59,6 @@ const ALLOWED_ROUTE_TABS: Readonly<Record<string, ReadonlySet<string>>> = {
     "deep",
     "team",
     "cccd-review",
-    "duplicate-cccd",
     "offboarding",
   ]),
   "/leave": new Set(["approvals", "explanations"]),

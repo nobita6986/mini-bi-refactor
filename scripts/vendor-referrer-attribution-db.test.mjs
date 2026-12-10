@@ -68,6 +68,7 @@ import {
   WORKER_ATTENDANCE_RECONCILIATION_REPORT_RPC_SIGNATURES,
   WORKER_ATTENDANCE_MID_SHIFT_TRANSFER_RPC_SIGNATURES,
   WORKER_IDENTITY_R3_ROOT_ACCOUNT_RPC_SIGNATURES,
+  ELIMINATE_DUPLICATE_CCCD_RETIRED_RPC_SIGNATURES,
   CRM_V1_FOUNDATION_RPC_SIGNATURES,
   verifyS0T1CSecurityPostconditions,
 } from "./lib/migration-validation.mjs";
@@ -1705,7 +1706,10 @@ describe("Vendor Referrer Attribution — PG18 Acceptance Suite", () => {
       (postAppliedFlags.workerIdentityR3RootAccountApplied
         ? WORKER_IDENTITY_R3_ROOT_ACCOUNT_RPC_SIGNATURES.length
         : 0) +
-      (postAppliedFlags.hrpTechFixesSessionPmFilterApplied ? 1 : 0) +
+      (postAppliedFlags.hrpTechFixesSessionPmFilterApplied ? 1 : 0) -
+      (postAppliedFlags.eliminateDuplicateCccdApplied
+        ? ELIMINATE_DUPLICATE_CCCD_RETIRED_RPC_SIGNATURES.length
+        : 0) +
       (postAppliedFlags.crmV1FoundationApplied
         ? CRM_V1_FOUNDATION_RPC_SIGNATURES.length
         : 0);

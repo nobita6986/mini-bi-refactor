@@ -462,18 +462,6 @@ export function decideChangeRequestsPageAccess(input: {
 }
 
 /**
- * PRE-W2-HF-C: quyet dinh actor co duoc THAY tab "Bao cao CCCD trung" tren Dashboard khong.
- *
- * MOI authenticated account nghiep vu hop le (actor resolve `ok` = da dang nhap, app_user
- * enabled, actor mapping duy nhat) deu duoc xem. Anonymous / disabled / revoked / mapping loi
- * => false (fail-closed). Day chi la metadata hien thi (server-derived); quyen that van do
- * API/RPC (#87) quyet dinh lai.
- */
-export function canViewDuplicateCccdReport(actor: ActorResolution | null): boolean {
-  return actor !== null && actor.ok && !actor.actor.partner_account && !actor.actor.worker_account;
-}
-
-/**
  * PRE-WAVE-2: Quyết định actor có được thấy tab "Review thông tin NLĐ" trên Dashboard không.
  * Mọi tài khoản nghiệp vụ đã xác thực hợp lệ đều thấy tab để xử lý hồ sơ trong scope của mình
  * (bao gồm cả hồ sơ do chính mình tạo); quyền dòng thực tế do API và RPC PostgreSQL kiểm tra độc lập.

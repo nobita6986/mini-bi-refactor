@@ -1377,7 +1377,7 @@ export function LeaveManagementWorkspace({
   return (
     <PageShell dataTestId="leave-management-workspace">
       <PageHeader
-        eyebrow="Chấm công & Nghỉ phép"
+        eyebrow="Công & Phép"
         title={headerTitle}
         badge={headerBadge}
         description={headerDescription}

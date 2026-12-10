@@ -89,6 +89,7 @@ test("R2.1 Zero-Orphan Test Manifest: every *.test.mjs file in src/ and scripts/
     "scripts/hrp-auto-employee-code-and-backfill-db.test.mjs",
     "scripts/hrp-unify-joined-on-work-start-db.test.mjs",
     "scripts/hrp-tech-fixes-db.test.mjs",
+    "scripts/eliminate-duplicate-cccd-db.test.mjs",
     "scripts/crm-v1-foundation-db.test.mjs",
   ]);
 

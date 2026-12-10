@@ -2189,62 +2189,7 @@ async function main() {
       recruiterId: REC_PM_A,
     });
 
-    // (7) Same-project same-day legacy duplicate cluster for Rút trùng (can_self_withdraw === true)
-    const SW_CCCD = "006095000688";
-    const swEntryIds = [];
-    {
-      const tx = await pool.connect();
-      try {
-        await tx.query("begin");
-        for (const suffix of ["688001", "688002"]) {
-          const cId = nextUuid();
-          const sId = nextUuid();
-          const eId = nextUuid();
-          await tx.query("insert into public.direct_entry_candidates (candidate_id) values ($1::uuid)", [cId]);
-          await tx.query(
-            "insert into public.direct_entry_submissions (submission_id, created_by_user_id, state) values ($1::uuid, $2::uuid, 'DRAFT')",
-            [sId, PM_A.app],
-          );
-          await tx.query(
-            `insert into public.direct_entries (
-               entry_id, submission_id, candidate_id, created_by_user_id, project_id, first_work_date,
-               employee_code, worker_details, recruiter_id, team_id, provider_type, labor_type, version
-             ) values ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5, $6::date, $7, $8::jsonb, $9::uuid, $10::uuid, 'hrp', 'TEMPORARY', 1)`,
-            [
-              eId, sId, cId, PM_A.app, PRJ_A, YESTERDAY_VN, `hrp-2025-${suffix}`,
-              JSON.stringify({
-                display_name: "Nguyễn Rút Trùng P6",
-                national_id: { state: "provided", value: SW_CCCD },
-                date_of_birth: { state: "unknown" },
-                address: { state: "unknown" },
-                phone: { state: "unknown" },
-              }),
-              REC_PM_A, TEAM_MAIN,
-            ],
-          );
-          await tx.query(
-            "update public.direct_entry_submissions set state = 'SUBMITTED', submitted_at = now(), version = 2 where submission_id = $1::uuid",
-            [sId],
-          );
-          const { rows: [rr] } = await tx.query(
-            "insert into public.direct_entry_restricted_reasons (actor_user_id, reason_text) values ($1::uuid, 'Seed dup') returning reason_id::text",
-            [PM_A.app],
-          );
-          await tx.query(
-            `insert into public.direct_entry_employment_status_events (entry_id, status, effective_date, version, actor_user_id, reason_id)
-             values ($1::uuid, 'ON', $2::date, 1, $3::uuid, $4::uuid)`,
-            [eId, YESTERDAY_VN, PM_A.app, rr.reason_id],
-          );
-          swEntryIds.push(eId);
-        }
-        await tx.query("commit");
-      } catch (e) {
-        await tx.query("rollback").catch(() => {});
-        throw e;
-      } finally {
-        tx.release();
-      }
-    }
+    // (7) Same-project same-day duplicate CCCD self-withdraw UI was retired in 20261210083000.
 
     // (8) A/B/C ambiguous hold worker for <WorkerReviewHoldsPanel /> UI resolution
     const wHoldAbc = await seedWorkerProfile({
@@ -3675,25 +3620,6 @@ async function main() {
       assert.equal(currentUrl.includes(LEAD_ZERO_CCCD), false, `Browser address bar must not contain raw CCCD: ${currentUrl}`);
 
       return `POST search=${postSearches.length}, GET worker_id=${workerIdGets.length}, leakedGETs=0, displayed=${wLead.workerCode}`;
-    });
-
-    await recordCase("EXTRA-SELF-WITHDRAW", "Rút trùng button on same-project duplicate row voids entry cleanly", async () => {
-      await pmAPage.goto(
-        `${nextServer.baseUrl}/direct-entry/workers?scope=managed&project_id=${PRJ_A}&entry_id=${swEntryIds[1]}`,
-      );
-      await pmAPage.waitForSelector('[data-testid="worker-row-self-withdraw-btn"]');
-      await pmAPage.click('[data-testid="worker-row-self-withdraw-btn"]');
-      await pmAPage.waitForSelector('[data-testid="worker-self-withdraw-dialog"]');
-      await pmAPage.fill('[data-testid="self-withdraw-reason"]', "Nhập nhầm trùng đợt cùng ngày");
-      await pmAPage.click('[data-testid="self-withdraw-confirm-btn"]');
-      await pmAPage.waitFor(
-        () => !document.querySelector('[data-testid="worker-self-withdraw-dialog"]'),
-        undefined,
-        { label: "self-withdraw dialog closed" },
-      );
-      const stSw = await readEntryState(swEntryIds[1]);
-      assert.ok(stSw.voided_at, "Self-withdrawn duplicate entry must be voided in PG18");
-      return `voided=${swEntryIds[1]}`;
     });
 
     await recordCase("EXTRA-ATTENDANCE-75", "Attendance #75 mid-shift transfer via live Next.js worker host + PG18", async () => {

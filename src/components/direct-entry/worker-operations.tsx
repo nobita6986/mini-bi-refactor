@@ -142,8 +142,6 @@ import {
   intakeConfirmationStatusUiLabel,
   workerEpisodeWorkStatusLabel,
 } from "@/lib/direct-entry/display-labels";
-import { duplicateCccdSelfWithdrawErrorMessage } from "@/lib/direct-entry/duplicate-cccd-report-contract";
-import { fetchWorkerDetail } from "@/lib/direct-entry/worker-detail-projection";
 import styles from "./worker-operations.module.css";
 import {
   buildChangeRequestItem,
@@ -389,10 +387,6 @@ export function WorkerOperations({
   const [cccdSearch, setCccdSearch] = useState<DirectoryCccdSearchState>({ status: "idle" });
   const [cccdSearchRetryTick, setCccdSearchRetryTick] = useState(0);
   const [directOffboardRow, setDirectOffboardRow] = useState<WorkerDirectoryRow | null>(null);
-  const [selfWithdrawRow, setSelfWithdrawRow] = useState<WorkerDirectoryRow | null>(null);
-  const [selfWithdrawEntryIds, setSelfWithdrawEntryIds] = useState<ReadonlySet<string>>(
-    () => new Set(),
-  );
   const propDeepLinkSignature = [
     initialPageTab ?? "",
     initialScope ?? "",
@@ -415,7 +409,6 @@ export function WorkerOperations({
   });
   const pageTabRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const directOffboardOpenerRef = useRef<HTMLElement | null>(null);
-  const selfWithdrawOpenerRef = useRef<HTMLElement | null>(null);
   const intakeConfirmationFilterId = useId();
   const [filterCatalogState, setFilterCatalogState] =
     useState<"loading" | "ready" | "denied" | "unavailable">(
@@ -1005,22 +998,6 @@ export function WorkerOperations({
     }
     return () => { active = false; };
   }, [activePageTab, tab, tabs, cccdSearchBlocksDirectory, effectiveDirectoryFilters, intakeConfirmationStatus, fetchSubmissions, fetchWorkers, applySubmissionPage, applyWorkerPage]);
-
-  useEffect(() => {
-    const focusedId = (filters.entryId ?? "").trim();
-    if (!focusedId || !UUID_RE.test(focusedId)) return;
-    let cancelled = false;
-    void fetchWorkerDetail(focusedId, fetch).then((projection) => {
-      if (cancelled || !projection || projection.canSelfWithdraw !== true) return;
-      setSelfWithdrawEntryIds((current) => {
-        if (current.has(focusedId)) return current;
-        const next = new Set(current);
-        next.add(focusedId);
-        return next;
-      });
-    });
-    return () => { cancelled = true; };
-  }, [filters.entryId]);
 
   /* ---------- load more ---------- */
 
@@ -2079,7 +2056,6 @@ export function WorkerOperations({
           <>
             <WorkerTable rows={workerPage.items}
               focusedEntryId={(filters.entryId ?? "").trim()}
-              selfWithdrawEntryIds={selfWithdrawEntryIds}
               workerPortalEnabled={workerPortalEnabled}
               onAccountProvisioned={markAccountProvisioned}
               onResetPassword={(row, opener) => {
@@ -2092,10 +2068,6 @@ export function WorkerOperations({
               onDirectOffboard={(row, opener) => {
                 directOffboardOpenerRef.current = opener;
                 setDirectOffboardRow(row);
-              }}
-              onSelfWithdraw={(row, opener) => {
-                selfWithdrawOpenerRef.current = opener;
-                setSelfWithdrawRow(row);
               }}
               onViewDetail={(row, opener) => {
                 detailOpenerRef.current = opener;
@@ -2191,14 +2163,6 @@ export function WorkerOperations({
         workerPortalEnabled={workerPortalEnabled}
         onAccountProvisioned={(entryId, workerId) => markAccountProvisioned(entryId, true, workerId)}
         onProfileUpdated={() => { void reload(); }}
-        onSelfWithdrawEligible={(entryId) => {
-          setSelfWithdrawEntryIds((current) => {
-            if (current.has(entryId)) return current;
-            const next = new Set(current);
-            next.add(entryId);
-            return next;
-          });
-        }}
         onOpenChange={(open) => { if (!open) setDetailRow(null); }}
       />
       <DirectOffboardDialog
@@ -2221,24 +2185,6 @@ export function WorkerOperations({
         }}
         onReloadRequested={() => {
           setDirectOffboardRow(null);
-          void reload();
-        }}
-      />
-      <SelfWithdrawDialog
-        key={selfWithdrawRow === null ? "withdraw-none" : selfWithdrawRow.entry_id + ":" + selfWithdrawRow.entry_version}
-        row={selfWithdrawRow}
-        openerRef={selfWithdrawOpenerRef}
-        onOpenChange={(open) => { if (!open) setSelfWithdrawRow(null); }}
-        onDone={(doneMessage) => {
-          setSelfWithdrawRow(null);
-          if (typeof window !== "undefined") {
-            window.dispatchEvent(new Event(WORKER_TRANSFER_NOTIFICATIONS_CHANGED_EVENT));
-          }
-          void reload();
-          notify.success({ title: doneMessage, dedupeKey: "worker-self-withdraw-done" });
-        }}
-        onReloadRequested={() => {
-          setSelfWithdrawRow(null);
           void reload();
         }}
       />
@@ -2378,12 +2324,11 @@ function SubmissionTable({ submissions }: { submissions: readonly SubmissionRead
 }
 
 function WorkerTable({
-  rows, focusedEntryId, selfWithdrawEntryIds, workerPortalEnabled, quickOffboardingMode, selectedQuickOffboardingIds, onToggleQuickOffboarding,
-  onDirectOffboard, onSelfWithdraw, onViewDetail, onPropose, onCorrect, onAccountProvisioned, onResetPassword,
+  rows, focusedEntryId, workerPortalEnabled, quickOffboardingMode, selectedQuickOffboardingIds, onToggleQuickOffboarding,
+  onDirectOffboard, onViewDetail, onPropose, onCorrect, onAccountProvisioned, onResetPassword,
 }: {
   rows: readonly WorkerDirectoryDisplayRow[];
   focusedEntryId: string;
-  selfWithdrawEntryIds: ReadonlySet<string>;
   workerPortalEnabled: boolean;
   onAccountProvisioned: (entryId: string, verifiedLink?: boolean, workerId?: string | null) => void;
   onResetPassword: (
@@ -2394,7 +2339,6 @@ function WorkerTable({
   selectedQuickOffboardingIds: ReadonlySet<string>;
   onToggleQuickOffboarding: (entryId: string) => void;
   onDirectOffboard: (row: WorkerDirectoryRow, opener: HTMLElement | null) => void;
-  onSelfWithdraw: (row: WorkerDirectoryRow, opener: HTMLElement | null) => void;
   /** W2S1: mo dialog chi tiet dung chung; `allowed_actions.view` luon true theo server. */
   onViewDetail: (row: WorkerDirectoryRow, opener: HTMLElement | null) => void;
   /** P2.5-HF-R5A: nhan kem nut da bam de tra focus khi dong drawer. */
@@ -2407,9 +2351,6 @@ function WorkerTable({
   const rowSoftBtn = buttonClasses({ variant: "soft", size: "sm" }) + compactActionClass;
   const rowOffboardBtn =
     "inline-flex min-h-9 items-center justify-center rounded-lg border border-red-500/40 bg-red-50 px-3 py-1.5 text-sm font-medium text-red-700 transition-colors hover:enabled:bg-red-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:cursor-not-allowed disabled:opacity-60 dark:bg-red-950/40 dark:text-red-300" +
-    compactActionClass;
-  const rowWithdrawBtn =
-    "inline-flex min-h-9 items-center justify-center rounded-lg border border-status-warning-border bg-status-warning-bg px-3 py-1.5 text-sm font-medium text-status-warning-text transition-colors hover:enabled:opacity-90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:cursor-not-allowed disabled:opacity-60" +
     compactActionClass;
   return (
     <DataTableContainer scrollClassName="overflow-x-auto">
@@ -2435,9 +2376,6 @@ function WorkerTable({
             const canDirectOffboard = canDirectEdit &&
               (row.employment_status === "ON" || row.employment_status === "UNCONFIRMED");
             const isAlreadyOff = canDirectEdit && row.employment_status === "OFF";
-            const canSelfWithdraw =
-              row.can_self_withdraw === true ||
-              (row.can_self_withdraw === undefined && selfWithdrawEntryIds.has(row.entry_id));
             const isFocused = focusedEntryId !== "" && row.entry_id === focusedEntryId;
             const isActivePendingConfirmation =
               row.employment_status === "ON" && row.intake_confirmation_status === "PENDING";
@@ -2552,7 +2490,7 @@ function WorkerTable({
                         </button>
                       ) : null}
                     </RowActionCluster>
-                    {canDirectOffboard || isAlreadyOff || canSelfWithdraw || row.worker_id ? (
+                    {canDirectOffboard || isAlreadyOff || row.worker_id ? (
                       <div className={styles.actionRowWrap}>
                         {canDirectOffboard ? (
                           <button
@@ -2571,16 +2509,6 @@ function WorkerTable({
                             disabled
                           >
                             Đã nghỉ
-                          </button>
-                        ) : null}
-                        {canSelfWithdraw ? (
-                          <button
-                            type="button"
-                            data-testid="worker-row-self-withdraw-btn"
-                            className={rowWithdrawBtn + " flex-auto"}
-                            onClick={(event) => onSelfWithdraw(row, event.currentTarget)}
-                          >
-                            Rút trùng
                           </button>
                         ) : null}
                         {row.worker_id ? (
@@ -4253,7 +4181,7 @@ function DirectEditBankCombobox({
   );
 }
 
-/* ---------- Phase 5.3: URL sync helpers, direct Cho nghỉ, Rút trùng & root profile search ---------- */
+/* ---------- Phase 5.3: URL sync helpers, direct Cho nghỉ & root profile search ---------- */
 
 function sanitizeClientUuid(raw: string | null): string | null {
   if (!raw) return null;
@@ -4815,193 +4743,6 @@ function DirectOffboardDialog({
                   aria-busy={busy}
                 >
                   {busy ? "Đang xác nhận…" : "Xác nhận cho nghỉ"}
-                </button>
-              </footer>
-            </form>
-          ) : null}
-        </Dialog.Content>
-      </Dialog.Portal>
-    </Dialog.Root>
-  );
-}
-
-function SelfWithdrawDialog({
-  row,
-  openerRef,
-  onOpenChange,
-  onDone,
-  onReloadRequested,
-}: {
-  row: WorkerDirectoryRow | null;
-  openerRef: { current: HTMLElement | null };
-  onOpenChange: (open: boolean) => void;
-  onDone: (doneMessage: string) => void;
-  onReloadRequested: () => void;
-}) {
-  const reasonId = useId();
-  const [reason, setReason] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [errorText, setErrorText] = useState<string | null>(null);
-  const [shouldReload, setShouldReload] = useState(false);
-  const idempotencyRef = useRef<{ fingerprint: string; key: string } | null>(null);
-
-  async function submit(): Promise<void> {
-    if (row === null || busy) return;
-    const trimmed = reason.trim();
-    if (trimmed.length > 1000) {
-      setErrorText("Lý do rút trùng không được vượt quá 1.000 ký tự.");
-      return;
-    }
-    const normalizedReason = trimmed || null;
-    const fingerprint = [row.entry_id, String(row.entry_version), normalizedReason ?? ""].join("|");
-    if (idempotencyRef.current?.fingerprint !== fingerprint) {
-      idempotencyRef.current = { fingerprint, key: makeStableKey() };
-    }
-    const requestKey = idempotencyRef.current.key;
-    const payloadText = JSON.stringify({
-      entry_id: row.entry_id,
-      expected_entry_version: row.entry_version,
-      idempotency_key: requestKey,
-      reason: normalizedReason,
-    });
-
-    setBusy(true);
-    setErrorText(null);
-    setShouldReload(false);
-    try {
-      const response = await fetch(API + "/duplicate-cccd-report/self-withdraw", {
-        method: "POST",
-        headers: {
-          "content-type": "application/json",
-          accept: "application/json",
-          "idempotency-key": requestKey,
-        },
-        credentials: "same-origin",
-        body: payloadText,
-      });
-      const payload = await readJson(response);
-      setBusy(false);
-      if (response.status === 200) {
-        onDone(`Đã rút trùng hồ sơ ${row.employee_code}.`);
-        return;
-      }
-      const code =
-        typeof payload === "object" &&
-        payload !== null &&
-        typeof (payload as { code?: unknown }).code === "string"
-          ? (payload as { code: string }).code
-          : null;
-      if (response.status === 409 || response.status === 404) {
-        setShouldReload(true);
-      }
-      setErrorText(duplicateCccdSelfWithdrawErrorMessage(response.status, code));
-    } catch {
-      setBusy(false);
-      setErrorText("Mất kết nối khi rút trùng. Bạn có thể thử lại an toàn.");
-    }
-  }
-
-  return (
-    <Dialog.Root
-      open={row !== null}
-      onOpenChange={(next) => {
-        if (!next && !busy) onOpenChange(false);
-      }}
-    >
-      <Dialog.Portal>
-        <Dialog.Overlay
-          className="fixed inset-0 z-40 bg-[var(--backdrop)] backdrop-blur-[7px]"
-          data-ui-overlay-motion="true"
-        />
-        <Dialog.Content
-          data-testid="worker-self-withdraw-dialog"
-          data-ui-dialog-motion="true"
-          onCloseAutoFocus={(event) => {
-            const opener = openerRef.current;
-            if (opener && opener.isConnected) {
-              event.preventDefault();
-              opener.focus();
-            }
-          }}
-          className="fixed left-1/2 top-1/2 z-50 flex max-h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] max-w-lg -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-2xl border border-border border-t-2 border-t-primary bg-surface text-foreground shadow-[var(--shadow-dialog)] outline-none"
-        >
-          {row ? (
-            <form
-              className="flex min-h-0 w-full flex-col"
-              onSubmit={(event) => {
-                event.preventDefault();
-                void submit();
-              }}
-            >
-              <header className="flex shrink-0 items-start justify-between gap-4 border-b border-border bg-surface px-4 py-4 sm:px-5">
-                <div>
-                  <Dialog.Title className="text-lg font-semibold text-navy">
-                    Rút trùng hồ sơ — {row.display_name}
-                  </Dialog.Title>
-                  <Dialog.Description className="mt-1 text-xs text-muted">
-                    {row.worker_code ? `${row.worker_code} · ` : ""}
-                    {row.employee_code} · {row.project_display}. Hồ sơ rút trùng sẽ được vô hiệu hóa nhưng vẫn giữ lịch sử kiểm toán.
-                  </Dialog.Description>
-                </div>
-                <button
-                  type="button"
-                  aria-label="Đóng xác nhận rút trùng"
-                  disabled={busy}
-                  className="inline-flex size-9 shrink-0 items-center justify-center rounded-full border border-border bg-surface text-lg text-muted hover:bg-muted/10"
-                  onClick={() => onOpenChange(false)}
-                >
-                  ×
-                </button>
-              </header>
-
-              <div className="min-h-0 flex-1 space-y-4 overflow-y-auto bg-surface-muted px-4 py-4 sm:px-5">
-                <div className="flex flex-col gap-1.5">
-                  <label htmlFor={reasonId} className="text-sm font-medium text-navy">
-                    Ghi chú rút trùng (không bắt buộc)
-                  </label>
-                  <textarea
-                    id={reasonId}
-                    data-testid="self-withdraw-reason"
-                    maxLength={1000}
-                    disabled={busy}
-                    placeholder="Ví dụ: Nhập nhầm trùng dự án…"
-                    className="min-h-20 w-full rounded-lg border border-border bg-surface p-3 text-sm text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:opacity-60"
-                    value={reason}
-                    onChange={(event) => {
-                      setReason(event.target.value);
-                      setErrorText(null);
-                    }}
-                  />
-                </div>
-                {errorText ? (
-                  <div role="alert" data-testid="self-withdraw-error" className={"flex flex-col gap-2 " + errorClass}>
-                    <span>{errorText}</span>
-                    {shouldReload ? (
-                      <button type="button" className={buttonClass} onClick={onReloadRequested}>
-                        Tải lại dữ liệu
-                      </button>
-                    ) : null}
-                  </div>
-                ) : null}
-              </div>
-
-              <footer className={styles.dialogFooterSticky}>
-                <button
-                  type="button"
-                  className={buttonClass}
-                  disabled={busy}
-                  onClick={() => onOpenChange(false)}
-                >
-                  Hủy
-                </button>
-                <button
-                  type="submit"
-                  data-testid="self-withdraw-confirm-btn"
-                  className={primaryClass}
-                  disabled={busy}
-                  aria-busy={busy}
-                >
-                  {busy ? "Đang rút trùng…" : "Xác nhận rút trùng"}
                 </button>
               </footer>
             </form>
