@@ -78,7 +78,7 @@ test("multi-entry form reuses the staged row model, validation, and server catal
   assert.match(form, /onProviderTypeChange\(rowId/);
 });
 
-test("Form official submit saves staged rows first and waits for their background files; Grid retains its preflight", () => {
+test("Form official submit saves staged rows first, waits for their background files, and submits without duplicate preflight", () => {
   assert.match(form, /className=\{styles\.secondaryButton\} data-testid="form-save-valid-rows"[\s\S]*?Lưu nháp/);
   assert.match(form, /data-testid="form-submit-official"[\s\S]*?Gửi chính thức/);
   assert.match(live, /onSave=\{\(\) => void onStagedSave\(\)\}/);
@@ -86,7 +86,7 @@ test("Form official submit saves staged rows first and waits for their backgroun
   assert.match(live, /waitForEntriesUploadCompletion\(targetDraft\.entryIds\)/);
   assert.match(live, /submitOfficialFormDraft\(targetDraft\.submissionId\)/);
   assert.doesNotMatch(live, /onStagedSave\(true\)/);
-  assert.match(live, /preflightBeforeSubmit=\{inputMode !== "form"\}/);
+  assert.doesNotMatch(live, /preflightBeforeSubmit|duplicate-cccd-preflight|DirectEntryDuplicateCccdDialog/);
   assert.match(form, /Đang lưu và gửi…/);
 });
 

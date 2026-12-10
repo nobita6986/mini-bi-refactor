@@ -646,9 +646,6 @@ export const bulletinsNavPredicate: NavCapabilityPredicate = (actor) =>
 export const cccdReviewNavPredicate: NavCapabilityPredicate = (actor) =>
   isInternalBiActor(actor);
 
-export const duplicateCccdNavPredicate: NavCapabilityPredicate = (actor) =>
-  isInternalBiActor(actor);
-
 export const workReportAnalyticsNavPredicate: NavCapabilityPredicate = (actor) =>
   isInternalBiActor(actor) &&
   (workReportAnalyticsPredicate(actor) || workReportViewPredicate(actor));
@@ -732,7 +729,6 @@ export const NAV_CAPABILITY_PREDICATES: Readonly<Record<string, NavCapabilityPre
   recruitment_posts: recruitmentPostsNavPredicate,
   bulletins: bulletinsNavPredicate,
   cccd_review: cccdReviewNavPredicate,
-  duplicate_cccd: duplicateCccdNavPredicate,
   attendance_report: attendanceReportNavPredicate,
   attendance_config: attendanceFullAdminOrBodNavPredicate,
   worker_attendance_report: workerAttendanceReportNavPredicate,

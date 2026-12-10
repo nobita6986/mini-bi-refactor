@@ -1882,11 +1882,6 @@ describe("Phase 2 Worker Identity Backend (PG18, LC_COLLATE=C)", () => {
       state: "DRAFT",
       workerId: null,
     });
-    const { rows: [unmappedDupState] } = await setup.query(
-      "select public.direct_entry_submission_duplicate_cccd_state($1::uuid) as st",
-      [draftAgainstUnmapped.submissionId],
-    );
-    assert.ok(Number(unmappedDupState.st.conflict_count) >= 1);
     await expectRpcError(
       "direct_entry_transition_submission_duplicate_cccd_confirmed",
       [
@@ -1896,8 +1891,8 @@ describe("Phase 2 Worker Identity Backend (PG18, LC_COLLATE=C)", () => {
         1,
         "SUBMITTED",
         nextKey("s6_dup_unmapped"),
-        unmappedDupState.st.fingerprint,
-        Number(unmappedDupState.st.conflict_count),
+        "0".repeat(64),
+        1,
       ],
       ["uuid", "uuid", "uuid", "integer", "text", "text", "text", "integer"],
       "PT409",
@@ -1925,11 +1920,6 @@ describe("Phase 2 Worker Identity Backend (PG18, LC_COLLATE=C)", () => {
       state: "DRAFT",
       workerId: null,
     });
-    const { rows: [holdDupState] } = await setup.query(
-      "select public.direct_entry_submission_duplicate_cccd_state($1::uuid) as st",
-      [draftAgainstHold.submissionId],
-    );
-    assert.ok(Number(holdDupState.st.conflict_count) >= 1);
     await expectRpcError(
       "direct_entry_transition_submission_duplicate_cccd_confirmed",
       [
@@ -1939,8 +1929,8 @@ describe("Phase 2 Worker Identity Backend (PG18, LC_COLLATE=C)", () => {
         1,
         "SUBMITTED",
         nextKey("s6_dup_hold"),
-        holdDupState.st.fingerprint,
-        Number(holdDupState.st.conflict_count),
+        "0".repeat(64),
+        1,
       ],
       ["uuid", "uuid", "uuid", "integer", "text", "text", "text", "integer"],
       "PT409",
@@ -3174,11 +3164,6 @@ describe("Phase 2 Worker Identity Backend (PG18, LC_COLLATE=C)", () => {
       [OP_A.auth, OP_A.app, JSON.stringify([makeBatchRow({ firstWorkDate: dateD3 })]), nextKey("s9c_d3_2")],
       ["uuid", "uuid", "jsonb", "text"],
     );
-    const { rows: [d3State1] } = await setup.query(
-      "select public.direct_entry_submission_duplicate_cccd_state($1::uuid) as st",
-      [d3Draft1.submission_id],
-    );
-    assert.ok(Number(d3State1.st.conflict_count) >= 1);
     const d3Sub1 = await serviceRpc(
       "direct_entry_transition_submission_duplicate_cccd_confirmed",
       [
@@ -3188,18 +3173,13 @@ describe("Phase 2 Worker Identity Backend (PG18, LC_COLLATE=C)", () => {
         1,
         "SUBMITTED",
         nextKey("s9c_d3_sub1"),
-        d3State1.st.fingerprint,
-        Number(d3State1.st.conflict_count),
+        "0".repeat(64),
+        1,
       ],
       ["uuid", "uuid", "uuid", "integer", "text", "text", "text", "integer"],
     );
     assert.equal(d3Sub1.state, "SUBMITTED");
 
-    const { rows: [d3State2] } = await setup.query(
-      "select public.direct_entry_submission_duplicate_cccd_state($1::uuid) as st",
-      [d3Draft2.submission_id],
-    );
-    assert.ok(Number(d3State2.st.conflict_count) >= 1);
     await expectRpcError(
       "direct_entry_transition_submission_duplicate_cccd_confirmed",
       [
@@ -3209,8 +3189,8 @@ describe("Phase 2 Worker Identity Backend (PG18, LC_COLLATE=C)", () => {
         1,
         "SUBMITTED",
         nextKey("s9c_d3_sub2"),
-        d3State2.st.fingerprint,
-        Number(d3State2.st.conflict_count),
+        "0".repeat(64),
+        1,
       ],
       ["uuid", "uuid", "uuid", "integer", "text", "text", "text", "integer"],
       "PT409",
@@ -3240,11 +3220,6 @@ describe("Phase 2 Worker Identity Backend (PG18, LC_COLLATE=C)", () => {
         [OP_A.auth, OP_A.app, JSON.stringify([makeBatchRow({ projectId, firstWorkDate })]), nextKey(`s9c_ctrl_${label}`)],
         ["uuid", "uuid", "jsonb", "text"],
       );
-      const { rows: [ctrlDup] } = await setup.query(
-        "select public.direct_entry_submission_duplicate_cccd_state($1::uuid) as st",
-        [ctrlDraft.submission_id],
-      );
-      assert.ok(Number(ctrlDup.st.conflict_count) >= 1);
       const ctrlSub = await serviceRpc(
         "direct_entry_transition_submission_duplicate_cccd_confirmed",
         [
@@ -3254,8 +3229,8 @@ describe("Phase 2 Worker Identity Backend (PG18, LC_COLLATE=C)", () => {
           1,
           "SUBMITTED",
           nextKey(`s9c_ctrl_sub_${label}`),
-          ctrlDup.st.fingerprint,
-          Number(ctrlDup.st.conflict_count),
+          "0".repeat(64),
+          1,
         ],
         ["uuid", "uuid", "uuid", "integer", "text", "text", "text", "integer"],
       );
@@ -3753,37 +3728,12 @@ describe("Phase 2 Worker Identity Backend (PG18, LC_COLLATE=C)", () => {
       ["uuid", "uuid", "text", "jsonb", "text"],
     );
 
-    const { rows: [raceADup] } = await setup.query(
-      "select public.direct_entry_submission_duplicate_cccd_state($1::uuid) as st",
-      [v12RaceA.submission_id],
+    const raceARes = await serviceRpc(
+      "direct_entry_transition_submission",
+      [OP_A.auth, OP_A.app, v12RaceA.submission_id, v12RaceA.version, "SUBMITTED", nextKey("t10_v12_race_a")],
+      ["uuid", "uuid", "uuid", "integer", "text", "text"],
     );
-    const raceARes = raceADup.st.conflict_count > 0
-      ? await serviceRpc(
-          "direct_entry_transition_submission_duplicate_cccd_confirmed",
-          [
-            OP_A.auth,
-            OP_A.app,
-            v12RaceA.submission_id,
-            v12RaceA.version,
-            "SUBMITTED",
-            nextKey("t10_v12_race_a"),
-            raceADup.st.fingerprint,
-            Number(raceADup.st.conflict_count),
-          ],
-          ["uuid", "uuid", "uuid", "integer", "text", "text", "text", "integer"],
-        )
-      : await serviceRpc(
-          "direct_entry_transition_submission",
-          [OP_A.auth, OP_A.app, v12RaceA.submission_id, v12RaceA.version, "SUBMITTED", nextKey("t10_v12_race_a")],
-          ["uuid", "uuid", "uuid", "integer", "text", "text"],
-        );
     assert.equal(raceARes.state, "SUBMITTED");
-
-    const { rows: [v12DupState] } = await setup.query(
-      "select public.direct_entry_submission_duplicate_cccd_state($1::uuid) as st",
-      [v12RaceB.submission_id],
-    );
-    assert.ok(Number(v12DupState.st.conflict_count) >= 1, "expected duplicate CCCD warning against submitted blank-name row");
 
     await expectRpcError(
       "direct_entry_transition_submission_duplicate_cccd_confirmed",
@@ -3794,8 +3744,8 @@ describe("Phase 2 Worker Identity Backend (PG18, LC_COLLATE=C)", () => {
         v12RaceB.version,
         "SUBMITTED",
         nextKey("t10_v12_race_b_dup"),
-        v12DupState.st.fingerprint,
-        Number(v12DupState.st.conflict_count),
+        "0".repeat(64),
+        1,
       ],
       ["uuid", "uuid", "uuid", "integer", "text", "text", "text", "integer"],
       "PT409",
@@ -3863,11 +3813,6 @@ describe("Phase 2 Worker Identity Backend (PG18, LC_COLLATE=C)", () => {
       await setup.query("rollback").catch(() => {});
       throw err;
     }
-    const { rows: [multiDupState] } = await setup.query(
-      "select public.direct_entry_submission_duplicate_cccd_state($1::uuid) as st",
-      [multiSubId],
-    );
-    assert.ok(Number(multiDupState.st.conflict_count) >= 1, "expected intra-submission duplicate CCCD warning");
     await expectRpcError(
       "direct_entry_transition_submission_duplicate_cccd_confirmed",
       [
@@ -3877,8 +3822,8 @@ describe("Phase 2 Worker Identity Backend (PG18, LC_COLLATE=C)", () => {
         1,
         "SUBMITTED",
         nextKey("t10_multi_blank_dup"),
-        multiDupState.st.fingerprint,
-        Number(multiDupState.st.conflict_count),
+        "0".repeat(64),
+        1,
       ],
       ["uuid", "uuid", "uuid", "integer", "text", "text", "text", "integer"],
       "PT409",

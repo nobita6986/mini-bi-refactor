@@ -184,6 +184,8 @@ import {
   WORK_REPORT_ASSIGNMENT_ACCESS_PROBE_RPC_SIGNATURE,
   RETIRE_AI_REPORTS_MIGRATION_NAME,
   RETIRED_AI_REPORTS_RPC_SIGNATURES,
+  ELIMINATE_DUPLICATE_CCCD_MIGRATION_NAME,
+  ELIMINATE_DUPLICATE_CCCD_RETIRED_RPC_SIGNATURES,
   OFFBOARDING_REPORT_MIGRATION_NAME,
   OFFBOARDING_REPORT_RPC_SIGNATURES,
   migrationChecksum,
@@ -612,7 +614,8 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
 
       const expectedSignatures = [...migration.matchAll(/^\s+'(public\.[^']+)'[,]?$/gm)]
         .map((match) => match[1])
-        .filter((sig) => !RETIRED_AI_REPORTS_RPC_SIGNATURES.includes(sig));
+        .filter((sig) => !RETIRED_AI_REPORTS_RPC_SIGNATURES.includes(sig))
+        .filter((sig) => !names.includes(ELIMINATE_DUPLICATE_CCCD_MIGRATION_NAME) || !ELIMINATE_DUPLICATE_CCCD_RETIRED_RPC_SIGNATURES.includes(sig));
       const retireAiMigration = await readFile(
         path.join(MIGRATION_DIR, RETIRE_AI_REPORTS_MIGRATION_NAME),
         "utf8",
@@ -1275,6 +1278,7 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
       const retireVendorReferrerApplied = names.includes(RETIRE_VENDOR_REFERRER_FLOW_MIGRATION_NAME);
       const financeV2RpcsApplied = names.includes(FINANCE_V2_RPCS_MIGRATION_NAME);
       const financeV2UatFixApplied = names.includes(FINANCE_V2_UAT_FIX_MIGRATION_NAME);
+      const eliminateDuplicateCccdApplied = names.includes(ELIMINATE_DUPLICATE_CCCD_MIGRATION_NAME);
       for (let idx = expectedSignatures.length - 1; idx >= 0; idx -= 1) {
         if (
           PR28_CLEANUP_RETIRED_RPC_SIGNATURES.includes(expectedSignatures[idx]) ||
@@ -1285,7 +1289,9 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
           (financeV2RpcsApplied &&
             FINANCE_V2_RETIRED_RPC_SIGNATURES.includes(expectedSignatures[idx])) ||
           (financeV2UatFixApplied &&
-            FINANCE_V2_UAT_FIX_RETIRED_RPC_SIGNATURES.includes(expectedSignatures[idx]))
+            FINANCE_V2_UAT_FIX_RETIRED_RPC_SIGNATURES.includes(expectedSignatures[idx])) ||
+          (eliminateDuplicateCccdApplied &&
+            ELIMINATE_DUPLICATE_CCCD_RETIRED_RPC_SIGNATURES.includes(expectedSignatures[idx]))
         ) {
           expectedSignatures.splice(idx, 1);
         }
@@ -1429,6 +1435,11 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
             (sig) =>
               !financeV2UatFixApplied ||
               !FINANCE_V2_UAT_FIX_RETIRED_RPC_SIGNATURES.includes(sig),
+          )
+          .filter(
+            (sig) =>
+              !eliminateDuplicateCccdApplied ||
+              !ELIMINATE_DUPLICATE_CCCD_RETIRED_RPC_SIGNATURES.includes(sig),
           )
           .sort(),
         "only explicitly reviewed post-S0 RPCs add service_role grants after the S0 baseline",
@@ -2751,6 +2762,38 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
         );
       }
 
+      if (eliminateDuplicateCccdApplied) {
+        const elimDupMigration = await readFile(
+          path.join(MIGRATION_DIR, ELIMINATE_DUPLICATE_CCCD_MIGRATION_NAME),
+          "utf8",
+        );
+        const elimDupNormalized = elimDupMigration
+          .replace(/\s+/g, " ")
+          .replace(/\(\s+/g, "(")
+          .replace(/\s+\)/g, ")")
+          .toLowerCase();
+        const retiredAll = [
+          ...ELIMINATE_DUPLICATE_CCCD_RETIRED_RPC_SIGNATURES,
+          "public.direct_entry_submission_duplicate_cccd_state(uuid)",
+          "public.direct_entry_assert_duplicate_cccd_report_actor(uuid, uuid)",
+        ];
+        for (const sig of retiredAll) {
+          assert.ok(
+            elimDupNormalized.includes(`drop function if exists ${sig.toLowerCase()} restrict;`),
+            `Duplicate CCCD elimination migration explicitly drops ${sig} with RESTRICT`,
+          );
+        }
+        const { rows: remainingRetiredDup } = await client.query(
+          "select signature from unnest($1::text[]) as signatures(signature) where pg_catalog.to_regprocedure(signature) is not null",
+          [retiredAll],
+        );
+        assert.deepEqual(
+          remainingRetiredDup,
+          [],
+          "all retired duplicate CCCD RPCs and helpers are absent after 20261210083000",
+        );
+      }
+
       // WF-01 regression on ephemeral native PostgreSQL:
       // 1. Verify catalog invariants for direct_entry_workforce_reporting_scoped (SECURITY DEFINER, owner privileges
       //    on FORCE RLS table direct_entry_employment_status_events, locked search_path, and strict EXECUTE ACL).
@@ -3475,7 +3518,8 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
       // Real PostgreSQL concurrency proof for duplicate CCCD self-withdraw under service_role:
       // two concurrent creators self-withdrawing the two episodes of a 2-row ON duplicate pair
       // must serialize without deadlock so exactly one withdraws and the survivor stays active.
-      {
+      // (Skipped once ELIMINATE_DUPLICATE_CCCD_MIGRATION_NAME drops direct_entry_self_withdraw_duplicate_cccd.)
+      if (!eliminateDuplicateCccdApplied) {
         const dupTeam = "00000000-0000-4000-8000-000000009911";
         const dupRec = "00000000-0000-4000-8000-000000009921";
         const c1Auth = "00000000-0000-4000-8000-000000009931";

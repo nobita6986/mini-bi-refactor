@@ -221,7 +221,7 @@ function simulateAppShellMenu({
 // 1. F1 & F2 — Nhóm Tài chính + Sửa 2 link phòng kế toán hardcode
 // =========================================================================
 
-test("F1: 6 top-level items order Tổng quan → Tuyển dụng → Chấm công & Nghỉ phép → Công việc → Tài chính → Quản trị; PM salary-only vs Accountant vendor-only vs neither", () => {
+test("F1: 6 top-level items order Tổng quan → Tuyển dụng → Công & Phép → Công việc → Tài chính → Quản trị; PM salary-only vs Accountant vendor-only vs neither", () => {
   const fullAdmin = makeNavActor({
     capabilities: ["entry_admin", "recruiter_master_manage", "team_master_manage"],
     scopes: [{ kind: "all" }],
@@ -241,7 +241,7 @@ test("F1: 6 top-level items order Tổng quan → Tuyển dụng → Chấm côn
         "Tổng quan",
         "group:Tuyển dụng",
         "group:Chăm sóc NLĐ",
-        "group:Chấm công & Nghỉ phép",
+        "group:Công & Phép",
         "group:Công việc",
         "group:Tài chính",
         "group:Quản trị",
@@ -306,7 +306,6 @@ test("F1: 6 top-level items order Tổng quan → Tuyển dụng → Chấm côn
     [
       "dashboard",
       "cccd-review",
-      "duplicate-cccd",
       "catalog-personnel",
       "catalog-teams",
       "catalog-labor-types",
@@ -576,7 +575,7 @@ test("A1/A2: findActiveNavEntry prevents shorter-prefix false highlights & hidde
   );
   assert.equal(
     findActiveNavEntry("/dashboard", recruiterItems, new URLSearchParams("tab=duplicate-cccd"))?.id,
-    "duplicate-cccd",
+    "dashboard",
   );
   assert.equal(
     findActiveNavEntry("/dashboard", recruiterItems, new URLSearchParams("tab=offboarding")),

@@ -44,7 +44,6 @@ const EXPECTED_CURRENT_IDS = [
   "crm-today",
   "dashboard",
   "direct-entry",
-  "duplicate-cccd",
   "finance",
   "finance-reports",
   "leave",
@@ -108,7 +107,6 @@ test("Global IA nav groups enforce 6-item internal hierarchy and preserve extern
           "project-operations",
           "recruitment-posts",
           "cccd-review",
-          "duplicate-cccd",
           "workforce-offboarding",
           "worker-edit-history",
           "catalog-personnel",
@@ -128,7 +126,7 @@ test("Global IA nav groups enforce 6-item internal hierarchy and preserve extern
       },
       {
         id: "attendance-leave",
-        label: "Chấm công & Nghỉ phép",
+        label: "Công & Phép",
         children: [
           "leave",
           "leave-approvals",
@@ -420,7 +418,6 @@ test("registry: mỗi entry có id ổn định, label, path, icon, status, capa
     "recruitment_posts",
     "bulletins",
     "cccd_review",
-    "duplicate_cccd",
     "attendance_report",
     "attendance_config",
     "worker_attendance_report",
@@ -505,7 +502,7 @@ test("findEntryByPath & findActiveNavEntry hỗ trợ query params, matchPaths v
   assert.equal(findEntryByPath("/dashboard", new URLSearchParams("tab=team"))?.id, "dashboard");
   assert.equal(findEntryByPath("/dashboard?tab=cccd-review")?.id, "cccd-review");
   assert.equal(findEntryByPath("/dashboard", new URLSearchParams("tab=cccd-review"))?.id, "cccd-review");
-  assert.equal(findEntryByPath("/dashboard?tab=duplicate-cccd")?.id, "duplicate-cccd");
+  assert.equal(findEntryByPath("/dashboard?tab=duplicate-cccd")?.id, "dashboard");
   assert.equal(findEntryByPath("/dashboard?tab=offboarding")?.id, "workforce-offboarding");
   assert.equal(findEntryByPath("/workforce/offboarding")?.id, "workforce-offboarding");
   assert.equal(findEntryByPath("/direct-entry")?.id, "direct-entry");

@@ -6,7 +6,6 @@ import { parseAsString, useQueryStates } from "nuqs";
 import type { ReportingData } from "@/lib/reporting/p1-reporting";
 import type { ReportingOptionsResult } from "@/lib/reporting/p1-options-server";
 import { CccdReviewPanel } from "@/components/reporting/cccd-review-panel";
-import { DuplicateCccdReportPanel } from "@/components/reporting/duplicate-cccd-report-panel";
 import { OffboardingReportPanel } from "@/components/workforce/offboarding-report-panel";
 import { DetailedRecruitmentMatrixPanel } from "./detailed-recruitment-matrix-panel";
 import { TeamReportView, type TeamReportViewConfig } from "./team-report-view";
@@ -45,15 +44,15 @@ const queryParsers = {
   source: parseAsString,
 };
 
-type TabKey = "general" | "deep" | "team" | "cccd-review" | "duplicate-cccd" | "offboarding";
+type TabKey = "general" | "deep" | "team" | "cccd-review" | "offboarding";
 type OverviewTabKey = "general" | "deep" | "team";
-type StandaloneTabKey = "cccd-review" | "duplicate-cccd" | "offboarding";
+type StandaloneTabKey = "cccd-review" | "offboarding";
 
 type TabDef = { key: OverviewTabKey; label: string; panelId: string };
 
 /**
  * Dashboard overview tabs hold ONLY overview, detailed matrix, and team tabs.
- * `cccd-review`, `duplicate-cccd`, and `offboarding` are direct entries under
+ * `cccd-review` and `offboarding` are direct entries under
  * `Tuyển dụng` in the main navigation and render with contextual breadcrumbs.
  */
 const overviewTabs: readonly TabDef[] = [
@@ -64,7 +63,6 @@ const overviewTabs: readonly TabDef[] = [
 
 const STANDALONE_BREADCRUMB_LABELS: Readonly<Record<StandaloneTabKey, string>> = {
   "cccd-review": "Rà soát hồ sơ NLĐ",
-  "duplicate-cccd": "Báo cáo CCCD trùng",
   offboarding: "NLĐ nghỉ việc",
 };
 
@@ -75,7 +73,6 @@ export function BodDashboardTabs({
   generatedAt,
   optionsResult,
   canViewCccdReview,
-  canViewDuplicateCccd,
   canViewOffboarding,
 }: {
   general: ReactNode;
@@ -84,11 +81,9 @@ export function BodDashboardTabs({
   data: ReportingData;
   generatedAt?: string;
   optionsResult: ReportingOptionsResult;
-  canViewCccdReview?: boolean;
-  canViewDuplicateCccd: boolean;
+  canViewCccdReview: boolean;
   canViewOffboarding: boolean;
 }) {
-  const effectiveCanViewCccdReview = canViewCccdReview ?? canViewDuplicateCccd;
   const [{ tab: rawTab, source }, setQuery] = useQueryStates(queryParsers, {
     history: "push",
     shallow: true,
@@ -106,17 +101,15 @@ export function BodDashboardTabs({
         : tab,
     );
   const activeTab: TabKey =
-    rawTab === "cccd-review" && effectiveCanViewCccdReview
+    rawTab === "cccd-review" && canViewCccdReview
       ? "cccd-review"
-      : rawTab === "duplicate-cccd" && canViewDuplicateCccd
-        ? "duplicate-cccd"
-        : rawTab === "offboarding" && canViewOffboarding
-          ? "offboarding"
-          : primaryTabLabel === undefined && rawTab === "deep"
-            ? "deep"
-            : primaryTabLabel === undefined && rawTab === "team"
-              ? "team"
-              : "general";
+      : rawTab === "offboarding" && canViewOffboarding
+        ? "offboarding"
+        : primaryTabLabel === undefined && rawTab === "deep"
+          ? "deep"
+          : primaryTabLabel === undefined && rawTab === "team"
+            ? "team"
+            : "general";
 
   function selectTab(next: OverviewTabKey): void {
     const needsAuthoritativeReload = (next === "deep" || next === "team") && source !== null;
@@ -140,11 +133,7 @@ export function BodDashboardTabs({
     requestAnimationFrame(() => tabRefs.current[next]?.focus());
   }
 
-  if (
-    activeTab === "cccd-review" ||
-    activeTab === "duplicate-cccd" ||
-    activeTab === "offboarding"
-  ) {
+  if (activeTab === "cccd-review" || activeTab === "offboarding") {
     return (
       <div
         data-bi-page-frame="true"
@@ -168,8 +157,6 @@ export function BodDashboardTabs({
         <div id={`bod-panel-${activeTab}`} data-ui-panel-motion="true">
           {activeTab === "cccd-review" ? (
             <CccdReviewPanel />
-          ) : activeTab === "duplicate-cccd" ? (
-            <DuplicateCccdReportPanel />
           ) : (
             <OffboardingReportPanel />
           )}

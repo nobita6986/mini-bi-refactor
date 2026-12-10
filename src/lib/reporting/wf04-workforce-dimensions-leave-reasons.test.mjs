@@ -882,11 +882,11 @@ test("WF-04 Hotfix (6): Tab navigation order, content split (Báo cáo tổng qu
   const idxGeneral = tabsSrc.indexOf('key: "general", label: "Báo cáo tổng quát"');
   const idxDeep = tabsSrc.indexOf('key: "deep", label: "Báo cáo chi tiết"');
   const idxTeam = tabsSrc.indexOf('key: "team", label: "Báo cáo theo nhóm"');
-  const idxCccd = tabsSrc.indexOf('"duplicate-cccd": "Báo cáo CCCD trùng"');
+  const idxCccdReview = tabsSrc.indexOf('"cccd-review": "Rà soát hồ sơ NLĐ"');
   const idxOffboarding = tabsSrc.indexOf('offboarding: "NLĐ nghỉ việc"');
   assert.ok(
     idxGeneral >= 0 && idxDeep > idxGeneral && idxTeam > idxDeep &&
-      idxCccd >= 0 && idxOffboarding > idxCccd,
+      idxCccdReview >= 0 && idxOffboarding > idxCccdReview,
   );
 
   // 2. WorkforceSnapshotSection on Báo cáo tổng quát only renders Trạng thái lao động tại ngày chốt + Biến động trạng thái trong kỳ
