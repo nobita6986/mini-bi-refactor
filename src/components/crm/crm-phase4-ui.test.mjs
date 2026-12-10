@@ -266,8 +266,15 @@ const { crmUiErrorMessage, getOffboardingOriginBadge } = await import(
 );
 const {
   CrmManagementWorkspace,
+  WEIGHTS_PAGE_SIZE,
+  WEIGHTS_UNASSIGNED_DEPT_VALUE,
   buildCommonPoolAutoDispatchBody,
   buildMoveToStopCareBody,
+  extractWeightDepartmentOptions,
+  filterAndPaginateWeights,
+  hasActiveQueueFilters,
+  isOffboardingSubfilterDisabled,
+  isWeightDraftDirty,
   parseAllocationWeightInput,
   parseMinOffDaysInput,
   resolveManagementVisibleTabs,
@@ -421,30 +428,33 @@ describe("CRM Phase 4 UI — Dispatch Weights, Policy, Priority & Release", () =
     assert.doesNotMatch(html, /data-testid="crm-tab-campaigns"/);
     assert.doesNotMatch(html, /0-PII/);
 
-    // Weights panel renders strictly internal 0-PII columns and editable controls
+    // Weights panel renders strictly internal 0-PII 7-column compact table and editable controls
     assert.match(html, /data-testid="crm-weights-panel"/);
-    assert.match(html, /Mã NV/);
-    assert.match(html, /Nhân viên phụ trách/);
-    assert.match(html, /Phòng ban/);
+    assert.match(html, /Nhân viên · Mã NV · Phòng ban/);
     assert.match(html, /Trọng số \(0–10\)/);
     assert.match(html, /Nhận tự động/);
-    assert.match(html, /Giới hạn đang mở/);
+    assert.match(html, /Giới hạn mở/);
     assert.match(html, /Đang giữ \/ Quá hạn/);
-    assert.match(html, /Đã chia \/ Convert 7 ngày/);
+    assert.match(html, /7 ngày \(Chia \/ Chốt\)/);
+    assert.match(html, /<th[^>]*>Lưu<\/th>/);
+    const weightHeaders = html.match(/<th\b[^>]*>/g) ?? [];
+    assert.equal(weightHeaders.length, 7, "Weights table must have exactly 7 compact columns");
     assert.match(html, /HRP001/);
     assert.match(html, /Nguyễn Thị Hoa/);
     assert.match(html, /Phòng Tuyển dụng MKT/);
 
-    // Editable inputs & save buttons exist and are NOT disabled
+    // Editable inputs & save buttons exist and are NOT disabled (clean row starts with outline variant)
     const inputTagMatch = html.match(
       new RegExp(`<input[^>]*data-testid="crm-weight-input-${AGENT_A_ID}"[^>]*>`),
     );
     assert.ok(inputTagMatch, "weight input for Agent A should exist");
     assert.doesNotMatch(inputTagMatch[0], /\bdisabled\b/);
-    assert.match(
-      html,
-      new RegExp(`data-testid="crm-weight-save-${AGENT_A_ID}"`),
+    const saveBtnMatch = html.match(
+      new RegExp(`<button[^>]*data-testid="crm-weight-save-${AGENT_A_ID}"[^>]*>`),
     );
+    assert.ok(saveBtnMatch, "save button for Agent A should exist");
+    assert.match(saveBtnMatch[0], /data-dirty="false"/);
+    assert.doesNotMatch(saveBtnMatch[0], /\bbg-primary\b/);
     assert.doesNotMatch(html, /data-testid="crm-weights-readonly-banner"/);
 
     // Strict 0-PII: no applicant phone/CCCD column or PII endpoints in page route
@@ -940,7 +950,25 @@ describe("CRM Phase 4 UI — Dispatch Weights, Policy, Priority & Release", () =
     assert.match(mgmtCss, /html\[data-theme="hrpartner-glass"\]/);
     assert.match(mgmtCss, /\.inputControl\.inputControlWithIcon/);
     assert.match(mgmtCss, /padding-left:\s*2\.25rem/);
-    assert.match(mgmtCss, /\.weightCapInput\s*\{[\s\S]*?width:\s*9\.75rem/);
+    assert.match(mgmtCss, /\.weightNumberInput\s*\{[\s\S]*?width:\s*4\.75rem/);
+    assert.match(
+      mgmtCss,
+      /\.weightCapInput\s*\{[\s\S]*?width:\s*6\.5rem[\s\S]*?padding-left:\s*0\.5rem/,
+    );
+    assert.match(mgmtCss, /\.poolOverviewCard\[aria-pressed="true"\]/);
+    assert.match(mgmtCss, /color-mix\(in srgb, var\(--primary\) 6%, var\(--surface\)\)/);
+    // Reviewer regression guards: :focus-visible wins over [aria-pressed="true"], dark badge uses prefers-color-scheme, dead .bulkGroup deleted
+    assert.ok(
+      mgmtCss.indexOf(".poolOverviewCard:focus-visible") >
+        mgmtCss.indexOf('.poolOverviewCard[aria-pressed="true"]'),
+      ".poolOverviewCard:focus-visible must appear after [aria-pressed=\"true\"] so active card retains keyboard focus ring",
+    );
+    assert.match(
+      mgmtCss,
+      /@media\s*\(prefers-color-scheme:\s*dark\)\s*\{[\s\S]*?\.poolProposedBadge\s*\{[\s\S]*?color:\s*#fed7aa/,
+    );
+    assert.doesNotMatch(mgmtCss, /:global\(\.dark\)\s*\.poolProposedBadge/);
+    assert.doesNotMatch(mgmtCss, /\.bulkGroup\b/);
   });
 
   it("Pillar 4: streamlines /crm/management to 4 Manager/Admin tabs and 2 BOD tabs with clean labels, ?tab=campaigns fallback, and consolidated Cấu hình & Trọng số", () => {
@@ -1149,7 +1177,7 @@ describe("CRM Phase 4 UI — Dispatch Weights, Policy, Priority & Release", () =
       },
     ];
 
-    // Sub-view 1: COMMON_POOL
+    // Sub-view 1: COMMON_POOL (3 Pool Overview KPI Cards + Full-Width Form Filter Card + hidden bulk bar at 0 selected)
     const commonHtml = renderWithNotify(
       createElement(CrmManagementWorkspace, {
         access: managerAccess,
@@ -1161,30 +1189,62 @@ describe("CRM Phase 4 UI — Dispatch Weights, Policy, Priority & Release", () =
       }),
     );
 
-    assert.match(commonHtml, /data-testid="crm-pool-view-common"/);
+    const commonCardBtn = commonHtml.match(
+      /<button[^>]*data-testid="crm-pool-view-common"[^>]*>/,
+    );
+    assert.ok(commonCardBtn, "Expected Kho Lead chung interactive KPI card");
+    assert.match(commonCardBtn[0], /aria-pressed="true"/);
+    assert.match(commonCardBtn[0], /rounded-2xl/);
+    assert.doesNotMatch(commonCardBtn[0], /rounded-full/);
+    assert.doesNotMatch(commonCardBtn[0], /\bbg-primary\b/);
+
     assert.match(commonHtml, /data-testid="crm-pool-view-assigned"/);
     assert.match(commonHtml, /data-testid="crm-pool-view-stop-care"/);
     assert.match(commonHtml, /Kho Lead chung/);
+    assert.match(commonHtml, /Chưa giao · sẵn sàng điều phối/);
     assert.match(commonHtml, /Đã giao nhân viên/);
+    assert.match(commonHtml, /Đội ngũ đang tư vấn/);
+    assert.match(commonHtml, /data-testid="crm-pool-card-stop-care-proposed-badge"/);
+    assert.match(commonHtml, /đề xuất ngừng CS/);
     assert.match(commonHtml, /Kho Ngừng chăm sóc/);
+    assert.match(commonHtml, /Lưu trữ không liên lạc \/ loại trừ/);
     assert.match(commonHtml, />16</);
     assert.match(commonHtml, />23</);
     assert.match(commonHtml, />9</);
 
-    // Quick-filter bar checks + Có số điện thoại checked=true by default
-    assert.match(commonHtml, /data-testid="crm-pool-source-filter"/);
+    // Full-width Bộ lọc danh sách card with native <select> filters (ZERO stacked pill rows)
+    assert.match(commonHtml, /Bộ lọc danh sách/);
+    // E2E mobile 390px regression guard: filter card header actions must wrap (min-w-0 max-w-full, never shrink-0)
+    assert.match(
+      commonHtml,
+      /data-testid="crm-queue-filter-card"[\s\S]*?class="flex flex-wrap items-center gap-2 min-w-0 max-w-full"/,
+    );
+    assert.doesNotMatch(
+      commonHtml,
+      /class="flex flex-wrap items-center gap-2 shrink-0"[^>]*>[\s\S]{0,600}crm-auto-dispatch-weighted-btn/,
+    );
+    assert.match(commonHtml, /data-icon="SlidersHorizontal"/);
+    assert.doesNotMatch(commonHtml, /data-testid="crm-queue-reset-filters-btn"/);
+    assert.match(commonHtml, /<select[^>]*data-testid="crm-pool-source-filter"[^>]*>/);
+    assert.match(commonHtml, /Tất cả nguồn kênh/);
     assert.match(commonHtml, /Web việc làm/);
     assert.match(commonHtml, /Zalo OA/);
     assert.match(commonHtml, /Fanpage/);
     assert.match(commonHtml, /NLĐ cũ nghỉ/);
     assert.match(commonHtml, /Nhập tay/);
-    assert.match(commonHtml, /data-testid="crm-pool-origin-filter"/);
+    assert.match(commonHtml, /<select[^>]*data-testid="crm-pool-origin-filter"[^>]*>/);
+    assert.match(commonHtml, /Tất cả nguồn đợt cũ/);
     assert.match(commonHtml, /HRP trực tiếp/);
     assert.match(commonHtml, /Cộng tác viên \(CTV\)/);
     assert.match(commonHtml, /Nguồn Vendor/);
     assert.match(commonHtml, /data-testid="crm-pool-project-filter"/);
     assert.match(commonHtml, /data-testid="crm-pool-kcn-filter"/);
     assert.match(commonHtml, /data-testid="crm-pool-min-off-days"/);
+    assert.match(commonHtml, /placeholder="VD: 14 ngày"/);
+    assert.match(
+      commonHtml,
+      /placeholder="Tìm theo họ tên, SĐT, mã NLD-, tên Vendor\/CTV, lý do nghỉ\.\.\."/,
+    );
     const phoneCb = commonHtml.match(
       /<input[^>]*data-testid="crm-pool-only-with-phone"[^>]*>/,
     );
@@ -1199,17 +1259,25 @@ describe("CRM Phase 4 UI — Dispatch Weights, Policy, Priority & Release", () =
     assert.match(commonHtml, /NLĐ nghỉ · CTV/);
     assert.match(commonHtml, /CTV Trần Bình/);
 
-    // 3 Dispatch actions
+    // Pool-level auto-dispatch CTA always visible; bulkActionBar HIDDEN when 0 rows selected
     assert.match(commonHtml, /data-testid="crm-auto-dispatch-weighted-btn"/);
-    assert.match(commonHtml, /data-testid="crm-pool-assign-btn"/);
-    assert.match(commonHtml, /Giao nhân viên/);
-    assert.match(commonHtml, /data-testid="crm-pool-move-stop-care-btn"/);
-    assert.match(commonHtml, /Đưa vào Kho ngừng chăm sóc/);
+    assert.doesNotMatch(commonHtml, /data-testid="crm-queue-bulk-bar"/);
+    assert.doesNotMatch(commonHtml, /data-testid="crm-pool-assign-btn"/);
+    assert.doesNotMatch(commonHtml, /data-testid="crm-pool-move-stop-care-btn"/);
     assert.doesNotMatch(commonHtml, /Kho NLĐ Vendor nghỉ/);
     assert.doesNotMatch(commonHtml, /Đang phụ trách/);
     assert.doesNotMatch(commonHtml, /Nhân sự MKT/);
 
-    // Sub-view 2: ASSIGNED (Đã giao nhân viên)
+    // Sub-view 2: ASSIGNED (Đã giao nhân viên — standard checkbox filter, hidden bulkActionBar at 0 selected)
+    const assignedProposedItem = {
+      ...commonPoolItems[0],
+      queue_state: "ASSIGNED",
+      assigned_app_user_id: AGENT_A_ID,
+      assigned_display_name: "Nguyễn Thị Hoa",
+      stop_care_proposed_at: "2026-12-10T04:00:00.000Z",
+      stop_care_proposed_reason_code: "HAS_STABLE_JOB",
+      stop_care_proposed_note: "Ứng viên đã ổn định công việc mới",
+    };
     const assignedHtml = renderWithNotify(
       createElement(CrmManagementWorkspace, {
         access: managerAccess,
@@ -1217,34 +1285,20 @@ describe("CRM Phase 4 UI — Dispatch Weights, Policy, Priority & Release", () =
         initialPoolView: "ASSIGNED",
         initialPoolCounts: poolCounts,
         initialCatalogs: SAMPLE_CATALOGS,
-        initialQueueItems: [
-          {
-            ...commonPoolItems[0],
-            queue_state: "ASSIGNED",
-            assigned_app_user_id: AGENT_A_ID,
-            assigned_display_name: "Nguyễn Thị Hoa",
-            stop_care_proposed_at: "2026-12-10T04:00:00.000Z",
-            stop_care_proposed_reason_code: "HAS_STABLE_JOB",
-            stop_care_proposed_note: "Ứng viên đã ổn định công việc mới",
-          },
-        ],
+        initialQueueItems: [assignedProposedItem],
       }),
     );
-    assert.match(assignedHtml, /data-testid="crm-assigned-stop-care-proposed-chip"/);
-    assert.match(assignedHtml, /Đề xuất ngừng chăm sóc/);
+    assert.match(
+      assignedHtml,
+      /<input[^>]*type="checkbox"[^>]*data-testid="crm-assigned-stop-care-proposed-chip"[^>]*>/,
+    );
+    assert.match(assignedHtml, /Chỉ hiện có đề xuất ngừng chăm sóc/);
     assert.match(assignedHtml, />5</);
     assert.match(assignedHtml, /data-testid="crm-queue-stop-care-proposed-badge"/);
     assert.match(assignedHtml, /Đã có việc ổn định/);
     assert.match(assignedHtml, /data-testid="crm-reclaim-expired-btn"/);
     assert.match(assignedHtml, /Thu hồi đầu việc quá hạn/);
-    assert.match(assignedHtml, /data-testid="crm-assigned-reassign-btn"/);
-    assert.match(assignedHtml, /Chuyển người phụ trách/);
-    assert.match(assignedHtml, /data-testid="crm-assigned-stop-care-reason"/);
-    assert.match(assignedHtml, /<option value="" selected="">Giữ theo lý do đề xuất<\/option>/);
-    assert.match(assignedHtml, /data-testid="crm-assigned-approve-stop-care-btn"/);
-    assert.match(assignedHtml, /Duyệt đưa vào Kho ngừng chăm sóc/);
-    assert.match(assignedHtml, /data-testid="crm-assigned-reject-stop-care-btn"/);
-    assert.match(assignedHtml, /Bác đề xuất/);
+    assert.doesNotMatch(assignedHtml, /data-testid="crm-queue-bulk-bar"/);
 
     // Review #1 guard: bulk-approve with blank reason sends reason_code: null & note: null so SQL preserves each agent's proposed reason & note
     assert.deepEqual(
@@ -1278,7 +1332,7 @@ describe("CRM Phase 4 UI — Dispatch Weights, Policy, Priority & Release", () =
       },
     );
 
-    // Sub-view 3: STOP_CARE (Kho Ngừng chăm sóc)
+    // Sub-view 3: STOP_CARE (Kho Ngừng chăm sóc — hidden bulk bar at 0 selected, per-row restore intact)
     const stopCareHtml = renderWithNotify(
       createElement(CrmManagementWorkspace, {
         access: managerAccess,
@@ -1310,8 +1364,442 @@ describe("CRM Phase 4 UI — Dispatch Weights, Policy, Priority & Release", () =
       stopCareHtml,
       /data-testid="crm-stop-care-restore-50000000-0000-4000-8000-000000000011"/,
     );
-    assert.match(stopCareHtml, /data-testid="crm-stop-care-bulk-restore-btn"/);
-    assert.match(stopCareHtml, /Khôi phục về Kho Lead chung/);
+    assert.doesNotMatch(stopCareHtml, /data-testid="crm-queue-bulk-bar"/);
+    assert.doesNotMatch(stopCareHtml, /data-testid="crm-stop-care-bulk-restore-btn"/);
+  });
+
+  it("UX Polish Items 1-3: enforces smart offboarding disable, bulk bar + FormDialog Stop-Care modal, 7-col paginated Weights + dirty Save, and Tags scroll cap", () => {
+    const managerAccess = {
+      canAccess: true,
+      canOperateLeads: true,
+      canManageCrm: true,
+      canViewBodAnalytics: true,
+    };
+    const bodAccess = {
+      canAccess: true,
+      canOperateLeads: false,
+      canManageCrm: false,
+      canViewBodAnalytics: true,
+    };
+    const id1 = "50000000-0000-4000-8000-000000000011";
+    const id2 = "50000000-0000-4000-8000-000000000012";
+    const baseQueueItem = {
+      care_cycle_id: id1,
+      contact_id: "60000000-0000-4000-8000-000000000011",
+      full_name: "Phạm Thị Lan",
+      worker_code: "NLD-00888",
+      primary_phone: "0987654321",
+      queue_state: "QUEUED",
+      stage: "NEW",
+      assigned_app_user_id: null,
+      assigned_display_name: null,
+      latest_source_channel: "WEB_PORTAL",
+      target_project_id: "prj-a",
+      target_project_name: "Dự án Luxshare Bắc Giang",
+      target_industrial_park_id: null,
+      target_industrial_park_name: null,
+      has_new_inbound_touch: false,
+      reapplied_after_dnc: false,
+      tags: [],
+      version: 1,
+    };
+
+    // 1. Smart Offboarding sub-filter disable logic & Reset button visibility
+    assert.equal(isOffboardingSubfilterDisabled(""), false);
+    assert.equal(isOffboardingSubfilterDisabled("OFFBOARDING"), false);
+    assert.equal(isOffboardingSubfilterDisabled("WEB_PORTAL"), true);
+    assert.equal(isOffboardingSubfilterDisabled("ZALO_OA"), true);
+    assert.equal(isOffboardingSubfilterDisabled("FACEBOOK"), true);
+    assert.equal(isOffboardingSubfilterDisabled("MANUAL"), true);
+
+    assert.equal(
+      hasActiveQueueFilters("COMMON_POOL", {
+        source_channel: "",
+        offboarding_origin_kind: "",
+        project_id: "",
+        industrial_park_id: "",
+        min_off_days: "",
+        only_with_phone: true,
+        assignee_id: "",
+        only_stop_care_proposed: false,
+        stop_care_reason: "",
+        search: "",
+        applied_search: "",
+      }),
+      false,
+    );
+    assert.equal(
+      hasActiveQueueFilters("COMMON_POOL", {
+        source_channel: "WEB_PORTAL",
+        offboarding_origin_kind: "",
+        project_id: "",
+        industrial_park_id: "",
+        min_off_days: "",
+        only_with_phone: true,
+        assignee_id: "",
+        only_stop_care_proposed: false,
+        stop_care_reason: "",
+        search: "",
+        applied_search: "",
+      }),
+      true,
+    );
+
+    const webAutoDispatchPayload = buildCommonPoolAutoDispatchBody({
+      filters: {
+        source_channel: "WEB_PORTAL",
+        offboarding_origin_kind: "VENDOR",
+        project_id: "prj-a",
+        industrial_park_id: "",
+        min_off_days: "14",
+        only_with_phone: true,
+        search: "",
+      },
+      claimCount: 10,
+      selectedCycleIds: [],
+      idempotencyKey: "autodispatch_web_1",
+    });
+    assert.equal(webAutoDispatchPayload.offboarding_origin_kind, null);
+    assert.equal(webAutoDispatchPayload.min_off_days, null);
+
+    const webFilteredHtml = renderWithNotify(
+      createElement(CrmManagementWorkspace, {
+        access: managerAccess,
+        initialTab: "queue",
+        initialPoolView: "COMMON_POOL",
+        initialPoolSourceChannel: "WEB_PORTAL",
+        initialQueueItems: [baseQueueItem],
+        initialCatalogs: SAMPLE_CATALOGS,
+      }),
+    );
+    const originSelect = webFilteredHtml.match(
+      /<select[^>]*data-testid="crm-pool-origin-filter"[^>]*>/,
+    );
+    const minOffInput = webFilteredHtml.match(
+      /<input[^>]*data-testid="crm-pool-min-off-days"[^>]*>/,
+    );
+    assert.ok(originSelect && minOffInput);
+    assert.match(originSelect[0], /\bdisabled\b/);
+    assert.match(originSelect[0], /title="Chỉ áp dụng khi lọc nguồn NLĐ cũ nghỉ"/);
+    assert.match(minOffInput[0], /\bdisabled\b/);
+    assert.match(minOffInput[0], /title="Chỉ áp dụng khi lọc nguồn NLĐ cũ nghỉ"/);
+    assert.match(webFilteredHtml, /data-testid="crm-queue-reset-filters-btn"/);
+    assert.match(webFilteredHtml, /Đặt lại bộ lọc/);
+
+    // 2. Bulk Action Bar visible on selection + ZERO inline Stop-Care reason/note + FormDialog modal
+    const commonSelectedHtml = renderWithNotify(
+      createElement(CrmManagementWorkspace, {
+        access: managerAccess,
+        initialTab: "queue",
+        initialPoolView: "COMMON_POOL",
+        initialQueueItems: [baseQueueItem],
+        initialSelectedCycleIds: [id1],
+        initialCatalogs: SAMPLE_CATALOGS,
+      }),
+    );
+    assert.match(commonSelectedHtml, /data-testid="crm-queue-bulk-bar"/);
+    assert.match(commonSelectedHtml, /data-testid="crm-bulk-clear-selection-btn"/);
+    assert.match(commonSelectedHtml, /Bỏ chọn/);
+    assert.match(commonSelectedHtml, /data-testid="crm-pool-assign-btn"/);
+    assert.match(commonSelectedHtml, /border-l border-border pl-3/);
+    assert.match(commonSelectedHtml, /data-testid="crm-pool-move-stop-care-btn"/);
+    assert.match(commonSelectedHtml, /Đưa vào Kho ngừng chăm sóc…/);
+    assert.doesNotMatch(commonSelectedHtml, /data-testid="crm-pool-stop-care-reason"/);
+    assert.doesNotMatch(commonSelectedHtml, /data-testid="crm-pool-stop-care-note"/);
+
+    // COMMON_POOL Stop-Care FormDialog open + in-flight double-submit & reset guards
+    const mgmtSrc = readRel("src/components/crm/crm-management-workspace.tsx");
+    assert.match(mgmtSrc, /stopCareInFlightRef\.current/);
+    assert.match(mgmtSrc, /resetStopCareModalState/);
+    assert.match(
+      mgmtSrc,
+      /if \(!stopCareDialogMode \|\| stopCareBusy \|\| stopCareInFlightRef\.current\) return;/,
+    );
+    const commonDialogHtml = renderWithNotify(
+      createElement(CrmManagementWorkspace, {
+        access: managerAccess,
+        initialTab: "queue",
+        initialPoolView: "COMMON_POOL",
+        initialQueueItems: [baseQueueItem],
+        initialSelectedCycleIds: [id1],
+        initialStopCareDialogMode: "COMMON_POOL",
+        initialCatalogs: SAMPLE_CATALOGS,
+      }),
+    );
+    assert.match(commonDialogHtml, /data-testid="crm-stop-care-dialog"/);
+    assert.match(commonDialogHtml, /Đưa hồ sơ vào Kho Ngừng chăm sóc/);
+    assert.match(commonDialogHtml, /data-testid="crm-pool-stop-care-reason"/);
+    assert.match(commonDialogHtml, /data-testid="crm-pool-stop-care-note"/);
+    assert.match(commonDialogHtml, /data-testid="crm-stop-care-confirm-btn"/);
+    assert.match(commonDialogHtml, /Xác nhận đưa vào Kho ngừng chăm sóc/);
+
+    // ASSIGNED bulk bar: hides Bác đề xuất when no selected row has stop_care_proposed_at
+    const assignedNoProposalHtml = renderWithNotify(
+      createElement(CrmManagementWorkspace, {
+        access: managerAccess,
+        initialTab: "queue",
+        initialPoolView: "ASSIGNED",
+        initialQueueItems: [
+          {
+            ...baseQueueItem,
+            care_cycle_id: id1,
+            queue_state: "ASSIGNED",
+            assigned_app_user_id: AGENT_A_ID,
+            assigned_display_name: "Nguyễn Thị Hoa",
+            stop_care_proposed_at: null,
+          },
+        ],
+        initialSelectedCycleIds: [id1],
+        initialCatalogs: SAMPLE_CATALOGS,
+      }),
+    );
+    assert.match(assignedNoProposalHtml, /data-testid="crm-assigned-reassign-btn"/);
+    assert.match(assignedNoProposalHtml, /data-testid="crm-assigned-approve-stop-care-btn"/);
+    assert.doesNotMatch(
+      assignedNoProposalHtml,
+      /data-testid="crm-assigned-reject-stop-care-btn"/,
+    );
+    assert.doesNotMatch(
+      assignedNoProposalHtml,
+      /data-testid="crm-assigned-stop-care-reason"/,
+    );
+
+    // ASSIGNED bulk bar with proposal + ASSIGNED Stop-Care FormDialog open
+    const assignedProposalDialogHtml = renderWithNotify(
+      createElement(CrmManagementWorkspace, {
+        access: managerAccess,
+        initialTab: "queue",
+        initialPoolView: "ASSIGNED",
+        initialQueueItems: [
+          {
+            ...baseQueueItem,
+            care_cycle_id: id2,
+            queue_state: "ASSIGNED",
+            assigned_app_user_id: AGENT_A_ID,
+            assigned_display_name: "Nguyễn Thị Hoa",
+            stop_care_proposed_at: "2026-12-10T04:00:00.000Z",
+            stop_care_proposed_reason_code: "HAS_STABLE_JOB",
+          },
+        ],
+        initialSelectedCycleIds: [id2],
+        initialStopCareDialogMode: "ASSIGNED",
+        initialCatalogs: SAMPLE_CATALOGS,
+      }),
+    );
+    assert.match(
+      assignedProposalDialogHtml,
+      /data-testid="crm-assigned-reject-stop-care-btn"/,
+    );
+    assert.match(assignedProposalDialogHtml, /data-testid="crm-stop-care-dialog"/);
+    assert.match(
+      assignedProposalDialogHtml,
+      /data-testid="crm-assigned-stop-care-reason"/,
+    );
+    assert.match(
+      assignedProposalDialogHtml,
+      /<option value="" selected="">Giữ theo lý do đề xuất \(hoặc Khác\)<\/option>/,
+    );
+    assert.match(
+      assignedProposalDialogHtml,
+      /data-testid="crm-assigned-stop-care-note"/,
+    );
+
+    // STOP_CARE bulk bar visible when selected
+    const stopCareSelectedHtml = renderWithNotify(
+      createElement(CrmManagementWorkspace, {
+        access: managerAccess,
+        initialTab: "queue",
+        initialPoolView: "STOP_CARE",
+        initialQueueItems: [
+          {
+            ...baseQueueItem,
+            care_cycle_id: id1,
+            queue_state: "CLOSED",
+            stage: "CLOSED_NO_CONVERT",
+            archived_to_stop_care: true,
+          },
+        ],
+        initialSelectedCycleIds: [id1],
+        initialCatalogs: SAMPLE_CATALOGS,
+      }),
+    );
+    assert.match(stopCareSelectedHtml, /data-testid="crm-stop-care-bulk-restore-btn"/);
+    assert.match(stopCareSelectedHtml, /data-testid="crm-bulk-clear-selection-btn"/);
+
+    // 3. Weights: Department options, 10-row pagination, clamping, isWeightDraftDirty & BoD/Settings SSR
+    const twelveWeights = Array.from({ length: 12 }, (_, idx) => ({
+      app_user_id: `10000000-0000-4000-8000-0000000000${String(idx + 1).padStart(2, "0")}`,
+      employee_code: `HRP${String(idx + 1).padStart(3, "0")}`,
+      display_name: `Nhân sự ${String(idx + 1).padStart(2, "0")}`,
+      department_name:
+        idx === 11
+          ? null
+          : idx % 2 === 0
+            ? "Phòng Tuyển dụng MKT"
+            : "Phòng Dự án Bắc Ninh",
+      allocation_weight: 1 + (idx % 3) * 0.5,
+      auto_dispatch_enabled: idx % 3 !== 0,
+      max_open_assigned: idx % 2 === 0 ? 30 : null,
+      weight_source: "MANUAL_BOD",
+      note: null,
+      version: 1,
+      open_assigned_count: idx,
+      overdue_open_count: idx === 0 ? 2 : 0,
+      assigned_last_7d_count: idx * 2,
+      converted_last_7d_count: idx,
+    }));
+
+    assert.equal(WEIGHTS_PAGE_SIZE, 10);
+    const deptMeta = extractWeightDepartmentOptions(twelveWeights);
+    assert.deepEqual(deptMeta.departments, [
+      "Phòng Dự án Bắc Ninh",
+      "Phòng Tuyển dụng MKT",
+    ]);
+    assert.equal(deptMeta.hasUnassigned, true);
+
+    const p1 = filterAndPaginateWeights(twelveWeights, {
+      search: "",
+      department: "",
+      onlyEnabled: false,
+      page: 1,
+    });
+    assert.equal(p1.total, 12);
+    assert.equal(p1.pageCount, 2);
+    assert.equal(p1.page, 1);
+    assert.equal(p1.pageItems.length, 10);
+
+    const pClamped = filterAndPaginateWeights(twelveWeights, {
+      search: "",
+      department: "",
+      onlyEnabled: false,
+      page: 9,
+    });
+    assert.equal(pClamped.page, 2);
+    assert.equal(pClamped.pageItems.length, 2);
+
+    const unassignedOnly = filterAndPaginateWeights(twelveWeights, {
+      search: "",
+      department: WEIGHTS_UNASSIGNED_DEPT_VALUE,
+      onlyEnabled: false,
+      page: 2,
+    });
+    assert.equal(unassignedOnly.total, 1);
+    assert.equal(unassignedOnly.page, 1);
+    assert.equal(unassignedOnly.pageItems[0].employee_code, "HRP012");
+
+    const enabledOnly = filterAndPaginateWeights(twelveWeights, {
+      search: "",
+      department: "",
+      onlyEnabled: true,
+      page: 1,
+    });
+    assert.equal(enabledOnly.total, 8);
+    assert.equal(enabledOnly.pageCount, 1);
+
+    // isWeightDraftDirty checks
+    const sampleRow = SAMPLE_WEIGHTS_ITEMS[0];
+    assert.equal(
+      isWeightDraftDirty(sampleRow, {
+        allocation_weight: "1.5",
+        auto_dispatch_enabled: true,
+        max_open_assigned: "40",
+      }),
+      false,
+    );
+    assert.equal(
+      isWeightDraftDirty(sampleRow, {
+        allocation_weight: "1.50",
+        auto_dispatch_enabled: true,
+        max_open_assigned: "40",
+      }),
+      false,
+    );
+    assert.equal(
+      isWeightDraftDirty(sampleRow, {
+        allocation_weight: "2.0",
+        auto_dispatch_enabled: true,
+        max_open_assigned: "40",
+      }),
+      true,
+    );
+    assert.equal(
+      isWeightDraftDirty(sampleRow, {
+        allocation_weight: "1.5",
+        auto_dispatch_enabled: false,
+        max_open_assigned: "40",
+      }),
+      true,
+    );
+    assert.equal(
+      isWeightDraftDirty(sampleRow, {
+        allocation_weight: "1.5",
+        auto_dispatch_enabled: true,
+        max_open_assigned: "",
+      }),
+      true,
+    );
+
+    // Both BoD ?tab=weights and Manager ?tab=settings paginate 10 rows/page with filters & Tags scroll cap
+    for (const [label, tabAccess, tabKey] of [
+      ["BoD weights", bodAccess, "weights"],
+      ["Manager settings", managerAccess, "settings"],
+    ]) {
+      const weightsHtml = renderWithNotify(
+        createElement(CrmManagementWorkspace, {
+          access: tabAccess,
+          initialTab: tabKey,
+          initialWeightsData: {
+            items: twelveWeights,
+            can_edit_weights: true,
+            auto_weighted_dispatch_enabled: true,
+          },
+          initialPolicyData: SAMPLE_POLICY,
+          initialTags: [
+            {
+              tag_id: "tag-1",
+              code: "HOT_LEAD",
+              label: "Lead nóng",
+              color_key: "rose",
+              stage_hint: "CONTACTING",
+              sort_order: 1,
+              is_system_seed: true,
+              active: true,
+              version: 1,
+            },
+          ],
+        }),
+      );
+      assert.match(weightsHtml, /data-testid="crm-weights-dept-filter"/, label);
+      assert.match(
+        weightsHtml,
+        /value="__UNASSIGNED__">Chưa gắn phòng ban<\/option>/,
+        label,
+      );
+      assert.match(weightsHtml, /data-testid="crm-weights-only-enabled-filter"/, label);
+      assert.match(
+        weightsHtml,
+        /placeholder="Tìm theo mã NV \(HRP\.\.\.\), họ tên hoặc phòng ban\.\.\."/,
+        label,
+      );
+      assert.match(weightsHtml, /placeholder="Không GH"/, label);
+      const renderedWeightRows =
+        weightsHtml.match(/data-testid="crm-weight-row-[^"]+"/g) ?? [];
+      assert.equal(
+        renderedWeightRows.length,
+        10,
+        `${label} must paginate to 10 staff rows on page 1`,
+      );
+      assert.match(weightsHtml, /Trang 1 \/ 2 · 12 kết quả/, label);
+      if (tabKey === "settings") {
+        const tagScrollMatch = weightsHtml.match(
+          /<div[^>]*data-testid="crm-tags-list-scroll"[^>]*>/,
+        );
+        assert.ok(tagScrollMatch, "Expected crm-tags-list-scroll wrapper");
+        assert.match(tagScrollMatch[0], /max-h-72/);
+        assert.match(tagScrollMatch[0], /overflow-y-auto/);
+        assert.match(tagScrollMatch[0], /pr-1/);
+      }
+    }
   });
 
   it("renders Nguồn đợt cũ filter options and origin badges next to last_project_name in CrmReEngagementWorkspace", () => {
