@@ -190,6 +190,8 @@ import {
   CRM_V1_HOTFIX2_RPC_SIGNATURES,
   CRM_V1_HOTFIX3_MIGRATION_NAME,
   CRM_V1_HOTFIX3_REPLACED_RPC_SIGNATURES,
+  CRM_V1_HOTFIX4_MIGRATION_NAME,
+  CRM_V1_HOTFIX4_REPLACED_RPC_SIGNATURES,
   PUBLIC_JOB_APPLICATIONS_MIGRATION_NAME,
   PUBLIC_JOB_APPLICATIONS_RPC_SIGNATURES,
   WORK_REPORT_ASSIGNMENT_ACCESS_PROBE_RPC_SIGNATURE,
@@ -2636,6 +2638,32 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
           );
         }
       }
+      if (names.includes(CRM_V1_HOTFIX4_MIGRATION_NAME)) {
+        const crmHf4Migration = await readFile(
+          path.join(MIGRATION_DIR, CRM_V1_HOTFIX4_MIGRATION_NAME),
+          "utf8",
+        );
+        const crmHf4Normalized = crmHf4Migration
+          .replace(/\s+/g, " ")
+          .replace(/\(\s+/g, "(")
+          .replace(/\s+\)/g, ")")
+          .replace(/\btimestamptz\b/gi, "timestamp with time zone")
+          .toLowerCase();
+        for (const sig of CRM_V1_HOTFIX4_REPLACED_RPC_SIGNATURES) {
+          assert.ok(
+            crmHf4Normalized.includes(
+              `revoke all on function ${sig.toLowerCase()} from public, anon, authenticated, service_role;`,
+            ),
+            `CRM V1 Hotfix 4 RPC ${sig} revokes inherited RPC grants`,
+          );
+          assert.ok(
+            crmHf4Normalized.includes(
+              `grant execute on function ${sig.toLowerCase()} to service_role;`,
+            ),
+            `CRM V1 Hotfix 4 RPC ${sig} grants EXECUTE only to service_role`,
+          );
+        }
+      }
       if (names.includes(WORKER_PORTAL_QUICK_APPLY_CONTACT_MIGRATION_NAME)) {
         const quickApplyContactMigration = await readFile(
           path.join(MIGRATION_DIR, WORKER_PORTAL_QUICK_APPLY_CONTACT_MIGRATION_NAME),
@@ -3597,6 +3625,7 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
           const crmOffboarding3SourcesApplied = names.includes(CRM_V1_OFFBOARDING_3_SOURCES_MIGRATION_NAME);
           const crmHotfix2Applied = names.includes(CRM_V1_HOTFIX2_MIGRATION_NAME);
           const crmHotfix3Applied = names.includes(CRM_V1_HOTFIX3_MIGRATION_NAME);
+          const crmHotfix4Applied = names.includes(CRM_V1_HOTFIX4_MIGRATION_NAME);
           const crmTables = [
             "crm_policy_settings",
             "crm_policy_revisions",
@@ -3749,6 +3778,19 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
             expectedCrmRpcs.length,
             `exact ${expectedCrmRpcs.length} public crm_* RPCs must exist`,
           );
+          if (crmHotfix4Applied) {
+            assert.equal(
+              actualPublicCrmRpcs.length,
+              53,
+              "CRM V1 Hotfix 4 must preserve exact 53 public crm_* RPCs",
+            );
+            for (const sig of CRM_V1_HOTFIX4_REPLACED_RPC_SIGNATURES) {
+              assert.ok(
+                expectedCrmRpcs.includes(sig),
+                `CRM V1 Hotfix 4 replaced RPC must remain in expected service_role-only set: ${sig}`,
+              );
+            }
+          }
           const { rows: crmOverloads } = await client.query(
             `select p.proname
                from pg_catalog.pg_proc p
@@ -3972,6 +4014,19 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
                 for (const sig of CRM_V1_HOTFIX3_REPLACED_RPC_SIGNATURES) {
                   const match = /^(public\.[^(]+)\((.*)\)$/.exec(sig);
                   assert.ok(match, `parse hotfix3 RPC sig ${sig}`);
+                  const argTypes = match[2] ? match[2].split(",").map((s) => s.trim()) : [];
+                  const nullArgs = argTypes.map((t) => `null::${t}`).join(", ");
+                  await assert.rejects(
+                    client.query(`select ${match[1]}(${nullArgs})`),
+                    (error) => error?.code === "42501",
+                    `${role} must be denied EXECUTE on ${sig}`,
+                  );
+                }
+              }
+              if (crmHotfix4Applied) {
+                for (const sig of CRM_V1_HOTFIX4_REPLACED_RPC_SIGNATURES) {
+                  const match = /^(public\.[^(]+)\((.*)\)$/.exec(sig);
+                  assert.ok(match, `parse hotfix4 RPC sig ${sig}`);
                   const argTypes = match[2] ? match[2].split(",").map((s) => s.trim()) : [];
                   const nullArgs = argTypes.map((t) => `null::${t}`).join(", ");
                   await assert.rejects(

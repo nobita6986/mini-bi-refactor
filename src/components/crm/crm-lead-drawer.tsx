@@ -665,6 +665,7 @@ export function CrmLeadDrawer({
     setClaiming(true);
     const key = newIdempotencyKey("claim");
     const poolBucket: CrmAssignPoolBucket =
+      Boolean(access?.can_manage_crm) &&
       detail.cycle.offboarding_origin_kind === "VENDOR"
         ? "VENDOR_OFFBOARDING"
         : "GENERAL";
@@ -966,6 +967,11 @@ export function CrmLeadDrawer({
                     </StatusBadge>
                     {detail.cycle.queue_state === "QUEUED" ? (
                       <StatusBadge tone="warning">Kho chờ</StatusBadge>
+                    ) : null}
+                    {detail.cycle.latest_source_channel ? (
+                      <StatusBadge tone="neutral">
+                        {CRM_SOURCE_LABELS[detail.cycle.latest_source_channel]}
+                      </StatusBadge>
                     ) : null}
                     {originBadge ? (
                       <StatusBadge tone={originBadge.tone}>

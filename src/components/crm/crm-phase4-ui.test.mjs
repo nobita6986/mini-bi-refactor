@@ -136,7 +136,7 @@ export default function Link({ href, children, ...rest }) {
         format: "module",
         source: `export function useRouter() { return { push() {}, replace() {}, refresh() {} }; }
 export function usePathname() { return "/crm/management"; }
-export function useSearchParams() { return new URLSearchParams(); }`,
+export function useSearchParams() { return new URLSearchParams(globalThis.__CRM_TEST_SEARCH_PARAMS__ ?? ""); }`,
         shortCircuit: true,
       };
     }
@@ -261,7 +261,9 @@ const ReactDomServerMod = await import("react-dom/server");
 const { renderToStaticMarkup } = ReactDomServerMod.default ?? ReactDomServerMod;
 
 const { NotifyProvider } = await import("@/components/ui/notify-provider");
-const { crmUiErrorMessage } = await import("@/components/crm/crm-client-helpers");
+const { crmUiErrorMessage, getOffboardingOriginBadge } = await import(
+  "@/components/crm/crm-client-helpers"
+);
 const {
   CrmManagementWorkspace,
   parseAllocationWeightInput,
@@ -280,9 +282,12 @@ const { CrmReEngagementWorkspace } = await import(
 const { CrmTodayWorkspace } = await import(
   "@/components/crm/crm-today-workspace"
 );
-const { CrmLeadsWorkspace } = await import(
-  "@/components/crm/crm-leads-workspace"
-);
+const {
+  CrmLeadsWorkspace,
+  buildLeadsListQueryString,
+  parseLeadsPoolBucketParam,
+  readInitialLeadsFilters,
+} = await import("@/components/crm/crm-leads-workspace");
 const { CrmDisputeDialog, disputeStatusBadge } = await import(
   "@/components/crm/crm-dispute-dialog"
 );
@@ -1291,23 +1296,292 @@ describe("CRM Phase 4 UI — Dispatch Weights, Policy, Priority & Release", () =
     assert.doesNotMatch(ctvWithVendorLeakHtml, /Vendor Không Được Lộ/);
   });
 
-  it("verifies agent-side Vendor pool UI paths on CrmTodayWorkspace, CrmLeadsWorkspace, and CrmLeadDrawer", () => {
+  it("Hotfix #4: restricts Vendor pool UI to CRM_MANAGER/CRM_ADMIN, sanitizes agent ?pool_bucket=VENDOR_OFFBOARDING, and keeps assigned Vendor leads redacted for CRM_AGENT", () => {
+    const nvtdAgentAccess = {
+      canAccess: true,
+      canOperateLeads: true,
+      canManageCrm: false,
+      canViewBodAnalytics: false,
+    };
+    const mktAgentAccess = {
+      canAccess: true,
+      canOperateLeads: true,
+      canManageCrm: false,
+      canViewBodAnalytics: false,
+    };
+    const managerAccess = {
+      canAccess: true,
+      canOperateLeads: true,
+      canManageCrm: true,
+      canViewBodAnalytics: true,
+    };
+
     const todaySrc = readRel("src/components/crm/crm-today-workspace.tsx");
     assert.match(todaySrc, /data-testid="crm-today-vendor-pool-card"/);
-    assert.match(todaySrc, /today\.counts\.vendor_queued_available/);
+    assert.match(todaySrc, /today\?\.counts\.vendor_queued_available/);
+    assert.match(
+      todaySrc,
+      /const showVendorPoolCard = canManage && vendorQueuedCount > 0;/,
+    );
+    assert.doesNotMatch(todaySrc, /canSelfClaim \|\| canManage/);
     assert.match(todaySrc, /\/crm\/leads\?queue_state=QUEUED&pool_bucket=VENDOR_OFFBOARDING/);
 
     const leadsSrc = readRel("src/components/crm/crm-leads-workspace.tsx");
-    assert.match(leadsSrc, /data-testid="crm-chip-vendor-pool"/);
-    assert.match(leadsSrc, /VENDOR_OFFBOARDING/);
+    assert.match(leadsSrc, /\{canManageCrm \? \([\s\S]*?data-testid="crm-chip-vendor-pool"/);
+    assert.doesNotMatch(leadsSrc, /canClaimQueue \|\| canManageCrm/);
+    assert.match(
+      leadsSrc,
+      /canManageCrm &&\s*\(item\.offboarding_origin_kind === "VENDOR" \|\|\s*filters\.pool_bucket === "VENDOR_OFFBOARDING"\)/,
+    );
 
     const drawerSrc = readRel("src/components/crm/crm-lead-drawer.tsx");
     assert.match(
       drawerSrc,
-      /detail\.cycle\.offboarding_origin_kind === "VENDOR"\s*\?\s*"VENDOR_OFFBOARDING"\s*:\s*"GENERAL"/,
+      /Boolean\(access\?\.can_manage_crm\) &&\s*detail\.cycle\.offboarding_origin_kind === "VENDOR"\s*\?\s*"VENDOR_OFFBOARDING"\s*:\s*"GENERAL"/,
     );
 
-    const vendorDrawerHtml = renderWithNotify(
+    const mgmtSrc = readRel("src/components/crm/crm-management-workspace.tsx");
+    assert.doesNotMatch(mgmtSrc, /nhân sự phù hợp tự nhận có chọn lọc/);
+
+    // 1. CRM_AGENT (NVTD & MKT) must NOT see Kho NLĐ Vendor nghỉ on /crm/leads or /crm
+    const baseToday = {
+      today_vn: "2026-12-10",
+      counts: {
+        overdue_callbacks: 1,
+        due_today_callbacks: 1,
+        new_inbound_touches: 0,
+        today_interviews: 0,
+        today_joinings: 0,
+        my_assigned_open: 2,
+        queued_available: 6,
+        vendor_queued_available: 4,
+        pending_reconcile: 0,
+      },
+      due_cycles: [
+        {
+          care_cycle_id: CYCLE_ID,
+          contact_id: CONTACT_ID,
+          full_name: "Đỗ Văn Cường",
+          primary_phone: "0903000333",
+          stage: "NEW",
+          assignment_origin: "MANUAL_ASSIGN",
+          priority_reclaim_due_at: null,
+          previous_assigned_app_user_id: null,
+          last_reclaim_reason: null,
+          reclaimed_to_pool_count: 0,
+          last_outcome_code: null,
+          next_action_due_at: null,
+          has_new_inbound_touch: false,
+          reapplied_after_dnc: false,
+          target_project_id: "prj-a",
+          target_project_name: "Dự án Luxshare Bắc Giang",
+          offboarding_origin_kind: null,
+          offboarding_partner_name: null,
+          tags: [],
+          version: 1,
+        },
+      ],
+      today_appointments: [],
+    };
+
+    for (const agentAccess of [nvtdAgentAccess, mktAgentAccess]) {
+      const agentTodayHtml = renderWithNotify(
+        createElement(CrmTodayWorkspace, {
+          access: agentAccess,
+          initialToday: baseToday,
+        }),
+      );
+      assert.doesNotMatch(agentTodayHtml, /data-testid="crm-today-vendor-pool-card"/);
+      assert.doesNotMatch(agentTodayHtml, /Kho NLĐ Vendor nghỉ/);
+      assert.doesNotMatch(agentTodayHtml, /Nguồn Vendor/);
+      assert.doesNotMatch(agentTodayHtml, /VD Mạnh Hải/);
+
+      const agentLeadsHtml = renderWithNotify(
+        createElement(CrmLeadsWorkspace, {
+          access: agentAccess,
+          initialPoolCounts: { general_queued: 6, vendor_offboarding_queued: 4 },
+        }),
+      );
+      assert.match(agentLeadsHtml, /data-testid="crm-chip-general-pool"/);
+      assert.doesNotMatch(agentLeadsHtml, /data-testid="crm-chip-vendor-pool"/);
+      assert.doesNotMatch(agentLeadsHtml, /Kho NLĐ Vendor nghỉ/);
+    }
+
+    // 2. CRM_AGENT opening /crm/leads?queue_state=QUEUED&pool_bucket=VENDOR_OFFBOARDING resets to GENERAL and never sends VENDOR_OFFBOARDING
+    const agentInitialFilters = readInitialLeadsFilters(
+      new URLSearchParams("queue_state=QUEUED&pool_bucket=VENDOR_OFFBOARDING"),
+      false,
+    );
+    assert.equal(agentInitialFilters.queue_state, "QUEUED");
+    assert.equal(agentInitialFilters.pool_bucket, "GENERAL");
+    assert.equal(parseLeadsPoolBucketParam("VENDOR_OFFBOARDING", false), "GENERAL");
+    assert.equal(parseLeadsPoolBucketParam("VENDOR_OFFBOARDING", true), "VENDOR_OFFBOARDING");
+
+    const agentQueryFromStaleState = buildLeadsListQueryString(
+      { ...agentInitialFilters, pool_bucket: "VENDOR_OFFBOARDING" },
+      { canManageCrm: false, page: 1, viewMode: "table" },
+    );
+    assert.match(agentQueryFromStaleState, /(?:^|&)pool_bucket=GENERAL(?:&|$)/);
+    assert.doesNotMatch(agentQueryFromStaleState, /VENDOR_OFFBOARDING/);
+
+    globalThis.__CRM_TEST_SEARCH_PARAMS__ =
+      "queue_state=QUEUED&pool_bucket=VENDOR_OFFBOARDING";
+    try {
+      const agentDeepLinkHtml = renderWithNotify(
+        createElement(CrmLeadsWorkspace, {
+          access: nvtdAgentAccess,
+          initialPoolCounts: { general_queued: 6, vendor_offboarding_queued: 4 },
+        }),
+      );
+      assert.doesNotMatch(agentDeepLinkHtml, /data-testid="crm-chip-vendor-pool"/);
+      assert.doesNotMatch(agentDeepLinkHtml, /Kho NLĐ Vendor nghỉ/);
+      assert.match(
+        agentDeepLinkHtml,
+        /data-testid="crm-chip-general-pool"[^>]*data-active="true"/,
+      );
+    } finally {
+      delete globalThis.__CRM_TEST_SEARCH_PARAMS__;
+    }
+
+    // 3. CRM_AGENT viewing an assigned Vendor-origin lead (server-redacted nulls) sees "NLĐ cũ OFF" and ZERO "Nguồn Vendor" or partner name
+    assert.equal(getOffboardingOriginBadge(null, null), null);
+    assert.equal(getOffboardingOriginBadge(null, "VD Mạnh Hải"), null);
+
+    const redactedAssignedLeadItem = {
+      care_cycle_id: CYCLE_ID,
+      contact_id: CONTACT_ID,
+      full_name: "Đỗ Văn Cường",
+      worker_code: "NLD-003",
+      primary_phone: "0903000333",
+      phone_masked: false,
+      queue_state: "ASSIGNED",
+      stage: "NEW",
+      assigned_app_user_id: AGENT_A_ID,
+      assigned_display_name: "Nguyễn Thị Hoa",
+      assigned_person_id: null,
+      assigned_at: "2026-12-10T01:00:00.000Z",
+      assignment_origin: "MANUAL_ASSIGN",
+      priority_reclaim_due_at: null,
+      previous_assigned_app_user_id: null,
+      last_reclaim_reason: null,
+      reclaimed_to_pool_count: 0,
+      first_attempt_at: null,
+      last_attempt_at: null,
+      last_meaningful_touch_at: null,
+      last_outcome_code: null,
+      next_action_due_at: null,
+      latest_source_channel: "OFFBOARDING",
+      latest_source_at: "2026-12-10T00:00:00.000Z",
+      target_project_id: "prj-a",
+      target_project_name: "Dự án Luxshare Bắc Giang",
+      target_industrial_park_id: null,
+      target_industrial_park_name: null,
+      offboarding_origin_kind: null,
+      offboarding_partner_name: null,
+      has_new_inbound_touch: false,
+      reapplied_after_dnc: false,
+      tags: [],
+      version: 2,
+      created_at: "2026-12-10T00:00:00.000Z",
+      updated_at: "2026-12-10T01:00:00.000Z",
+    };
+
+    const agentAssignedLeadsHtml = renderWithNotify(
+      createElement(CrmLeadsWorkspace, {
+        access: nvtdAgentAccess,
+        initialItems: [redactedAssignedLeadItem],
+        initialPoolCounts: { general_queued: 6, vendor_offboarding_queued: 0 },
+      }),
+    );
+    assert.match(agentAssignedLeadsHtml, /Đỗ Văn Cường/);
+    assert.match(agentAssignedLeadsHtml, /NLĐ cũ OFF/);
+    assert.doesNotMatch(agentAssignedLeadsHtml, /Nguồn Vendor/);
+    assert.doesNotMatch(agentAssignedLeadsHtml, /VD Mạnh Hải/);
+    assert.doesNotMatch(agentAssignedLeadsHtml, /Kho NLĐ Vendor nghỉ/);
+
+    const baseDrawerDetail = {
+      cycle: {
+        care_cycle_id: CYCLE_ID,
+        contact_id: CONTACT_ID,
+        queue_state: "ASSIGNED",
+        stage: "NEW",
+        phone_masked: false,
+        tags: [],
+        assigned_app_user_id: AGENT_A_ID,
+        assigned_display_name: "Nguyễn Thị Hoa",
+        assigned_person_id: null,
+        assigned_at: "2026-12-10T01:00:00.000Z",
+        assignment_origin: "MANUAL_ASSIGN",
+        priority_reclaim_due_at: null,
+        previous_assigned_app_user_id: null,
+        last_reclaim_reason: null,
+        reclaimed_to_pool_count: 0,
+        first_attempt_at: null,
+        last_attempt_at: null,
+        last_meaningful_touch_at: null,
+        last_outcome_code: null,
+        next_action_due_at: null,
+        latest_source_channel: "OFFBOARDING",
+        latest_source_at: "2026-12-10T00:00:00.000Z",
+        target_project_id: null,
+        target_project_name: null,
+        target_industrial_park_id: null,
+        target_industrial_park_name: null,
+        target_brief_id: null,
+        offboarding_origin_kind: null,
+        offboarding_partner_name: null,
+        has_new_inbound_touch: false,
+        reapplied_after_dnc: false,
+        close_reason_code: null,
+        close_note: null,
+        closed_at: null,
+        version: 2,
+        created_at: "2026-12-10T00:00:00.000Z",
+        updated_at: "2026-12-10T01:00:00.000Z",
+      },
+      protection_expires_at: "2099-12-24T01:00:00.000Z",
+      contact: {
+        contact_id: CONTACT_ID,
+        full_name: "Đỗ Văn Cường",
+        birth_year: 1995,
+        gender: "Nam",
+        desired_province_id: null,
+        desired_industrial_park_id: null,
+        desired_project_id: null,
+        area_text: "Bắc Ninh",
+        demand_note: null,
+        do_not_contact: false,
+        dnc_reason: null,
+        dnc_marked_at: null,
+        worker_id: null,
+        worker_code: "NLD-003",
+        version: 1,
+      },
+      phones: [
+        {
+          contact_phone_id: "ph-v",
+          phone_normalized: "0903000333",
+          is_primary: true,
+          is_shared_phone: false,
+          active: true,
+        },
+      ],
+      lead_sources: [
+        {
+          lead_source_id: "src-off-1",
+          source_channel: "OFFBOARDING",
+          campaign_id: null,
+          campaign_name: null,
+          captured_at: "2026-12-10T00:00:00.000Z",
+          raw_context: {},
+        },
+      ],
+      attempts: [],
+      appointments: [],
+      conversions: [],
+    };
+
+    const agentRedactedDrawerHtml = renderWithNotify(
       createElement(CrmLeadDrawer, {
         careCycleId: CYCLE_ID,
         catalogs: SAMPLE_CATALOGS,
@@ -1322,84 +1596,143 @@ describe("CRM Phase 4 UI — Dispatch Weights, Policy, Priority & Release", () =
           can_view_bod_analytics: false,
           actor_person_id: null,
         },
-        initialDetail: {
-          cycle: {
-            care_cycle_id: CYCLE_ID,
-            contact_id: CONTACT_ID,
-            queue_state: "QUEUED",
-            stage: "NEW",
-            phone_masked: true,
-            tags: [],
-            assigned_app_user_id: null,
-            assigned_display_name: null,
-            assigned_person_id: null,
-            assigned_at: null,
-            assignment_origin: null,
-            priority_reclaim_due_at: null,
-            previous_assigned_app_user_id: null,
-            last_reclaim_reason: null,
-            reclaimed_to_pool_count: 0,
-            first_attempt_at: null,
-            last_attempt_at: null,
-            last_meaningful_touch_at: null,
-            last_outcome_code: null,
-            next_action_due_at: null,
-            latest_source_channel: "OFFBOARDING",
-            latest_source_at: "2026-12-10T00:00:00.000Z",
-            target_project_id: null,
-            target_project_name: null,
-            target_industrial_park_id: null,
-            target_industrial_park_name: null,
-            target_brief_id: null,
-            offboarding_origin_kind: "VENDOR",
-            offboarding_partner_name: "Vendor An Phát",
-            has_new_inbound_touch: false,
-            reapplied_after_dnc: false,
-            close_reason_code: null,
-            close_note: null,
-            closed_at: null,
-            version: 1,
-            created_at: "2026-12-10T00:00:00.000Z",
-            updated_at: "2026-12-10T00:00:00.000Z",
-          },
-          protection_expires_at: null,
-          contact: {
-            contact_id: CONTACT_ID,
-            full_name: "Đỗ Văn Cường",
-            birth_year: 1995,
-            gender: "Nam",
-            desired_province_id: null,
-            desired_industrial_park_id: null,
-            desired_project_id: null,
-            area_text: "Bắc Ninh",
-            demand_note: null,
-            do_not_contact: false,
-            dnc_reason: null,
-            dnc_marked_at: null,
-            worker_id: null,
-            worker_code: "NLD-003",
-            version: 1,
-          },
-          phones: [
+        initialDetail: baseDrawerDetail,
+        onClose() {},
+        onMutated() {},
+      }),
+    );
+    assert.match(agentRedactedDrawerHtml, /NLĐ cũ OFF/);
+    assert.match(agentRedactedDrawerHtml, /Nguồn: NLĐ cũ OFF/);
+    assert.doesNotMatch(agentRedactedDrawerHtml, /Nguồn Vendor/);
+    assert.doesNotMatch(agentRedactedDrawerHtml, /VD Mạnh Hải/);
+
+    // 4. CRM_MANAGER / CRM_ADMIN sees Kho NLĐ Vendor nghỉ, "Nguồn Vendor", partner name ("VD Mạnh Hải"), and ASSIGN controls
+    const mgrInitialFilters = readInitialLeadsFilters(
+      new URLSearchParams("queue_state=QUEUED&pool_bucket=VENDOR_OFFBOARDING"),
+      true,
+    );
+    assert.equal(mgrInitialFilters.pool_bucket, "VENDOR_OFFBOARDING");
+    const mgrQuery = buildLeadsListQueryString(mgrInitialFilters, {
+      canManageCrm: true,
+      page: 1,
+      viewMode: "table",
+    });
+    assert.match(mgrQuery, /(?:^|&)pool_bucket=VENDOR_OFFBOARDING(?:&|$)/);
+
+    const mgrTodayWithVendorHtml = renderWithNotify(
+      createElement(CrmTodayWorkspace, {
+        access: managerAccess,
+        initialToday: baseToday,
+      }),
+    );
+    assert.match(mgrTodayWithVendorHtml, /data-testid="crm-today-vendor-pool-card"/);
+    assert.match(mgrTodayWithVendorHtml, /Kho NLĐ Vendor nghỉ/);
+    assert.match(mgrTodayWithVendorHtml, />4</);
+    assert.match(
+      mgrTodayWithVendorHtml,
+      /href="\/crm\/leads\?queue_state=QUEUED&amp;pool_bucket=VENDOR_OFFBOARDING"/,
+    );
+
+    const mgrTodayZeroVendorHtml = renderWithNotify(
+      createElement(CrmTodayWorkspace, {
+        access: managerAccess,
+        initialToday: {
+          ...baseToday,
+          counts: { ...baseToday.counts, vendor_queued_available: 0 },
+        },
+      }),
+    );
+    assert.doesNotMatch(mgrTodayZeroVendorHtml, /data-testid="crm-today-vendor-pool-card"/);
+    assert.doesNotMatch(mgrTodayZeroVendorHtml, /Kho NLĐ Vendor nghỉ/);
+
+    globalThis.__CRM_TEST_SEARCH_PARAMS__ =
+      "queue_state=QUEUED&pool_bucket=VENDOR_OFFBOARDING";
+    try {
+      const mgrLeadsHtml = renderWithNotify(
+        createElement(CrmLeadsWorkspace, {
+          access: managerAccess,
+          initialPoolCounts: { general_queued: 6, vendor_offboarding_queued: 4 },
+          initialItems: [
             {
-              contact_phone_id: "ph-v",
-              phone_normalized: "09****33",
-              is_primary: true,
-              is_shared_phone: false,
-              active: true,
+              ...redactedAssignedLeadItem,
+              queue_state: "QUEUED",
+              phone_masked: false,
+              assigned_app_user_id: null,
+              assigned_display_name: null,
+              offboarding_origin_kind: "VENDOR",
+              offboarding_partner_name: "VD Mạnh Hải",
             },
           ],
-          lead_sources: [],
-          attempts: [],
-          appointments: [],
-          conversions: [],
+        }),
+      );
+      assert.match(
+        mgrLeadsHtml,
+        /data-testid="crm-chip-vendor-pool"[^>]*data-active="true"/,
+      );
+      assert.match(mgrLeadsHtml, /Kho NLĐ Vendor nghỉ/);
+      assert.match(mgrLeadsHtml, /\(4\)/);
+      assert.match(mgrLeadsHtml, /Nguồn Vendor/);
+      assert.match(mgrLeadsHtml, /VD Mạnh Hải/);
+    } finally {
+      delete globalThis.__CRM_TEST_SEARCH_PARAMS__;
+    }
+
+    const mgrVendorDrawerHtml = renderWithNotify(
+      createElement(CrmLeadDrawer, {
+        careCycleId: CYCLE_ID,
+        catalogs: SAMPLE_CATALOGS,
+        access: {
+          can_access: true,
+          is_full_admin: false,
+          roles: ["CRM_MANAGER"],
+          can_operate_leads: true,
+          can_self_claim_queue: true,
+          can_manage_crm: true,
+          can_admin_crm: false,
+          can_view_bod_analytics: true,
+          actor_person_id: null,
+        },
+        initialDetail: {
+          ...baseDrawerDetail,
+          cycle: {
+            ...baseDrawerDetail.cycle,
+            queue_state: "QUEUED",
+            offboarding_origin_kind: "VENDOR",
+            offboarding_partner_name: "VD Mạnh Hải",
+          },
         },
         onClose() {},
         onMutated() {},
       }),
     );
-    assert.match(vendorDrawerHtml, /Nguồn Vendor/);
-    assert.match(vendorDrawerHtml, /Vendor An Phát/);
+    assert.match(mgrVendorDrawerHtml, /NLĐ cũ OFF/);
+    assert.match(mgrVendorDrawerHtml, /Nguồn Vendor/);
+    assert.match(mgrVendorDrawerHtml, /VD Mạnh Hải/);
+
+    const mgrQueueVendorHtml = renderWithNotify(
+      createElement(CrmManagementWorkspace, {
+        access: managerAccess,
+        initialTab: "queue",
+        initialQueueMode: "QUEUED_VENDOR",
+        initialPoolCounts: { general_queued: 6, vendor_offboarding_queued: 4 },
+        initialQueueItems: [
+          {
+            ...redactedAssignedLeadItem,
+            queue_state: "QUEUED",
+            assigned_app_user_id: null,
+            assigned_display_name: null,
+            offboarding_origin_kind: "VENDOR",
+            offboarding_partner_name: "VD Mạnh Hải",
+          },
+        ],
+      }),
+    );
+    assert.match(mgrQueueVendorHtml, /data-testid="crm-queue-mode-vendor"/);
+    assert.match(mgrQueueVendorHtml, /Kho NLĐ Vendor nghỉ/);
+    assert.match(mgrQueueVendorHtml, /Nguồn Vendor/);
+    assert.match(mgrQueueVendorHtml, /VD Mạnh Hải/);
+    assert.match(mgrQueueVendorHtml, /Giao việc/);
+    assert.match(mgrQueueVendorHtml, /không hiển thị ở kho tự nhận của nhân sự/);
   });
 
   it("enforces Vietnamese UI copy hygiene across all CRM workspace components", () => {

@@ -146,6 +146,7 @@ const CASTS = {
   peekIdempotency: ["uuid", "uuid", "text", "text"],
   assignClaim: ["uuid", "uuid", "text", "uuid[]", "uuid", "integer", "text", "text"],
   assignClaimV2: ["uuid", "uuid", "text", "uuid[]", "uuid", "integer", "text", "text", "text"],
+  listConvs: ["uuid", "uuid", "text", "text", "uuid", "boolean", "text", "integer", "integer"],
   assignConv: ["uuid", "uuid", "text", "uuid", "uuid", "text", "text"],
   createManual: [
     "uuid", "uuid", "text", "text", "text", "uuid", "text", "uuid",
@@ -154,6 +155,10 @@ const CASTS = {
   ingestExternal: [
     "text", "text", "text", "text", "text", "text", "uuid", "uuid",
     "text", "text", "integer", "text", "text", "jsonb",
+  ],
+  listCyclesV1: [
+    "uuid", "uuid", "text", "text", "text", "uuid", "text", "uuid",
+    "uuid", "text", "boolean", "boolean", "boolean", "integer", "integer",
   ],
   listCyclesV2: [
     "uuid", "uuid", "text", "text", "text", "uuid", "text", "uuid",
@@ -2408,8 +2413,10 @@ describe("CRM V1 Phase 4 — Real PG18 Priority Auto-Assign, Reclaim, Weighted D
     assert.equal(ctvGenItem.offboarding_partner_name, "CTV Đối Tác Bắc Ninh");
 
     // (3) Vendor entry (even with auto_weighted_dispatch_enabled = true) -> lands in QUEUED with offboarding_origin_kind = 'VENDOR',
-    // isolated from general list/queued_available/general CLAIM/AUTO_DISPATCH_WEIGHTED, phone masked 09**** for agent,
-    // claimable only with pool_bucket = 'VENDOR_OFFBOARDING' (unmasking phone) or explicit Manager ASSIGN
+    // isolated from general list/queued_available/general CLAIM/AUTO_DISPATCH_WEIGHTED.
+    // Hotfix #4: VENDOR_OFFBOARDING pool & Vendor identity are strictly Manager/Admin-only; CRM_AGENT (both MKT & RECRUITER_OPERATIONS)
+    // gets PT403 on VENDOR_OFFBOARDING list/claim & QUEUED Vendor detail, sees zero Vendor rows/counts, and sees redacted neutral OFFBOARDING
+    // after explicit Manager/Admin ASSIGN (while HRP_DIRECT/HRP_CTV remain unredacted).
     await setDispatchPool(
       actors.crmAdmin,
       new Map([
@@ -2443,7 +2450,7 @@ describe("CRM V1 Phase 4 — Real PG18 Priority Auto-Assign, Reclaim, Weighted D
       ],
     });
     const { rows: [cVendorTrig] } = await db.query(
-      `select c.care_cycle_id::text, c.queue_state, c.assigned_app_user_id, c.assignment_origin,
+      `select c.care_cycle_id::text, c.contact_id::text, c.queue_state, c.assigned_app_user_id, c.assignment_origin,
               c.priority_reclaim_due_at, c.offboarding_origin_kind, ls.raw_context
          from public.crm_care_cycles c
          join public.crm_contacts ct on ct.contact_id = c.contact_id
@@ -2527,44 +2534,416 @@ describe("CRM V1 Phase 4 — Real PG18 Priority Auto-Assign, Reclaim, Weighted D
       "PT400",
     );
 
-    // Isolation in GENERAL list & today counts
-    const genList = await rpcOn(
-      db,
-      "crm_list_care_cycles_v3",
-      [
-        actors.agent1.auth, actors.agent1.app, "QUEUED", null, null, null, null, null, null,
-        null, false, false, false, 1, 100, null, null, "GENERAL",
-      ],
-      CASTS.listCyclesV3,
+    // Enrich cVendorEnqId raw_context with all vendor metadata keys + realistic partner name to prove full stripping for CRM_AGENT
+    await db.query(
+      `update public.crm_lead_sources
+          set raw_context = raw_context || jsonb_build_object(
+            'vendor_code', 'VD_MH',
+            'vendor_display_name', 'VD Mạnh Hải',
+            'offboarding_partner_name', 'VD Mạnh Hải'
+          )
+        where care_cycle_id = $1::uuid`,
+      [cVendorEnqId],
     );
-    assert.equal(genList.items.some((it) => it.care_cycle_id === cVendorTrig.care_cycle_id), false, "VENDOR lead must NOT appear in GENERAL QUEUED list");
-    assert.equal(genList.items.some((it) => it.care_cycle_id === cVendorEnqId), false);
-    assert.ok(genList.pool_counts.vendor_offboarding_queued >= 2);
 
-    const vendList = await rpcOn(
-      db,
-      "crm_list_care_cycles_v3",
-      [
-        actors.agent1.auth, actors.agent1.app, "QUEUED", null, null, null, null, null, null,
-        null, false, false, false, 1, 100, null, null, "VENDOR_OFFBOARDING",
-      ],
-      CASTS.listCyclesV3,
+    // Seed an NVTD CRM_AGENT via RECRUITER_OPERATIONS system group (Hotfix #3 grant, NOT in P4_AGENT_GRP)
+    const { rows: [recOpsGrp] } = await db.query(
+      `select group_id::text
+         from public.authz_user_groups
+        where code = 'RECRUITER_OPERATIONS'
+          and active = true
+          and team_id is null
+        limit 1`,
     );
-    const vendItemAgent = vendList.items.find((it) => it.care_cycle_id === cVendorTrig.care_cycle_id);
-    assert.ok(vendItemAgent, "VENDOR lead must appear in VENDOR_OFFBOARDING pool");
-    assert.equal(vendItemAgent.offboarding_origin_kind, "VENDOR");
-    assert.equal(vendItemAgent.offboarding_partner_name, "NCC Phase 4");
-    assert.equal(vendItemAgent.phone_masked, true);
-    assert.match(vendItemAgent.primary_phone, /^09\*{4}0201$/);
+    assert.ok(recOpsGrp?.group_id, "RECRUITER_OPERATIONS group must exist");
+    const recOpsAgent = await seedUser("p4.recops.hf4", "NVTD RecOps HF4", { deptKey: "RECRUITMENT" });
+    await assignUserToGroup(recOpsAgent, recOpsGrp.group_id);
 
-    const todayAgent = await rpcOn(
+    // Seed a dedicated non-Vendor QUEUED lead to verify atomic rollback on mixed-array CLAIM with a Vendor cycle
+    const genAtomicLead = await rpcOn(
       db,
-      "crm_get_today_workspace_v1",
-      [actors.agent1.auth, actors.agent1.app],
-      CASTS.todayWorkspace,
+      "crm_create_manual_lead_v1",
+      [
+        actors.manager.auth, actors.manager.app, "Võ General Atomic HF4", "0981000299",
+        "FACEBOOK", null, "PROJ_P4_A", parkId, provinceId, "Quế Võ",
+        "Non-vendor queued lead for atomic claim check", 1996, "Nam", false, false, nextIdem("hf4_gen_atomic"),
+      ],
+      CASTS.createManual,
     );
-    assert.equal(todayAgent.counts.queued_available, genList.pool_counts.general_queued);
-    assert.equal(todayAgent.counts.vendor_queued_available, genList.pool_counts.vendor_offboarding_queued);
+    assert.equal(genAtomicLead.queue_state, "QUEUED");
+
+    // Seed Zalo OA conversations on BOTH QUEUED Vendor (cVendorTrig) and non-Vendor NULL-origin (genAtomicLead)
+    // while keeping cVendorEnqId with ZERO conversations to cover all Inbox bypass paths (#1004/#1005)
+    const { rows: [cVendorEnqRow] } = await db.query(
+      "select contact_id::text from public.crm_care_cycles where care_cycle_id = $1::uuid",
+      [cVendorEnqId],
+    );
+    const cVendorEnqContactId = cVendorEnqRow.contact_id;
+    const vendConv = await rpcOn(
+      db,
+      "crm_ingest_webhook_event_v1",
+      [
+        "ZALO_OA", ZALO_EXT_ID, "zuser_hf4_vend_1", "INBOUND_CUSTOMER", "TEXT", "z_hf4_vend_in_1",
+        `Em hỏi việc ạ, số em ${vPhoneTrig}`, "{}", "Lê Vendor Trigger", null, null, null, null, null,
+      ],
+      CASTS.ingestWebhook,
+    );
+    assert.equal(vendConv.care_cycle_id, cVendorTrig.care_cycle_id);
+    const genConv = await rpcOn(
+      db,
+      "crm_ingest_webhook_event_v1",
+      [
+        "ZALO_OA", ZALO_EXT_ID, "zuser_hf4_gen_1", "INBOUND_CUSTOMER", "TEXT", "z_hf4_gen_in_1",
+        "Em tìm việc KCN Quế Võ, số em 0981000299", "{}", "Võ General Atomic HF4", null, null, null, null, null,
+      ],
+      CASTS.ingestWebhook,
+    );
+    assert.equal(genConv.care_cycle_id, genAtomicLead.care_cycle_id);
+
+    // Manager & Admin full visibility on VENDOR_OFFBOARDING pool, counts, detail, and raw_context
+    let expectedGeneralQueued = 0;
+    for (const [label, mgrActor] of [["manager", actors.manager], ["crmAdmin", actors.crmAdmin]]) {
+      const mgrGen = await rpcOn(
+        db,
+        "crm_list_care_cycles_v3",
+        [
+          mgrActor.auth, mgrActor.app, "QUEUED", null, null, null, null, null, null,
+          null, false, false, false, 1, 100, null, null, "GENERAL",
+        ],
+        CASTS.listCyclesV3,
+      );
+      assert.equal(mgrGen.items.some((it) => it.care_cycle_id === cVendorTrig.care_cycle_id), false, `${label}: VENDOR must not appear in GENERAL QUEUED`);
+      assert.equal(mgrGen.items.some((it) => it.care_cycle_id === cVendorEnqId), false);
+      assert.ok(mgrGen.pool_counts.vendor_offboarding_queued >= 2, `${label} must see exact vendor_offboarding_queued >= 2`);
+      expectedGeneralQueued = mgrGen.pool_counts.general_queued;
+
+      const mgrVend = await rpcOn(
+        db,
+        "crm_list_care_cycles_v3",
+        [
+          mgrActor.auth, mgrActor.app, "QUEUED", null, null, null, null, null, null,
+          null, false, false, false, 1, 100, null, null, "VENDOR_OFFBOARDING",
+        ],
+        CASTS.listCyclesV3,
+      );
+      const vendItemMgr = mgrVend.items.find((it) => it.care_cycle_id === cVendorTrig.care_cycle_id);
+      assert.ok(vendItemMgr, `${label} must see VENDOR lead in VENDOR_OFFBOARDING pool`);
+      assert.equal(vendItemMgr.offboarding_origin_kind, "VENDOR");
+      assert.equal(vendItemMgr.offboarding_partner_name, "NCC Phase 4");
+      assert.equal(vendItemMgr.phone_masked, false);
+      assert.equal(vendItemMgr.primary_phone, vPhoneTrig);
+
+      const mgrDetail = await rpcOn(
+        db,
+        "crm_get_care_cycle_detail_v1",
+        [mgrActor.auth, mgrActor.app, cVendorEnqId],
+        CASTS.cycleDetail,
+      );
+      assert.equal(mgrDetail.cycle.offboarding_origin_kind, "VENDOR");
+      assert.equal(mgrDetail.cycle.offboarding_partner_name, "NCC Phase 4");
+      assert.equal(mgrDetail.lead_sources[0].raw_context.vendor_id, "p4_vnd");
+      assert.equal(mgrDetail.lead_sources[0].raw_context.vendor_name, "NCC Phase 4");
+      assert.equal(mgrDetail.lead_sources[0].raw_context.vendor_display_name, "VD Mạnh Hải");
+
+      const mgrToday = await rpcOn(
+        db,
+        "crm_get_today_workspace_v1",
+        [mgrActor.auth, mgrActor.app],
+        CASTS.todayWorkspace,
+      );
+      assert.equal(mgrToday.counts.queued_available, mgrGen.pool_counts.general_queued);
+      assert.equal(mgrToday.counts.vendor_queued_available, mgrGen.pool_counts.vendor_offboarding_queued);
+
+      // Manager & Admin still see QUEUED Vendor conversations & 0-conversation threads via Inbox RPCs
+      const mgrConvs = await rpcOn(
+        db,
+        "crm_list_conversations_v1",
+        [mgrActor.auth, mgrActor.app, "CLAIMABLE_QUEUE", null, null, false, null, 1, 100],
+        CASTS.listConvs,
+      );
+      assert.equal(
+        mgrConvs.items.some((it) => it.conversation_id === vendConv.conversation_id),
+        true,
+        `${label} must still see QUEUED Vendor conversation in CLAIMABLE_QUEUE`,
+      );
+      const mgrZeroConvThread = await rpcOn(
+        db,
+        "crm_get_conversation_thread_v1",
+        [mgrActor.auth, mgrActor.app, null, cVendorEnqId, null, 60],
+        CASTS.getThread,
+      );
+      assert.equal(mgrZeroConvThread.cycle?.care_cycle_id, cVendorEnqId);
+    }
+
+    // Hotfix #4: Both MKT CRM_AGENT and NVTD RECRUITER_OPERATIONS CRM_AGENT are strictly blocked from VENDOR_OFFBOARDING
+    const FORBIDDEN_VENDOR_RAW_KEYS = [
+      "vendor_id",
+      "vendor_name",
+      "vendor_code",
+      "vendor_display_name",
+      "provider_type",
+      "offboarding_origin_kind",
+      "offboarding_partner_name",
+    ];
+    for (const [label, agentActor] of [["mktAgent", actors.agent1], ["recOpsAgent", recOpsAgent]]) {
+      // List v3 VENDOR_OFFBOARDING -> PT403 CRM_FORBIDDEN
+      await expectRpcError(
+        db,
+        "crm_list_care_cycles_v3",
+        [
+          agentActor.auth, agentActor.app, "QUEUED", null, null, null, null, null, null,
+          null, false, false, false, 1, 100, null, null, "VENDOR_OFFBOARDING",
+        ],
+        CASTS.listCyclesV3,
+        "PT403",
+        /CRM_FORBIDDEN/,
+      );
+
+      // List v3 GENERAL & ALL -> vendor_offboarding_queued === 0, general_queued excludes Vendor, 0 QUEUED Vendor rows
+      for (const bucket of ["GENERAL", "ALL"]) {
+        const listRes = await rpcOn(
+          db,
+          "crm_list_care_cycles_v3",
+          [
+            agentActor.auth, agentActor.app, null, null, null, null, null, null, null,
+            null, false, false, false, 1, 100, null, null, bucket,
+          ],
+          CASTS.listCyclesV3,
+        );
+        assert.equal(listRes.pool_counts.vendor_offboarding_queued, 0, `${label}/${bucket}: vendor_offboarding_queued must be 0`);
+        assert.equal(listRes.pool_counts.general_queued, expectedGeneralQueued, `${label}/${bucket}: general_queued must exclude Vendor`);
+        assert.equal(listRes.items.some((it) => it.care_cycle_id === genAtomicLead.care_cycle_id), true, `${label}/${bucket}: non-Vendor QUEUED lead (offboarding_origin_kind IS NULL) must remain visible`);
+        assert.equal(listRes.items.some((it) => it.care_cycle_id === cVendorTrig.care_cycle_id), false, `${label}/${bucket}: QUEUED Vendor must be hidden`);
+        assert.equal(listRes.items.some((it) => it.care_cycle_id === cVendorEnqId), false);
+      }
+
+      // Search discovery blocked across v3 (GENERAL & ALL), v2, and v1 (by last4, full phone, and name)
+      for (const term of ["0201", vPhoneTrig, "Lê Vendor Trigger"]) {
+        for (const bucket of ["GENERAL", "ALL"]) {
+          const searchV3 = await rpcOn(
+            db,
+            "crm_list_care_cycles_v3",
+            [
+              agentActor.auth, agentActor.app, null, null, null, null, null, null, null,
+              term, false, false, false, 1, 50, null, null, bucket,
+            ],
+            CASTS.listCyclesV3,
+          );
+          assert.equal(searchV3.pool_counts.vendor_offboarding_queued, 0);
+          assert.equal(searchV3.items.some((it) => it.care_cycle_id === cVendorTrig.care_cycle_id), false, `${label} search '${term}' (${bucket}) must not leak QUEUED Vendor`);
+        }
+        const searchV2 = await rpcOn(
+          db,
+          "crm_list_care_cycles_v2",
+          [
+            agentActor.auth, agentActor.app, null, null, null, null, null, null, null,
+            term, false, false, false, 1, 50, null, null,
+          ],
+          CASTS.listCyclesV2,
+        );
+        assert.equal(searchV2.pool_counts.vendor_offboarding_queued, 0);
+        assert.equal(searchV2.items.some((it) => it.care_cycle_id === cVendorTrig.care_cycle_id), false, `${label} v2 search '${term}' must not leak QUEUED Vendor`);
+
+        const searchV1 = await rpcOn(
+          db,
+          "crm_list_care_cycles_v1",
+          [
+            agentActor.auth, agentActor.app, null, null, null, null, null, null, null,
+            term, false, false, false, 1, 50,
+          ],
+          CASTS.listCyclesV1,
+        );
+        assert.equal(searchV1.pool_counts.vendor_offboarding_queued, 0);
+        assert.equal(searchV1.items.some((it) => it.care_cycle_id === cVendorTrig.care_cycle_id), false, `${label} v1 search '${term}' must not leak QUEUED Vendor`);
+      }
+
+      // Detail on QUEUED Vendor cycle -> PT403 CRM_FORBIDDEN
+      await expectRpcError(
+        db,
+        "crm_get_care_cycle_detail_v1",
+        [agentActor.auth, agentActor.app, cVendorTrig.care_cycle_id],
+        CASTS.cycleDetail,
+        "PT403",
+        /CRM_FORBIDDEN/,
+      );
+
+      // Today workspace -> vendor_queued_available === 0 & queued_available excludes Vendor
+      const todayAgent = await rpcOn(
+        db,
+        "crm_get_today_workspace_v1",
+        [agentActor.auth, agentActor.app],
+        CASTS.todayWorkspace,
+      );
+      assert.equal(todayAgent.counts.vendor_queued_available, 0, `${label}: vendor_queued_available must be 0`);
+      assert.equal(todayAgent.counts.queued_available, expectedGeneralQueued, `${label}: queued_available must exclude Vendor`);
+
+      // CLAIM with VENDOR_OFFBOARDING (explicit & auto-pull) -> PT403 CRM_FORBIDDEN
+      await expectRpcError(
+        db,
+        "crm_assign_or_claim_cycles_v2",
+        [
+          agentActor.auth, agentActor.app, "CLAIM",
+          [cVendorTrig.care_cycle_id], null, null, null, nextIdem(`claim_vend_bkt_${label}`), "VENDOR_OFFBOARDING",
+        ],
+        CASTS.assignClaimV2,
+        "PT403",
+        /CRM_FORBIDDEN/,
+      );
+      await expectRpcError(
+        db,
+        "crm_assign_or_claim_cycles_v2",
+        [
+          agentActor.auth, agentActor.app, "CLAIM",
+          null, null, 2, null, nextIdem(`claim_vend_auto_${label}`), "VENDOR_OFFBOARDING",
+        ],
+        CASTS.assignClaimV2,
+        "PT403",
+        /CRM_FORBIDDEN/,
+      );
+
+      // Mixed-array CLAIM (non-Vendor + QUEUED Vendor) on BOTH v2 & v1 -> PT403 CRM_FORBIDDEN & atomic rollback (non-Vendor stays QUEUED)
+      await expectRpcError(
+        db,
+        "crm_assign_or_claim_cycles_v2",
+        [
+          agentActor.auth, agentActor.app, "CLAIM",
+          [genAtomicLead.care_cycle_id, cVendorTrig.care_cycle_id], null, null, null,
+          nextIdem(`claim_mix_v2_${label}`), "GENERAL",
+        ],
+        CASTS.assignClaimV2,
+        "PT403",
+        /CRM_FORBIDDEN/,
+      );
+      await expectRpcError(
+        db,
+        "crm_assign_or_claim_cycles_v1",
+        [
+          agentActor.auth, agentActor.app, "CLAIM",
+          [genAtomicLead.care_cycle_id, cVendorTrig.care_cycle_id], null, null, null,
+          nextIdem(`claim_mix_v1_${label}`),
+        ],
+        CASTS.assignClaim,
+        "PT403",
+        /CRM_FORBIDDEN/,
+      );
+      const { rows: [atomicCheck] } = await db.query(
+        "select queue_state, assigned_app_user_id from public.crm_care_cycles where care_cycle_id = $1::uuid",
+        [genAtomicLead.care_cycle_id],
+      );
+      assert.equal(atomicCheck.queue_state, "QUEUED", `${label}: mixed-array rejection must leave non-Vendor cycle QUEUED`);
+      assert.equal(atomicCheck.assigned_app_user_id, null);
+
+      // Inbox Vendor bypass locks (#1004/#1005): 0-conversation thread, existing conversation thread/list, & explicit conversation CLAIM
+      await expectRpcError(
+        db,
+        "crm_get_conversation_thread_v1",
+        [agentActor.auth, agentActor.app, null, cVendorEnqId, null, 60],
+        CASTS.getThread,
+        "PT403",
+        /CRM_FORBIDDEN/,
+      );
+      await expectRpcError(
+        db,
+        "crm_get_conversation_thread_v1",
+        [agentActor.auth, agentActor.app, null, null, cVendorEnqContactId, 60],
+        CASTS.getThread,
+        "PT403",
+        /CRM_FORBIDDEN/,
+      );
+      for (const [convId, cycId, ctId] of [
+        [vendConv.conversation_id, null, null],
+        [null, cVendorTrig.care_cycle_id, null],
+        [null, null, cVendorTrig.contact_id],
+      ]) {
+        await expectRpcError(
+          db,
+          "crm_get_conversation_thread_v1",
+          [agentActor.auth, agentActor.app, convId, cycId, ctId, 60],
+          CASTS.getThread,
+          "PT403",
+          /CRM_FORBIDDEN/,
+        );
+      }
+      for (const bucket of ["CLAIMABLE_QUEUE", "MY_ASSIGNED"]) {
+        const convList = await rpcOn(
+          db,
+          "crm_list_conversations_v1",
+          [agentActor.auth, agentActor.app, bucket, null, null, false, null, 1, 100],
+          CASTS.listConvs,
+        );
+        assert.equal(
+          convList.items.some((it) => it.conversation_id === vendConv.conversation_id),
+          false,
+          `${label}/${bucket}: QUEUED Vendor conversation must be hidden in inbox`,
+        );
+        if (bucket === "CLAIMABLE_QUEUE") {
+          assert.equal(
+            convList.items.some((it) => it.conversation_id === genConv.conversation_id),
+            true,
+            `${label}/${bucket}: non-Vendor NULL-origin conversation must stay visible`,
+          );
+        }
+      }
+      await expectRpcError(
+        db,
+        "crm_assign_or_claim_conversation_v1",
+        [agentActor.auth, agentActor.app, "CLAIM", vendConv.conversation_id, null, null, nextIdem(`inb_vend_claim_${label}`)],
+        CASTS.assignConv,
+        "PT403",
+        /CRM_FORBIDDEN/,
+      );
+    }
+
+    // Auto-pull CLAIM (p_care_cycle_ids => null) on v2 & v1 NEVER pulls a VENDOR queued cycle
+    const autoPullV2 = await rpcOn(
+      db,
+      "crm_assign_or_claim_cycles_v2",
+      [actors.agent1.auth, actors.agent1.app, "CLAIM", null, null, 20, null, nextIdem("auto_pull_v2"), "GENERAL"],
+      CASTS.assignClaimV2,
+    );
+    const autoPullV1 = await rpcOn(
+      db,
+      "crm_assign_or_claim_cycles_v1",
+      [recOpsAgent.auth, recOpsAgent.app, "CLAIM", null, null, 20, null, nextIdem("auto_pull_v1")],
+      CASTS.assignClaim,
+    );
+    const allAutoPulled = [
+      ...(autoPullV2.affected_cycle_ids ?? []),
+      ...(autoPullV1.affected_cycle_ids ?? []),
+    ];
+    assert.equal(allAutoPulled.includes(cVendorTrig.care_cycle_id), false);
+    assert.equal(allAutoPulled.includes(cVendorEnqId), false);
+    if (allAutoPulled.length > 0) {
+      const { rows: pulledVendors } = await db.query(
+        "select care_cycle_id from public.crm_care_cycles where care_cycle_id = any($1::uuid[]) and offboarding_origin_kind = 'VENDOR'",
+        [allAutoPulled],
+      );
+      assert.equal(pulledVendors.length, 0, "auto-pull CLAIM must never pull any VENDOR cycle");
+    }
+
+    // Inbox auto-pull conversation CLAIM (p_conversation_id => null) must NEVER pull vendConv (QUEUED VENDOR cycle)
+    for (const [label, agentActor] of [["mktAgent", actors.agent1], ["recOpsAgent", recOpsAgent]]) {
+      for (let i = 0; i < 6; i += 1) {
+        const autoConv = await rpcOn(
+          db,
+          "crm_assign_or_claim_conversation_v1",
+          [agentActor.auth, agentActor.app, "CLAIM", null, null, null, nextIdem(`inb_auto_${label}_${i}`)],
+          CASTS.assignConv,
+        );
+        assert.notEqual(
+          autoConv.conversation_id,
+          vendConv.conversation_id,
+          `${label}: inbox auto-pull CLAIM must never pull QUEUED Vendor conversation`,
+        );
+        if (!autoConv.claimed) break;
+      }
+    }
+    const { rows: [vendAfterInboxAuto] } = await db.query(
+      "select queue_state, assigned_app_user_id from public.crm_care_cycles where care_cycle_id = $1::uuid",
+      [cVendorTrig.care_cycle_id],
+    );
+    assert.equal(vendAfterInboxAuto.queue_state, "QUEUED");
+    assert.equal(vendAfterInboxAuto.assigned_app_user_id, null);
 
     // AUTO_DISPATCH_WEIGHTED (explicit + pool) must NEVER touch VENDOR leads
     const weightedBlocked = await rpcOn(
@@ -2594,32 +2973,157 @@ describe("CRM V1 Phase 4 — Real PG18 Priority Auto-Assign, Reclaim, Weighted D
     assert.equal(weightedPool.affected_cycle_ids.includes(cVendorTrig.care_cycle_id), false);
     assert.equal(weightedPool.affected_cycle_ids.includes(cVendorEnqId), false);
 
-    // General CLAIM cannot claim VENDOR lead
-    const genClaimBlocked = await rpcOn(
+    // Manager & Admin explicit ASSIGN of Vendor cycles to MKT agent1 and NVTD recOpsAgent succeeds
+    const mgrAssignVend = await rpcOn(
       db,
       "crm_assign_or_claim_cycles_v2",
       [
-        actors.agent1.auth, actors.agent1.app, "CLAIM",
-        [cVendorTrig.care_cycle_id], null, null, null, nextIdem("claim_vend_gen_block"), "GENERAL",
+        actors.manager.auth, actors.manager.app, "ASSIGN",
+        [cVendorTrig.care_cycle_id], actors.agent1.app, null, "QL giao lead vendor cho MKT Agent 1", nextIdem("mgr_assign_vend_1"), "VENDOR_OFFBOARDING",
       ],
       CASTS.assignClaimV2,
     );
-    assert.equal(genClaimBlocked.affected_count, 0);
-    assert.deepEqual(genClaimBlocked.skipped_cycle_ids, [cVendorTrig.care_cycle_id]);
+    assert.equal(mgrAssignVend.affected_count, 1);
 
-    // VENDOR_OFFBOARDING CLAIM succeeds & unmasks phone for agent1 and appears in agent1's GENERAL "Của tôi" view
-    const vendClaimOk = await rpcOn(
+    // Once assigned by Manager, agent1 can access the linked Inbox thread cleanly
+    const assignedVendThread = await rpcOn(
+      db,
+      "crm_get_conversation_thread_v1",
+      [actors.agent1.auth, actors.agent1.app, vendConv.conversation_id, null, null, 60],
+      CASTS.getThread,
+    );
+    assert.equal(assignedVendThread.cycle?.care_cycle_id, cVendorTrig.care_cycle_id);
+
+    const admAssignVend = await rpcOn(
       db,
       "crm_assign_or_claim_cycles_v2",
       [
-        actors.agent1.auth, actors.agent1.app, "CLAIM",
-        [cVendorTrig.care_cycle_id], null, null, null, nextIdem("claim_vend_ok"), "VENDOR_OFFBOARDING",
+        actors.crmAdmin.auth, actors.crmAdmin.app, "ASSIGN",
+        [cVendorEnqId], recOpsAgent.app, null, "Admin giao lead vendor cho NVTD RecOps", nextIdem("adm_assign_vend_2"), "VENDOR_OFFBOARDING",
       ],
       CASTS.assignClaimV2,
     );
-    assert.equal(vendClaimOk.affected_count, 1);
+    assert.equal(admAssignVend.affected_count, 1);
 
-    const myGeneralAfterClaim = await rpcOn(
+    // Assigned Vendor cycles visible to CRM_AGENT with neutral channel & ZERO vendor identity / raw_context leaks
+    for (const [label, agentActor, cycleId, expectedPhone, expectedChannel] of [
+      ["mktAgent", actors.agent1, cVendorTrig.care_cycle_id, vPhoneTrig, "ZALO_OA"],
+      ["recOpsAgent", recOpsAgent, cVendorEnqId, vPhoneEnq, "OFFBOARDING"],
+    ]) {
+      const assignedList = await rpcOn(
+        db,
+        "crm_list_care_cycles_v3",
+        [
+          agentActor.auth, agentActor.app, "ASSIGNED", null, null, agentActor.app, null, null, null,
+          null, false, false, false, 1, 100, null, null, "GENERAL",
+        ],
+        CASTS.listCyclesV3,
+      );
+      const listItem = assignedList.items.find((it) => it.care_cycle_id === cycleId);
+      assert.ok(listItem, `${label}: assigned Vendor cycle must appear in ASSIGNED list`);
+      assert.equal(listItem.phone_masked, false);
+      assert.equal(listItem.primary_phone, expectedPhone);
+      assert.equal(listItem.latest_source_channel, expectedChannel);
+      assert.equal(listItem.offboarding_origin_kind, null, `${label}: list must redact offboarding_origin_kind`);
+      assert.equal(listItem.offboarding_partner_name, null, `${label}: list must redact offboarding_partner_name`);
+
+      const detail = await rpcOn(
+        db,
+        "crm_get_care_cycle_detail_v1",
+        [agentActor.auth, agentActor.app, cycleId],
+        CASTS.cycleDetail,
+      );
+      assert.equal(detail.cycle.phone_masked, false);
+      assert.equal(detail.phones[0].phone_normalized, expectedPhone);
+      assert.equal(detail.cycle.latest_source_channel, expectedChannel);
+      assert.equal(detail.cycle.offboarding_origin_kind, null, `${label}: detail must redact offboarding_origin_kind`);
+      assert.equal(detail.cycle.offboarding_partner_name, null, `${label}: detail must redact offboarding_partner_name`);
+      assert.ok(detail.lead_sources.some((ls) => ls.source_channel === "OFFBOARDING"));
+      for (const ls of detail.lead_sources) {
+        const ctx = ls.raw_context ?? {};
+        for (const forbiddenKey of FORBIDDEN_VENDOR_RAW_KEYS) {
+          assert.equal(
+            Object.prototype.hasOwnProperty.call(ctx, forbiddenKey),
+            false,
+            `${label}: lead_sources[].raw_context must strip ${forbiddenKey}`,
+          );
+        }
+      }
+      const detailSerialized = JSON.stringify(detail);
+      assert.equal(detailSerialized.includes("NCC Phase 4"), false, `${label}: detail must not leak NCC Phase 4`);
+      assert.equal(detailSerialized.includes("VD Mạnh Hải"), false, `${label}: detail must not leak VD Mạnh Hải`);
+
+      const today = await rpcOn(
+        db,
+        "crm_get_today_workspace_v1",
+        [agentActor.auth, agentActor.app],
+        CASTS.todayWorkspace,
+      );
+      const dueItem = today.due_cycles.find((d) => d.care_cycle_id === cycleId);
+      assert.ok(dueItem, `${label}: assigned Vendor cycle must appear in today due_cycles`);
+      assert.equal(dueItem.offboarding_origin_kind, null, `${label}: today due_cycles must redact offboarding_origin_kind`);
+      assert.equal(dueItem.offboarding_partner_name, null, `${label}: today due_cycles must redact offboarding_partner_name`);
+      assert.equal(JSON.stringify(dueItem).includes("NCC Phase 4"), false);
+      assert.equal(JSON.stringify(dueItem).includes("VD Mạnh Hải"), false);
+    }
+
+    // Manager & Admin still see full Vendor identity & raw_context on an assigned Vendor cycle
+    for (const [label, mgrActor] of [["manager", actors.manager], ["crmAdmin", actors.crmAdmin]]) {
+      const mgrAssignedDetail = await rpcOn(
+        db,
+        "crm_get_care_cycle_detail_v1",
+        [mgrActor.auth, mgrActor.app, cVendorEnqId],
+        CASTS.cycleDetail,
+      );
+      assert.equal(mgrAssignedDetail.cycle.offboarding_origin_kind, "VENDOR", `${label} retains VENDOR origin`);
+      assert.equal(mgrAssignedDetail.cycle.offboarding_partner_name, "NCC Phase 4", `${label} retains partner name`);
+      assert.equal(mgrAssignedDetail.lead_sources[0].raw_context.vendor_id, "p4_vnd");
+      assert.equal(mgrAssignedDetail.lead_sources[0].raw_context.vendor_name, "NCC Phase 4");
+      assert.equal(mgrAssignedDetail.lead_sources[0].raw_context.vendor_display_name, "VD Mạnh Hải");
+    }
+
+    // Verify HRP_DIRECT & HRP_CTV assigned to CRM_AGENT remain completely UNREDACTED across list/detail/today
+    const directList = await rpcOn(
+      db,
+      "crm_list_care_cycles_v3",
+      [
+        actors.hrpRecruiter.auth, actors.hrpRecruiter.app, "ASSIGNED", null, null, actors.hrpRecruiter.app, null, null, null,
+        null, false, false, false, 1, 100, null, null, "GENERAL",
+      ],
+      CASTS.listCyclesV3,
+    );
+    const directItem = directList.items.find((it) => it.care_cycle_id === cDirect.care_cycle_id);
+    assert.equal(directItem?.offboarding_origin_kind, "HRP_DIRECT");
+    const directDetail = await rpcOn(
+      db,
+      "crm_get_care_cycle_detail_v1",
+      [actors.hrpRecruiter.auth, actors.hrpRecruiter.app, cDirect.care_cycle_id],
+      CASTS.cycleDetail,
+    );
+    assert.equal(directDetail.cycle.offboarding_origin_kind, "HRP_DIRECT");
+    assert.equal(directDetail.lead_sources[0].raw_context.offboarding_origin_kind, "HRP_DIRECT");
+    assert.equal(directDetail.lead_sources[0].raw_context.provider_type, "hrp");
+    const directToday = await rpcOn(
+      db,
+      "crm_get_today_workspace_v1",
+      [actors.hrpRecruiter.auth, actors.hrpRecruiter.app],
+      CASTS.todayWorkspace,
+    );
+    assert.equal(
+      directToday.due_cycles.find((d) => d.care_cycle_id === cDirect.care_cycle_id)?.offboarding_origin_kind,
+      "HRP_DIRECT",
+    );
+
+    await rpcOn(
+      db,
+      "crm_assign_or_claim_cycles_v2",
+      [
+        actors.manager.auth, actors.manager.app, "REASSIGN",
+        [cCtv.care_cycle_id], actors.agent1.app, null, "Ensure HRP_CTV assigned to agent1", nextIdem("reassign_ctv_a1"), "GENERAL",
+      ],
+      CASTS.assignClaimV2,
+    );
+    const ctvListA1 = await rpcOn(
       db,
       "crm_list_care_cycles_v3",
       [
@@ -2628,27 +3132,36 @@ describe("CRM V1 Phase 4 — Real PG18 Priority Auto-Assign, Reclaim, Weighted D
       ],
       CASTS.listCyclesV3,
     );
-    const myVendItem = myGeneralAfterClaim.items.find((it) => it.care_cycle_id === cVendorTrig.care_cycle_id);
-    assert.ok(myVendItem, "claimed VENDOR lead must appear in agent's ASSIGNED GENERAL view");
-    assert.equal(myVendItem.phone_masked, false);
-    assert.equal(myVendItem.primary_phone, vPhoneTrig);
-
-    const vendDetailAfterClaim = await rpcOn(
+    const ctvItemA1 = ctvListA1.items.find((it) => it.care_cycle_id === cCtv.care_cycle_id);
+    assert.equal(ctvItemA1?.offboarding_origin_kind, "HRP_CTV");
+    assert.equal(ctvItemA1?.offboarding_partner_name, "CTV Đối Tác Bắc Ninh");
+    const ctvDetailA1 = await rpcOn(
       db,
       "crm_get_care_cycle_detail_v1",
-      [actors.agent1.auth, actors.agent1.app, cVendorTrig.care_cycle_id],
+      [actors.agent1.auth, actors.agent1.app, cCtv.care_cycle_id],
       CASTS.cycleDetail,
     );
-    assert.equal(vendDetailAfterClaim.cycle.phone_masked, false);
-    assert.equal(vendDetailAfterClaim.phones[0].phone_normalized, vPhoneTrig);
+    assert.equal(ctvDetailA1.cycle.offboarding_origin_kind, "HRP_CTV");
+    assert.equal(ctvDetailA1.cycle.offboarding_partner_name, "CTV Đối Tác Bắc Ninh");
+    assert.equal(ctvDetailA1.lead_sources[0].raw_context.offboarding_origin_kind, "HRP_CTV");
+    assert.equal(ctvDetailA1.lead_sources[0].raw_context.collaborator_name, "CTV Đối Tác Bắc Ninh");
+    const ctvTodayA1 = await rpcOn(
+      db,
+      "crm_get_today_workspace_v1",
+      [actors.agent1.auth, actors.agent1.app],
+      CASTS.todayWorkspace,
+    );
+    const dueCtvA1 = ctvTodayA1.due_cycles.find((d) => d.care_cycle_id === cCtv.care_cycle_id);
+    assert.equal(dueCtvA1?.offboarding_origin_kind, "HRP_CTV");
+    assert.equal(dueCtvA1?.offboarding_partner_name, "CTV Đối Tác Bắc Ninh");
 
-    // RELEASE_TO_QUEUE on VENDOR lead returns to QUEUED without auto_weighted_dispatch
+    // RELEASE_TO_QUEUE on assigned VENDOR lead returns to QUEUED without auto_weighted_dispatch and re-locks from agent
     const vendRelease = await rpcOn(
       db,
       "crm_assign_or_claim_cycles_v2",
       [
         actors.agent1.auth, actors.agent1.app, "RELEASE_TO_QUEUE",
-        [cVendorTrig.care_cycle_id], null, null, "Nhả về kho vendor", nextIdem("rel_vend"), "VENDOR_OFFBOARDING",
+        [cVendorTrig.care_cycle_id], null, null, "Nhả về kho vendor", nextIdem("rel_vend"), "GENERAL",
       ],
       CASTS.assignClaimV2,
     );
@@ -2660,18 +3173,22 @@ describe("CRM V1 Phase 4 — Real PG18 Priority Auto-Assign, Reclaim, Weighted D
     );
     assert.equal(cVendAfterRel.queue_state, "QUEUED");
     assert.equal(cVendAfterRel.assigned_app_user_id, null);
-
-    // Manager explicit ASSIGN succeeds on VENDOR lead
-    const mgrAssignVend = await rpcOn(
+    await expectRpcError(
       db,
-      "crm_assign_or_claim_cycles_v2",
-      [
-        actors.manager.auth, actors.manager.app, "ASSIGN",
-        [cVendorEnqId], actors.agent2.app, null, "QL giao lead vendor cho Agent 2", nextIdem("mgr_assign_vend"), "VENDOR_OFFBOARDING",
-      ],
-      CASTS.assignClaimV2,
+      "crm_get_care_cycle_detail_v1",
+      [actors.agent1.auth, actors.agent1.app, cVendorTrig.care_cycle_id],
+      CASTS.cycleDetail,
+      "PT403",
+      /CRM_FORBIDDEN/,
     );
-    assert.equal(mgrAssignVend.affected_count, 1);
+    await expectRpcError(
+      db,
+      "crm_get_conversation_thread_v1",
+      [actors.agent1.auth, actors.agent1.app, vendConv.conversation_id, null, null, 60],
+      CASTS.getThread,
+      "PT403",
+      /CRM_FORBIDDEN/,
+    );
 
     // (4) crm_list_offboarding_candidates_v2 filters cleanly by HRP_DIRECT / HRP_CTV / VENDOR / null
     const wCandDir = await createWorkerProfile({ displayName: "Đỗ Pool Direct", phone: "0981000301", cccd: "079200093001" });

@@ -38,9 +38,13 @@
  *        (`crm-queue-mode-vendor`), Vendor lead appears ONLY in `Kho NLĐ Vendor nghỉ`,
  *        `crm-auto-dispatch-weighted-btn` hidden on `Kho NLĐ Vendor nghỉ` & weighted dispatch in `Kho chờ`
  *        never touches Vendor leads, and `Nguồn Vendor` / `NLĐ nghỉ · CTV` badges render.
- *      - `/crm` & `/crm/leads`: `CRM_AGENT_A` sees `crm-today-vendor-pool-card`, sees Vendor leads ONLY
- *        when clicking `crm-chip-vendor-pool` with phone masked `09****`, claims from Vendor pool ->
- *        phone unmasks and `Nguồn Vendor` badge renders on the card & inside `CrmLeadDrawer`.
+ *      - `/crm` & `/crm/leads` (Hotfix #4 Manager-Only Vendor Pool): `CRM_AGENT_A` does NOT see
+ *        `crm-today-vendor-pool-card` or `crm-chip-vendor-pool`, `?pool_bucket=VENDOR_OFFBOARDING`
+ *        sanitizes cleanly to `GENERAL` with 0 Vendor leads/403s, direct Vendor pool API returns 403;
+ *        `CRM_MANAGER` sees `crm-today-vendor-pool-card`, `crm-chip-vendor-pool`, `Nguồn Vendor`, and
+ *        partner name; after Manager explicitly `ASSIGN`s a Vendor lead to `CRM_AGENT_A`, Agent sees
+ *        unmasked phone + neutral `NLĐ cũ OFF` with ZERO `Nguồn Vendor` or partner name on Table,
+ *        Kanban, and `CrmLeadDrawer` (while `NLĐ nghỉ · CTV` remains unredacted).
  *   6. Responsive & Dual-Skin Matrix (`hr-partner` & `hrpartner-glass` × `1440x900` & `390x844`):
  *      - Full-window screenshots & layout checks across `/crm/management?tab=weights`,
  *        `/crm/management?tab=settings`, `/crm/management?tab=queue` (General & `Kho NLĐ Vendor nghỉ`),
@@ -2516,38 +2520,45 @@ try {
     { hygieneResults },
   );
 
-  // 4e. Agent A Vendor Pool on `/crm` & `/crm/leads` -> Claim from Vendor Pool -> Unmask Phone + Badge on Card & CrmLeadDrawer
+  // 4e. Hotfix #4 Manager-Only Vendor Pool on `/crm` & `/crm/leads`:
+  // Agent A cannot see/access Vendor pool & sees assigned Vendor lead redacted as neutral `NLĐ cũ OFF`;
+  // Manager retains full `Kho NLĐ Vendor nghỉ` visibility & explicit `ASSIGN` control.
   await tabAgent.goto(`${BI_ORIGIN}/crm`);
   await tabAgent.waitForFn(
-    `Boolean(document.querySelector('[data-testid="crm-today-vendor-pool-card"]'))`,
-    "Agent A /crm Today renders crm-today-vendor-pool-card",
+    `(document.body?.innerText || "").includes(${JSON.stringify(LIVE_CTV_NAME)})`,
+    "Agent A /crm Today loaded with live HRP_CTV due row",
   );
   await checkDomCopyHygiene(tabAgent, "/crm (Today)");
   const agentTodayAudit = await tabAgent.evalJs(`(() => {
-    const card = document.querySelector('[data-testid="crm-today-vendor-pool-card"]');
     const bodyText = document.body?.innerText || "";
     return {
-      cardText: card?.innerText || "",
-      linkHref: card?.querySelector("a")?.getAttribute("href") || null,
+      hasVendorPoolCard: Boolean(document.querySelector('[data-testid="crm-today-vendor-pool-card"]')),
+      hasVendorPoolCopy: bodyText.includes("Kho NLĐ Vendor nghỉ"),
+      vendorAbsentToday:
+        !bodyText.includes(${JSON.stringify(LIVE_VENDOR_CLAIM_NAME)}) &&
+        !bodyText.includes(${JSON.stringify(LIVE_VENDOR_KEEP_NAME)}) &&
+        !bodyText.includes(${JSON.stringify(VENDOR_PARTNER_NAME)}),
       hasLiveCtvDueRow: bodyText.includes(${JSON.stringify(LIVE_CTV_NAME)}) && bodyText.includes("NLĐ nghỉ · CTV"),
     };
   })()`);
 
-  // Navigate to `/crm/leads` default view (GENERAL): Vendor leads MUST NOT appear
+  // Navigate to `/crm/leads` default view (GENERAL): Vendor chip hidden & Vendor leads MUST NOT appear
   await tabAgent.goto(`${BI_ORIGIN}/crm/leads`);
   await tabAgent.waitForFn(
-    `Boolean(document.querySelector('[data-testid="crm-chip-vendor-pool"]')) && Boolean(document.querySelector('[data-testid="crm-chip-general-pool"]')) && Boolean(document.querySelector("table"))`,
-    "Agent A /crm/leads loaded with general & vendor pool chips",
+    `Boolean(document.querySelector('[data-testid="crm-chip-general-pool"]')) && Boolean(document.querySelector("table"))`,
+    "Agent A /crm/leads loaded with general pool chip",
   );
   const leadsDefaultAudit = await tabAgent.evalJs(`(() => {
     const bodyText = document.body?.innerText || "";
     return {
-      vendorAbsentDefault: !bodyText.includes(${JSON.stringify(LIVE_VENDOR_CLAIM_NAME)}) && !bodyText.includes(${JSON.stringify(LIVE_VENDOR_KEEP_NAME)}),
+      vendorChipAbsent: document.querySelector('[data-testid="crm-chip-vendor-pool"]') === null,
+      vendorAbsentDefault:
+        !bodyText.includes(${JSON.stringify(LIVE_VENDOR_CLAIM_NAME)}) &&
+        !bodyText.includes(${JSON.stringify(LIVE_VENDOR_KEEP_NAME)}),
     };
   })()`);
 
   // Click Kho chờ (crm-chip-general-pool) -> Vendor leads STILL MUST NOT appear
-  const countBeforeGeneralClick = tabAgent.capturedJsonResponses.length;
   await tabAgent.clickElement(`document.querySelector('[data-testid="crm-chip-general-pool"]')`);
   await tabAgent.waitForFn(
     `document.querySelector('[data-testid="crm-chip-general-pool"]')?.getAttribute("data-active") === "true"`,
@@ -2557,65 +2568,125 @@ try {
   const leadsGeneralAudit = await tabAgent.evalJs(`(() => {
     const bodyText = document.body?.innerText || "";
     return {
-      vendorAbsentGeneral: !bodyText.includes(${JSON.stringify(LIVE_VENDOR_CLAIM_NAME)}) && !bodyText.includes(${JSON.stringify(LIVE_VENDOR_KEEP_NAME)}),
+      vendorAbsentGeneral:
+        !bodyText.includes(${JSON.stringify(LIVE_VENDOR_CLAIM_NAME)}) &&
+        !bodyText.includes(${JSON.stringify(LIVE_VENDOR_KEEP_NAME)}),
     };
   })()`);
 
-  // Click Kho NLĐ Vendor nghỉ (crm-chip-vendor-pool) -> Vendor leads appear with phone masked 09****
-  await tabAgent.clickElement(`document.querySelector('[data-testid="crm-chip-vendor-pool"]')`);
+  // Direct URL `/crm/leads?queue_state=QUEUED&pool_bucket=VENDOR_OFFBOARDING` as Agent A sanitizes to GENERAL (0 403s, 0 Vendor rows)
+  const agentApiFailuresBeforeSanitize = tabAgent.apiFailures.length;
+  await tabAgent.goto(`${BI_ORIGIN}/crm/leads?queue_state=QUEUED&pool_bucket=VENDOR_OFFBOARDING`);
   await tabAgent.waitForFn(
-    `document.querySelector('[data-testid="crm-chip-vendor-pool"]')?.getAttribute("data-active") === "true" && (document.body?.innerText || "").includes(${JSON.stringify(LIVE_VENDOR_CLAIM_NAME)})`,
-    "Kho NLĐ Vendor nghỉ chip active and Vendor leads rendered",
+    `Boolean(document.querySelector('[data-testid="crm-chip-general-pool"]')) && !window.location.search.includes("VENDOR_OFFBOARDING")`,
+    "Agent A direct VENDOR_OFFBOARDING URL sanitized to GENERAL",
   );
-  await checkDomCopyHygiene(tabAgent, "/crm/leads (Kho NLĐ Vendor nghỉ)");
-  const vendorPoolAudit = await tabAgent.evalJs(`(() => {
+  await new Promise((r) => setTimeout(r, 350));
+  const agentSanitizeAudit = await tabAgent.evalJs(`(() => {
+    const bodyText = document.body?.innerText || "";
+    return {
+      searchUrl: window.location.search,
+      vendorChipAbsent: document.querySelector('[data-testid="crm-chip-vendor-pool"]') === null,
+      vendorAbsentAfterSanitize:
+        !bodyText.includes(${JSON.stringify(LIVE_VENDOR_CLAIM_NAME)}) &&
+        !bodyText.includes(${JSON.stringify(LIVE_VENDOR_KEEP_NAME)}),
+    };
+  })()`);
+  const agentSanitizeApiFailures = tabAgent.apiFailures.length - agentApiFailuresBeforeSanitize;
+
+  // Direct API probe as Agent A MUST fail closed with 403 CRM_FORBIDDEN on Vendor pool & QUEUED Vendor detail
+  const agentCookieHeader = `sb-127-auth-token=${buildAuthCookieValue("agentA")}`;
+  const [agentVendorListRes, agentVendorDetailRes] = await Promise.all([
+    fetch(`${BI_ORIGIN}/api/crm/leads?queue_state=QUEUED&pool_bucket=VENDOR_OFFBOARDING`, {
+      headers: { Cookie: agentCookieHeader },
+    }),
+    fetch(`${BI_ORIGIN}/api/crm/leads/${liveVendorClaimSeedRow.care_cycle_id}`, {
+      headers: { Cookie: agentCookieHeader },
+    }),
+  ]);
+
+  // Manager retains full Vendor pool visibility on `/crm` & `/crm/leads?queue_state=QUEUED&pool_bucket=VENDOR_OFFBOARDING`
+  await tabMgr.goto(`${BI_ORIGIN}/crm`);
+  await tabMgr.waitForFn(
+    `Boolean(document.querySelector('[data-testid="crm-today-vendor-pool-card"]'))`,
+    "Manager /crm Today renders crm-today-vendor-pool-card",
+  );
+  const mgrTodayVendorAudit = await tabMgr.evalJs(`(() => {
+    const card = document.querySelector('[data-testid="crm-today-vendor-pool-card"]');
+    return {
+      cardText: card?.innerText || "",
+      linkHref: card?.querySelector("a")?.getAttribute("href") || null,
+    };
+  })()`);
+
+  await tabMgr.goto(`${BI_ORIGIN}/crm/leads?queue_state=QUEUED&pool_bucket=VENDOR_OFFBOARDING`);
+  await tabMgr.waitForFn(
+    `document.querySelector('[data-testid="crm-chip-vendor-pool"]')?.getAttribute("data-active") === "true" && (document.body?.innerText || "").includes(${JSON.stringify(LIVE_VENDOR_CLAIM_NAME)})`,
+    "Manager /crm/leads Kho NLĐ Vendor nghỉ active with Vendor leads",
+  );
+  await checkDomCopyHygiene(tabMgr, "/crm/leads (Kho NLĐ Vendor nghỉ)");
+  const mgrVendorPoolAudit = await tabMgr.evalJs(`(() => {
     const tr = Array.from(document.querySelectorAll("tbody tr")).find((r) => r.innerText.includes(${JSON.stringify(LIVE_VENDOR_CLAIM_NAME)}));
     const text = tr?.innerText || "";
     return {
       rowFound: Boolean(tr),
-      phoneMasked09: /09\\*{4}0001/.test(text),
-      unmaskedPhoneAbsent: !text.includes(${JSON.stringify(LIVE_VENDOR_CLAIM_PHONE)}),
       hasVendorBadge: text.includes("Nguồn Vendor") && text.includes(${JSON.stringify(VENDOR_PARTNER_NAME)}),
-      hasClaimBtn: Boolean(tr && Array.from(tr.querySelectorAll("button")).find((b) => b.innerText.includes("Nhận chăm sóc"))),
-      responsesDelta: ${tabAgent.capturedJsonResponses.length} >= ${countBeforeGeneralClick},
     };
   })()`);
 
-  // Claim LIVE_VENDOR_CLAIM_NAME from Vendor Pool
-  await tabAgent.clickElement(`(() => {
-    const tr = Array.from(document.querySelectorAll("tbody tr")).find((r) => r.innerText.includes(${JSON.stringify(LIVE_VENDOR_CLAIM_NAME)}));
-    return tr ? Array.from(tr.querySelectorAll("button")).find((b) => b.innerText.includes("Nhận chăm sóc")) : null;
-  })()`);
-  await tabAgent.waitForText("Đã nhận chăm sóc · Đã mở số điện thoại");
+  // Manager explicitly ASSIGNs LIVE_VENDOR_CLAIM_NAME to Agent A (leaving LIVE_VENDOR_KEEP_NAME queued for Flow 5)
+  const mgrAssignVendorRes = await rpcDirect(
+    "crm_assign_or_claim_cycles_v2",
+    [
+      manager.auth,
+      manager.app,
+      "ASSIGN",
+      [liveVendorClaimSeedRow.care_cycle_id],
+      agentA.app,
+      null,
+      "QL giao lead vendor cho Agent A (E2E HF4)",
+      nextIdem("e2e_hf4_mgr_assign"),
+      "VENDOR_OFFBOARDING",
+    ],
+    ["uuid", "uuid", "text", "uuid[]", "uuid", "integer", "text", "text", "text"],
+  );
+  assert.equal(mgrAssignVendorRes?.affected_count, 1, "Manager ASSIGN of Vendor lead to Agent A must succeed");
 
-  // Switch to "Của tôi" -> verify phone unmasks & Nguồn Vendor badge renders on table row, Kanban card, and CrmLeadDrawer
+  // Agent A views assigned Vendor lead in "Của tôi": unmasked phone + neutral `NLĐ cũ OFF` badge, ZERO `Nguồn Vendor` or partner name
+  await tabAgent.goto(`${BI_ORIGIN}/crm/leads`);
+  await tabAgent.waitForFn(
+    `Boolean(Array.from(document.querySelectorAll("button")).find((b) => b.innerText.trim() === "Của tôi"))`,
+    "Agent A /crm/leads reloaded after Manager ASSIGN",
+  );
   await tabAgent.clickElement(`Array.from(document.querySelectorAll("button")).find((b) => b.innerText.trim() === "Của tôi")`);
   await tabAgent.waitForFn(
     `(document.body?.innerText || "").includes(${JSON.stringify(LIVE_VENDOR_CLAIM_NAME)}) && (document.body?.innerText || "").includes(${JSON.stringify(LIVE_VENDOR_CLAIM_PHONE)})`,
-    "Claimed Vendor lead appears in Của tôi with unmasked phone",
+    "Assigned Vendor lead appears in Agent A Của tôi with unmasked phone",
   );
-  const afterClaimTableAudit = await tabAgent.evalJs(`(() => {
+  const afterAssignTableAudit = await tabAgent.evalJs(`(() => {
     const tr = Array.from(document.querySelectorAll("tbody tr")).find((r) => r.innerText.includes(${JSON.stringify(LIVE_VENDOR_CLAIM_NAME)}));
     const text = tr?.innerText || "";
     return {
       hasUnmaskedPhone: text.includes(${JSON.stringify(LIVE_VENDOR_CLAIM_PHONE)}),
-      hasVendorBadge: text.includes("Nguồn Vendor") && text.includes(${JSON.stringify(VENDOR_PARTNER_NAME)}),
+      hasNeutralOffBadge: text.includes("NLĐ cũ OFF"),
+      vendorRedacted: !text.includes("Nguồn Vendor") && !text.includes(${JSON.stringify(VENDOR_PARTNER_NAME)}),
     };
   })()`);
 
-  // Switch briefly to Kanban to assert card badge + unmasked phone, then back to Table
+  // Switch briefly to Kanban to assert redacted card + neutral `NLĐ cũ OFF` badge, then back to Table
   await tabAgent.clickElement(`Array.from(document.querySelectorAll("button")).find((b) => b.innerText.includes("Kanban"))`);
   await tabAgent.waitForFn(
     `Array.from(document.querySelectorAll("article")).some((a) => a.innerText.includes(${JSON.stringify(LIVE_VENDOR_CLAIM_NAME)}))`,
-    "Kanban card rendered for claimed Vendor lead",
+    "Kanban card rendered for assigned Vendor lead",
   );
-  const afterClaimKanbanAudit = await tabAgent.evalJs(`(() => {
+  const afterAssignKanbanAudit = await tabAgent.evalJs(`(() => {
     const card = Array.from(document.querySelectorAll("article")).find((a) => a.innerText.includes(${JSON.stringify(LIVE_VENDOR_CLAIM_NAME)}));
     const text = card?.innerText || "";
     return {
       cardFound: Boolean(card),
       hasUnmaskedPhone: text.includes(${JSON.stringify(LIVE_VENDOR_CLAIM_PHONE)}),
-      hasVendorBadge: text.includes("Nguồn Vendor") && text.includes(${JSON.stringify(VENDOR_PARTNER_NAME)}),
+      hasNeutralOffBadge: text.includes("NLĐ cũ OFF"),
+      vendorRedacted: !text.includes("Nguồn Vendor") && !text.includes(${JSON.stringify(VENDOR_PARTNER_NAME)}),
     };
   })()`);
   await tabAgent.clickElement(`Array.from(document.querySelectorAll("button")).find((b) => b.innerText.trim() === "Bảng")`);
@@ -2624,54 +2695,69 @@ try {
     "Switched back to Table view",
   );
 
-  // Open CrmLeadDrawer for LIVE_VENDOR_CLAIM_NAME & verify Nguồn Vendor badge + unmasked phone
+  // Open CrmLeadDrawer for LIVE_VENDOR_CLAIM_NAME & verify neutral `NLĐ cũ OFF` + unmasked phone + 0 Vendor leakage
   await tabAgent.clickElement(`(() => {
     const btns = Array.from(document.querySelectorAll("tbody tr button"));
     return btns.find((b) => b.innerText.includes(${JSON.stringify(LIVE_VENDOR_CLAIM_NAME)})) || null;
   })()`);
   await tabAgent.waitForFn(
     `Boolean(document.querySelector('[role="dialog"]')) && (document.querySelector('[role="dialog"]')?.innerText || "").includes(${JSON.stringify(LIVE_VENDOR_CLAIM_PHONE)})`,
-    "CrmLeadDrawer opened for claimed Vendor lead",
+    "CrmLeadDrawer opened for assigned Vendor lead",
   );
-  const afterClaimDrawerAudit = await tabAgent.evalJs(`(() => {
+  const afterAssignDrawerAudit = await tabAgent.evalJs(`(() => {
     const dlg = document.querySelector('[role="dialog"]');
     const text = dlg?.innerText || "";
     return {
       hasName: text.includes(${JSON.stringify(LIVE_VENDOR_CLAIM_NAME)}),
       hasUnmaskedPhone: text.includes(${JSON.stringify(LIVE_VENDOR_CLAIM_PHONE)}),
-      hasVendorBadge: text.includes("Nguồn Vendor") && text.includes(${JSON.stringify(VENDOR_PARTNER_NAME)}),
+      hasNeutralOffBadge: text.includes("NLĐ cũ OFF"),
+      vendorRedacted: !text.includes("Nguồn Vendor") && !text.includes(${JSON.stringify(VENDOR_PARTNER_NAME)}),
     };
   })()`);
 
   record(
-    "Flow 4e. CRM_AGENT_A sees crm-today-vendor-pool-card on /crm, sees Vendor lead ONLY in Kho NLĐ Vendor nghỉ (phone masked 09****), claims it -> unmasks & Nguồn Vendor badge renders on card + CrmLeadDrawer",
-    agentTodayAudit.cardText.includes("Kho NLĐ Vendor nghỉ") &&
-      agentTodayAudit.cardText.includes("2") &&
-      agentTodayAudit.linkHref === "/crm/leads?queue_state=QUEUED&pool_bucket=VENDOR_OFFBOARDING" &&
+    "Flow 4e. Hotfix #4 Manager-Only Vendor Pool — Agent A hidden/blocked from Vendor pool & sees assigned Vendor lead redacted as NLĐ cũ OFF; Manager retains full Vendor pool + ASSIGN",
+    !agentTodayAudit.hasVendorPoolCard &&
+      !agentTodayAudit.hasVendorPoolCopy &&
+      agentTodayAudit.vendorAbsentToday &&
       agentTodayAudit.hasLiveCtvDueRow &&
+      leadsDefaultAudit.vendorChipAbsent &&
       leadsDefaultAudit.vendorAbsentDefault &&
       leadsGeneralAudit.vendorAbsentGeneral &&
-      vendorPoolAudit.rowFound &&
-      vendorPoolAudit.phoneMasked09 &&
-      vendorPoolAudit.unmaskedPhoneAbsent &&
-      vendorPoolAudit.hasVendorBadge &&
-      vendorPoolAudit.hasClaimBtn &&
-      afterClaimTableAudit.hasUnmaskedPhone &&
-      afterClaimTableAudit.hasVendorBadge &&
-      afterClaimKanbanAudit.cardFound &&
-      afterClaimKanbanAudit.hasUnmaskedPhone &&
-      afterClaimKanbanAudit.hasVendorBadge &&
-      afterClaimDrawerAudit.hasName &&
-      afterClaimDrawerAudit.hasUnmaskedPhone &&
-      afterClaimDrawerAudit.hasVendorBadge,
+      agentSanitizeAudit.vendorChipAbsent &&
+      agentSanitizeAudit.vendorAbsentAfterSanitize &&
+      agentSanitizeApiFailures === 0 &&
+      agentVendorListRes.status === 403 &&
+      agentVendorDetailRes.status === 403 &&
+      mgrTodayVendorAudit.cardText.includes("Kho NLĐ Vendor nghỉ") &&
+      mgrTodayVendorAudit.cardText.includes("2") &&
+      mgrTodayVendorAudit.linkHref === "/crm/leads?queue_state=QUEUED&pool_bucket=VENDOR_OFFBOARDING" &&
+      mgrVendorPoolAudit.rowFound &&
+      mgrVendorPoolAudit.hasVendorBadge &&
+      afterAssignTableAudit.hasUnmaskedPhone &&
+      afterAssignTableAudit.hasNeutralOffBadge &&
+      afterAssignTableAudit.vendorRedacted &&
+      afterAssignKanbanAudit.cardFound &&
+      afterAssignKanbanAudit.hasUnmaskedPhone &&
+      afterAssignKanbanAudit.hasNeutralOffBadge &&
+      afterAssignKanbanAudit.vendorRedacted &&
+      afterAssignDrawerAudit.hasName &&
+      afterAssignDrawerAudit.hasUnmaskedPhone &&
+      afterAssignDrawerAudit.hasNeutralOffBadge &&
+      afterAssignDrawerAudit.vendorRedacted,
     {
       agentTodayAudit,
       leadsDefaultAudit,
       leadsGeneralAudit,
-      vendorPoolAudit,
-      afterClaimTableAudit,
-      afterClaimKanbanAudit,
-      afterClaimDrawerAudit,
+      agentSanitizeAudit,
+      agentSanitizeApiFailures,
+      agentVendorListStatus: agentVendorListRes.status,
+      agentVendorDetailStatus: agentVendorDetailRes.status,
+      mgrTodayVendorAudit,
+      mgrVendorPoolAudit,
+      afterAssignTableAudit,
+      afterAssignKanbanAudit,
+      afterAssignDrawerAudit,
     },
   );
 

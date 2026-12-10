@@ -848,6 +848,17 @@ export const CRM_V1_HOTFIX3_REPLACED_RPC_SIGNATURES = Object.freeze([
   "public.crm_list_offboarding_candidates_v3(uuid, uuid, integer, integer, text[], text, uuid, text, integer, integer, text, boolean)",
   "public.crm_enqueue_offboarding_candidates_v1(uuid, uuid, uuid[], boolean, text, uuid, uuid, text)",
 ]);
+export const CRM_V1_HOTFIX4_MIGRATION_NAME =
+  "20261210234500_crm_v1_hotfix4_vendor_pool_manager_only.sql";
+export const CRM_V1_HOTFIX4_REPLACED_RPC_SIGNATURES = Object.freeze([
+  "public.crm_list_care_cycles_v3(uuid, uuid, text, text, text, uuid, text, uuid, uuid, text, boolean, boolean, boolean, integer, integer, uuid[], text, text)",
+  "public.crm_get_care_cycle_detail_v1(uuid, uuid, uuid)",
+  "public.crm_get_today_workspace_v1(uuid, uuid)",
+  "public.crm_assign_or_claim_cycles_v2(uuid, uuid, text, uuid[], uuid, integer, text, text, text)",
+  "public.crm_list_conversations_v1(uuid, uuid, text, text, uuid, boolean, text, integer, integer)",
+  "public.crm_get_conversation_thread_v1(uuid, uuid, uuid, uuid, uuid, integer)",
+  "public.crm_assign_or_claim_conversation_v1(uuid, uuid, text, uuid, uuid, text, text)",
+]);
 export const HR_BULLETINS_RPC_SIGNATURES = Object.freeze([
   "public.hr_bulletin_list_mobile_feed(uuid, uuid, text, integer, boolean, timestamp with time zone, uuid, integer)",
   "public.hr_bulletin_get_detail(uuid, uuid, uuid, boolean)",

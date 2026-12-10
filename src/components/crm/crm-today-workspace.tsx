@@ -173,7 +173,8 @@ export function CrmTodayWorkspace({
 
   const canSelfClaim = crmAccess?.can_self_claim_queue ?? false;
   const canManage = Boolean(crmAccess?.can_manage_crm || access.canManageCrm);
-  const canViewVendorPool = canSelfClaim || canManage;
+  const vendorQueuedCount = today?.counts.vendor_queued_available ?? 0;
+  const showVendorPoolCard = canManage && vendorQueuedCount > 0;
 
   return (
     <PageShell>
@@ -335,10 +336,10 @@ export function CrmTodayWorkspace({
                 )}
               </div>
 
-              {canViewVendorPool ? (
+              {showVendorPoolCard ? (
                 <div
                   data-testid="crm-today-vendor-pool-card"
-                  data-tone={(today.counts.vendor_queued_available ?? 0) > 0 ? "warning" : undefined}
+                  data-tone="warning"
                   className={styles.kpiCard}
                 >
                   <div className="flex flex-col gap-2 text-left">
@@ -346,9 +347,7 @@ export function CrmTodayWorkspace({
                       <span className={styles.kpiLabel}>Kho NLĐ Vendor nghỉ</span>
                       <Inbox className="h-4 w-4 text-amber-600 dark:text-amber-300 shrink-0" />
                     </div>
-                    <span className={styles.kpiValue}>
-                      {today.counts.vendor_queued_available ?? 0}
-                    </span>
+                    <span className={styles.kpiValue}>{vendorQueuedCount}</span>
                   </div>
                   <Link
                     href="/crm/leads?queue_state=QUEUED&pool_bucket=VENDOR_OFFBOARDING"

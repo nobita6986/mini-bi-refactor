@@ -862,6 +862,30 @@ test("Vendor/CTV offboarding origin_kind and pool_bucket pass through API & repo
     dependencies,
   );
   assert.equal(offBadOrigin.status, 400);
+
+  // Hotfix #4: DB PT403 CRM_FORBIDDEN on VENDOR_OFFBOARDING list/claim maps cleanly to HTTP 403
+  const { dependencies: forbiddenDeps } = makeDeps(async () => ({
+    data: null,
+    error: { code: "PT403", message: "CRM_FORBIDDEN" },
+  }));
+  const forbiddenVendorList = await handleGetCrmLeads(
+    makeRequest("/api/crm/leads?pool_bucket=VENDOR_OFFBOARDING"),
+    "true",
+    forbiddenDeps,
+  );
+  assert.equal(forbiddenVendorList.status, 403);
+  assert.equal((await forbiddenVendorList.json()).code, "CRM_FORBIDDEN");
+
+  const forbiddenVendorClaim = await handlePostCrmAssign(
+    makeRequest("/api/crm/leads/assign", {
+      method: "POST",
+      body: { action: "CLAIM", claim_count: 1, pool_bucket: "VENDOR_OFFBOARDING" },
+    }),
+    "true",
+    forbiddenDeps,
+  );
+  assert.equal(forbiddenVendorClaim.status, 403);
+  assert.equal((await forbiddenVendorClaim.json()).code, "CRM_FORBIDDEN");
 });
 
 test("Hotfix #3: Offboarding API rejects CRM_AGENT and CRM_BOD_VIEWER with 403 CRM_FORBIDDEN and allows CRM_MANAGER", async () => {

@@ -111,20 +111,29 @@ const EMPTY_FILTER: LeadsFilterState = {
   tag_ids: [],
 };
 
-function parsePoolBucketParam(raw: string | null | undefined): CrmPoolBucket {
+export function parseLeadsPoolBucketParam(
+  raw: string | null | undefined,
+  canManageCrm: boolean,
+): CrmPoolBucket {
   const upper = raw?.toUpperCase();
-  if (upper === "VENDOR_OFFBOARDING" || upper === "ALL") return upper;
+  if (upper === "VENDOR_OFFBOARDING") {
+    return canManageCrm ? "VENDOR_OFFBOARDING" : "GENERAL";
+  }
+  if (upper === "ALL") return "ALL";
   return "GENERAL";
 }
 
-function readInitialFilters(params: URLSearchParams): LeadsFilterState {
+export function readInitialLeadsFilters(
+  params: URLSearchParams,
+  canManageCrm: boolean,
+): LeadsFilterState {
   const qs = params.get("queue_state")?.toUpperCase();
   const st = params.get("stage")?.toUpperCase();
   const sc = params.get("source_channel")?.toUpperCase();
   const sf = params.get("schedule_filter")?.toUpperCase();
   return {
     queue_state: qs === "QUEUED" || qs === "ASSIGNED" || qs === "CLOSED" ? qs : "",
-    pool_bucket: parsePoolBucketParam(params.get("pool_bucket")),
+    pool_bucket: parseLeadsPoolBucketParam(params.get("pool_bucket"), canManageCrm),
     stage: (CRM_STAGES as readonly string[]).includes(st ?? "") ? (st as CrmStage) : "",
     source_channel: (CRM_SOURCE_CHANNELS as readonly string[]).includes(sc ?? "")
       ? (sc as CrmSourceChannel)
@@ -154,26 +163,73 @@ function readInitialFilters(params: URLSearchParams): LeadsFilterState {
   };
 }
 
-export function CrmLeadsWorkspace({ access }: { access: CrmServerAccess }) {
+export function buildLeadsListQueryString(
+  filters: LeadsFilterState,
+  options: { canManageCrm: boolean; page: number; viewMode: ViewMode },
+): string {
+  const params = new URLSearchParams();
+  const effectivePoolBucket: CrmPoolBucket =
+    !options.canManageCrm && filters.pool_bucket === "VENDOR_OFFBOARDING"
+      ? "GENERAL"
+      : filters.pool_bucket;
+  if (filters.queue_state) params.set("queue_state", filters.queue_state);
+  params.set("pool_bucket", effectivePoolBucket);
+  if (filters.stage) params.set("stage", filters.stage);
+  if (filters.source_channel) params.set("source_channel", filters.source_channel);
+  if (filters.assigned_app_user_id) {
+    params.set("assigned_app_user_id", filters.assigned_app_user_id);
+  }
+  if (filters.target_project_id) {
+    params.set("target_project_id", filters.target_project_id);
+  }
+  if (filters.campaign_id) params.set("campaign_id", filters.campaign_id);
+  if (filters.search.trim()) params.set("search", filters.search.trim());
+  if (filters.only_overdue) params.set("only_overdue", "true");
+  if (filters.only_new_inbound) params.set("only_new_inbound", "true");
+  if (filters.only_reapplied_dnc) params.set("only_reapplied_dnc", "true");
+  if (filters.schedule_filter) params.set("schedule_filter", filters.schedule_filter);
+  if (filters.tag_ids.length > 0) params.set("tag_ids", filters.tag_ids.join(","));
+
+  const pageSize = options.viewMode === "kanban" ? 100 : 20;
+  params.set("page", String(options.viewMode === "kanban" ? 1 : options.page));
+  params.set("page_size", String(pageSize));
+  return params.toString();
+}
+
+export function CrmLeadsWorkspace({
+  access,
+  initialItems,
+  initialPoolCounts,
+}: {
+  access: CrmServerAccess;
+  initialItems?: CrmCareCycleItem[];
+  initialPoolCounts?: {
+    general_queued: number;
+    vendor_offboarding_queued: number;
+  } | null;
+}) {
   const searchParams = useSearchParams();
   const notify = useNotify();
 
   const [viewMode, setViewMode] = useState<ViewMode>("table");
   const [filters, setFilters] = useState<LeadsFilterState>(() =>
-    readInitialFilters(new URLSearchParams(searchParams.toString())),
+    readInitialLeadsFilters(
+      new URLSearchParams(searchParams.toString()),
+      access.canManageCrm,
+    ),
   );
   const [searchInput, setSearchInput] = useState(filters.search);
   const [page, setPage] = useState(1);
   const [showAdvancedFilters, setShowAdvancedFilters] = useState(false);
 
-  const [items, setItems] = useState<CrmCareCycleItem[]>([]);
+  const [items, setItems] = useState<CrmCareCycleItem[]>(initialItems ?? []);
   const [pagination, setPagination] = useState<CrmPagination>({
     page: 1,
     page_size: 20,
-    total_count: 0,
+    total_count: initialItems?.length ?? 0,
     total_pages: 1,
   });
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(initialItems === undefined);
   const [error, setError] = useState<string | null>(null);
 
   const [crmAccess, setCrmAccess] = useState<CrmAccess | null>(null);
@@ -183,7 +239,7 @@ export function CrmLeadsWorkspace({ access }: { access: CrmServerAccess }) {
   const [poolCounts, setPoolCounts] = useState<{
     general_queued: number;
     vendor_offboarding_queued: number;
-  } | null>(null);
+  } | null>(initialPoolCounts ?? null);
 
   // Selection & bulk actions (UX-2 / UX-8)
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -252,31 +308,17 @@ export function CrmLeadsWorkspace({ access }: { access: CrmServerAccess }) {
     };
   }, [loadMetadata]);
 
-  const buildLeadsQueryString = useCallback(() => {
-    const params = new URLSearchParams();
-    if (filters.queue_state) params.set("queue_state", filters.queue_state);
-    params.set("pool_bucket", filters.pool_bucket);
-    if (filters.stage) params.set("stage", filters.stage);
-    if (filters.source_channel) params.set("source_channel", filters.source_channel);
-    if (filters.assigned_app_user_id) {
-      params.set("assigned_app_user_id", filters.assigned_app_user_id);
-    }
-    if (filters.target_project_id) {
-      params.set("target_project_id", filters.target_project_id);
-    }
-    if (filters.campaign_id) params.set("campaign_id", filters.campaign_id);
-    if (filters.search.trim()) params.set("search", filters.search.trim());
-    if (filters.only_overdue) params.set("only_overdue", "true");
-    if (filters.only_new_inbound) params.set("only_new_inbound", "true");
-    if (filters.only_reapplied_dnc) params.set("only_reapplied_dnc", "true");
-    if (filters.schedule_filter) params.set("schedule_filter", filters.schedule_filter);
-    if (filters.tag_ids.length > 0) params.set("tag_ids", filters.tag_ids.join(","));
+  const canManageCrm = Boolean(crmAccess?.can_manage_crm || access.canManageCrm);
 
-    const pageSize = viewMode === "kanban" ? 100 : 20;
-    params.set("page", String(viewMode === "kanban" ? 1 : page));
-    params.set("page_size", String(pageSize));
-    return params.toString();
-  }, [filters, page, viewMode]);
+  const buildLeadsQueryString = useCallback(
+    () =>
+      buildLeadsListQueryString(filters, {
+        canManageCrm,
+        page,
+        viewMode,
+      }),
+    [canManageCrm, filters, page, viewMode],
+  );
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -285,10 +327,14 @@ export function CrmLeadsWorkspace({ access }: { access: CrmServerAccess }) {
       if (value) params.set(key, value);
       else params.delete(key);
     };
+    const effectivePoolBucket: CrmPoolBucket =
+      !canManageCrm && filters.pool_bucket === "VENDOR_OFFBOARDING"
+        ? "GENERAL"
+        : filters.pool_bucket;
     syncParam("queue_state", filters.queue_state || null);
     syncParam(
       "pool_bucket",
-      filters.pool_bucket !== "GENERAL" ? filters.pool_bucket : null,
+      effectivePoolBucket !== "GENERAL" ? effectivePoolBucket : null,
     );
     syncParam("stage", filters.stage || null);
     syncParam("source_channel", filters.source_channel || null);
@@ -309,7 +355,7 @@ export function CrmLeadsWorkspace({ access }: { access: CrmServerAccess }) {
     if (nextUrl !== `${window.location.pathname}${window.location.search}`) {
       window.history.replaceState(window.history.state ?? null, "", nextUrl);
     }
-  }, [filters]);
+  }, [canManageCrm, filters]);
 
   const loadLeads = useCallback(async () => {
     setLoading(true);
@@ -355,8 +401,6 @@ export function CrmLeadsWorkspace({ access }: { access: CrmServerAccess }) {
   }, [loadLeads, loadMetadata]);
 
   const orderedIds = useMemo(() => items.map((i) => i.care_cycle_id), [items]);
-  const canManageCrm = Boolean(crmAccess?.can_manage_crm || access.canManageCrm);
-  const canClaimQueue = Boolean(crmAccess?.can_self_claim_queue);
   const activeTags = useMemo(
     () => (catalogs?.tags ?? []).filter((t) => t.active !== false),
     [catalogs],
@@ -388,8 +432,9 @@ export function CrmLeadsWorkspace({ access }: { access: CrmServerAccess }) {
   const handleClaimSingle = async (item: CrmCareCycleItem) => {
     const key = newIdempotencyKey("claim1");
     const poolBucket: CrmAssignPoolBucket =
-      item.offboarding_origin_kind === "VENDOR" ||
-      filters.pool_bucket === "VENDOR_OFFBOARDING"
+      canManageCrm &&
+      (item.offboarding_origin_kind === "VENDOR" ||
+        filters.pool_bucket === "VENDOR_OFFBOARDING")
         ? "VENDOR_OFFBOARDING"
         : "GENERAL";
     const res = await crmJsonRequest<{ affected_count: number }>("/api/crm/leads/assign", {
@@ -589,8 +634,9 @@ export function CrmLeadsWorkspace({ access }: { access: CrmServerAccess }) {
     const p = preset.filter_payload as Partial<LeadsFilterState>;
     const next: LeadsFilterState = {
       queue_state: (p.queue_state as LeadsFilterState["queue_state"]) ?? "",
-      pool_bucket: parsePoolBucketParam(
+      pool_bucket: parseLeadsPoolBucketParam(
         typeof p.pool_bucket === "string" ? p.pool_bucket : undefined,
+        canManageCrm,
       ),
       stage: (p.stage as LeadsFilterState["stage"]) ?? "",
       source_channel: (p.source_channel as LeadsFilterState["source_channel"]) ?? "",
@@ -828,7 +874,7 @@ export function CrmLeadsWorkspace({ access }: { access: CrmServerAccess }) {
             {(() => {
               const isGeneralPoolActive =
                 filters.queue_state === "QUEUED" &&
-                filters.pool_bucket !== "VENDOR_OFFBOARDING";
+                (!canManageCrm || filters.pool_bucket !== "VENDOR_OFFBOARDING");
               const generalCount = poolCounts?.general_queued ?? queuedCount;
               return (
                 <button
@@ -855,7 +901,7 @@ export function CrmLeadsWorkspace({ access }: { access: CrmServerAccess }) {
               );
             })()}
 
-            {canClaimQueue || canManageCrm ? (
+            {canManageCrm ? (
               (() => {
                 const isVendorPoolActive =
                   filters.queue_state === "QUEUED" &&

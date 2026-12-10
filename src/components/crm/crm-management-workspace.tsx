@@ -1965,7 +1965,7 @@ export function CrmManagementWorkspace({
                 title="Kho riêng NLĐ Vendor nghỉ việc"
               >
                 Lead từ nguồn Vendor nghỉ việc được giữ riêng ở kho này để Quản lý
-                giao việc thủ công hoặc nhân sự phù hợp tự nhận có chọn lọc, không
+                giao việc thủ công, không hiển thị ở kho tự nhận của nhân sự và không
                 đưa vào chia tự động theo Trọng số.
               </StatusBanner>
             ) : null}
