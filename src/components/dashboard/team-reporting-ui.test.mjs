@@ -30,12 +30,12 @@ test("W06D: DB audience still selects the correct report body", () => {
   assert.match(tabs, /Báo cáo theo nhóm/);
 });
 
-test("every dashboard audience gets gated direct-entry CCCD access without widening scoped reports", () => {
+test("every dashboard audience gets gated CCCD review access without widening scoped reports", () => {
   assert.match(view, /primaryTabLabel="Báo cáo theo nhóm"/);
   assert.match(view, /primaryTabLabel="Tổng quan cá nhân"/);
   assert.match(tabs, /tab\.key === "deep" \|\| tab\.key === "team" \? primaryTabLabel === undefined : true/);
-  assert.match(tabs, /rawTab === "duplicate-cccd" && canViewDuplicateCccd/);
-  assert.match(tabs, /<DuplicateCccdReportPanel \/>/);
+  assert.match(tabs, /rawTab === "cccd-review" && canViewCccdReview/);
+  assert.match(tabs, /<CccdReviewPanel \/>/);
 });
 
 test("W06D: tab URL/history and source normalization use the locked contract", () => {
@@ -48,7 +48,7 @@ test("W06D: tab URL/history and source normalization use the locked contract", (
     "needsAuthoritativeReload",
     "shallow: !needsAuthoritativeReload",
   ]) assert.ok(tabs.includes(fragment), fragment);
-  assert.match(tabs, /rawTab === "duplicate-cccd" && canViewDuplicateCccd[\s\S]*: "general";/);
+  assert.match(tabs, /rawTab === "cccd-review" && canViewCccdReview[\s\S]*: "general";/);
   assert.match(tabs, /source: next === "general" \? source : null/);
   assert.match(tabs, /history: "push", shallow: !needsAuthoritativeReload, scroll: false/);
   assert.match(tabs, /role="tablist"/);
@@ -64,8 +64,8 @@ test("W06D: tab URL/history and source normalization use the locked contract", (
 });
 
 test("W06D: missing tab defaults general; repeated or malformed tab normalizes general", () => {
-  assert.match(page, /type DashboardTab = "general" \| "deep" \| "team" \| "cccd-review" \| "duplicate-cccd" \| "offboarding"/);
-  assert.match(page, /typeof value === "string" &&[\s\S]*value === "cccd-review" \|\| value === "duplicate-cccd" \|\| value === "offboarding"/);
+  assert.match(page, /type DashboardTab = "general" \| "deep" \| "team" \| "cccd-review" \| "offboarding"/);
+  assert.match(page, /typeof value === "string" &&[\s\S]*value === "cccd-review" \|\| value === "offboarding"/);
   assert.match(page, /rawTab !== undefined && tab === null/);
   assert.match(page, /normalizedDashboardPath\(params, "general", false\)/);
   assert.match(page, /query\.set\("tab", tab\)/);
@@ -238,15 +238,15 @@ test("W06D-R3: the Team Leader keeps the audience-scoped report (no selection ga
   assert.doesNotMatch(leader, /requireTeamSelection: true/);
 });
 
-test("W06D-R3: standalone duplicate-cccd and offboarding views render with contextual breadcrumbs and server gates", () => {
-  assert.match(tabs, /"duplicate-cccd": "Báo cáo CCCD trùng"/);
+test("W06D-R3: standalone cccd-review and offboarding views render with contextual breadcrumbs and server gates", () => {
+  assert.match(tabs, /"cccd-review": "Rà soát hồ sơ NLĐ"/);
   assert.match(tabs, /offboarding: "NLĐ nghỉ việc"/);
   assert.match(tabs, /aria-label="Đường dẫn ngữ cảnh"/);
-  assert.match(tabs, /<DuplicateCccdReportPanel \/>/);
+  assert.match(tabs, /<CccdReviewPanel \/>/);
   assert.match(tabs, /<OffboardingReportPanel \/>/);
-  assert.match(tabs, /canViewDuplicateCccd/);
+  assert.match(tabs, /canViewCccdReview/);
   assert.match(tabs, /canViewOffboarding/);
-  assert.match(tabs, /rawTab === "duplicate-cccd" && canViewDuplicateCccd/);
+  assert.match(tabs, /rawTab === "cccd-review" && canViewCccdReview/);
   assert.match(tabs, /rawTab === "offboarding" && canViewOffboarding/);
   assert.match(tabs, /id=\{`bod-panel-\$\{activeTab\}`\}/);
 });

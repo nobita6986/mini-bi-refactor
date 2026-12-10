@@ -21,10 +21,89 @@ import { test } from "node:test";
 
 import { PGlite } from "@electric-sql/pglite";
 import { seedLegacyReviewSubmission } from "./lib/seed-legacy-review-submission.mjs";
-import {
-  projectDuplicateCccdReportRpcPage,
-  projectDuplicateCccdReportResponse,
-} from "../src/lib/direct-entry/duplicate-cccd-report-contract.ts";
+
+// Inlined thin pre-cutover contract helpers (src/lib/direct-entry/duplicate-cccd-report-contract.ts was retired in 20261210083000).
+const RPC_KEYS = ["authority", "authorization_date", "page", "page_size", "total_groups", "total_entries", "has_more", "groups"];
+const RPC_EPISODE_KEYS = ["entry_id", "entry_version", "employee_code", "display_name", "project_id", "project_display", "first_work_date", "latest_status", "active", "can_mark_off", "can_self_withdraw"];
+const PAGE_KEYS = ["page", "page_size", "total_groups", "total_entries", "has_more", "authorization_date", "groups"];
+const GROUP_KEYS = ["cccd_last4", "cccd_length", "profile_count", "project_count", "active_profile_count", "first_work_date", "latest_first_work_date", "episodes"];
+const EPISODE_KEYS = ["entry_id", "entry_version", "employee_code", "display_name", "project_display", "first_work_date", "latest_status", "active", "can_mark_off", "can_self_withdraw"];
+const ISO_DATE = /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/;
+const LAST4 = /^[0-9]{4}$/;
+const UUID_TEXT = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const isRecord = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
+const hasExactKeys = (v, keys) => Object.keys(v).length === keys.length && Object.keys(v).every((k) => keys.includes(k));
+const isCount = (v) => typeof v === "number" && Number.isSafeInteger(v) && v >= 0;
+const isPosInt = (v) => typeof v === "number" && Number.isSafeInteger(v) && v >= 1;
+const isNullText = (v, max) => v === null || (typeof v === "string" && v.length <= max);
+const isNullDate = (v) => v === null || (typeof v === "string" && ISO_DATE.test(v));
+
+function projectEpisodeFields(v) {
+  if (typeof v.entry_id !== "string" || !UUID_TEXT.test(v.entry_id) || !isPosInt(v.entry_version)) return null;
+  if (!isNullText(v.employee_code, 64) || !isNullText(v.display_name, 256) || !isNullText(v.project_display, 256) || !isNullDate(v.first_work_date)) return null;
+  if (!["ON", "UNCONFIRMED", "OFF"].includes(v.latest_status) || typeof v.active !== "boolean" || v.active !== (v.latest_status === "ON")) return null;
+  if (typeof v.can_mark_off !== "boolean" || typeof v.can_self_withdraw !== "boolean") return null;
+  if ((v.latest_status !== "ON" && v.can_mark_off) || (v.latest_status === "UNCONFIRMED" && v.can_self_withdraw)) return null;
+  return {
+    entry_id: v.entry_id, entry_version: v.entry_version, employee_code: v.employee_code,
+    display_name: v.display_name, project_display: v.project_display, first_work_date: v.first_work_date,
+    latest_status: v.latest_status, active: v.active, can_mark_off: v.can_mark_off, can_self_withdraw: v.can_self_withdraw,
+  };
+}
+
+function projectGroup(v, checkEp) {
+  if (!isRecord(v) || !hasExactKeys(v, GROUP_KEYS) || typeof v.cccd_last4 !== "string" || !LAST4.test(v.cccd_last4)) return null;
+  if ((v.cccd_length !== 9 && v.cccd_length !== 12) || !isCount(v.profile_count) || v.profile_count < 2) return null;
+  if (!isCount(v.project_count) || !isCount(v.active_profile_count) || v.project_count > v.profile_count || v.active_profile_count > v.profile_count) return null;
+  if (!isNullDate(v.first_work_date) || !isNullDate(v.latest_first_work_date) || !Array.isArray(v.episodes)) return null;
+  const episodes = [];
+  let activeCount = 0;
+  let validWithdrawCount = 0;
+  for (const raw of v.episodes) {
+    const ep = checkEp(raw);
+    if (!ep) return null;
+    if (ep.active) activeCount += 1;
+    if (ep.latest_status === "ON" || ep.latest_status === "OFF") validWithdrawCount += 1;
+    episodes.push(ep);
+  }
+  if (episodes.length !== v.profile_count || activeCount !== v.active_profile_count) return null;
+  if (episodes.some((ep) => ep.can_self_withdraw) && validWithdrawCount < 2) return null;
+  return {
+    cccd_last4: v.cccd_last4, cccd_length: v.cccd_length, profile_count: v.profile_count,
+    project_count: v.project_count, active_profile_count: v.active_profile_count,
+    first_work_date: v.first_work_date, latest_first_work_date: v.latest_first_work_date, episodes,
+  };
+}
+
+function projectPageBody(v, expected, checkEp) {
+  if (typeof v.authorization_date !== "string" || !ISO_DATE.test(v.authorization_date)) return null;
+  if (v.page !== expected.page || v.page_size !== expected.page_size || !isCount(v.total_groups) || !isCount(v.total_entries)) return null;
+  if (typeof v.has_more !== "boolean" || !Array.isArray(v.groups) || v.groups.length > expected.page_size) return null;
+  if (v.has_more && v.groups.length !== expected.page_size) return null;
+  const groups = [];
+  for (const raw of v.groups) {
+    const g = projectGroup(raw, checkEp);
+    if (!g) return null;
+    groups.push(g);
+  }
+  return { page: v.page, page_size: v.page_size, total_groups: v.total_groups, total_entries: v.total_entries, has_more: v.has_more, authorization_date: v.authorization_date, groups };
+}
+
+function projectDuplicateCccdReportRpcPage(value, expected) {
+  if (!isRecord(value) || !hasExactKeys(value, RPC_KEYS) || value.authority !== "business_actor") return null;
+  return projectPageBody(value, expected, (raw) => (
+    isRecord(raw) && hasExactKeys(raw, RPC_EPISODE_KEYS) && typeof raw.project_id === "string" && raw.project_id.length <= 128
+      ? projectEpisodeFields(raw)
+      : null
+  ));
+}
+
+function projectDuplicateCccdReportResponse(payload, expected) {
+  if (!isRecord(payload) || !hasExactKeys(payload, ["ok", ...PAGE_KEYS]) || payload.ok !== true) return null;
+  return projectPageBody(payload, expected, (raw) => (
+    isRecord(raw) && hasExactKeys(raw, EPISODE_KEYS) ? projectEpisodeFields(raw) : null
+  ));
+}
 
 const MIGRATION_DIR = path.resolve("supabase/migrations");
 const HOTFIX_MIGRATION = "20261009100000_p3_1_hf_duplicate_cccd_reporting.sql";

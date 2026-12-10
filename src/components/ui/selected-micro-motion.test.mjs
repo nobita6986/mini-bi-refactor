@@ -195,16 +195,6 @@ describe("UIUX S2-07 — Selected Module Micro-Motion", () => {
     assert.match(workerOpsSrc, /data-ui-panel-motion="true"/);
     assert.match(workerOpsSrc, /data-ui-dialog-motion="true"/);
 
-    const cccdPanelSrc = readRel(
-      "src/components/reporting/duplicate-cccd-report-panel.tsx",
-    );
-    assert.match(cccdPanelSrc, /active:enabled:scale-\[0\.99\]/);
-    assert.match(cccdPanelSrc, /motion-reduce:transform-none/);
-    assert.doesNotMatch(
-      cccdPanelSrc,
-      /<Card[^>]*cursor-pointer|<Card[^>]*hover:-translate/,
-    );
-
     const sharedSrc = readRel("src/components/dashboard/dashboard-shared.tsx");
     assert.match(sharedSrc, /<details className="mt-3" data-ui-disclosure="true">/);
     assert.match(sharedSrc, /data-ui-disclosure-body="true"/);
@@ -216,7 +206,6 @@ describe("UIUX S2-07 — Selected Module Micro-Motion", () => {
       "src/components/admin/admin-subnav.tsx",
       "src/app/work-reports/page.tsx",
       "src/components/work-reports/renderer/work-report-form-renderer.tsx",
-      "src/components/reporting/duplicate-cccd-report-panel.tsx",
     ]) {
       assert.doesNotMatch(
         readRel(rel),

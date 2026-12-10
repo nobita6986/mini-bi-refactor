@@ -130,7 +130,7 @@ describe("UIUX S2-03 — Tab Panel, Drawer, Dialog & Sheet Motion", () => {
     // Conditional branches ensure only one authorized panel renders in DOM at a time
     assert.match(tabsSrc, /activeTab === "deep" && primaryTabLabel === undefined/);
     assert.match(tabsSrc, /activeTab === "team" && primaryTabLabel === undefined/);
-    assert.match(tabsSrc, /rawTab === "duplicate-cccd" && canViewDuplicateCccd/);
+    assert.match(tabsSrc, /rawTab === "cccd-review" && canViewCccdReview/);
     assert.match(tabsSrc, /rawTab === "offboarding" && canViewOffboarding/);
   });
 

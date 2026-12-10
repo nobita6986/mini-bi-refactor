@@ -27,8 +27,6 @@ import {
   previewCccdDocument,
   previewWorkerPortraitDocument,
 } from "../src/lib/direct-entry/document-finalize-api.ts";
-import { duplicateCccdSelfWithdraw } from "../src/lib/direct-entry/duplicate-cccd-self-withdraw-api.ts";
-import { createDuplicateCccdSelfWithdrawRepository } from "../src/lib/direct-entry/duplicate-cccd-self-withdraw-repository.ts";
 import { postFullProfileBatch } from "../src/lib/direct-entry/full-profile-api.ts";
 import { createFullProfileRepository } from "../src/lib/direct-entry/full-profile-repository.ts";
 import { privilegedEditEntry } from "../src/lib/direct-entry/privileged-edit-api.ts";
@@ -317,7 +315,6 @@ describe("Phase 4 Worker Identity — Backend HTTP + PG18 Acceptance Suite", () 
   let privEditRepo = null;
   let fullProfileRepo = null;
   let transitionRepo = null;
-  let selfWithdrawRepo = null;
   let editHistoryRepo = null;
   let attendanceRepo = null;
 
@@ -767,7 +764,6 @@ describe("Phase 4 Worker Identity — Backend HTTP + PG18 Acceptance Suite", () 
     privEditRepo = createPrivilegedEditRepository(pgRpc);
     fullProfileRepo = createFullProfileRepository(pgRpc);
     transitionRepo = createSubmissionTransitionRepository(pgRpc);
-    selfWithdrawRepo = createDuplicateCccdSelfWithdrawRepository(pgRpc);
     editHistoryRepo = createWorkerEditHistoryRepository(pgRpc);
     attendanceRepo = createWorkerAttendanceRepository(pgRpc);
 
@@ -2253,29 +2249,14 @@ describe("Phase 4 Worker Identity — Backend HTTP + PG18 Acceptance Suite", () 
     });
     assert.equal(batch3Draft.entry_ids.length, 3);
 
-    const { rows: [dup3State] } = await pool.query(
-      "select public.direct_entry_submission_duplicate_cccd_state($1::uuid) as st",
-      [batch3Draft.submission_id],
-    );
-    const sub3Res = Number(dup3State.st.conflict_count) > 0
-      ? await mustRpc("direct_entry_transition_submission_duplicate_cccd_confirmed", {
-          p_auth_subject: ADMIN.auth,
-          p_app_user_id: ADMIN.app,
-          p_submission_id: batch3Draft.submission_id,
-          p_expected_version: batch3Draft.version,
-          p_target_state: "SUBMITTED",
-          p_idempotency_key: nextKey("r2_http_batch3"),
-          p_ack_fingerprint: dup3State.st.fingerprint,
-          p_ack_conflict_count: Number(dup3State.st.conflict_count),
-        })
-      : await mustRpc("direct_entry_transition_submission", {
-          p_auth_subject: ADMIN.auth,
-          p_app_user_id: ADMIN.app,
-          p_submission_id: batch3Draft.submission_id,
-          p_expected_version: batch3Draft.version,
-          p_target_state: "SUBMITTED",
-          p_idempotency_key: nextKey("r2_http_batch3"),
-        });
+    const sub3Res = await mustRpc("direct_entry_transition_submission", {
+      p_auth_subject: ADMIN.auth,
+      p_app_user_id: ADMIN.app,
+      p_submission_id: batch3Draft.submission_id,
+      p_expected_version: batch3Draft.version,
+      p_target_state: "SUBMITTED",
+      p_idempotency_key: nextKey("r2_http_batch3"),
+    });
     assert.equal(sub3Res.state, "SUBMITTED");
 
     const { rows: batch3Entries } = await pool.query(
@@ -2876,77 +2857,11 @@ describe("Phase 4 Worker Identity — Backend HTTP + PG18 Acceptance Suite", () 
     assert.equal(revSubmitRes.body.state, "SUBMITTED");
     assert.ok((await readEntryState(guardRevEntryId)).worker_id, "Resolved REVIEW -> SUBMITTED entry must link to worker_id");
 
-    // 10d. Self-withdraw (Rút trùng) on legacy same-project same-day duplicate cluster: can_self_withdraw=true -> POST /self-withdraw 200
-    const swCccd = "006095000688";
-    const swEntries = [];
-    const txSw = await pool.connect();
-    try {
-      await txSw.query("begin");
-      for (const codeSuffix of ["688001", "688002"]) {
-        const cId = nextUuid();
-        const sId = nextUuid();
-        const eId = nextUuid();
-        await txSw.query("insert into public.direct_entry_candidates (candidate_id) values ($1::uuid)", [cId]);
-        await txSw.query(
-          "insert into public.direct_entry_submissions (submission_id, created_by_user_id, state) values ($1::uuid, $2::uuid, 'DRAFT')",
-          [sId, PM_A.app],
-        );
-        await txSw.query(
-          `insert into public.direct_entries (
-             entry_id, submission_id, candidate_id, created_by_user_id, project_id, first_work_date,
-             employee_code, worker_details, recruiter_id, team_id, provider_type, labor_type, version
-           ) values ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5, $6::date, $7, $8::jsonb, $9::uuid, $10::uuid, 'hrp', 'TEMPORARY', 1)`,
-          [
-            eId,
-            sId,
-            cId,
-            PM_A.app,
-            PRJ_A,
-            YESTERDAY_VN,
-            `hrp-2025-${codeSuffix}`,
-            JSON.stringify({
-              display_name: "Nguyễn Rút Trùng Mobile",
-              national_id: { state: "provided", value: swCccd },
-              date_of_birth: { state: "unknown" },
-              address: { state: "unknown" },
-              phone: { state: "unknown" },
-            }),
-            REC_PM_A,
-            TEAM_MAIN,
-          ],
-        );
-        await txSw.query(
-          "update public.direct_entry_submissions set state = 'SUBMITTED', submitted_at = now(), version = 2 where submission_id = $1::uuid",
-          [sId],
-        );
-        const { rows: [rRow] } = await txSw.query(
-          "insert into public.direct_entry_restricted_reasons (actor_user_id, reason_text) values ($1::uuid, 'Seed dup ON') returning reason_id::text",
-          [PM_A.app],
-        );
-        await txSw.query(
-          `insert into public.direct_entry_employment_status_events
-             (entry_id, status, effective_date, version, actor_user_id, reason_id)
-           values ($1::uuid, 'ON', $2::date, 1, $3::uuid, $4::uuid)`,
-          [eId, YESTERDAY_VN, PM_A.app, rRow.reason_id],
-        );
-        swEntries.push(eId);
-      }
-      await txSw.query("commit");
-    } catch (err) {
-      await txSw.query("rollback").catch(() => {});
-      throw err;
-    } finally {
-      txSw.release();
-    }
-
-    const ep2Detail = await readJsonResponse(await getDirectEntryEntry(swEntries[1], "true", writeDeps(PM_A)));
-    assert.equal(ep2Detail.status, 200);
-    assert.equal(ep2Detail.body.entry.can_self_withdraw, true);
-
-    // PR #87 Fix #3: GET /api/direct-entry/workers?search=<cccd> MUST NOT match raw CCCD
+    // 10d. Mobile compatibility lock (#614): can_self_withdraw is always false across detail + directory RPCs,
+    //      and GET /api/direct-entry/workers?search=<cccd> MUST NOT match raw CCCD.
     const cccdGetBlocked = await readJsonResponse(
       await listWorkers(
-        getReq(`/api/direct-entry/workers?scope=managed&project_id=${PRJ_A}&search=${swCccd}`),
+        getReq(`/api/direct-entry/workers?scope=managed&project_id=${PRJ_A}&search=${"002095000288"}`),
         "true",
         dirDeps(PM_A),
       ),
@@ -2969,55 +2884,22 @@ describe("Phase 4 Worker Identity — Backend HTTP + PG18 Acceptance Suite", () 
     assert.equal(viewerCccdSearch.body.items[0].address, null);
     assert.equal(viewerCccdSearch.body.items[0].national_id_masked, "002******288");
 
-    // Phase 5: directory RPCs emit additive can_self_withdraw=true across list, filtered, and by-entry paths (searching by name, NOT CCCD)
-    const swNameQuery = encodeURIComponent("Nguyễn Rút Trùng Mobile");
-    for (const [label, url] of [
-      ["list", `/api/direct-entry/workers?scope=managed&project_id=${PRJ_A}&search=${swNameQuery}`],
-      [
-        "filtered",
-        `/api/direct-entry/workers?scope=managed&project_id=${PRJ_A}&intake_confirmation_status=CONFIRMED&search=${swNameQuery}`,
-      ],
-      ["by-entry", `/api/direct-entry/workers?scope=managed&project_id=${PRJ_A}&entry_id=${swEntries[1]}`],
-    ]) {
-      const dirRes = await readJsonResponse(await listWorkers(getReq(url), "true", dirDeps(PM_A)));
-      assert.equal(dirRes.status, 200, `pre-withdraw ${label}`);
-      const row = dirRes.body.items.find((r) => r.entry_id === swEntries[1]);
-      assert.equal(row?.can_self_withdraw, true, `pre-withdraw ${label} must emit can_self_withdraw=true`);
-    }
-
-    const swRes = await readJsonResponse(
-      await duplicateCccdSelfWithdraw(
-        jsonReq("/api/direct-entry/duplicate-cccd-report/self-withdraw", {
-          entry_id: swEntries[1],
-          expected_entry_version: 1,
-          idempotency_key: nextUuid(),
-          reason: "Rút trùng tạo nhầm",
-        }),
-        "true",
-        { resolveSession: sessionFor(PM_A), repository: selfWithdrawRepo },
-      ),
-    );
-    assert.equal(swRes.status, 200);
-    assert.equal(swRes.body.ok, true);
-    assert.equal(swRes.body.entry_id, swEntries[1]);
-    assert.ok((await readEntryState(swEntries[1])).voided_at);
-
-    const ep1AfterSw = await readJsonResponse(await getDirectEntryEntry(swEntries[0], "true", writeDeps(PM_A)));
-    assert.equal(ep1AfterSw.status, 200);
-    assert.equal(ep1AfterSw.body.entry.can_self_withdraw, false);
+    const epDetailLocked = await readJsonResponse(await getDirectEntryEntry(guardRevEntryId, "true", writeDeps(PM_A)));
+    assert.equal(epDetailLocked.status, 200);
+    assert.equal(epDetailLocked.body.entry.can_self_withdraw, false, "entry detail must lock can_self_withdraw=false");
 
     for (const [label, url] of [
-      ["list", `/api/direct-entry/workers?scope=managed&project_id=${PRJ_A}&search=${swNameQuery}`],
+      ["list", `/api/direct-entry/workers?scope=managed&project_id=${PRJ_A}`],
       [
         "filtered",
-        `/api/direct-entry/workers?scope=managed&project_id=${PRJ_A}&intake_confirmation_status=CONFIRMED&search=${swNameQuery}`,
+        `/api/direct-entry/workers?scope=managed&project_id=${PRJ_A}&intake_confirmation_status=CONFIRMED`,
       ],
-      ["by-entry", `/api/direct-entry/workers?scope=managed&project_id=${PRJ_A}&entry_id=${swEntries[0]}`],
+      ["by-entry", `/api/direct-entry/workers?scope=managed&project_id=${PRJ_A}&entry_id=${guardRevEntryId}`],
     ]) {
       const dirRes = await readJsonResponse(await listWorkers(getReq(url), "true", dirDeps(PM_A)));
-      assert.equal(dirRes.status, 200, `post-withdraw ${label}`);
-      const row = dirRes.body.items.find((r) => r.entry_id === swEntries[0]);
-      assert.equal(row?.can_self_withdraw, false, `post-withdraw ${label} must emit can_self_withdraw=false`);
+      assert.equal(dirRes.status, 200, `locked can_self_withdraw ${label}`);
+      const row = dirRes.body.items.find((r) => r.entry_id === guardRevEntryId);
+      assert.equal(row?.can_self_withdraw, false, `${label} must emit can_self_withdraw=false`);
     }
 
     // 10e. GET /api/direct-entry/workers: employment_status strictly in ON|OFF|UNCONFIRMED, non-empty non-UUID employee_code
@@ -3030,7 +2912,7 @@ describe("Phase 4 Worker Identity — Backend HTTP + PG18 Acceptance Suite", () 
       assert.ok(UUID_RE.test(item.entry_id), `entry_id must be UUID: ${item.entry_id}`);
       assert.ok(item.employee_code && !UUID_RE.test(item.employee_code), `employee_code non-UUID: ${item.employee_code}`);
       assert.ok(ALLOWED_EMP_STATUSES.has(item.employment_status), `Illegal employment_status: ${item.employment_status}`);
-      assert.equal(typeof item.can_self_withdraw, "boolean", `can_self_withdraw must be boolean on ${item.entry_id}`);
+      assert.equal(item.can_self_withdraw, false, `can_self_withdraw must be locked false on ${item.entry_id}`);
     }
 
     // 10f. Phase 5: direct_entry_export_workers emits worker_code (NLD-) alongside employee_code into exported .xlsx

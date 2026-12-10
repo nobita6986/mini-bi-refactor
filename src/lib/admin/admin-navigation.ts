@@ -140,7 +140,7 @@ function normalizeAdminPath(pathname: string | null | undefined): string {
 
 /**
  * Resolves the contextual Level-1 -> Level-2 (-> Level-3) breadcrumb trail for `/admin/*`
- * aligned with the main navigation IA (`Quản trị`, `Tuyển dụng`, `Chấm công & Nghỉ phép`).
+ * aligned with the main navigation IA (`Quản trị`, `Tuyển dụng`, `Công & Phép`).
  */
 export function resolveAdminBreadcrumbs(
   pathname: string | null | undefined,
@@ -220,10 +220,10 @@ export function resolveAdminBreadcrumbs(
   }
 
   if (path === "/admin/attendance/config" || path.startsWith("/admin/attendance/config/")) {
-    return [{ label: "Chấm công & Nghỉ phép" }, { label: "Cấu hình chấm công" }];
+    return [{ label: "Công & Phép" }, { label: "Cấu hình chấm công" }];
   }
   if (path === "/admin/attendance" || path.startsWith("/admin/attendance/")) {
-    return [{ label: "Chấm công & Nghỉ phép" }, { label: "Báo cáo chấm công HRP" }];
+    return [{ label: "Công & Phép" }, { label: "Báo cáo chấm công HRP" }];
   }
 
   if (path === "/admin/settings" || path.startsWith("/admin/settings/")) {

@@ -30,8 +30,6 @@ const submission = {
   submission_id: "00000000-0000-4000-8000-000000000001", state: "DRAFT", version: 1,
   allowed_transitions: ["SUBMITTED"], entry_count: 1, updated_at: "2026-10-19T00:00:00Z",
 };
-const preflight = { submission_id: submission.submission_id, version: 3,
-  fingerprint: "a".repeat(64), conflict_count: 1, conflicts: [] };
 
 function findElement(node, predicate) {
   if (Array.isArray(node)) return node.map((item) => findElement(item, predicate)).find(Boolean);
@@ -43,11 +41,10 @@ function findElement(node, predicate) {
 function renderList(overrides = {}) {
   const state = [];
   let cursor = 0;
-  const reads = [], writes = [], deletes = [];
+  const writes = [], deletes = [];
   const props = {
     state: "ready", submissions: [submission], hasMore: false, busySubmissionId: null,
     blockedSubmissionIds: new Set(), queueFilter: "ACTIVE",
-    onPreflight: async (value) => { reads.push(value); return preflight; },
     onTransition: async (value) => { writes.push(value); return "applied"; },
     onDeleteDraft: async (value) => { deletes.push(value); },
     ...overrides,
@@ -71,7 +68,6 @@ function renderList(overrides = {}) {
     if (name.endsWith("submission-lifecycle")) return lifecycle;
     if (name.endsWith("direct-entry-compact-panel")) return { DirectEntryCompactPanel: "CompactPanel" };
     if (name.endsWith("direct-entry-queue-tabs")) return { DirectEntryQueueTabs: "QueueTabs" };
-    if (name.endsWith("direct-entry-duplicate-cccd-dialog")) return { DirectEntryDuplicateCccdDialog: "DuplicateDialog" };
     if (name.endsWith(".module.css")) return { default: {} };
     throw new Error("Unexpected component dependency: " + name);
   } });
@@ -84,8 +80,7 @@ function renderList(overrides = {}) {
     return findElement(tree(), (node) => node.props?.["data-testid"] === "submission-delete-confirm");
   }
   return {
-    reads, writes, deletes, props, tree,
-    duplicate: () => find("DuplicateDialog").props,
+    writes, deletes, props, tree,
     generic: () => find("AlertDialog.Root").props,
     deleteButton,
     confirmDeleteButton,
@@ -112,35 +107,23 @@ function renderList(overrides = {}) {
       action.props.children.props.onClick();
       await new Promise(setImmediate);
     },
-    async confirmDuplicate() {
-      find("DuplicateDialog").props.onConfirm();
-      await new Promise(setImmediate);
-    },
   };
 }
 
-test("DRAFT submit preflights, then sends the acknowledged fingerprint and current version", async () => {
+test("DRAFT submit sends transition directly without duplicate preflight or confirmation dialog", async () => {
   const ui = renderList();
   await ui.submit();
-  assert.equal(ui.reads.length, 1);
   assert.equal(ui.generic().open, false);
-  assert.equal(ui.duplicate().preflight, preflight);
-  assert.equal(ui.writes.length, 0, "opening the warning must not submit");
-  await ui.confirmDuplicate();
   assert.equal(ui.writes.length, 1);
   assert.equal(ui.writes[0].action.target_state, "SUBMITTED");
-  assert.equal(ui.writes[0].submission.version, preflight.version);
-  assert.equal(ui.writes[0].acknowledgement.fingerprint, preflight.fingerprint);
-  assert.equal(ui.writes[0].acknowledgement.count, 1);
+  assert.equal(ui.writes[0].submission.version, submission.version);
 });
 
-test("unsaved DRAFT rows block submit before preflight or confirmation", async () => {
+test("unsaved DRAFT rows block submit before transition", async () => {
   const ui = renderList({ blockedSubmissionIds: new Set([submission.submission_id]) });
   await ui.submit();
-  assert.equal(ui.reads.length, 0);
   assert.equal(ui.writes.length, 0);
   assert.equal(ui.generic().open, false);
-  assert.equal(ui.duplicate().preflight, null);
   assert.ok(findElement(ui.tree(), (node) => typeof node.props?.children === "string" &&
     node.props.children.includes("Còn dòng chưa được máy chủ xác nhận")));
 });
@@ -148,9 +131,7 @@ test("unsaved DRAFT rows block submit before preflight or confirmation", async (
 test("missing CCCD blocks DRAFT -> SUBMITTED and REVIEW -> SUBMITTED with clear Vietnamese notice", async () => {
   const draftUi = renderList({ missingCccdSubmissionIds: new Set([submission.submission_id]) });
   await draftUi.submit("SUBMITTED");
-  assert.equal(draftUi.reads.length, 0);
   assert.equal(draftUi.writes.length, 0);
-  assert.equal(draftUi.duplicate().preflight, null);
   assert.ok(findElement(draftUi.tree(), (node) => typeof node.props?.children === "string" &&
     node.props.children.includes("bắt buộc đủ 12 chữ số")));
 
@@ -159,7 +140,6 @@ test("missing CCCD blocks DRAFT -> SUBMITTED and REVIEW -> SUBMITTED with clear 
     missingCccdSubmissionIds: new Set([submission.submission_id]),
   });
   await reviewUi.submit("SUBMITTED");
-  assert.equal(reviewUi.reads.length, 0);
   assert.equal(reviewUi.writes.length, 0);
   assert.ok(findElement(reviewUi.tree(), (node) => typeof node.props?.children === "string" &&
     node.props.children.includes("bắt buộc đủ 12 chữ số")));
@@ -167,76 +147,20 @@ test("missing CCCD blocks DRAFT -> SUBMITTED and REVIEW -> SUBMITTED with clear 
   assert.equal(reviewUi.writes.length, 1, "returning REVIEW -> DRAFT remains allowed");
 });
 
-test("preflight unavailable keeps both confirmation paths closed", async () => {
-  const ui = renderList({ onPreflight: async () => null });
-  await ui.submit();
-  assert.equal(ui.generic().open, false);
-  assert.equal(ui.duplicate().preflight, null);
-  assert.equal(ui.writes.length, 0);
-});
-
-test("no conflicts submits immediately with the preflight version without opening a confirmation dialog", async () => {
-  const ui = renderList({ onPreflight: async () => ({ ...preflight, conflict_count: 0 }) });
-  await ui.submit();
-  assert.equal(ui.generic().open, false);
-  assert.equal(ui.writes.length, 1);
-  assert.equal(ui.writes[0].submission.version, preflight.version);
-  assert.equal(ui.writes[0].acknowledgement, undefined);
-});
-
-test("a conflict appearing on immediate submit reopens duplicate confirmation without auto-submit", async () => {
-  const writes = [];
-  let reads = 0;
-  const ui = renderList({
-    onPreflight: async () => ({ ...preflight, conflict_count: reads++ === 0 ? 0 : 1 }),
-    onTransition: async (input) => { writes.push(input); return "duplicate-changed"; },
-  });
-  await ui.submit();
-  assert.equal(reads, 2);
-  assert.equal(writes.length, 1, "never auto-submit the refreshed conflicts");
-  assert.equal(ui.generic().open, false);
-  assert.equal(ui.duplicate().preflight.conflict_count, 1);
-});
-
-test("stale duplicate confirmation refreshes fingerprint/version and needs another explicit confirmation", async () => {
-  let reads = 0;
-  const writes = [];
-  const fresh = { ...preflight, version: 4, fingerprint: "b".repeat(64) };
-  const ui = renderList({
-    onPreflight: async () => reads++ === 0 ? preflight : fresh,
-    onTransition: async (input) => { writes.push(input); return writes.length === 1 ? "duplicate-changed" : "applied"; },
-  });
-  await ui.submit();
-  await ui.confirmDuplicate();
-  assert.equal(writes.length, 1);
-  assert.equal(ui.duplicate().preflight, fresh);
-  await ui.confirmDuplicate();
-  assert.equal(writes.length, 2);
-  assert.equal(writes[1].submission.version, 4);
-  assert.equal(writes[1].acknowledgement.fingerprint, fresh.fingerprint);
-});
-
-test("legacy REVIEW transitions do not request a DRAFT-only preflight and submit immediately", async () => {
+test("legacy REVIEW transitions submit immediately without confirmation dialog", async () => {
   for (const target of ["DRAFT", "SUBMITTED"]) {
     const ui = renderList({ submissions: [{ ...submission, state: "REVIEW", allowed_transitions: [target] }] });
     await ui.submit(target);
-    assert.equal(ui.reads.length, 0);
     assert.equal(ui.generic().open, false);
     assert.equal(ui.writes.length, 1);
     assert.equal(ui.writes[0].action.target_state, target);
-    assert.equal(ui.writes[0].acknowledgement, undefined);
   }
 });
 
 test("rapid consecutive Gửi duyệt clicks do not duplicate requests and keep action disabled while in flight", async () => {
   let resolveTransition;
-  let preflightCalls = 0;
   let transitionCalls = 0;
   const ui = renderList({
-    onPreflight: async () => {
-      preflightCalls += 1;
-      return { ...preflight, conflict_count: 0 };
-    },
     onTransition: () => {
       transitionCalls += 1;
       return new Promise((resolve) => {
@@ -248,13 +172,11 @@ test("rapid consecutive Gửi duyệt clicks do not duplicate requests and keep 
   submitButton().props.onClick();
   submitButton().props.onClick();
   await new Promise(setImmediate);
-  assert.equal(preflightCalls, 1, "only one preflight request is sent on rapid clicks");
   assert.equal(transitionCalls, 1, "only one transition request is sent on rapid clicks");
   assert.equal(submitButton().props.disabled, true);
   assert.equal(submitButton().props["aria-busy"], true);
   submitButton().props.onClick();
   await new Promise(setImmediate);
-  assert.equal(preflightCalls, 1);
   assert.equal(transitionCalls, 1);
   resolveTransition();
   await new Promise(setImmediate);
@@ -308,9 +230,9 @@ test("UI boundary sends only contract fields and never client authority", () => 
   assert.match(liveComponent, /target_state: action\.target_state,/);
   assert.match(liveComponent, /idempotency_key: resolved\.key,/);
   const transitionStart = liveComponent.indexOf('"/transition",');
-  const bodyMarker = "acknowledgement === undefined\n            ? {";
+  const bodyMarker = "body: JSON.stringify({";
   const bodyStart = liveComponent.indexOf(bodyMarker, transitionStart) + bodyMarker.length;
-  const body = liveComponent.slice(bodyStart, liveComponent.indexOf("}", bodyStart));
+  const body = liveComponent.slice(bodyStart, liveComponent.indexOf("}),", bodyStart));
   assert.equal((body.match(/: /g) ?? []).length, 3, "body transition mac dinh chi co dung ba truong contract");
   assert.match(liveComponent, /cache: "no-store"/);
   assert.match(liveComponent, /credentials: "same-origin"/);

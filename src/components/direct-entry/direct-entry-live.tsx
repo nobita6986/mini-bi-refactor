@@ -10,15 +10,12 @@ import { DirectEntryInitialWorkerUploads } from "@/components/direct-entry/direc
 import { DirectEntrySubmittedDocumentManager } from "@/components/direct-entry/direct-entry-submitted-document-manager";
 import { DirectEntrySubmissionList, type SubmissionTransitionRequest,
   type TransitionOutcome } from "@/components/direct-entry/direct-entry-submission-list";
-import { DirectEntryDuplicateCccdDialog } from "@/components/direct-entry/direct-entry-duplicate-cccd-dialog";
 import { DirectEntryWorkerDocuments } from "@/components/direct-entry/direct-entry-worker-documents";
 import { useNotify } from "@/components/ui/notify-provider";
 import { isRealCalendarDate } from "@/lib/analytics/identity/identity-shared.mjs";
 import {
   validateEmployeeCode,
 } from "@/lib/contracts/direct-entry-v1";
-import { projectDuplicateCccdPreflight } from "@/lib/direct-entry/submission-duplicate-cccd-contract";
-import type { DuplicateCccdPreflight } from "@/lib/direct-entry/submission-duplicate-cccd-contract";
 import {
   acceptDraftCreate,
   acceptDraftUpdate,
@@ -356,11 +353,6 @@ export function DirectEntryLive({
     entryIds: readonly string[];
   } | null>(null);
   const [officialSubmitBusy, setOfficialSubmitBusy] = useState(false);
-  const [pendingFormDuplicate, setPendingFormDuplicate] = useState<{
-    submission: SubmissionReadItem;
-    action: SubmissionTransitionRequest["action"];
-    preflight: DuplicateCccdPreflight;
-  } | null>(null);
   const [editingDraftSubmissionId, setEditingDraftSubmissionId] = useState<string | null>(null);
   const [submissionQueue, setSubmissionQueue] = useState<SubmissionQueueFilter>("ACTIVE");
   const submissionQueueRef = useRef<SubmissionQueueFilter>("ACTIVE");
@@ -556,14 +548,10 @@ export function DirectEntryLive({
     }
   }, []);
 
-  /**
-   * P3.1-HF-R1: tra ve "applied" | "duplicate-changed" | "failed" de danh sach submission biet
-   * co phai preflight lai khi server bao tap conflict da thay doi.
-   */
   const runTransition = useCallback(async (
     input: SubmissionTransitionRequest,
   ): Promise<TransitionOutcome> => {
-    const { submission, action, acknowledgement } = input;
+    const { submission, action } = input;
     const submissionId = submission.submission_id;
     if (
       (submission.state === "DRAFT" || submission.state === "REVIEW") &&
@@ -593,33 +581,19 @@ export function DirectEntryLive({
             "Content-Type": "application/json",
             "Idempotency-Key": resolved.key,
           },
-          body: JSON.stringify(acknowledgement === undefined
-            ? {
-                expected_version: submission.version,
-                target_state: action.target_state,
-                idempotency_key: resolved.key,
-              }
-            : {
-                expected_version: submission.version,
-                target_state: action.target_state,
-                idempotency_key: resolved.key,
-                duplicate_cccd_fingerprint: acknowledgement.fingerprint,
-                duplicate_cccd_count: acknowledgement.count,
-              }),
+          body: JSON.stringify({
+            expected_version: submission.version,
+            target_state: action.target_state,
+            idempotency_key: resolved.key,
+          }),
         },
       );
       const body = await readJson(response);
       if (response.status === 409) {
         intentKeys.current.set(submissionId, clearIntentKey(resolved.state, intent));
-        // Tap conflict CCCD da thay doi (hoac version da doi): khong submit.
-        const conflictChanged = typeof body === "object" && body !== null &&
-          !Array.isArray(body) &&
-          (body as { code?: unknown }).code === "DUPLICATE_CCCD_CONFIRMATION_REQUIRED";
-        setLifecycleMessage(conflictChanged
-          ? "Danh sách CCCD trùng vừa thay đổi. Vui lòng kiểm tra lại và xác nhận."
-          : transitionErrorMessage(409));
+        setLifecycleMessage(transitionErrorMessage(409));
         await loadSubmissions("replace");
-        return conflictChanged ? "duplicate-changed" : "failed";
+        return "failed";
       }
       if (response.ok) {
         const updated = projectSubmissionTransitionResult(
@@ -693,7 +667,7 @@ export function DirectEntryLive({
     }
   }, [loadSubmissions, notify, refreshSessionCapabilities, reloadDrafts]);
 
-  /** P3.1-HF-R1: read-only preflight dùng khi máy chủ yêu cầu xác nhận CCCD trùng. */
+  /** Xác định đợt có dòng chưa lưu hoặc thiếu CCCD trước khi gửi. */
   const blockedSubmissionIds = useMemo(() => {
     const blocked = new Set<string>();
     for (const submission of submissions) {
@@ -713,66 +687,6 @@ export function DirectEntryLive({
     }
     return missing;
   }, [rows, submissions]);
-
-  const preflightDuplicateCccd = useCallback(async (
-    submission: SubmissionReadItem,
-  ): Promise<DuplicateCccdPreflight | null> => {
-    const submissionId = submission.submission_id;
-    try {
-      const response = await fetch(
-        "/api/direct-entry/submissions/" + encodeURIComponent(submissionId) +
-          "/duplicate-cccd-preflight",
-        { cache: "no-store", credentials: "same-origin" },
-      );
-      const body = await readJson(response);
-      if (!response.ok) {
-        setLifecycleMessage(transitionErrorMessage(response.status));
-        if (response.status === 401 || response.status === 403) {
-          await refreshSessionCapabilities();
-        }
-        if (response.status === 401 || response.status === 403 || response.status === 404) {
-          await loadSubmissions("replace");
-        }
-        return null;
-      }
-      const record = typeof body === "object" && body !== null && !Array.isArray(body)
-        ? body as Record<string, unknown>
-        : {};
-      const preflight = projectDuplicateCccdPreflight({
-        submission_id: record.submission_id,
-        version: record.version,
-        fingerprint: record.fingerprint,
-        conflict_count: record.conflict_count,
-        conflicts: record.conflicts,
-      }, { submission_id: submissionId });
-      if (!preflight) {
-        // 2xx nhung khong projection duoc: fail-closed, khong hien thi du lieu khong ro nguon.
-        setLifecycleMessage(transitionErrorMessage(500));
-        return null;
-      }
-      return preflight;
-    } catch {
-      setLifecycleMessage(transitionErrorMessage(0));
-      return null;
-    }
-  }, [loadSubmissions, refreshSessionCapabilities]);
-
-  const openFormDuplicateConfirmation = useCallback(async (
-    submission: SubmissionReadItem,
-    action: SubmissionTransitionRequest["action"],
-  ) => {
-    const preflight = await preflightDuplicateCccd(submission);
-    if (preflight === null) return;
-    if (preflight.conflict_count === 0) {
-      setLifecycleMessage("Danh sách CCCD trùng vừa thay đổi. Hãy bấm Gửi chính thức để thử lại.");
-      return;
-    }
-    setPendingFormDuplicate({
-      submission: { ...submission, version: preflight.version },
-      action,
-      preflight,
-    });
-  }, [preflightDuplicateCccd]);
 
   const submitOfficialFormDraft = useCallback(async (submissionId: string) => {
     let submission = submissionsRef.current.find((item) => item.submission_id === submissionId);
@@ -801,31 +715,10 @@ export function DirectEntryLive({
       return;
     }
     const outcome = await runTransition({ submission, action });
-    if (outcome === "duplicate-changed") {
-      await openFormDuplicateConfirmation(submission, action);
-    } else if (outcome === "applied") {
+    if (outcome === "applied") {
       setLastSavedFormDraft(null);
     }
-  }, [blockedSubmissionIds, loadSubmissions, missingCccdSubmissionIds, openFormDuplicateConfirmation, runTransition]);
-
-  const confirmFormDuplicateSubmission = useCallback(async () => {
-    const current = pendingFormDuplicate;
-    if (!current) return;
-    setPendingFormDuplicate(null);
-    const outcome = await runTransition({
-      submission: current.submission,
-      action: current.action,
-      acknowledgement: {
-        fingerprint: current.preflight.fingerprint,
-        count: current.preflight.conflict_count,
-      },
-    });
-    if (outcome === "duplicate-changed") {
-      await openFormDuplicateConfirmation(current.submission, current.action);
-    } else if (outcome === "applied") {
-      setLastSavedFormDraft(null);
-    }
-  }, [openFormDuplicateConfirmation, pendingFormDuplicate, runTransition]);
+  }, [blockedSubmissionIds, loadSubmissions, missingCccdSubmissionIds, runTransition]);
 
   const onPaymentEntryVersionChange = useCallback((rowId: string, entryVersion: number) => {
     invalidateStagedUndo();
@@ -2732,14 +2625,8 @@ export function DirectEntryLive({
             busySubmissionId={busySubmissionId}
             blockedSubmissionIds={blockedSubmissionIds}
             missingCccdSubmissionIds={missingCccdSubmissionIds}
-            preflightBeforeSubmit={inputMode !== "form"}
             officialSubmitLabel={inputMode === "form" ? "Gửi chính thức" : undefined}
-            duplicateConfirmationQuestion={inputMode === "form"
-              ? "Bạn chắc chắn vẫn muốn gửi chính thức hồ sơ này?"
-              : undefined}
-            duplicateConfirmationLabel={inputMode === "form" ? "Vẫn gửi chính thức" : undefined}
             onLoadMore={() => void loadSubmissions("append")}
-            onPreflight={preflightDuplicateCccd}
             onTransition={(input) => runTransition(input)}
             onEditDraft={(submission) => void reloadSubmissionDraft(submission)}
             onManageDocuments={(submission) => setManageDocumentsSubmission(submission)}
@@ -2827,19 +2714,6 @@ export function DirectEntryLive({
             capabilities={capabilities}
             defaultProjectId={initialProjectId}
             onSaved={handleWorkerIntakeSaved}
-          />
-
-          <DirectEntryDuplicateCccdDialog
-            preflight={pendingFormDuplicate?.preflight ?? null}
-            submitting={pendingFormDuplicate !== null &&
-              busySubmissionId === pendingFormDuplicate.submission.submission_id}
-            confirmationQuestion="Bạn chắc chắn vẫn muốn gửi chính thức hồ sơ này?"
-            confirmationLabel="Vẫn gửi chính thức"
-            onBack={() => setPendingFormDuplicate(null)}
-            onConfirm={() => void confirmFormDuplicateSubmission()}
-            onOpenChange={(open) => {
-              if (!open) setPendingFormDuplicate(null);
-            }}
           />
           {submissionDeleteNotice !== null && (
             <p
