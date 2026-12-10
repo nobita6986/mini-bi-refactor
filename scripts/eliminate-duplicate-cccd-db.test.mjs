@@ -354,13 +354,13 @@ describe("Eliminate Duplicate CCCD & Retire Withdraw — PG18 Acceptance Suite",
     pgLog = path.join(tmpDir, "pg.log");
     port = await freePort();
 
-    runBin(initdb, ["-D", pgData, "-U", "postgres", "-A", "trust", "-E", "UTF8", "--no-sync"], {
+    runBin(initdb, ["-D", pgData, "-U", "postgres", "-A", "trust", "--encoding=UTF8", "--locale=C", "--no-sync"], {
       ignoreOutput: true,
     });
     runBin(pgCtl, [
       "-D", pgData,
       "-l", pgLog,
-      "-o", `-p ${port} -c listen_addresses=127.0.0.1 -c fsync=off -c full_page_writes=off`,
+      "-o", `-F -h 127.0.0.1 -p ${port} ${process.platform === "win32" ? "" : '-k "" '}-c fsync=off -c full_page_writes=off`,
       "-w",
       "start",
     ], { ignoreOutput: true });
