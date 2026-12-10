@@ -674,6 +674,10 @@ export const crmOperateNavPredicate: NavCapabilityPredicate = (actor) =>
   isInternalBiActor(actor) &&
   (adminAuthorityNavPredicate(actor) || actor.hasCrmOperateAccess === true);
 
+export const crmManageNavPredicate: NavCapabilityPredicate = (actor) =>
+  isInternalBiActor(actor) &&
+  (adminAuthorityNavPredicate(actor) || actor.hasCrmManagementAccess === true);
+
 export const crmManagementOrBodNavPredicate: NavCapabilityPredicate = (actor) =>
   isInternalBiActor(actor) &&
   (adminAuthorityNavPredicate(actor) ||
@@ -755,6 +759,7 @@ export const NAV_CAPABILITY_PREDICATES: Readonly<Record<string, NavCapabilityPre
   work_report_delegations: workReportDelegationPredicate,
   workforce_offboarding: workforceOffboardingNavPredicate,
   crm_operate: crmOperateNavPredicate,
+  crm_manage: crmManageNavPredicate,
   crm_management_or_bod: crmManagementOrBodNavPredicate,
   partner_vendor: partnerVendorNavPredicate,
   partner_collaborator: partnerCollaboratorNavPredicate,

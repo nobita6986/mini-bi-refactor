@@ -2478,19 +2478,42 @@ test("canManageWorkerReviewHolds mirrors SQL worker_identity__internal_assert_re
   );
 });
 
-test("CRM nav predicates enforce fail-closed role scoping for Agent, Manager, BOD Viewer, Full Admin, Partner, and Worker", () => {
-  const { crmOperateNavPredicate, crmManagementOrBodNavPredicate } = cap;
+test("CRM nav predicates enforce fail-closed role scoping for Agent, Manager, Admin, BOD Viewer, Full Admin, Partner, and Worker", () => {
+  const { crmOperateNavPredicate, crmManageNavPredicate, crmManagementOrBodNavPredicate } = cap;
+  const crmIdsFor = (actor) =>
+    filterEntriesForActor({
+      viewport: "desktop",
+      directEntryEnabled: true,
+      actor,
+      decide: decideFor(actor, "desktop"),
+    })
+      .filter((entry) => entry.group === "crm")
+      .map((entry) => entry.id);
+
   const fullAdmin = makeActor(["entry_admin", "recruiter_master_manage", "team_master_manage"], [{ kind: "all", reference: "all" }]);
   assert.equal(crmOperateNavPredicate(fullAdmin), true);
+  assert.equal(crmManageNavPredicate(fullAdmin), true);
   assert.equal(crmManagementOrBodNavPredicate(fullAdmin), true);
+  assert.deepEqual(crmIdsFor(fullAdmin), [
+    "crm-today",
+    "crm-leads",
+    "crm-inbox",
+    "crm-re-engagement",
+    "crm-management",
+  ]);
 
   const agent = { capabilities: [], scopes: [], hasCrmAccess: true, hasCrmOperateAccess: true, hasCrmManagementAccess: false, hasCrmBodAnalyticsAccess: false };
   assert.equal(crmOperateNavPredicate(agent), true);
+  assert.equal(crmManageNavPredicate(agent), false);
   assert.equal(crmManagementOrBodNavPredicate(agent), false);
+  assert.deepEqual(crmIdsFor(agent), ["crm-today", "crm-leads", "crm-inbox"]);
 
   const bodViewer = { capabilities: [], scopes: [], hasCrmAccess: true, hasCrmOperateAccess: false, hasCrmManagementAccess: false, hasCrmBodAnalyticsAccess: true };
   assert.equal(crmOperateNavPredicate(bodViewer), false);
+  assert.equal(crmManageNavPredicate(bodViewer), false);
   assert.equal(crmManagementOrBodNavPredicate(bodViewer), true);
+  assert.deepEqual(crmIdsFor(bodViewer), ["crm-management"]);
+
   const inboxEntry = CURRENT_NAV_ENTRIES.find((entry) => entry.id === "crm-inbox");
   assert.ok(inboxEntry, "crm-inbox entry exists");
   assert.equal(inboxEntry.label, "Hộp thư OA & Fanpage");
@@ -2517,9 +2540,51 @@ test("CRM nav predicates enforce fail-closed role scoping for Agent, Manager, BO
     "CRM_AGENT with can_operate_leads sees /crm/inbox",
   );
 
+  const reEngagementEntry = CURRENT_NAV_ENTRIES.find((entry) => entry.id === "crm-re-engagement");
+  assert.ok(reEngagementEntry, "crm-re-engagement entry exists");
+  assert.equal(reEngagementEntry.capability, "crm_manage");
+  assert.equal(
+    decideNavEntryVisibility({
+      capabilityKey: reEngagementEntry.capability,
+      actor: agent,
+      viewport: "desktop",
+      entryVisibleInViewport: reEngagementEntry.visibility.desktop,
+    }),
+    false,
+    "CRM_AGENT must NOT see /crm/re-engagement in navigation",
+  );
+  assert.equal(
+    decideNavEntryVisibility({
+      capabilityKey: reEngagementEntry.capability,
+      actor: bodViewer,
+      viewport: "desktop",
+      entryVisibleInViewport: reEngagementEntry.visibility.desktop,
+    }),
+    false,
+    "CRM_BOD_VIEWER must NOT see /crm/re-engagement in navigation",
+  );
+
   const manager = { capabilities: [], scopes: [], hasCrmAccess: true, hasCrmOperateAccess: true, hasCrmManagementAccess: true, hasCrmBodAnalyticsAccess: true };
   assert.equal(crmOperateNavPredicate(manager), true);
+  assert.equal(crmManageNavPredicate(manager), true);
   assert.equal(crmManagementOrBodNavPredicate(manager), true);
+  assert.deepEqual(crmIdsFor(manager), [
+    "crm-today",
+    "crm-leads",
+    "crm-inbox",
+    "crm-re-engagement",
+    "crm-management",
+  ]);
+  assert.equal(
+    decideNavEntryVisibility({
+      capabilityKey: reEngagementEntry.capability,
+      actor: manager,
+      viewport: "desktop",
+      entryVisibleInViewport: reEngagementEntry.visibility.desktop,
+    }),
+    true,
+    "CRM_MANAGER / CRM_ADMIN with hasCrmManagementAccess sees /crm/re-engagement",
+  );
 
   const partnerWithSpoofedCrm = {
     capabilities: [],
@@ -2529,6 +2594,7 @@ test("CRM nav predicates enforce fail-closed role scoping for Agent, Manager, BO
     partner_account: { partner_kind: "VENDOR", must_change_password: false },
   };
   assert.equal(crmOperateNavPredicate(partnerWithSpoofedCrm), false);
+  assert.equal(crmManageNavPredicate(partnerWithSpoofedCrm), false);
   assert.equal(crmManagementOrBodNavPredicate(partnerWithSpoofedCrm), false);
 
   const workerWithSpoofedCrm = {
@@ -2539,5 +2605,6 @@ test("CRM nav predicates enforce fail-closed role scoping for Agent, Manager, BO
     worker_account: { account_state: "ACTIVE", must_change_password: false },
   };
   assert.equal(crmOperateNavPredicate(workerWithSpoofedCrm), false);
+  assert.equal(crmManageNavPredicate(workerWithSpoofedCrm), false);
   assert.equal(crmManagementOrBodNavPredicate(workerWithSpoofedCrm), false);
 });

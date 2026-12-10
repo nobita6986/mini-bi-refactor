@@ -863,3 +863,75 @@ test("Vendor/CTV offboarding origin_kind and pool_bucket pass through API & repo
   );
   assert.equal(offBadOrigin.status, 400);
 });
+
+test("Hotfix #3: Offboarding API rejects CRM_AGENT and CRM_BOD_VIEWER with 403 CRM_FORBIDDEN and allows CRM_MANAGER", async () => {
+  const forbiddenSetup = makeDeps(async () => ({
+    data: null,
+    error: { code: "PT403", message: "CRM_FORBIDDEN" },
+  }));
+
+  const agentListRes = await handleGetCrmOffboarding(
+    makeRequest("/api/crm/offboarding"),
+    "true",
+    forbiddenSetup.dependencies,
+  );
+  assert.equal(agentListRes.status, 403);
+  assert.equal(agentListRes.headers.get("cache-control"), "private, no-store");
+  assert.deepEqual(await agentListRes.json(), { ok: false, code: "CRM_FORBIDDEN" });
+
+  const agentEnqueueRes = await handlePostCrmOffboardingEnqueue(
+    makeRequest("/api/crm/offboarding/enqueue", {
+      method: "POST",
+      body: { entry_ids: [CYCLE_ID], assign_to_self: false },
+    }),
+    "true",
+    forbiddenSetup.dependencies,
+  );
+  assert.equal(agentEnqueueRes.status, 403);
+  assert.equal(agentEnqueueRes.headers.get("cache-control"), "private, no-store");
+  assert.deepEqual(await agentEnqueueRes.json(), { ok: false, code: "CRM_FORBIDDEN" });
+
+  const mgrSetup = makeDeps(async (fn) => {
+    if (fn === "crm_list_offboarding_candidates_v3") {
+      return {
+        data: {
+          items: [],
+          pagination: { page: 1, page_size: 20, total_count: 0, total_pages: 0 },
+          applied_policy: {
+            min_off_days: 14,
+            recare_cooldown_days: 30,
+            excluded_keywords: [],
+            only_with_phone: true,
+          },
+        },
+        error: null,
+      };
+    }
+    if (fn === "crm_enqueue_offboarding_candidates_v1") {
+      return {
+        data: { enqueued_count: 1, skipped_count: 0, enqueued: [], skipped: [] },
+        error: null,
+      };
+    }
+    throw new Error(`unexpected rpc ${fn}`);
+  });
+
+  const mgrListRes = await handleGetCrmOffboarding(
+    makeRequest("/api/crm/offboarding"),
+    "true",
+    mgrSetup.dependencies,
+  );
+  assert.equal(mgrListRes.status, 200);
+  assert.equal(mgrSetup.calls[0].fn, "crm_list_offboarding_candidates_v3");
+
+  const mgrEnqueueRes = await handlePostCrmOffboardingEnqueue(
+    makeRequest("/api/crm/offboarding/enqueue", {
+      method: "POST",
+      body: { entry_ids: [CYCLE_ID], assign_to_self: false },
+    }),
+    "true",
+    mgrSetup.dependencies,
+  );
+  assert.equal(mgrEnqueueRes.status, 200);
+  assert.equal(mgrSetup.calls[1].fn, "crm_enqueue_offboarding_candidates_v1");
+});

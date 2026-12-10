@@ -102,6 +102,7 @@ export type NavCapability =
   | "work_report_delegations"
   | "workforce_offboarding"
   | "crm_operate"
+  | "crm_manage"
   | "crm_management_or_bod"
   | "leave"
   | "leave_approvals"
@@ -446,7 +447,7 @@ export const NAV_ENTRIES: ReadonlyArray<NavEntry> = [
     description: "Danh sách NLĐ đã nghỉ việc đủ điều kiện tái chăm sóc tuyển dụng.",
     icon: UserSearch,
     status: "current",
-    capability: "crm_operate",
+    capability: "crm_manage",
     group: "crm",
     visibility: { desktop: true, mobile: true },
   },

@@ -687,7 +687,7 @@ describe("CRM V1 Foundation — Real PostgreSQL 18 Integration & Concurrency", (
 
     // Verify module_code = 'crm' persisted in authz_user_group_module_roles & invalid role rejected by domain CHECK
     const { rows: persistedRoles } = await db.query(
-      `select role_code from public.authz_user_group_module_roles
+      `select distinct role_code from public.authz_user_group_module_roles
         where module_code = 'crm' and ended_at is null order by role_code`,
     );
     assert.deepEqual(
@@ -874,6 +874,20 @@ describe("CRM V1 Foundation — Real PostgreSQL 18 Integration & Concurrency", (
       "crm_list_reconcile_queue_v1",
       [actors.agent1.auth, actors.agent1.app, "PENDING_RECONCILE", 1, 20],
       CASTS.listReconcile,
+      "PT403",
+    );
+    await expectRpcError(
+      db,
+      "crm_list_offboarding_candidates_v1",
+      [actors.agent1.auth, actors.agent1.app, null, null, null, null, null, null, 1, 20],
+      CASTS.listOffboarding,
+      "PT403",
+    );
+    await expectRpcError(
+      db,
+      "crm_enqueue_offboarding_candidates_v1",
+      [actors.agent1.auth, actors.agent1.app, [nextUuid()], false, null, null, null, nextIdem("agtoff")],
+      CASTS.enqueueOffboarding,
       "PT403",
     );
     await expectRpcError(
@@ -1649,10 +1663,26 @@ describe("CRM V1 Foundation — Real PostgreSQL 18 Integration & Concurrency", (
       disableOffboardingAutoTrigger: true,
     });
 
-    const offDefault = await rpcOn(
+    // Hotfix #3: CRM_AGENT fails closed on offboarding list & enqueue; CRM_MANAGER succeeds
+    await expectRpcError(
       db,
       "crm_list_offboarding_candidates_v1",
       [actors.agent1.auth, actors.agent1.app, null, null, null, null, null, null, 1, 50],
+      CASTS.listOffboarding,
+      "PT403",
+    );
+    await expectRpcError(
+      db,
+      "crm_enqueue_offboarding_candidates_v1",
+      [actors.agent1.auth, actors.agent1.app, [eElig.entryId], false, "PROJ_CRM_2", parkId, null, nextIdem("enqoff_deny")],
+      CASTS.enqueueOffboarding,
+      "PT403",
+    );
+
+    const offDefault = await rpcOn(
+      db,
+      "crm_list_offboarding_candidates_v1",
+      [actors.manager.auth, actors.manager.app, null, null, null, null, null, null, 1, 50],
       CASTS.listOffboarding,
     );
     const defaultIds = offDefault.items.map((it) => it.entry_id);
@@ -1662,7 +1692,7 @@ describe("CRM V1 Foundation — Real PostgreSQL 18 Integration & Concurrency", (
     const offNoKw = await rpcOn(
       db,
       "crm_list_offboarding_candidates_v1",
-      [actors.agent1.auth, actors.agent1.app, null, null, [], null, null, null, 1, 50],
+      [actors.manager.auth, actors.manager.app, null, null, [], null, null, null, 1, 50],
       CASTS.listOffboarding,
     );
     assert.deepEqual(
@@ -1675,7 +1705,7 @@ describe("CRM V1 Foundation — Real PostgreSQL 18 Integration & Concurrency", (
       db,
       "crm_enqueue_offboarding_candidates_v1",
       [
-        actors.agent1.auth, actors.agent1.app,
+        actors.manager.auth, actors.manager.app,
         [eElig.entryId, eOnOtherOff.entryId, ePendOff.entryId, eOpenOff.entryId, eDncOff.entryId],
         false, "PROJ_CRM_2", parkId, null, nextIdem("enqoff"),
       ],
@@ -2095,7 +2125,7 @@ describe("CRM V1 Foundation — Real PostgreSQL 18 Integration & Concurrency", (
     const firstEnq = await rpcOn(
       db,
       "crm_enqueue_offboarding_candidates_v1",
-      [actors.agent1.auth, actors.agent1.app, [eRecare.entryId], true, "PROJ_CRM_1", parkId, null, nextIdem("recare1")],
+      [actors.manager.auth, actors.manager.app, [eRecare.entryId], true, "PROJ_CRM_1", parkId, null, nextIdem("recare1")],
       CASTS.enqueueOffboarding,
     );
     assert.equal(firstEnq.enqueued_count, 1);
@@ -2104,7 +2134,7 @@ describe("CRM V1 Foundation — Real PostgreSQL 18 Integration & Concurrency", (
       db,
       "crm_record_contact_attempt_v1",
       [
-        actors.agent1.auth, actors.agent1.app, firstCycleId, 1,
+        actors.manager.auth, actors.manager.app, firstCycleId, 1,
         "CALL", "OUTBOUND", "CONNECTED_NOT_INTERESTED", true,
         "Chưa sẵn sàng đi làm lại", null, "CLOSED_NO_CONVERT", "NOT_READY", "Đóng đợt 1", false, null, nextIdem("recareclose"),
       ],
@@ -2117,7 +2147,7 @@ describe("CRM V1 Foundation — Real PostgreSQL 18 Integration & Concurrency", (
     const secondEnq = await rpcOn(
       db,
       "crm_enqueue_offboarding_candidates_v1",
-      [actors.agent1.auth, actors.agent1.app, [eRecare.entryId], false, "PROJ_CRM_2", parkId, null, nextIdem("recare2")],
+      [actors.manager.auth, actors.manager.app, [eRecare.entryId], false, "PROJ_CRM_2", parkId, null, nextIdem("recare2")],
       CASTS.enqueueOffboarding,
     );
     assert.equal(secondEnq.enqueued_count, 1);

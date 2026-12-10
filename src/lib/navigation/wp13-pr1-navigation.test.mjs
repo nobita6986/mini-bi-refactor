@@ -126,6 +126,10 @@ function makeNavActor({
   hasLeaveAdminAccess = false,
   hasSalaryAdvanceAccess = false,
   hasAttendanceDepartmentHeadAccess = false,
+  hasCrmAccess = false,
+  hasCrmOperateAccess = false,
+  hasCrmManagementAccess = false,
+  hasCrmBodAnalyticsAccess = false,
   allowed_worker_tabs,
 } = {}) {
   return {
@@ -144,6 +148,10 @@ function makeNavActor({
     hasLeaveAdminAccess,
     hasSalaryAdvanceAccess,
     hasAttendanceDepartmentHeadAccess,
+    hasCrmAccess,
+    hasCrmOperateAccess,
+    hasCrmManagementAccess,
+    hasCrmBodAnalyticsAccess,
     ...(allowed_worker_tabs !== undefined ? { allowed_worker_tabs } : {}),
   };
 }
@@ -1389,5 +1397,229 @@ test("Duyệt phép nav badge syncs live (1 -> 0 removal without reload, and upd
   } finally {
     globalThis.window = prevWindow;
     globalThis.CustomEvent = prevCustomEvent;
+  }
+});
+
+test("CRM Hotfix #3: /crm/re-engagement nav, page gate, and legacy offboarding redirects enforce MANAGE-only", async () => {
+  // 1. Nav visibility across CRM_AGENT (incl. Recruiter), CRM_MANAGER/CRM_ADMIN, Full Admin, CRM_BOD_VIEWER
+  const recruiterAgent = makeNavActor({
+    capabilities: ["entry_own"],
+    scopes: [{ kind: "own" }],
+    effective_grants: [makeGrant("entry_own", "OWN")],
+    hasCrmAccess: true,
+    hasCrmOperateAccess: true,
+    hasCrmManagementAccess: false,
+    hasCrmBodAnalyticsAccess: false,
+  });
+  const crmManager = makeNavActor({
+    hasCrmAccess: true,
+    hasCrmOperateAccess: true,
+    hasCrmManagementAccess: true,
+    hasCrmBodAnalyticsAccess: true,
+  });
+  const crmBodViewer = makeNavActor({
+    hasCrmAccess: true,
+    hasCrmOperateAccess: false,
+    hasCrmManagementAccess: false,
+    hasCrmBodAnalyticsAccess: true,
+  });
+
+  for (const viewport of ["desktop", "mobile"]) {
+    const agentItems = simulateAppShellMenu({ actor: recruiterAgent, viewport });
+    const agentCrmIds = agentItems.filter((item) => item.group === "crm").map((item) => item.id);
+    assert.deepEqual(
+      agentCrmIds,
+      ["crm-today", "crm-leads", "crm-inbox"],
+      `${viewport}: CRM_AGENT / Recruiter sees exact 3 CRM nav items (no crm-re-engagement)`,
+    );
+    assert.equal(findActiveNavEntry("/crm/re-engagement", agentItems), undefined);
+
+    const mgrItems = simulateAppShellMenu({ actor: crmManager, viewport });
+    const mgrCrmIds = mgrItems.filter((item) => item.group === "crm").map((item) => item.id);
+    assert.deepEqual(
+      mgrCrmIds,
+      ["crm-today", "crm-leads", "crm-inbox", "crm-re-engagement", "crm-management"],
+      `${viewport}: CRM_MANAGER / CRM_ADMIN sees all 5 CRM nav items`,
+    );
+    assert.equal(findActiveNavEntry("/crm/re-engagement", mgrItems)?.id, "crm-re-engagement");
+
+    const bodItems = simulateAppShellMenu({ actor: crmBodViewer, viewport });
+    const bodCrmIds = bodItems.filter((item) => item.group === "crm").map((item) => item.id);
+    assert.deepEqual(
+      bodCrmIds,
+      ["crm-management"],
+      `${viewport}: CRM_BOD_VIEWER sees exact 1 CRM nav item (no crm-re-engagement)`,
+    );
+    assert.equal(findActiveNavEntry("/crm/re-engagement", bodItems), undefined);
+  }
+
+  // 2. Runtime page gate on src/app/crm/re-engagement/page.tsx
+  class RedirectSignal extends Error {
+    constructor(target) {
+      super(`REDIRECT:${target}`);
+      this.target = target;
+    }
+  }
+  const makeRedirect = (target) => {
+    throw new RedirectSignal(target);
+  };
+  let mockedCrmAccess = {
+    canAccess: false,
+    canOperateLeads: false,
+    canManageCrm: false,
+    canViewBodAnalytics: false,
+  };
+
+  const reEngagementPageMod = loadTsxModule("src/app/crm/re-engagement/page.tsx", {
+    "next/navigation": { redirect: makeRedirect },
+    "next/server": { connection: async () => {} },
+    "@/components/auth/access-denied": {
+      AccessDenied: function AccessDenied() {
+        return React.createElement("div", { "data-testid": "access-denied" }, "AccessDenied");
+      },
+    },
+    "@/components/crm/crm-re-engagement-workspace": {
+      CrmReEngagementWorkspace: function CrmReEngagementWorkspace({ access }) {
+        return React.createElement(
+          "div",
+          { "data-testid": "reengagement-workspace", "data-manage": String(access.canManageCrm) },
+          "ReEngagementWorkspace",
+        );
+      },
+    },
+    "@/lib/navigation/resolve-nav-actor": {
+      resolveCrmAccessForRequest: async () => mockedCrmAccess,
+    },
+  });
+  const CrmReEngagementPage = reEngagementPageMod.default;
+
+  // CRM_AGENT -> renders <AccessDenied />
+  mockedCrmAccess = {
+    canAccess: true,
+    canOperateLeads: true,
+    canManageCrm: false,
+    canViewBodAnalytics: false,
+  };
+  const agentRendered = renderToStaticMarkup(await CrmReEngagementPage());
+  assert.match(agentRendered, /data-testid="access-denied"/);
+  assert.doesNotMatch(agentRendered, /data-testid="reengagement-workspace"/);
+
+  // CRM_BOD_VIEWER -> redirects to /crm/management?tab=analytics
+  mockedCrmAccess = {
+    canAccess: true,
+    canOperateLeads: false,
+    canManageCrm: false,
+    canViewBodAnalytics: true,
+  };
+  await assert.rejects(
+    () => CrmReEngagementPage(),
+    (err) => err instanceof RedirectSignal && err.target === "/crm/management?tab=analytics",
+  );
+
+  // CRM_MANAGER / CRM_ADMIN -> renders <CrmReEngagementWorkspace />
+  mockedCrmAccess = {
+    canAccess: true,
+    canOperateLeads: true,
+    canManageCrm: true,
+    canViewBodAnalytics: true,
+  };
+  const mgrRendered = renderToStaticMarkup(await CrmReEngagementPage());
+  assert.match(mgrRendered, /data-testid="reengagement-workspace"/);
+  assert.match(mgrRendered, /data-manage="true"/);
+
+  // 3. Runtime redirects on /workforce/offboarding and /dashboard?tab=offboarding
+  const prevApiEnabled = process.env.DIRECT_ENTRY_API_ENABLED;
+  process.env.DIRECT_ENTRY_API_ENABLED = "true";
+  try {
+    const internalActor = {
+      ok: true,
+      actor: {
+        auth_subject: "11111111-1111-4111-8111-111111111111",
+        app_user_id: "22222222-2222-4222-8222-222222222222",
+        enabled: true,
+        capabilities: [],
+        scopes: [],
+      },
+    };
+    const workforceOffboardingMod = loadTsxModule("src/app/workforce/offboarding/page.tsx", {
+      "next/navigation": {
+        redirect: makeRedirect,
+        notFound: () => {
+          throw new Error("NOT_FOUND");
+        },
+      },
+      "next/server": { connection: async () => {} },
+      "@/components/auth/access-denied": {
+        AccessDenied: () => null,
+        AccountUnavailable: () => null,
+      },
+      "@/components/auth/temporary-unavailable": { TemporaryUnavailable: () => null },
+      "@/lib/auth/session-page-access": { decideSessionPageAccess: () => "ALLOW" },
+      "@/lib/navigation/resolve-nav-actor": {
+        resolveActorForRequest: async () => internalActor,
+        resolveCrmAccessForRequest: async () => mockedCrmAccess,
+      },
+    });
+    const dashboardPageMod = loadTsxModule("src/app/dashboard/page.tsx", {
+      "next/navigation": { redirect: makeRedirect },
+      "next/server": { connection: async () => {} },
+      "@/components/auth/access-denied": {
+        AccessDenied: () => null,
+        AccountUnavailable: () => null,
+      },
+      "@/components/auth/temporary-unavailable": { TemporaryUnavailable: () => null },
+      "@/components/dashboard/dashboard-view": { DashboardView: () => null },
+      "@/lib/auth/direct-entry-page-access": {
+        canViewCccdReviewReport: () => false,
+        canViewDeepWorkforceReport: () => false,
+      },
+      "@/lib/auth/session-page-access": { decideSessionPageAccess: () => "ALLOW" },
+      "@/lib/navigation/resolve-nav-actor": {
+        resolveActorForRequest: async () => internalActor,
+        resolveCrmAccessForRequest: async () => mockedCrmAccess,
+      },
+      "@/lib/reporting/p2-w04a-reporting-server": { fetchCutoverReporting: async () => ({ ok: false }) },
+      "@/lib/reporting/p2-w04a-options-server": { fetchCutoverReportingOptions: async () => ({ ok: false }) },
+    });
+
+    const cases = [
+      {
+        label: "CRM_MANAGER",
+        access: { canAccess: true, canOperateLeads: true, canManageCrm: true, canViewBodAnalytics: true },
+        expected: "/crm/re-engagement",
+      },
+      {
+        label: "CRM_AGENT",
+        access: { canAccess: true, canOperateLeads: true, canManageCrm: false, canViewBodAnalytics: false },
+        expected: "/crm/leads",
+      },
+      {
+        label: "CRM_BOD_VIEWER",
+        access: { canAccess: true, canOperateLeads: false, canManageCrm: false, canViewBodAnalytics: true },
+        expected: "/dashboard",
+      },
+      {
+        label: "NON_CRM",
+        access: { canAccess: false, canOperateLeads: false, canManageCrm: false, canViewBodAnalytics: false },
+        expected: "/dashboard",
+      },
+    ];
+
+    for (const item of cases) {
+      mockedCrmAccess = item.access;
+      await assert.rejects(
+        () => workforceOffboardingMod.default(),
+        (err) => err instanceof RedirectSignal && err.target === item.expected,
+        `/workforce/offboarding (${item.label}) must redirect to ${item.expected}`,
+      );
+      await assert.rejects(
+        () => dashboardPageMod.default({ searchParams: Promise.resolve({ tab: "offboarding" }) }),
+        (err) => err instanceof RedirectSignal && err.target === item.expected,
+        `/dashboard?tab=offboarding (${item.label}) must redirect to ${item.expected}`,
+      );
+    }
+  } finally {
+    if (prevApiEnabled === undefined) delete process.env.DIRECT_ENTRY_API_ENABLED;
+    else process.env.DIRECT_ENTRY_API_ENABLED = prevApiEnabled;
   }
 });

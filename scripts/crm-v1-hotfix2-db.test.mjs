@@ -23,6 +23,11 @@
  *      (BOD PT403, manager vs agent visibility), evidence snapshot, notifications, OCC PT409,
  *      immutable `direct_entries.recruiter_id`, and real PG18 multi-connection concurrency races
  *      (`APPROVE_CLAIMANT` vs `REJECT`, and dispute resolve vs `crm_resolve_reconcile_conversion_v1`).
+ *   6. (Hotfix #3) `RECRUITER_OPERATIONS` auto `crm:CRM_AGENT` grant (actor access, X1 offboarding
+ *      priority trigger & X2 Web Quick-Apply PM priority routing) + MANAGE-only lock on all 4
+ *      offboarding candidate RPCs (`v1`/`v2`/`v3`/`enqueue_v1`) denying `RECRUITER_OPERATIONS`,
+ *      MKT `CRM_AGENT`, and `CRM_BOD_VIEWER` (`PT403 CRM_FORBIDDEN`) while allowing `CRM_MANAGER`
+ *      and `CRM_ADMIN`.
  */
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -159,6 +164,10 @@ const CASTS = {
   listOffboardingV3: [
     "uuid", "uuid", "integer", "integer", "text[]", "text", "uuid", "text", "integer", "integer", "text", "boolean",
   ],
+  enqueueOffboarding: ["uuid", "uuid", "uuid[]", "boolean", "text", "uuid", "uuid", "text"],
+  resolveAccess: ["uuid", "uuid"],
+  createPost: ["uuid", "uuid", "jsonb", "text"],
+  publicApply: ["text", "text", "text", "text"],
   listNotifications: ["uuid", "uuid", "integer"],
   markNotificationsRead: ["uuid", "uuid", "uuid[]", "boolean"],
   lookupDisputeEntries: ["uuid", "uuid", "text", "uuid"],
@@ -2011,5 +2020,379 @@ describe("CRM V1 Hotfix 2 — Real PG18 Retire Joining, Offboarding Phone Filter
       assert.equal(finalConvs.length, 1, `iter ${iter}: exact 1 CONFIRMED conversion must exist`);
       assert.equal(finalConvs[0].marketing_owner_app_user_id, actors.agentB.app);
     }
+  });
+
+  it("6. (Hotfix #3) RECRUITER_OPERATIONS auto CRM_AGENT grant (X1 offboarding & X2 Web PM priority) + MANAGE-only lock on offboarding candidate RPCs", async () => {
+    const work30Ago = await addDaysVn(todayVn, -30);
+    const off20Ago = await addDaysVn(todayVn, -20);
+    const off2Ago = await addDaysVn(todayVn, -2);
+
+    // Policy X1 / X2 settings
+    const { rows: [policy] } = await db.query(
+      `select auto_assign_offboarding_to_recruiter,
+              recruiter_offboarding_priority_days,
+              auto_assign_web_lead_to_pm,
+              web_lead_pm_priority_days
+         from public.crm_policy_settings
+        where policy_key = 'DEFAULT'`,
+    );
+    assert.equal(policy.auto_assign_offboarding_to_recruiter, true);
+    assert.ok(policy.recruiter_offboarding_priority_days > 0);
+    assert.equal(policy.auto_assign_web_lead_to_pm, true);
+    assert.ok(policy.web_lead_pm_priority_days > 0);
+
+    // Seed eligible OFF workers for MANAGE-only checks & manager/admin enqueue
+    const wHf3Mgr = await createWorkerProfile({ displayName: "Off HF3 Manager Enqueue", phone: "0977600201", cccd: "079200060201" });
+    const eHf3Mgr = await createSubmittedEntry({
+      projectId: "PROJ_HF2_A",
+      displayName: "Off HF3 Manager Enqueue",
+      phone: "0977600201",
+      cccd: wHf3Mgr.cccd,
+      workerId: wHf3Mgr.workerId,
+      firstWorkDate: work30Ago,
+      recruiterId: recAgentAId,
+      statusEvents: [
+        { status: "ON", effectiveDate: work30Ago },
+        { status: "OFF", effectiveDate: off20Ago, leaveReason: "Xin nghỉ cá nhân" },
+      ],
+      disableOffboardingAutoTrigger: true,
+    });
+    const wHf3Adm = await createWorkerProfile({ displayName: "Off HF3 Admin Enqueue", phone: "0977600202", cccd: "079200060202" });
+    const eHf3Adm = await createSubmittedEntry({
+      projectId: "PROJ_HF2_A",
+      displayName: "Off HF3 Admin Enqueue",
+      phone: "0977600202",
+      cccd: wHf3Adm.cccd,
+      workerId: wHf3Adm.workerId,
+      firstWorkDate: work30Ago,
+      recruiterId: recVendorId,
+      providerType: "vendor",
+      vendorId: "hf2_vnd",
+      entryTeamId: sysVendorTeamId,
+      statusEvents: [
+        { status: "ON", effectiveDate: work30Ago },
+        { status: "OFF", effectiveDate: off20Ago, leaveReason: "Hết dự án thời vụ" },
+      ],
+      disableOffboardingAutoTrigger: true,
+    });
+
+    async function assertAllFourOffboardingRpcsDenied(actor, label) {
+      await expectRpcError(
+        db,
+        "crm_list_offboarding_candidates_v1",
+        [actor.auth, actor.app, 14, 30, null, null, null, null, 1, 20],
+        CASTS.listOffboardingV1,
+        "PT403",
+        /CRM_FORBIDDEN/,
+      );
+      await expectRpcError(
+        db,
+        "crm_list_offboarding_candidates_v2",
+        [actor.auth, actor.app, 14, 30, null, null, null, null, 1, 20, null],
+        CASTS.listOffboardingV2,
+        "PT403",
+        /CRM_FORBIDDEN/,
+      );
+      await expectRpcError(
+        db,
+        "crm_list_offboarding_candidates_v3",
+        [actor.auth, actor.app, 14, 30, null, null, null, null, 1, 20, null, true],
+        CASTS.listOffboardingV3,
+        "PT403",
+        /CRM_FORBIDDEN/,
+      );
+      await expectRpcError(
+        db,
+        "crm_enqueue_offboarding_candidates_v1",
+        [actor.auth, actor.app, [eHf3Mgr.entryId], false, null, null, null, nextIdem(`hf3_deny_${label}`)],
+        CASTS.enqueueOffboarding,
+        "PT403",
+        /CRM_FORBIDDEN/,
+      );
+    }
+
+    // -----------------------------------------------------------------------
+    // Test A — RECRUITER_OPERATIONS auto CRM_AGENT grant (NO custom CRM group)
+    // -----------------------------------------------------------------------
+    const { rows: [recOpsGroup] } = await db.query(
+      `select g.group_id::text as group_id
+         from public.authz_user_groups g
+         join public.organization_departments d on d.department_id = g.department_id and d.is_active = true
+        where g.code = 'RECRUITER_OPERATIONS'
+          and g.active = true
+          and g.team_id is null
+          and g.is_system_admin = false`,
+    );
+    assert.ok(recOpsGroup?.group_id, "active RECRUITER_OPERATIONS system group must exist");
+
+    const recruiterOps = await seedUser("hf3.recops", "NVTD Hệ Thống HF3", { deptKey: "RECRUITMENT" });
+    const assignRecOpsIdem = nextUuid();
+    await rpcOn(
+      db,
+      "direct_entry_authz_assign_group_member_admin",
+      [
+        OWNER.auth, OWNER.app, recruiterOps.app, recOpsGroup.group_id,
+        1, "Assign ONLY RECRUITER_OPERATIONS", assignRecOpsIdem,
+        sha256(`hf3:${recruiterOps.app}:${recOpsGroup.group_id}:${assignRecOpsIdem}`),
+      ],
+      CASTS.assignGroup,
+    );
+
+    // Prove recruiterOps belongs ONLY to RECRUITER_OPERATIONS (zero custom CRM groups)
+    const { rows: recOpsMemberships } = await db.query(
+      `select g.code
+         from public.authz_user_group_members m
+         join public.authz_user_groups g on g.group_id = m.group_id
+        where m.app_user_id = $1::uuid and m.ended_at is null`,
+      [recruiterOps.app],
+    );
+    assert.deepEqual(recOpsMemberships.map((r) => r.code), ["RECRUITER_OPERATIONS"]);
+
+    // Actor access resolves automatically to CRM_AGENT
+    const recOpsAccess = await rpcOn(
+      db,
+      "crm_resolve_actor_access",
+      [recruiterOps.auth, recruiterOps.app],
+      CASTS.resolveAccess,
+    );
+    assert.equal(recOpsAccess.can_access, true);
+    assert.equal(recOpsAccess.can_operate_leads, true);
+    assert.equal(recOpsAccess.can_manage_crm, false);
+    assert.equal(recOpsAccess.can_admin_crm, false);
+    assert.deepEqual(recOpsAccess.roles, ["CRM_AGENT"]);
+
+    // Link recruiterOps as active HRP recruiter & verify automatic X1-day offboarding trigger priority assignment
+    const recOpsRecruiterId = await seedHrpRecruiter("NVTD Hệ Thống HF3", recruiterOps);
+    const wX1Off = await createWorkerProfile({ displayName: "Lao Động OFF NVTD HF3", phone: "0977600101", cccd: "079200060101" });
+    await createSubmittedEntry({
+      projectId: "PROJ_HF2_A",
+      displayName: "Lao Động OFF NVTD HF3",
+      phone: "0977600101",
+      cccd: wX1Off.cccd,
+      workerId: wX1Off.workerId,
+      firstWorkDate: work30Ago,
+      recruiterId: recOpsRecruiterId,
+      statusEvents: [
+        { status: "ON", effectiveDate: work30Ago },
+        { status: "OFF", effectiveDate: off2Ago, leaveReason: "Xin nghỉ cá nhân" },
+      ],
+      disableOffboardingAutoTrigger: false,
+    });
+    const { rows: [x1Cycle] } = await db.query(
+      `select c.queue_state,
+              c.assigned_app_user_id::text as assigned_app_user_id,
+              c.assignment_origin,
+              c.priority_reclaim_due_at,
+              extract(epoch from (c.priority_reclaim_due_at - c.assigned_at)) / 86400.0 as priority_days
+         from public.crm_care_cycles c
+         join public.crm_contacts ct on ct.contact_id = c.contact_id
+        where ct.worker_id = $1::uuid`,
+      [wX1Off.workerId],
+    );
+    assert.ok(x1Cycle, "OFF trigger must create care cycle for RECRUITER_OPERATIONS recruiter");
+    assert.equal(x1Cycle.queue_state, "ASSIGNED");
+    assert.equal(x1Cycle.assigned_app_user_id, recruiterOps.app);
+    assert.equal(x1Cycle.assignment_origin, "PRIORITY_OFFBOARDING_RECRUITER");
+    assert.ok(x1Cycle.priority_reclaim_due_at, "X1 priority_reclaim_due_at must be set");
+    assert.ok(
+      Math.abs(Number(x1Cycle.priority_days) - policy.recruiter_offboarding_priority_days) < 0.05,
+      `expected X1=${policy.recruiter_offboarding_priority_days}d priority window, got ${x1Cycle.priority_days}`,
+    );
+
+    // Assign recruiterOps as sole active PM on PROJ_HF3_PM & verify automatic X2-day Web Quick-Apply priority assignment
+    await db.query(
+      "insert into public.direct_entry_projects (project_id, display_name, active) values ('PROJ_HF3_PM', 'Dự án PM NVTD HF3', true)",
+    );
+    await db.query(
+      `insert into public.direct_entry_labor_types (labor_type_key, display_name, reporting_key, sort_order, active)
+       values ('CHINH_THUC', 'Chính thức', 'chinh_thuc', 10, true)
+       on conflict (labor_type_key) do update set active = true`,
+    );
+    await db.query(
+      `insert into public.direct_entry_project_manager_assignments (project_id, manager_recruiter_id, valid_from, is_current)
+       values ('PROJ_HF3_PM', $1::uuid, '2026-01-01', true)`,
+      [recOpsRecruiterId],
+    );
+    const briefPayload = {
+      project_id: "PROJ_HF3_PM",
+      industrial_park_id: parkId,
+      general: {
+        customer_name: "Khách hàng PM NVTD HF3",
+        investment_origin: "Nhật Bản",
+        manufacturing_industry: "Điện tử",
+        job_description: "Lắp ráp linh kiện điện tử",
+        environment_types: ["CLEAN_ROOM"],
+        work_postures: ["SITTING"],
+        shift_pattern: "TWO_SHIFTS",
+        shift_details: "Ca ngày 08h-20h / Ca đêm 20h-08h",
+        manager_name: "NVTD Hệ Thống HF3",
+        manager_phone: "0911222334",
+        labor_type_keys: ["CHINH_THUC"],
+        supply_schedule_text: "Đón cổng lúc 07h30",
+        expected_headcount: 50,
+      },
+      candidate: {
+        age_min: 18,
+        age_max: 42,
+        gender_requirement: "ANY",
+        education_requirement: "SECONDARY",
+        experience_required: false,
+        experience_details: null,
+        accept_former_customer_workers: true,
+        entry_assessment_text: null,
+        other_requirements_text: null,
+      },
+      compensation: {
+        base_salary_vnd: "6800000",
+        base_salary_conditions: "Đủ 26 công",
+        attendance_bonus_vnd: "500000",
+        attendance_bonus_conditions: "Không nghỉ phép",
+        living_allowance_vnd: "800000",
+        living_allowance_conditions: "Nhà ở + đi lại",
+        seniority_allowance_vnd: null,
+        seniority_allowance_conditions: null,
+        eyesight_allowance_vnd: null,
+        eyesight_allowance_conditions: null,
+        other_allowance_text: null,
+        average_income_min_vnd: "9500000",
+        average_income_max_vnd: "13000000",
+        salary_payment_schedule: "Ngày 10 hàng tháng",
+        salary_advance_available: true,
+        salary_advance_amount_vnd: "2000000",
+        salary_advance_schedule: "Ứng ngày 25",
+        weekly_salary_available: false,
+        weekly_salary_payment_schedule: null,
+        day_shift_8h_vnd: null,
+        day_shift_11h_vnd: null,
+        night_shift_8h_vnd: null,
+        night_shift_11h_vnd: null,
+        sunday_day_11h_vnd: null,
+        sunday_night_11h_vnd: null,
+        holiday_day_11h_vnd: null,
+        holiday_night_11h_vnd: null,
+        ppe_provided: true,
+        ppe_details: "Áo phòng sạch",
+        other_benefits: "Hỗ trợ KTX",
+      },
+      documents: {
+        require_original_cccd_and_copy: true,
+        require_certified_resume: false,
+        require_health_certificate_within_6_months: true,
+        require_photo_3x4: true,
+        require_degree_or_certificate: false,
+        require_social_insurance_book: false,
+        require_other_documents: false,
+        other_documents_text: null,
+      },
+    };
+    const hf3Brief = await rpcOn(
+      db,
+      "recruitment_post_create",
+      [recruiterOps.auth, recruiterOps.app, JSON.stringify(briefPayload), nextUuid()],
+      CASTS.createPost,
+    );
+    const { rows: [hf3Alias] } = await db.query(
+      "select alias_slug from public.recruitment_project_brief_slug_aliases where brief_id = $1::uuid and is_canonical = true",
+      [hf3Brief.post.brief_id],
+    );
+    assert.ok(hf3Alias?.alias_slug, "published brief slug must exist");
+
+    await rpcOn(
+      db,
+      "recruitment_post_public_portal_apply_v1",
+      [hf3Alias.alias_slug, "Ứng Viên Web HF3", "0977600102", nextIdem("hf3_web_qa")],
+      CASTS.publicApply,
+    );
+    const { rows: [x2Cycle] } = await db.query(
+      `select c.queue_state,
+              c.assigned_app_user_id::text as assigned_app_user_id,
+              c.assignment_origin,
+              c.priority_reclaim_due_at,
+              extract(epoch from (c.priority_reclaim_due_at - c.assigned_at)) / 86400.0 as priority_days
+         from public.crm_care_cycles c
+         join public.crm_contact_phones cp on cp.contact_id = c.contact_id and cp.active = true
+        where cp.phone_normalized = '0977600102'`,
+    );
+    assert.ok(x2Cycle, "Web Quick-Apply must create care cycle for RECRUITER_OPERATIONS PM");
+    assert.equal(x2Cycle.queue_state, "ASSIGNED");
+    assert.equal(x2Cycle.assigned_app_user_id, recruiterOps.app);
+    assert.equal(x2Cycle.assignment_origin, "PRIORITY_WEB_PROJECT_PM");
+    assert.ok(x2Cycle.priority_reclaim_due_at, "X2 priority_reclaim_due_at must be set");
+    assert.ok(
+      Math.abs(Number(x2Cycle.priority_days) - policy.web_lead_pm_priority_days) < 0.05,
+      `expected X2=${policy.web_lead_pm_priority_days}d priority window, got ${x2Cycle.priority_days}`,
+    );
+
+    // RECRUITER_OPERATIONS recruiter fails closed (PT403 CRM_FORBIDDEN) on ALL FOUR offboarding candidate RPCs
+    await assertAllFourOffboardingRpcsDenied(recruiterOps, "recops");
+
+    // -----------------------------------------------------------------------
+    // Test B — Dedicated MKT CRM_AGENT (NOT in RECRUITER_OPERATIONS) & CRM_BOD_VIEWER fail-closed
+    // -----------------------------------------------------------------------
+    const mktAgent = await seedUser("hf3.mktagent", "Chuyên viên MKT CRM HF3", { deptKey: "MARKETING" });
+    await createCrmGroup("HF3_MKT_AGENT_GRP", "Nhóm MKT CRM HF3", "CRM_AGENT", [mktAgent]);
+    const { rows: mktMemberships } = await db.query(
+      `select g.code
+         from public.authz_user_group_members m
+         join public.authz_user_groups g on g.group_id = m.group_id
+        where m.app_user_id = $1::uuid and m.ended_at is null`,
+      [mktAgent.app],
+    );
+    assert.deepEqual(mktMemberships.map((r) => r.code), ["HF3_MKT_AGENT_GRP"]);
+
+    await assertAllFourOffboardingRpcsDenied(mktAgent, "mkt");
+    await assertAllFourOffboardingRpcsDenied(actors.bod, "bod");
+
+    // -----------------------------------------------------------------------
+    // Test C — CRM_MANAGER & CRM_ADMIN full access on all 4 offboarding RPCs
+    // -----------------------------------------------------------------------
+    for (const [label, actor] of [["manager", actors.manager], ["crmAdmin", actors.crmAdmin]]) {
+      const rV1 = await rpcOn(
+        db,
+        "crm_list_offboarding_candidates_v1",
+        [actor.auth, actor.app, 14, 30, null, null, null, null, 1, 50],
+        CASTS.listOffboardingV1,
+      );
+      assert.ok(rV1.items.some((it) => it.entry_id === eHf3Mgr.entryId), `${label} v1 must list eligible worker`);
+
+      const rV2 = await rpcOn(
+        db,
+        "crm_list_offboarding_candidates_v2",
+        [actor.auth, actor.app, 14, 30, null, null, null, null, 1, 50, null],
+        CASTS.listOffboardingV2,
+      );
+      assert.ok(rV2.items.some((it) => it.entry_id === eHf3Adm.entryId), `${label} v2 must list eligible worker`);
+
+      const rV3 = await rpcOn(
+        db,
+        "crm_list_offboarding_candidates_v3",
+        [actor.auth, actor.app, 14, 30, null, null, null, null, 1, 50, null, true],
+        CASTS.listOffboardingV3,
+      );
+      assert.equal(rV3.applied_policy.only_with_phone, true);
+      assert.ok(rV3.items.some((it) => it.entry_id === eHf3Mgr.entryId), `${label} v3 must list eligible worker`);
+    }
+
+    const mgrEnq = await rpcOn(
+      db,
+      "crm_enqueue_offboarding_candidates_v1",
+      [actors.manager.auth, actors.manager.app, [eHf3Mgr.entryId], true, null, null, null, nextIdem("hf3_mgr_enq")],
+      CASTS.enqueueOffboarding,
+    );
+    assert.equal(mgrEnq.enqueued_count, 1);
+    assert.equal(mgrEnq.skipped_count, 0);
+    assert.equal(mgrEnq.enqueued[0].queue_state, "ASSIGNED");
+    assert.equal(mgrEnq.enqueued[0].assigned_app_user_id, actors.manager.app);
+
+    const admEnq = await rpcOn(
+      db,
+      "crm_enqueue_offboarding_candidates_v1",
+      [actors.crmAdmin.auth, actors.crmAdmin.app, [eHf3Adm.entryId], false, null, null, null, nextIdem("hf3_adm_enq")],
+      CASTS.enqueueOffboarding,
+    );
+    assert.equal(admEnq.enqueued_count, 1);
+    assert.equal(admEnq.skipped_count, 0);
+    assert.equal(admEnq.enqueued[0].queue_state, "QUEUED");
+    assert.equal(admEnq.enqueued[0].offboarding_origin_kind, "VENDOR");
   });
 });

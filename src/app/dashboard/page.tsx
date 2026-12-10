@@ -83,7 +83,13 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
       process.env.DIRECT_ENTRY_API_ENABLED === "true"
         ? await resolveCrmAccessForRequest()
         : null;
-    redirect(crmAccess?.canOperateLeads ? "/crm/re-engagement" : "/dashboard");
+    redirect(
+      crmAccess?.canManageCrm
+        ? "/crm/re-engagement"
+        : crmAccess?.canOperateLeads
+          ? "/crm/leads"
+          : "/dashboard",
+    );
   }
 
   const sourcePresent = params.source !== undefined;

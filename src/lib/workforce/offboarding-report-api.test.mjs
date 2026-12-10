@@ -656,7 +656,7 @@ test("Offboarding UI panel, Dashboard tab, standalone page, and route handler sa
   assert.match(dashboardPageSource, /resolveCrmAccessForRequest\(\)/);
   assert.match(
     dashboardPageSource,
-    /redirect\(crmAccess\?\.canOperateLeads \? "\/crm\/re-engagement" : "\/dashboard"\)/,
+    /crmAccess\?\.canManageCrm\s*\?\s*"\/crm\/re-engagement"\s*:\s*crmAccess\?\.canOperateLeads\s*\?\s*"\/crm\/leads"\s*:\s*"\/dashboard"/,
   );
 
   const pageSource = readFileSync(
@@ -668,7 +668,7 @@ test("Offboarding UI panel, Dashboard tab, standalone page, and route handler sa
   assert.match(pageSource, /resolveCrmAccessForRequest\(\)/);
   assert.match(
     pageSource,
-    /redirect\(crmAccess\.canOperateLeads \? "\/crm\/re-engagement" : "\/dashboard"\)/,
+    /crmAccess\?\.canManageCrm\s*\?\s*"\/crm\/re-engagement"\s*:\s*crmAccess\?\.canOperateLeads\s*\?\s*"\/crm\/leads"\s*:\s*"\/dashboard"/,
   );
 
   const hideRouteSource = readFileSync(

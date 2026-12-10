@@ -250,7 +250,10 @@ test("W06D-R3: standalone cccd-review view renders with contextual breadcrumbs a
   assert.match(tabs, /rawTab === "cccd-review" && canViewCccdReview/);
   assert.match(tabs, /id=\{`bod-panel-\$\{activeTab\}`\}/);
   assert.match(page, /resolveCrmAccessForRequest\(\)/);
-  assert.match(page, /redirect\(crmAccess\?\.canOperateLeads \? "\/crm\/re-engagement" : "\/dashboard"\)/);
+  assert.match(
+    page,
+    /crmAccess\?\.canManageCrm\s*\?\s*"\/crm\/re-engagement"\s*:\s*crmAccess\?\.canOperateLeads\s*\?\s*"\/crm\/leads"\s*:\s*"\/dashboard"/,
+  );
 });
 
 test("W06D: unknown split, load-more/end and retry are explicit", () => {

@@ -429,6 +429,7 @@ test("registry: mỗi entry có id ổn định, label, path, icon, status, capa
     "work_report_delegations",
     "workforce_offboarding",
     "crm_operate",
+    "crm_manage",
     "crm_management_or_bod",
     "leave",
     "leave_approvals",
@@ -581,6 +582,7 @@ test("findEntryByPath & findActiveNavEntry hỗ trợ query params, matchPaths v
   assert.equal(findEntryByPath("/crm/inbox")?.id, "crm-inbox");
   assert.equal(findEntryByPath("/crm/inbox", "conversationId=11111111-1111-4111-8111-111111111111")?.id, "crm-inbox");
   assert.equal(findEntryByPath("/crm/re-engagement")?.id, "crm-re-engagement");
+  assert.equal(findEntryByPath("/crm/re-engagement")?.capability, "crm_manage");
   assert.equal(findEntryByPath("/crm/management")?.id, "crm-management");
   assert.equal(findEntryByPath("/crm/management", "tab=analytics")?.id, "crm-management");
   assert.equal(findEntryByPath("/bulletins")?.id, "bulletins");

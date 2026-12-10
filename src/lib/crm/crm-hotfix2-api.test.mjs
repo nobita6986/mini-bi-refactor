@@ -13,6 +13,7 @@ import {
   handlePostCrmDisputes,
   handlePostCrmDisputesLookup,
   handlePostCrmNotificationsRead,
+  handlePostCrmOffboardingEnqueue,
   handlePostCrmResolveDispute,
   handlePostCrmTags,
 } from "./crm-api.ts";
@@ -416,6 +417,33 @@ test("Offboarding only_with_phone defaults to true, honors explicit false, rejec
   assert.equal(resBad.status, 400);
   assert.deepEqual(await resBad.json(), { ok: false, code: "INVALID_QUERY" });
   assert.equal(calls.length, 2);
+
+  // Hotfix #3: Offboarding list + enqueue reject CRM_AGENT / CRM_BOD_VIEWER with 403 CRM_FORBIDDEN
+  const agentForbidden = makeDeps(async () => ({
+    data: null,
+    error: { code: "PT403", message: "CRM_FORBIDDEN" },
+  }));
+  const forbiddenGet = await handleGetCrmOffboarding(
+    makeRequest("/api/crm/offboarding"),
+    "true",
+    agentForbidden.dependencies,
+  );
+  assert.equal(forbiddenGet.status, 403);
+  assert.equal(forbiddenGet.headers.get("cache-control"), "private, no-store");
+  assert.deepEqual(await forbiddenGet.json(), { ok: false, code: "CRM_FORBIDDEN" });
+
+  const forbiddenPost = await handlePostCrmOffboardingEnqueue(
+    makeRequest("/api/crm/offboarding/enqueue", {
+      method: "POST",
+      headers: { "idempotency-key": "idem-off-agent-forbidden" },
+      body: { entry_ids: [ENTRY_ID], assign_to_self: false },
+    }),
+    "true",
+    agentForbidden.dependencies,
+  );
+  assert.equal(forbiddenPost.status, 403);
+  assert.equal(forbiddenPost.headers.get("cache-control"), "private, no-store");
+  assert.deepEqual(await forbiddenPost.json(), { ok: false, code: "CRM_FORBIDDEN" });
 });
 
 test("/api/crm/notifications works for pure internal PM without CRM role, returns 0-PII empty for BOD-only, and enforces CSRF + validation", async () => {

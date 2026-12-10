@@ -903,11 +903,24 @@ describe("CRM V1 Phase 2 — Real PG18 Tags, Masking, Helper RPCs & Additive Ana
       leaveReason: "Chủ động xin nghỉ về quê (ghi chú riêng tư)",
       disableOffboardingAutoTrigger: true,
     });
-    await rpcOn(
+    await expectRpcError(
       db,
       "crm_enqueue_offboarding_candidates_v1",
-      [actors.agent1.auth, actors.agent1.app, [offEntry.entryId], true, null, parkId, null, nextIdem("enq_off")],
+      [actors.agent1.auth, actors.agent1.app, [offEntry.entryId], true, null, parkId, null, nextIdem("enq_off_deny")],
       CASTS.enqueueOffboarding,
+      "PT403",
+    );
+    const enqOffRes = await rpcOn(
+      db,
+      "crm_enqueue_offboarding_candidates_v1",
+      [actors.manager.auth, actors.manager.app, [offEntry.entryId], false, null, parkId, null, nextIdem("enq_off")],
+      CASTS.enqueueOffboarding,
+    );
+    await rpcOn(
+      db,
+      "crm_assign_or_claim_cycles_v1",
+      [actors.manager.auth, actors.manager.app, "ASSIGN", [enqOffRes.enqueued[0].care_cycle_id], actors.agent1.app, null, "Giao cho MKT Agent 1", nextIdem("enq_off_assign")],
+      CASTS.assignClaim,
     );
 
     const liveCheck = await rpcOn(db, "crm_check_phone_live_v1", [actors.agent2.auth, actors.agent2.app, "+84 955-000.111"], CASTS.checkPhoneLive);

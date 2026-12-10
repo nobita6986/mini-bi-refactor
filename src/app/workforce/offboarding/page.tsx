@@ -36,5 +36,11 @@ export default async function WorkforceOffboardingPage() {
     return <AccessDenied />;
   }
   const crmAccess = await resolveCrmAccessForRequest();
-  redirect(crmAccess.canOperateLeads ? "/crm/re-engagement" : "/dashboard");
+  redirect(
+    crmAccess?.canManageCrm
+      ? "/crm/re-engagement"
+      : crmAccess?.canOperateLeads
+        ? "/crm/leads"
+        : "/dashboard",
+  );
 }

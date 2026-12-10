@@ -15,10 +15,10 @@ export default async function CrmReEngagementPage() {
   await connection();
   const access = await resolveCrmAccessForRequest();
 
-  if (!access.canOperateLeads && access.canViewBodAnalytics) {
+  if (!access.canManageCrm && access.canViewBodAnalytics) {
     redirect("/crm/management?tab=analytics");
   }
-  if (!access.canOperateLeads) {
+  if (!access.canManageCrm) {
     return <AccessDenied />;
   }
 

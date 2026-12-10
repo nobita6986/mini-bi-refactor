@@ -2112,4 +2112,53 @@ describe("CRM Hotfix 2 UI — Retire Joining, 4-Col Kanban, Re-engagement Phone,
     assert.match(mgmtSrc, /expected_version:\s*dispute\.version/);
     assert.match(mgmtSrc, /bi:crm-notifications-changed/);
   });
+
+  it("Hotfix #3: locks /crm/re-engagement page to canManageCrm, has zero dead /crm/re-engagement links in CRM UI, and preserves full Manager/Admin workspace", () => {
+    const pageSrc = readRel("src/app/crm/re-engagement/page.tsx");
+    assert.match(pageSrc, /if \(!access\.canManageCrm && access\.canViewBodAnalytics\)/);
+    assert.match(pageSrc, /redirect\("\/crm\/management\?tab=analytics"\)/);
+    assert.match(pageSrc, /if \(!access\.canManageCrm\)\s*\{\s*return <AccessDenied \/>;\s*\}/);
+    assert.doesNotMatch(pageSrc, /canOperateLeads/);
+
+    // Verify no CRM component renders an ungated link to /crm/re-engagement
+    const crmDir = path.join(repoRoot, "src/components/crm");
+    for (const file of readdirSync(crmDir).filter((name) => name.endsWith(".tsx"))) {
+      const src = readFileSync(path.join(crmDir, file), "utf8");
+      assert.doesNotMatch(
+        src,
+        /\/crm\/re-engagement/,
+        `${file} must not expose dead /crm/re-engagement links to CRM_AGENT`,
+      );
+    }
+
+    // Confirm CRM_MANAGER / CRM_ADMIN retains full functionality in CrmReEngagementWorkspace
+    const mgrHtml = renderWithNotify(
+      createElement(CrmReEngagementWorkspace, {
+        access: {
+          canAccess: true,
+          canOperateLeads: true,
+          canManageCrm: true,
+          canViewBodAnalytics: true,
+        },
+        initialPolicyData: {
+          policy: SAMPLE_POLICY,
+          presets: [],
+        },
+        initialCatalogs: SAMPLE_CATALOGS,
+        initialCandidates: [],
+        initialAppliedPolicy: {
+          min_off_days: 30,
+          recare_cooldown_days: 15,
+          excluded_keywords: ["sa thải"],
+          only_with_phone: true,
+        },
+      }),
+    );
+    assert.match(mgrHtml, /Tái chăm sóc NLĐ nghỉ/);
+    assert.match(mgrHtml, /data-testid="crm-reengage-manage-campaigns-link"/);
+    assert.match(mgrHtml, /data-testid="crm-reengage-origin-filter"/);
+    assert.match(mgrHtml, /data-testid="crm-reengagement-only-with-phone"/);
+    assert.match(mgrHtml, /Đưa vào Kho chờ/);
+    assert.match(mgrHtml, /Nhận chăm sóc ngay cho tôi/);
+  });
 });

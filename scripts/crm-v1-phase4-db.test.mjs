@@ -2481,11 +2481,21 @@ describe("CRM V1 Phase 4 — Real PG18 Priority Auto-Assign, Reclaim, Weighted D
       ],
       disableOffboardingAutoTrigger: true,
     });
-    const enqVendRes = await rpcOn(
+    await expectRpcError(
       db,
       "crm_enqueue_offboarding_candidates_v1",
       [
         actors.agent1.auth, actors.agent1.app,
+        [eVendorEnq.entryId], true, null, null, null, nextIdem("enq_vendor_deny"),
+      ],
+      CASTS.enqueueOffboarding,
+      "PT403",
+    );
+    const enqVendRes = await rpcOn(
+      db,
+      "crm_enqueue_offboarding_candidates_v1",
+      [
+        actors.manager.auth, actors.manager.app,
         [eVendorEnq.entryId], true, null, null, null, nextIdem("enq_vendor_self"),
       ],
       CASTS.enqueueOffboarding,

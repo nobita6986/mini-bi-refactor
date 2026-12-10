@@ -7,8 +7,9 @@
  *   1. Hạng mục 1 (Navigation & Redirects):
  *      - Navbar displays `CRM` (never "Chăm sóc NLĐ" or "NLĐ nghỉ việc").
  *      - `/dashboard` has NO standalone `offboarding` tab.
- *      - `/workforce/offboarding` & `/dashboard?tab=offboarding` redirect:
- *        * `CRM_AGENT_A` (`can_operate = true`) -> `/crm/re-engagement`
+ *      - `/workforce/offboarding` & `/dashboard?tab=offboarding` redirect (Hotfix #3):
+ *        * `CRM_MANAGER` (`can_manage_crm = true`) -> `/crm/re-engagement`
+ *        * `CRM_AGENT_A` (`can_operate = true, can_manage_crm = false`) -> `/crm/leads` (and direct `/crm/re-engagement` -> Access Denied)
  *        * non-CRM user (`can_operate = false`) -> `/dashboard`
  *   2. Hạng mục 2 (Admin Policy Settings X1/X2 & Weighted Auto-Dispatch toggle):
  *      - `CRM_ADMIN` updates `X1`, `X2`, `auto_weighted_dispatch_enabled` on `/crm/management?tab=settings`,
@@ -1771,16 +1772,40 @@ try {
     navAndDashAudit,
   );
 
-  // 1b. CRM_AGENT_A (`can_operate = true`) redirects to `/crm/re-engagement`
+  // 1b. Hotfix #3 redirects: CRM_MANAGER -> `/crm/re-engagement`, CRM_AGENT_A -> `/crm/leads` (+ `/crm/re-engagement` AccessDenied)
+  const tabMgr = await openSession("manager", 1440, 900);
+  await tabMgr.setAuthCookie("manager");
+
+  await tabMgr.goto(`${BI_ORIGIN}/workforce/offboarding`);
+  await tabMgr.waitForFn(
+    `window.location.pathname === "/crm/re-engagement"`,
+    "CRM_MANAGER redirected from /workforce/offboarding to /crm/re-engagement",
+  );
+  await tabMgr.waitForText("Tái chăm sóc NLĐ nghỉ");
+  const mgrRedirect1 = await tabMgr.evalJs(`({
+    pathname: window.location.pathname,
+    navText: document.querySelector('nav[aria-label="Điều hướng chính"]')?.innerText || "",
+  })`);
+
+  await tabMgr.goto(`${BI_ORIGIN}/dashboard?tab=offboarding`);
+  await tabMgr.waitForFn(
+    `window.location.pathname === "/crm/re-engagement"`,
+    "CRM_MANAGER redirected from /dashboard?tab=offboarding to /crm/re-engagement",
+  );
+  await tabMgr.waitForText("Tái chăm sóc NLĐ nghỉ");
+  const mgrRedirect2 = await tabMgr.evalJs(`({
+    pathname: window.location.pathname,
+    search: window.location.search,
+  })`);
+
   const tabAgent = await openSession("agentA", 1440, 900);
   await tabAgent.setAuthCookie("agentA");
 
   await tabAgent.goto(`${BI_ORIGIN}/workforce/offboarding`);
   await tabAgent.waitForFn(
-    `window.location.pathname === "/crm/re-engagement"`,
-    "CRM_AGENT_A redirected from /workforce/offboarding to /crm/re-engagement",
+    `window.location.pathname === "/crm/leads"`,
+    "CRM_AGENT_A redirected from /workforce/offboarding to /crm/leads",
   );
-  await tabAgent.waitForText("Tái chăm sóc NLĐ nghỉ");
   const agentRedirect1 = await tabAgent.evalJs(`({
     pathname: window.location.pathname,
     navText: document.querySelector('nav[aria-label="Điều hướng chính"]')?.innerText || "",
@@ -1788,23 +1813,40 @@ try {
 
   await tabAgent.goto(`${BI_ORIGIN}/dashboard?tab=offboarding`);
   await tabAgent.waitForFn(
-    `window.location.pathname === "/crm/re-engagement"`,
-    "CRM_AGENT_A redirected from /dashboard?tab=offboarding to /crm/re-engagement",
+    `window.location.pathname === "/crm/leads"`,
+    "CRM_AGENT_A redirected from /dashboard?tab=offboarding to /crm/leads",
   );
-  await tabAgent.waitForText("Tái chăm sóc NLĐ nghỉ");
   const agentRedirect2 = await tabAgent.evalJs(`({
     pathname: window.location.pathname,
     search: window.location.search,
   })`);
 
+  await tabAgent.goto(`${BI_ORIGIN}/crm/re-engagement`);
+  await tabAgent.waitForFn(
+    `Boolean(document.querySelector('[role="alert"]')) && !document.querySelector('#re-search')`,
+    "CRM_AGENT_A denied direct access to /crm/re-engagement",
+  );
+  const agentDirectReengage = await tabAgent.evalJs(`({
+    pathname: window.location.pathname,
+    hasAlert: Boolean(document.querySelector('[role="alert"]')),
+    hasReengageSearch: Boolean(document.querySelector('#re-search')),
+  })`);
+
   record(
-    "Flow 1b. CRM_AGENT_A (`can_operate=true`) redirects /workforce/offboarding & /dashboard?tab=offboarding -> /crm/re-engagement",
-    agentRedirect1.pathname === "/crm/re-engagement" &&
+    "Flow 1b. Hotfix #3 redirects: CRM_MANAGER -> /crm/re-engagement, CRM_AGENT_A -> /crm/leads & direct /crm/re-engagement denied",
+    mgrRedirect1.pathname === "/crm/re-engagement" &&
+      mgrRedirect1.navText.includes("CRM") &&
+      !mgrRedirect1.navText.includes("Chăm sóc NLĐ") &&
+      !mgrRedirect1.navText.includes("NLĐ nghỉ việc") &&
+      mgrRedirect2.pathname === "/crm/re-engagement" &&
+      agentRedirect1.pathname === "/crm/leads" &&
       agentRedirect1.navText.includes("CRM") &&
       !agentRedirect1.navText.includes("Chăm sóc NLĐ") &&
       !agentRedirect1.navText.includes("NLĐ nghỉ việc") &&
-      agentRedirect2.pathname === "/crm/re-engagement",
-    { agentRedirect1, agentRedirect2 },
+      agentRedirect2.pathname === "/crm/leads" &&
+      agentDirectReengage.hasAlert &&
+      !agentDirectReengage.hasReengageSearch,
+    { mgrRedirect1, mgrRedirect2, agentRedirect1, agentRedirect2, agentDirectReengage },
   );
 
   // 1c. Non-CRM user (`can_operate = false`) redirects cleanly to `/dashboard`
@@ -2041,9 +2083,7 @@ try {
     bodCampaignFallback,
   );
 
-  // 3b. CRM_MANAGER: read-only weights + Queue weighted auto-dispatch
-  const tabMgr = await openSession("manager", 1440, 900);
-  await tabMgr.setAuthCookie("manager");
+  // 3b. CRM_MANAGER: read-only weights + Queue weighted auto-dispatch (reusing tabMgr opened in Flow 1b)
   await tabMgr.goto(`${BI_ORIGIN}/crm/management?tab=weights`);
   await tabMgr.waitForFn(
     `Boolean(document.querySelector('[data-testid="crm-weights-readonly-banner"]')) && Boolean(document.querySelector('[data-testid="crm-weight-input-${agentA.app}"]'))`,

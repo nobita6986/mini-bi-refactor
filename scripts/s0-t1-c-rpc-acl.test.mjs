@@ -188,6 +188,8 @@ import {
   CRM_V1_OFFBOARDING_3_SOURCES_RPC_SIGNATURES,
   CRM_V1_HOTFIX2_MIGRATION_NAME,
   CRM_V1_HOTFIX2_RPC_SIGNATURES,
+  CRM_V1_HOTFIX3_MIGRATION_NAME,
+  CRM_V1_HOTFIX3_REPLACED_RPC_SIGNATURES,
   PUBLIC_JOB_APPLICATIONS_MIGRATION_NAME,
   PUBLIC_JOB_APPLICATIONS_RPC_SIGNATURES,
   WORK_REPORT_ASSIGNMENT_ACCESS_PROBE_RPC_SIGNATURE,
@@ -2608,6 +2610,32 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
           );
         }
       }
+      if (names.includes(CRM_V1_HOTFIX3_MIGRATION_NAME)) {
+        const crmHf3Migration = await readFile(
+          path.join(MIGRATION_DIR, CRM_V1_HOTFIX3_MIGRATION_NAME),
+          "utf8",
+        );
+        const crmHf3Normalized = crmHf3Migration
+          .replace(/\s+/g, " ")
+          .replace(/\(\s+/g, "(")
+          .replace(/\s+\)/g, ")")
+          .replace(/\btimestamptz\b/gi, "timestamp with time zone")
+          .toLowerCase();
+        for (const sig of CRM_V1_HOTFIX3_REPLACED_RPC_SIGNATURES) {
+          assert.ok(
+            crmHf3Normalized.includes(
+              `revoke all on function ${sig.toLowerCase()} from public, anon, authenticated, service_role;`,
+            ),
+            `CRM V1 Hotfix 3 RPC ${sig} revokes inherited RPC grants`,
+          );
+          assert.ok(
+            crmHf3Normalized.includes(
+              `grant execute on function ${sig.toLowerCase()} to service_role;`,
+            ),
+            `CRM V1 Hotfix 3 RPC ${sig} grants EXECUTE only to service_role`,
+          );
+        }
+      }
       if (names.includes(WORKER_PORTAL_QUICK_APPLY_CONTACT_MIGRATION_NAME)) {
         const quickApplyContactMigration = await readFile(
           path.join(MIGRATION_DIR, WORKER_PORTAL_QUICK_APPLY_CONTACT_MIGRATION_NAME),
@@ -3568,6 +3596,7 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
           const crmPhase4Applied = names.includes(CRM_V1_PHASE4_DISPATCH_MIGRATION_NAME);
           const crmOffboarding3SourcesApplied = names.includes(CRM_V1_OFFBOARDING_3_SOURCES_MIGRATION_NAME);
           const crmHotfix2Applied = names.includes(CRM_V1_HOTFIX2_MIGRATION_NAME);
+          const crmHotfix3Applied = names.includes(CRM_V1_HOTFIX3_MIGRATION_NAME);
           const crmTables = [
             "crm_policy_settings",
             "crm_policy_revisions",
@@ -3720,6 +3749,46 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
             expectedCrmRpcs.length,
             `exact ${expectedCrmRpcs.length} public crm_* RPCs must exist`,
           );
+          const { rows: crmOverloads } = await client.query(
+            `select p.proname
+               from pg_catalog.pg_proc p
+               join pg_catalog.pg_namespace n on n.oid = p.pronamespace
+              where n.nspname = 'public'
+                and p.proname like 'crm\\_%' escape '\\'
+              group by p.proname
+             having count(*) > 1`,
+          );
+          assert.equal(
+            crmOverloads.length,
+            0,
+            `zero PGRST203 overloads allowed on public.crm_* RPCs: ${crmOverloads.map((r) => r.proname).join(", ")}`,
+          );
+          if (crmHotfix3Applied) {
+            const { rows: missingRecruiterCrmGrants } = await client.query(
+              `select g.group_id::text
+                 from public.authz_user_groups g
+                 join public.organization_departments d
+                   on d.department_id = g.department_id
+                  and d.is_active = true
+                where g.code = 'RECRUITER_OPERATIONS'
+                  and g.active = true
+                  and g.team_id is null
+                  and g.is_system_admin = false
+                  and not exists (
+                    select 1
+                      from public.authz_user_group_module_roles mr
+                     where mr.group_id = g.group_id
+                       and mr.module_code = 'crm'
+                       and mr.role_code = 'CRM_AGENT'
+                       and mr.ended_at is null
+                  )`,
+            );
+            assert.equal(
+              missingRecruiterCrmGrants.length,
+              0,
+              "active RECRUITER_OPERATIONS system group must hold active crm:CRM_AGENT grant",
+            );
+          }
 
           for (const sig of expectedCrmRpcs) {
             const expectedVol = crmStableRpcs.has(sig) ? "s" : "v";
@@ -3890,6 +3959,19 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
                 for (const sig of CRM_V1_HOTFIX2_RPC_SIGNATURES) {
                   const match = /^(public\.[^(]+)\((.*)\)$/.exec(sig);
                   assert.ok(match, `parse hotfix2 RPC sig ${sig}`);
+                  const argTypes = match[2] ? match[2].split(",").map((s) => s.trim()) : [];
+                  const nullArgs = argTypes.map((t) => `null::${t}`).join(", ");
+                  await assert.rejects(
+                    client.query(`select ${match[1]}(${nullArgs})`),
+                    (error) => error?.code === "42501",
+                    `${role} must be denied EXECUTE on ${sig}`,
+                  );
+                }
+              }
+              if (crmHotfix3Applied) {
+                for (const sig of CRM_V1_HOTFIX3_REPLACED_RPC_SIGNATURES) {
+                  const match = /^(public\.[^(]+)\((.*)\)$/.exec(sig);
+                  assert.ok(match, `parse hotfix3 RPC sig ${sig}`);
                   const argTypes = match[2] ? match[2].split(",").map((s) => s.trim()) : [];
                   const nullArgs = argTypes.map((t) => `null::${t}`).join(", ");
                   await assert.rejects(

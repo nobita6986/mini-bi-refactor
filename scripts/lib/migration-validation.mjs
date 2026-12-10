@@ -842,6 +842,12 @@ export const CRM_V1_HOTFIX2_RPC_SIGNATURES = Object.freeze([
   "public.crm_list_attribution_disputes_v1(uuid, uuid, text, integer, integer)",
   "public.crm_resolve_attribution_dispute_v1(uuid, uuid, uuid, integer, text, text, text)",
 ]);
+export const CRM_V1_HOTFIX3_MIGRATION_NAME =
+  "20261210230000_crm_v1_hotfix3_recruiter_crm_grant_and_reengagement_manage_only.sql";
+export const CRM_V1_HOTFIX3_REPLACED_RPC_SIGNATURES = Object.freeze([
+  "public.crm_list_offboarding_candidates_v3(uuid, uuid, integer, integer, text[], text, uuid, text, integer, integer, text, boolean)",
+  "public.crm_enqueue_offboarding_candidates_v1(uuid, uuid, uuid[], boolean, text, uuid, uuid, text)",
+]);
 export const HR_BULLETINS_RPC_SIGNATURES = Object.freeze([
   "public.hr_bulletin_list_mobile_feed(uuid, uuid, text, integer, boolean, timestamp with time zone, uuid, integer)",
   "public.hr_bulletin_get_detail(uuid, uuid, uuid, boolean)",
