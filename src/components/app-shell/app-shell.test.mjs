@@ -278,7 +278,7 @@ test("desktop/mobile/sidebar nav have a local icon for every current registry en
   }
   assert.match(
     appShellSource,
-    /const CRM_NAV_ENTRY_IDS = new Set\(\[\s*"crm-today",\s*"crm-leads",\s*"crm-inbox",\s*"crm-management",?\s*\]\)/,
+    /const CRM_NAV_ENTRY_IDS = new Set\(\[\s*"crm-leads",\s*"crm-inbox",\s*"crm-management",?\s*\]\)/,
   );
 });
 

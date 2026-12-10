@@ -77,8 +77,10 @@ export function buildBodPermissionCacheKey(payload: HomeSummaryPayload): string 
   const isBod = Boolean(caps?.is_bod);
   const canCrmBod = Boolean(caps?.can_view_crm_bod_analytics);
   const canCrmManage = Boolean(caps?.can_manage_crm);
+  const canAdminCrm = Boolean(caps?.can_admin_crm);
   const canVendorFin = Boolean(caps?.can_view_vendor_finance);
-  return `bod:aud=${audience}:adm=${isAdmin ? 1 : 0}:bod=${isBod ? 1 : 0}:crma=${canCrmBod ? 1 : 0}:crmm=${canCrmManage ? 1 : 0}:vfin=${canVendorFin ? 1 : 0}`;
+  const canVendorFinAll = Boolean(caps?.can_view_vendor_finance_all);
+  return `bod:aud=${audience}:adm=${isAdmin ? 1 : 0}:bod=${isBod ? 1 : 0}:crma=${canCrmBod ? 1 : 0}:crmm=${canCrmManage ? 1 : 0}:crmadm=${canAdminCrm ? 1 : 0}:vfin=${canVendorFin ? 1 : 0}:vfina=${canVendorFinAll ? 1 : 0}`;
 }
 
 function writeBodCacheEntry(

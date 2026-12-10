@@ -66,6 +66,7 @@ declare
   v_crm_access jsonb := '{}'::jsonb;
   v_can_operate_crm boolean := false;
   v_can_manage_crm boolean := false;
+  v_can_admin_crm boolean := false;
   v_can_view_crm_bod boolean := false;
 
   -- Leave / Work report / Attendance
@@ -319,6 +320,7 @@ begin
   v_crm_access := public.crm_resolve_actor_access(p_auth_subject, p_app_user_id);
   v_can_operate_crm := v_is_full_admin or coalesce((v_crm_access->>'can_operate_leads')::boolean, false);
   v_can_manage_crm := v_is_full_admin or coalesce((v_crm_access->>'can_manage_crm')::boolean, false);
+  v_can_admin_crm := coalesce((v_crm_access->>'can_admin_crm')::boolean, false);
   v_can_view_crm_bod := v_is_full_admin or coalesce((v_crm_access->>'can_view_bod_analytics')::boolean, false);
 
   -- Leave & Work Report & Attendance scope
@@ -870,7 +872,6 @@ begin
                (v_recruiter_id is not null and e.recruiter_id = v_recruiter_id)
                or (v_recruiter_id is null and e.created_by_user_id = p_app_user_id)
                or (v_is_project_manager and e.project_id = any(v_managed_project_ids))
-               or (v_has_all_reporting)
              );
 
           select pg_catalog.count(*)::integer
@@ -882,7 +883,6 @@ begin
              and r.status in ('MISMATCH', 'QR_UNREADABLE', 'PENDING')
              and (
                v_is_full_admin
-               or v_has_all_reporting
                or e.created_by_user_id = p_app_user_id
                or (v_is_project_manager and e.project_id = any(v_managed_project_ids))
                or (v_tl_team_id is not null and e.team_id = v_tl_team_id)
@@ -958,7 +958,6 @@ begin
                and r.status in ('MISMATCH', 'QR_UNREADABLE', 'PENDING')
                and (
                  v_is_full_admin
-                 or v_has_all_reporting
                  or e.created_by_user_id = p_app_user_id
                  or (v_is_project_manager and e.project_id = any(v_managed_project_ids))
                  or (v_tl_team_id is not null and e.team_id = v_tl_team_id)
@@ -2130,7 +2129,7 @@ begin
               'can_edit_dispatch_weights', (
                 v_is_full_admin
                 or v_is_bod
-                or coalesce((v_crm_access->>'can_admin_crm')::boolean, false)
+                or v_can_admin_crm
               ),
               'omnichannel', pg_catalog.jsonb_build_object(
                 'total_conversations_30d', coalesce(v_conv_total, 0),
@@ -2274,6 +2273,7 @@ begin
       'is_bod', v_is_bod,
       'can_operate_crm', v_can_operate_crm,
       'can_manage_crm', v_can_manage_crm,
+      'can_admin_crm', v_can_admin_crm,
       'can_view_crm_bod_analytics', v_can_view_crm_bod,
       'can_direct_entry', v_can_direct_entry,
       'is_project_manager', v_is_project_manager,
@@ -2283,6 +2283,7 @@ begin
       'can_view_attendance_report', v_can_view_attendance_report,
       'can_view_leave_admin', v_can_view_leave_admin,
       'can_view_vendor_finance', v_can_view_vfin,
+      'can_view_vendor_finance_all', (v_can_view_vfin and v_vfin_vis_scope = 'ALL'),
       'can_record_vendor_finance', v_can_record_vfin,
       'can_reconcile_vendor_finance', v_can_reconcile_vfin,
       'can_view_bod_0pii', v_can_view_bod_0pii,

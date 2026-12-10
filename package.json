@@ -261,7 +261,7 @@
     "test:crm-v1-hotfix2": "node --test scripts/crm-v1-hotfix2-db.test.mjs",
     "test:crm-v1-hotfix2-unit": "node --conditions=react-server --experimental-strip-types --test src/lib/crm/crm-hotfix2-api.test.mjs",
     "test:bi-home-db": "node --test scripts/bi-home-summary-db.test.mjs",
-    "test:bi-home-unit": "node --conditions=react-server --experimental-strip-types --test src/lib/home/home-summary-route.test.mjs"
+    "test:bi-home-unit": "node --conditions=react-server --experimental-strip-types --test src/lib/home/home-summary-route.test.mjs src/components/home/home-ranking-and-quicklaunch.test.mjs"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "3.1146.0",

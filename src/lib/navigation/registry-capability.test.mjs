@@ -531,7 +531,6 @@ test("filterEntriesForActor: owner (đủ 3 admin) + viewport=mobile → đầy 
     "crm-inbox",
     "crm-leads",
     "crm-management",
-    "crm-today",
     "dashboard",
     "direct-entry",
     "finance",
@@ -615,7 +614,6 @@ test("CURRENT_NAV_ENTRIES giữ nguyên một registry duy nhất (không tạo 
     "crm-inbox",
     "crm-leads",
     "crm-management",
-    "crm-today",
     "dashboard",
     "direct-entry",
     "finance",
@@ -972,7 +970,7 @@ test("Global IA representative actor matrix: Recruiter/Nhân viên, Team Leader,
     {
       id: "crm",
       label: "CRM",
-      children: ["crm-today", "crm-leads", "crm-inbox", "crm-management"],
+      children: ["crm-leads", "crm-inbox", "crm-management"],
     },
     {
       id: "attendance-leave",
@@ -2493,7 +2491,6 @@ test("CRM nav predicates enforce fail-closed role scoping for Agent, Manager, Ad
   assert.equal(crmManageNavPredicate(fullAdmin), true);
   assert.equal(crmManagementOrBodNavPredicate(fullAdmin), true);
   assert.deepEqual(crmIdsFor(fullAdmin), [
-    "crm-today",
     "crm-leads",
     "crm-inbox",
     "crm-management",
@@ -2503,7 +2500,7 @@ test("CRM nav predicates enforce fail-closed role scoping for Agent, Manager, Ad
   assert.equal(crmOperateNavPredicate(agent), true);
   assert.equal(crmManageNavPredicate(agent), false);
   assert.equal(crmManagementOrBodNavPredicate(agent), false);
-  assert.deepEqual(crmIdsFor(agent), ["crm-today", "crm-leads", "crm-inbox"]);
+  assert.deepEqual(crmIdsFor(agent), ["crm-leads", "crm-inbox"]);
 
   const bodViewer = { capabilities: [], scopes: [], hasCrmAccess: true, hasCrmOperateAccess: false, hasCrmManagementAccess: false, hasCrmBodAnalyticsAccess: true };
   assert.equal(crmOperateNavPredicate(bodViewer), false);
@@ -2574,7 +2571,6 @@ test("CRM nav predicates enforce fail-closed role scoping for Agent, Manager, Ad
   assert.equal(crmManageNavPredicate(manager), true);
   assert.equal(crmManagementOrBodNavPredicate(manager), true);
   assert.deepEqual(crmIdsFor(manager), [
-    "crm-today",
     "crm-leads",
     "crm-inbox",
     "crm-management",

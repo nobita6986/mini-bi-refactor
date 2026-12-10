@@ -1295,6 +1295,9 @@ describe("BI Universal Home summary RPC v1 (PostgreSQL 18 DB integration)", { ti
     clients.push(svc);
 
     const res = await callHomeSummary(svc, CRM_MGR);
+    assert.equal(res.capabilities.can_manage_crm, true);
+    assert.equal(res.capabilities.can_admin_crm, false);
+    assert.equal(res.capabilities.can_view_vendor_finance_all, false);
     assert.equal(res.cards_status.card_crm_manage, "ok");
     assert.equal(res.card_crm_manage.common_pool_queued, 2);
     assert.equal(res.card_crm_manage.vendor_queued_available, 1);
@@ -1310,6 +1313,9 @@ describe("BI Universal Home summary RPC v1 (PostgreSQL 18 DB integration)", { ti
     clients.push(svc);
 
     const res = await callHomeSummary(svc, ACCT);
+    assert.equal(res.capabilities.can_view_vendor_finance, true);
+    assert.equal(res.capabilities.can_view_vendor_finance_all, false);
+    assert.equal(res.capabilities.can_admin_crm, false);
     assert.equal(res.cards_status.card_partner_finance, "ok");
     assert.equal(res.card_partner_finance.visibility_scope, "PROJECT_SCOPED");
     assert.equal(res.card_partner_finance.vendor_finance.overdue_payable_minor, 5000000);
@@ -1328,6 +1334,7 @@ describe("BI Universal Home summary RPC v1 (PostgreSQL 18 DB integration)", { ti
     clients.push(svc);
 
     const bodRes = await callHomeSummary(svc, BOD);
+    assert.equal(bodRes.capabilities.can_view_vendor_finance_all, true);
     assert.equal(bodRes.cards_status.card_bod_0pii, "ok");
     assert.equal(bodRes.card_bod_0pii.strict_zero_pii, true);
     assert.ok(bodRes.card_bod_0pii.workforce_3_channels);
@@ -1343,6 +1350,8 @@ describe("BI Universal Home summary RPC v1 (PostgreSQL 18 DB integration)", { ti
     assert.equal(/@/.test(bodJson), false, "BoD 0-PII leaked an email address");
 
     const crmBodOnly = await callHomeSummary(svc, BOD_CRM_ONLY);
+    assert.equal(crmBodOnly.capabilities.can_view_vendor_finance_all, false);
+    assert.equal(crmBodOnly.capabilities.can_admin_crm, false);
     assert.equal(crmBodOnly.cards_status.card_bod_0pii, "ok");
     assert.equal(crmBodOnly.cards_status.card_crm_operate, "disabled");
     assert.equal(crmBodOnly.cards_status.card_crm_manage, "disabled");
@@ -1384,6 +1393,12 @@ describe("BI Universal Home summary RPC v1 (PostgreSQL 18 DB integration)", { ti
     clients.push(svc);
 
     const adminRes = await callHomeSummary(svc, ADMIN);
+    assert.equal(adminRes.capabilities.can_view_vendor_finance_all, true);
+    assert.equal(typeof adminRes.capabilities.can_admin_crm, "boolean");
+    assert.equal(adminRes.cards_status.card_recruit_ops, "ok");
+    assert.equal(adminRes.card_recruit_ops.my_hired_week_count, 0);
+    assert.equal(adminRes.card_recruit_ops.my_hired_month_count, 0);
+    assert.equal(adminRes.card_recruit_ops.pending_confirmation_count, 0);
     assert.equal(adminRes.cards_status.card_admin, "ok");
     assert.equal(adminRes.card_admin.maintenance.portal_enabled, true);
     assert.equal(adminRes.card_admin.maintenance.bi_enabled, false);

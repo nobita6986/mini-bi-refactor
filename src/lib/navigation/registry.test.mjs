@@ -41,7 +41,6 @@ const EXPECTED_CURRENT_IDS = [
   "crm-inbox",
   "crm-leads",
   "crm-management",
-  "crm-today",
   "dashboard",
   "direct-entry",
   "finance",
@@ -120,7 +119,7 @@ test("Global IA nav groups enforce 6-item internal hierarchy and preserve extern
       {
         id: "crm",
         label: "CRM",
-        children: ["crm-today", "crm-leads", "crm-inbox", "crm-management"],
+        children: ["crm-leads", "crm-inbox", "crm-management"],
       },
       {
         id: "attendance-leave",
@@ -196,11 +195,13 @@ test("Global IA nav groups enforce 6-item internal hierarchy and preserve extern
   );
 });
 
-test("Dashboard label là 'Tổng quan' và path '/dashboard'", () => {
+test("Dashboard label là 'Tổng quan', path '/', exactPaths ['/', '/crm'] và matchPaths ['/dashboard']", () => {
   const dashboard = CURRENT_NAV_ENTRIES.find((e) => e.id === "dashboard");
   assert.ok(dashboard);
   assert.equal(dashboard?.label, "Tổng quan");
-  assert.equal(dashboard?.path, "/dashboard");
+  assert.equal(dashboard?.path, "/");
+  assert.deepEqual(dashboard?.exactPaths, ["/", "/crm"]);
+  assert.deepEqual(dashboard?.matchPaths, ["/dashboard"]);
   const adminSettings = CURRENT_NAV_ENTRIES.find((e) => e.id === "admin-settings-appearance");
   assert.ok(adminSettings);
   assert.equal(adminSettings?.label, "Cài đặt");
@@ -574,7 +575,8 @@ test("findEntryByPath & findActiveNavEntry hỗ trợ query params, matchPaths v
   );
   assert.equal(findEntryByPath("/salary-advances")?.id, "salary-advances");
   assert.equal(findEntryByPath("/recruitment-posts")?.id, "recruitment-posts");
-  assert.equal(findEntryByPath("/crm")?.id, "crm-today");
+  assert.equal(findEntryByPath("/")?.id, "dashboard");
+  assert.equal(findEntryByPath("/crm")?.id, "dashboard");
   assert.equal(findEntryByPath("/crm/unknown"), undefined);
   assert.equal(findEntryByPath("/crm/leads")?.id, "crm-leads");
   assert.equal(findEntryByPath("/crm/leads/11111111-1111-4111-8111-111111111111")?.id, "crm-leads");
@@ -612,9 +614,9 @@ test("findEntryByPath & findActiveNavEntry hỗ trợ query params, matchPaths v
   );
 });
 
-test("findEntryByPath('/pipeline-check') và '/' trả về undefined", () => {
+test("findEntryByPath('/pipeline-check') trả về undefined và '/' trả về 'dashboard'", () => {
   assert.equal(findEntryByPath("/pipeline-check"), undefined);
-  assert.equal(findEntryByPath("/"), undefined);
+  assert.equal(findEntryByPath("/")?.id, "dashboard");
 });
 
 test("registry: KHÔNG có chuỗi 'Google Sheets' hay 'n8n' trong description của entry current", () => {

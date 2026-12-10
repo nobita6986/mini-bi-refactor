@@ -40,6 +40,7 @@ function makeBaseSummary(overrides = {}) {
       is_bod: false,
       can_operate_crm: false,
       can_manage_crm: false,
+      can_admin_crm: false,
       can_view_crm_bod_analytics: false,
       can_direct_entry: false,
       is_project_manager: false,
@@ -49,6 +50,7 @@ function makeBaseSummary(overrides = {}) {
       can_view_attendance_report: false,
       can_view_leave_admin: false,
       can_view_vendor_finance: false,
+      can_view_vendor_finance_all: false,
       can_record_vendor_finance: false,
       can_reconcile_vendor_finance: false,
       can_view_bod_0pii: false,
@@ -366,20 +368,22 @@ test("home-repository caches card_bod_0pii for 30s by permission key and bypasse
   assert.equal(r5.data.card_bod_0pii.workforce_3_channels.hired_30d_total, 15);
 });
 
-test("home-repository never leaks cached card_bod_0pii across permission keys or non-BoD actors", async () => {
+test("home-repository never leaks cached card_bod_0pii across permission keys, ALL vs PROJECT_SCOPED vfin, CRM_MANAGER vs CRM_ADMIN, or non-BoD actors", async () => {
   invalidateHomeBodCache();
-  let mode = "bod_with_vfin";
+  let mode = "bod_with_vfin_all";
 
   const repo = createHomeRepository({
     now: () => 2_000_000,
     rpc: async () => {
-      if (mode === "bod_with_vfin") {
+      if (mode === "bod_with_vfin_all") {
         return {
           data: makeBaseSummary({
             capabilities: {
               ...makeBaseSummary().capabilities,
               can_view_bod_0pii: true,
+              can_view_crm_bod_analytics: true,
               can_view_vendor_finance: true,
+              can_view_vendor_finance_all: true,
             },
             cards_status: { ...makeBaseSummary().cards_status, card_bod_0pii: "ok" },
             card_bod_0pii: {
@@ -394,16 +398,54 @@ test("home-repository never leaks cached card_bod_0pii across permission keys or
           error: null,
         };
       }
-      if (mode === "bod_no_vfin") {
+      if (mode === "bod_with_vfin_project_scoped") {
         return {
           data: makeBaseSummary({
             capabilities: {
               ...makeBaseSummary().capabilities,
               can_view_bod_0pii: true,
-              can_view_vendor_finance: false,
+              can_view_crm_bod_analytics: true,
+              can_view_vendor_finance: true,
+              can_view_vendor_finance_all: false,
             },
             cards_status: { ...makeBaseSummary().cards_status, card_bod_0pii: "ok" },
             card_bod_0pii: { ...makeBodCard(2), vendor_finance_overdue: null },
+          }),
+          error: null,
+        };
+      }
+      if (mode === "crm_admin") {
+        const bod = makeBodCard(3);
+        bod.crm_30d_and_omnichannel.can_edit_dispatch_weights = true;
+        return {
+          data: makeBaseSummary({
+            capabilities: {
+              ...makeBaseSummary().capabilities,
+              can_view_bod_0pii: true,
+              can_view_crm_bod_analytics: true,
+              can_manage_crm: true,
+              can_admin_crm: true,
+            },
+            cards_status: { ...makeBaseSummary().cards_status, card_bod_0pii: "ok" },
+            card_bod_0pii: bod,
+          }),
+          error: null,
+        };
+      }
+      if (mode === "crm_manager") {
+        const bod = makeBodCard(4);
+        bod.crm_30d_and_omnichannel.can_edit_dispatch_weights = false;
+        return {
+          data: makeBaseSummary({
+            capabilities: {
+              ...makeBaseSummary().capabilities,
+              can_view_bod_0pii: true,
+              can_view_crm_bod_analytics: true,
+              can_manage_crm: true,
+              can_admin_crm: false,
+            },
+            cards_status: { ...makeBaseSummary().cards_status, card_bod_0pii: "ok" },
+            card_bod_0pii: bod,
           }),
           error: null,
         };
@@ -416,14 +458,27 @@ test("home-repository never leaks cached card_bod_0pii across permission keys or
   });
 
   const actor = { auth_subject: AUTH_SUBJECT, app_user_id: APP_USER_ID };
-  const withVfin = await repo.getSummary(actor);
-  assert.equal(withVfin.ok, true);
-  assert.equal(withVfin.data.card_bod_0pii.vendor_finance_overdue.overdue_entry_count, 2);
+  const withVfinAll = await repo.getSummary(actor);
+  assert.equal(withVfinAll.ok, true);
+  assert.equal(withVfinAll.data.card_bod_0pii.vendor_finance_overdue.overdue_entry_count, 2);
 
-  mode = "bod_no_vfin";
-  const withoutVfin = await repo.getSummary(actor);
-  assert.equal(withoutVfin.ok, true);
-  assert.equal(withoutVfin.data.card_bod_0pii.vendor_finance_overdue, null);
+  // Within 30s TTL: CRM_BOD_VIEWER + PROJECT_SCOPED accountant (can_view_vendor_finance=true, can_view_vendor_finance_all=false)
+  // must NOT receive cached company-wide vendor_finance_overdue from ALL-scope actor
+  mode = "bod_with_vfin_project_scoped";
+  const withVfinProjectScoped = await repo.getSummary(actor);
+  assert.equal(withVfinProjectScoped.ok, true);
+  assert.equal(withVfinProjectScoped.data.card_bod_0pii.vendor_finance_overdue, null);
+
+  // Within 30s TTL: CRM_ADMIN vs CRM_MANAGER must use distinct cache keys for can_edit_dispatch_weights
+  mode = "crm_admin";
+  const crmAdmin = await repo.getSummary(actor);
+  assert.equal(crmAdmin.ok, true);
+  assert.equal(crmAdmin.data.card_bod_0pii.crm_30d_and_omnichannel.can_edit_dispatch_weights, true);
+
+  mode = "crm_manager";
+  const crmManager = await repo.getSummary(actor);
+  assert.equal(crmManager.ok, true);
+  assert.equal(crmManager.data.card_bod_0pii.crm_30d_and_omnichannel.can_edit_dispatch_weights, false);
 
   mode = "non_bod";
   const nonBod = await repo.getSummary(actor);

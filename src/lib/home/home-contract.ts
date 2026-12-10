@@ -41,6 +41,7 @@ export type HomeCapabilitiesSummary = {
   is_bod: boolean;
   can_operate_crm: boolean;
   can_manage_crm: boolean;
+  can_admin_crm: boolean;
   can_view_crm_bod_analytics: boolean;
   can_direct_entry: boolean;
   is_project_manager: boolean;
@@ -50,6 +51,7 @@ export type HomeCapabilitiesSummary = {
   can_view_attendance_report: boolean;
   can_view_leave_admin: boolean;
   can_view_vendor_finance: boolean;
+  can_view_vendor_finance_all: boolean;
   can_record_vendor_finance: boolean;
   can_reconcile_vendor_finance: boolean;
   can_view_bod_0pii: boolean;

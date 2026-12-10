@@ -1438,8 +1438,8 @@ test("CRM Pillar 1.3: removes standalone crm-re-engagement nav, renames Quản l
     const agentCrm = agentItems.filter((item) => item.group === "crm");
     assert.deepEqual(
       agentCrm.map((item) => item.id),
-      ["crm-today", "crm-leads", "crm-inbox"],
-      `${viewport}: CRM_AGENT / Recruiter sees exact 3 CRM nav items (no crm-re-engagement)`,
+      ["crm-leads", "crm-inbox"],
+      `${viewport}: CRM_AGENT / Recruiter sees exact 2 CRM nav items (no crm-today or crm-re-engagement)`,
     );
     assert.equal(findActiveNavEntry("/crm/re-engagement", agentItems), undefined);
 
@@ -1451,8 +1451,8 @@ test("CRM Pillar 1.3: removes standalone crm-re-engagement nav, renames Quản l
       const crmItems = items.filter((item) => item.group === "crm");
       assert.deepEqual(
         crmItems.map((item) => item.id),
-        ["crm-today", "crm-leads", "crm-inbox", "crm-management"],
-        `${viewport}: ${roleLabel} sees exact 4 CRM nav items`,
+        ["crm-leads", "crm-inbox", "crm-management"],
+        `${viewport}: ${roleLabel} sees exact 3 CRM nav items`,
       );
       assert.equal(
         crmItems.find((item) => item.id === "crm-management")?.label,
