@@ -10,6 +10,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import Module from "node:module";
+import path from "node:path";
+import ts from "typescript";
 
 import {
   isAppShellEntryAllowedInSurface,
@@ -595,4 +598,197 @@ test("bi-shell-switcher.tsx dispatches internal BI layout with a single reconcil
   assert.doesNotMatch(biShellSwitcherSource, /<TopNavShell\b/);
   assert.ok(!biShellSwitcherSource.includes("overflow-hidden"), "bi-shell-switcher.tsx không được clip menu/dropdown");
   assert.ok(!biShellSwitcherSource.includes("transition-all"), "bi-shell-switcher.tsx không được dùng transition-all");
+});
+
+function loadActivePageLabelExports() {
+  const fullPath = path.join(import.meta.dirname, "active-page-label.tsx");
+  const source = readFileSync(fullPath, "utf8");
+  const { outputText } = ts.transpileModule(source, {
+    fileName: fullPath,
+    compilerOptions: {
+      module: ts.ModuleKind.CommonJS,
+      target: ts.ScriptTarget.ES2022,
+      jsx: ts.JsxEmit.ReactJSX,
+      esModuleInterop: true,
+    },
+  });
+  const mod = { exports: {} };
+  const localRequire = Module.createRequire(fullPath);
+  const customRequire = (specifier) => {
+    if (specifier === "next/navigation") {
+      return { usePathname: () => "/dashboard", useSearchParams: () => new URLSearchParams() };
+    }
+    if (specifier === "@/lib/navigation/registry") {
+      return { findActiveNavEntry: () => null };
+    }
+    return localRequire(specifier);
+  };
+  const fn = new Function("exports", "require", "module", "__filename", "__dirname", outputText);
+  fn(mod.exports, customRequire, mod, fullPath, import.meta.dirname);
+  return mod.exports;
+}
+
+test("active-page-label.tsx and globals.css never flash/fade <main> or re-animate panels on in-page ?tab= switches", () => {
+  const activePageLabelSource = readFileSync(
+    new URL("./active-page-label.tsx", import.meta.url),
+    "utf8",
+  );
+  const globalsCssSource = readFileSync(
+    new URL("../../app/globals.css", import.meta.url),
+    "utf8",
+  );
+
+  // Preserves A1/A2 query-aware active label resolution
+  assert.match(activePageLabelSource, /findActiveNavEntry\(pathname,\s*items,\s*searchParams\)/);
+  // Capture-phase click listener ensures Next.js <Link> progress starts before React preventDefault()
+  assert.match(activePageLabelSource, /document\.addEventListener\("click",\s*onDocumentClick,\s*true\)/);
+  assert.match(activePageLabelSource, /document\.removeEventListener\("click",\s*onDocumentClick,\s*true\)/);
+  // Safety timeout + StrictMode resume + timer cleanup prevent stuck/cancelled loading bars
+  assert.match(activePageLabelSource, /ROUTE_PROGRESS_SAFETY_MS/);
+  assert.match(activePageLabelSource, /finishingPathRef/);
+  assert.match(activePageLabelSource, /clearTimers\(/);
+  // Route progress & h1 focus must react strictly to pathname changes, never searchParams/tab switches
+  assert.match(activePageLabelSource, /\},\s*\[pathname\]\);/);
+  assert.doesNotMatch(activePageLabelSource, /routeKey/);
+  // Never runs WAAPI .animate() fade/stagger/pill-stretch over <main>, sections, rows, or tab pills
+  assert.doesNotMatch(activePageLabelSource, /\.animate\(/);
+  assert.doesNotMatch(activePageLabelSource, /\[role="tab"\]/);
+  assert.doesNotMatch(activePageLabelSource, /data-route-state/);
+  // Never dims <main> during route transitions
+  assert.doesNotMatch(globalsCssSource, /html\[data-route-state="loading"\]\s+main/);
+});
+
+test("shouldStartRouteProgress skips same-pathname ?tab= links and /api/ downloads but enables cross-pathname links", () => {
+  const { shouldStartRouteProgress } = loadActivePageLabelExports();
+  const baseLocation = {
+    href: "https://bi.hrpvietnam.vn/crm/management?tab=approval",
+    origin: "https://bi.hrpvietnam.vn",
+    pathname: "/crm/management",
+  };
+
+  assert.equal(
+    shouldStartRouteProgress(
+      {
+        rawHref: "/crm/management?tab=analytics",
+        href: "https://bi.hrpvietnam.vn/crm/management?tab=analytics",
+        target: "",
+        hasDownload: false,
+      },
+      baseLocation,
+    ),
+    false,
+    "Same-pathname ?tab= switch must NOT start route progress",
+  );
+
+  assert.equal(
+    shouldStartRouteProgress(
+      {
+        rawHref: "/crm/management/",
+        href: "https://bi.hrpvietnam.vn/crm/management/",
+        target: "",
+        hasDownload: false,
+      },
+      baseLocation,
+    ),
+    false,
+    "Trailing-slash same pathname must NOT start route progress",
+  );
+
+  assert.equal(
+    shouldStartRouteProgress(
+      {
+        rawHref: "/api/workforce/offboarding/export",
+        href: "https://bi.hrpvietnam.vn/api/workforce/offboarding/export",
+        target: "",
+        hasDownload: false,
+      },
+      baseLocation,
+    ),
+    false,
+    "Plain /api/ export links without download attr must NOT freeze route progress",
+  );
+
+  assert.equal(
+    shouldStartRouteProgress(
+      {
+        rawHref: "/api/direct-entry/entries/123/download",
+        href: "https://bi.hrpvietnam.vn/api/direct-entry/entries/123/download",
+        target: "",
+        hasDownload: false,
+      },
+      baseLocation,
+    ),
+    false,
+    "Plain /api/ file download links must NOT freeze route progress",
+  );
+
+  assert.equal(
+    shouldStartRouteProgress(
+      {
+        rawHref: "https://example.com/profile",
+        href: "https://example.com/profile",
+        target: "",
+        hasDownload: false,
+      },
+      baseLocation,
+    ),
+    false,
+    "External links must NOT start route progress",
+  );
+
+  assert.equal(
+    shouldStartRouteProgress(
+      {
+        rawHref: "/profile",
+        href: "https://bi.hrpvietnam.vn/profile",
+        target: "_blank",
+        hasDownload: false,
+      },
+      baseLocation,
+    ),
+    false,
+    "New-tab links must NOT start route progress",
+  );
+
+  assert.equal(
+    shouldStartRouteProgress(
+      {
+        rawHref: "#top",
+        href: "https://bi.hrpvietnam.vn/crm/management#top",
+        target: "",
+        hasDownload: false,
+      },
+      baseLocation,
+    ),
+    false,
+    "Hash links must NOT start route progress",
+  );
+
+  assert.equal(
+    shouldStartRouteProgress(
+      {
+        rawHref: "/profile",
+        href: "https://bi.hrpvietnam.vn/profile",
+        target: "",
+        hasDownload: false,
+      },
+      baseLocation,
+    ),
+    true,
+    "Cross-pathname internal links MUST start route progress",
+  );
+
+  assert.equal(
+    shouldStartRouteProgress(
+      {
+        rawHref: "/dashboard?tab=cccd-review",
+        href: "https://bi.hrpvietnam.vn/dashboard?tab=cccd-review",
+        target: "_self",
+        hasDownload: false,
+      },
+      baseLocation,
+    ),
+    true,
+    "Cross-pathname internal links with query params MUST start route progress",
+  );
 });

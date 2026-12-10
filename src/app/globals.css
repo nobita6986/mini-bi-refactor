@@ -458,11 +458,6 @@ details[data-ui-disclosure="true"][open] > [data-ui-disclosure-body="true"] {
   transition: transform 140ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms ease 40ms;
 }
 
-html[data-route-state="loading"] main {
-  opacity: 0.72;
-  transition: opacity 120ms ease;
-}
-
 @media (prefers-reduced-motion: reduce) {
   ::view-transition-group(*),
   ::view-transition-old(*),
@@ -472,10 +467,6 @@ html[data-route-state="loading"] main {
 
   .bi-route-progress {
     display: none;
-  }
-
-  html[data-route-state="loading"] main {
-    opacity: 1;
   }
 }
 
