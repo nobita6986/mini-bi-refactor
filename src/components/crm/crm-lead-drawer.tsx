@@ -30,6 +30,7 @@ import {
   type CrmAppointment,
   type CrmAppointmentKind,
   type CrmAppointmentStatus,
+  type CrmAssignPoolBucket,
   type CrmAttemptChannel,
   type CrmAttemptDirection,
   type CrmAttemptOutcome,
@@ -48,6 +49,7 @@ import {
   crmJsonRequest,
   formatHcmDateOnly,
   formatHcmDateTime,
+  getOffboardingOriginBadge,
   newIdempotencyKey,
 } from "./crm-client-helpers";
 import {
@@ -670,11 +672,16 @@ export function CrmLeadDrawer({
     if (!detail) return;
     setClaiming(true);
     const key = newIdempotencyKey("claim");
+    const poolBucket: CrmAssignPoolBucket =
+      detail.cycle.offboarding_origin_kind === "VENDOR"
+        ? "VENDOR_OFFBOARDING"
+        : "GENERAL";
     const res = await crmJsonRequest<{ affected_count: number }>("/api/crm/leads/assign", {
       method: "POST",
       body: {
         action: "CLAIM",
         care_cycle_ids: [detail.cycle.care_cycle_id],
+        pool_bucket: poolBucket,
         idempotency_key: key,
       },
       idempotencyKey: key,
@@ -943,6 +950,12 @@ export function CrmLeadDrawer({
     () => formatPriorityCountdownBadge(cyclePhase4),
     [cyclePhase4],
   );
+  const originBadge = detail
+    ? getOffboardingOriginBadge(
+        detail.cycle.offboarding_origin_kind,
+        detail.cycle.offboarding_partner_name,
+      )
+    : null;
 
   return (
     <Dialog.Root
@@ -984,6 +997,12 @@ export function CrmLeadDrawer({
                     </StatusBadge>
                     {detail.cycle.queue_state === "QUEUED" ? (
                       <StatusBadge tone="warning">Kho chờ</StatusBadge>
+                    ) : null}
+                    {originBadge ? (
+                      <StatusBadge tone={originBadge.tone}>
+                        {originBadge.label}
+                        {originBadge.detail ? ` · ${originBadge.detail}` : ""}
+                      </StatusBadge>
                     ) : null}
                     {priorityBadge ? (
                       <StatusBadge

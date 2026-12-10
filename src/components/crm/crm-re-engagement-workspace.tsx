@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Bookmark,
   CheckSquare,
@@ -49,6 +49,7 @@ import {
   crmApiFetch,
   crmJsonRequest,
   formatHcmDateOnly,
+  getOffboardingOriginBadge,
   newIdempotencyKey,
 } from "./crm-client-helpers";
 import styles from "./crm-management.module.css";
@@ -79,14 +80,24 @@ type EnqueueOffboardingResult = {
   skipped: Array<{ entry_id: string; reason: string }>;
 };
 
+type OffboardingOriginFilter = "" | "HRP_DIRECT" | "HRP_CTV" | "VENDOR";
+
 type OffboardingFilterState = {
   min_off_days: string;
   recare_cooldown_days: string;
   excluded_keywords: string[];
   project_id: string;
   industrial_park_id: string;
+  origin_kind: OffboardingOriginFilter;
   search: string;
 };
+
+function parseOriginFilter(raw: unknown): OffboardingOriginFilter {
+  if (raw === "HRP_DIRECT" || raw === "HRP_CTV" || raw === "VENDOR") {
+    return raw;
+  }
+  return "";
+}
 
 const PAGE_SIZE = 20;
 
@@ -116,25 +127,45 @@ function parsePresetKeywords(raw: unknown): string[] {
 
 export function CrmReEngagementWorkspace({
   access,
+  initialPolicyData,
+  initialCatalogs,
+  initialCandidates,
 }: {
   access: CrmPageAccessProp;
+  initialPolicyData?: CrmPolicyAndPresets | null;
+  initialCatalogs?: CrmCatalogs | null;
+  initialCandidates?: CrmOffboardingCandidate[];
 }) {
   const notify = useNotify();
+  const hasInitialBoot =
+    initialPolicyData !== undefined && initialCatalogs !== undefined;
+  const skipInitialBootRef = useRef(hasInitialBoot);
 
   const [fullAccess, setFullAccess] = useState<CrmAccess | null>(null);
-  const [policyData, setPolicyData] = useState<CrmPolicyAndPresets | null>(null);
-  const [catalogs, setCatalogs] = useState<CrmCatalogs | null>(null);
+  const [policyData, setPolicyData] = useState<CrmPolicyAndPresets | null>(
+    initialPolicyData ?? null,
+  );
+  const [catalogs, setCatalogs] = useState<CrmCatalogs | null>(
+    initialCatalogs ?? null,
+  );
   const [bootError, setBootError] = useState<string | null>(null);
-  const [bootLoading, setBootLoading] = useState(true);
+  const [bootLoading, setBootLoading] = useState(!hasInitialBoot);
 
-  const [filters, setFilters] = useState<OffboardingFilterState>({
-    min_off_days: "",
-    recare_cooldown_days: "",
-    excluded_keywords: [],
+  const [filters, setFilters] = useState<OffboardingFilterState>(() => ({
+    min_off_days: initialPolicyData
+      ? String(initialPolicyData.policy.default_offboarding_cooldown_days)
+      : "",
+    recare_cooldown_days: initialPolicyData
+      ? String(initialPolicyData.policy.recare_cooldown_after_closed_cycle_days)
+      : "",
+    excluded_keywords: initialPolicyData
+      ? [...initialPolicyData.policy.excluded_leave_reason_keywords]
+      : [],
     project_id: "",
     industrial_park_id: "",
+    origin_kind: "",
     search: "",
-  });
+  }));
   const [appliedFilters, setAppliedFilters] = useState<OffboardingFilterState | null>(null);
   const [newKeywordInput, setNewKeywordInput] = useState("");
   const [activePresetId, setActivePresetId] = useState<string | null>(null);
@@ -142,11 +173,13 @@ export function CrmReEngagementWorkspace({
   const [page, setPage] = useState(1);
   const [listLoading, setListLoading] = useState(false);
   const [listError, setListError] = useState<string | null>(null);
-  const [candidates, setCandidates] = useState<CrmOffboardingCandidate[]>([]);
+  const [candidates, setCandidates] = useState<CrmOffboardingCandidate[]>(
+    initialCandidates ?? [],
+  );
   const [pagination, setPagination] = useState<CrmPagination>({
     page: 1,
     page_size: PAGE_SIZE,
-    total_count: 0,
+    total_count: initialCandidates?.length ?? 0,
     total_pages: 1,
   });
   const [appliedPolicy, setAppliedPolicy] = useState<OffboardingAppliedPolicy | null>(null);
@@ -211,6 +244,9 @@ export function CrmReEngagementWorkspace({
       if (nextFilters.industrial_park_id) {
         params.set("industrial_park_id", nextFilters.industrial_park_id);
       }
+      if (nextFilters.origin_kind) {
+        params.set("origin_kind", nextFilters.origin_kind);
+      }
       if (nextFilters.search.trim() !== "") {
         params.set("search", nextFilters.search.trim());
       }
@@ -242,6 +278,10 @@ export function CrmReEngagementWorkspace({
   }, []);
 
   useEffect(() => {
+    if (skipInitialBootRef.current) {
+      skipInitialBootRef.current = false;
+      return;
+    }
     let cancelled = false;
     async function bootstrap() {
       setBootLoading(true);
@@ -278,6 +318,7 @@ export function CrmReEngagementWorkspace({
         excluded_keywords: [...policyRes.data.policy.excluded_leave_reason_keywords],
         project_id: "",
         industrial_park_id: "",
+        origin_kind: "",
         search: "",
       };
       setFilters(initialFilter);
@@ -309,6 +350,7 @@ export function CrmReEngagementWorkspace({
       excluded_keywords: [...policyData.policy.excluded_leave_reason_keywords],
       project_id: "",
       industrial_park_id: "",
+      origin_kind: "",
       search: "",
     };
     setActivePresetId(null);
@@ -373,6 +415,7 @@ export function CrmReEngagementWorkspace({
       project_id: typeof p.project_id === "string" ? p.project_id : "",
       industrial_park_id:
         typeof p.industrial_park_id === "string" ? p.industrial_park_id : "",
+      origin_kind: parseOriginFilter(p.origin_kind),
       search: typeof p.search === "string" ? p.search : "",
     };
     setActivePresetId(preset.preset_id);
@@ -405,6 +448,7 @@ export function CrmReEngagementWorkspace({
           excluded_keywords: filters.excluded_keywords,
           project_id: filters.project_id || null,
           industrial_park_id: filters.industrial_park_id || null,
+          origin_kind: filters.origin_kind || null,
           search: filters.search.trim() || null,
         },
       },
@@ -497,14 +541,28 @@ export function CrmReEngagementWorkspace({
 
     setLastEnqueueSummary(res.data);
     if (res.data.enqueued_count > 0) {
+      const assignedCount = res.data.enqueued.filter(
+        (item) => item.queue_state === "ASSIGNED",
+      ).length;
+      const queuedCount = res.data.enqueued.length - assignedCount;
+      const notes: string[] = [];
+      let title = `Đã đưa ${res.data.enqueued_count} NLĐ cũ vào Kho chờ`;
+      if (assignToSelf) {
+        if (assignedCount === 0 && queuedCount > 0) {
+          title = `Đã đưa ${queuedCount} hồ sơ Vendor vào Kho NLĐ Vendor nghỉ`;
+        } else if (assignedCount > 0 && queuedCount > 0) {
+          title = `Đã nhận chăm sóc ngay ${assignedCount} NLĐ cũ`;
+          notes.push(`${queuedCount} hồ sơ Vendor được đưa vào Kho NLĐ Vendor nghỉ.`);
+        } else {
+          title = `Đã nhận chăm sóc ngay ${res.data.enqueued_count} NLĐ cũ`;
+        }
+      }
+      if (res.data.skipped_count > 0) {
+        notes.push(`${res.data.skipped_count} hồ sơ được bỏ qua do điều kiện hiện tại.`);
+      }
       notify.success({
-        title: assignToSelf
-          ? `Đã nhận chăm sóc ngay ${res.data.enqueued_count} NLĐ cũ`
-          : `Đã đưa ${res.data.enqueued_count} NLĐ cũ vào Kho chờ`,
-        description:
-          res.data.skipped_count > 0
-            ? `${res.data.skipped_count} hồ sơ được bỏ qua do điều kiện hiện tại.`
-            : undefined,
+        title,
+        description: notes.length > 0 ? notes.join(" ") : undefined,
       });
     } else {
       notify.warning({
@@ -775,26 +833,52 @@ export function CrmReEngagementWorkspace({
                 </div>
               </div>
 
-              <div className={styles.fieldGroup}>
-                <label htmlFor="re-search" className={styles.fieldLabel}>
-                  Tìm nhanh theo họ tên, mã NLD- / mã NV, hoặc số điện thoại
-                </label>
-                <div className="relative">
-                  <Search
-                    className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted"
-                    aria-hidden="true"
-                  />
-                  <input
-                    id="re-search"
-                    type="text"
-                    className={`${styles.inputControl} pl-9`}
-                    placeholder="Ví dụ: Nguyễn Văn A, NLD-00123, 0909..."
-                    value={filters.search}
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-[minmax(12rem,16rem)_minmax(0,1fr)]">
+                <div className={styles.fieldGroup}>
+                  <label htmlFor="reengage-origin-filter" className={styles.fieldLabel}>
+                    Nguồn đợt cũ
+                  </label>
+                  <select
+                    id="reengage-origin-filter"
+                    data-testid="crm-reengage-origin-filter"
+                    className={styles.inputControl}
+                    value={filters.origin_kind}
                     onChange={(e) => {
                       setActivePresetId(null);
-                      setFilters((prev) => ({ ...prev, search: e.target.value }));
+                      setFilters((prev) => ({
+                        ...prev,
+                        origin_kind: parseOriginFilter(e.target.value),
+                      }));
                     }}
-                  />
+                  >
+                    <option value="">Tất cả</option>
+                    <option value="HRP_DIRECT">HRP trực tiếp</option>
+                    <option value="HRP_CTV">CTV</option>
+                    <option value="VENDOR">Vendor</option>
+                  </select>
+                </div>
+
+                <div className={styles.fieldGroup}>
+                  <label htmlFor="re-search" className={styles.fieldLabel}>
+                    Tìm nhanh theo họ tên, mã NLD- / mã NV, hoặc số điện thoại
+                  </label>
+                  <div className="relative">
+                    <Search
+                      className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted"
+                      aria-hidden="true"
+                    />
+                    <input
+                      id="re-search"
+                      type="text"
+                      className={`${styles.inputControl} pl-9`}
+                      placeholder="Ví dụ: Nguyễn Văn A, NLD-00123, 0909..."
+                      value={filters.search}
+                      onChange={(e) => {
+                        setActivePresetId(null);
+                        setFilters((prev) => ({ ...prev, search: e.target.value }));
+                      }}
+                    />
+                  </div>
                 </div>
               </div>
 
@@ -964,7 +1048,28 @@ export function CrmReEngagementWorkspace({
                         )}
                       </td>
                       <td data-label="Dự án cũ" className={DATA_TABLE_TD_CLASS}>
-                        {row.last_project_name}
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span>{row.last_project_name}</span>
+                          {(() => {
+                            const partnerName =
+                              row.offboarding_origin_kind === "VENDOR"
+                                ? row.vendor_name
+                                : row.offboarding_origin_kind === "HRP_CTV"
+                                  ? row.collaborator_name
+                                  : null;
+                            const badge = getOffboardingOriginBadge(
+                              row.offboarding_origin_kind,
+                              partnerName,
+                              { includeDirect: true },
+                            );
+                            return badge ? (
+                              <StatusBadge tone={badge.tone}>
+                                {badge.label}
+                                {badge.detail ? ` · ${badge.detail}` : ""}
+                              </StatusBadge>
+                            ) : null;
+                          })()}
+                        </div>
                       </td>
                       <td data-label="Ngày nghỉ" className={`${DATA_TABLE_TD_CLASS} ${styles.tabNums}`}>
                         <div className="flex flex-col">

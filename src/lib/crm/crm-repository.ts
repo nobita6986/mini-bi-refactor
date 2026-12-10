@@ -20,6 +20,7 @@ import {
   type CrmPhoneCheckResult,
   type CrmPolicyAndPresets,
   type CrmPolicySettings,
+  type CrmPoolCounts,
   type CrmPriorityReclaimCronResult,
   type CrmReconcileItem,
   type CrmReconcileStatus,
@@ -164,7 +165,13 @@ export type CrmRepository = {
   getTodayWorkspace(input: CrmActorRef): Promise<CrmRepoResult<CrmTodayWorkspace>>;
   listCareCycles(
     input: CrmActorRef & ListCareCyclesQuery,
-  ): Promise<CrmRepoResult<{ items: CrmCareCycleItem[]; pagination: CrmPagination }>>;
+  ): Promise<
+    CrmRepoResult<{
+      items: CrmCareCycleItem[];
+      pagination: CrmPagination;
+      pool_counts?: CrmPoolCounts;
+    }>
+  >;
   createManualLead(
     input: CrmActorRef & CreateManualLeadInput,
   ): Promise<CrmRepoResult<Record<string, unknown>>>;
@@ -277,7 +284,7 @@ export function createCrmRepository(
     },
 
     listCareCycles(input) {
-      return callCrmRpc(rpc, "crm_list_care_cycles_v2", {
+      return callCrmRpc(rpc, "crm_list_care_cycles_v3", {
         p_auth_subject: input.auth_subject,
         p_app_user_id: input.app_user_id,
         p_queue_state: input.queue_state,
@@ -295,6 +302,7 @@ export function createCrmRepository(
         p_page_size: input.page_size,
         p_tag_ids: input.tag_ids,
         p_schedule_filter: input.schedule_filter,
+        p_pool_bucket: input.pool_bucket,
       });
     },
 
@@ -328,7 +336,7 @@ export function createCrmRepository(
     },
 
     assignOrClaimCycles(input) {
-      return callCrmRpc(rpc, "crm_assign_or_claim_cycles_v1", {
+      return callCrmRpc(rpc, "crm_assign_or_claim_cycles_v2", {
         p_auth_subject: input.auth_subject,
         p_app_user_id: input.app_user_id,
         p_action: input.action,
@@ -337,6 +345,7 @@ export function createCrmRepository(
         p_claim_count: input.claim_count,
         p_reason: input.reason,
         p_idempotency_key: input.idempotency_key,
+        p_pool_bucket: input.pool_bucket,
       });
     },
 
@@ -416,7 +425,7 @@ export function createCrmRepository(
     },
 
     listOffboardingCandidates(input) {
-      return callCrmRpc(rpc, "crm_list_offboarding_candidates_v1", {
+      return callCrmRpc(rpc, "crm_list_offboarding_candidates_v2", {
         p_auth_subject: input.auth_subject,
         p_app_user_id: input.app_user_id,
         p_min_off_days: input.min_off_days,
@@ -427,6 +436,7 @@ export function createCrmRepository(
         p_search: input.search,
         p_page: input.page,
         p_page_size: input.page_size,
+        p_origin_kind: input.origin_kind,
       });
     },
 

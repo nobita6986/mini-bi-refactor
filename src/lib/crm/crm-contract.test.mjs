@@ -710,11 +710,140 @@ test("Phase 4 parsers validate 5 new policy fields, RELEASE_TO_QUEUE, AUTO_DISPA
     ).ok,
     false,
   );
-  assert.equal(
+    assert.equal(
     parseUpsertDispatchWeightBody(
       { target_app_user_id: USER_ID, allocation_weight: 1, auto_dispatch_enabled: true, expected_version: -1 },
       "idem-w-bad-ver",
     ).ok,
     false,
+  );
+});
+
+test("Offboarding origin & pool_bucket parsers validate list, assign, offboarding, presets, and additive schemas", () => {
+  // 1. parseListCareCyclesQuery pool_bucket
+  const defaultPool = parseListCareCyclesQuery(new URLSearchParams(""));
+  assert.equal(defaultPool.ok, true);
+  if (defaultPool.ok) assert.equal(defaultPool.data.pool_bucket, "GENERAL");
+
+  const blankPool = parseListCareCyclesQuery(new URLSearchParams("pool_bucket=%20%20"));
+  assert.equal(blankPool.ok, true);
+  if (blankPool.ok) assert.equal(blankPool.data.pool_bucket, "GENERAL");
+
+  const vendorPool = parseListCareCyclesQuery(new URLSearchParams("pool_bucket=vendor_offboarding"));
+  assert.equal(vendorPool.ok, true);
+  if (vendorPool.ok) assert.equal(vendorPool.data.pool_bucket, "VENDOR_OFFBOARDING");
+
+  const allPool = parseListCareCyclesQuery(new URLSearchParams("pool_bucket= all "));
+  assert.equal(allPool.ok, true);
+  if (allPool.ok) assert.equal(allPool.data.pool_bucket, "ALL");
+
+  assert.deepEqual(parseListCareCyclesQuery(new URLSearchParams("pool_bucket=OTHER")), {
+    ok: false,
+    code: "INVALID_QUERY",
+  });
+  assert.deepEqual(
+    parseListCareCyclesQuery(new URLSearchParams("pool_bucket=GENERAL&pool_bucket=ALL")),
+    { ok: false, code: "INVALID_QUERY" },
+  );
+
+  // 2. parseAssignOrClaimCyclesBody pool_bucket
+  const assignDefault = parseAssignOrClaimCyclesBody(
+    { action: "CLAIM", claim_count: 2 },
+    "idem-pool-1",
+  );
+  assert.equal(assignDefault.ok, true);
+  if (assignDefault.ok) assert.equal(assignDefault.data.pool_bucket, "GENERAL");
+
+  const assignVendor = parseAssignOrClaimCyclesBody(
+    { action: "CLAIM", care_cycle_ids: [CYCLE_ID], pool_bucket: "VENDOR_OFFBOARDING" },
+    "idem-pool-2",
+  );
+  assert.equal(assignVendor.ok, true);
+  if (assignVendor.ok) assert.equal(assignVendor.data.pool_bucket, "VENDOR_OFFBOARDING");
+
+  assert.deepEqual(
+    parseAssignOrClaimCyclesBody({ action: "CLAIM", pool_bucket: "ALL" }, "idem-pool-bad"),
+    { ok: false, code: "CRM_VALIDATION_ERROR" },
+  );
+
+  // 3. parseListOffboardingQuery origin_kind
+  const offDefault = parseListOffboardingQuery(new URLSearchParams(""));
+  assert.equal(offDefault.ok, true);
+  if (offDefault.ok) assert.equal(offDefault.data.origin_kind, null);
+
+  const offBlank = parseListOffboardingQuery(new URLSearchParams("origin_kind=%20"));
+  assert.equal(offBlank.ok, true);
+  if (offBlank.ok) assert.equal(offBlank.data.origin_kind, null);
+
+  for (const [raw, expected] of [
+    ["hrp_direct", "HRP_DIRECT"],
+    ["HRP_CTV", "HRP_CTV"],
+    [" vendor ", "VENDOR"],
+  ]) {
+    const res = parseListOffboardingQuery(new URLSearchParams(`origin_kind=${encodeURIComponent(raw)}`));
+    assert.equal(res.ok, true);
+    if (res.ok) assert.equal(res.data.origin_kind, expected);
+  }
+
+  assert.deepEqual(parseListOffboardingQuery(new URLSearchParams("origin_kind=UNKNOWN")), {
+    ok: false,
+    code: "INVALID_QUERY",
+  });
+
+  // 4. Filter preset payload accepts origin_kind without breaking existing presets
+  assert.equal(
+    parseUpsertFilterPresetBody(
+      {
+        name: "NLĐ Vendor nghỉ",
+        scope_kind: "PERSONAL",
+        filter_payload: { kind: "OFFBOARDING_FILTER", origin_kind: "VENDOR" },
+      },
+      "idem-preset-origin",
+    ).ok,
+    true,
+  );
+
+  // 5. Additive Zod schema fields on detail & today workspace
+  assert.equal(
+    crmTodayWorkspaceSchema.safeParse({
+      today_vn: "2026-12-10",
+      counts: {
+        overdue_callbacks: 0,
+        due_today_callbacks: 0,
+        new_inbound_touches: 0,
+        today_interviews: 0,
+        today_joinings: 0,
+        my_assigned_open: 1,
+        queued_available: 2,
+        vendor_queued_available: 3,
+        pending_reconcile: 0,
+      },
+      due_cycles: [
+        {
+          care_cycle_id: CYCLE_ID,
+          contact_id: TAG_B,
+          full_name: "Lê Văn C",
+          primary_phone: "0912345678",
+          stage: "NEW",
+          assignment_origin: null,
+          priority_reclaim_due_at: null,
+          previous_assigned_app_user_id: null,
+          last_reclaim_reason: null,
+          reclaimed_to_pool_count: 0,
+          last_outcome_code: null,
+          next_action_due_at: null,
+          has_new_inbound_touch: false,
+          reapplied_after_dnc: false,
+          target_project_id: null,
+          target_project_name: null,
+          offboarding_origin_kind: "VENDOR",
+          offboarding_partner_name: "Vendor Alpha",
+          tags: [],
+          version: 1,
+        },
+      ],
+      today_appointments: [],
+    }).success,
+    true,
   );
 });

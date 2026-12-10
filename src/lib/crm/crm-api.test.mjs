@@ -427,16 +427,16 @@ test("all 25 CRM handlers invoke the exact expected Gói 1 & Gói 2 RPCs with se
       "crm_resolve_actor_access",
       "crm_get_reference_catalogs_v1",
       "crm_get_today_workspace_v1",
-      "crm_list_care_cycles_v2",
+      "crm_list_care_cycles_v3",
       "crm_create_manual_lead_v1",
       "crm_check_phone_live_v1",
-      "crm_assign_or_claim_cycles_v1",
+      "crm_assign_or_claim_cycles_v2",
       "crm_set_care_cycle_tags_v1",
       "crm_get_care_cycle_detail_v1",
       "crm_record_contact_attempt_v1",
       "crm_upsert_appointment_v1",
       "crm_convert_tier1_by_cccd_v1",
-      "crm_list_offboarding_candidates_v1",
+      "crm_list_offboarding_candidates_v2",
       "crm_enqueue_offboarding_candidates_v1",
       "crm_list_reconcile_queue_v1",
       "crm_resolve_reconcile_conversion_v1",
@@ -666,7 +666,7 @@ test("Phase 4 dispatch-weights API enforces BoD 0-PII GET/POST, Manager GET-only
 
 test("Phase 4 assign actions (RELEASE_TO_QUEUE, AUTO_DISPATCH_WEIGHTED, CRM_SELF_RECLAIM_FORBIDDEN) and 18-param policy PATCH work", async () => {
   const { calls, dependencies } = makeDeps(async (fn) => {
-    if (fn === "crm_assign_or_claim_cycles_v1") {
+    if (fn === "crm_assign_or_claim_cycles_v2") {
       return {
         data: { action: "AUTO_DISPATCH_WEIGHTED", affected_count: 2, dispatched_count: 2, skipped_count: 0, assignments: [] },
         error: null,
@@ -778,4 +778,87 @@ test("Phase 4 assign actions (RELEASE_TO_QUEUE, AUTO_DISPATCH_WEIGHTED, CRM_SELF
   assert.equal(policyCall.args.p_auto_assign_web_lead_to_pm, false);
   assert.equal(policyCall.args.p_web_lead_pm_priority_days, 5);
   assert.equal(policyCall.args.p_auto_weighted_dispatch_enabled, true);
+});
+
+test("Vendor/CTV offboarding origin_kind and pool_bucket pass through API & repository intact", async () => {
+  const { calls, dependencies } = makeDeps(async (fn) => {
+    if (fn === "crm_list_care_cycles_v3") {
+      return {
+        data: {
+          items: [
+            {
+              care_cycle_id: CYCLE_ID,
+              offboarding_origin_kind: "VENDOR",
+              offboarding_partner_name: "Công ty Vendor A",
+            },
+          ],
+          pagination: { page: 1, page_size: 20, total_count: 1, total_pages: 1 },
+          pool_counts: { general_queued: 5, vendor_offboarding_queued: 2 },
+        },
+        error: null,
+      };
+    }
+    return { data: { ok_stub: true }, error: null };
+  });
+
+  const leadsRes = await handleGetCrmLeads(
+    makeRequest("/api/crm/leads?pool_bucket=VENDOR_OFFBOARDING"),
+    "true",
+    dependencies,
+  );
+  assert.equal(leadsRes.status, 200);
+  const leadsJson = await leadsRes.json();
+  assert.deepEqual(leadsJson.data.pool_counts, {
+    general_queued: 5,
+    vendor_offboarding_queued: 2,
+  });
+  assert.equal(leadsJson.data.items[0].offboarding_origin_kind, "VENDOR");
+  assert.equal(leadsJson.data.items[0].offboarding_partner_name, "Công ty Vendor A");
+  assert.equal(calls[0].fn, "crm_list_care_cycles_v3");
+  assert.equal(calls[0].args.p_pool_bucket, "VENDOR_OFFBOARDING");
+
+  const leadsBadPool = await handleGetCrmLeads(
+    makeRequest("/api/crm/leads?pool_bucket=INVALID"),
+    "true",
+    dependencies,
+  );
+  assert.equal(leadsBadPool.status, 400);
+
+  const assignRes = await handlePostCrmAssign(
+    makeRequest("/api/crm/leads/assign", {
+      method: "POST",
+      body: { action: "CLAIM", claim_count: 1, pool_bucket: "VENDOR_OFFBOARDING" },
+    }),
+    "true",
+    dependencies,
+  );
+  assert.equal(assignRes.status, 200);
+  assert.equal(calls[1].fn, "crm_assign_or_claim_cycles_v2");
+  assert.equal(calls[1].args.p_pool_bucket, "VENDOR_OFFBOARDING");
+
+  const assignBadPool = await handlePostCrmAssign(
+    makeRequest("/api/crm/leads/assign", {
+      method: "POST",
+      body: { action: "CLAIM", pool_bucket: "ALL" },
+    }),
+    "true",
+    dependencies,
+  );
+  assert.equal(assignBadPool.status, 400);
+
+  const offRes = await handleGetCrmOffboarding(
+    makeRequest("/api/crm/offboarding?origin_kind=HRP_CTV"),
+    "true",
+    dependencies,
+  );
+  assert.equal(offRes.status, 200);
+  assert.equal(calls[2].fn, "crm_list_offboarding_candidates_v2");
+  assert.equal(calls[2].args.p_origin_kind, "HRP_CTV");
+
+  const offBadOrigin = await handleGetCrmOffboarding(
+    makeRequest("/api/crm/offboarding?origin_kind=BAD"),
+    "true",
+    dependencies,
+  );
+  assert.equal(offBadOrigin.status, 400);
 });

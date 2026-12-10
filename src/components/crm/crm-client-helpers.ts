@@ -1,5 +1,7 @@
 "use client";
 
+import type { CrmOffboardingOriginKind } from "@/lib/crm/crm-contract";
+
 export type CrmApiResult<T> =
   | { ok: true; data: T }
   | { ok: false; code: string; status: number; message: string };
@@ -142,6 +144,24 @@ export async function crmApiFetch<T>(
       message: crmUiErrorMessage("CRM_UNAVAILABLE"),
     };
   }
+}
+
+export function getOffboardingOriginBadge(
+  originKind: CrmOffboardingOriginKind | null | undefined,
+  partnerName?: string | null,
+  opts?: { includeDirect?: boolean },
+): { label: string; detail: string | null; tone: "warning" | "info" | "neutral" } | null {
+  const detail = partnerName?.trim() || null;
+  if (originKind === "VENDOR") {
+    return { label: "Nguồn Vendor", detail, tone: "warning" };
+  }
+  if (originKind === "HRP_CTV") {
+    return { label: "NLĐ nghỉ · CTV", detail, tone: "info" };
+  }
+  if (originKind === "HRP_DIRECT" && opts?.includeDirect) {
+    return { label: "HRP trực tiếp", detail: null, tone: "neutral" };
+  }
+  return null;
 }
 
 export function crmJsonRequest<T>(

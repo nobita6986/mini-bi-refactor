@@ -145,6 +145,7 @@ const CASTS = {
   reclaimInternal: ["integer"],
   peekIdempotency: ["uuid", "uuid", "text", "text"],
   assignClaim: ["uuid", "uuid", "text", "uuid[]", "uuid", "integer", "text", "text"],
+  assignClaimV2: ["uuid", "uuid", "text", "uuid[]", "uuid", "integer", "text", "text", "text"],
   assignConv: ["uuid", "uuid", "text", "uuid", "uuid", "text", "text"],
   createManual: [
     "uuid", "uuid", "text", "text", "text", "uuid", "text", "uuid",
@@ -157,6 +158,10 @@ const CASTS = {
   listCyclesV2: [
     "uuid", "uuid", "text", "text", "text", "uuid", "text", "uuid",
     "uuid", "text", "boolean", "boolean", "boolean", "integer", "integer", "uuid[]", "text",
+  ],
+  listCyclesV3: [
+    "uuid", "uuid", "text", "text", "text", "uuid", "text", "uuid",
+    "uuid", "text", "boolean", "boolean", "boolean", "integer", "integer", "uuid[]", "text", "text",
   ],
   cycleDetail: ["uuid", "uuid", "uuid"],
   todayWorkspace: ["uuid", "uuid"],
@@ -193,6 +198,9 @@ const CASTS = {
     "text", "text", "uuid", "uuid", "boolean", "text",
   ],
   enqueueOffboarding: ["uuid", "uuid", "uuid[]", "boolean", "text", "uuid", "uuid", "text"],
+  listOffboardingV2: [
+    "uuid", "uuid", "integer", "integer", "text[]", "text", "uuid", "text", "integer", "integer", "text",
+  ],
   createPost: ["uuid", "uuid", "jsonb", "text"],
   createGroup: [
     "uuid", "uuid", "text", "text", "text", "uuid", "uuid",
@@ -460,6 +468,7 @@ describe("CRM V1 Phase 4 — Real PG18 Priority Auto-Assign, Reclaim, Weighted D
     recruiterId = recHrpId,
     providerType = "hrp",
     vendorId = null,
+    collaboratorId = null,
     entryTeamId = teamId,
     statusEvents = [],
     disableOffboardingAutoTrigger = false,
@@ -487,18 +496,19 @@ describe("CRM V1 Phase 4 — Real PG18 Priority Auto-Assign, Reclaim, Weighted D
         `insert into public.direct_entries (
            entry_id, submission_id, candidate_id, created_by_user_id, project_id,
            first_work_date, employee_code, worker_details, recruiter_id, team_id,
-           provider_type, vendor_id, labor_type, worker_id,
+           provider_type, vendor_id, collaborator_id, labor_type, worker_id,
            intake_confirmation_status, intake_confirmed_at, transfer_activation_pending
          ) values (
            $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5,
            $6::date, $7, $8::jsonb, $9::uuid, $10::uuid,
-           $11, $12, 'TEMPORARY', $13::uuid,
+           $11, $12, $13, 'TEMPORARY', $14::uuid,
            'CONFIRMED', now(), false
          )`,
         [
           entryId, subId, candId, OWNER.app, projectId,
           firstWorkDate, empCode, JSON.stringify(details), recruiterId, entryTeamId,
-          providerType, providerType === "vendor" ? vendorId : null, workerId,
+          providerType, providerType === "vendor" ? vendorId : null,
+          providerType === "hrp" ? collaboratorId : null, workerId,
         ],
       );
       await db.query(
@@ -2254,5 +2264,635 @@ describe("CRM V1 Phase 4 — Real PG18 Priority Auto-Assign, Reclaim, Weighted D
     assert.equal(trgCycle.target_industrial_park_id, null, "automatic OFF trigger must open cycle with target_industrial_park_id = NULL");
     assert.equal(trgCycle.raw_context.previous_project_id, "PROJ_P4_A");
     assert.equal(trgCycle.raw_context.old_project_id, "PROJ_P4_A");
+  });
+
+  it("10. (j) 3-Source Offboarding Routing (HRP_DIRECT / HRP_CTV / VENDOR) & Dedicated Vendor Offboarding Pool", async () => {
+    const work45Ago = await addDaysVn(todayVn, -45);
+    const off20Ago = await addDaysVn(todayVn, -20);
+    const off2Ago = await addDaysVn(todayVn, -2);
+
+    // Seed collaborator CTV and assign PM1 as active PM of PROJ_P4_A
+    await db.query(
+      `insert into public.collaborators (collaborator_id, display_name, active, version)
+       values ('ctv_p4_01', 'CTV Đối Tác Bắc Ninh', true, 1)
+       on conflict (collaborator_id) do update set display_name = excluded.display_name, active = true`,
+    );
+    await db.query(
+      `insert into public.direct_entry_project_manager_assignments (project_id, manager_recruiter_id, valid_from, is_current)
+       values ('PROJ_P4_A', $1::uuid, '2026-01-01', true)
+       on conflict do nothing`,
+      [recPm1Id],
+    );
+
+    // Ensure auto_weighted_dispatch_enabled = false for deterministic reclaim checks in (1) and (2)
+    await updatePolicy(actors.crmAdmin, {
+      auto_assign_offboarding_to_recruiter: true,
+      recruiter_offboarding_priority_days: 7,
+      auto_weighted_dispatch_enabled: false,
+      reason: "3-source test baseline",
+    });
+
+    // (1) PM X (pm1) manages PROJ_P4_A, HRP Recruiter Y (hrpRecruiter) recruited entry -> OFF assigns priority X1 days to Y (NOT PM X)
+    const wDirect = await createWorkerProfile({ displayName: "Nguyễn HRP Direct", phone: "0981000101", cccd: "079200091001" });
+    await createSubmittedEntry({
+      projectId: "PROJ_P4_A",
+      displayName: "Nguyễn HRP Direct",
+      phone: "0981000101",
+      cccd: wDirect.cccd,
+      workerId: wDirect.workerId,
+      firstWorkDate: work45Ago,
+      recruiterId: recHrpId,
+      providerType: "hrp",
+      statusEvents: [
+        { status: "ON", effectiveDate: work45Ago },
+        { status: "OFF", effectiveDate: off2Ago, leaveReason: "Xin nghỉ việc gia đình" },
+      ],
+    });
+    const { rows: [cDirect] } = await db.query(
+      `select c.care_cycle_id::text, c.queue_state, c.assigned_app_user_id::text, c.assignment_origin,
+              c.offboarding_origin_kind, extract(epoch from (c.priority_reclaim_due_at - c.assigned_at)) / 86400.0 as priority_days,
+              ls.raw_context
+         from public.crm_care_cycles c
+         join public.crm_contacts ct on ct.contact_id = c.contact_id
+         join public.crm_lead_sources ls on ls.care_cycle_id = c.care_cycle_id
+        where ct.worker_id = $1::uuid`,
+      [wDirect.workerId],
+    );
+    assert.equal(cDirect.queue_state, "ASSIGNED");
+    assert.equal(cDirect.assigned_app_user_id, actors.hrpRecruiter.app, "HRP_DIRECT OFF must assign to original recruiter Y, NOT PM X");
+    assert.notEqual(cDirect.assigned_app_user_id, actors.pm1.app);
+    assert.equal(cDirect.assignment_origin, "PRIORITY_OFFBOARDING_RECRUITER");
+    assert.equal(cDirect.offboarding_origin_kind, "HRP_DIRECT");
+    assert.ok(Math.abs(Number(cDirect.priority_days) - 7) < 0.05);
+    assert.equal(cDirect.raw_context.provider_type, "hrp");
+    assert.equal(cDirect.raw_context.offboarding_origin_kind, "HRP_DIRECT");
+    assert.equal(cDirect.raw_context.collaborator_id ?? null, null);
+
+    // (2) CTV entry (collaborator_id + recruiter_id = Y) -> priority X1 days to Y with offboarding_origin_kind = 'HRP_CTV' + collaborator metadata -> expired reclaim returns to general QUEUED
+    const wCtv = await createWorkerProfile({ displayName: "Trần HRP CTV", phone: "0981000102", cccd: "079200091002" });
+    await createSubmittedEntry({
+      projectId: "PROJ_P4_A",
+      displayName: "Trần HRP CTV",
+      phone: "0981000102",
+      cccd: wCtv.cccd,
+      workerId: wCtv.workerId,
+      firstWorkDate: work45Ago,
+      recruiterId: recHrpId,
+      providerType: "hrp",
+      collaboratorId: "ctv_p4_01",
+      statusEvents: [
+        { status: "ON", effectiveDate: work45Ago },
+        { status: "OFF", effectiveDate: off2Ago, leaveReason: "Về quê chăm con" },
+      ],
+    });
+    const { rows: [cCtv] } = await db.query(
+      `select c.care_cycle_id::text, c.queue_state, c.assigned_app_user_id::text, c.assignment_origin,
+              c.offboarding_origin_kind, extract(epoch from (c.priority_reclaim_due_at - c.assigned_at)) / 86400.0 as priority_days,
+              ls.raw_context
+         from public.crm_care_cycles c
+         join public.crm_contacts ct on ct.contact_id = c.contact_id
+         join public.crm_lead_sources ls on ls.care_cycle_id = c.care_cycle_id
+        where ct.worker_id = $1::uuid`,
+      [wCtv.workerId],
+    );
+    assert.equal(cCtv.queue_state, "ASSIGNED");
+    assert.equal(cCtv.assigned_app_user_id, actors.hrpRecruiter.app);
+    assert.equal(cCtv.assignment_origin, "PRIORITY_OFFBOARDING_RECRUITER");
+    assert.equal(cCtv.offboarding_origin_kind, "HRP_CTV");
+    assert.ok(Math.abs(Number(cCtv.priority_days) - 7) < 0.05);
+    assert.equal(cCtv.raw_context.provider_type, "hrp");
+    assert.equal(cCtv.raw_context.offboarding_origin_kind, "HRP_CTV");
+    assert.equal(cCtv.raw_context.collaborator_id, "ctv_p4_01");
+    assert.equal(cCtv.raw_context.collaborator_name, "CTV Đối Tác Bắc Ninh");
+
+    const ctvDetail = await rpcOn(
+      db,
+      "crm_get_care_cycle_detail_v1",
+      [actors.hrpRecruiter.auth, actors.hrpRecruiter.app, cCtv.care_cycle_id],
+      CASTS.cycleDetail,
+    );
+    assert.equal(ctvDetail.cycle.offboarding_origin_kind, "HRP_CTV");
+    assert.equal(ctvDetail.cycle.offboarding_partner_name, "CTV Đối Tác Bắc Ninh");
+
+    const recToday = await rpcOn(
+      db,
+      "crm_get_today_workspace_v1",
+      [actors.hrpRecruiter.auth, actors.hrpRecruiter.app],
+      CASTS.todayWorkspace,
+    );
+    const dueCtv = recToday.due_cycles.find((d) => d.care_cycle_id === cCtv.care_cycle_id);
+    assert.ok(dueCtv);
+    assert.equal(dueCtv.offboarding_origin_kind, "HRP_CTV");
+    assert.equal(dueCtv.offboarding_partner_name, "CTV Đối Tác Bắc Ninh");
+
+    // Expire CTV priority and reclaim -> returns to general QUEUED preserving offboarding_origin_kind = 'HRP_CTV'
+    await db.query(
+      "update public.crm_care_cycles set priority_reclaim_due_at = now() - interval '5 minutes' where care_cycle_id = $1::uuid",
+      [cCtv.care_cycle_id],
+    );
+    const reclaimCtv = await rpcOn(db, "crm_reclaim_expired_priority_cycles_internal_v1", [100], CASTS.reclaimInternal);
+    assert.ok(reclaimCtv.reclaimed_cycle_ids.includes(cCtv.care_cycle_id));
+
+    const genQueueAfterReclaim = await rpcOn(
+      db,
+      "crm_list_care_cycles_v3",
+      [
+        actors.agent1.auth, actors.agent1.app, "QUEUED", null, null, null, null, null, null,
+        null, false, false, false, 1, 100, null, null, "GENERAL",
+      ],
+      CASTS.listCyclesV3,
+    );
+    const ctvGenItem = genQueueAfterReclaim.items.find((it) => it.care_cycle_id === cCtv.care_cycle_id);
+    assert.ok(ctvGenItem, "reclaimed HRP_CTV cycle must appear in GENERAL QUEUED list");
+    assert.equal(ctvGenItem.offboarding_origin_kind, "HRP_CTV");
+    assert.equal(ctvGenItem.offboarding_partner_name, "CTV Đối Tác Bắc Ninh");
+
+    // (3) Vendor entry (even with auto_weighted_dispatch_enabled = true) -> lands in QUEUED with offboarding_origin_kind = 'VENDOR',
+    // isolated from general list/queued_available/general CLAIM/AUTO_DISPATCH_WEIGHTED, phone masked 09**** for agent,
+    // claimable only with pool_bucket = 'VENDOR_OFFBOARDING' (unmasking phone) or explicit Manager ASSIGN
+    await setDispatchPool(
+      actors.crmAdmin,
+      new Map([
+        [actors.agent1.app, { weight: 1.5, maxOpen: 200, note: "Active for vendor test" }],
+        [actors.agent2.app, { weight: 1.0, maxOpen: 200, note: "Active for vendor test" }],
+      ]),
+    );
+    await updatePolicy(actors.crmAdmin, {
+      auto_assign_offboarding_to_recruiter: true,
+      recruiter_offboarding_priority_days: 7,
+      auto_weighted_dispatch_enabled: true,
+      reason: "Enable weighted dispatch for Vendor isolation test",
+    });
+
+    const vPhoneTrig = "0981000201";
+    const wVendorTrig = await createWorkerProfile({ displayName: "Lê Vendor Trigger", phone: vPhoneTrig, cccd: "079200092001" });
+    await createSubmittedEntry({
+      projectId: "PROJ_P4_A",
+      displayName: "Lê Vendor Trigger",
+      phone: vPhoneTrig,
+      cccd: wVendorTrig.cccd,
+      workerId: wVendorTrig.workerId,
+      firstWorkDate: work45Ago,
+      recruiterId: recVendorId,
+      providerType: "vendor",
+      vendorId: "p4_vnd",
+      entryTeamId: sysVendorTeamId,
+      statusEvents: [
+        { status: "ON", effectiveDate: work45Ago },
+        { status: "OFF", effectiveDate: off2Ago, leaveReason: "Nghỉ hết ca" },
+      ],
+    });
+    const { rows: [cVendorTrig] } = await db.query(
+      `select c.care_cycle_id::text, c.queue_state, c.assigned_app_user_id, c.assignment_origin,
+              c.priority_reclaim_due_at, c.offboarding_origin_kind, ls.raw_context
+         from public.crm_care_cycles c
+         join public.crm_contacts ct on ct.contact_id = c.contact_id
+         join public.crm_lead_sources ls on ls.care_cycle_id = c.care_cycle_id
+        where ct.worker_id = $1::uuid`,
+      [wVendorTrig.workerId],
+    );
+    assert.equal(cVendorTrig.queue_state, "QUEUED", "VENDOR OFF trigger must land directly in QUEUED even when auto_weighted_dispatch_enabled = true");
+    assert.equal(cVendorTrig.assigned_app_user_id, null);
+    assert.equal(cVendorTrig.assignment_origin, null);
+    assert.equal(cVendorTrig.priority_reclaim_due_at, null);
+    assert.equal(cVendorTrig.offboarding_origin_kind, "VENDOR");
+    assert.equal(cVendorTrig.raw_context.provider_type, "vendor");
+    assert.equal(cVendorTrig.raw_context.offboarding_origin_kind, "VENDOR");
+    assert.equal(cVendorTrig.raw_context.vendor_id, "p4_vnd");
+    assert.equal(cVendorTrig.raw_context.vendor_name, "NCC Phase 4");
+
+    // Also verify manual enqueue with assign_to_self=true on VENDOR still forces QUEUED
+    const vPhoneEnq = "0981000202";
+    const wVendorEnq = await createWorkerProfile({ displayName: "Phạm Vendor Enqueue", phone: vPhoneEnq, cccd: "079200092002" });
+    const eVendorEnq = await createSubmittedEntry({
+      projectId: "PROJ_P4_A",
+      displayName: "Phạm Vendor Enqueue",
+      phone: vPhoneEnq,
+      cccd: wVendorEnq.cccd,
+      workerId: wVendorEnq.workerId,
+      firstWorkDate: work45Ago,
+      recruiterId: recVendorId,
+      providerType: "vendor",
+      vendorId: "p4_vnd",
+      entryTeamId: sysVendorTeamId,
+      statusEvents: [
+        { status: "ON", effectiveDate: work45Ago },
+        { status: "OFF", effectiveDate: off20Ago, leaveReason: "Xin nghỉ" },
+      ],
+      disableOffboardingAutoTrigger: true,
+    });
+    const enqVendRes = await rpcOn(
+      db,
+      "crm_enqueue_offboarding_candidates_v1",
+      [
+        actors.agent1.auth, actors.agent1.app,
+        [eVendorEnq.entryId], true, null, null, null, nextIdem("enq_vendor_self"),
+      ],
+      CASTS.enqueueOffboarding,
+    );
+    assert.equal(enqVendRes.enqueued_count, 1);
+    assert.equal(enqVendRes.enqueued[0].queue_state, "QUEUED", "VENDOR enqueue must force QUEUED even with assign_to_self=true");
+    assert.equal(enqVendRes.enqueued[0].assigned_app_user_id, null);
+    assert.equal(enqVendRes.enqueued[0].offboarding_origin_kind, "VENDOR");
+    const cVendorEnqId = enqVendRes.enqueued[0].care_cycle_id;
+
+    // Invalid pool_bucket rejected with PT400
+    await expectRpcError(
+      db,
+      "crm_list_care_cycles_v3",
+      [
+        actors.agent1.auth, actors.agent1.app, "QUEUED", null, null, null, null, null, null,
+        null, false, false, false, 1, 20, null, null, "BAD_BUCKET",
+      ],
+      CASTS.listCyclesV3,
+      "PT400",
+    );
+    await expectRpcError(
+      db,
+      "crm_assign_or_claim_cycles_v2",
+      [
+        actors.agent1.auth, actors.agent1.app, "CLAIM", [cVendorTrig.care_cycle_id], null, null, null, nextIdem("bad_bucket_claim"), "BAD_BUCKET",
+      ],
+      CASTS.assignClaimV2,
+      "PT400",
+    );
+
+    // Isolation in GENERAL list & today counts
+    const genList = await rpcOn(
+      db,
+      "crm_list_care_cycles_v3",
+      [
+        actors.agent1.auth, actors.agent1.app, "QUEUED", null, null, null, null, null, null,
+        null, false, false, false, 1, 100, null, null, "GENERAL",
+      ],
+      CASTS.listCyclesV3,
+    );
+    assert.equal(genList.items.some((it) => it.care_cycle_id === cVendorTrig.care_cycle_id), false, "VENDOR lead must NOT appear in GENERAL QUEUED list");
+    assert.equal(genList.items.some((it) => it.care_cycle_id === cVendorEnqId), false);
+    assert.ok(genList.pool_counts.vendor_offboarding_queued >= 2);
+
+    const vendList = await rpcOn(
+      db,
+      "crm_list_care_cycles_v3",
+      [
+        actors.agent1.auth, actors.agent1.app, "QUEUED", null, null, null, null, null, null,
+        null, false, false, false, 1, 100, null, null, "VENDOR_OFFBOARDING",
+      ],
+      CASTS.listCyclesV3,
+    );
+    const vendItemAgent = vendList.items.find((it) => it.care_cycle_id === cVendorTrig.care_cycle_id);
+    assert.ok(vendItemAgent, "VENDOR lead must appear in VENDOR_OFFBOARDING pool");
+    assert.equal(vendItemAgent.offboarding_origin_kind, "VENDOR");
+    assert.equal(vendItemAgent.offboarding_partner_name, "NCC Phase 4");
+    assert.equal(vendItemAgent.phone_masked, true);
+    assert.match(vendItemAgent.primary_phone, /^09\*{4}0201$/);
+
+    const todayAgent = await rpcOn(
+      db,
+      "crm_get_today_workspace_v1",
+      [actors.agent1.auth, actors.agent1.app],
+      CASTS.todayWorkspace,
+    );
+    assert.equal(todayAgent.counts.queued_available, genList.pool_counts.general_queued);
+    assert.equal(todayAgent.counts.vendor_queued_available, genList.pool_counts.vendor_offboarding_queued);
+
+    // AUTO_DISPATCH_WEIGHTED (explicit + pool) must NEVER touch VENDOR leads
+    const weightedBlocked = await rpcOn(
+      db,
+      "crm_assign_or_claim_cycles_v2",
+      [
+        actors.manager.auth, actors.manager.app, "AUTO_DISPATCH_WEIGHTED",
+        [cVendorTrig.care_cycle_id, cVendorEnqId], null, null, "Attempt weighted on vendor", nextIdem("w_vend_block"), "GENERAL",
+      ],
+      CASTS.assignClaimV2,
+    );
+    assert.equal(weightedBlocked.affected_count, 0);
+    assert.deepEqual(
+      weightedBlocked.skipped_cycle_ids.sort(),
+      [cVendorTrig.care_cycle_id, cVendorEnqId].sort(),
+    );
+
+    const weightedPool = await rpcOn(
+      db,
+      "crm_assign_or_claim_cycles_v2",
+      [
+        actors.manager.auth, actors.manager.app, "AUTO_DISPATCH_WEIGHTED",
+        null, null, 50, "Pool weighted dispatch", nextIdem("w_pool_skip_vend"), "GENERAL",
+      ],
+      CASTS.assignClaimV2,
+    );
+    assert.equal(weightedPool.affected_cycle_ids.includes(cVendorTrig.care_cycle_id), false);
+    assert.equal(weightedPool.affected_cycle_ids.includes(cVendorEnqId), false);
+
+    // General CLAIM cannot claim VENDOR lead
+    const genClaimBlocked = await rpcOn(
+      db,
+      "crm_assign_or_claim_cycles_v2",
+      [
+        actors.agent1.auth, actors.agent1.app, "CLAIM",
+        [cVendorTrig.care_cycle_id], null, null, null, nextIdem("claim_vend_gen_block"), "GENERAL",
+      ],
+      CASTS.assignClaimV2,
+    );
+    assert.equal(genClaimBlocked.affected_count, 0);
+    assert.deepEqual(genClaimBlocked.skipped_cycle_ids, [cVendorTrig.care_cycle_id]);
+
+    // VENDOR_OFFBOARDING CLAIM succeeds & unmasks phone for agent1 and appears in agent1's GENERAL "Của tôi" view
+    const vendClaimOk = await rpcOn(
+      db,
+      "crm_assign_or_claim_cycles_v2",
+      [
+        actors.agent1.auth, actors.agent1.app, "CLAIM",
+        [cVendorTrig.care_cycle_id], null, null, null, nextIdem("claim_vend_ok"), "VENDOR_OFFBOARDING",
+      ],
+      CASTS.assignClaimV2,
+    );
+    assert.equal(vendClaimOk.affected_count, 1);
+
+    const myGeneralAfterClaim = await rpcOn(
+      db,
+      "crm_list_care_cycles_v3",
+      [
+        actors.agent1.auth, actors.agent1.app, "ASSIGNED", null, null, actors.agent1.app, null, null, null,
+        null, false, false, false, 1, 100, null, null, "GENERAL",
+      ],
+      CASTS.listCyclesV3,
+    );
+    const myVendItem = myGeneralAfterClaim.items.find((it) => it.care_cycle_id === cVendorTrig.care_cycle_id);
+    assert.ok(myVendItem, "claimed VENDOR lead must appear in agent's ASSIGNED GENERAL view");
+    assert.equal(myVendItem.phone_masked, false);
+    assert.equal(myVendItem.primary_phone, vPhoneTrig);
+
+    const vendDetailAfterClaim = await rpcOn(
+      db,
+      "crm_get_care_cycle_detail_v1",
+      [actors.agent1.auth, actors.agent1.app, cVendorTrig.care_cycle_id],
+      CASTS.cycleDetail,
+    );
+    assert.equal(vendDetailAfterClaim.cycle.phone_masked, false);
+    assert.equal(vendDetailAfterClaim.phones[0].phone_normalized, vPhoneTrig);
+
+    // RELEASE_TO_QUEUE on VENDOR lead returns to QUEUED without auto_weighted_dispatch
+    const vendRelease = await rpcOn(
+      db,
+      "crm_assign_or_claim_cycles_v2",
+      [
+        actors.agent1.auth, actors.agent1.app, "RELEASE_TO_QUEUE",
+        [cVendorTrig.care_cycle_id], null, null, "Nhả về kho vendor", nextIdem("rel_vend"), "VENDOR_OFFBOARDING",
+      ],
+      CASTS.assignClaimV2,
+    );
+    assert.equal(vendRelease.affected_count, 1);
+    assert.equal(vendRelease.dispatched_count, 0, "RELEASE_TO_QUEUE on VENDOR must skip weighted auto-dispatch");
+    const { rows: [cVendAfterRel] } = await db.query(
+      "select queue_state, assigned_app_user_id from public.crm_care_cycles where care_cycle_id = $1::uuid",
+      [cVendorTrig.care_cycle_id],
+    );
+    assert.equal(cVendAfterRel.queue_state, "QUEUED");
+    assert.equal(cVendAfterRel.assigned_app_user_id, null);
+
+    // Manager explicit ASSIGN succeeds on VENDOR lead
+    const mgrAssignVend = await rpcOn(
+      db,
+      "crm_assign_or_claim_cycles_v2",
+      [
+        actors.manager.auth, actors.manager.app, "ASSIGN",
+        [cVendorEnqId], actors.agent2.app, null, "QL giao lead vendor cho Agent 2", nextIdem("mgr_assign_vend"), "VENDOR_OFFBOARDING",
+      ],
+      CASTS.assignClaimV2,
+    );
+    assert.equal(mgrAssignVend.affected_count, 1);
+
+    // (4) crm_list_offboarding_candidates_v2 filters cleanly by HRP_DIRECT / HRP_CTV / VENDOR / null
+    const wCandDir = await createWorkerProfile({ displayName: "Đỗ Pool Direct", phone: "0981000301", cccd: "079200093001" });
+    const eCandDir = await createSubmittedEntry({
+      projectId: "PROJ_P4_A",
+      displayName: "Đỗ Pool Direct",
+      phone: "0981000301",
+      cccd: wCandDir.cccd,
+      workerId: wCandDir.workerId,
+      firstWorkDate: work45Ago,
+      recruiterId: recHrpId,
+      providerType: "hrp",
+      statusEvents: [
+        { status: "ON", effectiveDate: work45Ago },
+        { status: "OFF", effectiveDate: off20Ago, leaveReason: "Hết hợp đồng" },
+      ],
+      disableOffboardingAutoTrigger: true,
+    });
+    const wCandCtv = await createWorkerProfile({ displayName: "Vũ Pool CTV", phone: "0981000302", cccd: "079200093002" });
+    const eCandCtv = await createSubmittedEntry({
+      projectId: "PROJ_P4_A",
+      displayName: "Vũ Pool CTV",
+      phone: "0981000302",
+      cccd: wCandCtv.cccd,
+      workerId: wCandCtv.workerId,
+      firstWorkDate: work45Ago,
+      recruiterId: recHrpId,
+      providerType: "hrp",
+      collaboratorId: "ctv_p4_01",
+      statusEvents: [
+        { status: "ON", effectiveDate: work45Ago },
+        { status: "OFF", effectiveDate: off20Ago, leaveReason: "Hết hợp đồng" },
+      ],
+      disableOffboardingAutoTrigger: true,
+    });
+    const wCandVend = await createWorkerProfile({ displayName: "Bùi Pool Vendor", phone: "0981000303", cccd: "079200093003" });
+    const eCandVend = await createSubmittedEntry({
+      projectId: "PROJ_P4_A",
+      displayName: "Bùi Pool Vendor",
+      phone: "0981000303",
+      cccd: wCandVend.cccd,
+      workerId: wCandVend.workerId,
+      firstWorkDate: work45Ago,
+      recruiterId: recVendorId,
+      providerType: "vendor",
+      vendorId: "p4_vnd",
+      entryTeamId: sysVendorTeamId,
+      statusEvents: [
+        { status: "ON", effectiveDate: work45Ago },
+        { status: "OFF", effectiveDate: off20Ago, leaveReason: "Hết hợp đồng" },
+      ],
+      disableOffboardingAutoTrigger: true,
+    });
+
+    await expectRpcError(
+      db,
+      "crm_list_offboarding_candidates_v2",
+      [actors.manager.auth, actors.manager.app, 14, 30, null, null, null, null, 1, 20, "INVALID_ORIGIN"],
+      CASTS.listOffboardingV2,
+      "PT400",
+    );
+
+    const listDir = await rpcOn(
+      db,
+      "crm_list_offboarding_candidates_v2",
+      [actors.manager.auth, actors.manager.app, 14, 30, null, null, null, null, 1, 50, "HRP_DIRECT"],
+      CASTS.listOffboardingV2,
+    );
+    assert.ok(listDir.items.some((it) => it.entry_id === eCandDir.entryId));
+    assert.ok(listDir.items.every((it) => it.offboarding_origin_kind === "HRP_DIRECT" && it.provider_type === "hrp"));
+
+    const listCtv = await rpcOn(
+      db,
+      "crm_list_offboarding_candidates_v2",
+      [actors.manager.auth, actors.manager.app, 14, 30, null, null, null, null, 1, 50, "HRP_CTV"],
+      CASTS.listOffboardingV2,
+    );
+    const ctvCand = listCtv.items.find((it) => it.entry_id === eCandCtv.entryId);
+    assert.ok(ctvCand);
+    assert.equal(ctvCand.offboarding_origin_kind, "HRP_CTV");
+    assert.equal(ctvCand.provider_type, "hrp");
+    assert.equal(ctvCand.collaborator_id, "ctv_p4_01");
+    assert.equal(ctvCand.collaborator_name, "CTV Đối Tác Bắc Ninh");
+    assert.ok(listCtv.items.every((it) => it.offboarding_origin_kind === "HRP_CTV"));
+
+    const listVend = await rpcOn(
+      db,
+      "crm_list_offboarding_candidates_v2",
+      [actors.manager.auth, actors.manager.app, 14, 30, null, null, null, null, 1, 50, "VENDOR"],
+      CASTS.listOffboardingV2,
+    );
+    const vendCand = listVend.items.find((it) => it.entry_id === eCandVend.entryId);
+    assert.ok(vendCand);
+    assert.equal(vendCand.offboarding_origin_kind, "VENDOR");
+    assert.equal(vendCand.provider_type, "vendor");
+    assert.equal(vendCand.vendor_id, "p4_vnd");
+    assert.equal(vendCand.vendor_name, "NCC Phase 4");
+    assert.ok(listVend.items.every((it) => it.offboarding_origin_kind === "VENDOR"));
+
+    const listAll = await rpcOn(
+      db,
+      "crm_list_offboarding_candidates_v2",
+      [actors.manager.auth, actors.manager.app, 14, 30, null, null, null, null, 1, 50, null],
+      CASTS.listOffboardingV2,
+    );
+    const allIds = new Set(listAll.items.map((it) => it.entry_id));
+    assert.ok(allIds.has(eCandDir.entryId) && allIds.has(eCandCtv.entryId) && allIds.has(eCandVend.entryId));
+
+    // (5) Hardened HRP membership guard & switched-recruiter historical CTV non-leak regression
+    await updatePolicy(actors.crmAdmin, {
+      auto_assign_offboarding_to_recruiter: true,
+      recruiter_offboarding_priority_days: 7,
+      auto_weighted_dispatch_enabled: false,
+      reason: "Test hardened HRP membership guard",
+    });
+
+    const lostHrpActor = await seedUser("p4.losthrp", "NVTD Mất Quyền HRP", { deptKey: "RECRUITMENT" });
+    await assignUserToGroup(lostHrpActor, agentGroupId);
+    const recLostHrpId = nextUuid();
+    await db.query(
+      "insert into public.recruiters (recruiter_id, display_name, active) values ($1::uuid, 'NVTD Mất Quyền HRP', true)",
+      [recLostHrpId],
+    );
+    await db.query(
+      "insert into public.recruiter_provider_memberships (recruiter_id, provider_type, valid_from, is_current) values ($1::uuid, 'hrp', '2020-01-01', true)",
+      [recLostHrpId],
+    );
+    await db.query(
+      "insert into public.recruiter_team_memberships (recruiter_id, team_id, valid_from, is_current) values ($1::uuid, $2::uuid, '2020-01-01', true)",
+      [recLostHrpId, teamId],
+    );
+    await db.query(
+      "insert into public.direct_entry_app_user_recruiter_links (app_user_id, recruiter_id, verified, valid_from, is_current) values ($1::uuid, $2::uuid, true, '2020-01-01', true)",
+      [lostHrpActor.app, recLostHrpId],
+    );
+
+    const wLostHrp = await createWorkerProfile({ displayName: "Đặng HRP Hết Hiệu Lực", phone: "0981000401", cccd: "079200094001" });
+    const eLostHrp = await createSubmittedEntry({
+      projectId: "PROJ_P4_A",
+      displayName: "Đặng HRP Hết Hiệu Lực",
+      phone: "0981000401",
+      cccd: wLostHrp.cccd,
+      workerId: wLostHrp.workerId,
+      firstWorkDate: work45Ago,
+      recruiterId: recLostHrpId,
+      providerType: "hrp",
+      statusEvents: [
+        { status: "ON", effectiveDate: work45Ago },
+      ],
+    });
+    await db.query(
+      "update public.recruiter_provider_memberships set is_current = false, valid_to = $2::date where recruiter_id = $1::uuid",
+      [recLostHrpId, todayVn],
+    );
+    const lostReasonId = nextUuid();
+    await db.query(
+      "insert into public.direct_entry_restricted_reasons (reason_id, actor_user_id, reason_text) values ($1::uuid, $2::uuid, 'OFF after HRP membership ended')",
+      [lostReasonId, OWNER.app],
+    );
+    await db.query(
+      `insert into public.direct_entry_employment_status_events (
+         entry_id, status, effective_date, leave_date, leave_reason_text,
+         version, actor_user_id, reason_id
+       ) values ($1::uuid, 'OFF', $2::date, $2::date, 'Xin nghỉ cá nhân', 2, $3::uuid, $4::uuid)`,
+      [eLostHrp.entryId, off2Ago, OWNER.app, lostReasonId],
+    );
+    const { rows: [cLostHrp] } = await db.query(
+      `select c.queue_state, c.assigned_app_user_id, c.assignment_origin, c.offboarding_origin_kind
+         from public.crm_care_cycles c
+         join public.crm_contacts ct on ct.contact_id = c.contact_id
+        where ct.worker_id = $1::uuid`,
+      [wLostHrp.workerId],
+    );
+    assert.equal(cLostHrp.queue_state, "QUEUED", "inactive HRP membership must NOT receive priority assignment");
+    assert.equal(cLostHrp.assigned_app_user_id, null);
+    assert.equal(cLostHrp.assignment_origin, null);
+    assert.equal(cLostHrp.offboarding_origin_kind, "HRP_DIRECT");
+
+    // Historical HRP CTV entry whose recruiter later switched to active Vendor -> vendor_name/vendor_id MUST remain null
+    const recSwitchedToVendorId = nextUuid();
+    await db.query(
+      "insert into public.recruiters (recruiter_id, display_name, active) values ($1::uuid, 'NVTD Chuyển Vendor', true)",
+      [recSwitchedToVendorId],
+    );
+    await db.query(
+      "insert into public.recruiter_provider_memberships (recruiter_id, provider_type, valid_from, is_current) values ($1::uuid, 'hrp', '2020-01-01', true)",
+      [recSwitchedToVendorId],
+    );
+    await db.query(
+      "insert into public.recruiter_team_memberships (recruiter_id, team_id, valid_from, is_current) values ($1::uuid, $2::uuid, '2020-01-01', true)",
+      [recSwitchedToVendorId, teamId],
+    );
+
+    const wHistCtv = await createWorkerProfile({ displayName: "Ngô CTV Lịch Sử", phone: "0981000402", cccd: "079200094002" });
+    const eHistCtv = await createSubmittedEntry({
+      projectId: "PROJ_P4_A",
+      displayName: "Ngô CTV Lịch Sử",
+      phone: "0981000402",
+      cccd: wHistCtv.cccd,
+      workerId: wHistCtv.workerId,
+      firstWorkDate: work45Ago,
+      recruiterId: recSwitchedToVendorId,
+      providerType: "hrp",
+      collaboratorId: "ctv_p4_01",
+      statusEvents: [
+        { status: "ON", effectiveDate: work45Ago },
+        { status: "OFF", effectiveDate: off20Ago, leaveReason: "Hết hợp đồng" },
+      ],
+      disableOffboardingAutoTrigger: true,
+    });
+    await db.query(
+      "update public.recruiter_provider_memberships set is_current = false, valid_to = $2::date where recruiter_id = $1::uuid",
+      [recSwitchedToVendorId, todayVn],
+    );
+    await db.query(
+      "insert into public.recruiter_provider_memberships (recruiter_id, provider_type, vendor_id, valid_from, is_current) values ($1::uuid, 'vendor', 'p4_vnd', $2::date, true)",
+      [recSwitchedToVendorId, todayVn],
+    );
+    const listHistCtv = await rpcOn(
+      db,
+      "crm_list_offboarding_candidates_v2",
+      [actors.manager.auth, actors.manager.app, 14, 30, null, null, null, null, 1, 50, "HRP_CTV"],
+      CASTS.listOffboardingV2,
+    );
+    const histCtvItem = listHistCtv.items.find((it) => it.entry_id === eHistCtv.entryId);
+    assert.ok(histCtvItem, "historical HRP_CTV entry must appear under HRP_CTV filter");
+    assert.equal(histCtvItem.offboarding_origin_kind, "HRP_CTV");
+    assert.equal(histCtvItem.provider_type, "hrp");
+    assert.equal(histCtvItem.collaborator_id, "ctv_p4_01");
+    assert.equal(histCtvItem.collaborator_name, "CTV Đối Tác Bắc Ninh");
+    assert.equal(histCtvItem.vendor_id, null, "switched-recruiter HRP_CTV candidate must have vendor_id = null");
+    assert.equal(histCtvItem.vendor_name, null, "switched-recruiter HRP_CTV candidate must have vendor_name = null");
   });
 });

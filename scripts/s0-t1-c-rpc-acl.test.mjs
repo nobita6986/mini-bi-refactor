@@ -184,6 +184,8 @@ import {
   CRM_V1_PHASE4_DISPATCH_MIGRATION_NAME,
   CRM_V1_PHASE4_DISPATCH_ADDED_RPC_SIGNATURES,
   CRM_V1_PHASE4_DISPATCH_RETIRED_RPC_SIGNATURES,
+  CRM_V1_OFFBOARDING_3_SOURCES_MIGRATION_NAME,
+  CRM_V1_OFFBOARDING_3_SOURCES_RPC_SIGNATURES,
   PUBLIC_JOB_APPLICATIONS_MIGRATION_NAME,
   PUBLIC_JOB_APPLICATIONS_RPC_SIGNATURES,
   WORK_REPORT_ASSIGNMENT_ACCESS_PROBE_RPC_SIGNATURE,
@@ -1285,6 +1287,9 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
         ...(names.includes(CRM_V1_PHASE4_DISPATCH_MIGRATION_NAME)
           ? CRM_V1_PHASE4_DISPATCH_ADDED_RPC_SIGNATURES
           : []),
+        ...(names.includes(CRM_V1_OFFBOARDING_3_SOURCES_MIGRATION_NAME)
+          ? CRM_V1_OFFBOARDING_3_SOURCES_RPC_SIGNATURES
+          : []),
         WORK_REPORT_ASSIGNMENT_ACCESS_PROBE_RPC_SIGNATURE);
       const retireVendorReferrerApplied = names.includes(RETIRE_VENDOR_REFERRER_FLOW_MIGRATION_NAME);
       const financeV2RpcsApplied = names.includes(FINANCE_V2_RPCS_MIGRATION_NAME);
@@ -1436,6 +1441,9 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
             : []),
           ...(crmPhase4DispatchApplied
             ? CRM_V1_PHASE4_DISPATCH_ADDED_RPC_SIGNATURES
+            : []),
+          ...(names.includes(CRM_V1_OFFBOARDING_3_SOURCES_MIGRATION_NAME)
+            ? CRM_V1_OFFBOARDING_3_SOURCES_RPC_SIGNATURES
             : []),
           WORK_REPORT_ASSIGNMENT_ACCESS_PROBE_RPC_SIGNATURE]
           .filter((sig) => !PR28_CLEANUP_RETIRED_RPC_SIGNATURES.includes(sig))
@@ -2479,6 +2487,53 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
           );
         }
       }
+      if (names.includes(CRM_V1_OFFBOARDING_3_SOURCES_MIGRATION_NAME)) {
+        const crmOff3Migration = await readFile(
+          path.join(MIGRATION_DIR, CRM_V1_OFFBOARDING_3_SOURCES_MIGRATION_NAME),
+          "utf8",
+        );
+        const crmOff3Normalized = crmOff3Migration
+          .replace(/\s+/g, " ")
+          .replace(/\(\s+/g, "(")
+          .replace(/\s+\)/g, ")")
+          .replace(/\btimestamptz\b/gi, "timestamp with time zone")
+          .toLowerCase();
+        for (const sig of [
+          ...CRM_V1_OFFBOARDING_3_SOURCES_RPC_SIGNATURES,
+          "public.crm_enqueue_offboarding_candidates_v1(uuid, uuid, uuid[], boolean, text, uuid, uuid, text)",
+          "public.crm_reclaim_expired_priority_cycles_internal_v1(integer)",
+          "public.crm_assign_or_claim_cycles_v1(uuid, uuid, text, uuid[], uuid, integer, text, text)",
+          "public.crm_list_care_cycles_v2(uuid, uuid, text, text, text, uuid, text, uuid, uuid, text, boolean, boolean, boolean, integer, integer, uuid[], text)",
+          "public.crm_list_care_cycles_v1(uuid, uuid, text, text, text, uuid, text, uuid, uuid, text, boolean, boolean, boolean, integer, integer)",
+          "public.crm_get_care_cycle_detail_v1(uuid, uuid, uuid)",
+          "public.crm_get_today_workspace_v1(uuid, uuid)",
+          "public.crm_list_offboarding_candidates_v1(uuid, uuid, integer, integer, text[], text, uuid, text, integer, integer)",
+        ]) {
+          assert.ok(
+            crmOff3Normalized.includes(
+              `revoke all on function ${sig.toLowerCase()} from public, anon, authenticated, service_role;`,
+            ),
+            `CRM V1 Offboarding 3-Sources RPC ${sig} revokes inherited RPC grants`,
+          );
+          assert.ok(
+            crmOff3Normalized.includes(
+              `grant execute on function ${sig.toLowerCase()} to service_role;`,
+            ),
+            `CRM V1 Offboarding 3-Sources RPC ${sig} grants EXECUTE only to service_role`,
+          );
+        }
+        for (const internalSig of [
+          "public.crm__internal_resolve_offboarding_priority_recruiter(uuid)",
+          "public.crm__internal_trg_employment_status_offboarding()",
+        ]) {
+          assert.ok(
+            crmOff3Normalized.includes(
+              `revoke all on function ${internalSig} from public, anon, authenticated, service_role;`,
+            ),
+            `CRM V1 Offboarding 3-Sources internal helper ${internalSig} revokes all EXECUTE grants`,
+          );
+        }
+      }
       if (names.includes(WORKER_PORTAL_QUICK_APPLY_CONTACT_MIGRATION_NAME)) {
         const quickApplyContactMigration = await readFile(
           path.join(MIGRATION_DIR, WORKER_PORTAL_QUICK_APPLY_CONTACT_MIGRATION_NAME),
@@ -3437,6 +3492,7 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
           const crmPhase2Applied = names.includes(CRM_V1_PHASE2_MIGRATION_NAME);
           const crmPhase3Applied = names.includes(CRM_V1_PHASE3_OMNICHANNEL_MIGRATION_NAME);
           const crmPhase4Applied = names.includes(CRM_V1_PHASE4_DISPATCH_MIGRATION_NAME);
+          const crmOffboarding3SourcesApplied = names.includes(CRM_V1_OFFBOARDING_3_SOURCES_MIGRATION_NAME);
           const crmTables = [
             "crm_policy_settings",
             "crm_policy_revisions",
@@ -3535,6 +3591,12 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
                   "public.crm_peek_idempotency_v1(uuid, uuid, text, text)",
                 ]
               : []),
+            ...(crmOffboarding3SourcesApplied
+              ? [
+                  "public.crm_list_care_cycles_v3(uuid, uuid, text, text, text, uuid, text, uuid, uuid, text, boolean, boolean, boolean, integer, integer, uuid[], text, text)",
+                  "public.crm_list_offboarding_candidates_v2(uuid, uuid, integer, integer, text[], text, uuid, text, integer, integer, text)",
+                ]
+              : []),
           ]);
 
           const expectedCrmRpcs = [
@@ -3542,6 +3604,7 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
             ...(crmPhase2Applied ? CRM_V1_PHASE2_RPC_SIGNATURES : []),
             ...(crmPhase3Applied ? CRM_V1_PHASE3_OMNICHANNEL_RPC_SIGNATURES : []),
             ...(crmPhase4Applied ? CRM_V1_PHASE4_DISPATCH_ADDED_RPC_SIGNATURES : []),
+            ...(crmOffboarding3SourcesApplied ? CRM_V1_OFFBOARDING_3_SOURCES_RPC_SIGNATURES : []),
           ].filter(
             (sig) => !crmPhase4Applied || !CRM_V1_PHASE4_DISPATCH_RETIRED_RPC_SIGNATURES.includes(sig),
           );
@@ -3701,6 +3764,19 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
                 for (const sig of CRM_V1_PHASE4_DISPATCH_ADDED_RPC_SIGNATURES) {
                   const match = /^(public\.[^(]+)\((.*)\)$/.exec(sig);
                   assert.ok(match, `parse phase4 RPC sig ${sig}`);
+                  const argTypes = match[2] ? match[2].split(",").map((s) => s.trim()) : [];
+                  const nullArgs = argTypes.map((t) => `null::${t}`).join(", ");
+                  await assert.rejects(
+                    client.query(`select ${match[1]}(${nullArgs})`),
+                    (error) => error?.code === "42501",
+                    `${role} must be denied EXECUTE on ${sig}`,
+                  );
+                }
+              }
+              if (crmOffboarding3SourcesApplied) {
+                for (const sig of CRM_V1_OFFBOARDING_3_SOURCES_RPC_SIGNATURES) {
+                  const match = /^(public\.[^(]+)\((.*)\)$/.exec(sig);
+                  assert.ok(match, `parse offboarding 3-sources RPC sig ${sig}`);
                   const argTypes = match[2] ? match[2].split(",").map((s) => s.trim()) : [];
                   const nullArgs = argTypes.map((t) => `null::${t}`).join(", ");
                   await assert.rejects(

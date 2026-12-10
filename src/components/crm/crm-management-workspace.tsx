@@ -55,13 +55,14 @@ import {
   CRM_STAGES,
   type CrmAccess,
   type CrmAnalyticsSummary,
+  type CrmAssignPoolBucket,
   type CrmCampaignItem,
   type CrmCareCycleItem,
   type CrmCatalogs,
   type CrmPagination,
   type CrmPolicyAndPresets,
   type CrmPolicySettings,
-  type CrmQueueState,
+  type CrmPoolBucket,
   type CrmReconcileItem,
   type CrmReconcileStatus,
   type CrmSourceChannel,
@@ -74,6 +75,7 @@ import {
   crmJsonRequest,
   formatHcmDateOnly,
   formatHcmDateTime,
+  getOffboardingOriginBadge,
   newIdempotencyKey,
 } from "./crm-client-helpers";
 import styles from "./crm-management.module.css";
@@ -181,9 +183,17 @@ export function resolveManagementVisibleTabs(
   return list;
 }
 
+export type ManagementQueueMode = "QUEUED_GENERAL" | "QUEUED_VENDOR" | "ASSIGNED";
+
+type PoolCounts = {
+  general_queued: number;
+  vendor_offboarding_queued: number;
+};
+
 type LeadsListPayload = {
   items: CrmCareCycleItem[];
   pagination: CrmPagination;
+  pool_counts?: PoolCounts;
 };
 
 type ReconcileListPayload = {
@@ -393,6 +403,8 @@ export function CrmOmnichannelAnalyticsStrip({
 export function CrmManagementWorkspace({
   access,
   initialTab,
+  initialQueueMode = "QUEUED_GENERAL",
+  initialPoolCounts,
   initialWeightsData,
   initialPolicyData,
   initialFullAccess,
@@ -401,6 +413,8 @@ export function CrmManagementWorkspace({
 }: {
   access: CrmPageAccessProp;
   initialTab: CrmManagementTab;
+  initialQueueMode?: ManagementQueueMode;
+  initialPoolCounts?: PoolCounts | null;
   initialWeightsData?: CrmDispatchWeightsPayload | null;
   initialPolicyData?: (CrmPolicySettings & Partial<CrmPhase4PolicyFields>) | null;
   initialFullAccess?: CrmAccess | null;
@@ -478,8 +492,9 @@ export function CrmManagementWorkspace({
   // =========================================================================
   // TAB 1: Kho chờ & Điều phối (Manager/Admin only)
   // =========================================================================
-  const [queueMode, setQueueMode] = useState<Extract<CrmQueueState, "QUEUED" | "ASSIGNED">>(
-    "QUEUED",
+  const [queueMode, setQueueMode] = useState<ManagementQueueMode>(initialQueueMode);
+  const [poolCounts, setPoolCounts] = useState<PoolCounts | null>(
+    initialPoolCounts ?? null,
   );
   const [queueAssigneeFilter, setQueueAssigneeFilter] = useState("");
   const [queueSearch, setQueueSearch] = useState("");
@@ -523,7 +538,7 @@ export function CrmManagementWorkspace({
 
   const loadQueue = useCallback(
     async (
-      mode: "QUEUED" | "ASSIGNED",
+      mode: ManagementQueueMode,
       assigneeId: string,
       searchText: string,
       targetPage: number,
@@ -532,7 +547,14 @@ export function CrmManagementWorkspace({
       setQueueLoading(true);
       setQueueError(null);
       const params = new URLSearchParams();
-      params.set("queue_state", mode);
+      params.set("queue_state", mode === "ASSIGNED" ? "ASSIGNED" : "QUEUED");
+      const poolBucket: CrmPoolBucket =
+        mode === "QUEUED_GENERAL"
+          ? "GENERAL"
+          : mode === "QUEUED_VENDOR"
+            ? "VENDOR_OFFBOARDING"
+            : "ALL";
+      params.set("pool_bucket", poolBucket);
       if (mode === "ASSIGNED" && assigneeId) {
         params.set("assigned_app_user_id", assigneeId);
       }
@@ -552,6 +574,9 @@ export function CrmManagementWorkspace({
       }
       setQueueItems(res.data.items);
       setQueuePagination(res.data.pagination);
+      if (res.data.pool_counts) {
+        setPoolCounts(res.data.pool_counts);
+      }
       setSelectedCycleIds([]);
     },
     [isBodOnly],
@@ -665,7 +690,9 @@ export function CrmManagementWorkspace({
       notify.warning({ title: "Vui lòng chọn nhân sự MKT phụ trách." });
       return;
     }
-    const action = queueMode === "QUEUED" ? "ASSIGN" : "REASSIGN";
+    const action = queueMode === "ASSIGNED" ? "REASSIGN" : "ASSIGN";
+    const poolBucket: CrmAssignPoolBucket =
+      queueMode === "QUEUED_VENDOR" ? "VENDOR_OFFBOARDING" : "GENERAL";
     setAssignBusy(true);
     const res = await crmJsonRequest<AssignMutationPayload>("/api/crm/leads/assign", {
       method: "POST",
@@ -674,6 +701,7 @@ export function CrmManagementWorkspace({
         action,
         care_cycle_ids: selectedCycleIds,
         target_app_user_id: assignTargetUserId,
+        ...(action === "ASSIGN" ? { pool_bucket: poolBucket } : {}),
       },
     });
     setAssignBusy(false);
@@ -721,10 +749,11 @@ export function CrmManagementWorkspace({
   };
 
   const handleAutoDispatchWeighted = async () => {
+    if (queueMode === "QUEUED_VENDOR") return;
     setAssignBusy(true);
     const key = newIdempotencyKey("autodispatch");
     const targetIds =
-      queueMode === "QUEUED" && selectedCycleIds.length > 0
+      queueMode === "QUEUED_GENERAL" && selectedCycleIds.length > 0
         ? selectedCycleIds
         : undefined;
     const res = await crmJsonRequest<AssignMutationPayload>("/api/crm/leads/assign", {
@@ -1612,23 +1641,31 @@ export function CrmManagementWorkspace({
                     {queuePagination.total_count}
                   </strong>{" "}
                   Lead ở trạng thái{" "}
-                  <strong>{queueMode === "QUEUED" ? "Kho chờ" : "Đang phụ trách"}</strong>
+                  <strong>
+                    {queueMode === "QUEUED_GENERAL"
+                      ? "Kho chờ"
+                      : queueMode === "QUEUED_VENDOR"
+                        ? "Kho NLĐ Vendor nghỉ"
+                        : "Đang phụ trách"}
+                  </strong>
                 </span>
               }
               actions={
                 <>
-                  <Button
-                    type="button"
-                    variant="primary"
-                    size="md"
-                    loading={assignBusy}
-                    disabled={assignBusy}
-                    data-testid="crm-auto-dispatch-weighted-btn"
-                    onClick={() => void handleAutoDispatchWeighted()}
-                  >
-                    <Sparkles className="h-4 w-4" aria-hidden="true" />
-                    Chia tự động theo Trọng số
-                  </Button>
+                  {queueMode !== "QUEUED_VENDOR" ? (
+                    <Button
+                      type="button"
+                      variant="primary"
+                      size="md"
+                      loading={assignBusy}
+                      disabled={assignBusy}
+                      data-testid="crm-auto-dispatch-weighted-btn"
+                      onClick={() => void handleAutoDispatchWeighted()}
+                    >
+                      <Sparkles className="h-4 w-4" aria-hidden="true" />
+                      Chia tự động theo Trọng số
+                    </Button>
+                  ) : null}
                   <Button
                     variant="danger-outline"
                     size="md"
@@ -1670,35 +1707,63 @@ export function CrmManagementWorkspace({
               >
                 <div className={styles.fieldGroup}>
                   <span className={styles.fieldLabel}>Chế độ danh sách</span>
-                  <div className="inline-flex rounded-full border border-border bg-surface-muted p-1">
+                  <div className="inline-flex flex-wrap rounded-full border border-border bg-surface-muted p-1">
                     <button
                       type="button"
+                      data-testid="crm-queue-mode-general"
                       onClick={() => {
-                        setQueueMode("QUEUED");
+                        setQueueMode("QUEUED_GENERAL");
                         setQueueAssigneeFilter("");
                         setQueuePage(1);
                       }}
-                      className={`min-h-9 rounded-full px-3.5 text-xs font-semibold transition ${
-                        queueMode === "QUEUED"
+                      className={`inline-flex min-h-9 items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold transition ${
+                        queueMode === "QUEUED_GENERAL"
                           ? "bg-primary text-on-primary"
                           : "text-muted hover:text-foreground"
                       }`}
                     >
-                      Kho chờ
+                      <span>Kho chờ</span>
+                      {poolCounts !== null ? (
+                        <span className={styles.tabCountPill}>
+                          {poolCounts.general_queued}
+                        </span>
+                      ) : null}
                     </button>
                     <button
                       type="button"
+                      data-testid="crm-queue-mode-vendor"
+                      onClick={() => {
+                        setQueueMode("QUEUED_VENDOR");
+                        setQueueAssigneeFilter("");
+                        setQueuePage(1);
+                      }}
+                      className={`inline-flex min-h-9 items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold transition ${
+                        queueMode === "QUEUED_VENDOR"
+                          ? "bg-primary text-on-primary"
+                          : "text-muted hover:text-foreground"
+                      }`}
+                    >
+                      <span>Kho NLĐ Vendor nghỉ</span>
+                      {poolCounts !== null ? (
+                        <span className={styles.tabCountPill}>
+                          {poolCounts.vendor_offboarding_queued}
+                        </span>
+                      ) : null}
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="crm-queue-mode-assigned"
                       onClick={() => {
                         setQueueMode("ASSIGNED");
                         setQueuePage(1);
                       }}
-                      className={`min-h-9 rounded-full px-3.5 text-xs font-semibold transition ${
+                      className={`inline-flex min-h-9 items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold transition ${
                         queueMode === "ASSIGNED"
                           ? "bg-primary text-on-primary"
                           : "text-muted hover:text-foreground"
                       }`}
                     >
-                      Đã giao (Chuyển người)
+                      <span>Đang phụ trách</span>
                     </button>
                   </div>
                 </div>
@@ -1754,14 +1819,28 @@ export function CrmManagementWorkspace({
               </form>
             </FilterToolbar>
 
+            {queueMode === "QUEUED_VENDOR" ? (
+              <StatusBanner
+                tone="info"
+                dataTestId="crm-queue-vendor-banner"
+                title="Kho riêng NLĐ Vendor nghỉ việc"
+              >
+                Lead từ nguồn Vendor nghỉ việc được giữ riêng ở kho này để Quản lý
+                giao việc thủ công hoặc nhân sự phù hợp tự nhận có chọn lọc, không
+                đưa vào chia tự động theo Trọng số.
+              </StatusBanner>
+            ) : null}
+
             {queueError ? <ErrorState detail={queueError} /> : null}
 
             {!queueError && queueItems.length === 0 && !queueLoading ? (
               <EmptyState
                 title={
-                  queueMode === "QUEUED"
+                  queueMode === "QUEUED_GENERAL"
                     ? "Kho chờ hiện đang trống"
-                    : "Không có Lead đang phụ trách khớp bộ lọc"
+                    : queueMode === "QUEUED_VENDOR"
+                      ? "Kho NLĐ Vendor nghỉ hiện đang trống"
+                      : "Không có Lead đang phụ trách khớp bộ lọc"
                 }
               />
             ) : (
@@ -1800,6 +1879,10 @@ export function CrmManagementWorkspace({
                   <tbody>
                     {queueItems.map((item) => {
                       const checked = selectedCycleIds.includes(item.care_cycle_id);
+                      const originBadge = getOffboardingOriginBadge(
+                        item.offboarding_origin_kind,
+                        item.offboarding_partner_name,
+                      );
                       return (
                         <tr key={item.care_cycle_id} className={DATA_TABLE_ROW_CLASS}>
                           <td data-label="Chọn" className={DATA_TABLE_TD_CLASS}>
@@ -1849,11 +1932,23 @@ export function CrmManagementWorkspace({
                           </td>
                           <td data-label="Nguồn & Dự án" className={DATA_TABLE_TD_CLASS}>
                             <div className="flex flex-col gap-0.5 text-xs">
-                              <span className="font-medium">
-                                {item.latest_source_channel
-                                  ? SOURCE_CHANNEL_LABELS[item.latest_source_channel]
-                                  : "—"}
-                              </span>
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <span className="font-medium">
+                                  {item.latest_source_channel
+                                    ? SOURCE_CHANNEL_LABELS[item.latest_source_channel]
+                                    : "—"}
+                                </span>
+                                {originBadge ? (
+                                  <StatusBadge tone={originBadge.tone}>
+                                    {originBadge.label}
+                                  </StatusBadge>
+                                ) : null}
+                              </div>
+                              {originBadge?.detail ? (
+                                <span className="text-xs text-muted">
+                                  {originBadge.detail}
+                                </span>
+                              ) : null}
                               <span className="text-muted">
                                 {item.target_project_name ??
                                   item.target_industrial_park_name ??
@@ -1940,9 +2035,9 @@ export function CrmManagementWorkspace({
                   loading={assignBusy}
                   onClick={() => void handleAssignOrReassign()}
                 >
-                  {queueMode === "QUEUED"
-                    ? "Giao việc"
-                    : "Chuyển người phụ trách"}
+                  {queueMode === "ASSIGNED"
+                    ? "Chuyển người phụ trách"
+                    : "Giao việc"}
                 </Button>
               </div>
             </section>

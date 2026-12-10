@@ -34,6 +34,7 @@ import {
   crmApiFetch,
   crmJsonRequest,
   formatHcmDateTime,
+  getOffboardingOriginBadge,
   newIdempotencyKey,
 } from "./crm-client-helpers";
 import { CrmLeadDrawer } from "./crm-lead-drawer";
@@ -126,6 +127,7 @@ export function CrmTodayWorkspace({ access }: { access: CrmServerAccess }) {
       body: {
         action: "CLAIM",
         claim_count: 1,
+        pool_bucket: "GENERAL",
         idempotency_key: key,
       },
       idempotencyKey: key,
@@ -147,6 +149,8 @@ export function CrmTodayWorkspace({ access }: { access: CrmServerAccess }) {
   };
 
   const canSelfClaim = crmAccess?.can_self_claim_queue ?? false;
+  const canManage = Boolean(crmAccess?.can_manage_crm || access.canManageCrm);
+  const canViewVendorPool = canSelfClaim || canManage;
 
   return (
     <PageShell>
@@ -324,6 +328,30 @@ export function CrmTodayWorkspace({ access }: { access: CrmServerAccess }) {
                   </Link>
                 )}
               </div>
+
+              {canViewVendorPool ? (
+                <div
+                  data-testid="crm-today-vendor-pool-card"
+                  data-tone={(today.counts.vendor_queued_available ?? 0) > 0 ? "warning" : undefined}
+                  className={styles.kpiCard}
+                >
+                  <div className="flex flex-col gap-2 text-left">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className={styles.kpiLabel}>Kho NLĐ Vendor nghỉ</span>
+                      <Inbox className="h-4 w-4 text-amber-600 dark:text-amber-300 shrink-0" />
+                    </div>
+                    <span className={styles.kpiValue}>
+                      {today.counts.vendor_queued_available ?? 0}
+                    </span>
+                  </div>
+                  <Link
+                    href="/crm/leads?queue_state=QUEUED&pool_bucket=VENDOR_OFFBOARDING"
+                    className="inline-flex items-center gap-1 text-[11px] font-medium text-primary hover:underline"
+                  >
+                    Mở kho Vendor →
+                  </Link>
+                </div>
+              ) : null}
             </section>
 
             {/* 2-Column Workspace */}
@@ -357,6 +385,10 @@ export function CrmTodayWorkspace({ access }: { access: CrmServerAccess }) {
                       const overdue = isOverdueIso(item.next_action_due_at);
                       const telHref = toTelHref(item.primary_phone);
                       const zaloHref = toZaloHref(item.primary_phone);
+                      const originBadge = getOffboardingOriginBadge(
+                        item.offboarding_origin_kind,
+                        item.offboarding_partner_name,
+                      );
                       return (
                         <div key={item.care_cycle_id} className={styles.queueRow}>
                           <div className="min-w-0 flex-1 space-y-1">
@@ -371,6 +403,11 @@ export function CrmTodayWorkspace({ access }: { access: CrmServerAccess }) {
                               <StatusBadge tone="info">
                                 {CRM_STAGE_LABELS[item.stage]}
                               </StatusBadge>
+                              {originBadge ? (
+                                <StatusBadge tone={originBadge.tone}>
+                                  {originBadge.label}
+                                </StatusBadge>
+                              ) : null}
                               {item.has_new_inbound_touch ? (
                                 <StatusBadge tone="primary">Mới tương tác</StatusBadge>
                               ) : null}
@@ -383,6 +420,9 @@ export function CrmTodayWorkspace({ access }: { access: CrmServerAccess }) {
                               <span className={cn("font-semibold text-foreground", styles.tabular)}>
                                 {item.primary_phone ?? "Chưa có SĐT"}
                               </span>
+                              {originBadge?.detail ? (
+                                <span>{originBadge.detail}</span>
+                              ) : null}
                               {item.target_project_name ? (
                                 <span>Dự án: {item.target_project_name}</span>
                               ) : null}

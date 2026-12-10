@@ -1029,6 +1029,357 @@ describe("CRM Phase 4 UI — Dispatch Weights, Policy, Priority & Release", () =
     assert.match(agentRender, /Tái chăm sóc NLĐ nghỉ/);
   });
 
+  it("renders 3 Queue modes (general, vendor, assigned) and offboarding origin badges on CrmManagementWorkspace", () => {
+    const managerAccess = {
+      canAccess: true,
+      canOperateLeads: true,
+      canManageCrm: true,
+      canViewBodAnalytics: true,
+    };
+    const sampleQueueItems = [
+      {
+        care_cycle_id: "50000000-0000-4000-8000-000000000011",
+        contact_id: "60000000-0000-4000-8000-000000000011",
+        full_name: "Phạm Thị Lan",
+        worker_code: "NLD-00888",
+        primary_phone: "0987654321",
+        queue_state: "QUEUED",
+        stage: "NEW",
+        assigned_app_user_id: null,
+        assigned_display_name: null,
+        latest_source_channel: "OFFBOARDING",
+        target_project_id: null,
+        target_project_name: null,
+        target_industrial_park_id: null,
+        target_industrial_park_name: null,
+        offboarding_origin_kind: "VENDOR",
+        offboarding_partner_name: "Vendor An Phát",
+        has_new_inbound_touch: false,
+        reapplied_after_dnc: false,
+        tags: [],
+        version: 1,
+      },
+      {
+        care_cycle_id: "50000000-0000-4000-8000-000000000012",
+        contact_id: "60000000-0000-4000-8000-000000000012",
+        full_name: "Nguyễn Văn Hùng",
+        worker_code: "NLD-00999",
+        primary_phone: "0911222333",
+        queue_state: "QUEUED",
+        stage: "NEW",
+        assigned_app_user_id: null,
+        assigned_display_name: null,
+        latest_source_channel: "OFFBOARDING",
+        target_project_id: "prj-a",
+        target_project_name: "Dự án Luxshare Bắc Giang",
+        target_industrial_park_id: null,
+        target_industrial_park_name: null,
+        offboarding_origin_kind: "HRP_CTV",
+        offboarding_partner_name: "CTV Trần Bình",
+        has_new_inbound_touch: false,
+        reapplied_after_dnc: false,
+        tags: [],
+        version: 1,
+      },
+    ];
+
+    const generalHtml = renderWithNotify(
+      createElement(CrmManagementWorkspace, {
+        access: managerAccess,
+        initialTab: "queue",
+        initialQueueMode: "QUEUED_GENERAL",
+        initialPoolCounts: { general_queued: 12, vendor_offboarding_queued: 4 },
+        initialQueueItems: sampleQueueItems,
+      }),
+    );
+
+    assert.match(generalHtml, /data-testid="crm-queue-mode-general"/);
+    assert.match(generalHtml, /data-testid="crm-queue-mode-vendor"/);
+    assert.match(generalHtml, /data-testid="crm-queue-mode-assigned"/);
+    assert.match(generalHtml, /Kho chờ/);
+    assert.match(generalHtml, /Kho NLĐ Vendor nghỉ/);
+    assert.match(generalHtml, /Đang phụ trách/);
+    assert.match(generalHtml, />12</);
+    assert.match(generalHtml, />4</);
+    assert.match(generalHtml, /Nguồn Vendor/);
+    assert.match(generalHtml, /Vendor An Phát/);
+    assert.match(generalHtml, /NLĐ nghỉ · CTV/);
+    assert.match(generalHtml, /CTV Trần Bình/);
+    assert.match(generalHtml, /data-testid="crm-auto-dispatch-weighted-btn"/);
+
+    const vendorEmptyHtml = renderWithNotify(
+      createElement(CrmManagementWorkspace, {
+        access: managerAccess,
+        initialTab: "queue",
+        initialQueueMode: "QUEUED_VENDOR",
+        initialPoolCounts: { general_queued: 12, vendor_offboarding_queued: 0 },
+        initialQueueItems: [],
+      }),
+    );
+
+    assert.doesNotMatch(vendorEmptyHtml, /data-testid="crm-auto-dispatch-weighted-btn"/);
+    assert.match(vendorEmptyHtml, /data-testid="crm-queue-vendor-banner"/);
+    assert.match(vendorEmptyHtml, /Kho NLĐ Vendor nghỉ hiện đang trống/);
+    assert.match(vendorEmptyHtml, /Giao việc/);
+
+    const mgmtSrc = readRel("src/components/crm/crm-management-workspace.tsx");
+    assert.match(mgmtSrc, /pool_bucket/);
+    assert.match(mgmtSrc, /VENDOR_OFFBOARDING/);
+  });
+
+  it("renders Nguồn đợt cũ filter options and origin badges next to last_project_name in CrmReEngagementWorkspace", () => {
+    const html = renderWithNotify(
+      createElement(CrmReEngagementWorkspace, {
+        access: {
+          canAccess: true,
+          canOperateLeads: true,
+          canManageCrm: true,
+          canViewBodAnalytics: false,
+        },
+        initialPolicyData: {
+          policy: SAMPLE_POLICY,
+          presets: [],
+        },
+        initialCatalogs: SAMPLE_CATALOGS,
+        initialCandidates: [
+          {
+            entry_id: "ent-1",
+            worker_id: "wrk-1",
+            worker_code: "NLD-001",
+            employee_code: "HRP001",
+            full_name: "Lê Văn Tám",
+            phone_normalized: "0901000111",
+            last_project_id: "prj-a",
+            last_project_name: "Dự án Luxshare Bắc Giang",
+            last_industrial_park_id: "ip-1",
+            last_industrial_park_name: "KCN Vân Trung",
+            last_off_date: "2026-10-01",
+            days_since_off: 70,
+            leave_reason_text: "Việc gia đình",
+            offboarding_origin_kind: "HRP_DIRECT",
+            provider_type: "hrp",
+            collaborator_id: null,
+            collaborator_name: null,
+            vendor_id: null,
+            vendor_name: null,
+          },
+          {
+            entry_id: "ent-2",
+            worker_id: "wrk-2",
+            worker_code: "NLD-002",
+            employee_code: "HRP002",
+            full_name: "Hoàng Thị Mai",
+            phone_normalized: "0902000222",
+            last_project_id: "prj-b",
+            last_project_name: "Dự án Goertek Bắc Ninh",
+            last_industrial_park_id: null,
+            last_industrial_park_name: null,
+            last_off_date: "2026-09-15",
+            days_since_off: 86,
+            leave_reason_text: "Chuyển chỗ ở",
+            offboarding_origin_kind: "HRP_CTV",
+            provider_type: "hrp",
+            collaborator_id: "ctv-1",
+            collaborator_name: "CTV Minh Anh",
+            vendor_id: null,
+            vendor_name: null,
+          },
+          {
+            entry_id: "ent-3",
+            worker_id: "wrk-3",
+            worker_code: "NLD-003",
+            employee_code: "VND003",
+            full_name: "Đỗ Văn Cường",
+            phone_normalized: "0903000333",
+            last_project_id: "prj-c",
+            last_project_name: "Dự án Samsung Thái Nguyên",
+            last_industrial_park_id: null,
+            last_industrial_park_name: null,
+            last_off_date: "2026-09-01",
+            days_since_off: 100,
+            leave_reason_text: "Hết hợp đồng thời vụ",
+            offboarding_origin_kind: "VENDOR",
+            provider_type: "vendor",
+            collaborator_id: null,
+            collaborator_name: null,
+            vendor_id: "vnd-1",
+            vendor_name: "Vendor Thành Công",
+          },
+        ],
+      }),
+    );
+
+    assert.match(html, /data-testid="crm-reengage-origin-filter"/);
+    assert.match(html, /Nguồn đợt cũ/);
+    assert.match(html, /<option value=""[^>]*>Tất cả<\/option>/);
+    assert.match(html, /<option value="HRP_DIRECT"[^>]*>HRP trực tiếp<\/option>/);
+    assert.match(html, /<option value="HRP_CTV"[^>]*>CTV<\/option>/);
+    assert.match(html, /<option value="VENDOR"[^>]*>Vendor<\/option>/);
+
+    assert.match(html, /Dự án Luxshare Bắc Giang/);
+    assert.match(html, /HRP trực tiếp/);
+    assert.match(html, /Dự án Goertek Bắc Ninh/);
+    assert.match(html, /NLĐ nghỉ · CTV · CTV Minh Anh/);
+    assert.match(html, /Dự án Samsung Thái Nguyên/);
+    assert.match(html, /Nguồn Vendor · Vendor Thành Công/);
+    assert.doesNotMatch(html, /id="enq-project"/);
+    assert.doesNotMatch(html, /id="enq-kcn"/);
+    assert.match(html, /data-testid="crm-reengage-manage-campaigns-link"/);
+
+    // Must fix #1 guard: HRP_CTV with stale vendor_name must still show collaborator_name, not vendor_name
+    const ctvWithVendorLeakHtml = renderWithNotify(
+      createElement(CrmReEngagementWorkspace, {
+        access: {
+          canAccess: true,
+          canOperateLeads: true,
+          canManageCrm: true,
+          canViewBodAnalytics: false,
+        },
+        initialPolicyData: {
+          policy: SAMPLE_POLICY,
+          presets: [],
+        },
+        initialCatalogs: SAMPLE_CATALOGS,
+        initialCandidates: [
+          {
+            entry_id: "ent-leak",
+            worker_id: "wrk-leak",
+            worker_code: "NLD-004",
+            employee_code: "HRP004",
+            full_name: "Nguyễn Thị Lan",
+            phone_normalized: "0904000444",
+            last_project_id: "prj-a",
+            last_project_name: "Dự án Luxshare Bắc Giang",
+            last_industrial_park_id: null,
+            last_industrial_park_name: null,
+            last_off_date: "2026-09-10",
+            days_since_off: 91,
+            leave_reason_text: "Nghỉ phép",
+            offboarding_origin_kind: "HRP_CTV",
+            provider_type: "hrp",
+            collaborator_id: "ctv-2",
+            collaborator_name: "CTV Đúng Chuẩn",
+            vendor_id: "vnd-old",
+            vendor_name: "Vendor Không Được Lộ",
+          },
+        ],
+      }),
+    );
+    assert.match(ctvWithVendorLeakHtml, /NLĐ nghỉ · CTV · CTV Đúng Chuẩn/);
+    assert.doesNotMatch(ctvWithVendorLeakHtml, /Vendor Không Được Lộ/);
+  });
+
+  it("verifies agent-side Vendor pool UI paths on CrmTodayWorkspace, CrmLeadsWorkspace, and CrmLeadDrawer", () => {
+    const todaySrc = readRel("src/components/crm/crm-today-workspace.tsx");
+    assert.match(todaySrc, /data-testid="crm-today-vendor-pool-card"/);
+    assert.match(todaySrc, /today\.counts\.vendor_queued_available/);
+    assert.match(todaySrc, /\/crm\/leads\?queue_state=QUEUED&pool_bucket=VENDOR_OFFBOARDING/);
+
+    const leadsSrc = readRel("src/components/crm/crm-leads-workspace.tsx");
+    assert.match(leadsSrc, /data-testid="crm-chip-vendor-pool"/);
+    assert.match(leadsSrc, /VENDOR_OFFBOARDING/);
+
+    const drawerSrc = readRel("src/components/crm/crm-lead-drawer.tsx");
+    assert.match(
+      drawerSrc,
+      /detail\.cycle\.offboarding_origin_kind === "VENDOR"\s*\?\s*"VENDOR_OFFBOARDING"\s*:\s*"GENERAL"/,
+    );
+
+    const vendorDrawerHtml = renderWithNotify(
+      createElement(CrmLeadDrawer, {
+        careCycleId: CYCLE_ID,
+        catalogs: SAMPLE_CATALOGS,
+        access: {
+          can_access: true,
+          is_full_admin: false,
+          roles: ["CRM_AGENT"],
+          can_operate_leads: true,
+          can_self_claim_queue: true,
+          can_manage_crm: false,
+          can_admin_crm: false,
+          can_view_bod_analytics: false,
+          actor_person_id: null,
+        },
+        initialDetail: {
+          cycle: {
+            care_cycle_id: CYCLE_ID,
+            contact_id: CONTACT_ID,
+            queue_state: "QUEUED",
+            stage: "NEW",
+            phone_masked: true,
+            tags: [],
+            assigned_app_user_id: null,
+            assigned_display_name: null,
+            assigned_person_id: null,
+            assigned_at: null,
+            assignment_origin: null,
+            priority_reclaim_due_at: null,
+            previous_assigned_app_user_id: null,
+            last_reclaim_reason: null,
+            reclaimed_to_pool_count: 0,
+            first_attempt_at: null,
+            last_attempt_at: null,
+            last_meaningful_touch_at: null,
+            last_outcome_code: null,
+            next_action_due_at: null,
+            latest_source_channel: "OFFBOARDING",
+            latest_source_at: "2026-12-10T00:00:00.000Z",
+            target_project_id: null,
+            target_project_name: null,
+            target_industrial_park_id: null,
+            target_industrial_park_name: null,
+            target_brief_id: null,
+            offboarding_origin_kind: "VENDOR",
+            offboarding_partner_name: "Vendor An Phát",
+            has_new_inbound_touch: false,
+            reapplied_after_dnc: false,
+            close_reason_code: null,
+            close_note: null,
+            closed_at: null,
+            version: 1,
+            created_at: "2026-12-10T00:00:00.000Z",
+            updated_at: "2026-12-10T00:00:00.000Z",
+          },
+          protection_expires_at: null,
+          contact: {
+            contact_id: CONTACT_ID,
+            full_name: "Đỗ Văn Cường",
+            birth_year: 1995,
+            gender: "Nam",
+            desired_province_id: null,
+            desired_industrial_park_id: null,
+            desired_project_id: null,
+            area_text: "Bắc Ninh",
+            demand_note: null,
+            do_not_contact: false,
+            dnc_reason: null,
+            dnc_marked_at: null,
+            worker_id: null,
+            worker_code: "NLD-003",
+            version: 1,
+          },
+          phones: [
+            {
+              contact_phone_id: "ph-v",
+              phone_normalized: "09****33",
+              is_primary: true,
+              is_shared_phone: false,
+              active: true,
+            },
+          ],
+          lead_sources: [],
+          attempts: [],
+          appointments: [],
+          conversions: [],
+        },
+        onClose() {},
+        onMutated() {},
+      }),
+    );
+    assert.match(vendorDrawerHtml, /Nguồn Vendor/);
+    assert.match(vendorDrawerHtml, /Vendor An Phát/);
+  });
+
   it("enforces Vietnamese UI copy hygiene across all CRM workspace components", () => {
     const crmDir = path.join(repoRoot, "src/components/crm");
     const tsxFiles = readdirSync(crmDir)

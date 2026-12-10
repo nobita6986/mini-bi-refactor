@@ -30,12 +30,23 @@
  *        Bearer `CRON_SECRET`, reclaiming the expired priority lead.
  *      - DOM copy hygiene gate verifies 0 occurrences of internal jargon (`Tầng 1/2/3`, `(DNC)`,
  *        `Kho chờ QUEUED`, `(APPROVE)`, `(REJECT)`, `(10 màu)`, etc.) across 6 CRM surfaces.
- *   5. Responsive & Dual-Skin Matrix (`hr-partner` & `hrpartner-glass` × `1440x900` & `390x844`):
+ *   5. 3-Source Offboarding Routing & Dedicated Vendor Pool:
+ *      - `/crm/re-engagement`: origin filter (`""`, `"HRP_DIRECT"`, `"HRP_CTV"`, `"VENDOR"`) and
+ *        origin badges (`HRP trực tiếp`, `NLĐ nghỉ · CTV`, `Nguồn Vendor`) + partner names next to `last_project_name`.
+ *      - `/crm/management?tab=queue`: toggle `Kho chờ` (`crm-queue-mode-general`) vs `Kho NLĐ Vendor nghỉ`
+ *        (`crm-queue-mode-vendor`), Vendor lead appears ONLY in `Kho NLĐ Vendor nghỉ`,
+ *        `crm-auto-dispatch-weighted-btn` hidden on `Kho NLĐ Vendor nghỉ` & weighted dispatch in `Kho chờ`
+ *        never touches Vendor leads, and `Nguồn Vendor` / `NLĐ nghỉ · CTV` badges render.
+ *      - `/crm` & `/crm/leads`: `CRM_AGENT_A` sees `crm-today-vendor-pool-card`, sees Vendor leads ONLY
+ *        when clicking `crm-chip-vendor-pool` with phone masked `09****`, claims from Vendor pool ->
+ *        phone unmasks and `Nguồn Vendor` badge renders on the card & inside `CrmLeadDrawer`.
+ *   6. Responsive & Dual-Skin Matrix (`hr-partner` & `hrpartner-glass` × `1440x900` & `390x844`):
  *      - Full-window screenshots & layout checks across `/crm/management?tab=weights`,
- *        `/crm/management?tab=settings`, `/crm/management?tab=queue`, `/crm/management?tab=campaigns`,
- *        `/crm/leads` (Drawer open), `/crm/re-engagement`, and `/dashboard`.
+ *        `/crm/management?tab=settings`, `/crm/management?tab=queue` (General & `Kho NLĐ Vendor nghỉ`),
+ *        `/crm/management?tab=campaigns`, `/crm/leads` (Drawer open & `Kho NLĐ Vendor nghỉ`),
+ *        `/crm/re-engagement`, and `/dashboard`.
  *      - Global gates: `max_overflow_px === 0`, `page_error_count === 0`,
- *        `console_error_count === 0`, `http_5xx_count === 0`.
+ *        `console_error_count === 0`, `http_5xx_count === 0`, and `0` forbidden copy strings.
  */
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
@@ -359,7 +370,7 @@ try {
     log: () => {},
     errorLog: (m) => console.error(m),
   });
-  record("0a. PG18 started & all 316 migrations applied", applyRes.appliedCount >= 316, {
+  record("0a. PG18 started & all 318+ migrations applied", applyRes.appliedCount >= 318, {
     pgPort,
     appliedCount: applyRes.appliedCount,
   });
@@ -879,39 +890,83 @@ try {
   );
   assert.ok(seededCampaign?.campaign_id, "seededCampaign must be created");
 
-  // Seed an eligible historical OFF worker for UAT Item 3 (`/crm/re-engagement`)
-  const { rows: [dateRow] } = await pool.query(
-    `select
-       (public.direct_entry_authorization_date() - interval '60 days')::date::text as work_date,
-       (public.direct_entry_authorization_date() - interval '35 days')::date::text as off_date`,
-  );
-  const OFF_WORKER_NAME = "Phạm Văn Nghỉ Việc P4";
-  const OFF_WORKER_PHONE = "0978400001";
-  const OFF_WORKER_CCCD = "079200044455";
-  trackPii(OFF_WORKER_NAME, OFF_WORKER_PHONE, OFF_WORKER_CCCD);
-  const offWorkerId = nextUuid();
-  const offWorkerCode = `NLD-${String(8600000 + seq++).padStart(7, "0")}`;
+  // Seed 3-source offboarding actors: collaborator (CTV) & vendor + vendor recruiter
+  const CTV_PARTNER_ID = "ctv_p4_e2e";
+  const CTV_PARTNER_NAME = "CTV Minh Tâm Bắc Ninh";
+  const VENDOR_PARTNER_ID = "vnd_p4_e2e";
+  const VENDOR_PARTNER_NAME = "NCC Hưng Thịnh P4";
   await pool.query(
-    `insert into public.worker_profiles (
-       worker_id, worker_code, identity_status, national_id_normalized, national_id_kind,
-       display_name, display_name_norm, phone, created_by_user_id, updated_by_user_id
-     ) values (
-       $1::uuid, $2, 'VERIFIED', $3, 'CCCD_12',
-       $4, public.worker_identity_normalize_name($4), $5, $6::uuid, $6::uuid
-     )`,
-    [offWorkerId, offWorkerCode, OFF_WORKER_CCCD, OFF_WORKER_NAME, OFF_WORKER_PHONE, OWNER.app],
+    `insert into public.collaborators (collaborator_id, display_name, active, version)
+     values ($1, $2, true, 1)
+     on conflict (collaborator_id) do update set display_name = excluded.display_name, active = true`,
+    [CTV_PARTNER_ID, CTV_PARTNER_NAME],
   );
-  {
+  await pool.query(
+    `insert into public.vendors (vendor_id, display_name, active, version)
+     values ($1, $2, true, 1)
+     on conflict (vendor_id) do update set display_name = excluded.display_name, active = true`,
+    [VENDOR_PARTNER_ID, VENDOR_PARTNER_NAME],
+  );
+  const { rows: [sysVendorTeamRow] } = await pool.query(
+    "select public.direct_entry_system_vendor_team_id()::text as team_id",
+  );
+  const sysVendorTeamId = sysVendorTeamRow.team_id;
+  const recVendorId = nextUuid();
+  await pool.query(
+    "insert into public.recruiters (recruiter_id, display_name, active) values ($1::uuid, 'CTV Vendor P4 E2E', true)",
+    [recVendorId],
+  );
+  await pool.query(
+    "insert into public.recruiter_provider_memberships (recruiter_id, provider_type, vendor_id, valid_from, is_current) values ($1::uuid, 'vendor', $2, '2020-01-01', true)",
+    [recVendorId, VENDOR_PARTNER_ID],
+  );
+
+  // Helper to seed SUBMITTED -> OFF entries cleanly across HRP_DIRECT / HRP_CTV / VENDOR
+  async function seedOffboardingEntry({
+    projectId = "PROJ_P4_FOX",
+    displayName,
+    phone,
+    cccd,
+    recruiterId = recAgentAId,
+    entryTeamId = teamId,
+    providerType = "hrp",
+    collaboratorId = null,
+    vendorId = null,
+    workDaysAgo = 60,
+    offDaysAgo = 35,
+    leaveReason = "Hết hợp đồng dự án cũ",
+    disableOffboardingAutoTrigger = false,
+  }) {
+    trackPii(displayName, phone, cccd);
+    const { rows: [dates] } = await pool.query(
+      `select
+         (public.direct_entry_authorization_date() - ($1::integer * interval '1 day'))::date::text as work_date,
+         (public.direct_entry_authorization_date() - ($2::integer * interval '1 day'))::date::text as off_date`,
+      [workDaysAgo, offDaysAgo],
+    );
+    const workerId = nextUuid();
+    const workerCode = `NLD-${String(8600000 + seq++).padStart(7, "0")}`;
+    await pool.query(
+      `insert into public.worker_profiles (
+         worker_id, worker_code, identity_status, national_id_normalized, national_id_kind,
+         display_name, display_name_norm, phone, created_by_user_id, updated_by_user_id
+       ) values (
+         $1::uuid, $2, 'VERIFIED', $3, 'CCCD_12',
+         $4, public.worker_identity_normalize_name($4), $5, $6::uuid, $6::uuid
+       )`,
+      [workerId, workerCode, cccd, displayName, phone, OWNER.app],
+    );
+
     const candId = nextUuid();
     const subId = nextUuid();
     const entryId = nextUuid();
     const empCode = `hrp-2026-${String(760000 + seq++).padStart(6, "0")}`;
     const details = {
-      display_name: OFF_WORKER_NAME,
+      display_name: displayName,
       date_of_birth: { state: "unknown" },
-      national_id: { state: "provided", value: OFF_WORKER_CCCD },
+      national_id: { state: "provided", value: cccd },
       address: { state: "unknown" },
-      phone: { state: "provided", value: OFF_WORKER_PHONE },
+      phone: { state: "provided", value: phone },
     };
     const c = await pool.connect();
     try {
@@ -925,26 +980,40 @@ try {
         `insert into public.direct_entries (
            entry_id, submission_id, candidate_id, created_by_user_id, project_id,
            first_work_date, employee_code, worker_details, recruiter_id, team_id,
-           provider_type, labor_type, worker_id,
+           provider_type, collaborator_id, vendor_id, labor_type, worker_id,
            intake_confirmation_status, intake_confirmed_at, transfer_activation_pending
          ) values (
-           $1::uuid, $2::uuid, $3::uuid, $4::uuid, 'PROJ_P4_FOX',
-           $5::date, $6, $7::jsonb, $8::uuid, $9::uuid,
-           'hrp', 'TEMPORARY', $10::uuid,
+           $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5,
+           $6::date, $7, $8::jsonb, $9::uuid, $10::uuid,
+           $11, $12, $13, 'TEMPORARY', $14::uuid,
            'CONFIRMED', now(), false
          )`,
         [
-          entryId, subId, candId, OWNER.app, dateRow.work_date,
-          empCode, JSON.stringify(details), recAgentAId, teamId, offWorkerId,
+          entryId,
+          subId,
+          candId,
+          OWNER.app,
+          projectId,
+          dates.work_date,
+          empCode,
+          JSON.stringify(details),
+          recruiterId,
+          entryTeamId,
+          providerType,
+          providerType === "hrp" ? collaboratorId : null,
+          providerType === "vendor" ? vendorId : null,
+          workerId,
         ],
       );
       await c.query(
         "update public.direct_entry_submissions set state = 'SUBMITTED', version = version + 1 where submission_id = $1::uuid",
         [subId],
       );
-      await c.query(
-        "alter table public.direct_entry_employment_status_events disable trigger crm_direct_entry_employment_status_offboarding_trg",
-      );
+      if (disableOffboardingAutoTrigger) {
+        await c.query(
+          "alter table public.direct_entry_employment_status_events disable trigger crm_direct_entry_employment_status_offboarding_trg",
+        );
+      }
       try {
         const r1 = nextUuid();
         const r2 = nextUuid();
@@ -958,13 +1027,15 @@ try {
              version, actor_user_id, reason_id
            ) values
              ($1::uuid, 'ON', $2::date, null, null, 1, $3::uuid, $4::uuid),
-             ($1::uuid, 'OFF', $5::date, $5::date, 'Hết hợp đồng dự án cũ', 2, $3::uuid, $6::uuid)`,
-          [entryId, dateRow.work_date, OWNER.app, r1, dateRow.off_date, r2],
+             ($1::uuid, 'OFF', $5::date, $5::date, $6, 2, $3::uuid, $7::uuid)`,
+          [entryId, dates.work_date, OWNER.app, r1, dates.off_date, leaveReason, r2],
         );
       } finally {
-        await c.query(
-          "alter table public.direct_entry_employment_status_events enable trigger crm_direct_entry_employment_status_offboarding_trg",
-        );
+        if (disableOffboardingAutoTrigger) {
+          await c.query(
+            "alter table public.direct_entry_employment_status_events enable trigger crm_direct_entry_employment_status_offboarding_trg",
+          );
+        }
       }
       await c.query("commit");
     } catch (err) {
@@ -973,7 +1044,156 @@ try {
     } finally {
       c.release();
     }
+    return { entryId, workerId, workerCode, empCode };
   }
+
+  // Historical eligible OFF workers for `/crm/re-engagement` (Flow 3d + Flow 3d-bis origin filter)
+  const OFF_WORKER_NAME = "Phạm Văn Nghỉ Việc P4";
+  const OFF_WORKER_PHONE = "0978400001";
+  const OFF_WORKER_CCCD = "079200044455";
+  await seedOffboardingEntry({
+    projectId: "PROJ_P4_FOX",
+    displayName: OFF_WORKER_NAME,
+    phone: OFF_WORKER_PHONE,
+    cccd: OFF_WORKER_CCCD,
+    recruiterId: recAgentAId,
+    entryTeamId: teamId,
+    providerType: "hrp",
+    workDaysAgo: 60,
+    offDaysAgo: 35,
+    leaveReason: "Hết hợp đồng dự án cũ",
+    disableOffboardingAutoTrigger: true,
+  });
+
+  const REENGAGE_DIRECT_NAME = "Hoàng Văn Nghỉ Trực Tiếp P4";
+  const REENGAGE_DIRECT_PHONE = "0978400004";
+  const REENGAGE_CTV_NAME = "Vũ Thị Nghỉ CTV P4";
+  const REENGAGE_CTV_PHONE = "0978400002";
+  const REENGAGE_VENDOR_NAME = "Bùi Văn Nghỉ Vendor P4";
+  const REENGAGE_VENDOR_PHONE = "0978400003";
+
+  await seedOffboardingEntry({
+    projectId: "PROJ_P4_FOX",
+    displayName: REENGAGE_DIRECT_NAME,
+    phone: REENGAGE_DIRECT_PHONE,
+    cccd: "079200044458",
+    recruiterId: recAgentAId,
+    entryTeamId: teamId,
+    providerType: "hrp",
+    workDaysAgo: 58,
+    offDaysAgo: 28,
+    leaveReason: "Chuyển chỗ ở",
+    disableOffboardingAutoTrigger: true,
+  });
+  await seedOffboardingEntry({
+    projectId: "PROJ_P4_GOER",
+    displayName: REENGAGE_CTV_NAME,
+    phone: REENGAGE_CTV_PHONE,
+    cccd: "079200044456",
+    recruiterId: recAgentAId,
+    entryTeamId: teamId,
+    providerType: "hrp",
+    collaboratorId: CTV_PARTNER_ID,
+    workDaysAgo: 55,
+    offDaysAgo: 25,
+    leaveReason: "Về quê việc gia đình",
+    disableOffboardingAutoTrigger: true,
+  });
+  await seedOffboardingEntry({
+    projectId: "PROJ_P4_GOER",
+    displayName: REENGAGE_VENDOR_NAME,
+    phone: REENGAGE_VENDOR_PHONE,
+    cccd: "079200044457",
+    recruiterId: recVendorId,
+    entryTeamId: sysVendorTeamId,
+    providerType: "vendor",
+    vendorId: VENDOR_PARTNER_ID,
+    workDaysAgo: 52,
+    offDaysAgo: 22,
+    leaveReason: "Hết đợt tăng cường Vendor",
+    disableOffboardingAutoTrigger: true,
+  });
+
+  // Live-trigger SUBMITTED -> OFF entries (trigger enabled) for Queue / Vendor Pool / Today / Leads / Drawer
+  const LIVE_VENDOR_CLAIM_NAME = "Trần Văn Vendor Rời Dự Án 1";
+  const LIVE_VENDOR_CLAIM_PHONE = "0978500001";
+  const LIVE_VENDOR_KEEP_NAME = "Ngô Thị Vendor Rời Dự Án 2";
+  const LIVE_VENDOR_KEEP_PHONE = "0978500002";
+  const LIVE_CTV_NAME = "Lê Thị CTV Nghỉ Việc";
+  const LIVE_CTV_PHONE = "0978500003";
+  const LIVE_DIRECT_NAME = "Đặng Văn HRP Trực Tiếp";
+  const LIVE_DIRECT_PHONE = "0978500004";
+
+  await seedOffboardingEntry({
+    projectId: "PROJ_P4_FOX",
+    displayName: LIVE_VENDOR_CLAIM_NAME,
+    phone: LIVE_VENDOR_CLAIM_PHONE,
+    cccd: "079200055501",
+    recruiterId: recVendorId,
+    entryTeamId: sysVendorTeamId,
+    providerType: "vendor",
+    vendorId: VENDOR_PARTNER_ID,
+    workDaysAgo: 40,
+    offDaysAgo: 2,
+    leaveReason: "Nghỉ dự án Vendor 1",
+    disableOffboardingAutoTrigger: false,
+  });
+  await seedOffboardingEntry({
+    projectId: "PROJ_P4_GOER",
+    displayName: LIVE_VENDOR_KEEP_NAME,
+    phone: LIVE_VENDOR_KEEP_PHONE,
+    cccd: "079200055502",
+    recruiterId: recVendorId,
+    entryTeamId: sysVendorTeamId,
+    providerType: "vendor",
+    vendorId: VENDOR_PARTNER_ID,
+    workDaysAgo: 40,
+    offDaysAgo: 2,
+    leaveReason: "Nghỉ dự án Vendor 2",
+    disableOffboardingAutoTrigger: false,
+  });
+  await seedOffboardingEntry({
+    projectId: "PROJ_P4_FOX",
+    displayName: LIVE_CTV_NAME,
+    phone: LIVE_CTV_PHONE,
+    cccd: "079200055503",
+    recruiterId: recAgentAId,
+    entryTeamId: teamId,
+    providerType: "hrp",
+    collaboratorId: CTV_PARTNER_ID,
+    workDaysAgo: 40,
+    offDaysAgo: 2,
+    leaveReason: "Nghỉ việc CTV",
+    disableOffboardingAutoTrigger: false,
+  });
+  await seedOffboardingEntry({
+    projectId: "PROJ_P4_GOER",
+    displayName: LIVE_DIRECT_NAME,
+    phone: LIVE_DIRECT_PHONE,
+    cccd: "079200055504",
+    recruiterId: recAgentAId,
+    entryTeamId: teamId,
+    providerType: "hrp",
+    workDaysAgo: 40,
+    offDaysAgo: 2,
+    leaveReason: "Nghỉ việc trực tiếp",
+    disableOffboardingAutoTrigger: false,
+  });
+
+  const liveVendorClaimSeedRow = await findOpenCycleByPhone(LIVE_VENDOR_CLAIM_PHONE);
+  const liveVendorKeepSeedRow = await findOpenCycleByPhone(LIVE_VENDOR_KEEP_PHONE);
+  const liveCtvSeedRow = await findOpenCycleByPhone(LIVE_CTV_PHONE);
+  const liveDirectSeedRow = await findOpenCycleByPhone(LIVE_DIRECT_PHONE);
+  assert.equal(liveVendorClaimSeedRow?.queue_state, "QUEUED");
+  assert.equal(liveVendorClaimSeedRow?.assigned_app_user_id, null);
+  assert.equal(liveVendorKeepSeedRow?.queue_state, "QUEUED");
+  assert.equal(liveVendorKeepSeedRow?.assigned_app_user_id, null);
+  assert.equal(liveCtvSeedRow?.queue_state, "ASSIGNED");
+  assert.equal(liveCtvSeedRow?.assigned_app_user_id, agentA.app);
+  assert.equal(liveCtvSeedRow?.assignment_origin, "PRIORITY_OFFBOARDING_RECRUITER");
+  assert.equal(liveDirectSeedRow?.queue_state, "ASSIGNED");
+  assert.equal(liveDirectSeedRow?.assigned_app_user_id, agentA.app);
+  assert.equal(liveDirectSeedRow?.assignment_origin, "PRIORITY_OFFBOARDING_RECRUITER");
 
   // Install official HRPartner Glass skin so Flow 5 switches cleanly between hr-partner & hrpartner-glass
   const glassManifest = JSON.parse(
@@ -1835,7 +2055,7 @@ try {
     hasSaveBtn: Boolean(document.querySelector('[data-testid="crm-weight-save-${agentA.app}"]')),
   })`);
 
-  // Open tab=queue and click "Chia tự động theo Trọng số"
+  // Open tab=queue, verify Kho chờ vs Kho NLĐ Vendor nghỉ isolation, then click "Chia tự động theo Trọng số"
   await tabMgr.goto(`${BI_ORIGIN}/crm/management?tab=queue`);
   await tabMgr.waitForFn(
     `Boolean(document.querySelector('[data-testid="crm-auto-dispatch-weighted-btn"]')) && Boolean(document.querySelector('[data-testid="crm-tab-campaigns"]')) && (document.body?.innerText || "").includes("Lê Kho Chờ Trọng Số 1")`,
@@ -1852,8 +2072,38 @@ try {
       campaignsTabPillVisible: campTabText.includes("1"),
       hasCampaignsPanelInQueue: Boolean(document.querySelector('[data-testid="crm-campaigns-panel"]')),
       hasCampaignCardTitleInQueue: bodyText.includes("Quản lý Chiến dịch tuyển dụng & Tái chăm sóc"),
+      vendorHiddenInGeneral: !bodyText.includes(${JSON.stringify(LIVE_VENDOR_CLAIM_NAME)}) && !bodyText.includes(${JSON.stringify(LIVE_VENDOR_KEEP_NAME)}),
+      hasGeneralModeBtn: Boolean(document.querySelector('[data-testid="crm-queue-mode-general"]')),
+      hasVendorModeBtn: Boolean(document.querySelector('[data-testid="crm-queue-mode-vendor"]')),
     };
   })()`);
+
+  // Toggle to Kho NLĐ Vendor nghỉ (crm-queue-mode-vendor) & verify isolation + hidden weighted dispatch button
+  await tabMgr.clickElement(`document.querySelector('[data-testid="crm-queue-mode-vendor"]')`);
+  await tabMgr.waitForFn(
+    `Boolean(document.querySelector('[data-testid="crm-queue-vendor-banner"]')) && (document.body?.innerText || "").includes(${JSON.stringify(LIVE_VENDOR_CLAIM_NAME)})`,
+    "CRM_MANAGER Kho NLĐ Vendor nghỉ loaded with Vendor leads",
+  );
+  await checkDomCopyHygiene(tabMgr, "/crm/management?tab=queue (Kho NLĐ Vendor nghỉ)");
+  const vendorQueueAudit = await tabMgr.evalJs(`(() => {
+    const bodyText = document.body?.innerText || "";
+    const tr = Array.from(document.querySelectorAll("tbody tr")).find((r) => r.innerText.includes(${JSON.stringify(LIVE_VENDOR_CLAIM_NAME)}));
+    return {
+      hasVendorBanner: Boolean(document.querySelector('[data-testid="crm-queue-vendor-banner"]')),
+      weightedBtnHidden: document.querySelector('[data-testid="crm-auto-dispatch-weighted-btn"]') === null,
+      hasVendorClaimLead: bodyText.includes(${JSON.stringify(LIVE_VENDOR_CLAIM_NAME)}),
+      hasVendorKeepLead: bodyText.includes(${JSON.stringify(LIVE_VENDOR_KEEP_NAME)}),
+      generalLeadAbsent: !bodyText.includes("Lê Kho Chờ Trọng Số 1"),
+      hasVendorBadge: Boolean(tr && tr.innerText.includes("Nguồn Vendor") && tr.innerText.includes(${JSON.stringify(VENDOR_PARTNER_NAME)})),
+    };
+  })()`);
+
+  // Switch back to Kho chờ (crm-queue-mode-general) & run weighted auto-dispatch
+  await tabMgr.clickElement(`document.querySelector('[data-testid="crm-queue-mode-general"]')`);
+  await tabMgr.waitForFn(
+    `Boolean(document.querySelector('[data-testid="crm-auto-dispatch-weighted-btn"]')) && (document.body?.innerText || "").includes("Lê Kho Chờ Trọng Số 1")`,
+    "Switched back to Kho chờ with weighted dispatch button visible",
+  );
   await checkDomCopyHygiene(tabMgr, "/crm/management?tab=queue");
   await tabMgr.clickElement(`document.querySelector('[data-testid="crm-auto-dispatch-weighted-btn"]')`);
   await tabMgr.waitForText("Đã chia tự động 5 Lead theo Trọng số");
@@ -1864,6 +2114,21 @@ try {
       where care_cycle_id = any($1::uuid[])`,
     [queuedCycleIds],
   );
+  const { rows: vendorAfterWeightedRows } = await pool.query(
+    `select care_cycle_id::text, queue_state, assigned_app_user_id, assignment_origin, offboarding_origin_kind
+       from public.crm_care_cycles
+      where care_cycle_id = any($1::uuid[])`,
+    [[liveVendorClaimSeedRow.care_cycle_id, liveVendorKeepSeedRow.care_cycle_id]],
+  );
+  const vendorUntouchedByWeighted =
+    vendorAfterWeightedRows.length === 2 &&
+    vendorAfterWeightedRows.every(
+      (r) =>
+        r.queue_state === "QUEUED" &&
+        r.assigned_app_user_id === null &&
+        r.assignment_origin === null &&
+        r.offboarding_origin_kind === "VENDOR",
+    );
   const allDispatchedToAgents =
     dispatchedRows.length === 5 &&
     dispatchedRows.every(
@@ -1879,6 +2144,21 @@ try {
     "04-manager-queue-weighted-dispatch-1440.png",
     "Manager Queue after weighted auto-dispatch of 5 leads",
   );
+
+  // Verify Đang phụ trách displays NLĐ nghỉ · CTV badge + partner name
+  await tabMgr.clickElement(`document.querySelector('[data-testid="crm-queue-mode-assigned"]')`);
+  await tabMgr.waitForFn(
+    `(document.body?.innerText || "").includes(${JSON.stringify(LIVE_CTV_NAME)})`,
+    "Đang phụ trách mode shows live HRP_CTV lead",
+  );
+  const ctvBadgeInQueue = await tabMgr.evalJs(`(() => {
+    const tr = Array.from(document.querySelectorAll("tbody tr")).find((r) => r.innerText.includes(${JSON.stringify(LIVE_CTV_NAME)}));
+    return {
+      found: Boolean(tr),
+      hasCtvBadge: Boolean(tr && tr.innerText.includes("NLĐ nghỉ · CTV") && tr.innerText.includes(${JSON.stringify(CTV_PARTNER_NAME)})),
+    };
+  })()`);
+
   record(
     "Flow 3b. CRM_MANAGER sees weights read-only, Queue has no campaigns card & weighted auto-dispatch distributes 5 QUEUED leads",
     mgrWeightsAudit.hasReadonlyBanner &&
@@ -1890,6 +2170,22 @@ try {
       !queueTabStructure.hasCampaignCardTitleInQueue &&
       allDispatchedToAgents,
     { mgrWeightsAudit, queueTabStructure, dispatchedCount: dispatchedRows.length, countA, countB },
+  );
+  record(
+    "Flow 3b-bis. Queue pool isolation (Kho chờ vs Kho NLĐ Vendor nghỉ), hidden weighted dispatch on Vendor pool, weighted dispatch leaves Vendor leads QUEUED & Nguồn Vendor / NLĐ nghỉ · CTV badges render",
+    queueTabStructure.hasGeneralModeBtn &&
+      queueTabStructure.hasVendorModeBtn &&
+      queueTabStructure.vendorHiddenInGeneral &&
+      vendorQueueAudit.hasVendorBanner &&
+      vendorQueueAudit.weightedBtnHidden &&
+      vendorQueueAudit.hasVendorClaimLead &&
+      vendorQueueAudit.hasVendorKeepLead &&
+      vendorQueueAudit.generalLeadAbsent &&
+      vendorQueueAudit.hasVendorBadge &&
+      vendorUntouchedByWeighted &&
+      ctvBadgeInQueue.found &&
+      ctvBadgeInQueue.hasCtvBadge,
+    { vendorQueueAudit, vendorAfterWeightedRows, ctvBadgeInQueue },
   );
 
   // 3c. Item 4: Standalone /crm/management?tab=campaigns (search, create, toggle)
@@ -1995,6 +2291,66 @@ try {
       enqOffP4Row?.target_industrial_park_id === null &&
       enqOffP4Row?.raw_context?.previous_project_id === "PROJ_P4_FOX",
     { reengageDomAudit, enqOffP4Row },
+  );
+
+  // 3d-bis. /crm/re-engagement origin filter ("" / "HRP_DIRECT" / "HRP_CTV" / "VENDOR") & badges next to last_project_name
+  async function applyOriginFilterAndInspect(originValue) {
+    await tabMgr.setSelectValue('[data-testid="crm-reengage-origin-filter"]', originValue);
+    await tabMgr.clickElement(
+      `Array.from(document.querySelectorAll('form button[type="submit"]')).find((b) => b.innerText.includes("Áp dụng lọc"))`,
+    );
+    await new Promise((r) => setTimeout(r, 350));
+    await tabMgr.waitForFn(
+      `document.querySelectorAll('tbody tr').length > 0`,
+      `re-engagement rows loaded for origin_kind=${originValue || "ALL"}`,
+    );
+    return tabMgr.evalJs(`(() => {
+      const rows = Array.from(document.querySelectorAll("tbody tr")).map((tr) => ({
+        text: tr.innerText,
+        projectCell: tr.querySelector('td[data-label="Dự án cũ"]')?.innerText || "",
+      }));
+      const findRow = (name) => rows.find((r) => r.text.includes(name)) || null;
+      return {
+        rowCount: rows.length,
+        directRow: findRow(${JSON.stringify(REENGAGE_DIRECT_NAME)}),
+        ctvRow: findRow(${JSON.stringify(REENGAGE_CTV_NAME)}),
+        vendorRow: findRow(${JSON.stringify(REENGAGE_VENDOR_NAME)}),
+      };
+    })()`);
+  }
+
+  const originAll = await applyOriginFilterAndInspect("");
+  const originDirect = await applyOriginFilterAndInspect("HRP_DIRECT");
+  const originCtv = await applyOriginFilterAndInspect("HRP_CTV");
+  const originVendor = await applyOriginFilterAndInspect("VENDOR");
+  await applyOriginFilterAndInspect("");
+
+  record(
+    "Flow 3d-bis. /crm/re-engagement origin filter ('', HRP_DIRECT, HRP_CTV, VENDOR) & origin badges + partner names next to last_project_name",
+    Boolean(originAll.directRow) &&
+      Boolean(originAll.ctvRow) &&
+      Boolean(originAll.vendorRow) &&
+      originAll.directRow.projectCell.includes("Dự án Foxconn Bắc Ninh") &&
+      originAll.directRow.projectCell.includes("HRP trực tiếp") &&
+      originAll.ctvRow.projectCell.includes("Dự án Goertek Quế Võ") &&
+      originAll.ctvRow.projectCell.includes("NLĐ nghỉ · CTV") &&
+      originAll.ctvRow.projectCell.includes(CTV_PARTNER_NAME) &&
+      originAll.vendorRow.projectCell.includes("Dự án Goertek Quế Võ") &&
+      originAll.vendorRow.projectCell.includes("Nguồn Vendor") &&
+      originAll.vendorRow.projectCell.includes(VENDOR_PARTNER_NAME) &&
+      Boolean(originDirect.directRow) &&
+      !originDirect.ctvRow &&
+      !originDirect.vendorRow &&
+      originDirect.rowCount >= 1 &&
+      Boolean(originCtv.ctvRow) &&
+      !originCtv.directRow &&
+      !originCtv.vendorRow &&
+      originCtv.rowCount === 1 &&
+      Boolean(originVendor.vendorRow) &&
+      !originVendor.directRow &&
+      !originVendor.ctvRow &&
+      originVendor.rowCount === 1,
+    { originAll, originDirect, originCtv, originVendor },
   );
 
   // 3e. Check DOM hygiene on remaining Management tabs: reconcile & settings
@@ -2112,12 +2468,171 @@ try {
     { cronWrongStatus: cronWrongRes.status, cronOkJson, afterCronRow },
   );
 
-  // 4d. Items 1 & 2: DOM Copy Hygiene across all 6 CRM surfaces
+  // 4d. Items 1 & 2: DOM Copy Hygiene across all 6+ CRM surfaces
   const totalHygieneHits = hygieneResults.reduce((sum, r) => sum + r.hits.length, 0);
   record(
-    "Flow 4d. Items 1 & 2 — 0 forbidden internal jargon terms in rendered DOM across 6 CRM surfaces",
-    hygieneResults.length === 6 && totalHygieneHits === 0,
+    "Flow 4d. Items 1 & 2 — 0 forbidden internal jargon terms in rendered DOM across CRM surfaces",
+    hygieneResults.length >= 6 && totalHygieneHits === 0,
     { hygieneResults },
+  );
+
+  // 4e. Agent A Vendor Pool on `/crm` & `/crm/leads` -> Claim from Vendor Pool -> Unmask Phone + Badge on Card & CrmLeadDrawer
+  await tabAgent.goto(`${BI_ORIGIN}/crm`);
+  await tabAgent.waitForFn(
+    `Boolean(document.querySelector('[data-testid="crm-today-vendor-pool-card"]'))`,
+    "Agent A /crm Today renders crm-today-vendor-pool-card",
+  );
+  await checkDomCopyHygiene(tabAgent, "/crm (Today)");
+  const agentTodayAudit = await tabAgent.evalJs(`(() => {
+    const card = document.querySelector('[data-testid="crm-today-vendor-pool-card"]');
+    const bodyText = document.body?.innerText || "";
+    return {
+      cardText: card?.innerText || "",
+      linkHref: card?.querySelector("a")?.getAttribute("href") || null,
+      hasLiveCtvDueRow: bodyText.includes(${JSON.stringify(LIVE_CTV_NAME)}) && bodyText.includes("NLĐ nghỉ · CTV"),
+    };
+  })()`);
+
+  // Navigate to `/crm/leads` default view (GENERAL): Vendor leads MUST NOT appear
+  await tabAgent.goto(`${BI_ORIGIN}/crm/leads`);
+  await tabAgent.waitForFn(
+    `Boolean(document.querySelector('[data-testid="crm-chip-vendor-pool"]')) && Boolean(document.querySelector('[data-testid="crm-chip-general-pool"]')) && Boolean(document.querySelector("table"))`,
+    "Agent A /crm/leads loaded with general & vendor pool chips",
+  );
+  const leadsDefaultAudit = await tabAgent.evalJs(`(() => {
+    const bodyText = document.body?.innerText || "";
+    return {
+      vendorAbsentDefault: !bodyText.includes(${JSON.stringify(LIVE_VENDOR_CLAIM_NAME)}) && !bodyText.includes(${JSON.stringify(LIVE_VENDOR_KEEP_NAME)}),
+    };
+  })()`);
+
+  // Click Kho chờ (crm-chip-general-pool) -> Vendor leads STILL MUST NOT appear
+  const countBeforeGeneralClick = tabAgent.capturedJsonResponses.length;
+  await tabAgent.clickElement(`document.querySelector('[data-testid="crm-chip-general-pool"]')`);
+  await tabAgent.waitForFn(
+    `document.querySelector('[data-testid="crm-chip-general-pool"]')?.getAttribute("data-active") === "true"`,
+    "Kho chờ chip active on /crm/leads",
+  );
+  await new Promise((r) => setTimeout(r, 400));
+  const leadsGeneralAudit = await tabAgent.evalJs(`(() => {
+    const bodyText = document.body?.innerText || "";
+    return {
+      vendorAbsentGeneral: !bodyText.includes(${JSON.stringify(LIVE_VENDOR_CLAIM_NAME)}) && !bodyText.includes(${JSON.stringify(LIVE_VENDOR_KEEP_NAME)}),
+    };
+  })()`);
+
+  // Click Kho NLĐ Vendor nghỉ (crm-chip-vendor-pool) -> Vendor leads appear with phone masked 09****
+  await tabAgent.clickElement(`document.querySelector('[data-testid="crm-chip-vendor-pool"]')`);
+  await tabAgent.waitForFn(
+    `document.querySelector('[data-testid="crm-chip-vendor-pool"]')?.getAttribute("data-active") === "true" && (document.body?.innerText || "").includes(${JSON.stringify(LIVE_VENDOR_CLAIM_NAME)})`,
+    "Kho NLĐ Vendor nghỉ chip active and Vendor leads rendered",
+  );
+  await checkDomCopyHygiene(tabAgent, "/crm/leads (Kho NLĐ Vendor nghỉ)");
+  const vendorPoolAudit = await tabAgent.evalJs(`(() => {
+    const tr = Array.from(document.querySelectorAll("tbody tr")).find((r) => r.innerText.includes(${JSON.stringify(LIVE_VENDOR_CLAIM_NAME)}));
+    const text = tr?.innerText || "";
+    return {
+      rowFound: Boolean(tr),
+      phoneMasked09: /09\\*{4}0001/.test(text),
+      unmaskedPhoneAbsent: !text.includes(${JSON.stringify(LIVE_VENDOR_CLAIM_PHONE)}),
+      hasVendorBadge: text.includes("Nguồn Vendor") && text.includes(${JSON.stringify(VENDOR_PARTNER_NAME)}),
+      hasClaimBtn: Boolean(tr && Array.from(tr.querySelectorAll("button")).find((b) => b.innerText.includes("Nhận chăm sóc"))),
+      responsesDelta: ${tabAgent.capturedJsonResponses.length} >= ${countBeforeGeneralClick},
+    };
+  })()`);
+
+  // Claim LIVE_VENDOR_CLAIM_NAME from Vendor Pool
+  await tabAgent.clickElement(`(() => {
+    const tr = Array.from(document.querySelectorAll("tbody tr")).find((r) => r.innerText.includes(${JSON.stringify(LIVE_VENDOR_CLAIM_NAME)}));
+    return tr ? Array.from(tr.querySelectorAll("button")).find((b) => b.innerText.includes("Nhận chăm sóc")) : null;
+  })()`);
+  await tabAgent.waitForText("Đã nhận chăm sóc · Đã mở số điện thoại");
+
+  // Switch to "Của tôi" -> verify phone unmasks & Nguồn Vendor badge renders on table row, Kanban card, and CrmLeadDrawer
+  await tabAgent.clickElement(`Array.from(document.querySelectorAll("button")).find((b) => b.innerText.trim() === "Của tôi")`);
+  await tabAgent.waitForFn(
+    `(document.body?.innerText || "").includes(${JSON.stringify(LIVE_VENDOR_CLAIM_NAME)}) && (document.body?.innerText || "").includes(${JSON.stringify(LIVE_VENDOR_CLAIM_PHONE)})`,
+    "Claimed Vendor lead appears in Của tôi with unmasked phone",
+  );
+  const afterClaimTableAudit = await tabAgent.evalJs(`(() => {
+    const tr = Array.from(document.querySelectorAll("tbody tr")).find((r) => r.innerText.includes(${JSON.stringify(LIVE_VENDOR_CLAIM_NAME)}));
+    const text = tr?.innerText || "";
+    return {
+      hasUnmaskedPhone: text.includes(${JSON.stringify(LIVE_VENDOR_CLAIM_PHONE)}),
+      hasVendorBadge: text.includes("Nguồn Vendor") && text.includes(${JSON.stringify(VENDOR_PARTNER_NAME)}),
+    };
+  })()`);
+
+  // Switch briefly to Kanban to assert card badge + unmasked phone, then back to Table
+  await tabAgent.clickElement(`Array.from(document.querySelectorAll("button")).find((b) => b.innerText.includes("Kanban"))`);
+  await tabAgent.waitForFn(
+    `Array.from(document.querySelectorAll("article")).some((a) => a.innerText.includes(${JSON.stringify(LIVE_VENDOR_CLAIM_NAME)}))`,
+    "Kanban card rendered for claimed Vendor lead",
+  );
+  const afterClaimKanbanAudit = await tabAgent.evalJs(`(() => {
+    const card = Array.from(document.querySelectorAll("article")).find((a) => a.innerText.includes(${JSON.stringify(LIVE_VENDOR_CLAIM_NAME)}));
+    const text = card?.innerText || "";
+    return {
+      cardFound: Boolean(card),
+      hasUnmaskedPhone: text.includes(${JSON.stringify(LIVE_VENDOR_CLAIM_PHONE)}),
+      hasVendorBadge: text.includes("Nguồn Vendor") && text.includes(${JSON.stringify(VENDOR_PARTNER_NAME)}),
+    };
+  })()`);
+  await tabAgent.clickElement(`Array.from(document.querySelectorAll("button")).find((b) => b.innerText.trim() === "Bảng")`);
+  await tabAgent.waitForFn(
+    `Array.from(document.querySelectorAll("tbody tr button")).some((b) => b.innerText.includes(${JSON.stringify(LIVE_VENDOR_CLAIM_NAME)}))`,
+    "Switched back to Table view",
+  );
+
+  // Open CrmLeadDrawer for LIVE_VENDOR_CLAIM_NAME & verify Nguồn Vendor badge + unmasked phone
+  await tabAgent.clickElement(`(() => {
+    const btns = Array.from(document.querySelectorAll("tbody tr button"));
+    return btns.find((b) => b.innerText.includes(${JSON.stringify(LIVE_VENDOR_CLAIM_NAME)})) || null;
+  })()`);
+  await tabAgent.waitForFn(
+    `Boolean(document.querySelector('[role="dialog"]')) && (document.querySelector('[role="dialog"]')?.innerText || "").includes(${JSON.stringify(LIVE_VENDOR_CLAIM_PHONE)})`,
+    "CrmLeadDrawer opened for claimed Vendor lead",
+  );
+  const afterClaimDrawerAudit = await tabAgent.evalJs(`(() => {
+    const dlg = document.querySelector('[role="dialog"]');
+    const text = dlg?.innerText || "";
+    return {
+      hasName: text.includes(${JSON.stringify(LIVE_VENDOR_CLAIM_NAME)}),
+      hasUnmaskedPhone: text.includes(${JSON.stringify(LIVE_VENDOR_CLAIM_PHONE)}),
+      hasVendorBadge: text.includes("Nguồn Vendor") && text.includes(${JSON.stringify(VENDOR_PARTNER_NAME)}),
+    };
+  })()`);
+
+  record(
+    "Flow 4e. CRM_AGENT_A sees crm-today-vendor-pool-card on /crm, sees Vendor lead ONLY in Kho NLĐ Vendor nghỉ (phone masked 09****), claims it -> unmasks & Nguồn Vendor badge renders on card + CrmLeadDrawer",
+    agentTodayAudit.cardText.includes("Kho NLĐ Vendor nghỉ") &&
+      agentTodayAudit.cardText.includes("2") &&
+      agentTodayAudit.linkHref === "/crm/leads?queue_state=QUEUED&pool_bucket=VENDOR_OFFBOARDING" &&
+      agentTodayAudit.hasLiveCtvDueRow &&
+      leadsDefaultAudit.vendorAbsentDefault &&
+      leadsGeneralAudit.vendorAbsentGeneral &&
+      vendorPoolAudit.rowFound &&
+      vendorPoolAudit.phoneMasked09 &&
+      vendorPoolAudit.unmaskedPhoneAbsent &&
+      vendorPoolAudit.hasVendorBadge &&
+      vendorPoolAudit.hasClaimBtn &&
+      afterClaimTableAudit.hasUnmaskedPhone &&
+      afterClaimTableAudit.hasVendorBadge &&
+      afterClaimKanbanAudit.cardFound &&
+      afterClaimKanbanAudit.hasUnmaskedPhone &&
+      afterClaimKanbanAudit.hasVendorBadge &&
+      afterClaimDrawerAudit.hasName &&
+      afterClaimDrawerAudit.hasUnmaskedPhone &&
+      afterClaimDrawerAudit.hasVendorBadge,
+    {
+      agentTodayAudit,
+      leadsDefaultAudit,
+      leadsGeneralAudit,
+      vendorPoolAudit,
+      afterClaimTableAudit,
+      afterClaimKanbanAudit,
+      afterClaimDrawerAudit,
+    },
   );
 
   // =========================================================================
@@ -2146,11 +2661,32 @@ try {
       caption: "Queue and weighted dispatch toolbar",
     },
     {
+      key: "queue-vendor",
+      label: "/crm/management?tab=queue (Kho NLĐ Vendor nghỉ)",
+      url: `${BI_ORIGIN}/crm/management?tab=queue`,
+      waitExpr: `Boolean(document.querySelector('[data-testid="crm-queue-mode-vendor"]'))`,
+      afterGoto: async (session) => {
+        await session.clickElement(`document.querySelector('[data-testid="crm-queue-mode-vendor"]')`);
+        await session.waitForFn(
+          `Boolean(document.querySelector('[data-testid="crm-queue-vendor-banner"]')) && (document.body?.innerText || "").includes(${JSON.stringify(LIVE_VENDOR_KEEP_NAME)})`,
+          "Kho NLĐ Vendor nghỉ rendered on /crm/management?tab=queue",
+        );
+      },
+      caption: "Queue Kho NLĐ Vendor nghỉ view",
+    },
+    {
       key: "campaigns",
       label: "/crm/management?tab=campaigns",
       url: `${BI_ORIGIN}/crm/management?tab=campaigns`,
       waitExpr: `Boolean(document.querySelector('[data-testid="crm-campaigns-panel"]'))`,
       caption: "Standalone Campaigns management tab",
+    },
+    {
+      key: "leads-vendor-pool",
+      label: "/crm/leads (Kho NLĐ Vendor nghỉ)",
+      url: `${BI_ORIGIN}/crm/leads?queue_state=QUEUED&pool_bucket=VENDOR_OFFBOARDING`,
+      waitExpr: `document.querySelector('[data-testid="crm-chip-vendor-pool"]')?.getAttribute("data-active") === "true" && (document.body?.innerText || "").includes(${JSON.stringify(LIVE_VENDOR_KEEP_NAME)})`,
+      caption: "Leads workspace Kho NLĐ Vendor nghỉ pool",
     },
     {
       key: "leads-drawer",
@@ -2175,6 +2711,7 @@ try {
     },
   ];
 
+  const responsiveHygieneHits = [];
   for (const skin of ["hr-partner", "hrpartner-glass"]) {
     await tabAdmin.goto(`${BI_ORIGIN}/crm/management?tab=weights`);
     await tabAdmin.evalJs(`localStorage.setItem("mini-bi-theme", ${JSON.stringify(skin)})`);
@@ -2189,9 +2726,16 @@ try {
       for (const s of responsiveSurfaces) {
         await tabAdmin.goto(s.url);
         await tabAdmin.waitForFn(s.waitExpr, `${skin} ${vp.name} ${s.label} ready`);
+        if (s.afterGoto) {
+          await s.afterGoto(tabAdmin);
+        }
         // Allow drawer/panel transitions to settle before screenshot & overflow check
         await new Promise((r) => setTimeout(r, 300));
         const m = await tabAdmin.measureLayout();
+        const hits = await checkDomCopyHygiene(tabAdmin, `${skin} ${vp.name} ${s.label}`);
+        if (hits.length > 0) {
+          responsiveHygieneHits.push({ skin, viewport: vp.name, surface: s.label, hits });
+        }
         overflowChecks.push({ skin, viewport: vp.name, surface: s.label, ...m });
         await tabAdmin.screenshot(
           `resp-${skin}-${vp.tag}-${s.key}.png`,
@@ -2202,16 +2746,21 @@ try {
       const batch = overflowChecks.filter((c) => c.skin === skin && c.viewport === vp.name);
       const allZeroOverflow = batch.every((c) => c.overflowPx === 0);
       const allThemeMatch = batch.every((c) => c.theme === skin);
+      const batchHygieneZero = !responsiveHygieneHits.some(
+        (h) => h.skin === skin && h.viewport === vp.name,
+      );
 
       record(
-        `Flow 5 [${skin} / ${vp.name}] overflowPx === 0 across all 7 surfaces & 0 errors`,
+        `Flow 5 [${skin} / ${vp.name}] overflowPx === 0 across all ${responsiveSurfaces.length} surfaces, 0 forbidden copy & 0 errors`,
         allThemeMatch &&
           allZeroOverflow &&
+          batchHygieneZero &&
           tabAdmin.pageErrors.length === 0 &&
           tabAdmin.consoleErrors.length === 0 &&
           tabAdmin.responses5xx.length === 0,
         {
           surfaces: batch.map((b) => ({ surface: b.surface, overflowPx: b.overflowPx, theme: b.theme })),
+          hygieneHits: responsiveHygieneHits.filter((h) => h.skin === skin && h.viewport === vp.name),
           pageErrors: tabAdmin.pageErrors,
           consoleErrors: tabAdmin.consoleErrors,
           responses5xx: tabAdmin.responses5xx,

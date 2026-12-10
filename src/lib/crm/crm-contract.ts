@@ -14,6 +14,20 @@ export type CrmRoleCode = (typeof CRM_ROLE_CODES)[number];
 export const CRM_QUEUE_STATES = ["QUEUED", "ASSIGNED", "CLOSED"] as const;
 export type CrmQueueState = (typeof CRM_QUEUE_STATES)[number];
 
+export const CRM_OFFBOARDING_ORIGIN_KINDS = ["HRP_DIRECT", "HRP_CTV", "VENDOR"] as const;
+export type CrmOffboardingOriginKind = (typeof CRM_OFFBOARDING_ORIGIN_KINDS)[number];
+
+export const CRM_POOL_BUCKETS = ["GENERAL", "VENDOR_OFFBOARDING", "ALL"] as const;
+export type CrmPoolBucket = (typeof CRM_POOL_BUCKETS)[number];
+
+export const CRM_ASSIGN_POOL_BUCKETS = ["GENERAL", "VENDOR_OFFBOARDING"] as const;
+export type CrmAssignPoolBucket = (typeof CRM_ASSIGN_POOL_BUCKETS)[number];
+
+export type CrmPoolCounts = {
+  general_queued: number;
+  vendor_offboarding_queued: number;
+};
+
 export const CRM_STAGES = [
   "NEW",
   "CONTACTING",
@@ -455,6 +469,8 @@ export const crmCareCycleDetailSchema = z.object({
     close_reason_code: z.string().nullable(),
     close_note: z.string().nullable(),
     closed_at: z.string().nullable(),
+    offboarding_origin_kind: z.enum(CRM_OFFBOARDING_ORIGIN_KINDS).nullable().optional(),
+    offboarding_partner_name: z.string().nullable().optional(),
     version: z.number().int(),
     created_at: z.string(),
     updated_at: z.string(),
@@ -569,6 +585,7 @@ export const crmTodayWorkspaceSchema = z.object({
     today_joinings: z.number().int(),
     my_assigned_open: z.number().int(),
     queued_available: z.number().int(),
+    vendor_queued_available: z.number().int().optional(),
     pending_reconcile: z.number().int(),
   }),
   due_cycles: z.array(
@@ -589,6 +606,8 @@ export const crmTodayWorkspaceSchema = z.object({
       reapplied_after_dnc: z.boolean(),
       target_project_id: z.string().nullable(),
       target_project_name: z.string().nullable(),
+      offboarding_origin_kind: z.enum(CRM_OFFBOARDING_ORIGIN_KINDS).nullable().optional(),
+      offboarding_partner_name: z.string().nullable().optional(),
       tags: z.array(crmTagRefSchema),
       version: z.number().int(),
     }),
@@ -704,6 +723,8 @@ export type CrmCareCycleItem = {
   reapplied_after_dnc: boolean;
   close_reason_code: string | null;
   closed_at: string | null;
+  offboarding_origin_kind?: CrmOffboardingOriginKind | null;
+  offboarding_partner_name?: string | null;
   tags: CrmTagRef[];
   version: number;
   created_at: string;
@@ -809,6 +830,8 @@ export type CrmCareCycleDetail = {
     close_reason_code: string | null;
     close_note: string | null;
     closed_at: string | null;
+    offboarding_origin_kind?: CrmOffboardingOriginKind | null;
+    offboarding_partner_name?: string | null;
     version: number;
     created_at: string;
     updated_at: string;
@@ -848,6 +871,7 @@ export type CrmTodayWorkspace = {
     today_joinings: number;
     my_assigned_open: number;
     queued_available: number;
+    vendor_queued_available?: number;
     pending_reconcile: number;
   };
   due_cycles: Array<{
@@ -867,6 +891,8 @@ export type CrmTodayWorkspace = {
     reapplied_after_dnc: boolean;
     target_project_id: string | null;
     target_project_name: string | null;
+    offboarding_origin_kind?: CrmOffboardingOriginKind | null;
+    offboarding_partner_name?: string | null;
     tags: CrmTagRef[];
     version: number;
   }>;
@@ -1069,6 +1095,12 @@ export type CrmOffboardingCandidate = {
   last_off_date: string;
   days_since_off: number;
   leave_reason_text: string | null;
+  offboarding_origin_kind?: CrmOffboardingOriginKind;
+  provider_type?: "hrp" | "vendor";
+  collaborator_id?: string | null;
+  collaborator_name?: string | null;
+  vendor_id?: string | null;
+  vendor_name?: string | null;
 };
 
 export type CrmReconcileItem = {
@@ -1274,6 +1306,7 @@ export type ListCareCyclesQuery = {
   page_size: number;
   tag_ids: string[] | null;
   schedule_filter: CrmScheduleFilter | null;
+  pool_bucket: CrmPoolBucket;
 };
 
 const LIST_CARE_CYCLES_ALLOWED_KEYS = new Set([
@@ -1292,6 +1325,7 @@ const LIST_CARE_CYCLES_ALLOWED_KEYS = new Set([
   "page_size",
   "tag_ids",
   "schedule_filter",
+  "pool_bucket",
 ]);
 
 export function parseListCareCyclesQuery(
@@ -1334,6 +1368,7 @@ export function parseListCareCyclesQuery(
     campaign_id: optionalUuid,
     search: optionalSingleLineText(120),
     schedule_filter: z.enum(CRM_SCHEDULE_FILTERS).nullable(),
+    pool_bucket: z.enum(CRM_POOL_BUCKETS),
   });
 
   const nonEmpty = (key: string) => {
@@ -1351,6 +1386,7 @@ export function parseListCareCyclesQuery(
     campaign_id: nonEmpty("campaign_id"),
     search: params.get("search"),
     schedule_filter: nonEmpty("schedule_filter")?.toUpperCase() ?? null,
+    pool_bucket: nonEmpty("pool_bucket")?.toUpperCase() ?? "GENERAL",
   });
 
   if (!parsed.success) {
@@ -1451,6 +1487,7 @@ export const assignOrClaimCyclesBodySchema = z
       .union([z.number().int().min(1).max(200), z.null(), z.undefined()])
       .optional()
       .transform((v) => (v === undefined ? null : v)),
+    pool_bucket: z.enum(CRM_ASSIGN_POOL_BUCKETS).default("GENERAL"),
     reason: optionalSingleLineText(500),
     idempotency_key: z.string().optional(),
   })
@@ -1714,6 +1751,7 @@ export type ListOffboardingQuery = {
   excluded_keywords: string[] | null;
   project_id: string | null;
   industrial_park_id: string | null;
+  origin_kind: CrmOffboardingOriginKind | null;
   search: string | null;
   page: number;
   page_size: number;
@@ -1725,6 +1763,7 @@ const OFFBOARDING_ALLOWED_KEYS = new Set([
   "excluded_keywords",
   "project_id",
   "industrial_park_id",
+  "origin_kind",
   "search",
   "page",
   "page_size",
@@ -1775,15 +1814,22 @@ export function parseListOffboardingQuery(
     if (kws.length > 0) excludedKeywords = kws;
   }
 
+  const nonEmpty = (key: string) => {
+    const raw = params.get(key);
+    return raw && raw.trim().length > 0 ? raw.trim() : null;
+  };
+
   const parsed = z
     .strictObject({
       project_id: optionalProjectId,
       industrial_park_id: optionalUuid,
+      origin_kind: z.enum(CRM_OFFBOARDING_ORIGIN_KINDS).nullable(),
       search: optionalSingleLineText(120),
     })
     .safeParse({
       project_id: params.get("project_id"),
       industrial_park_id: params.get("industrial_park_id"),
+      origin_kind: nonEmpty("origin_kind")?.toUpperCase() ?? null,
       search: params.get("search"),
     });
   if (!parsed.success) return { ok: false, code: "INVALID_QUERY" };
@@ -1796,6 +1842,7 @@ export function parseListOffboardingQuery(
       excluded_keywords: excludedKeywords,
       project_id: parsed.data.project_id,
       industrial_park_id: parsed.data.industrial_park_id,
+      origin_kind: parsed.data.origin_kind,
       search: parsed.data.search,
       page,
       page_size: pageSize,
