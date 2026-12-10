@@ -32,7 +32,7 @@ export function RowOverflowMenu({
   if (actions.length === 0) return null;
 
   return (
-    <DropdownMenu.Root>
+    <DropdownMenu.Root modal={false}>
       <DropdownMenu.Trigger asChild>
         <button
           type="button"
@@ -49,6 +49,7 @@ export function RowOverflowMenu({
         <DropdownMenu.Content
           align="end"
           sideOffset={6}
+          collisionPadding={12}
           data-ui-popover-motion="true"
           className="z-50 min-w-[12rem] overflow-hidden rounded-xl border border-border bg-surface p-1.5 text-foreground shadow-lg"
         >

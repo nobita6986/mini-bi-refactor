@@ -29,7 +29,7 @@ export function AdminSubnav({
             );
             return (
               <li key={item.id} className="shrink-0">
-                <DropdownMenu.Root>
+                <DropdownMenu.Root modal={false}>
                   <DropdownMenu.Trigger
                     aria-label={item.label}
                     className={cn(
@@ -46,6 +46,7 @@ export function AdminSubnav({
                     <DropdownMenu.Content
                       align="start"
                       sideOffset={8}
+                      collisionPadding={12}
                       data-ui-popover-motion="true"
                       className="z-50 min-w-56 rounded-[18px] border border-border/80 bg-surface p-1.5 shadow-[var(--shadow-card-hover)]"
                     >

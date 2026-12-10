@@ -152,6 +152,8 @@ describe("UIUX S2-03 — Tab Panel, Drawer, Dialog & Sheet Motion", () => {
     assert.match(mobileNavSrc, /onEscapeKeyDown/);
 
     const actionSheetSrc = readRel("src/components/ui/mobile-action-sheet.tsx");
+    assert.match(actionSheetSrc, /<DropdownMenu\.Root\s+modal=\{false\}>/);
+    assert.match(actionSheetSrc, /<DropdownMenu\.Content[\s\S]*?collisionPadding=\{12\}/);
     assert.match(actionSheetSrc, /data-ui-popover-motion="true"/);
 
     const filtersSrc = readRel("src/components/dashboard/dashboard-filters.tsx");
