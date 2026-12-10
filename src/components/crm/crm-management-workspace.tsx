@@ -1,7 +1,7 @@
 "use client";
 
 import { usePathname, useRouter } from "next/navigation";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   BarChart3,
@@ -14,6 +14,7 @@ import {
   RotateCcw,
   Save,
   Search,
+  Sparkles,
   Tag as TagIcon,
   UserCheck,
   X,
@@ -90,7 +91,93 @@ import {
 import type { CrmPageAccessProp } from "./crm-re-engagement-workspace";
 import { CRM_TAG_COLOR_OPTIONS, CrmTagBadge } from "./crm-tag-badge";
 
-export type CrmManagementTab = "queue" | "reconcile" | "settings" | "analytics";
+export type CrmManagementTab =
+  | "queue"
+  | "reconcile"
+  | "weights"
+  | "settings"
+  | "analytics";
+
+export type CrmPhase4PolicyFields = {
+  auto_assign_offboarding_to_recruiter: boolean;
+  recruiter_offboarding_priority_days: number;
+  auto_assign_web_lead_to_pm: boolean;
+  web_lead_pm_priority_days: number;
+  auto_weighted_dispatch_enabled: boolean;
+};
+
+export type CrmDispatchWeightItem = {
+  app_user_id: string;
+  employee_code: string | null;
+  display_name: string;
+  department_name: string | null;
+  allocation_weight: number;
+  auto_dispatch_enabled: boolean;
+  max_open_assigned: number | null;
+  weight_source: string;
+  note: string | null;
+  version: number;
+  open_assigned_count: number;
+  overdue_open_count: number;
+  assigned_last_7d_count: number;
+  converted_last_7d_count: number;
+};
+
+export type CrmDispatchWeightsPayload = {
+  items: CrmDispatchWeightItem[];
+  can_edit_weights: boolean;
+  auto_weighted_dispatch_enabled: boolean;
+};
+
+type WeightRowDraft = {
+  allocation_weight: string;
+  auto_dispatch_enabled: boolean;
+  max_open_assigned: string;
+};
+
+function buildWeightDraftMap(
+  items: readonly CrmDispatchWeightItem[],
+): Record<string, WeightRowDraft> {
+  const next: Record<string, WeightRowDraft> = {};
+  for (const item of items) {
+    next[item.app_user_id] = {
+      allocation_weight: String(item.allocation_weight),
+      auto_dispatch_enabled: item.auto_dispatch_enabled,
+      max_open_assigned:
+        item.max_open_assigned === null ? "" : String(item.max_open_assigned),
+    };
+  }
+  return next;
+}
+
+export function parseAllocationWeightInput(raw: string): number | null {
+  const trimmed = raw.trim();
+  if (trimmed === "") return null;
+  const parsed = Number(trimmed);
+  if (!Number.isFinite(parsed) || parsed < 0 || parsed > 10) return null;
+  return Math.round(parsed * 100) / 100;
+}
+
+export function resolveManagementVisibleTabs(
+  access: Pick<CrmPageAccessProp, "canManageCrm" | "canViewBodAnalytics">,
+): ReadonlyArray<{ key: CrmManagementTab; label: string }> {
+  if (!access.canManageCrm) {
+    return [
+      { key: "analytics", label: "Báo cáo Phễu & Hiệu suất 0-PII" },
+      { key: "weights", label: "Trọng số chia Lead" },
+    ];
+  }
+  const list: Array<{ key: CrmManagementTab; label: string }> = [
+    { key: "queue", label: "Kho chờ & Điều phối" },
+    { key: "reconcile", label: "Đối soát Ghi công" },
+    { key: "weights", label: "Trọng số chia Lead" },
+    { key: "settings", label: "Tag màu & Chính sách" },
+  ];
+  if (access.canViewBodAnalytics) {
+    list.push({ key: "analytics", label: "Báo cáo Phễu & Hiệu suất 0-PII" });
+  }
+  return list;
+}
 
 type LeadsListPayload = {
   items: CrmCareCycleItem[];
@@ -107,6 +194,8 @@ type AssignMutationPayload = {
   affected_count: number;
   affected_cycle_ids: string[];
   skipped_cycle_ids: string[];
+  dispatched_count?: number;
+  skipped_count?: number;
 };
 
 const SOURCE_CHANNEL_LABELS: Readonly<Record<CrmSourceChannel, string>> = {
@@ -302,9 +391,17 @@ export function CrmOmnichannelAnalyticsStrip({
 export function CrmManagementWorkspace({
   access,
   initialTab,
+  initialWeightsData,
+  initialPolicyData,
+  initialFullAccess,
+  initialQueueItems,
 }: {
   access: CrmPageAccessProp;
   initialTab: CrmManagementTab;
+  initialWeightsData?: CrmDispatchWeightsPayload | null;
+  initialPolicyData?: (CrmPolicySettings & Partial<CrmPhase4PolicyFields>) | null;
+  initialFullAccess?: CrmAccess | null;
+  initialQueueItems?: CrmCareCycleItem[];
 }) {
   const notify = useNotify();
   const router = useRouter();
@@ -312,28 +409,26 @@ export function CrmManagementWorkspace({
 
   const isBodOnly = !access.canManageCrm;
 
-  const visibleTabs = useMemo<
-    ReadonlyArray<{ key: CrmManagementTab; label: string }>
-  >(() => {
-    if (isBodOnly) {
-      return [{ key: "analytics", label: "Báo cáo Phễu & Hiệu suất 0-PII" }];
-    }
-    const list: Array<{ key: CrmManagementTab; label: string }> = [
-      { key: "queue", label: "Kho chờ & Điều phối" },
-      { key: "reconcile", label: "Đối soát Ghi công" },
-      { key: "settings", label: "Tag màu & Chính sách" },
-    ];
-    if (access.canViewBodAnalytics) {
-      list.push({ key: "analytics", label: "Báo cáo Phễu & Hiệu suất 0-PII" });
-    }
-    return list;
-  }, [access.canViewBodAnalytics, isBodOnly]);
+  const visibleTabs = useMemo(
+    () => resolveManagementVisibleTabs(access),
+    [access],
+  );
 
   const [activeTab, setActiveTab] = useState<CrmManagementTab>(
-    isBodOnly ? "analytics" : initialTab,
+    isBodOnly
+      ? initialTab === "weights"
+        ? "weights"
+        : "analytics"
+      : initialTab,
   );
   const [catalogs, setCatalogs] = useState<CrmCatalogs | null>(null);
-  const [fullAccess, setFullAccess] = useState<CrmAccess | null>(null);
+  const [fullAccess, setFullAccess] = useState<CrmAccess | null>(
+    initialFullAccess ?? null,
+  );
+
+  const skipInitialWeightsFetchRef = useRef(initialWeightsData !== undefined);
+  const skipInitialPolicyFetchRef = useRef(initialPolicyData !== undefined);
+  const skipInitialQueueFetchRef = useRef(initialQueueItems !== undefined);
 
   // Load 0-PII catalogs always; ONLY load /api/crm/access when access.canManageCrm is true.
   const refreshCatalogs = useCallback(async () => {
@@ -345,7 +440,7 @@ export function CrmManagementWorkspace({
     let cancelled = false;
     async function bootShared() {
       if (isBodOnly) {
-        // Strict BOD Isolation: ONLY fetch 0-PII endpoints (/api/crm/catalogs + /api/crm/analytics).
+        // Strict BOD Isolation: ONLY fetch 0-PII endpoints (/api/crm/catalogs, /api/crm/analytics, /api/crm/dispatch-weights).
         const catRes = await crmApiFetch<CrmCatalogs>("/api/crm/catalogs");
         if (!cancelled && catRes.ok) {
           setCatalogs(catRes.data);
@@ -355,20 +450,22 @@ export function CrmManagementWorkspace({
 
       const [catRes, accRes] = await Promise.all([
         crmApiFetch<CrmCatalogs>("/api/crm/catalogs"),
-        crmApiFetch<CrmAccess>("/api/crm/access"),
+        initialFullAccess !== undefined
+          ? Promise.resolve(null)
+          : crmApiFetch<CrmAccess>("/api/crm/access"),
       ]);
       if (cancelled) return;
       if (catRes.ok) setCatalogs(catRes.data);
-      if (accRes.ok) setFullAccess(accRes.data);
+      if (accRes && accRes.ok) setFullAccess(accRes.data);
     }
     void bootShared();
     return () => {
       cancelled = true;
     };
-  }, [isBodOnly]);
+  }, [initialFullAccess, isBodOnly]);
 
   const handleSelectTab = (nextTab: CrmManagementTab) => {
-    if (isBodOnly && nextTab !== "analytics") return;
+    if (isBodOnly && nextTab !== "analytics" && nextTab !== "weights") return;
     setActiveTab(nextTab);
     router.replace(`${pathname}?tab=${nextTab}`, { scroll: false });
   };
@@ -383,11 +480,13 @@ export function CrmManagementWorkspace({
   const [queueSearch, setQueueSearch] = useState("");
   const [queueAppliedSearch, setQueueAppliedSearch] = useState("");
   const [queuePage, setQueuePage] = useState(1);
-  const [queueItems, setQueueItems] = useState<CrmCareCycleItem[]>([]);
+  const [queueItems, setQueueItems] = useState<CrmCareCycleItem[]>(
+    initialQueueItems ?? [],
+  );
   const [queuePagination, setQueuePagination] = useState<CrmPagination>({
     page: 1,
     page_size: QUEUE_PAGE_SIZE,
-    total_count: 0,
+    total_count: initialQueueItems?.length ?? 0,
     total_pages: 1,
   });
   const [queueLoading, setQueueLoading] = useState(false);
@@ -460,6 +559,10 @@ export function CrmManagementWorkspace({
 
   useEffect(() => {
     if (isBodOnly || activeTab !== "queue") return;
+    if (skipInitialQueueFetchRef.current) {
+      skipInitialQueueFetchRef.current = false;
+      return;
+    }
     let cancelled = false;
     queueMicrotask(() => {
       if (cancelled) return;
@@ -557,6 +660,170 @@ export function CrmManagementWorkspace({
         title: "Không có đầu việc nào quá hạn cần thu hồi lúc này.",
       });
     }
+  };
+
+  const handleAutoDispatchWeighted = async () => {
+    setAssignBusy(true);
+    const key = newIdempotencyKey("autodispatch");
+    const targetIds =
+      queueMode === "QUEUED" && selectedCycleIds.length > 0
+        ? selectedCycleIds
+        : undefined;
+    const res = await crmJsonRequest<AssignMutationPayload>("/api/crm/leads/assign", {
+      method: "POST",
+      idempotencyKey: key,
+      body: {
+        action: "AUTO_DISPATCH_WEIGHTED",
+        care_cycle_ids: targetIds,
+        claim_count: 50,
+        idempotency_key: key,
+      },
+    });
+    setAssignBusy(false);
+    if (!res.ok) {
+      notify.error({ title: res.message });
+      return;
+    }
+    const dispatchedCount = res.data.dispatched_count ?? res.data.affected_count;
+    const skippedCount = res.data.skipped_count ?? res.data.skipped_cycle_ids.length;
+    if (dispatchedCount > 0) {
+      notify.success({
+        title: `Đã chia tự động ${dispatchedCount} Lead theo Trọng số`,
+        description:
+          skippedCount > 0
+            ? `${skippedCount} Lead bỏ qua (chạm giới hạn đang mở hoặc không có nhân sự khả dụng).`
+            : undefined,
+      });
+      await loadQueue(queueMode, queueAssigneeFilter, queueAppliedSearch, queuePage);
+    } else {
+      notify.info({
+        title: "Chưa chia thêm được Lead nào theo Trọng số",
+        description:
+          skippedCount > 0
+            ? `${skippedCount} Lead bỏ qua do nhân sự đã đủ hạn mức, tắt nhận tự động hoặc là người vừa trả Lead.`
+            : "Kho chờ QUEUED hiện không có Lead phù hợp để chia tự động.",
+      });
+    }
+  };
+
+  // =========================================================================
+  // TAB 2.5: Trọng số chia Lead (0-PII — BoD/Admin chỉnh sửa, Manager chỉ xem)
+  // =========================================================================
+  const [weightsData, setWeightsData] = useState<CrmDispatchWeightsPayload | null>(
+    initialWeightsData ?? null,
+  );
+  const [weightsLoading, setWeightsLoading] = useState(false);
+  const [weightsError, setWeightsError] = useState<string | null>(null);
+  const [weightDrafts, setWeightDrafts] = useState<Record<string, WeightRowDraft>>(() =>
+    initialWeightsData ? buildWeightDraftMap(initialWeightsData.items) : {},
+  );
+  const [savingWeightUserId, setSavingWeightUserId] = useState<string | null>(null);
+  const [weightsSearch, setWeightsSearch] = useState("");
+
+  const loadWeights = useCallback(async () => {
+    setWeightsLoading(true);
+    setWeightsError(null);
+    const res = await crmApiFetch<CrmDispatchWeightsPayload>(
+      "/api/crm/dispatch-weights",
+    );
+    setWeightsLoading(false);
+    if (!res.ok) {
+      setWeightsError(res.message);
+      return;
+    }
+    setWeightsData(res.data);
+    setWeightDrafts(buildWeightDraftMap(res.data.items));
+  }, []);
+
+  useEffect(() => {
+    if (activeTab !== "weights") return;
+    if (skipInitialWeightsFetchRef.current) {
+      skipInitialWeightsFetchRef.current = false;
+      return;
+    }
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (!cancelled) void loadWeights();
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeTab, loadWeights]);
+
+  const canEditWeights = weightsData?.can_edit_weights === true;
+
+  const filteredWeightItems = useMemo(() => {
+    const list = weightsData?.items ?? [];
+    const q = weightsSearch.trim().toLocaleLowerCase("vi");
+    if (!q) return list;
+    return list.filter(
+      (item) =>
+        item.display_name.toLocaleLowerCase("vi").includes(q) ||
+        (item.employee_code ?? "").toLocaleLowerCase("vi").includes(q) ||
+        (item.department_name ?? "").toLocaleLowerCase("vi").includes(q),
+    );
+  }, [weightsData, weightsSearch]);
+
+  const handleSaveWeight = async (item: CrmDispatchWeightItem) => {
+    if (!canEditWeights) return;
+    const draft = weightDrafts[item.app_user_id];
+    if (!draft) return;
+
+    const normalizedWeight = parseAllocationWeightInput(draft.allocation_weight);
+    if (normalizedWeight === null) {
+      notify.warning({
+        title: "Trọng số không được để trống và phải nằm trong khoảng 0 đến 10.",
+      });
+      return;
+    }
+
+    let maxOpenAssigned: number | null = null;
+    const capTrimmed = draft.max_open_assigned.trim();
+    if (capTrimmed !== "") {
+      const parsedCap = Number(capTrimmed);
+      if (
+        !Number.isInteger(parsedCap) ||
+        parsedCap < 1 ||
+        parsedCap > 5000
+      ) {
+        notify.warning({
+          title: "Giới hạn đang mở phải là số nguyên từ 1 đến 5000 (hoặc để trống).",
+        });
+        return;
+      }
+      maxOpenAssigned = parsedCap;
+    }
+
+    setSavingWeightUserId(item.app_user_id);
+    const key = newIdempotencyKey("weight");
+    const res = await crmJsonRequest<{ weight: Record<string, unknown> }>(
+      "/api/crm/dispatch-weights",
+      {
+        method: "POST",
+        idempotencyKey: key,
+        body: {
+          target_app_user_id: item.app_user_id,
+          allocation_weight: normalizedWeight,
+          auto_dispatch_enabled: draft.auto_dispatch_enabled,
+          max_open_assigned: maxOpenAssigned,
+          note: item.note ?? null,
+          expected_version: item.version,
+          idempotency_key: key,
+        },
+      },
+    );
+    setSavingWeightUserId(null);
+    if (!res.ok) {
+      notify.error({ title: res.message });
+      if (res.code === "VERSION_CONFLICT") {
+        await loadWeights();
+      }
+      return;
+    }
+    notify.success({
+      title: `Đã lưu trọng số chia Lead cho ${item.display_name}`,
+    });
+    await loadWeights();
   };
 
   const openCampaignModal = (camp: CrmCampaignItem | null) => {
@@ -753,19 +1020,42 @@ export function CrmManagementWorkspace({
   const [tagActive, setTagActive] = useState(true);
   const [tagBusy, setTagBusy] = useState(false);
 
-  const [policySettings, setPolicySettings] = useState<CrmPolicySettings | null>(null);
+  const [policySettings, setPolicySettings] = useState<CrmPolicySettings | null>(
+    initialPolicyData ?? null,
+  );
   const [policyLoading, setPolicyLoading] = useState(false);
   const [policyError, setPolicyError] = useState<string | null>(null);
-  const [policyForm, setPolicyForm] = useState({
-    lead_protection_window_days: "14",
-    appointment_protection_grace_days: "3",
-    handoff_auto_match_days: "7",
-    unworked_reclaim_hours: "24",
-    default_offboarding_cooldown_days: "30",
-    recare_cooldown_after_closed_cycle_days: "30",
-    excluded_leave_reason_keywords: [] as string[],
-    allow_agent_self_claim_queue: true,
-    reason: "",
+  const [policyForm, setPolicyForm] = useState(() => {
+    const p4 = (initialPolicyData ?? null) as
+      | (CrmPolicySettings & Partial<CrmPhase4PolicyFields>)
+      | null;
+    return {
+      lead_protection_window_days: String(p4?.lead_protection_window_days ?? 14),
+      appointment_protection_grace_days: String(
+        p4?.appointment_protection_grace_days ?? 3,
+      ),
+      handoff_auto_match_days: String(p4?.handoff_auto_match_days ?? 7),
+      unworked_reclaim_hours: String(p4?.unworked_reclaim_hours ?? 24),
+      default_offboarding_cooldown_days: String(
+        p4?.default_offboarding_cooldown_days ?? 30,
+      ),
+      recare_cooldown_after_closed_cycle_days: String(
+        p4?.recare_cooldown_after_closed_cycle_days ?? 30,
+      ),
+      excluded_leave_reason_keywords: [
+        ...(p4?.excluded_leave_reason_keywords ?? []),
+      ] as string[],
+      allow_agent_self_claim_queue: p4?.allow_agent_self_claim_queue ?? true,
+      auto_assign_offboarding_to_recruiter:
+        p4?.auto_assign_offboarding_to_recruiter ?? true,
+      recruiter_offboarding_priority_days: String(
+        p4?.recruiter_offboarding_priority_days ?? 7,
+      ),
+      auto_assign_web_lead_to_pm: p4?.auto_assign_web_lead_to_pm ?? true,
+      web_lead_pm_priority_days: String(p4?.web_lead_pm_priority_days ?? 3),
+      auto_weighted_dispatch_enabled: p4?.auto_weighted_dispatch_enabled ?? false,
+      reason: "",
+    };
   });
   const [newPolicyKeyword, setNewPolicyKeyword] = useState("");
   const [policyBusy, setPolicyBusy] = useState(false);
@@ -794,6 +1084,7 @@ export function CrmManagementWorkspace({
   const canAdminPolicy = fullAccess?.can_admin_crm === true;
 
   const syncPolicyForm = useCallback((p: CrmPolicySettings) => {
+    const p4 = p as CrmPolicySettings & Partial<CrmPhase4PolicyFields>;
     setPolicySettings(p);
     setPolicyForm({
       lead_protection_window_days: String(p.lead_protection_window_days),
@@ -806,6 +1097,14 @@ export function CrmManagementWorkspace({
       ),
       excluded_leave_reason_keywords: [...p.excluded_leave_reason_keywords],
       allow_agent_self_claim_queue: p.allow_agent_self_claim_queue,
+      auto_assign_offboarding_to_recruiter:
+        p4.auto_assign_offboarding_to_recruiter ?? true,
+      recruiter_offboarding_priority_days: String(
+        p4.recruiter_offboarding_priority_days ?? 7,
+      ),
+      auto_assign_web_lead_to_pm: p4.auto_assign_web_lead_to_pm ?? true,
+      web_lead_pm_priority_days: String(p4.web_lead_pm_priority_days ?? 3),
+      auto_weighted_dispatch_enabled: p4.auto_weighted_dispatch_enabled ?? false,
       reason: "",
     });
   }, []);
@@ -938,6 +1237,10 @@ export function CrmManagementWorkspace({
 
   useEffect(() => {
     if (isBodOnly || activeTab !== "settings") return;
+    if (skipInitialPolicyFetchRef.current) {
+      skipInitialPolicyFetchRef.current = false;
+      return;
+    }
     let cancelled = false;
     queueMicrotask(() => {
       if (cancelled) return;
@@ -1044,6 +1347,20 @@ export function CrmManagementWorkspace({
   const handleSavePolicy = async (event: React.FormEvent) => {
     event.preventDefault();
     if (!policySettings || !canAdminPolicy) return;
+    const x1Days = Number(policyForm.recruiter_offboarding_priority_days);
+    const x2Days = Number(policyForm.web_lead_pm_priority_days);
+    if (!Number.isInteger(x1Days) || x1Days < 1 || x1Days > 90) {
+      notify.warning({
+        title: "Số ngày ưu tiên Người tuyển gốc (X1) phải là số nguyên từ 1 đến 90.",
+      });
+      return;
+    }
+    if (!Number.isInteger(x2Days) || x2Days < 1 || x2Days > 90) {
+      notify.warning({
+        title: "Số ngày ưu tiên QLDA dự án (X2) phải là số nguyên từ 1 đến 90.",
+      });
+      return;
+    }
     setPolicyBusy(true);
     const res = await crmJsonRequest<{ policy: CrmPolicySettings }>("/api/crm/policy", {
       method: "PATCH",
@@ -1064,6 +1381,12 @@ export function CrmManagementWorkspace({
         ),
         excluded_leave_reason_keywords: policyForm.excluded_leave_reason_keywords,
         allow_agent_self_claim_queue: policyForm.allow_agent_self_claim_queue,
+        auto_assign_offboarding_to_recruiter:
+          policyForm.auto_assign_offboarding_to_recruiter,
+        recruiter_offboarding_priority_days: x1Days,
+        auto_assign_web_lead_to_pm: policyForm.auto_assign_web_lead_to_pm,
+        web_lead_pm_priority_days: x2Days,
+        auto_weighted_dispatch_enabled: policyForm.auto_weighted_dispatch_enabled,
         reason: policyForm.reason.trim() || null,
       },
     });
@@ -1076,7 +1399,7 @@ export function CrmManagementWorkspace({
       return;
     }
     syncPolicyForm(res.data.policy);
-    notify.success({ title: "Đã lưu Chính sách bảo hộ & lọc nghỉ việc động." });
+    notify.success({ title: "Đã lưu Chính sách bảo hộ & điều phối Lead động." });
   };
 
   // =========================================================================
@@ -1172,14 +1495,14 @@ export function CrmManagementWorkspace({
         badge={
           isBodOnly ? (
             <StatusBadge tone="info" dot>
-              Chế độ BOD · Chỉ xem số liệu 0-PII
+              Chế độ BOD · 0-PII
             </StatusBadge>
           ) : null
         }
         description={
           isBodOnly
-            ? "Theo dõi phễu chuyển đổi, hiệu suất chăm sóc theo nhân sự MKT, kênh nguồn, chiến dịch và Tag (không hiển thị PII ứng viên)."
-            : "Điều phối Kho chờ QUEUED, đối soát ghi công Tầng 3 với QLDA, cấu hình Tag màu, chính sách động và báo cáo hiệu suất."
+            ? "Theo dõi phễu chuyển đổi 0-PII và điều chỉnh trọng số chia Lead theo nhân sự nội bộ (không hiển thị PII ứng viên)."
+            : "Điều phối Kho chờ QUEUED, đối soát ghi công Tầng 3 với QLDA, trọng số chia Lead, Tag màu, chính sách động và báo cáo hiệu suất."
         }
       />
 
@@ -1195,6 +1518,7 @@ export function CrmManagementWorkspace({
                   type="button"
                   role="tab"
                   aria-selected={selected}
+                  data-testid={`crm-tab-${tab.key}`}
                   className={styles.tabButton}
                   onClick={() => handleSelectTab(tab.key)}
                 >
@@ -1230,6 +1554,18 @@ export function CrmManagementWorkspace({
               }
               actions={
                 <>
+                  <Button
+                    type="button"
+                    variant="primary"
+                    size="md"
+                    loading={assignBusy}
+                    disabled={assignBusy}
+                    data-testid="crm-auto-dispatch-weighted-btn"
+                    onClick={() => void handleAutoDispatchWeighted()}
+                  >
+                    <Sparkles className="h-4 w-4" aria-hidden="true" />
+                    Chia tự động theo Trọng số
+                  </Button>
                   <Button
                     variant="danger-outline"
                     size="md"
@@ -1341,7 +1677,7 @@ export function CrmManagementWorkspace({
                       <input
                         id="q-search"
                         type="text"
-                        className={`${styles.inputControl} pl-9`}
+                        className={`${styles.inputControl} ${styles.inputControlWithIcon}`}
                         placeholder="Tìm kiếm..."
                         value={queueSearch}
                         onChange={(e) => setQueueSearch(e.target.value)}
@@ -1857,6 +2193,295 @@ export function CrmManagementWorkspace({
         ) : null}
 
         {/* ================================================================= */}
+        {/* TAB 2.5: TRỌNG SỐ CHIA LEAD (0-PII — BoD/Admin sửa, Manager xem)  */}
+        {/* ================================================================= */}
+        {activeTab === "weights" ? (
+          <div
+            role="tabpanel"
+            data-testid="crm-weights-panel"
+            className={styles.workspace}
+          >
+            <FilterToolbar
+              summary={
+                <span className="inline-flex flex-wrap items-center gap-2">
+                  <span>
+                    Danh sách nhân sự nội bộ (0-PII):{" "}
+                    <strong className={styles.tabNums}>
+                      {filteredWeightItems.length}
+                    </strong>{" "}
+                    nhân sự
+                  </span>
+                  {weightsData ? (
+                    <StatusBadge
+                      tone={
+                        weightsData.auto_weighted_dispatch_enabled
+                          ? "success"
+                          : "neutral"
+                      }
+                      dot
+                    >
+                      {weightsData.auto_weighted_dispatch_enabled
+                        ? "Tự động chia sau thu hồi: ĐANG BẬT"
+                        : "Tự động chia sau thu hồi: ĐANG TẮT"}
+                    </StatusBadge>
+                  ) : null}
+                </span>
+              }
+              actions={
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="md"
+                  disabled={weightsLoading}
+                  onClick={() => void loadWeights()}
+                >
+                  <RefreshCw
+                    className={
+                      weightsLoading ? "h-4 w-4 animate-spin" : "h-4 w-4"
+                    }
+                    aria-hidden="true"
+                  />
+                  Làm mới
+                </Button>
+              }
+            >
+              <div className="flex flex-wrap items-end gap-3">
+                <div className={styles.fieldGroup}>
+                  <label htmlFor="weights-search" className={styles.fieldLabel}>
+                    Tìm mã NV / nhân sự / phòng ban
+                  </label>
+                  <div className="relative">
+                    <Search
+                      className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted"
+                      aria-hidden="true"
+                    />
+                    <input
+                      id="weights-search"
+                      type="text"
+                      className={`${styles.inputControl} ${styles.inputControlWithIcon}`}
+                      placeholder="Nhập mã NV, họ tên hoặc phòng ban..."
+                      value={weightsSearch}
+                      onChange={(e) => setWeightsSearch(e.target.value)}
+                    />
+                  </div>
+                </div>
+              </div>
+            </FilterToolbar>
+
+            {weightsData && !canEditWeights ? (
+              <StatusBanner
+                tone="info"
+                title="Chế độ chỉ xem trọng số (0-PII)"
+                dataTestId="crm-weights-readonly-banner"
+              >
+                Chỉ Ban Giám đốc (CRM_BOD_VIEWER) hoặc Quản trị CRM (CRM_ADMIN / Full Admin) mới có quyền điều chỉnh trọng số chia Lead.
+              </StatusBanner>
+            ) : null}
+
+            {weightsError ? <ErrorState detail={weightsError} /> : null}
+
+            {weightsLoading && !weightsData ? (
+              <Card>
+                <div className="h-40 animate-pulse rounded-xl bg-surface-muted" />
+              </Card>
+            ) : !weightsError && filteredWeightItems.length === 0 ? (
+              <EmptyState
+                title="Chưa có nhân sự nội bộ phù hợp"
+                description="Danh sách chỉ hiển thị nhân sự nội bộ được cấp quyền chăm sóc CRM (0-PII ứng viên)."
+              />
+            ) : (
+              <DataTableContainer>
+                <table className={DATA_TABLE_CLASS}>
+                  <thead className={DATA_TABLE_HEAD_CLASS}>
+                    <tr>
+                      <th className={DATA_TABLE_TH_CLASS}>Mã NV</th>
+                      <th className={DATA_TABLE_TH_CLASS}>Nhân sự</th>
+                      <th className={DATA_TABLE_TH_CLASS}>Phòng ban</th>
+                      <th className={DATA_TABLE_TH_CLASS}>Trọng số (0–10)</th>
+                      <th className={DATA_TABLE_TH_CLASS}>Nhận tự động</th>
+                      <th className={DATA_TABLE_TH_CLASS}>Giới hạn đang mở</th>
+                      <th className={`${DATA_TABLE_TH_CLASS} text-right`}>
+                        Đang giữ / Quá hạn
+                      </th>
+                      <th className={`${DATA_TABLE_TH_CLASS} text-right`}>
+                        Đã chia / Convert 7 ngày
+                      </th>
+                      <th className={`${DATA_TABLE_TH_CLASS} text-right`}>Lưu</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {filteredWeightItems.map((item) => {
+                      const draft = weightDrafts[item.app_user_id] ?? {
+                        allocation_weight: String(item.allocation_weight),
+                        auto_dispatch_enabled: item.auto_dispatch_enabled,
+                        max_open_assigned:
+                          item.max_open_assigned === null
+                            ? ""
+                            : String(item.max_open_assigned),
+                      };
+                      const isSaving = savingWeightUserId === item.app_user_id;
+                      return (
+                        <tr
+                          key={item.app_user_id}
+                          className={DATA_TABLE_ROW_CLASS}
+                          data-testid={`crm-weight-row-${item.app_user_id}`}
+                        >
+                          <td
+                            data-label="Mã NV"
+                            className={`${DATA_TABLE_TD_CLASS} font-mono text-xs ${styles.tabNums}`}
+                          >
+                            {item.employee_code ?? "—"}
+                          </td>
+                          <td
+                            data-card-header="true"
+                            className={DATA_TABLE_TD_CLASS}
+                          >
+                            <span className="font-semibold text-[var(--navy)]">
+                              {item.display_name}
+                            </span>
+                          </td>
+                          <td
+                            data-label="Phòng ban"
+                            className={`${DATA_TABLE_TD_CLASS} text-xs text-muted`}
+                          >
+                            {item.department_name ?? "—"}
+                          </td>
+                          <td
+                            data-label="Trọng số (0–10)"
+                            className={DATA_TABLE_TD_CLASS}
+                          >
+                            <input
+                              type="number"
+                              min={0}
+                              max={10}
+                              step="0.25"
+                              disabled={!canEditWeights || isSaving}
+                              data-testid={`crm-weight-input-${item.app_user_id}`}
+                              aria-label={`Trọng số chia Lead của ${item.display_name}`}
+                              className={`${styles.inputControl} ${styles.weightNumberInput} ${styles.tabNums}`}
+                              value={draft.allocation_weight}
+                              onChange={(e) =>
+                                setWeightDrafts((prev) => ({
+                                  ...prev,
+                                  [item.app_user_id]: {
+                                    ...draft,
+                                    allocation_weight: e.target.value,
+                                  },
+                                }))
+                              }
+                            />
+                          </td>
+                          <td
+                            data-label="Nhận tự động"
+                            className={DATA_TABLE_TD_CLASS}
+                          >
+                            <label className={styles.checkboxTouchWrap}>
+                              <input
+                                type="checkbox"
+                                disabled={!canEditWeights || isSaving}
+                                data-testid={`crm-weight-enabled-${item.app_user_id}`}
+                                aria-label={`Bật nhận tự động cho ${item.display_name}`}
+                                className={styles.checkboxTouch}
+                                checked={draft.auto_dispatch_enabled}
+                                onChange={(e) =>
+                                  setWeightDrafts((prev) => ({
+                                    ...prev,
+                                    [item.app_user_id]: {
+                                      ...draft,
+                                      auto_dispatch_enabled: e.target.checked,
+                                    },
+                                  }))
+                                }
+                              />
+                            </label>
+                          </td>
+                          <td
+                            data-label="Giới hạn đang mở"
+                            className={DATA_TABLE_TD_CLASS}
+                          >
+                            <input
+                              type="number"
+                              min={1}
+                              max={5000}
+                              step={1}
+                              placeholder="Không giới hạn"
+                              disabled={!canEditWeights || isSaving}
+                              data-testid={`crm-weight-cap-${item.app_user_id}`}
+                              aria-label={`Giới hạn đang mở của ${item.display_name}`}
+                              className={`${styles.inputControl} ${styles.weightCapInput} ${styles.tabNums}`}
+                              value={draft.max_open_assigned}
+                              onChange={(e) =>
+                                setWeightDrafts((prev) => ({
+                                  ...prev,
+                                  [item.app_user_id]: {
+                                    ...draft,
+                                    max_open_assigned: e.target.value,
+                                  },
+                                }))
+                              }
+                            />
+                          </td>
+                          <td
+                            data-label="Đang giữ / Quá hạn"
+                            className={`${DATA_TABLE_TD_CLASS} text-right ${styles.tabNums}`}
+                          >
+                            <span className="inline-flex items-center justify-end gap-1.5">
+                              <strong>{item.open_assigned_count}</strong>
+                              <span className="text-muted">/</span>
+                              {item.overdue_open_count > 0 ? (
+                                <StatusBadge tone="danger">
+                                  {item.overdue_open_count}
+                                </StatusBadge>
+                              ) : (
+                                <span className="text-muted">0</span>
+                              )}
+                            </span>
+                          </td>
+                          <td
+                            data-label="Đã chia / Convert 7 ngày"
+                            className={`${DATA_TABLE_TD_CLASS} text-right ${styles.tabNums}`}
+                          >
+                            <span>
+                              {item.assigned_last_7d_count} /{" "}
+                              <strong className="text-primary">
+                                {item.converted_last_7d_count}
+                              </strong>
+                            </span>
+                          </td>
+                          <td
+                            data-card-actions="true"
+                            className={`${DATA_TABLE_TD_CLASS} text-right`}
+                          >
+                            {canEditWeights ? (
+                              <RowActionCluster>
+                                <Button
+                                  type="button"
+                                  variant="primary"
+                                  size="sm"
+                                  loading={isSaving}
+                                  disabled={isSaving}
+                                  data-testid={`crm-weight-save-${item.app_user_id}`}
+                                  onClick={() => void handleSaveWeight(item)}
+                                >
+                                  <Save className="h-3.5 w-3.5" aria-hidden="true" />
+                                  Lưu
+                                </Button>
+                              </RowActionCluster>
+                            ) : (
+                              <StatusBadge tone="neutral">Chỉ xem</StatusBadge>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </DataTableContainer>
+            )}
+          </div>
+        ) : null}
+
+        {/* ================================================================= */}
         {/* TAB 3: CẤU HÌNH TAG MÀU & CHÍNH SÁCH ĐỘNG                         */}
         {/* ================================================================= */}
         {!isBodOnly && activeTab === "settings" ? (
@@ -2265,6 +2890,116 @@ export function CrmManagementWorkspace({
                     />
                     Cho phép nhân sự MKT tự nhận việc từ Kho chờ QUEUED
                   </label>
+
+                  {/* Priority Assignment & Weighted Auto-Dispatch Policy */}
+                  <div
+                    className={styles.policyPrioritySection}
+                    data-testid="crm-policy-priority-section"
+                  >
+                    <span className="text-xs font-bold uppercase tracking-wide text-[var(--navy)]">
+                      Ưu tiên giao Lead &amp; Chia tự động theo Trọng số
+                    </span>
+
+                    <div className={styles.policyPriorityRow}>
+                      <label className="flex min-h-11 items-center gap-2.5 rounded-xl border border-border bg-surface px-3 py-2 text-sm font-medium cursor-pointer">
+                        <input
+                          id="pol-auto-offboarding"
+                          type="checkbox"
+                          disabled={!canAdminPolicy}
+                          data-testid="crm-policy-auto-offboarding"
+                          className={styles.checkboxTouch}
+                          checked={policyForm.auto_assign_offboarding_to_recruiter}
+                          onChange={(e) =>
+                            setPolicyForm((prev) => ({
+                              ...prev,
+                              auto_assign_offboarding_to_recruiter: e.target.checked,
+                            }))
+                          }
+                        />
+                        Tự giao NLĐ nghỉ việc cho Người tuyển gốc
+                      </label>
+                      <div className={styles.fieldGroup}>
+                        <label htmlFor="pol-x1-days" className={styles.fieldLabel}>
+                          Số ngày ưu tiên X1 (1–90 ngày)
+                        </label>
+                        <input
+                          id="pol-x1-days"
+                          type="number"
+                          min={1}
+                          max={90}
+                          disabled={!canAdminPolicy}
+                          data-testid="crm-policy-x1-days"
+                          className={`${styles.inputControl} ${styles.tabNums}`}
+                          value={policyForm.recruiter_offboarding_priority_days}
+                          onChange={(e) =>
+                            setPolicyForm((prev) => ({
+                              ...prev,
+                              recruiter_offboarding_priority_days: e.target.value,
+                            }))
+                          }
+                        />
+                      </div>
+                    </div>
+
+                    <div className={styles.policyPriorityRow}>
+                      <label className="flex min-h-11 items-center gap-2.5 rounded-xl border border-border bg-surface px-3 py-2 text-sm font-medium cursor-pointer">
+                        <input
+                          id="pol-auto-web-pm"
+                          type="checkbox"
+                          disabled={!canAdminPolicy}
+                          data-testid="crm-policy-auto-web-pm"
+                          className={styles.checkboxTouch}
+                          checked={policyForm.auto_assign_web_lead_to_pm}
+                          onChange={(e) =>
+                            setPolicyForm((prev) => ({
+                              ...prev,
+                              auto_assign_web_lead_to_pm: e.target.checked,
+                            }))
+                          }
+                        />
+                        Tự giao đơn Web cho QLDA dự án
+                      </label>
+                      <div className={styles.fieldGroup}>
+                        <label htmlFor="pol-x2-days" className={styles.fieldLabel}>
+                          Số ngày ưu tiên X2 (1–90 ngày)
+                        </label>
+                        <input
+                          id="pol-x2-days"
+                          type="number"
+                          min={1}
+                          max={90}
+                          disabled={!canAdminPolicy}
+                          data-testid="crm-policy-x2-days"
+                          className={`${styles.inputControl} ${styles.tabNums}`}
+                          value={policyForm.web_lead_pm_priority_days}
+                          onChange={(e) =>
+                            setPolicyForm((prev) => ({
+                              ...prev,
+                              web_lead_pm_priority_days: e.target.value,
+                            }))
+                          }
+                        />
+                      </div>
+                    </div>
+
+                    <label className="flex min-h-11 items-center gap-2.5 rounded-xl border border-border bg-surface px-3 py-2 text-sm font-medium cursor-pointer">
+                      <input
+                        id="pol-auto-weighted"
+                        type="checkbox"
+                        disabled={!canAdminPolicy}
+                        data-testid="crm-policy-auto-weighted"
+                        className={styles.checkboxTouch}
+                        checked={policyForm.auto_weighted_dispatch_enabled}
+                        onChange={(e) =>
+                          setPolicyForm((prev) => ({
+                            ...prev,
+                            auto_weighted_dispatch_enabled: e.target.checked,
+                          }))
+                        }
+                      />
+                      Tự động chia Lead rơi về Kho chung theo Trọng số
+                    </label>
+                  </div>
 
                   <div className={styles.fieldGroup}>
                     <label htmlFor="pol-reason" className={styles.fieldLabel}>

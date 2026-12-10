@@ -373,6 +373,7 @@ describe("CRM V1 Foundation — Real PostgreSQL 18 Integration & Concurrency", (
     transferPending = false,
     recruiterId = recOriginId,
     statusEvents = [],
+    disableOffboardingAutoTrigger = false,
   }) {
     const candId = nextUuid();
     const subId = nextUuid();
@@ -417,29 +418,44 @@ describe("CRM V1 Foundation — Real PostgreSQL 18 Integration & Concurrency", (
         [subId],
       );
 
-      let evVer = 1;
-      for (const ev of statusEvents) {
-        const reasonId = nextUuid();
+      // Historical offboarding pool fixtures simulate pre-Phase-4 OFF rows so Phase 1 manual list/enqueue tests remain intact.
+      const suppressOffTrg = disableOffboardingAutoTrigger && statusEvents.some((ev) => ev.status === "OFF");
+      if (suppressOffTrg) {
         await db.query(
-          "insert into public.direct_entry_restricted_reasons (reason_id, actor_user_id, reason_text) values ($1::uuid, $2::uuid, $3)",
-          [reasonId, OWNER.app, ev.reason ?? "CRM test status seed"],
+          "alter table public.direct_entry_employment_status_events disable trigger crm_direct_entry_employment_status_offboarding_trg",
         );
-        await db.query(
-          `insert into public.direct_entry_employment_status_events (
-             entry_id, status, effective_date, leave_date, leave_reason_text,
-             version, actor_user_id, reason_id
-           ) values ($1::uuid, $2, $3::date, $4::date, $5, $6, $7::uuid, $8::uuid)`,
-          [
-            entryId,
-            ev.status,
-            ev.effectiveDate,
-            ev.status === "OFF" ? (ev.leaveDate ?? ev.effectiveDate) : null,
-            ev.status === "OFF" ? (ev.leaveReason ?? "Nghỉ việc cá nhân") : null,
-            evVer++,
-            OWNER.app,
-            reasonId,
-          ],
-        );
+      }
+      try {
+        let evVer = 1;
+        for (const ev of statusEvents) {
+          const reasonId = nextUuid();
+          await db.query(
+            "insert into public.direct_entry_restricted_reasons (reason_id, actor_user_id, reason_text) values ($1::uuid, $2::uuid, $3)",
+            [reasonId, OWNER.app, ev.reason ?? "CRM test status seed"],
+          );
+          await db.query(
+            `insert into public.direct_entry_employment_status_events (
+               entry_id, status, effective_date, leave_date, leave_reason_text,
+               version, actor_user_id, reason_id
+             ) values ($1::uuid, $2, $3::date, $4::date, $5, $6, $7::uuid, $8::uuid)`,
+            [
+              entryId,
+              ev.status,
+              ev.effectiveDate,
+              ev.status === "OFF" ? (ev.leaveDate ?? ev.effectiveDate) : null,
+              ev.status === "OFF" ? (ev.leaveReason ?? "Nghỉ việc cá nhân") : null,
+              evVer++,
+              OWNER.app,
+              reasonId,
+            ],
+          );
+        }
+      } finally {
+        if (suppressOffTrg) {
+          await db.query(
+            "alter table public.direct_entry_employment_status_events enable trigger crm_direct_entry_employment_status_offboarding_trg",
+          );
+        }
       }
       await db.query("commit");
     } catch (err) {
@@ -1513,6 +1529,7 @@ describe("CRM V1 Foundation — Real PostgreSQL 18 Integration & Concurrency", (
         { status: "ON", effectiveDate: work40DaysAgo },
         { status: "OFF", effectiveDate: off20DaysAgo, leaveReason: "Về quê có việc gia đình" },
       ],
+      disableOffboardingAutoTrigger: true,
     });
 
     // (2) Currently ON on another project -> EXCLUDED
@@ -1528,6 +1545,7 @@ describe("CRM V1 Foundation — Real PostgreSQL 18 Integration & Concurrency", (
         { status: "ON", effectiveDate: work40DaysAgo },
         { status: "OFF", effectiveDate: off20DaysAgo, leaveReason: "Chuyển dự án" },
       ],
+      disableOffboardingAutoTrigger: true,
     });
     await createSubmittedEntry({
       projectId: "PROJ_CRM_2",
@@ -1552,6 +1570,7 @@ describe("CRM V1 Foundation — Real PostgreSQL 18 Integration & Concurrency", (
         { status: "ON", effectiveDate: work40DaysAgo },
         { status: "OFF", effectiveDate: off20DaysAgo, leaveReason: "Nghỉ cá nhân" },
       ],
+      disableOffboardingAutoTrigger: true,
     });
     await createSubmittedEntry({
       projectId: "PROJ_CRM_2",
@@ -1577,6 +1596,7 @@ describe("CRM V1 Foundation — Real PostgreSQL 18 Integration & Concurrency", (
         { status: "ON", effectiveDate: work40DaysAgo },
         { status: "OFF", effectiveDate: off20DaysAgo, leaveReason: "Hết hợp đồng" },
       ],
+      disableOffboardingAutoTrigger: true,
     });
     await rpcOn(
       db,
@@ -1598,6 +1618,7 @@ describe("CRM V1 Foundation — Real PostgreSQL 18 Integration & Concurrency", (
         { status: "ON", effectiveDate: work40DaysAgo },
         { status: "OFF", effectiveDate: off20DaysAgo, leaveReason: "Nghỉ việc" },
       ],
+      disableOffboardingAutoTrigger: true,
     });
     const dncLead = await rpcOn(
       db,
@@ -1625,6 +1646,7 @@ describe("CRM V1 Foundation — Real PostgreSQL 18 Integration & Concurrency", (
         { status: "ON", effectiveDate: work40DaysAgo },
         { status: "OFF", effectiveDate: off20DaysAgo, leaveReason: "Bị xử lý KỶ LUẬT lao động" },
       ],
+      disableOffboardingAutoTrigger: true,
     });
 
     const offDefault = await rpcOn(
@@ -2068,6 +2090,7 @@ describe("CRM V1 Foundation — Real PostgreSQL 18 Integration & Concurrency", (
         { status: "ON", effectiveDate: work50DaysAgo },
         { status: "OFF", effectiveDate: off25DaysAgo, leaveReason: "Nghỉ ngắn hạn" },
       ],
+      disableOffboardingAutoTrigger: true,
     });
     const firstEnq = await rpcOn(
       db,

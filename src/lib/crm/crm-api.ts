@@ -1,5 +1,7 @@
 import "server-only";
 
+import { createHash, timingSafeEqual } from "node:crypto";
+import { verifyCronSecret } from "../auth/cron-auth.ts";
 import type { DirectEntrySessionResult } from "../auth/direct-entry-session-core.ts";
 import { isSameOriginAuthRequest } from "../auth/same-origin-auth-request.ts";
 import { failJson, isUuid, noStoreJson } from "../http/direct-entry-api-guard.ts";
@@ -24,6 +26,7 @@ import {
   parseUpdatePolicyBody,
   parseUpsertAppointmentBody,
   parseUpsertCampaignBody,
+  parseUpsertDispatchWeightBody,
   parseUpsertFilterPresetBody,
   parseUpsertTagBody,
   type CrmErrorCode,
@@ -32,6 +35,9 @@ import {
 import type { CrmActorRef, CrmRepoResult, CrmRepository } from "./crm-repository.ts";
 
 export const MAX_CRM_JSON_BYTES = 32_768;
+export const MAX_CRM_PRIORITY_RECLAIM_CRON_BODY_BYTES = 4_096;
+export const DEFAULT_PRIORITY_RECLAIM_LIMIT = 200;
+export const MAX_PRIORITY_RECLAIM_LIMIT = 500;
 
 const DISALLOWED_AUTHORITY_HEADERS = [
   "x-app-user-id",
@@ -50,6 +56,55 @@ export type CrmApiDependencies = {
   resolveSession(): Promise<DirectEntrySessionResult>;
   repository: CrmRepository;
 };
+
+export type CrmPriorityReclaimCronDependencies = {
+  repository: Pick<CrmRepository, "reclaimExpiredPriorityCyclesInternal">;
+  env?: NodeJS.ProcessEnv;
+};
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function constantTimeStringEqual(provided: string, expected: string): boolean {
+  const providedDigest = createHash("sha256").update(provided, "utf8").digest();
+  const expectedDigest = createHash("sha256").update(expected, "utf8").digest();
+  return timingSafeEqual(providedDigest, expectedDigest);
+}
+
+function verifyCrmCronAuth(
+  request: Pick<Request, "headers">,
+  env: NodeJS.ProcessEnv,
+): { ok: true } | { ok: false; status: 401 | 503; code: "CRON_NOT_CONFIGURED" | "UNAUTHORIZED" } {
+  const secret = env.CRON_SECRET;
+  if (!secret || secret.trim().length === 0) {
+    return { ok: false, status: 503, code: "CRON_NOT_CONFIGURED" };
+  }
+
+  const hasCronHeader = request.headers.get("x-cron-secret") !== null;
+  const authHeader = request.headers.get("authorization");
+  const hasAuthHeader = authHeader !== null;
+
+  if (!hasCronHeader && !hasAuthHeader) {
+    return { ok: false, status: 401, code: "UNAUTHORIZED" };
+  }
+
+  if (hasCronHeader) {
+    const cronCheck = verifyCronSecret(request, env);
+    if (!cronCheck.ok) {
+      return { ok: false, status: cronCheck.status, code: cronCheck.code };
+    }
+  }
+
+  if (hasAuthHeader) {
+    const match = /^Bearer ([\x21-\x7E]+)$/i.exec(authHeader.trim());
+    if (!match || !constantTimeStringEqual(match[1], secret)) {
+      return { ok: false, status: 401, code: "UNAUTHORIZED" };
+    }
+  }
+
+  return { ok: true };
+}
 
 function crmError(code: CrmErrorCode): Response {
   return failJson(code, crmHttpStatusForError(code));
@@ -119,15 +174,16 @@ async function resolveCrmActor(
 
 async function readBoundedJsonBody(
   request: Request,
-  options: { allowEmpty?: boolean } = {},
+  options: { allowEmpty?: boolean; maxBytes?: number } = {},
 ): Promise<{ ok: true; value: unknown } | { ok: false; response: Response }> {
+  const maxBytes = options.maxBytes ?? MAX_CRM_JSON_BYTES;
   const contentLength = request.headers.get("content-length");
   if (contentLength !== null) {
     const declared = Number(contentLength);
-    if (!Number.isFinite(declared) || declared < 0 || declared > MAX_CRM_JSON_BYTES) {
+    if (!Number.isFinite(declared) || declared < 0 || declared > maxBytes) {
       return {
         ok: false,
-        response: crmError(declared > MAX_CRM_JSON_BYTES ? "PAYLOAD_TOO_LARGE" : "INVALID_JSON"),
+        response: crmError(declared > maxBytes ? "PAYLOAD_TOO_LARGE" : "INVALID_JSON"),
       };
     }
   }
@@ -139,7 +195,7 @@ async function readBoundedJsonBody(
     return { ok: false, response: crmError("INVALID_JSON") };
   }
 
-  if (Buffer.byteLength(rawText, "utf8") > MAX_CRM_JSON_BYTES) {
+  if (Buffer.byteLength(rawText, "utf8") > maxBytes) {
     return { ok: false, response: crmError("PAYLOAD_TOO_LARGE") };
   }
 
@@ -610,4 +666,87 @@ export function handleGetCrmAnalytics(
     (actor, query) =>
       dependencies.repository.getAnalyticsSummary({ ...actor, ...query }),
   );
+}
+
+export function handleGetCrmDispatchWeights(
+  request: Request,
+  enabledFlag: string | undefined,
+  dependencies: CrmApiDependencies,
+): Promise<Response> {
+  return runCrmGet(request, enabledFlag, dependencies, NO_PARAMS_PARSE, (actor) =>
+    dependencies.repository.listDispatchWeights(actor),
+  );
+}
+
+export function handlePostCrmDispatchWeights(
+  request: Request,
+  enabledFlag: string | undefined,
+  dependencies: CrmApiDependencies,
+): Promise<Response> {
+  return runCrmMutation(
+    request,
+    enabledFlag,
+    dependencies,
+    (url, rawBody, headerKey) => {
+      if (!url.searchParams.keys().next().done) {
+        return { ok: false, code: "INVALID_QUERY" };
+      }
+      return parseUpsertDispatchWeightBody(rawBody, headerKey);
+    },
+    (actor, body) => dependencies.repository.upsertDispatchWeight({ ...actor, ...body }),
+  );
+}
+
+export async function handlePostCrmPriorityReclaimCron(
+  request: Request,
+  dependencies: CrmPriorityReclaimCronDependencies,
+): Promise<Response> {
+  const env = dependencies.env ?? process.env;
+  const auth = verifyCrmCronAuth(request, env);
+  if (!auth.ok) {
+    return failJson(auth.code, auth.status);
+  }
+
+  const contentType = request.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase();
+  if (contentType !== undefined && contentType !== "" && contentType !== "application/json") {
+    return failJson("CONTENT_TYPE_INVALID", 400);
+  }
+
+  const body = await readBoundedJsonBody(request, {
+    allowEmpty: true,
+    maxBytes: MAX_CRM_PRIORITY_RECLAIM_CRON_BODY_BYTES,
+  });
+  if (!body.ok) return body.response;
+
+  let limit = DEFAULT_PRIORITY_RECLAIM_LIMIT;
+  if (body.value !== undefined) {
+    if (!isRecord(body.value)) {
+      return failJson("INVALID_CRON_PAYLOAD", 400);
+    }
+    for (const key of Object.keys(body.value)) {
+      if (key !== "limit") {
+        return failJson("INVALID_CRON_PAYLOAD", 400);
+      }
+    }
+    const rawLimit = body.value.limit;
+    if (rawLimit !== undefined && rawLimit !== null) {
+      if (
+        typeof rawLimit !== "number" ||
+        !Number.isSafeInteger(rawLimit) ||
+        rawLimit < 1 ||
+        rawLimit > MAX_PRIORITY_RECLAIM_LIMIT
+      ) {
+        return failJson("INVALID_CRON_PAYLOAD", 400);
+      }
+      limit = rawLimit;
+    }
+  }
+
+  const outcome = await dependencies.repository.reclaimExpiredPriorityCyclesInternal({
+    limit,
+  });
+  if (!outcome.ok) {
+    return failJson("CRM_UNAVAILABLE", 500);
+  }
+  return crmOk(outcome.data, 200);
 }

@@ -10,6 +10,7 @@ import {
   handleGetCrmAnalytics,
   handleGetCrmCampaigns,
   handleGetCrmCatalogs,
+  handleGetCrmDispatchWeights,
   handleGetCrmLeadDetail,
   handleGetCrmLeads,
   handleGetCrmOffboarding,
@@ -23,6 +24,7 @@ import {
   handlePostCrmAttempt,
   handlePostCrmCampaigns,
   handlePostCrmConvertTier1,
+  handlePostCrmDispatchWeights,
   handlePostCrmLeadTags,
   handlePostCrmLeads,
   handlePostCrmOffboardingEnqueue,
@@ -172,6 +174,7 @@ test("mapCrmRpcError maps PT400/22023 -> 400, PT403/42501 -> 403, P0002 -> 404, 
   assert.equal(mapCrmRpcError({ code: "22023", message: "bad input" }), "CRM_VALIDATION_ERROR");
   assert.equal(mapCrmRpcError({ code: "PT403", message: "CRM_FORBIDDEN" }), "CRM_FORBIDDEN");
   assert.equal(mapCrmRpcError({ code: "PT403", message: "CRM_SELF_CLAIM_DISABLED" }), "CRM_SELF_CLAIM_DISABLED");
+  assert.equal(mapCrmRpcError({ code: "PT403", message: "CRM_SELF_RECLAIM_FORBIDDEN" }), "CRM_SELF_RECLAIM_FORBIDDEN");
   assert.equal(mapCrmRpcError({ code: "42501", message: "permission denied" }), "ACTOR_NOT_AVAILABLE");
   assert.equal(mapCrmRpcError({ code: "P0002", message: "CARE_CYCLE_NOT_FOUND" }), "CARE_CYCLE_NOT_FOUND");
   assert.equal(mapCrmRpcError({ code: "PT409", message: "VERSION_CONFLICT" }), "VERSION_CONFLICT");
@@ -473,4 +476,306 @@ test("CRM workspace API and route files contain zero console.log PII leakage", (
     }
   };
   walkRoutes(routesRoot);
+});
+
+test("Phase 4 dispatch-weights API enforces BoD 0-PII GET/POST, Manager GET-only/403 POST, Agent 403 GET/POST, and OCC 409", async () => {
+  const TARGET_AGENT_ID = "77777777-7777-4777-8777-777777777777";
+  const zeroPiiWeightItem = {
+    app_user_id: TARGET_AGENT_ID,
+    employee_code: "NV001",
+    display_name: "Nguyễn Tuyển Dụng",
+    department_name: "Tuyển dụng miền Bắc",
+    allocation_weight: 1.5,
+    auto_dispatch_enabled: true,
+    max_open_assigned: 80,
+    weight_source: "MANUAL_BOD",
+    note: "Ưu tiên khu vực Bắc Ninh",
+    version: 1,
+    open_assigned_count: 12,
+    overdue_open_count: 1,
+    assigned_last_7d_count: 25,
+    converted_last_7d_count: 6,
+  };
+
+  // 1. CRM_BOD_VIEWER: 200 GET (0-PII) + 200 POST
+  const bodSetup = makeDeps(async (fn, args) => {
+    if (fn === "crm_list_dispatch_weights_v1") {
+      return {
+        data: {
+          items: [zeroPiiWeightItem],
+          can_edit_weights: true,
+          auto_weighted_dispatch_enabled: true,
+        },
+        error: null,
+      };
+    }
+    if (fn === "crm_upsert_dispatch_weight_v1") {
+      return {
+        data: {
+          weight: {
+            app_user_id: args.p_target_app_user_id,
+            allocation_weight: args.p_allocation_weight,
+            auto_dispatch_enabled: args.p_auto_dispatch_enabled,
+            max_open_assigned: args.p_max_open_assigned,
+            weight_source: "MANUAL_BOD",
+            note: args.p_note,
+            updated_by_app_user_id: APP_USER_ID,
+            version: 2,
+            created_at: "2026-12-10T01:00:00Z",
+            updated_at: "2026-12-10T02:00:00Z",
+          },
+        },
+        error: null,
+      };
+    }
+    throw new Error(`unexpected rpc ${fn}`);
+  });
+
+  const bodGetRes = await handleGetCrmDispatchWeights(
+    makeRequest("/api/crm/dispatch-weights"),
+    "true",
+    bodSetup.dependencies,
+  );
+  assert.equal(bodGetRes.status, 200);
+  assert.equal(bodGetRes.headers.get("cache-control"), "private, no-store");
+  const bodGetJson = await bodGetRes.json();
+  assert.equal(bodGetJson.ok, true);
+  assert.equal(bodGetJson.data.can_edit_weights, true);
+  assert.equal(bodGetJson.data.auto_weighted_dispatch_enabled, true);
+  const itemKeys = Object.keys(bodGetJson.data.items[0]);
+  for (const forbiddenPiiKey of ["phone", "primary_phone", "phone_normalized", "cccd", "full_name", "contact_id"]) {
+    assert.equal(itemKeys.includes(forbiddenPiiKey), false, `0-PII violated: ${forbiddenPiiKey}`);
+  }
+
+  const bodPostRes = await handlePostCrmDispatchWeights(
+    makeRequest("/api/crm/dispatch-weights", {
+      method: "POST",
+      body: {
+        target_app_user_id: TARGET_AGENT_ID,
+        allocation_weight: 2.25,
+        auto_dispatch_enabled: true,
+        max_open_assigned: 100,
+        note: "Tăng hệ số",
+        expected_version: 1,
+      },
+    }),
+    "true",
+    bodSetup.dependencies,
+  );
+  assert.equal(bodPostRes.status, 200);
+  const upsertCall = bodSetup.calls.find((c) => c.fn === "crm_upsert_dispatch_weight_v1");
+  assert.ok(upsertCall);
+  assert.deepEqual(upsertCall.args, {
+    p_auth_subject: AUTH_SUBJECT,
+    p_app_user_id: APP_USER_ID,
+    p_target_app_user_id: TARGET_AGENT_ID,
+    p_allocation_weight: 2.25,
+    p_auto_dispatch_enabled: true,
+    p_max_open_assigned: 100,
+    p_note: "Tăng hệ số",
+    p_expected_version: 1,
+    p_idempotency_key: "idem-crm-test-1",
+  });
+
+  // 2. CRM_MANAGER: 200 GET (can_edit_weights: false) + 403 POST
+  const managerSetup = makeDeps(async (fn) => {
+    if (fn === "crm_list_dispatch_weights_v1") {
+      return {
+        data: { items: [zeroPiiWeightItem], can_edit_weights: false, auto_weighted_dispatch_enabled: false },
+        error: null,
+      };
+    }
+    if (fn === "crm_upsert_dispatch_weight_v1") {
+      return { data: null, error: { code: "PT403", message: "CRM_FORBIDDEN" } };
+    }
+    throw new Error(`unexpected rpc ${fn}`);
+  });
+  const mgrGet = await handleGetCrmDispatchWeights(makeRequest("/api/crm/dispatch-weights"), "true", managerSetup.dependencies);
+  assert.equal(mgrGet.status, 200);
+  assert.equal((await mgrGet.json()).data.can_edit_weights, false);
+  const mgrPost = await handlePostCrmDispatchWeights(
+    makeRequest("/api/crm/dispatch-weights", {
+      method: "POST",
+      body: { target_app_user_id: TARGET_AGENT_ID, allocation_weight: 1.5, auto_dispatch_enabled: true },
+    }),
+    "true",
+    managerSetup.dependencies,
+  );
+  assert.equal(mgrPost.status, 403);
+  assert.deepEqual(await mgrPost.json(), { ok: false, code: "CRM_FORBIDDEN" });
+
+  // 3. CRM_AGENT: 403 GET + 403 POST
+  const agentSetup = makeDeps(async () => ({
+    data: null,
+    error: { code: "PT403", message: "CRM_FORBIDDEN" },
+  }));
+  assert.equal(
+    (await handleGetCrmDispatchWeights(makeRequest("/api/crm/dispatch-weights"), "true", agentSetup.dependencies)).status,
+    403,
+  );
+  assert.equal(
+    (await handlePostCrmDispatchWeights(
+      makeRequest("/api/crm/dispatch-weights", {
+        method: "POST",
+        body: { target_app_user_id: TARGET_AGENT_ID, allocation_weight: 1.0, auto_dispatch_enabled: true },
+      }),
+      "true",
+      agentSetup.dependencies,
+    )).status,
+    403,
+  );
+
+  // 4. OCC 409 + CSRF 403 + 32KB cap 413
+  const occSetup = makeDeps(async () => ({
+    data: null,
+    error: { code: "PT409", message: "VERSION_CONFLICT" },
+  }));
+  const occRes = await handlePostCrmDispatchWeights(
+    makeRequest("/api/crm/dispatch-weights", {
+      method: "POST",
+      body: { target_app_user_id: TARGET_AGENT_ID, allocation_weight: 1.0, auto_dispatch_enabled: true, expected_version: 0 },
+    }),
+    "true",
+    occSetup.dependencies,
+  );
+  assert.equal(occRes.status, 409);
+  assert.deepEqual(await occRes.json(), { ok: false, code: "VERSION_CONFLICT" });
+
+  const csrfRes = await handlePostCrmDispatchWeights(
+    makeRequest("/api/crm/dispatch-weights", {
+      method: "POST",
+      headers: { origin: "https://evil.example", host: "bi.local" },
+      body: { target_app_user_id: TARGET_AGENT_ID, allocation_weight: 1.0, auto_dispatch_enabled: true },
+    }),
+    "true",
+    bodSetup.dependencies,
+  );
+  assert.equal(csrfRes.status, 403);
+  assert.deepEqual(await csrfRes.json(), { ok: false, code: "CSRF_ORIGIN_MISMATCH" });
+
+  const bigRes = await handlePostCrmDispatchWeights(
+    makeRequest("/api/crm/dispatch-weights", {
+      method: "POST",
+      rawBody: JSON.stringify({ target_app_user_id: TARGET_AGENT_ID, allocation_weight: 1, auto_dispatch_enabled: true, note: "x".repeat(MAX_CRM_JSON_BYTES + 10) }),
+    }),
+    "true",
+    bodSetup.dependencies,
+  );
+  assert.equal(bigRes.status, 413);
+});
+
+test("Phase 4 assign actions (RELEASE_TO_QUEUE, AUTO_DISPATCH_WEIGHTED, CRM_SELF_RECLAIM_FORBIDDEN) and 18-param policy PATCH work", async () => {
+  const { calls, dependencies } = makeDeps(async (fn) => {
+    if (fn === "crm_assign_or_claim_cycles_v1") {
+      return {
+        data: { action: "AUTO_DISPATCH_WEIGHTED", affected_count: 2, dispatched_count: 2, skipped_count: 0, assignments: [] },
+        error: null,
+      };
+    }
+    if (fn === "crm_update_policy_settings_v1") {
+      return { data: { policy: { policy_key: "DEFAULT", version: 2 } }, error: null };
+    }
+    throw new Error(`unexpected rpc ${fn}`);
+  });
+
+  // RELEASE_TO_QUEUE rejects short/missing reason with 400 and 0 RPC calls
+  const badReason = await handlePostCrmAssign(
+    makeRequest("/api/crm/leads/assign", {
+      method: "POST",
+      body: { action: "RELEASE_TO_QUEUE", care_cycle_ids: [CYCLE_ID], reason: "  no " },
+    }),
+    "true",
+    dependencies,
+  );
+  assert.equal(badReason.status, 400);
+  assert.deepEqual(await badReason.json(), { ok: false, code: "CRM_VALIDATION_ERROR" });
+  assert.equal(calls.length, 0);
+
+  // RELEASE_TO_QUEUE valid
+  const relOk = await handlePostCrmAssign(
+    makeRequest("/api/crm/leads/assign", {
+      method: "POST",
+      body: { action: "RELEASE_TO_QUEUE", care_cycle_ids: [CYCLE_ID], reason: "Ứng viên muốn chuyển sang KCN khác" },
+    }),
+    "true",
+    dependencies,
+  );
+  assert.equal(relOk.status, 200);
+  assert.equal(calls[0].args.p_action, "RELEASE_TO_QUEUE");
+  assert.equal(calls[0].args.p_reason, "Ứng viên muốn chuyển sang KCN khác");
+
+  // AUTO_DISPATCH_WEIGHTED (with claim_count: 50 and omitted claim_count -> null)
+  const autoOk = await handlePostCrmAssign(
+    makeRequest("/api/crm/leads/assign", {
+      method: "POST",
+      body: { action: "AUTO_DISPATCH_WEIGHTED", claim_count: 50 },
+    }),
+    "true",
+    dependencies,
+  );
+  assert.equal(autoOk.status, 200);
+  assert.equal(calls[1].args.p_action, "AUTO_DISPATCH_WEIGHTED");
+  assert.equal(calls[1].args.p_claim_count, 50);
+
+  const autoDefault = await handlePostCrmAssign(
+    makeRequest("/api/crm/leads/assign", {
+      method: "POST",
+      body: { action: "AUTO_DISPATCH_WEIGHTED" },
+    }),
+    "true",
+    dependencies,
+  );
+  assert.equal(autoDefault.status, 200);
+  assert.equal(calls[2].args.p_claim_count, null);
+
+  // CRM_SELF_RECLAIM_FORBIDDEN -> HTTP 403
+  const selfReclaimDeps = makeDeps(async () => ({
+    data: null,
+    error: { code: "PT403", message: "CRM_SELF_RECLAIM_FORBIDDEN" },
+  }));
+  const selfReclaimRes = await handlePostCrmAssign(
+    makeRequest("/api/crm/leads/assign", {
+      method: "POST",
+      body: { action: "CLAIM", care_cycle_ids: [CYCLE_ID] },
+    }),
+    "true",
+    selfReclaimDeps.dependencies,
+  );
+  assert.equal(selfReclaimRes.status, 403);
+  assert.deepEqual(await selfReclaimRes.json(), { ok: false, code: "CRM_SELF_RECLAIM_FORBIDDEN" });
+
+  // PATCH /api/crm/policy sends all 18 named params including 5 new Phase 4 fields
+  const patchRes = await handlePatchCrmPolicy(
+    makeRequest("/api/crm/policy", {
+      method: "PATCH",
+      body: {
+        expected_version: 1,
+        lead_protection_window_days: 30,
+        appointment_protection_grace_days: 7,
+        handoff_auto_match_days: 7,
+        unworked_reclaim_hours: 24,
+        default_offboarding_cooldown_days: 14,
+        recare_cooldown_after_closed_cycle_days: 30,
+        excluded_leave_reason_keywords: ["sa thải", "kỷ luật"],
+        allow_agent_self_claim_queue: true,
+        auto_assign_offboarding_to_recruiter: true,
+        recruiter_offboarding_priority_days: 10,
+        auto_assign_web_lead_to_pm: false,
+        web_lead_pm_priority_days: 5,
+        auto_weighted_dispatch_enabled: true,
+        reason: "Bật chia lead theo trọng số",
+      },
+    }),
+    "true",
+    dependencies,
+  );
+  assert.equal(patchRes.status, 200);
+  const policyCall = calls.find((c) => c.fn === "crm_update_policy_settings_v1");
+  assert.ok(policyCall);
+  assert.equal(Object.keys(policyCall.args).length, 18);
+  assert.equal(policyCall.args.p_auto_assign_offboarding_to_recruiter, true);
+  assert.equal(policyCall.args.p_recruiter_offboarding_priority_days, 10);
+  assert.equal(policyCall.args.p_auto_assign_web_lead_to_pm, false);
+  assert.equal(policyCall.args.p_web_lead_pm_priority_days, 5);
+  assert.equal(policyCall.args.p_auto_weighted_dispatch_enabled, true);
 });

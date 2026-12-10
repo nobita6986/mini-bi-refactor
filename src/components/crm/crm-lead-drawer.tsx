@@ -68,8 +68,12 @@ import {
 import { CrmTagBadge, CrmTagPickerPopover } from "./crm-tag-badge";
 import {
   CrmInboxMessageBubble,
+  CrmReclaimContextBanner,
+  CrmReleaseToQueueControl,
   crmInboxErrorMessage,
+  formatPriorityCountdownBadge,
   resolveInboxWindowStatus,
+  type CrmCyclePriorityReclaimFields,
   type CrmInboxThreadPayload,
 } from "./crm-inbox-workspace";
 import styles from "./crm-shared.module.css";
@@ -406,6 +410,8 @@ export function CrmLeadDrawer({
   catalogs,
   access,
   initialFocusSection,
+  initialDetail,
+  initialReleaseOpen = false,
   onClose,
   onSelectCycleId,
   onMutated,
@@ -415,14 +421,19 @@ export function CrmLeadDrawer({
   catalogs: CrmCatalogs | null;
   access: CrmAccess | null;
   initialFocusSection?: "convert" | null;
+  initialDetail?: CrmCareCycleDetail | null;
+  initialReleaseOpen?: boolean;
   onClose: () => void;
   onSelectCycleId?: (nextId: string) => void;
   onMutated: () => void;
 }) {
   const notify = useNotify();
-  const [detail, setDetail] = useState<CrmCareCycleDetail | null>(null);
+  const [detail, setDetail] = useState<CrmCareCycleDetail | null>(
+    initialDetail ?? null,
+  );
   const [loading, setLoading] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const skipInitialDetailFetchRef = useRef(initialDetail !== undefined);
 
   // Interaction log form state
   const [channel, setChannel] = useState<CrmAttemptChannel>("CALL");
@@ -507,6 +518,10 @@ export function CrmLeadDrawer({
 
   useEffect(() => {
     if (!careCycleId) return;
+    if (skipInitialDetailFetchRef.current) {
+      skipInitialDetailFetchRef.current = false;
+      return;
+    }
     let active = true;
     void (async () => {
       await Promise.resolve();
@@ -916,6 +931,18 @@ export function CrmLeadDrawer({
     detail && detail.cycle.queue_state !== "CLOSED" &&
     (!detail.cycle.phone_masked || access?.can_manage_crm),
   );
+  const canReleaseToQueue = Boolean(
+    detail &&
+      detail.cycle.queue_state === "ASSIGNED" &&
+      (access?.can_manage_crm || !detail.cycle.phone_masked),
+  );
+  const cyclePhase4 = detail?.cycle as
+    | (CrmCareCycleDetail["cycle"] & CrmCyclePriorityReclaimFields)
+    | undefined;
+  const priorityBadge = useMemo(
+    () => formatPriorityCountdownBadge(cyclePhase4),
+    [cyclePhase4],
+  );
 
   return (
     <Dialog.Root
@@ -957,6 +984,15 @@ export function CrmLeadDrawer({
                     </StatusBadge>
                     {detail.cycle.queue_state === "QUEUED" ? (
                       <StatusBadge tone="warning">Kho chờ QUEUED</StatusBadge>
+                    ) : null}
+                    {priorityBadge ? (
+                      <StatusBadge
+                        tone={priorityBadge.tone}
+                        dot
+                        dataTestId="crm-priority-badge"
+                      >
+                        {priorityBadge.label}
+                      </StatusBadge>
                     ) : null}
                     {detail.cycle.reapplied_after_dnc ? (
                       <StatusBadge tone="danger">Ứng tuyển lại sau DNC</StatusBadge>
@@ -1075,6 +1111,8 @@ export function CrmLeadDrawer({
                     </span>
                   </div>
                 ) : null}
+
+                <CrmReclaimContextBanner cycle={cyclePhase4} />
 
                 <div className={styles.drawerSplit}>
                   {/* LEFT PANE: Profile, Tags, Convert Block */}
@@ -1195,6 +1233,24 @@ export function CrmLeadDrawer({
                           ) : null}
                         </div>
                       </div>
+
+                      {canReleaseToQueue ? (
+                        <div className="border-t border-border pt-3">
+                          <CrmReleaseToQueueControl
+                            key={detail.cycle.care_cycle_id}
+                            careCycleId={detail.cycle.care_cycle_id}
+                            initialOpen={initialReleaseOpen}
+                            onReleased={async () => {
+                              onMutated();
+                              if (access?.can_manage_crm) {
+                                await loadDetail(detail.cycle.care_cycle_id);
+                              } else {
+                                onClose();
+                              }
+                            }}
+                          />
+                        </div>
+                      ) : null}
                     </section>
 
                     {/* 2-Option Convert Block */}

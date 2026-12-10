@@ -812,6 +812,18 @@ export const CRM_V1_PHASE3_OMNICHANNEL_RPC_SIGNATURES = Object.freeze([
   "public.crm_attach_phone_to_social_contact_v1(uuid, uuid, uuid, text, boolean, text)",
   "public.crm_list_quick_replies_v1(uuid, uuid, text)",
 ]);
+export const CRM_V1_PHASE4_DISPATCH_MIGRATION_NAME =
+  "20261210160000_crm_v1_phase4_priority_reclaim_and_weighted_dispatch.sql";
+export const CRM_V1_PHASE4_DISPATCH_RETIRED_RPC_SIGNATURES = Object.freeze([
+  "public.crm_update_policy_settings_v1(uuid, uuid, integer, integer, integer, integer, integer, integer, integer, text[], boolean, text, text)",
+]);
+export const CRM_V1_PHASE4_DISPATCH_ADDED_RPC_SIGNATURES = Object.freeze([
+  "public.crm_update_policy_settings_v1(uuid, uuid, integer, integer, integer, integer, integer, integer, integer, text[], boolean, text, text, boolean, integer, boolean, integer, boolean)",
+  "public.crm_list_dispatch_weights_v1(uuid, uuid)",
+  "public.crm_upsert_dispatch_weight_v1(uuid, uuid, uuid, numeric, boolean, integer, text, integer, text)",
+  "public.crm_reclaim_expired_priority_cycles_internal_v1(integer)",
+  "public.crm_peek_idempotency_v1(uuid, uuid, text, text)",
+]);
 export const HR_BULLETINS_RPC_SIGNATURES = Object.freeze([
   "public.hr_bulletin_list_mobile_feed(uuid, uuid, text, integer, boolean, timestamp with time zone, uuid, integer)",
   "public.hr_bulletin_get_detail(uuid, uuid, uuid, boolean)",
@@ -1215,6 +1227,7 @@ export function buildS0T1CAppliedFlags(appliedMapOrSet) {
     crmV1FoundationApplied: has(CRM_V1_FOUNDATION_MIGRATION_NAME),
     crmV1Phase2Applied: has(CRM_V1_PHASE2_MIGRATION_NAME),
     crmV1Phase3OmnichannelApplied: has(CRM_V1_PHASE3_OMNICHANNEL_MIGRATION_NAME),
+    crmV1Phase4DispatchApplied: has(CRM_V1_PHASE4_DISPATCH_MIGRATION_NAME),
   };
 }
 
@@ -1317,6 +1330,7 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
     crmV1FoundationApplied = false,
     crmV1Phase2Applied = false,
     crmV1Phase3OmnichannelApplied = false,
+    crmV1Phase4DispatchApplied = false,
   } = flags ?? {};
 
   const rawBaseAllowlist = extractS0T1CAllowlistSignatures(migrationSql);
@@ -1524,6 +1538,7 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
     ...(crmV1FoundationApplied ? CRM_V1_FOUNDATION_RPC_SIGNATURES : []),
     ...(crmV1Phase2Applied ? CRM_V1_PHASE2_RPC_SIGNATURES : []),
     ...(crmV1Phase3OmnichannelApplied ? CRM_V1_PHASE3_OMNICHANNEL_RPC_SIGNATURES : []),
+    ...(crmV1Phase4DispatchApplied ? CRM_V1_PHASE4_DISPATCH_ADDED_RPC_SIGNATURES : []),
   ]
     .filter((sig) => !pr28CleanupApplied || !PR28_CLEANUP_RETIRED_RPC_SIGNATURES.includes(sig))
     .filter(
@@ -1555,6 +1570,11 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
       (sig) =>
         !eliminateDuplicateCccdApplied ||
         !ELIMINATE_DUPLICATE_CCCD_RETIRED_RPC_SIGNATURES.includes(sig),
+    )
+    .filter(
+      (sig) =>
+        !crmV1Phase4DispatchApplied ||
+        !CRM_V1_PHASE4_DISPATCH_RETIRED_RPC_SIGNATURES.includes(sig),
     );
 }
 

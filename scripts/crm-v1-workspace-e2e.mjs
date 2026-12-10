@@ -4,7 +4,7 @@
  * Flows verified:
  *   1. Public `/viec-lam` Quick-Apply -> CRM `QUEUED` & `<ApplicationNotificationsControl />` removed
  *      while `<TransferNotificationsControl />` and Bulletins bell remain in internal BI AppShell.
- *   2. `CRM_AGENT`: `Chăm sóc NLĐ` nav, `/crm` Today, `/crm/leads` masked `09****...` in DOM + JSON,
+ *   2. `CRM_AGENT`: `CRM` nav, `/crm` Today, `/crm/leads` masked `09****...` in DOM + JSON,
  *      "Nhận chăm sóc" unmask + `tel:`/`zalo.me`, `+ Tag`, `Bảng ⇄ Kanban`, 360° Drawer
  *      `"Lưu & Qua người tiếp theo"`, `Nhập Lead mới` Live Phone Check (`NLD-...`, 0 CCCD),
  *      Tier 1 CCCD convert + Tier 2 `JOINING` auto-confirm with immutable QLDA `recruiter_id`.
@@ -1308,9 +1308,9 @@ try {
   // FLOW 2: CRM_AGENT Workflow (Masking, Claim, Tag, Kanban, Drawer, Live Check, Tier 1 & Tier 2)
   // =========================================================================
   record(
-    "Flow 2a. CRM_AGENT sees Chăm sóc NLĐ nav group & /crm Today workspace",
-    bellCheck.headerText.includes("Chăm sóc NLĐ"),
-    { navHasCrmGroup: bellCheck.headerText.includes("Chăm sóc NLĐ") },
+    "Flow 2a. CRM_AGENT sees CRM nav group & /crm Today workspace",
+    bellCheck.headerText.includes("CRM"),
+    { navHasCrmGroup: bellCheck.headerText.includes("CRM") },
   );
 
   tabAgent.capturedJsonResponses.length = 0;

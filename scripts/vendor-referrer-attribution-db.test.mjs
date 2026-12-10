@@ -72,6 +72,8 @@ import {
   CRM_V1_FOUNDATION_RPC_SIGNATURES,
   CRM_V1_PHASE2_RPC_SIGNATURES,
   CRM_V1_PHASE3_OMNICHANNEL_RPC_SIGNATURES,
+  CRM_V1_PHASE4_DISPATCH_ADDED_RPC_SIGNATURES,
+  CRM_V1_PHASE4_DISPATCH_RETIRED_RPC_SIGNATURES,
   verifyS0T1CSecurityPostconditions,
 } from "./lib/migration-validation.mjs";
 import { runVendorEntryBackfillDryRun } from "./reconcile-vendor-entry-backfill.mjs";
@@ -1720,6 +1722,10 @@ describe("Vendor Referrer Attribution — PG18 Acceptance Suite", () => {
         : 0) +
       (postAppliedFlags.crmV1Phase3OmnichannelApplied
         ? CRM_V1_PHASE3_OMNICHANNEL_RPC_SIGNATURES.length
+        : 0) +
+      (postAppliedFlags.crmV1Phase4DispatchApplied
+        ? CRM_V1_PHASE4_DISPATCH_ADDED_RPC_SIGNATURES.length -
+          CRM_V1_PHASE4_DISPATCH_RETIRED_RPC_SIGNATURES.length
         : 0);
     assert.equal(postcond.details.expectedServiceCount, expectedPostServiceCount);
     assert.equal(postcond.details.actualServiceCount, expectedPostServiceCount);

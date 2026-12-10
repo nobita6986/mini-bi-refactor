@@ -29,6 +29,7 @@ import {
   parseUpdatePolicyBody,
   parseUpsertAppointmentBody,
   parseUpsertCampaignBody,
+  parseUpsertDispatchWeightBody,
   parseUpsertFilterPresetBody,
   parseUpsertTagBody,
   resolveIdempotencyKey,
@@ -303,6 +304,7 @@ test("crmHttpStatusForError and crmAccessSchema enforce status codes and strict 
   assert.equal(crmHttpStatusForError("NOT_FOUND"), 404);
   assert.equal(crmHttpStatusForError("UNAUTHENTICATED"), 401);
   assert.equal(crmHttpStatusForError("CRM_FORBIDDEN"), 403);
+  assert.equal(crmHttpStatusForError("CRM_SELF_RECLAIM_FORBIDDEN"), 403);
   assert.equal(crmHttpStatusForError("VERSION_CONFLICT"), 409);
   assert.equal(crmHttpStatusForError("CRM_VALIDATION_ERROR"), 400);
   assert.equal(crmHttpStatusForError("PAYLOAD_TOO_LARGE"), 413);
@@ -343,6 +345,11 @@ test("runtime Zod contract schemas match exact SQL shapes of detail, today works
       assigned_display_name: "MKT Agent",
       assigned_person_id: null,
       assigned_at: "2026-12-09T10:00:00.000000Z",
+      assignment_origin: "PRIORITY_WEB_PROJECT_PM",
+      priority_reclaim_due_at: "2026-12-12T10:00:00.000000Z",
+      previous_assigned_app_user_id: null,
+      last_reclaim_reason: null,
+      reclaimed_to_pool_count: 0,
       first_attempt_at: null,
       last_attempt_at: null,
       last_meaningful_touch_at: null,
@@ -417,6 +424,11 @@ test("runtime Zod contract schemas match exact SQL shapes of detail, today works
         full_name: "Nguyễn Văn An",
         primary_phone: "0912345678",
         stage: "CONTACTING",
+        assignment_origin: "PRIORITY_OFFBOARDING_RECRUITER",
+        priority_reclaim_due_at: "2026-12-16T10:00:00.000000Z",
+        previous_assigned_app_user_id: USER_ID,
+        last_reclaim_reason: "Khách đổi khu vực",
+        reclaimed_to_pool_count: 1,
         last_outcome_code: "CONNECTED_CALLBACK",
         next_action_due_at: "2026-12-09T15:00:00.000000Z",
         has_new_inbound_touch: false,
@@ -552,4 +564,157 @@ test("CrmAnalyticsSummary accepts additive 0-PII omnichannel summary fields", ()
   };
   assert.equal(summary.omnichannel?.total_conversations, 14);
   assert.equal(summary.omnichannel?.avg_first_response_seconds, 185);
+});
+
+test("Phase 4 parsers validate 5 new policy fields, RELEASE_TO_QUEUE, AUTO_DISPATCH_WEIGHTED, and dispatch weights", () => {
+  // Policy 5 new fields
+  const polOk = parseUpdatePolicyBody(
+    {
+      expected_version: 2,
+      lead_protection_window_days: 30,
+      appointment_protection_grace_days: 7,
+      handoff_auto_match_days: 7,
+      unworked_reclaim_hours: 24,
+      default_offboarding_cooldown_days: 14,
+      recare_cooldown_after_closed_cycle_days: 30,
+      excluded_leave_reason_keywords: ["sa thải"],
+      allow_agent_self_claim_queue: true,
+      auto_assign_offboarding_to_recruiter: false,
+      recruiter_offboarding_priority_days: 14,
+      auto_assign_web_lead_to_pm: true,
+      web_lead_pm_priority_days: 5,
+      auto_weighted_dispatch_enabled: true,
+    },
+    "idem-pol-p4",
+  );
+  assert.equal(polOk.ok, true);
+  if (polOk.ok) {
+    assert.equal(polOk.data.auto_assign_offboarding_to_recruiter, false);
+    assert.equal(polOk.data.recruiter_offboarding_priority_days, 14);
+    assert.equal(polOk.data.auto_assign_web_lead_to_pm, true);
+    assert.equal(polOk.data.web_lead_pm_priority_days, 5);
+    assert.equal(polOk.data.auto_weighted_dispatch_enabled, true);
+  }
+  assert.equal(
+    parseUpdatePolicyBody(
+      {
+        expected_version: 2,
+        lead_protection_window_days: 30,
+        appointment_protection_grace_days: 7,
+        handoff_auto_match_days: 7,
+        unworked_reclaim_hours: 24,
+        default_offboarding_cooldown_days: 14,
+        recare_cooldown_after_closed_cycle_days: 30,
+        excluded_leave_reason_keywords: [],
+        allow_agent_self_claim_queue: true,
+        recruiter_offboarding_priority_days: 91,
+      },
+      "idem-pol-bad-x1",
+    ).ok,
+    false,
+  );
+  assert.equal(
+    parseUpdatePolicyBody(
+      {
+        expected_version: 2,
+        lead_protection_window_days: 30,
+        appointment_protection_grace_days: 7,
+        handoff_auto_match_days: 7,
+        unworked_reclaim_hours: 24,
+        default_offboarding_cooldown_days: 14,
+        recare_cooldown_after_closed_cycle_days: 30,
+        excluded_leave_reason_keywords: [],
+        allow_agent_self_claim_queue: true,
+        web_lead_pm_priority_days: 0,
+      },
+      "idem-pol-bad-x2",
+    ).ok,
+    false,
+  );
+
+  // RELEASE_TO_QUEUE
+  const relOk = parseAssignOrClaimCyclesBody(
+    { action: "RELEASE_TO_QUEUE", care_cycle_ids: [CYCLE_ID], reason: "  Khách cần tuyển tỉnh khác  " },
+    "idem-rel-1",
+  );
+  assert.equal(relOk.ok, true);
+  if (relOk.ok) {
+    assert.equal(relOk.data.reason, "Khách cần tuyển tỉnh khác");
+  }
+  assert.equal(
+    parseAssignOrClaimCyclesBody({ action: "RELEASE_TO_QUEUE", care_cycle_ids: [CYCLE_ID], reason: "  ab " }, "idem-rel-2").ok,
+    false,
+  );
+  assert.equal(
+    parseAssignOrClaimCyclesBody({ action: "RELEASE_TO_QUEUE", care_cycle_ids: [], reason: "Đủ dài" }, "idem-rel-3").ok,
+    false,
+  );
+
+  // AUTO_DISPATCH_WEIGHTED
+  const autoDefault = parseAssignOrClaimCyclesBody({ action: "AUTO_DISPATCH_WEIGHTED" }, "idem-auto-1");
+  assert.equal(autoDefault.ok, true);
+  if (autoDefault.ok) {
+    assert.equal(autoDefault.data.claim_count, null);
+  }
+  const autoExplicit = parseAssignOrClaimCyclesBody(
+    { action: "AUTO_DISPATCH_WEIGHTED", care_cycle_ids: [CYCLE_ID], claim_count: 200 },
+    "idem-auto-2",
+  );
+  assert.equal(autoExplicit.ok, true);
+  assert.equal(
+    parseAssignOrClaimCyclesBody({ action: "AUTO_DISPATCH_WEIGHTED", claim_count: 201 }, "idem-auto-3").ok,
+    false,
+  );
+  assert.equal(
+    parseAssignOrClaimCyclesBody({ action: "CLAIM", claim_count: 21 }, "idem-claim-21").ok,
+    false,
+  );
+
+  // Dispatch weights parser
+  const weightOk = parseUpsertDispatchWeightBody(
+    {
+      target_app_user_id: USER_ID,
+      allocation_weight: 1.15,
+      auto_dispatch_enabled: true,
+      max_open_assigned: 120,
+      note: "  Top performer Q4  ",
+      expected_version: 0,
+    },
+    "idem-w-1",
+  );
+  assert.equal(weightOk.ok, true);
+  if (weightOk.ok) {
+    assert.equal(weightOk.data.allocation_weight, 1.15);
+    assert.equal(weightOk.data.max_open_assigned, 120);
+    assert.equal(weightOk.data.note, "Top performer Q4");
+    assert.equal(weightOk.data.expected_version, 0);
+  }
+  assert.equal(
+    parseUpsertDispatchWeightBody(
+      { target_app_user_id: USER_ID, allocation_weight: 1.234, auto_dispatch_enabled: true },
+      "idem-w-bad-dec",
+    ).ok,
+    false,
+  );
+  assert.equal(
+    parseUpsertDispatchWeightBody(
+      { target_app_user_id: USER_ID, allocation_weight: 10.01, auto_dispatch_enabled: true },
+      "idem-w-bad-max",
+    ).ok,
+    false,
+  );
+  assert.equal(
+    parseUpsertDispatchWeightBody(
+      { target_app_user_id: USER_ID, allocation_weight: 1, auto_dispatch_enabled: true, max_open_assigned: 5001 },
+      "idem-w-bad-cap",
+    ).ok,
+    false,
+  );
+  assert.equal(
+    parseUpsertDispatchWeightBody(
+      { target_app_user_id: USER_ID, allocation_weight: 1, auto_dispatch_enabled: true, expected_version: -1 },
+      "idem-w-bad-ver",
+    ).ok,
+    false,
+  );
 });

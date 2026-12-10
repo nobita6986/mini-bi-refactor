@@ -71,7 +71,6 @@ const EXPECTED_CURRENT_IDS = [
   "worker-history",
   "worker-operations",
   "worker-profile",
-  "workforce-offboarding",
 ];
 
 test("CURRENT_NAV_ENTRIES chứa đầy đủ các entry hiện hành trong một registry", () => {
@@ -108,7 +107,6 @@ test("Global IA nav groups enforce 6-item internal hierarchy and preserve extern
           "project-operations",
           "recruitment-posts",
           "cccd-review",
-          "workforce-offboarding",
           "worker-edit-history",
           "catalog-personnel",
           "catalog-teams",
@@ -122,7 +120,7 @@ test("Global IA nav groups enforce 6-item internal hierarchy and preserve extern
       },
       {
         id: "crm",
-        label: "Chăm sóc NLĐ",
+        label: "CRM",
         children: ["crm-today", "crm-leads", "crm-inbox", "crm-re-engagement", "crm-management"],
       },
       {
@@ -504,8 +502,8 @@ test("findEntryByPath & findActiveNavEntry hỗ trợ query params, matchPaths v
   assert.equal(findEntryByPath("/dashboard?tab=cccd-review")?.id, "cccd-review");
   assert.equal(findEntryByPath("/dashboard", new URLSearchParams("tab=cccd-review"))?.id, "cccd-review");
   assert.equal(findEntryByPath("/dashboard?tab=duplicate-cccd")?.id, "dashboard");
-  assert.equal(findEntryByPath("/dashboard?tab=offboarding")?.id, "workforce-offboarding");
-  assert.equal(findEntryByPath("/workforce/offboarding")?.id, "workforce-offboarding");
+  assert.equal(findEntryByPath("/dashboard?tab=offboarding")?.id, "dashboard");
+  assert.equal(findEntryByPath("/workforce/offboarding"), undefined);
   assert.equal(findEntryByPath("/direct-entry")?.id, "direct-entry");
   assert.equal(findEntryByPath("/direct-entry/workers")?.id, "worker-operations");
   assert.equal(findEntryByPath("/direct-entry/change-requests")?.id, "change-requests");

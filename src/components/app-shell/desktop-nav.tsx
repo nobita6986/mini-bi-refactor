@@ -57,7 +57,6 @@ import {
   UserPlus,
   UserSearch,
   Users,
-  UserX,
 } from "lucide-react";
 import { DropdownMenu } from "radix-ui";
 
@@ -82,7 +81,6 @@ const NAV_ICONS: Record<string, typeof LayoutDashboard> = {
   "project-operations": Building2,
   "recruitment-posts": ListChecks,
   "cccd-review": ScanSearch,
-  "workforce-offboarding": UserX,
   "worker-edit-history": History,
   "catalog-personnel": UserCheck,
   "catalog-teams": Users,

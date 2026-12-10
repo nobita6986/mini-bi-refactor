@@ -5,6 +5,7 @@ import {
   crmUuidSchema,
   normalizeCrmPhone,
   resolveIdempotencyKey,
+  type CrmAssignmentOrigin,
   type CrmContactPhone,
   type CrmErrorCode,
   type CrmPagination,
@@ -101,6 +102,7 @@ export function crmInboxHttpStatusForError(code: CrmInboxErrorCode): number {
     case "WEBHOOK_SIGNATURE_INVALID":
       return 401;
     case "CRM_CONVERSATION_MESSAGE_IMMUTABLE":
+    case "CRM_SELF_RECLAIM_FORBIDDEN":
     case "WEBHOOK_VERIFY_FAILED":
       return 403;
     case "CHANNEL_ACCOUNT_NOT_FOUND":
@@ -258,6 +260,11 @@ export type CrmConversationListItem = {
   stage: CrmStage | null;
   assigned_app_user_id: string | null;
   assigned_display_name: string | null;
+  assignment_origin: CrmAssignmentOrigin | null;
+  priority_reclaim_due_at: string | null;
+  previous_assigned_app_user_id: string | null;
+  last_reclaim_reason: string | null;
+  reclaimed_to_pool_count: number | null;
   target_project_id: string | null;
   target_project_name: string | null;
   inbound_turn_count: number;
@@ -352,6 +359,11 @@ export type CrmThreadCycle = {
   stage: CrmStage;
   assigned_app_user_id: string | null;
   assigned_display_name: string | null;
+  assignment_origin: CrmAssignmentOrigin | null;
+  priority_reclaim_due_at: string | null;
+  previous_assigned_app_user_id: string | null;
+  last_reclaim_reason: string | null;
+  reclaimed_to_pool_count: number;
   target_project_id: string | null;
   target_project_name: string | null;
   next_action_due_at: string | null;
@@ -439,6 +451,19 @@ export type CrmQuickReplyProjectGroup = {
 export type CrmQuickReplyListResponse = {
   items: CrmQuickReplyProjectGroup[];
 };
+
+export type CrmPeekIdempotencyOperationName =
+  | "RECORD_OUTBOUND_MESSAGE"
+  | "crm_record_outbound_message_v1";
+
+export type CrmPeekIdempotencyResult =
+  | { found: false }
+  | {
+      found: true;
+      request_hash: string;
+      response_payload: Record<string, unknown>;
+      message_body_text?: string | null;
+    };
 
 // =============================================================================
 // Strict Boundary Parsers (Query & Body)

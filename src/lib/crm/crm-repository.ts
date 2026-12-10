@@ -13,17 +13,20 @@ import {
   type CrmCareCycleDetail,
   type CrmCareCycleItem,
   type CrmCatalogs,
+  type CrmDispatchWeightsResponse,
   type CrmErrorCode,
   type CrmOffboardingCandidate,
   type CrmPagination,
   type CrmPhoneCheckResult,
   type CrmPolicyAndPresets,
   type CrmPolicySettings,
+  type CrmPriorityReclaimCronResult,
   type CrmReconcileItem,
   type CrmReconcileStatus,
   type CrmTag,
   type CrmTier1CccdConvertResult,
   type CrmTodayWorkspace,
+  type CrmUpsertDispatchWeightResult,
   type EnqueueOffboardingInput,
   type ListCareCyclesQuery,
   type ListOffboardingQuery,
@@ -33,6 +36,7 @@ import {
   type UpdatePolicyInput,
   type UpsertAppointmentInput,
   type UpsertCampaignInput,
+  type UpsertDispatchWeightInput,
   type UpsertFilterPresetInput,
   type UpsertTagInput,
 } from "./crm-contract.ts";
@@ -77,6 +81,7 @@ const KNOWN_SQL_ERROR_TOKENS: ReadonlyArray<readonly [string, CrmErrorCode]> = [
   ["TAG_NOT_FOUND", "TAG_NOT_FOUND"],
   ["WORKER_NOT_FOUND", "WORKER_NOT_FOUND"],
   ["ENTRY_NOT_FOUND", "ENTRY_NOT_FOUND"],
+  ["CRM_SELF_RECLAIM_FORBIDDEN", "CRM_SELF_RECLAIM_FORBIDDEN"],
   ["CRM_SELF_CLAIM_DISABLED", "CRM_SELF_CLAIM_DISABLED"],
   ["CRM_FORBIDDEN", "CRM_FORBIDDEN"],
   ["CRM_TARGET_USER_INVALID", "CRM_TARGET_USER_INVALID"],
@@ -231,6 +236,15 @@ export type CrmRepository = {
   getAnalyticsSummary(
     input: CrmActorRef & AnalyticsSummaryQuery,
   ): Promise<CrmRepoResult<CrmAnalyticsSummary>>;
+  listDispatchWeights(
+    input: CrmActorRef,
+  ): Promise<CrmRepoResult<CrmDispatchWeightsResponse>>;
+  upsertDispatchWeight(
+    input: CrmActorRef & UpsertDispatchWeightInput,
+  ): Promise<CrmRepoResult<CrmUpsertDispatchWeightResult>>;
+  reclaimExpiredPriorityCyclesInternal(
+    input: { limit: number },
+  ): Promise<CrmRepoResult<CrmPriorityReclaimCronResult>>;
 };
 
 export function createCrmRepository(
@@ -474,6 +488,11 @@ export function createCrmRepository(
         p_allow_agent_self_claim_queue: input.allow_agent_self_claim_queue,
         p_reason: input.reason,
         p_idempotency_key: input.idempotency_key,
+        p_auto_assign_offboarding_to_recruiter: input.auto_assign_offboarding_to_recruiter,
+        p_recruiter_offboarding_priority_days: input.recruiter_offboarding_priority_days,
+        p_auto_assign_web_lead_to_pm: input.auto_assign_web_lead_to_pm,
+        p_web_lead_pm_priority_days: input.web_lead_pm_priority_days,
+        p_auto_weighted_dispatch_enabled: input.auto_weighted_dispatch_enabled,
       });
     },
 
@@ -559,6 +578,33 @@ export function createCrmRepository(
         p_source_channel: input.source_channel,
         p_campaign_id: input.campaign_id,
         p_project_id: input.project_id,
+      });
+    },
+
+    listDispatchWeights(input) {
+      return callCrmRpc(rpc, "crm_list_dispatch_weights_v1", {
+        p_auth_subject: input.auth_subject,
+        p_app_user_id: input.app_user_id,
+      });
+    },
+
+    upsertDispatchWeight(input) {
+      return callCrmRpc(rpc, "crm_upsert_dispatch_weight_v1", {
+        p_auth_subject: input.auth_subject,
+        p_app_user_id: input.app_user_id,
+        p_target_app_user_id: input.target_app_user_id,
+        p_allocation_weight: input.allocation_weight,
+        p_auto_dispatch_enabled: input.auto_dispatch_enabled,
+        p_max_open_assigned: input.max_open_assigned,
+        p_note: input.note,
+        p_expected_version: input.expected_version,
+        p_idempotency_key: input.idempotency_key,
+      });
+    },
+
+    reclaimExpiredPriorityCyclesInternal(input) {
+      return callCrmRpc(rpc, "crm_reclaim_expired_priority_cycles_internal_v1", {
+        p_limit: input.limit,
       });
     },
   };

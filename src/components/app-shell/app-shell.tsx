@@ -181,7 +181,6 @@ export async function AppShell({
         vendorFinanceEnabled) &&
       (entry.id !== "salary-advances" || vendorFinanceEnabled) &&
       (entry.id !== "recruitment-posts" || recruitmentPostsEnabled) &&
-      (entry.id !== "workforce-offboarding" || vendorFinanceEnabled) &&
       (entry.id !== "bulletins" || bulletinsEnabled) &&
       (entry.id !== "worker-attendance-report" || workerAttendanceReportEnabled) &&
       ((entry.id !== "partner-public-jobs" &&

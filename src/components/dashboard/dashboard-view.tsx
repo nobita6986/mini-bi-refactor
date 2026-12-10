@@ -54,7 +54,6 @@ export function DashboardView({
   optionsResult,
   audience,
   canViewCccdReview,
-  canViewOffboarding,
 }: {
   report: ReportingFetchResult;
   optionsResult: ReportingOptionsResult;
@@ -62,8 +61,6 @@ export function DashboardView({
   audience: ReportingAudience | null;
   /** PRE-WAVE-2: server-derived visibility for the "Review thông tin NLĐ" tab. */
   canViewCccdReview: boolean;
-  /** Server-derived visibility for the offboarding report tab. */
-  canViewOffboarding: boolean;
 }) {
   // P3-W06C: the audience is DB-authoritative (W05A scoped payload); it is never
   // inferred from a UI role. A failed read, or a successful read without a usable
@@ -114,7 +111,6 @@ export function DashboardView({
         generatedAt={report.generatedAt}
         optionsResult={optionsResult}
         canViewCccdReview={canViewCccdReview}
-        canViewOffboarding={canViewOffboarding}
       />
     );
   }
@@ -136,7 +132,6 @@ export function DashboardView({
         generatedAt={report.generatedAt}
         optionsResult={optionsResult}
         canViewCccdReview={canViewCccdReview}
-        canViewOffboarding={canViewOffboarding}
       />
     );
   }
@@ -152,7 +147,6 @@ export function DashboardView({
       generatedAt={generatedAt}
       optionsResult={optionsResult}
       canViewCccdReview={canViewCccdReview}
-      canViewOffboarding={canViewOffboarding}
       general={
         <main
           data-bi-page-frame="true"

@@ -197,7 +197,6 @@ function simulateAppShellMenu({
       directEntryApiEnabled) &&
     (entry.id !== "salary-advances" || directEntryApiEnabled) &&
     (entry.id !== "recruitment-posts" || directEntryApiEnabled) &&
-    (entry.id !== "workforce-offboarding" || directEntryApiEnabled) &&
     (entry.id !== "bulletins" || directEntryApiEnabled) &&
     (!entry.id.startsWith("crm-") || directEntryApiEnabled);
 
@@ -240,7 +239,7 @@ test("F1: 6 top-level items order Tổng quan → Tuyển dụng → Công & Ph�
       [
         "Tổng quan",
         "group:Tuyển dụng",
-        "group:Chăm sóc NLĐ",
+        "group:CRM",
         "group:Công & Phép",
         "group:Công việc",
         "group:Tài chính",
@@ -578,9 +577,14 @@ test("A1/A2: findActiveNavEntry prevents shorter-prefix false highlights & hidde
     "dashboard",
   );
   assert.equal(
-    findActiveNavEntry("/dashboard", recruiterItems, new URLSearchParams("tab=offboarding")),
+    findActiveNavEntry("/dashboard", recruiterItems, new URLSearchParams("tab=offboarding"))?.id,
+    "dashboard",
+    "Legacy /dashboard?tab=offboarding no longer owns a dedicated nav entry",
+  );
+  assert.equal(
+    findActiveNavEntry("/workforce/offboarding", recruiterItems),
     undefined,
-    "Hidden workforce-offboarding must NOT fall back to Tổng quan",
+    "Removed /workforce/offboarding must NOT highlight any nav entry",
   );
 
   // Catalog-only admin has catalog-personnel, NOT attendance-report or admin-users

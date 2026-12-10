@@ -16,6 +16,7 @@ export const SAFE_AUTH_DESTINATIONS = [
   "/crm/inbox",
   "/crm/re-engagement",
   "/crm/management",
+  "/workforce/offboarding",
   "/bulletins",
   "/salary-advances",
   "/attendance/workers",
@@ -79,7 +80,7 @@ const ALLOWED_ROUTE_TABS: Readonly<Record<string, ReadonlySet<string>>> = {
     "worker-attendance",
   ]),
   "/admin/attendance/config": new Set(["branches", "config"]),
-  "/crm/management": new Set(["queue", "reconcile", "settings", "analytics"]),
+  "/crm/management": new Set(["queue", "reconcile", "settings", "analytics", "weights"]),
 };
 
 const ADMIN_DEPARTMENT_DETAIL_PATH_RE =

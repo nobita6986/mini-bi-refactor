@@ -64,8 +64,9 @@ test("W06D: tab URL/history and source normalization use the locked contract", (
 });
 
 test("W06D: missing tab defaults general; repeated or malformed tab normalizes general", () => {
-  assert.match(page, /type DashboardTab = "general" \| "deep" \| "team" \| "cccd-review" \| "offboarding"/);
-  assert.match(page, /typeof value === "string" &&[\s\S]*value === "cccd-review" \|\| value === "offboarding"/);
+  assert.match(page, /type DashboardTab = "general" \| "deep" \| "team" \| "cccd-review"/);
+  assert.match(page, /typeof value === "string" &&[\s\S]*value === "cccd-review"\)/);
+  assert.match(page, /rawTab === "offboarding"/);
   assert.match(page, /rawTab !== undefined && tab === null/);
   assert.match(page, /normalizedDashboardPath\(params, "general", false\)/);
   assert.match(page, /query\.set\("tab", tab\)/);
@@ -238,17 +239,18 @@ test("W06D-R3: the Team Leader keeps the audience-scoped report (no selection ga
   assert.doesNotMatch(leader, /requireTeamSelection: true/);
 });
 
-test("W06D-R3: standalone cccd-review and offboarding views render with contextual breadcrumbs and server gates", () => {
+test("W06D-R3: standalone cccd-review view renders with contextual breadcrumbs and server gate while offboarding redirects to CRM or dashboard", () => {
   assert.match(tabs, /"cccd-review": "Rà soát hồ sơ NLĐ"/);
-  assert.match(tabs, /offboarding: "NLĐ nghỉ việc"/);
+  assert.doesNotMatch(tabs, /offboarding: "NLĐ nghỉ việc"/);
   assert.match(tabs, /aria-label="Đường dẫn ngữ cảnh"/);
   assert.match(tabs, /<CccdReviewPanel \/>/);
-  assert.match(tabs, /<OffboardingReportPanel \/>/);
+  assert.doesNotMatch(tabs, /<OffboardingReportPanel \/>/);
   assert.match(tabs, /canViewCccdReview/);
-  assert.match(tabs, /canViewOffboarding/);
+  assert.doesNotMatch(tabs, /canViewOffboarding/);
   assert.match(tabs, /rawTab === "cccd-review" && canViewCccdReview/);
-  assert.match(tabs, /rawTab === "offboarding" && canViewOffboarding/);
   assert.match(tabs, /id=\{`bod-panel-\$\{activeTab\}`\}/);
+  assert.match(page, /resolveCrmAccessForRequest\(\)/);
+  assert.match(page, /redirect\(crmAccess\?\.canOperateLeads \? "\/crm\/re-engagement" : "\/dashboard"\)/);
 });
 
 test("W06D: unknown split, load-more/end and retry are explicit", () => {

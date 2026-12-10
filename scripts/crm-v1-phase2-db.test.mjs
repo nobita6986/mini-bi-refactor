@@ -267,6 +267,7 @@ describe("CRM V1 Phase 2 — Real PG18 Tags, Masking, Helper RPCs & Additive Ana
     firstWorkDate,
     offEffectiveDate = null,
     leaveReason = null,
+    disableOffboardingAutoTrigger = false,
   }) {
     const candId = nextUuid();
     const subId = nextUuid();
@@ -320,18 +321,32 @@ describe("CRM V1 Phase 2 — Real PG18 Tags, Masking, Helper RPCs & Additive Ana
         [entryId, firstWorkDate, evVer++, OWNER.app, reasonIdOn],
       );
       if (offEffectiveDate) {
-        const reasonIdOff = nextUuid();
-        await db.query(
-          "insert into public.direct_entry_restricted_reasons (reason_id, actor_user_id, reason_text) values ($1::uuid, $2::uuid, 'CRM P2 OFF')",
-          [reasonIdOff, OWNER.app],
-        );
-        await db.query(
-          `insert into public.direct_entry_employment_status_events (
-             entry_id, status, effective_date, leave_date, leave_reason_text,
-             version, actor_user_id, reason_id
-           ) values ($1::uuid, 'OFF', $2::date, $2::date, $3, $4, $5::uuid, $6::uuid)`,
-          [entryId, offEffectiveDate, leaveReason ?? "Nghỉ việc cá nhân", evVer++, OWNER.app, reasonIdOff],
-        );
+        // Historical offboarding fixture simulates pre-Phase-4 OFF rows so Phase 2 manual enqueue/live-check assertions remain intact.
+        if (disableOffboardingAutoTrigger) {
+          await db.query(
+            "alter table public.direct_entry_employment_status_events disable trigger crm_direct_entry_employment_status_offboarding_trg",
+          );
+        }
+        try {
+          const reasonIdOff = nextUuid();
+          await db.query(
+            "insert into public.direct_entry_restricted_reasons (reason_id, actor_user_id, reason_text) values ($1::uuid, $2::uuid, 'CRM P2 OFF')",
+            [reasonIdOff, OWNER.app],
+          );
+          await db.query(
+            `insert into public.direct_entry_employment_status_events (
+               entry_id, status, effective_date, leave_date, leave_reason_text,
+               version, actor_user_id, reason_id
+             ) values ($1::uuid, 'OFF', $2::date, $2::date, $3, $4, $5::uuid, $6::uuid)`,
+            [entryId, offEffectiveDate, leaveReason ?? "Nghỉ việc cá nhân", evVer++, OWNER.app, reasonIdOff],
+          );
+        } finally {
+          if (disableOffboardingAutoTrigger) {
+            await db.query(
+              "alter table public.direct_entry_employment_status_events enable trigger crm_direct_entry_employment_status_offboarding_trg",
+            );
+          }
+        }
       }
       await db.query("commit");
     } catch (err) {
@@ -886,6 +901,7 @@ describe("CRM V1 Phase 2 — Real PG18 Tags, Masking, Helper RPCs & Additive Ana
       firstWorkDate: workDate,
       offEffectiveDate: offDate,
       leaveReason: "Chủ động xin nghỉ về quê (ghi chú riêng tư)",
+      disableOffboardingAutoTrigger: true,
     });
     await rpcOn(
       db,
@@ -921,6 +937,7 @@ describe("CRM V1 Phase 2 — Real PG18 Tags, Masking, Helper RPCs & Additive Ana
       firstWorkDate: workDate,
       offEffectiveDate: offDate,
       leaveReason: "Hết hạn thời vụ (ghi chú lịch sử kín)",
+      disableOffboardingAutoTrigger: true,
     });
     assert.ok(legacyOffEntry.entryId);
     knownPiiTokens.add("079200029999");

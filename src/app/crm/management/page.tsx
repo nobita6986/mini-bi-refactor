@@ -17,6 +17,7 @@ export const metadata = {
 const ALLOWED_MANAGEMENT_TABS = new Set<CrmManagementTab>([
   "queue",
   "reconcile",
+  "weights",
   "settings",
   "analytics",
 ]);
@@ -48,7 +49,7 @@ export default async function CrmManagementPage({
   const requestedTab = parseManagementTab(resolvedSearchParams?.tab);
   let initialTab: CrmManagementTab = "queue";
   if (!access.canManageCrm) {
-    initialTab = "analytics";
+    initialTab = requestedTab === "weights" ? "weights" : "analytics";
   } else if (requestedTab) {
     initialTab =
       requestedTab === "analytics" && !access.canViewBodAnalytics

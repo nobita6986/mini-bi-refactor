@@ -14,6 +14,7 @@ import {
   MessageSquare,
   Phone,
   RefreshCw,
+  RotateCcw,
   Search,
   Send,
   ShieldAlert,
@@ -210,6 +211,11 @@ export type CrmInboxThreadPayload = {
     stage: CrmStage;
     assigned_app_user_id: string | null;
     assigned_display_name: string | null;
+    assignment_origin?: string | null;
+    priority_reclaim_due_at?: string | null;
+    previous_assigned_app_user_id?: string | null;
+    last_reclaim_reason?: string | null;
+    reclaimed_to_pool_count?: number | null;
     target_project_id: string | null;
     target_project_name: string | null;
     next_action_due_at: string | null;
@@ -302,6 +308,8 @@ type AttachPhoneResult = {
 };
 
 const INBOX_ERROR_MESSAGES: Readonly<Record<string, string>> = {
+  CRM_SELF_RECLAIM_FORBIDDEN:
+    "Bạn vừa trả hoặc bị thu hồi hồ sơ này về Kho chung nên không thể tự nhận lại. Vui lòng để nhân sự khác chăm sóc hoặc nhờ Quản lý phân công.",
   CRM_WINDOW_EXPIRED:
     "Đã hết cửa sổ chat tự do (7 ngày). Vui lòng gửi lời mời ZNS để mở lại hội thoại.",
   CONVERSATION_NOT_FOUND: "Không tìm thấy hội thoại.",
@@ -352,6 +360,256 @@ export function formatDurationVi(seconds: number | null | undefined): string {
   const hours = Math.floor(totalMinutes / 60);
   const remMinutes = totalMinutes % 60;
   return remMinutes > 0 ? `${hours} giờ ${remMinutes} phút` : `${hours} giờ`;
+}
+
+export type CrmCyclePriorityReclaimFields = {
+  assignment_origin?: string | null;
+  priority_reclaim_due_at?: string | null;
+  previous_assigned_app_user_id?: string | null;
+  last_reclaim_reason?: string | null;
+  reclaimed_to_pool_count?: number | null;
+};
+
+export type CrmPriorityCountdownBadge = {
+  label: string;
+  tone: "info" | "warning" | "danger";
+  expired: boolean;
+};
+
+export function formatPriorityCountdownBadge(
+  cycle: CrmCyclePriorityReclaimFields | null | undefined,
+  nowMs = Date.now(),
+): CrmPriorityCountdownBadge | null {
+  if (!cycle?.priority_reclaim_due_at) return null;
+  const dueMs = Date.parse(cycle.priority_reclaim_due_at);
+  if (!Number.isFinite(dueMs)) return null;
+
+  const originLabel =
+    cycle.assignment_origin === "PRIORITY_OFFBOARDING_RECRUITER"
+      ? "Ưu tiên Người tuyển gốc"
+      : cycle.assignment_origin === "PRIORITY_WEB_PROJECT_PM"
+        ? "Ưu tiên QLDA dự án"
+        : "Ưu tiên xử lý";
+
+  const diffMs = dueMs - nowMs;
+  if (diffMs <= 0) {
+    return {
+      label: `${originLabel} · Quá hạn ưu tiên`,
+      tone: "danger",
+      expired: true,
+    };
+  }
+  const totalHours = Math.floor(diffMs / 3_600_000);
+  if (totalHours >= 24) {
+    const days = Math.floor(totalHours / 24);
+    const remHours = totalHours % 24;
+    return {
+      label:
+        remHours > 0
+          ? `${originLabel} · còn ${days} ngày ${remHours} giờ`
+          : `${originLabel} · còn ${days} ngày`,
+      tone: "info",
+      expired: false,
+    };
+  }
+  if (totalHours >= 1) {
+    return {
+      label: `${originLabel} · còn ${totalHours} giờ`,
+      tone: "warning",
+      expired: false,
+    };
+  }
+  const mins = Math.max(1, Math.ceil(diffMs / 60_000));
+  return {
+    label: `${originLabel} · còn ${mins} phút`,
+    tone: "warning",
+    expired: false,
+  };
+}
+
+export function formatReclaimReasonLabel(
+  reason: string | null | undefined,
+): string | null {
+  const trimmed = reason?.trim();
+  if (!trimmed) return null;
+  if (trimmed === "PRIORITY_WINDOW_EXPIRED:PRIORITY_OFFBOARDING_RECRUITER") {
+    return "Hết hạn ưu tiên Người tuyển gốc (tự động thu hồi về Kho chung)";
+  }
+  if (trimmed === "PRIORITY_WINDOW_EXPIRED:PRIORITY_WEB_PROJECT_PM") {
+    return "Hết hạn ưu tiên QLDA dự án (tự động thu hồi về Kho chung)";
+  }
+  if (trimmed.startsWith("PRIORITY_WINDOW_EXPIRED")) {
+    return "Hết hạn cửa sổ ưu tiên (tự động thu hồi về Kho chung)";
+  }
+  if (trimmed === "UNWORKED_OR_PROTECTION_EXPIRED") {
+    return "Hết hạn xử lý hoặc bảo hộ nguồn (tự động thu hồi về Kho chung)";
+  }
+  return trimmed;
+}
+
+export function CrmReclaimContextBanner({
+  cycle,
+}: {
+  cycle: CrmCyclePriorityReclaimFields | null | undefined;
+}) {
+  const reasonText = formatReclaimReasonLabel(cycle?.last_reclaim_reason);
+  const count = cycle?.reclaimed_to_pool_count ?? 0;
+  if (!reasonText && count <= 0) return null;
+
+  return (
+    <div
+      role="status"
+      data-testid="crm-reclaim-reason-banner"
+      className="flex items-start gap-2 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-xs text-amber-900 dark:text-amber-200"
+    >
+      <RotateCcw className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+      <div className="min-w-0 flex-1 space-y-0.5">
+        <p className="font-semibold">
+          Hồ sơ từng trả / thu hồi về Kho chung
+          {count > 0 ? ` (${count} lần)` : ""}
+        </p>
+        {reasonText ? (
+          <p className="break-words opacity-95">Lý do gần nhất: {reasonText}</p>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+export function CrmReleaseToQueueControl({
+  careCycleId,
+  onReleased,
+  initialOpen = false,
+  compact = false,
+}: {
+  careCycleId: string;
+  onReleased: (dispatchedCount: number) => void | Promise<void>;
+  initialOpen?: boolean;
+  compact?: boolean;
+}) {
+  const notify = useNotify();
+  const [open, setOpen] = useState(initialOpen);
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const trimmedReason = reason.trim();
+
+  const handleConfirm = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (trimmedReason.length < 3) {
+      notify.warning({
+        title: "Vui lòng nhập lý do trả về Kho chung (tối thiểu 3 ký tự).",
+      });
+      return;
+    }
+    setBusy(true);
+    const key = newIdempotencyKey("release_queue");
+    const res = await crmJsonRequest<{
+      affected_count: number;
+      dispatched_count?: number;
+    }>("/api/crm/leads/assign", {
+      method: "POST",
+      idempotencyKey: key,
+      body: {
+        action: "RELEASE_TO_QUEUE",
+        care_cycle_ids: [careCycleId],
+        reason: trimmedReason,
+        idempotency_key: key,
+      },
+    });
+    setBusy(false);
+    if (!res.ok) {
+      notify.error({
+        title: "Chưa trả được hồ sơ về Kho chung",
+        description: crmInboxErrorMessage(res.code, res.message),
+      });
+      return;
+    }
+    const dispatched = res.data.dispatched_count ?? 0;
+    notify.success({
+      title:
+        dispatched > 0
+          ? "Đã trả hồ sơ và tự động chia cho nhân sự khác theo trọng số"
+          : "Đã trả hồ sơ về Kho chung (QUEUED)",
+      description:
+        dispatched > 0
+          ? undefined
+          : "Toàn bộ lịch sử chăm sóc vẫn được giữ nguyên cho nhân sự tiếp nhận sau.",
+    });
+    setOpen(false);
+    setReason("");
+    await onReleased(dispatched);
+  };
+
+  return (
+    <div className="space-y-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          disabled={busy}
+          data-testid="crm-release-to-queue-btn"
+          className={cn("min-h-11 md:min-h-9", compact && "w-full")}
+          onClick={() => setOpen((v) => !v)}
+        >
+          <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+          <span>Trả về Kho chung</span>
+        </Button>
+      </div>
+
+      {open ? (
+        <form
+          onSubmit={(e) => void handleConfirm(e)}
+          className="space-y-2 rounded-xl border border-border bg-surface p-2.5 text-xs"
+        >
+          <label className="block space-y-1">
+            <span className="font-semibold text-[var(--navy)]">
+              Lý do trả về Kho chung (tối thiểu 3 ký tự) *
+            </span>
+            <input
+              type="text"
+              required
+              minLength={3}
+              maxLength={500}
+              disabled={busy}
+              data-testid="crm-release-reason-input"
+              placeholder="VD: Ứng viên muốn làm KCN khác hoặc chưa nghe máy..."
+              className={styles.inputControl}
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+            />
+          </label>
+          <div className="flex flex-wrap items-center justify-end gap-1.5">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              disabled={busy}
+              className="min-h-11 md:min-h-8"
+              onClick={() => {
+                setOpen(false);
+                setReason("");
+              }}
+            >
+              Hủy
+            </Button>
+            <Button
+              type="submit"
+              variant="danger"
+              size="sm"
+              loading={busy}
+              disabled={busy || trimmedReason.length < 3}
+              data-testid="crm-release-confirm-btn"
+              className="min-h-11 md:min-h-8"
+            >
+              Xác nhận trả kho
+            </Button>
+          </div>
+        </form>
+      ) : null}
+    </div>
+  );
 }
 
 export type InboxTabDefinition = {
@@ -666,6 +924,7 @@ export function CrmInboxWorkspace({
   initialThread,
   initialQuickReplies,
   initialQuickRepliesOpen = false,
+  initialReleaseOpen = false,
   initialCatalogs,
   initialFullAccess,
 }: {
@@ -676,6 +935,7 @@ export function CrmInboxWorkspace({
   initialThread?: CrmInboxThreadPayload | null;
   initialQuickReplies?: CrmQuickReplyProjectGroup[];
   initialQuickRepliesOpen?: boolean;
+  initialReleaseOpen?: boolean;
   initialCatalogs?: CrmCatalogs | null;
   initialFullAccess?: CrmAccess | null;
 }) {
@@ -1403,6 +1663,17 @@ export function CrmInboxWorkspace({
     thread?.conversation &&
       (canManage ||
         (!thread.phone_masked && thread.cycle?.queue_state === "ASSIGNED")),
+  );
+
+  const canReleaseToQueue = Boolean(
+    thread?.cycle &&
+      thread.cycle.queue_state === "ASSIGNED" &&
+      (canManage || !thread.phone_masked),
+  );
+
+  const priorityBadge = useMemo(
+    () => formatPriorityCountdownBadge(thread?.cycle),
+    [thread?.cycle],
   );
 
   const slaBreachedTotal = bucketCounts.sla_breached ?? 0;
@@ -2175,6 +2446,20 @@ export function CrmInboxWorkspace({
               </div>
             ) : (
               <div className={styles.profileScroller}>
+                {priorityBadge ? (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <StatusBadge
+                      tone={priorityBadge.tone}
+                      dot
+                      dataTestId="crm-priority-badge"
+                    >
+                      {priorityBadge.label}
+                    </StatusBadge>
+                  </div>
+                ) : null}
+
+                <CrmReclaimContextBanner cycle={thread.cycle} />
+
                 {thread.contact.do_not_contact ? (
                   <div className="flex items-center gap-2 rounded-xl border border-rose-500/35 bg-rose-500/10 px-3 py-2 text-xs text-rose-800 dark:text-rose-200">
                     <ShieldAlert className="h-4 w-4 shrink-0" aria-hidden="true" />
@@ -2226,6 +2511,27 @@ export function CrmInboxWorkspace({
                       </dd>
                     </div>
                   </dl>
+
+                  {canReleaseToQueue && thread.cycle ? (
+                    <div className="border-t border-border pt-2">
+                      <CrmReleaseToQueueControl
+                        key={thread.cycle.care_cycle_id}
+                        careCycleId={thread.cycle.care_cycle_id}
+                        initialOpen={initialReleaseOpen}
+                        compact
+                        onReleased={async () => {
+                          await loadConversations();
+                          if (canManage && thread.conversation) {
+                            await loadThread(thread.conversation.conversation_id);
+                          } else {
+                            setThread(null);
+                            setSelectedConversationId(null);
+                            setMobileView("list");
+                          }
+                        }}
+                      />
+                    </div>
+                  ) : null}
 
                   {attachPhoneOpen && canAttachPhone ? (
                     <form

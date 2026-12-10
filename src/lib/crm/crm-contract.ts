@@ -119,11 +119,31 @@ export type CrmTagColorKey = (typeof CRM_TAG_COLOR_KEYS)[number];
 export const CRM_TAG_MODES = ["SET", "ADD", "REMOVE"] as const;
 export type CrmTagMode = (typeof CRM_TAG_MODES)[number];
 
+export const CRM_ASSIGNMENT_ORIGINS = [
+  "MANUAL_ASSIGN",
+  "SELF_CLAIM",
+  "PRIORITY_OFFBOARDING_RECRUITER",
+  "PRIORITY_WEB_PROJECT_PM",
+  "WEIGHTED_AUTO_DISPATCH",
+  "MANUAL_CREATE",
+  "INBOX_ASSIGN",
+] as const;
+export type CrmAssignmentOrigin = (typeof CRM_ASSIGNMENT_ORIGINS)[number];
+
+export const CRM_DISPATCH_WEIGHT_SOURCES = [
+  "MANUAL_BOD",
+  "KPI_AUTO",
+  "AI_SCORED",
+] as const;
+export type CrmDispatchWeightSource = (typeof CRM_DISPATCH_WEIGHT_SOURCES)[number];
+
 export const CRM_ASSIGN_ACTIONS = [
   "CLAIM",
   "ASSIGN",
   "REASSIGN",
   "RECLAIM_EXPIRED",
+  "RELEASE_TO_QUEUE",
+  "AUTO_DISPATCH_WEIGHTED",
 ] as const;
 export type CrmAssignAction = (typeof CRM_ASSIGN_ACTIONS)[number];
 
@@ -158,6 +178,7 @@ export type CrmErrorCode =
   | "CRM_TARGET_USER_INVALID"
   | "CRM_FORBIDDEN"
   | "CRM_SELF_CLAIM_DISABLED"
+  | "CRM_SELF_RECLAIM_FORBIDDEN"
   | "CRM_NOT_FOUND"
   | "CARE_CYCLE_NOT_FOUND"
   | "CONVERSION_NOT_FOUND"
@@ -192,6 +213,7 @@ export function crmHttpStatusForError(code: CrmErrorCode): number {
     case "DISALLOWED_AUTHORITY_HEADER":
     case "CRM_FORBIDDEN":
     case "CRM_SELF_CLAIM_DISABLED":
+    case "CRM_SELF_RECLAIM_FORBIDDEN":
       return 403;
     case "NOT_FOUND":
     case "CRM_NOT_FOUND":
@@ -411,6 +433,11 @@ export const crmCareCycleDetailSchema = z.object({
     assigned_display_name: z.string().nullable(),
     assigned_person_id: z.string().nullable(),
     assigned_at: z.string().nullable(),
+    assignment_origin: z.enum(CRM_ASSIGNMENT_ORIGINS).nullable(),
+    priority_reclaim_due_at: z.string().nullable(),
+    previous_assigned_app_user_id: z.string().nullable(),
+    last_reclaim_reason: z.string().nullable(),
+    reclaimed_to_pool_count: z.number().int(),
     first_attempt_at: z.string().nullable(),
     last_attempt_at: z.string().nullable(),
     last_meaningful_touch_at: z.string().nullable(),
@@ -551,6 +578,11 @@ export const crmTodayWorkspaceSchema = z.object({
       full_name: z.string(),
       primary_phone: z.string().nullable(),
       stage: z.enum(CRM_STAGES),
+      assignment_origin: z.enum(CRM_ASSIGNMENT_ORIGINS).nullable(),
+      priority_reclaim_due_at: z.string().nullable(),
+      previous_assigned_app_user_id: z.string().nullable(),
+      last_reclaim_reason: z.string().nullable(),
+      reclaimed_to_pool_count: z.number().int(),
       last_outcome_code: z.string().nullable(),
       next_action_due_at: z.string().nullable(),
       has_new_inbound_touch: z.boolean(),
@@ -651,6 +683,11 @@ export type CrmCareCycleItem = {
   assigned_display_name: string | null;
   assigned_person_id: string | null;
   assigned_at: string | null;
+  assignment_origin: CrmAssignmentOrigin | null;
+  priority_reclaim_due_at: string | null;
+  previous_assigned_app_user_id: string | null;
+  last_reclaim_reason: string | null;
+  reclaimed_to_pool_count: number;
   first_attempt_at: string | null;
   last_attempt_at: string | null;
   last_meaningful_touch_at: string | null;
@@ -750,6 +787,11 @@ export type CrmCareCycleDetail = {
     assigned_display_name: string | null;
     assigned_person_id: string | null;
     assigned_at: string | null;
+    assignment_origin: CrmAssignmentOrigin | null;
+    priority_reclaim_due_at: string | null;
+    previous_assigned_app_user_id: string | null;
+    last_reclaim_reason: string | null;
+    reclaimed_to_pool_count: number;
     first_attempt_at: string | null;
     last_attempt_at: string | null;
     last_meaningful_touch_at: string | null;
@@ -814,6 +856,11 @@ export type CrmTodayWorkspace = {
     full_name: string;
     primary_phone: string | null;
     stage: CrmStage;
+    assignment_origin: CrmAssignmentOrigin | null;
+    priority_reclaim_due_at: string | null;
+    previous_assigned_app_user_id: string | null;
+    last_reclaim_reason: string | null;
+    reclaimed_to_pool_count: number;
     last_outcome_code: string | null;
     next_action_due_at: string | null;
     has_new_inbound_touch: boolean;
@@ -933,9 +980,66 @@ export type CrmPolicySettings = {
   recare_cooldown_after_closed_cycle_days: number;
   excluded_leave_reason_keywords: string[];
   allow_agent_self_claim_queue: boolean;
+  auto_assign_offboarding_to_recruiter: boolean;
+  recruiter_offboarding_priority_days: number;
+  auto_assign_web_lead_to_pm: boolean;
+  web_lead_pm_priority_days: number;
+  auto_weighted_dispatch_enabled: boolean;
   version: number;
   updated_by_app_user_id: string | null;
   updated_at: string;
+};
+
+export type CrmDispatchWeightItem = {
+  app_user_id: string;
+  employee_code: string | null;
+  display_name: string;
+  department_name: string | null;
+  allocation_weight: number;
+  auto_dispatch_enabled: boolean;
+  max_open_assigned: number | null;
+  weight_source: CrmDispatchWeightSource;
+  note: string | null;
+  version: number;
+  open_assigned_count: number;
+  overdue_open_count: number;
+  assigned_last_7d_count: number;
+  converted_last_7d_count: number;
+};
+
+export type CrmDispatchWeightsResponse = {
+  items: CrmDispatchWeightItem[];
+  can_edit_weights: boolean;
+  auto_weighted_dispatch_enabled: boolean;
+};
+
+export type CrmSavedDispatchWeight = {
+  app_user_id: string;
+  allocation_weight: number;
+  auto_dispatch_enabled: boolean;
+  max_open_assigned: number | null;
+  weight_source: CrmDispatchWeightSource;
+  note: string | null;
+  updated_by_app_user_id: string | null;
+  version: number;
+  created_at: string;
+  updated_at: string;
+};
+
+export type CrmUpsertDispatchWeightResult = {
+  weight: CrmSavedDispatchWeight;
+  replayed?: boolean;
+};
+
+export type CrmPriorityReclaimCronResult = {
+  reclaimed_count: number;
+  dispatched_count: number;
+  reclaimed_cycle_ids: string[];
+  assignments: Array<{
+    care_cycle_id: string;
+    from_app_user_id: string | null;
+    assigned_app_user_id: string;
+  }>;
 };
 
 export type CrmFilterPreset = {
@@ -1339,27 +1443,53 @@ export const assignOrClaimCyclesBodySchema = z
   .strictObject({
     action: z.enum(CRM_ASSIGN_ACTIONS),
     care_cycle_ids: z
-      .union([z.array(crmUuidSchema).max(100), z.null(), z.undefined()])
+      .union([z.array(crmUuidSchema).max(200), z.null(), z.undefined()])
       .optional()
       .transform((v) => (v === undefined ? null : v)),
     target_app_user_id: optionalUuid,
-    claim_count: z.number().int().min(1).max(20).default(1),
+    claim_count: z
+      .union([z.number().int().min(1).max(200), z.null(), z.undefined()])
+      .optional()
+      .transform((v) => (v === undefined ? null : v)),
     reason: optionalSingleLineText(500),
     idempotency_key: z.string().optional(),
   })
   .superRefine((val, ctx) => {
     const idsLen = val.care_cycle_ids?.length ?? 0;
-    if (val.action === "CLAIM" && idsLen > 50) {
-      ctx.addIssue({ code: "custom", message: "Max 50 cycles on CLAIM" });
-    }
-    if (
-      (val.action === "ASSIGN" || val.action === "REASSIGN") &&
-      (!val.target_app_user_id || idsLen < 1)
-    ) {
-      ctx.addIssue({
-        code: "custom",
-        message: "target_app_user_id and non-empty care_cycle_ids required",
-      });
+    if (val.action === "CLAIM") {
+      if (idsLen > 50) {
+        ctx.addIssue({ code: "custom", message: "Max 50 cycles on CLAIM" });
+      }
+      if (val.claim_count !== null && val.claim_count > 20) {
+        ctx.addIssue({ code: "custom", message: "claim_count max 20 on CLAIM" });
+      }
+    } else if (val.action === "ASSIGN" || val.action === "REASSIGN") {
+      if (!val.target_app_user_id || idsLen < 1 || idsLen > 100) {
+        ctx.addIssue({
+          code: "custom",
+          message: "target_app_user_id and non-empty care_cycle_ids (1..100) required",
+        });
+      }
+      if (val.claim_count !== null && val.claim_count > 20) {
+        ctx.addIssue({ code: "custom", message: "Invalid claim_count" });
+      }
+    } else if (val.action === "RELEASE_TO_QUEUE") {
+      if (idsLen < 1 || idsLen > 50) {
+        ctx.addIssue({
+          code: "custom",
+          message: "care_cycle_ids (1..50) required on RELEASE_TO_QUEUE",
+        });
+      }
+      if (!val.reason || val.reason.length < 3) {
+        ctx.addIssue({
+          code: "custom",
+          message: "reason (min 3 chars) required on RELEASE_TO_QUEUE",
+        });
+      }
+    } else if (val.action === "RECLAIM_EXPIRED") {
+      if (idsLen > 100) {
+        ctx.addIssue({ code: "custom", message: "Max 100 cycles on RECLAIM_EXPIRED" });
+      }
     }
   });
 export type AssignOrClaimCyclesInput = Omit<
@@ -1375,7 +1505,14 @@ export function parseAssignOrClaimCyclesBody(
   if (!parsed.success) return { ok: false, code: "CRM_VALIDATION_ERROR" };
   const idem = resolveIdempotencyKey(headerIdempotencyKey, parsed.data.idempotency_key);
   if (!idem.ok) return idem;
-  return { ok: true, data: { ...parsed.data, idempotency_key: idem.data } };
+  const claimCount =
+    parsed.data.action === "AUTO_DISPATCH_WEIGHTED"
+      ? parsed.data.claim_count
+      : (parsed.data.claim_count ?? 1);
+  return {
+    ok: true,
+    data: { ...parsed.data, claim_count: claimCount, idempotency_key: idem.data },
+  };
 }
 
 export const setCareCycleTagsBodySchema = z.strictObject({
@@ -1765,6 +1902,11 @@ export const updatePolicyBodySchema = z.strictObject({
     )
     .max(50),
   allow_agent_self_claim_queue: z.boolean(),
+  auto_assign_offboarding_to_recruiter: z.boolean().default(true),
+  recruiter_offboarding_priority_days: z.number().int().min(1).max(90).default(7),
+  auto_assign_web_lead_to_pm: z.boolean().default(true),
+  web_lead_pm_priority_days: z.number().int().min(1).max(90).default(3),
+  auto_weighted_dispatch_enabled: z.boolean().default(false),
   reason: optionalSingleLineText(500),
   idempotency_key: z.string().optional(),
 });
@@ -1772,12 +1914,56 @@ export type UpdatePolicyInput = Omit<
   z.output<typeof updatePolicyBodySchema>,
   "idempotency_key"
 > & { idempotency_key: string };
+export type PatchCrmPolicyBody = UpdatePolicyInput;
 
 export function parseUpdatePolicyBody(
   raw: unknown,
   headerIdempotencyKey: string | null,
 ): ParseOutcome<UpdatePolicyInput> {
   const parsed = updatePolicyBodySchema.safeParse(raw);
+  if (!parsed.success) return { ok: false, code: "CRM_VALIDATION_ERROR" };
+  const idem = resolveIdempotencyKey(headerIdempotencyKey, parsed.data.idempotency_key);
+  if (!idem.ok) return idem;
+  return { ok: true, data: { ...parsed.data, idempotency_key: idem.data } };
+}
+
+function hasAtMostTwoDecimals(value: number): boolean {
+  if (!Number.isFinite(value)) return false;
+  const scaled = Math.round(value * 100);
+  return Math.abs(value * 100 - scaled) < 1e-9;
+}
+
+export const upsertDispatchWeightBodySchema = z.strictObject({
+  target_app_user_id: crmUuidSchema,
+  allocation_weight: z
+    .number()
+    .finite()
+    .min(0)
+    .max(10)
+    .refine(hasAtMostTwoDecimals, "Max 2 decimal places")
+    .transform((v) => Math.round(v * 100) / 100),
+  auto_dispatch_enabled: z.boolean(),
+  max_open_assigned: z
+    .union([z.number().int().min(1).max(5000), z.null(), z.undefined()])
+    .optional()
+    .transform((v) => (v === undefined ? null : v)),
+  note: optionalSingleLineText(300),
+  expected_version: z
+    .union([z.number().int().min(0), z.null(), z.undefined()])
+    .optional()
+    .transform((v) => (v === undefined ? null : v)),
+  idempotency_key: z.string().optional(),
+});
+export type UpsertDispatchWeightInput = Omit<
+  z.output<typeof upsertDispatchWeightBodySchema>,
+  "idempotency_key"
+> & { idempotency_key: string };
+
+export function parseUpsertDispatchWeightBody(
+  raw: unknown,
+  headerIdempotencyKey: string | null,
+): ParseOutcome<UpsertDispatchWeightInput> {
+  const parsed = upsertDispatchWeightBodySchema.safeParse(raw);
   if (!parsed.success) return { ok: false, code: "CRM_VALIDATION_ERROR" };
   const idem = resolveIdempotencyKey(headerIdempotencyKey, parsed.data.idempotency_key);
   if (!idem.ok) return idem;

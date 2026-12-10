@@ -549,7 +549,6 @@ test("filterEntriesForActor: owner (đủ 3 admin) + viewport=mobile → đầy 
     "work-report-templates",
     "work-reports",
     "worker-operations",
-    "workforce-offboarding",
   ]);
 });
 
@@ -647,7 +646,6 @@ test("CURRENT_NAV_ENTRIES giữ nguyên một registry duy nhất (không tạo 
     "worker-history",
     "worker-operations",
     "worker-profile",
-    "workforce-offboarding",
   ]);
 });
 
@@ -827,7 +825,6 @@ test("Global IA representative actor matrix: Recruiter/Nhân viên, Team Leader,
         "project-operations",
         "recruitment-posts",
         "cccd-review",
-        "workforce-offboarding",
       ],
     },
     {
@@ -913,7 +910,6 @@ test("Global IA representative actor matrix: Recruiter/Nhân viên, Team Leader,
         "worker-operations",
         "recruitment-posts",
         "cccd-review",
-        "workforce-offboarding",
         "catalog-provinces",
         "catalog-industrial-parks",
       ],
@@ -965,7 +961,6 @@ test("Global IA representative actor matrix: Recruiter/Nhân viên, Team Leader,
         "project-operations",
         "recruitment-posts",
         "cccd-review",
-        "workforce-offboarding",
         "catalog-personnel",
         "catalog-teams",
         "catalog-labor-types",
@@ -978,7 +973,7 @@ test("Global IA representative actor matrix: Recruiter/Nhân viên, Team Leader,
     },
     {
       id: "crm",
-      label: "Chăm sóc NLĐ",
+      label: "CRM",
       children: ["crm-today", "crm-leads", "crm-inbox", "crm-re-engagement", "crm-management"],
     },
     {

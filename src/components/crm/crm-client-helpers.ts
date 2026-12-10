@@ -10,6 +10,8 @@ const CRM_ERROR_MESSAGES: Readonly<Record<string, string>> = {
   CSRF_ORIGIN_MISMATCH: "Yêu cầu bị từ chối do khác nguồn gốc (CSRF).",
   CRM_FORBIDDEN: "Bạn không có quyền thao tác trên hồ sơ này.",
   CRM_SELF_CLAIM_DISABLED: "Chính sách hiện tại đang tắt tự nhận việc từ Kho chờ.",
+  CRM_SELF_RECLAIM_FORBIDDEN:
+    "Bạn vừa trả hoặc bị thu hồi hồ sơ này về Kho chung nên không thể tự nhận lại. Vui lòng để nhân sự khác chăm sóc hoặc nhờ Quản lý phân công.",
   CARE_CYCLE_NOT_FOUND: "Không tìm thấy chu kỳ chăm sóc.",
   CONVERSION_NOT_FOUND: "Không tìm thấy bản ghi chuyển đổi.",
   APPOINTMENT_NOT_FOUND: "Không tìm thấy lịch hẹn.",

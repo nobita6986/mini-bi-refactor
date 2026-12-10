@@ -272,6 +272,9 @@ test("desktop/mobile/sidebar nav have a local icon for every current registry en
     assert.match(mobileNavSource, mapping, `mobile icon missing for ${entry.id}`);
     assert.match(sidebarNavSource, mapping, `sidebar icon missing for ${entry.id}`);
   }
+  for (const src of [appShellSource, desktopNavSource, mobileNavSource, sidebarNavSource]) {
+    assert.doesNotMatch(src, /workforce-offboarding/, "removed workforce-offboarding must have no lingering shell refs");
+  }
 });
 
 test("mobile-nav nhận danh sách server-filtered, dùng usePathname + shared findActiveNavEntry, không đọc env", () => {

@@ -328,6 +328,109 @@ function buildFailedAttemptIdempotencyKey(baseKey: string, now?: Date): string {
   return `${baseKey.slice(0, 108)}:fail:${stamp}`;
 }
 
+function canonicalizeTemplateData(
+  record: Record<string, string | number | boolean>,
+): Array<[string, string | number | boolean]> {
+  return Object.keys(record)
+    .sort()
+    .map((key) => [key, record[key]]);
+}
+
+function buildOutboundMessageFingerprint(input: {
+  conversation_id: string;
+  content_type: string;
+  body_text: string;
+}): string {
+  return createHash("sha256")
+    .update(
+      JSON.stringify({
+        sender_kind: "OUTBOUND_AGENT",
+        content_type: input.content_type,
+        conversation_id: input.conversation_id,
+        body_text: input.body_text,
+      }),
+      "utf8",
+    )
+    .digest("hex");
+}
+
+function buildZnsInviteFingerprint(input: {
+  care_cycle_id: string | null;
+  contact_id: string | null;
+  channel_account_id: string | null;
+  phone: string;
+  template_data: Record<string, string | number | boolean>;
+}): string {
+  return createHash("sha256")
+    .update(
+      JSON.stringify({
+        sender_kind: "OUTBOUND_ZNS",
+        content_type: "ZNS_INVITE",
+        care_cycle_id: input.care_cycle_id,
+        contact_id: input.contact_id,
+        channel_account_id: input.channel_account_id,
+        phone: input.phone,
+        template_data: canonicalizeTemplateData(input.template_data),
+      }),
+      "utf8",
+    )
+    .digest("hex");
+}
+
+function stripInternalReplayFields<T extends Record<string, unknown>>(
+  payload: T,
+): Omit<T, "pre_send_fingerprint"> {
+  const copy = { ...payload };
+  delete copy.pre_send_fingerprint;
+  return copy;
+}
+
+async function checkOutboundIdempotencyReplay(
+  repository: CrmInboxRepository,
+  actor: CrmActorRef,
+  idempotencyKey: string,
+  expectedFingerprint: string,
+  matchesLegacyPayload: (
+    payload: Record<string, unknown>,
+    messageBodyText: string | null,
+  ) => boolean,
+): Promise<{ ok: true } | { ok: false; response: Response }> {
+  const peekRes = await repository.peekIdempotency({
+    authSubject: actor.auth_subject,
+    appUserId: actor.app_user_id,
+    operationName: "RECORD_OUTBOUND_MESSAGE",
+    idempotencyKey,
+  });
+  if (!peekRes.ok) {
+    return { ok: false, response: crmInboxError(peekRes.code) };
+  }
+  if (!peekRes.data.found) {
+    return { ok: true };
+  }
+  const storedPayload = peekRes.data.response_payload;
+  if (!isRecord(storedPayload)) {
+    return { ok: false, response: crmInboxError("IDEMPOTENCY_CONFLICT") };
+  }
+  const storedFingerprint =
+    typeof storedPayload.pre_send_fingerprint === "string" &&
+    storedPayload.pre_send_fingerprint.trim().length > 0
+      ? storedPayload.pre_send_fingerprint.trim()
+      : null;
+
+  const matched =
+    storedFingerprint !== null
+      ? storedFingerprint === expectedFingerprint
+      : matchesLegacyPayload(storedPayload, peekRes.data.message_body_text ?? null);
+
+  if (!matched) {
+    return { ok: false, response: crmInboxError("IDEMPOTENCY_CONFLICT") };
+  }
+  return {
+    ok: false,
+    response: crmInboxOk({ ...stripInternalReplayFields(storedPayload), replayed: true }, 200),
+  };
+}
+
 function mapAdapterFailureCode(errorCode: string): CrmInboxErrorCode {
   switch (errorCode) {
     case "CHANNEL_WINDOW_EXPIRED":
@@ -552,6 +655,44 @@ export async function handlePostCrmInboxConversationMessage(
   if (!thread.conversation) return crmInboxError("CONVERSATION_NOT_FOUND");
   // Fail-closed before external send: phone_masked === true iff agent does not own an active ASSIGNED cycle.
   if (thread.phone_masked) return crmInboxError("CRM_FORBIDDEN");
+
+  const expectedFingerprint = buildOutboundMessageFingerprint({
+    conversation_id: parsed.data.conversation_id,
+    content_type: parsed.data.content_type,
+    body_text: parsed.data.body_text,
+  });
+  const replayCheck = await checkOutboundIdempotencyReplay(
+    dependencies.repository,
+    resolvedActor.actor,
+    parsed.data.idempotency_key,
+    expectedFingerprint,
+    (payload, messageBodyText) => {
+      if (payload.sender_kind !== "OUTBOUND_AGENT") return false;
+      if (payload.content_type !== parsed.data.content_type) return false;
+      if (payload.conversation_id !== parsed.data.conversation_id) return false;
+      if (
+        typeof payload.contact_id === "string" &&
+        payload.contact_id !== thread.conversation?.contact_id
+      ) {
+        return false;
+      }
+      if (
+        typeof messageBodyText === "string" &&
+        messageBodyText.trim() !== parsed.data.body_text
+      ) {
+        return false;
+      }
+      if (
+        typeof payload.body_text === "string" &&
+        payload.body_text.trim() !== parsed.data.body_text
+      ) {
+        return false;
+      }
+      return true;
+    },
+  );
+  if (!replayCheck.ok) return replayCheck.response;
+
   if (!thread.free_window_open && !thread.api_window_open) {
     return crmInboxError("CRM_WINDOW_EXPIRED");
   }
@@ -622,7 +763,9 @@ export async function handlePostCrmInboxConversationMessage(
     return crmInboxError(mappedCode);
   }
 
-  const attachmentMeta: Record<string, unknown> = {};
+  const attachmentMeta: Record<string, unknown> = {
+    pre_send_fingerprint: expectedFingerprint,
+  };
   if (sendResult.mocked) attachmentMeta.mocked = true;
   if (sendResult.messaging_type) attachmentMeta.messaging_type = sendResult.messaging_type;
   if (sendResult.tag) attachmentMeta.tag = sendResult.tag;
@@ -647,7 +790,7 @@ export async function handlePostCrmInboxConversationMessage(
   const status = recordRes.data.replayed === true ? 200 : 201;
   return crmInboxOk(
     {
-      ...recordRes.data,
+      ...stripInternalReplayFields(recordRes.data),
       provider_msg_id: sendResult.provider_msg_id,
       mocked: sendResult.mocked,
       ...(sendResult.messaging_type ? { messaging_type: sendResult.messaging_type } : {}),
@@ -797,6 +940,38 @@ export async function handlePostCrmInboxZnsInvite(
   }
   if (!recipientPhone) return crmInboxError("ZNS_PHONE_NOT_AVAILABLE");
 
+  const resolvedCareCycleId = thread.cycle?.care_cycle_id ?? parsed.data.care_cycle_id;
+  const resolvedContactId = thread.contact.contact_id ?? parsed.data.contact_id;
+  const expectedFingerprint = buildZnsInviteFingerprint({
+    care_cycle_id: resolvedCareCycleId,
+    contact_id: resolvedContactId,
+    channel_account_id: parsed.data.channel_account_id,
+    phone: recipientPhone,
+    template_data: parsed.data.template_data,
+  });
+
+  const replayCheck = await checkOutboundIdempotencyReplay(
+    dependencies.repository,
+    resolvedActor.actor,
+    parsed.data.idempotency_key,
+    expectedFingerprint,
+    (payload) => {
+      if (payload.sender_kind !== "OUTBOUND_ZNS") return false;
+      if (payload.content_type !== "ZNS_INVITE") return false;
+      if ((payload.care_cycle_id ?? null) !== (resolvedCareCycleId ?? null)) return false;
+      if ((payload.contact_id ?? null) !== (resolvedContactId ?? null)) return false;
+      if (
+        parsed.data.channel_account_id &&
+        typeof payload.channel_account_id === "string" &&
+        payload.channel_account_id !== parsed.data.channel_account_id
+      ) {
+        return false;
+      }
+      return true;
+    },
+  );
+  if (!replayCheck.ok) return replayCheck.response;
+
   const credRes = await dependencies.repository.getChannelCredentialsInternal({
     channel_account_id: parsed.data.channel_account_id,
     channel_kind: "ZALO_OA",
@@ -829,8 +1004,6 @@ export async function handlePostCrmInboxZnsInvite(
   const tokenRes = resolveChannelAccessToken(account, env);
   if (!tokenRes.ok) return crmInboxError(tokenRes.code);
 
-  const resolvedCareCycleId = thread.cycle?.care_cycle_id ?? parsed.data.care_cycle_id;
-  const resolvedContactId = thread.contact.contact_id ?? parsed.data.contact_id;
   const trackingId = buildZnsTrackingId({
     careCycleId: resolvedCareCycleId,
     contactId: resolvedContactId,
@@ -896,6 +1069,7 @@ export async function handlePostCrmInboxZnsInvite(
     attachment_meta: {
       template_id: templateId,
       tracking_id: sendResult.tracking_id ?? trackingId,
+      pre_send_fingerprint: expectedFingerprint,
       ...(sendResult.mocked ? { mocked: true } : {}),
     },
     delivery_status: "SENT",
@@ -907,7 +1081,7 @@ export async function handlePostCrmInboxZnsInvite(
   const status = recordRes.data.replayed === true ? 200 : 201;
   return crmInboxOk(
     {
-      ...recordRes.data,
+      ...stripInternalReplayFields(recordRes.data),
       provider_msg_id: sendResult.provider_msg_id,
       tracking_id: sendResult.tracking_id ?? trackingId,
       mocked: sendResult.mocked,
