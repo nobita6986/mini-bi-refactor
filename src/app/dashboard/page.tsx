@@ -85,10 +85,12 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
         : null;
     redirect(
       crmAccess?.canManageCrm
-        ? "/crm/re-engagement"
+        ? "/crm/management?tab=queue"
         : crmAccess?.canOperateLeads
           ? "/crm/leads"
-          : "/dashboard",
+          : crmAccess?.canViewBodAnalytics
+            ? "/crm/management?tab=analytics"
+            : "/dashboard",
     );
   }
 

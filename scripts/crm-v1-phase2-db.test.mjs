@@ -684,11 +684,19 @@ describe("CRM V1 Phase 2 — Real PG18 Tags, Masking, Helper RPCs & Additive Ana
     );
     assert.equal(mgrTagRes.updated_count, 2);
 
-    // Close a2Lead and verify Agent1/Agent2 cannot tag CLOSED cycle -> PT403 for Agent2, Manager allowed
+    // Agent2 cannot close directly (PT403); Manager closes a2Lead and Agent2 cannot tag CLOSED cycle -> PT403
+    await expectRpcError(
+      db,
+      "crm_record_contact_attempt_v1",
+      [actors.agent2.auth, actors.agent2.app, a2Lead.care_cycle_id, 1, "CALL", "OUTBOUND", "CONNECTED_NOT_INTERESTED", true, "Đã có việc", null, "CLOSED_NO_CONVERT", "HAS_OTHER_JOB", null, false, null, nextIdem("close_a2_deny")],
+      CASTS.recordAttempt,
+      "PT403",
+      /CRM_FORBIDDEN/,
+    );
     await rpcOn(
       db,
       "crm_record_contact_attempt_v1",
-      [actors.agent2.auth, actors.agent2.app, a2Lead.care_cycle_id, 1, "CALL", "OUTBOUND", "CONNECTED_NOT_INTERESTED", true, "Đã có việc", null, "CLOSED_NO_CONVERT", "HAS_OTHER_JOB", null, false, null, nextIdem("close_a2")],
+      [actors.manager.auth, actors.manager.app, a2Lead.care_cycle_id, 1, "CALL", "OUTBOUND", "CONNECTED_NOT_INTERESTED", true, "Đã có việc", null, "CLOSED_NO_CONVERT", "HAS_OTHER_JOB", null, false, null, nextIdem("close_a2")],
       CASTS.recordAttempt,
     );
     await expectRpcError(
@@ -701,17 +709,14 @@ describe("CRM V1 Phase 2 — Real PG18 Tags, Masking, Helper RPCs & Additive Ana
   });
 
   it("2. SQL phone masking, raw_context scrub, middle-digit search oracle blocking, and v2 tag/schedule filters", async () => {
-    // 2a. Agent querying QUEUED lead via v1 and v2 sees masked phone + scrubbed raw_context
+    // 2a. Unified Pool MINE-only: Agent querying QUEUED via v1/v2 sees 0 items (zero leakage), while Manager sees QUEUED unmasked
     const agentQueuedV2 = await rpcOn(
       db,
       "crm_list_care_cycles_v2",
       [actors.agent1.auth, actors.agent1.app, "QUEUED", null, null, null, null, null, null, "5678", false, false, false, 1, 20, null, null],
       CASTS.listCyclesV2,
     );
-    assert.equal(agentQueuedV2.pagination.total_count, 1, "exact 4 trailing digits must match QUEUED for agent");
-    assert.equal(agentQueuedV2.items[0].primary_phone, "09****5678");
-    assert.equal(agentQueuedV2.items[0].phone_masked, true);
-    assert.ok(Array.isArray(agentQueuedV2.items[0].tags) && agentQueuedV2.items[0].tags.length === 1);
+    assert.equal(agentQueuedV2.pagination.total_count, 0, "MINE-only agent sees 0 QUEUED leads via v2");
 
     const agentQueuedV1 = await rpcOn(
       db,
@@ -719,12 +724,9 @@ describe("CRM V1 Phase 2 — Real PG18 Tags, Masking, Helper RPCs & Additive Ana
       [actors.agent1.auth, actors.agent1.app, "QUEUED", null, null, null, null, null, null, "5678", false, false, false, 1, 20],
       CASTS.listCyclesV1,
     );
-    assert.equal(agentQueuedV1.items[0].primary_phone, "09****5678");
-    assert.equal(agentQueuedV1.items[0].phone_masked, true);
+    assert.equal(agentQueuedV1.pagination.total_count, 0, "MINE-only agent sees 0 QUEUED leads via v1");
 
-    const qCycleId = agentQueuedV2.items[0].care_cycle_id;
-
-    // 2b. Middle-digit search oracle MUST be blocked for Agent on QUEUED leads
+    // 2b. Middle-digit search oracle MUST be blocked for Agent on QUEUED leads (0 rows returned)
     for (const probe of ["3456", "0912", "45678", "0912345678", "678"]) {
       const oracleRes = await rpcOn(
         db,
@@ -735,7 +737,7 @@ describe("CRM V1 Phase 2 — Real PG18 Tags, Masking, Helper RPCs & Additive Ana
       assert.equal(oracleRes.pagination.total_count, 0, `agent QUEUED search "${probe}" must NOT match (oracle protection)`);
     }
 
-    // Manager searching middle digits or full phone on QUEUED succeeds and sees unmasked phone
+    // Manager searching middle digits or full phone on QUEUED succeeds and sees unmasked phone + tags
     const mgrQueued = await rpcOn(
       db,
       "crm_list_care_cycles_v2",
@@ -745,20 +747,18 @@ describe("CRM V1 Phase 2 — Real PG18 Tags, Masking, Helper RPCs & Additive Ana
     assert.equal(mgrQueued.pagination.total_count, 1);
     assert.equal(mgrQueued.items[0].primary_phone, "0912345678");
     assert.equal(mgrQueued.items[0].phone_masked, false);
+    assert.ok(Array.isArray(mgrQueued.items[0].tags) && mgrQueued.items[0].tags.length === 1);
+    const qCycleId = mgrQueued.items[0].care_cycle_id;
 
-    // 2c. Detail masking & raw_context scrubbing for Agent vs Manager on QUEUED cycle
-    const agentDetailQ = await rpcOn(db, "crm_get_care_cycle_detail_v1", [actors.agent1.auth, actors.agent1.app, qCycleId], CASTS.cycleDetail);
-    assert.equal(agentDetailQ.cycle.phone_masked, true);
-    assert.equal(agentDetailQ.phones[0].phone_normalized, "09****5678");
-    const rawCtx = agentDetailQ.lead_sources[0].raw_context;
-    assert.equal(rawCtx.phone, undefined);
-    assert.equal(rawCtx.applicant_phone, undefined);
-    assert.equal(rawCtx.sdt, undefined);
-    assert.equal(rawCtx.nested.mobile, undefined);
-    assert.equal(rawCtx.nested.tel, undefined);
-    assert.equal(rawCtx.nested.contact_phone, undefined);
-    assert.equal(rawCtx.nested.note, "Quan tâm ca ngày");
-    assert.equal(rawCtx.source_campaign, "Zalo OA");
+    // 2c. Detail on QUEUED cycle: Agent gets PT403 CRM_FORBIDDEN; Manager sees unmasked phone & raw_context
+    await expectRpcError(
+      db,
+      "crm_get_care_cycle_detail_v1",
+      [actors.agent1.auth, actors.agent1.app, qCycleId],
+      CASTS.cycleDetail,
+      "PT403",
+      /CRM_FORBIDDEN/,
+    );
 
     const mgrDetailQ = await rpcOn(db, "crm_get_care_cycle_detail_v1", [actors.manager.auth, actors.manager.app, qCycleId], CASTS.cycleDetail);
     assert.equal(mgrDetailQ.cycle.phone_masked, false);
@@ -854,7 +854,14 @@ describe("CRM V1 Phase 2 — Real PG18 Tags, Masking, Helper RPCs & Additive Ana
     const next7 = await checkSchedule("NEXT_7_DAYS");
     assert.ok(next7.includes(cToday.care_cycle_id) && next7.includes(cTomorrow.care_cycle_id) && next7.includes(cPlus5.care_cycle_id));
     assert.ok((await checkSchedule("SCHEDULED")).includes(cPlus5.care_cycle_id));
-    assert.ok((await checkSchedule("UNSCHEDULED")).includes(qCycleId));
+    assert.equal((await checkSchedule("UNSCHEDULED")).includes(qCycleId), false, "agent MINE-only UNSCHEDULED excludes QUEUED lead");
+    const mgrUnscheduled = (await rpcOn(
+      db,
+      "crm_list_care_cycles_v2",
+      [actors.manager.auth, actors.manager.app, null, null, null, null, null, null, null, null, false, false, false, 1, 50, null, "UNSCHEDULED"],
+      CASTS.listCyclesV2,
+    )).items.map((x) => x.care_cycle_id);
+    assert.ok(mgrUnscheduled.includes(qCycleId));
     assert.ok((await checkSchedule("UNWORKED")).includes(cToday.care_cycle_id));
     assert.ok(!(await checkSchedule("UNWORKED")).includes(cOverdue.care_cycle_id));
 

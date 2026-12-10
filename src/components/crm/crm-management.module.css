@@ -198,6 +198,68 @@
   text-decoration: line-through;
 }
 
+.poolChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  min-height: 2.75rem;
+  padding: 0.35rem 0.75rem;
+  border-radius: 9999px;
+  border: 1px solid var(--border);
+  background-color: var(--surface);
+  color: var(--foreground);
+  font-size: 0.78rem;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease;
+}
+
+@media (min-width: 768px) {
+  .poolChip {
+    min-height: 2.125rem;
+    padding: 0.25rem 0.7rem;
+  }
+}
+
+.poolChip[data-active="true"] {
+  border-color: var(--primary);
+  background-color: var(--primary);
+  color: var(--on-primary);
+  font-weight: 600;
+}
+
+.poolChipOrange {
+  border-color: color-mix(in srgb, #ea580c 45%, var(--border));
+  background-color: color-mix(in srgb, #ea580c 12%, var(--surface));
+  color: #9a3412;
+  font-weight: 600;
+}
+
+:global(.dark) .poolChipOrange {
+  color: #fed7aa;
+}
+
+.poolChipOrange[data-active="true"] {
+  border-color: #ea580c;
+  background-color: #ea580c;
+  color: #ffffff;
+}
+
+.dispatchCountInput {
+  width: 5.5rem;
+  min-width: 4.5rem;
+  max-width: 100%;
+}
+
+.bulkGroup {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
 .presetBar {
   display: flex;
   flex-wrap: wrap;

@@ -8,7 +8,9 @@ import {
   handleGetCrmLeads,
   handleGetCrmNotifications,
   handleGetCrmOffboarding,
+  handleManageStopCare,
   handlePostCrmAppointment,
+  handlePostCrmAssign,
   handlePostCrmAttempt,
   handlePostCrmDisputes,
   handlePostCrmDisputesLookup,
@@ -1012,6 +1014,7 @@ test("Hotfix 2 route handlers declare nodejs/force-dynamic/server-only and zero 
   const libDir = path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1"));
   const apiRoot = path.resolve(libDir, "../../app/api/crm");
   const expectedRoutes = [
+    ["leads/stop-care/route.ts", ["export async function POST"]],
     ["notifications/route.ts", ["export async function GET", "export async function POST"]],
     ["disputes/route.ts", ["export async function GET", "export async function POST"]],
     ["disputes/lookup/route.ts", ["export async function POST"]],
@@ -1026,5 +1029,64 @@ test("Hotfix 2 route handlers declare nodejs/force-dynamic/server-only and zero 
     for (const needle of needles) {
       assert.equal(src.includes(needle), true, `${rel} missing ${needle}`);
     }
+  }
+});
+
+test("Unified Pool & Stop-Care boundaries: CRM_BOD_VIEWER and non-manager forbidden actions map cleanly to 403 CRM_FORBIDDEN", async () => {
+  const forbiddenDeps = makeDeps(async () => ({
+    data: null,
+    error: { code: "PT403", message: "CRM_FORBIDDEN" },
+  }));
+
+  const nonMgrMove = await handleManageStopCare(
+    makeRequest("/api/crm/leads/stop-care", {
+      method: "POST",
+      headers: { "idempotency-key": "idem-forbid-move" },
+      body: { action: "MOVE_TO_STOP_CARE", care_cycle_ids: [CYCLE_ID] },
+    }),
+    "true",
+    forbiddenDeps.dependencies,
+  );
+  const nonMgrRestore = await handleManageStopCare(
+    makeRequest("/api/crm/leads/stop-care", {
+      method: "POST",
+      headers: { "idempotency-key": "idem-forbid-restore" },
+      body: { action: "RESTORE_TO_POOL", care_cycle_ids: [CYCLE_ID] },
+    }),
+    "true",
+    forbiddenDeps.dependencies,
+  );
+  const bodPropose = await handleManageStopCare(
+    makeRequest("/api/crm/leads/stop-care", {
+      method: "POST",
+      headers: { "idempotency-key": "idem-forbid-bod" },
+      body: {
+        action: "PROPOSE_STOP_CARE",
+        care_cycle_ids: [CYCLE_ID],
+        reason_code: "OTHER",
+      },
+    }),
+    "true",
+    forbiddenDeps.dependencies,
+  );
+  const agentCommonPool = await handleGetCrmLeads(
+    makeRequest("/api/crm/leads?pool_view=COMMON_POOL"),
+    "true",
+    forbiddenDeps.dependencies,
+  );
+  const agentClaim = await handlePostCrmAssign(
+    makeRequest("/api/crm/leads/assign", {
+      method: "POST",
+      headers: { "idempotency-key": "idem-forbid-claim" },
+      body: { action: "CLAIM", claim_count: 1 },
+    }),
+    "true",
+    forbiddenDeps.dependencies,
+  );
+
+  for (const res of [nonMgrMove, nonMgrRestore, bodPropose, agentCommonPool, agentClaim]) {
+    assert.equal(res.status, 403);
+    assert.equal(res.headers.get("cache-control"), "private, no-store");
+    assert.deepEqual(await res.json(), { ok: false, code: "CRM_FORBIDDEN" });
   }
 });

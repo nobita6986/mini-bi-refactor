@@ -8,7 +8,6 @@ import {
   BarChart3,
   CheckCircle2,
   ExternalLink,
-  Megaphone,
   MessageSquare,
   Plug,
   Plus,
@@ -55,28 +54,31 @@ import { VnDateField } from "@/components/ui/vn-date-field";
 import {
   CRM_SOURCE_CHANNELS,
   CRM_STAGES,
+  CRM_STOP_CARE_REASON_CODES,
+  CRM_STOP_CARE_REASON_LABELS,
   formatCrmAttemptOutcomeLabel,
   type CrmAccess,
   type CrmAnalyticsSummary,
-  type CrmAssignPoolBucket,
   type CrmAttributionDisputeDecision,
   type CrmAttributionDisputeFilterStatus,
   type CrmAttributionDisputeItem,
   type CrmAttributionDisputeListResponse,
-  type CrmCampaignItem,
   type CrmCareCycleItem,
   type CrmCatalogs,
+  type CrmOffboardingOriginKind,
   type CrmPagination,
   type CrmPolicyAndPresets,
   type CrmPolicySettings,
-  type CrmPoolBucket,
+  type CrmPoolCounts,
   type CrmReconcileItem,
   type CrmReconcileStatus,
   type CrmResolveAttributionDisputeResult,
   type CrmSourceChannel,
   type CrmStage,
+  type CrmStopCareReasonCode,
   type CrmTag,
   type CrmTagColorKey,
+  type ManageStopCareResult,
 } from "@/lib/crm/crm-contract";
 import {
   crmApiFetch,
@@ -104,11 +106,70 @@ import { CRM_TAG_COLOR_OPTIONS, CrmTagBadge } from "./crm-tag-badge";
 
 export type CrmManagementTab =
   | "queue"
-  | "campaigns"
   | "reconcile"
-  | "weights"
+  | "analytics"
   | "settings"
-  | "analytics";
+  | "weights";
+
+export type ManagementPoolView = "COMMON_POOL" | "ASSIGNED" | "STOP_CARE";
+
+export type CommonPoolFilterState = {
+  source_channel: CrmSourceChannel | "";
+  offboarding_origin_kind: CrmOffboardingOriginKind | "";
+  project_id: string;
+  industrial_park_id: string;
+  min_off_days: string;
+  only_with_phone: boolean;
+  search: string;
+};
+
+export function parseMinOffDaysInput(raw: string): number | null | "invalid" {
+  const trimmed = raw.trim();
+  if (trimmed === "") return null;
+  const parsed = Number(trimmed);
+  if (!Number.isInteger(parsed) || parsed < 0 || parsed > 365) return "invalid";
+  return parsed;
+}
+
+export function buildCommonPoolAutoDispatchBody(options: {
+  filters: CommonPoolFilterState;
+  claimCount: number;
+  selectedCycleIds: readonly string[];
+  idempotencyKey: string;
+}): Record<string, unknown> {
+  const minOffParsed = parseMinOffDaysInput(options.filters.min_off_days);
+  return {
+    action: "AUTO_DISPATCH_WEIGHTED",
+    care_cycle_ids:
+      options.selectedCycleIds.length > 0 ? [...options.selectedCycleIds] : null,
+    claim_count: options.claimCount,
+    pool_bucket: "ALL",
+    source_channel: options.filters.source_channel || null,
+    offboarding_origin_kind: options.filters.offboarding_origin_kind || null,
+    project_id: options.filters.project_id || null,
+    industrial_park_id: options.filters.industrial_park_id || null,
+    min_off_days: typeof minOffParsed === "number" ? minOffParsed : null,
+    only_with_phone: options.filters.only_with_phone,
+    search: options.filters.search.trim() || null,
+    idempotency_key: options.idempotencyKey,
+  };
+}
+
+export function buildMoveToStopCareBody(options: {
+  careCycleIds: readonly string[];
+  reasonCode: CrmStopCareReasonCode | "" | null;
+  note: string | null | undefined;
+  idempotencyKey: string;
+}): Record<string, unknown> {
+  const trimmedNote = options.note?.trim() ?? "";
+  return {
+    action: "MOVE_TO_STOP_CARE",
+    care_cycle_ids: [...options.careCycleIds],
+    reason_code: options.reasonCode || null,
+    note: trimmedNote.length > 0 ? trimmedNote : null,
+    idempotency_key: options.idempotencyKey,
+  };
+}
 
 export type CrmPhase4PolicyFields = {
   auto_assign_offboarding_to_recruiter: boolean;
@@ -175,34 +236,25 @@ export function resolveManagementVisibleTabs(
 ): ReadonlyArray<{ key: CrmManagementTab; label: string }> {
   if (!access.canManageCrm) {
     return [
-      { key: "analytics", label: "Báo cáo Phễu & Hiệu suất 0-PII" },
       { key: "weights", label: "Trọng số chia Lead" },
+      { key: "analytics", label: "Báo cáo hiệu suất" },
     ];
   }
   const list: Array<{ key: CrmManagementTab; label: string }> = [
-    { key: "queue", label: "Kho chờ & Điều phối" },
-    { key: "campaigns", label: "Chiến dịch" },
+    { key: "queue", label: "Điều phối Kho Lead" },
     { key: "reconcile", label: "Đối soát & Khiếu nại" },
-    { key: "weights", label: "Trọng số chia Lead" },
-    { key: "settings", label: "Tag màu & Chính sách" },
   ];
   if (access.canViewBodAnalytics) {
-    list.push({ key: "analytics", label: "Báo cáo Phễu & Hiệu suất 0-PII" });
+    list.push({ key: "analytics", label: "Báo cáo hiệu suất" });
   }
+  list.push({ key: "settings", label: "Cấu hình & Trọng số" });
   return list;
 }
-
-export type ManagementQueueMode = "QUEUED_GENERAL" | "QUEUED_VENDOR" | "ASSIGNED";
-
-type PoolCounts = {
-  general_queued: number;
-  vendor_offboarding_queued: number;
-};
 
 type LeadsListPayload = {
   items: CrmCareCycleItem[];
   pagination: CrmPagination;
-  pool_counts?: PoolCounts;
+  pool_counts?: Partial<CrmPoolCounts>;
 };
 
 type ReconcileListPayload = {
@@ -221,12 +273,34 @@ type AssignMutationPayload = {
 
 const SOURCE_CHANNEL_LABELS: Readonly<Record<CrmSourceChannel, string>> = {
   MANUAL: "Nhập tay",
-  WEB_PORTAL: "Web hrpartner.vn",
+  WEB_PORTAL: "Web việc làm",
   ZALO_OA: "Zalo OA",
-  FACEBOOK: "Facebook",
-  OFFBOARDING: "NLĐ cũ OFF",
+  FACEBOOK: "Fanpage",
+  OFFBOARDING: "NLĐ cũ nghỉ",
   OTHER: "Nguồn khác",
 };
+
+const POOL_SOURCE_FILTER_OPTIONS: ReadonlyArray<{
+  value: CrmSourceChannel | "";
+  label: string;
+}> = [
+  { value: "", label: "Tất cả" },
+  { value: "WEB_PORTAL", label: "Web việc làm" },
+  { value: "ZALO_OA", label: "Zalo OA" },
+  { value: "FACEBOOK", label: "Fanpage" },
+  { value: "OFFBOARDING", label: "NLĐ cũ nghỉ" },
+  { value: "MANUAL", label: "Nhập tay" },
+];
+
+const POOL_ORIGIN_FILTER_OPTIONS: ReadonlyArray<{
+  value: CrmOffboardingOriginKind | "";
+  label: string;
+}> = [
+  { value: "", label: "Tất cả" },
+  { value: "HRP_DIRECT", label: "HRP trực tiếp" },
+  { value: "HRP_CTV", label: "Cộng tác viên (CTV)" },
+  { value: "VENDOR", label: "Nguồn Vendor" },
+];
 
 const STAGE_LABELS: Readonly<Record<CrmStage, string>> = {
   NEW: "Mới tiếp nhận",
@@ -423,53 +497,66 @@ export function CrmOmnichannelAnalyticsStrip({
 export function CrmManagementWorkspace({
   access,
   initialTab,
-  initialQueueMode = "QUEUED_GENERAL",
+  focusWeights = false,
+  initialPoolView = "COMMON_POOL",
   initialPoolCounts,
   initialWeightsData,
   initialPolicyData,
   initialFullAccess,
   initialQueueItems,
-  initialCampaigns,
   initialDisputes,
+  initialCatalogs,
 }: {
   access: CrmPageAccessProp;
-  initialTab: CrmManagementTab;
-  initialQueueMode?: ManagementQueueMode;
-  initialPoolCounts?: PoolCounts | null;
+  initialTab: CrmManagementTab | string;
+  focusWeights?: boolean;
+  initialPoolView?: ManagementPoolView;
+  initialPoolCounts?: Partial<CrmPoolCounts> | null;
   initialWeightsData?: CrmDispatchWeightsPayload | null;
   initialPolicyData?: (CrmPolicySettings & Partial<CrmPhase4PolicyFields>) | null;
   initialFullAccess?: CrmAccess | null;
   initialQueueItems?: CrmCareCycleItem[];
-  initialCampaigns?: CrmCampaignItem[];
   initialDisputes?: CrmAttributionDisputeItem[];
+  initialCatalogs?: CrmCatalogs | null;
 }) {
   const notify = useNotify();
   const router = useRouter();
   const pathname = usePathname();
 
   const isBodOnly = !access.canManageCrm;
+  const shouldFocusWeightsInitial =
+    !isBodOnly && (focusWeights || initialTab === "weights");
 
   const visibleTabs = useMemo(
     () => resolveManagementVisibleTabs(access),
     [access],
   );
 
-  const [activeTab, setActiveTab] = useState<CrmManagementTab>(
-    isBodOnly
-      ? initialTab === "weights"
-        ? "weights"
-        : "analytics"
-      : initialTab,
+  const [activeTab, setActiveTab] = useState<CrmManagementTab>(() => {
+    if (isBodOnly) {
+      return initialTab === "weights" ? "weights" : "analytics";
+    }
+    if (initialTab === "weights" || initialTab === "settings") {
+      return "settings";
+    }
+    if (initialTab === "reconcile") return "reconcile";
+    if (initialTab === "analytics" && access.canViewBodAnalytics) {
+      return "analytics";
+    }
+    return "queue";
+  });
+  const [catalogs, setCatalogs] = useState<CrmCatalogs | null>(
+    initialCatalogs ?? null,
   );
-  const [catalogs, setCatalogs] = useState<CrmCatalogs | null>(null);
   const [fullAccess, setFullAccess] = useState<CrmAccess | null>(
     initialFullAccess ?? null,
   );
 
+  const weightsSectionRef = useRef<HTMLDivElement | null>(null);
+  const focusWeightsPendingRef = useRef(shouldFocusWeightsInitial);
   const skipInitialWeightsFetchRef = useRef(initialWeightsData !== undefined);
   const skipInitialPolicyFetchRef = useRef(initialPolicyData !== undefined);
   const skipInitialQueueFetchRef = useRef(initialQueueItems !== undefined);
-  const skipInitialCampaignsFetchRef = useRef(initialCampaigns !== undefined);
   const skipInitialDisputesFetchRef = useRef(initialDisputes !== undefined);
 
   // Load 0-PII catalogs always; ONLY load /api/crm/access when access.canManageCrm is true.
@@ -479,6 +566,9 @@ export function CrmManagementWorkspace({
   }, []);
 
   useEffect(() => {
+    if (initialCatalogs !== undefined && (isBodOnly || initialFullAccess !== undefined)) {
+      return;
+    }
     let cancelled = false;
     async function bootShared() {
       if (isBodOnly) {
@@ -491,35 +581,56 @@ export function CrmManagementWorkspace({
       }
 
       const [catRes, accRes] = await Promise.all([
-        crmApiFetch<CrmCatalogs>("/api/crm/catalogs"),
+        initialCatalogs !== undefined
+          ? Promise.resolve(null)
+          : crmApiFetch<CrmCatalogs>("/api/crm/catalogs"),
         initialFullAccess !== undefined
           ? Promise.resolve(null)
           : crmApiFetch<CrmAccess>("/api/crm/access"),
       ]);
       if (cancelled) return;
-      if (catRes.ok) setCatalogs(catRes.data);
+      if (catRes && catRes.ok) setCatalogs(catRes.data);
       if (accRes && accRes.ok) setFullAccess(accRes.data);
     }
     void bootShared();
     return () => {
       cancelled = true;
     };
-  }, [initialFullAccess, isBodOnly]);
+  }, [initialCatalogs, initialFullAccess, isBodOnly]);
 
   const handleSelectTab = (nextTab: CrmManagementTab) => {
     if (isBodOnly && nextTab !== "analytics" && nextTab !== "weights") return;
+    if (!isBodOnly && nextTab === "weights") {
+      setActiveTab("settings");
+      router.replace(`${pathname}?tab=weights`, { scroll: false });
+      return;
+    }
     setActiveTab(nextTab);
     router.replace(`${pathname}?tab=${nextTab}`, { scroll: false });
   };
 
   // =========================================================================
-  // TAB 1: Kho chờ & Điều phối (Manager/Admin only)
+  // TAB 1: Điều phối Kho Lead (3 sub-views: COMMON_POOL / ASSIGNED / STOP_CARE)
   // =========================================================================
-  const [queueMode, setQueueMode] = useState<ManagementQueueMode>(initialQueueMode);
-  const [poolCounts, setPoolCounts] = useState<PoolCounts | null>(
+  const [poolView, setPoolView] = useState<ManagementPoolView>(initialPoolView);
+  const [poolCounts, setPoolCounts] = useState<Partial<CrmPoolCounts> | null>(
     initialPoolCounts ?? null,
   );
+  // COMMON_POOL filters
+  const [poolSourceChannel, setPoolSourceChannel] = useState<CrmSourceChannel | "">("");
+  const [poolOriginKind, setPoolOriginKind] = useState<CrmOffboardingOriginKind | "">("");
+  const [poolProjectId, setPoolProjectId] = useState("");
+  const [poolParkId, setPoolParkId] = useState("");
+  const [poolMinOffDays, setPoolMinOffDays] = useState("");
+  const [poolOnlyWithPhone, setPoolOnlyWithPhone] = useState(true);
+  // ASSIGNED filters
   const [queueAssigneeFilter, setQueueAssigneeFilter] = useState("");
+  const [onlyStopCareProposed, setOnlyStopCareProposed] = useState(false);
+  // STOP_CARE filters
+  const [stopCareReasonFilter, setStopCareReasonFilter] = useState<
+    CrmStopCareReasonCode | ""
+  >("");
+  // Shared search + pagination
   const [queueSearch, setQueueSearch] = useState("");
   const [queueAppliedSearch, setQueueAppliedSearch] = useState("");
   const [queuePage, setQueuePage] = useState(1);
@@ -536,118 +647,91 @@ export function CrmManagementWorkspace({
   const [queueError, setQueueError] = useState<string | null>(null);
   const [selectedCycleIds, setSelectedCycleIds] = useState<string[]>([]);
   const [assignTargetUserId, setAssignTargetUserId] = useState("");
+  const [autoDispatchCount, setAutoDispatchCount] = useState("20");
+  const [stopCareReasonCode, setStopCareReasonCode] = useState<CrmStopCareReasonCode>(
+    CRM_STOP_CARE_REASON_CODES[0],
+  );
+  const [assignedStopCareReasonCode, setAssignedStopCareReasonCode] = useState<
+    CrmStopCareReasonCode | ""
+  >("");
+  const [stopCareNote, setStopCareNote] = useState("");
   const [assignBusy, setAssignBusy] = useState(false);
+  const [stopCareBusy, setStopCareBusy] = useState(false);
 
-  // Campaigns
-  const [campaigns, setCampaigns] = useState<CrmCampaignItem[]>(
-    initialCampaigns ?? [],
-  );
-  const [campaignsLoaded, setCampaignsLoaded] = useState(
-    initialCampaigns !== undefined,
-  );
-  const [campaignsLoading, setCampaignsLoading] = useState(false);
-  const [campaignsError, setCampaignsError] = useState<string | null>(null);
-  const [campaignSearch, setCampaignSearch] = useState("");
-  const [campaignDialogOpen, setCampaignDialogOpen] = useState(false);
-  const [editingCampaign, setEditingCampaign] = useState<CrmCampaignItem | null>(null);
-  const [campCode, setCampCode] = useState("");
-  const [campName, setCampName] = useState("");
-  const [campChannelHint, setCampChannelHint] = useState<CrmSourceChannel | "">("");
-  const [campProjectId, setCampProjectId] = useState("");
-  const [campParkId, setCampParkId] = useState("");
-  const [campManagerId, setCampManagerId] = useState("");
-  const [campActive, setCampActive] = useState(true);
-  const [campBusy, setCampBusy] = useState(false);
+  const switchPoolView = (nextView: ManagementPoolView) => {
+    setPoolView(nextView);
+    setSelectedCycleIds([]);
+    setStopCareNote("");
+    setAssignedStopCareReasonCode("");
+    setQueuePage(1);
+  };
 
-  const loadQueue = useCallback(
-    async (
-      mode: ManagementQueueMode,
-      assigneeId: string,
-      searchText: string,
-      targetPage: number,
-    ) => {
-      if (isBodOnly) return;
-      setQueueLoading(true);
-      setQueueError(null);
-      const params = new URLSearchParams();
-      params.set("queue_state", mode === "ASSIGNED" ? "ASSIGNED" : "QUEUED");
-      const poolBucket: CrmPoolBucket =
-        mode === "QUEUED_GENERAL"
-          ? "GENERAL"
-          : mode === "QUEUED_VENDOR"
-            ? "VENDOR_OFFBOARDING"
-            : "ALL";
-      params.set("pool_bucket", poolBucket);
-      if (mode === "ASSIGNED" && assigneeId) {
-        params.set("assigned_app_user_id", assigneeId);
-      }
-      if (searchText.trim()) {
-        params.set("search", searchText.trim());
-      }
-      params.set("page", String(targetPage));
-      params.set("page_size", String(QUEUE_PAGE_SIZE));
-
-      const res = await crmApiFetch<LeadsListPayload>(
-        `/api/crm/leads?${params.toString()}`,
-      );
-      setQueueLoading(false);
-      if (!res.ok) {
-        setQueueError(res.message);
-        return;
-      }
-      setQueueItems(res.data.items);
-      setQueuePagination(res.data.pagination);
-      if (res.data.pool_counts) {
-        setPoolCounts(res.data.pool_counts);
-      }
-      setSelectedCycleIds([]);
-    },
-    [isBodOnly],
-  );
-
-  const loadCampaigns = useCallback(async () => {
+  const loadQueue = useCallback(async () => {
     if (isBodOnly) return;
-    setCampaignsLoading(true);
-    setCampaignsError(null);
-    const res = await crmApiFetch<{ items: CrmCampaignItem[] }>(
-      "/api/crm/campaigns?include_inactive=true",
+    setQueueLoading(true);
+    setQueueError(null);
+    const params = new URLSearchParams();
+    params.set("pool_view", poolView);
+    params.set("pool_bucket", "ALL");
+
+    if (poolView === "COMMON_POOL") {
+      if (poolSourceChannel) params.set("source_channel", poolSourceChannel);
+      if (poolOriginKind) params.set("offboarding_origin_kind", poolOriginKind);
+      if (poolProjectId) params.set("target_project_id", poolProjectId);
+      if (poolParkId) params.set("target_industrial_park_id", poolParkId);
+      const parsedMinOff = parseMinOffDaysInput(poolMinOffDays);
+      if (typeof parsedMinOff === "number") {
+        params.set("min_off_days", String(parsedMinOff));
+      }
+      params.set("only_with_phone", poolOnlyWithPhone ? "true" : "false");
+    } else if (poolView === "ASSIGNED") {
+      if (queueAssigneeFilter) {
+        params.set("assigned_app_user_id", queueAssigneeFilter);
+      }
+      if (onlyStopCareProposed) {
+        params.set("only_stop_care_proposed", "true");
+      }
+    } else if (poolView === "STOP_CARE") {
+      if (stopCareReasonFilter) {
+        params.set("stop_care_reason_code", stopCareReasonFilter);
+      }
+    }
+
+    if (queueAppliedSearch.trim()) {
+      params.set("search", queueAppliedSearch.trim());
+    }
+    params.set("page", String(queuePage));
+    params.set("page_size", String(QUEUE_PAGE_SIZE));
+
+    const res = await crmApiFetch<LeadsListPayload>(
+      `/api/crm/leads?${params.toString()}`,
     );
-    setCampaignsLoading(false);
+    setQueueLoading(false);
     if (!res.ok) {
-      setCampaignsError(res.message);
+      setQueueError(res.message);
       return;
     }
-    setCampaigns(res.data.items);
-    setCampaignsLoaded(true);
-  }, [isBodOnly]);
-
-  useEffect(() => {
-    if (isBodOnly || initialCampaigns !== undefined || initialTab === "campaigns") {
-      return;
+    setQueueItems(res.data.items);
+    setQueuePagination(res.data.pagination);
+    if (res.data.pool_counts) {
+      setPoolCounts(res.data.pool_counts);
     }
-    let cancelled = false;
-    queueMicrotask(() => {
-      if (!cancelled) void loadCampaigns();
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [initialCampaigns, initialTab, isBodOnly, loadCampaigns]);
-
-  useEffect(() => {
-    if (isBodOnly || activeTab !== "campaigns") return;
-    if (skipInitialCampaignsFetchRef.current) {
-      skipInitialCampaignsFetchRef.current = false;
-      return;
-    }
-    let cancelled = false;
-    queueMicrotask(() => {
-      if (!cancelled) void loadCampaigns();
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [activeTab, isBodOnly, loadCampaigns]);
+    setSelectedCycleIds([]);
+  }, [
+    isBodOnly,
+    onlyStopCareProposed,
+    poolMinOffDays,
+    poolOnlyWithPhone,
+    poolOriginKind,
+    poolParkId,
+    poolProjectId,
+    poolSourceChannel,
+    poolView,
+    queueAppliedSearch,
+    queueAssigneeFilter,
+    queuePage,
+    stopCareReasonFilter,
+  ]);
 
   useEffect(() => {
     if (isBodOnly || activeTab !== "queue") return;
@@ -658,36 +742,12 @@ export function CrmManagementWorkspace({
     let cancelled = false;
     queueMicrotask(() => {
       if (cancelled) return;
-      void loadQueue(queueMode, queueAssigneeFilter, queueAppliedSearch, queuePage);
+      void loadQueue();
     });
     return () => {
       cancelled = true;
     };
-  }, [
-    activeTab,
-    isBodOnly,
-    loadQueue,
-    queueAppliedSearch,
-    queueAssigneeFilter,
-    queueMode,
-    queuePage,
-  ]);
-
-  const activeCampaignCount = campaignsLoaded
-    ? campaigns.filter((c) => c.active).length
-    : (catalogs?.active_campaigns?.length ?? 0);
-
-  const filteredCampaigns = useMemo(() => {
-    const q = campaignSearch.trim().toLocaleLowerCase("vi");
-    if (!q) return campaigns;
-    return campaigns.filter(
-      (camp) =>
-        camp.code.toLocaleLowerCase("vi").includes(q) ||
-        camp.name.toLocaleLowerCase("vi").includes(q) ||
-        (camp.target_project_name ?? "").toLocaleLowerCase("vi").includes(q) ||
-        (camp.target_industrial_park_name ?? "").toLocaleLowerCase("vi").includes(q),
-    );
-  }, [campaignSearch, campaigns]);
+  }, [activeTab, isBodOnly, loadQueue]);
 
   const allQueueSelected =
     queueItems.length > 0 &&
@@ -710,21 +770,21 @@ export function CrmManagementWorkspace({
       return;
     }
     if (!assignTargetUserId) {
-      notify.warning({ title: "Vui lòng chọn nhân sự MKT phụ trách." });
+      notify.warning({ title: "Vui lòng chọn Nhân viên phụ trách." });
       return;
     }
-    const action = queueMode === "ASSIGNED" ? "REASSIGN" : "ASSIGN";
-    const poolBucket: CrmAssignPoolBucket =
-      queueMode === "QUEUED_VENDOR" ? "VENDOR_OFFBOARDING" : "GENERAL";
+    const action = poolView === "ASSIGNED" ? "REASSIGN" : "ASSIGN";
     setAssignBusy(true);
+    const key = newIdempotencyKey("assign");
     const res = await crmJsonRequest<AssignMutationPayload>("/api/crm/leads/assign", {
       method: "POST",
-      idempotencyKey: newIdempotencyKey("assign"),
+      idempotencyKey: key,
       body: {
         action,
         care_cycle_ids: selectedCycleIds,
         target_app_user_id: assignTargetUserId,
-        ...(action === "ASSIGN" ? { pool_bucket: poolBucket } : {}),
+        pool_bucket: "ALL",
+        idempotency_key: key,
       },
     });
     setAssignBusy(false);
@@ -735,23 +795,25 @@ export function CrmManagementWorkspace({
     notify.success({
       title:
         action === "ASSIGN"
-          ? `Đã giao ${res.data.affected_count} Lead cho nhân sự phụ trách`
-          : `Đã chuyển phụ trách ${res.data.affected_count} Lead`,
+          ? `Đã giao ${res.data.affected_count} Lead cho Nhân viên phụ trách`
+          : `Đã chuyển người phụ trách ${res.data.affected_count} Lead`,
       description:
         res.data.skipped_cycle_ids.length > 0
           ? `${res.data.skipped_cycle_ids.length} Lead bỏ qua do trạng thái không còn phù hợp.`
           : undefined,
     });
-    await loadQueue(queueMode, queueAssigneeFilter, queueAppliedSearch, queuePage);
+    await loadQueue();
   };
 
   const handleReclaimExpired = async () => {
     setAssignBusy(true);
+    const key = newIdempotencyKey("reclaim");
     const res = await crmJsonRequest<AssignMutationPayload>("/api/crm/leads/assign", {
       method: "POST",
-      idempotencyKey: newIdempotencyKey("reclaim"),
+      idempotencyKey: key,
       body: {
         action: "RECLAIM_EXPIRED",
+        idempotency_key: key,
       },
     });
     setAssignBusy(false);
@@ -761,9 +823,9 @@ export function CrmManagementWorkspace({
     }
     if (res.data.affected_count > 0) {
       notify.success({
-        title: `Đã thu hồi ${res.data.affected_count} đầu việc quá hạn về Kho chờ`,
+        title: `Đã thu hồi ${res.data.affected_count} đầu việc quá hạn về Kho Lead chung`,
       });
-      await loadQueue(queueMode, queueAssigneeFilter, queueAppliedSearch, queuePage);
+      await loadQueue();
     } else {
       notify.info({
         title: "Không có đầu việc nào quá hạn cần thu hồi lúc này.",
@@ -772,22 +834,41 @@ export function CrmManagementWorkspace({
   };
 
   const handleAutoDispatchWeighted = async () => {
-    if (queueMode === "QUEUED_VENDOR") return;
+    if (poolView !== "COMMON_POOL") return;
+    const parsedCount = Number(autoDispatchCount.trim());
+    if (!Number.isInteger(parsedCount) || parsedCount < 1 || parsedCount > 200) {
+      notify.warning({
+        title: "Số lượng chia tự động phải là số nguyên từ 1 đến 200.",
+      });
+      return;
+    }
+    const parsedMinOff = parseMinOffDaysInput(poolMinOffDays);
+    if (parsedMinOff === "invalid") {
+      notify.warning({
+        title: "Số ngày nghỉ tối thiểu phải là số nguyên từ 0 đến 365.",
+      });
+      return;
+    }
     setAssignBusy(true);
     const key = newIdempotencyKey("autodispatch");
-    const targetIds =
-      queueMode === "QUEUED_GENERAL" && selectedCycleIds.length > 0
-        ? selectedCycleIds
-        : undefined;
+    const body = buildCommonPoolAutoDispatchBody({
+      filters: {
+        source_channel: poolSourceChannel,
+        offboarding_origin_kind: poolOriginKind,
+        project_id: poolProjectId,
+        industrial_park_id: poolParkId,
+        min_off_days: poolMinOffDays,
+        only_with_phone: poolOnlyWithPhone,
+        search: queueAppliedSearch,
+      },
+      claimCount: parsedCount,
+      selectedCycleIds,
+      idempotencyKey: key,
+    });
     const res = await crmJsonRequest<AssignMutationPayload>("/api/crm/leads/assign", {
       method: "POST",
       idempotencyKey: key,
-      body: {
-        action: "AUTO_DISPATCH_WEIGHTED",
-        care_cycle_ids: targetIds,
-        claim_count: 50,
-        idempotency_key: key,
-      },
+      body,
     });
     setAssignBusy(false);
     if (!res.ok) {
@@ -801,23 +882,146 @@ export function CrmManagementWorkspace({
         title: `Đã chia tự động ${dispatchedCount} Lead theo Trọng số`,
         description:
           skippedCount > 0
-            ? `${skippedCount} Lead bỏ qua (chạm giới hạn đang mở hoặc không có nhân sự khả dụng).`
+            ? `${skippedCount} Lead bỏ qua (chạm giới hạn đang mở hoặc không có nhân viên khả dụng).`
             : undefined,
       });
-      await loadQueue(queueMode, queueAssigneeFilter, queueAppliedSearch, queuePage);
+      await loadQueue();
     } else {
       notify.info({
         title: "Chưa chia thêm được Lead nào theo Trọng số",
         description:
           skippedCount > 0
-            ? `${skippedCount} Lead bỏ qua do nhân sự đã đủ hạn mức, tắt nhận tự động hoặc là người vừa trả Lead.`
-            : "Kho chờ hiện không có Lead phù hợp để chia tự động.",
+            ? `${skippedCount} Lead bỏ qua do nhân viên đã đủ hạn mức, tắt nhận tự động hoặc là người vừa trả Lead.`
+            : "Kho Lead chung hiện không có Lead phù hợp bộ lọc để chia tự động.",
       });
     }
   };
 
+  const handleMoveToStopCare = async (
+    targetIds: readonly string[],
+    options?: {
+      reasonCode?: CrmStopCareReasonCode | "" | null;
+      note?: string | null;
+    },
+  ) => {
+    if (targetIds.length === 0) {
+      notify.warning({ title: "Vui lòng chọn ít nhất 1 hồ sơ Lead." });
+      return;
+    }
+    setStopCareBusy(true);
+    const key = newIdempotencyKey("move_stop_care");
+    const body = buildMoveToStopCareBody({
+      careCycleIds: targetIds,
+      reasonCode:
+        options?.reasonCode !== undefined ? options.reasonCode : stopCareReasonCode,
+      note: options?.note !== undefined ? options.note : stopCareNote,
+      idempotencyKey: key,
+    });
+    const res = await crmJsonRequest<ManageStopCareResult>("/api/crm/leads/stop-care", {
+      method: "POST",
+      idempotencyKey: key,
+      body,
+    });
+    setStopCareBusy(false);
+    if (!res.ok) {
+      notify.error({
+        title: "Chưa chuyển được vào Kho Ngừng chăm sóc",
+        description: res.message,
+      });
+      return;
+    }
+    notify.success({
+      title: `Đã chuyển ${res.data.processed_count} hồ sơ vào Kho Ngừng chăm sóc`,
+      description:
+        res.data.skipped_count > 0
+          ? `${res.data.skipped_count} hồ sơ bỏ qua do trạng thái không phù hợp.`
+          : undefined,
+    });
+    setStopCareNote("");
+    setAssignedStopCareReasonCode("");
+    await loadQueue();
+  };
+
+  const handleRejectStopCareProposal = async (targetIds: readonly string[]) => {
+    if (targetIds.length === 0) {
+      notify.warning({ title: "Vui lòng chọn ít nhất 1 hồ sơ có đề xuất." });
+      return;
+    }
+    setStopCareBusy(true);
+    const key = newIdempotencyKey("reject_stop_care");
+    const res = await crmJsonRequest<ManageStopCareResult>("/api/crm/leads/stop-care", {
+      method: "POST",
+      idempotencyKey: key,
+      body: {
+        action: "REJECT_STOP_CARE_PROPOSAL",
+        care_cycle_ids: [...targetIds],
+        idempotency_key: key,
+      },
+    });
+    setStopCareBusy(false);
+    if (!res.ok) {
+      notify.error({
+        title: "Chưa bác được đề xuất ngừng chăm sóc",
+        description: res.message,
+      });
+      return;
+    }
+    notify.success({
+      title: `Đã bác đề xuất ngừng chăm sóc cho ${res.data.processed_count} hồ sơ`,
+      description:
+        res.data.skipped_count > 0
+          ? `${res.data.skipped_count} hồ sơ bỏ qua (không có đề xuất đang chờ).`
+          : undefined,
+    });
+    await loadQueue();
+  };
+
+  const handleRestoreFromStopCare = async (targetIds: readonly string[]) => {
+    if (targetIds.length === 0) {
+      notify.warning({ title: "Vui lòng chọn ít nhất 1 hồ sơ cần khôi phục." });
+      return;
+    }
+    setStopCareBusy(true);
+    const key = newIdempotencyKey("restore_stop_care");
+    const res = await crmJsonRequest<ManageStopCareResult>("/api/crm/leads/stop-care", {
+      method: "POST",
+      idempotencyKey: key,
+      body: {
+        action: "RESTORE_TO_POOL",
+        care_cycle_ids: [...targetIds],
+        idempotency_key: key,
+      },
+    });
+    setStopCareBusy(false);
+    if (!res.ok) {
+      notify.error({
+        title: "Chưa khôi phục được về Kho Lead chung",
+        description: res.message,
+      });
+      return;
+    }
+    if (res.data.processed_count > 0) {
+      notify.success({
+        title: `Đã khôi phục ${res.data.processed_count} hồ sơ về Kho Lead chung`,
+        description:
+          res.data.skipped_count > 0
+            ? `${res.data.skipped_count} hồ sơ bỏ qua do khách hàng đã có chu kỳ chăm sóc đang mở.`
+            : undefined,
+      });
+    } else {
+      notify.info({
+        title: "Không có hồ sơ nào được khôi phục",
+        description:
+          res.data.skipped_count > 0
+            ? `${res.data.skipped_count} hồ sơ bỏ qua do khách hàng đã có chu kỳ chăm sóc đang mở.`
+            : undefined,
+      });
+    }
+    await loadQueue();
+  };
+
   // =========================================================================
-  // TAB 2.5: Trọng số chia Lead (0-PII — BoD/Admin chỉnh sửa, Manager chỉ xem)
+  // Trọng số chia Lead (0-PII — BoD/Admin chỉnh sửa, Manager chỉ xem)
   // =========================================================================
   const [weightsData, setWeightsData] = useState<CrmDispatchWeightsPayload | null>(
     initialWeightsData ?? null,
@@ -846,7 +1050,9 @@ export function CrmManagementWorkspace({
   }, []);
 
   useEffect(() => {
-    if (activeTab !== "weights") return;
+    const needsWeights =
+      activeTab === "weights" || (!isBodOnly && activeTab === "settings");
+    if (!needsWeights) return;
     if (skipInitialWeightsFetchRef.current) {
       skipInitialWeightsFetchRef.current = false;
       return;
@@ -858,7 +1064,19 @@ export function CrmManagementWorkspace({
     return () => {
       cancelled = true;
     };
-  }, [activeTab, loadWeights]);
+  }, [activeTab, isBodOnly, loadWeights]);
+
+  useEffect(() => {
+    if (activeTab !== "settings" || !focusWeightsPendingRef.current) return;
+    focusWeightsPendingRef.current = false;
+    const timer = setTimeout(() => {
+      weightsSectionRef.current?.scrollIntoView({
+        behavior: "smooth",
+        block: "start",
+      });
+    }, 60);
+    return () => clearTimeout(timer);
+  }, [activeTab]);
 
   const canEditWeights = weightsData?.can_edit_weights === true;
 
@@ -934,82 +1152,6 @@ export function CrmManagementWorkspace({
       title: `Đã lưu trọng số chia Lead cho ${item.display_name}`,
     });
     await loadWeights();
-  };
-
-  const openCampaignModal = (camp: CrmCampaignItem | null) => {
-    setEditingCampaign(camp);
-    setCampCode(camp?.code ?? "");
-    setCampName(camp?.name ?? "");
-    setCampChannelHint(camp?.channel_hint ?? "");
-    setCampProjectId(camp?.target_project_id ?? "");
-    setCampParkId(camp?.target_industrial_park_id ?? "");
-    setCampManagerId(camp?.manager_app_user_id ?? "");
-    setCampActive(camp ? camp.active : true);
-    setCampaignDialogOpen(true);
-  };
-
-  const handleSaveCampaign = async (event: React.FormEvent) => {
-    event.preventDefault();
-    setCampBusy(true);
-    const res = await crmJsonRequest<CrmCampaignItem>("/api/crm/campaigns", {
-      method: "POST",
-      idempotencyKey: newIdempotencyKey("camp"),
-      body: {
-        campaign_id: editingCampaign?.campaign_id ?? null,
-        expected_version: editingCampaign ? editingCampaign.version : null,
-        code: campCode.trim(),
-        name: campName.trim(),
-        channel_hint: campChannelHint || null,
-        target_project_id: campProjectId || null,
-        target_industrial_park_id: campParkId || null,
-        manager_app_user_id: campManagerId || null,
-        active: campActive,
-      },
-    });
-    setCampBusy(false);
-    if (!res.ok) {
-      notify.error({ title: res.message });
-      if (res.code === "VERSION_CONFLICT") {
-        await loadCampaigns();
-      }
-      return;
-    }
-    notify.success({
-      title: editingCampaign
-        ? `Đã cập nhật chiến dịch "${res.data.name}"`
-        : `Đã tạo chiến dịch "${res.data.name}"`,
-    });
-    setCampaignDialogOpen(false);
-    await Promise.all([loadCampaigns(), refreshCatalogs()]);
-  };
-
-  const handleToggleCampaignActive = async (camp: CrmCampaignItem) => {
-    const res = await crmJsonRequest<CrmCampaignItem>("/api/crm/campaigns", {
-      method: "POST",
-      idempotencyKey: newIdempotencyKey("camptog"),
-      body: {
-        campaign_id: camp.campaign_id,
-        expected_version: camp.version,
-        code: camp.code,
-        name: camp.name,
-        channel_hint: camp.channel_hint,
-        target_project_id: camp.target_project_id,
-        target_industrial_park_id: camp.target_industrial_park_id,
-        manager_app_user_id: camp.manager_app_user_id,
-        active: !camp.active,
-      },
-    });
-    if (!res.ok) {
-      notify.error({ title: res.message });
-      if (res.code === "VERSION_CONFLICT") await loadCampaigns();
-      return;
-    }
-    notify.info({
-      title: res.data.active
-        ? `Đã kích hoạt chiến dịch "${res.data.name}"`
-        : `Đã tạm dừng chiến dịch "${res.data.name}"`,
-    });
-    await Promise.all([loadCampaigns(), refreshCatalogs()]);
   };
 
   // =========================================================================
@@ -1267,7 +1409,6 @@ export function CrmManagementWorkspace({
       excluded_leave_reason_keywords: [
         ...(p4?.excluded_leave_reason_keywords ?? []),
       ] as string[],
-      allow_agent_self_claim_queue: p4?.allow_agent_self_claim_queue ?? true,
       auto_assign_offboarding_to_recruiter:
         p4?.auto_assign_offboarding_to_recruiter ?? true,
       recruiter_offboarding_priority_days: String(
@@ -1318,7 +1459,6 @@ export function CrmManagementWorkspace({
         p.recare_cooldown_after_closed_cycle_days,
       ),
       excluded_leave_reason_keywords: [...p.excluded_leave_reason_keywords],
-      allow_agent_self_claim_queue: p.allow_agent_self_claim_queue,
       auto_assign_offboarding_to_recruiter:
         p4.auto_assign_offboarding_to_recruiter ?? true,
       recruiter_offboarding_priority_days: String(
@@ -1602,7 +1742,7 @@ export function CrmManagementWorkspace({
           policyForm.recare_cooldown_after_closed_cycle_days,
         ),
         excluded_leave_reason_keywords: policyForm.excluded_leave_reason_keywords,
-        allow_agent_self_claim_queue: policyForm.allow_agent_self_claim_queue,
+        allow_agent_self_claim_queue: false,
         auto_assign_offboarding_to_recruiter:
           policyForm.auto_assign_offboarding_to_recruiter,
         recruiter_offboarding_priority_days: x1Days,
@@ -1625,13 +1765,12 @@ export function CrmManagementWorkspace({
   };
 
   // =========================================================================
-  // TAB 4: Báo cáo Phễu & Ma trận Hiệu suất Convert 0-PII (Manager / Admin / BOD)
+  // TAB 3: Báo cáo hiệu suất (Manager / Admin / BOD — 0-PII)
   // =========================================================================
   const [analyticsFilters, setAnalyticsFilters] = useState({
     date_from: "",
     date_to: "",
     source_channel: "" as CrmSourceChannel | "",
-    campaign_id: "",
     project_id: "",
   });
   const [analyticsData, setAnalyticsData] = useState<CrmAnalyticsSummary | null>(
@@ -1649,7 +1788,6 @@ export function CrmManagementWorkspace({
       if (f.date_from) params.set("date_from", f.date_from);
       if (f.date_to) params.set("date_to", f.date_to);
       if (f.source_channel) params.set("source_channel", f.source_channel);
-      if (f.campaign_id) params.set("campaign_id", f.campaign_id);
       if (f.project_id) params.set("project_id", f.project_id);
 
       const query = params.toString();
@@ -1688,14 +1826,6 @@ export function CrmManagementWorkspace({
       ),
     [analyticsData],
   );
-  const maxCampaignCycles = useMemo(
-    () =>
-      Math.max(
-        1,
-        ...(analyticsData?.by_campaign ?? []).map((r) => r.cycle_count),
-      ),
-    [analyticsData],
-  );
   const maxProjectCycles = useMemo(
     () =>
       Math.max(
@@ -1710,21 +1840,298 @@ export function CrmManagementWorkspace({
     [analyticsData],
   );
 
+  const commonPoolCount =
+    poolCounts?.common_pool_queued ?? poolCounts?.general_queued ?? null;
+  const assignedActiveCount = poolCounts?.assigned_active ?? null;
+  const stopCareProposedCount = poolCounts?.stop_care_proposed_count ?? 0;
+  const stopCareArchivedCount = poolCounts?.stop_care_archived ?? null;
+
+  const renderWeightsSection = () => (
+    <div
+      ref={weightsSectionRef}
+      id="crm-settings-weights-section"
+      data-testid="crm-weights-panel"
+      className={styles.workspace}
+    >
+      <FilterToolbar
+        summary={
+          <span className="inline-flex flex-wrap items-center gap-2">
+            <span>
+              Trọng số chia Lead nội bộ:{" "}
+              <strong className={styles.tabNums}>
+                {filteredWeightItems.length}
+              </strong>{" "}
+              nhân viên
+            </span>
+            {weightsData ? (
+              <StatusBadge
+                tone={
+                  weightsData.auto_weighted_dispatch_enabled ? "success" : "neutral"
+                }
+                dot
+              >
+                {weightsData.auto_weighted_dispatch_enabled
+                  ? "Tự động chia sau thu hồi: ĐANG BẬT"
+                  : "Tự động chia sau thu hồi: ĐANG TẮT"}
+              </StatusBadge>
+            ) : null}
+          </span>
+        }
+        actions={
+          <Button
+            type="button"
+            variant="outline"
+            size="md"
+            disabled={weightsLoading}
+            onClick={() => void loadWeights()}
+          >
+            <RefreshCw
+              className={weightsLoading ? "h-4 w-4 animate-spin" : "h-4 w-4"}
+              aria-hidden="true"
+            />
+            Làm mới
+          </Button>
+        }
+      >
+        <div className="flex flex-wrap items-end gap-3">
+          <div className={styles.fieldGroup}>
+            <label htmlFor="weights-search" className={styles.fieldLabel}>
+              Tìm mã NV / nhân viên / phòng ban
+            </label>
+            <div className="relative">
+              <Search
+                className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted"
+                aria-hidden="true"
+              />
+              <input
+                id="weights-search"
+                type="text"
+                className={`${styles.inputControl} ${styles.inputControlWithIcon}`}
+                placeholder="Nhập mã NV, họ tên hoặc phòng ban..."
+                value={weightsSearch}
+                onChange={(e) => setWeightsSearch(e.target.value)}
+              />
+            </div>
+          </div>
+        </div>
+      </FilterToolbar>
+
+      {weightsData && !canEditWeights ? (
+        <StatusBanner
+          tone="info"
+          title="Chế độ chỉ xem trọng số"
+          dataTestId="crm-weights-readonly-banner"
+        >
+          Chỉ Ban Giám đốc (CRM_BOD_VIEWER) hoặc Quản trị CRM (CRM_ADMIN / Full Admin) mới có quyền điều chỉnh trọng số chia Lead.
+        </StatusBanner>
+      ) : null}
+
+      {weightsError ? <ErrorState detail={weightsError} /> : null}
+
+      {weightsLoading && !weightsData ? (
+        <Card>
+          <div className="h-40 animate-pulse rounded-xl bg-surface-muted" />
+        </Card>
+      ) : !weightsError && filteredWeightItems.length === 0 ? (
+        <EmptyState
+          title="Chưa có nhân viên nội bộ phù hợp"
+          description="Danh sách chỉ hiển thị nhân viên nội bộ được cấp quyền chăm sóc CRM."
+        />
+      ) : (
+        <DataTableContainer>
+          <table className={DATA_TABLE_CLASS}>
+            <thead className={DATA_TABLE_HEAD_CLASS}>
+              <tr>
+                <th className={DATA_TABLE_TH_CLASS}>Mã NV</th>
+                <th className={DATA_TABLE_TH_CLASS}>Nhân viên phụ trách</th>
+                <th className={DATA_TABLE_TH_CLASS}>Phòng ban</th>
+                <th className={DATA_TABLE_TH_CLASS}>Trọng số (0–10)</th>
+                <th className={DATA_TABLE_TH_CLASS}>Nhận tự động</th>
+                <th className={DATA_TABLE_TH_CLASS}>Giới hạn đang mở</th>
+                <th className={`${DATA_TABLE_TH_CLASS} text-right`}>
+                  Đang giữ / Quá hạn
+                </th>
+                <th className={`${DATA_TABLE_TH_CLASS} text-right`}>
+                  Đã chia / Convert 7 ngày
+                </th>
+                <th className={`${DATA_TABLE_TH_CLASS} text-right`}>Lưu</th>
+              </tr>
+            </thead>
+            <tbody>
+              {filteredWeightItems.map((item) => {
+                const draft = weightDrafts[item.app_user_id] ?? {
+                  allocation_weight: String(item.allocation_weight),
+                  auto_dispatch_enabled: item.auto_dispatch_enabled,
+                  max_open_assigned:
+                    item.max_open_assigned === null
+                      ? ""
+                      : String(item.max_open_assigned),
+                };
+                const isSaving = savingWeightUserId === item.app_user_id;
+                return (
+                  <tr
+                    key={item.app_user_id}
+                    className={DATA_TABLE_ROW_CLASS}
+                    data-testid={`crm-weight-row-${item.app_user_id}`}
+                  >
+                    <td
+                      data-label="Mã NV"
+                      className={`${DATA_TABLE_TD_CLASS} font-mono text-xs ${styles.tabNums}`}
+                    >
+                      {item.employee_code ?? "—"}
+                    </td>
+                    <td data-card-header="true" className={DATA_TABLE_TD_CLASS}>
+                      <span className="font-semibold text-[var(--navy)]">
+                        {item.display_name}
+                      </span>
+                    </td>
+                    <td
+                      data-label="Phòng ban"
+                      className={`${DATA_TABLE_TD_CLASS} text-xs text-muted`}
+                    >
+                      {item.department_name ?? "—"}
+                    </td>
+                    <td data-label="Trọng số (0–10)" className={DATA_TABLE_TD_CLASS}>
+                      <input
+                        type="number"
+                        min={0}
+                        max={10}
+                        step="0.25"
+                        disabled={!canEditWeights || isSaving}
+                        data-testid={`crm-weight-input-${item.app_user_id}`}
+                        aria-label={`Trọng số chia Lead của ${item.display_name}`}
+                        className={`${styles.inputControl} ${styles.weightNumberInput} ${styles.tabNums}`}
+                        value={draft.allocation_weight}
+                        onChange={(e) =>
+                          setWeightDrafts((prev) => ({
+                            ...prev,
+                            [item.app_user_id]: {
+                              ...draft,
+                              allocation_weight: e.target.value,
+                            },
+                          }))
+                        }
+                      />
+                    </td>
+                    <td data-label="Nhận tự động" className={DATA_TABLE_TD_CLASS}>
+                      <label className={styles.checkboxTouchWrap}>
+                        <input
+                          type="checkbox"
+                          disabled={!canEditWeights || isSaving}
+                          data-testid={`crm-weight-enabled-${item.app_user_id}`}
+                          aria-label={`Bật nhận tự động cho ${item.display_name}`}
+                          className={styles.checkboxTouch}
+                          checked={draft.auto_dispatch_enabled}
+                          onChange={(e) =>
+                            setWeightDrafts((prev) => ({
+                              ...prev,
+                              [item.app_user_id]: {
+                                ...draft,
+                                auto_dispatch_enabled: e.target.checked,
+                              },
+                            }))
+                          }
+                        />
+                      </label>
+                    </td>
+                    <td data-label="Giới hạn đang mở" className={DATA_TABLE_TD_CLASS}>
+                      <input
+                        type="number"
+                        min={1}
+                        max={5000}
+                        step={1}
+                        placeholder="Không giới hạn"
+                        disabled={!canEditWeights || isSaving}
+                        data-testid={`crm-weight-cap-${item.app_user_id}`}
+                        aria-label={`Giới hạn đang mở của ${item.display_name}`}
+                        className={`${styles.inputControl} ${styles.weightCapInput} ${styles.tabNums}`}
+                        value={draft.max_open_assigned}
+                        onChange={(e) =>
+                          setWeightDrafts((prev) => ({
+                            ...prev,
+                            [item.app_user_id]: {
+                              ...draft,
+                              max_open_assigned: e.target.value,
+                            },
+                          }))
+                        }
+                      />
+                    </td>
+                    <td
+                      data-label="Đang giữ / Quá hạn"
+                      className={`${DATA_TABLE_TD_CLASS} text-right ${styles.tabNums}`}
+                    >
+                      <span className="inline-flex items-center justify-end gap-1.5">
+                        <strong>{item.open_assigned_count}</strong>
+                        <span className="text-muted">/</span>
+                        {item.overdue_open_count > 0 ? (
+                          <StatusBadge tone="danger">
+                            {item.overdue_open_count}
+                          </StatusBadge>
+                        ) : (
+                          <span className="text-muted">0</span>
+                        )}
+                      </span>
+                    </td>
+                    <td
+                      data-label="Đã chia / Convert 7 ngày"
+                      className={`${DATA_TABLE_TD_CLASS} text-right ${styles.tabNums}`}
+                    >
+                      <span>
+                        {item.assigned_last_7d_count} /{" "}
+                        <strong className="text-primary">
+                          {item.converted_last_7d_count}
+                        </strong>
+                      </span>
+                    </td>
+                    <td
+                      data-card-actions="true"
+                      className={`${DATA_TABLE_TD_CLASS} text-right`}
+                    >
+                      {canEditWeights ? (
+                        <RowActionCluster>
+                          <Button
+                            type="button"
+                            variant="primary"
+                            size="sm"
+                            loading={isSaving}
+                            disabled={isSaving}
+                            data-testid={`crm-weight-save-${item.app_user_id}`}
+                            onClick={() => void handleSaveWeight(item)}
+                          >
+                            <Save className="h-3.5 w-3.5" aria-hidden="true" />
+                            Lưu
+                          </Button>
+                        </RowActionCluster>
+                      ) : (
+                        <StatusBadge tone="neutral">Chỉ xem</StatusBadge>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </DataTableContainer>
+      )}
+    </div>
+  );
+
   return (
     <PageShell>
       <PageHeader
-        title="Đối soát & Quản lý CRM"
+        title="Quản lý CRM"
         badge={
           isBodOnly ? (
             <StatusBadge tone="info" dot>
-              Chế độ BOD · 0-PII
+              Chế độ BOD
             </StatusBadge>
           ) : null
         }
         description={
           isBodOnly
-            ? "Theo dõi phễu chuyển đổi 0-PII và điều chỉnh trọng số chia Lead theo nhân sự nội bộ (không hiển thị PII ứng viên)."
-            : "Điều phối Kho chờ, quản lý Chiến dịch, đối soát ghi công với QLDA, trọng số chia Lead, Tag màu, chính sách động và báo cáo hiệu suất."
+            ? "Điều chỉnh trọng số chia Lead và theo dõi báo cáo hiệu suất chuyển đổi theo nhân sự nội bộ."
+            : "Điều phối Kho Lead chung, đối soát ghi công với QLDA, báo cáo hiệu suất và cấu hình trọng số, tag màu, chính sách bảo hộ."
         }
       />
 
@@ -1745,11 +2152,6 @@ export function CrmManagementWorkspace({
                   onClick={() => handleSelectTab(tab.key)}
                 >
                   <span>{tab.label}</span>
-                  {tab.key === "campaigns" && activeCampaignCount > 0 ? (
-                    <span className={styles.tabCountPill}>
-                      {activeCampaignCount}
-                    </span>
-                  ) : null}
                   {tab.key === "reconcile" &&
                   ((reconcileStatus === "PENDING_RECONCILE"
                     ? reconcilePagination.total_count
@@ -1768,7 +2170,7 @@ export function CrmManagementWorkspace({
         </div>
 
         {/* ================================================================= */}
-        {/* TAB 1: KHO CHỜ & ĐIỀU PHỐI                                        */}
+        {/* TAB 1: ĐIỀU PHỐI KHO LEAD (3 SUB-VIEWS)                           */}
         {/* ================================================================= */}
         {!isBodOnly && activeTab === "queue" ? (
           <div role="tabpanel" className={styles.workspace}>
@@ -1779,53 +2181,67 @@ export function CrmManagementWorkspace({
                   <strong className={styles.tabNums}>
                     {queuePagination.total_count}
                   </strong>{" "}
-                  Lead ở trạng thái{" "}
+                  hồ sơ trong{" "}
                   <strong>
-                    {queueMode === "QUEUED_GENERAL"
-                      ? "Kho chờ"
-                      : queueMode === "QUEUED_VENDOR"
-                        ? "Kho NLĐ Vendor nghỉ"
-                        : "Đang phụ trách"}
+                    {poolView === "COMMON_POOL"
+                      ? "Kho Lead chung"
+                      : poolView === "ASSIGNED"
+                        ? "Đã giao nhân viên"
+                        : "Kho Ngừng chăm sóc"}
                   </strong>
                 </span>
               }
               actions={
                 <>
-                  {queueMode !== "QUEUED_VENDOR" ? (
+                  {poolView === "COMMON_POOL" ? (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <label className="inline-flex items-center gap-1.5 text-xs font-medium text-muted">
+                        <span>Số lượng chia</span>
+                        <input
+                          type="number"
+                          min={1}
+                          max={200}
+                          step={1}
+                          aria-label="Số lượng chia tự động theo Trọng số"
+                          data-testid="crm-auto-dispatch-count-input"
+                          className={`${styles.inputControl} ${styles.dispatchCountInput} ${styles.tabNums}`}
+                          value={autoDispatchCount}
+                          onChange={(e) => setAutoDispatchCount(e.target.value)}
+                        />
+                      </label>
+                      <Button
+                        type="button"
+                        variant="primary"
+                        size="md"
+                        loading={assignBusy}
+                        disabled={assignBusy}
+                        data-testid="crm-auto-dispatch-weighted-btn"
+                        onClick={() => void handleAutoDispatchWeighted()}
+                      >
+                        <Sparkles className="h-4 w-4" aria-hidden="true" />
+                        Chia tự động theo Trọng số
+                      </Button>
+                    </div>
+                  ) : null}
+                  {poolView === "ASSIGNED" ? (
                     <Button
                       type="button"
-                      variant="primary"
+                      variant="danger-outline"
                       size="md"
                       loading={assignBusy}
-                      disabled={assignBusy}
-                      data-testid="crm-auto-dispatch-weighted-btn"
-                      onClick={() => void handleAutoDispatchWeighted()}
+                      data-testid="crm-reclaim-expired-btn"
+                      onClick={() => void handleReclaimExpired()}
                     >
-                      <Sparkles className="h-4 w-4" aria-hidden="true" />
-                      Chia tự động theo Trọng số
+                      <RotateCcw className="h-4 w-4" aria-hidden="true" />
+                      Thu hồi đầu việc quá hạn
                     </Button>
                   ) : null}
                   <Button
-                    variant="danger-outline"
-                    size="md"
-                    loading={assignBusy}
-                    onClick={() => void handleReclaimExpired()}
-                  >
-                    <RotateCcw className="h-4 w-4" aria-hidden="true" />
-                    Thu hồi đầu việc quá hạn
-                  </Button>
-                  <Button
+                    type="button"
                     variant="outline"
                     size="md"
                     disabled={queueLoading}
-                    onClick={() =>
-                      void loadQueue(
-                        queueMode,
-                        queueAssigneeFilter,
-                        queueAppliedSearch,
-                        queuePage,
-                      )
-                    }
+                    onClick={() => void loadQueue()}
                   >
                     <RefreshCw
                       className={queueLoading ? "h-4 w-4 animate-spin" : "h-4 w-4"}
@@ -1842,144 +2258,374 @@ export function CrmManagementWorkspace({
                   setQueuePage(1);
                   setQueueAppliedSearch(queueSearch);
                 }}
-                className="flex flex-wrap items-end gap-3"
+                className="space-y-3"
               >
-                <div className={styles.fieldGroup}>
-                  <span className={styles.fieldLabel}>Chế độ danh sách</span>
-                  <div className="inline-flex flex-wrap rounded-full border border-border bg-surface-muted p-1">
-                    <button
-                      type="button"
-                      data-testid="crm-queue-mode-general"
-                      onClick={() => {
-                        setQueueMode("QUEUED_GENERAL");
-                        setQueueAssigneeFilter("");
-                        setQueuePage(1);
-                      }}
-                      className={`inline-flex min-h-9 items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold transition ${
-                        queueMode === "QUEUED_GENERAL"
-                          ? "bg-primary text-on-primary"
-                          : "text-muted hover:text-foreground"
-                      }`}
-                    >
-                      <span>Kho chờ</span>
-                      {poolCounts !== null ? (
-                        <span className={styles.tabCountPill}>
-                          {poolCounts.general_queued}
-                        </span>
-                      ) : null}
-                    </button>
-                    <button
-                      type="button"
-                      data-testid="crm-queue-mode-vendor"
-                      onClick={() => {
-                        setQueueMode("QUEUED_VENDOR");
-                        setQueueAssigneeFilter("");
-                        setQueuePage(1);
-                      }}
-                      className={`inline-flex min-h-9 items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold transition ${
-                        queueMode === "QUEUED_VENDOR"
-                          ? "bg-primary text-on-primary"
-                          : "text-muted hover:text-foreground"
-                      }`}
-                    >
-                      <span>Kho NLĐ Vendor nghỉ</span>
-                      {poolCounts !== null ? (
-                        <span className={styles.tabCountPill}>
-                          {poolCounts.vendor_offboarding_queued}
-                        </span>
-                      ) : null}
-                    </button>
-                    <button
-                      type="button"
-                      data-testid="crm-queue-mode-assigned"
-                      onClick={() => {
-                        setQueueMode("ASSIGNED");
-                        setQueuePage(1);
-                      }}
-                      className={`inline-flex min-h-9 items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold transition ${
-                        queueMode === "ASSIGNED"
-                          ? "bg-primary text-on-primary"
-                          : "text-muted hover:text-foreground"
-                      }`}
-                    >
-                      <span>Đang phụ trách</span>
-                    </button>
+                {/* 3 Sub-view Switcher */}
+                <div className="flex flex-wrap items-end justify-between gap-3">
+                  <div className={styles.fieldGroup}>
+                    <span className={styles.fieldLabel}>Phân kho điều phối</span>
+                    <div className="inline-flex flex-wrap rounded-full border border-border bg-surface-muted p-1">
+                      <button
+                        type="button"
+                        data-testid="crm-pool-view-common"
+                        aria-pressed={poolView === "COMMON_POOL"}
+                        onClick={() => switchPoolView("COMMON_POOL")}
+                        className={`inline-flex min-h-9 items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold transition ${
+                          poolView === "COMMON_POOL"
+                            ? "bg-primary text-on-primary"
+                            : "text-muted hover:text-foreground"
+                        }`}
+                      >
+                        <span>Kho Lead chung</span>
+                        {commonPoolCount !== null ? (
+                          <span className={styles.tabCountPill}>
+                            {commonPoolCount}
+                          </span>
+                        ) : null}
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="crm-pool-view-assigned"
+                        aria-pressed={poolView === "ASSIGNED"}
+                        onClick={() => switchPoolView("ASSIGNED")}
+                        className={`inline-flex min-h-9 items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold transition ${
+                          poolView === "ASSIGNED"
+                            ? "bg-primary text-on-primary"
+                            : "text-muted hover:text-foreground"
+                        }`}
+                      >
+                        <span>Đã giao nhân viên</span>
+                        {assignedActiveCount !== null ? (
+                          <span className={styles.tabCountPill}>
+                            {assignedActiveCount}
+                          </span>
+                        ) : null}
+                      </button>
+                      <button
+                        type="button"
+                        data-testid="crm-pool-view-stop-care"
+                        aria-pressed={poolView === "STOP_CARE"}
+                        onClick={() => switchPoolView("STOP_CARE")}
+                        className={`inline-flex min-h-9 items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold transition ${
+                          poolView === "STOP_CARE"
+                            ? "bg-primary text-on-primary"
+                            : "text-muted hover:text-foreground"
+                        }`}
+                      >
+                        <span>Kho Ngừng chăm sóc</span>
+                        {stopCareArchivedCount !== null ? (
+                          <span className={styles.tabCountPill}>
+                            {stopCareArchivedCount}
+                          </span>
+                        ) : null}
+                      </button>
+                    </div>
                   </div>
                 </div>
 
-                {queueMode === "ASSIGNED" ? (
-                  <div className={styles.fieldGroup}>
-                    <label htmlFor="q-assignee-filter" className={styles.fieldLabel}>
-                      Lọc theo nhân sự MKT
-                    </label>
-                    <select
-                      id="q-assignee-filter"
-                      className={styles.inputControl}
-                      value={queueAssigneeFilter}
-                      onChange={(e) => {
-                        setQueueAssigneeFilter(e.target.value);
-                        setQueuePage(1);
-                      }}
-                    >
-                      <option value="">Tất cả nhân sự</option>
-                      {(catalogs?.crm_assignees ?? []).map((u) => (
-                        <option key={u.app_user_id} value={u.app_user_id}>
-                          {u.display_name}
-                        </option>
-                      ))}
-                    </select>
+                {/* COMMON_POOL Quick Filters */}
+                {poolView === "COMMON_POOL" ? (
+                  <div className="space-y-3">
+                    <div className={styles.chipSection}>
+                      <span className={styles.fieldLabel}>Nguồn kênh</span>
+                      <div
+                        className={styles.chipRow}
+                        data-testid="crm-pool-source-filter"
+                      >
+                        {POOL_SOURCE_FILTER_OPTIONS.map((opt) => (
+                          <button
+                            key={opt.value || "ALL"}
+                            type="button"
+                            data-active={poolSourceChannel === opt.value}
+                            className={styles.poolChip}
+                            onClick={() => {
+                              setPoolSourceChannel(opt.value);
+                              setQueuePage(1);
+                            }}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className={styles.chipSection}>
+                      <span className={styles.fieldLabel}>Nguồn tuyển đợt cũ</span>
+                      <div
+                        className={styles.chipRow}
+                        data-testid="crm-pool-origin-filter"
+                      >
+                        {POOL_ORIGIN_FILTER_OPTIONS.map((opt) => (
+                          <button
+                            key={opt.value || "ALL"}
+                            type="button"
+                            data-active={poolOriginKind === opt.value}
+                            className={styles.poolChip}
+                            onClick={() => {
+                              setPoolOriginKind(opt.value);
+                              setQueuePage(1);
+                            }}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className={styles.filterGrid}>
+                      <div className={styles.fieldGroup}>
+                        <label htmlFor="pool-project" className={styles.fieldLabel}>
+                          Dự án
+                        </label>
+                        <select
+                          id="pool-project"
+                          data-testid="crm-pool-project-filter"
+                          className={styles.inputControl}
+                          value={poolProjectId}
+                          onChange={(e) => {
+                            setPoolProjectId(e.target.value);
+                            setQueuePage(1);
+                          }}
+                        >
+                          <option value="">Tất cả dự án</option>
+                          {(catalogs?.projects ?? []).map((p) => (
+                            <option key={p.project_id} value={p.project_id}>
+                              {p.display_name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div className={styles.fieldGroup}>
+                        <label htmlFor="pool-kcn" className={styles.fieldLabel}>
+                          Khu công nghiệp
+                        </label>
+                        <select
+                          id="pool-kcn"
+                          data-testid="crm-pool-kcn-filter"
+                          className={styles.inputControl}
+                          value={poolParkId}
+                          onChange={(e) => {
+                            setPoolParkId(e.target.value);
+                            setQueuePage(1);
+                          }}
+                        >
+                          <option value="">Tất cả KCN</option>
+                          {(catalogs?.industrial_parks ?? []).map((ip) => (
+                            <option
+                              key={ip.industrial_park_id}
+                              value={ip.industrial_park_id}
+                            >
+                              {ip.display_name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div className={styles.fieldGroup}>
+                        <label htmlFor="pool-min-off-days" className={styles.fieldLabel}>
+                          Nghỉ tối thiểu (ngày)
+                        </label>
+                        <input
+                          id="pool-min-off-days"
+                          type="number"
+                          min={0}
+                          max={365}
+                          step={1}
+                          data-testid="crm-pool-min-off-days"
+                          placeholder="Tùy chọn (0–365)"
+                          className={`${styles.inputControl} ${styles.tabNums}`}
+                          value={poolMinOffDays}
+                          onChange={(e) => {
+                            setPoolMinOffDays(e.target.value);
+                            setQueuePage(1);
+                          }}
+                        />
+                      </div>
+
+                      <div className={styles.fieldGroup}>
+                        <label htmlFor="q-search" className={styles.fieldLabel}>
+                          Tìm kiếm nhanh
+                        </label>
+                        <div className="flex items-center gap-2">
+                          <div className="relative min-w-0 flex-1">
+                            <Search
+                              className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted"
+                              aria-hidden="true"
+                            />
+                            <input
+                              id="q-search"
+                              type="text"
+                              data-testid="crm-pool-search"
+                              className={`${styles.inputControl} ${styles.inputControlWithIcon}`}
+                              placeholder="Tên / SĐT / Mã NLD- / Vendor-CTV / Lý do nghỉ..."
+                              value={queueSearch}
+                              onChange={(e) => setQueueSearch(e.target.value)}
+                            />
+                          </div>
+                          <Button type="submit" variant="primary" size="md">
+                            Tìm
+                          </Button>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <label className="inline-flex min-h-11 md:min-h-8 items-center gap-2 text-xs font-medium text-foreground cursor-pointer">
+                        <input
+                          type="checkbox"
+                          data-testid="crm-pool-only-with-phone"
+                          className={styles.checkboxTouch}
+                          checked={poolOnlyWithPhone}
+                          onChange={(e) => {
+                            setPoolOnlyWithPhone(e.target.checked);
+                            setQueuePage(1);
+                          }}
+                        />
+                        <span>Có số điện thoại</span>
+                      </label>
+                    </div>
                   </div>
                 ) : null}
 
-                <div className={styles.fieldGroup}>
-                  <label htmlFor="q-search" className={styles.fieldLabel}>
-                    Tìm tên / SĐT / mã NLD
-                  </label>
-                  <div className="flex items-center gap-2">
-                    <div className="relative">
-                      <Search
-                        className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted"
-                        aria-hidden="true"
-                      />
-                      <input
-                        id="q-search"
-                        type="text"
-                        className={`${styles.inputControl} ${styles.inputControlWithIcon}`}
-                        placeholder="Tìm kiếm..."
-                        value={queueSearch}
-                        onChange={(e) => setQueueSearch(e.target.value)}
-                      />
+                {/* ASSIGNED Filters */}
+                {poolView === "ASSIGNED" ? (
+                  <div className="flex flex-wrap items-end gap-3">
+                    <div className={styles.fieldGroup}>
+                      <label htmlFor="q-assignee-filter" className={styles.fieldLabel}>
+                        Nhân viên phụ trách
+                      </label>
+                      <select
+                        id="q-assignee-filter"
+                        className={styles.inputControl}
+                        value={queueAssigneeFilter}
+                        onChange={(e) => {
+                          setQueueAssigneeFilter(e.target.value);
+                          setQueuePage(1);
+                        }}
+                      >
+                        <option value="">Tất cả nhân viên</option>
+                        {(catalogs?.crm_assignees ?? []).map((u) => (
+                          <option key={u.app_user_id} value={u.app_user_id}>
+                            {u.display_name}
+                          </option>
+                        ))}
+                      </select>
                     </div>
-                    <Button type="submit" variant="primary" size="md">
-                      Tìm
-                    </Button>
+
+                    <div className={styles.fieldGroup}>
+                      <span className={styles.fieldLabel}>Lọc đề xuất duyệt</span>
+                      <button
+                        type="button"
+                        data-testid="crm-assigned-stop-care-proposed-chip"
+                        data-active={onlyStopCareProposed}
+                        className={`${styles.poolChip} ${styles.poolChipOrange}`}
+                        onClick={() => {
+                          setOnlyStopCareProposed((prev) => !prev);
+                          setQueuePage(1);
+                        }}
+                      >
+                        <span>Đề xuất ngừng chăm sóc</span>
+                        <span className={styles.tabCountPill}>
+                          {stopCareProposedCount}
+                        </span>
+                      </button>
+                    </div>
+
+                    <div className={styles.fieldGroup}>
+                      <label htmlFor="q-search-assigned" className={styles.fieldLabel}>
+                        Tìm tên / SĐT / mã NLD
+                      </label>
+                      <div className="flex items-center gap-2">
+                        <div className="relative">
+                          <Search
+                            className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted"
+                            aria-hidden="true"
+                          />
+                          <input
+                            id="q-search-assigned"
+                            type="text"
+                            className={`${styles.inputControl} ${styles.inputControlWithIcon}`}
+                            placeholder="Tìm kiếm..."
+                            value={queueSearch}
+                            onChange={(e) => setQueueSearch(e.target.value)}
+                          />
+                        </div>
+                        <Button type="submit" variant="primary" size="md">
+                          Tìm
+                        </Button>
+                      </div>
+                    </div>
                   </div>
-                </div>
+                ) : null}
+
+                {/* STOP_CARE Filters */}
+                {poolView === "STOP_CARE" ? (
+                  <div className="flex flex-wrap items-end gap-3">
+                    <div className={styles.fieldGroup}>
+                      <label htmlFor="stop-care-reason-filter" className={styles.fieldLabel}>
+                        Lý do ngừng chăm sóc
+                      </label>
+                      <select
+                        id="stop-care-reason-filter"
+                        data-testid="crm-stop-care-reason-filter"
+                        className={styles.inputControl}
+                        value={stopCareReasonFilter}
+                        onChange={(e) => {
+                          setStopCareReasonFilter(
+                            e.target.value as CrmStopCareReasonCode | "",
+                          );
+                          setQueuePage(1);
+                        }}
+                      >
+                        <option value="">Tất cả lý do</option>
+                        {CRM_STOP_CARE_REASON_CODES.map((code) => (
+                          <option key={code} value={code}>
+                            {CRM_STOP_CARE_REASON_LABELS[code]}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className={styles.fieldGroup}>
+                      <label htmlFor="q-search-stop" className={styles.fieldLabel}>
+                        Tìm tên / SĐT / mã NLD / lý do nghỉ
+                      </label>
+                      <div className="flex items-center gap-2">
+                        <div className="relative">
+                          <Search
+                            className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted"
+                            aria-hidden="true"
+                          />
+                          <input
+                            id="q-search-stop"
+                            type="text"
+                            className={`${styles.inputControl} ${styles.inputControlWithIcon}`}
+                            placeholder="Tìm kiếm..."
+                            value={queueSearch}
+                            onChange={(e) => setQueueSearch(e.target.value)}
+                          />
+                        </div>
+                        <Button type="submit" variant="primary" size="md">
+                          Tìm
+                        </Button>
+                      </div>
+                    </div>
+                  </div>
+                ) : null}
               </form>
             </FilterToolbar>
-
-            {queueMode === "QUEUED_VENDOR" ? (
-              <StatusBanner
-                tone="info"
-                dataTestId="crm-queue-vendor-banner"
-                title="Kho riêng NLĐ Vendor nghỉ việc"
-              >
-                Lead từ nguồn Vendor nghỉ việc được giữ riêng ở kho này để Quản lý
-                giao việc thủ công, không hiển thị ở kho tự nhận của nhân sự và không
-                đưa vào chia tự động theo Trọng số.
-              </StatusBanner>
-            ) : null}
 
             {queueError ? <ErrorState detail={queueError} /> : null}
 
             {!queueError && queueItems.length === 0 && !queueLoading ? (
               <EmptyState
                 title={
-                  queueMode === "QUEUED_GENERAL"
-                    ? "Kho chờ hiện đang trống"
-                    : queueMode === "QUEUED_VENDOR"
-                      ? "Kho NLĐ Vendor nghỉ hiện đang trống"
-                      : "Không có Lead đang phụ trách khớp bộ lọc"
+                  poolView === "COMMON_POOL"
+                    ? "Kho Lead chung hiện chưa có hồ sơ khớp bộ lọc"
+                    : poolView === "ASSIGNED"
+                      ? "Không có hồ sơ Đã giao nhân viên khớp bộ lọc"
+                      : "Kho Ngừng chăm sóc hiện đang trống"
                 }
               />
             ) : (
@@ -2008,11 +2654,30 @@ export function CrmManagementWorkspace({
                           />
                         </label>
                       </th>
-                      <th className={DATA_TABLE_TH_CLASS}>Ứng viên / Lead</th>
+                      <th className={DATA_TABLE_TH_CLASS}>Họ tên / Mã NLĐ</th>
                       <th className={DATA_TABLE_TH_CLASS}>Số điện thoại</th>
-                      <th className={DATA_TABLE_TH_CLASS}>Nguồn & Dự án</th>
-                      <th className={DATA_TABLE_TH_CLASS}>Giai đoạn & Tag</th>
-                      <th className={DATA_TABLE_TH_CLASS}>Phụ trách hiện tại</th>
+                      <th className={DATA_TABLE_TH_CLASS}>
+                        Nguồn / Dự án cũ / Lý do nghỉ
+                      </th>
+                      {poolView === "STOP_CARE" ? (
+                        <>
+                          <th className={DATA_TABLE_TH_CLASS}>
+                            Lý do ngừng chăm sóc &amp; Ngày đưa vào
+                          </th>
+                          <th className={`${DATA_TABLE_TH_CLASS} text-right`}>
+                            Thao tác
+                          </th>
+                        </>
+                      ) : (
+                        <>
+                          <th className={DATA_TABLE_TH_CLASS}>Giai đoạn &amp; Tag</th>
+                          <th className={DATA_TABLE_TH_CLASS}>
+                            {poolView === "ASSIGNED"
+                              ? "Nhân viên phụ trách & Đề xuất"
+                              : "Trạng thái điều phối"}
+                          </th>
+                        </>
+                      )}
                     </tr>
                   </thead>
                   <tbody>
@@ -2021,6 +2686,7 @@ export function CrmManagementWorkspace({
                       const originBadge = getOffboardingOriginBadge(
                         item.offboarding_origin_kind,
                         item.offboarding_partner_name,
+                        { includeDirect: true },
                       );
                       return (
                         <tr key={item.care_cycle_id} className={DATA_TABLE_ROW_CLASS}>
@@ -2047,6 +2713,16 @@ export function CrmManagementWorkspace({
                                 <span className="font-semibold text-[var(--navy)]">
                                   {item.full_name}
                                 </span>
+                                {item.stop_care_proposed_at && poolView !== "STOP_CARE" ? (
+                                  <StatusBadge
+                                    tone="warning"
+                                    dot
+                                    dataTestId="crm-queue-stop-care-proposed-badge"
+                                    className="border-orange-500/40 bg-orange-500/15 text-orange-800 dark:text-orange-200"
+                                  >
+                                    Đề xuất ngừng chăm sóc
+                                  </StatusBadge>
+                                ) : null}
                                 {item.reapplied_after_dnc ? (
                                   <StatusBadge tone="warning" dot>
                                     Khách chủ động ứng tuyển lại
@@ -2067,9 +2743,12 @@ export function CrmManagementWorkspace({
                             data-label="Số điện thoại"
                             className={`${DATA_TABLE_TD_CLASS} font-mono ${styles.tabNums}`}
                           >
-                            {item.primary_phone ?? "—"}
+                            {item.primary_phone ?? "Chưa có SĐT"}
                           </td>
-                          <td data-label="Nguồn & Dự án" className={DATA_TABLE_TD_CLASS}>
+                          <td
+                            data-label="Nguồn / Dự án cũ / Lý do nghỉ"
+                            className={DATA_TABLE_TD_CLASS}
+                          >
                             <div className="flex flex-col gap-0.5 text-xs">
                               <div className="flex flex-wrap items-center gap-1.5">
                                 <span className="font-medium">
@@ -2084,40 +2763,193 @@ export function CrmManagementWorkspace({
                                 ) : null}
                               </div>
                               {originBadge?.detail ? (
-                                <span className="text-xs text-muted">
+                                <span className="text-xs font-medium text-foreground">
                                   {originBadge.detail}
                                 </span>
                               ) : null}
-                              <span className="text-muted">
-                                {item.target_project_name ??
-                                  item.target_industrial_park_name ??
-                                  "Chưa gắn dự án"}
-                              </span>
-                            </div>
-                          </td>
-                          <td data-label="Giai đoạn & Tag" className={DATA_TABLE_TD_CLASS}>
-                            <div className="flex flex-col gap-1">
-                              <StatusBadge tone="neutral">
-                                {STAGE_LABELS[item.stage] ?? item.stage}
-                              </StatusBadge>
-                              {item.tags.length > 0 ? (
-                                <div className="flex flex-wrap gap-1">
-                                  {item.tags.map((t) => (
-                                    <CrmTagBadge key={t.tag_id} tag={t} compact />
-                                  ))}
-                                </div>
+                              {item.offboarding_last_project_name ||
+                              item.offboarding_last_off_date ? (
+                                <span className={`text-muted ${styles.tabNums}`}>
+                                  {item.offboarding_last_project_name
+                                    ? `Dự án cũ: ${item.offboarding_last_project_name}`
+                                    : "NLĐ nghỉ việc"}
+                                  {item.offboarding_last_off_date
+                                    ? ` · Nghỉ ${formatHcmDateOnly(item.offboarding_last_off_date)}`
+                                    : ""}
+                                  {item.days_since_off !== null &&
+                                  item.days_since_off !== undefined
+                                    ? ` (${item.days_since_off} ngày)`
+                                    : ""}
+                                </span>
+                              ) : null}
+                              {item.offboarding_leave_reason ? (
+                                <span className="text-muted">
+                                  Lý do nghỉ: {item.offboarding_leave_reason}
+                                </span>
+                              ) : null}
+                              {item.target_project_name ||
+                              item.target_industrial_park_name ? (
+                                <span className="text-muted">
+                                  Mục tiêu:{" "}
+                                  {[
+                                    item.target_project_name,
+                                    item.target_industrial_park_name,
+                                  ]
+                                    .filter(Boolean)
+                                    .join(" · ")}
+                                </span>
                               ) : null}
                             </div>
                           </td>
-                          <td data-label="Phụ trách" className={DATA_TABLE_TD_CLASS}>
-                            {item.assigned_display_name ? (
-                              <span className="font-medium">
-                                {item.assigned_display_name}
-                              </span>
-                            ) : (
-                              <StatusBadge tone="warning">Chưa giao</StatusBadge>
-                            )}
-                          </td>
+
+                          {poolView === "STOP_CARE" ? (
+                            <>
+                              <td
+                                data-label="Lý do ngừng chăm sóc"
+                                className={DATA_TABLE_TD_CLASS}
+                              >
+                                <div className="flex flex-col gap-1 text-xs">
+                                  {item.stop_care_reason_code ? (
+                                    <div>
+                                      <StatusBadge tone="danger">
+                                        {
+                                          CRM_STOP_CARE_REASON_LABELS[
+                                            item.stop_care_reason_code
+                                          ]
+                                        }
+                                      </StatusBadge>
+                                    </div>
+                                  ) : (
+                                    <StatusBadge tone="neutral">Chưa rõ lý do</StatusBadge>
+                                  )}
+                                  {item.stop_care_note ? (
+                                    <span className="text-foreground whitespace-pre-wrap">
+                                      {item.stop_care_note}
+                                    </span>
+                                  ) : null}
+                                  {item.stop_care_at ? (
+                                    <span className={`text-[11px] text-muted ${styles.tabNums}`}>
+                                      Đưa vào: {formatHcmDateTime(item.stop_care_at)}
+                                      {item.stop_care_by_display_name
+                                        ? ` · ${item.stop_care_by_display_name}`
+                                        : ""}
+                                    </span>
+                                  ) : null}
+                                </div>
+                              </td>
+                              <td
+                                data-card-actions="true"
+                                className={`${DATA_TABLE_TD_CLASS} text-right`}
+                              >
+                                <RowActionCluster>
+                                  <Button
+                                    type="button"
+                                    variant="outline"
+                                    size="sm"
+                                    loading={stopCareBusy}
+                                    disabled={stopCareBusy}
+                                    data-testid={`crm-stop-care-restore-${item.care_cycle_id}`}
+                                    onClick={() =>
+                                      void handleRestoreFromStopCare([item.care_cycle_id])
+                                    }
+                                  >
+                                    <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                                    Khôi phục về Kho Lead chung
+                                  </Button>
+                                </RowActionCluster>
+                              </td>
+                            </>
+                          ) : (
+                            <>
+                              <td
+                                data-label="Giai đoạn & Tag"
+                                className={DATA_TABLE_TD_CLASS}
+                              >
+                                <div className="flex flex-col gap-1">
+                                  <StatusBadge tone="neutral">
+                                    {STAGE_LABELS[item.stage] ?? item.stage}
+                                  </StatusBadge>
+                                  {item.tags.length > 0 ? (
+                                    <div className="flex flex-wrap gap-1">
+                                      {item.tags.map((t) => (
+                                        <CrmTagBadge key={t.tag_id} tag={t} compact />
+                                      ))}
+                                    </div>
+                                  ) : null}
+                                </div>
+                              </td>
+                              <td
+                                data-label="Nhân viên phụ trách"
+                                className={DATA_TABLE_TD_CLASS}
+                              >
+                                <div className="flex flex-col gap-1 text-xs">
+                                  {item.assigned_display_name ? (
+                                    <span className="font-medium">
+                                      {item.assigned_display_name}
+                                    </span>
+                                  ) : (
+                                    <StatusBadge tone="warning">
+                                      Kho Lead chung
+                                    </StatusBadge>
+                                  )}
+                                  {poolView === "ASSIGNED" && item.stop_care_proposed_at ? (
+                                    <div className="space-y-1 pt-0.5">
+                                      {item.stop_care_proposed_reason_code ? (
+                                        <p className="text-[11px] font-medium text-orange-800 dark:text-orange-200">
+                                          Lý do:{" "}
+                                          {
+                                            CRM_STOP_CARE_REASON_LABELS[
+                                              item.stop_care_proposed_reason_code
+                                            ]
+                                          }
+                                        </p>
+                                      ) : null}
+                                      {item.stop_care_proposed_note ? (
+                                        <p className="text-[11px] text-muted">
+                                          {item.stop_care_proposed_note}
+                                        </p>
+                                      ) : null}
+                                      <div className="flex flex-wrap items-center gap-1 pt-0.5">
+                                        <Button
+                                          type="button"
+                                          variant="danger-outline"
+                                          size="sm"
+                                          disabled={stopCareBusy}
+                                          onClick={() =>
+                                            void handleMoveToStopCare(
+                                              [item.care_cycle_id],
+                                              {
+                                                reasonCode:
+                                                  item.stop_care_proposed_reason_code ??
+                                                  null,
+                                                note:
+                                                  item.stop_care_proposed_note ?? null,
+                                              },
+                                            )
+                                          }
+                                        >
+                                          Duyệt ngừng chăm sóc
+                                        </Button>
+                                        <Button
+                                          type="button"
+                                          variant="ghost"
+                                          size="sm"
+                                          disabled={stopCareBusy}
+                                          onClick={() =>
+                                            void handleRejectStopCareProposal([
+                                              item.care_cycle_id,
+                                            ])
+                                          }
+                                        >
+                                          Bác đề xuất
+                                        </Button>
+                                      </div>
+                                    </div>
+                                  ) : null}
+                                </div>
+                              </td>
+                            </>
+                          )}
                         </tr>
                       );
                     })}
@@ -2126,225 +2958,264 @@ export function CrmManagementWorkspace({
               </DataTableContainer>
             )}
 
-            {/* Assign / Reassign Bar */}
-            <section
-              aria-label="Giao việc hoặc chuyển người phụ trách"
-              className={styles.bulkActionBar}
-            >
-              <div className="space-y-0.5">
-                <p className="inline-flex items-center gap-1.5 text-sm font-semibold text-[var(--navy)]">
-                  <UserCheck className="h-4 w-4 text-primary" aria-hidden="true" />
-                  Đã chọn{" "}
-                  <span className={`text-primary ${styles.tabNums}`}>
-                    {selectedCycleIds.length}
-                  </span>{" "}
-                  Lead để điều phối
-                </p>
-                <p className="text-xs text-muted">
-                  Chọn nhân sự MKT từ danh sách nội bộ được cấp quyền CRM.
-                </p>
-              </div>
-              <div className={styles.bulkControls}>
-                <div className={styles.fieldGroup}>
-                  <label htmlFor="assign-target-user" className={styles.fieldLabel}>
-                    Nhân sự MKT nhận việc
-                  </label>
-                  <select
-                    id="assign-target-user"
-                    className={styles.inputControl}
-                    value={assignTargetUserId}
-                    onChange={(e) => setAssignTargetUserId(e.target.value)}
-                  >
-                    <option value="">-- Chọn nhân sự MKT --</option>
-                    {(catalogs?.crm_assignees ?? []).map((u) => (
-                      <option key={u.app_user_id} value={u.app_user_id}>
-                        {u.display_name}
-                      </option>
-                    ))}
-                  </select>
+            {/* Sub-view Bulk Action Bar */}
+            {poolView === "COMMON_POOL" ? (
+              <section
+                aria-label="Điều phối Kho Lead chung"
+                className={styles.bulkActionBar}
+              >
+                <div className="space-y-0.5">
+                  <p className="inline-flex items-center gap-1.5 text-sm font-semibold text-[var(--navy)]">
+                    <UserCheck className="h-4 w-4 text-primary" aria-hidden="true" />
+                    Đã chọn{" "}
+                    <span className={`text-primary ${styles.tabNums}`}>
+                      {selectedCycleIds.length}
+                    </span>{" "}
+                    Lead trong Kho Lead chung
+                  </p>
+                  <p className="text-xs text-muted">
+                    Giao trực tiếp cho Nhân viên phụ trách hoặc đưa vào Kho Ngừng chăm sóc.
+                  </p>
                 </div>
-                <Button
-                  variant="primary"
-                  size="md"
-                  disabled={
-                    selectedCycleIds.length === 0 ||
-                    !assignTargetUserId ||
-                    assignBusy
-                  }
-                  loading={assignBusy}
-                  onClick={() => void handleAssignOrReassign()}
-                >
-                  {queueMode === "ASSIGNED"
-                    ? "Chuyển người phụ trách"
-                    : "Giao việc"}
-                </Button>
-              </div>
-            </section>
-          </div>
-        ) : null}
+                <div className={styles.bulkControls}>
+                  <div className={styles.bulkGroup}>
+                    <div className={styles.fieldGroup}>
+                      <label htmlFor="assign-target-user" className={styles.fieldLabel}>
+                        Nhân viên phụ trách
+                      </label>
+                      <select
+                        id="assign-target-user"
+                        className={styles.inputControl}
+                        value={assignTargetUserId}
+                        onChange={(e) => setAssignTargetUserId(e.target.value)}
+                      >
+                        <option value="">-- Chọn Nhân viên phụ trách --</option>
+                        {(catalogs?.crm_assignees ?? []).map((u) => (
+                          <option key={u.app_user_id} value={u.app_user_id}>
+                            {u.display_name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <Button
+                      type="button"
+                      variant="primary"
+                      size="md"
+                      data-testid="crm-pool-assign-btn"
+                      disabled={
+                        selectedCycleIds.length === 0 ||
+                        !assignTargetUserId ||
+                        assignBusy
+                      }
+                      loading={assignBusy}
+                      onClick={() => void handleAssignOrReassign()}
+                    >
+                      Giao nhân viên
+                    </Button>
+                  </div>
 
-        {/* ================================================================= */}
-        {/* TAB 1.5: CHIẾN DỊCH TUYỂN DỤNG & TÁI CHĂM SÓC                     */}
-        {/* ================================================================= */}
-        {!isBodOnly && activeTab === "campaigns" ? (
-          <div
-            role="tabpanel"
-            data-testid="crm-campaigns-panel"
-            className={styles.workspace}
-          >
-            <FilterToolbar
-              summary={
-                <span>
-                  Đang hiển thị{" "}
-                  <strong className={styles.tabNums}>
-                    {filteredCampaigns.length}
-                  </strong>
-                  {filteredCampaigns.length !== campaigns.length ? (
-                    <>
-                      {" "}
-                      /{" "}
-                      <strong className={styles.tabNums}>
-                        {campaigns.length}
-                      </strong>
-                    </>
-                  ) : null}{" "}
-                  chiến dịch ({activeCampaignCount} đang hoạt động)
-                </span>
-              }
-              actions={
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="md"
-                  disabled={campaignsLoading}
-                  onClick={() => void loadCampaigns()}
-                >
-                  <RefreshCw
-                    className={
-                      campaignsLoading ? "h-4 w-4 animate-spin" : "h-4 w-4"
-                    }
-                    aria-hidden="true"
-                  />
-                  Làm mới
-                </Button>
-              }
-            >
-              <div className="flex flex-wrap items-end gap-3">
-                <div className={styles.fieldGroup}>
-                  <label htmlFor="campaigns-search" className={styles.fieldLabel}>
-                    Tìm kiếm chiến dịch
-                  </label>
-                  <div className="relative">
-                    <Search
-                      className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted"
-                      aria-hidden="true"
-                    />
-                    <input
-                      id="campaigns-search"
-                      data-testid="crm-campaigns-search"
-                      type="text"
-                      className={`${styles.inputControl} ${styles.inputControlWithIcon}`}
-                      placeholder="Tìm nhanh mã hoặc tên chiến dịch..."
-                      value={campaignSearch}
-                      onChange={(e) => setCampaignSearch(e.target.value)}
-                    />
+                  <div className={styles.bulkGroup}>
+                    <div className={styles.fieldGroup}>
+                      <label htmlFor="pool-stop-reason" className={styles.fieldLabel}>
+                        Lý do ngừng chăm sóc
+                      </label>
+                      <select
+                        id="pool-stop-reason"
+                        data-testid="crm-pool-stop-care-reason"
+                        className={styles.inputControl}
+                        value={stopCareReasonCode}
+                        onChange={(e) =>
+                          setStopCareReasonCode(
+                            e.target.value as CrmStopCareReasonCode,
+                          )
+                        }
+                      >
+                        {CRM_STOP_CARE_REASON_CODES.map((code) => (
+                          <option key={code} value={code}>
+                            {CRM_STOP_CARE_REASON_LABELS[code]}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className={styles.fieldGroup}>
+                      <label htmlFor="pool-stop-note" className={styles.fieldLabel}>
+                        Ghi chú (tùy chọn)
+                      </label>
+                      <input
+                        id="pool-stop-note"
+                        type="text"
+                        maxLength={500}
+                        data-testid="crm-pool-stop-care-note"
+                        placeholder="Ghi chú ngắn..."
+                        className={styles.inputControl}
+                        value={stopCareNote}
+                        onChange={(e) => setStopCareNote(e.target.value)}
+                      />
+                    </div>
+                    <Button
+                      type="button"
+                      variant="danger-outline"
+                      size="md"
+                      data-testid="crm-pool-move-stop-care-btn"
+                      disabled={selectedCycleIds.length === 0 || stopCareBusy}
+                      loading={stopCareBusy}
+                      onClick={() =>
+                        void handleMoveToStopCare(selectedCycleIds, {
+                          reasonCode: stopCareReasonCode,
+                          note: stopCareNote,
+                        })
+                      }
+                    >
+                      Đưa vào Kho ngừng chăm sóc
+                    </Button>
                   </div>
                 </div>
-              </div>
-            </FilterToolbar>
+              </section>
+            ) : poolView === "ASSIGNED" ? (
+              <section
+                aria-label="Điều phối Lead Đã giao nhân viên"
+                className={styles.bulkActionBar}
+              >
+                <div className="space-y-0.5">
+                  <p className="inline-flex items-center gap-1.5 text-sm font-semibold text-[var(--navy)]">
+                    <UserCheck className="h-4 w-4 text-primary" aria-hidden="true" />
+                    Đã chọn{" "}
+                    <span className={`text-primary ${styles.tabNums}`}>
+                      {selectedCycleIds.length}
+                    </span>{" "}
+                    Lead Đã giao nhân viên
+                  </p>
+                  <p className="text-xs text-muted">
+                    Chuyển người phụ trách hoặc duyệt / bác đề xuất ngừng chăm sóc.
+                  </p>
+                </div>
+                <div className={styles.bulkControls}>
+                  <div className={styles.bulkGroup}>
+                    <div className={styles.fieldGroup}>
+                      <label htmlFor="assign-target-user" className={styles.fieldLabel}>
+                        Nhân viên phụ trách
+                      </label>
+                      <select
+                        id="assign-target-user"
+                        className={styles.inputControl}
+                        value={assignTargetUserId}
+                        onChange={(e) => setAssignTargetUserId(e.target.value)}
+                      >
+                        <option value="">-- Chọn Nhân viên phụ trách --</option>
+                        {(catalogs?.crm_assignees ?? []).map((u) => (
+                          <option key={u.app_user_id} value={u.app_user_id}>
+                            {u.display_name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <Button
+                      type="button"
+                      variant="primary"
+                      size="md"
+                      data-testid="crm-assigned-reassign-btn"
+                      disabled={
+                        selectedCycleIds.length === 0 ||
+                        !assignTargetUserId ||
+                        assignBusy
+                      }
+                      loading={assignBusy}
+                      onClick={() => void handleAssignOrReassign()}
+                    >
+                      Chuyển người phụ trách
+                    </Button>
+                  </div>
 
-            {campaignsError ? <ErrorState detail={campaignsError} /> : null}
-
-            {!campaignsError ? (
-              <Card>
-              <CardHeader
-                title="Quản lý Chiến dịch tuyển dụng & Tái chăm sóc"
-                description="Tạo mới, chỉnh sửa hoặc tạm dừng chiến dịch để gắn nguồn khi nhập Lead hoặc lọc NLĐ nghỉ."
-                action={
+                  <div className={styles.bulkGroup}>
+                    <div className={styles.fieldGroup}>
+                      <label htmlFor="assigned-stop-reason" className={styles.fieldLabel}>
+                        Lý do duyệt ngừng CS
+                      </label>
+                      <select
+                        id="assigned-stop-reason"
+                        data-testid="crm-assigned-stop-care-reason"
+                        className={styles.inputControl}
+                        value={assignedStopCareReasonCode}
+                        onChange={(e) =>
+                          setAssignedStopCareReasonCode(
+                            e.target.value as CrmStopCareReasonCode | "",
+                          )
+                        }
+                      >
+                        <option value="">Giữ theo lý do đề xuất</option>
+                        {CRM_STOP_CARE_REASON_CODES.map((code) => (
+                          <option key={code} value={code}>
+                            {CRM_STOP_CARE_REASON_LABELS[code]}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <Button
+                      type="button"
+                      variant="danger-outline"
+                      size="md"
+                      data-testid="crm-assigned-approve-stop-care-btn"
+                      disabled={selectedCycleIds.length === 0 || stopCareBusy}
+                      loading={stopCareBusy}
+                      onClick={() =>
+                        void handleMoveToStopCare(selectedCycleIds, {
+                          reasonCode: assignedStopCareReasonCode || null,
+                          note: null,
+                        })
+                      }
+                    >
+                      Duyệt đưa vào Kho ngừng chăm sóc
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="md"
+                      data-testid="crm-assigned-reject-stop-care-btn"
+                      disabled={selectedCycleIds.length === 0 || stopCareBusy}
+                      loading={stopCareBusy}
+                      onClick={() =>
+                        void handleRejectStopCareProposal(selectedCycleIds)
+                      }
+                    >
+                      Bác đề xuất
+                    </Button>
+                  </div>
+                </div>
+              </section>
+            ) : (
+              <section
+                aria-label="Khôi phục từ Kho Ngừng chăm sóc"
+                className={styles.bulkActionBar}
+              >
+                <div className="space-y-0.5">
+                  <p className="inline-flex items-center gap-1.5 text-sm font-semibold text-[var(--navy)]">
+                    <RotateCcw className="h-4 w-4 text-primary" aria-hidden="true" />
+                    Đã chọn{" "}
+                    <span className={`text-primary ${styles.tabNums}`}>
+                      {selectedCycleIds.length}
+                    </span>{" "}
+                    hồ sơ trong Kho Ngừng chăm sóc
+                  </p>
+                  <p className="text-xs text-muted">
+                    Khôi phục hàng loạt về Kho Lead chung để phân công chăm sóc lại (tự bỏ qua hồ sơ đã có chu kỳ đang mở).
+                  </p>
+                </div>
+                <div className={styles.bulkControls}>
                   <Button
+                    type="button"
                     variant="primary"
-                    size="sm"
-                    onClick={() => openCampaignModal(null)}
+                    size="md"
+                    data-testid="crm-stop-care-bulk-restore-btn"
+                    disabled={selectedCycleIds.length === 0 || stopCareBusy}
+                    loading={stopCareBusy}
+                    onClick={() => void handleRestoreFromStopCare(selectedCycleIds)}
                   >
-                    <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-                    Tạo chiến dịch
+                    <RotateCcw className="h-4 w-4" aria-hidden="true" />
+                    Khôi phục về Kho Lead chung
                   </Button>
-                }
-              />
-              {campaignsLoading && campaigns.length === 0 ? (
-                <div className="h-20 animate-pulse rounded-xl bg-surface-muted" />
-              ) : campaigns.length === 0 ? (
-                <EmptyState title="Chưa có chiến dịch CRM nào" />
-              ) : filteredCampaigns.length === 0 ? (
-                <EmptyState title="Không tìm thấy chiến dịch phù hợp" />
-              ) : (
-                <DataTableContainer>
-                  <table className={DATA_TABLE_CLASS}>
-                    <thead className={DATA_TABLE_HEAD_CLASS}>
-                      <tr>
-                        <th className={DATA_TABLE_TH_CLASS}>Mã & Tên chiến dịch</th>
-                        <th className={DATA_TABLE_TH_CLASS}>Kênh gợi ý</th>
-                        <th className={DATA_TABLE_TH_CLASS}>Dự án / KCN</th>
-                        <th className={DATA_TABLE_TH_CLASS}>Trạng thái</th>
-                        <th className={`${DATA_TABLE_TH_CLASS} text-right`}>
-                          Thao tác
-                        </th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {filteredCampaigns.map((camp) => (
-                        <tr key={camp.campaign_id} className={DATA_TABLE_ROW_CLASS}>
-                          <td data-card-header="true" className={DATA_TABLE_TD_CLASS}>
-                            <div className="flex flex-col">
-                              <span className="font-semibold text-[var(--navy)]">
-                                {camp.name}
-                              </span>
-                              <span className="text-xs text-muted font-mono">
-                                {camp.code}
-                              </span>
-                            </div>
-                          </td>
-                          <td data-label="Kênh" className={DATA_TABLE_TD_CLASS}>
-                            {camp.channel_hint
-                              ? SOURCE_CHANNEL_LABELS[camp.channel_hint]
-                              : "Tự do"}
-                          </td>
-                          <td data-label="Dự án / KCN" className={DATA_TABLE_TD_CLASS}>
-                            {camp.target_project_name ??
-                              camp.target_industrial_park_name ??
-                              "—"}
-                          </td>
-                          <td data-label="Trạng thái" className={DATA_TABLE_TD_CLASS}>
-                            <StatusBadge tone={camp.active ? "success" : "neutral"}>
-                              {camp.active ? "Đang hoạt động" : "Tạm dừng"}
-                            </StatusBadge>
-                          </td>
-                          <td data-card-actions="true" className={DATA_TABLE_TD_CLASS}>
-                            <RowActionCluster>
-                              <Button
-                                variant="outline"
-                                size="sm"
-                                onClick={() => openCampaignModal(camp)}
-                              >
-                                Sửa
-                              </Button>
-                              <Button
-                                variant="ghost"
-                                size="sm"
-                                onClick={() => void handleToggleCampaignActive(camp)}
-                              >
-                                {camp.active ? "Tạm dừng" : "Kích hoạt"}
-                              </Button>
-                            </RowActionCluster>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </DataTableContainer>
-              )}
-              </Card>
-            ) : null}
+                </div>
+              </section>
+            )}
           </div>
         ) : null}
 
@@ -2453,10 +3324,10 @@ export function CrmManagementWorkspace({
                       </div>
 
                       <div className={styles.reconcileGrid}>
-                        {/* Left: Lead CRM & MKT owner */}
+                        {/* Left: Lead CRM & owner */}
                         <div className={styles.reconcileSide}>
                           <h3 className={styles.reconcileSideTitle}>
-                            Hồ sơ Lead CRM & Nhân viên MKT phụ trách
+                            Hồ sơ Lead CRM &amp; Nhân viên phụ trách
                           </h3>
                           <div className={styles.reconcileMetaGrid}>
                             <div className={styles.reconcileMetaItem}>
@@ -2475,7 +3346,7 @@ export function CrmManagementWorkspace({
                             </div>
                             <div className={styles.reconcileMetaItem}>
                               <span className={styles.reconcileMetaLabel}>
-                                Nhân viên MKT
+                                Nhân viên phụ trách
                               </span>
                               <span className={styles.reconcileMetaVal}>
                                 {item.marketing_owner_display_name}
@@ -2956,299 +3827,24 @@ export function CrmManagementWorkspace({
         ) : null}
 
         {/* ================================================================= */}
-        {/* TAB 2.5: TRỌNG SỐ CHIA LEAD (0-PII — BoD/Admin sửa, Manager xem)  */}
+        {/* BOD-ONLY TAB: TRỌNG SỐ CHIA LEAD (0-PII)                          */}
         {/* ================================================================= */}
-        {activeTab === "weights" ? (
-          <div
-            role="tabpanel"
-            data-testid="crm-weights-panel"
-            className={styles.workspace}
-          >
-            <FilterToolbar
-              summary={
-                <span className="inline-flex flex-wrap items-center gap-2">
-                  <span>
-                    Danh sách nhân sự nội bộ (0-PII):{" "}
-                    <strong className={styles.tabNums}>
-                      {filteredWeightItems.length}
-                    </strong>{" "}
-                    nhân sự
-                  </span>
-                  {weightsData ? (
-                    <StatusBadge
-                      tone={
-                        weightsData.auto_weighted_dispatch_enabled
-                          ? "success"
-                          : "neutral"
-                      }
-                      dot
-                    >
-                      {weightsData.auto_weighted_dispatch_enabled
-                        ? "Tự động chia sau thu hồi: ĐANG BẬT"
-                        : "Tự động chia sau thu hồi: ĐANG TẮT"}
-                    </StatusBadge>
-                  ) : null}
-                </span>
-              }
-              actions={
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="md"
-                  disabled={weightsLoading}
-                  onClick={() => void loadWeights()}
-                >
-                  <RefreshCw
-                    className={
-                      weightsLoading ? "h-4 w-4 animate-spin" : "h-4 w-4"
-                    }
-                    aria-hidden="true"
-                  />
-                  Làm mới
-                </Button>
-              }
-            >
-              <div className="flex flex-wrap items-end gap-3">
-                <div className={styles.fieldGroup}>
-                  <label htmlFor="weights-search" className={styles.fieldLabel}>
-                    Tìm mã NV / nhân sự / phòng ban
-                  </label>
-                  <div className="relative">
-                    <Search
-                      className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted"
-                      aria-hidden="true"
-                    />
-                    <input
-                      id="weights-search"
-                      type="text"
-                      className={`${styles.inputControl} ${styles.inputControlWithIcon}`}
-                      placeholder="Nhập mã NV, họ tên hoặc phòng ban..."
-                      value={weightsSearch}
-                      onChange={(e) => setWeightsSearch(e.target.value)}
-                    />
-                  </div>
-                </div>
-              </div>
-            </FilterToolbar>
-
-            {weightsData && !canEditWeights ? (
-              <StatusBanner
-                tone="info"
-                title="Chế độ chỉ xem trọng số (0-PII)"
-                dataTestId="crm-weights-readonly-banner"
-              >
-                Chỉ Ban Giám đốc (CRM_BOD_VIEWER) hoặc Quản trị CRM (CRM_ADMIN / Full Admin) mới có quyền điều chỉnh trọng số chia Lead.
-              </StatusBanner>
-            ) : null}
-
-            {weightsError ? <ErrorState detail={weightsError} /> : null}
-
-            {weightsLoading && !weightsData ? (
-              <Card>
-                <div className="h-40 animate-pulse rounded-xl bg-surface-muted" />
-              </Card>
-            ) : !weightsError && filteredWeightItems.length === 0 ? (
-              <EmptyState
-                title="Chưa có nhân sự nội bộ phù hợp"
-                description="Danh sách chỉ hiển thị nhân sự nội bộ được cấp quyền chăm sóc CRM (0-PII ứng viên)."
-              />
-            ) : (
-              <DataTableContainer>
-                <table className={DATA_TABLE_CLASS}>
-                  <thead className={DATA_TABLE_HEAD_CLASS}>
-                    <tr>
-                      <th className={DATA_TABLE_TH_CLASS}>Mã NV</th>
-                      <th className={DATA_TABLE_TH_CLASS}>Nhân sự</th>
-                      <th className={DATA_TABLE_TH_CLASS}>Phòng ban</th>
-                      <th className={DATA_TABLE_TH_CLASS}>Trọng số (0–10)</th>
-                      <th className={DATA_TABLE_TH_CLASS}>Nhận tự động</th>
-                      <th className={DATA_TABLE_TH_CLASS}>Giới hạn đang mở</th>
-                      <th className={`${DATA_TABLE_TH_CLASS} text-right`}>
-                        Đang giữ / Quá hạn
-                      </th>
-                      <th className={`${DATA_TABLE_TH_CLASS} text-right`}>
-                        Đã chia / Convert 7 ngày
-                      </th>
-                      <th className={`${DATA_TABLE_TH_CLASS} text-right`}>Lưu</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {filteredWeightItems.map((item) => {
-                      const draft = weightDrafts[item.app_user_id] ?? {
-                        allocation_weight: String(item.allocation_weight),
-                        auto_dispatch_enabled: item.auto_dispatch_enabled,
-                        max_open_assigned:
-                          item.max_open_assigned === null
-                            ? ""
-                            : String(item.max_open_assigned),
-                      };
-                      const isSaving = savingWeightUserId === item.app_user_id;
-                      return (
-                        <tr
-                          key={item.app_user_id}
-                          className={DATA_TABLE_ROW_CLASS}
-                          data-testid={`crm-weight-row-${item.app_user_id}`}
-                        >
-                          <td
-                            data-label="Mã NV"
-                            className={`${DATA_TABLE_TD_CLASS} font-mono text-xs ${styles.tabNums}`}
-                          >
-                            {item.employee_code ?? "—"}
-                          </td>
-                          <td
-                            data-card-header="true"
-                            className={DATA_TABLE_TD_CLASS}
-                          >
-                            <span className="font-semibold text-[var(--navy)]">
-                              {item.display_name}
-                            </span>
-                          </td>
-                          <td
-                            data-label="Phòng ban"
-                            className={`${DATA_TABLE_TD_CLASS} text-xs text-muted`}
-                          >
-                            {item.department_name ?? "—"}
-                          </td>
-                          <td
-                            data-label="Trọng số (0–10)"
-                            className={DATA_TABLE_TD_CLASS}
-                          >
-                            <input
-                              type="number"
-                              min={0}
-                              max={10}
-                              step="0.25"
-                              disabled={!canEditWeights || isSaving}
-                              data-testid={`crm-weight-input-${item.app_user_id}`}
-                              aria-label={`Trọng số chia Lead của ${item.display_name}`}
-                              className={`${styles.inputControl} ${styles.weightNumberInput} ${styles.tabNums}`}
-                              value={draft.allocation_weight}
-                              onChange={(e) =>
-                                setWeightDrafts((prev) => ({
-                                  ...prev,
-                                  [item.app_user_id]: {
-                                    ...draft,
-                                    allocation_weight: e.target.value,
-                                  },
-                                }))
-                              }
-                            />
-                          </td>
-                          <td
-                            data-label="Nhận tự động"
-                            className={DATA_TABLE_TD_CLASS}
-                          >
-                            <label className={styles.checkboxTouchWrap}>
-                              <input
-                                type="checkbox"
-                                disabled={!canEditWeights || isSaving}
-                                data-testid={`crm-weight-enabled-${item.app_user_id}`}
-                                aria-label={`Bật nhận tự động cho ${item.display_name}`}
-                                className={styles.checkboxTouch}
-                                checked={draft.auto_dispatch_enabled}
-                                onChange={(e) =>
-                                  setWeightDrafts((prev) => ({
-                                    ...prev,
-                                    [item.app_user_id]: {
-                                      ...draft,
-                                      auto_dispatch_enabled: e.target.checked,
-                                    },
-                                  }))
-                                }
-                              />
-                            </label>
-                          </td>
-                          <td
-                            data-label="Giới hạn đang mở"
-                            className={DATA_TABLE_TD_CLASS}
-                          >
-                            <input
-                              type="number"
-                              min={1}
-                              max={5000}
-                              step={1}
-                              placeholder="Không giới hạn"
-                              disabled={!canEditWeights || isSaving}
-                              data-testid={`crm-weight-cap-${item.app_user_id}`}
-                              aria-label={`Giới hạn đang mở của ${item.display_name}`}
-                              className={`${styles.inputControl} ${styles.weightCapInput} ${styles.tabNums}`}
-                              value={draft.max_open_assigned}
-                              onChange={(e) =>
-                                setWeightDrafts((prev) => ({
-                                  ...prev,
-                                  [item.app_user_id]: {
-                                    ...draft,
-                                    max_open_assigned: e.target.value,
-                                  },
-                                }))
-                              }
-                            />
-                          </td>
-                          <td
-                            data-label="Đang giữ / Quá hạn"
-                            className={`${DATA_TABLE_TD_CLASS} text-right ${styles.tabNums}`}
-                          >
-                            <span className="inline-flex items-center justify-end gap-1.5">
-                              <strong>{item.open_assigned_count}</strong>
-                              <span className="text-muted">/</span>
-                              {item.overdue_open_count > 0 ? (
-                                <StatusBadge tone="danger">
-                                  {item.overdue_open_count}
-                                </StatusBadge>
-                              ) : (
-                                <span className="text-muted">0</span>
-                              )}
-                            </span>
-                          </td>
-                          <td
-                            data-label="Đã chia / Convert 7 ngày"
-                            className={`${DATA_TABLE_TD_CLASS} text-right ${styles.tabNums}`}
-                          >
-                            <span>
-                              {item.assigned_last_7d_count} /{" "}
-                              <strong className="text-primary">
-                                {item.converted_last_7d_count}
-                              </strong>
-                            </span>
-                          </td>
-                          <td
-                            data-card-actions="true"
-                            className={`${DATA_TABLE_TD_CLASS} text-right`}
-                          >
-                            {canEditWeights ? (
-                              <RowActionCluster>
-                                <Button
-                                  type="button"
-                                  variant="primary"
-                                  size="sm"
-                                  loading={isSaving}
-                                  disabled={isSaving}
-                                  data-testid={`crm-weight-save-${item.app_user_id}`}
-                                  onClick={() => void handleSaveWeight(item)}
-                                >
-                                  <Save className="h-3.5 w-3.5" aria-hidden="true" />
-                                  Lưu
-                                </Button>
-                              </RowActionCluster>
-                            ) : (
-                              <StatusBadge tone="neutral">Chỉ xem</StatusBadge>
-                            )}
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </DataTableContainer>
-            )}
+        {isBodOnly && activeTab === "weights" ? (
+          <div role="tabpanel" className={styles.workspace}>
+            {renderWeightsSection()}
           </div>
         ) : null}
 
         {/* ================================================================= */}
-        {/* TAB 3: CẤU HÌNH TAG MÀU & CHÍNH SÁCH ĐỘNG                         */}
+        {/* TAB 4: CẤU HÌNH & TRỌNG SỐ (Manager/Admin consolidated)           */}
         {/* ================================================================= */}
         {!isBodOnly && activeTab === "settings" ? (
-          <div role="tabpanel" className={styles.settingsGrid}>
+          <div role="tabpanel" className={styles.workspace}>
+            {/* Section 1: Trọng số chia Lead */}
+            {renderWeightsSection()}
+
+            {/* Section 2 & 3: Tag màu + Chính sách Bảo hộ */}
+            <div className={styles.settingsGrid}>
             {/* Section A: Danh mục Tag Chăm sóc Phân màu */}
             <Card>
               <CardHeader
@@ -3638,22 +4234,6 @@ export function CrmManagementWorkspace({
                     ) : null}
                   </div>
 
-                  <label className="flex min-h-11 items-center gap-2.5 rounded-xl border border-border bg-surface-muted px-3 py-2 text-sm font-medium cursor-pointer">
-                    <input
-                      type="checkbox"
-                      disabled={!canAdminPolicy}
-                      className={styles.checkboxTouch}
-                      checked={policyForm.allow_agent_self_claim_queue}
-                      onChange={(e) =>
-                        setPolicyForm((prev) => ({
-                          ...prev,
-                          allow_agent_self_claim_queue: e.target.checked,
-                        }))
-                      }
-                    />
-                    Cho phép nhân sự MKT tự nhận việc từ Kho chờ
-                  </label>
-
                   {/* Priority Assignment & Weighted Auto-Dispatch Policy */}
                   <div
                     className={styles.policyPrioritySection}
@@ -3952,11 +4532,12 @@ export function CrmManagementWorkspace({
                 </Card>
               </div>
             ) : null}
+            </div>
           </div>
         ) : null}
 
         {/* ================================================================= */}
-        {/* TAB 4: BÁO CÁO PHỄU & MA TRẬN HIỆU SUẤT CONVERT 0-PII            */}
+        {/* TAB 3: BÁO CÁO HIỆU SUẤT (Manager / Admin / BOD)                  */}
         {/* ================================================================= */}
         {activeTab === "analytics" ? (
           <div role="tabpanel" className={styles.workspace}>
@@ -3971,10 +4552,10 @@ export function CrmManagementWorkspace({
                   analyticsData ? (
                     <span className={styles.tabNums}>
                       Kỳ báo cáo: {formatHcmDateOnly(analyticsData.date_from)} →{" "}
-                      {formatHcmDateOnly(analyticsData.date_to)} · Dữ liệu tổng hợp 0-PII
+                      {formatHcmDateOnly(analyticsData.date_to)}
                     </span>
                   ) : (
-                    "Chọn khoảng ngày và bộ lọc để xem số liệu tổng hợp 0-PII."
+                    "Chọn khoảng ngày và bộ lọc để xem báo cáo hiệu suất tổng hợp."
                   )
                 }
                 actions={
@@ -4038,29 +4619,6 @@ export function CrmManagementWorkspace({
                     </select>
                   </div>
                   <div className={styles.fieldGroup}>
-                    <label htmlFor="an-campaign" className={styles.fieldLabel}>
-                      Chiến dịch
-                    </label>
-                    <select
-                      id="an-campaign"
-                      className={styles.inputControl}
-                      value={analyticsFilters.campaign_id}
-                      onChange={(e) =>
-                        setAnalyticsFilters((prev) => ({
-                          ...prev,
-                          campaign_id: e.target.value,
-                        }))
-                      }
-                    >
-                      <option value="">Tất cả chiến dịch</option>
-                      {(catalogs?.active_campaigns ?? []).map((cm) => (
-                        <option key={cm.campaign_id} value={cm.campaign_id}>
-                          {cm.code} — {cm.name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div className={styles.fieldGroup}>
                     <label htmlFor="an-project" className={styles.fieldLabel}>
                       Dự án mục tiêu
                     </label>
@@ -4100,13 +4658,13 @@ export function CrmManagementWorkspace({
                     </span>
                   </div>
                   <div className={styles.kpiCard}>
-                    <span className={styles.kpiLabel}>Kho chờ</span>
+                    <span className={styles.kpiLabel}>Kho Lead chung</span>
                     <span className={styles.kpiValue}>
                       {analyticsData.funnel.queued_count}
                     </span>
                   </div>
                   <div className={styles.kpiCard}>
-                    <span className={styles.kpiLabel}>Đang xử lý</span>
+                    <span className={styles.kpiLabel}>Đã giao nhân viên</span>
                     <span className={styles.kpiValue}>
                       {analyticsData.funnel.assigned_count}
                     </span>
@@ -4170,20 +4728,20 @@ export function CrmManagementWorkspace({
                   }
                 />
 
-                {/* UX-7 Matrix: Nỗ lực Chăm sóc × Kết quả Convert theo nhân sự MKT */}
+                {/* UX-7 Matrix: Nỗ lực Chăm sóc × Kết quả Convert theo Nhân viên phụ trách */}
                 <Card>
                   <CardHeader
-                    title="Ma trận Nỗ lực Chăm sóc × Kết quả Convert theo nhân sự MKT"
+                    title="Ma trận Nỗ lực Chăm sóc × Kết quả Convert theo Nhân viên phụ trách"
                     description="So sánh khối lượng tiếp cận (gọi lần đầu, tương tác 2 chiều, lịch hẹn) với kết quả tuyển mới và tái chăm sóc NLĐ cũ."
                   />
                   {analyticsData.by_mkt_staff.length === 0 ? (
-                    <EmptyState title="Chưa có dữ liệu nhân sự MKT trong kỳ báo cáo" />
+                    <EmptyState title="Chưa có dữ liệu Nhân viên phụ trách trong kỳ báo cáo" />
                   ) : (
                     <ReportTableContainer>
                       <table className={REPORT_TABLE_CLASS}>
                         <thead className={REPORT_TABLE_HEAD_CLASS}>
                           <tr>
-                            <th className={REPORT_TABLE_TH_CLASS}>Nhân sự MKT</th>
+                            <th className={REPORT_TABLE_TH_CLASS}>Nhân viên phụ trách</th>
                             <th className={`${REPORT_TABLE_TH_CLASS} text-right`}>
                               Được giao
                             </th>
@@ -4288,7 +4846,7 @@ export function CrmManagementWorkspace({
                   )}
                 </Card>
 
-                {/* Breakdown Tables & Bars: Kênh nguồn, Chiến dịch, Dự án, Tag màu */}
+                {/* Breakdown Tables & Bars: Kênh nguồn, Dự án, Tag màu */}
                 <div className={styles.breakdownGrid}>
                   <Card>
                     <CardHeader title="Phân tích theo Kênh nguồn" />
@@ -4317,47 +4875,6 @@ export function CrmManagementWorkspace({
                                 style={{
                                   width: `${Math.round(
                                     (row.cycle_count / maxChannelCycles) * 100,
-                                  )}%`,
-                                }}
-                              />
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </Card>
-
-                  <Card>
-                    <CardHeader title="Phân tích theo Chiến dịch" />
-                    {analyticsData.by_campaign.length === 0 ? (
-                      <EmptyState title="Chưa có dữ liệu chiến dịch" />
-                    ) : (
-                      <div className="space-y-3">
-                        {analyticsData.by_campaign.map((row) => (
-                          <div key={row.campaign_id} className="space-y-1">
-                            <div className="flex items-center justify-between gap-2 text-sm">
-                              <span className="truncate font-medium text-[var(--navy)]">
-                                {row.campaign_name}{" "}
-                                <span className="text-xs text-muted font-mono">
-                                  ({row.campaign_code})
-                                </span>
-                              </span>
-                              <span
-                                className={`shrink-0 text-xs text-muted ${styles.tabNums}`}
-                              >
-                                {row.cycle_count} chu kỳ ·{" "}
-                                <strong className="text-foreground">
-                                  {row.converted_count} convert ({row.conversion_rate_pct}
-                                  %)
-                                </strong>
-                              </span>
-                            </div>
-                            <div className={styles.barTrack}>
-                              <div
-                                className={styles.barFill}
-                                style={{
-                                  width: `${Math.round(
-                                    (row.cycle_count / maxCampaignCycles) * 100,
                                   )}%`,
                                 }}
                               />
@@ -4459,153 +4976,6 @@ export function CrmManagementWorkspace({
         ) : null}
       </div>
 
-      {/* Campaign Upsert Modal */}
-      <FormDialog
-        open={campaignDialogOpen}
-        onOpenChange={setCampaignDialogOpen}
-        title={editingCampaign ? "Cập nhật Chiến dịch CRM" : "Tạo Chiến dịch CRM mới"}
-        closeDisabled={campBusy}
-      >
-        <form onSubmit={(e) => void handleSaveCampaign(e)} className="space-y-3.5">
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <div className={styles.fieldGroup}>
-              <label htmlFor="camp-code" className={styles.fieldLabel}>
-                Mã chiến dịch *
-              </label>
-              <input
-                id="camp-code"
-                type="text"
-                required
-                className={`${styles.inputControl} font-mono`}
-                placeholder="VD: RECARE-2026-Q4"
-                value={campCode}
-                onChange={(e) => setCampCode(e.target.value)}
-              />
-            </div>
-            <div className={styles.fieldGroup}>
-              <label htmlFor="camp-name" className={styles.fieldLabel}>
-                Tên chiến dịch *
-              </label>
-              <input
-                id="camp-name"
-                type="text"
-                required
-                maxLength={160}
-                className={styles.inputControl}
-                placeholder="VD: Tái chăm sóc miền Bắc Q4"
-                value={campName}
-                onChange={(e) => setCampName(e.target.value)}
-              />
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <div className={styles.fieldGroup}>
-              <label htmlFor="camp-channel" className={styles.fieldLabel}>
-                Kênh gợi ý
-              </label>
-              <select
-                id="camp-channel"
-                className={styles.inputControl}
-                value={campChannelHint}
-                onChange={(e) =>
-                  setCampChannelHint(e.target.value as CrmSourceChannel | "")
-                }
-              >
-                <option value="">Tất cả kênh</option>
-                {CRM_SOURCE_CHANNELS.map((ch) => (
-                  <option key={ch} value={ch}>
-                    {SOURCE_CHANNEL_LABELS[ch]}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div className={styles.fieldGroup}>
-              <label htmlFor="camp-manager" className={styles.fieldLabel}>
-                Phụ trách chiến dịch
-              </label>
-              <select
-                id="camp-manager"
-                className={styles.inputControl}
-                value={campManagerId}
-                onChange={(e) => setCampManagerId(e.target.value)}
-              >
-                <option value="">Không chỉ định</option>
-                {(catalogs?.crm_assignees ?? []).map((u) => (
-                  <option key={u.app_user_id} value={u.app_user_id}>
-                    {u.display_name}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <div className={styles.fieldGroup}>
-              <label htmlFor="camp-project" className={styles.fieldLabel}>
-                Dự án mục tiêu
-              </label>
-              <select
-                id="camp-project"
-                className={styles.inputControl}
-                value={campProjectId}
-                onChange={(e) => setCampProjectId(e.target.value)}
-              >
-                <option value="">Không cố định dự án</option>
-                {(catalogs?.projects ?? []).map((prj) => (
-                  <option key={prj.project_id} value={prj.project_id}>
-                    {prj.display_name}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div className={styles.fieldGroup}>
-              <label htmlFor="camp-park" className={styles.fieldLabel}>
-                Khu công nghiệp mục tiêu
-              </label>
-              <select
-                id="camp-park"
-                className={styles.inputControl}
-                value={campParkId}
-                onChange={(e) => setCampParkId(e.target.value)}
-              >
-                <option value="">Không cố định KCN</option>
-                {(catalogs?.industrial_parks ?? []).map((ip) => (
-                  <option key={ip.industrial_park_id} value={ip.industrial_park_id}>
-                    {ip.display_name}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
-
-          <label className="inline-flex min-h-11 items-center gap-2 text-sm font-medium cursor-pointer">
-            <input
-              type="checkbox"
-              className={styles.checkboxTouch}
-              checked={campActive}
-              onChange={(e) => setCampActive(e.target.checked)}
-            />
-            Chiến dịch đang hoạt động
-          </label>
-
-          <div className="flex justify-end gap-2 pt-2">
-            <Button
-              type="button"
-              variant="ghost"
-              disabled={campBusy}
-              onClick={() => setCampaignDialogOpen(false)}
-            >
-              Hủy
-            </Button>
-            <Button type="submit" variant="primary" loading={campBusy}>
-              <Megaphone className="h-4 w-4" aria-hidden="true" />
-              {editingCampaign ? "Lưu cập nhật" : "Tạo chiến dịch"}
-            </Button>
-          </div>
-        </form>
-      </FormDialog>
-
       {/* Reconcile Resolve Modal */}
       <FormDialog
         open={Boolean(resolveDialog)}
@@ -4619,7 +4989,7 @@ export function CrmManagementWorkspace({
         }
         description={
           resolveDialog
-            ? `Ứng viên: ${resolveDialog.item.contact_full_name} · NV MKT: ${resolveDialog.item.marketing_owner_display_name}`
+            ? `Ứng viên: ${resolveDialog.item.contact_full_name} · Nhân viên phụ trách: ${resolveDialog.item.marketing_owner_display_name}`
             : undefined
         }
         closeDisabled={resolveBusy}
@@ -4627,7 +4997,7 @@ export function CrmManagementWorkspace({
         <form onSubmit={(e) => void handleSubmitResolve(e)} className="space-y-4">
           {resolveDialog?.decision === "APPROVE" ? (
             <StatusBanner tone="success">
-              Xác nhận ghi công cho nhân viên MKT{" "}
+              Xác nhận ghi công cho Nhân viên phụ trách{" "}
               <strong>{resolveDialog.item.marketing_owner_display_name}</strong> đối chiếu với hồ sơ QLDA{" "}
               <strong>{resolveDialog.item.candidate_employee_code ?? "đã chọn"}</strong>.
             </StatusBanner>

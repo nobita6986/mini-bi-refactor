@@ -79,7 +79,6 @@ const CRM_NAV_ENTRY_IDS = new Set([
   "crm-today",
   "crm-leads",
   "crm-inbox",
-  "crm-re-engagement",
   "crm-management",
 ]);
 

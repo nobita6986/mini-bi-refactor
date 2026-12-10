@@ -558,18 +558,21 @@ describe("CRM Phase 3 Omnichannel Inbox UI", () => {
     assert.match(html, /\+ Gắn SĐT vừa thu được/);
   });
 
-  it("renders Agent 2-tab mode with redacted phone 09****1234 and Nhận tư vấn CTA, hiding Manager tabs/dropdown", () => {
+  it("renders Agent MINE-only mode (Hội thoại của tôi), hiding CLAIMABLE_QUEUE, self-claim buttons, and Manager tabs/dropdown", () => {
     const agentTabs = getInboxTabsForRole(false);
     assert.deepEqual(
       agentTabs.map((t) => t.bucket),
-      ["MY_ASSIGNED", "CLAIMABLE_QUEUE"],
+      ["MY_ASSIGNED"],
     );
+    assert.equal(agentTabs[0].label, "Hội thoại của tôi");
 
-    const maskedConv = makeSampleConversation({
+    const assignedConv = makeSampleConversation({
       has_phone: true,
-      phone_masked: true,
-      primary_phone: "09****1234",
-      last_message_preview: "Số em là 09****1234 ạ",
+      phone_masked: false,
+      primary_phone: "0912345678",
+      assigned_app_user_id: "10000000-0000-4000-8000-000000000001",
+      assigned_display_name: "Nguyễn Thị Hoa",
+      last_message_preview: "Em muốn hỏi lịch phỏng vấn ạ",
     });
 
     const html = renderWithNotify(
@@ -580,62 +583,19 @@ describe("CRM Phase 3 Omnichannel Inbox UI", () => {
           canManageCrm: false,
           canViewBodAnalytics: false,
         },
-        initialConversations: [maskedConv],
+        initialConversations: [assignedConv],
         initialBucketCounts: {
           my_assigned: 3,
-          claimable_queue: 5,
+          claimable_queue: 0,
           sla_breached: 0,
         },
         initialThread: makeSampleThread({
-          phone_masked: true,
-          cycle: null,
+          phone_masked: false,
           contact: {
             ...makeSampleThread().contact,
-            primary_phone: "09****1234",
+            primary_phone: "0912345678",
           },
         }),
-        initialCatalogs: SAMPLE_CATALOGS,
-        initialFullAccess: {
-          can_access: true,
-          roles: ["CRM_AGENT"],
-          can_operate_leads: true,
-          can_manage_crm: false,
-          can_admin_crm: false,
-          can_self_claim_queue: true,
-          can_view_bod_analytics: false,
-          actor_person_id: null,
-        },
-      }),
-    );
-
-    // 2 Agent tabs only
-    assert.match(html, /data-testid="inbox-bucket-tab-MY_ASSIGNED"/);
-    assert.match(html, /Hội thoại của tôi/);
-    assert.match(html, /data-testid="inbox-bucket-tab-CLAIMABLE_QUEUE"/);
-    assert.match(html, /Kho chờ tự nhận/);
-    assert.doesNotMatch(html, /data-testid="inbox-bucket-tab-BOT_ACTIVE"/);
-    assert.doesNotMatch(html, /data-testid="inbox-assign-select"/);
-
-    // Masked phone & claim CTA
-    assert.match(html, /09\*\*\*\*1234/);
-    assert.match(html, /Nhận tư vấn/);
-    assert.match(html, /data-testid="inbox-claim-thread-btn"/);
-
-    // When policy disables self-claim, Agent hides CLAIMABLE_QUEUE tab
-    assert.deepEqual(
-      getInboxTabsForRole(false, false).map((t) => t.bucket),
-      ["MY_ASSIGNED"],
-    );
-    const noSelfClaimHtml = renderWithNotify(
-      createElement(CrmInboxWorkspace, {
-        initialAccess: {
-          canAccess: true,
-          canOperateLeads: true,
-          canManageCrm: false,
-          canViewBodAnalytics: false,
-        },
-        initialConversations: [],
-        initialBucketCounts: { my_assigned: 2, claimable_queue: 0, sla_breached: 0 },
         initialCatalogs: SAMPLE_CATALOGS,
         initialFullAccess: {
           can_access: true,
@@ -649,8 +609,20 @@ describe("CRM Phase 3 Omnichannel Inbox UI", () => {
         },
       }),
     );
-    assert.match(noSelfClaimHtml, /data-testid="inbox-bucket-tab-MY_ASSIGNED"/);
-    assert.doesNotMatch(noSelfClaimHtml, /data-testid="inbox-bucket-tab-CLAIMABLE_QUEUE"/);
+
+    // Strictly 1 Agent tab: MY_ASSIGNED ("Hội thoại của tôi")
+    assert.match(html, /data-testid="inbox-bucket-tab-MY_ASSIGNED"/);
+    assert.match(html, /Hội thoại của tôi/);
+    assert.doesNotMatch(html, /data-testid="inbox-bucket-tab-CLAIMABLE_QUEUE"/);
+    assert.doesNotMatch(html, /Kho chờ tự nhận/);
+    assert.doesNotMatch(html, /data-testid="inbox-claim-next-btn"/);
+    assert.doesNotMatch(html, /Nhận hội thoại tiếp theo/);
+    assert.doesNotMatch(html, /data-testid="inbox-claim-thread-btn"/);
+    assert.doesNotMatch(html, /data-testid="inbox-claim-btn-/);
+    assert.doesNotMatch(html, /data-testid="inbox-bucket-tab-BOT_ACTIVE"/);
+    assert.doesNotMatch(html, /data-testid="inbox-assign-select"/);
+    assert.doesNotMatch(html, /Đang phụ trách/);
+    assert.match(html, /0912345678/);
   });
 
   it("renders all 4 distinct bubble types (Customer, Bot n8n, Agent, ZNS) and interaction-window status strips", () => {

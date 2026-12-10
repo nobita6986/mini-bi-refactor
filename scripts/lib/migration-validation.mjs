@@ -859,6 +859,29 @@ export const CRM_V1_HOTFIX4_REPLACED_RPC_SIGNATURES = Object.freeze([
   "public.crm_get_conversation_thread_v1(uuid, uuid, uuid, uuid, uuid, integer)",
   "public.crm_assign_or_claim_conversation_v1(uuid, uuid, text, uuid, uuid, text, text)",
 ]);
+export const CRM_V1_UNIFIED_POOL_MIGRATION_NAME =
+  "20261211010000_crm_v1_unified_pool_stop_care_and_management_streamline.sql";
+export const CRM_V1_UNIFIED_POOL_RPC_SIGNATURES = Object.freeze([
+  "public.crm_manage_stop_care_v1(uuid, uuid, text, uuid[], text, text, text)",
+  "public.crm_list_care_cycles_v4(uuid, uuid, text, text, text, uuid, text, uuid, uuid, text, boolean, boolean, boolean, integer, integer, uuid[], text, text, text, text, integer, boolean, boolean, text)",
+  "public.crm_assign_or_claim_cycles_v3(uuid, uuid, text, uuid[], uuid, integer, text, text, text, text, text, text, uuid, integer, boolean, text)",
+]);
+export const CRM_V1_UNIFIED_POOL_REPLACED_RPC_SIGNATURES = Object.freeze([
+  "public.crm_resolve_actor_access(uuid, uuid)",
+  "public.crm_update_policy_settings_v1(uuid, uuid, integer, integer, integer, integer, integer, integer, integer, text[], boolean, text, text, boolean, integer, boolean, integer, boolean)",
+  "public.crm_get_care_cycle_detail_v1(uuid, uuid, uuid)",
+  "public.crm_get_today_workspace_v1(uuid, uuid)",
+  "public.crm_list_conversations_v1(uuid, uuid, text, text, uuid, boolean, text, integer, integer)",
+  "public.crm_get_conversation_thread_v1(uuid, uuid, uuid, uuid, uuid, integer)",
+  "public.crm_assign_or_claim_conversation_v1(uuid, uuid, text, uuid, uuid, text, text)",
+  "public.crm_record_contact_attempt_v1(uuid, uuid, uuid, integer, text, text, text, boolean, text, timestamp with time zone, text, text, text, boolean, text, text)",
+  "public.crm_list_care_cycles_v3(uuid, uuid, text, text, text, uuid, text, uuid, uuid, text, boolean, boolean, boolean, integer, integer, uuid[], text, text)",
+  "public.crm_list_care_cycles_v2(uuid, uuid, text, text, text, uuid, text, uuid, uuid, text, boolean, boolean, boolean, integer, integer, uuid[], text)",
+  "public.crm_list_care_cycles_v1(uuid, uuid, text, text, text, uuid, text, uuid, uuid, text, boolean, boolean, boolean, integer, integer)",
+  "public.crm_assign_or_claim_cycles_v2(uuid, uuid, text, uuid[], uuid, integer, text, text, text)",
+  "public.crm_assign_or_claim_cycles_v1(uuid, uuid, text, uuid[], uuid, integer, text, text)",
+  "public.crm_reclaim_expired_priority_cycles_internal_v1(integer)",
+]);
 export const HR_BULLETINS_RPC_SIGNATURES = Object.freeze([
   "public.hr_bulletin_list_mobile_feed(uuid, uuid, text, integer, boolean, timestamp with time zone, uuid, integer)",
   "public.hr_bulletin_get_detail(uuid, uuid, uuid, boolean)",
@@ -1265,6 +1288,7 @@ export function buildS0T1CAppliedFlags(appliedMapOrSet) {
     crmV1Phase4DispatchApplied: has(CRM_V1_PHASE4_DISPATCH_MIGRATION_NAME),
     crmV1Offboarding3SourcesApplied: has(CRM_V1_OFFBOARDING_3_SOURCES_MIGRATION_NAME),
     crmV1Hotfix2Applied: has(CRM_V1_HOTFIX2_MIGRATION_NAME),
+    crmV1UnifiedPoolApplied: has(CRM_V1_UNIFIED_POOL_MIGRATION_NAME),
   };
 }
 
@@ -1370,6 +1394,7 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
     crmV1Phase4DispatchApplied = false,
     crmV1Offboarding3SourcesApplied = false,
     crmV1Hotfix2Applied = false,
+    crmV1UnifiedPoolApplied = false,
   } = flags ?? {};
 
   const rawBaseAllowlist = extractS0T1CAllowlistSignatures(migrationSql);
@@ -1580,6 +1605,7 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
     ...(crmV1Phase4DispatchApplied ? CRM_V1_PHASE4_DISPATCH_ADDED_RPC_SIGNATURES : []),
     ...(crmV1Offboarding3SourcesApplied ? CRM_V1_OFFBOARDING_3_SOURCES_RPC_SIGNATURES : []),
     ...(crmV1Hotfix2Applied ? CRM_V1_HOTFIX2_RPC_SIGNATURES : []),
+    ...(crmV1UnifiedPoolApplied ? CRM_V1_UNIFIED_POOL_RPC_SIGNATURES : []),
   ]
     .filter((sig) => !pr28CleanupApplied || !PR28_CLEANUP_RETIRED_RPC_SIGNATURES.includes(sig))
     .filter(

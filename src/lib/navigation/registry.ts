@@ -52,7 +52,6 @@ import {
   Store,
   UserCheck,
   UserPlus,
-  UserSearch,
   Users,
   type LucideIcon,
 } from "lucide-react";
@@ -441,19 +440,8 @@ export const NAV_ENTRIES: ReadonlyArray<NavEntry> = [
     visibility: { desktop: true, mobile: true },
   },
   {
-    id: "crm-re-engagement",
-    label: "Tái chăm sóc NLĐ nghỉ",
-    path: "/crm/re-engagement",
-    description: "Danh sách NLĐ đã nghỉ việc đủ điều kiện tái chăm sóc tuyển dụng.",
-    icon: UserSearch,
-    status: "current",
-    capability: "crm_manage",
-    group: "crm",
-    visibility: { desktop: true, mobile: true },
-  },
-  {
     id: "crm-management",
-    label: "Đối soát & Quản lý",
+    label: "Quản lý CRM",
     path: "/crm/management",
     description: "Điều phối hàng chờ, đối soát chuyển đổi, cấu hình chính sách và phân tích CRM.",
     icon: SlidersHorizontal,

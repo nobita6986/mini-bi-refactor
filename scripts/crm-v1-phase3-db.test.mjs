@@ -818,59 +818,48 @@ describe("CRM V1 Phase 3 — Real PG18 Omnichannel Inbox, Handover, Redaction, C
     );
     assert.equal(cntRow.cnt, 1, "duplicate webhook retry inserted zero extra rows");
 
-    // Hard phone redaction for unassigned CRM_AGENT in CLAIMABLE_QUEUE (list + thread)
+    // Unified Pool MINE-only: unassigned CRM_AGENT sees empty CLAIMABLE_QUEUE & PT403 on unassigned thread
     const agentQueue = await rpcOn(
       db,
       "crm_list_conversations_v1",
       [actors.agent1.auth, actors.agent1.app, "CLAIMABLE_QUEUE", "ZALO_OA", null, false, null, 1, 20],
       CASTS.listConversations,
     );
-    const qItem = agentQueue.items.find((i) => i.conversation_id === in1.conversation_id);
-    assert.ok(qItem, "conversation appears in CLAIMABLE_QUEUE");
-    assert.equal(qItem.phone_masked, true);
-    assert.equal(qItem.primary_phone, "09****5678");
-    assert.equal(qItem.last_message_preview.includes(customerPhone1), false, "preview must redact phone 1");
-    assert.equal(qItem.last_message_preview.includes("987-654-321"), false, "preview must redact +84 phone 2");
-    assert.ok(qItem.last_message_preview.includes("09****5678"), "preview replaces phone 1 with 09****5678");
-    assert.ok(qItem.last_message_preview.includes("09****4321"), "preview replaces phone 2 with 09****4321");
-    assert.ok(qItem.last_message_preview.includes(customerCccd), "12-digit CCCD must NOT be mangled");
+    assert.deepEqual(agentQueue.items, []);
+    assert.equal(agentQueue.bucket_counts.claimable_queue, 0);
 
-    // Middle-digit search oracle blocked for non-manager on CLAIMABLE_QUEUE; exact last-4 allowed
-    const oracleSearch = await rpcOn(
-      db,
-      "crm_list_conversations_v1",
-      [actors.agent1.auth, actors.agent1.app, "CLAIMABLE_QUEUE", null, null, false, "3456", 1, 20],
-      CASTS.listConversations,
-    );
-    assert.equal(oracleSearch.items.some((i) => i.conversation_id === in1.conversation_id), false, "middle-digit phone oracle blocked");
+    for (const term of ["3456", "5678"]) {
+      const blockedSearch = await rpcOn(
+        db,
+        "crm_list_conversations_v1",
+        [actors.agent1.auth, actors.agent1.app, "CLAIMABLE_QUEUE", null, null, false, term, 1, 20],
+        CASTS.listConversations,
+      );
+      assert.equal(blockedSearch.items.some((i) => i.conversation_id === in1.conversation_id), false, `agent CLAIMABLE_QUEUE search "${term}" hidden`);
+    }
 
-    const last4Search = await rpcOn(
-      db,
-      "crm_list_conversations_v1",
-      [actors.agent1.auth, actors.agent1.app, "CLAIMABLE_QUEUE", null, null, false, "5678", 1, 20],
-      CASTS.listConversations,
-    );
-    assert.equal(last4Search.items.some((i) => i.conversation_id === in1.conversation_id), true, "exact last-4 search works");
-
-    const agentThreadMasked = await rpcOn(
+    await expectRpcError(
       db,
       "crm_get_conversation_thread_v1",
       [actors.agent1.auth, actors.agent1.app, in1.conversation_id, null, null, 60],
       CASTS.getThread,
+      "PT403",
+      /CRM_FORBIDDEN/,
     );
-    assert.equal(agentThreadMasked.phone_masked, true);
-    assert.equal(agentThreadMasked.contact.primary_phone, "09****5678");
-    assert.equal(agentThreadMasked.messages[0].extracted_phone_normalized, null);
-    assert.equal(agentThreadMasked.messages[0].body_text.includes("0912 345 678"), false);
-    assert.ok(agentThreadMasked.messages[0].body_text.includes("09****5678"));
-    assert.ok(agentThreadMasked.messages[0].body_text.includes("09****4321"));
-    assert.ok(agentThreadMasked.messages[0].body_text.includes(customerCccd));
-    assert.equal(agentThreadMasked.messages[0].attachment_meta.phone, undefined, "attachment_meta.phone scrubbed");
-    assert.equal(agentThreadMasked.messages[0].attachment_meta.nested.sdt, undefined, "attachment_meta.nested.sdt scrubbed");
-    assert.equal(agentThreadMasked.messages[0].attachment_meta.nested.keep, "ok", "non-phone attachment_meta preserved");
 
-    // Manager & Admin see unmasked values
+    // Manager & Admin see conversation in CLAIMABLE_QUEUE and unmasked values in thread
     for (const priv of [actors.manager, actors.admin]) {
+      const privQueue = await rpcOn(
+        db,
+        "crm_list_conversations_v1",
+        [priv.auth, priv.app, "CLAIMABLE_QUEUE", "ZALO_OA", null, false, null, 1, 20],
+        CASTS.listConversations,
+      );
+      const qItem = privQueue.items.find((i) => i.conversation_id === in1.conversation_id);
+      assert.ok(qItem, "manager/admin sees conversation in CLAIMABLE_QUEUE");
+      assert.equal(qItem.phone_masked, false);
+      assert.equal(qItem.primary_phone, customerPhone1);
+
       const privThread = await rpcOn(
         db,
         "crm_get_conversation_thread_v1",
@@ -883,15 +872,23 @@ describe("CRM V1 Phase 3 — Real PG18 Omnichannel Inbox, Handover, Redaction, C
       assert.equal(privThread.messages[0].extracted_phone_normalized, customerPhone1);
     }
 
-    // Agent 1 claims conversation -> unmasked for Agent 1, PT403 for Agent 2
-    const claimed = await rpcOn(
+    // Agent 1 CLAIM denied PT403; Manager assigns conversation to Agent 1 -> unmasked for Agent 1, PT403 for Agent 2
+    await expectRpcError(
       db,
       "crm_assign_or_claim_conversation_v1",
-      [actors.agent1.auth, actors.agent1.app, "CLAIM", in1.conversation_id, null, null, nextIdem("clm_red")],
+      [actors.agent1.auth, actors.agent1.app, "CLAIM", in1.conversation_id, null, null, nextIdem("clm_red_deny")],
+      CASTS.assignOrClaimConv,
+      "PT403",
+      /CRM_FORBIDDEN/,
+    );
+    const assigned = await rpcOn(
+      db,
+      "crm_assign_or_claim_conversation_v1",
+      [actors.manager.auth, actors.manager.app, "ASSIGN", in1.conversation_id, actors.agent1.app, "Giao hội thoại cho Agent 1", nextIdem("clm_red")],
       CASTS.assignOrClaimConv,
     );
-    assert.equal(claimed.claimed, true);
-    assert.equal(claimed.handover_mode, "HUMAN_TALKING");
+    assert.equal(assigned.claimed, true);
+    assert.equal(assigned.handover_mode, "HUMAN_TALKING");
 
     const agent1Unmasked = await rpcOn(
       db,
@@ -1473,13 +1470,15 @@ describe("CRM V1 Phase 3 — Real PG18 Omnichannel Inbox, Handover, Redaction, C
   });
 
   it("6. Real PG18 multi-connection 4-way concurrent CLAIM (same conversation + pool SKIP LOCKED): exact 1 winner, 0 40P01, 0 23505", async () => {
-    const raceAgents = [actors.agent1, actors.agent2, actors.agent3, actors.agent4];
+    const mgrRace2 = await seedUser("p3.mgr2", "P3 Manager 2", { withPerson: true });
+    await createCrmGroupAndAssign("P3_MGR2_GRP", "P3 Manager Group 2", "CRM_MANAGER", [mgrRace2]);
+    const raceManagers = [actors.manager, actors.admin, OWNER, mgrRace2];
     const raceClients = await Promise.all(
-      raceAgents.map((_, idx) => connect(port, "postgres", `crm_p3_race_${idx + 1}`)),
+      raceManagers.map((_, idx) => connect(port, "postgres", `crm_p3_race_${idx + 1}`)),
     );
     clients.push(...raceClients);
 
-    // (A) 4-way concurrent CLAIM on the EXACT SAME unassigned conversation
+    // (A) 4-way concurrent CLAIM on the EXACT SAME unassigned conversation (CRM_AGENT denied PT403)
     const targetConv = await rpcOn(
       db,
       "crm_ingest_webhook_event_v1",
@@ -1492,8 +1491,17 @@ describe("CRM V1 Phase 3 — Real PG18 Omnichannel Inbox, Handover, Redaction, C
     knownPiiTokens.add("Ứng Viên Race Same");
     assert.equal(targetConv.needs_human_attention, true);
 
+    await expectRpcError(
+      db,
+      "crm_assign_or_claim_conversation_v1",
+      [actors.agent1.auth, actors.agent1.app, "CLAIM", targetConv.conversation_id, null, null, nextIdem("race_ag_deny")],
+      CASTS.assignOrClaimConv,
+      "PT403",
+      /CRM_FORBIDDEN/,
+    );
+
     const sameSettled = await Promise.allSettled(
-      raceAgents.map((actor, idx) =>
+      raceManagers.map((actor, idx) =>
         rpcOn(
           raceClients[idx],
           "crm_assign_or_claim_conversation_v1",
@@ -1544,7 +1552,7 @@ describe("CRM V1 Phase 3 — Real PG18 Omnichannel Inbox, Handover, Redaction, C
     assert.equal(poolConv1.needs_human_attention, true);
 
     const poolSettled = await Promise.allSettled(
-      raceAgents.map((actor, idx) =>
+      raceManagers.map((actor, idx) =>
         rpcOn(
           raceClients[idx],
           "crm_assign_or_claim_conversation_v1",

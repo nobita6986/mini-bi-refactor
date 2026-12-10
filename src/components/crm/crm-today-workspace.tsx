@@ -12,7 +12,6 @@ import {
   Inbox,
   ListFilter,
   Phone,
-  Plus,
   RefreshCw,
   Sparkles,
   UserPlus,
@@ -28,15 +27,12 @@ import { EmptyState } from "@/components/reporting/empty-state";
 import { ErrorState } from "@/components/reporting/error-state";
 import { StatusBadge } from "@/components/ui/badge";
 import { Button, buttonClasses } from "@/components/ui/button";
-import { useNotify } from "@/components/ui/notify-provider";
 import { PageHeader, PageShell } from "@/components/ui/page-shell";
 import { cn } from "@/lib/utils";
 import {
   crmApiFetch,
-  crmJsonRequest,
   formatHcmDateTime,
   getOffboardingOriginBadge,
-  newIdempotencyKey,
 } from "./crm-client-helpers";
 import { CrmLeadDrawer } from "./crm-lead-drawer";
 import { CrmNewLeadDrawer } from "./crm-new-lead-drawer";
@@ -64,7 +60,6 @@ export function CrmTodayWorkspace({
   initialToday?: CrmTodayWorkspaceData | null;
 }) {
   const router = useRouter();
-  const notify = useNotify();
   const skipInitialFetchRef = useRef(initialToday !== undefined);
 
   const [today, setToday] = useState<CrmTodayWorkspaceData | null>(
@@ -75,7 +70,6 @@ export function CrmTodayWorkspace({
   const [loading, setLoading] = useState(initialToday === undefined);
   const [error, setError] = useState<string | null>(null);
 
-  const [claimingNext, setClaimingNext] = useState(false);
   const [drawerCycleId, setDrawerCycleId] = useState<string | null>(null);
   const [newLeadOpen, setNewLeadOpen] = useState(false);
 
@@ -138,43 +132,9 @@ export function CrmTodayWorkspace({
     [catalogs],
   );
 
-  const handleClaimNext = async (e: React.MouseEvent) => {
-    e.stopPropagation();
-    setClaimingNext(true);
-    const key = newIdempotencyKey("claim1");
-    const res = await crmJsonRequest<{
-      affected_count: number;
-      affected_cycle_ids: string[];
-    }>("/api/crm/leads/assign", {
-      method: "POST",
-      body: {
-        action: "CLAIM",
-        claim_count: 1,
-        pool_bucket: "GENERAL",
-        idempotency_key: key,
-      },
-      idempotencyKey: key,
-    });
-    setClaimingNext(false);
-    if (!res.ok) {
-      notify.error({ title: "Chưa nhận được việc mới", description: res.message });
-      return;
-    }
-    const claimedId = res.data.affected_cycle_ids?.[0] ?? null;
-    if (!claimedId || res.data.affected_count === 0) {
-      notify.info({ title: "Kho chờ hiện đã hết lead khả dụng" });
-      void loadWorkspace();
-      return;
-    }
-    notify.success({ title: "Đã nhận 1 hồ sơ từ Kho chờ" });
-    setDrawerCycleId(claimedId);
-    void loadWorkspace();
-  };
-
-  const canSelfClaim = crmAccess?.can_self_claim_queue ?? false;
   const canManage = Boolean(crmAccess?.can_manage_crm || access.canManageCrm);
-  const vendorQueuedCount = today?.counts.vendor_queued_available ?? 0;
-  const showVendorPoolCard = canManage && vendorQueuedCount > 0;
+  const commonPoolCount =
+    today?.counts.common_pool_queued ?? today?.counts.queued_available ?? 0;
 
   return (
     <PageShell>
@@ -184,7 +144,7 @@ export function CrmTodayWorkspace({
           description={
             today
               ? `Ngày làm việc ${today.today_vn} · Bạn đang phụ trách ${today.counts.my_assigned_open} hồ sơ đang mở.`
-              : "Tổng hợp cuộc gọi quá hạn, lịch hẹn trong ngày và kho chờ chăm sóc."
+              : "Tổng hợp cuộc gọi quá hạn và lịch hẹn chăm sóc trong ngày."
           }
           actions={
             <>
@@ -219,7 +179,7 @@ export function CrmTodayWorkspace({
                   href="/crm/management"
                   className={buttonClasses({ variant: "ghost", size: "sm" })}
                 >
-                  <span>Điều phối CRM</span>
+                  <span>Quản lý CRM</span>
                 </Link>
               ) : null}
             </>
@@ -300,62 +260,24 @@ export function CrmTodayWorkspace({
                 </div>
               </button>
 
-              <div className={styles.kpiCard}>
-                <button
-                  type="button"
-                  onClick={() => router.push("/crm/leads?queue_state=QUEUED")}
-                  className="flex flex-col gap-2 text-left"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className={styles.kpiLabel}>Kho chờ khả dụng</span>
-                    <Inbox className="h-4 w-4 text-muted shrink-0" />
-                  </div>
-                  <span className={styles.kpiValue}>{today.counts.queued_available}</span>
-                </button>
-                {canSelfClaim ? (
-                  <Button
-                    type="button"
-                    variant="primary"
-                    size="sm"
-                    loading={claimingNext}
-                    disabled={today.counts.queued_available === 0}
-                    onClick={handleClaimNext}
-                    className="w-full"
-                  >
-                    <Plus className="h-3.5 w-3.5" />
-                    <span>Nhận việc ngay</span>
-                  </Button>
-                ) : (
-                  <Link
-                    href="/crm/leads?queue_state=ASSIGNED"
-                    className="inline-flex items-center gap-1 text-[11px] font-medium text-primary hover:underline"
-                  >
-                    <span>Xem việc được giao</span>
-                    <ArrowRight className="h-3 w-3" />
-                  </Link>
-                )}
-              </div>
-
-              {showVendorPoolCard ? (
-                <div
-                  data-testid="crm-today-vendor-pool-card"
-                  data-tone="warning"
+              {canManage ? (
+                <Link
+                  href="/crm/management?tab=queue"
+                  data-testid="crm-today-common-pool-card"
                   className={styles.kpiCard}
                 >
-                  <div className="flex flex-col gap-2 text-left">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className={styles.kpiLabel}>Kho NLĐ Vendor nghỉ</span>
-                      <Inbox className="h-4 w-4 text-amber-600 dark:text-amber-300 shrink-0" />
-                    </div>
-                    <span className={styles.kpiValue}>{vendorQueuedCount}</span>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className={styles.kpiLabel}>Kho Lead chung</span>
+                    <Inbox className="h-4 w-4 text-muted shrink-0" />
                   </div>
-                  <Link
-                    href="/crm/leads?queue_state=QUEUED&pool_bucket=VENDOR_OFFBOARDING"
-                    className="inline-flex items-center gap-1 text-[11px] font-medium text-primary hover:underline"
-                  >
-                    Mở kho Vendor →
-                  </Link>
-                </div>
+                  <div className="flex items-baseline justify-between gap-2">
+                    <span className={styles.kpiValue}>{commonPoolCount}</span>
+                    <span className="inline-flex items-center gap-1 text-[11px] font-medium text-primary">
+                      <span>Điều phối</span>
+                      <ArrowRight className="h-3 w-3" />
+                    </span>
+                  </div>
+                </Link>
               ) : null}
             </section>
 
@@ -381,7 +303,7 @@ export function CrmTodayWorkspace({
                   <div className="p-4">
                     <EmptyState
                       title="Không có hồ sơ tồn đọng cần gọi ngay"
-                      description="Bạn có thể nhận thêm hồ sơ mới từ Kho chờ hoặc mở danh sách toàn bộ leads."
+                      description="Mở danh sách Hồ sơ & Chăm sóc để xem toàn bộ hồ sơ đang được giao cho bạn."
                     />
                   </div>
                 ) : (
@@ -411,6 +333,16 @@ export function CrmTodayWorkspace({
                               {originBadge ? (
                                 <StatusBadge tone={originBadge.tone}>
                                   {originBadge.label}
+                                </StatusBadge>
+                              ) : null}
+                              {item.stop_care_proposed_at ? (
+                                <StatusBadge
+                                  tone="warning"
+                                  dot
+                                  dataTestId="crm-today-stop-care-proposed-badge"
+                                  className="border-orange-500/40 bg-orange-500/15 text-orange-800 dark:text-orange-200"
+                                >
+                                  Đề xuất ngừng chăm sóc
                                 </StatusBadge>
                               ) : null}
                               {item.has_new_inbound_touch ? (
@@ -486,6 +418,7 @@ export function CrmTodayWorkspace({
                               careCycleId={item.care_cycle_id}
                               version={item.version}
                               currentStage={item.stage}
+                              canManageCrm={canManage}
                               availableTags={activeTags}
                               selectedTagIds={(item.tags ?? []).map((t) => t.tag_id)}
                               onSaved={() => void loadWorkspace()}

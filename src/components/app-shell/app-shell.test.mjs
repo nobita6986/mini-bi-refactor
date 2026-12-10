@@ -274,7 +274,12 @@ test("desktop/mobile/sidebar nav have a local icon for every current registry en
   }
   for (const src of [appShellSource, desktopNavSource, mobileNavSource, sidebarNavSource]) {
     assert.doesNotMatch(src, /workforce-offboarding/, "removed workforce-offboarding must have no lingering shell refs");
+    assert.doesNotMatch(src, /crm-re-engagement/, "removed crm-re-engagement must have no lingering shell refs");
   }
+  assert.match(
+    appShellSource,
+    /const CRM_NAV_ENTRY_IDS = new Set\(\[\s*"crm-today",\s*"crm-leads",\s*"crm-inbox",\s*"crm-management",?\s*\]\)/,
+  );
 });
 
 test("mobile-nav nhận danh sách server-filtered, dùng usePathname + shared findActiveNavEntry, không đọc env", () => {

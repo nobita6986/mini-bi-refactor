@@ -23,6 +23,7 @@ import {
   parseListReconcileQuery,
   parseListTagsQuery,
   parseLookupEntriesForDisputeBody,
+  parseManageStopCareBody,
   parseMarkNotificationsReadBody,
   parsePhoneCheckBody,
   parseRecordContactAttemptBody,
@@ -388,6 +389,25 @@ export function handlePostCrmAssign(
     dependencies,
     (_url, rawBody, headerKey) => parseAssignOrClaimCyclesBody(rawBody, headerKey),
     (actor, body) => dependencies.repository.assignOrClaimCycles({ ...actor, ...body }),
+  );
+}
+
+export function handleManageStopCare(
+  request: Request,
+  enabledFlag: string | undefined,
+  dependencies: CrmApiDependencies,
+): Promise<Response> {
+  return runCrmMutation(
+    request,
+    enabledFlag,
+    dependencies,
+    (url, rawBody, headerKey) => {
+      if (!url.searchParams.keys().next().done) {
+        return { ok: false, code: "INVALID_QUERY" };
+      }
+      return parseManageStopCareBody(rawBody, headerKey);
+    },
+    (actor, body) => dependencies.repository.manageStopCare({ ...actor, ...body }),
   );
 }
 

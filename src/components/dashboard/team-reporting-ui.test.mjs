@@ -252,7 +252,7 @@ test("W06D-R3: standalone cccd-review view renders with contextual breadcrumbs a
   assert.match(page, /resolveCrmAccessForRequest\(\)/);
   assert.match(
     page,
-    /crmAccess\?\.canManageCrm\s*\?\s*"\/crm\/re-engagement"\s*:\s*crmAccess\?\.canOperateLeads\s*\?\s*"\/crm\/leads"\s*:\s*"\/dashboard"/,
+    /crmAccess\?\.canManageCrm\s*\?\s*"\/crm\/management\?tab=queue"\s*:\s*crmAccess\?\.canOperateLeads\s*\?\s*"\/crm\/leads"\s*:\s*crmAccess\?\.canViewBodAnalytics\s*\?\s*"\/crm\/management\?tab=analytics"\s*:\s*"\/dashboard"/,
   );
 });
 

@@ -10,7 +10,6 @@ import {
   Calendar,
   CheckCircle2,
   Clock,
-  Lock,
   MessageSquare,
   Phone,
   RefreshCw,
@@ -620,7 +619,6 @@ export type InboxTabDefinition = {
 
 export function getInboxTabsForRole(
   canManageCrm: boolean,
-  canSelfClaimQueue = true,
 ): readonly InboxTabDefinition[] {
   if (canManageCrm) {
     return [
@@ -646,21 +644,13 @@ export function getInboxTabsForRole(
       },
     ];
   }
-  const agentTabs: InboxTabDefinition[] = [
+  return [
     {
       bucket: "MY_ASSIGNED",
       label: "Hội thoại của tôi",
       countKey: "my_assigned",
     },
   ];
-  if (canSelfClaimQueue) {
-    agentTabs.push({
-      bucket: "CLAIMABLE_QUEUE",
-      label: "Kho chờ tự nhận",
-      countKey: "claimable_queue",
-    });
-  }
-  return agentTabs;
 }
 
 export type InboxWindowBannerState = {
@@ -926,7 +916,6 @@ export function CrmInboxWorkspace({
   initialQuickRepliesOpen = false,
   initialReleaseOpen = false,
   initialCatalogs,
-  initialFullAccess,
 }: {
   initialAccess: CrmPageAccessProp;
   initialConversationId?: string | null;
@@ -979,19 +968,9 @@ export function CrmInboxWorkspace({
   const [threadError, setThreadError] = useState<string | null>(null);
 
   const [catalogs, setCatalogs] = useState<CrmCatalogs | null>(initialCatalogs ?? null);
-  const [fullAccess, setFullAccess] = useState<CrmAccess | null>(
-    initialFullAccess ?? null,
-  );
 
-  const canSelfClaimQueue = fullAccess?.can_self_claim_queue !== false;
-  const tabs = useMemo(
-    () => getInboxTabsForRole(canManage, canSelfClaimQueue),
-    [canManage, canSelfClaimQueue],
-  );
-  const effectiveBucket: CrmInboxBucket =
-    !canManage && !canSelfClaimQueue && bucket === "CLAIMABLE_QUEUE"
-      ? "MY_ASSIGNED"
-      : bucket;
+  const tabs = useMemo(() => getInboxTabsForRole(canManage), [canManage]);
+  const effectiveBucket: CrmInboxBucket = canManage ? bucket : "MY_ASSIGNED";
 
   // Composer & Quick Replies
   const [composerText, setComposerText] = useState("");
@@ -1012,7 +991,6 @@ export function CrmInboxWorkspace({
 
   // Header & Profile mutation states
   const [assignBusy, setAssignBusy] = useState(false);
-  const [claimingId, setClaimingId] = useState<string | null>(null);
   const [znsBusy, setZnsBusy] = useState(false);
 
   // Col 3: Attach Phone
@@ -1046,24 +1024,20 @@ export function CrmInboxWorkspace({
   const threadReqSeqRef = useRef(0);
   const skipInitialListFetchRef = useRef(initialConversations !== undefined);
 
-  // Boot catalogs & access
+  // Boot catalogs
   useEffect(() => {
-    if (initialCatalogs !== undefined && initialFullAccess !== undefined) return;
+    if (initialCatalogs !== undefined) return;
     let cancelled = false;
     async function boot() {
-      const [catRes, accRes] = await Promise.all([
-        crmApiFetch<CrmCatalogs>("/api/crm/catalogs"),
-        crmApiFetch<CrmAccess>("/api/crm/access"),
-      ]);
+      const catRes = await crmApiFetch<CrmCatalogs>("/api/crm/catalogs");
       if (cancelled) return;
       if (catRes.ok) setCatalogs(catRes.data);
-      if (accRes.ok) setFullAccess(accRes.data);
     }
     void boot();
     return () => {
       cancelled = true;
     };
-  }, [initialCatalogs, initialFullAccess]);
+  }, [initialCatalogs]);
 
   const loadConversations = useCallback(
     async (opts?: { silent?: boolean }) => {
@@ -1257,44 +1231,6 @@ export function CrmInboxWorkspace({
     }
   };
 
-  const handleClaimConversation = async (conversationId: string) => {
-    setClaimingId(conversationId);
-    const key = newIdempotencyKey("inbox_claim");
-    const res = await crmJsonRequest<AssignConversationResult>(
-      `/api/crm/inbox/conversations/${conversationId}/assign`,
-      {
-        method: "POST",
-        idempotencyKey: key,
-        body: {
-          action: "CLAIM",
-          idempotency_key: key,
-        },
-      },
-    );
-    setClaimingId(null);
-    if (!res.ok) {
-      notify.error({
-        title: "Không nhận được hội thoại",
-        description: crmInboxErrorMessage(res.code, res.message),
-      });
-      await loadConversations();
-      return;
-    }
-    if (!res.data.claimed || !res.data.conversation_id) {
-      notify.info({ title: "Kho chờ hiện không còn hội thoại nào để tự nhận." });
-      await loadConversations();
-      return;
-    }
-    notify.success({ title: "Đã nhận tư vấn hội thoại (Bot tạm dừng 15 phút)" });
-    const targetId = res.data.conversation_id;
-    setSelectedConversationId(targetId);
-    setMobileView("chat");
-    if (!canManage && bucket === "CLAIMABLE_QUEUE") {
-      setBucket("MY_ASSIGNED");
-    }
-    await Promise.all([loadConversations(), loadThread(targetId)]);
-  };
-
   const handleManagerAssign = async (targetUserId: string) => {
     if (!thread?.conversation || !targetUserId) return;
     const isAlreadyAssigned = thread.cycle?.queue_state === "ASSIGNED";
@@ -1439,7 +1375,7 @@ export function CrmInboxWorkspace({
       notify.warning({
         title: `SĐT ${res.data.phone_normalized} đã thuộc hồ sơ đang bảo hộ`,
         description:
-          "Hội thoại đã được gộp về nhân sự MKT đang giữ quyền bảo hộ theo chính sách.",
+          "Hội thoại đã được gộp về nhân viên phụ trách đang giữ quyền bảo hộ theo chính sách.",
       });
     } else if (res.data.merged_contact) {
       notify.success({
@@ -1820,9 +1756,9 @@ export function CrmInboxWorkspace({
                 })}
               </div>
 
-              {/* SLA Toggle & Agent Next-Claim */}
-              <div className="flex flex-wrap items-center justify-between gap-1.5">
-                {canManage ? (
+              {/* SLA Toggle (Manager only) */}
+              {canManage ? (
+                <div className="flex flex-wrap items-center justify-between gap-1.5">
                   <button
                     type="button"
                     aria-pressed={onlySlaBreached}
@@ -1839,21 +1775,8 @@ export function CrmInboxWorkspace({
                     <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
                     <span>Trễ SLA &gt; 10p ({slaBreachedTotal})</span>
                   </button>
-                ) : effectiveBucket === "CLAIMABLE_QUEUE" && canSelfClaimQueue ? (
-                  <Button
-                    type="button"
-                    variant="primary"
-                    size="sm"
-                    loading={claimingId === "next"}
-                    data-testid="inbox-claim-next-btn"
-                    className="w-full"
-                    onClick={() => void handleClaimConversation("next")}
-                  >
-                    <UserCheck className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>Nhận hội thoại tiếp theo</span>
-                  </Button>
-                ) : null}
-              </div>
+                </div>
+              ) : null}
 
               {/* Filters: Channel, Assignee (Manager), Search */}
               <div className={styles.filterRow}>
@@ -1888,7 +1811,7 @@ export function CrmInboxWorkspace({
                   </select>
                 ) : (
                   <div className="flex items-center justify-end text-[11px] text-muted">
-                    {effectiveBucket === "CLAIMABLE_QUEUE" ? "SĐT ẩn đến khi nhận" : "Đang phụ trách"}
+                    Hội thoại được giao
                   </div>
                 )}
               </div>
@@ -1945,10 +1868,6 @@ export function CrmInboxWorkspace({
               ) : (
                 conversations.map((item) => {
                   const selected = item.conversation_id === selectedConversationId;
-                  const canClaimRow =
-                    !canManage &&
-                    (effectiveBucket === "CLAIMABLE_QUEUE" || item.phone_masked) &&
-                    canSelfClaimQueue;
 
                   return (
                     <div
@@ -2029,24 +1948,6 @@ export function CrmInboxWorkspace({
                             <CrmTagBadge key={tag.tag_id} tag={tag} compact />
                           ))}
                         </div>
-
-                        {canClaimRow ? (
-                          <Button
-                            type="button"
-                            variant="primary"
-                            size="sm"
-                            loading={claimingId === item.conversation_id}
-                            data-testid={`inbox-claim-btn-${item.conversation_id}`}
-                            className={styles.touchBtn}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              void handleClaimConversation(item.conversation_id);
-                            }}
-                          >
-                            <Lock className="h-3 w-3" aria-hidden="true" />
-                            <span>Nhận tư vấn</span>
-                          </Button>
-                        ) : null}
                       </div>
                     </div>
                   );
@@ -2132,7 +2033,7 @@ export function CrmInboxWorkspace({
                     </div>
                   </div>
 
-                  {/* Header Right Controls: Manager Assign Dropdown / Agent Claim + Profile toggle */}
+                  {/* Header Right Controls: Manager Assign Dropdown + Profile toggle */}
                   <div className="flex flex-wrap items-center gap-1.5">
                     {canManage ? (
                       <select
@@ -2156,24 +2057,6 @@ export function CrmInboxWorkspace({
                           </option>
                         ))}
                       </select>
-                    ) : thread.phone_masked ||
-                      thread.cycle?.queue_state !== "ASSIGNED" ? (
-                      <Button
-                        type="button"
-                        variant="primary"
-                        size="sm"
-                        loading={claimingId === thread.conversation.conversation_id}
-                        data-testid="inbox-claim-thread-btn"
-                        className={styles.touchBtn}
-                        onClick={() =>
-                          void handleClaimConversation(
-                            thread.conversation!.conversation_id,
-                          )
-                        }
-                      >
-                        <Lock className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>Nhận tư vấn</span>
-                      </Button>
                     ) : null}
 
                     <Button
@@ -2348,7 +2231,7 @@ export function CrmInboxWorkspace({
                       <span className="text-[11px] text-muted">
                         {!windowBanner?.canSendMessage
                           ? "Hết cửa sổ chat 7 ngày — hãy gửi lời mời ZNS"
-                          : "Bấm Nhận tư vấn để mở khóa SĐT và nhắn tin"}
+                          : "Chỉ nhân viên được giao phụ trách mới có thể nhắn tin"}
                       </span>
                     ) : (
                       <span className="text-[11px] text-muted">
@@ -2614,8 +2497,8 @@ export function CrmInboxWorkspace({
                     ) : (
                       <span className="text-[11px] text-muted">
                         {thread.cycle
-                          ? "Nhận tư vấn để gắn hoặc gỡ tag"
-                          : "Gán nhân sự hoặc gắn SĐT để mở chu kỳ gắn tag"}
+                          ? "Cần được giao phụ trách để gắn hoặc gỡ tag"
+                          : "Gán nhân viên phụ trách hoặc gắn SĐT để mở chu kỳ gắn tag"}
                       </span>
                     )}
                   </div>
@@ -2628,7 +2511,7 @@ export function CrmInboxWorkspace({
                   </span>
                   {!canConvertOrAppoint ? (
                     <p className="text-[11px] text-muted">
-                      Cần nhận tư vấn hoặc được phân công hồ sơ trước khi đặt lịch hẹn.
+                      Cần được phân công hồ sơ trước khi đặt lịch hẹn.
                     </p>
                   ) : (
                     <form

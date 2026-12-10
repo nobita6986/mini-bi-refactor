@@ -531,7 +531,6 @@ test("filterEntriesForActor: owner (đủ 3 admin) + viewport=mobile → đầy 
     "crm-inbox",
     "crm-leads",
     "crm-management",
-    "crm-re-engagement",
     "crm-today",
     "dashboard",
     "direct-entry",
@@ -616,7 +615,6 @@ test("CURRENT_NAV_ENTRIES giữ nguyên một registry duy nhất (không tạo 
     "crm-inbox",
     "crm-leads",
     "crm-management",
-    "crm-re-engagement",
     "crm-today",
     "dashboard",
     "direct-entry",
@@ -974,7 +972,7 @@ test("Global IA representative actor matrix: Recruiter/Nhân viên, Team Leader,
     {
       id: "crm",
       label: "CRM",
-      children: ["crm-today", "crm-leads", "crm-inbox", "crm-re-engagement", "crm-management"],
+      children: ["crm-today", "crm-leads", "crm-inbox", "crm-management"],
     },
     {
       id: "attendance-leave",
@@ -2498,7 +2496,6 @@ test("CRM nav predicates enforce fail-closed role scoping for Agent, Manager, Ad
     "crm-today",
     "crm-leads",
     "crm-inbox",
-    "crm-re-engagement",
     "crm-management",
   ]);
 
@@ -2540,28 +2537,36 @@ test("CRM nav predicates enforce fail-closed role scoping for Agent, Manager, Ad
     "CRM_AGENT with can_operate_leads sees /crm/inbox",
   );
 
-  const reEngagementEntry = CURRENT_NAV_ENTRIES.find((entry) => entry.id === "crm-re-engagement");
-  assert.ok(reEngagementEntry, "crm-re-engagement entry exists");
-  assert.equal(reEngagementEntry.capability, "crm_manage");
+  assert.equal(
+    CURRENT_NAV_ENTRIES.find((entry) => entry.id === "crm-re-engagement"),
+    undefined,
+    "crm-re-engagement standalone entry must be absent from navigation registry",
+  );
+
+  const managementEntry = CURRENT_NAV_ENTRIES.find((entry) => entry.id === "crm-management");
+  assert.ok(managementEntry, "crm-management entry exists");
+  assert.equal(managementEntry.label, "Quản lý CRM");
+  assert.equal(managementEntry.path, "/crm/management");
+  assert.equal(managementEntry.capability, "crm_management_or_bod");
   assert.equal(
     decideNavEntryVisibility({
-      capabilityKey: reEngagementEntry.capability,
+      capabilityKey: managementEntry.capability,
       actor: agent,
       viewport: "desktop",
-      entryVisibleInViewport: reEngagementEntry.visibility.desktop,
+      entryVisibleInViewport: managementEntry.visibility.desktop,
     }),
     false,
-    "CRM_AGENT must NOT see /crm/re-engagement in navigation",
+    "CRM_AGENT must NOT see Quản lý CRM in navigation",
   );
   assert.equal(
     decideNavEntryVisibility({
-      capabilityKey: reEngagementEntry.capability,
+      capabilityKey: managementEntry.capability,
       actor: bodViewer,
       viewport: "desktop",
-      entryVisibleInViewport: reEngagementEntry.visibility.desktop,
+      entryVisibleInViewport: managementEntry.visibility.desktop,
     }),
-    false,
-    "CRM_BOD_VIEWER must NOT see /crm/re-engagement in navigation",
+    true,
+    "CRM_BOD_VIEWER sees Quản lý CRM in navigation",
   );
 
   const manager = { capabilities: [], scopes: [], hasCrmAccess: true, hasCrmOperateAccess: true, hasCrmManagementAccess: true, hasCrmBodAnalyticsAccess: true };
@@ -2572,18 +2577,17 @@ test("CRM nav predicates enforce fail-closed role scoping for Agent, Manager, Ad
     "crm-today",
     "crm-leads",
     "crm-inbox",
-    "crm-re-engagement",
     "crm-management",
   ]);
   assert.equal(
     decideNavEntryVisibility({
-      capabilityKey: reEngagementEntry.capability,
+      capabilityKey: managementEntry.capability,
       actor: manager,
       viewport: "desktop",
-      entryVisibleInViewport: reEngagementEntry.visibility.desktop,
+      entryVisibleInViewport: managementEntry.visibility.desktop,
     }),
     true,
-    "CRM_MANAGER / CRM_ADMIN with hasCrmManagementAccess sees /crm/re-engagement",
+    "CRM_MANAGER / CRM_ADMIN sees Quản lý CRM in navigation",
   );
 
   const partnerWithSpoofedCrm = {

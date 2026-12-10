@@ -879,7 +879,7 @@ try {
   );
   await rpcDirect(
     "crm_assign_or_claim_cycles_v1",
-    [agentA.auth, agentA.app, "CLAIM", [reclaimedCreated.care_cycle_id], null, null, null, nextIdem("recl_claim_a")],
+    [manager.auth, manager.app, "ASSIGN", [reclaimedCreated.care_cycle_id], agentA.app, null, "Giao lead sau thu hồi cho Agent A", nextIdem("recl_assign_a")],
     assignClaimCasts,
   );
 

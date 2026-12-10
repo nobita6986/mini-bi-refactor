@@ -266,10 +266,14 @@ const { crmUiErrorMessage, getOffboardingOriginBadge } = await import(
 );
 const {
   CrmManagementWorkspace,
+  buildCommonPoolAutoDispatchBody,
+  buildMoveToStopCareBody,
   parseAllocationWeightInput,
+  parseMinOffDaysInput,
   resolveManagementVisibleTabs,
 } = await import("@/components/crm/crm-management-workspace");
 const { CrmLeadDrawer } = await import("@/components/crm/crm-lead-drawer");
+const { CrmNewLeadDrawer } = await import("@/components/crm/crm-new-lead-drawer");
 const {
   CrmInboxWorkspace,
   crmInboxErrorMessage,
@@ -291,7 +295,7 @@ const {
 const { CrmDisputeDialog, disputeStatusBadge } = await import(
   "@/components/crm/crm-dispute-dialog"
 );
-const { CRM_KANBAN_STAGES, CRM_STAGE_LABELS } = await import(
+const { CRM_KANBAN_STAGES, CRM_STAGE_LABELS, CrmQuickLogPopover } = await import(
   "@/components/crm/crm-quick-log-popover"
 );
 
@@ -389,7 +393,11 @@ describe("CRM Phase 4 UI — Dispatch Weights, Policy, Priority & Release", () =
     const tabs = resolveManagementVisibleTabs(bodAccess);
     assert.deepEqual(
       tabs.map((t) => t.key),
-      ["analytics", "weights"],
+      ["weights", "analytics"],
+    );
+    assert.deepEqual(
+      tabs.map((t) => t.label),
+      ["Trọng số chia Lead", "Báo cáo hiệu suất"],
     );
 
     const html = renderWithNotify(
@@ -404,17 +412,19 @@ describe("CRM Phase 4 UI — Dispatch Weights, Policy, Priority & Release", () =
       }),
     );
 
-    // BoD sees ONLY analytics & weights tabs; queue/reconcile/settings are hidden
-    assert.match(html, /data-testid="crm-tab-analytics"/);
+    // BoD sees ONLY weights & analytics tabs (no "0-PII" in tab labels); queue/reconcile/settings/campaigns are hidden
     assert.match(html, /data-testid="crm-tab-weights"/);
+    assert.match(html, /data-testid="crm-tab-analytics"/);
     assert.doesNotMatch(html, /data-testid="crm-tab-queue"/);
     assert.doesNotMatch(html, /data-testid="crm-tab-reconcile"/);
     assert.doesNotMatch(html, /data-testid="crm-tab-settings"/);
+    assert.doesNotMatch(html, /data-testid="crm-tab-campaigns"/);
+    assert.doesNotMatch(html, /0-PII/);
 
     // Weights panel renders strictly internal 0-PII columns and editable controls
     assert.match(html, /data-testid="crm-weights-panel"/);
     assert.match(html, /Mã NV/);
-    assert.match(html, /Nhân sự/);
+    assert.match(html, /Nhân viên phụ trách/);
     assert.match(html, /Phòng ban/);
     assert.match(html, /Trọng số \(0–10\)/);
     assert.match(html, /Nhận tự động/);
@@ -442,8 +452,12 @@ describe("CRM Phase 4 UI — Dispatch Weights, Policy, Priority & Release", () =
     assert.doesNotMatch(html, /CCCD/);
 
     const pageSrc = readRel("src/app/crm/management/page.tsx");
+    assert.match(pageSrc, /title:\s*"Quản lý CRM"/);
     assert.match(pageSrc, /"weights"/);
+    assert.doesNotMatch(pageSrc, /"campaigns"/);
     assert.match(pageSrc, /requestedTab === "weights" \? "weights" : "analytics"/);
+    assert.match(pageSrc, /else if \(requestedTab === "weights"\)/);
+    assert.match(pageSrc, /focusWeights = true/);
 
     // Weight input validation rejects empty/blank strings instead of coercing to 0
     assert.equal(parseAllocationWeightInput(""), null);
@@ -570,7 +584,7 @@ describe("CRM Phase 4 UI — Dispatch Weights, Policy, Priority & Release", () =
     assert.match(mgmtSrc, /auto_weighted_dispatch_enabled:/);
   });
 
-  it("renders Queue tab Chia tự động theo Trọng số button wired to AUTO_DISPATCH_WEIGHTED", () => {
+  it("renders Queue tab Chia tự động theo Trọng số (default 20, 1..200) forwarding all active Kho Lead chung filters to AUTO_DISPATCH_WEIGHTED", () => {
     const html = renderWithNotify(
       createElement(CrmManagementWorkspace, {
         access: {
@@ -586,10 +600,51 @@ describe("CRM Phase 4 UI — Dispatch Weights, Policy, Priority & Release", () =
 
     assert.match(html, /data-testid="crm-auto-dispatch-weighted-btn"/);
     assert.match(html, /Chia tự động theo Trọng số/);
+    const countInput = html.match(
+      /<input[^>]*data-testid="crm-auto-dispatch-count-input"[^>]*>/,
+    );
+    assert.ok(countInput, "Expected auto-dispatch count input");
+    assert.match(countInput[0], /value="20"/);
+    assert.match(countInput[0], /min="1"/);
+    assert.match(countInput[0], /max="200"/);
+
+    assert.equal(parseMinOffDaysInput(""), null);
+    assert.equal(parseMinOffDaysInput("0"), 0);
+    assert.equal(parseMinOffDaysInput("365"), 365);
+    assert.equal(parseMinOffDaysInput("366"), "invalid");
+    assert.equal(parseMinOffDaysInput("-1"), "invalid");
+
+    const payload = buildCommonPoolAutoDispatchBody({
+      filters: {
+        source_channel: "OFFBOARDING",
+        offboarding_origin_kind: "VENDOR",
+        project_id: "prj-a",
+        industrial_park_id: "ip-1",
+        min_off_days: "30",
+        only_with_phone: true,
+        search: "Thành Công",
+      },
+      claimCount: 25,
+      selectedCycleIds: [],
+      idempotencyKey: "autodispatch_test_1",
+    });
+    assert.deepEqual(payload, {
+      action: "AUTO_DISPATCH_WEIGHTED",
+      care_cycle_ids: null,
+      claim_count: 25,
+      pool_bucket: "ALL",
+      source_channel: "OFFBOARDING",
+      offboarding_origin_kind: "VENDOR",
+      project_id: "prj-a",
+      industrial_park_id: "ip-1",
+      min_off_days: 30,
+      only_with_phone: true,
+      search: "Thành Công",
+      idempotency_key: "autodispatch_test_1",
+    });
 
     const mgmtSrc = readRel("src/components/crm/crm-management-workspace.tsx");
     assert.match(mgmtSrc, /action:\s*"AUTO_DISPATCH_WEIGHTED"/);
-    assert.match(mgmtSrc, /claim_count:\s*50/);
     assert.match(mgmtSrc, /dispatched_count/);
     assert.match(mgmtSrc, /skipped_count/);
   });
@@ -888,16 +943,24 @@ describe("CRM Phase 4 UI — Dispatch Weights, Policy, Priority & Release", () =
     assert.match(mgmtCss, /\.weightCapInput\s*\{[\s\S]*?width:\s*9\.75rem/);
   });
 
-  it("places Chiến dịch tab #2 for Manager/Admin, excludes it for BoD, and falls back ?tab=campaigns to analytics for BoD", () => {
+  it("Pillar 4: streamlines /crm/management to 4 Manager/Admin tabs and 2 BOD tabs with clean labels, ?tab=campaigns fallback, and consolidated Cấu hình & Trọng số", () => {
     const managerTabs = resolveManagementVisibleTabs({
       canManageCrm: true,
       canViewBodAnalytics: true,
     });
     assert.deepEqual(
       managerTabs.map((t) => t.key),
-      ["queue", "campaigns", "reconcile", "weights", "settings", "analytics"],
+      ["queue", "reconcile", "analytics", "settings"],
     );
-    assert.equal(managerTabs[1].label, "Chiến dịch");
+    assert.deepEqual(
+      managerTabs.map((t) => t.label),
+      [
+        "Điều phối Kho Lead",
+        "Đối soát & Khiếu nại",
+        "Báo cáo hiệu suất",
+        "Cấu hình & Trọng số",
+      ],
+    );
 
     const managerNoAnalyticsTabs = resolveManagementVisibleTabs({
       canManageCrm: true,
@@ -905,7 +968,7 @@ describe("CRM Phase 4 UI — Dispatch Weights, Policy, Priority & Release", () =
     });
     assert.deepEqual(
       managerNoAnalyticsTabs.map((t) => t.key),
-      ["queue", "campaigns", "reconcile", "weights", "settings"],
+      ["queue", "reconcile", "settings"],
     );
 
     const bodTabs = resolveManagementVisibleTabs({
@@ -914,18 +977,38 @@ describe("CRM Phase 4 UI — Dispatch Weights, Policy, Priority & Release", () =
     });
     assert.deepEqual(
       bodTabs.map((t) => t.key),
-      ["analytics", "weights"],
+      ["weights", "analytics"],
+    );
+    assert.deepEqual(
+      bodTabs.map((t) => t.label),
+      ["Trọng số chia Lead", "Báo cáo hiệu suất"],
     );
 
-    const pageSrc = readRel("src/app/crm/management/page.tsx");
-    assert.match(pageSrc, /"campaigns"/);
-    assert.match(
-      pageSrc,
-      /if\s*\(!access\.canManageCrm\)\s*\{\s*initialTab\s*=\s*requestedTab === "weights"\s*\?\s*"weights"\s*:\s*"analytics";/,
-    );
+    for (const tab of [...managerTabs, ...bodTabs]) {
+      assert.doesNotMatch(tab.label, /Chiến dịch|Đang phụ trách|Nhân sự MKT|0-PII/);
+    }
 
-    // BoD-only forced to initialTab="campaigns" must still fall back to analytics and hide campaigns tab/panel
-    const bodCampaignHtml = renderWithNotify(
+    // ?tab=campaigns falls back cleanly to queue for Manager/Admin and analytics for BOD
+    const mgrFallbackHtml = renderWithNotify(
+      createElement(CrmManagementWorkspace, {
+        access: {
+          canAccess: true,
+          canOperateLeads: true,
+          canManageCrm: true,
+          canViewBodAnalytics: true,
+        },
+        initialTab: "campaigns",
+        initialQueueItems: [],
+      }),
+    );
+    assert.match(mgrFallbackHtml, /Quản lý CRM/);
+    assert.match(mgrFallbackHtml, /data-testid="crm-pool-view-common"/);
+    assert.doesNotMatch(mgrFallbackHtml, /data-testid="crm-tab-campaigns"/);
+    assert.doesNotMatch(mgrFallbackHtml, /Chiến dịch/);
+    assert.doesNotMatch(mgrFallbackHtml, /Đang phụ trách/);
+    assert.doesNotMatch(mgrFallbackHtml, /Nhân sự MKT/);
+
+    const bodFallbackHtml = renderWithNotify(
       createElement(CrmManagementWorkspace, {
         access: {
           canAccess: true,
@@ -936,134 +1019,82 @@ describe("CRM Phase 4 UI — Dispatch Weights, Policy, Priority & Release", () =
         initialTab: "campaigns",
       }),
     );
-    assert.doesNotMatch(bodCampaignHtml, /data-testid="crm-tab-campaigns"/);
-    assert.doesNotMatch(bodCampaignHtml, /data-testid="crm-campaigns-panel"/);
-  });
+    assert.doesNotMatch(bodFallbackHtml, /data-testid="crm-tab-campaigns"/);
+    assert.doesNotMatch(bodFallbackHtml, /data-testid="crm-tab-queue"/);
+    assert.match(bodFallbackHtml, /aria-selected="true"[^>]*data-testid="crm-tab-analytics"/);
 
-  it("renders standalone Chiến dịch tab panel with search, active count pill, and removes campaign card from Queue tab", () => {
-    const managerAccess = {
-      canAccess: true,
-      canOperateLeads: true,
-      canManageCrm: true,
-      canViewBodAnalytics: true,
-    };
-    const sampleCampaigns = [
-      {
-        campaign_id: "camp-1",
-        code: "RECARE-Q4",
-        name: "Tái chăm sóc miền Bắc Q4",
-        channel_hint: "ZALO_OA",
-        target_project_id: "prj-a",
-        target_project_name: "Dự án Luxshare Bắc Giang",
-        target_industrial_park_id: null,
-        target_industrial_park_name: null,
-        manager_app_user_id: null,
-        active: true,
-        version: 1,
-      },
-      {
-        campaign_id: "camp-2",
-        code: "OFF-OLD",
-        name: "Chiến dịch đã tạm dừng",
-        channel_hint: null,
-        target_project_id: null,
-        target_project_name: null,
-        target_industrial_park_id: null,
-        target_industrial_park_name: null,
-        manager_app_user_id: null,
-        active: false,
-        version: 2,
-      },
-    ];
-
-    const campaignsHtml = renderWithNotify(
+    // ?tab=weights for Manager/Admin opens consolidated Cấu hình & Trọng số (Weights + Tags + Policy, no obsolete self-claim switch)
+    const mgrConsolidatedSettingsHtml = renderWithNotify(
       createElement(CrmManagementWorkspace, {
-        access: managerAccess,
-        initialTab: "campaigns",
-        initialCampaigns: sampleCampaigns,
-      }),
-    );
-
-    assert.match(campaignsHtml, /data-testid="crm-campaigns-panel"/);
-    assert.match(campaignsHtml, /data-testid="crm-campaigns-search"/);
-    assert.match(campaignsHtml, /Tạo chiến dịch/);
-    assert.match(campaignsHtml, /Quản lý Chiến dịch tuyển dụng &amp; Tái chăm sóc/);
-    assert.match(campaignsHtml, /RECARE-Q4/);
-    assert.match(campaignsHtml, /Tái chăm sóc miền Bắc Q4/);
-    // Active count pill on crm-tab-campaigns shows 1 (only active campaigns)
-    assert.match(
-      campaignsHtml,
-      /data-testid="crm-tab-campaigns"[^>]*>[\s\S]*?<span class="tabCountPill">1<\/span>/,
-    );
-
-    const queueHtml = renderWithNotify(
-      createElement(CrmManagementWorkspace, {
-        access: managerAccess,
-        initialTab: "queue",
-        initialQueueItems: [],
-        initialCampaigns: sampleCampaigns,
-      }),
-    );
-
-    assert.doesNotMatch(queueHtml, /data-testid="crm-campaigns-panel"/);
-    assert.doesNotMatch(queueHtml, /Quản lý Chiến dịch tuyển dụng &amp; Tái chăm sóc/);
-    // Active count pill still displays on tab strip when viewing Queue tab
-    assert.match(
-      queueHtml,
-      /data-testid="crm-tab-campaigns"[^>]*>[\s\S]*?<span class="tabCountPill">1<\/span>/,
-    );
-
-    // Campaigns panel renders <ErrorState> instead of empty state when loadCampaigns fails
-    const mgmtSrc = readRel("src/components/crm/crm-management-workspace.tsx");
-    assert.match(mgmtSrc, /setCampaignsError\(res\.message\)/);
-    assert.match(
-      mgmtSrc,
-      /\{campaignsError \? <ErrorState detail=\{campaignsError\} \/> : null\}[\s\S]*?\{!campaignsError \? \(\s*<Card>/,
-    );
-  });
-
-  it("verifies CrmReEngagementWorkspace removes #enq-project/#enq-kcn and shows manage-campaigns link only for managers", () => {
-    const reengageSrc = readRel("src/components/crm/crm-re-engagement-workspace.tsx");
-    assert.doesNotMatch(reengageSrc, /id="enq-project"/);
-    assert.doesNotMatch(reengageSrc, /id="enq-kcn"/);
-    assert.match(
-      reengageSrc,
-      /\{canManage \? \(\s*<Link\s+href="\/crm\/management\?tab=campaigns"\s+data-testid="crm-reengage-manage-campaigns-link"/,
-    );
-
-    // Smoke-render both manager and non-manager access without throwing
-    const mgrRender = renderWithNotify(
-      createElement(CrmReEngagementWorkspace, {
         access: {
           canAccess: true,
           canOperateLeads: true,
           canManageCrm: true,
-          canViewBodAnalytics: false,
+          canViewBodAnalytics: true,
+        },
+        initialTab: "weights",
+        initialWeightsData: {
+          items: SAMPLE_WEIGHTS_ITEMS,
+          can_edit_weights: false,
+          auto_weighted_dispatch_enabled: true,
+        },
+        initialPolicyData: SAMPLE_POLICY,
+        initialFullAccess: {
+          can_access: true,
+          is_full_admin: false,
+          roles: ["CRM_MANAGER"],
+          can_operate_leads: true,
+          can_self_claim_queue: false,
+          can_manage_crm: true,
+          can_admin_crm: false,
+          can_view_bod_analytics: true,
+          actor_person_id: null,
         },
       }),
     );
-    const agentRender = renderWithNotify(
-      createElement(CrmReEngagementWorkspace, {
+    assert.match(
+      mgrConsolidatedSettingsHtml,
+      /aria-selected="true"[^>]*data-testid="crm-tab-settings"/,
+    );
+    assert.match(mgrConsolidatedSettingsHtml, /data-testid="crm-weights-panel"/);
+    assert.match(mgrConsolidatedSettingsHtml, /Danh mục Tag Chăm sóc Phân màu/);
+    assert.match(mgrConsolidatedSettingsHtml, /Chính sách Bảo hộ/);
+    assert.doesNotMatch(mgrConsolidatedSettingsHtml, /Cho phép nhân sự MKT tự nhận việc/);
+    assert.doesNotMatch(mgrConsolidatedSettingsHtml, /Cho phép nhân viên tự nhận việc/);
+
+    // Analytics tab hides Campaign filter & breakdown
+    const analyticsHtml = renderWithNotify(
+      createElement(CrmManagementWorkspace, {
         access: {
           canAccess: true,
           canOperateLeads: true,
-          canManageCrm: false,
-          canViewBodAnalytics: false,
+          canManageCrm: true,
+          canViewBodAnalytics: true,
         },
+        initialTab: "analytics",
+        initialCatalogs: SAMPLE_CATALOGS,
       }),
     );
-    assert.match(mgrRender, /Tái chăm sóc NLĐ nghỉ/);
-    assert.match(agentRender, /Tái chăm sóc NLĐ nghỉ/);
+    assert.doesNotMatch(analyticsHtml, /Chiến dịch/);
+    assert.doesNotMatch(analyticsHtml, /an-campaign/);
   });
 
-  it("renders 3 Queue modes (general, vendor, assigned) and offboarding origin badges on CrmManagementWorkspace", () => {
+  it("Pillar 4: renders all 3 Điều phối Kho Lead sub-views (COMMON_POOL, ASSIGNED, STOP_CARE) with unified filters, Có số điện thoại default true, and Stop-Care actions", () => {
     const managerAccess = {
       canAccess: true,
       canOperateLeads: true,
       canManageCrm: true,
       canViewBodAnalytics: true,
     };
-    const sampleQueueItems = [
+    const poolCounts = {
+      common_pool_queued: 16,
+      general_queued: 12,
+      vendor_offboarding_queued: 4,
+      assigned_active: 23,
+      stop_care_proposed_count: 5,
+      stop_care_archived: 9,
+    };
+    const commonPoolItems = [
       {
         care_cycle_id: "50000000-0000-4000-8000-000000000011",
         contact_id: "60000000-0000-4000-8000-000000000011",
@@ -1081,6 +1112,10 @@ describe("CRM Phase 4 UI — Dispatch Weights, Policy, Priority & Release", () =
         target_industrial_park_name: null,
         offboarding_origin_kind: "VENDOR",
         offboarding_partner_name: "Vendor An Phát",
+        offboarding_last_project_name: "Dự án Goertek Bắc Ninh",
+        offboarding_last_off_date: "2026-10-05",
+        days_since_off: 66,
+        offboarding_leave_reason: "Về quê chăm con",
         has_new_inbound_touch: false,
         reapplied_after_dnc: false,
         tags: [],
@@ -1103,6 +1138,10 @@ describe("CRM Phase 4 UI — Dispatch Weights, Policy, Priority & Release", () =
         target_industrial_park_name: null,
         offboarding_origin_kind: "HRP_CTV",
         offboarding_partner_name: "CTV Trần Bình",
+        offboarding_last_project_name: "Dự án Luxshare Bắc Giang",
+        offboarding_last_off_date: "2026-11-01",
+        days_since_off: 39,
+        offboarding_leave_reason: "Hết thời vụ",
         has_new_inbound_touch: false,
         reapplied_after_dnc: false,
         tags: [],
@@ -1110,48 +1149,169 @@ describe("CRM Phase 4 UI — Dispatch Weights, Policy, Priority & Release", () =
       },
     ];
 
-    const generalHtml = renderWithNotify(
+    // Sub-view 1: COMMON_POOL
+    const commonHtml = renderWithNotify(
       createElement(CrmManagementWorkspace, {
         access: managerAccess,
         initialTab: "queue",
-        initialQueueMode: "QUEUED_GENERAL",
-        initialPoolCounts: { general_queued: 12, vendor_offboarding_queued: 4 },
-        initialQueueItems: sampleQueueItems,
+        initialPoolView: "COMMON_POOL",
+        initialPoolCounts: poolCounts,
+        initialQueueItems: commonPoolItems,
+        initialCatalogs: SAMPLE_CATALOGS,
       }),
     );
 
-    assert.match(generalHtml, /data-testid="crm-queue-mode-general"/);
-    assert.match(generalHtml, /data-testid="crm-queue-mode-vendor"/);
-    assert.match(generalHtml, /data-testid="crm-queue-mode-assigned"/);
-    assert.match(generalHtml, /Kho chờ/);
-    assert.match(generalHtml, /Kho NLĐ Vendor nghỉ/);
-    assert.match(generalHtml, /Đang phụ trách/);
-    assert.match(generalHtml, />12</);
-    assert.match(generalHtml, />4</);
-    assert.match(generalHtml, /Nguồn Vendor/);
-    assert.match(generalHtml, /Vendor An Phát/);
-    assert.match(generalHtml, /NLĐ nghỉ · CTV/);
-    assert.match(generalHtml, /CTV Trần Bình/);
-    assert.match(generalHtml, /data-testid="crm-auto-dispatch-weighted-btn"/);
+    assert.match(commonHtml, /data-testid="crm-pool-view-common"/);
+    assert.match(commonHtml, /data-testid="crm-pool-view-assigned"/);
+    assert.match(commonHtml, /data-testid="crm-pool-view-stop-care"/);
+    assert.match(commonHtml, /Kho Lead chung/);
+    assert.match(commonHtml, /Đã giao nhân viên/);
+    assert.match(commonHtml, /Kho Ngừng chăm sóc/);
+    assert.match(commonHtml, />16</);
+    assert.match(commonHtml, />23</);
+    assert.match(commonHtml, />9</);
 
-    const vendorEmptyHtml = renderWithNotify(
+    // Quick-filter bar checks + Có số điện thoại checked=true by default
+    assert.match(commonHtml, /data-testid="crm-pool-source-filter"/);
+    assert.match(commonHtml, /Web việc làm/);
+    assert.match(commonHtml, /Zalo OA/);
+    assert.match(commonHtml, /Fanpage/);
+    assert.match(commonHtml, /NLĐ cũ nghỉ/);
+    assert.match(commonHtml, /Nhập tay/);
+    assert.match(commonHtml, /data-testid="crm-pool-origin-filter"/);
+    assert.match(commonHtml, /HRP trực tiếp/);
+    assert.match(commonHtml, /Cộng tác viên \(CTV\)/);
+    assert.match(commonHtml, /Nguồn Vendor/);
+    assert.match(commonHtml, /data-testid="crm-pool-project-filter"/);
+    assert.match(commonHtml, /data-testid="crm-pool-kcn-filter"/);
+    assert.match(commonHtml, /data-testid="crm-pool-min-off-days"/);
+    const phoneCb = commonHtml.match(
+      /<input[^>]*data-testid="crm-pool-only-with-phone"[^>]*>/,
+    );
+    assert.ok(phoneCb, "Expected Có số điện thoại checkbox in Kho Lead chung");
+    assert.match(phoneCb[0], /\bchecked\b/);
+
+    // Unified Vendor + CTV rows with offboarding history (dd/mm/yyyy)
+    assert.match(commonHtml, /Vendor An Phát/);
+    assert.match(commonHtml, /Dự án Goertek Bắc Ninh/);
+    assert.match(commonHtml, /05\/10\/2026/);
+    assert.match(commonHtml, /Về quê chăm con/);
+    assert.match(commonHtml, /NLĐ nghỉ · CTV/);
+    assert.match(commonHtml, /CTV Trần Bình/);
+
+    // 3 Dispatch actions
+    assert.match(commonHtml, /data-testid="crm-auto-dispatch-weighted-btn"/);
+    assert.match(commonHtml, /data-testid="crm-pool-assign-btn"/);
+    assert.match(commonHtml, /Giao nhân viên/);
+    assert.match(commonHtml, /data-testid="crm-pool-move-stop-care-btn"/);
+    assert.match(commonHtml, /Đưa vào Kho ngừng chăm sóc/);
+    assert.doesNotMatch(commonHtml, /Kho NLĐ Vendor nghỉ/);
+    assert.doesNotMatch(commonHtml, /Đang phụ trách/);
+    assert.doesNotMatch(commonHtml, /Nhân sự MKT/);
+
+    // Sub-view 2: ASSIGNED (Đã giao nhân viên)
+    const assignedHtml = renderWithNotify(
       createElement(CrmManagementWorkspace, {
         access: managerAccess,
         initialTab: "queue",
-        initialQueueMode: "QUEUED_VENDOR",
-        initialPoolCounts: { general_queued: 12, vendor_offboarding_queued: 0 },
-        initialQueueItems: [],
+        initialPoolView: "ASSIGNED",
+        initialPoolCounts: poolCounts,
+        initialCatalogs: SAMPLE_CATALOGS,
+        initialQueueItems: [
+          {
+            ...commonPoolItems[0],
+            queue_state: "ASSIGNED",
+            assigned_app_user_id: AGENT_A_ID,
+            assigned_display_name: "Nguyễn Thị Hoa",
+            stop_care_proposed_at: "2026-12-10T04:00:00.000Z",
+            stop_care_proposed_reason_code: "HAS_STABLE_JOB",
+            stop_care_proposed_note: "Ứng viên đã ổn định công việc mới",
+          },
+        ],
       }),
     );
+    assert.match(assignedHtml, /data-testid="crm-assigned-stop-care-proposed-chip"/);
+    assert.match(assignedHtml, /Đề xuất ngừng chăm sóc/);
+    assert.match(assignedHtml, />5</);
+    assert.match(assignedHtml, /data-testid="crm-queue-stop-care-proposed-badge"/);
+    assert.match(assignedHtml, /Đã có việc ổn định/);
+    assert.match(assignedHtml, /data-testid="crm-reclaim-expired-btn"/);
+    assert.match(assignedHtml, /Thu hồi đầu việc quá hạn/);
+    assert.match(assignedHtml, /data-testid="crm-assigned-reassign-btn"/);
+    assert.match(assignedHtml, /Chuyển người phụ trách/);
+    assert.match(assignedHtml, /data-testid="crm-assigned-stop-care-reason"/);
+    assert.match(assignedHtml, /<option value="" selected="">Giữ theo lý do đề xuất<\/option>/);
+    assert.match(assignedHtml, /data-testid="crm-assigned-approve-stop-care-btn"/);
+    assert.match(assignedHtml, /Duyệt đưa vào Kho ngừng chăm sóc/);
+    assert.match(assignedHtml, /data-testid="crm-assigned-reject-stop-care-btn"/);
+    assert.match(assignedHtml, /Bác đề xuất/);
 
-    assert.doesNotMatch(vendorEmptyHtml, /data-testid="crm-auto-dispatch-weighted-btn"/);
-    assert.match(vendorEmptyHtml, /data-testid="crm-queue-vendor-banner"/);
-    assert.match(vendorEmptyHtml, /Kho NLĐ Vendor nghỉ hiện đang trống/);
-    assert.match(vendorEmptyHtml, /Giao việc/);
+    // Review #1 guard: bulk-approve with blank reason sends reason_code: null & note: null so SQL preserves each agent's proposed reason & note
+    assert.deepEqual(
+      buildMoveToStopCareBody({
+        careCycleIds: [CYCLE_ID],
+        reasonCode: "",
+        note: null,
+        idempotencyKey: "move_test_1",
+      }),
+      {
+        action: "MOVE_TO_STOP_CARE",
+        care_cycle_ids: [CYCLE_ID],
+        reason_code: null,
+        note: null,
+        idempotency_key: "move_test_1",
+      },
+    );
+    assert.deepEqual(
+      buildMoveToStopCareBody({
+        careCycleIds: [CYCLE_ID],
+        reasonCode: "HAS_STABLE_JOB",
+        note: "  Đã có việc  ",
+        idempotencyKey: "move_test_2",
+      }),
+      {
+        action: "MOVE_TO_STOP_CARE",
+        care_cycle_ids: [CYCLE_ID],
+        reason_code: "HAS_STABLE_JOB",
+        note: "Đã có việc",
+        idempotency_key: "move_test_2",
+      },
+    );
 
-    const mgmtSrc = readRel("src/components/crm/crm-management-workspace.tsx");
-    assert.match(mgmtSrc, /pool_bucket/);
-    assert.match(mgmtSrc, /VENDOR_OFFBOARDING/);
+    // Sub-view 3: STOP_CARE (Kho Ngừng chăm sóc)
+    const stopCareHtml = renderWithNotify(
+      createElement(CrmManagementWorkspace, {
+        access: managerAccess,
+        initialTab: "queue",
+        initialPoolView: "STOP_CARE",
+        initialPoolCounts: poolCounts,
+        initialCatalogs: SAMPLE_CATALOGS,
+        initialQueueItems: [
+          {
+            ...commonPoolItems[0],
+            queue_state: "CLOSED",
+            stage: "CLOSED_NO_CONVERT",
+            archived_to_stop_care: true,
+            stop_care_at: "2026-12-10T05:00:00.000Z",
+            stop_care_by_display_name: "Quản lý Lan",
+            stop_care_reason_code: "DISCIPLINARY_OR_INELIGIBLE",
+            stop_care_note: "Không tuyển lại theo lý do nghỉ",
+          },
+        ],
+      }),
+    );
+    assert.match(stopCareHtml, /data-testid="crm-stop-care-reason-filter"/);
+    assert.match(stopCareHtml, /Không liên lạc được \/ Sai số/);
+    assert.match(stopCareHtml, /Không còn nhu cầu/);
+    assert.match(stopCareHtml, /Đã có việc ổn định/);
+    assert.match(stopCareHtml, /Lý do nghỉ không tuyển lại/);
+    assert.match(stopCareHtml, /Không tuyển lại theo lý do nghỉ/);
+    assert.match(
+      stopCareHtml,
+      /data-testid="crm-stop-care-restore-50000000-0000-4000-8000-000000000011"/,
+    );
+    assert.match(stopCareHtml, /data-testid="crm-stop-care-bulk-restore-btn"/);
+    assert.match(stopCareHtml, /Khôi phục về Kho Lead chung/);
   });
 
   it("renders Nguồn đợt cũ filter options and origin badges next to last_project_name in CrmReEngagementWorkspace", () => {
@@ -1296,14 +1456,8 @@ describe("CRM Phase 4 UI — Dispatch Weights, Policy, Priority & Release", () =
     assert.doesNotMatch(ctvWithVendorLeakHtml, /Vendor Không Được Lộ/);
   });
 
-  it("Hotfix #4: restricts Vendor pool UI to CRM_MANAGER/CRM_ADMIN, sanitizes agent ?pool_bucket=VENDOR_OFFBOARDING, and keeps assigned Vendor leads redacted for CRM_AGENT", () => {
-    const nvtdAgentAccess = {
-      canAccess: true,
-      canOperateLeads: true,
-      canManageCrm: false,
-      canViewBodAnalytics: false,
-    };
-    const mktAgentAccess = {
+  it("Pillar 2 & 3: enforces Agent MINE-only across /crm & /crm/leads, hides Agent CLOSED_NO_CONVERT/DNC, and enables Đề xuất ngừng chăm sóc & offboarding display", () => {
+    const agentAccess = {
       canAccess: true,
       canOperateLeads: true,
       canManageCrm: false,
@@ -1316,34 +1470,7 @@ describe("CRM Phase 4 UI — Dispatch Weights, Policy, Priority & Release", () =
       canViewBodAnalytics: true,
     };
 
-    const todaySrc = readRel("src/components/crm/crm-today-workspace.tsx");
-    assert.match(todaySrc, /data-testid="crm-today-vendor-pool-card"/);
-    assert.match(todaySrc, /today\?\.counts\.vendor_queued_available/);
-    assert.match(
-      todaySrc,
-      /const showVendorPoolCard = canManage && vendorQueuedCount > 0;/,
-    );
-    assert.doesNotMatch(todaySrc, /canSelfClaim \|\| canManage/);
-    assert.match(todaySrc, /\/crm\/leads\?queue_state=QUEUED&pool_bucket=VENDOR_OFFBOARDING/);
-
-    const leadsSrc = readRel("src/components/crm/crm-leads-workspace.tsx");
-    assert.match(leadsSrc, /\{canManageCrm \? \([\s\S]*?data-testid="crm-chip-vendor-pool"/);
-    assert.doesNotMatch(leadsSrc, /canClaimQueue \|\| canManageCrm/);
-    assert.match(
-      leadsSrc,
-      /canManageCrm &&\s*\(item\.offboarding_origin_kind === "VENDOR" \|\|\s*filters\.pool_bucket === "VENDOR_OFFBOARDING"\)/,
-    );
-
-    const drawerSrc = readRel("src/components/crm/crm-lead-drawer.tsx");
-    assert.match(
-      drawerSrc,
-      /Boolean\(access\?\.can_manage_crm\) &&\s*detail\.cycle\.offboarding_origin_kind === "VENDOR"\s*\?\s*"VENDOR_OFFBOARDING"\s*:\s*"GENERAL"/,
-    );
-
-    const mgmtSrc = readRel("src/components/crm/crm-management-workspace.tsx");
-    assert.doesNotMatch(mgmtSrc, /nhân sự phù hợp tự nhận có chọn lọc/);
-
-    // 1. CRM_AGENT (NVTD & MKT) must NOT see Kho NLĐ Vendor nghỉ on /crm/leads or /crm
+    // 1. /crm Today workspace: Agent hides Kho chờ / Nhận việc ngay / Kho NLĐ Vendor nghỉ & sees orange Đề xuất ngừng chăm sóc badge
     const baseToday = {
       today_vn: "2026-12-10",
       counts: {
@@ -1353,7 +1480,8 @@ describe("CRM Phase 4 UI — Dispatch Weights, Policy, Priority & Release", () =
         today_interviews: 0,
         today_joinings: 0,
         my_assigned_open: 2,
-        queued_available: 6,
+        common_pool_queued: 18,
+        queued_available: 18,
         vendor_queued_available: 4,
         pending_reconcile: 0,
       },
@@ -1377,6 +1505,8 @@ describe("CRM Phase 4 UI — Dispatch Weights, Policy, Priority & Release", () =
           target_project_name: "Dự án Luxshare Bắc Giang",
           offboarding_origin_kind: null,
           offboarding_partner_name: null,
+          stop_care_proposed_at: "2026-12-10T03:00:00.000Z",
+          stop_care_proposed_reason_code: "NO_LONGER_INTERESTED",
           tags: [],
           version: 1,
         },
@@ -1384,76 +1514,59 @@ describe("CRM Phase 4 UI — Dispatch Weights, Policy, Priority & Release", () =
       today_appointments: [],
     };
 
-    for (const agentAccess of [nvtdAgentAccess, mktAgentAccess]) {
-      const agentTodayHtml = renderWithNotify(
-        createElement(CrmTodayWorkspace, {
-          access: agentAccess,
-          initialToday: baseToday,
-        }),
-      );
-      assert.doesNotMatch(agentTodayHtml, /data-testid="crm-today-vendor-pool-card"/);
-      assert.doesNotMatch(agentTodayHtml, /Kho NLĐ Vendor nghỉ/);
-      assert.doesNotMatch(agentTodayHtml, /Nguồn Vendor/);
-      assert.doesNotMatch(agentTodayHtml, /VD Mạnh Hải/);
+    const agentTodayHtml = renderWithNotify(
+      createElement(CrmTodayWorkspace, {
+        access: agentAccess,
+        initialToday: baseToday,
+      }),
+    );
+    assert.doesNotMatch(agentTodayHtml, /data-testid="crm-today-common-pool-card"/);
+    assert.doesNotMatch(agentTodayHtml, /data-testid="crm-today-vendor-pool-card"/);
+    assert.doesNotMatch(agentTodayHtml, /Nhận việc ngay/);
+    assert.doesNotMatch(agentTodayHtml, /Kho chờ/);
+    assert.doesNotMatch(agentTodayHtml, /Kho NLĐ Vendor nghỉ/);
+    assert.doesNotMatch(agentTodayHtml, /Kho Lead chung/);
+    assert.doesNotMatch(agentTodayHtml, /Nguồn Vendor/);
+    assert.match(agentTodayHtml, /data-testid="crm-today-stop-care-proposed-badge"/);
+    assert.match(agentTodayHtml, /Đề xuất ngừng chăm sóc/);
 
-      const agentLeadsHtml = renderWithNotify(
-        createElement(CrmLeadsWorkspace, {
-          access: agentAccess,
-          initialPoolCounts: { general_queued: 6, vendor_offboarding_queued: 4 },
-        }),
-      );
-      assert.match(agentLeadsHtml, /data-testid="crm-chip-general-pool"/);
-      assert.doesNotMatch(agentLeadsHtml, /data-testid="crm-chip-vendor-pool"/);
-      assert.doesNotMatch(agentLeadsHtml, /Kho NLĐ Vendor nghỉ/);
-    }
+    // Manager on Today sees unified "Kho Lead chung" linking to /crm/management?tab=queue (no separate Vendor card)
+    const mgrTodayHtml = renderWithNotify(
+      createElement(CrmTodayWorkspace, {
+        access: managerAccess,
+        initialToday: baseToday,
+      }),
+    );
+    assert.match(mgrTodayHtml, /data-testid="crm-today-common-pool-card"/);
+    assert.match(mgrTodayHtml, /Kho Lead chung/);
+    assert.match(mgrTodayHtml, />18</);
+    assert.match(mgrTodayHtml, /href="\/crm\/management\?tab=queue"/);
+    assert.doesNotMatch(mgrTodayHtml, /Kho NLĐ Vendor nghỉ/);
 
-    // 2. CRM_AGENT opening /crm/leads?queue_state=QUEUED&pool_bucket=VENDOR_OFFBOARDING resets to GENERAL and never sends VENDOR_OFFBOARDING
+    // 2. /crm/leads: Agent is MINE-only, hides Kho chờ / Kho NLĐ Vendor nghỉ / self-claim / Chiến dịch
     const agentInitialFilters = readInitialLeadsFilters(
-      new URLSearchParams("queue_state=QUEUED&pool_bucket=VENDOR_OFFBOARDING"),
+      new URLSearchParams("queue_state=QUEUED&pool_bucket=VENDOR_OFFBOARDING&campaign_id=c1"),
       false,
     );
-    assert.equal(agentInitialFilters.queue_state, "QUEUED");
-    assert.equal(agentInitialFilters.pool_bucket, "GENERAL");
-    assert.equal(parseLeadsPoolBucketParam("VENDOR_OFFBOARDING", false), "GENERAL");
-    assert.equal(parseLeadsPoolBucketParam("VENDOR_OFFBOARDING", true), "VENDOR_OFFBOARDING");
+    assert.equal(agentInitialFilters.queue_state, "");
+    assert.equal(parseLeadsPoolBucketParam("VENDOR_OFFBOARDING", false), "ALL");
+    const agentQuery = buildLeadsListQueryString(agentInitialFilters, {
+      canManageCrm: false,
+      page: 1,
+      viewMode: "table",
+    });
+    assert.match(agentQuery, /(?:^|&)pool_view=MINE(?:&|$)/);
+    assert.doesNotMatch(agentQuery, /VENDOR_OFFBOARDING/);
+    assert.doesNotMatch(agentQuery, /campaign_id/);
 
-    const agentQueryFromStaleState = buildLeadsListQueryString(
-      { ...agentInitialFilters, pool_bucket: "VENDOR_OFFBOARDING" },
-      { canManageCrm: false, page: 1, viewMode: "table" },
-    );
-    assert.match(agentQueryFromStaleState, /(?:^|&)pool_bucket=GENERAL(?:&|$)/);
-    assert.doesNotMatch(agentQueryFromStaleState, /VENDOR_OFFBOARDING/);
-
-    globalThis.__CRM_TEST_SEARCH_PARAMS__ =
-      "queue_state=QUEUED&pool_bucket=VENDOR_OFFBOARDING";
-    try {
-      const agentDeepLinkHtml = renderWithNotify(
-        createElement(CrmLeadsWorkspace, {
-          access: nvtdAgentAccess,
-          initialPoolCounts: { general_queued: 6, vendor_offboarding_queued: 4 },
-        }),
-      );
-      assert.doesNotMatch(agentDeepLinkHtml, /data-testid="crm-chip-vendor-pool"/);
-      assert.doesNotMatch(agentDeepLinkHtml, /Kho NLĐ Vendor nghỉ/);
-      assert.match(
-        agentDeepLinkHtml,
-        /data-testid="crm-chip-general-pool"[^>]*data-active="true"/,
-      );
-    } finally {
-      delete globalThis.__CRM_TEST_SEARCH_PARAMS__;
-    }
-
-    // 3. CRM_AGENT viewing an assigned Vendor-origin lead (server-redacted nulls) sees "NLĐ cũ OFF" and ZERO "Nguồn Vendor" or partner name
-    assert.equal(getOffboardingOriginBadge(null, null), null);
-    assert.equal(getOffboardingOriginBadge(null, "VD Mạnh Hải"), null);
-
-    const redactedAssignedLeadItem = {
+    const sampleAssignedItem = {
       care_cycle_id: CYCLE_ID,
       contact_id: CONTACT_ID,
       full_name: "Đỗ Văn Cường",
       worker_code: "NLD-003",
       primary_phone: "0903000333",
       phone_masked: false,
+      do_not_contact: false,
       queue_state: "ASSIGNED",
       stage: "NEW",
       assigned_app_user_id: AGENT_A_ID,
@@ -1476,35 +1589,67 @@ describe("CRM Phase 4 UI — Dispatch Weights, Policy, Priority & Release", () =
       target_project_name: "Dự án Luxshare Bắc Giang",
       target_industrial_park_id: null,
       target_industrial_park_name: null,
+      target_brief_id: null,
       offboarding_origin_kind: null,
       offboarding_partner_name: null,
+      stop_care_proposed_at: "2026-12-10T03:00:00.000Z",
+      stop_care_proposed_reason_code: "NO_LONGER_INTERESTED",
       has_new_inbound_touch: false,
       reapplied_after_dnc: false,
+      close_reason_code: null,
+      closed_at: null,
       tags: [],
       version: 2,
       created_at: "2026-12-10T00:00:00.000Z",
-      updated_at: "2026-12-10T01:00:00.000Z",
     };
 
-    const agentAssignedLeadsHtml = renderWithNotify(
+    const agentLeadsHtml = renderWithNotify(
       createElement(CrmLeadsWorkspace, {
-        access: nvtdAgentAccess,
-        initialItems: [redactedAssignedLeadItem],
-        initialPoolCounts: { general_queued: 6, vendor_offboarding_queued: 0 },
+        access: agentAccess,
+        initialItems: [sampleAssignedItem],
+        initialPoolCounts: { common_pool_queued: 18, general_queued: 14, vendor_offboarding_queued: 4 },
       }),
     );
-    assert.match(agentAssignedLeadsHtml, /Đỗ Văn Cường/);
-    assert.match(agentAssignedLeadsHtml, /NLĐ cũ OFF/);
-    assert.doesNotMatch(agentAssignedLeadsHtml, /Nguồn Vendor/);
-    assert.doesNotMatch(agentAssignedLeadsHtml, /VD Mạnh Hải/);
-    assert.doesNotMatch(agentAssignedLeadsHtml, /Kho NLĐ Vendor nghỉ/);
+    assert.match(agentLeadsHtml, /data-testid="crm-chip-mine"/);
+    assert.doesNotMatch(agentLeadsHtml, /data-testid="crm-chip-common-pool"/);
+    assert.doesNotMatch(agentLeadsHtml, /data-testid="crm-chip-vendor-pool"/);
+    assert.doesNotMatch(agentLeadsHtml, /Kho chờ/);
+    assert.doesNotMatch(agentLeadsHtml, /Kho NLĐ Vendor nghỉ/);
+    assert.doesNotMatch(agentLeadsHtml, /Nhận chăm sóc/);
+    assert.doesNotMatch(agentLeadsHtml, /Chiến dịch/);
+    assert.doesNotMatch(agentLeadsHtml, /Nhân sự MKT/);
+    assert.doesNotMatch(agentLeadsHtml, /Nguồn Vendor/);
+    assert.match(agentLeadsHtml, /data-testid="crm-leads-stop-care-proposed-badge"/);
+    assert.equal(
+      (agentLeadsHtml.match(/data-testid="crm-leads-stop-care-proposed-badge"/g) ?? []).length,
+      1,
+      "Table row must render exactly 1 Đề xuất ngừng chăm sóc badge per proposed lead",
+    );
+    assert.match(agentLeadsHtml, /Đề xuất ngừng chăm sóc/);
+
+    // Manager on /crm/leads sees unified "Kho Lead chung" chip (never "Kho NLĐ Vendor nghỉ")
+    const mgrLeadsHtml = renderWithNotify(
+      createElement(CrmLeadsWorkspace, {
+        access: managerAccess,
+        initialItems: [sampleAssignedItem],
+        initialPoolCounts: { common_pool_queued: 18 },
+      }),
+    );
+    assert.match(mgrLeadsHtml, /data-testid="crm-chip-common-pool"/);
+    assert.match(mgrLeadsHtml, /Kho Lead chung/);
+    assert.doesNotMatch(mgrLeadsHtml, /Kho NLĐ Vendor nghỉ/);
+    assert.doesNotMatch(mgrLeadsHtml, /Chiến dịch/);
+
+    // 3. Pillar 3: CrmLeadDrawer blocks Agent CLOSED_NO_CONVERT & DNC, enables Đề xuất ngừng chăm sóc + Hủy đề xuất + offboarding info
+    assert.equal(getOffboardingOriginBadge(null, null), null);
+    assert.equal(getOffboardingOriginBadge(null, "VD Mạnh Hải"), null);
 
     const baseDrawerDetail = {
       cycle: {
         care_cycle_id: CYCLE_ID,
         contact_id: CONTACT_ID,
         queue_state: "ASSIGNED",
-        stage: "NEW",
+        stage: "CONTACTING",
         phone_masked: false,
         tags: [],
         assigned_app_user_id: AGENT_A_ID,
@@ -1530,6 +1675,10 @@ describe("CRM Phase 4 UI — Dispatch Weights, Policy, Priority & Release", () =
         target_brief_id: null,
         offboarding_origin_kind: null,
         offboarding_partner_name: null,
+        offboarding_last_project_name: "Dự án Samsung Thái Nguyên",
+        offboarding_last_off_date: "2026-09-20",
+        days_since_off: 81,
+        offboarding_leave_reason: "Chuyển về gần nhà",
         has_new_inbound_touch: false,
         reapplied_after_dnc: false,
         close_reason_code: null,
@@ -1571,7 +1720,12 @@ describe("CRM Phase 4 UI — Dispatch Weights, Policy, Priority & Release", () =
           lead_source_id: "src-off-1",
           source_channel: "OFFBOARDING",
           campaign_id: null,
+          campaign_code: null,
           campaign_name: null,
+          brief_id: null,
+          application_id: null,
+          offboarding_entry_id: null,
+          external_ref: null,
           captured_at: "2026-12-10T00:00:00.000Z",
           raw_context: {},
         },
@@ -1581,7 +1735,7 @@ describe("CRM Phase 4 UI — Dispatch Weights, Policy, Priority & Release", () =
       conversions: [],
     };
 
-    const agentRedactedDrawerHtml = renderWithNotify(
+    const agentDrawerHtml = renderWithNotify(
       createElement(CrmLeadDrawer, {
         careCycleId: CYCLE_ID,
         catalogs: SAMPLE_CATALOGS,
@@ -1590,94 +1744,83 @@ describe("CRM Phase 4 UI — Dispatch Weights, Policy, Priority & Release", () =
           is_full_admin: false,
           roles: ["CRM_AGENT"],
           can_operate_leads: true,
-          can_self_claim_queue: true,
+          can_self_claim_queue: false,
           can_manage_crm: false,
           can_admin_crm: false,
           can_view_bod_analytics: false,
           actor_person_id: null,
         },
         initialDetail: baseDrawerDetail,
+        initialStopCareOpen: true,
         onClose() {},
         onMutated() {},
       }),
     );
-    assert.match(agentRedactedDrawerHtml, /NLĐ cũ OFF/);
-    assert.match(agentRedactedDrawerHtml, /Nguồn: NLĐ cũ OFF/);
-    assert.doesNotMatch(agentRedactedDrawerHtml, /Nguồn Vendor/);
-    assert.doesNotMatch(agentRedactedDrawerHtml, /VD Mạnh Hải/);
-
-    // 4. CRM_MANAGER / CRM_ADMIN sees Kho NLĐ Vendor nghỉ, "Nguồn Vendor", partner name ("VD Mạnh Hải"), and ASSIGN controls
-    const mgrInitialFilters = readInitialLeadsFilters(
-      new URLSearchParams("queue_state=QUEUED&pool_bucket=VENDOR_OFFBOARDING"),
-      true,
-    );
-    assert.equal(mgrInitialFilters.pool_bucket, "VENDOR_OFFBOARDING");
-    const mgrQuery = buildLeadsListQueryString(mgrInitialFilters, {
-      canManageCrm: true,
-      page: 1,
-      viewMode: "table",
-    });
-    assert.match(mgrQuery, /(?:^|&)pool_bucket=VENDOR_OFFBOARDING(?:&|$)/);
-
-    const mgrTodayWithVendorHtml = renderWithNotify(
-      createElement(CrmTodayWorkspace, {
-        access: managerAccess,
-        initialToday: baseToday,
-      }),
-    );
-    assert.match(mgrTodayWithVendorHtml, /data-testid="crm-today-vendor-pool-card"/);
-    assert.match(mgrTodayWithVendorHtml, /Kho NLĐ Vendor nghỉ/);
-    assert.match(mgrTodayWithVendorHtml, />4</);
+    // Agent cannot select CLOSED_NO_CONVERT or mark_do_not_contact
+    assert.doesNotMatch(agentDrawerHtml, /value="CLOSED_NO_CONVERT"/);
+    assert.doesNotMatch(agentDrawerHtml, /value="CONNECTED_DO_NOT_CONTACT"/);
+    assert.doesNotMatch(agentDrawerHtml, /data-testid="crm-drawer-mark-dnc-checkbox"/);
+    assert.doesNotMatch(agentDrawerHtml, /Đánh dấu Ngừng liên hệ/);
+    // Agent sees Đề xuất ngừng chăm sóc with 4 agent reasons (excluding DISCIPLINARY_OR_INELIGIBLE)
+    assert.match(agentDrawerHtml, /data-testid="crm-drawer-propose-stop-care-toggle"/);
+    assert.match(agentDrawerHtml, /data-testid="crm-drawer-propose-stop-care-form"/);
+    assert.match(agentDrawerHtml, /data-testid="crm-drawer-stop-care-reason"/);
+    assert.match(agentDrawerHtml, /value="UNREACHABLE_OR_WRONG_NUMBER"/);
+    assert.match(agentDrawerHtml, /value="NO_LONGER_INTERESTED"/);
+    assert.match(agentDrawerHtml, /value="HAS_STABLE_JOB"/);
+    assert.match(agentDrawerHtml, /value="OTHER"/);
+    assert.doesNotMatch(agentDrawerHtml, /value="DISCIPLINARY_OR_INELIGIBLE"/);
     assert.match(
-      mgrTodayWithVendorHtml,
-      /href="\/crm\/leads\?queue_state=QUEUED&amp;pool_bucket=VENDOR_OFFBOARDING"/,
+      agentDrawerHtml,
+      /<textarea[^>]*maxLength="500"[^>]*data-testid="crm-drawer-stop-care-note"/i,
     );
+    // Offboarding info displayed cleanly (dd/mm/yyyy) with Vendor partner redacted
+    assert.match(agentDrawerHtml, /data-testid="crm-drawer-offboarding-info"/);
+    assert.match(agentDrawerHtml, /Dự án Samsung Thái Nguyên/);
+    assert.match(agentDrawerHtml, /20\/09\/2026/);
+    assert.match(agentDrawerHtml, /Chuyển về gần nhà/);
+    assert.doesNotMatch(agentDrawerHtml, /Nguồn Vendor/);
+    assert.doesNotMatch(agentDrawerHtml, /VD Mạnh Hải/);
 
-    const mgrTodayZeroVendorHtml = renderWithNotify(
-      createElement(CrmTodayWorkspace, {
-        access: managerAccess,
-        initialToday: {
-          ...baseToday,
-          counts: { ...baseToday.counts, vendor_queued_available: 0 },
+    // When stop_care_proposed_at is set: orange banner + Hủy đề xuất button appear
+    const proposedDrawerHtml = renderWithNotify(
+      createElement(CrmLeadDrawer, {
+        careCycleId: CYCLE_ID,
+        catalogs: SAMPLE_CATALOGS,
+        access: {
+          can_access: true,
+          is_full_admin: false,
+          roles: ["CRM_AGENT"],
+          can_operate_leads: true,
+          can_self_claim_queue: false,
+          can_manage_crm: false,
+          can_admin_crm: false,
+          can_view_bod_analytics: false,
+          actor_person_id: null,
         },
+        initialDetail: {
+          ...baseDrawerDetail,
+          cycle: {
+            ...baseDrawerDetail.cycle,
+            stop_care_proposed_at: "2026-12-10T04:15:00.000Z",
+            stop_care_proposed_by_display_name: "Nguyễn Thị Hoa",
+            stop_care_proposed_reason_code: "HAS_STABLE_JOB",
+            stop_care_proposed_note: "Khách đã làm công ty khác",
+          },
+        },
+        onClose() {},
+        onMutated() {},
       }),
     );
-    assert.doesNotMatch(mgrTodayZeroVendorHtml, /data-testid="crm-today-vendor-pool-card"/);
-    assert.doesNotMatch(mgrTodayZeroVendorHtml, /Kho NLĐ Vendor nghỉ/);
+    assert.match(proposedDrawerHtml, /data-testid="crm-drawer-stop-care-proposed-badge"/);
+    assert.match(proposedDrawerHtml, /data-testid="crm-drawer-stop-care-banner"/);
+    assert.match(proposedDrawerHtml, /Đã có việc ổn định/);
+    assert.match(proposedDrawerHtml, /Khách đã làm công ty khác/);
+    assert.match(proposedDrawerHtml, /data-testid="crm-drawer-cancel-stop-care-btn"/);
+    assert.match(proposedDrawerHtml, /Hủy đề xuất/);
 
-    globalThis.__CRM_TEST_SEARCH_PARAMS__ =
-      "queue_state=QUEUED&pool_bucket=VENDOR_OFFBOARDING";
-    try {
-      const mgrLeadsHtml = renderWithNotify(
-        createElement(CrmLeadsWorkspace, {
-          access: managerAccess,
-          initialPoolCounts: { general_queued: 6, vendor_offboarding_queued: 4 },
-          initialItems: [
-            {
-              ...redactedAssignedLeadItem,
-              queue_state: "QUEUED",
-              phone_masked: false,
-              assigned_app_user_id: null,
-              assigned_display_name: null,
-              offboarding_origin_kind: "VENDOR",
-              offboarding_partner_name: "VD Mạnh Hải",
-            },
-          ],
-        }),
-      );
-      assert.match(
-        mgrLeadsHtml,
-        /data-testid="crm-chip-vendor-pool"[^>]*data-active="true"/,
-      );
-      assert.match(mgrLeadsHtml, /Kho NLĐ Vendor nghỉ/);
-      assert.match(mgrLeadsHtml, /\(4\)/);
-      assert.match(mgrLeadsHtml, /Nguồn Vendor/);
-      assert.match(mgrLeadsHtml, /VD Mạnh Hải/);
-    } finally {
-      delete globalThis.__CRM_TEST_SEARCH_PARAMS__;
-    }
-
-    const mgrVendorDrawerHtml = renderWithNotify(
+    // Manager retains CLOSED_NO_CONVERT & mark_do_not_contact checkbox
+    const mgrDrawerHtml = renderWithNotify(
       createElement(CrmLeadDrawer, {
         careCycleId: CYCLE_ID,
         catalogs: SAMPLE_CATALOGS,
@@ -1686,7 +1829,7 @@ describe("CRM Phase 4 UI — Dispatch Weights, Policy, Priority & Release", () =
           is_full_admin: false,
           roles: ["CRM_MANAGER"],
           can_operate_leads: true,
-          can_self_claim_queue: true,
+          can_self_claim_queue: false,
           can_manage_crm: true,
           can_admin_crm: false,
           can_view_bod_analytics: true,
@@ -1696,7 +1839,6 @@ describe("CRM Phase 4 UI — Dispatch Weights, Policy, Priority & Release", () =
           ...baseDrawerDetail,
           cycle: {
             ...baseDrawerDetail.cycle,
-            queue_state: "QUEUED",
             offboarding_origin_kind: "VENDOR",
             offboarding_partner_name: "VD Mạnh Hải",
           },
@@ -1705,34 +1847,50 @@ describe("CRM Phase 4 UI — Dispatch Weights, Policy, Priority & Release", () =
         onMutated() {},
       }),
     );
-    assert.match(mgrVendorDrawerHtml, /NLĐ cũ OFF/);
-    assert.match(mgrVendorDrawerHtml, /Nguồn Vendor/);
-    assert.match(mgrVendorDrawerHtml, /VD Mạnh Hải/);
+    assert.match(mgrDrawerHtml, /value="CLOSED_NO_CONVERT"/);
+    assert.match(mgrDrawerHtml, /data-testid="crm-drawer-mark-dnc-checkbox"/);
+    assert.doesNotMatch(mgrDrawerHtml, /data-testid="crm-drawer-propose-stop-care-toggle"/);
+    assert.doesNotMatch(mgrDrawerHtml, /data-testid="crm-drawer-propose-stop-care-form"/);
+    assert.match(mgrDrawerHtml, /Nguồn Vendor/);
+    assert.match(mgrDrawerHtml, /VD Mạnh Hải/);
 
-    const mgrQueueVendorHtml = renderWithNotify(
-      createElement(CrmManagementWorkspace, {
-        access: managerAccess,
-        initialTab: "queue",
-        initialQueueMode: "QUEUED_VENDOR",
-        initialPoolCounts: { general_queued: 6, vendor_offboarding_queued: 4 },
-        initialQueueItems: [
-          {
-            ...redactedAssignedLeadItem,
-            queue_state: "QUEUED",
-            assigned_app_user_id: null,
-            assigned_display_name: null,
-            offboarding_origin_kind: "VENDOR",
-            offboarding_partner_name: "VD Mạnh Hải",
-          },
-        ],
+    // Quick-log hides DNC outcome for Agent and keeps it for Manager
+    const agentQuickLogHtml = renderWithNotify(
+      createElement(CrmQuickLogPopover, {
+        careCycleId: CYCLE_ID,
+        version: 1,
+        currentStage: "CONTACTING",
+        canManageCrm: false,
+        availableTags: [],
+        selectedTagIds: [],
+        onSaved() {},
       }),
     );
-    assert.match(mgrQueueVendorHtml, /data-testid="crm-queue-mode-vendor"/);
-    assert.match(mgrQueueVendorHtml, /Kho NLĐ Vendor nghỉ/);
-    assert.match(mgrQueueVendorHtml, /Nguồn Vendor/);
-    assert.match(mgrQueueVendorHtml, /VD Mạnh Hải/);
-    assert.match(mgrQueueVendorHtml, /Giao việc/);
-    assert.match(mgrQueueVendorHtml, /không hiển thị ở kho tự nhận của nhân sự/);
+    assert.doesNotMatch(agentQuickLogHtml, /Yêu cầu ngừng liên hệ/);
+
+    const mgrQuickLogHtml = renderWithNotify(
+      createElement(CrmQuickLogPopover, {
+        careCycleId: CYCLE_ID,
+        version: 1,
+        currentStage: "CONTACTING",
+        canManageCrm: true,
+        availableTags: [],
+        selectedTagIds: [],
+        onSaved() {},
+      }),
+    );
+    assert.match(mgrQuickLogHtml, /Yêu cầu ngừng liên hệ/);
+
+    // New Lead Drawer hides Chiến dịch field completely
+    const newLeadHtml = renderWithNotify(
+      createElement(CrmNewLeadDrawer, {
+        open: true,
+        catalogs: SAMPLE_CATALOGS,
+        onClose() {},
+        onCreated() {},
+      }),
+    );
+    assert.doesNotMatch(newLeadHtml, /Chiến dịch/i);
   });
 
   it("enforces Vietnamese UI copy hygiene across all CRM workspace components", () => {
@@ -2446,12 +2604,15 @@ describe("CRM Hotfix 2 UI — Retire Joining, 4-Col Kanban, Re-engagement Phone,
     assert.match(mgmtSrc, /bi:crm-notifications-changed/);
   });
 
-  it("Hotfix #3: locks /crm/re-engagement page to canManageCrm, has zero dead /crm/re-engagement links in CRM UI, and preserves full Manager/Admin workspace", () => {
+  it("Pillar 1.3 & UI hygiene: redirects /crm/re-engagement cleanly via 4-way matrix, keeps zero dead links, and enforces zero retired labels & responsive overflow CSS", () => {
     const pageSrc = readRel("src/app/crm/re-engagement/page.tsx");
-    assert.match(pageSrc, /if \(!access\.canManageCrm && access\.canViewBodAnalytics\)/);
-    assert.match(pageSrc, /redirect\("\/crm\/management\?tab=analytics"\)/);
-    assert.match(pageSrc, /if \(!access\.canManageCrm\)\s*\{\s*return <AccessDenied \/>;\s*\}/);
-    assert.doesNotMatch(pageSrc, /canOperateLeads/);
+    assert.match(pageSrc, /DIRECT_ENTRY_API_ENABLED !== "true"/);
+    assert.match(pageSrc, /resolveActorForRequest/);
+    assert.match(pageSrc, /decideSessionPageAccess/);
+    assert.match(pageSrc, /crmAccess\?\.canManageCrm\s*\?\s*"\/crm\/management\?tab=queue"/);
+    assert.match(pageSrc, /crmAccess\?\.canOperateLeads\s*\?\s*"\/crm\/leads"/);
+    assert.match(pageSrc, /crmAccess\?\.canViewBodAnalytics\s*\?\s*"\/crm\/management\?tab=analytics"/);
+    assert.match(pageSrc, /:\s*"\/dashboard"/);
 
     // Verify no CRM component renders an ungated link to /crm/re-engagement
     const crmDir = path.join(repoRoot, "src/components/crm");
@@ -2464,34 +2625,34 @@ describe("CRM Hotfix 2 UI — Retire Joining, 4-Col Kanban, Re-engagement Phone,
       );
     }
 
-    // Confirm CRM_MANAGER / CRM_ADMIN retains full functionality in CrmReEngagementWorkspace
-    const mgrHtml = renderWithNotify(
-      createElement(CrmReEngagementWorkspace, {
-        access: {
-          canAccess: true,
-          canOperateLeads: true,
-          canManageCrm: true,
-          canViewBodAnalytics: true,
-        },
-        initialPolicyData: {
-          policy: SAMPLE_POLICY,
-          presets: [],
-        },
-        initialCatalogs: SAMPLE_CATALOGS,
-        initialCandidates: [],
-        initialAppliedPolicy: {
-          min_off_days: 30,
-          recare_cooldown_days: 15,
-          excluded_keywords: ["sa thải"],
-          only_with_phone: true,
-        },
-      }),
-    );
-    assert.match(mgrHtml, /Tái chăm sóc NLĐ nghỉ/);
-    assert.match(mgrHtml, /data-testid="crm-reengage-manage-campaigns-link"/);
-    assert.match(mgrHtml, /data-testid="crm-reengage-origin-filter"/);
-    assert.match(mgrHtml, /data-testid="crm-reengagement-only-with-phone"/);
-    assert.match(mgrHtml, /Đưa vào Kho chờ/);
-    assert.match(mgrHtml, /Nhận chăm sóc ngay cho tôi/);
+    // Active CRM workspace files must have zero retired "Nhân sự MKT" / "Đang phụ trách" / "Chiến dịch" UI copy
+    const activeFiles = [
+      "src/app/crm/management/page.tsx",
+      "src/components/crm/crm-today-workspace.tsx",
+      "src/components/crm/crm-leads-workspace.tsx",
+      "src/components/crm/crm-inbox-workspace.tsx",
+      "src/components/crm/crm-lead-drawer.tsx",
+      "src/components/crm/crm-quick-log-popover.tsx",
+      "src/components/crm/crm-new-lead-drawer.tsx",
+      "src/components/crm/crm-management-workspace.tsx",
+    ];
+    for (const relPath of activeFiles) {
+      const src = readRel(relPath);
+      assert.doesNotMatch(src, /Nhân sự MKT|Nhân viên MKT|NV MKT/, `${relPath} must use Nhân viên phụ trách`);
+      assert.doesNotMatch(src, /Đang phụ trách/, `${relPath} must use Đã giao nhân viên`);
+      assert.doesNotMatch(src, /Chiến dịch|chiến dịch/, `${relPath} must hide Campaign UI`);
+    }
+
+    // Responsive zero-overflow CSS guards across all CRM stylesheets
+    for (const cssRel of [
+      "src/components/crm/crm-management.module.css",
+      "src/components/crm/crm-shared.module.css",
+      "src/components/crm/crm-inbox.module.css",
+    ]) {
+      const css = readRel(cssRel);
+      assert.match(css, /overflow-x:\s*clip/);
+      assert.match(css, /min-width:\s*0/);
+      assert.match(css, /min-height:\s*2\.75rem/);
+    }
   });
 });

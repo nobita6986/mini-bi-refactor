@@ -1033,7 +1033,7 @@ describe("CRM V1 Phase 4 — Real PG18 Priority Auto-Assign, Reclaim, Weighted D
     assert.equal(hrpDetail.cycle.previous_assigned_app_user_id, null);
     assert.equal(hrpDetail.cycle.reclaimed_to_pool_count, 0);
 
-    // 2.2 Missing phone -> fail-open no-op (OFF tx succeeds, 0 cycles created)
+    // 2.2 Missing phone -> Unified Pool: lands directly in Kho Lead chung (QUEUED, NEW, unassigned, NO X1 priority)
     const eNoPhone = await createSubmittedEntry({
       projectId: "PROJ_P4_A",
       displayName: "Trần Không Số ĐT",
@@ -1046,11 +1046,22 @@ describe("CRM V1 Phase 4 — Real PG18 Priority Auto-Assign, Reclaim, Weighted D
         { status: "OFF", effectiveDate: off1Ago, leaveReason: "Xin nghỉ cá nhân" },
       ],
     });
-    const { rows: [noPhoneCnt] } = await db.query(
-      "select count(*)::int as n from public.crm_lead_sources where offboarding_entry_id = $1::uuid",
+    const { rows: noPhoneCycles } = await db.query(
+      `select c.queue_state, c.stage, c.assigned_app_user_id, c.priority_reclaim_due_at,
+              c.archived_to_stop_care, c.offboarding_last_project_id, c.offboarding_leave_reason
+         from public.crm_lead_sources ls
+         join public.crm_care_cycles c on c.care_cycle_id = ls.care_cycle_id
+        where ls.offboarding_entry_id = $1::uuid`,
       [eNoPhone.entryId],
     );
-    assert.equal(noPhoneCnt.n, 0, "missing-phone OFF must fail open as no-op");
+    assert.equal(noPhoneCycles.length, 1, "missing-phone OFF must route into Kho Lead chung");
+    assert.equal(noPhoneCycles[0].queue_state, "QUEUED");
+    assert.equal(noPhoneCycles[0].stage, "NEW");
+    assert.equal(noPhoneCycles[0].assigned_app_user_id, null);
+    assert.equal(noPhoneCycles[0].priority_reclaim_due_at, null);
+    assert.equal(noPhoneCycles[0].archived_to_stop_care, false);
+    assert.equal(noPhoneCycles[0].offboarding_last_project_id, "PROJ_P4_A");
+    assert.equal(noPhoneCycles[0].offboarding_leave_reason, "Xin nghỉ cá nhân");
 
     // 2.3 Vendor/CTV recruiter -> falls back to QUEUED (never priority-assigned to external/unlinked vendor)
     const wVend = await createWorkerProfile({ displayName: "Phạm Nguồn Vendor", phone: "0971000003", cccd: "079200040003" });
@@ -1092,10 +1103,18 @@ describe("CRM V1 Phase 4 — Real PG18 Priority Auto-Assign, Reclaim, Weighted D
     );
     knownApplicantPii.add("Lê Đã Từ Chối DNC");
     knownApplicantPii.add("0971000004");
+    await expectRpcError(
+      db,
+      "crm_record_contact_attempt_v1",
+      [actors.agent1.auth, actors.agent1.app, dncManual.care_cycle_id, 1, "CALL", "OUTBOUND", "CONNECTED_DO_NOT_CONTACT", true, "Khách yêu cầu không liên hệ", null, null, "DO_NOT_CONTACT", null, true, "DNC", nextIdem("dnc_att_deny")],
+      CASTS.recordAttempt,
+      "PT403",
+      /CRM_FORBIDDEN/,
+    );
     await rpcOn(
       db,
       "crm_record_contact_attempt_v1",
-      [actors.agent1.auth, actors.agent1.app, dncManual.care_cycle_id, 1, "CALL", "OUTBOUND", "CONNECTED_DO_NOT_CONTACT", true, "Khách yêu cầu không liên hệ", null, null, "DO_NOT_CONTACT", null, true, "DNC", nextIdem("dnc_att")],
+      [actors.manager.auth, actors.manager.app, dncManual.care_cycle_id, 1, "CALL", "OUTBOUND", "CONNECTED_DO_NOT_CONTACT", true, "Khách yêu cầu không liên hệ", null, null, "DO_NOT_CONTACT", null, true, "DNC", nextIdem("dnc_att")],
       CASTS.recordAttempt,
     );
     const wDnc = await createWorkerProfile({ displayName: "Lê Đã Từ Chối DNC", phone: "0971000004", cccd: "079200040004" });
@@ -1118,7 +1137,7 @@ describe("CRM V1 Phase 4 — Real PG18 Priority Auto-Assign, Reclaim, Weighted D
     );
     assert.equal(dncOpen.n, 0, "DNC contact OFF must fail open as no-op");
 
-    // 2.5 Excluded leave-reason keywords (`sa thải`, `kỷ luật`) -> fail-open no-op
+    // 2.5 Excluded leave-reason keywords (`sa thải`, `kỷ luật`) -> auto-routed to Kho Ngừng chăm sóc (CLOSED, archived_to_stop_care=true, do_not_contact=true, 0 open cycles)
     for (const [idx, reason] of [[5, "Bị SA THẢI do vi phạm nội quy"], [6, "Vi phạm Kỷ Luật lao động"]]) {
       const phone = `097100000${idx}`;
       const cccd = `07920004000${idx}`;
@@ -1136,11 +1155,21 @@ describe("CRM V1 Phase 4 — Real PG18 Priority Auto-Assign, Reclaim, Weighted D
           { status: "OFF", effectiveDate: off1Ago, leaveReason: reason },
         ],
       });
-      const { rows: [kwCnt] } = await db.query(
-        "select count(*)::int as n from public.crm_lead_sources where offboarding_entry_id = $1::uuid",
+      const { rows: kwCycles } = await db.query(
+        `select c.queue_state, c.stage, c.archived_to_stop_care, c.stop_care_reason_code,
+                ct.do_not_contact
+           from public.crm_lead_sources ls
+           join public.crm_care_cycles c on c.care_cycle_id = ls.care_cycle_id
+           join public.crm_contacts ct on ct.contact_id = c.contact_id
+          where ls.offboarding_entry_id = $1::uuid`,
         [eKw.entryId],
       );
-      assert.equal(kwCnt.n, 0, `excluded leave reason "${reason}" must fail open as no-op`);
+      assert.equal(kwCycles.length, 1, `excluded leave reason "${reason}" must land in Kho Ngừng chăm sóc`);
+      assert.equal(kwCycles[0].queue_state, "CLOSED");
+      assert.equal(kwCycles[0].stage, "CLOSED_NO_CONVERT");
+      assert.equal(kwCycles[0].archived_to_stop_care, true);
+      assert.equal(kwCycles[0].stop_care_reason_code, "DISCIPLINARY_OR_INELIGIBLE");
+      assert.equal(kwCycles[0].do_not_contact, true);
     }
 
     // 2.6 Worker still ON another project -> fail-open no-op
@@ -1505,14 +1534,14 @@ describe("CRM V1 Phase 4 — Real PG18 Priority Auto-Assign, Reclaim, Weighted D
     );
     assert.equal(threadAfter.messages.length, 2, "100% chat messages preserved");
 
-    // Anti-self-reclaim: pm1 blocked on BOTH queue CLAIM and inbox CLAIM (PT403 CRM_SELF_RECLAIM_FORBIDDEN)
+    // Non-manager pm1 blocked on BOTH queue CLAIM and inbox CLAIM (PT403 CRM_FORBIDDEN)
     await expectRpcError(
       db,
       "crm_assign_or_claim_cycles_v1",
       [actors.pm1.auth, actors.pm1.app, "CLAIM", [c1.care_cycle_id], null, null, null, nextIdem("self_q_blk")],
       CASTS.assignClaim,
       "PT403",
-      /CRM_SELF_RECLAIM_FORBIDDEN/,
+      /CRM_FORBIDDEN/,
     );
     await expectRpcError(
       db,
@@ -1520,7 +1549,7 @@ describe("CRM V1 Phase 4 — Real PG18 Priority Auto-Assign, Reclaim, Weighted D
       [actors.pm1.auth, actors.pm1.app, "CLAIM", inMsg.conversation_id, null, null, nextIdem("self_inb_blk")],
       CASTS.assignConv,
       "PT403",
-      /CRM_SELF_RECLAIM_FORBIDDEN/,
+      /CRM_FORBIDDEN/,
     );
 
     // Manager explicit ASSIGN back to pm1 SUCCEEDS!
@@ -1567,14 +1596,22 @@ describe("CRM V1 Phase 4 — Real PG18 Priority Auto-Assign, Reclaim, Weighted D
     assert.equal(afterRel.attempts.length, 1);
     assert.equal(afterRel.appointments.length, 1);
 
-    // Another agent (agent2) CAN claim the released cycle cleanly
-    const ag2Claim = await rpcOn(
+    // Agent2 CLAIM denied PT403; Manager assigns the released cycle to agent2 cleanly
+    await expectRpcError(
       db,
       "crm_assign_or_claim_cycles_v1",
-      [actors.agent2.auth, actors.agent2.app, "CLAIM", [c1.care_cycle_id], null, null, null, nextIdem("ag2_claim_rel")],
+      [actors.agent2.auth, actors.agent2.app, "CLAIM", [c1.care_cycle_id], null, null, null, nextIdem("ag2_claim_rel_deny")],
+      CASTS.assignClaim,
+      "PT403",
+      /CRM_FORBIDDEN/,
+    );
+    const ag2Assigned = await rpcOn(
+      db,
+      "crm_assign_or_claim_cycles_v1",
+      [actors.manager.auth, actors.manager.app, "ASSIGN", [c1.care_cycle_id], actors.agent2.app, null, "Giao lại cho agent2", nextIdem("ag2_claim_rel")],
       CASTS.assignClaim,
     );
-    assert.equal(ag2Claim.affected_count, 1);
+    assert.equal(ag2Assigned.affected_count, 1);
 
     // Manager RECLAIM_EXPIRED also reclaims a second expired priority cycle (and preserves active priority window against unworked_reclaim_hours)
     const phone2 = "0974000002";
@@ -1892,6 +1929,9 @@ describe("CRM V1 Phase 4 — Real PG18 Priority Auto-Assign, Reclaim, Weighted D
       [expiredRaceIds],
     );
 
+    const mgrRace2 = await seedUser("p4.mgr.race2", "P4 Manager Race 2");
+    await assignUserToGroup(mgrRace2, managerGroupId);
+
     const conns = await Promise.all(
       Array.from({ length: 6 }, (_, i) => connect(port, "postgres", `crm_p4_race_${i}`)),
     );
@@ -1900,8 +1940,8 @@ describe("CRM V1 Phase 4 — Real PG18 Priority Auto-Assign, Reclaim, Weighted D
     const settled = await Promise.allSettled([
       rpcOn(conns[0], "crm_assign_or_claim_cycles_v1", [actors.manager.auth, actors.manager.app, "AUTO_DISPATCH_WEIGHTED", queuedRaceIds, null, null, "Race dispatch targeted", nextIdem("r_disp1")], CASTS.assignClaim),
       rpcOn(conns[1], "crm_assign_or_claim_cycles_v1", [actors.crmAdmin.auth, actors.crmAdmin.app, "AUTO_DISPATCH_WEIGHTED", null, null, 20, "Race dispatch pool", nextIdem("r_disp2")], CASTS.assignClaim),
-      rpcOn(conns[2], "crm_assign_or_claim_cycles_v1", [actors.agent1.auth, actors.agent1.app, "CLAIM", queuedRaceIds, null, null, null, nextIdem("r_claim1")], CASTS.assignClaim),
-      rpcOn(conns[3], "crm_assign_or_claim_cycles_v1", [actors.agent2.auth, actors.agent2.app, "CLAIM", null, null, 12, null, nextIdem("r_claim2")], CASTS.assignClaim),
+      rpcOn(conns[2], "crm_assign_or_claim_cycles_v1", [OWNER.auth, OWNER.app, "CLAIM", queuedRaceIds, null, null, null, nextIdem("r_claim1")], CASTS.assignClaim),
+      rpcOn(conns[3], "crm_assign_or_claim_cycles_v1", [mgrRace2.auth, mgrRace2.app, "CLAIM", null, null, 12, null, nextIdem("r_claim2")], CASTS.assignClaim),
       rpcOn(conns[4], "crm_assign_or_claim_cycles_v1", [actors.manager.auth, actors.manager.app, "RECLAIM_EXPIRED", expiredRaceIds, null, null, "Race reclaim mgr", nextIdem("r_recl1")], CASTS.assignClaim),
       rpcOn(conns[5], "crm_reclaim_expired_priority_cycles_internal_v1", [50], CASTS.reclaimInternal),
     ]);
@@ -1954,10 +1994,18 @@ describe("CRM V1 Phase 4 — Real PG18 Priority Auto-Assign, Reclaim, Weighted D
       ],
       CASTS.ingestWebhook,
     );
+    await expectRpcError(
+      db,
+      "crm_assign_or_claim_conversation_v1",
+      [actors.agent1.auth, actors.agent1.app, "CLAIM", inConv.conversation_id, null, null, nextIdem("peek_claim_deny")],
+      CASTS.assignConv,
+      "PT403",
+      /CRM_FORBIDDEN/,
+    );
     await rpcOn(
       db,
       "crm_assign_or_claim_conversation_v1",
-      [actors.agent1.auth, actors.agent1.app, "CLAIM", inConv.conversation_id, null, null, nextIdem("peek_claim")],
+      [actors.manager.auth, actors.manager.app, "ASSIGN", inConv.conversation_id, actors.agent1.app, "Giao hội thoại test peek", nextIdem("peek_claim")],
       CASTS.assignConv,
     );
 
@@ -2095,11 +2143,23 @@ describe("CRM V1 Phase 4 — Real PG18 Priority Auto-Assign, Reclaim, Weighted D
     );
     knownApplicantPii.add("Nguyễn Tái Tuyển Null");
     knownApplicantPii.add(phoneEnqNull);
-    await rpcOn(
+    await expectRpcError(
       db,
       "crm_record_contact_attempt_v1",
       [
         actors.agent1.auth, actors.agent1.app, priorManual.care_cycle_id, 1,
+        "CALL", "OUTBOUND", "CONNECTED_NOT_INTERESTED", true, "Đóng cycle cũ",
+        null, "CLOSED_NO_CONVERT", "NOT_INTERESTED", null, false, null, nextIdem("off_fix_close_prior_deny"),
+      ],
+      CASTS.recordAttempt,
+      "PT403",
+      /CRM_FORBIDDEN/,
+    );
+    await rpcOn(
+      db,
+      "crm_record_contact_attempt_v1",
+      [
+        actors.manager.auth, actors.manager.app, priorManual.care_cycle_id, 1,
         "CALL", "OUTBOUND", "CONNECTED_NOT_INTERESTED", true, "Đóng cycle cũ",
         null, "CLOSED_NO_CONVERT", "NOT_INTERESTED", null, false, null, nextIdem("off_fix_close_prior"),
       ],
@@ -2225,7 +2285,7 @@ describe("CRM V1 Phase 4 — Real PG18 Priority Auto-Assign, Reclaim, Weighted D
       db,
       "crm_record_contact_attempt_v1",
       [
-        actors.agent1.auth, actors.agent1.app, priorTrgManual.care_cycle_id, 1,
+        actors.manager.auth, actors.manager.app, priorTrgManual.care_cycle_id, 1,
         "CALL", "OUTBOUND", "CONNECTED_NOT_INTERESTED", true, "Đóng cycle cũ trigger",
         null, "CLOSED_NO_CONVERT", "NOT_INTERESTED", null, false, null, nextIdem("off_trg_close_prior"),
       ],
@@ -2398,7 +2458,7 @@ describe("CRM V1 Phase 4 — Real PG18 Priority Auto-Assign, Reclaim, Weighted D
     const reclaimCtv = await rpcOn(db, "crm_reclaim_expired_priority_cycles_internal_v1", [100], CASTS.reclaimInternal);
     assert.ok(reclaimCtv.reclaimed_cycle_ids.includes(cCtv.care_cycle_id));
 
-    const genQueueAfterReclaim = await rpcOn(
+    const agentQueueAfterReclaim = await rpcOn(
       db,
       "crm_list_care_cycles_v3",
       [
@@ -2407,8 +2467,19 @@ describe("CRM V1 Phase 4 — Real PG18 Priority Auto-Assign, Reclaim, Weighted D
       ],
       CASTS.listCyclesV3,
     );
+    assert.equal(agentQueueAfterReclaim.pagination.total_count, 0, "MINE-only agent sees 0 QUEUED leads");
+
+    const genQueueAfterReclaim = await rpcOn(
+      db,
+      "crm_list_care_cycles_v3",
+      [
+        actors.manager.auth, actors.manager.app, "QUEUED", null, null, null, null, null, null,
+        null, false, false, false, 1, 100, null, null, "GENERAL",
+      ],
+      CASTS.listCyclesV3,
+    );
     const ctvGenItem = genQueueAfterReclaim.items.find((it) => it.care_cycle_id === cCtv.care_cycle_id);
-    assert.ok(ctvGenItem, "reclaimed HRP_CTV cycle must appear in GENERAL QUEUED list");
+    assert.ok(ctvGenItem, "reclaimed HRP_CTV cycle must appear in Manager GENERAL QUEUED list");
     assert.equal(ctvGenItem.offboarding_origin_kind, "HRP_CTV");
     assert.equal(ctvGenItem.offboarding_partner_name, "CTV Đối Tác Bắc Ninh");
 
@@ -2601,7 +2672,6 @@ describe("CRM V1 Phase 4 — Real PG18 Priority Auto-Assign, Reclaim, Weighted D
     assert.equal(genConv.care_cycle_id, genAtomicLead.care_cycle_id);
 
     // Manager & Admin full visibility on VENDOR_OFFBOARDING pool, counts, detail, and raw_context
-    let expectedGeneralQueued = 0;
     for (const [label, mgrActor] of [["manager", actors.manager], ["crmAdmin", actors.crmAdmin]]) {
       const mgrGen = await rpcOn(
         db,
@@ -2615,7 +2685,6 @@ describe("CRM V1 Phase 4 — Real PG18 Priority Auto-Assign, Reclaim, Weighted D
       assert.equal(mgrGen.items.some((it) => it.care_cycle_id === cVendorTrig.care_cycle_id), false, `${label}: VENDOR must not appear in GENERAL QUEUED`);
       assert.equal(mgrGen.items.some((it) => it.care_cycle_id === cVendorEnqId), false);
       assert.ok(mgrGen.pool_counts.vendor_offboarding_queued >= 2, `${label} must see exact vendor_offboarding_queued >= 2`);
-      expectedGeneralQueued = mgrGen.pool_counts.general_queued;
 
       const mgrVend = await rpcOn(
         db,
@@ -2651,7 +2720,8 @@ describe("CRM V1 Phase 4 — Real PG18 Priority Auto-Assign, Reclaim, Weighted D
         [mgrActor.auth, mgrActor.app],
         CASTS.todayWorkspace,
       );
-      assert.equal(mgrToday.counts.queued_available, mgrGen.pool_counts.general_queued);
+      assert.equal(mgrToday.counts.common_pool_queued, mgrGen.pool_counts.common_pool_queued);
+      assert.equal(mgrToday.counts.queued_available, mgrGen.pool_counts.common_pool_queued);
       assert.equal(mgrToday.counts.vendor_queued_available, mgrGen.pool_counts.vendor_offboarding_queued);
 
       // Manager & Admin still see QUEUED Vendor conversations & 0-conversation threads via Inbox RPCs
@@ -2699,7 +2769,7 @@ describe("CRM V1 Phase 4 — Real PG18 Priority Auto-Assign, Reclaim, Weighted D
         /CRM_FORBIDDEN/,
       );
 
-      // List v3 GENERAL & ALL -> vendor_offboarding_queued === 0, general_queued excludes Vendor, 0 QUEUED Vendor rows
+      // List v3 GENERAL & ALL -> MINE-only: pool_counts all 0, 0 QUEUED rows (neither non-Vendor nor Vendor)
       for (const bucket of ["GENERAL", "ALL"]) {
         const listRes = await rpcOn(
           db,
@@ -2711,8 +2781,9 @@ describe("CRM V1 Phase 4 — Real PG18 Priority Auto-Assign, Reclaim, Weighted D
           CASTS.listCyclesV3,
         );
         assert.equal(listRes.pool_counts.vendor_offboarding_queued, 0, `${label}/${bucket}: vendor_offboarding_queued must be 0`);
-        assert.equal(listRes.pool_counts.general_queued, expectedGeneralQueued, `${label}/${bucket}: general_queued must exclude Vendor`);
-        assert.equal(listRes.items.some((it) => it.care_cycle_id === genAtomicLead.care_cycle_id), true, `${label}/${bucket}: non-Vendor QUEUED lead (offboarding_origin_kind IS NULL) must remain visible`);
+        assert.equal(listRes.pool_counts.general_queued, 0, `${label}/${bucket}: general_queued must be 0 for non-manager`);
+        assert.equal(listRes.pool_counts.common_pool_queued, 0, `${label}/${bucket}: common_pool_queued must be 0 for non-manager`);
+        assert.equal(listRes.items.some((it) => it.care_cycle_id === genAtomicLead.care_cycle_id), false, `${label}/${bucket}: MINE-only hides QUEUED leads`);
         assert.equal(listRes.items.some((it) => it.care_cycle_id === cVendorTrig.care_cycle_id), false, `${label}/${bucket}: QUEUED Vendor must be hidden`);
         assert.equal(listRes.items.some((it) => it.care_cycle_id === cVendorEnqId), false);
       }
@@ -2767,7 +2838,7 @@ describe("CRM V1 Phase 4 — Real PG18 Priority Auto-Assign, Reclaim, Weighted D
         /CRM_FORBIDDEN/,
       );
 
-      // Today workspace -> vendor_queued_available === 0 & queued_available excludes Vendor
+      // Today workspace -> all pool counts 0 for non-managers (MINE-only)
       const todayAgent = await rpcOn(
         db,
         "crm_get_today_workspace_v1",
@@ -2775,7 +2846,8 @@ describe("CRM V1 Phase 4 — Real PG18 Priority Auto-Assign, Reclaim, Weighted D
         CASTS.todayWorkspace,
       );
       assert.equal(todayAgent.counts.vendor_queued_available, 0, `${label}: vendor_queued_available must be 0`);
-      assert.equal(todayAgent.counts.queued_available, expectedGeneralQueued, `${label}: queued_available must exclude Vendor`);
+      assert.equal(todayAgent.counts.queued_available, 0, `${label}: queued_available must be 0 for non-manager`);
+      assert.equal(todayAgent.counts.common_pool_queued, 0, `${label}: common_pool_queued must be 0 for non-manager`);
 
       // CLAIM with VENDOR_OFFBOARDING (explicit & auto-pull) -> PT403 CRM_FORBIDDEN
       await expectRpcError(
@@ -2877,11 +2949,8 @@ describe("CRM V1 Phase 4 — Real PG18 Priority Auto-Assign, Reclaim, Weighted D
           `${label}/${bucket}: QUEUED Vendor conversation must be hidden in inbox`,
         );
         if (bucket === "CLAIMABLE_QUEUE") {
-          assert.equal(
-            convList.items.some((it) => it.conversation_id === genConv.conversation_id),
-            true,
-            `${label}/${bucket}: non-Vendor NULL-origin conversation must stay visible`,
-          );
+          assert.deepEqual(convList.items, [], `${label}/${bucket}: MINE-only returns empty CLAIMABLE_QUEUE`);
+          assert.equal(convList.bucket_counts.claimable_queue, 0);
         }
       }
       await expectRpcError(
@@ -2894,49 +2963,32 @@ describe("CRM V1 Phase 4 — Real PG18 Priority Auto-Assign, Reclaim, Weighted D
       );
     }
 
-    // Auto-pull CLAIM (p_care_cycle_ids => null) on v2 & v1 NEVER pulls a VENDOR queued cycle
-    const autoPullV2 = await rpcOn(
+    // Unified Pool: Auto-pull CLAIM (p_care_cycle_ids => null) & inbox CLAIM are strictly PT403 for all CRM_AGENTs
+    await expectRpcError(
       db,
       "crm_assign_or_claim_cycles_v2",
       [actors.agent1.auth, actors.agent1.app, "CLAIM", null, null, 20, null, nextIdem("auto_pull_v2"), "GENERAL"],
       CASTS.assignClaimV2,
+      "PT403",
+      /CRM_FORBIDDEN/,
     );
-    const autoPullV1 = await rpcOn(
+    await expectRpcError(
       db,
       "crm_assign_or_claim_cycles_v1",
       [recOpsAgent.auth, recOpsAgent.app, "CLAIM", null, null, 20, null, nextIdem("auto_pull_v1")],
       CASTS.assignClaim,
+      "PT403",
+      /CRM_FORBIDDEN/,
     );
-    const allAutoPulled = [
-      ...(autoPullV2.affected_cycle_ids ?? []),
-      ...(autoPullV1.affected_cycle_ids ?? []),
-    ];
-    assert.equal(allAutoPulled.includes(cVendorTrig.care_cycle_id), false);
-    assert.equal(allAutoPulled.includes(cVendorEnqId), false);
-    if (allAutoPulled.length > 0) {
-      const { rows: pulledVendors } = await db.query(
-        "select care_cycle_id from public.crm_care_cycles where care_cycle_id = any($1::uuid[]) and offboarding_origin_kind = 'VENDOR'",
-        [allAutoPulled],
-      );
-      assert.equal(pulledVendors.length, 0, "auto-pull CLAIM must never pull any VENDOR cycle");
-    }
-
-    // Inbox auto-pull conversation CLAIM (p_conversation_id => null) must NEVER pull vendConv (QUEUED VENDOR cycle)
     for (const [label, agentActor] of [["mktAgent", actors.agent1], ["recOpsAgent", recOpsAgent]]) {
-      for (let i = 0; i < 6; i += 1) {
-        const autoConv = await rpcOn(
-          db,
-          "crm_assign_or_claim_conversation_v1",
-          [agentActor.auth, agentActor.app, "CLAIM", null, null, null, nextIdem(`inb_auto_${label}_${i}`)],
-          CASTS.assignConv,
-        );
-        assert.notEqual(
-          autoConv.conversation_id,
-          vendConv.conversation_id,
-          `${label}: inbox auto-pull CLAIM must never pull QUEUED Vendor conversation`,
-        );
-        if (!autoConv.claimed) break;
-      }
+      await expectRpcError(
+        db,
+        "crm_assign_or_claim_conversation_v1",
+        [agentActor.auth, agentActor.app, "CLAIM", null, null, null, nextIdem(`inb_auto_${label}`)],
+        CASTS.assignConv,
+        "PT403",
+        /CRM_FORBIDDEN/,
+      );
     }
     const { rows: [vendAfterInboxAuto] } = await db.query(
       "select queue_state, assigned_app_user_id from public.crm_care_cycles where care_cycle_id = $1::uuid",

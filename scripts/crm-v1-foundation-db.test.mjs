@@ -711,7 +711,7 @@ describe("CRM V1 Foundation — Real PostgreSQL 18 Integration & Concurrency", (
       is_full_admin: false,
       roles: ["CRM_AGENT"],
       can_operate_leads: true,
-      can_self_claim_queue: true,
+      can_self_claim_queue: false,
       can_manage_crm: false,
       can_admin_crm: false,
       can_view_bod_analytics: false,
@@ -898,7 +898,7 @@ describe("CRM V1 Foundation — Real PostgreSQL 18 Integration & Concurrency", (
       "PT403",
     );
 
-    // Dynamic allow_agent_self_claim_queue = false blocks AGENT self-claim immediately
+    // Unified Pool: allow_agent_self_claim_queue is always forced false & AGENT CLAIM raises PT403 CRM_FORBIDDEN
     const polOff = await rpcOn(
       db,
       "crm_update_policy_settings_v1",
@@ -924,10 +924,10 @@ describe("CRM V1 Foundation — Real PostgreSQL 18 Integration & Concurrency", (
       [actors.agent1.auth, actors.agent1.app, "CLAIM", null, null, 1, null, nextIdem("claimdis")],
       CASTS.assignClaim,
       "PT403",
-      /CRM_SELF_CLAIM_DISABLED/,
+      /CRM_FORBIDDEN/,
     );
 
-    // Restore allow_agent_self_claim_queue = true via Full Admin OWNER
+    // Passing allow_agent_self_claim_queue = true via Full Admin OWNER still forces false under Unified Pool
     const polOn = await rpcOn(
       db,
       "crm_update_policy_settings_v1",
@@ -936,13 +936,15 @@ describe("CRM V1 Foundation — Real PostgreSQL 18 Integration & Concurrency", (
         30, 7, 7, 24, 14, 30,
         ["sa thải", "kỷ luật", "bỏ vị trí"],
         true,
-        "Bật lại tự nhận lead",
+        "Cố bật lại tự nhận lead (bị ép false)",
         nextIdem("polon"),
       ],
       CASTS.updatePolicy,
     );
     assert.equal(polOn.policy.version, 3);
-    assert.equal(polOn.policy.allow_agent_self_claim_queue, true);
+    assert.equal(polOn.policy.allow_agent_self_claim_queue, false);
+    const accAgentStillNoClaim = await rpcOn(db, "crm_resolve_actor_access", [actors.agent1.auth, actors.agent1.app], CASTS.resolve);
+    assert.equal(accAgentStillNoClaim.can_self_claim_queue, false);
   });
 
   it("2. (b) Web hrpartner.vn Quick-Apply -> CRM QUEUED, merge, protection window touch, expired requeue, DNC reapply & silenced bell", async () => {
@@ -965,34 +967,59 @@ describe("CRM V1 Foundation — Real PostgreSQL 18 Integration & Concurrency", (
     const bell = await rpcOn(db, "recruitment_job_application_notifications_v1", [pmActor.auth, pmActor.app, 10], CASTS.webNotif);
     assert.deepEqual(bell, { unread_count: 0, items: [] });
 
-    const listed1 = await rpcOn(
+    // CRM_AGENT sees 0 QUEUED leads (MINE-only); CRM_MANAGER sees the QUEUED lead
+    const listedAgentQueued = await rpcOn(
       db,
       "crm_list_care_cycles_v1",
       [actors.agent1.auth, actors.agent1.app, "QUEUED", "NEW", "WEB_PORTAL", null, "PROJ_CRM_1", null, null, "lan anh", false, false, false, 1, 20],
+      CASTS.listCycles,
+    );
+    assert.equal(listedAgentQueued.pagination.total_count, 0);
+
+    const listed1 = await rpcOn(
+      db,
+      "crm_list_care_cycles_v1",
+      [actors.manager.auth, actors.manager.app, "QUEUED", "NEW", "WEB_PORTAL", null, "PROJ_CRM_1", null, null, "lan anh", false, false, false, 1, 20],
       CASTS.listCycles,
     );
     assert.equal(listed1.pagination.total_count, 1);
     const cycle1Id = listed1.items[0].care_cycle_id;
     const contact1Id = listed1.items[0].contact_id;
 
-    // 2. Second apply to another brief merges into the SAME QUEUED cycle
+    // 2. Second apply to another brief merges into the SAME QUEUED cycle (Agent blocked PT403 on QUEUED detail)
     const app2 = await rpcOn(db, "recruitment_post_public_portal_apply_v1", [slug2, name1, phone1, nextIdem("web2")], CASTS.webApply);
     assert.equal(app2.status, "ACCEPTED");
 
-    const detailMerged = await rpcOn(db, "crm_get_care_cycle_detail_v1", [actors.agent1.auth, actors.agent1.app, cycle1Id], CASTS.cycleDetail);
+    await expectRpcError(
+      db,
+      "crm_get_care_cycle_detail_v1",
+      [actors.agent1.auth, actors.agent1.app, cycle1Id],
+      CASTS.cycleDetail,
+      "PT403",
+      /CRM_FORBIDDEN/,
+    );
+    const detailMerged = await rpcOn(db, "crm_get_care_cycle_detail_v1", [actors.manager.auth, actors.manager.app, cycle1Id], CASTS.cycleDetail);
     assert.equal(detailMerged.cycle.queue_state, "QUEUED");
     assert.equal(detailMerged.cycle.target_brief_id, brief2Id);
     assert.equal(detailMerged.cycle.target_project_id, "PROJ_CRM_2");
     assert.equal(detailMerged.lead_sources.length, 2);
 
-    // 3. Agent claims cycle -> ASSIGNED within dynamic protection window -> 3rd apply keeps owner, sets has_new_inbound_touch & pulls next_action_due_at
-    const claimed = await rpcOn(
+    // 3. Agent CLAIM is PT403; Manager assigns cycle to Agent 1 -> ASSIGNED within dynamic protection window
+    await expectRpcError(
       db,
       "crm_assign_or_claim_cycles_v1",
-      [actors.agent1.auth, actors.agent1.app, "CLAIM", [cycle1Id], null, 1, null, nextIdem("claim1")],
+      [actors.agent1.auth, actors.agent1.app, "CLAIM", [cycle1Id], null, 1, null, nextIdem("claim1_deny")],
+      CASTS.assignClaim,
+      "PT403",
+      /CRM_FORBIDDEN/,
+    );
+    const assigned = await rpcOn(
+      db,
+      "crm_assign_or_claim_cycles_v1",
+      [actors.manager.auth, actors.manager.app, "ASSIGN", [cycle1Id], actors.agent1.app, 1, "Giao MKT 1", nextIdem("claim1")],
       CASTS.assignClaim,
     );
-    assert.equal(claimed.affected_count, 1);
+    assert.equal(assigned.affected_count, 1);
 
     // Set a far-future next_action_due_at via an outbound attempt
     const futureDue = new Date(Date.now() + 7 * 86400_000).toISOString();
@@ -1052,11 +1079,24 @@ describe("CRM V1 Foundation — Real PostgreSQL 18 Integration & Concurrency", (
     assert.equal(expDetail.cycle.has_new_inbound_touch, true);
 
     // 5. DNC contact re-applying via Quick-Apply sets reapplied_after_dnc = true & enqueues QUEUED
-    const dncClose = await rpcOn(
+    // Agent cannot close/DNC directly (PT403); Manager performs DNC closure
+    await expectRpcError(
       db,
       "crm_record_contact_attempt_v1",
       [
         actors.agent1.auth, actors.agent1.app, cycle1Id, detailInbound.cycle.version,
+        "CALL", "OUTBOUND", "CONNECTED_DO_NOT_CONTACT", true,
+        "Ứng viên yêu cầu không làm phiền", null, null, "DO_NOT_CONTACT", null, true, "Khách từ chối liên hệ", nextIdem("dnc1_deny"),
+      ],
+      CASTS.recordAttempt,
+      "PT403",
+      /CRM_FORBIDDEN/,
+    );
+    const dncClose = await rpcOn(
+      db,
+      "crm_record_contact_attempt_v1",
+      [
+        actors.manager.auth, actors.manager.app, cycle1Id, detailInbound.cycle.version,
         "CALL", "OUTBOUND", "CONNECTED_DO_NOT_CONTACT", true,
         "Ứng viên yêu cầu không làm phiền", null, null, "DO_NOT_CONTACT", null, true, "Khách từ chối liên hệ", nextIdem("dnc1"),
       ],
@@ -1640,10 +1680,18 @@ describe("CRM V1 Foundation — Real PostgreSQL 18 Integration & Concurrency", (
       [actors.agent1.auth, actors.agent1.app, "Lê Văn Từ Chối", "0961000005", "MANUAL", null, "PROJ_CRM_1", null, null, null, null, null, null, true, false, nextIdem("dncoff")],
       CASTS.createManual,
     );
+    await expectRpcError(
+      db,
+      "crm_record_contact_attempt_v1",
+      [actors.agent1.auth, actors.agent1.app, dncLead.care_cycle_id, 1, "CALL", "OUTBOUND", "CONNECTED_DO_NOT_CONTACT", true, "Không gọi lại", null, null, "DO_NOT_CONTACT", null, true, "DNC", nextIdem("dncoffatt_deny")],
+      CASTS.recordAttempt,
+      "PT403",
+      /CRM_FORBIDDEN/,
+    );
     await rpcOn(
       db,
       "crm_record_contact_attempt_v1",
-      [actors.agent1.auth, actors.agent1.app, dncLead.care_cycle_id, 1, "CALL", "OUTBOUND", "CONNECTED_DO_NOT_CONTACT", true, "Không gọi lại", null, null, "DO_NOT_CONTACT", null, true, "DNC", nextIdem("dncoffatt")],
+      [actors.manager.auth, actors.manager.app, dncLead.care_cycle_id, 1, "CALL", "OUTBOUND", "CONNECTED_DO_NOT_CONTACT", true, "Không gọi lại", null, null, "DO_NOT_CONTACT", null, true, "DNC", nextIdem("dncoffatt")],
       CASTS.recordAttempt,
     );
 
@@ -1853,7 +1901,18 @@ describe("CRM V1 Foundation — Real PostgreSQL 18 Integration & Concurrency", (
       raceCycleIds.push(lead.care_cycle_id);
     }
 
-    const claimActors = [actors.agent1, actors.agent2, actors.manager, actors.crmAdmin];
+    // Agents are denied CLAIM (PT403); 4 MANAGE/ADMIN actors contend concurrently on the exact same 6 QUEUED cycles
+    await expectRpcError(
+      db,
+      "crm_assign_or_claim_cycles_v1",
+      [actors.agent1.auth, actors.agent1.app, "CLAIM", raceCycleIds, null, 6, null, nextIdem("claimrace_ag_deny")],
+      CASTS.assignClaim,
+      "PT403",
+      /CRM_FORBIDDEN/,
+    );
+    const mgrRace2 = await seedUser("crm.manager2", "MKT Manager Hai", { withPerson: true });
+    await createCrmGroupAndAssign("CRM_MGR2_GRP", "Nhóm Quản lý CRM 2", "CRM_MANAGER", [mgrRace2]);
+    const claimActors = [actors.manager, actors.crmAdmin, OWNER, mgrRace2];
     const claimConns = await Promise.all(
       claimActors.map((_, idx) => connect(port, "postgres", `crm_claim_race_${idx}`)),
     );
@@ -2218,11 +2277,23 @@ describe("CRM V1 Foundation — Real PostgreSQL 18 Integration & Concurrency", (
       CASTS.createManual,
     );
     const longSummary = "A".repeat(1200);
-    const dncLongRes = await rpcOn(
+    await expectRpcError(
       db,
       "crm_record_contact_attempt_v1",
       [
         actors.agent1.auth, actors.agent1.app, dncLongLead.care_cycle_id, 1,
+        "CALL", "OUTBOUND", "CONNECTED_DO_NOT_CONTACT", true,
+        longSummary, null, null, null, null, true, null, nextIdem("dnclongatt_deny"),
+      ],
+      CASTS.recordAttempt,
+      "PT403",
+      /CRM_FORBIDDEN/,
+    );
+    const dncLongRes = await rpcOn(
+      db,
+      "crm_record_contact_attempt_v1",
+      [
+        actors.manager.auth, actors.manager.app, dncLongLead.care_cycle_id, 1,
         "CALL", "OUTBOUND", "CONNECTED_DO_NOT_CONTACT", true,
         longSummary, null, null, null, null, true, null, nextIdem("dnclongatt"),
       ],

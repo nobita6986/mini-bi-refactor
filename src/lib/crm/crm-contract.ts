@@ -20,12 +20,54 @@ export type CrmOffboardingOriginKind = (typeof CRM_OFFBOARDING_ORIGIN_KINDS)[num
 export const CRM_POOL_BUCKETS = ["GENERAL", "VENDOR_OFFBOARDING", "ALL"] as const;
 export type CrmPoolBucket = (typeof CRM_POOL_BUCKETS)[number];
 
+export const CRM_POOL_VIEWS = ["COMMON_POOL", "ASSIGNED", "STOP_CARE", "MINE"] as const;
+export type CrmPoolView = (typeof CRM_POOL_VIEWS)[number];
+
+export const CRM_STOP_CARE_REASON_CODES = [
+  "UNREACHABLE_OR_WRONG_NUMBER",
+  "NO_LONGER_INTERESTED",
+  "HAS_STABLE_JOB",
+  "DISCIPLINARY_OR_INELIGIBLE",
+  "OTHER",
+] as const;
+export type CrmStopCareReasonCode = (typeof CRM_STOP_CARE_REASON_CODES)[number];
+
+export const CRM_AGENT_STOP_CARE_REASON_CODES = [
+  "UNREACHABLE_OR_WRONG_NUMBER",
+  "NO_LONGER_INTERESTED",
+  "HAS_STABLE_JOB",
+  "OTHER",
+] as const;
+export type CrmAgentStopCareReasonCode =
+  (typeof CRM_AGENT_STOP_CARE_REASON_CODES)[number];
+
+export const CRM_STOP_CARE_REASON_LABELS: Readonly<Record<CrmStopCareReasonCode, string>> = {
+  UNREACHABLE_OR_WRONG_NUMBER: "Không liên lạc được / Sai số",
+  NO_LONGER_INTERESTED: "Không còn nhu cầu",
+  HAS_STABLE_JOB: "Đã có việc ổn định",
+  DISCIPLINARY_OR_INELIGIBLE: "Lý do nghỉ không tuyển lại",
+  OTHER: "Khác",
+};
+
+export const CRM_STOP_CARE_ACTIONS = [
+  "PROPOSE_STOP_CARE",
+  "CANCEL_STOP_CARE_PROPOSAL",
+  "MOVE_TO_STOP_CARE",
+  "REJECT_STOP_CARE_PROPOSAL",
+  "RESTORE_TO_POOL",
+] as const;
+export type CrmStopCareAction = (typeof CRM_STOP_CARE_ACTIONS)[number];
+
 export const CRM_ASSIGN_POOL_BUCKETS = ["GENERAL", "VENDOR_OFFBOARDING"] as const;
 export type CrmAssignPoolBucket = (typeof CRM_ASSIGN_POOL_BUCKETS)[number];
 
 export type CrmPoolCounts = {
+  common_pool_queued: number;
   general_queued: number;
   vendor_offboarding_queued: number;
+  assigned_active: number;
+  stop_care_proposed_count: number;
+  stop_care_archived: number;
 };
 
 export const CRM_STAGES = [
@@ -561,6 +603,22 @@ export const crmCareCycleDetailSchema = z.object({
     closed_at: z.string().nullable(),
     offboarding_origin_kind: z.enum(CRM_OFFBOARDING_ORIGIN_KINDS).nullable().optional(),
     offboarding_partner_name: z.string().nullable().optional(),
+    offboarding_last_project_id: z.string().nullable().optional(),
+    offboarding_last_project_name: z.string().nullable().optional(),
+    offboarding_last_off_date: z.string().nullable().optional(),
+    days_since_off: z.number().int().nullable().optional(),
+    offboarding_leave_reason: z.string().nullable().optional(),
+    stop_care_proposed_at: z.string().nullable().optional(),
+    stop_care_proposed_by_app_user_id: z.string().nullable().optional(),
+    stop_care_proposed_by_display_name: z.string().nullable().optional(),
+    stop_care_proposed_reason_code: z.enum(CRM_STOP_CARE_REASON_CODES).nullable().optional(),
+    stop_care_proposed_note: z.string().nullable().optional(),
+    archived_to_stop_care: z.boolean().optional(),
+    stop_care_at: z.string().nullable().optional(),
+    stop_care_by_app_user_id: z.string().nullable().optional(),
+    stop_care_by_display_name: z.string().nullable().optional(),
+    stop_care_reason_code: z.enum(CRM_STOP_CARE_REASON_CODES).nullable().optional(),
+    stop_care_note: z.string().nullable().optional(),
     version: z.number().int(),
     created_at: z.string(),
     updated_at: z.string(),
@@ -691,8 +749,11 @@ export const crmTodayWorkspaceSchema = z.object({
     today_interviews: z.number().int(),
     today_joinings: z.number().int(),
     my_assigned_open: z.number().int(),
+    common_pool_queued: z.number().int().optional(),
     queued_available: z.number().int(),
     vendor_queued_available: z.number().int().optional(),
+    stop_care_proposed_count: z.number().int().optional(),
+    stop_care_archived: z.number().int().optional(),
     pending_reconcile: z.number().int(),
   }),
   due_cycles: z.array(
@@ -715,6 +776,12 @@ export const crmTodayWorkspaceSchema = z.object({
       target_project_name: z.string().nullable(),
       offboarding_origin_kind: z.enum(CRM_OFFBOARDING_ORIGIN_KINDS).nullable().optional(),
       offboarding_partner_name: z.string().nullable().optional(),
+      offboarding_last_project_id: z.string().nullable().optional(),
+      offboarding_last_project_name: z.string().nullable().optional(),
+      offboarding_last_off_date: z.string().nullable().optional(),
+      offboarding_leave_reason: z.string().nullable().optional(),
+      stop_care_proposed_at: z.string().nullable().optional(),
+      stop_care_proposed_reason_code: z.enum(CRM_STOP_CARE_REASON_CODES).nullable().optional(),
       tags: z.array(crmTagRefSchema),
       version: z.number().int(),
     }),
@@ -833,6 +900,22 @@ export type CrmCareCycleItem = {
   closed_at: string | null;
   offboarding_origin_kind?: CrmOffboardingOriginKind | null;
   offboarding_partner_name?: string | null;
+  offboarding_last_project_id?: string | null;
+  offboarding_last_project_name?: string | null;
+  offboarding_last_off_date?: string | null;
+  days_since_off?: number | null;
+  offboarding_leave_reason?: string | null;
+  stop_care_proposed_at?: string | null;
+  stop_care_proposed_by_app_user_id?: string | null;
+  stop_care_proposed_by_display_name?: string | null;
+  stop_care_proposed_reason_code?: CrmStopCareReasonCode | null;
+  stop_care_proposed_note?: string | null;
+  archived_to_stop_care?: boolean;
+  stop_care_at?: string | null;
+  stop_care_by_app_user_id?: string | null;
+  stop_care_by_display_name?: string | null;
+  stop_care_reason_code?: CrmStopCareReasonCode | null;
+  stop_care_note?: string | null;
   tags: CrmTagRef[];
   version: number;
   created_at: string;
@@ -940,6 +1023,22 @@ export type CrmCareCycleDetail = {
     closed_at: string | null;
     offboarding_origin_kind?: CrmOffboardingOriginKind | null;
     offboarding_partner_name?: string | null;
+    offboarding_last_project_id?: string | null;
+    offboarding_last_project_name?: string | null;
+    offboarding_last_off_date?: string | null;
+    days_since_off?: number | null;
+    offboarding_leave_reason?: string | null;
+    stop_care_proposed_at?: string | null;
+    stop_care_proposed_by_app_user_id?: string | null;
+    stop_care_proposed_by_display_name?: string | null;
+    stop_care_proposed_reason_code?: CrmStopCareReasonCode | null;
+    stop_care_proposed_note?: string | null;
+    archived_to_stop_care?: boolean;
+    stop_care_at?: string | null;
+    stop_care_by_app_user_id?: string | null;
+    stop_care_by_display_name?: string | null;
+    stop_care_reason_code?: CrmStopCareReasonCode | null;
+    stop_care_note?: string | null;
     version: number;
     created_at: string;
     updated_at: string;
@@ -978,8 +1077,11 @@ export type CrmTodayWorkspace = {
     today_interviews: number;
     today_joinings: number;
     my_assigned_open: number;
+    common_pool_queued?: number;
     queued_available: number;
     vendor_queued_available?: number;
+    stop_care_proposed_count?: number;
+    stop_care_archived?: number;
     pending_reconcile: number;
   };
   due_cycles: Array<{
@@ -1001,6 +1103,12 @@ export type CrmTodayWorkspace = {
     target_project_name: string | null;
     offboarding_origin_kind?: CrmOffboardingOriginKind | null;
     offboarding_partner_name?: string | null;
+    offboarding_last_project_id?: string | null;
+    offboarding_last_project_name?: string | null;
+    offboarding_last_off_date?: string | null;
+    offboarding_leave_reason?: string | null;
+    stop_care_proposed_at?: string | null;
+    stop_care_proposed_reason_code?: CrmStopCareReasonCode | null;
     tags: CrmTagRef[];
     version: number;
   }>;
@@ -1539,6 +1647,13 @@ function parseQueryBoolean(raw: string | null, defaultValue = false): boolean | 
   return null;
 }
 
+function parseOptionalQueryBoolean(raw: string | null): boolean | null | "invalid" {
+  if (raw === null) return null;
+  if (raw === "true") return true;
+  if (raw === "false") return false;
+  return "invalid";
+}
+
 function parseQueryPositiveInt(
   raw: string | null,
   fallback: number,
@@ -1621,6 +1736,12 @@ export type ListCareCyclesQuery = {
   tag_ids: string[] | null;
   schedule_filter: CrmScheduleFilter | null;
   pool_bucket: CrmPoolBucket;
+  pool_view: CrmPoolView | null;
+  offboarding_origin_kind: CrmOffboardingOriginKind | null;
+  min_off_days: number | null;
+  only_with_phone: boolean | null;
+  only_stop_care_proposed: boolean;
+  stop_care_reason_code: CrmStopCareReasonCode | null;
 };
 
 const LIST_CARE_CYCLES_ALLOWED_KEYS = new Set([
@@ -1640,6 +1761,12 @@ const LIST_CARE_CYCLES_ALLOWED_KEYS = new Set([
   "tag_ids",
   "schedule_filter",
   "pool_bucket",
+  "pool_view",
+  "offboarding_origin_kind",
+  "min_off_days",
+  "only_with_phone",
+  "only_stop_care_proposed",
+  "stop_care_reason_code",
 ]);
 
 export function parseListCareCyclesQuery(
@@ -1660,12 +1787,18 @@ export function parseListCareCyclesQuery(
   const onlyOverdue = parseQueryBoolean(params.get("only_overdue"));
   const onlyNewInbound = parseQueryBoolean(params.get("only_new_inbound"));
   const onlyReappliedDnc = parseQueryBoolean(params.get("only_reapplied_dnc"));
+  const onlyStopCareProposed = parseQueryBoolean(params.get("only_stop_care_proposed"));
+  const onlyWithPhone = parseOptionalQueryBoolean(params.get("only_with_phone"));
+  const minOffDays = parseQueryNonNegativeInt(params.get("min_off_days"), 3650);
   const page = parseQueryPositiveInt(params.get("page"), 1, 10_000);
   const pageSize = parseQueryPositiveInt(params.get("page_size"), 20, 100);
   if (
     onlyOverdue === null ||
     onlyNewInbound === null ||
     onlyReappliedDnc === null ||
+    onlyStopCareProposed === null ||
+    onlyWithPhone === "invalid" ||
+    minOffDays === "invalid" ||
     page === null ||
     pageSize === null
   ) {
@@ -1683,6 +1816,9 @@ export function parseListCareCyclesQuery(
     search: optionalSingleLineText(120),
     schedule_filter: z.enum(CRM_SCHEDULE_FILTERS).nullable(),
     pool_bucket: z.enum(CRM_POOL_BUCKETS),
+    pool_view: z.enum(CRM_POOL_VIEWS).nullable(),
+    offboarding_origin_kind: z.enum(CRM_OFFBOARDING_ORIGIN_KINDS).nullable(),
+    stop_care_reason_code: z.enum(CRM_STOP_CARE_REASON_CODES).nullable(),
   });
 
   const nonEmpty = (key: string) => {
@@ -1700,7 +1836,10 @@ export function parseListCareCyclesQuery(
     campaign_id: nonEmpty("campaign_id"),
     search: params.get("search"),
     schedule_filter: nonEmpty("schedule_filter")?.toUpperCase() ?? null,
-    pool_bucket: nonEmpty("pool_bucket")?.toUpperCase() ?? "GENERAL",
+    pool_bucket: nonEmpty("pool_bucket")?.toUpperCase() ?? "ALL",
+    pool_view: nonEmpty("pool_view")?.toUpperCase() ?? null,
+    offboarding_origin_kind: nonEmpty("offboarding_origin_kind")?.toUpperCase() ?? null,
+    stop_care_reason_code: nonEmpty("stop_care_reason_code")?.toUpperCase() ?? null,
   });
 
   if (!parsed.success) {
@@ -1717,6 +1856,9 @@ export function parseListCareCyclesQuery(
       page,
       page_size: pageSize,
       tag_ids: tagIds,
+      min_off_days: minOffDays,
+      only_with_phone: onlyWithPhone,
+      only_stop_care_proposed: onlyStopCareProposed,
     },
   };
 }
@@ -1801,7 +1943,26 @@ export const assignOrClaimCyclesBodySchema = z
       .union([z.number().int().min(1).max(200), z.null(), z.undefined()])
       .optional()
       .transform((v) => (v === undefined ? null : v)),
-    pool_bucket: z.enum(CRM_ASSIGN_POOL_BUCKETS).default("GENERAL"),
+    pool_bucket: z.enum(CRM_POOL_BUCKETS).default("ALL"),
+    source_channel: z
+      .union([z.enum(CRM_SOURCE_CHANNELS), z.literal(""), z.null(), z.undefined()])
+      .optional()
+      .transform((v) => (v === undefined || v === null || v === "" ? null : v)),
+    offboarding_origin_kind: z
+      .union([z.enum(CRM_OFFBOARDING_ORIGIN_KINDS), z.literal(""), z.null(), z.undefined()])
+      .optional()
+      .transform((v) => (v === undefined || v === null || v === "" ? null : v)),
+    project_id: optionalProjectId,
+    industrial_park_id: optionalUuid,
+    min_off_days: z
+      .union([z.number().int().min(0).max(3650), z.null(), z.undefined()])
+      .optional()
+      .transform((v) => (v === undefined ? null : v)),
+    only_with_phone: z
+      .union([z.boolean(), z.null(), z.undefined()])
+      .optional()
+      .transform((v) => (v === undefined ? null : v)),
+    search: optionalSingleLineText(120),
     reason: optionalSingleLineText(500),
     idempotency_key: z.string().optional(),
   })
@@ -1858,11 +2019,75 @@ export function parseAssignOrClaimCyclesBody(
   if (!idem.ok) return idem;
   const claimCount =
     parsed.data.action === "AUTO_DISPATCH_WEIGHTED"
-      ? parsed.data.claim_count
+      ? (parsed.data.claim_count ?? 20)
       : (parsed.data.claim_count ?? 1);
+  const onlyWithPhone =
+    parsed.data.action === "AUTO_DISPATCH_WEIGHTED"
+      ? (parsed.data.only_with_phone ?? true)
+      : parsed.data.only_with_phone;
   return {
     ok: true,
-    data: { ...parsed.data, claim_count: claimCount, idempotency_key: idem.data },
+    data: {
+      ...parsed.data,
+      claim_count: claimCount,
+      only_with_phone: onlyWithPhone,
+      idempotency_key: idem.data,
+    },
+  };
+}
+
+export const manageStopCareBodySchema = z
+  .strictObject({
+    action: z.enum(CRM_STOP_CARE_ACTIONS),
+    care_cycle_ids: z.array(crmUuidSchema).min(1).max(100),
+    reason_code: z
+      .union([z.enum(CRM_STOP_CARE_REASON_CODES), z.null(), z.undefined()])
+      .optional()
+      .transform((v) => (v === undefined ? null : v)),
+    note: optionalMultilineText(500),
+    idempotency_key: z.string().optional(),
+  })
+  .superRefine((val, ctx) => {
+    if (val.action === "PROPOSE_STOP_CARE") {
+      if (val.care_cycle_ids.length > 20) {
+        ctx.addIssue({
+          code: "custom",
+          message: "Max 20 cycles on PROPOSE_STOP_CARE",
+        });
+      }
+      if (!val.reason_code) {
+        ctx.addIssue({
+          code: "custom",
+          message: "reason_code required on PROPOSE_STOP_CARE",
+        });
+      }
+    }
+  });
+export type ManageStopCareInput = Omit<
+  z.output<typeof manageStopCareBodySchema>,
+  "idempotency_key"
+> & { idempotency_key: string };
+
+export type ManageStopCareResult = {
+  action: CrmStopCareAction;
+  processed_count: number;
+  processed_cycle_ids: string[];
+  skipped_count: number;
+  skipped_cycle_ids: string[];
+  replayed?: boolean;
+};
+
+export function parseManageStopCareBody(
+  raw: unknown,
+  headerIdempotencyKey: string | null = null,
+): ParseOutcome<ManageStopCareInput> {
+  const parsed = manageStopCareBodySchema.safeParse(raw);
+  if (!parsed.success) return { ok: false, code: "CRM_VALIDATION_ERROR" };
+  const idem = resolveIdempotencyKey(headerIdempotencyKey, parsed.data.idempotency_key);
+  if (!idem.ok) return idem;
+  return {
+    ok: true,
+    data: { ...parsed.data, idempotency_key: idem.data },
   };
 }
 

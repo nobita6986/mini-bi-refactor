@@ -46,7 +46,6 @@ export function CrmNewLeadDrawer({
   const [provinceId, setProvinceId] = useState("");
   const [industrialParkId, setIndustrialParkId] = useState("");
   const [projectId, setProjectId] = useState("");
-  const [campaignId, setCampaignId] = useState("");
   const [areaText, setAreaText] = useState("");
   const [demandNote, setDemandNote] = useState("");
 
@@ -66,7 +65,6 @@ export function CrmNewLeadDrawer({
     setProvinceId("");
     setIndustrialParkId("");
     setProjectId("");
-    setCampaignId("");
     setAreaText("");
     setDemandNote("");
     setPhoneCheck(null);
@@ -137,7 +135,7 @@ export function CrmNewLeadDrawer({
         full_name: trimmedName,
         phone: normalizedPhone,
         source_channel: sourceChannel,
-        campaign_id: campaignId || null,
+        campaign_id: null,
         desired_project_id: projectId || null,
         desired_industrial_park_id: industrialParkId || null,
         desired_province_id: provinceId || null,
@@ -252,7 +250,7 @@ export function CrmNewLeadDrawer({
                 </div>
                 <p>
                   {phoneCheck.existing_crm.assigned_display_name
-                    ? `Đang phụ trách: ${phoneCheck.existing_crm.assigned_display_name}`
+                    ? `Nhân viên phụ trách: ${phoneCheck.existing_crm.assigned_display_name}`
                     : `Trạng thái hàng chờ: ${phoneCheck.existing_crm.open_queue_state ?? "Chưa giao"}`}
                   {phoneCheck.existing_crm.protection_expires_at
                     ? ` · Bảo hộ tới ${formatHcmDateTime(phoneCheck.existing_crm.protection_expires_at)}`
@@ -352,7 +350,7 @@ export function CrmNewLeadDrawer({
               <span>
                 {showMore
                   ? "Thu gọn thông tin bổ sung"
-                  : "Thêm năm sinh, giới tính, tỉnh/KCN, chiến dịch & ghi chú"}
+                  : "Thêm năm sinh, giới tính, tỉnh/KCN & ghi chú"}
               </span>
             </button>
 
@@ -411,22 +409,6 @@ export function CrmNewLeadDrawer({
                     {(catalogs?.industrial_parks ?? []).map((ip) => (
                       <option key={ip.industrial_park_id} value={ip.industrial_park_id}>
                         {ip.display_name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-
-                <label className="space-y-1 sm:col-span-2">
-                  <span className="font-medium text-muted">Chiến dịch</span>
-                  <select
-                    value={campaignId}
-                    onChange={(e) => setCampaignId(e.target.value)}
-                    className="w-full border px-3 py-2 text-xs"
-                  >
-                    <option value="">— Không gắn chiến dịch —</option>
-                    {(catalogs?.active_campaigns ?? []).map((cm) => (
-                      <option key={cm.campaign_id} value={cm.campaign_id}>
-                        {cm.name} ({cm.code})
                       </option>
                     ))}
                   </select>

@@ -54,7 +54,6 @@ import {
   Store,
   UserCheck,
   UserPlus,
-  UserSearch,
   Users,
 } from "lucide-react";
 
@@ -91,7 +90,6 @@ const NAV_ICONS: Record<string, typeof LayoutDashboard> = {
   "crm-today": CalendarClock,
   "crm-leads": PhoneCall,
   "crm-inbox": MessagesSquare,
-  "crm-re-engagement": UserSearch,
   "crm-management": SlidersHorizontal,
   leave: CalendarDays,
   "leave-approvals": CheckCircle2,

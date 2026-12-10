@@ -146,6 +146,7 @@ export function CrmQuickLogPopover({
   careCycleId,
   version,
   currentStage,
+  canManageCrm = false,
   availableTags,
   selectedTagIds,
   disabled,
@@ -155,6 +156,7 @@ export function CrmQuickLogPopover({
   careCycleId: string;
   version: number;
   currentStage: CrmStage;
+  canManageCrm?: boolean;
   availableTags: readonly CrmTagRef[];
   selectedTagIds: readonly string[];
   disabled?: boolean;
@@ -169,6 +171,14 @@ export function CrmQuickLogPopover({
   const [note, setNote] = useState<string>("");
   const [draftTagIds, setDraftTagIds] = useState<string[]>(() => [...selectedTagIds]);
   const [submitting, setSubmitting] = useState(false);
+
+  const visibleOutcomes = useMemo(
+    () =>
+      canManageCrm
+        ? QUICK_OUTCOMES
+        : QUICK_OUTCOMES.filter((item) => item.code !== "CONNECTED_DO_NOT_CONTACT"),
+    [canManageCrm],
+  );
 
   const sortedTags = useMemo(() => {
     const suggested = availableTags.filter((t) => t.stage_hint === currentStage);
@@ -200,14 +210,18 @@ export function CrmQuickLogPopover({
   const handleSubmit = async () => {
     setSubmitting(true);
     const nextActionDueAt = nextDueInput ? vnLocalDatetimeToIso(nextDueInput) : null;
-    const isDnc = outcome === "CONNECTED_DO_NOT_CONTACT";
+    const isDnc = Boolean(canManageCrm) && outcome === "CONNECTED_DO_NOT_CONTACT";
+    const safeOutcome: CrmAttemptOutcome =
+      !canManageCrm && outcome === "CONNECTED_DO_NOT_CONTACT"
+        ? "CONNECTED_NOT_INTERESTED"
+        : outcome;
     const idemKey = newIdempotencyKey("qlog");
     const attemptBody = {
       expected_version: version,
       channel,
       direction: "OUTBOUND" as const,
-      outcome_code: outcome,
-      is_meaningful_two_way: CRM_MEANINGFUL_OUTCOMES.has(outcome),
+      outcome_code: safeOutcome,
+      is_meaningful_two_way: CRM_MEANINGFUL_OUTCOMES.has(safeOutcome),
       summary_note: note.trim() ? note.trim() : null,
       next_action_due_at: nextActionDueAt,
       mark_do_not_contact: isDnc,
@@ -321,7 +335,7 @@ export function CrmQuickLogPopover({
             <div>
               <p className="mb-1 text-[11px] font-medium text-muted">Kết quả</p>
               <div className="grid grid-cols-2 gap-1.5">
-                {QUICK_OUTCOMES.map((item) => (
+                {visibleOutcomes.map((item) => (
                   <button
                     key={item.code}
                     type="button"

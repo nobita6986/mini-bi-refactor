@@ -23,15 +23,17 @@ import { Dialog } from "radix-ui";
 
 import {
   canActorMutateCycleTags,
+  CRM_AGENT_STOP_CARE_REASON_CODES,
   CRM_ATTEMPT_CHANNELS,
   CRM_ATTEMPT_OUTCOMES,
   CRM_MUTABLE_STAGES,
+  CRM_STOP_CARE_REASON_LABELS,
   formatCrmAttemptOutcomeLabel,
   type CrmAccess,
+  type CrmAgentStopCareReasonCode,
   type CrmAppointment,
   type CrmAppointmentKind,
   type CrmAppointmentStatus,
-  type CrmAssignPoolBucket,
   type CrmAttemptChannel,
   type CrmAttemptDirection,
   type CrmAttemptOutcome,
@@ -40,6 +42,7 @@ import {
   type CrmMutableStage,
   type CrmQueueState,
   type CrmTier1CccdConvertResult,
+  type ManageStopCareResult,
 } from "@/lib/crm/crm-contract";
 import { StatusBadge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -415,6 +418,7 @@ export function CrmLeadDrawer({
   initialFocusSection,
   initialDetail,
   initialReleaseOpen = false,
+  initialStopCareOpen = false,
   onClose,
   onSelectCycleId,
   onMutated,
@@ -426,6 +430,7 @@ export function CrmLeadDrawer({
   initialFocusSection?: "convert" | null;
   initialDetail?: CrmCareCycleDetail | null;
   initialReleaseOpen?: boolean;
+  initialStopCareOpen?: boolean;
   onClose: () => void;
   onSelectCycleId?: (nextId: string) => void;
   onMutated: () => void;
@@ -478,6 +483,14 @@ export function CrmLeadDrawer({
   const [claiming, setClaiming] = useState(false);
   const [tagging, setTagging] = useState(false);
 
+  // Stop-Care Proposal state
+  const [stopCareOpen, setStopCareOpen] = useState(initialStopCareOpen);
+  const [stopCareReason, setStopCareReason] = useState<CrmAgentStopCareReasonCode>(
+    CRM_AGENT_STOP_CARE_REASON_CODES[0],
+  );
+  const [stopCareNote, setStopCareNote] = useState("");
+  const [stopCareBusy, setStopCareBusy] = useState(false);
+
   const loadDetail = useCallback(async (id: string) => {
     setLoading(true);
     setLoadError(null);
@@ -510,6 +523,9 @@ export function CrmLeadDrawer({
     setCccd("");
     setTier1Note("");
     setApptNote("");
+    setStopCareOpen(false);
+    setStopCareReason(CRM_AGENT_STOP_CARE_REASON_CODES[0]);
+    setStopCareNote("");
   }, []);
 
   useEffect(() => {
@@ -590,7 +606,7 @@ export function CrmLeadDrawer({
         atIso: src.captured_at,
         kind: "SOURCE",
         title: `Nguồn: ${CRM_SOURCE_LABELS[src.source_channel] ?? src.source_channel}`,
-        subtitle: src.campaign_name ? `Chiến dịch: ${src.campaign_name}` : null,
+        subtitle: null,
         tone: "primary",
       });
     }
@@ -660,21 +676,34 @@ export function CrmLeadDrawer({
     }
   };
 
+  const canManageCrm = Boolean(access?.can_manage_crm);
+
+  const selectableStages = useMemo(
+    () =>
+      canManageCrm
+        ? CRM_MUTABLE_STAGES
+        : CRM_MUTABLE_STAGES.filter((st) => st !== "CLOSED_NO_CONVERT"),
+    [canManageCrm],
+  );
+
+  const selectableOutcomes = useMemo(
+    () =>
+      canManageCrm
+        ? CRM_ATTEMPT_OUTCOMES
+        : CRM_ATTEMPT_OUTCOMES.filter((code) => code !== "CONNECTED_DO_NOT_CONTACT"),
+    [canManageCrm],
+  );
+
   const handleClaim = async () => {
-    if (!detail) return;
+    if (!detail || !canManageCrm) return;
     setClaiming(true);
     const key = newIdempotencyKey("claim");
-    const poolBucket: CrmAssignPoolBucket =
-      Boolean(access?.can_manage_crm) &&
-      detail.cycle.offboarding_origin_kind === "VENDOR"
-        ? "VENDOR_OFFBOARDING"
-        : "GENERAL";
     const res = await crmJsonRequest<{ affected_count: number }>("/api/crm/leads/assign", {
       method: "POST",
       body: {
         action: "CLAIM",
         care_cycle_ids: [detail.cycle.care_cycle_id],
-        pool_bucket: poolBucket,
+        pool_bucket: "ALL",
         idempotency_key: key,
       },
       idempotencyKey: key,
@@ -685,10 +714,70 @@ export function CrmLeadDrawer({
       return;
     }
     if (res.data.affected_count === 0) {
-      notify.warning({ title: "Lead này vừa được nhân sự khác nhận" });
+      notify.warning({ title: "Lead này vừa được nhân viên khác nhận" });
     } else {
       notify.success({ title: "Đã nhận chăm sóc lead" });
     }
+    await loadDetail(detail.cycle.care_cycle_id);
+    onMutated();
+  };
+
+  const handleProposeStopCare = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!detail) return;
+    setStopCareBusy(true);
+    const key = newIdempotencyKey("propose_stop");
+    const res = await crmJsonRequest<ManageStopCareResult>("/api/crm/leads/stop-care", {
+      method: "POST",
+      idempotencyKey: key,
+      body: {
+        action: "PROPOSE_STOP_CARE",
+        care_cycle_ids: [detail.cycle.care_cycle_id],
+        reason_code: stopCareReason,
+        note: stopCareNote.trim() || null,
+        idempotency_key: key,
+      },
+    });
+    setStopCareBusy(false);
+    if (!res.ok) {
+      notify.error({
+        title: "Chưa gửi được đề xuất ngừng chăm sóc",
+        description: res.message,
+      });
+      return;
+    }
+    notify.success({
+      title: "Đã gửi đề xuất ngừng chăm sóc",
+      description: "Quản lý sẽ xem xét và duyệt tại mục Quản lý CRM.",
+    });
+    setStopCareOpen(false);
+    setStopCareNote("");
+    await loadDetail(detail.cycle.care_cycle_id);
+    onMutated();
+  };
+
+  const handleCancelStopCareProposal = async () => {
+    if (!detail) return;
+    setStopCareBusy(true);
+    const key = newIdempotencyKey("cancel_stop");
+    const res = await crmJsonRequest<ManageStopCareResult>("/api/crm/leads/stop-care", {
+      method: "POST",
+      idempotencyKey: key,
+      body: {
+        action: "CANCEL_STOP_CARE_PROPOSAL",
+        care_cycle_ids: [detail.cycle.care_cycle_id],
+        idempotency_key: key,
+      },
+    });
+    setStopCareBusy(false);
+    if (!res.ok) {
+      notify.error({
+        title: "Chưa hủy được đề xuất ngừng chăm sóc",
+        description: res.message,
+      });
+      return;
+    }
+    notify.success({ title: "Đã hủy đề xuất ngừng chăm sóc" });
     await loadDetail(detail.cycle.care_cycle_id);
     onMutated();
   };
@@ -725,17 +814,23 @@ export function CrmLeadDrawer({
     if (!detail) return;
     setSavingAttempt(true);
     const nextActionDueAt = nextDueInput ? vnLocalDatetimeToIso(nextDueInput) : null;
-    const isDnc = markDnc || outcome === "CONNECTED_DO_NOT_CONTACT";
+    const isDnc = canManageCrm && (markDnc || outcome === "CONNECTED_DO_NOT_CONTACT");
+    const safeOutcome: CrmAttemptOutcome =
+      !canManageCrm && outcome === "CONNECTED_DO_NOT_CONTACT"
+        ? "CONNECTED_NOT_INTERESTED"
+        : outcome;
+    const safeNextStage =
+      !canManageCrm && nextStage === "CLOSED_NO_CONVERT" ? "" : nextStage;
     const key = newIdempotencyKey("attempt");
     const body = {
       expected_version: detail.cycle.version,
       channel,
       direction,
-      outcome_code: outcome,
-      is_meaningful_two_way: CRM_MEANINGFUL_OUTCOMES.has(outcome),
+      outcome_code: safeOutcome,
+      is_meaningful_two_way: CRM_MEANINGFUL_OUTCOMES.has(safeOutcome),
       summary_note: summaryNote.trim() ? summaryNote.trim() : null,
       next_action_due_at: nextActionDueAt,
-      new_stage: (nextStage || null) as CrmMutableStage | null,
+      new_stage: (safeNextStage || null) as CrmMutableStage | null,
       mark_do_not_contact: isDnc,
       dnc_reason: isDnc ? dncReason.trim() || summaryNote.trim() || "Ngừng liên hệ" : null,
       idempotency_key: key,
@@ -910,7 +1005,26 @@ export function CrmLeadDrawer({
   const canReleaseToQueue = Boolean(
     detail &&
       detail.cycle.queue_state === "ASSIGNED" &&
-      (access?.can_manage_crm || !detail.cycle.phone_masked),
+      !detail.cycle.archived_to_stop_care &&
+      (canManageCrm || !detail.cycle.phone_masked),
+  );
+  const isArchivedStopCare = Boolean(detail?.cycle.archived_to_stop_care);
+  const hasStopCareProposal = Boolean(
+    detail?.cycle.stop_care_proposed_at && !isArchivedStopCare,
+  );
+  const canProposeStopCare = Boolean(
+    detail &&
+      detail.cycle.queue_state === "ASSIGNED" &&
+      !isArchivedStopCare &&
+      !hasStopCareProposal &&
+      !canManageCrm &&
+      !detail.cycle.phone_masked,
+  );
+  const hasOffboardingInfo = Boolean(
+    detail &&
+      (detail.cycle.offboarding_last_project_name ||
+        detail.cycle.offboarding_last_off_date ||
+        detail.cycle.offboarding_leave_reason),
   );
   const cyclePhase4 = detail?.cycle as
     | (CrmCareCycleDetail["cycle"] & CrmCyclePriorityReclaimFields)
@@ -966,7 +1080,22 @@ export function CrmLeadDrawer({
                       {CRM_STAGE_LABELS[detail.cycle.stage]}
                     </StatusBadge>
                     {detail.cycle.queue_state === "QUEUED" ? (
-                      <StatusBadge tone="warning">Kho chờ</StatusBadge>
+                      <StatusBadge tone="warning">Kho Lead chung</StatusBadge>
+                    ) : null}
+                    {hasStopCareProposal ? (
+                      <StatusBadge
+                        tone="warning"
+                        dot
+                        dataTestId="crm-drawer-stop-care-proposed-badge"
+                        className="border-orange-500/40 bg-orange-500/15 text-orange-800 dark:text-orange-200"
+                      >
+                        Đề xuất ngừng chăm sóc
+                      </StatusBadge>
+                    ) : null}
+                    {isArchivedStopCare ? (
+                      <StatusBadge tone="danger" dot>
+                        Kho Ngừng chăm sóc
+                      </StatusBadge>
                     ) : null}
                     {detail.cycle.latest_source_channel ? (
                       <StatusBadge tone="neutral">
@@ -1096,6 +1225,74 @@ export function CrmLeadDrawer({
                   </div>
                 ) : null}
 
+                {hasStopCareProposal ? (
+                  <div
+                    role="status"
+                    data-testid="crm-drawer-stop-care-banner"
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-orange-500/40 bg-orange-500/12 px-4 py-3 text-xs text-orange-950 dark:text-orange-100"
+                  >
+                    <div className="min-w-0 flex-1 space-y-0.5">
+                      <p className="font-semibold">
+                        Đề xuất ngừng chăm sóc
+                        {detail.cycle.stop_care_proposed_reason_code
+                          ? ` · ${CRM_STOP_CARE_REASON_LABELS[detail.cycle.stop_care_proposed_reason_code]}`
+                          : ""}
+                      </p>
+                      {detail.cycle.stop_care_proposed_note ? (
+                        <p className="whitespace-pre-wrap opacity-95">
+                          Ghi chú: {detail.cycle.stop_care_proposed_note}
+                        </p>
+                      ) : null}
+                      <p className="text-[11px] opacity-85">
+                        Đề xuất lúc {formatHcmDateTime(detail.cycle.stop_care_proposed_at)}
+                        {detail.cycle.stop_care_proposed_by_display_name
+                          ? ` bởi ${detail.cycle.stop_care_proposed_by_display_name}`
+                          : ""}
+                      </p>
+                    </div>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      loading={stopCareBusy}
+                      disabled={stopCareBusy}
+                      data-testid="crm-drawer-cancel-stop-care-btn"
+                      onClick={() => void handleCancelStopCareProposal()}
+                    >
+                      Hủy đề xuất
+                    </Button>
+                  </div>
+                ) : null}
+
+                {isArchivedStopCare ? (
+                  <div
+                    role="status"
+                    data-testid="crm-drawer-stop-care-archived-banner"
+                    className="flex items-start gap-2 rounded-xl border border-rose-500/35 bg-rose-500/10 px-4 py-3 text-xs text-rose-900 dark:text-rose-200"
+                  >
+                    <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                    <div className="min-w-0 flex-1 space-y-0.5">
+                      <p className="font-semibold">
+                        Hồ sơ đang nằm trong Kho Ngừng chăm sóc
+                        {detail.cycle.stop_care_reason_code
+                          ? ` · ${CRM_STOP_CARE_REASON_LABELS[detail.cycle.stop_care_reason_code]}`
+                          : ""}
+                      </p>
+                      {detail.cycle.stop_care_note ? (
+                        <p className="whitespace-pre-wrap">{detail.cycle.stop_care_note}</p>
+                      ) : null}
+                      {detail.cycle.stop_care_at ? (
+                        <p className="text-[11px] opacity-85">
+                          Chuyển kho lúc {formatHcmDateTime(detail.cycle.stop_care_at)}
+                          {detail.cycle.stop_care_by_display_name
+                            ? ` bởi ${detail.cycle.stop_care_by_display_name}`
+                            : ""}
+                        </p>
+                      ) : null}
+                    </div>
+                  </div>
+                ) : null}
+
                 {detail.contact.do_not_contact ? (
                   <div className="flex items-center gap-2 rounded-xl border border-rose-500/35 bg-rose-500/10 px-4 py-2.5 text-xs text-rose-800 dark:text-rose-200">
                     <ShieldAlert className="h-4 w-4 shrink-0" />
@@ -1119,7 +1316,7 @@ export function CrmLeadDrawer({
                             {maskedPhoneDisplay}
                           </p>
                         </div>
-                        {detail.cycle.phone_masked ? (
+                        {detail.cycle.phone_masked && canManageCrm ? (
                           <Button
                             type="button"
                             variant="primary"
@@ -1200,6 +1397,42 @@ export function CrmLeadDrawer({
                         ) : null}
                       </dl>
 
+                      {hasOffboardingInfo ? (
+                        <dl
+                          data-testid="crm-drawer-offboarding-info"
+                          className="grid grid-cols-2 gap-x-3 gap-y-2 border-t border-border pt-3 text-xs"
+                        >
+                          {detail.cycle.offboarding_last_project_name ? (
+                            <div>
+                              <dt className="text-muted">Dự án cũ gần nhất</dt>
+                              <dd className="font-medium text-foreground">
+                                {detail.cycle.offboarding_last_project_name}
+                              </dd>
+                            </div>
+                          ) : null}
+                          {detail.cycle.offboarding_last_off_date ? (
+                            <div>
+                              <dt className="text-muted">Ngày nghỉ việc</dt>
+                              <dd className={cn("font-medium text-foreground", styles.tabular)}>
+                                {formatHcmDateOnly(detail.cycle.offboarding_last_off_date)}
+                                {detail.cycle.days_since_off !== null &&
+                                detail.cycle.days_since_off !== undefined
+                                  ? ` (${detail.cycle.days_since_off} ngày)`
+                                  : ""}
+                              </dd>
+                            </div>
+                          ) : null}
+                          {detail.cycle.offboarding_leave_reason ? (
+                            <div className="col-span-2">
+                              <dt className="text-muted">Lý do nghỉ việc</dt>
+                              <dd className="mt-0.5 text-foreground whitespace-pre-wrap">
+                                {detail.cycle.offboarding_leave_reason}
+                              </dd>
+                            </div>
+                          ) : null}
+                        </dl>
+                      ) : null}
+
                       <div className="border-t border-border pt-3">
                         <p className="mb-1.5 text-xs font-medium text-muted">Tag chăm sóc</p>
                         <div className="flex flex-wrap items-center gap-1.5">
@@ -1227,6 +1460,88 @@ export function CrmLeadDrawer({
                           ) : null}
                         </div>
                       </div>
+
+                      {canProposeStopCare ? (
+                        <div className="border-t border-border pt-3 space-y-2">
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            disabled={stopCareBusy}
+                            data-testid="crm-drawer-propose-stop-care-toggle"
+                            onClick={() => setStopCareOpen((v) => !v)}
+                            className="w-full border-orange-500/40 text-orange-800 hover:bg-orange-500/10 dark:text-orange-200"
+                          >
+                            <ShieldAlert className="h-3.5 w-3.5" aria-hidden="true" />
+                            <span>Đề xuất ngừng chăm sóc</span>
+                          </Button>
+                          {stopCareOpen ? (
+                            <form
+                              data-testid="crm-drawer-propose-stop-care-form"
+                              onSubmit={(e) => void handleProposeStopCare(e)}
+                              className="space-y-2 rounded-xl border border-orange-500/35 bg-surface p-3 text-xs"
+                            >
+                              <label className="block space-y-1">
+                                <span className="font-semibold text-[var(--navy)]">
+                                  Lý do đề xuất ngừng chăm sóc *
+                                </span>
+                                <select
+                                  value={stopCareReason}
+                                  disabled={stopCareBusy}
+                                  data-testid="crm-drawer-stop-care-reason"
+                                  onChange={(e) =>
+                                    setStopCareReason(
+                                      e.target.value as CrmAgentStopCareReasonCode,
+                                    )
+                                  }
+                                  className="w-full border px-2.5 py-2 text-xs"
+                                >
+                                  {CRM_AGENT_STOP_CARE_REASON_CODES.map((code) => (
+                                    <option key={code} value={code}>
+                                      {CRM_STOP_CARE_REASON_LABELS[code]}
+                                    </option>
+                                  ))}
+                                </select>
+                              </label>
+                              <label className="block space-y-1">
+                                <span className="font-medium text-muted">
+                                  Ghi chú ngắn (tối đa 500 ký tự)
+                                </span>
+                                <textarea
+                                  rows={2}
+                                  maxLength={500}
+                                  disabled={stopCareBusy}
+                                  data-testid="crm-drawer-stop-care-note"
+                                  value={stopCareNote}
+                                  onChange={(e) => setStopCareNote(e.target.value)}
+                                  placeholder="Mô tả ngắn lý do đề xuất ngừng chăm sóc..."
+                                  className="w-full border px-2.5 py-1.5 text-xs"
+                                />
+                              </label>
+                              <div className="flex flex-wrap items-center justify-end gap-1.5">
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="sm"
+                                  disabled={stopCareBusy}
+                                  onClick={() => setStopCareOpen(false)}
+                                >
+                                  Hủy
+                                </Button>
+                                <Button
+                                  type="submit"
+                                  variant="primary"
+                                  size="sm"
+                                  loading={stopCareBusy}
+                                  data-testid="crm-drawer-propose-stop-care-submit"
+                                >
+                                  Gửi đề xuất ngừng chăm sóc
+                                </Button>
+                              </div>
+                            </form>
+                          ) : null}
+                        </div>
+                      ) : null}
 
                       {canReleaseToQueue ? (
                         <div className="border-t border-border pt-3">
@@ -1276,7 +1591,7 @@ export function CrmLeadDrawer({
                       {!canEditCycle ? (
                         <p className="rounded-xl border border-border bg-surface-muted px-3 py-2.5 text-xs text-muted">
                           {detail.cycle.queue_state === "QUEUED"
-                            ? "Hồ sơ đang ở Kho chờ. Hãy bấm Nhận chăm sóc trước khi chốt chuyển đổi."
+                            ? "Hồ sơ đang ở Kho Lead chung."
                             : "Chu kỳ chăm sóc này đã đóng."}
                         </p>
                       ) : (
@@ -1447,12 +1762,13 @@ export function CrmLeadDrawer({
                         <label className="space-y-1">
                           <span className="font-medium text-muted">Giai đoạn mới</span>
                           <select
+                            data-testid="crm-drawer-next-stage-select"
                             value={nextStage}
                             onChange={(e) => setNextStage(e.target.value)}
                             className="w-full border px-2.5 py-2 text-xs"
                           >
                             <option value="">Giữ / Tự động</option>
-                            {CRM_MUTABLE_STAGES.map((st) => (
+                            {selectableStages.map((st) => (
                               <option key={st} value={st}>
                                 {CRM_STAGE_LABELS[st]}
                               </option>
@@ -1464,11 +1780,12 @@ export function CrmLeadDrawer({
                       <label className="block space-y-1 text-xs">
                         <span className="font-medium text-muted">Kết quả liên hệ</span>
                         <select
+                          data-testid="crm-drawer-outcome-select"
                           value={outcome}
                           onChange={(e) => setOutcome(e.target.value as CrmAttemptOutcome)}
                           className="w-full border px-2.5 py-2 text-xs"
                         >
-                          {CRM_ATTEMPT_OUTCOMES.map((code) => (
+                          {selectableOutcomes.map((code) => (
                             <option key={code} value={code}>
                               {CRM_OUTCOME_LABELS[code]}
                             </option>
@@ -1533,15 +1850,22 @@ export function CrmLeadDrawer({
                       />
 
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <label className="inline-flex items-center gap-2 text-xs text-rose-700 dark:text-rose-300">
-                          <input
-                            type="checkbox"
-                            checked={markDnc}
-                            onChange={(e) => setMarkDnc(e.target.checked)}
-                            className="h-4 w-4 rounded border-border accent-rose-600"
-                          />
-                          <span>Đánh dấu Ngừng liên hệ (khách yêu cầu không gọi lại)</span>
-                        </label>
+                        {canManageCrm ? (
+                          <label className="inline-flex items-center gap-2 text-xs text-rose-700 dark:text-rose-300">
+                            <input
+                              type="checkbox"
+                              data-testid="crm-drawer-mark-dnc-checkbox"
+                              checked={markDnc}
+                              onChange={(e) => setMarkDnc(e.target.checked)}
+                              className="h-4 w-4 rounded border-border accent-rose-600"
+                            />
+                            <span>Đánh dấu Ngừng liên hệ (khách yêu cầu không gọi lại)</span>
+                          </label>
+                        ) : (
+                          <span className="text-[11px] text-muted">
+                            Cần dừng chăm sóc? Dùng nút Đề xuất ngừng chăm sóc ở cột trái.
+                          </span>
+                        )}
                         <Button
                           type="button"
                           variant="secondary"
@@ -1554,7 +1878,7 @@ export function CrmLeadDrawer({
                         </Button>
                       </div>
 
-                      {markDnc ? (
+                      {canManageCrm && markDnc ? (
                         <input
                           type="text"
                           value={dncReason}

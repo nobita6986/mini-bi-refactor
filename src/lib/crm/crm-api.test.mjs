@@ -18,6 +18,7 @@ import {
   handleGetCrmReconcile,
   handleGetCrmTags,
   handleGetCrmToday,
+  handleManageStopCare,
   handlePatchCrmPolicy,
   handlePostCrmAppointment,
   handlePostCrmAssign,
@@ -427,10 +428,10 @@ test("all 25 CRM handlers invoke the exact expected Gói 1 & Gói 2 RPCs with se
       "crm_resolve_actor_access",
       "crm_get_reference_catalogs_v1",
       "crm_get_today_workspace_v1",
-      "crm_list_care_cycles_v3",
+      "crm_list_care_cycles_v4",
       "crm_create_manual_lead_v1",
       "crm_check_phone_live_v1",
-      "crm_assign_or_claim_cycles_v2",
+      "crm_assign_or_claim_cycles_v3",
       "crm_set_care_cycle_tags_v1",
       "crm_get_care_cycle_detail_v1",
       "crm_record_contact_attempt_v1",
@@ -666,7 +667,7 @@ test("Phase 4 dispatch-weights API enforces BoD 0-PII GET/POST, Manager GET-only
 
 test("Phase 4 assign actions (RELEASE_TO_QUEUE, AUTO_DISPATCH_WEIGHTED, CRM_SELF_RECLAIM_FORBIDDEN) and 18-param policy PATCH work", async () => {
   const { calls, dependencies } = makeDeps(async (fn) => {
-    if (fn === "crm_assign_or_claim_cycles_v2") {
+    if (fn === "crm_assign_or_claim_cycles_v3") {
       return {
         data: { action: "AUTO_DISPATCH_WEIGHTED", affected_count: 2, dispatched_count: 2, skipped_count: 0, assignments: [] },
         error: null,
@@ -726,7 +727,9 @@ test("Phase 4 assign actions (RELEASE_TO_QUEUE, AUTO_DISPATCH_WEIGHTED, CRM_SELF
     dependencies,
   );
   assert.equal(autoDefault.status, 200);
-  assert.equal(calls[2].args.p_claim_count, null);
+  assert.equal(calls[2].args.p_claim_count, 20);
+  assert.equal(calls[2].args.p_only_with_phone, true);
+  assert.equal(calls[2].args.p_pool_bucket, "ALL");
 
   // CRM_SELF_RECLAIM_FORBIDDEN -> HTTP 403
   const selfReclaimDeps = makeDeps(async () => ({
@@ -782,7 +785,7 @@ test("Phase 4 assign actions (RELEASE_TO_QUEUE, AUTO_DISPATCH_WEIGHTED, CRM_SELF
 
 test("Vendor/CTV offboarding origin_kind and pool_bucket pass through API & repository intact", async () => {
   const { calls, dependencies } = makeDeps(async (fn) => {
-    if (fn === "crm_list_care_cycles_v3") {
+    if (fn === "crm_list_care_cycles_v4") {
       return {
         data: {
           items: [
@@ -793,7 +796,14 @@ test("Vendor/CTV offboarding origin_kind and pool_bucket pass through API & repo
             },
           ],
           pagination: { page: 1, page_size: 20, total_count: 1, total_pages: 1 },
-          pool_counts: { general_queued: 5, vendor_offboarding_queued: 2 },
+          pool_counts: {
+            common_pool_queued: 7,
+            general_queued: 5,
+            vendor_offboarding_queued: 2,
+            assigned_active: 10,
+            stop_care_proposed_count: 1,
+            stop_care_archived: 3,
+          },
         },
         error: null,
       };
@@ -809,12 +819,16 @@ test("Vendor/CTV offboarding origin_kind and pool_bucket pass through API & repo
   assert.equal(leadsRes.status, 200);
   const leadsJson = await leadsRes.json();
   assert.deepEqual(leadsJson.data.pool_counts, {
+    common_pool_queued: 7,
     general_queued: 5,
     vendor_offboarding_queued: 2,
+    assigned_active: 10,
+    stop_care_proposed_count: 1,
+    stop_care_archived: 3,
   });
   assert.equal(leadsJson.data.items[0].offboarding_origin_kind, "VENDOR");
   assert.equal(leadsJson.data.items[0].offboarding_partner_name, "Công ty Vendor A");
-  assert.equal(calls[0].fn, "crm_list_care_cycles_v3");
+  assert.equal(calls[0].fn, "crm_list_care_cycles_v4");
   assert.equal(calls[0].args.p_pool_bucket, "VENDOR_OFFBOARDING");
 
   const leadsBadPool = await handleGetCrmLeads(
@@ -833,13 +847,13 @@ test("Vendor/CTV offboarding origin_kind and pool_bucket pass through API & repo
     dependencies,
   );
   assert.equal(assignRes.status, 200);
-  assert.equal(calls[1].fn, "crm_assign_or_claim_cycles_v2");
+  assert.equal(calls[1].fn, "crm_assign_or_claim_cycles_v3");
   assert.equal(calls[1].args.p_pool_bucket, "VENDOR_OFFBOARDING");
 
   const assignBadPool = await handlePostCrmAssign(
     makeRequest("/api/crm/leads/assign", {
       method: "POST",
-      body: { action: "CLAIM", pool_bucket: "ALL" },
+      body: { action: "CLAIM", pool_bucket: "INVALID" },
     }),
     "true",
     dependencies,
@@ -958,4 +972,289 @@ test("Hotfix #3: Offboarding API rejects CRM_AGENT and CRM_BOD_VIEWER with 403 C
   );
   assert.equal(mgrEnqueueRes.status, 200);
   assert.equal(mgrSetup.calls[1].fn, "crm_enqueue_offboarding_candidates_v1");
+});
+
+test("Unified Pool v4 list, filter-aware v3 dispatch, and POST /api/crm/leads/stop-care pass exact RPC args and enforce security", async () => {
+  const PARK_ID = "77777777-7777-4777-8777-777777777777";
+  const { calls, dependencies } = makeDeps(async (fn, args) => {
+    if (fn === "crm_list_care_cycles_v4") {
+      return {
+        data: {
+          items: [],
+          pagination: { page: 1, page_size: 20, total_count: 0, total_pages: 0 },
+          pool_counts: {
+            common_pool_queued: 12,
+            general_queued: 8,
+            vendor_offboarding_queued: 4,
+            assigned_active: 15,
+            stop_care_proposed_count: 2,
+            stop_care_archived: 6,
+          },
+        },
+        error: null,
+      };
+    }
+    if (fn === "crm_assign_or_claim_cycles_v3") {
+      return {
+        data: {
+          action: args.p_action,
+          affected_count: 3,
+          affected_cycle_ids: [CYCLE_ID],
+          skipped_cycle_ids: [],
+          dispatched_count: 3,
+          skipped_count: 0,
+          assignments: [],
+        },
+        error: null,
+      };
+    }
+    if (fn === "crm_manage_stop_care_v1") {
+      return {
+        data: {
+          action: args.p_action,
+          processed_count: 1,
+          processed_cycle_ids: args.p_care_cycle_ids,
+          skipped_count: 0,
+          skipped_cycle_ids: [],
+        },
+        error: null,
+      };
+    }
+    throw new Error(`unexpected rpc ${fn}`);
+  });
+
+  // 1. GET /api/crm/leads forwards all 24 args cleanly to crm_list_care_cycles_v4
+  const v4Res = await handleGetCrmLeads(
+    makeRequest(
+      `/api/crm/leads?pool_view=COMMON_POOL&offboarding_origin_kind=VENDOR&min_off_days=14&only_with_phone=true&only_stop_care_proposed=true&stop_care_reason_code=HAS_STABLE_JOB&target_project_id=PRJ_01&target_industrial_park_id=${PARK_ID}&search=An`,
+    ),
+    "true",
+    dependencies,
+  );
+  assert.equal(v4Res.status, 200);
+  assert.equal(v4Res.headers.get("cache-control"), "private, no-store");
+  assert.equal(calls[0].fn, "crm_list_care_cycles_v4");
+  assert.equal(Object.keys(calls[0].args).length, 24);
+  assert.deepEqual(calls[0].args, {
+    p_auth_subject: AUTH_SUBJECT,
+    p_app_user_id: APP_USER_ID,
+    p_queue_state: null,
+    p_stage: null,
+    p_source_channel: null,
+    p_assigned_app_user_id: null,
+    p_target_project_id: "PRJ_01",
+    p_target_industrial_park_id: PARK_ID,
+    p_campaign_id: null,
+    p_search: "An",
+    p_only_overdue: false,
+    p_only_new_inbound: false,
+    p_only_reapplied_dnc: false,
+    p_page: 1,
+    p_page_size: 20,
+    p_tag_ids: null,
+    p_schedule_filter: null,
+    p_pool_bucket: "ALL",
+    p_pool_view: "COMMON_POOL",
+    p_offboarding_origin_kind: "VENDOR",
+    p_min_off_days: 14,
+    p_only_with_phone: true,
+    p_only_stop_care_proposed: true,
+    p_stop_care_reason_code: "HAS_STABLE_JOB",
+  });
+
+  // 2. POST /api/crm/leads/assign forwards all 16 args cleanly to crm_assign_or_claim_cycles_v3
+  const v3Res = await handlePostCrmAssign(
+    makeRequest("/api/crm/leads/assign", {
+      method: "POST",
+      headers: { "idempotency-key": "idem-v3-dispatch-1" },
+      body: {
+        action: "AUTO_DISPATCH_WEIGHTED",
+        source_channel: "OFFBOARDING",
+        offboarding_origin_kind: "VENDOR",
+        project_id: "PRJ_01",
+        industrial_park_id: PARK_ID,
+        min_off_days: 30,
+        only_with_phone: false,
+        search: "Vendor A",
+        claim_count: 40,
+      },
+    }),
+    "true",
+    dependencies,
+  );
+  assert.equal(v3Res.status, 200);
+  assert.equal(calls[1].fn, "crm_assign_or_claim_cycles_v3");
+  assert.equal(Object.keys(calls[1].args).length, 16);
+  assert.deepEqual(calls[1].args, {
+    p_auth_subject: AUTH_SUBJECT,
+    p_app_user_id: APP_USER_ID,
+    p_action: "AUTO_DISPATCH_WEIGHTED",
+    p_care_cycle_ids: null,
+    p_target_app_user_id: null,
+    p_claim_count: 40,
+    p_reason: null,
+    p_idempotency_key: "idem-v3-dispatch-1",
+    p_pool_bucket: "ALL",
+    p_source_channel: "OFFBOARDING",
+    p_offboarding_origin_kind: "VENDOR",
+    p_project_id: "PRJ_01",
+    p_industrial_park_id: PARK_ID,
+    p_min_off_days: 30,
+    p_only_with_phone: false,
+    p_search: "Vendor A",
+  });
+
+  // 3. POST /api/crm/leads/stop-care: all 5 actions + header/body idempotency key
+  const stopCareActions = [
+    {
+      body: {
+        action: "PROPOSE_STOP_CARE",
+        care_cycle_ids: [CYCLE_ID],
+        reason_code: "NO_LONGER_INTERESTED",
+        note: "Khách từ chối tuyển dụng",
+      },
+      headers: { "idempotency-key": "idem-sc-1" },
+      expectedKey: "idem-sc-1",
+    },
+    {
+      body: {
+        action: "CANCEL_STOP_CARE_PROPOSAL",
+        care_cycle_ids: [CYCLE_ID],
+        idempotency_key: "idem-sc-2",
+      },
+      headers: { "idempotency-key": undefined },
+      expectedKey: "idem-sc-2",
+    },
+    {
+      body: {
+        action: "MOVE_TO_STOP_CARE",
+        care_cycle_ids: [CYCLE_ID],
+        reason_code: "DISCIPLINARY_OR_INELIGIBLE",
+        note: "Vi phạm kỷ luật",
+      },
+      headers: { "idempotency-key": "idem-sc-3" },
+      expectedKey: "idem-sc-3",
+    },
+    {
+      body: {
+        action: "REJECT_STOP_CARE_PROPOSAL",
+        care_cycle_ids: [CYCLE_ID],
+        note: "Thử gọi lại thêm 1 lần",
+      },
+      headers: { "idempotency-key": "idem-sc-4" },
+      expectedKey: "idem-sc-4",
+    },
+    {
+      body: {
+        action: "RESTORE_TO_POOL",
+        care_cycle_ids: [CYCLE_ID],
+      },
+      headers: { "idempotency-key": "idem-sc-5" },
+      expectedKey: "idem-sc-5",
+    },
+  ];
+
+  for (const tc of stopCareActions) {
+    const res = await handleManageStopCare(
+      makeRequest("/api/crm/leads/stop-care", {
+        method: "POST",
+        headers: tc.headers,
+        body: tc.body,
+      }),
+      "true",
+      dependencies,
+    );
+    assert.equal(res.status, 200, `expected 200 for ${tc.body.action}`);
+    assert.equal(res.headers.get("cache-control"), "private, no-store");
+    const json = await res.json();
+    assert.equal(json.ok, true);
+    assert.equal(json.data.action, tc.body.action);
+    assert.equal(json.data.processed_count, 1);
+
+    const lastCall = calls[calls.length - 1];
+    assert.equal(lastCall.fn, "crm_manage_stop_care_v1");
+    assert.equal(Object.keys(lastCall.args).length, 7);
+    assert.deepEqual(lastCall.args, {
+      p_auth_subject: AUTH_SUBJECT,
+      p_app_user_id: APP_USER_ID,
+      p_action: tc.body.action,
+      p_care_cycle_ids: [CYCLE_ID],
+      p_reason_code: tc.body.reason_code ?? null,
+      p_note: tc.body.note ?? null,
+      p_idempotency_key: tc.expectedKey,
+    });
+  }
+
+  // 4. CSRF, validation, missing idempotency key, unexpected query -> 0 extra RPC calls
+  const countBeforeErrors = calls.length;
+
+  const csrfRes = await handleManageStopCare(
+    makeRequest("/api/crm/leads/stop-care", {
+      method: "POST",
+      headers: { origin: "https://evil.example", host: "bi.local" },
+      body: { action: "RESTORE_TO_POOL", care_cycle_ids: [CYCLE_ID] },
+    }),
+    "true",
+    dependencies,
+  );
+  assert.equal(csrfRes.status, 403);
+  assert.equal(csrfRes.headers.get("cache-control"), "private, no-store");
+  assert.deepEqual(await csrfRes.json(), { ok: false, code: "CSRF_ORIGIN_MISMATCH" });
+
+  const missingReasonRes = await handleManageStopCare(
+    makeRequest("/api/crm/leads/stop-care", {
+      method: "POST",
+      body: { action: "PROPOSE_STOP_CARE", care_cycle_ids: [CYCLE_ID] },
+    }),
+    "true",
+    dependencies,
+  );
+  assert.equal(missingReasonRes.status, 400);
+  assert.deepEqual(await missingReasonRes.json(), { ok: false, code: "CRM_VALIDATION_ERROR" });
+
+  const missingIdemRes = await handleManageStopCare(
+    makeRequest("/api/crm/leads/stop-care", {
+      method: "POST",
+      headers: { "idempotency-key": undefined },
+      body: { action: "RESTORE_TO_POOL", care_cycle_ids: [CYCLE_ID] },
+    }),
+    "true",
+    dependencies,
+  );
+  assert.equal(missingIdemRes.status, 400);
+  assert.deepEqual(await missingIdemRes.json(), { ok: false, code: "IDEMPOTENCY_KEY_INVALID" });
+
+  const queryRes = await handleManageStopCare(
+    makeRequest("/api/crm/leads/stop-care?extra=1", {
+      method: "POST",
+      body: { action: "RESTORE_TO_POOL", care_cycle_ids: [CYCLE_ID] },
+    }),
+    "true",
+    dependencies,
+  );
+  assert.equal(queryRes.status, 400);
+  assert.deepEqual(await queryRes.json(), { ok: false, code: "INVALID_QUERY" });
+
+  assert.equal(calls.length, countBeforeErrors);
+
+  // 5. RPC error mappings: 403 CRM_FORBIDDEN (non-manager MOVE/RESTORE & BOD), 404 CARE_CYCLE_NOT_FOUND, 409 IDEMPOTENCY_CONFLICT, 400 CRM_VALIDATION_ERROR
+  for (const [rpcErr, expectedStatus, expectedCode] of [
+    [{ code: "PT403", message: "CRM_FORBIDDEN" }, 403, "CRM_FORBIDDEN"],
+    [{ code: "P0002", message: "CARE_CYCLE_NOT_FOUND" }, 404, "CARE_CYCLE_NOT_FOUND"],
+    [{ code: "PT409", message: "IDEMPOTENCY_CONFLICT" }, 409, "IDEMPOTENCY_CONFLICT"],
+    [{ code: "PT400", message: "CRM_VALIDATION_ERROR" }, 400, "CRM_VALIDATION_ERROR"],
+  ]) {
+    const errDeps = makeDeps(async () => ({ data: null, error: rpcErr }));
+    const errRes = await handleManageStopCare(
+      makeRequest("/api/crm/leads/stop-care", {
+        method: "POST",
+        body: { action: "MOVE_TO_STOP_CARE", care_cycle_ids: [CYCLE_ID] },
+      }),
+      "true",
+      errDeps.dependencies,
+    );
+    assert.equal(errRes.status, expectedStatus);
+    assert.equal(errRes.headers.get("cache-control"), "private, no-store");
+    assert.deepEqual(await errRes.json(), { ok: false, code: expectedCode });
+  }
 });

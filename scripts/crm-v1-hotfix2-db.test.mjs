@@ -32,7 +32,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFile, mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readFile, readdir, rm } from "node:fs/promises";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -41,6 +41,7 @@ import { Client } from "pg";
 
 import {
   CRM_V1_HOTFIX2_MIGRATION_NAME,
+  CRM_V1_UNIFIED_POOL_MIGRATION_NAME,
   runMigrationApply,
 } from "./lib/migration-validation.mjs";
 
@@ -152,6 +153,22 @@ const CASTS = {
     "uuid", "uuid", "text", "text", "text", "uuid", "text", "uuid",
     "uuid", "text", "boolean", "boolean", "boolean", "integer", "integer", "uuid[]", "text", "text",
   ],
+  listCyclesV4: [
+    "uuid", "uuid", "text", "text", "text", "uuid", "text", "uuid",
+    "uuid", "text", "boolean", "boolean", "boolean", "integer", "integer",
+    "uuid[]", "text", "text", "text", "text", "integer", "boolean", "boolean", "text",
+  ],
+  assignClaimV3: [
+    "uuid", "uuid", "text", "uuid[]", "uuid", "integer", "text", "text",
+    "text", "text", "text", "text", "uuid", "integer", "boolean", "text",
+  ],
+  manageStopCare: ["uuid", "uuid", "text", "uuid[]", "text", "text", "text"],
+  listConvs: ["uuid", "uuid", "text", "text", "uuid", "boolean", "text", "integer", "integer"],
+  getThread: ["uuid", "uuid", "uuid", "uuid", "uuid", "integer"],
+  assignConv: ["uuid", "uuid", "text", "uuid", "uuid", "text", "text"],
+  listDispatchWeights: ["uuid", "uuid"],
+  upsertDispatchWeight: ["uuid", "uuid", "uuid", "numeric", "boolean", "integer", "text", "integer", "text"],
+  reclaimInternal: ["integer"],
   cycleDetail: ["uuid", "uuid", "uuid"],
   todayWorkspace: ["uuid", "uuid"],
   analyticsSummary: ["uuid", "uuid", "date", "date", "text", "uuid", "text"],
@@ -2394,5 +2411,1041 @@ describe("CRM V1 Hotfix 2 — Real PG18 Retire Joining, Offboarding Phone Filter
     assert.equal(admEnq.skipped_count, 0);
     assert.equal(admEnq.enqueued[0].queue_state, "QUEUED");
     assert.equal(admEnq.enqueued[0].offboarding_origin_kind, "VENDOR");
+  });
+
+  it("7. (Unified Pool #322) Pillars 1-4: Historical Backfill & Trigger, Agent MINE-Only, Stop-Care Lifecycle & Filtered Weighted Dispatch", async () => {
+    const work45Ago = await addDaysVn(todayVn, -45);
+    const off25Ago = await addDaysVn(todayVn, -25);
+    const off22Ago = await addDaysVn(todayVn, -22);
+    const off20Ago = await addDaysVn(todayVn, -20);
+    const off15Ago = await addDaysVn(todayVn, -15);
+    const off10Ago = await addDaysVn(todayVn, -10);
+    const off5Ago = await addDaysVn(todayVn, -5);
+    const off2Ago = await addDaysVn(todayVn, -2);
+
+    // =========================================================================
+    // PILLAR 1: Idempotent Historical Backfill (pre-#322 -> #322) & Future OFF Trigger
+    // =========================================================================
+    const bfDbName = "unified_backfill_test";
+    await db.query(`create database ${bfDbName}`);
+    const bfDb = await connect(port, bfDbName, "crm_unified_backfill");
+    clients.push(bfDb);
+    await bfDb.query(
+      "create schema if not exists auth;" +
+        " create table if not exists auth.users (id uuid primary key, email text, raw_user_meta_data jsonb default '{}'::jsonb);" +
+        " create table if not exists auth.sessions (id uuid primary key, user_id uuid not null, created_at timestamptz not null default now(), not_after timestamptz);",
+    );
+
+    const allMigFiles = (await readdir(MIGRATION_DIR)).filter((f) => f.endsWith(".sql")).sort();
+    const preUnifiedFiles = allMigFiles.filter((f) => f < CRM_V1_UNIFIED_POOL_MIGRATION_NAME);
+    assert.ok(allMigFiles.includes(CRM_V1_UNIFIED_POOL_MIGRATION_NAME));
+    assert.ok(preUnifiedFiles.length >= 321);
+
+    const preUnifiedDir = path.join(tmpDir, "pre-unified-migrations");
+    await mkdir(preUnifiedDir, { recursive: true });
+    for (const fileName of preUnifiedFiles) {
+      await copyFile(path.join(MIGRATION_DIR, fileName), path.join(preUnifiedDir, fileName));
+    }
+
+    const bfDbUrl = `postgres://postgres@127.0.0.1:${port}/${bfDbName}`;
+    const preUnifApply = await runMigrationApply({
+      directory: preUnifiedDir,
+      loadConfig: async () => ({ databaseUrl: bfDbUrl, projectRef: "unifbf", usesPooler: false }),
+      createClient: (url) => new Client({ connectionString: url }),
+      log: () => {},
+      errorLog: (m) => console.error(m),
+    });
+    assert.equal(preUnifApply.appliedCount, preUnifiedFiles.length);
+
+    // Seed owner, recruiter (RECRUITER_OPERATIONS -> CRM_AGENT), vendor, collaborator, projects in bfDb
+    const bfOwnerAuth = nextUuid();
+    const bfOwnerApp = nextUuid();
+    await bfDb.query("insert into auth.users (id, email) values ($1::uuid, 'bf.owner@hrpartner.vn')", [bfOwnerAuth]);
+    await bfDb.query(
+      "insert into public.direct_entry_app_users (app_user_id, auth_subject, display_name, enabled, authz_managed, version) values ($1::uuid, $2::uuid, 'BF Owner', true, true, 1)",
+      [bfOwnerApp, bfOwnerAuth],
+    );
+    await bfDb.query(
+      `insert into public.authz_user_group_members (group_id, app_user_id, source_kind, reason)
+       select g.group_id, $1::uuid, 'ADMIN_ASSIGNMENT', 'Seed BF owner'
+         from public.authz_user_groups g where g.code = 'SYSTEM_ADMIN'`,
+      [bfOwnerApp],
+    );
+
+    const bfRecAuth = nextUuid();
+    const bfRecApp = nextUuid();
+    await bfDb.query("insert into auth.users (id, email) values ($1::uuid, 'bf.rec@hrpartner.vn')", [bfRecAuth]);
+    await bfDb.query(
+      "insert into public.direct_entry_app_users (app_user_id, auth_subject, display_name, enabled, authz_managed, version) values ($1::uuid, $2::uuid, 'NVTD Backfill', true, true, 1)",
+      [bfRecApp, bfRecAuth],
+    );
+    await bfDb.query(
+      `insert into public.authz_user_group_members (group_id, app_user_id, source_kind, reason)
+       select g.group_id, $1::uuid, 'ADMIN_ASSIGNMENT', 'Seed BF recops'
+         from public.authz_user_groups g
+         join public.organization_departments d on d.department_id = g.department_id and d.is_active = true
+        where g.code = 'RECRUITER_OPERATIONS' and g.active = true and g.team_id is null
+        limit 1`,
+      [bfRecApp],
+    );
+
+    const bfTeamId = nextUuid();
+    await bfDb.query("insert into public.teams (team_id, code, display_name, active) values ($1::uuid, 'BF_TEAM', 'Đội BF', true)", [bfTeamId]);
+    const { rows: [bfSvt] } = await bfDb.query("select public.direct_entry_system_vendor_team_id()::text as team_id");
+    await bfDb.query(
+      `insert into public.direct_entry_projects (project_id, display_name, active)
+       values ('PROJ_BF_A', 'Dự án BF A', true), ('PROJ_BF_B', 'Dự án BF B', true)`,
+    );
+    await bfDb.query("insert into public.vendors (vendor_id, display_name, active, version) values ('bf_vnd', 'NCC Backfill Alpha', true, 1)");
+    await bfDb.query("insert into public.collaborators (collaborator_id, display_name, active, version) values ('bf_ctv', 'CTV Backfill Beta', true, 1)");
+
+    const bfRecId = nextUuid();
+    await bfDb.query("insert into public.recruiters (recruiter_id, display_name, active) values ($1::uuid, 'NVTD Backfill', true)", [bfRecId]);
+    await bfDb.query("insert into public.recruiter_provider_memberships (recruiter_id, provider_type, valid_from, is_current) values ($1::uuid, 'hrp', '2020-01-01', true)", [bfRecId]);
+    await bfDb.query("insert into public.recruiter_team_memberships (recruiter_id, team_id, valid_from, is_current) values ($1::uuid, $2::uuid, '2020-01-01', true)", [bfRecId, bfTeamId]);
+    await bfDb.query("insert into public.direct_entry_app_user_recruiter_links (app_user_id, recruiter_id, verified, valid_from, is_current) values ($1::uuid, $2::uuid, true, '2020-01-01', true)", [bfRecApp, bfRecId]);
+
+    const bfVendRecId = nextUuid();
+    await bfDb.query("insert into public.recruiters (recruiter_id, display_name, active) values ($1::uuid, 'Vendor Rec BF', true)", [bfVendRecId]);
+    await bfDb.query("insert into public.recruiter_provider_memberships (recruiter_id, provider_type, vendor_id, valid_from, is_current) values ($1::uuid, 'vendor', 'bf_vnd', '2020-01-01', true)", [bfVendRecId]);
+
+    async function seedBfOffEntry({
+      projectId, displayName, phone, cccd, providerType = "hrp", vendorId = null,
+      collaboratorId = null, offDate, leaveReason, suppressTrigger = true,
+    }) {
+      const wRes = await rpcOn(
+        bfDb,
+        "worker_identity_create_profile_guarded",
+        ["VERIFIED", displayName, cccd, "CCCD_12", "1995-05-10", "MALE", phone, "Bắc Ninh", null, null, null, bfOwnerApp, "INTAKE_CREATE", null, null],
+        CASTS.createWorker,
+      );
+      const candId = nextUuid();
+      const subId = nextUuid();
+      const entryId = nextUuid();
+      const empCode = `hrp-2026-${String(950000 + seq++).padStart(6, "0")}`;
+      const details = {
+        display_name: displayName,
+        date_of_birth: { state: "unknown" },
+        national_id: { state: "provided", value: cccd },
+        address: { state: "unknown" },
+        phone: phone ? { state: "provided", value: phone } : { state: "unknown" },
+      };
+      await bfDb.query("begin");
+      try {
+        await bfDb.query("insert into public.direct_entry_candidates (candidate_id) values ($1::uuid)", [candId]);
+        await bfDb.query("insert into public.direct_entry_submissions (submission_id, created_by_user_id, state) values ($1::uuid, $2::uuid, 'DRAFT')", [subId, bfOwnerApp]);
+        await bfDb.query(
+          `insert into public.direct_entries (
+             entry_id, submission_id, candidate_id, created_by_user_id, project_id,
+             first_work_date, employee_code, worker_details, recruiter_id, team_id,
+             provider_type, vendor_id, collaborator_id, labor_type, worker_id,
+             intake_confirmation_status, intake_confirmed_at, transfer_activation_pending
+           ) values (
+             $1::uuid, $2::uuid, $3::uuid, $4::uuid, $5,
+             $6::date, $7, $8::jsonb, $9::uuid, $10::uuid,
+             $11, $12, $13, 'TEMPORARY', $14::uuid,
+             'CONFIRMED', now(), false
+           )`,
+          [
+            entryId, subId, candId, bfOwnerApp, projectId,
+            work45Ago, empCode, JSON.stringify(details),
+            providerType === "vendor" ? bfVendRecId : bfRecId,
+            providerType === "vendor" ? bfSvt.team_id : bfTeamId,
+            providerType, vendorId, collaboratorId, wRes.worker_id,
+          ],
+        );
+        await bfDb.query("update public.direct_entry_submissions set state = 'SUBMITTED', version = version + 1 where submission_id = $1::uuid", [subId]);
+        if (suppressTrigger) {
+          await bfDb.query("alter table public.direct_entry_employment_status_events disable trigger crm_direct_entry_employment_status_offboarding_trg");
+        }
+        try {
+          const r1 = nextUuid();
+          const r2 = nextUuid();
+          await bfDb.query("insert into public.direct_entry_restricted_reasons (reason_id, actor_user_id, reason_text) values ($1::uuid, $2::uuid, 'BF ON'), ($3::uuid, $2::uuid, 'BF OFF')", [r1, bfOwnerApp, r2]);
+          await bfDb.query(
+            `insert into public.direct_entry_employment_status_events (entry_id, status, effective_date, leave_date, leave_reason_text, version, actor_user_id, reason_id)
+             values ($1::uuid, 'ON', $2::date, null, null, 1, $3::uuid, $4::uuid),
+                    ($1::uuid, 'OFF', $5::date, $5::date, $6, 2, $3::uuid, $7::uuid)`,
+            [entryId, work45Ago, bfOwnerApp, r1, offDate, leaveReason, r2],
+          );
+        } finally {
+          if (suppressTrigger) {
+            await bfDb.query("alter table public.direct_entry_employment_status_events enable trigger crm_direct_entry_employment_status_offboarding_trg");
+          }
+        }
+        await bfDb.query("commit");
+      } catch (err) {
+        await bfDb.query("rollback").catch(() => {});
+        throw err;
+      }
+      return { entryId, workerId: wRes.worker_id };
+    }
+
+    // 5 pre-#322 historical OFF entries (HRP_DIRECT, HRP_CTV, VENDOR, no-phone, excluded keyword)
+    const bfDirect = await seedBfOffEntry({
+      projectId: "PROJ_BF_A", displayName: "Lịch Sử HRP Direct", phone: "0978100001", cccd: "079200071001",
+      providerType: "hrp", offDate: off20Ago, leaveReason: "Về quê chăm sóc gia đình",
+    });
+    const bfCtv = await seedBfOffEntry({
+      projectId: "PROJ_BF_A", displayName: "Lịch Sử HRP CTV", phone: "0978100002", cccd: "079200071002",
+      providerType: "hrp", collaboratorId: "bf_ctv", offDate: off15Ago, leaveReason: "Chuyển ca làm việc",
+    });
+    const bfVendor = await seedBfOffEntry({
+      projectId: "PROJ_BF_B", displayName: "Lịch Sử Vendor", phone: "0978100003", cccd: "079200071003",
+      providerType: "vendor", vendorId: "bf_vnd", offDate: off25Ago, leaveReason: "Hết hợp đồng thời vụ",
+    });
+    const bfNoPhone = await seedBfOffEntry({
+      projectId: "PROJ_BF_B", displayName: "Lịch Sử Không SĐT", phone: null, cccd: "079200071004",
+      providerType: "hrp", offDate: off22Ago, leaveReason: "Chủ động nghỉ không có SĐT",
+    });
+    const bfExcluded = await seedBfOffEntry({
+      projectId: "PROJ_BF_A", displayName: "Lịch Sử Sa Thải", phone: "0978100005", cccd: "079200071005",
+      providerType: "hrp", offDate: off10Ago, leaveReason: "Sa thải do vi phạm kỷ luật",
+    });
+
+    const { rows: [preCount] } = await bfDb.query("select count(*)::int as n from public.crm_care_cycles");
+    assert.equal(preCount.n, 0, "0 care cycles exist before applying migration #322");
+
+    // Apply migration #322 onto populated pre-#322 DB
+    const unifiedApply = await runMigrationApply({
+      directory: MIGRATION_DIR,
+      loadConfig: async () => ({ databaseUrl: bfDbUrl, projectRef: "unifbf", usesPooler: false }),
+      createClient: (url) => new Client({ connectionString: url }),
+      log: () => {},
+      errorLog: (m) => console.error(m),
+    });
+    assert.equal(unifiedApply.appliedCount, allMigFiles.length - preUnifiedFiles.length);
+
+    async function fetchBfCycleByWorker(workerId) {
+      const { rows } = await bfDb.query(
+        `select c.care_cycle_id::text, c.queue_state, c.stage, c.assigned_app_user_id::text,
+                c.target_project_id, c.assignment_origin, c.priority_reclaim_due_at,
+                c.offboarding_origin_kind, c.offboarding_partner_name,
+                c.offboarding_last_project_id, c.offboarding_last_off_date::text as offboarding_last_off_date,
+                c.offboarding_leave_reason, c.archived_to_stop_care, c.stop_care_reason_code,
+                ct.do_not_contact
+           from public.crm_care_cycles c
+           join public.crm_contacts ct on ct.contact_id = c.contact_id
+          where ct.worker_id = $1::uuid`,
+        [workerId],
+      );
+      return rows;
+    }
+
+    // Verify 4 eligible historical OFF workers (HRP_DIRECT, HRP_CTV, VENDOR, no-phone) -> Kho Lead chung (NO 7-day priority!)
+    for (const [label, item, expOrigin, expPartner, expProj, expDate, expReason] of [
+      ["HRP_DIRECT", bfDirect, "HRP_DIRECT", null, "PROJ_BF_A", off20Ago, "Về quê chăm sóc gia đình"],
+      ["HRP_CTV", bfCtv, "HRP_CTV", "CTV Backfill Beta", "PROJ_BF_A", off15Ago, "Chuyển ca làm việc"],
+      ["VENDOR", bfVendor, "VENDOR", "NCC Backfill Alpha", "PROJ_BF_B", off25Ago, "Hết hợp đồng thời vụ"],
+      ["NO_PHONE", bfNoPhone, "HRP_DIRECT", null, "PROJ_BF_B", off22Ago, "Chủ động nghỉ không có SĐT"],
+    ]) {
+      const rows = await fetchBfCycleByWorker(item.workerId);
+      assert.equal(rows.length, 1, `${label}: backfill must create exact 1 cycle`);
+      const c = rows[0];
+      assert.equal(c.queue_state, "QUEUED", `${label}: backfilled cycle must be QUEUED`);
+      assert.equal(c.stage, "NEW", `${label}: backfilled cycle must be NEW`);
+      assert.equal(c.assigned_app_user_id, null, `${label}: historical backfill must NOT priority-assign`);
+      assert.equal(c.priority_reclaim_due_at, null, `${label}: historical backfill must have NO 7-day priority`);
+      assert.equal(c.target_project_id, null, `${label}: target_project_id must stay NULL`);
+      assert.equal(c.archived_to_stop_care, false);
+      assert.equal(c.do_not_contact, false);
+      assert.equal(c.offboarding_origin_kind, expOrigin);
+      assert.equal(c.offboarding_partner_name, expPartner);
+      assert.equal(c.offboarding_last_project_id, expProj);
+      assert.equal(c.offboarding_last_off_date, expDate);
+      assert.equal(c.offboarding_leave_reason, expReason);
+    }
+
+    // Verify excluded-keyword historical OFF worker -> directly in Kho Ngừng chăm sóc
+    const exclRows = await fetchBfCycleByWorker(bfExcluded.workerId);
+    assert.equal(exclRows.length, 1);
+    assert.equal(exclRows[0].queue_state, "CLOSED");
+    assert.equal(exclRows[0].stage, "CLOSED_NO_CONVERT");
+    assert.equal(exclRows[0].archived_to_stop_care, true);
+    assert.equal(exclRows[0].stop_care_reason_code, "DISCIPLINARY_OR_INELIGIBLE");
+    assert.equal(exclRows[0].do_not_contact, true);
+    assert.equal(exclRows[0].assigned_app_user_id, null);
+    assert.equal(exclRows[0].offboarding_last_project_id, "PROJ_BF_A");
+    assert.equal(exclRows[0].offboarding_leave_reason, "Sa thải do vi phạm kỷ luật");
+
+    // Verify idempotency: re-running migration #322's DO $backfill$ block inserts 0 extra rows
+    const mig322Sql = await readFile(path.join(MIGRATION_DIR, CRM_V1_UNIFIED_POOL_MIGRATION_NAME), "utf8");
+    const backfillMatch = mig322Sql.match(/do \$backfill\$[\s\S]*?\$backfill\$;/);
+    assert.ok(backfillMatch, "extract DO $backfill$ block from migration #322");
+    await bfDb.query("begin");
+    await bfDb.query(backfillMatch[0]);
+    await bfDb.query("commit");
+    const { rows: [afterRerunCnt] } = await bfDb.query("select count(*)::int as n from public.crm_care_cycles");
+    assert.equal(afterRerunCnt.n, 5, "backfill re-run must be 100% idempotent (still 5 rows)");
+
+    // Verify future OFF trigger on bfDb: HRP_DIRECT/HRP_CTV -> X1 priority, VENDOR -> Kho Lead chung, excluded -> Kho Ngừng chăm sóc
+    const futDirect = await seedBfOffEntry({
+      projectId: "PROJ_BF_A", displayName: "Tương Lai HRP Direct", phone: "0978100101", cccd: "079200071101",
+      providerType: "hrp", offDate: off2Ago, leaveReason: "Xin nghỉ cá nhân", suppressTrigger: false,
+    });
+    const futCtv = await seedBfOffEntry({
+      projectId: "PROJ_BF_A", displayName: "Tương Lai HRP CTV", phone: "0978100102", cccd: "079200071102",
+      providerType: "hrp", collaboratorId: "bf_ctv", offDate: off2Ago, leaveReason: "Về quê", suppressTrigger: false,
+    });
+    const futVendor = await seedBfOffEntry({
+      projectId: "PROJ_BF_B", displayName: "Tương Lai Vendor", phone: "0978100103", cccd: "079200071103",
+      providerType: "vendor", vendorId: "bf_vnd", offDate: off2Ago, leaveReason: "Hết thời vụ", suppressTrigger: false,
+    });
+    const futExcluded = await seedBfOffEntry({
+      projectId: "PROJ_BF_A", displayName: "Tương Lai Sa Thải", phone: "0978100104", cccd: "079200071104",
+      providerType: "hrp", offDate: off2Ago, leaveReason: "Sa thải do vi phạm kỷ luật", suppressTrigger: false,
+    });
+
+    const [fdRow] = await fetchBfCycleByWorker(futDirect.workerId);
+    assert.equal(fdRow.queue_state, "ASSIGNED");
+    assert.equal(fdRow.assigned_app_user_id, bfRecApp);
+    assert.equal(fdRow.assignment_origin, "PRIORITY_OFFBOARDING_RECRUITER");
+    assert.ok(fdRow.priority_reclaim_due_at, "future HRP_DIRECT OFF preserves X1 priority");
+    assert.equal(fdRow.offboarding_last_project_id, "PROJ_BF_A");
+    assert.equal(fdRow.offboarding_leave_reason, "Xin nghỉ cá nhân");
+
+    const [fcRow] = await fetchBfCycleByWorker(futCtv.workerId);
+    assert.equal(fcRow.queue_state, "ASSIGNED");
+    assert.equal(fcRow.assigned_app_user_id, bfRecApp);
+    assert.equal(fcRow.assignment_origin, "PRIORITY_OFFBOARDING_RECRUITER");
+    assert.ok(fcRow.priority_reclaim_due_at, "future HRP_CTV OFF preserves X1 priority");
+    assert.equal(fcRow.offboarding_origin_kind, "HRP_CTV");
+    assert.equal(fcRow.offboarding_partner_name, "CTV Backfill Beta");
+
+    const [fvRow] = await fetchBfCycleByWorker(futVendor.workerId);
+    assert.equal(fvRow.queue_state, "QUEUED");
+    assert.equal(fvRow.assigned_app_user_id, null);
+    assert.equal(fvRow.priority_reclaim_due_at, null);
+    assert.equal(fvRow.offboarding_origin_kind, "VENDOR");
+    assert.equal(fvRow.offboarding_partner_name, "NCC Backfill Alpha");
+
+    const [feRow] = await fetchBfCycleByWorker(futExcluded.workerId);
+    assert.equal(feRow.queue_state, "CLOSED");
+    assert.equal(feRow.stage, "CLOSED_NO_CONVERT");
+    assert.equal(feRow.archived_to_stop_care, true);
+    assert.equal(feRow.stop_care_reason_code, "DISCIPLINARY_OR_INELIGIBLE");
+    assert.equal(feRow.do_not_contact, true);
+
+    // =========================================================================
+    // PILLAR 2: Agent MINE-Only Across Leads + Inbox (NVTD RECRUITER_OPERATIONS & MKT CRM_AGENT)
+    // =========================================================================
+    const { rows: [recOpsGrp] } = await db.query(
+      `select g.group_id::text as group_id
+         from public.authz_user_groups g
+         join public.organization_departments d on d.department_id = g.department_id and d.is_active = true
+        where g.code = 'RECRUITER_OPERATIONS' and g.active = true and g.team_id is null and g.is_system_admin = false
+        limit 1`,
+    );
+    assert.ok(recOpsGrp?.group_id);
+    const nvtdAgent = await seedUser("unif.nvtd", "NVTD Unified P2", { deptKey: "RECRUITMENT" });
+    await assignUserToGroup(nvtdAgent, recOpsGrp.group_id);
+    const mktAgent = await seedUser("unif.mkt", "MKT Unified P2", { deptKey: "MARKETING" });
+    await createCrmGroup("UNIF_MKT_AGENT_GRP", "Nhóm MKT Unified P2", "CRM_AGENT", [mktAgent]);
+
+    // Seed QUEUED non-Vendor lead + conversation, Agent B's assigned lead + conversation, and 2 QUEUED Vendor cycles to assign
+    const queuedGen = await rpcOn(
+      db,
+      "crm_create_manual_lead_v1",
+      [
+        actors.manager.auth, actors.manager.app, "Khách Kho Chung P2", "0978200001",
+        "FACEBOOK", null, "PROJ_HF2_A", parkId, provinceId, null, "Lead kho chung P2", 1996, "MALE", false, false, nextIdem("unif_qgen"),
+      ],
+      CASTS.createManual,
+    );
+    assert.equal(queuedGen.queue_state, "QUEUED");
+    const queuedConv = await rpcOn(
+      db,
+      "crm_ingest_webhook_event_v1",
+      [
+        "ZALO_OA", ZALO_EXT_ID, "zuser_unif_q_1", "INBOUND_CUSTOMER", "TEXT", "z_unif_q_1",
+        "Em hỏi việc ạ, SĐT 0978200001", "{}", "Khách Kho Chung P2", null, null, null, null, null,
+      ],
+      CASTS.ingestWebhook,
+    );
+
+    const otherAgentLead = await rpcOn(
+      db,
+      "crm_create_manual_lead_v1",
+      [
+        actors.agentB.auth, actors.agentB.app, "Khách Của Agent B P2", "0978200002",
+        "MANUAL", null, "PROJ_HF2_A", parkId, provinceId, null, "Lead riêng của Agent B", 1997, "FEMALE", true, false, nextIdem("unif_agb"),
+      ],
+      CASTS.createManual,
+    );
+    const otherAgentConv = await rpcOn(
+      db,
+      "crm_ingest_webhook_event_v1",
+      [
+        "ZALO_OA", ZALO_EXT_ID, "zuser_unif_agb_1", "INBOUND_CUSTOMER", "TEXT", "z_unif_agb_1",
+        "Em nhắn cho Agent B, SĐT 0978200002", "{}", "Khách Của Agent B P2", null, null, null, null, null,
+      ],
+      CASTS.ingestWebhook,
+    );
+
+    // Seed 2 Vendor OFF cycles (trigger -> QUEUED) and assign 1 to nvtdAgent and 1 to mktAgent
+    const vendAssignedIds = {};
+    for (const [key, phone, cccd, targetActor] of [
+      ["nvtd", "0978200011", "079200072011", nvtdAgent],
+      ["mkt", "0978200012", "079200072012", mktAgent],
+    ]) {
+      const wV = await createWorkerProfile({ displayName: `Vendor Giao ${key}`, phone, cccd });
+      await createSubmittedEntry({
+        projectId: "PROJ_HF2_A", displayName: `Vendor Giao ${key}`, phone, cccd, workerId: wV.workerId,
+        firstWorkDate: work45Ago, recruiterId: recVendorId, providerType: "vendor", vendorId: "hf2_vnd",
+        entryTeamId: sysVendorTeamId,
+        statusEvents: [
+          { status: "ON", effectiveDate: work45Ago },
+          { status: "OFF", effectiveDate: off2Ago, leaveReason: "Hết thời vụ" },
+        ],
+      });
+      const { rows: [vc] } = await db.query(
+        `select c.care_cycle_id::text from public.crm_care_cycles c
+           join public.crm_contacts ct on ct.contact_id = c.contact_id
+          where ct.worker_id = $1::uuid`,
+        [wV.workerId],
+      );
+      assert.ok(vc?.care_cycle_id);
+      await rpcOn(
+        db,
+        "crm_assign_or_claim_cycles_v3",
+        [
+          actors.manager.auth, actors.manager.app, "ASSIGN", [vc.care_cycle_id], targetActor.app,
+          null, `Giao Vendor cho ${key}`, nextIdem(`unif_asg_v_${key}`),
+          "ALL", null, null, null, null, null, true, null,
+        ],
+        CASTS.assignClaimV3,
+      );
+      vendAssignedIds[key] = vc.care_cycle_id;
+    }
+
+    for (const [label, ag, ownVendCycleId] of [
+      ["nvtdAgent", nvtdAgent, vendAssignedIds.nvtd],
+      ["mktAgent", mktAgent, vendAssignedIds.mkt],
+    ]) {
+      const acc = await rpcOn(db, "crm_resolve_actor_access", [ag.auth, ag.app], CASTS.resolveAccess);
+      assert.equal(acc.can_operate_leads, true);
+      assert.equal(acc.can_manage_crm, false);
+      assert.equal(acc.can_self_claim_queue, false, `${label}: can_self_claim_queue must be false`);
+
+      // COMMON_POOL & STOP_CARE views -> PT403 CRM_FORBIDDEN
+      for (const forbiddenView of ["COMMON_POOL", "STOP_CARE"]) {
+        await expectRpcError(
+          db,
+          "crm_list_care_cycles_v4",
+          [
+            ag.auth, ag.app, null, null, null, null, null, null, null, null,
+            false, false, false, 1, 50, null, null, "ALL", forbiddenView,
+            null, null, null, false, null,
+          ],
+          CASTS.listCyclesV4,
+          "PT403",
+          /CRM_FORBIDDEN/,
+        );
+      }
+
+      // MINE / null view -> ONLY own assigned non-archived rows, pool_counts all 0, Vendor partner redacted
+      const mineList = await rpcOn(
+        db,
+        "crm_list_care_cycles_v4",
+        [
+          ag.auth, ag.app, null, null, null, null, null, null, null, null,
+          false, false, false, 1, 100, null, null, "ALL", "MINE",
+          null, null, null, false, null,
+        ],
+        CASTS.listCyclesV4,
+      );
+      assert.deepEqual(mineList.pool_counts, {
+        common_pool_queued: 0,
+        general_queued: 0,
+        vendor_offboarding_queued: 0,
+        assigned_active: 0,
+        stop_care_proposed_count: 0,
+        stop_care_archived: 0,
+      });
+      assert.ok(mineList.items.every((it) => it.queue_state === "ASSIGNED" && it.assigned_app_user_id === ag.app && !it.archived_to_stop_care));
+      assert.equal(mineList.items.some((it) => it.care_cycle_id === queuedGen.care_cycle_id), false);
+      assert.equal(mineList.items.some((it) => it.care_cycle_id === otherAgentLead.care_cycle_id), false);
+      const ownVendRow = mineList.items.find((it) => it.care_cycle_id === ownVendCycleId);
+      assert.ok(ownVendRow, `${label}: own assigned Vendor cycle visible in MINE`);
+      assert.equal(ownVendRow.offboarding_origin_kind, null, `${label}: Vendor origin redacted`);
+      assert.equal(ownVendRow.offboarding_partner_name, null, `${label}: Vendor partner name redacted`);
+
+      // Detail: PT403 on QUEUED & other agent's cycle; own assigned Vendor cycle redacted
+      await expectRpcError(db, "crm_get_care_cycle_detail_v1", [ag.auth, ag.app, queuedGen.care_cycle_id], CASTS.cycleDetail, "PT403", /CRM_FORBIDDEN/);
+      await expectRpcError(db, "crm_get_care_cycle_detail_v1", [ag.auth, ag.app, otherAgentLead.care_cycle_id], CASTS.cycleDetail, "PT403", /CRM_FORBIDDEN/);
+      const ownDetail = await rpcOn(db, "crm_get_care_cycle_detail_v1", [ag.auth, ag.app, ownVendCycleId], CASTS.cycleDetail);
+      assert.equal(ownDetail.cycle.offboarding_origin_kind, null);
+      assert.equal(ownDetail.cycle.offboarding_partner_name, null);
+
+      // Inbox MINE-only: CLAIMABLE_QUEUE empty + PT403 on QUEUED & other agent's thread
+      const inbQueue = await rpcOn(
+        db,
+        "crm_list_conversations_v1",
+        [ag.auth, ag.app, "CLAIMABLE_QUEUE", null, null, false, null, 1, 50],
+        CASTS.listConvs,
+      );
+      assert.deepEqual(inbQueue.items, []);
+      assert.equal(inbQueue.bucket_counts.claimable_queue, 0);
+      await expectRpcError(db, "crm_get_conversation_thread_v1", [ag.auth, ag.app, queuedConv.conversation_id, null, null, 60], CASTS.getThread, "PT403", /CRM_FORBIDDEN/);
+      await expectRpcError(db, "crm_get_conversation_thread_v1", [ag.auth, ag.app, otherAgentConv.conversation_id, null, null, 60], CASTS.getThread, "PT403", /CRM_FORBIDDEN/);
+
+      // CLAIM blocked PT403 on BOTH v3 cycles & conversations
+      await expectRpcError(
+        db,
+        "crm_assign_or_claim_cycles_v3",
+        [ag.auth, ag.app, "CLAIM", [queuedGen.care_cycle_id], null, 1, null, nextIdem(`unif_clm_c_${label}`), "ALL", null, null, null, null, null, true, null],
+        CASTS.assignClaimV3,
+        "PT403",
+        /CRM_FORBIDDEN/,
+      );
+      await expectRpcError(
+        db,
+        "crm_assign_or_claim_conversation_v1",
+        [ag.auth, ag.app, "CLAIM", queuedConv.conversation_id, null, null, nextIdem(`unif_clm_i_${label}`)],
+        CASTS.assignConv,
+        "PT403",
+        /CRM_FORBIDDEN/,
+      );
+
+      // Vendor partner name search oracle blocked for non-manager even on own assigned Vendor cycle
+      const vendorOracleSearch = await rpcOn(
+        db,
+        "crm_list_care_cycles_v4",
+        [
+          ag.auth, ag.app, null, null, null, null, null, null, null, "NCC Hotfix 2",
+          false, false, false, 1, 50, null, null, "ALL", "MINE",
+          null, null, null, false, null,
+        ],
+        CASTS.listCyclesV4,
+      );
+      assert.equal(vendorOracleSearch.items.length, 0, `${label}: searching Vendor partner name must return 0 rows`);
+    }
+
+    // Contrast: Manager searching 'NCC Hotfix 2' finds assigned Vendor cycles
+    const mgrVendorSearch = await rpcOn(
+      db,
+      "crm_list_care_cycles_v4",
+      [
+        actors.manager.auth, actors.manager.app, null, null, null, null, null, null, null, "NCC Hotfix 2",
+        false, false, false, 1, 50, null, null, "ALL", "ASSIGNED",
+        null, null, null, false, null,
+      ],
+      CASTS.listCyclesV4,
+    );
+    assert.ok(mgrVendorSearch.items.some((it) => it.care_cycle_id === vendAssignedIds.mkt));
+
+    // =========================================================================
+    // PILLAR 3: Kho Ngừng chăm sóc Lifecycle & Agent Restrictions
+    // =========================================================================
+    const cStopAssigned = await rpcOn(
+      db,
+      "crm_create_manual_lead_v1",
+      [
+        mktAgent.auth, mktAgent.app, "Ứng Viên Stop Care Assigned", "0978300001",
+        "MANUAL", null, "PROJ_HF2_A", parkId, provinceId, null, "Test stop care lifecycle", 1995, "MALE", true, false, nextIdem("unif_sca"),
+      ],
+      CASTS.createManual,
+    );
+    const cStopQueued = await rpcOn(
+      db,
+      "crm_create_manual_lead_v1",
+      [
+        actors.manager.auth, actors.manager.app, "Ứng Viên Stop Care Queued", "0978300002",
+        "MANUAL", null, "PROJ_HF2_A", parkId, provinceId, null, "Test stop care queued", 1995, "FEMALE", false, false, nextIdem("unif_scq"),
+      ],
+      CASTS.createManual,
+    );
+
+    // Agent restricted from direct CLOSED_NO_CONVERT / mark_do_not_contact and from manager stop-care actions
+    await expectRpcError(
+      db,
+      "crm_record_contact_attempt_v1",
+      [mktAgent.auth, mktAgent.app, cStopAssigned.care_cycle_id, 1, "CALL", "OUTBOUND", "CONNECTED_NOT_INTERESTED", true, "Đóng trực tiếp", null, "CLOSED_NO_CONVERT", "OTHER", null, false, null, nextIdem("sc_ag_close")],
+      CASTS.recordAttempt,
+      "PT403",
+      /CRM_FORBIDDEN/,
+    );
+    await expectRpcError(
+      db,
+      "crm_record_contact_attempt_v1",
+      [mktAgent.auth, mktAgent.app, cStopAssigned.care_cycle_id, 1, "CALL", "OUTBOUND", "CONNECTED_DO_NOT_CONTACT", true, "DNC trực tiếp", null, null, null, null, true, "DNC", nextIdem("sc_ag_dnc")],
+      CASTS.recordAttempt,
+      "PT403",
+      /CRM_FORBIDDEN/,
+    );
+    for (const mgrAction of ["MOVE_TO_STOP_CARE", "REJECT_STOP_CARE_PROPOSAL", "RESTORE_TO_POOL"]) {
+      await expectRpcError(
+        db,
+        "crm_manage_stop_care_v1",
+        [mktAgent.auth, mktAgent.app, mgrAction, [cStopAssigned.care_cycle_id], "OTHER", "Thử trái quyền", nextIdem(`sc_ag_${mgrAction}`)],
+        CASTS.manageStopCare,
+        "PT403",
+        /CRM_FORBIDDEN/,
+      );
+    }
+
+    // Stop-Care IDOR & BOD 0-PII checks:
+    // (a) Agent cannot PROPOSE/CANCEL on another agent's cycle or a QUEUED cycle -> PT403 CRM_FORBIDDEN
+    for (const targetCycleId of [otherAgentLead.care_cycle_id, cStopQueued.care_cycle_id]) {
+      for (const agAction of ["PROPOSE_STOP_CARE", "CANCEL_STOP_CARE_PROPOSAL"]) {
+        await expectRpcError(
+          db,
+          "crm_manage_stop_care_v1",
+          [mktAgent.auth, mktAgent.app, agAction, [targetCycleId], "OTHER", "IDOR probe", nextIdem(`sc_idor_${agAction}`)],
+          CASTS.manageStopCare,
+          "PT403",
+          /CRM_FORBIDDEN/,
+        );
+      }
+    }
+    // (b) CRM_BOD_VIEWER denied PT403 on crm_manage_stop_care_v1
+    for (const bodAction of ["PROPOSE_STOP_CARE", "MOVE_TO_STOP_CARE"]) {
+      await expectRpcError(
+        db,
+        "crm_manage_stop_care_v1",
+        [actors.bod.auth, actors.bod.app, bodAction, [cStopAssigned.care_cycle_id], "OTHER", "BOD probe", nextIdem(`sc_bod_${bodAction}`)],
+        CASTS.manageStopCare,
+        "PT403",
+        /CRM_FORBIDDEN/,
+      );
+    }
+
+    // Agent PROPOSE_STOP_CARE + idempotency replay (replayed: true) + conflict (PT409 IDEMPOTENCY_CONFLICT) + CANCEL_STOP_CARE_PROPOSAL
+    const prop1Key = nextIdem("sc_prop1");
+    const prop1 = await rpcOn(
+      db,
+      "crm_manage_stop_care_v1",
+      [mktAgent.auth, mktAgent.app, "PROPOSE_STOP_CARE", [cStopAssigned.care_cycle_id], "UNREACHABLE_OR_WRONG_NUMBER", "Gọi 5 lần thuê bao", prop1Key],
+      CASTS.manageStopCare,
+    );
+    assert.equal(prop1.replayed, false);
+    assert.equal(prop1.processed_count, 1);
+    assert.deepEqual(prop1.processed_cycle_ids, [cStopAssigned.care_cycle_id]);
+
+    const prop1Replay = await rpcOn(
+      db,
+      "crm_manage_stop_care_v1",
+      [mktAgent.auth, mktAgent.app, "PROPOSE_STOP_CARE", [cStopAssigned.care_cycle_id], "UNREACHABLE_OR_WRONG_NUMBER", "Gọi 5 lần thuê bao", prop1Key],
+      CASTS.manageStopCare,
+    );
+    assert.equal(prop1Replay.replayed, true);
+    assert.equal(prop1Replay.processed_count, 1);
+    assert.deepEqual(prop1Replay.processed_cycle_ids, [cStopAssigned.care_cycle_id]);
+
+    await expectRpcError(
+      db,
+      "crm_manage_stop_care_v1",
+      [mktAgent.auth, mktAgent.app, "PROPOSE_STOP_CARE", [cStopAssigned.care_cycle_id], "OTHER", "Khác nội dung cùng key", prop1Key],
+      CASTS.manageStopCare,
+      "PT409",
+      /IDEMPOTENCY_CONFLICT/,
+    );
+
+    const cancel1 = await rpcOn(
+      db,
+      "crm_manage_stop_care_v1",
+      [mktAgent.auth, mktAgent.app, "CANCEL_STOP_CARE_PROPOSAL", [cStopAssigned.care_cycle_id], null, "Khách gọi lại", nextIdem("sc_cancel1")],
+      CASTS.manageStopCare,
+    );
+    assert.equal(cancel1.processed_count, 1);
+
+    // Stale Stop-Care proposal cleanup across REASSIGN, RELEASE_TO_QUEUE, and crm_reclaim_expired_priority_cycles_internal_v1 (#1021/#1023)
+    const cPropCleanup = await rpcOn(
+      db,
+      "crm_create_manual_lead_v1",
+      [
+        mktAgent.auth, mktAgent.app, "Ứng Viên Dọn Đề Xuất", "0978300099",
+        "MANUAL", null, "PROJ_HF2_A", parkId, provinceId, null, "Test clear stale proposal", 1996, "MALE", true, false, nextIdem("unif_prop_clean"),
+      ],
+      CASTS.createManual,
+    );
+    async function assertStopCareProposalCleared(cycleId, contextLabel) {
+      const { rows: [r] } = await db.query(
+        `select stop_care_proposed_at, stop_care_proposed_by_app_user_id,
+                stop_care_proposed_reason_code, stop_care_proposed_note
+           from public.crm_care_cycles where care_cycle_id = $1::uuid`,
+        [cycleId],
+      );
+      assert.deepEqual(
+        r,
+        {
+          stop_care_proposed_at: null,
+          stop_care_proposed_by_app_user_id: null,
+          stop_care_proposed_reason_code: null,
+          stop_care_proposed_note: null,
+        },
+        `${contextLabel}: all 4 stop_care_proposed_* columns must be cleared`,
+      );
+    }
+
+    // (e1) REASSIGN clears stale proposal
+    await rpcOn(
+      db,
+      "crm_manage_stop_care_v1",
+      [mktAgent.auth, mktAgent.app, "PROPOSE_STOP_CARE", [cPropCleanup.care_cycle_id], "HAS_STABLE_JOB", "Đề xuất trước REASSIGN", nextIdem("sc_cln_p1")],
+      CASTS.manageStopCare,
+    );
+    await rpcOn(
+      db,
+      "crm_assign_or_claim_cycles_v3",
+      [actors.manager.auth, actors.manager.app, "REASSIGN", [cPropCleanup.care_cycle_id], nvtdAgent.app, null, "Chuyển sang NVTD khác", nextIdem("sc_cln_reasg"), "ALL", null, null, null, null, null, true, null],
+      CASTS.assignClaimV3,
+    );
+    await assertStopCareProposalCleared(cPropCleanup.care_cycle_id, "REASSIGN");
+
+    // (e2) RELEASE_TO_QUEUE clears stale proposal
+    await rpcOn(
+      db,
+      "crm_manage_stop_care_v1",
+      [nvtdAgent.auth, nvtdAgent.app, "PROPOSE_STOP_CARE", [cPropCleanup.care_cycle_id], "NO_LONGER_INTERESTED", "Đề xuất trước RELEASE", nextIdem("sc_cln_p2")],
+      CASTS.manageStopCare,
+    );
+    await rpcOn(
+      db,
+      "crm_assign_or_claim_cycles_v3",
+      [nvtdAgent.auth, nvtdAgent.app, "RELEASE_TO_QUEUE", [cPropCleanup.care_cycle_id], null, null, "Trả kho chung test cleanup", nextIdem("sc_cln_rel"), "ALL", null, null, null, null, null, true, null],
+      CASTS.assignClaimV3,
+    );
+    await assertStopCareProposalCleared(cPropCleanup.care_cycle_id, "RELEASE_TO_QUEUE");
+
+    // (e3) crm_reclaim_expired_priority_cycles_internal_v1 clears stale proposal
+    await rpcOn(
+      db,
+      "crm_assign_or_claim_cycles_v3",
+      [actors.manager.auth, actors.manager.app, "ASSIGN", [cPropCleanup.care_cycle_id], mktAgent.app, null, "Giao lại test cron reclaim", nextIdem("sc_cln_asg3"), "ALL", null, null, null, null, null, true, null],
+      CASTS.assignClaimV3,
+    );
+    await rpcOn(
+      db,
+      "crm_manage_stop_care_v1",
+      [mktAgent.auth, mktAgent.app, "PROPOSE_STOP_CARE", [cPropCleanup.care_cycle_id], "OTHER", "Đề xuất trước cron reclaim", nextIdem("sc_cln_p3")],
+      CASTS.manageStopCare,
+    );
+    await db.query(
+      "update public.crm_care_cycles set priority_reclaim_due_at = now() - interval '5 minutes' where care_cycle_id = $1::uuid",
+      [cPropCleanup.care_cycle_id],
+    );
+    const cronCleared = await rpcOn(db, "crm_reclaim_expired_priority_cycles_internal_v1", [200], CASTS.reclaimInternal);
+    assert.ok(cronCleared.reclaimed_cycle_ids.includes(cPropCleanup.care_cycle_id));
+    await assertStopCareProposalCleared(cPropCleanup.care_cycle_id, "crm_reclaim_expired_priority_cycles_internal_v1");
+
+    // Agent re-proposes -> Manager REJECT_STOP_CARE_PROPOSAL clears proposal & keeps ASSIGNED
+    await rpcOn(
+      db,
+      "crm_manage_stop_care_v1",
+      [mktAgent.auth, mktAgent.app, "PROPOSE_STOP_CARE", [cStopAssigned.care_cycle_id], "HAS_STABLE_JOB", "Đang có việc ổn định", nextIdem("sc_prop2")],
+      CASTS.manageStopCare,
+    );
+    const rejProp = await rpcOn(
+      db,
+      "crm_manage_stop_care_v1",
+      [actors.manager.auth, actors.manager.app, "REJECT_STOP_CARE_PROPOSAL", [cStopAssigned.care_cycle_id], null, "Thử liên hệ lại tháng sau", nextIdem("sc_rej")],
+      CASTS.manageStopCare,
+    );
+    assert.equal(rejProp.processed_count, 1);
+    const { rows: [afterRej] } = await db.query(
+      "select queue_state, assigned_app_user_id::text, stop_care_proposed_at, archived_to_stop_care from public.crm_care_cycles where care_cycle_id = $1::uuid",
+      [cStopAssigned.care_cycle_id],
+    );
+    assert.equal(afterRej.queue_state, "ASSIGNED");
+    assert.equal(afterRej.assigned_app_user_id, mktAgent.app);
+    assert.equal(afterRej.stop_care_proposed_at, null);
+    assert.equal(afterRej.archived_to_stop_care, false);
+
+    // Manager MOVE_TO_STOP_CARE on BOTH ASSIGNED & QUEUED -> archived_to_stop_care=true, CLOSED, do_not_contact=true
+    const moved = await rpcOn(
+      db,
+      "crm_manage_stop_care_v1",
+      [actors.manager.auth, actors.manager.app, "MOVE_TO_STOP_CARE", [cStopAssigned.care_cycle_id, cStopQueued.care_cycle_id], "NO_LONGER_INTERESTED", "Ngừng chăm sóc theo đề xuất", nextIdem("sc_move")],
+      CASTS.manageStopCare,
+    );
+    assert.equal(moved.processed_count, 2);
+    assert.equal(moved.skipped_count, 0);
+
+    const stopCareList = await rpcOn(
+      db,
+      "crm_list_care_cycles_v4",
+      [
+        actors.manager.auth, actors.manager.app, null, null, null, null, null, null, null, null,
+        false, false, false, 1, 50, null, null, "ALL", "STOP_CARE",
+        null, null, null, false, "NO_LONGER_INTERESTED",
+      ],
+      CASTS.listCyclesV4,
+    );
+    for (const scId of [cStopAssigned.care_cycle_id, cStopQueued.care_cycle_id]) {
+      const scItem = stopCareList.items.find((it) => it.care_cycle_id === scId);
+      assert.ok(scItem, `archived cycle ${scId} must appear in STOP_CARE view`);
+      assert.equal(scItem.archived_to_stop_care, true);
+      assert.equal(scItem.queue_state, "CLOSED");
+      assert.equal(scItem.stage, "CLOSED_NO_CONVERT");
+      assert.equal(scItem.do_not_contact, true);
+      assert.equal(scItem.stop_care_reason_code, "NO_LONGER_INTERESTED");
+    }
+
+    // Manager RESTORE_TO_POOL on cStopQueued -> QUEUED/NEW & do_not_contact=false
+    const restoredOk = await rpcOn(
+      db,
+      "crm_manage_stop_care_v1",
+      [actors.manager.auth, actors.manager.app, "RESTORE_TO_POOL", [cStopQueued.care_cycle_id], null, "Khôi phục chăm sóc", nextIdem("sc_rest_ok")],
+      CASTS.manageStopCare,
+    );
+    assert.equal(restoredOk.processed_count, 1);
+    const { rows: [restoredRow] } = await db.query(
+      `select c.queue_state, c.stage, c.archived_to_stop_care, c.stop_care_reason_code, ct.do_not_contact
+         from public.crm_care_cycles c join public.crm_contacts ct on ct.contact_id = c.contact_id
+        where c.care_cycle_id = $1::uuid`,
+      [cStopQueued.care_cycle_id],
+    );
+    assert.deepEqual(restoredRow, {
+      queue_state: "QUEUED",
+      stage: "NEW",
+      archived_to_stop_care: false,
+      stop_care_reason_code: null,
+      do_not_contact: false,
+    });
+
+    // Manager RESTORE_TO_POOL skips safely (0 23505) when contact already has another open cycle!
+    await rpcOn(
+      db,
+      "crm_create_manual_lead_v1",
+      [
+        mktAgent.auth, mktAgent.app, "Ứng Viên Stop Care Assigned", "0978300001",
+        "MANUAL", null, "PROJ_HF2_A", parkId, provinceId, null, "Mở đợt chăm sóc mới", 1995, "MALE", true, false, nextIdem("unif_reopen_same"),
+      ],
+      CASTS.createManual,
+    );
+    const restoredSkip = await rpcOn(
+      db,
+      "crm_manage_stop_care_v1",
+      [actors.manager.auth, actors.manager.app, "RESTORE_TO_POOL", [cStopAssigned.care_cycle_id], null, "Thử khôi phục khi đã có open cycle", nextIdem("sc_rest_skip")],
+      CASTS.manageStopCare,
+    );
+    assert.equal(restoredSkip.processed_count, 0);
+    assert.equal(restoredSkip.skipped_count, 1);
+    assert.deepEqual(restoredSkip.skipped_cycle_ids, [cStopAssigned.care_cycle_id]);
+
+    // =========================================================================
+    // PILLAR 4: Filtered Kho Lead chung (v4) & Filtered AUTO_DISPATCH_WEIGHTED (v3)
+    // =========================================================================
+    await db.query(
+      "insert into public.direct_entry_projects (project_id, display_name, active) values ('PROJ_P4_UNIF', 'Dự án Thống Nhất P4', true)",
+    );
+    await db.query("insert into public.vendors (vendor_id, display_name, active, version) values ('unif_vnd', 'NCC Thống Nhất V4', true, 1)");
+    await db.query("insert into public.collaborators (collaborator_id, display_name, active, version) values ('unif_ctv', 'CTV Thống Nhất V4', true, 1)");
+    const recUnlinkedHrp = await seedHrpRecruiter("NVTD Unlinked P4", null);
+    const recUnifVend = nextUuid();
+    await db.query("insert into public.recruiters (recruiter_id, display_name, active) values ($1::uuid, 'CTV Vendor Unif', true)", [recUnifVend]);
+    await db.query("insert into public.recruiter_provider_memberships (recruiter_id, provider_type, vendor_id, valid_from, is_current) values ($1::uuid, 'vendor', 'unif_vnd', '2020-01-01', true)", [recUnifVend]);
+
+    async function seedQueuedOff({ displayName, phone, cccd, projectId, providerType, vendorId = null, collaboratorId = null, offDate, leaveReason }) {
+      const w = await createWorkerProfile({ displayName, phone, cccd });
+      await createSubmittedEntry({
+        projectId, displayName, phone, cccd, workerId: w.workerId, firstWorkDate: work45Ago,
+        recruiterId: providerType === "vendor" ? recUnifVend : recUnlinkedHrp,
+        providerType, vendorId, collaboratorId,
+        entryTeamId: providerType === "vendor" ? sysVendorTeamId : teamId,
+        statusEvents: [
+          { status: "ON", effectiveDate: work45Ago },
+          { status: "OFF", effectiveDate: offDate, leaveReason },
+        ],
+      });
+      const { rows: [c] } = await db.query(
+        `select c.care_cycle_id::text from public.crm_care_cycles c
+           join public.crm_contacts ct on ct.contact_id = c.contact_id
+          where ct.worker_id = $1::uuid and c.queue_state = 'QUEUED'`,
+        [w.workerId],
+      );
+      assert.ok(c?.care_cycle_id, `expected QUEUED cycle for ${displayName}`);
+      return c.care_cycle_id;
+    }
+
+    const cHrpOld = await seedQueuedOff({
+      displayName: "Unif HRP Old", phone: "0978900001", cccd: "079200079001",
+      projectId: "PROJ_P4_UNIF", providerType: "hrp", offDate: off25Ago, leaveReason: "Nghỉ việc chuyển vùng miền",
+    });
+    const cCtvNew = await seedQueuedOff({
+      displayName: "Unif CTV New", phone: "0978900002", cccd: "079200079002",
+      projectId: "PROJ_HF2_B", providerType: "hrp", collaboratorId: "unif_ctv", offDate: off5Ago, leaveReason: "Tạm nghỉ việc riêng",
+    });
+    const cVendPhone = await seedQueuedOff({
+      displayName: "Unif Vendor Phone", phone: "0978900003", cccd: "079200079003",
+      projectId: "PROJ_P4_UNIF", providerType: "vendor", vendorId: "unif_vnd", offDate: off22Ago, leaveReason: "Hết đơn hàng vendor quý 4",
+    });
+    const cVendNoPhone = await seedQueuedOff({
+      displayName: "Unif Vendor NoPhone", phone: null, cccd: "079200079004",
+      projectId: "PROJ_P4_UNIF", providerType: "vendor", vendorId: "unif_vnd", offDate: off22Ago, leaveReason: "Vendor không có số liên hệ",
+    });
+    const cFbLead = await rpcOn(
+      db,
+      "crm_create_manual_lead_v1",
+      [
+        actors.manager.auth, actors.manager.app, "Unif FB Lead", "0978900005",
+        "FACEBOOK", null, "PROJ_P4_UNIF", parkId, provinceId, null, "Ứng tuyển Facebook P4", 1997, "FEMALE", false, false, nextIdem("unif_fb"),
+      ],
+      CASTS.createManual,
+    );
+
+    const listCommon = (overrides = {}) =>
+      rpcOn(
+        db,
+        "crm_list_care_cycles_v4",
+        [
+          actors.manager.auth, actors.manager.app,
+          null, null, overrides.sourceChannel ?? null, null,
+          overrides.projectId ?? null, null, null, overrides.search ?? null,
+          false, false, false, 1, 100, null, null, "ALL", "COMMON_POOL",
+          overrides.originKind ?? null, overrides.minOffDays ?? null,
+          overrides.onlyWithPhone ?? null, false, null,
+        ],
+        CASTS.listCyclesV4,
+      );
+
+    // only_with_phone = true hides phone-less; false shows phone-less
+    const withPhone = await listCommon({ projectId: "PROJ_P4_UNIF", onlyWithPhone: true });
+    const withPhoneIds = new Set(withPhone.items.map((it) => it.care_cycle_id));
+    assert.equal(withPhoneIds.has(cHrpOld), true);
+    assert.equal(withPhoneIds.has(cVendPhone), true);
+    assert.equal(withPhoneIds.has(cFbLead.care_cycle_id), true);
+    assert.equal(withPhoneIds.has(cVendNoPhone), false, "only_with_phone=true must hide phone-less cycle");
+    assert.equal(withPhoneIds.has(cCtvNew), false, "target_project_id=PROJ_P4_UNIF must exclude PROJ_HF2_B");
+
+    const includeNoPhone = await listCommon({ projectId: "PROJ_P4_UNIF", onlyWithPhone: false });
+    assert.equal(includeNoPhone.items.some((it) => it.care_cycle_id === cVendNoPhone), true, "only_with_phone=false must include phone-less cycle");
+
+    // source_channel, offboarding_origin_kind, min_off_days, and search (Vendor name & leave reason)
+    const fbOnly = await listCommon({ sourceChannel: "FACEBOOK", projectId: "PROJ_P4_UNIF" });
+    assert.deepEqual(fbOnly.items.map((it) => it.care_cycle_id), [cFbLead.care_cycle_id]);
+
+    const hrpOnly = await listCommon({ originKind: "HRP_DIRECT", projectId: "PROJ_P4_UNIF" });
+    assert.deepEqual(hrpOnly.items.map((it) => it.care_cycle_id), [cHrpOld]);
+
+    const ctvOnly = await listCommon({ originKind: "HRP_CTV", projectId: "PROJ_HF2_B" });
+    assert.equal(ctvOnly.items.some((it) => it.care_cycle_id === cCtvNew), true);
+    assert.ok(ctvOnly.items.every((it) => it.offboarding_origin_kind === "HRP_CTV"));
+
+    const minOff20 = await listCommon({ minOffDays: 20, onlyWithPhone: false });
+    const minOffIds = new Set(minOff20.items.map((it) => it.care_cycle_id));
+    assert.equal(minOffIds.has(cHrpOld), true);
+    assert.equal(minOffIds.has(cVendPhone), true);
+    assert.equal(minOffIds.has(cVendNoPhone), true);
+    assert.equal(minOffIds.has(cCtvNew), false, "5 days off excluded by min_off_days=20");
+    assert.equal(minOffIds.has(cFbLead.care_cycle_id), false, "non-offboarding lead excluded by min_off_days=20");
+
+    const searchVendor = await listCommon({ search: "NCC Thống Nhất V4", onlyWithPhone: false });
+    assert.deepEqual(searchVendor.items.map((it) => it.care_cycle_id).sort(), [cVendPhone, cVendNoPhone].sort());
+
+    const searchReason = await listCommon({ search: "chuyển vùng miền" });
+    assert.deepEqual(searchReason.items.map((it) => it.care_cycle_id), [cHrpOld]);
+
+    // min_off_days 0..3650 parity with API (#1021 Must-fix #5): 1000 allowed, 3651 PT400
+    const minOff1000 = await listCommon({ minOffDays: 1000, projectId: "PROJ_P4_UNIF" });
+    assert.deepEqual(minOff1000.items, []);
+    await expectRpcError(
+      db,
+      "crm_list_care_cycles_v4",
+      [
+        actors.manager.auth, actors.manager.app, null, null, null, null, "PROJ_P4_UNIF", null, null, null,
+        false, false, false, 1, 20, null, null, "ALL", "COMMON_POOL", null, 3651, true, false, null,
+      ],
+      CASTS.listCyclesV4,
+      "PT400",
+      /CRM_VALIDATION_ERROR/,
+    );
+    const dispMinOff1000 = await rpcOn(
+      db,
+      "crm_assign_or_claim_cycles_v3",
+      [
+        actors.manager.auth, actors.manager.app, "AUTO_DISPATCH_WEIGHTED",
+        null, null, 20, "Test min_off_days=1000", nextIdem("unif_min1000"),
+        "ALL", "OFFBOARDING", null, "PROJ_P4_UNIF", null, 1000, true, null,
+      ],
+      CASTS.assignClaimV3,
+    );
+    assert.equal(dispMinOff1000.dispatched_count, 0);
+    await expectRpcError(
+      db,
+      "crm_assign_or_claim_cycles_v3",
+      [
+        actors.manager.auth, actors.manager.app, "AUTO_DISPATCH_WEIGHTED",
+        null, null, 20, "Test min_off_days=3651", nextIdem("unif_min3651"),
+        "ALL", "OFFBOARDING", null, "PROJ_P4_UNIF", null, 3651, true, null,
+      ],
+      CASTS.assignClaimV3,
+      "PT400",
+      /CRM_VALIDATION_ERROR/,
+    );
+
+    // Configure active weighted dispatch pool (mktAgent & nvtdAgent) and verify filtered AUTO_DISPATCH_WEIGHTED
+    const curWeights = await rpcOn(db, "crm_list_dispatch_weights_v1", [actors.crmAdmin.auth, actors.crmAdmin.app], CASTS.listDispatchWeights);
+    const curByUser = new Map((curWeights.items ?? []).map((w) => [w.app_user_id, w]));
+    for (const [uid, w] of curByUser.entries()) {
+      if (w.is_active_for_dispatch && uid !== mktAgent.app && uid !== nvtdAgent.app) {
+        await rpcOn(
+          db,
+          "crm_upsert_dispatch_weight_v1",
+          [actors.crmAdmin.auth, actors.crmAdmin.app, uid, 1, false, null, "Deactivate for Pillar 4", w.version, nextIdem("p4_w_off")],
+          CASTS.upsertDispatchWeight,
+        );
+      }
+    }
+    for (const targetAg of [mktAgent, nvtdAgent]) {
+      const existing = curByUser.get(targetAg.app);
+      await rpcOn(
+        db,
+        "crm_upsert_dispatch_weight_v1",
+        [actors.crmAdmin.auth, actors.crmAdmin.app, targetAg.app, 1.0, true, 100, "Active for Pillar 4", existing?.version ?? null, nextIdem("p4_w_on")],
+        CASTS.upsertDispatchWeight,
+      );
+    }
+
+    // Filtered AUTO_DISPATCH_WEIGHTED #1: VENDOR + PROJ_P4_UNIF + min_off_days=20 + only_with_phone=true + search='NCC Thống Nhất V4'
+    // -> dispatches EXACTLY [cVendPhone] (proves VENDOR dispatch works & phone-less cVendNoPhone is skipped!)
+    const dispVendor = await rpcOn(
+      db,
+      "crm_assign_or_claim_cycles_v3",
+      [
+        actors.manager.auth, actors.manager.app, "AUTO_DISPATCH_WEIGHTED",
+        null, null, 20, "Chia đều Vendor có SĐT", nextIdem("unif_disp_v"),
+        "ALL", "OFFBOARDING", "VENDOR", "PROJ_P4_UNIF", null, 20, true, "NCC Thống Nhất V4",
+      ],
+      CASTS.assignClaimV3,
+    );
+    assert.equal(dispVendor.dispatched_count, 1);
+    assert.deepEqual(dispVendor.affected_cycle_ids, [cVendPhone]);
+
+    const { rows: [noPhoneStillQ] } = await db.query(
+      "select queue_state, assigned_app_user_id from public.crm_care_cycles where care_cycle_id = $1::uuid",
+      [cVendNoPhone],
+    );
+    assert.equal(noPhoneStillQ.queue_state, "QUEUED", "phone-less VENDOR cycle must stay QUEUED when only_with_phone=true");
+    assert.equal(noPhoneStillQ.assigned_app_user_id, null);
+
+    // Filtered AUTO_DISPATCH_WEIGHTED #2: OFFBOARDING + PROJ_P4_UNIF + min_off_days=20 + only_with_phone=true -> dispatches EXACTLY [cHrpOld]
+    const dispHrp = await rpcOn(
+      db,
+      "crm_assign_or_claim_cycles_v3",
+      [
+        actors.manager.auth, actors.manager.app, "AUTO_DISPATCH_WEIGHTED",
+        null, null, 20, "Chia đều Offboarding PROJ_P4_UNIF có SĐT", nextIdem("unif_disp_h"),
+        "ALL", "OFFBOARDING", null, "PROJ_P4_UNIF", null, 20, true, null,
+      ],
+      CASTS.assignClaimV3,
+    );
+    assert.equal(dispHrp.dispatched_count, 1);
+    assert.deepEqual(dispHrp.affected_cycle_ids, [cHrpOld]);
+
+    // Filtered AUTO_DISPATCH_WEIGHTED #3: VENDOR + PROJ_P4_UNIF + only_with_phone=false -> dispatches EXACTLY [cVendNoPhone]
+    const dispNoPhone = await rpcOn(
+      db,
+      "crm_assign_or_claim_cycles_v3",
+      [
+        actors.manager.auth, actors.manager.app, "AUTO_DISPATCH_WEIGHTED",
+        null, null, 20, "Chia đều Vendor kể cả không SĐT", nextIdem("unif_disp_np"),
+        "ALL", "OFFBOARDING", "VENDOR", "PROJ_P4_UNIF", null, 20, false, "NCC Thống Nhất V4",
+      ],
+      CASTS.assignClaimV3,
+    );
+    assert.equal(dispNoPhone.dispatched_count, 1);
+    assert.deepEqual(dispNoPhone.affected_cycle_ids, [cVendNoPhone]);
   });
 });

@@ -40,6 +40,8 @@ import {
   type ListCareCyclesQuery,
   type ListOffboardingQuery,
   type LookupEntriesForDisputeInput,
+  type ManageStopCareInput,
+  type ManageStopCareResult,
   type MarkNotificationsReadInput,
   type RecordContactAttemptInput,
   type ResolveAttributionDisputeInput,
@@ -195,6 +197,9 @@ export type CrmRepository = {
   assignOrClaimCycles(
     input: CrmActorRef & AssignOrClaimCyclesInput,
   ): Promise<CrmRepoResult<Record<string, unknown>>>;
+  manageStopCare(
+    input: CrmActorRef & ManageStopCareInput,
+  ): Promise<CrmRepoResult<ManageStopCareResult>>;
   setCareCycleTags(
     input: CrmActorRef & SetCareCycleTagsInput,
   ): Promise<CrmRepoResult<{ updated_count: number; care_cycle_ids: string[]; replayed?: boolean }>>;
@@ -306,7 +311,7 @@ export function createCrmRepository(
     },
 
     listCareCycles(input) {
-      return callCrmRpc(rpc, "crm_list_care_cycles_v3", {
+      return callCrmRpc(rpc, "crm_list_care_cycles_v4", {
         p_auth_subject: input.auth_subject,
         p_app_user_id: input.app_user_id,
         p_queue_state: input.queue_state,
@@ -325,6 +330,12 @@ export function createCrmRepository(
         p_tag_ids: input.tag_ids,
         p_schedule_filter: input.schedule_filter,
         p_pool_bucket: input.pool_bucket,
+        p_pool_view: input.pool_view,
+        p_offboarding_origin_kind: input.offboarding_origin_kind,
+        p_min_off_days: input.min_off_days,
+        p_only_with_phone: input.only_with_phone,
+        p_only_stop_care_proposed: input.only_stop_care_proposed,
+        p_stop_care_reason_code: input.stop_care_reason_code,
       });
     },
 
@@ -358,7 +369,7 @@ export function createCrmRepository(
     },
 
     assignOrClaimCycles(input) {
-      return callCrmRpc(rpc, "crm_assign_or_claim_cycles_v2", {
+      return callCrmRpc(rpc, "crm_assign_or_claim_cycles_v3", {
         p_auth_subject: input.auth_subject,
         p_app_user_id: input.app_user_id,
         p_action: input.action,
@@ -368,6 +379,25 @@ export function createCrmRepository(
         p_reason: input.reason,
         p_idempotency_key: input.idempotency_key,
         p_pool_bucket: input.pool_bucket,
+        p_source_channel: input.source_channel,
+        p_offboarding_origin_kind: input.offboarding_origin_kind,
+        p_project_id: input.project_id,
+        p_industrial_park_id: input.industrial_park_id,
+        p_min_off_days: input.min_off_days,
+        p_only_with_phone: input.only_with_phone,
+        p_search: input.search,
+      });
+    },
+
+    manageStopCare(input) {
+      return callCrmRpc(rpc, "crm_manage_stop_care_v1", {
+        p_auth_subject: input.auth_subject,
+        p_app_user_id: input.app_user_id,
+        p_action: input.action,
+        p_care_cycle_ids: input.care_cycle_ids,
+        p_reason_code: input.reason_code,
+        p_note: input.note,
+        p_idempotency_key: input.idempotency_key,
       });
     },
 

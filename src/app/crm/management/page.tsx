@@ -11,16 +11,15 @@ import { resolveCrmAccessForRequest } from "@/lib/navigation/resolve-nav-actor";
 export const dynamic = "force-dynamic";
 
 export const metadata = {
-  title: "Đối soát & Quản lý | CRM",
+  title: "Quản lý CRM",
 };
 
 const ALLOWED_MANAGEMENT_TABS = new Set<CrmManagementTab>([
   "queue",
-  "campaigns",
   "reconcile",
-  "weights",
-  "settings",
   "analytics",
+  "settings",
+  "weights",
 ]);
 
 function parseManagementTab(raw: string | string[] | undefined): CrmManagementTab | null {
@@ -49,8 +48,12 @@ export default async function CrmManagementPage({
 
   const requestedTab = parseManagementTab(resolvedSearchParams?.tab);
   let initialTab: CrmManagementTab = "queue";
+  let focusWeights = false;
   if (!access.canManageCrm) {
     initialTab = requestedTab === "weights" ? "weights" : "analytics";
+  } else if (requestedTab === "weights") {
+    initialTab = "settings";
+    focusWeights = true;
   } else if (requestedTab) {
     initialTab =
       requestedTab === "analytics" && !access.canViewBodAnalytics
@@ -60,7 +63,11 @@ export default async function CrmManagementPage({
 
   return (
     <Suspense fallback={null}>
-      <CrmManagementWorkspace access={access} initialTab={initialTab} />
+      <CrmManagementWorkspace
+        access={access}
+        initialTab={initialTab}
+        focusWeights={focusWeights}
+      />
     </Suspense>
   );
 }
