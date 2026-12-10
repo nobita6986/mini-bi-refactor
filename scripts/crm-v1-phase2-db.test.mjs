@@ -505,7 +505,7 @@ describe("CRM V1 Phase 2 — Real PG18 Tags, Masking, Helper RPCs & Additive Ana
         ["KHONG_NGHE_MAY", "Không nghe máy", "slate", "CONTACTING", 60, true],
         ["CAN_KY_TUC_XA", "Cần ký túc xá", "violet", null, 70, true],
         ["DA_HEN", "Đã hẹn", "amber", "INTERVIEW_SCHEDULED", 80, true],
-        ["DA_DONG_Y_NHAN_VIEC", "Đã đồng ý nhận việc", "emerald", "WAITING_INTAKE", 90, true],
+        ["DA_DONG_Y_NHAN_VIEC", "Đã đồng ý nhận việc", "emerald", "INTERVIEW_SCHEDULED", 90, true],
         ["TU_CHOI_CO_VIEC_KHAC", "Từ chối / Đã có việc khác", "rose", "CLOSED_NO_CONVERT", 100, true],
       ],
     );
@@ -1011,7 +1011,7 @@ describe("CRM V1 Phase 2 — Real PG18 Tags, Masking, Helper RPCs & Additive Ana
     assert.equal(convRes.created_new_worker, true);
     assert.match(convRes.worker_code, /^NLD-[0-9]{7,}$/);
     assert.equal(convRes.conversion.conversion_status, "WAITING_ENTRY");
-    assert.equal(convRes.conversion.cycle_stage, "WAITING_INTAKE");
+    assert.equal(convRes.conversion.cycle_stage, "INTERVIEW_SCHEDULED");
 
     const convReplay = await rpcOn(
       db,
@@ -1026,7 +1026,7 @@ describe("CRM V1 Phase 2 — Real PG18 Tags, Masking, Helper RPCs & Additive Ana
     const listedWithWorkerCode = await rpcOn(
       db,
       "crm_list_care_cycles_v2",
-      [actors.agent1.auth, actors.agent1.app, "ASSIGNED", "WAITING_INTAKE", null, null, null, null, null, "Tier1 Mới", false, false, false, 1, 10, null, null],
+      [actors.agent1.auth, actors.agent1.app, "ASSIGNED", "INTERVIEW_SCHEDULED", null, null, null, null, null, "Tier1 Mới", false, false, false, 1, 10, null, null],
       CASTS.listCyclesV2,
     );
     assert.equal(listedWithWorkerCode.items[0].worker_code, convRes.worker_code);

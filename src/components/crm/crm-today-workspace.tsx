@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -18,10 +18,11 @@ import {
   UserPlus,
 } from "lucide-react";
 
-import type {
-  CrmAccess,
-  CrmCatalogs,
-  CrmTodayWorkspace as CrmTodayWorkspaceData,
+import {
+  formatCrmAttemptOutcomeLabel,
+  type CrmAccess,
+  type CrmCatalogs,
+  type CrmTodayWorkspace as CrmTodayWorkspaceData,
 } from "@/lib/crm/crm-contract";
 import { EmptyState } from "@/components/reporting/empty-state";
 import { ErrorState } from "@/components/reporting/error-state";
@@ -40,7 +41,6 @@ import {
 import { CrmLeadDrawer } from "./crm-lead-drawer";
 import { CrmNewLeadDrawer } from "./crm-new-lead-drawer";
 import {
-  CRM_OUTCOME_LABELS,
   CRM_STAGE_LABELS,
   CrmQuickLogPopover,
   type CrmServerAccess,
@@ -54,17 +54,25 @@ import styles from "./crm-shared.module.css";
 const APPT_KIND_LABELS: Readonly<Record<string, string>> = {
   CALLBACK: "Gọi lại",
   INTERVIEW: "Phỏng vấn",
-  JOINING: "Ra cổng nhận việc",
 };
 
-export function CrmTodayWorkspace({ access }: { access: CrmServerAccess }) {
+export function CrmTodayWorkspace({
+  access,
+  initialToday,
+}: {
+  access: CrmServerAccess;
+  initialToday?: CrmTodayWorkspaceData | null;
+}) {
   const router = useRouter();
   const notify = useNotify();
+  const skipInitialFetchRef = useRef(initialToday !== undefined);
 
-  const [today, setToday] = useState<CrmTodayWorkspaceData | null>(null);
+  const [today, setToday] = useState<CrmTodayWorkspaceData | null>(
+    initialToday ?? null,
+  );
   const [crmAccess, setCrmAccess] = useState<CrmAccess | null>(null);
   const [catalogs, setCatalogs] = useState<CrmCatalogs | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(initialToday === undefined);
   const [error, setError] = useState<string | null>(null);
 
   const [claimingNext, setClaimingNext] = useState(false);
@@ -95,6 +103,10 @@ export function CrmTodayWorkspace({ access }: { access: CrmServerAccess }) {
   }, [fetchWorkspace]);
 
   useEffect(() => {
+    if (skipInitialFetchRef.current) {
+      skipInitialFetchRef.current = false;
+      return;
+    }
     let active = true;
     void (async () => {
       await Promise.resolve();
@@ -109,6 +121,17 @@ export function CrmTodayWorkspace({ access }: { access: CrmServerAccess }) {
     () => (today?.due_cycles ?? []).map((item) => item.care_cycle_id),
     [today],
   );
+
+  const myCycleIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const item of today?.due_cycles ?? []) {
+      ids.add(item.care_cycle_id);
+    }
+    for (const appt of today?.today_appointments ?? []) {
+      ids.add(appt.care_cycle_id);
+    }
+    return ids;
+  }, [today]);
 
   const activeTags = useMemo(
     () => (catalogs?.tags ?? []).filter((t) => t.active !== false),
@@ -247,6 +270,7 @@ export function CrmTodayWorkspace({ access }: { access: CrmServerAccess }) {
                 onClick={() =>
                   router.push("/crm/leads?stage=INTERVIEW_SCHEDULED&schedule_filter=TODAY")
                 }
+                data-tone={today.counts.today_interviews > 0 ? "success" : undefined}
                 className={styles.kpiCard}
               >
                 <div className="flex items-center justify-between gap-2">
@@ -256,24 +280,6 @@ export function CrmTodayWorkspace({ access }: { access: CrmServerAccess }) {
                 <div className="flex items-baseline justify-between gap-2">
                   <span className={styles.kpiValue}>{today.counts.today_interviews}</span>
                   <span className="text-[11px] font-medium text-primary">Xem lịch</span>
-                </div>
-              </button>
-
-              <button
-                type="button"
-                onClick={() =>
-                  router.push("/crm/leads?stage=WAITING_INTAKE&schedule_filter=TODAY")
-                }
-                data-tone={today.counts.today_joinings > 0 ? "success" : undefined}
-                className={styles.kpiCard}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className={styles.kpiLabel}>Hẹn ra cổng nhận việc</span>
-                  <CalendarCheck className="h-4 w-4 text-emerald-600 dark:text-emerald-300 shrink-0" />
-                </div>
-                <div className="flex items-baseline justify-between gap-2">
-                  <span className={styles.kpiValue}>{today.counts.today_joinings}</span>
-                  <span className="text-[11px] font-medium text-primary">Theo dõi</span>
                 </div>
               </button>
 
@@ -429,9 +435,7 @@ export function CrmTodayWorkspace({ access }: { access: CrmServerAccess }) {
                               {item.last_outcome_code ? (
                                 <span>
                                   Lần trước:{" "}
-                                  {CRM_OUTCOME_LABELS[
-                                    item.last_outcome_code as keyof typeof CRM_OUTCOME_LABELS
-                                  ] ?? item.last_outcome_code}
+                                  {formatCrmAttemptOutcomeLabel(item.last_outcome_code)}
                                 </span>
                               ) : null}
                               {item.next_action_due_at ? (
@@ -511,7 +515,7 @@ export function CrmTodayWorkspace({ access }: { access: CrmServerAccess }) {
                       Lịch hẹn trong ngày
                     </h2>
                     <p className="text-xs text-muted">
-                      Gọi lại, phỏng vấn và ra cổng nhận việc hôm nay.
+                      Gọi lại và phỏng vấn hôm nay.
                     </p>
                   </div>
                   <StatusBadge
@@ -525,7 +529,7 @@ export function CrmTodayWorkspace({ access }: { access: CrmServerAccess }) {
                   <div className="p-4">
                     <EmptyState
                       title="Chưa có lịch hẹn trong ngày"
-                      description="Các lịch hẹn Gọi lại, Phỏng vấn hoặc Ra cổng đặt cho hôm nay sẽ xuất hiện tại đây."
+                      description="Các lịch hẹn Gọi lại hoặc Phỏng vấn đặt cho hôm nay sẽ xuất hiện tại đây."
                     />
                   </div>
                 ) : (
@@ -548,11 +552,9 @@ export function CrmTodayWorkspace({ access }: { access: CrmServerAccess }) {
                               </button>
                               <StatusBadge
                                 tone={
-                                  appt.appointment_kind === "JOINING"
-                                    ? "success"
-                                    : appt.appointment_kind === "INTERVIEW"
-                                      ? "primary"
-                                      : "warning"
+                                  appt.appointment_kind === "INTERVIEW"
+                                    ? "primary"
+                                    : "warning"
                                 }
                               >
                                 {APPT_KIND_LABELS[appt.appointment_kind] ?? appt.appointment_kind}
@@ -615,6 +617,140 @@ export function CrmTodayWorkspace({ access }: { access: CrmServerAccess }) {
                 )}
               </section>
             </div>
+
+            {today.managed_project_appointments &&
+            today.managed_project_appointments.length > 0 ? (
+              <section
+                data-testid="crm-today-managed-project-appointments"
+                aria-label="Ứng viên hẹn đến dự án tôi quản lý"
+                className={styles.crmPanel}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <CalendarCheck
+                      className="h-4 w-4 shrink-0 text-primary"
+                      aria-hidden="true"
+                    />
+                    <div className="min-w-0">
+                      <h2 className="text-sm font-semibold text-[var(--navy)] sm:text-base">
+                        Ứng viên hẹn đến dự án tôi quản lý
+                      </h2>
+                      <p className="text-xs text-muted">
+                        Ứng viên có lịch hẹn phỏng vấn sắp đến dự án bạn đang phụ trách (hôm nay và 7 ngày tới).
+                      </p>
+                    </div>
+                  </div>
+                  <StatusBadge tone="primary" dot className={styles.tabular}>
+                    {today.managed_project_appointments.length} ứng viên
+                  </StatusBadge>
+                </div>
+
+                <div className={styles.queueList}>
+                  {today.managed_project_appointments.map((appt) => {
+                    const telHref = toTelHref(appt.phone_normalized);
+                    const zaloHref = toZaloHref(appt.phone_normalized);
+                    const intakeSearch = appt.worker_code || appt.phone_normalized || "";
+                    const intakeHref = intakeSearch
+                      ? `/direct-entry/workers?search=${encodeURIComponent(intakeSearch)}`
+                      : "/direct-entry/workers";
+                    const welcomeNote = [appt.location_text, appt.note]
+                      .filter(Boolean)
+                      .join(" · ");
+                    const canOpenDrawer =
+                      canManage || myCycleIds.has(appt.care_cycle_id);
+                    return (
+                      <div key={appt.appointment_id} className={styles.queueRow}>
+                        <div className="min-w-0 flex-1 space-y-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {canOpenDrawer ? (
+                              <button
+                                type="button"
+                                onClick={() => setDrawerCycleId(appt.care_cycle_id)}
+                                className="text-sm font-semibold text-[var(--navy)] hover:text-primary hover:underline text-left"
+                              >
+                                {appt.full_name}
+                              </button>
+                            ) : (
+                              <span className="text-sm font-semibold text-[var(--navy)]">
+                                {appt.full_name}
+                              </span>
+                            )}
+                            {appt.worker_code ? (
+                              <StatusBadge tone="success">
+                                {appt.worker_code}
+                              </StatusBadge>
+                            ) : null}
+                            {appt.project_name ? (
+                              <StatusBadge tone="info">
+                                {appt.project_name}
+                              </StatusBadge>
+                            ) : null}
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted">
+                            <span
+                              className={cn(
+                                "font-semibold text-foreground",
+                                styles.tabular,
+                              )}
+                            >
+                              {formatHcmDateTime(appt.scheduled_at)}
+                            </span>
+                            <span
+                              className={cn(
+                                "font-mono font-semibold text-foreground",
+                                styles.tabular,
+                              )}
+                            >
+                              {appt.phone_normalized ?? "Chưa có SĐT"}
+                            </span>
+                            {appt.assigned_display_name ? (
+                              <span>NV tư vấn: {appt.assigned_display_name}</span>
+                            ) : null}
+                          </div>
+
+                          {welcomeNote ? (
+                            <p className="text-xs text-muted whitespace-pre-wrap">
+                              Ghi chú tiếp đón: {welcomeNote}
+                            </p>
+                          ) : null}
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {telHref ? (
+                            <a
+                              href={telHref}
+                              className={buttonClasses({ variant: "primary", size: "sm" })}
+                            >
+                              <Phone className="h-3.5 w-3.5" aria-hidden="true" />
+                              <span>Gọi</span>
+                            </a>
+                          ) : null}
+                          {zaloHref ? (
+                            <a
+                              href={zaloHref}
+                              target="_blank"
+                              rel="noreferrer"
+                              className={buttonClasses({ variant: "outline", size: "sm" })}
+                            >
+                              <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                              <span>Zalo</span>
+                            </a>
+                          ) : null}
+                          <Link
+                            href={intakeHref}
+                            className={buttonClasses({ variant: "secondary", size: "sm" })}
+                          >
+                            <UserPlus className="h-3.5 w-3.5" aria-hidden="true" />
+                            <span>Nhập hồ sơ NLĐ</span>
+                          </Link>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
+            ) : null}
           </>
         ) : loading ? (
           <div className={cn(styles.crmPanel, "p-8 text-center text-sm text-muted")}>

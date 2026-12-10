@@ -11,16 +11,22 @@ import {
   parseAnalyticsSummaryQuery,
   parseAssignOrClaimCyclesBody,
   parseConvertTier1ByCccdBody,
+  parseCreateAttributionDisputeBody,
   parseCreateManualLeadBody,
   parseDeleteFilterPresetRequest,
   parseEnqueueOffboardingBody,
+  parseListAttributionDisputesQuery,
   parseListCampaignsQuery,
   parseListCareCyclesQuery,
+  parseListNotificationsQuery,
   parseListOffboardingQuery,
   parseListReconcileQuery,
   parseListTagsQuery,
+  parseLookupEntriesForDisputeBody,
+  parseMarkNotificationsReadBody,
   parsePhoneCheckBody,
   parseRecordContactAttemptBody,
+  parseResolveAttributionDisputeBody,
   parseResolveReconcileBody,
   parseSetCareCycleTagsBody,
   parseUpdatePolicyBody,
@@ -749,4 +755,119 @@ export async function handlePostCrmPriorityReclaimCron(
     return failJson("CRM_UNAVAILABLE", 500);
   }
   return crmOk(outcome.data, 200);
+}
+
+// Notifications intentionally skip crm_resolve_actor_access so pure internal
+// Project Managers (without CRM roles) can receive PROJECT_APPOINTMENT alerts;
+// the RPC itself returns 0-PII empty data for BOD-only/non-CRM/non-PM actors.
+export function handleGetCrmNotifications(
+  request: Request,
+  enabledFlag: string | undefined,
+  dependencies: CrmApiDependencies,
+): Promise<Response> {
+  return runCrmGet(
+    request,
+    enabledFlag,
+    dependencies,
+    (url) => parseListNotificationsQuery(url.searchParams),
+    (actor, query) =>
+      dependencies.repository.listNotifications({ ...actor, ...query }),
+  );
+}
+
+export function handlePostCrmNotificationsRead(
+  request: Request,
+  enabledFlag: string | undefined,
+  dependencies: CrmApiDependencies,
+): Promise<Response> {
+  return runCrmMutation(
+    request,
+    enabledFlag,
+    dependencies,
+    (url, rawBody) => {
+      if (!url.searchParams.keys().next().done) {
+        return { ok: false, code: "INVALID_QUERY" };
+      }
+      return parseMarkNotificationsReadBody(rawBody);
+    },
+    (actor, body) =>
+      dependencies.repository.markNotificationsRead({ ...actor, ...body }),
+  );
+}
+
+export function handlePostCrmDisputesLookup(
+  request: Request,
+  enabledFlag: string | undefined,
+  dependencies: CrmApiDependencies,
+): Promise<Response> {
+  return runCrmMutation(
+    request,
+    enabledFlag,
+    dependencies,
+    (url, rawBody) => {
+      if (!url.searchParams.keys().next().done) {
+        return { ok: false, code: "INVALID_QUERY" };
+      }
+      return parseLookupEntriesForDisputeBody(rawBody);
+    },
+    (actor, body) =>
+      dependencies.repository.lookupEntriesForDispute({ ...actor, ...body }),
+  );
+}
+
+export function handleGetCrmDisputes(
+  request: Request,
+  enabledFlag: string | undefined,
+  dependencies: CrmApiDependencies,
+): Promise<Response> {
+  return runCrmGet(
+    request,
+    enabledFlag,
+    dependencies,
+    (url) => parseListAttributionDisputesQuery(url.searchParams),
+    (actor, query) =>
+      dependencies.repository.listAttributionDisputes({ ...actor, ...query }),
+  );
+}
+
+export function handlePostCrmDisputes(
+  request: Request,
+  enabledFlag: string | undefined,
+  dependencies: CrmApiDependencies,
+): Promise<Response> {
+  return runCrmMutation(
+    request,
+    enabledFlag,
+    dependencies,
+    (url, rawBody, headerKey) => {
+      if (!url.searchParams.keys().next().done) {
+        return { ok: false, code: "INVALID_QUERY" };
+      }
+      return parseCreateAttributionDisputeBody(rawBody, headerKey);
+    },
+    (actor, body) =>
+      dependencies.repository.createAttributionDispute({ ...actor, ...body }),
+    { createdStatus: 201 },
+  );
+}
+
+export function handlePostCrmResolveDispute(
+  request: Request,
+  disputeId: string,
+  enabledFlag: string | undefined,
+  dependencies: CrmApiDependencies,
+): Promise<Response> {
+  return runCrmMutation(
+    request,
+    enabledFlag,
+    dependencies,
+    (url, rawBody, headerKey) => {
+      if (!url.searchParams.keys().next().done) {
+        return { ok: false, code: "INVALID_QUERY" };
+      }
+      return parseResolveAttributionDisputeBody(disputeId, rawBody, headerKey);
+    },
+    (actor, body) =>
+      dependencies.repository.resolveAttributionDispute({ ...actor, ...body }),
+  );
 }

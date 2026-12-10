@@ -410,7 +410,7 @@ test("PageShell & globals.css unify Web BI content frame at max-w-[1440px] witho
   }
 });
 
-test("header controls keep Bell quick link for Bản tin HRPartner, remove ApplicationNotificationsControl from AppShell, and keep compact 1024px fit", () => {
+test("header controls keep Megaphone quick link for Bản tin HRPartner, remove ApplicationNotificationsControl from AppShell, and keep compact 1024px fit", () => {
   const notificationsSource = readFileSync(
     new URL("./application-notifications-control.tsx", import.meta.url),
     "utf8",
@@ -424,7 +424,8 @@ test("header controls keep Bell quick link for Bản tin HRPartner, remove Appli
   assert.doesNotMatch(appShellSource, /ApplicationNotificationsControl/);
   assert.doesNotMatch(appShellSource, /application-notifications-control/);
 
-  assert.match(appShellSource, /import \{ Bell \} from "lucide-react"/);
+  assert.match(appShellSource, /import \{ Megaphone \} from "lucide-react"/);
+  assert.doesNotMatch(appShellSource, /\bBell\b/);
   assert.match(
     appShellSource,
     /const canViewBulletins =\s*desktopMenuItems\.some\(\(item\) => item\.id === "bulletins"\) \|\|\s*mobileMenuItems\.some\(\(item\) => item\.id === "bulletins"\)/,
@@ -437,7 +438,7 @@ test("header controls keep Bell quick link for Bản tin HRPartner, remove Appli
   assert.match(appShellSource, /aria-label="Bản tin HRPartner"/);
   assert.match(appShellSource, /title="Bản tin HRPartner"/);
   assert.match(appShellSource, /data-testid="bulletins-header-link"/);
-  assert.match(appShellSource, /<Bell className="h-4 w-4" aria-hidden="true" \/>/);
+  assert.match(appShellSource, /<Megaphone className="h-4 w-4" aria-hidden="true" \/>/);
 
   assert.match(topNavShellSource, /lg:flex-nowrap lg:gap-1 lg:px-2\.5 xl:gap-1\.5 xl:px-4 2xl:gap-2\.5 2xl:px-6/);
   assert.match(topNavShellSource, /className="h-6 w-auto xl:h-7 2xl:h-9"/);

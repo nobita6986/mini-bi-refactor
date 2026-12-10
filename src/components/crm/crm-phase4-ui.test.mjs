@@ -146,12 +146,13 @@ export function useSearchParams() { return new URLSearchParams(); }`,
         source: `import { createElement } from "react";
 const makeIcon = (name) => function Icon(props) { return createElement("svg", { "data-icon": name, ...props }); };
 const names = [
-  "AlertTriangle","ArrowLeft","ArrowRight","BarChart3","Bookmark","Bot","Calendar","Check","CheckCircle2",
-  "CheckSquare","ChevronLeft","ChevronRight","Clock","Copy","ExternalLink","Filter","Lock","Megaphone","MessageSquare",
+  "AlertCircle","AlertTriangle","ArrowLeft","ArrowRight","BarChart3","Bookmark","Bot","Calendar","CalendarCheck","CalendarClock","Check","CheckCircle2",
+  "CheckSquare","ChevronDown","ChevronLeft","ChevronRight","ChevronUp","Clock","Copy","ExternalLink","Filter","Inbox","LayoutGrid","ListFilter","Lock","Megaphone","MessageSquare",
   "MessageSquarePlus","Phone","Plug","Plus","RefreshCw","RotateCcw","Save","Search","Send",
-  "ShieldAlert","Sparkles","Tag","Trash2","User","UserCheck","UserPlus","Users","X","XCircle"
+  "ShieldAlert","ShieldCheck","Sparkles","Table2","Tag","Trash2","User","UserCheck","UserPlus","Users","X","XCircle"
 ];
 const map = Object.fromEntries(names.map((n) => [n, makeIcon(n)]));
+export const AlertCircle = map.AlertCircle;
 export const AlertTriangle = map.AlertTriangle;
 export const ArrowLeft = map.ArrowLeft;
 export const ArrowRight = map.ArrowRight;
@@ -159,15 +160,22 @@ export const BarChart3 = map.BarChart3;
 export const Bookmark = map.Bookmark;
 export const Bot = map.Bot;
 export const Calendar = map.Calendar;
+export const CalendarCheck = map.CalendarCheck;
+export const CalendarClock = map.CalendarClock;
 export const Check = map.Check;
 export const CheckCircle2 = map.CheckCircle2;
 export const CheckSquare = map.CheckSquare;
+export const ChevronDown = map.ChevronDown;
 export const ChevronLeft = map.ChevronLeft;
 export const ChevronRight = map.ChevronRight;
+export const ChevronUp = map.ChevronUp;
 export const Clock = map.Clock;
 export const Copy = map.Copy;
 export const ExternalLink = map.ExternalLink;
 export const Filter = map.Filter;
+export const Inbox = map.Inbox;
+export const LayoutGrid = map.LayoutGrid;
+export const ListFilter = map.ListFilter;
 export const Lock = map.Lock;
 export const Megaphone = map.Megaphone;
 export const MessageSquare = map.MessageSquare;
@@ -181,7 +189,9 @@ export const Save = map.Save;
 export const Search = map.Search;
 export const Send = map.Send;
 export const ShieldAlert = map.ShieldAlert;
+export const ShieldCheck = map.ShieldCheck;
 export const Sparkles = map.Sparkles;
+export const Table2 = map.Table2;
 export const Tag = map.Tag;
 export const Trash2 = map.Trash2;
 export const User = map.User;
@@ -266,6 +276,18 @@ const {
 } = await import("@/components/crm/crm-inbox-workspace");
 const { CrmReEngagementWorkspace } = await import(
   "@/components/crm/crm-re-engagement-workspace"
+);
+const { CrmTodayWorkspace } = await import(
+  "@/components/crm/crm-today-workspace"
+);
+const { CrmLeadsWorkspace } = await import(
+  "@/components/crm/crm-leads-workspace"
+);
+const { CrmDisputeDialog, disputeStatusBadge } = await import(
+  "@/components/crm/crm-dispute-dialog"
+);
+const { CRM_KANBAN_STAGES, CRM_STAGE_LABELS } = await import(
+  "@/components/crm/crm-quick-log-popover"
 );
 
 function renderWithNotify(element) {
@@ -1413,5 +1435,681 @@ describe("CRM Phase 4 UI — Dispatch Weights, Policy, Priority & Release", () =
         );
       }
     }
+  });
+});
+
+describe("CRM Hotfix 2 UI — Retire Joining, 4-Col Kanban, Re-engagement Phone, Today PM & Disputes", () => {
+  it("retires WAITING_INTAKE/JOINING/CONNECTED_SCHEDULED_JOINING & 'Hẹn ra cổng' across all CRM UI files and enforces 4-col responsive Kanban CSS", () => {
+    assert.deepEqual(
+      [...CRM_KANBAN_STAGES],
+      ["NEW", "CONTACTING", "INTERVIEW_SCHEDULED", "CONVERTED"],
+    );
+    assert.deepEqual(Object.keys(CRM_STAGE_LABELS), [
+      "NEW",
+      "CONTACTING",
+      "INTERVIEW_SCHEDULED",
+      "CONVERTED",
+      "CLOSED_NO_CONVERT",
+    ]);
+
+    const crmDir = path.join(repoRoot, "src/components/crm");
+    const uiFiles = readdirSync(crmDir)
+      .filter((name) => /\.(tsx|ts|css)$/.test(name))
+      .sort();
+    const retiredPatterns = [
+      /WAITING_INTAKE/,
+      /["']JOINING["']/,
+      /CONNECTED_SCHEDULED_JOINING/,
+      /Hẹn ra cổng/i,
+      /Phiếu hẹn ra cổng/i,
+      /Ra cổng nhận việc/i,
+      /Kanban 5 cột/i,
+    ];
+    for (const file of uiFiles) {
+      const content = readFileSync(path.join(crmDir, file), "utf8");
+      for (const pattern of retiredPatterns) {
+        assert.doesNotMatch(
+          content,
+          pattern,
+          `Found retired joining symbol/label ${pattern} in src/components/crm/${file}`,
+        );
+      }
+    }
+
+    // Responsive 4-col Kanban CSS guard (no min-width: 1320px; 4/2/1 col breakpoints; min-width: 0; glass skin)
+    const sharedCss = readRel("src/components/crm/crm-shared.module.css");
+    assert.doesNotMatch(sharedCss, /min-width:\s*1320px/);
+    assert.match(sharedCss, /\.kanbanBoard\s*\{[\s\S]*?repeat\(4,\s*minmax\(0,\s*1fr\)\)/);
+    assert.match(
+      sharedCss,
+      /@media\s*\(max-width:\s*1279\.98px\)\s*\{[\s\S]*?\.kanbanBoard\s*\{[\s\S]*?repeat\(2,\s*minmax\(0,\s*1fr\)\)/,
+    );
+    assert.match(
+      sharedCss,
+      /@media\s*\(max-width:\s*767\.98px\)\s*\{[\s\S]*?\.kanbanBoard\s*\{[\s\S]*?minmax\(0,\s*1fr\)/,
+    );
+    assert.match(sharedCss, /\.kanbanColumn\s*\{[\s\S]*?min-width:\s*0/);
+    assert.match(sharedCss, /\.kanbanCard\s*\{[\s\S]*?min-width:\s*0/);
+    assert.match(sharedCss, /\.kanbanStageSelect\s*\{[\s\S]*?width:\s*100%[\s\S]*?min-width:\s*0[\s\S]*?max-width:\s*100%/);
+    assert.match(sharedCss, /\.kanbanCardActions\s*\{[\s\S]*?flex-wrap:\s*wrap/);
+    assert.match(sharedCss, /html\[data-theme="hrpartner-glass"\]\)\s*\.kanbanColumn/);
+    assert.match(sharedCss, /html\[data-theme="hrpartner-glass"\]\)\s*\.kanbanCard/);
+
+    // Drawer SSR: historical CONNECTED_SCHEDULED_JOINING maps to "Chốt lịch phỏng vấn", CCCD-only convert block, INTERVIEW appointment form + bell event
+    const drawerHtml = renderWithNotify(
+      createElement(CrmLeadDrawer, {
+        careCycleId: CYCLE_ID,
+        catalogs: SAMPLE_CATALOGS,
+        access: {
+          can_access: true,
+          is_full_admin: false,
+          roles: ["CRM_AGENT"],
+          can_operate_leads: true,
+          can_self_claim_queue: true,
+          can_manage_crm: false,
+          can_admin_crm: false,
+          can_view_bod_analytics: false,
+          actor_person_id: null,
+        },
+        initialDetail: {
+          cycle: {
+            care_cycle_id: CYCLE_ID,
+            contact_id: CONTACT_ID,
+            queue_state: "ASSIGNED",
+            stage: "INTERVIEW_SCHEDULED",
+            phone_masked: false,
+            tags: [],
+            assigned_app_user_id: AGENT_A_ID,
+            assigned_display_name: "Nguyễn Thị Hoa",
+            assigned_person_id: null,
+            assigned_at: "2026-12-10T01:00:00.000Z",
+            assignment_origin: "MANUAL_ASSIGN",
+            priority_reclaim_due_at: null,
+            previous_assigned_app_user_id: null,
+            last_reclaim_reason: null,
+            reclaimed_to_pool_count: 0,
+            first_attempt_at: "2026-12-10T01:05:00.000Z",
+            last_attempt_at: "2026-12-10T01:05:00.000Z",
+            last_meaningful_touch_at: "2026-12-10T01:05:00.000Z",
+            last_outcome_code: "CONNECTED_SCHEDULED_JOINING",
+            next_action_due_at: null,
+            latest_source_channel: "WEB_PORTAL",
+            latest_source_at: "2026-12-10T00:00:00.000Z",
+            target_project_id: "prj-a",
+            target_project_name: "Dự án Luxshare Bắc Giang",
+            target_industrial_park_id: "ip-1",
+            target_industrial_park_name: "KCN Vân Trung",
+            target_brief_id: null,
+            has_new_inbound_touch: false,
+            reapplied_after_dnc: false,
+            close_reason_code: null,
+            close_note: null,
+            closed_at: null,
+            version: 2,
+            created_at: "2026-12-10T00:00:00.000Z",
+            updated_at: "2026-12-10T01:05:00.000Z",
+          },
+          protection_expires_at: "2099-12-24T01:00:00.000Z",
+          contact: {
+            contact_id: CONTACT_ID,
+            full_name: "Lê Minh Hoàng",
+            birth_year: 1998,
+            gender: "Nam",
+            desired_province_id: null,
+            desired_industrial_park_id: "ip-1",
+            desired_project_id: "prj-a",
+            area_text: "Bắc Giang",
+            demand_note: null,
+            do_not_contact: false,
+            dnc_reason: null,
+            dnc_marked_at: null,
+            worker_id: null,
+            worker_code: null,
+            version: 1,
+          },
+          phones: [
+            {
+              contact_phone_id: "ph-1",
+              phone_normalized: "0912345678",
+              is_primary: true,
+              is_shared_phone: false,
+              active: true,
+            },
+          ],
+          lead_sources: [],
+          attempts: [
+            {
+              attempt_id: "att-hist-1",
+              actor_app_user_id: AGENT_A_ID,
+              actor_display_name: "Nguyễn Thị Hoa",
+              channel: "CALL",
+              direction: "OUTBOUND",
+              outcome_code: "CONNECTED_SCHEDULED_JOINING",
+              is_meaningful_two_way: true,
+              summary_note: "Lịch hẹn cũ trước Hotfix 2",
+              next_action_due_at: null,
+              created_at: "2026-12-10T01:05:00.000Z",
+            },
+          ],
+          appointments: [],
+          conversions: [],
+        },
+        onClose() {},
+        onMutated() {},
+      }),
+    );
+
+    assert.match(drawerHtml, /Chốt nhận việc theo CCCD \(12 số\)/);
+    assert.doesNotMatch(drawerHtml, /Hẹn ra cổng/);
+    assert.match(drawerHtml, /Đặt lịch gọi lại &amp; Hẹn phỏng vấn/);
+    assert.match(drawerHtml, /Chốt lịch phỏng vấn/);
+    assert.match(drawerHtml, /SĐT liên hệ tại dự án/);
+    assert.match(drawerHtml, /data-testid="crm-drawer-open-dispute-btn"/);
+
+    const drawerSrc = readRel("src/components/crm/crm-lead-drawer.tsx");
+    assert.match(drawerSrc, /bi:crm-notifications-changed/);
+    assert.match(
+      drawerSrc,
+      /initialPhone=\{detail\.cycle\.phone_masked \? "" : \(primaryPhone \?\? ""\)\}/,
+    );
+    assert.match(
+      drawerSrc,
+      /initialCareCycleId=\{\s*detail\.cycle\.phone_masked \? null : detail\.cycle\.care_cycle_id\s*\}/,
+    );
+    const inboxSrc = readRel("src/components/crm/crm-inbox-workspace.tsx");
+    assert.match(inboxSrc, /bi:crm-notifications-changed/);
+    assert.match(inboxSrc, /Đặt lịch gọi lại &amp; Hẹn phỏng vấn/);
+
+    // Leads workspace SSR: Kanban 4 cột + Khiếu nại ghi công toolbar CTA
+    const leadsHtml = renderWithNotify(
+      createElement(CrmLeadsWorkspace, {
+        access: {
+          canAccess: true,
+          canOperateLeads: true,
+          canManageCrm: false,
+          canViewBodAnalytics: false,
+        },
+      }),
+    );
+    assert.match(leadsHtml, /Kanban 4 cột/);
+    assert.match(leadsHtml, /data-testid="crm-leads-open-dispute-btn"/);
+    assert.match(leadsHtml, /Khiếu nại ghi công/);
+  });
+
+  it("renders 'Có số điện thoại' checked by default and Vietnamese wait-time labels in Re-engagement & Settings", () => {
+    const htmlWithPhone = renderWithNotify(
+      createElement(CrmReEngagementWorkspace, {
+        access: {
+          canAccess: true,
+          canOperateLeads: true,
+          canManageCrm: true,
+          canViewBodAnalytics: false,
+        },
+        initialPolicyData: {
+          policy: SAMPLE_POLICY,
+          presets: [],
+        },
+        initialCatalogs: SAMPLE_CATALOGS,
+        initialCandidates: [],
+        initialAppliedPolicy: {
+          min_off_days: 30,
+          recare_cooldown_days: 15,
+          excluded_keywords: ["sa thải"],
+          only_with_phone: true,
+        },
+      }),
+    );
+
+    const cbMatch = htmlWithPhone.match(
+      /<input[^>]*data-testid="crm-reengagement-only-with-phone"[^>]*>/,
+    );
+    assert.ok(cbMatch, "Expected crm-reengagement-only-with-phone checkbox");
+    assert.match(cbMatch[0], /\bchecked\b/);
+    assert.match(htmlWithPhone, /Có số điện thoại/);
+    assert.match(htmlWithPhone, /Thời gian chờ gọi lại \(ngày\)/);
+    assert.match(
+      htmlWithPhone,
+      /Số ngày tạm ẩn NLĐ sau khi vừa kết thúc một đợt chăm sóc để tránh gọi lặp lại/,
+    );
+    assert.match(htmlWithPhone, /chờ gọi lại <strong[^>]*>15<\/strong> ngày/);
+    assert.match(htmlWithPhone, /chỉ hồ sơ có SĐT/);
+    assert.doesNotMatch(htmlWithPhone.replace(/<[^>]+>/g, " "), /Cooldown/i);
+
+    const htmlAllPhones = renderWithNotify(
+      createElement(CrmReEngagementWorkspace, {
+        access: {
+          canAccess: true,
+          canOperateLeads: true,
+          canManageCrm: false,
+          canViewBodAnalytics: false,
+        },
+        initialPolicyData: {
+          policy: SAMPLE_POLICY,
+          presets: [],
+        },
+        initialCatalogs: SAMPLE_CATALOGS,
+        initialCandidates: [],
+        initialAppliedPolicy: {
+          min_off_days: 30,
+          recare_cooldown_days: 15,
+          excluded_keywords: [],
+          only_with_phone: false,
+        },
+      }),
+    );
+    assert.doesNotMatch(htmlAllPhones, /chỉ hồ sơ có SĐT/);
+
+    const reengageSrc = readRel("src/components/crm/crm-re-engagement-workspace.tsx");
+    assert.match(reengageSrc, /params\.set\("only_with_phone"/);
+    assert.match(
+      reengageSrc,
+      /typeof p\.only_with_phone === "boolean" \? p\.only_with_phone : true/,
+    );
+
+    // Settings tab Vietnamese labels (no raw "Cooldown")
+    const settingsHtml = renderWithNotify(
+      createElement(CrmManagementWorkspace, {
+        access: {
+          canAccess: true,
+          canOperateLeads: true,
+          canManageCrm: true,
+          canViewBodAnalytics: true,
+        },
+        initialTab: "settings",
+        initialPolicyData: SAMPLE_POLICY,
+        initialFullAccess: {
+          can_access: true,
+          is_full_admin: false,
+          roles: ["CRM_ADMIN"],
+          can_operate_leads: true,
+          can_self_claim_queue: true,
+          can_manage_crm: true,
+          can_admin_crm: true,
+          can_view_bod_analytics: true,
+          actor_person_id: null,
+        },
+      }),
+    );
+    assert.match(settingsHtml, /Thời gian chờ gọi lại sau nghỉ việc \(ngày, 0\.\.365\)/);
+    assert.match(
+      settingsHtml,
+      /Thời gian chờ gọi lại sau khi kết thúc đợt chăm sóc \(ngày, 0\.\.365\)/,
+    );
+    assert.doesNotMatch(settingsHtml, /Cooldown/i);
+  });
+
+  it("renders 'Ứng viên hẹn đến dự án tôi quản lý' on CrmTodayWorkspace when non-empty and hides when empty", () => {
+    const baseToday = {
+      today_vn: "2026-12-10",
+      counts: {
+        overdue_callbacks: 1,
+        due_today_callbacks: 2,
+        new_inbound_touches: 3,
+        today_interviews: 2,
+        today_joinings: 0,
+        my_assigned_open: 5,
+        queued_available: 10,
+        vendor_queued_available: 2,
+        pending_reconcile: 1,
+      },
+      due_cycles: [],
+      today_appointments: [],
+    };
+
+    const withPmApptsHtml = renderWithNotify(
+      createElement(CrmTodayWorkspace, {
+        access: {
+          canAccess: true,
+          canOperateLeads: true,
+          canManageCrm: false,
+          canViewBodAnalytics: false,
+        },
+        initialToday: {
+          ...baseToday,
+          today_appointments: [
+            {
+              appointment_id: "my-own-appt-2",
+              care_cycle_id: "50000000-0000-4000-8000-000000000099",
+              contact_id: "60000000-0000-4000-8000-000000000099",
+              full_name: "Trần Thị Mai",
+              appointment_kind: "INTERVIEW",
+              status: "SCHEDULED",
+              scheduled_at: "2026-12-11T01:00:00.000Z",
+              scheduled_date_vn: "2026-12-11",
+              target_project_id: "prj-b",
+              target_project_name: "Dự án Goertek Bắc Ninh",
+              handoff_phone_normalized: "0977333444",
+              note: "Đã xác nhận đi sáng mai",
+              version: 1,
+            },
+          ],
+          managed_project_appointments: [
+            {
+              appointment_id: "pm-appt-1",
+              care_cycle_id: CYCLE_ID,
+              contact_id: CONTACT_ID,
+              full_name: "Nguyễn Văn Minh",
+              phone_normalized: "0988111222",
+              worker_code: "NLD-00777",
+              scheduled_at: "2026-12-10T02:30:00.000Z",
+              project_id: "prj-a",
+              project_name: "Dự án Luxshare Bắc Giang",
+              assigned_app_user_id: AGENT_A_ID,
+              assigned_display_name: "Nguyễn Thị Hoa",
+              location_text: "Cổng B khu công nghiệp",
+              note: "Mang theo CCCD gốc",
+            },
+            {
+              appointment_id: "pm-appt-2",
+              care_cycle_id: "50000000-0000-4000-8000-000000000099",
+              contact_id: "60000000-0000-4000-8000-000000000099",
+              full_name: "Trần Thị Mai",
+              phone_normalized: "0977333444",
+              worker_code: null,
+              scheduled_at: "2026-12-11T01:00:00.000Z",
+              project_id: "prj-b",
+              project_name: "Dự án Goertek Bắc Ninh",
+              assigned_app_user_id: AGENT_B_ID,
+              assigned_display_name: "Trần Văn Nam",
+              location_text: null,
+              note: "Đã xác nhận đi sáng mai",
+            },
+          ],
+        },
+      }),
+    );
+
+    assert.match(withPmApptsHtml, /data-testid="crm-today-managed-project-appointments"/);
+    assert.match(withPmApptsHtml, /Ứng viên hẹn đến dự án tôi quản lý/);
+    assert.match(withPmApptsHtml, /Nguyễn Văn Minh/);
+    // Non-manager PM cannot click another advisor's cycle into CrmLeadDrawer (avoids 403), but CAN click own cycle
+    const pmSection = withPmApptsHtml.slice(
+      withPmApptsHtml.indexOf('data-testid="crm-today-managed-project-appointments"'),
+    );
+    assert.match(pmSection, /<span[^>]*>Nguyễn Văn Minh<\/span>/);
+    assert.doesNotMatch(pmSection, /<button[^>]*>Nguyễn Văn Minh<\/button>/);
+    assert.match(pmSection, /<button[^>]*>Trần Thị Mai<\/button>/);
+    // Manager CAN click any managed-project appointment into CrmLeadDrawer
+    const managerPmHtml = renderWithNotify(
+      createElement(CrmTodayWorkspace, {
+        access: {
+          canAccess: true,
+          canOperateLeads: true,
+          canManageCrm: true,
+          canViewBodAnalytics: true,
+        },
+        initialToday: {
+          ...baseToday,
+          managed_project_appointments: [
+            {
+              appointment_id: "pm-appt-1",
+              care_cycle_id: CYCLE_ID,
+              contact_id: CONTACT_ID,
+              full_name: "Nguyễn Văn Minh",
+              phone_normalized: "0988111222",
+              worker_code: "NLD-00777",
+              scheduled_at: "2026-12-10T02:30:00.000Z",
+              project_id: "prj-a",
+              project_name: "Dự án Luxshare Bắc Giang",
+              assigned_app_user_id: AGENT_A_ID,
+              assigned_display_name: "Nguyễn Thị Hoa",
+              location_text: null,
+              note: null,
+            },
+          ],
+        },
+      }),
+    );
+    assert.match(managerPmHtml, /<button[^>]*>Nguyễn Văn Minh<\/button>/);
+    assert.match(withPmApptsHtml, /0988111222/);
+    assert.match(withPmApptsHtml, /NLD-00777/);
+    assert.match(withPmApptsHtml, /Dự án Luxshare Bắc Giang/);
+    assert.match(withPmApptsHtml, /Nguyễn Thị Hoa/);
+    assert.match(withPmApptsHtml, /Cổng B khu công nghiệp/);
+    assert.match(withPmApptsHtml, /Mang theo CCCD gốc/);
+    assert.match(withPmApptsHtml, /href="tel:0988111222"/);
+    assert.match(withPmApptsHtml, /href="https:\/\/zalo\.me\/0988111222"/);
+    assert.match(withPmApptsHtml, /href="\/direct-entry\/workers\?search=NLD-00777"/);
+    assert.match(withPmApptsHtml, /href="\/direct-entry\/workers\?search=0977333444"/);
+    assert.match(withPmApptsHtml, /Nhập hồ sơ NLĐ/);
+    assert.doesNotMatch(withPmApptsHtml, /Hẹn ra cổng/);
+
+    const emptyPmApptsHtml = renderWithNotify(
+      createElement(CrmTodayWorkspace, {
+        access: {
+          canAccess: true,
+          canOperateLeads: true,
+          canManageCrm: false,
+          canViewBodAnalytics: false,
+        },
+        initialToday: {
+          ...baseToday,
+          managed_project_appointments: [],
+        },
+      }),
+    );
+    assert.doesNotMatch(
+      emptyPmApptsHtml,
+      /data-testid="crm-today-managed-project-appointments"/,
+    );
+  });
+
+  it("renders CrmDisputeDialog for Agents and Manager Attribution Disputes panel in 'Đối soát & Khiếu nại' tab", () => {
+    assert.match(crmUiErrorMessage("DISPUTE_NOT_FOUND"), /khiếu nại/i);
+    assert.match(crmUiErrorMessage("DISPUTE_ALREADY_OPEN"), /đang chờ duyệt/i);
+    assert.match(crmUiErrorMessage("DISPUTE_NOT_OPEN"), /đã được xử lý/i);
+    assert.equal(disputeStatusBadge("OPEN").tone, "warning");
+    assert.equal(disputeStatusBadge("APPROVED_FOR_CLAIMANT").tone, "success");
+    assert.equal(disputeStatusBadge("REJECTED").tone, "danger");
+
+    // Agent Dispute Modal SSR
+    const dialogHtml = renderWithNotify(
+      createElement(CrmDisputeDialog, {
+        open: true,
+        onOpenChange() {},
+        initialPhone: "0912345678",
+        initialCareCycleId: CYCLE_ID,
+        initialCandidateName: "Lê Minh Hoàng",
+        initialLookupItems: [
+          {
+            entry_id: "ent-dispute-1",
+            worker_code: "NLD-00555",
+            employee_code: "NV-555",
+            worker_name: "Lê Minh Hoàng",
+            project_id: "prj-a",
+            project_name: "Dự án Luxshare Bắc Giang",
+            first_work_date: "2026-12-08",
+            entry_recruiter_id: AGENT_B_ID,
+            entry_recruiter_name: "Trần Văn Nam",
+            crm_conversion_id: "conv-1",
+            crm_conversion_status: "CONFIRMED",
+            crm_owner_app_user_id: AGENT_B_ID,
+            crm_owner_name: "Trần Văn Nam",
+            has_open_dispute_by_me: false,
+          },
+          {
+            entry_id: "ent-dispute-2",
+            worker_code: "NLD-00556",
+            employee_code: "NV-556",
+            worker_name: "Lê Minh Hoàng",
+            project_id: "prj-b",
+            project_name: "Dự án Goertek Bắc Ninh",
+            first_work_date: "2026-12-01",
+            entry_recruiter_id: AGENT_B_ID,
+            entry_recruiter_name: "Trần Văn Nam",
+            crm_conversion_id: null,
+            crm_conversion_status: null,
+            crm_owner_app_user_id: null,
+            crm_owner_name: null,
+            has_open_dispute_by_me: true,
+          },
+        ],
+        initialDisputes: [
+          {
+            dispute_id: "disp-hist-1",
+            entry_id: "ent-dispute-2",
+            worker_code: "NLD-00556",
+            employee_code: "NV-556",
+            worker_name: "Lê Minh Hoàng",
+            project_id: "prj-b",
+            project_name: "Dự án Goertek Bắc Ninh",
+            first_work_date: "2026-12-01",
+            care_cycle_id: CYCLE_ID,
+            conversion_id: null,
+            claimant_app_user_id: AGENT_A_ID,
+            claimant_display_name: "Nguyễn Thị Hoa",
+            current_entry_recruiter_id: AGENT_B_ID,
+            current_entry_recruiter_name: "Trần Văn Nam",
+            current_crm_owner_app_user_id: AGENT_A_ID,
+            current_crm_owner_display_name: "Nguyễn Thị Hoa",
+            status: "APPROVED_FOR_CLAIMANT",
+            reason: "Tôi đã gọi và hẹn ứng viên phỏng vấn từ 05/12",
+            evidence_snapshot: {},
+            resolution_note: "Đã kiểm tra lịch sử cuộc gọi và chấp nhận chuyển ghi công",
+            resolved_by_app_user_id: "90000000-0000-4000-8000-000000000001",
+            resolved_by_display_name: "Quản lý Lan",
+            resolved_at: "2026-12-09T09:00:00.000Z",
+            version: 2,
+            created_at: "2026-12-09T02:00:00.000Z",
+            updated_at: "2026-12-09T09:00:00.000Z",
+          },
+        ],
+      }),
+    );
+
+    assert.match(dialogHtml, /data-testid="crm-dispute-dialog"/);
+    assert.match(dialogHtml, /data-testid="crm-dispute-lookup-input"/);
+    assert.match(dialogHtml, /data-testid="crm-dispute-lookup-results"/);
+    assert.match(dialogHtml, /NLD-00555/);
+    assert.match(dialogHtml, /NV-555/);
+    assert.match(dialogHtml, /Dự án Luxshare Bắc Giang/);
+    assert.match(dialogHtml, /Trần Văn Nam/);
+    assert.match(dialogHtml, /Bạn đã gửi khiếu nại đang chờ duyệt/);
+    assert.match(dialogHtml, /data-testid="crm-dispute-reason-input"/);
+    assert.match(dialogHtml, /minLength="10"/i);
+    assert.match(dialogHtml, /maxLength="1500"/i);
+    assert.match(dialogHtml, /data-testid="crm-dispute-my-list"/);
+    assert.match(dialogHtml, /Khiếu nại của tôi/);
+    assert.match(dialogHtml, /Đã chấp nhận ghi công/);
+    assert.match(dialogHtml, /Đã kiểm tra lịch sử cuộc gọi và chấp nhận chuyển ghi công/);
+
+    const disputeSrc = readRel("src/components/crm/crm-dispute-dialog.tsx");
+    assert.match(disputeSrc, /idempotencyKey:/);
+    assert.match(disputeSrc, /bi:crm-notifications-changed/);
+
+    // Manager tab rename + Attribution Disputes panel SSR
+    const managerTabs = resolveManagementVisibleTabs({
+      canManageCrm: true,
+      canViewBodAnalytics: true,
+    });
+    const reconcileTab = managerTabs.find((t) => t.key === "reconcile");
+    assert.equal(reconcileTab?.label, "Đối soát & Khiếu nại");
+
+    const openDispute = {
+      dispute_id: "disp-open-1",
+      entry_id: "ent-dispute-1",
+      worker_code: "NLD-00555",
+      employee_code: "NV-555",
+      worker_name: "Lê Minh Hoàng",
+      project_id: "prj-a",
+      project_name: "Dự án Luxshare Bắc Giang",
+      first_work_date: "2026-12-08",
+      care_cycle_id: CYCLE_ID,
+      conversion_id: "conv-1",
+      claimant_app_user_id: AGENT_A_ID,
+      claimant_display_name: "Nguyễn Thị Hoa",
+      current_entry_recruiter_id: AGENT_B_ID,
+      current_entry_recruiter_name: "Trần Văn Nam",
+      current_crm_owner_app_user_id: AGENT_B_ID,
+      current_crm_owner_display_name: "Trần Văn Nam",
+      status: "OPEN",
+      reason: "Tôi đã chăm sóc ứng viên qua Zalo OA và đặt lịch phỏng vấn trước ngày vào làm",
+      evidence_snapshot: {
+        contact_attempts_count: 3,
+        recent_attempts: [
+          {
+            attempt_id: "att-1",
+            actor_app_user_id: AGENT_A_ID,
+            actor_display_name: "Nguyễn Thị Hoa",
+            channel: "CALL",
+            direction: "OUTBOUND",
+            outcome_code: "CONNECTED_SCHEDULED_INTERVIEW",
+            is_meaningful_two_way: true,
+            summary_note: "Chốt lịch phỏng vấn sáng 08/12",
+            created_at: "2026-12-07T03:00:00.000Z",
+          },
+        ],
+        appointments_count: 1,
+        appointments: [
+          {
+            appointment_id: "ap-1",
+            appointment_kind: "INTERVIEW",
+            status: "SCHEDULED",
+            scheduled_at: "2026-12-08T01:30:00.000Z",
+            target_project_id: "prj-a",
+            handoff_phone_normalized: "0912345678",
+            note: "Hẹn cổng 2",
+            created_by_app_user_id: AGENT_A_ID,
+          },
+        ],
+        chat_messages_count: 2,
+        recent_chat_messages: [
+          {
+            message_id: "m-1",
+            conversation_id: CONV_ID,
+            sender_kind: "OUTBOUND_AGENT",
+            sender_app_user_id: AGENT_A_ID,
+            sender_display_name: "Nguyễn Thị Hoa",
+            content_type: "TEXT",
+            body_text: "Em qua phỏng vấn sáng mai nhé",
+            created_at: "2026-12-07T04:00:00.000Z",
+          },
+        ],
+      },
+      resolution_note: null,
+      resolved_by_app_user_id: null,
+      resolved_by_display_name: null,
+      resolved_at: null,
+      version: 1,
+      created_at: "2026-12-09T02:00:00.000Z",
+      updated_at: "2026-12-09T02:00:00.000Z",
+    };
+
+    const mgrReconcileHtml = renderWithNotify(
+      createElement(CrmManagementWorkspace, {
+        access: {
+          canAccess: true,
+          canOperateLeads: true,
+          canManageCrm: true,
+          canViewBodAnalytics: true,
+        },
+        initialTab: "reconcile",
+        initialDisputes: [openDispute],
+      }),
+    );
+
+    assert.match(mgrReconcileHtml, /Đối soát &amp; Khiếu nại/);
+    assert.match(mgrReconcileHtml, /data-testid="crm-disputes-manager-section"/);
+    assert.match(mgrReconcileHtml, /data-testid="crm-disputes-filter-OPEN"/);
+    assert.match(mgrReconcileHtml, /data-testid="crm-disputes-filter-ALL"/);
+    assert.match(mgrReconcileHtml, /data-testid="crm-disputes-filter-APPROVED_FOR_CLAIMANT"/);
+    assert.match(mgrReconcileHtml, /data-testid="crm-disputes-filter-REJECTED"/);
+    assert.match(mgrReconcileHtml, /Chốt lịch phỏng vấn/);
+    assert.match(mgrReconcileHtml, /Em qua phỏng vấn sáng mai nhé/);
+    assert.match(mgrReconcileHtml, /NLD-00555/);
+    assert.match(mgrReconcileHtml, /NV-555/);
+    assert.match(mgrReconcileHtml, /Dự án Luxshare Bắc Giang/);
+    assert.match(mgrReconcileHtml, /data-testid="crm-dispute-note-disp-open-1"/);
+    assert.match(mgrReconcileHtml, /data-testid="crm-dispute-approve-disp-open-1"/);
+    assert.match(mgrReconcileHtml, /Chấp nhận chuyển ghi công CRM/);
+    assert.match(mgrReconcileHtml, /data-testid="crm-dispute-reject-disp-open-1"/);
+    assert.match(mgrReconcileHtml, /Bác khiếu nại/);
+    assert.match(mgrReconcileHtml, /Mở hồ sơ NLĐ \(điều chỉnh Người tuyển\)/);
+    assert.match(mgrReconcileHtml, /href="\/direct-entry\/workers\?search=NLD-00555"/);
+
+    const mgmtSrc = readRel("src/components/crm/crm-management-workspace.tsx");
+    assert.match(mgmtSrc, /\/api\/crm\/disputes\/\$\{dispute\.dispute_id\}\/resolve/);
+    assert.match(mgmtSrc, /expected_version:\s*dispute\.version/);
+    assert.match(mgmtSrc, /bi:crm-notifications-changed/);
   });
 });

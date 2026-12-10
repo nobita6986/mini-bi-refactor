@@ -160,7 +160,7 @@ test("lead creation, assign, tags, attempt, appointment, and tier1-cccd parsers 
     parseUpsertAppointmentBody(
       CYCLE_ID,
       {
-        appointment_kind: "JOINING",
+        appointment_kind: "INTERVIEW",
         scheduled_at: "2026-12-12T08:00:00+07:00",
         handoff_phone: "0988777666",
       },
@@ -213,6 +213,7 @@ test("offboarding, reconcile, policy, presets, campaigns, tags, and analytics pa
   assert.equal(offb.ok, true);
   if (offb.ok) {
     assert.equal(offb.data.min_off_days, 0);
+    assert.equal(offb.data.only_with_phone, true);
     assert.deepEqual(offb.data.excluded_keywords, ["sa thải", "bỏ vị trí"]);
   }
 

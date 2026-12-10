@@ -831,6 +831,17 @@ export const CRM_V1_OFFBOARDING_3_SOURCES_RPC_SIGNATURES = Object.freeze([
   "public.crm_list_care_cycles_v3(uuid, uuid, text, text, text, uuid, text, uuid, uuid, text, boolean, boolean, boolean, integer, integer, uuid[], text, text)",
   "public.crm_list_offboarding_candidates_v2(uuid, uuid, integer, integer, text[], text, uuid, text, integer, integer, text)",
 ]);
+export const CRM_V1_HOTFIX2_MIGRATION_NAME =
+  "20261210213000_crm_v1_hotfix2_retire_joining_pm_alerts_and_disputes.sql";
+export const CRM_V1_HOTFIX2_RPC_SIGNATURES = Object.freeze([
+  "public.crm_list_offboarding_candidates_v3(uuid, uuid, integer, integer, text[], text, uuid, text, integer, integer, text, boolean)",
+  "public.crm_list_notifications_v1(uuid, uuid, integer)",
+  "public.crm_mark_notifications_read_v1(uuid, uuid, uuid[], boolean)",
+  "public.crm_lookup_entries_for_dispute_v1(uuid, uuid, text, uuid)",
+  "public.crm_create_attribution_dispute_v1(uuid, uuid, uuid, text, uuid, text)",
+  "public.crm_list_attribution_disputes_v1(uuid, uuid, text, integer, integer)",
+  "public.crm_resolve_attribution_dispute_v1(uuid, uuid, uuid, integer, text, text, text)",
+]);
 export const HR_BULLETINS_RPC_SIGNATURES = Object.freeze([
   "public.hr_bulletin_list_mobile_feed(uuid, uuid, text, integer, boolean, timestamp with time zone, uuid, integer)",
   "public.hr_bulletin_get_detail(uuid, uuid, uuid, boolean)",
@@ -1236,6 +1247,7 @@ export function buildS0T1CAppliedFlags(appliedMapOrSet) {
     crmV1Phase3OmnichannelApplied: has(CRM_V1_PHASE3_OMNICHANNEL_MIGRATION_NAME),
     crmV1Phase4DispatchApplied: has(CRM_V1_PHASE4_DISPATCH_MIGRATION_NAME),
     crmV1Offboarding3SourcesApplied: has(CRM_V1_OFFBOARDING_3_SOURCES_MIGRATION_NAME),
+    crmV1Hotfix2Applied: has(CRM_V1_HOTFIX2_MIGRATION_NAME),
   };
 }
 
@@ -1340,6 +1352,7 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
     crmV1Phase3OmnichannelApplied = false,
     crmV1Phase4DispatchApplied = false,
     crmV1Offboarding3SourcesApplied = false,
+    crmV1Hotfix2Applied = false,
   } = flags ?? {};
 
   const rawBaseAllowlist = extractS0T1CAllowlistSignatures(migrationSql);
@@ -1549,6 +1562,7 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
     ...(crmV1Phase3OmnichannelApplied ? CRM_V1_PHASE3_OMNICHANNEL_RPC_SIGNATURES : []),
     ...(crmV1Phase4DispatchApplied ? CRM_V1_PHASE4_DISPATCH_ADDED_RPC_SIGNATURES : []),
     ...(crmV1Offboarding3SourcesApplied ? CRM_V1_OFFBOARDING_3_SOURCES_RPC_SIGNATURES : []),
+    ...(crmV1Hotfix2Applied ? CRM_V1_HOTFIX2_RPC_SIGNATURES : []),
   ]
     .filter((sig) => !pr28CleanupApplied || !PR28_CLEANUP_RETIRED_RPC_SIGNATURES.includes(sig))
     .filter(

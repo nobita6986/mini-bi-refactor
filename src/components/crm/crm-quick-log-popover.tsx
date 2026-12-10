@@ -4,12 +4,14 @@ import { useMemo, useState } from "react";
 import { Check, Clock, MessageSquarePlus, X } from "lucide-react";
 import { Popover } from "radix-ui";
 
-import type {
-  CrmAttemptChannel,
-  CrmAttemptOutcome,
-  CrmSourceChannel,
-  CrmStage,
-  CrmTagRef,
+import {
+  CRM_ATTEMPT_OUTCOME_LABELS,
+  CRM_KANBAN_STAGES,
+  type CrmAttemptChannel,
+  type CrmAttemptOutcome,
+  type CrmSourceChannel,
+  type CrmStage,
+  type CrmTagRef,
 } from "@/lib/crm/crm-contract";
 import { Button } from "@/components/ui/button";
 import { useNotify } from "@/components/ui/notify-provider";
@@ -32,18 +34,11 @@ export const CRM_STAGE_LABELS: Readonly<Record<CrmStage, string>> = {
   NEW: "Mới tiếp nhận",
   CONTACTING: "Đang chăm sóc",
   INTERVIEW_SCHEDULED: "Hẹn phỏng vấn",
-  WAITING_INTAKE: "Hẹn ra cổng",
   CONVERTED: "Đã chuyển đổi",
   CLOSED_NO_CONVERT: "Đóng không chuyển đổi",
 };
 
-export const CRM_KANBAN_STAGES: readonly CrmStage[] = [
-  "NEW",
-  "CONTACTING",
-  "INTERVIEW_SCHEDULED",
-  "WAITING_INTAKE",
-  "CONVERTED",
-];
+export { CRM_KANBAN_STAGES };
 
 export const CRM_SOURCE_LABELS: Readonly<Record<CrmSourceChannel, string>> = {
   WEB_PORTAL: "Web hrpartner.vn",
@@ -63,26 +58,13 @@ export const CRM_CHANNEL_LABELS: Readonly<Record<CrmAttemptChannel, string>> = {
   OTHER: "Khác",
 };
 
-export const CRM_OUTCOME_LABELS: Readonly<Record<CrmAttemptOutcome, string>> = {
-  CONNECTED_INTERESTED: "Nghe máy - Quan tâm",
-  CONNECTED_CALLBACK: "Nghe máy - Hẹn gọi lại",
-  CONNECTED_SCHEDULED_INTERVIEW: "Chốt lịch phỏng vấn",
-  CONNECTED_SCHEDULED_JOINING: "Chốt lịch ra cổng",
-  CONNECTED_NOT_INTERESTED: "Không có nhu cầu",
-  CONNECTED_DO_NOT_CONTACT: "Từ chối / Chặn liên hệ",
-  NO_ANSWER: "Không nghe máy",
-  BUSY: "Máy bận",
-  UNREACHABLE: "Thuê bao / Không liên lạc được",
-  WRONG_NUMBER: "Sai số",
-  INBOUND_MESSAGE: "Khách chủ động nhắn",
-  OTHER: "Ghi chú khác",
-};
+export const CRM_OUTCOME_LABELS: Readonly<Record<CrmAttemptOutcome, string>> =
+  CRM_ATTEMPT_OUTCOME_LABELS;
 
 export const CRM_MEANINGFUL_OUTCOMES = new Set<string>([
   "CONNECTED_INTERESTED",
   "CONNECTED_CALLBACK",
   "CONNECTED_SCHEDULED_INTERVIEW",
-  "CONNECTED_SCHEDULED_JOINING",
   "CONNECTED_NOT_INTERESTED",
   "CONNECTED_DO_NOT_CONTACT",
   "INBOUND_MESSAGE",

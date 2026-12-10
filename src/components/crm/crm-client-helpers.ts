@@ -34,6 +34,9 @@ const CRM_ERROR_MESSAGES: Readonly<Record<string, string>> = {
     "Ghi công này không còn ở trạng thái Chờ đối soát.",
   ENTRY_ALREADY_CONFIRMED: "Hồ sơ QLDA này đã được xác nhận ghi công trước đó.",
   ENTRY_NOT_ELIGIBLE: "Hồ sơ QLDA không đủ điều kiện (chưa gửi hoặc đã hủy).",
+  DISPUTE_NOT_FOUND: "Không tìm thấy yêu cầu khiếu nại ghi công.",
+  DISPUTE_ALREADY_OPEN: "Bạn đã có một khiếu nại đang chờ duyệt cho hồ sơ này.",
+  DISPUTE_NOT_OPEN: "Khiếu nại này đã được xử lý trước đó.",
   CRM_TARGET_USER_INVALID:
     "Nhân sự được chọn không hợp lệ hoặc đang bị vô hiệu hóa.",
   WORKER_CCCD_12_INVALID: "Số CCCD phải gồm đúng 12 chữ số.",

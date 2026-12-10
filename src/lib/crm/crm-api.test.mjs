@@ -436,7 +436,7 @@ test("all 25 CRM handlers invoke the exact expected Gói 1 & Gói 2 RPCs with se
       "crm_record_contact_attempt_v1",
       "crm_upsert_appointment_v1",
       "crm_convert_tier1_by_cccd_v1",
-      "crm_list_offboarding_candidates_v2",
+      "crm_list_offboarding_candidates_v3",
       "crm_enqueue_offboarding_candidates_v1",
       "crm_list_reconcile_queue_v1",
       "crm_resolve_reconcile_conversion_v1",
@@ -852,8 +852,9 @@ test("Vendor/CTV offboarding origin_kind and pool_bucket pass through API & repo
     dependencies,
   );
   assert.equal(offRes.status, 200);
-  assert.equal(calls[2].fn, "crm_list_offboarding_candidates_v2");
+  assert.equal(calls[2].fn, "crm_list_offboarding_candidates_v3");
   assert.equal(calls[2].args.p_origin_kind, "HRP_CTV");
+  assert.equal(calls[2].args.p_only_with_phone, true);
 
   const offBadOrigin = await handleGetCrmOffboarding(
     makeRequest("/api/crm/offboarding?origin_kind=BAD"),

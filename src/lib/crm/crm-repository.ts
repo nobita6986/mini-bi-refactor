@@ -6,16 +6,22 @@ import {
   type AnalyticsSummaryQuery,
   type AssignOrClaimCyclesInput,
   type ConvertTier1ByCccdInput,
+  type CreateAttributionDisputeInput,
   type CreateManualLeadInput,
   type CrmAccess,
   type CrmAnalyticsSummary,
+  type CrmAttributionDisputeListResponse,
   type CrmCampaignItem,
   type CrmCareCycleDetail,
   type CrmCareCycleItem,
   type CrmCatalogs,
+  type CrmCreateAttributionDisputeResult,
   type CrmDispatchWeightsResponse,
+  type CrmDisputeLookupResponse,
   type CrmErrorCode,
-  type CrmOffboardingCandidate,
+  type CrmMarkNotificationsReadResult,
+  type CrmNotificationsListResponse,
+  type CrmOffboardingListResponse,
   type CrmPagination,
   type CrmPhoneCheckResult,
   type CrmPolicyAndPresets,
@@ -24,14 +30,19 @@ import {
   type CrmPriorityReclaimCronResult,
   type CrmReconcileItem,
   type CrmReconcileStatus,
+  type CrmResolveAttributionDisputeResult,
   type CrmTag,
   type CrmTier1CccdConvertResult,
   type CrmTodayWorkspace,
   type CrmUpsertDispatchWeightResult,
   type EnqueueOffboardingInput,
+  type ListAttributionDisputesQuery,
   type ListCareCyclesQuery,
   type ListOffboardingQuery,
+  type LookupEntriesForDisputeInput,
+  type MarkNotificationsReadInput,
   type RecordContactAttemptInput,
+  type ResolveAttributionDisputeInput,
   type ResolveReconcileInput,
   type SetCareCycleTagsInput,
   type UpdatePolicyInput,
@@ -70,6 +81,8 @@ const KNOWN_SQL_ERROR_TOKENS: ReadonlyArray<readonly [string, CrmErrorCode]> = [
   ["CONVERSION_NOT_PENDING_RECONCILE", "CONVERSION_NOT_PENDING_RECONCILE"],
   ["ENTRY_NOT_ELIGIBLE", "ENTRY_NOT_ELIGIBLE"],
   ["ENTRY_ALREADY_CONFIRMED", "ENTRY_ALREADY_CONFIRMED"],
+  ["DISPUTE_ALREADY_OPEN", "DISPUTE_ALREADY_OPEN"],
+  ["DISPUTE_NOT_OPEN", "DISPUTE_NOT_OPEN"],
   ["CONTACT_ALREADY_LINKED_TO_OTHER_WORKER", "CONTACT_ALREADY_LINKED_TO_OTHER_WORKER"],
   ["WORKER_ALREADY_LINKED_TO_OTHER_CONTACT", "WORKER_ALREADY_LINKED_TO_OTHER_CONTACT"],
   ["WORKER_IDENTITY_REVIEW_REQUIRED", "WORKER_IDENTITY_REVIEW_REQUIRED"],
@@ -82,6 +95,7 @@ const KNOWN_SQL_ERROR_TOKENS: ReadonlyArray<readonly [string, CrmErrorCode]> = [
   ["TAG_NOT_FOUND", "TAG_NOT_FOUND"],
   ["WORKER_NOT_FOUND", "WORKER_NOT_FOUND"],
   ["ENTRY_NOT_FOUND", "ENTRY_NOT_FOUND"],
+  ["DISPUTE_NOT_FOUND", "DISPUTE_NOT_FOUND"],
   ["CRM_SELF_RECLAIM_FORBIDDEN", "CRM_SELF_RECLAIM_FORBIDDEN"],
   ["CRM_SELF_CLAIM_DISABLED", "CRM_SELF_CLAIM_DISABLED"],
   ["CRM_FORBIDDEN", "CRM_FORBIDDEN"],
@@ -198,17 +212,7 @@ export type CrmRepository = {
   ): Promise<CrmRepoResult<CrmTier1CccdConvertResult>>;
   listOffboardingCandidates(
     input: CrmActorRef & ListOffboardingQuery,
-  ): Promise<
-    CrmRepoResult<{
-      items: CrmOffboardingCandidate[];
-      pagination: CrmPagination;
-      applied_policy: {
-        min_off_days: number;
-        recare_cooldown_days: number;
-        excluded_keywords: string[];
-      };
-    }>
-  >;
+  ): Promise<CrmRepoResult<CrmOffboardingListResponse>>;
   enqueueOffboardingCandidates(
     input: CrmActorRef & EnqueueOffboardingInput,
   ): Promise<CrmRepoResult<Record<string, unknown>>>;
@@ -252,6 +256,24 @@ export type CrmRepository = {
   reclaimExpiredPriorityCyclesInternal(
     input: { limit: number },
   ): Promise<CrmRepoResult<CrmPriorityReclaimCronResult>>;
+  listNotifications(
+    input: CrmActorRef & { limit: number },
+  ): Promise<CrmRepoResult<CrmNotificationsListResponse>>;
+  markNotificationsRead(
+    input: CrmActorRef & MarkNotificationsReadInput,
+  ): Promise<CrmRepoResult<CrmMarkNotificationsReadResult>>;
+  lookupEntriesForDispute(
+    input: CrmActorRef & LookupEntriesForDisputeInput,
+  ): Promise<CrmRepoResult<CrmDisputeLookupResponse>>;
+  listAttributionDisputes(
+    input: CrmActorRef & ListAttributionDisputesQuery,
+  ): Promise<CrmRepoResult<CrmAttributionDisputeListResponse>>;
+  createAttributionDispute(
+    input: CrmActorRef & CreateAttributionDisputeInput,
+  ): Promise<CrmRepoResult<CrmCreateAttributionDisputeResult>>;
+  resolveAttributionDispute(
+    input: CrmActorRef & ResolveAttributionDisputeInput,
+  ): Promise<CrmRepoResult<CrmResolveAttributionDisputeResult>>;
 };
 
 export function createCrmRepository(
@@ -425,7 +447,7 @@ export function createCrmRepository(
     },
 
     listOffboardingCandidates(input) {
-      return callCrmRpc(rpc, "crm_list_offboarding_candidates_v2", {
+      return callCrmRpc(rpc, "crm_list_offboarding_candidates_v3", {
         p_auth_subject: input.auth_subject,
         p_app_user_id: input.app_user_id,
         p_min_off_days: input.min_off_days,
@@ -437,6 +459,7 @@ export function createCrmRepository(
         p_page: input.page,
         p_page_size: input.page_size,
         p_origin_kind: input.origin_kind,
+        p_only_with_phone: input.only_with_phone,
       });
     },
 
@@ -615,6 +638,65 @@ export function createCrmRepository(
     reclaimExpiredPriorityCyclesInternal(input) {
       return callCrmRpc(rpc, "crm_reclaim_expired_priority_cycles_internal_v1", {
         p_limit: input.limit,
+      });
+    },
+
+    listNotifications(input) {
+      return callCrmRpc(rpc, "crm_list_notifications_v1", {
+        p_auth_subject: input.auth_subject,
+        p_app_user_id: input.app_user_id,
+        p_limit: input.limit,
+      });
+    },
+
+    markNotificationsRead(input) {
+      return callCrmRpc(rpc, "crm_mark_notifications_read_v1", {
+        p_auth_subject: input.auth_subject,
+        p_app_user_id: input.app_user_id,
+        p_notification_ids: input.notification_ids,
+        p_mark_all: input.mark_all,
+      });
+    },
+
+    lookupEntriesForDispute(input) {
+      return callCrmRpc(rpc, "crm_lookup_entries_for_dispute_v1", {
+        p_auth_subject: input.auth_subject,
+        p_app_user_id: input.app_user_id,
+        p_phone_or_cccd: input.phone_or_cccd,
+        p_care_cycle_id: input.care_cycle_id,
+      });
+    },
+
+    listAttributionDisputes(input) {
+      return callCrmRpc(rpc, "crm_list_attribution_disputes_v1", {
+        p_auth_subject: input.auth_subject,
+        p_app_user_id: input.app_user_id,
+        p_status: input.status,
+        p_page: input.page,
+        p_page_size: input.page_size,
+      });
+    },
+
+    createAttributionDispute(input) {
+      return callCrmRpc(rpc, "crm_create_attribution_dispute_v1", {
+        p_auth_subject: input.auth_subject,
+        p_app_user_id: input.app_user_id,
+        p_entry_id: input.entry_id,
+        p_reason: input.reason,
+        p_care_cycle_id: input.care_cycle_id,
+        p_idempotency_key: input.idempotency_key,
+      });
+    },
+
+    resolveAttributionDispute(input) {
+      return callCrmRpc(rpc, "crm_resolve_attribution_dispute_v1", {
+        p_auth_subject: input.auth_subject,
+        p_app_user_id: input.app_user_id,
+        p_dispute_id: input.dispute_id,
+        p_expected_version: input.expected_version,
+        p_decision: input.decision,
+        p_resolution_note: input.resolution_note,
+        p_idempotency_key: input.idempotency_key,
       });
     },
   };

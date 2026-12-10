@@ -1242,7 +1242,7 @@ describe("CRM V1 Foundation — Real PostgreSQL 18 Integration & Concurrency", (
       CASTS.linkTier1,
     );
     assert.equal(t1Link.conversion_status, "WAITING_ENTRY");
-    assert.equal(t1Link.cycle_stage, "WAITING_INTAKE");
+    assert.equal(t1Link.cycle_stage, "INTERVIEW_SCHEDULED");
 
     // Submit PENDING intake entry -> trigger attaches candidate_entry_id, stays WAITING_ENTRY
     const e1 = await createSubmittedEntry({
@@ -1282,7 +1282,7 @@ describe("CRM V1 Foundation — Real PostgreSQL 18 Integration & Concurrency", (
     assert.equal(d1Conf.conversions[0].entry_id, e1.entryId);
     assert.ok(d1Conf.conversions[0].confirmed_at);
 
-    // Void confirmed entry -> rolls back conversion to WAITING_ENTRY & reopens care cycle to WAITING_INTAKE
+    // Void confirmed entry -> rolls back conversion to WAITING_ENTRY & reopens care cycle to INTERVIEW_SCHEDULED
     const voidReasonId = nextUuid();
     await db.query(
       "insert into public.direct_entry_restricted_reasons (reason_id, actor_user_id, reason_text) values ($1::uuid, $2::uuid, 'Void Tier1 test')",
@@ -1301,13 +1301,13 @@ describe("CRM V1 Foundation — Real PostgreSQL 18 Integration & Concurrency", (
 
     const d1Void = await rpcOn(db, "crm_get_care_cycle_detail_v1", [actors.agent1.auth, actors.agent1.app, t1Lead.care_cycle_id], CASTS.cycleDetail);
     assert.equal(d1Void.cycle.queue_state, "ASSIGNED");
-    assert.equal(d1Void.cycle.stage, "WAITING_INTAKE");
+    assert.equal(d1Void.cycle.stage, "INTERVIEW_SCHEDULED");
     assert.equal(d1Void.cycle.closed_at, null);
     assert.equal(d1Void.conversions[0].status, "WAITING_ENTRY");
     assert.equal(d1Void.conversions[0].entry_id, null);
     assert.equal(d1Void.conversions[0].confirmed_at, null);
 
-    // --- TIER 2: JOINING handoff appointment + non-shared phone within +/- handoff_auto_match_days -> auto-links worker & confirms -> DELETE rolls back ---
+    // --- TIER 2: INTERVIEW handoff appointment + non-shared phone within +/- handoff_auto_match_days -> auto-links worker & confirms -> DELETE rolls back ---
     const t2Lead = await rpcOn(
       db,
       "crm_create_manual_lead_v1",
@@ -1323,13 +1323,13 @@ describe("CRM V1 Foundation — Real PostgreSQL 18 Integration & Concurrency", (
       "crm_upsert_appointment_v1",
       [
         actors.agent1.auth, actors.agent1.app, t2Lead.care_cycle_id, null, null,
-        "JOINING", "SCHEDULED", new Date().toISOString(),
+        "INTERVIEW", "SCHEDULED", new Date().toISOString(),
         "PROJ_CRM_1", parkId, null, "Hẹn nhận việc cổng chính", nextIdem("appt2"),
       ],
       CASTS.upsertAppt,
     );
     assert.equal(appt2.conversion_status, "WAITING_ENTRY");
-    assert.equal(appt2.cycle_stage, "WAITING_INTAKE");
+    assert.equal(appt2.cycle_stage, "INTERVIEW_SCHEDULED");
 
     const w2 = await createWorkerProfile({ displayName: "Bùi Thị Hạnh", phone: "0972000002", cccd: "079200002222" });
     const plus2Days = await addDaysVn(todayVn, 2);
@@ -1361,7 +1361,7 @@ describe("CRM V1 Foundation — Real PostgreSQL 18 Integration & Concurrency", (
 
     const d2Del = await rpcOn(db, "crm_get_care_cycle_detail_v1", [actors.agent1.auth, actors.agent1.app, t2Lead.care_cycle_id], CASTS.cycleDetail);
     assert.equal(d2Del.cycle.queue_state, "ASSIGNED");
-    assert.equal(d2Del.cycle.stage, "WAITING_INTAKE");
+    assert.equal(d2Del.cycle.stage, "INTERVIEW_SCHEDULED");
     assert.equal(d2Del.conversions[0].status, "WAITING_ENTRY");
     assert.equal(d2Del.conversions[0].entry_id, null);
     assert.equal(d2Del.conversions[0].confirmed_at, null);
@@ -1385,7 +1385,7 @@ describe("CRM V1 Foundation — Real PostgreSQL 18 Integration & Concurrency", (
       "crm_upsert_appointment_v1",
       [
         actors.agent1.auth, actors.agent1.app, t3aLead.care_cycle_id, null, null,
-        "JOINING", "SCHEDULED", new Date().toISOString(),
+        "INTERVIEW", "SCHEDULED", new Date().toISOString(),
         "PROJ_CRM_1", parkId, "0973000003", "Hẹn chung SĐT", nextIdem("appt3a"),
       ],
       CASTS.upsertAppt,

@@ -40,7 +40,9 @@ import type {
   CrmAccess,
   CrmCatalogs,
   CrmFilterPreset,
+  CrmOffboardingAppliedPolicy,
   CrmOffboardingCandidate,
+  CrmOffboardingListResponse,
   CrmPagination,
   CrmPolicyAndPresets,
   CrmPresetScope,
@@ -61,18 +63,6 @@ export type CrmPageAccessProp = {
   canViewBodAnalytics: boolean;
 };
 
-type OffboardingAppliedPolicy = {
-  min_off_days: number;
-  recare_cooldown_days: number;
-  excluded_keywords: string[];
-};
-
-type OffboardingListPayload = {
-  items: CrmOffboardingCandidate[];
-  pagination: CrmPagination;
-  applied_policy: OffboardingAppliedPolicy;
-};
-
 type EnqueueOffboardingResult = {
   enqueued_count: number;
   skipped_count: number;
@@ -89,6 +79,7 @@ type OffboardingFilterState = {
   project_id: string;
   industrial_park_id: string;
   origin_kind: OffboardingOriginFilter;
+  only_with_phone: boolean;
   search: string;
 };
 
@@ -130,11 +121,13 @@ export function CrmReEngagementWorkspace({
   initialPolicyData,
   initialCatalogs,
   initialCandidates,
+  initialAppliedPolicy,
 }: {
   access: CrmPageAccessProp;
   initialPolicyData?: CrmPolicyAndPresets | null;
   initialCatalogs?: CrmCatalogs | null;
   initialCandidates?: CrmOffboardingCandidate[];
+  initialAppliedPolicy?: CrmOffboardingAppliedPolicy | null;
 }) {
   const notify = useNotify();
   const hasInitialBoot =
@@ -164,6 +157,7 @@ export function CrmReEngagementWorkspace({
     project_id: "",
     industrial_park_id: "",
     origin_kind: "",
+    only_with_phone: true,
     search: "",
   }));
   const [appliedFilters, setAppliedFilters] = useState<OffboardingFilterState | null>(null);
@@ -182,7 +176,9 @@ export function CrmReEngagementWorkspace({
     total_count: initialCandidates?.length ?? 0,
     total_pages: 1,
   });
-  const [appliedPolicy, setAppliedPolicy] = useState<OffboardingAppliedPolicy | null>(null);
+  const [appliedPolicy, setAppliedPolicy] = useState<CrmOffboardingAppliedPolicy | null>(
+    initialAppliedPolicy ?? null,
+  );
 
   const [selectedEntryIds, setSelectedEntryIds] = useState<string[]>([]);
   const [targetCampaignId, setTargetCampaignId] = useState("");
@@ -247,13 +243,14 @@ export function CrmReEngagementWorkspace({
       if (nextFilters.origin_kind) {
         params.set("origin_kind", nextFilters.origin_kind);
       }
+      params.set("only_with_phone", nextFilters.only_with_phone ? "true" : "false");
       if (nextFilters.search.trim() !== "") {
         params.set("search", nextFilters.search.trim());
       }
       params.set("page", String(targetPage));
       params.set("page_size", String(PAGE_SIZE));
 
-      const res = await crmApiFetch<OffboardingListPayload>(
+      const res = await crmApiFetch<CrmOffboardingListResponse>(
         `/api/crm/offboarding?${params.toString()}`,
       );
       setListLoading(false);
@@ -319,6 +316,7 @@ export function CrmReEngagementWorkspace({
         project_id: "",
         industrial_park_id: "",
         origin_kind: "",
+        only_with_phone: true,
         search: "",
       };
       setFilters(initialFilter);
@@ -351,6 +349,7 @@ export function CrmReEngagementWorkspace({
       project_id: "",
       industrial_park_id: "",
       origin_kind: "",
+      only_with_phone: true,
       search: "",
     };
     setActivePresetId(null);
@@ -416,6 +415,8 @@ export function CrmReEngagementWorkspace({
       industrial_park_id:
         typeof p.industrial_park_id === "string" ? p.industrial_park_id : "",
       origin_kind: parseOriginFilter(p.origin_kind),
+      only_with_phone:
+        typeof p.only_with_phone === "boolean" ? p.only_with_phone : true,
       search: typeof p.search === "string" ? p.search : "",
     };
     setActivePresetId(preset.preset_id);
@@ -449,6 +450,7 @@ export function CrmReEngagementWorkspace({
           project_id: filters.project_id || null,
           industrial_park_id: filters.industrial_park_id || null,
           origin_kind: filters.origin_kind || null,
+          only_with_phone: filters.only_with_phone,
           search: filters.search.trim() || null,
         },
       },
@@ -707,7 +709,7 @@ export function CrmReEngagementWorkspace({
                       <strong className={styles.tabNums}>
                         {appliedPolicy.min_off_days}
                       </strong>{" "}
-                      ngày · cooldown tái chăm sóc{" "}
+                      ngày · chờ gọi lại{" "}
                       <strong className={styles.tabNums}>
                         {appliedPolicy.recare_cooldown_days}
                       </strong>{" "}
@@ -716,6 +718,7 @@ export function CrmReEngagementWorkspace({
                         {appliedPolicy.excluded_keywords.length}
                       </strong>{" "}
                       từ khóa
+                      {appliedPolicy.only_with_phone ? " · chỉ hồ sơ có SĐT" : ""}
                     </>
                   ) : (
                     "Chưa có thông tin bộ lọc áp dụng."
@@ -767,14 +770,19 @@ export function CrmReEngagementWorkspace({
                   />
                 </div>
                 <div className={styles.fieldGroup}>
-                  <label htmlFor="re-cooldown" className={styles.fieldLabel}>
-                    Cooldown sau chu kỳ đóng (ngày)
+                  <label
+                    htmlFor="re-cooldown"
+                    className={styles.fieldLabel}
+                    title="Số ngày tạm ẩn NLĐ sau khi vừa kết thúc một đợt chăm sóc để tránh gọi lặp lại"
+                  >
+                    Thời gian chờ gọi lại (ngày)
                   </label>
                   <input
                     id="re-cooldown"
                     type="number"
                     min={0}
                     max={365}
+                    title="Số ngày tạm ẩn NLĐ sau khi vừa kết thúc một đợt chăm sóc để tránh gọi lặp lại"
                     className={`${styles.inputControl} ${styles.tabNums}`}
                     value={filters.recare_cooldown_days}
                     onChange={(e) => {
@@ -833,7 +841,7 @@ export function CrmReEngagementWorkspace({
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 gap-3 md:grid-cols-[minmax(12rem,16rem)_minmax(0,1fr)]">
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-[minmax(11rem,14rem)_minmax(0,1fr)_auto] md:items-end">
                 <div className={styles.fieldGroup}>
                   <label htmlFor="reengage-origin-filter" className={styles.fieldLabel}>
                     Nguồn đợt cũ
@@ -880,6 +888,27 @@ export function CrmReEngagementWorkspace({
                     />
                   </div>
                 </div>
+
+                <label
+                  htmlFor="re-only-with-phone"
+                  className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-border bg-surface px-3 py-2 text-xs font-medium text-foreground cursor-pointer md:min-h-[2.375rem]"
+                >
+                  <input
+                    id="re-only-with-phone"
+                    type="checkbox"
+                    data-testid="crm-reengagement-only-with-phone"
+                    className={styles.checkboxTouch}
+                    checked={filters.only_with_phone}
+                    onChange={(e) => {
+                      setActivePresetId(null);
+                      setFilters((prev) => ({
+                        ...prev,
+                        only_with_phone: e.target.checked,
+                      }));
+                    }}
+                  />
+                  <span>Có số điện thoại</span>
+                </label>
               </div>
 
               {/* Excluded leave reason keyword chips */}
@@ -1195,7 +1224,7 @@ export function CrmReEngagementWorkspace({
         open={savePresetOpen}
         onOpenChange={setSavePresetOpen}
         title="Lưu Preset lọc NLĐ nghỉ"
-        description="Lưu lại số ngày nghỉ, cooldown và danh sách từ khóa loại trừ để dùng nhanh sau này."
+        description="Lưu lại số ngày nghỉ, thời gian chờ gọi lại, điều kiện có SĐT và danh sách từ khóa loại trừ để dùng nhanh sau này."
         closeDisabled={presetBusy}
       >
         <form onSubmit={(e) => void handleSavePreset(e)} className="space-y-4">

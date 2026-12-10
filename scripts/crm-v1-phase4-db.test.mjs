@@ -1441,7 +1441,7 @@ describe("CRM V1 Phase 4 — Real PG18 Priority Auto-Assign, Reclaim, Weighted D
     await rpcOn(
       db,
       "crm_upsert_appointment_v1",
-      [actors.pm1.auth, actors.pm1.app, c1.care_cycle_id, null, null, "INTERVIEW", "SCHEDULED", new Date(Date.now() + 24 * 3600_000).toISOString(), "PROJ_P4_1PM", parkId, null, "Hẹn phỏng vấn cổng 1", nextIdem("recl_appt1")],
+      [actors.pm1.auth, actors.pm1.app, c1.care_cycle_id, null, null, "CALLBACK", "SCHEDULED", new Date(Date.now() + 24 * 3600_000).toISOString(), "PROJ_P4_1PM", parkId, null, "Hẹn gọi lại chốt lịch", nextIdem("recl_appt1")],
       CASTS.upsertAppt,
     );
     const inMsg = await rpcOn(

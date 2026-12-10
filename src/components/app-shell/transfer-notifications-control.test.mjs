@@ -64,6 +64,14 @@ const reactShim = {
     };
     return [slot.value, setter];
   },
+  useRef(initial) {
+    const instance = activeHookInstance;
+    const index = instance.cursor++;
+    if (!instance.slots[index]) {
+      instance.slots[index] = { value: { current: initial } };
+    }
+    return instance.slots[index].value;
+  },
   useCallback(fn, deps) {
     const instance = activeHookInstance;
     const index = instance.cursor++;
@@ -165,9 +173,15 @@ function installHarness() {
 installHarness();
 
 const {
+  CRM_NOTIFICATIONS_CHANGED_EVENT,
   TransferNotificationsControl,
+  WORKER_TRANSFER_NOTIFICATIONS_CHANGED_EVENT,
   formatTransferNotificationTime,
+  getNotificationKindLabel,
+  mergeUnifiedNotifications,
+  projectCrmNotificationsPayload,
   projectTransferNotificationsPayload,
+  sanitizeCrmDeepLink,
   sanitizeTransferDeepLink,
 } = Module.createRequire(path.join(repoRoot, "package.json"))(
   "./src/components/app-shell/transfer-notifications-control.tsx",
@@ -381,4 +395,559 @@ test("AppShell mounts TransferNotificationsControl without ApplicationNotificati
   assert.doesNotMatch(appShellSource, /<ApplicationNotificationsControl \/>/);
   assert.doesNotMatch(controlSource, /console\.(log|info|warn|error)/);
   assert.doesNotMatch(controlSource, /national_id/);
+});
+
+const CRM_NOTIF_APPT_ID = "55555555-5555-4555-8555-555555555555";
+const CRM_NOTIF_DISPUTE_OPEN_ID = "66666666-6666-4666-8666-666666666666";
+const CRM_NOTIF_DISPUTE_RESOLVED_ID = "77777777-7777-4777-8777-777777777777";
+
+function makeCrmNotification(overrides = {}) {
+  return {
+    notification_id: CRM_NOTIF_APPT_ID,
+    kind: "PROJECT_APPOINTMENT",
+    care_cycle_id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+    appointment_id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+    dispute_id: null,
+    project_id: "PRJ_CRM_1",
+    title: "Lịch hẹn mới tại Dự án Alpha",
+    body: "Ứng viên Trần Thị B hẹn phỏng vấn lúc 09:00.",
+    deep_link_path: "/crm/leads?care_cycle_id=aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+    is_read: false,
+    read_at: null,
+    created_at: "2026-12-10T08:00:00.000Z",
+    ...overrides,
+  };
+}
+
+test("CRM pure helpers: projectCrmNotificationsPayload validates contract, sanitizes deep links, maps kind labels, and merges sorted desc", () => {
+  assert.equal(CRM_NOTIFICATIONS_CHANGED_EVENT, "bi:crm-notifications-changed");
+  assert.equal(WORKER_TRANSFER_NOTIFICATIONS_CHANGED_EVENT, "bi:worker-transfer-notifications-changed");
+
+  assert.equal(sanitizeCrmDeepLink("/crm/leads?care_cycle_id=123"), "/crm/leads?care_cycle_id=123");
+  assert.equal(sanitizeCrmDeepLink("//evil.example/crm"), "/crm");
+  assert.equal(sanitizeCrmDeepLink("/\\evil.example"), "/crm");
+  assert.equal(sanitizeCrmDeepLink("https://evil.example/crm"), "/crm");
+  assert.equal(sanitizeCrmDeepLink("javascript:alert(1)"), "/crm");
+
+  assert.equal(projectCrmNotificationsPayload(null), null);
+  assert.equal(projectCrmNotificationsPayload({ ok: false, data: { unread_count: 0, items: [] } }), null);
+  assert.equal(projectCrmNotificationsPayload({ ok: true, unread_count: 1, items: [] }), null);
+  assert.equal(projectCrmNotificationsPayload({ ok: true, data: { unread_count: -1, items: [] } }), null);
+  assert.equal(
+    projectCrmNotificationsPayload({
+      ok: true,
+      data: {
+        unread_count: 1,
+        items: [makeCrmNotification({ kind: "UNKNOWN_KIND" })],
+      },
+    }),
+    null,
+  );
+
+  const projected = projectCrmNotificationsPayload({
+    ok: true,
+    data: {
+      unread_count: 2,
+      items: [makeCrmNotification({ deep_link_path: "https://evil.example/phish" })],
+    },
+  });
+  assert.ok(projected);
+  assert.equal(projected.unread_count, 2);
+  assert.equal(projected.items[0].deep_link_path, "/crm");
+
+  assert.equal(getNotificationKindLabel({ source: "transfer" }), "Điều chuyển");
+  assert.equal(
+    getNotificationKindLabel({ source: "crm", kind: "PROJECT_APPOINTMENT" }),
+    "Lịch hẹn dự án",
+  );
+  assert.equal(
+    getNotificationKindLabel({ source: "crm", kind: "ATTRIBUTION_DISPUTE_OPENED" }),
+    "Khiếu nại ghi công",
+  );
+  assert.equal(
+    getNotificationKindLabel({ source: "crm", kind: "ATTRIBUTION_DISPUTE_RESOLVED" }),
+    "Khiếu nại ghi công",
+  );
+
+  const merged = mergeUnifiedNotifications(
+    {
+      unread_count: 2,
+      items: [makeNotification({ notification_id: "t-mid", created_at: "2026-12-10T10:00:00Z" })],
+    },
+    {
+      unread_count: 3,
+      items: [
+        makeCrmNotification({ notification_id: "c-old", created_at: "2026-12-10T08:00:00Z" }),
+        makeCrmNotification({ notification_id: "c-new", created_at: "2026-12-10T18:30:00+07:00" }),
+      ],
+    },
+  );
+  assert.equal(merged.unread_count, 5);
+  assert.deepEqual(
+    merged.items.map((item) => `${item.source}:${item.notification_id}`),
+    ["crm:c-new", "transfer:t-mid", "crm:c-old"],
+  );
+});
+
+test("TransferNotificationsControl merges Transfer + CRM sorted desc, sums unread badge on single bell, shows Vietnamese kind badges, routes mark-read per source, and marks all across both sources", async () => {
+  const requests = [];
+  const transferItem = makeNotification({
+    notification_id: NOTIF_ID,
+    created_at: "2026-12-10T10:00:00.000Z",
+    read_at: null,
+  });
+  const crmApptItem = makeCrmNotification({
+    notification_id: CRM_NOTIF_APPT_ID,
+    kind: "PROJECT_APPOINTMENT",
+    created_at: "2026-12-10T12:00:00.000Z",
+    is_read: false,
+    read_at: null,
+  });
+  const crmDisputeResolvedItem = makeCrmNotification({
+    notification_id: CRM_NOTIF_DISPUTE_RESOLVED_ID,
+    kind: "ATTRIBUTION_DISPUTE_RESOLVED",
+    appointment_id: null,
+    dispute_id: "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+    title: "Khiếu nại ghi công đã được giải quyết",
+    body: "Quản lý đã duyệt ghi công cho hồ sơ CTV.",
+    deep_link_path: "/crm/management?tab=disputes&dispute_id=dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+    created_at: "2026-12-10T11:00:00.000Z",
+    is_read: true,
+    read_at: "2026-12-10T11:05:00.000Z",
+  });
+  const crmDisputeOpenedItem = makeCrmNotification({
+    notification_id: CRM_NOTIF_DISPUTE_OPEN_ID,
+    kind: "ATTRIBUTION_DISPUTE_OPENED",
+    appointment_id: null,
+    dispute_id: "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
+    title: "Khiếu nại ghi công mới",
+    body: "Cần xác minh quyền ghi công cho hồ sơ NLĐ.",
+    deep_link_path: "/crm/management?tab=disputes&dispute_id=eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
+    created_at: "2026-12-10T09:00:00.000Z",
+    is_read: false,
+    read_at: null,
+  });
+
+  globalThis.fetch = async (url, init) => {
+    const urlStr = String(url);
+    const method = init?.method ?? "GET";
+    requests.push({
+      url: urlStr,
+      method,
+      credentials: init?.credentials,
+      headers: init?.headers,
+      body: init?.body ? JSON.parse(String(init.body)) : null,
+    });
+    if (method === "GET" && urlStr === "/api/direct-entry/worker-profiles/notifications") {
+      return Response.json({ ok: true, unread_count: 2, items: [transferItem] }, { status: 200 });
+    }
+    if (method === "GET" && urlStr === "/api/crm/notifications?limit=30") {
+      return Response.json(
+        {
+          ok: true,
+          data: {
+            unread_count: 3,
+            items: [crmDisputeOpenedItem, crmApptItem, crmDisputeResolvedItem],
+          },
+        },
+        { status: 200 },
+      );
+    }
+    if (method === "POST" && urlStr === "/api/crm/notifications") {
+      return Response.json({ ok: true, data: { updated_count: 1, unread_count: 0 } }, { status: 200 });
+    }
+    if (method === "POST" && urlStr === "/api/direct-entry/worker-profiles/notifications") {
+      return Response.json({ ok: true, updated_count: 1 }, { status: 200 });
+    }
+    return Response.json({ ok: false }, { status: 404 });
+  };
+
+  const handle = mount(TransferNotificationsControl);
+  await handle.flush();
+
+  const nodes = collectNodes(handle.tree);
+  // Single bell icon only
+  const bellIcons = nodes.filter((n) => n.type?.name === "BellRing");
+  assert.equal(bellIcons.length, 1);
+
+  // Combined unread count (2 + 3 = 5)
+  const badge = nodes.find((n) => n.props["data-testid"] === "transfer-notifications-badge");
+  assert.ok(badge);
+  assert.equal(textOf(badge), "5");
+
+  // Merged sorting order: 12:00 (crm appt) -> 11:00 (crm dispute resolved) -> 10:00 (transfer) -> 09:00 (crm dispute opened)
+  const itemButtons = nodes.filter(
+    (n) =>
+      typeof n.props["data-testid"] === "string" &&
+      (n.props["data-testid"].startsWith("transfer-notification-item-") ||
+        n.props["data-testid"].startsWith("crm-notification-item-")),
+  );
+  assert.deepEqual(
+    itemButtons.map((n) => n.props["data-testid"]),
+    [
+      `crm-notification-item-${CRM_NOTIF_APPT_ID}`,
+      `crm-notification-item-${CRM_NOTIF_DISPUTE_RESOLVED_ID}`,
+      `transfer-notification-item-${NOTIF_ID}`,
+      `crm-notification-item-${CRM_NOTIF_DISPUTE_OPEN_ID}`,
+    ],
+  );
+
+  // Kind badges per item
+  assert.equal(
+    textOf(nodes.find((n) => n.props["data-testid"] === `notification-kind-badge-crm-${CRM_NOTIF_APPT_ID}`)),
+    "Lịch hẹn dự án",
+  );
+  assert.equal(
+    textOf(
+      nodes.find((n) => n.props["data-testid"] === `notification-kind-badge-crm-${CRM_NOTIF_DISPUTE_RESOLVED_ID}`),
+    ),
+    "Khiếu nại ghi công",
+  );
+  assert.equal(
+    textOf(nodes.find((n) => n.props["data-testid"] === `notification-kind-badge-transfer-${NOTIF_ID}`)),
+    "Điều chuyển",
+  );
+  assert.equal(
+    textOf(
+      nodes.find((n) => n.props["data-testid"] === `notification-kind-badge-crm-${CRM_NOTIF_DISPUTE_OPEN_ID}`),
+    ),
+    "Khiếu nại ghi công",
+  );
+
+  // Click CRM unread item -> marks ONLY CRM read with { notification_ids: [id] } and navigates
+  const dropdownItems = nodes.filter(
+    (n) => n.type?.name === "DropdownMenu.Item" && typeof n.props.onSelect === "function",
+  );
+  assert.equal(dropdownItems.length, 4);
+  dropdownItems[0].props.onSelect({ preventDefault() {} });
+  await handle.flush();
+
+  const postCallsAfterCrmClick = requests.filter((r) => r.method === "POST");
+  assert.equal(postCallsAfterCrmClick.length, 1);
+  assert.equal(postCallsAfterCrmClick[0].url, "/api/crm/notifications");
+  assert.equal(postCallsAfterCrmClick[0].credentials, "same-origin");
+  assert.deepEqual(postCallsAfterCrmClick[0].body, { notification_ids: [CRM_NOTIF_APPT_ID] });
+  assert.deepEqual(pushedUrls, [crmApptItem.deep_link_path]);
+  assert.equal(
+    textOf(collectNodes(handle.tree).find((n) => n.props["data-testid"] === "transfer-notifications-badge")),
+    "4",
+  );
+
+  // Click Transfer unread item -> marks ONLY Transfer read with { notification_id: id } and navigates
+  const dropdownItemsAfterCrm = collectNodes(handle.tree).filter(
+    (n) => n.type?.name === "DropdownMenu.Item" && typeof n.props.onSelect === "function",
+  );
+  dropdownItemsAfterCrm[2].props.onSelect({ preventDefault() {} });
+  await handle.flush();
+
+  const postCallsAfterTransferClick = requests.filter((r) => r.method === "POST");
+  assert.equal(postCallsAfterTransferClick.length, 2);
+  assert.equal(postCallsAfterTransferClick[1].url, "/api/direct-entry/worker-profiles/notifications");
+  assert.deepEqual(postCallsAfterTransferClick[1].body, { notification_id: NOTIF_ID });
+  assert.deepEqual(pushedUrls, [crmApptItem.deep_link_path, transferItem.deep_link_path]);
+  assert.equal(
+    textOf(collectNodes(handle.tree).find((n) => n.props["data-testid"] === "transfer-notifications-badge")),
+    "3",
+  );
+
+  // Click "Đánh dấu tất cả đã đọc" -> marks BOTH sources read (remaining unread: transfer=1, crm=2)
+  const markAllBtn = collectNodes(handle.tree).find(
+    (n) => n.props["data-testid"] === "transfer-notifications-mark-all",
+  );
+  assert.ok(markAllBtn);
+  assert.equal(textOf(markAllBtn), "Đánh dấu tất cả đã đọc");
+  markAllBtn.props.onClick();
+  await handle.flush();
+
+  const markAllPosts = requests.filter((r) => r.method === "POST" && r.body?.mark_all === true);
+  assert.deepEqual(
+    markAllPosts.map((r) => r.url).sort(),
+    ["/api/crm/notifications", "/api/direct-entry/worker-profiles/notifications"],
+  );
+  assert.equal(
+    collectNodes(handle.tree).find((n) => n.props["data-testid"] === "transfer-notifications-badge"),
+    undefined,
+  );
+
+  handle.unmount();
+});
+
+test("TransferNotificationsControl fails open when /api/crm/notifications returns 403/404 or throws, and also when transfer returns 403 for CRM-only users", async () => {
+  // Case 1: CRM returns 403 (non-CRM or CRM_BOD_VIEWER) -> transfer still renders cleanly
+  const transferItem = makeNotification();
+  const requests403 = [];
+  globalThis.fetch = async (url, init) => {
+    const urlStr = String(url);
+    requests403.push({ url: urlStr, method: init?.method ?? "GET" });
+    if (urlStr.startsWith("/api/crm/notifications")) {
+      return Response.json({ ok: false, code: "CRM_FORBIDDEN" }, { status: 403 });
+    }
+    if ((init?.method ?? "GET") === "GET") {
+      return Response.json({ ok: true, unread_count: 1, items: [transferItem] }, { status: 200 });
+    }
+    return Response.json({ ok: true, updated_count: 1 }, { status: 200 });
+  };
+
+  const h1 = mount(TransferNotificationsControl);
+  await h1.flush();
+
+  assert.equal(
+    textOf(collectNodes(h1.tree).find((n) => n.props["data-testid"] === "transfer-notifications-badge")),
+    "1",
+  );
+  assert.match(textOf(h1.tree), /Nguyễn Văn A/);
+  assert.match(textOf(h1.tree), /Điều chuyển/);
+  assert.doesNotMatch(textOf(h1.tree), /Chưa thể tải thông báo/);
+
+  // Mark-all only posts to transfer endpoint since CRM has 0 unread
+  collectNodes(h1.tree)
+    .find((n) => n.props["data-testid"] === "transfer-notifications-mark-all")
+    .props.onClick();
+  await h1.flush();
+  assert.deepEqual(
+    requests403.filter((r) => r.method === "POST").map((r) => r.url),
+    ["/api/direct-entry/worker-profiles/notifications"],
+  );
+  h1.unmount();
+
+  // Case 2: CRM returns 404 -> transfer still renders cleanly
+  globalThis.fetch = async (url) => {
+    if (String(url).startsWith("/api/crm/notifications")) {
+      return Response.json({ ok: false, code: "NOT_FOUND" }, { status: 404 });
+    }
+    return Response.json({ ok: true, unread_count: 2, items: [transferItem] }, { status: 200 });
+  };
+  const h2 = mount(TransferNotificationsControl);
+  await h2.flush();
+  assert.equal(
+    textOf(collectNodes(h2.tree).find((n) => n.props["data-testid"] === "transfer-notifications-badge")),
+    "2",
+  );
+  assert.doesNotMatch(textOf(h2.tree), /Chưa thể tải thông báo/);
+  h2.unmount();
+
+  // Case 3: Transfer returns 403 (CRM-only user) -> CRM still renders cleanly
+  const crmItem = makeCrmNotification();
+  const requestsCrmOnly = [];
+  globalThis.fetch = async (url, init) => {
+    const urlStr = String(url);
+    requestsCrmOnly.push({ url: urlStr, method: init?.method ?? "GET" });
+    if (urlStr.startsWith("/api/direct-entry/")) {
+      return Response.json({ ok: false, code: "FORBIDDEN" }, { status: 403 });
+    }
+    if ((init?.method ?? "GET") === "GET") {
+      return Response.json({ ok: true, data: { unread_count: 4, items: [crmItem] } }, { status: 200 });
+    }
+    return Response.json({ ok: true, data: { updated_count: 4, unread_count: 0 } }, { status: 200 });
+  };
+  const h3 = mount(TransferNotificationsControl);
+  await h3.flush();
+  assert.equal(
+    textOf(collectNodes(h3.tree).find((n) => n.props["data-testid"] === "transfer-notifications-badge")),
+    "4",
+  );
+  assert.match(textOf(h3.tree), /Lịch hẹn dự án/);
+  assert.match(textOf(h3.tree), /Lịch hẹn mới tại Dự án Alpha/);
+  assert.doesNotMatch(textOf(h3.tree), /Chưa thể tải thông báo/);
+  const crmFooterLink = collectNodes(h3.tree).find((n) => n.type?.name === "Link");
+  assert.ok(crmFooterLink);
+  assert.equal(crmFooterLink.props.href, "/crm");
+
+  // Mark-all only posts to CRM endpoint since transfer has 0 unread
+  collectNodes(h3.tree)
+    .find((n) => n.props["data-testid"] === "transfer-notifications-mark-all")
+    .props.onClick();
+  await h3.flush();
+  assert.deepEqual(
+    requestsCrmOnly.filter((r) => r.method === "POST").map((r) => r.url),
+    ["/api/crm/notifications"],
+  );
+  assert.equal(
+    collectNodes(h3.tree).find((n) => n.props["data-testid"] === "transfer-notifications-badge"),
+    undefined,
+  );
+  h3.unmount();
+
+  // Case 4: CRM fetch rejects (network error) -> transfer still renders cleanly
+  globalThis.fetch = async (url) => {
+    if (String(url).startsWith("/api/crm/notifications")) {
+      throw new Error("network error");
+    }
+    return Response.json({ ok: true, unread_count: 1, items: [transferItem] }, { status: 200 });
+  };
+  const h4 = mount(TransferNotificationsControl);
+  await h4.flush();
+  assert.equal(
+    textOf(collectNodes(h4.tree).find((n) => n.props["data-testid"] === "transfer-notifications-badge")),
+    "1",
+  );
+  assert.doesNotMatch(textOf(h4.tree), /Chưa thể tải thông báo/);
+  h4.unmount();
+
+  // Case 5: Both sources fail -> unavailable message is shown
+  globalThis.fetch = async () => Response.json({ ok: false }, { status: 500 });
+  const h5 = mount(TransferNotificationsControl);
+  await h5.flush();
+  assert.match(textOf(h5.tree), /Chưa thể tải thông báo lúc này/);
+  h5.unmount();
+});
+
+test("TransferNotificationsControl listens to bi:crm-notifications-changed window event and cleans up on unmount", async () => {
+  let crmUnread = 0;
+  let crmItems = [];
+  globalThis.fetch = async (url) => {
+    const urlStr = String(url);
+    if (urlStr === "/api/direct-entry/worker-profiles/notifications") {
+      return Response.json({ ok: true, unread_count: 0, items: [] }, { status: 200 });
+    }
+    if (urlStr === "/api/crm/notifications?limit=30") {
+      return Response.json({ ok: true, data: { unread_count: crmUnread, items: crmItems } }, { status: 200 });
+    }
+    return Response.json({ ok: false }, { status: 404 });
+  };
+
+  const handle = mount(TransferNotificationsControl);
+  await handle.flush();
+
+  assert.equal(
+    collectNodes(handle.tree).find((n) => n.props["data-testid"] === "transfer-notifications-badge"),
+    undefined,
+  );
+  assert.equal(listeners.get("bi:crm-notifications-changed")?.size, 1);
+
+  // Update backend response and dispatch bi:crm-notifications-changed
+  crmUnread = 2;
+  crmItems = [makeCrmNotification()];
+  windowStub.dispatchEvent({ type: "bi:crm-notifications-changed" });
+  await handle.flush();
+
+  assert.equal(
+    textOf(collectNodes(handle.tree).find((n) => n.props["data-testid"] === "transfer-notifications-badge")),
+    "2",
+  );
+  assert.match(textOf(handle.tree), /Lịch hẹn mới tại Dự án Alpha/);
+
+  handle.unmount();
+  assert.equal(listeners.get("bi:crm-notifications-changed")?.size ?? 0, 0);
+});
+
+test("TransferNotificationsControl guards stale in-flight GETs after optimistic mark-read/mark-all and prevents rapid double-click double-decrement", async () => {
+  const crmItemA = makeCrmNotification({
+    notification_id: CRM_NOTIF_APPT_ID,
+    created_at: "2026-12-10T12:00:00.000Z",
+    is_read: false,
+    read_at: null,
+  });
+  const crmItemB = makeCrmNotification({
+    notification_id: CRM_NOTIF_DISPUTE_OPEN_ID,
+    kind: "ATTRIBUTION_DISPUTE_OPENED",
+    created_at: "2026-12-10T11:00:00.000Z",
+    is_read: false,
+    read_at: null,
+  });
+
+  let pendingCrmGetResolvers = [];
+  let holdCrmGet = false;
+  const postRequests = [];
+
+  globalThis.fetch = async (url, init) => {
+    const urlStr = String(url);
+    const method = init?.method ?? "GET";
+    if (method === "POST") {
+      postRequests.push({ url: urlStr, body: init?.body ? JSON.parse(String(init.body)) : null });
+      return Response.json({ ok: true, data: { updated_count: 1, unread_count: 0 } }, { status: 200 });
+    }
+    if (urlStr === "/api/direct-entry/worker-profiles/notifications") {
+      return Response.json({ ok: true, unread_count: 0, items: [] }, { status: 200 });
+    }
+    if (urlStr === "/api/crm/notifications?limit=30") {
+      if (holdCrmGet) {
+        return new Promise((resolve) => {
+          pendingCrmGetResolvers.push(() =>
+            resolve(
+              Response.json(
+                { ok: true, data: { unread_count: 2, items: [crmItemA, crmItemB] } },
+                { status: 200 },
+              ),
+            ),
+          );
+        });
+      }
+      return Response.json(
+        { ok: true, data: { unread_count: 2, items: [crmItemA, crmItemB] } },
+        { status: 200 },
+      );
+    }
+    return Response.json({ ok: false }, { status: 404 });
+  };
+
+  const handle = mount(TransferNotificationsControl);
+  await handle.flush();
+  assert.equal(
+    textOf(collectNodes(handle.tree).find((n) => n.props["data-testid"] === "transfer-notifications-badge")),
+    "2",
+  );
+
+  // Trigger a slow GET via focus (simulating dropdown open or tab focus)
+  holdCrmGet = true;
+  windowStub.dispatchEvent({ type: "focus" });
+  await handle.flush();
+  assert.equal(pendingCrmGetResolvers.length, 1);
+
+  // Rapidly double-click the first unread item before the slow GET resolves
+  const firstDropdownItem = collectNodes(handle.tree).find(
+    (n) => n.type?.name === "DropdownMenu.Item" && typeof n.props.onSelect === "function",
+  );
+  assert.ok(firstDropdownItem);
+  firstDropdownItem.props.onSelect({ preventDefault() {} });
+  firstDropdownItem.props.onSelect({ preventDefault() {} });
+  await handle.flush();
+
+  // Badge decremented ONLY once (2 -> 1), ONLY one POST sent
+  assert.equal(
+    textOf(collectNodes(handle.tree).find((n) => n.props["data-testid"] === "transfer-notifications-badge")),
+    "1",
+  );
+  assert.equal(postRequests.length, 1);
+  assert.deepEqual(postRequests[0], {
+    url: "/api/crm/notifications",
+    body: { notification_ids: [CRM_NOTIF_APPT_ID] },
+  });
+
+  // Resolve the stale in-flight GET (which still reports unread_count: 2) -> must NOT clobber badge back to 2
+  const resolveStale1 = pendingCrmGetResolvers.shift();
+  resolveStale1();
+  await handle.flush();
+  assert.equal(
+    textOf(collectNodes(handle.tree).find((n) => n.props["data-testid"] === "transfer-notifications-badge")),
+    "1",
+  );
+
+  // Now trigger another slow GET and run markAllRead before it resolves
+  windowStub.dispatchEvent({ type: "focus" });
+  await handle.flush();
+  assert.equal(pendingCrmGetResolvers.length, 1);
+
+  const markAllBtn = collectNodes(handle.tree).find(
+    (n) => n.props["data-testid"] === "transfer-notifications-mark-all",
+  );
+  assert.ok(markAllBtn);
+  markAllBtn.props.onClick();
+  await handle.flush();
+
+  assert.equal(
+    collectNodes(handle.tree).find((n) => n.props["data-testid"] === "transfer-notifications-badge"),
+    undefined,
+  );
+
+  // Resolve the stale in-flight GET started before markAllRead -> badge must stay cleared
+  const resolveStale2 = pendingCrmGetResolvers.shift();
+  resolveStale2();
+  await handle.flush();
+  assert.equal(
+    collectNodes(handle.tree).find((n) => n.props["data-testid"] === "transfer-notifications-badge"),
+    undefined,
+  );
+
+  handle.unmount();
 });

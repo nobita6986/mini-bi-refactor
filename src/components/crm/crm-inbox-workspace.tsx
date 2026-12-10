@@ -1024,8 +1024,8 @@ export function CrmInboxWorkspace({
   // Col 3: Tags
   const [taggingBusy, setTaggingBusy] = useState(false);
 
-  // Col 3: Quick Appointment / Tier 2 Joining
-  const [apptKind, setApptKind] = useState<CrmAppointmentKind>("JOINING");
+  // Col 3: Quick Callback / Interview Appointment
+  const [apptKind, setApptKind] = useState<CrmAppointmentKind>("INTERVIEW");
   const [apptProjectId, setApptProjectId] = useState("");
   const [apptAtInput, setApptAtInput] = useState(() =>
     toLocalDatetimeInputValue(new Date(presetTomorrowMorningIso())),
@@ -1513,7 +1513,7 @@ export function CrmInboxWorkspace({
           scheduled_at: scheduledIso,
           target_project_id: apptProjectId || null,
           handoff_phone:
-            apptKind === "JOINING" ? apptHandoffPhone.trim() || null : null,
+            apptKind === "INTERVIEW" ? apptHandoffPhone.trim() || null : null,
           note: apptNote.trim() || null,
           idempotency_key: key,
         },
@@ -1529,10 +1529,13 @@ export function CrmInboxWorkspace({
     }
     notify.success({
       title:
-        apptKind === "JOINING"
-          ? "Đã tạo phiếu hẹn ra cổng"
-          : "Đã tạo lịch hẹn chăm sóc",
+        apptKind === "INTERVIEW"
+          ? "Đã đặt lịch hẹn phỏng vấn"
+          : "Đã tạo lịch hẹn gọi lại",
     });
+    if (apptKind === "INTERVIEW" && typeof window !== "undefined") {
+      window.dispatchEvent(new Event("bi:crm-notifications-changed"));
+    }
     setApptNote("");
     await Promise.all([
       loadThread(thread.conversation.conversation_id),
@@ -2430,7 +2433,7 @@ export function CrmInboxWorkspace({
                   tone={
                     thread.cycle.stage === "CONVERTED"
                       ? "success"
-                      : thread.cycle.stage === "WAITING_INTAKE"
+                      : thread.cycle.stage === "INTERVIEW_SCHEDULED"
                         ? "primary"
                         : "info"
                   }
@@ -2618,10 +2621,10 @@ export function CrmInboxWorkspace({
                   </div>
                 </section>
 
-                {/* Quick Appointment / Tier 2 Joining Handoff */}
+                {/* Quick Callback & Interview Appointment */}
                 <section className={styles.profileSection}>
                   <span className={styles.profileSectionTitle}>
-                    Đặt lịch hẹn / Hẹn ra cổng
+                    Đặt lịch gọi lại &amp; Hẹn phỏng vấn
                   </span>
                   {!canConvertOrAppoint ? (
                     <p className="text-[11px] text-muted">
@@ -2641,7 +2644,6 @@ export function CrmInboxWorkspace({
                           setApptKind(e.target.value as CrmAppointmentKind)
                         }
                       >
-                        <option value="JOINING">Hẹn ra cổng nhận việc</option>
                         <option value="INTERVIEW">Hẹn phỏng vấn</option>
                         <option value="CALLBACK">Hẹn gọi lại</option>
                       </select>
@@ -2665,11 +2667,11 @@ export function CrmInboxWorkspace({
                         value={apptAtInput}
                         onChange={(e) => setApptAtInput(e.target.value)}
                       />
-                      {apptKind === "JOINING" ? (
+                      {apptKind === "INTERVIEW" ? (
                         <input
                           type="tel"
-                          aria-label="SĐT bàn giao tại cổng"
-                          placeholder="SĐT bàn giao tại cổng (mặc định SĐT chính)"
+                          aria-label="SĐT liên hệ tại dự án"
+                          placeholder="SĐT liên hệ tại dự án (mặc định SĐT chính)"
                           className={styles.inputControl}
                           value={apptHandoffPhone}
                           onChange={(e) => setApptHandoffPhone(e.target.value)}
@@ -2677,8 +2679,8 @@ export function CrmInboxWorkspace({
                       ) : null}
                       <input
                         type="text"
-                        aria-label="Ghi chú lịch hẹn"
-                        placeholder="Ghi chú cổng đón, người đón..."
+                        aria-label="Ghi chú tiếp đón"
+                        placeholder="Ghi chú tiếp đón, điểm hẹn, người đón..."
                         className={styles.inputControl}
                         value={apptNote}
                         onChange={(e) => setApptNote(e.target.value)}
@@ -2692,9 +2694,9 @@ export function CrmInboxWorkspace({
                       >
                         <Calendar className="h-3.5 w-3.5" aria-hidden="true" />
                         <span>
-                          {apptKind === "JOINING"
-                            ? "Tạo phiếu hẹn ra cổng"
-                            : "Lưu lịch hẹn"}
+                          {apptKind === "INTERVIEW"
+                            ? "Đặt lịch phỏng vấn"
+                            : "Lưu lịch hẹn gọi lại"}
                         </span>
                       </Button>
                     </form>
@@ -2704,7 +2706,7 @@ export function CrmInboxWorkspace({
                 {/* Quick Tier 1 CCCD 12-Digit Convert */}
                 <section className={styles.profileSection}>
                   <span className={styles.profileSectionTitle}>
-                    Chốt nhận việc · CCCD 12 số
+                    Chốt nhận việc theo CCCD (12 số)
                   </span>
                   {!canConvertOrAppoint ? (
                     <p className="text-[11px] text-muted">

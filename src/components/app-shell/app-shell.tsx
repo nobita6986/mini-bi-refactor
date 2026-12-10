@@ -34,7 +34,7 @@
 import type { ReactNode } from "react";
 import Link from "next/link";
 import { connection } from "next/server";
-import { Bell } from "lucide-react";
+import { Megaphone } from "lucide-react";
 
 import { ThemeSelector } from "@/components/dashboard/theme-selector";
 import { getPublicOrgAppearance } from "@/lib/appearance/server-appearance";
@@ -276,7 +276,7 @@ export async function AppShell({
         data-testid="bulletins-header-link"
         className="relative inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-border/80 bg-surface text-foreground shadow-[var(--shadow-card)] transition-colors hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 lg:h-9 lg:w-9 xl:h-10 xl:w-10"
       >
-        <Bell className="h-4 w-4" aria-hidden="true" />
+        <Megaphone className="h-4 w-4" aria-hidden="true" />
       </Link>
     ) : null;
 

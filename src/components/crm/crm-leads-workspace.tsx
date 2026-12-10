@@ -14,6 +14,7 @@ import {
   Phone,
   RefreshCw,
   Search,
+  ShieldAlert,
   Table2,
   Tag,
   Trash2,
@@ -29,6 +30,7 @@ import {
   CRM_MUTABLE_STAGES,
   CRM_SOURCE_CHANNELS,
   CRM_STAGES,
+  formatCrmAttemptOutcomeLabel,
   type CrmAccess,
   type CrmAssignPoolBucket,
   type CrmCareCycleItem,
@@ -59,11 +61,11 @@ import {
   getOffboardingOriginBadge,
   newIdempotencyKey,
 } from "./crm-client-helpers";
+import { CrmDisputeDialog } from "./crm-dispute-dialog";
 import { CrmLeadDrawer } from "./crm-lead-drawer";
 import { CrmNewLeadDrawer } from "./crm-new-lead-drawer";
 import {
   CRM_KANBAN_STAGES,
-  CRM_OUTCOME_LABELS,
   CRM_SOURCE_LABELS,
   CRM_STAGE_LABELS,
   CrmQuickLogPopover,
@@ -195,6 +197,7 @@ export function CrmLeadsWorkspace({ access }: { access: CrmServerAccess }) {
   );
   const [drawerFocusConvert, setDrawerFocusConvert] = useState<"convert" | null>(null);
   const [newLeadOpen, setNewLeadOpen] = useState(false);
+  const [disputeOpen, setDisputeOpen] = useState(false);
 
   // Drag & Drop state (UX-1)
   const [draggingCycleId, setDraggingCycleId] = useState<string | null>(null);
@@ -448,7 +451,7 @@ export function CrmLeadsWorkspace({ access }: { access: CrmServerAccess }) {
       setDrawerCycleId(item.care_cycle_id);
       notify.info({
         title: "Chốt chuyển đổi để đưa vào Đã chuyển đổi",
-        description: "Nhập CCCD 12 số hoặc tạo phiếu hẹn ra cổng.",
+        description: "Nhập CCCD 12 số để chốt nhận việc.",
       });
       return;
     }
@@ -679,7 +682,7 @@ export function CrmLeadsWorkspace({ access }: { access: CrmServerAccess }) {
               {pagination.total_count} hồ sơ
             </StatusBadge>
           }
-          description="Lọc nhanh, ghi cuộc gọi / Zalo tại chỗ, gắn tag màu và chốt nhận việc hoặc hẹn ra cổng cho NLĐ."
+          description="Lọc nhanh, ghi cuộc gọi / Zalo tại chỗ, gắn tag màu và chốt nhận việc cho NLĐ."
           actions={
             <>
               <div
@@ -717,7 +720,7 @@ export function CrmLeadsWorkspace({ access }: { access: CrmServerAccess }) {
                   )}
                 >
                   <LayoutGrid className="h-3.5 w-3.5" />
-                  <span>Kanban 5 cột</span>
+                  <span>Kanban 4 cột</span>
                 </button>
               </div>
 
@@ -731,6 +734,19 @@ export function CrmLeadsWorkspace({ access }: { access: CrmServerAccess }) {
                 <RefreshCw className="h-3.5 w-3.5" />
                 <span>Làm mới</span>
               </Button>
+
+              {access.canOperateLeads ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  data-testid="crm-leads-open-dispute-btn"
+                  onClick={() => setDisputeOpen(true)}
+                >
+                  <ShieldAlert className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Khiếu nại ghi công</span>
+                </Button>
+              ) : null}
 
               <Button
                 type="button"
@@ -1202,7 +1218,7 @@ export function CrmLeadsWorkspace({ access }: { access: CrmServerAccess }) {
 
         {error ? <ErrorState title="Không tải được danh sách lead" detail={error} /> : null}
 
-        {/* Content: Table or 5-Column Kanban */}
+        {/* Content: Table or 4-Column Kanban */}
         {!error && items.length === 0 && !loading ? (
           <div className={cn(styles.crmPanel, "p-4")}>
             <EmptyState
@@ -1298,14 +1314,14 @@ export function CrmLeadsWorkspace({ access }: { access: CrmServerAccess }) {
                             }}
                             className={styles.kanbanCard}
                           >
-                            <div className="flex items-start justify-between gap-2">
+                            <div className={styles.kanbanCardHeader}>
                               <button
                                 type="button"
                                 onClick={() => {
                                   setDrawerFocusConvert(null);
                                   setDrawerCycleId(item.care_cycle_id);
                                 }}
-                                className="text-sm font-semibold text-[var(--navy)] hover:text-primary hover:underline text-left leading-snug"
+                                className="min-w-0 break-words text-sm font-semibold text-[var(--navy)] hover:text-primary hover:underline text-left leading-snug"
                               >
                                 {item.full_name}
                               </button>
@@ -1357,9 +1373,7 @@ export function CrmLeadsWorkspace({ access }: { access: CrmServerAccess }) {
                             {item.last_outcome_code ? (
                               <div>
                                 <StatusBadge tone="info" className="text-[10px]">
-                                  {CRM_OUTCOME_LABELS[
-                                    item.last_outcome_code as keyof typeof CRM_OUTCOME_LABELS
-                                  ] ?? item.last_outcome_code}
+                                  {formatCrmAttemptOutcomeLabel(item.last_outcome_code)}
                                 </StatusBadge>
                               </div>
                             ) : null}
@@ -1404,8 +1418,8 @@ export function CrmLeadsWorkspace({ access }: { access: CrmServerAccess }) {
                               </div>
                             ) : null}
 
-                            <div className="flex items-center justify-between gap-2 border-t border-border pt-2 text-[11px] text-muted">
-                              <span className="truncate">
+                            <div className={styles.kanbanCardFooter}>
+                              <span className="truncate min-w-0">
                                 {item.assigned_display_name ?? "Kho chờ"}
                               </span>
                               <select
@@ -1415,7 +1429,10 @@ export function CrmLeadsWorkspace({ access }: { access: CrmServerAccess }) {
                                 onChange={(e) =>
                                   void handleStageMove(item, e.target.value as CrmStage)
                                 }
-                                className="max-w-[8.5rem] border px-1.5 py-1 text-[11px] disabled:cursor-not-allowed disabled:opacity-55"
+                                className={cn(
+                                  styles.kanbanStageSelect,
+                                  "border px-1.5 py-1 text-[11px] disabled:cursor-not-allowed disabled:opacity-55",
+                                )}
                               >
                                 {CRM_KANBAN_STAGES.map((st) => (
                                   <option key={st} value={st}>
@@ -1425,7 +1442,7 @@ export function CrmLeadsWorkspace({ access }: { access: CrmServerAccess }) {
                               </select>
                             </div>
 
-                            <div className="flex flex-wrap items-center gap-1 pt-0.5">
+                            <div className={styles.kanbanCardActions}>
                               {item.phone_masked ? (
                                 <Button
                                   type="button"
@@ -1629,7 +1646,7 @@ export function CrmLeadsWorkspace({ access }: { access: CrmServerAccess }) {
                                   ? "success"
                                   : item.stage === "CLOSED_NO_CONVERT"
                                     ? "danger"
-                                    : item.stage === "WAITING_INTAKE"
+                                    : item.stage === "INTERVIEW_SCHEDULED"
                                       ? "primary"
                                       : "info"
                               }
@@ -1638,9 +1655,7 @@ export function CrmLeadsWorkspace({ access }: { access: CrmServerAccess }) {
                             </StatusBadge>
                             {item.last_outcome_code ? (
                               <p className="text-[11px] text-muted">
-                                {CRM_OUTCOME_LABELS[
-                                  item.last_outcome_code as keyof typeof CRM_OUTCOME_LABELS
-                                ] ?? item.last_outcome_code}
+                                {formatCrmAttemptOutcomeLabel(item.last_outcome_code)}
                               </p>
                             ) : null}
                           </div>
@@ -1806,6 +1821,11 @@ export function CrmLeadsWorkspace({ access }: { access: CrmServerAccess }) {
             setDrawerCycleId(newCycleId);
           }
         }}
+      />
+
+      <CrmDisputeDialog
+        open={disputeOpen}
+        onOpenChange={setDisputeOpen}
       />
     </PageShell>
   );

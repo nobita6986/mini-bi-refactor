@@ -26,6 +26,7 @@ import {
   CRM_ATTEMPT_CHANNELS,
   CRM_ATTEMPT_OUTCOMES,
   CRM_MUTABLE_STAGES,
+  formatCrmAttemptOutcomeLabel,
   type CrmAccess,
   type CrmAppointment,
   type CrmAppointmentKind,
@@ -78,11 +79,12 @@ import {
   type CrmCyclePriorityReclaimFields,
   type CrmInboxThreadPayload,
 } from "./crm-inbox-workspace";
+import { CrmDisputeDialog } from "./crm-dispute-dialog";
 import styles from "./crm-shared.module.css";
 
 const TIER_LABELS: Readonly<Record<string, string>> = {
   TIER1_WORKER_ID: "Khớp tự động theo CCCD",
-  TIER2_HANDOFF_PHONE: "Khớp theo phiếu hẹn SĐT",
+  TIER2_HANDOFF_PHONE: "Khớp theo lịch hẹn SĐT",
   TIER3_MANAGER_RECONCILED: "Quản lý duyệt đối soát",
 };
 
@@ -96,7 +98,6 @@ const CONVERSION_STATUS_LABELS: Readonly<Record<string, string>> = {
 const APPT_KIND_LABELS: Readonly<Record<CrmAppointmentKind, string>> = {
   CALLBACK: "Hẹn gọi lại",
   INTERVIEW: "Hẹn phỏng vấn",
-  JOINING: "Hẹn ra cổng nhận việc",
 };
 
 const APPT_STATUS_LABELS: Readonly<Record<CrmAppointmentStatus, string>> = {
@@ -451,8 +452,7 @@ export function CrmLeadDrawer({
   const convertSectionRef = useRef<HTMLElement | null>(null);
   const cccdInputRef = useRef<HTMLInputElement | null>(null);
 
-  // Convert block tabs
-  const [convertTab, setConvertTab] = useState<"tier1" | "tier2">("tier1");
+  // Convert block (Tier 1 CCCD 12-digit only)
   const [cccd, setCccd] = useState("");
   const [displayName, setDisplayName] = useState("");
   const [tier1Dob, setTier1Dob] = useState("");
@@ -464,19 +464,16 @@ export function CrmLeadDrawer({
   const [showTier1Extra, setShowTier1Extra] = useState(false);
   const [savingTier1, setSavingTier1] = useState(false);
 
-  // Tier 2 JOINING appointment state
-  const [joiningProjectId, setJoiningProjectId] = useState("");
-  const [joiningAtInput, setJoiningAtInput] = useState("");
-  const [joiningPhone, setJoiningPhone] = useState("");
-  const [joiningNote, setJoiningNote] = useState("");
-  const [savingJoining, setSavingJoining] = useState(false);
-
-  // Callback / Interview appointment mini-form
-  const [apptKind, setApptKind] = useState<"CALLBACK" | "INTERVIEW">("INTERVIEW");
-  const [apptAtInput, setApptAtInput] = useState("");
+  // Callback / Interview appointment form
+  const [apptKind, setApptKind] = useState<CrmAppointmentKind>("INTERVIEW");
+  const [apptAtInput, setApptAtInput] = useState(() =>
+    toLocalDatetimeInputValue(new Date(presetTodayAfternoonIso())),
+  );
   const [apptProjectId, setApptProjectId] = useState("");
+  const [apptHandoffPhone, setApptHandoffPhone] = useState("");
   const [apptNote, setApptNote] = useState("");
   const [savingAppt, setSavingAppt] = useState(false);
+  const [disputeOpen, setDisputeOpen] = useState(false);
 
   const [claiming, setClaiming] = useState(false);
   const [tagging, setTagging] = useState(false);
@@ -502,10 +499,8 @@ export function CrmLeadDrawer({
     setDisplayName(res.data.contact.full_name);
     setTier1Phone(res.data.cycle.phone_masked ? "" : primaryPhone);
     setTier1ProjectId(defaultProj);
-    setJoiningProjectId(defaultProj);
-    setJoiningPhone(res.data.cycle.phone_masked ? "" : primaryPhone);
-    setJoiningAtInput(toLocalDatetimeInputValue(new Date(presetTomorrowMorningIso())));
     setApptProjectId(defaultProj);
+    setApptHandoffPhone(res.data.cycle.phone_masked ? "" : primaryPhone);
     setApptAtInput(toLocalDatetimeInputValue(new Date(presetTodayAfternoonIso())));
     setNextStage("");
     setNextDueInput("");
@@ -514,7 +509,6 @@ export function CrmLeadDrawer({
     setDncReason("");
     setCccd("");
     setTier1Note("");
-    setJoiningNote("");
     setApptNote("");
   }, []);
 
@@ -537,7 +531,6 @@ export function CrmLeadDrawer({
   useEffect(() => {
     if (!detail || initialFocusSection !== "convert") return;
     const timer = setTimeout(() => {
-      setConvertTab("tier1");
       convertSectionRef.current?.scrollIntoView({
         behavior: "smooth",
         block: "nearest",
@@ -602,8 +595,7 @@ export function CrmLeadDrawer({
       });
     }
     for (const att of detail.attempts) {
-      const outcomeLabel =
-        CRM_OUTCOME_LABELS[att.outcome_code] ?? att.outcome_code;
+      const outcomeLabel = formatCrmAttemptOutcomeLabel(att.outcome_code);
       const chLabel = CRM_CHANNEL_LABELS[att.channel] ?? att.channel;
       list.push({
         id: `att-${att.attempt_id}`,
@@ -816,41 +808,6 @@ export function CrmLeadDrawer({
     onMutated();
   };
 
-  const handleSaveJoining = async () => {
-    if (!detail) return;
-    const scheduledIso = vnLocalDatetimeToIso(joiningAtInput);
-    if (!scheduledIso) {
-      notify.error({ title: "Vui lòng chọn ngày giờ hẹn ra cổng" });
-      return;
-    }
-    setSavingJoining(true);
-    const key = newIdempotencyKey("join");
-    const res = await crmJsonRequest<Record<string, unknown>>(
-      `/api/crm/leads/${detail.cycle.care_cycle_id}/appointments`,
-      {
-        method: "POST",
-        body: {
-          appointment_kind: "JOINING",
-          status: "SCHEDULED",
-          scheduled_at: scheduledIso,
-          target_project_id: joiningProjectId || null,
-          handoff_phone: joiningPhone.trim() || null,
-          note: joiningNote.trim() || null,
-          idempotency_key: key,
-        },
-        idempotencyKey: key,
-      },
-    );
-    setSavingJoining(false);
-    if (!res.ok) {
-      notify.error({ title: "Không tạo được phiếu hẹn ra cổng", description: res.message });
-      return;
-    }
-    notify.success({ title: "Đã tạo phiếu hẹn ra cổng" });
-    await loadDetail(detail.cycle.care_cycle_id);
-    onMutated();
-  };
-
   const handleSaveAppointment = async () => {
     if (!detail) return;
     const scheduledIso = vnLocalDatetimeToIso(apptAtInput);
@@ -869,6 +826,8 @@ export function CrmLeadDrawer({
           status: "SCHEDULED",
           scheduled_at: scheduledIso,
           target_project_id: apptProjectId || null,
+          handoff_phone:
+            apptKind === "INTERVIEW" ? apptHandoffPhone.trim() || null : null,
           note: apptNote.trim() || null,
           idempotency_key: key,
         },
@@ -880,7 +839,16 @@ export function CrmLeadDrawer({
       notify.error({ title: "Chưa lưu được lịch hẹn", description: res.message });
       return;
     }
-    notify.success({ title: "Đã tạo lịch hẹn" });
+    notify.success({
+      title:
+        apptKind === "INTERVIEW"
+          ? "Đã đặt lịch hẹn phỏng vấn"
+          : "Đã tạo lịch hẹn gọi lại",
+    });
+    if (apptKind === "INTERVIEW" && typeof window !== "undefined") {
+      window.dispatchEvent(new Event("bi:crm-notifications-changed"));
+    }
+    setApptNote("");
     await loadDetail(detail.cycle.care_cycle_id);
     onMutated();
   };
@@ -958,6 +926,7 @@ export function CrmLeadDrawer({
     : null;
 
   return (
+    <>
     <Dialog.Root
       open={Boolean(careCycleId)}
       onOpenChange={(open) => {
@@ -988,7 +957,7 @@ export function CrmLeadDrawer({
                           ? "success"
                           : detail.cycle.stage === "CLOSED_NO_CONVERT"
                             ? "danger"
-                            : detail.cycle.stage === "WAITING_INTAKE"
+                            : detail.cycle.stage === "INTERVIEW_SCHEDULED"
                               ? "primary"
                               : "info"
                       }
@@ -1270,43 +1239,32 @@ export function CrmLeadDrawer({
                           />
                         </div>
                       ) : null}
+                      {access?.can_operate_leads !== false ? (
+                        <div className="border-t border-border pt-3">
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            data-testid="crm-drawer-open-dispute-btn"
+                            onClick={() => setDisputeOpen(true)}
+                            className="w-full"
+                          >
+                            <ShieldAlert className="h-3.5 w-3.5" aria-hidden="true" />
+                            <span>Khiếu nại ghi công</span>
+                          </Button>
+                        </div>
+                      ) : null}
                     </section>
 
-                    {/* 2-Option Convert Block */}
+                    {/* Conversion Block: CCCD 12-Digit Only */}
                     <section
                       ref={convertSectionRef}
                       className="rounded-2xl border border-border bg-surface p-4 space-y-3"
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <h3 className="text-sm font-semibold text-[var(--navy)]">
-                          Chốt nhận việc & Ghi công MKT
+                          Chốt nhận việc theo CCCD (12 số)
                         </h3>
-                        <div className="inline-flex rounded-full border border-border bg-surface-muted p-0.5 text-xs">
-                          <button
-                            type="button"
-                            onClick={() => setConvertTab("tier1")}
-                            className={cn(
-                              "rounded-full px-3 py-1 font-medium transition-colors",
-                              convertTab === "tier1"
-                                ? "bg-primary text-on-primary"
-                                : "text-muted hover:text-foreground",
-                            )}
-                          >
-                            Đã có CCCD 12 số
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setConvertTab("tier2")}
-                            className={cn(
-                              "rounded-full px-3 py-1 font-medium transition-colors",
-                              convertTab === "tier2"
-                                ? "bg-primary text-on-primary"
-                                : "text-muted hover:text-foreground",
-                            )}
-                          >
-                            Hẹn ra cổng (chưa có CCCD)
-                          </button>
-                        </div>
                       </div>
 
                       {!canEditCycle ? (
@@ -1315,7 +1273,7 @@ export function CrmLeadDrawer({
                             ? "Hồ sơ đang ở Kho chờ. Hãy bấm Nhận chăm sóc trước khi chốt chuyển đổi."
                             : "Chu kỳ chăm sóc này đã đóng."}
                         </p>
-                      ) : convertTab === "tier1" ? (
+                      ) : (
                         <div className="space-y-2.5 text-xs">
                           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                             <label className="space-y-1">
@@ -1428,63 +1386,6 @@ export function CrmLeadDrawer({
                           >
                             <UserCheck className="h-4 w-4" />
                             <span>Chốt nhận việc theo CCCD</span>
-                          </Button>
-                        </div>
-                      ) : (
-                        <div className="space-y-2.5 text-xs">
-                          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                            <label className="space-y-1">
-                              <span className="font-medium text-muted">Dự án hẹn ra cổng *</span>
-                              <select
-                                value={joiningProjectId}
-                                onChange={(e) => setJoiningProjectId(e.target.value)}
-                                className="w-full border px-3 py-2 text-xs"
-                              >
-                                <option value="">— Chọn dự án —</option>
-                                {(catalogs?.projects ?? []).map((p) => (
-                                  <option key={p.project_id} value={p.project_id}>
-                                    {p.display_name}
-                                  </option>
-                                ))}
-                              </select>
-                            </label>
-                            <label className="space-y-1">
-                              <span className="font-medium text-muted">Thời gian ra cổng *</span>
-                              <input
-                                type="datetime-local"
-                                value={joiningAtInput}
-                                onChange={(e) => setJoiningAtInput(e.target.value)}
-                                className="w-full border px-2.5 py-2 text-xs"
-                              />
-                            </label>
-                          </div>
-                          <label className="block space-y-1">
-                            <span className="font-medium text-muted">SĐT bàn giao tại cổng</span>
-                            <input
-                              type="tel"
-                              value={joiningPhone}
-                              onChange={(e) => setJoiningPhone(e.target.value)}
-                              placeholder="Mặc định lấy SĐT chính"
-                              className="w-full border px-3 py-2 text-xs"
-                            />
-                          </label>
-                          <input
-                            type="text"
-                            value={joiningNote}
-                            onChange={(e) => setJoiningNote(e.target.value)}
-                            placeholder="Điểm đón, cổng số, người đón..."
-                            className="w-full border px-3 py-2 text-xs"
-                          />
-                          <Button
-                            type="button"
-                            variant="primary"
-                            size="sm"
-                            loading={savingJoining}
-                            onClick={handleSaveJoining}
-                            className="w-full"
-                          >
-                            <Calendar className="h-4 w-4" />
-                            <span>Tạo phiếu hẹn ra cổng</span>
                           </Button>
                         </div>
                       )}
@@ -1661,15 +1562,16 @@ export function CrmLeadDrawer({
                     {/* Callback / Interview Appointments */}
                     <section className="rounded-2xl border border-border bg-surface p-4 space-y-3">
                       <h3 className="text-sm font-semibold text-[var(--navy)]">
-                        Lịch hẹn phỏng vấn / Gọi lại
+                        Đặt lịch gọi lại &amp; Hẹn phỏng vấn
                       </h3>
 
                       {canEditCycle ? (
                         <div className="grid grid-cols-1 gap-2 sm:grid-cols-3 text-xs">
                           <select
+                            aria-label="Loại lịch hẹn"
                             value={apptKind}
                             onChange={(e) =>
-                              setApptKind(e.target.value as "CALLBACK" | "INTERVIEW")
+                              setApptKind(e.target.value as CrmAppointmentKind)
                             }
                             className="border px-2.5 py-2 text-xs"
                           >
@@ -1678,11 +1580,13 @@ export function CrmLeadDrawer({
                           </select>
                           <input
                             type="datetime-local"
+                            aria-label="Thời gian hẹn"
                             value={apptAtInput}
                             onChange={(e) => setApptAtInput(e.target.value)}
                             className="border px-2.5 py-2 text-xs"
                           />
                           <select
+                            aria-label="Dự án lịch hẹn"
                             value={apptProjectId}
                             onChange={(e) => setApptProjectId(e.target.value)}
                             className="border px-2.5 py-2 text-xs"
@@ -1694,12 +1598,25 @@ export function CrmLeadDrawer({
                               </option>
                             ))}
                           </select>
+                          {apptKind === "INTERVIEW" ? (
+                            <div className="sm:col-span-3">
+                              <input
+                                type="tel"
+                                aria-label="SĐT liên hệ khi đến dự án"
+                                value={apptHandoffPhone}
+                                onChange={(e) => setApptHandoffPhone(e.target.value)}
+                                placeholder="SĐT liên hệ tại dự án (mặc định SĐT chính)"
+                                className="w-full border px-2.5 py-2 text-xs"
+                              />
+                            </div>
+                          ) : null}
                           <div className="sm:col-span-2">
                             <input
                               type="text"
+                              aria-label="Ghi chú tiếp đón"
                               value={apptNote}
                               onChange={(e) => setApptNote(e.target.value)}
-                              placeholder="Ghi chú lịch hẹn..."
+                              placeholder="Ghi chú tiếp đón, điểm hẹn, người đón..."
                               className="w-full border px-2.5 py-2 text-xs"
                             />
                           </div>
@@ -1710,7 +1627,12 @@ export function CrmLeadDrawer({
                             loading={savingAppt}
                             onClick={handleSaveAppointment}
                           >
-                            Đặt lịch hẹn
+                            <Calendar className="h-3.5 w-3.5" aria-hidden="true" />
+                            <span>
+                              {apptKind === "INTERVIEW"
+                                ? "Đặt lịch phỏng vấn"
+                                : "Đặt lịch gọi lại"}
+                            </span>
                           </Button>
                         </div>
                       ) : null}
@@ -1822,5 +1744,17 @@ export function CrmLeadDrawer({
         </Dialog.Content>
       </Dialog.Portal>
     </Dialog.Root>
+    {detail ? (
+      <CrmDisputeDialog
+        open={disputeOpen}
+        onOpenChange={setDisputeOpen}
+        initialPhone={detail.cycle.phone_masked ? "" : (primaryPhone ?? "")}
+        initialCareCycleId={
+          detail.cycle.phone_masked ? null : detail.cycle.care_cycle_id
+        }
+        initialCandidateName={detail.contact.full_name}
+      />
+    ) : null}
+    </>
   );
 }

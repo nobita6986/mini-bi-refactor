@@ -1,11 +1,13 @@
 "use client";
 
+import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   BarChart3,
   CheckCircle2,
+  ExternalLink,
   Megaphone,
   MessageSquare,
   Plug,
@@ -24,7 +26,7 @@ import {
 import { EmptyState } from "@/components/reporting/empty-state";
 import { ErrorState } from "@/components/reporting/error-state";
 import { StatusBadge, type BadgeTone } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+import { Button, buttonClasses } from "@/components/ui/button";
 import { Card, CardHeader } from "@/components/ui/card";
 import {
   DATA_TABLE_CLASS,
@@ -53,9 +55,14 @@ import { VnDateField } from "@/components/ui/vn-date-field";
 import {
   CRM_SOURCE_CHANNELS,
   CRM_STAGES,
+  formatCrmAttemptOutcomeLabel,
   type CrmAccess,
   type CrmAnalyticsSummary,
   type CrmAssignPoolBucket,
+  type CrmAttributionDisputeDecision,
+  type CrmAttributionDisputeFilterStatus,
+  type CrmAttributionDisputeItem,
+  type CrmAttributionDisputeListResponse,
   type CrmCampaignItem,
   type CrmCareCycleItem,
   type CrmCatalogs,
@@ -65,6 +72,7 @@ import {
   type CrmPoolBucket,
   type CrmReconcileItem,
   type CrmReconcileStatus,
+  type CrmResolveAttributionDisputeResult,
   type CrmSourceChannel,
   type CrmStage,
   type CrmTag,
@@ -78,6 +86,7 @@ import {
   getOffboardingOriginBadge,
   newIdempotencyKey,
 } from "./crm-client-helpers";
+import { disputeStatusBadge } from "./crm-dispute-dialog";
 import styles from "./crm-management.module.css";
 import {
   crmInboxErrorMessage,
@@ -173,7 +182,7 @@ export function resolveManagementVisibleTabs(
   const list: Array<{ key: CrmManagementTab; label: string }> = [
     { key: "queue", label: "Kho chờ & Điều phối" },
     { key: "campaigns", label: "Chiến dịch" },
-    { key: "reconcile", label: "Đối soát Ghi công" },
+    { key: "reconcile", label: "Đối soát & Khiếu nại" },
     { key: "weights", label: "Trọng số chia Lead" },
     { key: "settings", label: "Tag màu & Chính sách" },
   ];
@@ -222,11 +231,22 @@ const SOURCE_CHANNEL_LABELS: Readonly<Record<CrmSourceChannel, string>> = {
 const STAGE_LABELS: Readonly<Record<CrmStage, string>> = {
   NEW: "Mới tiếp nhận",
   CONTACTING: "Đang chăm sóc",
-  INTERVIEW_SCHEDULED: "Đã hẹn phỏng vấn",
-  WAITING_INTAKE: "Chờ nhận việc",
+  INTERVIEW_SCHEDULED: "Hẹn phỏng vấn",
   CONVERTED: "Đã chuyển đổi",
   CLOSED_NO_CONVERT: "Đóng không chuyển đổi",
 };
+
+const DISPUTE_STATUS_OPTIONS: ReadonlyArray<{
+  value: CrmAttributionDisputeFilterStatus;
+  label: string;
+}> = [
+  { value: "OPEN", label: "Đang chờ duyệt" },
+  { value: "ALL", label: "Tất cả" },
+  { value: "APPROVED_FOR_CLAIMANT", label: "Đã chấp nhận" },
+  { value: "REJECTED", label: "Đã bác" },
+];
+
+const DISPUTE_PAGE_SIZE = 20;
 
 const RECONCILE_STATUS_OPTIONS: ReadonlyArray<{
   value: CrmReconcileStatus;
@@ -410,6 +430,7 @@ export function CrmManagementWorkspace({
   initialFullAccess,
   initialQueueItems,
   initialCampaigns,
+  initialDisputes,
 }: {
   access: CrmPageAccessProp;
   initialTab: CrmManagementTab;
@@ -420,6 +441,7 @@ export function CrmManagementWorkspace({
   initialFullAccess?: CrmAccess | null;
   initialQueueItems?: CrmCareCycleItem[];
   initialCampaigns?: CrmCampaignItem[];
+  initialDisputes?: CrmAttributionDisputeItem[];
 }) {
   const notify = useNotify();
   const router = useRouter();
@@ -448,6 +470,7 @@ export function CrmManagementWorkspace({
   const skipInitialPolicyFetchRef = useRef(initialPolicyData !== undefined);
   const skipInitialQueueFetchRef = useRef(initialQueueItems !== undefined);
   const skipInitialCampaignsFetchRef = useRef(initialCampaigns !== undefined);
+  const skipInitialDisputesFetchRef = useRef(initialDisputes !== undefined);
 
   // Load 0-PII catalogs always; ONLY load /api/crm/access when access.canManageCrm is true.
   const refreshCatalogs = useCallback(async () => {
@@ -1093,6 +1116,118 @@ export function CrmManagementWorkspace({
     await loadReconcile(reconcileStatus, reconcilePage);
   };
 
+  // Manager Attribution Disputes state (tab=reconcile, non-BOD only)
+  const [disputeStatus, setDisputeStatus] =
+    useState<CrmAttributionDisputeFilterStatus>("OPEN");
+  const [disputePage, setDisputePage] = useState(1);
+  const [disputeItems, setDisputeItems] = useState<CrmAttributionDisputeItem[]>(
+    initialDisputes ?? [],
+  );
+  const [disputeTotal, setDisputeTotal] = useState<number>(
+    initialDisputes?.length ?? 0,
+  );
+  const [disputeLoading, setDisputeLoading] = useState(false);
+  const [disputeError, setDisputeError] = useState<string | null>(null);
+  const [disputeNotes, setDisputeNotes] = useState<Record<string, string>>({});
+  const [resolvingDisputeId, setResolvingDisputeId] = useState<string | null>(null);
+
+  const loadDisputes = useCallback(
+    async (status: CrmAttributionDisputeFilterStatus, targetPage: number) => {
+      if (isBodOnly) return;
+      setDisputeLoading(true);
+      setDisputeError(null);
+      const params = new URLSearchParams({
+        status,
+        page: String(targetPage),
+        page_size: String(DISPUTE_PAGE_SIZE),
+      });
+      const res = await crmApiFetch<CrmAttributionDisputeListResponse>(
+        `/api/crm/disputes?${params.toString()}`,
+      );
+      setDisputeLoading(false);
+      if (!res.ok) {
+        setDisputeError(res.message);
+        return;
+      }
+      setDisputeItems(res.data.items);
+      setDisputeTotal(res.data.total);
+    },
+    [isBodOnly],
+  );
+
+  useEffect(() => {
+    if (isBodOnly || activeTab !== "reconcile") return;
+    if (skipInitialDisputesFetchRef.current) {
+      skipInitialDisputesFetchRef.current = false;
+      return;
+    }
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (cancelled) return;
+      void loadDisputes(disputeStatus, disputePage);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeTab, disputePage, disputeStatus, isBodOnly, loadDisputes]);
+
+  const handleResolveDispute = async (
+    dispute: CrmAttributionDisputeItem,
+    decision: CrmAttributionDisputeDecision,
+  ) => {
+    const note = (disputeNotes[dispute.dispute_id] ?? "").trim();
+    if (note.length < 3) {
+      notify.warning({
+        title: "Vui lòng nhập ghi chú xét duyệt tối thiểu 3 ký tự.",
+      });
+      return;
+    }
+    setResolvingDisputeId(dispute.dispute_id);
+    const key = newIdempotencyKey("dispute_res");
+    const res = await crmJsonRequest<CrmResolveAttributionDisputeResult>(
+      `/api/crm/disputes/${dispute.dispute_id}/resolve`,
+      {
+        method: "POST",
+        idempotencyKey: key,
+        body: {
+          expected_version: dispute.version,
+          decision,
+          resolution_note: note,
+          idempotency_key: key,
+        },
+      },
+    );
+    setResolvingDisputeId(null);
+    if (!res.ok) {
+      notify.error({
+        title: "Chưa xử lý được khiếu nại ghi công",
+        description: res.message,
+      });
+      if (res.code === "VERSION_CONFLICT" || res.code === "DISPUTE_NOT_OPEN") {
+        await loadDisputes(disputeStatus, disputePage);
+      }
+      return;
+    }
+    notify.success({
+      title:
+        decision === "APPROVE_CLAIMANT"
+          ? "Đã chấp nhận chuyển ghi công CRM cho người khiếu nại"
+          : "Đã bác khiếu nại ghi công",
+    });
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new Event("bi:crm-notifications-changed"));
+    }
+    setDisputeNotes((prev) => {
+      const next = { ...prev };
+      delete next[dispute.dispute_id];
+      return next;
+    });
+    await Promise.all([
+      loadDisputes(disputeStatus, disputePage),
+      loadReconcile(reconcileStatus, reconcilePage),
+    ]);
+  };
+
   // =========================================================================
   // TAB 3: Cấu hình Tag Màu & Chính sách Động (Manager/Admin only)
   // =========================================================================
@@ -1616,10 +1751,14 @@ export function CrmManagementWorkspace({
                     </span>
                   ) : null}
                   {tab.key === "reconcile" &&
-                  reconcilePagination.total_count > 0 &&
-                  reconcileStatus === "PENDING_RECONCILE" ? (
+                  ((reconcileStatus === "PENDING_RECONCILE"
+                    ? reconcilePagination.total_count
+                    : 0) +
+                    (disputeStatus === "OPEN" ? disputeTotal : 0)) > 0 ? (
                     <span className={styles.tabCountPill}>
-                      {reconcilePagination.total_count}
+                      {(reconcileStatus === "PENDING_RECONCILE"
+                        ? reconcilePagination.total_count
+                        : 0) + (disputeStatus === "OPEN" ? disputeTotal : 0)}
                     </span>
                   ) : null}
                 </button>
@@ -2424,6 +2563,395 @@ export function CrmManagementWorkspace({
                 onPageChange={(next) => setReconcilePage(next)}
               />
             ) : null}
+
+            {/* Section B: Manager Attribution Disputes */}
+            <section
+              data-testid="crm-disputes-manager-section"
+              aria-label="Khiếu nại ghi công từ nhân sự"
+              className="space-y-4 border-t border-border pt-5"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-base font-bold text-[var(--navy)]">
+                    Khiếu nại ghi công từ nhân sự
+                  </h2>
+                  <p className="text-xs text-muted">
+                    Đối chiếu bằng chứng chăm sóc CRM với hồ sơ đi làm thực tế (direct_entries). Duyệt khiếu nại chỉ chuyển ghi công CRM, không tự động thay đổi Người tuyển trên hồ sơ QLDA.
+                  </p>
+                </div>
+                <StatusBadge
+                  tone={disputeStatus === "OPEN" && disputeTotal > 0 ? "warning" : "neutral"}
+                  dot
+                  className={styles.tabNums}
+                >
+                  {disputeTotal} khiếu nại
+                </StatusBadge>
+              </div>
+
+              <FilterToolbar
+                summary={
+                  <span>
+                    Đang hiển thị{" "}
+                    <strong className={styles.tabNums}>{disputeItems.length}</strong> /{" "}
+                    <strong className={styles.tabNums}>{disputeTotal}</strong> khiếu nại
+                  </span>
+                }
+                actions={
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="md"
+                    disabled={disputeLoading}
+                    onClick={() => void loadDisputes(disputeStatus, disputePage)}
+                  >
+                    <RefreshCw
+                      className={
+                        disputeLoading ? "h-4 w-4 animate-spin" : "h-4 w-4"
+                      }
+                      aria-hidden="true"
+                    />
+                    Làm mới
+                  </Button>
+                }
+              >
+                <div className="flex flex-wrap items-center gap-2">
+                  {DISPUTE_STATUS_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      data-testid={`crm-disputes-filter-${opt.value}`}
+                      onClick={() => {
+                        setDisputeStatus(opt.value);
+                        setDisputePage(1);
+                      }}
+                      className={`min-h-10 rounded-full border px-3.5 text-xs font-semibold transition ${
+                        disputeStatus === opt.value
+                          ? "border-primary bg-primary text-on-primary"
+                          : "border-border bg-surface text-muted hover:text-foreground"
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </FilterToolbar>
+
+              {disputeError ? <ErrorState detail={disputeError} /> : null}
+
+              {!disputeError && disputeItems.length === 0 && !disputeLoading ? (
+                <EmptyState
+                  title="Chưa có khiếu nại ghi công nào"
+                  description="Khi nhân sự gửi khiếu nại ghi công cho hồ sơ đi làm thực tế, yêu cầu sẽ hiển thị tại đây để Quản lý đối chiếu bằng chứng."
+                />
+              ) : (
+                <div className={styles.reconcileList}>
+                  {disputeItems.map((dispute) => {
+                    const badge = disputeStatusBadge(dispute.status);
+                    const isOpen = dispute.status === "OPEN";
+                    const isBusy = resolvingDisputeId === dispute.dispute_id;
+                    const draftNote = disputeNotes[dispute.dispute_id] ?? "";
+                    const ev = dispute.evidence_snapshot ?? {};
+                    const workerSearch =
+                      dispute.worker_code || dispute.employee_code;
+                    const workerProfileHref = `/direct-entry/workers?search=${encodeURIComponent(workerSearch)}`;
+
+                    return (
+                      <article
+                        key={dispute.dispute_id}
+                        data-testid={`crm-dispute-card-${dispute.dispute_id}`}
+                        className={styles.reconcileCard}
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <StatusBadge tone={badge.tone} dot>
+                              {badge.label}
+                            </StatusBadge>
+                            <span className="text-xs font-semibold text-[var(--navy)]">
+                              Người khiếu nại: {dispute.claimant_display_name}
+                            </span>
+                            <span className={`text-xs text-muted ${styles.tabNums}`}>
+                              · Gửi lúc {formatHcmDateTime(dispute.created_at)}
+                            </span>
+                          </div>
+                          <Link
+                            href={workerProfileHref}
+                            data-testid={`crm-dispute-open-worker-${dispute.dispute_id}`}
+                            className={buttonClasses({ variant: "outline", size: "sm" })}
+                          >
+                            <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                            <span>Mở hồ sơ NLĐ (điều chỉnh Người tuyển)</span>
+                          </Link>
+                        </div>
+
+                        <div className={styles.reconcileGrid}>
+                          {/* Left: CRM Care Timeline Evidence & Claimant Reason */}
+                          <div className={styles.reconcileSide}>
+                            <h3 className={styles.reconcileSideTitle}>
+                              Bằng chứng chăm sóc CRM &amp; Lý do khiếu nại
+                            </h3>
+                            <p className="whitespace-pre-wrap rounded-lg border border-border bg-surface px-2.5 py-2 text-xs text-foreground">
+                              <strong className="text-muted">Lý do khiếu nại: </strong>
+                              {dispute.reason}
+                            </p>
+                            <div className={styles.reconcileMetaGrid}>
+                              <div className={styles.reconcileMetaItem}>
+                                <span className={styles.reconcileMetaLabel}>
+                                  Ghi công CRM hiện tại
+                                </span>
+                                <span className={styles.reconcileMetaVal}>
+                                  {dispute.current_crm_owner_display_name ?? "Chưa có"}
+                                </span>
+                              </div>
+                              <div className={styles.reconcileMetaItem}>
+                                <span className={styles.reconcileMetaLabel}>
+                                  Tổng hợp bằng chứng CRM
+                                </span>
+                                <span className={`${styles.reconcileMetaVal} ${styles.tabNums}`}>
+                                  {ev.contact_attempts_count ?? 0} tương tác ·{" "}
+                                  {ev.appointments_count ?? 0} lịch hẹn ·{" "}
+                                  {ev.chat_messages_count ?? 0} tin OA/FB
+                                </span>
+                              </div>
+                            </div>
+
+                            {ev.recent_attempts && ev.recent_attempts.length > 0 ? (
+                              <div className="space-y-1 pt-1 text-xs">
+                                <span className={styles.reconcileMetaLabel}>
+                                  Tương tác gần đây:
+                                </span>
+                                <ul className="space-y-1">
+                                  {ev.recent_attempts.slice(0, 4).map((att) => (
+                                    <li
+                                      key={att.attempt_id}
+                                      className="rounded-lg border border-border bg-surface px-2.5 py-1.5"
+                                    >
+                                      <span className="font-semibold text-foreground">
+                                        {att.actor_display_name}
+                                      </span>{" "}
+                                      · {formatCrmAttemptOutcomeLabel(att.outcome_code)}{" "}
+                                      <span className={`text-muted ${styles.tabNums}`}>
+                                        ({formatHcmDateTime(att.created_at)})
+                                      </span>
+                                      {att.summary_note ? (
+                                        <p className="mt-0.5 text-muted">
+                                          {att.summary_note}
+                                        </p>
+                                      ) : null}
+                                    </li>
+                                  ))}
+                                </ul>
+                              </div>
+                            ) : null}
+
+                            {ev.appointments && ev.appointments.length > 0 ? (
+                              <div className="space-y-1 pt-1 text-xs">
+                                <span className={styles.reconcileMetaLabel}>
+                                  Lịch hẹn liên quan:
+                                </span>
+                                <ul className="space-y-1">
+                                  {ev.appointments.slice(0, 3).map((ap) => (
+                                    <li
+                                      key={ap.appointment_id}
+                                      className="rounded-lg border border-border bg-surface px-2.5 py-1.5"
+                                    >
+                                      <span className="font-semibold text-foreground">
+                                        {ap.appointment_kind === "INTERVIEW"
+                                          ? "Hẹn phỏng vấn"
+                                          : "Hẹn gọi lại"}
+                                      </span>{" "}
+                                      ·{" "}
+                                      <span className={styles.tabNums}>
+                                        {formatHcmDateTime(ap.scheduled_at)}
+                                      </span>
+                                      {ap.note ? (
+                                        <span className="text-muted"> — {ap.note}</span>
+                                      ) : null}
+                                    </li>
+                                  ))}
+                                </ul>
+                              </div>
+                            ) : null}
+
+                            {ev.recent_chat_messages &&
+                            ev.recent_chat_messages.length > 0 ? (
+                              <div className="space-y-1 pt-1 text-xs">
+                                <span className={styles.reconcileMetaLabel}>
+                                  Tin nhắn OA/FB gần đây:
+                                </span>
+                                <ul className="space-y-1">
+                                  {ev.recent_chat_messages.slice(0, 3).map((msg) => (
+                                    <li
+                                      key={msg.message_id}
+                                      className="rounded-lg border border-border bg-surface px-2.5 py-1.5"
+                                    >
+                                      <span className="font-semibold text-foreground">
+                                        {msg.sender_display_name ?? msg.sender_kind}
+                                      </span>
+                                      {": "}
+                                      <span>{msg.body_text ?? "—"}</span>{" "}
+                                      <span className={`text-muted ${styles.tabNums}`}>
+                                        ({formatHcmDateTime(msg.created_at)})
+                                      </span>
+                                    </li>
+                                  ))}
+                                </ul>
+                              </div>
+                            ) : null}
+                          </div>
+
+                          {/* Right: Actual direct_entries Row */}
+                          <div className={styles.reconcileSide}>
+                            <h3 className={styles.reconcileSideTitle}>
+                              Hồ sơ đi làm thực tế (direct_entries)
+                            </h3>
+                            <div className={styles.reconcileMetaGrid}>
+                              <div className={styles.reconcileMetaItem}>
+                                <span className={styles.reconcileMetaLabel}>
+                                  Người lao động
+                                </span>
+                                <span className={styles.reconcileMetaVal}>
+                                  {dispute.worker_name ??
+                                    ev.entry_summary?.worker_name ??
+                                    "—"}
+                                </span>
+                              </div>
+                              <div className={styles.reconcileMetaItem}>
+                                <span className={styles.reconcileMetaLabel}>
+                                  Mã NLD / Mã NV
+                                </span>
+                                <span
+                                  className={`${styles.reconcileMetaVal} font-mono ${styles.tabNums}`}
+                                >
+                                  {[dispute.worker_code, dispute.employee_code]
+                                    .filter(Boolean)
+                                    .join(" · ")}
+                                </span>
+                              </div>
+                              <div className={styles.reconcileMetaItem}>
+                                <span className={styles.reconcileMetaLabel}>
+                                  Dự án nhận việc
+                                </span>
+                                <span className={styles.reconcileMetaVal}>
+                                  {dispute.project_name}
+                                </span>
+                              </div>
+                              <div className={styles.reconcileMetaItem}>
+                                <span className={styles.reconcileMetaLabel}>
+                                  Ngày vào làm thực tế
+                                </span>
+                                <span
+                                  className={`${styles.reconcileMetaVal} ${styles.tabNums}`}
+                                >
+                                  {formatHcmDateOnly(dispute.first_work_date)}
+                                </span>
+                              </div>
+                              <div className={styles.reconcileMetaItem}>
+                                <span className={styles.reconcileMetaLabel}>
+                                  Người tuyển trên QLDA
+                                </span>
+                                <span className={styles.reconcileMetaVal}>
+                                  {dispute.current_entry_recruiter_name ??
+                                    ev.entry_summary?.recruiter_name ??
+                                    "—"}
+                                </span>
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+
+                        {isOpen ? (
+                          <div className="space-y-2.5 border-t border-border pt-3">
+                            <div className={styles.fieldGroup}>
+                              <label
+                                htmlFor={`dispute-note-${dispute.dispute_id}`}
+                                className={styles.fieldLabel}
+                              >
+                                Ghi chú xét duyệt / căn cứ quyết định (tối thiểu 3 ký tự) *
+                              </label>
+                              <textarea
+                                id={`dispute-note-${dispute.dispute_id}`}
+                                rows={2}
+                                minLength={3}
+                                maxLength={1500}
+                                disabled={isBusy}
+                                data-testid={`crm-dispute-note-${dispute.dispute_id}`}
+                                className={styles.inputControl}
+                                placeholder="Nhập căn cứ duyệt chuyển ghi công CRM hoặc lý do bác khiếu nại..."
+                                value={draftNote}
+                                onChange={(e) =>
+                                  setDisputeNotes((prev) => ({
+                                    ...prev,
+                                    [dispute.dispute_id]: e.target.value,
+                                  }))
+                                }
+                              />
+                            </div>
+                            <div className="flex flex-wrap items-center justify-end gap-2">
+                              <Button
+                                type="button"
+                                variant="danger-outline"
+                                size="sm"
+                                loading={isBusy}
+                                disabled={isBusy}
+                                data-testid={`crm-dispute-reject-${dispute.dispute_id}`}
+                                onClick={() =>
+                                  void handleResolveDispute(dispute, "REJECT")
+                                }
+                              >
+                                <XCircle className="h-3.5 w-3.5" aria-hidden="true" />
+                                <span>Bác khiếu nại</span>
+                              </Button>
+                              <Button
+                                type="button"
+                                variant="primary"
+                                size="sm"
+                                loading={isBusy}
+                                disabled={isBusy}
+                                data-testid={`crm-dispute-approve-${dispute.dispute_id}`}
+                                onClick={() =>
+                                  void handleResolveDispute(
+                                    dispute,
+                                    "APPROVE_CLAIMANT",
+                                  )
+                                }
+                              >
+                                <CheckCircle2
+                                  className="h-3.5 w-3.5"
+                                  aria-hidden="true"
+                                />
+                                <span>Chấp nhận chuyển ghi công CRM</span>
+                              </Button>
+                            </div>
+                          </div>
+                        ) : dispute.resolution_note ? (
+                          <p className="text-xs text-muted">
+                            Kết quả xét duyệt:{" "}
+                            <strong className="text-foreground">
+                              {dispute.resolution_note}
+                            </strong>{" "}
+                            ({dispute.resolved_by_display_name ?? "Quản lý"}
+                            {dispute.resolved_at
+                              ? ` · ${formatHcmDateTime(dispute.resolved_at)}`
+                              : ""}
+                            )
+                          </p>
+                        ) : null}
+                      </article>
+                    );
+                  })}
+                </div>
+              )}
+
+              {disputeTotal > DISPUTE_PAGE_SIZE ? (
+                <OffsetPager
+                  page={disputePage}
+                  pageCount={Math.max(1, Math.ceil(disputeTotal / DISPUTE_PAGE_SIZE))}
+                  total={disputeTotal}
+                  disabled={disputeLoading}
+                  onPageChange={(next) => setDisputePage(next)}
+                />
+              ) : null}
+            </section>
           </div>
         ) : null}
 
@@ -2977,7 +3505,7 @@ export function CrmManagementWorkspace({
                     </div>
                     <div className={styles.fieldGroup}>
                       <label htmlFor="pol-handoff" className={styles.fieldLabel}>
-                        Thời hạn khớp SĐT phiếu hẹn ra cổng (ngày, 1..60)
+                        Thời hạn khớp SĐT lịch hẹn phỏng vấn (ngày, 1..60)
                       </label>
                       <input
                         id="pol-handoff"
@@ -3017,7 +3545,7 @@ export function CrmManagementWorkspace({
                     </div>
                     <div className={styles.fieldGroup}>
                       <label htmlFor="pol-off-days" className={styles.fieldLabel}>
-                        Số ngày nghỉ tối thiểu mặc định (0..365)
+                        Thời gian chờ gọi lại sau nghỉ việc (ngày, 0..365)
                       </label>
                       <input
                         id="pol-off-days"
@@ -3037,7 +3565,7 @@ export function CrmManagementWorkspace({
                     </div>
                     <div className={styles.fieldGroup}>
                       <label htmlFor="pol-recare" className={styles.fieldLabel}>
-                        Cooldown tái chăm sóc sau chu kỳ đóng (0..365)
+                        Thời gian chờ gọi lại sau khi kết thúc đợt chăm sóc (ngày, 0..365)
                       </label>
                       <input
                         id="pol-recare"
@@ -3596,10 +4124,9 @@ export function CrmManagementWorkspace({
                     </span>
                   </div>
                   <div className={styles.kpiCard}>
-                    <span className={styles.kpiLabel}>Hẹn phỏng vấn / ra cổng</span>
+                    <span className={styles.kpiLabel}>Hẹn phỏng vấn</span>
                     <span className={styles.kpiValue}>
-                      {analyticsData.funnel.interview_scheduled_count +
-                        analyticsData.funnel.waiting_intake_count}
+                      {analyticsData.funnel.interview_scheduled_count}
                     </span>
                     <span className={styles.kpiSub}>
                       Lịch hẹn: {analyticsData.funnel.scheduled_appointments_count ?? 0}
