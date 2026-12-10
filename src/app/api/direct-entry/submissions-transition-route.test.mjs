@@ -58,35 +58,6 @@ test("only the transition RPCs are reachable from the repository boundary", () =
   assert.match(repository, /console\.error\("\[direct-entry\] submission transition RPC failed"\)/);
 });
 
-test("the duplicate-CCCD preflight boundary calls exactly one read RPC", () => {
-  const preflightRepository = readFileSync(new URL(
-    "../../../lib/direct-entry/submission-duplicate-cccd-repository.ts",
-    import.meta.url,
-  ), "utf8");
-  const preflightApi = readFileSync(new URL(
-    "../../../lib/direct-entry/submission-duplicate-cccd-api.ts",
-    import.meta.url,
-  ), "utf8");
-  const preflightRoute = readFileSync(new URL(
-    "./submissions/[submissionId]/duplicate-cccd-preflight/route.ts",
-    import.meta.url,
-  ), "utf8");
-  const names = [...preflightRepository.matchAll(/callRpc\(\s*"([a-z_]+)"/g)].map((match) => match[1]);
-  assert.deepEqual(names, ["direct_entry_submission_duplicate_cccd_preflight"]);
-  assert.doesNotMatch(preflightRepository, TABLE_ACCESS);
-  assert.doesNotMatch(preflightApi, TABLE_ACCESS);
-  assert.doesNotMatch(preflightApi, SQL_DML);
-  assert.doesNotMatch(preflightRepository, /service_role/i);
-  assert.match(preflightRepository, /import "server-only"/);
-  assert.match(preflightApi, /"Cache-Control": "private, no-store"/);
-  assert.match(preflightApi, /SUBMISSION_DENIED/);
-  assert.match(preflightApi, /SUBMISSION_TRANSITION_INVALID/);
-  assert.doesNotMatch(preflightRoute, TABLE_ACCESS);
-  assert.match(preflightRoute, /export async function GET\(/);
-  assert.match(preflightRoute, /runtime = "nodejs"/);
-  assert.match(preflightRoute, /dynamic = "force-dynamic"/);
-});
-
 test("the confirm path maps a changed conflict set to a 409 acknowledgement-required code", () => {
   assert.match(api, /duplicate-confirmation/);
   assert.match(api, /DUPLICATE_CCCD_CONFIRMATION_REQUIRED/);

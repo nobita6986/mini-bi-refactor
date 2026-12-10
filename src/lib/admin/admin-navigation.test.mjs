@@ -398,11 +398,11 @@ test("resolveAdminBreadcrumbs maps every /admin route to contextual Level-1 -> L
     { label: "Lịch sử chỉnh sửa NLĐ" },
   ]);
   assert.deepEqual(resolveAdminBreadcrumbs("/admin/attendance"), [
-    { label: "Chấm công & Nghỉ phép" },
+    { label: "Công & Phép" },
     { label: "Báo cáo chấm công HRP" },
   ]);
   assert.deepEqual(resolveAdminBreadcrumbs("/admin/attendance/config"), [
-    { label: "Chấm công & Nghỉ phép" },
+    { label: "Công & Phép" },
     { label: "Cấu hình chấm công" },
   ]);
   assert.deepEqual(resolveAdminBreadcrumbs("/admin/settings"), [

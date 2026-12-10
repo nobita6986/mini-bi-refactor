@@ -25,7 +25,6 @@ import {
   CheckCircle2,
   ClipboardList,
   Clock,
-  CopyCheck,
   Factory,
   FileCheck2,
   FileDiff,
@@ -90,7 +89,6 @@ export type NavCapability =
   | "recruitment_posts"
   | "bulletins"
   | "cccd_review"
-  | "duplicate_cccd"
   | "attendance_report"
   | "attendance_config"
   | "worker_attendance_report"
@@ -138,7 +136,7 @@ export type NavGroupId =
 export const NAV_GROUP_LABELS: Readonly<Record<NavGroupId, string>> = {
   recruitment: "Tuyển dụng",
   crm: "Chăm sóc NLĐ",
-  "attendance-leave": "Chấm công & Nghỉ phép",
+  "attendance-leave": "Công & Phép",
   work: "Công việc",
   finance: "Tài chính",
   admin: "Quản trị",
@@ -294,17 +292,6 @@ export const NAV_ENTRIES: ReadonlyArray<NavEntry> = [
     icon: ScanSearch,
     status: "current",
     capability: "cccd_review",
-    group: "recruitment",
-    visibility: { desktop: true, mobile: true },
-  },
-  {
-    id: "duplicate-cccd",
-    label: "Báo cáo CCCD trùng",
-    path: "/dashboard?tab=duplicate-cccd",
-    description: "Theo dõi và xử lý danh sách hồ sơ có số CCCD trùng lặp.",
-    icon: CopyCheck,
-    status: "current",
-    capability: "duplicate_cccd",
     group: "recruitment",
     visibility: { desktop: true, mobile: true },
   },
@@ -488,7 +475,7 @@ export const NAV_ENTRIES: ReadonlyArray<NavEntry> = [
     visibility: { desktop: true, mobile: true },
   },
 
-  // 3. Chấm công & Nghỉ phép
+  // 3. Công & Phép
   {
     id: "leave",
     label: "Nghỉ phép của tôi",

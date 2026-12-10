@@ -22,7 +22,7 @@ test("safe destination allowlist: static routes, allowlisted tabs, and canonical
   assert.equal(resolveSafeAuthDestination("/direct-entry"), "/direct-entry");
   assert.equal(resolveSafeAuthDestination("/dashboard?tab=1"), "/dashboard");
   assert.equal(resolveSafeAuthDestination("/dashboard?tab=cccd-review"), "/dashboard?tab=cccd-review");
-  assert.equal(resolveSafeAuthDestination("/dashboard?tab=duplicate-cccd&evil=1"), "/dashboard?tab=duplicate-cccd");
+  assert.equal(resolveSafeAuthDestination("/dashboard?tab=duplicate-cccd&evil=1"), "/dashboard");
   assert.equal(resolveSafeAuthDestination("/dashboard?tab=offboarding"), "/dashboard?tab=offboarding");
   assert.equal(resolveSafeAuthDestination("/direct-entry#top"), "/direct-entry");
 

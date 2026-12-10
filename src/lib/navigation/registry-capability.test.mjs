@@ -420,12 +420,11 @@ test("filterEntriesForActor: valid actor + hrp role → Dashboard + Tuyển dụ
     "worker-operations",
     "recruitment-posts",
     "cccd-review",
-    "duplicate-cccd",
     "bulletins",
   ]);
 });
 
-test("filterEntriesForActor: reader (no capability, active BI account) → Dashboard + Tin tuyển dụng + Rà soát + CCCD trùng + Bản tin HRPartner", () => {
+test("filterEntriesForActor: reader (no capability, active BI account) → Dashboard + Tin tuyển dụng + Rà soát + Bản tin HRPartner", () => {
   const readerActor = makeActor([]);
   const result = filterEntriesForActor({
     viewport: "desktop",
@@ -437,7 +436,6 @@ test("filterEntriesForActor: reader (no capability, active BI account) → Dashb
     "dashboard",
     "recruitment-posts",
     "cccd-review",
-    "duplicate-cccd",
     "bulletins",
   ]);
 });
@@ -475,7 +473,6 @@ test("filterEntriesForActor: reviewer (change_review + all) → Dashboard + Danh
     "worker-operations",
     "recruitment-posts",
     "cccd-review",
-    "duplicate-cccd",
     "bulletins",
   ]);
   assert.equal(result.some((e) => e.id === "direct-entry"), false);
@@ -538,7 +535,6 @@ test("filterEntriesForActor: owner (đủ 3 admin) + viewport=mobile → đầy 
     "crm-today",
     "dashboard",
     "direct-entry",
-    "duplicate-cccd",
     "finance",
     "finance-reports",
     "leave",
@@ -569,7 +565,6 @@ test("filterEntriesForActor: Direct Entry off bởi env → ẩn các route /dir
     "dashboard",
     "recruitment-posts",
     "cccd-review",
-    "duplicate-cccd",
     "bulletins",
   ]);
 });
@@ -588,7 +583,6 @@ test("Admin catalog navigation remains available when Direct Entry UI is disable
       "dashboard",
       "recruitment-posts",
       "cccd-review",
-      "duplicate-cccd",
       "catalog-personnel",
       "catalog-teams",
       "catalog-labor-types",
@@ -627,7 +621,6 @@ test("CURRENT_NAV_ENTRIES giữ nguyên một registry duy nhất (không tạo 
     "crm-today",
     "dashboard",
     "direct-entry",
-    "duplicate-cccd",
     "finance",
     "finance-reports",
     "leave",
@@ -763,7 +756,7 @@ test("Global IA representative actor matrix: Recruiter/Nhân viên, Team Leader,
     };
   }
 
-  // 1. Nhân viên / Recruiter: thấy Tổng quan + Tuyển dụng + Chấm công & Nghỉ phép + Công việc; nhóm Tài chính & Quản trị tự ẩn hoàn toàn.
+  // 1. Nhân viên / Recruiter: thấy Tổng quan + Tuyển dụng + Công & Phép + Công việc; nhóm Tài chính & Quản trị tự ẩn hoàn toàn.
   const recruiter = {
     capabilities: ["entry_own", "change_request_create"],
     scopes: own,
@@ -786,12 +779,11 @@ test("Global IA representative actor matrix: Recruiter/Nhân viên, Team Leader,
         "worker-operations",
         "recruitment-posts",
         "cccd-review",
-        "duplicate-cccd",
       ],
     },
     {
       id: "attendance-leave",
-      label: "Chấm công & Nghỉ phép",
+      label: "Công & Phép",
       children: ["leave", "attendance-explanations"],
     },
     {
@@ -835,13 +827,12 @@ test("Global IA representative actor matrix: Recruiter/Nhân viên, Team Leader,
         "project-operations",
         "recruitment-posts",
         "cccd-review",
-        "duplicate-cccd",
         "workforce-offboarding",
       ],
     },
     {
       id: "attendance-leave",
-      label: "Chấm công & Nghỉ phép",
+      label: "Công & Phép",
       children: ["leave", "leave-approvals", "attendance-explanations", "attendance-report"],
     },
     {
@@ -877,11 +868,11 @@ test("Global IA representative actor matrix: Recruiter/Nhân viên, Team Leader,
     {
       id: "recruitment",
       label: "Tuyển dụng",
-      children: ["recruitment-posts", "cccd-review", "duplicate-cccd"],
+      children: ["recruitment-posts", "cccd-review"],
     },
     {
       id: "attendance-leave",
-      label: "Chấm công & Nghỉ phép",
+      label: "Công & Phép",
       children: ["leave", "attendance-explanations"],
     },
     {
@@ -900,7 +891,7 @@ test("Global IA representative actor matrix: Recruiter/Nhân viên, Team Leader,
   assert.equal(departmentHeadMenu.ids.includes("admin-users"), false);
   assert.equal(departmentHeadMenu.ids.includes("project-operations"), false);
 
-  // 4a. BoD (executive reader + reviewer + finance view): sees Tài chính group and Tuyển dụng location catalog + Chấm công & Nghỉ phép.
+  // 4a. BoD (executive reader + reviewer + finance view): sees Tài chính group and Tuyển dụng location catalog + Công & Phép.
   const bodActor = {
     ...makeActor(["entry_privileged_edit", "report_analytics_view", "report_view", "change_review", "vendor_finance_view"], all),
     hasLeaveManagementAccess: true,
@@ -922,7 +913,6 @@ test("Global IA representative actor matrix: Recruiter/Nhân viên, Team Leader,
         "worker-operations",
         "recruitment-posts",
         "cccd-review",
-        "duplicate-cccd",
         "workforce-offboarding",
         "catalog-provinces",
         "catalog-industrial-parks",
@@ -930,7 +920,7 @@ test("Global IA representative actor matrix: Recruiter/Nhân viên, Team Leader,
     },
     {
       id: "attendance-leave",
-      label: "Chấm công & Nghỉ phép",
+      label: "Công & Phép",
       children: [
         "leave",
         "attendance-explanations",
@@ -953,7 +943,7 @@ test("Global IA representative actor matrix: Recruiter/Nhân viên, Team Leader,
   assert.equal(bodMenu.ids.includes("attendance-report"), true);
   assert.equal(bodMenu.ids.includes("admin-users"), false);
 
-  // 4b. Full Admin: thấy đầy đủ 6 mục Tổng quan → Tuyển dụng → Chấm công & Nghỉ phép → Công việc → Tài chính → Quản trị.
+  // 4b. Full Admin: thấy đầy đủ 6 mục Tổng quan → Tuyển dụng → Công & Phép → Công việc → Tài chính → Quản trị.
   const fullAdmin = makeActor(["entry_admin", "recruiter_master_manage", "team_master_manage"], all);
   const fullAdminMenu = projectMenuForBothViewports(fullAdmin);
   assert.deepEqual(fullAdminMenu.topLevelIds, [
@@ -975,7 +965,6 @@ test("Global IA representative actor matrix: Recruiter/Nhân viên, Team Leader,
         "project-operations",
         "recruitment-posts",
         "cccd-review",
-        "duplicate-cccd",
         "workforce-offboarding",
         "catalog-personnel",
         "catalog-teams",
@@ -994,7 +983,7 @@ test("Global IA representative actor matrix: Recruiter/Nhân viên, Team Leader,
     },
     {
       id: "attendance-leave",
-      label: "Chấm công & Nghỉ phép",
+      label: "Công & Phép",
       children: [
         "leave",
         "attendance-explanations",
@@ -1028,7 +1017,7 @@ test("Global IA representative actor matrix: Recruiter/Nhân viên, Team Leader,
     },
   ]);
 
-  // 5. Kế toán (Accounting): thấy Tổng quan, Tuyển dụng (danh mục), Chấm công & Nghỉ phép (cá nhân), Công việc (Bản tin), Tài chính (Công nợ đối tác + Báo cáo công nợ); Quản trị tự ẩn.
+  // 5. Kế toán (Accounting): thấy Tổng quan, Tuyển dụng (danh mục), Công & Phép (cá nhân), Công việc (Bản tin), Tài chính (Công nợ đối tác + Báo cáo công nợ); Quản trị tự ẩn.
   const accountingActor = {
     ...makeActor(["catalog_master_manage"], all),
     hasVendorFinanceAccess: true,
@@ -1050,7 +1039,6 @@ test("Global IA representative actor matrix: Recruiter/Nhân viên, Team Leader,
       children: [
         "recruitment-posts",
         "cccd-review",
-        "duplicate-cccd",
         "catalog-personnel",
         "catalog-teams",
         "catalog-labor-types",
@@ -1060,7 +1048,7 @@ test("Global IA representative actor matrix: Recruiter/Nhân viên, Team Leader,
     },
     {
       id: "attendance-leave",
-      label: "Chấm công & Nghỉ phép",
+      label: "Công & Phép",
       children: ["leave", "attendance-explanations"],
     },
     {

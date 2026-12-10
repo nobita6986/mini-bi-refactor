@@ -377,7 +377,6 @@ export type WorkerDetailDialogProps = {
   workerPortalEnabled?: boolean;
   onAccountProvisioned?: (entryId: string, workerId?: string | null) => void;
   onProfileUpdated?: () => void;
-  onSelfWithdrawEligible?: (entryId: string) => void;
 };
 
 export function WorkerDetailDialog({
@@ -387,7 +386,6 @@ export function WorkerDetailDialog({
   workerPortalEnabled = false,
   onAccountProvisioned,
   onProfileUpdated,
-  onSelfWithdrawEligible,
 }: WorkerDetailDialogProps) {
   const open = row !== null;
   return (
@@ -438,7 +436,6 @@ export function WorkerDetailDialog({
                 workerPortalEnabled={workerPortalEnabled}
                 onAccountProvisioned={onAccountProvisioned}
                 onProfileUpdated={onProfileUpdated}
-                onSelfWithdrawEligible={onSelfWithdrawEligible}
               />
             </div>
             <footer
@@ -461,13 +458,11 @@ function WorkerDetailBody({
   workerPortalEnabled = false,
   onAccountProvisioned,
   onProfileUpdated,
-  onSelfWithdrawEligible,
 }: {
   row: WorkerDirectoryRow;
   workerPortalEnabled?: boolean;
   onAccountProvisioned?: (entryId: string, workerId?: string | null) => void;
   onProfileUpdated?: () => void;
-  onSelfWithdrawEligible?: (entryId: string) => void;
 }) {
   const [state, setState] = useState<"loading" | "ready" | "error">("loading");
   const [detail, setDetail] = useState<WorkerDetailProjection | null>(null);
@@ -494,9 +489,6 @@ function WorkerDetailBody({
         return;
       }
       setDetail(projection);
-      if (projection.canSelfWithdraw === true) {
-        onSelfWithdrawEligible?.(projection.entryId);
-      }
       const targetWorkerId = projection.workerId ?? row.worker_id ?? null;
       if (targetWorkerId) {
         try {
@@ -524,7 +516,7 @@ function WorkerDetailBody({
       }
     });
     return () => { cancelled = true; };
-  }, [row.entry_id, row.worker_id, reloadKey, onSelfWithdrawEligible]);
+  }, [row.entry_id, row.worker_id, reloadKey]);
 
   function startRootEdit(): void {
     if (!rootProfile) return;

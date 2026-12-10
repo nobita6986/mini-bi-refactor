@@ -26,8 +26,6 @@ import {
   WORK_STATUS_LABELS,
   workerDetailsRows,
 } from "./change-request-read-projection.ts";
-import { employmentStatusLabel } from "./duplicate-cccd-report-contract.ts";
-import { EMPLOYMENT_STATUS_LABELS } from "./submission-duplicate-cccd-contract.ts";
 
 const REFERENCE_DATE = "2026-10-16";
 const PROJECT = "Dự án Giả Bắc";
@@ -55,11 +53,6 @@ test("nhan trang thai lam viec duoc thong nhat tren moi be mat", () => {
   assert.equal(WORK_STATUS_LABELS.UNCONFIRMED, "Đang chờ việc");
   assert.equal(WORKER_STATUS_LABELS.UNCONFIRMED, "Đang chờ việc");
   assert.equal(workerStatusLabel("UNCONFIRMED"), "Đang chờ việc");
-  assert.equal(employmentStatusLabel("ON"), "Đang làm");
-  assert.deepEqual(EMPLOYMENT_STATUS_LABELS, {
-    ON: "Đang làm",
-    UNCONFIRMED: "Đang chờ việc",
-  });
   // Gia tri khong hop le -> fallback tieng Viet, khong bao gio tra ma/tieng Anh.
   assert.equal(workStatusUiLabel("khong_hop_le"), "Chưa có trạng thái");
   assert.equal(workStatusUiLabel("PENDING"), "Đang chờ việc");
