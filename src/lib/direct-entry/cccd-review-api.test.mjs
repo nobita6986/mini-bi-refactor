@@ -575,9 +575,12 @@ test("UI source guards: Form mode orders CCCD (required) before Họ và tên (o
     path.resolve("src/components/dashboard/bod-dashboard-tabs.tsx"),
     "utf8",
   );
-  const reviewTabIdx = tabsSrc.indexOf('"cccd-review"');
-  const offboardingTabIdx = tabsSrc.indexOf('"offboarding"');
-  assert.ok(reviewTabIdx > 0 && offboardingTabIdx > 0 && reviewTabIdx < offboardingTabIdx, "Rà soát hồ sơ NLĐ tab must appear before NLĐ nghỉ việc");
+  assert.ok(tabsSrc.indexOf('"cccd-review"') > 0, "Rà soát hồ sơ NLĐ standalone tab must remain present");
+  assert.doesNotMatch(
+    tabsSrc,
+    /offboarding:\s*"NLĐ nghỉ việc"|OffboardingReportPanel|"offboarding"/,
+    "Retired standalone NLĐ nghỉ việc tab must stay removed",
+  );
   assert.doesNotMatch(tabsSrc, /"duplicate-cccd"/, "Retired Báo cáo CCCD trùng tab must stay removed");
   assert.doesNotMatch(tabsSrc, /"missing-documents"/, "Must not add a separate top-level Dashboard tab for Hồ sơ thiếu");
 
