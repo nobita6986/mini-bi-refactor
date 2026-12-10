@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { createRequire, registerHooks } from "node:module";
 import path from "node:path";
 import { describe, it } from "node:test";
@@ -146,25 +146,28 @@ export function useSearchParams() { return new URLSearchParams(); }`,
         source: `import { createElement } from "react";
 const makeIcon = (name) => function Icon(props) { return createElement("svg", { "data-icon": name, ...props }); };
 const names = [
-  "AlertTriangle","ArrowLeft","ArrowRight","BarChart3","Bot","Calendar","Check","CheckCircle2",
-  "ChevronLeft","ChevronRight","Clock","Copy","ExternalLink","Lock","Megaphone","MessageSquare",
+  "AlertTriangle","ArrowLeft","ArrowRight","BarChart3","Bookmark","Bot","Calendar","Check","CheckCircle2",
+  "CheckSquare","ChevronLeft","ChevronRight","Clock","Copy","ExternalLink","Filter","Lock","Megaphone","MessageSquare",
   "MessageSquarePlus","Phone","Plug","Plus","RefreshCw","RotateCcw","Save","Search","Send",
-  "ShieldAlert","Sparkles","Tag","User","UserCheck","X","XCircle"
+  "ShieldAlert","Sparkles","Tag","Trash2","User","UserCheck","UserPlus","Users","X","XCircle"
 ];
 const map = Object.fromEntries(names.map((n) => [n, makeIcon(n)]));
 export const AlertTriangle = map.AlertTriangle;
 export const ArrowLeft = map.ArrowLeft;
 export const ArrowRight = map.ArrowRight;
 export const BarChart3 = map.BarChart3;
+export const Bookmark = map.Bookmark;
 export const Bot = map.Bot;
 export const Calendar = map.Calendar;
 export const Check = map.Check;
 export const CheckCircle2 = map.CheckCircle2;
+export const CheckSquare = map.CheckSquare;
 export const ChevronLeft = map.ChevronLeft;
 export const ChevronRight = map.ChevronRight;
 export const Clock = map.Clock;
 export const Copy = map.Copy;
 export const ExternalLink = map.ExternalLink;
+export const Filter = map.Filter;
 export const Lock = map.Lock;
 export const Megaphone = map.Megaphone;
 export const MessageSquare = map.MessageSquare;
@@ -180,8 +183,11 @@ export const Send = map.Send;
 export const ShieldAlert = map.ShieldAlert;
 export const Sparkles = map.Sparkles;
 export const Tag = map.Tag;
+export const Trash2 = map.Trash2;
 export const User = map.User;
 export const UserCheck = map.UserCheck;
+export const UserPlus = map.UserPlus;
+export const Users = map.Users;
 export const X = map.X;
 export const XCircle = map.XCircle;`,
         shortCircuit: true,
@@ -258,6 +264,9 @@ const {
   formatPriorityCountdownBadge,
   formatReclaimReasonLabel,
 } = await import("@/components/crm/crm-inbox-workspace");
+const { CrmReEngagementWorkspace } = await import(
+  "@/components/crm/crm-re-engagement-workspace"
+);
 
 function renderWithNotify(element) {
   return renderToStaticMarkup(createElement(NotifyProvider, null, element));
@@ -850,5 +859,208 @@ describe("CRM Phase 4 UI — Dispatch Weights, Policy, Priority & Release", () =
     assert.match(mgmtCss, /\.inputControl\.inputControlWithIcon/);
     assert.match(mgmtCss, /padding-left:\s*2\.25rem/);
     assert.match(mgmtCss, /\.weightCapInput\s*\{[\s\S]*?width:\s*9\.75rem/);
+  });
+
+  it("places Chiến dịch tab #2 for Manager/Admin, excludes it for BoD, and falls back ?tab=campaigns to analytics for BoD", () => {
+    const managerTabs = resolveManagementVisibleTabs({
+      canManageCrm: true,
+      canViewBodAnalytics: true,
+    });
+    assert.deepEqual(
+      managerTabs.map((t) => t.key),
+      ["queue", "campaigns", "reconcile", "weights", "settings", "analytics"],
+    );
+    assert.equal(managerTabs[1].label, "Chiến dịch");
+
+    const managerNoAnalyticsTabs = resolveManagementVisibleTabs({
+      canManageCrm: true,
+      canViewBodAnalytics: false,
+    });
+    assert.deepEqual(
+      managerNoAnalyticsTabs.map((t) => t.key),
+      ["queue", "campaigns", "reconcile", "weights", "settings"],
+    );
+
+    const bodTabs = resolveManagementVisibleTabs({
+      canManageCrm: false,
+      canViewBodAnalytics: true,
+    });
+    assert.deepEqual(
+      bodTabs.map((t) => t.key),
+      ["analytics", "weights"],
+    );
+
+    const pageSrc = readRel("src/app/crm/management/page.tsx");
+    assert.match(pageSrc, /"campaigns"/);
+    assert.match(
+      pageSrc,
+      /if\s*\(!access\.canManageCrm\)\s*\{\s*initialTab\s*=\s*requestedTab === "weights"\s*\?\s*"weights"\s*:\s*"analytics";/,
+    );
+
+    // BoD-only forced to initialTab="campaigns" must still fall back to analytics and hide campaigns tab/panel
+    const bodCampaignHtml = renderWithNotify(
+      createElement(CrmManagementWorkspace, {
+        access: {
+          canAccess: true,
+          canOperateLeads: false,
+          canManageCrm: false,
+          canViewBodAnalytics: true,
+        },
+        initialTab: "campaigns",
+      }),
+    );
+    assert.doesNotMatch(bodCampaignHtml, /data-testid="crm-tab-campaigns"/);
+    assert.doesNotMatch(bodCampaignHtml, /data-testid="crm-campaigns-panel"/);
+  });
+
+  it("renders standalone Chiến dịch tab panel with search, active count pill, and removes campaign card from Queue tab", () => {
+    const managerAccess = {
+      canAccess: true,
+      canOperateLeads: true,
+      canManageCrm: true,
+      canViewBodAnalytics: true,
+    };
+    const sampleCampaigns = [
+      {
+        campaign_id: "camp-1",
+        code: "RECARE-Q4",
+        name: "Tái chăm sóc miền Bắc Q4",
+        channel_hint: "ZALO_OA",
+        target_project_id: "prj-a",
+        target_project_name: "Dự án Luxshare Bắc Giang",
+        target_industrial_park_id: null,
+        target_industrial_park_name: null,
+        manager_app_user_id: null,
+        active: true,
+        version: 1,
+      },
+      {
+        campaign_id: "camp-2",
+        code: "OFF-OLD",
+        name: "Chiến dịch đã tạm dừng",
+        channel_hint: null,
+        target_project_id: null,
+        target_project_name: null,
+        target_industrial_park_id: null,
+        target_industrial_park_name: null,
+        manager_app_user_id: null,
+        active: false,
+        version: 2,
+      },
+    ];
+
+    const campaignsHtml = renderWithNotify(
+      createElement(CrmManagementWorkspace, {
+        access: managerAccess,
+        initialTab: "campaigns",
+        initialCampaigns: sampleCampaigns,
+      }),
+    );
+
+    assert.match(campaignsHtml, /data-testid="crm-campaigns-panel"/);
+    assert.match(campaignsHtml, /data-testid="crm-campaigns-search"/);
+    assert.match(campaignsHtml, /Tạo chiến dịch/);
+    assert.match(campaignsHtml, /Quản lý Chiến dịch tuyển dụng &amp; Tái chăm sóc/);
+    assert.match(campaignsHtml, /RECARE-Q4/);
+    assert.match(campaignsHtml, /Tái chăm sóc miền Bắc Q4/);
+    // Active count pill on crm-tab-campaigns shows 1 (only active campaigns)
+    assert.match(
+      campaignsHtml,
+      /data-testid="crm-tab-campaigns"[^>]*>[\s\S]*?<span class="tabCountPill">1<\/span>/,
+    );
+
+    const queueHtml = renderWithNotify(
+      createElement(CrmManagementWorkspace, {
+        access: managerAccess,
+        initialTab: "queue",
+        initialQueueItems: [],
+        initialCampaigns: sampleCampaigns,
+      }),
+    );
+
+    assert.doesNotMatch(queueHtml, /data-testid="crm-campaigns-panel"/);
+    assert.doesNotMatch(queueHtml, /Quản lý Chiến dịch tuyển dụng &amp; Tái chăm sóc/);
+    // Active count pill still displays on tab strip when viewing Queue tab
+    assert.match(
+      queueHtml,
+      /data-testid="crm-tab-campaigns"[^>]*>[\s\S]*?<span class="tabCountPill">1<\/span>/,
+    );
+
+    // Campaigns panel renders <ErrorState> instead of empty state when loadCampaigns fails
+    const mgmtSrc = readRel("src/components/crm/crm-management-workspace.tsx");
+    assert.match(mgmtSrc, /setCampaignsError\(res\.message\)/);
+    assert.match(
+      mgmtSrc,
+      /\{campaignsError \? <ErrorState detail=\{campaignsError\} \/> : null\}[\s\S]*?\{!campaignsError \? \(\s*<Card>/,
+    );
+  });
+
+  it("verifies CrmReEngagementWorkspace removes #enq-project/#enq-kcn and shows manage-campaigns link only for managers", () => {
+    const reengageSrc = readRel("src/components/crm/crm-re-engagement-workspace.tsx");
+    assert.doesNotMatch(reengageSrc, /id="enq-project"/);
+    assert.doesNotMatch(reengageSrc, /id="enq-kcn"/);
+    assert.match(
+      reengageSrc,
+      /\{canManage \? \(\s*<Link\s+href="\/crm\/management\?tab=campaigns"\s+data-testid="crm-reengage-manage-campaigns-link"/,
+    );
+
+    // Smoke-render both manager and non-manager access without throwing
+    const mgrRender = renderWithNotify(
+      createElement(CrmReEngagementWorkspace, {
+        access: {
+          canAccess: true,
+          canOperateLeads: true,
+          canManageCrm: true,
+          canViewBodAnalytics: false,
+        },
+      }),
+    );
+    const agentRender = renderWithNotify(
+      createElement(CrmReEngagementWorkspace, {
+        access: {
+          canAccess: true,
+          canOperateLeads: true,
+          canManageCrm: false,
+          canViewBodAnalytics: false,
+        },
+      }),
+    );
+    assert.match(mgrRender, /Tái chăm sóc NLĐ nghỉ/);
+    assert.match(agentRender, /Tái chăm sóc NLĐ nghỉ/);
+  });
+
+  it("enforces Vietnamese UI copy hygiene across all CRM workspace components", () => {
+    const crmDir = path.join(repoRoot, "src/components/crm");
+    const tsxFiles = readdirSync(crmDir)
+      .filter((name) => name.endsWith(".tsx"))
+      .sort();
+    assert.ok(tsxFiles.length >= 8, "Expected at least 8 CRM .tsx files");
+
+    const forbiddenPatterns = [
+      /tầng/i,
+      /\(APPROVE\)/,
+      /\(REJECT\)/,
+      /Kho chờ QUEUED/,
+      /\(QUEUED\)/,
+      /Đưa vào QUEUED/,
+      /\(ASSIGNED\)/,
+      /\(RECLAIM_EXPIRED\)/,
+      /\(ASSIGN\)/,
+      /\(REASSIGN\)/,
+      /\(DNC\)/,
+      /sau DNC/,
+      /\(10 màu\)/,
+    ];
+
+    for (const file of tsxFiles) {
+      const content = readFileSync(path.join(crmDir, file), "utf8");
+      for (const pattern of forbiddenPatterns) {
+        assert.doesNotMatch(
+          content,
+          pattern,
+          `Found forbidden internal jargon ${pattern} in src/components/crm/${file}`,
+        );
+      }
+    }
   });
 });

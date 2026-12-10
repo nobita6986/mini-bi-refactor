@@ -79,9 +79,9 @@ import {
 import styles from "./crm-shared.module.css";
 
 const TIER_LABELS: Readonly<Record<string, string>> = {
-  TIER1_WORKER_ID: "Tầng 1 (CCCD / Worker ID)",
-  TIER2_HANDOFF_PHONE: "Tầng 2 (SĐT ra cổng)",
-  TIER3_MANAGER_RECONCILED: "Tầng 3 (Đối soát QLDA)",
+  TIER1_WORKER_ID: "Khớp tự động theo CCCD",
+  TIER2_HANDOFF_PHONE: "Khớp theo phiếu hẹn SĐT",
+  TIER3_MANAGER_RECONCILED: "Quản lý duyệt đối soát",
 };
 
 const CONVERSION_STATUS_LABELS: Readonly<Record<string, string>> = {
@@ -797,13 +797,13 @@ export function CrmLeadDrawer({
     );
     setSavingTier1(false);
     if (!res.ok) {
-      notify.error({ title: "Convert Tầng 1 chưa thành công", description: res.message });
+      notify.error({ title: "Chốt nhận việc chưa thành công", description: res.message });
       return;
     }
     notify.success({
       title: res.data.worker_code
         ? `Đã gắn hồ sơ NLĐ ${res.data.worker_code}`
-        : "Đã chuyển đổi Tầng 1 theo CCCD",
+        : "Đã chốt nhận việc theo CCCD",
     });
     await loadDetail(detail.cycle.care_cycle_id);
     onMutated();
@@ -839,7 +839,7 @@ export function CrmLeadDrawer({
       notify.error({ title: "Không tạo được phiếu hẹn ra cổng", description: res.message });
       return;
     }
-    notify.success({ title: "Đã tạo phiếu hẹn ra cổng (Tầng 2)" });
+    notify.success({ title: "Đã tạo phiếu hẹn ra cổng" });
     await loadDetail(detail.cycle.care_cycle_id);
     onMutated();
   };
@@ -983,7 +983,7 @@ export function CrmLeadDrawer({
                       {CRM_STAGE_LABELS[detail.cycle.stage]}
                     </StatusBadge>
                     {detail.cycle.queue_state === "QUEUED" ? (
-                      <StatusBadge tone="warning">Kho chờ QUEUED</StatusBadge>
+                      <StatusBadge tone="warning">Kho chờ</StatusBadge>
                     ) : null}
                     {priorityBadge ? (
                       <StatusBadge
@@ -995,7 +995,7 @@ export function CrmLeadDrawer({
                       </StatusBadge>
                     ) : null}
                     {detail.cycle.reapplied_after_dnc ? (
-                      <StatusBadge tone="danger">Ứng tuyển lại sau DNC</StatusBadge>
+                      <StatusBadge tone="danger">Khách chủ động ứng tuyển lại</StatusBadge>
                     ) : null}
                   </>
                 ) : null}
@@ -1106,7 +1106,7 @@ export function CrmLeadDrawer({
                   <div className="flex items-center gap-2 rounded-xl border border-rose-500/35 bg-rose-500/10 px-4 py-2.5 text-xs text-rose-800 dark:text-rose-200">
                     <ShieldAlert className="h-4 w-4 shrink-0" />
                     <span>
-                      Hồ sơ đang bật <strong>Ngừng liên hệ (DNC)</strong>
+                      Hồ sơ đang bật <strong>Ngừng liên hệ</strong>
                       {detail.contact.dnc_reason ? ` — ${detail.contact.dnc_reason}` : ""}
                     </span>
                   </div>
@@ -1273,7 +1273,7 @@ export function CrmLeadDrawer({
                                 : "text-muted hover:text-foreground",
                             )}
                           >
-                            Tầng 1 · CCCD 12 số
+                            Đã có CCCD 12 số
                           </button>
                           <button
                             type="button"
@@ -1285,7 +1285,7 @@ export function CrmLeadDrawer({
                                 : "text-muted hover:text-foreground",
                             )}
                           >
-                            Tầng 2 · Hẹn ra cổng
+                            Hẹn ra cổng (chưa có CCCD)
                           </button>
                         </div>
                       </div>
@@ -1293,7 +1293,7 @@ export function CrmLeadDrawer({
                       {!canEditCycle ? (
                         <p className="rounded-xl border border-border bg-surface-muted px-3 py-2.5 text-xs text-muted">
                           {detail.cycle.queue_state === "QUEUED"
-                            ? "Hồ sơ đang ở Kho chờ QUEUED. Hãy bấm Nhận chăm sóc trước khi chốt chuyển đổi."
+                            ? "Hồ sơ đang ở Kho chờ. Hãy bấm Nhận chăm sóc trước khi chốt chuyển đổi."
                             : "Chu kỳ chăm sóc này đã đóng."}
                         </p>
                       ) : convertTab === "tier1" ? (
@@ -1408,7 +1408,7 @@ export function CrmLeadDrawer({
                             className="w-full"
                           >
                             <UserCheck className="h-4 w-4" />
-                            <span>Chốt Convert Tầng 1 theo CCCD</span>
+                            <span>Chốt nhận việc theo CCCD</span>
                           </Button>
                         </div>
                       ) : (
@@ -1465,7 +1465,7 @@ export function CrmLeadDrawer({
                             className="w-full"
                           >
                             <Calendar className="h-4 w-4" />
-                            <span>Tạo Phiếu hẹn ra cổng (Tầng 2)</span>
+                            <span>Tạo phiếu hẹn ra cổng</span>
                           </Button>
                         </div>
                       )}
@@ -1614,7 +1614,7 @@ export function CrmLeadDrawer({
                             onChange={(e) => setMarkDnc(e.target.checked)}
                             className="h-4 w-4 rounded border-border accent-rose-600"
                           />
-                          <span>Đánh dấu Ngừng liên hệ (DNC)</span>
+                          <span>Đánh dấu Ngừng liên hệ (khách yêu cầu không gọi lại)</span>
                         </label>
                         <Button
                           type="button"

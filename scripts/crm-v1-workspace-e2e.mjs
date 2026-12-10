@@ -595,6 +595,7 @@ try {
     firstWorkDate = todayVn,
     intakeStatus = "CONFIRMED",
     statusEvents = [],
+    disableOffboardingAutoTrigger = false,
   }) {
     const candId = nextUuid();
     const subId = nextUuid();
@@ -637,29 +638,44 @@ try {
         "update public.direct_entry_submissions set state = 'SUBMITTED', version = version + 1 where submission_id = $1::uuid",
         [subId],
       );
-      let evVer = 1;
-      for (const ev of statusEvents) {
-        const reasonId = nextUuid();
+      const suppressOffTrg =
+        disableOffboardingAutoTrigger && statusEvents.some((ev) => ev.status === "OFF");
+      if (suppressOffTrg) {
         await c.query(
-          "insert into public.direct_entry_restricted_reasons (reason_id, actor_user_id, reason_text) values ($1::uuid, $2::uuid, $3)",
-          [reasonId, OWNER.app, ev.reason ?? "E2E status seed"],
+          "alter table public.direct_entry_employment_status_events disable trigger crm_direct_entry_employment_status_offboarding_trg",
         );
-        await c.query(
-          `insert into public.direct_entry_employment_status_events (
-             entry_id, status, effective_date, leave_date, leave_reason_text,
-             version, actor_user_id, reason_id
-           ) values ($1::uuid, $2, $3::date, $4::date, $5, $6, $7::uuid, $8::uuid)`,
-          [
-            entryId,
-            ev.status,
-            ev.effectiveDate,
-            ev.status === "OFF" ? (ev.leaveDate ?? ev.effectiveDate) : null,
-            ev.status === "OFF" ? (ev.leaveReason ?? "Nghỉ việc cá nhân") : null,
-            evVer++,
-            OWNER.app,
-            reasonId,
-          ],
-        );
+      }
+      try {
+        let evVer = 1;
+        for (const ev of statusEvents) {
+          const reasonId = nextUuid();
+          await c.query(
+            "insert into public.direct_entry_restricted_reasons (reason_id, actor_user_id, reason_text) values ($1::uuid, $2::uuid, $3)",
+            [reasonId, OWNER.app, ev.reason ?? "E2E status seed"],
+          );
+          await c.query(
+            `insert into public.direct_entry_employment_status_events (
+               entry_id, status, effective_date, leave_date, leave_reason_text,
+               version, actor_user_id, reason_id
+             ) values ($1::uuid, $2, $3::date, $4::date, $5, $6, $7::uuid, $8::uuid)`,
+            [
+              entryId,
+              ev.status,
+              ev.effectiveDate,
+              ev.status === "OFF" ? (ev.leaveDate ?? ev.effectiveDate) : null,
+              ev.status === "OFF" ? (ev.leaveReason ?? "Nghỉ việc cá nhân") : null,
+              evVer++,
+              OWNER.app,
+              reasonId,
+            ],
+          );
+        }
+      } finally {
+        if (suppressOffTrg) {
+          await c.query(
+            "alter table public.direct_entry_employment_status_events enable trigger crm_direct_entry_employment_status_offboarding_trg",
+          );
+        }
       }
       await c.query("commit");
     } catch (err) {
@@ -671,13 +687,13 @@ try {
     return { entryId, subId, empCode };
   }
 
-  // Seed Campaign for re-engagement & analytics
+  // Seed Campaign for re-engagement & analytics (no fixed target project/park)
   const campRecare = await rpcDirect(
     "crm_upsert_campaign_v1",
     [
       manager.auth, manager.app, null, null,
       "RECARE_E2E_Q4", "Chiến dịch Tái chăm sóc E2E", "OFFBOARDING",
-      "PROJ_CRM_2", parkId, manager.app, true, nextIdem("campe2e"),
+      null, null, manager.app, true, nextIdem("campe2e"),
     ],
     ["uuid", "uuid", "uuid", "integer", "text", "text", "text", "text", "uuid", "uuid", "boolean", "text"],
   );
@@ -704,6 +720,7 @@ try {
       { status: "ON", effectiveDate: work45DaysAgo },
       { status: "OFF", effectiveDate: off25DaysAgo, leaveReason: "Về quê chăm con nhỏ" },
     ],
+    disableOffboardingAutoTrigger: true,
   });
 
   // (B) wOffboarding: used in Flow 3 `/crm/re-engagement` filter + enqueue
@@ -723,6 +740,7 @@ try {
       { status: "ON", effectiveDate: work45DaysAgo },
       { status: "OFF", effectiveDate: off20DaysAgo, leaveReason: "Hết hợp đồng mùa vụ" },
     ],
+    disableOffboardingAutoTrigger: true,
   });
 
   // Seed 1 assigned cycle for agent1 so "Lưu & Qua người tiếp theo →" has >= 2 items to advance through
@@ -1445,10 +1463,12 @@ try {
   await new Promise((r) => setTimeout(r, 450));
   await tabAgent.clickElement(`Array.from(document.querySelectorAll('[role="dialog"] button[type="submit"]')).find((b) => b.innerText.includes("Lưu lead mới"))`);
   // onCreated automatically opens the 360° Lead Drawer for the newly created lead
-  await tabAgent.waitForText("Chốt Convert Tầng 1 theo CCCD");
-  await tabAgent.waitForText(T1_NAME);
+  await tabAgent.waitForFn(
+    `(document.querySelector('[role="dialog"] h2')?.innerText || "").includes(${JSON.stringify(T1_NAME)}) && Boolean(document.querySelector('[role="dialog"] input[placeholder="001200012345"]'))`,
+    "Tier 1 CrmLeadDrawer loaded for T1_NAME",
+  );
   await tabAgent.setInputValue('[role="dialog"] input[placeholder="001200012345"]', T1_CCCD);
-  await tabAgent.clickElement(`Array.from(document.querySelectorAll('[role="dialog"] button')).find((b) => b.innerText.includes("Chốt Convert Tầng 1 theo CCCD"))`);
+  await tabAgent.clickElement(`Array.from(document.querySelectorAll('[role="dialog"] button')).find((b) => b.innerText.includes("Chốt nhận việc theo CCCD"))`);
   await tabAgent.waitForText("Đã gắn NLĐ NLD-");
 
   // Simulate QLDA inserting & confirming direct_entry for Tier 1 -> must auto-confirm & keep QLDA recruiter_id
@@ -1498,10 +1518,12 @@ try {
   await new Promise((r) => setTimeout(r, 450));
   await tabAgent.clickElement(`Array.from(document.querySelectorAll('[role="dialog"] button[type="submit"]')).find((b) => b.innerText.includes("Lưu lead mới"))`);
   // onCreated automatically opens the 360° Lead Drawer for the newly created lead
-  await tabAgent.waitForText("Tầng 2 · Hẹn ra cổng");
-  await tabAgent.waitForText(T2_NAME);
-  await tabAgent.clickElement(`Array.from(document.querySelectorAll('[role="dialog"] button')).find((b) => b.innerText.includes("Tầng 2 · Hẹn ra cổng"))`);
-  await tabAgent.waitForText("Tạo Phiếu hẹn ra cổng (Tầng 2)");
+  await tabAgent.waitForFn(
+    `(document.querySelector('[role="dialog"] h2')?.innerText || "").includes(${JSON.stringify(T2_NAME)}) && (document.querySelector('[role="dialog"]')?.innerText || "").includes("Hẹn ra cổng (chưa có CCCD)")`,
+    "Tier 2 CrmLeadDrawer loaded for T2_NAME",
+  );
+  await tabAgent.clickElement(`Array.from(document.querySelectorAll('[role="dialog"] button')).find((b) => b.innerText.includes("Hẹn ra cổng (chưa có CCCD)"))`);
+  await tabAgent.waitForText("Tạo phiếu hẹn ra cổng");
   // Select project PROJ_CRM_1 for joining appointment
   await tabAgent.evalJs(`(() => {
     const dlg = document.querySelector('[role="dialog"]');
@@ -1511,7 +1533,7 @@ try {
       sel.dispatchEvent(new Event("change", { bubbles: true }));
     }
   })()`);
-  await tabAgent.clickElement(`Array.from(document.querySelectorAll('[role="dialog"] button')).find((b) => b.innerText.includes("Tạo Phiếu hẹn ra cổng (Tầng 2)"))`);
+  await tabAgent.clickElement(`Array.from(document.querySelectorAll('[role="dialog"] button')).find((b) => b.innerText.includes("Tạo phiếu hẹn ra cổng"))`);
   await tabAgent.waitForText("Chờ QLDA nhập hồ sơ");
 
   const wT2 = await createWorkerProfile({ displayName: T2_NAME, phone: T2_PHONE, cccd: T2_CCCD });
@@ -1557,7 +1579,7 @@ try {
   await tabMgr.waitForText("Đoàn Văn Điều Phối");
   await tabMgr.clickElement(`document.querySelector('input[aria-label="Chọn Đoàn Văn Điều Phối"]')`);
   await tabMgr.setSelectValue("#assign-target-user", agent2.app);
-  await tabMgr.clickElement(`Array.from(document.querySelectorAll("button")).find((b) => b.innerText.includes("Giao việc (ASSIGN)"))`);
+  await tabMgr.clickElement(`Array.from(document.querySelectorAll("button")).find((b) => b.innerText.trim() === "Giao việc")`);
   await tabMgr.waitForFn(`!document.body.innerText.includes("Đoàn Văn Điều Phối")`, "assigned lead leaves QUEUED table");
   const { rows: [assignedCheck] } = await pool.query(
     `select c.queue_state, c.assigned_app_user_id::text
@@ -1579,12 +1601,16 @@ try {
   await tabMgr.clickElement(`Array.from(document.querySelectorAll("button[type='submit']")).find((b) => b.innerText.includes("Áp dụng lọc"))`);
   await tabMgr.waitForText("Lê Thị Cựu Nhân Viên");
   await tabMgr.clickElement(`document.querySelector('input[aria-label="Chọn Lê Thị Cựu Nhân Viên"]')`);
+  const reengageSelectCheck = await tabMgr.evalJs(`({
+    hasEnqProject: Boolean(document.querySelector("#enq-project")),
+    hasEnqKcn: Boolean(document.querySelector("#enq-kcn")),
+  })`);
   await tabMgr.setSelectValue("#enq-campaign", campRecare.campaign_id);
-  await tabMgr.setSelectValue("#enq-project", "PROJ_CRM_2");
-  await tabMgr.clickElement(`Array.from(document.querySelectorAll("button")).find((b) => b.innerText.trim() === "Đưa vào Kho chờ QUEUED")`);
+  await tabMgr.clickElement(`Array.from(document.querySelectorAll('section[aria-label="Hành động đưa vào kho tái chăm sóc"] button')).find((b) => b.innerText.trim() === "Đưa vào Kho chờ")`);
   await tabMgr.waitForText("Kết quả xử lý: đã đưa 1 hồ sơ");
   const { rows: [enqOffRow] } = await pool.query(
-    `select c.queue_state, ls.source_channel, ls.campaign_id::text
+    `select c.queue_state, c.target_project_id, c.target_industrial_park_id::text,
+            ls.source_channel, ls.campaign_id::text, ls.raw_context
        from public.crm_contacts ct
        join public.crm_contact_phones cp on cp.contact_id = ct.contact_id and cp.active = true
        join public.crm_care_cycles c on c.contact_id = ct.contact_id
@@ -1592,11 +1618,16 @@ try {
       where cp.phone_normalized = '0966222333'`,
   );
   record(
-    "Flow 3b. CRM_MANAGER filters & enqueues OFF worker into campaign on /crm/re-engagement",
-    enqOffRow?.queue_state === "QUEUED" &&
+    "Flow 3b. CRM_MANAGER filters & enqueues OFF worker into no-project campaign on /crm/re-engagement (target_project_id=null, #enq-project/#enq-kcn removed)",
+    !reengageSelectCheck.hasEnqProject &&
+      !reengageSelectCheck.hasEnqKcn &&
+      enqOffRow?.queue_state === "QUEUED" &&
       enqOffRow?.source_channel === "OFFBOARDING" &&
-      enqOffRow?.campaign_id === campRecare.campaign_id,
-    enqOffRow,
+      enqOffRow?.campaign_id === campRecare.campaign_id &&
+      enqOffRow?.target_project_id === null &&
+      enqOffRow?.target_industrial_park_id === null &&
+      enqOffRow?.raw_context?.previous_project_id === "PROJ_CRM_1",
+    { reengageSelectCheck, enqOffRow },
   );
 
   // 3c. /crm/management?tab=settings: Create a new colored Tag
@@ -1619,7 +1650,7 @@ try {
   // 3d. /crm/management?tab=reconcile: Approve Tier 3 PENDING_RECONCILE conversion
   await tabMgr.goto(`${BI_ORIGIN}/crm/management?tab=reconcile`);
   await tabMgr.waitForText("Đặng Thị Quỳnh Như");
-  await tabMgr.clickElement(`Array.from(document.querySelectorAll("button")).find((b) => b.innerText.includes("Duyệt ghi công (APPROVE)"))`);
+  await tabMgr.clickElement(`Array.from(document.querySelectorAll("button")).find((b) => b.innerText.includes("Duyệt ghi công"))`);
   await tabMgr.waitForText("Xác nhận Duyệt");
   await tabMgr.setInputValue("#resolve-reason-input", "Khớp đúng hồ sơ Goertek khi đối soát E2E");
   await tabMgr.clickElement(`Array.from(document.querySelectorAll('[role="dialog"] button[type="submit"]')).find((b) => b.innerText.includes("Xác nhận Duyệt"))`);
@@ -1643,7 +1674,7 @@ try {
   const tabBod = await openSession(1440, 900);
   await tabBod.setAuthCookie("bodViewer", "127.0.0.1");
   await tabBod.goto(`${BI_ORIGIN}/crm`);
-  await tabBod.waitForText("Chế độ BOD · Chỉ xem số liệu 0-PII");
+  await tabBod.waitForText("Chế độ BOD · 0-PII");
   await tabBod.waitForText("Convert Tuyển mới");
   await tabBod.waitForText("Convert NLĐ cũ OFF");
 

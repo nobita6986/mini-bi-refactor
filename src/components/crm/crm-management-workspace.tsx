@@ -93,6 +93,7 @@ import { CRM_TAG_COLOR_OPTIONS, CrmTagBadge } from "./crm-tag-badge";
 
 export type CrmManagementTab =
   | "queue"
+  | "campaigns"
   | "reconcile"
   | "weights"
   | "settings"
@@ -169,6 +170,7 @@ export function resolveManagementVisibleTabs(
   }
   const list: Array<{ key: CrmManagementTab; label: string }> = [
     { key: "queue", label: "Kho chờ & Điều phối" },
+    { key: "campaigns", label: "Chiến dịch" },
     { key: "reconcile", label: "Đối soát Ghi công" },
     { key: "weights", label: "Trọng số chia Lead" },
     { key: "settings", label: "Tag màu & Chính sách" },
@@ -395,6 +397,7 @@ export function CrmManagementWorkspace({
   initialPolicyData,
   initialFullAccess,
   initialQueueItems,
+  initialCampaigns,
 }: {
   access: CrmPageAccessProp;
   initialTab: CrmManagementTab;
@@ -402,6 +405,7 @@ export function CrmManagementWorkspace({
   initialPolicyData?: (CrmPolicySettings & Partial<CrmPhase4PolicyFields>) | null;
   initialFullAccess?: CrmAccess | null;
   initialQueueItems?: CrmCareCycleItem[];
+  initialCampaigns?: CrmCampaignItem[];
 }) {
   const notify = useNotify();
   const router = useRouter();
@@ -429,6 +433,7 @@ export function CrmManagementWorkspace({
   const skipInitialWeightsFetchRef = useRef(initialWeightsData !== undefined);
   const skipInitialPolicyFetchRef = useRef(initialPolicyData !== undefined);
   const skipInitialQueueFetchRef = useRef(initialQueueItems !== undefined);
+  const skipInitialCampaignsFetchRef = useRef(initialCampaigns !== undefined);
 
   // Load 0-PII catalogs always; ONLY load /api/crm/access when access.canManageCrm is true.
   const refreshCatalogs = useCallback(async () => {
@@ -471,7 +476,7 @@ export function CrmManagementWorkspace({
   };
 
   // =========================================================================
-  // TAB 1: Kho chờ QUEUED & Điều phối + Quản lý Chiến dịch (Manager/Admin only)
+  // TAB 1: Kho chờ & Điều phối (Manager/Admin only)
   // =========================================================================
   const [queueMode, setQueueMode] = useState<Extract<CrmQueueState, "QUEUED" | "ASSIGNED">>(
     "QUEUED",
@@ -496,8 +501,15 @@ export function CrmManagementWorkspace({
   const [assignBusy, setAssignBusy] = useState(false);
 
   // Campaigns
-  const [campaigns, setCampaigns] = useState<CrmCampaignItem[]>([]);
+  const [campaigns, setCampaigns] = useState<CrmCampaignItem[]>(
+    initialCampaigns ?? [],
+  );
+  const [campaignsLoaded, setCampaignsLoaded] = useState(
+    initialCampaigns !== undefined,
+  );
   const [campaignsLoading, setCampaignsLoading] = useState(false);
+  const [campaignsError, setCampaignsError] = useState<string | null>(null);
+  const [campaignSearch, setCampaignSearch] = useState("");
   const [campaignDialogOpen, setCampaignDialogOpen] = useState(false);
   const [editingCampaign, setEditingCampaign] = useState<CrmCampaignItem | null>(null);
   const [campCode, setCampCode] = useState("");
@@ -548,14 +560,46 @@ export function CrmManagementWorkspace({
   const loadCampaigns = useCallback(async () => {
     if (isBodOnly) return;
     setCampaignsLoading(true);
+    setCampaignsError(null);
     const res = await crmApiFetch<{ items: CrmCampaignItem[] }>(
       "/api/crm/campaigns?include_inactive=true",
     );
     setCampaignsLoading(false);
-    if (res.ok) {
-      setCampaigns(res.data.items);
+    if (!res.ok) {
+      setCampaignsError(res.message);
+      return;
     }
+    setCampaigns(res.data.items);
+    setCampaignsLoaded(true);
   }, [isBodOnly]);
+
+  useEffect(() => {
+    if (isBodOnly || initialCampaigns !== undefined || initialTab === "campaigns") {
+      return;
+    }
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (!cancelled) void loadCampaigns();
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [initialCampaigns, initialTab, isBodOnly, loadCampaigns]);
+
+  useEffect(() => {
+    if (isBodOnly || activeTab !== "campaigns") return;
+    if (skipInitialCampaignsFetchRef.current) {
+      skipInitialCampaignsFetchRef.current = false;
+      return;
+    }
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (!cancelled) void loadCampaigns();
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeTab, isBodOnly, loadCampaigns]);
 
   useEffect(() => {
     if (isBodOnly || activeTab !== "queue") return;
@@ -567,7 +611,6 @@ export function CrmManagementWorkspace({
     queueMicrotask(() => {
       if (cancelled) return;
       void loadQueue(queueMode, queueAssigneeFilter, queueAppliedSearch, queuePage);
-      void loadCampaigns();
     });
     return () => {
       cancelled = true;
@@ -575,13 +618,28 @@ export function CrmManagementWorkspace({
   }, [
     activeTab,
     isBodOnly,
-    loadCampaigns,
     loadQueue,
     queueAppliedSearch,
     queueAssigneeFilter,
     queueMode,
     queuePage,
   ]);
+
+  const activeCampaignCount = campaignsLoaded
+    ? campaigns.filter((c) => c.active).length
+    : (catalogs?.active_campaigns?.length ?? 0);
+
+  const filteredCampaigns = useMemo(() => {
+    const q = campaignSearch.trim().toLocaleLowerCase("vi");
+    if (!q) return campaigns;
+    return campaigns.filter(
+      (camp) =>
+        camp.code.toLocaleLowerCase("vi").includes(q) ||
+        camp.name.toLocaleLowerCase("vi").includes(q) ||
+        (camp.target_project_name ?? "").toLocaleLowerCase("vi").includes(q) ||
+        (camp.target_industrial_park_name ?? "").toLocaleLowerCase("vi").includes(q),
+    );
+  }, [campaignSearch, campaigns]);
 
   const allQueueSelected =
     queueItems.length > 0 &&
@@ -652,7 +710,7 @@ export function CrmManagementWorkspace({
     }
     if (res.data.affected_count > 0) {
       notify.success({
-        title: `Đã thu hồi ${res.data.affected_count} đầu việc quá hạn về Kho chờ QUEUED`,
+        title: `Đã thu hồi ${res.data.affected_count} đầu việc quá hạn về Kho chờ`,
       });
       await loadQueue(queueMode, queueAssigneeFilter, queueAppliedSearch, queuePage);
     } else {
@@ -701,7 +759,7 @@ export function CrmManagementWorkspace({
         description:
           skippedCount > 0
             ? `${skippedCount} Lead bỏ qua do nhân sự đã đủ hạn mức, tắt nhận tự động hoặc là người vừa trả Lead.`
-            : "Kho chờ QUEUED hiện không có Lead phù hợp để chia tự động.",
+            : "Kho chờ hiện không có Lead phù hợp để chia tự động.",
       });
     }
   };
@@ -903,7 +961,7 @@ export function CrmManagementWorkspace({
   };
 
   // =========================================================================
-  // TAB 2: Đối soát Ghi công MKT–QLDA Tầng 3 (Manager/Admin only)
+  // TAB 2: Đối soát Ghi công MKT–QLDA (Manager/Admin only)
   // =========================================================================
   const [reconcileStatus, setReconcileStatus] =
     useState<CrmReconcileStatus>("PENDING_RECONCILE");
@@ -998,8 +1056,8 @@ export function CrmManagementWorkspace({
     notify.success({
       title:
         resolveDialog.decision === "APPROVE"
-          ? "Đã duyệt ghi công Tầng 3"
-          : "Đã từ chối ghi công Tầng 3",
+          ? "Đã duyệt ghi công"
+          : "Đã từ chối ghi công",
     });
     setResolveDialog(null);
     setResolveReason("");
@@ -1502,7 +1560,7 @@ export function CrmManagementWorkspace({
         description={
           isBodOnly
             ? "Theo dõi phễu chuyển đổi 0-PII và điều chỉnh trọng số chia Lead theo nhân sự nội bộ (không hiển thị PII ứng viên)."
-            : "Điều phối Kho chờ QUEUED, đối soát ghi công Tầng 3 với QLDA, trọng số chia Lead, Tag màu, chính sách động và báo cáo hiệu suất."
+            : "Điều phối Kho chờ, quản lý Chiến dịch, đối soát ghi công với QLDA, trọng số chia Lead, Tag màu, chính sách động và báo cáo hiệu suất."
         }
       />
 
@@ -1523,6 +1581,11 @@ export function CrmManagementWorkspace({
                   onClick={() => handleSelectTab(tab.key)}
                 >
                   <span>{tab.label}</span>
+                  {tab.key === "campaigns" && activeCampaignCount > 0 ? (
+                    <span className={styles.tabCountPill}>
+                      {activeCampaignCount}
+                    </span>
+                  ) : null}
                   {tab.key === "reconcile" &&
                   reconcilePagination.total_count > 0 &&
                   reconcileStatus === "PENDING_RECONCILE" ? (
@@ -1549,7 +1612,7 @@ export function CrmManagementWorkspace({
                     {queuePagination.total_count}
                   </strong>{" "}
                   Lead ở trạng thái{" "}
-                  <strong>{queueMode === "QUEUED" ? "Kho chờ QUEUED" : "Đang phụ trách (ASSIGNED)"}</strong>
+                  <strong>{queueMode === "QUEUED" ? "Kho chờ" : "Đang phụ trách"}</strong>
                 </span>
               }
               actions={
@@ -1573,7 +1636,7 @@ export function CrmManagementWorkspace({
                     onClick={() => void handleReclaimExpired()}
                   >
                     <RotateCcw className="h-4 w-4" aria-hidden="true" />
-                    Thu hồi đầu việc bỏ trễ quá hạn (RECLAIM_EXPIRED)
+                    Thu hồi đầu việc quá hạn
                   </Button>
                   <Button
                     variant="outline"
@@ -1621,7 +1684,7 @@ export function CrmManagementWorkspace({
                           : "text-muted hover:text-foreground"
                       }`}
                     >
-                      Kho chờ QUEUED
+                      Kho chờ
                     </button>
                     <button
                       type="button"
@@ -1697,7 +1760,7 @@ export function CrmManagementWorkspace({
               <EmptyState
                 title={
                   queueMode === "QUEUED"
-                    ? "Kho chờ QUEUED hiện đang trống"
+                    ? "Kho chờ hiện đang trống"
                     : "Không có Lead đang phụ trách khớp bộ lọc"
                 }
               />
@@ -1764,7 +1827,7 @@ export function CrmManagementWorkspace({
                                 </span>
                                 {item.reapplied_after_dnc ? (
                                   <StatusBadge tone="warning" dot>
-                                    Ứng tuyển lại sau DNC
+                                    Khách chủ động ứng tuyển lại
                                   </StatusBadge>
                                 ) : null}
                                 {item.has_new_inbound_touch ? (
@@ -1878,14 +1941,88 @@ export function CrmManagementWorkspace({
                   onClick={() => void handleAssignOrReassign()}
                 >
                   {queueMode === "QUEUED"
-                    ? "Giao việc (ASSIGN)"
-                    : "Chuyển người phụ trách (REASSIGN)"}
+                    ? "Giao việc"
+                    : "Chuyển người phụ trách"}
                 </Button>
               </div>
             </section>
+          </div>
+        ) : null}
 
-            {/* Compact Campaign Manager */}
-            <Card>
+        {/* ================================================================= */}
+        {/* TAB 1.5: CHIẾN DỊCH TUYỂN DỤNG & TÁI CHĂM SÓC                     */}
+        {/* ================================================================= */}
+        {!isBodOnly && activeTab === "campaigns" ? (
+          <div
+            role="tabpanel"
+            data-testid="crm-campaigns-panel"
+            className={styles.workspace}
+          >
+            <FilterToolbar
+              summary={
+                <span>
+                  Đang hiển thị{" "}
+                  <strong className={styles.tabNums}>
+                    {filteredCampaigns.length}
+                  </strong>
+                  {filteredCampaigns.length !== campaigns.length ? (
+                    <>
+                      {" "}
+                      /{" "}
+                      <strong className={styles.tabNums}>
+                        {campaigns.length}
+                      </strong>
+                    </>
+                  ) : null}{" "}
+                  chiến dịch ({activeCampaignCount} đang hoạt động)
+                </span>
+              }
+              actions={
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="md"
+                  disabled={campaignsLoading}
+                  onClick={() => void loadCampaigns()}
+                >
+                  <RefreshCw
+                    className={
+                      campaignsLoading ? "h-4 w-4 animate-spin" : "h-4 w-4"
+                    }
+                    aria-hidden="true"
+                  />
+                  Làm mới
+                </Button>
+              }
+            >
+              <div className="flex flex-wrap items-end gap-3">
+                <div className={styles.fieldGroup}>
+                  <label htmlFor="campaigns-search" className={styles.fieldLabel}>
+                    Tìm kiếm chiến dịch
+                  </label>
+                  <div className="relative">
+                    <Search
+                      className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted"
+                      aria-hidden="true"
+                    />
+                    <input
+                      id="campaigns-search"
+                      data-testid="crm-campaigns-search"
+                      type="text"
+                      className={`${styles.inputControl} ${styles.inputControlWithIcon}`}
+                      placeholder="Tìm nhanh mã hoặc tên chiến dịch..."
+                      value={campaignSearch}
+                      onChange={(e) => setCampaignSearch(e.target.value)}
+                    />
+                  </div>
+                </div>
+              </div>
+            </FilterToolbar>
+
+            {campaignsError ? <ErrorState detail={campaignsError} /> : null}
+
+            {!campaignsError ? (
+              <Card>
               <CardHeader
                 title="Quản lý Chiến dịch tuyển dụng & Tái chăm sóc"
                 description="Tạo mới, chỉnh sửa hoặc tạm dừng chiến dịch để gắn nguồn khi nhập Lead hoặc lọc NLĐ nghỉ."
@@ -1904,6 +2041,8 @@ export function CrmManagementWorkspace({
                 <div className="h-20 animate-pulse rounded-xl bg-surface-muted" />
               ) : campaigns.length === 0 ? (
                 <EmptyState title="Chưa có chiến dịch CRM nào" />
+              ) : filteredCampaigns.length === 0 ? (
+                <EmptyState title="Không tìm thấy chiến dịch phù hợp" />
               ) : (
                 <DataTableContainer>
                   <table className={DATA_TABLE_CLASS}>
@@ -1919,7 +2058,7 @@ export function CrmManagementWorkspace({
                       </tr>
                     </thead>
                     <tbody>
-                      {campaigns.map((camp) => (
+                      {filteredCampaigns.map((camp) => (
                         <tr key={camp.campaign_id} className={DATA_TABLE_ROW_CLASS}>
                           <td data-card-header="true" className={DATA_TABLE_TD_CLASS}>
                             <div className="flex flex-col">
@@ -1970,12 +2109,13 @@ export function CrmManagementWorkspace({
                   </table>
                 </DataTableContainer>
               )}
-            </Card>
+              </Card>
+            ) : null}
           </div>
         ) : null}
 
         {/* ================================================================= */}
-        {/* TAB 2: ĐỐI SOÁT GHI CÔNG MKT–QLDA TẦNG 3                          */}
+        {/* TAB 2: ĐỐI SOÁT GHI CÔNG MKT–QLDA                                 */}
         {/* ================================================================= */}
         {!isBodOnly && activeTab === "reconcile" ? (
           <div role="tabpanel" className={styles.workspace}>
@@ -2032,7 +2172,7 @@ export function CrmManagementWorkspace({
             {!reconcileError && reconcileItems.length === 0 && !reconcileLoading ? (
               <EmptyState
                 title="Không có hồ sơ cần đối soát"
-                description="Các trường hợp trùng tên/đầu mối chờ duyệt Tầng 3 giữa MKT và QLDA sẽ hiển thị tại đây."
+                description="Các trường hợp trùng tên/đầu mối chờ duyệt giữa MKT và QLDA sẽ hiển thị tại đây."
               />
             ) : (
               <div className={styles.reconcileList}>
@@ -2061,7 +2201,7 @@ export function CrmManagementWorkspace({
                               }}
                             >
                               <XCircle className="h-3.5 w-3.5" aria-hidden="true" />
-                              Từ chối (REJECT)
+                              Từ chối
                             </Button>
                             <Button
                               variant="primary"
@@ -2072,7 +2212,7 @@ export function CrmManagementWorkspace({
                               }}
                             >
                               <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
-                              Duyệt ghi công (APPROVE)
+                              Duyệt ghi công
                             </Button>
                           </div>
                         ) : null}
@@ -2742,7 +2882,7 @@ export function CrmManagementWorkspace({
                     </div>
                     <div className={styles.fieldGroup}>
                       <label htmlFor="pol-handoff" className={styles.fieldLabel}>
-                        Cửa sổ khớp SĐT Tầng 2 (ngày, 1..60)
+                        Thời hạn khớp SĐT phiếu hẹn ra cổng (ngày, 1..60)
                       </label>
                       <input
                         id="pol-handoff"
@@ -2888,7 +3028,7 @@ export function CrmManagementWorkspace({
                         }))
                       }
                     />
-                    Cho phép nhân sự MKT tự nhận việc từ Kho chờ QUEUED
+                    Cho phép nhân sự MKT tự nhận việc từ Kho chờ
                   </label>
 
                   {/* Priority Assignment & Weighted Auto-Dispatch Policy */}
@@ -3337,7 +3477,7 @@ export function CrmManagementWorkspace({
                     </span>
                   </div>
                   <div className={styles.kpiCard}>
-                    <span className={styles.kpiLabel}>Kho chờ QUEUED</span>
+                    <span className={styles.kpiLabel}>Kho chờ</span>
                     <span className={styles.kpiValue}>
                       {analyticsData.funnel.queued_count}
                     </span>
@@ -3852,8 +3992,8 @@ export function CrmManagementWorkspace({
         }}
         title={
           resolveDialog?.decision === "APPROVE"
-            ? "Duyệt ghi công Tầng 3 (APPROVE)"
-            : "Từ chối ghi công Tầng 3 (REJECT)"
+            ? "Duyệt ghi công"
+            : "Từ chối ghi công"
         }
         description={
           resolveDialog
@@ -3873,7 +4013,7 @@ export function CrmManagementWorkspace({
             <StatusBanner tone="warning">
               <span className="inline-flex items-center gap-1.5">
                 <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" />
-                Ghi công Tầng 3 sẽ bị đánh dấu Từ chối và không tính convert cho ca này.
+                Yêu cầu đối soát ghi công này sẽ bị đánh dấu Từ chối và không tính convert cho ca này.
               </span>
             </StatusBanner>
           )}

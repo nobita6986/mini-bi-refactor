@@ -16,6 +16,7 @@ export const metadata = {
 
 const ALLOWED_MANAGEMENT_TABS = new Set<CrmManagementTab>([
   "queue",
+  "campaigns",
   "reconcile",
   "weights",
   "settings",

@@ -530,7 +530,7 @@ export function CrmReleaseToQueueControl({
       title:
         dispatched > 0
           ? "Đã trả hồ sơ và tự động chia cho nhân sự khác theo trọng số"
-          : "Đã trả hồ sơ về Kho chung (QUEUED)",
+          : "Đã trả hồ sơ về Kho chung",
       description:
         dispatched > 0
           ? undefined
@@ -1530,7 +1530,7 @@ export function CrmInboxWorkspace({
     notify.success({
       title:
         apptKind === "JOINING"
-          ? "Đã tạo Phiếu hẹn ra cổng (Tầng 2)"
+          ? "Đã tạo phiếu hẹn ra cổng"
           : "Đã tạo lịch hẹn chăm sóc",
     });
     setApptNote("");
@@ -1575,7 +1575,7 @@ export function CrmInboxWorkspace({
     setSavingTier1(false);
     if (!res.ok) {
       notify.error({
-        title: "Convert Tầng 1 chưa thành công",
+        title: "Chốt nhận việc chưa thành công",
         description: crmInboxErrorMessage(res.code, res.message),
       });
       return;
@@ -1583,7 +1583,7 @@ export function CrmInboxWorkspace({
     notify.success({
       title: res.data.worker_code
         ? `Đã gắn hồ sơ NLĐ ${res.data.worker_code}`
-        : "Đã Convert Tầng 1 theo CCCD",
+        : "Đã chốt nhận việc theo CCCD",
     });
     setCccdInput("");
     setTier1Note("");
@@ -2463,7 +2463,7 @@ export function CrmInboxWorkspace({
                 {thread.contact.do_not_contact ? (
                   <div className="flex items-center gap-2 rounded-xl border border-rose-500/35 bg-rose-500/10 px-3 py-2 text-xs text-rose-800 dark:text-rose-200">
                     <ShieldAlert className="h-4 w-4 shrink-0" aria-hidden="true" />
-                    <span>Ứng viên đang bật Ngừng liên hệ (DNC)</span>
+                    <span>Ứng viên đang bật Ngừng liên hệ</span>
                   </div>
                 ) : null}
 
@@ -2582,7 +2582,7 @@ export function CrmInboxWorkspace({
                   data-testid="inbox-profile-tags"
                 >
                   <span className={styles.profileSectionTitle}>
-                    Tag chăm sóc (10 màu)
+                    Tag chăm sóc
                   </span>
                   <div className="flex flex-wrap items-center gap-1.5">
                     {(thread.cycle?.tags ?? []).map((tag) => (
@@ -2621,11 +2621,11 @@ export function CrmInboxWorkspace({
                 {/* Quick Appointment / Tier 2 Joining Handoff */}
                 <section className={styles.profileSection}>
                   <span className={styles.profileSectionTitle}>
-                    Đặt lịch hẹn / Hẹn ra cổng (Tầng 2)
+                    Đặt lịch hẹn / Hẹn ra cổng
                   </span>
                   {!canConvertOrAppoint ? (
                     <p className="text-[11px] text-muted">
-                      Cần phân công / nhận tư vấn chu kỳ chăm sóc (ASSIGNED) trước khi đặt lịch hẹn.
+                      Cần nhận tư vấn hoặc được phân công hồ sơ trước khi đặt lịch hẹn.
                     </p>
                   ) : (
                     <form
@@ -2641,7 +2641,7 @@ export function CrmInboxWorkspace({
                           setApptKind(e.target.value as CrmAppointmentKind)
                         }
                       >
-                        <option value="JOINING">Hẹn ra cổng nhận việc (Tầng 2)</option>
+                        <option value="JOINING">Hẹn ra cổng nhận việc</option>
                         <option value="INTERVIEW">Hẹn phỏng vấn</option>
                         <option value="CALLBACK">Hẹn gọi lại</option>
                       </select>
@@ -2693,7 +2693,7 @@ export function CrmInboxWorkspace({
                         <Calendar className="h-3.5 w-3.5" aria-hidden="true" />
                         <span>
                           {apptKind === "JOINING"
-                            ? "Tạo phiếu hẹn ra cổng (Tầng 2)"
+                            ? "Tạo phiếu hẹn ra cổng"
                             : "Lưu lịch hẹn"}
                         </span>
                       </Button>
@@ -2704,11 +2704,11 @@ export function CrmInboxWorkspace({
                 {/* Quick Tier 1 CCCD 12-Digit Convert */}
                 <section className={styles.profileSection}>
                   <span className={styles.profileSectionTitle}>
-                    Convert nhanh Tầng 1 · CCCD 12 số
+                    Chốt nhận việc · CCCD 12 số
                   </span>
                   {!canConvertOrAppoint ? (
                     <p className="text-[11px] text-muted">
-                      Cần phân công / nhận tư vấn chu kỳ chăm sóc (ASSIGNED) trước khi chốt Convert.
+                      Cần nhận tư vấn hoặc được phân công hồ sơ trước khi đặt lịch / chốt nhận việc.
                     </p>
                   ) : (
                     <form
@@ -2763,7 +2763,7 @@ export function CrmInboxWorkspace({
                         className={cn("w-full", styles.touchBtn)}
                       >
                         <UserCheck className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>Chốt Convert Tầng 1 theo CCCD</span>
+                        <span>Chốt nhận việc theo CCCD</span>
                       </Button>
                     </form>
                   )}

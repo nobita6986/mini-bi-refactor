@@ -188,6 +188,11 @@ const CASTS = {
   ],
   getThread: ["uuid", "uuid", "uuid", "uuid", "uuid", "integer"],
   publicApply: ["text", "text", "text", "text"],
+  upsertCampaign: [
+    "uuid", "uuid", "uuid", "integer", "text", "text",
+    "text", "text", "uuid", "uuid", "boolean", "text",
+  ],
+  enqueueOffboarding: ["uuid", "uuid", "uuid[]", "boolean", "text", "uuid", "uuid", "text"],
   createPost: ["uuid", "uuid", "jsonb", "text"],
   createGroup: [
     "uuid", "uuid", "text", "text", "text", "uuid", "uuid",
@@ -457,6 +462,7 @@ describe("CRM V1 Phase 4 — Real PG18 Priority Auto-Assign, Reclaim, Weighted D
     vendorId = null,
     entryTeamId = teamId,
     statusEvents = [],
+    disableOffboardingAutoTrigger = false,
   }) {
     const candId = nextUuid();
     const subId = nextUuid();
@@ -499,29 +505,44 @@ describe("CRM V1 Phase 4 — Real PG18 Priority Auto-Assign, Reclaim, Weighted D
         "update public.direct_entry_submissions set state = 'SUBMITTED', version = version + 1 where submission_id = $1::uuid",
         [subId],
       );
-      let evVer = 1;
-      for (const ev of statusEvents) {
-        const reasonId = nextUuid();
+      const suppressOffTrg =
+        disableOffboardingAutoTrigger && statusEvents.some((ev) => ev.status === "OFF");
+      if (suppressOffTrg) {
         await db.query(
-          "insert into public.direct_entry_restricted_reasons (reason_id, actor_user_id, reason_text) values ($1::uuid, $2::uuid, $3)",
-          [reasonId, OWNER.app, ev.reason ?? "CRM P4 status event"],
+          "alter table public.direct_entry_employment_status_events disable trigger crm_direct_entry_employment_status_offboarding_trg",
         );
-        await db.query(
-          `insert into public.direct_entry_employment_status_events (
-             entry_id, status, effective_date, leave_date, leave_reason_text,
-             version, actor_user_id, reason_id
-           ) values ($1::uuid, $2, $3::date, $4::date, $5, $6, $7::uuid, $8::uuid)`,
-          [
-            entryId,
-            ev.status,
-            ev.effectiveDate,
-            ev.status === "OFF" ? (ev.leaveDate ?? ev.effectiveDate) : null,
-            ev.status === "OFF" ? (ev.leaveReason ?? "Nghỉ việc cá nhân") : null,
-            evVer++,
-            OWNER.app,
-            reasonId,
-          ],
-        );
+      }
+      try {
+        let evVer = 1;
+        for (const ev of statusEvents) {
+          const reasonId = nextUuid();
+          await db.query(
+            "insert into public.direct_entry_restricted_reasons (reason_id, actor_user_id, reason_text) values ($1::uuid, $2::uuid, $3)",
+            [reasonId, OWNER.app, ev.reason ?? "CRM P4 status event"],
+          );
+          await db.query(
+            `insert into public.direct_entry_employment_status_events (
+               entry_id, status, effective_date, leave_date, leave_reason_text,
+               version, actor_user_id, reason_id
+             ) values ($1::uuid, $2, $3::date, $4::date, $5, $6, $7::uuid, $8::uuid)`,
+            [
+              entryId,
+              ev.status,
+              ev.effectiveDate,
+              ev.status === "OFF" ? (ev.leaveDate ?? ev.effectiveDate) : null,
+              ev.status === "OFF" ? (ev.leaveReason ?? "Nghỉ việc cá nhân") : null,
+              evVer++,
+              OWNER.app,
+              reasonId,
+            ],
+          );
+        }
+      } finally {
+        if (suppressOffTrg) {
+          await db.query(
+            "alter table public.direct_entry_employment_status_events enable trigger crm_direct_entry_employment_status_offboarding_trg",
+          );
+        }
       }
       await db.query("commit");
     } catch (err) {
@@ -2037,5 +2058,201 @@ describe("CRM V1 Phase 4 — Real PG18 Priority Auto-Assign, Reclaim, Weighted D
       CASTS.peekIdempotency,
     );
     assert.deepEqual(otherActor, { found: false });
+  });
+
+  it("9. (i) Offboarding target_project_id isolation (no old contact/entry project leak) & campaign fallback", async () => {
+    const work40Ago = await addDaysVn(todayVn, -40);
+    const off5Ago = await addDaysVn(todayVn, -5);
+
+    // 9.1 Returning former contact with old crm_contacts.desired_project_id='PROJ_P4_B' and desired_industrial_park_id=parkId:
+    // Manual enqueue with p_target_project_id=null and no campaign -> target_project_id IS NULL & target_industrial_park_id IS NULL,
+    // while raw_context preserves previous_project_id & old_project_id = 'PROJ_P4_A'.
+    const phoneEnqNull = "0979000101";
+    const priorManual = await rpcOn(
+      db,
+      "crm_create_manual_lead_v1",
+      [
+        actors.agent1.auth, actors.agent1.app, "Nguyễn Tái Tuyển Null", phoneEnqNull,
+        "MANUAL", null, "PROJ_P4_B", parkId, provinceId, null, null, null, null,
+        true, false, nextIdem("off_fix_prior_manual"),
+      ],
+      CASTS.createManual,
+    );
+    knownApplicantPii.add("Nguyễn Tái Tuyển Null");
+    knownApplicantPii.add(phoneEnqNull);
+    await rpcOn(
+      db,
+      "crm_record_contact_attempt_v1",
+      [
+        actors.agent1.auth, actors.agent1.app, priorManual.care_cycle_id, 1,
+        "CALL", "OUTBOUND", "CONNECTED_NOT_INTERESTED", true, "Đóng cycle cũ",
+        null, "CLOSED_NO_CONVERT", "NOT_INTERESTED", null, false, null, nextIdem("off_fix_close_prior"),
+      ],
+      CASTS.recordAttempt,
+    );
+
+    const wEnqNull = await createWorkerProfile({
+      displayName: "Nguyễn Tái Tuyển Null",
+      phone: phoneEnqNull,
+      cccd: "079200090101",
+    });
+    const eEnqNull = await createSubmittedEntry({
+      projectId: "PROJ_P4_A",
+      displayName: "Nguyễn Tái Tuyển Null",
+      phone: phoneEnqNull,
+      cccd: wEnqNull.cccd,
+      workerId: wEnqNull.workerId,
+      firstWorkDate: work40Ago,
+      recruiterId: recHrpId,
+      statusEvents: [
+        { status: "ON", effectiveDate: work40Ago },
+        { status: "OFF", effectiveDate: off5Ago, leaveReason: "Xin nghỉ cá nhân" },
+      ],
+      disableOffboardingAutoTrigger: true,
+    });
+
+    const enqNullRes = await rpcOn(
+      db,
+      "crm_enqueue_offboarding_candidates_v1",
+      [
+        actors.manager.auth, actors.manager.app,
+        [eEnqNull.entryId], false, null, null, null, nextIdem("enq_off_null"),
+      ],
+      CASTS.enqueueOffboarding,
+    );
+    assert.equal(enqNullRes.enqueued_count, 1);
+    const cycleEnqNullId = enqNullRes.enqueued[0].care_cycle_id;
+    const { rows: [cycleEnqNull] } = await db.query(
+      `select c.target_project_id, c.target_industrial_park_id, ls.raw_context
+         from public.crm_care_cycles c
+         join public.crm_lead_sources ls on ls.care_cycle_id = c.care_cycle_id
+        where c.care_cycle_id = $1::uuid`,
+      [cycleEnqNullId],
+    );
+    assert.equal(cycleEnqNull.target_project_id, null, "enqueue without project/campaign must open cycle with target_project_id = NULL even when contact had old desired_project_id");
+    assert.equal(cycleEnqNull.target_industrial_park_id, null, "enqueue without park/campaign must open cycle with target_industrial_park_id = NULL");
+    assert.equal(cycleEnqNull.raw_context.previous_project_id, "PROJ_P4_A");
+    assert.equal(cycleEnqNull.raw_context.old_project_id, "PROJ_P4_A");
+
+    // 9.2 Enqueue with a campaign specifying target_project_id='PROJ_P4_B' and target_industrial_park_id=parkId:
+    // Sets target_project_id = campaign.target_project_id ('PROJ_P4_B'), NOT entry's old project ('PROJ_P4_A').
+    const campRes = await rpcOn(
+      db,
+      "crm_upsert_campaign_v1",
+      [
+        actors.manager.auth, actors.manager.app, null, null,
+        "CAMP_OFF_FALLBACK_P4", "Chiến dịch Tái tuyển Dự án B", "OFFBOARDING",
+        "PROJ_P4_B", parkId, actors.manager.app, true, nextIdem("camp_off_fallback"),
+      ],
+      CASTS.upsertCampaign,
+    );
+    const campaignId = campRes.campaign_id;
+
+    const wEnqCamp = await createWorkerProfile({
+      displayName: "Trần Tái Tuyển Campaign",
+      phone: "0979000102",
+      cccd: "079200090102",
+    });
+    const eEnqCamp = await createSubmittedEntry({
+      projectId: "PROJ_P4_A",
+      displayName: "Trần Tái Tuyển Campaign",
+      phone: "0979000102",
+      cccd: wEnqCamp.cccd,
+      workerId: wEnqCamp.workerId,
+      firstWorkDate: work40Ago,
+      recruiterId: recHrpId,
+      statusEvents: [
+        { status: "ON", effectiveDate: work40Ago },
+        { status: "OFF", effectiveDate: off5Ago, leaveReason: "Hết hợp đồng" },
+      ],
+      disableOffboardingAutoTrigger: true,
+    });
+
+    const enqCampRes = await rpcOn(
+      db,
+      "crm_enqueue_offboarding_candidates_v1",
+      [
+        actors.manager.auth, actors.manager.app,
+        [eEnqCamp.entryId], false, null, null, campaignId, nextIdem("enq_off_camp"),
+      ],
+      CASTS.enqueueOffboarding,
+    );
+    assert.equal(enqCampRes.enqueued_count, 1);
+    const cycleEnqCampId = enqCampRes.enqueued[0].care_cycle_id;
+    const { rows: [cycleEnqCamp] } = await db.query(
+      `select c.target_project_id, c.target_industrial_park_id::text, ls.raw_context
+         from public.crm_care_cycles c
+         join public.crm_lead_sources ls on ls.care_cycle_id = c.care_cycle_id
+        where c.care_cycle_id = $1::uuid`,
+      [cycleEnqCampId],
+    );
+    assert.equal(cycleEnqCamp.target_project_id, "PROJ_P4_B", "campaign target_project_id must apply instead of old entry project_id");
+    assert.equal(cycleEnqCamp.target_industrial_park_id, parkId, "campaign target_industrial_park_id must apply");
+    assert.equal(cycleEnqCamp.raw_context.previous_project_id, "PROJ_P4_A");
+    assert.equal(cycleEnqCamp.raw_context.old_project_id, "PROJ_P4_A");
+
+    // 9.3 Automatic OFF trigger crm__internal_trg_employment_status_offboarding on returning contact with old desired_project_id:
+    // Opens cycle with target_project_id IS NULL while preserving previous_project_id / old_project_id in raw_context.
+    const phoneTrg = "0979000103";
+    const priorTrgManual = await rpcOn(
+      db,
+      "crm_create_manual_lead_v1",
+      [
+        actors.agent1.auth, actors.agent1.app, "Phạm Trigger Offboarding", phoneTrg,
+        "MANUAL", null, "PROJ_P4_B", parkId, provinceId, null, null, null, null,
+        true, false, nextIdem("off_trg_prior_manual"),
+      ],
+      CASTS.createManual,
+    );
+    knownApplicantPii.add("Phạm Trigger Offboarding");
+    knownApplicantPii.add(phoneTrg);
+    await rpcOn(
+      db,
+      "crm_record_contact_attempt_v1",
+      [
+        actors.agent1.auth, actors.agent1.app, priorTrgManual.care_cycle_id, 1,
+        "CALL", "OUTBOUND", "CONNECTED_NOT_INTERESTED", true, "Đóng cycle cũ trigger",
+        null, "CLOSED_NO_CONVERT", "NOT_INTERESTED", null, false, null, nextIdem("off_trg_close_prior"),
+      ],
+      CASTS.recordAttempt,
+    );
+    await db.query(
+      "update public.crm_care_cycles set closed_at = now() - interval '30 days' where care_cycle_id = $1::uuid",
+      [priorTrgManual.care_cycle_id],
+    );
+
+    const wTrgNull = await createWorkerProfile({
+      displayName: "Phạm Trigger Offboarding",
+      phone: phoneTrg,
+      cccd: "079200090103",
+    });
+    const eTrgNull = await createSubmittedEntry({
+      projectId: "PROJ_P4_A",
+      displayName: "Phạm Trigger Offboarding",
+      phone: phoneTrg,
+      cccd: wTrgNull.cccd,
+      workerId: wTrgNull.workerId,
+      firstWorkDate: work40Ago,
+      recruiterId: recHrpId,
+      statusEvents: [
+        { status: "ON", effectiveDate: work40Ago },
+        { status: "OFF", effectiveDate: off5Ago, leaveReason: "Nghỉ việc tự nguyện" },
+      ],
+    });
+
+    const { rows: [trgCycle] } = await db.query(
+      `select c.care_cycle_id::text, c.target_project_id, c.target_industrial_park_id,
+              c.assignment_origin, ls.raw_context
+         from public.crm_lead_sources ls
+         join public.crm_care_cycles c on c.care_cycle_id = ls.care_cycle_id
+        where ls.offboarding_entry_id = $1::uuid`,
+      [eTrgNull.entryId],
+    );
+    assert.ok(trgCycle, "automatic OFF trigger must open an offboarding care cycle");
+    assert.equal(trgCycle.assignment_origin, "PRIORITY_OFFBOARDING_RECRUITER");
+    assert.equal(trgCycle.target_project_id, null, "automatic OFF trigger must open cycle with target_project_id = NULL");
+    assert.equal(trgCycle.target_industrial_park_id, null, "automatic OFF trigger must open cycle with target_industrial_park_id = NULL");
+    assert.equal(trgCycle.raw_context.previous_project_id, "PROJ_P4_A");
+    assert.equal(trgCycle.raw_context.old_project_id, "PROJ_P4_A");
   });
 });

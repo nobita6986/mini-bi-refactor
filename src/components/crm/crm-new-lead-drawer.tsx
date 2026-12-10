@@ -260,7 +260,7 @@ export function CrmNewLeadDrawer({
                 </p>
                 {phoneCheck.existing_crm.do_not_contact ? (
                   <p className="font-semibold text-rose-700 dark:text-rose-300">
-                    Lưu ý: Hồ sơ này đang bật cờ Ngừng liên hệ (DNC).
+                    Lưu ý: Hồ sơ này đang bật Ngừng liên hệ.
                   </p>
                 ) : null}
               </div>

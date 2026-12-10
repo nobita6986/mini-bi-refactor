@@ -296,7 +296,7 @@ export function CrmTodayWorkspace({ access }: { access: CrmServerAccess }) {
                   className="flex flex-col gap-2 text-left"
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <span className={styles.kpiLabel}>Kho chờ QUEUED khả dụng</span>
+                    <span className={styles.kpiLabel}>Kho chờ khả dụng</span>
                     <Inbox className="h-4 w-4 text-muted shrink-0" />
                   </div>
                   <span className={styles.kpiValue}>{today.counts.queued_available}</span>
@@ -348,7 +348,7 @@ export function CrmTodayWorkspace({ access }: { access: CrmServerAccess }) {
                   <div className="p-4">
                     <EmptyState
                       title="Không có hồ sơ tồn đọng cần gọi ngay"
-                      description="Bạn có thể nhận thêm hồ sơ mới từ Kho chờ QUEUED hoặc mở danh sách toàn bộ leads."
+                      description="Bạn có thể nhận thêm hồ sơ mới từ Kho chờ hoặc mở danh sách toàn bộ leads."
                     />
                   </div>
                 ) : (
@@ -375,7 +375,7 @@ export function CrmTodayWorkspace({ access }: { access: CrmServerAccess }) {
                                 <StatusBadge tone="primary">Mới tương tác</StatusBadge>
                               ) : null}
                               {item.reapplied_after_dnc ? (
-                                <StatusBadge tone="danger">Ứng tuyển lại sau DNC</StatusBadge>
+                                <StatusBadge tone="danger">Khách chủ động ứng tuyển lại</StatusBadge>
                               ) : null}
                             </div>
 

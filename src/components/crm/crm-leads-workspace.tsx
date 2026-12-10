@@ -384,7 +384,7 @@ export function CrmLeadsWorkspace({ access }: { access: CrmServerAccess }) {
       setDrawerCycleId(item.care_cycle_id);
       notify.info({
         title: "Chốt chuyển đổi để đưa vào Đã chuyển đổi",
-        description: "Nhập CCCD 12 số (Tầng 1) hoặc tạo Phiếu hẹn ra cổng (Tầng 2).",
+        description: "Nhập CCCD 12 số hoặc tạo phiếu hẹn ra cổng.",
       });
       return;
     }
@@ -612,7 +612,7 @@ export function CrmLeadsWorkspace({ access }: { access: CrmServerAccess }) {
               {pagination.total_count} hồ sơ
             </StatusBadge>
           }
-          description="Lọc nhanh, ghi cuộc gọi / Zalo tại chỗ, gắn tag màu và chuyển đổi NLĐ theo quy trình 3 tầng."
+          description="Lọc nhanh, ghi cuộc gọi / Zalo tại chỗ, gắn tag màu và chốt nhận việc hoặc hẹn ra cổng cho NLĐ."
           actions={
             <>
               <div
@@ -751,7 +751,7 @@ export function CrmLeadsWorkspace({ access }: { access: CrmServerAccess }) {
               }
               className={styles.filterChip}
             >
-              <span>Kho chờ QUEUED</span>
+              <span>Kho chờ</span>
               {queuedCount !== null ? (
                 <span className={cn("opacity-85 font-semibold", styles.tabular)}>
                   ({queuedCount})
@@ -1095,7 +1095,7 @@ export function CrmLeadsWorkspace({ access }: { access: CrmServerAccess }) {
           <div className={cn(styles.crmPanel, "p-4")}>
             <EmptyState
               title="Chưa có hồ sơ nào khớp bộ lọc"
-              description="Thử xóa bớt bộ lọc, kiểm tra Kho chờ QUEUED hoặc thêm lead mới."
+              description="Thử xóa bớt bộ lọc, kiểm tra Kho chờ hoặc thêm lead mới."
             />
           </div>
         ) : viewMode === "kanban" ? (
@@ -1274,7 +1274,7 @@ export function CrmLeadsWorkspace({ access }: { access: CrmServerAccess }) {
 
                             <div className="flex items-center justify-between gap-2 border-t border-border pt-2 text-[11px] text-muted">
                               <span className="truncate">
-                                {item.assigned_display_name ?? "Kho chờ QUEUED"}
+                                {item.assigned_display_name ?? "Kho chờ"}
                               </span>
                               <select
                                 aria-label={`Đổi giai đoạn cho ${item.full_name}`}
@@ -1422,7 +1422,7 @@ export function CrmLeadsWorkspace({ access }: { access: CrmServerAccess }) {
                                 </StatusBadge>
                               ) : null}
                               {item.reapplied_after_dnc ? (
-                                <StatusBadge tone="danger">Ứng tuyển lại sau DNC</StatusBadge>
+                                <StatusBadge tone="danger">Khách chủ động ứng tuyển lại</StatusBadge>
                               ) : null}
                               {item.has_new_inbound_touch ? (
                                 <StatusBadge tone="primary">Mới tương tác</StatusBadge>
@@ -1527,7 +1527,7 @@ export function CrmLeadsWorkspace({ access }: { access: CrmServerAccess }) {
                         <td data-label="Lịch hẹn & Phụ trách" className="px-3 py-3 align-top">
                           <div className="space-y-1">
                             <p className="font-medium text-foreground">
-                              {item.assigned_display_name ?? "Kho chờ QUEUED"}
+                              {item.assigned_display_name ?? "Kho chờ"}
                             </p>
                             {item.next_action_due_at ? (
                               <p

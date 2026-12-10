@@ -95,7 +95,7 @@ const SKIP_REASON_LABELS: Readonly<Record<string, string>> = {
   CURRENTLY_ON: "Đang làm việc ON",
   PENDING_INTAKE: "Đang chờ xác nhận nhận việc",
   NOT_OFFBOARDED: "Chưa có sự kiện nghỉ việc",
-  DO_NOT_CONTACT: "Thuộc danh sách chặn liên hệ (DNC)",
+  DO_NOT_CONTACT: "Đang bật Ngừng liên hệ",
   OPEN_CYCLE_EXISTS: "Đang có chu kỳ chăm sóc mở",
 };
 
@@ -153,8 +153,6 @@ export function CrmReEngagementWorkspace({
 
   const [selectedEntryIds, setSelectedEntryIds] = useState<string[]>([]);
   const [targetCampaignId, setTargetCampaignId] = useState("");
-  const [targetProjectId, setTargetProjectId] = useState("");
-  const [targetParkId, setTargetParkId] = useState("");
   const [enqueueBusy, setEnqueueBusy] = useState(false);
   const [lastEnqueueSummary, setLastEnqueueSummary] = useState<EnqueueOffboardingResult | null>(null);
 
@@ -485,8 +483,8 @@ export function CrmReEngagementWorkspace({
         body: {
           entry_ids: entryIds,
           assign_to_self: assignToSelf,
-          target_project_id: targetProjectId || null,
-          target_industrial_park_id: targetParkId || null,
+          target_project_id: null,
+          target_industrial_park_id: null,
           campaign_id: targetCampaignId || null,
         },
       },
@@ -502,7 +500,7 @@ export function CrmReEngagementWorkspace({
       notify.success({
         title: assignToSelf
           ? `Đã nhận chăm sóc ngay ${res.data.enqueued_count} NLĐ cũ`
-          : `Đã đưa ${res.data.enqueued_count} NLĐ cũ vào Kho chờ QUEUED`,
+          : `Đã đưa ${res.data.enqueued_count} NLĐ cũ vào Kho chờ`,
         description:
           res.data.skipped_count > 0
             ? `${res.data.skipped_count} hồ sơ được bỏ qua do điều kiện hiện tại.`
@@ -989,7 +987,7 @@ export function CrmReEngagementWorkspace({
                             disabled={enqueueBusy}
                             onClick={() => void handleEnqueue([row.entry_id], false)}
                           >
-                            Đưa vào QUEUED
+                            Đưa vào Kho chờ
                           </Button>
                           {canSelfClaim ? (
                             <Button
@@ -1011,7 +1009,7 @@ export function CrmReEngagementWorkspace({
           </DataTableContainer>
         )}
 
-        {/* Action Bar: Campaign + Target Project/KCN + Enqueue / Claim */}
+        {/* Action Bar: Campaign + Enqueue / Claim */}
         <section
           aria-label="Hành động đưa vào kho tái chăm sóc"
           className={styles.bulkActionBar}
@@ -1026,15 +1024,26 @@ export function CrmReEngagementWorkspace({
               NLĐ cũ (tối đa 50/lượt)
             </p>
             <p className="text-xs text-muted">
-              Chọn chiến dịch và dự án/KCN mục tiêu trước khi đưa vào Kho chờ hoặc nhận chăm sóc trực tiếp.
+              Chọn chiến dịch (nếu có) trước khi đưa vào Kho chờ hoặc nhận chăm sóc trực tiếp.
             </p>
           </div>
 
           <div className={styles.bulkControls}>
             <div className={styles.fieldGroup}>
-              <label htmlFor="enq-campaign" className={styles.fieldLabel}>
-                Chiến dịch tái chăm sóc
-              </label>
+              <div className="flex items-center justify-between gap-2">
+                <label htmlFor="enq-campaign" className={styles.fieldLabel}>
+                  Chiến dịch tái chăm sóc
+                </label>
+                {canManage ? (
+                  <Link
+                    href="/crm/management?tab=campaigns"
+                    data-testid="crm-reengage-manage-campaigns-link"
+                    className="text-xs font-medium text-primary hover:underline"
+                  >
+                    Quản lý chiến dịch →
+                  </Link>
+                ) : null}
+              </div>
               <select
                 id="enq-campaign"
                 className={styles.inputControl}
@@ -1049,42 +1058,6 @@ export function CrmReEngagementWorkspace({
                 ))}
               </select>
             </div>
-            <div className={styles.fieldGroup}>
-              <label htmlFor="enq-project" className={styles.fieldLabel}>
-                Dự án mục tiêu
-              </label>
-              <select
-                id="enq-project"
-                className={styles.inputControl}
-                value={targetProjectId}
-                onChange={(e) => setTargetProjectId(e.target.value)}
-              >
-                <option value="">Giữ dự án cũ</option>
-                {(catalogs?.projects ?? []).map((prj) => (
-                  <option key={prj.project_id} value={prj.project_id}>
-                    {prj.display_name}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div className={styles.fieldGroup}>
-              <label htmlFor="enq-kcn" className={styles.fieldLabel}>
-                KCN mục tiêu
-              </label>
-              <select
-                id="enq-kcn"
-                className={styles.inputControl}
-                value={targetParkId}
-                onChange={(e) => setTargetParkId(e.target.value)}
-              >
-                <option value="">Chưa chọn KCN</option>
-                {(catalogs?.industrial_parks ?? []).map((ip) => (
-                  <option key={ip.industrial_park_id} value={ip.industrial_park_id}>
-                    {ip.display_name}
-                  </option>
-                ))}
-              </select>
-            </div>
 
             <Button
               variant="secondary"
@@ -1093,7 +1066,7 @@ export function CrmReEngagementWorkspace({
               loading={enqueueBusy}
               onClick={() => void handleEnqueue(selectedEntryIds, false)}
             >
-              Đưa vào Kho chờ QUEUED
+              Đưa vào Kho chờ
             </Button>
 
             {canSelfClaim ? (

@@ -157,7 +157,7 @@ const QUICK_OUTCOMES: ReadonlyArray<{ code: CrmAttemptOutcome; label: string }> 
   { code: "UNREACHABLE", label: "Thuê bao" },
   { code: "WRONG_NUMBER", label: "Sai số" },
   { code: "CONNECTED_NOT_INTERESTED", label: "Không nhu cầu" },
-  { code: "CONNECTED_DO_NOT_CONTACT", label: "Từ chối / DNC" },
+  { code: "CONNECTED_DO_NOT_CONTACT", label: "Từ chối — Yêu cầu ngừng liên hệ" },
 ];
 
 export function CrmQuickLogPopover({

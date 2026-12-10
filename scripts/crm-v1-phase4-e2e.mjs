@@ -13,23 +13,27 @@
  *   2. Hạng mục 2 (Admin Policy Settings X1/X2 & Weighted Auto-Dispatch toggle):
  *      - `CRM_ADMIN` updates `X1`, `X2`, `auto_weighted_dispatch_enabled` on `/crm/management?tab=settings`,
  *        saves & reloads to confirm persistence.
- *   3. Hạng mục 2 & 3 (BoD 0-PII Weights Edit + Manager Read-Only & Queue Weighted Dispatch):
- *      - `CRM_BOD_VIEWER` opens `/crm/management?tab=weights` (allowed alongside `tab=analytics`,
- *        PII tabs hidden, 0 applicant PII in DOM & API, 403 on PII routes), edits `CRM_AGENT_A`
- *        weight to `1.50`, saves & reloads to verify persistence.
- *      - `CRM_MANAGER` sees `/crm/management?tab=weights` read-only (inputs disabled, Save hidden),
- *        then clicks "Chia tự động theo Trọng số" (`crm-auto-dispatch-weighted-btn`) on `tab=queue`
- *        -> dispatches seeded `QUEUED` leads & displays count feedback.
- *   4. Hạng mục 3 (Agent Priority Badge, Voluntary Release to Queue, Reclaim Banner & Cron):
+ *   3. Hạng mục 2, 3 & UAT Item 4 (BoD 0-PII Weights + Campaigns fallback, Manager Read-Only,
+ *      Queue Weighted Dispatch, Standalone `tab=campaigns`, `/crm/re-engagement` no-project enqueue):
+ *      - `CRM_BOD_VIEWER` opens `/crm/management?tab=weights` & `?tab=campaigns` (falls back to
+ *        `analytics`, `crm-tab-campaigns` hidden, 0 applicant PII in DOM & API, 403 on PII routes),
+ *        edits `CRM_AGENT_A` weight to `1.50`, saves & reloads to verify persistence.
+ *      - `CRM_MANAGER` verifies `crm-tab-campaigns` at tab #2 with active count pill, `tab=queue`
+ *        no longer renders campaigns card, creates/searches/toggles campaign on `tab=campaigns`,
+ *        verifies `/crm/re-engagement` manage-campaigns link & zero `#enq-project`/`#enq-kcn`,
+ *        and enqueues eligible `OFF` worker with `target_project_id === null` + `previous_project_id`.
+ *   4. Hạng mục 3 & UAT Items 1-2 (Agent Priority Badge, Voluntary Release, Reclaim Banner, Cron & Copy Hygiene):
  *      - `CRM_AGENT_A` opens `CrmLeadDrawer` for a priority-assigned lead -> verifies
  *        `crm-priority-badge`, clicks `crm-release-to-queue-btn`, enters reason (>= 3 chars),
  *        confirms -> verifies release + `crm-reclaim-reason-banner` on a reclaimed lead.
  *      - `POST /api/cron/crm-priority-reclaim` returns `401` on wrong secret & `200` on valid
  *        Bearer `CRON_SECRET`, reclaiming the expired priority lead.
+ *      - DOM copy hygiene gate verifies 0 occurrences of internal jargon (`Tầng 1/2/3`, `(DNC)`,
+ *        `Kho chờ QUEUED`, `(APPROVE)`, `(REJECT)`, `(10 màu)`, etc.) across 6 CRM surfaces.
  *   5. Responsive & Dual-Skin Matrix (`hr-partner` & `hrpartner-glass` × `1440x900` & `390x844`):
  *      - Full-window screenshots & layout checks across `/crm/management?tab=weights`,
- *        `/crm/management?tab=settings`, `/crm/management?tab=queue`, `/crm/leads` (Drawer open),
- *        `/crm/re-engagement`, and `/dashboard`.
+ *        `/crm/management?tab=settings`, `/crm/management?tab=queue`, `/crm/management?tab=campaigns`,
+ *        `/crm/leads` (Drawer open), `/crm/re-engagement`, and `/dashboard`.
  *      - Global gates: `max_overflow_px === 0`, `page_error_count === 0`,
  *        `console_error_count === 0`, `http_5xx_count === 0`.
  */
@@ -863,6 +867,114 @@ try {
     assignClaimCasts,
   );
 
+  // Seed initial active CRM campaign so `crm-tab-campaigns` displays active count pill
+  const seededCampaign = await rpcDirect(
+    "crm_upsert_campaign_v1",
+    [
+      manager.auth, manager.app, null, null,
+      "P4_RECARE_INIT", "Chiến dịch Tái chăm sóc P4", "OFFBOARDING",
+      null, null, manager.app, true, nextIdem("camp_p4_init"),
+    ],
+    ["uuid", "uuid", "uuid", "integer", "text", "text", "text", "text", "uuid", "uuid", "boolean", "text"],
+  );
+  assert.ok(seededCampaign?.campaign_id, "seededCampaign must be created");
+
+  // Seed an eligible historical OFF worker for UAT Item 3 (`/crm/re-engagement`)
+  const { rows: [dateRow] } = await pool.query(
+    `select
+       (public.direct_entry_authorization_date() - interval '60 days')::date::text as work_date,
+       (public.direct_entry_authorization_date() - interval '35 days')::date::text as off_date`,
+  );
+  const OFF_WORKER_NAME = "Phạm Văn Nghỉ Việc P4";
+  const OFF_WORKER_PHONE = "0978400001";
+  const OFF_WORKER_CCCD = "079200044455";
+  trackPii(OFF_WORKER_NAME, OFF_WORKER_PHONE, OFF_WORKER_CCCD);
+  const offWorkerId = nextUuid();
+  const offWorkerCode = `NLD-${String(8600000 + seq++).padStart(7, "0")}`;
+  await pool.query(
+    `insert into public.worker_profiles (
+       worker_id, worker_code, identity_status, national_id_normalized, national_id_kind,
+       display_name, display_name_norm, phone, created_by_user_id, updated_by_user_id
+     ) values (
+       $1::uuid, $2, 'VERIFIED', $3, 'CCCD_12',
+       $4, public.worker_identity_normalize_name($4), $5, $6::uuid, $6::uuid
+     )`,
+    [offWorkerId, offWorkerCode, OFF_WORKER_CCCD, OFF_WORKER_NAME, OFF_WORKER_PHONE, OWNER.app],
+  );
+  {
+    const candId = nextUuid();
+    const subId = nextUuid();
+    const entryId = nextUuid();
+    const empCode = `hrp-2026-${String(760000 + seq++).padStart(6, "0")}`;
+    const details = {
+      display_name: OFF_WORKER_NAME,
+      date_of_birth: { state: "unknown" },
+      national_id: { state: "provided", value: OFF_WORKER_CCCD },
+      address: { state: "unknown" },
+      phone: { state: "provided", value: OFF_WORKER_PHONE },
+    };
+    const c = await pool.connect();
+    try {
+      await c.query("begin");
+      await c.query("insert into public.direct_entry_candidates (candidate_id) values ($1::uuid)", [candId]);
+      await c.query(
+        "insert into public.direct_entry_submissions (submission_id, created_by_user_id, state) values ($1::uuid, $2::uuid, 'DRAFT')",
+        [subId, OWNER.app],
+      );
+      await c.query(
+        `insert into public.direct_entries (
+           entry_id, submission_id, candidate_id, created_by_user_id, project_id,
+           first_work_date, employee_code, worker_details, recruiter_id, team_id,
+           provider_type, labor_type, worker_id,
+           intake_confirmation_status, intake_confirmed_at, transfer_activation_pending
+         ) values (
+           $1::uuid, $2::uuid, $3::uuid, $4::uuid, 'PROJ_P4_FOX',
+           $5::date, $6, $7::jsonb, $8::uuid, $9::uuid,
+           'hrp', 'TEMPORARY', $10::uuid,
+           'CONFIRMED', now(), false
+         )`,
+        [
+          entryId, subId, candId, OWNER.app, dateRow.work_date,
+          empCode, JSON.stringify(details), recAgentAId, teamId, offWorkerId,
+        ],
+      );
+      await c.query(
+        "update public.direct_entry_submissions set state = 'SUBMITTED', version = version + 1 where submission_id = $1::uuid",
+        [subId],
+      );
+      await c.query(
+        "alter table public.direct_entry_employment_status_events disable trigger crm_direct_entry_employment_status_offboarding_trg",
+      );
+      try {
+        const r1 = nextUuid();
+        const r2 = nextUuid();
+        await c.query(
+          "insert into public.direct_entry_restricted_reasons (reason_id, actor_user_id, reason_text) values ($1::uuid, $2::uuid, 'Seed ON'), ($3::uuid, $2::uuid, 'Seed OFF')",
+          [r1, OWNER.app, r2],
+        );
+        await c.query(
+          `insert into public.direct_entry_employment_status_events (
+             entry_id, status, effective_date, leave_date, leave_reason_text,
+             version, actor_user_id, reason_id
+           ) values
+             ($1::uuid, 'ON', $2::date, null, null, 1, $3::uuid, $4::uuid),
+             ($1::uuid, 'OFF', $5::date, $5::date, 'Hết hợp đồng dự án cũ', 2, $3::uuid, $6::uuid)`,
+          [entryId, dateRow.work_date, OWNER.app, r1, dateRow.off_date, r2],
+        );
+      } finally {
+        await c.query(
+          "alter table public.direct_entry_employment_status_events enable trigger crm_direct_entry_employment_status_offboarding_trg",
+        );
+      }
+      await c.query("commit");
+    } catch (err) {
+      await c.query("rollback").catch(() => {});
+      throw err;
+    } finally {
+      c.release();
+    }
+  }
+
   // Install official HRPartner Glass skin so Flow 5 switches cleanly between hr-partner & hrpartner-glass
   const glassManifest = JSON.parse(
     readFileSync(
@@ -1316,6 +1428,17 @@ try {
         })()`);
         if (!ok) throw new Error(`Input not found: ${selector}`);
       },
+      async setSelectValue(selector, value) {
+        const ok = await this.evalJs(`(() => {
+          const el = document.querySelector(${JSON.stringify(selector)});
+          if (!el) return false;
+          const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value").set;
+          setter.call(el, ${JSON.stringify(value)});
+          el.dispatchEvent(new Event("change", { bubbles: true }));
+          return true;
+        })()`);
+        if (!ok) throw new Error(`Select not found: ${selector}`);
+      },
       async clickElement(evalElExpr) {
         await this.evalJs(`(() => {
           const el = ${evalElExpr};
@@ -1575,6 +1698,31 @@ try {
     fetch(`${BI_ORIGIN}/api/crm/inbox/conversations`, { headers: { Cookie: bodCookieHeader } }),
   ]);
 
+  const FORBIDDEN_CRM_COPY = [
+    "3 tầng",
+    "Tầng 1",
+    "Tầng 2",
+    "Tầng 3",
+    "(DNC)",
+    "sau DNC",
+    "/ DNC",
+    "Kho chờ QUEUED",
+    "(QUEUED)",
+    "Đưa vào QUEUED",
+    "(ASSIGNED)",
+    "(RECLAIM_EXPIRED)",
+    "(APPROVE)",
+    "(REJECT)",
+    "(10 màu)",
+  ];
+  const hygieneResults = [];
+  async function checkDomCopyHygiene(session, surfaceLabel) {
+    const bodyText = await session.evalJs(`document.body?.innerText || ""`);
+    const hits = FORBIDDEN_CRM_COPY.filter((term) => bodyText.includes(term));
+    hygieneResults.push({ surface: surfaceLabel, hits });
+    return hits;
+  }
+
   const bodWeightsAudit = await tabBod.evalJs(`(() => {
     const piiTokens = ${JSON.stringify(KNOWN_APPLICANT_PII)};
     const domStr = (document.body?.innerText || "") + "\\n" + (document.documentElement?.innerHTML || "");
@@ -1583,6 +1731,7 @@ try {
     return {
       hasAnalyticsTab: Boolean(document.querySelector('[data-testid="crm-tab-analytics"]')),
       hasWeightsTab: Boolean(document.querySelector('[data-testid="crm-tab-weights"]')),
+      hasCampaignsTab: Boolean(document.querySelector('[data-testid="crm-tab-campaigns"]')),
       hasQueueTab: Boolean(document.querySelector('[data-testid="crm-tab-queue"]')),
       hasReconcileTab: Boolean(document.querySelector('[data-testid="crm-tab-reconcile"]')),
       hasSettingsTab: Boolean(document.querySelector('[data-testid="crm-tab-settings"]')),
@@ -1624,9 +1773,10 @@ try {
   await tabBod.waitForText("Hiệu suất Đa kênh (0-PII)");
 
   record(
-    "Flow 3a. CRM_BOD_VIEWER accesses weights & analytics (PII tabs hidden, 0-PII DOM/API, 403 on PII routes) & persists Agent A weight=1.50",
+    "Flow 3a. CRM_BOD_VIEWER accesses weights & analytics (PII & campaigns tabs hidden, 0-PII DOM/API, 403 on PII routes) & persists Agent A weight=1.50",
     bodWeightsAudit.hasAnalyticsTab &&
       bodWeightsAudit.hasWeightsTab &&
+      !bodWeightsAudit.hasCampaignsTab &&
       !bodWeightsAudit.hasQueueTab &&
       !bodWeightsAudit.hasReconcileTab &&
       !bodWeightsAudit.hasSettingsTab &&
@@ -1648,6 +1798,29 @@ try {
     },
   );
 
+  // 3a-bis. CRM_BOD_VIEWER navigating to /crm/management?tab=campaigns falls back safely to analytics (0-PII)
+  await tabBod.goto(`${BI_ORIGIN}/crm/management?tab=campaigns`);
+  await tabBod.waitForText("Hiệu suất Đa kênh (0-PII)");
+  const bodCampaignFallback = await tabBod.evalJs(`(() => {
+    const piiTokens = ${JSON.stringify(KNOWN_APPLICANT_PII)};
+    const domStr = (document.body?.innerText || "") + "\\n" + (document.documentElement?.innerHTML || "");
+    const activeTabBtn = document.querySelector('[role="tablist"] [role="tab"][aria-selected="true"]');
+    return {
+      activeTabTestId: activeTabBtn?.getAttribute("data-testid") || null,
+      hasCampaignsTab: Boolean(document.querySelector('[data-testid="crm-tab-campaigns"]')),
+      hasCampaignsPanel: Boolean(document.querySelector('[data-testid="crm-campaigns-panel"]')),
+      leakedInDom: piiTokens.filter((t) => domStr.includes(t)),
+    };
+  })()`);
+  record(
+    "Flow 3a-bis. CRM_BOD_VIEWER on /crm/management?tab=campaigns falls back to analytics (0-PII, crm-tab-campaigns hidden)",
+    bodCampaignFallback.activeTabTestId === "crm-tab-analytics" &&
+      !bodCampaignFallback.hasCampaignsTab &&
+      !bodCampaignFallback.hasCampaignsPanel &&
+      bodCampaignFallback.leakedInDom.length === 0,
+    bodCampaignFallback,
+  );
+
   // 3b. CRM_MANAGER: read-only weights + Queue weighted auto-dispatch
   const tabMgr = await openSession("manager", 1440, 900);
   await tabMgr.setAuthCookie("manager");
@@ -1665,9 +1838,23 @@ try {
   // Open tab=queue and click "Chia tự động theo Trọng số"
   await tabMgr.goto(`${BI_ORIGIN}/crm/management?tab=queue`);
   await tabMgr.waitForFn(
-    `Boolean(document.querySelector('[data-testid="crm-auto-dispatch-weighted-btn"]')) && (document.body?.innerText || "").includes("Lê Kho Chờ Trọng Số 1")`,
-    "CRM_MANAGER queue tab loaded with seeded QUEUED leads",
+    `Boolean(document.querySelector('[data-testid="crm-auto-dispatch-weighted-btn"]')) && Boolean(document.querySelector('[data-testid="crm-tab-campaigns"]')) && (document.body?.innerText || "").includes("Lê Kho Chờ Trọng Số 1")`,
+    "CRM_MANAGER queue tab loaded with seeded QUEUED leads & campaigns tab",
   );
+  const queueTabStructure = await tabMgr.evalJs(`(() => {
+    const tabs = Array.from(document.querySelectorAll('[role="tablist"] [role="tab"]'));
+    const tabIds = tabs.map((t) => t.getAttribute("data-testid"));
+    const campTabText = document.querySelector('[data-testid="crm-tab-campaigns"]')?.innerText || "";
+    const bodyText = document.body?.innerText || "";
+    return {
+      tabIds,
+      campaignsIsTab2: tabIds[0] === "crm-tab-queue" && tabIds[1] === "crm-tab-campaigns",
+      campaignsTabPillVisible: campTabText.includes("1"),
+      hasCampaignsPanelInQueue: Boolean(document.querySelector('[data-testid="crm-campaigns-panel"]')),
+      hasCampaignCardTitleInQueue: bodyText.includes("Quản lý Chiến dịch tuyển dụng & Tái chăm sóc"),
+    };
+  })()`);
+  await checkDomCopyHygiene(tabMgr, "/crm/management?tab=queue");
   await tabMgr.clickElement(`document.querySelector('[data-testid="crm-auto-dispatch-weighted-btn"]')`);
   await tabMgr.waitForText("Đã chia tự động 5 Lead theo Trọng số");
 
@@ -1693,13 +1880,131 @@ try {
     "Manager Queue after weighted auto-dispatch of 5 leads",
   );
   record(
-    "Flow 3b. CRM_MANAGER sees weights read-only & Queue weighted auto-dispatch distributes 5 QUEUED leads with success banner",
+    "Flow 3b. CRM_MANAGER sees weights read-only, Queue has no campaigns card & weighted auto-dispatch distributes 5 QUEUED leads",
     mgrWeightsAudit.hasReadonlyBanner &&
       mgrWeightsAudit.inputDisabled &&
       !mgrWeightsAudit.hasSaveBtn &&
+      queueTabStructure.campaignsIsTab2 &&
+      queueTabStructure.campaignsTabPillVisible &&
+      !queueTabStructure.hasCampaignsPanelInQueue &&
+      !queueTabStructure.hasCampaignCardTitleInQueue &&
       allDispatchedToAgents,
-    { mgrWeightsAudit, dispatchedCount: dispatchedRows.length, countA, countB },
+    { mgrWeightsAudit, queueTabStructure, dispatchedCount: dispatchedRows.length, countA, countB },
   );
+
+  // 3c. Item 4: Standalone /crm/management?tab=campaigns (search, create, toggle)
+  await tabMgr.clickElement(`document.querySelector('[data-testid="crm-tab-campaigns"]')`);
+  await tabMgr.waitForFn(
+    `Boolean(document.querySelector('[data-testid="crm-campaigns-panel"]')) && Boolean(document.querySelector('[data-testid="crm-campaigns-search"]')) && (document.body?.innerText || "").includes("P4_RECARE_INIT")`,
+    "CRM_MANAGER standalone campaigns tab panel loaded",
+  );
+  await checkDomCopyHygiene(tabMgr, "/crm/management?tab=campaigns");
+
+  // Create a new campaign via "+ Tạo chiến dịch"
+  await tabMgr.clickElement(`Array.from(document.querySelectorAll('[data-testid="crm-campaigns-panel"] button')).find((b) => b.innerText.includes("Tạo chiến dịch"))`);
+  await tabMgr.waitForFn(`Boolean(document.querySelector("#camp-code"))`, "Create campaign modal opened");
+  await tabMgr.setInputValue("#camp-code", "P4_UAT_CAMP");
+  await tabMgr.setInputValue("#camp-name", "Chiến dịch UAT Item 4");
+  await tabMgr.clickElement(`document.querySelector('[role="dialog"] button[type="submit"]')`);
+  await tabMgr.waitForText("Chiến dịch UAT Item 4");
+
+  const pillCountAfterCreate = await tabMgr.evalJs(
+    `document.querySelector('[data-testid="crm-tab-campaigns"]')?.innerText || ""`,
+  );
+
+  // Search filter
+  await tabMgr.setInputValue('[data-testid="crm-campaigns-search"]', "P4_UAT_CAMP");
+  await tabMgr.waitForFn(
+    `(document.querySelector('[data-testid="crm-campaigns-panel"]')?.innerText || "").includes("Chiến dịch UAT Item 4") && !(document.querySelector('[data-testid="crm-campaigns-panel"]')?.innerText || "").includes("P4_RECARE_INIT")`,
+    "Campaign search filters table to P4_UAT_CAMP",
+  );
+  await tabMgr.setInputValue('[data-testid="crm-campaigns-search"]', "");
+  await tabMgr.waitForFn(
+    `(document.querySelector('[data-testid="crm-campaigns-panel"]')?.innerText || "").includes("P4_RECARE_INIT")`,
+    "Clearing campaign search restores all campaigns",
+  );
+
+  // Toggle P4_UAT_CAMP inactive ("Tạm dừng")
+  await tabMgr.clickElement(`(() => {
+    const tr = Array.from(document.querySelectorAll('[data-testid="crm-campaigns-panel"] tbody tr')).find((r) => r.innerText.includes("P4_UAT_CAMP"));
+    return tr ? Array.from(tr.querySelectorAll("button")).find((b) => b.innerText.trim() === "Tạm dừng") : null;
+  })()`);
+  await tabMgr.waitForFn(`(() => {
+    const tr = Array.from(document.querySelectorAll('[data-testid="crm-campaigns-panel"] tbody tr')).find((r) => r.innerText.includes("P4_UAT_CAMP"));
+    return Boolean(tr && tr.innerText.includes("Tạm dừng") && tr.innerText.includes("Kích hoạt"));
+  })()`, "Campaign toggled to Tạm dừng");
+  const pillCountAfterToggle = await tabMgr.evalJs(
+    `document.querySelector('[data-testid="crm-tab-campaigns"]')?.innerText || ""`,
+  );
+  await tabMgr.screenshot(
+    "04b-manager-campaigns-tab-1440.png",
+    "Manager standalone Campaigns tab with search and toggled status",
+  );
+  record(
+    "Flow 3c. Item 4 — Standalone /crm/management?tab=campaigns supports create, search, and toggle with live active count pill",
+    pillCountAfterCreate.includes("2") && pillCountAfterToggle.includes("1"),
+    { pillCountAfterCreate, pillCountAfterToggle },
+  );
+
+  // 3d. Item 3: /crm/re-engagement manage-campaigns link, zero #enq-project/#enq-kcn & target_project_id === null
+  await tabMgr.goto(`${BI_ORIGIN}/crm/re-engagement`);
+  await tabMgr.waitForFn(
+    `Boolean(document.querySelector('[data-testid="crm-reengage-manage-campaigns-link"]')) && (document.body?.innerText || "").includes(${JSON.stringify(OFF_WORKER_NAME)})`,
+    "CRM_MANAGER /crm/re-engagement loaded with eligible OFF worker & manage-campaigns link",
+  );
+  await checkDomCopyHygiene(tabMgr, "/crm/re-engagement");
+
+  const reengageDomAudit = await tabMgr.evalJs(`(() => {
+    const link = document.querySelector('[data-testid="crm-reengage-manage-campaigns-link"]');
+    return {
+      linkHref: link?.getAttribute("href") || null,
+      hasEnqProject: Boolean(document.querySelector("#enq-project")),
+      hasEnqKcn: Boolean(document.querySelector("#enq-kcn")),
+      hasEnqCampaign: Boolean(document.querySelector("#enq-campaign")),
+    };
+  })()`);
+
+  await tabMgr.clickElement(`document.querySelector('input[aria-label="Chọn ${OFF_WORKER_NAME}"]')`);
+  await tabMgr.setSelectValue("#enq-campaign", "");
+  await tabMgr.clickElement(`Array.from(document.querySelectorAll('section[aria-label="Hành động đưa vào kho tái chăm sóc"] button')).find((b) => b.innerText.trim() === "Đưa vào Kho chờ")`);
+  await tabMgr.waitForText("Kết quả xử lý: đã đưa 1 hồ sơ");
+
+  const { rows: [enqOffP4Row] } = await pool.query(
+    `select c.care_cycle_id::text, c.queue_state, c.assignment_origin,
+            c.target_project_id, c.target_industrial_park_id::text,
+            c.latest_source_channel, ls.campaign_id::text, ls.raw_context
+       from public.crm_contacts ct
+       join public.crm_contact_phones cp on cp.contact_id = ct.contact_id and cp.active = true
+       join public.crm_care_cycles c on c.contact_id = ct.contact_id
+       join public.crm_lead_sources ls on ls.care_cycle_id = c.care_cycle_id
+      where cp.phone_normalized = $1
+      order by c.created_at desc
+      limit 1`,
+    [OFF_WORKER_PHONE],
+  );
+  record(
+    "Flow 3d. Item 3 — /crm/re-engagement shows manage-campaigns link, removes #enq-project/#enq-kcn & sets target_project_id=null while preserving previous_project_id",
+    reengageDomAudit.linkHref === "/crm/management?tab=campaigns" &&
+      !reengageDomAudit.hasEnqProject &&
+      !reengageDomAudit.hasEnqKcn &&
+      reengageDomAudit.hasEnqCampaign &&
+      (enqOffP4Row?.queue_state === "QUEUED" || enqOffP4Row?.queue_state === "ASSIGNED") &&
+      enqOffP4Row?.latest_source_channel === "OFFBOARDING" &&
+      enqOffP4Row?.campaign_id === null &&
+      enqOffP4Row?.target_project_id === null &&
+      enqOffP4Row?.target_industrial_park_id === null &&
+      enqOffP4Row?.raw_context?.previous_project_id === "PROJ_P4_FOX",
+    { reengageDomAudit, enqOffP4Row },
+  );
+
+  // 3e. Check DOM hygiene on remaining Management tabs: reconcile & settings
+  await tabMgr.goto(`${BI_ORIGIN}/crm/management?tab=reconcile`);
+  await tabMgr.waitForText("Tổng cộng");
+  await checkDomCopyHygiene(tabMgr, "/crm/management?tab=reconcile");
+
+  await tabMgr.goto(`${BI_ORIGIN}/crm/management?tab=settings`);
+  await tabMgr.waitForText("Danh mục Tag Chăm sóc Phân màu");
+  await checkDomCopyHygiene(tabMgr, "/crm/management?tab=settings");
 
   // =========================================================================
   // FLOW 4: Agent Priority Badge, Voluntary Release to Queue, Reclaim Banner & Priority-Reclaim Cron
@@ -1716,6 +2021,7 @@ try {
     `Boolean(document.querySelector('[data-testid="crm-priority-badge"]')) && Boolean(document.querySelector('[data-testid="crm-release-to-queue-btn"]'))`,
     "CrmLeadDrawer priority badge and release button rendered",
   );
+  await checkDomCopyHygiene(tabAgent, "/crm/leads (Drawer open)");
 
   const priorityBadgeText = await tabAgent.evalJs(
     `document.querySelector('[data-testid="crm-priority-badge"]')?.innerText || ""`,
@@ -1806,6 +2112,14 @@ try {
     { cronWrongStatus: cronWrongRes.status, cronOkJson, afterCronRow },
   );
 
+  // 4d. Items 1 & 2: DOM Copy Hygiene across all 6 CRM surfaces
+  const totalHygieneHits = hygieneResults.reduce((sum, r) => sum + r.hits.length, 0);
+  record(
+    "Flow 4d. Items 1 & 2 — 0 forbidden internal jargon terms in rendered DOM across 6 CRM surfaces",
+    hygieneResults.length === 6 && totalHygieneHits === 0,
+    { hygieneResults },
+  );
+
   // =========================================================================
   // FLOW 5: Both Skins (`hr-partner` & `hrpartner-glass`) × Both Viewports (`1440x900` & `390x844`)
   // =========================================================================
@@ -1830,6 +2144,13 @@ try {
       url: `${BI_ORIGIN}/crm/management?tab=queue`,
       waitExpr: `Boolean(document.querySelector('[data-testid="crm-auto-dispatch-weighted-btn"]'))`,
       caption: "Queue and weighted dispatch toolbar",
+    },
+    {
+      key: "campaigns",
+      label: "/crm/management?tab=campaigns",
+      url: `${BI_ORIGIN}/crm/management?tab=campaigns`,
+      waitExpr: `Boolean(document.querySelector('[data-testid="crm-campaigns-panel"]'))`,
+      caption: "Standalone Campaigns management tab",
     },
     {
       key: "leads-drawer",
@@ -1883,7 +2204,7 @@ try {
       const allThemeMatch = batch.every((c) => c.theme === skin);
 
       record(
-        `Flow 5 [${skin} / ${vp.name}] overflowPx === 0 across all 6 surfaces & 0 errors`,
+        `Flow 5 [${skin} / ${vp.name}] overflowPx === 0 across all 7 surfaces & 0 errors`,
         allThemeMatch &&
           allZeroOverflow &&
           tabAdmin.pageErrors.length === 0 &&
