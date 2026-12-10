@@ -615,7 +615,7 @@ test("T1A UI Polish Task 4: WorkerTable status cell removes bank account summary
   assert.match(workerDetailDialog, /id="worker-detail-payment">Thanh toán<\/h3>/);
 });
 
-test("Phase 5.3: bidirectional URL sync, focused entry highlight, flex-wrap confirmation badges, direct Cho nghỉ, Rút trùng, root search & review holds", () => {
+test("Phase 5.3: bidirectional URL sync, focused entry highlight, flex-wrap confirmation badges, direct Cho nghỉ, root search & review holds (self-withdraw removed)", () => {
   const cssSource = readFileSync(new URL("./worker-operations.module.css", import.meta.url), "utf8");
 
   // Bidirectional URL query sync (no raw CCCD in URL)
@@ -641,14 +641,14 @@ test("Phase 5.3: bidirectional URL sync, focused entry highlight, flex-wrap conf
   assert.match(source, /title="Mã đợt"/);
   assert.match(source, /Tìm theo tên, mã NLĐ \(NLD-\), mã đợt \(hrp-\) hoặc CCCD\.\.\./);
 
-  // Direct Cho nghỉ + disabled Đã nghỉ + Rút trùng + Thêm vào dự án
+  // Direct Cho nghỉ + disabled Đã nghỉ + Thêm vào dự án (Rút trùng UI removed)
   assert.match(source, /data-testid="worker-row-offboard-btn"/);
   assert.match(source, /data-testid="worker-row-already-off"/);
   assert.match(source, /data-testid="worker-direct-offboard-dialog"/);
   assert.match(source, /data-testid="direct-offboard-leave-date"/);
   assert.match(source, /data-testid="direct-offboard-reload-btn"/);
-  assert.match(source, /data-testid="worker-row-self-withdraw-btn"/);
-  assert.match(source, /duplicate-cccd-report\/self-withdraw/);
+  assert.doesNotMatch(source, /worker-row-self-withdraw-btn/);
+  assert.doesNotMatch(source, /duplicate-cccd-report\/self-withdraw/);
   assert.match(source, /data-testid="worker-row-attach-project-link"/);
   assert.match(source, /href=\{`\/direct-entry\?worker_id=\$\{encodeURIComponent\(row\.worker_id\)\}`\}/);
 
@@ -827,7 +827,7 @@ test("Phase 5.3: bidirectional URL sync & root profile search payload helpers pr
   }
 });
 
-test("Phase 5.3 regressions: popstate clears deep-link filters, explicit can_self_withdraw=false wins, and DirectOffboardDialog caps reason at 1000 chars", async () => {
+test("Phase 5.3 regressions: popstate clears deep-link filters, self-withdraw UI stays absent, and DirectOffboardDialog caps reason at 1000 chars", async () => {
   const Module = (await import("node:module")).default;
   const path = (await import("node:path")).default;
   const ts = (await import("typescript")).default;
@@ -1237,12 +1237,11 @@ test("Phase 5.3 regressions: popstate clears deep-link filters, explicit can_sel
     // Reviewholds panel is NOT mounted while on workers tab
     assert.equal(collectNodes(inst.tree).find((n) => n.type === ReviewHoldsStub), undefined);
 
-    // P2a: ENTRY_1 has explicit can_self_withdraw: false (even though fetchWorkerDetail returned canSelfWithdraw: true!)
-    // ENTRY_2 has can_self_withdraw: true -> only 1 self-withdraw button renders!
+    // Even when server payload includes can_self_withdraw: true (Mobile Lock #614 compat), Web UI never renders Rút trùng
     const selfWithdrawBtns = collectNodes(inst.tree).filter(
       (n) => n.props?.["data-testid"] === "worker-row-self-withdraw-btn",
     );
-    assert.equal(selfWithdrawBtns.length, 1);
+    assert.equal(selfWithdrawBtns.length, 0);
 
     // P1 #3: Simulate Browser Back to unfiltered `/direct-entry/workers?scope=managed`
     fetchedUrls.length = 0;
@@ -1274,7 +1273,7 @@ test("Phase 5.3 regressions: popstate clears deep-link filters, explicit can_sel
     assert.ok(holdsAfterForward);
     assert.equal(holdsAfterForward.props.embeddedInTab, true);
 
-    // Pop back to `workers` tab with entry_id=ENTRY_3 -> P2a fallback uses selfWithdrawEntryIds (ENTRY_2 + ENTRY_3 = 2)
+    // Pop back to `workers` tab with entry_id=ENTRY_3 -> self-withdraw button remains absent
     fakeWindow.location.search = `?scope=managed&project_id=PRJ_A&entry_id=${ENTRY_3}`;
     fakeWindow.dispatchEvent({ type: "popstate" });
     await flush();
@@ -1287,7 +1286,7 @@ test("Phase 5.3 regressions: popstate clears deep-link filters, explicit can_sel
     const selfWithdrawBtnsAfterEntry3 = collectNodes(inst.tree).filter(
       (n) => n.props?.["data-testid"] === "worker-row-self-withdraw-btn",
     );
-    assert.equal(selfWithdrawBtnsAfterEntry3.length, 2);
+    assert.equal(selfWithdrawBtnsAfterEntry3.length, 0);
 
     // P2b: DirectOffboardDialog caps reason at 1,000 chars matching /privileged-edit API limit
     assert.match(source, /const DIRECT_OFFBOARD_REASON_MAX = 1000;/);

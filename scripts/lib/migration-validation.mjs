@@ -753,6 +753,14 @@ export const HRP_TECH_FIXES_SESSION_PM_FILTER_MIGRATION_NAME =
   "20261208090000_hrp_tech_fixes_session_revoke_pm_and_workforce_filter.sql";
 export const HRP_TECH_FIXES_SESSION_PM_FILTER_RPC_SIGNATURE =
   "public.direct_entry_verify_internal_session(uuid, uuid)";
+export const ELIMINATE_DUPLICATE_CCCD_MIGRATION_NAME =
+  "20261210083000_eliminate_duplicate_cccd_and_retire_withdraw.sql";
+export const ELIMINATE_DUPLICATE_CCCD_RETIRED_RPC_SIGNATURES = Object.freeze([
+  "public.direct_entry_duplicate_cccd_report(uuid, uuid, integer, integer)",
+  "public.direct_entry_duplicate_cccd_report(uuid, uuid, integer, integer, boolean)",
+  "public.direct_entry_self_withdraw_duplicate_cccd(uuid, uuid, uuid, integer, text, text)",
+  "public.direct_entry_submission_duplicate_cccd_preflight(uuid, uuid, uuid)",
+]);
 export const HR_BULLETINS_RPC_SIGNATURES = Object.freeze([
   "public.hr_bulletin_list_mobile_feed(uuid, uuid, text, integer, boolean, timestamp with time zone, uuid, integer)",
   "public.hr_bulletin_get_detail(uuid, uuid, uuid, boolean)",
@@ -1150,6 +1158,9 @@ export function buildS0T1CAppliedFlags(appliedMapOrSet) {
     hrpTechFixesSessionPmFilterApplied: has(
       HRP_TECH_FIXES_SESSION_PM_FILTER_MIGRATION_NAME,
     ),
+    eliminateDuplicateCccdApplied: has(
+      ELIMINATE_DUPLICATE_CCCD_MIGRATION_NAME,
+    ),
   };
 }
 
@@ -1248,6 +1259,7 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
     workerAttendanceMidShiftTransferApplied = false,
     workerIdentityR3RootAccountApplied = false,
     hrpTechFixesSessionPmFilterApplied = false,
+    eliminateDuplicateCccdApplied = false,
   } = flags ?? {};
 
   const rawBaseAllowlist = extractS0T1CAllowlistSignatures(migrationSql);
@@ -1478,6 +1490,11 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
       (sig) =>
         !financeV2UatFixApplied ||
         !FINANCE_V2_UAT_FIX_RETIRED_RPC_SIGNATURES.includes(sig),
+    )
+    .filter(
+      (sig) =>
+        !eliminateDuplicateCccdApplied ||
+        !ELIMINATE_DUPLICATE_CCCD_RETIRED_RPC_SIGNATURES.includes(sig),
     );
 }
 

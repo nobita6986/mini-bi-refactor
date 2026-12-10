@@ -231,11 +231,11 @@ function duplicateEpisodeAllowed(db) {
   return result.status === 0 && sqlState({ stderr }) === null;
 }
 
-function reportFunctionPresent(db) {
-  // Cung revision do: bao cao duplicate CCCD chi doc phai co mat tren ban restore.
+function reportFunctionRetired(db) {
+  // 20261210083000 retired direct_entry_duplicate_cccd_report; confirm it is absent on target.
   const result = psql(db, ['-t', '-A', '-c',
     "select count(*) from pg_proc where proname = 'direct_entry_duplicate_cccd_report'"]);
-  return result.stdout.trim() === '1';
+  return result.stdout.trim() === '0';
 }
 
 try {
@@ -297,7 +297,7 @@ try {
 
   step = "duplicate-cccd";
   const duplicateAllowed = duplicateEpisodeAllowed("drill_tgt");
-  const reportPresent = reportFunctionPresent("drill_tgt");
+  const reportRetired = reportFunctionRetired("drill_tgt");
 
   step = "rollback";
   const rollbackStart = Date.now();
@@ -320,7 +320,7 @@ try {
     objects_match: JSON.stringify(sourceObjects) === JSON.stringify(targetObjects),
     objects: sourceObjects,
     duplicate_episode_allowed_on_target: duplicateAllowed,
-    report_function_present_on_target: reportPresent,
+    report_function_retired_on_target: reportRetired,
     rollback_fingerprint_match: rollbackFingerprint.digest === sourceFingerprint.digest,
     timing_ms: { dump: dumpMs, restore: restoreMs, rollback_drop_and_restore: rollbackMs },
   };
@@ -354,7 +354,7 @@ try {
 // lan chay nay (ledgerInput doc supabase/migrations), nen baseline #66 tro di van dung.
 const GATES = ["source_migration_count", "migrations_applied", "ledger_count", "ledger_match",
   "fingerprint_match", "objects_match", "duplicate_episode_allowed_on_target",
-  "report_function_present_on_target",
+  "report_function_retired_on_target",
   "rollback_fingerprint_match", "cleanup_removed"];
 const inventoryCounted = Number.isInteger(report.source_migration_count) &&
   report.source_migration_count > 0;

@@ -73,7 +73,6 @@ describe("R2.2 — 28/28 Table & List Surface Adoption + 4 Owner Screenshot Fixe
       "src/components/dashboard/project-provider-mix.tsx",
       "src/components/dashboard/team-entry-detail.tsx",
       "src/components/dashboard/source-status-table.tsx",
-      "src/components/reporting/duplicate-cccd-report-panel.tsx",
       "src/components/reporting/source-status-table.tsx",
     ];
     for (const file of reportFiles) {

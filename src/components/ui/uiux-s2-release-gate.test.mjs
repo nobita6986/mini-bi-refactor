@@ -411,7 +411,8 @@ describe("UIUX S2-08 — Chặng 2 Release Gate, Performance & Motion Governance
     assert.match(bodTabsSrc, /history:\s*"push"/);
     assert.match(bodTabsSrc, /activeTab === "deep" && primaryTabLabel === undefined/);
     assert.match(bodTabsSrc, /activeTab === "team" && primaryTabLabel === undefined/);
-    assert.match(bodTabsSrc, /rawTab === "duplicate-cccd" && canViewDuplicateCccd/);
+    assert.match(bodTabsSrc, /rawTab === "cccd-review" && canViewCccdReview/);
+    assert.match(bodTabsSrc, /rawTab === "offboarding" && canViewOffboarding/);
 
     const filtersSrc = readRel("src/components/dashboard/dashboard-filters.tsx");
     assert.match(filtersSrc, /id="advanced-filters"\s+hidden=\{!advancedOpen\}\s+data-ui-panel-motion="true"/);

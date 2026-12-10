@@ -176,7 +176,7 @@ test("AT-04, AT-05, AT-07, AT-11: create gated strictly on NOT_FOUND, reconcilia
   assert.match(component, /Tiếp tục chọn dự án/);
   assert.match(component, /Để sau/);
 
-  // AT-05: NEEDS_RECONCILIATION blocks create, gates review-holds CTA by authority, and keeps duplicate report link
+  // AT-05: NEEDS_RECONCILIATION blocks create, gates review-holds CTA by authority, and omits retired duplicate report link
   assert.match(component, /canManageReviewHolds\?: boolean;/);
   assert.match(component, /canManageReviewHolds = false,/);
   assert.match(component, /lookupState\.kind === "needs_reconciliation"/);
@@ -187,9 +187,9 @@ test("AT-04, AT-05, AT-07, AT-11: create gated strictly on NOT_FOUND, reconcilia
   );
   assert.match(
     component,
-    /\{canManageReviewHolds && \(\s*<Link\s+href="\/direct-entry\/workers\?tab=review-holds"\s+className=\{styles\.primaryBtn\}\s+data-testid="intake-reconciliation-holds-link"\s*>/,
+    /\{canManageReviewHolds && \(\s*<div className=\{styles\.actionRow\}>\s*<Link\s+href="\/direct-entry\/workers\?tab=review-holds"\s+className=\{styles\.primaryBtn\}\s+data-testid="intake-reconciliation-holds-link"\s*>/,
   );
-  assert.match(component, /\/dashboard\?tab=duplicate-cccd/);
+  assert.doesNotMatch(component, /\/dashboard\?tab=duplicate-cccd/);
 
   // AT-07: Lookup failure displays "Chưa kiểm tra được CCCD" + re-login on 401
   assert.match(component, /Chưa kiểm tra được CCCD/);

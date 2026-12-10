@@ -85,6 +85,7 @@ const POSTGRES_TEST_FILES = new Set([
   "scripts/hrp-auto-employee-code-and-backfill-db.test.mjs",
   "scripts/hrp-unify-joined-on-work-start-db.test.mjs",
   "scripts/hrp-tech-fixes-db.test.mjs",
+  "scripts/eliminate-duplicate-cccd-db.test.mjs",
 ]);
 // shortcut: median suite durations (s) from green CI runs #368-#374
 // (47466900370, 47472539908, 47473567193, 47491478395, 47526693625, 47528150508, 47529970104);
@@ -219,7 +220,6 @@ const PGLITE_TEST_WEIGHTS = {
   "test:server": 0.9,
   "test:wp13-pr1-navigation": 0.9,
   "test:p1.6-i04c3-r2": 0.8,
-  "test:p3-1-hf-r3-duplicate-cccd-report-ui": 0.7,
   "test:collaborators-ctv": 0.6,
   "test:f1-work-reports-wp3": 0.6,
   "test:worker-attendance-dot2": 0.6,
@@ -284,6 +284,7 @@ const POSTGRES_TEST_WEIGHTS = {
   "test:hrp-auto-employee-code-and-backfill": 8,
   "test:hrp-unify-joined-on-work-start": 10,
   "test:hrp-tech-fixes": 6,
+  "test:eliminate-duplicate-cccd": 10,
   "test:wp10-7-3b-team-leader-authz-managed-cutover": 11.6,
   "test:pr28-cleanup-preflight": 9.2,
   "test:vendor-referrer-attribution": 9,

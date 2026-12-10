@@ -576,8 +576,9 @@ test("UI source guards: Form mode orders CCCD (required) before Họ và tên (o
     "utf8",
   );
   const reviewTabIdx = tabsSrc.indexOf('"cccd-review"');
-  const dupTabIdx = tabsSrc.indexOf('"duplicate-cccd"');
-  assert.ok(reviewTabIdx > 0 && dupTabIdx > 0 && reviewTabIdx < dupTabIdx, "Review thông tin NLĐ tab must appear immediately before Báo cáo CCCD trùng");
+  const offboardingTabIdx = tabsSrc.indexOf('"offboarding"');
+  assert.ok(reviewTabIdx > 0 && offboardingTabIdx > 0 && reviewTabIdx < offboardingTabIdx, "Rà soát hồ sơ NLĐ tab must appear before NLĐ nghỉ việc");
+  assert.doesNotMatch(tabsSrc, /"duplicate-cccd"/, "Retired Báo cáo CCCD trùng tab must stay removed");
   assert.doesNotMatch(tabsSrc, /"missing-documents"/, "Must not add a separate top-level Dashboard tab for Hồ sơ thiếu");
 
   // Mode tabs inside Review thông tin NLĐ

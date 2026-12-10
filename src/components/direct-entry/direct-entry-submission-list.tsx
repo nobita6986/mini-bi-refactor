@@ -24,9 +24,7 @@ import type {
   SubmissionQueueFilter,
   SubmissionReadItem,
 } from "@/lib/direct-entry/submission-read-contract";
-import type { DuplicateCccdPreflight } from "@/lib/direct-entry/submission-duplicate-cccd-contract";
 
-import { DirectEntryDuplicateCccdDialog } from "./direct-entry-duplicate-cccd-dialog";
 import styles from "./direct-entry-shell.module.css";
 
 const QUEUE_TABS = [
@@ -34,13 +32,11 @@ const QUEUE_TABS = [
   { value: "HISTORY", label: "Lịch sử gửi" },
 ] as const;
 
-export type TransitionOutcome = "applied" | "duplicate-changed" | "failed";
+export type TransitionOutcome = "applied" | "failed";
 
 export type SubmissionTransitionRequest = {
   submission: SubmissionReadItem;
   action: SubmissionAction;
-  /** P3.1-HF-R1: chi gui khi nguoi dung da xac nhan canh bao CCCD trung. */
-  acknowledgement?: { fingerprint: string; count: number };
 };
 
 export type SubmissionListProps = {
@@ -52,18 +48,10 @@ export type SubmissionListProps = {
   blockedSubmissionIds: ReadonlySet<string>;
   missingCccdSubmissionIds?: ReadonlySet<string>;
   compact?: boolean;
-  preflightBeforeSubmit?: boolean;
   officialSubmitLabel?: string;
-  duplicateConfirmationQuestion?: string;
-  duplicateConfirmationLabel?: string;
   queueFilter: SubmissionQueueFilter;
   onQueueFilterChange: (filter: SubmissionQueueFilter) => void;
   onLoadMore: () => void;
-  /**
-   * Preflight read-only khi cần xác nhận CCCD trùng. Trả về null khi server từ chối hoặc dữ liệu
-   * không projection được - khi đó không mở modal và không submit.
-   */
-  onPreflight: (submission: SubmissionReadItem) => Promise<DuplicateCccdPreflight | null>;
   onTransition: (input: SubmissionTransitionRequest) => Promise<TransitionOutcome>;
   onEditDraft: (submission: SubmissionReadItem) => void;
   onManageDocuments: (submission: SubmissionReadItem) => void;
@@ -72,12 +60,6 @@ export type SubmissionListProps = {
    * idempotency va cap nhat danh sach do parent dam nhiem (server la authority cuoi).
    */
   onDeleteDraft: (submission: SubmissionReadItem) => Promise<void>;
-};
-
-type PendingDuplicate = {
-  submission: SubmissionReadItem;
-  action: SubmissionAction;
-  preflight: DuplicateCccdPreflight;
 };
 
 export function DirectEntrySubmissionList({
@@ -89,22 +71,16 @@ export function DirectEntrySubmissionList({
   blockedSubmissionIds,
   missingCccdSubmissionIds,
   compact = false,
-  preflightBeforeSubmit = true,
   officialSubmitLabel,
-  duplicateConfirmationQuestion,
-  duplicateConfirmationLabel,
   queueFilter,
   onQueueFilterChange,
   onLoadMore,
-  onPreflight,
   onTransition,
   onEditDraft,
   onManageDocuments,
   onDeleteDraft,
 }: SubmissionListProps) {
   const [pendingDelete, setPendingDelete] = useState<SubmissionReadItem | null>(null);
-  const [pendingDuplicate, setPendingDuplicate] = useState<PendingDuplicate | null>(null);
-  const [checkingId, setCheckingId] = useState<string | null>(null);
   const [submittingId, setSubmittingId] = useState<string | null>(null);
   const inFlightRef = useRef<string | null>(null);
   const [blockedNotice, setBlockedNotice] = useState<string | null>(null);
@@ -112,12 +88,10 @@ export function DirectEntrySubmissionList({
   async function requestAction(
     submission: SubmissionReadItem,
     action: SubmissionAction,
-    forcePreflight = false,
   ) {
     const submissionId = submission.submission_id;
     if (
       busySubmissionId === submissionId ||
-      checkingId === submissionId ||
       submittingId === submissionId ||
       inFlightRef.current === submissionId
     ) {
@@ -140,64 +114,8 @@ export function DirectEntrySubmissionList({
     setBlockedNotice(null);
     inFlightRef.current = submissionId;
     try {
-      let targetSubmission = submission;
-      if (submittingDraft && (preflightBeforeSubmit || forcePreflight)) {
-        // Legacy REVIEW batches cannot use the DRAFT-only duplicate preflight.
-        setCheckingId(submissionId);
-        const preflight = await onPreflight(submission);
-        setCheckingId(null);
-        if (preflight === null) return;
-        targetSubmission = { ...submission, version: preflight.version };
-        if (preflight.conflict_count > 0) {
-          setPendingDuplicate({ submission: targetSubmission, action, preflight });
-          return;
-        }
-      }
       setSubmittingId(submissionId);
-      const outcome = await onTransition({ submission: targetSubmission, action });
-      setSubmittingId(null);
-      if (outcome === "duplicate-changed") {
-        inFlightRef.current = null;
-        await requestAction(targetSubmission, action, true);
-      }
-    } finally {
-      setCheckingId(null);
-      setSubmittingId(null);
-      inFlightRef.current = null;
-    }
-  }
-
-  async function confirmDuplicate() {
-    const current = pendingDuplicate;
-    if (current === null) return;
-    const submissionId = current.submission.submission_id;
-    if (
-      busySubmissionId === submissionId ||
-      submittingId === submissionId ||
-      inFlightRef.current === submissionId
-    ) {
-      return;
-    }
-    inFlightRef.current = submissionId;
-    setSubmittingId(submissionId);
-    try {
-      const outcome = await onTransition({
-        submission: current.submission,
-        action: current.action,
-        acknowledgement: {
-          fingerprint: current.preflight.fingerprint,
-          count: current.preflight.conflict_count,
-        },
-      });
-      if (outcome === "duplicate-changed") {
-        // Refresh the server version and conflict set; require another explicit confirmation.
-        setPendingDuplicate(null);
-        setSubmittingId(null);
-        inFlightRef.current = null;
-        await requestAction(current.submission, current.action, true);
-        return;
-      }
-      setPendingDuplicate(null);
+      await onTransition({ submission, action });
     } finally {
       setSubmittingId(null);
       inFlightRef.current = null;
@@ -211,11 +129,6 @@ export function DirectEntrySubmissionList({
     await onDeleteDraft(current);
     setPendingDelete(null);
   }
-
-  const duplicateBusy = pendingDuplicate !== null && (
-    busySubmissionId === pendingDuplicate.submission.submission_id ||
-    submittingId === pendingDuplicate.submission.submission_id
-  );
 
   const content = (
     <section
@@ -276,9 +189,8 @@ export function DirectEntrySubmissionList({
         {submissions.map((submission) => {
           const actions = actionsForSubmission(submission);
           const busy = busySubmissionId === submission.submission_id;
-          const checking = checkingId === submission.submission_id;
           const submitting = submittingId === submission.submission_id;
-          const working = busy || checking || submitting;
+          const working = busy || submitting;
           const terminal = submission.state === "SUBMITTED";
           return (
             <li
@@ -354,7 +266,7 @@ export function DirectEntrySubmissionList({
                       disabled={working}
                       onClick={() => void requestAction(submission, displayedAction)}
                     >
-                      {working ? (checking ? "Đang kiểm tra…" : "Đang gửi…") : displayedAction.label}
+                      {working ? "Đang gửi…" : displayedAction.label}
                     </button>
                   );
                 })}
@@ -419,18 +331,6 @@ export function DirectEntrySubmissionList({
           )}
         </AlertDialog.Portal>
       </AlertDialog.Root>
-
-      <DirectEntryDuplicateCccdDialog
-        preflight={pendingDuplicate?.preflight ?? null}
-        submitting={duplicateBusy}
-        confirmationQuestion={duplicateConfirmationQuestion}
-        confirmationLabel={duplicateConfirmationLabel}
-        onBack={() => setPendingDuplicate(null)}
-        onConfirm={() => void confirmDuplicate()}
-        onOpenChange={(open) => {
-          if (!open) setPendingDuplicate(null);
-        }}
-      />
     </section>
   );
 
