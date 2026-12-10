@@ -519,3 +519,37 @@ test("canActorMutateCycleTags & canActorQuickMoveCycleStage lock unclaimed QUEUE
     false,
   );
 });
+
+test("CrmAnalyticsSummary accepts additive 0-PII omnichannel summary fields", () => {
+  /** @type {import("./crm-contract.ts").CrmAnalyticsSummary} */
+  const summary = {
+    date_from: "2026-12-01",
+    date_to: "2026-12-10",
+    funnel: {
+      total_cycles: 10,
+      queued_count: 2,
+      assigned_count: 5,
+      contacting_count: 3,
+      interview_scheduled_count: 1,
+      waiting_intake_count: 1,
+      converted_count: 2,
+      closed_no_convert_count: 1,
+      pending_reconcile_count: 0,
+      conversion_rate_pct: 20,
+    },
+    by_source_channel: [],
+    by_campaign: [],
+    by_mkt_staff: [],
+    by_project: [],
+    omnichannel: {
+      total_conversations: 14,
+      zalo_conversations: 9,
+      facebook_conversations: 5,
+      phone_captured_count: 6,
+      sla_breached_open_count: 1,
+      avg_first_response_seconds: 185,
+    },
+  };
+  assert.equal(summary.omnichannel?.total_conversations, 14);
+  assert.equal(summary.omnichannel?.avg_first_response_seconds, 185);
+});

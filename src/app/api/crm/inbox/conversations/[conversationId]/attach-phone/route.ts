@@ -1,0 +1,27 @@
+import "server-only";
+
+import { getDirectEntryActor } from "@/lib/auth/direct-entry-session";
+import { handlePostCrmInboxConversationAttachPhone } from "@/lib/crm/crm-inbox-api";
+import { createCrmInboxRepository } from "@/lib/crm/crm-inbox-repository";
+import { createDirectEntryActorRepository } from "@/lib/direct-entry/actor-context-repository";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+
+const dependencies = {
+  resolveSession: () => getDirectEntryActor(createDirectEntryActorRepository()),
+  repository: createCrmInboxRepository(),
+};
+
+export async function POST(
+  request: Request,
+  context: { params: Promise<{ conversationId: string }> },
+): Promise<Response> {
+  const { conversationId } = await context.params;
+  return handlePostCrmInboxConversationAttachPhone(
+    request,
+    conversationId,
+    process.env.DIRECT_ENTRY_API_ENABLED,
+    dependencies,
+  );
+}

@@ -30,6 +30,12 @@ test("safe destination allowlist: static routes, allowlisted tabs, and canonical
   assert.equal(resolveSafeAuthDestination("/leave?tab=explanations"), "/leave?tab=explanations");
   assert.equal(resolveSafeAuthDestination("/crm"), "/crm");
   assert.equal(resolveSafeAuthDestination("/crm/leads"), "/crm/leads");
+  assert.equal(resolveSafeAuthDestination("/crm/inbox"), "/crm/inbox");
+  assert.equal(
+    resolveSafeAuthDestination("/crm/inbox?conversationId=11111111-1111-4111-8111-111111111111&evil=1"),
+    "/crm/inbox?conversationId=11111111-1111-4111-8111-111111111111",
+  );
+  assert.equal(resolveSafeAuthDestination("/crm/inbox?conversationId=not-a-uuid"), "/crm/inbox");
   assert.equal(resolveSafeAuthDestination("/crm/re-engagement"), "/crm/re-engagement");
   assert.equal(resolveSafeAuthDestination("/crm/management"), "/crm/management");
   for (const tab of ["queue", "reconcile", "settings", "analytics"]) {

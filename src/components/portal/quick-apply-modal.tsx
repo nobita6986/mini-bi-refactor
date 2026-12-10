@@ -92,6 +92,66 @@ function mapQuickApplyErrorMessage(
   };
 }
 
+const ZALO_OA_ID_PATTERN = /^[A-Za-z0-9._-]+$/;
+
+export function resolveQuickApplyZaloCtaUrl(
+  rawOaId: string | undefined = process.env.NEXT_PUBLIC_ZALO_OA_ID,
+): string | null {
+  const oaId = typeof rawOaId === "string" ? rawOaId.trim() : "";
+  if (!oaId || !ZALO_OA_ID_PATTERN.test(oaId)) {
+    return null;
+  }
+  return `https://zalo.me/${oaId}`;
+}
+
+export function QuickApplySuccessPanel({
+  jobSummaryLine,
+  onClose,
+  zaloOaId = process.env.NEXT_PUBLIC_ZALO_OA_ID,
+}: {
+  jobSummaryLine: string;
+  onClose: () => void;
+  zaloOaId?: string;
+}) {
+  const zaloCtaUrl = resolveQuickApplyZaloCtaUrl(zaloOaId);
+
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      data-testid="quick-apply-success"
+      className="quick-apply-success"
+    >
+      <div className="quick-apply-success-icon" aria-hidden="true">
+        ✓
+      </div>
+      <h3 className="quick-apply-success-title">Đã gửi đơn ứng tuyển</h3>
+      <p className="quick-apply-success-desc">
+        Thông tin ứng tuyển cho vị trí tại{" "}
+        <strong>{jobSummaryLine}</strong> đã được chuyển tới phụ trách tuyển dụng.
+      </p>
+      {zaloCtaUrl && (
+        <a
+          href={zaloCtaUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          data-testid="quick-apply-zalo-cta"
+          className="cta-zalo inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-[10px] px-4 py-2.5 text-sm font-bold no-underline shadow-sm transition-opacity hover:opacity-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-500"
+        >
+          Nhận lịch phỏng vấn qua Zalo HRPartner
+        </a>
+      )}
+      <button
+        type="button"
+        className="quick-apply-submit-btn"
+        onClick={onClose}
+      >
+        Đóng
+      </button>
+    </div>
+  );
+}
+
 export function QuickApplyModal({
   job,
   onClose,
@@ -292,28 +352,11 @@ function QuickApplyModalInner({
 
         <div className="quick-apply-body">
           {submittedAt ? (
-            <div
-              role="status"
-              aria-live="polite"
-              data-testid="quick-apply-success"
-              className="quick-apply-success"
-            >
-              <div className="quick-apply-success-icon" aria-hidden="true">
-                ✓
-              </div>
-              <h3 className="quick-apply-success-title">Đã gửi đơn ứng tuyển</h3>
-              <p className="quick-apply-success-desc">
-                Thông tin ứng tuyển cho vị trí tại{" "}
-                <strong>{jobSummaryLine}</strong> đã được chuyển tới phụ trách tuyển dụng.
-              </p>
-              <button
-                type="button"
-                className="quick-apply-submit-btn"
-                onClick={onClose}
-              >
-                Đóng
-              </button>
-            </div>
+            <QuickApplySuccessPanel
+              jobSummaryLine={jobSummaryLine}
+              onClose={onClose}
+              zaloOaId={process.env.NEXT_PUBLIC_ZALO_OA_ID}
+            />
           ) : (
             <form
               className="quick-apply-form"

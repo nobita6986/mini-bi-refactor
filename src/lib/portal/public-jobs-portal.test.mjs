@@ -1976,3 +1976,67 @@ test("portal.css applies high-contrast night mode overrides on drawer context he
     /@media \(max-width: 899px\)[\s\S]*?\.worker-menu-popover,\s*\.worker-work-menu-popover\s*\{[\s\S]*?right:\s*12px;[\s\S]*?left:\s*auto;[\s\S]*?max-width:\s*calc\(100vw - 24px\);[\s\S]*?background:\s*var\(--hud-surface-elevated\);[\s\S]*?z-index:\s*120;/,
   );
 });
+
+test("QuickApplySuccessPanel renders conditional Zalo HRPartner CTA only when NEXT_PUBLIC_ZALO_OA_ID is valid", async () => {
+  const { QuickApplySuccessPanel, resolveQuickApplyZaloCtaUrl } = await import(
+    "../../components/portal/quick-apply-modal.tsx"
+  );
+
+  // URL validator accepts trimmed digits/alphanumeric/._- and rejects unsafe/empty values
+  assert.equal(resolveQuickApplyZaloCtaUrl("1234567890123456789"), "https://zalo.me/1234567890123456789");
+  assert.equal(resolveQuickApplyZaloCtaUrl("  hrpartner.oa_1-vn  "), "https://zalo.me/hrpartner.oa_1-vn");
+  for (const invalid of [undefined, "", "   ", "https://zalo.me/123", "oa/evil", "oa?x=1", "oa 123", "javascript:alert(1)"]) {
+    assert.equal(resolveQuickApplyZaloCtaUrl(invalid), null, `expected null for ${String(invalid)}`);
+  }
+
+  const previousOaId = process.env.NEXT_PUBLIC_ZALO_OA_ID;
+  try {
+    delete process.env.NEXT_PUBLIC_ZALO_OA_ID;
+    const withoutOaHtml = renderToStaticMarkup(
+      createElement(QuickApplySuccessPanel, {
+        jobSummaryLine: "Công Ty Heriz · KCN Bình Xuyên · Phú Thọ",
+        onClose: () => {},
+      }),
+    );
+    assert.match(withoutOaHtml, /Đã gửi đơn ứng tuyển/);
+    assert.doesNotMatch(withoutOaHtml, /quick-apply-zalo-cta|https:\/\/zalo\.me|Nhận lịch phỏng vấn qua Zalo HRPartner/);
+
+    process.env.NEXT_PUBLIC_ZALO_OA_ID = "   ";
+    const blankOaHtml = renderToStaticMarkup(
+      createElement(QuickApplySuccessPanel, {
+        jobSummaryLine: "Công Ty Heriz · KCN Bình Xuyên · Phú Thọ",
+        onClose: () => {},
+      }),
+    );
+    assert.doesNotMatch(blankOaHtml, /quick-apply-zalo-cta|https:\/\/zalo\.me/);
+
+    process.env.NEXT_PUBLIC_ZALO_OA_ID = " 314159265358979 ";
+    const withOaHtml = renderToStaticMarkup(
+      createElement(QuickApplySuccessPanel, {
+        jobSummaryLine: "Công Ty Heriz · KCN Bình Xuyên · Phú Thọ",
+        onClose: () => {},
+      }),
+    );
+    assert.match(withOaHtml, /data-testid="quick-apply-zalo-cta"/);
+    assert.match(withOaHtml, /href="https:\/\/zalo\.me\/314159265358979"/);
+    assert.match(withOaHtml, /target="_blank"/);
+    assert.match(withOaHtml, /rel="noopener noreferrer"/);
+    assert.match(withOaHtml, /Nhận lịch phỏng vấn qua Zalo HRPartner/);
+
+    // Malformed env value renders nothing extra
+    process.env.NEXT_PUBLIC_ZALO_OA_ID = "../bad/path";
+    const malformedOaHtml = renderToStaticMarkup(
+      createElement(QuickApplySuccessPanel, {
+        jobSummaryLine: "Công Ty Heriz · KCN Bình Xuyên · Phú Thọ",
+        onClose: () => {},
+      }),
+    );
+    assert.doesNotMatch(malformedOaHtml, /quick-apply-zalo-cta|https:\/\/zalo\.me/);
+  } finally {
+    if (previousOaId === undefined) {
+      delete process.env.NEXT_PUBLIC_ZALO_OA_ID;
+    } else {
+      process.env.NEXT_PUBLIC_ZALO_OA_ID = previousOaId;
+    }
+  }
+});

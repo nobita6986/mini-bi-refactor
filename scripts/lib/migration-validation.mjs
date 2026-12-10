@@ -789,6 +789,21 @@ export const CRM_V1_PHASE2_RPC_SIGNATURES = Object.freeze([
   "public.crm_convert_tier1_by_cccd_v1(uuid, uuid, uuid, text, text, date, text, text, text, text, text, text)",
   "public.crm_get_reference_catalogs_v1(uuid, uuid)",
 ]);
+export const CRM_V1_PHASE3_OMNICHANNEL_MIGRATION_NAME =
+  "20261210120000_crm_v1_phase3_omnichannel_inbox.sql";
+export const CRM_V1_PHASE3_OMNICHANNEL_RPC_SIGNATURES = Object.freeze([
+  "public.crm_list_channel_accounts_v1(uuid, uuid, boolean)",
+  "public.crm_upsert_channel_account_v1(uuid, uuid, uuid, integer, text, text, text, text, text, text, text, timestamp with time zone, timestamp with time zone, text, text, boolean, text)",
+  "public.crm_get_channel_credentials_internal_v1(uuid, text, text, integer)",
+  "public.crm_update_channel_token_refresh_v1(uuid, text, text, timestamp with time zone, timestamp with time zone, text)",
+  "public.crm_ingest_webhook_event_v1(text, text, text, text, text, text, text, jsonb, text, text, text, text, text, timestamp with time zone)",
+  "public.crm_list_conversations_v1(uuid, uuid, text, text, uuid, boolean, text, integer, integer)",
+  "public.crm_get_conversation_thread_v1(uuid, uuid, uuid, uuid, uuid, integer)",
+  "public.crm_assign_or_claim_conversation_v1(uuid, uuid, text, uuid, uuid, text, text)",
+  "public.crm_record_outbound_message_v1(uuid, uuid, uuid, uuid, uuid, uuid, text, text, text, text, jsonb, text, text, text)",
+  "public.crm_attach_phone_to_social_contact_v1(uuid, uuid, uuid, text, boolean, text)",
+  "public.crm_list_quick_replies_v1(uuid, uuid, text)",
+]);
 export const HR_BULLETINS_RPC_SIGNATURES = Object.freeze([
   "public.hr_bulletin_list_mobile_feed(uuid, uuid, text, integer, boolean, timestamp with time zone, uuid, integer)",
   "public.hr_bulletin_get_detail(uuid, uuid, uuid, boolean)",
@@ -1188,6 +1203,7 @@ export function buildS0T1CAppliedFlags(appliedMapOrSet) {
     ),
     crmV1FoundationApplied: has(CRM_V1_FOUNDATION_MIGRATION_NAME),
     crmV1Phase2Applied: has(CRM_V1_PHASE2_MIGRATION_NAME),
+    crmV1Phase3OmnichannelApplied: has(CRM_V1_PHASE3_OMNICHANNEL_MIGRATION_NAME),
   };
 }
 
@@ -1288,6 +1304,7 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
     hrpTechFixesSessionPmFilterApplied = false,
     crmV1FoundationApplied = false,
     crmV1Phase2Applied = false,
+    crmV1Phase3OmnichannelApplied = false,
   } = flags ?? {};
 
   const rawBaseAllowlist = extractS0T1CAllowlistSignatures(migrationSql);
@@ -1494,6 +1511,7 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
       : []),
     ...(crmV1FoundationApplied ? CRM_V1_FOUNDATION_RPC_SIGNATURES : []),
     ...(crmV1Phase2Applied ? CRM_V1_PHASE2_RPC_SIGNATURES : []),
+    ...(crmV1Phase3OmnichannelApplied ? CRM_V1_PHASE3_OMNICHANNEL_RPC_SIGNATURES : []),
   ]
     .filter((sig) => !pr28CleanupApplied || !PR28_CLEANUP_RETIRED_RPC_SIGNATURES.includes(sig))
     .filter(

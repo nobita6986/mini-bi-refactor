@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import {
   ArrowRight,
   Calendar,
@@ -10,8 +11,11 @@ import {
   Copy,
   ExternalLink,
   Lock,
+  MessageSquare,
   Phone,
+  Send,
   ShieldAlert,
+  Sparkles,
   UserCheck,
   X,
 } from "lucide-react";
@@ -32,6 +36,7 @@ import {
   type CrmCareCycleDetail,
   type CrmCatalogs,
   type CrmMutableStage,
+  type CrmQueueState,
   type CrmTier1CccdConvertResult,
 } from "@/lib/crm/crm-contract";
 import { StatusBadge } from "@/components/ui/badge";
@@ -61,6 +66,12 @@ import {
   vnLocalDatetimeToIso,
 } from "./crm-quick-log-popover";
 import { CrmTagBadge, CrmTagPickerPopover } from "./crm-tag-badge";
+import {
+  CrmInboxMessageBubble,
+  crmInboxErrorMessage,
+  resolveInboxWindowStatus,
+  type CrmInboxThreadPayload,
+} from "./crm-inbox-workspace";
 import styles from "./crm-shared.module.css";
 
 const TIER_LABELS: Readonly<Record<string, string>> = {
@@ -88,6 +99,306 @@ const APPT_STATUS_LABELS: Readonly<Record<CrmAppointmentStatus, string>> = {
   NO_SHOW: "Không đến / Trễ hẹn",
   CANCELLED: "Đã hủy",
 };
+
+export function CrmLeadInboxPanel({
+  careCycleId,
+  contactId,
+  phoneMasked,
+  hasPhone,
+  canManageCrm,
+  queueState,
+  onMutated,
+  initialThread,
+}: {
+  careCycleId: string;
+  contactId: string;
+  phoneMasked: boolean;
+  hasPhone: boolean;
+  canManageCrm: boolean;
+  queueState: CrmQueueState;
+  onMutated?: () => void;
+  initialThread?: CrmInboxThreadPayload | null;
+}) {
+  const notify = useNotify();
+  const [thread, setThread] = useState<CrmInboxThreadPayload | null>(
+    initialThread ?? null,
+  );
+  const [loading, setLoading] = useState(initialThread === undefined);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [replyText, setReplyText] = useState("");
+  const [sendingReply, setSendingReply] = useState(false);
+  const [sendingZns, setSendingZns] = useState(false);
+  const [znsSuccess, setZnsSuccess] = useState<string | null>(null);
+
+  const loadThread = useCallback(async () => {
+    setLoading(true);
+    setLoadError(null);
+    const res = await crmApiFetch<CrmInboxThreadPayload>(
+      `/api/crm/inbox/thread?care_cycle_id=${encodeURIComponent(careCycleId)}&limit=15`,
+    );
+    setLoading(false);
+    if (!res.ok) {
+      setLoadError(crmInboxErrorMessage(res.code, res.message));
+      setThread(null);
+      return;
+    }
+    setThread(res.data);
+  }, [careCycleId]);
+
+  useEffect(() => {
+    if (initialThread !== undefined) return;
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (!cancelled) {
+        setZnsSuccess(null);
+        setReplyText("");
+        void loadThread();
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [careCycleId, initialThread, loadThread]);
+
+  const windowStatus = useMemo(
+    () => (thread ? resolveInboxWindowStatus(thread) : null),
+    [thread],
+  );
+
+  const canInteract = canManageCrm || (!phoneMasked && queueState === "ASSIGNED");
+  const canReply = Boolean(
+    thread?.conversation && windowStatus?.canSendMessage && canInteract,
+  );
+  const canSendZns = Boolean(hasPhone && !phoneMasked && canInteract);
+
+  const handleSendQuickReply = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!thread?.conversation) return;
+    const text = replyText.trim();
+    if (!text) return;
+    setSendingReply(true);
+    const key = newIdempotencyKey("drawer_msg");
+    const res = await crmJsonRequest<Record<string, unknown>>(
+      `/api/crm/inbox/conversations/${thread.conversation.conversation_id}/messages`,
+      {
+        method: "POST",
+        idempotencyKey: key,
+        body: {
+          body_text: text,
+          content_type: "TEXT",
+          idempotency_key: key,
+        },
+      },
+    );
+    setSendingReply(false);
+    if (!res.ok) {
+      notify.error({
+        title: "Chưa gửi được tin nhắn",
+        description: crmInboxErrorMessage(res.code, res.message),
+      });
+      return;
+    }
+    setReplyText("");
+    notify.success({ title: "Đã gửi tin nhắn tới ứng viên" });
+    await loadThread();
+    onMutated?.();
+  };
+
+  const handleSendZnsInvite = async () => {
+    setSendingZns(true);
+    setZnsSuccess(null);
+    const key = newIdempotencyKey("drawer_zns");
+    const res = await crmJsonRequest<Record<string, unknown>>(
+      "/api/crm/inbox/zns-invite",
+      {
+        method: "POST",
+        idempotencyKey: key,
+        body: {
+          care_cycle_id: careCycleId,
+          contact_id: contactId,
+          channel_account_id:
+            thread?.conversation?.channel_kind === "ZALO_OA"
+              ? thread.conversation.channel_account_id
+              : undefined,
+          idempotency_key: key,
+        },
+      },
+    );
+    setSendingZns(false);
+    if (!res.ok) {
+      notify.error({
+        title: "Gửi lời mời ZNS thất bại",
+        description: crmInboxErrorMessage(res.code, res.message),
+      });
+      return;
+    }
+    const msg = "Đã gửi lời mời tư vấn Zalo OA (ZNS) thành công.";
+    setZnsSuccess(msg);
+    notify.success({ title: msg });
+    await loadThread();
+    onMutated?.();
+  };
+
+  const recentMessages = thread?.messages ? thread.messages.slice(-8) : [];
+
+  return (
+    <section
+      className="rounded-2xl border border-border bg-surface p-4 space-y-3"
+      data-testid="drawer-inbox-section"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2 min-w-0">
+          <MessageSquare className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
+          <h3 className="text-sm font-semibold text-[var(--navy)]">
+            Hội thoại Zalo OA / FB
+          </h3>
+          {thread?.conversation ? (
+            <StatusBadge tone="info">
+              {thread.conversation.channel_kind === "ZALO_OA" ? "Zalo OA" : "Facebook"}
+            </StatusBadge>
+          ) : null}
+        </div>
+        {thread?.conversation ? (
+          <Link
+            href={`/crm/inbox?conversationId=${thread.conversation.conversation_id}`}
+            data-testid="drawer-open-full-inbox-link"
+            className="inline-flex min-h-9 items-center gap-1 rounded-full border border-primary/35 bg-primary/10 px-3 py-1 text-xs font-semibold text-primary hover:bg-primary/15"
+          >
+            <span>Mở trong Hộp thư đầy đủ</span>
+            <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+          </Link>
+        ) : null}
+      </div>
+
+      {loading ? (
+        <div className="h-20 animate-pulse rounded-xl bg-surface-muted" />
+      ) : loadError ? (
+        <p className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs text-rose-700 dark:text-rose-200">
+          {loadError}
+        </p>
+      ) : thread?.conversation ? (
+        <div className="space-y-2.5">
+          {windowStatus ? (
+            <div
+              className={cn(
+                "flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs font-medium",
+                windowStatus.tone === "expired"
+                  ? "border-rose-500/35 bg-rose-500/10 text-rose-800 dark:text-rose-200"
+                  : windowStatus.tone === "handover"
+                    ? "border-amber-500/35 bg-amber-500/10 text-amber-900 dark:text-amber-200"
+                    : "border-emerald-500/35 bg-emerald-500/10 text-emerald-900 dark:text-emerald-200",
+              )}
+            >
+              <span>{windowStatus.primaryText}</span>
+              {windowStatus.showZnsCta ? (
+                <Button
+                  type="button"
+                  variant="primary"
+                  size="sm"
+                  loading={sendingZns}
+                  disabled={!canSendZns}
+                  data-testid="drawer-zns-invite-btn"
+                  onClick={() => void handleSendZnsInvite()}
+                >
+                  <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Gửi lời mời tư vấn Zalo OA (ZNS)</span>
+                </Button>
+              ) : null}
+            </div>
+          ) : null}
+
+          <div
+            className="flex max-h-60 flex-col gap-2 overflow-y-auto rounded-xl border border-border bg-surface-muted p-2.5"
+            data-testid="drawer-inbox-messages"
+          >
+            {recentMessages.length === 0 ? (
+              <p className="py-3 text-center text-xs text-muted">
+                Chưa có tin nhắn gần đây.
+              </p>
+            ) : (
+              recentMessages.map((msg) => (
+                <CrmInboxMessageBubble
+                  key={msg.message_id}
+                  message={msg}
+                  customerFallbackName={thread.conversation?.external_display_name}
+                  phoneMasked={thread.phone_masked}
+                />
+              ))
+            )}
+          </div>
+
+          <form
+            onSubmit={(e) => void handleSendQuickReply(e)}
+            data-testid="drawer-inbox-reply-form"
+            className="flex items-center gap-2"
+          >
+            <input
+              type="text"
+              disabled={!canReply || sendingReply}
+              data-testid="drawer-inbox-reply-input"
+              aria-label="Trả lời nhanh qua Zalo OA hoặc Facebook"
+              placeholder={
+                canReply
+                  ? "Nhắn nhanh tới ứng viên..."
+                  : "Nhận chăm sóc hoặc mở lại cửa sổ ZNS để nhắn tin"
+              }
+              className="min-h-10 min-w-0 flex-1 rounded-xl border border-border bg-surface px-3 py-1.5 text-xs text-foreground"
+              value={replyText}
+              onChange={(e) => setReplyText(e.target.value)}
+            />
+            <Button
+              type="submit"
+              variant="primary"
+              size="sm"
+              loading={sendingReply}
+              disabled={!canReply || !replyText.trim()}
+              data-testid="drawer-inbox-reply-send"
+            >
+              <Send className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Gửi</span>
+            </Button>
+          </form>
+        </div>
+      ) : (
+        <div
+          className="space-y-2.5 rounded-xl border border-dashed border-border bg-surface-muted p-3 text-xs"
+          data-testid="drawer-zns-empty-state"
+        >
+          <p className="text-muted">
+            Ứng viên chưa có hội thoại Zalo OA / Facebook Fanpage. Gửi lời mời ZNS kèm nút kết nối để mở luồng chat OA.
+          </p>
+          {znsSuccess ? (
+            <p className="flex items-center gap-1.5 font-semibold text-emerald-700 dark:text-emerald-300">
+              <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>{znsSuccess}</span>
+            </p>
+          ) : null}
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              type="button"
+              variant="primary"
+              size="sm"
+              loading={sendingZns}
+              disabled={!canSendZns}
+              data-testid="drawer-zns-invite-btn"
+              onClick={() => void handleSendZnsInvite()}
+            >
+              <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Gửi lời mời tư vấn Zalo OA (ZNS)</span>
+            </Button>
+            {!canSendZns ? (
+              <span className="text-[11px] text-muted">
+                {phoneMasked || (!canManageCrm && queueState !== "ASSIGNED")
+                  ? "Nhận chăm sóc hồ sơ trước khi gửi ZNS."
+                  : "Cần có số điện thoại hợp lệ để gửi ZNS."}
+              </span>
+            ) : null}
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
 
 export function CrmLeadDrawer({
   careCycleId,
@@ -1105,8 +1416,21 @@ export function CrmLeadDrawer({
                     </section>
                   </div>
 
-                  {/* RIGHT PANE: Attempt Log, Appointments & Timeline */}
+                  {/* RIGHT PANE: Omnichannel Chat / ZNS Invite, Attempt Log, Appointments & Timeline */}
                   <div className="space-y-4 min-w-0">
+                    <CrmLeadInboxPanel
+                      careCycleId={detail.cycle.care_cycle_id}
+                      contactId={detail.contact.contact_id}
+                      phoneMasked={detail.cycle.phone_masked}
+                      hasPhone={detail.phones.length > 0}
+                      canManageCrm={Boolean(access?.can_manage_crm)}
+                      queueState={detail.cycle.queue_state}
+                      onMutated={() => {
+                        void loadDetail(detail.cycle.care_cycle_id);
+                        onMutated();
+                      }}
+                    />
+
                     <section className="rounded-2xl border border-border bg-surface p-4 space-y-3">
                       <h3 className="text-sm font-semibold text-[var(--navy)]">
                         Ghi nhận cuộc gọi / Zalo & Hẹn gọi lại
