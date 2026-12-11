@@ -90,6 +90,13 @@ export type WorkerDetailProjection = {
   intakeConfirmationStatus?: "PENDING" | "CONFIRMED" | null;
   intakeConfirmedAt?: string | null;
   transferSourceEntryId?: string | null;
+  assignmentKind?: "STANDARD" | "TEMPORARY_LOAN";
+  loanHomeEntryId?: string | null;
+  loanHomeProjectName?: string | null;
+  countsForRecruitmentKpi?: boolean;
+  activeLoanOutProjectName?: string | null;
+  pendingLoanTargetEntryId?: string | null;
+  pendingLoanTargetProjectName?: string | null;
   canSelfWithdraw?: boolean;
   documents: WorkerDetailDocument[];
   /** null khi actor thieu `document_view` (server khong tra du lieu portrait). */
@@ -350,6 +357,30 @@ export function projectWorkerDetail(value: unknown, expectedEntryId: string): Wo
       (typeof entry.transfer_source_entry_id !== "string" || !UUID.test(entry.transfer_source_entry_id))) {
     return null;
   }
+  if (Object.hasOwn(entry, "assignment_kind") &&
+      entry.assignment_kind !== "STANDARD" && entry.assignment_kind !== "TEMPORARY_LOAN") {
+    return null;
+  }
+  for (const uuidOptKey of ["loan_home_entry_id", "pending_loan_target_entry_id"] as const) {
+    if (Object.hasOwn(entry, uuidOptKey) && entry[uuidOptKey] !== null &&
+        (typeof entry[uuidOptKey] !== "string" || !UUID.test(entry[uuidOptKey]))) {
+      return null;
+    }
+  }
+  for (const strOptKey of [
+    "loan_home_project_name",
+    "active_loan_out_project_name",
+    "pending_loan_target_project_name",
+  ] as const) {
+    if (Object.hasOwn(entry, strOptKey) && entry[strOptKey] !== null &&
+        typeof entry[strOptKey] !== "string") {
+      return null;
+    }
+  }
+  if (Object.hasOwn(entry, "counts_for_recruitment_kpi") &&
+      typeof entry.counts_for_recruitment_kpi !== "boolean") {
+    return null;
+  }
   if (Object.hasOwn(entry, "can_self_withdraw") && typeof entry.can_self_withdraw !== "boolean") {
     return null;
   }
@@ -393,6 +424,27 @@ export function projectWorkerDetail(value: unknown, expectedEntryId: string): Wo
       : {}),
     ...(Object.hasOwn(entry, "transfer_source_entry_id")
       ? { transferSourceEntryId: entry.transfer_source_entry_id as string | null }
+      : {}),
+    ...(Object.hasOwn(entry, "assignment_kind")
+      ? { assignmentKind: entry.assignment_kind as "STANDARD" | "TEMPORARY_LOAN" }
+      : {}),
+    ...(Object.hasOwn(entry, "loan_home_entry_id")
+      ? { loanHomeEntryId: entry.loan_home_entry_id as string | null }
+      : {}),
+    ...(Object.hasOwn(entry, "loan_home_project_name")
+      ? { loanHomeProjectName: entry.loan_home_project_name as string | null }
+      : {}),
+    ...(Object.hasOwn(entry, "counts_for_recruitment_kpi")
+      ? { countsForRecruitmentKpi: entry.counts_for_recruitment_kpi as boolean }
+      : {}),
+    ...(Object.hasOwn(entry, "active_loan_out_project_name")
+      ? { activeLoanOutProjectName: entry.active_loan_out_project_name as string | null }
+      : {}),
+    ...(Object.hasOwn(entry, "pending_loan_target_entry_id")
+      ? { pendingLoanTargetEntryId: entry.pending_loan_target_entry_id as string | null }
+      : {}),
+    ...(Object.hasOwn(entry, "pending_loan_target_project_name")
+      ? { pendingLoanTargetProjectName: entry.pending_loan_target_project_name as string | null }
       : {}),
     ...(Object.hasOwn(entry, "can_self_withdraw")
       ? { canSelfWithdraw: entry.can_self_withdraw as boolean }

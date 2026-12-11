@@ -1392,4 +1392,84 @@ describe("HomeWorkspace 8+1 Cards, Ranking & Hygiene", () => {
     assert.equal(html.includes("Hộp thư chưa phân công"), false);
     assertNoForbiddenStrings(html, "home-crm-disputes-all-roles");
   });
+
+  it("PR #101 HF1: RecruitOpsCard renders TEMPORARY_LOAN_NOTIFICATION approve/reject/Mở & Xác nhận and TRANSFER_NOTIFICATION pointing to Home Project A", () => {
+    const loanAndTransferSummary = makeBaseSummary({
+      capabilities: makeCapabilities({
+        can_direct_entry: true,
+        is_project_manager: true,
+        can_salary_advance: true,
+      }),
+      cards_status: {
+        profile_banner: "ok",
+        card_crm_operate: "disabled",
+        card_crm_manage: "disabled",
+        card_recruit_ops: "ok",
+        card_manager_people: "disabled",
+        card_attendance_self: "disabled",
+        card_partner_finance: "disabled",
+        card_admin: "disabled",
+        card_bod_0pii: "disabled",
+      },
+      card_recruit_ops: {
+        is_project_manager: true,
+        my_hired_week_count: 1,
+        my_hired_month_count: 1,
+        pending_confirmation_count: 0,
+        cccd_needs_review_count: 0,
+        open_posts_count: 2,
+        my_open_posts_count: 1,
+        transfer_unread_count: 2,
+        pending_items: [
+          {
+            entry_id: "8b15ad6c-4390-4d00-95a5-521e19bc1321",
+            employee_code: "hrp-2026-004455",
+            worker_name: "Dương Trung Thành",
+            project_id: "Dongyang",
+            project_name: "Công Ty Tnhh Công Nghệ Lens Việt Nam",
+            source_project_name: "Công Ty Tnhh Dongyang Electronics Việt Nam",
+            target_entry_id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+            target_project_id: "LENS",
+            target_project_name: "Công Ty Tnhh Công Nghệ Lens Việt Nam",
+            notification_kind: "TEMPORARY_LOAN",
+            deep_link_path: "/direct-entry/workers?scope=managed&project_id=Dongyang&entry_id=8b15ad6c-4390-4d00-95a5-521e19bc1321",
+            issue_kind: "TEMPORARY_LOAN_NOTIFICATION",
+            notification_id: "notif-loan-1",
+            first_work_date: "2026-12-11",
+          },
+          {
+            entry_id: "77777777-7777-4777-8777-777777777777",
+            employee_code: "hrp-2026-004400",
+            worker_name: "Nguyễn Văn Chuyển",
+            project_id: "Dongyang",
+            project_name: "Dự án Đích C",
+            source_project_name: "Công Ty Tnhh Dongyang Electronics Việt Nam",
+            target_entry_id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+            target_project_id: "PRJ_C",
+            target_project_name: "Dự án Đích C",
+            notification_kind: "PERMANENT_TRANSFER",
+            deep_link_path: "/direct-entry/workers?scope=managed&project_id=Dongyang&entry_id=77777777-7777-4777-8777-777777777777",
+            issue_kind: "TRANSFER_NOTIFICATION",
+            notification_id: "notif-xfer-1",
+            first_work_date: "2026-12-11",
+          },
+        ],
+      },
+    });
+
+    const html = renderToStaticMarkup(
+      React.createElement(HomeWorkspace, { initialSummary: loanAndTransferSummary }),
+    );
+    assert.ok(html.includes("Tăng cường &amp; Điều chuyển") || html.includes("Tăng cường & Điều chuyển"));
+    assert.ok(html.includes("Tăng cường chờ xác nhận"));
+    assert.ok(html.includes("Điều chuyển cần cho nghỉ"));
+    assert.ok(html.includes('data-testid="home-loan-approve-aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"'));
+    assert.ok(html.includes('data-testid="home-loan-reject-aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"'));
+    assert.ok(html.includes('data-testid="home-loan-open-8b15ad6c-4390-4d00-95a5-521e19bc1321"'));
+    assert.ok(html.includes("Mở &amp; Xác nhận") || html.includes("Mở & Xác nhận"));
+    assert.ok(html.includes("Mở &amp; Cho nghỉ") || html.includes("Mở & Cho nghỉ"));
+    assert.ok(html.includes("project_id=Dongyang"));
+    assert.equal(html.includes("project_id=LENS"), false, "Must NEVER link Home PM to Target Project B");
+    assertNoForbiddenStrings(html, "home-temporary-loan-actions");
+  });
 });

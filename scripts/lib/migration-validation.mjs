@@ -933,6 +933,11 @@ export const CRM_DISPUTE_QLDA_AND_RESOLVER_REPLACED_RPC_SIGNATURES = Object.free
   "public.crm_resolve_reconcile_conversion_v1(uuid, uuid, uuid, integer, text, text, uuid, text)",
   "public.crm_list_pm_pending_handoffs_v1(uuid, uuid, text)",
 ]);
+export const WORKER_IDENTITY_TEMPORARY_LOAN_MIGRATION_NAME =
+  "20261211220000_worker_identity_temporary_loan_secondment.sql";
+export const WORKER_IDENTITY_TEMPORARY_LOAN_RPC_SIGNATURES = Object.freeze([
+  "public.worker_identity_confirm_temporary_loan(uuid, uuid, uuid, text, text, text)",
+]);
 export const HR_BULLETINS_RPC_SIGNATURES = Object.freeze([
   "public.hr_bulletin_list_mobile_feed(uuid, uuid, text, integer, boolean, timestamp with time zone, uuid, integer)",
   "public.hr_bulletin_get_detail(uuid, uuid, uuid, boolean)",

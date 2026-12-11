@@ -215,6 +215,8 @@ import {
   OFFBOARDING_REPORT_RPC_SIGNATURES,
   BI_UNIVERSAL_HOME_MIGRATION_NAME,
   BI_UNIVERSAL_HOME_RPC_SIGNATURES,
+  WORKER_IDENTITY_TEMPORARY_LOAN_MIGRATION_NAME,
+  WORKER_IDENTITY_TEMPORARY_LOAN_RPC_SIGNATURES,
   migrationChecksum,
   migrationSqlForTransaction,
   runMigrationApply,
@@ -3888,6 +3890,61 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
               await client.query("reset role");
             }
           }
+        }
+
+        // Temporary Loan / Secondment strict security boundary: service_role-only EXECUTE on public RPC,
+        // 0 grants incl. service_role on internal KPI dedup helper.
+        if (names.includes(WORKER_IDENTITY_TEMPORARY_LOAN_MIGRATION_NAME)) {
+          for (const sig of WORKER_IDENTITY_TEMPORARY_LOAN_RPC_SIGNATURES) {
+            const { rows: [row] } = await client.query(
+              `select p.prosecdef as secdef,
+                      ('search_path=pg_catalog, public' = any(coalesce(p.proconfig, array[]::text[]))) as search_path_ok,
+                      (r.rolsuper or r.rolbypassrls) as owner_bypassrls,
+                      pg_catalog.has_function_privilege('public', p.oid, 'EXECUTE') as pub_exec,
+                      pg_catalog.has_function_privilege('anon', p.oid, 'EXECUTE') as anon_exec,
+                      pg_catalog.has_function_privilege('authenticated', p.oid, 'EXECUTE') as auth_exec,
+                      pg_catalog.has_function_privilege('service_role', p.oid, 'EXECUTE') as svc_exec
+                 from pg_catalog.pg_proc p
+                 join pg_catalog.pg_roles r on r.oid = p.proowner
+                where p.oid = $1::pg_catalog.regprocedure`,
+              [sig],
+            );
+            assert.deepEqual(
+              row,
+              {
+                secdef: true,
+                search_path_ok: true,
+                owner_bypassrls: true,
+                pub_exec: false,
+                anon_exec: false,
+                auth_exec: false,
+                svc_exec: true,
+              },
+              `${sig} must enforce SECURITY DEFINER, search_path, BYPASSRLS owner, and service_role-only EXECUTE`,
+            );
+          }
+          const { rows: [internalRow] } = await client.query(
+            `select p.prosecdef as secdef,
+                    ('search_path=pg_catalog, public' = any(coalesce(p.proconfig, array[]::text[]))) as search_path_ok,
+                    pg_catalog.has_function_privilege('public', p.oid, 'EXECUTE') as pub_exec,
+                    pg_catalog.has_function_privilege('anon', p.oid, 'EXECUTE') as anon_exec,
+                    pg_catalog.has_function_privilege('authenticated', p.oid, 'EXECUTE') as auth_exec,
+                    pg_catalog.has_function_privilege('service_role', p.oid, 'EXECUTE') as svc_exec
+               from pg_catalog.pg_proc p
+              where p.oid = 'public.worker_identity__internal_loan_kpi_eligible(uuid, text, uuid, date)'::pg_catalog.regprocedure`,
+          );
+          assert.deepEqual(
+            internalRow,
+            {
+              secdef: true,
+              search_path_ok: true,
+              pub_exec: false,
+              anon_exec: false,
+              auth_exec: false,
+              svc_exec: false,
+            },
+            "worker_identity__internal_loan_kpi_eligible must remain strictly internal (0 grants incl. service_role)",
+          );
         }
 
         // CRM V1 Foundation, Phase 2, Phase 3 & Phase 4 strict security boundary: FORCE-RLS 0-grant tables,

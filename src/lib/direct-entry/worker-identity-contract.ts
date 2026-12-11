@@ -57,6 +57,8 @@ const ATTACH_ALLOWED_KEYS = new Set([
   "general_note",
   "payment",
   "submission_state",
+  "assignment_kind",
+  "loan_home_entry_id",
 ]);
 
 const PAYMENT_ALLOWED_KEYS = new Set([
@@ -118,6 +120,12 @@ const SAFE_400_TOKENS = new Set<WorkerIdentityErrorCode>([
   "BANK_NOT_ACTIVE",
   "EMPLOYEE_CODE_SEQUENCE_EXHAUSTED",
   "WORKER_PROFILE_SNAPSHOT_INVALID",
+  "ASSIGNMENT_KIND_INVALID",
+  "LOAN_HOME_ENTRY_INVALID",
+  "LOAN_INTERNAL_HRP_ONLY",
+  "LOAN_REQUIRES_ACTIVE_STATUS",
+  "LOAN_HOME_ENTRY_REQUIRED",
+  "LOAN_HOME_ENTRY_NOT_ACTIVE",
 ]);
 
 const HELPER_400_ALIASES: Readonly<Record<string, WorkerIdentityErrorCode>> = Object.freeze({
@@ -181,6 +189,14 @@ export type WorkerIdentityErrorCode =
   | "BANK_NOT_ACTIVE"
   | "EMPLOYEE_CODE_SEQUENCE_EXHAUSTED"
   | "WORKER_PROFILE_SNAPSHOT_INVALID"
+  | "ASSIGNMENT_KIND_INVALID"
+  | "LOAN_HOME_ENTRY_INVALID"
+  | "LOAN_INTERNAL_HRP_ONLY"
+  | "LOAN_REQUIRES_ACTIVE_STATUS"
+  | "LOAN_HOME_ENTRY_REQUIRED"
+  | "LOAN_HOME_ENTRY_NOT_ACTIVE"
+  | "LOAN_HOME_ENTRY_AMBIGUOUS"
+  | "LOAN_ALREADY_ACTIVE_AT_PROJECT"
   | "VERSION_CONFLICT"
   | "IDEMPOTENCY_CONFLICT"
   | "WORKER_IDENTITY_REVIEW_REQUIRED"
@@ -204,6 +220,15 @@ export type WorkerIdentityAllowedActions = {
   can_attach_project: boolean;
 };
 
+export type WorkerAssignmentKind = "STANDARD" | "TEMPORARY_LOAN";
+
+export type WorkerLoanHomeCandidate = {
+  entry_id: string;
+  project_id: string;
+  project_name: string;
+  first_work_date: string;
+};
+
 export type WorkerIdentityEpisodeSummary = {
   entry_id: string;
   employee_code: string;
@@ -219,6 +244,8 @@ export type WorkerIdentityEpisodeSummary = {
   team_id: string | null;
   version: number;
   created_at: string;
+  assignment_kind?: WorkerAssignmentKind;
+  loan_home_entry_id?: string | null;
 };
 
 export type WorkerProfileSummary = {
@@ -229,6 +256,7 @@ export type WorkerProfileSummary = {
   date_of_birth: string | null;
   gender: string | null;
   phone: string | null;
+  phone_masked?: boolean;
   address: string | null;
   national_id_kind: WorkerNationalIdKind | null;
   national_id: string | null;
@@ -243,6 +271,7 @@ export type WorkerProfileSummary = {
   allowed_actions: WorkerIdentityAllowedActions;
   episode_count: number;
   active_episodes: WorkerIdentityEpisodeSummary[];
+  loan_home_candidates?: WorkerLoanHomeCandidate[];
 };
 
 export type WorkerLookupReconciliation = {
@@ -371,6 +400,9 @@ export type WorkerAttachProjectResult = {
   intake_confirmation_status?: WorkerIntakeConfirmationStatus | null;
   intake_confirmed_at?: string | null;
   transfer_source_entry_id?: string | null;
+  assignment_kind?: WorkerAssignmentKind | null;
+  loan_home_entry_id?: string | null;
+  counts_for_recruitment_kpi?: boolean | null;
   conflicting_episode?: WorkerAttachConflictingEpisode | null;
   reconciliation_hold_id?: string | null;
 };
@@ -441,6 +473,8 @@ export type WorkerAttachProjectRequest = {
   general_note?: string | null;
   payment?: WorkerAttachPaymentPayload | null;
   submission_state?: "SUBMITTED" | "DRAFT";
+  assignment_kind?: WorkerAssignmentKind;
+  loan_home_entry_id?: string | null;
 };
 
 export type ParseResult<T> =
@@ -758,6 +792,9 @@ function parseProfilePatchObject(
   if (Object.hasOwn(rawPatch, "phone")) {
     const parsed = parseOptionalBoundedText(rawPatch.phone, 64, "WORKER_PHONE_INVALID");
     if (!parsed.ok) return parsed;
+    if (parsed.value !== null && parsed.value.includes("*")) {
+      return { ok: false, code: "WORKER_PHONE_INVALID" };
+    }
     patch.phone = parsed.value;
   }
   if (Object.hasOwn(rawPatch, "address")) {
@@ -1053,6 +1090,42 @@ export function parseAttachProjectRequest(
   const payment = parseAttachPayment(body.payment);
   if (!payment.ok) return payment;
 
+  let assignmentKind: WorkerAssignmentKind | undefined;
+  if (body.assignment_kind !== undefined && body.assignment_kind !== null) {
+    if (typeof body.assignment_kind !== "string") {
+      return { ok: false, code: "ASSIGNMENT_KIND_INVALID" };
+    }
+    const normalized = body.assignment_kind.trim().toUpperCase();
+    if (normalized !== "STANDARD" && normalized !== "TEMPORARY_LOAN") {
+      return { ok: false, code: "ASSIGNMENT_KIND_INVALID" };
+    }
+    assignmentKind = normalized;
+  }
+
+  let loanHomeEntryId: string | null | undefined;
+  if (Object.hasOwn(body, "loan_home_entry_id")) {
+    if (body.loan_home_entry_id === null || body.loan_home_entry_id === "") {
+      loanHomeEntryId = null;
+    } else if (typeof body.loan_home_entry_id === "string" && isUuid(body.loan_home_entry_id.trim())) {
+      loanHomeEntryId = body.loan_home_entry_id.trim();
+    } else {
+      return { ok: false, code: "LOAN_HOME_ENTRY_INVALID" };
+    }
+  }
+
+  const effectiveAssignmentKind: WorkerAssignmentKind = assignmentKind ?? "STANDARD";
+  if (effectiveAssignmentKind === "STANDARD" && loanHomeEntryId) {
+    return { ok: false, code: "ATTACH_PAYLOAD_INVALID" };
+  }
+  if (effectiveAssignmentKind === "TEMPORARY_LOAN") {
+    if (providerType === "vendor" || providerType === "ctv" || collaboratorId) {
+      return { ok: false, code: "LOAN_INTERNAL_HRP_ONLY" };
+    }
+    if (employmentStatus !== "ON") {
+      return { ok: false, code: "LOAN_REQUIRES_ACTIVE_STATUS" };
+    }
+  }
+
   return {
     ok: true,
     value: {
@@ -1070,6 +1143,8 @@ export function parseAttachProjectRequest(
       ...(generalNote !== undefined ? { general_note: generalNote } : {}),
       ...(body.payment !== undefined ? { payment: payment.value } : {}),
       submission_state: submissionState,
+      ...(assignmentKind !== undefined ? { assignment_kind: assignmentKind } : {}),
+      ...(loanHomeEntryId !== undefined ? { loan_home_entry_id: loanHomeEntryId } : {}),
     },
   };
 }
@@ -1085,7 +1160,9 @@ export function workerIdentityHttpStatusForError(code: WorkerIdentityErrorCode):
     code === "WORKER_IDENTITY_REVIEW_REQUIRED" ||
     code === "WORKER_IDENTITY_DUPLICATE_CCCD" ||
     code === "WORKER_CCCD_LOCKED_BY_ACCOUNT" ||
-    code === "WORKER_DUPLICATE_EPISODE"
+    code === "WORKER_DUPLICATE_EPISODE" ||
+    code === "LOAN_HOME_ENTRY_AMBIGUOUS" ||
+    code === "LOAN_ALREADY_ACTIVE_AT_PROJECT"
   ) {
     return 409;
   }
@@ -1116,7 +1193,9 @@ export function classifyWorkerIdentityRpcError(error: {
       message === "WORKER_IDENTITY_REVIEW_REQUIRED" ||
       message === "WORKER_CCCD_LOCKED_BY_ACCOUNT" ||
       message === "WORKER_IDENTITY_DUPLICATE_CCCD" ||
-      message === "WORKER_DUPLICATE_EPISODE"
+      message === "WORKER_DUPLICATE_EPISODE" ||
+      message === "LOAN_HOME_ENTRY_AMBIGUOUS" ||
+      message === "LOAN_ALREADY_ACTIVE_AT_PROJECT"
     ) {
       return { status: 409, code: message };
     }
@@ -1187,6 +1266,20 @@ function projectEpisodeSummary(value: unknown): WorkerIdentityEpisodeSummary | n
   ) {
     return null;
   }
+  let assignmentKind: WorkerAssignmentKind | undefined;
+  if (Object.hasOwn(value, "assignment_kind")) {
+    if (value.assignment_kind !== "STANDARD" && value.assignment_kind !== "TEMPORARY_LOAN") {
+      return null;
+    }
+    assignmentKind = value.assignment_kind;
+  }
+  let loanHomeEntryId: string | null | undefined;
+  if (Object.hasOwn(value, "loan_home_entry_id")) {
+    if (value.loan_home_entry_id !== null && !isUuid(value.loan_home_entry_id)) {
+      return null;
+    }
+    loanHomeEntryId = value.loan_home_entry_id;
+  }
   return {
     entry_id: value.entry_id,
     employee_code: value.employee_code,
@@ -1202,6 +1295,8 @@ function projectEpisodeSummary(value: unknown): WorkerIdentityEpisodeSummary | n
     team_id: value.team_id,
     version: value.version,
     created_at: value.created_at,
+    ...(assignmentKind !== undefined ? { assignment_kind: assignmentKind } : {}),
+    ...(loanHomeEntryId !== undefined ? { loan_home_entry_id: loanHomeEntryId } : {}),
   };
 }
 
@@ -1235,6 +1330,7 @@ function projectProfileBase(value: Record<string, unknown>) {
     !isNullableString(value.date_of_birth) ||
     !isNullableString(value.gender) ||
     !isNullableString(value.phone) ||
+    (value.phone_masked !== undefined && typeof value.phone_masked !== "boolean") ||
     !isNullableString(value.address) ||
     nationalIdKind === undefined ||
     !isNullableString(value.national_id) ||
@@ -1259,6 +1355,9 @@ function projectProfileBase(value: Record<string, unknown>) {
     date_of_birth: value.date_of_birth,
     gender: value.gender,
     phone: value.phone,
+    ...(typeof value.phone_masked === "boolean"
+      ? { phone_masked: value.phone_masked }
+      : {}),
     address: value.address,
     national_id_kind: nationalIdKind,
     national_id: value.national_id,
@@ -1275,6 +1374,31 @@ function projectProfileBase(value: Record<string, unknown>) {
   };
 }
 
+function projectLoanHomeCandidates(value: unknown): WorkerLoanHomeCandidate[] | null | undefined {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value)) return null;
+  const out: WorkerLoanHomeCandidate[] = [];
+  for (const item of value) {
+    if (
+      !isRecord(item) ||
+      !isUuid(item.entry_id) ||
+      typeof item.project_id !== "string" ||
+      item.project_id.length === 0 ||
+      typeof item.project_name !== "string" ||
+      typeof item.first_work_date !== "string"
+    ) {
+      return null;
+    }
+    out.push({
+      entry_id: item.entry_id,
+      project_id: item.project_id,
+      project_name: item.project_name,
+      first_work_date: item.first_work_date,
+    });
+  }
+  return out;
+}
+
 export function projectWorkerProfileSummary(value: unknown): WorkerProfileSummary | null {
   if (!isRecord(value) || !Array.isArray(value.active_episodes)) return null;
   const base = projectProfileBase(value);
@@ -1285,7 +1409,13 @@ export function projectWorkerProfileSummary(value: unknown): WorkerProfileSummar
     if (!ep) return null;
     activeEpisodes.push(ep);
   }
-  return { ...base, active_episodes: activeEpisodes };
+  const loanHomeCandidates = projectLoanHomeCandidates(value.loan_home_candidates);
+  if (loanHomeCandidates === null) return null;
+  return {
+    ...base,
+    active_episodes: activeEpisodes,
+    ...(loanHomeCandidates !== undefined ? { loan_home_candidates: loanHomeCandidates } : {}),
+  };
 }
 
 export function projectWorkerLookupResult(value: unknown): WorkerLookupResult | null {
@@ -1504,6 +1634,8 @@ export function projectWorkerProfileDetail(value: unknown): WorkerProfileDetail 
     if (!ep) return null;
     episodes.push(ep);
   }
+  const loanHomeCandidates = projectLoanHomeCandidates(value.loan_home_candidates);
+  if (loanHomeCandidates === null) return null;
   let revisions: WorkerProfileRevision[] | null = null;
   if (value.revisions !== null) {
     if (!Array.isArray(value.revisions)) return null;
@@ -1519,6 +1651,7 @@ export function projectWorkerProfileDetail(value: unknown): WorkerProfileDetail 
     requested_worker_id: value.requested_worker_id,
     merged_from_worker_id: value.merged_from_worker_id,
     episodes,
+    ...(loanHomeCandidates !== undefined ? { loan_home_candidates: loanHomeCandidates } : {}),
     revisions,
   };
 }
@@ -1667,6 +1800,37 @@ export function projectWorkerAttachProjectResult(
     reconciliationHoldId = value.reconciliation_hold_id;
   }
 
+  let assignmentKind: WorkerAssignmentKind | null | undefined;
+  if (Object.hasOwn(value, "assignment_kind")) {
+    if (
+      value.assignment_kind !== null &&
+      value.assignment_kind !== "STANDARD" &&
+      value.assignment_kind !== "TEMPORARY_LOAN"
+    ) {
+      return null;
+    }
+    assignmentKind = value.assignment_kind;
+  }
+
+  let loanHomeEntryId: string | null | undefined;
+  if (Object.hasOwn(value, "loan_home_entry_id")) {
+    if (value.loan_home_entry_id !== null && !isUuid(value.loan_home_entry_id)) {
+      return null;
+    }
+    loanHomeEntryId = value.loan_home_entry_id;
+  }
+
+  let countsForRecruitmentKpi: boolean | null | undefined;
+  if (Object.hasOwn(value, "counts_for_recruitment_kpi")) {
+    if (
+      value.counts_for_recruitment_kpi !== null &&
+      typeof value.counts_for_recruitment_kpi !== "boolean"
+    ) {
+      return null;
+    }
+    countsForRecruitmentKpi = value.counts_for_recruitment_kpi;
+  }
+
   return {
     outcome: value.outcome,
     created: value.created,
@@ -1686,6 +1850,11 @@ export function projectWorkerAttachProjectResult(
     ...(intakeConfirmedAt !== undefined ? { intake_confirmed_at: intakeConfirmedAt } : {}),
     ...(transferSourceEntryId !== undefined
       ? { transfer_source_entry_id: transferSourceEntryId }
+      : {}),
+    ...(assignmentKind !== undefined ? { assignment_kind: assignmentKind } : {}),
+    ...(loanHomeEntryId !== undefined ? { loan_home_entry_id: loanHomeEntryId } : {}),
+    ...(countsForRecruitmentKpi !== undefined
+      ? { counts_for_recruitment_kpi: countsForRecruitmentKpi }
       : {}),
     ...(conflictingEpisode !== undefined ? { conflicting_episode: conflictingEpisode } : {}),
     ...(reconciliationHoldId !== undefined

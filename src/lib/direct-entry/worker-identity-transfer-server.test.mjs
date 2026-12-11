@@ -4,6 +4,7 @@ import test from "node:test";
 import {
   listActorTransferNotifications,
   markActorTransferNotificationRead,
+  postTemporaryLoanDecision,
   runWorkerIdentityTransferCron,
 } from "./worker-identity-transfer-server.ts";
 
@@ -357,4 +358,108 @@ test("listActorTransferNotifications & markActorTransferNotificationRead call th
   const markedAll = await markActorTransferNotificationRead(ACTOR_ID, null, { rpc });
   assert.deepEqual(markedAll, { updated_count: 1 });
   assert.deepEqual(calls[2].args.p_notification_id, null);
+});
+
+test("postTemporaryLoanDecision validates input, maps RPC errors, and projects approval + 30d dedup metadata", async () => {
+  const actorSession = {
+    actor: {
+      ok: true,
+      actor: {
+        auth_subject: "91000000-0000-4000-8000-000000000001",
+        app_user_id: ACTOR_ID,
+        enabled: true,
+      },
+    },
+  };
+  const makeReq = (body, headers = {}) =>
+    new Request(`https://bi.example.test/api/direct-entry/entries/${TARGET_ENTRY_ID}/temporary-loan/decision`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        origin: "https://bi.example.test",
+        host: "bi.example.test",
+        "idempotency-key": "loan-dec-001",
+        ...headers,
+      },
+      body: JSON.stringify(body),
+    });
+
+  // Feature flag off -> 404
+  const flagOff = await postTemporaryLoanDecision(makeReq({ decision: "APPROVE" }), TARGET_ENTRY_ID, "false", {
+    resolveSession: async () => actorSession,
+  });
+  assert.equal(flagOff.status, 404);
+
+  // Invalid entryId UUID -> 400
+  const badUuid = await postTemporaryLoanDecision(makeReq({ decision: "APPROVE" }), "not-a-uuid", "true", {
+    resolveSession: async () => actorSession,
+  });
+  assert.equal(badUuid.status, 400);
+
+  // Invalid decision -> 400
+  const badDecision = await postTemporaryLoanDecision(makeReq({ decision: "MAYBE" }), TARGET_ENTRY_ID, "true", {
+    resolveSession: async () => actorSession,
+  });
+  assert.equal(badDecision.status, 400);
+
+  // Unauthorized actor -> 401
+  const unauth = await postTemporaryLoanDecision(makeReq({ decision: "APPROVE" }), TARGET_ENTRY_ID, "true", {
+    resolveSession: async () => ({ actor: { ok: false, reason: "UNAUTHENTICATED" } }),
+  });
+  assert.equal(unauth.status, 401);
+
+  // Happy path APPROVE with 30-day dedup suppressed flag
+  let captured = null;
+  const okRes = await postTemporaryLoanDecision(
+    makeReq({ decision: "APPROVE", note: "Đồng ý tăng cường" }),
+    TARGET_ENTRY_ID,
+    "true",
+    {
+      resolveSession: async () => actorSession,
+      rpc: async (name, args) => {
+        captured = { name, args };
+        return {
+          data: {
+            target_entry_id: TARGET_ENTRY_ID,
+            home_entry_id: SOURCE_ENTRY_ID,
+            home_project_name: "Dự án A",
+            target_project_name: "Dự án B",
+            decision: "APPROVE",
+            changed: true,
+            replayed: false,
+            intake_confirmation_status: "CONFIRMED",
+            counts_for_recruitment_kpi: false,
+            duplicate_kpi_suppressed: true,
+            notifications_resolved_count: 1,
+          },
+          error: null,
+        };
+      },
+    },
+  );
+  assert.equal(okRes.status, 200);
+  assert.equal(captured.name, "worker_identity_confirm_temporary_loan");
+  assert.equal(captured.args.p_decision, "APPROVE");
+  assert.equal(captured.args.p_note, "Đồng ý tăng cường");
+  assert.equal(captured.args.p_idempotency_key, "loan-dec-001");
+  const okJson = await okRes.json();
+  assert.equal(okJson.ok, true);
+  assert.equal(okJson.duplicate_kpi_suppressed, true);
+  assert.equal(okJson.counts_for_recruitment_kpi, false);
+
+  // Permission denied from RPC (42501) -> 403 LOAN_APPROVAL_DENIED
+  const deniedRes = await postTemporaryLoanDecision(makeReq({ decision: "APPROVE" }), TARGET_ENTRY_ID, "true", {
+    resolveSession: async () => actorSession,
+    rpc: async () => ({ data: null, error: { code: "42501", message: "LOAN_APPROVAL_DENIED" } }),
+  });
+  assert.equal(deniedRes.status, 403);
+  assert.equal((await deniedRes.json()).code, "LOAN_APPROVAL_DENIED");
+
+  // Already decided conflict (PT409 LOAN_ALREADY_CONFIRMED) -> 409
+  const conflictRes = await postTemporaryLoanDecision(makeReq({ decision: "REJECT" }), TARGET_ENTRY_ID, "true", {
+    resolveSession: async () => actorSession,
+    rpc: async () => ({ data: null, error: { code: "PT409", message: "LOAN_ALREADY_CONFIRMED" } }),
+  });
+  assert.equal(conflictRes.status, 409);
+  assert.equal((await conflictRes.json()).code, "LOAN_ALREADY_CONFIRMED");
 });

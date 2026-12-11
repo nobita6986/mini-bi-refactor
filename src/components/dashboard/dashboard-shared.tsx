@@ -352,6 +352,18 @@ export function WorkforceSnapshotSection({
                 <dd className="mt-0.5 text-base font-semibold tabular-nums text-foreground">
                   {snapshot.onCount} <span className="text-xs font-normal text-muted">đợt làm việc</span>
                 </dd>
+                {(snapshot.temporaryLoanOnCount ?? 0) > 0 ? (
+                  <p
+                    className="mt-1 text-[11px] text-muted"
+                    data-testid="workforce-snapshot-temporary-loan-count"
+                  >
+                    Trong đó đang tăng cường:{" "}
+                    <span className="font-medium tabular-nums text-foreground">
+                      {snapshot.temporaryLoanOnCount}
+                    </span>{" "}
+                    đợt
+                  </p>
+                ) : null}
               </div>
               <div className="rounded-lg border border-border bg-surface px-3 py-2">
                 <div className="flex items-center justify-between gap-1">

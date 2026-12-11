@@ -93,6 +93,7 @@ const POSTGRES_TEST_FILES = new Set([
   "scripts/crm-v1-hotfix2-db.test.mjs",
   "scripts/bi-home-summary-db.test.mjs",
   "scripts/crm-qlda-handoff-db.test.mjs",
+  "scripts/worker-temporary-loan-db.test.mjs",
 ]);
 // shortcut: median suite durations (s) from green CI runs #368-#374
 // (47466900370, 47472539908, 47473567193, 47491478395, 47526693625, 47528150508, 47529970104);

@@ -250,17 +250,24 @@ test("W06: pending/last decision + conflict/reload tu server version", () => {
   assert.match(source, /Tải lại dữ liệu/);
 });
 
-test("HF WorkerTable: replaces Yêu cầu column with Loại hình displaying labor_type_display", () => {
+test("HF WorkerTable: consolidates to 5 zero-overflow columns displaying labor_type_display without Yêu cầu", () => {
   const tableStart = source.indexOf("function WorkerTable(");
   const tableEnd = source.indexOf("const DIRECT_EDIT_FILE_KINDS", tableStart);
   assert.ok(tableStart >= 0 && tableEnd > tableStart);
   const tableSource = source.slice(tableStart, tableEnd);
 
-  assert.match(tableSource, /<th scope="col" className=\{DATA_TABLE_TH_CLASS\}>Loại hình<\/th>/);
+  assert.match(tableSource, /table-fixed/);
+  assert.match(tableSource, />Người lao động<\/th>/);
+  assert.match(tableSource, />Dự án & Đợt làm việc<\/th>/);
+  assert.match(tableSource, />Người tuyển<\/th>/);
+  assert.match(tableSource, />Trạng thái<\/th>/);
+  assert.match(tableSource, />Thao tác<\/th>/);
   assert.match(
     tableSource,
-    /<td className=\{DATA_TABLE_TD_CLASS\} data-label="Loại hình">\s*\{row\.labor_type_display\}\s*<\/td>/,
+    /data-testid="worker-row-labor-type">\s*\{row\.labor_type_display\}/,
   );
+  assert.match(tableSource, /data-testid="worker-row-active-loan-out-badge"/);
+  assert.match(tableSource, /!whitespace-normal/);
   assert.doesNotMatch(tableSource, />Yêu cầu<\/th>|data-label="Yêu cầu"/);
   assert.doesNotMatch(tableSource, /pendingRequestLabel|lastDecisionLabel/);
 });
@@ -2549,6 +2556,23 @@ test("Req 1-3: 3-tab Workers page gates review-holds with 0 HTTP 403, pushes his
   }
 });
 
+test("Temporary Loan UI guards: badges, Kết thúc tăng cường label, and Home PM / Full Admin gating on pending loan actions", () => {
+  assert.match(source, /data-testid="worker-row-temporary-loan-badge"/);
+  assert.match(source, /data-testid="worker-row-loan-home-project"/);
+  assert.match(source, /data-testid="worker-row-active-loan-out-badge"/);
+  assert.match(source, /data-testid="worker-row-kpi-suppressed"/);
+  assert.match(source, /Kết thúc tăng cường/);
+  assert.match(source, /Kết thúc tăng cường, trả về dự án chính/);
+  // Must gate inline Approve/Reject strictly on is_project_manager OR Full Admin (never generic canDirectEdit / Team Leader)
+  assert.match(
+    source,
+    /row\.pending_loan_target_entry_id\s*&&\s*\(row\.is_project_manager === true \|\| canDecideTemporaryLoanAsAdmin\)/,
+  );
+  assert.doesNotMatch(
+    source,
+    /row\.pending_loan_target_entry_id\s*&&\s*canDirectEdit/,
+  );
+});
 
 test("Item 1 (Hồ sơ NLĐ): Xem chi tiết opens WorkerDetailDialog in-place when episode_count > 0 and RootWorkerProfileDetailDialog when episode_count === 0 or out-of-scope", async () => {
   const rootDetailDialogSource = readFileSync(
@@ -4198,4 +4222,14 @@ test("Wave 2 (Item 3): Chờ tiếp nhận từ CRM tab handles ?tab=crm-handoff
     globalThis.fetch = origFetch;
     globalThis.window = origWindow;
   }
+});
+
+test("PR #101 HF1: narrow-filter 403 on project_id/entry_id preserves managed & crm-handoff tabs and shows recovery CTA", () => {
+  assert.match(
+    source,
+    /const isNarrowFiltered\s*=\s*snap\.filters\.projectId\.trim\(\)\s*!==\s*""\s*\|\|\s*\(snap\.filters\.entryId\s*\?\?\s*""\)\.trim\(\)\s*!==\s*"";/,
+  );
+  assert.match(source, /if\s*\(!isNarrowFiltered\)\s*\{[\s\S]{0,160}setRevokedTabs/);
+  assert.match(source, /data-testid="worker-clear-narrow-filters"/);
+  assert.match(source, /Xem tất cả dự án tôi quản lý/);
 });

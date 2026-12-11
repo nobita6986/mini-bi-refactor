@@ -78,6 +78,7 @@ const MUTABLE_CRM_STAGES = new Set<string>([
 ]);
 
 const RECRUIT_ISSUE_LABELS: Readonly<Record<string, string>> = {
+  TEMPORARY_LOAN_NOTIFICATION: "Tăng cường chờ xác nhận",
   TRANSFER_NOTIFICATION: "Điều chuyển cần cho nghỉ",
   PENDING_CONFIRMATION: "Chờ xác nhận đầu vào",
   CCCD_MISMATCH: "Lệch thông tin CCCD",
@@ -819,6 +820,9 @@ export function RecruitOpsCard({
     useState<HomeQldaPendingDisputeItem | null>(null);
   const [declineNote, setDeclineNote] = useState("");
   const [declineValidationError, setDeclineValidationError] = useState<string | null>(null);
+  const [loanBusyEntryId, setLoanBusyEntryId] = useState<string | null>(null);
+  const [loanFeedback, setLoanFeedback] = useState<string | null>(null);
+  const [loanError, setLoanError] = useState<string | null>(null);
 
   if (status === "degraded") {
     return <HomeDegradedCard cardId="card_recruit_ops" title="Tuyển dụng & Dự án" onRetry={onRefresh} />;
@@ -827,6 +831,70 @@ export function RecruitOpsCard({
 
   const isPm = data.is_project_manager;
   const cardTitle = isPm ? "Quản lý Dự án & Tuyển dụng" : "Tuyển dụng cá nhân";
+  const hasTemporaryLoanPending = data.pending_items.some(
+    (item) => item.issue_kind === "TEMPORARY_LOAN_NOTIFICATION",
+  );
+  const hasPermanentTransferPending = data.pending_items.some(
+    (item) => item.issue_kind === "TRANSFER_NOTIFICATION",
+  );
+  const transferKpiLabel = hasTemporaryLoanPending && !hasPermanentTransferPending
+    ? "Tăng cường chờ xác nhận"
+    : hasTemporaryLoanPending && hasPermanentTransferPending
+      ? "Tăng cường & Điều chuyển"
+      : "Điều chuyển cần cho nghỉ";
+
+  async function handleTemporaryLoanDecision(
+    targetEntryId: string,
+    workerName: string,
+    decision: "APPROVE" | "REJECT",
+  ) {
+    if (loanBusyEntryId !== null) return;
+    setLoanBusyEntryId(targetEntryId);
+    setLoanFeedback(null);
+    setLoanError(null);
+    try {
+      const response = await fetch(
+        `/api/direct-entry/entries/${encodeURIComponent(targetEntryId)}/temporary-loan/decision`,
+        {
+          method: "POST",
+          credentials: "same-origin",
+          headers: {
+            "content-type": "application/json",
+            "Idempotency-Key": newIdempotencyKey(`home_loan_${decision.toLowerCase()}`),
+          },
+          body: JSON.stringify({ decision }),
+        },
+      );
+      const body = (await response.json().catch(() => null)) as {
+        error?: string;
+        home_project_name?: string;
+        target_project_name?: string;
+        duplicate_kpi_suppressed?: boolean;
+      } | null;
+      if (!response.ok) {
+        setLoanError(body?.error ?? "Không thể xử lý yêu cầu điều động tăng cường.");
+        return;
+      }
+      const homeLabel = body?.home_project_name ?? "dự án chính";
+      const targetLabel = body?.target_project_name ?? "dự án nhận tăng cường";
+      setLoanFeedback(
+        decision === "APPROVE"
+          ? body?.duplicate_kpi_suppressed
+            ? `Đã xác nhận tăng cường ${workerName} tới ${targetLabel} (giữ nguyên Đang làm tại ${homeLabel}, không tính trùng KPI trong 30 ngày).`
+            : `Đã xác nhận tăng cường ${workerName} tới ${targetLabel} (giữ nguyên Đang làm tại ${homeLabel}).`
+          : `Đã từ chối điều động tăng cường ${workerName} (giữ nguyên tại ${homeLabel}).`,
+      );
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new Event("bi:worker-transfer-notifications-changed"));
+        window.dispatchEvent(new Event("bi:crm-notifications-changed"));
+      }
+      onRefresh();
+    } catch {
+      setLoanError("Lỗi kết nối máy chủ khi xử lý yêu cầu tăng cường.");
+    } finally {
+      setLoanBusyEntryId(null);
+    }
+  }
 
   if (quiet) {
     return (
@@ -1066,7 +1134,7 @@ export function RecruitOpsCard({
                 ? qldaDisputesCount > 0 && crmHandoffCount === 0
                   ? "Khiếu nại nguồn tuyển"
                   : "Chờ tiếp nhận & Khiếu nại CRM"
-                : "Điều chuyển cần cho nghỉ"
+                : transferKpiLabel
               : "Chờ xác nhận"}
           </span>
           <span className={styles.kpiValue}>
@@ -1280,53 +1348,145 @@ export function RecruitOpsCard({
           )}
         </div>
       ) : activeTab === "pending" ? (
-        data.pending_items.length === 0 ? (
-          <div className={styles.emptyNote}>
-            Không có hồ sơ chờ xác nhận, điều chuyển hoặc lỗi CCCD cần xử lý.
-          </div>
-        ) : (
-          <div className={styles.itemList}>
-            {data.pending_items.slice(0, 4).map((item) => {
-              const isCccdIssue =
-                item.issue_kind === "CCCD_MISMATCH" ||
-                item.issue_kind === "CCCD_QR_UNREADABLE" ||
-                item.issue_kind === "CCCD_PENDING";
-              const isTransfer = item.issue_kind === "TRANSFER_NOTIFICATION";
-              const actionHref = isCccdIssue
-                ? "/dashboard?tab=cccd-review"
-                : isTransfer
-                  ? `/direct-entry/workers?scope=managed&project_id=${encodeURIComponent(item.project_id)}&entry_id=${encodeURIComponent(item.entry_id)}`
-                  : "/direct-entry/workers?scope=recruited";
+        <div className="space-y-2.5">
+          {loanError ? (
+            <div
+              className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700 dark:border-rose-800/40 dark:bg-rose-950/30 dark:text-rose-200"
+              role="alert"
+              data-testid="home-loan-decision-error"
+            >
+              {loanError}
+            </div>
+          ) : null}
+          {loanFeedback ? (
+            <div
+              className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-700 dark:border-emerald-800/40 dark:bg-emerald-950/30 dark:text-emerald-200"
+              role="status"
+              data-testid="home-loan-decision-feedback"
+            >
+              {loanFeedback}
+            </div>
+          ) : null}
+          {data.pending_items.length === 0 ? (
+            <div className={styles.emptyNote}>
+              Không có hồ sơ chờ xác nhận, điều chuyển hoặc lỗi CCCD cần xử lý.
+            </div>
+          ) : (
+            <div className={styles.itemList}>
+              {data.pending_items.slice(0, 4).map((item) => {
+                const isCccdIssue =
+                  item.issue_kind === "CCCD_MISMATCH" ||
+                  item.issue_kind === "CCCD_QR_UNREADABLE" ||
+                  item.issue_kind === "CCCD_PENDING";
+                const isTempLoan = item.issue_kind === "TEMPORARY_LOAN_NOTIFICATION";
+                const isTransfer = item.issue_kind === "TRANSFER_NOTIFICATION";
+                const safeDeepLink =
+                  typeof item.deep_link_path === "string" &&
+                  item.deep_link_path.startsWith("/direct-entry/workers")
+                    ? item.deep_link_path
+                    : null;
+                const managedEntryHref =
+                  safeDeepLink ??
+                  `/direct-entry/workers?scope=managed&project_id=${encodeURIComponent(item.project_id)}&entry_id=${encodeURIComponent(item.entry_id)}`;
+                const actionHref = isCccdIssue
+                  ? "/dashboard?tab=cccd-review"
+                  : isTempLoan || isTransfer
+                    ? managedEntryHref
+                    : "/direct-entry/workers?scope=recruited";
+                const targetEntryId = item.target_entry_id ?? null;
 
-              return (
-                <div key={`${item.entry_id}:${item.issue_kind}`} className={styles.itemRow}>
-                  <div className={styles.itemBody}>
-                    <div className={styles.itemTitleRow}>
-                      <span className={styles.itemTitle}>{item.worker_name}</span>
-                      <StatusBadge tone={isTransfer ? "danger" : isCccdIssue ? "warning" : "info"}>
-                        {RECRUIT_ISSUE_LABELS[item.issue_kind] ?? "Cần kiểm tra"}
-                      </StatusBadge>
+                return (
+                  <div
+                    key={`${item.notification_id ?? item.entry_id}:${item.issue_kind}`}
+                    className={styles.itemRow}
+                  >
+                    <div className={styles.itemBody}>
+                      <div className={styles.itemTitleRow}>
+                        <span className={styles.itemTitle}>{item.worker_name}</span>
+                        <StatusBadge
+                          tone={isTransfer ? "danger" : isTempLoan || isCccdIssue ? "warning" : "info"}
+                        >
+                          {RECRUIT_ISSUE_LABELS[item.issue_kind] ?? "Cần kiểm tra"}
+                        </StatusBadge>
+                      </div>
+                      <p className={styles.itemMeta}>
+                        {isTempLoan ? (
+                          <>
+                            {item.employee_code ? `${item.employee_code} · ` : ""}
+                            {item.source_project_name ? `Dự án chính: ${item.source_project_name} · ` : ""}
+                            {`Tăng cường tới: ${item.target_project_name ?? item.project_name ?? "Dự án khác"}`}
+                            {item.first_work_date ? ` · Vào làm ${formatShortDate(item.first_work_date)}` : ""}
+                          </>
+                        ) : (
+                          <>
+                            {item.employee_code}
+                            {item.project_name ? ` · ${item.project_name}` : ""}
+                            {item.first_work_date ? ` · Vào làm ${formatShortDate(item.first_work_date)}` : ""}
+                          </>
+                        )}
+                      </p>
                     </div>
-                    <p className={styles.itemMeta}>
-                      {item.employee_code}
-                      {item.project_name ? ` · ${item.project_name}` : ""}
-                      {item.first_work_date ? ` · Vào làm ${formatShortDate(item.first_work_date)}` : ""}
-                    </p>
+                    <div className={styles.itemActions}>
+                      {isTempLoan && targetEntryId ? (
+                        <>
+                          <button
+                            type="button"
+                            data-home-touch="true"
+                            data-testid={`home-loan-approve-${targetEntryId}`}
+                            disabled={loanBusyEntryId !== null}
+                            onClick={() =>
+                              void handleTemporaryLoanDecision(targetEntryId, item.worker_name, "APPROVE")
+                            }
+                            className={buttonClasses({ variant: "primary", size: "sm" })}
+                          >
+                            <span>{loanBusyEntryId === targetEntryId ? "Đang xử lý…" : "Xác nhận tăng cường"}</span>
+                          </button>
+                          <button
+                            type="button"
+                            data-home-touch="true"
+                            data-testid={`home-loan-reject-${targetEntryId}`}
+                            disabled={loanBusyEntryId !== null}
+                            onClick={() =>
+                              void handleTemporaryLoanDecision(targetEntryId, item.worker_name, "REJECT")
+                            }
+                            className={buttonClasses({ variant: "outline", size: "sm" })}
+                          >
+                            <span>Từ chối</span>
+                          </button>
+                        </>
+                      ) : null}
+                      <Link
+                        href={actionHref}
+                        data-home-touch="true"
+                        data-testid={
+                          isTempLoan
+                            ? `home-loan-open-${item.entry_id}`
+                            : isTransfer
+                              ? `home-transfer-open-${item.entry_id}`
+                              : undefined
+                        }
+                        className={buttonClasses({
+                          variant: isTransfer ? "soft" : "outline",
+                          size: "sm",
+                        })}
+                      >
+                        <span>
+                          {isTempLoan
+                            ? "Mở & Xác nhận"
+                            : isTransfer
+                              ? "Mở & Cho nghỉ"
+                              : isCccdIssue
+                                ? "Rà soát"
+                                : "Xem hồ sơ"}
+                        </span>
+                      </Link>
+                    </div>
                   </div>
-                  <div className={styles.itemActions}>
-                    <Link
-                      href={actionHref}
-                      data-home-touch="true"
-                      className={buttonClasses({ variant: isTransfer ? "soft" : "outline", size: "sm" })}
-                    >
-                      <span>{isTransfer ? "Mở & Cho nghỉ" : isCccdIssue ? "Rà soát" : "Xem hồ sơ"}</span>
-                    </Link>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        )
+                );
+              })}
+            </div>
+          )}
+        </div>
       ) : activeTab === "advance" && advAttention ? (
         advAttention.items.length === 0 ? (
           <div className={styles.emptyNote}>

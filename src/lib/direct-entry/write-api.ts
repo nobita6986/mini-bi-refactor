@@ -283,6 +283,9 @@ const ENTRY_KEYS = new Set([
   "documents", "worker_portrait",
   "worker_id", "worker_code", "intake_confirmation_status", "intake_confirmed_at",
   "transfer_source_entry_id", "can_self_withdraw",
+  "assignment_kind", "loan_home_entry_id", "loan_home_project_name",
+  "counts_for_recruitment_kpi", "active_loan_out_project_name",
+  "pending_loan_target_entry_id", "pending_loan_target_project_name",
 ]);
 const WORKER_PROJECTION_KEYS = new Set([
   "display_name", "gender", "date_of_birth", "national_id", "national_id_issued_at",
@@ -394,6 +397,20 @@ export function projectEntry(value: unknown): Record<string, unknown> | null {
       (Object.hasOwn(value, "transfer_source_entry_id") && value.transfer_source_entry_id !== null &&
         (typeof value.transfer_source_entry_id !== "string" || !ENTRY_UUID.test(value.transfer_source_entry_id))) ||
       (Object.hasOwn(value, "can_self_withdraw") && typeof value.can_self_withdraw !== "boolean") ||
+      (Object.hasOwn(value, "assignment_kind") && value.assignment_kind !== null &&
+        value.assignment_kind !== "STANDARD" && value.assignment_kind !== "TEMPORARY_LOAN") ||
+      (Object.hasOwn(value, "loan_home_entry_id") && value.loan_home_entry_id !== null &&
+        (typeof value.loan_home_entry_id !== "string" || !ENTRY_UUID.test(value.loan_home_entry_id))) ||
+      (Object.hasOwn(value, "loan_home_project_name") && value.loan_home_project_name !== null &&
+        typeof value.loan_home_project_name !== "string") ||
+      (Object.hasOwn(value, "counts_for_recruitment_kpi") &&
+        typeof value.counts_for_recruitment_kpi !== "boolean") ||
+      (Object.hasOwn(value, "active_loan_out_project_name") && value.active_loan_out_project_name !== null &&
+        typeof value.active_loan_out_project_name !== "string") ||
+      (Object.hasOwn(value, "pending_loan_target_entry_id") && value.pending_loan_target_entry_id !== null &&
+        (typeof value.pending_loan_target_entry_id !== "string" || !ENTRY_UUID.test(value.pending_loan_target_entry_id))) ||
+      (Object.hasOwn(value, "pending_loan_target_project_name") && value.pending_loan_target_project_name !== null &&
+        typeof value.pending_loan_target_project_name !== "string") ||
       typeof value.version !== "number" || !Number.isSafeInteger(value.version) || value.version < 1 ||
       (value.scope_kind !== "own" && value.scope_kind !== "team" &&
         value.scope_kind !== "all" && value.scope_kind !== "project" &&
