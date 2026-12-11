@@ -4426,7 +4426,7 @@ html[data-theme="executive-gold"],
 }
 
 .portal-about-copy-right-panel {
-  max-width: min(39rem, 47vw);
+  max-width: min(41rem, 48vw);
   margin-right: clamp(2.5rem, 4.5vw, 4.2rem);
 }
 
@@ -4440,6 +4440,12 @@ html[data-theme="executive-gold"],
   letter-spacing: -0.02em;
   color: var(--about-ink);
   text-wrap: balance;
+}
+
+.portal-about-copy-block.portal-about-copy-right-panel h2 {
+  max-width: 22.5em;
+  font-size: clamp(1.28rem, min(1.9vw, 3dvh), 1.68rem);
+  text-wrap: wrap;
 }
 
 .portal-about-prose {

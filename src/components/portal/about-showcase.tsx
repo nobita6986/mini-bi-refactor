@@ -882,7 +882,9 @@ export function AboutShowcase() {
                   </span>
                 </Link>
                 <h1 id="portal-about-hero-title">
-                  HRP Việt Nam — Kết nối doanh nghiệp và người lao động
+                  HRP Việt Nam
+                  <br />
+                  Kết nối doanh nghiệp và người lao động
                 </h1>
                 <p className="portal-about-lead">
                   Cung ứng, tuyển dụng, đào tạo và quản lý nhân sự cho doanh
