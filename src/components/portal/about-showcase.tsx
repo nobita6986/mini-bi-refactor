@@ -296,10 +296,32 @@ export function AboutShowcase() {
     }
 
     let rafId = 0;
-    let px = 0;
-    let py = 0;
+    let targetPx = 0;
+    let targetPy = 0;
+    let smoothPx = 0;
+    let smoothPy = 0;
+    let lastTime = 0;
 
-    const applyProgress = (p: number, allowReactSync: boolean) => {
+    const computeScrollP = (): number => {
+      if (lockedProgressRef.current !== null) {
+        return lockedProgressRef.current;
+      }
+      const spacer = spacerRef.current;
+      if (!spacer) return 0;
+      const vh = window.innerHeight || 900;
+      const totalScrollable = Math.max(1, spacer.offsetHeight - vh);
+      return clamp01(window.scrollY / totalScrollable);
+    };
+
+    let targetP = computeScrollP();
+    let smoothP = targetP;
+
+    const applyProgress = (
+      p: number,
+      allowReactSync: boolean,
+      pointerX: number,
+      pointerY: number,
+    ) => {
       if (currentMode === "flow") {
         // Clear any inline cinema transforms when in flow mode
         for (const ref of [
@@ -348,8 +370,8 @@ export function AboutShowcase() {
         rootRef.current.setAttribute("data-active-chapter", String(nextChapter));
       }
 
-      const pActiveX = isScreenshot || coarsePointer ? 0 : px;
-      const pActiveY = isScreenshot || coarsePointer ? 0 : py;
+      const pActiveX = isScreenshot || coarsePointer ? 0 : pointerX;
+      const pActiveY = isScreenshot || coarsePointer ? 0 : pointerY;
 
       // -----------------------------------------------------------------------
       // CHAPTER 1 (p: 0.00..0.22): Z-Sandwiched Cover + Forward Boulevard Dolly
@@ -366,28 +388,28 @@ export function AboutShowcase() {
           ch1Ref.current.style.zIndex = "12";
         }
         if (ch1SceneRef.current) {
-          const s = 1.02 + rest1 * 0.04 + zoom1 * 0.06;
-          const tx = -pActiveX * 5;
-          const ty = -pActiveY * 3;
+          const s = 1.02 + rest1 * 0.03 + zoom1 * 0.05;
+          const tx = -pActiveX * 4;
+          const ty = -pActiveY * 2.5;
           ch1SceneRef.current.style.transform = `translate3d(${tx.toFixed(1)}px, ${ty.toFixed(1)}px, 0) scale(${s.toFixed(3)})`;
         }
         if (ch1SandwichRef.current) {
-          const s = 1 + rest1 * 0.04;
-          const ty = -rest1 * 18 - zoom1 * 28;
+          const s = 1 + rest1 * 0.03;
+          const ty = -rest1 * 14 - zoom1 * 24;
           const op = 1 - rangeT(p, 0.10, 0.165);
-          ch1SandwichRef.current.style.transform = `translate3d(${(pActiveX * 4).toFixed(1)}px, ${ty.toFixed(1)}px, 0) scale(${s.toFixed(3)})`;
+          ch1SandwichRef.current.style.transform = `translate3d(${(pActiveX * 3).toFixed(1)}px, ${ty.toFixed(1)}px, 0) scale(${s.toFixed(3)})`;
           ch1SandwichRef.current.style.opacity = `${op.toFixed(3)}`;
         }
         if (ch1MidRef.current) {
-          const s = 1.02 + rest1 * 0.11 + zoom1 * 0.26;
-          const tx = pActiveX * 10 - zoom1 * 18;
-          const ty = pActiveY * 5 - rest1 * 6 - zoom1 * 16;
+          const s = 1.02 + rest1 * 0.08 + zoom1 * 0.18;
+          const tx = pActiveX * 7 - zoom1 * 14;
+          const ty = pActiveY * 4 - rest1 * 5 - zoom1 * 12;
           ch1MidRef.current.style.transform = `translate3d(${tx.toFixed(1)}px, ${ty.toFixed(1)}px, 0) scale(${s.toFixed(3)})`;
         }
         if (ch1NearRef.current) {
-          const s = 1.02 + rest1 * 0.14 + zoom1 * 0.68;
-          const tx = pActiveX * 20;
-          const ty = pActiveY * 10 + zoom1 * 24;
+          const s = 1.02 + rest1 * 0.1 + zoom1 * 0.48;
+          const tx = pActiveX * 14;
+          const ty = pActiveY * 8 + zoom1 * 18;
           const blur = zoom1 > 0.15 ? Math.min(6, (zoom1 - 0.15) * 7.5) : 0;
           ch1NearRef.current.style.transform = `translate3d(${tx.toFixed(1)}px, ${ty.toFixed(1)}px, 0) scale(${s.toFixed(3)})`;
           ch1NearRef.current.style.filter = blur > 0.2 ? `blur(${blur.toFixed(1)}px)` : "none";
@@ -418,15 +440,15 @@ export function AboutShowcase() {
           ch2Ref.current.style.zIndex = "10";
         }
         if (ch2SceneRef.current) {
-          const s = 1.04 + (1 - enter2) * 0.09 + rest2 * 0.05;
-          const tx = -pActiveX * 7 + (rest2 - 0.5) * -28;
-          const ty = -pActiveY * 5;
+          const s = 1.04 + (1 - enter2) * 0.08 + rest2 * 0.04;
+          const tx = -pActiveX * 5 + (rest2 - 0.5) * -22;
+          const ty = -pActiveY * 4;
           ch2SceneRef.current.style.transform = `translate3d(${tx.toFixed(1)}px, ${ty.toFixed(1)}px, 0) scale(${s.toFixed(3)})`;
         }
         if (ch2NearRef.current) {
-          const nearS = 1.04 + (1 - enter2) * 0.28;
-          const tx = pActiveX * 18 + (rest2 - 0.5) * -56;
-          const ty = pActiveY * 10;
+          const nearS = 1.04 + (1 - enter2) * 0.24;
+          const tx = pActiveX * 13 + (rest2 - 0.5) * -44;
+          const ty = pActiveY * 8;
           ch2NearRef.current.style.transform = `translate3d(${tx.toFixed(1)}px, ${ty.toFixed(1)}px, 0) scale(${nearS.toFixed(3)})`;
         }
         if (ch2CopyRef.current) {
@@ -469,14 +491,14 @@ export function AboutShowcase() {
           }
         }
         if (ch3SceneRef.current) {
-          const s = 1.04 + rest3 * 0.06;
-          const tx = -pActiveX * 7 + (rest3 - 0.5) * -22;
-          const ty = -pActiveY * 5;
+          const s = 1.04 + rest3 * 0.05;
+          const tx = -pActiveX * 5 + (rest3 - 0.5) * -18;
+          const ty = -pActiveY * 4;
           ch3SceneRef.current.style.transform = `translate3d(${tx.toFixed(1)}px, ${ty.toFixed(1)}px, 0) scale(${s.toFixed(3)})`;
         }
         if (ch3NearRef.current) {
-          const tx = pActiveX * 18 + (rest3 - 0.5) * -52;
-          const ty = pActiveY * 12;
+          const tx = pActiveX * 13 + (rest3 - 0.5) * -40;
+          const ty = pActiveY * 9;
           ch3NearRef.current.style.transform = `translate3d(${tx.toFixed(1)}px, ${ty.toFixed(1)}px, 0) scale(1.05)`;
         }
         if (ch3CopyRef.current) {
@@ -520,23 +542,23 @@ export function AboutShowcase() {
           ch4Ref.current.style.opacity = `${exitFade4.toFixed(3)}`;
         }
         if (ch4SceneRef.current) {
-          const s = 1.03 + rest4 * 0.06 + rack4 * 0.05;
-          const tx = -pActiveX * 6;
-          const ty = -pActiveY * 5 - rest4 * 12;
+          const s = 1.03 + rest4 * 0.05 + rack4 * 0.04;
+          const tx = -pActiveX * 4;
+          const ty = -pActiveY * 4 - rest4 * 10;
           const blur = rack4 > 0.02 ? rack4 * 9 : 0;
           ch4SceneRef.current.style.transform = `translate3d(${tx.toFixed(1)}px, ${ty.toFixed(1)}px, 0) scale(${s.toFixed(3)})`;
           ch4SceneRef.current.style.filter = blur > 0.2 ? `blur(${blur.toFixed(1)}px)` : "none";
         }
         if (ch4SandwichRef.current) {
-          const ty = -rest4 * 24;
-          const op = (1 - rangeT(p, 0.78, 0.83)) * 0.92;
-          ch4SandwichRef.current.style.transform = `translate3d(${(pActiveX * 5).toFixed(1)}px, ${ty.toFixed(1)}px, 0)`;
+          const ty = -rest4 * 18;
+          const op = 1 - rangeT(p, 0.78, 0.83);
+          ch4SandwichRef.current.style.transform = `translate3d(${(pActiveX * 3.5).toFixed(1)}px, ${ty.toFixed(1)}px, 0)`;
           ch4SandwichRef.current.style.opacity = `${op.toFixed(3)}`;
         }
         if (ch4MidRef.current) {
-          const s = 1.02 + rest4 * 0.08 + rack4 * 0.06;
-          const tx = pActiveX * 11;
-          const ty = pActiveY * 5 - rest4 * 6;
+          const s = 1.02 + rest4 * 0.06 + rack4 * 0.05;
+          const tx = pActiveX * 8;
+          const ty = pActiveY * 4 - rest4 * 5;
           const blur = rack4 > 0.02 ? rack4 * 6 : 0;
           ch4MidRef.current.style.transform = `translate3d(${tx.toFixed(1)}px, ${ty.toFixed(1)}px, 0) scale(${s.toFixed(3)})`;
           ch4MidRef.current.style.filter = blur > 0.2 ? `blur(${blur.toFixed(1)}px)` : "none";
@@ -565,14 +587,14 @@ export function AboutShowcase() {
           ch5Ref.current.style.opacity = `${enter5.toFixed(3)}`;
         }
         if (ch5SceneRef.current) {
-          const s = 1.06 - enter5 * 0.03 + rest5 * 0.04;
-          const tx = -pActiveX * 6;
-          const ty = (1 - enter5) * 32 - pActiveY * 5;
+          const s = 1.05 - enter5 * 0.02 + rest5 * 0.03;
+          const tx = -pActiveX * 4.5;
+          const ty = (1 - enter5) * 26 - pActiveY * 4;
           ch5SceneRef.current.style.transform = `translate3d(${tx.toFixed(1)}px, ${ty.toFixed(1)}px, 0) scale(${s.toFixed(3)})`;
         }
         if (ch5NearRef.current) {
-          const tx = pActiveX * 18;
-          const ty = pActiveY * 12 + (1 - enter5) * 56;
+          const tx = pActiveX * 13;
+          const ty = pActiveY * 9 + (1 - enter5) * 44;
           ch5NearRef.current.style.transform = `translate3d(${tx.toFixed(1)}px, ${ty.toFixed(1)}px, 0) scale(-1.05, 1.05)`;
         }
         if (ch5CopyRef.current) {
@@ -585,25 +607,58 @@ export function AboutShowcase() {
       }
     };
 
-    const computeScrollP = (): number => {
-      if (lockedProgressRef.current !== null) {
-        return lockedProgressRef.current;
-      }
-      const spacer = spacerRef.current;
-      if (!spacer) return 0;
-      const vh = window.innerHeight || 900;
-      const totalScrollable = Math.max(1, spacer.offsetHeight - vh);
-      return clamp01(window.scrollY / totalScrollable);
-    };
-
-    const render = () => {
-      rafId = 0;
-      applyProgress(computeScrollP(), true);
-    };
-
     const scheduleRender = () => {
       if (rafId) return;
       rafId = window.requestAnimationFrame(render);
+    };
+
+    const render = (now: number) => {
+      rafId = 0;
+      const snap =
+        lockedProgressRef.current !== null ||
+        isScreenshot ||
+        currentMode === "flow";
+
+      if (snap) {
+        smoothP = targetP;
+        smoothPx = 0;
+        smoothPy = 0;
+        lastTime = now;
+        applyProgress(smoothP, true, 0, 0);
+        return;
+      }
+
+      const dt = lastTime > 0 ? Math.min(0.05, Math.max(0.004, (now - lastTime) / 1000)) : 1 / 60;
+      lastTime = now;
+      const factor = Math.min(0.18, Math.max(0.04, 1 - Math.exp(-dt * 6.5)));
+
+      smoothP += (targetP - smoothP) * factor;
+      smoothPx += (targetPx - smoothPx) * factor;
+      smoothPy += (targetPy - smoothPy) * factor;
+
+      const settled =
+        Math.abs(targetP - smoothP) <= 0.0002 &&
+        Math.abs(targetPx - smoothPx) <= 0.002 &&
+        Math.abs(targetPy - smoothPy) <= 0.002;
+
+      if (settled) {
+        smoothP = targetP;
+        smoothPx = targetPx;
+        smoothPy = targetPy;
+      }
+
+      applyProgress(smoothP, true, smoothPx, smoothPy);
+
+      if (!settled) {
+        scheduleRender();
+      } else {
+        lastTime = 0;
+      }
+    };
+
+    const onScroll = () => {
+      targetP = computeScrollP();
+      scheduleRender();
     };
 
     const onResize = () => {
@@ -619,6 +674,7 @@ export function AboutShowcase() {
           }
         }
       }
+      targetP = computeScrollP();
       scheduleRender();
     };
 
@@ -626,13 +682,13 @@ export function AboutShowcase() {
       if (isScreenshot || coarsePointer || currentMode === "flow") return;
       const vw = window.innerWidth || 1440;
       const vh = window.innerHeight || 900;
-      px = (event.clientX / vw - 0.5) * 2;
-      py = (event.clientY / vh - 0.5) * 2;
+      targetPx = (event.clientX / vw - 0.5) * 2;
+      targetPy = (event.clientY / vh - 0.5) * 2;
       scheduleRender();
     };
 
     // Apply synchronously to DOM on mount (no React setState in effect body) + schedule rail sync
-    applyProgress(computeScrollP(), false);
+    applyProgress(smoothP, false, 0, 0);
     scheduleRender();
 
     if (isScreenshot) {
@@ -663,7 +719,7 @@ export function AboutShowcase() {
       });
     }
 
-    window.addEventListener("scroll", scheduleRender, { passive: true });
+    window.addEventListener("scroll", onScroll, { passive: true });
     window.addEventListener("resize", onResize, { passive: true });
     if (!isScreenshot && !coarsePointer) {
       window.addEventListener("pointermove", onPointerMove, { passive: true });
@@ -671,7 +727,7 @@ export function AboutShowcase() {
 
     return () => {
       if (rafId) window.cancelAnimationFrame(rafId);
-      window.removeEventListener("scroll", scheduleRender);
+      window.removeEventListener("scroll", onScroll);
       window.removeEventListener("resize", onResize);
       window.removeEventListener("pointermove", onPointerMove);
     };
