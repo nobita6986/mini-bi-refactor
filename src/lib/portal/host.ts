@@ -15,6 +15,7 @@ const legacyRedirectPath = new RegExp(`^(?:/|/viec-lam(?:/${SEGMENT})?/?|/(?:gio
 const portalAuthReadPaths = /^\/(?:login|api\/auth\/session)\/?$/;
 const portalAuthWritePaths = /^\/api\/auth\/(?:login|logout|change-password)\/?$/;
 const christmasLoginSkinAsset = /^\/skins\/christmas-2006\/[a-z0-9-]+\.(?:jpg|svg|ttf)$/;
+const portalAboutAsset = /^\/portal-about\/[a-z0-9-]+\.(?:webp|jpg|png)$/;
 
 const workerPages = /^\/worker(?:\/(?:profile|history|account|attendance|payroll|salary-advances))?\/?$/;
 const workerReadApis =
@@ -196,6 +197,7 @@ export function portalRoute(
     path.startsWith("/_next/static/") ||
     path === "/brand/hrpartner-logo.png" ||
     christmasLoginSkinAsset.test(path) ||
+    portalAboutAsset.test(path) ||
     path === "/favicon.ico"
   ) {
     return "public";

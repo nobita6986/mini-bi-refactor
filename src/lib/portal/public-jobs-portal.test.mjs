@@ -242,6 +242,10 @@ test("portalRoute isolates public production/preview hosts from internal staff h
       "/skins/christmas-2006/input-sleigh-bell.svg",
       "/skins/christmas-2006/cormorant-garamond-semibold.ttf",
       "/skins/christmas-2006/cormorant-garamond-semibold-italic.ttf",
+      "/portal-about/hero-campus.webp",
+      "/portal-about/workforce-operations.webp",
+      "/portal-about/logistics-services.webp",
+      "/portal-about/digital-corridor.webp",
       "/favicon.ico",
     ]) {
       assert.equal(portalRoute(host, p, undefined), "public", `${host} ${p}`);
@@ -267,6 +271,9 @@ test("portalRoute isolates public production/preview hosts from internal staff h
       "/skins/christmas-2006/app.js",
       "/skins/christmas-2006/../secret.env",
       "/skins/other/foo.jpg",
+      "/portal-about/app.js",
+      "/portal-about/../secret.env",
+      "/portal-about/nested/foo.webp",
     ]) {
       assert.equal(portalRoute(host, p, undefined), "deny", `${host} ${p}`);
     }
@@ -1462,6 +1469,11 @@ test("About and Contact portal pages render HRP Vietnam company profile, 5 servi
   assert.match(aboutHtml, /Dịch vụ đóng gói hàng hóa/);
   assert.match(aboutHtml, /href="\/viec-lam"/);
   assert.match(aboutHtml, /href="\/lien-he"/);
+  assert.match(aboutHtml, /\/portal-about\/hero-campus\.webp/);
+  assert.match(aboutHtml, /MST: 2500754513/);
+  assert.match(aboutHtml, /Người lao động/);
+  assert.match(aboutHtml, /Doanh nghiệp/);
+  assert.match(aboutHtml, /<dialog[^>]*class="portal-about-dialog"/);
   assert.doesNotMatch(aboutHtml, /\/ctv-portal/);
 
   const prevZalo = process.env.PUBLIC_JOBS_APPROVED_ZALO;
