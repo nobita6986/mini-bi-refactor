@@ -808,6 +808,153 @@ test("Wave 2 (Item 3): /direct-entry Step 2 prefills worker_id + project_id and 
     );
     assert.ok(projectSelect);
     assert.equal(projectSelect.props.value, PROJECT_B);
+
+    // 2d. Masked phone in Step 1 lookup + inline edit omits phone when blank, rejects '*', and submits real phone
+    const maskedWorker = {
+      worker_id: WORKER_ID,
+      worker_code: "NLD-0003843",
+      identity_status: "VERIFIED",
+      display_name: "Dương Trung Thành",
+      date_of_birth: null,
+      gender: "MALE",
+      phone: "03****2856",
+      phone_masked: true,
+      address: "Bắc Ninh",
+      national_id_kind: "CCCD_12",
+      national_id: "026208007755",
+      national_id_masked: "026******755",
+      cccd_ref: "CCCD_REF_1",
+      national_id_issued_at: null,
+      national_id_issued_place: null,
+      version: 1,
+      cccd_locked: true,
+      created_at: "2026-12-01T00:00:00.000Z",
+      updated_at: "2026-12-01T00:00:00.000Z",
+      allowed_actions: {
+        can_intake_edit: true,
+        can_privileged_edit: false,
+        can_privileged_edit_cccd: false,
+        can_attach_project: true,
+      },
+      episode_count: 1,
+      active_episodes: [],
+      loan_home_candidates: [],
+    };
+    const patchCalls = [];
+    const prevFetchForMask = globalThis.fetch;
+    globalThis.fetch = async (url, init) => {
+      const u = String(url);
+      if (u === "/api/direct-entry/worker-profiles/lookup" && init?.method === "POST") {
+        return Response.json(
+          {
+            ok: true,
+            status: "EXISTING_PROFILE",
+            cccd_ref: "CCCD_REF_1",
+            national_id: "026208007755",
+            national_id_masked: "026******755",
+            profile: maskedWorker,
+            reconciliation: null,
+          },
+          { status: 200 },
+        );
+      }
+      if (u === `/api/direct-entry/worker-profiles/${WORKER_ID}` && init?.method === "PATCH") {
+        const payload = JSON.parse(String(init.body));
+        patchCalls.push(payload);
+        const nextPhone =
+          Object.hasOwn(payload.patch, "phone") ? payload.patch.phone : maskedWorker.phone;
+        return Response.json(
+          {
+            ok: true,
+            worker_id: WORKER_ID,
+            version: 2,
+            changed_fields: Object.keys(payload.patch),
+            replayed: false,
+            profile: {
+              ...maskedWorker,
+              display_name: payload.patch.display_name ?? maskedWorker.display_name,
+              phone: nextPhone ?? "03****2856",
+              phone_masked: true,
+              version: 2,
+            },
+          },
+          { status: 200 },
+        );
+      }
+      return prevFetchForMask(url, init);
+    };
+
+    const maskMount = await mountComponent(WorkerIntakeTwoStep, {
+      today: "2026-12-11",
+      catalog: fakeCatalog,
+      capabilities: ["entry_create"],
+    });
+    const lookupInput = collectNodes(maskMount.inst.tree).find(
+      (n) => n.props?.["data-testid"] === "intake-cccd-input",
+    );
+    assert.ok(lookupInput);
+    lookupInput.props.onChange({ currentTarget: { value: "026208007755" } });
+    await maskMount.flush();
+
+    const phoneHint = collectNodes(maskMount.inst.tree).find(
+      (n) => n.props?.["data-testid"] === "intake-existing-phone-masked-hint",
+    );
+    assert.ok(phoneHint);
+    const editBtn = collectNodes(maskMount.inst.tree).find(
+      (n) => n.props?.["data-testid"] === "intake-inline-edit-btn",
+    );
+    assert.ok(editBtn);
+    editBtn.props.onClick();
+    await maskMount.flush();
+
+    const inlineForm = collectNodes(maskMount.inst.tree).find(
+      (n) => n.props?.["data-testid"] === "intake-inline-edit-form",
+    );
+    assert.ok(inlineForm);
+    const phoneInput = collectNodes(inlineForm).find(
+      (n) => n.type === "input" && n.props?.type === "tel",
+    );
+    assert.ok(phoneInput);
+    assert.equal(phoneInput.props.value, "", "Masked phone must not be prefilled into inline edit input");
+
+    // Submitting without typing phone omits `phone` from PATCH
+    await inlineForm.props.onSubmit({ preventDefault() {} });
+    await maskMount.flush();
+    assert.equal(patchCalls.length, 1);
+    assert.equal(Object.hasOwn(patchCalls[0].patch, "phone"), false);
+
+    // Re-open, type '*' -> client blocks with WORKER_PHONE_INVALID, then type real phone -> sends PATCH
+    const editBtn2 = collectNodes(maskMount.inst.tree).find(
+      (n) => n.props?.["data-testid"] === "intake-inline-edit-btn",
+    );
+    editBtn2.props.onClick();
+    await maskMount.flush();
+    const form2 = collectNodes(maskMount.inst.tree).find(
+      (n) => n.props?.["data-testid"] === "intake-inline-edit-form",
+    );
+    const phoneInput2 = collectNodes(form2).find((n) => n.type === "input" && n.props?.type === "tel");
+    phoneInput2.props.onChange({ currentTarget: { value: "03****2856" } });
+    await maskMount.flush();
+    const form2AfterInput = collectNodes(maskMount.inst.tree).find(
+      (n) => n.props?.["data-testid"] === "intake-inline-edit-form",
+    );
+    await form2AfterInput.props.onSubmit({ preventDefault() {} });
+    await maskMount.flush();
+    assert.equal(patchCalls.length, 1, "Phone containing '*' must be blocked client-side");
+
+    const form3 = collectNodes(maskMount.inst.tree).find(
+      (n) => n.props?.["data-testid"] === "intake-inline-edit-form",
+    );
+    const tel3 = collectNodes(form3).find((n) => n.type === "input" && n.props?.type === "tel");
+    tel3.props.onChange({ currentTarget: { value: "0988777666" } });
+    await maskMount.flush();
+    const form3AfterInput = collectNodes(maskMount.inst.tree).find(
+      (n) => n.props?.["data-testid"] === "intake-inline-edit-form",
+    );
+    await form3AfterInput.props.onSubmit({ preventDefault() {} });
+    await maskMount.flush();
+    assert.equal(patchCalls.length, 2);
+    assert.equal(patchCalls[1].patch.phone, "0988777666");
   } finally {
     for (const inst of mounts) {
       inst.unmounted = true;

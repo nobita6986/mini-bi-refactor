@@ -212,12 +212,19 @@ export type HomeRecruitOpsPendingItem = {
   worker_name: string;
   project_id: string;
   project_name: string | null;
+  source_project_name?: string | null;
+  target_entry_id?: string | null;
+  target_project_id?: string | null;
+  target_project_name?: string | null;
+  notification_kind?: "PERMANENT_TRANSFER" | "TEMPORARY_LOAN" | null;
+  deep_link_path?: string | null;
   issue_kind:
     | "PENDING_CONFIRMATION"
     | "CCCD_MISMATCH"
     | "CCCD_QR_UNREADABLE"
     | "CCCD_PENDING"
-    | "TRANSFER_NOTIFICATION";
+    | "TRANSFER_NOTIFICATION"
+    | "TEMPORARY_LOAN_NOTIFICATION";
   notification_id: string | null;
   first_work_date: string | null;
 };

@@ -1803,4 +1803,208 @@ describe("Worker Temporary Loan / Secondment (PG18, LC_COLLATE=C)", () => {
     assert.equal(stDraftLoan.intake_confirmation_status, "PENDING", "Unsubmitted DRAFT loan must NOT be auto-confirmed when home goes OFF");
     assert.equal(stDraftLoan.counts_for_recruitment_kpi, false);
   });
+
+  it("7. (PR #101 HF1) masks out-of-scope phone in lookup/create, keeps intake edit + history intact, rejects '*', and fixes bi_home_get_summary_v1 transfer/loan items", async () => {
+    // 7a. PM_A creates worker + episode at PRJ_A with real phone 0395052856
+    const wMask = await createWorkerProfile({
+      actor: PM_A,
+      displayName: "Dương Trung Thành",
+      phone: "0395052856",
+    });
+    const homeA = await attachProject({
+      actor: PM_A,
+      workerId: wMask.workerId,
+      projectId: PRJ_A,
+      firstWorkDate: DAYS_AGO_5,
+      recruiterId: REC_PM_A,
+      employmentStatus: "ON",
+    });
+
+    // Out-of-scope intake operator (PM_B) looks up by CCCD -> phone is masked (03****2856), address stays unmasked, can_intake_edit=true
+    const outLookup = await serviceRpc(
+      "worker_identity_lookup_by_cccd",
+      [PM_B.auth, PM_B.app, wMask.cccd],
+      ["uuid", "uuid", "text"],
+    );
+    assert.equal(outLookup.status, "EXISTING_PROFILE");
+    assert.equal(outLookup.profile.phone, "03****2856");
+    assert.equal(outLookup.profile.phone_masked, true);
+    assert.equal(outLookup.profile.address, "Hà Nội");
+    assert.equal(outLookup.profile.allowed_actions.can_intake_edit, true);
+
+    // Out-of-scope duplicate create replay -> EXISTING_PROFILE also masks phone
+    const dupCreate = await serviceRpc(
+      "worker_identity_create_profile",
+      [
+        PM_B.auth,
+        PM_B.app,
+        JSON.stringify({
+          national_id: wMask.cccd,
+          display_name: "Tên Gõ Thử",
+          date_of_birth: null,
+          gender: null,
+          phone: null,
+          address: null,
+        }),
+        nextKey("hf1_dup_mask"),
+      ],
+      ["uuid", "uuid", "jsonb", "text"],
+    );
+    assert.equal(dupCreate.outcome, "EXISTING_PROFILE");
+    assert.equal(dupCreate.profile.phone, "03****2856");
+    assert.equal(dupCreate.profile.phone_masked, true);
+
+    // In-scope actors (PM_A, ADMIN) see full phone + phone_masked=false
+    for (const inScopeActor of [PM_A, ADMIN]) {
+      const inLookup = await serviceRpc(
+        "worker_identity_lookup_by_cccd",
+        [inScopeActor.auth, inScopeActor.app, wMask.cccd],
+        ["uuid", "uuid", "text"],
+      );
+      assert.equal(inLookup.profile.phone, "0395052856");
+      assert.equal(inLookup.profile.phone_masked, false);
+    }
+
+    // Active ASSIGNED CRM advisor also sees unmasked phone (on a dedicated profile)
+    const wCrm = await createWorkerProfile({
+      actor: PM_A,
+      displayName: "Ứng Viên CRM Đang Chăm",
+      phone: "0911222333",
+    });
+    const {
+      rows: [crmCt],
+    } = await setup.query(
+      `insert into public.crm_contacts (full_name, full_name_norm, full_name_folded, worker_id)
+       values ($1, lower($1), lower($1), $2::uuid)
+       returning contact_id`,
+      ["Ứng Viên CRM Đang Chăm", wCrm.workerId],
+    );
+    const {
+      rows: [crmCy],
+    } = await setup.query(
+      `insert into public.crm_care_cycles (
+         contact_id, queue_state, stage, assigned_app_user_id, latest_source_channel
+       ) values ($1::uuid, 'ASSIGNED', 'CONTACTING', $2::uuid, 'MANUAL')
+       returning care_cycle_id`,
+      [crmCt.contact_id, PM_B.app],
+    );
+    const crmLookupOpen = await serviceRpc(
+      "worker_identity_lookup_by_cccd",
+      [PM_B.auth, PM_B.app, wCrm.cccd],
+      ["uuid", "uuid", "text"],
+    );
+    assert.equal(crmLookupOpen.profile.phone, "0911222333");
+    assert.equal(crmLookupOpen.profile.phone_masked, false);
+
+    // Once CRM cycle closes, PM_B falls back to masked phone
+    await setup.query(
+      `update public.crm_care_cycles set queue_state = 'CLOSED', stage = 'CLOSED_NO_CONVERT' where care_cycle_id = $1::uuid`,
+      [crmCy.care_cycle_id],
+    );
+    const crmLookupClosed = await serviceRpc(
+      "worker_identity_lookup_by_cccd",
+      [PM_B.auth, PM_B.app, wCrm.cccd],
+      ["uuid", "uuid", "text"],
+    );
+    assert.equal(crmLookupClosed.profile.phone, "09****2333");
+    assert.equal(crmLookupClosed.profile.phone_masked, true);
+
+    // 7b. Out-of-scope intake edit: reject '*', preserve real phone when omitted, update real phone when entered, keep revision history
+    await expectRpcError(
+      "worker_identity_update_profile_intake",
+      [PM_B.auth, PM_B.app, wMask.workerId, 1, JSON.stringify({ phone: "03****2856" }), nextKey("hf1_star_err")],
+      ["uuid", "uuid", "uuid", "integer", "jsonb", "text"],
+      "22023",
+      /WORKER_PHONE_INVALID/,
+    );
+
+    const updNameOnly = await serviceRpc(
+      "worker_identity_update_profile_intake",
+      [PM_B.auth, PM_B.app, wMask.workerId, 1, JSON.stringify({ display_name: "Dương Trung Thành Mới" }), nextKey("hf1_upd_name")],
+      ["uuid", "uuid", "uuid", "integer", "jsonb", "text"],
+    );
+    assert.equal(updNameOnly.version, 2);
+    assert.deepEqual(updNameOnly.changed_fields, ["display_name"]);
+    assert.equal(updNameOnly.profile.phone, "03****2856");
+    assert.equal(updNameOnly.profile.phone_masked, true);
+    const {
+      rows: [wpPreserved],
+    } = await setup.query(`select phone from public.worker_profiles where worker_id = $1::uuid`, [wMask.workerId]);
+    assert.equal(wpPreserved.phone, "0395052856", "Omitting masked phone must preserve real DB phone");
+
+    const updNewPhone = await serviceRpc(
+      "worker_identity_update_profile_intake",
+      [PM_B.auth, PM_B.app, wMask.workerId, 2, JSON.stringify({ phone: "0988777666" }), nextKey("hf1_upd_phone")],
+      ["uuid", "uuid", "uuid", "integer", "jsonb", "text"],
+    );
+    assert.equal(updNewPhone.version, 3);
+    assert.deepEqual(updNewPhone.changed_fields, ["phone"]);
+    assert.equal(updNewPhone.profile.phone, "0988777666");
+    assert.equal(updNewPhone.profile.phone_masked, false);
+    const {
+      rows: [wpUpdated],
+    } = await setup.query(`select phone from public.worker_profiles where worker_id = $1::uuid`, [wMask.workerId]);
+    assert.equal(wpUpdated.phone, "0988777666");
+
+    // Subsequent out-of-scope lookup still masks the updated phone
+    const outLookupAfterPhone = await serviceRpc(
+      "worker_identity_lookup_by_cccd",
+      [PM_B.auth, PM_B.app, wMask.cccd],
+      ["uuid", "uuid", "text"],
+    );
+    assert.equal(outLookupAfterPhone.profile.phone, "09****7666");
+    assert.equal(outLookupAfterPhone.profile.phone_masked, true);
+
+    // 7c. bi_home_get_summary_v1 emits Home Project A entry_id/project_id + target metadata for both TEMPORARY_LOAN and PERMANENT_TRANSFER
+    const loanEntry = await attachProject({
+      actor: PM_B,
+      workerId: wMask.workerId,
+      projectId: PRJ_B,
+      firstWorkDate: TODAY_VN,
+      recruiterId: REC_PM_B,
+      providerType: "hrp",
+      employmentStatus: "ON",
+      assignmentKind: "TEMPORARY_LOAN",
+      loanHomeEntryId: homeA.entry_id,
+    });
+    const wStd = await createWorkerProfile({ actor: PM_A, displayName: "Nguyễn Văn Điều Chuyển" });
+    const homeStdA = await attachProject({
+      actor: PM_A,
+      workerId: wStd.workerId,
+      projectId: PRJ_A,
+      firstWorkDate: DAYS_AGO_5,
+      recruiterId: REC_PM_A,
+      employmentStatus: "ON",
+    });
+    const transferStdB = await attachProject({
+      actor: PM_B,
+      workerId: wStd.workerId,
+      projectId: PRJ_B,
+      firstWorkDate: TODAY_VN,
+      recruiterId: REC_PM_B,
+      providerType: "hrp",
+      employmentStatus: "ON",
+    });
+
+    const homeSummaryA = await serviceRpc(
+      "bi_home_get_summary_v1",
+      [PM_A.auth, PM_A.app],
+      ["uuid", "uuid"],
+    );
+    const itemsA = homeSummaryA.card_recruit_ops?.pending_items ?? [];
+    const loanItem = itemsA.find((it) => it.issue_kind === "TEMPORARY_LOAN_NOTIFICATION" && it.target_entry_id === loanEntry.entry_id);
+    assert.ok(loanItem, "Home summary for PM_A must contain TEMPORARY_LOAN_NOTIFICATION");
+    assert.equal(loanItem.entry_id, homeA.entry_id, "TEMPORARY_LOAN_NOTIFICATION must point to source_entry_id at Home A");
+    assert.equal(loanItem.project_id, PRJ_A, "TEMPORARY_LOAN_NOTIFICATION must point to source_project_id (PRJ_A)");
+    assert.equal(loanItem.target_project_id, PRJ_B);
+    assert.equal(loanItem.notification_kind, "TEMPORARY_LOAN");
+    assert.ok(loanItem.deep_link_path.includes(`project_id=${PRJ_A}`));
+
+    const transferItem = itemsA.find((it) => it.issue_kind === "TRANSFER_NOTIFICATION" && it.target_entry_id === transferStdB.entry_id);
+    assert.ok(transferItem, "Home summary for PM_A must contain TRANSFER_NOTIFICATION");
+    assert.equal(transferItem.entry_id, homeStdA.entry_id, "TRANSFER_NOTIFICATION must point to source_entry_id at Home A");
+    assert.equal(transferItem.project_id, PRJ_A, "TRANSFER_NOTIFICATION must point to source_project_id (PRJ_A)");
+    assert.equal(transferItem.target_project_id, PRJ_B);
+    assert.equal(transferItem.notification_kind, "PERMANENT_TRANSFER");
+  });
 });

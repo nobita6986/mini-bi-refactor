@@ -155,7 +155,7 @@ function formFromProfile(profile: WorkerProfileSummary): WorkerIntakeStep1Form {
     display_name: profile.display_name,
     date_of_birth: profile.date_of_birth ?? "",
     gender: normalizeGenderOption(profile.gender),
-    phone: profile.phone ?? "",
+    phone: profile.phone_masked === true ? "" : (profile.phone ?? ""),
     address: profile.address ?? "",
     national_id_issued_at: profile.national_id_issued_at ?? "",
   };
@@ -1121,15 +1121,37 @@ export function WorkerIntakeTwoStep({
         });
         return;
       }
-      // Strictly omit national_id in normal intake PATCH (AT-02)
-      const patch = {
+      const trimmedPhone = inlineEditForm.phone.trim();
+      if (trimmedPhone.includes("*")) {
+        setInlineEditError({
+          kind: "VALIDATION",
+          status: 400,
+          code: "WORKER_PHONE_INVALID",
+          message: "Vui lòng nhập số điện thoại đầy đủ (không chứa ký tự *).",
+          retryable: false,
+          requiresReauth: false,
+        });
+        return;
+      }
+      // Strictly omit national_id in normal intake PATCH (AT-02).
+      // When current phone is masked and user leaves phone blank, omit `phone` so real DB phone is preserved.
+      const patch: {
+        display_name: string;
+        date_of_birth: string | null;
+        gender: WorkerGender | null;
+        phone?: string | null;
+        address: string | null;
+        national_id_issued_at: string | null;
+      } = {
         display_name: displayName,
         date_of_birth: inlineEditForm.date_of_birth.trim() || null,
         gender: inlineEditForm.gender || null,
-        phone: inlineEditForm.phone.trim() || null,
         address: inlineEditForm.address.trim() || null,
         national_id_issued_at: inlineEditForm.national_id_issued_at.trim() || null,
       };
+      if (!(profile.phone_masked === true && trimmedPhone === "")) {
+        patch.phone = trimmedPhone || null;
+      }
       const resolvedKey = resolveStepIdempotencyKey({
         prefix: "intake-edit",
         currentKey: inlineEditKeyRef.current.key,
@@ -2142,7 +2164,17 @@ export function WorkerIntakeTwoStep({
                 </div>
                 <div>
                   <dt>Số điện thoại</dt>
-                  <dd>{lookupState.profile.phone || "—"}</dd>
+                  <dd data-testid="intake-existing-phone">
+                    {lookupState.profile.phone || "—"}
+                    {lookupState.profile.phone_masked === true ? (
+                      <span
+                        data-testid="intake-existing-phone-masked-hint"
+                        className="ml-2 text-xs text-muted"
+                      >
+                        (đã che)
+                      </span>
+                    ) : null}
+                  </dd>
                 </div>
                 <div>
                   <dt>Ngày cấp CCCD</dt>
@@ -2284,6 +2316,13 @@ export function WorkerIntakeTwoStep({
                       <input
                         type="tel"
                         className={styles.input}
+                        placeholder={
+                          lookupState.profile.phone_masked === true
+                            ? lookupState.profile.phone
+                              ? `Để trống để giữ nguyên (${lookupState.profile.phone}) hoặc nhập SĐT mới`
+                              : "Để trống nếu giữ nguyên hoặc nhập SĐT mới"
+                            : undefined
+                        }
                         value={inlineEditForm.phone}
                         onChange={(event) => {
                           const value = event.currentTarget.value;
@@ -2293,6 +2332,14 @@ export function WorkerIntakeTwoStep({
                           }));
                         }}
                       />
+                      {lookupState.profile.phone_masked === true ? (
+                        <span
+                          className={styles.fieldHint}
+                          data-testid="intake-inline-edit-phone-masked-hint"
+                        >
+                          SĐT hiện tại đang được che để bảo mật. Để trống nếu không đổi; nhập SĐT mới để cập nhật.
+                        </span>
+                      ) : null}
                     </label>
 
                     <label className={styles.field}>

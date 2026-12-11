@@ -380,7 +380,7 @@ export function workerStatusLabel(status: string | null): string {
 
 export const WORKER_PROVIDER_TYPE_LABELS: Readonly<Record<WorkerProviderType, string>> =
   Object.freeze({
-    hrp: "HRP",
+    hrp: "HRP (gồm CTV)",
     hrp_direct: "HRP trực tiếp",
     hrp_ctv: "Qua CTV",
     vendor: "Vendor",

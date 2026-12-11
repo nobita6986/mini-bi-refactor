@@ -815,6 +815,7 @@ export function profileSummaryFromDetail(detail: WorkerProfileDetail): WorkerPro
     date_of_birth: detail.date_of_birth,
     gender: detail.gender,
     phone: detail.phone,
+    ...(typeof detail.phone_masked === "boolean" ? { phone_masked: detail.phone_masked } : {}),
     address: detail.address,
     national_id_kind: detail.national_id_kind,
     national_id: detail.national_id,

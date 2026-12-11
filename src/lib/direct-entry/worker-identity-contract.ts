@@ -256,6 +256,7 @@ export type WorkerProfileSummary = {
   date_of_birth: string | null;
   gender: string | null;
   phone: string | null;
+  phone_masked?: boolean;
   address: string | null;
   national_id_kind: WorkerNationalIdKind | null;
   national_id: string | null;
@@ -791,6 +792,9 @@ function parseProfilePatchObject(
   if (Object.hasOwn(rawPatch, "phone")) {
     const parsed = parseOptionalBoundedText(rawPatch.phone, 64, "WORKER_PHONE_INVALID");
     if (!parsed.ok) return parsed;
+    if (parsed.value !== null && parsed.value.includes("*")) {
+      return { ok: false, code: "WORKER_PHONE_INVALID" };
+    }
     patch.phone = parsed.value;
   }
   if (Object.hasOwn(rawPatch, "address")) {
@@ -1326,6 +1330,7 @@ function projectProfileBase(value: Record<string, unknown>) {
     !isNullableString(value.date_of_birth) ||
     !isNullableString(value.gender) ||
     !isNullableString(value.phone) ||
+    (value.phone_masked !== undefined && typeof value.phone_masked !== "boolean") ||
     !isNullableString(value.address) ||
     nationalIdKind === undefined ||
     !isNullableString(value.national_id) ||
@@ -1350,6 +1355,9 @@ function projectProfileBase(value: Record<string, unknown>) {
     date_of_birth: value.date_of_birth,
     gender: value.gender,
     phone: value.phone,
+    ...(typeof value.phone_masked === "boolean"
+      ? { phone_masked: value.phone_masked }
+      : {}),
     address: value.address,
     national_id_kind: nationalIdKind,
     national_id: value.national_id,
