@@ -2110,3 +2110,153 @@ test("QuickApplySuccessPanel renders conditional Zalo HRPartner CTA only when NE
     }
   }
 });
+
+test("runWithNavSessionTimeout resolves fast tasks and aborts hung auth lookups cleanly", async () => {
+  const {
+    PUBLIC_PORTAL_NAV_SESSION_TIMEOUT_MS,
+    runWithNavSessionTimeout,
+  } = await import("./worker-nav-core.ts");
+
+  assert.ok(
+    PUBLIC_PORTAL_NAV_SESSION_TIMEOUT_MS >= 1_000 &&
+      PUBLIC_PORTAL_NAV_SESSION_TIMEOUT_MS <= 10_000,
+  );
+
+  const fast = await runWithNavSessionTimeout(async (signal) => {
+    assert.equal(signal.aborted, false);
+    return { status: "ok" };
+  }, 500);
+  assert.deepEqual(fast, { timedOut: false, value: { status: "ok" } });
+
+  let sawAbort = false;
+  let capturedSignal = null;
+  const hung = await runWithNavSessionTimeout((signal) => {
+    capturedSignal = signal;
+    return new Promise((_resolve, reject) => {
+      signal.addEventListener(
+        "abort",
+        () => {
+          sawAbort = true;
+          reject(new Error("aborted by timeout"));
+        },
+        { once: true },
+      );
+    });
+  }, 25);
+
+  assert.equal(hung.timedOut, true);
+  assert.equal(hung.value, null);
+  assert.equal(sawAbort, true);
+  assert.equal(capturedSignal?.aborted, true);
+});
+
+test("resolvePublicPortalNavFromActor isolates worker, partner, staff, and timed-out lookups", async () => {
+  const { resolvePublicPortalNavFromActor } = await import("./worker-nav-core.ts");
+  const { resolveWorkerPortalSession } = await import("../worker-portal/session-context.ts");
+
+  const timedOutNav = await resolvePublicPortalNavFromActor({
+    actorResult: null,
+    workerLoginEnabled: true,
+    partnerLoginEnabled: true,
+    resolveWorkerSession: resolveWorkerPortalSession,
+  });
+  assert.deepEqual(timedOutNav, { worker: null, partner: null });
+
+  const workerActorResult = {
+    actor: {
+      ok: true,
+      actor: {
+        auth_subject: "11111111-1111-4111-8111-111111111111",
+        app_user_id: "22222222-2222-4222-8222-222222222222",
+        display_name: "Nguyễn Văn A",
+        enabled: true,
+        worker_account: {
+          worker_account_id: "33333333-3333-4333-8333-333333333333",
+          cccd_masked: "0012***5678",
+          cccd_last4: "5678",
+          account_state: "ACTIVE",
+          activated_at: "2026-01-01T00:00:00Z",
+          must_change_password: false,
+          verified_episode_count: 1,
+        },
+      },
+    },
+    response_headers: {},
+  };
+  const workerNav = await resolvePublicPortalNavFromActor({
+    actorResult: workerActorResult,
+    workerLoginEnabled: true,
+    partnerLoginEnabled: true,
+    resolveWorkerSession: resolveWorkerPortalSession,
+  });
+  assert.deepEqual(workerNav, {
+    worker: { displayName: "Nguyễn Văn A" },
+    partner: null,
+  });
+
+  const partnerActorResult = {
+    actor: {
+      ok: true,
+      actor: {
+        auth_subject: "44444444-4444-4444-8444-444444444444",
+        app_user_id: "55555555-5555-4555-8555-555555555555",
+        display_name: "Vendor Hanbo",
+        enabled: true,
+        partner_account: {
+          partner_active: true,
+          partner_kind: "VENDOR",
+          account_state: "ACTIVE",
+        },
+      },
+    },
+    response_headers: {},
+  };
+  const partnerNav = await resolvePublicPortalNavFromActor({
+    actorResult: partnerActorResult,
+    workerLoginEnabled: true,
+    partnerLoginEnabled: true,
+    resolveWorkerSession: resolveWorkerPortalSession,
+  });
+  assert.deepEqual(partnerNav, {
+    worker: null,
+    partner: { displayName: "Vendor Hanbo", partnerKind: "VENDOR" },
+  });
+
+  const staffActorResult = {
+    actor: {
+      ok: true,
+      actor: {
+        auth_subject: "66666666-6666-4666-8666-666666666666",
+        app_user_id: "77777777-7777-4777-8777-777777777777",
+        display_name: "Admin HRP",
+        enabled: true,
+      },
+    },
+    response_headers: {},
+  };
+  const staffNav = await resolvePublicPortalNavFromActor({
+    actorResult: staffActorResult,
+    workerLoginEnabled: true,
+    partnerLoginEnabled: true,
+    resolveWorkerSession: resolveWorkerPortalSession,
+  });
+  assert.deepEqual(staffNav, { worker: null, partner: null });
+});
+
+test("public portal nav caching, AbortSignal plumbing, and mobile header scrollbar hiding invariants", () => {
+  const workerNavSrc = source("./worker-nav.ts");
+  const sessionSrc = source("../auth/direct-entry-session.ts");
+  const headerSrc = source("../../components/portal/portal-header.tsx");
+
+  assert.match(workerNavSrc, /import \{ cache \} from "react";/);
+  assert.match(workerNavSrc, /const loadCachedPublicPortalActor = cache\(/);
+  assert.match(workerNavSrc, /cookieWriteMode:\s*"read-only"/);
+  assert.match(workerNavSrc, /runWithNavSessionTimeout/);
+
+  assert.match(sessionSrc, /createAbortAwareFetch/);
+  assert.match(sessionSrc, /runWithSupabaseAbortSignal/);
+  assert.match(sessionSrc, /signal\?:\s*AbortSignal/);
+
+  assert.match(headerSrc, /\[scrollbar-width:none\]/);
+  assert.match(headerSrc, /\[&::-webkit-scrollbar\]:hidden/);
+});
