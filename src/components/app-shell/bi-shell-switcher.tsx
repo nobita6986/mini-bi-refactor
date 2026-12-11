@@ -8,11 +8,7 @@ import { cn } from "@/lib/utils";
 
 import { ActivePageLabel } from "./active-page-label";
 import type { AppShellLayoutProps } from "./shell-types";
-import {
-  SIDEBAR_HEADER_HEIGHT_CLASS,
-  SidebarAside,
-  SidebarUtilityBar,
-} from "./sidebar-shell";
+import { SidebarAside, SidebarUtilityBar } from "./sidebar-shell";
 import { TopNavHeaderBar } from "./top-nav-shell";
 
 export type BiShellSwitcherProps = AppShellLayoutProps & {
@@ -59,7 +55,14 @@ export function BiShellSwitcher({
       }
     >
       {isSidebar ? (
-        <SidebarAside key="bi-shell-aside" navigation={nextNavigation} />
+        <SidebarAside
+          key="bi-shell-aside"
+          navigation={nextNavigation}
+          notificationsControl={notificationsControl}
+          bulletinsControl={bulletinsControl}
+          sessionControl={sessionControl}
+          themeSelector={themeSelector}
+        />
       ) : null}
 
       <div
@@ -70,7 +73,7 @@ export function BiShellSwitcher({
           data-bi-chrome="header"
           className={cn(
             "sticky top-0 z-20 border-b border-border/60 bg-background/88 backdrop-blur-md print:hidden",
-            isSidebar && SIDEBAR_HEADER_HEIGHT_CLASS,
+            isSidebar && "lg:hidden",
           )}
         >
           {isSidebar ? (
@@ -80,7 +83,6 @@ export function BiShellSwitcher({
               notificationsControl={notificationsControl}
               bulletinsControl={bulletinsControl}
               sessionControl={sessionControl}
-              themeSelector={themeSelector}
             />
           ) : (
             <TopNavHeaderBar
@@ -92,11 +94,11 @@ export function BiShellSwitcher({
               themeSelector={themeSelector}
             />
           )}
-
-          <Suspense fallback={null}>
-            <ActivePageLabel items={nextNavigation.activeLabelItems} />
-          </Suspense>
         </header>
+
+        <Suspense fallback={null}>
+          <ActivePageLabel items={nextNavigation.activeLabelItems} />
+        </Suspense>
 
         <main className="min-w-0 flex-1">{children}</main>
       </div>

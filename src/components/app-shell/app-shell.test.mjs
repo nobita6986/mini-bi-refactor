@@ -158,9 +158,16 @@ test("app-shell.tsx: re-export ThemeSelector hiện có (không phá W05 R1)", (
   );
 });
 
-test("theme selector chỉ nằm ở desktop header trong breakpoint lg trở lên", () => {
+test("theme selector chỉ nằm ở desktop header (topnav) hoặc sidebar footer (sidebar) từ breakpoint lg trở lên", () => {
   assert.match(topNavShellSource, /<div className="hidden lg:block">\{themeSelector\}<\/div>/);
-  assert.match(sidebarShellSource, /<div className="hidden lg:block">\{themeSelector\}<\/div>/);
+  // In sidebar layout, desktop themeSelector lives in the pinned bottom-left footer of SidebarAside (hidden lg:flex),
+  // gated to desktop viewport only, while mobile (< lg) uses MobileNav drawer footer.
+  assert.match(sidebarShellSource, /data-bi-chrome-part="sidebar-footer"/);
+  assert.match(sidebarShellSource, /<SidebarViewportGate[\s\S]*?target="desktop"[\s\S]*?\{themeSelector\}/);
+  assert.doesNotMatch(
+    sidebarShellSource.slice(sidebarShellSource.indexOf("export function SidebarUtilityBar")),
+    /hidden lg:block">\{themeSelector\}/,
+  );
   assert.match(appShellSource, /const themeSelector = <ThemeSelector \/>;/);
   assert.match(appShellSource, /themeSelector=\{themeSelector\}/);
   assert.equal((appShellSource.match(/<ThemeSelector/g) ?? []).length, 1);
@@ -791,4 +798,165 @@ test("shouldStartRouteProgress skips same-pathname ?tab= links and /api/ downloa
     true,
     "Cross-pathname internal links with query params MUST start route progress",
   );
+});
+
+test("Sidebar desktop layout pins utility cluster in bottom-left SidebarAside footer, hides desktop right-column header, and preserves TopNav + Mobile", () => {
+  const glassCssSource = readFileSync(new URL("../../app/hrpartner-glass.css", import.meta.url), "utf8");
+  const themeSelectorSource = readFileSync(
+    new URL("../dashboard/theme-selector.tsx", import.meta.url),
+    "utf8",
+  );
+  const chromePlacementSource = readFileSync(
+    new URL("./chrome-placement-context.tsx", import.meta.url),
+    "utf8",
+  );
+
+  // Desktop right-column header is hidden (lg:hidden) ONLY in sidebar layout; TopNav stays completely intact.
+  assert.match(biShellSwitcherSource, /isSidebar && "lg:hidden"/);
+  assert.match(sidebarShellSource, /<header[\s\S]*?data-bi-chrome="header"[\s\S]*?lg:hidden/);
+  assert.doesNotMatch(topNavShellSource, /lg:hidden[^>]*>[\s\S]*?<TopNavHeaderBar/);
+  assert.match(topNavShellSource, /<header className="sticky top-0 z-20 border-b border-border\/60 bg-background\/88 backdrop-blur-md print:hidden">/);
+
+  // ActivePageLabel sits outside the lg:hidden <header> in BiShellSwitcher and SidebarShell so route progress + sr-only remain active on desktop.
+  assert.ok(
+    biShellSwitcherSource.indexOf("</header>") < biShellSwitcherSource.indexOf("<ActivePageLabel"),
+    "BiShellSwitcher must render ActivePageLabel outside <header> so desktop sidebar keeps route progress and a11y label",
+  );
+  assert.ok(
+    sidebarShellSource.indexOf("</header>") < sidebarShellSource.indexOf("<ActivePageLabel"),
+    "SidebarShell must render ActivePageLabel outside <header> so desktop sidebar keeps route progress and a11y label",
+  );
+
+  // SidebarAside passes the entire utility cluster into a pinned bottom footer with sidebar-footer placement context and scrollable nav above.
+  assert.match(
+    biShellSwitcherSource,
+    /<SidebarAside[\s\S]*?notificationsControl=\{notificationsControl\}[\s\S]*?bulletinsControl=\{bulletinsControl\}[\s\S]*?sessionControl=\{sessionControl\}[\s\S]*?themeSelector=\{themeSelector\}/,
+  );
+  assert.match(sidebarShellSource, /className="min-h-0 flex-1 overflow-y-auto px-2\.5 py-3"/);
+  assert.match(
+    sidebarShellSource,
+    /data-bi-chrome-part="sidebar-footer"[\s\S]*?<SidebarViewportGate[\s\S]*?target="desktop"[\s\S]*?<AppShellChromePlacementProvider placement="sidebar-footer">[\s\S]*?\{notificationsControl\}[\s\S]*?\{bulletinsControl\}[\s\S]*?\{themeSelector\}[\s\S]*?\{sessionControl\}/,
+  );
+  // Mobile utility bar wraps shared controls in SidebarViewportGate target="mobile" so desktop & mobile never mount duplicates.
+  assert.match(
+    sidebarShellSource,
+    /<SidebarViewportGate target="mobile">[\s\S]*?\{notificationsControl\}[\s\S]*?\{bulletinsControl\}[\s\S]*?\{sessionControl\}[\s\S]*?<\/SidebarViewportGate>/,
+  );
+
+  // Viewport gate uses useSyncExternalStore with null server snapshot to guarantee 0 hydration mismatch and 0 duplicate client fetches.
+  assert.match(chromePlacementSource, /useSyncExternalStore/);
+  assert.match(chromePlacementSource, /const DESKTOP_MEDIA_QUERY = "\(min-width: 1024px\)"/);
+  assert.match(chromePlacementSource, /function getDesktopViewportServerSnapshot\(\): null/);
+
+  // ThemeSelector portals with data-bi-overlay="true" and prefers opening upward in sidebar-footer.
+  assert.match(themeSelectorSource, /useAppShellChromePlacement/);
+  assert.match(themeSelectorSource, /data-bi-overlay="true"/);
+  assert.match(themeSelectorSource, /const openUpward = isSidebarFooter/);
+
+  // hrpartner-glass.css styles sidebar footer controls cleanly without heavy nested shadows.
+  assert.match(glassCssSource, /\[data-bi-chrome-part="sidebar-footer"\]/);
+});
+
+test("SidebarViewportGate runtime: mounts only ONE breakpoint slot across SSR, Desktop (>= 1024px), and Mobile (< 1024px)", async () => {
+  const fullPath = path.join(import.meta.dirname, "chrome-placement-context.tsx");
+  const source = readFileSync(fullPath, "utf8");
+  const { outputText } = ts.transpileModule(source, {
+    fileName: fullPath,
+    compilerOptions: {
+      module: ts.ModuleKind.CommonJS,
+      target: ts.ScriptTarget.ES2022,
+      jsx: ts.JsxEmit.ReactJSX,
+      esModuleInterop: true,
+    },
+  });
+
+  const localRequire = Module.createRequire(fullPath);
+  const React = localRequire("react");
+  const { renderToStaticMarkup } = localRequire("react-dom/server");
+
+  const mod = { exports: {} };
+  const fn = new Function("exports", "require", "module", "__filename", "__dirname", outputText);
+  fn(mod.exports, localRequire, mod, fullPath, import.meta.dirname);
+  const { SidebarViewportGate } = mod.exports;
+
+  // 1. SSR (getServerSnapshot === null): neither desktop nor mobile children mount; desktop renders fallback placeholder.
+  const ssrHtml = renderToStaticMarkup(
+    React.createElement(
+      React.Fragment,
+      null,
+      React.createElement(
+        SidebarViewportGate,
+        { target: "desktop", fallback: React.createElement("div", { "data-slot": "skeleton" }) },
+        React.createElement("div", { "data-slot": "desktop-controls" }),
+      ),
+      React.createElement(
+        SidebarViewportGate,
+        { target: "mobile" },
+        React.createElement("div", { "data-slot": "mobile-controls" }),
+      ),
+    ),
+  );
+  assert.match(ssrHtml, /data-slot="skeleton"/);
+  assert.doesNotMatch(ssrHtml, /data-slot="desktop-controls"/);
+  assert.doesNotMatch(ssrHtml, /data-slot="mobile-controls"/);
+
+  // 2. Client snapshots with simulated matchMedia (desktop = true vs mobile = false) via minimal useSyncExternalStore hook
+  const originalWindow = globalThis.window;
+  let desktopMatches = true;
+  const listeners = new Set();
+  globalThis.window = {
+    matchMedia: () => ({
+      matches: desktopMatches,
+      addEventListener: (_event, cb) => listeners.add(cb),
+      removeEventListener: (_event, cb) => listeners.delete(cb),
+    }),
+  };
+  try {
+    const clientMod = { exports: {} };
+    const clientRequire = (specifier) => {
+      if (specifier === "react") {
+        return {
+          ...React,
+          useSyncExternalStore: (subscribe, getSnapshot) => {
+            const unsub = subscribe(() => {});
+            unsub();
+            return getSnapshot();
+          },
+        };
+      }
+      return localRequire(specifier);
+    };
+    fn(clientMod.exports, clientRequire, clientMod, fullPath, import.meta.dirname);
+    const { SidebarViewportGate: ClientGate } = clientMod.exports;
+
+    // Desktop (>= 1024px): ONLY desktop slot mounts
+    desktopMatches = true;
+    const desktopHtml = renderToStaticMarkup(
+      React.createElement(
+        React.Fragment,
+        null,
+        React.createElement(ClientGate, { target: "desktop" }, React.createElement("span", null, "DESKTOP_ONLY")),
+        React.createElement(ClientGate, { target: "mobile" }, React.createElement("span", null, "MOBILE_ONLY")),
+      ),
+    );
+    assert.match(desktopHtml, /DESKTOP_ONLY/);
+    assert.doesNotMatch(desktopHtml, /MOBILE_ONLY/);
+
+    // Mobile (< 1024px): ONLY mobile slot mounts
+    desktopMatches = false;
+    const mobileHtml = renderToStaticMarkup(
+      React.createElement(
+        React.Fragment,
+        null,
+        React.createElement(ClientGate, { target: "desktop" }, React.createElement("span", null, "DESKTOP_ONLY")),
+        React.createElement(ClientGate, { target: "mobile" }, React.createElement("span", null, "MOBILE_ONLY")),
+      ),
+    );
+    assert.doesNotMatch(mobileHtml, /DESKTOP_ONLY/);
+    assert.match(mobileHtml, /MOBILE_ONLY/);
+    assert.equal(listeners.size, 0, "subscription cleanup removes listener");
+  } finally {
+    if (originalWindow === undefined) delete globalThis.window;
+    else globalThis.window = originalWindow;
+  }
 });

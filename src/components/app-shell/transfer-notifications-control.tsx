@@ -8,6 +8,7 @@ import { DropdownMenu } from "radix-ui";
 
 import { formatHcmDateTime } from "@/lib/direct-entry/submission-lifecycle";
 
+import { useAppShellChromePlacement } from "@/components/app-shell/chrome-placement-context";
 import styles from "./transfer-notifications-control.module.css";
 
 export const WORKER_TRANSFER_NOTIFICATIONS_CHANGED_EVENT =
@@ -322,6 +323,7 @@ async function postMarkAll(endpoint: string): Promise<boolean> {
 
 export function TransferNotificationsControl() {
   const router = useRouter();
+  const isSidebarFooter = useAppShellChromePlacement() === "sidebar-footer";
   const requestSeqRef = useRef(0);
   const markingKeysRef = useRef<Set<string>>(new Set());
   const markingAllRef = useRef(false);
@@ -510,11 +512,13 @@ export function TransferNotificationsControl() {
 
       <DropdownMenu.Portal>
         <DropdownMenu.Content
-          align="end"
+          data-bi-overlay="true"
+          side={isSidebarFooter ? "top" : "bottom"}
+          align={isSidebarFooter ? "start" : "end"}
           sideOffset={8}
           collisionPadding={12}
           data-testid="transfer-notifications-menu"
-          className="z-50 w-80 max-w-[calc(100vw-2rem)] rounded-[18px] border border-border/80 bg-surface p-2 shadow-[var(--shadow-card-hover)]"
+          className="z-[100] w-80 max-w-[calc(100vw-2rem)] rounded-[18px] border border-border/80 bg-surface p-2 shadow-[var(--shadow-card-hover)]"
         >
           <div className={styles.menuHeader}>
             <span className="text-xs font-semibold uppercase tracking-wider text-[var(--navy)]">

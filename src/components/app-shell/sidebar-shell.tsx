@@ -4,22 +4,48 @@ import Link from "next/link";
 import { BiBrandLogo } from "@/components/appearance/bi-brand-logo";
 import { cn } from "@/lib/utils";
 import { ActivePageLabel } from "./active-page-label";
+import {
+  AppShellChromePlacementProvider,
+  SidebarViewportGate,
+} from "./chrome-placement-context";
 import { MobileNav } from "./mobile-nav";
 import type { AppShellLayoutProps } from "./shell-types";
 import { SidebarNav } from "./sidebar-nav";
 
-export type SidebarUtilityBarProps = Omit<AppShellLayoutProps, "children">;
+export type SidebarAsideProps = {
+  navigation: AppShellLayoutProps["navigation"];
+  notificationsControl?: AppShellLayoutProps["notificationsControl"];
+  bulletinsControl?: AppShellLayoutProps["bulletinsControl"];
+  sessionControl?: AppShellLayoutProps["sessionControl"];
+  themeSelector?: AppShellLayoutProps["themeSelector"];
+};
+
+export type SidebarUtilityBarProps = Omit<
+  AppShellLayoutProps,
+  "children" | "themeSelector"
+> & {
+  themeSelector?: AppShellLayoutProps["themeSelector"];
+};
 
 export const SIDEBAR_HEADER_HEIGHT_CLASS = "lg:h-16";
 
 /**
  * Server-safe sticky desktop sidebar aside shared between SidebarShell and BiShellSwitcher.
+ * Houses the desktop (>= lg) utility cluster (notifications, bulletins, skin/theme selector,
+ * and user session control) pinned at the bottom-left footer.
  */
 export function SidebarAside({
   navigation,
-}: {
-  navigation: AppShellLayoutProps["navigation"];
-}) {
+  notificationsControl,
+  bulletinsControl,
+  sessionControl,
+  themeSelector,
+}: SidebarAsideProps) {
+  const hasUtilityRow = Boolean(
+    notificationsControl || bulletinsControl || themeSelector,
+  );
+  const hasFooter = hasUtilityRow || Boolean(sessionControl);
+
   return (
     <aside
       data-bi-chrome="sidebar"
@@ -51,12 +77,67 @@ export function SidebarAside({
           <SidebarNav items={navigation.desktopItems} />
         </Suspense>
       </div>
+
+      {hasFooter ? (
+        <div
+          data-bi-chrome-part="sidebar-footer"
+          className="shrink-0 border-t border-inherit px-2.5 py-2.5"
+        >
+          <SidebarViewportGate
+            target="desktop"
+            fallback={
+              <div aria-hidden="true" className="flex flex-col gap-2">
+                {hasUtilityRow ? (
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5">
+                      {notificationsControl ? (
+                        <span className="inline-block h-9 w-9 rounded-full bg-muted/20 xl:h-10 xl:w-10" />
+                      ) : null}
+                      {bulletinsControl ? (
+                        <span className="inline-block h-9 w-9 rounded-full bg-muted/20 xl:h-10 xl:w-10" />
+                      ) : null}
+                    </div>
+                    {themeSelector ? (
+                      <span className="ml-auto inline-block h-9 w-9 rounded-full bg-muted/20 xl:h-10 xl:w-10" />
+                    ) : null}
+                  </div>
+                ) : null}
+                {sessionControl ? (
+                  <span className="inline-block h-11 w-full rounded-xl bg-muted/20" />
+                ) : null}
+              </div>
+            }
+          >
+            <AppShellChromePlacementProvider placement="sidebar-footer">
+              <div className="flex flex-col gap-2">
+                {hasUtilityRow ? (
+                  <div className="flex items-center justify-between gap-2">
+                    {notificationsControl || bulletinsControl ? (
+                      <div className="flex items-center gap-1.5">
+                        {notificationsControl}
+                        {bulletinsControl}
+                      </div>
+                    ) : null}
+                    {themeSelector ? (
+                      <div className="ml-auto shrink-0">{themeSelector}</div>
+                    ) : null}
+                  </div>
+                ) : null}
+                {sessionControl ? (
+                  <div className="min-w-0">{sessionControl}</div>
+                ) : null}
+              </div>
+            </AppShellChromePlacementProvider>
+          </SidebarViewportGate>
+        </div>
+      ) : null}
     </aside>
   );
 }
 
 /**
- * Server-safe utility bar row shared between SidebarShell and BiShellSwitcher.
+ * Server-safe mobile/tablet (< lg) top utility bar for Sidebar layout.
+ * Hidden at lg+ by its parent <header> so desktop right-column content has no sticky top bar.
  */
 export function SidebarUtilityBar({
   navigation,
@@ -64,10 +145,9 @@ export function SidebarUtilityBar({
   notificationsControl,
   bulletinsControl,
   sessionControl,
-  themeSelector,
 }: SidebarUtilityBarProps) {
   return (
-    <div className="mx-auto flex min-h-14 w-full max-w-[1440px] flex-wrap items-center gap-1.5 px-3 py-2 sm:px-4 lg:h-full lg:flex-nowrap lg:px-5 xl:px-6">
+    <div className="mx-auto flex min-h-14 w-full max-w-[1440px] flex-wrap items-center gap-1.5 px-3 py-2 sm:px-4">
       <Suspense fallback={null}>
         <MobileNav items={navigation.mobileItems} />
       </Suspense>
@@ -98,12 +178,11 @@ export function SidebarUtilityBar({
         </div>
       ) : null}
 
-      {notificationsControl}
-      {bulletinsControl}
-      {sessionControl}
-
-      {/* Desktop theme selector — mobile & tablet dùng footer trong drawer. */}
-      <div className="hidden lg:block">{themeSelector}</div>
+      <SidebarViewportGate target="mobile">
+        {notificationsControl}
+        {bulletinsControl}
+        {sessionControl}
+      </SidebarViewportGate>
     </div>
   );
 }
@@ -114,6 +193,7 @@ export function SidebarUtilityBar({
 export function SidebarShell({
   navigation,
   children,
+  themeSelector,
   ...barProps
 }: AppShellLayoutProps) {
   return (
@@ -122,21 +202,25 @@ export function SidebarShell({
       data-bi-layout="sidebar"
       className="flex min-h-full w-full flex-1 flex-col lg:flex-row"
     >
-      <SidebarAside navigation={navigation} />
+      <SidebarAside
+        navigation={navigation}
+        notificationsControl={barProps.notificationsControl}
+        bulletinsControl={barProps.bulletinsControl}
+        sessionControl={barProps.sessionControl}
+        themeSelector={themeSelector}
+      />
 
       <div className="flex min-h-full min-w-0 flex-1 flex-col">
         <header
-          className={cn(
-            "sticky top-0 z-20 border-b border-border/60 bg-background/88 backdrop-blur-md print:hidden",
-            SIDEBAR_HEADER_HEIGHT_CLASS,
-          )}
+          data-bi-chrome="header"
+          className="sticky top-0 z-20 border-b border-border/60 bg-background/88 backdrop-blur-md lg:hidden print:hidden"
         >
           <SidebarUtilityBar navigation={navigation} {...barProps} />
-
-          <Suspense fallback={null}>
-            <ActivePageLabel items={navigation.activeLabelItems} />
-          </Suspense>
         </header>
+
+        <Suspense fallback={null}>
+          <ActivePageLabel items={navigation.activeLabelItems} />
+        </Suspense>
 
         <main className="min-w-0 flex-1">{children}</main>
       </div>

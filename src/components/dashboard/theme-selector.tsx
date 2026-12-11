@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
+import { useAppShellChromePlacement } from "@/components/app-shell/chrome-placement-context";
 import { useTheme } from "@/lib/theme/theme-provider";
 import { type CustomThemeDef, type ThemeDef } from "@/lib/theme/theme-registry";
 
@@ -39,6 +40,7 @@ export function ThemeSelector({
   onOpenChange?: (open: boolean) => void;
 }) {
   const { themeId, setTheme, enabledThemes, canUserSelectTheme } = useTheme();
+  const isSidebarFooter = useAppShellChromePlacement() === "sidebar-footer";
   const menuId = useId();
   const [open, setOpen] = useState(false);
   const [menuPosition, setMenuPosition] = useState({ top: 0, left: 0 });
@@ -55,12 +57,16 @@ export function ThemeSelector({
       const trigger = btnRef.current?.getBoundingClientRect();
       const menu = listRef.current;
       if (!trigger || !menu) return;
-      const gutter = 8;
+      const gutter = isSidebarFooter ? 12 : 8;
       const left = Math.max(gutter, Math.min(trigger.right - menu.offsetWidth, window.innerWidth - menu.offsetWidth - gutter));
+      const above = trigger.top - gutter;
       const below = window.innerHeight - trigger.bottom - gutter;
-      const top = below >= menu.offsetHeight
-        ? trigger.bottom + gutter
-        : Math.max(gutter, trigger.top - menu.offsetHeight - gutter);
+      const openUpward = isSidebarFooter
+        ? above >= menu.offsetHeight || above >= below
+        : below < menu.offsetHeight && above > below;
+      const top = openUpward
+        ? Math.max(gutter, trigger.top - menu.offsetHeight - gutter)
+        : Math.min(trigger.bottom + gutter, Math.max(gutter, window.innerHeight - menu.offsetHeight - gutter));
       setMenuPosition({ top, left });
     };
     const onDown = (e: MouseEvent) => {
@@ -77,7 +83,7 @@ export function ThemeSelector({
       window.removeEventListener("resize", positionMenu);
       window.removeEventListener("scroll", positionMenu, true);
     };
-  }, [changeOpen, open, canUserSelectTheme]);
+  }, [changeOpen, open, canUserSelectTheme, isSidebarFooter]);
 
   function focusIndex(i: number) {
     const nodes = listRef.current?.querySelectorAll<HTMLButtonElement>('[role="radio"]');
@@ -124,9 +130,18 @@ export function ThemeSelector({
           }
           const trigger = btnRef.current?.getBoundingClientRect();
           if (trigger) {
+            const gutter = isSidebarFooter ? 12 : 8;
+            const estimatedHeight = Math.min(
+              window.innerHeight - gutter * 2,
+              enabledThemes.length * 42 + 16,
+            );
+            const preferUpward =
+              isSidebarFooter || window.innerHeight - trigger.bottom - gutter < estimatedHeight;
             setMenuPosition({
-              top: trigger.bottom + 8,
-              left: Math.max(8, Math.min(trigger.right - 256, window.innerWidth - 264)),
+              top: preferUpward
+                ? Math.max(gutter, trigger.top - estimatedHeight - gutter)
+                : trigger.bottom + gutter,
+              left: Math.max(gutter, Math.min(trigger.right - 256, window.innerWidth - 256 - gutter)),
             });
           }
           changeOpen(true);
@@ -134,7 +149,7 @@ export function ThemeSelector({
         className={
           compact
             ? "inline-flex h-11 w-11 items-center justify-center rounded-full border border-border/80 bg-surface p-0 text-foreground shadow-[var(--shadow-card)] hover:bg-surface-muted focus:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
-            : "inline-flex h-11 w-11 items-center justify-center rounded-full border border-border/80 bg-surface p-0 text-sm font-medium text-foreground shadow-[var(--shadow-card)] hover:bg-surface-muted focus:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+            : "inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-border/80 bg-surface p-0 text-sm font-medium text-foreground shadow-[var(--shadow-card)] transition-colors hover:bg-surface-muted focus:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 lg:h-9 lg:w-9 xl:h-10 xl:w-10"
         }
       >
         <CurrentSwatches />
@@ -146,6 +161,7 @@ export function ThemeSelector({
           ref={listRef}
           role="radiogroup"
           aria-label="Màu giao diện"
+          data-bi-overlay="true"
           onKeyDown={onListKeyDown}
           style={{ top: menuPosition.top, left: menuPosition.left }}
           className={

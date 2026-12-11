@@ -169,3 +169,11 @@ test("Partner Portal: user-session-control adapts menu links for partner_account
   assert.match(source, /Hồ sơ của tôi/);
   assert.doesNotMatch(source, /!partnerAccount\.must_change_password/);
 });
+
+test("Sidebar footer placement: adapts trigger width and opens menu upward/start without clipping", () => {
+  assert.match(source, /useAppShellChromePlacement/);
+  assert.match(source, /side=\{isSidebarFooter \? "top" : "bottom"\}/);
+  assert.match(source, /align=\{isSidebarFooter \? "start" : "end"\}/);
+  assert.match(source, /w-\[var\(--radix-dropdown-menu-trigger-width\)\]/);
+  assert.match(source, /isSidebarFooter \? "▴" : "▾"/);
+});
