@@ -246,6 +246,15 @@ test("portalRoute isolates public production/preview hosts from internal staff h
       "/portal-about/workforce-operations.webp",
       "/portal-about/logistics-services.webp",
       "/portal-about/digital-corridor.webp",
+      "/portal-about/finale-dusk.webp",
+      "/portal-about/s1-mid.webp",
+      "/portal-about/s1-near.webp",
+      "/portal-about/s2-near.webp",
+      "/portal-about/s2-wipe.webp",
+      "/portal-about/s3-near.webp",
+      "/portal-about/s4-mid.webp",
+      "/portal-about/s4-door-left.webp",
+      "/portal-about/s4-door-right.webp",
       "/favicon.ico",
     ]) {
       assert.equal(portalRoute(host, p, undefined), "public", `${host} ${p}`);
@@ -1470,6 +1479,11 @@ test("About and Contact portal pages render HRP Vietnam company profile, 5 servi
   assert.match(aboutHtml, /href="\/viec-lam"/);
   assert.match(aboutHtml, /href="\/lien-he"/);
   assert.match(aboutHtml, /\/portal-about\/hero-campus\.webp/);
+  assert.match(aboutHtml, /\/portal-about\/s1-mid\.webp/);
+  assert.match(aboutHtml, /\/portal-about\/s2-wipe\.webp/);
+  assert.match(aboutHtml, /\/portal-about\/s4-door-left\.webp/);
+  assert.match(aboutHtml, /\/portal-about\/s4-mid\.webp/);
+  assert.match(aboutHtml, /\/portal-about\/finale-dusk\.webp/);
   assert.match(aboutHtml, /MST: 2500754513/);
   assert.match(aboutHtml, /Người lao động/);
   assert.match(aboutHtml, /Doanh nghiệp/);
