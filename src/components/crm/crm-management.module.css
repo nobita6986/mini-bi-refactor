@@ -1,0 +1,579 @@
+/* Scoped styles for CRM Màn 3 (/crm/re-engagement) & Màn 4 (/crm/management).
+   Uses BI semantic tokens so all 6+1 BI skins (HRPartner Orange, Glass Studio, Dark Mode)
+   render with crisp contrast and 0px horizontal overflow across 1440px & 390px viewports. */
+
+.workspace {
+  display: flex;
+  flex-direction: column;
+  gap: 1.125rem;
+  min-width: 0;
+  width: 100%;
+  overflow-x: clip;
+}
+
+.tabBarWrap {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  min-width: 0;
+}
+
+.tabTrack {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem;
+  max-width: 100%;
+  padding: 0.25rem;
+  border: 1px solid var(--border);
+  border-radius: 1.5rem;
+  background-color: var(--surface);
+  box-shadow: var(--shadow-card);
+}
+
+.tabButton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+  min-height: 2.75rem;
+  padding: 0.5rem 1rem;
+  border-radius: 9999px;
+  border: 0;
+  font-size: 0.875rem;
+  font-weight: 500;
+  color: var(--muted);
+  background-color: transparent;
+  cursor: pointer;
+  white-space: nowrap;
+  transition:
+    color var(--ui-motion-hover, 160ms) var(--ui-motion-ease, cubic-bezier(0.22, 1, 0.36, 1)),
+    background-color var(--ui-motion-hover, 160ms) var(--ui-motion-ease, cubic-bezier(0.22, 1, 0.36, 1)),
+    box-shadow var(--ui-motion-hover, 160ms) var(--ui-motion-ease, cubic-bezier(0.22, 1, 0.36, 1));
+}
+
+@media (min-width: 768px) {
+  .tabButton {
+    min-height: 2.375rem;
+    padding: 0.425rem 0.95rem;
+  }
+}
+
+.tabButton:hover:not([aria-selected="true"]):not(:disabled) {
+  color: var(--navy);
+  background-color: var(--surface-muted);
+}
+
+.tabButton[aria-selected="true"] {
+  color: var(--on-primary);
+  font-weight: 600;
+  background-color: var(--primary);
+  box-shadow: 0 6px 16px -6px color-mix(in srgb, var(--primary) 58%, transparent);
+}
+
+.tabCountPill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.35rem;
+  height: 1.25rem;
+  padding: 0 0.375rem;
+  border-radius: 9999px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  background-color: color-mix(in srgb, var(--foreground) 10%, transparent);
+  color: inherit;
+}
+
+.tabButton[aria-selected="true"] .tabCountPill {
+  background-color: color-mix(in srgb, var(--on-primary) 22%, transparent);
+}
+
+/* Filter fields & chips */
+.filterGrid {
+  display: grid;
+  grid-template-columns: repeat(1, minmax(0, 1fr));
+  gap: 0.75rem;
+}
+
+@media (min-width: 640px) {
+  .filterGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (min-width: 1024px) {
+  .filterGrid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+.fieldGroup {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  min-width: 0;
+}
+
+.fieldLabel {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.inputControl {
+  min-height: 2.75rem;
+  width: 100%;
+  min-width: 0;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 0.75rem;
+  background-color: var(--surface);
+  color: var(--foreground);
+  font-size: 0.875rem;
+}
+
+@media (min-width: 768px) {
+  .inputControl {
+    min-height: 2.375rem;
+    padding: 0.375rem 0.7rem;
+  }
+}
+
+.chipSection {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding-top: 0.5rem;
+  border-top: 1px solid color-mix(in srgb, var(--border) 75%, transparent);
+}
+
+.chipRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+  min-width: 0;
+}
+
+.keywordChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  min-height: 2.75rem;
+  padding: 0.375rem 0.75rem;
+  border-radius: 9999px;
+  border: 1px solid var(--border);
+  background-color: var(--surface-muted);
+  color: var(--foreground);
+  font-size: 0.78rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease, color 140ms ease;
+}
+
+@media (min-width: 768px) {
+  .keywordChip {
+    min-height: 2rem;
+    padding: 0.25rem 0.65rem;
+  }
+}
+
+.keywordChipExcluded {
+  border-color: color-mix(in srgb, var(--semantic-warning, #b45309) 42%, var(--border));
+  background-color: color-mix(in srgb, var(--semantic-warning, #b45309) 12%, var(--surface));
+  color: var(--foreground);
+}
+
+.keywordChipInactive {
+  opacity: 0.62;
+  text-decoration: line-through;
+}
+
+.presetBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.625rem;
+  padding: 0.75rem 1rem;
+  border-radius: 1.125rem;
+  border: 1px solid var(--border);
+  background-color: var(--surface);
+  box-shadow: var(--shadow-card);
+  min-width: 0;
+}
+
+.presetList {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+  min-width: 0;
+}
+
+.presetItem {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 9999px;
+  border: 1px solid var(--border);
+  background-color: var(--surface-muted);
+  overflow: hidden;
+}
+
+.presetItemActive {
+  border-color: var(--primary-soft-border);
+  background-color: var(--primary-soft);
+}
+
+.presetSelectBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-height: 2.75rem;
+  padding: 0.3rem 0.7rem;
+  border: 0;
+  background: transparent;
+  color: var(--foreground);
+  font-size: 0.8rem;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+@media (min-width: 768px) {
+  .presetSelectBtn {
+    min-height: 2rem;
+  }
+}
+
+.presetDeleteBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 2.75rem;
+  min-height: 2.75rem;
+  border: 0;
+  border-left: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+@media (min-width: 768px) {
+  .presetDeleteBtn {
+    min-width: 1.875rem;
+    min-height: 2rem;
+  }
+}
+
+.presetDeleteBtn:hover {
+  color: var(--semantic-error, #be123c);
+  background-color: color-mix(in srgb, var(--semantic-error, #be123c) 10%, transparent);
+}
+
+/* Sticky / elevated bulk action bar */
+.bulkActionBar {
+  position: sticky;
+  bottom: max(0.75rem, env(safe-area-inset-bottom));
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  padding: 0.875rem 1rem;
+  border-radius: 1.25rem;
+  border: 1px solid var(--primary-soft-border);
+  background-color: var(--surface-elevated);
+  box-shadow: var(--shadow-dialog, var(--shadow-card));
+}
+
+@media (min-width: 1024px) {
+  .bulkActionBar {
+    flex-direction: row;
+    align-items: flex-end;
+    justify-content: space-between;
+  }
+}
+
+.bulkControls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.625rem;
+  min-width: 0;
+}
+
+/* KPI Strip (0-PII Analytics & Queue Summary) */
+.kpiGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.75rem;
+}
+
+@media (min-width: 768px) {
+  .kpiGrid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+.kpiCard {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  padding: 0.9rem 1rem;
+  border-radius: 1.125rem;
+  border: 1px solid var(--border);
+  background-color: var(--surface);
+  box-shadow: var(--shadow-card);
+  min-width: 0;
+}
+
+.kpiCardHighlight {
+  border-color: var(--primary-soft-border);
+  background-color: color-mix(in srgb, var(--primary) 6%, var(--surface));
+}
+
+.kpiLabel {
+  font-size: 0.76rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.kpiValue {
+  font-size: 1.45rem;
+  font-weight: 700;
+  line-height: 1.15;
+  color: var(--navy);
+  font-variant-numeric: tabular-nums;
+}
+
+.kpiSub {
+  font-size: 0.74rem;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Reconcile side-by-side comparison cards */
+.reconcileList {
+  display: flex;
+  flex-direction: column;
+  gap: 0.875rem;
+}
+
+.reconcileCard {
+  display: flex;
+  flex-direction: column;
+  gap: 0.875rem;
+  padding: 1rem 1.125rem;
+  border-radius: 1.25rem;
+  border: 1px solid var(--border);
+  background-color: var(--surface);
+  box-shadow: var(--shadow-card);
+  min-width: 0;
+}
+
+.reconcileGrid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.75rem;
+}
+
+@media (min-width: 900px) {
+  .reconcileGrid {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 1rem;
+  }
+}
+
+.reconcileSide {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  padding: 0.85rem;
+  border-radius: 0.95rem;
+  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+  background-color: var(--surface-muted);
+  min-width: 0;
+}
+
+.reconcileSideTitle {
+  font-size: 0.76rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--navy);
+}
+
+.reconcileMetaGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.45rem 0.75rem;
+  font-size: 0.82rem;
+}
+
+.reconcileMetaItem {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  min-width: 0;
+}
+
+.reconcileMetaLabel {
+  font-size: 0.72rem;
+  color: var(--muted);
+}
+
+.reconcileMetaVal {
+  font-weight: 600;
+  color: var(--foreground);
+  overflow-wrap: anywhere;
+}
+
+/* Settings: Tag Manager + Dynamic Policy */
+.settingsGrid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1.125rem;
+}
+
+@media (min-width: 1120px) {
+  .settingsGrid {
+    grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
+    align-items: start;
+  }
+}
+
+.swatchGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.4rem;
+}
+
+@media (min-width: 640px) {
+  .swatchGrid {
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+  }
+}
+
+.swatchBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  min-height: 2.75rem;
+  padding: 0.35rem 0.65rem;
+  border-radius: 0.75rem;
+  border: 1px solid var(--border);
+  background-color: var(--surface);
+  color: var(--foreground);
+  font-size: 0.78rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+@media (min-width: 768px) {
+  .swatchBtn {
+    min-height: 2.25rem;
+  }
+}
+
+.swatchBtnActive {
+  border-color: var(--primary);
+  background-color: var(--primary-soft);
+  font-weight: 600;
+}
+
+.swatchDot {
+  width: 0.75rem;
+  height: 0.75rem;
+  border-radius: 9999px;
+  flex-shrink: 0;
+  border: 1px solid color-mix(in srgb, var(--foreground) 18%, transparent);
+}
+
+.policyFieldGrid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.75rem;
+}
+
+@media (min-width: 640px) {
+  .policyFieldGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* Breakdown proportion bars */
+.breakdownGrid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1rem;
+}
+
+@media (min-width: 1024px) {
+  .breakdownGrid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.barTrack {
+  width: 100%;
+  height: 0.45rem;
+  border-radius: 9999px;
+  background-color: color-mix(in srgb, var(--border) 65%, transparent);
+  overflow: hidden;
+}
+
+.barFill {
+  height: 100%;
+  border-radius: 9999px;
+  background-color: var(--primary);
+  transition: width 260ms var(--ui-motion-ease, cubic-bezier(0.22, 1, 0.36, 1));
+}
+
+.tabNums {
+  font-variant-numeric: tabular-nums;
+}
+
+.checkboxTouch {
+  width: 1.15rem;
+  height: 1.15rem;
+  accent-color: var(--primary);
+  cursor: pointer;
+}
+
+.checkboxTouchWrap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 2.75rem;
+  min-height: 2.75rem;
+  cursor: pointer;
+}
+
+@media (min-width: 768px) {
+  .checkboxTouchWrap {
+    min-width: 1.75rem;
+    min-height: 1.75rem;
+  }
+}
+
+/* Glass Studio & Dark Mode surface compatibility */
+:global(html[data-theme="hrpartner-glass"]) .tabTrack,
+:global(html[data-theme="hrpartner-glass"]) .presetBar,
+:global(html[data-theme="hrpartner-glass"]) .kpiCard,
+:global(html[data-theme="hrpartner-glass"]) .reconcileCard,
+:global(html[data-theme="hrpartner-glass"]) .bulkActionBar {
+  backdrop-filter: blur(12px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tabButton,
+  .keywordChip,
+  .swatchBtn,
+  .barFill {
+    transition: none;
+  }
+}

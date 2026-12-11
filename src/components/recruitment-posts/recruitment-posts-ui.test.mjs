@@ -2680,10 +2680,8 @@ describe("Phase 3 — Recruitment Posts UI & Architecture Gate", () => {
     assert.doesNotMatch(bellSrc, /applicant_phone/);
 
     const appShellSrc = readRel("src/components/app-shell/app-shell.tsx");
-    assert.match(
-      appShellSrc,
-      /recruitmentPostsEnabled && actor !== null && !actor\.partner_account \?\s*\(\s*<ApplicationNotificationsControl \/>\s*\)\s*:\s*null/,
-    );
+    assert.doesNotMatch(appShellSrc, /ApplicationNotificationsControl/);
+    assert.match(bellSrc, /export const JOB_APPLICATIONS_CHANGED_EVENT/);
   });
 });
 

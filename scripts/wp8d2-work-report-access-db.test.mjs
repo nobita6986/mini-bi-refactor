@@ -1518,6 +1518,24 @@ test("WP8D-2 [6/6] R1 E2E: Pure report_assign delegate opens AppShell + WorkRepo
       "@/lib/worker-attendance/repository": {
         createWorkerAttendanceRepository: () => ({ hasReconciliationAccess: async () => ({ ok: true, data: false }) }),
       },
+      "@/lib/crm/crm-repository": {
+        createCrmRepository: () => ({
+          getActorAccess: async () => ({
+            ok: true,
+            data: {
+              can_access: false,
+              is_full_admin: false,
+              roles: [],
+              can_operate_leads: false,
+              can_self_claim_queue: false,
+              can_manage_crm: false,
+              can_admin_crm: false,
+              can_view_bod_analytics: false,
+              actor_person_id: null,
+            },
+          }),
+        }),
+      },
     });
 
     const evaluateUiFlow = async (user) => {

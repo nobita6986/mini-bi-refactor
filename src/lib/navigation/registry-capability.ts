@@ -58,6 +58,10 @@ export type NavActorProjection = {
   hasSalaryAdvanceAccess?: boolean;
   hasAttendanceDepartmentHeadAccess?: boolean;
   hasWorkerAttendanceReportAccess?: boolean;
+  hasCrmAccess?: boolean;
+  hasCrmOperateAccess?: boolean;
+  hasCrmManagementAccess?: boolean;
+  hasCrmBodAnalyticsAccess?: boolean;
   allowed_worker_tabs?: readonly WorkerOperationsTabId[];
   partner_account?: NavPartnerAccountProjection | null;
   worker_account?: NavWorkerAccountProjection | null;
@@ -666,6 +670,16 @@ export const salaryAdvanceNavPredicate: NavCapabilityPredicate = (actor) =>
     (hasNavAllCapability(actor, "report_analytics_view") &&
       hasNavAllCapability(actor, "report_view")));
 
+export const crmOperateNavPredicate: NavCapabilityPredicate = (actor) =>
+  isInternalBiActor(actor) &&
+  (adminAuthorityNavPredicate(actor) || actor.hasCrmOperateAccess === true);
+
+export const crmManagementOrBodNavPredicate: NavCapabilityPredicate = (actor) =>
+  isInternalBiActor(actor) &&
+  (adminAuthorityNavPredicate(actor) ||
+    actor.hasCrmManagementAccess === true ||
+    actor.hasCrmBodAnalyticsAccess === true);
+
 /** Partner Portal predicates: isolated strictly to partner accounts (never worker accounts). */
 export const partnerVendorNavPredicate: NavCapabilityPredicate = (actor) =>
   !actor.worker_account &&
@@ -740,6 +754,8 @@ export const NAV_CAPABILITY_PREDICATES: Readonly<Record<string, NavCapabilityPre
   work_report_templates: workReportTemplateManagePredicate,
   work_report_delegations: workReportDelegationPredicate,
   workforce_offboarding: workforceOffboardingNavPredicate,
+  crm_operate: crmOperateNavPredicate,
+  crm_management_or_bod: crmManagementOrBodNavPredicate,
   partner_vendor: partnerVendorNavPredicate,
   partner_collaborator: partnerCollaboratorNavPredicate,
   partner_portal: partnerPortalNavPredicate,

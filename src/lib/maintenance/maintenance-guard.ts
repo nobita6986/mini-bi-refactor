@@ -23,6 +23,7 @@ const BI_MAINTENANCE_API_PREFIXES = [
   "/api/worker-attendance",
   "/api/workforce",
   "/api/bulletins",
+  "/api/crm",
 ] as const;
 
 const BI_MAINTENANCE_PAGE_PREFIXES = [
@@ -33,6 +34,7 @@ const BI_MAINTENANCE_PAGE_PREFIXES = [
   "/leave",
   "/recruitment",
   "/recruitment-posts",
+  "/crm",
   "/work-reports",
   "/salary-advances",
   "/bulletins",

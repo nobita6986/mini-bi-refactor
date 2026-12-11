@@ -38,6 +38,7 @@ import { getDirectEntryActor } from "@/lib/auth/direct-entry-session";
 import { resolveSessionWithBoundedRetry } from "@/lib/auth/direct-entry-session-retry";
 import { createDirectEntryActorRepository } from "@/lib/direct-entry/actor-context-repository";
 import { createChangeRequestReadRepository } from "@/lib/direct-entry/change-request-read-repository";
+import { createCrmRepository } from "@/lib/crm/crm-repository";
 import { createLeaveRepository } from "@/lib/leave/leave-repository";
 import { createSalaryAdvanceRepository } from "@/lib/salary-advance/salary-advance-repository";
 import { createVendorFinanceRepository } from "@/lib/vendor-finance/vendor-finance-repository";
@@ -350,6 +351,52 @@ export const resolveWorkerAttendanceReportAccessForRequest = cache(
   },
 );
 
+export const resolveCrmAccessForRequest = cache(
+  async (): Promise<{
+    canAccess: boolean;
+    canOperateLeads: boolean;
+    canManageCrm: boolean;
+    canViewBodAnalytics: boolean;
+  }> => {
+    const actor = await resolveActorForRequest();
+    if (
+      !actor.ok ||
+      actor.actor.enabled !== true ||
+      actor.actor.partner_account !== undefined ||
+      actor.actor.worker_account !== undefined
+    ) {
+      return {
+        canAccess: false,
+        canOperateLeads: false,
+        canManageCrm: false,
+        canViewBodAnalytics: false,
+      };
+    }
+    try {
+      const access = await createCrmRepository().getActorAccess({
+        auth_subject: actor.actor.auth_subject,
+        app_user_id: actor.actor.app_user_id,
+      });
+      if (access.ok && access.data.can_access) {
+        return {
+          canAccess: true,
+          canOperateLeads: access.data.can_operate_leads,
+          canManageCrm: access.data.can_manage_crm,
+          canViewBodAnalytics: access.data.can_view_bod_analytics,
+        };
+      }
+    } catch {
+      // Fail closed without disrupting AppShell rendering.
+    }
+    return {
+      canAccess: false,
+      canOperateLeads: false,
+      canManageCrm: false,
+      canViewBodAnalytics: false,
+    };
+  },
+);
+
 export const resolveNavActorForAppShell = cache(
   async (input: {
     directEntryEnabled: boolean;
@@ -415,6 +462,7 @@ export const resolveNavActorForAppShell = cache(
       leaveAccess,
       salaryAdvanceAccess,
       workerAttendanceAccess,
+      crmAccess,
     ] = await Promise.all([
       (async () => {
         const assignmentAccess = needAssignmentProbe
@@ -441,6 +489,9 @@ export const resolveNavActorForAppShell = cache(
         : Promise.resolve(null),
       workerAttendanceReportEnabled
         ? resolveWorkerAttendanceReportAccessForRequest()
+        : Promise.resolve(null),
+      directEntryApiEnabled
+        ? resolveCrmAccessForRequest()
         : Promise.resolve(null),
     ]);
 
@@ -474,6 +525,18 @@ export const resolveNavActorForAppShell = cache(
     }
     if (workerAttendanceAccess?.canAccess) {
       projection.hasWorkerAttendanceReportAccess = true;
+    }
+    if (crmAccess?.canAccess) {
+      projection.hasCrmAccess = true;
+      if (crmAccess.canOperateLeads) {
+        projection.hasCrmOperateAccess = true;
+      }
+      if (crmAccess.canManageCrm) {
+        projection.hasCrmManagementAccess = true;
+      }
+      if (crmAccess.canViewBodAnalytics) {
+        projection.hasCrmBodAnalyticsAccess = true;
+      }
     }
     return projection;
   },

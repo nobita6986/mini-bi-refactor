@@ -1,0 +1,64 @@
+import { Suspense } from "react";
+import { connection } from "next/server";
+
+import { AccessDenied } from "@/components/auth/access-denied";
+import {
+  CrmManagementWorkspace,
+  type CrmManagementTab,
+} from "@/components/crm/crm-management-workspace";
+import { resolveCrmAccessForRequest } from "@/lib/navigation/resolve-nav-actor";
+
+export const dynamic = "force-dynamic";
+
+export const metadata = {
+  title: "Đối soát & Quản lý | CRM",
+};
+
+const ALLOWED_MANAGEMENT_TABS = new Set<CrmManagementTab>([
+  "queue",
+  "reconcile",
+  "settings",
+  "analytics",
+]);
+
+function parseManagementTab(raw: string | string[] | undefined): CrmManagementTab | null {
+  const candidate = Array.isArray(raw) ? raw[0] : raw;
+  if (!candidate) return null;
+  const trimmed = candidate.trim().toLowerCase();
+  return ALLOWED_MANAGEMENT_TABS.has(trimmed as CrmManagementTab)
+    ? (trimmed as CrmManagementTab)
+    : null;
+}
+
+export default async function CrmManagementPage({
+  searchParams,
+}: {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}) {
+  await connection();
+  const [resolvedSearchParams, access] = await Promise.all([
+    searchParams,
+    resolveCrmAccessForRequest(),
+  ]);
+
+  if (!access.canAccess || (!access.canManageCrm && !access.canViewBodAnalytics)) {
+    return <AccessDenied />;
+  }
+
+  const requestedTab = parseManagementTab(resolvedSearchParams?.tab);
+  let initialTab: CrmManagementTab = "queue";
+  if (!access.canManageCrm) {
+    initialTab = "analytics";
+  } else if (requestedTab) {
+    initialTab =
+      requestedTab === "analytics" && !access.canViewBodAnalytics
+        ? "queue"
+        : requestedTab;
+  }
+
+  return (
+    <Suspense fallback={null}>
+      <CrmManagementWorkspace access={access} initialTab={initialTab} />
+    </Suspense>
+  );
+}

@@ -1,0 +1,164 @@
+"use client";
+
+export type CrmApiResult<T> =
+  | { ok: true; data: T }
+  | { ok: false; code: string; status: number; message: string };
+
+const CRM_ERROR_MESSAGES: Readonly<Record<string, string>> = {
+  UNAUTHENTICATED: "Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.",
+  ACTOR_NOT_AVAILABLE: "Tài khoản chưa được kích hoạt quyền sử dụng CRM.",
+  CSRF_ORIGIN_MISMATCH: "Yêu cầu bị từ chối do khác nguồn gốc (CSRF).",
+  CRM_FORBIDDEN: "Bạn không có quyền thao tác trên hồ sơ này.",
+  CRM_SELF_CLAIM_DISABLED: "Chính sách hiện tại đang tắt tự nhận việc từ Kho chờ.",
+  CARE_CYCLE_NOT_FOUND: "Không tìm thấy chu kỳ chăm sóc.",
+  CONVERSION_NOT_FOUND: "Không tìm thấy bản ghi chuyển đổi.",
+  APPOINTMENT_NOT_FOUND: "Không tìm thấy lịch hẹn.",
+  PRESET_NOT_FOUND: "Không tìm thấy bộ lọc đã lưu.",
+  CAMPAIGN_NOT_FOUND: "Không tìm thấy chiến dịch.",
+  TAG_NOT_FOUND: "Không tìm thấy tag.",
+  WORKER_NOT_FOUND: "Không tìm thấy hồ sơ người lao động.",
+  ENTRY_NOT_FOUND: "Không tìm thấy hồ sơ QLDA.",
+  VERSION_CONFLICT:
+    "Hồ sơ vừa được cập nhật bởi người khác. Hệ thống đã tải lại dữ liệu mới.",
+  IDEMPOTENCY_CONFLICT: "Thao tác bị trùng khóa gửi. Vui lòng thử lại.",
+  CAMPAIGN_CODE_CONFLICT: "Mã chiến dịch đã tồn tại.",
+  TAG_CODE_CONFLICT: "Mã Tag đã tồn tại.",
+  SYSTEM_TAG_CODE_IMMUTABLE: "Không thể thay đổi mã code của Tag mặc định hệ thống.",
+  CYCLE_ALREADY_CLOSED: "Chu kỳ chăm sóc này đã đóng.",
+  CYCLE_MUST_BE_ASSIGNED: "Vui lòng nhận chăm sóc lead trước khi đặt lịch hẹn.",
+  CONVERSION_NOT_PENDING_RECONCILE:
+    "Ghi công này không còn ở trạng thái Chờ đối soát.",
+  ENTRY_ALREADY_CONFIRMED: "Hồ sơ QLDA này đã được xác nhận ghi công trước đó.",
+  ENTRY_NOT_ELIGIBLE: "Hồ sơ QLDA không đủ điều kiện (chưa gửi hoặc đã hủy).",
+  CRM_TARGET_USER_INVALID:
+    "Nhân sự được chọn không hợp lệ hoặc đang bị vô hiệu hóa.",
+  WORKER_CCCD_12_INVALID: "Số CCCD phải gồm đúng 12 chữ số.",
+  WORKER_DISPLAY_NAME_INVALID: "Họ tên công nhân không hợp lệ.",
+  CONTACT_ALREADY_LINKED_TO_OTHER_WORKER:
+    "Khách hàng này đã gắn với một hồ sơ NLĐ khác.",
+  WORKER_ALREADY_LINKED_TO_OTHER_CONTACT:
+    "Hồ sơ NLĐ này đã gắn với một khách hàng CRM khác.",
+  WORKER_IDENTITY_REVIEW_REQUIRED:
+    "Hồ sơ CCCD đang cần rà soát trùng lặp định danh trước khi gắn.",
+  WORKER_IDENTITY_DUPLICATE_CCCD:
+    "CCCD này đang trùng ở nhiều hồ sơ NLĐ, cần rà soát trước.",
+  CRM_VALIDATION_ERROR: "Dữ liệu nhập chưa đúng định dạng.",
+  INVALID_QUERY: "Tham số lọc không hợp lệ.",
+  CRM_UNAVAILABLE: "Dịch vụ CRM tạm thời gián đoạn. Vui lòng thử lại.",
+};
+
+export function extractCrmApiErrorCode(json: unknown): string {
+  if (json && typeof json === "object") {
+    const obj = json as { code?: unknown; error?: unknown };
+    if (typeof obj.code === "string" && obj.code.trim().length > 0) {
+      return obj.code.trim();
+    }
+    if (typeof obj.error === "string" && obj.error.trim().length > 0) {
+      return obj.error.trim();
+    }
+    if (obj.error && typeof obj.error === "object") {
+      const errCode = (obj.error as { code?: unknown }).code;
+      if (typeof errCode === "string" && errCode.trim().length > 0) {
+        return errCode.trim();
+      }
+    }
+  }
+  return "CRM_UNAVAILABLE";
+}
+
+export function crmUiErrorMessage(code: string): string {
+  if (!code) return "Có lỗi xảy ra. Vui lòng thử lại.";
+  return CRM_ERROR_MESSAGES[code] ?? `Thao tác không thành công (${code}).`;
+}
+
+export function newIdempotencyKey(prefix = "crm"): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return `${prefix}_${crypto.randomUUID()}`;
+  }
+  return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+}
+
+export function formatHcmDateTime(iso: string | null | undefined): string {
+  if (!iso) return "—";
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "—";
+  return new Intl.DateTimeFormat("vi-VN", {
+    timeZone: "Asia/Ho_Chi_Minh",
+    day: "2-digit",
+    month: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  }).format(date);
+}
+
+export function formatHcmDateOnly(iso: string | null | undefined): string {
+  if (!iso) return "—";
+  const trimmed = iso.trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+    const [y, m, d] = trimmed.split("-");
+    return `${d}/${m}/${y}`;
+  }
+  const date = new Date(trimmed);
+  if (Number.isNaN(date.getTime())) return "—";
+  return new Intl.DateTimeFormat("vi-VN", {
+    timeZone: "Asia/Ho_Chi_Minh",
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+  }).format(date);
+}
+
+export async function crmApiFetch<T>(
+  url: string,
+  init?: RequestInit,
+): Promise<CrmApiResult<T>> {
+  try {
+    const response = await fetch(url, {
+      credentials: "same-origin",
+      cache: "no-store",
+      ...init,
+    });
+    const json = (await response.json().catch(() => null)) as
+      | { ok?: boolean; data?: T; code?: unknown; error?: unknown }
+      | null;
+    if (!response.ok || !json || json.ok !== true || json.data === undefined) {
+      const code = extractCrmApiErrorCode(json);
+      return {
+        ok: false,
+        code,
+        status: response.status,
+        message: crmUiErrorMessage(code),
+      };
+    }
+    return { ok: true, data: json.data };
+  } catch {
+    return {
+      ok: false,
+      code: "CRM_UNAVAILABLE",
+      status: 0,
+      message: crmUiErrorMessage("CRM_UNAVAILABLE"),
+    };
+  }
+}
+
+export function crmJsonRequest<T>(
+  url: string,
+  options: {
+    method?: "POST" | "PATCH" | "DELETE";
+    body: Record<string, unknown>;
+    idempotencyKey?: string;
+  },
+): Promise<CrmApiResult<T>> {
+  const headers: Record<string, string> = {
+    "content-type": "application/json",
+  };
+  if (options.idempotencyKey) {
+    headers["idempotency-key"] = options.idempotencyKey;
+  }
+  return crmApiFetch<T>(url, {
+    method: options.method ?? "POST",
+    headers,
+    body: JSON.stringify(options.body),
+  });
+}

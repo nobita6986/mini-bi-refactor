@@ -38,6 +38,10 @@ const EXPECTED_CURRENT_IDS = [
   "catalog-vendors",
   "cccd-review",
   "change-requests",
+  "crm-leads",
+  "crm-management",
+  "crm-re-engagement",
+  "crm-today",
   "dashboard",
   "direct-entry",
   "finance",
@@ -116,6 +120,11 @@ test("Global IA nav groups enforce 6-item internal hierarchy and preserve extern
         ],
       },
       {
+        id: "crm",
+        label: "Chăm sóc NLĐ",
+        children: ["crm-today", "crm-leads", "crm-re-engagement", "crm-management"],
+      },
+      {
         id: "attendance-leave",
         label: "Công & Phép",
         children: [
@@ -164,6 +173,7 @@ test("Global IA nav groups enforce 6-item internal hierarchy and preserve extern
     [
       "dashboard",
       "group:recruitment",
+      "group:crm",
       "group:attendance-leave",
       "group:work",
       "group:finance",
@@ -419,6 +429,8 @@ test("registry: mỗi entry có id ổn định, label, path, icon, status, capa
     "work_report_templates",
     "work_report_delegations",
     "workforce_offboarding",
+    "crm_operate",
+    "crm_management_or_bod",
     "leave",
     "leave_approvals",
     "attendance_explanations",
@@ -563,6 +575,13 @@ test("findEntryByPath & findActiveNavEntry hỗ trợ query params, matchPaths v
   );
   assert.equal(findEntryByPath("/salary-advances")?.id, "salary-advances");
   assert.equal(findEntryByPath("/recruitment-posts")?.id, "recruitment-posts");
+  assert.equal(findEntryByPath("/crm")?.id, "crm-today");
+  assert.equal(findEntryByPath("/crm/unknown"), undefined);
+  assert.equal(findEntryByPath("/crm/leads")?.id, "crm-leads");
+  assert.equal(findEntryByPath("/crm/leads/11111111-1111-4111-8111-111111111111")?.id, "crm-leads");
+  assert.equal(findEntryByPath("/crm/re-engagement")?.id, "crm-re-engagement");
+  assert.equal(findEntryByPath("/crm/management")?.id, "crm-management");
+  assert.equal(findEntryByPath("/crm/management", "tab=analytics")?.id, "crm-management");
   assert.equal(findEntryByPath("/bulletins")?.id, "bulletins");
   assert.equal(findEntryByPath("/partner/recruitment")?.id, "partner-recruitment");
   assert.equal(findEntryByPath("/partner/workers")?.id, "partner-workers");

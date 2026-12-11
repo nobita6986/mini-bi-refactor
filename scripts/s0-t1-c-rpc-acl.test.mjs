@@ -177,6 +177,8 @@ import {
   HRP_TECH_FIXES_SESSION_PM_FILTER_RPC_SIGNATURE,
   CRM_V1_FOUNDATION_MIGRATION_NAME,
   CRM_V1_FOUNDATION_RPC_SIGNATURES,
+  CRM_V1_PHASE2_MIGRATION_NAME,
+  CRM_V1_PHASE2_RPC_SIGNATURES,
   PUBLIC_JOB_APPLICATIONS_MIGRATION_NAME,
   PUBLIC_JOB_APPLICATIONS_RPC_SIGNATURES,
   WORK_REPORT_ASSIGNMENT_ACCESS_PROBE_RPC_SIGNATURE,
@@ -1269,6 +1271,9 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
         ...(names.includes(CRM_V1_FOUNDATION_MIGRATION_NAME)
           ? CRM_V1_FOUNDATION_RPC_SIGNATURES
           : []),
+        ...(names.includes(CRM_V1_PHASE2_MIGRATION_NAME)
+          ? CRM_V1_PHASE2_RPC_SIGNATURES
+          : []),
         WORK_REPORT_ASSIGNMENT_ACCESS_PROBE_RPC_SIGNATURE);
       const retireVendorReferrerApplied = names.includes(RETIRE_VENDOR_REFERRER_FLOW_MIGRATION_NAME);
       const financeV2RpcsApplied = names.includes(FINANCE_V2_RPCS_MIGRATION_NAME);
@@ -1408,6 +1413,9 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
             : []),
           ...(names.includes(CRM_V1_FOUNDATION_MIGRATION_NAME)
             ? CRM_V1_FOUNDATION_RPC_SIGNATURES
+            : []),
+          ...(names.includes(CRM_V1_PHASE2_MIGRATION_NAME)
+            ? CRM_V1_PHASE2_RPC_SIGNATURES
             : []),
           WORK_REPORT_ASSIGNMENT_ACCESS_PROBE_RPC_SIGNATURE]
           .filter((sig) => !PR28_CLEANUP_RETIRED_RPC_SIGNATURES.includes(sig))
@@ -2306,6 +2314,38 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
               `grant execute on function ${sig.toLowerCase()} to service_role;`,
             ),
             `CRM V1 RPC ${sig} grants EXECUTE only to service_role`,
+          );
+        }
+      }
+      if (names.includes(CRM_V1_PHASE2_MIGRATION_NAME)) {
+        const crmP2Migration = await readFile(
+          path.join(MIGRATION_DIR, CRM_V1_PHASE2_MIGRATION_NAME),
+          "utf8",
+        );
+        const crmP2Normalized = crmP2Migration
+          .replace(/\s+/g, " ")
+          .replace(/\(\s+/g, "(")
+          .replace(/\s+\)/g, ")")
+          .replace(/\btimestamptz\b/gi, "timestamp with time zone")
+          .toLowerCase();
+        for (const sig of [
+          ...CRM_V1_PHASE2_RPC_SIGNATURES,
+          "public.crm_list_care_cycles_v1(uuid, uuid, text, text, text, uuid, text, uuid, uuid, text, boolean, boolean, boolean, integer, integer)",
+          "public.crm_get_care_cycle_detail_v1(uuid, uuid, uuid)",
+          "public.crm_get_analytics_summary_v1(uuid, uuid, date, date, text, uuid, text)",
+          "public.crm_get_today_workspace_v1(uuid, uuid)",
+        ]) {
+          assert.ok(
+            crmP2Normalized.includes(
+              `revoke all on function ${sig.toLowerCase()} from public, anon, authenticated, service_role;`,
+            ),
+            `CRM V1 Phase 2 RPC ${sig} revokes inherited RPC grants`,
+          );
+          assert.ok(
+            crmP2Normalized.includes(
+              `grant execute on function ${sig.toLowerCase()} to service_role;`,
+            ),
+            `CRM V1 Phase 2 RPC ${sig} grants EXECUTE only to service_role`,
           );
         }
       }
@@ -3261,9 +3301,10 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
           }
         }
 
-        // CRM V1 Foundation strict security boundary: 12 FORCE-RLS 0-grant tables,
-        // 21 service_role-only public RPCs, and 0-grant crm__internal_* helpers.
+        // CRM V1 Foundation & Phase 2 strict security boundary: FORCE-RLS 0-grant tables,
+        // service_role-only public RPCs, and 0-grant crm__internal_* helpers.
         if (names.includes(CRM_V1_FOUNDATION_MIGRATION_NAME)) {
+          const crmPhase2Applied = names.includes(CRM_V1_PHASE2_MIGRATION_NAME);
           const crmTables = [
             "crm_policy_settings",
             "crm_policy_revisions",
@@ -3277,6 +3318,7 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
             "crm_appointments",
             "crm_conversions",
             "crm_idempotency_ledger",
+            ...(crmPhase2Applied ? ["crm_tags", "crm_care_cycle_tags"] : []),
           ];
           const { rows: crmTableRows } = await client.query(
             `select c.relname,
@@ -3297,7 +3339,7 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
           assert.deepEqual(
             crmTableRows.map((r) => r.relname),
             [...crmTables].sort(),
-            "exact 12 crm_* tables must exist in public schema",
+            `exact ${crmTables.length} crm_* tables must exist in public schema`,
           );
           for (const row of crmTableRows) {
             assert.equal(row.relrowsecurity, true, `${row.relname} has RLS enabled`);
@@ -3332,7 +3374,20 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
             "public.crm_list_reconcile_queue_v1(uuid, uuid, text, integer, integer)",
             "public.crm_list_offboarding_candidates_v1(uuid, uuid, integer, integer, text[], text, uuid, text, integer, integer)",
             "public.crm_get_analytics_summary_v1(uuid, uuid, date, date, text, uuid, text)",
+            ...(crmPhase2Applied
+              ? [
+                  "public.crm_list_tags_v1(uuid, uuid, boolean)",
+                  "public.crm_list_care_cycles_v2(uuid, uuid, text, text, text, uuid, text, uuid, uuid, text, boolean, boolean, boolean, integer, integer, uuid[], text)",
+                  "public.crm_check_phone_live_v1(uuid, uuid, text)",
+                  "public.crm_get_reference_catalogs_v1(uuid, uuid)",
+                ]
+              : []),
           ]);
+
+          const expectedCrmRpcs = [
+            ...CRM_V1_FOUNDATION_RPC_SIGNATURES,
+            ...(crmPhase2Applied ? CRM_V1_PHASE2_RPC_SIGNATURES : []),
+          ];
 
           const { rows: actualPublicCrmRpcs } = await client.query(
             `select p.oid::pg_catalog.regprocedure::text as sig
@@ -3345,11 +3400,11 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
           );
           assert.equal(
             actualPublicCrmRpcs.length,
-            CRM_V1_FOUNDATION_RPC_SIGNATURES.length,
-            "exact 21 public crm_* RPCs must exist",
+            expectedCrmRpcs.length,
+            `exact ${expectedCrmRpcs.length} public crm_* RPCs must exist`,
           );
 
-          for (const sig of CRM_V1_FOUNDATION_RPC_SIGNATURES) {
+          for (const sig of expectedCrmRpcs) {
             const expectedVol = crmStableRpcs.has(sig) ? "s" : "v";
             const { rows: [row] } = await client.query(
               `select p.prosecdef as secdef,
@@ -3406,7 +3461,8 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
                 and p.proname like 'crm\\_\\_internal\\_%' escape '\\'
               order by 1`,
           );
-          assert.ok(crmInternals.length >= 10, `expected crm__internal_* functions, found ${crmInternals.length}`);
+          const minInternalCount = crmPhase2Applied ? 12 : 10;
+          assert.ok(crmInternals.length >= minInternalCount, `expected >= ${minInternalCount} crm__internal_* functions, found ${crmInternals.length}`);
           for (const row of crmInternals) {
             assert.equal(row.pub_exec, false, `${row.sig} denies PUBLIC EXECUTE`);
             assert.equal(row.anon_exec, false, `${row.sig} denies anon EXECUTE`);

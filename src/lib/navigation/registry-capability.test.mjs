@@ -528,6 +528,10 @@ test("filterEntriesForActor: owner (đủ 3 admin) + viewport=mobile → đầy 
     "catalog-teams",
     "catalog-vendors",
     "cccd-review",
+    "crm-leads",
+    "crm-management",
+    "crm-re-engagement",
+    "crm-today",
     "dashboard",
     "direct-entry",
     "finance",
@@ -609,6 +613,10 @@ test("CURRENT_NAV_ENTRIES giữ nguyên một registry duy nhất (không tạo 
     "catalog-vendors",
     "cccd-review",
     "change-requests",
+    "crm-leads",
+    "crm-management",
+    "crm-re-engagement",
+    "crm-today",
     "dashboard",
     "direct-entry",
     "finance",
@@ -939,6 +947,7 @@ test("Global IA representative actor matrix: Recruiter/Nhân viên, Team Leader,
   assert.deepEqual(fullAdminMenu.topLevelIds, [
     "dashboard",
     "group:recruitment",
+    "group:crm",
     "group:attendance-leave",
     "group:work",
     "group:finance",
@@ -964,6 +973,11 @@ test("Global IA representative actor matrix: Recruiter/Nhân viên, Team Leader,
         "catalog-vendors",
         "catalog-collaborators",
       ],
+    },
+    {
+      id: "crm",
+      label: "Chăm sóc NLĐ",
+      children: ["crm-today", "crm-leads", "crm-re-engagement", "crm-management"],
     },
     {
       id: "attendance-leave",
@@ -2465,4 +2479,43 @@ test("canManageWorkerReviewHolds mirrors SQL worker_identity__internal_assert_re
     canManageWorkerReviewHolds({ capabilities: ["change_review"], scopes: [{ kind: "team" }] }),
     false,
   );
+});
+
+test("CRM nav predicates enforce fail-closed role scoping for Agent, Manager, BOD Viewer, Full Admin, Partner, and Worker", () => {
+  const { crmOperateNavPredicate, crmManagementOrBodNavPredicate } = cap;
+  const fullAdmin = makeActor(["entry_admin", "recruiter_master_manage", "team_master_manage"], [{ kind: "all", reference: "all" }]);
+  assert.equal(crmOperateNavPredicate(fullAdmin), true);
+  assert.equal(crmManagementOrBodNavPredicate(fullAdmin), true);
+
+  const agent = { capabilities: [], scopes: [], hasCrmAccess: true, hasCrmOperateAccess: true, hasCrmManagementAccess: false, hasCrmBodAnalyticsAccess: false };
+  assert.equal(crmOperateNavPredicate(agent), true);
+  assert.equal(crmManagementOrBodNavPredicate(agent), false);
+
+  const bodViewer = { capabilities: [], scopes: [], hasCrmAccess: true, hasCrmOperateAccess: false, hasCrmManagementAccess: false, hasCrmBodAnalyticsAccess: true };
+  assert.equal(crmOperateNavPredicate(bodViewer), false);
+  assert.equal(crmManagementOrBodNavPredicate(bodViewer), true);
+
+  const manager = { capabilities: [], scopes: [], hasCrmAccess: true, hasCrmOperateAccess: true, hasCrmManagementAccess: true, hasCrmBodAnalyticsAccess: true };
+  assert.equal(crmOperateNavPredicate(manager), true);
+  assert.equal(crmManagementOrBodNavPredicate(manager), true);
+
+  const partnerWithSpoofedCrm = {
+    capabilities: [],
+    scopes: [],
+    hasCrmOperateAccess: true,
+    hasCrmManagementAccess: true,
+    partner_account: { partner_kind: "VENDOR", must_change_password: false },
+  };
+  assert.equal(crmOperateNavPredicate(partnerWithSpoofedCrm), false);
+  assert.equal(crmManagementOrBodNavPredicate(partnerWithSpoofedCrm), false);
+
+  const workerWithSpoofedCrm = {
+    capabilities: [],
+    scopes: [],
+    hasCrmOperateAccess: true,
+    hasCrmManagementAccess: true,
+    worker_account: { account_state: "ACTIVE", must_change_password: false },
+  };
+  assert.equal(crmOperateNavPredicate(workerWithSpoofedCrm), false);
+  assert.equal(crmManagementOrBodNavPredicate(workerWithSpoofedCrm), false);
 });
