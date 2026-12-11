@@ -1403,7 +1403,10 @@ describe("CRM QLDA Handoff, Blank-CCCD Reuse, False-Match Repair & Inactive PM C
       (n) => n.kind === "PROJECT_HANDOFF_REJECTED" && n.care_cycle_id === leadReject.care_cycle_id,
     );
     assert.ok(rejNotif, "advisor must receive PROJECT_HANDOFF_REJECTED notification");
-    assert.equal(rejNotif.deep_link_path, "/crm/leads");
+    assert.equal(
+      rejNotif.deep_link_path,
+      `/crm/leads?open_cycle_id=${leadReject.care_cycle_id}`,
+    );
     assert.equal(rejNotif.project_id, "PROJ_QH_B");
     assert.ok(rejNotif.body.includes("Ứng viên không đến nhận việc sáng nay"));
 

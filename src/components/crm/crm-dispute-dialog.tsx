@@ -1,9 +1,11 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import {
   AlertTriangle,
   CheckCircle2,
+  ExternalLink,
   RefreshCw,
   Search,
   Send,
@@ -69,8 +71,10 @@ export function CrmDisputeDialog({
   initialCareCycleId = null,
   initialCandidateName = null,
   initialEntryId = null,
+  highlightDisputeId = null,
   initialLookupItems,
   initialDisputes,
+  onOpenCareCycle,
   onSubmitted,
 }: {
   open: boolean;
@@ -79,8 +83,10 @@ export function CrmDisputeDialog({
   initialCareCycleId?: string | null;
   initialCandidateName?: string | null;
   initialEntryId?: string | null;
+  highlightDisputeId?: string | null;
   initialLookupItems?: CrmDisputeLookupItem[];
   initialDisputes?: CrmAttributionDisputeItem[];
+  onOpenCareCycle?: (careCycleId: string) => void;
   onSubmitted?: () => void;
 }) {
   const notify = useNotify();
@@ -270,6 +276,162 @@ export function CrmDisputeDialog({
   };
 
   const reasonLen = reason.trim().length;
+  const orderedDisputes = useMemo(() => {
+    if (!highlightDisputeId) return myDisputes;
+    const target = myDisputes.find((d) => d.dispute_id === highlightDisputeId);
+    if (!target) return myDisputes;
+    return [
+      target,
+      ...myDisputes.filter((d) => d.dispute_id !== highlightDisputeId),
+    ];
+  }, [highlightDisputeId, myDisputes]);
+  const showHistoryFirst = Boolean(highlightDisputeId);
+
+  const historySection = (
+    <section
+      data-testid="crm-dispute-my-list"
+      className="space-y-2.5 rounded-2xl border border-border bg-surface p-3.5 sm:p-4"
+    >
+      <div className="flex items-center justify-between gap-2">
+        <h3 className="text-sm font-semibold text-[var(--navy)]">
+          {showHistoryFirst
+            ? `1. Kết quả & Lịch sử khiếu nại của tôi (${myDisputes.length})`
+            : `2. Khiếu nại của tôi (${myDisputes.length})`}
+        </h3>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          disabled={myDisputesLoading}
+          onClick={() => void loadMyDisputes()}
+        >
+          <RefreshCw
+            className={cn("h-3.5 w-3.5", myDisputesLoading && "animate-spin")}
+            aria-hidden="true"
+          />
+          <span>Làm mới</span>
+        </Button>
+      </div>
+
+      {myDisputesError ? (
+        <p className="rounded-xl border border-rose-500/35 bg-rose-500/10 px-3 py-2 text-xs text-rose-800 dark:text-rose-200">
+          {myDisputesError}
+        </p>
+      ) : myDisputesLoading && orderedDisputes.length === 0 ? (
+        <div className="h-16 animate-pulse rounded-xl bg-surface-muted" />
+      ) : orderedDisputes.length === 0 ? (
+        <p className="py-3 text-center text-xs text-muted">
+          Bạn chưa có yêu cầu khiếu nại ghi công nào.
+        </p>
+      ) : (
+        <div className="space-y-2">
+          {orderedDisputes.map((item) => {
+            const badge = disputeStatusBadge(item.status);
+            const isHighlighted =
+              Boolean(highlightDisputeId) && item.dispute_id === highlightDisputeId;
+            const workerLookupQuery = item.worker_code || item.employee_code;
+            return (
+              <article
+                key={item.dispute_id}
+                data-testid={`crm-my-dispute-${item.dispute_id}`}
+                data-highlighted={isHighlighted ? "true" : undefined}
+                className={cn(
+                  "space-y-1.5 rounded-xl border p-3 text-xs transition-colors",
+                  isHighlighted
+                    ? "border-primary bg-[var(--selected-bg)] ring-2 ring-primary/30"
+                    : "border-border bg-surface-muted",
+                )}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {isHighlighted ? (
+                      <StatusBadge tone="primary" dot>
+                        Thông báo vừa chọn
+                      </StatusBadge>
+                    ) : null}
+                    <span className="font-semibold text-[var(--navy)]">
+                      {item.worker_name ?? "Chưa rõ họ tên"}
+                    </span>
+                    {item.worker_code ? (
+                      <StatusBadge tone="success">{item.worker_code}</StatusBadge>
+                    ) : null}
+                    <span className={cn("font-mono text-muted", styles.tabular)}>
+                      {item.employee_code}
+                    </span>
+                    <StatusBadge tone={badge.tone} dot>
+                      {badge.label}
+                    </StatusBadge>
+                  </div>
+                  <span className={cn("text-[11px] text-muted", styles.tabular)}>
+                    {formatHcmDateTime(item.created_at)}
+                  </span>
+                </div>
+                <p className="text-muted">
+                  {item.project_name} · Ngày vào làm:{" "}
+                  <span className={styles.tabular}>
+                    {formatHcmDateOnly(item.first_work_date)}
+                  </span>
+                  {item.live_entry_recruiter_name ? (
+                    <>
+                      {" "}
+                      · Người tuyển hiện tại:{" "}
+                      <strong className="text-foreground">
+                        {item.live_entry_recruiter_name}
+                      </strong>
+                    </>
+                  ) : null}
+                </p>
+                <p className="whitespace-pre-wrap text-foreground">
+                  <span className="font-medium text-muted">Lý do: </span>
+                  {item.reason}
+                </p>
+                {item.resolution_note ? (
+                  <p className="flex items-start gap-1.5 rounded-lg border border-border bg-surface px-2.5 py-1.5 text-foreground">
+                    <CheckCircle2
+                      className="mt-0.5 h-3.5 w-3.5 shrink-0 text-primary"
+                      aria-hidden="true"
+                    />
+                    <span>
+                      <strong>Phản hồi Quản lý:</strong> {item.resolution_note}
+                      {item.resolved_by_display_name
+                        ? ` (${item.resolved_by_display_name}${item.resolved_at ? ` · ${formatHcmDateTime(item.resolved_at)}` : ""})`
+                        : ""}
+                    </span>
+                  </p>
+                ) : null}
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  {item.care_cycle_id && onOpenCareCycle ? (
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      data-testid={`crm-my-dispute-open-cycle-${item.dispute_id}`}
+                      onClick={() => {
+                        onOpenChange(false);
+                        onOpenCareCycle(item.care_cycle_id!);
+                      }}
+                    >
+                      <span>Xem hồ sơ chăm sóc</span>
+                    </Button>
+                  ) : null}
+                  {workerLookupQuery ? (
+                    <Link
+                      href={`/direct-entry/workers?search=${encodeURIComponent(workerLookupQuery)}`}
+                      onClick={() => onOpenChange(false)}
+                      className="inline-flex min-h-8 items-center gap-1 rounded-full border border-border bg-surface px-2.5 py-1 text-[11px] font-medium text-foreground hover:border-primary hover:text-primary"
+                    >
+                      <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                      <span>Xem đợt làm việc NLĐ</span>
+                    </Link>
+                  ) : null}
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      )}
+    </section>
+  );
 
   return (
     <Dialog.Root
@@ -333,10 +495,14 @@ export function CrmDisputeDialog({
           </div>
 
           <div className="mt-4 space-y-5">
+            {showHistoryFirst ? historySection : null}
+
             {/* Part A: Lookup & Submit Dispute */}
             <section className="space-y-3 rounded-2xl border border-border bg-surface-muted p-3.5 sm:p-4">
               <h3 className="text-sm font-semibold text-[var(--navy)]">
-                1. Tra cứu hồ sơ đi làm thực tế
+                {showHistoryFirst
+                  ? "2. Tra cứu & gửi khiếu nại mới"
+                  : "1. Tra cứu hồ sơ đi làm thực tế"}
               </h3>
 
               <form
@@ -525,98 +691,7 @@ export function CrmDisputeDialog({
               </form>
             </section>
 
-            {/* Part B: My Disputes History */}
-            <section
-              data-testid="crm-dispute-my-list"
-              className="space-y-2.5 rounded-2xl border border-border bg-surface p-3.5 sm:p-4"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <h3 className="text-sm font-semibold text-[var(--navy)]">
-                  2. Khiếu nại của tôi ({myDisputes.length})
-                </h3>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  disabled={myDisputesLoading}
-                  onClick={() => void loadMyDisputes()}
-                >
-                  <RefreshCw
-                    className={cn("h-3.5 w-3.5", myDisputesLoading && "animate-spin")}
-                    aria-hidden="true"
-                  />
-                  <span>Làm mới</span>
-                </Button>
-              </div>
-
-              {myDisputesError ? (
-                <p className="rounded-xl border border-rose-500/35 bg-rose-500/10 px-3 py-2 text-xs text-rose-800 dark:text-rose-200">
-                  {myDisputesError}
-                </p>
-              ) : myDisputesLoading && myDisputes.length === 0 ? (
-                <div className="h-16 animate-pulse rounded-xl bg-surface-muted" />
-              ) : myDisputes.length === 0 ? (
-                <p className="py-3 text-center text-xs text-muted">
-                  Bạn chưa có yêu cầu khiếu nại ghi công nào.
-                </p>
-              ) : (
-                <div className="space-y-2">
-                  {myDisputes.map((item) => {
-                    const badge = disputeStatusBadge(item.status);
-                    return (
-                      <article
-                        key={item.dispute_id}
-                        className="space-y-1.5 rounded-xl border border-border bg-surface-muted p-3 text-xs"
-                      >
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="font-semibold text-[var(--navy)]">
-                              {item.worker_name ?? "Chưa rõ họ tên"}
-                            </span>
-                            {item.worker_code ? (
-                              <StatusBadge tone="info">{item.worker_code}</StatusBadge>
-                            ) : null}
-                            <span className={cn("font-mono text-muted", styles.tabular)}>
-                              {item.employee_code}
-                            </span>
-                            <StatusBadge tone={badge.tone} dot>
-                              {badge.label}
-                            </StatusBadge>
-                          </div>
-                          <span className={cn("text-[11px] text-muted", styles.tabular)}>
-                            {formatHcmDateTime(item.created_at)}
-                          </span>
-                        </div>
-                        <p className="text-muted">
-                          {item.project_name} · Ngày vào làm:{" "}
-                          <span className={styles.tabular}>
-                            {formatHcmDateOnly(item.first_work_date)}
-                          </span>
-                        </p>
-                        <p className="whitespace-pre-wrap text-foreground">
-                          <span className="font-medium text-muted">Lý do: </span>
-                          {item.reason}
-                        </p>
-                        {item.resolution_note ? (
-                          <p className="flex items-start gap-1.5 rounded-lg border border-border bg-surface px-2.5 py-1.5 text-foreground">
-                            <CheckCircle2
-                              className="mt-0.5 h-3.5 w-3.5 shrink-0 text-primary"
-                              aria-hidden="true"
-                            />
-                            <span>
-                              <strong>Phản hồi Quản lý:</strong> {item.resolution_note}
-                              {item.resolved_by_display_name
-                                ? ` (${item.resolved_by_display_name}${item.resolved_at ? ` · ${formatHcmDateTime(item.resolved_at)}` : ""})`
-                                : ""}
-                            </span>
-                          </p>
-                        ) : null}
-                      </article>
-                    );
-                  })}
-                </div>
-              )}
-            </section>
+            {!showHistoryFirst ? historySection : null}
           </div>
         </Dialog.Content>
       </Dialog.Portal>

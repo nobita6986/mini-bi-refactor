@@ -1676,7 +1676,7 @@ try {
   await tabBod.goto(`${BI_ORIGIN}/crm`);
   await tabBod.waitForText("Chế độ BOD · 0-PII");
   await tabBod.waitForText("Convert Tuyển mới");
-  await tabBod.waitForText("Convert NLĐ cũ OFF");
+  await tabBod.waitForText("Chốt NLĐ cũ nghỉ");
 
   const bodCheck = await tabBod.evalJs(`(async () => {
     const resLeads = await fetch("/api/crm/leads");
@@ -1689,7 +1689,7 @@ try {
       leadsStatus: resLeads.status,
       reconcileStatus: resReconcile.status,
       offboardingStatus: resOffboarding.status,
-      hasConvertMatrixCols: text.includes("Convert Tuyển mới") && text.includes("Convert NLĐ cũ OFF"),
+      hasConvertMatrixCols: text.includes("Chốt tuyển mới") && text.includes("Chốt NLĐ cũ nghỉ"),
       leakedPii:
         text.includes(${JSON.stringify(T1_PHONE)}) ||
         text.includes(${JSON.stringify(T1_CCCD)}) ||

@@ -83,6 +83,9 @@ import {
 import {
   crmApiFetch,
   crmJsonRequest,
+  formatCrmChatSenderVi,
+  formatCrmIntakeStatusVi,
+  formatCrmMatchNoteVi,
   formatHcmDateOnly,
   formatHcmDateTime,
   getOffboardingOriginBadge,
@@ -545,14 +548,14 @@ export function resolveChannelTokenHealth(
   if (ch.last_refresh_error) {
     return {
       tone: "danger",
-      label: "Lỗi gia hạn token",
+      label: "Lỗi gia hạn kết nối",
       detail: ch.last_refresh_error,
     };
   }
   if (ch.has_access_token !== true) {
     return {
       tone: "warning",
-      label: "Chưa cấu hình token",
+      label: "Chưa cấu hình khóa kết nối",
       detail: null,
     };
   }
@@ -563,7 +566,7 @@ export function resolveChannelTokenHealth(
       if (diffMs <= 0) {
         return {
           tone: "danger",
-          label: "Token đã hết hạn",
+          label: "Khóa kết nối đã hết hạn",
           detail: `Hết hạn lúc ${formatHcmDateTime(ch.token_expires_at)}`,
         };
       }
@@ -578,14 +581,14 @@ export function resolveChannelTokenHealth(
       const hoursLeft = Math.floor(diffMs / 3_600_000);
       return {
         tone: "success",
-        label: `Token tốt (còn ~${hoursLeft}h)`,
+        label: `Kết nối tốt (còn ~${hoursLeft}h)`,
         detail: `Hạn: ${formatHcmDateTime(ch.token_expires_at)}`,
       };
     }
   }
   return {
     tone: "success",
-    label: "Đã lưu token mã hóa",
+    label: "Đã lưu khóa mã hóa",
     detail: null,
   };
 }
@@ -606,17 +609,17 @@ export function CrmOmnichannelAnalyticsStrip({
 
   return (
     <section
-      aria-label="Hiệu suất Đa kênh (0-PII)"
+      aria-label="Hiệu suất Hộp thư Đa kênh"
       data-testid="crm-omnichannel-analytics-strip"
       className="space-y-2.5"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="inline-flex items-center gap-2 text-sm font-bold text-[var(--navy)]">
           <MessageSquare className="h-4 w-4 text-primary" aria-hidden="true" />
-          <span>Hiệu suất Đa kênh (0-PII)</span>
+          <span>Hiệu suất Hộp thư Đa kênh</span>
         </h3>
         <span className="text-xs text-muted">
-          Zalo OA &amp; Facebook Fanpage · Tổng hợp không chứa PII
+          Zalo OA &amp; Facebook Fanpage · Số liệu tổng hợp
         </span>
       </div>
 
@@ -650,7 +653,7 @@ export function CrmOmnichannelAnalyticsStrip({
               : undefined
           }
         >
-          <span className={styles.kpiLabel}>Trễ SLA &gt; 10 phút</span>
+          <span className={styles.kpiLabel}>Quá hạn phản hồi &gt; 10 phút</span>
           <span
             className={styles.kpiValue}
             style={
@@ -692,6 +695,7 @@ export function CrmManagementWorkspace({
   initialQueueItems,
   initialSelectedCycleIds,
   initialStopCareDialogMode = null,
+  initialReconcileItems,
   initialDisputes,
   initialCatalogs,
   initialTags,
@@ -708,6 +712,7 @@ export function CrmManagementWorkspace({
   initialQueueItems?: CrmCareCycleItem[];
   initialSelectedCycleIds?: string[];
   initialStopCareDialogMode?: "COMMON_POOL" | "ASSIGNED" | null;
+  initialReconcileItems?: CrmReconcileItem[];
   initialDisputes?: CrmAttributionDisputeItem[];
   initialCatalogs?: CrmCatalogs | null;
   initialTags?: CrmTag[];
@@ -1452,13 +1457,16 @@ export function CrmManagementWorkspace({
   const [reconcileStatus, setReconcileStatus] =
     useState<CrmReconcileStatus>("PENDING_RECONCILE");
   const [reconcilePage, setReconcilePage] = useState(1);
-  const [reconcileItems, setReconcileItems] = useState<CrmReconcileItem[]>([]);
+  const [reconcileItems, setReconcileItems] = useState<CrmReconcileItem[]>(
+    initialReconcileItems ?? [],
+  );
   const [reconcilePagination, setReconcilePagination] = useState<CrmPagination>({
     page: 1,
     page_size: RECONCILE_PAGE_SIZE,
-    total_count: 0,
+    total_count: initialReconcileItems?.length ?? 0,
     total_pages: 1,
   });
+  const skipInitialReconcileFetchRef = useRef(initialReconcileItems !== undefined);
   const [reconcileLoading, setReconcileLoading] = useState(false);
   const [reconcileError, setReconcileError] = useState<string | null>(null);
 
@@ -1495,6 +1503,10 @@ export function CrmManagementWorkspace({
 
   useEffect(() => {
     if (isBodOnly || activeTab !== "reconcile") return;
+    if (skipInitialReconcileFetchRef.current) {
+      skipInitialReconcileFetchRef.current = false;
+      return;
+    }
     let cancelled = false;
     queueMicrotask(() => {
       if (cancelled) return;
@@ -1539,10 +1551,13 @@ export function CrmManagementWorkspace({
       }
       return;
     }
+    const recSynced = Boolean(res.data?.entry_recruiter_updated);
     notify.success({
       title:
         resolveDialog.decision === "APPROVE"
-          ? "Đã duyệt ghi công"
+          ? recSynced
+            ? "Đã duyệt ghi công và chuyển nguồn tuyển cho nhân sự phụ trách"
+            : "Đã duyệt đối soát ghi công"
           : "Đã từ chối ghi công",
     });
     setResolveDialog(null);
@@ -1642,10 +1657,13 @@ export function CrmManagementWorkspace({
       }
       return;
     }
+    const recSynced = Boolean(res.data?.entry_recruiter_updated);
     notify.success({
       title:
         decision === "APPROVE_CLAIMANT"
-          ? "Đã chấp nhận chuyển ghi công CRM cho người khiếu nại"
+          ? recSynced
+            ? "Đã duyệt khiếu nại và tự động chuyển nguồn tuyển NLĐ cho người khiếu nại"
+            : "Đã chấp nhận chuyển ghi công cho người khiếu nại"
           : "Đã bác khiếu nại ghi công",
     });
     if (typeof window !== "undefined") {
@@ -3589,6 +3607,15 @@ export function CrmManagementWorkspace({
         {/* ================================================================= */}
         {!isBodOnly && activeTab === "reconcile" ? (
           <div role="tabpanel" className={styles.workspace}>
+            <div className="space-y-1">
+              <h2 className="text-base font-bold text-[var(--navy)]">
+                Đối soát tiếp nhận tự động
+              </h2>
+              <p className="text-xs text-muted">
+                Các hồ sơ hệ thống tự phát hiện lệch dự án bàn giao, lệch người tuyển hoặc trùng số điện thoại khi dự án xác nhận NLĐ vào làm. Khi duyệt ghi công, hệ thống tự động đồng bộ luôn Người tuyển trên đợt làm việc cho nhân sự tuyển dụng phụ trách.
+              </p>
+            </div>
+
             <FilterToolbar
               summary={
                 <span>
@@ -3642,67 +3669,98 @@ export function CrmManagementWorkspace({
             {!reconcileError && reconcileItems.length === 0 && !reconcileLoading ? (
               <EmptyState
                 title="Không có hồ sơ cần đối soát"
-                description="Các trường hợp trùng tên/đầu mối chờ duyệt giữa MKT và QLDA sẽ hiển thị tại đây."
+                description="Các trường hợp lệch dự án, lệch nguồn tuyển hoặc trùng số điện thoại khi dự án tiếp nhận NLĐ sẽ hiển thị tại đây."
               />
             ) : (
               <div className={styles.reconcileList}>
                 {reconcileItems.map((item) => {
                   const badge = reconcileStatusBadge(item.status);
                   const isPending = item.status === "PENDING_RECONCILE";
+                  const resolvedWorkerCode =
+                    item.worker_code ?? item.candidate_worker_code ?? null;
+                  const workerLookupCode =
+                    resolvedWorkerCode ?? item.candidate_employee_code ?? null;
+                  const matchNoteVi = formatCrmMatchNoteVi(
+                    item.match_confidence_note,
+                  );
+                  const reconcileReasonVi = formatCrmMatchNoteVi(
+                    item.reconcile_reason,
+                  );
                   return (
-                    <article key={item.conversion_id} className={styles.reconcileCard}>
+                    <article
+                      key={item.conversion_id}
+                      data-testid={`crm-reconcile-card-${item.conversion_id}`}
+                      className={styles.reconcileCard}
+                    >
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex flex-wrap items-center gap-2">
                           <StatusBadge tone={badge.tone} dot>
                             {badge.label}
                           </StatusBadge>
+                          {resolvedWorkerCode ? (
+                            <StatusBadge tone="success">
+                              <UserCheck className="h-3 w-3" aria-hidden="true" />
+                              <span>{resolvedWorkerCode}</span>
+                            </StatusBadge>
+                          ) : null}
                           <span className="text-xs text-muted">
                             Hạn bảo hộ: {formatHcmDateTime(item.protection_expires_at)}
                           </span>
                         </div>
-                        {isPending ? (
-                          <div className="flex flex-wrap items-center gap-2">
-                            <Button
-                              variant="danger-outline"
-                              size="sm"
-                              onClick={() => {
-                                setResolveReason("");
-                                setResolveDialog({ item, decision: "REJECT" });
-                              }}
+                        <div className="flex flex-wrap items-center gap-2">
+                          {workerLookupCode ? (
+                            <Link
+                              href={`/direct-entry/workers?search=${encodeURIComponent(workerLookupCode)}`}
+                              className={buttonClasses({ variant: "outline", size: "sm" })}
                             >
-                              <XCircle className="h-3.5 w-3.5" aria-hidden="true" />
-                              Từ chối
-                            </Button>
-                            <Button
-                              variant="primary"
-                              size="sm"
-                              onClick={() => {
-                                setResolveReason("");
-                                setResolveDialog({ item, decision: "APPROVE" });
-                              }}
-                            >
-                              <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
-                              Duyệt ghi công
-                            </Button>
-                          </div>
-                        ) : null}
+                              <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                              <span>Mở hồ sơ NLĐ</span>
+                            </Link>
+                          ) : null}
+                          {isPending ? (
+                            <>
+                              <Button
+                                variant="danger-outline"
+                                size="sm"
+                                onClick={() => {
+                                  setResolveReason("");
+                                  setResolveDialog({ item, decision: "REJECT" });
+                                }}
+                              >
+                                <XCircle className="h-3.5 w-3.5" aria-hidden="true" />
+                                Từ chối
+                              </Button>
+                              <Button
+                                variant="primary"
+                                size="sm"
+                                onClick={() => {
+                                  setResolveReason("");
+                                  setResolveDialog({ item, decision: "APPROVE" });
+                                }}
+                              >
+                                <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                                Duyệt ghi công
+                              </Button>
+                            </>
+                          ) : null}
+                        </div>
                       </div>
 
                       <div className={styles.reconcileGrid}>
                         {/* Left: Lead CRM & owner */}
                         <div className={styles.reconcileSide}>
                           <h3 className={styles.reconcileSideTitle}>
-                            Hồ sơ Lead CRM &amp; Nhân viên phụ trách
+                            Hồ sơ chăm sóc &amp; Nhân viên phụ trách
                           </h3>
                           <div className={styles.reconcileMetaGrid}>
                             <div className={styles.reconcileMetaItem}>
-                              <span className={styles.reconcileMetaLabel}>Ứng viên CRM</span>
+                              <span className={styles.reconcileMetaLabel}>Họ tên ứng viên</span>
                               <span className={styles.reconcileMetaVal}>
                                 {item.contact_full_name}
                               </span>
                             </div>
                             <div className={styles.reconcileMetaItem}>
-                              <span className={styles.reconcileMetaLabel}>SĐT CRM</span>
+                              <span className={styles.reconcileMetaLabel}>Số điện thoại</span>
                               <span
                                 className={`${styles.reconcileMetaVal} font-mono ${styles.tabNums}`}
                               >
@@ -3711,7 +3769,7 @@ export function CrmManagementWorkspace({
                             </div>
                             <div className={styles.reconcileMetaItem}>
                               <span className={styles.reconcileMetaLabel}>
-                                Nhân viên phụ trách
+                                Nhân viên chăm sóc
                               </span>
                               <span className={styles.reconcileMetaVal}>
                                 {item.marketing_owner_display_name}
@@ -3719,35 +3777,39 @@ export function CrmManagementWorkspace({
                             </div>
                             <div className={styles.reconcileMetaItem}>
                               <span className={styles.reconcileMetaLabel}>
-                                Tạo ghi nhận
+                                Dự án bàn giao · Thời điểm ghi nhận
                               </span>
                               <span
                                 className={`${styles.reconcileMetaVal} ${styles.tabNums}`}
                               >
-                                {formatHcmDateTime(item.created_at)}
+                                {item.target_project_name
+                                  ? `${item.target_project_name} · ${formatHcmDateTime(item.created_at)}`
+                                  : formatHcmDateTime(item.created_at)}
                               </span>
                             </div>
                           </div>
                         </div>
 
-                        {/* Right: Candidate direct_entry from QLDA */}
+                        {/* Right: Candidate episode at project */}
                         <div className={styles.reconcileSide}>
                           <h3 className={styles.reconcileSideTitle}>
-                            Hồ sơ direct_entries do QLDA nhập
+                            Đợt làm việc thực tế tại dự án
                           </h3>
                           <div className={styles.reconcileMetaGrid}>
                             <div className={styles.reconcileMetaItem}>
-                              <span className={styles.reconcileMetaLabel}>Họ tên QLDA</span>
+                              <span className={styles.reconcileMetaLabel}>Người lao động</span>
                               <span className={styles.reconcileMetaVal}>
                                 {item.candidate_worker_name ?? "—"}
                               </span>
                             </div>
                             <div className={styles.reconcileMetaItem}>
-                              <span className={styles.reconcileMetaLabel}>Mã NV QLDA</span>
+                              <span className={styles.reconcileMetaLabel}>Mã NLĐ · Mã đợt</span>
                               <span
                                 className={`${styles.reconcileMetaVal} font-mono ${styles.tabNums}`}
                               >
-                                {item.candidate_employee_code ?? "—"}
+                                {[resolvedWorkerCode, item.candidate_employee_code]
+                                  .filter(Boolean)
+                                  .join(" · ") || "—"}
                               </span>
                             </div>
                             <div className={styles.reconcileMetaItem}>
@@ -3760,27 +3822,35 @@ export function CrmManagementWorkspace({
                             </div>
                             <div className={styles.reconcileMetaItem}>
                               <span className={styles.reconcileMetaLabel}>
-                                Ngày đi làm & Trạng thái
+                                Người tuyển đang ghi nhận
+                              </span>
+                              <span className={styles.reconcileMetaVal}>
+                                {item.candidate_recruiter_name ?? "—"}
+                              </span>
+                            </div>
+                            <div className={styles.reconcileMetaItem}>
+                              <span className={styles.reconcileMetaLabel}>
+                                Ngày đi làm &amp; Trạng thái tiếp nhận
                               </span>
                               <span
                                 className={`${styles.reconcileMetaVal} ${styles.tabNums}`}
                               >
                                 {formatHcmDateOnly(item.candidate_first_work_date)} ·{" "}
-                                {item.candidate_intake_status ?? "—"}
+                                {formatCrmIntakeStatusVi(item.candidate_intake_status)}
                               </span>
                             </div>
                           </div>
-                          {item.match_confidence_note ? (
+                          {matchNoteVi ? (
                             <p className="mt-1 text-xs text-muted">
-                              Ghi chú khớp: {item.match_confidence_note}
+                              Ghi chú đối chiếu: {matchNoteVi}
                             </p>
                           ) : null}
                         </div>
                       </div>
 
-                      {item.reconcile_reason ? (
+                      {reconcileReasonVi ? (
                         <p className="text-xs text-muted">
-                          Lý do đối soát: <strong>{item.reconcile_reason}</strong> (
+                          Kết quả đối soát: <strong>{reconcileReasonVi}</strong> (
                           {formatHcmDateTime(item.reconciled_at)})
                         </p>
                       ) : null}
@@ -3812,7 +3882,7 @@ export function CrmManagementWorkspace({
                     Khiếu nại ghi công từ nhân sự
                   </h2>
                   <p className="text-xs text-muted">
-                    Đối chiếu bằng chứng chăm sóc CRM với hồ sơ đi làm thực tế (direct_entries). Duyệt khiếu nại chỉ chuyển ghi công CRM, không tự động thay đổi Người tuyển trên hồ sơ QLDA.
+                    Đối chiếu bằng chứng chăm sóc với đợt làm việc thực tế tại dự án. Khi chấp nhận khiếu nại, hệ thống chuyển ghi công và tự động cập nhật luôn Người tuyển trên hồ sơ NLĐ sang người khiếu nại (nếu thuộc nhân sự tuyển dụng HRP).
                   </p>
                 </div>
                 <StatusBadge
@@ -3902,6 +3972,12 @@ export function CrmManagementWorkspace({
                             <StatusBadge tone={badge.tone} dot>
                               {badge.label}
                             </StatusBadge>
+                            {dispute.worker_code ? (
+                              <StatusBadge tone="success">
+                                <UserCheck className="h-3 w-3" aria-hidden="true" />
+                                <span>{dispute.worker_code}</span>
+                              </StatusBadge>
+                            ) : null}
                             <span className="text-xs font-semibold text-[var(--navy)]">
                               Người khiếu nại: {dispute.claimant_display_name}
                             </span>
@@ -3915,7 +3991,7 @@ export function CrmManagementWorkspace({
                             className={buttonClasses({ variant: "outline", size: "sm" })}
                           >
                             <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
-                            <span>Mở hồ sơ NLĐ (điều chỉnh Người tuyển)</span>
+                            <span>Mở hồ sơ NLĐ</span>
                           </Link>
                         </div>
 
@@ -4021,7 +4097,8 @@ export function CrmManagementWorkspace({
                                       className="rounded-lg border border-border bg-surface px-2.5 py-1.5"
                                     >
                                       <span className="font-semibold text-foreground">
-                                        {msg.sender_display_name ?? msg.sender_kind}
+                                        {msg.sender_display_name ??
+                                          formatCrmChatSenderVi(msg.sender_kind)}
                                       </span>
                                       {": "}
                                       <span>{msg.body_text ?? "—"}</span>{" "}
@@ -4035,10 +4112,10 @@ export function CrmManagementWorkspace({
                             ) : null}
                           </div>
 
-                          {/* Right: Actual direct_entries Row */}
+                          {/* Right: Actual episode at project */}
                           <div className={styles.reconcileSide}>
                             <h3 className={styles.reconcileSideTitle}>
-                              Hồ sơ đi làm thực tế (direct_entries)
+                              Đợt làm việc thực tế tại dự án
                             </h3>
                             <div className={styles.reconcileMetaGrid}>
                               <div className={styles.reconcileMetaItem}>
@@ -4053,7 +4130,7 @@ export function CrmManagementWorkspace({
                               </div>
                               <div className={styles.reconcileMetaItem}>
                                 <span className={styles.reconcileMetaLabel}>
-                                  Mã NLD / Mã NV
+                                  Mã NLĐ · Mã đợt
                                 </span>
                                 <span
                                   className={`${styles.reconcileMetaVal} font-mono ${styles.tabNums}`}
@@ -4083,12 +4160,22 @@ export function CrmManagementWorkspace({
                               </div>
                               <div className={styles.reconcileMetaItem}>
                                 <span className={styles.reconcileMetaLabel}>
-                                  Người tuyển trên QLDA
+                                  Người tuyển trên hồ sơ NLĐ
                                 </span>
                                 <span className={styles.reconcileMetaVal}>
-                                  {dispute.current_entry_recruiter_name ??
+                                  {dispute.live_entry_recruiter_name ??
+                                    dispute.current_entry_recruiter_name ??
                                     ev.entry_summary?.recruiter_name ??
                                     "—"}
+                                  {dispute.live_entry_recruiter_name &&
+                                  dispute.current_entry_recruiter_name &&
+                                  dispute.live_entry_recruiter_name !==
+                                    dispute.current_entry_recruiter_name ? (
+                                    <span className="text-xs font-normal text-muted">
+                                      {" "}
+                                      (trước khi duyệt: {dispute.current_entry_recruiter_name})
+                                    </span>
+                                  ) : null}
                                 </span>
                               </div>
                             </div>
@@ -4155,7 +4242,7 @@ export function CrmManagementWorkspace({
                                   className="h-3.5 w-3.5"
                                   aria-hidden="true"
                                 />
-                                <span>Chấp nhận chuyển ghi công CRM</span>
+                                <span>Chấp nhận &amp; Chuyển nguồn tuyển</span>
                               </Button>
                             </div>
                           </div>
@@ -4214,7 +4301,7 @@ export function CrmManagementWorkspace({
             <Card>
               <CardHeader
                 title="Danh mục Tag Chăm sóc Phân màu"
-                description="Tạo mới hoặc chỉnh sửa Tag gắn cho Lead. Tag mặc định hệ thống (seed) không đổi được mã code."
+                description="Tạo mới hoặc chỉnh sửa Tag gắn cho Lead. Tag mặc định hệ thống không đổi được mã định danh."
                 action={
                   editingTag ? (
                     <Button variant="ghost" size="sm" onClick={resetTagForm}>
@@ -4798,8 +4885,8 @@ export function CrmManagementWorkspace({
                       <thead className={DATA_TABLE_HEAD_CLASS}>
                         <tr>
                           <th className={DATA_TABLE_TH_CLASS}>Tên kênh &amp; Loại</th>
-                          <th className={DATA_TABLE_TH_CLASS}>OA / Page ID &amp; App ID</th>
-                          <th className={DATA_TABLE_TH_CLASS}>Sức khỏe Token (Zalo 25h)</th>
+                          <th className={DATA_TABLE_TH_CLASS}>Mã kênh &amp; Mã ứng dụng</th>
+                          <th className={DATA_TABLE_TH_CLASS}>Trạng thái kết nối (Zalo 25h)</th>
                           <th className={DATA_TABLE_TH_CLASS}>Mẫu ZNS / Trạng thái</th>
                           <th className={`${DATA_TABLE_TH_CLASS} text-right`}>
                             Thao tác
@@ -4846,7 +4933,7 @@ export function CrmManagementWorkspace({
                                   ) : null}
                                 </div>
                               </td>
-                              <td data-label="Sức khỏe Token" className={DATA_TABLE_TD_CLASS}>
+                              <td data-label="Trạng thái kết nối" className={DATA_TABLE_TD_CLASS}>
                                 <div className="flex flex-col gap-1">
                                   <div>
                                     <StatusBadge tone={health.tone} dot>
@@ -4860,7 +4947,7 @@ export function CrmManagementWorkspace({
                                   ) : null}
                                   {ch.has_refresh_token ? (
                                     <span className="text-[11px] text-muted">
-                                      Refresh token: Đã lưu mã hóa
+                                      Khóa gia hạn tự động: Đã lưu mã hóa
                                     </span>
                                   ) : null}
                                 </div>
@@ -5068,7 +5155,7 @@ export function CrmManagementWorkspace({
                     </span>
                   </div>
                   <div className={`${styles.kpiCard} ${styles.kpiCardHighlight}`}>
-                    <span className={styles.kpiLabel}>Tổng Convert</span>
+                    <span className={styles.kpiLabel}>Tổng chốt nhận việc</span>
                     <span className={styles.kpiValue}>
                       {analyticsData.funnel.converted_count}
                     </span>
@@ -5078,7 +5165,7 @@ export function CrmManagementWorkspace({
                     </span>
                   </div>
                   <div className={`${styles.kpiCard} ${styles.kpiCardHighlight}`}>
-                    <span className={styles.kpiLabel}>% Tỷ lệ Convert</span>
+                    <span className={styles.kpiLabel}>Tỷ lệ chốt (%)</span>
                     <span className={styles.kpiValue}>
                       {analyticsData.funnel.conversion_rate_pct}%
                     </span>
@@ -5099,7 +5186,7 @@ export function CrmManagementWorkspace({
                 {/* UX-7 Matrix: Nỗ lực Chăm sóc × Kết quả Convert theo Nhân viên phụ trách */}
                 <Card>
                   <CardHeader
-                    title="Ma trận Nỗ lực Chăm sóc × Kết quả Convert theo Nhân viên phụ trách"
+                    title="Ma trận Nỗ lực Chăm sóc × Kết quả Chốt việc theo Nhân viên phụ trách"
                     description="So sánh khối lượng tiếp cận (gọi lần đầu, tương tác 2 chiều, lịch hẹn) với kết quả tuyển mới và tái chăm sóc NLĐ cũ."
                   />
                   {analyticsData.by_mkt_staff.length === 0 ? (
@@ -5129,16 +5216,16 @@ export function CrmManagementWorkspace({
                               Đang quá hạn
                             </th>
                             <th className={`${REPORT_TABLE_TH_CLASS} text-right`}>
-                              Convert Tuyển mới
+                              Chốt tuyển mới
                             </th>
                             <th className={`${REPORT_TABLE_TH_CLASS} text-right`}>
-                              Convert NLĐ cũ OFF
+                              Chốt NLĐ cũ nghỉ
                             </th>
                             <th className={`${REPORT_TABLE_TH_CLASS} text-right`}>
-                              Tổng Convert
+                              Tổng chốt nhận việc
                             </th>
                             <th className={`${REPORT_TABLE_TH_CLASS} text-right`}>
-                              % Tỷ lệ Convert
+                              Tỷ lệ chốt (%)
                             </th>
                           </tr>
                         </thead>
@@ -5232,7 +5319,7 @@ export function CrmManagementWorkspace({
                               <span className={`text-xs text-muted ${styles.tabNums}`}>
                                 {row.cycle_count} chu kỳ ·{" "}
                                 <strong className="text-foreground">
-                                  {row.converted_count} convert ({row.conversion_rate_pct}
+                                  {row.converted_count} chốt ({row.conversion_rate_pct}
                                   %)
                                 </strong>
                               </span>
@@ -5270,7 +5357,7 @@ export function CrmManagementWorkspace({
                               >
                                 {row.cycle_count} chu kỳ ·{" "}
                                 <strong className="text-foreground">
-                                  {row.converted_count} convert ({row.conversion_rate_pct}
+                                  {row.converted_count} chốt ({row.conversion_rate_pct}
                                   %)
                                 </strong>
                               </span>
@@ -5313,7 +5400,7 @@ export function CrmManagementWorkspace({
                               >
                                 {row.cycle_count} chu kỳ ·{" "}
                                 <strong className="text-foreground">
-                                  {row.converted_count} convert ({row.conversion_rate_pct}
+                                  {row.converted_count} chốt ({row.conversion_rate_pct}
                                   %)
                                 </strong>
                               </span>
@@ -5501,14 +5588,23 @@ export function CrmManagementWorkspace({
           {resolveDialog?.decision === "APPROVE" ? (
             <StatusBanner tone="success">
               Xác nhận ghi công cho Nhân viên phụ trách{" "}
-              <strong>{resolveDialog.item.marketing_owner_display_name}</strong> đối chiếu với hồ sơ QLDA{" "}
-              <strong>{resolveDialog.item.candidate_employee_code ?? "đã chọn"}</strong>.
+              <strong>{resolveDialog.item.marketing_owner_display_name}</strong> đối chiếu với đợt làm việc{" "}
+              <strong>
+                {[
+                  resolveDialog.item.worker_code ??
+                    resolveDialog.item.candidate_worker_code,
+                  resolveDialog.item.candidate_employee_code,
+                ]
+                  .filter(Boolean)
+                  .join(" · ") || "đã chọn"}
+              </strong>
+              . Hệ thống sẽ đồng thời cập nhật Người tuyển trên đợt làm việc này sang nhân sự phụ trách (nếu thuộc nhân sự tuyển dụng HRP).
             </StatusBanner>
           ) : (
             <StatusBanner tone="warning">
               <span className="inline-flex items-center gap-1.5">
                 <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" />
-                Yêu cầu đối soát ghi công này sẽ bị đánh dấu Từ chối và không tính convert cho ca này.
+                Yêu cầu đối soát ghi công này sẽ bị đánh dấu Từ chối và không tính kết quả chốt việc cho hồ sơ này.
               </span>
             </StatusBanner>
           )}

@@ -60,6 +60,7 @@ import { cn } from "@/lib/utils";
 import {
   crmApiFetch,
   crmJsonRequest,
+  formatCrmMatchNoteVi,
   formatHcmDateTime,
   getOffboardingOriginBadge,
   newIdempotencyKey,
@@ -85,6 +86,15 @@ import { CrmTagBadge, CrmTagPickerPopover } from "./crm-tag-badge";
 import styles from "./crm-shared.module.css";
 
 type ViewMode = "table" | "kanban";
+
+export const CRM_LEADS_VIEW_STORAGE_KEY = "bi.crm.leads.view_mode";
+
+export function readInitialLeadsViewMode(
+  params: Pick<URLSearchParams, "get">,
+): ViewMode {
+  const raw = params.get("view")?.trim().toLowerCase();
+  return raw === "kanban" ? "kanban" : "table";
+}
 
 type LeadsFilterState = {
   queue_state: CrmQueueState | "";
@@ -312,7 +322,9 @@ function CrmCycleIntakeStatusBlock({
         {!intakeStatus.project_mismatch &&
         !intakeStatus.source_mismatch &&
         intakeStatus.match_confidence_note ? (
-          <p className="opacity-90">{intakeStatus.match_confidence_note}</p>
+          <p className="opacity-90">
+            {formatCrmMatchNoteVi(intakeStatus.match_confidence_note)}
+          </p>
         ) : null}
       </div>
 
@@ -369,7 +381,9 @@ export function CrmLeadsWorkspace({
   const searchParams = useSearchParams();
   const notify = useNotify();
 
-  const [viewMode, setViewMode] = useState<ViewMode>("table");
+  const [viewMode, setViewMode] = useState<ViewMode>(() =>
+    readInitialLeadsViewMode(new URLSearchParams(searchParams.toString())),
+  );
   const [filters, setFilters] = useState<LeadsFilterState>(() =>
     readInitialLeadsFilters(
       new URLSearchParams(searchParams.toString()),
@@ -379,6 +393,51 @@ export function CrmLeadsWorkspace({
   const [searchInput, setSearchInput] = useState(filters.search);
   const [page, setPage] = useState(1);
   const [showAdvancedFilters, setShowAdvancedFilters] = useState(false);
+
+  const selectViewMode = useCallback((nextMode: ViewMode) => {
+    setViewMode(nextMode);
+    setPage(1);
+    if (typeof window !== "undefined") {
+      try {
+        window.localStorage.setItem(CRM_LEADS_VIEW_STORAGE_KEY, nextMode);
+      } catch {
+        // Ignore storage quota / private browsing errors
+      }
+    }
+  }, []);
+
+  // Restore user's saved viewMode (table vs kanban) on client mount when URL has no ?view= override
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const urlView = new URLSearchParams(window.location.search)
+      .get("view")
+      ?.trim()
+      .toLowerCase();
+    if (urlView === "kanban" || urlView === "table") {
+      try {
+        window.localStorage.setItem(CRM_LEADS_VIEW_STORAGE_KEY, urlView);
+      } catch {
+        // Ignore
+      }
+      return;
+    }
+    let saved: string | null = null;
+    try {
+      saved = window.localStorage.getItem(CRM_LEADS_VIEW_STORAGE_KEY);
+    } catch {
+      // Ignore
+    }
+    if (saved !== "kanban") return;
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (!cancelled) {
+        setViewMode("kanban");
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const [items, setItems] = useState<CrmCareCycleItem[]>(initialItems ?? []);
   const [pagination, setPagination] = useState<CrmPagination>({
@@ -408,13 +467,20 @@ export function CrmLeadsWorkspace({
   const [bulkAssigneeId, setBulkAssigneeId] = useState<string>("");
   const [bulkBusy, setBulkBusy] = useState(false);
 
-  // Drawers
-  const [drawerCycleId, setDrawerCycleId] = useState<string | null>(
+  // Drawers & Notification Deep-Link Context
+  const [drawerCycleId, setDrawerCycleId] = useState<string | null>(() =>
     searchParams.get("open_cycle_id"),
   );
   const [drawerFocusConvert, setDrawerFocusConvert] = useState<"convert" | null>(null);
   const [newLeadOpen, setNewLeadOpen] = useState(false);
-  const [disputeOpen, setDisputeOpen] = useState(false);
+  const [disputeOpen, setDisputeOpen] = useState<boolean>(
+    () =>
+      searchParams.get("open_dispute") === "1" ||
+      Boolean(searchParams.get("dispute_id")),
+  );
+  const [highlightedDisputeId, setHighlightedDisputeId] = useState<string | null>(
+    () => searchParams.get("dispute_id"),
+  );
   const [disputeContext, setDisputeContext] = useState<{
     phone: string;
     careCycleId: string | null;
@@ -429,6 +495,60 @@ export function CrmLeadsWorkspace({
   const [acknowledgingCycleId, setAcknowledgingCycleId] = useState<string | null>(
     null,
   );
+
+  const clearTransientDeepLinkParams = useCallback((keys: readonly string[]) => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    let mutated = false;
+    for (const k of keys) {
+      if (params.has(k)) {
+        params.delete(k);
+        mutated = true;
+      }
+    }
+    if (!mutated) return;
+    const qs = params.toString();
+    const nextUrl = qs
+      ? `${window.location.pathname}?${qs}`
+      : window.location.pathname;
+    window.history.replaceState(window.history.state ?? null, "", nextUrl);
+  }, []);
+
+  const urlOpenCycleId = searchParams.get("open_cycle_id");
+  const urlOpenDispute = searchParams.get("open_dispute");
+  const urlDisputeId = searchParams.get("dispute_id");
+
+  useEffect(() => {
+    if (!urlOpenCycleId) return;
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (cancelled) return;
+      setDrawerFocusConvert(null);
+      setDrawerCycleId(urlOpenCycleId);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [urlOpenCycleId]);
+
+  useEffect(() => {
+    if (urlOpenDispute !== "1" && !urlDisputeId) return;
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (cancelled) return;
+      setHighlightedDisputeId(urlDisputeId);
+      setDisputeContext({
+        phone: "",
+        careCycleId: null,
+        candidateName: null,
+        entryId: null,
+      });
+      setDisputeOpen(true);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [urlDisputeId, urlOpenDispute]);
 
   // Drag & Drop state (UX-1)
   const [draggingCycleId, setDraggingCycleId] = useState<string | null>(null);
@@ -523,12 +643,13 @@ export function CrmLeadsWorkspace({
       "tag_ids",
       filters.tag_ids.length > 0 ? filters.tag_ids.join(",") : null,
     );
+    syncParam("view", viewMode === "kanban" ? "kanban" : null);
     const qs = params.toString();
     const nextUrl = qs ? `${window.location.pathname}?${qs}` : window.location.pathname;
     if (nextUrl !== `${window.location.pathname}${window.location.search}`) {
       window.history.replaceState(window.history.state ?? null, "", nextUrl);
     }
-  }, [canManageCrm, filters]);
+  }, [canManageCrm, filters, viewMode]);
 
   const loadLeads = useCallback(async () => {
     setLoading(true);
@@ -715,6 +836,7 @@ export function CrmLeadsWorkspace({
   };
 
   const handleOpenMismatchDispute = (item: CrmCareCycleItem) => {
+    setHighlightedDisputeId(null);
     setDisputeContext({
       phone: !item.phone_masked ? (item.primary_phone ?? "") : "",
       careCycleId: item.care_cycle_id,
@@ -800,10 +922,10 @@ export function CrmLeadsWorkspace({
     });
     setPresetBusy(false);
     if (!res.ok) {
-      notify.error({ title: "Chưa lưu được preset", description: res.message });
+      notify.error({ title: "Chưa lưu được bộ lọc", description: res.message });
       return;
     }
-    notify.success({ title: `Đã lưu preset "${name}"` });
+    notify.success({ title: `Đã lưu bộ lọc "${name}"` });
     setPresetName("");
     setSavingPresetOpen(false);
     void loadMetadata();
@@ -853,10 +975,10 @@ export function CrmLeadsWorkspace({
       },
     );
     if (!res.ok) {
-      notify.error({ title: "Chưa xóa được preset", description: res.message });
+      notify.error({ title: "Chưa xóa được bộ lọc đã lưu", description: res.message });
       return;
     }
-    notify.success({ title: `Đã xóa preset "${preset.name}"` });
+    notify.success({ title: `Đã xóa bộ lọc "${preset.name}"` });
     void loadMetadata();
   };
 
@@ -921,10 +1043,8 @@ export function CrmLeadsWorkspace({
               >
                 <button
                   type="button"
-                  onClick={() => {
-                    setViewMode("table");
-                    setPage(1);
-                  }}
+                  data-testid="crm-leads-view-table"
+                  onClick={() => selectViewMode("table")}
                   className={cn(
                     "inline-flex min-h-9 items-center gap-1.5 rounded-full px-3 text-xs font-medium transition-colors",
                     viewMode === "table"
@@ -937,10 +1057,8 @@ export function CrmLeadsWorkspace({
                 </button>
                 <button
                   type="button"
-                  onClick={() => {
-                    setViewMode("kanban");
-                    setPage(1);
-                  }}
+                  data-testid="crm-leads-view-kanban"
+                  onClick={() => selectViewMode("kanban")}
                   className={cn(
                     "inline-flex min-h-9 items-center gap-1.5 rounded-full px-3 text-xs font-medium transition-colors",
                     viewMode === "kanban"
@@ -971,6 +1089,7 @@ export function CrmLeadsWorkspace({
                   size="sm"
                   data-testid="crm-leads-open-dispute-btn"
                   onClick={() => {
+                    setHighlightedDisputeId(null);
                     setDisputeContext({
                       phone: "",
                       careCycleId: null,
@@ -1036,7 +1155,7 @@ export function CrmLeadsWorkspace({
               onClick={() => setSavingPresetOpen((v) => !v)}
             >
               <Bookmark className="h-3.5 w-3.5" />
-              <span>Lưu preset</span>
+              <span>Lưu bộ lọc</span>
             </Button>
 
             <Button type="button" variant="ghost" size="sm" onClick={resetFilters}>
@@ -1178,10 +1297,10 @@ export function CrmLeadsWorkspace({
             })}
           </div>
 
-          {/* Saved Presets Strip */}
+          {/* Saved Filter Presets Strip */}
           {presets.length > 0 ? (
             <div className="flex flex-wrap items-center gap-1.5 border-t border-border pt-2.5 text-xs">
-              <span className="text-[11px] font-medium text-muted mr-1">Preset lọc:</span>
+              <span className="text-[11px] font-medium text-muted mr-1">Bộ lọc đã lưu:</span>
               {presets.map((preset) => (
                 <div
                   key={preset.preset_id}
@@ -1196,7 +1315,7 @@ export function CrmLeadsWorkspace({
                   </button>
                   <button
                     type="button"
-                    aria-label={`Xóa preset ${preset.name}`}
+                    aria-label={`Xóa bộ lọc ${preset.name}`}
                     onClick={() => void handleDeletePreset(preset)}
                     className="rounded-full p-1 text-muted hover:bg-surface hover:text-rose-600"
                   >
@@ -1207,14 +1326,14 @@ export function CrmLeadsWorkspace({
             </div>
           ) : null}
 
-          {/* Save Preset Inline Bar */}
+          {/* Save Filter Preset Inline Bar */}
           {savingPresetOpen ? (
             <div className="flex flex-wrap items-center gap-2 rounded-xl border border-border bg-surface-muted p-2.5 text-xs">
               <input
                 type="text"
                 value={presetName}
                 onChange={(e) => setPresetName(e.target.value)}
-                placeholder="Tên preset (VD: Chờ gọi lại Bắc Ninh)..."
+                placeholder="Tên bộ lọc (VD: Chờ gọi lại Bắc Ninh)..."
                 className="min-w-[220px] flex-1 border px-3 py-1.5 text-xs"
               />
               {crmAccess?.can_manage_crm ? (
@@ -1224,7 +1343,7 @@ export function CrmLeadsWorkspace({
                   className="border px-2.5 py-1.5 text-xs"
                 >
                   <option value="PERSONAL">Cá nhân</option>
-                  <option value="SHARED">Dùng chung team</option>
+                  <option value="SHARED">Dùng chung cả nhóm</option>
                 </select>
               ) : null}
               <Button
@@ -1234,7 +1353,7 @@ export function CrmLeadsWorkspace({
                 loading={presetBusy}
                 onClick={handleSavePreset}
               >
-                Lưu preset
+                Lưu bộ lọc
               </Button>
               <Button
                 type="button"
@@ -1830,7 +1949,7 @@ export function CrmLeadsWorkspace({
                                   aria-label={`Sao chép số ${item.full_name}`}
                                 >
                                   <Copy className="h-3 w-3" />
-                                  <span>Copy</span>
+                                  <span>Sao chép</span>
                                 </button>
                               ) : null}
                             </div>
@@ -2041,6 +2160,7 @@ export function CrmLeadsWorkspace({
         onClose={() => {
           setDrawerCycleId(null);
           setDrawerFocusConvert(null);
+          clearTransientDeepLinkParams(["open_cycle_id"]);
         }}
         onSelectCycleId={(nextId) => {
           setDrawerFocusConvert(null);
@@ -2064,11 +2184,22 @@ export function CrmLeadsWorkspace({
 
       <CrmDisputeDialog
         open={disputeOpen}
-        onOpenChange={setDisputeOpen}
+        onOpenChange={(nextOpen) => {
+          setDisputeOpen(nextOpen);
+          if (!nextOpen) {
+            setHighlightedDisputeId(null);
+            clearTransientDeepLinkParams(["open_dispute", "dispute_id"]);
+          }
+        }}
         initialPhone={disputeContext.phone}
         initialCareCycleId={disputeContext.careCycleId}
         initialCandidateName={disputeContext.candidateName}
         initialEntryId={disputeContext.entryId}
+        highlightDisputeId={highlightedDisputeId}
+        onOpenCareCycle={(targetCycleId) => {
+          setDrawerFocusConvert(null);
+          setDrawerCycleId(targetCycleId);
+        }}
         onSubmitted={refreshAll}
       />
     </PageShell>

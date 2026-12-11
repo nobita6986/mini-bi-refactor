@@ -45,7 +45,7 @@ export const CRM_SOURCE_LABELS: Readonly<Record<CrmSourceChannel, string>> = {
   WEB_PORTAL: "Web hrpartner.vn",
   ZALO_OA: "Zalo OA",
   FACEBOOK: "Facebook",
-  OFFBOARDING: "NLĐ cũ OFF",
+  OFFBOARDING: "NLĐ cũ nghỉ",
   MANUAL: "Nhập tay",
   OTHER: "Nguồn khác",
 };

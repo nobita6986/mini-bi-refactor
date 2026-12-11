@@ -27,7 +27,7 @@ const CRM_ERROR_MESSAGES: Readonly<Record<string, string>> = {
   IDEMPOTENCY_CONFLICT: "Thao tác bị trùng khóa gửi. Vui lòng thử lại.",
   CAMPAIGN_CODE_CONFLICT: "Mã chiến dịch đã tồn tại.",
   TAG_CODE_CONFLICT: "Mã Tag đã tồn tại.",
-  SYSTEM_TAG_CODE_IMMUTABLE: "Không thể thay đổi mã code của Tag mặc định hệ thống.",
+  SYSTEM_TAG_CODE_IMMUTABLE: "Không thể thay đổi mã định danh của Tag mặc định hệ thống.",
   CYCLE_ALREADY_CLOSED: "Chu kỳ chăm sóc này đã đóng.",
   CYCLE_MUST_BE_ASSIGNED: "Vui lòng nhận chăm sóc lead trước khi đặt lịch hẹn.",
   CONVERSION_NOT_PENDING_RECONCILE:
@@ -170,6 +170,75 @@ export function getOffboardingOriginBadge(
     return { label: "HRP trực tiếp", detail: null, tone: "neutral" };
   }
   return null;
+}
+
+export function formatCrmIntakeStatusVi(
+  status: string | null | undefined,
+): string {
+  const code = status?.trim().toUpperCase();
+  switch (code) {
+    case "CONFIRMED":
+      return "Đã xác nhận tiếp nhận";
+    case "PENDING":
+      return "Chờ xác nhận đầu vào";
+    case "REJECTED":
+      return "Từ chối tiếp nhận";
+    default:
+      return "Chưa xác nhận";
+  }
+}
+
+export function formatCrmMatchNoteVi(
+  note: string | null | undefined,
+): string | null {
+  const trimmed = note?.trim();
+  if (!trimmed) return null;
+  switch (trimmed) {
+    case "Approved via attribution dispute":
+      return "Đã duyệt theo khiếu nại ghi công";
+    case "Linked directly via Tier 1 worker_id":
+      return "Bàn giao trực tiếp theo hồ sơ NLĐ (CCCD 12 số)";
+    case "Tier 1 auto-matched by worker_id":
+      return "Tự động khớp theo hồ sơ NLĐ và nguồn tuyển";
+    case "Tier 2 auto-matched by unique handoff phone":
+      return "Tự động khớp theo số điện thoại lịch hẹn phỏng vấn";
+    case "Tier 1 matched PENDING intake entry":
+      return "Đã khớp đợt làm việc chờ xác nhận đầu vào";
+    case "Tier 2 matched PENDING intake entry by unique handoff phone":
+      return "Đã khớp số điện thoại với đợt làm việc chờ xác nhận đầu vào";
+    case "Shared phone detected; requires manager reconciliation":
+      return "Số điện thoại dùng chung nhiều hồ sơ — cần Quản lý đối soát";
+    case "Multiple active contacts matched phone; requires manager reconciliation":
+      return "Trùng số điện thoại trên nhiều hồ sơ đang mở — cần Quản lý đối soát";
+    case "Name + project + appointment matched (different phone); requires manager reconciliation":
+      return "Trùng họ tên, dự án và lịch hẹn nhưng khác số điện thoại — cần Quản lý đối soát";
+    case "SUPERSEDED_BY_DISPUTE_APPROVAL":
+      return "Đã khép lại theo quyết định duyệt khiếu nại ghi công";
+    case "AUTO_CLEARED_ENTRY_VOIDED":
+      return "Tự động đóng do đợt làm việc đã rút hoặc hủy";
+    default:
+      if (trimmed.startsWith("Reattributed to claimant via dispute:")) {
+        return `Đã chuyển ghi công theo khiếu nại được duyệt:${trimmed.slice("Reattributed to claimant via dispute:".length)}`;
+      }
+      return trimmed;
+  }
+}
+
+export function formatCrmChatSenderVi(
+  senderKind: string | null | undefined,
+): string {
+  switch (senderKind?.trim().toUpperCase()) {
+    case "INBOUND_CUSTOMER":
+      return "Ứng viên";
+    case "OUTBOUND_AGENT":
+      return "Chuyên viên tư vấn";
+    case "OUTBOUND_BOT":
+      return "Trợ lý tự động";
+    case "OUTBOUND_ZNS":
+      return "Tin nhắn ZNS";
+    default:
+      return senderKind?.trim() || "Hệ thống";
+  }
 }
 
 export function crmJsonRequest<T>(

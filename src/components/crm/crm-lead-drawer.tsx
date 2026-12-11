@@ -54,6 +54,7 @@ import { cn } from "@/lib/utils";
 import {
   crmApiFetch,
   crmJsonRequest,
+  formatCrmMatchNoteVi,
   formatHcmDateOnly,
   formatHcmDateTime,
   getOffboardingOriginBadge,
@@ -669,7 +670,12 @@ export function CrmLeadDrawer({
         atIso: cv.confirmed_at ?? cv.reconciled_at ?? cv.protection_expires_at,
         kind: "CONVERSION",
         title: `${TIER_LABELS[cv.match_tier] ?? cv.match_tier} · ${CONVERSION_STATUS_LABELS[cv.status] ?? cv.status}`,
-        subtitle: [proj, cv.handoff_note, cv.match_confidence_note, cv.reconcile_reason]
+        subtitle: [
+          proj,
+          cv.handoff_note,
+          formatCrmMatchNoteVi(cv.match_confidence_note),
+          formatCrmMatchNoteVi(cv.reconcile_reason),
+        ]
           .filter(Boolean)
           .join(" — "),
         tone: cv.status === "CONFIRMED" ? "success" : cv.status === "REJECTED" ? "danger" : "warning",
@@ -1520,7 +1526,7 @@ export function CrmLeadDrawer({
                               onClick={handleCopyPhone}
                             >
                               <Copy className="h-3.5 w-3.5" />
-                              <span>Copy</span>
+                              <span>Sao chép</span>
                             </Button>
                           </div>
                         ) : null}

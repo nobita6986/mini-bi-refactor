@@ -272,9 +272,13 @@ const ReactDomServerMod = await import("react-dom/server");
 const { renderToStaticMarkup } = ReactDomServerMod.default ?? ReactDomServerMod;
 
 const { NotifyProvider } = await import("@/components/ui/notify-provider");
-const { crmUiErrorMessage, getOffboardingOriginBadge } = await import(
-  "@/components/crm/crm-client-helpers"
-);
+const {
+  crmUiErrorMessage,
+  formatCrmChatSenderVi,
+  formatCrmIntakeStatusVi,
+  formatCrmMatchNoteVi,
+  getOffboardingOriginBadge,
+} = await import("@/components/crm/crm-client-helpers");
 const {
   CrmManagementWorkspace,
   WEIGHTS_PAGE_SIZE,
@@ -305,10 +309,12 @@ const { CrmTodayWorkspace } = await import(
   "@/components/crm/crm-today-workspace"
 );
 const {
+  CRM_LEADS_VIEW_STORAGE_KEY,
   CrmLeadsWorkspace,
   buildLeadsListQueryString,
   parseLeadsPoolBucketParam,
   readInitialLeadsFilters,
+  readInitialLeadsViewMode,
 } = await import("@/components/crm/crm-leads-workspace");
 const { CrmDisputeDialog, disputeStatusBadge } = await import(
   "@/components/crm/crm-dispute-dialog"
@@ -3136,11 +3142,12 @@ describe("CRM Hotfix 2 UI — Retire Joining, 4-Col Kanban, Re-engagement Phone,
     assert.match(mgrReconcileHtml, /Dự án Luxshare Bắc Giang/);
     assert.match(mgrReconcileHtml, /data-testid="crm-dispute-note-disp-open-1"/);
     assert.match(mgrReconcileHtml, /data-testid="crm-dispute-approve-disp-open-1"/);
-    assert.match(mgrReconcileHtml, /Chấp nhận chuyển ghi công CRM/);
+    assert.match(mgrReconcileHtml, /Chấp nhận &amp; Chuyển nguồn tuyển/);
     assert.match(mgrReconcileHtml, /data-testid="crm-dispute-reject-disp-open-1"/);
     assert.match(mgrReconcileHtml, /Bác khiếu nại/);
-    assert.match(mgrReconcileHtml, /Mở hồ sơ NLĐ \(điều chỉnh Người tuyển\)/);
+    assert.match(mgrReconcileHtml, /Mở hồ sơ NLĐ/);
     assert.match(mgrReconcileHtml, /href="\/direct-entry\/workers\?search=NLD-00555"/);
+    assert.doesNotMatch(mgrReconcileHtml, /direct_entries/);
 
     const mgmtSrc = readRel("src/components/crm/crm-management-workspace.tsx");
     assert.match(mgmtSrc, /\/api\/crm\/disputes\/\$\{dispute\.dispute_id\}\/resolve/);
@@ -3576,5 +3583,254 @@ describe("CRM Hotfix 2 UI — Retire Joining, 4-Col Kanban, Re-engagement Phone,
     assert.match(mismatchDrawerHtml, /data-testid="crm-drawer-intake-mismatch-alert"/);
     assert.match(mismatchDrawerHtml, /data-testid="crm-drawer-acknowledge-mismatch-btn"/);
     assert.match(mismatchDrawerHtml, /data-testid="crm-drawer-mismatch-dispute-btn"/);
+  });
+
+  it("PR #99 UAT Polish: Vietnamese localization, Mã NLĐ + live Người tuyển on Reconcile/Dispute cards, highlighted dispute deep-link, and Kanban view persistence across F5", () => {
+    assert.equal(formatCrmIntakeStatusVi("CONFIRMED"), "Đã xác nhận tiếp nhận");
+    assert.equal(formatCrmIntakeStatusVi("PENDING"), "Chờ xác nhận đầu vào");
+    assert.equal(
+      formatCrmMatchNoteVi("Approved via attribution dispute"),
+      "Đã duyệt theo khiếu nại ghi công",
+    );
+    assert.equal(formatCrmChatSenderVi("OUTBOUND_AGENT"), "Chuyên viên tư vấn");
+    assert.equal(CRM_LEADS_VIEW_STORAGE_KEY, "bi.crm.leads.view_mode");
+    assert.equal(readInitialLeadsViewMode(new URLSearchParams("")), "table");
+    assert.equal(readInitialLeadsViewMode(new URLSearchParams("view=kanban")), "kanban");
+
+    // 1. Reconcile & Dispute cards render Mã NLĐ (NLD-0002947), live Người tuyển, and 100% Vietnamese labels (zero direct_entries / CONFIRMED / Approved via)
+    const reconcileHtml = renderWithNotify(
+      createElement(CrmManagementWorkspace, {
+        access: {
+          canAccess: true,
+          canOperateLeads: true,
+          canManageCrm: true,
+          canViewBodAnalytics: true,
+        },
+        initialTab: "reconcile",
+        initialReconcileItems: [
+          {
+            conversion_id: "conv-thuan-1",
+            care_cycle_id: CYCLE_ID,
+            contact_id: CONTACT_ID,
+            contact_full_name: "Chu Hải Thuận",
+            contact_primary_phone: "0868282626",
+            marketing_owner_app_user_id: AGENT_A_ID,
+            marketing_owner_display_name: "Nguyễn Kim Tú",
+            match_tier: "TIER3_MANAGER_RECONCILED",
+            status: "CONFIRMED",
+            protection_expires_at: "2027-01-10T03:04:00.000Z",
+            worker_id: "wk-2947",
+            worker_code: "NLD-0002947",
+            entry_id: "ent-4915",
+            candidate_entry_id: null,
+            candidate_worker_code: "NLD-0002947",
+            candidate_employee_code: "hrp-2026-004915",
+            candidate_worker_name: "Chu Hải Thuận",
+            candidate_project_id: "prj-coasia",
+            candidate_project_name: "CÔNG TY CỔ PHẦN COASIA CM VINA",
+            candidate_first_work_date: "2026-12-11",
+            candidate_intake_status: "CONFIRMED",
+            candidate_provider_type: "hrp",
+            candidate_recruiter_id: "rec-tu",
+            candidate_recruiter_name: "Nguyễn Kim Tú",
+            target_project_id: "prj-coasia",
+            target_project_name: "CÔNG TY CỔ PHẦN COASIA CM VINA",
+            match_confidence_note: "Approved via attribution dispute",
+            reconciled_by_app_user_id: "mgr-1",
+            reconcile_reason: "ok nhé",
+            reconciled_at: "2026-12-11T08:19:00.000Z",
+            confirmed_at: "2026-12-11T03:07:00.000Z",
+            version: 2,
+            created_at: "2026-12-11T03:07:00.000Z",
+          },
+        ],
+        initialDisputes: [
+          {
+            dispute_id: "disp-thuan-1",
+            entry_id: "ent-4915",
+            worker_code: "NLD-0002947",
+            employee_code: "hrp-2026-004915",
+            worker_name: "Chu Hải Thuận",
+            project_id: "prj-coasia",
+            project_name: "CÔNG TY CỔ PHẦN COASIA CM VINA",
+            first_work_date: "2026-12-11",
+            care_cycle_id: CYCLE_ID,
+            conversion_id: "conv-thuan-1",
+            claimant_app_user_id: AGENT_A_ID,
+            claimant_display_name: "Nguyễn Kim Tú",
+            current_entry_recruiter_id: "rec-huy",
+            current_entry_recruiter_name: "Nguyễn Quang Huy",
+            live_entry_recruiter_id: "rec-tu",
+            live_entry_recruiter_name: "Nguyễn Kim Tú",
+            current_crm_owner_app_user_id: AGENT_A_ID,
+            current_crm_owner_display_name: "Nguyễn Kim Tú",
+            status: "APPROVED_FOR_CLAIMANT",
+            reason: "Em tư vấn trực tiếp và bàn giao NLĐ vào Coasia.",
+            evidence_snapshot: {},
+            resolution_note: "ok nhé",
+            resolved_by_app_user_id: "mgr-1",
+            resolved_by_display_name: "Phạm Thành Luân",
+            resolved_at: "2026-12-11T08:19:00.000Z",
+            version: 2,
+            created_at: "2026-12-11T08:10:00.000Z",
+            updated_at: "2026-12-11T08:19:00.000Z",
+          },
+        ],
+      }),
+    );
+    assert.match(reconcileHtml, /NLD-0002947/);
+    assert.match(reconcileHtml, /hrp-2026-004915/);
+    assert.match(reconcileHtml, /Đã xác nhận tiếp nhận/);
+    assert.match(reconcileHtml, /Đã duyệt theo khiếu nại ghi công/);
+    assert.match(reconcileHtml, /Người tuyển đang ghi nhận/);
+    assert.match(reconcileHtml, /trước khi duyệt: Nguyễn Quang Huy/);
+    assert.match(reconcileHtml, /href="\/direct-entry\/workers\?search=NLD-0002947"/);
+    assert.doesNotMatch(reconcileHtml, /direct_entries/);
+    assert.doesNotMatch(reconcileHtml, /Approved via attribution dispute/);
+    assert.doesNotMatch(reconcileHtml, /· CONFIRMED/);
+
+    // 2. Notification deep-link into CrmDisputeDialog pins highlighted dispute to top with care cycle action
+    const highlightedDisputeHtml = renderWithNotify(
+      createElement(CrmDisputeDialog, {
+        open: true,
+        onOpenChange() {},
+        highlightDisputeId: "disp-thuan-1",
+        onOpenCareCycle() {},
+        initialLookupItems: [],
+        initialDisputes: [
+          {
+            dispute_id: "disp-other",
+            entry_id: "ent-other",
+            worker_code: "NLD-0001001",
+            employee_code: "hrp-2026-001001",
+            worker_name: "Ứng Viên Cũ",
+            project_id: "prj-other",
+            project_name: "Dự án Khác",
+            first_work_date: "2026-12-01",
+            care_cycle_id: null,
+            conversion_id: null,
+            claimant_app_user_id: AGENT_A_ID,
+            claimant_display_name: "Nguyễn Kim Tú",
+            current_entry_recruiter_id: null,
+            current_entry_recruiter_name: null,
+            status: "REJECTED",
+            reason: "Lý do cũ",
+            evidence_snapshot: {},
+            resolution_note: "Không đủ căn cứ",
+            resolved_by_app_user_id: "mgr-1",
+            resolved_by_display_name: "Quản lý",
+            resolved_at: "2026-12-02T08:00:00.000Z",
+            version: 2,
+            created_at: "2026-12-01T08:00:00.000Z",
+            updated_at: "2026-12-02T08:00:00.000Z",
+          },
+          {
+            dispute_id: "disp-thuan-1",
+            entry_id: "ent-4915",
+            worker_code: "NLD-0002947",
+            employee_code: "hrp-2026-004915",
+            worker_name: "Chu Hải Thuận",
+            project_id: "prj-coasia",
+            project_name: "CÔNG TY CỔ PHẦN COASIA CM VINA",
+            first_work_date: "2026-12-11",
+            care_cycle_id: CYCLE_ID,
+            conversion_id: "conv-thuan-1",
+            claimant_app_user_id: AGENT_A_ID,
+            claimant_display_name: "Nguyễn Kim Tú",
+            current_entry_recruiter_id: "rec-huy",
+            current_entry_recruiter_name: "Nguyễn Quang Huy",
+            live_entry_recruiter_id: "rec-tu",
+            live_entry_recruiter_name: "Nguyễn Kim Tú",
+            current_crm_owner_app_user_id: AGENT_A_ID,
+            current_crm_owner_display_name: "Nguyễn Kim Tú",
+            status: "APPROVED_FOR_CLAIMANT",
+            reason: "Em tư vấn trực tiếp NLĐ.",
+            evidence_snapshot: {},
+            resolution_note: "ok nhé",
+            resolved_by_app_user_id: "mgr-1",
+            resolved_by_display_name: "Phạm Thành Luân",
+            resolved_at: "2026-12-11T08:19:00.000Z",
+            version: 2,
+            created_at: "2026-12-11T08:10:00.000Z",
+            updated_at: "2026-12-11T08:19:00.000Z",
+          },
+        ],
+      }),
+    );
+    assert.match(highlightedDisputeHtml, /1\. Kết quả &amp; Lịch sử khiếu nại của tôi/);
+    assert.match(highlightedDisputeHtml, /Thông báo vừa chọn/);
+    assert.match(highlightedDisputeHtml, /Người tuyển hiện tại:/);
+    assert.match(highlightedDisputeHtml, /Xem hồ sơ chăm sóc/);
+    assert.match(highlightedDisputeHtml, /Xem đợt làm việc NLĐ/);
+    assert.ok(
+      highlightedDisputeHtml.indexOf("disp-thuan-1") <
+        highlightedDisputeHtml.indexOf("disp-other"),
+      "Highlighted dispute from notification must be pinned first",
+    );
+
+    // 3. ?view=kanban renders 4-column Kanban directly on F5 reload
+    const prevSearch = globalThis.__CRM_TEST_SEARCH_PARAMS__;
+    try {
+      globalThis.__CRM_TEST_SEARCH_PARAMS__ = "view=kanban";
+      const kanbanReloadHtml = renderWithNotify(
+        createElement(CrmLeadsWorkspace, {
+          access: {
+            canAccess: true,
+            canOperateLeads: true,
+            canManageCrm: false,
+            canViewBodAnalytics: false,
+          },
+          initialItems: [
+            {
+              care_cycle_id: CYCLE_ID,
+              contact_id: CONTACT_ID,
+              full_name: "Chu Hải Thuận",
+              primary_phone: "0868282626",
+              phone_masked: false,
+              do_not_contact: false,
+              worker_id: "wk-2947",
+              worker_code: "NLD-0002947",
+              queue_state: "ASSIGNED",
+              stage: "CONTACTING",
+              assigned_app_user_id: AGENT_A_ID,
+              assigned_display_name: "Nguyễn Kim Tú",
+              assigned_person_id: null,
+              assigned_at: "2026-12-11T01:00:00.000Z",
+              assignment_origin: "MANUAL_ASSIGN",
+              priority_reclaim_due_at: null,
+              previous_assigned_app_user_id: null,
+              last_reclaim_reason: null,
+              reclaimed_to_pool_count: 0,
+              first_attempt_at: null,
+              last_attempt_at: null,
+              last_meaningful_touch_at: null,
+              last_outcome_code: null,
+              next_action_due_at: null,
+              latest_source_channel: "OFFBOARDING",
+              latest_source_at: "2026-12-11T01:00:00.000Z",
+              target_project_id: "prj-coasia",
+              target_project_name: "CÔNG TY CỔ PHẦN COASIA CM VINA",
+              target_industrial_park_id: null,
+              target_industrial_park_name: null,
+              target_brief_id: null,
+              has_new_inbound_touch: false,
+              reapplied_after_dnc: false,
+              close_reason_code: null,
+              closed_at: null,
+              tags: [],
+              version: 1,
+              created_at: "2026-12-11T01:00:00.000Z",
+            },
+          ],
+        }),
+      );
+      assert.match(kanbanReloadHtml, /kanbanBoard/);
+      assert.match(kanbanReloadHtml, /NLĐ cũ nghỉ/);
+      assert.doesNotMatch(kanbanReloadHtml, /NLĐ cũ OFF/);
+      assert.doesNotMatch(kanbanReloadHtml, /Lưu preset/);
+      assert.match(kanbanReloadHtml, /Lưu bộ lọc/);
+    } finally {
+      globalThis.__CRM_TEST_SEARCH_PARAMS__ = prevSearch;
+    }
   });
 });

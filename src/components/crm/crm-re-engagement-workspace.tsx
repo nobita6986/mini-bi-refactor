@@ -430,7 +430,7 @@ export function CrmReEngagementWorkspace({
     event.preventDefault();
     const trimmedName = presetName.trim();
     if (!trimmedName) {
-      notify.error({ title: "Vui lòng nhập tên Preset lọc." });
+      notify.error({ title: "Vui lòng nhập tên bộ lọc cần lưu." });
       return;
     }
     setPresetBusy(true);
@@ -460,7 +460,7 @@ export function CrmReEngagementWorkspace({
       notify.error({ title: res.message });
       return;
     }
-    notify.success({ title: `Đã lưu Preset "${res.data.name}"` });
+    notify.success({ title: `Đã lưu bộ lọc "${res.data.name}"` });
     setSavePresetOpen(false);
     setPresetName("");
     setActivePresetId(res.data.preset_id);
@@ -486,7 +486,7 @@ export function CrmReEngagementWorkspace({
     if (activePresetId === preset.preset_id) {
       setActivePresetId(null);
     }
-    notify.info({ title: `Đã xóa Preset "${preset.name}"` });
+    notify.info({ title: `Đã xóa bộ lọc "${preset.name}"` });
     await reloadPolicyAndPresets();
   };
 
@@ -637,15 +637,15 @@ export function CrmReEngagementWorkspace({
 
       <div className={styles.workspace}>
         {/* Saved Preset Bar */}
-        <section aria-label="Preset bộ lọc" className={styles.presetBar}>
+        <section aria-label="Bộ lọc đã lưu" className={styles.presetBar}>
           <div className={styles.presetList}>
             <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-muted">
               <Bookmark className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
-              Preset lọc:
+              Bộ lọc đã lưu:
             </span>
             {offboardingPresets.length === 0 ? (
               <span className="text-xs text-muted">
-                Chưa có preset nào cho lọc NLĐ nghỉ.
+                Chưa có bộ lọc mẫu nào cho danh sách NLĐ nghỉ.
               </span>
             ) : (
               offboardingPresets.map((preset) => {
@@ -672,8 +672,8 @@ export function CrmReEngagementWorkspace({
                     {canDelete ? (
                       <button
                         type="button"
-                        aria-label={`Xóa preset ${preset.name}`}
-                        title="Xóa preset"
+                        aria-label={`Xóa bộ lọc ${preset.name}`}
+                        title="Xóa bộ lọc"
                         className={styles.presetDeleteBtn}
                         onClick={() => void handleDeletePreset(preset)}
                       >
@@ -1223,14 +1223,14 @@ export function CrmReEngagementWorkspace({
       <FormDialog
         open={savePresetOpen}
         onOpenChange={setSavePresetOpen}
-        title="Lưu Preset lọc NLĐ nghỉ"
+        title="Lưu bộ lọc NLĐ nghỉ"
         description="Lưu lại số ngày nghỉ, thời gian chờ gọi lại, điều kiện có SĐT và danh sách từ khóa loại trừ để dùng nhanh sau này."
         closeDisabled={presetBusy}
       >
         <form onSubmit={(e) => void handleSavePreset(e)} className="space-y-4">
           <div className={styles.fieldGroup}>
             <label htmlFor="preset-name-input" className={styles.fieldLabel}>
-              Tên Preset *
+              Tên bộ lọc *
             </label>
             <input
               id="preset-name-input"
@@ -1271,7 +1271,7 @@ export function CrmReEngagementWorkspace({
               Hủy
             </Button>
             <Button type="submit" variant="primary" loading={presetBusy}>
-              Lưu Preset
+              Lưu bộ lọc
             </Button>
           </div>
         </form>

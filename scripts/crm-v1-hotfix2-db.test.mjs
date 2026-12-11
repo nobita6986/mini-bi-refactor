@@ -1813,6 +1813,8 @@ describe("CRM V1 Hotfix 2 — Real PG18 Retire Joining, Offboarding Phone Filter
     assert.equal(approved.replayed, false);
     assert.equal(approved.claimant_app_user_id, actors.agentA.app);
     assert.equal(approved.previous_crm_owner_app_user_id, actors.agentB.app);
+    assert.equal(approved.entry_recruiter_updated, true);
+    assert.equal(approved.updated_recruiter_id, recAgentAId);
 
     // Idempotent replay of resolve
     const approvedReplay = await rpcOn(
@@ -1826,10 +1828,11 @@ describe("CRM V1 Hotfix 2 — Real PG18 Retire Joining, Offboarding Phone Filter
     );
     assert.equal(approvedReplay.replayed, true);
     assert.equal(approvedReplay.status, "APPROVED_FOR_CLAIMANT");
+    assert.equal(approvedReplay.entry_recruiter_updated, true);
 
-    // Verify conversion transferred to claimant (CONFIRMED, TIER3_MANAGER_RECONCILED), recruiter_id UNTOUCHED, claimant cycle CLOSED/CONVERTED
+    // Verify conversion transferred to claimant (CONFIRMED, TIER3_MANAGER_RECONCILED), direct_entries.recruiter_id auto-synced to recAgentAId + audit revision recorded, claimant cycle CLOSED/CONVERTED
     const { rows: confirmedConvs } = await db.query(
-      `select conversion_id::text, marketing_owner_app_user_id::text, match_tier, status, care_cycle_id::text
+      `select conversion_id::text, marketing_owner_app_user_id::text, match_tier, status, care_cycle_id::text, match_confidence_note
          from public.crm_conversions
         where entry_id = $1::uuid and status = 'CONFIRMED'`,
       [eDisp1.entryId],
@@ -1838,12 +1841,54 @@ describe("CRM V1 Hotfix 2 — Real PG18 Retire Joining, Offboarding Phone Filter
     assert.equal(confirmedConvs[0].marketing_owner_app_user_id, actors.agentA.app);
     assert.equal(confirmedConvs[0].match_tier, "TIER3_MANAGER_RECONCILED");
     assert.equal(confirmedConvs[0].care_cycle_id, leadA1.care_cycle_id);
+    assert.equal(confirmedConvs[0].match_confidence_note, "Đã duyệt theo khiếu nại ghi công");
 
     const { rows: [disp1RecRow] } = await db.query(
-      "select recruiter_id::text from public.direct_entries where entry_id = $1::uuid",
+      "select recruiter_id::text, provider_type, version from public.direct_entries where entry_id = $1::uuid",
       [eDisp1.entryId],
     );
-    assert.equal(disp1RecRow.recruiter_id, recAgentBId, "APPROVE_CLAIMANT must NEVER mutate direct_entries.recruiter_id");
+    assert.equal(
+      disp1RecRow.recruiter_id,
+      recAgentAId,
+      "APPROVE_CLAIMANT must auto-sync direct_entries.recruiter_id when claimant is an active HRP recruiter",
+    );
+    assert.equal(disp1RecRow.provider_type, "hrp");
+    assert.ok(disp1RecRow.version >= 2);
+
+    const { rows: disp1Audits } = await db.query(
+      `select action, outcome, changed_fields
+         from public.direct_entry_audit_events
+        where resource_ref = $1 and action = 'entry_privileged_edit'`,
+      [eDisp1.entryId],
+    );
+    assert.equal(disp1Audits.length, 1);
+    assert.equal(disp1Audits[0].outcome, "APPLIED");
+    assert.ok(disp1Audits[0].changed_fields.includes("recruiter_id"));
+
+    // Verify crm_list_reconcile_queue_v1 returns worker_code, live candidate_recruiter_name & Vietnamese match note
+    const recListConfirmed = await rpcOn(
+      db,
+      "crm_list_reconcile_queue_v1",
+      [actors.manager.auth, actors.manager.app, "CONFIRMED", 1, 50],
+      ["uuid", "uuid", "text", "integer", "integer"],
+    );
+    const recDisp1 = recListConfirmed.items.find((r) => r.entry_id === eDisp1.entryId);
+    assert.ok(recDisp1, "confirmed dispute conversion appears in reconcile list");
+    assert.ok(recDisp1.worker_code?.startsWith("NLD-"), `expected worker_code NLD-*, got ${recDisp1.worker_code}`);
+    assert.equal(recDisp1.candidate_recruiter_name, "NVTD Agent A");
+    assert.equal(recDisp1.match_confidence_note, "Đã duyệt theo khiếu nại ghi công");
+
+    // Verify crm_list_attribution_disputes_v1 exposes live_entry_recruiter_name vs snapshot current_entry_recruiter_name
+    const dispListAfter = await rpcOn(
+      db,
+      "crm_list_attribution_disputes_v1",
+      [actors.manager.auth, actors.manager.app, "APPROVED_FOR_CLAIMANT", 1, 20],
+      CASTS.listDisputes,
+    );
+    const d1ResolvedItem = dispListAfter.items.find((i) => i.dispute_id === d1.dispute_id);
+    assert.ok(d1ResolvedItem);
+    assert.equal(d1ResolvedItem.current_entry_recruiter_name, "NVTD Agent B");
+    assert.equal(d1ResolvedItem.live_entry_recruiter_name, "NVTD Agent A");
 
     const { rows: [claimantCycleAfter] } = await db.query(
       "select queue_state, stage from public.crm_care_cycles where care_cycle_id = $1::uuid",
@@ -1852,14 +1897,53 @@ describe("CRM V1 Hotfix 2 — Real PG18 Retire Joining, Offboarding Phone Filter
     assert.equal(claimantCycleAfter.queue_state, "CLOSED");
     assert.equal(claimantCycleAfter.stage, "CONVERTED");
 
-    // Verify BOTH claimant (agentA) and previous CRM owner (agentB) received ATTRIBUTION_DISPUTE_RESOLVED
+    // Verify BOTH claimant (agentA) and previous CRM owner (agentB) received ATTRIBUTION_DISPUTE_RESOLVED with contextual deep_link_path
+    const expectedDisputeDeepLink = `/crm/leads?open_dispute=1&dispute_id=${d1.dispute_id}`;
     for (const actor of [actors.agentA, actors.agentB]) {
       const nList = await rpcOn(db, "crm_list_notifications_v1", [actor.auth, actor.app, 30], CASTS.listNotifications);
+      const foundNotif = nList.items.find(
+        (n) => n.dispute_id === d1.dispute_id && n.kind === "ATTRIBUTION_DISPUTE_RESOLVED",
+      );
       assert.ok(
-        nList.items.some((n) => n.dispute_id === d1.dispute_id && n.kind === "ATTRIBUTION_DISPUTE_RESOLVED"),
+        foundNotif,
         `${actor.displayName} must receive ATTRIBUTION_DISPUTE_RESOLVED notification`,
       );
+      assert.equal(foundNotif.deep_link_path, expectedDisputeDeepLink);
     }
+
+    // Pure Marketing CRM agent WITHOUT an HRP recruiter link still gets CRM credit cleanly while leaving direct_entries.recruiter_id intact
+    const mktPure = await seedUser("hf2.mktpure", "Chuyên viên MKT Thuần", { deptKey: "MARKETING" });
+    await createCrmGroup("HF2_PURE_MKT_GRP", "CRM Pure MKT", "CRM_AGENT", [mktPure]);
+    const wPure = await createWorkerProfile({ displayName: "Phạm MKT Thuần", phone: "0977888099", cccd: "079288855099" });
+    const ePure = await createSubmittedEntry({
+      projectId: "PROJ_HF2_B",
+      displayName: "Phạm MKT Thuần",
+      phone: "0977888099",
+      cccd: wPure.cccd,
+      workerId: wPure.workerId,
+      firstWorkDate: todayVn,
+      recruiterId: recAgentBId,
+      intakeStatus: "CONFIRMED",
+    });
+    const dPure = await rpcOn(
+      db,
+      "crm_create_attribution_dispute_v1",
+      [mktPure.auth, mktPure.app, ePure.entryId, "MKT thuần chạy quảng cáo và tư vấn trực tiếp cho NLĐ này.", null, nextIdem("disp_pure")],
+      CASTS.createDispute,
+    );
+    const approvedPure = await rpcOn(
+      db,
+      "crm_resolve_attribution_dispute_v1",
+      [actors.manager.auth, actors.manager.app, dPure.dispute_id, 1, "APPROVE_CLAIMANT", "Duyệt công MKT thuần", nextIdem("res_pure")],
+      CASTS.resolveDispute,
+    );
+    assert.equal(approvedPure.status, "APPROVED_FOR_CLAIMANT");
+    assert.equal(approvedPure.entry_recruiter_updated, false);
+    const { rows: [pureRecRow] } = await db.query(
+      "select recruiter_id::text from public.direct_entries where entry_id = $1::uuid",
+      [ePure.entryId],
+    );
+    assert.equal(pureRecRow.recruiter_id, recAgentBId);
 
     // REJECT path + notification to claimant + DISPUTE_NOT_OPEN guard
     const wDisp2 = await createWorkerProfile({ displayName: "Bùi Từ Chối Khiếu Nại", phone: "0977500002", cccd: "079200055002" });

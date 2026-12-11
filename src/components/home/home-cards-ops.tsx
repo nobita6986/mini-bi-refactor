@@ -294,7 +294,13 @@ export function CrmOperateCard({
   quiet?: boolean;
   onRefresh: () => void;
 }) {
-  const [tab, setTab] = useState<"calls" | "inbox" | "appointments">("calls");
+  const [tab, setTab] = useState<"calls" | "inbox" | "appointments">(() =>
+    focused &&
+    (data?.managed_project_appointments?.length ?? 0) > 0 &&
+    (data?.overdue_count ?? 0) === 0
+      ? "appointments"
+      : "calls",
+  );
 
   if (status === "degraded") {
     return <HomeDegradedCard cardId="card_crm_operate" title="CRM & Hộp thư OA/FB" onRetry={onRefresh} />;

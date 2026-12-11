@@ -645,7 +645,7 @@ export function getInboxTabsForRole(
       },
       {
         bucket: "CAPTURED_OR_CONVERTED",
-        label: "Đã thu SĐT / Convert",
+        label: "Đã có SĐT / Chốt việc",
         countKey: "captured_or_converted",
       },
     ];
@@ -1675,11 +1675,11 @@ export function CrmInboxWorkspace({
             slaBreachedTotal > 0 ? (
               <span className={styles.slaBadge} data-testid="inbox-header-sla-badge">
                 <AlertTriangle className="h-3 w-3" aria-hidden="true" />
-                Trễ SLA &gt; 10p: {slaBreachedTotal}
+                Quá hạn &gt; 10p: {slaBreachedTotal}
               </span>
             ) : null
           }
-          description="Trực chat Zalo OA & Facebook Fanpage tập trung, bàn giao Bot ↔ Nhân viên, gắn SĐT và chốt Convert tại chỗ."
+          description="Trực chat Zalo OA & Facebook Fanpage tập trung, bàn giao Bot ↔ Nhân viên, gắn SĐT và chốt nhận việc tại chỗ."
           actions={
             <div className="flex flex-wrap items-center gap-2">
               <Button
@@ -1797,7 +1797,7 @@ export function CrmInboxWorkspace({
                           className={styles.slaBadge}
                           data-testid="inbox-human-tab-sla-badge"
                         >
-                          Trễ SLA &gt; 10p: {slaBreachedTotal}
+                          Quá hạn &gt; 10p: {slaBreachedTotal}
                         </span>
                       ) : null}
                     </button>
@@ -1822,7 +1822,7 @@ export function CrmInboxWorkspace({
                     }}
                   >
                     <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>Trễ SLA &gt; 10p ({slaBreachedTotal})</span>
+                    <span>Quá hạn &gt; 10p ({slaBreachedTotal})</span>
                   </button>
                 </div>
               ) : null}
@@ -1978,7 +1978,7 @@ export function CrmInboxWorkspace({
                       <div className="flex flex-wrap items-center justify-between gap-1.5 pt-0.5">
                         <div className="flex flex-wrap items-center gap-1">
                           {item.sla_breached ? (
-                            <span className={styles.slaBadge}>Trễ SLA &gt; 10p</span>
+                            <span className={styles.slaBadge}>Quá hạn &gt; 10p</span>
                           ) : null}
                           {item.effective_handover_mode === "BOT_ACTIVE" &&
                           !item.assigned_app_user_id ? (
@@ -2058,7 +2058,7 @@ export function CrmInboxWorkspace({
                             : "Facebook"}
                         </span>
                         {thread.sla_breached ? (
-                          <span className={styles.slaBadge}>Trễ SLA &gt; 10p</span>
+                          <span className={styles.slaBadge}>Quá hạn &gt; 10p</span>
                         ) : null}
                       </div>
                       <p className="truncate text-xs text-muted">

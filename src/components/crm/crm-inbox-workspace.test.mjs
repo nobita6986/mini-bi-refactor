@@ -558,11 +558,11 @@ describe("CRM Phase 3 Omnichannel Inbox UI", () => {
     assert.match(html, /data-testid="inbox-bucket-tab-HUMAN_ACTIVE"/);
     assert.match(html, /Đang tư vấn/);
     assert.match(html, /data-testid="inbox-bucket-tab-CAPTURED_OR_CONVERTED"/);
-    assert.match(html, /Đã thu SĐT \/ Convert/);
+    assert.match(html, /Đã có SĐT \/ Chốt việc/);
 
-    // Prominent SLA > 10p badge & toggle filter
+    // Prominent > 10p overdue badge & toggle filter
     assert.match(html, /data-testid="inbox-sla-toggle"/);
-    assert.match(html, /Trễ SLA &gt; 10p/);
+    assert.match(html, /Quá hạn &gt; 10p/);
 
     // Manager inline assign dropdown works even when has_phone === false and cycle === null
     assert.match(html, /data-testid="inbox-assign-select"/);
@@ -835,13 +835,14 @@ describe("CRM Phase 3 Omnichannel Inbox UI", () => {
     );
 
     assert.match(stripHtml, /data-testid="crm-omnichannel-analytics-strip"/);
-    assert.match(stripHtml, /Hiệu suất Đa kênh \(0-PII\)/);
+    assert.match(stripHtml, /Hiệu suất Hộp thư Đa kênh/);
+    assert.doesNotMatch(stripHtml, /0-PII/);
     assert.match(stripHtml, /Tổng hội thoại OA\/FB/);
     assert.match(stripHtml, /120/);
     assert.match(stripHtml, /Zalo OA: 85 · Facebook: 35/);
     assert.match(stripHtml, /Đã thu SĐT qua chat/);
     assert.match(stripHtml, /66/);
-    assert.match(stripHtml, /Trễ SLA &gt; 10 phút/);
+    assert.match(stripHtml, /Quá hạn phản hồi &gt; 10 phút/);
     assert.match(stripHtml, /Phản hồi lần đầu TB/);
     assert.match(stripHtml, /3 phút 15 giây/);
 
