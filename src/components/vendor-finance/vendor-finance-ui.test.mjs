@@ -516,6 +516,17 @@ test("Finance v2 UI: CTV Sổ công nợ parity, global periods manager, tax typ
   assert.match(periodsControls, /export function FinancePeriodFilterControls/);
   assert.match(periodsControls, /export function FinanceAccountingPeriodManagerDialog/);
   assert.match(periodsControls, /vfin-period-manager-dialog/);
+  assert.doesNotMatch(periodsControls, /vfin-period-create-code/);
+  assert.match(periodsControls, /vfin-period-edit-form/);
+  assert.match(periodsControls, /vfin-period-delete-confirm-form/);
+  assert.match(periodsControls, /buildUpdateAccountingPeriodUrl\(/);
+  assert.match(periodsControls, /buildDeleteAccountingPeriodUrl\(/);
+  assert.doesNotMatch(periodsControls, /\$\{p\.period_code\}:/);
+
+  assert.match(entryDialogs, /<CatalogFilterCombobox[\s\S]*?dataTestId="vfin-record-project-select"/);
+  assert.doesNotMatch(entryDialogs, /\$\{p\.period_code\}:/);
+  assert.match(bulkImportDialog, /<CatalogFilterCombobox[\s\S]*?dataTestId="vfin-bulk-default-project-select"/);
+  assert.doesNotMatch(bulkImportDialog, /\$\{p\.period_code\}:/);
 });
 
 test("Finance v2 UAT R2: 2-row filter grid, Trạng thái đối tác, dedicated Loại thuế column & Chỉnh loại thuế dialog, inline Theo tháng period controls, and Công nợ đối tác nav label", () => {

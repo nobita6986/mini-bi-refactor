@@ -321,6 +321,8 @@ export type VendorFinanceErrorCode =
   | "FINANCE_PERIOD_VERSION_CONFLICT"
   | "FINANCE_PERIOD_ALREADY_CLOSED"
   | "FINANCE_PERIOD_ALREADY_OPEN"
+  | "FINANCE_PERIOD_NOT_EMPTY"
+  | "FINANCE_PERIOD_DATES_LOCKED_BY_ENTRIES"
   | "VENDOR_FINANCE_STORAGE_UNAVAILABLE"
   | "VENDOR_FINANCE_UNAVAILABLE";
 
@@ -392,6 +394,8 @@ export function vendorFinanceHttpStatusForError(code: VendorFinanceErrorCode): n
     case "FINANCE_PERIOD_VERSION_CONFLICT":
     case "FINANCE_PERIOD_ALREADY_CLOSED":
     case "FINANCE_PERIOD_ALREADY_OPEN":
+    case "FINANCE_PERIOD_NOT_EMPTY":
+    case "FINANCE_PERIOD_DATES_LOCKED_BY_ENTRIES":
       return 409;
     case "REQUEST_BODY_TOO_LARGE":
       return 413;
@@ -436,7 +440,6 @@ const UUID_REGEX =
 const VENDOR_ID_REGEX = /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$/;
 const PROJECT_ID_REGEX = /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$/;
 const CALENDAR_MONTH_REGEX = /^([0-9]{4})-(0[1-9]|1[0-2])$/;
-const PERIOD_CODE_REGEX = /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,63}$/;
 const DOCUMENT_NO_REGEX = /^VFIN-[0-9]{4}-[0-9]{6,}$/;
 const POSITIVE_DECIMAL_REGEX = /^[1-9][0-9]{0,18}$/;
 const SIGNED_DECIMAL_REGEX = /^-?(?:0|[1-9][0-9]{0,18})$/;
@@ -2636,9 +2639,9 @@ export type OpeningBatchItemInput = {
   amount_minor: string;
 };
 
-// 3b. Global Accounting Periods (`POST /api/vendor-finance/periods`, `/[periodId]/close`, `/reopen`)
+// 3b. Global Accounting Periods (`POST /api/vendor-finance/periods`, `/[periodId]/update`, `/delete`, `/close`, `/reopen`)
 export type CreateAccountingPeriodBody = {
-  period_code: string;
+  period_code?: string | null;
   label: string;
   start_date: string;
   end_date: string;
@@ -2655,15 +2658,15 @@ export function parseCreateAccountingPeriodBody(
   if (!forbidden.ok) return forbidden;
   if (
     !isRecord(body) ||
-    !exactKeys(body, ["period_code", "label", "start_date", "end_date", "idempotency_key"])
+    !requiredAndOptionalKeysOnly(
+      body,
+      ["label", "start_date", "end_date", "idempotency_key"],
+      ["period_code"],
+    )
   ) {
     return { ok: false, code: "VENDOR_FINANCE_PAYLOAD_INVALID" };
   }
-  if (typeof body.period_code !== "string") {
-    return { ok: false, code: "FINANCE_PERIOD_CODE_INVALID" };
-  }
-  const period_code = body.period_code.trim();
-  if (!PERIOD_CODE_REGEX.test(period_code)) {
+  if (body.period_code !== undefined && body.period_code !== null && typeof body.period_code !== "string") {
     return { ok: false, code: "FINANCE_PERIOD_CODE_INVALID" };
   }
   if (typeof body.label !== "string") {
@@ -2685,10 +2688,136 @@ export function parseCreateAccountingPeriodBody(
   return {
     ok: true,
     value: {
-      period_code,
+      period_code: null,
       label,
       start_date: startDate.date,
       end_date: endDate.date,
+      idempotency_key: idem.idempotency_key,
+    },
+  };
+}
+
+export type UpdateAccountingPeriodBody = {
+  expected_version: number;
+  label: string;
+  start_date: string;
+  end_date: string;
+  reason: string | null;
+  idempotency_key: string;
+};
+
+export function parseUpdateAccountingPeriodBody(
+  body: unknown,
+  idempotencyHeader: string | null,
+):
+  | { ok: true; value: UpdateAccountingPeriodBody }
+  | { ok: false; code: VendorFinanceErrorCode } {
+  const forbidden = checkForbiddenVendorFinanceClientFields(body);
+  if (!forbidden.ok) return forbidden;
+  if (
+    !isRecord(body) ||
+    !requiredAndOptionalKeysOnly(
+      body,
+      ["expected_version", "label", "start_date", "end_date", "idempotency_key"],
+      ["reason"],
+    )
+  ) {
+    return { ok: false, code: "VENDOR_FINANCE_PAYLOAD_INVALID" };
+  }
+  if (
+    typeof body.expected_version !== "number" ||
+    !Number.isSafeInteger(body.expected_version) ||
+    body.expected_version < 1
+  ) {
+    return { ok: false, code: "FINANCE_PERIOD_INVALID" };
+  }
+  if (typeof body.label !== "string") {
+    return { ok: false, code: "FINANCE_PERIOD_LABEL_INVALID" };
+  }
+  const label = body.label.trim();
+  if (label.length === 0 || label.length > 128 || FORBIDDEN_TEXT_CONTROL_CHARS.test(label)) {
+    return { ok: false, code: "FINANCE_PERIOD_LABEL_INVALID" };
+  }
+  const startDate = parseBusinessCalendarDate(body.start_date);
+  if (!startDate.ok) return startDate;
+  const endDate = parseBusinessCalendarDate(body.end_date);
+  if (!endDate.ok) return endDate;
+  if (endDate.date < startDate.date) {
+    return { ok: false, code: "VENDOR_FINANCE_DATE_INVALID" };
+  }
+  let reason: string | null = null;
+  if (body.reason !== undefined && body.reason !== null) {
+    if (typeof body.reason !== "string") {
+      return { ok: false, code: "VENDOR_FINANCE_REASON_INVALID" };
+    }
+    const trimmed = body.reason.trim();
+    if (trimmed.length > 0) {
+      const parsedReason = parseReasonText(trimmed);
+      if (!parsedReason.ok) return parsedReason;
+      reason = parsedReason.reason;
+    }
+  }
+  const idem = resolveIdempotencyKey(idempotencyHeader, body.idempotency_key);
+  if (!idem.ok) return idem;
+  return {
+    ok: true,
+    value: {
+      expected_version: body.expected_version,
+      label,
+      start_date: startDate.date,
+      end_date: endDate.date,
+      reason,
+      idempotency_key: idem.idempotency_key,
+    },
+  };
+}
+
+export type DeleteAccountingPeriodBody = {
+  expected_version: number;
+  reason: string | null;
+  idempotency_key: string;
+};
+
+export function parseDeleteAccountingPeriodBody(
+  body: unknown,
+  idempotencyHeader: string | null,
+):
+  | { ok: true; value: DeleteAccountingPeriodBody }
+  | { ok: false; code: VendorFinanceErrorCode } {
+  const forbidden = checkForbiddenVendorFinanceClientFields(body);
+  if (!forbidden.ok) return forbidden;
+  if (
+    !isRecord(body) ||
+    !requiredAndOptionalKeysOnly(body, ["expected_version", "idempotency_key"], ["reason"])
+  ) {
+    return { ok: false, code: "VENDOR_FINANCE_PAYLOAD_INVALID" };
+  }
+  if (
+    typeof body.expected_version !== "number" ||
+    !Number.isSafeInteger(body.expected_version) ||
+    body.expected_version < 1
+  ) {
+    return { ok: false, code: "FINANCE_PERIOD_INVALID" };
+  }
+  let reason: string | null = null;
+  if (body.reason !== undefined && body.reason !== null) {
+    if (typeof body.reason !== "string") {
+      return { ok: false, code: "VENDOR_FINANCE_REASON_INVALID" };
+    }
+    const trimmed = body.reason.trim();
+    if (trimmed.length > 0) {
+      const parsedReason = parseReasonText(trimmed);
+      if (!parsedReason.ok) return parsedReason;
+      reason = parsedReason.reason;
+    }
+  }
+  const idem = resolveIdempotencyKey(idempotencyHeader, body.idempotency_key);
+  if (!idem.ok) return idem;
+  return {
+    ok: true,
+    value: {
+      expected_version: body.expected_version,
+      reason,
       idempotency_key: idem.idempotency_key,
     },
   };
@@ -3757,17 +3886,48 @@ export function computeApplyOpeningBatchFingerprint(input: {
 }
 
 export function computeCreateAccountingPeriodFingerprint(input: {
-  period_code: string;
+  period_code?: string | null;
   label: string;
   start_date: string;
   end_date: string;
 }): string {
   return sha256Json({
     op: "CREATE_ACCOUNTING_PERIOD",
-    period_code: input.period_code,
     label: input.label,
     start_date: input.start_date,
     end_date: input.end_date,
+  });
+}
+
+export function computeUpdateAccountingPeriodFingerprint(input: {
+  period_id: string;
+  expected_version: number;
+  label: string;
+  start_date: string;
+  end_date: string;
+  reason: string | null;
+}): string {
+  return sha256Json({
+    op: "UPDATE_ACCOUNTING_PERIOD",
+    period_id: input.period_id,
+    expected_version: input.expected_version,
+    label: input.label,
+    start_date: input.start_date,
+    end_date: input.end_date,
+    reason: input.reason,
+  });
+}
+
+export function computeDeleteAccountingPeriodFingerprint(input: {
+  period_id: string;
+  expected_version: number;
+  reason: string | null;
+}): string {
+  return sha256Json({
+    op: "DELETE_ACCOUNTING_PERIOD",
+    period_id: input.period_id,
+    expected_version: input.expected_version,
+    reason: input.reason,
   });
 }
 
@@ -4063,6 +4223,7 @@ export type FinancePartnerSafeAccountingPeriod = {
 };
 
 export type FinanceAccountingPeriod = FinancePartnerSafeAccountingPeriod & {
+  entry_count?: number;
   closed_at: string | null;
   closed_by_display_name: string | null;
   close_reason: string | null;
@@ -4092,6 +4253,13 @@ export type FinanceListAccountingPeriodsResponse = {
 
 export type FinanceAccountingPeriodMutationResponse = {
   period: FinanceAccountingPeriod;
+  replayed: boolean;
+};
+
+export type FinanceAccountingPeriodDeleteResponse = {
+  deleted_period_id: string;
+  deleted_period_code: string;
+  deleted_label: string;
   replayed: boolean;
 };
 
@@ -5300,24 +5468,41 @@ export function projectPartnerSafePeriod(
 export function projectAccountingPeriod(value: unknown): FinanceAccountingPeriod | null {
   if (
     !isRecord(value) ||
-    !exactKeys(value, [
-      "period_id",
-      "period_code",
-      "label",
-      "start_date",
-      "end_date",
-      "status",
-      "closed_at",
-      "closed_by_display_name",
-      "close_reason",
-      "reopened_at",
-      "reopened_by_display_name",
-      "reopen_reason",
-      "version",
-      "created_at",
-      "updated_at",
-    ])
+    !requiredAndOptionalKeysOnly(
+      value,
+      [
+        "period_id",
+        "period_code",
+        "label",
+        "start_date",
+        "end_date",
+        "status",
+        "closed_at",
+        "closed_by_display_name",
+        "close_reason",
+        "reopened_at",
+        "reopened_by_display_name",
+        "reopen_reason",
+        "version",
+        "created_at",
+        "updated_at",
+      ],
+      ["entry_count"],
+    )
   ) {
+    return null;
+  }
+  const hasEntryCount = "entry_count" in value;
+  const entryCountRaw = value.entry_count;
+  const entryCount =
+    !hasEntryCount
+      ? undefined
+      : typeof entryCountRaw === "number" &&
+          Number.isSafeInteger(entryCountRaw) &&
+          entryCountRaw >= 0
+        ? entryCountRaw
+        : null;
+  if (entryCount === null) {
     return null;
   }
   const periodId = uuidStr(value.period_id);
@@ -5361,6 +5546,7 @@ export function projectAccountingPeriod(value: unknown): FinanceAccountingPeriod
     start_date: startDate,
     end_date: endDate,
     status,
+    ...(entryCount !== undefined ? { entry_count: entryCount } : {}),
     closed_at: closedAt,
     closed_by_display_name: closedBy,
     close_reason: closeReason,
@@ -5470,6 +5656,35 @@ export function projectAccountingPeriodMutation(
   const replayed = boolVal(value.replayed);
   if (!period || replayed === null) return null;
   return { period, replayed };
+}
+
+export function projectAccountingPeriodDeleteMutation(
+  value: unknown,
+): FinanceAccountingPeriodDeleteResponse | null {
+  if (
+    !isRecord(value) ||
+    !exactKeys(value, [
+      "deleted_period_id",
+      "deleted_period_code",
+      "deleted_label",
+      "replayed",
+    ])
+  ) {
+    return null;
+  }
+  const deletedPeriodId = uuidStr(value.deleted_period_id);
+  const deletedPeriodCode = nonEmptyStr(value.deleted_period_code);
+  const deletedLabel = nonEmptyStr(value.deleted_label);
+  const replayed = boolVal(value.replayed);
+  if (!deletedPeriodId || !deletedPeriodCode || !deletedLabel || replayed === null) {
+    return null;
+  }
+  return {
+    deleted_period_id: deletedPeriodId,
+    deleted_period_code: deletedPeriodCode,
+    deleted_label: deletedLabel,
+    replayed,
+  };
 }
 
 function projectAccountSummary(value: unknown): VendorFinanceAccountSummary | null {

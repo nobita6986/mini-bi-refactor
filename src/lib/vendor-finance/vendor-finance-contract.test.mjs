@@ -11,12 +11,14 @@ import {
   computeClassifySubLedgerFingerprint,
   computeCloseAccountingPeriodFingerprint,
   computeCreateAccountingPeriodFingerprint,
+  computeDeleteAccountingPeriodFingerprint,
   computeFundSharedAdvanceFingerprint,
   computeRecordEntryFingerprint,
   computeRecordPaymentWithOffsetFingerprint,
   computeRecordVendorRefundFingerprint,
   computeReopenAccountingPeriodFingerprint,
   computeReverseSharedAdvanceMovementFingerprint,
+  computeUpdateAccountingPeriodFingerprint,
   computeUpdatePartnerTaxTypeFingerprint,
   decodeSharedAdvanceMovementsCursor,
   decodeVendorEntriesCursor,
@@ -29,6 +31,7 @@ import {
   parseCloseAccountingPeriodBody,
   parseCreateAccountingPeriodBody,
   parseCreateVendorReconciliationBody,
+  parseDeleteAccountingPeriodBody,
   parseEndGlobalRoleBody,
   parseEndProjectAccountantBody,
   parseExportVendorFinanceVendorsBody,
@@ -50,7 +53,10 @@ import {
   parseReverseSharedAdvanceMovementBody,
   parseReverseVendorFinanceEntryBody,
   parseSignedMinorAmount,
+  parseUpdateAccountingPeriodBody,
   parseUpdatePartnerTaxTypeBody,
+  projectAccountingPeriod,
+  projectAccountingPeriodDeleteMutation,
   projectActorContextOptions,
   projectApplySharedAdvanceOffsetMutation,
   projectClassifySubLedgerMutation,
@@ -1275,6 +1281,8 @@ test("Finance v2 periods, CTV, tax_type, due_date, reference_document_no, and 40
     "FINANCE_PERIOD_VERSION_CONFLICT",
     "FINANCE_PERIOD_ALREADY_CLOSED",
     "FINANCE_PERIOD_ALREADY_OPEN",
+    "FINANCE_PERIOD_NOT_EMPTY",
+    "FINANCE_PERIOD_DATES_LOCKED_BY_ENTRIES",
   ]) {
     assert.equal(vendorFinanceHttpStatusForError(conflictCode), 409);
   }
@@ -1294,6 +1302,18 @@ test("Finance v2 periods, CTV, tax_type, due_date, reference_document_no, and 40
     { ok: false, code: "FINANCE_PERIOD_QUERY_INVALID" },
   );
 
+  const periodWithoutCode = parseCreateAccountingPeriodBody(
+    {
+      label: "Tháng 12/2026",
+      start_date: "2026-12-01",
+      end_date: "2026-12-31",
+      idempotency_key: IDEM_1,
+    },
+    IDEM_1,
+  );
+  assert.equal(periodWithoutCode.ok, true);
+  assert.equal(periodWithoutCode.value.period_code, null);
+
   const periodOk = parseCreateAccountingPeriodBody(
     {
       period_code: "2026-12",
@@ -1305,7 +1325,120 @@ test("Finance v2 periods, CTV, tax_type, due_date, reference_document_no, and 40
     IDEM_1,
   );
   assert.equal(periodOk.ok, true);
+  assert.equal(periodOk.value.period_code, null);
+  assert.equal(
+    computeCreateAccountingPeriodFingerprint(periodWithoutCode.value),
+    computeCreateAccountingPeriodFingerprint(periodOk.value),
+  );
   assert.match(computeCreateAccountingPeriodFingerprint(periodOk.value), /^[0-9a-f]{64}$/);
+
+  const updateOk = parseUpdateAccountingPeriodBody(
+    {
+      expected_version: 2,
+      label: "Kỳ nửa đầu T12",
+      start_date: "2026-12-01",
+      end_date: "2026-12-15",
+      reason: "  Chia kỳ  ",
+      idempotency_key: IDEM_1,
+    },
+    IDEM_1,
+  );
+  assert.equal(updateOk.ok, true);
+  assert.equal(updateOk.value.reason, "Chia kỳ");
+  assert.match(
+    computeUpdateAccountingPeriodFingerprint({
+      period_id: ENTRY_ID,
+      expected_version: 2,
+      label: updateOk.value.label,
+      start_date: updateOk.value.start_date,
+      end_date: updateOk.value.end_date,
+      reason: updateOk.value.reason,
+    }),
+    /^[0-9a-f]{64}$/,
+  );
+  assert.deepEqual(
+    parseUpdateAccountingPeriodBody(
+      {
+        expected_version: 0,
+        label: "Bad version",
+        start_date: "2026-12-01",
+        end_date: "2026-12-15",
+        idempotency_key: IDEM_1,
+      },
+      IDEM_1,
+    ),
+    { ok: false, code: "FINANCE_PERIOD_INVALID" },
+  );
+  assert.deepEqual(
+    parseUpdateAccountingPeriodBody(
+      {
+        expected_version: 1,
+        label: "Bad dates",
+        start_date: "2026-12-15",
+        end_date: "2026-12-01",
+        idempotency_key: IDEM_1,
+      },
+      IDEM_1,
+    ),
+    { ok: false, code: "VENDOR_FINANCE_DATE_INVALID" },
+  );
+
+  const deleteOk = parseDeleteAccountingPeriodBody(
+    { expected_version: 3, idempotency_key: IDEM_1 },
+    IDEM_1,
+  );
+  assert.deepEqual(deleteOk, {
+    ok: true,
+    value: { expected_version: 3, reason: null, idempotency_key: IDEM_1 },
+  });
+  assert.match(
+    computeDeleteAccountingPeriodFingerprint({ period_id: ENTRY_ID, expected_version: 3, reason: null }),
+    /^[0-9a-f]{64}$/,
+  );
+  assert.deepEqual(
+    parseDeleteAccountingPeriodBody({ expected_version: 0, idempotency_key: IDEM_1 }, IDEM_1),
+    { ok: false, code: "FINANCE_PERIOD_INVALID" },
+  );
+
+  const baseProjectedPeriod = {
+    period_id: PERIOD_ID,
+    period_code: "2026-12",
+    label: "Kỳ 12/2026",
+    start_date: "2026-12-01",
+    end_date: "2026-12-31",
+    status: "OPEN",
+    closed_at: null,
+    closed_by_display_name: null,
+    close_reason: null,
+    reopened_at: null,
+    reopened_by_display_name: null,
+    reopen_reason: null,
+    version: 1,
+    created_at: "2026-12-01T00:00:00.000Z",
+    updated_at: "2026-12-01T00:00:00.000Z",
+  };
+  const projWithoutCount = projectAccountingPeriod(baseProjectedPeriod);
+  assert.ok(projWithoutCount);
+  assert.equal("entry_count" in projWithoutCount, false);
+  const projWithCount = projectAccountingPeriod({ ...baseProjectedPeriod, entry_count: 3 });
+  assert.equal(projWithCount?.entry_count, 3);
+  assert.equal(projectAccountingPeriod({ ...baseProjectedPeriod, entry_count: -1 }), null);
+
+  assert.deepEqual(
+    projectAccountingPeriodDeleteMutation({
+      deleted_period_id: PERIOD_ID,
+      deleted_period_code: "2026-12",
+      deleted_label: "Kỳ 12/2026",
+      replayed: false,
+    }),
+    {
+      deleted_period_id: PERIOD_ID,
+      deleted_period_code: "2026-12",
+      deleted_label: "Kỳ 12/2026",
+      replayed: false,
+    },
+  );
+  assert.equal(projectAccountingPeriodDeleteMutation({ deleted_period_id: PERIOD_ID }), null);
 
   assert.deepEqual(
     parseCreateAccountingPeriodBody(

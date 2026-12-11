@@ -365,10 +365,10 @@ describe("Finance v2 — Period-Close & CTV Concurrency (PG18)", { skip: !HAS_PG
   });
 
   it("4. Concurrent finance_close_accounting_period(Jan) vs backdated vendor_finance_record_entry(Dec 2026) serializes deterministically", async () => {
-    // Reopen CONC_DEC (left CLOSED at v4 by test 2) so Dec 2026 is OPEN while Jan 2027 is being closed
+    // Reopen Conc Dec 2026 (left CLOSED at v4 by test 2) so Dec 2026 is OPEN while Jan 2027 is being closed
     const listRes = await runRpcOnClient(setup, "finance_list_accounting_periods", [OWNER.auth, OWNER.app, "all"], ["uuid", "uuid", "text"]);
     assert.equal(listRes.ok, true);
-    const decPeriod = listRes.data.periods.find((p) => p.period_code === "CONC_DEC");
+    const decPeriod = listRes.data.periods.find((p) => p.period_code === "2026-12" && p.label === "Conc Dec 2026");
     assert.ok(decPeriod);
     const rkDec = nextUuid();
     const reopenDec = await runRpcOnClient(

@@ -905,6 +905,12 @@ export const VENDOR_FINANCE_EXPLICIT_PERIOD_ADDED_RPC_SIGNATURES = Object.freeze
   "public.vendor_finance_record_payment_with_offset(uuid, uuid, text, text, text, text, text, date, text, uuid, text, text, text, text, uuid)",
   "public.vendor_finance_apply_shared_advance_offset(uuid, uuid, text, text, text, text, date, text, uuid, text, text, text, text, uuid)",
 ]);
+export const VENDOR_FINANCE_AUTO_PERIOD_EDIT_DELETE_MIGRATION_NAME =
+  "20261212050000_vendor_finance_auto_period_code_edit_delete.sql";
+export const VENDOR_FINANCE_AUTO_PERIOD_EDIT_DELETE_RPC_SIGNATURES = Object.freeze([
+  "public.finance_update_accounting_period(uuid, uuid, uuid, integer, text, date, date, text, uuid, text)",
+  "public.finance_delete_accounting_period(uuid, uuid, uuid, integer, text, uuid, text)",
+]);
 export const CRM_QLDA_HANDOFF_MIGRATION_NAME =
   "20261211120000_crm_qlda_handoff_retire_scheduled_and_cleanups.sql";
 export const CRM_QLDA_HANDOFF_RPC_SIGNATURES = Object.freeze([
@@ -1365,6 +1371,9 @@ export function buildS0T1CAppliedFlags(appliedMapOrSet) {
     crmV1UnifiedPoolApplied: has(CRM_V1_UNIFIED_POOL_MIGRATION_NAME),
     vendorFinanceEntriesBatchApplied: has(VENDOR_FINANCE_ENTRIES_BATCH_MIGRATION_NAME),
     vendorFinanceExplicitPeriodApplied: has(VENDOR_FINANCE_EXPLICIT_PERIOD_MIGRATION_NAME),
+    vendorFinanceAutoPeriodEditDeleteApplied: has(
+      VENDOR_FINANCE_AUTO_PERIOD_EDIT_DELETE_MIGRATION_NAME,
+    ),
     crmQldaHandoffApplied: has(CRM_QLDA_HANDOFF_MIGRATION_NAME),
     crmPendingIntakeMismatchApplied: has(CRM_PENDING_INTAKE_MISMATCH_MIGRATION_NAME),
     crmDisputeQldaAndResolverApplied: has(CRM_DISPUTE_QLDA_AND_RESOLVER_MIGRATION_NAME),
@@ -1476,6 +1485,7 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
     crmV1UnifiedPoolApplied = false,
     vendorFinanceEntriesBatchApplied = false,
     vendorFinanceExplicitPeriodApplied = false,
+    vendorFinanceAutoPeriodEditDeleteApplied = false,
     crmQldaHandoffApplied = false,
     crmPendingIntakeMismatchApplied = false,
     crmDisputeQldaAndResolverApplied = false,
@@ -1692,6 +1702,7 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
     ...(crmV1UnifiedPoolApplied ? CRM_V1_UNIFIED_POOL_RPC_SIGNATURES : []),
     ...(vendorFinanceEntriesBatchApplied ? VENDOR_FINANCE_ENTRIES_BATCH_RPC_SIGNATURES : []),
     ...(vendorFinanceExplicitPeriodApplied ? VENDOR_FINANCE_EXPLICIT_PERIOD_ADDED_RPC_SIGNATURES : []),
+    ...(vendorFinanceAutoPeriodEditDeleteApplied ? VENDOR_FINANCE_AUTO_PERIOD_EDIT_DELETE_RPC_SIGNATURES : []),
     ...(crmQldaHandoffApplied ? CRM_QLDA_HANDOFF_RPC_SIGNATURES : []),
     ...(crmPendingIntakeMismatchApplied ? CRM_PENDING_INTAKE_MISMATCH_RPC_SIGNATURES : []),
     ...(crmDisputeQldaAndResolverApplied ? CRM_DISPUTE_QLDA_AND_RESOLVER_RPC_SIGNATURES : []),

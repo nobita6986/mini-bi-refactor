@@ -20,6 +20,7 @@ import {
   computeCloseAccountingPeriodFingerprint,
   computeCreateAccountingPeriodFingerprint,
   computeCreateReconciliationFingerprint,
+  computeDeleteAccountingPeriodFingerprint,
   computeEndProjectAccountantFingerprint,
   computeFundSharedAdvanceFingerprint,
   computeRecordEntriesBatchFingerprint,
@@ -30,6 +31,7 @@ import {
   computeReserveEvidenceFingerprint,
   computeReverseEntryFingerprint,
   computeReverseSharedAdvanceMovementFingerprint,
+  computeUpdateAccountingPeriodFingerprint,
   computeUpdatePartnerTaxTypeFingerprint,
   parseApplySharedAdvanceOffsetBody,
   parseAssignProjectAccountantBody,
@@ -37,6 +39,7 @@ import {
   parseCloseAccountingPeriodBody,
   parseCreateAccountingPeriodBody,
   parseCreateVendorReconciliationBody,
+  parseDeleteAccountingPeriodBody,
   parseEndProjectAccountantBody,
   parseExportVendorFinanceVendorsQuery,
   parseFinalizeVendorFinanceEvidenceBody,
@@ -59,6 +62,7 @@ import {
   parseReserveVendorFinanceEvidenceBody,
   parseReverseSharedAdvanceMovementBody,
   parseReverseVendorFinanceEntryBody,
+  parseUpdateAccountingPeriodBody,
   parseUpdatePartnerTaxTypeBody,
   parseUuidParam,
   parseVendorIdParam,
@@ -2370,7 +2374,6 @@ export async function handlePostCreateAccountingPeriod(
   if (!parsedBody.ok) return vfinError(parsedBody.code);
 
   const fingerprint = computeCreateAccountingPeriodFingerprint({
-    period_code: parsedBody.value.period_code,
     label: parsedBody.value.label,
     start_date: parsedBody.value.start_date,
     end_date: parsedBody.value.end_date,
@@ -2379,7 +2382,7 @@ export async function handlePostCreateAccountingPeriod(
   const saved = await dependencies.repository.createAccountingPeriod({
     auth_subject: actor.auth_subject,
     app_user_id: actor.app_user_id,
-    period_code: parsedBody.value.period_code,
+    period_code: null,
     label: parsedBody.value.label,
     start_date: parsedBody.value.start_date,
     end_date: parsedBody.value.end_date,
@@ -2492,5 +2495,133 @@ export function handlePostReopenAccountingPeriod(
   dependencies: VendorFinanceApiDependencies,
 ): Promise<Response> {
   return handleAccountingPeriodTransition("reopen", request, periodId, enabledFlag, dependencies);
+}
+
+// -----------------------------------------------------------------------------
+// 27. POST /api/vendor-finance/periods/[periodId]/update
+// -----------------------------------------------------------------------------
+export async function handlePostUpdateAccountingPeriod(
+  request: Request,
+  periodId: string,
+  enabledFlag: string | undefined,
+  dependencies: VendorFinanceApiDependencies,
+): Promise<Response> {
+  const gate = directEntryFeatureGate(enabledFlag);
+  if (gate) return gate;
+
+  if (!isSameOriginAuthRequest(request)) {
+    return vfinError("CSRF_ORIGIN_DENIED");
+  }
+
+  if (hasDisallowedAuthorityHeaders(request)) {
+    return vfinError("CLIENT_AUTHORITY_FIELD_FORBIDDEN");
+  }
+
+  const url = parseRequestUrl(request);
+  if (!url || !parseNoQueryParams(url).ok) {
+    return vfinError("VENDOR_FINANCE_QUERY_INVALID");
+  }
+
+  const actor = await resolveVendorFinanceAuthority(dependencies, "manage_periods");
+  if (!actor.ok) return actor.response;
+
+  const parsedPeriodId = parseUuidParam(periodId, "FINANCE_PERIOD_INVALID");
+  if (!parsedPeriodId.ok) return vfinError(parsedPeriodId.code);
+
+  const boundedBody = await readBoundedJsonBody(
+    request,
+    MAX_VENDOR_FINANCE_MUTATION_JSON_BYTES,
+  );
+  if (!boundedBody.ok) return vfinError(boundedBody.code);
+
+  const parsedBody = parseUpdateAccountingPeriodBody(
+    boundedBody.value,
+    request.headers.get("idempotency-key"),
+  );
+  if (!parsedBody.ok) return vfinError(parsedBody.code);
+
+  const fingerprint = computeUpdateAccountingPeriodFingerprint({
+    period_id: parsedPeriodId.id,
+    expected_version: parsedBody.value.expected_version,
+    label: parsedBody.value.label,
+    start_date: parsedBody.value.start_date,
+    end_date: parsedBody.value.end_date,
+    reason: parsedBody.value.reason,
+  });
+  const saved = await dependencies.repository.updateAccountingPeriod({
+    auth_subject: actor.auth_subject,
+    app_user_id: actor.app_user_id,
+    period_id: parsedPeriodId.id,
+    expected_version: parsedBody.value.expected_version,
+    label: parsedBody.value.label,
+    start_date: parsedBody.value.start_date,
+    end_date: parsedBody.value.end_date,
+    reason: parsedBody.value.reason,
+    idempotency_key: parsedBody.value.idempotency_key,
+    request_fingerprint: fingerprint,
+  });
+  if (!saved.ok) return vfinError(saved.code);
+  return vfinOk(saved.data, 200);
+}
+
+// -----------------------------------------------------------------------------
+// 28. POST /api/vendor-finance/periods/[periodId]/delete
+// -----------------------------------------------------------------------------
+export async function handlePostDeleteAccountingPeriod(
+  request: Request,
+  periodId: string,
+  enabledFlag: string | undefined,
+  dependencies: VendorFinanceApiDependencies,
+): Promise<Response> {
+  const gate = directEntryFeatureGate(enabledFlag);
+  if (gate) return gate;
+
+  if (!isSameOriginAuthRequest(request)) {
+    return vfinError("CSRF_ORIGIN_DENIED");
+  }
+
+  if (hasDisallowedAuthorityHeaders(request)) {
+    return vfinError("CLIENT_AUTHORITY_FIELD_FORBIDDEN");
+  }
+
+  const url = parseRequestUrl(request);
+  if (!url || !parseNoQueryParams(url).ok) {
+    return vfinError("VENDOR_FINANCE_QUERY_INVALID");
+  }
+
+  const actor = await resolveVendorFinanceAuthority(dependencies, "manage_periods");
+  if (!actor.ok) return actor.response;
+
+  const parsedPeriodId = parseUuidParam(periodId, "FINANCE_PERIOD_INVALID");
+  if (!parsedPeriodId.ok) return vfinError(parsedPeriodId.code);
+
+  const boundedBody = await readBoundedJsonBody(
+    request,
+    MAX_VENDOR_FINANCE_MUTATION_JSON_BYTES,
+  );
+  if (!boundedBody.ok) return vfinError(boundedBody.code);
+
+  const parsedBody = parseDeleteAccountingPeriodBody(
+    boundedBody.value,
+    request.headers.get("idempotency-key"),
+  );
+  if (!parsedBody.ok) return vfinError(parsedBody.code);
+
+  const fingerprint = computeDeleteAccountingPeriodFingerprint({
+    period_id: parsedPeriodId.id,
+    expected_version: parsedBody.value.expected_version,
+    reason: parsedBody.value.reason,
+  });
+  const deleted = await dependencies.repository.deleteAccountingPeriod({
+    auth_subject: actor.auth_subject,
+    app_user_id: actor.app_user_id,
+    period_id: parsedPeriodId.id,
+    expected_version: parsedBody.value.expected_version,
+    reason: parsedBody.value.reason,
+    idempotency_key: parsedBody.value.idempotency_key,
+    request_fingerprint: fingerprint,
+  });
+  if (!deleted.ok) return vfinError(deleted.code);
+  return vfinOk(deleted.data, 200);
 }
 

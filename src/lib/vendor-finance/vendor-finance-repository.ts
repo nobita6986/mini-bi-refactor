@@ -6,6 +6,7 @@ import {
   VENDOR_FINANCE_EVIDENCE_UPLOAD_URL_TTL_SECONDS,
   projectActorAccess,
   projectActorContextOptions,
+  projectAccountingPeriodDeleteMutation,
   projectAccountingPeriodMutation,
   projectApplySharedAdvanceOffsetMutation,
   projectAssignProjectAccountantMutation,
@@ -35,6 +36,7 @@ import {
   projectVendorFinanceVendorList,
   projectVendorReconciliationsPage,
   type ClassifiedVendorFinanceContractType,
+  type FinanceAccountingPeriodDeleteResponse,
   type FinanceAccountingPeriodMutationResponse,
   type FinanceAccountingPeriodStatus,
   type FinanceListAccountingPeriodsResponse,
@@ -457,7 +459,7 @@ export type VendorFinanceRepository = {
 
   createAccountingPeriod(
     input: VendorFinanceActorRef & {
-      period_code: string;
+      period_code?: string | null;
       label: string;
       start_date: string;
       end_date: string;
@@ -465,6 +467,29 @@ export type VendorFinanceRepository = {
       request_fingerprint: string;
     },
   ): Promise<VendorFinanceRepoResult<FinanceAccountingPeriodMutationResponse>>;
+
+  updateAccountingPeriod(
+    input: VendorFinanceActorRef & {
+      period_id: string;
+      expected_version: number;
+      label: string;
+      start_date: string;
+      end_date: string;
+      reason: string | null;
+      idempotency_key: string;
+      request_fingerprint: string;
+    },
+  ): Promise<VendorFinanceRepoResult<FinanceAccountingPeriodMutationResponse>>;
+
+  deleteAccountingPeriod(
+    input: VendorFinanceActorRef & {
+      period_id: string;
+      expected_version: number;
+      reason: string | null;
+      idempotency_key: string;
+      request_fingerprint: string;
+    },
+  ): Promise<VendorFinanceRepoResult<FinanceAccountingPeriodDeleteResponse>>;
 
   closeAccountingPeriod(
     input: VendorFinanceActorRef & {
@@ -615,6 +640,8 @@ const KNOWN_RPC_TOKENS: ReadonlyArray<readonly [string, VendorFinanceErrorCode]>
   ["FINANCE_PERIOD_INVALID", "FINANCE_PERIOD_INVALID"],
   ["FINANCE_PERIOD_REQUIRED", "FINANCE_PERIOD_REQUIRED"],
   ["FINANCE_PERIOD_CLOSED", "FINANCE_PERIOD_CLOSED"],
+  ["FINANCE_PERIOD_NOT_EMPTY", "FINANCE_PERIOD_NOT_EMPTY"],
+  ["FINANCE_PERIOD_DATES_LOCKED_BY_ENTRIES", "FINANCE_PERIOD_DATES_LOCKED_BY_ENTRIES"],
   ["VENDOR_FINANCE_CONTRACT_TYPE_INVALID", "VENDOR_FINANCE_CONTRACT_TYPE_INVALID"],
   ["VENDOR_FINANCE_PROJECT_ACCESS_DENIED", "VENDOR_FINANCE_PROJECT_ACCESS_DENIED"],
   ["VENDOR_FINANCE_OPENING_BATCH_INVALID", "VENDOR_FINANCE_OPENING_BATCH_INVALID"],
@@ -1595,7 +1622,7 @@ export function createVendorFinanceRepository(
         {
           p_auth_subject: input.auth_subject,
           p_app_user_id: input.app_user_id,
-          p_period_code: input.period_code,
+          p_period_code: null,
           p_label: input.label,
           p_start_date: input.start_date,
           p_end_date: input.end_date,
@@ -1603,6 +1630,45 @@ export function createVendorFinanceRepository(
           p_request_fingerprint: input.request_fingerprint,
         },
         projectAccountingPeriodMutation,
+      );
+    },
+
+    updateAccountingPeriod(input) {
+      return callProjected(
+        "updateAccountingPeriod",
+        "mutation",
+        "finance_update_accounting_period",
+        {
+          p_auth_subject: input.auth_subject,
+          p_app_user_id: input.app_user_id,
+          p_period_id: input.period_id,
+          p_expected_version: input.expected_version,
+          p_label: input.label,
+          p_start_date: input.start_date,
+          p_end_date: input.end_date,
+          p_reason: input.reason,
+          p_idempotency_key: input.idempotency_key,
+          p_request_fingerprint: input.request_fingerprint,
+        },
+        projectAccountingPeriodMutation,
+      );
+    },
+
+    deleteAccountingPeriod(input) {
+      return callProjected(
+        "deleteAccountingPeriod",
+        "mutation",
+        "finance_delete_accounting_period",
+        {
+          p_auth_subject: input.auth_subject,
+          p_app_user_id: input.app_user_id,
+          p_period_id: input.period_id,
+          p_expected_version: input.expected_version,
+          p_reason: input.reason,
+          p_idempotency_key: input.idempotency_key,
+          p_request_fingerprint: input.request_fingerprint,
+        },
+        projectAccountingPeriodDeleteMutation,
       );
     },
 

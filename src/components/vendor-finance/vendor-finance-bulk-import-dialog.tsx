@@ -14,6 +14,7 @@ import {
 import { Alert } from "@/components/ui/alert";
 import { StatusBadge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { CatalogFilterCombobox } from "@/components/ui/catalog-filter-combobox";
 import { FormDialog } from "@/components/ui/form-dialog";
 import { useNotify } from "@/components/ui/notify-provider";
 import {
@@ -515,7 +516,8 @@ export function VendorFinanceBulkImportDialog({
                   <option value="">— Chọn kỳ công nợ —</option>
                   {openPeriods.map((period) => (
                     <option key={period.period_id} value={period.period_id}>
-                      {period.label} ({period.period_code})
+                      {period.label} ({formatVietnamDateLabel(period.start_date)} –{" "}
+                      {formatVietnamDateLabel(period.end_date)})
                     </option>
                   ))}
                 </select>
@@ -537,27 +539,32 @@ export function VendorFinanceBulkImportDialog({
                 >
                   Dự án mặc định (áp cho dòng chưa ghi cột Dự án)
                 </label>
-                <select
+                <CatalogFilterCombobox
                   id={projectSelectId}
-                  data-testid="vfin-bulk-default-project-select"
+                  dataTestId="vfin-bulk-default-project-select"
+                  label="Dự án mặc định"
+                  hideLabel={true}
+                  includeAllOption={true}
+                  allLabel="-- Chọn dự án mặc định --"
+                  allowClear={true}
+                  placeholder="Gõ tên hoặc mã dự án mặc định…"
+                  options={contextData.projects.map((p) => ({
+                    id: p.project_id,
+                    label: `${p.display_name} (${p.project_id})${p.active ? "" : " [Ngừng HĐ]"}`,
+                    keywords: `${p.display_name} ${p.project_id}`,
+                  }))}
                   value={defaultProjectId}
                   disabled={busy}
-                  onChange={(e) => {
-                    setDefaultProjectId(e.target.value);
+                  containerClassName="relative flex min-w-0 flex-col"
+                  inputClassName="min-h-9 w-full rounded-lg border border-border bg-surface px-2.5 py-1.5 text-xs sm:text-sm text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-ring/30 disabled:cursor-not-allowed disabled:opacity-60"
+                  onChange={(nextProjectId) => {
+                    setDefaultProjectId(nextProjectId);
                     setServerPreview(null);
                     setPreviewError(null);
                     setCommitError(null);
                     setIdempotencyKey(createClientIdempotencyKey());
                   }}
-                  className="min-h-9 w-full rounded-lg border border-border bg-surface px-2.5 py-1.5 text-xs sm:text-sm text-foreground"
-                >
-                  <option value="">-- Chọn dự án mặc định --</option>
-                  {contextData.projects.map((p) => (
-                    <option key={p.project_id} value={p.project_id}>
-                      {p.display_name} ({p.project_id}){p.active ? "" : " [Ngừng HĐ]"}
-                    </option>
-                  ))}
-                </select>
+                />
                 {parsedWorkbook.sheet_default_project_raw ? (
                   <p className="text-[11px] text-muted">
                     Nhận diện tiêu đề sheet: <strong>{parsedWorkbook.sheet_default_project_raw}</strong>
@@ -812,7 +819,8 @@ export function VendorFinanceBulkImportDialog({
                               <option value="">-- Chọn kỳ công nợ --</option>
                               {openPeriods.map((period) => (
                                 <option key={period.period_id} value={period.period_id}>
-                                  {period.label} ({period.period_code})
+                                  {period.label} ({formatVietnamDateLabel(period.start_date)} –{" "}
+                                  {formatVietnamDateLabel(period.end_date)})
                                 </option>
                               ))}
                             </select>

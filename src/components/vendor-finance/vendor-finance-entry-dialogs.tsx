@@ -7,6 +7,7 @@ import { CheckCircle2, FileCheck2, ImagePlus, Layers, Printer, RotateCcw, Scale 
 import { Alert } from "@/components/ui/alert";
 import { StatusBadge } from "@/components/ui/badge";
 import { Button, buttonClasses } from "@/components/ui/button";
+import { CatalogFilterCombobox } from "@/components/ui/catalog-filter-combobox";
 import { FormDialog } from "@/components/ui/form-dialog";
 import { useNotify } from "@/components/ui/notify-provider";
 import { VnDateField } from "@/components/ui/vn-date-field";
@@ -1213,23 +1214,30 @@ export function RecordVendorEntryDialog({
             <label htmlFor={projectSelectId} className="block text-sm font-medium text-foreground">
               Dự án hạch toán <span className="text-rose-600">*</span>
             </label>
-            <select
+            <CatalogFilterCombobox
               id={projectSelectId}
-              data-testid="vfin-record-project-select"
+              dataTestId="vfin-record-project-select"
+              label="Dự án hạch toán"
+              hideLabel={true}
+              includeAllOption={false}
+              allLabel="-- Chọn dự án --"
+              placeholder="Gõ tên hoặc mã dự án, tên kế toán để tìm nhanh…"
+              options={recordableProjects.map((proj) => ({
+                id: proj.project_id,
+                label: `${proj.display_name} (${proj.project_id}) — KT: ${proj.active_accountant_display_name ?? "Chưa phân công"}`,
+                keywords: `${proj.display_name} ${proj.project_id} ${proj.active_accountant_display_name ?? ""}`,
+              }))}
               value={projectId}
               disabled={submitting || ambiguousRetryLocked}
-              onChange={(e) => {
-                applyDraftEdit({ project_id: e.target.value });
+              allowClear={false}
+              containerClassName="relative flex min-w-0 flex-col"
+              inputClassName="min-h-11 sm:min-h-10 w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground focus:border-primary focus:outline-none focus:ring-2 focus:ring-ring/40 disabled:cursor-not-allowed disabled:opacity-60"
+              onChange={(nextProjectId) => {
+                if (nextProjectId) {
+                  applyDraftEdit({ project_id: nextProjectId });
+                }
               }}
-              className="min-h-11 sm:min-h-10 w-full rounded-lg border border-border bg-surface px-3 py-2 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
-            >
-              {recordableProjects.map((proj) => (
-                <option key={proj.project_id} value={proj.project_id}>
-                  {proj.display_name} ({proj.project_id}) — KT:{" "}
-                  {proj.active_accountant_display_name ?? "Chưa phân công"}
-                </option>
-              ))}
-            </select>
+            />
             {selectedProject ? (
               <div className="rounded-lg border border-border bg-surface-muted/50 px-3 py-2 text-xs text-muted">
                 Kế toán chịu trách nhiệm sổ dự án:{" "}
@@ -1266,7 +1274,7 @@ export function RecordVendorEntryDialog({
               </option>
               {openAccountingPeriods.map((period) => (
                 <option key={period.period_id} value={period.period_id}>
-                  {period.label} ({period.period_code}: {formatVietnamDateLabel(period.start_date)} –{" "}
+                  {period.label} ({formatVietnamDateLabel(period.start_date)} –{" "}
                   {formatVietnamDateLabel(period.end_date)})
                 </option>
               ))}

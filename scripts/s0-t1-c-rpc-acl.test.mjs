@@ -220,6 +220,8 @@ import {
   VENDOR_FINANCE_EXPLICIT_PERIOD_MIGRATION_NAME,
   VENDOR_FINANCE_EXPLICIT_PERIOD_ADDED_RPC_SIGNATURES,
   VENDOR_FINANCE_EXPLICIT_PERIOD_RETIRED_RPC_SIGNATURES,
+  VENDOR_FINANCE_AUTO_PERIOD_EDIT_DELETE_MIGRATION_NAME,
+  VENDOR_FINANCE_AUTO_PERIOD_EDIT_DELETE_RPC_SIGNATURES,
   WORKER_IDENTITY_TEMPORARY_LOAN_MIGRATION_NAME,
   WORKER_IDENTITY_TEMPORARY_LOAN_RPC_SIGNATURES,
   migrationChecksum,
@@ -1329,6 +1331,9 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
         ...(names.includes(VENDOR_FINANCE_EXPLICIT_PERIOD_MIGRATION_NAME)
           ? VENDOR_FINANCE_EXPLICIT_PERIOD_ADDED_RPC_SIGNATURES
           : []),
+        ...(names.includes(VENDOR_FINANCE_AUTO_PERIOD_EDIT_DELETE_MIGRATION_NAME)
+          ? VENDOR_FINANCE_AUTO_PERIOD_EDIT_DELETE_RPC_SIGNATURES
+          : []),
         ...(names.includes(CRM_QLDA_HANDOFF_MIGRATION_NAME)
           ? CRM_QLDA_HANDOFF_RPC_SIGNATURES
           : []),
@@ -1507,6 +1512,9 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
             : []),
           ...(vendorFinanceExplicitPeriodApplied
             ? VENDOR_FINANCE_EXPLICIT_PERIOD_ADDED_RPC_SIGNATURES
+            : []),
+          ...(names.includes(VENDOR_FINANCE_AUTO_PERIOD_EDIT_DELETE_MIGRATION_NAME)
+            ? VENDOR_FINANCE_AUTO_PERIOD_EDIT_DELETE_RPC_SIGNATURES
             : []),
           ...(names.includes(CRM_QLDA_HANDOFF_MIGRATION_NAME)
             ? CRM_QLDA_HANDOFF_RPC_SIGNATURES
@@ -3996,6 +4004,60 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
             },
             "worker_identity__internal_loan_kpi_eligible must remain strictly internal (0 grants incl. service_role)",
           );
+        }
+
+        if (names.includes(VENDOR_FINANCE_AUTO_PERIOD_EDIT_DELETE_MIGRATION_NAME)) {
+          const autoPeriodMigration = await readFile(
+            path.join(MIGRATION_DIR, VENDOR_FINANCE_AUTO_PERIOD_EDIT_DELETE_MIGRATION_NAME),
+            "utf8",
+          );
+          const autoPeriodNormalized = autoPeriodMigration
+            .replace(/\s+/g, " ")
+            .replace(/\(\s+/g, "(")
+            .replace(/\s+\)/g, ")")
+            .toLowerCase();
+          assert.ok(
+            autoPeriodNormalized.includes(
+              "revoke all on function public.vendor_finance__internal_next_period_code(date, uuid) from public, anon, authenticated, service_role;",
+            ),
+            "Internal next period code helper revokes all grants",
+          );
+          for (const sig of [
+            "public.finance_create_accounting_period(uuid, uuid, text, text, date, date, uuid, text)",
+            ...VENDOR_FINANCE_AUTO_PERIOD_EDIT_DELETE_RPC_SIGNATURES,
+          ]) {
+            assert.ok(
+              autoPeriodNormalized.includes(
+                `revoke all on function ${sig.toLowerCase()} from public, anon, authenticated, service_role;`,
+              ),
+              `Auto-period RPC ${sig} revokes inherited grants`,
+            );
+            assert.ok(
+              autoPeriodNormalized.includes(
+                `grant execute on function ${sig.toLowerCase()} to service_role;`,
+              ),
+              `Auto-period RPC ${sig} grants EXECUTE only to service_role`,
+            );
+          }
+          for (const fnName of [
+            "finance_create_accounting_period",
+            "finance_update_accounting_period",
+            "finance_delete_accounting_period",
+          ]) {
+            const { rows: overloadRows } = await client.query(
+              `select p.proname
+                 from pg_catalog.pg_proc p
+                 join pg_catalog.pg_namespace n on n.oid = p.pronamespace
+                where n.nspname = 'public'
+                  and p.proname = $1`,
+              [fnName],
+            );
+            assert.equal(
+              overloadRows.length,
+              1,
+              `zero PGRST203 overloads allowed on public.${fnName}`,
+            );
+          }
         }
 
         if (names.includes(VENDOR_FINANCE_EXPLICIT_PERIOD_MIGRATION_NAME)) {

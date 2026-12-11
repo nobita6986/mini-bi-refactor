@@ -29,9 +29,11 @@ import type {
   CloseAccountingPeriodBody,
   CreateAccountingPeriodBody,
   CreateVendorReconciliationBody,
+  DeleteAccountingPeriodBody,
   EndGlobalRoleBody,
   EndProjectAccountantBody,
   FinanceAccountingPeriod,
+  FinanceAccountingPeriodDeleteResponse,
   FinanceAccountingPeriodMutationResponse,
   FinanceAccountingPeriodStatus,
   FinanceListAccountingPeriodsResponse,
@@ -49,6 +51,7 @@ import type {
   ReserveVendorFinanceEvidenceBody,
   ReverseSharedAdvanceMovementBody,
   ReverseVendorFinanceEntryBody,
+  UpdateAccountingPeriodBody,
   UpdatePartnerTaxTypeBody,
   VendorFinanceAccountSummary,
   VendorFinanceActiveFilter,
@@ -997,6 +1000,14 @@ export function buildReopenAccountingPeriodUrl(periodId: string): string {
   return `/api/vendor-finance/periods/${encodeURIComponent(periodId)}/reopen`;
 }
 
+export function buildUpdateAccountingPeriodUrl(periodId: string): string {
+  return `/api/vendor-finance/periods/${encodeURIComponent(periodId)}/update`;
+}
+
+export function buildDeleteAccountingPeriodUrl(periodId: string): string {
+  return `/api/vendor-finance/periods/${encodeURIComponent(periodId)}/delete`;
+}
+
 export function buildVendorListUrl(params?: {
   search?: string | null;
   active?: VendorFinanceActiveFilter;
@@ -1739,7 +1750,7 @@ export function buildReverseEntryRequest(input: {
 }
 
 export function buildCreateAccountingPeriodRequest(input: {
-  period_code: string;
+  period_code?: string;
   label: string;
   start_date: string;
   end_date: string;
@@ -1747,17 +1758,6 @@ export function buildCreateAccountingPeriodRequest(input: {
 }):
   | { ok: true; request: BuiltJsonRequest<CreateAccountingPeriodBody> }
   | { ok: false; message: string } {
-  const periodCode = input.period_code.trim();
-  if (
-    !periodCode ||
-    periodCode.length > 40 ||
-    !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,39}$/.test(periodCode)
-  ) {
-    return {
-      ok: false,
-      message: "Mã kỳ công nợ không hợp lệ (chỉ gồm chữ, số, '.', '-', '_', tối đa 40 ký tự).",
-    };
-  }
   const label = input.label.trim();
   if (!label || label.length > 120 || FORBIDDEN_SINGLE_LINE_CONTROL_CHARS.test(label)) {
     return { ok: false, message: "Tên kỳ công nợ không hợp lệ (1-120 ký tự)." };
@@ -1781,10 +1781,94 @@ export function buildCreateAccountingPeriodRequest(input: {
         "Idempotency-Key": idem,
       },
       body: {
-        period_code: periodCode,
         label,
         start_date: startDate.date,
         end_date: endDate.date,
+        idempotency_key: idem,
+      },
+    },
+  };
+}
+
+export function buildUpdateAccountingPeriodRequest(input: {
+  expected_version: number;
+  label: string;
+  start_date: string;
+  end_date: string;
+  reason?: string | null;
+  idempotency_key: string;
+}):
+  | { ok: true; request: BuiltJsonRequest<UpdateAccountingPeriodBody> }
+  | { ok: false; message: string } {
+  if (!Number.isSafeInteger(input.expected_version) || input.expected_version < 1) {
+    return { ok: false, message: "Phiên bản kỳ công nợ (OCC) không hợp lệ." };
+  }
+  const label = input.label.trim();
+  if (!label || label.length > 120 || FORBIDDEN_SINGLE_LINE_CONTROL_CHARS.test(label)) {
+    return { ok: false, message: "Tên kỳ công nợ không hợp lệ (1-120 ký tự)." };
+  }
+  const startDate = validateUiCalendarDate(input.start_date);
+  if (!startDate.ok) return { ok: false, message: `Ngày bắt đầu kỳ: ${startDate.message}` };
+  const endDate = validateUiCalendarDate(input.end_date);
+  if (!endDate.ok) return { ok: false, message: `Ngày kết thúc kỳ: ${endDate.message}` };
+  if (endDate.date < startDate.date) {
+    return { ok: false, message: "Ngày kết thúc kỳ công nợ phải từ ngày bắt đầu trở đi." };
+  }
+  const rawReason = typeof input.reason === "string" ? input.reason.trim() : "";
+  if (rawReason.length > VFIN_UI_MAX_REASON_LENGTH || FORBIDDEN_TEXT_CONTROL_CHARS.test(rawReason)) {
+    return { ok: false, message: "Lý do sửa kỳ công nợ không hợp lệ." };
+  }
+  if (!isUuidString(input.idempotency_key)) {
+    return { ok: false, message: "Mã chống gửi trùng (Idempotency-Key) không hợp lệ." };
+  }
+  const idem = input.idempotency_key.toLowerCase();
+  return {
+    ok: true,
+    request: {
+      headers: {
+        "Content-Type": "application/json",
+        "Idempotency-Key": idem,
+      },
+      body: {
+        expected_version: input.expected_version,
+        label,
+        start_date: startDate.date,
+        end_date: endDate.date,
+        reason: rawReason.length > 0 ? rawReason : null,
+        idempotency_key: idem,
+      },
+    },
+  };
+}
+
+export function buildDeleteAccountingPeriodRequest(input: {
+  expected_version: number;
+  reason?: string | null;
+  idempotency_key: string;
+}):
+  | { ok: true; request: BuiltJsonRequest<DeleteAccountingPeriodBody> }
+  | { ok: false; message: string } {
+  if (!Number.isSafeInteger(input.expected_version) || input.expected_version < 1) {
+    return { ok: false, message: "Phiên bản kỳ công nợ (OCC) không hợp lệ." };
+  }
+  const rawReason = typeof input.reason === "string" ? input.reason.trim() : "";
+  if (rawReason.length > VFIN_UI_MAX_REASON_LENGTH || FORBIDDEN_TEXT_CONTROL_CHARS.test(rawReason)) {
+    return { ok: false, message: "Lý do xóa kỳ công nợ không hợp lệ." };
+  }
+  if (!isUuidString(input.idempotency_key)) {
+    return { ok: false, message: "Mã chống gửi trùng (Idempotency-Key) không hợp lệ." };
+  }
+  const idem = input.idempotency_key.toLowerCase();
+  return {
+    ok: true,
+    request: {
+      headers: {
+        "Content-Type": "application/json",
+        "Idempotency-Key": idem,
+      },
+      body: {
+        expected_version: input.expected_version,
+        reason: rawReason.length > 0 ? rawReason : null,
         idempotency_key: idem,
       },
     },
@@ -2792,24 +2876,41 @@ function parsePartnerSafePeriodProjection(
 function parseAccountingPeriodProjection(value: unknown): FinanceAccountingPeriod | null {
   if (
     !isRecord(value) ||
-    !exactKeys(value, [
-      "period_id",
-      "period_code",
-      "label",
-      "start_date",
-      "end_date",
-      "status",
-      "version",
-      "closed_at",
-      "closed_by_display_name",
-      "close_reason",
-      "reopened_at",
-      "reopened_by_display_name",
-      "reopen_reason",
-      "created_at",
-      "updated_at",
-    ])
+    !requiredAndOptionalKeysOnly(
+      value,
+      [
+        "period_id",
+        "period_code",
+        "label",
+        "start_date",
+        "end_date",
+        "status",
+        "version",
+        "closed_at",
+        "closed_by_display_name",
+        "close_reason",
+        "reopened_at",
+        "reopened_by_display_name",
+        "reopen_reason",
+        "created_at",
+        "updated_at",
+      ],
+      ["entry_count"],
+    )
   ) {
+    return null;
+  }
+  const hasEntryCount = "entry_count" in value;
+  const entryCountRaw = value.entry_count;
+  const entryCount =
+    !hasEntryCount
+      ? undefined
+      : typeof entryCountRaw === "number" &&
+          Number.isSafeInteger(entryCountRaw) &&
+          entryCountRaw >= 0
+        ? entryCountRaw
+        : null;
+  if (entryCount === null) {
     return null;
   }
   const periodId = uuidStr(value.period_id);
@@ -2853,6 +2954,7 @@ function parseAccountingPeriodProjection(value: unknown): FinanceAccountingPerio
     start_date: startDate,
     end_date: endDate,
     status,
+    ...(entryCount !== undefined ? { entry_count: entryCount } : {}),
     version,
     closed_at: closedAt,
     closed_by_display_name: closedBy,
@@ -6209,6 +6311,36 @@ export function parseAccountingPeriodMutationEnvelope(
   return { period, replayed };
 }
 
+export function parseAccountingPeriodDeleteEnvelope(
+  envelope: unknown,
+): FinanceAccountingPeriodDeleteResponse | null {
+  const data = unwrapOkDataEnvelope(envelope);
+  if (
+    !isRecord(data) ||
+    !exactKeys(data, [
+      "deleted_period_id",
+      "deleted_period_code",
+      "deleted_label",
+      "replayed",
+    ])
+  ) {
+    return null;
+  }
+  const deletedPeriodId = uuidStr(data.deleted_period_id);
+  const deletedPeriodCode = nonEmptyStr(data.deleted_period_code);
+  const deletedLabel = nonEmptyStr(data.deleted_label);
+  const replayed = boolVal(data.replayed);
+  if (!deletedPeriodId || !deletedPeriodCode || !deletedLabel || replayed === null) {
+    return null;
+  }
+  return {
+    deleted_period_id: deletedPeriodId,
+    deleted_period_code: deletedPeriodCode,
+    deleted_label: deletedLabel,
+    replayed,
+  };
+}
+
 export function parseClassifySubLedgerEnvelope(
   envelope: unknown,
 ): VendorFinanceClassifySubLedgerResponse | null {
@@ -8562,6 +8694,22 @@ export function classifyVendorFinanceError(
       return {
         code,
         message: "Kỳ công nợ này hiện đang ở trạng thái mở.",
+        shouldRotateIdempotencyKey: true,
+        isWholeBatchRollback: false,
+      };
+    case "FINANCE_PERIOD_NOT_EMPTY":
+      return {
+        code,
+        message:
+          "Kỳ công nợ này đã có bút toán hạch toán nên không thể xóa. Bạn chỉ có thể sửa tên hiển thị hoặc khóa kỳ.",
+        shouldRotateIdempotencyKey: true,
+        isWholeBatchRollback: false,
+      };
+    case "FINANCE_PERIOD_DATES_LOCKED_BY_ENTRIES":
+      return {
+        code,
+        message:
+          "Kỳ công nợ đã có bút toán gắn vào nên không được đổi khoảng ngày (chỉ được sửa tên hiển thị).",
         shouldRotateIdempotencyKey: true,
         isWholeBatchRollback: false,
       };

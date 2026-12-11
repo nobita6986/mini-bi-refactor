@@ -99,6 +99,8 @@ import {
   buildCreateAccountingPeriodRequest,
   buildCreateAccountingPeriodUrl,
   buildCreateReconciliationRequest,
+  buildDeleteAccountingPeriodRequest,
+  buildDeleteAccountingPeriodUrl,
   buildDownloadEvidenceUrl,
   buildEndGlobalRoleRequest,
   buildEndProjectAccountantRequest,
@@ -122,6 +124,8 @@ import {
   buildReverseSharedAdvanceMovementRequest,
   buildReverseVendorSharedAdvanceMovementUrl,
   buildSingleEntryUrl,
+  buildUpdateAccountingPeriodRequest,
+  buildUpdateAccountingPeriodUrl,
   buildUpdatePartnerTaxTypeRequest,
   buildUpdatePartnerTaxTypeUrl,
   buildVendorDetailUrl,
@@ -156,6 +160,7 @@ import {
   normalizePositiveVndInput,
   normalizeSignedVndInput,
   normalizeUiPartnerKindInput,
+  parseAccountingPeriodDeleteEnvelope,
   parseAccountingPeriodMutationEnvelope,
   parseAccountingPeriodsEnvelope,
   parseAdminGlobalRolesEnvelope,
@@ -3747,24 +3752,76 @@ test("Finance v2: CTV partner_kind, tax_type, global accounting periods, due_dat
     buildReopenAccountingPeriodUrl(IDEMPOTENCY_KEY),
     `/api/vendor-finance/periods/${IDEMPOTENCY_KEY}/reopen`,
   );
+  assert.equal(
+    buildUpdateAccountingPeriodUrl(IDEMPOTENCY_KEY),
+    `/api/vendor-finance/periods/${IDEMPOTENCY_KEY}/update`,
+  );
+  assert.equal(
+    buildDeleteAccountingPeriodUrl(IDEMPOTENCY_KEY),
+    `/api/vendor-finance/periods/${IDEMPOTENCY_KEY}/delete`,
+  );
 
   const createPeriodBuilt = buildCreateAccountingPeriodRequest({
-    period_code: " 2026-11 ",
     label: " Tháng 11/2026 ",
     start_date: "2026-11-01",
     end_date: "2026-11-30",
     idempotency_key: IDEMPOTENCY_KEY,
   });
   assert.equal(createPeriodBuilt.ok, true);
+  if (createPeriodBuilt.ok) {
+    assert.equal("period_code" in createPeriodBuilt.request.body, false);
+  }
   assert.equal(
     buildCreateAccountingPeriodRequest({
-      period_code: "2026-11",
       label: "Tháng 11/2026",
       start_date: "2026-12-01",
       end_date: "2026-11-30",
       idempotency_key: IDEMPOTENCY_KEY,
     }).ok,
     false,
+  );
+
+  const updatePeriodBuilt = buildUpdateAccountingPeriodRequest({
+    expected_version: 2,
+    label: " Kỳ nửa đầu 11/2026 ",
+    start_date: "2026-11-01",
+    end_date: "2026-11-15",
+    reason: " Tách kỳ ",
+    idempotency_key: IDEMPOTENCY_KEY,
+  });
+  assert.equal(updatePeriodBuilt.ok, true);
+  assert.equal(
+    buildUpdateAccountingPeriodRequest({
+      expected_version: 2,
+      label: "Kỳ lỗi",
+      start_date: "2026-11-20",
+      end_date: "2026-11-10",
+      idempotency_key: IDEMPOTENCY_KEY,
+    }).ok,
+    false,
+  );
+  const deletePeriodBuilt = buildDeleteAccountingPeriodRequest({
+    expected_version: 1,
+    reason: " Xóa kỳ thừa ",
+    idempotency_key: IDEMPOTENCY_KEY,
+  });
+  assert.equal(deletePeriodBuilt.ok, true);
+  assert.deepEqual(
+    parseAccountingPeriodDeleteEnvelope({
+      ok: true,
+      data: {
+        deleted_period_id: IDEMPOTENCY_KEY,
+        deleted_period_code: "2026-10",
+        deleted_label: "Tháng 10/2026",
+        replayed: false,
+      },
+    }),
+    {
+      deleted_period_id: IDEMPOTENCY_KEY,
+      deleted_period_code: "2026-10",
+      deleted_label: "Tháng 10/2026",
+      replayed: false,
+    },
   );
   const closePeriodBuilt = buildCloseAccountingPeriodRequest({
     expected_version: 1,
@@ -3787,6 +3844,7 @@ test("Finance v2: CTV partner_kind, tax_type, global accounting periods, due_dat
     end_date: "2026-10-31",
     status: "OPEN",
     version: 1,
+    entry_count: 2,
     closed_at: null,
     closed_by_display_name: null,
     close_reason: null,
@@ -3830,6 +3888,20 @@ test("Finance v2: CTV partner_kind, tax_type, global accounting periods, due_dat
   assert.match(periodClosedErr.message, /Kỳ công nợ được chọn đã khóa sổ/);
   assert.match(periodClosedErr.message, /Kỳ công nợ đang mở/);
   assert.match(periodClosedErr.message, /Full Admin/);
+
+  const periodNotEmptyErr = classifyVendorFinanceError(
+    { ok: false, error: { code: "FINANCE_PERIOD_NOT_EMPTY" } },
+    409,
+  );
+  assert.equal(periodNotEmptyErr.code, "FINANCE_PERIOD_NOT_EMPTY");
+  assert.match(periodNotEmptyErr.message, /đã có bút toán/);
+
+  const periodDatesLockedErr = classifyVendorFinanceError(
+    { ok: false, error: { code: "FINANCE_PERIOD_DATES_LOCKED_BY_ENTRIES" } },
+    409,
+  );
+  assert.equal(periodDatesLockedErr.code, "FINANCE_PERIOD_DATES_LOCKED_BY_ENTRIES");
+  assert.match(periodDatesLockedErr.message, /bút toán/);
 
   // is_reversed_as_of optional boolean parsing in UI entry projection
   const singleEnvelope = (entryOverrides = {}) => ({

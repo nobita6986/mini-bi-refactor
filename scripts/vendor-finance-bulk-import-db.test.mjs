@@ -162,6 +162,42 @@ function createPgliteRepo(db) {
       ["p_reference_document_no", "text"],
       ["p_period_id", "uuid"],
     ],
+    finance_create_accounting_period: [
+      ["p_auth_subject", "uuid"],
+      ["p_app_user_id", "uuid"],
+      ["p_period_code", "text"],
+      ["p_label", "text"],
+      ["p_start_date", "date"],
+      ["p_end_date", "date"],
+      ["p_idempotency_key", "uuid"],
+      ["p_request_fingerprint", "text"],
+    ],
+    finance_update_accounting_period: [
+      ["p_auth_subject", "uuid"],
+      ["p_app_user_id", "uuid"],
+      ["p_period_id", "uuid"],
+      ["p_expected_version", "integer"],
+      ["p_label", "text"],
+      ["p_start_date", "date"],
+      ["p_end_date", "date"],
+      ["p_reason", "text"],
+      ["p_idempotency_key", "uuid"],
+      ["p_request_fingerprint", "text"],
+    ],
+    finance_delete_accounting_period: [
+      ["p_auth_subject", "uuid"],
+      ["p_app_user_id", "uuid"],
+      ["p_period_id", "uuid"],
+      ["p_expected_version", "integer"],
+      ["p_reason", "text"],
+      ["p_idempotency_key", "uuid"],
+      ["p_request_fingerprint", "text"],
+    ],
+    finance_list_accounting_periods: [
+      ["p_auth_subject", "uuid"],
+      ["p_app_user_id", "uuid"],
+      ["p_status", "text"],
+    ],
   };
 
   return createVendorFinanceRepository(async (fn, args = {}) => {
@@ -737,6 +773,198 @@ test("Bulk Import DB E2E: 19-row Hanbo batch preview, atomic commit (241,486,941
     });
     assert.equal(offsetNullRes.ok, true);
     assert.equal(offsetNullRes.data.entry.period_id, null);
+
+    // 10. PR #102 HF2: Auto-generated period_code, split-month periods, edit & delete empty period
+    const aug1Key = nextUuid();
+    const aug1Res = await repo.createAccountingPeriod({
+      auth_subject: FULL_ADMIN.auth,
+      app_user_id: FULL_ADMIN.app,
+      period_code: "MANUAL-IGNORED",
+      label: "Tháng 8 đợt 1",
+      start_date: "2026-08-01",
+      end_date: "2026-08-15",
+      idempotency_key: aug1Key,
+      request_fingerprint: sha256(aug1Key),
+    });
+    assert.equal(aug1Res.ok, true);
+    assert.equal(aug1Res.data.period.period_code, "2026-08");
+    assert.equal(aug1Res.data.period.entry_count, 0);
+
+    const aug2Key = nextUuid();
+    const aug2Res = await repo.createAccountingPeriod({
+      auth_subject: FULL_ADMIN.auth,
+      app_user_id: FULL_ADMIN.app,
+      period_code: null,
+      label: "Tháng 8 đợt 2",
+      start_date: "2026-08-16",
+      end_date: "2026-08-31",
+      idempotency_key: aug2Key,
+      request_fingerprint: sha256(aug2Key),
+    });
+    assert.equal(aug2Res.ok, true);
+    assert.equal(aug2Res.data.period.period_code, "2026-08-2");
+
+    // Overlapping date range must be rejected
+    const augOverlapKey = nextUuid();
+    const augOverlapRes = await repo.createAccountingPeriod({
+      auth_subject: FULL_ADMIN.auth,
+      app_user_id: FULL_ADMIN.app,
+      period_code: null,
+      label: "Trùng ngày T8",
+      start_date: "2026-08-10",
+      end_date: "2026-08-20",
+      idempotency_key: augOverlapKey,
+      request_fingerprint: sha256(augOverlapKey),
+    });
+    assert.equal(augOverlapRes.ok, false);
+    assert.equal(augOverlapRes.code, "FINANCE_PERIOD_OVERLAP");
+
+    // Update empty OPEN period dates into July -> auto-updates period_code to 2026-07
+    const updEmptyKey = nextUuid();
+    const updEmptyRes = await repo.updateAccountingPeriod({
+      auth_subject: FULL_ADMIN.auth,
+      app_user_id: FULL_ADMIN.app,
+      period_id: aug2Res.data.period.period_id,
+      expected_version: aug2Res.data.period.version,
+      label: "Chuyển sang tháng 7",
+      start_date: "2026-07-01",
+      end_date: "2026-07-31",
+      reason: "Chuyển kỳ rỗng sang T7",
+      idempotency_key: updEmptyKey,
+      request_fingerprint: sha256(updEmptyKey),
+    });
+    assert.equal(updEmptyRes.ok, true);
+    assert.equal(updEmptyRes.data.period.period_code, "2026-07");
+    assert.equal(updEmptyRes.data.period.label, "Chuyển sang tháng 7");
+
+    // Lock dates on non-empty period (decPeriod has entries), allow label edit
+    const listPeriodsRes = await repo.listAccountingPeriods({
+      auth_subject: FULL_ADMIN.auth,
+      app_user_id: FULL_ADMIN.app,
+      status: null,
+    });
+    assert.equal(listPeriodsRes.ok, true);
+    const decListed = listPeriodsRes.data.periods.find((p) => p.period_id === periods.decPeriod.period_id);
+    assert.ok(decListed && (decListed.entry_count ?? 0) > 0);
+
+    const updLockedDatesKey = nextUuid();
+    const updLockedDatesRes = await repo.updateAccountingPeriod({
+      auth_subject: FULL_ADMIN.auth,
+      app_user_id: FULL_ADMIN.app,
+      period_id: decListed.period_id,
+      expected_version: decListed.version,
+      label: decListed.label,
+      start_date: "2026-12-02",
+      end_date: "2026-12-30",
+      reason: "Đổi ngày kỳ đã có bút toán",
+      idempotency_key: updLockedDatesKey,
+      request_fingerprint: sha256(updLockedDatesKey),
+    });
+    assert.equal(updLockedDatesRes.ok, false);
+    assert.equal(updLockedDatesRes.code, "FINANCE_PERIOD_DATES_LOCKED_BY_ENTRIES");
+
+    const updLabelOnlyKey = nextUuid();
+    const updLabelOnlyRes = await repo.updateAccountingPeriod({
+      auth_subject: FULL_ADMIN.auth,
+      app_user_id: FULL_ADMIN.app,
+      period_id: decListed.period_id,
+      expected_version: decListed.version,
+      label: "Kỳ 12/2026 (đã sửa tên)",
+      start_date: decListed.start_date,
+      end_date: decListed.end_date,
+      reason: "Đổi tên kỳ đã có bút toán",
+      idempotency_key: updLabelOnlyKey,
+      request_fingerprint: sha256(updLabelOnlyKey),
+    });
+    assert.equal(updLabelOnlyRes.ok, true);
+    assert.equal(updLabelOnlyRes.data.period.label, "Kỳ 12/2026 (đã sửa tên)");
+
+    // Non-empty period delete blocked; closed period update/delete blocked
+    const delNonEmptyKey = nextUuid();
+    const delNonEmptyRes = await repo.deleteAccountingPeriod({
+      auth_subject: FULL_ADMIN.auth,
+      app_user_id: FULL_ADMIN.app,
+      period_id: decListed.period_id,
+      expected_version: updLabelOnlyRes.data.period.version,
+      reason: "Xóa kỳ có bút toán",
+      idempotency_key: delNonEmptyKey,
+      request_fingerprint: sha256(delNonEmptyKey),
+    });
+    assert.equal(delNonEmptyRes.ok, false);
+    assert.equal(delNonEmptyRes.code, "FINANCE_PERIOD_NOT_EMPTY");
+
+    const novClosedUpdKey = nextUuid();
+    const novClosedUpdRes = await repo.updateAccountingPeriod({
+      auth_subject: FULL_ADMIN.auth,
+      app_user_id: FULL_ADMIN.app,
+      period_id: periods.novPeriod.period_id,
+      expected_version: periods.novPeriod.version + 1,
+      label: "Sửa kỳ đã khóa",
+      start_date: "2026-11-01",
+      end_date: "2026-11-30",
+      reason: "Thử sửa kỳ đã khóa",
+      idempotency_key: novClosedUpdKey,
+      request_fingerprint: sha256(novClosedUpdKey),
+    });
+    assert.equal(novClosedUpdRes.ok, false);
+    assert.equal(novClosedUpdRes.code, "FINANCE_PERIOD_CLOSED");
+
+    const novClosedDelKey = nextUuid();
+    const novClosedDelRes = await repo.deleteAccountingPeriod({
+      auth_subject: FULL_ADMIN.auth,
+      app_user_id: FULL_ADMIN.app,
+      period_id: periods.novPeriod.period_id,
+      expected_version: periods.novPeriod.version + 1,
+      reason: "Xóa kỳ đã khóa",
+      idempotency_key: novClosedDelKey,
+      request_fingerprint: sha256(novClosedDelKey),
+    });
+    assert.equal(novClosedDelRes.ok, false);
+    assert.equal(novClosedDelRes.code, "FINANCE_PERIOD_CLOSED");
+
+    // Direct SQL DELETE still forbidden; RPC delete on empty OPEN period succeeds & keeps audit row
+    await assert.rejects(
+      db.query("delete from public.finance_accounting_periods where period_id = $1::uuid", [
+        aug1Res.data.period.period_id,
+      ]),
+      /FINANCE_PERIOD_DELETE_FORBIDDEN/,
+    );
+
+    const delEmptyKey = nextUuid();
+    const delEmptyRes = await repo.deleteAccountingPeriod({
+      auth_subject: FULL_ADMIN.auth,
+      app_user_id: FULL_ADMIN.app,
+      period_id: aug1Res.data.period.period_id,
+      expected_version: aug1Res.data.period.version,
+      reason: "Xóa kỳ T8 rỗng",
+      idempotency_key: delEmptyKey,
+      request_fingerprint: sha256(delEmptyKey),
+    });
+    assert.equal(delEmptyRes.ok, true);
+    assert.equal(delEmptyRes.data.deleted_period_id, aug1Res.data.period.period_id);
+    assert.equal(delEmptyRes.data.deleted_period_code, "2026-08");
+
+    const { rows: delAuditRows } = await db.query(
+      `select action, period_id::text from public.vendor_finance_audit_events
+       where period_id = $1::uuid and action = 'ACCOUNTING_PERIOD_DELETED'`,
+      [aug1Res.data.period.period_id],
+    );
+    assert.equal(delAuditRows.length, 1);
+
+    // Recreate deleted 2026-08 range cleanly
+    const augRecreateKey = nextUuid();
+    const augRecreateRes = await repo.createAccountingPeriod({
+      auth_subject: FULL_ADMIN.auth,
+      app_user_id: FULL_ADMIN.app,
+      period_code: null,
+      label: "Kỳ 08/2026 tạo lại",
+      start_date: "2026-08-01",
+      end_date: "2026-08-31",
+      idempotency_key: augRecreateKey,
+      request_fingerprint: sha256(augRecreateKey),
+    });
+    assert.equal(augRecreateRes.ok, true);
+    assert.equal(augRecreateRes.data.period.period_code, "2026-08");
   } finally {
     await db.close();
   }
