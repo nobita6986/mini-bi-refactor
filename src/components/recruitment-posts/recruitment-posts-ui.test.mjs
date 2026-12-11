@@ -2666,7 +2666,7 @@ describe("Phase 3 — Recruitment Posts UI & Architecture Gate", () => {
     assert.match(bellSrc, /<DropdownMenu\.Root[\s\S]*?modal=\{false\}/);
     assert.match(
       bellSrc,
-      /<DropdownMenu\.Content[\s\S]*?align="end"[\s\S]*?sideOffset=\{8\}[\s\S]*?collisionPadding=\{12\}/,
+      /<DropdownMenu\.Content[\s\S]*?side=\{isSidebarFooter \? "top" : "bottom"\}[\s\S]*?align=\{isSidebarFooter \? "start" : "end"\}[\s\S]*?sideOffset=\{8\}[\s\S]*?collisionPadding=\{12\}/,
     );
     assert.match(bellSrc, /Mở hộp thư Đơn ứng tuyển/);
     assert.match(bellSrc, /\/api\/recruitment-posts\/applications\/notifications/);
