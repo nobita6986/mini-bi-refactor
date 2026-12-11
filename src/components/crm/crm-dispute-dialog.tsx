@@ -21,6 +21,7 @@ import {
   type CrmCreateAttributionDisputeResult,
   type CrmDisputeLookupItem,
   type CrmDisputeLookupResponse,
+  type CrmRecheckCycleDisputeResult,
 } from "@/lib/crm/crm-contract";
 import { StatusBadge, type BadgeTone } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -75,6 +76,7 @@ export function CrmDisputeDialog({
   initialLookupItems,
   initialDisputes,
   onOpenCareCycle,
+  onSettled,
   onSubmitted,
 }: {
   open: boolean;
@@ -87,6 +89,7 @@ export function CrmDisputeDialog({
   initialLookupItems?: CrmDisputeLookupItem[];
   initialDisputes?: CrmAttributionDisputeItem[];
   onOpenCareCycle?: (careCycleId: string) => void;
+  onSettled?: (careCycleId: string) => void;
   onSubmitted?: () => void;
 }) {
   const notify = useNotify();
@@ -110,6 +113,9 @@ export function CrmDisputeDialog({
   );
   const [myDisputesLoading, setMyDisputesLoading] = useState(false);
   const [myDisputesError, setMyDisputesError] = useState<string | null>(null);
+  const [recheckingDisputeId, setRecheckingDisputeId] = useState<string | null>(
+    null,
+  );
 
   const loadMyDisputes = useCallback(async () => {
     setMyDisputesLoading(true);
@@ -257,7 +263,8 @@ export function CrmDisputeDialog({
     }
 
     notify.success({
-      title: "Đã gửi khiếu nại ghi công cho Quản lý xét duyệt",
+      title:
+        "Đã gửi khiếu nại tới QLDA nhập liệu và bộ phận giải quyết khiếu nại",
     });
     if (typeof window !== "undefined") {
       window.dispatchEvent(new Event("bi:crm-notifications-changed"));
@@ -273,6 +280,53 @@ export function CrmDisputeDialog({
       ),
     ]);
     onSubmitted?.();
+  };
+
+  const handleRecheckDisputeItem = async (item: CrmAttributionDisputeItem) => {
+    if (!item.care_cycle_id || recheckingDisputeId === item.dispute_id) return;
+    setRecheckingDisputeId(item.dispute_id);
+    const key = newIdempotencyKey("dlg_recheck_dispute");
+    const res = await crmJsonRequest<CrmRecheckCycleDisputeResult>(
+      `/api/crm/leads/${item.care_cycle_id}/recheck-dispute`,
+      {
+        method: "POST",
+        idempotencyKey: key,
+        body: { idempotency_key: key },
+      },
+    );
+    setRecheckingDisputeId(null);
+    if (!res.ok) {
+      notify.error({
+        title: "Chưa kiểm tra lại được trạng thái khiếu nại",
+        description: res.message,
+      });
+      return;
+    }
+    if (res.data.settled) {
+      notify.success({
+        title:
+          res.data.outcome === "CLOSED_NO_CONVERT"
+            ? "Khiếu nại đã được giải quyết"
+            : "Thông tin khiếu nại đã được sửa đúng!",
+        description:
+          res.data.outcome === "CLOSED_NO_CONVERT"
+            ? "Hồ sơ đã hoàn tất xử lý và được ẩn khỏi cột Chờ dự án tiếp nhận."
+            : "Dự án và nguồn tuyển trên hồ sơ NLĐ đã khớp — hệ thống đã ghi công và ẩn thẻ khỏi danh sách chờ.",
+      });
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new Event("bi:crm-notifications-changed"));
+      }
+      await loadMyDisputes();
+      onSettled?.(item.care_cycle_id);
+      onSubmitted?.();
+      return;
+    }
+    notify.info({
+      title: "Thông tin tiếp nhận chưa thay đổi khớp",
+      description:
+        "Dự án hoặc nguồn tuyển trên hồ sơ NLĐ vẫn chưa khớp với thông tin CRM chỉ định.",
+    });
+    await loadMyDisputes();
   };
 
   const reasonLen = reason.trim().length;
@@ -361,10 +415,41 @@ export function CrmDisputeDialog({
                     <StatusBadge tone={badge.tone} dot>
                       {badge.label}
                     </StatusBadge>
+                    {item.qlda_response_status === "DECLINED" ? (
+                      <StatusBadge tone="danger">
+                        QLDA từ chối xử lý
+                      </StatusBadge>
+                    ) : item.qlda_response_status === "HANDLED" ? (
+                      <StatusBadge tone="success">
+                        QLDA đã xử lý
+                      </StatusBadge>
+                    ) : null}
                   </div>
-                  <span className={cn("text-[11px] text-muted", styles.tabular)}>
-                    {formatHcmDateTime(item.created_at)}
-                  </span>
+                  <div className="flex items-center gap-1.5">
+                    {item.status === "OPEN" && item.care_cycle_id ? (
+                      <button
+                        type="button"
+                        data-testid={`crm-my-dispute-recheck-${item.dispute_id}`}
+                        disabled={recheckingDisputeId === item.dispute_id}
+                        aria-label="Kiểm tra xem QLDA đã sửa đúng thông tin chưa"
+                        title="Kiểm tra xem QLDA đã sửa đúng thông tin chưa"
+                        onClick={() => void handleRecheckDisputeItem(item)}
+                        className="inline-flex h-7 w-7 items-center justify-center rounded-full border border-border bg-surface text-foreground transition-colors hover:border-primary hover:text-primary disabled:opacity-50"
+                      >
+                        <RefreshCw
+                          className={cn(
+                            "h-3.5 w-3.5",
+                            recheckingDisputeId === item.dispute_id &&
+                              "animate-spin",
+                          )}
+                          aria-hidden="true"
+                        />
+                      </button>
+                    ) : null}
+                    <span className={cn("text-[11px] text-muted", styles.tabular)}>
+                      {formatHcmDateTime(item.created_at)}
+                    </span>
+                  </div>
                 </div>
                 <p className="text-muted">
                   {item.project_name} · Ngày vào làm:{" "}
@@ -385,6 +470,24 @@ export function CrmDisputeDialog({
                   <span className="font-medium text-muted">Lý do: </span>
                   {item.reason}
                 </p>
+                {item.qlda_response_status &&
+                item.qlda_response_status !== "PENDING" ? (
+                  <p className="rounded-lg border border-border bg-surface px-2.5 py-1.5 text-foreground">
+                    <strong>
+                      {item.qlda_response_status === "DECLINED"
+                        ? "Phản hồi từ QLDA (Từ chối xử lý): "
+                        : "Phản hồi từ QLDA (Đã xử lý): "}
+                    </strong>
+                    {item.qlda_response_note ?? "—"}
+                    {item.qlda_responded_by_display_name
+                      ? ` (${item.qlda_responded_by_display_name}${
+                          item.qlda_responded_at
+                            ? ` · ${formatHcmDateTime(item.qlda_responded_at)}`
+                            : ""
+                        })`
+                      : ""}
+                  </p>
+                ) : null}
                 {item.resolution_note ? (
                   <p className="flex items-start gap-1.5 rounded-lg border border-border bg-surface px-2.5 py-1.5 text-foreground">
                     <CheckCircle2
@@ -479,7 +582,7 @@ export function CrmDisputeDialog({
                 {initialCandidateName
                   ? `Hồ sơ: ${initialCandidateName} · `
                   : ""}
-                Tra cứu hồ sơ đi làm thực tế (90 ngày gần nhất) theo SĐT hoặc CCCD 12 số chính xác để gửi Quản lý đối soát ghi công CRM.
+                Tra cứu hồ sơ đi làm thực tế (90 ngày gần nhất) theo SĐT hoặc CCCD 12 số để gửi đồng thời tới QLDA đã nhập (nếu nhập nhầm nguồn tuyển) và bộ phận giải quyết khiếu nại.
               </Dialog.Description>
             </div>
             <Dialog.Close asChild>

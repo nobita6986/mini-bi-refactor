@@ -44,6 +44,7 @@ import {
   type CrmPoolBucket,
   type CrmPoolCounts,
   type CrmQueueState,
+  type CrmRecheckCycleDisputeResult,
   type CrmScheduleFilter,
   type CrmSourceChannel,
   type CrmStage,
@@ -227,16 +228,20 @@ function CrmCycleIntakeStatusBlock({
   intakeStatus,
   canRespond,
   acknowledging,
+  rechecking = false,
   compact = false,
   onAcknowledge,
   onDispute,
+  onRecheck,
 }: {
   intakeStatus: CrmCycleIntakeStatus | null | undefined;
   canRespond: boolean;
   acknowledging: boolean;
+  rechecking?: boolean;
   compact?: boolean;
   onAcknowledge: () => void;
   onDispute: () => void;
+  onRecheck?: () => void;
 }) {
   if (!intakeStatus) return null;
 
@@ -278,13 +283,34 @@ function CrmCycleIntakeStatusBlock({
         compact ? "p-2.5 text-[11px]" : "p-3 text-xs",
       )}
     >
-      <div className="flex items-start gap-1.5 font-semibold text-rose-800 dark:text-amber-200">
-        <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-        <span>
-          {intakeStatus.has_mismatch
-            ? "Lệch thông tin tiếp nhận tại dự án"
-            : "Chờ đối soát kết quả tiếp nhận"}
-        </span>
+      <div className="flex items-start justify-between gap-2">
+        <div className="flex items-start gap-1.5 font-semibold text-rose-800 dark:text-amber-200">
+          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          <span>
+            {intakeStatus.has_mismatch
+              ? "Lệch thông tin tiếp nhận tại dự án"
+              : "Chờ đối soát kết quả tiếp nhận"}
+          </span>
+        </div>
+        {canRespond && onRecheck ? (
+          <button
+            type="button"
+            data-testid="crm-recheck-dispute-btn"
+            disabled={rechecking || acknowledging}
+            aria-label="Kiểm tra lại thông tin khiếu nại và tiếp nhận"
+            title="Kiểm tra xem QLDA đã sửa đúng thông tin tiếp nhận chưa"
+            onClick={(event) => {
+              event.stopPropagation();
+              onRecheck();
+            }}
+            className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-amber-500/45 bg-surface/85 text-amber-900 transition-colors hover:border-primary hover:text-primary disabled:opacity-50 dark:text-amber-100"
+          >
+            <RefreshCw
+              className={cn("h-3 w-3", rechecking && "animate-spin")}
+              aria-hidden="true"
+            />
+          </button>
+        ) : null}
       </div>
 
       <div className="space-y-0.5 text-[11px] leading-snug">
@@ -329,14 +355,29 @@ function CrmCycleIntakeStatusBlock({
       </div>
 
       {intakeStatus.open_dispute_id ? (
-        <div className="pt-0.5">
-          <StatusBadge
-            tone="warning"
-            dot
-            dataTestId="crm-intake-dispute-open-badge"
-          >
-            Đang chờ giải quyết khiếu nại
-          </StatusBadge>
+        <div className="space-y-1 pt-0.5">
+          {intakeStatus.open_dispute_qlda_status === "DECLINED" ? (
+            <StatusBadge
+              tone="danger"
+              dot
+              dataTestId="crm-intake-dispute-qlda-declined-badge"
+            >
+              QLDA từ chối xử lý · Chờ xét duyệt
+            </StatusBadge>
+          ) : (
+            <StatusBadge
+              tone="warning"
+              dot
+              dataTestId="crm-intake-dispute-open-badge"
+            >
+              Đang chờ giải quyết khiếu nại
+            </StatusBadge>
+          )}
+          {intakeStatus.open_dispute_qlda_note ? (
+            <p className="rounded-lg border border-amber-500/30 bg-surface/80 px-2 py-1 text-[11px] text-foreground">
+              <strong>Phản hồi QLDA:</strong> {intakeStatus.open_dispute_qlda_note}
+            </p>
+          ) : null}
         </div>
       ) : intakeStatus.can_acknowledge_or_dispute && canRespond ? (
         <div className="flex flex-wrap items-center gap-1.5 pt-1">
@@ -493,6 +534,9 @@ export function CrmLeadsWorkspace({
     entryId: null,
   });
   const [acknowledgingCycleId, setAcknowledgingCycleId] = useState<string | null>(
+    null,
+  );
+  const [recheckingCycleId, setRecheckingCycleId] = useState<string | null>(
     null,
   );
 
@@ -833,6 +877,57 @@ export function CrmLeadsWorkspace({
       window.dispatchEvent(new Event("bi:crm-notifications-changed"));
     }
     refreshAll();
+  };
+
+  const handleRecheckCycleDispute = async (item: CrmCareCycleItem) => {
+    if (recheckingCycleId === item.care_cycle_id) return;
+    setRecheckingCycleId(item.care_cycle_id);
+    const key = newIdempotencyKey("recheck_dispute");
+    const res = await crmJsonRequest<CrmRecheckCycleDisputeResult>(
+      `/api/crm/leads/${item.care_cycle_id}/recheck-dispute`,
+      {
+        method: "POST",
+        idempotencyKey: key,
+        body: { idempotency_key: key },
+      },
+    );
+    setRecheckingCycleId(null);
+    if (!res.ok) {
+      notify.error({
+        title: "Chưa kiểm tra lại được trạng thái khiếu nại",
+        description: res.message,
+      });
+      return;
+    }
+    if (res.data.settled) {
+      notify.success({
+        title:
+          res.data.outcome === "CLOSED_NO_CONVERT"
+            ? "Khiếu nại đã được giải quyết"
+            : "Thông tin khiếu nại đã được sửa đúng!",
+        description:
+          res.data.outcome === "CLOSED_NO_CONVERT"
+            ? "Hồ sơ đã hoàn tất xử lý và được ẩn khỏi cột Chờ dự án tiếp nhận."
+            : "Dự án và nguồn tuyển trên hồ sơ NLĐ đã khớp — hệ thống đã ghi công và ẩn thẻ khỏi danh sách chờ.",
+      });
+      setItems((prev) =>
+        prev.filter((row) => row.care_cycle_id !== item.care_cycle_id),
+      );
+      if (drawerCycleId === item.care_cycle_id) {
+        setDrawerCycleId(null);
+      }
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new Event("bi:crm-notifications-changed"));
+      }
+      refreshAll();
+      return;
+    }
+    notify.info({
+      title: "Thông tin tiếp nhận chưa thay đổi khớp",
+      description:
+        "Dự án hoặc nguồn tuyển trên hồ sơ NLĐ vẫn chưa khớp với thông tin CRM chỉ định.",
+    });
+    void loadLeads();
   };
 
   const handleOpenMismatchDispute = (item: CrmCareCycleItem) => {
@@ -1755,9 +1850,11 @@ export function CrmLeadsWorkspace({
                               intakeStatus={item.intake_status}
                               canRespond={!item.phone_masked || canManageCrm}
                               acknowledging={acknowledgingCycleId === item.care_cycle_id}
+                              rechecking={recheckingCycleId === item.care_cycle_id}
                               compact
                               onAcknowledge={() => void handleAcknowledgeMismatch(item)}
                               onDispute={() => handleOpenMismatchDispute(item)}
+                              onRecheck={() => void handleRecheckCycleDispute(item)}
                             />
 
                             <div className={styles.kanbanCardFooter}>
@@ -2017,9 +2114,11 @@ export function CrmLeadsWorkspace({
                                   intakeStatus={item.intake_status}
                                   canRespond={!item.phone_masked || canManageCrm}
                                   acknowledging={acknowledgingCycleId === item.care_cycle_id}
+                                  rechecking={recheckingCycleId === item.care_cycle_id}
                                   compact
                                   onAcknowledge={() => void handleAcknowledgeMismatch(item)}
                                   onDispute={() => handleOpenMismatchDispute(item)}
+                                  onRecheck={() => void handleRecheckCycleDispute(item)}
                                 />
                               </div>
                             ) : null}
@@ -2199,6 +2298,14 @@ export function CrmLeadsWorkspace({
         onOpenCareCycle={(targetCycleId) => {
           setDrawerFocusConvert(null);
           setDrawerCycleId(targetCycleId);
+        }}
+        onSettled={(settledCycleId) => {
+          setItems((prev) =>
+            prev.filter((row) => row.care_cycle_id !== settledCycleId),
+          );
+          if (drawerCycleId === settledCycleId) {
+            setDrawerCycleId(null);
+          }
         }}
         onSubmitted={refreshAll}
       />

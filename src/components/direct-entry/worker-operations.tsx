@@ -27,7 +27,7 @@ import {
   CRM_HANDOFFS_ENDPOINT,
   CrmPendingHandoffsPanel,
   parseCrmPendingHandoffsResponse,
-  type CrmPendingHandoffItem,
+  type CrmHandoffDetailTarget,
 } from "@/components/direct-entry/crm-pending-handoffs-panel";
 import { WorkerReviewHoldsPanel } from "@/components/direct-entry/worker-review-holds-panel";
 import { StatusBadge, submissionStateBadgeProps } from "@/components/ui/badge";
@@ -667,7 +667,7 @@ export function WorkerOperations({
         const payload = await readJson(response);
         if (controller.signal.aborted) return;
         const parsed = parseCrmPendingHandoffsResponse(payload);
-        setCrmHandoffCount(parsed.total_count);
+        setCrmHandoffCount(parsed.actionable_total_count);
       })
       .catch(() => {
         // Fail-open on transient network error; panel surfaces errors when opened.
@@ -1341,7 +1341,7 @@ export function WorkerOperations({
   }
 
   function handleViewCrmHandoffDetail(
-    item: CrmPendingHandoffItem,
+    item: CrmHandoffDetailTarget,
     opener: HTMLElement | null,
   ): void {
     void handleViewRootProfileDetail(

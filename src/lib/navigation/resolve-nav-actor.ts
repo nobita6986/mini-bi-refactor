@@ -356,6 +356,7 @@ export const resolveCrmAccessForRequest = cache(
     canAccess: boolean;
     canOperateLeads: boolean;
     canManageCrm: boolean;
+    canResolveDisputes: boolean;
     canViewBodAnalytics: boolean;
   }> => {
     const actor = await resolveActorForRequest();
@@ -369,6 +370,7 @@ export const resolveCrmAccessForRequest = cache(
         canAccess: false,
         canOperateLeads: false,
         canManageCrm: false,
+        canResolveDisputes: false,
         canViewBodAnalytics: false,
       };
     }
@@ -382,6 +384,9 @@ export const resolveCrmAccessForRequest = cache(
           canAccess: true,
           canOperateLeads: access.data.can_operate_leads,
           canManageCrm: access.data.can_manage_crm,
+          canResolveDisputes: Boolean(
+            access.data.can_resolve_disputes ?? access.data.can_manage_crm,
+          ),
           canViewBodAnalytics: access.data.can_view_bod_analytics,
         };
       }
@@ -392,6 +397,7 @@ export const resolveCrmAccessForRequest = cache(
       canAccess: false,
       canOperateLeads: false,
       canManageCrm: false,
+      canResolveDisputes: false,
       canViewBodAnalytics: false,
     };
   },
@@ -533,6 +539,9 @@ export const resolveNavActorForAppShell = cache(
       }
       if (crmAccess.canManageCrm) {
         projection.hasCrmManagementAccess = true;
+      }
+      if (crmAccess.canResolveDisputes) {
+        projection.hasCrmDisputeResolveAccess = true;
       }
       if (crmAccess.canViewBodAnalytics) {
         projection.hasCrmBodAnalyticsAccess = true;

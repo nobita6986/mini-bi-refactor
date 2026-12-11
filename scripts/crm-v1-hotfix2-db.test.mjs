@@ -191,6 +191,13 @@ const CASTS = {
   createDispute: ["uuid", "uuid", "uuid", "text", "uuid", "text"],
   listDisputes: ["uuid", "uuid", "text", "integer", "integer"],
   resolveDispute: ["uuid", "uuid", "uuid", "integer", "text", "text", "text"],
+  respondQldaDispute: ["uuid", "uuid", "uuid", "text", "text", "text"],
+  recheckCycleDispute: ["uuid", "uuid", "uuid", "text"],
+  listPendingHandoffs: ["uuid", "uuid", "text"],
+  convertTier1Cccd: [
+    "uuid", "uuid", "uuid", "text", "text", "date", "text", "text", "text",
+    "text", "text", "text",
+  ],
   resolveReconcile: ["uuid", "uuid", "uuid", "integer", "text", "text", "uuid", "text"],
   upsertChannel: [
     "uuid", "uuid", "uuid", "integer", "text", "text", "text", "text", "text",
@@ -369,6 +376,7 @@ describe("CRM V1 Hotfix 2 — Real PG18 Retire Joining, Offboarding Phone Filter
     vendorId = null,
     collaboratorId = null,
     entryTeamId = teamId,
+    createdByUserId = OWNER.app,
     intakeStatus = "CONFIRMED",
     statusEvents = [],
     disableOffboardingAutoTrigger = false,
@@ -390,7 +398,7 @@ describe("CRM V1 Hotfix 2 — Real PG18 Retire Joining, Offboarding Phone Filter
       await db.query("insert into public.direct_entry_candidates (candidate_id) values ($1::uuid)", [candId]);
       await db.query(
         "insert into public.direct_entry_submissions (submission_id, created_by_user_id, state) values ($1::uuid, $2::uuid, 'DRAFT')",
-        [subId, OWNER.app],
+        [subId, createdByUserId],
       );
       await db.query(
         `insert into public.direct_entries (
@@ -405,7 +413,7 @@ describe("CRM V1 Hotfix 2 — Real PG18 Retire Joining, Offboarding Phone Filter
            $15, case when $15 = 'CONFIRMED' then now() else null end, false
          )`,
         [
-          entryId, subId, candId, OWNER.app, projectId,
+          entryId, subId, candId, createdByUserId, projectId,
           firstWorkDate, empCode, JSON.stringify(details), recruiterId, entryTeamId,
           providerType, providerType === "vendor" ? vendorId : null,
           providerType === "hrp" ? collaboratorId : null, workerId, intakeStatus,
@@ -3541,5 +3549,285 @@ describe("CRM V1 Hotfix 2 — Real PG18 Retire Joining, Offboarding Phone Filter
     );
     assert.equal(dispNoPhone.dispatched_count, 1);
     assert.deepEqual(dispNoPhone.affected_cycle_ids, [cVendNoPhone]);
+  });
+
+  it("8. (#329) QLDA dispute notification + Đã xử lý / Từ chối xử lý khiếu nại, delegable CRM_DISPUTE_RESOLVER role (no BoD spam), and CRM Refresh recheck auto-settling Column 4", async () => {
+    // 1. Delegate CRM_DISPUTE_RESOLVER to an arbitrary regular staff account via canonical group-admin RPC
+    const delegatedStaff = await seedUser("hf2.delegated", "Chuyên Viên Ủy Quyền Khiếu Nại", {
+      deptKey: "RECRUITMENT",
+    });
+    await createCrmGroup(
+      "CRM_DISPUTE_DELEGATE_GRP",
+      "Nhóm Ủy Quyền Xử Lý Khiếu Nại CRM",
+      "CRM_DISPUTE_RESOLVER",
+      [delegatedStaff],
+    );
+
+    const delAcc = await rpcOn(
+      db,
+      "crm_resolve_actor_access",
+      [delegatedStaff.auth, delegatedStaff.app],
+      CASTS.resolveAccess,
+    );
+    assert.equal(delAcc.can_access, true);
+    assert.deepEqual(delAcc.roles, ["CRM_DISPUTE_RESOLVER"]);
+    assert.equal(delAcc.can_resolve_disputes, true);
+    assert.equal(delAcc.can_manage_crm, false, "delegated resolver must NOT get full CRM manager privileges");
+    assert.equal(delAcc.can_operate_leads, false, "delegated resolver must NOT get lead pool privileges");
+    assert.equal(delAcc.can_admin_crm, false);
+    assert.equal(delAcc.can_view_bod_analytics, false);
+
+    // Strict least-privilege: delegated resolver is denied PT403 on lead pool & policy mutation
+    await expectRpcError(
+      db,
+      "crm_list_care_cycles_v4",
+      [
+        delegatedStaff.auth, delegatedStaff.app, null, null, null, null, null, null, null, null,
+        false, false, false, 1, 20, null, null, "ALL", "COMMON_POOL", null, null, null, false, null,
+      ],
+      CASTS.listCyclesV4,
+      "PT403",
+      /CRM_FORBIDDEN/,
+    );
+
+    // Helper: create a CRM lead handed off by agentA to PROJ_HF2_A, then entered by pure QLDA (pmPure) with wrong recruiter (recAgentBId)
+    async function seedMismatchedHandoffAndEntry(suffix, phone, cccd, fullName) {
+      const lead = await rpcOn(
+        db,
+        "crm_create_manual_lead_v1",
+        [
+          actors.agentA.auth, actors.agentA.app, fullName, phone,
+          "MANUAL", null, "PROJ_HF2_A", parkId, provinceId,
+          null, `Test #329 ${suffix}`, 1998, "MALE", true, false, nextIdem(`d329_lead_${suffix}`),
+        ],
+        CASTS.createManual,
+      );
+      const handoff = await rpcOn(
+        db,
+        "crm_convert_tier1_by_cccd_v1",
+        [
+          actors.agentA.auth, actors.agentA.app, lead.care_cycle_id,
+          cccd, fullName, "1998-05-10", "MALE", phone, "Bắc Ninh",
+          "PROJ_HF2_A", `Bàn giao ${suffix}`, nextIdem(`d329_ho_${suffix}`),
+        ],
+        CASTS.convertTier1Cccd,
+      );
+      // Pure QLDA (pmPure, NO CRM role) creates & submits entry with wrong recruiter recAgentBId
+      const entry = await createSubmittedEntry({
+        projectId: "PROJ_HF2_A",
+        displayName: fullName,
+        phone,
+        cccd,
+        workerId: handoff.worker_id,
+        firstWorkDate: todayVn,
+        recruiterId: recAgentBId,
+        createdByUserId: actors.pmPure.app,
+        intakeStatus: "CONFIRMED",
+        statusEvents: [{ status: "ON", effectiveDate: todayVn }],
+      });
+      return { careCycleId: lead.care_cycle_id, workerId: handoff.worker_id, entryId: entry.entryId };
+    }
+
+    // --- CASE A: CRM creates dispute -> notifies QLDA creator (pmPure -> /direct-entry/workers?tab=crm-handoff) & delegated resolver (NOT OWNER BoD!) -> QLDA clicks "Đã xử lý" ---
+    const caseA = await seedMismatchedHandoffAndEntry("A", "0979329001", "079200329001", "Trần Khiếu Nại QLDA Sửa");
+    const { rows: [ownerNotifBefore] } = await db.query(
+      "select count(*)::int as cnt from public.crm_notifications where recipient_app_user_id = $1::uuid and kind = 'ATTRIBUTION_DISPUTE'",
+      [OWNER.app],
+    );
+
+    const dispA = await rpcOn(
+      db,
+      "crm_create_attribution_dispute_v1",
+      [
+        actors.agentA.auth, actors.agentA.app, caseA.entryId,
+        "Em đã tư vấn và bàn giao NLĐ này vào dự án A, nhờ QLDA kiểm tra lại nguồn tuyển giúp em.",
+        caseA.careCycleId, nextIdem("d329_disp_a"),
+      ],
+      CASTS.createDispute,
+    );
+    assert.equal(dispA.status, "OPEN");
+
+    // Verify pure QLDA (no CRM role) received notification pointing to /direct-entry/workers?tab=crm-handoff
+    const pmPureNotifs = await rpcOn(
+      db,
+      "crm_list_notifications_v1",
+      [actors.pmPure.auth, actors.pmPure.app, 20],
+      CASTS.listNotifications,
+    );
+    const qldaDispNotif = pmPureNotifs.items.find((n) => n.dispute_id === dispA.dispute_id);
+    assert.ok(qldaDispNotif, "pure QLDA entry creator must receive ATTRIBUTION_DISPUTE notification");
+    assert.equal(qldaDispNotif.deep_link_path, "/direct-entry/workers?tab=crm-handoff");
+
+    // Verify delegated resolver received notification AND Full Admin BoD (OWNER) was NOT spammed!
+    const delNotifs = await rpcOn(
+      db,
+      "crm_list_notifications_v1",
+      [delegatedStaff.auth, delegatedStaff.app, 20],
+      CASTS.listNotifications,
+    );
+    const delDispNotif = delNotifs.items.find((n) => n.dispute_id === dispA.dispute_id);
+    assert.ok(delDispNotif, "delegated CRM_DISPUTE_RESOLVER must receive ATTRIBUTION_DISPUTE notification");
+    assert.equal(delDispNotif.deep_link_path, "/crm/management?tab=reconcile");
+
+    const { rows: [ownerNotifAfter] } = await db.query(
+      "select count(*)::int as cnt from public.crm_notifications where recipient_app_user_id = $1::uuid and kind = 'ATTRIBUTION_DISPUTE'",
+      [OWNER.app],
+    );
+    assert.equal(
+      ownerNotifAfter.cnt,
+      ownerNotifBefore.cnt,
+      "Full Admin BoD must NOT be spammed when explicit dispute resolvers / CRM managers exist",
+    );
+
+    // Pure QLDA sees dispute in crm_list_pm_pending_handoffs_v1
+    const pmHandoffsBefore = await rpcOn(
+      db,
+      "crm_list_pm_pending_handoffs_v1",
+      [actors.pmPure.auth, actors.pmPure.app, null],
+      CASTS.listPendingHandoffs,
+    );
+    assert.ok(pmHandoffsBefore.qlda_disputes.some((d) => d.dispute_id === dispA.dispute_id));
+    assert.ok(pmHandoffsBefore.actionable_total_count >= 1);
+
+    // Pure QLDA clicks "Đã xử lý" (HANDLED) -> syncs direct_entries.recruiter_id to recAgentAId, confirms conversion, closes Column 4
+    const qldaHandled = await rpcOn(
+      db,
+      "crm_respond_qlda_attribution_dispute_v1",
+      [
+        actors.pmPure.auth, actors.pmPure.app, dispA.dispute_id,
+        "HANDLED", "Đã kiểm tra lại, xác nhận nguồn của Agent A", nextIdem("d329_qlda_ok"),
+      ],
+      CASTS.respondQldaDispute,
+    );
+    assert.equal(qldaHandled.status, "APPROVED_FOR_CLAIMANT");
+    assert.equal(qldaHandled.qlda_response_status, "HANDLED");
+    assert.equal(qldaHandled.entry_recruiter_updated, true);
+    assert.equal(qldaHandled.updated_recruiter_id, recAgentAId);
+
+    const { rows: [afterARow] } = await db.query(
+      `select e.recruiter_id::text as rec_id, c.queue_state, c.stage, cv.status as conv_status
+         from public.direct_entries e
+         join public.crm_care_cycles c on c.care_cycle_id = $2::uuid
+         left join public.crm_conversions cv on cv.care_cycle_id = c.care_cycle_id
+        where e.entry_id = $1::uuid`,
+      [caseA.entryId, caseA.careCycleId],
+    );
+    assert.equal(afterARow.rec_id, recAgentAId, "direct_entries.recruiter_id updated to CRM advisor");
+    assert.equal(afterARow.queue_state, "CLOSED");
+    assert.equal(afterARow.stage, "CONVERTED");
+    assert.equal(afterARow.conv_status, "CONFIRMED");
+
+    // --- CASE B: QLDA clicks "Từ chối xử lý khiếu nại" (DECLINED) -> Delegated CRM_DISPUTE_RESOLVER resolves & approves ---
+    const caseB = await seedMismatchedHandoffAndEntry("B", "0979329002", "079200329002", "Lê Khiếu Nại QLDA Từ Chối");
+    const dispB = await rpcOn(
+      db,
+      "crm_create_attribution_dispute_v1",
+      [
+        actors.agentA.auth, actors.agentA.app, caseB.entryId,
+        "Em đã gửi lịch phỏng vấn qua Zalo cho NLĐ trước 1 ngày.",
+        caseB.careCycleId, nextIdem("d329_disp_b"),
+      ],
+      CASTS.createDispute,
+    );
+    const qldaDeclined = await rpcOn(
+      db,
+      "crm_respond_qlda_attribution_dispute_v1",
+      [
+        actors.pmPure.auth, actors.pmPure.app, dispB.dispute_id,
+        "DECLINED", "Agent B báo đã đón ở cổng nhà máy", nextIdem("d329_qlda_dec"),
+      ],
+      CASTS.respondQldaDispute,
+    );
+    assert.equal(qldaDeclined.status, "OPEN");
+    assert.equal(qldaDeclined.qlda_response_status, "DECLINED");
+    assert.equal(qldaDeclined.entry_recruiter_updated, false);
+
+    // Duplicate QLDA response rejected with PT409 DISPUTE_QLDA_ALREADY_RESPONDED
+    await expectRpcError(
+      db,
+      "crm_respond_qlda_attribution_dispute_v1",
+      [
+        actors.pmPure.auth, actors.pmPure.app, dispB.dispute_id,
+        "HANDLED", null, nextIdem("d329_qlda_dup"),
+      ],
+      CASTS.respondQldaDispute,
+      "PT409",
+      /DISPUTE_QLDA_ALREADY_RESPONDED/,
+    );
+
+    // Delegated CRM_DISPUTE_RESOLVER lists disputes company-wide, sees QLDA's DECLINED note, and approves claimant!
+    const delDisputeList = await rpcOn(
+      db,
+      "crm_list_attribution_disputes_v1",
+      [delegatedStaff.auth, delegatedStaff.app, "OPEN", 1, 20],
+      CASTS.listDisputes,
+    );
+    const seenB = delDisputeList.items.find((d) => d.dispute_id === dispB.dispute_id);
+    assert.ok(seenB, "delegated resolver must see company-wide OPEN dispute");
+    assert.equal(seenB.qlda_response_status, "DECLINED");
+    assert.equal(seenB.qlda_response_note, "Agent B báo đã đón ở cổng nhà máy");
+
+    const delResolved = await rpcOn(
+      db,
+      "crm_resolve_attribution_dispute_v1",
+      [
+        delegatedStaff.auth, delegatedStaff.app, dispB.dispute_id, seenB.version,
+        "APPROVE_CLAIMANT", "Đối chiếu tin nhắn CRM hợp lệ — duyệt ghi công cho Agent A",
+        nextIdem("d329_del_approve"),
+      ],
+      CASTS.resolveDispute,
+    );
+    assert.equal(delResolved.status, "APPROVED_FOR_CLAIMANT");
+    assert.equal(delResolved.entry_recruiter_updated, true);
+    assert.equal(delResolved.updated_recruiter_id, recAgentAId);
+
+    // --- CASE C: External manual fix on direct_entries + CRM clicks Refresh (<RefreshCw />) via crm_recheck_cycle_dispute_status_v1 ---
+    const caseC = await seedMismatchedHandoffAndEntry("C", "0979329003", "079200329003", "Phạm Tự Sửa Ngoài Bấm Refresh");
+    const dispC = await rpcOn(
+      db,
+      "crm_create_attribution_dispute_v1",
+      [
+        actors.agentA.auth, actors.agentA.app, caseC.entryId,
+        "Nhờ kiểm tra lại nguồn tuyển đã nhập cho NLĐ Phạm Tự Sửa Ngoài.",
+        caseC.careCycleId, nextIdem("d329_disp_c"),
+      ],
+      CASTS.createDispute,
+    );
+
+    // Before external fix: recheck returns settled = false
+    const recheckBefore = await rpcOn(
+      db,
+      "crm_recheck_cycle_dispute_status_v1",
+      [actors.agentA.auth, actors.agentA.app, caseC.careCycleId, nextIdem("d329_recheck_before")],
+      CASTS.recheckCycleDispute,
+    );
+    assert.equal(recheckBefore.settled, false);
+
+    // Someone with privileged edit fixes direct_entries.recruiter_id directly to recAgentAId
+    await db.query(
+      "update public.direct_entries set recruiter_id = $2::uuid, version = version + 1 where entry_id = $1::uuid",
+      [caseC.entryId, recAgentAId],
+    );
+
+    // CRM advisor clicks Refresh icon -> auto-settles conversion, closes Column 4 & open dispute, notifies advisor!
+    const recheckAfter = await rpcOn(
+      db,
+      "crm_recheck_cycle_dispute_status_v1",
+      [actors.agentA.auth, actors.agentA.app, caseC.careCycleId, nextIdem("d329_recheck_after")],
+      CASTS.recheckCycleDispute,
+    );
+    assert.equal(recheckAfter.settled, true);
+    assert.equal(recheckAfter.outcome, "CONFIRMED_FOR_ADVISOR");
+    assert.equal(recheckAfter.auto_fixed, true);
+    assert.equal(recheckAfter.queue_state, "CLOSED");
+    assert.equal(recheckAfter.stage, "CONVERTED");
+    assert.equal(recheckAfter.intake_status, null);
+
+    const { rows: [dispCAfter] } = await db.query(
+      "select status, qlda_response_status from public.crm_attribution_disputes where dispute_id = $1::uuid",
+      [dispC.dispute_id],
+    );
+    assert.equal(dispCAfter.status, "APPROVED_FOR_CLAIMANT");
+    assert.equal(dispCAfter.qlda_response_status, "HANDLED");
   });
 });

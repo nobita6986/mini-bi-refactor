@@ -28,10 +28,12 @@ import {
   parseManageStopCareBody,
   parseMarkNotificationsReadBody,
   parsePhoneCheckBody,
+  parseRecheckCycleDisputeBody,
   parseRecordContactAttemptBody,
   parseRejectPmHandoffBody,
   parseResolveAttributionDisputeBody,
   parseResolveReconcileBody,
+  parseRespondQldaAttributionDisputeBody,
   parseSetCareCycleTagsBody,
   parseUpdatePolicyBody,
   parseUpsertAppointmentBody,
@@ -954,5 +956,48 @@ export function handlePostCrmAcknowledgeIntakeMismatch(
     (actor, body) =>
       dependencies.repository.acknowledgeIntakeMismatch({ ...actor, ...body }),
     { allowEmptyBody: true },
+  );
+}
+
+export function handlePostCrmRecheckCycleDispute(
+  request: Request,
+  careCycleId: string,
+  enabledFlag: string | undefined,
+  dependencies: CrmApiDependencies,
+): Promise<Response> {
+  return runCrmMutation(
+    request,
+    enabledFlag,
+    dependencies,
+    (url, rawBody, headerKey) => {
+      if (!url.searchParams.keys().next().done) {
+        return { ok: false, code: "INVALID_QUERY" };
+      }
+      return parseRecheckCycleDisputeBody(careCycleId, rawBody, headerKey);
+    },
+    (actor, body) =>
+      dependencies.repository.recheckCycleDisputeStatus({ ...actor, ...body }),
+    { allowEmptyBody: true },
+  );
+}
+
+export function handlePostCrmRespondQldaDispute(
+  request: Request,
+  disputeId: string,
+  enabledFlag: string | undefined,
+  dependencies: CrmApiDependencies,
+): Promise<Response> {
+  return runCrmMutation(
+    request,
+    enabledFlag,
+    dependencies,
+    (url, rawBody, headerKey) => {
+      if (!url.searchParams.keys().next().done) {
+        return { ok: false, code: "INVALID_QUERY" };
+      }
+      return parseRespondQldaAttributionDisputeBody(disputeId, rawBody, headerKey);
+    },
+    (actor, body) =>
+      dependencies.repository.respondQldaAttributionDispute({ ...actor, ...body }),
   );
 }

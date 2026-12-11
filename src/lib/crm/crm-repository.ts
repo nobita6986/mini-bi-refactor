@@ -47,11 +47,15 @@ import {
   type ManageStopCareInput,
   type ManageStopCareResult,
   type MarkNotificationsReadInput,
+  type RecheckCycleDisputeInput,
+  type RecheckCycleDisputeResult,
   type RecordContactAttemptInput,
   type RejectPmHandoffInput,
   type RejectPmHandoffResult,
   type ResolveAttributionDisputeInput,
   type ResolveReconcileInput,
+  type RespondQldaAttributionDisputeInput,
+  type RespondQldaAttributionDisputeResult,
   type SetCareCycleTagsInput,
   type UpdatePolicyInput,
   type UpsertAppointmentInput,
@@ -94,6 +98,7 @@ const KNOWN_SQL_ERROR_TOKENS: ReadonlyArray<readonly [string, CrmErrorCode]> = [
   ["ENTRY_ALREADY_CONFIRMED", "ENTRY_ALREADY_CONFIRMED"],
   ["DISPUTE_ALREADY_OPEN", "DISPUTE_ALREADY_OPEN"],
   ["DISPUTE_NOT_OPEN", "DISPUTE_NOT_OPEN"],
+  ["DISPUTE_QLDA_ALREADY_RESPONDED", "DISPUTE_QLDA_ALREADY_RESPONDED"],
   ["CONTACT_ALREADY_LINKED_TO_OTHER_WORKER", "CONTACT_ALREADY_LINKED_TO_OTHER_WORKER"],
   ["WORKER_ALREADY_LINKED_TO_OTHER_CONTACT", "WORKER_ALREADY_LINKED_TO_OTHER_CONTACT"],
   ["WORKER_IDENTITY_REVIEW_REQUIRED", "WORKER_IDENTITY_REVIEW_REQUIRED"],
@@ -298,6 +303,12 @@ export type CrmRepository = {
   acknowledgeIntakeMismatch(
     input: CrmActorRef & AcknowledgeIntakeMismatchInput,
   ): Promise<CrmRepoResult<AcknowledgeIntakeMismatchResult>>;
+  recheckCycleDisputeStatus(
+    input: CrmActorRef & RecheckCycleDisputeInput,
+  ): Promise<CrmRepoResult<RecheckCycleDisputeResult>>;
+  respondQldaAttributionDispute(
+    input: CrmActorRef & RespondQldaAttributionDisputeInput,
+  ): Promise<CrmRepoResult<RespondQldaAttributionDisputeResult>>;
 };
 
 export function createCrmRepository(
@@ -772,6 +783,26 @@ export function createCrmRepository(
         p_auth_subject: input.auth_subject,
         p_app_user_id: input.app_user_id,
         p_care_cycle_id: input.care_cycle_id,
+        p_note: input.note,
+        p_idempotency_key: input.idempotency_key,
+      });
+    },
+
+    recheckCycleDisputeStatus(input) {
+      return callCrmRpc(rpc, "crm_recheck_cycle_dispute_status_v1", {
+        p_auth_subject: input.auth_subject,
+        p_app_user_id: input.app_user_id,
+        p_care_cycle_id: input.care_cycle_id,
+        p_idempotency_key: input.idempotency_key,
+      });
+    },
+
+    respondQldaAttributionDispute(input) {
+      return callCrmRpc(rpc, "crm_respond_qlda_attribution_dispute_v1", {
+        p_auth_subject: input.auth_subject,
+        p_app_user_id: input.app_user_id,
+        p_dispute_id: input.dispute_id,
+        p_decision: input.decision,
         p_note: input.note,
         p_idempotency_key: input.idempotency_key,
       });

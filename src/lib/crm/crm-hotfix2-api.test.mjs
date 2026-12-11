@@ -18,8 +18,10 @@ import {
   handlePostCrmDisputesLookup,
   handlePostCrmNotificationsRead,
   handlePostCrmOffboardingEnqueue,
+  handlePostCrmRecheckCycleDispute,
   handlePostCrmRejectHandoff,
   handlePostCrmResolveDispute,
+  handlePostCrmRespondQldaDispute,
   handlePostCrmTags,
 } from "./crm-api.ts";
 import {
@@ -1474,4 +1476,143 @@ test("/api/crm/leads/[careCycleId]/acknowledge-mismatch confirms pending mismatc
   );
   assert.equal(noIdemRes.status, 400);
   assert.deepEqual(await noIdemRes.json(), { ok: false, code: "IDEMPOTENCY_KEY_INVALID" });
+});
+
+test("POST /api/crm/leads/[careCycleId]/recheck-dispute & POST /api/crm/disputes/[disputeId]/qlda-respond enforce CSRF, Idempotency-Key, validation, pure-QLDA bypass, and 409 error mapping", async () => {
+  const CONVERSION_ID = "99999999-9999-4999-8999-999999999999";
+
+  // 1. recheck-dispute calls crm_recheck_cycle_dispute_status_v1
+  const recheckSetup = makeDeps(async (fn) => {
+    if (fn === "crm_recheck_cycle_dispute_status_v1") {
+      return {
+        data: {
+          settled: true,
+          outcome: "CONFIRMED_FOR_ADVISOR",
+          auto_fixed: true,
+          care_cycle_id: CYCLE_ID,
+          queue_state: "CLOSED",
+          stage: "CONVERTED",
+          intake_status: null,
+          replayed: false,
+        },
+        error: null,
+      };
+    }
+    throw new Error(`unexpected rpc ${fn}`);
+  });
+
+  const recheckOk = await handlePostCrmRecheckCycleDispute(
+    makeRequest(`/api/crm/leads/${CYCLE_ID}/recheck-dispute`, {
+      method: "POST",
+      headers: { "idempotency-key": "idem-recheck-1" },
+      body: {},
+    }),
+    CYCLE_ID,
+    "true",
+    recheckSetup.dependencies,
+  );
+  assert.equal(recheckOk.status, 200);
+  const recheckJson = await recheckOk.json();
+  assert.equal(recheckJson.ok, true);
+  assert.equal(recheckJson.data.settled, true);
+  assert.deepEqual(recheckSetup.calls[0], {
+    fn: "crm_recheck_cycle_dispute_status_v1",
+    args: {
+      p_auth_subject: AUTH_SUBJECT,
+      p_app_user_id: APP_USER_ID,
+      p_care_cycle_id: CYCLE_ID,
+      p_idempotency_key: "idem-recheck-1",
+    },
+  });
+
+  // 2. qlda-respond skips crm_resolve_actor_access so pure internal QLDA without CRM role can respond
+  const qldaSetup = makeDeps(
+    async (fn) => {
+      if (fn === "crm_resolve_actor_access") {
+        throw new Error("crm_resolve_actor_access must NOT be called for /api/crm/disputes/[id]/qlda-respond");
+      }
+      if (fn === "crm_respond_qlda_attribution_dispute_v1") {
+        return {
+          data: {
+            dispute_id: DISPUTE_ID,
+            entry_id: ENTRY_ID,
+            care_cycle_id: CYCLE_ID,
+            conversion_id: CONVERSION_ID,
+            status: "APPROVED_FOR_CLAIMANT",
+            qlda_response_status: "HANDLED",
+            qlda_response_note: null,
+            qlda_responded_by_app_user_id: APP_USER_ID,
+            qlda_responded_at: "2026-12-11T12:00:00.000Z",
+            entry_recruiter_updated: true,
+            updated_recruiter_id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+            version: 2,
+            replayed: false,
+          },
+          error: null,
+        };
+      }
+      throw new Error(`unexpected rpc ${fn}`);
+    },
+    { display_name: "QLDA Thuần", capabilities: [], scopes: [] },
+  );
+
+  // DECLINED without >=3 char note fails validation 400 with 0 RPC calls
+  const badDecline = await handlePostCrmRespondQldaDispute(
+    makeRequest(`/api/crm/disputes/${DISPUTE_ID}/qlda-respond`, {
+      method: "POST",
+      headers: { "idempotency-key": "idem-qlda-bad" },
+      body: { decision: "DECLINED", note: "ok" },
+    }),
+    DISPUTE_ID,
+    "true",
+    qldaSetup.dependencies,
+  );
+  assert.equal(badDecline.status, 400);
+  assert.deepEqual(await badDecline.json(), { ok: false, code: "CRM_VALIDATION_ERROR" });
+  assert.equal(qldaSetup.calls.length, 0);
+
+  // HANDLED with empty note succeeds
+  const handledRes = await handlePostCrmRespondQldaDispute(
+    makeRequest(`/api/crm/disputes/${DISPUTE_ID}/qlda-respond`, {
+      method: "POST",
+      headers: { "idempotency-key": "idem-qlda-handled-1" },
+      body: { decision: "HANDLED" },
+    }),
+    DISPUTE_ID,
+    "true",
+    qldaSetup.dependencies,
+  );
+  assert.equal(handledRes.status, 200);
+  const handledJson = await handledRes.json();
+  assert.equal(handledJson.ok, true);
+  assert.equal(handledJson.data.entry_recruiter_updated, true);
+  assert.deepEqual(qldaSetup.calls[0], {
+    fn: "crm_respond_qlda_attribution_dispute_v1",
+    args: {
+      p_auth_subject: AUTH_SUBJECT,
+      p_app_user_id: APP_USER_ID,
+      p_dispute_id: DISPUTE_ID,
+      p_decision: "HANDLED",
+      p_note: null,
+      p_idempotency_key: "idem-qlda-handled-1",
+    },
+  });
+
+  // DISPUTE_QLDA_ALREADY_RESPONDED maps to 409
+  const alreadySetup = makeDeps(async () => ({
+    data: null,
+    error: { code: "PT409", message: "DISPUTE_QLDA_ALREADY_RESPONDED" },
+  }));
+  const conflictRes = await handlePostCrmRespondQldaDispute(
+    makeRequest(`/api/crm/disputes/${DISPUTE_ID}/qlda-respond`, {
+      method: "POST",
+      headers: { "idempotency-key": "idem-qlda-dup" },
+      body: { decision: "DECLINED", note: "Đã xác nhận nguồn riêng tại cổng" },
+    }),
+    DISPUTE_ID,
+    "true",
+    alreadySetup.dependencies,
+  );
+  assert.equal(conflictRes.status, 409);
+  assert.deepEqual(await conflictRes.json(), { ok: false, code: "DISPUTE_QLDA_ALREADY_RESPONDED" });
 });

@@ -8,6 +8,7 @@ export const CRM_ROLE_CODES = [
   "CRM_MANAGER",
   "CRM_ADMIN",
   "CRM_BOD_VIEWER",
+  "CRM_DISPUTE_RESOLVER",
 ] as const;
 export type CrmRoleCode = (typeof CRM_ROLE_CODES)[number];
 
@@ -302,6 +303,17 @@ export const CRM_ATTRIBUTION_DISPUTE_DECISIONS = [
 export type CrmAttributionDisputeDecision =
   (typeof CRM_ATTRIBUTION_DISPUTE_DECISIONS)[number];
 
+export const CRM_QLDA_DISPUTE_RESPONSE_STATUSES = [
+  "PENDING",
+  "HANDLED",
+  "DECLINED",
+] as const;
+export type CrmQldaDisputeResponseStatus =
+  (typeof CRM_QLDA_DISPUTE_RESPONSE_STATUSES)[number];
+
+export const CRM_QLDA_DISPUTE_DECISIONS = ["HANDLED", "DECLINED"] as const;
+export type CrmQldaDisputeDecision = (typeof CRM_QLDA_DISPUTE_DECISIONS)[number];
+
 export type CrmErrorCode =
   | "NOT_FOUND"
   | "UNAUTHENTICATED"
@@ -346,6 +358,7 @@ export type CrmErrorCode =
   | "ENTRY_ALREADY_CONFIRMED"
   | "DISPUTE_ALREADY_OPEN"
   | "DISPUTE_NOT_OPEN"
+  | "DISPUTE_QLDA_ALREADY_RESPONDED"
   | "CONTACT_ALREADY_LINKED_TO_OTHER_WORKER"
   | "WORKER_ALREADY_LINKED_TO_OTHER_CONTACT"
   | "WORKER_IDENTITY_REVIEW_REQUIRED"
@@ -390,6 +403,7 @@ export function crmHttpStatusForError(code: CrmErrorCode): number {
     case "ENTRY_ALREADY_CONFIRMED":
     case "DISPUTE_ALREADY_OPEN":
     case "DISPUTE_NOT_OPEN":
+    case "DISPUTE_QLDA_ALREADY_RESPONDED":
     case "CONTACT_ALREADY_LINKED_TO_OTHER_WORKER":
     case "WORKER_ALREADY_LINKED_TO_OTHER_CONTACT":
     case "WORKER_IDENTITY_REVIEW_REQUIRED":
@@ -548,17 +562,23 @@ const optionalIsoDatetime = z
 
 export const crmRoleCodeSchema = z.enum(CRM_ROLE_CODES);
 
-export const crmAccessSchema = z.object({
-  can_access: z.boolean(),
-  is_full_admin: z.boolean(),
-  roles: z.array(crmRoleCodeSchema),
-  can_operate_leads: z.boolean(),
-  can_self_claim_queue: z.boolean(),
-  can_manage_crm: z.boolean(),
-  can_admin_crm: z.boolean(),
-  can_view_bod_analytics: z.boolean(),
-  actor_person_id: z.string().nullable(),
-});
+export const crmAccessSchema = z
+  .object({
+    can_access: z.boolean(),
+    is_full_admin: z.boolean(),
+    roles: z.array(crmRoleCodeSchema),
+    can_operate_leads: z.boolean(),
+    can_self_claim_queue: z.boolean(),
+    can_manage_crm: z.boolean(),
+    can_resolve_disputes: z.boolean().optional(),
+    can_admin_crm: z.boolean(),
+    can_view_bod_analytics: z.boolean(),
+    actor_person_id: z.string().nullable(),
+  })
+  .transform((val) => ({
+    ...val,
+    can_resolve_disputes: Boolean(val.can_resolve_disputes ?? val.can_manage_crm),
+  }));
 export type CrmAccess = z.output<typeof crmAccessSchema>;
 
 export const crmTagRefSchema = z.object({
@@ -631,6 +651,9 @@ export const crmCycleIntakeStatusSchema = z.object({
   has_mismatch: z.boolean(),
   match_confidence_note: z.string().nullable(),
   open_dispute_id: z.string().nullable(),
+  open_dispute_qlda_status: z.enum(CRM_QLDA_DISPUTE_RESPONSE_STATUSES).nullable().optional(),
+  open_dispute_qlda_note: z.string().nullable().optional(),
+  open_dispute_qlda_responder_name: z.string().nullable().optional(),
   can_acknowledge_or_dispute: z.boolean(),
 });
 export type CrmCycleIntakeStatus = z.output<typeof crmCycleIntakeStatusSchema>;
@@ -1480,9 +1503,36 @@ export const crmPmPendingHandoffItemSchema = z.object({
 });
 export type CrmPmPendingHandoffItem = z.output<typeof crmPmPendingHandoffItemSchema>;
 
+export const crmQldaPendingDisputeItemSchema = z.object({
+  dispute_id: z.string(),
+  entry_id: z.string(),
+  care_cycle_id: z.string().nullable(),
+  worker_id: z.string().nullable(),
+  worker_code: z.string().nullable(),
+  employee_code: z.string(),
+  full_name: z.string(),
+  national_id_masked: z.string().nullable(),
+  phone: z.string().nullable(),
+  project_id: z.string(),
+  project_name: z.string(),
+  first_work_date: z.string().nullable(),
+  live_entry_recruiter_name: z.string().nullable(),
+  entry_created_by_display_name: z.string().nullable().optional(),
+  claimant_app_user_id: z.string(),
+  claimant_display_name: z.string(),
+  reason: z.string(),
+  qlda_response_status: z.enum(CRM_QLDA_DISPUTE_RESPONSE_STATUSES),
+  version: z.number().int(),
+  created_at: z.string(),
+});
+export type CrmQldaPendingDisputeItem = z.output<typeof crmQldaPendingDisputeItemSchema>;
+
 export const crmPmPendingHandoffsListResponseSchema = z.object({
   total_count: z.number().int().min(0),
   items: z.array(crmPmPendingHandoffItemSchema),
+  qlda_disputes_count: z.number().int().min(0).optional(),
+  qlda_disputes: z.array(crmQldaPendingDisputeItemSchema).optional(),
+  actionable_total_count: z.number().int().min(0).optional(),
 });
 export type CrmPmPendingHandoffsListResponse = z.output<
   typeof crmPmPendingHandoffsListResponseSchema
@@ -1598,11 +1648,18 @@ export type CrmAttributionDisputeItem = {
   current_entry_recruiter_name: string | null;
   live_entry_recruiter_id?: string | null;
   live_entry_recruiter_name?: string | null;
+  entry_created_by_app_user_id?: string | null;
+  entry_created_by_display_name?: string | null;
   current_crm_owner_app_user_id: string | null;
   current_crm_owner_display_name: string | null;
   status: CrmAttributionDisputeStatus;
   reason: string;
   evidence_snapshot: CrmAttributionDisputeEvidenceSnapshot;
+  qlda_response_status?: CrmQldaDisputeResponseStatus;
+  qlda_response_note?: string | null;
+  qlda_responded_by_app_user_id?: string | null;
+  qlda_responded_by_display_name?: string | null;
+  qlda_responded_at?: string | null;
   resolution_note: string | null;
   resolved_by_app_user_id: string | null;
   resolved_by_display_name: string | null;
@@ -3261,6 +3318,108 @@ export function parseAcknowledgeIntakeMismatchBody(
     ok: true,
     data: {
       care_cycle_id: idParsed.data,
+      note: parsed.data.note ?? null,
+      idempotency_key: idem.data,
+    },
+  };
+}
+
+export const recheckCycleDisputeBodySchema = z.strictObject({
+  idempotency_key: z.string().optional(),
+});
+export type RecheckCycleDisputeInput = {
+  care_cycle_id: string;
+  idempotency_key: string;
+};
+export type RecheckCycleDisputeResult = {
+  settled: boolean;
+  outcome: "CONFIRMED_FOR_ADVISOR" | "CLOSED_NO_CONVERT" | "STILL_PENDING";
+  auto_fixed: boolean;
+  care_cycle_id: string;
+  queue_state: CrmQueueState;
+  stage: CrmStage;
+  intake_status: CrmCycleIntakeStatus | null;
+  replayed?: boolean;
+};
+
+export function parseRecheckCycleDisputeBody(
+  careCycleId: string,
+  raw: unknown,
+  headerIdempotencyKey: string | null,
+): ParseOutcome<RecheckCycleDisputeInput> {
+  const idParsed = crmUuidSchema.safeParse(careCycleId);
+  if (!idParsed.success) return { ok: false, code: "CRM_VALIDATION_ERROR" };
+  const candidate = raw === undefined ? {} : raw;
+  const parsed = recheckCycleDisputeBodySchema.safeParse(candidate);
+  if (!parsed.success) return { ok: false, code: "CRM_VALIDATION_ERROR" };
+  const idem = resolveIdempotencyKey(headerIdempotencyKey, parsed.data.idempotency_key);
+  if (!idem.ok) return idem;
+  return {
+    ok: true,
+    data: {
+      care_cycle_id: idParsed.data,
+      idempotency_key: idem.data,
+    },
+  };
+}
+
+export const respondQldaAttributionDisputeBodySchema = z
+  .strictObject({
+    decision: z.enum(CRM_QLDA_DISPUTE_DECISIONS),
+    note: optionalMultilineText(1000),
+    idempotency_key: z.string().optional(),
+  })
+  .superRefine((val, ctx) => {
+    if (val.decision === "DECLINED" && (!val.note || val.note.length < 3)) {
+      ctx.addIssue({
+        code: "custom",
+        message: "Decline note must be between 3 and 1000 characters",
+      });
+    }
+  });
+
+export type RespondQldaAttributionDisputeInput = {
+  dispute_id: string;
+  decision: CrmQldaDisputeDecision;
+  note: string | null;
+  idempotency_key: string;
+};
+
+export type RespondQldaAttributionDisputeResult = {
+  dispute_id: string;
+  entry_id: string;
+  care_cycle_id: string | null;
+  conversion_id: string | null;
+  status: CrmAttributionDisputeStatus;
+  qlda_response_status: CrmQldaDisputeResponseStatus;
+  qlda_response_note: string | null;
+  qlda_responded_by_app_user_id: string | null;
+  qlda_responded_at: string | null;
+  entry_recruiter_updated: boolean;
+  updated_recruiter_id: string | null;
+  version: number;
+  replayed?: boolean;
+};
+
+export type CrmRecheckCycleDisputeResult = RecheckCycleDisputeResult;
+export type CrmRespondQldaAttributionDisputeResult = RespondQldaAttributionDisputeResult;
+
+export function parseRespondQldaAttributionDisputeBody(
+  disputeId: string,
+  raw: unknown,
+  headerIdempotencyKey: string | null,
+): ParseOutcome<RespondQldaAttributionDisputeInput> {
+  const idParsed = crmUuidSchema.safeParse(disputeId);
+  if (!idParsed.success) return { ok: false, code: "CRM_VALIDATION_ERROR" };
+  const parsed = respondQldaAttributionDisputeBodySchema.safeParse(raw);
+  if (!parsed.success) return { ok: false, code: "CRM_VALIDATION_ERROR" };
+  const idem = resolveIdempotencyKey(headerIdempotencyKey, parsed.data.idempotency_key);
+  if (!idem.ok) return idem;
+  return {
+    ok: true,
+    data: {
+      dispute_id: idParsed.data,
+      decision: parsed.data.decision,
       note: parsed.data.note ?? null,
       idempotency_key: idem.data,
     },

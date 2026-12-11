@@ -3829,7 +3829,13 @@ test("Wave 2 (Item 3): Chờ tiếp nhận từ CRM tab handles ?tab=crm-handoff
     const { WorkerOperations, buildWorkerDirectoryUrlSearch } = req(workerOpsPath);
 
     // Pure helper unit assertions
-    assert.deepEqual(parseCrmPendingHandoffsResponse({ ok: false }), { total_count: 0, items: [] });
+    assert.deepEqual(parseCrmPendingHandoffsResponse({ ok: false }), {
+      total_count: 0,
+      items: [],
+      qlda_disputes_count: 0,
+      qlda_disputes: [],
+      actionable_total_count: 0,
+    });
     assert.equal(
       parseCrmPendingHandoffsResponse({ ok: true, data: { total_count: 2, items: handoffItemsFixture } })
         .items.length,
@@ -4026,6 +4032,159 @@ test("Wave 2 (Item 3): Chờ tiếp nhận từ CRM tab handles ?tab=crm-handoff
     );
     assert.equal(countChanges[countChanges.length - 1], 1);
     assert.ok(dispatchedEvents.includes("bi:crm-notifications-changed"));
+
+    // QLDA Dispute Section: parseCrmPendingHandoffsResponse + Đã xử lý / Từ chối xử lý khiếu nại
+    const DISPUTE_1 = "77777777-aaaa-4aaa-8aaa-777777777771";
+    const DISPUTE_2 = "77777777-bbbb-4bbb-8bbb-777777777772";
+    const parsedWithDisputes = parseCrmPendingHandoffsResponse({
+      ok: true,
+      data: {
+        total_count: 0,
+        items: [],
+        qlda_disputes_count: 2,
+        actionable_total_count: 2,
+        qlda_disputes: [
+          {
+            dispute_id: DISPUTE_1,
+            version: 1,
+            entry_id: "88888888-1111-4111-8111-888888888881",
+            care_cycle_id: "99999999-1111-4111-8111-999999999991",
+            worker_id: WORKER_1,
+            worker_code: "NLD-0002947",
+            worker_name: "Chu Hải Thuận",
+            employee_code: "hrp-2026-004915",
+            project_id: "PRJ_B",
+            project_name: "Dự án Beta",
+            first_work_date: "2026-12-11",
+            claimant_app_user_id: "aaaaaaaa-1111-4111-8111-aaaaaaaaaaa1",
+            claimant_display_name: "Nguyễn Kim Tú",
+            current_entry_recruiter_name: "Nguyễn Quang Huy",
+            live_entry_recruiter_name: "Nguyễn Quang Huy",
+            reason: "Chăm sóc từ hồ sơ nghỉ việc, hẹn tới dự án sáng nay",
+            qlda_response_status: "PENDING",
+            created_at: "2026-12-11T09:00:00.000Z",
+          },
+          {
+            dispute_id: DISPUTE_2,
+            version: 1,
+            entry_id: "88888888-2222-4222-8222-888888888882",
+            care_cycle_id: null,
+            worker_id: null,
+            worker_code: null,
+            worker_name: "Hoàng Văn Tranh Chấp",
+            employee_code: "hrp-2026-004916",
+            project_id: "PRJ_B",
+            project_name: "Dự án Beta",
+            first_work_date: "2026-12-11",
+            claimant_app_user_id: "aaaaaaaa-1111-4111-8111-aaaaaaaaaaa1",
+            claimant_display_name: "Nguyễn Kim Tú",
+            current_entry_recruiter_name: "Nguyễn Quang Huy",
+            live_entry_recruiter_name: "Nguyễn Quang Huy",
+            reason: "Khách nhắn Zalo hẹn qua dự án",
+            qlda_response_status: "PENDING",
+            created_at: "2026-12-11T09:05:00.000Z",
+          },
+        ],
+      },
+    });
+    assert.equal(parsedWithDisputes.qlda_disputes_count, 2);
+    assert.equal(parsedWithDisputes.actionable_total_count, 2);
+
+    globalThis.fetch = async (input, init) => {
+      const url = typeof input === "string" ? input : input.url;
+      const method = init?.method ?? "GET";
+      const body = typeof init?.body === "string" ? JSON.parse(init.body) : null;
+      requests.push({ url, method, headers: init?.headers ?? {}, body });
+      if (url === "/api/crm/handoffs" && method === "GET") {
+        return Response.json(
+          {
+            ok: true,
+            data: {
+              total_count: 0,
+              items: [],
+              qlda_disputes_count: 2,
+              actionable_total_count: 2,
+              qlda_disputes: parsedWithDisputes.qlda_disputes,
+            },
+          },
+          { status: 200 },
+        );
+      }
+      if (url.endsWith("/qlda-respond") && method === "POST") {
+        return Response.json({ ok: true, data: { status: "OK" } }, { status: 200 });
+      }
+      return Response.json({ ok: false }, { status: 404 });
+    };
+
+    const qldaCountChanges = [];
+    const disputeMount = await mountComponent(CrmPendingHandoffsPanel, {
+      openingDetailWorkerId: null,
+      onViewWorkerDetail: (item) => detailClicks.push(item.worker_id),
+      onPendingCountChange: (c) => qldaCountChanges.push(c),
+    });
+    const disputeText = textOf(disputeMount.inst.tree);
+    assert.ok(disputeText.includes("Khiếu nại nguồn tuyển cần QLDA xác nhận"));
+    assert.ok(disputeText.includes("Chu Hải Thuận"));
+    assert.ok(disputeText.includes("Đã xử lý"));
+    assert.ok(disputeText.includes("Từ chối xử lý khiếu nại"));
+    assert.equal(qldaCountChanges[qldaCountChanges.length - 1], 2);
+
+    // Click Đã xử lý on DISPUTE_1 -> submit without mandatory note -> POST /api/crm/disputes/<id>/qlda-respond { decision: "HANDLED", note: null }
+    collectNodes(disputeMount.inst.tree)
+      .find((n) => n.props?.["data-testid"] === `crm-qlda-dispute-handled-${DISPUTE_1}`)
+      .props.onClick({ currentTarget: null });
+    await disputeMount.flush();
+    const qldaForms = () =>
+      collectNodes(disputeMount.inst.tree).filter((n) => n.type === "form");
+    await qldaForms()[qldaForms().length - 1].props.onSubmit({
+      preventDefault: () => {},
+    });
+    await disputeMount.flush();
+
+    const handledPost = requests.find(
+      (r) => r.url === `/api/crm/disputes/${DISPUTE_1}/qlda-respond`,
+    );
+    assert.ok(handledPost);
+    assert.deepEqual(handledPost.body, { decision: "HANDLED", note: null });
+    assert.equal(qldaCountChanges[qldaCountChanges.length - 1], 1);
+
+    // Click Từ chối xử lý khiếu nại on DISPUTE_2 -> requires >=3 char note -> POST { decision: "DECLINED", note }
+    collectNodes(disputeMount.inst.tree)
+      .find((n) => n.props?.["data-testid"] === `crm-qlda-dispute-decline-${DISPUTE_2}`)
+      .props.onClick({ currentTarget: null });
+    await disputeMount.flush();
+    const qldaNoteField = () =>
+      collectNodes(disputeMount.inst.tree).find(
+        (n) => n.props?.["data-testid"] === "crm-qlda-dispute-note",
+      );
+    qldaNoteField().props.onChange({ target: { value: "hi" } });
+    await disputeMount.flush();
+    await qldaForms()[qldaForms().length - 1].props.onSubmit({
+      preventDefault: () => {},
+    });
+    await disputeMount.flush();
+    assert.equal(
+      requests.some((r) => r.url === `/api/crm/disputes/${DISPUTE_2}/qlda-respond`),
+      false,
+    );
+
+    qldaNoteField().props.onChange({
+      target: { value: "NLĐ tự đến cổng nhà máy đăng ký trực tiếp" },
+    });
+    await disputeMount.flush();
+    await qldaForms()[qldaForms().length - 1].props.onSubmit({
+      preventDefault: () => {},
+    });
+    await disputeMount.flush();
+    const declinedPost = requests.find(
+      (r) => r.url === `/api/crm/disputes/${DISPUTE_2}/qlda-respond`,
+    );
+    assert.ok(declinedPost);
+    assert.deepEqual(declinedPost.body, {
+      decision: "DECLINED",
+      note: "NLĐ tự đến cổng nhà máy đăng ký trực tiếp",
+    });
+    assert.equal(qldaCountChanges[qldaCountChanges.length - 1], 0);
   } finally {
     for (const inst of mounts) {
       inst.unmounted = true;

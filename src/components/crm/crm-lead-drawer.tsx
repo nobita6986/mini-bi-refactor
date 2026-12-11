@@ -15,6 +15,7 @@ import {
   Lock,
   MessageSquare,
   Phone,
+  RefreshCw,
   Send,
   ShieldAlert,
   Sparkles,
@@ -44,6 +45,7 @@ import {
   type CrmCatalogs,
   type CrmMutableStage,
   type CrmQueueState,
+  type CrmRecheckCycleDisputeResult,
   type CrmTier1CccdConvertResult,
   type ManageStopCareResult,
 } from "@/lib/crm/crm-contract";
@@ -1063,6 +1065,54 @@ export function CrmLeadDrawer({
     await loadDetail(detail.cycle.care_cycle_id);
   };
 
+  const [recheckingDispute, setRecheckingDispute] = useState(false);
+
+  const handleRecheckDrawerDispute = async () => {
+    if (!detail || recheckingDispute) return;
+    setRecheckingDispute(true);
+    const key = newIdempotencyKey("drawer_recheck_dispute");
+    const res = await crmJsonRequest<CrmRecheckCycleDisputeResult>(
+      `/api/crm/leads/${detail.cycle.care_cycle_id}/recheck-dispute`,
+      {
+        method: "POST",
+        idempotencyKey: key,
+        body: { idempotency_key: key },
+      },
+    );
+    setRecheckingDispute(false);
+    if (!res.ok) {
+      notify.error({
+        title: "Chưa kiểm tra lại được trạng thái khiếu nại",
+        description: res.message,
+      });
+      return;
+    }
+    if (res.data.settled) {
+      notify.success({
+        title:
+          res.data.outcome === "CLOSED_NO_CONVERT"
+            ? "Khiếu nại đã được giải quyết"
+            : "Thông tin khiếu nại đã được sửa đúng!",
+        description:
+          res.data.outcome === "CLOSED_NO_CONVERT"
+            ? "Hồ sơ đã hoàn tất xử lý và được ẩn khỏi cột Chờ dự án tiếp nhận."
+            : "Dự án và nguồn tuyển trên hồ sơ NLĐ đã khớp — hệ thống đã ghi công và ẩn thẻ khỏi danh sách chờ.",
+      });
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new Event("bi:crm-notifications-changed"));
+      }
+      onMutated();
+      onClose();
+      return;
+    }
+    notify.info({
+      title: "Thông tin tiếp nhận chưa thay đổi khớp",
+      description:
+        "Dự án hoặc nguồn tuyển trên hồ sơ NLĐ vẫn chưa khớp với thông tin CRM chỉ định.",
+    });
+    await loadDetail(detail.cycle.care_cycle_id);
+  };
+
   const latestConversion = detail?.conversions[0] ?? null;
   const hasWorkerBanner = Boolean(
     detail && (detail.contact.worker_id || detail.contact.worker_code || latestConversion),
@@ -1354,44 +1404,83 @@ export function CrmLeadDrawer({
                       detail.intake_status.match_confidence_note ? (
                         <p>{detail.intake_status.match_confidence_note}</p>
                       ) : null}
+                      {detail.intake_status.open_dispute_qlda_note ? (
+                        <p className="rounded-lg border border-amber-500/30 bg-surface/80 px-2.5 py-1 text-foreground">
+                          <strong>Phản hồi QLDA:</strong>{" "}
+                          {detail.intake_status.open_dispute_qlda_note}
+                        </p>
+                      ) : null}
                     </div>
 
-                    {detail.intake_status.open_dispute_id ? (
-                      <StatusBadge
-                        tone="warning"
-                        dot
-                        dataTestId="crm-drawer-dispute-open-badge"
-                      >
-                        Đang chờ giải quyết khiếu nại
-                      </StatusBadge>
-                    ) : detail.intake_status.can_acknowledge_or_dispute &&
-                      (!detail.cycle.phone_masked || canManageCrm) ? (
-                      <div className="flex flex-wrap items-center gap-2">
-                        <Button
+                    <div className="flex flex-wrap items-center gap-2">
+                      {!detail.cycle.phone_masked || canManageCrm ? (
+                        <button
                           type="button"
-                          variant="primary"
-                          size="sm"
-                          loading={acknowledgingMismatch}
-                          disabled={acknowledgingMismatch}
-                          data-testid="crm-drawer-acknowledge-mismatch-btn"
-                          onClick={() => void handleAcknowledgeDrawerMismatch()}
+                          data-testid="crm-drawer-recheck-dispute-btn"
+                          disabled={recheckingDispute || acknowledgingMismatch}
+                          aria-label="Kiểm tra lại thông tin khiếu nại và tiếp nhận"
+                          title="Kiểm tra xem QLDA đã sửa đúng thông tin tiếp nhận chưa"
+                          onClick={() => void handleRecheckDrawerDispute()}
+                          className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-amber-500/45 bg-surface text-amber-900 transition-colors hover:border-primary hover:text-primary disabled:opacity-50 dark:text-amber-100"
                         >
-                          <Check className="h-3.5 w-3.5" aria-hidden="true" />
-                          <span>Đồng ý kết quả</span>
-                        </Button>
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="sm"
-                          disabled={acknowledgingMismatch}
-                          data-testid="crm-drawer-mismatch-dispute-btn"
-                          onClick={() => setDisputeOpen(true)}
-                        >
-                          <ShieldAlert className="h-3.5 w-3.5" aria-hidden="true" />
-                          <span>Khiếu nại ghi công</span>
-                        </Button>
-                      </div>
-                    ) : null}
+                          <RefreshCw
+                            className={cn(
+                              "h-3.5 w-3.5",
+                              recheckingDispute && "animate-spin",
+                            )}
+                            aria-hidden="true"
+                          />
+                        </button>
+                      ) : null}
+
+                      {detail.intake_status.open_dispute_id ? (
+                        detail.intake_status.open_dispute_qlda_status ===
+                        "DECLINED" ? (
+                          <StatusBadge
+                            tone="danger"
+                            dot
+                            dataTestId="crm-drawer-dispute-qlda-declined-badge"
+                          >
+                            QLDA từ chối xử lý · Chờ xét duyệt
+                          </StatusBadge>
+                        ) : (
+                          <StatusBadge
+                            tone="warning"
+                            dot
+                            dataTestId="crm-drawer-dispute-open-badge"
+                          >
+                            Đang chờ giải quyết khiếu nại
+                          </StatusBadge>
+                        )
+                      ) : detail.intake_status.can_acknowledge_or_dispute &&
+                        (!detail.cycle.phone_masked || canManageCrm) ? (
+                        <>
+                          <Button
+                            type="button"
+                            variant="primary"
+                            size="sm"
+                            loading={acknowledgingMismatch}
+                            disabled={acknowledgingMismatch}
+                            data-testid="crm-drawer-acknowledge-mismatch-btn"
+                            onClick={() => void handleAcknowledgeDrawerMismatch()}
+                          >
+                            <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                            <span>Đồng ý kết quả</span>
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            disabled={acknowledgingMismatch}
+                            data-testid="crm-drawer-mismatch-dispute-btn"
+                            onClick={() => setDisputeOpen(true)}
+                          >
+                            <ShieldAlert className="h-3.5 w-3.5" aria-hidden="true" />
+                            <span>Khiếu nại ghi công</span>
+                          </Button>
+                        </>
+                      ) : null}
+                    </div>
                   </div>
                 ) : null}
 

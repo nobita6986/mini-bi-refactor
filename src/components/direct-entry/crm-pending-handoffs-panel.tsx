@@ -13,7 +13,7 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import Link from "next/link";
 
-import { RefreshCw, UserCheck } from "lucide-react";
+import { CheckCircle2, RefreshCw, ShieldAlert, UserCheck } from "lucide-react";
 import { StatusBadge } from "@/components/ui/badge";
 import { buttonClasses } from "@/components/ui/button";
 import { FormDialog } from "@/components/ui/form-dialog";
@@ -46,10 +46,39 @@ export type CrmPendingHandoffItem = {
   protection_expires_at: string | null;
 };
 
+export type CrmQldaPendingDisputeItem = {
+  dispute_id: string;
+  version: number;
+  entry_id: string;
+  care_cycle_id: string | null;
+  worker_id: string | null;
+  worker_code: string | null;
+  worker_name: string | null;
+  employee_code: string;
+  project_id: string;
+  project_name: string;
+  first_work_date: string;
+  claimant_app_user_id: string;
+  claimant_display_name: string;
+  current_entry_recruiter_name: string | null;
+  live_entry_recruiter_name: string | null;
+  reason: string;
+  qlda_response_status: "PENDING" | "HANDLED" | "DECLINED";
+  created_at: string;
+};
+
 export type CrmPendingHandoffsData = {
   total_count: number;
   items: CrmPendingHandoffItem[];
+  qlda_disputes_count: number;
+  qlda_disputes: CrmQldaPendingDisputeItem[];
+  actionable_total_count: number;
 };
+
+export type CrmHandoffDetailTarget = Pick<
+  CrmPendingHandoffItem,
+  "worker_id" | "worker_code" | "full_name" | "national_id" | "national_id_masked"
+>;
 
 const buttonClass = buttonClasses({ variant: "outline", size: "sm" });
 const primaryClass = buttonClasses({ variant: "primary", size: "sm" });
@@ -125,7 +154,13 @@ export function validateCrmHandoffRejectReason(
 
 export function parseCrmPendingHandoffsResponse(payload: unknown): CrmPendingHandoffsData {
   if (!isRecord(payload) || payload.ok !== true || !isRecord(payload.data)) {
-    return { total_count: 0, items: [] };
+    return {
+      total_count: 0,
+      items: [],
+      qlda_disputes_count: 0,
+      qlda_disputes: [],
+      actionable_total_count: 0,
+    };
   }
   const data = payload.data;
   const rawItems = Array.isArray(data.items) ? data.items : [];
@@ -165,13 +200,84 @@ export function parseCrmPendingHandoffsResponse(payload: unknown): CrmPendingHan
       protection_expires_at: nullableString(raw.protection_expires_at),
     });
   }
+
+  const rawDisputes = Array.isArray(data.qlda_disputes) ? data.qlda_disputes : [];
+  const qldaDisputes: CrmQldaPendingDisputeItem[] = [];
+  for (const raw of rawDisputes) {
+    if (!isRecord(raw)) continue;
+    if (
+      typeof raw.dispute_id !== "string" ||
+      typeof raw.entry_id !== "string" ||
+      typeof raw.employee_code !== "string" ||
+      typeof raw.project_id !== "string" ||
+      typeof raw.project_name !== "string" ||
+      typeof raw.first_work_date !== "string" ||
+      typeof raw.claimant_app_user_id !== "string" ||
+      typeof raw.reason !== "string" ||
+      typeof raw.created_at !== "string"
+    ) {
+      continue;
+    }
+    const respStatus =
+      raw.qlda_response_status === "HANDLED" ||
+      raw.qlda_response_status === "DECLINED"
+        ? raw.qlda_response_status
+        : "PENDING";
+    qldaDisputes.push({
+      dispute_id: raw.dispute_id,
+      version:
+        typeof raw.version === "number" && Number.isInteger(raw.version) && raw.version >= 1
+          ? raw.version
+          : 1,
+      entry_id: raw.entry_id,
+      care_cycle_id: sanitizeOptionalUuid(raw.care_cycle_id),
+      worker_id: sanitizeOptionalUuid(raw.worker_id),
+      worker_code: nullableString(raw.worker_code),
+      worker_name: nullableString(raw.worker_name),
+      employee_code: raw.employee_code,
+      project_id: raw.project_id,
+      project_name: raw.project_name,
+      first_work_date: raw.first_work_date,
+      claimant_app_user_id: raw.claimant_app_user_id,
+      claimant_display_name:
+        typeof raw.claimant_display_name === "string" &&
+        raw.claimant_display_name.trim() !== ""
+          ? raw.claimant_display_name.trim()
+          : "Chuyên viên CRM",
+      current_entry_recruiter_name: nullableString(raw.current_entry_recruiter_name),
+      live_entry_recruiter_name: nullableString(raw.live_entry_recruiter_name),
+      reason: raw.reason,
+      qlda_response_status: respStatus,
+      created_at: raw.created_at,
+    });
+  }
+
   const totalCount =
     typeof data.total_count === "number" &&
     Number.isSafeInteger(data.total_count) &&
     data.total_count >= 0
       ? data.total_count
       : items.length;
-  return { total_count: totalCount, items };
+  const qldaDisputesCount =
+    typeof data.qlda_disputes_count === "number" &&
+    Number.isSafeInteger(data.qlda_disputes_count) &&
+    data.qlda_disputes_count >= 0
+      ? data.qlda_disputes_count
+      : qldaDisputes.length;
+  const actionableTotalCount =
+    typeof data.actionable_total_count === "number" &&
+    Number.isSafeInteger(data.actionable_total_count) &&
+    data.actionable_total_count >= 0
+      ? data.actionable_total_count
+      : totalCount + qldaDisputesCount;
+
+  return {
+    total_count: totalCount,
+    items,
+    qlda_disputes_count: qldaDisputesCount,
+    qlda_disputes: qldaDisputes,
+    actionable_total_count: actionableTotalCount,
+  };
 }
 
 function rejectErrorMessage(status: number, code: string | null): string {
@@ -193,9 +299,28 @@ function rejectErrorMessage(status: number, code: string | null): string {
   return "Không thể từ chối tiếp nhận lúc này. Vui lòng thử lại.";
 }
 
+function qldaDisputeErrorMessage(status: number, code: string | null): string {
+  if (code === "DISPUTE_NOT_OPEN" || code === "DISPUTE_QLDA_ALREADY_RESPONDED") {
+    return "Khiếu nại này đã được phản hồi hoặc xử lý trước đó. Vui lòng tải lại danh sách.";
+  }
+  if (code === "CRM_VALIDATION_ERROR") {
+    return "Khi từ chối xử lý khiếu nại, vui lòng nhập lý do từ 3 đến 500 ký tự.";
+  }
+  if (status === 401) {
+    return "Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.";
+  }
+  if (status === 403) {
+    return "Bạn không có quyền phản hồi khiếu nại của đợt làm việc này.";
+  }
+  if (status === 404) {
+    return "Không tìm thấy khiếu nại cần phản hồi.";
+  }
+  return "Không thể gửi phản hồi khiếu nại lúc này. Vui lòng thử lại.";
+}
+
 export type CrmPendingHandoffsPanelProps = {
   openingDetailWorkerId?: string | null;
-  onViewWorkerDetail: (item: CrmPendingHandoffItem, opener: HTMLElement | null) => void;
+  onViewWorkerDetail: (item: CrmHandoffDetailTarget, opener: HTMLElement | null) => void;
   onPendingCountChange?: (nextCount: number) => void;
   onAccessDenied?: () => void;
 };
@@ -209,11 +334,15 @@ export function CrmPendingHandoffsPanel({
   const notify = useNotify();
   const reasonId = useId();
   const rejectDescId = useId();
+  const qldaDisputeNoteId = useId();
+  const qldaDisputeDescId = useId();
 
   const [state, setState] = useState<"loading" | "ready" | "error">("loading");
   const [errorText, setErrorText] = useState("");
   const [items, setItems] = useState<CrmPendingHandoffItem[]>([]);
   const [totalCount, setTotalCount] = useState(0);
+  const [qldaDisputes, setQldaDisputes] = useState<CrmQldaPendingDisputeItem[]>([]);
+  const [qldaDisputesCount, setQldaDisputesCount] = useState(0);
 
   const [rejectTarget, setRejectTarget] = useState<CrmPendingHandoffItem | null>(null);
   const [rejectReason, setRejectReason] = useState("");
@@ -221,6 +350,17 @@ export function CrmPendingHandoffsPanel({
   const [rejectError, setRejectError] = useState<string | null>(null);
   const rejectOpenerRef = useRef<HTMLElement | null>(null);
   const rejectKeyRef = useRef<{ fingerprint: string; key: string } | null>(null);
+
+  const [disputeModalTarget, setDisputeModalTarget] = useState<{
+    dispute: CrmQldaPendingDisputeItem;
+    decision: "HANDLED" | "DECLINED";
+  } | null>(null);
+  const [disputeNote, setDisputeNote] = useState("");
+  const [disputeBusy, setDisputeBusy] = useState(false);
+  const [disputeError, setDisputeError] = useState<string | null>(null);
+  const disputeOpenerRef = useRef<HTMLElement | null>(null);
+  const disputeKeyRef = useRef<{ fingerprint: string; key: string } | null>(null);
+
   const controllerRef = useRef<AbortController | null>(null);
   const callbacksRef = useRef({ onPendingCountChange, onAccessDenied });
 
@@ -245,6 +385,8 @@ export function CrmPendingHandoffsPanel({
       if (response.status === 401 || response.status === 403 || response.status === 404) {
         setItems([]);
         setTotalCount(0);
+        setQldaDisputes([]);
+        setQldaDisputesCount(0);
         setState("ready");
         callbacksRef.current.onPendingCountChange?.(0);
         if (response.status === 401 || response.status === 403) {
@@ -262,8 +404,10 @@ export function CrmPendingHandoffsPanel({
       const parsed = parseCrmPendingHandoffsResponse(body);
       setItems(parsed.items);
       setTotalCount(parsed.total_count);
+      setQldaDisputes(parsed.qlda_disputes);
+      setQldaDisputesCount(parsed.qlda_disputes_count);
       setState("ready");
-      callbacksRef.current.onPendingCountChange?.(parsed.total_count);
+      callbacksRef.current.onPendingCountChange?.(parsed.actionable_total_count);
     } catch {
       if (controller.signal.aborted) return;
       setState("error");
@@ -339,7 +483,7 @@ export function CrmPendingHandoffsPanel({
       const nextCount = Math.max(0, totalCount - 1);
       setItems((curr) => curr.filter((row) => row.conversion_id !== rejectedId));
       setTotalCount(nextCount);
-      callbacksRef.current.onPendingCountChange?.(nextCount);
+      callbacksRef.current.onPendingCountChange?.(nextCount + qldaDisputesCount);
       rejectKeyRef.current = null;
       setRejectTarget(null);
       setRejectReason("");
@@ -353,6 +497,100 @@ export function CrmPendingHandoffsPanel({
     } catch {
       setRejectBusy(false);
       setRejectError("Mất kết nối khi gửi từ chối tiếp nhận. Bạn có thể thử lại an toàn.");
+    }
+  }
+
+  function openQldaDisputeDialog(
+    dispute: CrmQldaPendingDisputeItem,
+    decision: "HANDLED" | "DECLINED",
+    opener: HTMLElement | null,
+  ): void {
+    disputeOpenerRef.current = opener;
+    disputeKeyRef.current = null;
+    setDisputeModalTarget({ dispute, decision });
+    setDisputeNote("");
+    setDisputeError(null);
+  }
+
+  async function handleQldaDisputeSubmit(
+    event: React.FormEvent<HTMLFormElement>,
+  ): Promise<void> {
+    event.preventDefault();
+    if (!disputeModalTarget || disputeBusy) return;
+    const { dispute, decision } = disputeModalTarget;
+    const trimmed = disputeNote.trim();
+    if (decision === "DECLINED" && (trimmed.length < 3 || trimmed.length > 500)) {
+      setDisputeError(
+        "Vui lòng nhập lý do từ chối xử lý khiếu nại từ 3 đến 500 ký tự.",
+      );
+      return;
+    }
+    if (trimmed.length > 500) {
+      setDisputeError("Ghi chú phản hồi không vượt quá 500 ký tự.");
+      return;
+    }
+
+    const fingerprint = `${dispute.dispute_id}:${decision}:${trimmed}`;
+    if (disputeKeyRef.current?.fingerprint !== fingerprint) {
+      disputeKeyRef.current = { fingerprint, key: makeRejectIdempotencyKey() };
+    }
+
+    setDisputeBusy(true);
+    setDisputeError(null);
+    try {
+      const response = await fetch(
+        `/api/crm/disputes/${encodeURIComponent(dispute.dispute_id)}/qlda-respond`,
+        {
+          method: "POST",
+          credentials: "same-origin",
+          headers: {
+            "content-type": "application/json",
+            accept: "application/json",
+            "Idempotency-Key": disputeKeyRef.current.key,
+          },
+          body: JSON.stringify({
+            decision,
+            note: trimmed.length > 0 ? trimmed : null,
+          }),
+        },
+      );
+      const body = (await response.json().catch(() => null)) as {
+        ok?: unknown;
+        code?: unknown;
+      } | null;
+      setDisputeBusy(false);
+
+      if (response.status !== 200 || body?.ok !== true) {
+        const code = typeof body?.code === "string" ? body.code : null;
+        setDisputeError(qldaDisputeErrorMessage(response.status, code));
+        return;
+      }
+
+      const nextDisputeCount = Math.max(0, qldaDisputesCount - 1);
+      setQldaDisputes((curr) =>
+        curr.filter((row) => row.dispute_id !== dispute.dispute_id),
+      );
+      setQldaDisputesCount(nextDisputeCount);
+      callbacksRef.current.onPendingCountChange?.(totalCount + nextDisputeCount);
+      disputeKeyRef.current = null;
+      setDisputeModalTarget(null);
+      setDisputeNote("");
+      setDisputeError(null);
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new Event(CRM_NOTIFICATIONS_CHANGED_EVENT));
+      }
+      const workerLabel = dispute.worker_name ?? dispute.employee_code;
+      notify.success({
+        title:
+          decision === "HANDLED"
+            ? `Đã xử lý khiếu nại — chuyển nguồn tuyển ${workerLabel} sang ${dispute.claimant_display_name}.`
+            : `Đã từ chối xử lý khiếu nại ${workerLabel} — chuyển bộ phận giải quyết khiếu nại xét duyệt.`,
+      });
+    } catch {
+      setDisputeBusy(false);
+      setDisputeError(
+        "Mất kết nối khi gửi phản hồi khiếu nại. Bạn có thể thử lại an toàn.",
+      );
     }
   }
 
@@ -371,6 +609,11 @@ export function CrmPendingHandoffsPanel({
             <StatusBadge tone={totalCount > 0 ? "primary" : "neutral"}>
               {totalCount.toLocaleString("vi-VN")} hồ sơ
             </StatusBadge>
+            {qldaDisputesCount > 0 ? (
+              <StatusBadge tone="warning" dot dataTestId="crm-qlda-disputes-count-badge">
+                {qldaDisputesCount.toLocaleString("vi-VN")} khiếu nại nguồn tuyển
+              </StatusBadge>
+            ) : null}
           </div>
           <p className="max-w-3xl text-xs leading-relaxed text-muted">
             Ứng viên đã được chuyên viên CRM chốt nhận việc và bàn giao vào dự án bạn quản lý. Bấm{" "}
@@ -390,7 +633,7 @@ export function CrmPendingHandoffsPanel({
         </button>
       </div>
 
-      {state === "loading" && items.length === 0 ? (
+      {state === "loading" && items.length === 0 && qldaDisputes.length === 0 ? (
         <p role="status" className={infoClass}>
           Đang tải danh sách chờ tiếp nhận từ CRM…
         </p>
@@ -411,7 +654,145 @@ export function CrmPendingHandoffsPanel({
         </div>
       ) : null}
 
-      {state === "ready" && items.length === 0 ? (
+      {qldaDisputes.length > 0 ? (
+        <div
+          data-testid="crm-qlda-disputes-section"
+          className="space-y-3 rounded-xl border border-amber-500/35 bg-amber-500/8 p-3.5 sm:p-4"
+        >
+          <div className="space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <ShieldAlert className="h-4 w-4 text-amber-700 dark:text-amber-300" aria-hidden="true" />
+              <h3 className="text-sm font-semibold text-navy">
+                Khiếu nại nguồn tuyển cần QLDA xác nhận
+              </h3>
+              <StatusBadge tone="warning">
+                {qldaDisputesCount.toLocaleString("vi-VN")} yêu cầu
+              </StatusBadge>
+            </div>
+            <p className="text-xs text-muted">
+              Chuyên viên CRM phản hồi rằng NLĐ dưới đây do họ chăm sóc nhưng khi tiếp nhận bị ghi nhầm nguồn tuyển. Bấm{" "}
+              <strong className="text-foreground">Đã xử lý</strong> để hệ thống tự động chuyển nguồn tuyển về đúng chuyên viên CRM, hoặc{" "}
+              <strong className="text-foreground">Từ chối xử lý khiếu nại</strong> để chuyển lên người được ủy quyền giải quyết.
+            </p>
+          </div>
+
+          <ul className="m-0 grid list-none gap-2.5 p-0" data-testid="crm-qlda-disputes-list">
+            {qldaDisputes.map((dispute) => {
+              const isOpeningDetail =
+                Boolean(dispute.worker_id) &&
+                openingDetailWorkerId === dispute.worker_id;
+              const currentRecruiter =
+                dispute.live_entry_recruiter_name ??
+                dispute.current_entry_recruiter_name ??
+                "—";
+              return (
+                <li
+                  key={dispute.dispute_id}
+                  data-testid={`crm-qlda-dispute-row-${dispute.dispute_id}`}
+                  className="flex flex-col gap-3 rounded-xl border border-border bg-surface p-3.5 transition-colors hover:border-primary/35 lg:flex-row lg:items-center lg:justify-between"
+                >
+                  <div className="min-w-0 flex-1 space-y-1.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <strong className="text-sm font-semibold text-navy sm:text-base">
+                        {dispute.worker_name ?? "Chưa rõ họ tên"}
+                      </strong>
+                      {dispute.worker_code ? (
+                        <span className="inline-flex items-center rounded-md border border-border bg-surface-muted px-2 py-0.5 font-mono text-xs font-semibold text-navy">
+                          {dispute.worker_code}
+                        </span>
+                      ) : null}
+                      <span className="font-mono text-xs text-muted">
+                        {dispute.employee_code}
+                      </span>
+                      <StatusBadge tone="info" dot>
+                        {dispute.project_name}
+                      </StatusBadge>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted">
+                      <span>
+                        Người khiếu nại (CRM):{" "}
+                        <strong className="text-foreground">
+                          {dispute.claimant_display_name}
+                        </strong>
+                      </span>
+                      <span>
+                        Nguồn tuyển đang ghi:{" "}
+                        <strong className="text-foreground">
+                          {currentRecruiter}
+                        </strong>
+                      </span>
+                      <span>
+                        Gửi lúc: {formatVnDateTime(dispute.created_at)}
+                      </span>
+                    </div>
+                    <p className="rounded-lg border border-amber-500/25 bg-amber-500/10 px-3 py-1.5 text-xs text-foreground">
+                      <strong>Lý do khiếu nại:</strong> {dispute.reason}
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2 lg:shrink-0 lg:justify-end">
+                    {dispute.worker_id && dispute.worker_code ? (
+                      <button
+                        type="button"
+                        data-testid={`crm-qlda-dispute-detail-${dispute.dispute_id}`}
+                        className={buttonClass}
+                        disabled={isOpeningDetail}
+                        aria-busy={isOpeningDetail || undefined}
+                        onClick={(event) =>
+                          onViewWorkerDetail(
+                            {
+                              worker_id: dispute.worker_id!,
+                              worker_code: dispute.worker_code!,
+                              full_name:
+                                dispute.worker_name ?? dispute.employee_code,
+                              national_id: null,
+                              national_id_masked: null,
+                            },
+                            event.currentTarget,
+                          )
+                        }
+                      >
+                        {isOpeningDetail ? "Đang mở…" : "Xem chi tiết"}
+                      </button>
+                    ) : null}
+                    <button
+                      type="button"
+                      data-testid={`crm-qlda-dispute-decline-${dispute.dispute_id}`}
+                      className={rejectRowButtonClass}
+                      onClick={(event) =>
+                        openQldaDisputeDialog(
+                          dispute,
+                          "DECLINED",
+                          event.currentTarget,
+                        )
+                      }
+                    >
+                      Từ chối xử lý khiếu nại
+                    </button>
+                    <button
+                      type="button"
+                      data-testid={`crm-qlda-dispute-handled-${dispute.dispute_id}`}
+                      className={primaryClass}
+                      onClick={(event) =>
+                        openQldaDisputeDialog(
+                          dispute,
+                          "HANDLED",
+                          event.currentTarget,
+                        )
+                      }
+                    >
+                      <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Đã xử lý</span>
+                    </button>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      ) : null}
+
+      {state === "ready" && items.length === 0 && qldaDisputes.length === 0 ? (
         <p role="status" data-testid="crm-handoffs-empty" className={infoClass}>
           Hiện không có ứng viên nào từ CRM đang chờ tiếp nhận vào dự án của bạn.
         </p>
@@ -579,6 +960,146 @@ export function CrmPendingHandoffsPanel({
               aria-busy={rejectBusy || undefined}
             >
               {rejectBusy ? "Đang gửi…" : "Xác nhận từ chối"}
+            </button>
+          </div>
+        </form>
+      </FormDialog>
+
+      <FormDialog
+        open={disputeModalTarget !== null}
+        onOpenChange={(open) => {
+          if (!open && !disputeBusy) {
+            setDisputeModalTarget(null);
+            setDisputeError(null);
+          }
+        }}
+        title={
+          disputeModalTarget?.decision === "HANDLED"
+            ? "Xác nhận Đã xử lý khiếu nại nguồn tuyển"
+            : "Từ chối xử lý khiếu nại nguồn tuyển"
+        }
+        description={
+          disputeModalTarget ? (
+            <>
+              NLĐ{" "}
+              <strong>
+                {disputeModalTarget.dispute.worker_name ??
+                  disputeModalTarget.dispute.employee_code}
+              </strong>{" "}
+              (
+              <span className="font-mono">
+                {disputeModalTarget.dispute.worker_code ??
+                  disputeModalTarget.dispute.employee_code}
+              </span>
+              ) — dự án <strong>{disputeModalTarget.dispute.project_name}</strong>.{" "}
+              {disputeModalTarget.decision === "HANDLED" ? (
+                <>
+                  Hệ thống sẽ chuyển nguồn tuyển về chuyên viên CRM{" "}
+                  <strong>{disputeModalTarget.dispute.claimant_display_name}</strong>{" "}
+                  và đóng khiếu nại ngay.
+                </>
+              ) : (
+                <>
+                  Khiếu nại sẽ được chuyển tới người có thẩm quyền giải quyết khiếu nại xét duyệt.
+                </>
+              )}
+            </>
+          ) : undefined
+        }
+        descriptionId={qldaDisputeDescId}
+        closeDisabled={disputeBusy}
+        dataTestId="crm-qlda-dispute-dialog"
+        onCloseAutoFocus={(event) => {
+          if (disputeOpenerRef.current && disputeOpenerRef.current.isConnected) {
+            event.preventDefault();
+            disputeOpenerRef.current.focus();
+          }
+        }}
+      >
+        <form
+          className="space-y-4"
+          onSubmit={(event) => void handleQldaDisputeSubmit(event)}
+        >
+          <div className="flex flex-col gap-1.5">
+            <label
+              htmlFor={qldaDisputeNoteId}
+              className="text-sm font-medium text-foreground"
+            >
+              {disputeModalTarget?.decision === "DECLINED" ? (
+                <>
+                  Lý do từ chối xử lý khiếu nại{" "}
+                  <span className="text-red-600">*</span>
+                </>
+              ) : (
+                "Ghi chú xử lý (tùy chọn)"
+              )}
+            </label>
+            <textarea
+              id={qldaDisputeNoteId}
+              data-testid="crm-qlda-dispute-note"
+              required={disputeModalTarget?.decision === "DECLINED"}
+              aria-required={
+                disputeModalTarget?.decision === "DECLINED" ? "true" : undefined
+              }
+              minLength={
+                disputeModalTarget?.decision === "DECLINED" ? 3 : undefined
+              }
+              maxLength={500}
+              disabled={disputeBusy}
+              placeholder={
+                disputeModalTarget?.decision === "DECLINED"
+                  ? "VD: NLĐ này do nguồn trực tiếp tại cổng nhà máy giới thiệu, có xác nhận riêng..."
+                  : "VD: Đã kiểm tra lại lịch hẹn CRM và đồng ý chuyển nguồn tuyển..."
+              }
+              className="min-h-24 w-full rounded-lg border border-border bg-surface p-3 text-sm text-foreground outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-ring/40 disabled:opacity-60"
+              value={disputeNote}
+              onChange={(event) => {
+                setDisputeNote(event.target.value);
+                setDisputeError(null);
+              }}
+            />
+            <span className="text-xs text-muted">
+              {disputeModalTarget?.decision === "DECLINED"
+                ? `Nhập từ 3 đến 500 ký tự (${disputeNote.trim().length}/500).`
+                : `Tối đa 500 ký tự (${disputeNote.trim().length}/500).`}
+            </span>
+          </div>
+
+          {disputeError ? (
+            <p
+              role="alert"
+              data-testid="crm-qlda-dispute-error"
+              className={errorClass}
+            >
+              {disputeError}
+            </p>
+          ) : null}
+
+          <div className="flex flex-wrap justify-end gap-2 pt-2">
+            <button
+              type="button"
+              className={modalCancelClass}
+              disabled={disputeBusy}
+              onClick={() => setDisputeModalTarget(null)}
+            >
+              Hủy
+            </button>
+            <button
+              type="submit"
+              data-testid="crm-qlda-dispute-submit"
+              className={
+                disputeModalTarget?.decision === "DECLINED"
+                  ? dangerClass
+                  : buttonClasses({ variant: "primary", size: "md" })
+              }
+              disabled={disputeBusy}
+              aria-busy={disputeBusy || undefined}
+            >
+              {disputeBusy
+                ? "Đang gửi…"
+                : disputeModalTarget?.decision === "HANDLED"
+                  ? "Xác nhận Đã xử lý"
+                  : "Xác nhận Từ chối xử lý"}
             </button>
           </div>
         </form>

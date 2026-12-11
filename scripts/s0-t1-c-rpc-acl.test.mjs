@@ -201,6 +201,9 @@ import {
   CRM_PENDING_INTAKE_MISMATCH_MIGRATION_NAME,
   CRM_PENDING_INTAKE_MISMATCH_RPC_SIGNATURES,
   CRM_PENDING_INTAKE_MISMATCH_REPLACED_RPC_SIGNATURES,
+  CRM_DISPUTE_QLDA_AND_RESOLVER_MIGRATION_NAME,
+  CRM_DISPUTE_QLDA_AND_RESOLVER_RPC_SIGNATURES,
+  CRM_DISPUTE_QLDA_AND_RESOLVER_REPLACED_RPC_SIGNATURES,
   PUBLIC_JOB_APPLICATIONS_MIGRATION_NAME,
   PUBLIC_JOB_APPLICATIONS_RPC_SIGNATURES,
   WORK_REPORT_ASSIGNMENT_ACCESS_PROBE_RPC_SIGNATURE,
@@ -1319,6 +1322,9 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
         ...(names.includes(CRM_PENDING_INTAKE_MISMATCH_MIGRATION_NAME)
           ? CRM_PENDING_INTAKE_MISMATCH_RPC_SIGNATURES
           : []),
+        ...(names.includes(CRM_DISPUTE_QLDA_AND_RESOLVER_MIGRATION_NAME)
+          ? CRM_DISPUTE_QLDA_AND_RESOLVER_RPC_SIGNATURES
+          : []),
         WORK_REPORT_ASSIGNMENT_ACCESS_PROBE_RPC_SIGNATURE);
       const retireVendorReferrerApplied = names.includes(RETIRE_VENDOR_REFERRER_FLOW_MIGRATION_NAME);
       const financeV2RpcsApplied = names.includes(FINANCE_V2_RPCS_MIGRATION_NAME);
@@ -1485,6 +1491,9 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
             : []),
           ...(names.includes(CRM_PENDING_INTAKE_MISMATCH_MIGRATION_NAME)
             ? CRM_PENDING_INTAKE_MISMATCH_RPC_SIGNATURES
+            : []),
+          ...(names.includes(CRM_DISPUTE_QLDA_AND_RESOLVER_MIGRATION_NAME)
+            ? CRM_DISPUTE_QLDA_AND_RESOLVER_RPC_SIGNATURES
             : []),
           WORK_REPORT_ASSIGNMENT_ACCESS_PROBE_RPC_SIGNATURE]
           .filter((sig) => !PR28_CLEANUP_RETIRED_RPC_SIGNATURES.includes(sig))
@@ -2813,6 +2822,50 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
           );
         }
       }
+      if (names.includes(CRM_DISPUTE_QLDA_AND_RESOLVER_MIGRATION_NAME)) {
+        const crmDisputeQldaMigration = await readFile(
+          path.join(MIGRATION_DIR, CRM_DISPUTE_QLDA_AND_RESOLVER_MIGRATION_NAME),
+          "utf8",
+        );
+        const crmDisputeQldaNormalized = crmDisputeQldaMigration
+          .replace(/\s+/g, " ")
+          .replace(/\(\s+/g, "(")
+          .replace(/\s+\)/g, ")")
+          .replace(/\btimestamptz\b/gi, "timestamp with time zone")
+          .toLowerCase();
+        for (const sig of [
+          ...CRM_DISPUTE_QLDA_AND_RESOLVER_RPC_SIGNATURES,
+          ...CRM_DISPUTE_QLDA_AND_RESOLVER_REPLACED_RPC_SIGNATURES,
+        ]) {
+          assert.ok(
+            crmDisputeQldaNormalized.includes(
+              `revoke all on function ${sig.toLowerCase()} from public, anon, authenticated, service_role;`,
+            ),
+            `CRM Dispute QLDA & Resolver RPC ${sig} revokes inherited RPC grants`,
+          );
+          assert.ok(
+            crmDisputeQldaNormalized.includes(
+              `grant execute on function ${sig.toLowerCase()} to service_role;`,
+            ),
+            `CRM Dispute QLDA & Resolver RPC ${sig} grants EXECUTE only to service_role`,
+          );
+        }
+        for (const internalSig of [
+          "public.crm__internal_user_has_explicit_dispute_or_manage_role(uuid)",
+          "public.crm__internal_user_can_resolve_disputes(uuid)",
+          "public.crm__internal_is_bod_viewer_only(uuid)",
+          "public.crm__internal_is_qlda_for_entry(uuid, uuid, date)",
+          "public.crm__internal_build_cycle_intake_status(uuid)",
+          "public.crm__internal_assert_access(uuid, uuid, text)",
+        ]) {
+          assert.ok(
+            crmDisputeQldaNormalized.includes(
+              `revoke all on function ${internalSig} from public, anon, authenticated, service_role;`,
+            ),
+            `CRM Dispute QLDA & Resolver internal helper ${internalSig} revokes all EXECUTE grants`,
+          );
+        }
+      }
       if (names.includes(WORKER_PORTAL_QUICK_APPLY_CONTACT_MIGRATION_NAME)) {
         const quickApplyContactMigration = await readFile(
           path.join(MIGRATION_DIR, WORKER_PORTAL_QUICK_APPLY_CONTACT_MIGRATION_NAME),
@@ -3850,6 +3903,7 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
           const crmUnifiedPoolApplied = names.includes(CRM_V1_UNIFIED_POOL_MIGRATION_NAME);
           const crmQldaHandoffApplied = names.includes(CRM_QLDA_HANDOFF_MIGRATION_NAME);
           const crmPendingIntakeMismatchApplied = names.includes(CRM_PENDING_INTAKE_MISMATCH_MIGRATION_NAME);
+          const crmDisputeQldaAndResolverApplied = names.includes(CRM_DISPUTE_QLDA_AND_RESOLVER_MIGRATION_NAME);
           const crmTables = [
             "crm_policy_settings",
             "crm_policy_revisions",
@@ -3987,6 +4041,7 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
             ...(crmUnifiedPoolApplied ? CRM_V1_UNIFIED_POOL_RPC_SIGNATURES : []),
             ...(crmQldaHandoffApplied ? CRM_QLDA_HANDOFF_RPC_SIGNATURES : []),
             ...(crmPendingIntakeMismatchApplied ? CRM_PENDING_INTAKE_MISMATCH_RPC_SIGNATURES : []),
+            ...(crmDisputeQldaAndResolverApplied ? CRM_DISPUTE_QLDA_AND_RESOLVER_RPC_SIGNATURES : []),
           ].filter(
             (sig) => !crmPhase4Applied || !CRM_V1_PHASE4_DISPATCH_RETIRED_RPC_SIGNATURES.includes(sig),
           );
@@ -4015,7 +4070,22 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
             expectedCrmRpcs.length,
             `exact ${expectedCrmRpcs.length} public crm_* RPCs must exist`,
           );
-          if (crmPendingIntakeMismatchApplied) {
+          if (crmDisputeQldaAndResolverApplied) {
+            assert.equal(
+              actualPublicCrmRpcs.length,
+              61,
+              "CRM Dispute QLDA & Delegated Resolver must have exact 61 public crm_* RPCs",
+            );
+            for (const sig of [
+              ...CRM_DISPUTE_QLDA_AND_RESOLVER_RPC_SIGNATURES,
+              ...CRM_DISPUTE_QLDA_AND_RESOLVER_REPLACED_RPC_SIGNATURES,
+            ]) {
+              assert.ok(
+                expectedCrmRpcs.includes(sig),
+                `CRM Dispute QLDA & Delegated Resolver RPC must remain in expected service_role-only set: ${sig}`,
+              );
+            }
+          } else if (crmPendingIntakeMismatchApplied) {
             assert.equal(
               actualPublicCrmRpcs.length,
               59,

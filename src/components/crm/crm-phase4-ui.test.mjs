@@ -3833,4 +3833,164 @@ describe("CRM Hotfix 2 UI — Retire Joining, 4-Col Kanban, Re-engagement Phone,
       globalThis.__CRM_TEST_SEARCH_PARAMS__ = prevSearch;
     }
   });
+
+  it("supports delegated CRM_DISPUTE_RESOLVER tab visibility, QLDA response badges, and refresh icon button on CRM mismatch/dispute boxes", () => {
+    // 1. Delegated CRM_DISPUTE_RESOLVER (without canManageCrm / canViewBodAnalytics) sees ONLY Đối soát & Khiếu nại
+    assert.deepEqual(
+      resolveManagementVisibleTabs({
+        canManageCrm: false,
+        canResolveDisputes: true,
+        canViewBodAnalytics: false,
+      }),
+      [{ key: "reconcile", label: "Đối soát & Khiếu nại" }],
+    );
+
+    const delegatedMgmtHtml = renderWithNotify(
+      createElement(CrmManagementWorkspace, {
+        access: {
+          canAccess: true,
+          canOperateLeads: false,
+          canManageCrm: false,
+          canResolveDisputes: true,
+          canViewBodAnalytics: false,
+        },
+        initialTab: "reconcile",
+        initialReconcileItems: [],
+        initialDisputes: [
+          {
+            dispute_id: "disp-del-1",
+            entry_id: "entry-del-1",
+            worker_code: "NLD-0002947",
+            employee_code: "hrp-2026-004915",
+            worker_name: "Chu Hải Thuận",
+            project_id: "prj-coasia",
+            project_name: "CÔNG TY CỔ PHẦN COASIA CM VINA",
+            first_work_date: "2026-12-11",
+            care_cycle_id: CYCLE_ID,
+            conversion_id: "conv-del-1",
+            claimant_app_user_id: AGENT_A_ID,
+            claimant_display_name: "Nguyễn Kim Tú",
+            current_entry_recruiter_id: "rec-huy",
+            current_entry_recruiter_name: "Nguyễn Quang Huy",
+            live_entry_recruiter_id: "rec-huy",
+            live_entry_recruiter_name: "Nguyễn Quang Huy",
+            entry_created_by_display_name: "Trần QLDA Cổng",
+            current_crm_owner_app_user_id: null,
+            current_crm_owner_display_name: null,
+            status: "OPEN",
+            reason: "Đã chăm sóc và hẹn ứng viên tới dự án",
+            evidence_snapshot: {},
+            qlda_response_status: "DECLINED",
+            qlda_response_note: "Nguồn trực tiếp tại cổng bảo vệ",
+            qlda_responded_by_display_name: "Trần QLDA Cổng",
+            qlda_responded_at: "2026-12-11T10:00:00.000Z",
+            resolution_note: null,
+            resolved_by_app_user_id: null,
+            resolved_by_display_name: null,
+            resolved_at: null,
+            version: 2,
+            created_at: "2026-12-11T09:00:00.000Z",
+            updated_at: "2026-12-11T10:00:00.000Z",
+          },
+        ],
+      }),
+    );
+    assert.match(delegatedMgmtHtml, /Ủy quyền giải quyết khiếu nại/);
+    assert.doesNotMatch(delegatedMgmtHtml, /data-testid="crm-tab-queue"/);
+    assert.doesNotMatch(delegatedMgmtHtml, /data-testid="crm-tab-settings"/);
+    assert.match(delegatedMgmtHtml, /data-testid="crm-tab-reconcile"/);
+    assert.match(delegatedMgmtHtml, /QLDA từ chối xử lý/);
+    assert.match(delegatedMgmtHtml, /Nguồn trực tiếp tại cổng bảo vệ/);
+    assert.match(delegatedMgmtHtml, /Trần QLDA Cổng/);
+
+    // 2. Refresh icon button on Kanban Column 4 mismatch/dispute card
+    const prevSearch = globalThis.__CRM_TEST_SEARCH_PARAMS__;
+    try {
+      globalThis.__CRM_TEST_SEARCH_PARAMS__ = "view=kanban";
+      const mismatchKanbanHtml = renderWithNotify(
+        createElement(CrmLeadsWorkspace, {
+          access: {
+            canAccess: true,
+            canOperateLeads: true,
+            canManageCrm: false,
+            canViewBodAnalytics: false,
+          },
+          initialItems: [
+            {
+              care_cycle_id: CYCLE_ID,
+              contact_id: CONTACT_ID,
+              full_name: "Chu Hải Thuận",
+              primary_phone: "0868282626",
+              phone_masked: false,
+              do_not_contact: false,
+              worker_id: "wk-2947",
+              worker_code: "NLD-0002947",
+              queue_state: "ASSIGNED",
+              stage: "PENDING_INTAKE",
+              assigned_app_user_id: AGENT_A_ID,
+              assigned_display_name: "Nguyễn Kim Tú",
+              assigned_person_id: null,
+              assigned_at: "2026-12-11T01:00:00.000Z",
+              assignment_origin: "MANUAL_ASSIGN",
+              priority_reclaim_due_at: null,
+              previous_assigned_app_user_id: null,
+              last_reclaim_reason: null,
+              reclaimed_to_pool_count: 0,
+              first_attempt_at: null,
+              last_attempt_at: null,
+              last_meaningful_touch_at: null,
+              last_outcome_code: null,
+              next_action_due_at: null,
+              latest_source_channel: "OFFBOARDING",
+              latest_source_at: "2026-12-11T01:00:00.000Z",
+              target_project_id: "prj-coasia",
+              target_project_name: "CÔNG TY CỔ PHẦN COASIA CM VINA",
+              target_industrial_park_id: null,
+              target_industrial_park_name: null,
+              target_brief_id: null,
+              has_new_inbound_touch: false,
+              reapplied_after_dnc: false,
+              close_reason_code: null,
+              closed_at: null,
+              intake_status: {
+                conversion_id: "conv-del-1",
+                conversion_status: "PENDING_RECONCILE",
+                match_tier: "TIER1_WORKER_ID",
+                target_project_id: "prj-coasia",
+                target_project_name: "CÔNG TY CỔ PHẦN COASIA CM VINA",
+                advisor_app_user_id: AGENT_A_ID,
+                advisor_display_name: "Nguyễn Kim Tú",
+                handoff_note: null,
+                candidate_entry_id: "entry-del-1",
+                actual_employee_code: "hrp-2026-004915",
+                actual_project_id: "prj-coasia",
+                actual_project_name: "CÔNG TY CỔ PHẦN COASIA CM VINA",
+                actual_provider_type: "hrp",
+                actual_recruiter_id: "rec-huy",
+                actual_recruiter_name: "Nguyễn Quang Huy",
+                intake_confirmation_status: "CONFIRMED",
+                first_work_date: "2026-12-11",
+                project_mismatch: false,
+                source_mismatch: true,
+                has_mismatch: true,
+                match_confidence_note: null,
+                open_dispute_id: "disp-del-1",
+                open_dispute_qlda_status: "DECLINED",
+                open_dispute_qlda_note: "Nguồn trực tiếp tại cổng bảo vệ",
+                can_acknowledge_or_dispute: false,
+              },
+              tags: [],
+              version: 1,
+              created_at: "2026-12-11T01:00:00.000Z",
+            },
+          ],
+        }),
+      );
+      assert.match(mismatchKanbanHtml, /data-testid="crm-recheck-dispute-btn"/);
+      assert.match(mismatchKanbanHtml, /data-testid="crm-intake-dispute-qlda-declined-badge"/);
+      assert.match(mismatchKanbanHtml, /Nguồn trực tiếp tại cổng bảo vệ/);
+    } finally {
+      globalThis.__CRM_TEST_SEARCH_PARAMS__ = prevSearch;
+    }
+  });
 });

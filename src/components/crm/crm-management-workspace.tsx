@@ -419,9 +419,27 @@ export function filterAndPaginateWeights(
 }
 
 export function resolveManagementVisibleTabs(
-  access: Pick<CrmPageAccessProp, "canManageCrm" | "canViewBodAnalytics">,
+  access: Pick<
+    CrmPageAccessProp,
+    "canManageCrm" | "canViewBodAnalytics" | "canResolveDisputes"
+  >,
 ): ReadonlyArray<{ key: CrmManagementTab; label: string }> {
+  const canResolveDisputes = Boolean(
+    access.canManageCrm || access.canResolveDisputes,
+  );
   if (!access.canManageCrm) {
+    if (canResolveDisputes) {
+      const delegatedTabs: Array<{ key: CrmManagementTab; label: string }> = [
+        { key: "reconcile", label: "Đối soát & Khiếu nại" },
+      ];
+      if (access.canViewBodAnalytics) {
+        delegatedTabs.push(
+          { key: "weights", label: "Trọng số chia Lead" },
+          { key: "analytics", label: "Báo cáo hiệu suất" },
+        );
+      }
+      return delegatedTabs;
+    }
     return [
       { key: "weights", label: "Trọng số chia Lead" },
       { key: "analytics", label: "Báo cáo hiệu suất" },
@@ -721,9 +739,14 @@ export function CrmManagementWorkspace({
   const router = useRouter();
   const pathname = usePathname();
 
-  const isBodOnly = !access.canManageCrm;
+  const canManageCrm = access.canManageCrm;
+  const canResolveDisputes = Boolean(
+    access.canManageCrm || access.canResolveDisputes,
+  );
+  const isBodOnly = !canManageCrm && !canResolveDisputes;
+  const isDelegatedResolverOnly = !canManageCrm && canResolveDisputes;
   const shouldFocusWeightsInitial =
-    !isBodOnly && (focusWeights || initialTab === "weights");
+    canManageCrm && (focusWeights || initialTab === "weights");
 
   const visibleTabs = useMemo(
     () => resolveManagementVisibleTabs(access),
@@ -733,6 +756,15 @@ export function CrmManagementWorkspace({
   const [activeTab, setActiveTab] = useState<CrmManagementTab>(() => {
     if (isBodOnly) {
       return initialTab === "weights" ? "weights" : "analytics";
+    }
+    if (isDelegatedResolverOnly) {
+      if (
+        (initialTab === "weights" || initialTab === "analytics") &&
+        access.canViewBodAnalytics
+      ) {
+        return initialTab;
+      }
+      return "reconcile";
     }
     if (initialTab === "weights" || initialTab === "settings") {
       return "settings";
@@ -782,10 +814,14 @@ export function CrmManagementWorkspace({
         return;
       }
 
+      const shouldFetchCatalogs =
+        initialCatalogs === undefined &&
+        (canManageCrm || access.canViewBodAnalytics);
+
       const [catRes, accRes] = await Promise.all([
-        initialCatalogs !== undefined
-          ? Promise.resolve(null)
-          : crmApiFetch<CrmCatalogs>("/api/crm/catalogs"),
+        shouldFetchCatalogs
+          ? crmApiFetch<CrmCatalogs>("/api/crm/catalogs")
+          : Promise.resolve(null),
         initialFullAccess !== undefined
           ? Promise.resolve(null)
           : crmApiFetch<CrmAccess>("/api/crm/access"),
@@ -798,11 +834,27 @@ export function CrmManagementWorkspace({
     return () => {
       cancelled = true;
     };
-  }, [initialCatalogs, initialFullAccess, isBodOnly]);
+  }, [
+    access.canViewBodAnalytics,
+    canManageCrm,
+    initialCatalogs,
+    initialFullAccess,
+    isBodOnly,
+  ]);
 
   const handleSelectTab = (nextTab: CrmManagementTab) => {
     if (isBodOnly && nextTab !== "analytics" && nextTab !== "weights") return;
-    if (!isBodOnly && nextTab === "weights") {
+    if (
+      isDelegatedResolverOnly &&
+      nextTab !== "reconcile" &&
+      !(
+        access.canViewBodAnalytics &&
+        (nextTab === "analytics" || nextTab === "weights")
+      )
+    ) {
+      return;
+    }
+    if (canManageCrm && nextTab === "weights") {
       setActiveTab("settings");
       router.replace(`${pathname}?tab=weights`, { scroll: false });
       return;
@@ -929,7 +981,7 @@ export function CrmManagementWorkspace({
   };
 
   const loadQueue = useCallback(async () => {
-    if (isBodOnly) return;
+    if (!canManageCrm) return;
     setQueueLoading(true);
     setQueueError(null);
     const params = new URLSearchParams();
@@ -985,7 +1037,7 @@ export function CrmManagementWorkspace({
     }
     setSelectedCycleIds([]);
   }, [
-    isBodOnly,
+    canManageCrm,
     onlyStopCareProposed,
     poolMinOffDays,
     poolOnlyWithPhone,
@@ -1001,7 +1053,7 @@ export function CrmManagementWorkspace({
   ]);
 
   useEffect(() => {
-    if (isBodOnly || activeTab !== "queue") return;
+    if (!canManageCrm || activeTab !== "queue") return;
     if (skipInitialQueueFetchRef.current) {
       skipInitialQueueFetchRef.current = false;
       return;
@@ -1014,7 +1066,7 @@ export function CrmManagementWorkspace({
     return () => {
       cancelled = true;
     };
-  }, [activeTab, isBodOnly, loadQueue]);
+  }, [activeTab, canManageCrm, loadQueue]);
 
   const allQueueSelected =
     queueItems.length > 0 &&
@@ -1343,7 +1395,7 @@ export function CrmManagementWorkspace({
 
   useEffect(() => {
     const needsWeights =
-      activeTab === "weights" || (!isBodOnly && activeTab === "settings");
+      activeTab === "weights" || (canManageCrm && activeTab === "settings");
     if (!needsWeights) return;
     if (skipInitialWeightsFetchRef.current) {
       skipInitialWeightsFetchRef.current = false;
@@ -1356,7 +1408,7 @@ export function CrmManagementWorkspace({
     return () => {
       cancelled = true;
     };
-  }, [activeTab, isBodOnly, loadWeights]);
+  }, [activeTab, canManageCrm, loadWeights]);
 
   useEffect(() => {
     if (activeTab !== "settings" || !focusWeightsPendingRef.current) return;
@@ -1479,7 +1531,7 @@ export function CrmManagementWorkspace({
 
   const loadReconcile = useCallback(
     async (status: CrmReconcileStatus, targetPage: number) => {
-      if (isBodOnly) return;
+      if (!canResolveDisputes) return;
       setReconcileLoading(true);
       setReconcileError(null);
       const params = new URLSearchParams({
@@ -1498,11 +1550,11 @@ export function CrmManagementWorkspace({
       setReconcileItems(res.data.items);
       setReconcilePagination(res.data.pagination);
     },
-    [isBodOnly],
+    [canResolveDisputes],
   );
 
   useEffect(() => {
-    if (isBodOnly || activeTab !== "reconcile") return;
+    if (!canResolveDisputes || activeTab !== "reconcile") return;
     if (skipInitialReconcileFetchRef.current) {
       skipInitialReconcileFetchRef.current = false;
       return;
@@ -1515,7 +1567,7 @@ export function CrmManagementWorkspace({
     return () => {
       cancelled = true;
     };
-  }, [activeTab, isBodOnly, loadReconcile, reconcilePage, reconcileStatus]);
+  }, [activeTab, canResolveDisputes, loadReconcile, reconcilePage, reconcileStatus]);
 
   const handleSubmitResolve = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -1582,7 +1634,7 @@ export function CrmManagementWorkspace({
 
   const loadDisputes = useCallback(
     async (status: CrmAttributionDisputeFilterStatus, targetPage: number) => {
-      if (isBodOnly) return;
+      if (!canResolveDisputes) return;
       setDisputeLoading(true);
       setDisputeError(null);
       const params = new URLSearchParams({
@@ -1601,11 +1653,11 @@ export function CrmManagementWorkspace({
       setDisputeItems(res.data.items);
       setDisputeTotal(res.data.total);
     },
-    [isBodOnly],
+    [canResolveDisputes],
   );
 
   useEffect(() => {
-    if (isBodOnly || activeTab !== "reconcile") return;
+    if (!canResolveDisputes || activeTab !== "reconcile") return;
     if (skipInitialDisputesFetchRef.current) {
       skipInitialDisputesFetchRef.current = false;
       return;
@@ -1618,7 +1670,7 @@ export function CrmManagementWorkspace({
     return () => {
       cancelled = true;
     };
-  }, [activeTab, disputePage, disputeStatus, isBodOnly, loadDisputes]);
+  }, [activeTab, canResolveDisputes, disputePage, disputeStatus, loadDisputes]);
 
   const handleResolveDispute = async (
     dispute: CrmAttributionDisputeItem,
@@ -1782,7 +1834,7 @@ export function CrmManagementWorkspace({
   }, []);
 
   const loadSettingsData = useCallback(async () => {
-    if (isBodOnly) return;
+    if (!canManageCrm) return;
     setTagsLoading(true);
     setPolicyLoading(true);
     setPolicyError(null);
@@ -1803,10 +1855,10 @@ export function CrmManagementWorkspace({
     } else {
       setPolicyError(policyRes.message);
     }
-  }, [isBodOnly, syncPolicyForm]);
+  }, [canManageCrm, syncPolicyForm]);
 
   const loadChannels = useCallback(async () => {
-    if (isBodOnly || !canAdminPolicy) return;
+    if (!canManageCrm || !canAdminPolicy) return;
     setChannelsLoading(true);
     setChannelsError(null);
     const res = await crmApiFetch<{
@@ -1819,10 +1871,10 @@ export function CrmManagementWorkspace({
       return;
     }
     setChannelsList(res.data.items);
-  }, [canAdminPolicy, isBodOnly]);
+  }, [canAdminPolicy, canManageCrm]);
 
   useEffect(() => {
-    if (isBodOnly || activeTab !== "settings" || !canAdminPolicy) return;
+    if (!canManageCrm || activeTab !== "settings" || !canAdminPolicy) return;
     let cancelled = false;
     queueMicrotask(() => {
       if (cancelled) return;
@@ -1831,7 +1883,7 @@ export function CrmManagementWorkspace({
     return () => {
       cancelled = true;
     };
-  }, [activeTab, canAdminPolicy, isBodOnly, loadChannels]);
+  }, [activeTab, canAdminPolicy, canManageCrm, loadChannels]);
 
   const openChannelModal = (ch: CrmChannelAccountItem | null) => {
     setEditingChannel(ch);
@@ -1908,7 +1960,7 @@ export function CrmManagementWorkspace({
   };
 
   useEffect(() => {
-    if (isBodOnly || activeTab !== "settings") return;
+    if (!canManageCrm || activeTab !== "settings") return;
     if (skipInitialPolicyFetchRef.current) {
       skipInitialPolicyFetchRef.current = false;
       return;
@@ -1921,7 +1973,7 @@ export function CrmManagementWorkspace({
     return () => {
       cancelled = true;
     };
-  }, [activeTab, isBodOnly, loadSettingsData]);
+  }, [activeTab, canManageCrm, loadSettingsData]);
 
   const resetTagForm = () => {
     setEditingTag(null);
@@ -2091,7 +2143,7 @@ export function CrmManagementWorkspace({
 
   const loadAnalytics = useCallback(
     async (f: typeof analyticsFilters) => {
-      if (!access.canViewBodAnalytics && isBodOnly) return;
+      if (!access.canViewBodAnalytics && !canManageCrm) return;
       setAnalyticsLoading(true);
       setAnalyticsError(null);
       const params = new URLSearchParams();
@@ -2111,7 +2163,7 @@ export function CrmManagementWorkspace({
       }
       setAnalyticsData(res.data);
     },
-    [access.canViewBodAnalytics, isBodOnly],
+    [access.canViewBodAnalytics, canManageCrm],
   );
 
   useEffect(() => {
@@ -2516,12 +2568,18 @@ export function CrmManagementWorkspace({
             <StatusBadge tone="info" dot>
               Chế độ BOD
             </StatusBadge>
+          ) : isDelegatedResolverOnly ? (
+            <StatusBadge tone="primary" dot>
+              Ủy quyền giải quyết khiếu nại
+            </StatusBadge>
           ) : null
         }
         description={
           isBodOnly
             ? "Điều chỉnh trọng số chia Lead và theo dõi báo cáo hiệu suất chuyển đổi theo nhân sự nội bộ."
-            : "Điều phối Kho Lead chung, đối soát ghi công với QLDA, báo cáo hiệu suất và cấu hình trọng số, tag màu, chính sách bảo hộ."
+            : isDelegatedResolverOnly
+              ? "Đối soát tiếp nhận lệch dự án / nguồn tuyển và xét duyệt khiếu nại ghi công CRM được ủy quyền."
+              : "Điều phối Kho Lead chung, đối soát ghi công với QLDA, báo cáo hiệu suất và cấu hình trọng số, tag màu, chính sách bảo hộ."
         }
       />
 
@@ -2562,7 +2620,7 @@ export function CrmManagementWorkspace({
         {/* ================================================================= */}
         {/* TAB 1: ĐIỀU PHỐI KHO LEAD (3 SUB-VIEWS)                           */}
         {/* ================================================================= */}
-        {!isBodOnly && activeTab === "queue" ? (
+        {canManageCrm && activeTab === "queue" ? (
           <div role="tabpanel" className={styles.workspace}>
             {/* 3 Interactive Pool Overview KPI Cards (outside Filter Card) */}
             <div
@@ -3605,7 +3663,7 @@ export function CrmManagementWorkspace({
         {/* ================================================================= */}
         {/* TAB 2: ĐỐI SOÁT GHI CÔNG MKT–QLDA                                 */}
         {/* ================================================================= */}
-        {!isBodOnly && activeTab === "reconcile" ? (
+        {canResolveDisputes && activeTab === "reconcile" ? (
           <div role="tabpanel" className={styles.workspace}>
             <div className="space-y-1">
               <h2 className="text-base font-bold text-[var(--navy)]">
@@ -3972,6 +4030,19 @@ export function CrmManagementWorkspace({
                             <StatusBadge tone={badge.tone} dot>
                               {badge.label}
                             </StatusBadge>
+                            {dispute.qlda_response_status === "DECLINED" ? (
+                              <StatusBadge tone="danger">
+                                QLDA từ chối xử lý
+                              </StatusBadge>
+                            ) : dispute.qlda_response_status === "HANDLED" ? (
+                              <StatusBadge tone="success">
+                                QLDA đã xử lý
+                              </StatusBadge>
+                            ) : isOpen ? (
+                              <StatusBadge tone="neutral">
+                                Đã báo QLDA nhập liệu
+                              </StatusBadge>
+                            ) : null}
                             {dispute.worker_code ? (
                               <StatusBadge tone="success">
                                 <UserCheck className="h-3 w-3" aria-hidden="true" />
@@ -4178,7 +4249,35 @@ export function CrmManagementWorkspace({
                                   ) : null}
                                 </span>
                               </div>
+                              {dispute.entry_created_by_display_name ? (
+                                <div className={styles.reconcileMetaItem}>
+                                  <span className={styles.reconcileMetaLabel}>
+                                    QLDA nhập đợt làm việc
+                                  </span>
+                                  <span className={styles.reconcileMetaVal}>
+                                    {dispute.entry_created_by_display_name}
+                                  </span>
+                                </div>
+                              ) : null}
                             </div>
+                            {dispute.qlda_response_status &&
+                            dispute.qlda_response_status !== "PENDING" ? (
+                              <p className="mt-2 rounded-lg border border-border bg-surface px-2.5 py-1.5 text-xs text-foreground">
+                                <strong>
+                                  {dispute.qlda_response_status === "DECLINED"
+                                    ? "Phản hồi từ QLDA (Từ chối xử lý): "
+                                    : "Phản hồi từ QLDA (Đã xử lý): "}
+                                </strong>
+                                {dispute.qlda_response_note ?? "—"}
+                                {dispute.qlda_responded_by_display_name
+                                  ? ` (${dispute.qlda_responded_by_display_name}${
+                                      dispute.qlda_responded_at
+                                        ? ` · ${formatHcmDateTime(dispute.qlda_responded_at)}`
+                                        : ""
+                                    })`
+                                  : ""}
+                              </p>
+                            ) : null}
                           </div>
                         </div>
 
@@ -4281,7 +4380,7 @@ export function CrmManagementWorkspace({
         {/* ================================================================= */}
         {/* BOD-ONLY TAB: TRỌNG SỐ CHIA LEAD (0-PII)                          */}
         {/* ================================================================= */}
-        {isBodOnly && activeTab === "weights" ? (
+        {!canManageCrm && activeTab === "weights" ? (
           <div role="tabpanel" className={styles.workspace}>
             {renderWeightsSection()}
           </div>
@@ -4290,7 +4389,7 @@ export function CrmManagementWorkspace({
         {/* ================================================================= */}
         {/* TAB 4: CẤU HÌNH & TRỌNG SỐ (Manager/Admin consolidated)           */}
         {/* ================================================================= */}
-        {!isBodOnly && activeTab === "settings" ? (
+        {canManageCrm && activeTab === "settings" ? (
           <div role="tabpanel" className={styles.workspace}>
             {/* Section 1: Trọng số chia Lead */}
             {renderWeightsSection()}

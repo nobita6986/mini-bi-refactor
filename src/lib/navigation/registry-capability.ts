@@ -61,6 +61,7 @@ export type NavActorProjection = {
   hasCrmAccess?: boolean;
   hasCrmOperateAccess?: boolean;
   hasCrmManagementAccess?: boolean;
+  hasCrmDisputeResolveAccess?: boolean;
   hasCrmBodAnalyticsAccess?: boolean;
   allowed_worker_tabs?: readonly WorkerOperationsTabId[];
   partner_account?: NavPartnerAccountProjection | null;
@@ -682,6 +683,7 @@ export const crmManagementOrBodNavPredicate: NavCapabilityPredicate = (actor) =>
   isInternalBiActor(actor) &&
   (adminAuthorityNavPredicate(actor) ||
     actor.hasCrmManagementAccess === true ||
+    actor.hasCrmDisputeResolveAccess === true ||
     actor.hasCrmBodAnalyticsAccess === true);
 
 /** Partner Portal predicates: isolated strictly to partner accounts (never worker accounts). */

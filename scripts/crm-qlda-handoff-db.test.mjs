@@ -1219,7 +1219,13 @@ describe("CRM QLDA Handoff, Blank-CCCD Reuse, False-Match Repair & Inactive PM C
       [actors.plainInternal.auth, actors.plainInternal.app, null],
       CASTS.listPendingHandoffs,
     );
-    assert.deepEqual(plainList, { total_count: 0, items: [] });
+    assert.deepEqual(plainList, {
+      total_count: 0,
+      items: [],
+      qlda_disputes_count: 0,
+      qlda_disputes: [],
+      actionable_total_count: 0,
+    });
 
     // Full Admin sees Project B item and honors optional p_project_id filter
     const adminListB = await rpcOn(

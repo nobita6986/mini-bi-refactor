@@ -60,6 +60,7 @@ export type CrmPageAccessProp = {
   canAccess: boolean;
   canOperateLeads: boolean;
   canManageCrm: boolean;
+  canResolveDisputes?: boolean;
   canViewBodAnalytics: boolean;
 };
 

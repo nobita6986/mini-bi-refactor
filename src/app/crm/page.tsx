@@ -44,6 +44,9 @@ export default async function CrmTodayPage() {
   if (access.canOperateLeads) {
     redirect("/?focus=crm");
   }
+  if (access.canResolveDisputes) {
+    redirect("/crm/management?tab=reconcile");
+  }
   if (access.canViewBodAnalytics) {
     redirect("/crm/management?tab=analytics");
   }

@@ -44,8 +44,10 @@ export default async function CrmReEngagementPage() {
       ? "/crm/management?tab=queue"
       : crmAccess?.canOperateLeads
         ? "/crm/leads"
-        : crmAccess?.canViewBodAnalytics
-          ? "/crm/management?tab=analytics"
-          : "/dashboard",
+        : crmAccess?.canResolveDisputes
+          ? "/crm/management?tab=reconcile"
+          : crmAccess?.canViewBodAnalytics
+            ? "/crm/management?tab=analytics"
+            : "/dashboard",
   );
 }

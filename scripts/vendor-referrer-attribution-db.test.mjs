@@ -79,6 +79,7 @@ import {
   CRM_V1_UNIFIED_POOL_RPC_SIGNATURES,
   CRM_QLDA_HANDOFF_RPC_SIGNATURES,
   CRM_PENDING_INTAKE_MISMATCH_RPC_SIGNATURES,
+  CRM_DISPUTE_QLDA_AND_RESOLVER_RPC_SIGNATURES,
   verifyS0T1CSecurityPostconditions,
 } from "./lib/migration-validation.mjs";
 import { runVendorEntryBackfillDryRun } from "./reconcile-vendor-entry-backfill.mjs";
@@ -1746,6 +1747,9 @@ describe("Vendor Referrer Attribution — PG18 Acceptance Suite", () => {
         : 0) +
       (postAppliedFlags.crmPendingIntakeMismatchApplied
         ? CRM_PENDING_INTAKE_MISMATCH_RPC_SIGNATURES.length
+        : 0) +
+      (postAppliedFlags.crmDisputeQldaAndResolverApplied
+        ? CRM_DISPUTE_QLDA_AND_RESOLVER_RPC_SIGNATURES.length
         : 0);
     assert.equal(postcond.details.expectedServiceCount, expectedPostServiceCount);
     assert.equal(postcond.details.actualServiceCount, expectedPostServiceCount);
