@@ -380,14 +380,14 @@ export function workerStatusLabel(status: string | null): string {
 
 export const WORKER_PROVIDER_TYPE_LABELS: Readonly<Record<WorkerProviderType, string>> =
   Object.freeze({
-    hrp: "HRP (gồm CTV)",
+    hrp: "HRP",
     hrp_direct: "HRP trực tiếp",
     hrp_ctv: "Qua CTV",
     vendor: "Vendor",
   });
 
 export function workerProviderTypeLabel(providerType: string | null | undefined): string {
-  if (providerType === "hrp") return WORKER_PROVIDER_TYPE_LABELS.hrp;
+  if (providerType === "hrp") return "HRP (gồm CTV)";
   if (providerType === "hrp_direct") return WORKER_PROVIDER_TYPE_LABELS.hrp_direct;
   if (providerType === "hrp_ctv") return WORKER_PROVIDER_TYPE_LABELS.hrp_ctv;
   if (providerType === "vendor") return WORKER_PROVIDER_TYPE_LABELS.vendor;
