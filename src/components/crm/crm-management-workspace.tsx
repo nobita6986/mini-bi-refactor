@@ -7,6 +7,8 @@ import {
   BarChart3,
   CheckCircle2,
   Megaphone,
+  MessageSquare,
+  Plug,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -74,6 +76,17 @@ import {
   newIdempotencyKey,
 } from "./crm-client-helpers";
 import styles from "./crm-management.module.css";
+import {
+  crmInboxErrorMessage,
+  formatDurationVi,
+  type CrmChannelAccountItem,
+  type CrmChannelKind,
+  type CrmOmnichannelAnalytics,
+} from "./crm-inbox-workspace";
+import {
+  toLocalDatetimeInputValue,
+  vnLocalDatetimeToIso,
+} from "./crm-quick-log-popover";
 import type { CrmPageAccessProp } from "./crm-re-engagement-workspace";
 import { CRM_TAG_COLOR_OPTIONS, CrmTagBadge } from "./crm-tag-badge";
 
@@ -140,6 +153,150 @@ function reconcileStatusBadge(status: string): { label: string; tone: BadgeTone 
     default:
       return { label: status, tone: "neutral" };
   }
+}
+
+export function resolveChannelTokenHealth(
+  ch: Pick<
+    CrmChannelAccountItem,
+    "has_access_token" | "token_expires_at" | "last_refresh_error"
+  >,
+  nowMs = Date.now(),
+): { tone: BadgeTone; label: string; detail: string | null } {
+  if (ch.last_refresh_error) {
+    return {
+      tone: "danger",
+      label: "Lỗi gia hạn token",
+      detail: ch.last_refresh_error,
+    };
+  }
+  if (ch.has_access_token !== true) {
+    return {
+      tone: "warning",
+      label: "Chưa cấu hình token",
+      detail: null,
+    };
+  }
+  if (ch.token_expires_at) {
+    const expMs = Date.parse(ch.token_expires_at);
+    if (Number.isFinite(expMs)) {
+      const diffMs = expMs - nowMs;
+      if (diffMs <= 0) {
+        return {
+          tone: "danger",
+          label: "Token đã hết hạn",
+          detail: `Hết hạn lúc ${formatHcmDateTime(ch.token_expires_at)}`,
+        };
+      }
+      if (diffMs <= 4 * 3_600_000) {
+        const minsLeft = Math.max(1, Math.ceil(diffMs / 60_000));
+        return {
+          tone: "warning",
+          label: `Sắp hết hạn (còn ${minsLeft}p)`,
+          detail: `Hạn: ${formatHcmDateTime(ch.token_expires_at)}`,
+        };
+      }
+      const hoursLeft = Math.floor(diffMs / 3_600_000);
+      return {
+        tone: "success",
+        label: `Token tốt (còn ~${hoursLeft}h)`,
+        detail: `Hạn: ${formatHcmDateTime(ch.token_expires_at)}`,
+      };
+    }
+  }
+  return {
+    tone: "success",
+    label: "Đã lưu token mã hóa",
+    detail: null,
+  };
+}
+
+export function CrmOmnichannelAnalyticsStrip({
+  omnichannel,
+}: {
+  omnichannel: CrmOmnichannelAnalytics | null | undefined;
+}) {
+  if (!omnichannel) return null;
+  const captureRatePct =
+    omnichannel.total_conversations > 0
+      ? Math.round(
+          (omnichannel.phone_captured_count / omnichannel.total_conversations) *
+            1000,
+        ) / 10
+      : 0;
+
+  return (
+    <section
+      aria-label="Hiệu suất Đa kênh (0-PII)"
+      data-testid="crm-omnichannel-analytics-strip"
+      className="space-y-2.5"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="inline-flex items-center gap-2 text-sm font-bold text-[var(--navy)]">
+          <MessageSquare className="h-4 w-4 text-primary" aria-hidden="true" />
+          <span>Hiệu suất Đa kênh (0-PII)</span>
+        </h3>
+        <span className="text-xs text-muted">
+          Zalo OA &amp; Facebook Fanpage · Tổng hợp không chứa PII
+        </span>
+      </div>
+
+      <div className={styles.kpiGrid}>
+        <div className={styles.kpiCard} data-testid="omni-kpi-total">
+          <span className={styles.kpiLabel}>Tổng hội thoại OA/FB</span>
+          <span className={styles.kpiValue}>{omnichannel.total_conversations}</span>
+          <span className={styles.kpiSub}>
+            Zalo OA: {omnichannel.zalo_conversations} · Facebook:{" "}
+            {omnichannel.facebook_conversations}
+          </span>
+        </div>
+
+        <div className={styles.kpiCard} data-testid="omni-kpi-captured">
+          <span className={styles.kpiLabel}>Đã thu SĐT qua chat</span>
+          <span className={styles.kpiValue}>{omnichannel.phone_captured_count}</span>
+          <span className={styles.kpiSub}>
+            Tỷ lệ thu SĐT: {captureRatePct}%
+          </span>
+        </div>
+
+        <div
+          className={styles.kpiCard}
+          data-testid="omni-kpi-sla"
+          style={
+            omnichannel.sla_breached_open_count > 0
+              ? {
+                  borderColor: "color-mix(in srgb, #e11d48 40%, var(--border))",
+                  backgroundColor: "color-mix(in srgb, #e11d48 6%, var(--surface))",
+                }
+              : undefined
+          }
+        >
+          <span className={styles.kpiLabel}>Trễ SLA &gt; 10 phút</span>
+          <span
+            className={styles.kpiValue}
+            style={
+              omnichannel.sla_breached_open_count > 0
+                ? { color: "#be123c" }
+                : undefined
+            }
+          >
+            {omnichannel.sla_breached_open_count}
+          </span>
+          <span className={styles.kpiSub}>Hội thoại đang mở quá hạn phản hồi</span>
+        </div>
+
+        <div
+          className={`${styles.kpiCard} ${styles.kpiCardHighlight}`}
+          data-testid="omni-kpi-frt"
+        >
+          <span className={styles.kpiLabel}>Phản hồi lần đầu TB</span>
+          <span className={styles.kpiValue}>
+            {formatDurationVi(omnichannel.avg_first_response_seconds)}
+          </span>
+          <span className={styles.kpiSub}>Tính từ lúc tạo hội thoại</span>
+        </div>
+      </div>
+    </section>
+  );
 }
 
 export function CrmManagementWorkspace({
@@ -613,6 +770,27 @@ export function CrmManagementWorkspace({
   const [newPolicyKeyword, setNewPolicyKeyword] = useState("");
   const [policyBusy, setPolicyBusy] = useState(false);
 
+  // Channel Accounts (Full Admin / CRM_ADMIN only)
+  const [channelsList, setChannelsList] = useState<CrmChannelAccountItem[]>([]);
+  const [channelsLoading, setChannelsLoading] = useState(false);
+  const [channelsError, setChannelsError] = useState<string | null>(null);
+  const [channelDialogOpen, setChannelDialogOpen] = useState(false);
+  const [editingChannel, setEditingChannel] = useState<CrmChannelAccountItem | null>(
+    null,
+  );
+  const [chKind, setChKind] = useState<CrmChannelKind>("ZALO_OA");
+  const [chExternalId, setChExternalId] = useState("");
+  const [chDisplayName, setChDisplayName] = useState("");
+  const [chAppId, setChAppId] = useState("");
+  const [chBotAppId, setChBotAppId] = useState("");
+  const [chAccessToken, setChAccessToken] = useState("");
+  const [chRefreshToken, setChRefreshToken] = useState("");
+  const [chTokenExpiresInput, setChTokenExpiresInput] = useState("");
+  const [chZnsTemplateId, setChZnsTemplateId] = useState("");
+  const [chOaPublicUrl, setChOaPublicUrl] = useState("");
+  const [chActive, setChActive] = useState(true);
+  const [chBusy, setChBusy] = useState(false);
+
   const canAdminPolicy = fullAccess?.can_admin_crm === true;
 
   const syncPolicyForm = useCallback((p: CrmPolicySettings) => {
@@ -655,6 +833,108 @@ export function CrmManagementWorkspace({
       setPolicyError(policyRes.message);
     }
   }, [isBodOnly, syncPolicyForm]);
+
+  const loadChannels = useCallback(async () => {
+    if (isBodOnly || !canAdminPolicy) return;
+    setChannelsLoading(true);
+    setChannelsError(null);
+    const res = await crmApiFetch<{
+      items: CrmChannelAccountItem[];
+      is_admin_view: boolean;
+    }>("/api/crm/channels?include_inactive=true");
+    setChannelsLoading(false);
+    if (!res.ok) {
+      setChannelsError(crmInboxErrorMessage(res.code, res.message));
+      return;
+    }
+    setChannelsList(res.data.items);
+  }, [canAdminPolicy, isBodOnly]);
+
+  useEffect(() => {
+    if (isBodOnly || activeTab !== "settings" || !canAdminPolicy) return;
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (cancelled) return;
+      void loadChannels();
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeTab, canAdminPolicy, isBodOnly, loadChannels]);
+
+  const openChannelModal = (ch: CrmChannelAccountItem | null) => {
+    setEditingChannel(ch);
+    setChKind(ch?.channel_kind ?? "ZALO_OA");
+    setChExternalId(ch?.external_account_id ?? "");
+    setChDisplayName(ch?.display_name ?? "");
+    setChAppId(ch?.app_id ?? "");
+    setChBotAppId(ch?.bot_app_id ?? "");
+    setChAccessToken("");
+    setChRefreshToken("");
+    setChTokenExpiresInput(
+      ch?.token_expires_at
+        ? toLocalDatetimeInputValue(new Date(ch.token_expires_at))
+        : "",
+    );
+    setChZnsTemplateId(ch?.zns_invite_template_id ?? "");
+    setChOaPublicUrl(ch?.oa_public_url ?? "");
+    setChActive(ch ? ch.active : true);
+    setChannelDialogOpen(true);
+  };
+
+  const handleSaveChannel = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!canAdminPolicy) return;
+    const tokenExpiresIso = chTokenExpiresInput.trim()
+      ? vnLocalDatetimeToIso(chTokenExpiresInput)
+      : null;
+
+    setChBusy(true);
+    const key = newIdempotencyKey("channel");
+    const res = await crmJsonRequest<{ channel_account: CrmChannelAccountItem }>(
+      "/api/crm/channels",
+      {
+        method: "POST",
+        idempotencyKey: key,
+        body: {
+          channel_account_id: editingChannel?.channel_account_id ?? null,
+          expected_version: editingChannel ? editingChannel.version : null,
+          channel_kind: chKind,
+          external_account_id: chExternalId.trim(),
+          display_name: chDisplayName.trim(),
+          app_id: chAppId.trim(),
+          bot_app_id: chBotAppId.trim() || null,
+          access_token: chAccessToken.trim() || null,
+          refresh_token: chRefreshToken.trim() || null,
+          token_expires_at: tokenExpiresIso,
+          zns_invite_template_id: chZnsTemplateId.trim() || null,
+          oa_public_url: chOaPublicUrl.trim() || null,
+          active: chActive,
+          idempotency_key: key,
+        },
+      },
+    );
+    setChBusy(false);
+    if (!res.ok) {
+      notify.error({
+        title: "Không lưu được cấu hình kênh",
+        description: crmInboxErrorMessage(res.code, res.message),
+      });
+      if (res.code === "VERSION_CONFLICT") {
+        await loadChannels();
+      }
+      return;
+    }
+    notify.success({
+      title: editingChannel
+        ? `Đã cập nhật kênh "${res.data.channel_account.display_name}"`
+        : `Đã kết nối kênh "${res.data.channel_account.display_name}"`,
+    });
+    setChannelDialogOpen(false);
+    setChAccessToken("");
+    setChRefreshToken("");
+    await loadChannels();
+  };
 
   useEffect(() => {
     if (isBodOnly || activeTab !== "settings") return;
@@ -2018,6 +2298,162 @@ export function CrmManagementWorkspace({
                 </form>
               )}
             </Card>
+
+            {/* Section C: Kết nối Kênh Zalo OA & Fanpage (Full Admin / CRM_ADMIN only) */}
+            {canAdminPolicy ? (
+              <div className="col-span-full" data-testid="crm-channels-card">
+                <Card>
+                <CardHeader
+                  title="Kết nối Kênh Zalo OA & Fanpage"
+                  description="Quản lý tài khoản Zalo OA và Facebook Fanpage kết nối Hộp thư đa kênh. Token truy cập luôn được mã hóa và không bao giờ hiển thị lại."
+                  action={
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={channelsLoading}
+                        onClick={() => void loadChannels()}
+                      >
+                        <RefreshCw
+                          className={
+                            channelsLoading ? "h-3.5 w-3.5 animate-spin" : "h-3.5 w-3.5"
+                          }
+                          aria-hidden="true"
+                        />
+                        Làm mới
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="primary"
+                        size="sm"
+                        data-testid="crm-channels-add-btn"
+                        onClick={() => openChannelModal(null)}
+                      >
+                        <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                        Thêm kênh kết nối
+                      </Button>
+                    </div>
+                  }
+                />
+
+                {channelsError ? <ErrorState detail={channelsError} /> : null}
+
+                {channelsLoading && channelsList.length === 0 ? (
+                  <div className="h-24 animate-pulse rounded-xl bg-surface-muted" />
+                ) : channelsList.length === 0 ? (
+                  <EmptyState
+                    title="Chưa kết nối kênh Zalo OA hoặc Fanpage nào"
+                    description="Bấm Thêm kênh kết nối để cấu hình OA ID / Page ID, App ID và token mã hóa."
+                  />
+                ) : (
+                  <DataTableContainer>
+                    <table className={DATA_TABLE_CLASS}>
+                      <thead className={DATA_TABLE_HEAD_CLASS}>
+                        <tr>
+                          <th className={DATA_TABLE_TH_CLASS}>Tên kênh &amp; Loại</th>
+                          <th className={DATA_TABLE_TH_CLASS}>OA / Page ID &amp; App ID</th>
+                          <th className={DATA_TABLE_TH_CLASS}>Sức khỏe Token (Zalo 25h)</th>
+                          <th className={DATA_TABLE_TH_CLASS}>Mẫu ZNS / Trạng thái</th>
+                          <th className={`${DATA_TABLE_TH_CLASS} text-right`}>
+                            Thao tác
+                          </th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {channelsList.map((ch) => {
+                          const health = resolveChannelTokenHealth(ch);
+                          return (
+                            <tr
+                              key={ch.channel_account_id}
+                              className={DATA_TABLE_ROW_CLASS}
+                              data-testid={`crm-channel-row-${ch.channel_account_id}`}
+                            >
+                              <td data-card-header="true" className={DATA_TABLE_TD_CLASS}>
+                                <div className="flex flex-col gap-1">
+                                  <span className="font-semibold text-[var(--navy)]">
+                                    {ch.display_name}
+                                  </span>
+                                  <div>
+                                    <StatusBadge
+                                      tone={
+                                        ch.channel_kind === "ZALO_OA" ? "info" : "primary"
+                                      }
+                                    >
+                                      {ch.channel_kind === "ZALO_OA"
+                                        ? "Zalo OA"
+                                        : "Facebook Fanpage"}
+                                    </StatusBadge>
+                                  </div>
+                                </div>
+                              </td>
+                              <td data-label="OA / Page ID" className={DATA_TABLE_TD_CLASS}>
+                                <div className="flex flex-col gap-0.5 text-xs font-mono">
+                                  <span>ID: {ch.external_account_id}</span>
+                                  <span className="text-muted">
+                                    App: {ch.app_id ?? "—"}
+                                  </span>
+                                  {ch.bot_app_id ? (
+                                    <span className="text-muted">
+                                      Bot App: {ch.bot_app_id}
+                                    </span>
+                                  ) : null}
+                                </div>
+                              </td>
+                              <td data-label="Sức khỏe Token" className={DATA_TABLE_TD_CLASS}>
+                                <div className="flex flex-col gap-1">
+                                  <div>
+                                    <StatusBadge tone={health.tone} dot>
+                                      {health.label}
+                                    </StatusBadge>
+                                  </div>
+                                  {health.detail ? (
+                                    <span className="text-xs text-muted">
+                                      {health.detail}
+                                    </span>
+                                  ) : null}
+                                  {ch.has_refresh_token ? (
+                                    <span className="text-[11px] text-muted">
+                                      Refresh token: Đã lưu mã hóa
+                                    </span>
+                                  ) : null}
+                                </div>
+                              </td>
+                              <td data-label="ZNS & Trạng thái" className={DATA_TABLE_TD_CLASS}>
+                                <div className="flex flex-col gap-1">
+                                  <StatusBadge tone={ch.active ? "success" : "neutral"}>
+                                    {ch.active ? "Đang hoạt động" : "Tạm dừng"}
+                                  </StatusBadge>
+                                  {ch.channel_kind === "ZALO_OA" ? (
+                                    <span className="text-xs text-muted font-mono">
+                                      ZNS:{" "}
+                                      {ch.zns_invite_template_id ?? "Chưa cấu hình"}
+                                    </span>
+                                  ) : null}
+                                </div>
+                              </td>
+                              <td data-card-actions="true" className={DATA_TABLE_TD_CLASS}>
+                                <RowActionCluster>
+                                  <Button
+                                    type="button"
+                                    variant="outline"
+                                    size="sm"
+                                    onClick={() => openChannelModal(ch)}
+                                  >
+                                    Sửa
+                                  </Button>
+                                </RowActionCluster>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </DataTableContainer>
+                )}
+                </Card>
+              </div>
+            ) : null}
           </div>
         ) : null}
 
@@ -2225,6 +2661,17 @@ export function CrmManagementWorkspace({
                     </span>
                   </div>
                 </section>
+
+                {/* Omnichannel 0-PII Performance Strip */}
+                <CrmOmnichannelAnalyticsStrip
+                  omnichannel={
+                    (
+                      analyticsData as CrmAnalyticsSummary & {
+                        omnichannel?: CrmOmnichannelAnalytics;
+                      }
+                    ).omnichannel
+                  }
+                />
 
                 {/* UX-7 Matrix: Nỗ lực Chăm sóc × Kết quả Convert theo nhân sự MKT */}
                 <Card>
@@ -2730,6 +3177,212 @@ export function CrmManagementWorkspace({
               {resolveDialog?.decision === "APPROVE"
                 ? "Xác nhận Duyệt"
                 : "Xác nhận Từ chối"}
+            </Button>
+          </div>
+        </form>
+      </FormDialog>
+
+      {/* Channel Account Upsert Modal (Admin only) */}
+      <FormDialog
+        open={channelDialogOpen}
+        onOpenChange={(open) => {
+          if (!open && !chBusy) setChannelDialogOpen(false);
+        }}
+        title={
+          editingChannel
+            ? `Cập nhật Kênh: ${editingChannel.display_name}`
+            : "Thêm Kênh Zalo OA / Fanpage"
+        }
+        description="Access Token và Refresh Token được mã hóa AES-256-GCM trên máy chủ và không bao giờ hiển thị lại."
+        closeDisabled={chBusy}
+      >
+        <form onSubmit={(e) => void handleSaveChannel(e)} className="space-y-3.5">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div className={styles.fieldGroup}>
+              <label htmlFor="ch-kind" className={styles.fieldLabel}>
+                Loại kênh *
+              </label>
+              <select
+                id="ch-kind"
+                className={styles.inputControl}
+                value={chKind}
+                onChange={(e) => setChKind(e.target.value as CrmChannelKind)}
+              >
+                <option value="ZALO_OA">Zalo OA</option>
+                <option value="FACEBOOK_PAGE">Facebook Fanpage</option>
+              </select>
+            </div>
+            <div className={styles.fieldGroup}>
+              <label htmlFor="ch-name" className={styles.fieldLabel}>
+                Tên hiển thị *
+              </label>
+              <input
+                id="ch-name"
+                type="text"
+                required
+                maxLength={160}
+                className={styles.inputControl}
+                placeholder="VD: HRPartner Tuyển dụng Miền Bắc"
+                value={chDisplayName}
+                onChange={(e) => setChDisplayName(e.target.value)}
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div className={styles.fieldGroup}>
+              <label htmlFor="ch-ext-id" className={styles.fieldLabel}>
+                {chKind === "ZALO_OA" ? "Zalo OA ID *" : "Facebook Page ID *"}
+              </label>
+              <input
+                id="ch-ext-id"
+                type="text"
+                required
+                maxLength={128}
+                className={`${styles.inputControl} font-mono`}
+                placeholder={chKind === "ZALO_OA" ? "VD: 312456789012345" : "VD: 109876543210987"}
+                value={chExternalId}
+                onChange={(e) => setChExternalId(e.target.value)}
+              />
+            </div>
+            <div className={styles.fieldGroup}>
+              <label htmlFor="ch-app-id" className={styles.fieldLabel}>
+                App ID (BI CRM) *
+              </label>
+              <input
+                id="ch-app-id"
+                type="text"
+                required
+                maxLength={128}
+                className={`${styles.inputControl} font-mono`}
+                placeholder="App ID dùng để gọi API gửi tin"
+                value={chAppId}
+                onChange={(e) => setChAppId(e.target.value)}
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div className={styles.fieldGroup}>
+              <label htmlFor="ch-bot-app-id" className={styles.fieldLabel}>
+                Bot App ID (n8n · tùy chọn)
+              </label>
+              <input
+                id="ch-bot-app-id"
+                type="text"
+                maxLength={128}
+                className={`${styles.inputControl} font-mono`}
+                placeholder="Phân biệt tin Bot trả lời"
+                value={chBotAppId}
+                onChange={(e) => setChBotAppId(e.target.value)}
+              />
+            </div>
+            <div className={styles.fieldGroup}>
+              <label htmlFor="ch-expires" className={styles.fieldLabel}>
+                Thời điểm hết hạn Access Token
+              </label>
+              <input
+                id="ch-expires"
+                type="datetime-local"
+                className={styles.inputControl}
+                value={chTokenExpiresInput}
+                onChange={(e) => setChTokenExpiresInput(e.target.value)}
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div className={styles.fieldGroup}>
+              <label htmlFor="ch-access-token" className={styles.fieldLabel}>
+                Access Token {editingChannel ? "(để trống để giữ nguyên)" : ""}
+              </label>
+              <input
+                id="ch-access-token"
+                type="password"
+                autoComplete="new-password"
+                className={`${styles.inputControl} font-mono`}
+                placeholder={
+                  editingChannel?.has_access_token
+                    ? "•••••••• (đã lưu mã hóa)"
+                    : "Nhập Access Token..."
+                }
+                value={chAccessToken}
+                onChange={(e) => setChAccessToken(e.target.value)}
+              />
+            </div>
+            <div className={styles.fieldGroup}>
+              <label htmlFor="ch-refresh-token" className={styles.fieldLabel}>
+                Refresh Token (Zalo 25h · tùy chọn)
+              </label>
+              <input
+                id="ch-refresh-token"
+                type="password"
+                autoComplete="new-password"
+                className={`${styles.inputControl} font-mono`}
+                placeholder={
+                  editingChannel?.has_refresh_token
+                    ? "•••••••• (đã lưu mã hóa)"
+                    : "Nhập Refresh Token Zalo..."
+                }
+                value={chRefreshToken}
+                onChange={(e) => setChRefreshToken(e.target.value)}
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div className={styles.fieldGroup}>
+              <label htmlFor="ch-zns-tpl" className={styles.fieldLabel}>
+                Mã mẫu ZNS mời tư vấn (tùy chọn)
+              </label>
+              <input
+                id="ch-zns-tpl"
+                type="text"
+                maxLength={128}
+                className={`${styles.inputControl} font-mono`}
+                placeholder="VD: 345678"
+                value={chZnsTemplateId}
+                onChange={(e) => setChZnsTemplateId(e.target.value)}
+              />
+            </div>
+            <div className={styles.fieldGroup}>
+              <label htmlFor="ch-oa-url" className={styles.fieldLabel}>
+                Link OA công khai (https://)
+              </label>
+              <input
+                id="ch-oa-url"
+                type="url"
+                maxLength={500}
+                className={styles.inputControl}
+                placeholder="https://zalo.me/..."
+                value={chOaPublicUrl}
+                onChange={(e) => setChOaPublicUrl(e.target.value)}
+              />
+            </div>
+          </div>
+
+          <label className="inline-flex min-h-11 items-center gap-2 text-sm font-medium cursor-pointer">
+            <input
+              type="checkbox"
+              className={styles.checkboxTouch}
+              checked={chActive}
+              onChange={(e) => setChActive(e.target.checked)}
+            />
+            Kênh đang hoạt động
+          </label>
+
+          <div className="flex justify-end gap-2 pt-2">
+            <Button
+              type="button"
+              variant="ghost"
+              disabled={chBusy}
+              onClick={() => setChannelDialogOpen(false)}
+            >
+              Hủy
+            </Button>
+            <Button type="submit" variant="primary" loading={chBusy}>
+              <Plug className="h-4 w-4" aria-hidden="true" />
+              {editingChannel ? "Lưu cập nhật kênh" : "Kết nối kênh"}
             </Button>
           </div>
         </form>

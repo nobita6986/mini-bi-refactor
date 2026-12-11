@@ -13,6 +13,7 @@ export const SAFE_AUTH_DESTINATIONS = [
   "/recruitment-posts",
   "/crm",
   "/crm/leads",
+  "/crm/inbox",
   "/crm/re-engagement",
   "/crm/management",
   "/bulletins",
@@ -296,6 +297,11 @@ export function resolveSafeAuthDestination(next: string | null | undefined): str
     if (workerId) reconstructed.set("worker_id", workerId);
     const qs = reconstructed.toString();
     return qs ? `${path}?${qs}` : path;
+  }
+
+  if (path === "/crm/inbox") {
+    const conversationId = sanitizeUuidParam(searchParams.get("conversationId"));
+    return conversationId ? `${path}?conversationId=${conversationId}` : path;
   }
 
   const allowedTabs = ALLOWED_ROUTE_TABS[path];

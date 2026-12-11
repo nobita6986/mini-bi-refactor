@@ -528,6 +528,7 @@ test("filterEntriesForActor: owner (đủ 3 admin) + viewport=mobile → đầy 
     "catalog-teams",
     "catalog-vendors",
     "cccd-review",
+    "crm-inbox",
     "crm-leads",
     "crm-management",
     "crm-re-engagement",
@@ -613,6 +614,7 @@ test("CURRENT_NAV_ENTRIES giữ nguyên một registry duy nhất (không tạo 
     "catalog-vendors",
     "cccd-review",
     "change-requests",
+    "crm-inbox",
     "crm-leads",
     "crm-management",
     "crm-re-engagement",
@@ -977,7 +979,7 @@ test("Global IA representative actor matrix: Recruiter/Nhân viên, Team Leader,
     {
       id: "crm",
       label: "Chăm sóc NLĐ",
-      children: ["crm-today", "crm-leads", "crm-re-engagement", "crm-management"],
+      children: ["crm-today", "crm-leads", "crm-inbox", "crm-re-engagement", "crm-management"],
     },
     {
       id: "attendance-leave",
@@ -2494,6 +2496,31 @@ test("CRM nav predicates enforce fail-closed role scoping for Agent, Manager, BO
   const bodViewer = { capabilities: [], scopes: [], hasCrmAccess: true, hasCrmOperateAccess: false, hasCrmManagementAccess: false, hasCrmBodAnalyticsAccess: true };
   assert.equal(crmOperateNavPredicate(bodViewer), false);
   assert.equal(crmManagementOrBodNavPredicate(bodViewer), true);
+  const inboxEntry = CURRENT_NAV_ENTRIES.find((entry) => entry.id === "crm-inbox");
+  assert.ok(inboxEntry, "crm-inbox entry exists");
+  assert.equal(inboxEntry.label, "Hộp thư OA & Fanpage");
+  assert.equal(inboxEntry.path, "/crm/inbox");
+  assert.equal(inboxEntry.group, "crm");
+  assert.equal(
+    decideNavEntryVisibility({
+      capabilityKey: inboxEntry.capability,
+      actor: bodViewer,
+      viewport: "desktop",
+      entryVisibleInViewport: inboxEntry.visibility.desktop,
+    }),
+    false,
+    "CRM_BOD_VIEWER must NOT see /crm/inbox in navigation",
+  );
+  assert.equal(
+    decideNavEntryVisibility({
+      capabilityKey: inboxEntry.capability,
+      actor: agent,
+      viewport: "desktop",
+      entryVisibleInViewport: inboxEntry.visibility.desktop,
+    }),
+    true,
+    "CRM_AGENT with can_operate_leads sees /crm/inbox",
+  );
 
   const manager = { capabilities: [], scopes: [], hasCrmAccess: true, hasCrmOperateAccess: true, hasCrmManagementAccess: true, hasCrmBodAnalyticsAccess: true };
   assert.equal(crmOperateNavPredicate(manager), true);

@@ -38,6 +38,7 @@ const EXPECTED_CURRENT_IDS = [
   "catalog-vendors",
   "cccd-review",
   "change-requests",
+  "crm-inbox",
   "crm-leads",
   "crm-management",
   "crm-re-engagement",
@@ -122,7 +123,7 @@ test("Global IA nav groups enforce 6-item internal hierarchy and preserve extern
       {
         id: "crm",
         label: "Chăm sóc NLĐ",
-        children: ["crm-today", "crm-leads", "crm-re-engagement", "crm-management"],
+        children: ["crm-today", "crm-leads", "crm-inbox", "crm-re-engagement", "crm-management"],
       },
       {
         id: "attendance-leave",
@@ -579,6 +580,8 @@ test("findEntryByPath & findActiveNavEntry hỗ trợ query params, matchPaths v
   assert.equal(findEntryByPath("/crm/unknown"), undefined);
   assert.equal(findEntryByPath("/crm/leads")?.id, "crm-leads");
   assert.equal(findEntryByPath("/crm/leads/11111111-1111-4111-8111-111111111111")?.id, "crm-leads");
+  assert.equal(findEntryByPath("/crm/inbox")?.id, "crm-inbox");
+  assert.equal(findEntryByPath("/crm/inbox", "conversationId=11111111-1111-4111-8111-111111111111")?.id, "crm-inbox");
   assert.equal(findEntryByPath("/crm/re-engagement")?.id, "crm-re-engagement");
   assert.equal(findEntryByPath("/crm/management")?.id, "crm-management");
   assert.equal(findEntryByPath("/crm/management", "tab=analytics")?.id, "crm-management");

@@ -1064,6 +1064,14 @@ export type CrmAnalyticsSummary = {
     converted_count: number;
     conversion_rate_pct: number;
   }>;
+  omnichannel?: {
+    total_conversations: number;
+    zalo_conversations: number;
+    facebook_conversations: number;
+    phone_captured_count: number;
+    sla_breached_open_count: number;
+    avg_first_response_seconds: number | null;
+  };
 };
 
 // =============================================================================

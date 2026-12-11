@@ -179,6 +179,8 @@ import {
   CRM_V1_FOUNDATION_RPC_SIGNATURES,
   CRM_V1_PHASE2_MIGRATION_NAME,
   CRM_V1_PHASE2_RPC_SIGNATURES,
+  CRM_V1_PHASE3_OMNICHANNEL_MIGRATION_NAME,
+  CRM_V1_PHASE3_OMNICHANNEL_RPC_SIGNATURES,
   PUBLIC_JOB_APPLICATIONS_MIGRATION_NAME,
   PUBLIC_JOB_APPLICATIONS_RPC_SIGNATURES,
   WORK_REPORT_ASSIGNMENT_ACCESS_PROBE_RPC_SIGNATURE,
@@ -1274,6 +1276,9 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
         ...(names.includes(CRM_V1_PHASE2_MIGRATION_NAME)
           ? CRM_V1_PHASE2_RPC_SIGNATURES
           : []),
+        ...(names.includes(CRM_V1_PHASE3_OMNICHANNEL_MIGRATION_NAME)
+          ? CRM_V1_PHASE3_OMNICHANNEL_RPC_SIGNATURES
+          : []),
         WORK_REPORT_ASSIGNMENT_ACCESS_PROBE_RPC_SIGNATURE);
       const retireVendorReferrerApplied = names.includes(RETIRE_VENDOR_REFERRER_FLOW_MIGRATION_NAME);
       const financeV2RpcsApplied = names.includes(FINANCE_V2_RPCS_MIGRATION_NAME);
@@ -1416,6 +1421,9 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
             : []),
           ...(names.includes(CRM_V1_PHASE2_MIGRATION_NAME)
             ? CRM_V1_PHASE2_RPC_SIGNATURES
+            : []),
+          ...(names.includes(CRM_V1_PHASE3_OMNICHANNEL_MIGRATION_NAME)
+            ? CRM_V1_PHASE3_OMNICHANNEL_RPC_SIGNATURES
             : []),
           WORK_REPORT_ASSIGNMENT_ACCESS_PROBE_RPC_SIGNATURE]
           .filter((sig) => !PR28_CLEANUP_RETIRED_RPC_SIGNATURES.includes(sig))
@@ -2346,6 +2354,47 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
               `grant execute on function ${sig.toLowerCase()} to service_role;`,
             ),
             `CRM V1 Phase 2 RPC ${sig} grants EXECUTE only to service_role`,
+          );
+        }
+      }
+      if (names.includes(CRM_V1_PHASE3_OMNICHANNEL_MIGRATION_NAME)) {
+        const crmP3Migration = await readFile(
+          path.join(MIGRATION_DIR, CRM_V1_PHASE3_OMNICHANNEL_MIGRATION_NAME),
+          "utf8",
+        );
+        const crmP3Normalized = crmP3Migration
+          .replace(/\s+/g, " ")
+          .replace(/\(\s+/g, "(")
+          .replace(/\s+\)/g, ")")
+          .replace(/\btimestamptz\b/gi, "timestamp with time zone")
+          .toLowerCase();
+        for (const sig of [
+          ...CRM_V1_PHASE3_OMNICHANNEL_RPC_SIGNATURES,
+          "public.crm_get_analytics_summary_v1(uuid, uuid, date, date, text, uuid, text)",
+        ]) {
+          assert.ok(
+            crmP3Normalized.includes(
+              `revoke all on function ${sig.toLowerCase()} from public, anon, authenticated, service_role;`,
+            ),
+            `CRM V1 Phase 3 RPC ${sig} revokes inherited RPC grants`,
+          );
+          assert.ok(
+            crmP3Normalized.includes(
+              `grant execute on function ${sig.toLowerCase()} to service_role;`,
+            ),
+            `CRM V1 Phase 3 RPC ${sig} grants EXECUTE only to service_role`,
+          );
+        }
+        for (const internalSig of [
+          "public.crm__internal_trg_conversation_messages_append_only()",
+          "public.crm__internal_extract_first_vn_phone(text)",
+          "public.crm__internal_redact_phones_in_text(text)",
+        ]) {
+          assert.ok(
+            crmP3Normalized.includes(
+              `revoke all on function ${internalSig} from public, anon, authenticated, service_role;`,
+            ),
+            `CRM V1 Phase 3 internal helper ${internalSig} revokes all EXECUTE grants`,
           );
         }
       }
@@ -3301,10 +3350,11 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
           }
         }
 
-        // CRM V1 Foundation & Phase 2 strict security boundary: FORCE-RLS 0-grant tables,
+        // CRM V1 Foundation, Phase 2 & Phase 3 strict security boundary: FORCE-RLS 0-grant tables,
         // service_role-only public RPCs, and 0-grant crm__internal_* helpers.
         if (names.includes(CRM_V1_FOUNDATION_MIGRATION_NAME)) {
           const crmPhase2Applied = names.includes(CRM_V1_PHASE2_MIGRATION_NAME);
+          const crmPhase3Applied = names.includes(CRM_V1_PHASE3_OMNICHANNEL_MIGRATION_NAME);
           const crmTables = [
             "crm_policy_settings",
             "crm_policy_revisions",
@@ -3319,6 +3369,9 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
             "crm_conversions",
             "crm_idempotency_ledger",
             ...(crmPhase2Applied ? ["crm_tags", "crm_care_cycle_tags"] : []),
+            ...(crmPhase3Applied
+              ? ["crm_channel_accounts", "crm_conversations", "crm_conversation_messages"]
+              : []),
           ];
           const { rows: crmTableRows } = await client.query(
             `select c.relname,
@@ -3382,11 +3435,21 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
                   "public.crm_get_reference_catalogs_v1(uuid, uuid)",
                 ]
               : []),
+            ...(crmPhase3Applied
+              ? [
+                  "public.crm_list_channel_accounts_v1(uuid, uuid, boolean)",
+                  "public.crm_get_channel_credentials_internal_v1(uuid, text, text, integer)",
+                  "public.crm_list_conversations_v1(uuid, uuid, text, text, uuid, boolean, text, integer, integer)",
+                  "public.crm_get_conversation_thread_v1(uuid, uuid, uuid, uuid, uuid, integer)",
+                  "public.crm_list_quick_replies_v1(uuid, uuid, text)",
+                ]
+              : []),
           ]);
 
           const expectedCrmRpcs = [
             ...CRM_V1_FOUNDATION_RPC_SIGNATURES,
             ...(crmPhase2Applied ? CRM_V1_PHASE2_RPC_SIGNATURES : []),
+            ...(crmPhase3Applied ? CRM_V1_PHASE3_OMNICHANNEL_RPC_SIGNATURES : []),
           ];
 
           const { rows: actualPublicCrmRpcs } = await client.query(
@@ -3461,8 +3524,21 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
                 and p.proname like 'crm\\_\\_internal\\_%' escape '\\'
               order by 1`,
           );
-          const minInternalCount = crmPhase2Applied ? 12 : 10;
+          const minInternalCount = crmPhase3Applied ? 15 : crmPhase2Applied ? 12 : 10;
           assert.ok(crmInternals.length >= minInternalCount, `expected >= ${minInternalCount} crm__internal_* functions, found ${crmInternals.length}`);
+          if (crmPhase3Applied) {
+            const internalSet = new Set(crmInternals.map((r) => r.sig.replace(/^public\./, "")));
+            for (const expectedInternal of [
+              "crm__internal_trg_conversation_messages_append_only()",
+              "crm__internal_extract_first_vn_phone(text)",
+              "crm__internal_redact_phones_in_text(text)",
+            ]) {
+              assert.ok(
+                internalSet.has(expectedInternal),
+                `CRM Phase 3 internal helper public.${expectedInternal} must exist with 0 execute grants`,
+              );
+            }
+          }
           for (const row of crmInternals) {
             assert.equal(row.pub_exec, false, `${row.sig} denies PUBLIC EXECUTE`);
             assert.equal(row.anon_exec, false, `${row.sig} denies anon EXECUTE`);
@@ -3490,6 +3566,19 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
                 (error) => error?.code === "42501",
                 `${role} must be denied EXECUTE on crm_resolve_actor_access`,
               );
+              if (crmPhase3Applied) {
+                for (const sig of CRM_V1_PHASE3_OMNICHANNEL_RPC_SIGNATURES) {
+                  const match = /^(public\.[^(]+)\((.*)\)$/.exec(sig);
+                  assert.ok(match, `parse phase3 RPC sig ${sig}`);
+                  const argTypes = match[2] ? match[2].split(",").map((s) => s.trim()) : [];
+                  const nullArgs = argTypes.map((t) => `null::${t}`).join(", ");
+                  await assert.rejects(
+                    client.query(`select ${match[1]}(${nullArgs})`),
+                    (error) => error?.code === "42501",
+                    `${role} must be denied EXECUTE on ${sig}`,
+                  );
+                }
+              }
             } finally {
               await client.query("reset role");
             }
