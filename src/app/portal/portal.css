@@ -5119,6 +5119,10 @@ html[data-theme="executive-gold"],
 }
 
 @media (max-width: 899px) {
+  .portal-about-cinema[data-stage-mode="flow"] .portal-about-chapter {
+    scroll-margin-top: 6.5rem;
+  }
+
   .portal-about-cinema[data-stage-mode="flow"] .portal-about-ch1 {
     min-height: 600px;
   }

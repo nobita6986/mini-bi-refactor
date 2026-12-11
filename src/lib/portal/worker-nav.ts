@@ -1,7 +1,9 @@
 import "server-only";
 
+import { cache } from "react";
 import { headers } from "next/headers";
 import { getDirectEntryActor } from "../auth/direct-entry-session.ts";
+import type { DirectEntrySessionResult } from "../auth/direct-entry-session-core.ts";
 import type { ActorResolution } from "../auth/direct-entry-v2.ts";
 import { createDirectEntryActorRepository } from "../direct-entry/actor-context-repository.ts";
 import { createServiceSupabaseClient } from "../supabase/server.ts";
@@ -16,6 +18,11 @@ import {
   normalizeVietnamPhone,
   type SafeWorkerApplicant,
 } from "./jobs-contract.ts";
+import {
+  PUBLIC_PORTAL_NAV_SESSION_TIMEOUT_MS,
+  resolvePublicPortalNavFromActor,
+  runWithNavSessionTimeout,
+} from "./worker-nav-core.ts";
 
 export type { SafeWorkerApplicant };
 
@@ -41,6 +48,26 @@ export type ServerWorkerApplyContact = SafeWorkerApplicant & {
   phoneRaw: string | null;
 };
 
+const loadCachedPublicPortalActor = cache(
+  async (): Promise<DirectEntrySessionResult | null> => {
+    const result = await runWithNavSessionTimeout(
+      (signal) =>
+        getDirectEntryActor(createDirectEntryActorRepository(), {
+          cookieWriteMode: "read-only",
+          signal,
+        }).catch(() => null),
+      PUBLIC_PORTAL_NAV_SESSION_TIMEOUT_MS,
+    );
+    if (result.timedOut) {
+      console.warn(
+        "[portal-nav] public portal session lookup timed out; falling back to guest nav",
+      );
+      return null;
+    }
+    return result.value;
+  },
+);
+
 export async function getPublicWorkerNavContext(options?: {
   host?: string | null;
   workerPortalEnabled?: string;
@@ -61,37 +88,24 @@ export async function getPublicWorkerNavContext(options?: {
     ) ||
       isPublicWorkerAttendanceEnabled(host));
 
-  let worker: PublicWorkerNavUser | null = null;
-  if (workerLoginEnabled) {
-    const resolved = await resolveWorkerPortalSession({
-      enabledFlag: options?.workerPortalEnabled ?? process.env.WORKER_PORTAL_ENABLED,
-    }).catch(() => null);
-    if (resolved?.ok) {
-      worker = { displayName: resolved.worker.display_name };
-    }
+  if (!workerLoginEnabled && !partnerLoginEnabled) {
+    return {
+      workerLoginEnabled,
+      partnerLoginEnabled,
+      loginEnabled,
+      attendanceEnabled,
+      worker: null,
+      partner: null,
+    };
   }
 
-  let partner: PublicPortalNavPartner | null = null;
-  if (!worker && partnerLoginEnabled) {
-    const actorResult = await getDirectEntryActor(createDirectEntryActorRepository(), {
-      cookieWriteMode: "read-only",
-    }).catch(() => null);
-    const actor = actorResult?.actor.ok ? actorResult.actor.actor : null;
-    const pa = actor?.partner_account;
-    if (
-      actor &&
-      actor.enabled === true &&
-      !actor.worker_account &&
-      pa &&
-      pa.partner_active &&
-      (pa.account_state === "ACTIVE" || pa.account_state === "ACTIVE_MUST_CHANGE_PASSWORD")
-    ) {
-      partner = {
-        displayName: actor.display_name,
-        partnerKind: pa.partner_kind,
-      };
-    }
-  }
+  const actorResult = await loadCachedPublicPortalActor();
+  const { worker, partner } = await resolvePublicPortalNavFromActor({
+    actorResult,
+    workerLoginEnabled,
+    partnerLoginEnabled,
+    resolveWorkerSession: resolveWorkerPortalSession,
+  });
 
   return {
     workerLoginEnabled,
@@ -138,17 +152,36 @@ export async function resolveServerWorkerApplyContact(): Promise<ServerWorkerApp
   if (!isWorkerPortalEnabled(process.env.WORKER_PORTAL_ENABLED)) {
     return null;
   }
-  const session = await resolveWorkerPortalSession().catch(() => null);
+  const actorResult = await loadCachedPublicPortalActor();
+  if (!actorResult) return null;
+  const session = await resolveWorkerPortalSession({
+    resolveSession: async () => actorResult,
+  }).catch(() => null);
   if (!session?.ok) return null;
 
   try {
-    const client = createServiceSupabaseClient({
-      fetch: (url, init) => fetch(url, { ...init, cache: "no-store" }),
-    });
-    const { data, error } = await client.rpc("worker_portal_get_apply_contact", {
-      p_auth_subject: session.worker.auth_subject,
-      p_app_user_id: session.worker.app_user_id,
-    });
+    const rpcLookup = await runWithNavSessionTimeout(async (signal) => {
+      const client = createServiceSupabaseClient({
+        signal,
+        fetch: (url, init) => fetch(url, { ...init, cache: "no-store" }),
+      });
+      return await client.rpc("worker_portal_get_apply_contact", {
+        p_auth_subject: session.worker.auth_subject,
+        p_app_user_id: session.worker.app_user_id,
+      });
+    }, PUBLIC_PORTAL_NAV_SESSION_TIMEOUT_MS);
+
+    if (rpcLookup.timedOut) {
+      console.warn(
+        "[portal-nav] worker apply contact lookup timed out; falling back to display name only",
+      );
+      return buildServerWorkerApplyContact({
+        fallbackDisplayName: session.worker.display_name,
+        rpcData: null,
+      });
+    }
+
+    const { data, error } = rpcLookup.value;
     if (error) {
       const msg = typeof error.message === "string" ? error.message : "";
       if (error.code === "42501" || msg.includes("WORKER_PORTAL_FORBIDDEN")) {

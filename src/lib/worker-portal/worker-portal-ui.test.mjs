@@ -824,11 +824,12 @@ describe("Worker Portal route guards & PII/secret safety invariants", () => {
     );
 
     const workerNavSrc = readRel("src/lib/portal/worker-nav.ts");
+    const workerNavCoreSrc = readRel("src/lib/portal/worker-nav-core.ts");
     assert.match(workerNavSrc, /export type PublicPortalNavPartner/);
     assert.match(workerNavSrc, /partnerLoginEnabled:\s*boolean/);
     assert.match(workerNavSrc, /loginEnabled:\s*boolean/);
     assert.match(workerNavSrc, /cookieWriteMode:\s*"read-only"/);
-    assert.match(workerNavSrc, /!actor\.worker_account/);
+    assert.match(workerNavCoreSrc, /!actor\.worker_account/);
 
     const partnerLayoutSrc = readRel("src/app/partner/layout.tsx");
     assert.match(partnerLayoutSrc, /isPublicJobHost/);

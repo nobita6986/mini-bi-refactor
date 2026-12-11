@@ -58,7 +58,7 @@ export function PortalHeader({
 
   return (
     <header className="sticky top-0 z-20 border-b border-border/60 bg-background/88 backdrop-blur-md print:hidden">
-      <div className="mx-auto flex min-h-14 w-full max-w-7xl flex-wrap items-center gap-3 px-4 py-2.5 sm:px-6">
+      <div className="mx-auto flex min-h-14 w-full max-w-7xl flex-wrap items-center gap-x-2 gap-y-2 px-3 py-2 sm:gap-3 sm:px-6 sm:py-2.5">
         <Link
           href="/viec-lam"
           className="inline-flex min-w-0 max-w-full shrink-0 items-center gap-2 rounded-full py-0.5 text-sm font-semibold tracking-tight text-[var(--navy)] focus:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
@@ -70,14 +70,14 @@ export function PortalHeader({
               className="portal-header-brand-logo"
             />
           </PortalNoelLogoBadge>
-          <span className="truncate max-w-[170px] sm:max-w-[260px]">
+          <span className="truncate max-w-[132px] text-[13px] sm:max-w-[260px] sm:text-sm">
             {portalBranding.brandName}
           </span>
         </Link>
 
         <nav
           aria-label="Điều hướng"
-          className="order-last flex basis-full items-center gap-1 overflow-x-auto rounded-full border border-border/80 bg-surface p-1 shadow-[var(--shadow-card)] md:order-none md:ml-2 md:basis-auto"
+          className="order-last flex basis-full items-center justify-between gap-1 overflow-x-auto rounded-full border border-border/80 bg-surface p-1 shadow-[var(--shadow-card)] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden md:order-none md:ml-2 md:basis-auto md:justify-start"
         >
           {PORTAL_TOP_LINKS.map((item) => {
             const Icon = item.icon;
@@ -94,8 +94,8 @@ export function PortalHeader({
                 aria-current={isActive ? "page" : undefined}
                 className={
                   isActive
-                    ? "inline-flex h-9 shrink-0 items-center gap-2 rounded-full bg-primary px-3.5 text-sm font-semibold text-on-primary shadow-[0_6px_16px_-6px_var(--primary)] transition-[color,background-color,box-shadow] focus:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
-                    : "inline-flex h-9 shrink-0 items-center gap-2 rounded-full px-3.5 text-sm font-medium text-muted transition-[color,background-color,box-shadow] hover:bg-surface-muted hover:text-[var(--navy)] focus:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                    ? "inline-flex h-8 flex-1 shrink-0 items-center justify-center gap-1.5 rounded-full bg-primary px-2.5 text-xs font-semibold text-on-primary shadow-[0_6px_16px_-6px_var(--primary)] transition-[color,background-color,box-shadow] focus:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 sm:h-9 sm:flex-none sm:gap-2 sm:px-3.5 sm:text-sm"
+                    : "inline-flex h-8 flex-1 shrink-0 items-center justify-center gap-1.5 rounded-full px-2.5 text-xs font-medium text-muted transition-[color,background-color,box-shadow] hover:bg-surface-muted hover:text-[var(--navy)] focus:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 sm:h-9 sm:flex-none sm:gap-2 sm:px-3.5 sm:text-sm"
                 }
               >
                 <Icon className="h-4 w-4 shrink-0" aria-hidden />
@@ -107,7 +107,7 @@ export function PortalHeader({
 
         <div className="flex-1" />
 
-        <div className="flex items-center gap-2.5">
+        <div className="flex shrink-0 items-center gap-1.5 sm:gap-2.5">
           <PublicWorkerMenu
             worker={worker}
             partner={partner}
@@ -115,7 +115,7 @@ export function PortalHeader({
             workerLoginEnabled={workerLoginEnabled}
             attendanceEnabled={attendanceEnabled}
             showWorkMenu
-            guestClassName="inline-flex h-10 items-center rounded-full border border-border/80 bg-surface px-4 text-sm font-medium text-foreground shadow-[var(--shadow-card)] transition hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+            guestClassName="inline-flex h-8 items-center rounded-full border border-border/80 bg-surface px-3 text-xs font-medium text-foreground shadow-[var(--shadow-card)] transition hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 sm:h-10 sm:px-4 sm:text-sm"
           />
           <PortalNoelControlButton variant="subpage" />
           {theme ? (
