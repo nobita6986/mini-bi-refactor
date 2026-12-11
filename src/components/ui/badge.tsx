@@ -105,7 +105,7 @@ export function scopeMappingStateBadgeProps(state: string): {
     case "CURRENT":
       return { label: "Đang hiệu lực", tone: "success" };
     case "SCHEDULED":
-      return { label: "Sắp hiệu lực", tone: "warning" };
+      return { label: "Chưa kích hoạt", tone: "warning" };
     case "HISTORY":
       return { label: "Lịch sử", tone: "neutral" };
     case "REVOKED":

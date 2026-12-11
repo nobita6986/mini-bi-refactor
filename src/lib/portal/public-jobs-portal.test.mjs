@@ -279,8 +279,8 @@ test("portalRoute isolates public production/preview hosts from internal staff h
   assert.equal(portalRoute("preview-2.example.com:443", "/dashboard", previewEnv), "deny");
   assert.equal(portalRoute("other.example.com", "/viec-lam", previewEnv), "deny");
 
-  // Internal staff host blocks all public portal, public API, and worker portal paths, passes staff/partner routes
-  for (const host of ["bi.hrpartner.vn", "bi.hrpvietnam.vn", "localhost:3000", null]) {
+  // Internal staff host blocks all public portal, public API, worker portal, and partner portal/activation paths
+  for (const host of ["bi.hrpartner.vn", "bi.hrpvietnam.vn", "bi.x-ai.click", "localhost:3000", null]) {
     for (const p of [
       "/portal",
       "/portal/viec-lam",
@@ -294,6 +294,25 @@ test("portalRoute isolates public production/preview hosts from internal staff h
       "/worker/attendance",
       "/api/worker/profile",
       "/api/worker/attendance/punch",
+      "/partner",
+      "/partner/",
+      "/partner/recruitment",
+      "/partner/workers",
+      "/partner/finance",
+      "/partner/profile",
+      "/partner/change-password",
+      "/api/partner",
+      "/api/partner/profile",
+      "/api/partner/finance",
+      "/api/partner/finance/transactions",
+      "/api/partner/finance/monthly",
+      "/api/partner/recruitment/summary",
+      "/api/partner/workers",
+      "/activate",
+      "/activate/",
+      "/activate/token-1",
+      "/api/auth/activate-partner",
+      "/api/auth/activate-partner/",
     ]) {
       assert.equal(portalRoute(host, p, previewEnv), "deny", `internal ${host} ${p}`);
     }
@@ -302,11 +321,12 @@ test("portalRoute isolates public production/preview hosts from internal staff h
       "/dashboard",
       "/login",
       "/admin",
-      "/partner",
-      "/partner/finance",
-      "/api/partner/profile",
+      "/workforce/workers",
+      "/api/admin/partners/conflicts",
+      "/api/admin/partners/vendor/v1/provision",
       "/api/admin/worker-accounts",
       "/api/recruitment-posts",
+      "/api/vendor-finance",
     ]) {
       assert.equal(portalRoute(host, p, previewEnv), "staff", `internal ${host} ${p}`);
     }
@@ -407,6 +427,17 @@ test("resolvePortalProxyDecision enforces no-store, noindex on non-prod, rewrite
     { host: PUBLIC_JOB_HOST, path: "/portal/viec-lam", method: "GET" },
     { host: "bi.hrpartner.vn", path: "/viec-lam", method: "GET" },
     { host: "bi.hrpartner.vn", path: "/api/public/jobs", method: "GET" },
+    { host: "bi.hrpartner.vn", path: "/partner", method: "GET" },
+    { host: "bi.hrpartner.vn", path: "/partner/finance", method: "GET" },
+    { host: "bi.hrpartner.vn", path: "/api/partner/profile", method: "GET" },
+    { host: "bi.hrpartner.vn", path: "/api/partner/profile", method: "PATCH" },
+    { host: "bi.hrpartner.vn", path: "/activate", method: "GET" },
+    { host: "bi.hrpartner.vn", path: "/activate/any", method: "GET" },
+    { host: "bi.hrpartner.vn", path: "/api/auth/activate-partner", method: "POST" },
+    { host: "bi.x-ai.click", path: "/partner", method: "GET" },
+    { host: "bi.x-ai.click", path: "/api/partner/finance", method: "GET" },
+    { host: "bi.x-ai.click", path: "/activate", method: "GET" },
+    { host: "bi.x-ai.click", path: "/api/auth/activate-partner", method: "POST" },
   ]) {
     assert.deepEqual(
       resolvePortalProxyDecision({ ...denied, preview: "preview.example.com" }),
@@ -467,7 +498,10 @@ test("public job host opens shared auth, worker portal, and partner portal per f
   assert.equal(decide("/api/auth/logout", "POST").kind, "next");
   assert.equal(decide("/api/auth/change-password", "POST").kind, "next");
   assert.equal(decide("/api/auth/login").kind, "deny");
-  assert.equal(decide("/api/auth/activate-partner", "POST", { workerPortalEnabled: true, partnerPortalEnabled: true }).kind, "deny");
+  assert.equal(decide("/activate", "GET", { workerPortalEnabled: true, partnerPortalEnabled: false }).kind, "deny");
+  assert.equal(decide("/api/auth/activate-partner", "POST", { workerPortalEnabled: true, partnerPortalEnabled: false }).kind, "deny");
+  assert.equal(decide("/api/auth/activate-partner", "GET", { workerPortalEnabled: true, partnerPortalEnabled: true }).kind, "deny");
+  assert.equal(decide("/activate", "POST", { workerPortalEnabled: true, partnerPortalEnabled: true }).kind, "deny");
 
   // Worker routes gated behind workerPortalEnabled
   assert.equal(decide("/worker/profile").kind, "next");
@@ -479,34 +513,42 @@ test("public job host opens shared auth, worker portal, and partner portal per f
   assert.equal(decide("/api/worker/profile", "GET", { workerPortalEnabled: false, partnerPortalEnabled: true }).kind, "deny");
 
   // Partner routes denied when partnerPortalEnabled is false
-  for (const path of ["/partner", "/partner/finance", "/api/partner/profile", "/api/admin/worker-accounts", "/admin", "/portal/login"]) {
+  for (const path of ["/partner", "/partner/finance", "/api/partner/profile", "/activate", "/api/admin/worker-accounts", "/admin", "/portal/login"]) {
     assert.equal(decide(path).kind, "deny", path);
   }
 
-  // Partner routes opened when partnerPortalEnabled is true (including PATCH /api/partner/profile)
-  for (const [path, method] of [
-    ["/partner", "GET"],
-    ["/partner/recruitment", "GET"],
-    ["/partner/workers", "GET"],
-    ["/partner/finance", "GET"],
-    ["/partner/profile", "HEAD"],
-    ["/partner/change-password", "GET"],
-    ["/api/partner/recruitment/summary", "GET"],
-    ["/api/partner/workers", "GET"],
-    ["/api/partner/finance", "GET"],
-    ["/api/partner/finance/transactions", "GET"],
-    ["/api/partner/finance/monthly", "GET"],
-    ["/api/partner/profile", "GET"],
-    ["/api/partner/profile", "PATCH"],
+  // Partner routes opened when partnerPortalEnabled is true (including /activate, POST /api/auth/activate-partner, PATCH /api/partner/profile)
+  for (const [host, canonicalHost] of [
+    [PUBLIC_JOB_HOST, undefined],
+    ["x-ai.click", "x-ai.click"],
   ]) {
-    assert.deepEqual(
-      decide(path, method, { workerPortalEnabled: false, partnerPortalEnabled: true }),
-      {
-        kind: "next",
-        headers: { "Cache-Control": "private, no-store", "X-Robots-Tag": "noindex, nofollow" },
-      },
-      `${method} ${path}`,
-    );
+    for (const [path, method] of [
+      ["/partner", "GET"],
+      ["/partner/recruitment", "GET"],
+      ["/partner/workers", "GET"],
+      ["/partner/finance", "GET"],
+      ["/partner/profile", "HEAD"],
+      ["/partner/change-password", "GET"],
+      ["/activate", "GET"],
+      ["/activate/", "HEAD"],
+      ["/api/auth/activate-partner", "POST"],
+      ["/api/partner/recruitment/summary", "GET"],
+      ["/api/partner/workers", "GET"],
+      ["/api/partner/finance", "GET"],
+      ["/api/partner/finance/transactions", "GET"],
+      ["/api/partner/finance/monthly", "GET"],
+      ["/api/partner/profile", "GET"],
+      ["/api/partner/profile", "PATCH"],
+    ]) {
+      assert.deepEqual(
+        decide(path, method, { workerPortalEnabled: false, partnerPortalEnabled: true, host, canonicalHost }),
+        {
+          kind: "next",
+          headers: { "Cache-Control": "private, no-store", "X-Robots-Tag": "noindex, nofollow" },
+        },
+        `${host} ${method} ${path}`,
+      );
+    }
   }
   assert.equal(
     decide("/api/partner/profile", "POST", { workerPortalEnabled: false, partnerPortalEnabled: true }).kind,
@@ -521,6 +563,7 @@ test("public job host opens shared auth, worker portal, and partner portal per f
   for (const biPath of [
     "/dashboard",
     "/direct-entry",
+    "/workforce/workers",
     "/admin",
     "/admin/users",
     "/api/direct-entry/session",

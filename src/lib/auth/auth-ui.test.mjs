@@ -496,6 +496,10 @@ test("PM deep-link preservation on /direct-entry/workers and /direct-entry rejec
     "/direct-entry/workers?tab=review-holds",
   );
   assert.equal(
+    resolveSafeAuthDestination("/direct-entry/workers?tab=crm-handoff&project_id=proj_a&evil=1"),
+    "/direct-entry/workers?project_id=proj_a&tab=crm-handoff",
+  );
+  assert.equal(
     resolveSafeAuthDestination("/direct-entry/workers?tab=workers"),
     "/direct-entry/workers",
   );
@@ -506,6 +510,17 @@ test("PM deep-link preservation on /direct-entry/workers and /direct-entry rejec
   assert.equal(
     resolveSafeWorkersLoginNext("/direct-entry/workers?tab=review-holds&cccd=001095000123"),
     "/direct-entry/workers?tab=review-holds",
+  );
+  assert.equal(
+    resolveSafeWorkersLoginNext("/direct-entry/workers?tab=crm-handoff&cccd=001095000123"),
+    "/direct-entry/workers?tab=crm-handoff",
+  );
+  assert.equal(
+    resolveSafeWorkersLoginNext(null, {
+      tab: "crm-handoff",
+      project_id: "proj_a",
+    }),
+    "/direct-entry/workers?project_id=proj_a&tab=crm-handoff",
   );
   assert.equal(
     resolveSafeWorkersLoginNext(null, {
@@ -527,6 +542,9 @@ test("PM deep-link preservation on /direct-entry/workers and /direct-entry rejec
   );
   assert.deepEqual(parseWorkerOperationsDeepLink({ tab: "profiles" }), {
     initialPageTab: "profiles",
+  });
+  assert.deepEqual(parseWorkerOperationsDeepLink({ tab: "crm-handoff" }), {
+    initialPageTab: "crm-handoff",
   });
   assert.deepEqual(parseWorkerOperationsDeepLink({ tab: "unknown" }), {});
 

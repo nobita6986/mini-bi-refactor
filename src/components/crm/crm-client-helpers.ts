@@ -32,6 +32,7 @@ const CRM_ERROR_MESSAGES: Readonly<Record<string, string>> = {
   CYCLE_MUST_BE_ASSIGNED: "Vui lòng nhận chăm sóc lead trước khi đặt lịch hẹn.",
   CONVERSION_NOT_PENDING_RECONCILE:
     "Ghi công này không còn ở trạng thái Chờ đối soát.",
+  HANDOFF_NOT_PENDING: "Yêu cầu bàn giao này đã được xử lý trước đó.",
   ENTRY_ALREADY_CONFIRMED: "Hồ sơ QLDA này đã được xác nhận ghi công trước đó.",
   ENTRY_NOT_ELIGIBLE: "Hồ sơ QLDA không đủ điều kiện (chưa gửi hoặc đã hủy).",
   DISPUTE_NOT_FOUND: "Không tìm thấy yêu cầu khiếu nại ghi công.",
@@ -41,6 +42,7 @@ const CRM_ERROR_MESSAGES: Readonly<Record<string, string>> = {
     "Nhân viên phụ trách được chọn không hợp lệ hoặc đang bị vô hiệu hóa.",
   WORKER_CCCD_12_INVALID: "Số CCCD phải gồm đúng 12 chữ số.",
   WORKER_DISPLAY_NAME_INVALID: "Họ tên công nhân không hợp lệ.",
+  TARGET_PROJECT_REQUIRED: "Vui lòng chọn dự án bàn giao vào làm trước khi gửi.",
   CONTACT_ALREADY_LINKED_TO_OTHER_WORKER:
     "Khách hàng này đã gắn với một hồ sơ NLĐ khác.",
   WORKER_ALREADY_LINKED_TO_OTHER_CONTACT:

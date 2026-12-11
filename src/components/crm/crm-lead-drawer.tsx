@@ -456,15 +456,22 @@ export function CrmLeadDrawer({
 
   const convertSectionRef = useRef<HTMLElement | null>(null);
   const cccdInputRef = useRef<HTMLInputElement | null>(null);
+  const tier1ProjectSelectRef = useRef<HTMLSelectElement | null>(null);
 
-  // Convert block (Tier 1 CCCD 12-digit only)
+  // Convert block (Tier 1 CCCD 12-digit / linked CCCD_12 handoff)
   const [cccd, setCccd] = useState("");
-  const [displayName, setDisplayName] = useState("");
+  const [displayName, setDisplayName] = useState(() => initialDetail?.contact.full_name ?? "");
   const [tier1Dob, setTier1Dob] = useState("");
   const [tier1Gender, setTier1Gender] = useState("");
   const [tier1Phone, setTier1Phone] = useState("");
   const [tier1Address, setTier1Address] = useState("");
-  const [tier1ProjectId, setTier1ProjectId] = useState("");
+  const [tier1ProjectId, setTier1ProjectId] = useState(
+    () =>
+      initialDetail?.cycle.target_project_id ??
+      initialDetail?.contact.desired_project_id ??
+      "",
+  );
+  const [tier1ProjectError, setTier1ProjectError] = useState<string | null>(null);
   const [tier1Note, setTier1Note] = useState("");
   const [showTier1Extra, setShowTier1Extra] = useState(false);
   const [savingTier1, setSavingTier1] = useState(false);
@@ -512,6 +519,7 @@ export function CrmLeadDrawer({
     setDisplayName(res.data.contact.full_name);
     setTier1Phone(res.data.cycle.phone_masked ? "" : primaryPhone);
     setTier1ProjectId(defaultProj);
+    setTier1ProjectError(null);
     setApptProjectId(defaultProj);
     setApptHandoffPhone(res.data.cycle.phone_masked ? "" : primaryPhone);
     setApptAtInput(toLocalDatetimeInputValue(new Date(presetTodayAfternoonIso())));
@@ -551,7 +559,7 @@ export function CrmLeadDrawer({
         behavior: "smooth",
         block: "nearest",
       });
-      cccdInputRef.current?.focus();
+      (cccdInputRef.current ?? tier1ProjectSelectRef.current)?.focus();
     }, 60);
     return () => clearTimeout(timer);
   }, [detail, initialFocusSection]);
@@ -657,7 +665,7 @@ export function CrmLeadDrawer({
         atIso: cv.confirmed_at ?? cv.reconciled_at ?? cv.protection_expires_at,
         kind: "CONVERSION",
         title: `${TIER_LABELS[cv.match_tier] ?? cv.match_tier} · ${CONVERSION_STATUS_LABELS[cv.status] ?? cv.status}`,
-        subtitle: [proj, cv.match_confidence_note, cv.reconcile_reason]
+        subtitle: [proj, cv.handoff_note, cv.match_confidence_note, cv.reconcile_reason]
           .filter(Boolean)
           .join(" — "),
         tone: cv.status === "CONFIRMED" ? "success" : cv.status === "REJECTED" ? "danger" : "warning",
@@ -859,47 +867,79 @@ export function CrmLeadDrawer({
     }
   };
 
+  const linkedWorkerProfile = detail?.linked_worker_profile ?? null;
+  const hasLinkedCccd12 = Boolean(linkedWorkerProfile?.has_cccd_12);
+
   const handleSaveTier1 = async () => {
     if (!detail) return;
-    const digits = cccd.replace(/[\s.-]+/g, "");
-    if (!/^[0-9]{12}$/.test(digits) || digits === "000000000000") {
-      notify.error({ title: "CCCD không hợp lệ", description: "Vui lòng nhập đủ 12 chữ số CCCD." });
+    const projectId = tier1ProjectId.trim();
+    if (!projectId) {
+      const msg = "Vui lòng chọn dự án bàn giao vào làm.";
+      setTier1ProjectError(msg);
+      notify.error({ title: "Thiếu dự án bàn giao", description: msg });
       return;
     }
-    if (!displayName.trim()) {
-      notify.error({ title: "Thiếu họ tên công nhân" });
-      return;
-    }
-    setSavingTier1(true);
+    setTier1ProjectError(null);
+
+    let body: Record<string, unknown>;
     const key = newIdempotencyKey("tier1");
+    if (hasLinkedCccd12) {
+      body = {
+        use_linked_worker_cccd: true,
+        cccd: null,
+        display_name: null,
+        target_project_id: projectId,
+        note: tier1Note.trim() || null,
+        idempotency_key: key,
+      };
+    } else {
+      const digits = cccd.replace(/[\s.-]+/g, "");
+      if (!/^[0-9]{12}$/.test(digits) || digits === "000000000000") {
+        notify.error({ title: "CCCD không hợp lệ", description: "Vui lòng nhập đủ 12 chữ số CCCD." });
+        return;
+      }
+      if (!displayName.trim()) {
+        notify.error({ title: "Thiếu họ tên công nhân" });
+        return;
+      }
+      body = {
+        cccd: digits,
+        display_name: displayName.trim(),
+        date_of_birth: tier1Dob.trim() || null,
+        gender: tier1Gender.trim() || null,
+        phone: tier1Phone.trim() || null,
+        address: tier1Address.trim() || null,
+        target_project_id: projectId,
+        note: tier1Note.trim() || null,
+        idempotency_key: key,
+      };
+    }
+
+    setSavingTier1(true);
     const res = await crmJsonRequest<CrmTier1CccdConvertResult>(
       `/api/crm/leads/${detail.cycle.care_cycle_id}/convert-tier1`,
       {
         method: "POST",
-        body: {
-          cccd: digits,
-          display_name: displayName.trim(),
-          date_of_birth: tier1Dob.trim() || null,
-          gender: tier1Gender.trim() || null,
-          phone: tier1Phone.trim() || null,
-          address: tier1Address.trim() || null,
-          target_project_id: tier1ProjectId || null,
-          note: tier1Note.trim() || null,
-          idempotency_key: key,
-        },
+        body,
         idempotencyKey: key,
       },
     );
     setSavingTier1(false);
     if (!res.ok) {
-      notify.error({ title: "Chốt nhận việc chưa thành công", description: res.message });
+      if (res.code === "TARGET_PROJECT_REQUIRED") {
+        setTier1ProjectError(res.message);
+      }
+      notify.error({ title: "Bàn giao QLDA chưa thành công", description: res.message });
       return;
     }
     notify.success({
       title: res.data.worker_code
-        ? `Đã gắn hồ sơ NLĐ ${res.data.worker_code}`
-        : "Đã chốt nhận việc theo CCCD",
+        ? `Đã bàn giao hồ sơ ${res.data.worker_code} cho QLDA`
+        : "Đã bàn giao QLDA tiếp nhận",
     });
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new Event("bi:crm-notifications-changed"));
+    }
     await loadDetail(detail.cycle.care_cycle_id);
     onMutated();
   };
@@ -1577,14 +1617,16 @@ export function CrmLeadDrawer({
                       ) : null}
                     </section>
 
-                    {/* Conversion Block: CCCD 12-Digit Only */}
+                    {/* Conversion Block: Linked CCCD_12 Handoff or CCCD 12-Digit Convert */}
                     <section
                       ref={convertSectionRef}
                       className="rounded-2xl border border-border bg-surface p-4 space-y-3"
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <h3 className="text-sm font-semibold text-[var(--navy)]">
-                          Chốt nhận việc theo CCCD (12 số)
+                          {hasLinkedCccd12
+                            ? "Bàn giao QLDA tiếp nhận"
+                            : "Chốt nhận việc theo CCCD (12 số)"}
                         </h3>
                       </div>
 
@@ -1596,104 +1638,171 @@ export function CrmLeadDrawer({
                         </p>
                       ) : (
                         <div className="space-y-2.5 text-xs">
-                          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                            <label className="space-y-1">
-                              <span className="font-medium text-muted">Số CCCD (12 số) *</span>
-                              <input
-                                ref={cccdInputRef}
-                                type="text"
-                                inputMode="numeric"
-                                maxLength={16}
-                                value={cccd}
-                                onChange={(e) => setCccd(e.target.value)}
-                                placeholder="001200012345"
-                                className={cn("w-full border px-3 py-2 text-xs", styles.tabular)}
-                              />
-                            </label>
-                            <label className="space-y-1">
-                              <span className="font-medium text-muted">Họ tên trên CCCD *</span>
-                              <input
-                                type="text"
-                                value={displayName}
-                                onChange={(e) => setDisplayName(e.target.value)}
-                                className="w-full border px-3 py-2 text-xs"
-                              />
-                            </label>
-                          </div>
+                          {hasLinkedCccd12 ? (
+                            <div
+                              data-testid="crm-linked-cccd-summary"
+                              className="rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-3 py-2.5 text-xs text-emerald-950 dark:text-emerald-100"
+                            >
+                              <p className="font-medium">
+                                Đã gắn hồ sơ gốc{" "}
+                                <span className={cn("font-semibold", styles.tabular)}>
+                                  {linkedWorkerProfile?.worker_code ??
+                                    detail.contact.worker_code ??
+                                    "—"}
+                                </span>
+                                {" · CCCD "}
+                                <span className={cn("font-semibold", styles.tabular)}>
+                                  {linkedWorkerProfile?.national_id_12 ?? "—"}
+                                </span>
+                                {" · "}
+                                <span className="font-semibold">
+                                  {linkedWorkerProfile?.display_name ??
+                                    detail.contact.full_name}
+                                </span>
+                              </p>
+                            </div>
+                          ) : (
+                            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                              <label className="space-y-1">
+                                <span className="font-medium text-muted">
+                                  Số CCCD (12 số) *
+                                </span>
+                                <input
+                                  ref={cccdInputRef}
+                                  type="text"
+                                  inputMode="numeric"
+                                  maxLength={16}
+                                  data-testid="crm-drawer-tier1-cccd"
+                                  value={cccd}
+                                  onChange={(e) => setCccd(e.target.value)}
+                                  placeholder="001200012345"
+                                  className={cn(
+                                    "w-full border px-3 py-2 text-xs",
+                                    styles.tabular,
+                                  )}
+                                />
+                              </label>
+                              <label className="space-y-1">
+                                <span className="font-medium text-muted">
+                                  Họ tên trên CCCD *
+                                </span>
+                                <input
+                                  type="text"
+                                  data-testid="crm-drawer-tier1-name"
+                                  value={displayName}
+                                  onChange={(e) => setDisplayName(e.target.value)}
+                                  className="w-full border px-3 py-2 text-xs"
+                                />
+                              </label>
+                            </div>
+                          )}
 
                           <label className="block space-y-1">
-                            <span className="font-medium text-muted">Dự án dự kiến vào làm</span>
+                            <span className="font-medium text-muted">
+                              Dự án bàn giao vào làm *
+                            </span>
                             <select
+                              ref={tier1ProjectSelectRef}
+                              required
+                              aria-required="true"
+                              data-testid="crm-drawer-tier1-project"
                               value={tier1ProjectId}
-                              onChange={(e) => setTier1ProjectId(e.target.value)}
+                              onChange={(e) => {
+                                setTier1ProjectId(e.target.value);
+                                if (e.target.value) setTier1ProjectError(null);
+                              }}
                               className="w-full border px-3 py-2 text-xs"
                             >
-                              <option value="">— Chọn dự án —</option>
+                              <option value="">— Chọn dự án bàn giao —</option>
                               {(catalogs?.projects ?? []).map((p) => (
                                 <option key={p.project_id} value={p.project_id}>
                                   {p.display_name}
                                 </option>
                               ))}
                             </select>
+                            {tier1ProjectError ? (
+                              <p
+                                role="alert"
+                                data-testid="crm-drawer-tier1-project-error"
+                                className="text-[11px] font-medium text-rose-700 dark:text-rose-300"
+                              >
+                                {tier1ProjectError}
+                              </p>
+                            ) : !tier1ProjectId ? (
+                              <p
+                                data-testid="crm-drawer-tier1-project-hint"
+                                className="text-[11px] text-amber-700 dark:text-amber-300"
+                              >
+                                Vui lòng chọn dự án bàn giao vào làm.
+                              </p>
+                            ) : null}
                           </label>
 
-                          <button
-                            type="button"
-                            onClick={() => setShowTier1Extra((v) => !v)}
-                            className="text-xs font-medium text-primary hover:underline"
-                          >
-                            {showTier1Extra ? "Ẩn thông tin bổ sung" : "+ Thêm ngày sinh, giới tính, địa chỉ"}
-                          </button>
+                          {!hasLinkedCccd12 ? (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => setShowTier1Extra((v) => !v)}
+                                className="text-xs font-medium text-primary hover:underline"
+                              >
+                                {showTier1Extra
+                                  ? "Ẩn thông tin bổ sung"
+                                  : "+ Thêm ngày sinh, giới tính, địa chỉ"}
+                              </button>
 
-                          {showTier1Extra ? (
-                            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                              <label className="space-y-1">
-                                <span className="font-medium text-muted">Ngày sinh</span>
-                                <input
-                                  type="date"
-                                  value={tier1Dob}
-                                  onChange={(e) => setTier1Dob(e.target.value)}
-                                  className="w-full border px-2.5 py-1.5 text-xs"
-                                />
-                              </label>
-                              <label className="space-y-1">
-                                <span className="font-medium text-muted">Giới tính</span>
-                                <select
-                                  value={tier1Gender}
-                                  onChange={(e) => setTier1Gender(e.target.value)}
-                                  className="w-full border px-2.5 py-1.5 text-xs"
-                                >
-                                  <option value="">— Chọn —</option>
-                                  <option value="Nam">Nam</option>
-                                  <option value="Nữ">Nữ</option>
-                                </select>
-                              </label>
-                              <label className="space-y-1">
-                                <span className="font-medium text-muted">SĐT trên hồ sơ</span>
-                                <input
-                                  type="tel"
-                                  value={tier1Phone}
-                                  onChange={(e) => setTier1Phone(e.target.value)}
-                                  className="w-full border px-2.5 py-1.5 text-xs"
-                                />
-                              </label>
-                              <label className="space-y-1">
-                                <span className="font-medium text-muted">Địa chỉ</span>
-                                <input
-                                  type="text"
-                                  value={tier1Address}
-                                  onChange={(e) => setTier1Address(e.target.value)}
-                                  className="w-full border px-2.5 py-1.5 text-xs"
-                                />
-                              </label>
-                            </div>
+                              {showTier1Extra ? (
+                                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                                  <label className="space-y-1">
+                                    <span className="font-medium text-muted">Ngày sinh</span>
+                                    <input
+                                      type="date"
+                                      value={tier1Dob}
+                                      onChange={(e) => setTier1Dob(e.target.value)}
+                                      className="w-full border px-2.5 py-1.5 text-xs"
+                                    />
+                                  </label>
+                                  <label className="space-y-1">
+                                    <span className="font-medium text-muted">Giới tính</span>
+                                    <select
+                                      value={tier1Gender}
+                                      onChange={(e) => setTier1Gender(e.target.value)}
+                                      className="w-full border px-2.5 py-1.5 text-xs"
+                                    >
+                                      <option value="">— Chọn —</option>
+                                      <option value="Nam">Nam</option>
+                                      <option value="Nữ">Nữ</option>
+                                    </select>
+                                  </label>
+                                  <label className="space-y-1">
+                                    <span className="font-medium text-muted">SĐT trên hồ sơ</span>
+                                    <input
+                                      type="tel"
+                                      value={tier1Phone}
+                                      onChange={(e) => setTier1Phone(e.target.value)}
+                                      className="w-full border px-2.5 py-1.5 text-xs"
+                                    />
+                                  </label>
+                                  <label className="space-y-1">
+                                    <span className="font-medium text-muted">Địa chỉ</span>
+                                    <input
+                                      type="text"
+                                      value={tier1Address}
+                                      onChange={(e) => setTier1Address(e.target.value)}
+                                      className="w-full border px-2.5 py-1.5 text-xs"
+                                    />
+                                  </label>
+                                </div>
+                              ) : null}
+                            </>
                           ) : null}
 
                           <input
                             type="text"
+                            maxLength={500}
+                            data-testid="crm-drawer-tier1-note"
                             value={tier1Note}
                             onChange={(e) => setTier1Note(e.target.value)}
-                            placeholder="Ghi chú bàn giao QLDA (tùy chọn)..."
+                            placeholder="Ghi chú bàn giao cho QLDA (tùy chọn)..."
                             className="w-full border px-3 py-2 text-xs"
                           />
 
@@ -1702,11 +1811,17 @@ export function CrmLeadDrawer({
                             variant="primary"
                             size="sm"
                             loading={savingTier1}
+                            disabled={savingTier1 || !tier1ProjectId}
+                            data-testid="crm-drawer-tier1-submit"
                             onClick={handleSaveTier1}
                             className="w-full"
                           >
                             <UserCheck className="h-4 w-4" />
-                            <span>Chốt nhận việc theo CCCD</span>
+                            <span>
+                              {hasLinkedCccd12
+                                ? "Bàn giao QLDA tiếp nhận"
+                                : "Chốt nhận việc & Bàn giao QLDA"}
+                            </span>
                           </Button>
                         </div>
                       )}

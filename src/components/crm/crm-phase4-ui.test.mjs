@@ -3198,4 +3198,180 @@ describe("CRM Hotfix 2 UI — Retire Joining, 4-Col Kanban, Re-engagement Phone,
       assert.match(css, /min-height:\s*2\.75rem/);
     }
   });
+
+  it("Item 2 & Item 3: CrmLeadDrawer hides CCCD/name/DOB inputs for linked CCCD_12 profiles, requires Dự án bàn giao vào làm *, maps handoff errors, and dispatches notification refresh", () => {
+    const baseDetail = {
+      cycle: {
+        care_cycle_id: CYCLE_ID,
+        contact_id: "ct-handoff-1",
+        queue_state: "ASSIGNED",
+        stage: "CONTACTING",
+        phone_masked: false,
+        tags: [],
+        assigned_app_user_id: AGENT_A_ID,
+        assigned_display_name: "Nguyễn Thị Hoa",
+        assigned_person_id: null,
+        assigned_at: "2026-12-10T01:00:00.000Z",
+        assignment_origin: "PRIORITY_OFFBOARDING_RECRUITER",
+        priority_reclaim_due_at: null,
+        previous_assigned_app_user_id: null,
+        last_reclaim_reason: null,
+        reclaimed_to_pool_count: 0,
+        first_attempt_at: null,
+        last_attempt_at: null,
+        last_meaningful_touch_at: null,
+        last_outcome_code: null,
+        next_action_due_at: null,
+        latest_source_channel: "OFFBOARDING",
+        latest_source_at: "2026-12-10T01:00:00.000Z",
+        target_project_id: null,
+        target_project_name: null,
+        target_industrial_park_id: null,
+        target_industrial_park_name: null,
+        target_brief_id: null,
+        has_new_inbound_touch: false,
+        reapplied_after_dnc: false,
+        close_reason_code: null,
+        close_note: null,
+        closed_at: null,
+        version: 1,
+        created_at: "2026-12-10T01:00:00.000Z",
+        updated_at: "2026-12-10T01:00:00.000Z",
+      },
+      protection_expires_at: "2027-01-10T01:00:00.000Z",
+      contact: {
+        contact_id: "ct-handoff-1",
+        full_name: "Nguyễn Văn A",
+        birth_year: 1995,
+        gender: "Nam",
+        desired_province_id: null,
+        desired_industrial_park_id: null,
+        desired_project_id: null,
+        area_text: "Bắc Ninh",
+        demand_note: null,
+        do_not_contact: false,
+        dnc_reason: null,
+        dnc_marked_at: null,
+        worker_id: "wk-2947",
+        worker_code: "NLD-0002947",
+        version: 1,
+      },
+      linked_worker_profile: {
+        worker_id: "wk-2947",
+        worker_code: "NLD-0002947",
+        has_cccd_12: true,
+        national_id_12: "001200012345",
+        display_name: "Nguyễn Văn A",
+        date_of_birth: "1995-03-15",
+        gender: "Nam",
+        address: "Bắc Ninh",
+      },
+      phones: [
+        {
+          contact_phone_id: "ph-1",
+          phone_normalized: "0912345678",
+          is_primary: true,
+          is_shared_phone: false,
+          active: true,
+        },
+      ],
+      lead_sources: [],
+      attempts: [],
+      appointments: [],
+      conversions: [],
+    };
+
+    const linkedDrawerHtml = renderWithNotify(
+      createElement(CrmLeadDrawer, {
+        careCycleId: CYCLE_ID,
+        catalogs: SAMPLE_CATALOGS,
+        access: {
+          can_access: true,
+          can_operate_leads: true,
+          can_manage_crm: false,
+          can_view_bod_analytics: false,
+          can_admin_policy: false,
+          can_manage_campaigns: false,
+          can_manage_tags: false,
+          can_view_all_leads: false,
+          can_manage_reconcile: false,
+          can_enqueue_offboarding: false,
+          can_self_claim_queue: false,
+          roles: ["CRM_AGENT"],
+        },
+        initialDetail: baseDetail,
+        onClose() {},
+        onMutated() {},
+      }),
+    );
+
+    assert.match(linkedDrawerHtml, /data-testid="crm-linked-cccd-summary"/);
+    assert.match(linkedDrawerHtml, /Đã gắn hồ sơ gốc/);
+    assert.match(linkedDrawerHtml, /NLD-0002947/);
+    assert.match(linkedDrawerHtml, /001200012345/);
+    assert.match(linkedDrawerHtml, /Nguyễn Văn A/);
+    assert.doesNotMatch(linkedDrawerHtml, /data-testid="crm-drawer-tier1-cccd"/);
+    assert.doesNotMatch(linkedDrawerHtml, /data-testid="crm-drawer-tier1-name"/);
+    assert.doesNotMatch(linkedDrawerHtml, /\+ Thêm ngày sinh, giới tính, địa chỉ/);
+    assert.match(linkedDrawerHtml, /Dự án bàn giao vào làm \*/);
+    assert.match(linkedDrawerHtml, /data-testid="crm-drawer-tier1-project-hint"/);
+    assert.match(linkedDrawerHtml, /Bàn giao QLDA tiếp nhận/);
+    assert.match(linkedDrawerHtml, /disabled=""[^>]*data-testid="crm-drawer-tier1-submit"/);
+
+    // Unlinked lead keeps CCCD + name inputs AND still requires Dự án bàn giao vào làm *
+    const unlinkedDrawerHtml = renderWithNotify(
+      createElement(CrmLeadDrawer, {
+        careCycleId: CYCLE_ID,
+        catalogs: SAMPLE_CATALOGS,
+        access: {
+          can_access: true,
+          can_operate_leads: true,
+          can_manage_crm: false,
+          can_view_bod_analytics: false,
+          can_admin_policy: false,
+          can_manage_campaigns: false,
+          can_manage_tags: false,
+          can_view_all_leads: false,
+          can_manage_reconcile: false,
+          can_enqueue_offboarding: false,
+          can_self_claim_queue: false,
+          roles: ["CRM_AGENT"],
+        },
+        initialDetail: {
+          ...baseDetail,
+          cycle: {
+            ...baseDetail.cycle,
+            target_project_id: "prj-a",
+            target_project_name: "Dự án A",
+          },
+          contact: {
+            ...baseDetail.contact,
+            worker_id: null,
+            worker_code: null,
+          },
+          linked_worker_profile: null,
+        },
+        onClose() {},
+        onMutated() {},
+      }),
+    );
+
+    assert.doesNotMatch(unlinkedDrawerHtml, /data-testid="crm-linked-cccd-summary"/);
+    assert.match(unlinkedDrawerHtml, /data-testid="crm-drawer-tier1-cccd"/);
+    assert.match(unlinkedDrawerHtml, /data-testid="crm-drawer-tier1-name"/);
+    assert.match(unlinkedDrawerHtml, /Dự án bàn giao vào làm \*/);
+    assert.match(unlinkedDrawerHtml, /Chốt nhận việc &amp; Bàn giao QLDA/);
+    assert.doesNotMatch(unlinkedDrawerHtml, /disabled=""[^>]*data-testid="crm-drawer-tier1-submit"/);
+
+    const drawerSrc = readRel("src/components/crm/crm-lead-drawer.tsx");
+    assert.match(drawerSrc, /use_linked_worker_cccd:\s*true/);
+    assert.match(
+      drawerSrc,
+      /handleSaveTier1[\s\S]*window\.dispatchEvent\(new Event\("bi:crm-notifications-changed"\)\)/,
+    );
+
+    const helpersSrc = readRel("src/components/crm/crm-client-helpers.ts");
+    assert.match(helpersSrc, /TARGET_PROJECT_REQUIRED:/);
+    assert.match(helpersSrc, /HANDOFF_NOT_PENDING:/);
+  });
 });

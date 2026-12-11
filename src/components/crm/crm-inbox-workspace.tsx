@@ -28,6 +28,7 @@ import {
   type CrmAccess,
   type CrmAppointmentKind,
   type CrmCatalogs,
+  type CrmLinkedWorkerProfile,
   type CrmPagination,
   type CrmQueueState,
   type CrmStage,
@@ -208,6 +209,7 @@ export type CrmInboxThreadPayload = {
     }>;
     primary_phone: string | null;
   };
+  linked_worker_profile?: CrmLinkedWorkerProfile | null;
   cycle: {
     care_cycle_id: string;
     queue_state: CrmQueueState;
@@ -1020,10 +1022,16 @@ export function CrmInboxWorkspace({
   const [apptNote, setApptNote] = useState("");
   const [savingAppt, setSavingAppt] = useState(false);
 
-  // Col 3: Quick Tier 1 CCCD Convert
+  // Col 3: Quick Tier 1 CCCD Convert / Linked CCCD_12 Handoff
   const [cccdInput, setCccdInput] = useState("");
-  const [tier1Name, setTier1Name] = useState("");
-  const [tier1ProjectId, setTier1ProjectId] = useState("");
+  const [tier1Name, setTier1Name] = useState(() => initialThread?.contact.full_name ?? "");
+  const [tier1ProjectId, setTier1ProjectId] = useState(
+    () =>
+      initialThread?.cycle?.target_project_id ??
+      initialThread?.contact.desired_project_id ??
+      "",
+  );
+  const [tier1ProjectError, setTier1ProjectError] = useState<string | null>(null);
   const [tier1Note, setTier1Note] = useState("");
   const [savingTier1, setSavingTier1] = useState(false);
 
@@ -1094,6 +1102,7 @@ export function CrmInboxWorkspace({
       loaded.cycle?.target_project_id ?? loaded.contact.desired_project_id ?? "";
     setTier1Name(loaded.contact.full_name);
     setTier1ProjectId(defaultProj);
+    setTier1ProjectError(null);
     setApptProjectId(defaultProj);
     setApptHandoffPhone(loaded.phone_masked ? "" : loaded.contact.primary_phone ?? "");
     setAttachPhoneOpen(!loaded.conversation?.has_phone);
@@ -1487,51 +1496,83 @@ export function CrmInboxWorkspace({
     ]);
   };
 
+  const linkedWorkerProfile = thread?.linked_worker_profile ?? null;
+  const hasLinkedCccd12 = Boolean(linkedWorkerProfile?.has_cccd_12);
+
   const handleConvertTier1 = async (event: React.FormEvent) => {
     event.preventDefault();
     if (!thread?.cycle || !thread.conversation) return;
-    const digits = cccdInput.replace(/[\s.-]+/g, "");
-    if (!/^[0-9]{12}$/.test(digits) || digits === "000000000000") {
-      notify.error({
-        title: "CCCD không hợp lệ",
-        description: "Vui lòng nhập đủ 12 chữ số CCCD.",
-      });
+    const projectId = tier1ProjectId.trim();
+    if (!projectId) {
+      const msg = "Vui lòng chọn dự án bàn giao vào làm.";
+      setTier1ProjectError(msg);
+      notify.error({ title: "Thiếu dự án bàn giao", description: msg });
       return;
     }
-    if (!tier1Name.trim()) {
-      notify.error({ title: "Thiếu họ tên trên CCCD." });
-      return;
-    }
-    setSavingTier1(true);
+    setTier1ProjectError(null);
+
     const key = newIdempotencyKey("inbox_tier1");
+    let body: Record<string, unknown>;
+    if (hasLinkedCccd12) {
+      body = {
+        use_linked_worker_cccd: true,
+        cccd: null,
+        display_name: null,
+        target_project_id: projectId,
+        note: tier1Note.trim() || null,
+        idempotency_key: key,
+      };
+    } else {
+      const digits = cccdInput.replace(/[\s.-]+/g, "");
+      if (!/^[0-9]{12}$/.test(digits) || digits === "000000000000") {
+        notify.error({
+          title: "CCCD không hợp lệ",
+          description: "Vui lòng nhập đủ 12 chữ số CCCD.",
+        });
+        return;
+      }
+      if (!tier1Name.trim()) {
+        notify.error({ title: "Thiếu họ tên trên CCCD." });
+        return;
+      }
+      body = {
+        cccd: digits,
+        display_name: tier1Name.trim(),
+        phone: !thread.phone_masked ? thread.contact.primary_phone : null,
+        target_project_id: projectId,
+        note: tier1Note.trim() || null,
+        idempotency_key: key,
+      };
+    }
+
+    setSavingTier1(true);
     const res = await crmJsonRequest<CrmTier1CccdConvertResult>(
       `/api/crm/leads/${thread.cycle.care_cycle_id}/convert-tier1`,
       {
         method: "POST",
         idempotencyKey: key,
-        body: {
-          cccd: digits,
-          display_name: tier1Name.trim(),
-          phone: !thread.phone_masked ? thread.contact.primary_phone : null,
-          target_project_id: tier1ProjectId || null,
-          note: tier1Note.trim() || null,
-          idempotency_key: key,
-        },
+        body,
       },
     );
     setSavingTier1(false);
     if (!res.ok) {
+      if (res.code === "TARGET_PROJECT_REQUIRED") {
+        setTier1ProjectError(res.message);
+      }
       notify.error({
-        title: "Chốt nhận việc chưa thành công",
+        title: "Bàn giao QLDA chưa thành công",
         description: crmInboxErrorMessage(res.code, res.message),
       });
       return;
     }
     notify.success({
       title: res.data.worker_code
-        ? `Đã gắn hồ sơ NLĐ ${res.data.worker_code}`
-        : "Đã chốt nhận việc theo CCCD",
+        ? `Đã bàn giao hồ sơ ${res.data.worker_code} cho QLDA`
+        : "Đã bàn giao QLDA tiếp nhận",
     });
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new Event("bi:crm-notifications-changed"));
+    }
     setCccdInput("");
     setTier1Note("");
     await Promise.all([
@@ -2581,10 +2622,12 @@ export function CrmInboxWorkspace({
                   )}
                 </section>
 
-                {/* Quick Tier 1 CCCD 12-Digit Convert */}
+                {/* Quick Tier 1 CCCD 12-Digit Convert / Linked CCCD_12 Handoff */}
                 <section className={styles.profileSection}>
                   <span className={styles.profileSectionTitle}>
-                    Chốt nhận việc theo CCCD (12 số)
+                    {hasLinkedCccd12
+                      ? "Bàn giao QLDA tiếp nhận"
+                      : "Chốt nhận việc theo CCCD (12 số)"}
                   </span>
                   {!canConvertOrAppoint ? (
                     <p className="text-[11px] text-muted">
@@ -2596,41 +2639,97 @@ export function CrmInboxWorkspace({
                       onSubmit={(e) => void handleConvertTier1(e)}
                       className="space-y-2 text-xs"
                     >
+                      {hasLinkedCccd12 ? (
+                        <div
+                          data-testid="crm-linked-cccd-summary"
+                          className="rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-2.5 py-2 text-[11px] text-emerald-950 dark:text-emerald-100"
+                        >
+                          <p className="font-medium">
+                            Đã gắn hồ sơ gốc{" "}
+                            <span className={cn("font-semibold", styles.tabular)}>
+                              {linkedWorkerProfile?.worker_code ?? "—"}
+                            </span>
+                            {" · CCCD "}
+                            <span className={cn("font-semibold", styles.tabular)}>
+                              {linkedWorkerProfile?.national_id_12 ?? "—"}
+                            </span>
+                            {" · "}
+                            <span className="font-semibold">
+                              {linkedWorkerProfile?.display_name ??
+                                thread.contact.full_name}
+                            </span>
+                          </p>
+                        </div>
+                      ) : (
+                        <>
+                          <input
+                            type="text"
+                            inputMode="numeric"
+                            maxLength={16}
+                            data-testid="inbox-tier1-cccd-input"
+                            aria-label="Số CCCD 12 chữ số"
+                            placeholder="Số CCCD (12 số) *"
+                            className={cn(styles.inputControl, styles.tabular)}
+                            value={cccdInput}
+                            onChange={(e) => setCccdInput(e.target.value)}
+                          />
+                          <input
+                            type="text"
+                            data-testid="inbox-tier1-name-input"
+                            aria-label="Họ tên trên CCCD"
+                            placeholder="Họ tên trên CCCD *"
+                            className={styles.inputControl}
+                            value={tier1Name}
+                            onChange={(e) => setTier1Name(e.target.value)}
+                          />
+                        </>
+                      )}
+                      <label className="block space-y-1">
+                        <span className="text-[11px] font-medium text-muted">
+                          Dự án bàn giao vào làm *
+                        </span>
+                        <select
+                          required
+                          aria-required="true"
+                          aria-label="Dự án bàn giao vào làm"
+                          data-testid="inbox-tier1-project-select"
+                          className={styles.inputControl}
+                          value={tier1ProjectId}
+                          onChange={(e) => {
+                            setTier1ProjectId(e.target.value);
+                            if (e.target.value) setTier1ProjectError(null);
+                          }}
+                        >
+                          <option value="">— Chọn dự án bàn giao —</option>
+                          {(catalogs?.projects ?? []).map((p) => (
+                            <option key={p.project_id} value={p.project_id}>
+                              {p.display_name}
+                            </option>
+                          ))}
+                        </select>
+                        {tier1ProjectError ? (
+                          <p
+                            role="alert"
+                            data-testid="inbox-tier1-project-error"
+                            className="text-[11px] font-medium text-rose-700 dark:text-rose-300"
+                          >
+                            {tier1ProjectError}
+                          </p>
+                        ) : !tier1ProjectId ? (
+                          <p
+                            data-testid="inbox-tier1-project-hint"
+                            className="text-[11px] text-amber-700 dark:text-amber-300"
+                          >
+                            Vui lòng chọn dự án bàn giao vào làm.
+                          </p>
+                        ) : null}
+                      </label>
                       <input
                         type="text"
-                        inputMode="numeric"
-                        maxLength={16}
-                        aria-label="Số CCCD 12 chữ số"
-                        placeholder="Số CCCD (12 chữ số) *"
-                        className={cn(styles.inputControl, styles.tabular)}
-                        value={cccdInput}
-                        onChange={(e) => setCccdInput(e.target.value)}
-                      />
-                      <input
-                        type="text"
-                        aria-label="Họ tên trên CCCD"
-                        placeholder="Họ tên trên CCCD *"
-                        className={styles.inputControl}
-                        value={tier1Name}
-                        onChange={(e) => setTier1Name(e.target.value)}
-                      />
-                      <select
-                        aria-label="Dự án dự kiến vào làm"
-                        className={styles.inputControl}
-                        value={tier1ProjectId}
-                        onChange={(e) => setTier1ProjectId(e.target.value)}
-                      >
-                        <option value="">— Chọn dự án —</option>
-                        {(catalogs?.projects ?? []).map((p) => (
-                          <option key={p.project_id} value={p.project_id}>
-                            {p.display_name}
-                          </option>
-                        ))}
-                      </select>
-                      <input
-                        type="text"
-                        aria-label="Ghi chú bàn giao QLDA"
-                        placeholder="Ghi chú bàn giao QLDA (tùy chọn)..."
+                        maxLength={500}
+                        data-testid="inbox-tier1-note-input"
+                        aria-label="Ghi chú bàn giao cho QLDA"
+                        placeholder="Ghi chú bàn giao cho QLDA (tùy chọn)..."
                         className={styles.inputControl}
                         value={tier1Note}
                         onChange={(e) => setTier1Note(e.target.value)}
@@ -2640,10 +2739,16 @@ export function CrmInboxWorkspace({
                         variant="primary"
                         size="sm"
                         loading={savingTier1}
+                        disabled={savingTier1 || !tier1ProjectId}
+                        data-testid="inbox-tier1-submit-btn"
                         className={cn("w-full", styles.touchBtn)}
                       >
                         <UserCheck className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>Chốt nhận việc theo CCCD</span>
+                        <span>
+                          {hasLinkedCccd12
+                            ? "Bàn giao QLDA tiếp nhận"
+                            : "Chốt nhận việc & Bàn giao QLDA"}
+                        </span>
                       </Button>
                     </form>
                   )}

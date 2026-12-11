@@ -292,7 +292,10 @@ export async function createChangePasswordResponse(
     ) {
       return failure("ACCOUNT_NOT_AVAILABLE", 403);
     }
-    if (dependencies.hostScope === "bi" && resolvedActor?.worker_account) {
+    if (
+      dependencies.hostScope === "bi" &&
+      (resolvedActor?.worker_account || resolvedActor?.partner_account)
+    ) {
       return failure("ACCOUNT_NOT_AVAILABLE", 403);
     }
 

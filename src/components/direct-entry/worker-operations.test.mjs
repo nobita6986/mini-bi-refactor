@@ -2515,3 +2515,1465 @@ test("Req 1-3: 3-tab Workers page gates review-holds with 0 HTTP 403, pushes his
     globalThis.window = origWindow;
   }
 });
+
+
+test("Item 1 (Hồ sơ NLĐ): Xem chi tiết opens WorkerDetailDialog in-place when episode_count > 0 and RootWorkerProfileDetailDialog when episode_count === 0 or out-of-scope", async () => {
+  const rootDetailDialogSource = readFileSync(
+    new URL("./root-worker-profile-detail-dialog.tsx", import.meta.url),
+    "utf8",
+  );
+
+  // 1. Source & structural invariants
+  assert.match(source, /data-testid=\{`root-profile-detail-\$\{item\.worker_code\}`\}/);
+  assert.match(source, /openingDetailWorkerId === item\.worker_id \? "Đang mở…" : "Xem chi tiết"/);
+  assert.match(source, /<RootWorkerProfileDetailDialog/);
+  assert.match(rootDetailDialogSource, /^"use client";/);
+  assert.equal(rootDetailDialogSource.includes("server-only"), false);
+  assert.doesNotMatch(rootDetailDialogSource, /from "next\/image"|type="date"|\.rpc\(|storage_key|signed_url/);
+  assert.match(rootDetailDialogSource, /<WorkerPortraitPanel/);
+  assert.match(rootDetailDialogSource, /canUpload=\{false\}/);
+  assert.match(rootDetailDialogSource, /<WorkerAccountProvisionControl/);
+  assert.match(rootDetailDialogSource, /WORKER_LOCKED_NATIONAL_ID_HINT/);
+  assert.match(rootDetailDialogSource, /data-testid="root-worker-profile-detail-dialog"/);
+  assert.match(rootDetailDialogSource, /data-ui-overlay-motion="true"/);
+  assert.match(rootDetailDialogSource, /data-ui-drawer-motion="right"/);
+  assert.match(rootDetailDialogSource, /data-testid="root-worker-detail-attach-btn"/);
+  assert.match(rootDetailDialogSource, /\+ Thêm vào dự án/);
+  assert.match(rootDetailDialogSource, /env\(safe-area-inset-bottom\)/);
+
+  // 2. Behavioral verification for both branches (episode_count > 0 & episode_count === 0)
+  const Module = (await import("node:module")).default;
+  const path = (await import("node:path")).default;
+  const ts = (await import("typescript")).default;
+  const repoRoot = path.resolve(import.meta.dirname, "../../..");
+  const origLoad = Module._load;
+  const origTs = Module._extensions[".ts"];
+  const origTsx = Module._extensions[".tsx"];
+  const origFetch = globalThis.fetch;
+  const origWindow = globalThis.window;
+
+  let activeInst = null;
+  const equalDeps = (a, b) =>
+    Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((v, i) => Object.is(v, b[i]));
+  const reactShim = {
+    __esModule: true,
+    Fragment: "Fragment",
+    useState(initial) {
+      const inst = activeInst;
+      const i = inst.cursor++;
+      if (!inst.slots[i]) inst.slots[i] = { value: typeof initial === "function" ? initial() : initial };
+      const slot = inst.slots[i];
+      return [
+        slot.value,
+        (next) => {
+          if (inst.unmounted) return;
+          const v = typeof next === "function" ? next(slot.value) : next;
+          if (!Object.is(v, slot.value)) {
+            slot.value = v;
+            inst.dirty = true;
+          }
+        },
+      ];
+    },
+    useRef(initial) {
+      const inst = activeInst;
+      const i = inst.cursor++;
+      if (!inst.slots[i]) inst.slots[i] = { current: initial };
+      return inst.slots[i];
+    },
+    useMemo(fn, deps) {
+      const inst = activeInst;
+      const i = inst.cursor++;
+      const slot = inst.slots[i];
+      if (!slot || deps === undefined || !equalDeps(slot.deps, deps)) {
+        const value = fn();
+        inst.slots[i] = { deps, value };
+        return value;
+      }
+      return slot.value;
+    },
+    useCallback(fn, deps) {
+      return reactShim.useMemo(() => fn, deps);
+    },
+    useEffect(effect, deps) {
+      const inst = activeInst;
+      const i = inst.cursor++;
+      const prev = inst.slots[i];
+      if (!prev || deps === undefined || !equalDeps(prev.deps, deps)) {
+        const slot = { deps, cleanup: prev?.cleanup ?? null, setupFn: effect, registered: false };
+        inst.slots[i] = slot;
+        inst.pendingEffects.push(() => {
+          if (typeof slot.cleanup === "function") {
+            const fn = slot.cleanup;
+            slot.cleanup = null;
+            fn();
+          }
+          if (inst.unmounted) return;
+          const cleanup = slot.setupFn();
+          slot.cleanup = typeof cleanup === "function" ? cleanup : null;
+          if (!slot.registered) {
+            slot.registered = true;
+            inst.cleanups.add(() => {
+              if (typeof slot.cleanup === "function") {
+                const fn = slot.cleanup;
+                slot.cleanup = null;
+                fn();
+              }
+            });
+          }
+        });
+      } else {
+        prev.setupFn = effect;
+      }
+    },
+    useId() {
+      return reactShim.useRef(`item1-id-${activeInst.cursor}`).current;
+    },
+  };
+  const jsx = (type, props, key) => ({ type, props: props ?? {}, key: key ?? null });
+  const makeStub = (name) => {
+    const fn = ({ children }) => jsx("div", { children });
+    fn.__isStub = true;
+    Object.defineProperty(fn, "name", { value: name });
+    return fn;
+  };
+  const WorkerDetailStub = makeStub("WorkerDetailDialog");
+  const RootDetailStub = makeStub("RootWorkerProfileDetailDialog");
+  const PortraitStub = makeStub("WorkerPortraitPanel");
+  const AccountControlStub = makeStub("WorkerAccountProvisionControl");
+  const VnDateStub = makeStub("VnDateField");
+  const LinkStub = ({ href, children, ...rest }) => jsx("a", { href, ...rest, children });
+  const DialogStub = new Proxy(
+    {},
+    {
+      get(_, prop) {
+        if (prop === "__esModule") return true;
+        if (prop === "Root") return ({ open, children }) => (open ? jsx("div", { children }) : null);
+        return ({ children, ...rest }) => jsx("div", { ...rest, children });
+      },
+    },
+  );
+  const collectNodes = (node, out = []) => {
+    if (node == null || typeof node !== "object") return out;
+    if (Array.isArray(node)) {
+      for (const item of node) collectNodes(item, out);
+      return out;
+    }
+    if ("type" in node) {
+      out.push(node);
+      if (typeof node.type === "function" && !node.type.__isStub) {
+        try {
+          collectNodes(node.type(node.props ?? {}), out);
+        } catch {
+          // Stateful child components are mounted explicitly below.
+        }
+      } else {
+        for (const value of Object.values(node.props ?? {})) {
+          if (value && typeof value === "object") collectNodes(value, out);
+        }
+      }
+    }
+    return out;
+  };
+  const textOf = (node) => {
+    if (node == null || typeof node === "boolean") return "";
+    if (typeof node === "string" || typeof node === "number") return String(node);
+    if (Array.isArray(node)) return node.map(textOf).join("");
+    if (typeof node === "object" && "props" in node) return textOf(node.props?.children);
+    return "";
+  };
+
+  const WORKER_WITH_EP = "aaaaaaaa-1111-4111-8111-111111111111";
+  const WORKER_UNASSIGNED = "bbbbbbbb-2222-4222-8222-222222222222";
+  const WORKER_OUT_OF_SCOPE = "cccccccc-3333-4333-8333-333333333333";
+  const ENTRY_LATEST = "dddddddd-4444-4444-8444-444444444444";
+
+  const pushStateCalls = [];
+  const fakeWindow = {
+    location: { pathname: "/direct-entry/workers", search: "?scope=managed&tab=profiles" },
+    history: {
+      pushState(_state, _title, url) {
+        pushStateCalls.push(String(url));
+      },
+      replaceState() {},
+    },
+    addEventListener() {},
+    removeEventListener() {},
+    dispatchEvent() {},
+  };
+
+  const req = Module.createRequire(path.join(repoRoot, "package.json"));
+  const workerOpsPath = path.join(repoRoot, "src/components/direct-entry/worker-operations.tsx");
+  const rootDetailPath = path.join(
+    repoRoot,
+    "src/components/direct-entry/root-worker-profile-detail-dialog.tsx",
+  );
+  const mounts = [];
+  const mountComponent = async (Component, props) => {
+    const inst = {
+      slots: [],
+      cursor: 0,
+      dirty: false,
+      unmounted: false,
+      pendingEffects: [],
+      cleanups: new Set(),
+      tree: null,
+    };
+    mounts.push(inst);
+    const render = () => {
+      inst.cursor = 0;
+      inst.dirty = false;
+      activeInst = inst;
+      inst.tree = Component(props);
+      activeInst = null;
+      const effects = inst.pendingEffects.splice(0);
+      for (const fn of effects) fn();
+    };
+    const flush = async () => {
+      for (let i = 0; i < 12; i += 1) {
+        await Promise.resolve();
+        await new Promise((r) => setTimeout(r, 0));
+        if (inst.dirty) render();
+        else break;
+      }
+    };
+    render();
+    await flush();
+    return { inst, flush };
+  };
+
+  const requests = [];
+  let stubWorkerDialogs = true;
+  let profileDetailFixture = null;
+  let patchResponseFixture = null;
+  let privilegedResponseFixture = null;
+
+  try {
+    globalThis.window = fakeWindow;
+    globalThis.fetch = async (url, init) => {
+      const urlStr = String(url);
+      const method = init?.method ?? "GET";
+      const body = init?.body ? JSON.parse(String(init.body)) : null;
+      const headers = init?.headers ?? {};
+      requests.push({ url: urlStr, method, body, headers });
+
+      if (urlStr.startsWith("/api/direct-entry/workers?") && urlStr.includes(`worker_id=${WORKER_WITH_EP}`)) {
+        return Response.json(
+          {
+            ok: true,
+            scope: "all",
+            items: [
+              {
+                entry_id: ENTRY_LATEST,
+                entry_version: 2,
+                submission_state: "SUBMITTED",
+                employee_code: "hrp-2026-000101",
+                display_name: "Nguyễn Có Đợt",
+                worker_id: WORKER_WITH_EP,
+                worker_code: "NLD-0000101",
+                project_id: "PRJ_A",
+                project_display: "Dự án A",
+                first_work_date: "2026-12-01",
+                recruiter_id: "e1000000-0000-4000-8000-000000000001",
+                recruiter_display: "Tuyển 1",
+                labor_type: "TEMPORARY",
+                labor_type_display: "Thời vụ",
+                employment_status: "ON",
+                payment: null,
+                pending_request: null,
+                last_decision: null,
+                is_project_manager: true,
+                allowed_actions: {
+                  view: true,
+                  view_pii: true,
+                  view_payment: true,
+                  propose_change: false,
+                  propose_change_code: null,
+                  direct_edit: true,
+                },
+              },
+            ],
+            next_cursor: null,
+            has_more: false,
+            page_size: 25,
+            authorization_date: "2026-12-11",
+            summary: { total_workers: 1, project_count: 1, recruiter_count: 1 },
+          },
+          { status: 200 },
+        );
+      }
+
+      if (urlStr.startsWith("/api/direct-entry/workers?")) {
+        return Response.json(
+          {
+            ok: true,
+            scope: "all",
+            items: [],
+            next_cursor: null,
+            has_more: false,
+            page_size: 25,
+            authorization_date: "2026-12-11",
+            summary: { total_workers: 0, project_count: 0, recruiter_count: 0 },
+          },
+          { status: 200 },
+        );
+      }
+
+      if (urlStr.endsWith("/privileged-edit") && method === "POST") {
+        return Response.json(privilegedResponseFixture ?? { ok: true, profile: profileDetailFixture }, {
+          status: 200,
+        });
+      }
+
+      if (urlStr.startsWith("/api/direct-entry/worker-profiles/") && method === "PATCH") {
+        return Response.json(patchResponseFixture ?? { ok: true, profile: profileDetailFixture }, {
+          status: 200,
+        });
+      }
+
+      if (urlStr.startsWith("/api/direct-entry/worker-profiles/") && method === "GET") {
+        return Response.json({ ok: true, profile: profileDetailFixture }, { status: 200 });
+      }
+
+      return Response.json({ ok: true }, { status: 200 });
+    };
+
+    Module._load = function patchedLoad(request, parent, isMain) {
+      if (request === "react") return reactShim;
+      if (request === "react/jsx-runtime") return { jsx, jsxs: jsx, Fragment: "Fragment" };
+      if (request === "next/link") return { __esModule: true, default: LinkStub };
+      if (request === "radix-ui") return { __esModule: true, Dialog: DialogStub };
+      if (request.endsWith(".css")) return new Proxy({}, { get: (_, p) => String(p) });
+      if (request === "@/components/ui/notify-provider") {
+        const noop = () => {};
+        return { __esModule: true, useNotify: () => ({ success: noop, error: noop, warning: noop, info: noop }) };
+      }
+      if (request === "@/components/ui/button") return { __esModule: true, buttonClasses: () => "btn" };
+      if (request === "@/components/ui/badge") {
+        return {
+          __esModule: true,
+          StatusBadge: ({ children, dataTestId }) => jsx("span", { "data-testid": dataTestId, children }),
+          submissionStateBadgeProps: () => ({ tone: "neutral", label: "" }),
+        };
+      }
+      if (request === "@/components/ui/vn-date-field") {
+        return { __esModule: true, VnDateField: VnDateStub };
+      }
+      if (request === "@/components/ui/page-shell") {
+        return {
+          __esModule: true,
+          PageHeader: ({ title, badge, actions }) => jsx("header", { children: [title, badge, actions] }),
+        };
+      }
+      if (request === "@/components/ui/filter-toolbar") {
+        return { __esModule: true, FilterToolbar: ({ children }) => jsx("div", { children }) };
+      }
+      if (request === "@/components/ui/data-table") {
+        return new Proxy(
+          {},
+          {
+            get(_, prop) {
+              if (prop === "__esModule") return true;
+              if (typeof prop === "string" && prop.startsWith("DATA_TABLE_")) return prop;
+              return ({ children }) => jsx("div", { children });
+            },
+          },
+        );
+      }
+      if (request === "@/components/app-shell/transfer-notifications-control") {
+        return { __esModule: true, WORKER_TRANSFER_NOTIFICATIONS_CHANGED_EVENT: "evt" };
+      }
+      if (request === "@/lib/direct-entry/worker-detail-projection") {
+        return { __esModule: true, fetchWorkerDetail: async () => null };
+      }
+      if (stubWorkerDialogs && request === "@/components/direct-entry/worker-detail-dialog") {
+        return { __esModule: true, WorkerDetailDialog: WorkerDetailStub };
+      }
+      if (stubWorkerDialogs && request === "@/components/direct-entry/root-worker-profile-detail-dialog") {
+        return { __esModule: true, RootWorkerProfileDetailDialog: RootDetailStub };
+      }
+      if (request === "./worker-portrait-panel") {
+        return { __esModule: true, WorkerPortraitPanel: PortraitStub };
+      }
+      if (request === "./worker-account-provision-control") {
+        return {
+          __esModule: true,
+          WORKER_LOCKED_NATIONAL_ID_HINT: "CCCD bị khóa theo tài khoản Cổng NLĐ.",
+          WorkerAccountProvisionControl: AccountControlStub,
+        };
+      }
+      if (request.startsWith("@/components/")) {
+        return new Proxy(
+          {},
+          {
+            get(_, prop) {
+              if (prop === "__esModule") return true;
+              if (prop === "WORKER_LOCKED_NATIONAL_ID_HINT") return "locked";
+              return makeStub(String(prop));
+            },
+          },
+        );
+      }
+      if (request.startsWith("@/")) {
+        return origLoad.call(this, path.join(repoRoot, "src", request.slice(2)), parent, isMain);
+      }
+      return origLoad.call(this, request, parent, isMain);
+    };
+
+    for (const ext of [".ts", ".tsx"]) {
+      Module._extensions[ext] = (mod, filename) => {
+        const compiled = ts.transpileModule(readFileSync(filename, "utf8"), {
+          fileName: filename,
+          compilerOptions: {
+            module: ts.ModuleKind.CommonJS,
+            target: ts.ScriptTarget.ES2022,
+            jsx: ts.JsxEmit.ReactJSX,
+            esModuleInterop: true,
+            allowImportingTsExtensions: true,
+          },
+        });
+        mod._compile(compiled.outputText, filename);
+      };
+    }
+
+    delete req.cache[workerOpsPath];
+    const { WorkerOperations, resolveRootProfileEpisodeLookupScopes } = req(workerOpsPath);
+
+    // Pure helper unit assertions
+    assert.deepEqual(resolveRootProfileEpisodeLookupScopes(["managed", "all"], "managed"), ["all", "managed"]);
+    assert.deepEqual(resolveRootProfileEpisodeLookupScopes(["managed", "recruited"], "recruited"), [
+      "recruited",
+      "managed",
+    ]);
+    assert.deepEqual(resolveRootProfileEpisodeLookupScopes(["uploader"], "uploader"), []);
+
+    // Mount WorkerOperations on Tab Hồ sơ NLĐ
+    const opsMount = await mountComponent(WorkerOperations, {
+      allowedTabs: ["managed", "all"],
+      canReadCatalog: false,
+      canManageReviewHolds: false,
+      workerPortalEnabled: true,
+      initialPageTab: "profiles",
+      initialScope: "managed",
+    });
+
+    const getRootPanelNode = () =>
+      collectNodes(opsMount.inst.tree).find(
+        (n) => typeof n.type === "function" && n.type.name === "RootProfileSearchPanel",
+      );
+    const getDetailDialogNode = () =>
+      collectNodes(opsMount.inst.tree).find((n) => n.type === WorkerDetailStub);
+    const getRootDialogNode = () =>
+      collectNodes(opsMount.inst.tree).find((n) => n.type === RootDetailStub);
+
+    assert.ok(getRootPanelNode());
+    assert.equal(getDetailDialogNode().props.row, null);
+    assert.equal(getRootDialogNode().props.item, null);
+
+    // Branch 1a: episode_count > 0 with visible episode -> opens WorkerDetailDialog in-place without switching tabs
+    requests.length = 0;
+    pushStateCalls.length = 0;
+    getRootPanelNode().props.onViewProfileDetail(
+      {
+        worker_id: WORKER_WITH_EP,
+        worker_code: "NLD-0000101",
+        display_name: "Nguyễn Có Đợt",
+        national_id: "001234567890",
+        national_id_masked: "001******890",
+        episode_count: 2,
+        matched_via: "LIST",
+      },
+      null,
+    );
+    await opsMount.flush();
+    assert.ok(
+      requests.some(
+        (r) =>
+          r.url.startsWith("/api/direct-entry/workers?") &&
+          r.url.includes("scope=all") &&
+          r.url.includes(`worker_id=${WORKER_WITH_EP}`),
+      ),
+    );
+    assert.equal(getDetailDialogNode().props.row?.entry_id, ENTRY_LATEST);
+    assert.equal(getDetailDialogNode().props.row?.worker_code, "NLD-0000101");
+    assert.equal(getRootDialogNode().props.item, null);
+    assert.ok(
+      collectNodes(opsMount.inst.tree).find(
+        (n) => n.props?.["data-testid"] === "workers-page-panel-profiles",
+      ),
+    );
+    assert.equal(pushStateCalls.length, 0);
+
+    // Branch 2a: episode_count === 0 (Chưa vào dự án) -> 0 /workers calls, opens RootWorkerProfileDetailDialog in-place
+    requests.length = 0;
+    pushStateCalls.length = 0;
+    getRootPanelNode().props.onViewProfileDetail(
+      {
+        worker_id: WORKER_UNASSIGNED,
+        worker_code: "NLD-0000102",
+        display_name: "Nguyễn Chưa Vào Dự Án",
+        national_id: "001234567891",
+        national_id_masked: "001******891",
+        episode_count: 0,
+        matched_via: "LIST",
+      },
+      null,
+    );
+    await opsMount.flush();
+    assert.equal(
+      requests.some((r) => r.url.startsWith("/api/direct-entry/workers?")),
+      false,
+    );
+    assert.equal(getDetailDialogNode().props.row, null);
+    assert.equal(getRootDialogNode().props.item?.worker_id, WORKER_UNASSIGNED);
+    assert.equal(getRootDialogNode().props.item?.worker_code, "NLD-0000102");
+    assert.ok(
+      collectNodes(opsMount.inst.tree).find(
+        (n) => n.props?.["data-testid"] === "workers-page-panel-profiles",
+      ),
+    );
+    assert.equal(pushStateCalls.length, 0);
+
+    // Branch 2b: episode_count > 0 but 0 visible episodes in caller's scope -> falls back cleanly to RootWorkerProfileDetailDialog
+    requests.length = 0;
+    getRootPanelNode().props.onViewProfileDetail(
+      {
+        worker_id: WORKER_OUT_OF_SCOPE,
+        worker_code: "NLD-0000103",
+        display_name: "Trần Ngoài Phạm Vi",
+        national_id: null,
+        national_id_masked: "001******892",
+        episode_count: 1,
+        matched_via: "LIST",
+      },
+      null,
+    );
+    await opsMount.flush();
+    assert.equal(getDetailDialogNode().props.row, null);
+    assert.equal(getRootDialogNode().props.item?.worker_id, WORKER_OUT_OF_SCOPE);
+
+    // 3. Mount real RootWorkerProfileDetailDialog + RootWorkerProfileDetailBody for Branch 2
+    stubWorkerDialogs = false;
+    delete req.cache[rootDetailPath];
+    const {
+      RootWorkerProfileDetailDialog,
+      RootWorkerProfileDetailBody,
+      extractRootProfileDetailMeta,
+    } = req(rootDetailPath);
+
+    assert.deepEqual(
+      extractRootProfileDetailMeta(
+        { ok: true, profile: { episode_count: 2, episodes: [{ entry_id: ENTRY_LATEST }] } },
+        0,
+      ),
+      { episodeCount: 2, latestEpisodeEntryId: ENTRY_LATEST },
+    );
+
+    const unassignedTarget = {
+      worker_id: WORKER_UNASSIGNED,
+      worker_code: "NLD-0000102",
+      display_name: "Nguyễn Chưa Vào Dự Án",
+      national_id: "001234567891",
+      national_id_masked: "001******891",
+      episode_count: 0,
+    };
+
+    // 3a. Outer dialog shell renders title, NLD code, Chưa vào dự án & fails closed on + Thêm vào dự án until allowed_actions loads
+    const shellMount = await mountComponent(RootWorkerProfileDetailDialog, {
+      item: unassignedTarget,
+      workerPortalEnabled: true,
+      onOpenChange: () => {},
+    });
+    const shellNodes = collectNodes(shellMount.inst.tree);
+    assert.ok(textOf(shellMount.inst.tree).includes("Chi tiết hồ sơ người lao động — Nguyễn Chưa Vào Dự Án"));
+    assert.ok(textOf(shellMount.inst.tree).includes("NLD-0000102"));
+    assert.ok(textOf(shellMount.inst.tree).includes("Chưa vào dự án"));
+    // Fail-closed before onLoaded (loading or 403/404): + Thêm vào dự án must stay hidden
+    assert.equal(
+      shellNodes.find((n) => n.props?.["data-testid"] === "root-worker-detail-attach-btn"),
+      undefined,
+    );
+    const bodyPropNode = shellNodes.find((n) => n.type === RootWorkerProfileDetailBody);
+    assert.ok(bodyPropNode);
+
+    const baseShellSnapshot = {
+      worker_id: WORKER_UNASSIGNED,
+      worker_code: "NLD-0000102",
+      version: 2,
+      display_name: "Nguyễn Chưa Vào Dự Án",
+      gender: "FEMALE",
+      date_of_birth: "1998-03-05",
+      national_id: "001234567891",
+      national_id_masked: "001******891",
+      national_id_issued_at: "2022-04-10",
+      national_id_issued_place: "Cục CS QLHC",
+      address: "Hà Nội",
+      phone: "0901112222",
+      cccd_locked: false,
+    };
+
+    // When onLoaded reports can_attach_project=true, show + Thêm vào dự án linking to /direct-entry?worker_id=...
+    bodyPropNode.props.onLoaded(
+      {
+        ...baseShellSnapshot,
+        allowed_actions: {
+          can_intake_edit: true,
+          can_privileged_edit: false,
+          can_privileged_edit_cccd: false,
+          can_attach_project: true,
+        },
+      },
+      0,
+    );
+    await shellMount.flush();
+    const attachLink = collectNodes(shellMount.inst.tree).find(
+      (n) => n.props?.["data-testid"] === "root-worker-detail-attach-btn",
+    );
+    assert.ok(attachLink);
+    assert.equal(attachLink.props.href, `/direct-entry?worker_id=${encodeURIComponent(WORKER_UNASSIGNED)}`);
+    assert.equal(textOf(attachLink), "+ Thêm vào dự án");
+
+    // When onLoaded reports can_attach_project=false, hide + Thêm vào dự án cleanly
+    bodyPropNode.props.onLoaded(
+      {
+        ...baseShellSnapshot,
+        allowed_actions: {
+          can_intake_edit: false,
+          can_privileged_edit: false,
+          can_privileged_edit_cccd: false,
+          can_attach_project: false,
+        },
+      },
+      0,
+    );
+    await shellMount.flush();
+    assert.equal(
+      collectNodes(shellMount.inst.tree).find(
+        (n) => n.props?.["data-testid"] === "root-worker-detail-attach-btn",
+      ),
+      undefined,
+    );
+
+    // 3b. Read-only body: GET profile, portrait panel, account control, NO edit button
+    profileDetailFixture = {
+      worker_id: WORKER_UNASSIGNED,
+      worker_code: "NLD-0000102",
+      version: 2,
+      display_name: "Nguyễn Chưa Vào Dự Án",
+      gender: "FEMALE",
+      date_of_birth: "1998-03-05",
+      national_id: "001234567891",
+      national_id_masked: "001******891",
+      national_id_issued_at: "2022-04-10",
+      national_id_issued_place: "Cục CS QLHC",
+      address: "Hà Nội",
+      phone: "0901112222",
+      cccd_locked: false,
+      episode_count: 0,
+      episodes: [],
+      allowed_actions: {
+        can_intake_edit: false,
+        can_privileged_edit: false,
+        can_privileged_edit_cccd: false,
+        can_attach_project: false,
+      },
+    };
+    requests.length = 0;
+    const roBodyMount = await mountComponent(RootWorkerProfileDetailBody, {
+      item: unassignedTarget,
+      workerPortalEnabled: true,
+      onLoaded: () => {},
+    });
+    assert.ok(
+      requests.some(
+        (r) => r.method === "GET" && r.url === `/api/direct-entry/worker-profiles/${WORKER_UNASSIGNED}`,
+      ),
+    );
+    const roNodes = collectNodes(roBodyMount.inst.tree);
+    assert.equal(
+      roNodes.find((n) => n.props?.["data-testid"] === "root-worker-detail-edit-btn"),
+      undefined,
+    );
+    const roPortrait = roNodes.find((n) => n.type === PortraitStub);
+    assert.ok(roPortrait);
+    assert.equal(roPortrait.props.canUpload, false);
+    assert.equal(roPortrait.props.portrait?.status, "MISSING");
+    const roAccount = roNodes.find((n) => n.type === AccountControlStub);
+    assert.ok(roAccount);
+    assert.equal(roAccount.props.workerId, WORKER_UNASSIGNED);
+    assert.equal(roAccount.props.profileVersion, 2);
+
+    // 3c. Editable body with locked CCCD -> locked banner shown, Đổi số CCCD hidden, PATCH personal field succeeds
+    const updatedSnapshots = [];
+    profileDetailFixture = {
+      ...profileDetailFixture,
+      cccd_locked: true,
+      allowed_actions: {
+        can_intake_edit: true,
+        can_privileged_edit: true,
+        can_privileged_edit_cccd: true,
+        can_attach_project: true,
+      },
+    };
+    patchResponseFixture = {
+      ok: true,
+      profile: {
+        ...profileDetailFixture,
+        version: 3,
+        phone: "0988777666",
+      },
+    };
+    requests.length = 0;
+    const editBodyMount = await mountComponent(RootWorkerProfileDetailBody, {
+      item: unassignedTarget,
+      workerPortalEnabled: true,
+      onLoaded: () => {},
+      onProfileUpdated: (snap) => updatedSnapshots.push(snap),
+    });
+
+    assert.ok(
+      collectNodes(editBodyMount.inst.tree).find(
+        (n) => n.props?.["data-testid"] === "root-worker-detail-cccd-locked-banner",
+      ),
+    );
+
+    // Open edit form -> Đổi số CCCD must stay hidden because cccd_locked=true
+    collectNodes(editBodyMount.inst.tree)
+      .find((n) => n.props?.["data-testid"] === "root-worker-detail-edit-btn")
+      .props.onClick();
+    await editBodyMount.flush();
+    assert.equal(
+      collectNodes(editBodyMount.inst.tree).find(
+        (n) => n.props?.["data-testid"] === "root-detail-change-cccd-btn",
+      ),
+      undefined,
+    );
+
+    // Update phone & submit PATCH /api/direct-entry/worker-profiles/[workerId]
+    collectNodes(editBodyMount.inst.tree)
+      .find((n) => n.props?.["data-testid"] === "root-detail-edit-phone")
+      .props.onChange({ target: { value: "0988777666" } });
+    await editBodyMount.flush();
+    await collectNodes(editBodyMount.inst.tree)
+      .find((n) => n.props?.["data-testid"] === "root-worker-detail-edit-form")
+      .props.onSubmit({ preventDefault: () => {} });
+    await editBodyMount.flush();
+
+    const patchReq = requests.find((r) => r.method === "PATCH");
+    assert.ok(patchReq);
+    assert.equal(patchReq.url, `/api/direct-entry/worker-profiles/${WORKER_UNASSIGNED}`);
+    assert.deepEqual(patchReq.body, {
+      expected_version: 2,
+      patch: { phone: "0988777666" },
+    });
+    assert.ok(typeof patchReq.headers["idempotency-key"] === "string");
+    assert.equal(updatedSnapshots.length, 1);
+    assert.equal(updatedSnapshots[0].version, 3);
+    assert.equal(updatedSnapshots[0].phone, "0988777666");
+
+    // 3d. Privileged CCCD edit when cccd_locked=false routes to POST .../privileged-edit with reason
+    profileDetailFixture = {
+      ...profileDetailFixture,
+      version: 4,
+      cccd_locked: false,
+      allowed_actions: {
+        can_intake_edit: true,
+        can_privileged_edit: true,
+        can_privileged_edit_cccd: true,
+        can_attach_project: true,
+      },
+    };
+    privilegedResponseFixture = {
+      ok: true,
+      profile: {
+        ...profileDetailFixture,
+        version: 5,
+        national_id: "001999888777",
+      },
+    };
+    requests.length = 0;
+    const privBodyMount = await mountComponent(RootWorkerProfileDetailBody, {
+      item: unassignedTarget,
+      workerPortalEnabled: false,
+      onLoaded: () => {},
+    });
+    collectNodes(privBodyMount.inst.tree)
+      .find((n) => n.props?.["data-testid"] === "root-worker-detail-edit-btn")
+      .props.onClick();
+    await privBodyMount.flush();
+    collectNodes(privBodyMount.inst.tree)
+      .find((n) => n.props?.["data-testid"] === "root-detail-change-cccd-btn")
+      .props.onClick();
+    await privBodyMount.flush();
+    collectNodes(privBodyMount.inst.tree)
+      .find((n) => n.props?.["data-testid"] === "root-detail-edit-national-id")
+      .props.onChange({ target: { value: "001999888777" } });
+    await privBodyMount.flush();
+    collectNodes(privBodyMount.inst.tree)
+      .find((n) => n.props?.["data-testid"] === "root-detail-edit-reason")
+      .props.onChange({ target: { value: "Sửa sai số CCCD lúc nhập hồ sơ" } });
+    await privBodyMount.flush();
+    await collectNodes(privBodyMount.inst.tree)
+      .find((n) => n.props?.["data-testid"] === "root-worker-detail-edit-form")
+      .props.onSubmit({ preventDefault: () => {} });
+    await privBodyMount.flush();
+
+    const privReq = requests.find((r) => r.method === "POST" && r.url.endsWith("/privileged-edit"));
+    assert.ok(privReq);
+    assert.equal(privReq.url, `/api/direct-entry/worker-profiles/${WORKER_UNASSIGNED}/privileged-edit`);
+    assert.deepEqual(privReq.body, {
+      expected_version: 4,
+      patch: { national_id: "001999888777" },
+      reason: "Sửa sai số CCCD lúc nhập hồ sơ",
+    });
+  } finally {
+    for (const inst of mounts) {
+      inst.unmounted = true;
+      for (const cleanup of [...inst.cleanups]) cleanup();
+    }
+    delete req.cache[workerOpsPath];
+    delete req.cache[rootDetailPath];
+    Module._load = origLoad;
+    Module._extensions[".ts"] = origTs;
+    Module._extensions[".tsx"] = origTsx;
+    globalThis.fetch = origFetch;
+    globalThis.window = origWindow;
+  }
+});
+
+
+test("Wave 2 (Item 3): Chờ tiếp nhận từ CRM tab handles ?tab=crm-handoff deep-link, popstate, badge, 403 fail-open, and 3 actions (Xem chi tiết, Tiếp nhận & Gán dự án, Từ chối tiếp nhận)", async () => {
+  const handoffsPanelSource = readFileSync(
+    new URL("./crm-pending-handoffs-panel.tsx", import.meta.url),
+    "utf8",
+  );
+
+  // 1. Source & structural invariants
+  assert.match(source, /data-testid=\{value === "crm-handoff" \? "workers-tab-crm-handoff"/);
+  assert.match(source, /Chờ tiếp nhận từ CRM/);
+  assert.match(source, /<CrmPendingHandoffsPanel/);
+  assert.match(handoffsPanelSource, /^"use client";/);
+  assert.equal(handoffsPanelSource.includes("server-only"), false);
+  assert.match(handoffsPanelSource, /<FormDialog/);
+  assert.match(
+    handoffsPanelSource,
+    /VD: Ứng viên không đến nhận việc \/ Không đạt yêu cầu \/ Đổi dự án/,
+  );
+  assert.match(handoffsPanelSource, /bi:crm-notifications-changed/);
+  assert.match(handoffsPanelSource, /"Idempotency-Key"/);
+
+  // 2. Behavioral verification for WorkerOperations + CrmPendingHandoffsPanel
+  const Module = (await import("node:module")).default;
+  const path = (await import("node:path")).default;
+  const ts = (await import("typescript")).default;
+  const repoRoot = path.resolve(import.meta.dirname, "../../..");
+  const origLoad = Module._load;
+  const origTs = Module._extensions[".ts"];
+  const origTsx = Module._extensions[".tsx"];
+  const origFetch = globalThis.fetch;
+  const origWindow = globalThis.window;
+
+  let activeInst = null;
+  const equalDeps = (a, b) =>
+    Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((v, i) => Object.is(v, b[i]));
+  const reactShim = {
+    __esModule: true,
+    Fragment: "Fragment",
+    useState(initial) {
+      const inst = activeInst;
+      const i = inst.cursor++;
+      if (!inst.slots[i]) inst.slots[i] = { value: typeof initial === "function" ? initial() : initial };
+      const slot = inst.slots[i];
+      return [
+        slot.value,
+        (next) => {
+          if (inst.unmounted) return;
+          const v = typeof next === "function" ? next(slot.value) : next;
+          if (!Object.is(v, slot.value)) {
+            slot.value = v;
+            inst.dirty = true;
+          }
+        },
+      ];
+    },
+    useRef(initial) {
+      const inst = activeInst;
+      const i = inst.cursor++;
+      if (!inst.slots[i]) inst.slots[i] = { current: initial };
+      return inst.slots[i];
+    },
+    useMemo(fn, deps) {
+      const inst = activeInst;
+      const i = inst.cursor++;
+      const slot = inst.slots[i];
+      if (!slot || deps === undefined || !equalDeps(slot.deps, deps)) {
+        const value = fn();
+        inst.slots[i] = { deps, value };
+        return value;
+      }
+      return slot.value;
+    },
+    useCallback(fn, deps) {
+      return reactShim.useMemo(() => fn, deps);
+    },
+    useEffect(effect, deps) {
+      const inst = activeInst;
+      const i = inst.cursor++;
+      const prev = inst.slots[i];
+      if (!prev || deps === undefined || !equalDeps(prev.deps, deps)) {
+        const slot = { deps, cleanup: prev?.cleanup ?? null, setupFn: effect, registered: false };
+        inst.slots[i] = slot;
+        inst.pendingEffects.push(() => {
+          if (typeof slot.cleanup === "function") {
+            const fn = slot.cleanup;
+            slot.cleanup = null;
+            fn();
+          }
+          if (inst.unmounted) return;
+          const cleanup = slot.setupFn();
+          slot.cleanup = typeof cleanup === "function" ? cleanup : null;
+          if (!slot.registered) {
+            slot.registered = true;
+            inst.cleanups.add(() => {
+              if (typeof slot.cleanup === "function") {
+                const fn = slot.cleanup;
+                slot.cleanup = null;
+                fn();
+              }
+            });
+          }
+        });
+      } else {
+        prev.setupFn = effect;
+      }
+    },
+    useId() {
+      return reactShim.useRef(`w2-id-${activeInst.cursor}`).current;
+    },
+  };
+  const jsx = (type, props, key) => ({ type, props: props ?? {}, key: key ?? null });
+  const makeStub = (name) => {
+    const fn = ({ children }) => jsx("div", { children });
+    fn.__isStub = true;
+    Object.defineProperty(fn, "name", { value: name });
+    return fn;
+  };
+  const HandoffsPanelStub = makeStub("CrmPendingHandoffsPanel");
+  const WorkerDetailStub = makeStub("WorkerDetailDialog");
+  const RootDetailStub = makeStub("RootWorkerProfileDetailDialog");
+  const LinkStub = ({ href, children, ...rest }) => jsx("a", { href, ...rest, children });
+  const FormDialogStub = ({ open, children, dataTestId, title, description }) =>
+    open ? jsx("div", { "data-testid": dataTestId, children: [title, description, children] }) : null;
+  const DialogStub = new Proxy({}, { get: (_, p) => (p === "__esModule" ? true : makeStub(String(p))) });
+  const collectNodes = (node, out = []) => {
+    if (node == null || typeof node !== "object") return out;
+    if (Array.isArray(node)) {
+      for (const item of node) collectNodes(item, out);
+      return out;
+    }
+    if ("type" in node) {
+      out.push(node);
+      if (typeof node.type === "function" && !node.type.__isStub) {
+        try {
+          collectNodes(node.type(node.props ?? {}), out);
+        } catch {
+          // Stateful child components are mounted explicitly.
+        }
+      } else {
+        for (const value of Object.values(node.props ?? {})) {
+          if (value && typeof value === "object") collectNodes(value, out);
+        }
+      }
+    }
+    return out;
+  };
+  const textOf = (node) => {
+    if (node == null || typeof node === "boolean") return "";
+    if (typeof node === "string" || typeof node === "number") return String(node);
+    if (Array.isArray(node)) return node.map(textOf).join("");
+    if (typeof node === "object" && "props" in node) return textOf(node.props?.children);
+    return "";
+  };
+
+  const CONV_1 = "11111111-aaaa-4aaa-8aaa-111111111111";
+  const CONV_2 = "22222222-aaaa-4aaa-8aaa-222222222222";
+  const WORKER_1 = "33333333-bbbb-4bbb-8bbb-333333333333";
+  const WORKER_2 = "44444444-bbbb-4bbb-8bbb-444444444444";
+  const handoffItemsFixture = [
+    {
+      conversion_id: CONV_1,
+      care_cycle_id: "55555555-cccc-4ccc-8ccc-555555555555",
+      worker_id: WORKER_1,
+      worker_code: "NLD-0002947",
+      full_name: "Nguyễn Thị Handoff",
+      national_id: "001234567890",
+      national_id_masked: "001******890",
+      phone: "0912345678",
+      target_project_id: "PRJ_B",
+      target_project_name: "Dự án Beta",
+      advisor_app_user_id: "66666666-dddd-4ddd-8ddd-666666666666",
+      advisor_display_name: "Lê Chuyên Viên",
+      handoff_note: "Ứng viên đi làm sáng mai",
+      created_at: "2026-12-11T02:30:00.000Z",
+      protection_expires_at: "2026-12-25T02:30:00.000Z",
+    },
+    {
+      conversion_id: CONV_2,
+      care_cycle_id: "77777777-cccc-4ccc-8ccc-777777777777",
+      worker_id: WORKER_2,
+      worker_code: "NLD-0002999",
+      full_name: "Trần Văn Thứ Hai",
+      national_id: null,
+      national_id_masked: "001******999",
+      phone: "0987654321",
+      target_project_id: "PRJ_C",
+      target_project_name: "Dự án Gamma",
+      advisor_app_user_id: "66666666-dddd-4ddd-8ddd-666666666666",
+      advisor_display_name: "Lê Chuyên Viên",
+      handoff_note: null,
+      created_at: "2026-12-11T03:00:00.000Z",
+      protection_expires_at: null,
+    },
+  ];
+
+  const popListeners = new Set();
+  const pushStateCalls = [];
+  const replaceStateCalls = [];
+  const dispatchedEvents = [];
+  const fakeWindow = {
+    location: { pathname: "/direct-entry/workers", search: "?scope=managed&tab=crm-handoff" },
+    history: {
+      pushState(_state, _title, url) {
+        pushStateCalls.push(String(url));
+        const parsed = new URL(String(url), "https://app.example");
+        fakeWindow.location.pathname = parsed.pathname;
+        fakeWindow.location.search = parsed.search;
+      },
+      replaceState(_state, _title, url) {
+        replaceStateCalls.push(String(url));
+        const parsed = new URL(String(url), "https://app.example");
+        fakeWindow.location.pathname = parsed.pathname;
+        fakeWindow.location.search = parsed.search;
+      },
+    },
+    addEventListener(type, listener) {
+      if (type === "popstate") popListeners.add(listener);
+    },
+    removeEventListener(type, listener) {
+      if (type === "popstate") popListeners.delete(listener);
+    },
+    dispatchEvent(event) {
+      dispatchedEvents.push(event?.type ?? String(event));
+      if (event?.type === "popstate") {
+        for (const fn of popListeners) fn(event);
+      }
+      return true;
+    },
+  };
+
+  const req = Module.createRequire(path.join(repoRoot, "package.json"));
+  const workerOpsPath = path.join(repoRoot, "src/components/direct-entry/worker-operations.tsx");
+  const handoffsPanelPath = path.join(
+    repoRoot,
+    "src/components/direct-entry/crm-pending-handoffs-panel.tsx",
+  );
+  const mounts = [];
+  const mountComponent = async (Component, props) => {
+    const inst = {
+      slots: [],
+      cursor: 0,
+      dirty: false,
+      unmounted: false,
+      pendingEffects: [],
+      cleanups: new Set(),
+      tree: null,
+    };
+    mounts.push(inst);
+    const render = () => {
+      inst.cursor = 0;
+      inst.dirty = false;
+      activeInst = inst;
+      inst.tree = Component(props);
+      activeInst = null;
+      const effects = inst.pendingEffects.splice(0);
+      for (const fn of effects) fn();
+    };
+    const flush = async () => {
+      for (let i = 0; i < 12; i += 1) {
+        await Promise.resolve();
+        await new Promise((r) => setTimeout(r, 0));
+        if (inst.dirty) render();
+        else break;
+      }
+    };
+    render();
+    await flush();
+    return { inst, flush };
+  };
+
+  const requests = [];
+  let handoffsGetStatus = 200;
+  let stubPanel = true;
+
+  try {
+    globalThis.window = fakeWindow;
+    globalThis.fetch = async (url, init) => {
+      const urlStr = String(url);
+      const method = init?.method ?? "GET";
+      const body = init?.body ? JSON.parse(String(init.body)) : null;
+      const headers = init?.headers ?? {};
+      requests.push({ url: urlStr, method, body, headers });
+
+      if (urlStr === "/api/crm/handoffs" && method === "GET") {
+        if (handoffsGetStatus !== 200) {
+          return Response.json({ ok: false, code: "CRM_FORBIDDEN" }, { status: handoffsGetStatus });
+        }
+        return Response.json(
+          {
+            ok: true,
+            data: { total_count: handoffItemsFixture.length, items: handoffItemsFixture },
+          },
+          { status: 200 },
+        );
+      }
+      if (urlStr === `/api/crm/handoffs/${CONV_1}/reject` && method === "POST") {
+        return Response.json(
+          {
+            ok: true,
+            data: {
+              conversion_id: CONV_1,
+              care_cycle_id: handoffItemsFixture[0].care_cycle_id,
+              status: "REJECTED",
+              reason: body?.reason ?? "",
+              cycle_stage: "CONTACTING",
+              replayed: false,
+            },
+          },
+          { status: 200 },
+        );
+      }
+      if (urlStr.startsWith("/api/direct-entry/workers?")) {
+        return Response.json(
+          {
+            ok: true,
+            scope: "managed",
+            items: [],
+            next_cursor: null,
+            has_more: false,
+            page_size: 25,
+            authorization_date: "2026-12-11",
+            summary: { total_workers: 0, project_count: 0, recruiter_count: 0 },
+          },
+          { status: 200 },
+        );
+      }
+      return Response.json({ ok: true }, { status: 200 });
+    };
+
+    Module._load = function patchedLoad(request, parent, isMain) {
+      if (request === "react") return reactShim;
+      if (request === "react/jsx-runtime") return { jsx, jsxs: jsx, Fragment: "Fragment" };
+      if (request === "next/link") return { __esModule: true, default: LinkStub };
+      if (request === "radix-ui") return { __esModule: true, Dialog: DialogStub };
+      if (request.endsWith(".css")) return new Proxy({}, { get: (_, p) => String(p) });
+      if (request === "@/components/ui/notify-provider") {
+        const noop = () => {};
+        return { __esModule: true, useNotify: () => ({ success: noop, error: noop, warning: noop, info: noop }) };
+      }
+      if (request === "@/components/ui/button") return { __esModule: true, buttonClasses: () => "btn" };
+      if (request === "@/components/ui/badge") {
+        return {
+          __esModule: true,
+          StatusBadge: ({ children, dataTestId }) => jsx("span", { "data-testid": dataTestId, children }),
+          submissionStateBadgeProps: () => ({ tone: "neutral", label: "" }),
+        };
+      }
+      if (request === "@/components/ui/form-dialog") {
+        return { __esModule: true, FormDialog: FormDialogStub };
+      }
+      if (request === "@/components/ui/page-shell") {
+        return {
+          __esModule: true,
+          PageHeader: ({ title, badge, actions }) => jsx("header", { children: [title, badge, actions] }),
+        };
+      }
+      if (request === "@/components/ui/filter-toolbar") {
+        return { __esModule: true, FilterToolbar: ({ children }) => jsx("div", { children }) };
+      }
+      if (request === "@/components/ui/data-table") {
+        return new Proxy(
+          {},
+          {
+            get(_, prop) {
+              if (prop === "__esModule") return true;
+              if (typeof prop === "string" && prop.startsWith("DATA_TABLE_")) return prop;
+              return ({ children }) => jsx("div", { children });
+            },
+          },
+        );
+      }
+      if (request === "@/components/app-shell/transfer-notifications-control") {
+        return { __esModule: true, WORKER_TRANSFER_NOTIFICATIONS_CHANGED_EVENT: "evt" };
+      }
+      if (request === "@/lib/direct-entry/worker-detail-projection") {
+        return { __esModule: true, fetchWorkerDetail: async () => null };
+      }
+      if (request === "@/components/direct-entry/worker-detail-dialog") {
+        return { __esModule: true, WorkerDetailDialog: WorkerDetailStub };
+      }
+      if (request === "@/components/direct-entry/root-worker-profile-detail-dialog") {
+        return { __esModule: true, RootWorkerProfileDetailDialog: RootDetailStub };
+      }
+      if (stubPanel && request === "@/components/direct-entry/crm-pending-handoffs-panel") {
+        const real = origLoad.call(this, handoffsPanelPath, parent, isMain);
+        return { ...real, CrmPendingHandoffsPanel: HandoffsPanelStub };
+      }
+      if (request.startsWith("@/components/")) {
+        return new Proxy(
+          {},
+          {
+            get(_, prop) {
+              if (prop === "__esModule") return true;
+              if (prop === "WORKER_LOCKED_NATIONAL_ID_HINT") return "locked";
+              return makeStub(String(prop));
+            },
+          },
+        );
+      }
+      if (request.startsWith("@/")) {
+        return origLoad.call(this, path.join(repoRoot, "src", request.slice(2)), parent, isMain);
+      }
+      return origLoad.call(this, request, parent, isMain);
+    };
+
+    for (const ext of [".ts", ".tsx"]) {
+      Module._extensions[ext] = (mod, filename) => {
+        const compiled = ts.transpileModule(readFileSync(filename, "utf8"), {
+          fileName: filename,
+          compilerOptions: {
+            module: ts.ModuleKind.CommonJS,
+            target: ts.ScriptTarget.ES2022,
+            jsx: ts.JsxEmit.ReactJSX,
+            esModuleInterop: true,
+            allowImportingTsExtensions: true,
+          },
+        });
+        mod._compile(compiled.outputText, filename);
+      };
+    }
+
+    delete req.cache[handoffsPanelPath];
+    delete req.cache[workerOpsPath];
+    const {
+      CrmPendingHandoffsPanel,
+      buildCrmHandoffAcceptHref,
+      parseCrmPendingHandoffsResponse,
+      validateCrmHandoffRejectReason,
+    } = req(handoffsPanelPath);
+    const { WorkerOperations, buildWorkerDirectoryUrlSearch } = req(workerOpsPath);
+
+    // Pure helper unit assertions
+    assert.deepEqual(parseCrmPendingHandoffsResponse({ ok: false }), { total_count: 0, items: [] });
+    assert.equal(
+      parseCrmPendingHandoffsResponse({ ok: true, data: { total_count: 2, items: handoffItemsFixture } })
+        .items.length,
+      2,
+    );
+    assert.equal(
+      buildCrmHandoffAcceptHref(WORKER_1, "PRJ_B"),
+      `/direct-entry?worker_id=${WORKER_1}&project_id=PRJ_B`,
+    );
+    assert.equal(validateCrmHandoffRejectReason("ab").ok, false);
+    assert.equal(validateCrmHandoffRejectReason("a".repeat(501)).ok, false);
+    assert.deepEqual(validateCrmHandoffRejectReason("  Không đến nhận việc  "), {
+      ok: true,
+      reason: "Không đến nhận việc",
+    });
+    assert.equal(
+      buildWorkerDirectoryUrlSearch({
+        pageTab: "crm-handoff",
+        tab: "managed",
+        projectId: "",
+        entryId: "",
+        workerId: "",
+        intakeConfirmationStatus: "",
+      }),
+      "scope=managed&tab=crm-handoff",
+    );
+
+    // 2a. Deep-link ?tab=crm-handoff mounts tab + badge=2 + CrmPendingHandoffsPanel with 0 /workers calls
+    requests.length = 0;
+    const pmDeepLink = await mountComponent(WorkerOperations, {
+      allowedTabs: ["managed"],
+      canReadCatalog: false,
+      canManageReviewHolds: false,
+      initialPageTab: "crm-handoff",
+      initialScope: "managed",
+    });
+    assert.equal(requests.some((r) => r.url.startsWith("/api/direct-entry/workers?")), false);
+    const handoffTab = collectNodes(pmDeepLink.inst.tree).find(
+      (n) => n.props?.["data-testid"] === "workers-tab-crm-handoff",
+    );
+    assert.ok(handoffTab);
+    assert.ok(textOf(handoffTab).includes("Chờ tiếp nhận từ CRM"));
+    const handoffBadge = collectNodes(pmDeepLink.inst.tree).find(
+      (n) => n.props?.["data-testid"] === "workers-tab-crm-handoff-badge",
+    );
+    assert.ok(handoffBadge);
+    assert.equal(textOf(handoffBadge), "2");
+    assert.ok(
+      collectNodes(pmDeepLink.inst.tree).find(
+        (n) => n.props?.["data-testid"] === "workers-page-panel-crm-handoff",
+      ),
+    );
+    const panelNode = collectNodes(pmDeepLink.inst.tree).find((n) => n.type === HandoffsPanelStub);
+    assert.ok(panelNode);
+
+    // Clicking Xem chi tiết from CRM handoff row reuses Item 1 detail flow in-place without switching tabs
+    pushStateCalls.length = 0;
+    panelNode.props.onViewWorkerDetail(handoffItemsFixture[0], null);
+    await pmDeepLink.flush();
+    assert.equal(
+      collectNodes(pmDeepLink.inst.tree).find((n) => n.type === RootDetailStub)?.props?.item?.worker_id,
+      WORKER_1,
+    );
+    assert.ok(
+      collectNodes(pmDeepLink.inst.tree).find(
+        (n) => n.props?.["data-testid"] === "workers-page-panel-crm-handoff",
+      ),
+    );
+    assert.equal(pushStateCalls.length, 0);
+
+    // Back/Forward popstate from ?tab=crm-handoff -> ?scope=managed switches tab cleanly without replaceState
+    replaceStateCalls.length = 0;
+    fakeWindow.location.search = "?scope=managed";
+    fakeWindow.dispatchEvent({ type: "popstate" });
+    await pmDeepLink.flush();
+    assert.equal(replaceStateCalls.length, 0);
+    assert.ok(
+      collectNodes(pmDeepLink.inst.tree).find(
+        (n) => n.props?.["data-testid"] === "workers-page-panel-workers",
+      ),
+    );
+
+    // 2b. Fail-open on 403 (e.g. BoD-only): hides tab cleanly and falls back to Đợt làm việc
+    handoffsGetStatus = 403;
+    fakeWindow.location.search = "?scope=all&tab=crm-handoff";
+    const bodMount = await mountComponent(WorkerOperations, {
+      allowedTabs: ["all"],
+      canReadCatalog: false,
+      canManageReviewHolds: false,
+      initialPageTab: "crm-handoff",
+      initialScope: "all",
+    });
+    assert.equal(
+      collectNodes(bodMount.inst.tree).find(
+        (n) => n.props?.["data-testid"] === "workers-tab-crm-handoff",
+      ),
+      undefined,
+    );
+    assert.ok(
+      collectNodes(bodMount.inst.tree).find(
+        (n) => n.props?.["data-testid"] === "workers-page-panel-workers",
+      ),
+    );
+
+    // 2c. Mount real CrmPendingHandoffsPanel: verify 3 buttons, accept href, reject FormDialog & POST + event
+    handoffsGetStatus = 200;
+    stubPanel = false;
+    const countChanges = [];
+    const detailClicks = [];
+    dispatchedEvents.length = 0;
+    requests.length = 0;
+    const panelMount = await mountComponent(CrmPendingHandoffsPanel, {
+      onViewWorkerDetail: (item) => detailClicks.push(item.worker_id),
+      onPendingCountChange: (count) => countChanges.push(count),
+    });
+
+    const panelText = textOf(panelMount.inst.tree);
+    assert.ok(panelText.includes("Nguyễn Thị Handoff"));
+    assert.ok(panelText.includes("NLD-0002947"));
+    assert.ok(panelText.includes("0912345678"));
+    assert.ok(panelText.includes("Dự án Beta"));
+    assert.ok(panelText.includes("Lê Chuyên Viên"));
+    assert.ok(panelText.includes("Ứng viên đi làm sáng mai"));
+
+    // Button 1: Xem chi tiết
+    const detailBtn = collectNodes(panelMount.inst.tree).find(
+      (n) => n.props?.["data-testid"] === `crm-handoff-detail-${CONV_1}`,
+    );
+    assert.ok(detailBtn);
+    detailBtn.props.onClick({ currentTarget: null });
+    assert.deepEqual(detailClicks, [WORKER_1]);
+
+    // Button 2: Tiếp nhận & Gán dự án link with worker_id + project_id
+    const acceptLink = collectNodes(panelMount.inst.tree).find(
+      (n) => n.props?.["data-testid"] === `crm-handoff-accept-${CONV_1}`,
+    );
+    assert.ok(acceptLink);
+    assert.equal(acceptLink.props.href, `/direct-entry?worker_id=${WORKER_1}&project_id=PRJ_B`);
+
+    // Button 3: Từ chối tiếp nhận -> FormDialog -> validates 3..500 chars -> POST with Idempotency-Key -> removes row & decrements badge
+    collectNodes(panelMount.inst.tree)
+      .find((n) => n.props?.["data-testid"] === `crm-handoff-reject-${CONV_1}`)
+      .props.onClick({ currentTarget: null });
+    await panelMount.flush();
+    assert.ok(
+      collectNodes(panelMount.inst.tree).find(
+        (n) => n.props?.["data-testid"] === "crm-handoff-reject-dialog",
+      ),
+    );
+    const reasonField = () =>
+      collectNodes(panelMount.inst.tree).find(
+        (n) => n.props?.["data-testid"] === "crm-handoff-reject-reason",
+      );
+    const rejectForm = () =>
+      collectNodes(panelMount.inst.tree).find((n) => n.type === "form");
+    reasonField().props.onChange({ target: { value: "ab" } });
+    await panelMount.flush();
+    await rejectForm().props.onSubmit({ preventDefault: () => {} });
+    await panelMount.flush();
+    assert.equal(requests.some((r) => r.method === "POST"), false);
+    assert.ok(
+      collectNodes(panelMount.inst.tree).find(
+        (n) => n.props?.["data-testid"] === "crm-handoff-reject-error",
+      ),
+    );
+
+    reasonField().props.onChange({ target: { value: "Ứng viên không đến nhận việc" } });
+    await panelMount.flush();
+    await rejectForm().props.onSubmit({ preventDefault: () => {} });
+    await panelMount.flush();
+
+    const rejectReq = requests.find((r) => r.method === "POST");
+    assert.ok(rejectReq);
+    assert.equal(rejectReq.url, `/api/crm/handoffs/${CONV_1}/reject`);
+    assert.deepEqual(rejectReq.body, { reason: "Ứng viên không đến nhận việc" });
+    assert.ok(typeof rejectReq.headers["Idempotency-Key"] === "string");
+    assert.equal(
+      collectNodes(panelMount.inst.tree).find(
+        (n) => n.props?.["data-testid"] === `crm-handoff-row-${CONV_1}`,
+      ),
+      undefined,
+    );
+    assert.ok(
+      collectNodes(panelMount.inst.tree).find(
+        (n) => n.props?.["data-testid"] === `crm-handoff-row-${CONV_2}`,
+      ),
+    );
+    assert.equal(countChanges[countChanges.length - 1], 1);
+    assert.ok(dispatchedEvents.includes("bi:crm-notifications-changed"));
+  } finally {
+    for (const inst of mounts) {
+      inst.unmounted = true;
+      for (const cleanup of [...inst.cleanups]) cleanup();
+    }
+    delete req.cache[workerOpsPath];
+    delete req.cache[handoffsPanelPath];
+    Module._load = origLoad;
+    Module._extensions[".ts"] = origTs;
+    Module._extensions[".tsx"] = origTsx;
+    globalThis.fetch = origFetch;
+    globalThis.window = origWindow;
+  }
+});

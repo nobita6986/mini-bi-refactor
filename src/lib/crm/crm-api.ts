@@ -20,6 +20,7 @@ import {
   parseListCareCyclesQuery,
   parseListNotificationsQuery,
   parseListOffboardingQuery,
+  parseListPmPendingHandoffsQuery,
   parseListReconcileQuery,
   parseListTagsQuery,
   parseLookupEntriesForDisputeBody,
@@ -27,6 +28,7 @@ import {
   parseMarkNotificationsReadBody,
   parsePhoneCheckBody,
   parseRecordContactAttemptBody,
+  parseRejectPmHandoffBody,
   parseResolveAttributionDisputeBody,
   parseResolveReconcileBody,
   parseSetCareCycleTagsBody,
@@ -889,5 +891,45 @@ export function handlePostCrmResolveDispute(
     },
     (actor, body) =>
       dependencies.repository.resolveAttributionDispute({ ...actor, ...body }),
+  );
+}
+
+// PM pending handoffs intentionally skip crm_resolve_actor_access so pure internal
+// Project Managers (without CRM roles) can list and reject handoffs for their
+// managed projects; SQL RPC enforces PM / global entry_admin / Full Admin scope
+// and rejects external / disabled / BOD-only actors with 403.
+export function handleGetCrmHandoffs(
+  request: Request,
+  enabledFlag: string | undefined,
+  dependencies: CrmApiDependencies,
+): Promise<Response> {
+  return runCrmGet(
+    request,
+    enabledFlag,
+    dependencies,
+    (url) => parseListPmPendingHandoffsQuery(url.searchParams),
+    (actor, query) =>
+      dependencies.repository.listPmPendingHandoffs({ ...actor, ...query }),
+  );
+}
+
+export function handlePostCrmRejectHandoff(
+  request: Request,
+  conversionId: string,
+  enabledFlag: string | undefined,
+  dependencies: CrmApiDependencies,
+): Promise<Response> {
+  return runCrmMutation(
+    request,
+    enabledFlag,
+    dependencies,
+    (url, rawBody, headerKey) => {
+      if (!url.searchParams.keys().next().done) {
+        return { ok: false, code: "INVALID_QUERY" };
+      }
+      return parseRejectPmHandoffBody(conversionId, rawBody, headerKey);
+    },
+    (actor, body) =>
+      dependencies.repository.rejectPmHandoff({ ...actor, ...body }),
   );
 }

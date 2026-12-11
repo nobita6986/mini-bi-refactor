@@ -3,6 +3,7 @@ import { test } from "node:test";
 
 import {
   CRM_AGENT_STOP_CARE_REASON_CODES,
+  CRM_NOTIFICATION_KINDS,
   CRM_OFFBOARDING_ORIGIN_KINDS,
   CRM_POOL_VIEWS,
   CRM_STOP_CARE_ACTIONS,
@@ -14,6 +15,7 @@ import {
   crmCareCycleDetailSchema,
   crmCatalogsSchema,
   crmHttpStatusForError,
+  crmPmPendingHandoffsListResponseSchema,
   crmTodayWorkspaceSchema,
   normalizeCrmCccd12,
   normalizeCrmPhone,
@@ -26,11 +28,13 @@ import {
   parseListCampaignsQuery,
   parseListCareCyclesQuery,
   parseListOffboardingQuery,
+  parseListPmPendingHandoffsQuery,
   parseListReconcileQuery,
   parseListTagsQuery,
   parseManageStopCareBody,
   parsePhoneCheckBody,
   parseRecordContactAttemptBody,
+  parseRejectPmHandoffBody,
   parseResolveReconcileBody,
   parseSetCareCycleTagsBody,
   parseUpdatePolicyBody,
@@ -202,12 +206,88 @@ test("lead creation, assign, tags, attempt, appointment, and tier1-cccd parsers 
   if (tier1.ok) {
     assert.equal(tier1.data.cccd, "001200012345");
     assert.equal(tier1.data.date_of_birth, "1998-05-20");
+    assert.equal(tier1.data.target_project_id, "PRJ_01");
   }
+  const badDob = parseConvertTier1ByCccdBody(
+    CYCLE_ID,
+    {
+      cccd: "001200012345",
+      display_name: "Test",
+      target_project_id: "PRJ_01",
+      date_of_birth: "2026-02-31",
+    },
+    "idem-cccd-bad",
+  );
+  assert.equal(badDob.ok, false);
+  if (!badDob.ok) assert.equal(badDob.code, "CRM_VALIDATION_ERROR");
+
+  // Required target_project_id -> TARGET_PROJECT_REQUIRED (400)
+  for (const raw of [
+    { cccd: "001200012345", display_name: "Test" },
+    { cccd: "001200012345", display_name: "Test", target_project_id: null },
+    { cccd: "001200012345", display_name: "Test", target_project_id: "   " },
+    { use_linked_worker_cccd: true, target_project_id: "" },
+  ]) {
+    const missingProj = parseConvertTier1ByCccdBody(CYCLE_ID, raw, "idem-no-proj");
+    assert.equal(missingProj.ok, false);
+    if (!missingProj.ok) assert.equal(missingProj.code, "TARGET_PROJECT_REQUIRED");
+  }
+
+  // Linked CCCD_12 profile: allow blank/omitted cccd & display_name
+  const linkedOmit = parseConvertTier1ByCccdBody(
+    CYCLE_ID,
+    {
+      use_linked_worker_cccd: true,
+      target_project_id: "PRJ_B",
+      note: "Ứng viên đi làm sáng mai",
+    },
+    "idem-linked-1",
+  );
+  assert.equal(linkedOmit.ok, true);
+  if (linkedOmit.ok) {
+    assert.equal(linkedOmit.data.cccd, null);
+    assert.equal(linkedOmit.data.display_name, null);
+    assert.equal(linkedOmit.data.target_project_id, "PRJ_B");
+    assert.equal(linkedOmit.data.note, "Ứng viên đi làm sáng mai");
+  }
+
+  const linkedNull = parseConvertTier1ByCccdBody(
+    CYCLE_ID,
+    {
+      cccd: null,
+      display_name: null,
+      target_project_id: "PRJ_B",
+    },
+    "idem-linked-2",
+  );
+  assert.equal(linkedNull.ok, true);
+  if (linkedNull.ok) {
+    assert.equal(linkedNull.data.cccd, null);
+    assert.equal(linkedNull.data.display_name, null);
+  }
+
+  // If cccd IS provided (even with use_linked_worker_cccd: true), still enforce 12 digits + non-empty display_name
   assert.equal(
     parseConvertTier1ByCccdBody(
       CYCLE_ID,
-      { cccd: "001200012345", display_name: "Test", date_of_birth: "2026-02-31" },
-      "idem-cccd-bad",
+      { use_linked_worker_cccd: true, cccd: "12345", display_name: "Test", target_project_id: "PRJ_B" },
+      "idem-bad-cccd",
+    ).ok,
+    false,
+  );
+  assert.equal(
+    parseConvertTier1ByCccdBody(
+      CYCLE_ID,
+      { use_linked_worker_cccd: true, cccd: "001200012345", display_name: "   ", target_project_id: "PRJ_B" },
+      "idem-no-name",
+    ).ok,
+    false,
+  );
+  assert.equal(
+    parseConvertTier1ByCccdBody(
+      CYCLE_ID,
+      { use_linked_worker_cccd: false, target_project_id: "PRJ_B" },
+      "idem-explicit-false",
     ).ok,
     false,
   );
@@ -1229,6 +1309,192 @@ test("Unified Pool v4 list query, filter-aware AUTO_DISPATCH_WEIGHTED, stop-care
         },
       ],
       today_appointments: [],
+    }).success,
+    true,
+  );
+});
+
+test("PM handoff contracts, notification kinds, error status codes, and linked_worker_profile schema work", () => {
+  assert.equal(CRM_NOTIFICATION_KINDS.includes("PROJECT_HANDOFF"), true);
+  assert.equal(CRM_NOTIFICATION_KINDS.includes("PROJECT_HANDOFF_REJECTED"), true);
+  assert.equal(crmHttpStatusForError("TARGET_PROJECT_REQUIRED"), 400);
+  assert.equal(crmHttpStatusForError("HANDOFF_NOT_PENDING"), 409);
+
+  // List PM pending handoffs query parser
+  const emptyHandoffQuery = parseListPmPendingHandoffsQuery(new URLSearchParams(""));
+  assert.deepEqual(emptyHandoffQuery, { ok: true, data: { project_id: null } });
+
+  const filteredHandoffQuery = parseListPmPendingHandoffsQuery(
+    new URLSearchParams("project_id=PRJ_B"),
+  );
+  assert.deepEqual(filteredHandoffQuery, { ok: true, data: { project_id: "PRJ_B" } });
+
+  for (const badQs of ["foo=1", "project_id=PRJ_A&project_id=PRJ_B", "project_id=bad%20id"]) {
+    const parsed = parseListPmPendingHandoffsQuery(new URLSearchParams(badQs));
+    assert.equal(parsed.ok, false);
+    if (!parsed.ok) assert.equal(parsed.code, "INVALID_QUERY");
+  }
+
+  // Reject PM handoff body parser
+  const rejectHeader = parseRejectPmHandoffBody(
+    CYCLE_ID,
+    { reason: "  Ứng viên không đến nhận việc  " },
+    "idem-reject-1",
+  );
+  assert.deepEqual(rejectHeader, {
+    ok: true,
+    data: {
+      conversion_id: CYCLE_ID,
+      reason: "Ứng viên không đến nhận việc",
+      idempotency_key: "idem-reject-1",
+    },
+  });
+
+  const rejectBodyKey = parseRejectPmHandoffBody(
+    CYCLE_ID,
+    { reason: "Đổi dự án khác", idempotency_key: "idem-reject-2" },
+    null,
+  );
+  assert.equal(rejectBodyKey.ok, true);
+
+  assert.equal(
+    parseRejectPmHandoffBody("not-a-uuid", { reason: "Lý do hợp lệ" }, "idem-1").ok,
+    false,
+  );
+  assert.equal(
+    parseRejectPmHandoffBody(CYCLE_ID, { reason: "ab" }, "idem-1").ok,
+    false,
+  );
+  assert.equal(
+    parseRejectPmHandoffBody(CYCLE_ID, { reason: "a".repeat(501) }, "idem-1").ok,
+    false,
+  );
+  assert.equal(
+    parseRejectPmHandoffBody(CYCLE_ID, { reason: "Bad\u0007char" }, "idem-1").ok,
+    false,
+  );
+  const noIdem = parseRejectPmHandoffBody(CYCLE_ID, { reason: "Không đạt yêu cầu" }, null);
+  assert.deepEqual(noIdem, { ok: false, code: "IDEMPOTENCY_KEY_INVALID" });
+
+  // Response schema validation
+  assert.equal(
+    crmPmPendingHandoffsListResponseSchema.safeParse({
+      total_count: 1,
+      items: [
+        {
+          conversion_id: CYCLE_ID,
+          care_cycle_id: TAG_A,
+          worker_id: TAG_B,
+          worker_code: "NLD-0002947",
+          full_name: "Nguyễn Văn A",
+          national_id: "001200012345",
+          national_id_masked: "********2345",
+          phone: "0912345678",
+          target_project_id: "PRJ_B",
+          target_project_name: "Dự án B",
+          advisor_app_user_id: USER_ID,
+          advisor_display_name: "Nguyễn Thị Hoa",
+          handoff_note: "Ứng viên đi làm sáng mai",
+          created_at: "2026-12-11T03:00:00.000Z",
+          protection_expires_at: "2027-01-10T03:00:00.000Z",
+        },
+      ],
+    }).success,
+    true,
+  );
+
+  // Care cycle detail schema with linked_worker_profile + handoff_note
+  assert.equal(
+    crmCareCycleDetailSchema.safeParse({
+      cycle: {
+        care_cycle_id: CYCLE_ID,
+        contact_id: TAG_A,
+        queue_state: "ASSIGNED",
+        stage: "CONTACTING",
+        phone_masked: false,
+        tags: [],
+        assigned_app_user_id: USER_ID,
+        assigned_display_name: "Nguyễn Thị Hoa",
+        assigned_person_id: null,
+        assigned_at: "2026-12-10T01:00:00Z",
+        assignment_origin: "MANUAL_ASSIGN",
+        priority_reclaim_due_at: null,
+        previous_assigned_app_user_id: null,
+        last_reclaim_reason: null,
+        reclaimed_to_pool_count: 0,
+        first_attempt_at: null,
+        last_attempt_at: null,
+        last_meaningful_touch_at: null,
+        last_outcome_code: null,
+        next_action_due_at: null,
+        latest_source_channel: "OFFBOARDING",
+        latest_source_at: "2026-12-10T01:00:00Z",
+        target_project_id: "PRJ_B",
+        target_project_name: "Dự án B",
+        target_industrial_park_id: null,
+        target_industrial_park_name: null,
+        target_brief_id: null,
+        has_new_inbound_touch: false,
+        reapplied_after_dnc: false,
+        close_reason_code: null,
+        close_note: null,
+        closed_at: null,
+        version: 1,
+        created_at: "2026-12-10T01:00:00Z",
+        updated_at: "2026-12-10T01:00:00Z",
+      },
+      protection_expires_at: "2027-01-10T01:00:00Z",
+      contact: {
+        contact_id: TAG_A,
+        full_name: "Nguyễn Văn A",
+        birth_year: 1995,
+        gender: "Nam",
+        desired_province_id: null,
+        desired_industrial_park_id: null,
+        desired_project_id: "PRJ_B",
+        area_text: null,
+        demand_note: null,
+        do_not_contact: false,
+        dnc_reason: null,
+        dnc_marked_at: null,
+        worker_id: TAG_B,
+        worker_code: "NLD-0002947",
+        version: 1,
+      },
+      linked_worker_profile: {
+        worker_id: TAG_B,
+        worker_code: "NLD-0002947",
+        has_cccd_12: true,
+        national_id_12: "001200012345",
+        display_name: "Nguyễn Văn A",
+        date_of_birth: "1995-03-15",
+        gender: "Nam",
+        address: "Bắc Ninh",
+      },
+      phones: [],
+      lead_sources: [],
+      attempts: [],
+      appointments: [],
+      conversions: [
+        {
+          conversion_id: CAMP_ID,
+          marketing_owner_app_user_id: USER_ID,
+          marketing_owner_person_id: null,
+          match_tier: "TIER1_WORKER_ID",
+          status: "WAITING_ENTRY",
+          protection_expires_at: "2027-01-10T01:00:00Z",
+          worker_id: TAG_B,
+          entry_id: null,
+          candidate_entry_id: null,
+          target_project_id: "PRJ_B",
+          handoff_note: "Đi làm ca sáng",
+          match_confidence_note: null,
+          reconcile_reason: null,
+          reconciled_at: null,
+          confirmed_at: null,
+          version: 1,
+        },
+      ],
     }).success,
     true,
   );

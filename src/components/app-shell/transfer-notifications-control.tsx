@@ -47,6 +47,8 @@ export type TransferNotificationsPayload = {
 
 export type CrmNotificationKind =
   | "PROJECT_APPOINTMENT"
+  | "PROJECT_HANDOFF"
+  | "PROJECT_HANDOFF_REJECTED"
   | "ATTRIBUTION_DISPUTE_OPENED"
   | "ATTRIBUTION_DISPUTE_RESOLVED";
 
@@ -76,6 +78,8 @@ export type UnifiedNotificationItem =
 
 const CRM_NOTIFICATION_KINDS = new Set<string>([
   "PROJECT_APPOINTMENT",
+  "PROJECT_HANDOFF",
+  "PROJECT_HANDOFF_REJECTED",
   "ATTRIBUTION_DISPUTE_OPENED",
   "ATTRIBUTION_DISPUTE_RESOLVED",
 ]);
@@ -226,6 +230,8 @@ export function getNotificationKindLabel(
 ): string {
   if (item.source === "transfer") return "Điều chuyển";
   if (item.kind === "PROJECT_APPOINTMENT") return "Lịch hẹn dự án";
+  if (item.kind === "PROJECT_HANDOFF") return "Bàn giao nhận việc";
+  if (item.kind === "PROJECT_HANDOFF_REJECTED") return "Từ chối tiếp nhận";
   return "Khiếu nại ghi công";
 }
 
@@ -562,7 +568,7 @@ export function TransferNotificationsControl() {
                 const kindBadgeClass =
                   item.source === "transfer"
                     ? "inline-flex items-center whitespace-nowrap rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-semibold text-primary"
-                    : item.kind === "PROJECT_APPOINTMENT"
+                    : item.kind === "PROJECT_APPOINTMENT" || item.kind === "PROJECT_HANDOFF"
                       ? "inline-flex items-center whitespace-nowrap rounded-full bg-[color-mix(in_srgb,var(--semantic-running)_14%,var(--surface))] px-2 py-0.5 text-[10px] font-semibold text-[var(--semantic-running)]"
                       : "inline-flex items-center whitespace-nowrap rounded-full bg-[color-mix(in_srgb,var(--semantic-error)_14%,var(--surface))] px-2 py-0.5 text-[10px] font-semibold text-[var(--semantic-error)]";
 

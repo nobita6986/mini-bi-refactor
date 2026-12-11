@@ -24,6 +24,7 @@ import {
   type CrmOffboardingListResponse,
   type CrmPagination,
   type CrmPhoneCheckResult,
+  type CrmPmPendingHandoffsListResponse,
   type CrmPolicyAndPresets,
   type CrmPolicySettings,
   type CrmPoolCounts,
@@ -39,11 +40,14 @@ import {
   type ListAttributionDisputesQuery,
   type ListCareCyclesQuery,
   type ListOffboardingQuery,
+  type ListPmPendingHandoffsQuery,
   type LookupEntriesForDisputeInput,
   type ManageStopCareInput,
   type ManageStopCareResult,
   type MarkNotificationsReadInput,
   type RecordContactAttemptInput,
+  type RejectPmHandoffInput,
+  type RejectPmHandoffResult,
   type ResolveAttributionDisputeInput,
   type ResolveReconcileInput,
   type SetCareCycleTagsInput,
@@ -81,6 +85,7 @@ const KNOWN_SQL_ERROR_TOKENS: ReadonlyArray<readonly [string, CrmErrorCode]> = [
   ["CYCLE_ALREADY_CLOSED", "CYCLE_ALREADY_CLOSED"],
   ["CYCLE_MUST_BE_ASSIGNED", "CYCLE_MUST_BE_ASSIGNED"],
   ["CONVERSION_NOT_PENDING_RECONCILE", "CONVERSION_NOT_PENDING_RECONCILE"],
+  ["HANDOFF_NOT_PENDING", "HANDOFF_NOT_PENDING"],
   ["ENTRY_NOT_ELIGIBLE", "ENTRY_NOT_ELIGIBLE"],
   ["ENTRY_ALREADY_CONFIRMED", "ENTRY_ALREADY_CONFIRMED"],
   ["DISPUTE_ALREADY_OPEN", "DISPUTE_ALREADY_OPEN"],
@@ -105,6 +110,7 @@ const KNOWN_SQL_ERROR_TOKENS: ReadonlyArray<readonly [string, CrmErrorCode]> = [
   ["SYSTEM_TAG_CODE_IMMUTABLE", "SYSTEM_TAG_CODE_IMMUTABLE"],
   ["WORKER_CCCD_12_INVALID", "WORKER_CCCD_12_INVALID"],
   ["WORKER_DISPLAY_NAME_INVALID", "WORKER_DISPLAY_NAME_INVALID"],
+  ["TARGET_PROJECT_REQUIRED", "TARGET_PROJECT_REQUIRED"],
   ["CRM_VALIDATION_ERROR", "CRM_VALIDATION_ERROR"],
 ];
 
@@ -279,6 +285,12 @@ export type CrmRepository = {
   resolveAttributionDispute(
     input: CrmActorRef & ResolveAttributionDisputeInput,
   ): Promise<CrmRepoResult<CrmResolveAttributionDisputeResult>>;
+  listPmPendingHandoffs(
+    input: CrmActorRef & ListPmPendingHandoffsQuery,
+  ): Promise<CrmRepoResult<CrmPmPendingHandoffsListResponse>>;
+  rejectPmHandoff(
+    input: CrmActorRef & RejectPmHandoffInput,
+  ): Promise<CrmRepoResult<RejectPmHandoffResult>>;
 };
 
 export function createCrmRepository(
@@ -726,6 +738,24 @@ export function createCrmRepository(
         p_expected_version: input.expected_version,
         p_decision: input.decision,
         p_resolution_note: input.resolution_note,
+        p_idempotency_key: input.idempotency_key,
+      });
+    },
+
+    listPmPendingHandoffs(input) {
+      return callCrmRpc(rpc, "crm_list_pm_pending_handoffs_v1", {
+        p_auth_subject: input.auth_subject,
+        p_app_user_id: input.app_user_id,
+        p_project_id: input.project_id,
+      });
+    },
+
+    rejectPmHandoff(input) {
+      return callCrmRpc(rpc, "crm_reject_pm_handoff_v1", {
+        p_auth_subject: input.auth_subject,
+        p_app_user_id: input.app_user_id,
+        p_conversion_id: input.conversion_id,
+        p_reason: input.reason,
         p_idempotency_key: input.idempotency_key,
       });
     },

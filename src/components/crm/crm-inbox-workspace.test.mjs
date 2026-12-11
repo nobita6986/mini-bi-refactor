@@ -1285,4 +1285,113 @@ describe("CRM Phase 3 Omnichannel Inbox UI", () => {
       else delete Module._extensions[".css"];
     }
   });
+
+  it("Item 2 & Item 3: Inbox hides CCCD/name inputs when linked_worker_profile.has_cccd_12 is true, requires Dự án bàn giao vào làm *, and dispatches notification refresh", () => {
+    const linkedHtml = renderWithNotify(
+      createElement(CrmInboxWorkspace, {
+        initialAccess: {
+          canAccess: true,
+          canOperateLeads: true,
+          canManageCrm: false,
+          canViewBodAnalytics: false,
+        },
+        initialConversations: [makeSampleConversation({ has_phone: true })],
+        initialBucketCounts: { my_assigned: 1, claimable_queue: 0, sla_breached: 0 },
+        initialThread: makeSampleThread({
+          contact: {
+            ...makeSampleThread().contact,
+            worker_id: "90000000-0000-4000-8000-000000000001",
+            desired_project_id: null,
+          },
+          cycle: {
+            ...makeSampleThread().cycle,
+            target_project_id: null,
+            target_project_name: null,
+          },
+          linked_worker_profile: {
+            worker_id: "90000000-0000-4000-8000-000000000001",
+            worker_code: "NLD-0002947",
+            has_cccd_12: true,
+            national_id_12: "001200012345",
+            display_name: "Phạm Minh Tuấn",
+            date_of_birth: "1996-08-12",
+            gender: "Nam",
+            address: "Bắc Giang",
+          },
+        }),
+        initialCatalogs: SAMPLE_CATALOGS,
+        initialFullAccess: {
+          can_access: true,
+          can_operate_leads: true,
+          can_manage_crm: false,
+          can_view_bod_analytics: false,
+          can_admin_policy: false,
+          can_manage_campaigns: false,
+          can_manage_tags: false,
+          can_view_all_leads: false,
+          can_manage_reconcile: false,
+          can_enqueue_offboarding: false,
+          can_self_claim_queue: false,
+          roles: ["CRM_AGENT"],
+        },
+      }),
+    );
+
+    assert.match(linkedHtml, /data-testid="crm-linked-cccd-summary"/);
+    assert.match(linkedHtml, /Đã gắn hồ sơ gốc/);
+    assert.match(linkedHtml, /NLD-0002947/);
+    assert.match(linkedHtml, /001200012345/);
+    assert.match(linkedHtml, /Phạm Minh Tuấn/);
+    assert.doesNotMatch(linkedHtml, /data-testid="inbox-tier1-cccd-input"/);
+    assert.doesNotMatch(linkedHtml, /data-testid="inbox-tier1-name-input"/);
+    assert.match(linkedHtml, /Dự án bàn giao vào làm \*/);
+    assert.match(linkedHtml, /data-testid="inbox-tier1-project-select"/);
+    assert.match(linkedHtml, /data-testid="inbox-tier1-project-hint"/);
+    assert.match(linkedHtml, /Bàn giao QLDA tiếp nhận/);
+    assert.match(linkedHtml, /disabled=""[^>]*data-testid="inbox-tier1-submit-btn"/);
+
+    const unlinkedHtml = renderWithNotify(
+      createElement(CrmInboxWorkspace, {
+        initialAccess: {
+          canAccess: true,
+          canOperateLeads: true,
+          canManageCrm: false,
+          canViewBodAnalytics: false,
+        },
+        initialConversations: [makeSampleConversation({ has_phone: true })],
+        initialBucketCounts: { my_assigned: 1, claimable_queue: 0, sla_breached: 0 },
+        initialThread: makeSampleThread({
+          linked_worker_profile: null,
+        }),
+        initialCatalogs: SAMPLE_CATALOGS,
+        initialFullAccess: {
+          can_access: true,
+          can_operate_leads: true,
+          can_manage_crm: false,
+          can_view_bod_analytics: false,
+          can_admin_policy: false,
+          can_manage_campaigns: false,
+          can_manage_tags: false,
+          can_view_all_leads: false,
+          can_manage_reconcile: false,
+          can_enqueue_offboarding: false,
+          can_self_claim_queue: false,
+          roles: ["CRM_AGENT"],
+        },
+      }),
+    );
+
+    assert.doesNotMatch(unlinkedHtml, /data-testid="crm-linked-cccd-summary"/);
+    assert.match(unlinkedHtml, /data-testid="inbox-tier1-cccd-input"/);
+    assert.match(unlinkedHtml, /data-testid="inbox-tier1-name-input"/);
+    assert.match(unlinkedHtml, /Dự án bàn giao vào làm \*/);
+    assert.match(unlinkedHtml, /Chốt nhận việc &amp; Bàn giao QLDA/);
+
+    const workspaceSrc = readRel("src/components/crm/crm-inbox-workspace.tsx");
+    assert.match(workspaceSrc, /use_linked_worker_cccd:\s*true/);
+    assert.match(
+      workspaceSrc,
+      /handleConvertTier1[\s\S]*window\.dispatchEvent\(new Event\("bi:crm-notifications-changed"\)\)/,
+    );
+  });
 });
