@@ -284,9 +284,9 @@ test("WP10-4 Org Department Heads Cutover (PG18): Before vs After, Routing Matri
              (select array_agg(d::text) from (select d from workdays limit 8) w) as past_workdays,
              (
                case
-                 when extract(day from today_vn)::int >= 12
+                 when extract(day from today_vn)::int >= 22
                    then date_trunc('month', today_vn)::date
-                 else (date_trunc('month', today_vn)::date + 10)
+                 else (today_vn + 1)
                end
              )::text as ld_base
         from d
