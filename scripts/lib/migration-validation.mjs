@@ -1300,6 +1300,7 @@ export function buildS0T1CAppliedFlags(appliedMapOrSet) {
     crmV1Offboarding3SourcesApplied: has(CRM_V1_OFFBOARDING_3_SOURCES_MIGRATION_NAME),
     crmV1Hotfix2Applied: has(CRM_V1_HOTFIX2_MIGRATION_NAME),
     crmV1UnifiedPoolApplied: has(CRM_V1_UNIFIED_POOL_MIGRATION_NAME),
+    vendorFinanceEntriesBatchApplied: has(VENDOR_FINANCE_ENTRIES_BATCH_MIGRATION_NAME),
   };
 }
 
@@ -1406,6 +1407,7 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
     crmV1Offboarding3SourcesApplied = false,
     crmV1Hotfix2Applied = false,
     crmV1UnifiedPoolApplied = false,
+    vendorFinanceEntriesBatchApplied = false,
   } = flags ?? {};
 
   const rawBaseAllowlist = extractS0T1CAllowlistSignatures(migrationSql);
@@ -1617,6 +1619,7 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
     ...(crmV1Offboarding3SourcesApplied ? CRM_V1_OFFBOARDING_3_SOURCES_RPC_SIGNATURES : []),
     ...(crmV1Hotfix2Applied ? CRM_V1_HOTFIX2_RPC_SIGNATURES : []),
     ...(crmV1UnifiedPoolApplied ? CRM_V1_UNIFIED_POOL_RPC_SIGNATURES : []),
+    ...(vendorFinanceEntriesBatchApplied ? VENDOR_FINANCE_ENTRIES_BATCH_RPC_SIGNATURES : []),
   ]
     .filter((sig) => !pr28CleanupApplied || !PR28_CLEANUP_RETIRED_RPC_SIGNATURES.includes(sig))
     .filter(

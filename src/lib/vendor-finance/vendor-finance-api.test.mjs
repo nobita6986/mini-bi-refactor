@@ -33,6 +33,7 @@ import {
   handleGetVendorFinanceAccountingPeriods,
   handleGetVendorFinanceContext,
   handleGetVendorFinanceEntries,
+  handleGetVendorFinanceEntriesBatchTemplate,
   handleGetVendorFinanceMonthlyReport,
   handleGetVendorFinanceSingleEntry,
   handleGetVendorFinanceVendorDetail,
@@ -47,8 +48,10 @@ import {
   handlePostEndProjectAccountantAdmin,
   handlePostFinalizeVendorFinanceEvidence,
   handlePostFundVendorSharedAdvance,
+  handlePostPreviewVendorFinanceEntriesBatch,
   handlePostRecordVendorPaymentWithOffset,
   handlePostRecordVendorRefund,
+  handlePostRecordVendorFinanceEntriesBatch,
   handlePostReopenAccountingPeriod,
   handlePostReserveVendorFinanceEvidence,
   handlePostReverseVendorFinanceEntry,
@@ -140,6 +143,15 @@ const EXPECTED_ROUTE_METHODS = Object.freeze({
   },
   "src/app/api/vendor-finance/entries/[entryId]/reverse/route.ts": {
     POST: "handlePostReverseVendorFinanceEntry",
+  },
+  "src/app/api/vendor-finance/entries/batch/route.ts": {
+    POST: "handlePostRecordVendorFinanceEntriesBatch",
+  },
+  "src/app/api/vendor-finance/entries/batch/preview/route.ts": {
+    POST: "handlePostPreviewVendorFinanceEntriesBatch",
+  },
+  "src/app/api/vendor-finance/entries/batch/template/route.ts": {
+    GET: "handleGetVendorFinanceEntriesBatchTemplate",
   },
   "src/app/api/vendor-finance/periods/route.ts": {
     GET: "handleGetVendorFinanceAccountingPeriods",
@@ -1466,9 +1478,12 @@ test("dynamic route discovery & DIRECT_ENTRY_API_ENABLED hidden 404 gate across 
       handlePostReserveVendorFinanceEvidence(new Request(`${ORIGIN}/api/vendor-finance/evidence/reserve`, { method: "POST", body: untouchedBody(), duplex: "half" }), disabledFlag, bombDeps),
       handlePostFinalizeVendorFinanceEvidence(new Request(`${ORIGIN}/api/vendor-finance/evidence/${EV_ID_1}/finalize`, { method: "POST", body: untouchedBody(), duplex: "half" }), EV_ID_1, disabledFlag, bombDeps),
       handleGetDownloadVendorFinanceEvidence(new Request(`${ORIGIN}/api/vendor-finance/evidence/${EV_ID_1}/download`), EV_ID_1, disabledFlag, bombDeps),
+      handlePostPreviewVendorFinanceEntriesBatch(new Request(`${ORIGIN}/api/vendor-finance/entries/batch/preview`, { method: "POST", body: untouchedBody(), duplex: "half" }), disabledFlag, bombDeps),
+      handlePostRecordVendorFinanceEntriesBatch(new Request(`${ORIGIN}/api/vendor-finance/entries/batch`, { method: "POST", body: untouchedBody(), duplex: "half" }), disabledFlag, bombDeps),
+      handleGetVendorFinanceEntriesBatchTemplate(new Request(`${ORIGIN}/api/vendor-finance/entries/batch/template`), disabledFlag, bombDeps),
     ]);
 
-    assert.equal(responses.length, 30);
+    assert.equal(responses.length, 33);
     for (const res of responses) {
       assert.equal(res.status, 404);
       assert.equal(res.headers.get("cache-control"), "private, no-store");
