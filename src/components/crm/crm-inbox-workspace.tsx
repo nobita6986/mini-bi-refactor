@@ -52,6 +52,10 @@ import {
   vnLocalDatetimeToIso,
 } from "./crm-quick-log-popover";
 import type { CrmPageAccessProp } from "./crm-re-engagement-workspace";
+import {
+  CrmStaffFilterCombobox,
+  sortCrmAssigneesVi,
+} from "./crm-staff-filter-combobox";
 import { CrmTagBadge, CrmTagPickerPopover } from "./crm-tag-badge";
 import styles from "./crm-inbox.module.css";
 
@@ -968,6 +972,10 @@ export function CrmInboxWorkspace({
   const [threadError, setThreadError] = useState<string | null>(null);
 
   const [catalogs, setCatalogs] = useState<CrmCatalogs | null>(initialCatalogs ?? null);
+  const sortedAssignees = useMemo(
+    () => sortCrmAssigneesVi(catalogs?.crm_assignees ?? []),
+    [catalogs?.crm_assignees],
+  );
 
   const tabs = useMemo(() => getInboxTabsForRole(canManage), [canManage]);
   const effectiveBucket: CrmInboxBucket = canManage ? bucket : "MY_ASSIGNED";
@@ -1795,20 +1803,11 @@ export function CrmInboxWorkspace({
                 </select>
 
                 {canManage ? (
-                  <select
-                    aria-label="Lọc theo nhân sự xử lý"
-                    data-testid="inbox-assignee-filter"
-                    className={styles.inputControl}
+                  <CrmStaffFilterCombobox
+                    assignees={sortedAssignees}
                     value={assigneeFilter}
-                    onChange={(e) => setAssigneeFilter(e.target.value)}
-                  >
-                    <option value="">Tất cả nhân sự</option>
-                    {(catalogs?.crm_assignees ?? []).map((u) => (
-                      <option key={u.app_user_id} value={u.app_user_id}>
-                        {u.display_name}
-                      </option>
-                    ))}
-                  </select>
+                    onChange={setAssigneeFilter}
+                  />
                 ) : (
                   <div className="flex items-center justify-end text-[11px] text-muted">
                     Hội thoại được giao
@@ -2051,7 +2050,7 @@ export function CrmInboxWorkspace({
                         <option value="">
                           Chỉ định / Chuyển nhân viên xử lý ▾
                         </option>
-                        {(catalogs?.crm_assignees ?? []).map((u) => (
+                        {sortedAssignees.map((u) => (
                           <option key={u.app_user_id} value={u.app_user_id}>
                             {u.display_name}
                           </option>

@@ -286,6 +286,235 @@
   padding-left: 2.125rem;
 }
 
+/* Searchable Staff Filter Combobox (Col 1 Filter Row) */
+.staffFilterWrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  width: 100%;
+}
+
+.staffFilterTrigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.35rem;
+  cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.staffFilterTrigger:hover:not(:disabled) {
+  border-color: var(--primary-soft-border);
+  background: var(--surface-hover);
+}
+
+.staffFilterTrigger:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--ring) 45%, transparent);
+  outline-offset: 1px;
+}
+
+.staffFilterTrigger[data-has-selection="true"] {
+  border-color: var(--primary-soft-border);
+  font-weight: 600;
+}
+
+.staffFilterTrigger:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.staffFilterTriggerHasClear {
+  padding-right: 2.35rem;
+}
+
+@media (min-width: 768px) {
+  .staffFilterTriggerHasClear {
+    padding-right: 1.95rem;
+  }
+}
+
+.staffFilterClearBtn {
+  position: absolute;
+  right: 0.25rem;
+  top: 50%;
+  transform: translateY(-50%);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  border: 0;
+  border-radius: 0.5rem;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+@media (min-width: 768px) {
+  .staffFilterClearBtn {
+    width: 1.625rem;
+    height: 1.625rem;
+  }
+}
+
+.staffFilterClearBtn:hover {
+  background: var(--surface-hover);
+  color: var(--foreground);
+}
+
+.staffFilterClearBtn:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--ring) 45%, transparent);
+  outline-offset: 1px;
+}
+
+.staffPopoverSurface {
+  z-index: 100;
+  width: min(17.5rem, calc(100vw - 1.5rem));
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  padding: 0.45rem;
+  border-radius: 0.9rem;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--foreground);
+  box-shadow: var(--shadow-dialog);
+  outline: none;
+}
+
+:global(html[data-theme="hrpartner-glass"]) .staffPopoverSurface {
+  background: color-mix(in srgb, var(--surface) 96%, transparent);
+  backdrop-filter: blur(14px);
+}
+
+.staffSearchWrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.staffSearchInput {
+  width: 100%;
+  min-width: 0;
+  min-height: 2.75rem;
+  padding: 0.35rem 2rem 0.35rem 2rem;
+  border-radius: 0.65rem;
+  border: 1px solid var(--border);
+  background: var(--surface-muted);
+  color: var(--foreground);
+  font-size: 0.8rem;
+}
+
+@media (min-width: 768px) {
+  .staffSearchInput {
+    min-height: 2.125rem;
+  }
+}
+
+.staffSearchInput:focus {
+  outline: 2px solid color-mix(in srgb, var(--ring) 45%, transparent);
+  outline-offset: 0;
+  border-color: var(--primary);
+  background: var(--surface);
+}
+
+.staffSearchClearBtn {
+  position: absolute;
+  right: 0.25rem;
+  top: 50%;
+  transform: translateY(-50%);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  border: 0;
+  border-radius: 0.45rem;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.staffSearchClearBtn:hover {
+  background: var(--surface-hover);
+  color: var(--foreground);
+}
+
+.staffListbox {
+  margin: 0;
+  padding: 0.125rem 0;
+  list-style: none;
+  max-height: min(17rem, 48dvh);
+  overflow-y: auto;
+  overflow-x: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: 0.125rem;
+}
+
+.staffOption {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  min-height: 2.75rem;
+  padding: 0.4rem 0.6rem;
+  border-radius: 0.55rem;
+  font-size: 0.8rem;
+  color: var(--foreground);
+  cursor: pointer;
+  user-select: none;
+  transition: background-color 120ms ease;
+}
+
+@media (min-width: 768px) {
+  .staffOption {
+    min-height: 2.125rem;
+    padding: 0.3rem 0.6rem;
+  }
+}
+
+.staffOption:hover,
+.staffOption[data-active="true"] {
+  background: var(--surface-hover);
+}
+
+.staffOption[data-selected="true"] {
+  background: var(--selected-bg);
+  font-weight: 600;
+  color: var(--navy);
+}
+
+.staffOption[data-selected="true"][data-active="true"] {
+  background: color-mix(in srgb, var(--primary) 16%, var(--surface));
+}
+
+.staffPopoverFooter {
+  border-top: 1px solid var(--border);
+  padding-top: 0.35rem;
+}
+
+.staffResetBtn {
+  width: 100%;
+  min-height: 2.25rem;
+  padding: 0.25rem 0.5rem;
+  border: 0;
+  border-radius: 0.55rem;
+  background: transparent;
+  color: var(--primary);
+  font-size: 0.75rem;
+  font-weight: 600;
+  text-align: center;
+  cursor: pointer;
+}
+
+.staffResetBtn:hover {
+  background: var(--surface-hover);
+}
+
 .listScroller {
   flex: 1 1 auto;
   min-height: 0;
@@ -653,7 +882,10 @@
   .bucketTab,
   .slaToggleBtn,
   .convItem,
-  .quickReplyChip {
+  .quickReplyChip,
+  .staffFilterTrigger,
+  .staffFilterClearBtn,
+  .staffOption {
     transition: none;
   }
 }
