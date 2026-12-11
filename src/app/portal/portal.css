@@ -4057,9 +4057,9 @@ html[data-theme="executive-gold"],
   --about-fs-body: clamp(0.92rem, min(1.04vw, 1.85dvh), 1.02rem);
   --about-fs-sm: 0.875rem;
   --about-ease: cubic-bezier(0.22, 1, 0.36, 1);
-  --about-ink: #181512;
-  --about-paper: #f6f3ec;
-  --about-slate: #121822;
+  --about-ink: #0f172a;
+  --about-paper: #ffffff;
+  --about-slate: #0f2550;
   position: relative;
   width: 100%;
   background: var(--hud-bg);
@@ -4082,7 +4082,7 @@ html[data-theme="executive-gold"],
   inset: 0;
   z-index: 10;
   overflow: hidden;
-  background: #141922;
+  background: #e6f2fc;
 }
 
 /* Shared 16:9 cover stage keeps z-scene, z-mid, z-near, and transitions pixel-aligned */
@@ -4131,6 +4131,22 @@ html[data-theme="executive-gold"],
   z-index: 1;
 }
 
+.portal-about-ch1 .portal-about-z-scene {
+  transform-origin: 50% 40%;
+}
+
+.portal-about-ch1 .portal-about-z-mid {
+  transform-origin: 62% 78%;
+}
+
+.portal-about-ch1 .portal-about-z-near {
+  transform-origin: 50% 72%;
+}
+
+.portal-about-ch4 .portal-about-z-mid {
+  transform-origin: 50% 88%;
+}
+
 .portal-about-sandwich {
   position: absolute;
   inset: 0;
@@ -4159,7 +4175,8 @@ html[data-theme="executive-gold"],
 
 .portal-about-sandwich-cover .portal-about-sandwich-word {
   font-size: clamp(3.2rem, min(7.6vw, 13.5dvh), 7.6rem);
-  color: rgba(24, 21, 18, 0.24);
+  color: rgba(255, 255, 255, 0.84);
+  text-shadow: 0 4px 28px rgba(15, 43, 91, 0.16);
 }
 
 /* Chapter 4 Z-Sandwiched Wordmark in twilight sky behind s4-mid rooftops */
@@ -4172,7 +4189,7 @@ html[data-theme="executive-gold"],
 
 .portal-about-sandwich-bridge .portal-about-sandwich-word {
   font-size: clamp(4.2rem, min(11vw, 18.5dvh), 10.5rem);
-  color: rgba(244, 241, 234, 0.2);
+  color: rgba(241, 245, 249, 0.34);
 }
 
 .portal-about-z-mid {
@@ -4196,10 +4213,10 @@ html[data-theme="executive-gold"],
   background:
     linear-gradient(
       98deg,
-      rgba(248, 245, 238, 0.92) 0%,
-      rgba(248, 245, 238, 0.78) 32%,
-      rgba(248, 245, 238, 0.14) 54%,
-      rgba(248, 245, 238, 0) 72%
+      rgba(255, 255, 255, 0.96) 0%,
+      rgba(248, 251, 255, 0.89) 35%,
+      rgba(240, 248, 255, 0.32) 52%,
+      rgba(240, 248, 255, 0) 70%
     );
 }
 
@@ -4208,10 +4225,10 @@ html[data-theme="executive-gold"],
   background:
     linear-gradient(
       262deg,
-      rgba(247, 244, 237, 0.96) 0%,
-      rgba(247, 244, 237, 0.92) 44%,
-      rgba(247, 244, 237, 0.26) 62%,
-      rgba(247, 244, 237, 0) 78%
+      rgba(255, 255, 255, 0.96) 0%,
+      rgba(250, 252, 255, 0.93) 44%,
+      rgba(244, 249, 255, 0.3) 62%,
+      rgba(244, 249, 255, 0) 78%
     );
 }
 
@@ -4220,9 +4237,9 @@ html[data-theme="executive-gold"],
   background:
     linear-gradient(
       180deg,
-      rgba(247, 244, 237, 0.88) 0%,
-      rgba(247, 244, 237, 0.82) 55%,
-      rgba(247, 244, 237, 0.56) 100%
+      rgba(255, 255, 255, 0.88) 0%,
+      rgba(248, 251, 255, 0.82) 55%,
+      rgba(244, 249, 255, 0.54) 100%
     );
 }
 
@@ -4231,10 +4248,10 @@ html[data-theme="executive-gold"],
   background:
     linear-gradient(
       96deg,
-      rgba(13, 18, 28, 0.94) 0%,
-      rgba(13, 18, 28, 0.88) 44%,
-      rgba(13, 18, 28, 0.34) 64%,
-      rgba(13, 18, 28, 0.08) 88%
+      rgba(12, 26, 56, 0.93) 0%,
+      rgba(15, 34, 72, 0.86) 44%,
+      rgba(15, 34, 72, 0.34) 64%,
+      rgba(15, 34, 72, 0.08) 88%
     );
 }
 
@@ -4243,10 +4260,10 @@ html[data-theme="executive-gold"],
   background:
     linear-gradient(
       98deg,
-      rgba(248, 245, 238, 0.96) 0%,
-      rgba(248, 245, 238, 0.88) 44%,
-      rgba(248, 245, 238, 0.22) 66%,
-      rgba(248, 245, 238, 0) 84%
+      rgba(255, 255, 255, 0.96) 0%,
+      rgba(250, 252, 255, 0.88) 44%,
+      rgba(244, 249, 255, 0.24) 66%,
+      rgba(244, 249, 255, 0) 84%
     );
 }
 
@@ -4309,6 +4326,58 @@ html[data-theme="executive-gold"],
   justify-content: flex-start;
 }
 
+.portal-about-brand-lockup {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.8rem;
+  margin-bottom: clamp(0.85rem, 2dvh, 1.35rem);
+  padding: 0.42rem 0.95rem 0.42rem 0.65rem;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.92);
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  box-shadow: 0 8px 24px -10px rgba(15, 43, 91, 0.16);
+  text-decoration: none;
+  color: var(--about-ink);
+  transition: transform 180ms var(--about-ease), box-shadow 180ms var(--about-ease);
+}
+
+.portal-about-brand-lockup:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 12px 28px -10px rgba(15, 43, 91, 0.22);
+}
+
+.portal-about-brand-logo {
+  height: clamp(42px, 5.6dvh, 54px);
+  width: auto;
+  display: block;
+  object-fit: contain;
+}
+
+.portal-about-brand-divider {
+  width: 1px;
+  height: clamp(26px, 3.6dvh, 32px);
+  background: rgba(15, 23, 42, 0.16);
+}
+
+.portal-about-brand-caption {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.2;
+}
+
+.portal-about-brand-caption strong {
+  font-size: 0.84rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  color: #1e3a8a;
+}
+
+.portal-about-brand-caption span {
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: #475569;
+}
+
 .portal-about-copy-light h1 {
   margin: 0 0 1rem;
   font-size: clamp(2rem, min(4.1vw, 6.8dvh), 3.6rem);
@@ -4324,7 +4393,7 @@ html[data-theme="executive-gold"],
   max-width: 44ch;
   font-size: clamp(0.96rem, min(1.25vw, 2.1dvh), 1.12rem);
   line-height: 1.6;
-  color: #36302b;
+  color: #334155;
 }
 
 .portal-about-copy-ch2 {
@@ -4356,7 +4425,7 @@ html[data-theme="executive-gold"],
   max-width: 62ch;
   font-size: var(--about-fs-body);
   line-height: 1.58;
-  color: #2f2a26;
+  color: #1e293b;
 }
 
 .portal-about-prose p {
@@ -4366,7 +4435,7 @@ html[data-theme="executive-gold"],
 .portal-about-values-grid {
   margin: 1.25rem 0 0;
   padding-top: 1rem;
-  border-top: 1px solid rgba(24, 21, 18, 0.18);
+  border-top: 1px solid rgba(15, 23, 42, 0.14);
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 0.75rem 1.25rem;
@@ -4383,7 +4452,7 @@ html[data-theme="executive-gold"],
   margin: 0;
   font-size: var(--about-fs-sm);
   line-height: 1.45;
-  color: #3d3732;
+  color: #334155;
 }
 
 /* Chapter 3: Warehouse Services Stage */
@@ -4410,8 +4479,8 @@ html[data-theme="executive-gold"],
 .portal-about-service-tabs {
   display: flex;
   flex-direction: column;
-  border-top: 1px solid rgba(24, 21, 18, 0.16);
-  background: rgba(252, 249, 243, 0.86);
+  border-top: 1px solid rgba(15, 23, 42, 0.12);
+  background: rgba(255, 255, 255, 0.9);
   border-radius: 12px;
   overflow: hidden;
   border: 1px solid var(--hud-border);
@@ -4429,7 +4498,7 @@ html[data-theme="executive-gold"],
   background: transparent;
   text-align: left;
   cursor: pointer;
-  color: #2f2a26;
+  color: #1e293b;
   font-family: inherit;
   font-size: var(--about-fs-body);
   font-weight: 600;
@@ -4477,7 +4546,7 @@ html[data-theme="executive-gold"],
   padding: clamp(1.25rem, 2.5vw, 1.85rem);
   border-radius: 14px;
   border: 1px solid var(--hud-border-strong);
-  background: rgba(252, 249, 243, 0.92);
+  background: rgba(255, 255, 255, 0.94);
   box-shadow: var(--hud-card-shadow);
 }
 
@@ -4493,12 +4562,12 @@ html[data-theme="executive-gold"],
   margin: 0;
   font-size: var(--about-fs-body);
   line-height: 1.6;
-  color: #2f2a26;
+  color: #1e293b;
 }
 
 .portal-about-service-detail {
   margin-top: 0.75rem !important;
-  color: #3d3732 !important;
+  color: #334155 !important;
 }
 
 .portal-about-service-scope {
@@ -4628,6 +4697,14 @@ html[data-theme="executive-gold"],
   gap: 0.65rem;
 }
 
+.portal-about-finale-logo {
+  height: 44px;
+  width: auto;
+  display: block;
+  object-fit: contain;
+  margin-bottom: 0.2rem;
+}
+
 .portal-about-finale-panel h2 {
   margin-bottom: 0;
 }
@@ -4637,7 +4714,7 @@ html[data-theme="executive-gold"],
   font-size: var(--about-fs-sm);
   font-weight: 600;
   letter-spacing: 0.03em;
-  color: #4f4842;
+  color: #475569;
 }
 
 .portal-about-finale-address {
@@ -4645,7 +4722,7 @@ html[data-theme="executive-gold"],
   max-width: 54ch;
   font-size: var(--about-fs-body);
   line-height: 1.58;
-  color: #2f2a26;
+  color: #1e293b;
 }
 
 .portal-about-finale-meta {
@@ -4766,8 +4843,8 @@ html[data-theme="executive-gold"],
 
 .portal-about-footer-wrap .portal-info-footer {
   margin-top: 0;
-  border-top-color: rgba(24, 21, 18, 0.16);
-  color: #3d3732;
+  border-top-color: rgba(15, 23, 42, 0.14);
+  color: #334155;
 }
 
 /* Side Chapter Progress Rail (desktop cinema mode) */
@@ -4782,9 +4859,9 @@ html[data-theme="executive-gold"],
   gap: 12px;
   padding: 10px 6px;
   border-radius: 999px;
-  background: rgba(248, 245, 238, 0.72);
-  border: 1px solid rgba(24, 21, 18, 0.12);
-  backdrop-filter: blur(6px);
+  background: rgba(255, 255, 255, 0.82);
+  border: 1px solid rgba(15, 23, 42, 0.12);
+  backdrop-filter: blur(8px);
 }
 
 .portal-about-rail-dot {
@@ -4836,6 +4913,20 @@ html[data-theme="executive-gold"],
   align-items: flex-start;
   justify-content: space-between;
   gap: 1rem;
+}
+
+.portal-about-dialog-brand {
+  display: flex;
+  align-items: center;
+  gap: 0.8rem;
+  min-width: 0;
+}
+
+.portal-about-dialog-logo {
+  height: 36px;
+  width: auto;
+  flex-shrink: 0;
+  object-fit: contain;
 }
 
 .portal-about-dialog-head h2 {
@@ -5018,15 +5109,7 @@ html[data-theme="executive-gold"],
   }
 
   .portal-about-cinema[data-stage-mode="flow"] .portal-about-sandwich-cover {
-    padding-top: 4.5%;
-    padding-right: 5%;
-    justify-content: flex-end;
-    z-index: 4;
-  }
-
-  .portal-about-cinema[data-stage-mode="flow"] .portal-about-sandwich-cover .portal-about-sandwich-word {
-    font-size: clamp(2.2rem, 10vw, 3.8rem);
-    color: rgba(24, 21, 18, 0.15);
+    display: none;
   }
 
   .portal-about-cinema[data-stage-mode="flow"] .portal-about-copy-layer {
@@ -5038,10 +5121,10 @@ html[data-theme="executive-gold"],
     background:
       linear-gradient(
         180deg,
-        rgba(248, 245, 238, 0.95) 0%,
-        rgba(248, 245, 238, 0.92) 66%,
-        rgba(248, 245, 238, 0.68) 78%,
-        rgba(248, 245, 238, 0.12) 94%
+        rgba(255, 255, 255, 0.96) 0%,
+        rgba(248, 251, 255, 0.92) 66%,
+        rgba(244, 249, 255, 0.7) 78%,
+        rgba(244, 249, 255, 0.12) 94%
       );
   }
 
@@ -5050,9 +5133,9 @@ html[data-theme="executive-gold"],
     background:
       linear-gradient(
         180deg,
-        rgba(248, 245, 238, 0.94) 0%,
-        rgba(248, 245, 238, 0.9) 64%,
-        rgba(248, 245, 238, 0.5) 100%
+        rgba(255, 255, 255, 0.95) 0%,
+        rgba(248, 251, 255, 0.9) 64%,
+        rgba(244, 249, 255, 0.5) 100%
       );
   }
 
@@ -5060,9 +5143,9 @@ html[data-theme="executive-gold"],
     background:
       linear-gradient(
         180deg,
-        rgba(15, 21, 31, 0.92) 0%,
-        rgba(15, 21, 31, 0.86) 65%,
-        rgba(15, 21, 31, 0.78) 100%
+        rgba(12, 26, 56, 0.92) 0%,
+        rgba(15, 34, 72, 0.86) 65%,
+        rgba(15, 34, 72, 0.78) 100%
       );
   }
 

@@ -352,49 +352,49 @@ export function AboutShowcase() {
       const pActiveY = isScreenshot || coarsePointer ? 0 : py;
 
       // -----------------------------------------------------------------------
-      // CHAPTER 1 (p: 0.00..0.22): Z-Sandwiched Cover + Zoom-Through (0.14..0.22)
+      // CHAPTER 1 (p: 0.00..0.22): Z-Sandwiched Cover + Forward Boulevard Dolly
       // -----------------------------------------------------------------------
       const ch1Visible = p < 0.225;
       setLayerVis(ch1Ref.current, ch1Visible);
       if (ch1Visible) {
-        const rest1 = rangeT(p, 0.0, 0.14);
-        const zoom1 = easeInOutQuad(rangeT(p, 0.14, 0.22));
-        const outFade1 = 1 - rangeT(p, 0.185, 0.22);
+        const rest1 = rangeT(p, 0.0, 0.145);
+        const zoom1 = easeInOutQuad(rangeT(p, 0.145, 0.215));
+        const outFade1 = 1 - rangeT(p, 0.16, 0.21);
 
         if (ch1Ref.current) {
           ch1Ref.current.style.opacity = `${outFade1.toFixed(3)}`;
           ch1Ref.current.style.zIndex = "12";
         }
         if (ch1SceneRef.current) {
-          const s = 1.03 + rest1 * 0.05 + zoom1 * 0.12;
-          const tx = -pActiveX * 7 - rest1 * 12;
-          const ty = -pActiveY * 5;
+          const s = 1.02 + rest1 * 0.04 + zoom1 * 0.06;
+          const tx = -pActiveX * 5;
+          const ty = -pActiveY * 3;
           ch1SceneRef.current.style.transform = `translate3d(${tx.toFixed(1)}px, ${ty.toFixed(1)}px, 0) scale(${s.toFixed(3)})`;
         }
         if (ch1SandwichRef.current) {
-          const s = 1 - rest1 * 0.04;
-          const ty = -rest1 * 48 - zoom1 * 40;
-          const op = 1 - rangeT(p, 0.09, 0.16);
+          const s = 1 + rest1 * 0.04;
+          const ty = -rest1 * 18 - zoom1 * 28;
+          const op = 1 - rangeT(p, 0.10, 0.165);
           ch1SandwichRef.current.style.transform = `translate3d(${(pActiveX * 4).toFixed(1)}px, ${ty.toFixed(1)}px, 0) scale(${s.toFixed(3)})`;
           ch1SandwichRef.current.style.opacity = `${op.toFixed(3)}`;
         }
         if (ch1MidRef.current) {
-          const s = 1.03 + rest1 * 0.08 + zoom1 * 0.42;
-          const tx = pActiveX * 11 + zoom1 * 65;
-          const ty = pActiveY * 7 + rest1 * 8 + zoom1 * 180;
+          const s = 1.02 + rest1 * 0.11 + zoom1 * 0.26;
+          const tx = pActiveX * 10 - zoom1 * 18;
+          const ty = pActiveY * 5 - rest1 * 6 - zoom1 * 16;
           ch1MidRef.current.style.transform = `translate3d(${tx.toFixed(1)}px, ${ty.toFixed(1)}px, 0) scale(${s.toFixed(3)})`;
         }
         if (ch1NearRef.current) {
-          const s = 1.02 + rest1 * 0.14 + zoom1 * 0.72;
-          const tx = pActiveX * 22;
-          const ty = pActiveY * 14;
-          const blur = zoom1 > 0.05 ? Math.min(8, zoom1 * 9) : 0;
+          const s = 1.02 + rest1 * 0.14 + zoom1 * 0.68;
+          const tx = pActiveX * 20;
+          const ty = pActiveY * 10 + zoom1 * 24;
+          const blur = zoom1 > 0.15 ? Math.min(6, (zoom1 - 0.15) * 7.5) : 0;
           ch1NearRef.current.style.transform = `translate3d(${tx.toFixed(1)}px, ${ty.toFixed(1)}px, 0) scale(${s.toFixed(3)})`;
           ch1NearRef.current.style.filter = blur > 0.2 ? `blur(${blur.toFixed(1)}px)` : "none";
         }
         if (ch1CopyRef.current) {
-          const copyOut = 1 - rangeT(p, 0.11, 0.175);
-          const ty = -rest1 * 36 - zoom1 * 48;
+          const copyOut = 1 - rangeT(p, 0.135, 0.185);
+          const ty = -rest1 * 18 - zoom1 * 38;
           ch1CopyRef.current.style.opacity = `${copyOut.toFixed(3)}`;
           ch1CopyRef.current.style.setProperty("--copy-ty", `${ty.toFixed(1)}px`);
           ch1CopyRef.current.style.pointerEvents = copyOut > 0.2 ? "auto" : "none";
@@ -418,15 +418,16 @@ export function AboutShowcase() {
           ch2Ref.current.style.zIndex = "10";
         }
         if (ch2SceneRef.current) {
-          const s = 1.05 + rest2 * 0.06;
+          const s = 1.04 + (1 - enter2) * 0.09 + rest2 * 0.05;
           const tx = -pActiveX * 7 + (rest2 - 0.5) * -28;
           const ty = -pActiveY * 5;
           ch2SceneRef.current.style.transform = `translate3d(${tx.toFixed(1)}px, ${ty.toFixed(1)}px, 0) scale(${s.toFixed(3)})`;
         }
         if (ch2NearRef.current) {
-          const tx = pActiveX * 18 + (rest2 - 0.5) * -60;
+          const nearS = 1.04 + (1 - enter2) * 0.28;
+          const tx = pActiveX * 18 + (rest2 - 0.5) * -56;
           const ty = pActiveY * 10;
-          ch2NearRef.current.style.transform = `translate3d(${tx.toFixed(1)}px, ${ty.toFixed(1)}px, 0) scale(1.06)`;
+          ch2NearRef.current.style.transform = `translate3d(${tx.toFixed(1)}px, ${ty.toFixed(1)}px, 0) scale(${nearS.toFixed(3)})`;
         }
         if (ch2CopyRef.current) {
           const copyEnter = easeOutCubic(rangeT(p, 0.18, 0.235));
@@ -533,9 +534,9 @@ export function AboutShowcase() {
           ch4SandwichRef.current.style.opacity = `${op.toFixed(3)}`;
         }
         if (ch4MidRef.current) {
-          const s = 1.03 + rest4 * 0.09 + rack4 * 0.08;
-          const tx = pActiveX * 14;
-          const ty = pActiveY * 8 + rest4 * 10;
+          const s = 1.02 + rest4 * 0.08 + rack4 * 0.06;
+          const tx = pActiveX * 11;
+          const ty = pActiveY * 5 - rest4 * 6;
           const blur = rack4 > 0.02 ? rack4 * 6 : 0;
           ch4MidRef.current.style.transform = `translate3d(${tx.toFixed(1)}px, ${ty.toFixed(1)}px, 0) scale(${s.toFixed(3)})`;
           ch4MidRef.current.style.filter = blur > 0.2 ? `blur(${blur.toFixed(1)}px)` : "none";
@@ -803,6 +804,27 @@ export function AboutShowcase() {
               className="portal-about-copy-layer portal-about-copy-ch1"
             >
               <div className="portal-about-copy-block portal-about-copy-light">
+                <Link
+                  prefetch={false}
+                  href="/viec-lam"
+                  className="portal-about-brand-lockup"
+                  aria-label={`${HRP_COMPANY_PROFILE.brandName} — Trang việc làm`}
+                >
+                  <img
+                    src="/brand/hrpartner-logo.png"
+                    alt={HRP_COMPANY_PROFILE.brandName}
+                    width={150}
+                    height={116}
+                    className="portal-about-brand-logo"
+                    loading="eager"
+                    decoding="sync"
+                  />
+                  <span className="portal-about-brand-divider" aria-hidden="true" />
+                  <span className="portal-about-brand-caption">
+                    <strong>HRP VIỆT NAM</strong>
+                    <span>HRPartner.vn</span>
+                  </span>
+                </Link>
                 <h1 id="portal-about-hero-title">
                   HRP Việt Nam — Kết nối doanh nghiệp và người lao động
                 </h1>
@@ -1175,6 +1197,14 @@ export function AboutShowcase() {
             >
               <div className="portal-about-finale-shell">
                 <div className="portal-about-finale-panel">
+                  <img
+                    src="/brand/hrpartner-logo.png"
+                    alt={HRP_COMPANY_PROFILE.brandName}
+                    width={120}
+                    height={93}
+                    className="portal-about-finale-logo"
+                    loading="lazy"
+                  />
                   <h2 id="portal-about-finale-heading">
                     {HRP_COMPANY_PROFILE.legalName}
                   </h2>
@@ -1275,9 +1305,19 @@ export function AboutShowcase() {
       >
         <div className="portal-about-dialog-body">
           <div className="portal-about-dialog-head">
-            <h2 id="portal-about-dialog-title">
-              {HRP_COMPANY_PROFILE.legalName}
-            </h2>
+            <div className="portal-about-dialog-brand">
+              <img
+                src="/brand/hrpartner-logo.png"
+                alt={HRP_COMPANY_PROFILE.brandName}
+                width={96}
+                height={74}
+                className="portal-about-dialog-logo"
+                loading="lazy"
+              />
+              <h2 id="portal-about-dialog-title">
+                {HRP_COMPANY_PROFILE.legalName}
+              </h2>
+            </div>
             <button
               type="button"
               className="portal-about-dialog-close"

@@ -1468,6 +1468,7 @@ test("About and Contact portal pages render HRP Vietnam company profile, 5 servi
   ]);
 
   const aboutHtml = renderToStaticMarkup(createElement(About));
+  assert.match(aboutHtml, /\/brand\/hrpartner-logo\.png/);
   assert.match(aboutHtml, /HRP Việt Nam — Kết nối doanh nghiệp và người lao động/);
   assert.match(aboutHtml, /HRP Việt Nam – Kết nối doanh nghiệp và người lao động/);
   assert.match(aboutHtml, /Việc làm HRPartner/);
