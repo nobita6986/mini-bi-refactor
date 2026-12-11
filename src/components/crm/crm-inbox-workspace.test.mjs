@@ -212,14 +212,16 @@ export const Popover = {
   Portal: ({ children }) => createElement(Fragment, null, children),
   Content: ({
     children,
+    side,
     sideOffset: _s,
-    align: _a,
+    align,
     collisionPadding: _cp,
     avoidCollisions: _ac,
     onOpenAutoFocus: _oaf,
     onCloseAutoFocus: _caf,
+    onEscapeKeyDown: _ekd,
     ...props
-  }) => createElement("div", props, children),
+  }) => createElement("div", { "data-side": side, "data-align": align, ...props }, children),
 };`,
         shortCircuit: true,
       };
@@ -1028,6 +1030,34 @@ describe("CRM Phase 3 Omnichannel Inbox UI", () => {
     assert.match(selectedHtml, /data-has-selection="true"/);
     assert.match(selectedHtml, /data-testid="inbox-assignee-filter-clear"/);
 
+    // SSR: picker mode (includeEmptyOption=false, allowClear=false, side="top") for assign/bulk-assign
+    const pickerHtml = renderToStaticMarkup(
+      createElement(CrmStaffFilterCombobox, {
+        assignees: [
+          { app_user_id: "u-vu", display_name: "Vũ Văn Chi" },
+          { app_user_id: "u-thuan", display_name: "Đỗ Đức Thuận" },
+          { app_user_id: "u-hai", display_name: "Đào Xuân Hải" },
+        ],
+        value: "",
+        onChange: () => {},
+        dataTestId: "crm-pool-assign-target",
+        placeholder: "Chọn Nhân viên phụ trách",
+        includeEmptyOption: false,
+        allowClear: false,
+        side: "top",
+      }),
+    );
+    assert.match(pickerHtml, /data-testid="crm-pool-assign-target"/);
+    assert.match(pickerHtml, /Chọn Nhân viên phụ trách/);
+    assert.match(pickerHtml, /data-testid="crm-pool-assign-target-popover"[^>]*data-side="top"|data-side="top"[^>]*data-testid="crm-pool-assign-target-popover"/);
+    assert.doesNotMatch(pickerHtml, /data-testid="crm-pool-assign-target-option-__all__"/);
+    assert.doesNotMatch(pickerHtml, /data-testid="crm-pool-assign-target-clear"/);
+    assert.ok(
+      pickerHtml.indexOf("Đào Xuân Hải") < pickerHtml.indexOf("Đỗ Đức Thuận") &&
+        pickerHtml.indexOf("Đỗ Đức Thuận") < pickerHtml.indexOf("Vũ Văn Chi"),
+      "Vietnamese staff names must render in locale order before Vũ Văn Chi",
+    );
+
     // Interactive React state harness: type Vietnamese query -> Arrow/Enter select -> Escape -> Clear
     const origLoad = Module._load;
     const origTs = Module._extensions[".ts"];
@@ -1124,6 +1154,7 @@ describe("CRM Phase 3 Omnichannel Inbox UI", () => {
       const { CrmStaffFilterCombobox: InteractiveCombobox } = harnessRequire(modPath);
 
       let selectedStaffId = "";
+      let onChangeCalls = 0;
       const renderCombo = () => {
         let tree;
         let guard = 0;
@@ -1135,6 +1166,7 @@ describe("CRM Phase 3 Omnichannel Inbox UI", () => {
             assignees: staff,
             value: selectedStaffId,
             onChange: (next) => {
+              onChangeCalls += 1;
               selectedStaffId = next;
             },
           });
@@ -1188,8 +1220,22 @@ describe("CRM Phase 3 Omnichannel Inbox UI", () => {
       });
       nodes = renderCombo();
       assert.equal(selectedStaffId, "u-luan");
+      assert.equal(onChangeCalls, 1);
       assert.equal(getRoot().props.open, false);
       assert.ok(getClear(), "clear button must appear when staff filter is active");
+
+      // Re-selecting the already active staff member closes popover with 0 spurious onChange calls
+      getRoot().props.onOpenChange(true);
+      nodes = renderCombo();
+      const activeOptionNode = getOptions().find(
+        (o) => o.props["data-testid"] === "inbox-assignee-filter-option-u-luan",
+      );
+      assert.ok(activeOptionNode, "selected staff option must exist when reopened");
+      activeOptionNode.props.onClick();
+      nodes = renderCombo();
+      assert.equal(selectedStaffId, "u-luan");
+      assert.equal(onChangeCalls, 1, "re-selecting the current value must NOT fire onChange");
+      assert.equal(getRoot().props.open, false);
 
       // Reopen, navigate with ArrowDown + ArrowUp, then Escape closes without changing selection
       getRoot().props.onOpenChange(true);
@@ -1215,6 +1261,22 @@ describe("CRM Phase 3 Omnichannel Inbox UI", () => {
       nodes = renderCombo();
       assert.equal(selectedStaffId, "");
       assert.equal(getClear(), undefined);
+
+      // Popover.Content onEscapeKeyDown protects active Vietnamese IME composition
+      const contentNode = nodes.find((n) => n.type === "PopoverContent");
+      assert.equal(typeof contentNode?.props?.onEscapeKeyDown, "function");
+      let composingPrevented = false;
+      contentNode.props.onEscapeKeyDown({
+        isComposing: true,
+        preventDefault: () => { composingPrevented = true; },
+      });
+      assert.equal(composingPrevented, true, "IME Escape must preventDefault on Popover.Content");
+      let plainPrevented = false;
+      contentNode.props.onEscapeKeyDown({
+        isComposing: false,
+        preventDefault: () => { plainPrevented = true; },
+      });
+      assert.equal(plainPrevented, false, "Non-IME Escape must not preventDefault on Popover.Content");
     } finally {
       Module._load = origLoad;
       Module._extensions[".ts"] = origTs;

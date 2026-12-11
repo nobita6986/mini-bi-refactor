@@ -2035,27 +2035,23 @@ export function CrmInboxWorkspace({
                   {/* Header Right Controls: Manager Assign Dropdown + Profile toggle */}
                   <div className="flex flex-wrap items-center gap-1.5">
                     {canManage ? (
-                      <select
-                        aria-label="Chỉ định / Chuyển nhân viên xử lý"
-                        data-testid="inbox-assign-select"
+                      <CrmStaffFilterCombobox
+                        ariaLabel="Chỉ định / Chuyển nhân viên xử lý"
+                        placeholder="Chỉ định / Chuyển nhân viên xử lý"
+                        includeEmptyOption={false}
+                        allowClear={false}
+                        dataTestId="inbox-assign-select"
                         disabled={assignBusy}
-                        className={cn(styles.inputControl, "!w-auto max-w-[14rem]")}
+                        align="end"
+                        className="w-48 sm:w-56"
+                        assignees={sortedAssignees}
                         value={thread.cycle?.assigned_app_user_id ?? ""}
-                        onChange={(e) => {
-                          if (e.target.value) {
-                            void handleManagerAssign(e.target.value);
+                        onChange={(nextAppUserId) => {
+                          if (nextAppUserId) {
+                            void handleManagerAssign(nextAppUserId);
                           }
                         }}
-                      >
-                        <option value="">
-                          Chỉ định / Chuyển nhân viên xử lý ▾
-                        </option>
-                        {sortedAssignees.map((u) => (
-                          <option key={u.app_user_id} value={u.app_user_id}>
-                            {u.display_name}
-                          </option>
-                        ))}
-                      </select>
+                      />
                     ) : null}
 
                     <Button

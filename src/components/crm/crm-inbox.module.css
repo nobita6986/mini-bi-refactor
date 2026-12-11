@@ -286,13 +286,12 @@
   padding-left: 2.125rem;
 }
 
-/* Searchable Staff Filter Combobox (Col 1 Filter Row) */
+/* Searchable Staff Filter Combobox (Col 1 Filter Row & CRM Staff Pickers) */
 .staffFilterWrap {
   position: relative;
   display: flex;
   align-items: center;
   min-width: 0;
-  width: 100%;
 }
 
 .staffFilterTrigger {
@@ -300,8 +299,22 @@
   align-items: center;
   justify-content: space-between;
   gap: 0.35rem;
+  width: 100%;
+  min-width: 0;
+  padding: 0.4rem 0.65rem;
+  border-radius: 0.7rem;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--foreground);
+  font-size: 0.8rem;
   cursor: pointer;
   transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+@media (min-width: 768px) {
+  .staffFilterTrigger {
+    padding: 0.3rem 0.6rem;
+  }
 }
 
 .staffFilterTrigger:hover:not(:disabled) {

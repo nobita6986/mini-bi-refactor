@@ -221,7 +221,18 @@ export const Popover = {
   Root: ({ children }) => createElement(Fragment, null, children),
   Trigger: ({ children }) => createElement(Fragment, null, children),
   Portal: ({ children }) => createElement(Fragment, null, children),
-  Content: ({ children, sideOffset: _s, align: _a, ...props }) => createElement("div", props, children),
+  Content: ({
+    children,
+    side,
+    sideOffset: _s,
+    align,
+    collisionPadding: _cp,
+    avoidCollisions: _ac,
+    onOpenAutoFocus: _oaf,
+    onCloseAutoFocus: _caf,
+    onEscapeKeyDown: _ekd,
+    ...props
+  }) => createElement("div", { "data-side": side, "data-align": align, ...props }, children),
 };`,
         shortCircuit: true,
       };
@@ -1500,6 +1511,13 @@ describe("CRM Phase 4 UI — Dispatch Weights, Policy, Priority & Release", () =
     assert.match(commonSelectedHtml, /data-testid="crm-queue-bulk-bar"/);
     assert.match(commonSelectedHtml, /data-testid="crm-bulk-clear-selection-btn"/);
     assert.match(commonSelectedHtml, /Bỏ chọn/);
+    assert.match(commonSelectedHtml, /data-testid="crm-pool-assign-target"/);
+    assert.match(commonSelectedHtml, /data-testid="crm-pool-assign-target-search"/);
+    assert.match(
+      commonSelectedHtml,
+      /data-side="top"[^>]*data-testid="crm-pool-assign-target-popover"|data-testid="crm-pool-assign-target-popover"[^>]*data-side="top"/,
+    );
+    assert.match(commonSelectedHtml, /data-bi-overlay="true"/);
     assert.match(commonSelectedHtml, /data-testid="crm-pool-assign-btn"/);
     assert.match(commonSelectedHtml, /border-l border-border pl-3/);
     assert.match(commonSelectedHtml, /data-testid="crm-pool-move-stop-care-btn"/);
@@ -1552,6 +1570,12 @@ describe("CRM Phase 4 UI — Dispatch Weights, Policy, Priority & Release", () =
         initialSelectedCycleIds: [id1],
         initialCatalogs: SAMPLE_CATALOGS,
       }),
+    );
+    assert.match(assignedNoProposalHtml, /data-testid="crm-assigned-assignee-filter"/);
+    assert.match(assignedNoProposalHtml, /data-testid="crm-assigned-reassign-target"/);
+    assert.match(
+      assignedNoProposalHtml,
+      /data-side="top"[^>]*data-testid="crm-assigned-reassign-target-popover"|data-testid="crm-assigned-reassign-target-popover"[^>]*data-side="top"/,
     );
     assert.match(assignedNoProposalHtml, /data-testid="crm-assigned-reassign-btn"/);
     assert.match(assignedNoProposalHtml, /data-testid="crm-assigned-approve-stop-care-btn"/);
@@ -1695,6 +1719,37 @@ describe("CRM Phase 4 UI — Dispatch Weights, Policy, Priority & Release", () =
     });
     assert.equal(enabledOnly.total, 8);
     assert.equal(enabledOnly.pageCount, 1);
+
+    // Vietnamese collation sorting in Weights table (Đào/Đỗ sort before Vũ)
+    const viSortedWeights = filterAndPaginateWeights(
+      [
+        { ...twelveWeights[0], app_user_id: "w-vu", display_name: "Vũ Văn Chi" },
+        { ...twelveWeights[1], app_user_id: "w-thuan", display_name: "Đỗ Đức Thuận" },
+        { ...twelveWeights[2], app_user_id: "w-hai", display_name: "Đào Xuân Hải" },
+      ],
+      { search: "", department: "", onlyEnabled: false, page: 1 },
+    );
+    assert.deepEqual(
+      viSortedWeights.pageItems.map((item) => item.display_name),
+      ["Đào Xuân Hải", "Đỗ Đức Thuận", "Vũ Văn Chi"],
+    );
+
+    // Guard: ZERO native <select> elements render crm_assignees across all CRM UI workspaces
+    for (const crmRel of [
+      "src/components/crm/crm-inbox-workspace.tsx",
+      "src/components/crm/crm-leads-workspace.tsx",
+      "src/components/crm/crm-management-workspace.tsx",
+    ]) {
+      const src = readRel(crmRel);
+      const selectBlocks = src.match(/<select[\s\S]*?<\/select>/g) ?? [];
+      for (const block of selectBlocks) {
+        assert.doesNotMatch(
+          block,
+          /crm_assignees|sortedAssignees/,
+          `${crmRel} must use searchable CrmStaffFilterCombobox instead of native <select> for staff`,
+        );
+      }
+    }
 
     // isWeightDraftDirty checks
     const sampleRow = SAMPLE_WEIGHTS_ITEMS[0];

@@ -2190,5 +2190,130 @@ describe("CRM V1 Phase 3 — Real PG18 Omnichannel Inbox, Handover, Redaction, C
     assert.equal(weightById.get(userHay.app), "Nguyễn Thị Hây");
     assert.equal(weightById.get(userMay.app), "Nguyễn Thị Mây");
     assert.equal(weightById.get(userFallback.app), "unlinked.td");
+
+    // 9d. Hardened resolver edge cases (20261211030000):
+    //   - Ended organization_account_person_links fallback
+    //   - recruiter_aliases.reporting_key (active beats inactive, ambiguous active stays fail-closed)
+    //   - organization_persons.contact_email match
+    //   - auth.users.raw_user_meta_data.full_name fallback
+    //   - unverified recruiter link fallback + recruiter -> organization_persons.recruiter_id full_name
+    const userEndedLink = await seedLoginUser("endedlink.td", "endedlink.td");
+    const endedPersonId = nextUuid();
+    await db.query(
+      `insert into public.organization_persons (person_id, employee_code, full_name, status, version)
+       values ($1::uuid, 'HRP9811', 'Trần Quốc Bảo', 'ACTIVE', 1)`,
+      [endedPersonId],
+    );
+    await db.query(
+      `insert into public.organization_account_person_links (
+         app_user_id, person_id, started_at, ended_at, source_kind, reason, ended_reason
+       ) values (
+         $1::uuid, $2::uuid, '2025-01-01T00:00:00Z', '2026-01-01T00:00:00Z',
+         'ADMIN_MUTATION', 'Initial link', 'Historical rotation'
+       )`,
+      [userEndedLink.app, endedPersonId],
+    );
+
+    const userAliasActiveWins = await seedLoginUser("aliaswin.td", "aliaswin.td");
+    const aliasRecActiveId = nextUuid();
+    const aliasRecInactiveId = nextUuid();
+    await db.query(
+      `insert into public.recruiters (recruiter_id, display_name, personnel_code, active)
+       values ($1::uuid, 'Lê Minh Khôi', 'LEGACY_KHOI_ACT', true),
+              ($2::uuid, 'Lê Minh Cũ', 'LEGACY_KHOI_OLD', false)`,
+      [aliasRecActiveId, aliasRecInactiveId],
+    );
+    await db.query(
+      `insert into public.recruiter_aliases (recruiter_id, reporting_key, valid_from)
+       values ($1::uuid, 'aliaswin.td', '2025-06-01'),
+              ($2::uuid, 'aliaswin.td', '2024-01-01')`,
+      [aliasRecActiveId, aliasRecInactiveId],
+    );
+
+    const userAliasAmbiguous = await seedLoginUser("aliasambig.td", "aliasambig.td");
+    const ambigRec1 = nextUuid();
+    const ambigRec2 = nextUuid();
+    await db.query(
+      `insert into public.recruiters (recruiter_id, display_name, personnel_code, active)
+       values ($1::uuid, 'Phạm Văn Một', 'AMBIG_1', true),
+              ($2::uuid, 'Phạm Văn Hai', 'AMBIG_2', true)`,
+      [ambigRec1, ambigRec2],
+    );
+    await db.query(
+      `insert into public.recruiter_aliases (recruiter_id, reporting_key, valid_from)
+       values ($1::uuid, 'aliasambig.td', '2025-01-01'),
+              ($2::uuid, 'aliasambig.td', '2025-02-01')`,
+      [ambigRec1, ambigRec2],
+    );
+
+    const userEmailMatch = await seedLoginUser("emailmatch.td", "emailmatch.td");
+    const emailPersonId = nextUuid();
+    await db.query(
+      `insert into public.organization_persons (person_id, employee_code, full_name, contact_email, status, version)
+       values ($1::uuid, 'HRP9812', 'Vũ Thị Mai Hương', $2, 'ACTIVE', 1)`,
+      [emailPersonId, userEmailMatch.email],
+    );
+
+    const userMetaAuth = nextUuid();
+    const userMetaApp = nextUuid();
+    await db.query(
+      `insert into auth.users (id, email, raw_user_meta_data)
+       values ($1::uuid, 'metaonly.td@hrpartner.vn', '{"full_name": "Đặng Thị Ngọc Ánh"}'::jsonb)`,
+      [userMetaAuth],
+    );
+    await db.query(
+      `insert into public.direct_entry_app_users (app_user_id, auth_subject, display_name, enabled, authz_managed, version)
+       values ($1::uuid, $2::uuid, 'metaonly.td', true, true, 1)`,
+      [userMetaApp, userMetaAuth],
+    );
+    {
+      const metaIdem = nextUuid();
+      await rpcOn(
+        db,
+        "direct_entry_authz_assign_group_member_admin",
+        [OWNER.auth, OWNER.app, userMetaApp, agentGroupId, 1, "Assign CRM_AGENT for auth metadata full-name test", metaIdem, sha256(`fnm:${userMetaApp}:${metaIdem}`)],
+        CASTS.assignGroup,
+      );
+    }
+
+    // Verified recruiter link whose recruiters.display_name is login-like,
+    // while organization_persons.recruiter_id carries the canonical full_name.
+    const userRecPerson = await seedLoginUser("recperson.td", "recperson.td");
+    const recPersonRecId = nextUuid();
+    const recPersonOrgId = nextUuid();
+    await db.query(
+      `insert into public.recruiters (recruiter_id, display_name, personnel_code, active)
+       values ($1::uuid, 'recperson.td', 'RECP_HUY', true)`,
+      [recPersonRecId],
+    );
+    await db.query(
+      `insert into public.recruiter_provider_memberships (recruiter_id, provider_type, valid_from)
+       values ($1::uuid, 'hrp', '2025-01-01')`,
+      [recPersonRecId],
+    );
+    await db.query(
+      `insert into public.organization_persons (person_id, employee_code, full_name, status, recruiter_id, version)
+       values ($1::uuid, 'HRP9813', 'Hoàng Gia Huy', 'ACTIVE', $2::uuid, 1)`,
+      [recPersonOrgId, recPersonRecId],
+    );
+    await db.query(
+      `insert into public.direct_entry_app_user_recruiter_links (app_user_id, recruiter_id, verified, valid_from, is_current)
+       values ($1::uuid, $2::uuid, true, '2025-01-01', true)`,
+      [userRecPerson.app, recPersonRecId],
+    );
+
+    const hardenedCatalogs = await rpcOn(
+      db,
+      "crm_get_reference_catalogs_v1",
+      [actors.manager.auth, actors.manager.app],
+      CASTS.refCatalogs,
+    );
+    const hardenedById = new Map((hardenedCatalogs.crm_assignees ?? []).map((u) => [u.app_user_id, u.display_name]));
+    assert.equal(hardenedById.get(userEndedLink.app), "Trần Quốc Bảo", "Ended organization_account_person_links must resolve person full_name");
+    assert.equal(hardenedById.get(userAliasActiveWins.app), "Lê Minh Khôi", "Active recruiter alias match must beat inactive historical alias");
+    assert.equal(hardenedById.get(userAliasAmbiguous.app), "aliasambig.td", "Ambiguous active aliases must fail closed to fallback");
+    assert.equal(hardenedById.get(userEmailMatch.app), "Vũ Thị Mai Hương", "organization_persons.contact_email match must resolve full_name");
+    assert.equal(hardenedById.get(userMetaApp), "Đặng Thị Ngọc Ánh", "auth.users.raw_user_meta_data.full_name must resolve when no DB profile name exists");
+    assert.equal(hardenedById.get(userRecPerson.app), "Hoàng Gia Huy", "Verified recruiter link must resolve organization_persons.full_name via recruiter_id when recruiters.display_name is login-like");
   });
 });

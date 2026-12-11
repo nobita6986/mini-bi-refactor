@@ -58,24 +58,23 @@ export function sortCrmAssigneesVi<
   });
 }
 
-/**
- * Filter sorted CRM staff options using the shared Vietnamese diacritic- and
- * case-insensitive matcher without matching random UUID characters in app_user_id.
- */
-export function filterCrmStaffOptions(
-  assignees: readonly CrmStaffOption[],
+function filterPreSortedCrmStaffOptions(
+  sorted: readonly CrmStaffOption[],
   rawQuery: string,
-  allLabel = ALL_STAFF_DEFAULT_LABEL,
+  emptyOptionLabel: string | null,
 ): CrmStaffFilterEntry[] {
-  const sorted = sortCrmAssigneesVi(assignees);
   const searchable = [
-    {
-      id: "",
-      label: allLabel,
-      keywords: undefined as string | undefined,
-      app_user_id: "",
-      display_name: allLabel,
-    },
+    ...(emptyOptionLabel !== null
+      ? [
+          {
+            id: "",
+            label: emptyOptionLabel,
+            keywords: undefined as string | undefined,
+            app_user_id: "",
+            display_name: emptyOptionLabel,
+          },
+        ]
+      : []),
     ...sorted.map((item) => {
       const displayName = normalizeStaffDisplayName(
         item.display_name,
@@ -97,10 +96,29 @@ export function filterCrmStaffOptions(
   );
 }
 
+/**
+ * Filter sorted CRM staff options using the shared Vietnamese diacritic- and
+ * case-insensitive matcher without matching random UUID characters in app_user_id.
+ */
+export function filterCrmStaffOptions(
+  assignees: readonly CrmStaffOption[],
+  rawQuery: string,
+  allLabel = ALL_STAFF_DEFAULT_LABEL,
+): CrmStaffFilterEntry[] {
+  return filterPreSortedCrmStaffOptions(
+    sortCrmAssigneesVi(assignees),
+    rawQuery,
+    allLabel,
+  );
+}
+
 export function CrmStaffFilterCombobox({
   id,
   ariaLabel = "Lọc theo nhân sự xử lý",
   allLabel = ALL_STAFF_DEFAULT_LABEL,
+  placeholder,
+  includeEmptyOption = true,
+  allowClear = true,
   searchPlaceholder = "Tìm tên nhân sự...",
   emptyLabel = "Không tìm thấy nhân sự phù hợp",
   assignees,
@@ -109,11 +127,17 @@ export function CrmStaffFilterCombobox({
   onChange,
   dataTestId = "inbox-assignee-filter",
   initialOpen = false,
+  side = "bottom",
+  align = "start",
+  className,
   triggerClassName,
 }: {
   id?: string;
   ariaLabel?: string;
   allLabel?: string;
+  placeholder?: string;
+  includeEmptyOption?: boolean;
+  allowClear?: boolean;
   searchPlaceholder?: string;
   emptyLabel?: string;
   assignees: readonly CrmStaffOption[];
@@ -122,11 +146,15 @@ export function CrmStaffFilterCombobox({
   onChange: (nextAppUserId: string) => void;
   dataTestId?: string;
   initialOpen?: boolean;
+  side?: "top" | "right" | "bottom" | "left";
+  align?: "start" | "center" | "end";
+  className?: string;
   triggerClassName?: string;
 }) {
   const generatedId = useId();
   const baseId = id ?? `crm-staff-filter-${generatedId}`;
   const listboxId = `${baseId}-listbox`;
+  const triggerPlaceholder = placeholder ?? allLabel;
 
   const [open, setOpen] = useState(initialOpen);
   const [query, setQuery] = useState("");
@@ -142,8 +170,13 @@ export function CrmStaffFilterCombobox({
   );
 
   const visible = useMemo(
-    () => filterCrmStaffOptions(sortedAssignees, query, allLabel),
-    [sortedAssignees, query, allLabel],
+    () =>
+      filterPreSortedCrmStaffOptions(
+        sortedAssignees,
+        query,
+        includeEmptyOption ? allLabel : null,
+      ),
+    [sortedAssignees, query, includeEmptyOption, allLabel],
   );
 
   const selectedLabel = useMemo(() => {
@@ -192,7 +225,9 @@ export function CrmStaffFilterCombobox({
   };
 
   const selectOption = (nextAppUserId: string) => {
-    onChange(nextAppUserId);
+    if (nextAppUserId !== value) {
+      onChange(nextAppUserId);
+    }
     closePopover(true);
   };
 
@@ -228,13 +263,16 @@ export function CrmStaffFilterCombobox({
   };
 
   const hasSelection = value !== "";
+  const showClearBtn = allowClear && hasSelection && !disabled;
   const showResetFooter =
+    includeEmptyOption &&
+    allowClear &&
     hasSelection &&
     !visible.some((option) => option.app_user_id === "");
 
   return (
     <Popover.Root open={open} onOpenChange={handleOpenChange} modal={false}>
-      <div className={styles.staffFilterWrap}>
+      <div className={cn(styles.staffFilterWrap, className ?? "w-full")}>
         <Popover.Trigger asChild>
           <button
             ref={triggerRef}
@@ -245,21 +283,25 @@ export function CrmStaffFilterCombobox({
             aria-haspopup="listbox"
             aria-expanded={open}
             aria-controls={open ? listboxId : undefined}
-            title={selectedLabel || allLabel}
+            title={selectedLabel || triggerPlaceholder}
             data-testid={dataTestId}
             data-has-selection={hasSelection ? "true" : undefined}
             className={cn(
-              styles.inputControl,
               styles.staffFilterTrigger,
-              hasSelection && !disabled && styles.staffFilterTriggerHasClear,
-              triggerClassName,
+              triggerClassName ?? "min-h-11 md:min-h-[2.125rem]",
+              showClearBtn && styles.staffFilterTriggerHasClear,
             )}
             onKeyDown={handleTriggerKeyDown}
           >
-            <span className="min-w-0 flex-1 truncate text-left">
-              {selectedLabel || allLabel}
+            <span
+              className={cn(
+                "min-w-0 flex-1 truncate text-left",
+                !selectedLabel && !includeEmptyOption && "text-muted",
+              )}
+            >
+              {selectedLabel || triggerPlaceholder}
             </span>
-            {!hasSelection || disabled ? (
+            {!showClearBtn ? (
               <ChevronDown
                 className="h-3.5 w-3.5 shrink-0 text-muted"
                 aria-hidden="true"
@@ -268,11 +310,11 @@ export function CrmStaffFilterCombobox({
           </button>
         </Popover.Trigger>
 
-        {hasSelection && !disabled ? (
+        {showClearBtn ? (
           <button
             type="button"
-            aria-label={`Xóa lọc nhân sự (${allLabel})`}
-            title={allLabel}
+            aria-label={`Xóa lựa chọn (${triggerPlaceholder})`}
+            title={triggerPlaceholder}
             data-testid={`${dataTestId}-clear`}
             className={styles.staffFilterClearBtn}
             onClick={() => {
@@ -287,17 +329,21 @@ export function CrmStaffFilterCombobox({
 
       <Popover.Portal>
         <Popover.Content
-          align="start"
+          side={side}
+          align={align}
           sideOffset={6}
           collisionPadding={12}
           avoidCollisions
           data-bi-overlay="true"
           data-ui-popover-motion="true"
           data-testid={`${dataTestId}-popover`}
-          className={styles.staffPopoverSurface}
+          className={cn(styles.staffPopoverSurface, "z-[100]")}
           onOpenAutoFocus={(event) => {
             event.preventDefault();
             inputRef.current?.focus();
+          }}
+          onEscapeKeyDown={(event) => {
+            if (event.isComposing) event.preventDefault();
           }}
         >
           <div className={styles.staffSearchWrap}>
