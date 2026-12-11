@@ -416,6 +416,7 @@ declare
   v_already_reconciled boolean := false;
   v_project_matches boolean := false;
   v_source_matches boolean := false;
+  v_is_dual_param_mismatch boolean := false;
   v_was_already_pending_same_entry boolean := false;
   v_cycle_protection timestamptz;
   v_eff_protection timestamptz;
@@ -870,6 +871,7 @@ begin
           else 'Tier 2 auto-matched by unique handoff phone'
         end;
       else
+        v_is_dual_param_mismatch := true;
         v_cand_tier := 'TIER3_MANAGER_RECONCILED';
         v_cand_status := 'PENDING_RECONCILE';
         if (not v_project_matches) and (not v_source_matches) then
@@ -939,6 +941,7 @@ begin
            version = c.version + 1
      where c.care_cycle_id = v_cycle.care_cycle_id;
   elsif v_cand_status in ('WAITING_ENTRY', 'PENDING_RECONCILE')
+        and (v_conv.match_tier = 'TIER1_WORKER_ID' or v_is_dual_param_mismatch)
         and v_cycle.queue_state = 'ASSIGNED'
         and v_cycle.stage <> 'PENDING_INTAKE' then
     update public.crm_care_cycles c
@@ -951,7 +954,7 @@ begin
   -- Dispatch INTAKE_MISMATCH_ALERT to CRM advisor when entering PENDING_RECONCILE mismatch
   if v_cand_status = 'PENDING_RECONCILE'
      and not v_was_already_pending_same_entry
-     and (not v_project_matches or not v_source_matches)
+     and v_is_dual_param_mismatch
      and exists (
        select 1
          from public.direct_entry_app_users ru
@@ -6653,7 +6656,7 @@ update public.crm_care_cycles c
        from public.crm_conversions cv
       where cv.care_cycle_id = c.care_cycle_id
         and (
-          cv.status = 'PENDING_RECONCILE'
+          (cv.status = 'PENDING_RECONCILE' and cv.worker_id is not null)
           or (cv.status = 'WAITING_ENTRY' and (cv.match_tier = 'TIER1_WORKER_ID' or cv.candidate_entry_id is not null))
         )
    );
