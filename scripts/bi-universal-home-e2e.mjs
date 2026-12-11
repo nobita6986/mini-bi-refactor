@@ -495,6 +495,10 @@ try {
   const BOD = { auth: nextUuid(), app: nextUuid(), session: nextUuid(), name: "Bùi Giám Đốc BoD", code: "HR-BOD-001", email: "bod.home@hrpartner.local" };
   const BOD_CRM_ONLY = { auth: nextUuid(), app: nextUuid(), session: nextUuid(), name: "Ngô Xem Báo Cáo CRM", code: "HR-BCV-001", email: "bcv.home@hrpartner.local" };
   const OFFICE_STAFF = { auth: nextUuid(), app: nextUuid(), session: nextUuid(), name: "Lý Nhân Viên Văn Phòng", code: "HR-STF-001", email: "staff.home@hrpartner.local" };
+  const THUAN = { auth: nextUuid(), app: nextUuid(), session: nextUuid(), name: "Đỗ Đức Thuận", appDisplayName: "thuandd.td", code: "HR-THUAN-001", email: "thuan.home@hrpartner.local" };
+  const CASE_B_USER = { auth: nextUuid(), app: nextUuid(), session: nextUuid(), name: "Phạm Văn Bình", code: "HR-CASEB-001", email: "caseb.home@hrpartner.local" };
+  const HAYNT = { auth: nextUuid(), app: nextUuid(), session: nextUuid(), name: "Nguyễn Thị Hà", appDisplayName: "haynt.td", code: "HR-HAY-001", email: "haynt.home@hrpartner.local" };
+  const MAYNT = { auth: nextUuid(), app: nextUuid(), session: nextUuid(), name: "Nguyễn Thị Mây", appDisplayName: "maynt.td", personName: "maynt.td", recruiterName: "Nguyễn Thị Mây", code: "HR-MAY-001", email: "maynt.home@hrpartner.local" };
   const PARTNER_USER = { auth: nextUuid(), app: nextUuid(), session: nextUuid(), name: "Đối Tác Vendor Test", email: "partner.home@hrpartner.local" };
   const WORKER_USER = { auth: nextUuid(), app: nextUuid(), session: nextUuid(), name: "Công Nhân Portal Test", email: "worker.home@hrpartner.local" };
 
@@ -510,6 +514,10 @@ try {
     bod: BOD,
     bodCrmOnly: BOD_CRM_ONLY,
     officeStaff: OFFICE_STAFF,
+    thuan: THUAN,
+    caseB: CASE_B_USER,
+    haynt: HAYNT,
+    maynt: MAYNT,
     partner: PARTNER_USER,
     worker: WORKER_USER,
   };
@@ -545,7 +553,7 @@ try {
     await pool.query(
       `insert into public.direct_entry_app_users (app_user_id, auth_subject, display_name, enabled, authz_managed, version)
        values ($1::uuid, $2::uuid, $3, true, true, 1)`,
-      [spec.app, spec.auth, spec.name],
+      [spec.app, spec.auth, spec.appDisplayName ?? spec.name],
     );
     if (!withPerson) return null;
     const personId = nextUuid();
@@ -557,7 +565,7 @@ try {
       [
         personId,
         spec.code,
-        spec.name,
+        spec.personName ?? spec.name,
         completeProfile ? "2025-01-01" : null,
         completeProfile ? "0977000111" : null,
         completeProfile ? spec.email : null,
@@ -628,7 +636,7 @@ try {
     const recruiterId = nextUuid();
     await pool.query(
       "insert into public.recruiters (recruiter_id, display_name, active, version) values ($1::uuid, $2, true, 1)",
-      [recruiterId, spec.name],
+      [recruiterId, spec.recruiterName ?? spec.name],
     );
     await pool.query(
       "insert into public.recruiter_provider_memberships (recruiter_id, provider_type, valid_from, is_current) values ($1::uuid, 'hrp', '2025-01-01'::date, true)",
@@ -679,11 +687,13 @@ try {
 
   const prjMine = "PRJ-HOME-MINE";
   const prjQlda = "PRJ-HOME-QLDA";
+  const prjThuan = "PRJ-HOME-THUAN";
+  const prjCaseB = "PRJ-HOME-CASEB";
   const vendorId = "VND-HOME-01";
   const collabId = "CTV-HOME-01";
   await pool.query(
-    "insert into public.direct_entry_projects (project_id, display_name, active) values ($1, 'Dự án Foxconn Quế Võ', true), ($2, 'Dự án Goertek Nam Sơn', true)",
-    [prjMine, prjQlda],
+    "insert into public.direct_entry_projects (project_id, display_name, active) values ($1, 'Dự án Foxconn Quế Võ', true), ($2, 'Dự án Goertek Nam Sơn', true), ($3, 'Dự án Luxshare Bắc Giang', true), ($4, 'Dự án Canon Tiên Sơn', true)",
+    [prjMine, prjQlda, prjThuan, prjCaseB],
   );
   await pool.query(
     "insert into public.vendors (vendor_id, display_name, active) values ($1, 'Đối tác Vendor E2E', true)",
@@ -788,6 +798,21 @@ try {
 
   await seedUser(OFFICE_STAFF, { completeProfile: true, deptKey: null });
   await assignGroupByCode(OFFICE_STAFF.app, "E2E_STAFF_BASE");
+
+  await seedUser(THUAN, { completeProfile: true, deptKey: "RECRUITMENT" });
+  await assignGroupByCode(THUAN.app, "E2E_QLDA");
+  const thuanRecruiterId = await createRecruiterForUser(THUAN, teamId);
+  await pool.query(
+    "insert into public.direct_entry_project_manager_assignments (project_id, manager_recruiter_id, is_current) values ($1, $2::uuid, true)",
+    [prjThuan, thuanRecruiterId],
+  );
+
+  await seedUser(HAYNT, { completeProfile: true, deptKey: "RECRUITMENT" });
+  await assignGroupByCode(HAYNT.app, "E2E_NVTD_CRM");
+
+  await seedUser(MAYNT, { completeProfile: true, deptKey: "RECRUITMENT" });
+  await assignGroupByCode(MAYNT.app, "E2E_STAFF_BASE");
+  await createRecruiterForUser(MAYNT, teamId);
 
   await seedUser(PARTNER_USER, { withPerson: false });
   await pool.query(
@@ -1021,6 +1046,7 @@ try {
   const cPool1 = nextUuid();
   const cPoolVendor = nextUuid();
   const cQldaWeb = nextUuid();
+  const cHayAppt = nextUuid();
   for (const [cid, name, phone] of [
     [cMine, PII_CANARIES[2], PII_CANARIES[4]],
     [cMineStop, "Archived Stop Care Lead", "0988111222"],
@@ -1028,6 +1054,7 @@ try {
     [cPool1, "Hồ Sơ Kho Chờ Chung", "0988333444"],
     [cPoolVendor, "Hồ Sơ Kho Vendor Nghỉ", "0988555666"],
     [cQldaWeb, "Ứng Viên Web QLDA", PII_CANARIES[6]],
+    [cHayAppt, "Ứng Viên Lịch Hẹn Hà", "0988777999"],
   ]) {
     await pool.query(
       "insert into public.crm_contacts (contact_id, full_name, full_name_norm, full_name_folded) values ($1::uuid, $2, lower($2), lower($2))",
@@ -1045,6 +1072,7 @@ try {
   const cycPool1 = nextUuid();
   const cycPoolVendor = nextUuid();
   const cycQlda = nextUuid();
+  const cycHayAppt = nextUuid();
 
   await pool.query(
     `insert into public.crm_care_cycles (
@@ -1090,13 +1118,21 @@ try {
     [cycPool1, cPool1, cycPoolVendor, cPoolVendor],
   );
   await pool.query(
+    `insert into public.crm_care_cycles (
+       care_cycle_id, contact_id, stage, latest_source_channel, queue_state, assigned_app_user_id, assigned_at,
+       target_project_id, next_action_due_at, version
+     ) values ($1::uuid, $2::uuid, 'INTERVIEW_SCHEDULED', 'FACEBOOK', 'ASSIGNED', $3::uuid, now(), $4, now() + interval '2 hours', 1)`,
+    [cycHayAppt, cHayAppt, HAYNT.app, prjQlda],
+  );
+  await pool.query(
     `insert into public.crm_appointments (
        appointment_id, contact_id, care_cycle_id, appointment_kind, status, scheduled_at, scheduled_date_vn,
        target_project_id, note, created_by_app_user_id
      ) values
        ($1::uuid, $2::uuid, $3::uuid, 'INTERVIEW', 'SCHEDULED', (($7::date::text || ' 14:00:00+07')::timestamptz), $7::date, $5, 'Lịch hẹn NVTD', $4::uuid),
-       ($6::uuid, $8::uuid, $9::uuid, 'INTERVIEW', 'SCHEDULED', (($7::date::text || ' 15:30:00+07')::timestamptz), $7::date, $11, 'Lịch hẹn QLDA', $10::uuid)`,
-    [nextUuid(), cMine, cycMine, NVTD.app, prjMine, nextUuid(), todayVn, cOther, cycOther, OTHER_AGENT.app, prjQlda],
+       ($6::uuid, $8::uuid, $9::uuid, 'INTERVIEW', 'SCHEDULED', (($7::date::text || ' 15:30:00+07')::timestamptz), $7::date, $11, 'Lịch hẹn QLDA', $10::uuid),
+       ($12::uuid, $13::uuid, $14::uuid, 'INTERVIEW', 'SCHEDULED', (($7::date::text || ' 16:30:00+07')::timestamptz), $7::date, $11, 'Lịch hẹn HayNT', $15::uuid)`,
+    [nextUuid(), cMine, cycMine, NVTD.app, prjMine, nextUuid(), todayVn, cOther, cycOther, OTHER_AGENT.app, prjQlda, nextUuid(), cHayAppt, cycHayAppt, HAYNT.app],
   );
   const convId = nextUuid();
   await pool.query(
@@ -1251,10 +1287,39 @@ try {
   );
 
   await pool.query(
+    `insert into public.work_report_obligations (
+       obligation_id, template_id, template_version_id, assignment_id, assignee_app_user_id, snapshot_team_id,
+       period_type, period_key, period_start_date, period_end_date, due_at, obligation_status
+     ) values ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::uuid, $6::uuid, 'DAILY', $7::text, $8::date, $8::date, now() - interval '2 hours', 'ACTIVE')`,
+    [nextUuid(), tplId, tplVerId, wrAssignId, THUAN.app, teamId, yesterdayVn, yesterdayVn],
+  );
+
+  const bulletinId = nextUuid();
+  await pool.query(
     `insert into public.hr_bulletins (
        bulletin_id, title, category, summary, content_sections, status, published_at, created_by, updated_by
-     ) values ($1::uuid, 'Thông báo lịch làm việc tháng 12', 'HR_NEWS', 'Tóm tắt bản tin nội bộ E2E', '[{"title":"Chi tiết","body":"Nội dung thông báo mẫu"}]'::jsonb, 'PUBLISHED', now(), $2::uuid, $2::uuid)`,
-    [nextUuid(), ADMIN.app],
+     ) values ($1::uuid, 'Thông báo lịch làm việc tháng 12', 'HR_NEWS', 'Tóm tắt bản tin nội bộ E2E', '[{"title":"Chi tiết","body":"Nội dung thông báo mẫu"}]'::jsonb, 'PUBLISHED', now() - interval '1 minute', $2::uuid, $2::uuid)`,
+    [bulletinId, ADMIN.app],
+  );
+
+  await seedUser(CASE_B_USER, { completeProfile: true, deptKey: "RECRUITMENT" });
+  await pool.query(
+    `update public.organization_persons p
+        set joined_on = ($2::date + 1)
+       from public.organization_account_person_links l
+      where l.person_id = p.person_id
+        and l.app_user_id = $1::uuid`,
+    [CASE_B_USER.app, todayVn],
+  );
+  await assignGroupByCode(CASE_B_USER.app, "E2E_QLDA");
+  const caseBRecruiterId = await createRecruiterForUser(CASE_B_USER, teamId);
+  await pool.query(
+    "insert into public.direct_entry_project_manager_assignments (project_id, manager_recruiter_id, is_current) values ($1, $2::uuid, true)",
+    [prjCaseB, caseBRecruiterId],
+  );
+  await pool.query(
+    "insert into public.hr_bulletin_reads (bulletin_id, app_user_id, read_at) values ($1::uuid, $2::uuid, now()) on conflict do nothing",
+    [bulletinId, CASE_B_USER.app],
   );
 
   // Salary advances & Vendor finance
@@ -2339,10 +2404,347 @@ try {
   );
 
   // =========================================================================
-  // 9. Responsive & Dual-Skin Matrix:
-  //    2 skins (`hr-partner`, `hrpartner-glass`) × 2 modes (`light`, `dark`) × 3 viewports
-  //    (`1440x900`, `1024x768`, `390x844`): 0px overflow, mobile buttons >= 44px
+  // 9. UAT Case A (Đỗ Đức Thuận: CRM P2 + Recruit P2 + Attendance P0) & Case B (All 3 P2)
   // =========================================================================
+  const thuanCookie = `sb-127-auth-token=${encodeURIComponent(buildAuthCookieValue("thuan"))}`;
+  const thuanApiJson = await (
+    await fetch(`${BI_ORIGIN}/api/home/summary?fresh=1`, { headers: { Cookie: thuanCookie } })
+  ).json();
+
+  const tabThuan = await openSession("thuan", 1440, 900);
+  await tabThuan.setAuthCookie("thuan");
+  await tabThuan.goto(`${BI_ORIGIN}/`);
+  await tabThuan.waitForFn(
+    `Boolean(document.querySelector('[data-testid="home-two-column-layout"]')) && Boolean(document.querySelector('[data-testid="home-card-recruit-ops"]'))`,
+    "Case A Đỗ Đức Thuận two-column layout loaded",
+  );
+  await tabThuan.checkForbiddenCopy("Case A Đỗ Đức Thuận /");
+
+  const thuanDomAudit = await tabThuan.evalJs(`(() => {
+    const heroTitle = document.querySelector('h1')?.innerText || "";
+    const layout = document.querySelector('[data-testid="home-two-column-layout"]');
+    const mainCol = document.querySelector('[data-testid="home-main-column"]');
+    const sideCol = document.querySelector('[data-testid="home-side-column"]');
+    const cardCrm = mainCol?.querySelector('[data-testid="home-card-crm-operate"]');
+    const cardRecruit = mainCol?.querySelector('[data-testid="home-card-recruit-ops"]');
+    const cardSelf = sideCol?.querySelector('[data-testid="home-card-attendance-self"]');
+    const quietSection = document.querySelector('[data-testid="home-quiet-section"]');
+    const quietBars = document.querySelectorAll('[data-testid^="home-quiet-"]').length;
+    const workspaceText = document.querySelector('[data-testid="home-workspace"]')?.innerText || "";
+    const bodyText = document.body?.innerText || "";
+    const mainRect = mainCol?.getBoundingClientRect();
+    const sideRect = sideCol?.getBoundingClientRect();
+    return {
+      heroTitle,
+      leakedLoginCode: workspaceText.includes("thuandd.td"),
+      hasTwoColumnLayout: Boolean(layout),
+      hasMainCol: Boolean(mainCol),
+      hasSideCol: Boolean(sideCol),
+      crmInMainExpanded: Boolean(cardCrm),
+      recruitInMainExpanded: Boolean(cardRecruit),
+      selfInSideExpanded: Boolean(cardSelf),
+      hasNhapHoSoBtn: Array.from(cardRecruit?.querySelectorAll('a[href="/direct-entry"]') || []).some((a) => (a.innerText || "").includes("+ Nhập hồ sơ")),
+      hasCrmLeadsBtn: Array.from(cardCrm?.querySelectorAll('a[href="/crm/leads"]') || []).some((a) => (a.innerText || "").includes("Hồ sơ & CS")),
+      hasQuietSection: Boolean(quietSection),
+      quietBars,
+      hiddenInKhongCoViecTonDong: bodyText.includes("Không có việc tồn đọng"),
+      mainRect: mainRect ? { width: Math.round(mainRect.width * 10) / 10, height: Math.round(mainRect.height * 10) / 10 } : null,
+      sideRect: sideRect ? { width: Math.round(sideRect.width * 10) / 10, height: Math.round(sideRect.height * 10) / 10 } : null,
+    };
+  })()`);
+
+  const caseBCookie = `sb-127-auth-token=${encodeURIComponent(buildAuthCookieValue("caseB"))}`;
+  const caseBApiJson = await (
+    await fetch(`${BI_ORIGIN}/api/home/summary?fresh=1`, { headers: { Cookie: caseBCookie } })
+  ).json();
+
+  const tabCaseB = await openSession("caseB", 1440, 900);
+  await tabCaseB.setAuthCookie("caseB");
+  await tabCaseB.goto(`${BI_ORIGIN}/`);
+  await tabCaseB.waitForFn(
+    `Boolean(document.querySelector('[data-testid="home-two-column-layout"]')) && Boolean(document.querySelector('[data-testid="home-card-attendance-self"]'))`,
+    "Case B all-P2 two-column layout loaded",
+  );
+  await tabCaseB.checkForbiddenCopy("Case B /");
+
+  const caseBDomAudit = await tabCaseB.evalJs(`(() => {
+    const mainCol = document.querySelector('[data-testid="home-main-column"]');
+    const sideCol = document.querySelector('[data-testid="home-side-column"]');
+    const cardCrm = mainCol?.querySelector('[data-testid="home-card-crm-operate"]');
+    const cardRecruit = mainCol?.querySelector('[data-testid="home-card-recruit-ops"]');
+    const cardSelf = sideCol?.querySelector('[data-testid="home-card-attendance-self"]');
+    const mainRect = mainCol?.getBoundingClientRect();
+    const sideRect = sideCol?.getBoundingClientRect();
+    const bodyText = document.body?.innerText || "";
+    return {
+      hasTwoColumnLayout: Boolean(document.querySelector('[data-testid="home-two-column-layout"]')),
+      crmInMainExpanded: Boolean(cardCrm),
+      recruitInMainExpanded: Boolean(cardRecruit),
+      selfInSideExpanded: Boolean(cardSelf),
+      hasNhapHoSoBtn: Array.from(cardRecruit?.querySelectorAll('a[href="/direct-entry"]') || []).some((a) => (a.innerText || "").includes("+ Nhập hồ sơ")),
+      hasCrmLeadsBtn: Array.from(cardCrm?.querySelectorAll('a[href="/crm/leads"]') || []).some((a) => (a.innerText || "").includes("Hồ sơ & CS")),
+      hasQuietSection: Boolean(document.querySelector('[data-testid="home-quiet-section"]')),
+      quietBars: document.querySelectorAll('[data-testid^="home-quiet-"]').length,
+      hiddenInKhongCoViecTonDong: bodyText.includes("Không có việc tồn đọng"),
+      mainRect: mainRect ? { width: Math.round(mainRect.width * 10) / 10, height: Math.round(mainRect.height * 10) / 10 } : null,
+      sideRect: sideRect ? { width: Math.round(sideRect.width * 10) / 10, height: Math.round(sideRect.height * 10) / 10 } : null,
+    };
+  })()`);
+
+  const caseACrmP2 =
+    thuanApiJson?.data?.card_crm_operate?.overdue_count === 0 &&
+    thuanApiJson?.data?.card_crm_operate?.due_today_count === 0 &&
+    thuanApiJson?.data?.card_crm_operate?.sla_breached_count === 0 &&
+    thuanApiJson?.data?.card_crm_operate?.total_active_count === 0;
+  const caseARecruitP2 =
+    thuanApiJson?.data?.card_recruit_ops?.pending_confirmation_count === 0 &&
+    thuanApiJson?.data?.card_recruit_ops?.cccd_needs_review_count === 0 &&
+    thuanApiJson?.data?.card_recruit_ops?.transfer_unread_count === 0 &&
+    thuanApiJson?.data?.card_recruit_ops?.my_open_posts_count === 0;
+  const caseASelfP0 = (thuanApiJson?.data?.card_attendance_self?.my_work_reports?.overdue_count ?? 0) >= 1;
+
+  const caseBAllP2 =
+    caseBApiJson?.data?.card_crm_operate?.total_active_count === 0 &&
+    caseBApiJson?.data?.card_crm_operate?.overdue_count === 0 &&
+    caseBApiJson?.data?.card_recruit_ops?.pending_confirmation_count === 0 &&
+    caseBApiJson?.data?.card_recruit_ops?.cccd_needs_review_count === 0 &&
+    caseBApiJson?.data?.card_recruit_ops?.transfer_unread_count === 0 &&
+    caseBApiJson?.data?.card_attendance_self?.my_work_reports?.overdue_count === 0 &&
+    caseBApiJson?.data?.card_attendance_self?.my_work_reports?.rejected_count === 0 &&
+    caseBApiJson?.data?.card_attendance_self?.my_work_reports?.active_count === 0 &&
+    caseBApiJson?.data?.card_attendance_self?.bulletins?.unread_count === 0 &&
+    caseBApiJson?.data?.card_attendance_self?.my_explanations?.today_eligible_missing_or_late_count === 0;
+
+  record(
+    "9. UAT Case A (Đỗ Đức Thuận: CRM P2 + Recruit P2 + Attendance P0) & Case B (all 3 P2): 0 empty columns, expanded cards, 0 quiet hide",
+    thuanApiJson?.data?.actor?.display_name === "Đỗ Đức Thuận" &&
+      caseACrmP2 &&
+      caseARecruitP2 &&
+      caseASelfP0 &&
+      thuanDomAudit.heroTitle.includes("Xin chào, Đỗ Đức Thuận") &&
+      !thuanDomAudit.leakedLoginCode &&
+      thuanDomAudit.hasTwoColumnLayout &&
+      thuanDomAudit.crmInMainExpanded &&
+      thuanDomAudit.recruitInMainExpanded &&
+      thuanDomAudit.selfInSideExpanded &&
+      thuanDomAudit.hasNhapHoSoBtn &&
+      thuanDomAudit.hasCrmLeadsBtn &&
+      !thuanDomAudit.hasQuietSection &&
+      thuanDomAudit.quietBars === 0 &&
+      !thuanDomAudit.hiddenInKhongCoViecTonDong &&
+      thuanDomAudit.mainRect?.width > 240 &&
+      thuanDomAudit.mainRect?.height > 120 &&
+      thuanDomAudit.sideRect?.width > 240 &&
+      thuanDomAudit.sideRect?.height > 120 &&
+      caseBAllP2 &&
+      caseBDomAudit.hasTwoColumnLayout &&
+      caseBDomAudit.crmInMainExpanded &&
+      caseBDomAudit.recruitInMainExpanded &&
+      caseBDomAudit.selfInSideExpanded &&
+      caseBDomAudit.hasNhapHoSoBtn &&
+      caseBDomAudit.hasCrmLeadsBtn &&
+      !caseBDomAudit.hasQuietSection &&
+      caseBDomAudit.quietBars === 0 &&
+      !caseBDomAudit.hiddenInKhongCoViecTonDong &&
+      caseBDomAudit.mainRect?.width > 240 &&
+      caseBDomAudit.mainRect?.height > 120 &&
+      caseBDomAudit.sideRect?.width > 240 &&
+      caseBDomAudit.sideRect?.height > 120,
+    { thuanDomAudit, caseBDomAudit, caseACrmP2, caseARecruitP2, caseASelfP0, caseBAllP2, caseBAttendanceSelf: caseBApiJson?.data?.card_attendance_self },
+  );
+
+  // =========================================================================
+  // 10. Real Full Name Priority (`haynt.td` -> `Nguyễn Thị Hà`, `maynt.td` -> `Nguyễn Thị Mây`,
+  //     and `managed_project_appointments[].assigned_display_name` -> `Nguyễn Thị Hà`)
+  // =========================================================================
+  const tabHay = await openSession("haynt", 1440, 900);
+  await tabHay.setAuthCookie("haynt");
+  await tabHay.goto(`${BI_ORIGIN}/`);
+  await tabHay.waitForFn(
+    `(document.querySelector('h1')?.innerText || "").includes("Xin chào,")`,
+    "HAYNT Home loaded",
+  );
+  const hayDom = await tabHay.evalJs(`({
+    heroTitle: document.querySelector('h1')?.innerText || "",
+    leakedCode: (document.querySelector('[data-testid="home-workspace"]')?.innerText || "").includes("haynt.td"),
+  })`);
+
+  const tabMay = await openSession("maynt", 1440, 900);
+  await tabMay.setAuthCookie("maynt");
+  await tabMay.goto(`${BI_ORIGIN}/`);
+  await tabMay.waitForFn(
+    `(document.querySelector('h1')?.innerText || "").includes("Xin chào,")`,
+    "MAYNT Home loaded",
+  );
+  const mayDom = await tabMay.evalJs(`({
+    heroTitle: document.querySelector('h1')?.innerText || "",
+    leakedCode: (document.querySelector('[data-testid="home-workspace"]')?.innerText || "").includes("maynt.td"),
+  })`);
+
+  const qldaCookie = `sb-127-auth-token=${encodeURIComponent(buildAuthCookieValue("qlda"))}`;
+  const qldaSummaryJson = await (
+    await fetch(`${BI_ORIGIN}/api/home/summary?fresh=1`, { headers: { Cookie: qldaCookie } })
+  ).json();
+  const hayApptItem = (qldaSummaryJson?.data?.card_crm_operate?.managed_project_appointments || []).find(
+    (a) => a.assigned_app_user_id === HAYNT.app,
+  );
+
+  await tabQlda.reload();
+  await tabQlda.waitForFn(
+    `Boolean(document.querySelector('[data-testid="home-card-crm-operate"]'))`,
+    "QLDA Home reloaded for appointment name check",
+  );
+  await tabQlda.clickElement(`Array.from(document.querySelectorAll('[data-testid="home-card-crm-operate"] [role="tab"]')).find(b => b.innerText.includes("Lịch PV dự án"))`);
+  await tabQlda.waitForText("Nguyễn Thị Hà");
+  const qldaApptDom = await tabQlda.evalJs(`(() => {
+    const card1Text = document.querySelector('[data-testid="home-card-crm-operate"]')?.innerText || "";
+    return {
+      hasFullName: card1Text.includes("Phụ trách: Nguyễn Thị Hà"),
+      leakedLoginCode: card1Text.includes("haynt.td"),
+    };
+  })()`);
+
+  record(
+    "10. Real full names replace login-like codes (haynt.td -> Nguyễn Thị Hà, maynt.td -> Nguyễn Thị Mây, QLDA appointment assignee)",
+    hayDom.heroTitle.includes("Xin chào, Nguyễn Thị Hà") &&
+      !hayDom.leakedCode &&
+      mayDom.heroTitle.includes("Xin chào, Nguyễn Thị Mây") &&
+      !mayDom.leakedCode &&
+      hayApptItem?.assigned_display_name === "Nguyễn Thị Hà" &&
+      qldaApptDom.hasFullName &&
+      !qldaApptDom.leakedLoginCode,
+    { hayDom, mayDom, hayApptItem, qldaApptDom },
+  );
+
+  // =========================================================================
+  // 11. Dual-Skin × 4-Viewport + Sidebar (`1280×800`) `getBoundingClientRect()` & Responsive Matrix:
+  //     - Case Đỗ Đức Thuận: 2 skins (`hr-partner`, `hrpartner-glass`) ×
+  //       (`1440×900` TopNav, `1280×800` TopNav, `1280×800` Sidebar, `1024×768` TopNav, `390×844` Mobile)
+  //       verifying desktop column `width > 240` & `height > 120`, `overflowPx === 0`, mobile touch >= 44px
+  //     - Admin: 2 skins × 2 modes (`light`, `dark`) × 3 viewports (`1440×900`, `1024×768`, `390×844`)
+  // =========================================================================
+  const adminCookie = `sb-127-auth-token=${encodeURIComponent(buildAuthCookieValue("admin"))}`;
+  async function setOrgLayoutMode(layoutId) {
+    const getRes = await fetch(`${BI_ORIGIN}/api/admin/settings/appearance`, {
+      headers: { Cookie: adminCookie },
+    });
+    const getJson = await getRes.json();
+    assert.equal(getRes.status, 200, `GET appearance failed: ${JSON.stringify(getJson)}`);
+    const theme = getJson.data.theme;
+    const postRes = await fetch(`${BI_ORIGIN}/api/admin/settings/appearance/theme`, {
+      method: "POST",
+      headers: {
+        Cookie: adminCookie,
+        "Content-Type": "application/json",
+        Origin: BI_ORIGIN,
+      },
+      body: JSON.stringify({
+        expected_version: theme.version,
+        layout_id: layoutId,
+        default_theme_id: theme.defaultThemeId,
+        enabled_theme_ids: theme.enabledThemeIds,
+        allow_user_theme_override: theme.allowUserThemeOverride,
+      }),
+    });
+    const postJson = await postRes.json();
+    assert.equal(postRes.status, 200, `POST appearance theme (${layoutId}) failed: ${JSON.stringify(postJson)}`);
+    return postJson.data.theme;
+  }
+
+  const thuanColumnRects = [];
+  const THUAN_CASES = [
+    { name: "1440x900", w: 1440, h: 900, layout: "topnav", shotSlug: "1440", shotDesc: "1440x900" },
+    { name: "1280x800", w: 1280, h: 800, layout: "topnav", shotSlug: null, shotDesc: null },
+    { name: "1280x800-sidebar", w: 1280, h: 800, layout: "sidebar", shotSlug: "sidebar-1280", shotDesc: "sidebar 1280x800" },
+    { name: "1024x768", w: 1024, h: 768, layout: "topnav", shotSlug: "1024", shotDesc: "1024x768" },
+    { name: "390x844", w: 390, h: 844, layout: "topnav", shotSlug: "390", shotDesc: "390x844 mobile" },
+  ];
+
+  await tabThuan.setColorScheme("light");
+  try {
+    let shotSeq = 7;
+    for (const skin of ["hr-partner", "hrpartner-glass"]) {
+      await tabThuan.evalJs(`localStorage.setItem("mini-bi-theme", ${JSON.stringify(skin)})`);
+      await tabThuan.reload();
+      await tabThuan.waitForFn(
+        `document.documentElement.getAttribute("data-theme") === ${JSON.stringify(skin)}`,
+        `Thuan skin ${skin} active`,
+      );
+
+      let currentLayout = "topnav";
+      for (const tc of THUAN_CASES) {
+        if (tc.layout !== currentLayout) {
+          await setOrgLayoutMode(tc.layout);
+          currentLayout = tc.layout;
+        }
+        await tabThuan.setViewport(tc.w, tc.h);
+        await tabThuan.reload();
+        await tabThuan.waitForFn(
+          `document.documentElement.getAttribute("data-theme") === ${JSON.stringify(skin)} && document.querySelector('[data-bi-layout]')?.getAttribute('data-bi-layout') === ${JSON.stringify(tc.layout)} && Boolean(document.querySelector('[data-testid="home-two-column-layout"]'))`,
+          `Thuan ${skin} ${tc.name} ready`,
+        );
+        await new Promise((r) => setTimeout(r, 250));
+
+        const m = await tabThuan.evalJs(`(() => {
+          const overflowPx = Math.max(0, document.documentElement.scrollWidth - document.documentElement.clientWidth);
+          const mainEl = document.querySelector('[data-testid="home-main-column"]');
+          const sideEl = document.querySelector('[data-testid="home-side-column"]');
+          const sidebarEl = document.querySelector('aside[data-bi-chrome="sidebar"]');
+          const mainR = mainEl?.getBoundingClientRect();
+          const sideR = sideEl?.getBoundingClientRect();
+          const sidebarR = sidebarEl?.getBoundingClientRect();
+          const touchTargets = Array.from(
+            document.querySelectorAll('[data-testid="home-workspace"] a[data-home-touch="true"], [data-testid="home-workspace"] button[data-home-touch="true"], [data-testid="home-workspace"] [role="tab"]')
+          )
+            .map((el) => {
+              const r = el.getBoundingClientRect();
+              const style = window.getComputedStyle(el);
+              return {
+                text: (el.innerText || "").trim().slice(0, 32),
+                width: Math.round(r.width * 10) / 10,
+                height: Math.round(r.height * 10) / 10,
+                visible: r.width > 0 && r.height > 0 && style.display !== "none" && style.visibility !== "hidden",
+              };
+            })
+            .filter((t) => t.visible);
+          return {
+            theme: document.documentElement.getAttribute("data-theme"),
+            layout: document.querySelector('[data-bi-layout]')?.getAttribute('data-bi-layout') || null,
+            sidebarWidth: sidebarR ? Math.round(sidebarR.width * 10) / 10 : 0,
+            overflowPx,
+            mainColumn: mainR ? { width: Math.round(mainR.width * 10) / 10, height: Math.round(mainR.height * 10) / 10 } : null,
+            sideColumn: sideR ? { width: Math.round(sideR.width * 10) / 10, height: Math.round(sideR.height * 10) / 10 } : null,
+            undersizedMobile: touchTargets.filter((t) => t.height < 43.5),
+          };
+        })()`);
+
+        const row = {
+          actor: "thuan",
+          skin,
+          colorMode: "light",
+          viewport: tc.name,
+          ...m,
+        };
+        thuanColumnRects.push(row);
+        matrixMetrics.push(row);
+
+        if (tc.shotSlug) {
+          const prefix = String(shotSeq++).padStart(2, "0");
+          const skinSlug = skin === "hr-partner" ? "hrpartner" : "glass";
+          await tabThuan.screenshot(
+            `${prefix}-thuan-${skinSlug}-${tc.shotSlug}.png`,
+            `Case Do Duc Thuan ${skin} ${tc.shotDesc}`,
+          );
+        }
+      }
+      if (currentLayout !== "topnav") {
+        await setOrgLayoutMode("topnav");
+      }
+    }
+  } finally {
+    await setOrgLayoutMode("topnav").catch(() => {});
+  }
+
   const VIEWPORTS = [
     { name: "1440x900", w: 1440, h: 900 },
     { name: "1024x768", w: 1024, h: 768 },
@@ -2369,6 +2771,10 @@ try {
 
         const m = await tabAdmin.evalJs(`(() => {
           const overflowPx = Math.max(0, document.documentElement.scrollWidth - document.documentElement.clientWidth);
+          const mainEl = document.querySelector('[data-testid="home-main-column"]');
+          const sideEl = document.querySelector('[data-testid="home-side-column"]');
+          const mainR = mainEl?.getBoundingClientRect();
+          const sideR = sideEl?.getBoundingClientRect();
           const touchTargets = Array.from(
             document.querySelectorAll('[data-testid="home-workspace"] a[data-home-touch="true"], [data-testid="home-workspace"] button[data-home-touch="true"], [data-testid="home-workspace"] [role="tab"]')
           )
@@ -2391,12 +2797,15 @@ try {
             scrollWidth: document.documentElement.scrollWidth,
             clientWidth: document.documentElement.clientWidth,
             overflowPx,
+            mainColumn: mainR ? { width: Math.round(mainR.width * 10) / 10, height: Math.round(mainR.height * 10) / 10 } : null,
+            sideColumn: sideR ? { width: Math.round(sideR.width * 10) / 10, height: Math.round(sideR.height * 10) / 10 } : null,
             touchTargetCount: touchTargets.length,
             undersizedMobile,
           };
         })()`);
 
         matrixMetrics.push({
+          actor: "admin",
           skin,
           colorMode,
           viewport: vp.name,
@@ -2451,30 +2860,60 @@ try {
   const maxOverflowPx = matrixMetrics.reduce((mx, m) => Math.max(mx, m.overflowPx ?? 0), 0);
   const mobileMatrixRows = matrixMetrics.filter((m) => m.viewport === "390x844");
   const allMobileUndersized = mobileMatrixRows.flatMap((m) =>
-    m.undersizedMobile.map((u) => ({ skin: m.skin, colorMode: m.colorMode, ...u })),
+    (m.undersizedMobile || []).map((u) => ({ actor: m.actor, skin: m.skin, colorMode: m.colorMode, ...u })),
   );
+  const desktopThuanRows = thuanColumnRects.filter((r) => r.viewport !== "390x844");
+  const desktopColumnsOk =
+    desktopThuanRows.length === 8 &&
+    desktopThuanRows.every(
+      (r) =>
+        r.mainColumn &&
+        r.sideColumn &&
+        r.mainColumn.width > 240 &&
+        r.mainColumn.height > 120 &&
+        r.sideColumn.width > 240 &&
+        r.sideColumn.height > 120,
+    );
+  const sidebarRowsOk = thuanColumnRects
+    .filter((r) => r.viewport === "1280x800-sidebar")
+    .every((r) => r.layout === "sidebar" && r.sidebarWidth > 200);
 
   record(
-    "9. 2 skins (hr-partner & hrpartner-glass) × Light/Dark × 3 viewports (1440, 1024, 390): 0px overflow & mobile touch targets >= 44px",
-    matrixMetrics.length === 12 &&
+    "11. 2 skins × 4 viewports + 1280x800 Sidebar + Light/Dark matrix: column rects > (240x120), 0px overflow & touch >= 44px",
+    thuanColumnRects.length === 10 &&
+      matrixMetrics.length === 22 &&
+      desktopColumnsOk &&
+      sidebarRowsOk &&
       maxOverflowPx === 0 &&
       nvtdMobileTouch.overflowPx === 0 &&
       allMobileUndersized.length === 0 &&
       nvtdMobileTouch.undersized.length === 0,
     {
-      matrixCells: matrixMetrics.length,
+      thuanMatrixCells: thuanColumnRects.length,
+      totalMatrixCells: matrixMetrics.length,
+      desktopColumnsOk,
+      sidebarRowsOk,
       maxOverflowPx,
       allMobileUndersized,
       nvtdMobileTouch,
+      thuanColumnRects: thuanColumnRects.map((r) => ({
+        skin: r.skin,
+        viewport: r.viewport,
+        layout: r.layout,
+        sidebarWidth: r.sidebarWidth,
+        overflowPx: r.overflowPx,
+        mainColumn: r.mainColumn,
+        sideColumn: r.sideColumn,
+      })),
     },
   );
 
   // =========================================================================
-  // 10. Global Telemetry Gate Across ALL Browser Sessions
+  // 12. Global Telemetry Gate Across ALL Browser Sessions
   // =========================================================================
   const finalTelemetry = collectTelemetry();
   record(
-    "10. Global telemetry gate: 0 pageerrors, 0 console errors, 0 HTTP >= 500",
+    "12. Global telemetry gate: 0 pageerrors, 0 console errors, 0 HTTP >= 500",
     finalTelemetry.page_error_count === 0 &&
       finalTelemetry.console_error_count === 0 &&
       finalTelemetry.http_5xx_count === 0,

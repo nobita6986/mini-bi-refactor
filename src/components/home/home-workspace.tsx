@@ -195,7 +195,8 @@ export function HomeWorkspace({
 
   const urgentCardsCount = rankedCards.filter((c) => c.tier === "P0").length;
   const degradedCardsCount = rankedCards.filter((c) => c.status === "degraded").length;
-  const hasRightRailContent = columns.side.length > 0 || columns.quiet.length > 0;
+  const hasTwoColumnContent =
+    columns.main.length > 0 && (columns.side.length > 0 || columns.quiet.length > 0);
   const parsedGeneratedAt = Date.parse(summary.generated_at);
   const referenceNowMs = Number.isFinite(parsedGeneratedAt) ? parsedGeneratedAt : undefined;
 
@@ -251,7 +252,12 @@ export function HomeWorkspace({
             data={summary.card_attendance_self}
             status={card.status}
             capabilities={summary.capabilities}
-            officeTwoColumn={columns.isOfficePersonalOnly}
+            officeTwoColumn={
+              columns.isOfficePersonalOnly ||
+              (!hasTwoColumnContent &&
+                columns.main.length === 1 &&
+                columns.main[0].id === "card_attendance_self")
+            }
             onRefresh={() => void handleRefresh()}
           />
         );
@@ -354,7 +360,7 @@ export function HomeWorkspace({
           {columns.main.map(renderCard)}
           {columns.quiet.map(renderCard)}
         </div>
-      ) : hasRightRailContent ? (
+      ) : hasTwoColumnContent ? (
         <div className={styles.workspaceGrid} data-testid="home-two-column-layout">
           <div className={styles.columnStack} data-testid="home-main-column">
             {columns.main.map(renderCard)}
@@ -368,6 +374,10 @@ export function HomeWorkspace({
               </div>
             ) : null}
           </div>
+        </div>
+      ) : columns.main.length === 2 ? (
+        <div className={styles.balancedTwoColumnGrid} data-testid="home-balanced-two-column-layout">
+          {columns.main.map(renderCard)}
         </div>
       ) : (
         <div className={styles.columnStack} data-testid="home-single-column-layout">

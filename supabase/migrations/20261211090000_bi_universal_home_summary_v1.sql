@@ -43,6 +43,9 @@ declare
   v_person_id uuid := null;
   v_employee_code text := null;
   v_recruiter_id uuid := null;
+  v_recruiter_display_name text := null;
+  v_actor_person_name text := null;
+  v_actor_display_name text := null;
   v_link_count integer := 0;
   v_candidate_recruiter_id uuid := null;
 
@@ -219,6 +222,42 @@ begin
        and (l.valid_to is null or (l.valid_to > l.valid_from and v_auth_date < l.valid_to))
      limit 1;
   end if;
+
+  select nullif(pg_catalog.btrim(r.display_name), '')
+    into v_recruiter_display_name
+    from public.direct_entry_app_user_recruiter_links l
+    join public.recruiters r
+      on r.recruiter_id = l.recruiter_id
+     and r.active = true
+   where l.app_user_id = p_app_user_id
+     and l.verified = true
+     and l.is_current = true
+     and not l.suspended_by_account_disable
+   order by (case when l.recruiter_id = v_recruiter_id then 0 else 1 end), l.valid_from desc, l.link_id desc
+   limit 1;
+
+  v_actor_person_name := case when v_has_person then nullif(pg_catalog.btrim(v_person.full_name), '') else null end;
+  v_actor_display_name := coalesce(
+    case
+      when v_actor_person_name is not null
+           and v_actor_person_name !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+           and v_actor_person_name !~ '@'
+           and (v_actor_person_name ~ '\s' or v_actor_person_name !~* '^[a-z0-9._-]+$')
+        then v_actor_person_name
+      else null
+    end,
+    case
+      when v_recruiter_display_name is not null
+           and v_recruiter_display_name !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+           and v_recruiter_display_name !~ '@'
+           and (v_recruiter_display_name ~ '\s' or v_recruiter_display_name !~* '^[a-z0-9._-]+$')
+        then v_recruiter_display_name
+      else null
+    end,
+    v_actor_person_name,
+    v_recruiter_display_name,
+    nullif(pg_catalog.btrim(v_user.display_name), '')
+  );
 
   -- Team Leader & Team scopes
   begin
@@ -641,7 +680,27 @@ begin
                   'project_id', coalesce(a.target_project_id, c.target_project_id),
                   'project_name', prj.display_name,
                   'assigned_app_user_id', c.assigned_app_user_id,
-                  'assigned_display_name', au.display_name,
+                  'assigned_display_name', coalesce(
+                    case
+                      when ap_person.full_name is not null
+                           and ap_person.full_name !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+                           and ap_person.full_name !~ '@'
+                           and (ap_person.full_name ~ '\s' or ap_person.full_name !~* '^[a-z0-9._-]+$')
+                        then ap_person.full_name
+                      else null
+                    end,
+                    case
+                      when ap_rec.display_name is not null
+                           and ap_rec.display_name !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+                           and ap_rec.display_name !~ '@'
+                           and (ap_rec.display_name ~ '\s' or ap_rec.display_name !~* '^[a-z0-9._-]+$')
+                        then ap_rec.display_name
+                      else null
+                    end,
+                    ap_person.full_name,
+                    ap_rec.display_name,
+                    nullif(pg_catalog.btrim(au.display_name), '')
+                  ),
                   'location_text', ip.display_name
                 ) as item
               from public.crm_appointments a
@@ -652,6 +711,30 @@ begin
                 on prj.project_id = coalesce(a.target_project_id, c.target_project_id)
               left join public.direct_entry_app_users au
                 on au.app_user_id = c.assigned_app_user_id
+              left join lateral (
+                select nullif(pg_catalog.btrim(p.full_name), '') as full_name
+                  from public.organization_account_person_links opl
+                  join public.organization_persons p
+                    on p.person_id = opl.person_id
+                 where opl.app_user_id = c.assigned_app_user_id
+                   and opl.ended_at is null
+                   and opl.started_at <= v_now
+                 order by opl.started_at desc, opl.link_id desc
+                 limit 1
+              ) ap_person on c.assigned_app_user_id is not null
+              left join lateral (
+                select nullif(pg_catalog.btrim(r.display_name), '') as display_name
+                  from public.direct_entry_app_user_recruiter_links rl
+                  join public.recruiters r
+                    on r.recruiter_id = rl.recruiter_id
+                   and r.active = true
+                 where rl.app_user_id = c.assigned_app_user_id
+                   and rl.verified = true
+                   and rl.is_current = true
+                   and not rl.suspended_by_account_disable
+                 order by rl.valid_from desc, rl.link_id desc
+                 limit 1
+              ) ap_rec on c.assigned_app_user_id is not null
               left join public.industrial_parks ip
                 on ip.industrial_park_id = coalesce(a.target_industrial_park_id, c.target_industrial_park_id)
              where c.queue_state <> 'CLOSED'
@@ -2261,7 +2344,7 @@ begin
     'today_vn', v_today_vn::text,
     'actor', pg_catalog.jsonb_build_object(
       'app_user_id', v_user.app_user_id,
-      'display_name', coalesce(case when v_has_person then v_person.full_name else null end, v_user.display_name),
+      'display_name', v_actor_display_name,
       'person_id', case when v_has_person then v_person.person_id else null end,
       'recruiter_id', v_recruiter_id,
       'employee_code', v_employee_code

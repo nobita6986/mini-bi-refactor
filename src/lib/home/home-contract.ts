@@ -711,17 +711,34 @@ export function rankHomeCards(summary: HomeSummaryPayload): HomeRankedCard[] {
   return ranked;
 }
 
+const PRIMARY_DESKTOP_PROMOTION_ORDER: readonly HomeBusinessCardId[] = [
+  "card_manager_people",
+  "card_crm_manage",
+  "card_crm_operate",
+  "card_recruit_ops",
+  "card_partner_finance",
+  "card_admin",
+];
+
 /**
  * Splits ranked cards into Desktop Main (`1.2fr`), Side Rail (`0.8fr`), and Quiet bars.
  */
 export function splitRankedCardsForDesktop(rankedCards: readonly HomeRankedCard[]): HomeCardColumns {
+  if (rankedCards.length === 0) {
+    return { main: [], side: [], quiet: [], isOfficePersonalOnly: false };
+  }
+
+  if (rankedCards.every((c) => c.id === "card_attendance_self")) {
+    return {
+      main: rankedCards.map((c) => ({ ...c, quiet: false })),
+      side: [],
+      quiet: [],
+      isOfficePersonalOnly: true,
+    };
+  }
+
   const active = rankedCards.filter((c) => !c.quiet);
   const quiet = rankedCards.filter((c) => c.quiet);
-
-  const nonSelfActive = active.filter((c) => c.id !== "card_attendance_self");
-  if (nonSelfActive.length === 0 && quiet.filter((c) => c.id !== "card_attendance_self").length === 0) {
-    return { main: active, side: [], quiet, isOfficePersonalOnly: true };
-  }
 
   const main: HomeRankedCard[] = [];
   const side: HomeRankedCard[] = [];
@@ -736,6 +753,37 @@ export function splitRankedCardsForDesktop(rankedCards: readonly HomeRankedCard[
     } else {
       side.push(card);
     }
+  }
+
+  // Zero-Empty-Column invariant (a): promote up to 2 primary operational cards from quiet to main
+  if (main.length === 0) {
+    for (const cardId of PRIMARY_DESKTOP_PROMOTION_ORDER) {
+      if (main.length >= 2) break;
+      const idx = quiet.findIndex((c) => c.id === cardId);
+      if (idx !== -1) {
+        const [promoted] = quiet.splice(idx, 1);
+        main.push({ ...promoted, quiet: false });
+      }
+    }
+  }
+
+  // Zero-Empty-Column invariant (b): promote quiet card_attendance_self to full side card when side is empty
+  if (side.length === 0 && main.length > 0) {
+    const selfIdx = quiet.findIndex((c) => c.id === "card_attendance_self");
+    if (selfIdx !== -1) {
+      const [promotedSelf] = quiet.splice(selfIdx, 1);
+      side.push({ ...promotedSelf, quiet: false });
+    }
+  }
+
+  // Zero-Empty-Column invariant (c): final safety fallback so main is never empty when cards exist
+  if (main.length === 0 && side.length > 0) {
+    const moved = side.shift();
+    if (moved) main.push(moved);
+  }
+  if (main.length === 0 && quiet.length > 0) {
+    const promoted = quiet.shift();
+    if (promoted) main.push({ ...promoted, quiet: false });
   }
 
   return {

@@ -1451,4 +1451,90 @@ describe("BI Universal Home summary RPC v1 (PostgreSQL 18 DB integration)", { ti
     );
     assert.equal(forbiddenRe.test(textSql), false, "Migration SQL must not contain retired strings or routes");
   });
+
+  it("11. Resolves real user full name over login-like codes for actor.display_name and managed_project_appointments[].assigned_display_name", async () => {
+    const svc = await connect(port, "service_role", "bi_home_name_priority");
+    clients.push(svc);
+
+    // Case A: app_user.display_name = 'haynt.td', person.full_name = 'Nguyễn Thị Hà' -> 'Nguyễn Thị Hà'
+    const HAYNT = { auth: nextUuid(), app: nextUuid(), name: "haynt.td", code: "HR-HAY-001" };
+    await seedUser(HAYNT, { withPerson: false });
+    await assignGroupByCode(HAYNT.app, "TEST_NVTD_CRM");
+    const hayPersonId = nextUuid();
+    await db.query(
+      `insert into public.organization_persons (person_id, employee_code, full_name, status, version)
+       values ($1::uuid, $2, 'Nguyễn Thị Hà', 'ACTIVE', 1)`,
+      [hayPersonId, HAYNT.code],
+    );
+    await db.query(
+      `insert into public.organization_account_person_links (app_user_id, person_id, started_at, source_kind, reason)
+       values ($1::uuid, $2::uuid, now() - interval '1 minute', 'ADMIN_MUTATION', 'bi-home name priority test')`,
+      [HAYNT.app, hayPersonId],
+    );
+
+    const hayRes = await callHomeSummary(svc, HAYNT);
+    assert.equal(hayRes.actor.display_name, "Nguyễn Thị Hà");
+
+    // Case B: person.full_name = 'maynt.td' (login-like) and verified active recruiter.display_name = 'Nguyễn Thị Mây' -> 'Nguyễn Thị Mây'
+    const MAYNT = { auth: nextUuid(), app: nextUuid(), name: "maynt.td", code: "HR-MAY-001" };
+    await seedUser(MAYNT, { withPerson: false });
+    await assignGroupByCode(MAYNT.app, "TEST_STAFF_BASE");
+    const mayPersonId = nextUuid();
+    await db.query(
+      `insert into public.organization_persons (person_id, employee_code, full_name, status, version)
+       values ($1::uuid, $2, 'maynt.td', 'ACTIVE', 1)`,
+      [mayPersonId, MAYNT.code],
+    );
+    await db.query(
+      `insert into public.organization_account_person_links (app_user_id, person_id, started_at, source_kind, reason)
+       values ($1::uuid, $2::uuid, now() - interval '1 minute', 'ADMIN_MUTATION', 'bi-home name priority test')`,
+      [MAYNT.app, mayPersonId],
+    );
+    const mayRecruiterId = nextUuid();
+    await db.query(
+      `insert into public.recruiters (recruiter_id, display_name, active, version)
+       values ($1::uuid, 'Nguyễn Thị Mây', true, 1)`,
+      [mayRecruiterId],
+    );
+    await db.query(
+      `insert into public.direct_entry_app_user_recruiter_links (app_user_id, recruiter_id, verified, valid_from, is_current)
+       values ($1::uuid, $2::uuid, true, '2025-01-01'::date, true)`,
+      [MAYNT.app, mayRecruiterId],
+    );
+
+    const mayRes = await callHomeSummary(svc, MAYNT);
+    assert.equal(mayRes.actor.display_name, "Nguyễn Thị Mây");
+
+    // Case C: managed_project_appointments[].assigned_display_name resolves 'Nguyễn Thị Hà' instead of 'haynt.td'
+    const contactHayId = nextUuid();
+    const cycleHayId = nextUuid();
+    const apptHayId = nextUuid();
+    await db.query(
+      `insert into public.crm_contacts (contact_id, full_name, full_name_norm, full_name_folded)
+       values ($1::uuid, 'Ung Vien Hen HayNT', 'ung vien hen haynt', 'ung vien hen haynt')`,
+      [contactHayId],
+    );
+    await db.query(
+      `insert into public.crm_care_cycles (
+         care_cycle_id, contact_id, stage, latest_source_channel, queue_state, assigned_app_user_id, assigned_at,
+         target_project_id, next_action_due_at, version
+       ) values ($1::uuid, $2::uuid, 'INTERVIEW_SCHEDULED', 'FACEBOOK', 'ASSIGNED', $3::uuid, now(), $4, now() + interval '2 hours', 1)`,
+      [cycleHayId, contactHayId, HAYNT.app, prjQlda],
+    );
+    await db.query(
+      `insert into public.crm_appointments (
+         appointment_id, contact_id, care_cycle_id, appointment_kind, status, scheduled_at, scheduled_date_vn,
+         target_project_id, note, created_by_app_user_id
+       ) values ($1::uuid, $2::uuid, $3::uuid, 'INTERVIEW', 'SCHEDULED', (($5::date::text || ' 16:00:00+07')::timestamptz), $5::date, $4, 'Hen HayNT', $6::uuid)`,
+      [apptHayId, contactHayId, cycleHayId, prjQlda, todayVn, HAYNT.app],
+    );
+
+    const qldaRes = await callHomeSummary(svc, QLDA);
+    const hayAppt = qldaRes.card_crm_operate.managed_project_appointments.find(
+      (a) => a.appointment_id === apptHayId,
+    );
+    assert.ok(hayAppt, "Expected QLDA managed_project_appointments to include appointment assigned to HAYNT");
+    assert.equal(hayAppt.assigned_app_user_id, HAYNT.app);
+    assert.equal(hayAppt.assigned_display_name, "Nguyễn Thị Hà");
+  });
 });

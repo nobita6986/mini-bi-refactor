@@ -833,6 +833,332 @@ describe("HomeWorkspace 8+1 Cards, Ranking & Hygiene", () => {
     assertNoForbiddenStrings(unavailableHtml, "unavailable");
   });
 
+  it("enforces Zero-Empty-Column invariant across UAT Case A/B/C and exhaustive P0/P1/P2 role combinations", () => {
+    // Empty input
+    assert.deepEqual(splitRankedCardsForDesktop([]), {
+      main: [],
+      side: [],
+      quiet: [],
+      isOfficePersonalOnly: false,
+    });
+
+    // Case A (UAT Đỗ Đức Thuận): card_attendance_self = P0 (29 overdue reports) + card_crm_operate = P2 + card_recruit_ops = P2
+    const caseASummary = makeBaseSummary({
+      actor: {
+        app_user_id: "44444444-4444-4222-8222-222222222222",
+        display_name: "Đỗ Đức Thuận",
+        person_id: "55555555-5555-4333-8333-333333333333",
+        recruiter_id: "66666666-6666-4333-8333-333333333333",
+        employee_code: "hrp-2026-000209",
+      },
+      capabilities: makeCapabilities({
+        can_operate_crm: true,
+        can_direct_entry: true,
+        has_work_report_obligations: true,
+      }),
+      cards_status: {
+        profile_banner: "ok",
+        card_crm_operate: "ok",
+        card_crm_manage: "disabled",
+        card_recruit_ops: "ok",
+        card_manager_people: "disabled",
+        card_attendance_self: "ok",
+        card_partner_finance: "disabled",
+        card_admin: "disabled",
+        card_bod_0pii: "disabled",
+      },
+      card_crm_operate: {
+        scope_mode: "MINE",
+        overdue_count: 0,
+        due_today_count: 0,
+        today_appointments_count: 0,
+        sla_breached_count: 0,
+        total_active_count: 0,
+        items: [],
+        inbox_items: [],
+        managed_project_appointments: [],
+      },
+      card_recruit_ops: {
+        is_project_manager: false,
+        my_hired_week_count: 0,
+        my_hired_month_count: 0,
+        pending_confirmation_count: 0,
+        cccd_needs_review_count: 0,
+        open_posts_count: 0,
+        my_open_posts_count: 0,
+        transfer_unread_count: 0,
+        pending_items: [],
+        qlda_salary_advance_attention: null,
+        worker_attendance_anomalies: null,
+      },
+      card_attendance_self: {
+        ...makeBaseSummary().card_attendance_self,
+        my_work_reports: {
+          has_obligations: true,
+          active_count: 29,
+          overdue_count: 29,
+          rejected_count: 0,
+          items: [],
+        },
+        bulletins: { unread_count: 0, items: [] },
+      },
+    });
+
+    const rankedA = rankHomeCards(caseASummary);
+    assert.deepEqual(
+      rankedA.map((c) => [c.id, c.tier, c.quiet]),
+      [
+        ["card_attendance_self", "P0", false],
+        ["card_crm_operate", "P2", true],
+        ["card_recruit_ops", "P2", true],
+      ],
+    );
+    const colsA = splitRankedCardsForDesktop(rankedA);
+    assert.equal(colsA.isOfficePersonalOnly, false);
+    assert.deepEqual(
+      colsA.main.map((c) => [c.id, c.quiet]),
+      [
+        ["card_crm_operate", false],
+        ["card_recruit_ops", false],
+      ],
+    );
+    assert.deepEqual(
+      colsA.side.map((c) => [c.id, c.quiet]),
+      [["card_attendance_self", false]],
+    );
+    assert.equal(colsA.quiet.length, 0);
+    // Input must never be mutated
+    assert.equal(rankedA[1].quiet, true);
+    assert.equal(rankedA[2].quiet, true);
+
+    const htmlA = renderToStaticMarkup(
+      React.createElement(HomeWorkspace, { initialSummary: caseASummary }),
+    );
+    assert.ok(htmlA.includes('data-testid="home-two-column-layout"'));
+    assert.ok(htmlA.includes('data-testid="home-main-column"'));
+    assert.ok(htmlA.includes('data-testid="home-side-column"'));
+    assert.equal(htmlA.includes('data-testid="home-quiet-section"'), false);
+    const mainIdx = htmlA.indexOf('data-testid="home-main-column"');
+    const sideIdx = htmlA.indexOf('data-testid="home-side-column"');
+    const crmIdx = htmlA.indexOf('id="home-card-crm-operate"');
+    const recruitIdx = htmlA.indexOf('data-testid="home-card-recruit-ops"');
+    const selfIdx = htmlA.indexOf('data-testid="home-card-attendance-self"');
+    assert.ok(mainIdx !== -1 && sideIdx !== -1 && mainIdx < sideIdx);
+    assert.ok(crmIdx > mainIdx && crmIdx < sideIdx);
+    assert.ok(recruitIdx > mainIdx && recruitIdx < sideIdx);
+    assert.ok(selfIdx > sideIdx);
+
+    // Case B: All 3 cards (card_crm_operate, card_recruit_ops, card_attendance_self) are P2
+    const caseBSummary = makeBaseSummary({
+      capabilities: caseASummary.capabilities,
+      cards_status: caseASummary.cards_status,
+      card_crm_operate: caseASummary.card_crm_operate,
+      card_recruit_ops: caseASummary.card_recruit_ops,
+      card_attendance_self: {
+        ...caseASummary.card_attendance_self,
+        my_work_reports: {
+          has_obligations: false,
+          active_count: 0,
+          overdue_count: 0,
+          rejected_count: 0,
+          items: [],
+        },
+      },
+    });
+    const rankedB = rankHomeCards(caseBSummary);
+    const colsB = splitRankedCardsForDesktop(rankedB);
+    assert.equal(colsB.isOfficePersonalOnly, false);
+    assert.deepEqual(
+      colsB.main.map((c) => [c.id, c.quiet]),
+      [
+        ["card_crm_operate", false],
+        ["card_recruit_ops", false],
+      ],
+    );
+    assert.deepEqual(
+      colsB.side.map((c) => [c.id, c.quiet]),
+      [["card_attendance_self", false]],
+    );
+    assert.equal(colsB.quiet.length, 0);
+
+    // Case C: Office employee only has card_attendance_self at both P0 and P2
+    for (const tier of ["P0", "P2"]) {
+      const inputCard = {
+        id: "card_attendance_self",
+        tier,
+        priorityScore: tier === "P0" ? 50 : 0,
+        urgentCount: tier === "P0" ? 1 : 0,
+        activeCount: 0,
+        status: "ok",
+        quiet: tier === "P2",
+      };
+      const colsC = splitRankedCardsForDesktop([inputCard]);
+      assert.equal(colsC.isOfficePersonalOnly, true);
+      assert.equal(colsC.main.length, 1);
+      assert.equal(colsC.main[0].quiet, false);
+      assert.equal(colsC.side.length, 0);
+      assert.equal(colsC.quiet.length, 0);
+      assert.equal(inputCard.quiet, tier === "P2");
+    }
+
+    // Balanced 2-column & single-column fallback when right rail is empty
+    const balancedTwoHtml = renderToStaticMarkup(
+      React.createElement(HomeWorkspace, {
+        initialSummary: makeBaseSummary({
+          cards_status: {
+            ...makeBaseSummary().cards_status,
+            card_crm_operate: "ok",
+            card_recruit_ops: "ok",
+            card_attendance_self: "disabled",
+          },
+          card_crm_operate: caseASummary.card_crm_operate,
+          card_recruit_ops: caseASummary.card_recruit_ops,
+          card_attendance_self: null,
+        }),
+      }),
+    );
+    assert.ok(balancedTwoHtml.includes('data-testid="home-balanced-two-column-layout"'));
+    assert.equal(balancedTwoHtml.includes('data-testid="home-two-column-layout"'), false);
+
+    const singleColHtml = renderToStaticMarkup(
+      React.createElement(HomeWorkspace, {
+        initialSummary: makeBaseSummary({
+          cards_status: {
+            ...makeBaseSummary().cards_status,
+            card_crm_operate: "ok",
+            card_attendance_self: "disabled",
+          },
+          card_crm_operate: caseASummary.card_crm_operate,
+          card_attendance_self: null,
+        }),
+      }),
+    );
+    assert.ok(singleColHtml.includes('data-testid="home-single-column-layout"'));
+    assert.equal(singleColHtml.includes('data-testid="home-two-column-layout"'), false);
+
+    // Exhaustive P0/P1/P2 combinations across all 7 staff role groups & full card matrix
+    const STAFF_ROLE_GROUPS = [
+      ["card_attendance_self"],
+      ["card_recruit_ops", "card_attendance_self"],
+      ["card_crm_operate", "card_recruit_ops", "card_attendance_self"],
+      ["card_crm_manage", "card_crm_operate", "card_attendance_self"],
+      ["card_manager_people", "card_attendance_self"],
+      ["card_partner_finance", "card_attendance_self"],
+      ["card_admin", "card_manager_people", "card_attendance_self"],
+    ];
+    const TIERS = ["P0", "P1", "P2"];
+    const TIER_ORDER = { P0: 0, P1: 1, P2: 2 };
+    const CANONICAL_ORDER = {
+      card_bod_0pii: 0,
+      card_manager_people: 1,
+      card_crm_manage: 2,
+      card_crm_operate: 3,
+      card_recruit_ops: 4,
+      card_partner_finance: 5,
+      card_admin: 6,
+      card_attendance_self: 7,
+    };
+
+    const verifyCols = (rankedCards) => {
+      const beforeQuiet = rankedCards.map((c) => c.quiet);
+      const cols = splitRankedCardsForDesktop(rankedCards);
+      // Caller immutability
+      rankedCards.forEach((c, i) => assert.equal(c.quiet, beforeQuiet[i]));
+      // Conservation of cards
+      assert.equal(cols.main.length + cols.side.length + cols.quiet.length, rankedCards.length);
+      if (rankedCards.length > 0) {
+        assert.ok(cols.main.length >= 1, "Zero-Empty-Column: main.length must be >= 1");
+      }
+      const hasTwoColumnContent =
+        cols.main.length > 0 && (cols.side.length > 0 || cols.quiet.length > 0);
+      if (hasTwoColumnContent) {
+        assert.ok(cols.main.length >= 1 && cols.side.length + cols.quiet.length >= 1);
+      }
+      assert.ok(cols.main.every((c) => c.quiet === false));
+      assert.ok(cols.side.every((c) => c.quiet === false));
+      assert.ok(cols.quiet.every((c) => c.quiet === true));
+    };
+
+    for (const groupCards of STAFF_ROLE_GROUPS) {
+      const totalCombos = 3 ** groupCards.length;
+      for (let mask = 0; mask < totalCombos; mask++) {
+        let tmp = mask;
+        const rankedCards = groupCards
+          .map((id) => {
+            const tier = TIERS[tmp % 3];
+            tmp = Math.floor(tmp / 3);
+            return {
+              id,
+              tier,
+              priorityScore: tier === "P0" ? 100 : tier === "P1" ? 10 : 0,
+              urgentCount: tier === "P0" ? 1 : 0,
+              activeCount: tier === "P1" ? 1 : 0,
+              status: "ok",
+              quiet: tier === "P2",
+            };
+          })
+          .sort((a, b) => {
+            const td = TIER_ORDER[a.tier] - TIER_ORDER[b.tier];
+            return td !== 0 ? td : CANONICAL_ORDER[a.id] - CANONICAL_ORDER[b.id];
+          });
+        verifyCols(rankedCards);
+      }
+    }
+
+    // Full 2 * 4^7 matrix over all 7 non-BoD cards (disabled/P0/P1/P2) x BoD (disabled/P1)
+    const NON_BOD_CARDS = [
+      "card_manager_people",
+      "card_crm_manage",
+      "card_crm_operate",
+      "card_recruit_ops",
+      "card_partner_finance",
+      "card_admin",
+      "card_attendance_self",
+    ];
+    for (const hasBod of [false, true]) {
+      const total = 4 ** NON_BOD_CARDS.length;
+      for (let mask = 0; mask < total; mask++) {
+        let tmp = mask;
+        const rankedCards = [];
+        if (hasBod) {
+          rankedCards.push({
+            id: "card_bod_0pii",
+            tier: "P1",
+            priorityScore: 10_000,
+            urgentCount: 0,
+            activeCount: 1,
+            status: "ok",
+            quiet: false,
+          });
+        }
+        for (const id of NON_BOD_CARDS) {
+          const state = tmp % 4;
+          tmp = Math.floor(tmp / 4);
+          if (state === 0) continue;
+          const tier = TIERS[state - 1];
+          rankedCards.push({
+            id,
+            tier,
+            priorityScore: tier === "P0" ? 100 : tier === "P1" ? 10 : 0,
+            urgentCount: tier === "P0" ? 1 : 0,
+            activeCount: tier === "P1" ? 1 : 0,
+            status: "ok",
+            quiet: tier === "P2",
+          });
+        }
+        rankedCards.sort((a, b) => {
+          if (a.id === "card_bod_0pii" && b.id !== "card_bod_0pii" && b.tier !== "P0") return -1;
+          if (b.id === "card_bod_0pii" && a.id !== "card_bod_0pii" && a.tier !== "P0") return 1;
+          const td = TIER_ORDER[a.tier] - TIER_ORDER[b.tier];
+          if (td !== 0) return td;
+          if (b.priorityScore !== a.priorityScore) return b.priorityScore - a.priorityScore;
+          return CANONICAL_ORDER[a.id] - CANONICAL_ORDER[b.id];
+        });
+        verifyCols(rankedCards);
+      }
+    }
+  });
+
   it("keeps all src/components/home/* source files free of forbidden strings", () => {
     const homeFiles = [
       "src/components/home/home-workspace.module.css",
