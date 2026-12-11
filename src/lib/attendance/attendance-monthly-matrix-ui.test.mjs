@@ -458,7 +458,7 @@ test("HRP branch management & employee assignment: validates payloads, blocks in
       valid_from: "2026-12-01",
       valid_to: null,
     }).statusLabel,
-    "Sắp hiệu lực",
+    "Chưa kích hoạt",
   );
   assert.equal(
     describeBranchAssignmentStatus({
@@ -527,6 +527,8 @@ test("Google Maps coordinate link helper and detailed attendance GpsDetailCell w
   assert.match(matrixPanelSource, /Chỉ xem \(BoD\)/);
   assert.match(matrixPanelSource, /Chưa có lượt chấm/);
   assert.equal(/vắng không phép/i.test(matrixPanelSource), false);
+  assert.equal(/sắp hiệu lực/i.test(matrixPanelSource), false);
+  assert.equal(matrixPanelSource.includes('value="upcoming"'), false);
 });
 
 test("Flexible slot assignment (5-slot default & custom 4-slot): preserves multiple check-ins in same slot, applies earlier-slot tie-break on equidistant times, and enforces exact tolerance boundaries", () => {
@@ -1606,6 +1608,20 @@ test("Multi-Profile Slot Policies UI payload builders, assignment immediate effe
       superseded_same_day: false,
     }).canUnassign,
     true,
+  );
+  assert.deepEqual(
+    describeSlotPolicyAssignmentStatus({
+      effective: false,
+      valid_from: "2026-12-05",
+      valid_to: null,
+      superseded_same_day: false,
+    }),
+    {
+      statusLabel: "Chưa kích hoạt",
+      rangeLabel: "Từ 2026-12-05",
+      canUnassign: true,
+      tone: "amber",
+    },
   );
 
   // 4. Mixed-profile Excel workbook (2-slot employee + 5-slot Default employee in the same workbook)

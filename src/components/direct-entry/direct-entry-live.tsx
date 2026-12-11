@@ -323,10 +323,12 @@ function parseSessionCanManageReviewHolds(actor: Record<string, unknown>): boole
 export function DirectEntryLive({
   initialProjectId,
   initialWorkerId,
+  initialRecruiterId,
   canManageReviewHolds,
 }: {
   initialProjectId?: string;
   initialWorkerId?: string;
+  initialRecruiterId?: string;
   canManageReviewHolds?: boolean;
 } = {}) {
   const [today] = useState(hcmDate);
@@ -2700,6 +2702,7 @@ export function DirectEntryLive({
               canManageReviewHolds={effectiveCanManageReviewHolds}
               initialProjectId={initialProjectId}
               initialWorkerId={initialWorkerId}
+              initialRecruiterId={initialRecruiterId}
               onSaved={handleWorkerIntakeSaved}
               onRefreshSession={refreshSessionCapabilities}
             />

@@ -157,6 +157,8 @@ export interface WorkforceAsOfSnapshot {
   unknownCount: number;
   /** Số hồ sơ hợp lệ trong scope có first_work_date > asOfDate (chưa bắt đầu làm việc tại ngày mốc). */
   futureEpisodeCount: number;
+  /** Số đợt tăng cường tạm thời (assignment_kind = 'TEMPORARY_LOAN') đang ở trạng thái ON tại asOfDate (tập con của onCount). */
+  temporaryLoanOnCount?: number;
 }
 
 export interface WorkforceCountPair {
@@ -3085,6 +3087,10 @@ function parseSnapshotSection(
   const offCount = nonNegativeInt(s.off_count);
   const unknownCount = nonNegativeInt(s.unknown_count);
   const futureEpisodeCount = nonNegativeInt(s.future_episode_count);
+  const temporaryLoanOnCount =
+    s.temporary_loan_on_count === undefined
+      ? undefined
+      : nonNegativeInt(s.temporary_loan_on_count);
 
   if (
     !isRealCalendarDate(asOfDate) ||
@@ -3094,7 +3100,8 @@ function parseSnapshotSection(
     unconfirmedCount === null ||
     offCount === null ||
     unknownCount === null ||
-    futureEpisodeCount === null
+    futureEpisodeCount === null ||
+    temporaryLoanOnCount === null
   ) {
     return { ok: false, reason: "invalid_snapshot_fields" };
   }
@@ -3114,6 +3121,7 @@ function parseSnapshotSection(
       offCount,
       unknownCount,
       futureEpisodeCount,
+      ...(temporaryLoanOnCount !== undefined ? { temporaryLoanOnCount } : {}),
     },
   };
 }

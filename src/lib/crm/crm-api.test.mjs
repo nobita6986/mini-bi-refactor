@@ -330,7 +330,11 @@ test("all 25 CRM handlers invoke the exact expected Gói 1 & Gói 2 RPCs with se
     (await handlePostCrmConvertTier1(
       makeRequest(`/api/crm/leads/${CYCLE_ID}/convert-tier1`, {
         method: "POST",
-        body: { cccd: "001200012345", display_name: "Nguyễn Văn An" },
+        body: {
+          cccd: "001200012345",
+          display_name: "Nguyễn Văn An",
+          target_project_id: "PRJ_01",
+        },
       }),
       CYCLE_ID,
       "true",
@@ -1257,4 +1261,89 @@ test("Unified Pool v4 list, filter-aware v3 dispatch, and POST /api/crm/leads/st
     assert.equal(errRes.headers.get("cache-control"), "private, no-store");
     assert.deepEqual(await errRes.json(), { ok: false, code: expectedCode });
   }
+});
+
+test("convert-tier1 requires target_project_id (400 TARGET_PROJECT_REQUIRED) and supports blank-CCCD linked profile handoff", async () => {
+  const { calls, dependencies } = makeDeps(async (fn) => {
+    if (fn === "crm_convert_tier1_by_cccd_v1") {
+      return {
+        data: {
+          conversion: { conversion_id: CONV_ID, status: "WAITING_ENTRY", target_project_id: "PRJ_B" },
+          worker_id: TAG_ID,
+          worker_code: "NLD-0002947",
+          created_new_worker: false,
+        },
+        error: null,
+      };
+    }
+    throw new Error(`unexpected rpc ${fn}`);
+  });
+
+  // Missing target_project_id fails fast at API boundary with 400 TARGET_PROJECT_REQUIRED (0 RPC calls)
+  const missingProjRes = await handlePostCrmConvertTier1(
+    makeRequest(`/api/crm/leads/${CYCLE_ID}/convert-tier1`, {
+      method: "POST",
+      headers: { "idempotency-key": "idem-missing-proj" },
+      body: { cccd: "001200012345", display_name: "Nguyễn Văn An" },
+    }),
+    CYCLE_ID,
+    "true",
+    dependencies,
+  );
+  assert.equal(missingProjRes.status, 400);
+  assert.equal(missingProjRes.headers.get("cache-control"), "private, no-store");
+  assert.deepEqual(await missingProjRes.json(), { ok: false, code: "TARGET_PROJECT_REQUIRED" });
+  assert.equal(calls.length, 0);
+
+  // Linked CCCD_12 profile handoff omits cccd/display_name -> sends null to SQL RPC
+  const linkedRes = await handlePostCrmConvertTier1(
+    makeRequest(`/api/crm/leads/${CYCLE_ID}/convert-tier1`, {
+      method: "POST",
+      headers: { "idempotency-key": "idem-linked-handoff" },
+      body: {
+        use_linked_worker_cccd: true,
+        cccd: null,
+        display_name: null,
+        target_project_id: "PRJ_B",
+        note: "Ứng viên đi làm sáng mai",
+      },
+    }),
+    CYCLE_ID,
+    "true",
+    dependencies,
+  );
+  assert.equal(linkedRes.status, 200);
+  assert.equal(linkedRes.headers.get("cache-control"), "private, no-store");
+  const linkedJson = await linkedRes.json();
+  assert.equal(linkedJson.ok, true);
+  assert.equal(linkedJson.data.worker_code, "NLD-0002947");
+  assert.equal(linkedJson.data.created_new_worker, false);
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0], {
+    fn: "crm_convert_tier1_by_cccd_v1",
+    args: {
+      p_auth_subject: AUTH_SUBJECT,
+      p_app_user_id: APP_USER_ID,
+      p_care_cycle_id: CYCLE_ID,
+      p_cccd: null,
+      p_display_name: null,
+      p_date_of_birth: null,
+      p_gender: null,
+      p_phone: null,
+      p_address: null,
+      p_target_project_id: "PRJ_B",
+      p_note: "Ứng viên đi làm sáng mai",
+      p_idempotency_key: "idem-linked-handoff",
+    },
+  });
+
+  // SQL error mappings for new tokens
+  assert.equal(
+    mapCrmRpcError({ code: "PT400", message: "TARGET_PROJECT_REQUIRED" }),
+    "TARGET_PROJECT_REQUIRED",
+  );
+  assert.equal(
+    mapCrmRpcError({ code: "PT409", message: "HANDOFF_NOT_PENDING" }),
+    "HANDOFF_NOT_PENDING",
+  );
 });

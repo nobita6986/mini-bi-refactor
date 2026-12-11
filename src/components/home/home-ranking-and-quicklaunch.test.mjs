@@ -745,6 +745,80 @@ describe("HomeWorkspace 8+1 Cards, Ranking & Hygiene", () => {
     assertNoForbiddenStrings(html, "manager-people");
   });
 
+  it("elevates card_recruit_ops to P0 urgent (never quiet) when QLDA has crm_pending_handoffs and renders 1-click Tiếp nhận with advisor_recruiter_id", () => {
+    const qldaSummary = makeBaseSummary({
+      capabilities: makeCapabilities({
+        can_direct_entry: true,
+        is_project_manager: true,
+      }),
+      cards_status: {
+        profile_banner: "ok",
+        card_crm_operate: "disabled",
+        card_crm_manage: "disabled",
+        card_recruit_ops: "ok",
+        card_manager_people: "disabled",
+        card_attendance_self: "ok",
+        card_partner_finance: "disabled",
+        card_admin: "disabled",
+        card_bod_0pii: "disabled",
+      },
+      card_recruit_ops: {
+        is_project_manager: true,
+        my_hired_week_count: 0,
+        my_hired_month_count: 0,
+        pending_confirmation_count: 0,
+        cccd_needs_review_count: 0,
+        open_posts_count: 0,
+        my_open_posts_count: 0,
+        transfer_unread_count: 0,
+        pending_items: [],
+        qlda_salary_advance_attention: null,
+        worker_attendance_anomalies: null,
+        crm_pending_handoffs: {
+          total_count: 1,
+          items: [
+            {
+              conversion_id: "11111111-1111-4111-8111-111111111111",
+              care_cycle_id: "22222222-2222-4222-8222-222222222222",
+              worker_id: "33333333-3333-4333-8333-333333333333",
+              worker_code: "NLD-0002947",
+              full_name: "Chu Hải Thuận",
+              phone: "0868282626",
+              target_project_id: "prj-coasia",
+              target_project_name: "CÔNG TY CỔ PHẦN COASIA CM VINA",
+              advisor_app_user_id: "44444444-4444-4444-8444-444444444444",
+              advisor_display_name: "Nguyễn Kim Tú",
+              advisor_recruiter_id: "55555555-5555-4555-8555-555555555555",
+              handoff_note: "Đi làm sáng mai",
+              created_at: "2026-12-11T03:07:00.000Z",
+            },
+          ],
+        },
+      },
+    });
+
+    const ranked = rankHomeCards(qldaSummary);
+    const recruitRanked = ranked.find((c) => c.id === "card_recruit_ops");
+    assert.ok(recruitRanked);
+    assert.equal(recruitRanked.tier, "P0");
+    assert.equal(recruitRanked.quiet, false);
+    assert.ok(recruitRanked.urgentCount >= 1);
+
+    const html = renderToStaticMarkup(
+      React.createElement(HomeWorkspace, { initialSummary: qldaSummary }),
+    );
+    assert.match(html, /Chờ tiếp nhận CRM/);
+    assert.match(html, /data-testid="home-recruit-crm-handoff-row"/);
+    assert.match(html, /Chu Hải Thuận/);
+    assert.match(html, /Nguyễn Kim Tú/);
+    assert.match(
+      html,
+      /href="\/direct-entry\?worker_id=33333333-3333-4333-8333-333333333333&amp;project_id=prj-coasia&amp;recruiter_id=55555555-5555-4555-8555-555555555555"/,
+    );
+    assert.match(html, /href="\/direct-entry\/workers\?tab=crm-handoff"/);
+    assertNoForbiddenStrings(html, "qlda-crm-handoff");
+  });
+
   it("renders BoD 0-PII card with zero PII leaks, plus degraded & unavailable states", () => {
     const bodSummary = makeBaseSummary({
       capabilities: makeCapabilities({
@@ -1172,5 +1246,230 @@ describe("HomeWorkspace 8+1 Cards, Ranking & Hygiene", () => {
       const text = readFileSync(path.join(repoRoot, rel), "utf8");
       assertNoForbiddenStrings(text, rel);
     }
+  });
+
+  it("surfaces CRM attribution disputes directly on Homepage cards for CRM advisor, QLDA (1-click Đồng ý / Từ chối), and delegated resolver", () => {
+    const disputeHomeSummary = makeBaseSummary({
+      capabilities: makeCapabilities({
+        can_operate_crm: true,
+        can_direct_entry: true,
+        is_project_manager: true,
+        can_resolve_crm_disputes: true,
+      }),
+      cards_status: {
+        profile_banner: "ok",
+        card_crm_operate: "ok",
+        card_crm_manage: "ok",
+        card_recruit_ops: "ok",
+        card_manager_people: "disabled",
+        card_attendance_self: "disabled",
+        card_partner_finance: "disabled",
+        card_admin: "disabled",
+        card_bod_0pii: "disabled",
+      },
+      card_crm_operate: {
+        scope_mode: "MINE",
+        overdue_count: 0,
+        due_today_count: 0,
+        today_appointments_count: 0,
+        sla_breached_count: 0,
+        total_active_count: 1,
+        mismatch_or_dispute_count: 1,
+        items: [],
+        inbox_items: [],
+        managed_project_appointments: [],
+        dispute_attention_items: [
+          {
+            item_kind: "OPEN_DISPUTE",
+            dispute_id: "disp-advisor-1",
+            care_cycle_id: "cycle-advisor-1",
+            entry_id: "entry-advisor-1",
+            worker_code: "NLD-0003180",
+            employee_code: "hrp-2026-004917",
+            full_name: "Đặng Quốc Khánh",
+            project_name: "CÔNG TY CỔ PHẦN COASIA CM VINA",
+            target_project_name: "CÔNG TY CỔ PHẦN COASIA CM VINA",
+            actual_recruiter_name: "Nguyễn Minh Thái",
+            qlda_response_status: "PENDING",
+            qlda_response_note: null,
+            reason: "Em đã hẹn đi làm trực tiếp",
+            created_at: "2026-12-11T10:00:00.000Z",
+          },
+        ],
+      },
+      card_recruit_ops: {
+        is_project_manager: true,
+        my_hired_week_count: 1,
+        my_hired_month_count: 4,
+        pending_confirmation_count: 0,
+        cccd_needs_review_count: 0,
+        open_posts_count: 1,
+        my_open_posts_count: 1,
+        transfer_unread_count: 0,
+        pending_items: [],
+        qlda_salary_advance_attention: null,
+        worker_attendance_anomalies: null,
+        crm_pending_handoffs: {
+          total_count: 0,
+          items: [],
+          qlda_disputes_count: 1,
+          actionable_total_count: 1,
+          qlda_disputes: [
+            {
+              dispute_id: "disp-qlda-1",
+              entry_id: "entry-qlda-1",
+              care_cycle_id: "cycle-qlda-1",
+              worker_id: "wk-qlda-1",
+              worker_code: "NLD-0003180",
+              employee_code: "hrp-2026-004917",
+              full_name: "Đặng Quốc Khánh",
+              worker_name: "Đặng Quốc Khánh",
+              project_id: "prj-other",
+              project_name: "Dự án Đang Ghi",
+              target_project_id: "prj-coasia",
+              target_project_name: "CÔNG TY CỔ PHẦN COASIA CM VINA",
+              first_work_date: "2026-12-11",
+              live_entry_recruiter_name: "Nguyễn Minh Thái",
+              claimant_app_user_id: "user-tu",
+              claimant_display_name: "Nguyễn Kim Tú",
+              reason: "Chăm sóc & bàn giao từ CRM",
+              qlda_response_status: "PENDING",
+              version: 1,
+              created_at: "2026-12-11T10:00:00.000Z",
+            },
+          ],
+        },
+      },
+      card_crm_manage: {
+        resolver_only_mode: true,
+        common_pool_queued: 0,
+        vendor_queued_available: 0,
+        stop_care_proposed_count: 0,
+        pending_reconcile_count: 0,
+        open_disputes_count: 1,
+        inbox_needs_assignment_count: 0,
+        inbox_sla_breached_count: 0,
+        reconcile_items: [],
+        open_dispute_items: [
+          {
+            dispute_id: "disp-mgmt-1",
+            care_cycle_id: "cycle-mgmt-1",
+            entry_id: "entry-mgmt-1",
+            worker_code: "NLD-0003180",
+            employee_code: "hrp-2026-004917",
+            full_name: "Đặng Quốc Khánh",
+            project_name: "CÔNG TY CỔ PHẦN COASIA CM VINA",
+            claimant_display_name: "Nguyễn Kim Tú",
+            live_entry_recruiter_name: "Nguyễn Minh Thái",
+            qlda_response_status: "DECLINED",
+            qlda_response_note: "NLĐ tự đến cổng",
+            reason: "Chăm sóc & bàn giao từ CRM",
+            version: 2,
+            created_at: "2026-12-11T10:00:00.000Z",
+          },
+        ],
+        unassigned_inbox_items: [],
+      },
+    });
+
+    const ranked = rankHomeCards(disputeHomeSummary);
+    assert.equal(ranked.find((c) => c.id === "card_crm_operate")?.tier, "P0");
+    assert.equal(ranked.find((c) => c.id === "card_recruit_ops")?.tier, "P0");
+    assert.equal(ranked.find((c) => c.id === "card_crm_manage")?.tier, "P0");
+
+    const html = renderToStaticMarkup(
+      React.createElement(HomeWorkspace, { initialSummary: disputeHomeSummary }),
+    );
+    assert.ok(html.includes('href="/crm/leads?open_dispute=1"'));
+    assert.ok(html.includes("Lệch &amp; Khiếu nại") || html.includes("Lệch & Khiếu nại"));
+    assert.ok(html.includes('data-testid="crm-operate-dispute-row"'));
+    assert.ok(html.includes('data-testid="home-recruit-crm-dispute-row"'));
+    assert.ok(html.includes('data-testid="home-recruit-dispute-approve-disp-qlda-1"'));
+    assert.ok(html.includes('data-testid="home-recruit-dispute-decline-disp-qlda-1"'));
+    assert.ok(html.includes('data-testid="home-crm-manage-dispute-row"'));
+    assert.ok(html.includes("Khiếu nại ghi công CRM"));
+    assert.equal(html.includes("Điều phối kho"), false);
+    assert.equal(html.includes("Hộp thư chưa phân công"), false);
+    assertNoForbiddenStrings(html, "home-crm-disputes-all-roles");
+  });
+
+  it("PR #101 HF1: RecruitOpsCard renders TEMPORARY_LOAN_NOTIFICATION approve/reject/Mở & Xác nhận and TRANSFER_NOTIFICATION pointing to Home Project A", () => {
+    const loanAndTransferSummary = makeBaseSummary({
+      capabilities: makeCapabilities({
+        can_direct_entry: true,
+        is_project_manager: true,
+        can_salary_advance: true,
+      }),
+      cards_status: {
+        profile_banner: "ok",
+        card_crm_operate: "disabled",
+        card_crm_manage: "disabled",
+        card_recruit_ops: "ok",
+        card_manager_people: "disabled",
+        card_attendance_self: "disabled",
+        card_partner_finance: "disabled",
+        card_admin: "disabled",
+        card_bod_0pii: "disabled",
+      },
+      card_recruit_ops: {
+        is_project_manager: true,
+        my_hired_week_count: 1,
+        my_hired_month_count: 1,
+        pending_confirmation_count: 0,
+        cccd_needs_review_count: 0,
+        open_posts_count: 2,
+        my_open_posts_count: 1,
+        transfer_unread_count: 2,
+        pending_items: [
+          {
+            entry_id: "8b15ad6c-4390-4d00-95a5-521e19bc1321",
+            employee_code: "hrp-2026-004455",
+            worker_name: "Dương Trung Thành",
+            project_id: "Dongyang",
+            project_name: "Công Ty Tnhh Công Nghệ Lens Việt Nam",
+            source_project_name: "Công Ty Tnhh Dongyang Electronics Việt Nam",
+            target_entry_id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+            target_project_id: "LENS",
+            target_project_name: "Công Ty Tnhh Công Nghệ Lens Việt Nam",
+            notification_kind: "TEMPORARY_LOAN",
+            deep_link_path: "/direct-entry/workers?scope=managed&project_id=Dongyang&entry_id=8b15ad6c-4390-4d00-95a5-521e19bc1321",
+            issue_kind: "TEMPORARY_LOAN_NOTIFICATION",
+            notification_id: "notif-loan-1",
+            first_work_date: "2026-12-11",
+          },
+          {
+            entry_id: "77777777-7777-4777-8777-777777777777",
+            employee_code: "hrp-2026-004400",
+            worker_name: "Nguyễn Văn Chuyển",
+            project_id: "Dongyang",
+            project_name: "Dự án Đích C",
+            source_project_name: "Công Ty Tnhh Dongyang Electronics Việt Nam",
+            target_entry_id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+            target_project_id: "PRJ_C",
+            target_project_name: "Dự án Đích C",
+            notification_kind: "PERMANENT_TRANSFER",
+            deep_link_path: "/direct-entry/workers?scope=managed&project_id=Dongyang&entry_id=77777777-7777-4777-8777-777777777777",
+            issue_kind: "TRANSFER_NOTIFICATION",
+            notification_id: "notif-xfer-1",
+            first_work_date: "2026-12-11",
+          },
+        ],
+      },
+    });
+
+    const html = renderToStaticMarkup(
+      React.createElement(HomeWorkspace, { initialSummary: loanAndTransferSummary }),
+    );
+    assert.ok(html.includes("Tăng cường &amp; Điều chuyển") || html.includes("Tăng cường & Điều chuyển"));
+    assert.ok(html.includes("Tăng cường chờ xác nhận"));
+    assert.ok(html.includes("Điều chuyển cần cho nghỉ"));
+    assert.ok(html.includes('data-testid="home-loan-approve-aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"'));
+    assert.ok(html.includes('data-testid="home-loan-reject-aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"'));
+    assert.ok(html.includes('data-testid="home-loan-open-8b15ad6c-4390-4d00-95a5-521e19bc1321"'));
+    assert.ok(html.includes("Mở &amp; Xác nhận") || html.includes("Mở & Xác nhận"));
+    assert.ok(html.includes("Mở &amp; Cho nghỉ") || html.includes("Mở & Cho nghỉ"));
+    assert.ok(html.includes("project_id=Dongyang"));
+    assert.equal(html.includes("project_id=LENS"), false, "Must NEVER link Home PM to Target Project B");
+    assertNoForbiddenStrings(html, "home-temporary-loan-actions");
   });
 });

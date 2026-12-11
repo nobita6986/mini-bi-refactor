@@ -76,11 +76,16 @@ test("W06A-R2: manager selector tim/chon theo ten/ma, khong hien UUID tho", () =
   assert.equal(/input_catalog/.test(source), false);
 });
 
-test("W06A-R2: assignment tuong lai tach rieng va co thu hoi", () => {
-  assert.match(source, /view\.future/);
-  assert.match(source, /Sắp hiệu lực/);
-  assert.match(source, /Sắp hiệu lực từ /);
-  assert.match(source, /Đã thu hồi/);
+test("assignment groups retire legacy upcoming group and keep only current + history with open-row revoke", () => {
+  assert.doesNotMatch(source, /view\.future/);
+  assert.doesNotMatch(source, /sắp hiệu lực/i);
+  assert.doesNotMatch(model, /sắp hiệu lực/i);
+  assert.match(source, /<AssignmentGroup title="Đang phụ trách" assignments=\{view\.current\}/);
+  assert.match(source, /<AssignmentGroup title="Lịch sử phân công" assignments=\{view\.history\}/);
+  assert.match(source, /assignmentStatusLabel\(assignment, formatVnDate\)/);
+  assert.match(source, /onRevoke && canRevokeAssignment\(assignment\)/);
+  assert.match(model, /Ngừng hiệu lực \(nhân sự ngừng hoạt động\) · Từ /);
+  assert.match(model, /Đã thu hồi/);
 });
 
 test("xung dot OCC => bat buoc tai lai, KHONG ghi de ngam", () => {
@@ -162,7 +167,7 @@ test("hotfix mutation: loi mang khong lam nut bi ket va loi hien trong modal", (
 
 test("hotfix feature coverage: xem, doi ten, active, gan, thu hoi va lich su deu co UI", () => {
   for (const label of ["Xem quản lý", "Đổi tên dự án", "Ngừng", "Kích hoạt", "Gán quản lý",
-    "Thu hồi phân công", "Đang phụ trách", "Sắp hiệu lực", "Lịch sử phân công"]) {
+    "Thu hồi phân công", "Đang phụ trách", "Lịch sử phân công"]) {
     assert.ok(source.includes(label), "thieu tinh nang UI: " + label);
   }
   assert.match(source, /filterProjects\(projects, projectSearch, statusFilter\)/);

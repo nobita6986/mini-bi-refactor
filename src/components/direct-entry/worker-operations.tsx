@@ -22,6 +22,13 @@ import {
   WorkerAccountResetPasswordDialog,
 } from "@/components/direct-entry/worker-account-provision-control";
 import { WorkerDetailDialog } from "@/components/direct-entry/worker-detail-dialog";
+import { RootWorkerProfileDetailDialog } from "@/components/direct-entry/root-worker-profile-detail-dialog";
+import {
+  CRM_HANDOFFS_ENDPOINT,
+  CrmPendingHandoffsPanel,
+  parseCrmPendingHandoffsResponse,
+  type CrmHandoffDetailTarget,
+} from "@/components/direct-entry/crm-pending-handoffs-panel";
 import { WorkerReviewHoldsPanel } from "@/components/direct-entry/worker-review-holds-panel";
 import { StatusBadge, submissionStateBadgeProps } from "@/components/ui/badge";
 import { buttonClasses } from "@/components/ui/button";
@@ -176,15 +183,10 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-
 const SAFE_PROJECT_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const RAW_DIGIT_ID_RE = /^[0-9]{9,12}$/;
 const DEFAULT_DIRECT_OFFBOARD_REASON = "Cho nghỉ việc";
+const DEFAULT_END_LOAN_REASON = "Kết thúc tăng cường, trả về dự án chính";
 const DIRECT_OFFBOARD_REASON_MAX = 1000;
 
-export type WorkerPageTab = "workers" | "profiles" | "review-holds";
-const PAGE_TABS_WITH_REVIEW_HOLDS: readonly WorkerPageTab[] = [
-  "workers",
-  "profiles",
-  "review-holds",
-];
-const PAGE_TABS_WITHOUT_REVIEW_HOLDS: readonly WorkerPageTab[] = ["workers", "profiles"];
+export type WorkerPageTab = "workers" | "profiles" | "crm-handoff" | "review-holds";
 
 function readReviewHoldsOpenCount(payload: unknown): number | null {
   if (typeof payload !== "object" || payload === null || Array.isArray(payload)) return null;
@@ -370,19 +372,38 @@ export function WorkerOperations({
     "" | WorkerDirectoryIntakeConfirmationStatus
   >(() => initialIntakeConfirmationStatus ?? "");
   const [reviewHoldsAccessDenied, setReviewHoldsAccessDenied] = useState(false);
+  const [crmHandoffAccessDenied, setCrmHandoffAccessDenied] = useState(false);
+  const [crmHandoffCount, setCrmHandoffCount] = useState<number | null>(null);
   const propCanManageReviewHolds =
     canManageReviewHolds !== undefined
       ? Boolean(canManageReviewHolds)
       : canManageWorkerReviewHolds(actor);
   const effectiveCanManageReviewHolds = propCanManageReviewHolds && !reviewHoldsAccessDenied;
-  const pageTabs = effectiveCanManageReviewHolds
-    ? PAGE_TABS_WITH_REVIEW_HOLDS
-    : PAGE_TABS_WITHOUT_REVIEW_HOLDS;
   const [pageTab, setPageTab] = useState<WorkerPageTab>(() =>
-    initialPageTab === "profiles" || initialPageTab === "review-holds" ? initialPageTab : "workers",
+    initialPageTab === "profiles" ||
+    initialPageTab === "crm-handoff" ||
+    initialPageTab === "review-holds"
+      ? initialPageTab
+      : "workers",
   );
+  const isPmOrAdminScope =
+    tabs.includes("managed") || tabs.includes("all") || effectiveCanManageReviewHolds;
+  const showCrmHandoffTab =
+    !crmHandoffAccessDenied &&
+    (isPmOrAdminScope ||
+      pageTab === "crm-handoff" ||
+      (crmHandoffCount !== null && crmHandoffCount > 0));
+  const pageTabs = useMemo<readonly WorkerPageTab[]>(() => {
+    const out: WorkerPageTab[] = ["workers", "profiles"];
+    if (showCrmHandoffTab) out.push("crm-handoff");
+    if (effectiveCanManageReviewHolds) out.push("review-holds");
+    return out;
+  }, [showCrmHandoffTab, effectiveCanManageReviewHolds]);
   const activePageTab: WorkerPageTab =
-    pageTab === "review-holds" && !effectiveCanManageReviewHolds ? "workers" : pageTab;
+    (pageTab === "review-holds" && !effectiveCanManageReviewHolds) ||
+    (pageTab === "crm-handoff" && crmHandoffAccessDenied)
+      ? "workers"
+      : pageTab;
   const [reviewHoldsOpenCount, setReviewHoldsOpenCount] = useState<number | null>(null);
   const [cccdSearch, setCccdSearch] = useState<DirectoryCccdSearchState>({ status: "idle" });
   const [cccdSearchRetryTick, setCccdSearchRetryTick] = useState(0);
@@ -406,6 +427,7 @@ export function WorkerOperations({
     filters,
     intakeConfirmationStatus,
     effectiveCanManageReviewHolds,
+    crmHandoffAccessDenied,
   });
   const pageTabRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const directOffboardOpenerRef = useRef<HTMLElement | null>(null);
@@ -427,11 +449,14 @@ export function WorkerOperations({
     queueMicrotask(() => {
       if (cancelled) return;
       const nextPageTab: WorkerPageTab =
-        initialPageTab === "profiles" || initialPageTab === "review-holds"
+        initialPageTab === "profiles" ||
+        initialPageTab === "crm-handoff" ||
+        initialPageTab === "review-holds"
           ? initialPageTab
           : "workers";
       const nextEffectivePageTab: WorkerPageTab =
-        nextPageTab === "review-holds" && !effectiveCanManageReviewHolds
+        (nextPageTab === "review-holds" && !effectiveCanManageReviewHolds) ||
+        (nextPageTab === "crm-handoff" && crmHandoffAccessDenied)
           ? "workers"
           : nextPageTab;
       const nextScopeTab =
@@ -483,6 +508,7 @@ export function WorkerOperations({
     initialFirstWorkDateFrom,
     initialFirstWorkDateTo,
     effectiveCanManageReviewHolds,
+    crmHandoffAccessDenied,
     tab,
     tabs,
   ]);
@@ -492,6 +518,12 @@ export function WorkerOperations({
   const [drawerMode, setDrawerMode] = useState<"proposal" | "correction">("proposal");
   /** W2S1: mot dialog chi tiet NLĐ dung chung cho moi danh sach; khong route thu hai. */
   const [detailRow, setDetailRow] = useState<WorkerDirectoryRow | null>(null);
+  const [rootDetailItem, setRootDetailItem] = useState<RootProfileSearchResultItem | null>(null);
+  const [openingRootDetailWorkerId, setOpeningRootDetailWorkerId] = useState<string | null>(null);
+  const [rootProfileRowPatches, setRootProfileRowPatches] = useState<
+    Record<string, Partial<RootProfileSearchResultItem>>
+  >({});
+  const [rootSearchRefreshSeq, setRootSearchRefreshSeq] = useState(0);
   const [resetPasswordRow, setResetPasswordRow] = useState<
     Pick<WorkerDirectoryRow, "entry_id" | "entry_version" | "display_name"> | null
   >(null);
@@ -505,11 +537,14 @@ export function WorkerOperations({
   const [quickOffboardingReason, setQuickOffboardingReason] = useState("");
   const [quickOffboardingBusy, setQuickOffboardingBusy] = useState(false);
   const [quickOffboardingProgress, setQuickOffboardingProgress] = useState(0);
+  const [loanDecisionBusyEntryId, setLoanDecisionBusyEntryId] = useState<string | null>(null);
   const [catalogs, setCatalogs] = useState<Record<string, DraftCatalog>>({});
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
   /** Radix Dialog khong tu tra focus khi khong dung Dialog.Trigger. */
   const drawerOpenerRef = useRef<HTMLElement | null>(null);
   const detailOpenerRef = useRef<HTMLElement | null>(null);
+  const rootDetailOpenSeqRef = useRef(0);
+  useEffect(() => () => { rootDetailOpenSeqRef.current += 1; }, []);
   const resetPasswordOpenerRef = useRef<HTMLElement | null>(null);
   const quickOffboardingOpenerRef = useRef<HTMLElement | null>(null);
   const filterId = useId();
@@ -612,6 +647,37 @@ export function WorkerOperations({
       controller.abort();
     };
   }, [effectiveCanManageReviewHolds]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch(CRM_HANDOFFS_ENDPOINT, {
+      cache: "no-store",
+      credentials: "same-origin",
+      signal: controller.signal,
+      headers: { accept: "application/json" },
+    })
+      .then(async (response) => {
+        if (controller.signal.aborted) return;
+        if (response.status === 401 || response.status === 403 || response.status === 404) {
+          setCrmHandoffCount(0);
+          if (response.status === 401 || response.status === 403) {
+            setCrmHandoffAccessDenied(true);
+          }
+          return;
+        }
+        if (response.status !== 200) return;
+        const payload = await readJson(response);
+        if (controller.signal.aborted) return;
+        const parsed = parseCrmPendingHandoffsResponse(payload);
+        setCrmHandoffCount(parsed.actionable_total_count);
+      })
+      .catch(() => {
+        // Fail-open on transient network error; panel surfaces errors when opened.
+      });
+    return () => {
+      controller.abort();
+    };
+  }, []);
 
   /* ---------- fetchers (khong setState) ---------- */
 
@@ -728,22 +794,32 @@ export function WorkerOperations({
   const applyWorkerPage = useCallback((
     scope: WorkerScopeTab, outcome: FetchOutcome<WorkerDirectoryRow>, append: boolean,
   ) => {
+    const snap = latestSyncSnapshotRef.current;
+    const isNarrowFiltered =
+      snap.filters.projectId.trim() !== "" || (snap.filters.entryId ?? "").trim() !== "";
     if (outcome.ok) {
       setWorkerSummary(outcome.page.summary ?? null);
     } else if (!append || outcome.state === "denied") {
       setWorkerSummary(null);
     }
+    const deniedMessage = isNarrowFiltered
+      ? "Bạn không có quyền xem dự án hoặc đợt làm việc đang lọc."
+      : outcome.ok
+        ? null
+        : outcome.message;
     if (!outcome.ok && outcome.state === "denied") {
       setDrawerRow(null);
       setDetailRow(null);
-      setRevokedTabs((current) => (current.includes(scope) ? current : [...current, scope]));
-      void syncSessionPermissions(scope, outcome.message);
+      if (!isNarrowFiltered) {
+        setRevokedTabs((current) => (current.includes(scope) ? current : [...current, scope]));
+        void syncSessionPermissions(scope, outcome.message);
+      }
     }
     setWorkerPages((pages) => ({
       ...pages,
       [scope]: outcome.ok
         ? applyPage(pages[scope], outcome.page, workerRowKey, append)
-        : failLoad(pages[scope], outcome.state, outcome.message),
+        : failLoad(pages[scope], outcome.state, deniedMessage),
     }));
   }, [syncSessionPermissions]);
 
@@ -768,8 +844,9 @@ export function WorkerOperations({
       filters,
       intakeConfirmationStatus,
       effectiveCanManageReviewHolds,
+      crmHandoffAccessDenied,
     };
-  }, [tab, activePageTab, filters, intakeConfirmationStatus, effectiveCanManageReviewHolds]);
+  }, [tab, activePageTab, filters, intakeConfirmationStatus, effectiveCanManageReviewHolds, crmHandoffAccessDenied]);
 
   useEffect(() => {
     const applyFromLocation = (event?: Event) => {
@@ -785,11 +862,13 @@ export function WorkerOperations({
       const parsedPageTab: WorkerPageTab | undefined =
         parsed.tab === "profiles"
           ? "profiles"
-          : parsed.tab === "review-holds"
-            ? "review-holds"
-            : parsed.tab === "workers"
-              ? "workers"
-              : undefined;
+          : parsed.tab === "crm-handoff"
+            ? "crm-handoff"
+            : parsed.tab === "review-holds"
+              ? "review-holds"
+              : parsed.tab === "workers"
+                ? "workers"
+                : undefined;
       const nextPageTab: WorkerPageTab = isPopState
         ? (parsedPageTab ?? "workers")
         : (parsedPageTab ?? snapshot.activePageTab);
@@ -832,7 +911,8 @@ export function WorkerOperations({
           : current,
       );
       const effectivePageTab: WorkerPageTab =
-        nextPageTab === "review-holds" && !snapshot.effectiveCanManageReviewHolds
+        (nextPageTab === "review-holds" && !snapshot.effectiveCanManageReviewHolds) ||
+        (nextPageTab === "crm-handoff" && snapshot.crmHandoffAccessDenied)
           ? "workers"
           : nextPageTab;
       const normalizedSearch = buildWorkerDirectoryUrlSearch({
@@ -1163,11 +1243,14 @@ export function WorkerOperations({
   function selectPageTab(nextPageTab: WorkerPageTab, focus = true): void {
     if (quickOffboardingBusy) return;
     if (nextPageTab === "review-holds" && !effectiveCanManageReviewHolds) return;
+    if (nextPageTab === "crm-handoff" && crmHandoffAccessDenied) return;
     if (nextPageTab === activePageTab) {
       if (focus) pageTabRefs.current[pageTabs.indexOf(nextPageTab)]?.focus();
       return;
     }
     cancelQuickOffboarding();
+    rootDetailOpenSeqRef.current += 1;
+    setOpeningRootDetailWorkerId(null);
     const nextSearch = buildWorkerDirectoryUrlSearch({
       pageTab: nextPageTab,
       tab,
@@ -1222,6 +1305,70 @@ export function WorkerOperations({
     setFilters(nextFilters);
     setWorkerPages((pages) => ({ ...pages, [targetScope]: resetTabPage() }));
     setPageTab("workers");
+  }
+
+  async function handleViewRootProfileDetail(
+    item: RootProfileSearchResultItem,
+    opener: HTMLElement | null,
+    options?: { probeEpisodes?: boolean },
+  ): Promise<void> {
+    const seq = ++rootDetailOpenSeqRef.current;
+    detailOpenerRef.current = opener;
+
+    if (item.episode_count > 0 || options?.probeEpisodes) {
+      const lookupScopes = resolveRootProfileEpisodeLookupScopes(tabs, directoryTargetTab);
+      if (lookupScopes.length > 0) {
+        setOpeningRootDetailWorkerId(item.worker_id);
+        let latestRow: WorkerDirectoryRow | null = null;
+        for (const lookupScope of lookupScopes) {
+          const outcome = await fetchWorkers(
+            lookupScope,
+            { ...EMPTY_WORKER_DIRECTORY_FILTERS, workerId: item.worker_id },
+            null,
+            "",
+          ).catch(() => null);
+          if (rootDetailOpenSeqRef.current !== seq) return;
+          if (outcome && outcome.ok) {
+            if (outcome.page.items.length > 0) {
+              latestRow = outcome.page.items[0];
+              break;
+            }
+            if (lookupScope === "all") break;
+          }
+        }
+        if (rootDetailOpenSeqRef.current !== seq) return;
+        setOpeningRootDetailWorkerId(null);
+        if (latestRow !== null) {
+          setRootDetailItem(null);
+          setDetailRow(latestRow);
+          return;
+        }
+      }
+    }
+
+    if (rootDetailOpenSeqRef.current !== seq) return;
+    setOpeningRootDetailWorkerId(null);
+    setDetailRow(null);
+    setRootDetailItem(item);
+  }
+
+  function handleViewCrmHandoffDetail(
+    item: CrmHandoffDetailTarget,
+    opener: HTMLElement | null,
+  ): void {
+    void handleViewRootProfileDetail(
+      {
+        worker_id: item.worker_id,
+        worker_code: item.worker_code,
+        display_name: item.full_name,
+        national_id: item.national_id,
+        national_id_masked: item.national_id_masked,
+        episode_count: 0,
+        matched_via: "LIST",
+      },
+      opener,
+      { probeEpisodes: true },
+    );
   }
 
   const handleReviewHoldResolved = useCallback(() => {
@@ -1343,6 +1490,20 @@ export function WorkerOperations({
         }
         return curr;
       });
+      const workerIdKey = resolvedWorkerId;
+      setRootProfileRowPatches((curr) => ({
+        ...curr,
+        [workerIdKey]: {
+          ...curr[workerIdKey],
+          worker_account_state: "EXISTS",
+          ...(verifiedLink
+            ? {
+                worker_account_linked: true,
+                can_reset_worker_password: canResetWorkerPassword,
+              }
+            : {}),
+        },
+      }));
     }
     setDetailRow((curr) => {
       if (!curr) return curr;
@@ -1447,6 +1608,73 @@ export function WorkerOperations({
     }
   }
 
+  async function handleTemporaryLoanDecision(
+    targetEntryId: string,
+    workerName: string,
+    decision: "APPROVE" | "REJECT",
+  ): Promise<void> {
+    if (loanDecisionBusyEntryId !== null) return;
+    setLoanDecisionBusyEntryId(targetEntryId);
+    try {
+      const response = await fetch(
+        API + "/entries/" + encodeURIComponent(targetEntryId) + "/temporary-loan/decision",
+        {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            accept: "application/json",
+            "idempotency-key": makeStableKey(),
+          },
+          credentials: "same-origin",
+          body: JSON.stringify({ decision }),
+        },
+      );
+      const body = await readJson(response);
+      if (!response.ok) {
+        const code =
+          typeof body === "object" &&
+          body !== null &&
+          typeof (body as { code?: unknown }).code === "string"
+            ? (body as { code: string }).code
+            : "";
+        notify.error({
+          title:
+            response.status === 403
+              ? "Bạn không có quyền xác nhận tăng cường cho dự án chính này."
+              : code === "LOAN_ALREADY_CONFIRMED" || code === "LOAN_ALREADY_REJECTED"
+                ? "Đề nghị tăng cường này đã được xử lý trước đó."
+                : "Không thể xử lý yêu cầu tăng cường lúc này. Vui lòng thử lại.",
+          dedupeKey: "worker-loan-decision-err:" + targetEntryId,
+        });
+        return;
+      }
+      const suppressed =
+        typeof body === "object" &&
+        body !== null &&
+        (body as { duplicate_kpi_suppressed?: unknown }).duplicate_kpi_suppressed === true;
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new Event(WORKER_TRANSFER_NOTIFICATIONS_CHANGED_EVENT));
+      }
+      await reload();
+      notify.success({
+        title:
+          decision === "APPROVE"
+            ? `Đã xác nhận tăng cường cho ${workerName}.${
+                suppressed ? " (Không cộng công tuyển lặp trong 30 ngày cho cùng dự án.)" : ""
+              }`
+            : `Đã từ chối đề nghị tăng cường cho ${workerName}.`,
+        dedupeKey: "worker-loan-decision-ok:" + targetEntryId,
+      });
+    } catch {
+      notify.error({
+        title: "Mất kết nối khi xử lý tăng cường. Vui lòng thử lại.",
+        dedupeKey: "worker-loan-decision-net-err:" + targetEntryId,
+      });
+    } finally {
+      setLoanDecisionBusyEntryId(null);
+    }
+  }
+
   return (
     <main
       data-bi-page-frame="true"
@@ -1458,15 +1686,19 @@ export function WorkerOperations({
           <StatusBadge tone="primary">
             {activePageTab === "profiles"
               ? "Hồ sơ NLĐ"
-              : activePageTab === "review-holds"
-                ? reviewHoldsOpenCount !== null
-                  ? `${reviewHoldsOpenCount.toLocaleString("vi-VN")} chờ xử lý`
-                  : "Đối chiếu"
-                : tab === "uploader"
-                  ? `${submissionPage.items.length} đợt`
-                  : workerSummary !== null
-                    ? `${workerSummary.total_workers.toLocaleString("vi-VN")} hồ sơ`
-                    : `${workerPage?.items.length ?? 0} hồ sơ`}
+              : activePageTab === "crm-handoff"
+                ? crmHandoffCount !== null
+                  ? `${crmHandoffCount.toLocaleString("vi-VN")} chờ tiếp nhận`
+                  : "Chờ tiếp nhận từ CRM"
+                : activePageTab === "review-holds"
+                  ? reviewHoldsOpenCount !== null
+                    ? `${reviewHoldsOpenCount.toLocaleString("vi-VN")} chờ xử lý`
+                    : "Đối chiếu"
+                  : tab === "uploader"
+                    ? `${submissionPage.items.length} đợt`
+                    : workerSummary !== null
+                      ? `${workerSummary.total_workers.toLocaleString("vi-VN")} hồ sơ`
+                      : `${workerPage?.items.length ?? 0} hồ sơ`}
           </StatusBadge>
         }
         actions={
@@ -1494,7 +1726,9 @@ export function WorkerOperations({
               ? "Đợt làm việc"
               : value === "profiles"
                 ? "Hồ sơ NLĐ"
-                : "Đối chiếu & chuyển dự án";
+                : value === "crm-handoff"
+                  ? "Chờ tiếp nhận từ CRM"
+                  : "Đối chiếu & chuyển dự án";
           return (
             <button
               key={value}
@@ -1504,7 +1738,7 @@ export function WorkerOperations({
               type="button"
               role="tab"
               id={`workers-page-tab-${value}`}
-              data-testid={`workers-page-tab-${value}`}
+              data-testid={value === "crm-handoff" ? "workers-tab-crm-handoff" : `workers-page-tab-${value}`}
               aria-selected={selected}
               aria-controls={`workers-page-panel-${value}`}
               tabIndex={selected ? 0 : -1}
@@ -1519,10 +1753,28 @@ export function WorkerOperations({
               onKeyDown={(event) => onPageTabKeyDown(event, index)}
             >
               <span>{label}</span>
+              {value === "crm-handoff" && crmHandoffCount !== null ? (
+                <StatusBadge
+                  tone={crmHandoffCount > 0 ? "warning" : "neutral"}
+                  dataTestId="workers-tab-crm-handoff-badge"
+                  className={
+                    selected
+                      ? "border-white/35 bg-white/20 text-on-primary font-semibold dark:border-white/30 dark:bg-white/20 dark:text-on-primary"
+                      : undefined
+                  }
+                >
+                  {crmHandoffCount}
+                </StatusBadge>
+              ) : null}
               {value === "review-holds" && reviewHoldsOpenCount !== null ? (
                 <StatusBadge
                   tone={reviewHoldsOpenCount > 0 ? "warning" : "neutral"}
                   dataTestId="workers-page-tab-review-holds-badge"
+                  className={
+                    selected
+                      ? "border-white/35 bg-white/20 text-on-primary font-semibold dark:border-white/30 dark:bg-white/20 dark:text-on-primary"
+                      : undefined
+                  }
                 >
                   {reviewHoldsOpenCount}
                 </StatusBadge>
@@ -2028,9 +2280,21 @@ export function WorkerOperations({
           <div role="alert"
             className={"flex flex-col gap-2 " + errorClass}>
             <span>{activePage.message ?? "Không tải được danh sách trong quan hệ này."}</span>
-            <button type="button" className={buttonClass} onClick={() => void reload()}>
-              Thử lại
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              {filters.projectId.trim() !== "" || (filters.entryId ?? "").trim() !== "" ? (
+                <button
+                  type="button"
+                  data-testid="worker-clear-narrow-filters"
+                  className={primaryClass}
+                  onClick={() => clearFilters()}
+                >
+                  {tab === "managed" ? "Xem tất cả dự án tôi quản lý" : "Bỏ lọc dự án / đợt"}
+                </button>
+              ) : null}
+              <button type="button" className={buttonClass} onClick={() => void reload()}>
+                Thử lại
+              </button>
+            </div>
           </div>
         ) : null}
 
@@ -2069,6 +2333,13 @@ export function WorkerOperations({
                 directOffboardOpenerRef.current = opener;
                 setDirectOffboardRow(row);
               }}
+              loanDecisionBusyEntryId={loanDecisionBusyEntryId}
+              canDecideTemporaryLoanAsAdmin={
+                canResetWorkerPassword === true ||
+                (actor?.capabilities.includes("entry_admin") === true &&
+                  canSeeAllWorkers === true)
+              }
+              onTemporaryLoanDecision={handleTemporaryLoanDecision}
               onViewDetail={(row, opener) => {
                 detailOpenerRef.current = opener;
                 setDetailRow(row);
@@ -2098,8 +2369,23 @@ export function WorkerOperations({
         <RootProfileSearchPanel
           canFilterDirectory={directoryTargetTab !== null}
           workerPortalEnabled={workerPortalEnabled}
+          openingDetailWorkerId={openingRootDetailWorkerId}
+          externalRowPatches={rootProfileRowPatches}
+          refreshSeq={rootSearchRefreshSeq}
+          onSearchLoaded={() => setRootProfileRowPatches({})}
           onFilterByWorkerId={handleFilterByRootWorkerId}
+          onViewProfileDetail={(item, opener) => void handleViewRootProfileDetail(item, opener)}
           onAccountProvisioned={markAccountProvisioned}
+        />
+      ) : activePageTab === "crm-handoff" && !crmHandoffAccessDenied ? (
+        <CrmPendingHandoffsPanel
+          openingDetailWorkerId={openingRootDetailWorkerId}
+          onViewWorkerDetail={handleViewCrmHandoffDetail}
+          onPendingCountChange={setCrmHandoffCount}
+          onAccessDenied={() => {
+            setCrmHandoffAccessDenied(true);
+            setCrmHandoffCount(0);
+          }}
         />
       ) : activePageTab === "review-holds" && effectiveCanManageReviewHolds ? (
         <WorkerReviewHoldsPanel
@@ -2162,8 +2448,47 @@ export function WorkerOperations({
         openerRef={detailOpenerRef}
         workerPortalEnabled={workerPortalEnabled}
         onAccountProvisioned={(entryId, workerId) => markAccountProvisioned(entryId, true, workerId)}
-        onProfileUpdated={() => { void reload(); }}
+        onProfileUpdated={() => {
+          void reload();
+          if (activePageTab === "profiles") {
+            setRootSearchRefreshSeq((seq) => seq + 1);
+          }
+        }}
         onOpenChange={(open) => { if (!open) setDetailRow(null); }}
+      />
+      <RootWorkerProfileDetailDialog
+        key={rootDetailItem === null ? "root-none" : rootDetailItem.worker_id}
+        item={rootDetailItem}
+        openerRef={detailOpenerRef}
+        workerPortalEnabled={workerPortalEnabled}
+        onAccountProvisioned={(entryId, workerId) => markAccountProvisioned(entryId, true, workerId)}
+        onProfileUpdated={(updated) => {
+          setRootDetailItem((curr) =>
+            curr && curr.worker_id === updated.worker_id
+              ? {
+                  ...curr,
+                  display_name: updated.display_name,
+                  national_id: updated.national_id,
+                  national_id_masked: updated.national_id_masked,
+                  version: updated.version,
+                }
+              : curr,
+          );
+          setRootProfileRowPatches((curr) => ({
+            ...curr,
+            [updated.worker_id]: {
+              ...curr[updated.worker_id],
+              display_name: updated.display_name,
+              national_id: updated.national_id,
+              national_id_masked: updated.national_id_masked,
+              version: updated.version,
+            },
+          }));
+          if (activePageTab === "workers") {
+            void reload();
+          }
+        }}
+        onOpenChange={(open) => { if (!open) setRootDetailItem(null); }}
       />
       <DirectOffboardDialog
         key={directOffboardRow === null ? "offboard-none" : directOffboardRow.entry_id + ":" + directOffboardRow.entry_version}
@@ -2326,6 +2651,7 @@ function SubmissionTable({ submissions }: { submissions: readonly SubmissionRead
 function WorkerTable({
   rows, focusedEntryId, workerPortalEnabled, quickOffboardingMode, selectedQuickOffboardingIds, onToggleQuickOffboarding,
   onDirectOffboard, onViewDetail, onPropose, onCorrect, onAccountProvisioned, onResetPassword,
+  loanDecisionBusyEntryId, canDecideTemporaryLoanAsAdmin = false, onTemporaryLoanDecision,
 }: {
   rows: readonly WorkerDirectoryDisplayRow[];
   focusedEntryId: string;
@@ -2344,8 +2670,15 @@ function WorkerTable({
   /** P2.5-HF-R5A: nhan kem nut da bam de tra focus khi dong drawer. */
   onPropose: (row: WorkerDirectoryRow, opener: HTMLElement | null) => void;
   onCorrect: (row: WorkerDirectoryRow, opener: HTMLElement | null) => void;
+  loanDecisionBusyEntryId?: string | null;
+  canDecideTemporaryLoanAsAdmin?: boolean;
+  onTemporaryLoanDecision?: (
+    targetEntryId: string,
+    workerName: string,
+    decision: "APPROVE" | "REJECT",
+  ) => Promise<void>;
 }) {
-  const compactActionClass = " md:!h-7 md:!min-h-7 md:!px-2.5 md:!py-0.5 md:!text-xs justify-center";
+  const compactActionClass = " md:!h-7 md:!min-h-7 md:!px-2 md:!py-0.5 md:!text-[11px] justify-center";
   const rowSecondaryBtn = buttonClasses({ variant: "secondary", size: "sm" }) + compactActionClass;
   const rowPrimaryBtn = buttonClasses({ variant: "soft", size: "sm" }) + compactActionClass;
   const rowSoftBtn = buttonClasses({ variant: "soft", size: "sm" }) + compactActionClass;
@@ -2354,18 +2687,15 @@ function WorkerTable({
     compactActionClass;
   return (
     <DataTableContainer scrollClassName="overflow-x-auto">
-      <table className={DATA_TABLE_CLASS}>
+      <table className={DATA_TABLE_CLASS + " md:table-fixed w-full " + styles.workerDirectoryTable}>
         <caption className="sr-only">Danh sách người lao động theo quan hệ đã chọn</caption>
         <thead className={DATA_TABLE_HEAD_CLASS}>
           <tr>
-            <th scope="col" className={DATA_TABLE_TH_CLASS}>Người lao động</th>
-            <th scope="col" className={DATA_TABLE_TH_CLASS}>Mã</th>
-            <th scope="col" className={DATA_TABLE_TH_CLASS}>Dự án</th>
-            <th scope="col" className={DATA_TABLE_TH_CLASS}>Ngày đầu tiên</th>
-            <th scope="col" className={DATA_TABLE_TH_CLASS}>Người tuyển</th>
-            <th scope="col" className={DATA_TABLE_TH_CLASS}>Trạng thái</th>
-            <th scope="col" className={DATA_TABLE_TH_CLASS}>Loại hình</th>
-            <th scope="col" className={DATA_TABLE_TH_CLASS + " text-right"}>Thao tác</th>
+            <th scope="col" className={DATA_TABLE_TH_CLASS + " md:w-[21%]"}>Người lao động</th>
+            <th scope="col" className={DATA_TABLE_TH_CLASS + " md:w-[27%]"}>Dự án & Đợt làm việc</th>
+            <th scope="col" className={DATA_TABLE_TH_CLASS + " md:w-[15%]"}>Người tuyển</th>
+            <th scope="col" className={DATA_TABLE_TH_CLASS + " md:w-[14%]"}>Trạng thái</th>
+            <th scope="col" className={DATA_TABLE_TH_CLASS + " md:w-[23%] text-right"}>Thao tác</th>
           </tr>
         </thead>
         <tbody>
@@ -2390,55 +2720,78 @@ function WorkerTable({
                 data-focused-entry={isFocused ? "true" : undefined}
                 className={DATA_TABLE_ROW_CLASS + (isFocused ? " " + styles.focusedRow : "")}
               >
-                <td className={DATA_TABLE_TD_CLASS + " font-semibold text-[var(--navy)]"} data-card-header="true">
-                  <span className="flex items-center gap-2">
-                    {quickOffboardingMode ? (
-                      <input type="checkbox" className="size-4 shrink-0 accent-primary"
-                        aria-label={`Chọn ${row.display_name} (${row.employee_code}) để cho nghỉ`}
-                        checked={selectedQuickOffboardingIds.has(row.entry_id)}
-                        disabled={!canQuickOffboard}
-                        title={!canQuickOffboard
-                          ? row.employment_status === "OFF" ? "NLĐ đã nghỉ việc" : "Bạn không có quyền sửa trạng thái NLĐ này"
-                          : undefined}
-                        onChange={() => onToggleQuickOffboarding(row.entry_id)} />
-                    ) : null}
-                    <span>{row.display_name}</span>
-                  </span>
-                </td>
-                <td className={DATA_TABLE_TD_CLASS + " whitespace-nowrap"} data-label={row.worker_code ? "Mã NLĐ" : "Mã đợt"}>
-                  <div className={styles.codeStack}>
-                    {row.worker_code ? (
-                      <>
+                <td className={DATA_TABLE_TD_CLASS + " md:!px-2.5 md:!py-2.5 align-top font-semibold text-[var(--navy)]"} data-card-header="true">
+                  <div className="flex flex-col gap-1 min-w-0">
+                    <span className="flex items-start gap-2 min-w-0">
+                      {quickOffboardingMode ? (
+                        <input type="checkbox" className="mt-0.5 size-4 shrink-0 accent-primary"
+                          aria-label={`Chọn ${row.display_name} (${row.employee_code}) để cho nghỉ`}
+                          checked={selectedQuickOffboardingIds.has(row.entry_id)}
+                          disabled={!canQuickOffboard}
+                          title={!canQuickOffboard
+                            ? row.employment_status === "OFF" ? "NLĐ đã nghỉ việc" : "Bạn không có quyền sửa trạng thái NLĐ này"
+                            : undefined}
+                          onChange={() => onToggleQuickOffboarding(row.entry_id)} />
+                      ) : null}
+                      <span className="break-words leading-snug">{row.display_name}</span>
+                    </span>
+                    <div className={styles.codeStack} data-label={row.worker_code ? "Mã NLĐ" : "Mã đợt"}>
+                      {row.worker_code ? (
+                        <>
+                          <span
+                            data-testid="worker-row-worker-code"
+                            className="inline-flex items-center rounded-md border border-border/80 bg-surface-muted/75 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-[var(--navy)]"
+                          >
+                            {row.worker_code}
+                          </span>
+                          <span className={styles.legacyCodeHint + " break-all"}>
+                            Mã đợt: {row.employee_code}
+                          </span>
+                        </>
+                      ) : (
                         <span
-                          data-testid="worker-row-worker-code"
-                          className="inline-flex items-center rounded-md border border-border/80 bg-surface-muted/75 px-2 py-0.5 font-mono text-xs font-semibold text-[var(--navy)]"
+                          title="Mã đợt"
+                          className="inline-flex items-center rounded-md border border-border/80 bg-surface-muted/75 px-1.5 py-0.5 font-mono text-[11px] font-medium text-[var(--navy)]"
                         >
-                          {row.worker_code}
+                          {row.employee_code}
                         </span>
-                        <span className={styles.legacyCodeHint}>
-                          Mã đợt: {row.employee_code}
-                        </span>
-                      </>
-                    ) : (
-                      <span
-                        title="Mã đợt"
-                        className="inline-flex items-center rounded-md border border-border/80 bg-surface-muted/75 px-2 py-0.5 font-mono text-xs font-medium text-[var(--navy)]"
-                      >
-                        {row.employee_code}
-                      </span>
-                    )}
+                      )}
+                    </div>
                   </div>
                 </td>
-                <td className={DATA_TABLE_TD_CLASS + " max-w-[18rem] font-medium text-foreground"} data-label="Dự án">
-                  {row.project_display}
+                <td className={DATA_TABLE_TD_CLASS + " md:!px-2.5 md:!py-2.5 align-top font-medium text-foreground"} data-label="Dự án & Đợt làm việc">
+                  <div className="break-words leading-snug">{row.project_display}</div>
+                  <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs font-normal text-muted">
+                    <span className="font-mono tabular-nums" data-testid="worker-row-first-work-date">
+                      {formatVnDate(row.first_work_date)}
+                    </span>
+                    <span aria-hidden="true">·</span>
+                    <span data-testid="worker-row-labor-type">{row.labor_type_display}</span>
+                  </div>
+                  {row.assignment_kind === "TEMPORARY_LOAN" && row.loan_home_project_name ? (
+                    <div
+                      className="mt-0.5 break-words text-xs font-normal text-muted"
+                      data-testid="worker-row-loan-home-project"
+                    >
+                      Biên chế gốc: {row.loan_home_project_name}
+                    </div>
+                  ) : null}
+                  {row.assignment_kind !== "TEMPORARY_LOAN" && row.active_loan_out_project_name ? (
+                    <div className="mt-1 max-w-full">
+                      <StatusBadge
+                        tone="info"
+                        className="!h-auto max-w-full !whitespace-normal text-left leading-snug"
+                        data-testid="worker-row-active-loan-out-badge"
+                      >
+                        Đang tăng cường tại {row.active_loan_out_project_name}
+                      </StatusBadge>
+                    </div>
+                  ) : null}
                 </td>
-                <td className={DATA_TABLE_TD_CLASS + " font-mono text-xs tabular-nums whitespace-nowrap text-muted"} data-label="Ngày đầu tiên">
-                  {formatVnDate(row.first_work_date)}
-                </td>
-                <td className={DATA_TABLE_TD_CLASS + " whitespace-nowrap font-medium"} data-label="Người tuyển">
-                  <div>{row.recruiter_display}</div>
+                <td className={DATA_TABLE_TD_CLASS + " md:!px-2.5 md:!py-2.5 align-top font-medium"} data-label="Người tuyển">
+                  <div className="break-words leading-snug">{row.recruiter_display}</div>
                   {row.collaborator_id ? (
-                    <div className="text-xs font-normal text-muted">
+                    <div className="mt-0.5 break-words text-xs font-normal text-muted">
                       CTV: {row.collaborator_display_name ?? row.collaborator_id}
                     </div>
                   ) : null}
@@ -2446,7 +2799,7 @@ function WorkerTable({
                 <td className={DATA_TABLE_TD_CLASS} data-label="Trạng thái">
                   <div className={styles.statusBadgeGroup} data-testid="worker-row-status-group">
                     {isActivePendingConfirmation ? (
-                      <StatusBadge tone="warning" dot>
+                      <StatusBadge tone="warning" dot className="!whitespace-normal !h-auto text-left leading-snug">
                         {workerEpisodeWorkStatusLabel(row.employment_status, row.intake_confirmation_status)}
                       </StatusBadge>
                     ) : (
@@ -2465,47 +2818,107 @@ function WorkerTable({
                         ) : null}
                       </>
                     )}
+                    {row.assignment_kind === "TEMPORARY_LOAN" ? (
+                      <StatusBadge tone="info" data-testid="worker-row-temporary-loan-badge">
+                        Tăng cường
+                      </StatusBadge>
+                    ) : null}
+                    {row.assignment_kind === "TEMPORARY_LOAN" &&
+                    row.intake_confirmation_status === "CONFIRMED" &&
+                    row.counts_for_recruitment_kpi === false ? (
+                      <span
+                        className="text-[11px] font-normal leading-snug text-muted"
+                        data-testid="worker-row-kpi-suppressed"
+                      >
+                        Không tính công lặp 30 ngày
+                      </span>
+                    ) : null}
                   </div>
                 </td>
-                <td className={DATA_TABLE_TD_CLASS} data-label="Loại hình">
-                  {row.labor_type_display}
-                </td>
-                <td className={DATA_TABLE_TD_CLASS + " text-right whitespace-nowrap"} data-card-actions="true">
-                  <div className="!flex md:!inline-flex w-full md:w-fit !flex-col !flex-nowrap items-stretch gap-1.5 md:ml-auto">
-                    <RowActionCluster className="flex w-full !flex-nowrap items-center gap-1.5">
-                      <button type="button" className={rowSecondaryBtn + " flex-auto"}
+                <td className={DATA_TABLE_TD_CLASS + " md:!px-2.5 md:!py-2.5 align-top text-right"} data-card-actions="true">
+                  <div className="!flex md:!inline-flex w-full md:w-full !flex-col items-stretch gap-1">
+                    {row.pending_loan_target_entry_id &&
+                    (row.is_project_manager === true || canDecideTemporaryLoanAsAdmin) &&
+                    onTemporaryLoanDecision ? (
+                      <div
+                        className="flex flex-wrap justify-end gap-1"
+                        data-testid="worker-row-pending-loan-actions"
+                        title={
+                          row.pending_loan_target_project_name
+                            ? `Đề nghị tăng cường tới ${row.pending_loan_target_project_name}`
+                            : "Đề nghị tăng cường đang chờ xác nhận"
+                        }
+                      >
+                        <button
+                          type="button"
+                          data-testid="worker-row-loan-approve-btn"
+                          className={rowPrimaryBtn + " flex-1 min-w-0"}
+                          disabled={loanDecisionBusyEntryId !== null}
+                          onClick={() =>
+                            void onTemporaryLoanDecision(
+                              row.pending_loan_target_entry_id!,
+                              row.display_name,
+                              "APPROVE",
+                            )
+                          }
+                        >
+                          {loanDecisionBusyEntryId === row.pending_loan_target_entry_id
+                            ? "Đang xử lý…"
+                            : "Xác nhận tăng cường"}
+                        </button>
+                        <button
+                          type="button"
+                          data-testid="worker-row-loan-reject-btn"
+                          className={rowOffboardBtn}
+                          disabled={loanDecisionBusyEntryId !== null}
+                          onClick={() =>
+                            void onTemporaryLoanDecision(
+                              row.pending_loan_target_entry_id!,
+                              row.display_name,
+                              "REJECT",
+                            )
+                          }
+                        >
+                          Từ chối
+                        </button>
+                      </div>
+                    ) : null}
+                    <RowActionCluster className="flex w-full flex-wrap md:!justify-end items-center gap-1">
+                      <button type="button" className={rowSecondaryBtn}
                         onClick={(event) => onViewDetail(row, event.currentTarget)}>
                         Xem chi tiết
                       </button>
                       {!canDirectEdit && cta.show ? (
-                        <button type="button" className={rowSoftBtn + " flex-auto"}
+                        <button type="button" className={rowSoftBtn}
                           onClick={(event) => onPropose(row, event.currentTarget)}>
                           Đề xuất thay đổi
                         </button>
                       ) : null}
                       {canDirectEdit ? (
-                        <button type="button" className={rowPrimaryBtn + " flex-auto"}
+                        <button type="button" className={rowPrimaryBtn}
                           onClick={(event) => onCorrect(row, event.currentTarget)}>
                           Sửa thông tin
                         </button>
                       ) : null}
                     </RowActionCluster>
                     {canDirectOffboard || isAlreadyOff || row.worker_id ? (
-                      <div className={styles.actionRowWrap}>
+                      <div className="flex flex-wrap md:justify-end items-center gap-1">
                         {canDirectOffboard ? (
                           <button
                             type="button"
                             data-testid="worker-row-offboard-btn"
-                            className={rowOffboardBtn + " flex-auto"}
+                            className={rowOffboardBtn}
                             onClick={(event) => onDirectOffboard(row, event.currentTarget)}
                           >
-                            Cho nghỉ
+                            {row.assignment_kind === "TEMPORARY_LOAN"
+                              ? "Kết thúc tăng cường"
+                              : "Cho nghỉ"}
                           </button>
                         ) : isAlreadyOff ? (
                           <button
                             type="button"
                             data-testid="worker-row-already-off"
-                            className={rowSecondaryBtn + " flex-auto"}
+                            className={rowSecondaryBtn}
                             disabled
                           >
                             Đã nghỉ
@@ -2515,7 +2928,7 @@ function WorkerTable({
                           <Link
                             href={`/direct-entry?worker_id=${encodeURIComponent(row.worker_id)}`}
                             data-testid="worker-row-attach-project-link"
-                            className={rowSecondaryBtn + " flex-auto"}
+                            className={rowSecondaryBtn}
                           >
                             Thêm vào dự án
                           </Link>
@@ -4300,7 +4713,11 @@ export function buildWorkerDirectoryUrlSearch(input: {
     if (safeDateFrom) params.set("first_work_date_from", safeDateFrom);
     if (safeDateTo) params.set("first_work_date_to", safeDateTo);
   }
-  if (input.pageTab === "profiles" || input.pageTab === "review-holds") {
+  if (
+    input.pageTab === "profiles" ||
+    input.pageTab === "crm-handoff" ||
+    input.pageTab === "review-holds"
+  ) {
     params.set("tab", input.pageTab);
   } else if (input.pageTab === undefined && input.keepReviewHoldsTab) {
     params.set("tab", "review-holds");
@@ -4393,6 +4810,30 @@ function readSearchAccountState(value: unknown): WorkerSearchAccountState | null
     return value;
   }
   return undefined;
+}
+
+export function resolveRootProfileEpisodeLookupScopes(
+  allowedTabs: readonly WorkerOperationsTab[],
+  preferredTab: WorkerOperationsTab | null,
+): WorkerScopeTab[] {
+  const scopes: WorkerScopeTab[] = [];
+  const pushIfAllowed = (candidate: WorkerOperationsTab | null) => {
+    if (candidate === null) return;
+    const candidateScope = tabScope(candidate);
+    if (
+      candidateScope !== null &&
+      allowedTabs.includes(candidate) &&
+      !scopes.includes(candidateScope)
+    ) {
+      scopes.push(candidateScope);
+    }
+  };
+  pushIfAllowed("all");
+  pushIfAllowed(preferredTab);
+  pushIfAllowed("team");
+  pushIfAllowed("managed");
+  pushIfAllowed("recruited");
+  return scopes;
 }
 
 export function parseRootProfileSearchResponse(payload: unknown): RootProfileSearchPage | null {
@@ -4531,6 +4972,8 @@ function DirectOffboardDialog({
   const [hasVersionConflict, setHasVersionConflict] = useState(false);
   const idempotencyRef = useRef<{ fingerprint: string; key: string } | null>(null);
 
+  const isTemporaryLoan = row?.assignment_kind === "TEMPORARY_LOAN";
+
   async function submit(): Promise<void> {
     if (row === null || busy) return;
     const trimmedReason = leaveReason.trim();
@@ -4538,7 +4981,9 @@ function DirectOffboardDialog({
       setErrorText("Lý do nghỉ không được vượt quá 1.000 ký tự.");
       return;
     }
-    const effectiveLeaveReason = trimmedReason || DEFAULT_DIRECT_OFFBOARD_REASON;
+    const effectiveLeaveReason =
+      trimmedReason ||
+      (isTemporaryLoan ? DEFAULT_END_LOAN_REASON : DEFAULT_DIRECT_OFFBOARD_REASON);
     const built = buildWorkStatusProposal({
       baseline:
         row.employment_status === null
@@ -4590,7 +5035,11 @@ function DirectOffboardDialog({
       const payload = await readJson(response);
       setBusy(false);
       if (response.status === 200) {
-        onDone(`Đã cho nghỉ ${row.display_name}.`);
+        onDone(
+          isTemporaryLoan
+            ? `Đã kết thúc tăng cường cho ${row.display_name}. NLĐ tiếp tục biên chế tại dự án chính.`
+            : `Đã cho nghỉ ${row.display_name}.`,
+        );
         return;
       }
       const errorCode =
@@ -4649,7 +5098,9 @@ function DirectOffboardDialog({
               <header className="flex shrink-0 items-start justify-between gap-4 border-b border-border bg-surface px-4 py-4 sm:px-5">
                 <div>
                   <Dialog.Title className="text-lg font-semibold text-navy">
-                    Cho nghỉ — {row.display_name}
+                    {isTemporaryLoan
+                      ? `Kết thúc tăng cường — ${row.display_name}`
+                      : `Cho nghỉ — ${row.display_name}`}
                   </Dialog.Title>
                   <Dialog.Description className="mt-1 text-xs text-muted">
                     {row.worker_code ? `${row.worker_code} · ` : ""}
@@ -4668,9 +5119,17 @@ function DirectOffboardDialog({
               </header>
 
               <div className="min-h-0 flex-1 space-y-4 overflow-y-auto bg-surface-muted px-4 py-4 sm:px-5">
+                {isTemporaryLoan ? (
+                  <p className={infoClass} role="status">
+                    Kết thúc đợt tăng cường này sẽ giữ nguyên trạng thái <strong>Đang làm</strong>{" "}
+                    của NLĐ tại dự án chính
+                    {row.loan_home_project_name ? ` (${row.loan_home_project_name})` : ""} mà không
+                    cần nhập lại.
+                  </p>
+                ) : null}
                 <div className="flex flex-col gap-1.5">
                   <label htmlFor={dateId} className="text-sm font-medium text-navy">
-                    Ngày nghỉ việc
+                    {isTemporaryLoan ? "Ngày kết thúc tăng cường" : "Ngày nghỉ việc"}
                   </label>
                   <VnDateField
                     id={dateId}
@@ -4692,14 +5151,20 @@ function DirectOffboardDialog({
 
                 <div className="flex flex-col gap-1.5">
                   <label htmlFor={reasonId} className="text-sm font-medium text-navy">
-                    Lý do nghỉ việc (không bắt buộc)
+                    {isTemporaryLoan
+                      ? "Ghi chú kết thúc tăng cường (không bắt buộc)"
+                      : "Lý do nghỉ việc (không bắt buộc)"}
                   </label>
                   <textarea
                     id={reasonId}
                     data-testid="direct-offboard-reason"
                     maxLength={DIRECT_OFFBOARD_REASON_MAX}
                     disabled={busy}
-                    placeholder="Ví dụ: Chuyển dự án / Nghỉ việc (để trống sẽ ghi mặc định Cho nghỉ việc)"
+                    placeholder={
+                      isTemporaryLoan
+                        ? `Ví dụ: Hết ca tăng cường (để trống sẽ ghi mặc định "${DEFAULT_END_LOAN_REASON}")`
+                        : "Ví dụ: Chuyển dự án / Nghỉ việc (để trống sẽ ghi mặc định Cho nghỉ việc)"
+                    }
                     className="min-h-20 w-full rounded-lg border border-border bg-surface p-3 text-sm text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring/40 disabled:opacity-60"
                     value={leaveReason}
                     onChange={(event) => {
@@ -4742,7 +5207,13 @@ function DirectOffboardDialog({
                   disabled={busy || leaveDate === ""}
                   aria-busy={busy}
                 >
-                  {busy ? "Đang xác nhận…" : "Xác nhận cho nghỉ"}
+                  {busy
+                    ? isTemporaryLoan
+                      ? "Đang kết thúc…"
+                      : "Đang xác nhận…"
+                    : isTemporaryLoan
+                      ? "Xác nhận kết thúc tăng cường"
+                      : "Xác nhận cho nghỉ"}
                 </button>
               </footer>
             </form>
@@ -4794,12 +5265,22 @@ function RootProfileAccountStatusBadge({
 function RootProfileSearchPanel({
   canFilterDirectory,
   workerPortalEnabled = false,
+  openingDetailWorkerId = null,
+  externalRowPatches,
+  refreshSeq = 0,
+  onSearchLoaded,
   onFilterByWorkerId,
+  onViewProfileDetail,
   onAccountProvisioned,
 }: {
   canFilterDirectory: boolean;
   workerPortalEnabled?: boolean;
+  openingDetailWorkerId?: string | null;
+  externalRowPatches?: Readonly<Record<string, Partial<RootProfileSearchResultItem>>>;
+  refreshSeq?: number;
+  onSearchLoaded?: () => void;
   onFilterByWorkerId: (workerId: string) => void;
+  onViewProfileDetail: (item: RootProfileSearchResultItem, opener: HTMLElement | null) => void;
   onAccountProvisioned?: (entryId: string, verifiedLink?: boolean, workerId?: string | null) => void;
 }) {
   const notify = useNotify();
@@ -4815,8 +5296,24 @@ function RootProfileSearchPanel({
   const [pageSize, setPageSize] = useState(ROOT_PROFILE_PAGE_SIZE);
   const [provisioningWorkerId, setProvisioningWorkerId] = useState<string | null>(null);
   const controllerRef = useRef<AbortController | null>(null);
+  const lastRefreshSeqRef = useRef(refreshSeq);
+  const activeSearchRef = useRef({ state, activeSearch, offset });
+  const onSearchLoadedRef = useRef(onSearchLoaded);
 
   useEffect(() => () => controllerRef.current?.abort(), []);
+
+  useEffect(() => {
+    activeSearchRef.current = { state, activeSearch, offset };
+    onSearchLoadedRef.current = onSearchLoaded;
+  }, [state, activeSearch, offset, onSearchLoaded]);
+
+  const visibleItems = useMemo(() => {
+    if (!externalRowPatches) return items;
+    return items.map((row) => {
+      const patch = externalRowPatches[row.worker_id];
+      return patch ? { ...row, ...patch } : row;
+    });
+  }, [items, externalRowPatches]);
 
   async function provisionRootProfile(item: RootProfileSearchResultItem): Promise<void> {
     if (provisioningWorkerId !== null || item.worker_account_state !== "AVAILABLE") return;
@@ -4883,11 +5380,11 @@ function RootProfileSearchPanel({
     notify.error({ title: errMsg });
   }
 
-  async function runSearch(
+  const runSearch = useCallback(async (
     nextQueryText: string,
     nextOnlyUnassigned: boolean,
     nextOffset = 0,
-  ): Promise<void> {
+  ): Promise<void> => {
     controllerRef.current?.abort();
     const controller = new AbortController();
     controllerRef.current = controller;
@@ -4938,12 +5435,22 @@ function RootProfileSearchPanel({
       setOffset(parsed.offset);
       setPageSize(parsed.page_size);
       setState("ready");
+      onSearchLoadedRef.current?.();
     } catch {
       if (controller.signal.aborted) return;
       setState("error");
       setErrorText("Mất kết nối khi tra cứu hồ sơ NLĐ.");
     }
-  }
+  }, []);
+
+  useEffect(() => {
+    if (refreshSeq === lastRefreshSeqRef.current) return;
+    lastRefreshSeqRef.current = refreshSeq;
+    const snap = activeSearchRef.current;
+    if (snap.state === "ready") {
+      void runSearch(snap.activeSearch.queryText, snap.activeSearch.onlyUnassigned, snap.offset);
+    }
+  }, [refreshSeq, runSearch]);
 
   const rangeStart = items.length > 0 ? offset + 1 : 0;
   const rangeEnd = offset + items.length;
@@ -5040,10 +5547,10 @@ function RootProfileSearchPanel({
         </p>
       ) : null}
 
-      {items.length > 0 ? (
+      {visibleItems.length > 0 ? (
         <>
           <ul className={styles.rootSearchList} data-testid="root-profile-search-results">
-            {items.map((item) => {
+            {visibleItems.map((item) => {
               const cccdText = item.national_id ?? item.national_id_masked ?? "—";
               return (
                 <li
@@ -5063,6 +5570,16 @@ function RootProfileSearchPanel({
                     <span className="font-mono text-xs text-muted">CCCD: {cccdText}</span>
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      data-testid={`root-profile-detail-${item.worker_code}`}
+                      className={buttonClass}
+                      disabled={openingDetailWorkerId === item.worker_id}
+                      aria-busy={openingDetailWorkerId === item.worker_id || undefined}
+                      onClick={(event) => onViewProfileDetail(item, event.currentTarget)}
+                    >
+                      {openingDetailWorkerId === item.worker_id ? "Đang mở…" : "Xem chi tiết"}
+                    </button>
                     {workerPortalEnabled && item.worker_account_state === "AVAILABLE" ? (
                       <button
                         type="button"

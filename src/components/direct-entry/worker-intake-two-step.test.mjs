@@ -260,16 +260,16 @@ test("Responsive Desktop & Mobile <768px styling: sticky bottom bar with safe-ar
 test("Shell & live wiring mounts WorkerIntakeTwoStep as default two-step mode and wires WorkerProfileExcelImportDialog", () => {
   assert.match(sessionBootstrap, /can_manage_worker_review_holds:\s*canManageWorkerReviewHolds\(result\.actor\.actor\)/);
 
-  assert.match(shell, /initialProjectId\?: string;\s*initialWorkerId\?: string;/);
+  assert.match(shell, /initialProjectId\?: string;\s*initialWorkerId\?: string;\s*initialRecruiterId\?: string;/);
   assert.match(shell, /canManageReviewHolds\?: boolean;/);
-  assert.match(shell, /<DirectEntryLive[\s\S]*?initialProjectId=\{initialProjectId\}[\s\S]*?initialWorkerId=\{initialWorkerId\}[\s\S]*?canManageReviewHolds=\{canManageReviewHolds\}/);
+  assert.match(shell, /<DirectEntryLive[\s\S]*?initialProjectId=\{initialProjectId\}[\s\S]*?initialWorkerId=\{initialWorkerId\}[\s\S]*?initialRecruiterId=\{initialRecruiterId\}[\s\S]*?canManageReviewHolds=\{canManageReviewHolds\}/);
 
   assert.match(live, /actor\.can_manage_worker_review_holds === true/);
   assert.doesNotMatch(live, /canManageWorkerReviewHolds\(/);
   assert.match(live, /effectiveCanManageReviewHolds/);
   assert.match(live, /const \[workspaceMode, setWorkspaceMode\] = useState<"two-step" \| "legacy">\("two-step"\)/);
   assert.match(live, /const excelCatalogFor = useCallback\(\s*\(date: string\) => catalogs\[date\] \?\? currentCatalog \?\? undefined,\s*\[catalogs, currentCatalog\],?\s*\)/);
-  assert.match(live, /<WorkerIntakeTwoStep[\s\S]*?canManageReviewHolds=\{effectiveCanManageReviewHolds\}[\s\S]*?initialProjectId=\{initialProjectId\}[\s\S]*?initialWorkerId=\{initialWorkerId\}[\s\S]*?onSaved=\{handleWorkerIntakeSaved\}[\s\S]*?onRefreshSession=\{refreshSessionCapabilities\}/);
+  assert.match(live, /<WorkerIntakeTwoStep[\s\S]*?canManageReviewHolds=\{effectiveCanManageReviewHolds\}[\s\S]*?initialProjectId=\{initialProjectId\}[\s\S]*?initialWorkerId=\{initialWorkerId\}[\s\S]*?initialRecruiterId=\{initialRecruiterId\}[\s\S]*?onSaved=\{handleWorkerIntakeSaved\}[\s\S]*?onRefreshSession=\{refreshSessionCapabilities\}/);
   assert.match(
     component,
     /data\.status === "NEEDS_RECONCILIATION"[\s\S]*?await onRefreshSession\?\.\(\);[\s\S]*?if \(lookupRunSeqRef\.current !== runSeq\) return;/,
@@ -420,5 +420,551 @@ test("React 19 AT-02 regression: never read event.currentTarget inside setInline
       [],
       `${relPath} must capture event.currentTarget synchronously before calling a functional state updater: ${JSON.stringify(hits)}`,
     );
+  }
+});
+
+test("Temporary Loan Step 2 UI exposes 2-option assignment selector, HRP-only guard, and home project selector", () => {
+  assert.match(component, /data-testid="intake-step2-assignment-kind-group"/);
+  assert.match(component, /data-testid="intake-step2-assignment-standard"/);
+  assert.match(component, /data-testid="intake-step2-assignment-loan"/);
+  assert.match(component, /data-testid="intake-step2-loan-home-select"/);
+  assert.match(component, /Điều động tăng cường \/ Lương ngày \(giữ biên chế dự án cũ\)/);
+  assert.match(component, /loan_home_candidates/);
+});
+
+test("Wave 2 (Item 3): /direct-entry Step 2 prefills worker_id + project_id and shows dismissible CRM handoff reminder banner above Step 1", async () => {
+  // 1. Structural assertions & React 19 currentTarget safety for new components
+  assert.match(component, /data-testid="intake-crm-handoff-banner"/);
+  assert.match(component, /data-testid="intake-crm-handoff-link"/);
+  assert.match(component, /href="\/direct-entry\/workers\?tab=crm-handoff"/);
+  assert.match(component, /Mở danh sách chờ tiếp nhận/);
+  assert.match(component, /data-testid="intake-crm-handoff-dismiss"/);
+  assert.match(component, /project_id:\s*initialProjectId \|\| current\.step2Form\.project_id/);
+  assert.match(component, /CRM_NOTIFICATIONS_CHANGED_EVENT/);
+
+  for (const relPath of [
+    "./root-worker-profile-detail-dialog.tsx",
+    "./crm-pending-handoffs-panel.tsx",
+  ]) {
+    const src = readFileSync(new URL(relPath, import.meta.url), "utf8");
+    assert.deepEqual(findCurrentTargetInFunctionalStateUpdaters(src), []);
+  }
+
+  // 2. Behavioral mount of WorkerIntakeTwoStep for BOTH banner (Step 1) and worker_id + project_id prefill (Step 2)
+  const Module = (await import("node:module")).default;
+  const path = (await import("node:path")).default;
+  const ts = (await import("typescript")).default;
+  const repoRoot = path.resolve(import.meta.dirname, "../../..");
+  const origLoad = Module._load;
+  const origTs = Module._extensions[".ts"];
+  const origTsx = Module._extensions[".tsx"];
+  const origFetch = globalThis.fetch;
+  const origWindow = globalThis.window;
+
+  let activeInst = null;
+  const equalDeps = (a, b) =>
+    Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((v, i) => Object.is(v, b[i]));
+  const reactShim = {
+    __esModule: true,
+    Fragment: "Fragment",
+    useState(initial) {
+      const inst = activeInst;
+      const i = inst.cursor++;
+      if (!inst.slots[i]) inst.slots[i] = { value: typeof initial === "function" ? initial() : initial };
+      const slot = inst.slots[i];
+      return [
+        slot.value,
+        (next) => {
+          if (inst.unmounted) return;
+          const v = typeof next === "function" ? next(slot.value) : next;
+          if (!Object.is(v, slot.value)) {
+            slot.value = v;
+            inst.dirty = true;
+          }
+        },
+      ];
+    },
+    useRef(initial) {
+      const inst = activeInst;
+      const i = inst.cursor++;
+      if (!inst.slots[i]) inst.slots[i] = { current: initial };
+      return inst.slots[i];
+    },
+    useMemo(fn, deps) {
+      const inst = activeInst;
+      const i = inst.cursor++;
+      const slot = inst.slots[i];
+      if (!slot || deps === undefined || !equalDeps(slot.deps, deps)) {
+        const value = fn();
+        inst.slots[i] = { deps, value };
+        return value;
+      }
+      return slot.value;
+    },
+    useCallback(fn, deps) {
+      return reactShim.useMemo(() => fn, deps);
+    },
+    useSyncExternalStore(_sub, getSnap) {
+      return getSnap();
+    },
+    useEffect(effect, deps) {
+      const inst = activeInst;
+      const i = inst.cursor++;
+      const prev = inst.slots[i];
+      if (!prev || deps === undefined || !equalDeps(prev.deps, deps)) {
+        const slot = { deps, cleanup: prev?.cleanup ?? null, setupFn: effect, registered: false };
+        inst.slots[i] = slot;
+        inst.pendingEffects.push(() => {
+          if (typeof slot.cleanup === "function") {
+            const fn = slot.cleanup;
+            slot.cleanup = null;
+            fn();
+          }
+          if (inst.unmounted) return;
+          const cleanup = slot.setupFn();
+          slot.cleanup = typeof cleanup === "function" ? cleanup : null;
+          if (!slot.registered) {
+            slot.registered = true;
+            inst.cleanups.add(() => {
+              if (typeof slot.cleanup === "function") {
+                const fn = slot.cleanup;
+                slot.cleanup = null;
+                fn();
+              }
+            });
+          }
+        });
+      } else {
+        prev.setupFn = effect;
+      }
+    },
+  };
+  const jsx = (type, props, key) => ({ type, props: props ?? {}, key: key ?? null });
+  const makeStub = (name) => {
+    const fn = ({ children }) => jsx("div", { children });
+    fn.__isStub = true;
+    Object.defineProperty(fn, "name", { value: name });
+    return fn;
+  };
+  const LinkStub = ({ href, children, ...rest }) => jsx("a", { href, ...rest, children });
+  const collectNodes = (node, out = []) => {
+    if (node == null || typeof node !== "object") return out;
+    if (Array.isArray(node)) {
+      for (const item of node) collectNodes(item, out);
+      return out;
+    }
+    if ("type" in node) {
+      out.push(node);
+      for (const value of Object.values(node.props ?? {})) {
+        if (value && typeof value === "object") collectNodes(value, out);
+      }
+    }
+    return out;
+  };
+  const textOf = (node) => {
+    if (node == null || typeof node === "boolean") return "";
+    if (typeof node === "string" || typeof node === "number") return String(node);
+    if (Array.isArray(node)) return node.map(textOf).join("");
+    if (typeof node === "object" && "props" in node) return textOf(node.props?.children);
+    return "";
+  };
+
+  const WORKER_ID = "11111111-2222-4333-8444-555555555555";
+  const PROJECT_B = "PRJ_BETA";
+  const fakeCatalog = {
+    effective_date: "2026-12-11",
+    projects: [
+      { project_id: "PRJ_ALPHA", display_name: "Dự án Alpha" },
+      { project_id: PROJECT_B, display_name: "Dự án Beta" },
+    ],
+    recruiters: [],
+    labor_types: [
+      { labor_type_key: "TEMPORARY", display_name: "Thời vụ", active: true, sort_order: 1 },
+    ],
+    collaborators: [],
+  };
+
+  const req = Module.createRequire(path.join(repoRoot, "package.json"));
+  const intakePath = path.join(repoRoot, "src/components/direct-entry/worker-intake-two-step.tsx");
+  const mounts = [];
+  const mountComponent = async (Component, props) => {
+    const inst = {
+      slots: [],
+      cursor: 0,
+      dirty: false,
+      unmounted: false,
+      pendingEffects: [],
+      cleanups: new Set(),
+      tree: null,
+    };
+    mounts.push(inst);
+    const render = () => {
+      inst.cursor = 0;
+      inst.dirty = false;
+      activeInst = inst;
+      inst.tree = Component(props);
+      activeInst = null;
+      const effects = inst.pendingEffects.splice(0);
+      for (const fn of effects) fn();
+    };
+    const flush = async () => {
+      for (let i = 0; i < 12; i += 1) {
+        await Promise.resolve();
+        await new Promise((r) => setTimeout(r, 0));
+        if (inst.dirty) render();
+        else break;
+      }
+    };
+    render();
+    await flush();
+    return { inst, flush };
+  };
+
+  let handoffsCountResponse = 3;
+  let handoffsStatus = 200;
+
+  try {
+    globalThis.window = {
+      addEventListener() {},
+      removeEventListener() {},
+      dispatchEvent() {
+        return true;
+      },
+      sessionStorage: {
+        getItem() {
+          return null;
+        },
+        setItem() {},
+        removeItem() {},
+      },
+    };
+    globalThis.fetch = async (url) => {
+      const urlStr = String(url);
+      if (urlStr === "/api/crm/handoffs") {
+        if (handoffsStatus !== 200) {
+          return Response.json({ ok: false, code: "CRM_FORBIDDEN" }, { status: handoffsStatus });
+        }
+        return Response.json(
+          { ok: true, data: { total_count: handoffsCountResponse, items: [] } },
+          { status: 200 },
+        );
+      }
+      if (urlStr === `/api/direct-entry/worker-profiles/${WORKER_ID}`) {
+        return Response.json(
+          {
+            ok: true,
+            profile: {
+              worker_id: WORKER_ID,
+              worker_code: "NLD-0002947",
+              identity_status: "VERIFIED",
+              display_name: "Nguyễn Thị Handoff",
+              date_of_birth: "1996-05-12",
+              gender: "FEMALE",
+              phone: "0912345678",
+              address: "Hà Nội",
+              national_id_kind: "CCCD_12",
+              national_id: "001234567890",
+              national_id_masked: "001******890",
+              cccd_ref: "ref-1",
+              national_id_issued_at: "2022-01-01",
+              national_id_issued_place: "Cục CS QLHC",
+              version: 2,
+              cccd_locked: false,
+              created_at: "2026-12-01T00:00:00.000Z",
+              updated_at: "2026-12-01T00:00:00.000Z",
+              allowed_actions: {
+                can_intake_edit: true,
+                can_privileged_edit: false,
+                can_privileged_edit_cccd: false,
+                can_attach_project: true,
+              },
+              episode_count: 0,
+              requested_worker_id: WORKER_ID,
+              merged_from_worker_id: null,
+              episodes: [],
+              revisions: null,
+            },
+          },
+          { status: 200 },
+        );
+      }
+      return Response.json({ ok: true }, { status: 200 });
+    };
+
+    Module._load = function patchedLoad(request, parent, isMain) {
+      if (request === "react") return reactShim;
+      if (request === "react/jsx-runtime") return { jsx, jsxs: jsx, Fragment: "Fragment" };
+      if (request === "next/link") return { __esModule: true, default: LinkStub };
+      if (request === "jsqr") return { __esModule: true, default: () => null };
+      if (request === "lucide-react") {
+        return new Proxy({}, { get: (_, p) => (p === "__esModule" ? true : makeStub(String(p))) });
+      }
+      if (request.endsWith(".css")) return new Proxy({}, { get: (_, p) => String(p) });
+      if (request === "@/components/ui/notify-provider") {
+        const noop = () => {};
+        return { __esModule: true, useNotify: () => ({ success: noop, error: noop, warning: noop, info: noop }) };
+      }
+      if (request === "@/components/direct-entry/crm-pending-handoffs-panel") {
+        return {
+          __esModule: true,
+          CRM_HANDOFFS_ENDPOINT: "/api/crm/handoffs",
+          CRM_NOTIFICATIONS_CHANGED_EVENT: "bi:crm-notifications-changed",
+          parseCrmPendingHandoffsResponse: (payload) =>
+            payload?.ok === true && payload?.data
+              ? { total_count: payload.data.total_count ?? 0, items: payload.data.items ?? [] }
+              : { total_count: 0, items: [] },
+        };
+      }
+      if (request.startsWith("@/components/")) {
+        return new Proxy({}, { get: (_, p) => (p === "__esModule" ? true : makeStub(String(p))) });
+      }
+      if (request.startsWith("@/")) {
+        return origLoad.call(this, path.join(repoRoot, "src", request.slice(2)), parent, isMain);
+      }
+      return origLoad.call(this, request, parent, isMain);
+    };
+
+    for (const ext of [".ts", ".tsx"]) {
+      Module._extensions[ext] = (mod, filename) => {
+        const compiled = ts.transpileModule(readFileSync(filename, "utf8"), {
+          fileName: filename,
+          compilerOptions: {
+            module: ts.ModuleKind.CommonJS,
+            target: ts.ScriptTarget.ES2022,
+            jsx: ts.JsxEmit.ReactJSX,
+            esModuleInterop: true,
+            allowImportingTsExtensions: true,
+          },
+        });
+        mod._compile(compiled.outputText, filename);
+      };
+    }
+
+    delete req.cache[intakePath];
+    const { WorkerIntakeTwoStep } = req(intakePath);
+
+    // 2a. Step 1 renders compact dismissible CRM reminder banner when total_count > 0
+    const step1Mount = await mountComponent(WorkerIntakeTwoStep, {
+      today: "2026-12-11",
+      catalog: fakeCatalog,
+      capabilities: ["entry_create"],
+    });
+    const banner = collectNodes(step1Mount.inst.tree).find(
+      (n) => n.props?.["data-testid"] === "intake-crm-handoff-banner",
+    );
+    assert.ok(banner);
+    assert.ok(textOf(banner).includes("Có 3 ứng viên từ CRM đang chờ bạn tiếp nhận vào dự án."));
+    const bannerLink = collectNodes(banner).find(
+      (n) => n.props?.["data-testid"] === "intake-crm-handoff-link",
+    );
+    assert.ok(bannerLink);
+    assert.equal(bannerLink.props.href, "/direct-entry/workers?tab=crm-handoff");
+    assert.equal(textOf(bannerLink), "Mở danh sách chờ tiếp nhận");
+
+    // Dismissing hides the banner cleanly
+    collectNodes(banner)
+      .find((n) => n.props?.["data-testid"] === "intake-crm-handoff-dismiss")
+      .props.onClick();
+    await step1Mount.flush();
+    assert.equal(
+      collectNodes(step1Mount.inst.tree).find(
+        (n) => n.props?.["data-testid"] === "intake-crm-handoff-banner",
+      ),
+      undefined,
+    );
+
+    // 2b. Fail-open on 403 -> banner stays hidden
+    handoffsStatus = 403;
+    const deniedBannerMount = await mountComponent(WorkerIntakeTwoStep, {
+      today: "2026-12-11",
+      catalog: fakeCatalog,
+      capabilities: ["entry_create"],
+    });
+    assert.equal(
+      collectNodes(deniedBannerMount.inst.tree).find(
+        (n) => n.props?.["data-testid"] === "intake-crm-handoff-banner",
+      ),
+      undefined,
+    );
+
+    // 2c. /direct-entry?worker_id=<id>&project_id=<target_project_id> auto-loads worker_id into Step 2 AND pre-selects project_id
+    handoffsStatus = 200;
+    handoffsCountResponse = 1;
+    const step2PrefillMount = await mountComponent(WorkerIntakeTwoStep, {
+      today: "2026-12-11",
+      catalog: fakeCatalog,
+      capabilities: ["entry_create"],
+      initialWorkerId: WORKER_ID,
+      initialProjectId: PROJECT_B,
+    });
+    const step2Card = collectNodes(step2PrefillMount.inst.tree).find(
+      (n) => n.props?.["data-testid"] === "intake-step-2",
+    );
+    assert.ok(step2Card);
+    assert.ok(textOf(step2Card).includes("NLD-0002947"));
+    assert.ok(textOf(step2Card).includes("Nguyễn Thị Handoff"));
+    const projectSelect = collectNodes(step2Card).find(
+      (n) => n.props?.["data-testid"] === "intake-step2-project",
+    );
+    assert.ok(projectSelect);
+    assert.equal(projectSelect.props.value, PROJECT_B);
+
+    // 2d. Masked phone in Step 1 lookup + inline edit omits phone when blank, rejects '*', and submits real phone
+    const maskedWorker = {
+      worker_id: WORKER_ID,
+      worker_code: "NLD-0003843",
+      identity_status: "VERIFIED",
+      display_name: "Dương Trung Thành",
+      date_of_birth: null,
+      gender: "MALE",
+      phone: "03****2856",
+      phone_masked: true,
+      address: "Bắc Ninh",
+      national_id_kind: "CCCD_12",
+      national_id: "026208007755",
+      national_id_masked: "026******755",
+      cccd_ref: "CCCD_REF_1",
+      national_id_issued_at: null,
+      national_id_issued_place: null,
+      version: 1,
+      cccd_locked: true,
+      created_at: "2026-12-01T00:00:00.000Z",
+      updated_at: "2026-12-01T00:00:00.000Z",
+      allowed_actions: {
+        can_intake_edit: true,
+        can_privileged_edit: false,
+        can_privileged_edit_cccd: false,
+        can_attach_project: true,
+      },
+      episode_count: 1,
+      active_episodes: [],
+      loan_home_candidates: [],
+    };
+    const patchCalls = [];
+    const prevFetchForMask = globalThis.fetch;
+    globalThis.fetch = async (url, init) => {
+      const u = String(url);
+      if (u === "/api/direct-entry/worker-profiles/lookup" && init?.method === "POST") {
+        return Response.json(
+          {
+            ok: true,
+            status: "EXISTING_PROFILE",
+            cccd_ref: "CCCD_REF_1",
+            national_id: "026208007755",
+            national_id_masked: "026******755",
+            profile: maskedWorker,
+            reconciliation: null,
+          },
+          { status: 200 },
+        );
+      }
+      if (u === `/api/direct-entry/worker-profiles/${WORKER_ID}` && init?.method === "PATCH") {
+        const payload = JSON.parse(String(init.body));
+        patchCalls.push(payload);
+        const nextPhone =
+          Object.hasOwn(payload.patch, "phone") ? payload.patch.phone : maskedWorker.phone;
+        return Response.json(
+          {
+            ok: true,
+            worker_id: WORKER_ID,
+            version: 2,
+            changed_fields: Object.keys(payload.patch),
+            replayed: false,
+            profile: {
+              ...maskedWorker,
+              display_name: payload.patch.display_name ?? maskedWorker.display_name,
+              phone: nextPhone ?? "03****2856",
+              phone_masked: true,
+              version: 2,
+            },
+          },
+          { status: 200 },
+        );
+      }
+      return prevFetchForMask(url, init);
+    };
+
+    const maskMount = await mountComponent(WorkerIntakeTwoStep, {
+      today: "2026-12-11",
+      catalog: fakeCatalog,
+      capabilities: ["entry_create"],
+    });
+    const lookupInput = collectNodes(maskMount.inst.tree).find(
+      (n) => n.props?.["data-testid"] === "intake-cccd-input",
+    );
+    assert.ok(lookupInput);
+    lookupInput.props.onChange({ currentTarget: { value: "026208007755" } });
+    await maskMount.flush();
+
+    const phoneHint = collectNodes(maskMount.inst.tree).find(
+      (n) => n.props?.["data-testid"] === "intake-existing-phone-masked-hint",
+    );
+    assert.ok(phoneHint);
+    const editBtn = collectNodes(maskMount.inst.tree).find(
+      (n) => n.props?.["data-testid"] === "intake-inline-edit-btn",
+    );
+    assert.ok(editBtn);
+    editBtn.props.onClick();
+    await maskMount.flush();
+
+    const inlineForm = collectNodes(maskMount.inst.tree).find(
+      (n) => n.props?.["data-testid"] === "intake-inline-edit-form",
+    );
+    assert.ok(inlineForm);
+    const phoneInput = collectNodes(inlineForm).find(
+      (n) => n.type === "input" && n.props?.type === "tel",
+    );
+    assert.ok(phoneInput);
+    assert.equal(phoneInput.props.value, "", "Masked phone must not be prefilled into inline edit input");
+
+    // Submitting without typing phone omits `phone` from PATCH
+    await inlineForm.props.onSubmit({ preventDefault() {} });
+    await maskMount.flush();
+    assert.equal(patchCalls.length, 1);
+    assert.equal(Object.hasOwn(patchCalls[0].patch, "phone"), false);
+
+    // Re-open, type '*' -> client blocks with WORKER_PHONE_INVALID, then type real phone -> sends PATCH
+    const editBtn2 = collectNodes(maskMount.inst.tree).find(
+      (n) => n.props?.["data-testid"] === "intake-inline-edit-btn",
+    );
+    editBtn2.props.onClick();
+    await maskMount.flush();
+    const form2 = collectNodes(maskMount.inst.tree).find(
+      (n) => n.props?.["data-testid"] === "intake-inline-edit-form",
+    );
+    const phoneInput2 = collectNodes(form2).find((n) => n.type === "input" && n.props?.type === "tel");
+    phoneInput2.props.onChange({ currentTarget: { value: "03****2856" } });
+    await maskMount.flush();
+    const form2AfterInput = collectNodes(maskMount.inst.tree).find(
+      (n) => n.props?.["data-testid"] === "intake-inline-edit-form",
+    );
+    await form2AfterInput.props.onSubmit({ preventDefault() {} });
+    await maskMount.flush();
+    assert.equal(patchCalls.length, 1, "Phone containing '*' must be blocked client-side");
+
+    const form3 = collectNodes(maskMount.inst.tree).find(
+      (n) => n.props?.["data-testid"] === "intake-inline-edit-form",
+    );
+    const tel3 = collectNodes(form3).find((n) => n.type === "input" && n.props?.type === "tel");
+    tel3.props.onChange({ currentTarget: { value: "0988777666" } });
+    await maskMount.flush();
+    const form3AfterInput = collectNodes(maskMount.inst.tree).find(
+      (n) => n.props?.["data-testid"] === "intake-inline-edit-form",
+    );
+    await form3AfterInput.props.onSubmit({ preventDefault() {} });
+    await maskMount.flush();
+    assert.equal(patchCalls.length, 2);
+    assert.equal(patchCalls[1].patch.phone, "0988777666");
+  } finally {
+    for (const inst of mounts) {
+      inst.unmounted = true;
+      for (const cleanup of [...inst.cleanups]) cleanup();
+    }
+    delete req.cache[intakePath];
+    Module._load = origLoad;
+    Module._extensions[".ts"] = origTs;
+    Module._extensions[".tsx"] = origTsx;
+    globalThis.fetch = origFetch;
+    globalThis.window = origWindow;
   }
 });

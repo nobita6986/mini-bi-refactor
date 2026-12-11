@@ -5,10 +5,12 @@ import { test } from "node:test";
 
 import {
   handleGetCrmDisputes,
+  handleGetCrmHandoffs,
   handleGetCrmLeads,
   handleGetCrmNotifications,
   handleGetCrmOffboarding,
   handleManageStopCare,
+  handlePostCrmAcknowledgeIntakeMismatch,
   handlePostCrmAppointment,
   handlePostCrmAssign,
   handlePostCrmAttempt,
@@ -16,7 +18,10 @@ import {
   handlePostCrmDisputesLookup,
   handlePostCrmNotificationsRead,
   handlePostCrmOffboardingEnqueue,
+  handlePostCrmRecheckCycleDispute,
+  handlePostCrmRejectHandoff,
   handlePostCrmResolveDispute,
+  handlePostCrmRespondQldaDispute,
   handlePostCrmTags,
 } from "./crm-api.ts";
 import {
@@ -29,6 +34,7 @@ import {
   crmCareCycleDetailSchema,
   crmHttpStatusForError,
   crmNotificationsListResponseSchema,
+  crmPmPendingHandoffsListResponseSchema,
   crmTodayWorkspaceSchema,
   formatCrmAttemptOutcomeLabel,
   normalizeCrmDisputeLookupKey,
@@ -109,6 +115,7 @@ test("Hotfix 2 retires WAITING_INTAKE / JOINING / CONNECTED_SCHEDULED_JOINING wh
     "NEW",
     "CONTACTING",
     "INTERVIEW_SCHEDULED",
+    "PENDING_INTAKE",
     "CONVERTED",
     "CLOSED_NO_CONVERT",
   ]);
@@ -122,7 +129,7 @@ test("Hotfix 2 retires WAITING_INTAKE / JOINING / CONNECTED_SCHEDULED_JOINING wh
     "NEW",
     "CONTACTING",
     "INTERVIEW_SCHEDULED",
-    "CONVERTED",
+    "PENDING_INTAKE",
   ]);
   assert.deepEqual(CRM_APPOINTMENT_KINDS, ["CALLBACK", "INTERVIEW"]);
   assert.equal(CRM_ATTEMPT_OUTCOMES.includes("CONNECTED_SCHEDULED_JOINING"), false);
@@ -1019,6 +1026,8 @@ test("Hotfix 2 route handlers declare nodejs/force-dynamic/server-only and zero 
     ["disputes/route.ts", ["export async function GET", "export async function POST"]],
     ["disputes/lookup/route.ts", ["export async function POST"]],
     ["disputes/[disputeId]/resolve/route.ts", ["export async function POST", "await context.params"]],
+    ["handoffs/route.ts", ["export async function GET"]],
+    ["handoffs/[conversionId]/reject/route.ts", ["export async function POST", "await context.params"]],
   ];
   for (const [rel, needles] of expectedRoutes) {
     const src = readFileSync(path.join(apiRoot, rel), "utf8");
@@ -1089,4 +1098,521 @@ test("Unified Pool & Stop-Care boundaries: CRM_BOD_VIEWER and non-manager forbid
     assert.equal(res.headers.get("cache-control"), "private, no-store");
     assert.deepEqual(await res.json(), { ok: false, code: "CRM_FORBIDDEN" });
   }
+});
+
+test("/api/crm/handoffs GET & POST reject support pure internal PM without CRM role, block BoD/external with 403, and enforce CSRF + validation + conflict", async () => {
+  const CONVERSION_ID = "99999999-9999-4999-8999-999999999999";
+  const WORKER_ID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+  const pendingHandoffItem = {
+    conversion_id: CONVERSION_ID,
+    care_cycle_id: CYCLE_ID,
+    worker_id: WORKER_ID,
+    worker_code: "NLD-0002947",
+    full_name: "Nguyễn Văn A",
+    national_id: "001200012345",
+    national_id_masked: "********2345",
+    phone: "0912345678",
+    target_project_id: "PRJ_B",
+    target_project_name: "Dự án B",
+    advisor_app_user_id: APP_USER_ID,
+    advisor_display_name: "Nguyễn Thị Hoa",
+    advisor_recruiter_id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+    handoff_note: "Ứng viên đi làm sáng mai",
+    created_at: "2026-12-11T03:00:00.000Z",
+    protection_expires_at: "2027-01-10T03:00:00.000Z",
+  };
+
+  // 1. Pure internal PM (no CRM role; crm_resolve_actor_access MUST NOT be called)
+  const pmSetup = makeDeps(
+    async (fn) => {
+      if (fn === "crm_resolve_actor_access") {
+        throw new Error("crm_resolve_actor_access must NOT be called for /api/crm/handoffs");
+      }
+      if (fn === "crm_list_pm_pending_handoffs_v1") {
+        return { data: { total_count: 1, items: [pendingHandoffItem] }, error: null };
+      }
+      if (fn === "crm_reject_pm_handoff_v1") {
+        return {
+          data: {
+            conversion_id: CONVERSION_ID,
+            care_cycle_id: CYCLE_ID,
+            status: "REJECTED",
+            reason: "Ứng viên không đến nhận việc",
+            cycle_stage: "CONTACTING",
+            replayed: false,
+          },
+          error: null,
+        };
+      }
+      throw new Error(`unexpected rpc ${fn}`);
+    },
+    { display_name: "QLDA Không Có Quyền CRM", capabilities: [], scopes: [] },
+  );
+
+  const getAllRes = await handleGetCrmHandoffs(
+    makeRequest("/api/crm/handoffs"),
+    "true",
+    pmSetup.dependencies,
+  );
+  assert.equal(getAllRes.status, 200);
+  assert.equal(getAllRes.headers.get("cache-control"), "private, no-store");
+  const getAllJson = await getAllRes.json();
+  assert.equal(getAllJson.ok, true);
+  assert.equal(crmPmPendingHandoffsListResponseSchema.safeParse(getAllJson.data).success, true);
+  assert.equal(getAllJson.data.total_count, 1);
+  assert.deepEqual(pmSetup.calls[0], {
+    fn: "crm_list_pm_pending_handoffs_v1",
+    args: {
+      p_auth_subject: AUTH_SUBJECT,
+      p_app_user_id: APP_USER_ID,
+      p_project_id: null,
+    },
+  });
+
+  const getProjRes = await handleGetCrmHandoffs(
+    makeRequest("/api/crm/handoffs?project_id=PRJ_B"),
+    "true",
+    pmSetup.dependencies,
+  );
+  assert.equal(getProjRes.status, 200);
+  assert.equal(pmSetup.calls[1].args.p_project_id, "PRJ_B");
+
+  const rejectRes = await handlePostCrmRejectHandoff(
+    makeRequest(`/api/crm/handoffs/${CONVERSION_ID}/reject`, {
+      method: "POST",
+      headers: { "idempotency-key": "idem-pm-reject-1" },
+      body: { reason: "  Ứng viên không đến nhận việc  " },
+    }),
+    CONVERSION_ID,
+    "true",
+    pmSetup.dependencies,
+  );
+  assert.equal(rejectRes.status, 200);
+  assert.equal(rejectRes.headers.get("cache-control"), "private, no-store");
+  assert.deepEqual(await rejectRes.json(), {
+    ok: true,
+    data: {
+      conversion_id: CONVERSION_ID,
+      care_cycle_id: CYCLE_ID,
+      status: "REJECTED",
+      reason: "Ứng viên không đến nhận việc",
+      cycle_stage: "CONTACTING",
+      replayed: false,
+    },
+  });
+  assert.deepEqual(pmSetup.calls[2], {
+    fn: "crm_reject_pm_handoff_v1",
+    args: {
+      p_auth_subject: AUTH_SUBJECT,
+      p_app_user_id: APP_USER_ID,
+      p_conversion_id: CONVERSION_ID,
+      p_reason: "Ứng viên không đến nhận việc",
+      p_idempotency_key: "idem-pm-reject-1",
+    },
+  });
+
+  // 2. BoD-only / wrong-project PM -> 403 CRM_FORBIDDEN; non-pending -> 409 HANDOFF_NOT_PENDING
+  const bodSetup = makeDeps(async () => ({
+    data: null,
+    error: { code: "PT403", message: "CRM_FORBIDDEN" },
+  }));
+  const bodListRes = await handleGetCrmHandoffs(
+    makeRequest("/api/crm/handoffs"),
+    "true",
+    bodSetup.dependencies,
+  );
+  assert.equal(bodListRes.status, 403);
+  assert.equal(bodListRes.headers.get("cache-control"), "private, no-store");
+  assert.deepEqual(await bodListRes.json(), { ok: false, code: "CRM_FORBIDDEN" });
+
+  const bodRejectRes = await handlePostCrmRejectHandoff(
+    makeRequest(`/api/crm/handoffs/${CONVERSION_ID}/reject`, {
+      method: "POST",
+      headers: { "idempotency-key": "idem-bod-reject" },
+      body: { reason: "Không đủ điều kiện" },
+    }),
+    CONVERSION_ID,
+    "true",
+    bodSetup.dependencies,
+  );
+  assert.equal(bodRejectRes.status, 403);
+  assert.deepEqual(await bodRejectRes.json(), { ok: false, code: "CRM_FORBIDDEN" });
+
+  const conflictSetup = makeDeps(async () => ({
+    data: null,
+    error: { code: "PT409", message: "HANDOFF_NOT_PENDING" },
+  }));
+  const conflictRes = await handlePostCrmRejectHandoff(
+    makeRequest(`/api/crm/handoffs/${CONVERSION_ID}/reject`, {
+      method: "POST",
+      headers: { "idempotency-key": "idem-dup-reject" },
+      body: { reason: "Đã xử lý trước đó" },
+    }),
+    CONVERSION_ID,
+    "true",
+    conflictSetup.dependencies,
+  );
+  assert.equal(conflictRes.status, 409);
+  assert.equal(conflictRes.headers.get("cache-control"), "private, no-store");
+  assert.deepEqual(await conflictRes.json(), { ok: false, code: "HANDOFF_NOT_PENDING" });
+
+  // 3. CSRF, query/body validation, missing idempotency key, unauthenticated, external actor
+  const csrfRes = await handlePostCrmRejectHandoff(
+    makeRequest(`/api/crm/handoffs/${CONVERSION_ID}/reject`, {
+      method: "POST",
+      headers: { origin: "https://evil.example", host: "bi.local", "idempotency-key": "idem-csrf" },
+      body: { reason: "Không đến" },
+    }),
+    CONVERSION_ID,
+    "true",
+    pmSetup.dependencies,
+  );
+  assert.equal(csrfRes.status, 403);
+  assert.deepEqual(await csrfRes.json(), { ok: false, code: "CSRF_ORIGIN_MISMATCH" });
+
+  const badQuery = await handleGetCrmHandoffs(
+    makeRequest("/api/crm/handoffs?unknown=1"),
+    "true",
+    pmSetup.dependencies,
+  );
+  assert.equal(badQuery.status, 400);
+  assert.deepEqual(await badQuery.json(), { ok: false, code: "INVALID_QUERY" });
+
+  const shortReason = await handlePostCrmRejectHandoff(
+    makeRequest(`/api/crm/handoffs/${CONVERSION_ID}/reject`, {
+      method: "POST",
+      headers: { "idempotency-key": "idem-short" },
+      body: { reason: "ok" },
+    }),
+    CONVERSION_ID,
+    "true",
+    pmSetup.dependencies,
+  );
+  assert.equal(shortReason.status, 400);
+  assert.deepEqual(await shortReason.json(), { ok: false, code: "CRM_VALIDATION_ERROR" });
+
+  const missingIdem = await handlePostCrmRejectHandoff(
+    makeRequest(`/api/crm/handoffs/${CONVERSION_ID}/reject`, {
+      method: "POST",
+      body: { reason: "Không đến nhận việc" },
+    }),
+    CONVERSION_ID,
+    "true",
+    pmSetup.dependencies,
+  );
+  assert.equal(missingIdem.status, 400);
+  assert.deepEqual(await missingIdem.json(), { ok: false, code: "IDEMPOTENCY_KEY_INVALID" });
+
+  const unauthSetup = makeDeps(async () => ({ data: {}, error: null }));
+  unauthSetup.dependencies.resolveSession = async () => ({
+    actor: { ok: false, reason: "UNAUTHENTICATED" },
+  });
+  assert.equal(
+    (await handleGetCrmHandoffs(makeRequest("/api/crm/handoffs"), "true", unauthSetup.dependencies)).status,
+    401,
+  );
+
+  const extSetup = makeDeps(async () => ({ data: {}, error: null }), {
+    partner_account: {
+      partner_kind: "VENDOR",
+      partner_id: "v1",
+      account_state: "ACTIVE",
+      must_change_password: false,
+    },
+  });
+  assert.equal(
+    (await handleGetCrmHandoffs(makeRequest("/api/crm/handoffs"), "true", extSetup.dependencies)).status,
+    403,
+  );
+
+  // Notification schema accepts PROJECT_HANDOFF and PROJECT_HANDOFF_REJECTED
+  assert.equal(
+    crmNotificationsListResponseSchema.safeParse({
+      unread_count: 2,
+      items: [
+        {
+          notification_id: NOTIF_ID,
+          kind: "PROJECT_HANDOFF",
+          care_cycle_id: CYCLE_ID,
+          appointment_id: null,
+          dispute_id: null,
+          project_id: "PRJ_B",
+          title: "CRM bàn giao ứng viên nhận việc: Nguyễn Văn A (NLD-0002947)",
+          body: "Nguyễn Thị Hoa bàn giao ứng viên sang Dự án B.",
+          deep_link_path: "/workforce/workers?tab=crm-handoff",
+          is_read: false,
+          read_at: null,
+          created_at: "2026-12-11T03:00:00.000Z",
+        },
+        {
+          notification_id: DISPUTE_ID,
+          kind: "PROJECT_HANDOFF_REJECTED",
+          care_cycle_id: CYCLE_ID,
+          appointment_id: null,
+          dispute_id: null,
+          project_id: "PRJ_B",
+          title: "QLDA trả lại bàn giao: Nguyễn Văn A (NLD-0002947)",
+          body: "QLDA đã trả lại hồ sơ bàn giao. Lý do: Ứng viên đổi ý",
+          deep_link_path: "/crm/leads",
+          is_read: false,
+          read_at: null,
+          created_at: "2026-12-11T03:05:00.000Z",
+        },
+        {
+          notification_id: APPT_ID,
+          kind: "INTAKE_MISMATCH_ALERT",
+          care_cycle_id: CYCLE_ID,
+          appointment_id: null,
+          dispute_id: null,
+          project_id: "PRJ_A",
+          title: "Lệch tiếp nhận dự án: Hoàng Thị Dung (NLD-0001186)",
+          body: "Ứng viên được ghi nhận khác nguồn tuyển CRM.",
+          deep_link_path: `/crm/leads?open_cycle_id=${CYCLE_ID}`,
+          is_read: false,
+          read_at: null,
+          created_at: "2026-12-11T03:10:00.000Z",
+        },
+      ],
+    }).success,
+    true,
+  );
+});
+
+test("/api/crm/leads/[careCycleId]/acknowledge-mismatch confirms pending mismatch, enforces CSRF/idempotency, and maps PT409 MISMATCH_NOT_PENDING / DISPUTE_OPEN_CANNOT_ACKNOWLEDGE", async () => {
+  const CONVERSION_ID = "99999999-9999-4999-8999-999999999999";
+  const ackSetup = makeDeps(async (fn) => {
+    if (fn === "crm_acknowledge_intake_mismatch_v1") {
+      return {
+        data: {
+          care_cycle_id: CYCLE_ID,
+          conversion_id: CONVERSION_ID,
+          conversion_status: "CONFIRMED",
+          cycle_queue_state: "CLOSED",
+          cycle_stage: "CONVERTED",
+          entry_id: ENTRY_ID,
+          replayed: false,
+        },
+        error: null,
+      };
+    }
+    throw new Error(`unexpected rpc ${fn}`);
+  });
+
+  const okRes = await handlePostCrmAcknowledgeIntakeMismatch(
+    makeRequest(`/api/crm/leads/${CYCLE_ID}/acknowledge-mismatch`, {
+      method: "POST",
+      headers: { "idempotency-key": "idem-ack-mismatch-1" },
+      body: { note: "  Đồng ý ghi công theo thực tế  " },
+    }),
+    CYCLE_ID,
+    "true",
+    ackSetup.dependencies,
+  );
+  assert.equal(okRes.status, 200);
+  assert.equal(okRes.headers.get("cache-control"), "private, no-store");
+  assert.deepEqual(await okRes.json(), {
+    ok: true,
+    data: {
+      care_cycle_id: CYCLE_ID,
+      conversion_id: CONVERSION_ID,
+      conversion_status: "CONFIRMED",
+      cycle_queue_state: "CLOSED",
+      cycle_stage: "CONVERTED",
+      entry_id: ENTRY_ID,
+      replayed: false,
+    },
+  });
+  assert.deepEqual(ackSetup.calls[0], {
+    fn: "crm_acknowledge_intake_mismatch_v1",
+    args: {
+      p_auth_subject: AUTH_SUBJECT,
+      p_app_user_id: APP_USER_ID,
+      p_care_cycle_id: CYCLE_ID,
+      p_note: "Đồng ý ghi công theo thực tế",
+      p_idempotency_key: "idem-ack-mismatch-1",
+    },
+  });
+
+  for (const errToken of ["MISMATCH_NOT_PENDING", "DISPUTE_OPEN_CANNOT_ACKNOWLEDGE"]) {
+    const conflictDeps = makeDeps(async () => ({
+      data: null,
+      error: { code: "PT409", message: errToken },
+    }));
+    const res = await handlePostCrmAcknowledgeIntakeMismatch(
+      makeRequest(`/api/crm/leads/${CYCLE_ID}/acknowledge-mismatch`, {
+        method: "POST",
+        headers: { "idempotency-key": `idem-${errToken}` },
+        body: {},
+      }),
+      CYCLE_ID,
+      "true",
+      conflictDeps.dependencies,
+    );
+    assert.equal(res.status, 409);
+    assert.deepEqual(await res.json(), { ok: false, code: errToken });
+  }
+
+  const csrfRes = await handlePostCrmAcknowledgeIntakeMismatch(
+    makeRequest(`/api/crm/leads/${CYCLE_ID}/acknowledge-mismatch`, {
+      method: "POST",
+      headers: { origin: "https://evil.example", host: "bi.local", "idempotency-key": "idem-csrf" },
+      body: {},
+    }),
+    CYCLE_ID,
+    "true",
+    ackSetup.dependencies,
+  );
+  assert.equal(csrfRes.status, 403);
+  assert.deepEqual(await csrfRes.json(), { ok: false, code: "CSRF_ORIGIN_MISMATCH" });
+
+  const noIdemRes = await handlePostCrmAcknowledgeIntakeMismatch(
+    makeRequest(`/api/crm/leads/${CYCLE_ID}/acknowledge-mismatch`, {
+      method: "POST",
+      body: {},
+    }),
+    CYCLE_ID,
+    "true",
+    ackSetup.dependencies,
+  );
+  assert.equal(noIdemRes.status, 400);
+  assert.deepEqual(await noIdemRes.json(), { ok: false, code: "IDEMPOTENCY_KEY_INVALID" });
+});
+
+test("POST /api/crm/leads/[careCycleId]/recheck-dispute & POST /api/crm/disputes/[disputeId]/qlda-respond enforce CSRF, Idempotency-Key, validation, pure-QLDA bypass, and 409 error mapping", async () => {
+  const CONVERSION_ID = "99999999-9999-4999-8999-999999999999";
+
+  // 1. recheck-dispute calls crm_recheck_cycle_dispute_status_v1
+  const recheckSetup = makeDeps(async (fn) => {
+    if (fn === "crm_recheck_cycle_dispute_status_v1") {
+      return {
+        data: {
+          settled: true,
+          outcome: "CONFIRMED_FOR_ADVISOR",
+          auto_fixed: true,
+          care_cycle_id: CYCLE_ID,
+          queue_state: "CLOSED",
+          stage: "CONVERTED",
+          intake_status: null,
+          replayed: false,
+        },
+        error: null,
+      };
+    }
+    throw new Error(`unexpected rpc ${fn}`);
+  });
+
+  const recheckOk = await handlePostCrmRecheckCycleDispute(
+    makeRequest(`/api/crm/leads/${CYCLE_ID}/recheck-dispute`, {
+      method: "POST",
+      headers: { "idempotency-key": "idem-recheck-1" },
+      body: {},
+    }),
+    CYCLE_ID,
+    "true",
+    recheckSetup.dependencies,
+  );
+  assert.equal(recheckOk.status, 200);
+  const recheckJson = await recheckOk.json();
+  assert.equal(recheckJson.ok, true);
+  assert.equal(recheckJson.data.settled, true);
+  assert.deepEqual(recheckSetup.calls[0], {
+    fn: "crm_recheck_cycle_dispute_status_v1",
+    args: {
+      p_auth_subject: AUTH_SUBJECT,
+      p_app_user_id: APP_USER_ID,
+      p_care_cycle_id: CYCLE_ID,
+      p_idempotency_key: "idem-recheck-1",
+    },
+  });
+
+  // 2. qlda-respond skips crm_resolve_actor_access so pure internal QLDA without CRM role can respond
+  const qldaSetup = makeDeps(
+    async (fn) => {
+      if (fn === "crm_resolve_actor_access") {
+        throw new Error("crm_resolve_actor_access must NOT be called for /api/crm/disputes/[id]/qlda-respond");
+      }
+      if (fn === "crm_respond_qlda_attribution_dispute_v1") {
+        return {
+          data: {
+            dispute_id: DISPUTE_ID,
+            entry_id: ENTRY_ID,
+            care_cycle_id: CYCLE_ID,
+            conversion_id: CONVERSION_ID,
+            status: "APPROVED_FOR_CLAIMANT",
+            qlda_response_status: "HANDLED",
+            qlda_response_note: null,
+            qlda_responded_by_app_user_id: APP_USER_ID,
+            qlda_responded_at: "2026-12-11T12:00:00.000Z",
+            entry_recruiter_updated: true,
+            updated_recruiter_id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+            version: 2,
+            replayed: false,
+          },
+          error: null,
+        };
+      }
+      throw new Error(`unexpected rpc ${fn}`);
+    },
+    { display_name: "QLDA Thuần", capabilities: [], scopes: [] },
+  );
+
+  // DECLINED without >=3 char note fails validation 400 with 0 RPC calls
+  const badDecline = await handlePostCrmRespondQldaDispute(
+    makeRequest(`/api/crm/disputes/${DISPUTE_ID}/qlda-respond`, {
+      method: "POST",
+      headers: { "idempotency-key": "idem-qlda-bad" },
+      body: { decision: "DECLINED", note: "ok" },
+    }),
+    DISPUTE_ID,
+    "true",
+    qldaSetup.dependencies,
+  );
+  assert.equal(badDecline.status, 400);
+  assert.deepEqual(await badDecline.json(), { ok: false, code: "CRM_VALIDATION_ERROR" });
+  assert.equal(qldaSetup.calls.length, 0);
+
+  // HANDLED with empty note succeeds
+  const handledRes = await handlePostCrmRespondQldaDispute(
+    makeRequest(`/api/crm/disputes/${DISPUTE_ID}/qlda-respond`, {
+      method: "POST",
+      headers: { "idempotency-key": "idem-qlda-handled-1" },
+      body: { decision: "HANDLED" },
+    }),
+    DISPUTE_ID,
+    "true",
+    qldaSetup.dependencies,
+  );
+  assert.equal(handledRes.status, 200);
+  const handledJson = await handledRes.json();
+  assert.equal(handledJson.ok, true);
+  assert.equal(handledJson.data.entry_recruiter_updated, true);
+  assert.deepEqual(qldaSetup.calls[0], {
+    fn: "crm_respond_qlda_attribution_dispute_v1",
+    args: {
+      p_auth_subject: AUTH_SUBJECT,
+      p_app_user_id: APP_USER_ID,
+      p_dispute_id: DISPUTE_ID,
+      p_decision: "HANDLED",
+      p_note: null,
+      p_idempotency_key: "idem-qlda-handled-1",
+    },
+  });
+
+  // DISPUTE_QLDA_ALREADY_RESPONDED maps to 409
+  const alreadySetup = makeDeps(async () => ({
+    data: null,
+    error: { code: "PT409", message: "DISPUTE_QLDA_ALREADY_RESPONDED" },
+  }));
+  const conflictRes = await handlePostCrmRespondQldaDispute(
+    makeRequest(`/api/crm/disputes/${DISPUTE_ID}/qlda-respond`, {
+      method: "POST",
+      headers: { "idempotency-key": "idem-qlda-dup" },
+      body: { decision: "DECLINED", note: "Đã xác nhận nguồn riêng tại cổng" },
+    }),
+    DISPUTE_ID,
+    "true",
+    alreadySetup.dependencies,
+  );
+  assert.equal(conflictRes.status, 409);
+  assert.deepEqual(await conflictRes.json(), { ok: false, code: "DISPUTE_QLDA_ALREADY_RESPONDED" });
 });

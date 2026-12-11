@@ -50,6 +50,14 @@
   width: 100%;
 }
 
+@media (min-width: 768px) {
+  .workerDirectoryTable th,
+  .workerDirectoryTable td {
+    padding: 0.625rem 0.625rem;
+    vertical-align: top;
+  }
+}
+
 .rootSearchCard {
   display: flex;
   flex-direction: column;

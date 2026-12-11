@@ -27,7 +27,7 @@ const control = source("../app-shell/user-session-control.tsx");
 const page = source("../../app/login/page.tsx");
 const publicWorkerLogin = source("../worker-portal/public-worker-login.tsx");
 
-test("login form: native form, allowedModes toggle (BI HRP+Partner, Public NLD+Partner), single POST", () => {
+test("login form: native form, allowedModes toggle (BI HRP-only, Public NLD+Partner), single POST", () => {
   assert.match(form, /<form\b[^>]*\bmethod="post"[^>]*\bonSubmit=\{submit\}/);
   assert.match(form, /\/api\/auth\/login/);
   assert.match(form, /method: "POST"/);
@@ -125,7 +125,8 @@ test("login page la server page mong + Suspense + truyen allowedModes cho BI & P
   assert.match(page, /<LoginGate/);
   assert.match(page, /isWorkerPortalEnabled\(process\.env\.WORKER_PORTAL_ENABLED\)/);
   assert.match(page, /process\.env\.DIRECT_ENTRY_API_ENABLED === "true"/);
-  assert.match(page, /allowedModes=\{\["hrp", "partner"\]\}/);
+  assert.match(page, /allowedModes=\{\["hrp"\]\}/);
+  assert.doesNotMatch(page, /allowedModes=\{\["hrp",\s*"partner"\]\}/);
   assert.match(page, /workerPortalEnabled=\{workerPortalEnabled\}/);
   assert.match(gate, /workerPortalEnabled = false/);
   assert.match(gate, /workerPortalEnabled=\{workerPortalEnabled\}/);
@@ -489,7 +490,13 @@ function makeAuthActors() {
   return { fullAdmin, staffNonAdmin, vendor, ctv };
 }
 
-async function runGateSessionFlow({ nextParam, biMaintenanceActive, sessionResponse }) {
+async function runGateSessionFlow({
+  nextParam,
+  biMaintenanceActive,
+  sessionResponse,
+  allowedModes = ["hrp"],
+  publicPortalHost = false,
+}) {
   resetHookRuntime(nextParam);
   const origFetch = globalThis.fetch;
   globalThis.fetch = async (url) => {
@@ -498,7 +505,8 @@ async function runGateSessionFlow({ nextParam, biMaintenanceActive, sessionRespo
   };
   try {
     renderComponent(LoginGate, {
-      allowedModes: ["hrp", "partner"],
+      allowedModes,
+      publicPortalHost,
       biMaintenanceActive,
       biMaintenanceMessage: biMaintenanceActive ? "Bảo trì Web BI." : null,
     });
@@ -507,7 +515,8 @@ async function runGateSessionFlow({ nextParam, biMaintenanceActive, sessionRespo
     }
     await new Promise((resolve) => setTimeout(resolve, 0));
     const tree = renderComponent(LoginGate, {
-      allowedModes: ["hrp", "partner"],
+      allowedModes,
+      publicPortalHost,
       biMaintenanceActive,
       biMaintenanceMessage: biMaintenanceActive ? "Bảo trì Web BI." : null,
     });
@@ -528,10 +537,14 @@ async function runGatePlusFormSubmitFlow({
   identifier,
   password,
   loginResponse,
+  allowedModes = ["hrp"],
+  publicPortalHost = false,
 }) {
   const gateRes = await runGateSessionFlow({
     nextParam,
     biMaintenanceActive,
+    allowedModes,
+    publicPortalHost,
     sessionResponse: new Response(JSON.stringify({ ok: false, code: "AUTH_UNAUTHENTICATED" }), {
       status: 401,
       headers: { "Content-Type": "application/json" },
@@ -540,17 +553,19 @@ async function runGatePlusFormSubmitFlow({
   assert.ok(gateRes.loginFormEl, "401 session must render LoginForm");
   const formProps = gateRes.loginFormEl.props;
   assert.equal(formProps.rawNext, nextParam);
-  assert.equal(formProps.biMaintenanceActive, biMaintenanceActive);
+  assert.equal(formProps.biMaintenanceActive, !publicPortalHost && biMaintenanceActive);
 
   resetHookRuntime(nextParam);
   let tree = renderComponent(LoginForm, formProps);
-  if (loginMode) {
+  if (allowedModes.length > 1 && loginMode) {
+    const modeLabel =
+      loginMode === "partner" ? "Vendor/CTV" : loginMode === "worker" ? "NLĐ" : "HRP";
     const modeBtn = findElement(
       tree,
       (el) =>
         el.type === "button" &&
         typeof el.props?.onClick === "function" &&
-        collectText(el) === (loginMode === "partner" ? "Vendor/CTV" : "HRP"),
+        collectText(el) === modeLabel,
     );
     assert.ok(modeBtn, `mode button for ${loginMode} must exist`);
     modeBtn.props.onClick();
@@ -580,13 +595,14 @@ async function runGatePlusFormSubmitFlow({
   };
 }
 
-function makeServerLoginResponse({ actor, email, loginMode, maintenance }) {
+function makeServerLoginResponse({ actor, email, loginMode, maintenance, hostScope = "bi" }) {
+  const host = hostScope === "public-jobs" ? "hrpartner.vn" : "bi.hrpartner.vn";
   return createAuthLoginResponse(
-    new Request("https://bi.hrpartner.vn/api/auth/login", {
+    new Request(`https://${host}/api/auth/login`, {
       method: "POST",
       headers: {
-        Origin: "https://bi.hrpartner.vn",
-        Host: "bi.hrpartner.vn",
+        Origin: `https://${host}`,
+        Host: host,
         "Content-Type": "application/json",
       },
       body: JSON.stringify({ email, password: "secret", login_mode: loginMode }),
@@ -605,14 +621,49 @@ function makeServerLoginResponse({ actor, email, loginMode, maintenance }) {
       repository: { loadByAuthSubject: async () => null },
       resolveActor: async () => ({ ok: true, actor }),
       now: () => "2026-12-08T00:00:00Z",
-      hostScope: "bi",
+      hostScope,
       partnerPortalEnabled: true,
       getMaintenanceState: async () => maintenance,
     },
   );
 }
 
-test("LoginForm and LoginGate redirect Vendor, CTV, Full Admin, and non-admin staff consistently under BI and Portal maintenance", async () => {
+test("BI LoginForm hides mode switcher completely (HRP-only), while Public LoginForm keeps NLD + Vendor/CTV toggle", () => {
+  // BI host passes allowedModes=["hrp"] -> no role="group" mode switcher, even when ?next=/partner/finance
+  resetHookRuntime("/partner/finance");
+  const biTree = renderComponent(LoginForm, {
+    destination: "/dashboard",
+    rawNext: "/partner/finance",
+    allowedModes: ["hrp"],
+  });
+  assert.equal(
+    findElement(biTree, (el) => el.props?.role === "group"),
+    null,
+    "BI login form must not render HRP | Vendor/CTV mode switcher",
+  );
+  assert.equal(
+    findElement(biTree, (el) => el.type === "button" && collectText(el) === "Vendor/CTV"),
+    null,
+    "BI login form must never render Vendor/CTV tab",
+  );
+  const biLabel = findElement(biTree, (el) => el.type === "label" && el.props?.htmlFor === "login-email");
+  assert.equal(collectText(biLabel), "Mã đăng nhập hoặc Email");
+
+  // Public Jobs host passes allowedModes=["worker", "partner"] -> both NLĐ & Vendor/CTV tabs render
+  resetHookRuntime("/partner/finance");
+  const pubTree = renderComponent(LoginForm, {
+    destination: "/worker/profile",
+    rawNext: "/partner/finance",
+    allowedModes: ["worker", "partner"],
+  });
+  assert.ok(findElement(pubTree, (el) => el.props?.role === "group"));
+  assert.ok(findElement(pubTree, (el) => el.type === "button" && collectText(el) === "NLĐ"));
+  assert.ok(findElement(pubTree, (el) => el.type === "button" && collectText(el) === "Vendor/CTV"));
+  const pubLabel = findElement(pubTree, (el) => el.type === "label" && el.props?.htmlFor === "login-email");
+  assert.equal(collectText(pubLabel), "Mã Vendor/CTV");
+});
+
+test("LoginForm and LoginGate enforce BI HRP-only isolation and preserve public-jobs Vendor/CTV flows under BI and Portal maintenance", async () => {
   const { fullAdmin, staffNonAdmin, vendor, ctv } = makeAuthActors();
   const biOnly = { ...DEFAULT_ORG_MAINTENANCE_STATE, biEnabled: true, biMessage: "Bảo trì BI." };
   const portalOnly = { ...DEFAULT_ORG_MAINTENANCE_STATE, portalEnabled: true, portalMessage: "Bảo trì Portal." };
@@ -624,19 +675,22 @@ test("LoginForm and LoginGate redirect Vendor, CTV, Full Admin, and non-admin st
     portalMessage: "Bảo trì Portal.",
   };
 
-  // 1. BI maintenance ON, Portal OFF, BI host -> Vendor, CTV, Full Admin destinations match across LoginForm and LoginGate
-  for (const [label, actor, loginMode, identifier, nextParam, expectedUrl] of [
-    ["Vendor /login", vendor, "partner", "vendor_a", null, "/partner/recruitment"],
-    ["Vendor /login?next=/partner/finance", vendor, "partner", "vendor_a", "/partner/finance", "/partner/finance"],
-    ["CTV /login", ctv, "partner", "ctv_one", null, "/partner/profile"],
-    ["CTV /login?next=/partner/finance", ctv, "partner", "ctv_one", "/partner/finance", "/partner/finance"],
-    ["Full Admin /login", fullAdmin, "hrp", "admin@hrpartner.vn", null, "/admin/settings/maintenance"],
+  // 1. BI maintenance ON, Portal OFF:
+  //    - Public Jobs host: Vendor & CTV succeed and redirect to partner destinations
+  //    - BI host: Full Admin succeeds -> /admin/settings/maintenance; Vendor & CTV rejected 403 on BI host
+  for (const [label, actor, loginMode, identifier, nextParam, expectedUrl, hostScope, allowedModes, publicPortalHost] of [
+    ["Vendor public-jobs /login", vendor, "partner", "vendor_a", null, "/partner/recruitment", "public-jobs", ["worker", "partner"], true],
+    ["Vendor public-jobs /login?next=/partner/finance", vendor, "partner", "vendor_a", "/partner/finance", "/partner/finance", "public-jobs", ["worker", "partner"], true],
+    ["CTV public-jobs /login", ctv, "partner", "ctv_one", null, "/partner/profile", "public-jobs", ["worker", "partner"], true],
+    ["CTV public-jobs /login?next=/partner/finance", ctv, "partner", "ctv_one", "/partner/finance", "/partner/finance", "public-jobs", ["worker", "partner"], true],
+    ["Full Admin bi /login", fullAdmin, "hrp", "admin@hrpartner.vn", null, "/admin/settings/maintenance", "bi", ["hrp"], false],
   ]) {
     const loginRes = await makeServerLoginResponse({
       actor,
       email: identifier,
       loginMode,
       maintenance: biOnly,
+      hostScope,
     });
     assert.equal(loginRes.status, 200, `${label} login API status`);
     const formResult = await runGatePlusFormSubmitFlow({
@@ -646,20 +700,56 @@ test("LoginForm and LoginGate redirect Vendor, CTV, Full Admin, and non-admin st
       identifier,
       password: "secret",
       loginResponse: loginRes,
+      allowedModes,
+      publicPortalHost,
     });
     assert.deepEqual(formResult.replaced, [expectedUrl], `${label} LoginForm redirect`);
 
     const sessionRes = await createAuthSessionResponse(
       async () => ({ actor: { ok: true, actor } }),
-      { hostScope: "bi", getMaintenanceState: async () => biOnly },
+      { hostScope, getMaintenanceState: async () => biOnly },
     );
     assert.equal(sessionRes.status, 200, `${label} session API status`);
     const gateResult = await runGateSessionFlow({
       nextParam,
       biMaintenanceActive: true,
       sessionResponse: sessionRes,
+      allowedModes,
+      publicPortalHost,
     });
     assert.deepEqual(gateResult.replaced, [expectedUrl], `${label} LoginGate redirect`);
+  }
+
+  // Vendor & CTV strictly blocked on BI host even when Portal maintenance is OFF
+  for (const [label, actor, code] of [
+    ["Vendor on BI", vendor, "vendor_a"],
+    ["CTV on BI", ctv, "ctv_one"],
+  ]) {
+    const biPartnerLogin = await makeServerLoginResponse({
+      actor,
+      email: code,
+      loginMode: "partner",
+      maintenance: DEFAULT_ORG_MAINTENANCE_STATE,
+      hostScope: "bi",
+    });
+    assert.equal(biPartnerLogin.status, 403, `${label} login 403`);
+    assert.equal((await biPartnerLogin.json()).code, "AUTH_LOGIN_MODE_MISMATCH");
+
+    const biPartnerSession = await createAuthSessionResponse(
+      async () => ({ actor: { ok: true, actor } }),
+      { hostScope: "bi", getMaintenanceState: async () => DEFAULT_ORG_MAINTENANCE_STATE },
+    );
+    assert.equal(biPartnerSession.status, 403, `${label} session 403`);
+    assert.equal((await biPartnerSession.clone().json()).code, "ACCOUNT_NOT_AVAILABLE");
+    const biPartnerGate = await runGateSessionFlow({
+      nextParam: "/partner/finance",
+      biMaintenanceActive: false,
+      sessionResponse: biPartnerSession,
+      allowedModes: ["hrp"],
+      publicPortalHost: false,
+    });
+    assert.deepEqual(biPartnerGate.replaced, [], `${label} must never redirect to /partner on BI`);
+    assert.match(biPartnerGate.alertText, /Đăng xuất/);
   }
 
   // Non-Full-Admin staff under BI maintenance: server returns 503 MAINTENANCE_MODE (scope: "bi")
@@ -668,6 +758,7 @@ test("LoginForm and LoginGate redirect Vendor, CTV, Full Admin, and non-admin st
     email: "hr@hrpartner.vn",
     loginMode: "hrp",
     maintenance: biOnly,
+    hostScope: "bi",
   });
   assert.equal(staffLoginRes.status, 503);
   assert.equal((await staffLoginRes.clone().json()).scope, "bi");
@@ -695,7 +786,7 @@ test("LoginForm and LoginGate redirect Vendor, CTV, Full Admin, and non-admin st
   assert.deepEqual(staffGateResult.replaced, []);
   assert.match(staffGateResult.alertText, /Bảo trì BI\./);
 
-  // 2. Portal maintenance ON -> Vendor & CTV receive 503 MAINTENANCE_MODE (scope: "portal")
+  // 2. Portal maintenance ON on public-jobs host -> Vendor & CTV receive 503 MAINTENANCE_MODE (scope: "portal")
   for (const [label, actor, code] of [
     ["Vendor", vendor, "vendor_a"],
     ["CTV", ctv, "ctv_one"],
@@ -705,6 +796,7 @@ test("LoginForm and LoginGate redirect Vendor, CTV, Full Admin, and non-admin st
       email: code,
       loginMode: "partner",
       maintenance: portalOnly,
+      hostScope: "public-jobs",
     });
     assert.equal(portalLoginRes.status, 503, `${label} login 503`);
     assert.equal((await portalLoginRes.clone().json()).code, "MAINTENANCE_MODE");
@@ -712,7 +804,7 @@ test("LoginForm and LoginGate redirect Vendor, CTV, Full Admin, and non-admin st
 
     const portalSessionRes = await createAuthSessionResponse(
       async () => ({ actor: { ok: true, actor } }),
-      { hostScope: "bi", getMaintenanceState: async () => portalOnly },
+      { hostScope: "public-jobs", getMaintenanceState: async () => portalOnly },
     );
     assert.equal(portalSessionRes.status, 503, `${label} session 503`);
     assert.equal((await portalSessionRes.clone().json()).scope, "portal");
@@ -724,6 +816,7 @@ test("LoginForm and LoginGate redirect Vendor, CTV, Full Admin, and non-admin st
     email: "admin@hrpartner.vn",
     loginMode: "hrp",
     maintenance: bothOn,
+    hostScope: "bi",
   });
   assert.equal(bothAdminLogin.status, 200);
   const bothAdminForm = await runGatePlusFormSubmitFlow({
@@ -753,6 +846,7 @@ test("LoginForm and LoginGate redirect Vendor, CTV, Full Admin, and non-admin st
     email: "hr@hrpartner.vn",
     loginMode: "hrp",
     maintenance: bothOn,
+    hostScope: "bi",
   });
   assert.equal(bothStaffLogin.status, 503);
   assert.equal((await bothStaffLogin.json()).scope, "bi");

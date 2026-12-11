@@ -195,6 +195,15 @@ import {
   CRM_V1_UNIFIED_POOL_MIGRATION_NAME,
   CRM_V1_UNIFIED_POOL_RPC_SIGNATURES,
   CRM_V1_UNIFIED_POOL_REPLACED_RPC_SIGNATURES,
+  CRM_QLDA_HANDOFF_MIGRATION_NAME,
+  CRM_QLDA_HANDOFF_RPC_SIGNATURES,
+  CRM_QLDA_HANDOFF_REPLACED_RPC_SIGNATURES,
+  CRM_PENDING_INTAKE_MISMATCH_MIGRATION_NAME,
+  CRM_PENDING_INTAKE_MISMATCH_RPC_SIGNATURES,
+  CRM_PENDING_INTAKE_MISMATCH_REPLACED_RPC_SIGNATURES,
+  CRM_DISPUTE_QLDA_AND_RESOLVER_MIGRATION_NAME,
+  CRM_DISPUTE_QLDA_AND_RESOLVER_RPC_SIGNATURES,
+  CRM_DISPUTE_QLDA_AND_RESOLVER_REPLACED_RPC_SIGNATURES,
   PUBLIC_JOB_APPLICATIONS_MIGRATION_NAME,
   PUBLIC_JOB_APPLICATIONS_RPC_SIGNATURES,
   WORK_REPORT_ASSIGNMENT_ACCESS_PROBE_RPC_SIGNATURE,
@@ -208,6 +217,8 @@ import {
   BI_UNIVERSAL_HOME_RPC_SIGNATURES,
   VENDOR_FINANCE_ENTRIES_BATCH_MIGRATION_NAME,
   VENDOR_FINANCE_ENTRIES_BATCH_RPC_SIGNATURES,
+  WORKER_IDENTITY_TEMPORARY_LOAN_MIGRATION_NAME,
+  WORKER_IDENTITY_TEMPORARY_LOAN_RPC_SIGNATURES,
   migrationChecksum,
   migrationSqlForTransaction,
   runMigrationApply,
@@ -1312,6 +1323,15 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
         ...(names.includes(VENDOR_FINANCE_ENTRIES_BATCH_MIGRATION_NAME)
           ? VENDOR_FINANCE_ENTRIES_BATCH_RPC_SIGNATURES
           : []),
+        ...(names.includes(CRM_QLDA_HANDOFF_MIGRATION_NAME)
+          ? CRM_QLDA_HANDOFF_RPC_SIGNATURES
+          : []),
+        ...(names.includes(CRM_PENDING_INTAKE_MISMATCH_MIGRATION_NAME)
+          ? CRM_PENDING_INTAKE_MISMATCH_RPC_SIGNATURES
+          : []),
+        ...(names.includes(CRM_DISPUTE_QLDA_AND_RESOLVER_MIGRATION_NAME)
+          ? CRM_DISPUTE_QLDA_AND_RESOLVER_RPC_SIGNATURES
+          : []),
         WORK_REPORT_ASSIGNMENT_ACCESS_PROBE_RPC_SIGNATURE);
       const retireVendorReferrerApplied = names.includes(RETIRE_VENDOR_REFERRER_FLOW_MIGRATION_NAME);
       const financeV2RpcsApplied = names.includes(FINANCE_V2_RPCS_MIGRATION_NAME);
@@ -1475,6 +1495,15 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
             : []),
           ...(names.includes(VENDOR_FINANCE_ENTRIES_BATCH_MIGRATION_NAME)
             ? VENDOR_FINANCE_ENTRIES_BATCH_RPC_SIGNATURES
+            : []),
+          ...(names.includes(CRM_QLDA_HANDOFF_MIGRATION_NAME)
+            ? CRM_QLDA_HANDOFF_RPC_SIGNATURES
+            : []),
+          ...(names.includes(CRM_PENDING_INTAKE_MISMATCH_MIGRATION_NAME)
+            ? CRM_PENDING_INTAKE_MISMATCH_RPC_SIGNATURES
+            : []),
+          ...(names.includes(CRM_DISPUTE_QLDA_AND_RESOLVER_MIGRATION_NAME)
+            ? CRM_DISPUTE_QLDA_AND_RESOLVER_RPC_SIGNATURES
             : []),
           WORK_REPORT_ASSIGNMENT_ACCESS_PROBE_RPC_SIGNATURE]
           .filter((sig) => !PR28_CLEANUP_RETIRED_RPC_SIGNATURES.includes(sig))
@@ -2744,6 +2773,135 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
           "CRM V1 Unified Pool internal offboarding trigger revokes all EXECUTE grants",
         );
       }
+      if (names.includes(CRM_QLDA_HANDOFF_MIGRATION_NAME)) {
+        const crmQldaHandoffMigration = await readFile(
+          path.join(MIGRATION_DIR, CRM_QLDA_HANDOFF_MIGRATION_NAME),
+          "utf8",
+        );
+        const crmQldaHandoffNormalized = crmQldaHandoffMigration
+          .replace(/\s+/g, " ")
+          .replace(/\(\s+/g, "(")
+          .replace(/\s+\)/g, ")")
+          .replace(/\btimestamptz\b/gi, "timestamp with time zone")
+          .toLowerCase();
+        for (const sig of [
+          ...CRM_QLDA_HANDOFF_RPC_SIGNATURES,
+          ...CRM_QLDA_HANDOFF_REPLACED_RPC_SIGNATURES,
+        ]) {
+          assert.ok(
+            crmQldaHandoffNormalized.includes(
+              `revoke all on function ${sig.toLowerCase()} from public, anon, authenticated, service_role;`,
+            ),
+            `CRM QLDA Handoff RPC ${sig} revokes inherited RPC grants`,
+          );
+          assert.ok(
+            crmQldaHandoffNormalized.includes(
+              `grant execute on function ${sig.toLowerCase()} to service_role;`,
+            ),
+            `CRM QLDA Handoff RPC ${sig} grants EXECUTE only to service_role`,
+          );
+        }
+        for (const internalSig of [
+          "public.crm__internal_resolve_user_display_name(uuid)",
+          "public.crm__internal_entry_latest_status(uuid)",
+          "public.crm__internal_entry_eligible_for_cycle(uuid, uuid)",
+          "public.crm__internal_sync_entry_conversion(uuid)",
+          "public.worker_identity__internal_can_view_profile(uuid, uuid, uuid)",
+        ]) {
+          assert.ok(
+            crmQldaHandoffNormalized.includes(
+              `revoke all on function ${internalSig} from public, anon, authenticated, service_role;`,
+            ),
+            `CRM QLDA Handoff internal helper ${internalSig} revokes all EXECUTE grants`,
+          );
+        }
+      }
+      if (names.includes(CRM_PENDING_INTAKE_MISMATCH_MIGRATION_NAME)) {
+        const crmPendingIntakeMigration = await readFile(
+          path.join(MIGRATION_DIR, CRM_PENDING_INTAKE_MISMATCH_MIGRATION_NAME),
+          "utf8",
+        );
+        const crmPendingIntakeNormalized = crmPendingIntakeMigration
+          .replace(/\s+/g, " ")
+          .replace(/\(\s+/g, "(")
+          .replace(/\s+\)/g, ")")
+          .replace(/\btimestamptz\b/gi, "timestamp with time zone")
+          .toLowerCase();
+        for (const sig of [
+          ...CRM_PENDING_INTAKE_MISMATCH_RPC_SIGNATURES,
+          ...CRM_PENDING_INTAKE_MISMATCH_REPLACED_RPC_SIGNATURES,
+        ]) {
+          assert.ok(
+            crmPendingIntakeNormalized.includes(
+              `revoke all on function ${sig.toLowerCase()} from public, anon, authenticated, service_role;`,
+            ),
+            `CRM Pending Intake RPC ${sig} revokes inherited RPC grants`,
+          );
+          assert.ok(
+            crmPendingIntakeNormalized.includes(
+              `grant execute on function ${sig.toLowerCase()} to service_role;`,
+            ),
+            `CRM Pending Intake RPC ${sig} grants EXECUTE only to service_role`,
+          );
+        }
+        for (const internalSig of [
+          "public.crm__internal_resolve_advisor_hrp_recruiter_id(uuid)",
+          "public.crm__internal_entry_matches_advisor_source(uuid, uuid)",
+          "public.crm__internal_build_cycle_intake_status(uuid)",
+          "public.crm__internal_sync_entry_conversion(uuid)",
+        ]) {
+          assert.ok(
+            crmPendingIntakeNormalized.includes(
+              `revoke all on function ${internalSig} from public, anon, authenticated, service_role;`,
+            ),
+            `CRM Pending Intake internal helper ${internalSig} revokes all EXECUTE grants`,
+          );
+        }
+      }
+      if (names.includes(CRM_DISPUTE_QLDA_AND_RESOLVER_MIGRATION_NAME)) {
+        const crmDisputeQldaMigration = await readFile(
+          path.join(MIGRATION_DIR, CRM_DISPUTE_QLDA_AND_RESOLVER_MIGRATION_NAME),
+          "utf8",
+        );
+        const crmDisputeQldaNormalized = crmDisputeQldaMigration
+          .replace(/\s+/g, " ")
+          .replace(/\(\s+/g, "(")
+          .replace(/\s+\)/g, ")")
+          .replace(/\btimestamptz\b/gi, "timestamp with time zone")
+          .toLowerCase();
+        for (const sig of [
+          ...CRM_DISPUTE_QLDA_AND_RESOLVER_RPC_SIGNATURES,
+          ...CRM_DISPUTE_QLDA_AND_RESOLVER_REPLACED_RPC_SIGNATURES,
+        ]) {
+          assert.ok(
+            crmDisputeQldaNormalized.includes(
+              `revoke all on function ${sig.toLowerCase()} from public, anon, authenticated, service_role;`,
+            ),
+            `CRM Dispute QLDA & Resolver RPC ${sig} revokes inherited RPC grants`,
+          );
+          assert.ok(
+            crmDisputeQldaNormalized.includes(
+              `grant execute on function ${sig.toLowerCase()} to service_role;`,
+            ),
+            `CRM Dispute QLDA & Resolver RPC ${sig} grants EXECUTE only to service_role`,
+          );
+        }
+        for (const internalSig of [
+          "public.crm__internal_user_has_explicit_dispute_or_manage_role(uuid)",
+          "public.crm__internal_user_can_resolve_disputes(uuid)",
+          "public.crm__internal_is_bod_viewer_only(uuid)",
+          "public.crm__internal_is_qlda_for_entry(uuid, uuid, date)",
+          "public.crm__internal_build_cycle_intake_status(uuid)",
+          "public.crm__internal_assert_access(uuid, uuid, text)",
+        ]) {
+          assert.ok(
+            crmDisputeQldaNormalized.includes(
+              `revoke all on function ${internalSig} from public, anon, authenticated, service_role;`,
+            ),
+            `CRM Dispute QLDA & Resolver internal helper ${internalSig} revokes all EXECUTE grants`,
+          );
+        }
+      }
       if (names.includes(WORKER_PORTAL_QUICK_APPLY_CONTACT_MIGRATION_NAME)) {
         const quickApplyContactMigration = await readFile(
           path.join(MIGRATION_DIR, WORKER_PORTAL_QUICK_APPLY_CONTACT_MIGRATION_NAME),
@@ -3768,6 +3926,61 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
           }
         }
 
+        // Temporary Loan / Secondment strict security boundary: service_role-only EXECUTE on public RPC,
+        // 0 grants incl. service_role on internal KPI dedup helper.
+        if (names.includes(WORKER_IDENTITY_TEMPORARY_LOAN_MIGRATION_NAME)) {
+          for (const sig of WORKER_IDENTITY_TEMPORARY_LOAN_RPC_SIGNATURES) {
+            const { rows: [row] } = await client.query(
+              `select p.prosecdef as secdef,
+                      ('search_path=pg_catalog, public' = any(coalesce(p.proconfig, array[]::text[]))) as search_path_ok,
+                      (r.rolsuper or r.rolbypassrls) as owner_bypassrls,
+                      pg_catalog.has_function_privilege('public', p.oid, 'EXECUTE') as pub_exec,
+                      pg_catalog.has_function_privilege('anon', p.oid, 'EXECUTE') as anon_exec,
+                      pg_catalog.has_function_privilege('authenticated', p.oid, 'EXECUTE') as auth_exec,
+                      pg_catalog.has_function_privilege('service_role', p.oid, 'EXECUTE') as svc_exec
+                 from pg_catalog.pg_proc p
+                 join pg_catalog.pg_roles r on r.oid = p.proowner
+                where p.oid = $1::pg_catalog.regprocedure`,
+              [sig],
+            );
+            assert.deepEqual(
+              row,
+              {
+                secdef: true,
+                search_path_ok: true,
+                owner_bypassrls: true,
+                pub_exec: false,
+                anon_exec: false,
+                auth_exec: false,
+                svc_exec: true,
+              },
+              `${sig} must enforce SECURITY DEFINER, search_path, BYPASSRLS owner, and service_role-only EXECUTE`,
+            );
+          }
+          const { rows: [internalRow] } = await client.query(
+            `select p.prosecdef as secdef,
+                    ('search_path=pg_catalog, public' = any(coalesce(p.proconfig, array[]::text[]))) as search_path_ok,
+                    pg_catalog.has_function_privilege('public', p.oid, 'EXECUTE') as pub_exec,
+                    pg_catalog.has_function_privilege('anon', p.oid, 'EXECUTE') as anon_exec,
+                    pg_catalog.has_function_privilege('authenticated', p.oid, 'EXECUTE') as auth_exec,
+                    pg_catalog.has_function_privilege('service_role', p.oid, 'EXECUTE') as svc_exec
+               from pg_catalog.pg_proc p
+              where p.oid = 'public.worker_identity__internal_loan_kpi_eligible(uuid, text, uuid, date)'::pg_catalog.regprocedure`,
+          );
+          assert.deepEqual(
+            internalRow,
+            {
+              secdef: true,
+              search_path_ok: true,
+              pub_exec: false,
+              anon_exec: false,
+              auth_exec: false,
+              svc_exec: false,
+            },
+            "worker_identity__internal_loan_kpi_eligible must remain strictly internal (0 grants incl. service_role)",
+          );
+        }
+
         if (names.includes(VENDOR_FINANCE_ENTRIES_BATCH_MIGRATION_NAME)) {
           for (const spec of [
             {
@@ -3866,33 +4079,7 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
 
         // CRM V1 Foundation, Phase 2, Phase 3 & Phase 4 strict security boundary: FORCE-RLS 0-grant tables,
         // service_role-only public RPCs, and 0-grant crm__internal_* helpers.
-        if (names.includes(VENDOR_FINANCE_ENTRIES_BATCH_MIGRATION_NAME)) {
-        const batchMigration = await readFile(
-          path.join(MIGRATION_DIR, VENDOR_FINANCE_ENTRIES_BATCH_MIGRATION_NAME),
-          "utf8",
-        );
-        const batchNormalized = batchMigration
-          .replace(/\s+/g, " ")
-          .replace(/\(\s+/g, "(")
-          .replace(/\s+\)/g, ")")
-          .toLowerCase();
-        for (const sig of VENDOR_FINANCE_ENTRIES_BATCH_RPC_SIGNATURES) {
-          assert.ok(
-            batchNormalized.includes(
-              `revoke all on function ${sig.toLowerCase()} from public, anon, authenticated, service_role;`,
-            ),
-            `Vendor Finance Batch RPC ${sig} revokes inherited RPC grants`,
-          );
-          assert.ok(
-            batchNormalized.includes(
-              `grant execute on function ${sig.toLowerCase()} to service_role;`,
-            ),
-            `Vendor Finance Batch RPC ${sig} grants EXECUTE only to service_role`,
-          );
-        }
-      }
-
-      if (names.includes(CRM_V1_FOUNDATION_MIGRATION_NAME)) {
+        if (names.includes(CRM_V1_FOUNDATION_MIGRATION_NAME)) {
           const crmPhase2Applied = names.includes(CRM_V1_PHASE2_MIGRATION_NAME);
           const crmPhase3Applied = names.includes(CRM_V1_PHASE3_OMNICHANNEL_MIGRATION_NAME);
           const crmPhase4Applied = names.includes(CRM_V1_PHASE4_DISPATCH_MIGRATION_NAME);
@@ -3901,6 +4088,9 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
           const crmHotfix3Applied = names.includes(CRM_V1_HOTFIX3_MIGRATION_NAME);
           const crmHotfix4Applied = names.includes(CRM_V1_HOTFIX4_MIGRATION_NAME);
           const crmUnifiedPoolApplied = names.includes(CRM_V1_UNIFIED_POOL_MIGRATION_NAME);
+          const crmQldaHandoffApplied = names.includes(CRM_QLDA_HANDOFF_MIGRATION_NAME);
+          const crmPendingIntakeMismatchApplied = names.includes(CRM_PENDING_INTAKE_MISMATCH_MIGRATION_NAME);
+          const crmDisputeQldaAndResolverApplied = names.includes(CRM_DISPUTE_QLDA_AND_RESOLVER_MIGRATION_NAME);
           const crmTables = [
             "crm_policy_settings",
             "crm_policy_revisions",
@@ -4021,6 +4211,11 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
                   "public.crm_list_care_cycles_v4(uuid, uuid, text, text, text, uuid, text, uuid, uuid, text, boolean, boolean, boolean, integer, integer, uuid[], text, text, text, text, integer, boolean, boolean, text)",
                 ]
               : []),
+            ...(crmQldaHandoffApplied
+              ? [
+                  "public.crm_list_pm_pending_handoffs_v1(uuid, uuid, text)",
+                ]
+              : []),
           ]);
 
           const expectedCrmRpcs = [
@@ -4031,6 +4226,9 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
             ...(crmOffboarding3SourcesApplied ? CRM_V1_OFFBOARDING_3_SOURCES_RPC_SIGNATURES : []),
             ...(crmHotfix2Applied ? CRM_V1_HOTFIX2_RPC_SIGNATURES : []),
             ...(crmUnifiedPoolApplied ? CRM_V1_UNIFIED_POOL_RPC_SIGNATURES : []),
+            ...(crmQldaHandoffApplied ? CRM_QLDA_HANDOFF_RPC_SIGNATURES : []),
+            ...(crmPendingIntakeMismatchApplied ? CRM_PENDING_INTAKE_MISMATCH_RPC_SIGNATURES : []),
+            ...(crmDisputeQldaAndResolverApplied ? CRM_DISPUTE_QLDA_AND_RESOLVER_RPC_SIGNATURES : []),
           ].filter(
             (sig) => !crmPhase4Applied || !CRM_V1_PHASE4_DISPATCH_RETIRED_RPC_SIGNATURES.includes(sig),
           );
@@ -4059,7 +4257,49 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
             expectedCrmRpcs.length,
             `exact ${expectedCrmRpcs.length} public crm_* RPCs must exist`,
           );
-          if (crmUnifiedPoolApplied) {
+          if (crmDisputeQldaAndResolverApplied) {
+            assert.equal(
+              actualPublicCrmRpcs.length,
+              61,
+              "CRM Dispute QLDA & Delegated Resolver must have exact 61 public crm_* RPCs",
+            );
+            for (const sig of [
+              ...CRM_DISPUTE_QLDA_AND_RESOLVER_RPC_SIGNATURES,
+              ...CRM_DISPUTE_QLDA_AND_RESOLVER_REPLACED_RPC_SIGNATURES,
+            ]) {
+              assert.ok(
+                expectedCrmRpcs.includes(sig),
+                `CRM Dispute QLDA & Delegated Resolver RPC must remain in expected service_role-only set: ${sig}`,
+              );
+            }
+          } else if (crmPendingIntakeMismatchApplied) {
+            assert.equal(
+              actualPublicCrmRpcs.length,
+              59,
+              "CRM Pending Intake Mismatch must have exact 59 public crm_* RPCs",
+            );
+            for (const sig of CRM_PENDING_INTAKE_MISMATCH_RPC_SIGNATURES) {
+              assert.ok(
+                expectedCrmRpcs.includes(sig),
+                `CRM Pending Intake RPC must remain in expected service_role-only set: ${sig}`,
+              );
+            }
+          } else if (crmQldaHandoffApplied) {
+            assert.equal(
+              actualPublicCrmRpcs.length,
+              58,
+              "CRM QLDA Handoff must have exact 58 public crm_* RPCs",
+            );
+            for (const sig of [
+              ...CRM_QLDA_HANDOFF_RPC_SIGNATURES,
+              ...CRM_QLDA_HANDOFF_REPLACED_RPC_SIGNATURES,
+            ]) {
+              assert.ok(
+                expectedCrmRpcs.includes(sig),
+                `CRM QLDA Handoff RPC must remain in expected service_role-only set: ${sig}`,
+              );
+            }
+          } else if (crmUnifiedPoolApplied) {
             assert.equal(
               actualPublicCrmRpcs.length,
               56,
@@ -4185,7 +4425,17 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
                 and p.proname like 'crm\\_\\_internal\\_%' escape '\\'
               order by 1`,
           );
-          const minInternalCount = crmHotfix2Applied ? 23 : crmPhase4Applied ? 20 : crmPhase3Applied ? 15 : crmPhase2Applied ? 12 : 10;
+          const minInternalCount = crmQldaHandoffApplied
+            ? 26
+            : crmHotfix2Applied
+              ? 23
+              : crmPhase4Applied
+                ? 20
+                : crmPhase3Applied
+                  ? 15
+                  : crmPhase2Applied
+                    ? 12
+                    : 10;
           assert.ok(crmInternals.length >= minInternalCount, `expected >= ${minInternalCount} crm__internal_* functions, found ${crmInternals.length}`);
           const internalSet = new Set(crmInternals.map((r) => r.sig.replace(/^public\./, "").replace(/,\s*/g, ",")));
           if (crmPhase3Applied) {
@@ -4226,6 +4476,50 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
                 `CRM Hotfix 2 internal helper public.${expectedInternal} must exist with 0 execute grants`,
               );
             }
+          }
+          if (crmQldaHandoffApplied) {
+            for (const expectedInternal of [
+              "crm__internal_resolve_user_display_name(uuid)",
+              "crm__internal_entry_latest_status(uuid)",
+              "crm__internal_entry_eligible_for_cycle(uuid,uuid)",
+              "crm__internal_sync_entry_conversion(uuid)",
+            ]) {
+              assert.ok(
+                internalSet.has(expectedInternal),
+                `CRM QLDA Handoff internal helper public.${expectedInternal} must exist with 0 execute grants`,
+              );
+            }
+            const { rows: [canViewRow] } = await client.query(
+              `select p.prosecdef as secdef,
+                      ('search_path=pg_catalog, public' = any(coalesce(p.proconfig, array[]::text[]))) as search_path_ok,
+                      (r.rolsuper or r.rolbypassrls) as owner_bypassrls,
+                      pg_catalog.has_function_privilege('public', p.oid, 'EXECUTE') as pub_exec,
+                      pg_catalog.has_function_privilege('anon', p.oid, 'EXECUTE') as anon_exec,
+                      pg_catalog.has_function_privilege('authenticated', p.oid, 'EXECUTE') as auth_exec,
+                      pg_catalog.has_function_privilege('service_role', p.oid, 'EXECUTE') as svc_exec,
+                      exists (
+                        select 1
+                          from pg_catalog.aclexplode(coalesce(p.proacl, pg_catalog.acldefault('f', p.proowner))) a
+                         where a.grantee = 0 and a.privilege_type = 'EXECUTE'
+                      ) as public_acl_exec
+                 from pg_catalog.pg_proc p
+                 join pg_catalog.pg_roles r on r.oid = p.proowner
+                where p.oid = 'public.worker_identity__internal_can_view_profile(uuid, uuid, uuid)'::pg_catalog.regprocedure`,
+            );
+            assert.deepEqual(
+              canViewRow,
+              {
+                secdef: true,
+                search_path_ok: true,
+                owner_bypassrls: true,
+                pub_exec: false,
+                anon_exec: false,
+                auth_exec: false,
+                svc_exec: false,
+                public_acl_exec: false,
+              },
+              "worker_identity__internal_can_view_profile must keep SECURITY DEFINER, locked search_path, BYPASSRLS owner, and 0 EXECUTE grants",
+            );
           }
           for (const row of crmInternals) {
             assert.equal(row.pub_exec, false, `${row.sig} denies PUBLIC EXECUTE`);
@@ -4336,6 +4630,22 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
                 for (const sig of CRM_V1_UNIFIED_POOL_RPC_SIGNATURES) {
                   const match = /^(public\.[^(]+)\((.*)\)$/.exec(sig);
                   assert.ok(match, `parse unified pool RPC sig ${sig}`);
+                  const argTypes = match[2] ? match[2].split(",").map((s) => s.trim()) : [];
+                  const nullArgs = argTypes.map((t) => `null::${t}`).join(", ");
+                  await assert.rejects(
+                    client.query(`select ${match[1]}(${nullArgs})`),
+                    (error) => error?.code === "42501",
+                    `${role} must be denied EXECUTE on ${sig}`,
+                  );
+                }
+              }
+              if (crmQldaHandoffApplied) {
+                for (const sig of [
+                  ...CRM_QLDA_HANDOFF_RPC_SIGNATURES,
+                  ...CRM_QLDA_HANDOFF_REPLACED_RPC_SIGNATURES,
+                ]) {
+                  const match = /^(public\.[^(]+)\((.*)\)$/.exec(sig);
+                  assert.ok(match, `parse qlda handoff RPC sig ${sig}`);
                   const argTypes = match[2] ? match[2].split(",").map((s) => s.trim()) : [];
                   const nullArgs = argTypes.map((t) => `null::${t}`).join(", ");
                   await assert.rejects(

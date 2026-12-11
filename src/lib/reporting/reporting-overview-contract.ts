@@ -96,6 +96,8 @@ export type ReportingOverviewData = {
     future_episode_count: number;
     working_rate_pct: number | null;
     retention_7d: ReportingOverviewRetention7d;
+    temporary_loan_active_count?: number;
+    temporary_loan_hired_count?: number;
   };
   period_balance: ReportingOverviewPeriodBalance;
   hiring_pace: {
@@ -172,6 +174,10 @@ const KPI_KEYS = [
   "working_rate_pct",
   "retention_7d",
 ] as const;
+const KPI_OPTIONAL_KEYS = new Set([
+  "temporary_loan_active_count",
+  "temporary_loan_hired_count",
+]);
 const SCOPE_COUNT_KEYS = ["all", "team", "managed", "recruited"] as const;
 const RETENTION_KEYS = [
   "checkpoint_days",
@@ -231,6 +237,21 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function hasExactKeys(value: Record<string, unknown>, keys: readonly string[]): boolean {
   const present = Object.keys(value);
   return present.length === keys.length && keys.every((key) => Object.prototype.hasOwnProperty.call(value, key));
+}
+
+function hasRequiredAndOptionalKeys(
+  value: Record<string, unknown>,
+  required: readonly string[],
+  optional: ReadonlySet<string>,
+): boolean {
+  const requiredSet = new Set(required);
+  for (const key of required) {
+    if (!Object.prototype.hasOwnProperty.call(value, key)) return false;
+  }
+  for (const key of Object.keys(value)) {
+    if (!requiredSet.has(key) && !optional.has(key)) return false;
+  }
+  return true;
 }
 
 function readInt(value: unknown): number | null {
@@ -446,7 +467,7 @@ export function projectReportingOverviewData(raw: unknown): ReportingOverviewDat
     !isRecord(raw.meta) ||
     !hasExactKeys(raw.meta, META_KEYS) ||
     !isRecord(raw.kpi) ||
-    !hasExactKeys(raw.kpi, KPI_KEYS) ||
+    !hasRequiredAndOptionalKeys(raw.kpi, KPI_KEYS, KPI_OPTIONAL_KEYS) ||
     !isRecord(raw.hiring_pace) ||
     !hasExactKeys(raw.hiring_pace, HIRING_PACE_KEYS) ||
     !isRecord(raw.breakdowns) ||
@@ -502,6 +523,14 @@ export function projectReportingOverviewData(raw: unknown): ReportingOverviewDat
   const unknown_count = readNonNegInt(k.unknown_count);
   const future_episode_count = readNonNegInt(k.future_episode_count);
   const working_rate_pct = readNullableNumber(k.working_rate_pct);
+  const temporary_loan_active_count =
+    k.temporary_loan_active_count === undefined
+      ? undefined
+      : readNonNegInt(k.temporary_loan_active_count);
+  const temporary_loan_hired_count =
+    k.temporary_loan_hired_count === undefined
+      ? undefined
+      : readNonNegInt(k.temporary_loan_hired_count);
   const r = k.retention_7d;
   const cohort_episode_total = readNonNegInt(r.cohort_episode_total);
   const matured_count = readNonNegInt(r.matured_count);
@@ -522,6 +551,8 @@ export function projectReportingOverviewData(raw: unknown): ReportingOverviewDat
     unknown_count === null ||
     future_episode_count === null ||
     working_rate_pct === undefined ||
+    temporary_loan_active_count === null ||
+    temporary_loan_hired_count === null ||
     r.checkpoint_days !== 7 ||
     cohort_episode_total === null ||
     matured_count === null ||
@@ -661,6 +692,12 @@ export function projectReportingOverviewData(raw: unknown): ReportingOverviewDat
         exited_count,
         rate_pct,
       },
+      ...(temporary_loan_active_count !== undefined
+        ? { temporary_loan_active_count }
+        : {}),
+      ...(temporary_loan_hired_count !== undefined
+        ? { temporary_loan_hired_count }
+        : {}),
     },
     period_balance,
     hiring_pace: {

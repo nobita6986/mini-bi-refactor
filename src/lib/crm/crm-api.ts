@@ -8,6 +8,7 @@ import { failJson, isUuid, noStoreJson } from "../http/direct-entry-api-guard.ts
 import {
   crmHttpStatusForError,
   crmUuidSchema,
+  parseAcknowledgeIntakeMismatchBody,
   parseAnalyticsSummaryQuery,
   parseAssignOrClaimCyclesBody,
   parseConvertTier1ByCccdBody,
@@ -20,15 +21,19 @@ import {
   parseListCareCyclesQuery,
   parseListNotificationsQuery,
   parseListOffboardingQuery,
+  parseListPmPendingHandoffsQuery,
   parseListReconcileQuery,
   parseListTagsQuery,
   parseLookupEntriesForDisputeBody,
   parseManageStopCareBody,
   parseMarkNotificationsReadBody,
   parsePhoneCheckBody,
+  parseRecheckCycleDisputeBody,
   parseRecordContactAttemptBody,
+  parseRejectPmHandoffBody,
   parseResolveAttributionDisputeBody,
   parseResolveReconcileBody,
+  parseRespondQldaAttributionDisputeBody,
   parseSetCareCycleTagsBody,
   parseUpdatePolicyBody,
   parseUpsertAppointmentBody,
@@ -889,5 +894,110 @@ export function handlePostCrmResolveDispute(
     },
     (actor, body) =>
       dependencies.repository.resolveAttributionDispute({ ...actor, ...body }),
+  );
+}
+
+// PM pending handoffs intentionally skip crm_resolve_actor_access so pure internal
+// Project Managers (without CRM roles) can list and reject handoffs for their
+// managed projects; SQL RPC enforces PM / global entry_admin / Full Admin scope
+// and rejects external / disabled / BOD-only actors with 403.
+export function handleGetCrmHandoffs(
+  request: Request,
+  enabledFlag: string | undefined,
+  dependencies: CrmApiDependencies,
+): Promise<Response> {
+  return runCrmGet(
+    request,
+    enabledFlag,
+    dependencies,
+    (url) => parseListPmPendingHandoffsQuery(url.searchParams),
+    (actor, query) =>
+      dependencies.repository.listPmPendingHandoffs({ ...actor, ...query }),
+  );
+}
+
+export function handlePostCrmRejectHandoff(
+  request: Request,
+  conversionId: string,
+  enabledFlag: string | undefined,
+  dependencies: CrmApiDependencies,
+): Promise<Response> {
+  return runCrmMutation(
+    request,
+    enabledFlag,
+    dependencies,
+    (url, rawBody, headerKey) => {
+      if (!url.searchParams.keys().next().done) {
+        return { ok: false, code: "INVALID_QUERY" };
+      }
+      return parseRejectPmHandoffBody(conversionId, rawBody, headerKey);
+    },
+    (actor, body) =>
+      dependencies.repository.rejectPmHandoff({ ...actor, ...body }),
+  );
+}
+
+export function handlePostCrmAcknowledgeIntakeMismatch(
+  request: Request,
+  careCycleId: string,
+  enabledFlag: string | undefined,
+  dependencies: CrmApiDependencies,
+): Promise<Response> {
+  return runCrmMutation(
+    request,
+    enabledFlag,
+    dependencies,
+    (url, rawBody, headerKey) => {
+      if (!url.searchParams.keys().next().done) {
+        return { ok: false, code: "INVALID_QUERY" };
+      }
+      return parseAcknowledgeIntakeMismatchBody(careCycleId, rawBody, headerKey);
+    },
+    (actor, body) =>
+      dependencies.repository.acknowledgeIntakeMismatch({ ...actor, ...body }),
+    { allowEmptyBody: true },
+  );
+}
+
+export function handlePostCrmRecheckCycleDispute(
+  request: Request,
+  careCycleId: string,
+  enabledFlag: string | undefined,
+  dependencies: CrmApiDependencies,
+): Promise<Response> {
+  return runCrmMutation(
+    request,
+    enabledFlag,
+    dependencies,
+    (url, rawBody, headerKey) => {
+      if (!url.searchParams.keys().next().done) {
+        return { ok: false, code: "INVALID_QUERY" };
+      }
+      return parseRecheckCycleDisputeBody(careCycleId, rawBody, headerKey);
+    },
+    (actor, body) =>
+      dependencies.repository.recheckCycleDisputeStatus({ ...actor, ...body }),
+    { allowEmptyBody: true },
+  );
+}
+
+export function handlePostCrmRespondQldaDispute(
+  request: Request,
+  disputeId: string,
+  enabledFlag: string | undefined,
+  dependencies: CrmApiDependencies,
+): Promise<Response> {
+  return runCrmMutation(
+    request,
+    enabledFlag,
+    dependencies,
+    (url, rawBody, headerKey) => {
+      if (!url.searchParams.keys().next().done) {
+        return { ok: false, code: "INVALID_QUERY" };
+      }
+      return parseRespondQldaAttributionDisputeBody(disputeId, rawBody, headerKey);
+    },
+    (actor, body) =>
+      dependencies.repository.respondQldaAttributionDispute({ ...actor, ...body }),
   );
 }

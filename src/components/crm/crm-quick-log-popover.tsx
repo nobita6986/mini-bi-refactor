@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { Check, Clock, MessageSquarePlus, X } from "lucide-react";
+import { Check, Clock, X } from "lucide-react";
 import { Popover } from "radix-ui";
 
 import {
@@ -34,6 +34,7 @@ export const CRM_STAGE_LABELS: Readonly<Record<CrmStage, string>> = {
   NEW: "Mới tiếp nhận",
   CONTACTING: "Đang chăm sóc",
   INTERVIEW_SCHEDULED: "Hẹn phỏng vấn",
+  PENDING_INTAKE: "Chờ dự án tiếp nhận",
   CONVERTED: "Đã chuyển đổi",
   CLOSED_NO_CONVERT: "Đóng không chuyển đổi",
 };
@@ -44,7 +45,7 @@ export const CRM_SOURCE_LABELS: Readonly<Record<CrmSourceChannel, string>> = {
   WEB_PORTAL: "Web hrpartner.vn",
   ZALO_OA: "Zalo OA",
   FACEBOOK: "Facebook",
-  OFFBOARDING: "NLĐ cũ OFF",
+  OFFBOARDING: "NLĐ cũ nghỉ",
   MANUAL: "Nhập tay",
   OTHER: "Nguồn khác",
 };
@@ -151,7 +152,8 @@ export function CrmQuickLogPopover({
   selectedTagIds,
   disabled,
   onSaved,
-  triggerLabel = "+ Ghi nhanh",
+  triggerLabel = "Ghi nhanh",
+  triggerClassName,
 }: {
   careCycleId: string;
   version: number;
@@ -162,6 +164,7 @@ export function CrmQuickLogPopover({
   disabled?: boolean;
   onSaved: () => void;
   triggerLabel?: string;
+  triggerClassName?: string;
 }) {
   const notify = useNotify();
   const [open, setOpen] = useState(false);
@@ -285,9 +288,9 @@ export function CrmQuickLogPopover({
           variant="soft"
           size="sm"
           disabled={disabled}
+          className={triggerClassName}
           onClick={(e) => e.stopPropagation()}
         >
-          <MessageSquarePlus className="h-3.5 w-3.5" />
           <span>{triggerLabel}</span>
         </Button>
       </Popover.Trigger>

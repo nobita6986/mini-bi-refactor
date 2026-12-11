@@ -1377,7 +1377,7 @@ describe("CRM V1 Phase 4 — Real PG18 Priority Auto-Assign, Reclaim, Weighted D
       cccd: crossCccd1,
       workerId: t1Cross.worker_id,
       firstWorkDate: todayVn,
-      recruiterId: recHrpId,
+      recruiterId: recPm1Id,
     });
 
     const { rows: [afterCross1] } = await db.query(

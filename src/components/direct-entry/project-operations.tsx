@@ -35,6 +35,7 @@ import { TemporaryUnavailable } from "@/components/auth/temporary-unavailable";
 import { useNotify } from "@/components/ui/notify-provider";
 import { formatVnDate, formatVnDateTime } from "@/lib/vn-date-format";
 import {
+  assignmentStatusLabel,
   buildAssignRequest,
   buildCreateRequest,
   buildRenameRequest,
@@ -42,6 +43,7 @@ import {
   buildUnassignRequest,
   buildUpdateProjectLocationRequest,
   candidateLabel,
+  canRevokeAssignment,
   executeProjectRequest,
   filterProjects,
   mutationProjectVersion,
@@ -539,7 +541,7 @@ export function ProjectOperations({ canManageProjectMasterForEmptyList }: { canM
   if (state === "denied") return <AccessDenied />;
   if (state === "unavailable") return <TemporaryUnavailable />;
 
-  const view = detail ? splitAssignments(detail.assignments) : { current: [], future: [], history: [] };
+  const view = detail ? splitAssignments(detail.assignments) : { current: [], history: [] };
   const visibleProjects = filterProjects(projects, projectSearch, statusFilter);
   const page = paginateProjects(visibleProjects, projectPage);
   const activeCount = projects.filter((project) => project.active).length;
@@ -558,7 +560,7 @@ export function ProjectOperations({ canManageProjectMasterForEmptyList }: { canM
             </p>
             <h1 className="mt-1 text-2xl font-bold text-foreground">Quản lý dự án</h1>
             <p className="mt-1 max-w-2xl text-sm text-muted">
-              Tạo và cập nhật dự án, theo dõi phân công hiện tại, lịch sắp hiệu lực và lịch sử quản lý.
+              Tạo và cập nhật dự án, theo dõi phân công đang phụ trách và lịch sử quản lý.
             </p>
           </div>
           {canManageProjectMaster ? (<button type="button" className={primaryClass} disabled={conflict !== null || reloadBusy}
@@ -825,15 +827,12 @@ export function ProjectOperations({ canManageProjectMasterForEmptyList }: { canM
                 actionsDisabled={conflict !== null || reloadBusy}
                 onRevoke={detail.can_assign_managers
                   ? (assignment) => openDialog({ kind: "unassign", assignment }) : undefined} />
-              <AssignmentGroup title="Sắp hiệu lực" assignments={view.future}
-                empty="Chưa có phân công nào chờ ngày bắt đầu." icon="future"
+              <AssignmentGroup title="Lịch sử phân công" assignments={view.history}
+                empty="Chưa có lịch sử phân công." icon="history"
                 managerLabel={managerLabel}
                 actionsDisabled={conflict !== null || reloadBusy}
                 onRevoke={detail.can_assign_managers
                   ? (assignment) => openDialog({ kind: "unassign", assignment }) : undefined} />
-              <AssignmentGroup title="Lịch sử phân công" assignments={view.history}
-                empty="Chưa có lịch sử phân công." icon="history"
-                managerLabel={managerLabel} actionsDisabled={conflict !== null || reloadBusy} />
             </div>
           ) : null}
         </section>
@@ -1286,7 +1285,7 @@ function AssignmentGroup({
   title: string;
   assignments: AssignmentView[];
   empty: string;
-  icon: "current" | "future" | "history";
+  icon: "current" | "history";
   managerLabel: (recruiterId: string) => string;
   actionsDisabled: boolean;
   onRevoke?: (assignment: AssignmentView) => void;
@@ -1312,15 +1311,9 @@ function AssignmentGroup({
                 {managerLabel(assignment.manager_recruiter_id)}
               </span>
               <span className="mt-1 block text-xs text-muted">
-                {assignment.revoked_at !== null
-                  ? "Đã thu hồi · " + formatVnDate(assignment.valid_from) + " → " + formatVnDate(assignment.valid_to)
-                  : assignment.valid_to !== null
-                    ? "Đã kết thúc · " + formatVnDate(assignment.valid_from) + " → " + formatVnDate(assignment.valid_to)
-                    : assignment.effective
-                      ? "Hiệu lực từ " + formatVnDate(assignment.valid_from)
-                      : "Sắp hiệu lực từ " + formatVnDate(assignment.valid_from)}
+                {assignmentStatusLabel(assignment, formatVnDate)}
               </span>
-              {onRevoke ? (
+              {onRevoke && canRevokeAssignment(assignment) ? (
                 <div className="mt-2.5 flex justify-end">
                   <button type="button" className={dangerClass + " min-h-11 whitespace-nowrap px-3 text-xs sm:min-h-9"}
                     disabled={actionsDisabled}

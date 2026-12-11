@@ -100,7 +100,7 @@ export default async function LoginPage() {
       >
         <Suspense fallback={<p className="xmas-gate-status">Đang tải…</p>}>
           <LoginGate
-            allowedModes={["hrp", "partner"]}
+            allowedModes={["hrp"]}
             workerPortalEnabled={workerPortalEnabled}
             workerAttendanceEnabled={workerAttendanceEnabled}
             biMaintenanceActive={biMaintenanceActive}

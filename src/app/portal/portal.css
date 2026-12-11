@@ -4027,3 +4027,1192 @@ html[data-theme="executive-gold"],
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1200 22' preserveAspectRatio='none'%3E%3Cpath d='M10,12 C42,2 82,3 118,10 C152,16 186,4 232,5 C276,6 308,15 352,9 C394,3 434,3 476,10 C518,16 556,4 604,5 C650,6 686,15 732,9 C776,3 816,3 860,10 C902,16 942,4 990,5 C1038,6 1076,15 1122,9 C1150,5 1172,7 1190,12 L1190,17 C1140,18 1094,14 1044,17 C994,20 944,15 894,17 C844,19 794,14 744,17 C694,20 644,15 594,17 C544,19 494,14 444,17 C394,20 344,15 294,17 C244,19 194,14 144,17 C96,19 52,15 10,16 Z' fill='%23ffffff' stroke='%2393c5fd' stroke-width='1.2' stroke-linejoin='round'/%3E%3C/svg%3E");
   filter: drop-shadow(0 2px 3px rgba(15, 23, 42, 0.14));
 }
+
+/* ==========================================================================
+   PORTAL ABOUT CINEMA (/gioi-thieu) — 5-Chapter 2.5D Scroll Stage + Flow Mode
+   ========================================================================== */
+
+/* Hide PortalHeader on desktop cinema cover at p = 0; reveal smoothly on scroll */
+.jobs-portal:has(.portal-about-cinema[data-stage-mode="cinema"]) > header {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 35;
+  transition:
+    opacity 260ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 260ms cubic-bezier(0.22, 1, 0.36, 1),
+    visibility 260ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.jobs-portal:has(.portal-about-cinema[data-stage-mode="cinema"][data-chrome-visible="false"]) > header {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transform: translateY(-10px);
+}
+
+.portal-about-cinema {
+  --about-fs-h2: clamp(1.38rem, min(2.3vw, 3.4dvh), 1.95rem);
+  --about-fs-body: clamp(0.92rem, min(1.04vw, 1.85dvh), 1.02rem);
+  --about-fs-sm: 0.875rem;
+  --about-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --about-ink: #0f172a;
+  --about-paper: #ffffff;
+  --about-slate: #0f2550;
+  position: relative;
+  width: 100%;
+  background: var(--hud-bg);
+  color: var(--hud-text);
+  font-family: var(--font-sans);
+}
+
+.portal-about-tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+.portal-about-cinema[data-stage-mode="cinema"] .portal-about-scroll-spacer {
+  height: 820svh;
+  width: 100%;
+  pointer-events: none;
+}
+
+.portal-about-cinema[data-stage-mode="cinema"] .portal-about-stage-viewport {
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  overflow: hidden;
+  background: #e6f2fc;
+}
+
+/* Shared 16:9 cover stage keeps z-scene, z-mid, z-near, and transitions pixel-aligned */
+.portal-about-cinema[data-stage-mode="cinema"] .portal-about-stage-169 {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: max(100vw, 177.78dvh);
+  height: max(100dvh, 56.25vw);
+  transform: translate(-50%, -50%);
+  overflow: hidden;
+}
+
+.portal-about-cinema[data-stage-mode="cinema"] .portal-about-chapter {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  visibility: hidden;
+}
+
+.portal-about-cinema[data-stage-mode="cinema"] .portal-about-ch1 {
+  visibility: visible;
+}
+
+.portal-about-planes {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.portal-about-plane {
+  position: absolute;
+  inset: -4%;
+  will-change: transform;
+}
+
+.portal-about-plane img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.portal-about-z-scene {
+  z-index: 1;
+}
+
+.portal-about-ch1 .portal-about-z-scene {
+  transform-origin: 50% 40%;
+}
+
+.portal-about-ch1 .portal-about-z-mid {
+  transform-origin: 62% 78%;
+}
+
+.portal-about-ch1 .portal-about-z-near {
+  transform-origin: 50% 72%;
+}
+
+.portal-about-ch4 .portal-about-z-mid {
+  transform-origin: 50% 88%;
+}
+
+.portal-about-sandwich {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  will-change: transform, opacity;
+}
+
+.portal-about-sandwich-word {
+  display: block;
+  font-weight: 800;
+  line-height: 0.92;
+  letter-spacing: -0.03em;
+  user-select: none;
+  white-space: nowrap;
+}
+
+/* Positioned in upper sky so full wordmark sits clear left of the right roofline */
+.portal-about-sandwich-cover {
+  display: flex;
+  justify-content: flex-end;
+  align-items: flex-start;
+  padding-top: clamp(12%, 14.5dvh, 17%);
+  padding-right: clamp(15rem, 23.5vw, 24rem);
+}
+
+.portal-about-sandwich-cover .portal-about-sandwich-word {
+  font-size: clamp(2.8rem, min(6.5vw, 11.8dvh), 6.5rem);
+  color: rgba(255, 255, 255, 0.94);
+  -webkit-text-stroke: 1.4px rgba(30, 58, 138, 0.34);
+  paint-order: stroke fill;
+  text-shadow:
+    0 2px 10px rgba(15, 43, 91, 0.2),
+    0 6px 26px rgba(15, 43, 91, 0.14);
+}
+
+/* Chapter 4 Z-Sandwiched Wordmark in twilight sky behind s4-mid rooftops */
+.portal-about-sandwich-bridge {
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  padding-top: clamp(8.5%, 11dvh, 14%);
+  padding-left: clamp(4rem, 7.5vw, 7rem);
+}
+
+.portal-about-sandwich-bridge .portal-about-sandwich-word {
+  font-size: clamp(3.8rem, min(9.2vw, 15.5dvh), 9rem);
+  color: rgba(255, 255, 255, 0.8);
+  -webkit-text-stroke: 1.2px rgba(147, 197, 253, 0.45);
+  paint-order: stroke fill;
+  text-shadow: 0 4px 26px rgba(10, 26, 62, 0.55);
+}
+
+.portal-about-z-mid {
+  z-index: 3;
+}
+
+.portal-about-z-near {
+  z-index: 4;
+}
+
+/* Local feathered clearings — zero muddy full-screen dark slabs */
+.portal-about-clearing {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+}
+
+.portal-about-clearing-ch1 {
+  z-index: 2;
+  background:
+    linear-gradient(
+      98deg,
+      rgba(255, 255, 255, 0.96) 0%,
+      rgba(248, 251, 255, 0.89) 35%,
+      rgba(240, 248, 255, 0.32) 52%,
+      rgba(240, 248, 255, 0) 70%
+    );
+}
+
+.portal-about-clearing-ch2 {
+  z-index: 4;
+  background:
+    linear-gradient(
+      262deg,
+      rgba(255, 255, 255, 0.96) 0%,
+      rgba(250, 252, 255, 0.93) 44%,
+      rgba(244, 249, 255, 0.3) 62%,
+      rgba(244, 249, 255, 0) 78%
+    );
+}
+
+.portal-about-clearing-ch3 {
+  z-index: 4;
+  background:
+    linear-gradient(
+      180deg,
+      rgba(255, 255, 255, 0.88) 0%,
+      rgba(248, 251, 255, 0.82) 55%,
+      rgba(244, 249, 255, 0.54) 100%
+    );
+}
+
+.portal-about-clearing-ch4 {
+  z-index: 4;
+  background:
+    linear-gradient(
+      96deg,
+      rgba(12, 26, 56, 0.93) 0%,
+      rgba(15, 34, 72, 0.86) 44%,
+      rgba(15, 34, 72, 0.34) 64%,
+      rgba(15, 34, 72, 0.08) 88%
+    );
+  -webkit-mask-image:
+    linear-gradient(
+      180deg,
+      rgba(0, 0, 0, 0.06) 0%,
+      rgba(0, 0, 0, 0.22) 24%,
+      rgba(0, 0, 0, 1) 42%,
+      rgba(0, 0, 0, 1) 100%
+    );
+  mask-image:
+    linear-gradient(
+      180deg,
+      rgba(0, 0, 0, 0.06) 0%,
+      rgba(0, 0, 0, 0.22) 24%,
+      rgba(0, 0, 0, 1) 42%,
+      rgba(0, 0, 0, 1) 100%
+    );
+}
+
+.portal-about-clearing-ch5 {
+  z-index: 4;
+  background:
+    linear-gradient(
+      98deg,
+      rgba(255, 255, 255, 0.96) 0%,
+      rgba(250, 252, 255, 0.88) 44%,
+      rgba(244, 249, 255, 0.24) 66%,
+      rgba(244, 249, 255, 0) 84%
+    );
+}
+
+/* Transition layers (Solid-Spine Pillar + Symmetrical Parting Doors) */
+.portal-about-transition-layer {
+  position: absolute;
+  inset: -3%;
+  pointer-events: none;
+  overflow: hidden;
+  visibility: hidden;
+}
+
+.portal-about-wipe-wrap {
+  z-index: 25;
+}
+
+.portal-about-wipe-wrap img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  will-change: transform;
+}
+
+.portal-about-doors-wrap {
+  z-index: 32;
+}
+
+.portal-about-door {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  will-change: transform;
+}
+
+/* Copy layer locked to actual visible viewport (100vw x 100dvh) inside 16:9 stage */
+.portal-about-cinema[data-stage-mode="cinema"] .portal-about-copy-layer {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  z-index: 6;
+  width: min(100vw, 100%);
+  height: min(100dvh, 100%);
+  transform: translate3d(-50%, calc(-50% + var(--copy-ty, 0px)), 0);
+  display: flex;
+  padding: clamp(4.6rem, 9dvh, 5.6rem) clamp(1.75rem, 4.5vw, 4.5rem) clamp(1.5rem, 3.5dvh, 2.5rem);
+  pointer-events: none;
+}
+
+.portal-about-copy-block {
+  pointer-events: auto;
+  max-width: min(38rem, 48vw);
+}
+
+.portal-about-copy-ch1 {
+  align-items: center;
+  justify-content: flex-start;
+}
+
+.portal-about-brand-lockup {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.8rem;
+  margin-bottom: clamp(0.85rem, 2dvh, 1.35rem);
+  padding: 0.42rem 0.95rem 0.42rem 0.65rem;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.92);
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  box-shadow: 0 8px 24px -10px rgba(15, 43, 91, 0.16);
+  text-decoration: none;
+  color: var(--about-ink);
+  transition: transform 180ms var(--about-ease), box-shadow 180ms var(--about-ease);
+}
+
+.portal-about-brand-lockup:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 12px 28px -10px rgba(15, 43, 91, 0.22);
+}
+
+.portal-about-brand-logo {
+  height: clamp(42px, 5.6dvh, 54px);
+  width: auto;
+  display: block;
+  object-fit: contain;
+}
+
+.portal-about-brand-divider {
+  width: 1px;
+  height: clamp(26px, 3.6dvh, 32px);
+  background: rgba(15, 23, 42, 0.16);
+}
+
+.portal-about-brand-caption {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.2;
+}
+
+.portal-about-brand-caption strong {
+  font-size: 0.84rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  color: #1e3a8a;
+}
+
+.portal-about-brand-caption span {
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: #475569;
+}
+
+.portal-about-copy-light h1 {
+  margin: 0 0 1rem;
+  font-size: clamp(2rem, min(4.1vw, 6.8dvh), 3.6rem);
+  font-weight: 800;
+  line-height: 1.14;
+  letter-spacing: -0.025em;
+  color: var(--about-ink);
+  text-wrap: balance;
+}
+
+.portal-about-lead {
+  margin: 0 0 1.5rem;
+  max-width: 44ch;
+  font-size: clamp(0.96rem, min(1.25vw, 2.1dvh), 1.12rem);
+  line-height: 1.6;
+  color: #334155;
+}
+
+.portal-about-copy-ch2 {
+  align-items: center;
+  justify-content: flex-end;
+}
+
+.portal-about-copy-right-panel {
+  max-width: min(41rem, 48vw);
+  margin-right: clamp(2.5rem, 4.5vw, 4.2rem);
+}
+
+.portal-about-copy-block h2,
+.portal-about-services-shell h2,
+.portal-about-finale-panel h2 {
+  margin: 0 0 0.85rem;
+  font-size: var(--about-fs-h2);
+  font-weight: 800;
+  line-height: 1.22;
+  letter-spacing: -0.02em;
+  color: var(--about-ink);
+  text-wrap: balance;
+}
+
+.portal-about-copy-block.portal-about-copy-right-panel h2 {
+  max-width: 22.5em;
+  font-size: clamp(1.28rem, min(1.9vw, 3dvh), 1.68rem);
+  text-wrap: wrap;
+}
+
+.portal-about-prose {
+  display: flex;
+  flex-direction: column;
+  gap: 0.72rem;
+  max-width: 62ch;
+  font-size: var(--about-fs-body);
+  line-height: 1.58;
+  color: #1e293b;
+}
+
+.portal-about-prose p {
+  margin: 0;
+}
+
+.portal-about-values-grid {
+  margin: 1.25rem 0 0;
+  padding-top: 1rem;
+  border-top: 1px solid rgba(15, 23, 42, 0.14);
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.75rem 1.25rem;
+}
+
+.portal-about-values-grid dt {
+  font-size: var(--about-fs-body);
+  font-weight: 700;
+  color: var(--hud-primary-dark);
+  margin-bottom: 0.15rem;
+}
+
+.portal-about-values-grid dd {
+  margin: 0;
+  font-size: var(--about-fs-sm);
+  line-height: 1.45;
+  color: #334155;
+}
+
+/* Chapter 3: Warehouse Services Stage */
+.portal-about-copy-ch3 {
+  align-items: center;
+  justify-content: center;
+}
+
+.portal-about-services-shell {
+  width: 100%;
+  max-width: min(72rem, 90vw);
+  pointer-events: auto;
+  padding-top: clamp(1rem, 3.5dvh, 2.5rem);
+  padding-right: clamp(1.5rem, 4vw, 3.5rem);
+}
+
+.portal-about-services-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr);
+  gap: clamp(1.25rem, 3vw, 2.75rem);
+  align-items: start;
+}
+
+.portal-about-service-tabs {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid rgba(15, 23, 42, 0.12);
+  background: rgba(255, 255, 255, 0.9);
+  border-radius: 12px;
+  overflow: hidden;
+  border: 1px solid var(--hud-border);
+}
+
+.portal-about-service-tab {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 0.85rem;
+  padding: clamp(0.68rem, 1.4dvh, 0.95rem) 1rem;
+  border: 0;
+  border-bottom: 1px solid var(--hud-border);
+  border-left: 3px solid transparent;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  color: #1e293b;
+  font-family: inherit;
+  font-size: var(--about-fs-body);
+  font-weight: 600;
+  line-height: 1.4;
+  transition:
+    background-color 180ms var(--about-ease),
+    border-color 180ms var(--about-ease),
+    color 180ms var(--about-ease);
+}
+
+.portal-about-service-tab:last-child {
+  border-bottom: 0;
+}
+
+.portal-about-service-tab:hover {
+  background: var(--hud-surface-hover);
+  color: var(--about-ink);
+}
+
+.portal-about-service-tab.is-active {
+  background: var(--hud-active-row);
+  border-left-color: var(--hud-primary);
+  color: var(--about-ink);
+  font-weight: 700;
+}
+
+.portal-about-service-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  flex-shrink: 0;
+  background: var(--hud-primary-soft);
+  color: var(--hud-primary);
+}
+
+.portal-about-service-tab.is-active .portal-about-service-icon {
+  background: var(--hud-primary);
+  color: var(--hud-on-primary);
+}
+
+.portal-about-service-brief {
+  padding: clamp(1.25rem, 2.5vw, 1.85rem);
+  border-radius: 14px;
+  border: 1px solid var(--hud-border-strong);
+  background: rgba(255, 255, 255, 0.94);
+  box-shadow: var(--hud-card-shadow);
+}
+
+.portal-about-service-brief h3 {
+  margin: 0 0 0.65rem;
+  font-size: clamp(1.04rem, min(1.3vw, 2.1dvh), 1.2rem);
+  font-weight: 700;
+  line-height: 1.38;
+  color: var(--about-ink);
+}
+
+.portal-about-service-brief p {
+  margin: 0;
+  font-size: var(--about-fs-body);
+  line-height: 1.6;
+  color: #1e293b;
+}
+
+.portal-about-service-detail {
+  margin-top: 0.75rem !important;
+  color: #334155 !important;
+}
+
+.portal-about-service-scope {
+  margin-top: 0.85rem !important;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--hud-border);
+  font-size: var(--about-fs-sm) !important;
+  font-weight: 600;
+  color: var(--hud-primary-dark) !important;
+}
+
+/* Chapter 4: Twilight Digital Bridge */
+.portal-about-copy-ch4 {
+  align-items: center;
+  justify-content: center;
+}
+
+.portal-about-bridge-grid {
+  width: 100%;
+  max-width: min(74rem, 90vw);
+  display: grid;
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
+  gap: clamp(1.5rem, 3.5vw, 3.25rem);
+  align-items: center;
+  pointer-events: auto;
+  padding-right: clamp(1.5rem, 4vw, 3.5rem);
+}
+
+.portal-about-copy-dark {
+  max-width: none;
+}
+
+.portal-about-copy-dark h2 {
+  color: #f7f4ed;
+}
+
+.portal-about-prose-dark {
+  color: #dde3ec;
+}
+
+.portal-about-bridge-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 0.95rem;
+}
+
+.portal-about-segmented {
+  display: inline-grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-self: flex-start;
+  padding: 4px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.11);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+}
+
+.portal-about-segment {
+  min-height: 40px;
+  padding: 0.45rem 1.05rem;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: #dde3ec;
+  font-family: inherit;
+  font-size: var(--about-fs-sm);
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    background-color 180ms var(--about-ease),
+    color 180ms var(--about-ease);
+}
+
+.portal-about-segment.is-active {
+  background: #f5f2eb;
+  color: #141923;
+  font-weight: 700;
+}
+
+.portal-about-bridge-card {
+  padding: clamp(1.2rem, 2.4vw, 1.75rem);
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(16, 22, 34, 0.86);
+}
+
+.portal-about-bridge-card h3 {
+  margin: 0 0 0.75rem;
+  font-size: var(--about-fs-body);
+  font-weight: 700;
+  line-height: 1.45;
+  color: #f7f4ed;
+}
+
+.portal-about-bridge-card ul {
+  margin: 0 0 1.2rem;
+  padding-left: 1.2rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+  font-size: var(--about-fs-body);
+  line-height: 1.56;
+  color: #dde3ec;
+}
+
+/* Chapter 5: Golden-Dusk Finale + Dialog + Footer */
+.portal-about-copy-ch5 {
+  align-items: stretch;
+  justify-content: flex-start;
+}
+
+.portal-about-finale-shell {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 1.25rem;
+}
+
+.portal-about-finale-panel {
+  pointer-events: auto;
+  margin-top: auto;
+  margin-bottom: auto;
+  max-width: min(39rem, 52vw);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.65rem;
+}
+
+.portal-about-finale-logo {
+  height: 44px;
+  width: auto;
+  display: block;
+  object-fit: contain;
+  margin-bottom: 0.2rem;
+}
+
+.portal-about-finale-panel h2 {
+  margin-bottom: 0;
+}
+
+.portal-about-finale-sub {
+  margin: 0;
+  font-size: var(--about-fs-sm);
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  color: #475569;
+}
+
+.portal-about-finale-address {
+  margin: 0.35rem 0 0;
+  max-width: 54ch;
+  font-size: var(--about-fs-body);
+  line-height: 1.58;
+  color: #1e293b;
+}
+
+.portal-about-finale-meta {
+  margin: 0;
+  font-size: var(--about-fs-sm);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--hud-primary-dark);
+}
+
+.portal-about-hotlines {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.65rem 1.35rem;
+  margin-block: 0.35rem;
+}
+
+.portal-about-hotline-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  font-size: var(--about-fs-body);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: var(--hud-primary-dark);
+  text-decoration: none;
+}
+
+.portal-about-hotline-link:hover {
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+
+.portal-about-cta-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.85rem;
+  margin-top: 0.35rem;
+}
+
+.portal-about-cta-primary,
+.portal-about-cta-secondary,
+.portal-about-cta-light {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 0.68rem 1.35rem;
+  border-radius: 10px;
+  font-size: var(--about-fs-body);
+  font-weight: 700;
+  text-decoration: none;
+  cursor: pointer;
+  transition:
+    background-color 180ms var(--about-ease),
+    border-color 180ms var(--about-ease),
+    color 180ms var(--about-ease),
+    transform 180ms var(--about-ease);
+}
+
+.portal-about-cta-primary {
+  background: var(--hud-primary);
+  color: var(--hud-on-primary);
+  border: 1px solid var(--hud-primary);
+}
+
+.portal-about-cta-primary:hover {
+  background: var(--hud-primary-dark);
+  border-color: var(--hud-primary-dark);
+  transform: translateY(-1px);
+}
+
+.portal-about-cta-secondary {
+  background: var(--hud-surface-elevated);
+  color: var(--hud-primary);
+  border: 1px solid var(--hud-border-strong);
+}
+
+.portal-about-cta-secondary:hover {
+  background: var(--hud-surface-hover);
+  border-color: var(--hud-primary);
+}
+
+.portal-about-cta-light {
+  background: #f5f2eb;
+  color: #141923;
+  border: 1px solid #f5f2eb;
+}
+
+.portal-about-cta-light:hover {
+  background: #fcfaf5;
+  transform: translateY(-1px);
+}
+
+.portal-about-dossier-trigger {
+  margin-top: 0.25rem;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-family: inherit;
+  font-size: var(--about-fs-sm);
+  font-weight: 600;
+  color: var(--hud-primary-dark);
+  text-decoration: underline;
+  text-underline-offset: 0.22em;
+  cursor: pointer;
+}
+
+.portal-about-dossier-trigger:hover {
+  color: var(--about-ink);
+}
+
+.portal-about-footer-wrap {
+  pointer-events: auto;
+  padding-right: 5rem;
+}
+
+.portal-about-footer-wrap .portal-info-footer {
+  margin-top: 0;
+  border-top-color: rgba(15, 23, 42, 0.14);
+  color: #334155;
+}
+
+/* Side Chapter Progress Rail (desktop cinema mode) */
+.portal-about-rail {
+  position: fixed;
+  right: 20px;
+  top: 38%;
+  transform: translateY(-50%);
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 10px 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.82);
+  border: 1px solid rgba(15, 23, 42, 0.12);
+  backdrop-filter: blur(8px);
+}
+
+.portal-about-rail-dot {
+  width: 10px;
+  height: 10px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: rgba(24, 21, 18, 0.32);
+  cursor: pointer;
+  transition:
+    background-color 180ms var(--about-ease),
+    height 180ms var(--about-ease);
+}
+
+.portal-about-rail-dot:hover {
+  background: var(--hud-primary);
+}
+
+.portal-about-rail-dot.is-active {
+  height: 24px;
+  background: var(--hud-primary);
+}
+
+/* Native <dialog> Legal & Contact Dossier */
+.portal-about-dialog {
+  width: min(92vw, 38rem);
+  max-height: 88dvh;
+  margin: auto;
+  padding: 0;
+  border: 1px solid var(--hud-border-strong);
+  border-radius: 16px;
+  background: var(--hud-surface-elevated);
+  color: var(--hud-text);
+  box-shadow: var(--hud-shadow);
+}
+
+.portal-about-dialog::backdrop {
+  background: rgba(15, 23, 42, 0.56);
+  backdrop-filter: blur(4px);
+}
+
+.portal-about-dialog-body {
+  padding: clamp(1.25rem, 3vw, 1.85rem);
+}
+
+.portal-about-dialog-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.portal-about-dialog-brand {
+  display: flex;
+  align-items: center;
+  gap: 0.8rem;
+  min-width: 0;
+}
+
+.portal-about-dialog-logo {
+  height: 36px;
+  width: auto;
+  flex-shrink: 0;
+  object-fit: contain;
+}
+
+.portal-about-dialog-head h2 {
+  margin: 0;
+  font-size: clamp(1.18rem, 2vw, 1.4rem);
+  font-weight: 800;
+  line-height: 1.3;
+  color: var(--hud-text);
+}
+
+.portal-about-dialog-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 8px;
+  border: 1px solid var(--hud-border);
+  background: var(--hud-subpanel);
+  color: var(--hud-text);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.portal-about-dialog-close:hover {
+  background: var(--hud-surface-hover);
+}
+
+.portal-about-dialog-subtitle {
+  margin: 0.3rem 0 1.25rem;
+  font-size: var(--about-fs-sm);
+  font-weight: 600;
+  color: var(--hud-muted);
+}
+
+.portal-about-dialog-list {
+  margin: 0;
+  border-top: 1px solid var(--hud-border);
+}
+
+.portal-about-dialog-list > div {
+  display: grid;
+  grid-template-columns: minmax(105px, 0.34fr) minmax(0, 1fr);
+  gap: 0.65rem 1rem;
+  padding-block: 0.78rem;
+  border-bottom: 1px solid var(--hud-border);
+  font-size: var(--about-fs-sm);
+  line-height: 1.5;
+}
+
+.portal-about-dialog-list dt {
+  font-weight: 700;
+  color: var(--hud-muted);
+}
+
+.portal-about-dialog-list dd {
+  margin: 0;
+  color: var(--hud-text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.portal-about-dialog-list dd a {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-weight: 600;
+  color: var(--hud-primary);
+  text-decoration: none;
+}
+
+.portal-about-dialog-list dd a:hover {
+  text-decoration: underline;
+}
+
+.portal-about-dialog-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
+}
+
+/* ==========================================================================
+   FLOW MODE (Mobile < 900px, prefers-reduced-motion: reduce, ?reducedMotion=1)
+   ========================================================================== */
+
+.portal-about-cinema[data-stage-mode="flow"] {
+  overflow-x: clip;
+}
+
+.portal-about-cinema[data-stage-mode="flow"] .portal-about-scroll-spacer,
+.portal-about-cinema[data-stage-mode="flow"] .portal-about-rail,
+.portal-about-cinema[data-stage-mode="flow"] .portal-about-transition-layer {
+  display: none;
+}
+
+.portal-about-cinema[data-stage-mode="flow"] .portal-about-stage-viewport,
+.portal-about-cinema[data-stage-mode="flow"] .portal-about-stage-169 {
+  position: relative;
+  left: auto;
+  top: auto;
+  width: 100%;
+  height: auto;
+  transform: none;
+  overflow: visible;
+}
+
+.portal-about-cinema[data-stage-mode="flow"] .portal-about-chapter {
+  position: relative;
+  inset: auto;
+  visibility: visible;
+  min-height: clamp(500px, 76svh, 760px);
+  display: flex;
+  align-items: stretch;
+  overflow: hidden;
+  border-bottom: 1px solid var(--hud-border);
+}
+
+.portal-about-cinema[data-stage-mode="flow"] .portal-about-plane {
+  inset: 0;
+}
+
+.portal-about-cinema[data-stage-mode="flow"] .portal-about-ch2 .portal-about-z-near,
+.portal-about-cinema[data-stage-mode="flow"] .portal-about-ch3 .portal-about-z-near,
+.portal-about-cinema[data-stage-mode="flow"] .portal-about-ch5 .portal-about-z-near {
+  display: none;
+}
+
+.portal-about-cinema[data-stage-mode="flow"] .portal-about-copy-layer {
+  position: relative;
+  z-index: 6;
+  width: 100%;
+  max-width: var(--container-7xl, 80rem);
+  margin: 0 auto;
+  padding: clamp(2.5rem, 6vw, 4rem) clamp(1.15rem, 4vw, 2.5rem);
+  display: flex;
+  pointer-events: auto;
+}
+
+.portal-about-cinema[data-stage-mode="flow"] .portal-about-copy-block {
+  max-width: min(39rem, 52%);
+}
+
+.portal-about-cinema[data-stage-mode="flow"] .portal-about-copy-right-panel {
+  max-width: min(39rem, 48%);
+  margin-right: 0;
+}
+
+.portal-about-cinema[data-stage-mode="flow"] .portal-about-finale-panel {
+  max-width: min(40rem, 58%);
+}
+
+.portal-about-cinema[data-stage-mode="flow"] .portal-about-services-shell,
+.portal-about-cinema[data-stage-mode="flow"] .portal-about-bridge-grid {
+  max-width: 100%;
+  padding-top: 0;
+  padding-right: 0;
+}
+
+.portal-about-cinema[data-stage-mode="flow"] .portal-about-ch5 .portal-about-copy-layer {
+  padding-bottom: 7rem;
+}
+
+@media (max-width: 899px) {
+  .portal-about-cinema[data-stage-mode="flow"] .portal-about-ch1 {
+    min-height: 600px;
+  }
+
+  .portal-about-cinema[data-stage-mode="flow"] .portal-about-ch1 .portal-about-z-near {
+    display: none;
+  }
+
+  .portal-about-cinema[data-stage-mode="flow"] .portal-about-ch1 .portal-about-copy-layer {
+    align-items: flex-start;
+    padding-top: 4.5rem;
+  }
+
+  .portal-about-cinema[data-stage-mode="flow"] .portal-about-copy-block,
+  .portal-about-cinema[data-stage-mode="flow"] .portal-about-copy-right-panel,
+  .portal-about-cinema[data-stage-mode="flow"] .portal-about-finale-panel {
+    max-width: 100%;
+  }
+
+  .portal-about-cinema[data-stage-mode="flow"] .portal-about-sandwich-cover {
+    display: none;
+  }
+
+  .portal-about-cinema[data-stage-mode="flow"] .portal-about-copy-layer {
+    padding-right: 4.25rem;
+  }
+
+  .portal-about-cinema[data-stage-mode="flow"] .portal-about-clearing-ch1 {
+    z-index: 4;
+    background:
+      linear-gradient(
+        180deg,
+        rgba(255, 255, 255, 0.96) 0%,
+        rgba(248, 251, 255, 0.92) 66%,
+        rgba(244, 249, 255, 0.7) 78%,
+        rgba(244, 249, 255, 0.12) 94%
+      );
+  }
+
+  .portal-about-cinema[data-stage-mode="flow"] .portal-about-clearing-ch2,
+  .portal-about-cinema[data-stage-mode="flow"] .portal-about-clearing-ch5 {
+    background:
+      linear-gradient(
+        180deg,
+        rgba(255, 255, 255, 0.95) 0%,
+        rgba(248, 251, 255, 0.9) 64%,
+        rgba(244, 249, 255, 0.5) 100%
+      );
+  }
+
+  .portal-about-cinema[data-stage-mode="flow"] .portal-about-clearing-ch4 {
+    background:
+      linear-gradient(
+        180deg,
+        rgba(12, 26, 56, 0.92) 0%,
+        rgba(15, 34, 72, 0.86) 65%,
+        rgba(15, 34, 72, 0.78) 100%
+      );
+  }
+
+  .portal-about-services-layout,
+  .portal-about-bridge-grid,
+  .portal-about-values-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .portal-about-segmented {
+    width: 100%;
+  }
+
+  .portal-about-footer-wrap {
+    padding-right: 4rem;
+  }
+
+  .portal-about-dialog-list > div {
+    grid-template-columns: 1fr;
+    gap: 0.25rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .portal-about-plane,
+  .portal-about-sandwich,
+  .portal-about-door {
+    transform: none !important;
+    will-change: auto;
+  }
+
+  .portal-about-cta-primary,
+  .portal-about-cta-secondary,
+  .portal-about-cta-light,
+  .portal-about-service-tab,
+  .portal-about-segment,
+  .portal-about-rail-dot {
+    transition: none;
+  }
+}

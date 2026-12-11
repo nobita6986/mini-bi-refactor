@@ -21,9 +21,12 @@ const CRM_NOTIFICATIONS_LIST_ENDPOINT = `${CRM_NOTIFICATIONS_ENDPOINT}?limit=30`
 const FALLBACK_DEEP_LINK = "/direct-entry/workers?scope=managed";
 const CRM_FALLBACK_DEEP_LINK = "/crm";
 
+export type TransferNotificationKind = "PERMANENT_TRANSFER" | "TEMPORARY_LOAN";
+
 export type TransferNotificationItem = {
   notification_id: string;
   event_key: string;
+  notification_kind?: TransferNotificationKind;
   worker_id: string;
   worker_display_name: string;
   source_entry_id: string;
@@ -31,6 +34,7 @@ export type TransferNotificationItem = {
   source_project_name: string;
   target_entry_id: string;
   target_project_id: string;
+  target_project_name?: string | null;
   action_summary: string;
   deep_link_path: string;
   channel_state: string;
@@ -47,6 +51,9 @@ export type TransferNotificationsPayload = {
 
 export type CrmNotificationKind =
   | "PROJECT_APPOINTMENT"
+  | "PROJECT_HANDOFF"
+  | "PROJECT_HANDOFF_REJECTED"
+  | "INTAKE_MISMATCH_ALERT"
   | "ATTRIBUTION_DISPUTE_OPENED"
   | "ATTRIBUTION_DISPUTE_RESOLVED";
 
@@ -76,6 +83,9 @@ export type UnifiedNotificationItem =
 
 const CRM_NOTIFICATION_KINDS = new Set<string>([
   "PROJECT_APPOINTMENT",
+  "PROJECT_HANDOFF",
+  "PROJECT_HANDOFF_REJECTED",
+  "INTAKE_MISMATCH_ALERT",
   "ATTRIBUTION_DISPUTE_OPENED",
   "ATTRIBUTION_DISPUTE_RESOLVED",
 ]);
@@ -148,9 +158,26 @@ export function projectTransferNotificationsPayload(
     ) {
       return null;
     }
+    const notificationKind: TransferNotificationKind | undefined =
+      raw.notification_kind === undefined
+        ? undefined
+        : raw.notification_kind === "PERMANENT_TRANSFER" ||
+            raw.notification_kind === "TEMPORARY_LOAN"
+          ? raw.notification_kind
+          : null!;
+    if (raw.notification_kind !== undefined && !notificationKind) {
+      return null;
+    }
+    if (
+      raw.target_project_name !== undefined &&
+      !isNullableString(raw.target_project_name)
+    ) {
+      return null;
+    }
     items.push({
       notification_id: raw.notification_id,
       event_key: raw.event_key,
+      ...(notificationKind !== undefined ? { notification_kind: notificationKind } : {}),
       worker_id: raw.worker_id,
       worker_display_name: raw.worker_display_name,
       source_entry_id: raw.source_entry_id,
@@ -158,6 +185,9 @@ export function projectTransferNotificationsPayload(
       source_project_name: raw.source_project_name,
       target_entry_id: raw.target_entry_id,
       target_project_id: raw.target_project_id,
+      ...(raw.target_project_name !== undefined
+        ? { target_project_name: raw.target_project_name }
+        : {}),
       action_summary: raw.action_summary,
       deep_link_path: sanitizeTransferDeepLink(raw.deep_link_path),
       channel_state: raw.channel_state,
@@ -222,10 +252,17 @@ export function projectCrmNotificationsPayload(
 }
 
 export function getNotificationKindLabel(
-  item: { source: "transfer" } | { source: "crm"; kind: CrmNotificationKind },
+  item:
+    | { source: "transfer"; notification_kind?: TransferNotificationKind }
+    | { source: "crm"; kind: CrmNotificationKind },
 ): string {
-  if (item.source === "transfer") return "Điều chuyển";
+  if (item.source === "transfer") {
+    return item.notification_kind === "TEMPORARY_LOAN" ? "Tăng cường" : "Điều chuyển";
+  }
   if (item.kind === "PROJECT_APPOINTMENT") return "Lịch hẹn dự án";
+  if (item.kind === "PROJECT_HANDOFF") return "Bàn giao nhận việc";
+  if (item.kind === "PROJECT_HANDOFF_REJECTED") return "Từ chối tiếp nhận";
+  if (item.kind === "INTAKE_MISMATCH_ALERT") return "Lệch tiếp nhận dự án";
   return "Khiếu nại ghi công";
 }
 
@@ -336,6 +373,11 @@ export function TransferNotificationsControl() {
   const [loading, setLoading] = useState(true);
   const [unavailable, setUnavailable] = useState(false);
   const [markingAll, setMarkingAll] = useState(false);
+  const [decidingId, setDecidingId] = useState<string | null>(null);
+  const [decisionFeedback, setDecisionFeedback] = useState<{
+    tone: "info" | "error";
+    text: string;
+  } | null>(null);
 
   const unreadCount = transferUnreadCount + crmUnreadCount;
 
@@ -435,6 +477,62 @@ export function TransferNotificationsControl() {
     router.push(destination);
   }
 
+  async function handleTemporaryLoanDecision(
+    item: TransferNotificationItem,
+    decision: "APPROVE" | "REJECT",
+  ): Promise<void> {
+    if (decidingId !== null) return;
+    setDecidingId(item.notification_id);
+    setDecisionFeedback(null);
+    try {
+      const response = await fetch(
+        `/api/direct-entry/entries/${encodeURIComponent(item.target_entry_id)}/temporary-loan/decision`,
+        {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            accept: "application/json",
+            "idempotency-key": `loan-decision-${item.notification_id}-${decision.toLowerCase()}`,
+          },
+          credentials: "same-origin",
+          body: JSON.stringify({ decision }),
+        },
+      );
+      const body = (await response.json().catch(() => null)) as unknown;
+      if (!response.ok) {
+        const code =
+          isRecord(body) && typeof body.code === "string" ? body.code : "";
+        const errorText =
+          response.status === 403
+            ? "Bạn không có quyền xác nhận tăng cường cho dự án chính này."
+            : code === "LOAN_ALREADY_CONFIRMED" || code === "LOAN_ALREADY_REJECTED"
+              ? "Đề nghị tăng cường này đã được xử lý trước đó."
+              : "Không thể xử lý yêu cầu tăng cường lúc này. Vui lòng thử lại.";
+        setDecisionFeedback({ tone: "error", text: errorText });
+        return;
+      }
+      const suppressed = isRecord(body) && body.duplicate_kpi_suppressed === true;
+      setDecisionFeedback({
+        tone: "info",
+        text:
+          decision === "APPROVE"
+            ? `Đã xác nhận tăng cường cho ${item.worker_display_name} (giữ nguyên Đang làm tại ${item.source_project_name}).${
+                suppressed ? " Không cộng công tuyển lặp trong 30 ngày cho cùng dự án." : ""
+              }`
+            : `Đã từ chối đề nghị tăng cường cho ${item.worker_display_name}.`,
+      });
+      window.dispatchEvent(new Event(WORKER_TRANSFER_NOTIFICATIONS_CHANGED_EVENT));
+      await loadNotifications();
+    } catch {
+      setDecisionFeedback({
+        tone: "error",
+        text: "Mất kết nối khi xử lý tăng cường. Vui lòng thử lại.",
+      });
+    } finally {
+      setDecidingId(null);
+    }
+  }
+
   async function markAllRead(): Promise<void> {
     if (markingAllRef.current || markingAll || unreadCount === 0) return;
     markingAllRef.current = true;
@@ -489,6 +587,7 @@ export function TransferNotificationsControl() {
       onOpenChange={(nextOpen) => {
         setOpen(nextOpen);
         if (nextOpen) {
+          setDecisionFeedback(null);
           void loadNotifications();
         }
       }}
@@ -542,6 +641,20 @@ export function TransferNotificationsControl() {
             ) : null}
           </div>
 
+          {decisionFeedback ? (
+            <div
+              role={decisionFeedback.tone === "error" ? "alert" : "status"}
+              data-testid="transfer-loan-decision-feedback"
+              className={
+                decisionFeedback.tone === "error"
+                  ? `${styles.decisionBanner} ${styles.decisionBannerError}`
+                  : styles.decisionBanner
+              }
+            >
+              {decisionFeedback.text}
+            </div>
+          ) : null}
+
           <div className="max-h-80 overflow-y-auto py-1">
             {loading ? (
               <p className="px-3 py-4 text-center text-xs text-muted">
@@ -561,16 +674,20 @@ export function TransferNotificationsControl() {
                 const kindLabel = getNotificationKindLabel(item);
                 const kindBadgeClass =
                   item.source === "transfer"
-                    ? "inline-flex items-center whitespace-nowrap rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-semibold text-primary"
-                    : item.kind === "PROJECT_APPOINTMENT"
+                    ? item.notification_kind === "TEMPORARY_LOAN"
+                      ? "inline-flex items-center whitespace-nowrap rounded-full bg-sky-500/15 px-2 py-0.5 text-[10px] font-semibold text-sky-700 dark:text-sky-300"
+                      : "inline-flex items-center whitespace-nowrap rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-semibold text-primary"
+                    : item.kind === "PROJECT_APPOINTMENT" || item.kind === "PROJECT_HANDOFF"
                       ? "inline-flex items-center whitespace-nowrap rounded-full bg-[color-mix(in_srgb,var(--semantic-running)_14%,var(--surface))] px-2 py-0.5 text-[10px] font-semibold text-[var(--semantic-running)]"
                       : "inline-flex items-center whitespace-nowrap rounded-full bg-[color-mix(in_srgb,var(--semantic-error)_14%,var(--surface))] px-2 py-0.5 text-[10px] font-semibold text-[var(--semantic-error)]";
 
                 if (item.source === "transfer") {
                   const isResolved = item.resolved_at !== null;
-                  return (
+                  const isTemporaryLoan = item.notification_kind === "TEMPORARY_LOAN";
+                  const isDecidingThis = decidingId === item.notification_id;
+                  const itemButton = (
                     <DropdownMenu.Item
-                      key={`transfer:${item.notification_id}`}
+                      key={isTemporaryLoan && !isResolved ? undefined : `transfer:${item.notification_id}`}
                       asChild
                       onSelect={(event) => {
                         event.preventDefault();
@@ -610,8 +727,13 @@ export function TransferNotificationsControl() {
                             {item.worker_display_name}
                           </span>
                           <span className="block truncate text-xs font-medium text-foreground">
-                            Dự án cũ: {item.source_project_name}
+                            {isTemporaryLoan ? "Dự án chính" : "Dự án cũ"}: {item.source_project_name}
                           </span>
+                          {isTemporaryLoan && item.target_project_name ? (
+                            <span className="block truncate text-[11px] text-muted">
+                              Tăng cường tới: {item.target_project_name}
+                            </span>
+                          ) : null}
                           <span className={styles.summaryText}>{item.action_summary}</span>
                           <span className="text-[11px] text-muted font-mono tabular-nums">
                             {formatTransferNotificationTime(item.created_at)}
@@ -620,6 +742,37 @@ export function TransferNotificationsControl() {
                       </button>
                     </DropdownMenu.Item>
                   );
+                  if (isTemporaryLoan && !isResolved) {
+                    return (
+                      <div
+                        key={`transfer:${item.notification_id}`}
+                        className={styles.loanCard}
+                      >
+                        {itemButton}
+                        <div className={styles.loanActions}>
+                          <button
+                            type="button"
+                            data-testid={`transfer-loan-approve-${item.notification_id}`}
+                            className={styles.loanApproveBtn}
+                            disabled={decidingId !== null}
+                            onClick={() => void handleTemporaryLoanDecision(item, "APPROVE")}
+                          >
+                            {isDecidingThis ? "Đang xử lý…" : "Xác nhận tăng cường"}
+                          </button>
+                          <button
+                            type="button"
+                            data-testid={`transfer-loan-reject-${item.notification_id}`}
+                            className={styles.loanRejectBtn}
+                            disabled={decidingId !== null}
+                            onClick={() => void handleTemporaryLoanDecision(item, "REJECT")}
+                          >
+                            Từ chối
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  }
+                  return itemButton;
                 }
 
                 return (

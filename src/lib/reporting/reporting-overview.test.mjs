@@ -316,3 +316,33 @@ test("route.ts wires nodejs runtime, force-dynamic, guardApiSession, and matches
   assert.doesNotMatch(routeSource, /DIRECT_ENTRY_API_ENABLED/);
   assert.doesNotMatch(routeSource, /\.from\s*\(/);
 });
+
+test("projectReportingOverviewData supports additive temporary_loan KPI counters while failing closed on invalid keys", () => {
+  const withLoan = {
+    ...fixture.data,
+    kpi: {
+      ...fixture.data.kpi,
+      temporary_loan_active_count: 3,
+      temporary_loan_hired_count: 2,
+    },
+  };
+  const projected = projectReportingOverviewData(withLoan);
+  assert.ok(projected);
+  assert.equal(projected.kpi.temporary_loan_active_count, 3);
+  assert.equal(projected.kpi.temporary_loan_hired_count, 2);
+
+  assert.equal(
+    projectReportingOverviewData({
+      ...fixture.data,
+      kpi: { ...fixture.data.kpi, temporary_loan_active_count: -1 },
+    }),
+    null,
+  );
+  assert.equal(
+    projectReportingOverviewData({
+      ...fixture.data,
+      kpi: { ...fixture.data.kpi, unexpected_extra_metric: 1 },
+    }),
+    null,
+  );
+});

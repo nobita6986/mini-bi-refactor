@@ -25,11 +25,17 @@ function buildSafeDirectEntryPath(
   const rawWorkerId = Array.isArray(resolved.worker_id)
     ? resolved.worker_id[0]
     : resolved.worker_id;
+  const rawRecruiterId = Array.isArray(resolved.recruiter_id)
+    ? resolved.recruiter_id[0]
+    : resolved.recruiter_id;
   if (typeof rawProjectId === "string" && rawProjectId.trim() !== "") {
     params.set("project_id", rawProjectId.trim());
   }
   if (typeof rawWorkerId === "string" && rawWorkerId.trim() !== "") {
     params.set("worker_id", rawWorkerId.trim());
+  }
+  if (typeof rawRecruiterId === "string" && rawRecruiterId.trim() !== "") {
+    params.set("recruiter_id", rawRecruiterId.trim());
   }
   const qs = params.toString();
   const safe = resolveSafeAuthDestination(qs ? `/direct-entry?${qs}` : "/direct-entry");
@@ -98,11 +104,13 @@ export default async function DirectEntryPage({
       const parsed = queryIndex >= 0 ? new URLSearchParams(safePath.slice(queryIndex + 1)) : null;
       const initialProjectId = parsed?.get("project_id") ?? undefined;
       const initialWorkerId = parsed?.get("worker_id") ?? undefined;
+      const initialRecruiterId = parsed?.get("recruiter_id") ?? undefined;
       return (
         <DirectEntryShell
           mode={process.env.DIRECT_ENTRY_API_ENABLED === "true" ? "live" : "demo"}
           initialProjectId={initialProjectId}
           initialWorkerId={initialWorkerId}
+          initialRecruiterId={initialRecruiterId}
           canManageReviewHolds={canManageReviewHolds}
         />
       );
