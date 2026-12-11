@@ -2532,7 +2532,7 @@ describe("CRM Hotfix 2 UI — Retire Joining, 4-Col Kanban, Re-engagement Phone,
     assert.match(sharedCss, /\.kanbanColumn\s*\{[\s\S]*?min-width:\s*0/);
     assert.match(sharedCss, /\.kanbanCard\s*\{[\s\S]*?min-width:\s*0/);
     assert.match(sharedCss, /\.kanbanStageSelect\s*\{[\s\S]*?width:\s*100%[\s\S]*?min-width:\s*0[\s\S]*?max-width:\s*100%/);
-    assert.match(sharedCss, /\.kanbanCardActions\s*\{[\s\S]*?flex-wrap:\s*wrap/);
+    assert.match(sharedCss, /\.kanbanCardActions\s*\{[\s\S]*?flex-wrap:\s*nowrap/);
     assert.match(sharedCss, /html\[data-theme="hrpartner-glass"\]\)\s*\.kanbanColumn/);
     assert.match(sharedCss, /html\[data-theme="hrpartner-glass"\]\)\s*\.kanbanCard/);
 
@@ -3142,7 +3142,7 @@ describe("CRM Hotfix 2 UI — Retire Joining, 4-Col Kanban, Re-engagement Phone,
     assert.match(mgrReconcileHtml, /Dự án Luxshare Bắc Giang/);
     assert.match(mgrReconcileHtml, /data-testid="crm-dispute-note-disp-open-1"/);
     assert.match(mgrReconcileHtml, /data-testid="crm-dispute-approve-disp-open-1"/);
-    assert.match(mgrReconcileHtml, /Chấp nhận &amp; Chuyển nguồn tuyển/);
+    assert.match(mgrReconcileHtml, /Đồng ý &amp; Tự động cập nhật/);
     assert.match(mgrReconcileHtml, /data-testid="crm-dispute-reject-disp-open-1"/);
     assert.match(mgrReconcileHtml, /Bác khiếu nại/);
     assert.match(mgrReconcileHtml, /Mở hồ sơ NLĐ/);
@@ -3989,6 +3989,270 @@ describe("CRM Hotfix 2 UI — Retire Joining, 4-Col Kanban, Re-engagement Phone,
       assert.match(mismatchKanbanHtml, /data-testid="crm-recheck-dispute-btn"/);
       assert.match(mismatchKanbanHtml, /data-testid="crm-intake-dispute-qlda-declined-badge"/);
       assert.match(mismatchKanbanHtml, /Nguồn trực tiếp tại cổng bảo vệ/);
+    } finally {
+      globalThis.__CRM_TEST_SEARCH_PARAMS__ = prevSearch;
+    }
+  });
+
+  it("renders 1-row Kanban actions without + prefix, COMPLETED appointment badge instead of stale overdue, and TIER2 vs TIER1 drawer banners", () => {
+    const prevSearch = globalThis.__CRM_TEST_SEARCH_PARAMS__;
+    try {
+      globalThis.__CRM_TEST_SEARCH_PARAMS__ = "view=kanban";
+      const html = renderWithNotify(
+        createElement(CrmLeadsWorkspace, {
+          access: {
+            canAccess: true,
+            canOperateLeads: true,
+            canManageCrm: false,
+            canViewBodAnalytics: false,
+          },
+          initialItems: [
+            {
+              care_cycle_id: CYCLE_ID,
+              contact_id: CONTACT_ID,
+              full_name: "Nguyễn Thị Hoàn Thành",
+              primary_phone: "0988777666",
+              phone_masked: false,
+              do_not_contact: false,
+              worker_id: "wk-done-1",
+              worker_code: "NLD-0005111",
+              queue_state: "ASSIGNED",
+              stage: "INTERVIEW_SCHEDULED",
+              assigned_app_user_id: AGENT_A_ID,
+              assigned_display_name: "Nguyễn Kim Tú",
+              assigned_person_id: null,
+              assigned_at: "2026-12-10T01:00:00.000Z",
+              assignment_origin: "MANUAL_ASSIGN",
+              priority_reclaim_due_at: null,
+              previous_assigned_app_user_id: null,
+              last_reclaim_reason: null,
+              reclaimed_to_pool_count: 0,
+              first_attempt_at: "2026-12-10T02:00:00.000Z",
+              last_attempt_at: "2026-12-10T02:00:00.000Z",
+              last_meaningful_touch_at: "2026-12-10T02:00:00.000Z",
+              last_outcome_code: "CONNECTED_INTERESTED",
+              next_action_due_at: null,
+              latest_appointment_kind: "INTERVIEW",
+              latest_appointment_status: "COMPLETED",
+              latest_appointment_at: "2026-12-11T02:00:00.000Z",
+              latest_source_channel: "FACEBOOK",
+              latest_source_at: "2026-12-10T01:00:00.000Z",
+              target_project_id: "prj-coasia",
+              target_project_name: "CÔNG TY CỔ PHẦN COASIA CM VINA",
+              target_industrial_park_id: null,
+              target_industrial_park_name: null,
+              target_brief_id: null,
+              has_new_inbound_touch: false,
+              reapplied_after_dnc: false,
+              close_reason_code: null,
+              closed_at: null,
+              intake_status: null,
+              tags: [],
+              version: 2,
+              created_at: "2026-12-10T01:00:00.000Z",
+            },
+          ],
+        }),
+      );
+      assert.match(html, /data-testid="crm-kanban-card-actions"/);
+      assert.match(html, /Đã hoàn thành:/);
+      const cardIdx = html.indexOf("Nguyễn Thị Hoàn Thành");
+      assert.ok(cardIdx !== -1);
+      assert.equal(html.slice(cardIdx).includes("Chưa đặt lịch"), false);
+      assert.match(html, />Ghi nhanh</);
+      assert.doesNotMatch(html, /\+ Ghi nhanh/);
+
+      // Drawer TIER2_HANDOFF_PHONE protection banner vs TIER1_WORKER_ID handoff banner + localized legacy note
+      const baseDrawerDetail = {
+        cycle: {
+          care_cycle_id: CYCLE_ID,
+          contact_id: CONTACT_ID,
+          queue_state: "ASSIGNED",
+          stage: "INTERVIEW_SCHEDULED",
+          phone_masked: false,
+          tags: [],
+          assigned_app_user_id: AGENT_A_ID,
+          assigned_display_name: "Nguyễn Kim Tú",
+          assigned_person_id: null,
+          assigned_at: "2026-12-10T01:00:00.000Z",
+          assignment_origin: "MANUAL_ASSIGN",
+          priority_reclaim_due_at: null,
+          previous_assigned_app_user_id: null,
+          last_reclaim_reason: null,
+          reclaimed_to_pool_count: 0,
+          first_attempt_at: null,
+          last_attempt_at: null,
+          last_meaningful_touch_at: null,
+          last_outcome_code: null,
+          next_action_due_at: null,
+          latest_source_channel: "FACEBOOK",
+          latest_source_at: "2026-12-10T01:00:00.000Z",
+          target_project_id: "prj-a",
+          target_project_name: "Dự án Luxshare Bắc Giang",
+          target_industrial_park_id: "ip-1",
+          target_industrial_park_name: "KCN Vân Trung",
+          target_brief_id: null,
+          has_new_inbound_touch: false,
+          reapplied_after_dnc: false,
+          close_reason_code: null,
+          close_note: null,
+          closed_at: null,
+          version: 2,
+          created_at: "2026-12-10T01:00:00.000Z",
+          updated_at: "2026-12-10T01:00:00.000Z",
+        },
+        protection_expires_at: "2099-12-24T01:00:00.000Z",
+        contact: {
+          contact_id: CONTACT_ID,
+          full_name: "Nguyễn Thị Hoàn Thành",
+          birth_year: 1998,
+          gender: "Nữ",
+          desired_province_id: null,
+          desired_industrial_park_id: "ip-1",
+          desired_project_id: "prj-a",
+          area_text: "Bắc Giang",
+          demand_note: null,
+          do_not_contact: false,
+          dnc_reason: null,
+          dnc_marked_at: null,
+          worker_id: "wk-done-1",
+          worker_code: "NLD-0005111",
+          version: 1,
+        },
+        phones: [
+          {
+            contact_phone_id: "ph-done-1",
+            phone_normalized: "0988777666",
+            is_primary: true,
+            is_shared_phone: false,
+            active: true,
+          },
+        ],
+        lead_sources: [],
+        attempts: [],
+        appointments: [],
+        conversions: [],
+      };
+      const agentAccess = {
+        can_access: true,
+        is_full_admin: false,
+        roles: ["CRM_AGENT"],
+        can_operate_leads: true,
+        can_self_claim_queue: true,
+        can_manage_crm: false,
+        can_admin_crm: false,
+        can_view_bod_analytics: false,
+        actor_person_id: null,
+      };
+
+      const tier2DrawerHtml = renderWithNotify(
+        createElement(CrmLeadDrawer, {
+          careCycleId: CYCLE_ID,
+          catalogs: SAMPLE_CATALOGS,
+          access: agentAccess,
+          initialDetail: {
+            ...baseDrawerDetail,
+            conversions: [
+              {
+                conversion_id: "conv-t2",
+                match_tier: "TIER2_HANDOFF_PHONE",
+                status: "WAITING_ENTRY",
+                target_project_id: "prj-a",
+                worker_id: "wk-done-1",
+                created_at: "2026-12-10T01:05:00.000Z",
+              },
+            ],
+            intake_status: {
+              conversion_id: "conv-t2",
+              conversion_status: "PENDING_RECONCILE",
+              match_tier: "TIER2_HANDOFF_PHONE",
+              target_project_id: "prj-a",
+              target_project_name: "Dự án Luxshare Bắc Giang",
+              advisor_app_user_id: AGENT_A_ID,
+              advisor_display_name: "Nguyễn Kim Tú",
+              handoff_note: "Hẹn sáng mai",
+              candidate_entry_id: "entry-t2",
+              actual_employee_code: "hrp-2026-009999",
+              actual_project_id: "prj-a",
+              actual_project_name: "Dự án Luxshare Bắc Giang",
+              actual_provider_type: "hrp",
+              actual_recruiter_id: "rec-a",
+              actual_recruiter_name: "Nguyễn Kim Tú",
+              intake_confirmation_status: "CONFIRMED",
+              first_work_date: "2026-12-11",
+              project_mismatch: false,
+              source_mismatch: false,
+              has_mismatch: false,
+              match_confidence_note: "Opened via INTERVIEW appointment",
+              open_dispute_id: null,
+              open_dispute_qlda_status: null,
+              open_dispute_qlda_note: null,
+              can_acknowledge_or_dispute: false,
+            },
+          },
+          onClose() {},
+          onMutated() {},
+        }),
+      );
+      assert.match(tier2DrawerHtml, /data-testid="crm-drawer-tier2-protection-banner"/);
+      assert.match(tier2DrawerHtml, /Mở bảo hộ theo lịch hẹn phỏng vấn/);
+      assert.doesNotMatch(tier2DrawerHtml, /Opened via INTERVIEW appointment/);
+
+      const tier1DrawerHtml = renderWithNotify(
+        createElement(CrmLeadDrawer, {
+          careCycleId: CYCLE_ID,
+          catalogs: SAMPLE_CATALOGS,
+          access: agentAccess,
+          initialDetail: {
+            ...baseDrawerDetail,
+            cycle: {
+              ...baseDrawerDetail.cycle,
+              stage: "PENDING_INTAKE",
+            },
+            conversions: [
+              {
+                conversion_id: "conv-t1",
+                match_tier: "TIER1_WORKER_ID",
+                status: "WAITING_ENTRY",
+                target_project_id: "prj-a",
+                worker_id: "wk-done-1",
+                created_at: "2026-12-10T01:05:00.000Z",
+              },
+            ],
+            intake_status: {
+              conversion_id: "conv-t1",
+              conversion_status: "WAITING_ENTRY",
+              match_tier: "TIER1_WORKER_ID",
+              target_project_id: "prj-a",
+              target_project_name: "Dự án Luxshare Bắc Giang",
+              advisor_app_user_id: AGENT_A_ID,
+              advisor_display_name: "Nguyễn Kim Tú",
+              handoff_note: "Đã chốt nhận việc",
+              candidate_entry_id: null,
+              actual_employee_code: null,
+              actual_project_id: null,
+              actual_project_name: null,
+              actual_provider_type: null,
+              actual_recruiter_id: null,
+              actual_recruiter_name: null,
+              intake_confirmation_status: null,
+              first_work_date: null,
+              project_mismatch: false,
+              source_mismatch: false,
+              has_mismatch: false,
+              match_confidence_note: null,
+              open_dispute_id: null,
+              open_dispute_qlda_status: null,
+              open_dispute_qlda_note: null,
+              can_acknowledge_or_dispute: false,
+            },
+          },
+          onClose() {},
+          onMutated() {},
+        }),
+      );
+      assert.match(tier1DrawerHtml, /data-testid="crm-drawer-tier1-handoff-banner"/);
+      assert.match(tier1DrawerHtml, /Đã gắn NLĐ/);
     } finally {
       globalThis.__CRM_TEST_SEARCH_PARAMS__ = prevSearch;
     }

@@ -194,6 +194,9 @@ export function formatCrmMatchNoteVi(
   const trimmed = note?.trim();
   if (!trimmed) return null;
   switch (trimmed) {
+    case "Opened via INTERVIEW appointment":
+    case "Opened via JOINING appointment":
+      return "Mở bảo hộ theo lịch hẹn phỏng vấn";
     case "Approved via attribution dispute":
       return "Đã duyệt theo khiếu nại ghi công";
     case "Linked directly via Tier 1 worker_id":
@@ -221,6 +224,30 @@ export function formatCrmMatchNoteVi(
         return `Đã chuyển ghi công theo khiếu nại được duyệt:${trimmed.slice("Reattributed to claimant via dispute:".length)}`;
       }
       return trimmed;
+  }
+}
+
+export type LatestAppointmentBadgeInfo = {
+  tone: "completed" | "no_show" | "cancelled";
+  prefix: string;
+  atIso: string | null;
+};
+
+export function formatLatestAppointmentBadge(item: {
+  latest_appointment_status?: string | null;
+  latest_appointment_at?: string | null;
+}): LatestAppointmentBadgeInfo | null {
+  const status = item.latest_appointment_status?.trim().toUpperCase();
+  const atIso = item.latest_appointment_at?.trim() || null;
+  switch (status) {
+    case "COMPLETED":
+      return { tone: "completed", prefix: "Đã hoàn thành", atIso };
+    case "NO_SHOW":
+      return { tone: "no_show", prefix: "Không đến hẹn", atIso };
+    case "CANCELLED":
+      return { tone: "cancelled", prefix: "Đã hủy lịch hẹn", atIso };
+    default:
+      return null;
   }
 }
 

@@ -1247,4 +1247,149 @@ describe("HomeWorkspace 8+1 Cards, Ranking & Hygiene", () => {
       assertNoForbiddenStrings(text, rel);
     }
   });
+
+  it("surfaces CRM attribution disputes directly on Homepage cards for CRM advisor, QLDA (1-click Đồng ý / Từ chối), and delegated resolver", () => {
+    const disputeHomeSummary = makeBaseSummary({
+      capabilities: makeCapabilities({
+        can_operate_crm: true,
+        can_direct_entry: true,
+        is_project_manager: true,
+        can_resolve_crm_disputes: true,
+      }),
+      cards_status: {
+        profile_banner: "ok",
+        card_crm_operate: "ok",
+        card_crm_manage: "ok",
+        card_recruit_ops: "ok",
+        card_manager_people: "disabled",
+        card_attendance_self: "disabled",
+        card_partner_finance: "disabled",
+        card_admin: "disabled",
+        card_bod_0pii: "disabled",
+      },
+      card_crm_operate: {
+        scope_mode: "MINE",
+        overdue_count: 0,
+        due_today_count: 0,
+        today_appointments_count: 0,
+        sla_breached_count: 0,
+        total_active_count: 1,
+        mismatch_or_dispute_count: 1,
+        items: [],
+        inbox_items: [],
+        managed_project_appointments: [],
+        dispute_attention_items: [
+          {
+            item_kind: "OPEN_DISPUTE",
+            dispute_id: "disp-advisor-1",
+            care_cycle_id: "cycle-advisor-1",
+            entry_id: "entry-advisor-1",
+            worker_code: "NLD-0003180",
+            employee_code: "hrp-2026-004917",
+            full_name: "Đặng Quốc Khánh",
+            project_name: "CÔNG TY CỔ PHẦN COASIA CM VINA",
+            target_project_name: "CÔNG TY CỔ PHẦN COASIA CM VINA",
+            actual_recruiter_name: "Nguyễn Minh Thái",
+            qlda_response_status: "PENDING",
+            qlda_response_note: null,
+            reason: "Em đã hẹn đi làm trực tiếp",
+            created_at: "2026-12-11T10:00:00.000Z",
+          },
+        ],
+      },
+      card_recruit_ops: {
+        is_project_manager: true,
+        my_hired_week_count: 1,
+        my_hired_month_count: 4,
+        pending_confirmation_count: 0,
+        cccd_needs_review_count: 0,
+        open_posts_count: 1,
+        my_open_posts_count: 1,
+        transfer_unread_count: 0,
+        pending_items: [],
+        qlda_salary_advance_attention: null,
+        worker_attendance_anomalies: null,
+        crm_pending_handoffs: {
+          total_count: 0,
+          items: [],
+          qlda_disputes_count: 1,
+          actionable_total_count: 1,
+          qlda_disputes: [
+            {
+              dispute_id: "disp-qlda-1",
+              entry_id: "entry-qlda-1",
+              care_cycle_id: "cycle-qlda-1",
+              worker_id: "wk-qlda-1",
+              worker_code: "NLD-0003180",
+              employee_code: "hrp-2026-004917",
+              full_name: "Đặng Quốc Khánh",
+              worker_name: "Đặng Quốc Khánh",
+              project_id: "prj-other",
+              project_name: "Dự án Đang Ghi",
+              target_project_id: "prj-coasia",
+              target_project_name: "CÔNG TY CỔ PHẦN COASIA CM VINA",
+              first_work_date: "2026-12-11",
+              live_entry_recruiter_name: "Nguyễn Minh Thái",
+              claimant_app_user_id: "user-tu",
+              claimant_display_name: "Nguyễn Kim Tú",
+              reason: "Chăm sóc & bàn giao từ CRM",
+              qlda_response_status: "PENDING",
+              version: 1,
+              created_at: "2026-12-11T10:00:00.000Z",
+            },
+          ],
+        },
+      },
+      card_crm_manage: {
+        resolver_only_mode: true,
+        common_pool_queued: 0,
+        vendor_queued_available: 0,
+        stop_care_proposed_count: 0,
+        pending_reconcile_count: 0,
+        open_disputes_count: 1,
+        inbox_needs_assignment_count: 0,
+        inbox_sla_breached_count: 0,
+        reconcile_items: [],
+        open_dispute_items: [
+          {
+            dispute_id: "disp-mgmt-1",
+            care_cycle_id: "cycle-mgmt-1",
+            entry_id: "entry-mgmt-1",
+            worker_code: "NLD-0003180",
+            employee_code: "hrp-2026-004917",
+            full_name: "Đặng Quốc Khánh",
+            project_name: "CÔNG TY CỔ PHẦN COASIA CM VINA",
+            claimant_display_name: "Nguyễn Kim Tú",
+            live_entry_recruiter_name: "Nguyễn Minh Thái",
+            qlda_response_status: "DECLINED",
+            qlda_response_note: "NLĐ tự đến cổng",
+            reason: "Chăm sóc & bàn giao từ CRM",
+            version: 2,
+            created_at: "2026-12-11T10:00:00.000Z",
+          },
+        ],
+        unassigned_inbox_items: [],
+      },
+    });
+
+    const ranked = rankHomeCards(disputeHomeSummary);
+    assert.equal(ranked.find((c) => c.id === "card_crm_operate")?.tier, "P0");
+    assert.equal(ranked.find((c) => c.id === "card_recruit_ops")?.tier, "P0");
+    assert.equal(ranked.find((c) => c.id === "card_crm_manage")?.tier, "P0");
+
+    const html = renderToStaticMarkup(
+      React.createElement(HomeWorkspace, { initialSummary: disputeHomeSummary }),
+    );
+    assert.ok(html.includes('href="/crm/leads?open_dispute=1"'));
+    assert.ok(html.includes("Lệch &amp; Khiếu nại") || html.includes("Lệch & Khiếu nại"));
+    assert.ok(html.includes('data-testid="crm-operate-dispute-row"'));
+    assert.ok(html.includes('data-testid="home-recruit-crm-dispute-row"'));
+    assert.ok(html.includes('data-testid="home-recruit-dispute-approve-disp-qlda-1"'));
+    assert.ok(html.includes('data-testid="home-recruit-dispute-decline-disp-qlda-1"'));
+    assert.ok(html.includes('data-testid="home-crm-manage-dispute-row"'));
+    assert.ok(html.includes("Khiếu nại ghi công CRM"));
+    assert.equal(html.includes("Điều phối kho"), false);
+    assert.equal(html.includes("Hộp thư chưa phân công"), false);
+    assertNoForbiddenStrings(html, "home-crm-disputes-all-roles");
+  });
 });

@@ -57,6 +57,8 @@ export type CrmQldaPendingDisputeItem = {
   employee_code: string;
   project_id: string;
   project_name: string;
+  target_project_id?: string | null;
+  target_project_name?: string | null;
   first_work_date: string;
   claimant_app_user_id: string;
   claimant_display_name: string;
@@ -233,10 +235,12 @@ export function parseCrmPendingHandoffsResponse(payload: unknown): CrmPendingHan
       care_cycle_id: sanitizeOptionalUuid(raw.care_cycle_id),
       worker_id: sanitizeOptionalUuid(raw.worker_id),
       worker_code: nullableString(raw.worker_code),
-      worker_name: nullableString(raw.worker_name),
+      worker_name: nullableString(raw.worker_name) ?? nullableString(raw.full_name),
       employee_code: raw.employee_code,
       project_id: raw.project_id,
       project_name: raw.project_name,
+      target_project_id: nullableString(raw.target_project_id),
+      target_project_name: nullableString(raw.target_project_name),
       first_work_date: raw.first_work_date,
       claimant_app_user_id: raw.claimant_app_user_id,
       claimant_display_name:
@@ -353,8 +357,9 @@ export function CrmPendingHandoffsPanel({
 
   const [disputeModalTarget, setDisputeModalTarget] = useState<{
     dispute: CrmQldaPendingDisputeItem;
-    decision: "HANDLED" | "DECLINED";
+    decision: "DECLINED";
   } | null>(null);
+  const [approvingDisputeId, setApprovingDisputeId] = useState<string | null>(null);
   const [disputeNote, setDisputeNote] = useState("");
   const [disputeBusy, setDisputeBusy] = useState(false);
   const [disputeError, setDisputeError] = useState<string | null>(null);
@@ -500,16 +505,79 @@ export function CrmPendingHandoffsPanel({
     }
   }
 
-  function openQldaDisputeDialog(
+  function openQldaDisputeDeclineDialog(
     dispute: CrmQldaPendingDisputeItem,
-    decision: "HANDLED" | "DECLINED",
     opener: HTMLElement | null,
   ): void {
     disputeOpenerRef.current = opener;
     disputeKeyRef.current = null;
-    setDisputeModalTarget({ dispute, decision });
+    setDisputeModalTarget({ dispute, decision: "DECLINED" });
     setDisputeNote("");
     setDisputeError(null);
+  }
+
+  async function handleQldaDisputeApprove(
+    dispute: CrmQldaPendingDisputeItem,
+  ): Promise<void> {
+    if (approvingDisputeId || disputeBusy) return;
+    const fingerprint = `${dispute.dispute_id}:HANDLED:1click`;
+    if (disputeKeyRef.current?.fingerprint !== fingerprint) {
+      disputeKeyRef.current = { fingerprint, key: makeRejectIdempotencyKey() };
+    }
+    setApprovingDisputeId(dispute.dispute_id);
+    try {
+      const response = await fetch(
+        `/api/crm/disputes/${encodeURIComponent(dispute.dispute_id)}/qlda-respond`,
+        {
+          method: "POST",
+          credentials: "same-origin",
+          headers: {
+            "content-type": "application/json",
+            accept: "application/json",
+            "Idempotency-Key": disputeKeyRef.current.key,
+          },
+          body: JSON.stringify({
+            decision: "HANDLED",
+            note: null,
+          }),
+        },
+      );
+      const body = (await response.json().catch(() => null)) as {
+        ok?: unknown;
+        code?: unknown;
+      } | null;
+      setApprovingDisputeId(null);
+
+      if (response.status !== 200 || body?.ok !== true) {
+        const code = typeof body?.code === "string" ? body.code : null;
+        notify.error({
+          title: "Chưa xử lý được khiếu nại",
+          description: qldaDisputeErrorMessage(response.status, code),
+        });
+        return;
+      }
+
+      const nextDisputeCount = Math.max(0, qldaDisputesCount - 1);
+      setQldaDisputes((curr) =>
+        curr.filter((row) => row.dispute_id !== dispute.dispute_id),
+      );
+      setQldaDisputesCount(nextDisputeCount);
+      callbacksRef.current.onPendingCountChange?.(totalCount + nextDisputeCount);
+      disputeKeyRef.current = null;
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new Event(CRM_NOTIFICATIONS_CHANGED_EVENT));
+      }
+      const workerLabel = dispute.worker_name ?? dispute.employee_code;
+      notify.success({
+        title: `Đã đồng ý khiếu nại — hệ thống đã tự động cập nhật hồ sơ ${workerLabel} theo khiếu nại của ${dispute.claimant_display_name}.`,
+      });
+    } catch {
+      setApprovingDisputeId(null);
+      notify.error({
+        title: "Mất kết nối khi xác nhận đồng ý khiếu nại",
+        description: "Bạn có thể thử lại an toàn.",
+      });
+    }
   }
 
   async function handleQldaDisputeSubmit(
@@ -517,20 +585,16 @@ export function CrmPendingHandoffsPanel({
   ): Promise<void> {
     event.preventDefault();
     if (!disputeModalTarget || disputeBusy) return;
-    const { dispute, decision } = disputeModalTarget;
+    const { dispute } = disputeModalTarget;
     const trimmed = disputeNote.trim();
-    if (decision === "DECLINED" && (trimmed.length < 3 || trimmed.length > 500)) {
+    if (trimmed.length < 3 || trimmed.length > 500) {
       setDisputeError(
-        "Vui lòng nhập lý do từ chối xử lý khiếu nại từ 3 đến 500 ký tự.",
+        "Vui lòng nhập lý do từ chối khiếu nại từ 3 đến 500 ký tự.",
       );
       return;
     }
-    if (trimmed.length > 500) {
-      setDisputeError("Ghi chú phản hồi không vượt quá 500 ký tự.");
-      return;
-    }
 
-    const fingerprint = `${dispute.dispute_id}:${decision}:${trimmed}`;
+    const fingerprint = `${dispute.dispute_id}:DECLINED:${trimmed}`;
     if (disputeKeyRef.current?.fingerprint !== fingerprint) {
       disputeKeyRef.current = { fingerprint, key: makeRejectIdempotencyKey() };
     }
@@ -549,8 +613,8 @@ export function CrmPendingHandoffsPanel({
             "Idempotency-Key": disputeKeyRef.current.key,
           },
           body: JSON.stringify({
-            decision,
-            note: trimmed.length > 0 ? trimmed : null,
+            decision: "DECLINED",
+            note: trimmed,
           }),
         },
       );
@@ -581,10 +645,7 @@ export function CrmPendingHandoffsPanel({
       }
       const workerLabel = dispute.worker_name ?? dispute.employee_code;
       notify.success({
-        title:
-          decision === "HANDLED"
-            ? `Đã xử lý khiếu nại — chuyển nguồn tuyển ${workerLabel} sang ${dispute.claimant_display_name}.`
-            : `Đã từ chối xử lý khiếu nại ${workerLabel} — chuyển bộ phận giải quyết khiếu nại xét duyệt.`,
+        title: `Đã từ chối khiếu nại ${workerLabel} — chuyển người được ủy quyền giải quyết xét duyệt.`,
       });
     } catch {
       setDisputeBusy(false);
@@ -670,9 +731,9 @@ export function CrmPendingHandoffsPanel({
               </StatusBadge>
             </div>
             <p className="text-xs text-muted">
-              Chuyên viên CRM phản hồi rằng NLĐ dưới đây do họ chăm sóc nhưng khi tiếp nhận bị ghi nhầm nguồn tuyển. Bấm{" "}
-              <strong className="text-foreground">Đã xử lý</strong> để hệ thống tự động chuyển nguồn tuyển về đúng chuyên viên CRM, hoặc{" "}
-              <strong className="text-foreground">Từ chối xử lý khiếu nại</strong> để chuyển lên người được ủy quyền giải quyết.
+              Chuyên viên CRM phản hồi rằng hồ sơ NLĐ dưới đây bị lệch dự án hoặc nguồn tuyển. Bấm{" "}
+              <strong className="text-foreground">Đồng ý</strong> để hệ thống tự động cập nhật đúng thông tin (dự án và/hoặc người tuyển) theo khiếu nại, hoặc{" "}
+              <strong className="text-foreground">Từ chối</strong> để chuyển lên người được ủy quyền giải quyết.
             </p>
           </div>
 
@@ -681,10 +742,17 @@ export function CrmPendingHandoffsPanel({
               const isOpeningDetail =
                 Boolean(dispute.worker_id) &&
                 openingDetailWorkerId === dispute.worker_id;
+              const isApproving = approvingDisputeId === dispute.dispute_id;
               const currentRecruiter =
                 dispute.live_entry_recruiter_name ??
                 dispute.current_entry_recruiter_name ??
                 "—";
+              const targetProjectDiff =
+                dispute.target_project_name &&
+                dispute.target_project_id &&
+                dispute.target_project_id !== dispute.project_id
+                  ? dispute.target_project_name
+                  : null;
               return (
                 <li
                   key={dispute.dispute_id}
@@ -707,6 +775,11 @@ export function CrmPendingHandoffsPanel({
                       <StatusBadge tone="info" dot>
                         {dispute.project_name}
                       </StatusBadge>
+                      {targetProjectDiff ? (
+                        <StatusBadge tone="warning">
+                          CRM khiếu nại sang: {targetProjectDiff}
+                        </StatusBadge>
+                      ) : null}
                     </div>
                     <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted">
                       <span>
@@ -759,30 +832,23 @@ export function CrmPendingHandoffsPanel({
                       type="button"
                       data-testid={`crm-qlda-dispute-decline-${dispute.dispute_id}`}
                       className={rejectRowButtonClass}
+                      disabled={isApproving || disputeBusy}
                       onClick={(event) =>
-                        openQldaDisputeDialog(
-                          dispute,
-                          "DECLINED",
-                          event.currentTarget,
-                        )
+                        openQldaDisputeDeclineDialog(dispute, event.currentTarget)
                       }
                     >
-                      Từ chối xử lý khiếu nại
+                      Từ chối
                     </button>
                     <button
                       type="button"
                       data-testid={`crm-qlda-dispute-handled-${dispute.dispute_id}`}
                       className={primaryClass}
-                      onClick={(event) =>
-                        openQldaDisputeDialog(
-                          dispute,
-                          "HANDLED",
-                          event.currentTarget,
-                        )
-                      }
+                      disabled={isApproving || disputeBusy}
+                      aria-busy={isApproving || undefined}
+                      onClick={() => void handleQldaDisputeApprove(dispute)}
                     >
                       <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>Đã xử lý</span>
+                      <span>{isApproving ? "Đang cập nhật…" : "Đồng ý"}</span>
                     </button>
                   </div>
                 </li>
@@ -973,11 +1039,7 @@ export function CrmPendingHandoffsPanel({
             setDisputeError(null);
           }
         }}
-        title={
-          disputeModalTarget?.decision === "HANDLED"
-            ? "Xác nhận Đã xử lý khiếu nại nguồn tuyển"
-            : "Từ chối xử lý khiếu nại nguồn tuyển"
-        }
+        title="Từ chối khiếu nại ghi công"
         description={
           disputeModalTarget ? (
             <>
@@ -991,18 +1053,7 @@ export function CrmPendingHandoffsPanel({
                 {disputeModalTarget.dispute.worker_code ??
                   disputeModalTarget.dispute.employee_code}
               </span>
-              ) — dự án <strong>{disputeModalTarget.dispute.project_name}</strong>.{" "}
-              {disputeModalTarget.decision === "HANDLED" ? (
-                <>
-                  Hệ thống sẽ chuyển nguồn tuyển về chuyên viên CRM{" "}
-                  <strong>{disputeModalTarget.dispute.claimant_display_name}</strong>{" "}
-                  và đóng khiếu nại ngay.
-                </>
-              ) : (
-                <>
-                  Khiếu nại sẽ được chuyển tới người có thẩm quyền giải quyết khiếu nại xét duyệt.
-                </>
-              )}
+              ) — dự án <strong>{disputeModalTarget.dispute.project_name}</strong>. Khiếu nại sẽ được chuyển tới người được ủy quyền giải quyết khiếu nại xét duyệt.
             </>
           ) : undefined
         }
@@ -1025,32 +1076,17 @@ export function CrmPendingHandoffsPanel({
               htmlFor={qldaDisputeNoteId}
               className="text-sm font-medium text-foreground"
             >
-              {disputeModalTarget?.decision === "DECLINED" ? (
-                <>
-                  Lý do từ chối xử lý khiếu nại{" "}
-                  <span className="text-red-600">*</span>
-                </>
-              ) : (
-                "Ghi chú xử lý (tùy chọn)"
-              )}
+              Lý do từ chối khiếu nại <span className="text-red-600">*</span>
             </label>
             <textarea
               id={qldaDisputeNoteId}
               data-testid="crm-qlda-dispute-note"
-              required={disputeModalTarget?.decision === "DECLINED"}
-              aria-required={
-                disputeModalTarget?.decision === "DECLINED" ? "true" : undefined
-              }
-              minLength={
-                disputeModalTarget?.decision === "DECLINED" ? 3 : undefined
-              }
+              required
+              aria-required="true"
+              minLength={3}
               maxLength={500}
               disabled={disputeBusy}
-              placeholder={
-                disputeModalTarget?.decision === "DECLINED"
-                  ? "VD: NLĐ này do nguồn trực tiếp tại cổng nhà máy giới thiệu, có xác nhận riêng..."
-                  : "VD: Đã kiểm tra lại lịch hẹn CRM và đồng ý chuyển nguồn tuyển..."
-              }
+              placeholder="VD: NLĐ này do nguồn trực tiếp tại cổng nhà máy giới thiệu, có xác nhận riêng..."
               className="min-h-24 w-full rounded-lg border border-border bg-surface p-3 text-sm text-foreground outline-none focus:border-primary focus-visible:ring-2 focus-visible:ring-ring/40 disabled:opacity-60"
               value={disputeNote}
               onChange={(event) => {
@@ -1059,9 +1095,7 @@ export function CrmPendingHandoffsPanel({
               }}
             />
             <span className="text-xs text-muted">
-              {disputeModalTarget?.decision === "DECLINED"
-                ? `Nhập từ 3 đến 500 ký tự (${disputeNote.trim().length}/500).`
-                : `Tối đa 500 ký tự (${disputeNote.trim().length}/500).`}
+              Nhập từ 3 đến 500 ký tự ({disputeNote.trim().length}/500).
             </span>
           </div>
 
@@ -1087,23 +1121,114 @@ export function CrmPendingHandoffsPanel({
             <button
               type="submit"
               data-testid="crm-qlda-dispute-submit"
-              className={
-                disputeModalTarget?.decision === "DECLINED"
-                  ? dangerClass
-                  : buttonClasses({ variant: "primary", size: "md" })
-              }
+              className={dangerClass}
               disabled={disputeBusy}
               aria-busy={disputeBusy || undefined}
             >
-              {disputeBusy
-                ? "Đang gửi…"
-                : disputeModalTarget?.decision === "HANDLED"
-                  ? "Xác nhận Đã xử lý"
-                  : "Xác nhận Từ chối xử lý"}
+              {disputeBusy ? "Đang gửi…" : "Xác nhận Từ chối"}
             </button>
           </div>
         </form>
       </FormDialog>
     </section>
+  );
+}
+
+/**
+ * Compact 1-line shortcut banner mounted at the top of `/direct-entry` (`Nhập hồ sơ`)
+ * so QLDAs who open `Nhập hồ sơ` directly immediately see any pending CRM handoffs
+ * or QLDA attribution disputes and can jump straight to `/direct-entry/workers?tab=crm-handoff`.
+ */
+export function CrmDirectEntryHandoffBanner() {
+  const [counts, setCounts] = useState<{
+    handoffCount: number;
+    disputeCount: number;
+    actionableTotal: number;
+  } | null>(null);
+
+  const loadCounts = useCallback(async () => {
+    try {
+      const response = await fetch(CRM_HANDOFFS_ENDPOINT, {
+        method: "GET",
+        credentials: "same-origin",
+        cache: "no-store",
+      });
+      if (!response.ok) {
+        setCounts(null);
+        return;
+      }
+      const payload = (await response.json()) as unknown;
+      const parsed = parseCrmPendingHandoffsResponse(payload);
+      if (parsed.actionable_total_count <= 0) {
+        setCounts(null);
+        return;
+      }
+      setCounts({
+        handoffCount: parsed.total_count,
+        disputeCount: parsed.qlda_disputes_count,
+        actionableTotal: parsed.actionable_total_count,
+      });
+    } catch {
+      setCounts(null);
+    }
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    void (async () => {
+      await Promise.resolve();
+      if (active) await loadCounts();
+    })();
+    const handleChanged = () => {
+      if (active) void loadCounts();
+    };
+    window.addEventListener(CRM_NOTIFICATIONS_CHANGED_EVENT, handleChanged);
+    return () => {
+      active = false;
+      window.removeEventListener(CRM_NOTIFICATIONS_CHANGED_EVENT, handleChanged);
+    };
+  }, [loadCounts]);
+
+  if (!counts || counts.actionableTotal <= 0) {
+    return null;
+  }
+
+  return (
+    <div className="px-4 pt-3 sm:px-6">
+      <div
+        role="status"
+        data-testid="crm-direct-entry-handoff-shortcut"
+        className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-primary/35 bg-primary/10 px-3.5 py-2.5 text-xs text-foreground"
+      >
+        <div className="flex items-center gap-2">
+          <UserCheck className="h-4 w-4 shrink-0 text-primary" aria-hidden="true" />
+          <span>
+            {counts.handoffCount > 0 ? (
+              <>
+                Đang có <strong>{counts.handoffCount}</strong> ứng viên từ CRM chờ tiếp nhận vào dự án của bạn
+                {counts.disputeCount > 0 ? (
+                  <>
+                    {" "}
+                    và <strong>{counts.disputeCount}</strong> khiếu nại nguồn tuyển cần phản hồi
+                  </>
+                ) : null}
+                .
+              </>
+            ) : (
+              <>
+                Đang có <strong>{counts.disputeCount}</strong> khiếu nại nguồn tuyển từ CRM cần bạn kiểm tra phản hồi.
+              </>
+            )}
+          </span>
+        </div>
+        <Link
+          href="/direct-entry/workers?tab=crm-handoff"
+          data-testid="crm-direct-entry-handoff-shortcut-link"
+          className={primaryClass}
+        >
+          <span>Xem & Tiếp nhận từ CRM →</span>
+        </Link>
+      </div>
+    </div>
   );
 }

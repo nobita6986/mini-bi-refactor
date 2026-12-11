@@ -981,6 +981,9 @@ export type CrmCareCycleItem = {
   last_meaningful_touch_at: string | null;
   last_outcome_code: CrmAttemptOutcome | string | null;
   next_action_due_at: string | null;
+  latest_appointment_kind?: CrmAppointmentKind | null;
+  latest_appointment_status?: CrmAppointmentStatus | null;
+  latest_appointment_at?: string | null;
   latest_source_channel: CrmSourceChannel | null;
   latest_source_at: string | null;
   target_project_id: string | null;

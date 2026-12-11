@@ -194,6 +194,7 @@ const CASTS = {
   respondQldaDispute: ["uuid", "uuid", "uuid", "text", "text", "text"],
   recheckCycleDispute: ["uuid", "uuid", "uuid", "text"],
   listPendingHandoffs: ["uuid", "uuid", "text"],
+  homeSummary: ["uuid", "uuid"],
   convertTier1Cccd: [
     "uuid", "uuid", "uuid", "text", "text", "date", "text", "text", "text",
     "text", "text", "text",
@@ -3829,5 +3830,211 @@ describe("CRM V1 Hotfix 2 — Real PG18 Retire Joining, Offboarding Phone Filter
     );
     assert.equal(dispCAfter.status, "APPROVED_FOR_CLAIMANT");
     assert.equal(dispCAfter.qlda_response_status, "HANDLED");
+  });
+
+  it("9. (#330) Appointment COMPLETED clears overdue + sets latest_appointment_*, QLDA Đồng ý syncs BOTH project_id + recruiter_id + emits worker_name, and bi_home_get_summary_v1 surfaces disputes for Advisor, QLDA & Resolver", async () => {
+    // 1. Appointment transition SCHEDULED -> COMPLETED clears next_action_due_at & projects latest_appointment_*
+    const pastDueIso = new Date(Date.now() - 48 * 3600_000).toISOString();
+    const leadAppt = await rpcOn(
+      db,
+      "crm_create_manual_lead_v1",
+      [
+        actors.agentA.auth, actors.agentA.app, "Trần Hẹn Hoàn Thành", "0979330001",
+        "MANUAL", null, "PROJ_HF2_A", parkId, provinceId,
+        null, "Test #330 appointment sync", 1997, "FEMALE", true, false, nextIdem("d330_lead_appt"),
+      ],
+      CASTS.createManual,
+    );
+    const apptCreated = await rpcOn(
+      db,
+      "crm_upsert_appointment_v1",
+      [
+        actors.agentA.auth, actors.agentA.app, leadAppt.care_cycle_id,
+        null, null, "INTERVIEW", "SCHEDULED", pastDueIso,
+        "PROJ_HF2_A", parkId, null, "Hẹn phỏng vấn quá hạn thử nghiệm", nextIdem("d330_appt_create"),
+      ],
+      CASTS.upsertAppt,
+    );
+    const apptId = apptCreated.appointment_id;
+    const apptVersion = apptCreated.version;
+
+    // Transition to COMPLETED -> clears next_action_due_at when no other active appointment/overdue override remains
+    await rpcOn(
+      db,
+      "crm_upsert_appointment_v1",
+      [
+        actors.agentA.auth, actors.agentA.app, leadAppt.care_cycle_id,
+        apptId, apptVersion, "INTERVIEW", "COMPLETED", pastDueIso,
+        "PROJ_HF2_A", parkId, null, "Đã phỏng vấn xong", nextIdem("d330_appt_done"),
+      ],
+      CASTS.upsertAppt,
+    );
+
+    const { rows: [cycAfterDone] } = await db.query(
+      "select next_action_due_at from public.crm_care_cycles where care_cycle_id = $1::uuid",
+      [leadAppt.care_cycle_id],
+    );
+    assert.equal(cycAfterDone.next_action_due_at, null, "COMPLETED appointment must clear stale overdue next_action_due_at");
+
+    const listedDone = await rpcOn(
+      db,
+      "crm_list_care_cycles_v4",
+      [
+        actors.agentA.auth, actors.agentA.app, "ASSIGNED", null, null, actors.agentA.app,
+        null, null, null, "0979330001", false, false, false, 1, 20,
+        null, null, "ALL", "MINE", null, null, null, false, null,
+      ],
+      CASTS.listCyclesV4,
+    );
+    const doneItem = listedDone.items.find((x) => x.care_cycle_id === leadAppt.care_cycle_id);
+    assert.ok(doneItem);
+    assert.equal(doneItem.next_action_due_at, null);
+    assert.equal(doneItem.latest_appointment_kind, "INTERVIEW");
+    assert.equal(doneItem.latest_appointment_status, "COMPLETED");
+    assert.ok(doneItem.latest_appointment_at);
+
+    // 2. Mismatched BOTH project_id (PROJ_HF2_B vs PROJ_HF2_A) AND recruiter_id (recAgentBId vs recAgentAId)
+    //    -> bi_home_get_summary_v1 surfaces on Advisor, QLDA, Delegated Resolver;
+    //    -> crm_list_pm_pending_handoffs_v1 emits both worker_name & full_name;
+    //    -> QLDA 1-click HANDLED syncs BOTH project_id = PROJ_HF2_A AND recruiter_id = recAgentAId!
+    const leadBoth = await rpcOn(
+      db,
+      "crm_create_manual_lead_v1",
+      [
+        actors.agentA.auth, actors.agentA.app, "Nguyễn Đủ Hai Lệch", "0979330002",
+        "MANUAL", null, "PROJ_HF2_A", parkId, provinceId,
+        null, "Test #330 sync both project and recruiter", 1999, "MALE", true, false, nextIdem("d330_lead_both"),
+      ],
+      CASTS.createManual,
+    );
+    const hoBoth = await rpcOn(
+      db,
+      "crm_convert_tier1_by_cccd_v1",
+      [
+        actors.agentA.auth, actors.agentA.app, leadBoth.care_cycle_id,
+        "079200330002", "Nguyễn Đủ Hai Lệch", "1999-02-14", "MALE", "0979330002", "Bắc Ninh",
+        "PROJ_HF2_A", "Bàn giao dự án A", nextIdem("d330_ho_both"),
+      ],
+      CASTS.convertTier1Cccd,
+    );
+    const wrongEntry = await createSubmittedEntry({
+      projectId: "PROJ_HF2_B",
+      displayName: "Nguyễn Đủ Hai Lệch",
+      phone: "0979330002",
+      cccd: "079200330002",
+      workerId: hoBoth.worker_id,
+      firstWorkDate: todayVn,
+      recruiterId: recAgentBId,
+      createdByUserId: actors.pmPure.app,
+      intakeStatus: "CONFIRMED",
+      statusEvents: [{ status: "ON", effectiveDate: todayVn }],
+    });
+
+    const dispBoth = await rpcOn(
+      db,
+      "crm_create_attribution_dispute_v1",
+      [
+        actors.agentA.auth, actors.agentA.app, wrongEntry.entryId,
+        "QLDA nhập nhầm sang Dự án B và người khác, nhờ sửa về Dự án A giúp em.",
+        leadBoth.care_cycle_id, nextIdem("d330_disp_both"),
+      ],
+      CASTS.createDispute,
+    );
+    assert.equal(dispBoth.status, "OPEN");
+
+    // Seed dedicated delegated resolver user for clean isolation verification
+    const resolverOnly = await seedUser("hf2.resolver330", "Người Được Ủy Quyền 330", {
+      deptKey: "RECRUITMENT",
+    });
+    await createCrmGroup(
+      "CRM_DISPUTE_DELEGATE_330",
+      "Nhóm Ủy Quyền Xử Lý Khiếu Nại 330",
+      "CRM_DISPUTE_RESOLVER",
+      [resolverOnly],
+    );
+
+    // Check crm_list_pm_pending_handoffs_v1 emits worker_name, full_name, target_project_name
+    const pmHandoffs = await rpcOn(
+      db,
+      "crm_list_pm_pending_handoffs_v1",
+      [actors.pmPure.auth, actors.pmPure.app, null],
+      CASTS.listPendingHandoffs,
+    );
+    const dispHandoffRow = pmHandoffs.qlda_disputes.find((d) => d.dispute_id === dispBoth.dispute_id);
+    assert.ok(dispHandoffRow);
+    assert.equal(dispHandoffRow.worker_name, "Nguyễn Đủ Hai Lệch");
+    assert.equal(dispHandoffRow.full_name, "Nguyễn Đủ Hai Lệch");
+    assert.equal(dispHandoffRow.target_project_id, "PROJ_HF2_A");
+    assert.equal(dispHandoffRow.target_project_name, "Dự án Hotfix2 A");
+
+    // Check bi_home_get_summary_v1 for Advisor (agentA), QLDA (pmPure), and Delegated Resolver
+    const homeAdvisor = await rpcOn(
+      db,
+      "bi_home_get_summary_v1",
+      [actors.agentA.auth, actors.agentA.app],
+      CASTS.homeSummary,
+    );
+    assert.ok((homeAdvisor.card_crm_operate?.mismatch_or_dispute_count ?? 0) >= 1);
+    const advisorDispRow = homeAdvisor.card_crm_operate?.dispute_attention_items?.find(
+      (x) => x.dispute_id === dispBoth.dispute_id,
+    );
+    assert.ok(advisorDispRow, "Advisor homepage must surface open dispute");
+
+    const homeQlda = await rpcOn(
+      db,
+      "bi_home_get_summary_v1",
+      [actors.pmPure.auth, actors.pmPure.app],
+      CASTS.homeSummary,
+    );
+    const qldaDispHome = homeQlda.card_recruit_ops?.crm_pending_handoffs?.qlda_disputes?.find(
+      (x) => x.dispute_id === dispBoth.dispute_id,
+    );
+    assert.ok(qldaDispHome, "QLDA homepage must surface pending attribution dispute");
+    assert.equal(qldaDispHome.worker_name, "Nguyễn Đủ Hai Lệch");
+    assert.equal(qldaDispHome.full_name, "Nguyễn Đủ Hai Lệch");
+    assert.equal(qldaDispHome.target_project_name, "Dự án Hotfix2 A");
+
+    const homeResolver = await rpcOn(
+      db,
+      "bi_home_get_summary_v1",
+      [resolverOnly.auth, resolverOnly.app],
+      CASTS.homeSummary,
+    );
+    assert.equal(homeResolver.capabilities?.can_resolve_crm_disputes, true);
+    assert.equal(homeResolver.cards_status?.card_crm_manage, "ok");
+    assert.equal(homeResolver.card_crm_manage?.resolver_only_mode, true);
+    assert.ok((homeResolver.card_crm_manage?.open_disputes_count ?? 0) >= 1);
+    assert.ok(
+      homeResolver.card_crm_manage?.open_dispute_items?.some((x) => x.dispute_id === dispBoth.dispute_id),
+      "Resolver homepage must surface open dispute",
+    );
+    assert.equal(homeResolver.card_crm_manage?.common_pool_queued, 0);
+    assert.equal(homeResolver.card_crm_manage?.vendor_queued_available, 0);
+    assert.equal(homeResolver.card_crm_manage?.stop_care_proposed_count, 0);
+    assert.ok(Array.isArray(homeResolver.card_crm_manage?.reconcile_items));
+    assert.deepEqual(homeResolver.card_crm_manage?.unassigned_inbox_items ?? [], []);
+
+    // QLDA clicks Đồng ý (HANDLED) -> syncs BOTH project_id AND recruiter_id!
+    const qldaApprovedBoth = await rpcOn(
+      db,
+      "crm_respond_qlda_attribution_dispute_v1",
+      [
+        actors.pmPure.auth, actors.pmPure.app, dispBoth.dispute_id,
+        "HANDLED", null, nextIdem("d330_qlda_both_ok"),
+      ],
+      CASTS.respondQldaDispute,
+    );
+    assert.equal(qldaApprovedBoth.status, "APPROVED_FOR_CLAIMANT");
+    assert.equal(qldaApprovedBoth.entry_recruiter_updated, true);
+    assert.equal(qldaApprovedBoth.entry_project_updated, true);
+    assert.equal(qldaApprovedBoth.updated_project_id, "PROJ_HF2_A");
+    assert.equal(qldaApprovedBoth.updated_recruiter_id, recAgentAId);
+
+    const { rows: [entryAfterBoth] } = await db.query(
+      "select project_id, recruiter_id::text as rec_id from public.direct_entries where entry_id = $1::uuid",
+      [wrongEntry.entryId],
+    );
+    assert.equal(entryAfterBoth.project_id, "PROJ_HF2_A");
+    assert.equal(entryAfterBoth.rec_id, recAgentAId);
   });
 });

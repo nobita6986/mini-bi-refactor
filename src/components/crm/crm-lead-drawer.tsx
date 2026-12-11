@@ -1330,32 +1330,101 @@ export function CrmLeadDrawer({
               </div>
             ) : detail ? (
               <div className="space-y-4">
-                {hasWorkerBanner ? (
-                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-4 py-3 text-xs text-emerald-900 dark:text-emerald-100">
-                    <div className="flex items-center gap-2">
-                      <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-300" />
-                      <div>
-                        <span className="font-semibold">
-                          {detail.contact.worker_code
-                            ? `Đã gắn NLĐ ${detail.contact.worker_code}`
-                            : "Đã mở ghi nhận chuyển đổi"}
-                        </span>
-                        {latestConversion ? (
-                          <span className="ml-2">
-                            · {TIER_LABELS[latestConversion.match_tier] ?? latestConversion.match_tier} ·{" "}
-                            <strong>
-                              {CONVERSION_STATUS_LABELS[latestConversion.status] ??
-                                latestConversion.status}
-                            </strong>
-                            {latestConversion.target_project_id
-                              ? ` (${projectNameById.get(latestConversion.target_project_id) ?? latestConversion.target_project_id})`
-                              : ""}
-                          </span>
-                        ) : null}
-                      </div>
-                    </div>
-                  </div>
-                ) : null}
+                {hasWorkerBanner
+                  ? (() => {
+                      const targetProjSuffix = latestConversion?.target_project_id
+                        ? ` (${projectNameById.get(latestConversion.target_project_id) ?? latestConversion.target_project_id})`
+                        : "";
+                      const isTier2PhoneProtectionOnly =
+                        latestConversion?.status === "WAITING_ENTRY" &&
+                        latestConversion.match_tier === "TIER2_HANDOFF_PHONE" &&
+                        detail.cycle.stage !== "PENDING_INTAKE";
+                      const isTier1PendingHandoff =
+                        latestConversion?.status === "WAITING_ENTRY" &&
+                        (latestConversion.match_tier === "TIER1_WORKER_ID" ||
+                          detail.cycle.stage === "PENDING_INTAKE");
+
+                      if (isTier2PhoneProtectionOnly) {
+                        return (
+                          <div
+                            data-testid="crm-drawer-tier2-protection-banner"
+                            className="flex flex-wrap items-start justify-between gap-2 rounded-xl border border-sky-500/35 bg-sky-500/10 px-4 py-3 text-xs text-sky-950 dark:text-sky-100"
+                          >
+                            <div className="flex items-start gap-2">
+                              <Calendar className="mt-0.5 h-4 w-4 shrink-0 text-sky-700 dark:text-sky-300" />
+                              <div className="space-y-0.5">
+                                <p className="font-semibold">
+                                  {detail.contact.worker_code
+                                    ? `Hồ sơ NLĐ ${detail.contact.worker_code} · `
+                                    : ""}
+                                  Đang bảo hộ theo lịch hẹn SĐT{targetProjSuffix}
+                                </p>
+                                <p className="text-[11px] text-sky-900/90 dark:text-sky-100/90">
+                                  Chưa gửi sang danh sách Chờ tiếp nhận của QLDA — Khi ứng viên đồng ý nhận việc, hãy bấm{" "}
+                                  <strong>Chốt nhận việc / Bàn giao QLDA</strong> bên dưới.
+                                </p>
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      }
+
+                      if (isTier1PendingHandoff) {
+                        return (
+                          <div
+                            data-testid="crm-drawer-tier1-handoff-banner"
+                            className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-4 py-3 text-xs text-emerald-900 dark:text-emerald-100"
+                          >
+                            <div className="flex items-center gap-2">
+                              <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-300" />
+                              <div>
+                                <span className="font-semibold">
+                                  {detail.contact.worker_code
+                                    ? `Đã gắn NLĐ ${detail.contact.worker_code}`
+                                    : "Đã bàn giao hồ sơ NLĐ"}
+                                </span>
+                                <span className="ml-2">
+                                  ·{" "}
+                                  <strong>
+                                    Đã gửi sang danh sách Chờ tiếp nhận từ CRM của QLDA
+                                  </strong>
+                                  {targetProjSuffix}
+                                </span>
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      }
+
+                      return (
+                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-4 py-3 text-xs text-emerald-900 dark:text-emerald-100">
+                          <div className="flex items-center gap-2">
+                            <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-300" />
+                            <div>
+                              <span className="font-semibold">
+                                {detail.contact.worker_code
+                                  ? `Đã gắn NLĐ ${detail.contact.worker_code}`
+                                  : "Đã mở ghi nhận chuyển đổi"}
+                              </span>
+                              {latestConversion ? (
+                                <span className="ml-2">
+                                  ·{" "}
+                                  {TIER_LABELS[latestConversion.match_tier] ??
+                                    latestConversion.match_tier}{" "}
+                                  ·{" "}
+                                  <strong>
+                                    {CONVERSION_STATUS_LABELS[latestConversion.status] ??
+                                      latestConversion.status}
+                                  </strong>
+                                  {targetProjSuffix}
+                                </span>
+                              ) : null}
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })()
+                  : null}
 
                 {detail.intake_status?.conversion_status === "PENDING_RECONCILE" ? (
                   <div
@@ -1402,7 +1471,7 @@ export function CrmLeadDrawer({
                       {!detail.intake_status.project_mismatch &&
                       !detail.intake_status.source_mismatch &&
                       detail.intake_status.match_confidence_note ? (
-                        <p>{detail.intake_status.match_confidence_note}</p>
+                        <p>{formatCrmMatchNoteVi(detail.intake_status.match_confidence_note)}</p>
                       ) : null}
                       {detail.intake_status.open_dispute_qlda_note ? (
                         <p className="rounded-lg border border-amber-500/30 bg-surface/80 px-2.5 py-1 text-foreground">

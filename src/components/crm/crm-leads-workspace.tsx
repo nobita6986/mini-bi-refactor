@@ -63,6 +63,7 @@ import {
   crmJsonRequest,
   formatCrmMatchNoteVi,
   formatHcmDateTime,
+  formatLatestAppointmentBadge,
   getOffboardingOriginBadge,
   newIdempotencyKey,
 } from "./crm-client-helpers";
@@ -1711,6 +1712,10 @@ export function CrmLeadsWorkspace({
                           item.offboarding_origin_kind,
                           item.offboarding_partner_name,
                         );
+                        const latestApptBadge =
+                          !item.next_action_due_at && item.stage !== "PENDING_INTAKE"
+                            ? formatLatestAppointmentBadge(item)
+                            : null;
 
                         return (
                           <article
@@ -1844,6 +1849,24 @@ export function CrmLeadsWorkspace({
                                 {overdue ? "Quá hạn: " : "Hẹn: "}
                                 {formatHcmDateTime(item.next_action_due_at)}
                               </div>
+                            ) : latestApptBadge ? (
+                              <div
+                                data-testid="crm-kanban-latest-appointment-status"
+                                className={cn(
+                                  "rounded-lg px-2 py-1 text-[11px] font-medium",
+                                  styles.tabular,
+                                  latestApptBadge.tone === "completed"
+                                    ? "bg-emerald-500/12 text-emerald-800 dark:text-emerald-200"
+                                    : latestApptBadge.tone === "no_show"
+                                      ? "bg-amber-500/12 text-amber-800 dark:text-amber-200"
+                                      : "bg-surface-muted text-muted",
+                                )}
+                              >
+                                {latestApptBadge.prefix}
+                                {latestApptBadge.atIso && latestApptBadge.tone !== "cancelled"
+                                  ? `: ${formatHcmDateTime(latestApptBadge.atIso)}`
+                                  : ""}
+                              </div>
                             ) : null}
 
                             <CrmCycleIntakeStatusBlock
@@ -1886,41 +1909,51 @@ export function CrmLeadsWorkspace({
                               </select>
                             </div>
 
-                            <div className={styles.kanbanCardActions}>
-                              {!item.phone_masked ? (
-                                <>
-                                  {telHref ? (
-                                    <a
-                                      href={telHref}
-                                      className={buttonClasses({ variant: "primary", size: "sm" })}
-                                    >
-                                      <Phone className="h-3 w-3" />
-                                      <span>Gọi</span>
-                                    </a>
-                                  ) : null}
-                                  {zaloHref ? (
-                                    <a
-                                      href={zaloHref}
-                                      target="_blank"
-                                      rel="noreferrer"
-                                      className={buttonClasses({ variant: "outline", size: "sm" })}
-                                    >
-                                      <ExternalLink className="h-3 w-3" />
-                                      <span>Zalo</span>
-                                    </a>
-                                  ) : null}
-                                  <CrmQuickLogPopover
-                                    careCycleId={item.care_cycle_id}
-                                    version={item.version}
-                                    currentStage={item.stage}
-                                    canManageCrm={canManageCrm}
-                                    availableTags={activeTags}
-                                    selectedTagIds={item.tags.map((t) => t.tag_id)}
-                                    onSaved={refreshAll}
-                                  />
-                                </>
-                              ) : null}
-                            </div>
+                            {!item.phone_masked ? (
+                              <div
+                                data-testid="crm-kanban-card-actions"
+                                className={styles.kanbanCardActions}
+                              >
+                                {telHref ? (
+                                  <a
+                                    href={telHref}
+                                    className={buttonClasses({
+                                      variant: "primary",
+                                      size: "sm",
+                                      className: styles.kanbanActionBtn,
+                                    })}
+                                  >
+                                    <Phone className="h-3 w-3" />
+                                    <span>Gọi</span>
+                                  </a>
+                                ) : null}
+                                {zaloHref ? (
+                                  <a
+                                    href={zaloHref}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    className={buttonClasses({
+                                      variant: "outline",
+                                      size: "sm",
+                                      className: styles.kanbanActionBtn,
+                                    })}
+                                  >
+                                    <ExternalLink className="h-3 w-3" />
+                                    <span>Zalo</span>
+                                  </a>
+                                ) : null}
+                                <CrmQuickLogPopover
+                                  careCycleId={item.care_cycle_id}
+                                  version={item.version}
+                                  currentStage={item.stage}
+                                  canManageCrm={canManageCrm}
+                                  availableTags={activeTags}
+                                  selectedTagIds={item.tags.map((t) => t.tag_id)}
+                                  triggerClassName={styles.kanbanActionBtn}
+                                  onSaved={refreshAll}
+                                />
+                              </div>
+                            ) : null}
                           </article>
                         );
                       })}
@@ -1976,6 +2009,10 @@ export function CrmLeadsWorkspace({
                       item.offboarding_origin_kind,
                       item.offboarding_partner_name,
                     );
+                    const latestApptBadge =
+                      !item.next_action_due_at && item.stage !== "PENDING_INTAKE"
+                        ? formatLatestAppointmentBadge(item)
+                        : null;
 
                     return (
                       <tr
@@ -2174,6 +2211,24 @@ export function CrmLeadsWorkspace({
                               </p>
                             ) : item.stage === "PENDING_INTAKE" ? (
                               <p className="text-[11px] text-muted">Chờ dự án tiếp nhận</p>
+                            ) : latestApptBadge ? (
+                              <p
+                                data-testid="crm-table-latest-appointment-status"
+                                className={cn(
+                                  "text-[11px] font-medium",
+                                  styles.tabular,
+                                  latestApptBadge.tone === "completed"
+                                    ? "text-emerald-700 dark:text-emerald-300"
+                                    : latestApptBadge.tone === "no_show"
+                                      ? "text-amber-700 dark:text-amber-300"
+                                      : "text-muted",
+                                )}
+                              >
+                                {latestApptBadge.prefix}
+                                {latestApptBadge.atIso && latestApptBadge.tone !== "cancelled"
+                                  ? `: ${formatHcmDateTime(latestApptBadge.atIso)}`
+                                  : ""}
+                              </p>
                             ) : (
                               <p className="text-[11px] text-muted">Chưa đặt lịch</p>
                             )}

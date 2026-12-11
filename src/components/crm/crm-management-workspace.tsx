@@ -4266,7 +4266,7 @@ export function CrmManagementWorkspace({
                                 <strong>
                                   {dispute.qlda_response_status === "DECLINED"
                                     ? "Phản hồi từ QLDA (Từ chối xử lý): "
-                                    : "Phản hồi từ QLDA (Đã xử lý): "}
+                                    : "Phản hồi từ QLDA (Đồng ý): "}
                                 </strong>
                                 {dispute.qlda_response_note ?? "—"}
                                 {dispute.qlda_responded_by_display_name
@@ -4341,7 +4341,7 @@ export function CrmManagementWorkspace({
                                   className="h-3.5 w-3.5"
                                   aria-hidden="true"
                                 />
-                                <span>Chấp nhận &amp; Chuyển nguồn tuyển</span>
+                                <span>Đồng ý &amp; Tự động cập nhật</span>
                               </Button>
                             </div>
                           </div>

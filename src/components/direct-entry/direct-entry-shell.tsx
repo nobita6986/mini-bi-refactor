@@ -14,6 +14,7 @@ import {
   type DirectEntryRow,
 } from "@/lib/direct-entry/ui-model";
 import { DdmmDateInput } from "./direct-entry-ddmm-date-input";
+import { CrmDirectEntryHandoffBanner } from "./crm-pending-handoffs-panel";
 import styles from "./direct-entry-shell.module.css";
 import { DirectEntryLive } from "./direct-entry-live";
 
@@ -297,12 +298,15 @@ export function DirectEntryShell({
   canManageReviewHolds?: boolean;
 }) {
   return mode === "live" ? (
-    <DirectEntryLive
-      initialProjectId={initialProjectId}
-      initialWorkerId={initialWorkerId}
-      initialRecruiterId={initialRecruiterId}
-      canManageReviewHolds={canManageReviewHolds}
-    />
+    <>
+      {!initialWorkerId ? <CrmDirectEntryHandoffBanner /> : null}
+      <DirectEntryLive
+        initialProjectId={initialProjectId}
+        initialWorkerId={initialWorkerId}
+        initialRecruiterId={initialRecruiterId}
+        canManageReviewHolds={canManageReviewHolds}
+      />
+    </>
   ) : (
     <DemoDirectEntryShell />
   );

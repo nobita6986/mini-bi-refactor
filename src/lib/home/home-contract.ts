@@ -41,6 +41,7 @@ export type HomeCapabilitiesSummary = {
   is_bod: boolean;
   can_operate_crm: boolean;
   can_manage_crm: boolean;
+  can_resolve_crm_disputes?: boolean;
   can_admin_crm: boolean;
   can_view_crm_bod_analytics: boolean;
   can_direct_entry: boolean;
@@ -122,6 +123,23 @@ export type HomeCrmManagedProjectAppointment = {
   location_text: string | null;
 };
 
+export type HomeCrmAdvisorDisputeAttentionItem = {
+  item_kind: "OPEN_DISPUTE" | "INTAKE_MISMATCH";
+  dispute_id: string | null;
+  care_cycle_id: string | null;
+  entry_id: string | null;
+  worker_code: string | null;
+  employee_code: string | null;
+  full_name: string;
+  project_name: string | null;
+  target_project_name: string | null;
+  actual_recruiter_name: string | null;
+  qlda_response_status: "PENDING" | "HANDLED" | "DECLINED" | null;
+  qlda_response_note: string | null;
+  reason: string | null;
+  created_at: string;
+};
+
 export type HomeCardCrmOperate = {
   scope_mode: "MINE";
   overdue_count: number;
@@ -129,18 +147,38 @@ export type HomeCardCrmOperate = {
   today_appointments_count: number;
   sla_breached_count: number;
   total_active_count: number;
+  mismatch_or_dispute_count?: number;
   items: HomeCrmOperateItem[];
   inbox_items: HomeCrmOperateInboxItem[];
   managed_project_appointments: HomeCrmManagedProjectAppointment[];
+  dispute_attention_items?: HomeCrmAdvisorDisputeAttentionItem[];
 };
 
 export type HomeCrmManageReconcileItem = {
   conversion_id: string;
   care_cycle_id: string;
   full_name: string;
+  worker_code?: string | null;
   target_project_id: string | null;
   target_project_name: string | null;
   match_tier: string;
+  created_at: string;
+};
+
+export type HomeCrmManageOpenDisputeItem = {
+  dispute_id: string;
+  care_cycle_id: string | null;
+  entry_id: string;
+  worker_code: string | null;
+  employee_code: string;
+  full_name: string;
+  project_name: string | null;
+  claimant_display_name: string;
+  live_entry_recruiter_name: string | null;
+  qlda_response_status: "PENDING" | "HANDLED" | "DECLINED";
+  qlda_response_note: string | null;
+  reason: string;
+  version: number;
   created_at: string;
 };
 
@@ -155,6 +193,7 @@ export type HomeCrmManageUnassignedInboxItem = {
 };
 
 export type HomeCardCrmManage = {
+  resolver_only_mode?: boolean;
   common_pool_queued: number;
   vendor_queued_available: number;
   stop_care_proposed_count: number;
@@ -163,6 +202,7 @@ export type HomeCardCrmManage = {
   inbox_needs_assignment_count: number;
   inbox_sla_breached_count: number;
   reconcile_items: HomeCrmManageReconcileItem[];
+  open_dispute_items?: HomeCrmManageOpenDisputeItem[];
   unassigned_inbox_items: HomeCrmManageUnassignedInboxItem[];
 };
 
@@ -231,6 +271,29 @@ export function buildHomeCrmHandoffAcceptHref(
   );
 }
 
+export type HomeQldaPendingDisputeItem = {
+  dispute_id: string;
+  entry_id: string;
+  care_cycle_id: string | null;
+  worker_id: string | null;
+  worker_code: string | null;
+  employee_code: string;
+  full_name: string;
+  worker_name?: string | null;
+  project_id: string;
+  project_name: string;
+  target_project_id?: string | null;
+  target_project_name?: string | null;
+  first_work_date: string;
+  live_entry_recruiter_name: string | null;
+  claimant_app_user_id: string;
+  claimant_display_name: string;
+  reason: string;
+  qlda_response_status: "PENDING" | "HANDLED" | "DECLINED";
+  version: number;
+  created_at: string;
+};
+
 export type HomeCardRecruitOps = {
   is_project_manager: boolean;
   my_hired_week_count: number;
@@ -255,6 +318,9 @@ export type HomeCardRecruitOps = {
   crm_pending_handoffs?: {
     total_count: number;
     items: HomeCrmPendingHandoffItem[];
+    qlda_disputes_count?: number;
+    qlda_disputes?: HomeQldaPendingDisputeItem[];
+    actionable_total_count?: number;
   } | null;
 };
 
@@ -563,14 +629,15 @@ function evaluateBusinessCardSignals(
       if (!c) return { urgentCount: 0, activeCount: 0, weight: 0 };
       const sla = asSafeInt(c.sla_breached_count);
       const overdue = asSafeInt(c.overdue_count);
+      const disputes = asSafeInt(c.mismatch_or_dispute_count);
       const active =
         asSafeInt(c.due_today_count) +
         asSafeInt(c.today_appointments_count) +
         asSafeInt(c.total_active_count);
       return {
-        urgentCount: sla + overdue,
+        urgentCount: sla + overdue + disputes,
         activeCount: active,
-        weight: sla * 100 + overdue * 60 + active,
+        weight: sla * 100 + disputes * 85 + overdue * 60 + active,
       };
     }
     case "card_crm_manage": {
@@ -592,6 +659,7 @@ function evaluateBusinessCardSignals(
       if (!c) return { urgentCount: 0, activeCount: 0, weight: 0 };
       const transfer = asSafeInt(c.transfer_unread_count);
       const crmHandoffs = asSafeInt(c.crm_pending_handoffs?.total_count);
+      const qldaDisputes = asSafeInt(c.crm_pending_handoffs?.qlda_disputes_count);
       const qlda = c.qlda_salary_advance_attention;
       const adv = qlda
         ? asSafeInt(qlda.needs_info_count) +
@@ -603,9 +671,10 @@ function evaluateBusinessCardSignals(
       const active =
         asSafeInt(c.pending_confirmation_count) + asSafeInt(c.my_open_posts_count);
       return {
-        urgentCount: transfer + crmHandoffs + adv + cccd + anomalies,
+        urgentCount: transfer + crmHandoffs + qldaDisputes + adv + cccd + anomalies,
         activeCount: active,
         weight:
+          qldaDisputes * 95 +
           transfer * 90 +
           crmHandoffs * 85 +
           adv * 80 +

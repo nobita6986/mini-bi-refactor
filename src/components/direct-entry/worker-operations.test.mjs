@@ -4071,7 +4071,8 @@ test("Wave 2 (Item 3): Chờ tiếp nhận từ CRM tab handles ?tab=crm-handoff
             care_cycle_id: null,
             worker_id: null,
             worker_code: null,
-            worker_name: "Hoàng Văn Tranh Chấp",
+            worker_name: null,
+            full_name: "Hoàng Văn Tranh Chấp",
             employee_code: "hrp-2026-004916",
             project_id: "PRJ_B",
             project_name: "Dự án Beta",
@@ -4125,21 +4126,20 @@ test("Wave 2 (Item 3): Chờ tiếp nhận từ CRM tab handles ?tab=crm-handoff
     const disputeText = textOf(disputeMount.inst.tree);
     assert.ok(disputeText.includes("Khiếu nại nguồn tuyển cần QLDA xác nhận"));
     assert.ok(disputeText.includes("Chu Hải Thuận"));
-    assert.ok(disputeText.includes("Đã xử lý"));
-    assert.ok(disputeText.includes("Từ chối xử lý khiếu nại"));
+    assert.ok(disputeText.includes("Hoàng Văn Tranh Chấp"));
+    assert.equal(disputeText.includes("Chưa rõ họ tên"), false);
+    assert.ok(disputeText.includes("Đồng ý"));
+    assert.ok(disputeText.includes("Từ chối"));
+    assert.equal(disputeText.includes("Từ chối xử lý khiếu nại"), false);
     assert.equal(qldaCountChanges[qldaCountChanges.length - 1], 2);
 
-    // Click Đã xử lý on DISPUTE_1 -> submit without mandatory note -> POST /api/crm/disputes/<id>/qlda-respond { decision: "HANDLED", note: null }
-    collectNodes(disputeMount.inst.tree)
+    // 1-click Đồng ý on DISPUTE_1 -> immediately posts POST /api/crm/disputes/<id>/qlda-respond { decision: "HANDLED", note: null } without opening modal
+    await collectNodes(disputeMount.inst.tree)
       .find((n) => n.props?.["data-testid"] === `crm-qlda-dispute-handled-${DISPUTE_1}`)
       .props.onClick({ currentTarget: null });
     await disputeMount.flush();
     const qldaForms = () =>
       collectNodes(disputeMount.inst.tree).filter((n) => n.type === "form");
-    await qldaForms()[qldaForms().length - 1].props.onSubmit({
-      preventDefault: () => {},
-    });
-    await disputeMount.flush();
 
     const handledPost = requests.find(
       (r) => r.url === `/api/crm/disputes/${DISPUTE_1}/qlda-respond`,
@@ -4148,7 +4148,7 @@ test("Wave 2 (Item 3): Chờ tiếp nhận từ CRM tab handles ?tab=crm-handoff
     assert.deepEqual(handledPost.body, { decision: "HANDLED", note: null });
     assert.equal(qldaCountChanges[qldaCountChanges.length - 1], 1);
 
-    // Click Từ chối xử lý khiếu nại on DISPUTE_2 -> requires >=3 char note -> POST { decision: "DECLINED", note }
+    // Click Từ chối on DISPUTE_2 -> opens dialog -> requires >=3 char note -> POST { decision: "DECLINED", note }
     collectNodes(disputeMount.inst.tree)
       .find((n) => n.props?.["data-testid"] === `crm-qlda-dispute-decline-${DISPUTE_2}`)
       .props.onClick({ currentTarget: null });

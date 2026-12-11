@@ -476,7 +476,7 @@ export function CrmDisputeDialog({
                     <strong>
                       {item.qlda_response_status === "DECLINED"
                         ? "Phản hồi từ QLDA (Từ chối xử lý): "
-                        : "Phản hồi từ QLDA (Đã xử lý): "}
+                        : "Phản hồi từ QLDA (Đồng ý): "}
                     </strong>
                     {item.qlda_response_note ?? "—"}
                     {item.qlda_responded_by_display_name
