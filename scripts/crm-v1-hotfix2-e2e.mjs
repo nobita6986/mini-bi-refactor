@@ -2533,11 +2533,11 @@ try {
       mgrDisputeCardAudit.hasActualProject &&
       mgrDisputeCardAudit.hasRecruiterName &&
       mgrDisputeCardAudit.hasWorkerLink &&
-      mgrDisputeCardAudit.workerLinkText.includes("Mở hồ sơ NLĐ (điều chỉnh Người tuyển)") &&
+      mgrDisputeCardAudit.workerLinkText.includes("Mở hồ sơ NLĐ") &&
       mgrDisputeCardAudit.workerLinkHref.startsWith("/direct-entry/workers?search=") &&
       afterResolveDb?.dispute_status === "APPROVED_FOR_CLAIMANT" &&
       afterResolveDb?.resolution_note === MGR_RESOLUTION_NOTE &&
-      afterResolveDb?.entry_recruiter_id === recAgentBId &&
+      afterResolveDb?.entry_recruiter_id === recAgentAId &&
       afterResolveDb?.confirmed_crm_owner === agentA.app &&
       Boolean(agentResolvedNotif),
     {

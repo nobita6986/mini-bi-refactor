@@ -1674,7 +1674,7 @@ export function describeSlotPolicyAssignmentStatus(
     };
   }
   return {
-    statusLabel: "Sắp hiệu lực",
+    statusLabel: "Chưa kích hoạt",
     rangeLabel: `Từ ${assignment.valid_from}`,
     canUnassign: true,
     tone: "amber",
@@ -2151,7 +2151,7 @@ export function describeBranchAssignmentStatus(
     };
   }
   return {
-    statusLabel: "Sắp hiệu lực",
+    statusLabel: "Chưa kích hoạt",
     rangeLabel: `Từ ${assignment.valid_from}`,
     canUnassign: true,
     tone: "amber",

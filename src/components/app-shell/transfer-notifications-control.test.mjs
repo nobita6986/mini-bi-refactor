@@ -443,6 +443,10 @@ test("CRM pure helpers: projectCrmNotificationsPayload validates contract, sanit
   assert.equal(WORKER_TRANSFER_NOTIFICATIONS_CHANGED_EVENT, "bi:worker-transfer-notifications-changed");
 
   assert.equal(sanitizeCrmDeepLink("/crm/leads?care_cycle_id=123"), "/crm/leads?care_cycle_id=123");
+  assert.equal(
+    sanitizeCrmDeepLink("/workforce/workers?tab=crm-handoff"),
+    "/workforce/workers?tab=crm-handoff",
+  );
   assert.equal(sanitizeCrmDeepLink("//evil.example/crm"), "/crm");
   assert.equal(sanitizeCrmDeepLink("/\\evil.example"), "/crm");
   assert.equal(sanitizeCrmDeepLink("https://evil.example/crm"), "/crm");
@@ -478,6 +482,14 @@ test("CRM pure helpers: projectCrmNotificationsPayload validates contract, sanit
   assert.equal(
     getNotificationKindLabel({ source: "crm", kind: "PROJECT_APPOINTMENT" }),
     "Lịch hẹn dự án",
+  );
+  assert.equal(
+    getNotificationKindLabel({ source: "crm", kind: "PROJECT_HANDOFF" }),
+    "Bàn giao nhận việc",
+  );
+  assert.equal(
+    getNotificationKindLabel({ source: "crm", kind: "PROJECT_HANDOFF_REJECTED" }),
+    "Từ chối tiếp nhận",
   );
   assert.equal(
     getNotificationKindLabel({ source: "crm", kind: "ATTRIBUTION_DISPUTE_OPENED" }),
@@ -1007,4 +1019,93 @@ test("TransferNotificationsControl opens top/start with data-bi-overlay and z-[1
   } finally {
     setPlacement("header");
   }
+});
+
+test("TransferNotificationsControl renders PROJECT_HANDOFF (Bàn giao nhận việc) & PROJECT_HANDOFF_REJECTED (Từ chối tiếp nhận) and navigates to /workforce/workers?tab=crm-handoff", async () => {
+  pushedUrls.length = 0;
+  const HANDOFF_NOTIF_ID = "88888888-8888-4888-8888-888888888888";
+  const HANDOFF_REJECT_NOTIF_ID = "99999999-9999-4999-8999-999999999999";
+
+  const handoffItem = makeCrmNotification({
+    notification_id: HANDOFF_NOTIF_ID,
+    kind: "PROJECT_HANDOFF",
+    appointment_id: null,
+    dispute_id: null,
+    project_id: "PRJ_B",
+    title: "CRM bàn giao ứng viên nhận việc: Nguyễn Văn A (NLD-0002947)",
+    body: "Nguyễn Thị Hoa bàn giao ứng viên sang Dự án B.",
+    deep_link_path: "/workforce/workers?tab=crm-handoff",
+    created_at: "2026-12-11T04:00:00.000Z",
+    is_read: false,
+    read_at: null,
+  });
+  const rejectItem = makeCrmNotification({
+    notification_id: HANDOFF_REJECT_NOTIF_ID,
+    kind: "PROJECT_HANDOFF_REJECTED",
+    appointment_id: null,
+    dispute_id: null,
+    project_id: "PRJ_B",
+    title: "QLDA trả lại bàn giao: Nguyễn Văn A (NLD-0002947)",
+    body: "QLDA đã trả lại hồ sơ bàn giao. Lý do: Ứng viên không đến nhận việc",
+    deep_link_path: "/crm/leads",
+    created_at: "2026-12-11T03:00:00.000Z",
+    is_read: false,
+    read_at: null,
+  });
+
+  const projected = projectCrmNotificationsPayload({
+    ok: true,
+    data: { unread_count: 2, items: [handoffItem, rejectItem] },
+  });
+  assert.ok(projected);
+  assert.equal(projected.items[0].deep_link_path, "/workforce/workers?tab=crm-handoff");
+  assert.equal(projected.items[1].deep_link_path, "/crm/leads");
+
+  globalThis.fetch = async (url, init) => {
+    const urlStr = String(url);
+    if ((init?.method ?? "GET") === "POST") {
+      return Response.json({ ok: true, data: { updated_count: 1, unread_count: 1 } }, { status: 200 });
+    }
+    if (urlStr === "/api/direct-entry/worker-profiles/notifications") {
+      return Response.json({ ok: true, unread_count: 0, items: [] }, { status: 200 });
+    }
+    if (urlStr === "/api/crm/notifications?limit=30") {
+      return Response.json({ ok: true, data: { unread_count: 2, items: [handoffItem, rejectItem] } }, { status: 200 });
+    }
+    return Response.json({ ok: false }, { status: 404 });
+  };
+
+  const handle = mount(TransferNotificationsControl);
+  await handle.flush();
+
+  const nodes = collectNodes(handle.tree);
+  assert.equal(
+    textOf(nodes.find((n) => n.props["data-testid"] === `notification-kind-badge-crm-${HANDOFF_NOTIF_ID}`)),
+    "Bàn giao nhận việc",
+  );
+  assert.equal(
+    textOf(nodes.find((n) => n.props["data-testid"] === `notification-kind-badge-crm-${HANDOFF_REJECT_NOTIF_ID}`)),
+    "Từ chối tiếp nhận",
+  );
+
+  // Clicking PROJECT_HANDOFF navigates cleanly to /workforce/workers?tab=crm-handoff
+  const dropdownItems = nodes.filter(
+    (n) => n.type?.name === "DropdownMenu.Item" && typeof n.props.onSelect === "function",
+  );
+  assert.equal(dropdownItems.length, 2);
+  dropdownItems[0].props.onSelect({ preventDefault() {} });
+  await handle.flush();
+  assert.deepEqual(pushedUrls, ["/workforce/workers?tab=crm-handoff"]);
+
+  assert.equal(
+    getNotificationKindLabel({ source: "crm", kind: "INTAKE_MISMATCH_ALERT" }),
+    "Lệch tiếp nhận dự án",
+  );
+  assert.equal(
+    sanitizeCrmDeepLink(`/crm/leads?open_cycle_id=11111111-1111-4111-8111-111111111111`),
+    "/crm/leads?open_cycle_id=11111111-1111-4111-8111-111111111111",
+  );
+  assert.equal(sanitizeCrmDeepLink("//evil.example/crm/leads"), "/crm");
+
+  handle.unmount();
 });

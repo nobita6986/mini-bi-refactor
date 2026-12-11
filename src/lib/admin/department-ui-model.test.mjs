@@ -894,7 +894,7 @@ test("department policy and membership capability helpers lock Recruitment read-
     tone: "success",
   });
   assert.deepEqual(membershipStateBadge("SCHEDULED"), {
-    label: "Sắp hiệu lực",
+    label: "Chưa kích hoạt",
     tone: "warning",
   });
   assert.deepEqual(membershipStateBadge("HISTORY"), {

@@ -8,6 +8,7 @@ import {
   type CrmAssignmentOrigin,
   type CrmContactPhone,
   type CrmErrorCode,
+  type CrmLinkedWorkerProfile,
   type CrmPagination,
   type CrmQueueState,
   type CrmStage,
@@ -376,6 +377,7 @@ export type CrmConversationThreadResponse = {
   conversation: CrmConversationDetail | null;
   messages: CrmConversationMessage[];
   contact: CrmThreadContact;
+  linked_worker_profile?: CrmLinkedWorkerProfile | null;
   cycle: CrmThreadCycle | null;
   free_window_open: boolean;
   api_window_open: boolean;
@@ -383,6 +385,8 @@ export type CrmConversationThreadResponse = {
   sla_breached: boolean;
   phone_masked: boolean;
 };
+
+export type CrmConversationThread = CrmConversationThreadResponse;
 
 export type CrmAssignConversationResult = {
   claimed: boolean;

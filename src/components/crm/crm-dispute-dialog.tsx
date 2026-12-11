@@ -1,9 +1,11 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import {
   AlertTriangle,
   CheckCircle2,
+  ExternalLink,
   RefreshCw,
   Search,
   Send,
@@ -19,6 +21,7 @@ import {
   type CrmCreateAttributionDisputeResult,
   type CrmDisputeLookupItem,
   type CrmDisputeLookupResponse,
+  type CrmRecheckCycleDisputeResult,
 } from "@/lib/crm/crm-contract";
 import { StatusBadge, type BadgeTone } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -51,14 +54,29 @@ export function disputeStatusBadge(status: CrmAttributionDisputeStatus | string)
   }
 }
 
+function pickPreferredDisputeEntryId(
+  items: readonly CrmDisputeLookupItem[],
+  preferredEntryId?: string | null,
+): string {
+  const eligible = items.filter((item) => !item.has_open_dispute_by_me);
+  if (preferredEntryId && eligible.some((item) => item.entry_id === preferredEntryId)) {
+    return preferredEntryId;
+  }
+  return eligible.length === 1 ? eligible[0].entry_id : "";
+}
+
 export function CrmDisputeDialog({
   open,
   onOpenChange,
   initialPhone = "",
   initialCareCycleId = null,
   initialCandidateName = null,
+  initialEntryId = null,
+  highlightDisputeId = null,
   initialLookupItems,
   initialDisputes,
+  onOpenCareCycle,
+  onSettled,
   onSubmitted,
 }: {
   open: boolean;
@@ -66,8 +84,12 @@ export function CrmDisputeDialog({
   initialPhone?: string;
   initialCareCycleId?: string | null;
   initialCandidateName?: string | null;
+  initialEntryId?: string | null;
+  highlightDisputeId?: string | null;
   initialLookupItems?: CrmDisputeLookupItem[];
   initialDisputes?: CrmAttributionDisputeItem[];
+  onOpenCareCycle?: (careCycleId: string) => void;
+  onSettled?: (careCycleId: string) => void;
   onSubmitted?: () => void;
 }) {
   const notify = useNotify();
@@ -79,12 +101,9 @@ export function CrmDisputeDialog({
   const [lookupItems, setLookupItems] = useState<CrmDisputeLookupItem[]>(
     initialLookupItems ?? [],
   );
-  const [selectedEntryId, setSelectedEntryId] = useState<string>(() => {
-    const eligible = (initialLookupItems ?? []).filter(
-      (item) => !item.has_open_dispute_by_me,
-    );
-    return eligible.length === 1 ? eligible[0].entry_id : "";
-  });
+  const [selectedEntryId, setSelectedEntryId] = useState<string>(() =>
+    pickPreferredDisputeEntryId(initialLookupItems ?? [], initialEntryId),
+  );
 
   const [reason, setReason] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -94,6 +113,9 @@ export function CrmDisputeDialog({
   );
   const [myDisputesLoading, setMyDisputesLoading] = useState(false);
   const [myDisputesError, setMyDisputesError] = useState<string | null>(null);
+  const [recheckingDisputeId, setRecheckingDisputeId] = useState<string | null>(
+    null,
+  );
 
   const loadMyDisputes = useCallback(async () => {
     setMyDisputesLoading(true);
@@ -110,7 +132,11 @@ export function CrmDisputeDialog({
   }, []);
 
   const runLookup = useCallback(
-    async (rawQuery: string, careCycleId: string | null) => {
+    async (
+      rawQuery: string,
+      careCycleId: string | null,
+      preferredEntryId?: string | null,
+    ) => {
       const trimmed = rawQuery.trim();
       let normalizedKey: string | undefined;
       if (trimmed.length > 0) {
@@ -148,8 +174,7 @@ export function CrmDisputeDialog({
         return;
       }
       setLookupItems(res.data.items);
-      const eligible = res.data.items.filter((item) => !item.has_open_dispute_by_me);
-      setSelectedEntryId(eligible.length === 1 ? eligible[0].entry_id : "");
+      setSelectedEntryId(pickPreferredDisputeEntryId(res.data.items, preferredEntryId));
     },
     [],
   );
@@ -170,7 +195,9 @@ export function CrmDisputeDialog({
         Boolean(initialCareCycleId) ||
         Boolean(normalizeCrmDisputeLookupKey(initialPhone));
       if (canAutoLookup) {
-        void runLookup(initialPhone, initialCareCycleId);
+        const autoQuery =
+          initialCareCycleId && initialEntryId ? "" : initialPhone;
+        void runLookup(autoQuery, initialCareCycleId, initialEntryId);
       } else {
         setLookupItems([]);
         setLookupDone(false);
@@ -184,6 +211,7 @@ export function CrmDisputeDialog({
     open,
     initialPhone,
     initialCareCycleId,
+    initialEntryId,
     initialLookupItems,
     initialDisputes,
     loadMyDisputes,
@@ -192,7 +220,7 @@ export function CrmDisputeDialog({
 
   const handleLookupSubmit = (event: React.FormEvent) => {
     event.preventDefault();
-    void runLookup(lookupInput, initialCareCycleId);
+    void runLookup(lookupInput, initialCareCycleId, initialEntryId);
   };
 
   const handleSubmitDispute = async (event: React.FormEvent) => {
@@ -235,7 +263,8 @@ export function CrmDisputeDialog({
     }
 
     notify.success({
-      title: "Đã gửi khiếu nại ghi công cho Quản lý xét duyệt",
+      title:
+        "Đã gửi khiếu nại tới QLDA nhập liệu và bộ phận giải quyết khiếu nại",
     });
     if (typeof window !== "undefined") {
       window.dispatchEvent(new Event("bi:crm-notifications-changed"));
@@ -244,12 +273,268 @@ export function CrmDisputeDialog({
     setSelectedEntryId("");
     await Promise.all([
       loadMyDisputes(),
-      runLookup(lookupInput, initialCareCycleId),
+      runLookup(
+        initialCareCycleId && initialEntryId ? "" : lookupInput,
+        initialCareCycleId,
+        initialEntryId,
+      ),
     ]);
     onSubmitted?.();
   };
 
+  const handleRecheckDisputeItem = async (item: CrmAttributionDisputeItem) => {
+    if (!item.care_cycle_id || recheckingDisputeId === item.dispute_id) return;
+    setRecheckingDisputeId(item.dispute_id);
+    const key = newIdempotencyKey("dlg_recheck_dispute");
+    const res = await crmJsonRequest<CrmRecheckCycleDisputeResult>(
+      `/api/crm/leads/${item.care_cycle_id}/recheck-dispute`,
+      {
+        method: "POST",
+        idempotencyKey: key,
+        body: { idempotency_key: key },
+      },
+    );
+    setRecheckingDisputeId(null);
+    if (!res.ok) {
+      notify.error({
+        title: "Chưa kiểm tra lại được trạng thái khiếu nại",
+        description: res.message,
+      });
+      return;
+    }
+    if (res.data.settled) {
+      notify.success({
+        title:
+          res.data.outcome === "CLOSED_NO_CONVERT"
+            ? "Khiếu nại đã được giải quyết"
+            : "Thông tin khiếu nại đã được sửa đúng!",
+        description:
+          res.data.outcome === "CLOSED_NO_CONVERT"
+            ? "Hồ sơ đã hoàn tất xử lý và được ẩn khỏi cột Chờ dự án tiếp nhận."
+            : "Dự án và nguồn tuyển trên hồ sơ NLĐ đã khớp — hệ thống đã ghi công và ẩn thẻ khỏi danh sách chờ.",
+      });
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new Event("bi:crm-notifications-changed"));
+      }
+      await loadMyDisputes();
+      onSettled?.(item.care_cycle_id);
+      onSubmitted?.();
+      return;
+    }
+    notify.info({
+      title: "Thông tin tiếp nhận chưa thay đổi khớp",
+      description:
+        "Dự án hoặc nguồn tuyển trên hồ sơ NLĐ vẫn chưa khớp với thông tin CRM chỉ định.",
+    });
+    await loadMyDisputes();
+  };
+
   const reasonLen = reason.trim().length;
+  const orderedDisputes = useMemo(() => {
+    if (!highlightDisputeId) return myDisputes;
+    const target = myDisputes.find((d) => d.dispute_id === highlightDisputeId);
+    if (!target) return myDisputes;
+    return [
+      target,
+      ...myDisputes.filter((d) => d.dispute_id !== highlightDisputeId),
+    ];
+  }, [highlightDisputeId, myDisputes]);
+  const showHistoryFirst = Boolean(highlightDisputeId);
+
+  const historySection = (
+    <section
+      data-testid="crm-dispute-my-list"
+      className="space-y-2.5 rounded-2xl border border-border bg-surface p-3.5 sm:p-4"
+    >
+      <div className="flex items-center justify-between gap-2">
+        <h3 className="text-sm font-semibold text-[var(--navy)]">
+          {showHistoryFirst
+            ? `1. Kết quả & Lịch sử khiếu nại của tôi (${myDisputes.length})`
+            : `2. Khiếu nại của tôi (${myDisputes.length})`}
+        </h3>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          disabled={myDisputesLoading}
+          onClick={() => void loadMyDisputes()}
+        >
+          <RefreshCw
+            className={cn("h-3.5 w-3.5", myDisputesLoading && "animate-spin")}
+            aria-hidden="true"
+          />
+          <span>Làm mới</span>
+        </Button>
+      </div>
+
+      {myDisputesError ? (
+        <p className="rounded-xl border border-rose-500/35 bg-rose-500/10 px-3 py-2 text-xs text-rose-800 dark:text-rose-200">
+          {myDisputesError}
+        </p>
+      ) : myDisputesLoading && orderedDisputes.length === 0 ? (
+        <div className="h-16 animate-pulse rounded-xl bg-surface-muted" />
+      ) : orderedDisputes.length === 0 ? (
+        <p className="py-3 text-center text-xs text-muted">
+          Bạn chưa có yêu cầu khiếu nại ghi công nào.
+        </p>
+      ) : (
+        <div className="space-y-2">
+          {orderedDisputes.map((item) => {
+            const badge = disputeStatusBadge(item.status);
+            const isHighlighted =
+              Boolean(highlightDisputeId) && item.dispute_id === highlightDisputeId;
+            const workerLookupQuery = item.worker_code || item.employee_code;
+            return (
+              <article
+                key={item.dispute_id}
+                data-testid={`crm-my-dispute-${item.dispute_id}`}
+                data-highlighted={isHighlighted ? "true" : undefined}
+                className={cn(
+                  "space-y-1.5 rounded-xl border p-3 text-xs transition-colors",
+                  isHighlighted
+                    ? "border-primary bg-[var(--selected-bg)] ring-2 ring-primary/30"
+                    : "border-border bg-surface-muted",
+                )}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {isHighlighted ? (
+                      <StatusBadge tone="primary" dot>
+                        Thông báo vừa chọn
+                      </StatusBadge>
+                    ) : null}
+                    <span className="font-semibold text-[var(--navy)]">
+                      {item.worker_name ?? "Chưa rõ họ tên"}
+                    </span>
+                    {item.worker_code ? (
+                      <StatusBadge tone="success">{item.worker_code}</StatusBadge>
+                    ) : null}
+                    <span className={cn("font-mono text-muted", styles.tabular)}>
+                      {item.employee_code}
+                    </span>
+                    <StatusBadge tone={badge.tone} dot>
+                      {badge.label}
+                    </StatusBadge>
+                    {item.qlda_response_status === "DECLINED" ? (
+                      <StatusBadge tone="danger">
+                        QLDA từ chối xử lý
+                      </StatusBadge>
+                    ) : item.qlda_response_status === "HANDLED" ? (
+                      <StatusBadge tone="success">
+                        QLDA đã xử lý
+                      </StatusBadge>
+                    ) : null}
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    {item.status === "OPEN" && item.care_cycle_id ? (
+                      <button
+                        type="button"
+                        data-testid={`crm-my-dispute-recheck-${item.dispute_id}`}
+                        disabled={recheckingDisputeId === item.dispute_id}
+                        aria-label="Kiểm tra xem QLDA đã sửa đúng thông tin chưa"
+                        title="Kiểm tra xem QLDA đã sửa đúng thông tin chưa"
+                        onClick={() => void handleRecheckDisputeItem(item)}
+                        className="inline-flex h-7 w-7 items-center justify-center rounded-full border border-border bg-surface text-foreground transition-colors hover:border-primary hover:text-primary disabled:opacity-50"
+                      >
+                        <RefreshCw
+                          className={cn(
+                            "h-3.5 w-3.5",
+                            recheckingDisputeId === item.dispute_id &&
+                              "animate-spin",
+                          )}
+                          aria-hidden="true"
+                        />
+                      </button>
+                    ) : null}
+                    <span className={cn("text-[11px] text-muted", styles.tabular)}>
+                      {formatHcmDateTime(item.created_at)}
+                    </span>
+                  </div>
+                </div>
+                <p className="text-muted">
+                  {item.project_name} · Ngày vào làm:{" "}
+                  <span className={styles.tabular}>
+                    {formatHcmDateOnly(item.first_work_date)}
+                  </span>
+                  {item.live_entry_recruiter_name ? (
+                    <>
+                      {" "}
+                      · Người tuyển hiện tại:{" "}
+                      <strong className="text-foreground">
+                        {item.live_entry_recruiter_name}
+                      </strong>
+                    </>
+                  ) : null}
+                </p>
+                <p className="whitespace-pre-wrap text-foreground">
+                  <span className="font-medium text-muted">Lý do: </span>
+                  {item.reason}
+                </p>
+                {item.qlda_response_status &&
+                item.qlda_response_status !== "PENDING" ? (
+                  <p className="rounded-lg border border-border bg-surface px-2.5 py-1.5 text-foreground">
+                    <strong>
+                      {item.qlda_response_status === "DECLINED"
+                        ? "Phản hồi từ QLDA (Từ chối xử lý): "
+                        : "Phản hồi từ QLDA (Đồng ý): "}
+                    </strong>
+                    {item.qlda_response_note ?? "—"}
+                    {item.qlda_responded_by_display_name
+                      ? ` (${item.qlda_responded_by_display_name}${
+                          item.qlda_responded_at
+                            ? ` · ${formatHcmDateTime(item.qlda_responded_at)}`
+                            : ""
+                        })`
+                      : ""}
+                  </p>
+                ) : null}
+                {item.resolution_note ? (
+                  <p className="flex items-start gap-1.5 rounded-lg border border-border bg-surface px-2.5 py-1.5 text-foreground">
+                    <CheckCircle2
+                      className="mt-0.5 h-3.5 w-3.5 shrink-0 text-primary"
+                      aria-hidden="true"
+                    />
+                    <span>
+                      <strong>Phản hồi Quản lý:</strong> {item.resolution_note}
+                      {item.resolved_by_display_name
+                        ? ` (${item.resolved_by_display_name}${item.resolved_at ? ` · ${formatHcmDateTime(item.resolved_at)}` : ""})`
+                        : ""}
+                    </span>
+                  </p>
+                ) : null}
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  {item.care_cycle_id && onOpenCareCycle ? (
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      data-testid={`crm-my-dispute-open-cycle-${item.dispute_id}`}
+                      onClick={() => {
+                        onOpenChange(false);
+                        onOpenCareCycle(item.care_cycle_id!);
+                      }}
+                    >
+                      <span>Xem hồ sơ chăm sóc</span>
+                    </Button>
+                  ) : null}
+                  {workerLookupQuery ? (
+                    <Link
+                      href={`/direct-entry/workers?search=${encodeURIComponent(workerLookupQuery)}`}
+                      onClick={() => onOpenChange(false)}
+                      className="inline-flex min-h-8 items-center gap-1 rounded-full border border-border bg-surface px-2.5 py-1 text-[11px] font-medium text-foreground hover:border-primary hover:text-primary"
+                    >
+                      <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                      <span>Xem đợt làm việc NLĐ</span>
+                    </Link>
+                  ) : null}
+                </div>
+              </article>
+            );
+          })}
+        </div>
+      )}
+    </section>
+  );
 
   return (
     <Dialog.Root
@@ -297,7 +582,7 @@ export function CrmDisputeDialog({
                 {initialCandidateName
                   ? `Hồ sơ: ${initialCandidateName} · `
                   : ""}
-                Tra cứu hồ sơ đi làm thực tế (90 ngày gần nhất) theo SĐT hoặc CCCD 12 số chính xác để gửi Quản lý đối soát ghi công CRM.
+                Tra cứu hồ sơ đi làm thực tế (90 ngày gần nhất) theo SĐT hoặc CCCD 12 số để gửi đồng thời tới QLDA đã nhập (nếu nhập nhầm nguồn tuyển) và bộ phận giải quyết khiếu nại.
               </Dialog.Description>
             </div>
             <Dialog.Close asChild>
@@ -313,10 +598,14 @@ export function CrmDisputeDialog({
           </div>
 
           <div className="mt-4 space-y-5">
+            {showHistoryFirst ? historySection : null}
+
             {/* Part A: Lookup & Submit Dispute */}
             <section className="space-y-3 rounded-2xl border border-border bg-surface-muted p-3.5 sm:p-4">
               <h3 className="text-sm font-semibold text-[var(--navy)]">
-                1. Tra cứu hồ sơ đi làm thực tế
+                {showHistoryFirst
+                  ? "2. Tra cứu & gửi khiếu nại mới"
+                  : "1. Tra cứu hồ sơ đi làm thực tế"}
               </h3>
 
               <form
@@ -505,98 +794,7 @@ export function CrmDisputeDialog({
               </form>
             </section>
 
-            {/* Part B: My Disputes History */}
-            <section
-              data-testid="crm-dispute-my-list"
-              className="space-y-2.5 rounded-2xl border border-border bg-surface p-3.5 sm:p-4"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <h3 className="text-sm font-semibold text-[var(--navy)]">
-                  2. Khiếu nại của tôi ({myDisputes.length})
-                </h3>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  disabled={myDisputesLoading}
-                  onClick={() => void loadMyDisputes()}
-                >
-                  <RefreshCw
-                    className={cn("h-3.5 w-3.5", myDisputesLoading && "animate-spin")}
-                    aria-hidden="true"
-                  />
-                  <span>Làm mới</span>
-                </Button>
-              </div>
-
-              {myDisputesError ? (
-                <p className="rounded-xl border border-rose-500/35 bg-rose-500/10 px-3 py-2 text-xs text-rose-800 dark:text-rose-200">
-                  {myDisputesError}
-                </p>
-              ) : myDisputesLoading && myDisputes.length === 0 ? (
-                <div className="h-16 animate-pulse rounded-xl bg-surface-muted" />
-              ) : myDisputes.length === 0 ? (
-                <p className="py-3 text-center text-xs text-muted">
-                  Bạn chưa có yêu cầu khiếu nại ghi công nào.
-                </p>
-              ) : (
-                <div className="space-y-2">
-                  {myDisputes.map((item) => {
-                    const badge = disputeStatusBadge(item.status);
-                    return (
-                      <article
-                        key={item.dispute_id}
-                        className="space-y-1.5 rounded-xl border border-border bg-surface-muted p-3 text-xs"
-                      >
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <span className="font-semibold text-[var(--navy)]">
-                              {item.worker_name ?? "Chưa rõ họ tên"}
-                            </span>
-                            {item.worker_code ? (
-                              <StatusBadge tone="info">{item.worker_code}</StatusBadge>
-                            ) : null}
-                            <span className={cn("font-mono text-muted", styles.tabular)}>
-                              {item.employee_code}
-                            </span>
-                            <StatusBadge tone={badge.tone} dot>
-                              {badge.label}
-                            </StatusBadge>
-                          </div>
-                          <span className={cn("text-[11px] text-muted", styles.tabular)}>
-                            {formatHcmDateTime(item.created_at)}
-                          </span>
-                        </div>
-                        <p className="text-muted">
-                          {item.project_name} · Ngày vào làm:{" "}
-                          <span className={styles.tabular}>
-                            {formatHcmDateOnly(item.first_work_date)}
-                          </span>
-                        </p>
-                        <p className="whitespace-pre-wrap text-foreground">
-                          <span className="font-medium text-muted">Lý do: </span>
-                          {item.reason}
-                        </p>
-                        {item.resolution_note ? (
-                          <p className="flex items-start gap-1.5 rounded-lg border border-border bg-surface px-2.5 py-1.5 text-foreground">
-                            <CheckCircle2
-                              className="mt-0.5 h-3.5 w-3.5 shrink-0 text-primary"
-                              aria-hidden="true"
-                            />
-                            <span>
-                              <strong>Phản hồi Quản lý:</strong> {item.resolution_note}
-                              {item.resolved_by_display_name
-                                ? ` (${item.resolved_by_display_name}${item.resolved_at ? ` · ${formatHcmDateTime(item.resolved_at)}` : ""})`
-                                : ""}
-                            </span>
-                          </p>
-                        ) : null}
-                      </article>
-                    );
-                  })}
-                </div>
-              )}
-            </section>
+            {!showHistoryFirst ? historySection : null}
           </div>
         </Dialog.Content>
       </Dialog.Portal>

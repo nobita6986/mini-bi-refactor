@@ -6,6 +6,7 @@ const component = readFileSync(new URL("./project-team-scope-manager.tsx", impor
 const model = readFileSync(new URL("../../lib/admin/project-team-scope-ui-model.ts", import.meta.url), "utf8");
 const page = readFileSync(new URL("../../app/admin/catalog/project-team-scopes/page.tsx", import.meta.url), "utf8");
 const navigation = readFileSync(new URL("../../lib/admin/admin-navigation.ts", import.meta.url), "utf8");
+const badge = readFileSync(new URL("../ui/badge.tsx", import.meta.url), "utf8");
 
 test("mapping manager loads project and active-team choices from their existing server APIs", () => {
   assert.match(component, /\/api\/direct-entry\/projects\?include_inactive=true/);
@@ -74,4 +75,9 @@ test("mapping search is one fuzzy box that debounces instead of firing per keyst
   assert.match(component, /\}, \[includeHistory, page, searchFilter, reloadToken\]\)/);
   // Submitting the form applies immediately.
   assert.match(component, /onSubmit=\{\(e\) => \{ e\.preventDefault\(\); setSearchFilter\(searchInput\); setPage\(1\); reloadList\(\); \}\}/);
+});
+
+test("legacy SCHEDULED scope mapping badge uses Chưa kích hoạt and retires legacy scheduled label", () => {
+  assert.match(badge, /case "SCHEDULED":\s*return \{ label: "Chưa kích hoạt", tone: "warning" \};/);
+  assert.doesNotMatch(badge, /sắp hiệu lực/i);
 });

@@ -389,8 +389,31 @@ test("auth routes enforce maintenance scopes and Full Admin recovery path", asyn
   assert.equal(clientCalls, 0);
   assert.equal((await publicLoginBlocked.json()).scope, "portal");
 
-  // 2. BI host partner login blocked when portalEnabled=true
-  const biPartnerLoginBlocked = await createAuthLoginResponse(
+  // 2. Public-jobs host partner login blocked with 503 when portalEnabled=true; BI host partner login rejected 403
+  const publicPartnerLoginBlocked = await createAuthLoginResponse(
+    makeAuthReq("/api/auth/login", {
+      email: "vendor_a",
+      password: "secret",
+      login_mode: "partner",
+    }),
+    {
+      createClient: async () => {
+        clientCalls += 1;
+        throw new Error("should not run");
+      },
+      repository: { loadByAuthSubject: async () => null },
+      resolveActor: async () => ({ ok: false, reason: "UNAUTHENTICATED" }),
+      now: () => "2026-12-08T00:00:00Z",
+      hostScope: "public-jobs",
+      partnerPortalEnabled: true,
+      getMaintenanceState: async () => portalMaintenance,
+    },
+  );
+  assert.equal(publicPartnerLoginBlocked.status, 503);
+  assert.equal(clientCalls, 0);
+  assert.equal((await publicPartnerLoginBlocked.json()).scope, "portal");
+
+  const biPartnerLoginDenied = await createAuthLoginResponse(
     makeAuthReq("/api/auth/login", {
       email: "vendor_a",
       password: "secret",
@@ -409,9 +432,9 @@ test("auth routes enforce maintenance scopes and Full Admin recovery path", asyn
       getMaintenanceState: async () => portalMaintenance,
     },
   );
-  assert.equal(biPartnerLoginBlocked.status, 503);
+  assert.equal(biPartnerLoginDenied.status, 403);
   assert.equal(clientCalls, 0);
-  assert.equal((await biPartnerLoginBlocked.json()).scope, "portal");
+  assert.equal((await biPartnerLoginDenied.json()).code, "AUTH_LOGIN_MODE_MISMATCH");
 
   // 3. BI host staff login with biEnabled=true: Full Admin succeeds, non-Full-Admin is signed out & gets 503
   let signOutCount = 0;
@@ -509,10 +532,19 @@ test("auth routes enforce maintenance scopes and Full Admin recovery path", asyn
     (
       await createAuthSessionResponse(
         async () => ({ actor: { ok: true, actor: PARTNER_ACTOR } }),
-        { hostScope: "bi", getMaintenanceState: async () => portalMaintenance },
+        { hostScope: "public-jobs", getMaintenanceState: async () => portalMaintenance },
       )
     ).status,
     503,
+  );
+  assert.equal(
+    (
+      await createAuthSessionResponse(
+        async () => ({ actor: { ok: true, actor: PARTNER_ACTOR } }),
+        { hostScope: "bi", getMaintenanceState: async () => portalMaintenance },
+      )
+    ).status,
+    403,
   );
 
   const CTV_ACTOR = {
@@ -532,8 +564,8 @@ test("auth routes enforce maintenance scopes and Full Admin recovery path", asyn
     session: { provider: "supabase", verification: "getUser", authenticated_at: null },
   };
 
-  // 4b. BI maintenance ON, Portal OFF: Vendor & CTV succeed on BI host and resolve to portal routes (never admin maintenance),
-  // Full Admin resolves to BI_MAINTENANCE_ADMIN_PATH, and non-Full-Admin staff receives 503 (client helper stays on /dashboard).
+  // 4b. BI maintenance ON, Portal OFF: Vendor & CTV succeed on public-jobs host and resolve to portal routes (never admin maintenance),
+  // while BI host rejects partner actors 403; Full Admin resolves to BI_MAINTENANCE_ADMIN_PATH, and non-Full-Admin staff receives 503.
   for (const [label, partnerActor, code, defaultPath] of [
     ["Vendor", PARTNER_ACTOR, "vendor_a", "/partner/recruitment"],
     ["CTV", CTV_ACTOR, "ctv_one", "/partner/profile"],
@@ -545,12 +577,12 @@ test("auth routes enforce maintenance scopes and Full Admin recovery path", asyn
         repository: { loadByAuthSubject: async () => null },
         resolveActor: async () => ({ ok: true, actor: partnerActor }),
         now: () => "2026-12-08T00:00:00Z",
-        hostScope: "bi",
+        hostScope: "public-jobs",
         partnerPortalEnabled: true,
         getMaintenanceState: async () => biMaintenance,
       },
     );
-    assert.equal(partnerLogin.status, 200, `${label} login allowed during BI-only maintenance`);
+    assert.equal(partnerLogin.status, 200, `${label} login allowed on public-jobs during BI-only maintenance`);
     const partnerLoginJson = await partnerLogin.json();
     assert.equal(
       resolvePostLoginDestination(partnerLoginJson, null, { biMaintenanceActive: true }),
@@ -563,14 +595,20 @@ test("auth routes enforce maintenance scopes and Full Admin recovery path", asyn
 
     const partnerSession = await createAuthSessionResponse(
       async () => ({ actor: { ok: true, actor: partnerActor } }),
-      { hostScope: "bi", getMaintenanceState: async () => biMaintenance },
+      { hostScope: "public-jobs", getMaintenanceState: async () => biMaintenance },
     );
-    assert.equal(partnerSession.status, 200, `${label} session allowed during BI-only maintenance`);
+    assert.equal(partnerSession.status, 200, `${label} session allowed on public-jobs during BI-only maintenance`);
     const partnerSessionJson = await partnerSession.json();
     assert.equal(
       resolvePostLoginDestination(partnerSessionJson, null, { biMaintenanceActive: true }),
       defaultPath,
     );
+
+    const biRejectedSession = await createAuthSessionResponse(
+      async () => ({ actor: { ok: true, actor: partnerActor } }),
+      { hostScope: "bi", getMaintenanceState: async () => biMaintenance },
+    );
+    assert.equal(biRejectedSession.status, 403, `${label} session rejected on BI host`);
   }
 
   assert.equal(
@@ -655,7 +693,7 @@ test("auth routes enforce maintenance scopes and Full Admin recovery path", asyn
       repository: { loadByAuthSubject: async () => null },
       resolveActor: async () => ({ ok: true, actor: CTV_ACTOR }),
       now: () => "2026-12-08T00:00:00Z",
-      hostScope: "bi",
+      hostScope: "public-jobs",
       partnerPortalEnabled: true,
       getMaintenanceState: async () => portalMaintenance,
     },

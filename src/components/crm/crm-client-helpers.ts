@@ -27,11 +27,15 @@ const CRM_ERROR_MESSAGES: Readonly<Record<string, string>> = {
   IDEMPOTENCY_CONFLICT: "Thao tác bị trùng khóa gửi. Vui lòng thử lại.",
   CAMPAIGN_CODE_CONFLICT: "Mã chiến dịch đã tồn tại.",
   TAG_CODE_CONFLICT: "Mã Tag đã tồn tại.",
-  SYSTEM_TAG_CODE_IMMUTABLE: "Không thể thay đổi mã code của Tag mặc định hệ thống.",
+  SYSTEM_TAG_CODE_IMMUTABLE: "Không thể thay đổi mã định danh của Tag mặc định hệ thống.",
   CYCLE_ALREADY_CLOSED: "Chu kỳ chăm sóc này đã đóng.",
   CYCLE_MUST_BE_ASSIGNED: "Vui lòng nhận chăm sóc lead trước khi đặt lịch hẹn.",
   CONVERSION_NOT_PENDING_RECONCILE:
     "Ghi công này không còn ở trạng thái Chờ đối soát.",
+  HANDOFF_NOT_PENDING: "Yêu cầu bàn giao này đã được xử lý trước đó.",
+  MISMATCH_NOT_PENDING: "Kết quả tiếp nhận này đã được xác nhận hoặc đối soát trước đó.",
+  DISPUTE_OPEN_CANNOT_ACKNOWLEDGE:
+    "Hồ sơ đang có khiếu nại ghi công chờ duyệt nên chưa thể bấm Đồng ý kết quả.",
   ENTRY_ALREADY_CONFIRMED: "Hồ sơ QLDA này đã được xác nhận ghi công trước đó.",
   ENTRY_NOT_ELIGIBLE: "Hồ sơ QLDA không đủ điều kiện (chưa gửi hoặc đã hủy).",
   DISPUTE_NOT_FOUND: "Không tìm thấy yêu cầu khiếu nại ghi công.",
@@ -41,6 +45,7 @@ const CRM_ERROR_MESSAGES: Readonly<Record<string, string>> = {
     "Nhân viên phụ trách được chọn không hợp lệ hoặc đang bị vô hiệu hóa.",
   WORKER_CCCD_12_INVALID: "Số CCCD phải gồm đúng 12 chữ số.",
   WORKER_DISPLAY_NAME_INVALID: "Họ tên công nhân không hợp lệ.",
+  TARGET_PROJECT_REQUIRED: "Vui lòng chọn dự án bàn giao vào làm trước khi gửi.",
   CONTACT_ALREADY_LINKED_TO_OTHER_WORKER:
     "Khách hàng này đã gắn với một hồ sơ NLĐ khác.",
   WORKER_ALREADY_LINKED_TO_OTHER_CONTACT:
@@ -165,6 +170,102 @@ export function getOffboardingOriginBadge(
     return { label: "HRP trực tiếp", detail: null, tone: "neutral" };
   }
   return null;
+}
+
+export function formatCrmIntakeStatusVi(
+  status: string | null | undefined,
+): string {
+  const code = status?.trim().toUpperCase();
+  switch (code) {
+    case "CONFIRMED":
+      return "Đã xác nhận tiếp nhận";
+    case "PENDING":
+      return "Chờ xác nhận đầu vào";
+    case "REJECTED":
+      return "Từ chối tiếp nhận";
+    default:
+      return "Chưa xác nhận";
+  }
+}
+
+export function formatCrmMatchNoteVi(
+  note: string | null | undefined,
+): string | null {
+  const trimmed = note?.trim();
+  if (!trimmed) return null;
+  switch (trimmed) {
+    case "Opened via INTERVIEW appointment":
+    case "Opened via JOINING appointment":
+      return "Mở bảo hộ theo lịch hẹn phỏng vấn";
+    case "Approved via attribution dispute":
+      return "Đã duyệt theo khiếu nại ghi công";
+    case "Linked directly via Tier 1 worker_id":
+      return "Bàn giao trực tiếp theo hồ sơ NLĐ (CCCD 12 số)";
+    case "Tier 1 auto-matched by worker_id":
+      return "Tự động khớp theo hồ sơ NLĐ và nguồn tuyển";
+    case "Tier 2 auto-matched by unique handoff phone":
+      return "Tự động khớp theo số điện thoại lịch hẹn phỏng vấn";
+    case "Tier 1 matched PENDING intake entry":
+      return "Đã khớp đợt làm việc chờ xác nhận đầu vào";
+    case "Tier 2 matched PENDING intake entry by unique handoff phone":
+      return "Đã khớp số điện thoại với đợt làm việc chờ xác nhận đầu vào";
+    case "Shared phone detected; requires manager reconciliation":
+      return "Số điện thoại dùng chung nhiều hồ sơ — cần Quản lý đối soát";
+    case "Multiple active contacts matched phone; requires manager reconciliation":
+      return "Trùng số điện thoại trên nhiều hồ sơ đang mở — cần Quản lý đối soát";
+    case "Name + project + appointment matched (different phone); requires manager reconciliation":
+      return "Trùng họ tên, dự án và lịch hẹn nhưng khác số điện thoại — cần Quản lý đối soát";
+    case "SUPERSEDED_BY_DISPUTE_APPROVAL":
+      return "Đã khép lại theo quyết định duyệt khiếu nại ghi công";
+    case "AUTO_CLEARED_ENTRY_VOIDED":
+      return "Tự động đóng do đợt làm việc đã rút hoặc hủy";
+    default:
+      if (trimmed.startsWith("Reattributed to claimant via dispute:")) {
+        return `Đã chuyển ghi công theo khiếu nại được duyệt:${trimmed.slice("Reattributed to claimant via dispute:".length)}`;
+      }
+      return trimmed;
+  }
+}
+
+export type LatestAppointmentBadgeInfo = {
+  tone: "completed" | "no_show" | "cancelled";
+  prefix: string;
+  atIso: string | null;
+};
+
+export function formatLatestAppointmentBadge(item: {
+  latest_appointment_status?: string | null;
+  latest_appointment_at?: string | null;
+}): LatestAppointmentBadgeInfo | null {
+  const status = item.latest_appointment_status?.trim().toUpperCase();
+  const atIso = item.latest_appointment_at?.trim() || null;
+  switch (status) {
+    case "COMPLETED":
+      return { tone: "completed", prefix: "Đã hoàn thành", atIso };
+    case "NO_SHOW":
+      return { tone: "no_show", prefix: "Không đến hẹn", atIso };
+    case "CANCELLED":
+      return { tone: "cancelled", prefix: "Đã hủy lịch hẹn", atIso };
+    default:
+      return null;
+  }
+}
+
+export function formatCrmChatSenderVi(
+  senderKind: string | null | undefined,
+): string {
+  switch (senderKind?.trim().toUpperCase()) {
+    case "INBOUND_CUSTOMER":
+      return "Ứng viên";
+    case "OUTBOUND_AGENT":
+      return "Chuyên viên tư vấn";
+    case "OUTBOUND_BOT":
+      return "Trợ lý tự động";
+    case "OUTBOUND_ZNS":
+      return "Tin nhắn ZNS";
+    default:
+      return senderKind?.trim() || "Hệ thống";
+  }
 }
 
 export function crmJsonRequest<T>(

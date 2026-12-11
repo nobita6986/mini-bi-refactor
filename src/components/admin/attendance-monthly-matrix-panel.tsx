@@ -2760,7 +2760,7 @@ export function AttendanceBranchesAdminSection() {
 
   const [assignmentBranchFilter, setAssignmentBranchFilter] = useState("");
   const [assignmentStatusFilter, setAssignmentStatusFilter] = useState<
-    "all" | "effective" | "upcoming" | "closed"
+    "all" | "effective" | "closed"
   >("all");
 
   const [dialogMode, setDialogMode] = useState<BranchDialogMode>({ kind: "closed" });
@@ -2893,11 +2893,8 @@ export function AttendanceBranchesAdminSection() {
       if (assignmentStatusFilter === "effective") {
         return item.valid_to === null && item.effective;
       }
-      if (assignmentStatusFilter === "upcoming") {
-        return item.valid_to === null && !item.effective;
-      }
       if (assignmentStatusFilter === "closed") {
-        return item.valid_to !== null;
+        return item.valid_to !== null || !item.effective;
       }
       return true;
     });
@@ -3513,7 +3510,7 @@ export function AttendanceBranchesAdminSection() {
         <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <CardHeader
             title="Phân công nhân viên theo Chi nhánh HRP"
-            description="Theo dõi phân công đang hiệu lực, sắp hiệu lực và lịch sử phân công chi nhánh của nhân viên."
+            description="Theo dõi phân công đang hiệu lực và lịch sử phân công chi nhánh của nhân viên."
           />
           <div className="grid gap-2 sm:grid-cols-2">
             <select
@@ -3534,14 +3531,13 @@ export function AttendanceBranchesAdminSection() {
               value={assignmentStatusFilter}
               onChange={(event) =>
                 setAssignmentStatusFilter(
-                  event.target.value as "all" | "effective" | "upcoming" | "closed",
+                  event.target.value as "all" | "effective" | "closed",
                 )
               }
               className={INPUT_CLASS}
             >
               <option value="all">Tất cả trạng thái</option>
               <option value="effective">Đang hiệu lực</option>
-              <option value="upcoming">Sắp hiệu lực</option>
               <option value="closed">Đã kết thúc (Lịch sử)</option>
             </select>
           </div>

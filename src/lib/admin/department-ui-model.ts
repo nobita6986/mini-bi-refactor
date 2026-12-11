@@ -1072,7 +1072,7 @@ export function buildEndAccountingMemberRequest(input: {
     if (input.membershipState === "SCHEDULED") {
       return {
         ok: false,
-        message: "Bản ghi sắp hiệu lực sẽ được hủy ngay khi xác nhận, không chọn ngày kết thúc riêng.",
+        message: "Bản ghi chưa kích hoạt sẽ được hủy ngay khi xác nhận, không chọn ngày kết thúc riêng.",
       };
     }
     if (!isValidIsoCalendarDate(rawEffectiveTo)) {
@@ -1437,7 +1437,7 @@ export function membershipStateBadge(state: DepartmentMembershipState): {
     case "CURRENT":
       return { label: "Đang hiệu lực", tone: "success" };
     case "SCHEDULED":
-      return { label: "Sắp hiệu lực", tone: "warning" };
+      return { label: "Chưa kích hoạt", tone: "warning" };
     case "HISTORY":
       return { label: "Lịch sử", tone: "neutral" };
   }

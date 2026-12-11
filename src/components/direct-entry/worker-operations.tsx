@@ -22,6 +22,13 @@ import {
   WorkerAccountResetPasswordDialog,
 } from "@/components/direct-entry/worker-account-provision-control";
 import { WorkerDetailDialog } from "@/components/direct-entry/worker-detail-dialog";
+import { RootWorkerProfileDetailDialog } from "@/components/direct-entry/root-worker-profile-detail-dialog";
+import {
+  CRM_HANDOFFS_ENDPOINT,
+  CrmPendingHandoffsPanel,
+  parseCrmPendingHandoffsResponse,
+  type CrmHandoffDetailTarget,
+} from "@/components/direct-entry/crm-pending-handoffs-panel";
 import { WorkerReviewHoldsPanel } from "@/components/direct-entry/worker-review-holds-panel";
 import { StatusBadge, submissionStateBadgeProps } from "@/components/ui/badge";
 import { buttonClasses } from "@/components/ui/button";
@@ -178,13 +185,7 @@ const RAW_DIGIT_ID_RE = /^[0-9]{9,12}$/;
 const DEFAULT_DIRECT_OFFBOARD_REASON = "Cho nghỉ việc";
 const DIRECT_OFFBOARD_REASON_MAX = 1000;
 
-export type WorkerPageTab = "workers" | "profiles" | "review-holds";
-const PAGE_TABS_WITH_REVIEW_HOLDS: readonly WorkerPageTab[] = [
-  "workers",
-  "profiles",
-  "review-holds",
-];
-const PAGE_TABS_WITHOUT_REVIEW_HOLDS: readonly WorkerPageTab[] = ["workers", "profiles"];
+export type WorkerPageTab = "workers" | "profiles" | "crm-handoff" | "review-holds";
 
 function readReviewHoldsOpenCount(payload: unknown): number | null {
   if (typeof payload !== "object" || payload === null || Array.isArray(payload)) return null;
@@ -370,19 +371,38 @@ export function WorkerOperations({
     "" | WorkerDirectoryIntakeConfirmationStatus
   >(() => initialIntakeConfirmationStatus ?? "");
   const [reviewHoldsAccessDenied, setReviewHoldsAccessDenied] = useState(false);
+  const [crmHandoffAccessDenied, setCrmHandoffAccessDenied] = useState(false);
+  const [crmHandoffCount, setCrmHandoffCount] = useState<number | null>(null);
   const propCanManageReviewHolds =
     canManageReviewHolds !== undefined
       ? Boolean(canManageReviewHolds)
       : canManageWorkerReviewHolds(actor);
   const effectiveCanManageReviewHolds = propCanManageReviewHolds && !reviewHoldsAccessDenied;
-  const pageTabs = effectiveCanManageReviewHolds
-    ? PAGE_TABS_WITH_REVIEW_HOLDS
-    : PAGE_TABS_WITHOUT_REVIEW_HOLDS;
   const [pageTab, setPageTab] = useState<WorkerPageTab>(() =>
-    initialPageTab === "profiles" || initialPageTab === "review-holds" ? initialPageTab : "workers",
+    initialPageTab === "profiles" ||
+    initialPageTab === "crm-handoff" ||
+    initialPageTab === "review-holds"
+      ? initialPageTab
+      : "workers",
   );
+  const isPmOrAdminScope =
+    tabs.includes("managed") || tabs.includes("all") || effectiveCanManageReviewHolds;
+  const showCrmHandoffTab =
+    !crmHandoffAccessDenied &&
+    (isPmOrAdminScope ||
+      pageTab === "crm-handoff" ||
+      (crmHandoffCount !== null && crmHandoffCount > 0));
+  const pageTabs = useMemo<readonly WorkerPageTab[]>(() => {
+    const out: WorkerPageTab[] = ["workers", "profiles"];
+    if (showCrmHandoffTab) out.push("crm-handoff");
+    if (effectiveCanManageReviewHolds) out.push("review-holds");
+    return out;
+  }, [showCrmHandoffTab, effectiveCanManageReviewHolds]);
   const activePageTab: WorkerPageTab =
-    pageTab === "review-holds" && !effectiveCanManageReviewHolds ? "workers" : pageTab;
+    (pageTab === "review-holds" && !effectiveCanManageReviewHolds) ||
+    (pageTab === "crm-handoff" && crmHandoffAccessDenied)
+      ? "workers"
+      : pageTab;
   const [reviewHoldsOpenCount, setReviewHoldsOpenCount] = useState<number | null>(null);
   const [cccdSearch, setCccdSearch] = useState<DirectoryCccdSearchState>({ status: "idle" });
   const [cccdSearchRetryTick, setCccdSearchRetryTick] = useState(0);
@@ -406,6 +426,7 @@ export function WorkerOperations({
     filters,
     intakeConfirmationStatus,
     effectiveCanManageReviewHolds,
+    crmHandoffAccessDenied,
   });
   const pageTabRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const directOffboardOpenerRef = useRef<HTMLElement | null>(null);
@@ -427,11 +448,14 @@ export function WorkerOperations({
     queueMicrotask(() => {
       if (cancelled) return;
       const nextPageTab: WorkerPageTab =
-        initialPageTab === "profiles" || initialPageTab === "review-holds"
+        initialPageTab === "profiles" ||
+        initialPageTab === "crm-handoff" ||
+        initialPageTab === "review-holds"
           ? initialPageTab
           : "workers";
       const nextEffectivePageTab: WorkerPageTab =
-        nextPageTab === "review-holds" && !effectiveCanManageReviewHolds
+        (nextPageTab === "review-holds" && !effectiveCanManageReviewHolds) ||
+        (nextPageTab === "crm-handoff" && crmHandoffAccessDenied)
           ? "workers"
           : nextPageTab;
       const nextScopeTab =
@@ -483,6 +507,7 @@ export function WorkerOperations({
     initialFirstWorkDateFrom,
     initialFirstWorkDateTo,
     effectiveCanManageReviewHolds,
+    crmHandoffAccessDenied,
     tab,
     tabs,
   ]);
@@ -492,6 +517,12 @@ export function WorkerOperations({
   const [drawerMode, setDrawerMode] = useState<"proposal" | "correction">("proposal");
   /** W2S1: mot dialog chi tiet NLĐ dung chung cho moi danh sach; khong route thu hai. */
   const [detailRow, setDetailRow] = useState<WorkerDirectoryRow | null>(null);
+  const [rootDetailItem, setRootDetailItem] = useState<RootProfileSearchResultItem | null>(null);
+  const [openingRootDetailWorkerId, setOpeningRootDetailWorkerId] = useState<string | null>(null);
+  const [rootProfileRowPatches, setRootProfileRowPatches] = useState<
+    Record<string, Partial<RootProfileSearchResultItem>>
+  >({});
+  const [rootSearchRefreshSeq, setRootSearchRefreshSeq] = useState(0);
   const [resetPasswordRow, setResetPasswordRow] = useState<
     Pick<WorkerDirectoryRow, "entry_id" | "entry_version" | "display_name"> | null
   >(null);
@@ -510,6 +541,8 @@ export function WorkerOperations({
   /** Radix Dialog khong tu tra focus khi khong dung Dialog.Trigger. */
   const drawerOpenerRef = useRef<HTMLElement | null>(null);
   const detailOpenerRef = useRef<HTMLElement | null>(null);
+  const rootDetailOpenSeqRef = useRef(0);
+  useEffect(() => () => { rootDetailOpenSeqRef.current += 1; }, []);
   const resetPasswordOpenerRef = useRef<HTMLElement | null>(null);
   const quickOffboardingOpenerRef = useRef<HTMLElement | null>(null);
   const filterId = useId();
@@ -612,6 +645,37 @@ export function WorkerOperations({
       controller.abort();
     };
   }, [effectiveCanManageReviewHolds]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch(CRM_HANDOFFS_ENDPOINT, {
+      cache: "no-store",
+      credentials: "same-origin",
+      signal: controller.signal,
+      headers: { accept: "application/json" },
+    })
+      .then(async (response) => {
+        if (controller.signal.aborted) return;
+        if (response.status === 401 || response.status === 403 || response.status === 404) {
+          setCrmHandoffCount(0);
+          if (response.status === 401 || response.status === 403) {
+            setCrmHandoffAccessDenied(true);
+          }
+          return;
+        }
+        if (response.status !== 200) return;
+        const payload = await readJson(response);
+        if (controller.signal.aborted) return;
+        const parsed = parseCrmPendingHandoffsResponse(payload);
+        setCrmHandoffCount(parsed.actionable_total_count);
+      })
+      .catch(() => {
+        // Fail-open on transient network error; panel surfaces errors when opened.
+      });
+    return () => {
+      controller.abort();
+    };
+  }, []);
 
   /* ---------- fetchers (khong setState) ---------- */
 
@@ -768,8 +832,9 @@ export function WorkerOperations({
       filters,
       intakeConfirmationStatus,
       effectiveCanManageReviewHolds,
+      crmHandoffAccessDenied,
     };
-  }, [tab, activePageTab, filters, intakeConfirmationStatus, effectiveCanManageReviewHolds]);
+  }, [tab, activePageTab, filters, intakeConfirmationStatus, effectiveCanManageReviewHolds, crmHandoffAccessDenied]);
 
   useEffect(() => {
     const applyFromLocation = (event?: Event) => {
@@ -785,11 +850,13 @@ export function WorkerOperations({
       const parsedPageTab: WorkerPageTab | undefined =
         parsed.tab === "profiles"
           ? "profiles"
-          : parsed.tab === "review-holds"
-            ? "review-holds"
-            : parsed.tab === "workers"
-              ? "workers"
-              : undefined;
+          : parsed.tab === "crm-handoff"
+            ? "crm-handoff"
+            : parsed.tab === "review-holds"
+              ? "review-holds"
+              : parsed.tab === "workers"
+                ? "workers"
+                : undefined;
       const nextPageTab: WorkerPageTab = isPopState
         ? (parsedPageTab ?? "workers")
         : (parsedPageTab ?? snapshot.activePageTab);
@@ -832,7 +899,8 @@ export function WorkerOperations({
           : current,
       );
       const effectivePageTab: WorkerPageTab =
-        nextPageTab === "review-holds" && !snapshot.effectiveCanManageReviewHolds
+        (nextPageTab === "review-holds" && !snapshot.effectiveCanManageReviewHolds) ||
+        (nextPageTab === "crm-handoff" && snapshot.crmHandoffAccessDenied)
           ? "workers"
           : nextPageTab;
       const normalizedSearch = buildWorkerDirectoryUrlSearch({
@@ -1163,11 +1231,14 @@ export function WorkerOperations({
   function selectPageTab(nextPageTab: WorkerPageTab, focus = true): void {
     if (quickOffboardingBusy) return;
     if (nextPageTab === "review-holds" && !effectiveCanManageReviewHolds) return;
+    if (nextPageTab === "crm-handoff" && crmHandoffAccessDenied) return;
     if (nextPageTab === activePageTab) {
       if (focus) pageTabRefs.current[pageTabs.indexOf(nextPageTab)]?.focus();
       return;
     }
     cancelQuickOffboarding();
+    rootDetailOpenSeqRef.current += 1;
+    setOpeningRootDetailWorkerId(null);
     const nextSearch = buildWorkerDirectoryUrlSearch({
       pageTab: nextPageTab,
       tab,
@@ -1222,6 +1293,70 @@ export function WorkerOperations({
     setFilters(nextFilters);
     setWorkerPages((pages) => ({ ...pages, [targetScope]: resetTabPage() }));
     setPageTab("workers");
+  }
+
+  async function handleViewRootProfileDetail(
+    item: RootProfileSearchResultItem,
+    opener: HTMLElement | null,
+    options?: { probeEpisodes?: boolean },
+  ): Promise<void> {
+    const seq = ++rootDetailOpenSeqRef.current;
+    detailOpenerRef.current = opener;
+
+    if (item.episode_count > 0 || options?.probeEpisodes) {
+      const lookupScopes = resolveRootProfileEpisodeLookupScopes(tabs, directoryTargetTab);
+      if (lookupScopes.length > 0) {
+        setOpeningRootDetailWorkerId(item.worker_id);
+        let latestRow: WorkerDirectoryRow | null = null;
+        for (const lookupScope of lookupScopes) {
+          const outcome = await fetchWorkers(
+            lookupScope,
+            { ...EMPTY_WORKER_DIRECTORY_FILTERS, workerId: item.worker_id },
+            null,
+            "",
+          ).catch(() => null);
+          if (rootDetailOpenSeqRef.current !== seq) return;
+          if (outcome && outcome.ok) {
+            if (outcome.page.items.length > 0) {
+              latestRow = outcome.page.items[0];
+              break;
+            }
+            if (lookupScope === "all") break;
+          }
+        }
+        if (rootDetailOpenSeqRef.current !== seq) return;
+        setOpeningRootDetailWorkerId(null);
+        if (latestRow !== null) {
+          setRootDetailItem(null);
+          setDetailRow(latestRow);
+          return;
+        }
+      }
+    }
+
+    if (rootDetailOpenSeqRef.current !== seq) return;
+    setOpeningRootDetailWorkerId(null);
+    setDetailRow(null);
+    setRootDetailItem(item);
+  }
+
+  function handleViewCrmHandoffDetail(
+    item: CrmHandoffDetailTarget,
+    opener: HTMLElement | null,
+  ): void {
+    void handleViewRootProfileDetail(
+      {
+        worker_id: item.worker_id,
+        worker_code: item.worker_code,
+        display_name: item.full_name,
+        national_id: item.national_id,
+        national_id_masked: item.national_id_masked,
+        episode_count: 0,
+        matched_via: "LIST",
+      },
+      opener,
+      { probeEpisodes: true },
+    );
   }
 
   const handleReviewHoldResolved = useCallback(() => {
@@ -1343,6 +1478,20 @@ export function WorkerOperations({
         }
         return curr;
       });
+      const workerIdKey = resolvedWorkerId;
+      setRootProfileRowPatches((curr) => ({
+        ...curr,
+        [workerIdKey]: {
+          ...curr[workerIdKey],
+          worker_account_state: "EXISTS",
+          ...(verifiedLink
+            ? {
+                worker_account_linked: true,
+                can_reset_worker_password: canResetWorkerPassword,
+              }
+            : {}),
+        },
+      }));
     }
     setDetailRow((curr) => {
       if (!curr) return curr;
@@ -1458,15 +1607,19 @@ export function WorkerOperations({
           <StatusBadge tone="primary">
             {activePageTab === "profiles"
               ? "Hồ sơ NLĐ"
-              : activePageTab === "review-holds"
-                ? reviewHoldsOpenCount !== null
-                  ? `${reviewHoldsOpenCount.toLocaleString("vi-VN")} chờ xử lý`
-                  : "Đối chiếu"
-                : tab === "uploader"
-                  ? `${submissionPage.items.length} đợt`
-                  : workerSummary !== null
-                    ? `${workerSummary.total_workers.toLocaleString("vi-VN")} hồ sơ`
-                    : `${workerPage?.items.length ?? 0} hồ sơ`}
+              : activePageTab === "crm-handoff"
+                ? crmHandoffCount !== null
+                  ? `${crmHandoffCount.toLocaleString("vi-VN")} chờ tiếp nhận`
+                  : "Chờ tiếp nhận từ CRM"
+                : activePageTab === "review-holds"
+                  ? reviewHoldsOpenCount !== null
+                    ? `${reviewHoldsOpenCount.toLocaleString("vi-VN")} chờ xử lý`
+                    : "Đối chiếu"
+                  : tab === "uploader"
+                    ? `${submissionPage.items.length} đợt`
+                    : workerSummary !== null
+                      ? `${workerSummary.total_workers.toLocaleString("vi-VN")} hồ sơ`
+                      : `${workerPage?.items.length ?? 0} hồ sơ`}
           </StatusBadge>
         }
         actions={
@@ -1494,7 +1647,9 @@ export function WorkerOperations({
               ? "Đợt làm việc"
               : value === "profiles"
                 ? "Hồ sơ NLĐ"
-                : "Đối chiếu & chuyển dự án";
+                : value === "crm-handoff"
+                  ? "Chờ tiếp nhận từ CRM"
+                  : "Đối chiếu & chuyển dự án";
           return (
             <button
               key={value}
@@ -1504,7 +1659,7 @@ export function WorkerOperations({
               type="button"
               role="tab"
               id={`workers-page-tab-${value}`}
-              data-testid={`workers-page-tab-${value}`}
+              data-testid={value === "crm-handoff" ? "workers-tab-crm-handoff" : `workers-page-tab-${value}`}
               aria-selected={selected}
               aria-controls={`workers-page-panel-${value}`}
               tabIndex={selected ? 0 : -1}
@@ -1519,10 +1674,28 @@ export function WorkerOperations({
               onKeyDown={(event) => onPageTabKeyDown(event, index)}
             >
               <span>{label}</span>
+              {value === "crm-handoff" && crmHandoffCount !== null ? (
+                <StatusBadge
+                  tone={crmHandoffCount > 0 ? "warning" : "neutral"}
+                  dataTestId="workers-tab-crm-handoff-badge"
+                  className={
+                    selected
+                      ? "border-white/35 bg-white/20 text-on-primary font-semibold dark:border-white/30 dark:bg-white/20 dark:text-on-primary"
+                      : undefined
+                  }
+                >
+                  {crmHandoffCount}
+                </StatusBadge>
+              ) : null}
               {value === "review-holds" && reviewHoldsOpenCount !== null ? (
                 <StatusBadge
                   tone={reviewHoldsOpenCount > 0 ? "warning" : "neutral"}
                   dataTestId="workers-page-tab-review-holds-badge"
+                  className={
+                    selected
+                      ? "border-white/35 bg-white/20 text-on-primary font-semibold dark:border-white/30 dark:bg-white/20 dark:text-on-primary"
+                      : undefined
+                  }
                 >
                   {reviewHoldsOpenCount}
                 </StatusBadge>
@@ -2098,8 +2271,23 @@ export function WorkerOperations({
         <RootProfileSearchPanel
           canFilterDirectory={directoryTargetTab !== null}
           workerPortalEnabled={workerPortalEnabled}
+          openingDetailWorkerId={openingRootDetailWorkerId}
+          externalRowPatches={rootProfileRowPatches}
+          refreshSeq={rootSearchRefreshSeq}
+          onSearchLoaded={() => setRootProfileRowPatches({})}
           onFilterByWorkerId={handleFilterByRootWorkerId}
+          onViewProfileDetail={(item, opener) => void handleViewRootProfileDetail(item, opener)}
           onAccountProvisioned={markAccountProvisioned}
+        />
+      ) : activePageTab === "crm-handoff" && !crmHandoffAccessDenied ? (
+        <CrmPendingHandoffsPanel
+          openingDetailWorkerId={openingRootDetailWorkerId}
+          onViewWorkerDetail={handleViewCrmHandoffDetail}
+          onPendingCountChange={setCrmHandoffCount}
+          onAccessDenied={() => {
+            setCrmHandoffAccessDenied(true);
+            setCrmHandoffCount(0);
+          }}
         />
       ) : activePageTab === "review-holds" && effectiveCanManageReviewHolds ? (
         <WorkerReviewHoldsPanel
@@ -2162,8 +2350,47 @@ export function WorkerOperations({
         openerRef={detailOpenerRef}
         workerPortalEnabled={workerPortalEnabled}
         onAccountProvisioned={(entryId, workerId) => markAccountProvisioned(entryId, true, workerId)}
-        onProfileUpdated={() => { void reload(); }}
+        onProfileUpdated={() => {
+          void reload();
+          if (activePageTab === "profiles") {
+            setRootSearchRefreshSeq((seq) => seq + 1);
+          }
+        }}
         onOpenChange={(open) => { if (!open) setDetailRow(null); }}
+      />
+      <RootWorkerProfileDetailDialog
+        key={rootDetailItem === null ? "root-none" : rootDetailItem.worker_id}
+        item={rootDetailItem}
+        openerRef={detailOpenerRef}
+        workerPortalEnabled={workerPortalEnabled}
+        onAccountProvisioned={(entryId, workerId) => markAccountProvisioned(entryId, true, workerId)}
+        onProfileUpdated={(updated) => {
+          setRootDetailItem((curr) =>
+            curr && curr.worker_id === updated.worker_id
+              ? {
+                  ...curr,
+                  display_name: updated.display_name,
+                  national_id: updated.national_id,
+                  national_id_masked: updated.national_id_masked,
+                  version: updated.version,
+                }
+              : curr,
+          );
+          setRootProfileRowPatches((curr) => ({
+            ...curr,
+            [updated.worker_id]: {
+              ...curr[updated.worker_id],
+              display_name: updated.display_name,
+              national_id: updated.national_id,
+              national_id_masked: updated.national_id_masked,
+              version: updated.version,
+            },
+          }));
+          if (activePageTab === "workers") {
+            void reload();
+          }
+        }}
+        onOpenChange={(open) => { if (!open) setRootDetailItem(null); }}
       />
       <DirectOffboardDialog
         key={directOffboardRow === null ? "offboard-none" : directOffboardRow.entry_id + ":" + directOffboardRow.entry_version}
@@ -4300,7 +4527,11 @@ export function buildWorkerDirectoryUrlSearch(input: {
     if (safeDateFrom) params.set("first_work_date_from", safeDateFrom);
     if (safeDateTo) params.set("first_work_date_to", safeDateTo);
   }
-  if (input.pageTab === "profiles" || input.pageTab === "review-holds") {
+  if (
+    input.pageTab === "profiles" ||
+    input.pageTab === "crm-handoff" ||
+    input.pageTab === "review-holds"
+  ) {
     params.set("tab", input.pageTab);
   } else if (input.pageTab === undefined && input.keepReviewHoldsTab) {
     params.set("tab", "review-holds");
@@ -4393,6 +4624,30 @@ function readSearchAccountState(value: unknown): WorkerSearchAccountState | null
     return value;
   }
   return undefined;
+}
+
+export function resolveRootProfileEpisodeLookupScopes(
+  allowedTabs: readonly WorkerOperationsTab[],
+  preferredTab: WorkerOperationsTab | null,
+): WorkerScopeTab[] {
+  const scopes: WorkerScopeTab[] = [];
+  const pushIfAllowed = (candidate: WorkerOperationsTab | null) => {
+    if (candidate === null) return;
+    const candidateScope = tabScope(candidate);
+    if (
+      candidateScope !== null &&
+      allowedTabs.includes(candidate) &&
+      !scopes.includes(candidateScope)
+    ) {
+      scopes.push(candidateScope);
+    }
+  };
+  pushIfAllowed("all");
+  pushIfAllowed(preferredTab);
+  pushIfAllowed("team");
+  pushIfAllowed("managed");
+  pushIfAllowed("recruited");
+  return scopes;
 }
 
 export function parseRootProfileSearchResponse(payload: unknown): RootProfileSearchPage | null {
@@ -4794,12 +5049,22 @@ function RootProfileAccountStatusBadge({
 function RootProfileSearchPanel({
   canFilterDirectory,
   workerPortalEnabled = false,
+  openingDetailWorkerId = null,
+  externalRowPatches,
+  refreshSeq = 0,
+  onSearchLoaded,
   onFilterByWorkerId,
+  onViewProfileDetail,
   onAccountProvisioned,
 }: {
   canFilterDirectory: boolean;
   workerPortalEnabled?: boolean;
+  openingDetailWorkerId?: string | null;
+  externalRowPatches?: Readonly<Record<string, Partial<RootProfileSearchResultItem>>>;
+  refreshSeq?: number;
+  onSearchLoaded?: () => void;
   onFilterByWorkerId: (workerId: string) => void;
+  onViewProfileDetail: (item: RootProfileSearchResultItem, opener: HTMLElement | null) => void;
   onAccountProvisioned?: (entryId: string, verifiedLink?: boolean, workerId?: string | null) => void;
 }) {
   const notify = useNotify();
@@ -4815,8 +5080,24 @@ function RootProfileSearchPanel({
   const [pageSize, setPageSize] = useState(ROOT_PROFILE_PAGE_SIZE);
   const [provisioningWorkerId, setProvisioningWorkerId] = useState<string | null>(null);
   const controllerRef = useRef<AbortController | null>(null);
+  const lastRefreshSeqRef = useRef(refreshSeq);
+  const activeSearchRef = useRef({ state, activeSearch, offset });
+  const onSearchLoadedRef = useRef(onSearchLoaded);
 
   useEffect(() => () => controllerRef.current?.abort(), []);
+
+  useEffect(() => {
+    activeSearchRef.current = { state, activeSearch, offset };
+    onSearchLoadedRef.current = onSearchLoaded;
+  }, [state, activeSearch, offset, onSearchLoaded]);
+
+  const visibleItems = useMemo(() => {
+    if (!externalRowPatches) return items;
+    return items.map((row) => {
+      const patch = externalRowPatches[row.worker_id];
+      return patch ? { ...row, ...patch } : row;
+    });
+  }, [items, externalRowPatches]);
 
   async function provisionRootProfile(item: RootProfileSearchResultItem): Promise<void> {
     if (provisioningWorkerId !== null || item.worker_account_state !== "AVAILABLE") return;
@@ -4883,11 +5164,11 @@ function RootProfileSearchPanel({
     notify.error({ title: errMsg });
   }
 
-  async function runSearch(
+  const runSearch = useCallback(async (
     nextQueryText: string,
     nextOnlyUnassigned: boolean,
     nextOffset = 0,
-  ): Promise<void> {
+  ): Promise<void> => {
     controllerRef.current?.abort();
     const controller = new AbortController();
     controllerRef.current = controller;
@@ -4938,12 +5219,22 @@ function RootProfileSearchPanel({
       setOffset(parsed.offset);
       setPageSize(parsed.page_size);
       setState("ready");
+      onSearchLoadedRef.current?.();
     } catch {
       if (controller.signal.aborted) return;
       setState("error");
       setErrorText("Mất kết nối khi tra cứu hồ sơ NLĐ.");
     }
-  }
+  }, []);
+
+  useEffect(() => {
+    if (refreshSeq === lastRefreshSeqRef.current) return;
+    lastRefreshSeqRef.current = refreshSeq;
+    const snap = activeSearchRef.current;
+    if (snap.state === "ready") {
+      void runSearch(snap.activeSearch.queryText, snap.activeSearch.onlyUnassigned, snap.offset);
+    }
+  }, [refreshSeq, runSearch]);
 
   const rangeStart = items.length > 0 ? offset + 1 : 0;
   const rangeEnd = offset + items.length;
@@ -5040,10 +5331,10 @@ function RootProfileSearchPanel({
         </p>
       ) : null}
 
-      {items.length > 0 ? (
+      {visibleItems.length > 0 ? (
         <>
           <ul className={styles.rootSearchList} data-testid="root-profile-search-results">
-            {items.map((item) => {
+            {visibleItems.map((item) => {
               const cccdText = item.national_id ?? item.national_id_masked ?? "—";
               return (
                 <li
@@ -5063,6 +5354,16 @@ function RootProfileSearchPanel({
                     <span className="font-mono text-xs text-muted">CCCD: {cccdText}</span>
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      data-testid={`root-profile-detail-${item.worker_code}`}
+                      className={buttonClass}
+                      disabled={openingDetailWorkerId === item.worker_id}
+                      aria-busy={openingDetailWorkerId === item.worker_id || undefined}
+                      onClick={(event) => onViewProfileDetail(item, event.currentTarget)}
+                    >
+                      {openingDetailWorkerId === item.worker_id ? "Đang mở…" : "Xem chi tiết"}
+                    </button>
                     {workerPortalEnabled && item.worker_account_state === "AVAILABLE" ? (
                       <button
                         type="button"

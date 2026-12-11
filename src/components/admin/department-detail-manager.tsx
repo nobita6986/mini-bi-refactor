@@ -3135,7 +3135,7 @@ function AccountingDepartmentMembershipsSection({
           title={
             includeHistory
               ? "Thành viên hiện tại & lịch sử Phòng Kế toán"
-              : "Thành viên hiện tại & sắp hiệu lực"
+              : "Thành viên đang hiệu lực"
           }
           description={
             membershipsState.kind === "ready"
@@ -3161,7 +3161,7 @@ function AccountingDepartmentMembershipsSection({
                   setPage(1);
                 }}
               >
-                Hiện tại &amp; sắp hiệu lực
+                Đang hiệu lực
               </Button>
               <Button
                 variant={includeHistory ? "primary" : "ghost"}
@@ -3635,7 +3635,7 @@ function AccountingDepartmentMembershipsSection({
                 (kết thúc ngay trong ngày hiệu lực hệ thống).
               </div>
             ) : (
-              <Alert tone="info" role="status" title="Hủy lịch tham gia sắp hiệu lực">
+              <Alert tone="info" role="status" title="Hủy bản ghi chưa kích hoạt">
                 Bản ghi này chưa tới ngày bắt đầu ({formatVnDate(dialog.membership.valid_from)}) nên sẽ được
                 chuyển sang lịch sử ngay khi xác nhận.
               </Alert>

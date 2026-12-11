@@ -3,8 +3,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
+  AlertTriangle,
   ArrowRight,
   Calendar,
+  Check,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
@@ -13,6 +15,7 @@ import {
   Lock,
   MessageSquare,
   Phone,
+  RefreshCw,
   Send,
   ShieldAlert,
   Sparkles,
@@ -29,6 +32,7 @@ import {
   CRM_MUTABLE_STAGES,
   CRM_STOP_CARE_REASON_LABELS,
   formatCrmAttemptOutcomeLabel,
+  type AcknowledgeIntakeMismatchResult,
   type CrmAccess,
   type CrmAgentStopCareReasonCode,
   type CrmAppointment,
@@ -41,6 +45,7 @@ import {
   type CrmCatalogs,
   type CrmMutableStage,
   type CrmQueueState,
+  type CrmRecheckCycleDisputeResult,
   type CrmTier1CccdConvertResult,
   type ManageStopCareResult,
 } from "@/lib/crm/crm-contract";
@@ -51,6 +56,7 @@ import { cn } from "@/lib/utils";
 import {
   crmApiFetch,
   crmJsonRequest,
+  formatCrmMatchNoteVi,
   formatHcmDateOnly,
   formatHcmDateTime,
   getOffboardingOriginBadge,
@@ -456,15 +462,22 @@ export function CrmLeadDrawer({
 
   const convertSectionRef = useRef<HTMLElement | null>(null);
   const cccdInputRef = useRef<HTMLInputElement | null>(null);
+  const tier1ProjectSelectRef = useRef<HTMLSelectElement | null>(null);
 
-  // Convert block (Tier 1 CCCD 12-digit only)
+  // Convert block (Tier 1 CCCD 12-digit / linked CCCD_12 handoff)
   const [cccd, setCccd] = useState("");
-  const [displayName, setDisplayName] = useState("");
+  const [displayName, setDisplayName] = useState(() => initialDetail?.contact.full_name ?? "");
   const [tier1Dob, setTier1Dob] = useState("");
   const [tier1Gender, setTier1Gender] = useState("");
   const [tier1Phone, setTier1Phone] = useState("");
   const [tier1Address, setTier1Address] = useState("");
-  const [tier1ProjectId, setTier1ProjectId] = useState("");
+  const [tier1ProjectId, setTier1ProjectId] = useState(
+    () =>
+      initialDetail?.cycle.target_project_id ??
+      initialDetail?.contact.desired_project_id ??
+      "",
+  );
+  const [tier1ProjectError, setTier1ProjectError] = useState<string | null>(null);
   const [tier1Note, setTier1Note] = useState("");
   const [showTier1Extra, setShowTier1Extra] = useState(false);
   const [savingTier1, setSavingTier1] = useState(false);
@@ -479,6 +492,7 @@ export function CrmLeadDrawer({
   const [apptNote, setApptNote] = useState("");
   const [savingAppt, setSavingAppt] = useState(false);
   const [disputeOpen, setDisputeOpen] = useState(false);
+  const [acknowledgingMismatch, setAcknowledgingMismatch] = useState(false);
 
   const [claiming, setClaiming] = useState(false);
   const [tagging, setTagging] = useState(false);
@@ -512,6 +526,7 @@ export function CrmLeadDrawer({
     setDisplayName(res.data.contact.full_name);
     setTier1Phone(res.data.cycle.phone_masked ? "" : primaryPhone);
     setTier1ProjectId(defaultProj);
+    setTier1ProjectError(null);
     setApptProjectId(defaultProj);
     setApptHandoffPhone(res.data.cycle.phone_masked ? "" : primaryPhone);
     setApptAtInput(toLocalDatetimeInputValue(new Date(presetTodayAfternoonIso())));
@@ -551,7 +566,7 @@ export function CrmLeadDrawer({
         behavior: "smooth",
         block: "nearest",
       });
-      cccdInputRef.current?.focus();
+      (cccdInputRef.current ?? tier1ProjectSelectRef.current)?.focus();
     }, 60);
     return () => clearTimeout(timer);
   }, [detail, initialFocusSection]);
@@ -657,7 +672,12 @@ export function CrmLeadDrawer({
         atIso: cv.confirmed_at ?? cv.reconciled_at ?? cv.protection_expires_at,
         kind: "CONVERSION",
         title: `${TIER_LABELS[cv.match_tier] ?? cv.match_tier} · ${CONVERSION_STATUS_LABELS[cv.status] ?? cv.status}`,
-        subtitle: [proj, cv.match_confidence_note, cv.reconcile_reason]
+        subtitle: [
+          proj,
+          cv.handoff_note,
+          formatCrmMatchNoteVi(cv.match_confidence_note),
+          formatCrmMatchNoteVi(cv.reconcile_reason),
+        ]
           .filter(Boolean)
           .join(" — "),
         tone: cv.status === "CONFIRMED" ? "success" : cv.status === "REJECTED" ? "danger" : "warning",
@@ -859,47 +879,79 @@ export function CrmLeadDrawer({
     }
   };
 
+  const linkedWorkerProfile = detail?.linked_worker_profile ?? null;
+  const hasLinkedCccd12 = Boolean(linkedWorkerProfile?.has_cccd_12);
+
   const handleSaveTier1 = async () => {
     if (!detail) return;
-    const digits = cccd.replace(/[\s.-]+/g, "");
-    if (!/^[0-9]{12}$/.test(digits) || digits === "000000000000") {
-      notify.error({ title: "CCCD không hợp lệ", description: "Vui lòng nhập đủ 12 chữ số CCCD." });
+    const projectId = tier1ProjectId.trim();
+    if (!projectId) {
+      const msg = "Vui lòng chọn dự án bàn giao vào làm.";
+      setTier1ProjectError(msg);
+      notify.error({ title: "Thiếu dự án bàn giao", description: msg });
       return;
     }
-    if (!displayName.trim()) {
-      notify.error({ title: "Thiếu họ tên công nhân" });
-      return;
-    }
-    setSavingTier1(true);
+    setTier1ProjectError(null);
+
+    let body: Record<string, unknown>;
     const key = newIdempotencyKey("tier1");
+    if (hasLinkedCccd12) {
+      body = {
+        use_linked_worker_cccd: true,
+        cccd: null,
+        display_name: null,
+        target_project_id: projectId,
+        note: tier1Note.trim() || null,
+        idempotency_key: key,
+      };
+    } else {
+      const digits = cccd.replace(/[\s.-]+/g, "");
+      if (!/^[0-9]{12}$/.test(digits) || digits === "000000000000") {
+        notify.error({ title: "CCCD không hợp lệ", description: "Vui lòng nhập đủ 12 chữ số CCCD." });
+        return;
+      }
+      if (!displayName.trim()) {
+        notify.error({ title: "Thiếu họ tên công nhân" });
+        return;
+      }
+      body = {
+        cccd: digits,
+        display_name: displayName.trim(),
+        date_of_birth: tier1Dob.trim() || null,
+        gender: tier1Gender.trim() || null,
+        phone: tier1Phone.trim() || null,
+        address: tier1Address.trim() || null,
+        target_project_id: projectId,
+        note: tier1Note.trim() || null,
+        idempotency_key: key,
+      };
+    }
+
+    setSavingTier1(true);
     const res = await crmJsonRequest<CrmTier1CccdConvertResult>(
       `/api/crm/leads/${detail.cycle.care_cycle_id}/convert-tier1`,
       {
         method: "POST",
-        body: {
-          cccd: digits,
-          display_name: displayName.trim(),
-          date_of_birth: tier1Dob.trim() || null,
-          gender: tier1Gender.trim() || null,
-          phone: tier1Phone.trim() || null,
-          address: tier1Address.trim() || null,
-          target_project_id: tier1ProjectId || null,
-          note: tier1Note.trim() || null,
-          idempotency_key: key,
-        },
+        body,
         idempotencyKey: key,
       },
     );
     setSavingTier1(false);
     if (!res.ok) {
-      notify.error({ title: "Chốt nhận việc chưa thành công", description: res.message });
+      if (res.code === "TARGET_PROJECT_REQUIRED") {
+        setTier1ProjectError(res.message);
+      }
+      notify.error({ title: "Bàn giao QLDA chưa thành công", description: res.message });
       return;
     }
     notify.success({
       title: res.data.worker_code
-        ? `Đã gắn hồ sơ NLĐ ${res.data.worker_code}`
-        : "Đã chốt nhận việc theo CCCD",
+        ? `Đã bàn giao hồ sơ ${res.data.worker_code} cho QLDA`
+        : "Đã bàn giao QLDA tiếp nhận",
     });
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new Event("bi:crm-notifications-changed"));
+    }
     await loadDetail(detail.cycle.care_cycle_id);
     onMutated();
   };
@@ -981,6 +1033,84 @@ export function CrmLeadDrawer({
     notify.success({ title: `Đã cập nhật: ${APPT_STATUS_LABELS[nextStatus]}` });
     await loadDetail(detail.cycle.care_cycle_id);
     onMutated();
+  };
+
+  const handleAcknowledgeDrawerMismatch = async () => {
+    if (!detail || acknowledgingMismatch) return;
+    setAcknowledgingMismatch(true);
+    const key = newIdempotencyKey("drawer_ack_mismatch");
+    const res = await crmJsonRequest<AcknowledgeIntakeMismatchResult>(
+      `/api/crm/leads/${detail.cycle.care_cycle_id}/acknowledge-mismatch`,
+      {
+        method: "POST",
+        idempotencyKey: key,
+        body: { idempotency_key: key },
+      },
+    );
+    setAcknowledgingMismatch(false);
+    if (!res.ok) {
+      notify.error({
+        title: "Chưa xác nhận được kết quả tiếp nhận",
+        description: res.message,
+      });
+      return;
+    }
+    notify.success({
+      title: "Đã đồng ý kết quả tiếp nhận — hoàn tất hồ sơ",
+    });
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new Event("bi:crm-notifications-changed"));
+    }
+    onMutated();
+    await loadDetail(detail.cycle.care_cycle_id);
+  };
+
+  const [recheckingDispute, setRecheckingDispute] = useState(false);
+
+  const handleRecheckDrawerDispute = async () => {
+    if (!detail || recheckingDispute) return;
+    setRecheckingDispute(true);
+    const key = newIdempotencyKey("drawer_recheck_dispute");
+    const res = await crmJsonRequest<CrmRecheckCycleDisputeResult>(
+      `/api/crm/leads/${detail.cycle.care_cycle_id}/recheck-dispute`,
+      {
+        method: "POST",
+        idempotencyKey: key,
+        body: { idempotency_key: key },
+      },
+    );
+    setRecheckingDispute(false);
+    if (!res.ok) {
+      notify.error({
+        title: "Chưa kiểm tra lại được trạng thái khiếu nại",
+        description: res.message,
+      });
+      return;
+    }
+    if (res.data.settled) {
+      notify.success({
+        title:
+          res.data.outcome === "CLOSED_NO_CONVERT"
+            ? "Khiếu nại đã được giải quyết"
+            : "Thông tin khiếu nại đã được sửa đúng!",
+        description:
+          res.data.outcome === "CLOSED_NO_CONVERT"
+            ? "Hồ sơ đã hoàn tất xử lý và được ẩn khỏi cột Chờ dự án tiếp nhận."
+            : "Dự án và nguồn tuyển trên hồ sơ NLĐ đã khớp — hệ thống đã ghi công và ẩn thẻ khỏi danh sách chờ.",
+      });
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new Event("bi:crm-notifications-changed"));
+      }
+      onMutated();
+      onClose();
+      return;
+    }
+    notify.info({
+      title: "Thông tin tiếp nhận chưa thay đổi khớp",
+      description:
+        "Dự án hoặc nguồn tuyển trên hồ sơ NLĐ vẫn chưa khớp với thông tin CRM chỉ định.",
+    });
+    await loadDetail(detail.cycle.care_cycle_id);
   };
 
   const latestConversion = detail?.conversions[0] ?? null;
@@ -1070,11 +1200,13 @@ export function CrmLeadDrawer({
                       tone={
                         detail.cycle.stage === "CONVERTED"
                           ? "success"
-                          : detail.cycle.stage === "CLOSED_NO_CONVERT"
-                            ? "danger"
-                            : detail.cycle.stage === "INTERVIEW_SCHEDULED"
-                              ? "primary"
-                              : "info"
+                          : detail.cycle.stage === "PENDING_INTAKE"
+                            ? "warning"
+                            : detail.cycle.stage === "CLOSED_NO_CONVERT"
+                              ? "danger"
+                              : detail.cycle.stage === "INTERVIEW_SCHEDULED"
+                                ? "primary"
+                                : "info"
                       }
                     >
                       {CRM_STAGE_LABELS[detail.cycle.stage]}
@@ -1198,29 +1330,225 @@ export function CrmLeadDrawer({
               </div>
             ) : detail ? (
               <div className="space-y-4">
-                {hasWorkerBanner ? (
-                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-4 py-3 text-xs text-emerald-900 dark:text-emerald-100">
-                    <div className="flex items-center gap-2">
-                      <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-300" />
-                      <div>
-                        <span className="font-semibold">
-                          {detail.contact.worker_code
-                            ? `Đã gắn NLĐ ${detail.contact.worker_code}`
-                            : "Đã mở ghi nhận chuyển đổi"}
+                {hasWorkerBanner
+                  ? (() => {
+                      const targetProjSuffix = latestConversion?.target_project_id
+                        ? ` (${projectNameById.get(latestConversion.target_project_id) ?? latestConversion.target_project_id})`
+                        : "";
+                      const isTier2PhoneProtectionOnly =
+                        latestConversion?.status === "WAITING_ENTRY" &&
+                        latestConversion.match_tier === "TIER2_HANDOFF_PHONE" &&
+                        detail.cycle.stage !== "PENDING_INTAKE";
+                      const isTier1PendingHandoff =
+                        latestConversion?.status === "WAITING_ENTRY" &&
+                        (latestConversion.match_tier === "TIER1_WORKER_ID" ||
+                          detail.cycle.stage === "PENDING_INTAKE");
+
+                      if (isTier2PhoneProtectionOnly) {
+                        return (
+                          <div
+                            data-testid="crm-drawer-tier2-protection-banner"
+                            className="flex flex-wrap items-start justify-between gap-2 rounded-xl border border-sky-500/35 bg-sky-500/10 px-4 py-3 text-xs text-sky-950 dark:text-sky-100"
+                          >
+                            <div className="flex items-start gap-2">
+                              <Calendar className="mt-0.5 h-4 w-4 shrink-0 text-sky-700 dark:text-sky-300" />
+                              <div className="space-y-0.5">
+                                <p className="font-semibold">
+                                  {detail.contact.worker_code
+                                    ? `Hồ sơ NLĐ ${detail.contact.worker_code} · `
+                                    : ""}
+                                  Đang bảo hộ theo lịch hẹn SĐT{targetProjSuffix}
+                                </p>
+                                <p className="text-[11px] text-sky-900/90 dark:text-sky-100/90">
+                                  Chưa gửi sang danh sách Chờ tiếp nhận của QLDA — Khi ứng viên đồng ý nhận việc, hãy bấm{" "}
+                                  <strong>Chốt nhận việc / Bàn giao QLDA</strong> bên dưới.
+                                </p>
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      }
+
+                      if (isTier1PendingHandoff) {
+                        return (
+                          <div
+                            data-testid="crm-drawer-tier1-handoff-banner"
+                            className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-4 py-3 text-xs text-emerald-900 dark:text-emerald-100"
+                          >
+                            <div className="flex items-center gap-2">
+                              <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-300" />
+                              <div>
+                                <span className="font-semibold">
+                                  {detail.contact.worker_code
+                                    ? `Đã gắn NLĐ ${detail.contact.worker_code}`
+                                    : "Đã bàn giao hồ sơ NLĐ"}
+                                </span>
+                                <span className="ml-2">
+                                  ·{" "}
+                                  <strong>
+                                    Đã gửi sang danh sách Chờ tiếp nhận từ CRM của QLDA
+                                  </strong>
+                                  {targetProjSuffix}
+                                </span>
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      }
+
+                      return (
+                        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-4 py-3 text-xs text-emerald-900 dark:text-emerald-100">
+                          <div className="flex items-center gap-2">
+                            <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-300" />
+                            <div>
+                              <span className="font-semibold">
+                                {detail.contact.worker_code
+                                  ? `Đã gắn NLĐ ${detail.contact.worker_code}`
+                                  : "Đã mở ghi nhận chuyển đổi"}
+                              </span>
+                              {latestConversion ? (
+                                <span className="ml-2">
+                                  ·{" "}
+                                  {TIER_LABELS[latestConversion.match_tier] ??
+                                    latestConversion.match_tier}{" "}
+                                  ·{" "}
+                                  <strong>
+                                    {CONVERSION_STATUS_LABELS[latestConversion.status] ??
+                                      latestConversion.status}
+                                  </strong>
+                                  {targetProjSuffix}
+                                </span>
+                              ) : null}
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })()
+                  : null}
+
+                {detail.intake_status?.conversion_status === "PENDING_RECONCILE" ? (
+                  <div
+                    role="status"
+                    data-testid="crm-drawer-intake-mismatch-alert"
+                    className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/45 bg-amber-500/12 px-4 py-3 text-xs text-amber-950 dark:text-amber-100"
+                  >
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <p className="flex items-center gap-1.5 font-semibold text-rose-800 dark:text-amber-200">
+                        <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" />
+                        <span>
+                          {detail.intake_status.has_mismatch
+                            ? "Lệch thông tin tiếp nhận tại dự án — Cần xác nhận hoặc khiếu nại"
+                            : "Hồ sơ tiếp nhận đang chờ đối soát kết quả"}
                         </span>
-                        {latestConversion ? (
-                          <span className="ml-2">
-                            · {TIER_LABELS[latestConversion.match_tier] ?? latestConversion.match_tier} ·{" "}
-                            <strong>
-                              {CONVERSION_STATUS_LABELS[latestConversion.status] ??
-                                latestConversion.status}
-                            </strong>
-                            {latestConversion.target_project_id
-                              ? ` (${projectNameById.get(latestConversion.target_project_id) ?? latestConversion.target_project_id})`
-                              : ""}
-                          </span>
-                        ) : null}
-                      </div>
+                      </p>
+                      {detail.intake_status.project_mismatch ? (
+                        <p>
+                          Dự án tiếp nhận thực tế:{" "}
+                          <strong className="text-foreground">
+                            {detail.intake_status.actual_project_name ?? "—"}
+                          </strong>{" "}
+                          (dự án CRM chỉ định:{" "}
+                          <strong>{detail.intake_status.target_project_name ?? "—"}</strong>)
+                        </p>
+                      ) : detail.intake_status.actual_project_name ? (
+                        <p>
+                          Dự án tiếp nhận:{" "}
+                          <strong className="text-foreground">
+                            {detail.intake_status.actual_project_name}
+                          </strong>
+                        </p>
+                      ) : null}
+                      {detail.intake_status.source_mismatch ? (
+                        <p>
+                          Nguồn tuyển QLDA ghi nhận:{" "}
+                          <strong className="text-foreground">
+                            {detail.intake_status.actual_recruiter_name ?? "—"}
+                          </strong>{" "}
+                          (chuyên viên CRM chăm sóc:{" "}
+                          <strong>{detail.intake_status.advisor_display_name ?? "—"}</strong>)
+                        </p>
+                      ) : null}
+                      {!detail.intake_status.project_mismatch &&
+                      !detail.intake_status.source_mismatch &&
+                      detail.intake_status.match_confidence_note ? (
+                        <p>{formatCrmMatchNoteVi(detail.intake_status.match_confidence_note)}</p>
+                      ) : null}
+                      {detail.intake_status.open_dispute_qlda_note ? (
+                        <p className="rounded-lg border border-amber-500/30 bg-surface/80 px-2.5 py-1 text-foreground">
+                          <strong>Phản hồi QLDA:</strong>{" "}
+                          {detail.intake_status.open_dispute_qlda_note}
+                        </p>
+                      ) : null}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      {!detail.cycle.phone_masked || canManageCrm ? (
+                        <button
+                          type="button"
+                          data-testid="crm-drawer-recheck-dispute-btn"
+                          disabled={recheckingDispute || acknowledgingMismatch}
+                          aria-label="Kiểm tra lại thông tin khiếu nại và tiếp nhận"
+                          title="Kiểm tra xem QLDA đã sửa đúng thông tin tiếp nhận chưa"
+                          onClick={() => void handleRecheckDrawerDispute()}
+                          className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-amber-500/45 bg-surface text-amber-900 transition-colors hover:border-primary hover:text-primary disabled:opacity-50 dark:text-amber-100"
+                        >
+                          <RefreshCw
+                            className={cn(
+                              "h-3.5 w-3.5",
+                              recheckingDispute && "animate-spin",
+                            )}
+                            aria-hidden="true"
+                          />
+                        </button>
+                      ) : null}
+
+                      {detail.intake_status.open_dispute_id ? (
+                        detail.intake_status.open_dispute_qlda_status ===
+                        "DECLINED" ? (
+                          <StatusBadge
+                            tone="danger"
+                            dot
+                            dataTestId="crm-drawer-dispute-qlda-declined-badge"
+                          >
+                            QLDA từ chối xử lý · Chờ xét duyệt
+                          </StatusBadge>
+                        ) : (
+                          <StatusBadge
+                            tone="warning"
+                            dot
+                            dataTestId="crm-drawer-dispute-open-badge"
+                          >
+                            Đang chờ giải quyết khiếu nại
+                          </StatusBadge>
+                        )
+                      ) : detail.intake_status.can_acknowledge_or_dispute &&
+                        (!detail.cycle.phone_masked || canManageCrm) ? (
+                        <>
+                          <Button
+                            type="button"
+                            variant="primary"
+                            size="sm"
+                            loading={acknowledgingMismatch}
+                            disabled={acknowledgingMismatch}
+                            data-testid="crm-drawer-acknowledge-mismatch-btn"
+                            onClick={() => void handleAcknowledgeDrawerMismatch()}
+                          >
+                            <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                            <span>Đồng ý kết quả</span>
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            disabled={acknowledgingMismatch}
+                            data-testid="crm-drawer-mismatch-dispute-btn"
+                            onClick={() => setDisputeOpen(true)}
+                          >
+                            <ShieldAlert className="h-3.5 w-3.5" aria-hidden="true" />
+                            <span>Khiếu nại ghi công</span>
+                          </Button>
+                        </>
+                      ) : null}
                     </div>
                   </div>
                 ) : null}
@@ -1356,7 +1684,7 @@ export function CrmLeadDrawer({
                               onClick={handleCopyPhone}
                             >
                               <Copy className="h-3.5 w-3.5" />
-                              <span>Copy</span>
+                              <span>Sao chép</span>
                             </Button>
                           </div>
                         ) : null}
@@ -1577,14 +1905,16 @@ export function CrmLeadDrawer({
                       ) : null}
                     </section>
 
-                    {/* Conversion Block: CCCD 12-Digit Only */}
+                    {/* Conversion Block: Linked CCCD_12 Handoff or CCCD 12-Digit Convert */}
                     <section
                       ref={convertSectionRef}
                       className="rounded-2xl border border-border bg-surface p-4 space-y-3"
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <h3 className="text-sm font-semibold text-[var(--navy)]">
-                          Chốt nhận việc theo CCCD (12 số)
+                          {hasLinkedCccd12
+                            ? "Bàn giao QLDA tiếp nhận"
+                            : "Chốt nhận việc theo CCCD (12 số)"}
                         </h3>
                       </div>
 
@@ -1596,104 +1926,171 @@ export function CrmLeadDrawer({
                         </p>
                       ) : (
                         <div className="space-y-2.5 text-xs">
-                          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                            <label className="space-y-1">
-                              <span className="font-medium text-muted">Số CCCD (12 số) *</span>
-                              <input
-                                ref={cccdInputRef}
-                                type="text"
-                                inputMode="numeric"
-                                maxLength={16}
-                                value={cccd}
-                                onChange={(e) => setCccd(e.target.value)}
-                                placeholder="001200012345"
-                                className={cn("w-full border px-3 py-2 text-xs", styles.tabular)}
-                              />
-                            </label>
-                            <label className="space-y-1">
-                              <span className="font-medium text-muted">Họ tên trên CCCD *</span>
-                              <input
-                                type="text"
-                                value={displayName}
-                                onChange={(e) => setDisplayName(e.target.value)}
-                                className="w-full border px-3 py-2 text-xs"
-                              />
-                            </label>
-                          </div>
+                          {hasLinkedCccd12 ? (
+                            <div
+                              data-testid="crm-linked-cccd-summary"
+                              className="rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-3 py-2.5 text-xs text-emerald-950 dark:text-emerald-100"
+                            >
+                              <p className="font-medium">
+                                Đã gắn hồ sơ gốc{" "}
+                                <span className={cn("font-semibold", styles.tabular)}>
+                                  {linkedWorkerProfile?.worker_code ??
+                                    detail.contact.worker_code ??
+                                    "—"}
+                                </span>
+                                {" · CCCD "}
+                                <span className={cn("font-semibold", styles.tabular)}>
+                                  {linkedWorkerProfile?.national_id_12 ?? "—"}
+                                </span>
+                                {" · "}
+                                <span className="font-semibold">
+                                  {linkedWorkerProfile?.display_name ??
+                                    detail.contact.full_name}
+                                </span>
+                              </p>
+                            </div>
+                          ) : (
+                            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                              <label className="space-y-1">
+                                <span className="font-medium text-muted">
+                                  Số CCCD (12 số) *
+                                </span>
+                                <input
+                                  ref={cccdInputRef}
+                                  type="text"
+                                  inputMode="numeric"
+                                  maxLength={16}
+                                  data-testid="crm-drawer-tier1-cccd"
+                                  value={cccd}
+                                  onChange={(e) => setCccd(e.target.value)}
+                                  placeholder="001200012345"
+                                  className={cn(
+                                    "w-full border px-3 py-2 text-xs",
+                                    styles.tabular,
+                                  )}
+                                />
+                              </label>
+                              <label className="space-y-1">
+                                <span className="font-medium text-muted">
+                                  Họ tên trên CCCD *
+                                </span>
+                                <input
+                                  type="text"
+                                  data-testid="crm-drawer-tier1-name"
+                                  value={displayName}
+                                  onChange={(e) => setDisplayName(e.target.value)}
+                                  className="w-full border px-3 py-2 text-xs"
+                                />
+                              </label>
+                            </div>
+                          )}
 
                           <label className="block space-y-1">
-                            <span className="font-medium text-muted">Dự án dự kiến vào làm</span>
+                            <span className="font-medium text-muted">
+                              Dự án bàn giao vào làm *
+                            </span>
                             <select
+                              ref={tier1ProjectSelectRef}
+                              required
+                              aria-required="true"
+                              data-testid="crm-drawer-tier1-project"
                               value={tier1ProjectId}
-                              onChange={(e) => setTier1ProjectId(e.target.value)}
+                              onChange={(e) => {
+                                setTier1ProjectId(e.target.value);
+                                if (e.target.value) setTier1ProjectError(null);
+                              }}
                               className="w-full border px-3 py-2 text-xs"
                             >
-                              <option value="">— Chọn dự án —</option>
+                              <option value="">— Chọn dự án bàn giao —</option>
                               {(catalogs?.projects ?? []).map((p) => (
                                 <option key={p.project_id} value={p.project_id}>
                                   {p.display_name}
                                 </option>
                               ))}
                             </select>
+                            {tier1ProjectError ? (
+                              <p
+                                role="alert"
+                                data-testid="crm-drawer-tier1-project-error"
+                                className="text-[11px] font-medium text-rose-700 dark:text-rose-300"
+                              >
+                                {tier1ProjectError}
+                              </p>
+                            ) : !tier1ProjectId ? (
+                              <p
+                                data-testid="crm-drawer-tier1-project-hint"
+                                className="text-[11px] text-amber-700 dark:text-amber-300"
+                              >
+                                Vui lòng chọn dự án bàn giao vào làm.
+                              </p>
+                            ) : null}
                           </label>
 
-                          <button
-                            type="button"
-                            onClick={() => setShowTier1Extra((v) => !v)}
-                            className="text-xs font-medium text-primary hover:underline"
-                          >
-                            {showTier1Extra ? "Ẩn thông tin bổ sung" : "+ Thêm ngày sinh, giới tính, địa chỉ"}
-                          </button>
+                          {!hasLinkedCccd12 ? (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => setShowTier1Extra((v) => !v)}
+                                className="text-xs font-medium text-primary hover:underline"
+                              >
+                                {showTier1Extra
+                                  ? "Ẩn thông tin bổ sung"
+                                  : "+ Thêm ngày sinh, giới tính, địa chỉ"}
+                              </button>
 
-                          {showTier1Extra ? (
-                            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                              <label className="space-y-1">
-                                <span className="font-medium text-muted">Ngày sinh</span>
-                                <input
-                                  type="date"
-                                  value={tier1Dob}
-                                  onChange={(e) => setTier1Dob(e.target.value)}
-                                  className="w-full border px-2.5 py-1.5 text-xs"
-                                />
-                              </label>
-                              <label className="space-y-1">
-                                <span className="font-medium text-muted">Giới tính</span>
-                                <select
-                                  value={tier1Gender}
-                                  onChange={(e) => setTier1Gender(e.target.value)}
-                                  className="w-full border px-2.5 py-1.5 text-xs"
-                                >
-                                  <option value="">— Chọn —</option>
-                                  <option value="Nam">Nam</option>
-                                  <option value="Nữ">Nữ</option>
-                                </select>
-                              </label>
-                              <label className="space-y-1">
-                                <span className="font-medium text-muted">SĐT trên hồ sơ</span>
-                                <input
-                                  type="tel"
-                                  value={tier1Phone}
-                                  onChange={(e) => setTier1Phone(e.target.value)}
-                                  className="w-full border px-2.5 py-1.5 text-xs"
-                                />
-                              </label>
-                              <label className="space-y-1">
-                                <span className="font-medium text-muted">Địa chỉ</span>
-                                <input
-                                  type="text"
-                                  value={tier1Address}
-                                  onChange={(e) => setTier1Address(e.target.value)}
-                                  className="w-full border px-2.5 py-1.5 text-xs"
-                                />
-                              </label>
-                            </div>
+                              {showTier1Extra ? (
+                                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                                  <label className="space-y-1">
+                                    <span className="font-medium text-muted">Ngày sinh</span>
+                                    <input
+                                      type="date"
+                                      value={tier1Dob}
+                                      onChange={(e) => setTier1Dob(e.target.value)}
+                                      className="w-full border px-2.5 py-1.5 text-xs"
+                                    />
+                                  </label>
+                                  <label className="space-y-1">
+                                    <span className="font-medium text-muted">Giới tính</span>
+                                    <select
+                                      value={tier1Gender}
+                                      onChange={(e) => setTier1Gender(e.target.value)}
+                                      className="w-full border px-2.5 py-1.5 text-xs"
+                                    >
+                                      <option value="">— Chọn —</option>
+                                      <option value="Nam">Nam</option>
+                                      <option value="Nữ">Nữ</option>
+                                    </select>
+                                  </label>
+                                  <label className="space-y-1">
+                                    <span className="font-medium text-muted">SĐT trên hồ sơ</span>
+                                    <input
+                                      type="tel"
+                                      value={tier1Phone}
+                                      onChange={(e) => setTier1Phone(e.target.value)}
+                                      className="w-full border px-2.5 py-1.5 text-xs"
+                                    />
+                                  </label>
+                                  <label className="space-y-1">
+                                    <span className="font-medium text-muted">Địa chỉ</span>
+                                    <input
+                                      type="text"
+                                      value={tier1Address}
+                                      onChange={(e) => setTier1Address(e.target.value)}
+                                      className="w-full border px-2.5 py-1.5 text-xs"
+                                    />
+                                  </label>
+                                </div>
+                              ) : null}
+                            </>
                           ) : null}
 
                           <input
                             type="text"
+                            maxLength={500}
+                            data-testid="crm-drawer-tier1-note"
                             value={tier1Note}
                             onChange={(e) => setTier1Note(e.target.value)}
-                            placeholder="Ghi chú bàn giao QLDA (tùy chọn)..."
+                            placeholder="Ghi chú bàn giao cho QLDA (tùy chọn)..."
                             className="w-full border px-3 py-2 text-xs"
                           />
 
@@ -1702,11 +2099,17 @@ export function CrmLeadDrawer({
                             variant="primary"
                             size="sm"
                             loading={savingTier1}
+                            disabled={savingTier1 || !tier1ProjectId}
+                            data-testid="crm-drawer-tier1-submit"
                             onClick={handleSaveTier1}
                             className="w-full"
                           >
                             <UserCheck className="h-4 w-4" />
-                            <span>Chốt nhận việc theo CCCD</span>
+                            <span>
+                              {hasLinkedCccd12
+                                ? "Bàn giao QLDA tiếp nhận"
+                                : "Chốt nhận việc & Bàn giao QLDA"}
+                            </span>
                           </Button>
                         </div>
                       )}
@@ -2083,6 +2486,11 @@ export function CrmLeadDrawer({
           detail.cycle.phone_masked ? null : detail.cycle.care_cycle_id
         }
         initialCandidateName={detail.contact.full_name}
+        initialEntryId={detail.intake_status?.candidate_entry_id ?? null}
+        onSubmitted={() => {
+          void loadDetail(detail.cycle.care_cycle_id);
+          onMutated();
+        }}
       />
     ) : null}
     </>
