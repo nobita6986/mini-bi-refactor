@@ -5,6 +5,10 @@ import { cookies } from "next/headers";
 
 import { getServerEnv } from "@/lib/env";
 import {
+  createAbortAwareFetch,
+  runWithSupabaseAbortSignal,
+} from "@/lib/supabase/server";
+import {
   resolveDirectEntrySession,
   type DirectEntrySessionResult,
 } from "./direct-entry-session-core";
@@ -16,25 +20,40 @@ import {
 
 export async function getDirectEntryActor(
   repository: ActorRepository | null | undefined,
-  options: { cookieWriteMode?: AuthCookieWriteMode } = {},
+  options: {
+    cookieWriteMode?: AuthCookieWriteMode;
+    signal?: AbortSignal;
+  } = {},
 ): Promise<DirectEntrySessionResult> {
   const env = getServerEnv();
   const cookieStore = await cookies();
-  return resolveDirectEntrySession({
-    createClient: (url, publishableKey, options) =>
-      createServerClient(url, publishableKey, options),
-    resolveActor,
-    supabaseUrl: env.supabaseUrl,
-    publishableKey: env.supabasePublishableKey,
-    cookieStore: scopeAuthCookieStore(
-      {
-        getAll: () => cookieStore.getAll(),
-        set: (name, value, options) => cookieStore.set(name, value, options),
-      },
-      options.cookieWriteMode,
-      { supabaseUrl: env.supabaseUrl },
-    ),
-    repository,
-    at: new Date().toISOString(),
-  });
+  const abortAwareFetch = createAbortAwareFetch(options.signal);
+  const run = () =>
+    resolveDirectEntrySession({
+      createClient: (url, publishableKey, clientOptions) =>
+        createServerClient(url, publishableKey, {
+          ...clientOptions,
+          global: {
+            fetch: abortAwareFetch,
+          },
+        }),
+      resolveActor,
+      supabaseUrl: env.supabaseUrl,
+      publishableKey: env.supabasePublishableKey,
+      cookieStore: scopeAuthCookieStore(
+        {
+          getAll: () => cookieStore.getAll(),
+          set: (name, value, cookieOptions) => cookieStore.set(name, value, cookieOptions),
+        },
+        options.cookieWriteMode,
+        { supabaseUrl: env.supabaseUrl },
+      ),
+      repository,
+      at: new Date().toISOString(),
+    });
+
+  if (options.signal) {
+    return await runWithSupabaseAbortSignal(options.signal, run);
+  }
+  return run();
 }
