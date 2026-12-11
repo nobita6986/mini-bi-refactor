@@ -264,7 +264,10 @@ export async function createAuthLoginResponse(
     if (credentials.loginMode === "partner" && dependencies.partnerPortalEnabled !== true) {
       return failure("AUTH_LOGIN_MODE_MISMATCH", 403);
     }
-  } else if (dependencies.hostScope === "bi" && credentials.loginMode === "worker") {
+  } else if (
+    dependencies.hostScope === "bi" &&
+    (credentials.loginMode === "worker" || credentials.loginMode === "partner")
+  ) {
     return failure("AUTH_LOGIN_MODE_MISMATCH", 403);
   }
 
@@ -350,7 +353,7 @@ export async function createAuthLoginResponse(
     const isWorkerActor = Boolean(actor.actor.worker_account);
     const hostActorMismatch =
       (dependencies.hostScope === "public-jobs" && !isPartnerActor && !isWorkerActor) ||
-      (dependencies.hostScope === "bi" && isWorkerActor);
+      (dependencies.hostScope === "bi" && (isWorkerActor || isPartnerActor));
     if (
       hostActorMismatch ||
       (credentials.loginMode === "hrp" && (isPartnerActor || isWorkerActor)) ||
@@ -427,7 +430,7 @@ export async function createAuthSessionResponse(
     const isWorkerActor = Boolean(resolved.worker_account);
     if (
       (options?.hostScope === "public-jobs" && !isPartnerActor && !isWorkerActor) ||
-      (options?.hostScope === "bi" && isWorkerActor)
+      (options?.hostScope === "bi" && (isWorkerActor || isPartnerActor))
     ) {
       return failure("ACCOUNT_NOT_AVAILABLE", 403);
     }

@@ -98,8 +98,8 @@ const SAFE_PROJECT_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const RAW_NATIONAL_ID_RE = /^[0-9]{9,12}$/;
 const WORKER_DIRECTORY_SCOPES = new Set(["managed", "recruited", "team", "all"]);
 const INTAKE_CONFIRMATION_STATUSES = new Set(["PENDING", "CONFIRMED"]);
-const WORKER_OPERATIONS_PAGE_TABS = new Set(["profiles", "review-holds"]);
-export type WorkerOperationsPageTab = "workers" | "profiles" | "review-holds";
+const WORKER_OPERATIONS_PAGE_TABS = new Set(["profiles", "review-holds", "crm-handoff"]);
+export type WorkerOperationsPageTab = "workers" | "profiles" | "review-holds" | "crm-handoff";
 
 function sanitizeUuidParam(raw: string | null | undefined): string | null {
   if (typeof raw !== "string") return null;
@@ -167,7 +167,7 @@ export function parseWorkerOperationsDeepLink(
   const out: WorkerOperationsDeepLinkParams = {};
   const rawTab = firstParamValue(source, "tab")?.trim();
   if (rawTab && WORKER_OPERATIONS_PAGE_TABS.has(rawTab)) {
-    out.initialPageTab = rawTab as "profiles" | "review-holds";
+    out.initialPageTab = rawTab as "profiles" | "review-holds" | "crm-handoff";
   }
   const rawScope = firstParamValue(source, "scope")?.trim();
   if (rawScope && WORKER_DIRECTORY_SCOPES.has(rawScope)) {
@@ -206,7 +206,11 @@ function serializeWorkerOperationsDeepLink(deep: WorkerOperationsDeepLinkParams)
   if (deep.initialFirstWorkDateTo) {
     reconstructed.set("first_work_date_to", deep.initialFirstWorkDateTo);
   }
-  if (deep.initialPageTab === "profiles" || deep.initialPageTab === "review-holds") {
+  if (
+    deep.initialPageTab === "profiles" ||
+    deep.initialPageTab === "review-holds" ||
+    deep.initialPageTab === "crm-handoff"
+  ) {
     reconstructed.set("tab", deep.initialPageTab);
   }
   return reconstructed.toString();
@@ -302,6 +306,8 @@ export function resolveSafeAuthDestination(next: string | null | undefined): str
     if (projectId) reconstructed.set("project_id", projectId);
     const workerId = sanitizeUuidParam(searchParams.get("worker_id"));
     if (workerId) reconstructed.set("worker_id", workerId);
+    const recruiterId = sanitizeUuidParam(searchParams.get("recruiter_id"));
+    if (recruiterId) reconstructed.set("recruiter_id", recruiterId);
     const qs = reconstructed.toString();
     return qs ? `${path}?${qs}` : path;
   }

@@ -51,6 +51,9 @@ export type TransferNotificationsPayload = {
 
 export type CrmNotificationKind =
   | "PROJECT_APPOINTMENT"
+  | "PROJECT_HANDOFF"
+  | "PROJECT_HANDOFF_REJECTED"
+  | "INTAKE_MISMATCH_ALERT"
   | "ATTRIBUTION_DISPUTE_OPENED"
   | "ATTRIBUTION_DISPUTE_RESOLVED";
 
@@ -80,6 +83,9 @@ export type UnifiedNotificationItem =
 
 const CRM_NOTIFICATION_KINDS = new Set<string>([
   "PROJECT_APPOINTMENT",
+  "PROJECT_HANDOFF",
+  "PROJECT_HANDOFF_REJECTED",
+  "INTAKE_MISMATCH_ALERT",
   "ATTRIBUTION_DISPUTE_OPENED",
   "ATTRIBUTION_DISPUTE_RESOLVED",
 ]);
@@ -254,6 +260,9 @@ export function getNotificationKindLabel(
     return item.notification_kind === "TEMPORARY_LOAN" ? "Tăng cường" : "Điều chuyển";
   }
   if (item.kind === "PROJECT_APPOINTMENT") return "Lịch hẹn dự án";
+  if (item.kind === "PROJECT_HANDOFF") return "Bàn giao nhận việc";
+  if (item.kind === "PROJECT_HANDOFF_REJECTED") return "Từ chối tiếp nhận";
+  if (item.kind === "INTAKE_MISMATCH_ALERT") return "Lệch tiếp nhận dự án";
   return "Khiếu nại ghi công";
 }
 
@@ -668,7 +677,7 @@ export function TransferNotificationsControl() {
                     ? item.notification_kind === "TEMPORARY_LOAN"
                       ? "inline-flex items-center whitespace-nowrap rounded-full bg-sky-500/15 px-2 py-0.5 text-[10px] font-semibold text-sky-700 dark:text-sky-300"
                       : "inline-flex items-center whitespace-nowrap rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-semibold text-primary"
-                    : item.kind === "PROJECT_APPOINTMENT"
+                    : item.kind === "PROJECT_APPOINTMENT" || item.kind === "PROJECT_HANDOFF"
                       ? "inline-flex items-center whitespace-nowrap rounded-full bg-[color-mix(in_srgb,var(--semantic-running)_14%,var(--surface))] px-2 py-0.5 text-[10px] font-semibold text-[var(--semantic-running)]"
                       : "inline-flex items-center whitespace-nowrap rounded-full bg-[color-mix(in_srgb,var(--semantic-error)_14%,var(--surface))] px-2 py-0.5 text-[10px] font-semibold text-[var(--semantic-error)]";
 

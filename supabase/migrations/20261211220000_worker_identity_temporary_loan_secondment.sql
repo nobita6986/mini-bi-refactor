@@ -7053,6 +7053,7 @@ declare
   v_crm_access jsonb := '{}'::jsonb;
   v_can_operate_crm boolean := false;
   v_can_manage_crm boolean := false;
+  v_can_resolve_crm_disputes boolean := false;
   v_can_admin_crm boolean := false;
   v_can_view_crm_bod boolean := false;
 
@@ -7225,7 +7226,7 @@ begin
     case
       when v_actor_person_name is not null
            and v_actor_person_name !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
-           and pg_catalog.strpos(v_actor_person_name, pg_catalog.chr(64)) = 0
+           and v_actor_person_name !~ pg_catalog.chr(64)
            and (v_actor_person_name ~ '\s' or v_actor_person_name !~* '^[a-z0-9._-]+$')
         then v_actor_person_name
       else null
@@ -7233,7 +7234,7 @@ begin
     case
       when v_recruiter_display_name is not null
            and v_recruiter_display_name !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
-           and pg_catalog.strpos(v_recruiter_display_name, pg_catalog.chr(64)) = 0
+           and v_recruiter_display_name !~ pg_catalog.chr(64)
            and (v_recruiter_display_name ~ '\s' or v_recruiter_display_name !~* '^[a-z0-9._-]+$')
         then v_recruiter_display_name
       else null
@@ -7343,6 +7344,7 @@ begin
   v_crm_access := public.crm_resolve_actor_access(p_auth_subject, p_app_user_id);
   v_can_operate_crm := v_is_full_admin or coalesce((v_crm_access->>'can_operate_leads')::boolean, false);
   v_can_manage_crm := v_is_full_admin or coalesce((v_crm_access->>'can_manage_crm')::boolean, false);
+  v_can_resolve_crm_disputes := v_can_manage_crm or coalesce((v_crm_access->>'can_resolve_disputes')::boolean, false);
   v_can_admin_crm := coalesce((v_crm_access->>'can_admin_crm')::boolean, false);
   v_can_view_crm_bod := v_is_full_admin or coalesce((v_crm_access->>'can_view_bod_analytics')::boolean, false);
 
@@ -7466,16 +7468,21 @@ begin
         v_crm_today_appts integer := 0;
         v_crm_sla_breached integer := 0;
         v_crm_total_active integer := 0;
+        v_crm_mismatch_dispute_cnt integer := 0;
         v_crm_items jsonb := '[]'::jsonb;
         v_crm_inbox_items jsonb := '[]'::jsonb;
         v_pm_appts jsonb := '[]'::jsonb;
+        v_crm_dispute_attention jsonb := '[]'::jsonb;
       begin
         select
           pg_catalog.count(*) filter (
-            where c.next_action_due_at is not null and c.next_action_due_at < v_now
+            where c.stage <> 'PENDING_INTAKE'
+              and c.next_action_due_at is not null
+              and c.next_action_due_at < v_now
           )::integer,
           pg_catalog.count(*) filter (
-            where c.next_action_due_at is not null
+            where c.stage <> 'PENDING_INTAKE'
+              and c.next_action_due_at is not null
               and (c.next_action_due_at at time zone 'Asia/Ho_Chi_Minh')::date = v_today_vn
           )::integer,
           pg_catalog.count(*)::integer
@@ -7574,7 +7581,7 @@ begin
              and not c.archived_to_stop_care
              and c.assigned_app_user_id = p_app_user_id
            order by c.has_new_inbound_touch desc,
-                    (c.next_action_due_at is not null and c.next_action_due_at < v_now) desc,
+                    (c.stage <> 'PENDING_INTAKE' and c.next_action_due_at is not null and c.next_action_due_at < v_now) desc,
                     c.next_action_due_at asc nulls last,
                     c.created_at desc
            limit 6
@@ -7633,6 +7640,118 @@ begin
            limit 4
           ) sub;
 
+        -- Advisor's own open attribution disputes + un-disputed intake mismatches (PENDING_RECONCILE)
+        with advisor_attention as (
+          select
+            'OPEN_DISPUTE'::text as item_kind,
+            case when d.qlda_response_status = 'DECLINED' then 0 else 1 end as prio,
+            d.created_at as sort_ts,
+            d.dispute_id,
+            d.care_cycle_id,
+            d.entry_id,
+            wp.worker_code,
+            e.employee_code,
+            coalesce(nullif(pg_catalog.btrim(wp.display_name), ''), e.worker_details->>'display_name', e.employee_code) as full_name,
+            coalesce(prj.display_name, e.project_id) as project_name,
+            tprj.display_name as target_project_name,
+            case
+              when e.provider_type = 'vendor' then coalesce(vnd.display_name, rec.display_name, 'Đối tác cung ứng')
+              else coalesce(rec.display_name, 'Nội bộ HRP')
+            end as actual_recruiter_name,
+            d.qlda_response_status,
+            d.qlda_response_note,
+            d.reason
+          from public.crm_attribution_disputes d
+          join public.direct_entries e on e.entry_id = d.entry_id
+          left join public.worker_profiles wp
+            on wp.worker_id = public.crm__internal_resolve_root_worker_id(e.worker_id)
+          left join public.direct_entry_projects prj on prj.project_id = e.project_id
+          left join public.crm_care_cycles c on c.care_cycle_id = d.care_cycle_id
+          left join public.direct_entry_projects tprj on tprj.project_id = c.target_project_id
+          left join public.recruiters rec on rec.recruiter_id = e.recruiter_id
+          left join public.vendors vnd on vnd.vendor_id = e.vendor_id
+         where d.status = 'OPEN'
+           and d.claimant_app_user_id = p_app_user_id
+          union all
+          select
+            'INTAKE_MISMATCH'::text as item_kind,
+            2 as prio,
+            cv.created_at as sort_ts,
+            null::uuid as dispute_id,
+            c.care_cycle_id,
+            coalesce(cv.entry_id, cv.candidate_entry_id) as entry_id,
+            coalesce(wp_e.worker_code, wp_c.worker_code) as worker_code,
+            ce.employee_code,
+            coalesce(nullif(pg_catalog.btrim(wp_e.display_name), ''), ct.full_name) as full_name,
+            coalesce(cprj.display_name, ce.project_id) as project_name,
+            coalesce(tprj.display_name, cv.target_project_id, c.target_project_id) as target_project_name,
+            case
+              when ce.entry_id is null then null
+              when ce.provider_type = 'vendor' then coalesce(cvnd.display_name, crec.display_name, 'Đối tác cung ứng')
+              else coalesce(crec.display_name, 'Nội bộ HRP')
+            end as actual_recruiter_name,
+            null::text as qlda_response_status,
+            null::text as qlda_response_note,
+            public.crm__internal_format_match_confidence_note_vi(cv.match_confidence_note) as reason
+          from public.crm_conversions cv
+          join public.crm_care_cycles c on c.care_cycle_id = cv.care_cycle_id
+          join public.crm_contacts ct on ct.contact_id = c.contact_id
+          left join public.worker_profiles wp_c
+            on wp_c.worker_id = public.crm__internal_resolve_root_worker_id(coalesce(cv.worker_id, ct.worker_id))
+          left join public.direct_entries ce on ce.entry_id = coalesce(cv.entry_id, cv.candidate_entry_id)
+          left join public.worker_profiles wp_e
+            on wp_e.worker_id = public.crm__internal_resolve_root_worker_id(ce.worker_id)
+          left join public.direct_entry_projects cprj on cprj.project_id = ce.project_id
+          left join public.direct_entry_projects tprj on tprj.project_id = coalesce(cv.target_project_id, c.target_project_id)
+          left join public.recruiters crec on crec.recruiter_id = ce.recruiter_id
+          left join public.vendors cvnd on cvnd.vendor_id = ce.vendor_id
+         where cv.status = 'PENDING_RECONCILE'
+           and c.queue_state = 'ASSIGNED'
+           and not c.archived_to_stop_care
+           and c.assigned_app_user_id = p_app_user_id
+           and not exists (
+             select 1
+               from public.crm_attribution_disputes d2
+              where d2.status = 'OPEN'
+                and d2.claimant_app_user_id = p_app_user_id
+                and (
+                  d2.care_cycle_id = c.care_cycle_id
+                  or (ce.entry_id is not null and d2.entry_id = ce.entry_id)
+                )
+           )
+        )
+        select
+          pg_catalog.count(*)::integer,
+          coalesce((
+            select pg_catalog.jsonb_agg(sub.item order by sub.prio asc, sub.sort_ts desc)
+              from (
+                select
+                  aa.prio,
+                  aa.sort_ts,
+                  pg_catalog.jsonb_build_object(
+                    'item_kind', aa.item_kind,
+                    'dispute_id', aa.dispute_id,
+                    'care_cycle_id', aa.care_cycle_id,
+                    'entry_id', aa.entry_id,
+                    'worker_code', aa.worker_code,
+                    'employee_code', aa.employee_code,
+                    'full_name', aa.full_name,
+                    'project_name', aa.project_name,
+                    'target_project_name', aa.target_project_name,
+                    'actual_recruiter_name', aa.actual_recruiter_name,
+                    'qlda_response_status', aa.qlda_response_status,
+                    'qlda_response_note', aa.qlda_response_note,
+                    'reason', aa.reason,
+                    'created_at', public.crm__internal_iso_utc(aa.sort_ts)
+                  ) as item
+                from advisor_attention aa
+                order by aa.prio asc, aa.sort_ts desc
+                limit 4
+              ) sub
+          ), '[]'::jsonb)
+          into v_crm_mismatch_dispute_cnt, v_crm_dispute_attention
+          from advisor_attention;
+
         if coalesce(pg_catalog.array_length(v_managed_project_ids, 1), 0) > 0 then
           select coalesce(
             pg_catalog.jsonb_agg(sub.item order by sub.scheduled_at asc, sub.appointment_id asc),
@@ -7664,27 +7783,7 @@ begin
                   'project_id', coalesce(a.target_project_id, c.target_project_id),
                   'project_name', prj.display_name,
                   'assigned_app_user_id', c.assigned_app_user_id,
-                  'assigned_display_name', coalesce(
-                    case
-                      when ap_person.full_name is not null
-                           and ap_person.full_name !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
-                           and pg_catalog.strpos(ap_person.full_name, pg_catalog.chr(64)) = 0
-                           and (ap_person.full_name ~ '\s' or ap_person.full_name !~* '^[a-z0-9._-]+$')
-                        then ap_person.full_name
-                      else null
-                    end,
-                    case
-                      when ap_rec.display_name is not null
-                           and ap_rec.display_name !~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
-                           and pg_catalog.strpos(ap_rec.display_name, pg_catalog.chr(64)) = 0
-                           and (ap_rec.display_name ~ '\s' or ap_rec.display_name !~* '^[a-z0-9._-]+$')
-                        then ap_rec.display_name
-                      else null
-                    end,
-                    ap_person.full_name,
-                    ap_rec.display_name,
-                    nullif(pg_catalog.btrim(au.display_name), '')
-                  ),
+                  'assigned_display_name', public.crm__internal_resolve_user_display_name(c.assigned_app_user_id),
                   'location_text', ip.display_name
                 ) as item
               from public.crm_appointments a
@@ -7693,32 +7792,6 @@ begin
               left join public.worker_profiles wp on wp.worker_id = ct.worker_id
               left join public.direct_entry_projects prj
                 on prj.project_id = coalesce(a.target_project_id, c.target_project_id)
-              left join public.direct_entry_app_users au
-                on au.app_user_id = c.assigned_app_user_id
-              left join lateral (
-                select nullif(pg_catalog.btrim(p.full_name), '') as full_name
-                  from public.organization_account_person_links opl
-                  join public.organization_persons p
-                    on p.person_id = opl.person_id
-                 where opl.app_user_id = c.assigned_app_user_id
-                   and opl.ended_at is null
-                   and opl.started_at <= v_now
-                 order by opl.started_at desc, opl.link_id desc
-                 limit 1
-              ) ap_person on c.assigned_app_user_id is not null
-              left join lateral (
-                select nullif(pg_catalog.btrim(r.display_name), '') as display_name
-                  from public.direct_entry_app_user_recruiter_links rl
-                  join public.recruiters r
-                    on r.recruiter_id = rl.recruiter_id
-                   and r.active = true
-                 where rl.app_user_id = c.assigned_app_user_id
-                   and rl.verified = true
-                   and rl.is_current = true
-                   and not rl.suspended_by_account_disable
-                 order by rl.valid_from desc, rl.link_id desc
-                 limit 1
-              ) ap_rec on c.assigned_app_user_id is not null
               left join public.industrial_parks ip
                 on ip.industrial_park_id = coalesce(a.target_industrial_park_id, c.target_industrial_park_id)
              where c.queue_state <> 'CLOSED'
@@ -7739,9 +7812,11 @@ begin
           'today_appointments_count', coalesce(v_crm_today_appts, 0),
           'sla_breached_count', coalesce(v_crm_sla_breached, 0),
           'total_active_count', coalesce(v_crm_total_active, 0),
+          'mismatch_or_dispute_count', coalesce(v_crm_mismatch_dispute_cnt, 0),
           'items', coalesce(v_crm_items, '[]'::jsonb),
           'inbox_items', coalesce(v_crm_inbox_items, '[]'::jsonb),
-          'managed_project_appointments', coalesce(v_pm_appts, '[]'::jsonb)
+          'managed_project_appointments', coalesce(v_pm_appts, '[]'::jsonb),
+          'dispute_attention_items', coalesce(v_crm_dispute_attention, '[]'::jsonb)
         );
         v_status_crm_operate := 'ok';
       end;
@@ -7752,9 +7827,9 @@ begin
   end if;
 
   -- ---------------------------------------------------------------------------
-  -- 5. Card 2: card_crm_manage (ONLY when can_manage_crm)
+  -- 5. Card 2: card_crm_manage (when can_manage_crm OR can_resolve_crm_disputes)
   -- ---------------------------------------------------------------------------
-  if v_can_manage_crm then
+  if v_can_manage_crm or v_can_resolve_crm_disputes then
     begin
       declare
         v_pool_queued integer := 0;
@@ -7765,14 +7840,85 @@ begin
         v_inbox_needs_assign integer := 0;
         v_inbox_team_sla integer := 0;
         v_reconcile_items jsonb := '[]'::jsonb;
+        v_open_dispute_items jsonb := '[]'::jsonb;
         v_unassigned_inbox jsonb := '[]'::jsonb;
       begin
-        select
-          pg_catalog.count(*) filter (where c.queue_state = 'QUEUED' and not c.archived_to_stop_care)::integer,
-          pg_catalog.count(*) filter (where c.queue_state = 'QUEUED' and not c.archived_to_stop_care and c.offboarding_origin_kind = 'VENDOR')::integer,
-          pg_catalog.count(*) filter (where c.queue_state = 'ASSIGNED' and not c.archived_to_stop_care and c.stop_care_proposed_at is not null)::integer
-          into v_pool_queued, v_vendor_queued, v_stop_care_proposed
-          from public.crm_care_cycles c;
+        if v_can_manage_crm then
+          select
+            pg_catalog.count(*) filter (where c.queue_state = 'QUEUED' and not c.archived_to_stop_care)::integer,
+            pg_catalog.count(*) filter (where c.queue_state = 'QUEUED' and not c.archived_to_stop_care and c.offboarding_origin_kind = 'VENDOR')::integer,
+            pg_catalog.count(*) filter (where c.queue_state = 'ASSIGNED' and not c.archived_to_stop_care and c.stop_care_proposed_at is not null)::integer
+            into v_pool_queued, v_vendor_queued, v_stop_care_proposed
+            from public.crm_care_cycles c;
+
+          with conv_base as (
+            select
+              cv.conversation_id,
+              ca.channel_kind,
+              cv.external_display_name,
+              ct.full_name as contact_full_name,
+              cv.waiting_agent_reply_since,
+              cv.last_message_at,
+              (
+                cv.waiting_agent_reply_since is not null
+                and cv.waiting_agent_reply_since <= v_sla_cutoff
+                and coalesce(c.queue_state, 'OPEN') <> 'CLOSED'
+              ) as sla_breached,
+              (
+                not coalesce(c.archived_to_stop_care, false)
+                and not (c.care_cycle_id is not null and c.queue_state = 'ASSIGNED')
+                and (c.queue_state = 'QUEUED' or cv.needs_human_attention = true)
+              ) as is_needs_assignment,
+              (
+                (c.care_cycle_id is not null and c.queue_state = 'ASSIGNED' and not coalesce(c.archived_to_stop_care, false))
+                or (
+                  not coalesce(c.archived_to_stop_care, false)
+                  and cv.handover_mode = 'HUMAN_TALKING'
+                  and cv.human_active_until is not null
+                  and cv.human_active_until > v_now
+                )
+              ) as is_human_active
+            from public.crm_conversations cv
+            join public.crm_channel_accounts ca on ca.channel_account_id = cv.channel_account_id
+            join public.crm_contacts ct on ct.contact_id = cv.contact_id
+            left join lateral (
+              select c0.care_cycle_id, c0.queue_state, c0.archived_to_stop_care
+                from public.crm_care_cycles c0
+               where c0.contact_id = cv.contact_id
+                 and (c0.queue_state in ('ASSIGNED', 'QUEUED') or c0.care_cycle_id = cv.care_cycle_id)
+               order by (c0.queue_state in ('ASSIGNED', 'QUEUED')) desc,
+                        (c0.care_cycle_id = cv.care_cycle_id) desc,
+                        c0.created_at desc
+               limit 1
+            ) c on true
+          )
+          select
+            pg_catalog.count(*) filter (where cb.is_needs_assignment)::integer,
+            pg_catalog.count(*) filter (where cb.is_human_active and cb.sla_breached)::integer,
+            coalesce((
+              select pg_catalog.jsonb_agg(sub.item order by sub.sla_breached desc, sub.last_message_at desc nulls last)
+                from (
+                  select
+                    cb2.sla_breached,
+                    cb2.last_message_at,
+                    pg_catalog.jsonb_build_object(
+                      'conversation_id', cb2.conversation_id,
+                      'channel_kind', cb2.channel_kind,
+                      'external_display_name', cb2.external_display_name,
+                      'contact_full_name', cb2.contact_full_name,
+                      'sla_breached', cb2.sla_breached,
+                      'waiting_agent_reply_since', public.crm__internal_iso_utc(cb2.waiting_agent_reply_since),
+                      'last_message_at', public.crm__internal_iso_utc(cb2.last_message_at)
+                    ) as item
+                  from conv_base cb2
+                 where cb2.is_needs_assignment or (cb2.is_human_active and cb2.sla_breached)
+                 order by cb2.sla_breached desc, cb2.last_message_at desc nulls last, cb2.conversation_id desc
+                 limit 4
+                ) sub
+            ), '[]'::jsonb)
+            into v_inbox_needs_assign, v_inbox_team_sla, v_unassigned_inbox
+            from conv_base cb;
+        end if;
 
         select pg_catalog.count(*)::integer
           into v_pending_reconcile
@@ -7784,73 +7930,45 @@ begin
           from public.crm_attribution_disputes d
          where d.status = 'OPEN';
 
-        with conv_base as (
-          select
-            cv.conversation_id,
-            ca.channel_kind,
-            cv.external_display_name,
-            ct.full_name as contact_full_name,
-            cv.waiting_agent_reply_since,
-            cv.last_message_at,
-            (
-              cv.waiting_agent_reply_since is not null
-              and cv.waiting_agent_reply_since <= v_sla_cutoff
-              and coalesce(c.queue_state, 'OPEN') <> 'CLOSED'
-            ) as sla_breached,
-            (
-              not coalesce(c.archived_to_stop_care, false)
-              and not (c.care_cycle_id is not null and c.queue_state = 'ASSIGNED')
-              and (c.queue_state = 'QUEUED' or cv.needs_human_attention = true)
-            ) as is_needs_assignment,
-            (
-              (c.care_cycle_id is not null and c.queue_state = 'ASSIGNED' and not coalesce(c.archived_to_stop_care, false))
-              or (
-                not coalesce(c.archived_to_stop_care, false)
-                and cv.handover_mode = 'HUMAN_TALKING'
-                and cv.human_active_until is not null
-                and cv.human_active_until > v_now
-              )
-            ) as is_human_active
-          from public.crm_conversations cv
-          join public.crm_channel_accounts ca on ca.channel_account_id = cv.channel_account_id
-          join public.crm_contacts ct on ct.contact_id = cv.contact_id
-          left join lateral (
-            select c0.care_cycle_id, c0.queue_state, c0.archived_to_stop_care
-              from public.crm_care_cycles c0
-             where c0.contact_id = cv.contact_id
-               and (c0.queue_state in ('ASSIGNED', 'QUEUED') or c0.care_cycle_id = cv.care_cycle_id)
-             order by (c0.queue_state in ('ASSIGNED', 'QUEUED')) desc,
-                      (c0.care_cycle_id = cv.care_cycle_id) desc,
-                      c0.created_at desc
-             limit 1
-          ) c on true
+        select coalesce(
+          pg_catalog.jsonb_agg(sub.item order by sub.is_declined desc, sub.created_at desc),
+          '[]'::jsonb
         )
-        select
-          pg_catalog.count(*) filter (where cb.is_needs_assignment)::integer,
-          pg_catalog.count(*) filter (where cb.is_human_active and cb.sla_breached)::integer,
-          coalesce((
-            select pg_catalog.jsonb_agg(sub.item order by sub.sla_breached desc, sub.last_message_at desc nulls last)
-              from (
-                select
-                  cb2.sla_breached,
-                  cb2.last_message_at,
-                  pg_catalog.jsonb_build_object(
-                    'conversation_id', cb2.conversation_id,
-                    'channel_kind', cb2.channel_kind,
-                    'external_display_name', cb2.external_display_name,
-                    'contact_full_name', cb2.contact_full_name,
-                    'sla_breached', cb2.sla_breached,
-                    'waiting_agent_reply_since', public.crm__internal_iso_utc(cb2.waiting_agent_reply_since),
-                    'last_message_at', public.crm__internal_iso_utc(cb2.last_message_at)
-                  ) as item
-                from conv_base cb2
-               where cb2.is_needs_assignment or (cb2.is_human_active and cb2.sla_breached)
-               order by cb2.sla_breached desc, cb2.last_message_at desc nulls last, cb2.conversation_id desc
-               limit 4
-              ) sub
-          ), '[]'::jsonb)
-          into v_inbox_needs_assign, v_inbox_team_sla, v_unassigned_inbox
-          from conv_base cb;
+          into v_open_dispute_items
+          from (
+            select
+              (d.qlda_response_status = 'DECLINED') as is_declined,
+              d.created_at,
+              pg_catalog.jsonb_build_object(
+                'dispute_id', d.dispute_id,
+                'care_cycle_id', d.care_cycle_id,
+                'entry_id', d.entry_id,
+                'worker_code', wp.worker_code,
+                'employee_code', e.employee_code,
+                'full_name', coalesce(nullif(pg_catalog.btrim(wp.display_name), ''), e.worker_details->>'display_name', e.employee_code),
+                'project_name', coalesce(prj.display_name, e.project_id),
+                'claimant_display_name', public.crm__internal_resolve_user_display_name(d.claimant_app_user_id),
+                'live_entry_recruiter_name', case
+                  when e.provider_type = 'vendor' then coalesce(vnd.display_name, rec.display_name, 'Đối tác cung ứng')
+                  else coalesce(rec.display_name, 'Nội bộ HRP')
+                end,
+                'qlda_response_status', d.qlda_response_status,
+                'qlda_response_note', d.qlda_response_note,
+                'reason', d.reason,
+                'version', d.version,
+                'created_at', public.crm__internal_iso_utc(d.created_at)
+              ) as item
+            from public.crm_attribution_disputes d
+            join public.direct_entries e on e.entry_id = d.entry_id
+            left join public.worker_profiles wp
+              on wp.worker_id = public.crm__internal_resolve_root_worker_id(e.worker_id)
+            left join public.direct_entry_projects prj on prj.project_id = e.project_id
+            left join public.recruiters rec on rec.recruiter_id = e.recruiter_id
+            left join public.vendors vnd on vnd.vendor_id = e.vendor_id
+           where d.status = 'OPEN'
+           order by (d.qlda_response_status = 'DECLINED') desc, d.created_at desc, d.dispute_id desc
+           limit 4
+          ) sub;
 
         select coalesce(
           pg_catalog.jsonb_agg(sub.item order by sub.created_at desc),
@@ -7864,6 +7982,7 @@ begin
                 'conversion_id', cv.conversion_id,
                 'care_cycle_id', cv.care_cycle_id,
                 'full_name', ct.full_name,
+                'worker_code', wp.worker_code,
                 'target_project_id', cv.target_project_id,
                 'target_project_name', prj.display_name,
                 'match_tier', cv.match_tier,
@@ -7872,6 +7991,8 @@ begin
             from public.crm_conversions cv
             join public.crm_care_cycles c on c.care_cycle_id = cv.care_cycle_id
             join public.crm_contacts ct on ct.contact_id = c.contact_id
+            left join public.worker_profiles wp
+              on wp.worker_id = public.crm__internal_resolve_root_worker_id(coalesce(cv.worker_id, ct.worker_id))
             left join public.direct_entry_projects prj on prj.project_id = cv.target_project_id
            where cv.status = 'PENDING_RECONCILE'
            order by cv.created_at desc, cv.conversion_id desc
@@ -7879,6 +8000,7 @@ begin
           ) sub;
 
         v_card_crm_manage := pg_catalog.jsonb_build_object(
+          'resolver_only_mode', (not v_can_manage_crm and v_can_resolve_crm_disputes),
           'common_pool_queued', coalesce(v_pool_queued, 0),
           'vendor_queued_available', coalesce(v_vendor_queued, 0),
           'stop_care_proposed_count', coalesce(v_stop_care_proposed, 0),
@@ -7887,6 +8009,7 @@ begin
           'inbox_needs_assignment_count', coalesce(v_inbox_needs_assign, 0),
           'inbox_sla_breached_count', coalesce(v_inbox_team_sla, 0),
           'reconcile_items', coalesce(v_reconcile_items, '[]'::jsonb),
+          'open_dispute_items', coalesce(v_open_dispute_items, '[]'::jsonb),
           'unassigned_inbox_items', coalesce(v_unassigned_inbox, '[]'::jsonb)
         );
         v_status_crm_manage := 'ok';
@@ -7913,6 +8036,7 @@ begin
         v_pending_items jsonb := '[]'::jsonb;
         v_qlda_sa jsonb := null;
         v_wa_anomalies jsonb := null;
+        v_crm_handoffs jsonb := null;
       begin
         if v_recruiter_id is not null or v_can_direct_entry then
           select
@@ -8164,6 +8288,192 @@ begin
           end;
         end if;
 
+        if not public.crm__internal_is_bod_viewer_only(p_app_user_id) then
+          declare
+            v_is_handoff_global boolean := (
+              v_is_full_admin
+              or public.direct_entry_authz__internal_has_paired_capability(p_app_user_id, 'entry_admin', 'ALL', null)
+            );
+            v_handoff_total integer := 0;
+            v_handoff_items jsonb := '[]'::jsonb;
+            v_qlda_dispute_total integer := 0;
+            v_qlda_dispute_items jsonb := '[]'::jsonb;
+          begin
+            if v_is_handoff_global or coalesce(pg_catalog.array_length(v_managed_project_ids, 1), 0) > 0 then
+              select pg_catalog.count(*)::integer
+                into v_handoff_total
+                from public.crm_conversions cv
+                join public.crm_care_cycles c on c.care_cycle_id = cv.care_cycle_id
+                join public.worker_profiles wp
+                  on wp.worker_id = coalesce(public.crm__internal_resolve_root_worker_id(cv.worker_id), cv.worker_id)
+               where cv.status = 'WAITING_ENTRY'
+                 and cv.match_tier = 'TIER1_WORKER_ID'
+                 and cv.candidate_entry_id is null
+                 and cv.worker_id is not null
+                 and cv.target_project_id is not null
+                 and c.queue_state <> 'CLOSED'
+                 and not coalesce(c.archived_to_stop_care, false)
+                 and (v_is_handoff_global or cv.target_project_id = any(v_managed_project_ids));
+
+              select coalesce(
+                pg_catalog.jsonb_agg(sub.item order by sub.created_at desc, sub.conversion_id desc),
+                '[]'::jsonb
+              )
+                into v_handoff_items
+                from (
+                  select
+                    cv.created_at,
+                    cv.conversion_id,
+                    pg_catalog.jsonb_build_object(
+                      'conversion_id', cv.conversion_id,
+                      'care_cycle_id', cv.care_cycle_id,
+                      'worker_id', wp.worker_id,
+                      'worker_code', wp.worker_code,
+                      'full_name', coalesce(nullif(pg_catalog.btrim(wp.display_name), ''), ct.full_name),
+                      'phone', coalesce(
+                        (
+                          select cp.phone_normalized
+                            from public.crm_contact_phones cp
+                           where cp.contact_id = cv.contact_id
+                             and cp.active = true
+                           order by cp.is_primary desc, cp.created_at asc
+                           limit 1
+                        ),
+                        public.crm__internal_normalize_phone(wp.phone),
+                        nullif(pg_catalog.btrim(wp.phone), '')
+                      ),
+                      'target_project_id', cv.target_project_id,
+                      'target_project_name', coalesce(prj.display_name, cv.target_project_id),
+                      'advisor_app_user_id', cv.marketing_owner_app_user_id,
+                      'advisor_display_name', public.crm__internal_resolve_user_display_name(cv.marketing_owner_app_user_id),
+                      'advisor_recruiter_id', public.crm__internal_resolve_advisor_hrp_recruiter_id(cv.marketing_owner_app_user_id),
+                      'handoff_note', cv.handoff_note,
+                      'created_at', public.crm__internal_iso_utc(cv.created_at)
+                    ) as item
+                  from public.crm_conversions cv
+                  join public.crm_care_cycles c on c.care_cycle_id = cv.care_cycle_id
+                  join public.crm_contacts ct on ct.contact_id = cv.contact_id
+                  join public.worker_profiles wp
+                    on wp.worker_id = coalesce(public.crm__internal_resolve_root_worker_id(cv.worker_id), cv.worker_id)
+                  left join public.direct_entry_projects prj on prj.project_id = cv.target_project_id
+                 where cv.status = 'WAITING_ENTRY'
+                   and cv.match_tier = 'TIER1_WORKER_ID'
+                   and cv.candidate_entry_id is null
+                   and cv.worker_id is not null
+                   and cv.target_project_id is not null
+                   and c.queue_state <> 'CLOSED'
+                   and not coalesce(c.archived_to_stop_care, false)
+                   and (v_is_handoff_global or cv.target_project_id = any(v_managed_project_ids))
+                 order by cv.created_at desc, cv.conversion_id desc
+                 limit 4
+                ) sub;
+            end if;
+
+            select pg_catalog.count(*)::integer
+              into v_qlda_dispute_total
+              from public.crm_attribution_disputes d
+              join public.direct_entries e
+                on e.entry_id = d.entry_id
+               and e.voided_at is null
+               and e.deleted_at is null
+              join public.direct_entry_submissions s
+                on s.submission_id = e.submission_id
+               and s.state = 'SUBMITTED'
+             where d.status = 'OPEN'
+               and d.qlda_response_status = 'PENDING'
+               and (v_is_handoff_global or d.claimant_app_user_id <> p_app_user_id)
+               and (
+                 v_is_handoff_global
+                 or e.created_by_user_id = p_app_user_id
+                 or (
+                   coalesce(pg_catalog.array_length(v_managed_project_ids, 1), 0) > 0
+                   and e.project_id = any(v_managed_project_ids)
+                 )
+               );
+
+            if coalesce(v_qlda_dispute_total, 0) > 0 then
+              select coalesce(
+                pg_catalog.jsonb_agg(sub.item order by sub.created_at desc, sub.dispute_id desc),
+                '[]'::jsonb
+              )
+                into v_qlda_dispute_items
+                from (
+                  select
+                    d.created_at,
+                    d.dispute_id,
+                    pg_catalog.jsonb_build_object(
+                      'dispute_id', d.dispute_id,
+                      'entry_id', d.entry_id,
+                      'care_cycle_id', d.care_cycle_id,
+                      'worker_id', wp.worker_id,
+                      'worker_code', wp.worker_code,
+                      'employee_code', e.employee_code,
+                      'worker_name', coalesce(nullif(pg_catalog.btrim(wp.display_name), ''), e.worker_details->>'display_name', e.employee_code),
+                      'full_name', coalesce(nullif(pg_catalog.btrim(wp.display_name), ''), e.worker_details->>'display_name', e.employee_code),
+                      'project_id', e.project_id,
+                      'project_name', coalesce(prj.display_name, e.project_id),
+                      'target_project_id', c_disp.target_project_id,
+                      'target_project_name', tprj.display_name,
+                      'first_work_date', e.first_work_date::text,
+                      'live_entry_recruiter_name', case
+                        when e.provider_type = 'vendor' then coalesce(v_live.display_name, r_live.display_name, 'Đối tác cung ứng')
+                        else coalesce(r_live.display_name, 'Nội bộ HRP')
+                      end,
+                      'claimant_app_user_id', d.claimant_app_user_id,
+                      'claimant_display_name', public.crm__internal_resolve_user_display_name(d.claimant_app_user_id),
+                      'reason', d.reason,
+                      'qlda_response_status', d.qlda_response_status,
+                      'version', d.version,
+                      'created_at', public.crm__internal_iso_utc(d.created_at)
+                    ) as item
+                  from public.crm_attribution_disputes d
+                  join public.direct_entries e
+                    on e.entry_id = d.entry_id
+                   and e.voided_at is null
+                   and e.deleted_at is null
+                  join public.direct_entry_submissions s
+                    on s.submission_id = e.submission_id
+                   and s.state = 'SUBMITTED'
+                  join public.direct_entry_projects prj
+                    on prj.project_id = e.project_id
+                  left join public.crm_care_cycles c_disp
+                    on c_disp.care_cycle_id = d.care_cycle_id
+                  left join public.direct_entry_projects tprj
+                    on tprj.project_id = c_disp.target_project_id
+                  left join public.worker_profiles wp
+                    on wp.worker_id = public.crm__internal_resolve_root_worker_id(e.worker_id)
+                  left join public.recruiters r_live
+                    on r_live.recruiter_id = e.recruiter_id
+                  left join public.vendors v_live
+                    on v_live.vendor_id = e.vendor_id
+                 where d.status = 'OPEN'
+                   and d.qlda_response_status = 'PENDING'
+                   and (v_is_handoff_global or d.claimant_app_user_id <> p_app_user_id)
+                   and (
+                     v_is_handoff_global
+                     or e.created_by_user_id = p_app_user_id
+                     or (
+                       coalesce(pg_catalog.array_length(v_managed_project_ids, 1), 0) > 0
+                       and e.project_id = any(v_managed_project_ids)
+                     )
+                   )
+                 order by d.created_at desc, d.dispute_id desc
+                 limit 4
+                ) sub;
+            end if;
+
+            if v_is_project_manager or v_is_handoff_global or coalesce(v_qlda_dispute_total, 0) > 0 then
+              v_crm_handoffs := pg_catalog.jsonb_build_object(
+                'total_count', coalesce(v_handoff_total, 0),
+                'items', coalesce(v_handoff_items, '[]'::jsonb),
+                'qlda_disputes_count', coalesce(v_qlda_dispute_total, 0),
+                'qlda_disputes', coalesce(v_qlda_dispute_items, '[]'::jsonb),
+                'actionable_total_count', (coalesce(v_handoff_total, 0) + coalesce(v_qlda_dispute_total, 0))
+              );
+            end if;
+          end;
+        end if;
+
         v_card_recruit_ops := pg_catalog.jsonb_build_object(
           'is_project_manager', v_is_project_manager,
           'my_hired_week_count', coalesce(v_hired_week, 0),
@@ -8175,7 +8485,8 @@ begin
           'transfer_unread_count', coalesce(v_transfer_unread, 0),
           'pending_items', coalesce(v_pending_items, '[]'::jsonb),
           'qlda_salary_advance_attention', v_qlda_sa,
-          'worker_attendance_anomalies', v_wa_anomalies
+          'worker_attendance_anomalies', v_wa_anomalies,
+          'crm_pending_handoffs', v_crm_handoffs
         );
         v_status_recruit_ops := 'ok';
       end;
@@ -9346,6 +9657,7 @@ begin
       'is_bod', v_is_bod,
       'can_operate_crm', v_can_operate_crm,
       'can_manage_crm', v_can_manage_crm,
+      'can_resolve_crm_disputes', v_can_resolve_crm_disputes,
       'can_admin_crm', v_can_admin_crm,
       'can_view_crm_bod_analytics', v_can_view_crm_bod,
       'can_direct_entry', v_can_direct_entry,

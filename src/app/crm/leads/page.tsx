@@ -16,6 +16,9 @@ export default async function CrmLeadsPage() {
   await connection();
   const access = await resolveCrmAccessForRequest();
 
+  if (!access.canOperateLeads && access.canResolveDisputes) {
+    redirect("/crm/management?tab=reconcile");
+  }
   if (!access.canOperateLeads && access.canViewBodAnalytics) {
     redirect("/crm/management?tab=analytics");
   }

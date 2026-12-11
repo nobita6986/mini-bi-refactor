@@ -1354,46 +1354,58 @@ test("hostScope enforces public-jobs vs bi isolation across login, session, and 
   assert.equal((await publicHrpActorRes.json()).code, "AUTH_LOGIN_MODE_MISMATCH");
   assert.equal(publicHrpSignOuts, 1);
 
-  // 4) bi rejects worker login_mode before Auth and signs out worker_account actors if resolved
+  // 4) bi rejects worker and partner login_modes before Auth and signs out worker/partner actors if resolved
   let biPreAuthCalls = 0;
-  const biWorkerModeRes = await createAuthLoginResponse(
-    request("/api/auth/login", { email: "001095001234", password: "secret", login_mode: "worker" }),
-    {
-      ...baseDependencies(),
-      hostScope: "bi",
-      workerPortalEnabled: true,
-      createClient: async () => {
-        biPreAuthCalls += 1;
-        return successClient();
+  for (const payload of [
+    { email: "001095001234", password: "secret", login_mode: "worker" },
+    { email: "vnd_alpha", password: "secret", login_mode: "partner" },
+  ]) {
+    const biDeniedModeRes = await createAuthLoginResponse(
+      request("/api/auth/login", payload),
+      {
+        ...baseDependencies(),
+        hostScope: "bi",
+        workerPortalEnabled: true,
+        partnerPortalEnabled: true,
+        createClient: async () => {
+          biPreAuthCalls += 1;
+          return successClient();
+        },
       },
-    },
-  );
-  assert.equal(biWorkerModeRes.status, 403);
-  assert.equal((await biWorkerModeRes.json()).code, "AUTH_LOGIN_MODE_MISMATCH");
+    );
+    assert.equal(biDeniedModeRes.status, 403, payload.login_mode);
+    assert.equal((await biDeniedModeRes.json()).code, "AUTH_LOGIN_MODE_MISMATCH", payload.login_mode);
+  }
   assert.equal(biPreAuthCalls, 0);
 
-  let biWorkerSignOuts = 0;
-  const biWorkerActorRes = await createAuthLoginResponse(
-    request("/api/auth/login", { email: "user@example.com", password: "secret", login_mode: "hrp" }),
-    {
-      ...baseDependencies(),
-      hostScope: "bi",
-      createClient: async () =>
-        successClient({
-          signOut: async (opts) => {
-            assert.deepEqual(opts, { scope: "local" });
-            biWorkerSignOuts += 1;
-            return { error: null };
-          },
-        }),
-      resolveActor: async () => ({ ok: true, actor: workerActor }),
-    },
-  );
-  assert.equal(biWorkerActorRes.status, 403);
-  assert.equal((await biWorkerActorRes.json()).code, "AUTH_LOGIN_MODE_MISMATCH");
-  assert.equal(biWorkerSignOuts, 1);
+  for (const [label, blockedActor] of [
+    ["worker", workerActor],
+    ["partner", partnerActor],
+  ]) {
+    let biActorSignOuts = 0;
+    const biBlockedActorRes = await createAuthLoginResponse(
+      request("/api/auth/login", { email: "user@example.com", password: "secret", login_mode: "hrp" }),
+      {
+        ...baseDependencies(),
+        hostScope: "bi",
+        partnerPortalEnabled: true,
+        createClient: async () =>
+          successClient({
+            signOut: async (opts) => {
+              assert.deepEqual(opts, { scope: "local" });
+              biActorSignOuts += 1;
+              return { error: null };
+            },
+          }),
+        resolveActor: async () => ({ ok: true, actor: blockedActor }),
+      },
+    );
+    assert.equal(biBlockedActorRes.status, 403, label);
+    assert.equal((await biBlockedActorRes.json()).code, "AUTH_LOGIN_MODE_MISMATCH", label);
+    assert.equal(biActorSignOuts, 1, label);
+  }
 
-  // 5) bi allows both HRP and Partner logins
+  // 5) bi allows internal HRP login only
   const biHrpRes = await createAuthLoginResponse(
     request("/api/auth/login", { email: "user@example.com", password: "secret", login_mode: "hrp" }),
     {
@@ -1404,18 +1416,7 @@ test("hostScope enforces public-jobs vs bi isolation across login, session, and 
   );
   assert.equal(biHrpRes.status, 200);
 
-  const biPartnerRes = await createAuthLoginResponse(
-    request("/api/auth/login", { email: "vnd_alpha", password: "secret", login_mode: "partner" }),
-    {
-      ...baseDependencies(),
-      hostScope: "bi",
-      createClient: async () => successClient(),
-      resolveActor: async () => ({ ok: true, actor: partnerActor }),
-    },
-  );
-  assert.equal(biPartnerRes.status, 200);
-
-  // 6) Session hostScope rejects HRP on public-jobs and worker on bi with 403 ACCOUNT_NOT_AVAILABLE
+  // 6) Session hostScope rejects HRP on public-jobs and worker/partner on bi with 403 ACCOUNT_NOT_AVAILABLE
   const pubSessionHrp = await createAuthSessionResponse(
     async () => ({ actor: { ok: true, actor } }),
     { hostScope: "public-jobs" },
@@ -1423,12 +1424,17 @@ test("hostScope enforces public-jobs vs bi isolation across login, session, and 
   assert.equal(pubSessionHrp.status, 403);
   assert.deepEqual(await pubSessionHrp.json(), { ok: false, code: "ACCOUNT_NOT_AVAILABLE" });
 
-  const biSessionWorker = await createAuthSessionResponse(
-    async () => ({ actor: { ok: true, actor: workerActor } }),
-    { hostScope: "bi" },
-  );
-  assert.equal(biSessionWorker.status, 403);
-  assert.deepEqual(await biSessionWorker.json(), { ok: false, code: "ACCOUNT_NOT_AVAILABLE" });
+  for (const [label, blockedActor] of [
+    ["worker", workerActor],
+    ["partner", partnerActor],
+  ]) {
+    const biSessionBlocked = await createAuthSessionResponse(
+      async () => ({ actor: { ok: true, actor: blockedActor } }),
+      { hostScope: "bi" },
+    );
+    assert.equal(biSessionBlocked.status, 403, label);
+    assert.deepEqual(await biSessionBlocked.json(), { ok: false, code: "ACCOUNT_NOT_AVAILABLE" });
+  }
 
   assert.equal(
     (await createAuthSessionResponse(async () => ({ actor: { ok: true, actor: partnerActor } }), { hostScope: "public-jobs" })).status,
@@ -1439,7 +1445,7 @@ test("hostScope enforces public-jobs vs bi isolation across login, session, and 
     200,
   );
   assert.equal(
-    (await createAuthSessionResponse(async () => ({ actor: { ok: true, actor: partnerActor } }), { hostScope: "bi" })).status,
+    (await createAuthSessionResponse(async () => ({ actor: { ok: true, actor } }), { hostScope: "bi" })).status,
     200,
   );
 

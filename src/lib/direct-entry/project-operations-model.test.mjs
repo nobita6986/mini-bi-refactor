@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  assignmentStatusLabel,
   buildAssignRequest,
   buildCreateRequest,
   buildRenameRequest,
@@ -9,6 +10,7 @@ import {
   buildUnassignRequest,
   buildUpdateProjectLocationRequest,
   candidateLabel,
+  canRevokeAssignment,
   classifyResponse,
   executeProjectRequest,
   filterProjects,
@@ -330,21 +332,49 @@ test("F3: mutationProjectVersion doc project_version, KHONG dung assignment vers
   assert.equal(mutationProjectVersion(null), null);
 });
 
-test("W06A-R2: 3-way split current / future / history", () => {
-  const make = (id, effective, validTo, from) => ({ assignment_id: id, project_id: "p1",
-    project_version: 1, manager_recruiter_id: RECRUITER, valid_from: from, valid_to: validTo,
-    effective, version: 1, revoked_at: validTo, created_at: from });
-  const split = splitAssignments([
-    make("cur", true, null, "2026-10-01"),        // effective now
-    make("fut", false, null, "2026-11-01"),       // open, future valid_from
-    make("his", false, "2026-09-30", "2026-09-01"), // closed/revoked
-  ]);
-  assert.equal(split.current.length, 1);
-  assert.equal(split.current[0].assignment_id, "cur");
-  assert.equal(split.future.length, 1);
-  assert.equal(split.future[0].assignment_id, "fut", "future must NOT be history");
-  assert.equal(split.history.length, 1);
-  assert.equal(split.history[0].assignment_id, "his");
+test("2-way split current / history retires legacy upcoming bucket and keeps open inactive-recruiter rows revocable in history", () => {
+  const make = (id, effective, validTo, from, revokedAt = validTo) => ({
+    assignment_id: id,
+    project_id: "p1",
+    project_version: 1,
+    manager_recruiter_id: RECRUITER,
+    valid_from: from,
+    valid_to: validTo,
+    effective,
+    version: 1,
+    revoked_at: revokedAt,
+    created_at: from,
+  });
+  const active = make("cur", true, null, "2026-10-01", null);
+  const inactiveOpen = make("inactive-open", false, null, "2026-11-01", null);
+  const ended = make("ended", false, "2026-09-30", "2026-09-01", null);
+  const revoked = make("revoked", false, "2026-08-31", "2026-08-01", "2026-08-31T10:00:00Z");
+  const revokedButEffective = make("revoked-eff", true, null, "2026-07-01", "2026-07-02T10:00:00Z");
+
+  const split = splitAssignments([active, inactiveOpen, ended, revoked, revokedButEffective]);
+  assert.equal("future" in split, false, "future bucket is retired");
+  assert.deepEqual(
+    split.current.map((row) => row.assignment_id),
+    ["cur"],
+  );
+  assert.deepEqual(
+    split.history.map((row) => row.assignment_id),
+    ["inactive-open", "ended", "revoked", "revoked-eff"],
+  );
+
+  assert.equal(canRevokeAssignment(active), true);
+  assert.equal(canRevokeAssignment(inactiveOpen), true, "open non-effective row remains revocable");
+  assert.equal(canRevokeAssignment(ended), false);
+  assert.equal(canRevokeAssignment(revoked), false);
+  assert.equal(canRevokeAssignment(revokedButEffective), false);
+
+  assert.equal(assignmentStatusLabel(active), "Hiệu lực từ 2026-10-01");
+  assert.equal(
+    assignmentStatusLabel(inactiveOpen),
+    "Ngừng hiệu lực (nhân sự ngừng hoạt động) · Từ 2026-11-01",
+  );
+  assert.equal(assignmentStatusLabel(ended), "Đã kết thúc · 2026-09-01 → 2026-09-30");
+  assert.equal(assignmentStatusLabel(revoked), "Đã thu hồi · 2026-08-01 → 2026-08-31");
 });
 
 test("W06A-R2: parse candidates + label (name/code, never auth/user)", () => {

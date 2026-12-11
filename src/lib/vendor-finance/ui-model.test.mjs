@@ -44,6 +44,7 @@ import {
   encodeSharedAdvanceMovementsCursor,
 } from "./vendor-finance-contract.ts";
 import {
+  ADMIN_GRANT_STATE_LABELS_VI,
   BALANCE_FILTER_LABELS_VI,
   DUE_STATUS_FILTER_LABELS_VI,
   GROUP_BY_LABELS_VI,
@@ -4052,4 +4053,14 @@ test("Finance v2 UAT R2: mixed PAYMENT_RECORDED/DEBT_RECORDED entry page (All-Ti
   assert.equal(ctxWithLogin.vendors[0].account_username, null);
   assert.equal(ctxWithLogin.collaborators[0].account_username, "diep.vd");
   assert.equal(ctxWithLogin.partners[0].account_username, "diep.vd");
+});
+
+test("legacy SCHEDULED admin grant label uses Chưa kích hoạt and retires legacy scheduled label", () => {
+  assert.deepEqual(ADMIN_GRANT_STATE_LABELS_VI.SCHEDULED, {
+    label: "Chưa kích hoạt",
+    tone: "info",
+  });
+  for (const entry of Object.values(ADMIN_GRANT_STATE_LABELS_VI)) {
+    assert.doesNotMatch(entry.label, /sắp hiệu lực/i);
+  }
 });

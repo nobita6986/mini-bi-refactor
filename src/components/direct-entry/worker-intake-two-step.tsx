@@ -26,6 +26,11 @@ import {
   type FormEvent,
 } from "react";
 
+import {
+  CRM_HANDOFFS_ENDPOINT,
+  CRM_NOTIFICATIONS_CHANGED_EVENT,
+  parseCrmPendingHandoffsResponse,
+} from "@/components/direct-entry/crm-pending-handoffs-panel";
 import { DdmmDateInput } from "@/components/direct-entry/direct-entry-ddmm-date-input";
 import { FormDocumentUploadSlot } from "@/components/direct-entry/direct-entry-multi-entry-form";
 import { useNotify } from "@/components/ui/notify-provider";
@@ -113,6 +118,7 @@ export type WorkerIntakeTwoStepProps = {
   canManageReviewHolds?: boolean;
   initialProjectId?: string;
   initialWorkerId?: string;
+  initialRecruiterId?: string;
   onSaved?: () => void | Promise<void>;
   onRefreshSession?: () => void | Promise<void>;
 };
@@ -155,10 +161,15 @@ function formFromProfile(profile: WorkerProfileSummary): WorkerIntakeStep1Form {
   };
 }
 
-function buildLoginNextUrl(projectId?: string, workerId?: string): string {
+function buildLoginNextUrl(
+  projectId?: string,
+  workerId?: string,
+  recruiterId?: string,
+): string {
   const qs = new URLSearchParams();
   if (projectId) qs.set("project_id", projectId);
   if (workerId) qs.set("worker_id", workerId);
+  if (recruiterId) qs.set("recruiter_id", recruiterId);
   const path = qs.toString() ? `/direct-entry?${qs.toString()}` : "/direct-entry";
   return `/login?next=${encodeURIComponent(path)}`;
 }
@@ -262,6 +273,7 @@ export function WorkerIntakeTwoStep({
   canManageReviewHolds = false,
   initialProjectId,
   initialWorkerId,
+  initialRecruiterId,
   onSaved,
   onRefreshSession,
 }: WorkerIntakeTwoStepProps) {
@@ -318,6 +330,11 @@ export function WorkerIntakeTwoStep({
   const [initialWorkerLoadError, setInitialWorkerLoadError] = useState<string | null>(null);
   const [initialWorkerLoading, setInitialWorkerLoading] = useState(false);
 
+  // CRM pending handoffs unobtrusive reminder banner above Step 1
+  const [crmPendingHandoffCount, setCrmPendingHandoffCount] = useState(0);
+  const [crmBannerDismissed, setCrmBannerDismissed] = useState(false);
+  const [crmHandoffRefreshTick, setCrmHandoffRefreshTick] = useState(0);
+
   // Step 2 attach state
   const [step2Busy, setStep2Busy] = useState(false);
   const [step2Error, setStep2Error] = useState<WorkerIntakeError | null>(null);
@@ -328,6 +345,7 @@ export function WorkerIntakeTwoStep({
   const searchAbortRef = useRef<AbortController | null>(null);
   const searchSeqRef = useRef(0);
   const lookupRunSeqRef = useRef(0);
+  const appliedInitialRecruiterKeyRef = useRef<string | null>(null);
 
   const projectOptions = useMemo(() => {
     const projects = catalog?.projects ?? [];
@@ -473,6 +491,67 @@ export function WorkerIntakeTwoStep({
       active = false;
     };
   }, [defaultLaborType, initialProjectId, initialWorkerId, today]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch(CRM_HANDOFFS_ENDPOINT, {
+      cache: "no-store",
+      credentials: "same-origin",
+      signal: controller.signal,
+      headers: { accept: "application/json" },
+    })
+      .then(async (response) => {
+        if (controller.signal.aborted) return;
+        if (response.status !== 200) {
+          setCrmPendingHandoffCount(0);
+          return;
+        }
+        const body = (await response.json().catch(() => null)) as unknown;
+        if (controller.signal.aborted) return;
+        const parsed = parseCrmPendingHandoffsResponse(body);
+        setCrmPendingHandoffCount(parsed.total_count);
+      })
+      .catch(() => {
+        // Fail-open silently on network/auth errors so /direct-entry is never disrupted.
+      });
+    return () => {
+      controller.abort();
+    };
+  }, [crmHandoffRefreshTick]);
+
+  // Prefill Step 2 Nguồn tuyển + Người tuyển once from CRM handoff deep-link (?recruiter_id=...)
+  // without overriding any manual choice made by QLDA.
+  useEffect(() => {
+    if (!initialRecruiterId || !catalog) return;
+    const targetId = initialRecruiterId.trim().toLowerCase();
+    const matched = catalog.recruiters.find(
+      (r) => r.recruiter_id.toLowerCase() === targetId,
+    );
+    if (!matched) return;
+    const applyKey = `${initialWorkerId ?? ""}:${targetId}`;
+    if (appliedInitialRecruiterKeyRef.current === applyKey) return;
+    appliedInitialRecruiterKeyRef.current = applyKey;
+
+    let active = true;
+    void Promise.resolve().then(() => {
+      if (!active) return;
+      setDraft((current) => {
+        if (current.step2Form.recruiter_id !== "") return current;
+        return {
+          ...current,
+          step2Form: {
+            ...current.step2Form,
+            provider_type: matched.provider_type === "vendor" ? "vendor" : "hrp",
+            recruiter_id: matched.recruiter_id,
+            collaborator_id: "",
+          },
+        };
+      });
+    });
+    return () => {
+      active = false;
+    };
+  }, [catalog, initialRecruiterId, initialWorkerId]);
 
   // Apply default labor_type once catalog finishes loading if still empty.
   useEffect(() => {
@@ -1452,6 +1531,12 @@ export function WorkerIntakeTwoStep({
         }));
         clearWorkerIntakeDraft();
         setStep2Outcome({ kind: "attached", result: res.data, projectName });
+        if (res.data.submission_state === "SUBMITTED") {
+          setCrmHandoffRefreshTick((tick) => tick + 1);
+          if (typeof window !== "undefined") {
+            window.dispatchEvent(new Event(CRM_NOTIFICATIONS_CHANGED_EVENT));
+          }
+        }
         notify.success({
           title:
             res.data.submission_state === "DRAFT"
@@ -1520,6 +1605,7 @@ export function WorkerIntakeTwoStep({
   const reauthHref = buildLoginNextUrl(
     draft.step2Form.project_id || initialProjectId,
     draft.selectedProfile?.worker_id || initialWorkerId,
+    draft.step2Form.recruiter_id || initialRecruiterId,
   );
 
   const activeOtherHomeEpisodes = useMemo(
@@ -1617,6 +1703,44 @@ export function WorkerIntakeTwoStep({
         <div className={`${styles.alertBox} ${styles.alertError}`} role="alert">
           <strong>Không tải được hồ sơ từ liên kết.</strong>
           <span>{initialWorkerLoadError}</span>
+        </div>
+      )}
+
+      {draft.step === 1 && crmPendingHandoffCount > 0 && !crmBannerDismissed && (
+        <div
+          role="status"
+          data-testid="intake-crm-handoff-banner"
+          className={`${styles.alertBox} ${styles.alertInfo}`}
+          style={{
+            flexDirection: "row",
+            flexWrap: "wrap",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: 12,
+          }}
+        >
+          <span>
+            Có <strong>{crmPendingHandoffCount}</strong> ứng viên từ CRM đang chờ bạn tiếp nhận vào
+            dự án.
+          </span>
+          <div className={styles.actionRow} style={{ marginTop: 0 }}>
+            <Link
+              href="/direct-entry/workers?tab=crm-handoff"
+              data-testid="intake-crm-handoff-link"
+              className={styles.secondaryBtn}
+            >
+              Mở danh sách chờ tiếp nhận
+            </Link>
+            <button
+              type="button"
+              data-testid="intake-crm-handoff-dismiss"
+              aria-label="Ẩn thông báo chờ tiếp nhận từ CRM"
+              className={styles.secondaryBtn}
+              onClick={() => setCrmBannerDismissed(true)}
+            >
+              <X aria-hidden="true" className="h-4 w-4" />
+            </button>
+          </div>
         </div>
       )}
 

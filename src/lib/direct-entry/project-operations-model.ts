@@ -610,30 +610,56 @@ export async function executeProjectRequest(
 /* ---------- view ---------- */
 
 /**
- * W06A-R2: 3-way assignment view.
- * - current: effective at authorization date (valid_to null, valid_from <= auth).
- * - future:  OPEN with a future valid_from (valid_to null, effective false).
- * - history: closed/revoked (valid_to is not null).
- * Labels derive from the authoritative effective flag + valid_from/valid_to.
+ * 2-way assignment view:
+ * - current: active & effective (`effective === true && valid_to === null && revoked_at === null`).
+ * - history: revoked, ended (`valid_to !== null`), or non-effective (`effective === false`,
+ *   e.g. inactive recruiter).
  */
 export function splitAssignments(assignments: readonly AssignmentView[]): {
   current: AssignmentView[];
-  future: AssignmentView[];
   history: AssignmentView[];
 } {
   const current: AssignmentView[] = [];
-  const future: AssignmentView[] = [];
   const history: AssignmentView[] = [];
   for (const assignment of assignments) {
-    if (assignment.valid_to !== null) history.push(assignment);
-    else if (assignment.effective) current.push(assignment);
-    else future.push(assignment);
+    if (
+      assignment.effective === true &&
+      assignment.valid_to === null &&
+      assignment.revoked_at === null
+    ) {
+      current.push(assignment);
+    } else {
+      history.push(assignment);
+    }
   }
   const byStart = (a: AssignmentView, b: AssignmentView) => (a.valid_from < b.valid_from ? 1 : -1);
   current.sort(byStart);
-  future.sort(byStart);
   history.sort(byStart);
-  return { current, future, history };
+  return { current, history };
+}
+
+export function canRevokeAssignment(assignment: AssignmentView): boolean {
+  return assignment.valid_to === null && assignment.revoked_at === null;
+}
+
+export function assignmentStatusLabel(
+  assignment: AssignmentView,
+  formatDate: (value: string | null) => string = (value) => value ?? "—",
+): string {
+  if (assignment.revoked_at !== null) {
+    return (
+      "Đã thu hồi · " + formatDate(assignment.valid_from) + " → " + formatDate(assignment.valid_to)
+    );
+  }
+  if (assignment.valid_to !== null) {
+    return (
+      "Đã kết thúc · " + formatDate(assignment.valid_from) + " → " + formatDate(assignment.valid_to)
+    );
+  }
+  if (assignment.effective) {
+    return "Hiệu lực từ " + formatDate(assignment.valid_from);
+  }
+  return "Ngừng hiệu lực (nhân sự ngừng hoạt động) · Từ " + formatDate(assignment.valid_from);
 }
 
 export type ManagerCandidate = {

@@ -73,7 +73,7 @@ function makeFullAdminSession() {
   });
 }
 
-test("business descriptors cover all active CAPABILITIES and all 11 module roles (vendor_finance, leave, crm) with zero technical scope jargon", () => {
+test("business descriptors cover all active CAPABILITIES and all 12 module roles (vendor_finance, leave, crm) with zero technical scope jargon", () => {
   assert.equal(CAPABILITY_BUSINESS_DESCRIPTORS.length, CAPABILITIES.length);
   const described = new Set(CAPABILITY_BUSINESS_DESCRIPTORS.map((d) => d.capability));
   assert.deepEqual([...described].sort(), [...CAPABILITIES].sort());
@@ -87,6 +87,7 @@ test("business descriptors cover all active CAPABILITIES and all 11 module roles
     "CRM_MANAGER",
     "CRM_ADMIN",
     "CRM_BOD_VIEWER",
+    "CRM_DISPUTE_RESOLVER",
   ]);
   const expectedModuleRoleKeys = [
     ...VENDOR_FINANCE_MODULE_ROLES.map((r) => `vendor_finance:${r}`),
@@ -99,10 +100,13 @@ test("business descriptors cover all active CAPABILITIES and all 11 module roles
     expectedModuleRoleKeys,
   );
   const crmDescriptors = MODULE_ROLE_BUSINESS_DESCRIPTORS.filter((d) => d.module_code === "crm");
-  assert.equal(crmDescriptors.length, 4);
+  assert.equal(crmDescriptors.length, 5);
   for (const d of MODULE_ROLE_BUSINESS_DESCRIPTORS) {
     assert.ok(d.label.trim().length > 0 && d.description.trim().length > 0 && d.category.trim().length > 0);
-    assert.doesNotMatch(d.label, /GLOBAL|CONTEXTUAL|scope|NORMAL|SHARED|SERVICE|CRM_AGENT|CRM_MANAGER|CRM_ADMIN|CRM_BOD_VIEWER/i);
+    assert.doesNotMatch(
+      d.label,
+      /GLOBAL|CONTEXTUAL|scope|NORMAL|SHARED|SERVICE|CRM_AGENT|CRM_DISPUTE_RESOLVER|CRM_MANAGER|CRM_ADMIN|CRM_BOD_VIEWER/i,
+    );
   }
   for (const d of crmDescriptors) {
     assert.equal(d.category, "Chăm sóc NLĐ — CRM");
@@ -214,6 +218,7 @@ test("request parsers reject forbidden authority/scope fields, SYSTEM_ADMIN crea
     capabilities: [],
     module_roles: [
       { module_code: "crm", role_code: "CRM_BOD_VIEWER" },
+      { module_code: "crm", role_code: "CRM_DISPUTE_RESOLVER" },
       { module_code: "crm", role_code: "CRM_ADMIN" },
     ],
   });
@@ -221,6 +226,7 @@ test("request parsers reject forbidden authority/scope fields, SYSTEM_ADMIN crea
   assert.deepEqual(crmUpdate.value.module_roles, [
     { module_code: "crm", role_code: "CRM_ADMIN" },
     { module_code: "crm", role_code: "CRM_BOD_VIEWER" },
+    { module_code: "crm", role_code: "CRM_DISPUTE_RESOLVER" },
   ]);
 
   for (const badRole of [

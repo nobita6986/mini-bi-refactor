@@ -15,6 +15,7 @@ const legacyRedirectPath = new RegExp(`^(?:/|/viec-lam(?:/${SEGMENT})?/?|/(?:gio
 const portalAuthReadPaths = /^\/(?:login|api\/auth\/session)\/?$/;
 const portalAuthWritePaths = /^\/api\/auth\/(?:login|logout|change-password)\/?$/;
 const christmasLoginSkinAsset = /^\/skins\/christmas-2006\/[a-z0-9-]+\.(?:jpg|svg|ttf)$/;
+const portalAboutAsset = /^\/portal-about\/[a-z0-9-]+\.(?:webp|jpg|png)$/;
 
 const workerPages = /^\/worker(?:\/(?:profile|history|account|attendance|payroll|salary-advances))?\/?$/;
 const workerReadApis =
@@ -22,6 +23,8 @@ const workerReadApis =
 const workerWriteApis = /^\/api\/worker\/attendance\/punch\/?$/;
 
 const partnerPages = /^\/partner(?:\/(?:recruitment|workers|finance|profile|change-password))?\/?$/;
+const partnerActivatePage = /^\/activate\/?$/;
+const partnerActivateApi = /^\/api\/auth\/activate-partner\/?$/;
 const partnerReadApis =
   /^\/api\/partner\/(?:recruitment\/summary|workers|finance(?:\/(?:transactions|monthly))?)\/?$/;
 const partnerProfileApi = /^\/api\/partner\/profile\/?$/;
@@ -51,6 +54,7 @@ export type PortalRouteAction =
   | "worker-read"
   | "worker-write"
   | "partner-read"
+  | "partner-write"
   | "partner-profile"
   | "deny";
 
@@ -150,7 +154,9 @@ export function portalRoute(
 
   const role = resolvePortalHostRole(host, options);
   if (role === "bi") {
-    return /^\/(?:portal|viec-lam|api\/public\/jobs|worker|api\/worker)(?:\/|$)/.test(path)
+    return /^\/(?:portal|viec-lam|api\/public\/jobs|worker|api\/worker|partner|api\/partner|activate|api\/auth\/activate-partner)(?:\/|$)/.test(
+      path,
+    )
       ? "deny"
       : "staff";
   }
@@ -174,7 +180,10 @@ export function portalRoute(
 
   if (partnerEnabled) {
     if (partnerProfileApi.test(path)) return "partner-profile";
-    if (partnerPages.test(path) || partnerReadApis.test(path)) return "partner-read";
+    if (partnerActivateApi.test(path)) return "partner-write";
+    if (partnerPages.test(path) || partnerActivatePage.test(path) || partnerReadApis.test(path)) {
+      return "partner-read";
+    }
   }
 
   if (
@@ -196,6 +205,7 @@ export function portalRoute(
     path.startsWith("/_next/static/") ||
     path === "/brand/hrpartner-logo.png" ||
     christmasLoginSkinAsset.test(path) ||
+    portalAboutAsset.test(path) ||
     path === "/favicon.ico"
   ) {
     return "public";
@@ -253,7 +263,12 @@ export function resolvePortalProxyDecision(input: {
   }
 
   let methodAllowed = false;
-  if (action === "public-apply" || action === "portal-auth-write" || action === "worker-write") {
+  if (
+    action === "public-apply" ||
+    action === "portal-auth-write" ||
+    action === "worker-write" ||
+    action === "partner-write"
+  ) {
     methodAllowed = upperMethod === "POST";
   } else if (action === "partner-profile") {
     methodAllowed = isReadMethod || upperMethod === "PATCH";

@@ -42,14 +42,30 @@ export default async function CrmManagementPage({
     resolveCrmAccessForRequest(),
   ]);
 
-  if (!access.canAccess || (!access.canManageCrm && !access.canViewBodAnalytics)) {
+  const canResolveDisputes = Boolean(
+    access.canResolveDisputes ?? access.canManageCrm,
+  );
+
+  if (
+    !access.canAccess ||
+    (!access.canManageCrm && !canResolveDisputes && !access.canViewBodAnalytics)
+  ) {
     return <AccessDenied />;
   }
 
   const requestedTab = parseManagementTab(resolvedSearchParams?.tab);
   let initialTab: CrmManagementTab = "queue";
   let focusWeights = false;
-  if (!access.canManageCrm) {
+  if (!access.canManageCrm && canResolveDisputes) {
+    if (
+      access.canViewBodAnalytics &&
+      (requestedTab === "weights" || requestedTab === "analytics")
+    ) {
+      initialTab = requestedTab;
+    } else {
+      initialTab = "reconcile";
+    }
+  } else if (!access.canManageCrm) {
     initialTab = requestedTab === "weights" ? "weights" : "analytics";
   } else if (requestedTab === "weights") {
     initialTab = "settings";

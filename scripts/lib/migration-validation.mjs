@@ -887,8 +887,54 @@ export const BI_UNIVERSAL_HOME_MIGRATION_NAME =
 export const BI_UNIVERSAL_HOME_RPC_SIGNATURES = Object.freeze([
   "public.bi_home_get_summary_v1(uuid, uuid)",
 ]);
+export const CRM_QLDA_HANDOFF_MIGRATION_NAME =
+  "20261211120000_crm_qlda_handoff_retire_scheduled_and_cleanups.sql";
+export const CRM_QLDA_HANDOFF_RPC_SIGNATURES = Object.freeze([
+  "public.crm_list_pm_pending_handoffs_v1(uuid, uuid, text)",
+  "public.crm_reject_pm_handoff_v1(uuid, uuid, uuid, text, text)",
+]);
+export const CRM_QLDA_HANDOFF_REPLACED_RPC_SIGNATURES = Object.freeze([
+  "public.crm_get_care_cycle_detail_v1(uuid, uuid, uuid)",
+  "public.crm_get_conversation_thread_v1(uuid, uuid, uuid, uuid, uuid, integer)",
+  "public.crm_upsert_appointment_v1(uuid, uuid, uuid, uuid, integer, text, text, timestamp with time zone, text, uuid, text, text, text)",
+  "public.crm_link_tier1_worker_conversion_v1(uuid, uuid, uuid, uuid, text, text, text)",
+  "public.crm_convert_tier1_by_cccd_v1(uuid, uuid, uuid, text, text, date, text, text, text, text, text, text)",
+]);
+export const CRM_PENDING_INTAKE_MISMATCH_MIGRATION_NAME =
+  "20261211150000_crm_pending_intake_column_mismatch_review_and_home_handoffs.sql";
+export const CRM_PENDING_INTAKE_MISMATCH_RPC_SIGNATURES = Object.freeze([
+  "public.crm_acknowledge_intake_mismatch_v1(uuid, uuid, uuid, text, text)",
+]);
+export const CRM_PENDING_INTAKE_MISMATCH_REPLACED_RPC_SIGNATURES = Object.freeze([
+  "public.crm_get_care_cycle_detail_v1(uuid, uuid, uuid)",
+  "public.crm_link_tier1_worker_conversion_v1(uuid, uuid, uuid, uuid, text, text, text)",
+  "public.crm_list_pm_pending_handoffs_v1(uuid, uuid, text)",
+  "public.crm_list_care_cycles_v4(uuid, uuid, text, text, text, uuid, text, uuid, uuid, text, boolean, boolean, boolean, integer, integer, uuid[], text, text, text, text, integer, boolean, boolean, text)",
+  "public.crm_get_analytics_summary_v1(uuid, uuid, date, date, text, uuid, text)",
+  "public.crm_resolve_attribution_dispute_v1(uuid, uuid, uuid, integer, text, text, text)",
+  "public.crm_resolve_reconcile_conversion_v1(uuid, uuid, uuid, integer, text, text, uuid, text)",
+  "public.crm_upsert_tag_v1(uuid, uuid, uuid, integer, text, text, text, text, integer, boolean, text)",
+  "public.bi_home_get_summary_v1(uuid, uuid)",
+]);
+export const CRM_DISPUTE_QLDA_AND_RESOLVER_MIGRATION_NAME =
+  "20261211184500_crm_dispute_qlda_notify_recheck_and_delegated_resolver.sql";
+export const CRM_DISPUTE_QLDA_AND_RESOLVER_RPC_SIGNATURES = Object.freeze([
+  "public.crm_recheck_cycle_dispute_status_v1(uuid, uuid, uuid, text)",
+  "public.crm_respond_qlda_attribution_dispute_v1(uuid, uuid, uuid, text, text, text)",
+]);
+export const CRM_DISPUTE_QLDA_AND_RESOLVER_REPLACED_RPC_SIGNATURES = Object.freeze([
+  "public.crm_resolve_actor_access(uuid, uuid)",
+  "public.crm_list_notifications_v1(uuid, uuid, integer)",
+  "public.crm_mark_notifications_read_v1(uuid, uuid, uuid[], boolean)",
+  "public.crm_create_attribution_dispute_v1(uuid, uuid, uuid, text, uuid, text)",
+  "public.crm_list_reconcile_queue_v1(uuid, uuid, text, integer, integer)",
+  "public.crm_list_attribution_disputes_v1(uuid, uuid, text, integer, integer)",
+  "public.crm_resolve_attribution_dispute_v1(uuid, uuid, uuid, integer, text, text, text)",
+  "public.crm_resolve_reconcile_conversion_v1(uuid, uuid, uuid, integer, text, text, uuid, text)",
+  "public.crm_list_pm_pending_handoffs_v1(uuid, uuid, text)",
+]);
 export const WORKER_IDENTITY_TEMPORARY_LOAN_MIGRATION_NAME =
-  "20261211160000_worker_identity_temporary_loan_secondment.sql";
+  "20261211220000_worker_identity_temporary_loan_secondment.sql";
 export const WORKER_IDENTITY_TEMPORARY_LOAN_RPC_SIGNATURES = Object.freeze([
   "public.worker_identity_confirm_temporary_loan(uuid, uuid, uuid, text, text, text)",
 ]);
@@ -1299,6 +1345,9 @@ export function buildS0T1CAppliedFlags(appliedMapOrSet) {
     crmV1Offboarding3SourcesApplied: has(CRM_V1_OFFBOARDING_3_SOURCES_MIGRATION_NAME),
     crmV1Hotfix2Applied: has(CRM_V1_HOTFIX2_MIGRATION_NAME),
     crmV1UnifiedPoolApplied: has(CRM_V1_UNIFIED_POOL_MIGRATION_NAME),
+    crmQldaHandoffApplied: has(CRM_QLDA_HANDOFF_MIGRATION_NAME),
+    crmPendingIntakeMismatchApplied: has(CRM_PENDING_INTAKE_MISMATCH_MIGRATION_NAME),
+    crmDisputeQldaAndResolverApplied: has(CRM_DISPUTE_QLDA_AND_RESOLVER_MIGRATION_NAME),
   };
 }
 
@@ -1405,6 +1454,9 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
     crmV1Offboarding3SourcesApplied = false,
     crmV1Hotfix2Applied = false,
     crmV1UnifiedPoolApplied = false,
+    crmQldaHandoffApplied = false,
+    crmPendingIntakeMismatchApplied = false,
+    crmDisputeQldaAndResolverApplied = false,
   } = flags ?? {};
 
   const rawBaseAllowlist = extractS0T1CAllowlistSignatures(migrationSql);
@@ -1616,6 +1668,9 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
     ...(crmV1Offboarding3SourcesApplied ? CRM_V1_OFFBOARDING_3_SOURCES_RPC_SIGNATURES : []),
     ...(crmV1Hotfix2Applied ? CRM_V1_HOTFIX2_RPC_SIGNATURES : []),
     ...(crmV1UnifiedPoolApplied ? CRM_V1_UNIFIED_POOL_RPC_SIGNATURES : []),
+    ...(crmQldaHandoffApplied ? CRM_QLDA_HANDOFF_RPC_SIGNATURES : []),
+    ...(crmPendingIntakeMismatchApplied ? CRM_PENDING_INTAKE_MISMATCH_RPC_SIGNATURES : []),
+    ...(crmDisputeQldaAndResolverApplied ? CRM_DISPUTE_QLDA_AND_RESOLVER_RPC_SIGNATURES : []),
   ]
     .filter((sig) => !pr28CleanupApplied || !PR28_CLEANUP_RETIRED_RPC_SIGNATURES.includes(sig))
     .filter(

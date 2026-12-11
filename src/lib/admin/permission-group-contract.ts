@@ -26,6 +26,7 @@ export const CRM_MODULE_ROLES = [
   "CRM_MANAGER",
   "CRM_ADMIN",
   "CRM_BOD_VIEWER",
+  "CRM_DISPUTE_RESOLVER",
 ] as const;
 export type CrmModuleRoleCode = (typeof CRM_MODULE_ROLES)[number];
 
@@ -239,6 +240,13 @@ export const MODULE_ROLE_BUSINESS_DESCRIPTORS: readonly ModuleRoleBusinessDescri
     category: "Chăm sóc NLĐ — CRM",
     label: "Xem báo cáo chăm sóc NLĐ (Ban Giám đốc)",
     description: "Xem tổng quan phễu tiếp nhận, hiệu suất và báo cáo chăm sóc NLĐ toàn công ty.",
+  },
+  {
+    module_code: "crm",
+    role_code: "CRM_DISPUTE_RESOLVER",
+    category: "Chăm sóc NLĐ — CRM",
+    label: "Giải quyết khiếu nại & đối soát ghi công (CRM)",
+    description: "Nhận thông báo và phê duyệt hoặc từ chối khiếu nại, đối soát ghi công CRM (có thể ủy quyền độc lập).",
   },
 ];
 

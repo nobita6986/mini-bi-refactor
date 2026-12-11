@@ -92,6 +92,7 @@ const POSTGRES_TEST_FILES = new Set([
   "scripts/crm-v1-phase4-db.test.mjs",
   "scripts/crm-v1-hotfix2-db.test.mjs",
   "scripts/bi-home-summary-db.test.mjs",
+  "scripts/crm-qlda-handoff-db.test.mjs",
   "scripts/worker-temporary-loan-db.test.mjs",
 ]);
 // shortcut: median suite durations (s) from green CI runs #368-#374
@@ -304,6 +305,7 @@ const POSTGRES_TEST_WEIGHTS = {
   "test:crm-v1-phase4": 14,
   "test:crm-v1-hotfix2": 21,
   "test:bi-home-db": 15,
+  "test:crm-qlda-handoff": 18,
   "test:wp10-7-3b-team-leader-authz-managed-cutover": 11.6,
   "test:pr28-cleanup-preflight": 9.2,
   "test:vendor-referrer-attribution": 9,

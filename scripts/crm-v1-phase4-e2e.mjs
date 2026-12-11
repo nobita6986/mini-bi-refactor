@@ -43,7 +43,7 @@
  *        sanitizes cleanly to `GENERAL` with 0 Vendor leads/403s, direct Vendor pool API returns 403;
  *        `CRM_MANAGER` sees `crm-today-vendor-pool-card`, `crm-chip-vendor-pool`, `Nguồn Vendor`, and
  *        partner name; after Manager explicitly `ASSIGN`s a Vendor lead to `CRM_AGENT_A`, Agent sees
- *        unmasked phone + neutral `NLĐ cũ OFF` with ZERO `Nguồn Vendor` or partner name on Table,
+ *        unmasked phone + neutral `NLĐ cũ nghỉ` with ZERO `Nguồn Vendor` or partner name on Table,
  *        Kanban, and `CrmLeadDrawer` (while `NLĐ nghỉ · CTV` remains unredacted).
  *   6. Responsive & Dual-Skin Matrix (`hr-partner` & `hrpartner-glass` × `1440x900` & `390x844`):
  *      - Full-window screenshots & layout checks across `/crm/management?tab=weights`,
@@ -2521,7 +2521,7 @@ try {
   );
 
   // 4e. Hotfix #4 Manager-Only Vendor Pool on `/crm` & `/crm/leads`:
-  // Agent A cannot see/access Vendor pool & sees assigned Vendor lead redacted as neutral `NLĐ cũ OFF`;
+  // Agent A cannot see/access Vendor pool & sees assigned Vendor lead redacted as neutral `NLĐ cũ nghỉ`;
   // Manager retains full `Kho NLĐ Vendor nghỉ` visibility & explicit `ASSIGN` control.
   await tabAgent.goto(`${BI_ORIGIN}/crm`);
   await tabAgent.waitForFn(
@@ -2652,7 +2652,7 @@ try {
   );
   assert.equal(mgrAssignVendorRes?.affected_count, 1, "Manager ASSIGN of Vendor lead to Agent A must succeed");
 
-  // Agent A views assigned Vendor lead in "Của tôi": unmasked phone + neutral `NLĐ cũ OFF` badge, ZERO `Nguồn Vendor` or partner name
+  // Agent A views assigned Vendor lead in "Của tôi": unmasked phone + neutral `NLĐ cũ nghỉ` badge, ZERO `Nguồn Vendor` or partner name
   await tabAgent.goto(`${BI_ORIGIN}/crm/leads`);
   await tabAgent.waitForFn(
     `Boolean(Array.from(document.querySelectorAll("button")).find((b) => b.innerText.trim() === "Của tôi"))`,
@@ -2668,12 +2668,12 @@ try {
     const text = tr?.innerText || "";
     return {
       hasUnmaskedPhone: text.includes(${JSON.stringify(LIVE_VENDOR_CLAIM_PHONE)}),
-      hasNeutralOffBadge: text.includes("NLĐ cũ OFF"),
+      hasNeutralOffBadge: text.includes("NLĐ cũ nghỉ"),
       vendorRedacted: !text.includes("Nguồn Vendor") && !text.includes(${JSON.stringify(VENDOR_PARTNER_NAME)}),
     };
   })()`);
 
-  // Switch briefly to Kanban to assert redacted card + neutral `NLĐ cũ OFF` badge, then back to Table
+  // Switch briefly to Kanban to assert redacted card + neutral `NLĐ cũ nghỉ` badge, then back to Table
   await tabAgent.clickElement(`Array.from(document.querySelectorAll("button")).find((b) => b.innerText.includes("Kanban"))`);
   await tabAgent.waitForFn(
     `Array.from(document.querySelectorAll("article")).some((a) => a.innerText.includes(${JSON.stringify(LIVE_VENDOR_CLAIM_NAME)}))`,
@@ -2685,7 +2685,7 @@ try {
     return {
       cardFound: Boolean(card),
       hasUnmaskedPhone: text.includes(${JSON.stringify(LIVE_VENDOR_CLAIM_PHONE)}),
-      hasNeutralOffBadge: text.includes("NLĐ cũ OFF"),
+      hasNeutralOffBadge: text.includes("NLĐ cũ nghỉ"),
       vendorRedacted: !text.includes("Nguồn Vendor") && !text.includes(${JSON.stringify(VENDOR_PARTNER_NAME)}),
     };
   })()`);
@@ -2695,7 +2695,7 @@ try {
     "Switched back to Table view",
   );
 
-  // Open CrmLeadDrawer for LIVE_VENDOR_CLAIM_NAME & verify neutral `NLĐ cũ OFF` + unmasked phone + 0 Vendor leakage
+  // Open CrmLeadDrawer for LIVE_VENDOR_CLAIM_NAME & verify neutral `NLĐ cũ nghỉ` + unmasked phone + 0 Vendor leakage
   await tabAgent.clickElement(`(() => {
     const btns = Array.from(document.querySelectorAll("tbody tr button"));
     return btns.find((b) => b.innerText.includes(${JSON.stringify(LIVE_VENDOR_CLAIM_NAME)})) || null;
@@ -2710,13 +2710,13 @@ try {
     return {
       hasName: text.includes(${JSON.stringify(LIVE_VENDOR_CLAIM_NAME)}),
       hasUnmaskedPhone: text.includes(${JSON.stringify(LIVE_VENDOR_CLAIM_PHONE)}),
-      hasNeutralOffBadge: text.includes("NLĐ cũ OFF"),
+      hasNeutralOffBadge: text.includes("NLĐ cũ nghỉ"),
       vendorRedacted: !text.includes("Nguồn Vendor") && !text.includes(${JSON.stringify(VENDOR_PARTNER_NAME)}),
     };
   })()`);
 
   record(
-    "Flow 4e. Hotfix #4 Manager-Only Vendor Pool — Agent A hidden/blocked from Vendor pool & sees assigned Vendor lead redacted as NLĐ cũ OFF; Manager retains full Vendor pool + ASSIGN",
+    "Flow 4e. Hotfix #4 Manager-Only Vendor Pool — Agent A hidden/blocked from Vendor pool & sees assigned Vendor lead redacted as NLĐ cũ nghỉ; Manager retains full Vendor pool + ASSIGN",
     !agentTodayAudit.hasVendorPoolCard &&
       !agentTodayAudit.hasVendorPoolCopy &&
       agentTodayAudit.vendorAbsentToday &&

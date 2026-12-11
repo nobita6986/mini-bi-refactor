@@ -80,6 +80,9 @@ export function CrmManageCard({
   onRefresh: () => void;
 }) {
   const [tab, setTab] = useState<"reconcile" | "inbox">("reconcile");
+  const resolverOnly = Boolean(data?.resolver_only_mode);
+  const openDisputes = data?.open_dispute_items ?? [];
+  const disputeAndReconcileCount = openDisputes.length + (data?.reconcile_items.length ?? 0);
 
   if (status === "degraded") {
     return <HomeDegradedCard cardId="card_crm_manage" title="Điều phối & Đối soát CRM" onRetry={onRefresh} />;
@@ -90,15 +93,19 @@ export function CrmManageCard({
     return (
       <HomeQuietBar
         cardId="card_crm_manage"
-        title="Điều phối & Đối soát CRM"
-        summaryText="Không có đối soát ghi công hoặc hội thoại chờ phân công"
+        title={resolverOnly ? "Khiếu nại ghi công CRM" : "Điều phối & Đối soát CRM"}
+        summaryText={
+          resolverOnly
+            ? "Không có khiếu nại ghi công nào đang chờ giải quyết"
+            : "Không có đối soát ghi công hoặc hội thoại chờ phân công"
+        }
         actions={
           <Link
-            href="/crm/management"
+            href={resolverOnly ? "/crm/management?tab=reconcile" : "/crm/management"}
             data-home-touch="true"
             className={buttonClasses({ variant: "outline", size: "sm" })}
           >
-            <span>Mở Quản lý CRM</span>
+            <span>{resolverOnly ? "Giải quyết khiếu nại" : "Mở Quản lý CRM"}</span>
           </Link>
         }
       />
@@ -106,11 +113,14 @@ export function CrmManageCard({
   }
 
   const defaultTab =
+    !resolverOnly &&
     tab === "reconcile" &&
-    data.reconcile_items.length === 0 &&
+    disputeAndReconcileCount === 0 &&
     data.unassigned_inbox_items.length > 0
       ? "inbox"
-      : tab;
+      : resolverOnly
+        ? "reconcile"
+        : tab;
 
   return (
     <section
@@ -125,9 +135,13 @@ export function CrmManageCard({
             <GitMerge className="h-4 w-4" aria-hidden="true" />
           </span>
           <div>
-            <h2 className={styles.cardTitle}>Điều phối & Đối soát CRM</h2>
+            <h2 className={styles.cardTitle}>
+              {resolverOnly ? "Khiếu nại ghi công CRM" : "Điều phối & Đối soát CRM"}
+            </h2>
             <p className={styles.cardScope}>
-              Hàng chờ phân bổ, hội thoại đội nhóm & duyệt ghi công
+              {resolverOnly
+                ? "Các hồ sơ khiếu nại nguồn tuyển đang chờ người được ủy quyền giải quyết"
+                : "Hàng chờ phân bổ, hội thoại đội nhóm & duyệt ghi công"}
             </p>
           </div>
         </div>
@@ -137,48 +151,69 @@ export function CrmManageCard({
             data-home-touch="true"
             className={buttonClasses({ variant: "outline", size: "sm" })}
           >
-            <span>Đối soát</span>
+            <span>{resolverOnly ? "Giải quyết khiếu nại" : "Đối soát & Khiếu nại"}</span>
           </Link>
-          <Link
-            href="/crm/management?tab=queue"
-            data-home-touch="true"
-            className={buttonClasses({ variant: "ghost", size: "sm" })}
-          >
-            <span>Điều phối kho</span>
-          </Link>
+          {!resolverOnly ? (
+            <Link
+              href="/crm/management?tab=queue"
+              data-home-touch="true"
+              className={buttonClasses({ variant: "ghost", size: "sm" })}
+            >
+              <span>Điều phối kho</span>
+            </Link>
+          ) : null}
         </div>
       </div>
 
-      <div className={styles.kpiRow} data-cols="4">
-        <div
-          className={styles.kpiBox}
-          data-tone={data.pending_reconcile_count > 0 ? "warning" : undefined}
-        >
-          <span className={styles.kpiLabel}>Đối soát chờ duyệt</span>
-          <span className={styles.kpiValue}>{data.pending_reconcile_count}</span>
+      {resolverOnly ? (
+        <div className={styles.kpiRow} data-cols="2">
+          <div
+            className={styles.kpiBox}
+            data-tone={data.open_disputes_count > 0 ? "danger" : undefined}
+          >
+            <span className={styles.kpiLabel}>Khiếu nại đang mở</span>
+            <span className={styles.kpiValue}>{data.open_disputes_count}</span>
+          </div>
+          <div
+            className={styles.kpiBox}
+            data-tone={data.pending_reconcile_count > 0 ? "warning" : undefined}
+          >
+            <span className={styles.kpiLabel}>Đối soát chờ duyệt</span>
+            <span className={styles.kpiValue}>{data.pending_reconcile_count}</span>
+          </div>
         </div>
-        <div
-          className={styles.kpiBox}
-          data-tone={data.inbox_needs_assignment_count > 0 ? "danger" : undefined}
-        >
-          <span className={styles.kpiLabel}>Hộp thư chờ phân công</span>
-          <span className={styles.kpiValue}>{data.inbox_needs_assignment_count}</span>
+      ) : (
+        <div className={styles.kpiRow} data-cols="4">
+          <div
+            className={styles.kpiBox}
+            data-tone={data.pending_reconcile_count > 0 ? "warning" : undefined}
+          >
+            <span className={styles.kpiLabel}>Đối soát chờ duyệt</span>
+            <span className={styles.kpiValue}>{data.pending_reconcile_count}</span>
+          </div>
+          <div
+            className={styles.kpiBox}
+            data-tone={data.inbox_needs_assignment_count > 0 ? "danger" : undefined}
+          >
+            <span className={styles.kpiLabel}>Hộp thư chờ phân công</span>
+            <span className={styles.kpiValue}>{data.inbox_needs_assignment_count}</span>
+          </div>
+          <div
+            className={styles.kpiBox}
+            data-tone={data.inbox_sla_breached_count > 0 ? "danger" : undefined}
+          >
+            <span className={styles.kpiLabel}>Quá 10 phút toàn đội</span>
+            <span className={styles.kpiValue}>{data.inbox_sla_breached_count}</span>
+          </div>
+          <div
+            className={styles.kpiBox}
+            data-tone={data.common_pool_queued > 0 ? "primary" : undefined}
+          >
+            <span className={styles.kpiLabel}>Kho chờ phân bổ</span>
+            <span className={styles.kpiValue}>{data.common_pool_queued}</span>
+          </div>
         </div>
-        <div
-          className={styles.kpiBox}
-          data-tone={data.inbox_sla_breached_count > 0 ? "danger" : undefined}
-        >
-          <span className={styles.kpiLabel}>Quá 10 phút toàn đội</span>
-          <span className={styles.kpiValue}>{data.inbox_sla_breached_count}</span>
-        </div>
-        <div
-          className={styles.kpiBox}
-          data-tone={data.common_pool_queued > 0 ? "primary" : undefined}
-        >
-          <span className={styles.kpiLabel}>Kho chờ phân bổ</span>
-          <span className={styles.kpiValue}>{data.common_pool_queued}</span>
-        </div>
-      </div>
+      )}
 
       {(data.stop_care_proposed_count > 0 ||
         data.open_disputes_count > 0 ||
@@ -210,26 +245,76 @@ export function CrmManageCard({
           onClick={() => setTab("reconcile")}
           className={styles.miniTabBtn}
         >
-          <span>Đối soát ghi công</span>
-          <span className={styles.miniTabCount}>{data.reconcile_items.length}</span>
+          <span>Đối soát & Khiếu nại</span>
+          <span className={styles.miniTabCount}>{disputeAndReconcileCount}</span>
         </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={defaultTab === "inbox"}
-          onClick={() => setTab("inbox")}
-          className={styles.miniTabBtn}
-        >
-          <span>Hộp thư chưa phân công</span>
-          <span className={styles.miniTabCount}>{data.unassigned_inbox_items.length}</span>
-        </button>
+        {!resolverOnly ? (
+          <button
+            type="button"
+            role="tab"
+            aria-selected={defaultTab === "inbox"}
+            onClick={() => setTab("inbox")}
+            className={styles.miniTabBtn}
+          >
+            <span>Hộp thư chưa phân công</span>
+            <span className={styles.miniTabCount}>{data.unassigned_inbox_items.length}</span>
+          </button>
+        ) : null}
       </div>
 
       {defaultTab === "reconcile" ? (
-        data.reconcile_items.length === 0 ? (
-          <div className={styles.emptyNote}>Không có hồ sơ chuyển đổi nào đang chờ duyệt đối soát.</div>
+        disputeAndReconcileCount === 0 ? (
+          <div className={styles.emptyNote}>
+            Không có hồ sơ đối soát hay khiếu nại ghi công nào đang chờ duyệt.
+          </div>
         ) : (
           <div className={styles.itemList}>
+            {openDisputes.slice(0, 4).map((disp) => {
+              const qldaLabel =
+                disp.qlda_response_status === "HANDLED"
+                  ? "QLDA đã đồng ý"
+                  : disp.qlda_response_status === "DECLINED"
+                    ? "QLDA đã từ chối"
+                    : "Chờ QLDA";
+              return (
+                <div
+                  key={disp.dispute_id}
+                  data-testid="home-crm-manage-dispute-row"
+                  className={styles.itemRow}
+                >
+                  <div className={styles.itemBody}>
+                    <div className={styles.itemTitleRow}>
+                      <span className={styles.itemTitle}>{disp.full_name}</span>
+                      <StatusBadge
+                        tone={disp.qlda_response_status === "DECLINED" ? "danger" : "warning"}
+                      >
+                        Khiếu nại · {qldaLabel}
+                      </StatusBadge>
+                      {disp.worker_code ? (
+                        <StatusBadge tone="neutral">{disp.worker_code}</StatusBadge>
+                      ) : null}
+                    </div>
+                    <p className={styles.itemMeta}>
+                      {disp.employee_code}
+                      {disp.project_name ? ` · ${disp.project_name}` : ""}
+                      {` · ${disp.claimant_display_name}`}
+                      {disp.live_entry_recruiter_name
+                        ? ` vs ${disp.live_entry_recruiter_name}`
+                        : ""}
+                    </p>
+                  </div>
+                  <div className={styles.itemActions}>
+                    <Link
+                      href="/crm/management?tab=reconcile"
+                      data-home-touch="true"
+                      className={buttonClasses({ variant: "primary", size: "sm" })}
+                    >
+                      <span>Xem & duyệt</span>
+                    </Link>
+                  </div>
+                </div>
+              );
+            })}
             {data.reconcile_items.slice(0, 4).map((item) => (
               <div key={item.conversion_id} className={styles.itemRow}>
                 <div className={styles.itemBody}>

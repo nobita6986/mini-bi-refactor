@@ -713,6 +713,7 @@ describe("CRM V1 Foundation — Real PostgreSQL 18 Integration & Concurrency", (
       can_operate_leads: true,
       can_self_claim_queue: false,
       can_manage_crm: false,
+      can_resolve_disputes: false,
       can_admin_crm: false,
       can_view_bod_analytics: false,
       actor_person_id: actors.agent1.personId,
@@ -726,6 +727,7 @@ describe("CRM V1 Foundation — Real PostgreSQL 18 Integration & Concurrency", (
       can_operate_leads: true,
       can_self_claim_queue: true,
       can_manage_crm: true,
+      can_resolve_disputes: true,
       can_admin_crm: false,
       can_view_bod_analytics: true,
       actor_person_id: actors.manager.personId,
@@ -739,6 +741,7 @@ describe("CRM V1 Foundation — Real PostgreSQL 18 Integration & Concurrency", (
       can_operate_leads: true,
       can_self_claim_queue: true,
       can_manage_crm: true,
+      can_resolve_disputes: true,
       can_admin_crm: true,
       can_view_bod_analytics: true,
       actor_person_id: actors.crmAdmin.personId,
@@ -752,6 +755,7 @@ describe("CRM V1 Foundation — Real PostgreSQL 18 Integration & Concurrency", (
       can_operate_leads: false,
       can_self_claim_queue: false,
       can_manage_crm: false,
+      can_resolve_disputes: false,
       can_admin_crm: false,
       can_view_bod_analytics: true,
       actor_person_id: null,
@@ -1296,7 +1300,7 @@ describe("CRM V1 Foundation — Real PostgreSQL 18 Integration & Concurrency", (
       CASTS.linkTier1,
     );
     assert.equal(t1Link.conversion_status, "WAITING_ENTRY");
-    assert.equal(t1Link.cycle_stage, "INTERVIEW_SCHEDULED");
+    assert.equal(t1Link.cycle_stage, "PENDING_INTAKE");
 
     // Submit PENDING intake entry -> trigger attaches candidate_entry_id, stays WAITING_ENTRY
     const e1 = await createSubmittedEntry({
@@ -1355,7 +1359,7 @@ describe("CRM V1 Foundation — Real PostgreSQL 18 Integration & Concurrency", (
 
     const d1Void = await rpcOn(db, "crm_get_care_cycle_detail_v1", [actors.agent1.auth, actors.agent1.app, t1Lead.care_cycle_id], CASTS.cycleDetail);
     assert.equal(d1Void.cycle.queue_state, "ASSIGNED");
-    assert.equal(d1Void.cycle.stage, "INTERVIEW_SCHEDULED");
+    assert.equal(d1Void.cycle.stage, "PENDING_INTAKE");
     assert.equal(d1Void.cycle.closed_at, null);
     assert.equal(d1Void.conversions[0].status, "WAITING_ENTRY");
     assert.equal(d1Void.conversions[0].entry_id, null);

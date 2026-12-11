@@ -100,7 +100,9 @@ test("Accounting department detail displays read-only Vendor Finance policy and 
   );
   assert.match(accountingSection, /includeHistory/);
   assert.match(accountingSection, /Bao gồm lịch sử/);
-  assert.match(accountingSection, /Hiện tại &amp; sắp hiệu lực/);
+  assert.match(accountingSection, /Đang hiệu lực/);
+  assert.doesNotMatch(detailManager, /sắp hiệu lực/i);
+  assert.doesNotMatch(uiModel, /sắp hiệu lực/i);
   assert.match(accountingSection, /setTimeout\(\(\) => \{\s*setSearchFilter\(searchInput\);\s*setPage\(1\);\s*\},\s*300\)/);
 
   // Canonical candidate picker (radio selection, no manual UUID input)

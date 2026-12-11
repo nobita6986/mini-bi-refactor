@@ -16,31 +16,36 @@ import {
   Newspaper,
   Phone,
   RefreshCw,
+  ShieldAlert,
   ShieldCheck,
   UserCheck,
   Wallet,
 } from "lucide-react";
 
-import type {
-  HomeCapabilitiesSummary,
-  HomeCardAttendanceSelf,
-  HomeCardCrmOperate,
-  HomeCardId,
-  HomeCardPartnerFinance,
-  HomeCardRecruitOps,
-  HomeCardStatus,
-  HomeProfileBanner,
+import {
+  buildHomeCrmHandoffAcceptHref,
+  type HomeCapabilitiesSummary,
+  type HomeCardAttendanceSelf,
+  type HomeCardCrmOperate,
+  type HomeCardId,
+  type HomeCardPartnerFinance,
+  type HomeCardRecruitOps,
+  type HomeCardStatus,
+  type HomeProfileBanner,
+  type HomeQldaPendingDisputeItem,
 } from "@/lib/home/home-contract";
 import type { CrmStage } from "@/lib/crm/crm-contract";
 import { formatVnDate, formatVnDateTime } from "@/lib/vn-date-format";
 import { StatusBadge } from "@/components/ui/badge";
 import { Button, buttonClasses } from "@/components/ui/button";
+import { FormDialog } from "@/components/ui/form-dialog";
 import { useNotify } from "@/components/ui/notify-provider";
 import {
   CrmQuickLogPopover,
   toTelHref,
   toZaloHref,
 } from "@/components/crm/crm-quick-log-popover";
+import { newIdempotencyKey } from "@/components/crm/crm-client-helpers";
 import { cn } from "@/lib/utils";
 import styles from "./home-workspace.module.css";
 
@@ -61,6 +66,7 @@ const CRM_STAGE_VI_LABELS: Readonly<Record<string, string>> = {
   NEW: "Mới tiếp nhận",
   CONTACTING: "Đang chăm sóc",
   INTERVIEW_SCHEDULED: "Hẹn phỏng vấn",
+  PENDING_INTAKE: "Chờ dự án tiếp nhận",
   CONVERTED: "Đã chuyển đổi",
   CLOSED_NO_CONVERT: "Đã đóng",
 };
@@ -292,7 +298,26 @@ export function CrmOperateCard({
   quiet?: boolean;
   onRefresh: () => void;
 }) {
-  const [tab, setTab] = useState<"calls" | "inbox" | "appointments">("calls");
+  const notify = useNotify();
+  const disputeCount = data?.mismatch_or_dispute_count ?? data?.dispute_attention_items?.length ?? 0;
+  const [recheckingCycleId, setRecheckingCycleId] = useState<string | null>(null);
+  const [tab, setTab] = useState<"calls" | "inbox" | "disputes" | "appointments">(() => {
+    if (
+      focused &&
+      (data?.managed_project_appointments?.length ?? 0) > 0 &&
+      (data?.overdue_count ?? 0) === 0
+    ) {
+      return "appointments";
+    }
+    if (
+      disputeCount > 0 &&
+      (data?.overdue_count ?? 0) === 0 &&
+      (data?.sla_breached_count ?? 0) === 0
+    ) {
+      return "disputes";
+    }
+    return "calls";
+  });
 
   if (status === "degraded") {
     return <HomeDegradedCard cardId="card_crm_operate" title="CRM & Hộp thư OA/FB" onRetry={onRefresh} />;
@@ -307,6 +332,15 @@ export function CrmOperateCard({
         summaryText="Không có lịch quá hạn hoặc hội thoại cần xử lý gấp"
         actions={
           <>
+            <Link
+              href="/crm/leads?open_dispute=1"
+              data-home-touch="true"
+              data-testid="home-crm-operate-dispute-link"
+              className={buttonClasses({ variant: "outline", size: "sm" })}
+            >
+              <ShieldAlert className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Khiếu nại ghi công</span>
+            </Link>
             <Link
               href="/crm/leads"
               data-home-touch="true"
@@ -334,9 +368,68 @@ export function CrmOperateCard({
     ? "Hồ sơ & hội thoại của tôi"
     : "Việc chăm sóc & hội thoại trực tiếp của tôi";
 
+  const disputeItems = data.dispute_attention_items ?? [];
+  const hasDisputes = disputeCount > 0 || disputeItems.length > 0;
   const hasAppointments = data.managed_project_appointments.length > 0;
   const activeTab =
-    tab === "appointments" && !hasAppointments ? "calls" : tab;
+    tab === "appointments" && !hasAppointments
+      ? "calls"
+      : tab === "disputes" && !hasDisputes
+        ? "calls"
+        : tab;
+
+  const handleRecheckAdvisorDispute = async (careCycleId: string) => {
+    if (recheckingCycleId) return;
+    setRecheckingCycleId(careCycleId);
+    try {
+      const key = newIdempotencyKey("home_recheck_dispute");
+      const response = await fetch(
+        `/api/crm/leads/${encodeURIComponent(careCycleId)}/recheck-dispute`,
+        {
+          method: "POST",
+          credentials: "same-origin",
+          headers: {
+            "content-type": "application/json",
+            accept: "application/json",
+            "Idempotency-Key": key,
+          },
+          body: JSON.stringify({ idempotency_key: key }),
+        },
+      );
+      const body = (await response.json().catch(() => null)) as {
+        ok?: boolean;
+        message?: string;
+        data?: { settled?: boolean; outcome?: string };
+      } | null;
+      setRecheckingCycleId(null);
+      if (!response.ok || !body?.ok) {
+        notify.error({
+          title: "Chưa kiểm tra lại được trạng thái khiếu nại",
+          description: body?.message ?? "Vui lòng thử lại sau.",
+        });
+        return;
+      }
+      if (body.data?.settled) {
+        notify.success({
+          title:
+            body.data.outcome === "CLOSED_NO_CONVERT"
+              ? "Khiếu nại đã được giải quyết!"
+              : "Thông tin tiếp nhận đã khớp — hệ thống đã ghi công cho bạn!",
+        });
+        if (typeof window !== "undefined") {
+          window.dispatchEvent(new Event("bi:crm-notifications-changed"));
+        }
+        onRefresh();
+        return;
+      }
+      notify.info({
+        title: "Thông tin tiếp nhận trên hồ sơ NLĐ chưa thay đổi khớp",
+      });
+    } catch {
+      setRecheckingCycleId(null);
+      notify.error({ title: "Không kết nối được máy chủ CRM" });
+    }
+  };
 
   return (
     <section
@@ -357,6 +450,20 @@ export function CrmOperateCard({
           </div>
         </div>
         <div className={styles.cardHeaderActions}>
+          <Link
+            href="/crm/leads?open_dispute=1"
+            data-home-touch="true"
+            data-testid="home-crm-operate-dispute-link"
+            className={buttonClasses({
+              variant: hasDisputes ? "soft" : "outline",
+              size: "sm",
+            })}
+          >
+            <ShieldAlert className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>
+              Khiếu nại ghi công{hasDisputes ? ` (${disputeCount || disputeItems.length})` : ""}
+            </span>
+          </Link>
           <Link
             href="/crm/leads"
             data-home-touch="true"
@@ -415,6 +522,18 @@ export function CrmOperateCard({
           <span>Hộp thư OA/FB</span>
           <span className={styles.miniTabCount}>{data.inbox_items.length}</span>
         </button>
+        {hasDisputes ? (
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "disputes"}
+            onClick={() => setTab("disputes")}
+            className={styles.miniTabBtn}
+          >
+            <span>Lệch & Khiếu nại</span>
+            <span className={styles.miniTabCount}>{disputeCount || disputeItems.length}</span>
+          </button>
+        ) : null}
         {hasAppointments ? (
           <button
             type="button"
@@ -567,6 +686,80 @@ export function CrmOperateCard({
             ))}
           </div>
         )
+      ) : activeTab === "disputes" ? (
+        disputeItems.length === 0 ? (
+          <div className={styles.emptyNote}>
+            Không có hồ sơ lệch tiếp nhận hoặc khiếu nại ghi công nào đang mở.
+          </div>
+        ) : (
+          <div className={styles.itemList}>
+            {disputeItems.slice(0, 4).map((disp) => {
+              const isDeclined = disp.qlda_response_status === "DECLINED";
+              const isOpenDispute = disp.item_kind === "OPEN_DISPUTE";
+              const rowBusy = Boolean(disp.care_cycle_id && recheckingCycleId === disp.care_cycle_id);
+              const openHref = disp.dispute_id
+                ? `/crm/leads?open_dispute=1&dispute_id=${encodeURIComponent(disp.dispute_id)}`
+                : disp.care_cycle_id
+                  ? `/crm/leads?open_cycle_id=${encodeURIComponent(disp.care_cycle_id)}`
+                  : "/crm/leads?open_dispute=1";
+              return (
+                <div
+                  key={disp.dispute_id ?? disp.care_cycle_id ?? disp.entry_id ?? disp.full_name}
+                  data-testid="crm-operate-dispute-row"
+                  className={styles.itemRow}
+                >
+                  <div className={styles.itemBody}>
+                    <div className={styles.itemTitleRow}>
+                      <span className={styles.itemTitle}>{disp.full_name}</span>
+                      {disp.worker_code || disp.employee_code ? (
+                        <StatusBadge tone="neutral">
+                          {disp.worker_code ?? disp.employee_code}
+                        </StatusBadge>
+                      ) : null}
+                      <StatusBadge tone={isDeclined || !isOpenDispute ? "danger" : "warning"}>
+                        {isOpenDispute
+                          ? isDeclined
+                            ? "QLDA từ chối xử lý"
+                            : "Đang chờ QLDA"
+                          : "Lệch tiếp nhận"}
+                      </StatusBadge>
+                    </div>
+                    <p className={styles.itemMeta}>
+                      {disp.project_name ? `Dự án: ${disp.project_name}` : ""}
+                      {disp.actual_recruiter_name
+                        ? `${disp.project_name ? " · " : ""}Đang ghi: ${disp.actual_recruiter_name}`
+                        : ""}
+                      {disp.reason ? ` · ${disp.reason}` : ""}
+                    </p>
+                  </div>
+                  <div className={styles.itemActions}>
+                    {disp.care_cycle_id ? (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        loading={rowBusy}
+                        disabled={Boolean(recheckingCycleId)}
+                        data-home-touch="true"
+                        onClick={() => void handleRecheckAdvisorDispute(disp.care_cycle_id!)}
+                      >
+                        <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Kiểm tra lại</span>
+                      </Button>
+                    ) : null}
+                    <Link
+                      href={openHref}
+                      data-home-touch="true"
+                      className={buttonClasses({ variant: "soft", size: "sm" })}
+                    >
+                      <span>{isOpenDispute ? "Mở khiếu nại" : "Khiếu nại"}</span>
+                    </Link>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )
       ) : (
         <div className={styles.itemList}>
           {data.managed_project_appointments.slice(0, 4).map((appt) => (
@@ -617,7 +810,15 @@ export function RecruitOpsCard({
   quiet?: boolean;
   onRefresh: () => void;
 }) {
-  const [tab, setTab] = useState<"pending" | "advance" | "attendance">("pending");
+  const [tab, setTab] = useState<"handoffs" | "pending" | "advance" | "attendance" | null>(
+    null,
+  );
+  const [disputeBusyId, setDisputeBusyId] = useState<string | null>(null);
+  const [disputeActionError, setDisputeActionError] = useState<string | null>(null);
+  const [declineDialogDispute, setDeclineDialogDispute] =
+    useState<HomeQldaPendingDisputeItem | null>(null);
+  const [declineNote, setDeclineNote] = useState("");
+  const [declineValidationError, setDeclineValidationError] = useState<string | null>(null);
 
   if (status === "degraded") {
     return <HomeDegradedCard cardId="card_recruit_ops" title="Tuyển dụng & Dự án" onRetry={onRefresh} />;
@@ -632,7 +833,7 @@ export function RecruitOpsCard({
       <HomeQuietBar
         cardId="card_recruit_ops"
         title={cardTitle}
-        summaryText="Không có điều chuyển, lỗi CCCD hoặc ứng lương cần xử lý"
+        summaryText="Không có bàn giao CRM, điều chuyển, lỗi CCCD hoặc ứng lương cần xử lý"
         actions={
           <>
             {capabilities.can_direct_entry ? (
@@ -657,6 +858,13 @@ export function RecruitOpsCard({
     );
   }
 
+  const crmHandoffs = data.crm_pending_handoffs ?? null;
+  const crmHandoffCount = crmHandoffs ? crmHandoffs.total_count : 0;
+  const qldaDisputes = crmHandoffs?.qlda_disputes ?? [];
+  const qldaDisputesCount = crmHandoffs?.qlda_disputes_count ?? qldaDisputes.length;
+  const actionableHandoffTotal =
+    crmHandoffs?.actionable_total_count ?? crmHandoffCount + qldaDisputesCount;
+  const hasHandoffsTab = Boolean(isPm && crmHandoffs && actionableHandoffTotal > 0);
   const advAttention = data.qlda_salary_advance_attention;
   const advTotalCount = advAttention
     ? advAttention.needs_info_count +
@@ -665,12 +873,103 @@ export function RecruitOpsCard({
     : 0;
   const hasAdvanceTab = Boolean(isPm && advAttention);
   const hasAttendanceTab = Boolean(data.worker_attendance_anomalies);
+  const defaultTab = hasHandoffsTab ? "handoffs" : "pending";
+  const requestedTab = tab ?? defaultTab;
   const activeTab =
-    tab === "advance" && !hasAdvanceTab
+    requestedTab === "handoffs" && !hasHandoffsTab
       ? "pending"
-      : tab === "attendance" && !hasAttendanceTab
-        ? "pending"
-        : tab;
+      : requestedTab === "advance" && !hasAdvanceTab
+        ? defaultTab
+        : requestedTab === "attendance" && !hasAttendanceTab
+          ? defaultTab
+          : requestedTab;
+
+  async function handleQuickQldaDisputeApprove(dispute: HomeQldaPendingDisputeItem) {
+    if (disputeBusyId) return;
+    setDisputeBusyId(dispute.dispute_id);
+    setDisputeActionError(null);
+    try {
+      const idempotencyKey = newIdempotencyKey("home_qlda_approve");
+      const response = await fetch(
+        `/api/crm/disputes/${encodeURIComponent(dispute.dispute_id)}/qlda-respond`,
+        {
+          method: "POST",
+          credentials: "same-origin",
+          headers: {
+            "content-type": "application/json",
+            "Idempotency-Key": idempotencyKey,
+          },
+          body: JSON.stringify({
+            decision: "HANDLED",
+            note: null,
+          }),
+        },
+      );
+      const json = (await response.json().catch(() => null)) as { error?: string } | null;
+      if (!response.ok) {
+        setDisputeActionError(
+          json?.error ?? "Không thể đồng ý khiếu nại lúc này. Vui lòng thử lại.",
+        );
+        return;
+      }
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new Event("bi:crm-notifications-changed"));
+      }
+      onRefresh();
+    } catch {
+      setDisputeActionError("Lỗi kết nối máy chủ khi cập nhật khiếu nại.");
+    } finally {
+      setDisputeBusyId(null);
+    }
+  }
+
+  async function handleSubmitQldaDecline(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!declineDialogDispute || disputeBusyId) return;
+    const trimmed = declineNote.trim();
+    if (trimmed.length < 3 || trimmed.length > 500) {
+      setDeclineValidationError("Vui lòng nhập lý do từ chối từ 3 đến 500 ký tự.");
+      return;
+    }
+    setDisputeBusyId(declineDialogDispute.dispute_id);
+    setDeclineValidationError(null);
+    setDisputeActionError(null);
+    try {
+      const idempotencyKey = newIdempotencyKey("home_qlda_decline");
+      const response = await fetch(
+        `/api/crm/disputes/${encodeURIComponent(declineDialogDispute.dispute_id)}/qlda-respond`,
+        {
+          method: "POST",
+          credentials: "same-origin",
+          headers: {
+            "content-type": "application/json",
+            "Idempotency-Key": idempotencyKey,
+          },
+          body: JSON.stringify({
+            decision: "DECLINED",
+            note: trimmed,
+          }),
+        },
+      );
+      const json = (await response.json().catch(() => null)) as { error?: string } | null;
+      if (!response.ok) {
+        setDeclineValidationError(
+          json?.error ?? "Không thể gửi phản hồi từ chối. Vui lòng thử lại.",
+        );
+        return;
+      }
+      setDeclineDialogDispute(null);
+      setDeclineNote("");
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new Event("bi:crm-notifications-changed"));
+      }
+      onRefresh();
+    } catch {
+      setDeclineValidationError("Lỗi kết nối máy chủ khi gửi phản hồi.");
+    } finally {
+      setDisputeBusyId(null);
+    }
+  }
 
   return (
     <section
@@ -694,6 +993,23 @@ export function RecruitOpsCard({
           </div>
         </div>
         <div className={styles.cardHeaderActions}>
+          {hasHandoffsTab ? (
+            <Link
+              href="/direct-entry/workers?tab=crm-handoff"
+              data-home-touch="true"
+              data-testid="home-recruit-crm-handoffs-link"
+              className={buttonClasses({ variant: "soft", size: "sm" })}
+            >
+              <UserCheck className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>
+                {qldaDisputesCount > 0 && crmHandoffCount === 0
+                  ? `Khiếu nại ghi công (${qldaDisputesCount})`
+                  : qldaDisputesCount > 0
+                    ? `CRM chờ xử lý (${actionableHandoffTotal})`
+                    : `Chờ tiếp nhận CRM (${crmHandoffCount})`}
+              </span>
+            </Link>
+          ) : null}
           {capabilities.can_direct_entry ? (
             <Link
               href="/direct-entry"
@@ -734,19 +1050,31 @@ export function RecruitOpsCard({
           className={styles.kpiBox}
           data-tone={
             isPm
-              ? data.transfer_unread_count > 0
-                ? "danger"
-                : undefined
+              ? hasHandoffsTab
+                ? "warning"
+                : data.transfer_unread_count > 0
+                  ? "danger"
+                  : undefined
               : data.pending_confirmation_count > 0
                 ? "warning"
                 : undefined
           }
         >
           <span className={styles.kpiLabel}>
-            {isPm ? "Điều chuyển cần cho nghỉ" : "Chờ xác nhận"}
+            {isPm
+              ? hasHandoffsTab
+                ? qldaDisputesCount > 0 && crmHandoffCount === 0
+                  ? "Khiếu nại nguồn tuyển"
+                  : "Chờ tiếp nhận & Khiếu nại CRM"
+                : "Điều chuyển cần cho nghỉ"
+              : "Chờ xác nhận"}
           </span>
           <span className={styles.kpiValue}>
-            {isPm ? data.transfer_unread_count : data.pending_confirmation_count}
+            {isPm
+              ? hasHandoffsTab
+                ? actionableHandoffTotal
+                : data.transfer_unread_count
+              : data.pending_confirmation_count}
           </span>
         </div>
         <div
@@ -775,8 +1103,20 @@ export function RecruitOpsCard({
         </div>
       </div>
 
-      {hasAdvanceTab || hasAttendanceTab ? (
+      {hasHandoffsTab || hasAdvanceTab || hasAttendanceTab ? (
         <div className={styles.miniTabTrack} role="tablist" aria-label="Nhánh tuyển dụng và dự án">
+          {hasHandoffsTab ? (
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === "handoffs"}
+              onClick={() => setTab("handoffs")}
+              className={styles.miniTabBtn}
+            >
+              <span>Tiếp nhận & Khiếu nại CRM</span>
+              <span className={styles.miniTabCount}>{actionableHandoffTotal}</span>
+            </button>
+          ) : null}
           <button
             type="button"
             role="tab"
@@ -816,7 +1156,130 @@ export function RecruitOpsCard({
         </div>
       ) : null}
 
-      {activeTab === "pending" ? (
+      {activeTab === "handoffs" && crmHandoffs ? (
+        <div className="space-y-2.5">
+          {disputeActionError ? (
+            <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
+              {disputeActionError}
+            </div>
+          ) : null}
+          {qldaDisputes.length > 0 ? (
+            <div className={styles.itemList} data-testid="home-recruit-crm-dispute-list">
+              {qldaDisputes.slice(0, 4).map((dispute) => {
+                const displayName =
+                  dispute.worker_name?.trim() || dispute.full_name?.trim() || "Chưa rõ họ tên";
+                const targetProject =
+                  dispute.target_project_name?.trim() || dispute.project_name?.trim() || "";
+                const isBusy = disputeBusyId === dispute.dispute_id;
+                return (
+                  <div
+                    key={dispute.dispute_id}
+                    data-testid="home-recruit-crm-dispute-row"
+                    className={styles.itemRow}
+                  >
+                    <div className={styles.itemBody}>
+                      <div className={styles.itemTitleRow}>
+                        <span className={styles.itemTitle}>{displayName}</span>
+                        <StatusBadge tone="warning">Khiếu nại nguồn tuyển</StatusBadge>
+                        {dispute.worker_code ? (
+                          <StatusBadge tone="neutral">{dispute.worker_code}</StatusBadge>
+                        ) : null}
+                      </div>
+                      <p className={styles.itemMeta}>
+                        {dispute.employee_code}
+                        {targetProject ? ` · ${targetProject}` : ""}
+                        {` · Khiếu nại: ${dispute.claimant_display_name}`}
+                        {dispute.live_entry_recruiter_name
+                          ? ` · Đang ghi: ${dispute.live_entry_recruiter_name}`
+                          : ""}
+                      </p>
+                      <p className={styles.itemMeta}>Lý do: {dispute.reason}</p>
+                    </div>
+                    <div className={styles.itemActions}>
+                      <button
+                        type="button"
+                        disabled={Boolean(disputeBusyId)}
+                        onClick={() => void handleQuickQldaDisputeApprove(dispute)}
+                        data-home-touch="true"
+                        data-testid={`home-recruit-dispute-approve-${dispute.dispute_id}`}
+                        className={buttonClasses({ variant: "primary", size: "sm" })}
+                      >
+                        <span>{isBusy ? "Đang xử lý..." : "Đồng ý"}</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={Boolean(disputeBusyId)}
+                        onClick={() => {
+                          setDeclineDialogDispute(dispute);
+                          setDeclineNote("");
+                          setDeclineValidationError(null);
+                        }}
+                        data-home-touch="true"
+                        data-testid={`home-recruit-dispute-decline-${dispute.dispute_id}`}
+                        className={buttonClasses({ variant: "outline", size: "sm" })}
+                      >
+                        <span>Từ chối</span>
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          ) : null}
+          {crmHandoffs.items.length === 0 ? (
+            qldaDisputes.length === 0 ? (
+              <div className={styles.emptyNote}>
+                Hiện không có ứng viên nào từ CRM đang chờ dự án tiếp nhận.
+              </div>
+            ) : null
+          ) : (
+            <div className={styles.itemList}>
+            {crmHandoffs.items.slice(0, 4).map((handoff) => (
+              <div
+                key={handoff.conversion_id}
+                data-testid="home-recruit-crm-handoff-row"
+                className={styles.itemRow}
+              >
+                <div className={styles.itemBody}>
+                  <div className={styles.itemTitleRow}>
+                    <span className={styles.itemTitle}>{handoff.full_name}</span>
+                    <StatusBadge tone="neutral">{handoff.worker_code}</StatusBadge>
+                    <StatusBadge tone="info">{handoff.target_project_name}</StatusBadge>
+                  </div>
+                  <p className={styles.itemMeta}>
+                    {handoff.phone ? `SĐT ${handoff.phone} · ` : ""}
+                    Chuyên viên CRM: {handoff.advisor_display_name}
+                    {handoff.handoff_note ? ` · ${handoff.handoff_note}` : ""}
+                  </p>
+                </div>
+                <div className={styles.itemActions}>
+                  <Link
+                    href={buildHomeCrmHandoffAcceptHref(
+                      handoff.worker_id,
+                      handoff.target_project_id,
+                      handoff.advisor_recruiter_id,
+                    )}
+                    data-home-touch="true"
+                    data-testid="home-recruit-crm-handoff-accept"
+                    className={buttonClasses({ variant: "primary", size: "sm" })}
+                  >
+                    <UserCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Tiếp nhận</span>
+                  </Link>
+                  <Link
+                    href="/direct-entry/workers?tab=crm-handoff"
+                    data-home-touch="true"
+                    className={buttonClasses({ variant: "outline", size: "sm" })}
+                  >
+                    <span>Mở danh sách</span>
+                  </Link>
+                </div>
+              </div>
+            ))}
+          </div>
+          )}
+        </div>
+      ) : activeTab === "pending" ? (
         data.pending_items.length === 0 ? (
           <div className={styles.emptyNote}>
             Không có hồ sơ chờ xác nhận, điều chuyển hoặc lỗi CCCD cần xử lý.
@@ -927,6 +1390,69 @@ export function RecruitOpsCard({
           </div>
         </div>
       ) : null}
+
+      <FormDialog
+        open={Boolean(declineDialogDispute)}
+        onOpenChange={(open) => {
+          if (!open && !disputeBusyId) {
+            setDeclineDialogDispute(null);
+            setDeclineValidationError(null);
+          }
+        }}
+        title="Từ chối khiếu nại nguồn tuyển"
+        description={
+          declineDialogDispute
+            ? `Nhập lý do từ chối khiếu nại của ${declineDialogDispute.claimant_display_name} cho hồ sơ ${declineDialogDispute.worker_name?.trim() || declineDialogDispute.full_name} (${declineDialogDispute.employee_code}).`
+            : undefined
+        }
+        closeDisabled={Boolean(disputeBusyId)}
+        dataTestId="home-recruit-dispute-decline-dialog"
+      >
+        <form onSubmit={(e) => void handleSubmitQldaDecline(e)} className="space-y-3">
+          <div>
+            <label
+              htmlFor="home-recruit-dispute-decline-note"
+              className="mb-1 block text-xs font-medium text-[var(--color-text-secondary)]"
+            >
+              Lý do từ chối (từ 3 đến 500 ký tự)
+            </label>
+            <textarea
+              id="home-recruit-dispute-decline-note"
+              data-testid="home-recruit-dispute-decline-note"
+              rows={3}
+              value={declineNote}
+              onChange={(e) => setDeclineNote(e.target.value)}
+              placeholder="Ví dụ: NLĐ tự đến cổng nhà máy đăng ký trực tiếp cùng NVTD khác..."
+              className="w-full rounded-lg border border-[var(--color-border-subtle)] bg-[var(--color-surface)] px-3 py-2 text-sm text-[var(--color-text-primary)]"
+              disabled={Boolean(disputeBusyId)}
+            />
+          </div>
+          {declineValidationError ? (
+            <p className="text-xs text-rose-600">{declineValidationError}</p>
+          ) : null}
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              disabled={Boolean(disputeBusyId)}
+              onClick={() => {
+                setDeclineDialogDispute(null);
+                setDeclineValidationError(null);
+              }}
+              className={buttonClasses({ variant: "outline", size: "sm" })}
+            >
+              Đóng
+            </button>
+            <button
+              type="submit"
+              disabled={Boolean(disputeBusyId)}
+              data-testid="home-recruit-dispute-decline-submit"
+              className={buttonClasses({ variant: "danger", size: "sm" })}
+            >
+              {disputeBusyId ? "Đang gửi..." : "Xác nhận từ chối"}
+            </button>
+          </div>
+        </form>
+      </FormDialog>
     </section>
   );
 }

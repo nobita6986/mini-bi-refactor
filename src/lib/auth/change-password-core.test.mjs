@@ -697,7 +697,7 @@ test("change-password rejects initial worker/partner passwords and supports volu
   assert.deepEqual(await failMarkRes.json(), { ok: false, code: "AUTH_UNAVAILABLE" });
 });
 
-test("change-password hostScope isolates public-jobs (worker+partner) vs bi (hrp+partner)", async () => {
+test("change-password hostScope isolates public-jobs (worker+partner) vs bi (hrp only)", async () => {
   const hrpActor = {
     auth_subject: SESSION_USER.id,
     app_user_id: "22222222-2222-4222-8222-222222222222",
@@ -768,16 +768,57 @@ test("change-password hostScope isolates public-jobs (worker+partner) vs bi (hrp
   assert.equal(biWorkerCalls.signIn, 0);
   assert.equal(biWorkerCalls.update, 0);
 
-  // Partner succeeds on both public-jobs and bi
-  for (const hostScope of ["public-jobs", "bi"]) {
+  const collaboratorActor = {
+    ...partnerActor,
+    partner_account: {
+      ...partnerActor.partner_account,
+      partner_kind: "COLLABORATOR",
+      vendor_id: null,
+      collaborator_id: "CTV_01",
+      partner_id: "CTV_01",
+      partner_display_name: "CTV 01",
+      canonical_code: "ctv_01",
+      username: "ctv_01",
+    },
+  };
+
+  // Partner (Vendor & CTV) on bi -> 403 ACCOUNT_NOT_AVAILABLE before re-auth/update/mark
+  for (const [label, actor] of [
+    ["vendor", partnerActor],
+    ["collaborator", collaboratorActor],
+  ]) {
+    const { client: biPartnerClient, calls: biPartnerCalls } = clientRecorder();
+    let markCalls = 0;
+    const biPartnerRes = await createChangePasswordResponse(post(validPayload()), {
+      createClient: async () => biPartnerClient,
+      now: () => "2026-12-01T10:00:00.000Z",
+      hostScope: "bi",
+      resolveActor: async () => ({ ok: true, actor }),
+      markPartnerPasswordChanged: async () => {
+        markCalls += 1;
+        return { ok: true };
+      },
+    });
+    assert.equal(biPartnerRes.status, 403, label);
+    assert.deepEqual(await biPartnerRes.json(), { ok: false, code: "ACCOUNT_NOT_AVAILABLE" });
+    assert.equal(biPartnerCalls.signIn, 0, label);
+    assert.equal(biPartnerCalls.update, 0, label);
+    assert.equal(markCalls, 0, label);
+  }
+
+  // Partner (Vendor & CTV) succeeds on public-jobs
+  for (const [label, actor] of [
+    ["vendor", partnerActor],
+    ["collaborator", collaboratorActor],
+  ]) {
     const res = await createChangePasswordResponse(post(validPayload()), {
       createClient: async () => clientRecorder().client,
       now: () => "2026-12-01T10:00:00.000Z",
-      hostScope,
-      resolveActor: async () => ({ ok: true, actor: partnerActor }),
+      hostScope: "public-jobs",
+      resolveActor: async () => ({ ok: true, actor }),
       markPartnerPasswordChanged: async () => ({ ok: true }),
     });
-    assert.equal(res.status, 200, hostScope);
+    assert.equal(res.status, 200, label);
   }
 
   // Worker succeeds on public-jobs, HRP succeeds on bi

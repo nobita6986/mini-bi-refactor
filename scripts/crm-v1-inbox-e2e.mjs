@@ -1617,7 +1617,7 @@ try {
       mgrBucketsCheck.botActive &&
       mgrBucketsCheck.humanActive &&
       mgrBucketsCheck.captured &&
-      mgrBucketsCheck.headerSlaBadge.includes("Trễ SLA") &&
+      mgrBucketsCheck.headerSlaBadge.includes("Quá hạn") &&
       mgrThreadCheck.customerBubbleText.includes("Foxconn") &&
       mgrThreadCheck.botBubbleText.includes("Bot Trợ lý OA (n8n)") &&
       mgrThreadCheck.headerText.includes("Chưa có SĐT") &&

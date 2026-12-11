@@ -517,7 +517,7 @@ export const ADMIN_GRANT_STATE_LABELS_VI: Readonly<
   Record<VendorFinanceAdminGrantState, { label: string; tone: UiBadgeTone }>
 > = {
   ACTIVE: { label: "Đang hiệu lực", tone: "success" },
-  SCHEDULED: { label: "Sắp hiệu lực", tone: "info" },
+  SCHEDULED: { label: "Chưa kích hoạt", tone: "info" },
   ENDED: { label: "Đã kết thúc", tone: "neutral" },
   CANCELLED: { label: "Đã hủy trước hiệu lực", tone: "warning" },
 };
