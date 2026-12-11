@@ -490,6 +490,7 @@ const STAGE_LABELS: Readonly<Record<CrmStage, string>> = {
   NEW: "Mới tiếp nhận",
   CONTACTING: "Đang chăm sóc",
   INTERVIEW_SCHEDULED: "Hẹn phỏng vấn",
+  PENDING_INTAKE: "Chờ dự án tiếp nhận",
   CONVERTED: "Đã chuyển đổi",
   CLOSED_NO_CONVERT: "Đóng không chuyển đổi",
 };

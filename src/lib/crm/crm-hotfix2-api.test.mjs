@@ -10,6 +10,7 @@ import {
   handleGetCrmNotifications,
   handleGetCrmOffboarding,
   handleManageStopCare,
+  handlePostCrmAcknowledgeIntakeMismatch,
   handlePostCrmAppointment,
   handlePostCrmAssign,
   handlePostCrmAttempt,
@@ -112,6 +113,7 @@ test("Hotfix 2 retires WAITING_INTAKE / JOINING / CONNECTED_SCHEDULED_JOINING wh
     "NEW",
     "CONTACTING",
     "INTERVIEW_SCHEDULED",
+    "PENDING_INTAKE",
     "CONVERTED",
     "CLOSED_NO_CONVERT",
   ]);
@@ -125,7 +127,7 @@ test("Hotfix 2 retires WAITING_INTAKE / JOINING / CONNECTED_SCHEDULED_JOINING wh
     "NEW",
     "CONTACTING",
     "INTERVIEW_SCHEDULED",
-    "CONVERTED",
+    "PENDING_INTAKE",
   ]);
   assert.deepEqual(CRM_APPOINTMENT_KINDS, ["CALLBACK", "INTERVIEW"]);
   assert.equal(CRM_ATTEMPT_OUTCOMES.includes("CONNECTED_SCHEDULED_JOINING"), false);
@@ -1112,6 +1114,7 @@ test("/api/crm/handoffs GET & POST reject support pure internal PM without CRM r
     target_project_name: "Dự án B",
     advisor_app_user_id: APP_USER_ID,
     advisor_display_name: "Nguyễn Thị Hoa",
+    advisor_recruiter_id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
     handoff_note: "Ứng viên đi làm sáng mai",
     created_at: "2026-12-11T03:00:00.000Z",
     protection_expires_at: "2027-01-10T03:00:00.000Z",
@@ -1353,8 +1356,122 @@ test("/api/crm/handoffs GET & POST reject support pure internal PM without CRM r
           read_at: null,
           created_at: "2026-12-11T03:05:00.000Z",
         },
+        {
+          notification_id: APPT_ID,
+          kind: "INTAKE_MISMATCH_ALERT",
+          care_cycle_id: CYCLE_ID,
+          appointment_id: null,
+          dispute_id: null,
+          project_id: "PRJ_A",
+          title: "Lệch tiếp nhận dự án: Hoàng Thị Dung (NLD-0001186)",
+          body: "Ứng viên được ghi nhận khác nguồn tuyển CRM.",
+          deep_link_path: `/crm/leads?open_cycle_id=${CYCLE_ID}`,
+          is_read: false,
+          read_at: null,
+          created_at: "2026-12-11T03:10:00.000Z",
+        },
       ],
     }).success,
     true,
   );
+});
+
+test("/api/crm/leads/[careCycleId]/acknowledge-mismatch confirms pending mismatch, enforces CSRF/idempotency, and maps PT409 MISMATCH_NOT_PENDING / DISPUTE_OPEN_CANNOT_ACKNOWLEDGE", async () => {
+  const CONVERSION_ID = "99999999-9999-4999-8999-999999999999";
+  const ackSetup = makeDeps(async (fn) => {
+    if (fn === "crm_acknowledge_intake_mismatch_v1") {
+      return {
+        data: {
+          care_cycle_id: CYCLE_ID,
+          conversion_id: CONVERSION_ID,
+          conversion_status: "CONFIRMED",
+          cycle_queue_state: "CLOSED",
+          cycle_stage: "CONVERTED",
+          entry_id: ENTRY_ID,
+          replayed: false,
+        },
+        error: null,
+      };
+    }
+    throw new Error(`unexpected rpc ${fn}`);
+  });
+
+  const okRes = await handlePostCrmAcknowledgeIntakeMismatch(
+    makeRequest(`/api/crm/leads/${CYCLE_ID}/acknowledge-mismatch`, {
+      method: "POST",
+      headers: { "idempotency-key": "idem-ack-mismatch-1" },
+      body: { note: "  Đồng ý ghi công theo thực tế  " },
+    }),
+    CYCLE_ID,
+    "true",
+    ackSetup.dependencies,
+  );
+  assert.equal(okRes.status, 200);
+  assert.equal(okRes.headers.get("cache-control"), "private, no-store");
+  assert.deepEqual(await okRes.json(), {
+    ok: true,
+    data: {
+      care_cycle_id: CYCLE_ID,
+      conversion_id: CONVERSION_ID,
+      conversion_status: "CONFIRMED",
+      cycle_queue_state: "CLOSED",
+      cycle_stage: "CONVERTED",
+      entry_id: ENTRY_ID,
+      replayed: false,
+    },
+  });
+  assert.deepEqual(ackSetup.calls[0], {
+    fn: "crm_acknowledge_intake_mismatch_v1",
+    args: {
+      p_auth_subject: AUTH_SUBJECT,
+      p_app_user_id: APP_USER_ID,
+      p_care_cycle_id: CYCLE_ID,
+      p_note: "Đồng ý ghi công theo thực tế",
+      p_idempotency_key: "idem-ack-mismatch-1",
+    },
+  });
+
+  for (const errToken of ["MISMATCH_NOT_PENDING", "DISPUTE_OPEN_CANNOT_ACKNOWLEDGE"]) {
+    const conflictDeps = makeDeps(async () => ({
+      data: null,
+      error: { code: "PT409", message: errToken },
+    }));
+    const res = await handlePostCrmAcknowledgeIntakeMismatch(
+      makeRequest(`/api/crm/leads/${CYCLE_ID}/acknowledge-mismatch`, {
+        method: "POST",
+        headers: { "idempotency-key": `idem-${errToken}` },
+        body: {},
+      }),
+      CYCLE_ID,
+      "true",
+      conflictDeps.dependencies,
+    );
+    assert.equal(res.status, 409);
+    assert.deepEqual(await res.json(), { ok: false, code: errToken });
+  }
+
+  const csrfRes = await handlePostCrmAcknowledgeIntakeMismatch(
+    makeRequest(`/api/crm/leads/${CYCLE_ID}/acknowledge-mismatch`, {
+      method: "POST",
+      headers: { origin: "https://evil.example", host: "bi.local", "idempotency-key": "idem-csrf" },
+      body: {},
+    }),
+    CYCLE_ID,
+    "true",
+    ackSetup.dependencies,
+  );
+  assert.equal(csrfRes.status, 403);
+  assert.deepEqual(await csrfRes.json(), { ok: false, code: "CSRF_ORIGIN_MISMATCH" });
+
+  const noIdemRes = await handlePostCrmAcknowledgeIntakeMismatch(
+    makeRequest(`/api/crm/leads/${CYCLE_ID}/acknowledge-mismatch`, {
+      method: "POST",
+      body: {},
+    }),
+    CYCLE_ID,
+    "true",
+    ackSetup.dependencies,
+  );
+  assert.equal(noIdemRes.status, 400);
+  assert.deepEqual(await noIdemRes.json(), { ok: false, code: "IDEMPOTENCY_KEY_INVALID" });
 });

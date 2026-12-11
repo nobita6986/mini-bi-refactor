@@ -1114,6 +1114,17 @@ test("Phase 5.3 regressions: popstate clears deep-link filters, self-withdraw UI
       if (request === "@/components/ui/button") {
         return { __esModule: true, buttonClasses: () => "btn" };
       }
+      if (request === "lucide-react") {
+        return new Proxy(
+          {},
+          {
+            get(_, prop) {
+              if (prop === "__esModule") return true;
+              return makeStub(String(prop));
+            },
+          },
+        );
+      }
       if (request === "@/components/ui/badge") {
         return {
           __esModule: true,
@@ -1508,6 +1519,17 @@ test("PR87 Fix #3: main workers search resolves CCCD strictly via POST JSON body
         return { __esModule: true, useNotify: () => ({ success: noop, error: noop, warning: noop, info: noop }) };
       }
       if (request === "@/components/ui/button") return { __esModule: true, buttonClasses: () => "btn" };
+      if (request === "lucide-react") {
+        return new Proxy(
+          {},
+          {
+            get(_, prop) {
+              if (prop === "__esModule") return true;
+              return makeStub(String(prop));
+            },
+          },
+        );
+      }
       if (request === "@/components/ui/badge") {
         return {
           __esModule: true,
@@ -2170,6 +2192,17 @@ test("Req 1-3: 3-tab Workers page gates review-holds with 0 HTTP 403, pushes his
         return { __esModule: true, useNotify: () => ({ success: noop, error: noop, warning: noop, info: noop }) };
       }
       if (request === "@/components/ui/button") return { __esModule: true, buttonClasses: () => "btn" };
+      if (request === "lucide-react") {
+        return new Proxy(
+          {},
+          {
+            get(_, prop) {
+              if (prop === "__esModule") return true;
+              return makeStub(String(prop));
+            },
+          },
+        );
+      }
       if (request === "@/components/ui/badge") {
         return {
           __esModule: true,
@@ -2849,6 +2882,17 @@ test("Item 1 (Hồ sơ NLĐ): Xem chi tiết opens WorkerDetailDialog in-place w
         return { __esModule: true, useNotify: () => ({ success: noop, error: noop, warning: noop, info: noop }) };
       }
       if (request === "@/components/ui/button") return { __esModule: true, buttonClasses: () => "btn" };
+      if (request === "lucide-react") {
+        return new Proxy(
+          {},
+          {
+            get(_, prop) {
+              if (prop === "__esModule") return true;
+              return makeStub(String(prop));
+            },
+          },
+        );
+      }
       if (request === "@/components/ui/badge") {
         return {
           __esModule: true,
@@ -3513,6 +3557,7 @@ test("Wave 2 (Item 3): Chờ tiếp nhận từ CRM tab handles ?tab=crm-handoff
       target_project_name: "Dự án Beta",
       advisor_app_user_id: "66666666-dddd-4ddd-8ddd-666666666666",
       advisor_display_name: "Lê Chuyên Viên",
+      advisor_recruiter_id: "55555555-eeee-4eee-8eee-555555555555",
       handoff_note: "Ứng viên đi làm sáng mai",
       created_at: "2026-12-11T02:30:00.000Z",
       protection_expires_at: "2026-12-25T02:30:00.000Z",
@@ -3681,6 +3726,17 @@ test("Wave 2 (Item 3): Chờ tiếp nhận từ CRM tab handles ?tab=crm-handoff
         return { __esModule: true, useNotify: () => ({ success: noop, error: noop, warning: noop, info: noop }) };
       }
       if (request === "@/components/ui/button") return { __esModule: true, buttonClasses: () => "btn" };
+      if (request === "lucide-react") {
+        return new Proxy(
+          {},
+          {
+            get(_, prop) {
+              if (prop === "__esModule") return true;
+              return makeStub(String(prop));
+            },
+          },
+        );
+      }
       if (request === "@/components/ui/badge") {
         return {
           __esModule: true,
@@ -3782,6 +3838,10 @@ test("Wave 2 (Item 3): Chờ tiếp nhận từ CRM tab handles ?tab=crm-handoff
     assert.equal(
       buildCrmHandoffAcceptHref(WORKER_1, "PRJ_B"),
       `/direct-entry?worker_id=${WORKER_1}&project_id=PRJ_B`,
+    );
+    assert.equal(
+      buildCrmHandoffAcceptHref(WORKER_1, "PRJ_B", "55555555-eeee-4eee-8eee-555555555555"),
+      `/direct-entry?worker_id=${WORKER_1}&project_id=PRJ_B&recruiter_id=55555555-eeee-4eee-8eee-555555555555`,
     );
     assert.equal(validateCrmHandoffRejectReason("ab").ok, false);
     assert.equal(validateCrmHandoffRejectReason("a".repeat(501)).ok, false);
@@ -3906,12 +3966,15 @@ test("Wave 2 (Item 3): Chờ tiếp nhận từ CRM tab handles ?tab=crm-handoff
     detailBtn.props.onClick({ currentTarget: null });
     assert.deepEqual(detailClicks, [WORKER_1]);
 
-    // Button 2: Tiếp nhận & Gán dự án link with worker_id + project_id
+    // Button 2: Tiếp nhận & Gán dự án link with worker_id + project_id + advisor_recruiter_id
     const acceptLink = collectNodes(panelMount.inst.tree).find(
       (n) => n.props?.["data-testid"] === `crm-handoff-accept-${CONV_1}`,
     );
     assert.ok(acceptLink);
-    assert.equal(acceptLink.props.href, `/direct-entry?worker_id=${WORKER_1}&project_id=PRJ_B`);
+    assert.equal(
+      acceptLink.props.href,
+      `/direct-entry?worker_id=${WORKER_1}&project_id=PRJ_B&recruiter_id=55555555-eeee-4eee-8eee-555555555555`,
+    );
 
     // Button 3: Từ chối tiếp nhận -> FormDialog -> validates 3..500 chars -> POST with Idempotency-Key -> removes row & decrements badge
     collectNodes(panelMount.inst.tree)

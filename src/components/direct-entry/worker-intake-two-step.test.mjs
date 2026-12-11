@@ -260,16 +260,16 @@ test("Responsive Desktop & Mobile <768px styling: sticky bottom bar with safe-ar
 test("Shell & live wiring mounts WorkerIntakeTwoStep as default two-step mode and wires WorkerProfileExcelImportDialog", () => {
   assert.match(sessionBootstrap, /can_manage_worker_review_holds:\s*canManageWorkerReviewHolds\(result\.actor\.actor\)/);
 
-  assert.match(shell, /initialProjectId\?: string;\s*initialWorkerId\?: string;/);
+  assert.match(shell, /initialProjectId\?: string;\s*initialWorkerId\?: string;\s*initialRecruiterId\?: string;/);
   assert.match(shell, /canManageReviewHolds\?: boolean;/);
-  assert.match(shell, /<DirectEntryLive[\s\S]*?initialProjectId=\{initialProjectId\}[\s\S]*?initialWorkerId=\{initialWorkerId\}[\s\S]*?canManageReviewHolds=\{canManageReviewHolds\}/);
+  assert.match(shell, /<DirectEntryLive[\s\S]*?initialProjectId=\{initialProjectId\}[\s\S]*?initialWorkerId=\{initialWorkerId\}[\s\S]*?initialRecruiterId=\{initialRecruiterId\}[\s\S]*?canManageReviewHolds=\{canManageReviewHolds\}/);
 
   assert.match(live, /actor\.can_manage_worker_review_holds === true/);
   assert.doesNotMatch(live, /canManageWorkerReviewHolds\(/);
   assert.match(live, /effectiveCanManageReviewHolds/);
   assert.match(live, /const \[workspaceMode, setWorkspaceMode\] = useState<"two-step" \| "legacy">\("two-step"\)/);
   assert.match(live, /const excelCatalogFor = useCallback\(\s*\(date: string\) => catalogs\[date\] \?\? currentCatalog \?\? undefined,\s*\[catalogs, currentCatalog\],?\s*\)/);
-  assert.match(live, /<WorkerIntakeTwoStep[\s\S]*?canManageReviewHolds=\{effectiveCanManageReviewHolds\}[\s\S]*?initialProjectId=\{initialProjectId\}[\s\S]*?initialWorkerId=\{initialWorkerId\}[\s\S]*?onSaved=\{handleWorkerIntakeSaved\}[\s\S]*?onRefreshSession=\{refreshSessionCapabilities\}/);
+  assert.match(live, /<WorkerIntakeTwoStep[\s\S]*?canManageReviewHolds=\{effectiveCanManageReviewHolds\}[\s\S]*?initialProjectId=\{initialProjectId\}[\s\S]*?initialWorkerId=\{initialWorkerId\}[\s\S]*?initialRecruiterId=\{initialRecruiterId\}[\s\S]*?onSaved=\{handleWorkerIntakeSaved\}[\s\S]*?onRefreshSession=\{refreshSessionCapabilities\}/);
   assert.match(
     component,
     /data\.status === "NEEDS_RECONCILIATION"[\s\S]*?await onRefreshSession\?\.\(\);[\s\S]*?if \(lookupRunSeqRef\.current !== runSeq\) return;/,

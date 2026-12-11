@@ -4,8 +4,10 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import {
+  AlertTriangle,
   Bookmark,
   Check,
+  Clock,
   Copy,
   ExternalLink,
   Filter,
@@ -30,9 +32,11 @@ import {
   CRM_SOURCE_CHANNELS,
   CRM_STAGES,
   formatCrmAttemptOutcomeLabel,
+  type AcknowledgeIntakeMismatchResult,
   type CrmAccess,
   type CrmCareCycleItem,
   type CrmCatalogs,
+  type CrmCycleIntakeStatus,
   type CrmFilterPreset,
   type CrmMutableStage,
   type CrmPagination,
@@ -169,14 +173,23 @@ export function buildLeadsListQueryString(
   options: { canManageCrm: boolean; page: number; viewMode: ViewMode },
 ): string {
   const params = new URLSearchParams();
+  const isClosedStageFilter =
+    filters.stage === "CONVERTED" || filters.stage === "CLOSED_NO_CONVERT";
   if (!options.canManageCrm) {
     params.set("pool_view", "MINE");
+    if (!isClosedStageFilter) {
+      params.set("queue_state", "OPEN");
+    }
   } else if (filters.queue_state === "QUEUED") {
     params.set("pool_view", "COMMON_POOL");
     params.set("queue_state", "QUEUED");
     params.set("pool_bucket", "ALL");
   } else {
-    if (filters.queue_state) params.set("queue_state", filters.queue_state);
+    if (filters.queue_state) {
+      params.set("queue_state", filters.queue_state);
+    } else if (!isClosedStageFilter) {
+      params.set("queue_state", "OPEN");
+    }
     params.set("pool_bucket", "ALL");
   }
   if (filters.stage) params.set("stage", filters.stage);
@@ -198,6 +211,150 @@ export function buildLeadsListQueryString(
   params.set("page", String(options.viewMode === "kanban" ? 1 : options.page));
   params.set("page_size", String(pageSize));
   return params.toString();
+}
+
+function CrmCycleIntakeStatusBlock({
+  intakeStatus,
+  canRespond,
+  acknowledging,
+  compact = false,
+  onAcknowledge,
+  onDispute,
+}: {
+  intakeStatus: CrmCycleIntakeStatus | null | undefined;
+  canRespond: boolean;
+  acknowledging: boolean;
+  compact?: boolean;
+  onAcknowledge: () => void;
+  onDispute: () => void;
+}) {
+  if (!intakeStatus) return null;
+
+  if (intakeStatus.conversion_status === "WAITING_ENTRY") {
+    const waitingProject =
+      intakeStatus.actual_project_name ??
+      intakeStatus.target_project_name ??
+      "dự án bàn giao";
+    return (
+      <div
+        data-testid="crm-intake-waiting-banner"
+        className="flex flex-col gap-1 rounded-xl border border-sky-500/30 bg-sky-500/10 px-2.5 py-2 text-[11px] text-sky-900 dark:text-sky-100"
+      >
+        <div className="flex items-center gap-1.5 font-semibold">
+          <Clock className="h-3.5 w-3.5 shrink-0 text-sky-600 dark:text-sky-300" aria-hidden="true" />
+          <span>
+            {intakeStatus.candidate_entry_id
+              ? "QLDA đã tạo đợt · Chờ xác nhận đầu vào"
+              : "Đang chờ QLDA tiếp nhận"}
+          </span>
+        </div>
+        <p className="text-[11px] opacity-90">
+          Dự án chỉ định: <strong>{waitingProject}</strong>
+        </p>
+      </div>
+    );
+  }
+
+  if (intakeStatus.conversion_status !== "PENDING_RECONCILE") {
+    return null;
+  }
+
+  return (
+    <div
+      role="status"
+      data-testid="crm-intake-mismatch-alert"
+      className={cn(
+        "flex flex-col gap-1.5 rounded-xl border border-amber-500/45 bg-amber-500/12 text-amber-950 dark:text-amber-100",
+        compact ? "p-2.5 text-[11px]" : "p-3 text-xs",
+      )}
+    >
+      <div className="flex items-start gap-1.5 font-semibold text-rose-800 dark:text-amber-200">
+        <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+        <span>
+          {intakeStatus.has_mismatch
+            ? "Lệch thông tin tiếp nhận tại dự án"
+            : "Chờ đối soát kết quả tiếp nhận"}
+        </span>
+      </div>
+
+      <div className="space-y-0.5 text-[11px] leading-snug">
+        {intakeStatus.project_mismatch ? (
+          <p>
+            Dự án tiếp nhận:{" "}
+            <strong className="text-foreground">
+              {intakeStatus.actual_project_name ?? "—"}
+            </strong>{" "}
+            <span className="opacity-85">
+              (chỉ định: {intakeStatus.target_project_name ?? "—"})
+            </span>
+          </p>
+        ) : intakeStatus.actual_project_name ? (
+          <p>
+            Dự án tiếp nhận:{" "}
+            <strong className="text-foreground">
+              {intakeStatus.actual_project_name}
+            </strong>
+          </p>
+        ) : null}
+
+        {intakeStatus.source_mismatch ? (
+          <p>
+            Nguồn tuyển ghi nhận:{" "}
+            <strong className="text-foreground">
+              {intakeStatus.actual_recruiter_name ?? "—"}
+            </strong>{" "}
+            <span className="opacity-85">
+              (chuyên viên CRM: {intakeStatus.advisor_display_name ?? "—"})
+            </span>
+          </p>
+        ) : null}
+
+        {!intakeStatus.project_mismatch &&
+        !intakeStatus.source_mismatch &&
+        intakeStatus.match_confidence_note ? (
+          <p className="opacity-90">{intakeStatus.match_confidence_note}</p>
+        ) : null}
+      </div>
+
+      {intakeStatus.open_dispute_id ? (
+        <div className="pt-0.5">
+          <StatusBadge
+            tone="warning"
+            dot
+            dataTestId="crm-intake-dispute-open-badge"
+          >
+            Đang chờ giải quyết khiếu nại
+          </StatusBadge>
+        </div>
+      ) : intakeStatus.can_acknowledge_or_dispute && canRespond ? (
+        <div className="flex flex-wrap items-center gap-1.5 pt-1">
+          <Button
+            type="button"
+            variant="primary"
+            size="sm"
+            loading={acknowledging}
+            disabled={acknowledging}
+            data-testid="crm-acknowledge-mismatch-btn"
+            onClick={onAcknowledge}
+          >
+            <Check className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Đồng ý kết quả</span>
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={acknowledging}
+            data-testid="crm-mismatch-dispute-btn"
+            onClick={onDispute}
+          >
+            <ShieldAlert className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Khiếu nại ghi công</span>
+          </Button>
+        </div>
+      ) : null}
+    </div>
+  );
 }
 
 export function CrmLeadsWorkspace({
@@ -258,6 +415,20 @@ export function CrmLeadsWorkspace({
   const [drawerFocusConvert, setDrawerFocusConvert] = useState<"convert" | null>(null);
   const [newLeadOpen, setNewLeadOpen] = useState(false);
   const [disputeOpen, setDisputeOpen] = useState(false);
+  const [disputeContext, setDisputeContext] = useState<{
+    phone: string;
+    careCycleId: string | null;
+    candidateName: string | null;
+    entryId: string | null;
+  }>({
+    phone: "",
+    careCycleId: null,
+    candidateName: null,
+    entryId: null,
+  });
+  const [acknowledgingCycleId, setAcknowledgingCycleId] = useState<string | null>(
+    null,
+  );
 
   // Drag & Drop state (UX-1)
   const [draggingCycleId, setDraggingCycleId] = useState<string | null>(null);
@@ -460,12 +631,12 @@ export function CrmLeadsWorkspace({
   const handleStageMove = async (item: CrmCareCycleItem, targetStage: CrmStage) => {
     if (item.stage === targetStage) return;
 
-    if (targetStage === "CONVERTED") {
+    if (targetStage === "PENDING_INTAKE" || targetStage === "CONVERTED") {
       setDrawerFocusConvert("convert");
       setDrawerCycleId(item.care_cycle_id);
       notify.info({
-        title: "Chốt chuyển đổi để đưa vào Đã chuyển đổi",
-        description: "Nhập CCCD 12 số để chốt nhận việc.",
+        title: "Chốt nhận việc & bàn giao QLDA để đưa vào Chờ dự án tiếp nhận",
+        description: "Chọn dự án bàn giao và xác nhận CCCD 12 số.",
       });
       return;
     }
@@ -512,6 +683,45 @@ export function CrmLeadsWorkspace({
 
     notify.success({ title: `Đã chuyển sang ${CRM_STAGE_LABELS[targetStage]}` });
     void loadLeads();
+  };
+
+  const handleAcknowledgeMismatch = async (item: CrmCareCycleItem) => {
+    if (acknowledgingCycleId) return;
+    setAcknowledgingCycleId(item.care_cycle_id);
+    const key = newIdempotencyKey("ack_mismatch");
+    const res = await crmJsonRequest<AcknowledgeIntakeMismatchResult>(
+      `/api/crm/leads/${item.care_cycle_id}/acknowledge-mismatch`,
+      {
+        method: "POST",
+        idempotencyKey: key,
+        body: { idempotency_key: key },
+      },
+    );
+    setAcknowledgingCycleId(null);
+    if (!res.ok) {
+      notify.error({
+        title: "Chưa xác nhận được kết quả tiếp nhận",
+        description: res.message,
+      });
+      return;
+    }
+    notify.success({
+      title: "Đã đồng ý kết quả tiếp nhận — hoàn tất hồ sơ",
+    });
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new Event("bi:crm-notifications-changed"));
+    }
+    refreshAll();
+  };
+
+  const handleOpenMismatchDispute = (item: CrmCareCycleItem) => {
+    setDisputeContext({
+      phone: !item.phone_masked ? (item.primary_phone ?? "") : "",
+      careCycleId: item.care_cycle_id,
+      candidateName: item.full_name,
+      entryId: item.intake_status?.candidate_entry_id ?? null,
+    });
+    setDisputeOpen(true);
   };
 
   // Bulk Tag & Bulk Assign/Reassign (UX-2 & UX-8)
@@ -760,7 +970,15 @@ export function CrmLeadsWorkspace({
                   variant="outline"
                   size="sm"
                   data-testid="crm-leads-open-dispute-btn"
-                  onClick={() => setDisputeOpen(true)}
+                  onClick={() => {
+                    setDisputeContext({
+                      phone: "",
+                      careCycleId: null,
+                      candidateName: null,
+                      entryId: null,
+                    });
+                    setDisputeOpen(true);
+                  }}
                 >
                   <ShieldAlert className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>Khiếu nại ghi công</span>
@@ -1207,8 +1425,11 @@ export function CrmLeadsWorkspace({
             <div className={styles.kanbanBoard}>
               {CRM_KANBAN_STAGES.map((stage) => {
                 const colItems = kanbanGroups.get(stage) ?? [];
-                const overdueInCol = colItems.filter((c) =>
-                  isOverdueIso(c.next_action_due_at),
+                const overdueInCol = colItems.filter(
+                  (c) =>
+                    c.queue_state === "ASSIGNED" &&
+                    c.stage !== "PENDING_INTAKE" &&
+                    isOverdueIso(c.next_action_due_at),
                 ).length;
 
                 return (
@@ -1251,7 +1472,10 @@ export function CrmLeadsWorkspace({
 
                     <div className="flex flex-col gap-2">
                       {colItems.map((item) => {
-                        const overdue = isOverdueIso(item.next_action_due_at);
+                        const overdue =
+                          item.queue_state === "ASSIGNED" &&
+                          item.stage !== "PENDING_INTAKE" &&
+                          isOverdueIso(item.next_action_due_at);
                         const canMutateTags = canActorMutateCycleTags({
                           canManageCrm,
                           queueState: item.queue_state,
@@ -1261,6 +1485,7 @@ export function CrmLeadsWorkspace({
                           canManageCrm,
                           queueState: item.queue_state,
                           phoneMasked: item.phone_masked,
+                          stage: item.stage,
                         });
                         const telHref = !item.phone_masked
                           ? toTelHref(item.primary_phone)
@@ -1392,7 +1617,7 @@ export function CrmLeadsWorkspace({
                               ) : null}
                             </div>
 
-                            {item.next_action_due_at ? (
+                            {item.next_action_due_at && item.stage !== "PENDING_INTAKE" ? (
                               <div
                                 className={cn(
                                   "rounded-lg px-2 py-1 text-[11px] font-medium",
@@ -1406,6 +1631,15 @@ export function CrmLeadsWorkspace({
                                 {formatHcmDateTime(item.next_action_due_at)}
                               </div>
                             ) : null}
+
+                            <CrmCycleIntakeStatusBlock
+                              intakeStatus={item.intake_status}
+                              canRespond={!item.phone_masked || canManageCrm}
+                              acknowledging={acknowledgingCycleId === item.care_cycle_id}
+                              compact
+                              onAcknowledge={() => void handleAcknowledgeMismatch(item)}
+                              onDispute={() => handleOpenMismatchDispute(item)}
+                            />
 
                             <div className={styles.kanbanCardFooter}>
                               <span className="truncate min-w-0">
@@ -1423,6 +1657,11 @@ export function CrmLeadsWorkspace({
                                   "border px-1.5 py-1 text-[11px] disabled:cursor-not-allowed disabled:opacity-55",
                                 )}
                               >
+                                {!(CRM_KANBAN_STAGES as readonly string[]).includes(item.stage) ? (
+                                  <option value={item.stage}>
+                                    {CRM_STAGE_LABELS[item.stage]}
+                                  </option>
+                                ) : null}
                                 {CRM_KANBAN_STAGES.map((st) => (
                                   <option key={st} value={st}>
                                     {CRM_STAGE_LABELS[st]}
@@ -1502,7 +1741,10 @@ export function CrmLeadsWorkspace({
                 <tbody>
                   {items.map((item) => {
                     const checked = selectedIds.includes(item.care_cycle_id);
-                    const overdue = isOverdueIso(item.next_action_due_at);
+                    const overdue =
+                      item.queue_state === "ASSIGNED" &&
+                      item.stage !== "PENDING_INTAKE" &&
+                      isOverdueIso(item.next_action_due_at);
                     const canMutateTags = canActorMutateCycleTags({
                       canManageCrm,
                       queueState: item.queue_state,
@@ -1628,16 +1870,18 @@ export function CrmLeadsWorkspace({
                         </td>
 
                         <td data-label="Giai đoạn & Kết quả" className="px-3 py-3 align-top">
-                          <div className="space-y-1">
+                          <div className="space-y-1.5">
                             <StatusBadge
                               tone={
                                 item.stage === "CONVERTED"
                                   ? "success"
-                                  : item.stage === "CLOSED_NO_CONVERT"
-                                    ? "danger"
-                                    : item.stage === "INTERVIEW_SCHEDULED"
-                                      ? "primary"
-                                      : "info"
+                                  : item.stage === "PENDING_INTAKE"
+                                    ? "warning"
+                                    : item.stage === "CLOSED_NO_CONVERT"
+                                      ? "danger"
+                                      : item.stage === "INTERVIEW_SCHEDULED"
+                                        ? "primary"
+                                        : "info"
                               }
                             >
                               {CRM_STAGE_LABELS[item.stage]}
@@ -1646,6 +1890,19 @@ export function CrmLeadsWorkspace({
                               <p className="text-[11px] text-muted">
                                 {formatCrmAttemptOutcomeLabel(item.last_outcome_code)}
                               </p>
+                            ) : null}
+                            {item.stage === "PENDING_INTAKE" ||
+                            item.intake_status?.conversion_status === "PENDING_RECONCILE" ? (
+                              <div className="max-w-[20rem]">
+                                <CrmCycleIntakeStatusBlock
+                                  intakeStatus={item.intake_status}
+                                  canRespond={!item.phone_masked || canManageCrm}
+                                  acknowledging={acknowledgingCycleId === item.care_cycle_id}
+                                  compact
+                                  onAcknowledge={() => void handleAcknowledgeMismatch(item)}
+                                  onDispute={() => handleOpenMismatchDispute(item)}
+                                />
+                              </div>
                             ) : null}
                           </div>
                         </td>
@@ -1684,7 +1941,7 @@ export function CrmLeadsWorkspace({
                             <p className="font-medium text-foreground">
                               {item.assigned_display_name ?? "Kho Lead chung"}
                             </p>
-                            {item.next_action_due_at ? (
+                            {item.next_action_due_at && item.stage !== "PENDING_INTAKE" ? (
                               <p
                                 className={cn(
                                   "text-[11px] font-medium",
@@ -1697,6 +1954,8 @@ export function CrmLeadsWorkspace({
                                 {overdue ? "Quá hạn: " : "Hẹn: "}
                                 {formatHcmDateTime(item.next_action_due_at)}
                               </p>
+                            ) : item.stage === "PENDING_INTAKE" ? (
+                              <p className="text-[11px] text-muted">Chờ dự án tiếp nhận</p>
                             ) : (
                               <p className="text-[11px] text-muted">Chưa đặt lịch</p>
                             )}
@@ -1806,6 +2065,11 @@ export function CrmLeadsWorkspace({
       <CrmDisputeDialog
         open={disputeOpen}
         onOpenChange={setDisputeOpen}
+        initialPhone={disputeContext.phone}
+        initialCareCycleId={disputeContext.careCycleId}
+        initialCandidateName={disputeContext.candidateName}
+        initialEntryId={disputeContext.entryId}
+        onSubmitted={refreshAll}
       />
     </PageShell>
   );

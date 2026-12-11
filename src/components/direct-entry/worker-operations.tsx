@@ -1678,6 +1678,11 @@ export function WorkerOperations({
                 <StatusBadge
                   tone={crmHandoffCount > 0 ? "warning" : "neutral"}
                   dataTestId="workers-tab-crm-handoff-badge"
+                  className={
+                    selected
+                      ? "border-white/35 bg-white/20 text-on-primary font-semibold dark:border-white/30 dark:bg-white/20 dark:text-on-primary"
+                      : undefined
+                  }
                 >
                   {crmHandoffCount}
                 </StatusBadge>
@@ -1686,6 +1691,11 @@ export function WorkerOperations({
                 <StatusBadge
                   tone={reviewHoldsOpenCount > 0 ? "warning" : "neutral"}
                   dataTestId="workers-page-tab-review-holds-badge"
+                  className={
+                    selected
+                      ? "border-white/35 bg-white/20 text-on-primary font-semibold dark:border-white/30 dark:bg-white/20 dark:text-on-primary"
+                      : undefined
+                  }
                 >
                   {reviewHoldsOpenCount}
                 </StatusBadge>

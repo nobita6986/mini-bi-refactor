@@ -21,15 +21,16 @@ import {
   Wallet,
 } from "lucide-react";
 
-import type {
-  HomeCapabilitiesSummary,
-  HomeCardAttendanceSelf,
-  HomeCardCrmOperate,
-  HomeCardId,
-  HomeCardPartnerFinance,
-  HomeCardRecruitOps,
-  HomeCardStatus,
-  HomeProfileBanner,
+import {
+  buildHomeCrmHandoffAcceptHref,
+  type HomeCapabilitiesSummary,
+  type HomeCardAttendanceSelf,
+  type HomeCardCrmOperate,
+  type HomeCardId,
+  type HomeCardPartnerFinance,
+  type HomeCardRecruitOps,
+  type HomeCardStatus,
+  type HomeProfileBanner,
 } from "@/lib/home/home-contract";
 import type { CrmStage } from "@/lib/crm/crm-contract";
 import { formatVnDate, formatVnDateTime } from "@/lib/vn-date-format";
@@ -61,6 +62,7 @@ const CRM_STAGE_VI_LABELS: Readonly<Record<string, string>> = {
   NEW: "Mới tiếp nhận",
   CONTACTING: "Đang chăm sóc",
   INTERVIEW_SCHEDULED: "Hẹn phỏng vấn",
+  PENDING_INTAKE: "Chờ dự án tiếp nhận",
   CONVERTED: "Đã chuyển đổi",
   CLOSED_NO_CONVERT: "Đã đóng",
 };
@@ -617,7 +619,9 @@ export function RecruitOpsCard({
   quiet?: boolean;
   onRefresh: () => void;
 }) {
-  const [tab, setTab] = useState<"pending" | "advance" | "attendance">("pending");
+  const [tab, setTab] = useState<"handoffs" | "pending" | "advance" | "attendance" | null>(
+    null,
+  );
 
   if (status === "degraded") {
     return <HomeDegradedCard cardId="card_recruit_ops" title="Tuyển dụng & Dự án" onRetry={onRefresh} />;
@@ -632,7 +636,7 @@ export function RecruitOpsCard({
       <HomeQuietBar
         cardId="card_recruit_ops"
         title={cardTitle}
-        summaryText="Không có điều chuyển, lỗi CCCD hoặc ứng lương cần xử lý"
+        summaryText="Không có bàn giao CRM, điều chuyển, lỗi CCCD hoặc ứng lương cần xử lý"
         actions={
           <>
             {capabilities.can_direct_entry ? (
@@ -657,6 +661,9 @@ export function RecruitOpsCard({
     );
   }
 
+  const crmHandoffs = data.crm_pending_handoffs ?? null;
+  const crmHandoffCount = crmHandoffs ? crmHandoffs.total_count : 0;
+  const hasHandoffsTab = Boolean(isPm && crmHandoffs && crmHandoffCount > 0);
   const advAttention = data.qlda_salary_advance_attention;
   const advTotalCount = advAttention
     ? advAttention.needs_info_count +
@@ -665,12 +672,16 @@ export function RecruitOpsCard({
     : 0;
   const hasAdvanceTab = Boolean(isPm && advAttention);
   const hasAttendanceTab = Boolean(data.worker_attendance_anomalies);
+  const defaultTab = hasHandoffsTab ? "handoffs" : "pending";
+  const requestedTab = tab ?? defaultTab;
   const activeTab =
-    tab === "advance" && !hasAdvanceTab
+    requestedTab === "handoffs" && !hasHandoffsTab
       ? "pending"
-      : tab === "attendance" && !hasAttendanceTab
-        ? "pending"
-        : tab;
+      : requestedTab === "advance" && !hasAdvanceTab
+        ? defaultTab
+        : requestedTab === "attendance" && !hasAttendanceTab
+          ? defaultTab
+          : requestedTab;
 
   return (
     <section
@@ -694,6 +705,17 @@ export function RecruitOpsCard({
           </div>
         </div>
         <div className={styles.cardHeaderActions}>
+          {hasHandoffsTab ? (
+            <Link
+              href="/direct-entry/workers?tab=crm-handoff"
+              data-home-touch="true"
+              data-testid="home-recruit-crm-handoffs-link"
+              className={buttonClasses({ variant: "soft", size: "sm" })}
+            >
+              <UserCheck className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Chờ tiếp nhận CRM ({crmHandoffCount})</span>
+            </Link>
+          ) : null}
           {capabilities.can_direct_entry ? (
             <Link
               href="/direct-entry"
@@ -734,19 +756,29 @@ export function RecruitOpsCard({
           className={styles.kpiBox}
           data-tone={
             isPm
-              ? data.transfer_unread_count > 0
-                ? "danger"
-                : undefined
+              ? hasHandoffsTab
+                ? "warning"
+                : data.transfer_unread_count > 0
+                  ? "danger"
+                  : undefined
               : data.pending_confirmation_count > 0
                 ? "warning"
                 : undefined
           }
         >
           <span className={styles.kpiLabel}>
-            {isPm ? "Điều chuyển cần cho nghỉ" : "Chờ xác nhận"}
+            {isPm
+              ? hasHandoffsTab
+                ? "Chờ tiếp nhận CRM"
+                : "Điều chuyển cần cho nghỉ"
+              : "Chờ xác nhận"}
           </span>
           <span className={styles.kpiValue}>
-            {isPm ? data.transfer_unread_count : data.pending_confirmation_count}
+            {isPm
+              ? hasHandoffsTab
+                ? crmHandoffCount
+                : data.transfer_unread_count
+              : data.pending_confirmation_count}
           </span>
         </div>
         <div
@@ -775,8 +807,20 @@ export function RecruitOpsCard({
         </div>
       </div>
 
-      {hasAdvanceTab || hasAttendanceTab ? (
+      {hasHandoffsTab || hasAdvanceTab || hasAttendanceTab ? (
         <div className={styles.miniTabTrack} role="tablist" aria-label="Nhánh tuyển dụng và dự án">
+          {hasHandoffsTab ? (
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === "handoffs"}
+              onClick={() => setTab("handoffs")}
+              className={styles.miniTabBtn}
+            >
+              <span>Chờ tiếp nhận CRM</span>
+              <span className={styles.miniTabCount}>{crmHandoffCount}</span>
+            </button>
+          ) : null}
           <button
             type="button"
             role="tab"
@@ -816,7 +860,58 @@ export function RecruitOpsCard({
         </div>
       ) : null}
 
-      {activeTab === "pending" ? (
+      {activeTab === "handoffs" && crmHandoffs ? (
+        crmHandoffs.items.length === 0 ? (
+          <div className={styles.emptyNote}>
+            Hiện không có ứng viên nào từ CRM đang chờ dự án tiếp nhận.
+          </div>
+        ) : (
+          <div className={styles.itemList}>
+            {crmHandoffs.items.slice(0, 4).map((handoff) => (
+              <div
+                key={handoff.conversion_id}
+                data-testid="home-recruit-crm-handoff-row"
+                className={styles.itemRow}
+              >
+                <div className={styles.itemBody}>
+                  <div className={styles.itemTitleRow}>
+                    <span className={styles.itemTitle}>{handoff.full_name}</span>
+                    <StatusBadge tone="neutral">{handoff.worker_code}</StatusBadge>
+                    <StatusBadge tone="info">{handoff.target_project_name}</StatusBadge>
+                  </div>
+                  <p className={styles.itemMeta}>
+                    {handoff.phone ? `SĐT ${handoff.phone} · ` : ""}
+                    Chuyên viên CRM: {handoff.advisor_display_name}
+                    {handoff.handoff_note ? ` · ${handoff.handoff_note}` : ""}
+                  </p>
+                </div>
+                <div className={styles.itemActions}>
+                  <Link
+                    href={buildHomeCrmHandoffAcceptHref(
+                      handoff.worker_id,
+                      handoff.target_project_id,
+                      handoff.advisor_recruiter_id,
+                    )}
+                    data-home-touch="true"
+                    data-testid="home-recruit-crm-handoff-accept"
+                    className={buttonClasses({ variant: "primary", size: "sm" })}
+                  >
+                    <UserCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Tiếp nhận</span>
+                  </Link>
+                  <Link
+                    href="/direct-entry/workers?tab=crm-handoff"
+                    data-home-touch="true"
+                    className={buttonClasses({ variant: "outline", size: "sm" })}
+                  >
+                    <span>Mở danh sách</span>
+                  </Link>
+                </div>
+              </div>
+            ))}
+          </div>
+        )
+      ) : activeTab === "pending" ? (
         data.pending_items.length === 0 ? (
           <div className={styles.emptyNote}>
             Không có hồ sơ chờ xác nhận, điều chuyển hoặc lỗi CCCD cần xử lý.

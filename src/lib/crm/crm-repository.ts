@@ -3,6 +3,8 @@ import "server-only";
 import { createServiceSupabaseClient } from "../supabase/server.ts";
 import {
   crmAccessSchema,
+  type AcknowledgeIntakeMismatchInput,
+  type AcknowledgeIntakeMismatchResult,
   type AnalyticsSummaryQuery,
   type AssignOrClaimCyclesInput,
   type ConvertTier1ByCccdInput,
@@ -86,6 +88,8 @@ const KNOWN_SQL_ERROR_TOKENS: ReadonlyArray<readonly [string, CrmErrorCode]> = [
   ["CYCLE_MUST_BE_ASSIGNED", "CYCLE_MUST_BE_ASSIGNED"],
   ["CONVERSION_NOT_PENDING_RECONCILE", "CONVERSION_NOT_PENDING_RECONCILE"],
   ["HANDOFF_NOT_PENDING", "HANDOFF_NOT_PENDING"],
+  ["MISMATCH_NOT_PENDING", "MISMATCH_NOT_PENDING"],
+  ["DISPUTE_OPEN_CANNOT_ACKNOWLEDGE", "DISPUTE_OPEN_CANNOT_ACKNOWLEDGE"],
   ["ENTRY_NOT_ELIGIBLE", "ENTRY_NOT_ELIGIBLE"],
   ["ENTRY_ALREADY_CONFIRMED", "ENTRY_ALREADY_CONFIRMED"],
   ["DISPUTE_ALREADY_OPEN", "DISPUTE_ALREADY_OPEN"],
@@ -291,6 +295,9 @@ export type CrmRepository = {
   rejectPmHandoff(
     input: CrmActorRef & RejectPmHandoffInput,
   ): Promise<CrmRepoResult<RejectPmHandoffResult>>;
+  acknowledgeIntakeMismatch(
+    input: CrmActorRef & AcknowledgeIntakeMismatchInput,
+  ): Promise<CrmRepoResult<AcknowledgeIntakeMismatchResult>>;
 };
 
 export function createCrmRepository(
@@ -756,6 +763,16 @@ export function createCrmRepository(
         p_app_user_id: input.app_user_id,
         p_conversion_id: input.conversion_id,
         p_reason: input.reason,
+        p_idempotency_key: input.idempotency_key,
+      });
+    },
+
+    acknowledgeIntakeMismatch(input) {
+      return callCrmRpc(rpc, "crm_acknowledge_intake_mismatch_v1", {
+        p_auth_subject: input.auth_subject,
+        p_app_user_id: input.app_user_id,
+        p_care_cycle_id: input.care_cycle_id,
+        p_note: input.note,
         p_idempotency_key: input.idempotency_key,
       });
     },

@@ -2476,12 +2476,13 @@ describe("CRM Hotfix 2 UI — Retire Joining, 4-Col Kanban, Re-engagement Phone,
   it("retires WAITING_INTAKE/JOINING/CONNECTED_SCHEDULED_JOINING & 'Hẹn ra cổng' across all CRM UI files and enforces 4-col responsive Kanban CSS", () => {
     assert.deepEqual(
       [...CRM_KANBAN_STAGES],
-      ["NEW", "CONTACTING", "INTERVIEW_SCHEDULED", "CONVERTED"],
+      ["NEW", "CONTACTING", "INTERVIEW_SCHEDULED", "PENDING_INTAKE"],
     );
     assert.deepEqual(Object.keys(CRM_STAGE_LABELS), [
       "NEW",
       "CONTACTING",
       "INTERVIEW_SCHEDULED",
+      "PENDING_INTAKE",
       "CONVERTED",
       "CLOSED_NO_CONVERT",
     ]);
@@ -3373,5 +3374,207 @@ describe("CRM Hotfix 2 UI — Retire Joining, 4-Col Kanban, Re-engagement Phone,
     const helpersSrc = readRel("src/components/crm/crm-client-helpers.ts");
     assert.match(helpersSrc, /TARGET_PROJECT_REQUIRED:/);
     assert.match(helpersSrc, /HANDOFF_NOT_PENDING:/);
+    assert.match(helpersSrc, /MISMATCH_NOT_PENDING:/);
+    assert.match(helpersSrc, /DISPUTE_OPEN_CANNOT_ACKNOWLEDGE:/);
+  });
+
+  it("Column 4 PENDING_INTAKE ('Chờ dự án tiếp nhận') filters queue_state=OPEN by default, suppresses false overdue, and renders dual-parameter mismatch alert + Đồng ý kết quả / Khiếu nại ghi công", () => {
+    const baseFilters = readInitialLeadsFilters(new URLSearchParams());
+    const defaultQuery = buildLeadsListQueryString(baseFilters, {
+      canManageCrm: true,
+      page: 1,
+      viewMode: "kanban",
+    });
+    assert.match(defaultQuery, /(?:^|&)queue_state=OPEN(?:&|$)/);
+
+    const convertedQuery = buildLeadsListQueryString(
+      { ...baseFilters, stage: "CONVERTED" },
+      { canManageCrm: true, page: 1, viewMode: "table" },
+    );
+    assert.doesNotMatch(convertedQuery, /queue_state=OPEN/);
+
+    const agentAccess = {
+      can_access: true,
+      can_operate_leads: true,
+      can_manage_crm: false,
+      can_view_bod_analytics: false,
+      can_admin_policy: false,
+      can_manage_campaigns: false,
+      can_manage_tags: false,
+      can_view_all_leads: false,
+      can_manage_reconcile: false,
+      can_enqueue_offboarding: false,
+      can_self_claim_queue: false,
+      roles: ["CRM_AGENT"],
+    };
+
+    const waitingCardItem = {
+      care_cycle_id: CYCLE_ID,
+      contact_id: CONTACT_ID,
+      full_name: "Chu Hải Thuận",
+      worker_code: "NLD-0002947",
+      primary_phone: "0868282626",
+      phone_masked: false,
+      do_not_contact: false,
+      queue_state: "ASSIGNED",
+      stage: "PENDING_INTAKE",
+      assigned_app_user_id: AGENT_A_ID,
+      assigned_display_name: "Nguyễn Kim Tú",
+      assigned_person_id: null,
+      assigned_at: "2026-12-11T03:00:00.000Z",
+      assignment_origin: "PRIORITY_OFFBOARDING_RECRUITER",
+      priority_reclaim_due_at: null,
+      previous_assigned_app_user_id: null,
+      last_reclaim_reason: null,
+      reclaimed_to_pool_count: 0,
+      first_attempt_at: null,
+      last_attempt_at: null,
+      last_meaningful_touch_at: null,
+      last_outcome_code: null,
+      next_action_due_at: "2020-01-01T00:00:00.000Z",
+      latest_source_channel: "OFFBOARDING",
+      latest_source_at: "2026-12-11T02:00:00.000Z",
+      target_project_id: "prj-coasia",
+      target_project_name: "CÔNG TY CỔ PHẦN COASIA CM VINA",
+      target_industrial_park_id: null,
+      target_industrial_park_name: null,
+      target_brief_id: null,
+      has_new_inbound_touch: false,
+      reapplied_after_dnc: false,
+      close_reason_code: null,
+      closed_at: null,
+      tags: [],
+      version: 2,
+      created_at: "2026-12-11T02:00:00.000Z",
+      intake_status: {
+        conversion_id: CONV_ID,
+        conversion_status: "WAITING_ENTRY",
+        match_tier: "TIER1_WORKER_ID",
+        target_project_id: "prj-coasia",
+        target_project_name: "CÔNG TY CỔ PHẦN COASIA CM VINA",
+        advisor_app_user_id: AGENT_A_ID,
+        advisor_display_name: "Nguyễn Kim Tú",
+        advisor_recruiter_id: AGENT_B_ID,
+        handoff_note: "Đi làm sáng mai",
+        candidate_entry_id: null,
+        actual_employee_code: null,
+        actual_project_id: null,
+        actual_project_name: null,
+        actual_provider_type: null,
+        actual_recruiter_id: null,
+        actual_recruiter_name: null,
+        intake_confirmation_status: null,
+        first_work_date: null,
+        project_mismatch: false,
+        source_mismatch: false,
+        has_mismatch: false,
+        match_confidence_note: null,
+        open_dispute_id: null,
+        can_acknowledge_or_dispute: false,
+      },
+    };
+
+    const mismatchCardItem = {
+      ...waitingCardItem,
+      care_cycle_id: "50000000-0000-4000-8000-000000000002",
+      full_name: "Hoàng Thị Dung",
+      worker_code: "NLD-0001186",
+      primary_phone: "0974294318",
+      intake_status: {
+        ...waitingCardItem.intake_status,
+        conversion_status: "PENDING_RECONCILE",
+        match_tier: "TIER3_MANAGER_RECONCILED",
+        candidate_entry_id: "70000000-0000-4000-8000-000000000001",
+        actual_employee_code: "hrp-2026-00999",
+        actual_project_id: "prj-coasia",
+        actual_project_name: "CÔNG TY CỔ PHẦN COASIA CM VINA",
+        actual_provider_type: "hrp",
+        actual_recruiter_id: "80000000-0000-4000-8000-000000000001",
+        actual_recruiter_name: "Đỗ Đức Thuận",
+        intake_confirmation_status: "CONFIRMED",
+        first_work_date: "2026-12-11",
+        project_mismatch: false,
+        source_mismatch: true,
+        has_mismatch: true,
+        can_acknowledge_or_dispute: true,
+      },
+    };
+
+    const openDisputeCardItem = {
+      ...mismatchCardItem,
+      care_cycle_id: "50000000-0000-4000-8000-000000000003",
+      full_name: "Lê Văn Đang Khiếu Nại",
+      intake_status: {
+        ...mismatchCardItem.intake_status,
+        open_dispute_id: "90000000-0000-4000-8000-000000000001",
+        can_acknowledge_or_dispute: false,
+      },
+    };
+
+    const tableHtml = renderWithNotify(
+      createElement(CrmLeadsWorkspace, {
+        access: agentAccess,
+        initialItems: [waitingCardItem, mismatchCardItem, openDisputeCardItem],
+      }),
+    );
+    assert.match(tableHtml, /Chờ dự án tiếp nhận/);
+    assert.match(tableHtml, /data-testid="crm-intake-waiting-banner"/);
+    assert.match(tableHtml, /data-testid="crm-intake-mismatch-alert"/);
+    assert.match(tableHtml, /Lệch thông tin tiếp nhận tại dự án/);
+    assert.match(tableHtml, /Nguồn tuyển ghi nhận:/);
+    assert.match(tableHtml, /Đỗ Đức Thuận/);
+    assert.match(tableHtml, /data-testid="crm-acknowledge-mismatch-btn"/);
+    assert.match(tableHtml, /Đồng ý kết quả/);
+    assert.match(tableHtml, /data-testid="crm-mismatch-dispute-btn"/);
+    assert.match(tableHtml, /Khiếu nại ghi công/);
+    assert.match(tableHtml, /data-testid="crm-intake-dispute-open-badge"/);
+    assert.match(tableHtml, /Đang chờ giải quyết khiếu nại/);
+    assert.doesNotMatch(tableHtml, /Quá hạn:/, "PENDING_INTAKE must never show false red overdue badge");
+
+    // Drawer mismatch alert SSR
+    const mismatchDrawerHtml = renderWithNotify(
+      createElement(CrmLeadDrawer, {
+        careCycleId: mismatchCardItem.care_cycle_id,
+        catalogs: SAMPLE_CATALOGS,
+        access: agentAccess,
+        initialDetail: {
+          cycle: {
+            ...mismatchCardItem,
+            close_note: null,
+            updated_at: "2026-12-11T03:10:00.000Z",
+          },
+          protection_expires_at: "2027-01-10T03:00:00.000Z",
+          contact: {
+            contact_id: CONTACT_ID,
+            full_name: "Hoàng Thị Dung",
+            birth_year: 1996,
+            gender: "Nữ",
+            desired_province_id: null,
+            desired_industrial_park_id: null,
+            desired_project_id: "prj-coasia",
+            area_text: null,
+            demand_note: null,
+            do_not_contact: false,
+            dnc_reason: null,
+            dnc_marked_at: null,
+            worker_id: "wk-1186",
+            worker_code: "NLD-0001186",
+            version: 1,
+          },
+          linked_worker_profile: null,
+          intake_status: mismatchCardItem.intake_status,
+          phones: [],
+          lead_sources: [],
+          attempts: [],
+          appointments: [],
+          conversions: [],
+        },
+        onClose() {},
+        onMutated() {},
+      }),
+    );
+    assert.match(mismatchDrawerHtml, /data-testid="crm-drawer-intake-mismatch-alert"/);
+    assert.match(mismatchDrawerHtml, /data-testid="crm-drawer-acknowledge-mismatch-btn"/);
+    assert.match(mismatchDrawerHtml, /data-testid="crm-drawer-mismatch-dispute-btn"/);
   });
 });

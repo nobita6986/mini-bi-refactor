@@ -13,12 +13,13 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import Link from "next/link";
 
+import { RefreshCw, UserCheck } from "lucide-react";
 import { StatusBadge } from "@/components/ui/badge";
 import { buttonClasses } from "@/components/ui/button";
 import { FormDialog } from "@/components/ui/form-dialog";
 import { useNotify } from "@/components/ui/notify-provider";
 import { formatVnDateTime } from "@/lib/vn-date-format";
-import styles from "./direct-entry-shell.module.css";
+import styles from "./worker-operations.module.css";
 
 export const CRM_HANDOFFS_ENDPOINT = "/api/crm/handoffs";
 export const CRM_NOTIFICATIONS_CHANGED_EVENT = "bi:crm-notifications-changed";
@@ -39,6 +40,7 @@ export type CrmPendingHandoffItem = {
   target_project_id: string;
   target_project_name: string;
   advisor_display_name: string;
+  advisor_recruiter_id?: string | null;
   handoff_note: string | null;
   created_at: string;
   protection_expires_at: string | null;
@@ -49,9 +51,16 @@ export type CrmPendingHandoffsData = {
   items: CrmPendingHandoffItem[];
 };
 
-const buttonClass = buttonClasses({ variant: "secondary", size: "md" });
-const primaryClass = buttonClasses({ variant: "primary", size: "md" });
+const buttonClass = buttonClasses({ variant: "outline", size: "sm" });
+const primaryClass = buttonClasses({ variant: "primary", size: "sm" });
+const rejectRowButtonClass = buttonClasses({
+  variant: "outline",
+  size: "sm",
+  className:
+    "border-rose-500/35 text-rose-700 hover:border-rose-500 hover:bg-rose-500/10 dark:border-rose-400/35 dark:text-rose-300",
+});
 const dangerClass = buttonClasses({ variant: "danger", size: "md" });
+const modalCancelClass = buttonClasses({ variant: "secondary", size: "md" });
 const infoClass =
   "rounded-lg border border-sky-500/40 bg-sky-50 p-3 text-sm text-sky-800 " +
   "dark:bg-sky-950/40 dark:text-sky-200";
@@ -74,10 +83,27 @@ function makeRejectIdempotencyKey(): string {
   return `crm-handoff-reject-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
-export function buildCrmHandoffAcceptHref(workerId: string, targetProjectId: string): string {
+const HANDOFF_UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+function sanitizeOptionalUuid(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  return HANDOFF_UUID_RE.test(trimmed) ? trimmed.toLowerCase() : null;
+}
+
+export function buildCrmHandoffAcceptHref(
+  workerId: string,
+  targetProjectId: string,
+  advisorRecruiterId?: string | null,
+): string {
+  const cleanRecruiterId = sanitizeOptionalUuid(advisorRecruiterId);
   return (
     `/direct-entry?worker_id=${encodeURIComponent(workerId)}` +
-    `&project_id=${encodeURIComponent(targetProjectId)}`
+    `&project_id=${encodeURIComponent(targetProjectId)}` +
+    (cleanRecruiterId
+      ? `&recruiter_id=${encodeURIComponent(cleanRecruiterId)}`
+      : "")
   );
 }
 
@@ -133,6 +159,7 @@ export function parseCrmPendingHandoffsResponse(payload: unknown): CrmPendingHan
         typeof raw.advisor_display_name === "string" && raw.advisor_display_name.trim() !== ""
           ? raw.advisor_display_name.trim()
           : "Chuyên viên CRM",
+      advisor_recruiter_id: sanitizeOptionalUuid(raw.advisor_recruiter_id),
       handoff_note: nullableString(raw.handoff_note),
       created_at: raw.created_at,
       protection_expires_at: nullableString(raw.protection_expires_at),
@@ -333,25 +360,33 @@ export function CrmPendingHandoffsPanel({
     <section
       aria-labelledby="crm-pending-handoffs-heading"
       data-testid="crm-pending-handoffs-panel"
-      className={styles.rootSearchCard}
+      className={styles.rootSearchCard + " !gap-4 !rounded-2xl !p-4 sm:!p-5"}
     >
-      <div className={styles.rootSearchHeader}>
-        <div>
-          <h2 id="crm-pending-handoffs-heading" className="text-base font-semibold text-navy">
-            Chờ tiếp nhận từ CRM
-          </h2>
-          <p className="text-xs text-muted">
-            Danh sách ứng viên đã được chuyên viên CRM bàn giao vào dự án bạn quản lý. Bấm Tiếp nhận &amp; Gán dự án để tạo đợt làm việc mới hoặc Từ chối tiếp nhận để trả lại chuyên viên CRM.
+      <div className={styles.rootSearchHeader + " border-b border-border pb-3"}>
+        <div className="min-w-0 flex-1 space-y-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 id="crm-pending-handoffs-heading" className="text-base font-semibold text-navy">
+              Chờ tiếp nhận từ CRM
+            </h2>
+            <StatusBadge tone={totalCount > 0 ? "primary" : "neutral"}>
+              {totalCount.toLocaleString("vi-VN")} hồ sơ
+            </StatusBadge>
+          </div>
+          <p className="max-w-3xl text-xs leading-relaxed text-muted">
+            Ứng viên đã được chuyên viên CRM chốt nhận việc và bàn giao vào dự án bạn quản lý. Bấm{" "}
+            <strong className="text-foreground">Tiếp nhận &amp; Gán dự án</strong> để mở sẵn hồ sơ cùng người tuyển CRM, hoặc{" "}
+            <strong className="text-foreground">Từ chối tiếp nhận</strong> để trả lại chuyên viên chăm sóc.
           </p>
         </div>
         <button
           type="button"
           data-testid="crm-handoffs-refresh-btn"
-          className={buttonClass}
+          className={buttonClass + " shrink-0"}
           disabled={state === "loading"}
           onClick={() => void loadHandoffs()}
         >
-          {state === "loading" ? "Đang tải…" : "Tải lại"}
+          <RefreshCw className={"h-3.5 w-3.5" + (state === "loading" ? " animate-spin" : "")} aria-hidden="true" />
+          <span>{state === "loading" ? "Đang tải…" : "Tải lại"}</span>
         </button>
       </div>
 
@@ -383,18 +418,20 @@ export function CrmPendingHandoffsPanel({
       ) : null}
 
       {items.length > 0 ? (
-        <ul className={styles.rootSearchList} data-testid="crm-handoffs-list">
+        <ul className="grid gap-3 m-0 p-0 list-none" data-testid="crm-handoffs-list">
           {items.map((item) => {
             const isOpeningDetail = openingDetailWorkerId === item.worker_id;
             return (
               <li
                 key={item.conversion_id}
                 data-testid={`crm-handoff-row-${item.conversion_id}`}
-                className={styles.rootSearchItem}
+                className="flex flex-col gap-3 rounded-xl border border-border bg-surface-muted/45 p-3.5 transition-colors hover:border-primary/35 sm:p-4 lg:flex-row lg:items-center lg:justify-between"
               >
-                <div className={styles.rootSearchMeta}>
-                  <div className={styles.rootSearchBadges}>
-                    <strong className="text-sm text-navy">{item.full_name}</strong>
+                <div className="min-w-0 flex-1 space-y-1.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <strong className="text-sm font-semibold text-navy sm:text-base">
+                      {item.full_name}
+                    </strong>
                     <span className="inline-flex items-center rounded-md border border-border bg-surface px-2 py-0.5 font-mono text-xs font-semibold text-navy">
                       {item.worker_code}
                     </span>
@@ -402,26 +439,32 @@ export function CrmPendingHandoffsPanel({
                       {item.target_project_name}
                     </StatusBadge>
                   </div>
-                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted">
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted">
                     <span>
-                      SĐT: <strong className="font-mono text-foreground">{item.phone ?? "—"}</strong>
+                      SĐT:{" "}
+                      <strong className="font-mono text-foreground">
+                        {item.phone ?? "—"}
+                      </strong>
                     </span>
                     <span>
-                      Chuyên viên CRM: <strong className="text-foreground">{item.advisor_display_name}</strong>
+                      Chuyên viên CRM:{" "}
+                      <strong className="text-foreground">
+                        {item.advisor_display_name}
+                      </strong>
                     </span>
                     <span>Bàn giao lúc: {formatVnDateTime(item.created_at)}</span>
                   </div>
                   {item.handoff_note ? (
                     <p
                       data-testid={`crm-handoff-note-${item.conversion_id}`}
-                      className="mt-1 rounded-md border border-border/70 bg-surface-muted/60 px-2.5 py-1.5 text-xs text-foreground"
+                      className="rounded-lg border border-amber-500/25 bg-amber-500/10 px-3 py-1.5 text-xs text-foreground"
                     >
                       Ghi chú bàn giao: {item.handoff_note}
                     </p>
                   ) : null}
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2 lg:shrink-0 lg:justify-end">
                   <button
                     type="button"
                     data-testid={`crm-handoff-detail-${item.conversion_id}`}
@@ -432,21 +475,26 @@ export function CrmPendingHandoffsPanel({
                   >
                     {isOpeningDetail ? "Đang mở…" : "Xem chi tiết"}
                   </button>
-                  <Link
-                    href={buildCrmHandoffAcceptHref(item.worker_id, item.target_project_id)}
-                    data-testid={`crm-handoff-accept-${item.conversion_id}`}
-                    className={primaryClass}
-                  >
-                    Tiếp nhận &amp; Gán dự án
-                  </Link>
                   <button
                     type="button"
                     data-testid={`crm-handoff-reject-${item.conversion_id}`}
-                    className={dangerClass}
+                    className={rejectRowButtonClass}
                     onClick={(event) => openRejectDialog(item, event.currentTarget)}
                   >
                     Từ chối tiếp nhận
                   </button>
+                  <Link
+                    href={buildCrmHandoffAcceptHref(
+                      item.worker_id,
+                      item.target_project_id,
+                      item.advisor_recruiter_id,
+                    )}
+                    data-testid={`crm-handoff-accept-${item.conversion_id}`}
+                    className={primaryClass}
+                  >
+                    <UserCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Tiếp nhận &amp; Gán dự án</span>
+                  </Link>
                 </div>
               </li>
             );
@@ -517,7 +565,7 @@ export function CrmPendingHandoffsPanel({
           <div className="flex flex-wrap justify-end gap-2 pt-2">
             <button
               type="button"
-              className={buttonClass}
+              className={modalCancelClass}
               disabled={rejectBusy}
               onClick={() => setRejectTarget(null)}
             >

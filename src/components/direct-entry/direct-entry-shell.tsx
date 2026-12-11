@@ -287,17 +287,20 @@ export function DirectEntryShell({
   mode,
   initialProjectId,
   initialWorkerId,
+  initialRecruiterId,
   canManageReviewHolds,
 }: {
   mode: "demo" | "live";
   initialProjectId?: string;
   initialWorkerId?: string;
+  initialRecruiterId?: string;
   canManageReviewHolds?: boolean;
 }) {
   return mode === "live" ? (
     <DirectEntryLive
       initialProjectId={initialProjectId}
       initialWorkerId={initialWorkerId}
+      initialRecruiterId={initialRecruiterId}
       canManageReviewHolds={canManageReviewHolds}
     />
   ) : (

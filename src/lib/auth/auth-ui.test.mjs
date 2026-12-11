@@ -572,4 +572,10 @@ test("PM deep-link preservation on /direct-entry/workers and /direct-entry rejec
       initialFirstWorkDateTo: "2026-12-05",
     },
   );
+  assert.equal(
+    resolveSafeAuthDestination(
+      `/direct-entry?worker_id=${workerId}&project_id=proj_a&recruiter_id=${entryId}&evil=1`,
+    ),
+    `/direct-entry?project_id=proj_a&worker_id=${workerId}&recruiter_id=${entryId}`,
+  );
 });

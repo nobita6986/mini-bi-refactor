@@ -19,6 +19,7 @@ import {
   crmTodayWorkspaceSchema,
   normalizeCrmCccd12,
   normalizeCrmPhone,
+  parseAcknowledgeIntakeMismatchBody,
   parseAnalyticsSummaryQuery,
   parseAssignOrClaimCyclesBody,
   parseConvertTier1ByCccdBody,
@@ -94,6 +95,12 @@ test("parseListCareCyclesQuery supports Gói 2 tag_ids (CSV + repeated) and sche
   assert.equal(parseListCareCyclesQuery(new URLSearchParams("schedule_filter=INVALID")).ok, false);
   assert.equal(parseListCareCyclesQuery(new URLSearchParams("tag_ids=not-a-uuid")).ok, false);
   assert.equal(parseListCareCyclesQuery(new URLSearchParams("page_size=101")).ok, false);
+  const openQueue = parseListCareCyclesQuery(new URLSearchParams("queue_state=open&stage=pending_intake"));
+  assert.equal(openQueue.ok, true);
+  if (openQueue.ok) {
+    assert.equal(openQueue.data.queue_state, "OPEN");
+    assert.equal(openQueue.data.stage, "PENDING_INTAKE");
+  }
 });
 
 test("parsePhoneCheckBody normalizes phone and rejects invalid or extra keys", () => {
@@ -1394,6 +1401,7 @@ test("PM handoff contracts, notification kinds, error status codes, and linked_w
           target_project_name: "Dự án B",
           advisor_app_user_id: USER_ID,
           advisor_display_name: "Nguyễn Thị Hoa",
+          advisor_recruiter_id: TAG_A,
           handoff_note: "Ứng viên đi làm sáng mai",
           created_at: "2026-12-11T03:00:00.000Z",
           protection_expires_at: "2027-01-10T03:00:00.000Z",
@@ -1498,4 +1506,30 @@ test("PM handoff contracts, notification kinds, error status codes, and linked_w
     }).success,
     true,
   );
+
+  // parseAcknowledgeIntakeMismatchBody & PENDING_INTAKE quick-move guard
+  const ackOk = parseAcknowledgeIntakeMismatchBody(CYCLE_ID, { note: "  Đồng ý kết quả  " }, "idem-ack-1");
+  assert.deepEqual(ackOk, {
+    ok: true,
+    data: {
+      care_cycle_id: CYCLE_ID,
+      note: "Đồng ý kết quả",
+      idempotency_key: "idem-ack-1",
+    },
+  });
+  assert.equal(parseAcknowledgeIntakeMismatchBody("bad-id", {}, "idem-ack-1").ok, false);
+  assert.deepEqual(parseAcknowledgeIntakeMismatchBody(CYCLE_ID, {}, null), {
+    ok: false,
+    code: "IDEMPOTENCY_KEY_INVALID",
+  });
+  assert.equal(
+    canActorQuickMoveCycleStage(
+      { can_manage_crm: true, can_operate_leads: true },
+      { queue_state: "ASSIGNED", stage: "PENDING_INTAKE" },
+    ),
+    false,
+  );
+  assert.equal(crmHttpStatusForError("MISMATCH_NOT_PENDING"), 409);
+  assert.equal(crmHttpStatusForError("DISPUTE_OPEN_CANNOT_ACKNOWLEDGE"), 409);
+  assert.ok(CRM_NOTIFICATION_KINDS.includes("INTAKE_MISMATCH_ALERT"));
 });

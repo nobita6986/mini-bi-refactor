@@ -8,6 +8,7 @@ import { failJson, isUuid, noStoreJson } from "../http/direct-entry-api-guard.ts
 import {
   crmHttpStatusForError,
   crmUuidSchema,
+  parseAcknowledgeIntakeMismatchBody,
   parseAnalyticsSummaryQuery,
   parseAssignOrClaimCyclesBody,
   parseConvertTier1ByCccdBody,
@@ -931,5 +932,27 @@ export function handlePostCrmRejectHandoff(
     },
     (actor, body) =>
       dependencies.repository.rejectPmHandoff({ ...actor, ...body }),
+  );
+}
+
+export function handlePostCrmAcknowledgeIntakeMismatch(
+  request: Request,
+  careCycleId: string,
+  enabledFlag: string | undefined,
+  dependencies: CrmApiDependencies,
+): Promise<Response> {
+  return runCrmMutation(
+    request,
+    enabledFlag,
+    dependencies,
+    (url, rawBody, headerKey) => {
+      if (!url.searchParams.keys().next().done) {
+        return { ok: false, code: "INVALID_QUERY" };
+      }
+      return parseAcknowledgeIntakeMismatchBody(careCycleId, rawBody, headerKey);
+    },
+    (actor, body) =>
+      dependencies.repository.acknowledgeIntakeMismatch({ ...actor, ...body }),
+    { allowEmptyBody: true },
   );
 }

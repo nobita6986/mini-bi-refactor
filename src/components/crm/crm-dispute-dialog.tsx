@@ -51,12 +51,24 @@ export function disputeStatusBadge(status: CrmAttributionDisputeStatus | string)
   }
 }
 
+function pickPreferredDisputeEntryId(
+  items: readonly CrmDisputeLookupItem[],
+  preferredEntryId?: string | null,
+): string {
+  const eligible = items.filter((item) => !item.has_open_dispute_by_me);
+  if (preferredEntryId && eligible.some((item) => item.entry_id === preferredEntryId)) {
+    return preferredEntryId;
+  }
+  return eligible.length === 1 ? eligible[0].entry_id : "";
+}
+
 export function CrmDisputeDialog({
   open,
   onOpenChange,
   initialPhone = "",
   initialCareCycleId = null,
   initialCandidateName = null,
+  initialEntryId = null,
   initialLookupItems,
   initialDisputes,
   onSubmitted,
@@ -66,6 +78,7 @@ export function CrmDisputeDialog({
   initialPhone?: string;
   initialCareCycleId?: string | null;
   initialCandidateName?: string | null;
+  initialEntryId?: string | null;
   initialLookupItems?: CrmDisputeLookupItem[];
   initialDisputes?: CrmAttributionDisputeItem[];
   onSubmitted?: () => void;
@@ -79,12 +92,9 @@ export function CrmDisputeDialog({
   const [lookupItems, setLookupItems] = useState<CrmDisputeLookupItem[]>(
     initialLookupItems ?? [],
   );
-  const [selectedEntryId, setSelectedEntryId] = useState<string>(() => {
-    const eligible = (initialLookupItems ?? []).filter(
-      (item) => !item.has_open_dispute_by_me,
-    );
-    return eligible.length === 1 ? eligible[0].entry_id : "";
-  });
+  const [selectedEntryId, setSelectedEntryId] = useState<string>(() =>
+    pickPreferredDisputeEntryId(initialLookupItems ?? [], initialEntryId),
+  );
 
   const [reason, setReason] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -110,7 +120,11 @@ export function CrmDisputeDialog({
   }, []);
 
   const runLookup = useCallback(
-    async (rawQuery: string, careCycleId: string | null) => {
+    async (
+      rawQuery: string,
+      careCycleId: string | null,
+      preferredEntryId?: string | null,
+    ) => {
       const trimmed = rawQuery.trim();
       let normalizedKey: string | undefined;
       if (trimmed.length > 0) {
@@ -148,8 +162,7 @@ export function CrmDisputeDialog({
         return;
       }
       setLookupItems(res.data.items);
-      const eligible = res.data.items.filter((item) => !item.has_open_dispute_by_me);
-      setSelectedEntryId(eligible.length === 1 ? eligible[0].entry_id : "");
+      setSelectedEntryId(pickPreferredDisputeEntryId(res.data.items, preferredEntryId));
     },
     [],
   );
@@ -170,7 +183,9 @@ export function CrmDisputeDialog({
         Boolean(initialCareCycleId) ||
         Boolean(normalizeCrmDisputeLookupKey(initialPhone));
       if (canAutoLookup) {
-        void runLookup(initialPhone, initialCareCycleId);
+        const autoQuery =
+          initialCareCycleId && initialEntryId ? "" : initialPhone;
+        void runLookup(autoQuery, initialCareCycleId, initialEntryId);
       } else {
         setLookupItems([]);
         setLookupDone(false);
@@ -184,6 +199,7 @@ export function CrmDisputeDialog({
     open,
     initialPhone,
     initialCareCycleId,
+    initialEntryId,
     initialLookupItems,
     initialDisputes,
     loadMyDisputes,
@@ -192,7 +208,7 @@ export function CrmDisputeDialog({
 
   const handleLookupSubmit = (event: React.FormEvent) => {
     event.preventDefault();
-    void runLookup(lookupInput, initialCareCycleId);
+    void runLookup(lookupInput, initialCareCycleId, initialEntryId);
   };
 
   const handleSubmitDispute = async (event: React.FormEvent) => {
@@ -244,7 +260,11 @@ export function CrmDisputeDialog({
     setSelectedEntryId("");
     await Promise.all([
       loadMyDisputes(),
-      runLookup(lookupInput, initialCareCycleId),
+      runLookup(
+        initialCareCycleId && initialEntryId ? "" : lookupInput,
+        initialCareCycleId,
+        initialEntryId,
+      ),
     ]);
     onSubmitted?.();
   };

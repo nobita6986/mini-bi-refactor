@@ -14,6 +14,14 @@ export type CrmRoleCode = (typeof CRM_ROLE_CODES)[number];
 export const CRM_QUEUE_STATES = ["QUEUED", "ASSIGNED", "CLOSED"] as const;
 export type CrmQueueState = (typeof CRM_QUEUE_STATES)[number];
 
+export const CRM_LIST_QUEUE_STATE_FILTERS = [
+  "QUEUED",
+  "ASSIGNED",
+  "CLOSED",
+  "OPEN",
+] as const;
+export type CrmListQueueStateFilter = (typeof CRM_LIST_QUEUE_STATE_FILTERS)[number];
+
 export const CRM_OFFBOARDING_ORIGIN_KINDS = ["HRP_DIRECT", "HRP_CTV", "VENDOR"] as const;
 export type CrmOffboardingOriginKind = (typeof CRM_OFFBOARDING_ORIGIN_KINDS)[number];
 
@@ -74,6 +82,7 @@ export const CRM_STAGES = [
   "NEW",
   "CONTACTING",
   "INTERVIEW_SCHEDULED",
+  "PENDING_INTAKE",
   "CONVERTED",
   "CLOSED_NO_CONVERT",
 ] as const;
@@ -91,7 +100,7 @@ export const CRM_KANBAN_STAGES = [
   "NEW",
   "CONTACTING",
   "INTERVIEW_SCHEDULED",
-  "CONVERTED",
+  "PENDING_INTAKE",
 ] as const;
 export type CrmKanbanStage = (typeof CRM_KANBAN_STAGES)[number];
 
@@ -261,6 +270,7 @@ export const CRM_NOTIFICATION_KINDS = [
   "PROJECT_APPOINTMENT",
   "PROJECT_HANDOFF",
   "PROJECT_HANDOFF_REJECTED",
+  "INTAKE_MISMATCH_ALERT",
   "ATTRIBUTION_DISPUTE_OPENED",
   "ATTRIBUTION_DISPUTE_RESOLVED",
 ] as const;
@@ -330,6 +340,8 @@ export type CrmErrorCode =
   | "CYCLE_MUST_BE_ASSIGNED"
   | "CONVERSION_NOT_PENDING_RECONCILE"
   | "HANDOFF_NOT_PENDING"
+  | "MISMATCH_NOT_PENDING"
+  | "DISPUTE_OPEN_CANNOT_ACKNOWLEDGE"
   | "ENTRY_NOT_ELIGIBLE"
   | "ENTRY_ALREADY_CONFIRMED"
   | "DISPUTE_ALREADY_OPEN"
@@ -372,6 +384,8 @@ export function crmHttpStatusForError(code: CrmErrorCode): number {
     case "CYCLE_MUST_BE_ASSIGNED":
     case "CONVERSION_NOT_PENDING_RECONCILE":
     case "HANDOFF_NOT_PENDING":
+    case "MISMATCH_NOT_PENDING":
+    case "DISPUTE_OPEN_CANNOT_ACKNOWLEDGE":
     case "ENTRY_NOT_ELIGIBLE":
     case "ENTRY_ALREADY_CONFIRMED":
     case "DISPUTE_ALREADY_OPEN":
@@ -584,6 +598,43 @@ export const crmLinkedWorkerProfileSchema = z.object({
   address: z.string().nullable(),
 });
 
+export const crmCycleIntakeStatusSchema = z.object({
+  conversion_id: z.string(),
+  conversion_status: z.enum([
+    "WAITING_ENTRY",
+    "PENDING_RECONCILE",
+    "CONFIRMED",
+    "REJECTED",
+  ]),
+  match_tier: z.enum([
+    "TIER1_WORKER_ID",
+    "TIER2_HANDOFF_PHONE",
+    "TIER3_MANAGER_RECONCILED",
+  ]),
+  target_project_id: z.string().nullable(),
+  target_project_name: z.string().nullable(),
+  advisor_app_user_id: z.string().nullable(),
+  advisor_display_name: z.string().nullable(),
+  advisor_recruiter_id: z.string().nullable().optional(),
+  handoff_note: z.string().nullable(),
+  candidate_entry_id: z.string().nullable(),
+  actual_employee_code: z.string().nullable(),
+  actual_project_id: z.string().nullable(),
+  actual_project_name: z.string().nullable(),
+  actual_provider_type: z.string().nullable(),
+  actual_recruiter_id: z.string().nullable(),
+  actual_recruiter_name: z.string().nullable(),
+  intake_confirmation_status: z.string().nullable(),
+  first_work_date: z.string().nullable(),
+  project_mismatch: z.boolean(),
+  source_mismatch: z.boolean(),
+  has_mismatch: z.boolean(),
+  match_confidence_note: z.string().nullable(),
+  open_dispute_id: z.string().nullable(),
+  can_acknowledge_or_dispute: z.boolean(),
+});
+export type CrmCycleIntakeStatus = z.output<typeof crmCycleIntakeStatusSchema>;
+
 export const crmCareCycleDetailSchema = z.object({
   cycle: z.object({
     care_cycle_id: z.string(),
@@ -659,6 +710,7 @@ export const crmCareCycleDetailSchema = z.object({
     version: z.number().int(),
   }),
   linked_worker_profile: crmLinkedWorkerProfileSchema.nullable().optional(),
+  intake_status: crmCycleIntakeStatusSchema.nullable().optional(),
   phones: z.array(
     z.object({
       contact_phone_id: z.string(),
@@ -935,6 +987,7 @@ export type CrmCareCycleItem = {
   stop_care_by_display_name?: string | null;
   stop_care_reason_code?: CrmStopCareReasonCode | null;
   stop_care_note?: string | null;
+  intake_status?: CrmCycleIntakeStatus | null;
   tags: CrmTagRef[];
   version: number;
   created_at: string;
@@ -1093,6 +1146,7 @@ export type CrmCareCycleDetail = {
     version: number;
   };
   linked_worker_profile?: CrmLinkedWorkerProfile | null;
+  intake_status?: CrmCycleIntakeStatus | null;
   phones: CrmContactPhone[];
   lead_sources: CrmLeadSource[];
   attempts: CrmContactAttempt[];
@@ -1419,6 +1473,7 @@ export const crmPmPendingHandoffItemSchema = z.object({
   target_project_name: z.string(),
   advisor_app_user_id: z.string().nullable(),
   advisor_display_name: z.string(),
+  advisor_recruiter_id: z.string().nullable().optional(),
   handoff_note: z.string().nullable(),
   created_at: z.string(),
   protection_expires_at: z.string().nullable(),
@@ -1632,6 +1687,7 @@ export type CrmAnalyticsSummary = {
     assigned_count: number;
     contacting_count: number;
     interview_scheduled_count: number;
+    pending_intake_count?: number;
     waiting_intake_count: number;
     converted_count: number;
     closed_no_convert_count: number;
@@ -1788,7 +1844,7 @@ export function resolveIdempotencyKey(
 }
 
 export type ListCareCyclesQuery = {
-  queue_state: CrmQueueState | null;
+  queue_state: CrmListQueueStateFilter | null;
   stage: CrmStage | null;
   source_channel: CrmSourceChannel | null;
   assigned_app_user_id: string | null;
@@ -1874,7 +1930,7 @@ export function parseListCareCyclesQuery(
   }
 
   const schema = z.strictObject({
-    queue_state: z.enum(CRM_QUEUE_STATES).nullable(),
+    queue_state: z.enum(CRM_LIST_QUEUE_STATE_FILTERS).nullable(),
     stage: z.enum(CRM_STAGES).nullable(),
     source_channel: z.enum(CRM_SOURCE_CHANNELS).nullable(),
     assigned_app_user_id: optionalUuid,
@@ -3149,11 +3205,53 @@ export function parseRejectPmHandoffBody(
   if (!parsed.success) return { ok: false, code: "CRM_VALIDATION_ERROR" };
   const idem = resolveIdempotencyKey(headerIdempotencyKey, parsed.data.idempotency_key);
   if (!idem.ok) return idem;
+    return {
+      ok: true,
+      data: {
+        ...parsed.data,
+        conversion_id: idParsed.data,
+        idempotency_key: idem.data,
+      },
+    };
+}
+
+export const acknowledgeIntakeMismatchBodySchema = z.strictObject({
+  note: optionalMultilineText(500),
+  idempotency_key: z.string().optional(),
+});
+export type AcknowledgeIntakeMismatchInput = {
+  care_cycle_id: string;
+  note: string | null;
+  idempotency_key: string;
+};
+export type AcknowledgeIntakeMismatchResult = {
+  conversion_id: string;
+  care_cycle_id: string;
+  entry_id: string | null;
+  conversion_status: "CONFIRMED" | "REJECTED";
+  cycle_queue_state: "CLOSED";
+  cycle_stage: CrmStage;
+  acknowledged_by_app_user_id: string;
+  replayed?: boolean;
+};
+
+export function parseAcknowledgeIntakeMismatchBody(
+  careCycleId: string,
+  raw: unknown,
+  headerIdempotencyKey: string | null,
+): ParseOutcome<AcknowledgeIntakeMismatchInput> {
+  const idParsed = crmUuidSchema.safeParse(careCycleId);
+  if (!idParsed.success) return { ok: false, code: "CRM_VALIDATION_ERROR" };
+  const candidate = raw === undefined ? {} : raw;
+  const parsed = acknowledgeIntakeMismatchBodySchema.safeParse(candidate);
+  if (!parsed.success) return { ok: false, code: "CRM_VALIDATION_ERROR" };
+  const idem = resolveIdempotencyKey(headerIdempotencyKey, parsed.data.idempotency_key);
+  if (!idem.ok) return idem;
   return {
     ok: true,
     data: {
-      ...parsed.data,
-      conversion_id: idParsed.data,
+      care_cycle_id: idParsed.data,
+      note: parsed.data.note ?? null,
       idempotency_key: idem.data,
     },
   };
@@ -3172,8 +3270,16 @@ export function canActorQuickMoveCycleStage(input: {
   canManageCrm: boolean;
   queueState: CrmQueueState;
   phoneMasked: boolean;
+  stage?: CrmStage;
 }): boolean {
   if (input.queueState === "CLOSED") return false;
+  if (
+    input.stage === "PENDING_INTAKE" ||
+    input.stage === "CONVERTED" ||
+    input.stage === "CLOSED_NO_CONVERT"
+  ) {
+    return false;
+  }
   if (input.canManageCrm) return true;
   return !input.phoneMasked && input.queueState === "ASSIGNED";
 }

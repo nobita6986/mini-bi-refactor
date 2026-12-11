@@ -165,6 +165,15 @@ const CASTS = {
     "date", "text", "uuid", "uuid", "text", "uuid", "text",
   ],
   getWorkerProfile: ["uuid", "uuid", "uuid", "boolean"],
+  homeSummary: ["uuid", "uuid"],
+  acknowledgeMismatch: ["uuid", "uuid", "uuid", "text", "text"],
+  createDispute: ["uuid", "uuid", "uuid", "text", "uuid", "text"],
+  resolveDispute: ["uuid", "uuid", "uuid", "integer", "text", "text", "text"],
+  listCyclesV4: [
+    "uuid", "uuid", "text", "text", "text", "uuid", "text", "uuid",
+    "uuid", "text", "boolean", "boolean", "boolean", "integer", "integer",
+    "uuid[]", "text", "text", "text", "text", "integer", "boolean", "boolean", "text",
+  ],
 };
 
 describe("CRM QLDA Handoff, Blank-CCCD Reuse, False-Match Repair & Inactive PM Cleanup — Real PG18", () => {
@@ -877,7 +886,7 @@ describe("CRM QLDA Handoff, Blank-CCCD Reuse, False-Match Repair & Inactive PM C
     assert.equal(handoffRes.conversion.target_project_id, "PROJ_QH_B");
     assert.equal(handoffRes.conversion.handoff_note, "Ứng viên đi làm sáng mai");
     assert.equal(handoffRes.conversion.cycle_queue_state, "ASSIGNED");
-    assert.equal(handoffRes.conversion.cycle_stage, "INTERVIEW_SCHEDULED");
+    assert.equal(handoffRes.conversion.cycle_stage, "PENDING_INTAKE");
 
     // Verify detail reflects additive conversions[].handoff_note
     const detailAfter = await rpcOn(
@@ -1111,7 +1120,7 @@ describe("CRM QLDA Handoff, Blank-CCCD Reuse, False-Match Repair & Inactive PM C
       [falseCycleId],
     );
     assert.equal(repairedCycle.queue_state, "ASSIGNED");
-    assert.equal(repairedCycle.stage, "INTERVIEW_SCHEDULED");
+    assert.equal(repairedCycle.stage, "PENDING_INTAKE");
     assert.equal(repairedCycle.closed_at, null);
     assert.equal(repairedCycle.close_reason_code, null);
 
@@ -1189,6 +1198,7 @@ describe("CRM QLDA Handoff, Blank-CCCD Reuse, False-Match Repair & Inactive PM C
     assert.equal(acceptItem.target_project_name, "Dự án QLDA B (Mới)");
     assert.equal(acceptItem.advisor_app_user_id, actors.agentA.app);
     assert.equal(acceptItem.advisor_display_name, "NVTD Agent A");
+    assert.equal(acceptItem.advisor_recruiter_id, recAgentAId);
     assert.equal(acceptItem.handoff_note, "Ca ngày xưởng B");
     assert.ok(acceptItem.created_at);
     assert.ok(acceptItem.protection_expires_at);
@@ -1239,7 +1249,7 @@ describe("CRM QLDA Handoff, Blank-CCCD Reuse, False-Match Repair & Inactive PM C
       );
     }
 
-    // Project B PM creates & submits a new direct_entries row -> trigger auto-confirms & preserves recruiter_id
+    // Project B PM creates & submits a new direct_entries row using prefilled advisor_recruiter_id -> trigger auto-confirms & preserves recruiter_id
     const newEntry = await createSubmittedEntryOn(db, actors.pmBPure.app, {
       projectId: "PROJ_QH_B",
       displayName: "Lê Thị Tiếp Nhận",
@@ -1247,7 +1257,7 @@ describe("CRM QLDA Handoff, Blank-CCCD Reuse, False-Match Repair & Inactive PM C
       cccd: acceptCccd,
       workerId: handoffAccept.worker_id,
       firstWorkDate: todayVn,
-      recruiterId: recPmBPureId,
+      recruiterId: acceptItem.advisor_recruiter_id,
       intakeStatus: "CONFIRMED",
       statusEvents: [{ status: "ON", effectiveDate: todayVn }],
     });
@@ -1266,7 +1276,7 @@ describe("CRM QLDA Handoff, Blank-CCCD Reuse, False-Match Repair & Inactive PM C
     assert.equal(confirmedRow.marketing_owner_app_user_id, actors.agentA.app, "CRM advisor credited");
     assert.equal(confirmedRow.queue_state, "CLOSED");
     assert.equal(confirmedRow.stage, "CONVERTED");
-    assert.equal(confirmedRow.entry_recruiter_id, recPmBPureId, "direct_entries.recruiter_id must remain 100% untouched");
+    assert.equal(confirmedRow.entry_recruiter_id, recAgentAId, "direct_entries.recruiter_id must remain 100% untouched");
 
     // Accepted handoff disappears from crm_list_pm_pending_handoffs_v1
     const pmBListAfterAccept = await rpcOn(
@@ -1881,7 +1891,7 @@ describe("CRM QLDA Handoff, Blank-CCCD Reuse, False-Match Repair & Inactive PM C
       cccd: f3Cccd,
       workerId: wRoot.workerId,
       firstWorkDate: todayVn,
-      recruiterId: recPmBPureId,
+      recruiterId: recAgentAId,
       intakeStatus: "CONFIRMED",
     });
     const { rows: [mergedConf] } = await db.query(
@@ -1890,5 +1900,253 @@ describe("CRM QLDA Handoff, Blank-CCCD Reuse, False-Match Repair & Inactive PM C
     );
     assert.equal(mergedConf.status, "CONFIRMED");
     assert.equal(mergedConf.entry_id, mergedEntry.entryId);
+  });
+
+  it("6. Column 4 PENDING_INTAKE, Homepage crm_pending_handoffs (0-PII BoD), Dual-Parameter Mismatch Alert & Acknowledge vs Dispute Resolution", async () => {
+    // 6A. Hand off worker -> sits in Column 4 PENDING_INTAKE (next_action_due_at cleared) & surfaces on Universal Homepage for PM B (never BoD)
+    const m1Phone = "0986661101";
+    const m1Cccd = "079298006101";
+    const leadM1 = await rpcOn(
+      db,
+      "crm_create_manual_lead_v1",
+      [
+        actors.agentA.auth, actors.agentA.app, "Hoàng Thị Dung Mẫu", m1Phone,
+        "MANUAL", null, "PROJ_QH_B", parkId, provinceId,
+        null, "Chờ tiếp nhận & kiểm tra lệch nguồn", 1996, "FEMALE", true, false, nextIdem("m1_lead"),
+      ],
+      CASTS.createManual,
+    );
+    const handoffM1 = await rpcOn(
+      db,
+      "crm_convert_tier1_by_cccd_v1",
+      [
+        actors.agentA.auth, actors.agentA.app, leadM1.care_cycle_id,
+        m1Cccd, "Hoàng Thị Dung Mẫu", "1996-06-15", "FEMALE", m1Phone, "Bắc Ninh",
+        "PROJ_QH_B", "Bàn giao từ CRM", nextIdem("m1_handoff"),
+      ],
+      CASTS.convertTier1Cccd,
+    );
+    assert.equal(handoffM1.conversion.cycle_stage, "PENDING_INTAKE");
+
+    const pmHome = await rpcOn(
+      db,
+      "bi_home_get_summary_v1",
+      [actors.pmBPure.auth, actors.pmBPure.app],
+      CASTS.homeSummary,
+    );
+    assert.ok(pmHome.card_recruit_ops?.crm_pending_handoffs?.total_count >= 1);
+    const homeItem = pmHome.card_recruit_ops.crm_pending_handoffs.items.find(
+      (i) => i.conversion_id === handoffM1.conversion.conversion_id,
+    );
+    assert.ok(homeItem, "Universal Homepage card_recruit_ops must include pending CRM handoff for QLDA");
+    assert.equal(homeItem.advisor_recruiter_id, recAgentAId);
+
+    const bodHome = await rpcOn(
+      db,
+      "bi_home_get_summary_v1",
+      [actors.bod.auth, actors.bod.app],
+      CASTS.homeSummary,
+    );
+    assert.equal(bodHome.card_recruit_ops, null, "BoD-only summary must keep card_recruit_ops = null (0 PII)");
+
+    // 6B. PM B submits CONFIRMED entry on same project PROJ_QH_B BUT changes recruiterId to recPmBPureId (Source Mismatch!)
+    const entryM1 = await createSubmittedEntryOn(db, actors.pmBPure.app, {
+      projectId: "PROJ_QH_B",
+      displayName: "Hoàng Thị Dung Mẫu",
+      phone: m1Phone,
+      cccd: m1Cccd,
+      workerId: handoffM1.worker_id,
+      firstWorkDate: todayVn,
+      recruiterId: recPmBPureId,
+      intakeStatus: "CONFIRMED",
+    });
+
+    // Stays in Column 4 (queue_state = 'ASSIGNED', stage = 'PENDING_INTAKE') with PENDING_RECONCILE & INTAKE_MISMATCH_ALERT
+    const openListBeforeAck = await rpcOn(
+      db,
+      "crm_list_care_cycles_v4",
+      [
+        actors.agentA.auth, actors.agentA.app, "OPEN", null, null, null, null, null,
+        null, "Hoàng Thị Dung Mẫu", false, false, false, 1, 20,
+        null, null, "ALL", "MINE", null, null, false, false, null,
+      ],
+      CASTS.listCyclesV4,
+    );
+    assert.equal(openListBeforeAck.items.length, 1);
+    const cardM1 = openListBeforeAck.items[0];
+    assert.equal(cardM1.stage, "PENDING_INTAKE");
+    assert.equal(cardM1.intake_status.conversion_status, "PENDING_RECONCILE");
+    assert.equal(cardM1.intake_status.project_mismatch, false);
+    assert.equal(cardM1.intake_status.source_mismatch, true);
+    assert.equal(cardM1.intake_status.has_mismatch, true);
+    assert.equal(cardM1.intake_status.can_acknowledge_or_dispute, true);
+    assert.equal(cardM1.intake_status.candidate_entry_id, entryM1.entryId);
+
+    const agentNotifs = await rpcOn(
+      db,
+      "crm_list_notifications_v1",
+      [actors.agentA.auth, actors.agentA.app, 20],
+      CASTS.listNotifications,
+    );
+    assert.ok(
+      agentNotifs.items.some(
+        (n) =>
+          n.kind === "INTAKE_MISMATCH_ALERT" &&
+          n.care_cycle_id === leadM1.care_cycle_id &&
+          n.deep_link_path === `/crm/leads?open_cycle_id=${leadM1.care_cycle_id}`,
+      ),
+      "CRM advisor must receive INTAKE_MISMATCH_ALERT bell notification",
+    );
+
+    // Other agent (agentB) cannot acknowledge agentA's mismatch -> PT403
+    await expectRpcError(
+      db,
+      "crm_acknowledge_intake_mismatch_v1",
+      [actors.agentB.auth, actors.agentB.app, leadM1.care_cycle_id, "Cố bấm hộ", nextIdem("m1_forbid")],
+      CASTS.acknowledgeMismatch,
+      "PT403",
+      /CRM_FORBIDDEN/,
+    );
+
+    // Advisor acknowledges ("Đồng ý kết quả") -> confirms conversion, closes cycle (leaves Column 4!), keeps direct_entries.recruiter_id untouched
+    const ackIdem = nextIdem("m1_ack");
+    const ackRes = await rpcOn(
+      db,
+      "crm_acknowledge_intake_mismatch_v1",
+      [actors.agentA.auth, actors.agentA.app, leadM1.care_cycle_id, "Đồng ý kết quả tiếp nhận", ackIdem],
+      CASTS.acknowledgeMismatch,
+    );
+    assert.equal(ackRes.replayed, false);
+    assert.equal(ackRes.conversion_status, "CONFIRMED");
+    assert.equal(ackRes.cycle_queue_state, "CLOSED");
+    assert.equal(ackRes.cycle_stage, "CONVERTED");
+    assert.equal(ackRes.entry_id, entryM1.entryId);
+
+    const ackReplay = await rpcOn(
+      db,
+      "crm_acknowledge_intake_mismatch_v1",
+      [actors.agentA.auth, actors.agentA.app, leadM1.care_cycle_id, "Đồng ý kết quả tiếp nhận", ackIdem],
+      CASTS.acknowledgeMismatch,
+    );
+    assert.equal(ackReplay.replayed, true);
+
+    await expectRpcError(
+      db,
+      "crm_acknowledge_intake_mismatch_v1",
+      [actors.agentA.auth, actors.agentA.app, leadM1.care_cycle_id, "Bấm lần 2", nextIdem("m1_dup")],
+      CASTS.acknowledgeMismatch,
+      "PT409",
+      /MISMATCH_NOT_PENDING/,
+    );
+
+    const openListAfterAck = await rpcOn(
+      db,
+      "crm_list_care_cycles_v4",
+      [
+        actors.agentA.auth, actors.agentA.app, "OPEN", null, null, null, null, null,
+        null, "Hoàng Thị Dung Mẫu", false, false, false, 1, 20,
+        null, null, "ALL", "MINE", null, null, false, false, null,
+      ],
+      CASTS.listCyclesV4,
+    );
+    assert.equal(openListAfterAck.items.length, 0, "acknowledged cycle must leave active Column 4 OPEN list");
+
+    const { rows: [m1EntryAfter] } = await db.query(
+      "select recruiter_id::text from public.direct_entries where entry_id = $1::uuid",
+      [entryM1.entryId],
+    );
+    assert.equal(m1EntryAfter.recruiter_id, recPmBPureId, "direct_entries.recruiter_id must remain immutable");
+
+    // 6C. Branch B ("Khiếu nại ghi công"): Project + Source mismatch -> open dispute blocks acknowledge -> resolving dispute closes Column 4
+    const m2Phone = "0986661102";
+    const m2Cccd = "079298006102";
+    const leadM2 = await rpcOn(
+      db,
+      "crm_create_manual_lead_v1",
+      [
+        actors.agentA.auth, actors.agentA.app, "Trần Văn Khiếu Nại Cột Bốn", m2Phone,
+        "MANUAL", null, "PROJ_QH_B", parkId, provinceId,
+        null, "Test khiếu nại cột 4", 1995, "MALE", true, false, nextIdem("m2_lead"),
+      ],
+      CASTS.createManual,
+    );
+    const handoffM2 = await rpcOn(
+      db,
+      "crm_convert_tier1_by_cccd_v1",
+      [
+        actors.agentA.auth, actors.agentA.app, leadM2.care_cycle_id,
+        m2Cccd, "Trần Văn Khiếu Nại Cột Bốn", "1995-03-10", "MALE", m2Phone, "Bắc Ninh",
+        "PROJ_QH_B", "Chỉ định vào dự án B", nextIdem("m2_handoff"),
+      ],
+      CASTS.convertTier1Cccd,
+    );
+    const entryM2 = await createSubmittedEntryOn(db, actors.pmA.app, {
+      projectId: "PROJ_QH_A",
+      displayName: "Trần Văn Khiếu Nại Cột Bốn",
+      phone: m2Phone,
+      cccd: m2Cccd,
+      workerId: handoffM2.worker_id,
+      firstWorkDate: todayVn,
+      recruiterId: recPmAId,
+      intakeStatus: "CONFIRMED",
+    });
+
+    const disputeRes = await rpcOn(
+      db,
+      "crm_create_attribution_dispute_v1",
+      [
+        actors.agentA.auth, actors.agentA.app, entryM2.entryId,
+        "Ứng viên đã được tôi tư vấn và gửi sang cổng từ hôm trước",
+        leadM2.care_cycle_id, nextIdem("m2_dispute"),
+      ],
+      CASTS.createDispute,
+    );
+    const disputeId = disputeRes.dispute_id;
+
+    // While dispute is OPEN, card remains in Column 4 with open_dispute_id and blocks acknowledge with PT409 DISPUTE_OPEN_CANNOT_ACKNOWLEDGE
+    const detailDuringDispute = await rpcOn(
+      db,
+      "crm_get_care_cycle_detail_v1",
+      [actors.agentA.auth, actors.agentA.app, leadM2.care_cycle_id],
+      CASTS.cycleDetail,
+    );
+    assert.equal(detailDuringDispute.cycle.queue_state, "ASSIGNED");
+    assert.equal(detailDuringDispute.cycle.stage, "PENDING_INTAKE");
+    assert.equal(detailDuringDispute.intake_status.project_mismatch, true);
+    assert.equal(detailDuringDispute.intake_status.source_mismatch, true);
+    assert.equal(detailDuringDispute.intake_status.open_dispute_id, disputeId);
+    assert.equal(detailDuringDispute.intake_status.can_acknowledge_or_dispute, false);
+
+    await expectRpcError(
+      db,
+      "crm_acknowledge_intake_mismatch_v1",
+      [actors.agentA.auth, actors.agentA.app, leadM2.care_cycle_id, "Thử đồng ý khi đang khiếu nại", nextIdem("m2_ack_blocked")],
+      CASTS.acknowledgeMismatch,
+      "PT409",
+      /DISPUTE_OPEN_CANNOT_ACKNOWLEDGE/,
+    );
+
+    // Manager resolves dispute (REJECT) -> closes pending conversion & cycle -> vanishes from Column 4 OPEN list
+    await rpcOn(
+      db,
+      "crm_resolve_attribution_dispute_v1",
+      [
+        actors.manager.auth, actors.manager.app, disputeId, 1,
+        "REJECT", "Ứng viên tự nộp trực tiếp tại cổng dự án A", nextIdem("m2_resolve_rej"),
+      ],
+      CASTS.resolveDispute,
+    );
+
+    const openListAfterDisputeResolve = await rpcOn(
+      db,
+      "crm_list_care_cycles_v4",
+      [
+        actors.agentA.auth, actors.agentA.app, "OPEN", null, null, null, null, null,
+        null, "Trần Văn Khiếu Nại Cột Bốn", false, false, false, 1, 20,
+        null, null, "ALL", "MINE", null, null, false, false, null,
+      ],
+      CASTS.listCyclesV4,
+    );
+    assert.equal(openListAfterDisputeResolve.items.length, 0, "resolved dispute must remove cycle from Column 4 OPEN list");
   });
 });

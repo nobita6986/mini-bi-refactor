@@ -306,6 +306,8 @@ export function resolveSafeAuthDestination(next: string | null | undefined): str
     if (projectId) reconstructed.set("project_id", projectId);
     const workerId = sanitizeUuidParam(searchParams.get("worker_id"));
     if (workerId) reconstructed.set("worker_id", workerId);
+    const recruiterId = sanitizeUuidParam(searchParams.get("recruiter_id"));
+    if (recruiterId) reconstructed.set("recruiter_id", recruiterId);
     const qs = reconstructed.toString();
     return qs ? `${path}?${qs}` : path;
   }

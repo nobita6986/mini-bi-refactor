@@ -198,6 +198,9 @@ import {
   CRM_QLDA_HANDOFF_MIGRATION_NAME,
   CRM_QLDA_HANDOFF_RPC_SIGNATURES,
   CRM_QLDA_HANDOFF_REPLACED_RPC_SIGNATURES,
+  CRM_PENDING_INTAKE_MISMATCH_MIGRATION_NAME,
+  CRM_PENDING_INTAKE_MISMATCH_RPC_SIGNATURES,
+  CRM_PENDING_INTAKE_MISMATCH_REPLACED_RPC_SIGNATURES,
   PUBLIC_JOB_APPLICATIONS_MIGRATION_NAME,
   PUBLIC_JOB_APPLICATIONS_RPC_SIGNATURES,
   WORK_REPORT_ASSIGNMENT_ACCESS_PROBE_RPC_SIGNATURE,
@@ -1313,6 +1316,9 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
         ...(names.includes(CRM_QLDA_HANDOFF_MIGRATION_NAME)
           ? CRM_QLDA_HANDOFF_RPC_SIGNATURES
           : []),
+        ...(names.includes(CRM_PENDING_INTAKE_MISMATCH_MIGRATION_NAME)
+          ? CRM_PENDING_INTAKE_MISMATCH_RPC_SIGNATURES
+          : []),
         WORK_REPORT_ASSIGNMENT_ACCESS_PROBE_RPC_SIGNATURE);
       const retireVendorReferrerApplied = names.includes(RETIRE_VENDOR_REFERRER_FLOW_MIGRATION_NAME);
       const financeV2RpcsApplied = names.includes(FINANCE_V2_RPCS_MIGRATION_NAME);
@@ -1476,6 +1482,9 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
             : []),
           ...(names.includes(CRM_QLDA_HANDOFF_MIGRATION_NAME)
             ? CRM_QLDA_HANDOFF_RPC_SIGNATURES
+            : []),
+          ...(names.includes(CRM_PENDING_INTAKE_MISMATCH_MIGRATION_NAME)
+            ? CRM_PENDING_INTAKE_MISMATCH_RPC_SIGNATURES
             : []),
           WORK_REPORT_ASSIGNMENT_ACCESS_PROBE_RPC_SIGNATURE]
           .filter((sig) => !PR28_CLEANUP_RETIRED_RPC_SIGNATURES.includes(sig))
@@ -2762,6 +2771,48 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
           );
         }
       }
+      if (names.includes(CRM_PENDING_INTAKE_MISMATCH_MIGRATION_NAME)) {
+        const crmPendingIntakeMigration = await readFile(
+          path.join(MIGRATION_DIR, CRM_PENDING_INTAKE_MISMATCH_MIGRATION_NAME),
+          "utf8",
+        );
+        const crmPendingIntakeNormalized = crmPendingIntakeMigration
+          .replace(/\s+/g, " ")
+          .replace(/\(\s+/g, "(")
+          .replace(/\s+\)/g, ")")
+          .replace(/\btimestamptz\b/gi, "timestamp with time zone")
+          .toLowerCase();
+        for (const sig of [
+          ...CRM_PENDING_INTAKE_MISMATCH_RPC_SIGNATURES,
+          ...CRM_PENDING_INTAKE_MISMATCH_REPLACED_RPC_SIGNATURES,
+        ]) {
+          assert.ok(
+            crmPendingIntakeNormalized.includes(
+              `revoke all on function ${sig.toLowerCase()} from public, anon, authenticated, service_role;`,
+            ),
+            `CRM Pending Intake RPC ${sig} revokes inherited RPC grants`,
+          );
+          assert.ok(
+            crmPendingIntakeNormalized.includes(
+              `grant execute on function ${sig.toLowerCase()} to service_role;`,
+            ),
+            `CRM Pending Intake RPC ${sig} grants EXECUTE only to service_role`,
+          );
+        }
+        for (const internalSig of [
+          "public.crm__internal_resolve_advisor_hrp_recruiter_id(uuid)",
+          "public.crm__internal_entry_matches_advisor_source(uuid, uuid)",
+          "public.crm__internal_build_cycle_intake_status(uuid)",
+          "public.crm__internal_sync_entry_conversion(uuid)",
+        ]) {
+          assert.ok(
+            crmPendingIntakeNormalized.includes(
+              `revoke all on function ${internalSig} from public, anon, authenticated, service_role;`,
+            ),
+            `CRM Pending Intake internal helper ${internalSig} revokes all EXECUTE grants`,
+          );
+        }
+      }
       if (names.includes(WORKER_PORTAL_QUICK_APPLY_CONTACT_MIGRATION_NAME)) {
         const quickApplyContactMigration = await readFile(
           path.join(MIGRATION_DIR, WORKER_PORTAL_QUICK_APPLY_CONTACT_MIGRATION_NAME),
@@ -3798,6 +3849,7 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
           const crmHotfix4Applied = names.includes(CRM_V1_HOTFIX4_MIGRATION_NAME);
           const crmUnifiedPoolApplied = names.includes(CRM_V1_UNIFIED_POOL_MIGRATION_NAME);
           const crmQldaHandoffApplied = names.includes(CRM_QLDA_HANDOFF_MIGRATION_NAME);
+          const crmPendingIntakeMismatchApplied = names.includes(CRM_PENDING_INTAKE_MISMATCH_MIGRATION_NAME);
           const crmTables = [
             "crm_policy_settings",
             "crm_policy_revisions",
@@ -3934,6 +3986,7 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
             ...(crmHotfix2Applied ? CRM_V1_HOTFIX2_RPC_SIGNATURES : []),
             ...(crmUnifiedPoolApplied ? CRM_V1_UNIFIED_POOL_RPC_SIGNATURES : []),
             ...(crmQldaHandoffApplied ? CRM_QLDA_HANDOFF_RPC_SIGNATURES : []),
+            ...(crmPendingIntakeMismatchApplied ? CRM_PENDING_INTAKE_MISMATCH_RPC_SIGNATURES : []),
           ].filter(
             (sig) => !crmPhase4Applied || !CRM_V1_PHASE4_DISPATCH_RETIRED_RPC_SIGNATURES.includes(sig),
           );
@@ -3962,7 +4015,19 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
             expectedCrmRpcs.length,
             `exact ${expectedCrmRpcs.length} public crm_* RPCs must exist`,
           );
-          if (crmQldaHandoffApplied) {
+          if (crmPendingIntakeMismatchApplied) {
+            assert.equal(
+              actualPublicCrmRpcs.length,
+              59,
+              "CRM Pending Intake Mismatch must have exact 59 public crm_* RPCs",
+            );
+            for (const sig of CRM_PENDING_INTAKE_MISMATCH_RPC_SIGNATURES) {
+              assert.ok(
+                expectedCrmRpcs.includes(sig),
+                `CRM Pending Intake RPC must remain in expected service_role-only set: ${sig}`,
+              );
+            }
+          } else if (crmQldaHandoffApplied) {
             assert.equal(
               actualPublicCrmRpcs.length,
               58,

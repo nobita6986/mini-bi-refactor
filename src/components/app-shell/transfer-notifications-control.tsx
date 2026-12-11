@@ -49,6 +49,7 @@ export type CrmNotificationKind =
   | "PROJECT_APPOINTMENT"
   | "PROJECT_HANDOFF"
   | "PROJECT_HANDOFF_REJECTED"
+  | "INTAKE_MISMATCH_ALERT"
   | "ATTRIBUTION_DISPUTE_OPENED"
   | "ATTRIBUTION_DISPUTE_RESOLVED";
 
@@ -80,6 +81,7 @@ const CRM_NOTIFICATION_KINDS = new Set<string>([
   "PROJECT_APPOINTMENT",
   "PROJECT_HANDOFF",
   "PROJECT_HANDOFF_REJECTED",
+  "INTAKE_MISMATCH_ALERT",
   "ATTRIBUTION_DISPUTE_OPENED",
   "ATTRIBUTION_DISPUTE_RESOLVED",
 ]);
@@ -232,6 +234,7 @@ export function getNotificationKindLabel(
   if (item.kind === "PROJECT_APPOINTMENT") return "Lịch hẹn dự án";
   if (item.kind === "PROJECT_HANDOFF") return "Bàn giao nhận việc";
   if (item.kind === "PROJECT_HANDOFF_REJECTED") return "Từ chối tiếp nhận";
+  if (item.kind === "INTAKE_MISMATCH_ALERT") return "Lệch tiếp nhận dự án";
   return "Khiếu nại ghi công";
 }
 

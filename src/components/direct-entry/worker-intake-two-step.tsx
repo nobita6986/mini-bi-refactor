@@ -118,6 +118,7 @@ export type WorkerIntakeTwoStepProps = {
   canManageReviewHolds?: boolean;
   initialProjectId?: string;
   initialWorkerId?: string;
+  initialRecruiterId?: string;
   onSaved?: () => void | Promise<void>;
   onRefreshSession?: () => void | Promise<void>;
 };
@@ -160,10 +161,15 @@ function formFromProfile(profile: WorkerProfileSummary): WorkerIntakeStep1Form {
   };
 }
 
-function buildLoginNextUrl(projectId?: string, workerId?: string): string {
+function buildLoginNextUrl(
+  projectId?: string,
+  workerId?: string,
+  recruiterId?: string,
+): string {
   const qs = new URLSearchParams();
   if (projectId) qs.set("project_id", projectId);
   if (workerId) qs.set("worker_id", workerId);
+  if (recruiterId) qs.set("recruiter_id", recruiterId);
   const path = qs.toString() ? `/direct-entry?${qs.toString()}` : "/direct-entry";
   return `/login?next=${encodeURIComponent(path)}`;
 }
@@ -242,6 +248,7 @@ export function WorkerIntakeTwoStep({
   canManageReviewHolds = false,
   initialProjectId,
   initialWorkerId,
+  initialRecruiterId,
   onSaved,
   onRefreshSession,
 }: WorkerIntakeTwoStepProps) {
@@ -313,6 +320,7 @@ export function WorkerIntakeTwoStep({
   const searchAbortRef = useRef<AbortController | null>(null);
   const searchSeqRef = useRef(0);
   const lookupRunSeqRef = useRef(0);
+  const appliedInitialRecruiterKeyRef = useRef<string | null>(null);
 
   const projectOptions = useMemo(() => {
     const projects = catalog?.projects ?? [];
@@ -485,6 +493,40 @@ export function WorkerIntakeTwoStep({
       controller.abort();
     };
   }, [crmHandoffRefreshTick]);
+
+  // Prefill Step 2 Nguồn tuyển + Người tuyển once from CRM handoff deep-link (?recruiter_id=...)
+  // without overriding any manual choice made by QLDA.
+  useEffect(() => {
+    if (!initialRecruiterId || !catalog) return;
+    const targetId = initialRecruiterId.trim().toLowerCase();
+    const matched = catalog.recruiters.find(
+      (r) => r.recruiter_id.toLowerCase() === targetId,
+    );
+    if (!matched) return;
+    const applyKey = `${initialWorkerId ?? ""}:${targetId}`;
+    if (appliedInitialRecruiterKeyRef.current === applyKey) return;
+    appliedInitialRecruiterKeyRef.current = applyKey;
+
+    let active = true;
+    void Promise.resolve().then(() => {
+      if (!active) return;
+      setDraft((current) => {
+        if (current.step2Form.recruiter_id !== "") return current;
+        return {
+          ...current,
+          step2Form: {
+            ...current.step2Form,
+            provider_type: matched.provider_type === "vendor" ? "vendor" : "hrp",
+            recruiter_id: matched.recruiter_id,
+            collaborator_id: "",
+          },
+        };
+      });
+    });
+    return () => {
+      active = false;
+    };
+  }, [catalog, initialRecruiterId, initialWorkerId]);
 
   // Apply default labor_type once catalog finishes loading if still empty.
   useEffect(() => {
@@ -1497,6 +1539,7 @@ export function WorkerIntakeTwoStep({
   const reauthHref = buildLoginNextUrl(
     draft.step2Form.project_id || initialProjectId,
     draft.selectedProfile?.worker_id || initialWorkerId,
+    draft.step2Form.recruiter_id || initialRecruiterId,
   );
 
   const activeOtherProjectEpisodes = useMemo(() => {

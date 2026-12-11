@@ -3,8 +3,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
+  AlertTriangle,
   ArrowRight,
   Calendar,
+  Check,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
@@ -29,6 +31,7 @@ import {
   CRM_MUTABLE_STAGES,
   CRM_STOP_CARE_REASON_LABELS,
   formatCrmAttemptOutcomeLabel,
+  type AcknowledgeIntakeMismatchResult,
   type CrmAccess,
   type CrmAgentStopCareReasonCode,
   type CrmAppointment,
@@ -486,6 +489,7 @@ export function CrmLeadDrawer({
   const [apptNote, setApptNote] = useState("");
   const [savingAppt, setSavingAppt] = useState(false);
   const [disputeOpen, setDisputeOpen] = useState(false);
+  const [acknowledgingMismatch, setAcknowledgingMismatch] = useState(false);
 
   const [claiming, setClaiming] = useState(false);
   const [tagging, setTagging] = useState(false);
@@ -1023,6 +1027,36 @@ export function CrmLeadDrawer({
     onMutated();
   };
 
+  const handleAcknowledgeDrawerMismatch = async () => {
+    if (!detail || acknowledgingMismatch) return;
+    setAcknowledgingMismatch(true);
+    const key = newIdempotencyKey("drawer_ack_mismatch");
+    const res = await crmJsonRequest<AcknowledgeIntakeMismatchResult>(
+      `/api/crm/leads/${detail.cycle.care_cycle_id}/acknowledge-mismatch`,
+      {
+        method: "POST",
+        idempotencyKey: key,
+        body: { idempotency_key: key },
+      },
+    );
+    setAcknowledgingMismatch(false);
+    if (!res.ok) {
+      notify.error({
+        title: "Chưa xác nhận được kết quả tiếp nhận",
+        description: res.message,
+      });
+      return;
+    }
+    notify.success({
+      title: "Đã đồng ý kết quả tiếp nhận — hoàn tất hồ sơ",
+    });
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new Event("bi:crm-notifications-changed"));
+    }
+    onMutated();
+    await loadDetail(detail.cycle.care_cycle_id);
+  };
+
   const latestConversion = detail?.conversions[0] ?? null;
   const hasWorkerBanner = Boolean(
     detail && (detail.contact.worker_id || detail.contact.worker_code || latestConversion),
@@ -1110,11 +1144,13 @@ export function CrmLeadDrawer({
                       tone={
                         detail.cycle.stage === "CONVERTED"
                           ? "success"
-                          : detail.cycle.stage === "CLOSED_NO_CONVERT"
-                            ? "danger"
-                            : detail.cycle.stage === "INTERVIEW_SCHEDULED"
-                              ? "primary"
-                              : "info"
+                          : detail.cycle.stage === "PENDING_INTAKE"
+                            ? "warning"
+                            : detail.cycle.stage === "CLOSED_NO_CONVERT"
+                              ? "danger"
+                              : detail.cycle.stage === "INTERVIEW_SCHEDULED"
+                                ? "primary"
+                                : "info"
                       }
                     >
                       {CRM_STAGE_LABELS[detail.cycle.stage]}
@@ -1262,6 +1298,94 @@ export function CrmLeadDrawer({
                         ) : null}
                       </div>
                     </div>
+                  </div>
+                ) : null}
+
+                {detail.intake_status?.conversion_status === "PENDING_RECONCILE" ? (
+                  <div
+                    role="status"
+                    data-testid="crm-drawer-intake-mismatch-alert"
+                    className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/45 bg-amber-500/12 px-4 py-3 text-xs text-amber-950 dark:text-amber-100"
+                  >
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <p className="flex items-center gap-1.5 font-semibold text-rose-800 dark:text-amber-200">
+                        <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" />
+                        <span>
+                          {detail.intake_status.has_mismatch
+                            ? "Lệch thông tin tiếp nhận tại dự án — Cần xác nhận hoặc khiếu nại"
+                            : "Hồ sơ tiếp nhận đang chờ đối soát kết quả"}
+                        </span>
+                      </p>
+                      {detail.intake_status.project_mismatch ? (
+                        <p>
+                          Dự án tiếp nhận thực tế:{" "}
+                          <strong className="text-foreground">
+                            {detail.intake_status.actual_project_name ?? "—"}
+                          </strong>{" "}
+                          (dự án CRM chỉ định:{" "}
+                          <strong>{detail.intake_status.target_project_name ?? "—"}</strong>)
+                        </p>
+                      ) : detail.intake_status.actual_project_name ? (
+                        <p>
+                          Dự án tiếp nhận:{" "}
+                          <strong className="text-foreground">
+                            {detail.intake_status.actual_project_name}
+                          </strong>
+                        </p>
+                      ) : null}
+                      {detail.intake_status.source_mismatch ? (
+                        <p>
+                          Nguồn tuyển QLDA ghi nhận:{" "}
+                          <strong className="text-foreground">
+                            {detail.intake_status.actual_recruiter_name ?? "—"}
+                          </strong>{" "}
+                          (chuyên viên CRM chăm sóc:{" "}
+                          <strong>{detail.intake_status.advisor_display_name ?? "—"}</strong>)
+                        </p>
+                      ) : null}
+                      {!detail.intake_status.project_mismatch &&
+                      !detail.intake_status.source_mismatch &&
+                      detail.intake_status.match_confidence_note ? (
+                        <p>{detail.intake_status.match_confidence_note}</p>
+                      ) : null}
+                    </div>
+
+                    {detail.intake_status.open_dispute_id ? (
+                      <StatusBadge
+                        tone="warning"
+                        dot
+                        dataTestId="crm-drawer-dispute-open-badge"
+                      >
+                        Đang chờ giải quyết khiếu nại
+                      </StatusBadge>
+                    ) : detail.intake_status.can_acknowledge_or_dispute &&
+                      (!detail.cycle.phone_masked || canManageCrm) ? (
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Button
+                          type="button"
+                          variant="primary"
+                          size="sm"
+                          loading={acknowledgingMismatch}
+                          disabled={acknowledgingMismatch}
+                          data-testid="crm-drawer-acknowledge-mismatch-btn"
+                          onClick={() => void handleAcknowledgeDrawerMismatch()}
+                        >
+                          <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>Đồng ý kết quả</span>
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          disabled={acknowledgingMismatch}
+                          data-testid="crm-drawer-mismatch-dispute-btn"
+                          onClick={() => setDisputeOpen(true)}
+                        >
+                          <ShieldAlert className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>Khiếu nại ghi công</span>
+                        </Button>
+                      </div>
+                    ) : null}
                   </div>
                 ) : null}
 
@@ -2198,6 +2322,11 @@ export function CrmLeadDrawer({
           detail.cycle.phone_masked ? null : detail.cycle.care_cycle_id
         }
         initialCandidateName={detail.contact.full_name}
+        initialEntryId={detail.intake_status?.candidate_entry_id ?? null}
+        onSubmitted={() => {
+          void loadDetail(detail.cycle.care_cycle_id);
+          onMutated();
+        }}
       />
     ) : null}
     </>

@@ -1097,5 +1097,15 @@ test("TransferNotificationsControl renders PROJECT_HANDOFF (Bàn giao nhận vi�
   await handle.flush();
   assert.deepEqual(pushedUrls, ["/workforce/workers?tab=crm-handoff"]);
 
+  assert.equal(
+    getNotificationKindLabel({ source: "crm", kind: "INTAKE_MISMATCH_ALERT" }),
+    "Lệch tiếp nhận dự án",
+  );
+  assert.equal(
+    sanitizeCrmDeepLink(`/crm/leads?open_cycle_id=11111111-1111-4111-8111-111111111111`),
+    "/crm/leads?open_cycle_id=11111111-1111-4111-8111-111111111111",
+  );
+  assert.equal(sanitizeCrmDeepLink("//evil.example/crm/leads"), "/crm");
+
   handle.unmount();
 });

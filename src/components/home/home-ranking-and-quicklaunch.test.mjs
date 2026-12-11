@@ -745,6 +745,80 @@ describe("HomeWorkspace 8+1 Cards, Ranking & Hygiene", () => {
     assertNoForbiddenStrings(html, "manager-people");
   });
 
+  it("elevates card_recruit_ops to P0 urgent (never quiet) when QLDA has crm_pending_handoffs and renders 1-click Tiếp nhận with advisor_recruiter_id", () => {
+    const qldaSummary = makeBaseSummary({
+      capabilities: makeCapabilities({
+        can_direct_entry: true,
+        is_project_manager: true,
+      }),
+      cards_status: {
+        profile_banner: "ok",
+        card_crm_operate: "disabled",
+        card_crm_manage: "disabled",
+        card_recruit_ops: "ok",
+        card_manager_people: "disabled",
+        card_attendance_self: "ok",
+        card_partner_finance: "disabled",
+        card_admin: "disabled",
+        card_bod_0pii: "disabled",
+      },
+      card_recruit_ops: {
+        is_project_manager: true,
+        my_hired_week_count: 0,
+        my_hired_month_count: 0,
+        pending_confirmation_count: 0,
+        cccd_needs_review_count: 0,
+        open_posts_count: 0,
+        my_open_posts_count: 0,
+        transfer_unread_count: 0,
+        pending_items: [],
+        qlda_salary_advance_attention: null,
+        worker_attendance_anomalies: null,
+        crm_pending_handoffs: {
+          total_count: 1,
+          items: [
+            {
+              conversion_id: "11111111-1111-4111-8111-111111111111",
+              care_cycle_id: "22222222-2222-4222-8222-222222222222",
+              worker_id: "33333333-3333-4333-8333-333333333333",
+              worker_code: "NLD-0002947",
+              full_name: "Chu Hải Thuận",
+              phone: "0868282626",
+              target_project_id: "prj-coasia",
+              target_project_name: "CÔNG TY CỔ PHẦN COASIA CM VINA",
+              advisor_app_user_id: "44444444-4444-4444-8444-444444444444",
+              advisor_display_name: "Nguyễn Kim Tú",
+              advisor_recruiter_id: "55555555-5555-4555-8555-555555555555",
+              handoff_note: "Đi làm sáng mai",
+              created_at: "2026-12-11T03:07:00.000Z",
+            },
+          ],
+        },
+      },
+    });
+
+    const ranked = rankHomeCards(qldaSummary);
+    const recruitRanked = ranked.find((c) => c.id === "card_recruit_ops");
+    assert.ok(recruitRanked);
+    assert.equal(recruitRanked.tier, "P0");
+    assert.equal(recruitRanked.quiet, false);
+    assert.ok(recruitRanked.urgentCount >= 1);
+
+    const html = renderToStaticMarkup(
+      React.createElement(HomeWorkspace, { initialSummary: qldaSummary }),
+    );
+    assert.match(html, /Chờ tiếp nhận CRM/);
+    assert.match(html, /data-testid="home-recruit-crm-handoff-row"/);
+    assert.match(html, /Chu Hải Thuận/);
+    assert.match(html, /Nguyễn Kim Tú/);
+    assert.match(
+      html,
+      /href="\/direct-entry\?worker_id=33333333-3333-4333-8333-333333333333&amp;project_id=prj-coasia&amp;recruiter_id=55555555-5555-4555-8555-555555555555"/,
+    );
+    assert.match(html, /href="\/direct-entry\/workers\?tab=crm-handoff"/);
+    assertNoForbiddenStrings(html, "qlda-crm-handoff");
+  });
+
   it("renders BoD 0-PII card with zero PII leaks, plus degraded & unavailable states", () => {
     const bodSummary = makeBaseSummary({
       capabilities: makeCapabilities({

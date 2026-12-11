@@ -900,6 +900,22 @@ export const CRM_QLDA_HANDOFF_REPLACED_RPC_SIGNATURES = Object.freeze([
   "public.crm_link_tier1_worker_conversion_v1(uuid, uuid, uuid, uuid, text, text, text)",
   "public.crm_convert_tier1_by_cccd_v1(uuid, uuid, uuid, text, text, date, text, text, text, text, text, text)",
 ]);
+export const CRM_PENDING_INTAKE_MISMATCH_MIGRATION_NAME =
+  "20261211150000_crm_pending_intake_column_mismatch_review_and_home_handoffs.sql";
+export const CRM_PENDING_INTAKE_MISMATCH_RPC_SIGNATURES = Object.freeze([
+  "public.crm_acknowledge_intake_mismatch_v1(uuid, uuid, uuid, text, text)",
+]);
+export const CRM_PENDING_INTAKE_MISMATCH_REPLACED_RPC_SIGNATURES = Object.freeze([
+  "public.crm_get_care_cycle_detail_v1(uuid, uuid, uuid)",
+  "public.crm_link_tier1_worker_conversion_v1(uuid, uuid, uuid, uuid, text, text, text)",
+  "public.crm_list_pm_pending_handoffs_v1(uuid, uuid, text)",
+  "public.crm_list_care_cycles_v4(uuid, uuid, text, text, text, uuid, text, uuid, uuid, text, boolean, boolean, boolean, integer, integer, uuid[], text, text, text, text, integer, boolean, boolean, text)",
+  "public.crm_get_analytics_summary_v1(uuid, uuid, date, date, text, uuid, text)",
+  "public.crm_resolve_attribution_dispute_v1(uuid, uuid, uuid, integer, text, text, text)",
+  "public.crm_resolve_reconcile_conversion_v1(uuid, uuid, uuid, integer, text, text, uuid, text)",
+  "public.crm_upsert_tag_v1(uuid, uuid, uuid, integer, text, text, text, text, integer, boolean, text)",
+  "public.bi_home_get_summary_v1(uuid, uuid)",
+]);
 export const HR_BULLETINS_RPC_SIGNATURES = Object.freeze([
   "public.hr_bulletin_list_mobile_feed(uuid, uuid, text, integer, boolean, timestamp with time zone, uuid, integer)",
   "public.hr_bulletin_get_detail(uuid, uuid, uuid, boolean)",
@@ -1308,6 +1324,7 @@ export function buildS0T1CAppliedFlags(appliedMapOrSet) {
     crmV1Hotfix2Applied: has(CRM_V1_HOTFIX2_MIGRATION_NAME),
     crmV1UnifiedPoolApplied: has(CRM_V1_UNIFIED_POOL_MIGRATION_NAME),
     crmQldaHandoffApplied: has(CRM_QLDA_HANDOFF_MIGRATION_NAME),
+    crmPendingIntakeMismatchApplied: has(CRM_PENDING_INTAKE_MISMATCH_MIGRATION_NAME),
   };
 }
 
@@ -1415,6 +1432,7 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
     crmV1Hotfix2Applied = false,
     crmV1UnifiedPoolApplied = false,
     crmQldaHandoffApplied = false,
+    crmPendingIntakeMismatchApplied = false,
   } = flags ?? {};
 
   const rawBaseAllowlist = extractS0T1CAllowlistSignatures(migrationSql);
@@ -1627,6 +1645,7 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
     ...(crmV1Hotfix2Applied ? CRM_V1_HOTFIX2_RPC_SIGNATURES : []),
     ...(crmV1UnifiedPoolApplied ? CRM_V1_UNIFIED_POOL_RPC_SIGNATURES : []),
     ...(crmQldaHandoffApplied ? CRM_QLDA_HANDOFF_RPC_SIGNATURES : []),
+    ...(crmPendingIntakeMismatchApplied ? CRM_PENDING_INTAKE_MISMATCH_RPC_SIGNATURES : []),
   ]
     .filter((sig) => !pr28CleanupApplied || !PR28_CLEANUP_RETIRED_RPC_SIGNATURES.includes(sig))
     .filter(

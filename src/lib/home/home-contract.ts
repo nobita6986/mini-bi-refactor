@@ -194,6 +194,43 @@ export type HomeQldaSalaryAdvanceAttentionItem = {
   version: number;
 };
 
+export type HomeCrmPendingHandoffItem = {
+  conversion_id: string;
+  care_cycle_id: string;
+  worker_id: string;
+  worker_code: string;
+  full_name: string;
+  phone: string | null;
+  target_project_id: string;
+  target_project_name: string;
+  advisor_app_user_id: string | null;
+  advisor_display_name: string;
+  advisor_recruiter_id?: string | null;
+  handoff_note: string | null;
+  created_at: string;
+};
+
+const HOME_UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+export function buildHomeCrmHandoffAcceptHref(
+  workerId: string,
+  targetProjectId: string,
+  advisorRecruiterId?: string | null,
+): string {
+  const cleanRecruiterId =
+    typeof advisorRecruiterId === "string" && HOME_UUID_RE.test(advisorRecruiterId.trim())
+      ? advisorRecruiterId.trim().toLowerCase()
+      : null;
+  return (
+    `/direct-entry?worker_id=${encodeURIComponent(workerId)}` +
+    `&project_id=${encodeURIComponent(targetProjectId)}` +
+    (cleanRecruiterId
+      ? `&recruiter_id=${encodeURIComponent(cleanRecruiterId)}`
+      : "")
+  );
+}
+
 export type HomeCardRecruitOps = {
   is_project_manager: boolean;
   my_hired_week_count: number;
@@ -214,6 +251,10 @@ export type HomeCardRecruitOps = {
     open_count: number;
     missing_checkout_count: number;
     project_changed_mid_shift_count: number;
+  } | null;
+  crm_pending_handoffs?: {
+    total_count: number;
+    items: HomeCrmPendingHandoffItem[];
   } | null;
 };
 
@@ -550,6 +591,7 @@ function evaluateBusinessCardSignals(
       const c = summary.card_recruit_ops;
       if (!c) return { urgentCount: 0, activeCount: 0, weight: 0 };
       const transfer = asSafeInt(c.transfer_unread_count);
+      const crmHandoffs = asSafeInt(c.crm_pending_handoffs?.total_count);
       const qlda = c.qlda_salary_advance_attention;
       const adv = qlda
         ? asSafeInt(qlda.needs_info_count) +
@@ -561,9 +603,15 @@ function evaluateBusinessCardSignals(
       const active =
         asSafeInt(c.pending_confirmation_count) + asSafeInt(c.my_open_posts_count);
       return {
-        urgentCount: transfer + adv + cccd + anomalies,
+        urgentCount: transfer + crmHandoffs + adv + cccd + anomalies,
         activeCount: active,
-        weight: transfer * 90 + adv * 80 + cccd * 55 + anomalies * 40 + active,
+        weight:
+          transfer * 90 +
+          crmHandoffs * 85 +
+          adv * 80 +
+          cccd * 55 +
+          anomalies * 40 +
+          active,
       };
     }
     case "card_manager_people": {

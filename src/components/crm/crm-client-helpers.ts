@@ -33,6 +33,9 @@ const CRM_ERROR_MESSAGES: Readonly<Record<string, string>> = {
   CONVERSION_NOT_PENDING_RECONCILE:
     "Ghi công này không còn ở trạng thái Chờ đối soát.",
   HANDOFF_NOT_PENDING: "Yêu cầu bàn giao này đã được xử lý trước đó.",
+  MISMATCH_NOT_PENDING: "Kết quả tiếp nhận này đã được xác nhận hoặc đối soát trước đó.",
+  DISPUTE_OPEN_CANNOT_ACKNOWLEDGE:
+    "Hồ sơ đang có khiếu nại ghi công chờ duyệt nên chưa thể bấm Đồng ý kết quả.",
   ENTRY_ALREADY_CONFIRMED: "Hồ sơ QLDA này đã được xác nhận ghi công trước đó.",
   ENTRY_NOT_ELIGIBLE: "Hồ sơ QLDA không đủ điều kiện (chưa gửi hoặc đã hủy).",
   DISPUTE_NOT_FOUND: "Không tìm thấy yêu cầu khiếu nại ghi công.",

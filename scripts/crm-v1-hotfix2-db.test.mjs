@@ -1381,7 +1381,7 @@ describe("CRM V1 Hotfix 2 — Real PG18 Retire Joining, Offboarding Phone Filter
       [leadCross.care_cycle_id],
     );
     assert.equal(cycleCross.queue_state, "ASSIGNED");
-    assert.equal(cycleCross.stage, "INTERVIEW_SCHEDULED");
+    assert.equal(cycleCross.stage, "PENDING_INTAKE");
 
     const { rows: [entryRecRow] } = await db.query(
       "select recruiter_id::text from public.direct_entries where entry_id = $1::uuid",
@@ -1389,7 +1389,7 @@ describe("CRM V1 Hotfix 2 — Real PG18 Retire Joining, Offboarding Phone Filter
     );
     assert.equal(entryRecRow.recruiter_id, recAgentBId, "direct_entries.recruiter_id must remain untouched");
 
-    // Contrast check: cross-project under SAME recruiter (recAgentA -> agentA) still auto-confirms Tier 2!
+    // Dual-parameter verification: cross-project under SAME recruiter enters PENDING_RECONCILE / PENDING_INTAKE until advisor acknowledges mismatch!
     const leadSameRec = await rpcOn(
       db,
       "crm_create_manual_lead_v1",
@@ -1425,13 +1425,23 @@ describe("CRM V1 Hotfix 2 — Real PG18 Retire Joining, Offboarding Phone Filter
       recruiterId: recAgentAId,
       intakeStatus: "CONFIRMED",
     });
-    const { rows: [convSameRec] } = await db.query(
-      "select match_tier, status, entry_id::text from public.crm_conversions where care_cycle_id = $1::uuid",
+    const { rows: [convSameRecPending] } = await db.query(
+      "select match_tier, status, entry_id::text, candidate_entry_id::text from public.crm_conversions where care_cycle_id = $1::uuid",
       [leadSameRec.care_cycle_id],
     );
-    assert.equal(convSameRec.status, "CONFIRMED");
-    assert.equal(convSameRec.match_tier, "TIER2_HANDOFF_PHONE");
-    assert.equal(convSameRec.entry_id, eSameRec.entryId);
+    assert.equal(convSameRecPending.status, "PENDING_RECONCILE");
+    assert.equal(convSameRecPending.candidate_entry_id, eSameRec.entryId);
+
+    const ackSameRec = await rpcOn(
+      db,
+      "crm_acknowledge_intake_mismatch_v1",
+      [actors.agentA.auth, actors.agentA.app, leadSameRec.care_cycle_id, "Đồng ý vào dự án B", nextIdem("ack_samerec")],
+      ["uuid", "uuid", "uuid", "text", "text"],
+    );
+    assert.equal(ackSameRec.conversion_status, "CONFIRMED");
+    assert.equal(ackSameRec.cycle_queue_state, "CLOSED");
+    assert.equal(ackSameRec.cycle_stage, "CONVERTED");
+    assert.equal(ackSameRec.entry_id, eSameRec.entryId);
   });
 
   it("5. (Item 5B) Attribution Disputes full lifecycle, RBAC, notifications, OCC & real PG18 concurrency", async () => {
