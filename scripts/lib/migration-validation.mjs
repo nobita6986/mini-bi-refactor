@@ -887,6 +887,11 @@ export const BI_UNIVERSAL_HOME_MIGRATION_NAME =
 export const BI_UNIVERSAL_HOME_RPC_SIGNATURES = Object.freeze([
   "public.bi_home_get_summary_v1(uuid, uuid)",
 ]);
+export const WORKER_IDENTITY_TEMPORARY_LOAN_MIGRATION_NAME =
+  "20261211160000_worker_identity_temporary_loan_secondment.sql";
+export const WORKER_IDENTITY_TEMPORARY_LOAN_RPC_SIGNATURES = Object.freeze([
+  "public.worker_identity_confirm_temporary_loan(uuid, uuid, uuid, text, text, text)",
+]);
 export const HR_BULLETINS_RPC_SIGNATURES = Object.freeze([
   "public.hr_bulletin_list_mobile_feed(uuid, uuid, text, integer, boolean, timestamp with time zone, uuid, integer)",
   "public.hr_bulletin_get_detail(uuid, uuid, uuid, boolean)",

@@ -94,6 +94,8 @@ export type WorkerIntakeStep2Form = {
   collaborator_id: string;
   labor_type: string;
   employment_status: "ON" | "UNCONFIRMED";
+  assignment_kind: "STANDARD" | "TEMPORARY_LOAN";
+  loan_home_entry_id: string;
   general_note: string;
   bank_id: string;
   bank_name: string;
@@ -162,6 +164,20 @@ const ERROR_MESSAGES: Readonly<Record<string, string>> = Object.freeze({
   WORKER_DUPLICATE_EPISODE: "Người lao động đã có đợt làm việc tại dự án và ngày này.",
   ATTACH_PAYLOAD_INVALID: "Thông tin gắn dự án chưa đầy đủ hoặc không hợp lệ.",
   WORKER_PROFILE_PAYLOAD_INVALID: "Dữ liệu hồ sơ chưa hợp lệ.",
+  ASSIGNMENT_KIND_INVALID: "Hình thức điều động không hợp lệ.",
+  LOAN_HOME_ENTRY_INVALID: "Đợt làm việc dự án chính không hợp lệ.",
+  LOAN_INTERNAL_HRP_ONLY:
+    "Điều động tăng cường tạm thời chỉ áp dụng cho nguồn tuyển HRP trực tiếp (không áp dụng Vendor/CTV).",
+  LOAN_REQUIRES_ACTIVE_STATUS:
+    "Điều động tăng cường tạm thời yêu cầu trạng thái làm việc ban đầu là Đang làm (ON).",
+  LOAN_HOME_ENTRY_REQUIRED:
+    "Người lao động chưa có đợt làm việc chính đang hoạt động ở dự án khác để điều động tăng cường.",
+  LOAN_HOME_ENTRY_NOT_ACTIVE:
+    "Đợt làm việc tại dự án chính không còn đang hoạt động hoặc trùng dự án đích.",
+  LOAN_HOME_ENTRY_AMBIGUOUS:
+    "Người lao động đang có nhiều dự án chính hoạt động. Vui lòng chọn rõ dự án chính.",
+  LOAN_ALREADY_ACTIVE_AT_PROJECT:
+    "Người lao động đang có đợt làm việc hoạt động tại dự án đích này.",
 });
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -813,6 +829,9 @@ export function profileSummaryFromDetail(detail: WorkerProfileDetail): WorkerPro
     allowed_actions: detail.allowed_actions,
     episode_count: detail.episode_count,
     active_episodes: activeEpisodes,
+    ...(detail.loan_home_candidates !== undefined
+      ? { loan_home_candidates: detail.loan_home_candidates }
+      : {}),
   };
 }
 
@@ -992,6 +1011,8 @@ export function createEmptyStep2Form(
     collaborator_id: "",
     labor_type: options.laborType ?? "",
     employment_status: "ON",
+    assignment_kind: "STANDARD",
+    loan_home_entry_id: "",
     general_note: "",
     bank_id: "",
     bank_name: "",
@@ -1065,6 +1086,10 @@ export function loadWorkerIntakeDraft(
         : "";
     const employmentStatus: "ON" | "UNCONFIRMED" =
       rawStep2.employment_status === "UNCONFIRMED" ? "UNCONFIRMED" : "ON";
+    const assignmentKind: "STANDARD" | "TEMPORARY_LOAN" =
+      rawStep2.assignment_kind === "TEMPORARY_LOAN" && providerType === "hrp"
+        ? "TEMPORARY_LOAN"
+        : "STANDARD";
 
     const selectedProfile =
       parsed.selectedProfile !== null && parsed.selectedProfile !== undefined
@@ -1100,6 +1125,8 @@ export function loadWorkerIntakeDraft(
         collaborator_id: asString(rawStep2.collaborator_id),
         labor_type: asString(rawStep2.labor_type),
         employment_status: employmentStatus,
+        assignment_kind: assignmentKind,
+        loan_home_entry_id: assignmentKind === "TEMPORARY_LOAN" ? asString(rawStep2.loan_home_entry_id) : "",
         general_note: asString(rawStep2.general_note),
         bank_id: asString(rawStep2.bank_id),
         bank_name: asString(rawStep2.bank_name),

@@ -1789,3 +1789,69 @@ test("12. Source hygiene: repository uses only the 7 worker_identity_* RPCs and 
     assert.match(src, /DIRECT_ENTRY_API_ENABLED !== "true"/, relPath);
   }
 });
+
+test("13. Temporary Loan contract: parseAttachProjectRequest validates assignment_kind, HRP-only, ON status, and loan_home_entry_id", () => {
+  const baseAttach = {
+    project_id: "proj_b",
+    first_work_date: "2026-12-11",
+    recruiter_id: RECRUITER_ID,
+    labor_type: "TEMPORARY",
+    provider_type: "hrp",
+    employment_status: "ON",
+    submission_state: "SUBMITTED",
+  };
+  const okLoan = parseAttachProjectRequest({
+    ...baseAttach,
+    assignment_kind: "TEMPORARY_LOAN",
+    loan_home_entry_id: ENTRY_ID,
+  });
+  assert.equal(okLoan.ok, true);
+  assert.equal(okLoan.value.assignment_kind, "TEMPORARY_LOAN");
+  assert.equal(okLoan.value.loan_home_entry_id, ENTRY_ID);
+
+  // Vendor rejected
+  assert.deepEqual(
+    parseAttachProjectRequest({
+      ...baseAttach,
+      provider_type: "vendor",
+      assignment_kind: "TEMPORARY_LOAN",
+      loan_home_entry_id: ENTRY_ID,
+    }),
+    { ok: false, code: "LOAN_INTERNAL_HRP_ONLY" },
+  );
+  // CTV rejected
+  assert.deepEqual(
+    parseAttachProjectRequest({
+      ...baseAttach,
+      provider_type: "ctv",
+      collaborator_id: "CTV_01",
+      assignment_kind: "TEMPORARY_LOAN",
+      loan_home_entry_id: ENTRY_ID,
+    }),
+    { ok: false, code: "LOAN_INTERNAL_HRP_ONLY" },
+  );
+  // UNCONFIRMED rejected
+  assert.deepEqual(
+    parseAttachProjectRequest({
+      ...baseAttach,
+      employment_status: "UNCONFIRMED",
+      assignment_kind: "TEMPORARY_LOAN",
+      loan_home_entry_id: ENTRY_ID,
+    }),
+    { ok: false, code: "LOAN_REQUIRES_ACTIVE_STATUS" },
+  );
+  // Bad assignment_kind rejected
+  assert.deepEqual(
+    parseAttachProjectRequest({ ...baseAttach, assignment_kind: "SECONDMENT" }),
+    { ok: false, code: "ASSIGNMENT_KIND_INVALID" },
+  );
+  // Bad loan_home_entry_id rejected
+  assert.deepEqual(
+    parseAttachProjectRequest({
+      ...baseAttach,
+      assignment_kind: "TEMPORARY_LOAN",
+      loan_home_entry_id: "not-uuid",
+    }),
+    { ok: false, code: "LOAN_HOME_ENTRY_INVALID" },
+  );
+});

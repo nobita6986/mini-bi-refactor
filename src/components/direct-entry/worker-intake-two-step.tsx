@@ -230,6 +230,31 @@ async function decodeQrRawTextFromImageFile(file: File): Promise<string | null> 
   }
 }
 
+function resolveLoanHomeCandidates(
+  profile: WorkerProfileSummary | null,
+  targetProjectId: string,
+): Array<{
+  entry_id: string;
+  project_id: string;
+  project_name: string;
+  first_work_date: string;
+}> {
+  if (!profile) return [];
+  const base =
+    profile.loan_home_candidates ??
+    profile.active_episodes
+      .filter(
+        (ep) => ep.employment_status === "ON" && ep.assignment_kind !== "TEMPORARY_LOAN",
+      )
+      .map((ep) => ({
+        entry_id: ep.entry_id,
+        project_id: ep.project_id,
+        project_name: ep.project_name,
+        first_work_date: ep.first_work_date,
+      }));
+  return base.filter((ep) => !targetProjectId || ep.project_id !== targetProjectId);
+}
+
 export function WorkerIntakeTwoStep({
   today,
   catalog,
@@ -1195,6 +1220,8 @@ export function WorkerIntakeTwoStep({
           ...current.step2Form,
           project_id: current.step2Form.project_id || initialProjectId || "",
           labor_type: current.step2Form.labor_type || defaultLaborType,
+          assignment_kind: "STANDARD",
+          loan_home_entry_id: "",
         },
       }));
     },
@@ -1258,6 +1285,36 @@ export function WorkerIntakeTwoStep({
         return;
       }
 
+      const loanCandidates = resolveLoanHomeCandidates(profile, f2.project_id);
+
+      const isTemporaryLoan =
+        f2.assignment_kind === "TEMPORARY_LOAN" && loanCandidates.length > 0;
+      let resolvedLoanHomeEntryId = "";
+      if (isTemporaryLoan) {
+        if (f2.provider_type !== "hrp") {
+          setStep2ValidationMessage(
+            "Điều động tăng cường tạm thời chỉ áp dụng cho nguồn tuyển HRP trực tiếp (không áp dụng Vendor/CTV).",
+          );
+          return;
+        }
+        if (f2.employment_status !== "ON") {
+          setStep2ValidationMessage(
+            "Điều động tăng cường tạm thời yêu cầu trạng thái làm việc ban đầu là Đang làm (ON).",
+          );
+          return;
+        }
+        resolvedLoanHomeEntryId =
+          loanCandidates.length === 1
+            ? loanCandidates[0].entry_id
+            : loanCandidates.some((ep) => ep.entry_id === f2.loan_home_entry_id)
+              ? f2.loan_home_entry_id
+              : "";
+        if (!resolvedLoanHomeEntryId) {
+          setStep2ValidationMessage("Vui lòng chọn dự án chính đang giữ biên chế cho đợt tăng cường.");
+          return;
+        }
+      }
+
       const hasPaymentData =
         f2.account_number.trim() !== "" ||
         f2.bank_name.trim() !== "" ||
@@ -1271,6 +1328,12 @@ export function WorkerIntakeTwoStep({
         provider_type: f2.provider_type,
         ...(f2.provider_type === "ctv" ? { collaborator_id: f2.collaborator_id } : {}),
         employment_status: f2.employment_status,
+        ...(isTemporaryLoan
+          ? {
+              assignment_kind: "TEMPORARY_LOAN" as const,
+              loan_home_entry_id: resolvedLoanHomeEntryId,
+            }
+          : {}),
         ...(f2.general_note.trim() !== "" ? { general_note: f2.general_note.trim() } : {}),
         ...(hasPaymentData
           ? {
@@ -1393,9 +1456,12 @@ export function WorkerIntakeTwoStep({
           title:
             res.data.submission_state === "DRAFT"
               ? `Đã lưu nháp ${res.data.worker_code}.`
-              : res.data.intake_confirmation_status === "PENDING"
-                ? `Đã gửi ${res.data.worker_code} — Đang làm · Chờ xác nhận.`
-                : `Đã gửi chính thức ${res.data.worker_code}.`,
+              : res.data.assignment_kind === "TEMPORARY_LOAN" &&
+                  res.data.intake_confirmation_status === "PENDING"
+                ? `Đã gửi đề nghị tăng cường ${res.data.worker_code} — Chờ QLDA dự án chính xác nhận.`
+                : res.data.intake_confirmation_status === "PENDING"
+                  ? `Đã gửi ${res.data.worker_code} — Đang làm · Chờ xác nhận.`
+                  : `Đã gửi chính thức ${res.data.worker_code}.`,
         });
         await onSaved?.();
       } finally {
@@ -1456,14 +1522,47 @@ export function WorkerIntakeTwoStep({
     draft.selectedProfile?.worker_id || initialWorkerId,
   );
 
+  const activeOtherHomeEpisodes = useMemo(
+    () => resolveLoanHomeCandidates(draft.selectedProfile, draft.step2Form.project_id),
+    [draft.selectedProfile, draft.step2Form.project_id],
+  );
+
   const activeOtherProjectEpisodes = useMemo(() => {
     if (!draft.selectedProfile) return [];
-    return draft.selectedProfile.active_episodes.filter(
-      (ep) =>
+    const seen = new Set<string>();
+    const combined: Array<{
+      entry_id: string;
+      project_id: string;
+      project_name: string;
+      first_work_date: string;
+    }> = [];
+    for (const ep of activeOtherHomeEpisodes) {
+      if (seen.has(ep.entry_id)) continue;
+      seen.add(ep.entry_id);
+      combined.push(ep);
+    }
+    for (const ep of draft.selectedProfile.active_episodes) {
+      if (
         ep.employment_status === "ON" &&
-        (!draft.step2Form.project_id || ep.project_id !== draft.step2Form.project_id),
-    );
-  }, [draft.selectedProfile, draft.step2Form.project_id]);
+        (!draft.step2Form.project_id || ep.project_id !== draft.step2Form.project_id) &&
+        !seen.has(ep.entry_id)
+      ) {
+        seen.add(ep.entry_id);
+        combined.push({
+          entry_id: ep.entry_id,
+          project_id: ep.project_id,
+          project_name: ep.project_name,
+          first_work_date: ep.first_work_date,
+        });
+      }
+    }
+    return combined;
+  }, [activeOtherHomeEpisodes, draft.selectedProfile, draft.step2Form.project_id]);
+
+  const isTemporaryLoanSelected =
+    draft.step2Form.assignment_kind === "TEMPORARY_LOAN" && activeOtherHomeEpisodes.length > 0;
+  const loanOptionBlockedByProvider =
+    draft.step2Form.provider_type === "vendor" || draft.step2Form.provider_type === "ctv";
 
   return (
     <section
@@ -2459,16 +2558,159 @@ export function WorkerIntakeTwoStep({
 
           {activeOtherProjectEpisodes.length > 0 && step2Outcome.kind === "none" && (
             <div className={`${styles.alertBox} ${styles.alertWarning}`} role="status">
-              <strong>Lưu ý chuyển dự án:</strong>
+              <strong>
+                {isTemporaryLoanSelected
+                  ? "Điều động tăng cường tạm thời (giữ biên chế dự án chính):"
+                  : "Lưu ý chuyển dự án:"}
+              </strong>
               <span>
                 Người lao động hiện đang làm tại{" "}
                 <strong>
                   {activeOtherProjectEpisodes.map((ep) => ep.project_name).join(", ")}
                 </strong>
-                . Khi gửi chính thức vào dự án mới, đợt mới sẽ có trạng thái{" "}
-                <strong>Đang làm · Chờ xác nhận</strong> và hệ thống tự động thông báo cho quản lý
-                dự án cũ.
+                .{" "}
+                {isTemporaryLoanSelected ? (
+                  <>
+                    Biên chế tại dự án chính vẫn giữ <strong>Đang làm</strong>. Khi gửi chính
+                    thức, hệ thống sẽ gửi thông báo để quản lý dự án chính{" "}
+                    <strong>Xác nhận tăng cường</strong>. Khi kết thúc ở dự án này, NLĐ tự động
+                    tiếp tục ở dự án chính mà không cần nhập lại.
+                  </>
+                ) : (
+                  <>
+                    Khi gửi chính thức vào dự án mới, đợt mới sẽ có trạng thái{" "}
+                    <strong>Đang làm · Chờ xác nhận</strong> và hệ thống tự động thông báo cho quản
+                    lý dự án cũ.
+                  </>
+                )}
               </span>
+
+              {activeOtherHomeEpisodes.length > 0 && (
+                <fieldset
+                  data-testid="intake-step2-assignment-kind-group"
+                  style={{
+                    border: "1px solid var(--border)",
+                    borderRadius: 10,
+                    padding: "10px 12px",
+                    marginTop: 6,
+                    background: "var(--surface)",
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: 8,
+                  }}
+                >
+                  <legend style={{ fontSize: 12, fontWeight: 600, padding: "0 4px" }}>
+                    Hình thức điều động
+                  </legend>
+                  <label style={{ display: "flex", alignItems: "flex-start", gap: 8, cursor: "pointer" }}>
+                    <input
+                      type="radio"
+                      name="intake-step2-assignment-kind"
+                      data-testid="intake-step2-assignment-standard"
+                      checked={!isTemporaryLoanSelected}
+                      disabled={step2Busy}
+                      onChange={() => {
+                        setStep2ValidationMessage(null);
+                        setStep2Error(null);
+                        setDraft((curr) => ({
+                          ...curr,
+                          step2Indeterminate: false,
+                          step2Form: {
+                            ...curr.step2Form,
+                            assignment_kind: "STANDARD",
+                            loan_home_entry_id: "",
+                          },
+                        }));
+                      }}
+                    />
+                    <span>
+                      <strong>Chuyển dự án hẳn</strong> — Yêu cầu quản lý dự án cũ cho nghỉ để
+                      chuyển hoàn toàn sang dự án mới.
+                    </span>
+                  </label>
+                  <label
+                    style={{
+                      display: "flex",
+                      alignItems: "flex-start",
+                      gap: 8,
+                      cursor: loanOptionBlockedByProvider ? "not-allowed" : "pointer",
+                      opacity: loanOptionBlockedByProvider ? 0.6 : 1,
+                    }}
+                  >
+                    <input
+                      type="radio"
+                      name="intake-step2-assignment-kind"
+                      data-testid="intake-step2-assignment-loan"
+                      checked={isTemporaryLoanSelected}
+                      disabled={step2Busy || loanOptionBlockedByProvider}
+                      onChange={() => {
+                        setStep2ValidationMessage(null);
+                        setStep2Error(null);
+                        const defaultHomeId =
+                          activeOtherHomeEpisodes.length === 1
+                            ? activeOtherHomeEpisodes[0].entry_id
+                            : activeOtherHomeEpisodes.some(
+                                  (ep) => ep.entry_id === draft.step2Form.loan_home_entry_id,
+                                )
+                              ? draft.step2Form.loan_home_entry_id
+                              : "";
+                        setDraft((curr) => ({
+                          ...curr,
+                          step2Indeterminate: false,
+                          step2Form: {
+                            ...curr.step2Form,
+                            assignment_kind: "TEMPORARY_LOAN",
+                            loan_home_entry_id: defaultHomeId,
+                            employment_status: "ON",
+                            provider_type:
+                              curr.step2Form.provider_type === ""
+                                ? "hrp"
+                                : curr.step2Form.provider_type,
+                            collaborator_id: "",
+                          },
+                        }));
+                      }}
+                    />
+                    <span>
+                      <strong>Điều động tăng cường / Lương ngày (giữ biên chế dự án cũ)</strong> —
+                      Chỉ áp dụng nguồn tuyển HRP trực tiếp; mỗi cặp NLĐ + dự án tính công tuyển
+                      tối đa 1 lần trong 30 ngày.
+                      {loanOptionBlockedByProvider ? (
+                        <span
+                          className={styles.fieldHint}
+                          style={{ display: "block", marginTop: 2 }}
+                        >
+                          Đổi Nguồn tuyển sang HRP (trực tiếp) để bật chế độ tăng cường.
+                        </span>
+                      ) : null}
+                    </span>
+                  </label>
+
+                  {isTemporaryLoanSelected && activeOtherHomeEpisodes.length > 1 && (
+                    <label className={styles.field} style={{ marginTop: 4 }}>
+                      <span>
+                        Chọn dự án chính đang giữ biên chế <span className={styles.requiredMark}>*</span>
+                      </span>
+                      <select
+                        data-testid="intake-step2-loan-home-select"
+                        className={styles.select}
+                        value={draft.step2Form.loan_home_entry_id}
+                        disabled={step2Busy}
+                        onChange={(event) =>
+                          updateStep2Field("loan_home_entry_id", event.currentTarget.value)
+                        }
+                      >
+                        <option value="">Chọn dự án chính</option>
+                        {activeOtherHomeEpisodes.map((ep) => (
+                          <option key={ep.entry_id} value={ep.entry_id}>
+                            {ep.project_name} (từ {formatVnDate(ep.first_work_date)})
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  )}
+                </fieldset>
+              )}
             </div>
           )}
 
@@ -2496,6 +2738,14 @@ export function WorkerIntakeTwoStep({
                     {step2Outcome.result.employee_code}
                   </span>
                 )}
+                {step2Outcome.result.assignment_kind === "TEMPORARY_LOAN" && (
+                  <span
+                    className={`${styles.badge} ${styles.badgePrimary}`}
+                    data-testid="intake-step2-success-loan-badge"
+                  >
+                    Tăng cường
+                  </span>
+                )}
                 {step2Outcome.result.intake_confirmation_status === "PENDING" && (
                   <span className={`${styles.badge} ${styles.badgeWarning}`}>
                     Đang làm · Chờ xác nhận
@@ -2510,11 +2760,24 @@ export function WorkerIntakeTwoStep({
 
               {step2Outcome.result.intake_confirmation_status === "PENDING" && (
                 <span>
-                  {step2Outcome.result.conflicting_episode?.project_name
-                    ? `NLĐ đang có đợt làm việc tại ${step2Outcome.result.conflicting_episode.project_name}. Hệ thống đã thông báo cho quản lý dự án nguồn để xác nhận cho nghỉ.`
-                    : "Hệ thống đã ghi nhận trạng thái chờ xác nhận chuyển dự án từ quản lý dự án nguồn."}
+                  {step2Outcome.result.assignment_kind === "TEMPORARY_LOAN"
+                    ? step2Outcome.result.conflicting_episode?.project_name
+                      ? `Đợt tăng cường đang chờ quản lý dự án chính (${step2Outcome.result.conflicting_episode.project_name}) xác nhận. Biên chế tại dự án chính vẫn được giữ nguyên (Đang làm).`
+                      : "Đợt tăng cường đang chờ quản lý dự án chính xác nhận. Biên chế tại dự án chính vẫn được giữ nguyên."
+                    : step2Outcome.result.conflicting_episode?.project_name
+                      ? `NLĐ đang có đợt làm việc tại ${step2Outcome.result.conflicting_episode.project_name}. Hệ thống đã thông báo cho quản lý dự án nguồn để xác nhận cho nghỉ.`
+                      : "Hệ thống đã ghi nhận trạng thái chờ xác nhận chuyển dự án từ quản lý dự án nguồn."}
                 </span>
               )}
+
+              {step2Outcome.result.assignment_kind === "TEMPORARY_LOAN" &&
+                step2Outcome.result.intake_confirmation_status === "CONFIRMED" &&
+                step2Outcome.result.counts_for_recruitment_kpi === false && (
+                  <span className={styles.fieldHint}>
+                    Đợt tăng cường đã được ghi nhận; không tính công tuyển lặp trong 30 ngày cho
+                    cùng dự án.
+                  </span>
+                )}
 
               {step2Outcome.result.replayed && (
                 <span className={styles.fieldHint}>
@@ -2668,7 +2931,40 @@ export function WorkerIntakeTwoStep({
                     className={styles.select}
                     value={draft.step2Form.project_id}
                     disabled={step2Busy || catalog === null}
-                    onChange={(event) => updateStep2Field("project_id", event.currentTarget.value)}
+                    onChange={(event) => {
+                      const nextProjectId = event.currentTarget.value;
+                      setStep2ValidationMessage(null);
+                      setStep2Error(null);
+                      setStep2Outcome({ kind: "none" });
+                      setDraft((curr) => {
+                        const candidates = resolveLoanHomeCandidates(
+                          curr.selectedProfile,
+                          nextProjectId,
+                        );
+                        const stillHasLoan =
+                          curr.step2Form.assignment_kind === "TEMPORARY_LOAN" &&
+                          candidates.length > 0;
+                        const nextLoanHomeId = !stillHasLoan
+                          ? ""
+                          : candidates.length === 1
+                            ? candidates[0].entry_id
+                            : candidates.some(
+                                  (ep) => ep.entry_id === curr.step2Form.loan_home_entry_id,
+                                )
+                              ? curr.step2Form.loan_home_entry_id
+                              : "";
+                        return {
+                          ...curr,
+                          step2Indeterminate: false,
+                          step2Form: {
+                            ...curr.step2Form,
+                            project_id: nextProjectId,
+                            assignment_kind: stillHasLoan ? "TEMPORARY_LOAN" : "STANDARD",
+                            loan_home_entry_id: nextLoanHomeId,
+                          },
+                        };
+                      });
+                    }}
                   >
                     <option value="">Chọn dự án</option>
                     {projectOptions.map((project) => (
@@ -2723,6 +3019,9 @@ export function WorkerIntakeTwoStep({
                           nextProvider === "ctv" && prevProvider === "ctv"
                             ? curr.step2Form.collaborator_id
                             : "";
+                        const keepLoan =
+                          curr.step2Form.assignment_kind === "TEMPORARY_LOAN" &&
+                          nextProvider === "hrp";
                         return {
                           ...curr,
                           step2Indeterminate: false,
@@ -2731,6 +3030,8 @@ export function WorkerIntakeTwoStep({
                             provider_type: nextProvider,
                             recruiter_id: nextRecruiterId,
                             collaborator_id: nextCollaboratorId,
+                            assignment_kind: keepLoan ? "TEMPORARY_LOAN" : "STANDARD",
+                            loan_home_entry_id: keepLoan ? curr.step2Form.loan_home_entry_id : "",
                           },
                         };
                       });
@@ -2848,7 +3149,9 @@ export function WorkerIntakeTwoStep({
                     }
                   >
                     <option value="ON">Đang làm</option>
-                    <option value="UNCONFIRMED">Đang chờ việc</option>
+                    <option value="UNCONFIRMED" disabled={isTemporaryLoanSelected}>
+                      Đang chờ việc
+                    </option>
                   </select>
                 </label>
               </div>

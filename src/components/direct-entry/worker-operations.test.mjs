@@ -2515,3 +2515,21 @@ test("Req 1-3: 3-tab Workers page gates review-holds with 0 HTTP 403, pushes his
     globalThis.window = origWindow;
   }
 });
+
+test("Temporary Loan UI guards: badges, Kết thúc tăng cường label, and Home PM / Full Admin gating on pending loan actions", () => {
+  assert.match(source, /data-testid="worker-row-temporary-loan-badge"/);
+  assert.match(source, /data-testid="worker-row-loan-home-project"/);
+  assert.match(source, /data-testid="worker-row-active-loan-out-badge"/);
+  assert.match(source, /data-testid="worker-row-kpi-suppressed"/);
+  assert.match(source, /Kết thúc tăng cường/);
+  assert.match(source, /Kết thúc tăng cường, trả về dự án chính/);
+  // Must gate inline Approve/Reject strictly on is_project_manager OR Full Admin (never generic canDirectEdit / Team Leader)
+  assert.match(
+    source,
+    /row\.pending_loan_target_entry_id\s*&&\s*\(row\.is_project_manager === true \|\| canDecideTemporaryLoanAsAdmin\)/,
+  );
+  assert.doesNotMatch(
+    source,
+    /row\.pending_loan_target_entry_id\s*&&\s*canDirectEdit/,
+  );
+});

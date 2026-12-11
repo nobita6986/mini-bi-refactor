@@ -315,3 +315,46 @@ test("Phase 3: query accepts entry_id, worker_id, intake_confirmation_status and
     assert.equal(projectWorkerDirectoryRow(bad), null, label);
   }
 });
+
+test("Temporary Loan: directory projects all 7 additive loan fields and fails closed on invalid values", () => {
+  const loanHomeId = "d1000000-0000-4000-8000-000000000010";
+  const pendingLoanTargetId = "d1000000-0000-4000-8000-000000000020";
+
+  const loanRow = projectWorkerDirectoryRow({
+    ...row,
+    assignment_kind: "TEMPORARY_LOAN",
+    loan_home_entry_id: loanHomeId,
+    loan_home_project_name: "Dự án A",
+    counts_for_recruitment_kpi: false,
+    active_loan_out_project_name: null,
+    pending_loan_target_entry_id: null,
+    pending_loan_target_project_name: null,
+  });
+  assert.equal(loanRow?.assignment_kind, "TEMPORARY_LOAN");
+  assert.equal(loanRow?.loan_home_entry_id, loanHomeId);
+  assert.equal(loanRow?.loan_home_project_name, "Dự án A");
+  assert.equal(loanRow?.counts_for_recruitment_kpi, false);
+
+  const homeRow = projectWorkerDirectoryRow({
+    ...row,
+    assignment_kind: "STANDARD",
+    loan_home_entry_id: null,
+    loan_home_project_name: null,
+    counts_for_recruitment_kpi: true,
+    active_loan_out_project_name: "Dự án B",
+    pending_loan_target_entry_id: pendingLoanTargetId,
+    pending_loan_target_project_name: "Dự án C",
+  });
+  assert.equal(homeRow?.active_loan_out_project_name, "Dự án B");
+  assert.equal(homeRow?.pending_loan_target_entry_id, pendingLoanTargetId);
+  assert.equal(homeRow?.pending_loan_target_project_name, "Dự án C");
+
+  for (const [label, bad] of Object.entries({
+    "bad assignment_kind": { ...row, assignment_kind: "LOAN" },
+    "bad loan_home_entry_id": { ...row, loan_home_entry_id: "not-uuid" },
+    "bad counts_for_recruitment_kpi": { ...row, counts_for_recruitment_kpi: 1 },
+    "bad pending_loan_target_entry_id": { ...row, pending_loan_target_entry_id: "bad" },
+  })) {
+    assert.equal(projectWorkerDirectoryRow(bad), null, label);
+  }
+});

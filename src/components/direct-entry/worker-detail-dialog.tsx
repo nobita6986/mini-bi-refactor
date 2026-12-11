@@ -1009,6 +1009,37 @@ function WorkerDetailBody({
           <dl className={styles.profileFieldList}>
             <dt>Dự án</dt>
             <dd>{row.project_display}</dd>
+            {(detail.assignmentKind ?? row.assignment_kind) === "TEMPORARY_LOAN" ? (
+              <>
+                <dt>Hình thức điều động</dt>
+                <dd
+                  data-testid="worker-detail-assignment-kind"
+                  className="flex flex-wrap items-center gap-1.5"
+                >
+                  <StatusBadge tone="info">Điều động tăng cường tạm thời</StatusBadge>
+                  {(detail.loanHomeProjectName ?? row.loan_home_project_name) ? (
+                    <span className="text-xs text-muted">
+                      Biên chế gốc: {detail.loanHomeProjectName ?? row.loan_home_project_name}
+                    </span>
+                  ) : null}
+                  {(detail.intakeConfirmationStatus ?? row.intake_confirmation_status) ===
+                    "CONFIRMED" &&
+                  (detail.countsForRecruitmentKpi ?? row.counts_for_recruitment_kpi) === false ? (
+                    <span className="text-xs text-muted">(Không tính công lặp 30 ngày)</span>
+                  ) : null}
+                </dd>
+              </>
+            ) : (detail.activeLoanOutProjectName ?? row.active_loan_out_project_name) ? (
+              <>
+                <dt>Trạng thái tăng cường</dt>
+                <dd data-testid="worker-detail-active-loan-out">
+                  <StatusBadge tone="info">
+                    Đang tăng cường tại{" "}
+                    {detail.activeLoanOutProjectName ?? row.active_loan_out_project_name}
+                  </StatusBadge>
+                </dd>
+              </>
+            ) : null}
             <dt>Ngày bắt đầu làm việc</dt>
             <dd>{formatVnDate(row.first_work_date)}</dd>
             <dt>Loại hình lao động</dt>

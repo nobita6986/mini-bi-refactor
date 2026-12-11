@@ -1008,3 +1008,98 @@ test("TransferNotificationsControl opens top/start with data-bi-overlay and z-[1
     setPlacement("header");
   }
 });
+
+test("TransferNotificationsControl renders TEMPORARY_LOAN badge and inline Xác nhận tăng cường / Từ chối actions", async () => {
+  const requests = [];
+  const loanItem = makeNotification({
+    notification_kind: "TEMPORARY_LOAN",
+    target_project_name: "Dự án Tăng Cường B",
+    action_summary: "QLDA Dự án Tăng Cường B đề nghị tăng cường tạm thời (giữ biên chế tại Dự án A).",
+  });
+  let resolved = false;
+  globalThis.fetch = async (url, init) => {
+    const u = String(url);
+    const method = init?.method ?? "GET";
+    requests.push({ url: u, method, body: init?.body ? JSON.parse(String(init.body)) : null });
+    if (u.startsWith("/api/crm/notifications")) {
+      return Response.json({ ok: false }, { status: 403 });
+    }
+    if (u.includes("/temporary-loan/decision") && method === "POST") {
+      resolved = true;
+      return Response.json(
+        {
+          ok: true,
+          target_entry_id: ENTRY_B,
+          home_entry_id: ENTRY_A,
+          home_project_name: "Dự án A",
+          target_project_name: "Dự án Tăng Cường B",
+          decision: "APPROVE",
+          changed: true,
+          replayed: false,
+          intake_confirmation_status: "CONFIRMED",
+          counts_for_recruitment_kpi: false,
+          duplicate_kpi_suppressed: true,
+          notifications_resolved_count: 1,
+        },
+        { status: 200 },
+      );
+    }
+    return Response.json(
+      {
+        ok: true,
+        unread_count: resolved ? 0 : 1,
+        items: [
+          {
+            ...loanItem,
+            read_at: resolved ? new Date().toISOString() : null,
+            resolved_at: resolved ? new Date().toISOString() : null,
+            resolution_reason: resolved ? "LOAN_APPROVED" : null,
+          },
+        ],
+      },
+      { status: 200 },
+    );
+  };
+
+  assert.equal(getNotificationKindLabel({ source: "transfer", notification_kind: "TEMPORARY_LOAN" }), "Tăng cường");
+  assert.equal(getNotificationKindLabel({ source: "transfer", notification_kind: "PERMANENT_TRANSFER" }), "Điều chuyển");
+
+  const handle = mount(TransferNotificationsControl);
+  await handle.flush();
+
+  const text = textOf(handle.tree);
+  assert.match(text, /Tăng cường/);
+  assert.match(text, /Dự án chính: Dự án A/);
+  assert.match(text, /Tăng cường tới: Dự án Tăng Cường B/);
+
+  const approveBtn = collectNodes(handle.tree).find(
+    (n) => n.props["data-testid"] === `transfer-loan-approve-${NOTIF_ID}`,
+  );
+  const rejectBtn = collectNodes(handle.tree).find(
+    (n) => n.props["data-testid"] === `transfer-loan-reject-${NOTIF_ID}`,
+  );
+  assert.ok(approveBtn, "Approve button must render for unresolved TEMPORARY_LOAN notification");
+  assert.ok(rejectBtn, "Reject button must render for unresolved TEMPORARY_LOAN notification");
+
+  await approveBtn.props.onClick();
+  await handle.flush();
+
+  const decReq = requests.find((r) => r.url.includes(`/api/direct-entry/entries/${ENTRY_B}/temporary-loan/decision`));
+  assert.ok(decReq);
+  assert.equal(decReq.method, "POST");
+  assert.deepEqual(decReq.body, { decision: "APPROVE" });
+
+  const feedback = collectNodes(handle.tree).find(
+    (n) => n.props["data-testid"] === "transfer-loan-decision-feedback",
+  );
+  assert.ok(feedback);
+  assert.match(textOf(feedback), /giữ nguyên Đang làm tại Dự án A/);
+  assert.match(textOf(feedback), /30 ngày/);
+
+  // After approval, inline approve/reject buttons disappear
+  assert.equal(
+    collectNodes(handle.tree).find((n) => n.props["data-testid"] === `transfer-loan-approve-${NOTIF_ID}`),
+    undefined,
+  );
+  handle.unmount();
+});

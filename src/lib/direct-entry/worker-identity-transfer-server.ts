@@ -31,9 +31,12 @@ export type TransferNotificationDeliveryItem = {
   deep_link_path: string;
 };
 
+export type TransferNotificationKind = "PERMANENT_TRANSFER" | "TEMPORARY_LOAN";
+
 export type ActorTransferNotification = {
   notification_id: string;
   event_key: string;
+  notification_kind?: TransferNotificationKind;
   worker_id: string;
   worker_display_name: string;
   source_entry_id: string;
@@ -41,6 +44,7 @@ export type ActorTransferNotification = {
   source_project_name: string;
   target_entry_id: string;
   target_project_id: string;
+  target_project_name?: string | null;
   action_summary: string;
   deep_link_path: string;
   channel_state: string;
@@ -48,6 +52,22 @@ export type ActorTransferNotification = {
   resolved_at: string | null;
   resolution_reason: string | null;
   created_at: string;
+};
+
+export type TemporaryLoanDecisionResult = {
+  decision: "APPROVE" | "REJECT";
+  changed: boolean;
+  replayed: boolean;
+  already_confirmed?: boolean;
+  already_rejected?: boolean;
+  target_entry_id: string;
+  home_entry_id: string;
+  home_project_name: string;
+  target_project_name: string;
+  intake_confirmation_status: "CONFIRMED" | "PENDING";
+  counts_for_recruitment_kpi: boolean;
+  duplicate_kpi_suppressed: boolean;
+  notifications_resolved_count: number;
 };
 
 export type ActorTransferNotificationList = {
@@ -198,9 +218,25 @@ function projectActorNotification(raw: unknown): ActorTransferNotification | nul
   ) {
     return null;
   }
+  let notificationKind: TransferNotificationKind | undefined;
+  if (raw.notification_kind !== undefined) {
+    if (
+      raw.notification_kind !== "PERMANENT_TRANSFER" &&
+      raw.notification_kind !== "TEMPORARY_LOAN"
+    ) {
+      return null;
+    }
+    notificationKind = raw.notification_kind;
+  }
+  let targetProjectName: string | null | undefined;
+  if (raw.target_project_name !== undefined) {
+    if (!isNullableString(raw.target_project_name)) return null;
+    targetProjectName = raw.target_project_name;
+  }
   return {
     notification_id: raw.notification_id,
     event_key: raw.event_key,
+    ...(notificationKind !== undefined ? { notification_kind: notificationKind } : {}),
     worker_id: raw.worker_id,
     worker_display_name: raw.worker_display_name,
     source_entry_id: raw.source_entry_id,
@@ -208,6 +244,7 @@ function projectActorNotification(raw: unknown): ActorTransferNotification | nul
     source_project_name: raw.source_project_name,
     target_entry_id: raw.target_entry_id,
     target_project_id: raw.target_project_id,
+    ...(targetProjectName !== undefined ? { target_project_name: targetProjectName } : {}),
     action_summary: raw.action_summary,
     deep_link_path: raw.deep_link_path,
     channel_state: raw.channel_state,
@@ -597,7 +634,9 @@ export async function postWorkerIdentityCron(
 
 async function resolveStaffActor(
   resolveSession: () => Promise<DirectEntrySessionResult>,
-): Promise<{ ok: true; app_user_id: string } | { ok: false; response: Response }> {
+): Promise<
+  { ok: true; auth_subject: string; app_user_id: string } | { ok: false; response: Response }
+> {
   let session: DirectEntrySessionResult;
   try {
     session = await resolveSession();
@@ -625,7 +664,7 @@ async function resolveStaffActor(
   ) {
     return { ok: false, response: failJson("ACTOR_NOT_AVAILABLE", 403) };
   }
-  return { ok: true, app_user_id: actor.app_user_id };
+  return { ok: true, auth_subject: actor.auth_subject, app_user_id: actor.app_user_id };
 }
 
 export async function getWorkerTransferNotifications(
@@ -737,6 +776,152 @@ export async function postWorkerTransferNotificationsRead(
     return noStoreJson({ ok: true, updated_count: result.updated_count }, 200);
   } catch {
     console.error("[direct-entry][worker-identity-notifications] mark read failed");
+    return failJson("WORKER_IDENTITY_SERVICE_UNAVAILABLE", 503);
+  }
+}
+
+function projectTemporaryLoanDecision(raw: unknown): TemporaryLoanDecisionResult | null {
+  if (!isRecord(raw)) return null;
+  if (
+    (raw.decision !== "APPROVE" && raw.decision !== "REJECT") ||
+    typeof raw.changed !== "boolean" ||
+    typeof raw.replayed !== "boolean" ||
+    !isUuid(raw.target_entry_id) ||
+    !isUuid(raw.home_entry_id) ||
+    typeof raw.home_project_name !== "string" ||
+    typeof raw.target_project_name !== "string" ||
+    (raw.intake_confirmation_status !== "CONFIRMED" &&
+      raw.intake_confirmation_status !== "PENDING") ||
+    typeof raw.counts_for_recruitment_kpi !== "boolean" ||
+    typeof raw.duplicate_kpi_suppressed !== "boolean" ||
+    !isNonNegativeSafeInt(raw.notifications_resolved_count)
+  ) {
+    return null;
+  }
+  return {
+    decision: raw.decision,
+    changed: raw.changed,
+    replayed: raw.replayed,
+    ...(typeof raw.already_confirmed === "boolean"
+      ? { already_confirmed: raw.already_confirmed }
+      : {}),
+    ...(typeof raw.already_rejected === "boolean"
+      ? { already_rejected: raw.already_rejected }
+      : {}),
+    target_entry_id: raw.target_entry_id,
+    home_entry_id: raw.home_entry_id,
+    home_project_name: raw.home_project_name,
+    target_project_name: raw.target_project_name,
+    intake_confirmation_status: raw.intake_confirmation_status,
+    counts_for_recruitment_kpi: raw.counts_for_recruitment_kpi,
+    duplicate_kpi_suppressed: raw.duplicate_kpi_suppressed,
+    notifications_resolved_count: raw.notifications_resolved_count,
+  };
+}
+
+export async function postTemporaryLoanDecision(
+  request: Request,
+  entryIdRaw: string,
+  flag: string | undefined,
+  deps: TransferNotificationApiDependencies,
+): Promise<Response> {
+  if (flag !== "true") return failJson("NOT_FOUND", 404);
+  const targetEntryId = typeof entryIdRaw === "string" ? entryIdRaw.trim() : "";
+  if (!isUuid(targetEntryId)) return failJson("LOAN_TARGET_ENTRY_INVALID", 400);
+
+  const origin = checkSameOriginRequest({
+    origin: request.headers.get("origin"),
+    host: request.headers.get("host"),
+    secFetchSite: request.headers.get("sec-fetch-site"),
+  });
+  if (!origin.ok) return failJson("CSRF_REJECTED", 403);
+
+  const mediaType = request.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase();
+  if (mediaType !== "application/json") {
+    return failJson("CONTENT_TYPE_INVALID", 400);
+  }
+
+  const rawIdem = request.headers.get("idempotency-key");
+  let idempotencyKey: string | null = null;
+  if (rawIdem !== null) {
+    const trimmed = rawIdem.trim();
+    if (trimmed.length === 0 || trimmed.length > 128 || CONTROL_CHAR_RE.test(trimmed)) {
+      return failJson("IDEMPOTENCY_KEY_INVALID", 400);
+    }
+    idempotencyKey = trimmed;
+  }
+
+  const body = await readBoundedJson(request, { allowEmpty: false });
+  if (!body.ok) return failJson(body.code, body.status);
+  if (!isRecord(body.value)) return failJson("LOAN_DECISION_INVALID", 400);
+  if (!validateClientBusinessPayload(body.value).ok) {
+    return failJson("CLIENT_AUTHORITY_FIELD_FORBIDDEN", 400);
+  }
+  for (const key of Object.keys(body.value)) {
+    if (key !== "decision" && key !== "note") {
+      return failJson("LOAN_DECISION_INVALID", 400);
+    }
+  }
+  const decisionRaw =
+    typeof body.value.decision === "string" ? body.value.decision.trim().toUpperCase() : "";
+  if (decisionRaw !== "APPROVE" && decisionRaw !== "REJECT") {
+    return failJson("LOAN_DECISION_INVALID", 400);
+  }
+  let note: string | null = null;
+  if (body.value.note !== undefined && body.value.note !== null) {
+    if (typeof body.value.note !== "string") return failJson("LOAN_NOTE_INVALID", 400);
+    const trimmedNote = body.value.note.trim();
+    if (trimmedNote.length > 1000 || CONTROL_CHAR_RE.test(trimmedNote)) {
+      return failJson("LOAN_NOTE_INVALID", 400);
+    }
+    note = trimmedNote.length > 0 ? trimmedNote : null;
+  }
+
+  const actor = await resolveStaffActor(deps.resolveSession);
+  if (!actor.ok) return actor.response;
+
+  const rpc = resolveRpc(deps.rpc);
+  try {
+    const { data, error } = await rpc("worker_identity_confirm_temporary_loan", {
+      p_auth_subject: actor.auth_subject,
+      p_app_user_id: actor.app_user_id,
+      p_target_entry_id: targetEntryId,
+      p_decision: decisionRaw,
+      p_note: note,
+      p_idempotency_key: idempotencyKey,
+    });
+    if (error) {
+      const code = typeof error.code === "string" ? error.code : "";
+      const msg = typeof error.message === "string" ? error.message.trim() : "";
+      if (code === "42501") return failJson("LOAN_APPROVAL_DENIED", 403);
+      if (code === "P0002") return failJson("LOAN_TARGET_NOT_FOUND", 404);
+      if (code === "PT409") {
+        if (msg === "LOAN_ALREADY_CONFIRMED" || msg === "LOAN_ALREADY_REJECTED") {
+          return failJson(msg, 409);
+        }
+        return failJson("VERSION_CONFLICT", 409);
+      }
+      if (code === "23505" || msg === "idempotency key reused with different input") {
+        return failJson("IDEMPOTENCY_CONFLICT", 409);
+      }
+      if (code === "22023") {
+        if (
+          msg === "LOAN_TARGET_ENTRY_INVALID" ||
+          msg === "LOAN_DECISION_INVALID" ||
+          msg === "LOAN_NOTE_INVALID" ||
+          msg === "IDEMPOTENCY_KEY_INVALID"
+        ) {
+          return failJson(msg, 400);
+        }
+        return failJson("LOAN_DECISION_INVALID", 400);
+      }
+      return failJson("WORKER_IDENTITY_SERVICE_UNAVAILABLE", 503);
+    }
+    const projected = projectTemporaryLoanDecision(data);
+    if (!projected) return failJson("WORKER_IDENTITY_SERVICE_UNAVAILABLE", 503);
+    return noStoreJson({ ok: true, ...projected }, 200);
+  } catch {
+    console.error("[direct-entry][temporary-loan] decision RPC failed");
     return failJson("WORKER_IDENTITY_SERVICE_UNAVAILABLE", 503);
   }
 }

@@ -422,3 +422,12 @@ test("React 19 AT-02 regression: never read event.currentTarget inside setInline
     );
   }
 });
+
+test("Temporary Loan Step 2 UI exposes 2-option assignment selector, HRP-only guard, and home project selector", () => {
+  assert.match(component, /data-testid="intake-step2-assignment-kind-group"/);
+  assert.match(component, /data-testid="intake-step2-assignment-standard"/);
+  assert.match(component, /data-testid="intake-step2-assignment-loan"/);
+  assert.match(component, /data-testid="intake-step2-loan-home-select"/);
+  assert.match(component, /Điều động tăng cường \/ Lương ngày \(giữ biên chế dự án cũ\)/);
+  assert.match(component, /loan_home_candidates/);
+});
