@@ -64,11 +64,14 @@ function stripComments(value) {
 }
 const code = stripComments(source);
 
-test("HF-R5: header renders one account trigger backed by Radix DropdownMenu", () => {
+test("HF-R5: header renders one non-modal account trigger backed by Radix DropdownMenu", () => {
   assert.match(source, /import \{ DropdownMenu \} from "radix-ui"/);
-  assert.match(source, /<DropdownMenu\.Root>/);
-  assert.match(source, /<DropdownMenu\.Trigger/);
-  assert.match(source, /<DropdownMenu\.Content/);
+  assert.match(source, /<DropdownMenu\.Root\s+modal=\{false\}>/);
+  assert.match(source, /<DropdownMenu\.Trigger[\s\S]*?type="button"/);
+  assert.match(
+    source,
+    /<DropdownMenu\.Content[\s\S]*?data-bi-overlay="true"[\s\S]*?collisionPadding=\{12\}[\s\S]*?z-\[100\]/,
+  );
 });
 
 test("HF-R5: profile, password and logout are submenu items, never top-level header items", () => {
@@ -165,4 +168,12 @@ test("Partner Portal: user-session-control adapts menu links for partner_account
   assert.match(source, /href="\/partner\/change-password"/);
   assert.match(source, /Hồ sơ của tôi/);
   assert.doesNotMatch(source, /!partnerAccount\.must_change_password/);
+});
+
+test("Sidebar footer placement: adapts trigger width and opens menu upward/start without clipping", () => {
+  assert.match(source, /useAppShellChromePlacement/);
+  assert.match(source, /side=\{isSidebarFooter \? "top" : "bottom"\}/);
+  assert.match(source, /align=\{isSidebarFooter \? "start" : "end"\}/);
+  assert.match(source, /w-\[var\(--radix-dropdown-menu-trigger-width\)\]/);
+  assert.match(source, /isSidebarFooter \? "▴" : "▾"/);
 });

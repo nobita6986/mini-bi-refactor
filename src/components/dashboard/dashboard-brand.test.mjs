@@ -50,7 +50,12 @@ test("AppShell remains the single global home for HRPartner brand and ThemeSelec
   assert.ok(brandLogoSrc.includes("{effectiveName}"), "BiBrandLogo must render effectiveName");
   assert.ok(src.includes('import { ThemeSelector } from "@/components/dashboard/theme-selector"'));
   assert.ok(chromeSrc.includes('<div className="hidden lg:block">{themeSelector}</div>'), "desktop selector must be hidden below lg");
-  assert.ok(sidebarSrc.includes('<div className="hidden lg:block">{themeSelector}</div>'), "sidebar desktop selector must be hidden below lg");
+  assert.ok(
+    sidebarSrc.includes('data-bi-chrome-part="sidebar-footer"') &&
+      sidebarSrc.includes('target="desktop"') &&
+      sidebarSrc.includes("{themeSelector}"),
+    "sidebar desktop selector must live inside desktop-only SidebarAside footer",
+  );
   assert.ok(src.includes("<ThemeSelector />"), "AppShell must retain the desktop theme selector");
   assert.equal(src.split("<ThemeSelector />").length - 1, 1, "AppShell must render one desktop ThemeSelector");
   assert.ok(src.includes('logoSrc: "/brand/hrpartner-logo.png"'));
@@ -60,7 +65,7 @@ test("AppShell remains the single global home for HRPartner brand and ThemeSelec
   assert.ok(chromeSrc.includes("max-w-[1440px]") && !chromeSrc.includes("max-w-7xl"));
   assert.ok(sidebarSrc.includes("max-w-[1440px]") && !sidebarSrc.includes("max-w-7xl"));
   assert.ok(chromeSrc.includes("min-h-14") && chromeSrc.includes("px-3") && chromeSrc.includes("xl:px-6"));
-  assert.ok(sidebarSrc.includes("min-h-14") && sidebarSrc.includes("px-3") && sidebarSrc.includes("xl:px-6"));
+  assert.ok(sidebarSrc.includes("min-h-14") && sidebarSrc.includes("px-3") && sidebarSrc.includes("lg:hidden"));
   assert.equal(chromeSrc.split("{headerActions}").length - 1, 1, "headerActions must have one render site in TopNavShell");
   assert.equal(sidebarSrc.split("{headerActions}").length - 1, 1, "headerActions must have one render site in SidebarShell");
   assert.ok(!src.includes("overflow-hidden") && !chromeSrc.includes("overflow-hidden") && !sidebarSrc.includes("overflow-hidden"), "navbar ancestors must not clip the theme menu");

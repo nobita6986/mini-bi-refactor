@@ -73,6 +73,10 @@ import {
   toTelHref,
   toZaloHref,
 } from "./crm-quick-log-popover";
+import {
+  CrmStaffFilterCombobox,
+  sortCrmAssigneesVi,
+} from "./crm-staff-filter-combobox";
 import { CrmTagBadge, CrmTagPickerPopover } from "./crm-tag-badge";
 import styles from "./crm-shared.module.css";
 
@@ -231,6 +235,10 @@ export function CrmLeadsWorkspace({
 
   const [crmAccess, setCrmAccess] = useState<CrmAccess | null>(null);
   const [catalogs, setCatalogs] = useState<CrmCatalogs | null>(null);
+  const sortedAssignees = useMemo(
+    () => sortCrmAssigneesVi(catalogs?.crm_assignees ?? []),
+    [catalogs?.crm_assignees],
+  );
   const [presets, setPresets] = useState<CrmFilterPreset[]>([]);
   const [queuedCount, setQueuedCount] = useState<number | null>(null);
   const [poolCounts, setPoolCounts] = useState<Partial<CrmPoolCounts> | null>(
@@ -1080,21 +1088,23 @@ export function CrmLeadsWorkspace({
               </label>
 
               {crmAccess?.can_manage_crm || access.canManageCrm ? (
-                <label className="space-y-1">
-                  <span className="font-medium text-muted">Nhân viên phụ trách</span>
-                  <select
-                    value={filters.assigned_app_user_id}
-                    onChange={(e) => updateFilter("assigned_app_user_id", e.target.value)}
-                    className="w-full border px-2.5 py-2 text-xs"
+                <div className="space-y-1">
+                  <label
+                    htmlFor="crm-leads-assignee-filter"
+                    className="block font-medium text-muted"
                   >
-                    <option value="">Tất cả nhân viên</option>
-                    {(catalogs?.crm_assignees ?? []).map((u) => (
-                      <option key={u.app_user_id} value={u.app_user_id}>
-                        {u.display_name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                    Nhân viên phụ trách
+                  </label>
+                  <CrmStaffFilterCombobox
+                    id="crm-leads-assignee-filter"
+                    dataTestId="crm-leads-assignee-filter"
+                    ariaLabel="Nhân viên phụ trách"
+                    allLabel="Tất cả nhân viên"
+                    assignees={sortedAssignees}
+                    value={filters.assigned_app_user_id}
+                    onChange={(next) => updateFilter("assigned_app_user_id", next)}
+                  />
+                </div>
               ) : null}
             </div>
           ) : null}
@@ -1156,19 +1166,17 @@ export function CrmLeadsWorkspace({
               {(crmAccess?.can_manage_crm || access.canManageCrm) ? (
                 <div className="flex flex-wrap items-center gap-1.5 border-l border-border pl-2">
                   <Users className="h-3.5 w-3.5 text-muted" />
-                  <select
+                  <CrmStaffFilterCombobox
+                    dataTestId="crm-leads-bulk-assignee"
+                    ariaLabel="Chọn nhân sự chuyển giao"
+                    placeholder="— Chia / Chuyển cho —"
+                    includeEmptyOption={false}
+                    allowClear
+                    className="w-52 sm:w-56"
+                    assignees={sortedAssignees}
                     value={bulkAssigneeId}
-                    onChange={(e) => setBulkAssigneeId(e.target.value)}
-                    className="border px-2.5 py-1.5 text-xs"
-                    aria-label="Chọn nhân sự chuyển giao"
-                  >
-                    <option value="">— Chia / Chuyển cho —</option>
-                    {(catalogs?.crm_assignees ?? []).map((u) => (
-                      <option key={u.app_user_id} value={u.app_user_id}>
-                        {u.display_name}
-                      </option>
-                    ))}
-                  </select>
+                    onChange={setBulkAssigneeId}
+                  />
                   <Button
                     type="button"
                     variant="primary"

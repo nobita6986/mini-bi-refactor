@@ -52,6 +52,10 @@ import {
   vnLocalDatetimeToIso,
 } from "./crm-quick-log-popover";
 import type { CrmPageAccessProp } from "./crm-re-engagement-workspace";
+import {
+  CrmStaffFilterCombobox,
+  sortCrmAssigneesVi,
+} from "./crm-staff-filter-combobox";
 import { CrmTagBadge, CrmTagPickerPopover } from "./crm-tag-badge";
 import styles from "./crm-inbox.module.css";
 
@@ -968,6 +972,10 @@ export function CrmInboxWorkspace({
   const [threadError, setThreadError] = useState<string | null>(null);
 
   const [catalogs, setCatalogs] = useState<CrmCatalogs | null>(initialCatalogs ?? null);
+  const sortedAssignees = useMemo(
+    () => sortCrmAssigneesVi(catalogs?.crm_assignees ?? []),
+    [catalogs?.crm_assignees],
+  );
 
   const tabs = useMemo(() => getInboxTabsForRole(canManage), [canManage]);
   const effectiveBucket: CrmInboxBucket = canManage ? bucket : "MY_ASSIGNED";
@@ -1795,20 +1803,11 @@ export function CrmInboxWorkspace({
                 </select>
 
                 {canManage ? (
-                  <select
-                    aria-label="Lọc theo nhân sự xử lý"
-                    data-testid="inbox-assignee-filter"
-                    className={styles.inputControl}
+                  <CrmStaffFilterCombobox
+                    assignees={sortedAssignees}
                     value={assigneeFilter}
-                    onChange={(e) => setAssigneeFilter(e.target.value)}
-                  >
-                    <option value="">Tất cả nhân sự</option>
-                    {(catalogs?.crm_assignees ?? []).map((u) => (
-                      <option key={u.app_user_id} value={u.app_user_id}>
-                        {u.display_name}
-                      </option>
-                    ))}
-                  </select>
+                    onChange={setAssigneeFilter}
+                  />
                 ) : (
                   <div className="flex items-center justify-end text-[11px] text-muted">
                     Hội thoại được giao
@@ -2036,27 +2035,23 @@ export function CrmInboxWorkspace({
                   {/* Header Right Controls: Manager Assign Dropdown + Profile toggle */}
                   <div className="flex flex-wrap items-center gap-1.5">
                     {canManage ? (
-                      <select
-                        aria-label="Chỉ định / Chuyển nhân viên xử lý"
-                        data-testid="inbox-assign-select"
+                      <CrmStaffFilterCombobox
+                        ariaLabel="Chỉ định / Chuyển nhân viên xử lý"
+                        placeholder="Chỉ định / Chuyển nhân viên xử lý"
+                        includeEmptyOption={false}
+                        allowClear={false}
+                        dataTestId="inbox-assign-select"
                         disabled={assignBusy}
-                        className={cn(styles.inputControl, "!w-auto max-w-[14rem]")}
+                        align="end"
+                        className="w-48 sm:w-56"
+                        assignees={sortedAssignees}
                         value={thread.cycle?.assigned_app_user_id ?? ""}
-                        onChange={(e) => {
-                          if (e.target.value) {
-                            void handleManagerAssign(e.target.value);
+                        onChange={(nextAppUserId) => {
+                          if (nextAppUserId) {
+                            void handleManagerAssign(nextAppUserId);
                           }
                         }}
-                      >
-                        <option value="">
-                          Chỉ định / Chuyển nhân viên xử lý ▾
-                        </option>
-                        {(catalogs?.crm_assignees ?? []).map((u) => (
-                          <option key={u.app_user_id} value={u.app_user_id}>
-                            {u.display_name}
-                          </option>
-                        ))}
-                      </select>
+                      />
                     ) : null}
 
                     <Button

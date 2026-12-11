@@ -151,7 +151,7 @@ export function useSearchParams() { return new URLSearchParams(); }`,
 const makeIcon = (name) => function Icon(props) { return createElement("svg", { "data-icon": name, ...props }); };
 const names = [
   "AlertTriangle","ArrowLeft","ArrowRight","BarChart3","Bot","Calendar","Check","CheckCircle2",
-  "ChevronLeft","ChevronRight","Clock","Copy","ExternalLink","Lock","Megaphone","MessageSquare",
+  "ChevronDown","ChevronLeft","ChevronRight","Clock","Copy","ExternalLink","Lock","Megaphone","MessageSquare",
   "MessageSquarePlus","Phone","Plug","Plus","RefreshCw","RotateCcw","Save","Search","Send",
   "ShieldAlert","Sparkles","Tag","User","UserCheck","X","XCircle"
 ];
@@ -164,6 +164,7 @@ export const Bot = map.Bot;
 export const Calendar = map.Calendar;
 export const Check = map.Check;
 export const CheckCircle2 = map.CheckCircle2;
+export const ChevronDown = map.ChevronDown;
 export const ChevronLeft = map.ChevronLeft;
 export const ChevronRight = map.ChevronRight;
 export const Clock = map.Clock;
@@ -209,7 +210,18 @@ export const Popover = {
   Root: ({ children }) => createElement(Fragment, null, children),
   Trigger: ({ children }) => createElement(Fragment, null, children),
   Portal: ({ children }) => createElement(Fragment, null, children),
-  Content: ({ children, sideOffset: _s, align: _a, ...props }) => createElement("div", props, children),
+  Content: ({
+    children,
+    side,
+    sideOffset: _s,
+    align,
+    collisionPadding: _cp,
+    avoidCollisions: _ac,
+    onOpenAutoFocus: _oaf,
+    onCloseAutoFocus: _caf,
+    onEscapeKeyDown: _ekd,
+    ...props
+  }) => createElement("div", { "data-side": side, "data-align": align, ...props }, children),
 };`,
         shortCircuit: true,
       };
@@ -260,6 +272,11 @@ const {
   getInboxTabsForRole,
   resolveInboxWindowStatus,
 } = await import("@/components/crm/crm-inbox-workspace");
+const {
+  CrmStaffFilterCombobox,
+  filterCrmStaffOptions,
+  sortCrmAssigneesVi,
+} = await import("@/components/crm/crm-staff-filter-combobox");
 const { CrmLeadInboxPanel } = await import("@/components/crm/crm-lead-drawer");
 const { CrmOmnichannelAnalyticsStrip, resolveChannelTokenHealth } = await import(
   "@/components/crm/crm-management-workspace"
@@ -904,5 +921,368 @@ describe("CRM Phase 3 Omnichannel Inbox UI", () => {
     assert.match(cssSrc, /min-width:\s*0/);
     assert.match(cssSrc, /min-height:\s*2\.75rem/);
     assert.match(cssSrc, /html\[data-theme="hrpartner-glass"\]/);
+  });
+
+  it("sorts CRM staff in Vietnamese locale order and filters diacritic/case-insensitively without UUID false positives", () => {
+    const staff = [
+      { app_user_id: "00000000-0000-4000-8000-0000000000da", display_name: "Vũ Văn Chi" },
+      { app_user_id: "00000000-0000-4000-8000-000000000002", display_name: "Phạm Thành Luân" },
+      { app_user_id: "00000000-0000-4000-8000-000000000003", display_name: "anhnh.td" },
+      { app_user_id: "00000000-0000-4000-8000-000000000004", display_name: "Đào Xuân Hải" },
+      {
+        app_user_id: "00000000-0000-4000-8000-000000000005",
+        display_name: "Nguyễn Tuấn Dương",
+        keywords: "duongnt.td",
+      },
+      { app_user_id: "00000000-0000-4000-8000-000000000006", display_name: "Nguyễn Thị Ánh", keywords: "anhnt.td" },
+    ];
+
+    const sortedNames = sortCrmAssigneesVi(staff).map((u) => u.display_name);
+    assert.ok(
+      sortedNames.indexOf("Đào Xuân Hải") < sortedNames.indexOf("Nguyễn Tuấn Dương"),
+      `Expected Đào Xuân Hải before Nguyễn Tuấn Dương in Vietnamese collation, got: ${sortedNames.join(", ")}`,
+    );
+    assert.ok(
+      sortedNames.indexOf("Đào Xuân Hải") < sortedNames.indexOf("Vũ Văn Chi"),
+      `Expected Đào Xuân Hải before Vũ Văn Chi, got: ${sortedNames.join(", ")}`,
+    );
+
+    // Empty query puts "Tất cả nhân sự" first followed by all sorted staff
+    const allVisible = filterCrmStaffOptions(staff, "");
+    assert.equal(allVisible[0].app_user_id, "");
+    assert.equal(allVisible[0].display_name, "Tất cả nhân sự");
+    assert.equal(allVisible.length, staff.length + 1);
+
+    // Vietnamese diacritic- and case-insensitive matching
+    assert.deepEqual(
+      filterCrmStaffOptions(staff, "duong").map((o) => o.display_name),
+      ["Nguyễn Tuấn Dương"],
+    );
+    assert.deepEqual(
+      filterCrmStaffOptions(staff, "LUAN").map((o) => o.display_name),
+      ["Phạm Thành Luân"],
+    );
+    assert.deepEqual(
+      filterCrmStaffOptions(staff, "dao xuan").map((o) => o.display_name),
+      ["Đào Xuân Hải"],
+    );
+    assert.deepEqual(
+      filterCrmStaffOptions(staff, "ĐÀO").map((o) => o.display_name),
+      ["Đào Xuân Hải"],
+    );
+
+    // Username/code matches both display_name (anhnh.td) and optional keywords (anhnt.td)
+    assert.deepEqual(
+      filterCrmStaffOptions(staff, "anhnh").map((o) => o.display_name),
+      ["anhnh.td"],
+    );
+    assert.deepEqual(
+      filterCrmStaffOptions(staff, "anhnt").map((o) => o.display_name),
+      ["Nguyễn Thị Ánh"],
+    );
+
+    // Must NOT false-match UUID hex substrings (Vũ Văn Chi has "...00da" in app_user_id)
+    assert.deepEqual(
+      filterCrmStaffOptions(staff, "da").map((o) => o.display_name),
+      ["Đào Xuân Hải"],
+    );
+  });
+
+  it("renders searchable CrmStaffFilterCombobox with non-modal overlay, keyboard navigation, selection, and clear reset", () => {
+    const comboboxSrc = readRel("src/components/crm/crm-staff-filter-combobox.tsx");
+    assert.match(comboboxSrc, /<Popover\.Root[^>]*modal=\{false\}/);
+    assert.match(comboboxSrc, /data-bi-overlay="true"/);
+    assert.match(comboboxSrc, /collisionPadding=\{12\}/);
+    assert.match(comboboxSrc, /avoidCollisions/);
+    assert.match(comboboxSrc, /typeaheadKeyAction/);
+    assert.match(comboboxSrc, /filterCatalogSearchOptions/);
+
+    const staff = [
+      { app_user_id: "u-duong", display_name: "Nguyễn Tuấn Dương" },
+      { app_user_id: "u-luan", display_name: "Phạm Thành Luân" },
+      { app_user_id: "u-anhnh", display_name: "anhnh.td" },
+    ];
+
+    // SSR: empty value shows "Tất cả nhân sự" and no clear button
+    const emptyHtml = renderToStaticMarkup(
+      createElement(CrmStaffFilterCombobox, {
+        assignees: staff,
+        value: "",
+        onChange: () => {},
+      }),
+    );
+    assert.match(emptyHtml, /data-testid="inbox-assignee-filter"/);
+    assert.match(emptyHtml, /Tất cả nhân sự/);
+    assert.doesNotMatch(emptyHtml, /data-testid="inbox-assignee-filter-clear"/);
+    assert.match(emptyHtml, /data-bi-overlay="true"/);
+    assert.match(emptyHtml, /role="combobox"/);
+    assert.match(emptyHtml, /role="listbox"/);
+
+    // SSR: selected value shows staff name and clear button
+    const selectedHtml = renderToStaticMarkup(
+      createElement(CrmStaffFilterCombobox, {
+        assignees: staff,
+        value: "u-duong",
+        onChange: () => {},
+      }),
+    );
+    assert.match(selectedHtml, /Nguyễn Tuấn Dương/);
+    assert.match(selectedHtml, /data-has-selection="true"/);
+    assert.match(selectedHtml, /data-testid="inbox-assignee-filter-clear"/);
+
+    // SSR: picker mode (includeEmptyOption=false, allowClear=false, side="top") for assign/bulk-assign
+    const pickerHtml = renderToStaticMarkup(
+      createElement(CrmStaffFilterCombobox, {
+        assignees: [
+          { app_user_id: "u-vu", display_name: "Vũ Văn Chi" },
+          { app_user_id: "u-thuan", display_name: "Đỗ Đức Thuận" },
+          { app_user_id: "u-hai", display_name: "Đào Xuân Hải" },
+        ],
+        value: "",
+        onChange: () => {},
+        dataTestId: "crm-pool-assign-target",
+        placeholder: "Chọn Nhân viên phụ trách",
+        includeEmptyOption: false,
+        allowClear: false,
+        side: "top",
+      }),
+    );
+    assert.match(pickerHtml, /data-testid="crm-pool-assign-target"/);
+    assert.match(pickerHtml, /Chọn Nhân viên phụ trách/);
+    assert.match(pickerHtml, /data-testid="crm-pool-assign-target-popover"[^>]*data-side="top"|data-side="top"[^>]*data-testid="crm-pool-assign-target-popover"/);
+    assert.doesNotMatch(pickerHtml, /data-testid="crm-pool-assign-target-option-__all__"/);
+    assert.doesNotMatch(pickerHtml, /data-testid="crm-pool-assign-target-clear"/);
+    assert.ok(
+      pickerHtml.indexOf("Đào Xuân Hải") < pickerHtml.indexOf("Đỗ Đức Thuận") &&
+        pickerHtml.indexOf("Đỗ Đức Thuận") < pickerHtml.indexOf("Vũ Văn Chi"),
+      "Vietnamese staff names must render in locale order before Vũ Văn Chi",
+    );
+
+    // Interactive React state harness: type Vietnamese query -> Arrow/Enter select -> Escape -> Clear
+    const origLoad = Module._load;
+    const origTs = Module._extensions[".ts"];
+    const origTsx = Module._extensions[".tsx"];
+    const origCss = Module._extensions[".css"];
+    const stateSlots = [];
+    const refSlots = [];
+    let stateCursor = 0;
+    let refCursor = 0;
+    let dirty = false;
+    let triggerFocusedCount = 0;
+
+    const reactShim = {
+      __esModule: true,
+      useId: () => "test-id",
+      useMemo: (fn) => fn(),
+      useEffect: () => {},
+      useRef: (initial) => {
+        const idx = refCursor++;
+        if (!(idx in refSlots)) refSlots[idx] = { current: initial };
+        return refSlots[idx];
+      },
+      useState: (initial) => {
+        const idx = stateCursor++;
+        if (!(idx in stateSlots)) {
+          stateSlots[idx] = typeof initial === "function" ? initial() : initial;
+        }
+        const setter = (next) => {
+          const val = typeof next === "function" ? next(stateSlots[idx]) : next;
+          if (!Object.is(val, stateSlots[idx])) {
+            stateSlots[idx] = val;
+            dirty = true;
+          }
+        };
+        return [stateSlots[idx], setter];
+      },
+    };
+    const jsx = (type, props) => ({ type, props: props ?? {} });
+    const collect = (node, out = []) => {
+      if (!node || typeof node !== "object") return out;
+      out.push(node);
+      const ch = node.props?.children;
+      if (Array.isArray(ch)) ch.forEach((c) => collect(c, out));
+      else if (ch && typeof ch === "object") collect(ch, out);
+      return out;
+    };
+
+    try {
+      Module._load = function patched(request, parent, isMain) {
+        if (request === "react") return reactShim;
+        if (request === "react/jsx-runtime") return { jsx, jsxs: jsx, Fragment: "Fragment" };
+        if (request === "lucide-react") {
+          const icon = (props) => jsx("svg", props);
+          return { Check: icon, ChevronDown: icon, Search: icon, X: icon };
+        }
+        if (request === "radix-ui") {
+          return {
+            Popover: {
+              Root: "PopoverRoot",
+              Trigger: "PopoverTrigger",
+              Portal: "PopoverPortal",
+              Content: "PopoverContent",
+            },
+          };
+        }
+        if (request.startsWith("@/")) {
+          const resolved = resolveCandidatePath(path.join(repoRoot, "src", request.slice(2)));
+          if (resolved) return origLoad.call(this, resolved, parent, isMain);
+        }
+        return origLoad.call(this, request, parent, isMain);
+      };
+      Module._extensions[".css"] = (mod) => {
+        mod.exports = new Proxy({}, { get: (_, prop) => String(prop) });
+      };
+      for (const ext of [".ts", ".tsx"]) {
+        Module._extensions[ext] = (mod, filename) => {
+          const compiled = ts.transpileModule(readFileSync(filename, "utf8"), {
+            fileName: filename,
+            compilerOptions: {
+              module: ts.ModuleKind.CommonJS,
+              target: ts.ScriptTarget.ES2022,
+              jsx: ts.JsxEmit.ReactJSX,
+              esModuleInterop: true,
+              allowImportingTsExtensions: true,
+            },
+          });
+          mod._compile(compiled.outputText, filename);
+        };
+      }
+
+      const harnessRequire = createRequire(path.join(repoRoot, "package.json"));
+      const modPath = path.join(repoRoot, "src/components/crm/crm-staff-filter-combobox.tsx");
+      delete harnessRequire.cache[modPath];
+      const { CrmStaffFilterCombobox: InteractiveCombobox } = harnessRequire(modPath);
+
+      let selectedStaffId = "";
+      let onChangeCalls = 0;
+      const renderCombo = () => {
+        let tree;
+        let guard = 0;
+        do {
+          dirty = false;
+          stateCursor = 0;
+          refCursor = 0;
+          tree = InteractiveCombobox({
+            assignees: staff,
+            value: selectedStaffId,
+            onChange: (next) => {
+              onChangeCalls += 1;
+              selectedStaffId = next;
+            },
+          });
+          if (refSlots[0]) {
+            refSlots[0].current = { focus: () => { triggerFocusedCount += 1; } };
+          }
+        } while (dirty && guard++ < 8);
+        return collect(tree);
+      };
+
+      let nodes = renderCombo();
+      const getRoot = () => nodes.find((n) => n.type === "PopoverRoot");
+      const getTrigger = () => nodes.find((n) => n.props?.["data-testid"] === "inbox-assignee-filter");
+      const getSearch = () => nodes.find((n) => n.props?.["data-testid"] === "inbox-assignee-filter-search");
+      const getOptions = () => nodes.filter((n) => n.props?.role === "option");
+      const getClear = () => nodes.find((n) => n.props?.["data-testid"] === "inbox-assignee-filter-clear");
+
+      // Non-modal popover closed initially
+      assert.equal(getRoot().props.modal, false);
+      assert.equal(getRoot().props.open, false);
+
+      // ArrowDown on trigger opens popover
+      getTrigger().props.onKeyDown({ key: "ArrowDown", preventDefault: () => {} });
+      nodes = renderCombo();
+      assert.equal(getRoot().props.open, true);
+      assert.equal(getOptions().length, 4); // Tất cả nhân sự + 3 staff
+
+      // Typing "luan" filters down to Phạm Thành Luân and highlights top match
+      getSearch().props.onChange({ target: { value: "luan" } });
+      nodes = renderCombo();
+      assert.deepEqual(
+        getOptions().map((o) => o.props["data-testid"]),
+        ["inbox-assignee-filter-option-u-luan"],
+      );
+
+      // IME composing Enter is ignored
+      getSearch().props.onKeyDown({
+        key: "Enter",
+        nativeEvent: { isComposing: true },
+        preventDefault: () => {},
+      });
+      nodes = renderCombo();
+      assert.equal(selectedStaffId, "");
+      assert.equal(getRoot().props.open, true);
+
+      // Real Enter selects Phạm Thành Luân and closes popover
+      getSearch().props.onKeyDown({
+        key: "Enter",
+        nativeEvent: { isComposing: false },
+        preventDefault: () => {},
+      });
+      nodes = renderCombo();
+      assert.equal(selectedStaffId, "u-luan");
+      assert.equal(onChangeCalls, 1);
+      assert.equal(getRoot().props.open, false);
+      assert.ok(getClear(), "clear button must appear when staff filter is active");
+
+      // Re-selecting the already active staff member closes popover with 0 spurious onChange calls
+      getRoot().props.onOpenChange(true);
+      nodes = renderCombo();
+      const activeOptionNode = getOptions().find(
+        (o) => o.props["data-testid"] === "inbox-assignee-filter-option-u-luan",
+      );
+      assert.ok(activeOptionNode, "selected staff option must exist when reopened");
+      activeOptionNode.props.onClick();
+      nodes = renderCombo();
+      assert.equal(selectedStaffId, "u-luan");
+      assert.equal(onChangeCalls, 1, "re-selecting the current value must NOT fire onChange");
+      assert.equal(getRoot().props.open, false);
+
+      // Reopen, navigate with ArrowDown + ArrowUp, then Escape closes without changing selection
+      getRoot().props.onOpenChange(true);
+      nodes = renderCombo();
+      getSearch().props.onKeyDown({
+        key: "ArrowDown",
+        nativeEvent: { isComposing: false },
+        preventDefault: () => {},
+      });
+      nodes = renderCombo();
+      getSearch().props.onKeyDown({
+        key: "Escape",
+        nativeEvent: { isComposing: false },
+        preventDefault: () => {},
+      });
+      nodes = renderCombo();
+      assert.equal(getRoot().props.open, false);
+      assert.equal(selectedStaffId, "u-luan");
+      assert.ok(triggerFocusedCount >= 1, "Escape/selection must restore focus to trigger");
+
+      // Clear button resets selection to "" ("Tất cả nhân sự")
+      getClear().props.onClick();
+      nodes = renderCombo();
+      assert.equal(selectedStaffId, "");
+      assert.equal(getClear(), undefined);
+
+      // Popover.Content onEscapeKeyDown protects active Vietnamese IME composition
+      const contentNode = nodes.find((n) => n.type === "PopoverContent");
+      assert.equal(typeof contentNode?.props?.onEscapeKeyDown, "function");
+      let composingPrevented = false;
+      contentNode.props.onEscapeKeyDown({
+        isComposing: true,
+        preventDefault: () => { composingPrevented = true; },
+      });
+      assert.equal(composingPrevented, true, "IME Escape must preventDefault on Popover.Content");
+      let plainPrevented = false;
+      contentNode.props.onEscapeKeyDown({
+        isComposing: false,
+        preventDefault: () => { plainPrevented = true; },
+      });
+      assert.equal(plainPrevented, false, "Non-IME Escape must not preventDefault on Popover.Content");
+    } finally {
+      Module._load = origLoad;
+      Module._extensions[".ts"] = origTs;
+      Module._extensions[".tsx"] = origTsx;
+      if (origCss) Module._extensions[".css"] = origCss;
+      else delete Module._extensions[".css"];
+    }
   });
 });

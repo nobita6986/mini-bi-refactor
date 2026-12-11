@@ -32,3 +32,8 @@ test("Admin routes resolve via Level-2 admin entries in both navigation renderer
   assert.match(desktopNav, /findActiveNavEntry\(pathname, items, searchParams\)/);
   assert.match(mobileNav, /findActiveNavEntry\(pathname, items, searchParams\)/);
 });
+
+test("Admin subnav keeps DropdownMenu non-modal with viewport collision padding so sticky shell chrome stays pinned on scroll", () => {
+  assert.match(component, /<DropdownMenu\.Root\s+modal=\{false\}>/);
+  assert.match(component, /<DropdownMenu\.Content[\s\S]*?collisionPadding=\{12\}/);
+});

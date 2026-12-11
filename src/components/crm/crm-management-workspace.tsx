@@ -102,6 +102,10 @@ import {
   vnLocalDatetimeToIso,
 } from "./crm-quick-log-popover";
 import type { CrmPageAccessProp } from "./crm-re-engagement-workspace";
+import {
+  CrmStaffFilterCombobox,
+  sortCrmAssigneesVi,
+} from "./crm-staff-filter-combobox";
 import { CRM_TAG_COLOR_OPTIONS, CrmTagBadge } from "./crm-tag-badge";
 
 // Inline Lucide SlidersHorizontal SVG so crm-inbox-workspace.test.mjs mock:lucide-react stays untouched.
@@ -378,23 +382,25 @@ export function filterAndPaginateWeights(
   const deptFilter = options.department;
   const pageSize = Math.max(1, options.pageSize ?? WEIGHTS_PAGE_SIZE);
 
-  const filteredItems = items.filter((item) => {
-    if (options.onlyEnabled && !item.auto_dispatch_enabled) {
-      return false;
-    }
-    const itemDept = item.department_name?.trim() ?? "";
-    if (deptFilter === WEIGHTS_UNASSIGNED_DEPT_VALUE) {
-      if (itemDept !== "") return false;
-    } else if (deptFilter !== "") {
-      if (itemDept !== deptFilter) return false;
-    }
-    if (!q) return true;
-    return (
-      item.display_name.toLocaleLowerCase("vi").includes(q) ||
-      (item.employee_code ?? "").toLocaleLowerCase("vi").includes(q) ||
-      itemDept.toLocaleLowerCase("vi").includes(q)
-    );
-  });
+  const filteredItems = sortCrmAssigneesVi(
+    items.filter((item) => {
+      if (options.onlyEnabled && !item.auto_dispatch_enabled) {
+        return false;
+      }
+      const itemDept = item.department_name?.trim() ?? "";
+      if (deptFilter === WEIGHTS_UNASSIGNED_DEPT_VALUE) {
+        if (itemDept !== "") return false;
+      } else if (deptFilter !== "") {
+        if (itemDept !== deptFilter) return false;
+      }
+      if (!q) return true;
+      return (
+        item.display_name.toLocaleLowerCase("vi").includes(q) ||
+        (item.employee_code ?? "").toLocaleLowerCase("vi").includes(q) ||
+        itemDept.toLocaleLowerCase("vi").includes(q)
+      );
+    }),
+  );
 
   const total = filteredItems.length;
   const pageCount = Math.max(1, Math.ceil(total / pageSize));
@@ -733,6 +739,10 @@ export function CrmManagementWorkspace({
   });
   const [catalogs, setCatalogs] = useState<CrmCatalogs | null>(
     initialCatalogs ?? null,
+  );
+  const sortedAssignees = useMemo(
+    () => sortCrmAssigneesVi(catalogs?.crm_assignees ?? []),
+    [catalogs?.crm_assignees],
   );
   const [fullAccess, setFullAccess] = useState<CrmAccess | null>(
     initialFullAccess ?? null,
@@ -2898,22 +2908,19 @@ export function CrmManagementWorkspace({
                       <label htmlFor="q-assignee-filter" className={styles.fieldLabel}>
                         Nhân viên phụ trách
                       </label>
-                      <select
+                      <CrmStaffFilterCombobox
                         id="q-assignee-filter"
-                        className={styles.inputControl}
+                        dataTestId="crm-assigned-assignee-filter"
+                        ariaLabel="Nhân viên phụ trách"
+                        allLabel="Tất cả nhân viên"
+                        triggerClassName="min-h-11 md:min-h-[2.375rem]"
+                        assignees={sortedAssignees}
                         value={queueAssigneeFilter}
-                        onChange={(e) => {
-                          setQueueAssigneeFilter(e.target.value);
+                        onChange={(next) => {
+                          setQueueAssigneeFilter(next);
                           setQueuePage(1);
                         }}
-                      >
-                        <option value="">Tất cả nhân viên</option>
-                        {(catalogs?.crm_assignees ?? []).map((u) => (
-                          <option key={u.app_user_id} value={u.app_user_id}>
-                            {u.display_name}
-                          </option>
-                        ))}
-                      </select>
+                      />
                     </div>
 
                     <label className="inline-flex min-h-11 md:min-h-[2.375rem] shrink-0 items-center gap-2 text-xs font-medium text-foreground cursor-pointer">
@@ -3394,20 +3401,21 @@ export function CrmManagementWorkspace({
                       <label htmlFor="assign-target-user" className="sr-only">
                         Chọn Nhân viên phụ trách
                       </label>
-                      <select
+                      <CrmStaffFilterCombobox
                         id="assign-target-user"
-                        aria-label="Chọn Nhân viên phụ trách"
-                        className={`${styles.inputControl} w-full sm:w-56`}
+                        dataTestId="crm-pool-assign-target"
+                        ariaLabel="Chọn Nhân viên phụ trách"
+                        placeholder="Chọn Nhân viên phụ trách"
+                        includeEmptyOption={false}
+                        allowClear
+                        side="top"
+                        align="start"
+                        className="w-full sm:w-64"
+                        triggerClassName="min-h-11 md:min-h-[2.375rem]"
+                        assignees={sortedAssignees}
                         value={assignTargetUserId}
-                        onChange={(e) => setAssignTargetUserId(e.target.value)}
-                      >
-                        <option value="">Chọn Nhân viên phụ trách</option>
-                        {(catalogs?.crm_assignees ?? []).map((u) => (
-                          <option key={u.app_user_id} value={u.app_user_id}>
-                            {u.display_name}
-                          </option>
-                        ))}
-                      </select>
+                        onChange={setAssignTargetUserId}
+                      />
                       <Button
                         type="button"
                         variant="primary"
@@ -3469,20 +3477,21 @@ export function CrmManagementWorkspace({
                       <label htmlFor="assign-target-user" className="sr-only">
                         Chọn Nhân viên mới
                       </label>
-                      <select
+                      <CrmStaffFilterCombobox
                         id="assign-target-user"
-                        aria-label="Chọn Nhân viên mới"
-                        className={`${styles.inputControl} w-full sm:w-56`}
+                        dataTestId="crm-assigned-reassign-target"
+                        ariaLabel="Chọn Nhân viên mới"
+                        placeholder="Chọn Nhân viên mới"
+                        includeEmptyOption={false}
+                        allowClear
+                        side="top"
+                        align="start"
+                        className="w-full sm:w-64"
+                        triggerClassName="min-h-11 md:min-h-[2.375rem]"
+                        assignees={sortedAssignees}
                         value={assignTargetUserId}
-                        onChange={(e) => setAssignTargetUserId(e.target.value)}
-                      >
-                        <option value="">Chọn Nhân viên mới</option>
-                        {(catalogs?.crm_assignees ?? []).map((u) => (
-                          <option key={u.app_user_id} value={u.app_user_id}>
-                            {u.display_name}
-                          </option>
-                        ))}
-                      </select>
+                        onChange={setAssignTargetUserId}
+                      />
                       <Button
                         type="button"
                         variant="primary"

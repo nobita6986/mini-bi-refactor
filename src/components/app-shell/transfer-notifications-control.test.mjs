@@ -47,6 +47,20 @@ function equalDeps(prev, next) {
 const reactShim = {
   __esModule: true,
   Fragment: "Fragment",
+  createContext(defaultValue) {
+    const ctx = { _currentValue: defaultValue };
+    ctx.Provider = ({ value, children }) => {
+      ctx._currentValue = value;
+      return children;
+    };
+    return ctx;
+  },
+  useContext(ctx) {
+    return ctx._currentValue;
+  },
+  useSyncExternalStore(_subscribe, getSnapshot) {
+    return getSnapshot();
+  },
   useState(initial) {
     const instance = activeHookInstance;
     const index = instance.cursor++;
@@ -172,6 +186,11 @@ function installHarness() {
 
 installHarness();
 
+const {
+  AppShellChromePlacementProvider,
+} = Module.createRequire(path.join(repoRoot, "package.json"))(
+  "./src/components/app-shell/chrome-placement-context.tsx",
+);
 const {
   CRM_NOTIFICATIONS_CHANGED_EVENT,
   TransferNotificationsControl,
@@ -950,4 +969,42 @@ test("TransferNotificationsControl guards stale in-flight GETs after optimistic 
   );
 
   handle.unmount();
+});
+
+test("TransferNotificationsControl opens top/start with data-bi-overlay and z-[100] in sidebar-footer placement, and bottom/end in header placement", async () => {
+  globalThis.fetch = async () => Response.json({ ok: true, unread_count: 0, items: [] }, { status: 200 });
+
+  const headerHandle = mount(TransferNotificationsControl);
+  await headerHandle.flush();
+  const headerContent = collectNodes(headerHandle.tree).find(
+    (n) => n.props["data-testid"] === "transfer-notifications-menu",
+  );
+  assert.ok(headerContent);
+  assert.equal(headerContent.props.side, "bottom");
+  assert.equal(headerContent.props.align, "end");
+  assert.equal(headerContent.props["data-bi-overlay"], "true");
+  assert.match(headerContent.props.className, /(?:^|\s)z-\[100\](?:\s|$)/);
+  headerHandle.unmount();
+
+  const setPlacement = (placement) => {
+    const providerEl = AppShellChromePlacementProvider({ placement, children: null });
+    providerEl.type(providerEl.props);
+  };
+
+  setPlacement("sidebar-footer");
+  try {
+    const sidebarHandle = mount(TransferNotificationsControl);
+    await sidebarHandle.flush();
+    const sidebarContent = collectNodes(sidebarHandle.tree).find(
+      (n) => n.props["data-testid"] === "transfer-notifications-menu",
+    );
+    assert.ok(sidebarContent);
+    assert.equal(sidebarContent.props.side, "top");
+    assert.equal(sidebarContent.props.align, "start");
+    assert.equal(sidebarContent.props["data-bi-overlay"], "true");
+    assert.match(sidebarContent.props.className, /(?:^|\s)z-\[100\](?:\s|$)/);
+    sidebarHandle.unmount();
+  } finally {
+    setPlacement("header");
+  }
 });

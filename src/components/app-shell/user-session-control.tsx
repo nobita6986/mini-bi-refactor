@@ -19,6 +19,9 @@ import { DropdownMenu } from "radix-ui";
 import { clearBiAppearancePreviewStorage } from "@/components/appearance/bi-appearance-preview";
 import { useNotify, type NotifyApi } from "@/components/ui/notify-provider";
 import { getDefaultFormSaveUploadJobManager } from "@/lib/direct-entry/form-save-upload-job-manager";
+import { cn } from "@/lib/utils";
+
+import { useAppShellChromePlacement } from "@/components/app-shell/chrome-placement-context";
 
 type SessionState = "loading" | "auth" | "anon" | "unavailable";
 
@@ -99,6 +102,7 @@ export function UserSessionControl({
 } = {}) {
   const router = useRouter();
   const notify = useNotify();
+  const isSidebarFooter = useAppShellChromePlacement() === "sidebar-footer";
   const [state, setState] = useState<SessionState>("loading");
   const [displayName, setDisplayName] = useState<string | null>(null);
   const [partnerAccount, setPartnerAccount] = useState<SessionPartnerAccount | null>(null);
@@ -167,28 +171,50 @@ export function UserSessionControl({
   }
 
   if (state === "loading") {
-    return <span aria-hidden className="inline-block h-11 w-20 shrink-0 animate-pulse motion-reduce:animate-none rounded-full bg-muted/25 sm:w-24 xl:w-28" />;
+    return (
+      <span
+        aria-hidden
+        className={
+          isSidebarFooter
+            ? "inline-block h-11 w-full shrink-0 animate-pulse motion-reduce:animate-none rounded-xl bg-muted/25"
+            : "inline-block h-11 w-20 shrink-0 animate-pulse motion-reduce:animate-none rounded-full bg-muted/25 sm:w-24 xl:w-28"
+        }
+      />
+    );
   }
   if (state !== "auth" || displayName === null) {
-    return <Link href="/login" className={linkClass}>Đăng nhập</Link>;
+    return <Link href="/login" className={isSidebarFooter ? cn(linkClass, "w-full justify-center rounded-xl") : linkClass}>Đăng nhập</Link>;
   }
 
   return (
-    <DropdownMenu.Root>
+    <DropdownMenu.Root modal={false}>
       <DropdownMenu.Trigger
+        type="button"
         aria-label={"Tài khoản: " + displayName}
         title={displayName}
-        className="inline-flex h-11 min-w-0 max-w-[6.25rem] shrink-0 items-center gap-1 rounded-full border border-border/80 bg-surface px-2.5 text-xs font-medium text-foreground shadow-[var(--shadow-card)] transition-colors hover:bg-surface-muted focus-visible:ring-2 focus-visible:ring-ring/40 sm:max-w-[9.5rem] sm:gap-1.5 sm:px-3 sm:text-sm lg:max-w-[7.5rem] lg:px-2 xl:max-w-[10rem] xl:px-2.5 xl:text-[13px] 2xl:max-w-[14rem] 2xl:px-3 2xl:text-sm"
+        className={
+          isSidebarFooter
+            ? "inline-flex h-11 w-full min-w-0 items-center justify-between gap-2 rounded-xl border border-border/80 bg-surface px-3 text-[13px] font-medium text-foreground shadow-[var(--shadow-card)] transition-colors hover:bg-surface-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 xl:text-sm"
+            : "inline-flex h-11 min-w-0 max-w-[6.25rem] shrink-0 items-center gap-1 rounded-full border border-border/80 bg-surface px-2.5 text-xs font-medium text-foreground shadow-[var(--shadow-card)] transition-colors hover:bg-surface-muted focus-visible:ring-2 focus-visible:ring-ring/40 sm:max-w-[9.5rem] sm:gap-1.5 sm:px-3 sm:text-sm lg:max-w-[7.5rem] lg:px-2 xl:max-w-[10rem] xl:px-2.5 xl:text-[13px] 2xl:max-w-[14rem] 2xl:px-3 2xl:text-sm"
+        }
       >
         <span className="min-w-0 truncate">{displayName}</span>
-        <span aria-hidden className="shrink-0 text-xs text-muted">▾</span>
+        <span aria-hidden className="shrink-0 text-xs text-muted">
+          {isSidebarFooter ? "▴" : "▾"}
+        </span>
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>
         <DropdownMenu.Content
           data-bi-overlay="true"
-          align="end"
+          side={isSidebarFooter ? "top" : "bottom"}
+          align={isSidebarFooter ? "start" : "end"}
           sideOffset={8}
-          className="z-50 min-w-48 rounded-[18px] border border-border/80 bg-surface p-1.5 shadow-[var(--shadow-card-hover)]"
+          collisionPadding={12}
+          className={
+            isSidebarFooter
+              ? "z-[100] w-[var(--radix-dropdown-menu-trigger-width)] min-w-52 rounded-[18px] border border-border/80 bg-surface p-1.5 shadow-[var(--shadow-card-hover)]"
+              : "z-[100] min-w-48 rounded-[18px] border border-border/80 bg-surface p-1.5 shadow-[var(--shadow-card-hover)]"
+          }
         >
           {partnerAccount ? (
             partnerAccount.partner_kind === "VENDOR" ? (

@@ -293,6 +293,18 @@
       color: var(--background);
       box-shadow: none;
     }
+
+    html[data-theme="hrpartner-glass"] [data-ui-surface="bi_internal"]
+      :where([data-bi-chrome="sidebar"] [data-bi-chrome-part="sidebar-footer"] :is(a, button)) {
+      background-color: var(--glass-control);
+      border-color: var(--glass-line);
+      box-shadow: none;
+    }
+
+    html[data-theme="hrpartner-glass"] [data-ui-surface="bi_internal"]
+      :where([data-bi-chrome="sidebar"] [data-bi-chrome-part="sidebar-footer"] :is(a, button):hover) {
+      background-color: var(--surface-hover);
+    }
   }
 
   @media (prefers-reduced-transparency: reduce) {

@@ -11,6 +11,8 @@ import {
 } from "@/lib/recruitment-posts/applications-contract";
 import { formatRecruitmentPostTimestampVi } from "@/lib/recruitment-posts/recruitment-post-ui-model";
 
+import { useAppShellChromePlacement } from "@/components/app-shell/chrome-placement-context";
+
 export const JOB_APPLICATIONS_CHANGED_EVENT = "bi:job-applications-changed";
 
 function formatRelativeSubmittedAt(isoTimestamp: string): string {
@@ -27,6 +29,7 @@ function formatRelativeSubmittedAt(isoTimestamp: string): string {
 }
 
 export function ApplicationNotificationsControl() {
+  const isSidebarFooter = useAppShellChromePlacement() === "sidebar-footer";
   const [open, setOpen] = useState(false);
   const [unreadCount, setUnreadCount] = useState(0);
   const [items, setItems] = useState<ApplicationNotificationItem[]>([]);
@@ -123,12 +126,13 @@ export function ApplicationNotificationsControl() {
 
       <DropdownMenu.Portal>
         <DropdownMenu.Content
-          align="end"
+          data-bi-overlay="true"
+          side={isSidebarFooter ? "top" : "bottom"}
+          align={isSidebarFooter ? "start" : "end"}
           sideOffset={8}
           collisionPadding={12}
           data-testid="application-notifications-menu"
-          data-bi-overlay="true"
-          className="z-50 w-80 max-w-[calc(100vw-2rem)] rounded-[18px] border border-border/80 bg-surface p-2 shadow-[var(--shadow-card-hover)]"
+          className="z-[100] w-80 max-w-[calc(100vw-2rem)] rounded-[18px] border border-border/80 bg-surface p-2 shadow-[var(--shadow-card-hover)]"
         >
           <div className="flex items-center justify-between gap-2 border-b border-border/75 px-2.5 pb-2 pt-1">
             <span className="text-xs font-semibold uppercase tracking-wider text-[var(--navy)]">
