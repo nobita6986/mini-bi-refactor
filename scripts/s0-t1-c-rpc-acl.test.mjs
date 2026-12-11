@@ -175,6 +175,8 @@ import {
   WORKER_IDENTITY_R3_ROOT_ACCOUNT_RPC_SIGNATURES,
   HRP_TECH_FIXES_SESSION_PM_FILTER_MIGRATION_NAME,
   HRP_TECH_FIXES_SESSION_PM_FILTER_RPC_SIGNATURE,
+  CRM_V1_FOUNDATION_MIGRATION_NAME,
+  CRM_V1_FOUNDATION_RPC_SIGNATURES,
   PUBLIC_JOB_APPLICATIONS_MIGRATION_NAME,
   PUBLIC_JOB_APPLICATIONS_RPC_SIGNATURES,
   WORK_REPORT_ASSIGNMENT_ACCESS_PROBE_RPC_SIGNATURE,
@@ -198,7 +200,7 @@ const R1_2_MIGRATION = "20261021100000_r1_2_worker_management_uat_fixes.sql";
 const R2_1_MIGRATION = "20261021120000_r2_1_change_request_queues_and_project_team_guard.sql";
 const R1_2_SERVICE_RPC =
   "public.direct_entry_list_workers(uuid, uuid, text, text, uuid, text, text, integer, text)";
-const TARGET_PATTERN = "^(direct_entry_|worker_edit_history_|worker_account_|worker_portal_|worker_attendance_|work_report_|attendance_|org_department_|finance_|vendor_finance_|leave_management_|salary_advance_|hrp_sync_|ai_report_|ai_provider_config_|recruitment_|administrative_province_|industrial_park_|hr_bulletin_|partner_|(expand|replace|reject|upsert)_daily_recruitment|record_recruitment_source_failure_|set_updated_at$)";
+const TARGET_PATTERN = "^(direct_entry_|worker_edit_history_|worker_account_|worker_portal_|worker_attendance_|work_report_|attendance_|org_department_|finance_|vendor_finance_|leave_management_|salary_advance_|hrp_sync_|ai_report_|ai_provider_config_|recruitment_|administrative_province_|industrial_park_|hr_bulletin_|partner_|crm_|(expand|replace|reject|upsert)_daily_recruitment|record_recruitment_source_failure_|set_updated_at$)";
 
 function binary(name) {
   const binDir = process.env.P3_1_W02A_PG_BIN
@@ -1264,6 +1266,9 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
         ...(names.includes(HRP_TECH_FIXES_SESSION_PM_FILTER_MIGRATION_NAME)
           ? [HRP_TECH_FIXES_SESSION_PM_FILTER_RPC_SIGNATURE]
           : []),
+        ...(names.includes(CRM_V1_FOUNDATION_MIGRATION_NAME)
+          ? CRM_V1_FOUNDATION_RPC_SIGNATURES
+          : []),
         WORK_REPORT_ASSIGNMENT_ACCESS_PROBE_RPC_SIGNATURE);
       const retireVendorReferrerApplied = names.includes(RETIRE_VENDOR_REFERRER_FLOW_MIGRATION_NAME);
       const financeV2RpcsApplied = names.includes(FINANCE_V2_RPCS_MIGRATION_NAME);
@@ -1400,6 +1405,9 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
             : []),
           ...(names.includes(HRP_TECH_FIXES_SESSION_PM_FILTER_MIGRATION_NAME)
             ? [HRP_TECH_FIXES_SESSION_PM_FILTER_RPC_SIGNATURE]
+            : []),
+          ...(names.includes(CRM_V1_FOUNDATION_MIGRATION_NAME)
+            ? CRM_V1_FOUNDATION_RPC_SIGNATURES
             : []),
           WORK_REPORT_ASSIGNMENT_ACCESS_PROBE_RPC_SIGNATURE]
           .filter((sig) => !PR28_CLEANUP_RETIRED_RPC_SIGNATURES.includes(sig))
@@ -2274,6 +2282,32 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
           ),
           "HRP tech fixes session verify RPC grants EXECUTE only to service_role",
         );
+      }
+      if (names.includes(CRM_V1_FOUNDATION_MIGRATION_NAME)) {
+        const crmMigration = await readFile(
+          path.join(MIGRATION_DIR, CRM_V1_FOUNDATION_MIGRATION_NAME),
+          "utf8",
+        );
+        const crmNormalized = crmMigration
+          .replace(/\s+/g, " ")
+          .replace(/\(\s+/g, "(")
+          .replace(/\s+\)/g, ")")
+          .replace(/\btimestamptz\b/gi, "timestamp with time zone")
+          .toLowerCase();
+        for (const sig of CRM_V1_FOUNDATION_RPC_SIGNATURES) {
+          assert.ok(
+            crmNormalized.includes(
+              `revoke all on function ${sig.toLowerCase()} from public, anon, authenticated, service_role;`,
+            ),
+            `CRM V1 RPC ${sig} revokes inherited RPC grants`,
+          );
+          assert.ok(
+            crmNormalized.includes(
+              `grant execute on function ${sig.toLowerCase()} to service_role;`,
+            ),
+            `CRM V1 RPC ${sig} grants EXECUTE only to service_role`,
+          );
+        }
       }
       if (names.includes(WORKER_PORTAL_QUICK_APPLY_CONTACT_MIGRATION_NAME)) {
         const quickApplyContactMigration = await readFile(
@@ -3224,6 +3258,185 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
               },
               `${item.sig} must enforce strict ACL, SECURITY DEFINER, search_path, BYPASSRLS, and volatility=${item.vol}`,
             );
+          }
+        }
+
+        // CRM V1 Foundation strict security boundary: 12 FORCE-RLS 0-grant tables,
+        // 21 service_role-only public RPCs, and 0-grant crm__internal_* helpers.
+        if (names.includes(CRM_V1_FOUNDATION_MIGRATION_NAME)) {
+          const crmTables = [
+            "crm_policy_settings",
+            "crm_policy_revisions",
+            "crm_filter_presets",
+            "crm_contacts",
+            "crm_contact_phones",
+            "crm_campaigns",
+            "crm_care_cycles",
+            "crm_lead_sources",
+            "crm_contact_attempts",
+            "crm_appointments",
+            "crm_conversions",
+            "crm_idempotency_ledger",
+          ];
+          const { rows: crmTableRows } = await client.query(
+            `select c.relname,
+                    c.relrowsecurity,
+                    c.relforcerowsecurity,
+                    (select count(*)::integer from pg_catalog.pg_policy pol where pol.polrelid = c.oid) as policy_count,
+                    pg_catalog.has_table_privilege('public', c.oid, 'SELECT, INSERT, UPDATE, DELETE') as pub_priv,
+                    pg_catalog.has_table_privilege('anon', c.oid, 'SELECT, INSERT, UPDATE, DELETE') as anon_priv,
+                    pg_catalog.has_table_privilege('authenticated', c.oid, 'SELECT, INSERT, UPDATE, DELETE') as auth_priv,
+                    pg_catalog.has_table_privilege('service_role', c.oid, 'SELECT, INSERT, UPDATE, DELETE') as service_priv
+               from pg_catalog.pg_class c
+               join pg_catalog.pg_namespace n on n.oid = c.relnamespace
+              where n.nspname = 'public'
+                and c.relkind = 'r'
+                and c.relname like 'crm\\_%' escape '\\'
+              order by c.relname`,
+          );
+          assert.deepEqual(
+            crmTableRows.map((r) => r.relname),
+            [...crmTables].sort(),
+            "exact 12 crm_* tables must exist in public schema",
+          );
+          for (const row of crmTableRows) {
+            assert.equal(row.relrowsecurity, true, `${row.relname} has RLS enabled`);
+            assert.equal(row.relforcerowsecurity, true, `${row.relname} has FORCE RLS enabled`);
+            assert.equal(row.policy_count, 0, `${row.relname} has 0 policies (default deny)`);
+            assert.equal(row.pub_priv, false, `${row.relname} grants nothing to PUBLIC`);
+            assert.equal(row.anon_priv, false, `${row.relname} grants nothing to anon`);
+            assert.equal(row.auth_priv, false, `${row.relname} grants nothing to authenticated`);
+            assert.equal(row.service_priv, false, `${row.relname} grants nothing directly to service_role`);
+          }
+
+          await client.query("set role service_role");
+          try {
+            for (const tbl of crmTables) {
+              await assert.rejects(
+                client.query(`select count(*) from public.${tbl}`),
+                (error) => error?.code === "42501",
+                `service_role cannot directly SELECT from public.${tbl}`,
+              );
+            }
+          } finally {
+            await client.query("reset role");
+          }
+
+          const crmStableRpcs = new Set([
+            "public.crm_resolve_actor_access(uuid, uuid)",
+            "public.crm_get_policy_and_presets_v1(uuid, uuid)",
+            "public.crm_list_campaigns_v1(uuid, uuid, boolean, text)",
+            "public.crm_get_today_workspace_v1(uuid, uuid)",
+            "public.crm_list_care_cycles_v1(uuid, uuid, text, text, text, uuid, text, uuid, uuid, text, boolean, boolean, boolean, integer, integer)",
+            "public.crm_get_care_cycle_detail_v1(uuid, uuid, uuid)",
+            "public.crm_list_reconcile_queue_v1(uuid, uuid, text, integer, integer)",
+            "public.crm_list_offboarding_candidates_v1(uuid, uuid, integer, integer, text[], text, uuid, text, integer, integer)",
+            "public.crm_get_analytics_summary_v1(uuid, uuid, date, date, text, uuid, text)",
+          ]);
+
+          const { rows: actualPublicCrmRpcs } = await client.query(
+            `select p.oid::pg_catalog.regprocedure::text as sig
+               from pg_catalog.pg_proc p
+               join pg_catalog.pg_namespace n on n.oid = p.pronamespace
+              where n.nspname = 'public'
+                and p.proname like 'crm\\_%' escape '\\'
+                and p.proname not like 'crm\\_\\_internal\\_%' escape '\\'
+              order by 1`,
+          );
+          assert.equal(
+            actualPublicCrmRpcs.length,
+            CRM_V1_FOUNDATION_RPC_SIGNATURES.length,
+            "exact 21 public crm_* RPCs must exist",
+          );
+
+          for (const sig of CRM_V1_FOUNDATION_RPC_SIGNATURES) {
+            const expectedVol = crmStableRpcs.has(sig) ? "s" : "v";
+            const { rows: [row] } = await client.query(
+              `select p.prosecdef as secdef,
+                      p.provolatile::text as vol,
+                      ('search_path=pg_catalog, public' = any(coalesce(p.proconfig, array[]::text[]))) as search_path_ok,
+                      (r.rolsuper or r.rolbypassrls) as owner_bypassrls,
+                      pg_catalog.has_function_privilege('public', p.oid, 'EXECUTE') as pub_exec,
+                      pg_catalog.has_function_privilege('anon', p.oid, 'EXECUTE') as anon_exec,
+                      pg_catalog.has_function_privilege('authenticated', p.oid, 'EXECUTE') as auth_exec,
+                      pg_catalog.has_function_privilege('service_role', p.oid, 'EXECUTE') as svc_exec,
+                      exists (
+                        select 1
+                          from pg_catalog.aclexplode(coalesce(p.proacl, pg_catalog.acldefault('f', p.proowner))) a
+                         where a.grantee = 0 and a.privilege_type = 'EXECUTE'
+                      ) as public_acl_exec
+                 from pg_catalog.pg_proc p
+                 join pg_catalog.pg_roles r on r.oid = p.proowner
+                where p.oid = $1::pg_catalog.regprocedure`,
+              [sig],
+            );
+            assert.deepEqual(
+              row,
+              {
+                secdef: true,
+                vol: expectedVol,
+                search_path_ok: true,
+                owner_bypassrls: true,
+                pub_exec: false,
+                anon_exec: false,
+                auth_exec: false,
+                svc_exec: true,
+                public_acl_exec: false,
+              },
+              `${sig} must enforce SECURITY DEFINER, search_path, BYPASSRLS owner, volatility=${expectedVol}, and service_role-only EXECUTE`,
+            );
+          }
+
+          const { rows: crmInternals } = await client.query(
+            `select p.oid::pg_catalog.regprocedure::text as sig,
+                    p.prosecdef as secdef,
+                    p.proconfig,
+                    pg_catalog.has_function_privilege('public', p.oid, 'EXECUTE') as pub_exec,
+                    pg_catalog.has_function_privilege('anon', p.oid, 'EXECUTE') as anon_exec,
+                    pg_catalog.has_function_privilege('authenticated', p.oid, 'EXECUTE') as auth_exec,
+                    pg_catalog.has_function_privilege('service_role', p.oid, 'EXECUTE') as svc_exec,
+                    exists (
+                      select 1
+                        from pg_catalog.aclexplode(coalesce(p.proacl, pg_catalog.acldefault('f', p.proowner))) a
+                       where a.grantee = 0 and a.privilege_type = 'EXECUTE'
+                    ) as public_acl_exec
+               from pg_catalog.pg_proc p
+               join pg_catalog.pg_namespace n on n.oid = p.pronamespace
+              where n.nspname = 'public'
+                and p.proname like 'crm\\_\\_internal\\_%' escape '\\'
+              order by 1`,
+          );
+          assert.ok(crmInternals.length >= 10, `expected crm__internal_* functions, found ${crmInternals.length}`);
+          for (const row of crmInternals) {
+            assert.equal(row.pub_exec, false, `${row.sig} denies PUBLIC EXECUTE`);
+            assert.equal(row.anon_exec, false, `${row.sig} denies anon EXECUTE`);
+            assert.equal(row.auth_exec, false, `${row.sig} denies authenticated EXECUTE`);
+            assert.equal(row.svc_exec, false, `${row.sig} denies service_role EXECUTE`);
+            assert.equal(row.public_acl_exec, false, `${row.sig} has zero grantee=0 EXECUTE`);
+            if (row.secdef) {
+              assert.ok(
+                Array.isArray(row.proconfig) &&
+                  (row.proconfig.includes("search_path=pg_catalog, public") ||
+                    row.proconfig.includes("search_path=pg_catalog")),
+                `${row.sig} SECURITY DEFINER internal helper must lock search_path`,
+              );
+            }
+          }
+
+          for (const role of ["anon", "authenticated"]) {
+            await client.query(`set role ${role}`);
+            try {
+              await assert.rejects(
+                client.query(
+                  "select public.crm_resolve_actor_access($1::uuid, $2::uuid)",
+                  ["00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000002"],
+                ),
+                (error) => error?.code === "42501",
+                `${role} must be denied EXECUTE on crm_resolve_actor_access`,
+              );
+            } finally {
+              await client.query("reset role");
+            }
           }
         }
 

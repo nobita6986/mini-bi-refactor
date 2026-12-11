@@ -88,8 +88,7 @@ export function getModuleRoleBusinessDescriptor(
   const key = `${role.module_code}:${role.role_code}`;
   return (
     MODULE_ROLE_DESCRIPTOR_MAP.get(key) ?? {
-      module_code: role.module_code,
-      role_code: role.role_code,
+      ...role,
       category: "Phân hệ nghiệp vụ",
       label: "Quyền phân hệ",
       description: "Quyền thao tác toàn công ty theo phân hệ.",

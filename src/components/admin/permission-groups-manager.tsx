@@ -1099,7 +1099,7 @@ export function PermissionGroupsManager() {
               {!isTeamScoped ? (
                 <div className="space-y-2 pt-2">
                   <p className="text-sm font-semibold text-[var(--navy)]">
-                    Quyền toàn công ty theo phân hệ (Tài chính NCC &amp; Nghỉ phép)
+                    Quyền toàn công ty theo phân hệ (Tài chính NCC, Nghỉ phép &amp; CRM)
                   </p>
                   {moduleRoleCategories.map(({ category, items }) => (
                     <fieldset
@@ -1111,8 +1111,10 @@ export function PermissionGroupsManager() {
                         {items.map((item) => {
                           const roleObj: PermissionGroupModuleRole =
                             item.module_code === "vendor_finance"
-                              ? { module_code: "vendor_finance", role_code: item.role_code as never }
-                              : { module_code: "leave", role_code: item.role_code as never };
+                              ? { module_code: "vendor_finance", role_code: item.role_code }
+                              : item.module_code === "leave"
+                                ? { module_code: "leave", role_code: item.role_code }
+                                : { module_code: "crm", role_code: item.role_code };
                           const key = moduleRoleKey(roleObj);
                           const checked = selectedModuleRoles.some(
                             (r) => moduleRoleKey(r) === key,

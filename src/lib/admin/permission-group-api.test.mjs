@@ -15,9 +15,13 @@ import {
 } from "./permission-group-api.ts";
 import {
   CAPABILITY_BUSINESS_DESCRIPTORS,
+  CRM_MODULE_ROLES,
   DEPARTMENT_GROUP_ALLOWED_CAPABILITIES,
+  LEAVE_MODULE_ROLES,
   MODULE_ROLE_BUSINESS_DESCRIPTORS,
+  PERMISSION_GROUP_MODULE_CODES,
   TEAM_GROUP_ALLOWED_CAPABILITIES,
+  VENDOR_FINANCE_MODULE_ROLES,
   normalizeCoupledCapabilities,
   parseAssignGroupMemberBody,
   parseCreateGroupBody,
@@ -28,6 +32,7 @@ import {
   projectAccountDirectCapabilitiesResponse,
   projectAccountDirectCapabilityMutationResponse,
   projectAccountGroupsResponse,
+  projectGroupMutationResponse,
   projectListGroupsResponse,
   toggleCoupledCapabilities,
 } from "./permission-group-contract.ts";
@@ -68,7 +73,7 @@ function makeFullAdminSession() {
   });
 }
 
-test("business descriptors cover all active CAPABILITIES and 7 D4 module roles with zero technical scope jargon", () => {
+test("business descriptors cover all active CAPABILITIES and all 11 module roles (vendor_finance, leave, crm) with zero technical scope jargon", () => {
   assert.equal(CAPABILITY_BUSINESS_DESCRIPTORS.length, CAPABILITIES.length);
   const described = new Set(CAPABILITY_BUSINESS_DESCRIPTORS.map((d) => d.capability));
   assert.deepEqual([...described].sort(), [...CAPABILITIES].sort());
@@ -76,7 +81,32 @@ test("business descriptors cover all active CAPABILITIES and 7 D4 module roles w
     assert.ok(d.label.trim().length > 0 && d.category.trim().length > 0);
     assert.doesNotMatch(d.label, /GLOBAL|CONTEXTUAL|scope|NORMAL|SHARED|SERVICE/i);
   }
-  assert.equal(MODULE_ROLE_BUSINESS_DESCRIPTORS.length, 7);
+  assert.deepEqual([...PERMISSION_GROUP_MODULE_CODES], ["vendor_finance", "leave", "crm"]);
+  assert.deepEqual([...CRM_MODULE_ROLES], [
+    "CRM_AGENT",
+    "CRM_MANAGER",
+    "CRM_ADMIN",
+    "CRM_BOD_VIEWER",
+  ]);
+  const expectedModuleRoleKeys = [
+    ...VENDOR_FINANCE_MODULE_ROLES.map((r) => `vendor_finance:${r}`),
+    ...LEAVE_MODULE_ROLES.map((r) => `leave:${r}`),
+    ...CRM_MODULE_ROLES.map((r) => `crm:${r}`),
+  ].sort();
+  assert.equal(MODULE_ROLE_BUSINESS_DESCRIPTORS.length, expectedModuleRoleKeys.length);
+  assert.deepEqual(
+    MODULE_ROLE_BUSINESS_DESCRIPTORS.map((d) => `${d.module_code}:${d.role_code}`).sort(),
+    expectedModuleRoleKeys,
+  );
+  const crmDescriptors = MODULE_ROLE_BUSINESS_DESCRIPTORS.filter((d) => d.module_code === "crm");
+  assert.equal(crmDescriptors.length, 4);
+  for (const d of MODULE_ROLE_BUSINESS_DESCRIPTORS) {
+    assert.ok(d.label.trim().length > 0 && d.description.trim().length > 0 && d.category.trim().length > 0);
+    assert.doesNotMatch(d.label, /GLOBAL|CONTEXTUAL|scope|NORMAL|SHARED|SERVICE|CRM_AGENT|CRM_MANAGER|CRM_ADMIN|CRM_BOD_VIEWER/i);
+  }
+  for (const d of crmDescriptors) {
+    assert.equal(d.category, "Chăm sóc NLĐ — CRM");
+  }
   // P1-1: regular department groups must NOT allow company-wide executive/treasury escalation capabilities
   assert.equal(DEPARTMENT_GROUP_ALLOWED_CAPABILITIES.includes("report_view"), false);
   assert.equal(DEPARTMENT_GROUP_ALLOWED_CAPABILITIES.includes("report_analytics_view"), false);
@@ -157,6 +187,58 @@ test("request parsers reject forbidden authority/scope fields, SYSTEM_ADMIN crea
     false,
   );
 
+  // CRM module roles: validation, deduplication, sorting, and cross-module rejection
+  const crmCreate = parseCreateGroupBody({
+    code: " crm_ops ",
+    name: "Đội Chăm sóc NLĐ",
+    department_id: DEPT_ID,
+    module_roles: [
+      { module_code: "crm", role_code: "CRM_MANAGER" },
+      { module_code: "crm", role_code: "CRM_AGENT" },
+      { module_code: "crm", role_code: "CRM_AGENT" },
+      { module_code: "leave", role_code: "HR_REPORT_VIEWER" },
+    ],
+  });
+  assert.equal(crmCreate.ok, true);
+  assert.deepEqual(crmCreate.value.module_roles, [
+    { module_code: "crm", role_code: "CRM_AGENT" },
+    { module_code: "crm", role_code: "CRM_MANAGER" },
+    { module_code: "leave", role_code: "HR_REPORT_VIEWER" },
+  ]);
+
+  const crmUpdate = parseUpdateGroupBody({
+    expected_version: 1,
+    name: "Đội Chăm sóc NLĐ",
+    department_id: DEPT_ID,
+    active: true,
+    capabilities: [],
+    module_roles: [
+      { module_code: "crm", role_code: "CRM_BOD_VIEWER" },
+      { module_code: "crm", role_code: "CRM_ADMIN" },
+    ],
+  });
+  assert.equal(crmUpdate.ok, true);
+  assert.deepEqual(crmUpdate.value.module_roles, [
+    { module_code: "crm", role_code: "CRM_ADMIN" },
+    { module_code: "crm", role_code: "CRM_BOD_VIEWER" },
+  ]);
+
+  for (const badRole of [
+    { module_code: "crm", role_code: "CRM_SUPER" },
+    { module_code: "crm", role_code: "GLOBAL_VIEWER" },
+    { module_code: "vendor_finance", role_code: "CRM_AGENT" },
+    { module_code: "leave", role_code: "CRM_ADMIN" },
+  ]) {
+    const badRes = parseCreateGroupBody({
+      code: "BAD_CRM_ROLE",
+      name: "Bad CRM Role",
+      department_id: DEPT_ID,
+      module_roles: [badRole],
+    });
+    assert.equal(badRes.ok, false);
+    assert.equal(badRes.code, "GROUP_MODULE_ROLES_INVALID");
+  }
+
   assert.equal(parseUpdateGroupBody({ expected_version: 0, name: "X", department_id: DEPT_ID, active: true }).ok, false);
   assert.equal(parseAssignGroupMemberBody({ group_id: GROUP_ID, expected_account_version: 1, is_protected: true }).ok, false);
   assert.equal(parseRemoveGroupMemberBody({ expected_account_version: 2, reason: "ab" }).ok, false);
@@ -193,9 +275,72 @@ test("response projections fail closed on malformed or incomplete payloads", () 
         member_account_refs: [ACCOUNT_REF],
         updated_at: "2026-11-22T00:00:00Z",
       },
+      {
+        group_id: GROUP_ID,
+        code: "CRM_CARE",
+        name: "Đội Chăm sóc NLĐ",
+        description: "",
+        department_id: DEPT_ID,
+        department_code: "CRM",
+        department_name: "Chăm sóc NLĐ",
+        department_system_key: null,
+        team_id: null,
+        team_code: null,
+        team_name: null,
+        is_system_admin: false,
+        active: true,
+        version: 2,
+        capabilities: [],
+        module_roles: [
+          { module_code: "crm", role_code: "CRM_MANAGER" },
+          { module_code: "crm", role_code: "CRM_AGENT" },
+        ],
+        member_count: 0,
+        member_account_refs: [],
+        updated_at: "2026-11-22T00:00:00Z",
+      },
     ],
   });
-  assert.ok(okList && okList.groups.length === 1);
+  assert.ok(okList && okList.groups.length === 2);
+  assert.deepEqual(okList.groups[1].module_roles, [
+    { module_code: "crm", role_code: "CRM_AGENT" },
+    { module_code: "crm", role_code: "CRM_MANAGER" },
+  ]);
+
+  const okMutation = projectGroupMutationResponse({
+    group_id: GROUP_ID,
+    code: "CRM_CARE",
+    name: "Đội Chăm sóc NLĐ",
+    description: "",
+    department_id: DEPT_ID,
+    team_id: null,
+    is_system_admin: false,
+    active: true,
+    version: 1,
+    capabilities: [],
+    module_roles: [{ module_code: "crm", role_code: "CRM_ADMIN" }],
+    replayed: false,
+  });
+  assert.ok(okMutation);
+  assert.deepEqual(okMutation.module_roles, [{ module_code: "crm", role_code: "CRM_ADMIN" }]);
+
+  assert.equal(
+    projectGroupMutationResponse({
+      group_id: GROUP_ID,
+      code: "CRM_BAD",
+      name: "Bad CRM",
+      description: "",
+      department_id: DEPT_ID,
+      team_id: null,
+      is_system_admin: false,
+      active: true,
+      version: 1,
+      capabilities: [],
+      module_roles: [{ module_code: "crm", role_code: "CRM_UNKNOWN" }],
+      replayed: false,
+    }),
+    null,
+  );
 });
 
 test("HTTP handlers enforce feature gate, authority headers, idempotency key, Full Admin RBAC, and conflict status codes", async () => {
@@ -400,6 +545,138 @@ test("HTTP handlers enforce feature gate, authority headers, idempotency key, Fu
     deps,
   );
   assert.equal(dupAssign.status, 409);
+
+  // CRM module roles pass cleanly through POST / PATCH / GET /api/admin/access/groups
+  let capturedCreateBody = null;
+  let capturedUpdateBody = null;
+  const crmRepo = {
+    ...stubRepo,
+    async listGroups() {
+      return {
+        ok: true,
+        data: {
+          as_of: "2026-12-09T00:00:00Z",
+          groups: [
+            {
+              group_id: GROUP_ID,
+              code: "CRM_TEAM",
+              name: "Đội Chăm sóc NLĐ",
+              description: "",
+              department_id: DEPT_ID,
+              department_code: "CRM",
+              department_name: "Chăm sóc NLĐ",
+              department_system_key: null,
+              team_id: null,
+              team_code: null,
+              team_name: null,
+              is_system_admin: false,
+              active: true,
+              version: 1,
+              capabilities: [],
+              module_roles: [{ module_code: "crm", role_code: "CRM_AGENT" }],
+              member_count: 0,
+              member_account_refs: [],
+              updated_at: "2026-12-09T00:00:00Z",
+            },
+          ],
+        },
+      };
+    },
+    async createGroup(_actor, body) {
+      capturedCreateBody = body;
+      return {
+        ok: true,
+        data: {
+          group_id: GROUP_ID,
+          code: body.code,
+          name: body.name,
+          description: body.description,
+          department_id: body.department_id,
+          team_id: body.team_id,
+          is_system_admin: false,
+          active: true,
+          version: 1,
+          capabilities: body.capabilities,
+          module_roles: body.module_roles,
+          replayed: false,
+        },
+      };
+    },
+    async updateGroup(_actor, _groupId, body) {
+      capturedUpdateBody = body;
+      return {
+        ok: true,
+        data: {
+          group_id: GROUP_ID,
+          code: "CRM_TEAM",
+          name: body.name,
+          description: body.description,
+          department_id: body.department_id,
+          team_id: body.team_id,
+          is_system_admin: false,
+          active: body.active,
+          version: 2,
+          capabilities: body.capabilities,
+          module_roles: body.module_roles,
+          replayed: false,
+        },
+      };
+    },
+  };
+  const crmDeps = { resolveSession: makeFullAdminSession(), repository: crmRepo };
+
+  const crmCreateRes = await createPermissionGroupAdmin(
+    new Request("https://bi.local/api/admin/access/groups", {
+      method: "POST",
+      headers: { ...SAME_ORIGIN_JSON, "idempotency-key": IDEM_KEY },
+      body: JSON.stringify({
+        code: "CRM_TEAM",
+        name: "Đội Chăm sóc NLĐ",
+        department_id: DEPT_ID,
+        capabilities: [],
+        module_roles: [{ module_code: "crm", role_code: "CRM_AGENT" }],
+      }),
+    }),
+    "true",
+    crmDeps,
+  );
+  assert.equal(crmCreateRes.status, 201);
+  assert.deepEqual(capturedCreateBody.module_roles, [{ module_code: "crm", role_code: "CRM_AGENT" }]);
+  assert.deepEqual((await crmCreateRes.json()).group.module_roles, [
+    { module_code: "crm", role_code: "CRM_AGENT" },
+  ]);
+
+  const crmUpdateRes = await updatePermissionGroupAdmin(
+    new Request(`https://bi.local/api/admin/access/groups/${GROUP_ID}`, {
+      method: "PATCH",
+      headers: { ...SAME_ORIGIN_JSON, "idempotency-key": IDEM_KEY },
+      body: JSON.stringify({
+        expected_version: 1,
+        name: "Đội Chăm sóc NLĐ",
+        department_id: DEPT_ID,
+        active: true,
+        capabilities: [],
+        module_roles: [{ module_code: "crm", role_code: "CRM_BOD_VIEWER" }],
+      }),
+    }),
+    GROUP_ID,
+    "true",
+    crmDeps,
+  );
+  assert.equal(crmUpdateRes.status, 200);
+  assert.deepEqual(capturedUpdateBody.module_roles, [
+    { module_code: "crm", role_code: "CRM_BOD_VIEWER" },
+  ]);
+
+  const crmListRes = await listPermissionGroupsAdmin(
+    new Request("https://bi.local/api/admin/access/groups"),
+    "true",
+    crmDeps,
+  );
+  assert.equal(crmListRes.status, 200);
+  assert.deepEqual((await crmListRes.json()).groups[0].module_roles, [
+    { module_code: "crm", role_code: "CRM_AGENT" },
+  ]);
 });
 
 test("coupled provisioning helpers and direct account capabilities API validate, couple, and fail closed", async () => {

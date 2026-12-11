@@ -145,6 +145,7 @@ describe("Eliminate Duplicate CCCD & Retire Withdraw — PG18 Acceptance Suite",
   let allMigs = [];
   let preCutoffMigs = [];
   let preCutoffDir = "";
+  let targetOnlyDir = "";
   let dbMainUrl = "";
   let dbMain = null;
 
@@ -373,6 +374,11 @@ describe("Eliminate Duplicate CCCD & Retire Withdraw — PG18 Acceptance Suite",
     await mkdir(preCutoffDir, { recursive: true });
     for (const f of preCutoffMigs) {
       await copyFile(path.join(MIGRATION_DIR, f), path.join(preCutoffDir, f));
+    }
+    targetOnlyDir = path.join(tmpDir, "target-only-migs");
+    await mkdir(targetOnlyDir, { recursive: true });
+    for (const f of [...preCutoffMigs, ELIMINATE_DUPLICATE_CCCD_MIGRATION_NAME]) {
+      await copyFile(path.join(MIGRATION_DIR, f), path.join(targetOnlyDir, f));
     }
 
     dbMainUrl = `postgresql://postgres@127.0.0.1:${port}/postgres`;
@@ -761,7 +767,7 @@ describe("Eliminate Duplicate CCCD & Retire Withdraw — PG18 Acceptance Suite",
     );
 
     const crmApply = await runMigrationApply({
-      directory: MIGRATION_DIR,
+      directory: targetOnlyDir,
       loadConfig: async () => ({
         databaseUrl: `postgresql://postgres@127.0.0.1:${port}/elim_dup_crm`,
         projectRef: "pg18crm",
