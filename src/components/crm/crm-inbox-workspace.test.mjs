@@ -912,7 +912,7 @@ describe("CRM Phase 3 Omnichannel Inbox UI", () => {
     );
 
     const mgmtSrc = readRel("src/components/crm/crm-management-workspace.tsx");
-    assert.match(mgmtSrc, /if \(isBodOnly \|\| !canAdminPolicy\) return;/);
+    assert.match(mgmtSrc, /if \(!canManageCrm \|\| !canAdminPolicy\) return;/);
     assert.match(mgmtSrc, /Kết nối Kênh Zalo OA & Fanpage/);
     assert.doesNotMatch(mgmtSrc, /encrypted_access_token/);
     assert.doesNotMatch(mgmtSrc, /encrypted_refresh_token/);
