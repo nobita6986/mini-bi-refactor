@@ -15,9 +15,17 @@ import {
 } from "./auth-ui.ts";
 
 test("safe destination allowlist: static routes, allowlisted tabs, and canonical /admin/departments/<uuid>", () => {
-  assert.equal(resolveSafeAuthDestination(null), "/dashboard");
-  assert.equal(resolveSafeAuthDestination(undefined), "/dashboard");
-  assert.equal(resolveSafeAuthDestination(""), "/dashboard");
+  assert.equal(resolveSafeAuthDestination(null), "/");
+  assert.equal(resolveSafeAuthDestination(undefined), "/");
+  assert.equal(resolveSafeAuthDestination(""), "/");
+  assert.equal(resolveSafeAuthDestination("/"), "/");
+  assert.equal(resolveSafeAuthDestination("/?focus=crm"), "/?focus=crm");
+  assert.equal(resolveSafeAuthDestination("/?focus=crm&evil=1"), "/?focus=crm");
+  assert.equal(resolveSafeAuthDestination("/?focus=other&evil=1"), "/");
+  assert.equal(resolveSafeAuthDestination("/#top"), "/");
+  assert.equal(resolveSafeAuthDestination("/?focus=crm#top"), "/?focus=crm");
+  assert.equal(resolveSafeAuthDestination("/profile"), "/profile");
+  assert.equal(resolveSafeAuthDestination("/profile?evil=1"), "/profile");
   assert.equal(resolveSafeAuthDestination("/dashboard"), "/dashboard");
   assert.equal(resolveSafeAuthDestination("/direct-entry"), "/direct-entry");
   assert.equal(resolveSafeAuthDestination("/dashboard?tab=1"), "/dashboard");
@@ -83,7 +91,7 @@ test("reject absolute, protocol-relative, encoded and out-of-allowlist destinati
     "/direct-entry-extra", "/dashboard/../direct-entry", "javascript:alert(1)",
     "/dashboard%00", "/partner", "/worker/profile",
   ]) {
-    assert.equal(resolveSafeAuthDestination(next), "/dashboard", next);
+    assert.equal(resolveSafeAuthDestination(next), "/", next);
   }
 });
 
@@ -137,11 +145,14 @@ test("resolvePostLoginDestination separates BI employees and partner accounts sa
     "/partner/change-password",
   ]);
 
-  // Regular BI employee stays on BI allowlist
+  // Regular BI employee stays on BI allowlist and defaults to /
   assert.equal(resolvePostLoginDestination({ partner_account: undefined }, "/direct-entry"), "/direct-entry");
-  assert.equal(resolvePostLoginDestination({ partner_account: undefined }, "/partner"), "/dashboard");
-  assert.equal(resolvePostLoginDestination({ partner_account: undefined }, "/partner/recruitment"), "/dashboard");
-  assert.equal(resolvePostLoginDestination({ ok: true, actor: {} }, "//evil.example"), "/dashboard");
+  assert.equal(resolvePostLoginDestination({ partner_account: undefined }, "/"), "/");
+  assert.equal(resolvePostLoginDestination({ partner_account: undefined }, "/?focus=crm"), "/?focus=crm");
+  assert.equal(resolvePostLoginDestination({ partner_account: undefined }, "/profile"), "/profile");
+  assert.equal(resolvePostLoginDestination({ partner_account: undefined }, "/partner"), "/");
+  assert.equal(resolvePostLoginDestination({ partner_account: undefined }, "/partner/recruitment"), "/");
+  assert.equal(resolvePostLoginDestination({ ok: true, actor: {} }, "//evil.example"), "/");
 
   // Voluntary password change: even legacy ACTIVE_MUST_CHANGE_PASSWORD routes directly to portal
   assert.equal(
@@ -261,7 +272,7 @@ test("worker portal destinations & worker login error messages stay isolated and
   );
 
   // Non-worker employees cannot be redirected into /worker/*
-  assert.equal(resolvePostLoginDestination({ partner_account: undefined }, "/worker/profile"), "/dashboard");
+  assert.equal(resolvePostLoginDestination({ partner_account: undefined }, "/worker/profile"), "/");
 });
 
 test("resolvePostLoginDestination only routes Full Admin BI staff to maintenance recovery when biMaintenanceActive is true", () => {
@@ -328,7 +339,7 @@ test("resolvePostLoginDestination only routes Full Admin BI staff to maintenance
   );
   assert.equal(
     resolvePostLoginDestination(fullAdmin, null, { biMaintenanceActive: false }),
-    "/dashboard",
+    "/",
   );
   assert.equal(
     resolvePostLoginDestination(fullAdmin, "/direct-entry", { biMaintenanceActive: false }),
@@ -338,7 +349,7 @@ test("resolvePostLoginDestination only routes Full Admin BI staff to maintenance
   // Non-Full-Admin staff: never redirected to maintenance recovery
   assert.equal(
     resolvePostLoginDestination(missingCapStaff, null, { biMaintenanceActive: true }),
-    "/dashboard",
+    "/",
   );
   assert.equal(
     resolvePostLoginDestination(missingCapStaff, "/direct-entry", { biMaintenanceActive: true }),
@@ -346,11 +357,11 @@ test("resolvePostLoginDestination only routes Full Admin BI staff to maintenance
   );
   assert.equal(
     resolvePostLoginDestination(teamScopedStaff, null, { biMaintenanceActive: true }),
-    "/dashboard",
+    "/",
   );
   assert.equal(
     resolvePostLoginDestination({ ok: true, actor: {} }, null, { biMaintenanceActive: true }),
-    "/dashboard",
+    "/",
   );
 
   // Vendor & CTV: never overridden to /admin/settings/maintenance when BI maintenance is active

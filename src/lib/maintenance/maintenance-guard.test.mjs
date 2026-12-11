@@ -134,6 +134,7 @@ test("proxy maintenance guard enforces independent BI and Portal scopes + exempt
   for (const biPage of [
     "/",
     "/dashboard",
+    "/profile",
     "/direct-entry/workers",
     "/finance/reports",
     "/attendance/workers",
@@ -183,6 +184,8 @@ test("proxy maintenance guard enforces independent BI and Portal scopes + exempt
     "/api/bulletins",
     "/api/crm/today",
     "/api/crm/leads",
+    "/api/home/summary",
+    "/api/hrp-profiles/me",
   ]) {
     const res = evaluateProxyMaintenance({
       pathname: biApi,
@@ -203,7 +206,15 @@ test("proxy maintenance guard enforces independent BI and Portal scopes + exempt
     });
   }
 
-  // Public Jobs host stays open when only BI maintenance is ON
+  // Public Jobs host (including / rewrite) stays open when only BI maintenance is ON
+  assert.equal(
+    evaluateProxyMaintenance({
+      pathname: "/",
+      hostRole: "public-jobs",
+      maintenance: biOnly,
+    }),
+    null,
+  );
   assert.equal(
     evaluateProxyMaintenance({
       pathname: "/viec-lam",
@@ -576,7 +587,7 @@ test("auth routes enforce maintenance scopes and Full Admin recovery path", asyn
       null,
       { biMaintenanceActive: true },
     ),
-    "/dashboard",
+    "/",
   );
 
   // 4c. Both BI & Portal maintenance ON: Full Admin allowed (200 -> maintenance path); normal HRP staff -> 503 (bi);

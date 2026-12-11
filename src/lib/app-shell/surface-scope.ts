@@ -66,7 +66,7 @@ export function resolveAppShellBrandHref({
         ? "/worker/profile"
         : actor?.partner_account
           ? "/partner"
-          : "/dashboard";
+          : "/";
   }
 }
 

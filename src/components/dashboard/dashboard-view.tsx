@@ -44,6 +44,7 @@ import { TeamDashboardView } from "./team-dashboard-view";
 import { TrendChart } from "./trend-chart";
 import { BodDashboardTabs } from "./bod-dashboard-tabs";
 import { DashboardDesk } from "./dashboard-desk";
+import { OverviewModeSwitcher } from "@/components/home/overview-mode-switcher";
 
 function FullList({ buckets }: { buckets: Record<string, ReportingBucket> }) {
   return <BucketList buckets={buckets} />;
@@ -73,6 +74,9 @@ export function DashboardView({
         data-bi-page-frame="true"
         className="mx-auto w-full max-w-[1440px] flex-1 px-4 py-4 sm:px-6 sm:py-6"
       >
+        <div className="mb-4">
+          <OverviewModeSwitcher activeMode="dashboard" />
+        </div>
         <ReportError report={report} />
       </main>
     );
@@ -86,6 +90,9 @@ export function DashboardView({
         data-bi-page-frame="true"
         className="mx-auto w-full max-w-[1440px] flex-1 px-4 py-4 sm:px-6 sm:py-6"
       >
+        <div className="mb-4">
+          <OverviewModeSwitcher activeMode="dashboard" />
+        </div>
         <ErrorState
           title="Không xác định được phạm vi báo cáo"
           detail="Phiên hiện tại chưa có phạm vi báo cáo hợp lệ nên dữ liệu không được hiển thị. Vui lòng tải lại trang; nếu vẫn lỗi, liên hệ quản trị viên."

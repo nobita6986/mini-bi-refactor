@@ -1,0 +1,330 @@
+import "server-only";
+
+import type { DirectEntrySessionResult } from "../auth/direct-entry-session-core.ts";
+import { failJson, isUuid, noStoreJson } from "../http/direct-entry-api-guard.ts";
+import type { OrgMaintenanceState } from "../maintenance/contract.ts";
+import { evaluateProxyMaintenance } from "../maintenance/maintenance-guard.ts";
+import { getServerMaintenanceState } from "../maintenance/server-maintenance.ts";
+import { createServiceSupabaseClient } from "../supabase/server.ts";
+import type { HomeCardBod0Pii, HomeSummaryPayload } from "./home-contract.ts";
+
+export const HOME_BOD_CACHE_TTL_MS = 30_000;
+const HOME_BOD_CACHE_MAX_KEYS = 64;
+const HOME_BOD_CACHE_SYMBOL = Symbol.for("mini-bi.home-bod-cache.v1");
+
+const DISALLOWED_AUTHORITY_HEADERS = [
+  "x-app-user-id",
+  "x-actor-id",
+  "x-auth-subject",
+  "x-user-id",
+  "x-capabilities",
+  "x-scope",
+  "x-authority-source",
+  "x-department-id",
+  "x-department-key",
+  "x-approver-id",
+] as const;
+
+export type HomeActorRef = {
+  auth_subject: string;
+  app_user_id: string;
+};
+
+export type HomeErrorCode =
+  | "UNAUTHENTICATED"
+  | "ACTOR_NOT_AVAILABLE"
+  | "EXTERNAL_ACCOUNT_FORBIDDEN"
+  | "HOME_FORBIDDEN"
+  | "DISALLOWED_AUTHORITY_HEADER"
+  | "INVALID_QUERY"
+  | "HOME_UNAVAILABLE";
+
+export type HomeRepoResult<T = HomeSummaryPayload> =
+  | { ok: true; data: T }
+  | { ok: false; code: HomeErrorCode };
+
+export type HomeRpcCaller = (
+  fn: string,
+  args: Record<string, unknown>,
+) => Promise<{
+  data: unknown;
+  error: { code?: string; message?: string; details?: string } | null;
+}>;
+
+type BodCacheEntry = {
+  value: HomeCardBod0Pii;
+  expiresAt: number;
+};
+
+function getBodCacheMap(): Map<string, BodCacheEntry> {
+  const globalStore = globalThis as Record<PropertyKey, unknown>;
+  let store = globalStore[HOME_BOD_CACHE_SYMBOL] as Map<string, BodCacheEntry> | undefined;
+  if (!store) {
+    store = new Map<string, BodCacheEntry>();
+    globalStore[HOME_BOD_CACHE_SYMBOL] = store;
+  }
+  return store;
+}
+
+export function invalidateHomeBodCache(): void {
+  getBodCacheMap().clear();
+}
+
+export function buildBodPermissionCacheKey(payload: HomeSummaryPayload): string {
+  const caps = payload.capabilities;
+  const audience = caps?.recruitment_reporting_audience ?? "none";
+  const isAdmin = Boolean(caps?.is_full_admin);
+  const isBod = Boolean(caps?.is_bod);
+  const canCrmBod = Boolean(caps?.can_view_crm_bod_analytics);
+  const canCrmManage = Boolean(caps?.can_manage_crm);
+  const canAdminCrm = Boolean(caps?.can_admin_crm);
+  const canVendorFin = Boolean(caps?.can_view_vendor_finance);
+  const canVendorFinAll = Boolean(caps?.can_view_vendor_finance_all);
+  return `bod:aud=${audience}:adm=${isAdmin ? 1 : 0}:bod=${isBod ? 1 : 0}:crma=${canCrmBod ? 1 : 0}:crmm=${canCrmManage ? 1 : 0}:crmadm=${canAdminCrm ? 1 : 0}:vfin=${canVendorFin ? 1 : 0}:vfina=${canVendorFinAll ? 1 : 0}`;
+}
+
+function writeBodCacheEntry(
+  cache: Map<string, BodCacheEntry>,
+  key: string,
+  value: HomeCardBod0Pii,
+  nowMs: number,
+): void {
+  if (cache.has(key)) {
+    cache.delete(key);
+  }
+  while (cache.size >= HOME_BOD_CACHE_MAX_KEYS) {
+    const oldestKey = cache.keys().next().value;
+    if (oldestKey === undefined) break;
+    cache.delete(oldestKey);
+  }
+  cache.set(key, {
+    value,
+    expiresAt: nowMs + HOME_BOD_CACHE_TTL_MS,
+  });
+}
+
+function defaultServiceRpc(): HomeRpcCaller {
+  return async (fn, args) => {
+    const client = createServiceSupabaseClient();
+    const { data, error } = await client.rpc(fn, args);
+    return {
+      data,
+      error: error
+        ? { code: error.code, message: error.message, details: error.details }
+        : null,
+    };
+  };
+}
+
+export function mapHomeRpcError(error: {
+  code?: string | null;
+  message?: string | null;
+}): HomeErrorCode {
+  const sqlstate = (error.code ?? "").trim();
+  const message = (error.message ?? "").trim();
+  if (
+    sqlstate === "42501" ||
+    message.includes("Direct entry actor mapping is not active")
+  ) {
+    return "ACTOR_NOT_AVAILABLE";
+  }
+  if (sqlstate === "PT403" || message.includes("BI_HOME_FORBIDDEN")) {
+    return "HOME_FORBIDDEN";
+  }
+  return "HOME_UNAVAILABLE";
+}
+
+export type HomeRepository = {
+  getSummary(
+    actor: HomeActorRef,
+    options?: { fresh?: boolean },
+  ): Promise<HomeRepoResult<HomeSummaryPayload>>;
+};
+
+export function createHomeRepository(options?: {
+  rpc?: HomeRpcCaller;
+  now?: () => number;
+}): HomeRepository {
+  const rpc = options?.rpc ?? defaultServiceRpc();
+  const now = options?.now ?? Date.now;
+
+  return {
+    async getSummary(actor, callOptions) {
+      let rpcResult: Awaited<ReturnType<HomeRpcCaller>>;
+      try {
+        rpcResult = await rpc("bi_home_get_summary_v1", {
+          p_auth_subject: actor.auth_subject,
+          p_app_user_id: actor.app_user_id,
+        });
+      } catch {
+        return { ok: false, code: "HOME_UNAVAILABLE" };
+      }
+
+      if (rpcResult.error) {
+        return { ok: false, code: mapHomeRpcError(rpcResult.error) };
+      }
+      if (!rpcResult.data || typeof rpcResult.data !== "object" || Array.isArray(rpcResult.data)) {
+        return { ok: false, code: "HOME_UNAVAILABLE" };
+      }
+
+      const payload = rpcResult.data as HomeSummaryPayload;
+      const bodStatus = payload.cards_status?.card_bod_0pii;
+      const bodAuthorized =
+        Boolean(payload.capabilities?.can_view_bod_0pii) ||
+        (bodStatus !== undefined && bodStatus !== "disabled");
+
+      if (!bodAuthorized || bodStatus === "disabled") {
+        return { ok: true, data: payload };
+      }
+
+      const cache = getBodCacheMap();
+      const cacheKey = buildBodPermissionCacheKey(payload);
+      const currentTime = now();
+      const cached = cache.get(cacheKey);
+      const fresh = callOptions?.fresh === true;
+
+      if (!fresh && cached && currentTime < cached.expiresAt) {
+        return {
+          ok: true,
+          data: {
+            ...payload,
+            card_bod_0pii: cached.value,
+            cards_status: {
+              ...payload.cards_status,
+              card_bod_0pii: "ok",
+            },
+          },
+        };
+      }
+
+      if (bodStatus === "ok" && payload.card_bod_0pii != null) {
+        writeBodCacheEntry(cache, cacheKey, payload.card_bod_0pii, currentTime);
+      }
+
+      return { ok: true, data: payload };
+    },
+  };
+}
+
+export type HomeApiDependencies = {
+  resolveSession: () => Promise<DirectEntrySessionResult>;
+  repository: HomeRepository;
+  getMaintenanceState?: () => Promise<OrgMaintenanceState>;
+};
+
+export function homeHttpStatusForError(code: HomeErrorCode): number {
+  switch (code) {
+    case "UNAUTHENTICATED":
+      return 401;
+    case "ACTOR_NOT_AVAILABLE":
+    case "EXTERNAL_ACCOUNT_FORBIDDEN":
+    case "HOME_FORBIDDEN":
+      return 403;
+    case "DISALLOWED_AUTHORITY_HEADER":
+    case "INVALID_QUERY":
+      return 400;
+    case "HOME_UNAVAILABLE":
+      return 503;
+  }
+}
+
+function homeError(code: HomeErrorCode): Response {
+  return failJson(code, homeHttpStatusForError(code));
+}
+
+function hasDisallowedAuthorityHeaders(request: Request): boolean {
+  for (const headerName of DISALLOWED_AUTHORITY_HEADERS) {
+    if (request.headers.get(headerName) !== null) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function parseFreshQuery(request: Request): { ok: true; fresh: boolean } | { ok: false } {
+  let url: URL;
+  try {
+    url = new URL(request.url);
+  } catch {
+    return { ok: false };
+  }
+  const rawFresh = url.searchParams.get("fresh");
+  if (rawFresh === null || rawFresh === "" || rawFresh === "0" || rawFresh === "false") {
+    return { ok: true, fresh: false };
+  }
+  if (rawFresh === "1" || rawFresh === "true") {
+    return { ok: true, fresh: true };
+  }
+  return { ok: false };
+}
+
+export async function handleGetHomeSummary(
+  request: Request,
+  dependencies: HomeApiDependencies,
+): Promise<Response> {
+  if (hasDisallowedAuthorityHeaders(request)) {
+    return homeError("DISALLOWED_AUTHORITY_HEADER");
+  }
+
+  const getMaintenance = dependencies.getMaintenanceState ?? getServerMaintenanceState;
+  const maintenance = await getMaintenance();
+  const maintenanceBlock = evaluateProxyMaintenance({
+    pathname: "/api/home/summary",
+    hostRole: "bi",
+    maintenance,
+  });
+  if (maintenanceBlock) {
+    return maintenanceBlock;
+  }
+
+  const query = parseFreshQuery(request);
+  if (!query.ok) {
+    return homeError("INVALID_QUERY");
+  }
+
+  let session: DirectEntrySessionResult;
+  try {
+    session = await dependencies.resolveSession();
+  } catch {
+    return homeError("HOME_UNAVAILABLE");
+  }
+
+  if (!session.actor.ok) {
+    return homeError(
+      session.actor.reason === "UNAUTHENTICATED"
+        ? "UNAUTHENTICATED"
+        : "ACTOR_NOT_AVAILABLE",
+    );
+  }
+
+  const actor = session.actor.actor;
+  if (!actor) {
+    return homeError("ACTOR_NOT_AVAILABLE");
+  }
+
+  if (actor.partner_account != null || actor.worker_account != null) {
+    return homeError("EXTERNAL_ACCOUNT_FORBIDDEN");
+  }
+
+  if (
+    actor.enabled !== true ||
+    !isUuid(actor.auth_subject) ||
+    !isUuid(actor.app_user_id)
+  ) {
+    return homeError("ACTOR_NOT_AVAILABLE");
+  }
+
+  const result = await dependencies.repository.getSummary(
+    {
+      auth_subject: actor.auth_subject.toLowerCase(),
+      app_user_id: actor.app_user_id.toLowerCase(),
+    },
+    { fresh: query.fresh },
+  );
+
+  if (!result.ok) {
+    return homeError(result.code);
+  }
+
+  return noStoreJson({ ok: true, data: result.data }, 200);
+}

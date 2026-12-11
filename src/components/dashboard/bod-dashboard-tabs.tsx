@@ -6,6 +6,7 @@ import { parseAsString, useQueryStates } from "nuqs";
 import type { ReportingData } from "@/lib/reporting/p1-reporting";
 import type { ReportingOptionsResult } from "@/lib/reporting/p1-options-server";
 import { CccdReviewPanel } from "@/components/reporting/cccd-review-panel";
+import { OverviewModeSwitcher } from "@/components/home/overview-mode-switcher";
 import { DetailedRecruitmentMatrixPanel } from "./detailed-recruitment-matrix-panel";
 import { TeamReportView, type TeamReportViewConfig } from "./team-report-view";
 
@@ -163,34 +164,43 @@ export function BodDashboardTabs({
       className="mx-auto flex w-full max-w-[1440px] flex-1 flex-col px-4 py-4 sm:px-6 sm:py-6"
       aria-busy={isPending}
     >
-      {showTabList ? (
-        <div
-          role="tablist"
-          data-bi-report-tabs="true"
-          aria-label="Báo cáo"
-          className="inline-flex max-w-full flex-nowrap items-center gap-1 self-start overflow-x-auto rounded-[20px] border border-border/80 bg-surface p-1 shadow-[var(--shadow-card)] md:rounded-full"
-        >
-          {visibleTabs.map((tab, index) => (
-            <button
-              key={tab.key}
-              ref={(element) => { tabRefs.current[index] = element; }}
-              type="button"
-              role="tab"
-              id={`bod-tab-${tab.key}`}
-              aria-selected={activeTab === tab.key}
-              aria-controls={tab.panelId}
-              tabIndex={activeTab === tab.key ? 0 : -1}
-              onClick={() => selectTab(tab.key)}
-              onKeyDown={(event) => onTabKeyDown(event, index)}
-              className={`min-h-11 shrink-0 whitespace-nowrap rounded-full px-4 text-sm transition-[color,background-color,box-shadow] duration-[var(--ui-motion-tab,200ms)] ease-[var(--ui-motion-ease,cubic-bezier(0.22,1,0.36,1))] motion-reduce:transition-none focus:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 sm:min-h-9 ${activeTab === tab.key
-                ? "bg-primary font-semibold text-on-primary shadow-[0_6px_16px_-6px_var(--primary)]"
-                : "font-medium text-muted hover:bg-surface-muted hover:text-[var(--navy)]"}`}
-            >
-              {tab.label}
-            </button>
-          ))}
-        </div>
-      ) : null}
+      <div
+        className={
+          showTabList
+            ? "flex flex-wrap items-center justify-between gap-3"
+            : "mb-1 flex flex-wrap items-center justify-between gap-3"
+        }
+      >
+        <OverviewModeSwitcher activeMode="dashboard" />
+        {showTabList ? (
+          <div
+            role="tablist"
+            data-bi-report-tabs="true"
+            aria-label="Báo cáo"
+            className="inline-flex max-w-full flex-nowrap items-center gap-1 self-start overflow-x-auto rounded-[20px] border border-border/80 bg-surface p-1 shadow-[var(--shadow-card)] md:rounded-full"
+          >
+            {visibleTabs.map((tab, index) => (
+              <button
+                key={tab.key}
+                ref={(element) => { tabRefs.current[index] = element; }}
+                type="button"
+                role="tab"
+                id={`bod-tab-${tab.key}`}
+                aria-selected={activeTab === tab.key}
+                aria-controls={tab.panelId}
+                tabIndex={activeTab === tab.key ? 0 : -1}
+                onClick={() => selectTab(tab.key)}
+                onKeyDown={(event) => onTabKeyDown(event, index)}
+                className={`min-h-11 shrink-0 whitespace-nowrap rounded-full px-4 text-sm transition-[color,background-color,box-shadow] duration-[var(--ui-motion-tab,200ms)] ease-[var(--ui-motion-ease,cubic-bezier(0.22,1,0.36,1))] motion-reduce:transition-none focus:outline-none focus-visible:ring-2 focus-visible:ring-ring/40 sm:min-h-9 ${activeTab === tab.key
+                  ? "bg-primary font-semibold text-on-primary shadow-[0_6px_16px_-6px_var(--primary)]"
+                  : "font-medium text-muted hover:bg-surface-muted hover:text-[var(--navy)]"}`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+        ) : null}
+      </div>
 
       {activeTab === "general" ? (
         <div

@@ -24,10 +24,13 @@ const BI_MAINTENANCE_API_PREFIXES = [
   "/api/workforce",
   "/api/bulletins",
   "/api/crm",
+  "/api/home",
+  "/api/hrp-profiles",
 ] as const;
 
 const BI_MAINTENANCE_PAGE_PREFIXES = [
   "/dashboard",
+  "/profile",
   "/direct-entry",
   "/finance",
   "/attendance",
@@ -57,6 +60,7 @@ const PORTAL_MAINTENANCE_PREFIXES = [
 function normalizePathname(pathname: string): string {
   if (!pathname) return "/";
   const trimmed = pathname.trim();
+  if (!trimmed) return "/";
   if (trimmed.length > 1 && trimmed.endsWith("/")) {
     return trimmed.slice(0, -1);
   }

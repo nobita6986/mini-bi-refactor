@@ -1,10 +1,13 @@
-import { Suspense } from "react";
 import { redirect } from "next/navigation";
 import { connection } from "next/server";
 
-import { AccessDenied } from "@/components/auth/access-denied";
-import { CrmTodayWorkspace } from "@/components/crm/crm-today-workspace";
-import { resolveCrmAccessForRequest } from "@/lib/navigation/resolve-nav-actor";
+import { AccessDenied, AccountUnavailable } from "@/components/auth/access-denied";
+import { TemporaryUnavailable } from "@/components/auth/temporary-unavailable";
+import { decideSessionPageAccess } from "@/lib/auth/session-page-access";
+import {
+  resolveActorForRequest,
+  resolveCrmAccessForRequest,
+} from "@/lib/navigation/resolve-nav-actor";
 
 export const dynamic = "force-dynamic";
 
@@ -14,18 +17,35 @@ export const metadata = {
 
 export default async function CrmTodayPage() {
   await connection();
-  const access = await resolveCrmAccessForRequest();
+  const actor = await resolveActorForRequest().catch(() => null);
 
-  if (!access.canOperateLeads && access.canViewBodAnalytics) {
-    redirect("/crm/management?tab=analytics");
+  switch (decideSessionPageAccess(actor)) {
+    case "REDIRECT_LOGIN":
+      redirect("/login?next=%2F%3Ffocus%3Dcrm");
+    case "ACCOUNT_UNAVAILABLE":
+      return <AccountUnavailable />;
+    case "TEMPORARY_UNAVAILABLE":
+      return <TemporaryUnavailable />;
+    case "ALLOW":
+      break;
   }
-  if (!access.canOperateLeads) {
+
+  if (!actor?.ok) {
+    return <TemporaryUnavailable />;
+  }
+  if (actor.actor.partner_account) {
+    redirect("/partner");
+  }
+  if (actor.actor.worker_account) {
     return <AccessDenied />;
   }
 
-  return (
-    <Suspense fallback={null}>
-      <CrmTodayWorkspace access={access} />
-    </Suspense>
-  );
+  const access = await resolveCrmAccessForRequest();
+  if (access.canOperateLeads) {
+    redirect("/?focus=crm");
+  }
+  if (access.canViewBodAnalytics) {
+    redirect("/crm/management?tab=analytics");
+  }
+  return <AccessDenied />;
 }

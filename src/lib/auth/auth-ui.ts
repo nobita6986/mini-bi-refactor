@@ -4,8 +4,10 @@
 export const BI_MAINTENANCE_ADMIN_PATH = "/admin/settings/maintenance";
 
 export const SAFE_AUTH_DESTINATIONS = [
+  "/",
   "/dashboard",
   "/dashboard/account/password",
+  "/profile",
   "/direct-entry",
   "/direct-entry/workers",
   "/direct-entry/change-requests",
@@ -250,11 +252,11 @@ function splitPathAndQuery(
 
 /**
  * Chi cho phep destination noi bo da xac thuc va tai tao lai query param
- * trong allowlist cua tung route; moi thu khac ve /dashboard.
+ * trong allowlist cua tung route; moi thu khac ve /.
  */
 export function resolveSafeAuthDestination(next: string | null | undefined): string {
   const parsed = splitPathAndQuery(next);
-  if (!parsed) return "/dashboard";
+  if (!parsed) return "/";
   const { path, searchParams } = parsed;
 
   const deptMatch = ADMIN_DEPARTMENT_DETAIL_PATH_RE.exec(path);
@@ -282,7 +284,11 @@ export function resolveSafeAuthDestination(next: string | null | undefined): str
   }
 
   if (!STATIC_SAFE_AUTH_DESTINATION_SET.has(path)) {
-    return "/dashboard";
+    return "/";
+  }
+
+  if (path === "/") {
+    return searchParams.get("focus") === "crm" ? "/?focus=crm" : "/";
   }
 
   if (path === "/direct-entry/workers") {

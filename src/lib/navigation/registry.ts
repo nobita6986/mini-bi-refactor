@@ -20,7 +20,6 @@ import {
   BarChart3,
   Briefcase,
   Building2,
-  CalendarClock,
   CalendarDays,
   CheckCircle2,
   ClipboardList,
@@ -57,6 +56,7 @@ import {
 } from "lucide-react";
 
 import {
+  decideNavEntryVisibility,
   resolveWorkReportManagementPath,
   type NavActorProjection,
 } from "./registry-capability.ts";
@@ -218,8 +218,10 @@ export const NAV_ENTRIES: ReadonlyArray<NavEntry> = [
   {
     id: "dashboard",
     label: "Tổng quan",
-    path: "/dashboard",
-    description: "Báo cáo tổng quan theo dự án, người tuyển, HRP/Vendor.",
+    path: "/",
+    exactPaths: ["/", "/crm"],
+    matchPaths: ["/dashboard"],
+    description: "Không gian làm việc trong ngày và báo cáo tổng quan tuyển dụng.",
     icon: LayoutDashboard,
     status: "current",
     capability: "any",
@@ -405,18 +407,6 @@ export const NAV_ENTRIES: ReadonlyArray<NavEntry> = [
   },
 
   // CRM
-  {
-    id: "crm-today",
-    label: "Hôm nay",
-    path: "/crm",
-    exactPaths: ["/crm"],
-    description: "Không gian làm việc trong ngày: lịch hẹn, gọi lại và dẫn nhập nhanh.",
-    icon: CalendarClock,
-    status: "current",
-    capability: "crm_operate",
-    group: "crm",
-    visibility: { desktop: true, mobile: true },
-  },
   {
     id: "crm-leads",
     label: "Hồ sơ & Chăm sóc",
@@ -878,6 +868,80 @@ export function projectNavMenuEntries(
       ? { badgeCount: pendingLeaveApprovalCount }
       : {}),
   }));
+}
+
+const BI_WORK_REPORTS_NAV_ENTRY_IDS = new Set([
+  "work-reports",
+  "work-report-assignments",
+  "work-report-reviews",
+  "work-report-analytics",
+  "work-report-templates",
+  "work-report-delegations",
+]);
+
+const BI_DIRECT_ENTRY_API_GATED_IDS = new Set([
+  "crm-leads",
+  "crm-inbox",
+  "crm-management",
+  "finance",
+  "finance-reports",
+  "leave",
+  "leave-approvals",
+  "attendance-explanations",
+  "leave-admin",
+  "salary-advances",
+  "recruitment-posts",
+  "bulletins",
+]);
+
+const BI_EXTERNAL_PORTAL_ENTRY_IDS = new Set([
+  "partner-public-jobs",
+  "partner-recruitment",
+  "partner-workers",
+  "partner-finance",
+  "partner-profile",
+  "worker-profile",
+  "worker-history",
+  "worker-account",
+  "worker-attendance",
+]);
+
+/**
+ * Resolves the serialized BI-internal menu entries allowed for an actor under
+ * the same viewport/capability/feature-flag gates as `AppShell`.
+ */
+export function resolveBiInternalMenuEntries(input: {
+  actor: NavActorProjection | null;
+  viewport?: "desktop" | "mobile";
+  directEntryEnabled: boolean;
+  env?: Record<string, string | undefined>;
+}): NavMenuEntry[] {
+  const env = input.env ?? process.env;
+  const viewport = input.viewport ?? "desktop";
+  const directEntryApiEnabled = env.DIRECT_ENTRY_API_ENABLED === "true";
+  const workReportsEnabled = env.WORK_REPORTS_API_ENABLED === "true";
+  const workerAttendanceReportEnabled =
+    directEntryApiEnabled && env.WORKER_ATTENDANCE_ENABLED === "true";
+
+  const entries = filterEntriesForActor({
+    viewport,
+    directEntryEnabled: input.directEntryEnabled,
+    actor: input.actor,
+    decide: (entry) => {
+      if (BI_EXTERNAL_PORTAL_ENTRY_IDS.has(entry.id)) return false;
+      if (BI_WORK_REPORTS_NAV_ENTRY_IDS.has(entry.id) && !workReportsEnabled) return false;
+      if (BI_DIRECT_ENTRY_API_GATED_IDS.has(entry.id) && !directEntryApiEnabled) return false;
+      if (entry.id === "worker-attendance-report" && !workerAttendanceReportEnabled) return false;
+      return decideNavEntryVisibility({
+        capabilityKey: entry.capability,
+        actor: input.actor,
+        viewport,
+        entryVisibleInViewport: entry.visibility[viewport],
+      });
+    },
+  });
+
+  return projectNavMenuEntries(entries, input.actor);
 }
 
 export type NavSearchParamsInput =
