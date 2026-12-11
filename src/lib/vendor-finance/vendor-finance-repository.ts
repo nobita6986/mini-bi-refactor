@@ -250,6 +250,7 @@ export type VendorFinanceRepository = {
     input: VendorFinanceActorRef & {
       partner_kind?: VendorFinancePartnerKind;
       project_id: string;
+      period_id?: string | null;
       contract_type: ClassifiedVendorFinanceContractType;
       vendor_id: string;
       entry_type: NormalVendorFinanceEntryType;
@@ -309,6 +310,7 @@ export type VendorFinanceRepository = {
       partner_kind?: VendorFinancePartnerKind;
       vendor_id: string;
       project_id: string;
+      period_id?: string | null;
       contract_type: ClassifiedVendorFinanceContractType;
       amount_minor: string;
       effective_date: string;
@@ -324,6 +326,7 @@ export type VendorFinanceRepository = {
       partner_kind?: VendorFinancePartnerKind;
       vendor_id: string;
       project_id: string;
+      period_id?: string | null;
       contract_type: ClassifiedVendorFinanceContractType;
       payment_amount_minor: string;
       offset_amount_minor: string;
@@ -610,6 +613,7 @@ const KNOWN_RPC_TOKENS: ReadonlyArray<readonly [string, VendorFinanceErrorCode]>
   ["FINANCE_PERIOD_NOT_FOUND", "FINANCE_PERIOD_NOT_FOUND"],
   ["FINANCE_PERIOD_OVERLAP", "FINANCE_PERIOD_OVERLAP"],
   ["FINANCE_PERIOD_INVALID", "FINANCE_PERIOD_INVALID"],
+  ["FINANCE_PERIOD_REQUIRED", "FINANCE_PERIOD_REQUIRED"],
   ["FINANCE_PERIOD_CLOSED", "FINANCE_PERIOD_CLOSED"],
   ["VENDOR_FINANCE_CONTRACT_TYPE_INVALID", "VENDOR_FINANCE_CONTRACT_TYPE_INVALID"],
   ["VENDOR_FINANCE_PROJECT_ACCESS_DENIED", "VENDOR_FINANCE_PROJECT_ACCESS_DENIED"],
@@ -1276,6 +1280,7 @@ export function createVendorFinanceRepository(
           ...(input.reference_document_no
             ? { p_reference_document_no: input.reference_document_no }
             : {}),
+          ...(input.period_id !== undefined ? { p_period_id: input.period_id } : {}),
         },
         projectApplySharedAdvanceOffsetMutation,
       );
@@ -1304,6 +1309,7 @@ export function createVendorFinanceRepository(
           ...(input.reference_document_no
             ? { p_reference_document_no: input.reference_document_no }
             : {}),
+          ...(input.period_id !== undefined ? { p_period_id: input.period_id } : {}),
         },
         projectRecordPaymentWithOffsetMutation,
       );
@@ -1351,6 +1357,7 @@ export function createVendorFinanceRepository(
           ...(input.reference_document_no
             ? { p_reference_document_no: input.reference_document_no }
             : {}),
+          ...(input.period_id !== undefined ? { p_period_id: input.period_id } : {}),
         },
         projectRecordEntryMutation,
       );
@@ -1369,6 +1376,7 @@ export function createVendorFinanceRepository(
             partner_kind: item.partner_kind,
             partner_id: item.partner_id,
             project_id: item.project_id,
+            period_id: item.period_id,
             contract_type: item.contract_type,
             entry_type: item.entry_type,
             amount_minor: item.amount_minor,
@@ -1395,6 +1403,7 @@ export function createVendorFinanceRepository(
             partner_kind: item.partner_kind,
             partner_id: item.partner_id,
             project_id: item.project_id,
+            period_id: item.period_id,
             contract_type: item.contract_type,
             entry_type: item.entry_type,
             amount_minor: item.amount_minor,

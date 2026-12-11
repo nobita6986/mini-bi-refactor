@@ -49,6 +49,32 @@ const TEST_CONTEXT = {
       tax_type: "TNCN",
     },
   ],
+  periods: [
+    {
+      period_id: "90000000-0000-4000-8000-000000000010",
+      period_code: "2026-10",
+      label: "Tháng 10/2026",
+      start_date: "2026-10-01",
+      end_date: "2026-10-31",
+      status: "CLOSED",
+    },
+    {
+      period_id: "90000000-0000-4000-8000-000000000011",
+      period_code: "2026-11",
+      label: "Tháng 11/2026",
+      start_date: "2026-11-01",
+      end_date: "2026-11-30",
+      status: "OPEN",
+    },
+    {
+      period_id: "90000000-0000-4000-8000-000000000012",
+      period_code: "2026-12",
+      label: "Tháng 12/2026",
+      start_date: "2026-12-01",
+      end_date: "2026-12-31",
+      status: "OPEN",
+    },
+  ],
 };
 
 test("buildVendorFinanceBulkTemplateXlsx + round-trip parse and formula injection escape", async () => {
@@ -58,6 +84,7 @@ test("buildVendorFinanceBulkTemplateXlsx + round-trip parse and formula injectio
     projects: TEST_CONTEXT.projects,
     vendors: TEST_CONTEXT.vendors.slice(0, 3),
     collaborators: TEST_CONTEXT.collaborators,
+    periods: TEST_CONTEXT.periods.filter((p) => p.status === "OPEN"),
   });
 
   const wb = new ExcelJS.Workbook();
@@ -67,8 +94,14 @@ test("buildVendorFinanceBulkTemplateXlsx + round-trip parse and formula injectio
   assert.ok(mainSheet, "Nhap_Cong_No sheet exists");
   assert.ok(refSheet, "Danh_Muc_Tham_Chieu sheet exists");
   assert.equal(mainSheet.getCell("C2").value, "'=CMD()");
+  assert.equal(mainSheet.getCell("E2").value, "Kỳ công nợ mặc định:");
+  assert.equal(mainSheet.getCell("F2").value ?? "", "");
+  assert.equal(mainSheet.getCell("G4").value, "Ngày thực hiện giao dịch");
+  assert.equal(mainSheet.getCell("M4").value, "Kỳ công nợ");
+  assert.equal(refSheet.getCell("K2").value, "2026-11");
 
   mainSheet.getCell("C2").value = "Công Ty Tnhh Hanbo Enc Vina";
+  mainSheet.getCell("F2").value = "2026-11";
   mainSheet.getCell("C5").value = "Đặng Anh Tuấn";
   mainSheet.getCell("D5").value = "Thời vụ";
   mainSheet.getCell("E5").value = "Ghi nhận phát sinh công nợ";
@@ -85,9 +118,11 @@ test("buildVendorFinanceBulkTemplateXlsx + round-trip parse and formula injectio
   mainSheet.getCell("H6").value = "Thanh toán CTV";
   mainSheet.getCell("I6").value = "PRJ_OTHER";
   mainSheet.getCell("J6").value = "CTV";
+  mainSheet.getCell("M6").value = "Tháng 12/2026";
 
   const filled = await wb.xlsx.writeBuffer();
   const parsed = await parseVendorFinanceBulkWorkbook(filled);
+  assert.equal(parsed.sheet_default_period_raw, "2026-11");
   assert.equal(parsed.rows.length, 2);
   assert.equal(parsed.parsed_positive_total_minor, "13478516");
   assert.equal(parsed.parsed_negative_total_minor, "500000");
@@ -98,12 +133,15 @@ test("buildVendorFinanceBulkTemplateXlsx + round-trip parse and formula injectio
   assert.equal(resolved[0].resolved_partner_kind, "VENDOR");
   assert.equal(resolved[0].resolved_partner_id, "V_HANBO_01");
   assert.equal(resolved[0].resolved_project_id, "PRJ_HANBO");
+  assert.equal(resolved[0].resolved_period_id, "90000000-0000-4000-8000-000000000011");
   assert.equal(resolved[0].api_item?.effective_date, "2026-12-11");
+  assert.equal(resolved[0].api_item?.period_id, "90000000-0000-4000-8000-000000000011");
 
   assert.equal(resolved[1].ready_for_server_preview, true);
   assert.equal(resolved[1].resolved_partner_kind, "COLLABORATOR");
   assert.equal(resolved[1].resolved_partner_id, "CTV_01");
   assert.equal(resolved[1].resolved_project_id, "PRJ_OTHER");
+  assert.equal(resolved[1].resolved_period_id, "90000000-0000-4000-8000-000000000012");
   assert.equal(resolved[1].api_item?.contract_type, "OFFICIAL");
   assert.equal(resolved[1].api_item?.entry_type, "PAYMENT_RECORDED");
 });
@@ -150,9 +188,20 @@ test("parseVendorFinanceBulkWorkbook handles exact Owner C2/C4:H23 + row 24 =SUM
   assert.ok(parsed.rows.every((row) => row.effective_date === "2026-12-11"));
   assert.ok(parsed.rows.every((row) => row.parse_errors.length === 0));
 
-  const resolved = matchBulkImportRowsAgainstContext(parsed, TEST_CONTEXT);
+  const missingPeriodRes = matchBulkImportRowsAgainstContext(parsed, TEST_CONTEXT);
+  assert.ok(missingPeriodRes.every((row) => row.period_match_status === "missing" && !row.ready_for_server_preview));
+
+  const resolved = matchBulkImportRowsAgainstContext(parsed, TEST_CONTEXT, {
+    defaultPeriodId: "90000000-0000-4000-8000-000000000011",
+  });
   assert.ok(resolved.every((row) => row.ready_for_server_preview));
   assert.ok(resolved.every((row) => row.resolved_project_id === "PRJ_HANBO"));
+  assert.ok(resolved.every((row) => row.resolved_period_id === "90000000-0000-4000-8000-000000000011"));
+
+  const closedPeriodRes = matchBulkImportRowsAgainstContext(parsed, TEST_CONTEXT, {
+    defaultPeriodId: "90000000-0000-4000-8000-000000000010",
+  });
+  assert.ok(closedPeriodRes.every((row) => row.period_match_status === "closed" && !row.ready_for_server_preview));
 });
 
 test("parseVendorFinanceBulkWorkbook rejects formulas in data rows, fractional/zero amounts, and handles ambiguous text dates + unmatched partners", async () => {
@@ -188,5 +237,6 @@ test("parseVendorFinanceBulkWorkbook rejects formulas in data rows, fractional/z
   const matched = matchBulkImportRowsAgainstContext(parsedDmy, TEST_CONTEXT);
   assert.equal(matched[2].partner_match_status, "unmatched");
   assert.equal(matched[2].project_match_status, "missing");
+  assert.equal(matched[2].period_match_status, "missing");
   assert.equal(matched[2].ready_for_server_preview, false);
 });

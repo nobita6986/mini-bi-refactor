@@ -22,6 +22,7 @@ const AUTH_ID = "10000000-0000-4000-8000-000000000011";
 const APP_ID = "20000000-0000-4000-8000-000000000011";
 const IDEM_1 = "70000000-0000-4000-8000-000000000011";
 const BATCH_ID = "50000000-0000-4000-8000-000000000011";
+const PERIOD_11 = "80000000-0000-4000-8000-000000000011";
 
 function actorSession({ canRecord = true } = {}) {
   return async () => ({
@@ -46,6 +47,7 @@ function makeSampleItem(overrides = {}) {
     partner_kind: "VENDOR",
     partner_id: "V_TUAN_A",
     project_id: "PRJ_HANBO",
+    period_id: PERIOD_11,
     contract_type: "SEASONAL",
     entry_type: "DEBT_RECORDED",
     amount_minor: "13478516",
@@ -108,6 +110,20 @@ function createStubRepository(custom = {}) {
             { collaborator_id: "CTV_01", display_name: "Cộng Tác Viên A", active: true, tax_type: "TNCN" },
           ],
           accountants: [],
+          periods: [
+            {
+              period_id: PERIOD_11,
+              period_code: "2026-11",
+              label: "Tháng 11/2026",
+              start_date: "2026-11-01",
+              end_date: "2026-11-30",
+              status: "OPEN",
+              version: 1,
+              closed_at: null,
+              reopened_at: null,
+              last_action_reason: null,
+            },
+          ],
         },
       };
     },
@@ -134,6 +150,9 @@ function createStubRepository(custom = {}) {
               partner_display_name: "Đặng Anh Tuấn",
               project_id: "PRJ_HANBO",
               project_display_name: "Công Ty Tnhh Hanbo Enc Vina",
+              period_id: PERIOD_11,
+              period_code: "2026-11",
+              period_label: "Tháng 11/2026",
               responsible_accountant_user_id: APP_ID,
               responsible_accountant_display_name: "Kế toán Hanbo",
               contract_type: "SEASONAL",
@@ -407,4 +426,13 @@ test("GET /entries/batch/template returns a valid 2-sheet xlsx workbook populate
   assert.equal(refSheet.getCell("D2").value, "PRJ_HANBO");
   assert.equal(refSheet.getCell("H2").value, "Đặng Anh Tuấn");
   assert.equal(refSheet.getCell("I2").value, "CTV_01");
+  assert.equal(refSheet.getCell("K2").value, "2026-11");
+  assert.equal(refSheet.getCell("L2").value, "Tháng 11/2026");
+
+  const mainSheet = wb.getWorksheet("Nhap_Cong_No");
+  assert.ok(mainSheet);
+  assert.equal(mainSheet.getCell("E2").value, "Kỳ công nợ mặc định:");
+  assert.equal(mainSheet.getCell("F2").value ?? "", "");
+  assert.equal(mainSheet.getCell("G4").value, "Ngày thực hiện giao dịch");
+  assert.equal(mainSheet.getCell("M4").value, "Kỳ công nợ");
 });

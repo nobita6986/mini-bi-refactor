@@ -1753,7 +1753,8 @@ export function VendorFinanceMonthlyReportView({
                                               <thead>
                                                 <tr className="border-b border-border text-left text-muted">
                                                   <th className="py-2 pr-3">Chứng từ</th>
-                                                  <th className="py-2 pr-3">Ngày hạch toán</th>
+                                                  <th className="py-2 pr-3">Ngày giao dịch</th>
+                                                  <th className="py-2 pr-3">Kỳ công nợ</th>
                                                   <th className="py-2 pr-3">Loại bút toán</th>
                                                   <th className="py-2 pr-3">Diễn giải & Người nhập</th>
                                                   <th className="py-2 pr-3 text-right whitespace-nowrap">
@@ -1786,6 +1787,9 @@ export function VendorFinanceMonthlyReportView({
                                                       </td>
                                                       <td className="py-2 pr-3 font-mono whitespace-nowrap">
                                                         {formatVietnamDateLabel(entry.effective_date)}
+                                                      </td>
+                                                      <td className="py-2 pr-3 whitespace-nowrap text-muted">
+                                                        {entry.period_label ?? entry.period_code ?? "—"}
                                                       </td>
                                                       <td className="py-2 pr-3">
                                                         {ENTRY_TYPE_LABELS_VI[entry.entry_type]}

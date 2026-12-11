@@ -64,6 +64,7 @@ export function VendorFinanceBulkImportDialog({
   const notify = useNotify();
   const descId = useId();
   const projectSelectId = useId();
+  const periodSelectId = useId();
   const dateOrderSelectId = useId();
   const batchReasonInputId = useId();
   const fileInputId = useId();
@@ -78,6 +79,7 @@ export function VendorFinanceBulkImportDialog({
   const [parseError, setParseError] = useState<string | null>(null);
 
   const [defaultProjectId, setDefaultProjectId] = useState("");
+  const [defaultPeriodId, setDefaultPeriodId] = useState("");
   const [batchReason, setBatchReason] = useState("");
   const [rowOverrides, setRowOverrides] = useState<Record<number, BulkImportRowOverride>>({});
 
@@ -99,6 +101,7 @@ export function VendorFinanceBulkImportDialog({
     setParsedWorkbook(null);
     setParseError(null);
     setDefaultProjectId("");
+    setDefaultPeriodId("");
     setBatchReason("");
     setRowOverrides({});
     setServerPreview(null);
@@ -130,11 +133,20 @@ export function VendorFinanceBulkImportDialog({
       setParsedWorkbook(parsed);
       if (shouldAutoFillMeta) {
         setRowOverrides({});
-        if (contextData && parsed.sheet_default_project_raw) {
+        setDefaultPeriodId("");
+        if (contextData && (parsed.sheet_default_project_raw || parsed.sheet_default_period_raw)) {
           const matched = matchBulkImportRowsAgainstContext(parsed, contextData);
-          const firstProjectId = matched.find((r) => r.resolved_project_id)?.resolved_project_id;
-          if (firstProjectId) {
-            setDefaultProjectId(firstProjectId);
+          if (parsed.sheet_default_project_raw) {
+            const firstProjectId = matched.find((r) => r.resolved_project_id)?.resolved_project_id;
+            if (firstProjectId) {
+              setDefaultProjectId(firstProjectId);
+            }
+          }
+          if (parsed.sheet_default_period_raw) {
+            const firstOpenPeriodId = matched.find((r) => r.resolved_period_id)?.resolved_period_id;
+            if (firstOpenPeriodId) {
+              setDefaultPeriodId(firstOpenPeriodId);
+            }
           }
         }
         const suggestedReason = parsed.sheet_default_project_raw
@@ -210,13 +222,19 @@ export function VendorFinanceBulkImportDialog({
     }
   };
 
+  const openPeriods = useMemo(
+    () => (contextData?.periods ?? []).filter((p) => p.status === "OPEN"),
+    [contextData],
+  );
+
   const resolvedRows = useMemo(() => {
     if (!parsedWorkbook || !contextData) return [];
     return matchBulkImportRowsAgainstContext(parsedWorkbook, contextData, {
       defaultProjectId: defaultProjectId || null,
+      defaultPeriodId: defaultPeriodId || null,
       overrides: rowOverrides,
     });
-  }, [parsedWorkbook, contextData, defaultProjectId, rowOverrides]);
+  }, [parsedWorkbook, contextData, defaultProjectId, defaultPeriodId, rowOverrides]);
 
   const readyItems = useMemo<VendorFinanceBatchEntryInputItem[]>(
     () =>
@@ -368,7 +386,7 @@ export function VendorFinanceBulkImportDialog({
       }}
       closeDisabled={busy}
       title="Nhập công nợ hàng loạt từ Excel"
-      description="Hỗ trợ cả tệp Excel mẫu chuẩn BI và bảng kê thực tế theo dự án (VD, Loại hợp đồng, Loại bút toán, Số tiền nguyên dương, Ngày hạch toán, Lý do). Toàn bộ lô chỉ được ghi khi 100% dòng hợp lệ (All-or-Nothing)."
+      description="Hỗ trợ cả tệp Excel mẫu chuẩn BI và bảng kê thực tế theo dự án (VD, Loại hợp đồng, Loại bút toán, Số tiền nguyên dương, Ngày thực hiện giao dịch, Kỳ công nợ, Lý do). Toàn bộ lô chỉ được ghi khi 100% dòng hợp lệ (All-or-Nothing)."
       descriptionId={descId}
       contentClassName="sm:max-w-5xl max-h-[90dvh] overflow-y-auto"
       dataTestId="vfin-bulk-import-dialog"
@@ -472,7 +490,46 @@ export function VendorFinanceBulkImportDialog({
 
         {parsedWorkbook && contextData && !commitResult ? (
           <>
-            <div className="grid gap-3 sm:grid-cols-3">
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              <div className="space-y-1">
+                <label
+                  htmlFor={periodSelectId}
+                  className="block text-xs font-semibold text-foreground"
+                >
+                  Kỳ công nợ mặc định * (áp cho dòng chưa ghi cột Kỳ công nợ)
+                </label>
+                <select
+                  id={periodSelectId}
+                  data-testid="vfin-bulk-default-period-select"
+                  value={defaultPeriodId}
+                  disabled={busy}
+                  onChange={(e) => {
+                    setDefaultPeriodId(e.target.value);
+                    setServerPreview(null);
+                    setPreviewError(null);
+                    setCommitError(null);
+                    setIdempotencyKey(createClientIdempotencyKey());
+                  }}
+                  className="min-h-9 w-full rounded-lg border border-border bg-surface px-2.5 py-1.5 text-xs sm:text-sm text-foreground"
+                >
+                  <option value="">— Chọn kỳ công nợ —</option>
+                  {openPeriods.map((period) => (
+                    <option key={period.period_id} value={period.period_id}>
+                      {period.label} ({period.period_code})
+                    </option>
+                  ))}
+                </select>
+                {parsedWorkbook.sheet_default_period_raw ? (
+                  <p className="text-[11px] text-muted">
+                    Nhận diện ô F2 sheet: <strong>{parsedWorkbook.sheet_default_period_raw}</strong>
+                  </p>
+                ) : (
+                  <p className="text-[11px] text-muted">
+                    Không tự chọn sẵn để tránh hạch toán nhầm kỳ.
+                  </p>
+                )}
+              </div>
+
               <div className="space-y-1">
                 <label
                   htmlFor={projectSelectId}
@@ -615,9 +672,10 @@ export function VendorFinanceBulkImportDialog({
                     <th className="border-b border-border px-2.5 py-2">Dòng</th>
                     <th className="border-b border-border px-2.5 py-2">Đối tác (VD / CTV)</th>
                     <th className="border-b border-border px-2.5 py-2">Dự án</th>
+                    <th className="border-b border-border px-2.5 py-2">Kỳ công nợ</th>
                     <th className="border-b border-border px-2.5 py-2">Sổ &amp; Loại bút toán</th>
                     <th className="border-b border-border px-2.5 py-2 text-right">Số tiền</th>
-                    <th className="border-b border-border px-2.5 py-2">Ngày HT</th>
+                    <th className="border-b border-border px-2.5 py-2">Ngày giao dịch</th>
                     <th className="border-b border-border px-2.5 py-2">Lý do</th>
                     <th className="border-b border-border px-2.5 py-2">Trạng thái</th>
                   </tr>
@@ -724,6 +782,37 @@ export function VendorFinanceBulkImportDialog({
                               {contextData.projects.map((p) => (
                                 <option key={p.project_id} value={p.project_id}>
                                   {p.display_name}
+                                </option>
+                              ))}
+                            </select>
+                          )}
+                        </td>
+                        <td className="px-2.5 py-2 min-w-[140px]">
+                          {row.period_match_status === "matched" && !rowOverrides[row.row_index]?.period_id ? (
+                            <div>
+                              <div className="font-medium text-foreground">
+                                {row.resolved_period_label}
+                              </div>
+                              <div className="font-mono text-[11px] text-muted">
+                                {row.resolved_period_code}
+                              </div>
+                            </div>
+                          ) : (
+                            <select
+                              aria-label={`Chọn kỳ công nợ dòng ${row.excel_row_number}`}
+                              value={row.resolved_period_id ?? ""}
+                              disabled={busy}
+                              onChange={(e) =>
+                                updateRowOverride(row.row_index, {
+                                  period_id: e.target.value || null,
+                                })
+                              }
+                              className="max-w-[160px] rounded border border-amber-500/60 bg-surface px-1.5 py-1 text-[11px]"
+                            >
+                              <option value="">-- Chọn kỳ công nợ --</option>
+                              {openPeriods.map((period) => (
+                                <option key={period.period_id} value={period.period_id}>
+                                  {period.label} ({period.period_code})
                                 </option>
                               ))}
                             </select>

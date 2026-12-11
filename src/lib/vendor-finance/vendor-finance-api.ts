@@ -622,6 +622,7 @@ export async function handlePostVendorFinanceEntry(
   const fingerprint = computeRecordEntryFingerprint({
     partner_kind: parsedBody.value.partner_kind,
     project_id: parsedBody.value.project_id,
+    period_id: parsedBody.value.period_id,
     contract_type: parsedBody.value.contract_type,
     vendor_id: parsedVendorId.vendor_id,
     entry_type: parsedBody.value.entry_type,
@@ -637,6 +638,7 @@ export async function handlePostVendorFinanceEntry(
     app_user_id: actor.app_user_id,
     partner_kind: parsedBody.value.partner_kind,
     project_id: parsedBody.value.project_id,
+    period_id: parsedBody.value.period_id,
     contract_type: parsedBody.value.contract_type,
     vendor_id: parsedVendorId.vendor_id,
     entry_type: parsedBody.value.entry_type,
@@ -780,6 +782,19 @@ export async function handleGetVendorFinanceEntriesBatchTemplate(
   });
   if (!ctx.ok) return vfinError(ctx.code);
 
+  const openPeriodsRes =
+    typeof dependencies.repository.listAccountingPeriods === "function"
+      ? await dependencies.repository.listAccountingPeriods({
+          auth_subject: actor.auth_subject,
+          app_user_id: actor.app_user_id,
+          status: "OPEN",
+        })
+      : null;
+  const openPeriods =
+    openPeriodsRes?.ok
+      ? openPeriodsRes.data.periods
+      : (ctx.data.periods ?? []).filter((p) => p.status === "OPEN");
+
   let xlsxBytes: Uint8Array;
   try {
     const buildTemplate =
@@ -789,6 +804,7 @@ export async function handleGetVendorFinanceEntriesBatchTemplate(
       projects: ctx.data.projects,
       vendors: ctx.data.vendors,
       collaborators: ctx.data.collaborators,
+      periods: openPeriods,
     });
   } catch {
     console.error("[vendor-finance] bulk import template xlsx build failed");
@@ -2103,6 +2119,7 @@ export async function handlePostApplyVendorSharedAdvanceOffset(
     partner_kind: parsedBody.value.partner_kind,
     vendor_id: parsedVendorId.vendor_id,
     project_id: parsedBody.value.project_id,
+    period_id: parsedBody.value.period_id,
     contract_type: parsedBody.value.contract_type,
     amount_minor: parsedBody.value.amount_minor,
     effective_date: parsedBody.value.effective_date,
@@ -2116,6 +2133,7 @@ export async function handlePostApplyVendorSharedAdvanceOffset(
     partner_kind: parsedBody.value.partner_kind,
     vendor_id: parsedVendorId.vendor_id,
     project_id: parsedBody.value.project_id,
+    period_id: parsedBody.value.period_id,
     contract_type: parsedBody.value.contract_type,
     amount_minor: parsedBody.value.amount_minor,
     effective_date: parsedBody.value.effective_date,
@@ -2248,6 +2266,7 @@ export async function handlePostRecordVendorPaymentWithOffset(
     partner_kind: parsedBody.value.partner_kind,
     vendor_id: parsedVendorId.vendor_id,
     project_id: parsedBody.value.project_id,
+    period_id: parsedBody.value.period_id,
     contract_type: parsedBody.value.contract_type,
     payment_amount_minor: parsedBody.value.payment_amount_minor,
     offset_amount_minor: parsedBody.value.offset_amount_minor,
@@ -2262,6 +2281,7 @@ export async function handlePostRecordVendorPaymentWithOffset(
     partner_kind: parsedBody.value.partner_kind,
     vendor_id: parsedVendorId.vendor_id,
     project_id: parsedBody.value.project_id,
+    period_id: parsedBody.value.period_id,
     contract_type: parsedBody.value.contract_type,
     payment_amount_minor: parsedBody.value.payment_amount_minor,
     offset_amount_minor: parsedBody.value.offset_amount_minor,

@@ -1,6 +1,7 @@
 import type ExcelJS from "exceljs";
 import type {
   ClassifiedVendorFinanceContractType,
+  FinanceAccountingPeriod,
   NormalVendorFinanceEntryType,
   VendorFinanceActorContextOptionsResponse,
   VendorFinanceBatchEntryInputItem,
@@ -34,6 +35,12 @@ export type VendorFinanceBulkTemplateInput = {
     display_name: string;
     active: boolean;
   }>;
+  periods?: ReadonlyArray<
+    Pick<
+      FinanceAccountingPeriod,
+      "period_id" | "period_code" | "label" | "start_date" | "end_date" | "status"
+    >
+  >;
   default_project_name?: string;
 };
 
@@ -44,6 +51,7 @@ export type ParsedBulkImportRow = {
   partner_kind: VendorFinancePartnerKind;
   partner_raw: string;
   project_raw: string | null;
+  period_raw: string | null;
   contract_type_raw: string;
   contract_type: ClassifiedVendorFinanceContractType | null;
   entry_type_raw: string;
@@ -65,6 +73,7 @@ export type ParsedBulkImportWorkbook = {
   sheet_name: string;
   header_row_number: number;
   sheet_default_project_raw: string | null;
+  sheet_default_period_raw: string | null;
   rows: readonly ParsedBulkImportRow[];
   detected_excel_total_minor: string | null;
   detected_excel_total_row_number: number | null;
@@ -83,6 +92,10 @@ export type ResolvedBulkImportRow = ParsedBulkImportRow & {
   resolved_project_id: string | null;
   resolved_project_display_name: string | null;
   project_match_status: "matched" | "unmatched" | "ambiguous" | "missing";
+  resolved_period_id: string | null;
+  resolved_period_code: string | null;
+  resolved_period_label: string | null;
+  period_match_status: "matched" | "unmatched" | "ambiguous" | "closed" | "missing";
   ready_for_server_preview: boolean;
   local_errors: readonly string[];
   api_item: VendorFinanceBatchEntryInputItem | null;
@@ -92,6 +105,7 @@ export type BulkImportRowOverride = {
   partner_kind?: VendorFinancePartnerKind;
   partner_id?: string | null;
   project_id?: string | null;
+  period_id?: string | null;
   contract_type?: ClassifiedVendorFinanceContractType;
   entry_type?: NormalVendorFinanceEntryType;
   effective_date?: string;
@@ -311,7 +325,7 @@ function parseExcelDateCell(
       rawDisplay: "",
       source: null,
       ambiguous: false,
-      error: "Thiếu ngày hạch toán.",
+      error: "Thiếu ngày thực hiện giao dịch.",
     };
   }
   if (info.value instanceof Date) {
@@ -384,7 +398,7 @@ function parseExcelDateCell(
           rawDisplay: text,
           source: "text",
           ambiguous: false,
-          error: "Ngày hạch toán không hợp lệ.",
+          error: "Ngày thực hiện giao dịch không hợp lệ.",
         };
   }
 
@@ -469,6 +483,7 @@ type ColumnMap = {
   partnerCol: number;
   partnerKindCol: number | null;
   projectCol: number | null;
+  periodCol: number | null;
   contractTypeCol: number;
   entryTypeCol: number;
   amountCol: number;
@@ -489,6 +504,18 @@ function classifyHeaderCell(rawHeader: string): HeaderFieldKey | null {
   }
   if (key === "du an" || key === "project" || key === "project_id" || key.startsWith("du an ")) {
     return "projectCol";
+  }
+  if (
+    key === "period" ||
+    key === "period_id" ||
+    key === "period_code" ||
+    key === "ky" ||
+    key === "ky cong no" ||
+    key === "ma ky" ||
+    key === "ma ky cong no" ||
+    key.startsWith("ky cong no ")
+  ) {
+    return "periodCol";
   }
   if (
     key === "vd" ||
@@ -525,6 +552,8 @@ function classifyHeaderCell(rawHeader: string): HeaderFieldKey | null {
   }
   if (
     key === "effective_date" ||
+    key.includes("ngay thuc hien giao dich") ||
+    key === "ngay giao dich" ||
     key.includes("ngay hach toan") ||
     key === "ngay chung tu"
   ) {
@@ -586,6 +615,7 @@ function detectHeaderRow(sheet: ExcelJS.Worksheet): {
           partnerCol: detected.partnerCol,
           partnerKindCol: detected.partnerKindCol ?? null,
           projectCol: detected.projectCol ?? null,
+          periodCol: detected.periodCol ?? null,
           contractTypeCol: detected.contractTypeCol,
           entryTypeCol: detected.entryTypeCol,
           amountCol: detected.amountCol,
@@ -608,26 +638,59 @@ function isBannerInstructionText(text: string): boolean {
     key.startsWith("ghi chu") ||
     key.startsWith("bang ke") ||
     key.startsWith("danh sach") ||
-    key === "du an mac dinh"
+    key === "du an mac dinh" ||
+    key === "ky cong no mac dinh" ||
+    key === "ky mac dinh"
   );
 }
 
-function detectSheetDefaultProject(
+function detectSheetDefaultMetadata(
   sheet: ExcelJS.Worksheet,
   headerRowNumber: number,
   partnerCol: number,
-): string | null {
+): { defaultProjectRaw: string | null; defaultPeriodRaw: string | null } {
+  let defaultProjectRaw: string | null = null;
+  let defaultPeriodRaw: string | null = null;
+  let hasExplicitProjectLabel = false;
+
   for (let r = 1; r < headerRowNumber; r += 1) {
     const row = sheet.getRow(r);
-    for (let c = partnerCol; c <= partnerCol + 4; c += 1) {
+    const maxScanCol = Math.max(partnerCol + 8, row.cellCount || 12);
+    for (let c = 1; c <= maxScanCol; c += 1) {
       const info = parseExcelCellRawText(row.getCell(c));
       if (!info.rawText || info.formula) continue;
-      if (/^[0-9.,\s]+$/.test(info.rawText)) continue;
-      if (isBannerInstructionText(info.rawText)) continue;
-      return info.rawText;
+      const key = normalizeVietnameseMatchKey(info.rawText).replace(/:+$/, "").trim();
+      if (key === "du an mac dinh") {
+        hasExplicitProjectLabel = true;
+        const nextInfo = parseExcelCellRawText(row.getCell(c + 1));
+        if (nextInfo.rawText && !nextInfo.formula && !isBannerInstructionText(nextInfo.rawText)) {
+          defaultProjectRaw = nextInfo.rawText;
+        }
+      } else if (key === "ky cong no mac dinh" || key === "ky mac dinh") {
+        const nextInfo = parseExcelCellRawText(row.getCell(c + 1));
+        if (nextInfo.rawText && !nextInfo.formula && !isBannerInstructionText(nextInfo.rawText)) {
+          defaultPeriodRaw = nextInfo.rawText;
+        }
+      }
     }
   }
-  return null;
+
+  if (!hasExplicitProjectLabel) {
+    for (let r = 1; r < headerRowNumber; r += 1) {
+      const row = sheet.getRow(r);
+      for (let c = partnerCol; c <= partnerCol + 4; c += 1) {
+        const info = parseExcelCellRawText(row.getCell(c));
+        if (!info.rawText || info.formula) continue;
+        if (/^[0-9.,\s]+$/.test(info.rawText)) continue;
+        if (isBannerInstructionText(info.rawText)) continue;
+        defaultProjectRaw = info.rawText;
+        break;
+      }
+      if (defaultProjectRaw) break;
+    }
+  }
+
+  return { defaultProjectRaw, defaultPeriodRaw };
 }
 
 function isTotalLabelText(text: string): boolean {
@@ -663,10 +726,10 @@ export async function buildVendorFinanceBulkTemplateXlsx(
     views: [{ state: "frozen", ySplit: 4 }],
   });
 
-  sheet.mergeCells("C1:K1");
+  sheet.mergeCells("C1:M1");
   const banner = sheet.getCell("C1");
   banner.value =
-    "Mẫu nhập công nợ hàng loạt (tối đa 500 dòng/lô). Giữ nguyên hàng tiêu đề dòng 4; điền Dự án mặc định tại ô C2 hoặc điền cột Dự án (I).";
+    "Mẫu nhập công nợ hàng loạt (tối đa 500 dòng/lô). Giữ nguyên hàng tiêu đề dòng 4; chọn Kỳ công nợ (bắt buộc) ở ô F2 hoặc cột Kỳ công nợ (M); điền Dự án mặc định tại ô C2 hoặc cột Dự án (I).";
   banner.font = { bold: true, size: 10, color: { argb: "FF1E293B" } };
   banner.fill = {
     type: "pattern",
@@ -687,17 +750,29 @@ export async function buildVendorFinanceBulkTemplateXlsx(
     fgColor: { argb: "FFFEF3C7" },
   };
 
+  sheet.getCell("E2").value = "Kỳ công nợ mặc định:";
+  sheet.getCell("E2").font = { bold: true, size: 10 };
+  const defaultPeriodCell = sheet.getCell("F2");
+  defaultPeriodCell.value = "";
+  defaultPeriodCell.font = { bold: true, size: 11, color: { argb: "FF0F172A" } };
+  defaultPeriodCell.fill = {
+    type: "pattern",
+    pattern: "solid",
+    fgColor: { argb: "FFFEF3C7" },
+  };
+
   const headers = [
     "VD",
     "Loại hợp đồng (sổ riêng)",
     "Loại bút toán",
     "Số tiền nguyên dương",
-    "Ngày hạch toán",
+    "Ngày thực hiện giao dịch",
     "Lý do/ Diễn giải chứng từ",
     "Dự án",
     "Loại đối tác",
     "Hạn thanh toán",
     "Số chứng từ tham chiếu",
+    "Kỳ công nợ",
   ];
 
   const headerRow = sheet.getRow(4);
@@ -727,6 +802,7 @@ export async function buildVendorFinanceBulkTemplateXlsx(
     10: 16,
     11: 16,
     12: 24,
+    13: 22,
   };
   Object.entries(widths).forEach(([colIdx, width]) => {
     sheet.getColumn(Number(colIdx)).width = width;
@@ -745,6 +821,10 @@ export async function buildVendorFinanceBulkTemplateXlsx(
     "Vendor (Tên)",
     "CTV (Mã)",
     "CTV (Tên)",
+    "Kỳ công nợ (Mã)",
+    "Kỳ công nợ (Tên)",
+    "Từ ngày",
+    "Đến ngày",
   ];
   refSheet.getRow(1).font = { bold: true };
 
@@ -756,6 +836,7 @@ export async function buildVendorFinanceBulkTemplateXlsx(
   const projects = input.projects ?? [];
   const vendors = input.vendors ?? [];
   const collaborators = input.collaborators ?? [];
+  const openPeriods = (input.periods ?? []).filter((p) => p.status === "OPEN");
   const maxRefRows = Math.max(
     contractLabels.length,
     entryLabels.length,
@@ -763,6 +844,7 @@ export async function buildVendorFinanceBulkTemplateXlsx(
     projects.length,
     vendors.length,
     collaborators.length,
+    openPeriods.length,
     1,
   );
 
@@ -784,8 +866,14 @@ export async function buildVendorFinanceBulkTemplateXlsx(
       r.getCell(9).value = escapeExcelFormulaCell(collaborators[i].collaborator_id);
       r.getCell(10).value = escapeExcelFormulaCell(collaborators[i].display_name);
     }
+    if (openPeriods[i]) {
+      r.getCell(11).value = escapeExcelFormulaCell(openPeriods[i].period_code);
+      r.getCell(12).value = escapeExcelFormulaCell(openPeriods[i].label);
+      r.getCell(13).value = openPeriods[i].start_date;
+      r.getCell(14).value = openPeriods[i].end_date;
+    }
   }
-  [20, 32, 16, 20, 34, 16, 20, 32, 20, 32].forEach((w, idx) => {
+  [20, 32, 16, 20, 34, 16, 20, 32, 20, 32, 18, 22, 14, 14].forEach((w, idx) => {
     refSheet.getColumn(idx + 1).width = w;
   });
 
@@ -843,17 +931,14 @@ export async function parseVendorFinanceBulkWorkbook(
   const headerInfo = detectHeaderRow(sheet);
   if (!headerInfo) {
     throw new Error(
-      "Không tìm thấy hàng tiêu đề hợp lệ (cần tối thiểu: VD/Đối tác, Loại hợp đồng, Loại bút toán, Số tiền, Ngày hạch toán, Lý do).",
+      "Không tìm thấy hàng tiêu đề hợp lệ (cần tối thiểu: VD/Đối tác, Loại hợp đồng, Loại bút toán, Số tiền, Ngày thực hiện giao dịch, Lý do).",
     );
   }
 
   const { headerRowNumber, columns } = headerInfo;
   const dateOrder: BulkImportDateOrder = options.defaultDateOrder ?? "DMY";
-  const sheetDefaultProjectRaw = detectSheetDefaultProject(
-    sheet,
-    headerRowNumber,
-    columns.partnerCol,
-  );
+  const { defaultProjectRaw: sheetDefaultProjectRaw, defaultPeriodRaw: sheetDefaultPeriodRaw } =
+    detectSheetDefaultMetadata(sheet, headerRowNumber, columns.partnerCol);
 
   const parsedRows: ParsedBulkImportRow[] = [];
   const warnings: string[] = [];
@@ -872,6 +957,9 @@ export async function parseVendorFinanceBulkWorkbook(
       : null;
     const projectInfo = columns.projectCol
       ? parseExcelCellRawText(row.getCell(columns.projectCol))
+      : null;
+    const periodInfo = columns.periodCol
+      ? parseExcelCellRawText(row.getCell(columns.periodCol))
       : null;
     const contractInfo = parseExcelCellRawText(row.getCell(columns.contractTypeCol));
     const entryInfo = parseExcelCellRawText(row.getCell(columns.entryTypeCol));
@@ -914,7 +1002,8 @@ export async function parseVendorFinanceBulkWorkbook(
       !amountCellInfo.formula &&
       !effCellInfo.rawText &&
       !reasonInfo.rawText &&
-      !(projectInfo?.rawText ?? "");
+      !(projectInfo?.rawText ?? "") &&
+      !(periodInfo?.rawText ?? "");
 
     if (rowIsBlank) {
       continue;
@@ -974,7 +1063,7 @@ export async function parseVendorFinanceBulkWorkbook(
         ) {
           errors.push("Chỉ cho phép Hạn thanh toán với bút toán phát sinh công nợ / tăng.");
         } else if (effResult.isoDate && parsedDue.isoDate < effResult.isoDate) {
-          errors.push("Hạn thanh toán không được nhỏ hơn Ngày hạch toán.");
+          errors.push("Hạn thanh toán không được nhỏ hơn Ngày thực hiện giao dịch.");
         } else {
           dueDateIso = parsedDue.isoDate;
         }
@@ -1015,6 +1104,7 @@ export async function parseVendorFinanceBulkWorkbook(
       partner_kind: partnerKind,
       partner_raw: partnerInfo.rawText,
       project_raw: projectInfo?.rawText ? projectInfo.rawText : null,
+      period_raw: periodInfo?.rawText ? periodInfo.rawText : null,
       contract_type_raw: contractInfo.rawText,
       contract_type: contractType,
       entry_type_raw: entryInfo.rawText,
@@ -1039,7 +1129,7 @@ export async function parseVendorFinanceBulkWorkbook(
 
   if (parsedRows.some((row) => row.effective_date_ambiguous)) {
     warnings.push(
-      "Một số ô ngày dạng văn bản có thể hiểu theo DD/MM/YYYY hoặc MM/DD/YYYY — vui lòng kiểm tra lại cột Ngày hạch toán trong bảng xem trước.",
+      "Một số ô ngày dạng văn bản có thể hiểu theo DD/MM/YYYY hoặc MM/DD/YYYY — vui lòng kiểm tra lại cột Ngày thực hiện giao dịch trong bảng xem trước.",
     );
   }
 
@@ -1059,6 +1149,7 @@ export async function parseVendorFinanceBulkWorkbook(
     sheet_name: sheet.name,
     header_row_number: headerRowNumber,
     sheet_default_project_raw: sheetDefaultProjectRaw,
+    sheet_default_period_raw: sheetDefaultPeriodRaw,
     rows: parsedRows,
     detected_excel_total_minor: detectedExcelTotalMinor,
     detected_excel_total_row_number: detectedExcelTotalRowNumber,
@@ -1071,6 +1162,42 @@ export async function parseVendorFinanceBulkWorkbook(
 }
 
 type NamedOption = { id: string; display_name: string };
+type PeriodMatchOption = {
+  period_id: string;
+  period_code: string;
+  label: string;
+  status: "OPEN" | "CLOSED";
+};
+
+function matchPeriodByRaw(
+  rawValue: string | null,
+  periods: readonly PeriodMatchOption[],
+): {
+  status: "matched" | "unmatched" | "ambiguous";
+  period: PeriodMatchOption | null;
+} {
+  if (!rawValue) return { status: "unmatched", period: null };
+  const trimmed = rawValue.trim();
+  const exactId = periods.find((p) => p.period_id.toLowerCase() === trimmed.toLowerCase());
+  if (exactId) return { status: "matched", period: exactId };
+
+  const normKey = normalizeVietnameseMatchKey(trimmed);
+  if (!normKey) return { status: "unmatched", period: null };
+
+  const codeMatches = periods.filter(
+    (p) => normalizeVietnameseMatchKey(p.period_code) === normKey,
+  );
+  if (codeMatches.length === 1) return { status: "matched", period: codeMatches[0] };
+  if (codeMatches.length > 1) return { status: "ambiguous", period: null };
+
+  const labelMatches = periods.filter(
+    (p) => normalizeVietnameseMatchKey(p.label) === normKey,
+  );
+  if (labelMatches.length === 1) return { status: "matched", period: labelMatches[0] };
+  if (labelMatches.length > 1) return { status: "ambiguous", period: null };
+
+  return { status: "unmatched", period: null };
+}
 
 function matchOptionByRaw(
   rawValue: string | null,
@@ -1110,9 +1237,12 @@ export function matchBulkImportRowsAgainstContext(
   context: Pick<
     VendorFinanceActorContextOptionsResponse,
     "projects" | "vendors" | "collaborators"
-  >,
+  > & {
+    periods?: VendorFinanceActorContextOptionsResponse["periods"];
+  },
   options: {
     defaultProjectId?: string | null;
+    defaultPeriodId?: string | null;
     overrides?: Record<number, BulkImportRowOverride>;
   } = {},
 ): readonly ResolvedBulkImportRow[] {
@@ -1128,11 +1258,26 @@ export function matchBulkImportRowsAgainstContext(
     id: c.collaborator_id,
     display_name: c.display_name,
   }));
+  const periodOptions: PeriodMatchOption[] = (context.periods ?? []).map((p) => ({
+    period_id: p.period_id,
+    period_code: p.period_code,
+    label: p.label,
+    status: p.status,
+  }));
 
   const defaultProjectOption = options.defaultProjectId
     ? projectOptions.find((p) => p.id === options.defaultProjectId) ?? null
     : parsed.sheet_default_project_raw
       ? matchOptionByRaw(parsed.sheet_default_project_raw, projectOptions).option
+      : null;
+
+  const defaultPeriodMatch = options.defaultPeriodId
+    ? (() => {
+        const found = periodOptions.find((p) => p.period_id === options.defaultPeriodId) ?? null;
+        return found ? { status: "matched" as const, period: found } : { status: "unmatched" as const, period: null };
+      })()
+    : parsed.sheet_default_period_raw
+      ? matchPeriodByRaw(parsed.sheet_default_period_raw, periodOptions)
       : null;
 
   return parsed.rows.map((row) => {
@@ -1168,6 +1313,36 @@ export function matchBulkImportRowsAgainstContext(
       projectStatus = parsed.sheet_default_project_raw ? "unmatched" : "missing";
     }
 
+    let periodStatus: "matched" | "unmatched" | "ambiguous" | "closed" | "missing" = "missing";
+    let matchedPeriod: PeriodMatchOption | null = null;
+    if (override?.period_id) {
+      matchedPeriod = periodOptions.find((p) => p.period_id === override.period_id) ?? null;
+      if (!matchedPeriod) {
+        periodStatus = "unmatched";
+      } else if (matchedPeriod.status !== "OPEN") {
+        periodStatus = "closed";
+      } else {
+        periodStatus = "matched";
+      }
+    } else if (row.period_raw) {
+      const m = matchPeriodByRaw(row.period_raw, periodOptions);
+      if (m.status === "matched" && m.period) {
+        matchedPeriod = m.period;
+        periodStatus = m.period.status === "OPEN" ? "matched" : "closed";
+      } else {
+        periodStatus = m.status;
+      }
+    } else if (options.defaultPeriodId || parsed.sheet_default_period_raw) {
+      if (defaultPeriodMatch?.status === "matched" && defaultPeriodMatch.period) {
+        matchedPeriod = defaultPeriodMatch.period;
+        periodStatus = defaultPeriodMatch.period.status === "OPEN" ? "matched" : "closed";
+      } else {
+        periodStatus = defaultPeriodMatch?.status ?? "unmatched";
+      }
+    } else {
+      periodStatus = "missing";
+    }
+
     const contractType = override?.contract_type ?? row.contract_type;
     const entryType = override?.entry_type ?? row.entry_type;
     const effectiveDate = override?.effective_date ?? row.effective_date;
@@ -1191,6 +1366,22 @@ export function matchBulkImportRowsAgainstContext(
       localErrors.push("Tên dự án trùng nhiều mã — vui lòng chọn dự án cụ thể.");
     }
 
+    if (periodStatus === "missing") {
+      localErrors.push(
+        "Chưa chọn Kỳ công nợ (chọn Kỳ công nợ mặc định hoặc điền cột Kỳ công nợ trong Excel).",
+      );
+    } else if (periodStatus === "unmatched") {
+      localErrors.push(
+        `Chưa khớp kỳ công nợ "${row.period_raw ?? parsed.sheet_default_period_raw ?? ""}" trong danh mục kỳ.`,
+      );
+    } else if (periodStatus === "ambiguous") {
+      localErrors.push("Tên kỳ công nợ trùng nhiều mã — vui lòng chọn mã kỳ cụ thể.");
+    } else if (periodStatus === "closed" && matchedPeriod) {
+      localErrors.push(
+        `Kỳ công nợ "${matchedPeriod.label} (${matchedPeriod.period_code})" đã khóa sổ, không thể hạch toán mới.`,
+      );
+    }
+
     const amountMinor = row.amount_minor;
     const reasonText = row.reason;
     let apiItem: VendorFinanceBatchEntryInputItem | null = null;
@@ -1198,6 +1389,8 @@ export function matchBulkImportRowsAgainstContext(
       localErrors.length === 0 &&
       matchedPartner !== null &&
       matchedProject !== null &&
+      matchedPeriod !== null &&
+      matchedPeriod.status === "OPEN" &&
       contractType !== null &&
       entryType !== null &&
       amountMinor !== null &&
@@ -1209,6 +1402,7 @@ export function matchBulkImportRowsAgainstContext(
         partner_kind: effectivePartnerKind,
         partner_id: matchedPartner.id,
         project_id: matchedProject.id,
+        period_id: matchedPeriod.period_id,
         contract_type: contractType,
         entry_type: entryType,
         amount_minor: amountMinor,
@@ -1228,6 +1422,10 @@ export function matchBulkImportRowsAgainstContext(
       resolved_project_id: matchedProject?.id ?? null,
       resolved_project_display_name: matchedProject?.display_name ?? null,
       project_match_status: projectStatus,
+      resolved_period_id: matchedPeriod?.period_id ?? null,
+      resolved_period_code: matchedPeriod?.period_code ?? null,
+      resolved_period_label: matchedPeriod?.label ?? null,
+      period_match_status: periodStatus,
       ready_for_server_preview: apiItem !== null,
       local_errors: localErrors,
       api_item: apiItem,

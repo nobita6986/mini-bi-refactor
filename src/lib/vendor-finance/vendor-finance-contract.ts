@@ -310,6 +310,7 @@ export type VendorFinanceErrorCode =
   | "VENDOR_FINANCE_REFERENCE_DOC_INVALID"
   | "VENDOR_FINANCE_REVERSAL_DATE_INVALID"
   | "FINANCE_PERIOD_QUERY_INVALID"
+  | "FINANCE_PERIOD_REQUIRED"
   | "FINANCE_PERIOD_INVALID"
   | "FINANCE_PERIOD_CODE_INVALID"
   | "FINANCE_PERIOD_LABEL_INVALID"
@@ -347,6 +348,7 @@ export function vendorFinanceHttpStatusForError(code: VendorFinanceErrorCode): n
     case "VENDOR_FINANCE_PARTNER_KIND_INVALID":
     case "VENDOR_FINANCE_TAX_TYPE_INVALID":
     case "FINANCE_PERIOD_QUERY_INVALID":
+    case "FINANCE_PERIOD_REQUIRED":
     case "FINANCE_PERIOD_INVALID":
     case "VENDOR_FINANCE_ENTRY_INVALID":
     case "VENDOR_FINANCE_SHARED_ADVANCE_MOVEMENT_INVALID":
@@ -2206,6 +2208,7 @@ export function parseListGlobalRolesAdminQuery(
 export type RecordVendorFinanceEntryBody = {
   partner_kind: VendorFinancePartnerKind;
   project_id: string;
+  period_id: string;
   contract_type: ClassifiedVendorFinanceContractType;
   entry_type: NormalVendorFinanceEntryType;
   amount_minor: string;
@@ -2215,6 +2218,42 @@ export type RecordVendorFinanceEntryBody = {
   reason: string;
   idempotency_key: string;
 };
+
+function parseRequiredPeriodId(
+  value: unknown,
+):
+  | { ok: true; period_id: string }
+  | { ok: false; code: "FINANCE_PERIOD_REQUIRED" | "FINANCE_PERIOD_INVALID" } {
+  if (
+    value === undefined ||
+    value === null ||
+    (typeof value === "string" && value.trim() === "")
+  ) {
+    return { ok: false, code: "FINANCE_PERIOD_REQUIRED" };
+  }
+  if (typeof value !== "string" || !UUID_REGEX.test(value.trim())) {
+    return { ok: false, code: "FINANCE_PERIOD_INVALID" };
+  }
+  return { ok: true, period_id: value.trim().toLowerCase() };
+}
+
+function parseOptionalPeriodId(
+  value: unknown,
+):
+  | { ok: true; period_id: string | null }
+  | { ok: false; code: "FINANCE_PERIOD_INVALID" } {
+  if (
+    value === undefined ||
+    value === null ||
+    (typeof value === "string" && value.trim() === "")
+  ) {
+    return { ok: true, period_id: null };
+  }
+  if (typeof value !== "string" || !UUID_REGEX.test(value.trim())) {
+    return { ok: false, code: "FINANCE_PERIOD_INVALID" };
+  }
+  return { ok: true, period_id: value.trim().toLowerCase() };
+}
 
 export function parseRecordVendorFinanceEntryBody(
   body: unknown,
@@ -2237,7 +2276,7 @@ export function parseRecordVendorFinanceEntryBody(
         "reason",
         "idempotency_key",
       ],
-      ["partner_kind", "due_date", "reference_document_no"],
+      ["partner_kind", "period_id", "due_date", "reference_document_no"],
     )
   ) {
     return { ok: false, code: "VENDOR_FINANCE_PAYLOAD_INVALID" };
@@ -2248,6 +2287,9 @@ export function parseRecordVendorFinanceEntryBody(
 
   const projectId = parseProjectIdParam(body.project_id);
   if (!projectId.ok) return projectId;
+
+  const periodRes = parseRequiredPeriodId(body.period_id);
+  if (!periodRes.ok) return periodRes;
 
   if (
     typeof body.contract_type !== "string" ||
@@ -2299,6 +2341,7 @@ export function parseRecordVendorFinanceEntryBody(
     value: {
       partner_kind: partnerKindRes.partner_kind,
       project_id: projectId.project_id,
+      period_id: periodRes.period_id,
       contract_type: body.contract_type as ClassifiedVendorFinanceContractType,
       entry_type: entryType,
       amount_minor: amount.canonical,
@@ -2318,6 +2361,7 @@ export type VendorFinanceBatchEntryInputItem = {
   partner_kind: VendorFinancePartnerKind;
   partner_id: string;
   project_id: string;
+  period_id: string;
   contract_type: ClassifiedVendorFinanceContractType;
   entry_type: NormalVendorFinanceEntryType;
   amount_minor: string;
@@ -2357,6 +2401,7 @@ function parseVendorFinanceBatchEntryItem(
       key !== "partner_id" &&
       key !== "vendor_id" &&
       key !== "project_id" &&
+      key !== "period_id" &&
       key !== "contract_type" &&
       key !== "entry_type" &&
       key !== "amount_minor" &&
@@ -2403,6 +2448,9 @@ function parseVendorFinanceBatchEntryItem(
 
   const projectId = parseProjectIdParam(rawItem.project_id);
   if (!projectId.ok) return projectId;
+
+  const periodRes = parseRequiredPeriodId(rawItem.period_id);
+  if (!periodRes.ok) return periodRes;
 
   if (
     typeof rawItem.contract_type !== "string" ||
@@ -2453,6 +2501,7 @@ function parseVendorFinanceBatchEntryItem(
       partner_kind: partnerKindRes.partner_kind,
       partner_id: partnerId.vendor_id,
       project_id: projectId.project_id,
+      period_id: periodRes.period_id,
       contract_type: rawItem.contract_type as ClassifiedVendorFinanceContractType,
       entry_type: entryType,
       amount_minor: amount.canonical,
@@ -3416,6 +3465,7 @@ export function parseRecordVendorRefundBody(
 export type ApplySharedAdvanceOffsetBody = {
   partner_kind: VendorFinancePartnerKind;
   project_id: string;
+  period_id: string | null;
   contract_type: ClassifiedVendorFinanceContractType;
   amount_minor: string;
   effective_date: string;
@@ -3444,7 +3494,7 @@ export function parseApplySharedAdvanceOffsetBody(
         "reason",
         "idempotency_key",
       ],
-      ["partner_kind", "reference_document_no"],
+      ["partner_kind", "period_id", "reference_document_no"],
     )
   ) {
     return { ok: false, code: "VENDOR_FINANCE_PAYLOAD_INVALID" };
@@ -3455,6 +3505,9 @@ export function parseApplySharedAdvanceOffsetBody(
 
   const projectId = parseProjectIdParam(body.project_id);
   if (!projectId.ok) return projectId;
+
+  const periodRes = parseOptionalPeriodId(body.period_id);
+  if (!periodRes.ok) return periodRes;
 
   if (
     typeof body.contract_type !== "string" ||
@@ -3485,6 +3538,7 @@ export function parseApplySharedAdvanceOffsetBody(
     value: {
       partner_kind: partnerKindRes.partner_kind,
       project_id: projectId.project_id,
+      period_id: periodRes.period_id,
       contract_type: body.contract_type as ClassifiedVendorFinanceContractType,
       amount_minor: amount.canonical,
       effective_date: effectiveDate.date,
@@ -3509,6 +3563,7 @@ export function parseReverseSharedAdvanceMovementBody(
 export type RecordPaymentWithOffsetBody = {
   partner_kind: VendorFinancePartnerKind;
   project_id: string;
+  period_id: string;
   contract_type: ClassifiedVendorFinanceContractType;
   payment_amount_minor: string;
   offset_amount_minor: string;
@@ -3539,7 +3594,7 @@ export function parseRecordPaymentWithOffsetBody(
         "reason",
         "idempotency_key",
       ],
-      ["partner_kind", "reference_document_no"],
+      ["partner_kind", "period_id", "reference_document_no"],
     )
   ) {
     return { ok: false, code: "VENDOR_FINANCE_PAYLOAD_INVALID" };
@@ -3550,6 +3605,9 @@ export function parseRecordPaymentWithOffsetBody(
 
   const projectId = parseProjectIdParam(body.project_id);
   if (!projectId.ok) return projectId;
+
+  const periodRes = parseRequiredPeriodId(body.period_id);
+  if (!periodRes.ok) return periodRes;
 
   if (
     typeof body.contract_type !== "string" ||
@@ -3587,6 +3645,7 @@ export function parseRecordPaymentWithOffsetBody(
     value: {
       partner_kind: partnerKindRes.partner_kind,
       project_id: projectId.project_id,
+      period_id: periodRes.period_id,
       contract_type: body.contract_type as ClassifiedVendorFinanceContractType,
       payment_amount_minor: paymentAmount.canonical,
       offset_amount_minor: offsetAmount.canonical,
@@ -3608,6 +3667,7 @@ function sha256Json(value: unknown): string {
 export function computeRecordEntryFingerprint(input: {
   partner_kind?: VendorFinancePartnerKind;
   project_id?: string;
+  period_id?: string | null;
   contract_type?: ClassifiedVendorFinanceContractType;
   vendor_id: string;
   entry_type: NormalVendorFinanceEntryType;
@@ -3623,6 +3683,7 @@ export function computeRecordEntryFingerprint(input: {
       ? { partner_kind: input.partner_kind }
       : {}),
     ...(input.project_id !== undefined ? { project_id: input.project_id } : {}),
+    ...(input.period_id ? { period_id: input.period_id } : {}),
     ...(input.contract_type !== undefined ? { contract_type: input.contract_type } : {}),
     vendor_id: input.vendor_id,
     entry_type: input.entry_type,
@@ -3645,6 +3706,7 @@ export function computeRecordEntriesBatchFingerprint(input: {
       partner_kind: item.partner_kind,
       partner_id: item.partner_id,
       project_id: item.project_id,
+      period_id: item.period_id,
       contract_type: item.contract_type,
       entry_type: item.entry_type,
       amount_minor: item.amount_minor,
@@ -3923,6 +3985,7 @@ export function computeApplySharedAdvanceOffsetFingerprint(input: {
   partner_kind?: VendorFinancePartnerKind;
   vendor_id: string;
   project_id: string;
+  period_id?: string | null;
   contract_type: ClassifiedVendorFinanceContractType;
   amount_minor: string;
   effective_date: string;
@@ -3936,6 +3999,7 @@ export function computeApplySharedAdvanceOffsetFingerprint(input: {
       : {}),
     vendor_id: input.vendor_id,
     project_id: input.project_id,
+    ...(input.period_id ? { period_id: input.period_id } : {}),
     contract_type: input.contract_type,
     amount_minor: input.amount_minor,
     effective_date: input.effective_date,
@@ -3948,6 +4012,7 @@ export function computeRecordPaymentWithOffsetFingerprint(input: {
   partner_kind?: VendorFinancePartnerKind;
   vendor_id: string;
   project_id: string;
+  period_id?: string | null;
   contract_type: ClassifiedVendorFinanceContractType;
   payment_amount_minor: string;
   offset_amount_minor: string;
@@ -3962,6 +4027,7 @@ export function computeRecordPaymentWithOffsetFingerprint(input: {
       : {}),
     vendor_id: input.vendor_id,
     project_id: input.project_id,
+    ...(input.period_id ? { period_id: input.period_id } : {}),
     contract_type: input.contract_type,
     payment_amount_minor: input.payment_amount_minor,
     offset_amount_minor: input.offset_amount_minor,
@@ -4144,6 +4210,9 @@ export type VendorFinanceEntryProjection = {
   vendor_display_name_snapshot: string;
   vendor_active: boolean;
   tax_type?: VendorFinanceTaxType | null;
+  period_id?: string | null;
+  period_code?: string | null;
+  period_label?: string | null;
   due_date?: string | null;
   reference_document_no?: string | null;
   remaining_payable_minor?: string | null;
@@ -5978,6 +6047,9 @@ export function projectVendorFinanceEntry(value: unknown): VendorFinanceEntryPro
         "partner_display_name_snapshot",
         "partner_active",
         "tax_type",
+        "period_id",
+        "period_code",
+        "period_label",
         "due_date",
         "reference_document_no",
         "remaining_payable_minor",
@@ -6007,6 +6079,12 @@ export function projectVendorFinanceEntry(value: unknown): VendorFinanceEntryPro
   const partnerActive = hasPartnerActive ? boolVal(value.partner_active) : undefined;
   const hasTaxType = "tax_type" in value;
   const taxType = hasTaxType ? nullableTaxTypeVal(value.tax_type) : undefined;
+  const hasPeriodId = "period_id" in value;
+  const periodId = hasPeriodId ? nullableUuidStr(value.period_id) : undefined;
+  const hasPeriodCode = "period_code" in value;
+  const periodCode = hasPeriodCode ? nullableStr(value.period_code) : undefined;
+  const hasPeriodLabel = "period_label" in value;
+  const periodLabel = hasPeriodLabel ? nullableStr(value.period_label) : undefined;
   const hasDueDate = "due_date" in value;
   const dueDate = hasDueDate ? nullableDateStr(value.due_date) : undefined;
   const hasRefDocNo = "reference_document_no" in value;
@@ -6086,6 +6164,9 @@ export function projectVendorFinanceEntry(value: unknown): VendorFinanceEntryPro
     (hasPartnerName && partnerName === null) ||
     (hasPartnerActive && partnerActive === null) ||
     (hasTaxType && taxType === undefined) ||
+    (hasPeriodId && periodId === undefined) ||
+    (hasPeriodCode && periodCode === undefined) ||
+    (hasPeriodLabel && periodLabel === undefined) ||
     (hasDueDate && dueDate === undefined) ||
     (hasRefDocNo && refDocNo === undefined) ||
     (hasRemaining && remainingPayable === null && value.remaining_payable_minor !== null) ||
@@ -6161,6 +6242,9 @@ export function projectVendorFinanceEntry(value: unknown): VendorFinanceEntryPro
     vendor_display_name_snapshot: vendorDisplayNameSnapshot,
     vendor_active: vendorActive,
     ...(hasTaxType && taxType !== undefined ? { tax_type: taxType } : {}),
+    ...(hasPeriodId && periodId !== undefined ? { period_id: periodId } : {}),
+    ...(hasPeriodCode && periodCode !== undefined ? { period_code: periodCode } : {}),
+    ...(hasPeriodLabel && periodLabel !== undefined ? { period_label: periodLabel } : {}),
     ...(hasDueDate && dueDate !== undefined ? { due_date: dueDate } : {}),
     ...(hasRefDocNo && refDocNo !== undefined ? { reference_document_no: refDocNo } : {}),
     ...(hasRemaining ? { remaining_payable_minor: remainingPayable } : {}),
@@ -10270,6 +10354,9 @@ export type VendorFinanceBatchPreviewRow = {
   partner_display_name: string | null;
   project_id: string | null;
   project_display_name: string | null;
+  period_id: string | null;
+  period_code: string | null;
+  period_label: string | null;
   responsible_accountant_user_id: string | null;
   responsible_accountant_display_name: string | null;
   contract_type: ClassifiedVendorFinanceContractType | null;
@@ -10377,6 +10464,9 @@ export function projectVendorFinanceBatchPreviewResponse(
         "partner_display_name",
         "project_id",
         "project_display_name",
+        "period_id",
+        "period_code",
+        "period_label",
         "responsible_accountant_user_id",
         "responsible_accountant_display_name",
         "contract_type",
@@ -10407,6 +10497,9 @@ export function projectVendorFinanceBatchPreviewResponse(
     const partnerDisplayName = nullableBatchRawStr(rawRow.partner_display_name);
     const projectId = nullableBatchRawStr(rawRow.project_id);
     const projectDisplayName = nullableBatchRawStr(rawRow.project_display_name);
+    const periodId = nullableBatchRawStr(rawRow.period_id);
+    const periodCode = nullableBatchRawStr(rawRow.period_code);
+    const periodLabel = nullableBatchRawStr(rawRow.period_label);
     const acctId =
       rawRow.responsible_accountant_user_id === null
         ? null
@@ -10449,6 +10542,9 @@ export function projectVendorFinanceBatchPreviewResponse(
       partnerDisplayName === undefined ||
       projectId === undefined ||
       projectDisplayName === undefined ||
+      periodId === undefined ||
+      periodCode === undefined ||
+      periodLabel === undefined ||
       acctId === null && rawRow.responsible_accountant_user_id !== null ||
       acctName === undefined ||
       contractType === null && rawRow.contract_type !== null ||
@@ -10478,6 +10574,9 @@ export function projectVendorFinanceBatchPreviewResponse(
       partner_display_name: partnerDisplayName,
       project_id: projectId,
       project_display_name: projectDisplayName,
+      period_id: periodId,
+      period_code: periodCode,
+      period_label: periodLabel,
       responsible_accountant_user_id: acctId,
       responsible_accountant_display_name: acctName,
       contract_type: contractType,

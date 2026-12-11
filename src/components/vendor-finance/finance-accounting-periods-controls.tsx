@@ -439,7 +439,7 @@ export function FinanceAccountingPeriodManagerDialog({
       }}
       closeDisabled={creating || mutatingPeriodId !== null}
       title="Quản lý kỳ công nợ toàn hệ thống"
-      description="Chỉ Quản trị viên toàn quyền (Full Admin) mới được tạo kỳ công nợ mới, khóa sổ hoặc mở lại kỳ đã khóa (bắt buộc nêu lý do khi mở lại). Khi một kỳ đã khóa, mọi bút toán mới hoặc hoàn tác có Ngày hạch toán nằm trong kỳ sẽ bị chặn."
+      description="Chỉ Quản trị viên toàn quyền (Full Admin) mới được tạo kỳ công nợ mới, khóa sổ hoặc mở lại kỳ đã khóa (bắt buộc nêu lý do khi mở lại). Khi một kỳ đã khóa, mọi bút toán mới gắn Kỳ công nợ này hoặc hoàn tác bút toán thuộc kỳ này sẽ bị chặn."
       descriptionId={descriptionId}
       dataTestId="vfin-period-manager-dialog"
     >

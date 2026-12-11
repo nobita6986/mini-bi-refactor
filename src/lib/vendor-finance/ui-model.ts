@@ -1471,11 +1471,11 @@ export function validateUiCalendarDate(
 ): { ok: true; date: string } | { ok: false; message: string } {
   const trimmed = raw.trim();
   if (!isRealCalendarDate(trimmed)) {
-    return { ok: false, message: "Ngày hạch toán không hợp lệ (định dạng YYYY-MM-DD)." };
+    return { ok: false, message: "Ngày thực hiện giao dịch không hợp lệ (định dạng YYYY-MM-DD)." };
   }
   const year = Number(trimmed.slice(0, 4));
   if (!Number.isInteger(year) || year < 1970 || year > 2999) {
-    return { ok: false, message: "Năm của ngày hạch toán phải nằm trong khoảng 1970–2999." };
+    return { ok: false, message: "Năm của ngày thực hiện giao dịch phải nằm trong khoảng 1970–2999." };
   }
   return { ok: true, date: trimmed };
 }
@@ -1583,7 +1583,7 @@ export function validateUiOptionalDueDate(input: {
   if (parsed.date < input.effective_date) {
     return {
       ok: false,
-      message: "Hạn phải trả không được trước Ngày hạch toán.",
+      message: "Hạn phải trả không được trước Ngày thực hiện giao dịch.",
     };
   }
   return { ok: true, value: parsed.date };
@@ -1592,6 +1592,7 @@ export function validateUiOptionalDueDate(input: {
 export function buildRecordEntryRequest(input: {
   partner_kind?: VendorFinancePartnerKind;
   project_id: string;
+  period_id: string;
   contract_type: string;
   entry_type: string;
   amount_input: string;
@@ -1610,6 +1611,11 @@ export function buildRecordEntryRequest(input: {
   if (!isCanonicalUiProjectId(trimmedProject)) {
     return { ok: false, message: "Vui lòng chọn dự án hợp lệ để ghi nhận bút toán." };
   }
+  const trimmedPeriod = typeof input.period_id === "string" ? input.period_id.trim() : "";
+  if (!trimmedPeriod || !isUuidString(trimmedPeriod)) {
+    return { ok: false, message: "Vui lòng chọn Kỳ công nợ trước khi ghi nhận." };
+  }
+  const periodId = trimmedPeriod.toLowerCase();
   if (!(VFIN_UI_CLASSIFIED_CONTRACT_TYPES as readonly string[]).includes(input.contract_type)) {
     return {
       ok: false,
@@ -1679,6 +1685,7 @@ export function buildRecordEntryRequest(input: {
       body: {
         partner_kind: partnerKind,
         project_id: trimmedProject,
+        period_id: periodId,
         contract_type: contractType,
         entry_type: entryType,
         amount_minor: amount.canonical,
@@ -2388,6 +2395,7 @@ export function buildRecordVendorRefundRequest(input: {
 export function buildApplySharedAdvanceOffsetRequest(input: {
   partner_kind?: VendorFinancePartnerKind;
   project_id: string;
+  period_id?: string | null;
   contract_type: string;
   amount_input: string;
   effective_date: string;
@@ -2404,6 +2412,11 @@ export function buildApplySharedAdvanceOffsetRequest(input: {
   if (!isCanonicalUiProjectId(trimmedProject)) {
     return { ok: false, message: "Vui lòng chọn dự án hợp lệ để khấu trừ ứng." };
   }
+  const rawPeriod = typeof input.period_id === "string" ? input.period_id.trim() : "";
+  if (rawPeriod && !isUuidString(rawPeriod)) {
+    return { ok: false, message: "Kỳ công nợ được chọn không hợp lệ." };
+  }
+  const periodId = rawPeriod ? rawPeriod.toLowerCase() : null;
   if (!(VFIN_UI_CLASSIFIED_CONTRACT_TYPES as readonly string[]).includes(input.contract_type)) {
     return {
       ok: false,
@@ -2466,6 +2479,7 @@ export function buildApplySharedAdvanceOffsetRequest(input: {
       body: {
         partner_kind: partnerKind,
         project_id: trimmedProject,
+        period_id: periodId,
         contract_type: contractType,
         amount_minor: amount.canonical,
         effective_date: effectiveDate.date,
@@ -2480,6 +2494,7 @@ export function buildApplySharedAdvanceOffsetRequest(input: {
 export function buildRecordPaymentWithOffsetRequest(input: {
   partner_kind?: VendorFinancePartnerKind;
   project_id: string;
+  period_id: string;
   contract_type: string;
   payment_amount_input: string;
   offset_amount_input: string;
@@ -2497,6 +2512,11 @@ export function buildRecordPaymentWithOffsetRequest(input: {
   if (!isCanonicalUiProjectId(trimmedProject)) {
     return { ok: false, message: "Vui lòng chọn dự án hợp lệ để thanh toán và khấu trừ ứng." };
   }
+  const trimmedPeriod = typeof input.period_id === "string" ? input.period_id.trim() : "";
+  if (!trimmedPeriod || !isUuidString(trimmedPeriod)) {
+    return { ok: false, message: "Vui lòng chọn Kỳ công nợ trước khi ghi nhận." };
+  }
+  const periodId = trimmedPeriod.toLowerCase();
   if (!(VFIN_UI_CLASSIFIED_CONTRACT_TYPES as readonly string[]).includes(input.contract_type)) {
     return {
       ok: false,
@@ -2570,6 +2590,7 @@ export function buildRecordPaymentWithOffsetRequest(input: {
       body: {
         partner_kind: partnerKind,
         project_id: trimmedProject,
+        period_id: periodId,
         contract_type: contractType,
         payment_amount_minor: paymentAmount.canonical,
         offset_amount_minor: offsetAmount.canonical,
@@ -3494,6 +3515,9 @@ export function parseEntryProjection(value: unknown): VendorFinanceEntryProjecti
         "partner_display_name_snapshot",
         "partner_active",
         "tax_type",
+        "period_id",
+        "period_code",
+        "period_label",
         "due_date",
         "reference_document_no",
         "remaining_payable_minor",
@@ -3523,6 +3547,12 @@ export function parseEntryProjection(value: unknown): VendorFinanceEntryProjecti
   const partnerActive = hasPartnerActive ? boolVal(value.partner_active) : undefined;
   const hasTaxType = "tax_type" in value;
   const taxType = hasTaxType ? nullableTaxTypeVal(value.tax_type) : undefined;
+  const hasPeriodId = "period_id" in value;
+  const periodId = hasPeriodId ? nullableUuidStr(value.period_id) : undefined;
+  const hasPeriodCode = "period_code" in value;
+  const periodCode = hasPeriodCode ? nullableStr(value.period_code) : undefined;
+  const hasPeriodLabel = "period_label" in value;
+  const periodLabel = hasPeriodLabel ? nullableStr(value.period_label) : undefined;
   const hasDueDate = "due_date" in value;
   const dueDate = hasDueDate ? nullableDateStr(value.due_date) : undefined;
   const hasRefDocNo = "reference_document_no" in value;
@@ -3597,6 +3627,9 @@ export function parseEntryProjection(value: unknown): VendorFinanceEntryProjecti
     (hasPartnerName && partnerName === null) ||
     (hasPartnerActive && partnerActive === null) ||
     (hasTaxType && taxType === undefined) ||
+    (hasPeriodId && periodId === undefined) ||
+    (hasPeriodCode && periodCode === undefined) ||
+    (hasPeriodLabel && periodLabel === undefined) ||
     (hasDueDate && dueDate === undefined) ||
     (hasRefDocNo && refDocNo === undefined) ||
     (hasRemaining && remainingPayable === null && value.remaining_payable_minor !== null) ||
@@ -3668,6 +3701,9 @@ export function parseEntryProjection(value: unknown): VendorFinanceEntryProjecti
       ? { partner_active: partnerActive }
       : {}),
     ...(hasTaxType && taxType !== undefined ? { tax_type: taxType } : {}),
+    ...(hasPeriodId && periodId !== undefined ? { period_id: periodId } : {}),
+    ...(hasPeriodCode && periodCode !== undefined ? { period_code: periodCode } : {}),
+    ...(hasPeriodLabel && periodLabel !== undefined ? { period_label: periodLabel } : {}),
     ledger_scope: ledgerScope,
     project_id: projectId,
     project_display_name_snapshot: projectDisplayNameSnapshot,
@@ -5310,6 +5346,9 @@ export function parseEntriesBatchPreviewEnvelope(
         "partner_display_name",
         "project_id",
         "project_display_name",
+        "period_id",
+        "period_code",
+        "period_label",
         "responsible_accountant_user_id",
         "responsible_accountant_display_name",
         "contract_type",
@@ -5340,6 +5379,9 @@ export function parseEntriesBatchPreviewEnvelope(
     const partnerName = nullableRawStringVal(rawRow.partner_display_name);
     const projectId = nullableRawStringVal(rawRow.project_id);
     const projectName = nullableRawStringVal(rawRow.project_display_name);
+    const periodId = nullableRawStringVal(rawRow.period_id);
+    const periodCode = nullableRawStringVal(rawRow.period_code);
+    const periodLabel = nullableRawStringVal(rawRow.period_label);
     const acctId =
       rawRow.responsible_accountant_user_id === null
         ? null
@@ -5384,6 +5426,9 @@ export function parseEntriesBatchPreviewEnvelope(
       partnerName === undefined ||
       projectId === undefined ||
       projectName === undefined ||
+      periodId === undefined ||
+      periodCode === undefined ||
+      periodLabel === undefined ||
       (acctId === null && rawRow.responsible_accountant_user_id !== null) ||
       acctName === undefined ||
       contractType === undefined ||
@@ -5413,6 +5458,9 @@ export function parseEntriesBatchPreviewEnvelope(
       partner_display_name: partnerName,
       project_id: projectId,
       project_display_name: projectName,
+      period_id: periodId,
+      period_code: periodCode,
+      period_label: periodLabel,
       responsible_accountant_user_id: acctId,
       responsible_accountant_display_name: acctName,
       contract_type: contractType,
@@ -8311,7 +8359,7 @@ export function classifyVendorFinanceError(
     case "VENDOR_FINANCE_DATE_INVALID":
       return {
         code,
-        message: "Ngày hạch toán hoặc ngày chốt không hợp lệ.",
+        message: "Ngày thực hiện giao dịch hoặc ngày chốt không hợp lệ.",
         shouldRotateIdempotencyKey: true,
         isWholeBatchRollback: true,
       };
@@ -8471,7 +8519,14 @@ export function classifyVendorFinanceError(
       return {
         code,
         message:
-          "Ngày hạch toán nằm trong kỳ công nợ đã khóa sổ hoặc nằm trước kỳ đã khóa sổ. Vui lòng hạch toán vào kỳ đang mở sau kỳ đã khóa (kèm chứng từ tham chiếu) hoặc liên hệ Quản trị viên toàn quyền (Full Admin) để mở lại kỳ công nợ.",
+          "Kỳ công nợ được chọn đã khóa sổ. Vui lòng chọn một Kỳ công nợ đang mở để hạch toán hoặc liên hệ Quản trị viên toàn quyền (Full Admin) để mở lại kỳ công nợ.",
+        shouldRotateIdempotencyKey: true,
+        isWholeBatchRollback: false,
+      };
+    case "FINANCE_PERIOD_REQUIRED":
+      return {
+        code,
+        message: "Vui lòng chọn Kỳ công nợ trước khi ghi nhận.",
         shouldRotateIdempotencyKey: true,
         isWholeBatchRollback: false,
       };
@@ -8531,7 +8586,7 @@ export function classifyVendorFinanceError(
       return {
         code,
         message:
-          "Hạn phải trả không hợp lệ hoặc không được áp dụng cho loại bút toán này (hoặc đang trước Ngày hạch toán).",
+          "Hạn phải trả không hợp lệ hoặc không được áp dụng cho loại bút toán này (hoặc đang trước Ngày thực hiện giao dịch).",
         shouldRotateIdempotencyKey: true,
         isWholeBatchRollback: false,
       };
@@ -8545,7 +8600,8 @@ export function classifyVendorFinanceError(
     case "VENDOR_FINANCE_REVERSAL_DATE_INVALID":
       return {
         code,
-        message: "Ngày hạch toán của bút toán hoàn tác không được trước ngày của bút toán gốc.",
+        message:
+          "Ngày thực hiện giao dịch của bút toán hoàn tác không được trước ngày của bút toán gốc.",
         shouldRotateIdempotencyKey: true,
         isWholeBatchRollback: false,
       };
@@ -9050,6 +9106,7 @@ export function resolveActiveProjectSubLedgerForRecord(input: {
 
 export type RecordEntryDialogDraftState = {
   project_id: string;
+  period_id?: string;
   contract_type: ClassifiedVendorFinanceContractType;
   entry_type: DialogRecordVendorFinanceEntryType;
   amount_input: string;
@@ -9109,6 +9166,7 @@ export function applyRecordEntryDialogDraftEdit(
     Pick<
       RecordEntryDialogDraftState,
       | "project_id"
+      | "period_id"
       | "contract_type"
       | "entry_type"
       | "amount_input"
@@ -9191,6 +9249,7 @@ export function attemptCloseRecordEntryDialog(
     allow_close: true,
     next_state: {
       project_id: defaults.project_id,
+      ...(state.period_id !== undefined ? { period_id: "" } : {}),
       contract_type: defaults.contract_type,
       entry_type: defaults.entry_type,
       amount_input: "",
@@ -9371,6 +9430,7 @@ export function unlockRecordEntryDialogAfterLedgerReconciliation(
     unlocked: true,
     next_state: {
       project_id: defaults.project_id,
+      ...(state.period_id !== undefined ? { period_id: "" } : {}),
       contract_type: defaults.contract_type,
       entry_type: defaults.entry_type,
       amount_input: "",

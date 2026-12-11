@@ -893,6 +893,18 @@ export const VENDOR_FINANCE_ENTRIES_BATCH_RPC_SIGNATURES = Object.freeze([
   "public.vendor_finance_preview_entries_batch(uuid, uuid, jsonb)",
   "public.vendor_finance_record_entries_batch(uuid, uuid, jsonb, text, uuid, text)",
 ]);
+export const VENDOR_FINANCE_EXPLICIT_PERIOD_MIGRATION_NAME =
+  "20261212020000_vendor_finance_explicit_period_and_tx_date.sql";
+export const VENDOR_FINANCE_EXPLICIT_PERIOD_RETIRED_RPC_SIGNATURES = Object.freeze([
+  "public.vendor_finance_record_entry(uuid, uuid, text, text, text, text, text, date, text, uuid, text, text, text, date, text)",
+  "public.vendor_finance_record_payment_with_offset(uuid, uuid, text, text, text, text, text, date, text, uuid, text, text, text, text)",
+  "public.vendor_finance_apply_shared_advance_offset(uuid, uuid, text, text, text, text, date, text, uuid, text, text, text, text)",
+]);
+export const VENDOR_FINANCE_EXPLICIT_PERIOD_ADDED_RPC_SIGNATURES = Object.freeze([
+  "public.vendor_finance_record_entry(uuid, uuid, text, text, text, text, text, date, text, uuid, text, text, text, date, text, uuid)",
+  "public.vendor_finance_record_payment_with_offset(uuid, uuid, text, text, text, text, text, date, text, uuid, text, text, text, text, uuid)",
+  "public.vendor_finance_apply_shared_advance_offset(uuid, uuid, text, text, text, text, date, text, uuid, text, text, text, text, uuid)",
+]);
 export const CRM_QLDA_HANDOFF_MIGRATION_NAME =
   "20261211120000_crm_qlda_handoff_retire_scheduled_and_cleanups.sql";
 export const CRM_QLDA_HANDOFF_RPC_SIGNATURES = Object.freeze([
@@ -1352,6 +1364,7 @@ export function buildS0T1CAppliedFlags(appliedMapOrSet) {
     crmV1Hotfix2Applied: has(CRM_V1_HOTFIX2_MIGRATION_NAME),
     crmV1UnifiedPoolApplied: has(CRM_V1_UNIFIED_POOL_MIGRATION_NAME),
     vendorFinanceEntriesBatchApplied: has(VENDOR_FINANCE_ENTRIES_BATCH_MIGRATION_NAME),
+    vendorFinanceExplicitPeriodApplied: has(VENDOR_FINANCE_EXPLICIT_PERIOD_MIGRATION_NAME),
     crmQldaHandoffApplied: has(CRM_QLDA_HANDOFF_MIGRATION_NAME),
     crmPendingIntakeMismatchApplied: has(CRM_PENDING_INTAKE_MISMATCH_MIGRATION_NAME),
     crmDisputeQldaAndResolverApplied: has(CRM_DISPUTE_QLDA_AND_RESOLVER_MIGRATION_NAME),
@@ -1462,6 +1475,7 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
     crmV1Hotfix2Applied = false,
     crmV1UnifiedPoolApplied = false,
     vendorFinanceEntriesBatchApplied = false,
+    vendorFinanceExplicitPeriodApplied = false,
     crmQldaHandoffApplied = false,
     crmPendingIntakeMismatchApplied = false,
     crmDisputeQldaAndResolverApplied = false,
@@ -1677,6 +1691,7 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
     ...(crmV1Hotfix2Applied ? CRM_V1_HOTFIX2_RPC_SIGNATURES : []),
     ...(crmV1UnifiedPoolApplied ? CRM_V1_UNIFIED_POOL_RPC_SIGNATURES : []),
     ...(vendorFinanceEntriesBatchApplied ? VENDOR_FINANCE_ENTRIES_BATCH_RPC_SIGNATURES : []),
+    ...(vendorFinanceExplicitPeriodApplied ? VENDOR_FINANCE_EXPLICIT_PERIOD_ADDED_RPC_SIGNATURES : []),
     ...(crmQldaHandoffApplied ? CRM_QLDA_HANDOFF_RPC_SIGNATURES : []),
     ...(crmPendingIntakeMismatchApplied ? CRM_PENDING_INTAKE_MISMATCH_RPC_SIGNATURES : []),
     ...(crmDisputeQldaAndResolverApplied ? CRM_DISPUTE_QLDA_AND_RESOLVER_RPC_SIGNATURES : []),
@@ -1716,6 +1731,11 @@ export function buildExpectedS0T1CAllowlist(migrationSql, flagsOrAppliedMap = {}
       (sig) =>
         !crmV1Phase4DispatchApplied ||
         !CRM_V1_PHASE4_DISPATCH_RETIRED_RPC_SIGNATURES.includes(sig),
+    )
+    .filter(
+      (sig) =>
+        !vendorFinanceExplicitPeriodApplied ||
+        !VENDOR_FINANCE_EXPLICIT_PERIOD_RETIRED_RPC_SIGNATURES.includes(sig),
     );
 }
 

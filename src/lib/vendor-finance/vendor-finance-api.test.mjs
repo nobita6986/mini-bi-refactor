@@ -84,6 +84,7 @@ const IDEM_1 = "70000000-0000-4000-8000-000000000001";
 const IDEM_2 = "70000000-0000-4000-8000-000000000002";
 const IDEM_3 = "70000000-0000-4000-8000-000000000003";
 const ASGN_ID = "80000000-0000-4000-8000-000000000001";
+const PERIOD_ID = "90000000-0000-4000-8000-000000000001";
 const PROJECT_ID = "PRJ_NORTH";
 
 const VALID_PNG = new Uint8Array([
@@ -1623,6 +1624,7 @@ test("HTTP VFIN-02 4-role authorization matrix: Full Admin, Project Accountant, 
       headers: SAME_ORIGIN_POST_HEADERS,
       body: JSON.stringify({
         project_id: PROJECT_ID,
+        period_id: PERIOD_ID,
         contract_type: "SEASONAL",
         entry_type: "DEBT_RECORDED",
         amount_minor: "15000000",
@@ -2124,6 +2126,7 @@ test("evidence lifecycle: invalid upload does NOT roll back money entry, cleans 
         headers: SAME_ORIGIN_POST_HEADERS,
         body: JSON.stringify({
           project_id: PROJECT_ID,
+          period_id: PERIOD_ID,
           contract_type: "SEASONAL",
           entry_type: "PAYMENT_RECORDED",
           amount_minor: "5000000",
@@ -2451,6 +2454,7 @@ test("createVendorFinanceRepository maps known VFIN-01 & VFIN-02 SQL tokens & fa
     auth_subject: AUTH_ID,
     app_user_id: APP_ID,
     project_id: PROJECT_ID,
+    period_id: PERIOD_ID,
     contract_type: "SEASONAL",
     vendor_id: "VND_INACTIVE",
     entry_type: "DEBT_RECORDED",
@@ -2856,7 +2860,7 @@ test("VFIN-04 XLSX export builder & route: 8 canonical columns, exact BigInt tex
     "Cảnh báo quá hạn",
     "Nợ quá hạn (VND)",
     "Số khoản quá hạn",
-    "Ngày hạch toán gần nhất",
+    "Ngày thực hiện giao dịch gần nhất",
   ]);
 
   // Row 2: Formula neutralized & BigInt preserved as exact string without precision loss
@@ -2935,6 +2939,7 @@ test("VFIN-05 handlePostRecordVendorPaymentWithOffset: atomic combined payment +
 
   const validBody = {
     project_id: PROJECT_ID,
+    period_id: PERIOD_ID,
     contract_type: "SEASONAL",
     payment_amount_minor: "6000000",
     offset_amount_minor: "4000000",
@@ -3951,6 +3956,7 @@ test("Finance v2: Accounting periods CRUD, can_manage_periods authz, HTTP 409 co
       body: JSON.stringify({
         partner_kind: "COLLABORATOR",
         project_id: PROJECT_ID,
+        period_id: PERIOD_ID,
         contract_type: "SEASONAL",
         entry_type: "DEBT_RECORDED",
         amount_minor: "1000000",

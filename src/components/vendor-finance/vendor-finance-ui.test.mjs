@@ -26,6 +26,7 @@ const listView = read("./vendor-finance-list-view.tsx");
 const detailView = read("./vendor-finance-detail-view.tsx");
 const periodsControls = read("./finance-accounting-periods-controls.tsx");
 const entryDialogs = read("./vendor-finance-entry-dialogs.tsx");
+const bulkImportDialog = read("./vendor-finance-bulk-import-dialog.tsx");
 const evidenceDialogs = read("./vendor-finance-evidence-dialog.tsx");
 const documentView = read("./vendor-finance-document-view.tsx");
 const monthlyReportView = read("./vendor-finance-monthly-report-view.tsx");
@@ -244,20 +245,25 @@ test("Entry, Reversal, Reconciliation, Evidence, and Opening Balance Wizard hono
   assert.ok(recDialogSection);
   assert.doesNotMatch(recDialogSection, /buildVendorEntriesUrl|buildRecordEntryRequest/);
 
-  // Opening balance uses Adjustment Increase / Decrease helper note, accounting date label, due_date & ref doc inputs
+  // Opening balance uses Adjustment Increase / Decrease helper note, transaction date label, explicit period selector, due_date & ref doc inputs
   assert.match(entryDialogs, /vfin-adjustment-opening-note/);
   assert.match(entryDialogs, /Điều chỉnh tăng \/ Điều chỉnh giảm/);
   assert.match(entryDialogs, /vfin-record-due-date-input/);
+  assert.match(entryDialogs, /vfin-record-period-select/);
+  assert.match(bulkImportDialog, /vfin-bulk-default-period-select/);
+  assert.match(entryDialogs, /useState<string>\(""\)/);
   assert.match(entryDialogs, /reference_document_no:\s*referenceDocumentNo/);
-  assert.match(entryDialogs, /Ngày hạch toán/);
+  assert.match(entryDialogs, /Ngày thực hiện giao dịch/);
   for (const [label, src] of [
     ["entryDialogs", entryDialogs],
+    ["bulkImportDialog", bulkImportDialog],
     ["detailView", detailView],
     ["documentView", documentView],
     ["monthlyReportView", monthlyReportView],
+    ["periodsControls", periodsControls],
     ["partnerPortalView", partnerPortalView],
   ]) {
-    assert.doesNotMatch(src, /Ngày hiệu lực/, `${label} must use Ngày hạch toán instead of Ngày hiệu lực`);
+    assert.doesNotMatch(src, /Ngày hiệu lực|Ngày hạch toán/, `${label} must use Ngày thực hiện giao dịch`);
   }
 });
 

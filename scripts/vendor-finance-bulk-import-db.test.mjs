@@ -91,6 +91,77 @@ function createPgliteRepo(db) {
       ["p_auth_subject", "uuid"],
       ["p_app_user_id", "uuid"],
     ],
+    vendor_finance_get_monthly_report: [
+      ["p_auth_subject", "uuid"],
+      ["p_app_user_id", "uuid"],
+      ["p_month", "text"],
+      ["p_project_id", "text"],
+      ["p_accountant_user_id", "uuid"],
+      ["p_vendor_id", "text"],
+      ["p_contract_type", "text"],
+      ["p_partner_kind", "text"],
+      ["p_partner_id", "text"],
+      ["p_tax_type", "text"],
+      ["p_period_id", "uuid"],
+      ["p_from_date", "date"],
+      ["p_to_date", "date"],
+      ["p_group_by", "text"],
+    ],
+    vendor_finance_record_entry: [
+      ["p_auth_subject", "uuid"],
+      ["p_app_user_id", "uuid"],
+      ["p_vendor_id", "text"],
+      ["p_project_id", "text"],
+      ["p_contract_type", "text"],
+      ["p_entry_type", "text"],
+      ["p_amount_minor", "text"],
+      ["p_effective_date", "date"],
+      ["p_reason", "text"],
+      ["p_idempotency_key", "uuid"],
+      ["p_request_fingerprint", "text"],
+      ["p_partner_kind", "text"],
+      ["p_partner_id", "text"],
+      ["p_due_date", "date"],
+      ["p_reference_document_no", "text"],
+      ["p_period_id", "uuid"],
+    ],
+    vendor_finance_reverse_entry: [
+      ["p_auth_subject", "uuid"],
+      ["p_app_user_id", "uuid"],
+      ["p_entry_id", "uuid"],
+      ["p_effective_date", "date"],
+      ["p_reason", "text"],
+      ["p_idempotency_key", "uuid"],
+      ["p_request_fingerprint", "text"],
+    ],
+    vendor_finance_fund_shared_advance: [
+      ["p_auth_subject", "uuid"],
+      ["p_app_user_id", "uuid"],
+      ["p_vendor_id", "text"],
+      ["p_amount_minor", "text"],
+      ["p_effective_date", "date"],
+      ["p_reason", "text"],
+      ["p_idempotency_key", "uuid"],
+      ["p_request_fingerprint", "text"],
+      ["p_partner_kind", "text"],
+      ["p_partner_id", "text"],
+    ],
+    vendor_finance_apply_shared_advance_offset: [
+      ["p_auth_subject", "uuid"],
+      ["p_app_user_id", "uuid"],
+      ["p_vendor_id", "text"],
+      ["p_project_id", "text"],
+      ["p_contract_type", "text"],
+      ["p_amount_minor", "text"],
+      ["p_effective_date", "date"],
+      ["p_reason", "text"],
+      ["p_idempotency_key", "uuid"],
+      ["p_request_fingerprint", "text"],
+      ["p_partner_kind", "text"],
+      ["p_partner_id", "text"],
+      ["p_reference_document_no", "text"],
+      ["p_period_id", "uuid"],
+    ],
   };
 
   return createVendorFinanceRepository(async (fn, args = {}) => {
@@ -250,11 +321,38 @@ async function setupMigratedDb() {
     [FULL_ADMIN.auth, FULL_ADMIN.app, octPeriod.period_id, octPeriod.version, kPeriodClose, sha256("period-close-10")],
   );
 
-  return { db, repo: createPgliteRepo(db) };
+  // Create OPEN November 2026 & December 2026 accounting periods for explicit period selection tests
+  const kPeriodCreate11 = nextUuid();
+  await db.query(
+    `select public.finance_create_accounting_period(
+       $1::uuid, $2::uuid, '2026-11', 'Tháng 11/2026', '2026-11-01'::date, '2026-11-30'::date, $3::uuid, $4::text
+     )`,
+    [FULL_ADMIN.auth, FULL_ADMIN.app, kPeriodCreate11, sha256("period-create-11")],
+  );
+  const { rows: [novPeriod] } = await db.query(
+    "select period_id, version from public.finance_accounting_periods where period_code = '2026-11'",
+  );
+
+  const kPeriodCreate12 = nextUuid();
+  await db.query(
+    `select public.finance_create_accounting_period(
+       $1::uuid, $2::uuid, '2026-12', 'Tháng 12/2026', '2026-12-01'::date, '2026-12-31'::date, $3::uuid, $4::text
+     )`,
+    [FULL_ADMIN.auth, FULL_ADMIN.app, kPeriodCreate12, sha256("period-create-12")],
+  );
+  const { rows: [decPeriod] } = await db.query(
+    "select period_id, version from public.finance_accounting_periods where period_code = '2026-12'",
+  );
+
+  return {
+    db,
+    repo: createPgliteRepo(db),
+    periods: { octPeriod, novPeriod, decPeriod },
+  };
 }
 
 test("Bulk Import DB E2E: 19-row Hanbo batch preview, atomic commit (241,486,941 VND), replay, conflict, and all-or-nothing rollbacks", async () => {
-  const { db, repo } = await setupMigratedDb();
+  const { db, repo, periods } = await setupMigratedDb();
 
   try {
     const hanboItems = HANBO_VENDORS.map(([vendorId, , amount, reason], idx) => ({
@@ -262,6 +360,7 @@ test("Bulk Import DB E2E: 19-row Hanbo batch preview, atomic commit (241,486,941
       partner_kind: "VENDOR",
       partner_id: vendorId,
       project_id: PRJ_HANBO,
+      period_id: periods.novPeriod.period_id,
       contract_type: "SEASONAL",
       entry_type: "DEBT_RECORDED",
       amount_minor: amount,
@@ -285,21 +384,22 @@ test("Bulk Import DB E2E: 19-row Hanbo batch preview, atomic commit (241,486,941
     assert.equal(previewRes.data.total_positive_minor, "241486941");
     assert.equal(previewRes.data.net_delta_minor, "241486941");
 
-    // 2. Preview multi-error collection in one pass without modifying DB
+    // 2. Preview multi-error collection in one pass without modifying DB (including closed period & missing period)
     const mixedBadRes = await repo.previewEntriesBatch({
       auth_subject: ACCT_USER.auth,
       app_user_id: ACCT_USER.app,
       items: [
         hanboItems[0],
-        { ...hanboItems[1], row_number: 6, effective_date: "2026-10-15" }, // closed period
+        { ...hanboItems[1], row_number: 6, period_id: periods.octPeriod.period_id, effective_date: "2026-12-11" }, // closed period even with dec effective_date
         { ...hanboItems[2], row_number: 7, partner_id: V_INACTIVE }, // inactive vendor no subledger
         { ...hanboItems[3], row_number: 8, project_id: PRJ_UNASSIGNED }, // unassigned project
         { ...hanboItems[4], row_number: 9, entry_type: "PAYMENT_RECORDED", amount_minor: "50000" }, // overpayment
+        { ...hanboItems[5], row_number: 10, period_id: null }, // missing period
       ],
     });
     assert.equal(mixedBadRes.ok, true);
     assert.equal(mixedBadRes.data.valid_rows, 1);
-    assert.equal(mixedBadRes.data.invalid_rows, 4);
+    assert.equal(mixedBadRes.data.invalid_rows, 5);
     assert.equal(mixedBadRes.data.can_commit, false);
     assert.deepEqual(
       mixedBadRes.data.errors.map((e) => [e.row_number, e.error_code]),
@@ -308,14 +408,20 @@ test("Bulk Import DB E2E: 19-row Hanbo batch preview, atomic commit (241,486,941
         [7, "VENDOR_FINANCE_VENDOR_INACTIVE_ENTRY_FORBIDDEN"],
         [8, "VENDOR_FINANCE_PROJECT_ACCESS_DENIED"],
         [9, "VENDOR_FINANCE_INSUFFICIENT_SUBLEDGER_PAYABLE"],
+        [10, "FINANCE_PERIOD_REQUIRED"],
       ],
     );
 
     // 3. All-or-Nothing rollback checks BEFORE valid commit (every failure must leave 0 entries)
     const rollbackCases = [
       {
+        label: "missing period on row 2",
+        items: [hanboItems[0], { ...hanboItems[1], period_id: null }],
+        expectedCode: "FINANCE_PERIOD_REQUIRED",
+      },
+      {
         label: "closed period on row 2",
-        items: [hanboItems[0], { ...hanboItems[1], effective_date: "2026-10-20" }],
+        items: [hanboItems[0], { ...hanboItems[1], period_id: periods.octPeriod.period_id, effective_date: "2026-12-11" }],
         expectedCode: "FINANCE_PERIOD_CLOSED",
       },
       {
@@ -437,13 +543,14 @@ test("Bulk Import DB E2E: 19-row Hanbo batch preview, atomic commit (241,486,941
     assert.equal(conflictRes.ok, false);
     assert.equal(conflictRes.code, "VENDOR_FINANCE_IDEMPOTENCY_CONFLICT");
 
-    // 6. Multi-row running balance chain on the SAME subledger + COLLABORATOR support
+    // 6. Multi-row running balance chain on the SAME subledger in DEC period + COLLABORATOR support
     const chainItems = [
       {
         row_number: 1,
         partner_kind: "VENDOR",
         partner_id: "V_TUAN_A",
         project_id: PRJ_HANBO,
+        period_id: periods.decPeriod.period_id,
         contract_type: "SEASONAL",
         entry_type: "PAYMENT_RECORDED",
         amount_minor: "3478516",
@@ -457,6 +564,7 @@ test("Bulk Import DB E2E: 19-row Hanbo batch preview, atomic commit (241,486,941
         partner_kind: "VENDOR",
         partner_id: "V_TUAN_A",
         project_id: PRJ_HANBO,
+        period_id: periods.decPeriod.period_id,
         contract_type: "SEASONAL",
         entry_type: "DEBT_RECORDED",
         amount_minor: "2000000",
@@ -470,6 +578,7 @@ test("Bulk Import DB E2E: 19-row Hanbo batch preview, atomic commit (241,486,941
         partner_kind: "COLLABORATOR",
         partner_id: CTV_CODE,
         project_id: PRJ_HANBO,
+        period_id: periods.decPeriod.period_id,
         contract_type: "OFFICIAL",
         entry_type: "PAYROLL_RECORDED",
         amount_minor: "5500000",
@@ -496,12 +605,138 @@ test("Bulk Import DB E2E: 19-row Hanbo batch preview, atomic commit (241,486,941
     assert.equal(chainRes.data.entries[0].balance_before_minor, "13478516");
     assert.equal(chainRes.data.entries[0].balance_after_minor, "10000000");
     assert.equal(chainRes.data.entries[0].vendor_sequence, 2);
+    assert.equal(chainRes.data.entries[0].period_id, periods.decPeriod.period_id);
+    assert.equal(chainRes.data.entries[0].period_code, "2026-12");
     assert.equal(chainRes.data.entries[1].balance_before_minor, "10000000");
     assert.equal(chainRes.data.entries[1].balance_after_minor, "12000000");
     assert.equal(chainRes.data.entries[1].vendor_sequence, 3);
     assert.equal(chainRes.data.entries[2].partner_kind, "COLLABORATOR");
     assert.equal(chainRes.data.entries[2].tax_type, "TNCN");
     assert.equal(chainRes.data.entries[2].balance_after_minor, "5500000");
+
+    // 7. Cross-period report continuity (19 Hanbo rows had effective_date=2026-12-11 but period=2026-11):
+    //    must appear in 2026-11 in-period totals and carry cleanly into 2026-12 opening balance (0 double count!)
+    const novReport = await repo.getMonthlyReport({
+      auth_subject: FULL_ADMIN.auth,
+      app_user_id: FULL_ADMIN.app,
+      month: null,
+      project_id: null,
+      accountant_ref: null,
+      vendor_id: null,
+      period_id: periods.novPeriod.period_id,
+    });
+    assert.equal(novReport.ok, true);
+    const novOpeningSum = novReport.data.rows.reduce((s, r) => s + BigInt(r.opening_payable_minor ?? "0"), 0n);
+    assert.equal(novOpeningSum, 0n);
+    assert.equal(novReport.data.totals.obligations_in_month_minor, "241486941");
+    assert.equal(novReport.data.totals.closing_payable_minor, "241486941");
+
+    const decReport = await repo.getMonthlyReport({
+      auth_subject: FULL_ADMIN.auth,
+      app_user_id: FULL_ADMIN.app,
+      month: null,
+      project_id: null,
+      accountant_ref: null,
+      vendor_id: null,
+      period_id: periods.decPeriod.period_id,
+    });
+    assert.equal(decReport.ok, true);
+    const decOpeningSum = decReport.data.rows.reduce((s, r) => s + BigInt(r.opening_payable_minor ?? "0"), 0n);
+    assert.equal(decOpeningSum, BigInt(novReport.data.totals.closing_payable_minor));
+    assert.equal(decReport.data.totals.obligations_in_month_minor, "7500000");
+    assert.equal(decReport.data.totals.paid_in_month_minor, "3478516");
+    assert.equal(decReport.data.totals.closing_payable_minor, String(241486941 + 2000000 + 5500000 - 3478516));
+
+    // 8. Late voucher in CLOSED transaction date period (2026-10-15) posted into OPEN 2026-12 succeeds!
+    const lateKey = nextUuid();
+    const lateRes = await repo.recordEntry({
+      auth_subject: ACCT_USER.auth,
+      app_user_id: ACCT_USER.app,
+      vendor_id: "V_TUAN_A",
+      partner_kind: "VENDOR",
+      project_id: PRJ_HANBO,
+      period_id: periods.decPeriod.period_id,
+      contract_type: "SEASONAL",
+      entry_type: "DEBT_RECORDED",
+      amount_minor: "1000000",
+      effective_date: "2026-10-15",
+      due_date: null,
+      reference_document_no: "HD-TRE-10",
+      reason: "Chứng từ T10 nộp trễ vào kỳ T12",
+      idempotency_key: lateKey,
+      request_fingerprint: sha256(lateKey),
+    });
+    assert.equal(lateRes.ok, true);
+    assert.equal(lateRes.data.entry.period_id, periods.decPeriod.period_id);
+    assert.equal(lateRes.data.entry.period_code, "2026-12");
+
+    // Reverse copies v_orig.period_id (OPEN 2026-12), fails if 2026-11 is closed and target was 2026-11
+    const novRevFailKey = nextUuid();
+    const kCloseNov = nextUuid();
+    await db.query(
+      `select public.finance_close_accounting_period(
+         $1::uuid, $2::uuid, $3::uuid, $4::integer, 'Khóa sổ T11', $5::uuid, $6::text
+       )`,
+      [FULL_ADMIN.auth, FULL_ADMIN.app, periods.novPeriod.period_id, periods.novPeriod.version, kCloseNov, sha256("close-11")],
+    );
+    const novEntryId = commitRes.data.entries[0].entry_id;
+    const novRevFail = await repo.reverseEntry({
+      auth_subject: ACCT_USER.auth,
+      app_user_id: ACCT_USER.app,
+      entry_id: novEntryId,
+      effective_date: "2026-12-12",
+      reason: "Hoàn tác bút toán thuộc kỳ T11 đã khóa",
+      idempotency_key: novRevFailKey,
+      request_fingerprint: sha256(novRevFailKey),
+    });
+    assert.equal(novRevFail.ok, false);
+    assert.equal(novRevFail.code, "FINANCE_PERIOD_CLOSED");
+
+    const decRevOkKey = nextUuid();
+    const decRevOk = await repo.reverseEntry({
+      auth_subject: ACCT_USER.auth,
+      app_user_id: ACCT_USER.app,
+      entry_id: lateRes.data.entry.entry_id,
+      effective_date: "2026-12-13",
+      reason: "Hoàn tác chứng từ T10 hạch toán ở T12",
+      idempotency_key: decRevOkKey,
+      request_fingerprint: sha256(decRevOkKey),
+    });
+    assert.equal(decRevOk.ok, true);
+    assert.equal(decRevOk.data.reversal_entry.period_id, periods.decPeriod.period_id);
+
+    // 9. Shared advance remains free across periods (fund without period & apply_shared_advance_offset with null period_id)
+    const fundKey = nextUuid();
+    const fundRes = await repo.fundSharedAdvance({
+      auth_subject: FULL_ADMIN.auth,
+      app_user_id: FULL_ADMIN.app,
+      vendor_id: "V_TUAN_A",
+      partner_kind: "VENDOR",
+      amount_minor: "5000000",
+      effective_date: "2026-12-12",
+      reason: "Tạm ứng dùng chung VD Tuấn",
+      idempotency_key: fundKey,
+      request_fingerprint: sha256(fundKey),
+    });
+    assert.equal(fundRes.ok, true);
+
+    const offsetNullKey = nextUuid();
+    const offsetNullRes = await repo.applySharedAdvanceOffset({
+      auth_subject: ACCT_USER.auth,
+      app_user_id: ACCT_USER.app,
+      vendor_id: "V_TUAN_A",
+      partner_kind: "VENDOR",
+      project_id: PRJ_HANBO,
+      period_id: null,
+      contract_type: "SEASONAL",
+      amount_minor: "1000000",
+      effective_date: "2026-12-12",
+      reason: "Khấu trừ ứng không gắn kỳ cố định",
+      idempotency_key: offsetNullKey,
+      request_fingerprint: sha256(offsetNullKey),
+    });
+    assert.equal(offsetNullRes.ok, true);
+    assert.equal(offsetNullRes.data.entry.period_id, null);
   } finally {
     await db.close();
   }

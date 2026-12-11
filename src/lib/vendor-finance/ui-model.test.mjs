@@ -210,6 +210,7 @@ const IDEMPOTENCY_KEY = "77777777-7777-4777-8777-777777777777";
 const ACCOUNTANT_A_REF = "88888888-8888-4888-8888-888888888888";
 const ASSIGNMENT_ID = "99999999-9999-4999-8999-999999999999";
 const ROLE_GRANT_ID = "cdcdcdcd-cdcd-4dcd-8dcd-cdcdcdcdcdcd";
+const PERIOD_ID = "dededede-dede-4ede-8ede-dededededede";
 const PROJECT_ID = "PRJ-NORTH-01";
 const SAMPLE_SHA256 = "a".repeat(64);
 
@@ -902,10 +903,11 @@ test("URL and request builders round-trip cleanly through canonical VFIN-02 back
     `/api/vendor-finance/admin/global-roles/${ROLE_GRANT_ID}/end`,
   );
 
-  // 5. Record entry request -> parseRecordVendorFinanceEntryBody (all 6 normal entry types + mandatory project_id + contract_type)
+  // 5. Record entry request -> parseRecordVendorFinanceEntryBody (all 6 normal entry types + mandatory project_id + period_id + contract_type)
   for (const type of VFIN_UI_NORMAL_ENTRY_TYPES) {
     const built = buildRecordEntryRequest({
       project_id: PROJECT_ID,
+      period_id: PERIOD_ID,
       contract_type: "SEASONAL",
       entry_type: type,
       amount_input: "12.500.000",
@@ -925,6 +927,7 @@ test("URL and request builders round-trip cleanly through canonical VFIN-02 back
       value: {
         partner_kind: "VENDOR",
         project_id: PROJECT_ID,
+        period_id: PERIOD_ID,
         contract_type: "SEASONAL",
         entry_type: type,
         amount_minor: "12500000",
@@ -937,10 +940,26 @@ test("URL and request builders round-trip cleanly through canonical VFIN-02 back
     });
   }
 
+  // Missing period_id blocked before network call
+  assert.equal(
+    buildRecordEntryRequest({
+      project_id: PROJECT_ID,
+      period_id: "",
+      contract_type: "SEASONAL",
+      entry_type: "PAYMENT_RECORDED",
+      amount_input: "1000000",
+      effective_date: "2026-10-25",
+      reason: "Thiếu kỳ công nợ",
+      idempotency_key: IDEMPOTENCY_KEY,
+    }).ok,
+    false,
+  );
+
   // Disallowed entry type for inactive vendor or missing project blocked before network call
   assert.equal(
     buildRecordEntryRequest({
       project_id: "",
+      period_id: PERIOD_ID,
       contract_type: "SEASONAL",
       entry_type: "PAYMENT_RECORDED",
       amount_input: "1000000",
@@ -953,6 +972,7 @@ test("URL and request builders round-trip cleanly through canonical VFIN-02 back
   assert.equal(
     buildRecordEntryRequest({
       project_id: PROJECT_ID,
+      period_id: PERIOD_ID,
       contract_type: "OFFICIAL",
       entry_type: "DEBT_RECORDED",
       amount_input: "1000000",
@@ -2826,6 +2846,7 @@ test("VFIN-04: Shared advance URL/request builders, redaction-aware envelope par
   assert.equal(
     buildRecordEntryRequest({
       project_id: "PRJ-01",
+      period_id: PERIOD_ID,
       contract_type: "SEASONAL",
       entry_type: "PAYMENT_RECORDED",
       amount_input: "11000000",
@@ -2839,6 +2860,7 @@ test("VFIN-04: Shared advance URL/request builders, redaction-aware envelope par
   assert.equal(
     buildRecordEntryRequest({
       project_id: "PRJ-01",
+      period_id: PERIOD_ID,
       contract_type: "SEASONAL",
       entry_type: "ADJUSTMENT_DECREASE",
       amount_input: "11000000",
@@ -2852,6 +2874,7 @@ test("VFIN-04: Shared advance URL/request builders, redaction-aware envelope par
 
   const builtSettle = buildRecordPaymentWithOffsetRequest({
     project_id: "PRJ-01",
+    period_id: PERIOD_ID,
     contract_type: "SEASONAL",
     payment_amount_input: "6.000.000",
     offset_amount_input: "4.000.000",
@@ -2869,6 +2892,7 @@ test("VFIN-04: Shared advance URL/request builders, redaction-aware envelope par
       value: {
         partner_kind: "VENDOR",
         project_id: "PRJ-01",
+        period_id: PERIOD_ID,
         contract_type: "SEASONAL",
         payment_amount_minor: "6000000",
         offset_amount_minor: "4000000",
@@ -2884,6 +2908,7 @@ test("VFIN-04: Shared advance URL/request builders, redaction-aware envelope par
   assert.equal(
     buildRecordPaymentWithOffsetRequest({
       project_id: "PRJ-01",
+      period_id: PERIOD_ID,
       contract_type: "SEASONAL",
       payment_amount_input: "6000000",
       offset_amount_input: "5000000",
@@ -2898,6 +2923,7 @@ test("VFIN-04: Shared advance URL/request builders, redaction-aware envelope par
   assert.equal(
     buildRecordPaymentWithOffsetRequest({
       project_id: "PRJ-01",
+      period_id: PERIOD_ID,
       contract_type: "SEASONAL",
       payment_amount_input: "7000000",
       offset_amount_input: "4000000",
@@ -3108,6 +3134,7 @@ test("VFIN-04: Shared advance URL/request builders, redaction-aware envelope par
   assert.equal(
     buildRecordEntryRequest({
       project_id: PROJECT_ID,
+      period_id: PERIOD_ID,
       contract_type: "SEASONAL",
       entry_type: "PAYMENT_RECORDED",
       amount_input: "5000000",
@@ -3121,6 +3148,7 @@ test("VFIN-04: Shared advance URL/request builders, redaction-aware envelope par
   assert.equal(
     buildRecordPaymentWithOffsetRequest({
       project_id: PROJECT_ID,
+      period_id: PERIOD_ID,
       contract_type: "SEASONAL",
       payment_amount_input: "3000000",
       offset_amount_input: "2000000",
@@ -3136,6 +3164,7 @@ test("VFIN-04: Shared advance URL/request builders, redaction-aware envelope par
   assert.equal(
     buildRecordEntryRequest({
       project_id: PROJECT_ID,
+      period_id: PERIOD_ID,
       contract_type: "SEASONAL",
       entry_type: "DEBT_RECORDED",
       amount_input: "8000000",
@@ -3276,6 +3305,7 @@ test("VFIN-04: Shared advance URL/request builders, redaction-aware envelope par
   //         replays the committed idempotent response on the server).
   const retryRequestBuilt = buildRecordPaymentWithOffsetRequest({
     project_id: stillLockedAfter503.project_id,
+    period_id: PERIOD_ID,
     contract_type: stillLockedAfter503.contract_type,
     payment_amount_input: stillLockedAfter503.amount_input,
     offset_amount_input: stillLockedAfter503.offset_amount_input,
@@ -3785,14 +3815,20 @@ test("Finance v2: CTV partner_kind, tax_type, global accounting periods, due_dat
       },
     }),
   );
+  const periodRequiredErr = classifyVendorFinanceError(
+    { ok: false, error: { code: "FINANCE_PERIOD_REQUIRED" } },
+    400,
+  );
+  assert.equal(periodRequiredErr.code, "FINANCE_PERIOD_REQUIRED");
+  assert.match(periodRequiredErr.message, /chọn Kỳ công nợ/);
+
   const periodClosedErr = classifyVendorFinanceError(
     { ok: false, error: { code: "FINANCE_PERIOD_CLOSED" } },
     409,
   );
   assert.equal(periodClosedErr.code, "FINANCE_PERIOD_CLOSED");
-  assert.match(periodClosedErr.message, /nằm trong kỳ công nợ đã khóa sổ hoặc nằm trước kỳ đã khóa sổ/);
-  assert.match(periodClosedErr.message, /kỳ đang mở sau kỳ đã khóa/);
-  assert.match(periodClosedErr.message, /chứng từ tham chiếu/);
+  assert.match(periodClosedErr.message, /Kỳ công nợ được chọn đã khóa sổ/);
+  assert.match(periodClosedErr.message, /Kỳ công nợ đang mở/);
   assert.match(periodClosedErr.message, /Full Admin/);
 
   // is_reversed_as_of optional boolean parsing in UI entry projection
