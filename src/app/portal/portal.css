@@ -4164,19 +4164,23 @@ html[data-theme="executive-gold"],
   white-space: nowrap;
 }
 
-/* Positioned in upper-right sky so s1-mid roofline & palms overlap bottom edge */
+/* Positioned in upper sky so full wordmark sits clear left of the right roofline */
 .portal-about-sandwich-cover {
   display: flex;
   justify-content: flex-end;
   align-items: flex-start;
-  padding-top: clamp(14%, 17dvh, 20%);
-  padding-right: clamp(5.5rem, 8vw, 9rem);
+  padding-top: clamp(12%, 14.5dvh, 17%);
+  padding-right: clamp(15rem, 23.5vw, 24rem);
 }
 
 .portal-about-sandwich-cover .portal-about-sandwich-word {
-  font-size: clamp(3.2rem, min(7.6vw, 13.5dvh), 7.6rem);
-  color: rgba(255, 255, 255, 0.84);
-  text-shadow: 0 4px 28px rgba(15, 43, 91, 0.16);
+  font-size: clamp(2.8rem, min(6.5vw, 11.8dvh), 6.5rem);
+  color: rgba(255, 255, 255, 0.94);
+  -webkit-text-stroke: 1.4px rgba(30, 58, 138, 0.34);
+  paint-order: stroke fill;
+  text-shadow:
+    0 2px 10px rgba(15, 43, 91, 0.2),
+    0 6px 26px rgba(15, 43, 91, 0.14);
 }
 
 /* Chapter 4 Z-Sandwiched Wordmark in twilight sky behind s4-mid rooftops */
