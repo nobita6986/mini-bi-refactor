@@ -21,6 +21,8 @@ import type {
   CrmConversationThreadResponse,
   CrmInboxChannelKind,
   CrmInboxErrorCode,
+  CrmPeekIdempotencyOperationName,
+  CrmPeekIdempotencyResult,
   CrmQuickReplyListResponse,
   CrmRecordOutboundMessageResult,
   CrmUpsertChannelAccountResult,
@@ -153,6 +155,13 @@ export type RecordOutboundMessageRepoInput = CrmActorRef & {
   idempotency_key: string;
 };
 
+export type PeekIdempotencyRepoInput = {
+  authSubject: string;
+  appUserId: string;
+  operationName: CrmPeekIdempotencyOperationName;
+  idempotencyKey: string;
+};
+
 export type CrmInboxRepository = {
   getActorAccess(input: CrmActorRef): Promise<CrmInboxRepoResult<CrmAccess>>;
   listChannelAccounts(
@@ -187,6 +196,9 @@ export type CrmInboxRepository = {
   recordOutboundMessage(
     input: RecordOutboundMessageRepoInput,
   ): Promise<CrmInboxRepoResult<CrmRecordOutboundMessageResult>>;
+  peekIdempotency(
+    input: PeekIdempotencyRepoInput,
+  ): Promise<CrmInboxRepoResult<CrmPeekIdempotencyResult>>;
   attachPhoneToSocialContact(
     input: CrmActorRef & AttachPhoneInput,
   ): Promise<CrmInboxRepoResult<CrmAttachPhoneResult>>;
@@ -332,6 +344,15 @@ export function createCrmInboxRepository(
         p_delivery_status: input.delivery_status,
         p_error_code: input.error_code,
         p_idempotency_key: input.idempotency_key,
+      });
+    },
+
+    peekIdempotency(input) {
+      return callInboxRpc(rpc, "crm_peek_idempotency_v1", {
+        p_auth_subject: input.authSubject,
+        p_app_user_id: input.appUserId,
+        p_operation_name: input.operationName,
+        p_idempotency_key: input.idempotencyKey,
       });
     },
 

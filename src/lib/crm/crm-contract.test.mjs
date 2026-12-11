@@ -2,6 +2,12 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
+  CRM_AGENT_STOP_CARE_REASON_CODES,
+  CRM_OFFBOARDING_ORIGIN_KINDS,
+  CRM_POOL_VIEWS,
+  CRM_STOP_CARE_ACTIONS,
+  CRM_STOP_CARE_REASON_CODES,
+  CRM_STOP_CARE_REASON_LABELS,
   canActorMutateCycleTags,
   canActorQuickMoveCycleStage,
   crmAccessSchema,
@@ -22,6 +28,7 @@ import {
   parseListOffboardingQuery,
   parseListReconcileQuery,
   parseListTagsQuery,
+  parseManageStopCareBody,
   parsePhoneCheckBody,
   parseRecordContactAttemptBody,
   parseResolveReconcileBody,
@@ -29,6 +36,7 @@ import {
   parseUpdatePolicyBody,
   parseUpsertAppointmentBody,
   parseUpsertCampaignBody,
+  parseUpsertDispatchWeightBody,
   parseUpsertFilterPresetBody,
   parseUpsertTagBody,
   resolveIdempotencyKey,
@@ -159,7 +167,7 @@ test("lead creation, assign, tags, attempt, appointment, and tier1-cccd parsers 
     parseUpsertAppointmentBody(
       CYCLE_ID,
       {
-        appointment_kind: "JOINING",
+        appointment_kind: "INTERVIEW",
         scheduled_at: "2026-12-12T08:00:00+07:00",
         handoff_phone: "0988777666",
       },
@@ -212,6 +220,7 @@ test("offboarding, reconcile, policy, presets, campaigns, tags, and analytics pa
   assert.equal(offb.ok, true);
   if (offb.ok) {
     assert.equal(offb.data.min_off_days, 0);
+    assert.equal(offb.data.only_with_phone, true);
     assert.deepEqual(offb.data.excluded_keywords, ["sa thải", "bỏ vị trí"]);
   }
 
@@ -303,6 +312,7 @@ test("crmHttpStatusForError and crmAccessSchema enforce status codes and strict 
   assert.equal(crmHttpStatusForError("NOT_FOUND"), 404);
   assert.equal(crmHttpStatusForError("UNAUTHENTICATED"), 401);
   assert.equal(crmHttpStatusForError("CRM_FORBIDDEN"), 403);
+  assert.equal(crmHttpStatusForError("CRM_SELF_RECLAIM_FORBIDDEN"), 403);
   assert.equal(crmHttpStatusForError("VERSION_CONFLICT"), 409);
   assert.equal(crmHttpStatusForError("CRM_VALIDATION_ERROR"), 400);
   assert.equal(crmHttpStatusForError("PAYLOAD_TOO_LARGE"), 413);
@@ -343,6 +353,11 @@ test("runtime Zod contract schemas match exact SQL shapes of detail, today works
       assigned_display_name: "MKT Agent",
       assigned_person_id: null,
       assigned_at: "2026-12-09T10:00:00.000000Z",
+      assignment_origin: "PRIORITY_WEB_PROJECT_PM",
+      priority_reclaim_due_at: "2026-12-12T10:00:00.000000Z",
+      previous_assigned_app_user_id: null,
+      last_reclaim_reason: null,
+      reclaimed_to_pool_count: 0,
       first_attempt_at: null,
       last_attempt_at: null,
       last_meaningful_touch_at: null,
@@ -417,6 +432,11 @@ test("runtime Zod contract schemas match exact SQL shapes of detail, today works
         full_name: "Nguyễn Văn An",
         primary_phone: "0912345678",
         stage: "CONTACTING",
+        assignment_origin: "PRIORITY_OFFBOARDING_RECRUITER",
+        priority_reclaim_due_at: "2026-12-16T10:00:00.000000Z",
+        previous_assigned_app_user_id: USER_ID,
+        last_reclaim_reason: "Khách đổi khu vực",
+        reclaimed_to_pool_count: 1,
         last_outcome_code: "CONNECTED_CALLBACK",
         next_action_due_at: "2026-12-09T15:00:00.000000Z",
         has_new_inbound_touch: false,
@@ -552,4 +572,664 @@ test("CrmAnalyticsSummary accepts additive 0-PII omnichannel summary fields", ()
   };
   assert.equal(summary.omnichannel?.total_conversations, 14);
   assert.equal(summary.omnichannel?.avg_first_response_seconds, 185);
+});
+
+test("Phase 4 parsers validate 5 new policy fields, RELEASE_TO_QUEUE, AUTO_DISPATCH_WEIGHTED, and dispatch weights", () => {
+  // Policy 5 new fields
+  const polOk = parseUpdatePolicyBody(
+    {
+      expected_version: 2,
+      lead_protection_window_days: 30,
+      appointment_protection_grace_days: 7,
+      handoff_auto_match_days: 7,
+      unworked_reclaim_hours: 24,
+      default_offboarding_cooldown_days: 14,
+      recare_cooldown_after_closed_cycle_days: 30,
+      excluded_leave_reason_keywords: ["sa thải"],
+      allow_agent_self_claim_queue: true,
+      auto_assign_offboarding_to_recruiter: false,
+      recruiter_offboarding_priority_days: 14,
+      auto_assign_web_lead_to_pm: true,
+      web_lead_pm_priority_days: 5,
+      auto_weighted_dispatch_enabled: true,
+    },
+    "idem-pol-p4",
+  );
+  assert.equal(polOk.ok, true);
+  if (polOk.ok) {
+    assert.equal(polOk.data.auto_assign_offboarding_to_recruiter, false);
+    assert.equal(polOk.data.recruiter_offboarding_priority_days, 14);
+    assert.equal(polOk.data.auto_assign_web_lead_to_pm, true);
+    assert.equal(polOk.data.web_lead_pm_priority_days, 5);
+    assert.equal(polOk.data.auto_weighted_dispatch_enabled, true);
+  }
+  assert.equal(
+    parseUpdatePolicyBody(
+      {
+        expected_version: 2,
+        lead_protection_window_days: 30,
+        appointment_protection_grace_days: 7,
+        handoff_auto_match_days: 7,
+        unworked_reclaim_hours: 24,
+        default_offboarding_cooldown_days: 14,
+        recare_cooldown_after_closed_cycle_days: 30,
+        excluded_leave_reason_keywords: [],
+        allow_agent_self_claim_queue: true,
+        recruiter_offboarding_priority_days: 91,
+      },
+      "idem-pol-bad-x1",
+    ).ok,
+    false,
+  );
+  assert.equal(
+    parseUpdatePolicyBody(
+      {
+        expected_version: 2,
+        lead_protection_window_days: 30,
+        appointment_protection_grace_days: 7,
+        handoff_auto_match_days: 7,
+        unworked_reclaim_hours: 24,
+        default_offboarding_cooldown_days: 14,
+        recare_cooldown_after_closed_cycle_days: 30,
+        excluded_leave_reason_keywords: [],
+        allow_agent_self_claim_queue: true,
+        web_lead_pm_priority_days: 0,
+      },
+      "idem-pol-bad-x2",
+    ).ok,
+    false,
+  );
+
+  // RELEASE_TO_QUEUE
+  const relOk = parseAssignOrClaimCyclesBody(
+    { action: "RELEASE_TO_QUEUE", care_cycle_ids: [CYCLE_ID], reason: "  Khách cần tuyển tỉnh khác  " },
+    "idem-rel-1",
+  );
+  assert.equal(relOk.ok, true);
+  if (relOk.ok) {
+    assert.equal(relOk.data.reason, "Khách cần tuyển tỉnh khác");
+  }
+  assert.equal(
+    parseAssignOrClaimCyclesBody({ action: "RELEASE_TO_QUEUE", care_cycle_ids: [CYCLE_ID], reason: "  ab " }, "idem-rel-2").ok,
+    false,
+  );
+  assert.equal(
+    parseAssignOrClaimCyclesBody({ action: "RELEASE_TO_QUEUE", care_cycle_ids: [], reason: "Đủ dài" }, "idem-rel-3").ok,
+    false,
+  );
+
+  // AUTO_DISPATCH_WEIGHTED
+  const autoDefault = parseAssignOrClaimCyclesBody({ action: "AUTO_DISPATCH_WEIGHTED" }, "idem-auto-1");
+  assert.equal(autoDefault.ok, true);
+  if (autoDefault.ok) {
+    assert.equal(autoDefault.data.claim_count, 20);
+    assert.equal(autoDefault.data.only_with_phone, true);
+    assert.equal(autoDefault.data.pool_bucket, "ALL");
+  }
+  const autoExplicit = parseAssignOrClaimCyclesBody(
+    { action: "AUTO_DISPATCH_WEIGHTED", care_cycle_ids: [CYCLE_ID], claim_count: 200 },
+    "idem-auto-2",
+  );
+  assert.equal(autoExplicit.ok, true);
+  assert.equal(
+    parseAssignOrClaimCyclesBody({ action: "AUTO_DISPATCH_WEIGHTED", claim_count: 201 }, "idem-auto-3").ok,
+    false,
+  );
+  assert.equal(
+    parseAssignOrClaimCyclesBody({ action: "CLAIM", claim_count: 21 }, "idem-claim-21").ok,
+    false,
+  );
+
+  // Dispatch weights parser
+  const weightOk = parseUpsertDispatchWeightBody(
+    {
+      target_app_user_id: USER_ID,
+      allocation_weight: 1.15,
+      auto_dispatch_enabled: true,
+      max_open_assigned: 120,
+      note: "  Top performer Q4  ",
+      expected_version: 0,
+    },
+    "idem-w-1",
+  );
+  assert.equal(weightOk.ok, true);
+  if (weightOk.ok) {
+    assert.equal(weightOk.data.allocation_weight, 1.15);
+    assert.equal(weightOk.data.max_open_assigned, 120);
+    assert.equal(weightOk.data.note, "Top performer Q4");
+    assert.equal(weightOk.data.expected_version, 0);
+  }
+  assert.equal(
+    parseUpsertDispatchWeightBody(
+      { target_app_user_id: USER_ID, allocation_weight: 1.234, auto_dispatch_enabled: true },
+      "idem-w-bad-dec",
+    ).ok,
+    false,
+  );
+  assert.equal(
+    parseUpsertDispatchWeightBody(
+      { target_app_user_id: USER_ID, allocation_weight: 10.01, auto_dispatch_enabled: true },
+      "idem-w-bad-max",
+    ).ok,
+    false,
+  );
+  assert.equal(
+    parseUpsertDispatchWeightBody(
+      { target_app_user_id: USER_ID, allocation_weight: 1, auto_dispatch_enabled: true, max_open_assigned: 5001 },
+      "idem-w-bad-cap",
+    ).ok,
+    false,
+  );
+    assert.equal(
+    parseUpsertDispatchWeightBody(
+      { target_app_user_id: USER_ID, allocation_weight: 1, auto_dispatch_enabled: true, expected_version: -1 },
+      "idem-w-bad-ver",
+    ).ok,
+    false,
+  );
+});
+
+test("Offboarding origin & pool_bucket parsers validate list, assign, offboarding, presets, and additive schemas", () => {
+  // 1. parseListCareCyclesQuery pool_bucket (Unified Pool v4 defaults to ALL)
+  const defaultPool = parseListCareCyclesQuery(new URLSearchParams(""));
+  assert.equal(defaultPool.ok, true);
+  if (defaultPool.ok) assert.equal(defaultPool.data.pool_bucket, "ALL");
+
+  const blankPool = parseListCareCyclesQuery(new URLSearchParams("pool_bucket=%20%20"));
+  assert.equal(blankPool.ok, true);
+  if (blankPool.ok) assert.equal(blankPool.data.pool_bucket, "ALL");
+
+  const generalPool = parseListCareCyclesQuery(new URLSearchParams("pool_bucket=general"));
+  assert.equal(generalPool.ok, true);
+  if (generalPool.ok) assert.equal(generalPool.data.pool_bucket, "GENERAL");
+
+  const vendorPool = parseListCareCyclesQuery(new URLSearchParams("pool_bucket=vendor_offboarding"));
+  assert.equal(vendorPool.ok, true);
+  if (vendorPool.ok) assert.equal(vendorPool.data.pool_bucket, "VENDOR_OFFBOARDING");
+
+  const allPool = parseListCareCyclesQuery(new URLSearchParams("pool_bucket= all "));
+  assert.equal(allPool.ok, true);
+  if (allPool.ok) assert.equal(allPool.data.pool_bucket, "ALL");
+
+  assert.deepEqual(parseListCareCyclesQuery(new URLSearchParams("pool_bucket=OTHER")), {
+    ok: false,
+    code: "INVALID_QUERY",
+  });
+  assert.deepEqual(
+    parseListCareCyclesQuery(new URLSearchParams("pool_bucket=GENERAL&pool_bucket=ALL")),
+    { ok: false, code: "INVALID_QUERY" },
+  );
+
+  // 2. parseAssignOrClaimCyclesBody pool_bucket (Unified Pool v3 defaults to ALL)
+  const assignDefault = parseAssignOrClaimCyclesBody(
+    { action: "CLAIM", claim_count: 2 },
+    "idem-pool-1",
+  );
+  assert.equal(assignDefault.ok, true);
+  if (assignDefault.ok) assert.equal(assignDefault.data.pool_bucket, "ALL");
+
+  const assignVendor = parseAssignOrClaimCyclesBody(
+    { action: "CLAIM", care_cycle_ids: [CYCLE_ID], pool_bucket: "VENDOR_OFFBOARDING" },
+    "idem-pool-2",
+  );
+  assert.equal(assignVendor.ok, true);
+  if (assignVendor.ok) assert.equal(assignVendor.data.pool_bucket, "VENDOR_OFFBOARDING");
+
+  const assignAll = parseAssignOrClaimCyclesBody(
+    { action: "CLAIM", pool_bucket: "ALL" },
+    "idem-pool-all",
+  );
+  assert.equal(assignAll.ok, true);
+
+  assert.deepEqual(
+    parseAssignOrClaimCyclesBody({ action: "CLAIM", pool_bucket: "UNKNOWN" }, "idem-pool-bad"),
+    { ok: false, code: "CRM_VALIDATION_ERROR" },
+  );
+
+  // 3. parseListOffboardingQuery origin_kind
+  const offDefault = parseListOffboardingQuery(new URLSearchParams(""));
+  assert.equal(offDefault.ok, true);
+  if (offDefault.ok) assert.equal(offDefault.data.origin_kind, null);
+
+  const offBlank = parseListOffboardingQuery(new URLSearchParams("origin_kind=%20"));
+  assert.equal(offBlank.ok, true);
+  if (offBlank.ok) assert.equal(offBlank.data.origin_kind, null);
+
+  for (const [raw, expected] of [
+    ["hrp_direct", "HRP_DIRECT"],
+    ["HRP_CTV", "HRP_CTV"],
+    [" vendor ", "VENDOR"],
+  ]) {
+    const res = parseListOffboardingQuery(new URLSearchParams(`origin_kind=${encodeURIComponent(raw)}`));
+    assert.equal(res.ok, true);
+    if (res.ok) assert.equal(res.data.origin_kind, expected);
+  }
+
+  assert.deepEqual(parseListOffboardingQuery(new URLSearchParams("origin_kind=UNKNOWN")), {
+    ok: false,
+    code: "INVALID_QUERY",
+  });
+
+  // 4. Filter preset payload accepts origin_kind without breaking existing presets
+  assert.equal(
+    parseUpsertFilterPresetBody(
+      {
+        name: "NLĐ Vendor nghỉ",
+        scope_kind: "PERSONAL",
+        filter_payload: { kind: "OFFBOARDING_FILTER", origin_kind: "VENDOR" },
+      },
+      "idem-preset-origin",
+    ).ok,
+    true,
+  );
+
+  // 5. Additive Zod schema fields on detail & today workspace
+  assert.equal(
+    crmTodayWorkspaceSchema.safeParse({
+      today_vn: "2026-12-10",
+      counts: {
+        overdue_callbacks: 0,
+        due_today_callbacks: 0,
+        new_inbound_touches: 0,
+        today_interviews: 0,
+        today_joinings: 0,
+        my_assigned_open: 1,
+        queued_available: 2,
+        vendor_queued_available: 3,
+        pending_reconcile: 0,
+      },
+      due_cycles: [
+        {
+          care_cycle_id: CYCLE_ID,
+          contact_id: TAG_B,
+          full_name: "Lê Văn C",
+          primary_phone: "0912345678",
+          stage: "NEW",
+          assignment_origin: null,
+          priority_reclaim_due_at: null,
+          previous_assigned_app_user_id: null,
+          last_reclaim_reason: null,
+          reclaimed_to_pool_count: 0,
+          last_outcome_code: null,
+          next_action_due_at: null,
+          has_new_inbound_touch: false,
+          reapplied_after_dnc: false,
+          target_project_id: null,
+          target_project_name: null,
+          offboarding_origin_kind: "VENDOR",
+          offboarding_partner_name: "Vendor Alpha",
+          tags: [],
+          version: 1,
+        },
+      ],
+      today_appointments: [],
+    }).success,
+    true,
+  );
+});
+
+test("Unified Pool v4 list query, filter-aware AUTO_DISPATCH_WEIGHTED, stop-care parser, and additive schemas", () => {
+  // 1. Exported stop-care & pool constants + Vietnamese labels
+  assert.deepEqual(CRM_STOP_CARE_REASON_CODES, [
+    "UNREACHABLE_OR_WRONG_NUMBER",
+    "NO_LONGER_INTERESTED",
+    "HAS_STABLE_JOB",
+    "DISCIPLINARY_OR_INELIGIBLE",
+    "OTHER",
+  ]);
+  assert.deepEqual(CRM_AGENT_STOP_CARE_REASON_CODES, [
+    "UNREACHABLE_OR_WRONG_NUMBER",
+    "NO_LONGER_INTERESTED",
+    "HAS_STABLE_JOB",
+    "OTHER",
+  ]);
+  assert.deepEqual(CRM_STOP_CARE_REASON_LABELS, {
+    UNREACHABLE_OR_WRONG_NUMBER: "Không liên lạc được / Sai số",
+    NO_LONGER_INTERESTED: "Không còn nhu cầu",
+    HAS_STABLE_JOB: "Đã có việc ổn định",
+    DISCIPLINARY_OR_INELIGIBLE: "Lý do nghỉ không tuyển lại",
+    OTHER: "Khác",
+  });
+  assert.deepEqual(CRM_STOP_CARE_ACTIONS, [
+    "PROPOSE_STOP_CARE",
+    "CANCEL_STOP_CARE_PROPOSAL",
+    "MOVE_TO_STOP_CARE",
+    "REJECT_STOP_CARE_PROPOSAL",
+    "RESTORE_TO_POOL",
+  ]);
+  assert.deepEqual(CRM_POOL_VIEWS, ["COMMON_POOL", "ASSIGNED", "STOP_CARE", "MINE"]);
+  assert.deepEqual(CRM_OFFBOARDING_ORIGIN_KINDS, ["HRP_DIRECT", "HRP_CTV", "VENDOR"]);
+
+  // 2. parseListCareCyclesQuery new v4 params
+  const emptyList = parseListCareCyclesQuery(new URLSearchParams(""));
+  assert.equal(emptyList.ok, true);
+  if (emptyList.ok) {
+    assert.equal(emptyList.data.pool_view, null);
+    assert.equal(emptyList.data.offboarding_origin_kind, null);
+    assert.equal(emptyList.data.min_off_days, null);
+    assert.equal(emptyList.data.only_with_phone, null);
+    assert.equal(emptyList.data.only_stop_care_proposed, false);
+    assert.equal(emptyList.data.stop_care_reason_code, null);
+    assert.equal(emptyList.data.pool_bucket, "ALL");
+  }
+
+  const fullList = parseListCareCyclesQuery(
+    new URLSearchParams(
+      "pool_view=common_pool&offboarding_origin_kind=vendor&min_off_days=30&only_with_phone=true&only_stop_care_proposed=true&stop_care_reason_code=has_stable_job",
+    ),
+  );
+  assert.equal(fullList.ok, true);
+  if (fullList.ok) {
+    assert.equal(fullList.data.pool_view, "COMMON_POOL");
+    assert.equal(fullList.data.offboarding_origin_kind, "VENDOR");
+    assert.equal(fullList.data.min_off_days, 30);
+    assert.equal(fullList.data.only_with_phone, true);
+    assert.equal(fullList.data.only_stop_care_proposed, true);
+    assert.equal(fullList.data.stop_care_reason_code, "HAS_STABLE_JOB");
+  }
+
+  const boundaryList = parseListCareCyclesQuery(
+    new URLSearchParams("pool_view=STOP_CARE&min_off_days=0&only_with_phone=false"),
+  );
+  assert.equal(boundaryList.ok, true);
+  if (boundaryList.ok) {
+    assert.equal(boundaryList.data.pool_view, "STOP_CARE");
+    assert.equal(boundaryList.data.min_off_days, 0);
+    assert.equal(boundaryList.data.only_with_phone, false);
+  }
+
+  const maxOffDays = parseListCareCyclesQuery(new URLSearchParams("min_off_days=3650"));
+  assert.equal(maxOffDays.ok, true);
+  if (maxOffDays.ok) assert.equal(maxOffDays.data.min_off_days, 3650);
+
+  for (const badQs of [
+    "pool_view=INVALID",
+    "offboarding_origin_kind=UNKNOWN",
+    "min_off_days=-1",
+    "min_off_days=3651",
+    "min_off_days=abc",
+    "only_with_phone=1",
+    "only_with_phone=",
+    "only_stop_care_proposed=yes",
+    "stop_care_reason_code=BAD_REASON",
+    "pool_view=MINE&pool_view=ASSIGNED",
+  ]) {
+    assert.deepEqual(
+      parseListCareCyclesQuery(new URLSearchParams(badQs)),
+      { ok: false, code: "INVALID_QUERY" },
+      `expected INVALID_QUERY for ${badQs}`,
+    );
+  }
+
+  // 3. parseAssignOrClaimCyclesBody filter-aware AUTO_DISPATCH_WEIGHTED
+  const dispatchFiltered = parseAssignOrClaimCyclesBody(
+    {
+      action: "AUTO_DISPATCH_WEIGHTED",
+      source_channel: "OFFBOARDING",
+      offboarding_origin_kind: "VENDOR",
+      project_id: "PRJ_01",
+      industrial_park_id: PARK_ID,
+      min_off_days: 14,
+      only_with_phone: false,
+      search: "  Nguyễn Văn An  ",
+      claim_count: 50,
+    },
+    "idem-dispatch-filtered",
+  );
+  assert.equal(dispatchFiltered.ok, true);
+  if (dispatchFiltered.ok) {
+    assert.equal(dispatchFiltered.data.pool_bucket, "ALL");
+    assert.equal(dispatchFiltered.data.source_channel, "OFFBOARDING");
+    assert.equal(dispatchFiltered.data.offboarding_origin_kind, "VENDOR");
+    assert.equal(dispatchFiltered.data.project_id, "PRJ_01");
+    assert.equal(dispatchFiltered.data.industrial_park_id, PARK_ID);
+    assert.equal(dispatchFiltered.data.min_off_days, 14);
+    assert.equal(dispatchFiltered.data.only_with_phone, false);
+    assert.equal(dispatchFiltered.data.search, "Nguyễn Văn An");
+    assert.equal(dispatchFiltered.data.claim_count, 50);
+  }
+
+  for (const badDispatch of [
+    { action: "AUTO_DISPATCH_WEIGHTED", claim_count: 0 },
+    { action: "AUTO_DISPATCH_WEIGHTED", claim_count: 201 },
+    { action: "AUTO_DISPATCH_WEIGHTED", min_off_days: -1 },
+    { action: "AUTO_DISPATCH_WEIGHTED", min_off_days: 3651 },
+    { action: "AUTO_DISPATCH_WEIGHTED", source_channel: "UNKNOWN" },
+    { action: "AUTO_DISPATCH_WEIGHTED", offboarding_origin_kind: "UNKNOWN" },
+    { action: "AUTO_DISPATCH_WEIGHTED", industrial_park_id: "not-uuid" },
+    { action: "AUTO_DISPATCH_WEIGHTED", only_with_phone: "true" },
+  ]) {
+    assert.equal(
+      parseAssignOrClaimCyclesBody(badDispatch, "idem-dispatch-bad").ok,
+      false,
+      `expected rejection for ${JSON.stringify(badDispatch)}`,
+    );
+  }
+
+  // 4. parseManageStopCareBody (all 5 actions, validation, idempotency)
+  const proposeOk = parseManageStopCareBody(
+    {
+      action: "PROPOSE_STOP_CARE",
+      care_cycle_ids: [CYCLE_ID],
+      reason_code: "UNREACHABLE_OR_WRONG_NUMBER",
+      note: "  Gọi 3 lần không liên lạc được\nThuê bao khóa máy  ",
+    },
+    "idem-sc-propose",
+  );
+  assert.equal(proposeOk.ok, true);
+  if (proposeOk.ok) {
+    assert.equal(proposeOk.data.action, "PROPOSE_STOP_CARE");
+    assert.deepEqual(proposeOk.data.care_cycle_ids, [CYCLE_ID]);
+    assert.equal(proposeOk.data.reason_code, "UNREACHABLE_OR_WRONG_NUMBER");
+    assert.equal(proposeOk.data.note, "Gọi 3 lần không liên lạc được\nThuê bao khóa máy");
+    assert.equal(proposeOk.data.idempotency_key, "idem-sc-propose");
+  }
+
+  // Body idempotency_key supported without header
+  const moveOk = parseManageStopCareBody({
+    action: "MOVE_TO_STOP_CARE",
+    care_cycle_ids: [CYCLE_ID, TAG_A],
+    idempotency_key: "idem-sc-move-body",
+  });
+  assert.equal(moveOk.ok, true);
+  if (moveOk.ok) {
+    assert.equal(moveOk.data.reason_code, null);
+    assert.equal(moveOk.data.note, null);
+    assert.equal(moveOk.data.idempotency_key, "idem-sc-move-body");
+  }
+
+  for (const action of [
+    "CANCEL_STOP_CARE_PROPOSAL",
+    "REJECT_STOP_CARE_PROPOSAL",
+    "RESTORE_TO_POOL",
+  ]) {
+    const res = parseManageStopCareBody({ action, care_cycle_ids: [CYCLE_ID] }, `idem-sc-${action}`);
+    assert.equal(res.ok, true, `expected ok for ${action}`);
+  }
+
+  // Missing reason_code on PROPOSE_STOP_CARE -> error
+  assert.deepEqual(
+    parseManageStopCareBody({ action: "PROPOSE_STOP_CARE", care_cycle_ids: [CYCLE_ID] }, "idem-sc-no-reason"),
+    { ok: false, code: "CRM_VALIDATION_ERROR" },
+  );
+  // >20 cycles on PROPOSE_STOP_CARE -> error
+  assert.deepEqual(
+    parseManageStopCareBody(
+      {
+        action: "PROPOSE_STOP_CARE",
+        care_cycle_ids: Array.from({ length: 21 }, () => CYCLE_ID),
+        reason_code: "OTHER",
+      },
+      "idem-sc-21",
+    ),
+    { ok: false, code: "CRM_VALIDATION_ERROR" },
+  );
+  // >100 cycles on MOVE_TO_STOP_CARE -> error
+  assert.deepEqual(
+    parseManageStopCareBody(
+      {
+        action: "MOVE_TO_STOP_CARE",
+        care_cycle_ids: Array.from({ length: 101 }, () => CYCLE_ID),
+      },
+      "idem-sc-101",
+    ),
+    { ok: false, code: "CRM_VALIDATION_ERROR" },
+  );
+  // Empty care_cycle_ids / note > 500 chars / invalid action / missing idempotency key
+  assert.deepEqual(
+    parseManageStopCareBody({ action: "MOVE_TO_STOP_CARE", care_cycle_ids: [] }, "idem-sc-empty"),
+    { ok: false, code: "CRM_VALIDATION_ERROR" },
+  );
+  assert.deepEqual(
+    parseManageStopCareBody(
+      {
+        action: "MOVE_TO_STOP_CARE",
+        care_cycle_ids: [CYCLE_ID],
+        note: "a".repeat(501),
+      },
+      "idem-sc-note-long",
+    ),
+    { ok: false, code: "CRM_VALIDATION_ERROR" },
+  );
+  assert.deepEqual(
+    parseManageStopCareBody({ action: "MOVE_TO_STOP_CARE", care_cycle_ids: [CYCLE_ID] }, null),
+    { ok: false, code: "IDEMPOTENCY_KEY_INVALID" },
+  );
+
+  // 5. Additive Zod schema fields for offboarding_last_* & stop_care_* on detail + today
+  assert.equal(
+    crmCareCycleDetailSchema.safeParse({
+      cycle: {
+        care_cycle_id: CYCLE_ID,
+        contact_id: TAG_B,
+        queue_state: "CLOSED",
+        stage: "CLOSED_NO_CONVERT",
+        phone_masked: false,
+        tags: [],
+        assigned_app_user_id: null,
+        assigned_display_name: null,
+        assigned_person_id: null,
+        assigned_at: null,
+        assignment_origin: null,
+        priority_reclaim_due_at: null,
+        previous_assigned_app_user_id: USER_ID,
+        last_reclaim_reason: null,
+        reclaimed_to_pool_count: 0,
+        first_attempt_at: null,
+        last_attempt_at: null,
+        last_meaningful_touch_at: null,
+        last_outcome_code: null,
+        next_action_due_at: null,
+        latest_source_channel: "OFFBOARDING",
+        latest_source_at: "2026-12-10T01:00:00Z",
+        target_project_id: "PRJ_01",
+        target_project_name: "Dự án 01",
+        target_industrial_park_id: PARK_ID,
+        target_industrial_park_name: "KCN A",
+        target_brief_id: null,
+        has_new_inbound_touch: false,
+        reapplied_after_dnc: false,
+        close_reason_code: "DISCIPLINARY_OR_INELIGIBLE",
+        close_note: "Sa thải",
+        closed_at: "2026-12-10T02:00:00Z",
+        offboarding_origin_kind: "HRP_DIRECT",
+        offboarding_partner_name: null,
+        offboarding_last_project_id: "PRJ_01",
+        offboarding_last_project_name: "Dự án 01",
+        offboarding_last_off_date: "2026-11-20",
+        days_since_off: 20,
+        offboarding_leave_reason: "Sa thải kỷ luật",
+        stop_care_proposed_at: null,
+        stop_care_proposed_by_app_user_id: null,
+        stop_care_proposed_by_display_name: null,
+        stop_care_proposed_reason_code: null,
+        stop_care_proposed_note: null,
+        archived_to_stop_care: true,
+        stop_care_at: "2026-12-10T02:00:00Z",
+        stop_care_by_app_user_id: USER_ID,
+        stop_care_by_display_name: "Quản lý CRM",
+        stop_care_reason_code: "DISCIPLINARY_OR_INELIGIBLE",
+        stop_care_note: "Sa thải",
+        version: 2,
+        created_at: "2026-12-10T01:00:00Z",
+        updated_at: "2026-12-10T02:00:00Z",
+      },
+      protection_expires_at: null,
+      contact: {
+        contact_id: TAG_B,
+        full_name: "Nguyễn Văn X",
+        birth_year: null,
+        gender: null,
+        desired_province_id: null,
+        desired_industrial_park_id: null,
+        desired_project_id: null,
+        area_text: null,
+        demand_note: null,
+        do_not_contact: true,
+        dnc_reason: "Sa thải",
+        dnc_marked_at: "2026-12-10T02:00:00Z",
+        worker_id: null,
+        worker_code: null,
+        version: 2,
+      },
+      phones: [],
+      lead_sources: [],
+      attempts: [],
+      appointments: [],
+      conversions: [],
+    }).success,
+    true,
+  );
+
+  assert.equal(
+    crmTodayWorkspaceSchema.safeParse({
+      today_vn: "2026-12-10",
+      counts: {
+        overdue_callbacks: 0,
+        due_today_callbacks: 0,
+        new_inbound_touches: 0,
+        today_interviews: 0,
+        today_joinings: 0,
+        my_assigned_open: 2,
+        common_pool_queued: 15,
+        queued_available: 15,
+        vendor_queued_available: 4,
+        stop_care_proposed_count: 3,
+        stop_care_archived: 9,
+        pending_reconcile: 0,
+      },
+      due_cycles: [
+        {
+          care_cycle_id: CYCLE_ID,
+          contact_id: TAG_B,
+          full_name: "Trần Văn B",
+          primary_phone: "0912345678",
+          stage: "CONTACTING",
+          assignment_origin: "PRIORITY_OFFBOARDING_RECRUITER",
+          priority_reclaim_due_at: null,
+          previous_assigned_app_user_id: null,
+          last_reclaim_reason: null,
+          reclaimed_to_pool_count: 0,
+          last_outcome_code: "UNREACHABLE",
+          next_action_due_at: null,
+          has_new_inbound_touch: false,
+          reapplied_after_dnc: false,
+          target_project_id: "PRJ_01",
+          target_project_name: "Dự án 01",
+          offboarding_origin_kind: "HRP_DIRECT",
+          offboarding_partner_name: null,
+          offboarding_last_project_id: "PRJ_01",
+          offboarding_last_project_name: "Dự án 01",
+          offboarding_last_off_date: "2026-11-25",
+          offboarding_leave_reason: "Nghỉ việc gia đình",
+          stop_care_proposed_at: "2026-12-10T03:00:00Z",
+          stop_care_proposed_reason_code: "UNREACHABLE_OR_WRONG_NUMBER",
+          tags: [],
+          version: 3,
+        },
+      ],
+      today_appointments: [],
+    }).success,
+    true,
+  );
 });

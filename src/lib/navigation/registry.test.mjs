@@ -41,7 +41,6 @@ const EXPECTED_CURRENT_IDS = [
   "crm-inbox",
   "crm-leads",
   "crm-management",
-  "crm-re-engagement",
   "crm-today",
   "dashboard",
   "direct-entry",
@@ -71,7 +70,6 @@ const EXPECTED_CURRENT_IDS = [
   "worker-history",
   "worker-operations",
   "worker-profile",
-  "workforce-offboarding",
 ];
 
 test("CURRENT_NAV_ENTRIES chứa đầy đủ các entry hiện hành trong một registry", () => {
@@ -108,7 +106,6 @@ test("Global IA nav groups enforce 6-item internal hierarchy and preserve extern
           "project-operations",
           "recruitment-posts",
           "cccd-review",
-          "workforce-offboarding",
           "worker-edit-history",
           "catalog-personnel",
           "catalog-teams",
@@ -122,8 +119,8 @@ test("Global IA nav groups enforce 6-item internal hierarchy and preserve extern
       },
       {
         id: "crm",
-        label: "Chăm sóc NLĐ",
-        children: ["crm-today", "crm-leads", "crm-inbox", "crm-re-engagement", "crm-management"],
+        label: "CRM",
+        children: ["crm-today", "crm-leads", "crm-inbox", "crm-management"],
       },
       {
         id: "attendance-leave",
@@ -431,6 +428,7 @@ test("registry: mỗi entry có id ổn định, label, path, icon, status, capa
     "work_report_delegations",
     "workforce_offboarding",
     "crm_operate",
+    "crm_manage",
     "crm_management_or_bod",
     "leave",
     "leave_approvals",
@@ -504,8 +502,8 @@ test("findEntryByPath & findActiveNavEntry hỗ trợ query params, matchPaths v
   assert.equal(findEntryByPath("/dashboard?tab=cccd-review")?.id, "cccd-review");
   assert.equal(findEntryByPath("/dashboard", new URLSearchParams("tab=cccd-review"))?.id, "cccd-review");
   assert.equal(findEntryByPath("/dashboard?tab=duplicate-cccd")?.id, "dashboard");
-  assert.equal(findEntryByPath("/dashboard?tab=offboarding")?.id, "workforce-offboarding");
-  assert.equal(findEntryByPath("/workforce/offboarding")?.id, "workforce-offboarding");
+  assert.equal(findEntryByPath("/dashboard?tab=offboarding")?.id, "dashboard");
+  assert.equal(findEntryByPath("/workforce/offboarding"), undefined);
   assert.equal(findEntryByPath("/direct-entry")?.id, "direct-entry");
   assert.equal(findEntryByPath("/direct-entry/workers")?.id, "worker-operations");
   assert.equal(findEntryByPath("/direct-entry/change-requests")?.id, "change-requests");
@@ -582,8 +580,10 @@ test("findEntryByPath & findActiveNavEntry hỗ trợ query params, matchPaths v
   assert.equal(findEntryByPath("/crm/leads/11111111-1111-4111-8111-111111111111")?.id, "crm-leads");
   assert.equal(findEntryByPath("/crm/inbox")?.id, "crm-inbox");
   assert.equal(findEntryByPath("/crm/inbox", "conversationId=11111111-1111-4111-8111-111111111111")?.id, "crm-inbox");
-  assert.equal(findEntryByPath("/crm/re-engagement")?.id, "crm-re-engagement");
+  assert.equal(findEntryByPath("/crm/re-engagement"), undefined);
+  assert.equal(NAV_ENTRIES.some((entry) => entry.id === "crm-re-engagement"), false);
   assert.equal(findEntryByPath("/crm/management")?.id, "crm-management");
+  assert.equal(findEntryByPath("/crm/management")?.label, "Quản lý CRM");
   assert.equal(findEntryByPath("/crm/management", "tab=analytics")?.id, "crm-management");
   assert.equal(findEntryByPath("/bulletins")?.id, "bulletins");
   assert.equal(findEntryByPath("/partner/recruitment")?.id, "partner-recruitment");

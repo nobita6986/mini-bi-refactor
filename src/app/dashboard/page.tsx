@@ -7,10 +7,12 @@ import { DashboardView } from "@/components/dashboard/dashboard-view";
 import {
   canViewCccdReviewReport,
   canViewDeepWorkforceReport,
-  canViewOffboardingReport,
 } from "@/lib/auth/direct-entry-page-access";
 import { decideSessionPageAccess } from "@/lib/auth/session-page-access";
-import { resolveActorForRequest } from "@/lib/navigation/resolve-nav-actor";
+import {
+  resolveActorForRequest,
+  resolveCrmAccessForRequest,
+} from "@/lib/navigation/resolve-nav-actor";
 import { fetchCutoverReporting } from "@/lib/reporting/p2-w04a-reporting-server";
 import { fetchCutoverReportingOptions } from "@/lib/reporting/p2-w04a-options-server";
 
@@ -18,11 +20,11 @@ export const dynamic = "force-dynamic";
 export const metadata = { title: "Tổng quan tuyển dụng" };
 
 type SearchParams = Record<string, string | string[] | undefined>;
-type DashboardTab = "general" | "deep" | "team" | "cccd-review" | "offboarding";
+type DashboardTab = "general" | "deep" | "team" | "cccd-review";
 
 function normalizedDashboardTab(value: string | string[] | undefined): DashboardTab | null {
   return typeof value === "string" &&
-    (value === "general" || value === "deep" || value === "team" || value === "cccd-review" || value === "offboarding") ? value : null;
+    (value === "general" || value === "deep" || value === "team" || value === "cccd-review") ? value : null;
 }
 
 function normalizedDashboardPath(params: SearchParams, tab: DashboardTab, removeSource: boolean): string {
@@ -76,6 +78,22 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
     return <AccessDenied />;
   }
 
+  if (rawTab === "offboarding") {
+    const crmAccess =
+      process.env.DIRECT_ENTRY_API_ENABLED === "true"
+        ? await resolveCrmAccessForRequest()
+        : null;
+    redirect(
+      crmAccess?.canManageCrm
+        ? "/crm/management?tab=queue"
+        : crmAccess?.canOperateLeads
+          ? "/crm/leads"
+          : crmAccess?.canViewBodAnalytics
+            ? "/crm/management?tab=analytics"
+            : "/dashboard",
+    );
+  }
+
   const sourcePresent = params.source !== undefined;
   if (rawTab !== undefined && tab === null) {
     redirect(normalizedDashboardPath(params, "general", false));
@@ -86,16 +104,12 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
   if (tab === "cccd-review" && !canViewCccdReview) {
     redirect(normalizedDashboardPath(params, "general", false));
   }
-  const canViewOffboarding = canViewOffboardingReport(actor.actor);
-  if (tab === "offboarding" && !canViewOffboarding) {
-    redirect(normalizedDashboardPath(params, "general", false));
-  }
   const canViewDeep = canViewDeepWorkforceReport(actor);
   if (tab === "deep" && !canViewDeep) {
     redirect(normalizedDashboardPath(params, "general", false));
   }
   // `source` is a general-dashboard filter; the deep, team and CCCD tabs never consume it.
-  if ((tab === "deep" || tab === "team" || tab === "cccd-review" || tab === "offboarding") && sourcePresent) {
+  if ((tab === "deep" || tab === "team" || tab === "cccd-review") && sourcePresent) {
     redirect(normalizedDashboardPath(params, tab, true));
   }
   const [report, options] = await Promise.all([
@@ -111,7 +125,6 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
       optionsResult={options}
       audience={report.ok ? report.audience : null}
       canViewCccdReview={canViewCccdReview}
-      canViewOffboarding={canViewOffboarding}
     />
   );
 }

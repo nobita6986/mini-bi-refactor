@@ -143,6 +143,23 @@
   }
 }
 
+.inputControl:focus-visible {
+  outline: none;
+  border-color: var(--primary);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary) 24%, transparent);
+}
+
+.inputControl:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+  background-color: var(--surface-muted);
+}
+
+.inputControl.inputControlWithIcon,
+.inputControl:global(.pl-9) {
+  padding-left: 2.25rem;
+}
+
 .chipSection {
   display: flex;
   flex-direction: column;
@@ -191,6 +208,83 @@
 .keywordChipInactive {
   opacity: 0.62;
   text-decoration: line-through;
+}
+
+/* Interactive Pool Overview KPI Cards (Tab 1: Điều phối Kho Lead) */
+.poolOverviewCard {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  width: 100%;
+  min-width: 0;
+  padding: 0.95rem 1.1rem;
+  border-radius: 1rem;
+  border: 1px solid var(--border);
+  background-color: var(--surface);
+  box-shadow: var(--shadow-card);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    border-color var(--ui-motion-hover, 160ms) var(--ui-motion-ease, cubic-bezier(0.22, 1, 0.36, 1)),
+    background-color var(--ui-motion-hover, 160ms) var(--ui-motion-ease, cubic-bezier(0.22, 1, 0.36, 1)),
+    box-shadow var(--ui-motion-hover, 160ms) var(--ui-motion-ease, cubic-bezier(0.22, 1, 0.36, 1));
+}
+
+.poolOverviewCard:hover:not([aria-pressed="true"]) {
+  border-color: color-mix(in srgb, var(--primary) 42%, var(--border));
+  background-color: var(--surface-hover);
+}
+
+.poolOverviewCard[aria-pressed="true"] {
+  border-color: var(--primary);
+  background-color: color-mix(in srgb, var(--primary) 6%, var(--surface));
+  box-shadow: 0 8px 20px -14px color-mix(in srgb, var(--primary) 55%, transparent);
+}
+
+.poolOverviewCard:focus-visible {
+  outline: none;
+  box-shadow:
+    0 0 0 2px var(--surface),
+    0 0 0 4px color-mix(in srgb, var(--primary) 55%, transparent);
+}
+
+.poolOverviewCount {
+  font-size: 1.55rem;
+  font-weight: 700;
+  line-height: 1.15;
+  color: var(--navy);
+  font-variant-numeric: tabular-nums;
+}
+
+.poolOverviewCard[aria-pressed="true"] .poolOverviewCount {
+  color: var(--primary);
+}
+
+.poolProposedBadge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.175rem 0.55rem;
+  border-radius: 9999px;
+  border: 1px solid color-mix(in srgb, #ea580c 45%, var(--border));
+  background-color: color-mix(in srgb, #ea580c 14%, var(--surface));
+  color: #9a3412;
+  font-size: 0.72rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+@media (prefers-color-scheme: dark) {
+  .poolProposedBadge {
+    color: #fed7aa;
+  }
+}
+
+.dispatchCountInput {
+  width: 5.5rem;
+  min-width: 4.5rem;
+  max-width: 100%;
 }
 
 .presetBar {
@@ -274,10 +368,9 @@
   background-color: color-mix(in srgb, var(--semantic-error, #be123c) 10%, transparent);
 }
 
-/* Sticky / elevated bulk action bar */
+/* Elevated bulk action bar (sticky on desktop >=1024px, static on mobile to avoid overlapping toolbar/empty states) */
 .bulkActionBar {
-  position: sticky;
-  bottom: max(0.75rem, env(safe-area-inset-bottom));
+  position: static;
   z-index: 20;
   display: flex;
   flex-direction: column;
@@ -291,6 +384,8 @@
 
 @media (min-width: 1024px) {
   .bulkActionBar {
+    position: sticky;
+    bottom: max(0.75rem, env(safe-area-inset-bottom));
     flex-direction: row;
     align-items: flex-end;
     justify-content: space-between;
@@ -505,6 +600,74 @@
   }
 }
 
+.policyPrioritySection {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  padding: 0.9rem;
+  border-radius: 1rem;
+  border: 1px solid var(--border);
+  background-color: var(--surface-muted);
+  min-width: 0;
+}
+
+.policyPriorityRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.625rem;
+  align-items: end;
+}
+
+@media (min-width: 640px) {
+  .policyPriorityRow {
+    grid-template-columns: minmax(0, 1.35fr) minmax(0, 0.65fr);
+  }
+}
+
+.weightNumberInput {
+  width: 100%;
+  max-width: 100%;
+}
+
+.weightCapInput {
+  width: 100%;
+  max-width: 100%;
+}
+
+@media (min-width: 768px) {
+  .weightNumberInput {
+    width: 4.75rem;
+  }
+
+  .weightCapInput {
+    width: 6.5rem;
+    padding-left: 0.5rem;
+    padding-right: 0.35rem;
+  }
+
+  .weightsTable thead th {
+    padding: 0.5rem 0.5rem;
+    font-size: 0.7rem;
+    letter-spacing: 0.015em;
+    line-height: 1.25;
+    white-space: normal;
+  }
+
+  .weightsTable tbody td {
+    padding: 0.5rem 0.5rem;
+  }
+
+  .weightsTable thead th:first-child,
+  .weightsTable tbody td:first-child {
+    padding-left: 0.75rem;
+  }
+
+  .weightsTable thead th:last-child,
+  .weightsTable tbody td:last-child {
+    padding-right: 0.75rem;
+  }
+}
+
 /* Breakdown proportion bars */
 .breakdownGrid {
   display: grid;
@@ -563,6 +726,7 @@
 /* Glass Studio & Dark Mode surface compatibility */
 :global(html[data-theme="hrpartner-glass"]) .tabTrack,
 :global(html[data-theme="hrpartner-glass"]) .presetBar,
+:global(html[data-theme="hrpartner-glass"]) .poolOverviewCard,
 :global(html[data-theme="hrpartner-glass"]) .kpiCard,
 :global(html[data-theme="hrpartner-glass"]) .reconcileCard,
 :global(html[data-theme="hrpartner-glass"]) .bulkActionBar {
@@ -571,6 +735,7 @@
 
 @media (prefers-reduced-motion: reduce) {
   .tabButton,
+  .poolOverviewCard,
   .keywordChip,
   .swatchBtn,
   .barFill {

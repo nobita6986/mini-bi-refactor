@@ -79,7 +79,7 @@ function escapeHtml(value: string): string {
 /**
  * Routes exempted from proxy-level maintenance blocking:
  * - Static & branding assets (`/_next/**`, `/favicon.ico`, `/brand/**`, `/skins/**`, `/api/branding/assets/**`)
- * - Cron & logout (`/api/cron/**`, `/api/auth/logout`)
+ * - Cron, webhooks & logout (`/api/cron/**`, `/api/webhooks/**`, `/api/auth/logout`)
  * - Maintenance admin recovery path (`/admin/settings/maintenance`, `/api/admin/settings/maintenance`)
  * - Scoped auth handlers that enforce maintenance rules internally (`/api/auth/login`, `/api/auth/session`, `/api/auth/change-password`, and BI `/login`)
  */
@@ -96,6 +96,7 @@ export function isMaintenanceExemptPath(
     matchesPrefix(path, "/skins") ||
     matchesPrefix(path, "/api/branding/assets") ||
     matchesPrefix(path, "/api/cron") ||
+    matchesPrefix(path, "/api/webhooks") ||
     path === "/api/auth/logout" ||
     path === "/admin/settings/maintenance" ||
     path === "/api/admin/settings/maintenance" ||

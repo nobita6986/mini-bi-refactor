@@ -10,10 +10,10 @@ import {
   ExternalLink,
   Filter,
   LayoutGrid,
-  Lock,
   Phone,
   RefreshCw,
   Search,
+  ShieldAlert,
   Table2,
   Tag,
   Trash2,
@@ -29,6 +29,7 @@ import {
   CRM_MUTABLE_STAGES,
   CRM_SOURCE_CHANNELS,
   CRM_STAGES,
+  formatCrmAttemptOutcomeLabel,
   type CrmAccess,
   type CrmCareCycleItem,
   type CrmCatalogs,
@@ -36,6 +37,8 @@ import {
   type CrmMutableStage,
   type CrmPagination,
   type CrmPolicyAndPresets,
+  type CrmPoolBucket,
+  type CrmPoolCounts,
   type CrmQueueState,
   type CrmScheduleFilter,
   type CrmSourceChannel,
@@ -54,13 +57,14 @@ import {
   crmApiFetch,
   crmJsonRequest,
   formatHcmDateTime,
+  getOffboardingOriginBadge,
   newIdempotencyKey,
 } from "./crm-client-helpers";
+import { CrmDisputeDialog } from "./crm-dispute-dialog";
 import { CrmLeadDrawer } from "./crm-lead-drawer";
 import { CrmNewLeadDrawer } from "./crm-new-lead-drawer";
 import {
   CRM_KANBAN_STAGES,
-  CRM_OUTCOME_LABELS,
   CRM_SOURCE_LABELS,
   CRM_STAGE_LABELS,
   CrmQuickLogPopover,
@@ -76,11 +80,11 @@ type ViewMode = "table" | "kanban";
 
 type LeadsFilterState = {
   queue_state: CrmQueueState | "";
+  pool_bucket: CrmPoolBucket;
   stage: CrmStage | "";
   source_channel: CrmSourceChannel | "";
   assigned_app_user_id: string;
   target_project_id: string;
-  campaign_id: string;
   search: string;
   only_overdue: boolean;
   only_new_inbound: boolean;
@@ -91,11 +95,11 @@ type LeadsFilterState = {
 
 const EMPTY_FILTER: LeadsFilterState = {
   queue_state: "",
+  pool_bucket: "ALL",
   stage: "",
   source_channel: "",
   assigned_app_user_id: "",
   target_project_id: "",
-  campaign_id: "",
   search: "",
   only_overdue: false,
   only_new_inbound: false,
@@ -104,20 +108,36 @@ const EMPTY_FILTER: LeadsFilterState = {
   tag_ids: [],
 };
 
-function readInitialFilters(params: URLSearchParams): LeadsFilterState {
+export function parseLeadsPoolBucketParam(
+  raw: string | null | undefined,
+  canManageCrm: boolean,
+): CrmPoolBucket {
+  const upper = raw?.toUpperCase();
+  if (!canManageCrm) return "ALL";
+  if (upper === "GENERAL") return "GENERAL";
+  return "ALL";
+}
+
+export function readInitialLeadsFilters(
+  params: URLSearchParams,
+  canManageCrm: boolean,
+): LeadsFilterState {
   const qs = params.get("queue_state")?.toUpperCase();
   const st = params.get("stage")?.toUpperCase();
   const sc = params.get("source_channel")?.toUpperCase();
   const sf = params.get("schedule_filter")?.toUpperCase();
   return {
-    queue_state: qs === "QUEUED" || qs === "ASSIGNED" || qs === "CLOSED" ? qs : "",
+    queue_state:
+      canManageCrm && (qs === "QUEUED" || qs === "ASSIGNED" || qs === "CLOSED")
+        ? qs
+        : "",
+    pool_bucket: parseLeadsPoolBucketParam(params.get("pool_bucket"), canManageCrm),
     stage: (CRM_STAGES as readonly string[]).includes(st ?? "") ? (st as CrmStage) : "",
     source_channel: (CRM_SOURCE_CHANNELS as readonly string[]).includes(sc ?? "")
       ? (sc as CrmSourceChannel)
       : "",
-    assigned_app_user_id: params.get("assigned_app_user_id") ?? "",
+    assigned_app_user_id: canManageCrm ? (params.get("assigned_app_user_id") ?? "") : "",
     target_project_id: params.get("target_project_id") ?? "",
-    campaign_id: params.get("campaign_id") ?? "",
     search: params.get("search") ?? "",
     only_overdue: params.get("only_overdue") === "true",
     only_new_inbound: params.get("only_new_inbound") === "true",
@@ -140,32 +160,82 @@ function readInitialFilters(params: URLSearchParams): LeadsFilterState {
   };
 }
 
-export function CrmLeadsWorkspace({ access }: { access: CrmServerAccess }) {
+export function buildLeadsListQueryString(
+  filters: LeadsFilterState,
+  options: { canManageCrm: boolean; page: number; viewMode: ViewMode },
+): string {
+  const params = new URLSearchParams();
+  if (!options.canManageCrm) {
+    params.set("pool_view", "MINE");
+  } else if (filters.queue_state === "QUEUED") {
+    params.set("pool_view", "COMMON_POOL");
+    params.set("queue_state", "QUEUED");
+    params.set("pool_bucket", "ALL");
+  } else {
+    if (filters.queue_state) params.set("queue_state", filters.queue_state);
+    params.set("pool_bucket", "ALL");
+  }
+  if (filters.stage) params.set("stage", filters.stage);
+  if (filters.source_channel) params.set("source_channel", filters.source_channel);
+  if (options.canManageCrm && filters.assigned_app_user_id) {
+    params.set("assigned_app_user_id", filters.assigned_app_user_id);
+  }
+  if (filters.target_project_id) {
+    params.set("target_project_id", filters.target_project_id);
+  }
+  if (filters.search.trim()) params.set("search", filters.search.trim());
+  if (filters.only_overdue) params.set("only_overdue", "true");
+  if (filters.only_new_inbound) params.set("only_new_inbound", "true");
+  if (filters.only_reapplied_dnc) params.set("only_reapplied_dnc", "true");
+  if (filters.schedule_filter) params.set("schedule_filter", filters.schedule_filter);
+  if (filters.tag_ids.length > 0) params.set("tag_ids", filters.tag_ids.join(","));
+
+  const pageSize = options.viewMode === "kanban" ? 100 : 20;
+  params.set("page", String(options.viewMode === "kanban" ? 1 : options.page));
+  params.set("page_size", String(pageSize));
+  return params.toString();
+}
+
+export function CrmLeadsWorkspace({
+  access,
+  initialItems,
+  initialPoolCounts,
+}: {
+  access: CrmServerAccess;
+  initialItems?: CrmCareCycleItem[];
+  initialPoolCounts?: Partial<CrmPoolCounts> | null;
+}) {
   const searchParams = useSearchParams();
   const notify = useNotify();
 
   const [viewMode, setViewMode] = useState<ViewMode>("table");
   const [filters, setFilters] = useState<LeadsFilterState>(() =>
-    readInitialFilters(new URLSearchParams(searchParams.toString())),
+    readInitialLeadsFilters(
+      new URLSearchParams(searchParams.toString()),
+      access.canManageCrm,
+    ),
   );
   const [searchInput, setSearchInput] = useState(filters.search);
   const [page, setPage] = useState(1);
   const [showAdvancedFilters, setShowAdvancedFilters] = useState(false);
 
-  const [items, setItems] = useState<CrmCareCycleItem[]>([]);
+  const [items, setItems] = useState<CrmCareCycleItem[]>(initialItems ?? []);
   const [pagination, setPagination] = useState<CrmPagination>({
     page: 1,
     page_size: 20,
-    total_count: 0,
+    total_count: initialItems?.length ?? 0,
     total_pages: 1,
   });
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(initialItems === undefined);
   const [error, setError] = useState<string | null>(null);
 
   const [crmAccess, setCrmAccess] = useState<CrmAccess | null>(null);
   const [catalogs, setCatalogs] = useState<CrmCatalogs | null>(null);
   const [presets, setPresets] = useState<CrmFilterPreset[]>([]);
   const [queuedCount, setQueuedCount] = useState<number | null>(null);
+  const [poolCounts, setPoolCounts] = useState<Partial<CrmPoolCounts> | null>(
+    initialPoolCounts ?? null,
+  );
 
   // Selection & bulk actions (UX-2 / UX-8)
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -179,6 +249,7 @@ export function CrmLeadsWorkspace({ access }: { access: CrmServerAccess }) {
   );
   const [drawerFocusConvert, setDrawerFocusConvert] = useState<"convert" | null>(null);
   const [newLeadOpen, setNewLeadOpen] = useState(false);
+  const [disputeOpen, setDisputeOpen] = useState(false);
 
   // Drag & Drop state (UX-1)
   const [draggingCycleId, setDraggingCycleId] = useState<string | null>(null);
@@ -218,7 +289,9 @@ export function CrmLeadsWorkspace({ access }: { access: CrmServerAccess }) {
       );
     }
     if (todayRes.ok) {
-      setQueuedCount(todayRes.data.counts.queued_available);
+      setQueuedCount(
+        todayRes.data.counts.common_pool_queued ?? todayRes.data.counts.queued_available,
+      );
     }
   }, []);
 
@@ -233,30 +306,50 @@ export function CrmLeadsWorkspace({ access }: { access: CrmServerAccess }) {
     };
   }, [loadMetadata]);
 
-  const buildLeadsQueryString = useCallback(() => {
-    const params = new URLSearchParams();
-    if (filters.queue_state) params.set("queue_state", filters.queue_state);
-    if (filters.stage) params.set("stage", filters.stage);
-    if (filters.source_channel) params.set("source_channel", filters.source_channel);
-    if (filters.assigned_app_user_id) {
-      params.set("assigned_app_user_id", filters.assigned_app_user_id);
-    }
-    if (filters.target_project_id) {
-      params.set("target_project_id", filters.target_project_id);
-    }
-    if (filters.campaign_id) params.set("campaign_id", filters.campaign_id);
-    if (filters.search.trim()) params.set("search", filters.search.trim());
-    if (filters.only_overdue) params.set("only_overdue", "true");
-    if (filters.only_new_inbound) params.set("only_new_inbound", "true");
-    if (filters.only_reapplied_dnc) params.set("only_reapplied_dnc", "true");
-    if (filters.schedule_filter) params.set("schedule_filter", filters.schedule_filter);
-    if (filters.tag_ids.length > 0) params.set("tag_ids", filters.tag_ids.join(","));
+  const canManageCrm = Boolean(crmAccess?.can_manage_crm || access.canManageCrm);
 
-    const pageSize = viewMode === "kanban" ? 100 : 20;
-    params.set("page", String(viewMode === "kanban" ? 1 : page));
-    params.set("page_size", String(pageSize));
-    return params.toString();
-  }, [filters, page, viewMode]);
+  const buildLeadsQueryString = useCallback(
+    () =>
+      buildLeadsListQueryString(filters, {
+        canManageCrm,
+        page,
+        viewMode,
+      }),
+    [canManageCrm, filters, page, viewMode],
+  );
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    const syncParam = (key: string, value: string | null) => {
+      if (value) params.set(key, value);
+      else params.delete(key);
+    };
+    syncParam("queue_state", canManageCrm ? filters.queue_state || null : null);
+    syncParam("pool_bucket", null);
+    syncParam("stage", filters.stage || null);
+    syncParam("source_channel", filters.source_channel || null);
+    syncParam(
+      "assigned_app_user_id",
+      canManageCrm ? filters.assigned_app_user_id || null : null,
+    );
+    syncParam("target_project_id", filters.target_project_id || null);
+    syncParam("campaign_id", null);
+    syncParam("search", filters.search.trim() || null);
+    syncParam("only_overdue", filters.only_overdue ? "true" : null);
+    syncParam("only_new_inbound", filters.only_new_inbound ? "true" : null);
+    syncParam("only_reapplied_dnc", filters.only_reapplied_dnc ? "true" : null);
+    syncParam("schedule_filter", filters.schedule_filter || null);
+    syncParam(
+      "tag_ids",
+      filters.tag_ids.length > 0 ? filters.tag_ids.join(",") : null,
+    );
+    const qs = params.toString();
+    const nextUrl = qs ? `${window.location.pathname}?${qs}` : window.location.pathname;
+    if (nextUrl !== `${window.location.pathname}${window.location.search}`) {
+      window.history.replaceState(window.history.state ?? null, "", nextUrl);
+    }
+  }, [canManageCrm, filters]);
 
   const loadLeads = useCallback(async () => {
     setLoading(true);
@@ -265,6 +358,7 @@ export function CrmLeadsWorkspace({ access }: { access: CrmServerAccess }) {
     const res = await crmApiFetch<{
       items: CrmCareCycleItem[];
       pagination: CrmPagination;
+      pool_counts?: Partial<CrmPoolCounts>;
     }>(`/api/crm/leads?${qs}`);
     setLoading(false);
     if (!res.ok) {
@@ -273,6 +367,9 @@ export function CrmLeadsWorkspace({ access }: { access: CrmServerAccess }) {
     }
     setItems(res.data.items);
     setPagination(res.data.pagination);
+    if (res.data.pool_counts) {
+      setPoolCounts(res.data.pool_counts);
+    }
     setSelectedIds((prev) =>
       prev.filter((id) => res.data.items.some((item) => item.care_cycle_id === id)),
     );
@@ -295,7 +392,6 @@ export function CrmLeadsWorkspace({ access }: { access: CrmServerAccess }) {
   }, [loadLeads, loadMetadata]);
 
   const orderedIds = useMemo(() => items.map((i) => i.care_cycle_id), [items]);
-  const canManageCrm = Boolean(crmAccess?.can_manage_crm || access.canManageCrm);
   const activeTags = useMemo(
     () => (catalogs?.tags ?? []).filter((t) => t.active !== false),
     [catalogs],
@@ -322,29 +418,6 @@ export function CrmLeadsWorkspace({ access }: { access: CrmServerAccess }) {
     } catch {
       notify.error({ title: "Không sao chép được số điện thoại" });
     }
-  };
-
-  const handleClaimSingle = async (careCycleId: string) => {
-    const key = newIdempotencyKey("claim1");
-    const res = await crmJsonRequest<{ affected_count: number }>("/api/crm/leads/assign", {
-      method: "POST",
-      body: {
-        action: "CLAIM",
-        care_cycle_ids: [careCycleId],
-        idempotency_key: key,
-      },
-      idempotencyKey: key,
-    });
-    if (!res.ok) {
-      notify.error({ title: "Chưa nhận được lead", description: res.message });
-      return;
-    }
-    if (res.data.affected_count === 0) {
-      notify.warning({ title: "Lead này vừa được nhân sự khác nhận" });
-    } else {
-      notify.success({ title: "Đã nhận chăm sóc · Đã mở số điện thoại" });
-    }
-    refreshAll();
   };
 
   const handleToggleRowTag = async (
@@ -384,7 +457,7 @@ export function CrmLeadsWorkspace({ access }: { access: CrmServerAccess }) {
       setDrawerCycleId(item.care_cycle_id);
       notify.info({
         title: "Chốt chuyển đổi để đưa vào Đã chuyển đổi",
-        description: "Nhập CCCD 12 số (Tầng 1) hoặc tạo Phiếu hẹn ra cổng (Tầng 2).",
+        description: "Nhập CCCD 12 số để chốt nhận việc.",
       });
       return;
     }
@@ -521,12 +594,20 @@ export function CrmLeadsWorkspace({ access }: { access: CrmServerAccess }) {
   const handleApplyPreset = (preset: CrmFilterPreset) => {
     const p = preset.filter_payload as Partial<LeadsFilterState>;
     const next: LeadsFilterState = {
-      queue_state: (p.queue_state as LeadsFilterState["queue_state"]) ?? "",
+      queue_state: canManageCrm
+        ? ((p.queue_state as LeadsFilterState["queue_state"]) ?? "")
+        : "",
+      pool_bucket: parseLeadsPoolBucketParam(
+        typeof p.pool_bucket === "string" ? p.pool_bucket : undefined,
+        canManageCrm,
+      ),
       stage: (p.stage as LeadsFilterState["stage"]) ?? "",
       source_channel: (p.source_channel as LeadsFilterState["source_channel"]) ?? "",
-      assigned_app_user_id: typeof p.assigned_app_user_id === "string" ? p.assigned_app_user_id : "",
+      assigned_app_user_id:
+        canManageCrm && typeof p.assigned_app_user_id === "string"
+          ? p.assigned_app_user_id
+          : "",
       target_project_id: typeof p.target_project_id === "string" ? p.target_project_id : "",
-      campaign_id: typeof p.campaign_id === "string" ? p.campaign_id : "",
       search: typeof p.search === "string" ? p.search : "",
       only_overdue: Boolean(p.only_overdue),
       only_new_inbound: Boolean(p.only_new_inbound),
@@ -612,7 +693,7 @@ export function CrmLeadsWorkspace({ access }: { access: CrmServerAccess }) {
               {pagination.total_count} hồ sơ
             </StatusBadge>
           }
-          description="Lọc nhanh, ghi cuộc gọi / Zalo tại chỗ, gắn tag màu và chuyển đổi NLĐ theo quy trình 3 tầng."
+          description="Lọc nhanh, ghi cuộc gọi / Zalo tại chỗ, gắn tag màu và chốt nhận việc cho NLĐ."
           actions={
             <>
               <div
@@ -650,7 +731,7 @@ export function CrmLeadsWorkspace({ access }: { access: CrmServerAccess }) {
                   )}
                 >
                   <LayoutGrid className="h-3.5 w-3.5" />
-                  <span>Kanban 5 cột</span>
+                  <span>Kanban 4 cột</span>
                 </button>
               </div>
 
@@ -664,6 +745,19 @@ export function CrmLeadsWorkspace({ access }: { access: CrmServerAccess }) {
                 <RefreshCw className="h-3.5 w-3.5" />
                 <span>Làm mới</span>
               </Button>
+
+              {access.canOperateLeads ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  data-testid="crm-leads-open-dispute-btn"
+                  onClick={() => setDisputeOpen(true)}
+                >
+                  <ShieldAlert className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Khiếu nại ghi công</span>
+                </Button>
+              ) : null}
 
               <Button
                 type="button"
@@ -728,36 +822,54 @@ export function CrmLeadsWorkspace({ access }: { access: CrmServerAccess }) {
           <div className={styles.chipBar}>
             <button
               type="button"
-              data-active={filters.queue_state === "ASSIGNED"}
-              onClick={() =>
-                updateFilter(
-                  "queue_state",
-                  filters.queue_state === "ASSIGNED" ? "" : "ASSIGNED",
-                )
-              }
+              data-testid="crm-chip-mine"
+              data-active={!canManageCrm || filters.queue_state === "ASSIGNED"}
+              onClick={() => {
+                if (!canManageCrm) return;
+                setFilters((prev) => ({
+                  ...prev,
+                  queue_state: prev.queue_state === "ASSIGNED" ? "" : "ASSIGNED",
+                  pool_bucket: "ALL",
+                }));
+                setPage(1);
+              }}
               className={styles.filterChip}
             >
               <span>Của tôi</span>
             </button>
 
-            <button
-              type="button"
-              data-active={filters.queue_state === "QUEUED"}
-              onClick={() =>
-                updateFilter(
-                  "queue_state",
-                  filters.queue_state === "QUEUED" ? "" : "QUEUED",
-                )
-              }
-              className={styles.filterChip}
-            >
-              <span>Kho chờ QUEUED</span>
-              {queuedCount !== null ? (
-                <span className={cn("opacity-85 font-semibold", styles.tabular)}>
-                  ({queuedCount})
-                </span>
-              ) : null}
-            </button>
+            {canManageCrm
+              ? (() => {
+                  const isCommonPoolActive = filters.queue_state === "QUEUED";
+                  const commonPoolCount =
+                    poolCounts?.common_pool_queued ??
+                    poolCounts?.general_queued ??
+                    queuedCount;
+                  return (
+                    <button
+                      type="button"
+                      data-testid="crm-chip-common-pool"
+                      data-active={isCommonPoolActive}
+                      onClick={() => {
+                        setFilters((prev) => ({
+                          ...prev,
+                          queue_state: isCommonPoolActive ? "" : "QUEUED",
+                          pool_bucket: "ALL",
+                        }));
+                        setPage(1);
+                      }}
+                      className={styles.filterChip}
+                    >
+                      <span>Kho Lead chung</span>
+                      {commonPoolCount !== null ? (
+                        <span className={cn("opacity-85 font-semibold", styles.tabular)}>
+                          ({commonPoolCount})
+                        </span>
+                      ) : null}
+                    </button>
+                  );
+                })()
+              : null}
 
             <button
               type="button"
@@ -911,7 +1023,7 @@ export function CrmLeadsWorkspace({ access }: { access: CrmServerAccess }) {
 
           {/* Advanced Dropdown Filters */}
           {showAdvancedFilters ? (
-            <div className="grid grid-cols-1 gap-2.5 border-t border-border pt-3 sm:grid-cols-2 lg:grid-cols-5 text-xs">
+            <div className="grid grid-cols-1 gap-2.5 border-t border-border pt-3 sm:grid-cols-2 lg:grid-cols-4 text-xs">
               <label className="space-y-1">
                 <span className="font-medium text-muted">Giai đoạn</span>
                 <select
@@ -967,31 +1079,15 @@ export function CrmLeadsWorkspace({ access }: { access: CrmServerAccess }) {
                 </select>
               </label>
 
-              <label className="space-y-1">
-                <span className="font-medium text-muted">Chiến dịch</span>
-                <select
-                  value={filters.campaign_id}
-                  onChange={(e) => updateFilter("campaign_id", e.target.value)}
-                  className="w-full border px-2.5 py-2 text-xs"
-                >
-                  <option value="">Tất cả chiến dịch</option>
-                  {(catalogs?.active_campaigns ?? []).map((cm) => (
-                    <option key={cm.campaign_id} value={cm.campaign_id}>
-                      {cm.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-
               {crmAccess?.can_manage_crm || access.canManageCrm ? (
                 <label className="space-y-1">
-                  <span className="font-medium text-muted">Nhân sự phụ trách</span>
+                  <span className="font-medium text-muted">Nhân viên phụ trách</span>
                   <select
                     value={filters.assigned_app_user_id}
                     onChange={(e) => updateFilter("assigned_app_user_id", e.target.value)}
                     className="w-full border px-2.5 py-2 text-xs"
                   >
-                    <option value="">Tất cả nhân sự</option>
+                    <option value="">Tất cả nhân viên</option>
                     {(catalogs?.crm_assignees ?? []).map((u) => (
                       <option key={u.app_user_id} value={u.app_user_id}>
                         {u.display_name}
@@ -1090,12 +1186,12 @@ export function CrmLeadsWorkspace({ access }: { access: CrmServerAccess }) {
 
         {error ? <ErrorState title="Không tải được danh sách lead" detail={error} /> : null}
 
-        {/* Content: Table or 5-Column Kanban */}
+        {/* Content: Table or 4-Column Kanban */}
         {!error && items.length === 0 && !loading ? (
           <div className={cn(styles.crmPanel, "p-4")}>
             <EmptyState
               title="Chưa có hồ sơ nào khớp bộ lọc"
-              description="Thử xóa bớt bộ lọc, kiểm tra Kho chờ QUEUED hoặc thêm lead mới."
+              description="Thử xóa bớt bộ lọc hoặc thêm lead mới."
             />
           </div>
         ) : viewMode === "kanban" ? (
@@ -1164,6 +1260,10 @@ export function CrmLeadsWorkspace({ access }: { access: CrmServerAccess }) {
                         const zaloHref = !item.phone_masked
                           ? toZaloHref(item.primary_phone)
                           : null;
+                        const originBadge = getOffboardingOriginBadge(
+                          item.offboarding_origin_kind,
+                          item.offboarding_partner_name,
+                        );
 
                         return (
                           <article
@@ -1182,14 +1282,14 @@ export function CrmLeadsWorkspace({ access }: { access: CrmServerAccess }) {
                             }}
                             className={styles.kanbanCard}
                           >
-                            <div className="flex items-start justify-between gap-2">
+                            <div className={styles.kanbanCardHeader}>
                               <button
                                 type="button"
                                 onClick={() => {
                                   setDrawerFocusConvert(null);
                                   setDrawerCycleId(item.care_cycle_id);
                                 }}
-                                className="text-sm font-semibold text-[var(--navy)] hover:text-primary hover:underline text-left leading-snug"
+                                className="min-w-0 break-words text-sm font-semibold text-[var(--navy)] hover:text-primary hover:underline text-left leading-snug"
                               >
                                 {item.full_name}
                               </button>
@@ -1199,6 +1299,35 @@ export function CrmLeadsWorkspace({ access }: { access: CrmServerAccess }) {
                                 </StatusBadge>
                               ) : null}
                             </div>
+
+                            {item.stop_care_proposed_at ? (
+                              <div>
+                                <StatusBadge
+                                  tone="warning"
+                                  dot
+                                  dataTestId="crm-leads-stop-care-proposed-badge"
+                                  className="border-orange-500/40 bg-orange-500/15 text-[10px] text-orange-800 dark:text-orange-200"
+                                >
+                                  Đề xuất ngừng chăm sóc
+                                </StatusBadge>
+                              </div>
+                            ) : null}
+
+                            {originBadge ? (
+                              <div className="flex flex-wrap items-center gap-1">
+                                <StatusBadge tone={originBadge.tone} className="text-[10px]">
+                                  {originBadge.label}
+                                </StatusBadge>
+                                {originBadge.detail ? (
+                                  <span
+                                    title={originBadge.detail}
+                                    className="text-[11px] text-muted truncate max-w-[10rem]"
+                                  >
+                                    {originBadge.detail}
+                                  </span>
+                                ) : null}
+                              </div>
+                            ) : null}
 
                             <div className="flex flex-wrap items-center justify-between gap-1.5 text-xs">
                               <span
@@ -1225,9 +1354,7 @@ export function CrmLeadsWorkspace({ access }: { access: CrmServerAccess }) {
                             {item.last_outcome_code ? (
                               <div>
                                 <StatusBadge tone="info" className="text-[10px]">
-                                  {CRM_OUTCOME_LABELS[
-                                    item.last_outcome_code as keyof typeof CRM_OUTCOME_LABELS
-                                  ] ?? item.last_outcome_code}
+                                  {formatCrmAttemptOutcomeLabel(item.last_outcome_code)}
                                 </StatusBadge>
                               </div>
                             ) : null}
@@ -1272,9 +1399,9 @@ export function CrmLeadsWorkspace({ access }: { access: CrmServerAccess }) {
                               </div>
                             ) : null}
 
-                            <div className="flex items-center justify-between gap-2 border-t border-border pt-2 text-[11px] text-muted">
-                              <span className="truncate">
-                                {item.assigned_display_name ?? "Kho chờ QUEUED"}
+                            <div className={styles.kanbanCardFooter}>
+                              <span className="truncate min-w-0">
+                                {item.assigned_display_name ?? "Kho Lead chung"}
                               </span>
                               <select
                                 aria-label={`Đổi giai đoạn cho ${item.full_name}`}
@@ -1283,7 +1410,10 @@ export function CrmLeadsWorkspace({ access }: { access: CrmServerAccess }) {
                                 onChange={(e) =>
                                   void handleStageMove(item, e.target.value as CrmStage)
                                 }
-                                className="max-w-[8.5rem] border px-1.5 py-1 text-[11px] disabled:cursor-not-allowed disabled:opacity-55"
+                                className={cn(
+                                  styles.kanbanStageSelect,
+                                  "border px-1.5 py-1 text-[11px] disabled:cursor-not-allowed disabled:opacity-55",
+                                )}
                               >
                                 {CRM_KANBAN_STAGES.map((st) => (
                                   <option key={st} value={st}>
@@ -1293,19 +1423,8 @@ export function CrmLeadsWorkspace({ access }: { access: CrmServerAccess }) {
                               </select>
                             </div>
 
-                            <div className="flex flex-wrap items-center gap-1 pt-0.5">
-                              {item.phone_masked ? (
-                                <Button
-                                  type="button"
-                                  variant="primary"
-                                  size="sm"
-                                  onClick={() => void handleClaimSingle(item.care_cycle_id)}
-                                  className="w-full"
-                                >
-                                  <Lock className="h-3 w-3" />
-                                  <span>Nhận chăm sóc</span>
-                                </Button>
-                              ) : (
+                            <div className={styles.kanbanCardActions}>
+                              {!item.phone_masked ? (
                                 <>
                                   {telHref ? (
                                     <a
@@ -1331,12 +1450,13 @@ export function CrmLeadsWorkspace({ access }: { access: CrmServerAccess }) {
                                     careCycleId={item.care_cycle_id}
                                     version={item.version}
                                     currentStage={item.stage}
+                                    canManageCrm={canManageCrm}
                                     availableTags={activeTags}
                                     selectedTagIds={item.tags.map((t) => t.tag_id)}
                                     onSaved={refreshAll}
                                   />
                                 </>
-                              )}
+                              ) : null}
                             </div>
                           </article>
                         );
@@ -1386,6 +1506,10 @@ export function CrmLeadsWorkspace({ access }: { access: CrmServerAccess }) {
                     const zaloHref = !item.phone_masked
                       ? toZaloHref(item.primary_phone)
                       : null;
+                    const originBadge = getOffboardingOriginBadge(
+                      item.offboarding_origin_kind,
+                      item.offboarding_partner_name,
+                    );
 
                     return (
                       <tr
@@ -1421,8 +1545,18 @@ export function CrmLeadsWorkspace({ access }: { access: CrmServerAccess }) {
                                   <span>{item.worker_code}</span>
                                 </StatusBadge>
                               ) : null}
+                              {item.stop_care_proposed_at ? (
+                                <StatusBadge
+                                  tone="warning"
+                                  dot
+                                  dataTestId="crm-leads-stop-care-proposed-badge"
+                                  className="border-orange-500/40 bg-orange-500/15 text-orange-800 dark:text-orange-200"
+                                >
+                                  Đề xuất ngừng chăm sóc
+                                </StatusBadge>
+                              ) : null}
                               {item.reapplied_after_dnc ? (
-                                <StatusBadge tone="danger">Ứng tuyển lại sau DNC</StatusBadge>
+                                <StatusBadge tone="danger">Khách chủ động ứng tuyển lại</StatusBadge>
                               ) : null}
                               {item.has_new_inbound_touch ? (
                                 <StatusBadge tone="primary">Mới tương tác</StatusBadge>
@@ -1455,13 +1589,28 @@ export function CrmLeadsWorkspace({ access }: { access: CrmServerAccess }) {
 
                         <td data-label="Nguồn & Dự án" className="px-3 py-3 align-top">
                           <div className="space-y-1">
-                            {item.latest_source_channel ? (
-                              <StatusBadge tone="neutral">
-                                {CRM_SOURCE_LABELS[item.latest_source_channel]}
-                              </StatusBadge>
-                            ) : (
-                              <span className="text-muted">—</span>
-                            )}
+                            <div className="flex flex-wrap items-center gap-1">
+                              {item.latest_source_channel ? (
+                                <StatusBadge tone="neutral">
+                                  {CRM_SOURCE_LABELS[item.latest_source_channel]}
+                                </StatusBadge>
+                              ) : (
+                                <span className="text-muted">—</span>
+                              )}
+                              {originBadge ? (
+                                <StatusBadge tone={originBadge.tone}>
+                                  {originBadge.label}
+                                </StatusBadge>
+                              ) : null}
+                            </div>
+                            {originBadge?.detail ? (
+                              <p
+                                title={originBadge.detail}
+                                className="text-[11px] text-muted truncate max-w-[14rem]"
+                              >
+                                {originBadge.detail}
+                              </p>
+                            ) : null}
                             <p className="text-xs text-foreground">
                               {item.target_project_name ??
                                 item.target_industrial_park_name ??
@@ -1478,7 +1627,7 @@ export function CrmLeadsWorkspace({ access }: { access: CrmServerAccess }) {
                                   ? "success"
                                   : item.stage === "CLOSED_NO_CONVERT"
                                     ? "danger"
-                                    : item.stage === "WAITING_INTAKE"
+                                    : item.stage === "INTERVIEW_SCHEDULED"
                                       ? "primary"
                                       : "info"
                               }
@@ -1487,9 +1636,7 @@ export function CrmLeadsWorkspace({ access }: { access: CrmServerAccess }) {
                             </StatusBadge>
                             {item.last_outcome_code ? (
                               <p className="text-[11px] text-muted">
-                                {CRM_OUTCOME_LABELS[
-                                  item.last_outcome_code as keyof typeof CRM_OUTCOME_LABELS
-                                ] ?? item.last_outcome_code}
+                                {formatCrmAttemptOutcomeLabel(item.last_outcome_code)}
                               </p>
                             ) : null}
                           </div>
@@ -1527,7 +1674,7 @@ export function CrmLeadsWorkspace({ access }: { access: CrmServerAccess }) {
                         <td data-label="Lịch hẹn & Phụ trách" className="px-3 py-3 align-top">
                           <div className="space-y-1">
                             <p className="font-medium text-foreground">
-                              {item.assigned_display_name ?? "Kho chờ QUEUED"}
+                              {item.assigned_display_name ?? "Kho Lead chung"}
                             </p>
                             {item.next_action_due_at ? (
                               <p
@@ -1550,17 +1697,7 @@ export function CrmLeadsWorkspace({ access }: { access: CrmServerAccess }) {
 
                         <td data-card-actions="true" className="px-3 py-3 align-top text-right">
                           <div className="flex flex-wrap items-center justify-end gap-1.5">
-                            {item.phone_masked ? (
-                              <Button
-                                type="button"
-                                variant="primary"
-                                size="sm"
-                                onClick={() => void handleClaimSingle(item.care_cycle_id)}
-                              >
-                                <Lock className="h-3.5 w-3.5" />
-                                <span>Nhận chăm sóc</span>
-                              </Button>
-                            ) : (
+                            {!item.phone_masked ? (
                               <>
                                 {telHref ? (
                                   <a
@@ -1586,12 +1723,13 @@ export function CrmLeadsWorkspace({ access }: { access: CrmServerAccess }) {
                                   careCycleId={item.care_cycle_id}
                                   version={item.version}
                                   currentStage={item.stage}
+                                  canManageCrm={canManageCrm}
                                   availableTags={activeTags}
                                   selectedTagIds={item.tags.map((t) => t.tag_id)}
                                   onSaved={refreshAll}
                                 />
                               </>
-                            )}
+                            ) : null}
                             <Button
                               type="button"
                               variant="secondary"
@@ -1655,6 +1793,11 @@ export function CrmLeadsWorkspace({ access }: { access: CrmServerAccess }) {
             setDrawerCycleId(newCycleId);
           }
         }}
+      />
+
+      <CrmDisputeDialog
+        open={disputeOpen}
+        onOpenChange={setDisputeOpen}
       />
     </PageShell>
   );

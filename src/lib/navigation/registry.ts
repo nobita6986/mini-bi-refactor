@@ -52,9 +52,7 @@ import {
   Store,
   UserCheck,
   UserPlus,
-  UserSearch,
   Users,
-  UserX,
   type LucideIcon,
 } from "lucide-react";
 
@@ -103,6 +101,7 @@ export type NavCapability =
   | "work_report_delegations"
   | "workforce_offboarding"
   | "crm_operate"
+  | "crm_manage"
   | "crm_management_or_bod"
   | "leave"
   | "leave_approvals"
@@ -135,7 +134,7 @@ export type NavGroupId =
 
 export const NAV_GROUP_LABELS: Readonly<Record<NavGroupId, string>> = {
   recruitment: "Tuyển dụng",
-  crm: "Chăm sóc NLĐ",
+  crm: "CRM",
   "attendance-leave": "Công & Phép",
   work: "Công việc",
   finance: "Tài chính",
@@ -296,18 +295,6 @@ export const NAV_ENTRIES: ReadonlyArray<NavEntry> = [
     visibility: { desktop: true, mobile: true },
   },
   {
-    id: "workforce-offboarding",
-    label: "NLĐ nghỉ việc",
-    path: "/dashboard?tab=offboarding",
-    matchPaths: ["/workforce/offboarding"],
-    description: "Báo cáo người lao động đã nghỉ việc theo phạm vi quyền.",
-    icon: UserX,
-    status: "current",
-    capability: "workforce_offboarding",
-    group: "recruitment",
-    visibility: { desktop: true, mobile: true },
-  },
-  {
     id: "worker-edit-history",
     label: "Lịch sử chỉnh sửa NLĐ",
     path: "/admin/worker-edit-history",
@@ -417,7 +404,7 @@ export const NAV_ENTRIES: ReadonlyArray<NavEntry> = [
     visibility: { desktop: true, mobile: true },
   },
 
-  // Chăm sóc NLĐ (CRM)
+  // CRM
   {
     id: "crm-today",
     label: "Hôm nay",
@@ -453,19 +440,8 @@ export const NAV_ENTRIES: ReadonlyArray<NavEntry> = [
     visibility: { desktop: true, mobile: true },
   },
   {
-    id: "crm-re-engagement",
-    label: "Tái chăm sóc NLĐ nghỉ",
-    path: "/crm/re-engagement",
-    description: "Danh sách NLĐ đã nghỉ việc đủ điều kiện tái chăm sóc tuyển dụng.",
-    icon: UserSearch,
-    status: "current",
-    capability: "crm_operate",
-    group: "crm",
-    visibility: { desktop: true, mobile: true },
-  },
-  {
     id: "crm-management",
-    label: "Đối soát & Quản lý",
+    label: "Quản lý CRM",
     path: "/crm/management",
     description: "Điều phối hàng chờ, đối soát chuyển đổi, cấu hình chính sách và phân tích CRM.",
     icon: SlidersHorizontal,

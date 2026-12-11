@@ -878,7 +878,7 @@ test("WF-04 Hotfix (6): Tab navigation order, content split (Báo cáo tổng qu
     "utf8",
   );
 
-  // 1. Overview tab order: Báo cáo tổng quát -> Báo cáo chi tiết -> Báo cáo theo nhóm; standalone panels gated separately
+  // 1. Overview tab order: Báo cáo tổng quát -> Báo cáo chi tiết -> Báo cáo theo nhóm; standalone cccd-review gated separately & standalone offboarding removed
   const idxGeneral = tabsSrc.indexOf('key: "general", label: "Báo cáo tổng quát"');
   const idxDeep = tabsSrc.indexOf('key: "deep", label: "Báo cáo chi tiết"');
   const idxTeam = tabsSrc.indexOf('key: "team", label: "Báo cáo theo nhóm"');
@@ -886,7 +886,7 @@ test("WF-04 Hotfix (6): Tab navigation order, content split (Báo cáo tổng qu
   const idxOffboarding = tabsSrc.indexOf('offboarding: "NLĐ nghỉ việc"');
   assert.ok(
     idxGeneral >= 0 && idxDeep > idxGeneral && idxTeam > idxDeep &&
-      idxCccdReview >= 0 && idxOffboarding > idxCccdReview,
+      idxCccdReview >= 0 && idxOffboarding === -1,
   );
 
   // 2. WorkforceSnapshotSection on Báo cáo tổng quát only renders Trạng thái lao động tại ngày chốt + Biến động trạng thái trong kỳ

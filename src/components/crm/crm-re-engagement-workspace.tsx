@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Bookmark,
   CheckSquare,
@@ -40,7 +40,9 @@ import type {
   CrmAccess,
   CrmCatalogs,
   CrmFilterPreset,
+  CrmOffboardingAppliedPolicy,
   CrmOffboardingCandidate,
+  CrmOffboardingListResponse,
   CrmPagination,
   CrmPolicyAndPresets,
   CrmPresetScope,
@@ -49,6 +51,7 @@ import {
   crmApiFetch,
   crmJsonRequest,
   formatHcmDateOnly,
+  getOffboardingOriginBadge,
   newIdempotencyKey,
 } from "./crm-client-helpers";
 import styles from "./crm-management.module.css";
@@ -60,18 +63,6 @@ export type CrmPageAccessProp = {
   canViewBodAnalytics: boolean;
 };
 
-type OffboardingAppliedPolicy = {
-  min_off_days: number;
-  recare_cooldown_days: number;
-  excluded_keywords: string[];
-};
-
-type OffboardingListPayload = {
-  items: CrmOffboardingCandidate[];
-  pagination: CrmPagination;
-  applied_policy: OffboardingAppliedPolicy;
-};
-
 type EnqueueOffboardingResult = {
   enqueued_count: number;
   skipped_count: number;
@@ -79,14 +70,25 @@ type EnqueueOffboardingResult = {
   skipped: Array<{ entry_id: string; reason: string }>;
 };
 
+type OffboardingOriginFilter = "" | "HRP_DIRECT" | "HRP_CTV" | "VENDOR";
+
 type OffboardingFilterState = {
   min_off_days: string;
   recare_cooldown_days: string;
   excluded_keywords: string[];
   project_id: string;
   industrial_park_id: string;
+  origin_kind: OffboardingOriginFilter;
+  only_with_phone: boolean;
   search: string;
 };
+
+function parseOriginFilter(raw: unknown): OffboardingOriginFilter {
+  if (raw === "HRP_DIRECT" || raw === "HRP_CTV" || raw === "VENDOR") {
+    return raw;
+  }
+  return "";
+}
 
 const PAGE_SIZE = 20;
 
@@ -95,7 +97,7 @@ const SKIP_REASON_LABELS: Readonly<Record<string, string>> = {
   CURRENTLY_ON: "Đang làm việc ON",
   PENDING_INTAKE: "Đang chờ xác nhận nhận việc",
   NOT_OFFBOARDED: "Chưa có sự kiện nghỉ việc",
-  DO_NOT_CONTACT: "Thuộc danh sách chặn liên hệ (DNC)",
+  DO_NOT_CONTACT: "Đang bật Ngừng liên hệ",
   OPEN_CYCLE_EXISTS: "Đang có chu kỳ chăm sóc mở",
 };
 
@@ -116,25 +118,48 @@ function parsePresetKeywords(raw: unknown): string[] {
 
 export function CrmReEngagementWorkspace({
   access,
+  initialPolicyData,
+  initialCatalogs,
+  initialCandidates,
+  initialAppliedPolicy,
 }: {
   access: CrmPageAccessProp;
+  initialPolicyData?: CrmPolicyAndPresets | null;
+  initialCatalogs?: CrmCatalogs | null;
+  initialCandidates?: CrmOffboardingCandidate[];
+  initialAppliedPolicy?: CrmOffboardingAppliedPolicy | null;
 }) {
   const notify = useNotify();
+  const hasInitialBoot =
+    initialPolicyData !== undefined && initialCatalogs !== undefined;
+  const skipInitialBootRef = useRef(hasInitialBoot);
 
   const [fullAccess, setFullAccess] = useState<CrmAccess | null>(null);
-  const [policyData, setPolicyData] = useState<CrmPolicyAndPresets | null>(null);
-  const [catalogs, setCatalogs] = useState<CrmCatalogs | null>(null);
+  const [policyData, setPolicyData] = useState<CrmPolicyAndPresets | null>(
+    initialPolicyData ?? null,
+  );
+  const [catalogs, setCatalogs] = useState<CrmCatalogs | null>(
+    initialCatalogs ?? null,
+  );
   const [bootError, setBootError] = useState<string | null>(null);
-  const [bootLoading, setBootLoading] = useState(true);
+  const [bootLoading, setBootLoading] = useState(!hasInitialBoot);
 
-  const [filters, setFilters] = useState<OffboardingFilterState>({
-    min_off_days: "",
-    recare_cooldown_days: "",
-    excluded_keywords: [],
+  const [filters, setFilters] = useState<OffboardingFilterState>(() => ({
+    min_off_days: initialPolicyData
+      ? String(initialPolicyData.policy.default_offboarding_cooldown_days)
+      : "",
+    recare_cooldown_days: initialPolicyData
+      ? String(initialPolicyData.policy.recare_cooldown_after_closed_cycle_days)
+      : "",
+    excluded_keywords: initialPolicyData
+      ? [...initialPolicyData.policy.excluded_leave_reason_keywords]
+      : [],
     project_id: "",
     industrial_park_id: "",
+    origin_kind: "",
+    only_with_phone: true,
     search: "",
-  });
+  }));
   const [appliedFilters, setAppliedFilters] = useState<OffboardingFilterState | null>(null);
   const [newKeywordInput, setNewKeywordInput] = useState("");
   const [activePresetId, setActivePresetId] = useState<string | null>(null);
@@ -142,19 +167,21 @@ export function CrmReEngagementWorkspace({
   const [page, setPage] = useState(1);
   const [listLoading, setListLoading] = useState(false);
   const [listError, setListError] = useState<string | null>(null);
-  const [candidates, setCandidates] = useState<CrmOffboardingCandidate[]>([]);
+  const [candidates, setCandidates] = useState<CrmOffboardingCandidate[]>(
+    initialCandidates ?? [],
+  );
   const [pagination, setPagination] = useState<CrmPagination>({
     page: 1,
     page_size: PAGE_SIZE,
-    total_count: 0,
+    total_count: initialCandidates?.length ?? 0,
     total_pages: 1,
   });
-  const [appliedPolicy, setAppliedPolicy] = useState<OffboardingAppliedPolicy | null>(null);
+  const [appliedPolicy, setAppliedPolicy] = useState<CrmOffboardingAppliedPolicy | null>(
+    initialAppliedPolicy ?? null,
+  );
 
   const [selectedEntryIds, setSelectedEntryIds] = useState<string[]>([]);
   const [targetCampaignId, setTargetCampaignId] = useState("");
-  const [targetProjectId, setTargetProjectId] = useState("");
-  const [targetParkId, setTargetParkId] = useState("");
   const [enqueueBusy, setEnqueueBusy] = useState(false);
   const [lastEnqueueSummary, setLastEnqueueSummary] = useState<EnqueueOffboardingResult | null>(null);
 
@@ -213,13 +240,17 @@ export function CrmReEngagementWorkspace({
       if (nextFilters.industrial_park_id) {
         params.set("industrial_park_id", nextFilters.industrial_park_id);
       }
+      if (nextFilters.origin_kind) {
+        params.set("origin_kind", nextFilters.origin_kind);
+      }
+      params.set("only_with_phone", nextFilters.only_with_phone ? "true" : "false");
       if (nextFilters.search.trim() !== "") {
         params.set("search", nextFilters.search.trim());
       }
       params.set("page", String(targetPage));
       params.set("page_size", String(PAGE_SIZE));
 
-      const res = await crmApiFetch<OffboardingListPayload>(
+      const res = await crmApiFetch<CrmOffboardingListResponse>(
         `/api/crm/offboarding?${params.toString()}`,
       );
       setListLoading(false);
@@ -244,6 +275,10 @@ export function CrmReEngagementWorkspace({
   }, []);
 
   useEffect(() => {
+    if (skipInitialBootRef.current) {
+      skipInitialBootRef.current = false;
+      return;
+    }
     let cancelled = false;
     async function bootstrap() {
       setBootLoading(true);
@@ -280,6 +315,8 @@ export function CrmReEngagementWorkspace({
         excluded_keywords: [...policyRes.data.policy.excluded_leave_reason_keywords],
         project_id: "",
         industrial_park_id: "",
+        origin_kind: "",
+        only_with_phone: true,
         search: "",
       };
       setFilters(initialFilter);
@@ -311,6 +348,8 @@ export function CrmReEngagementWorkspace({
       excluded_keywords: [...policyData.policy.excluded_leave_reason_keywords],
       project_id: "",
       industrial_park_id: "",
+      origin_kind: "",
+      only_with_phone: true,
       search: "",
     };
     setActivePresetId(null);
@@ -375,6 +414,9 @@ export function CrmReEngagementWorkspace({
       project_id: typeof p.project_id === "string" ? p.project_id : "",
       industrial_park_id:
         typeof p.industrial_park_id === "string" ? p.industrial_park_id : "",
+      origin_kind: parseOriginFilter(p.origin_kind),
+      only_with_phone:
+        typeof p.only_with_phone === "boolean" ? p.only_with_phone : true,
       search: typeof p.search === "string" ? p.search : "",
     };
     setActivePresetId(preset.preset_id);
@@ -407,6 +449,8 @@ export function CrmReEngagementWorkspace({
           excluded_keywords: filters.excluded_keywords,
           project_id: filters.project_id || null,
           industrial_park_id: filters.industrial_park_id || null,
+          origin_kind: filters.origin_kind || null,
+          only_with_phone: filters.only_with_phone,
           search: filters.search.trim() || null,
         },
       },
@@ -485,8 +529,8 @@ export function CrmReEngagementWorkspace({
         body: {
           entry_ids: entryIds,
           assign_to_self: assignToSelf,
-          target_project_id: targetProjectId || null,
-          target_industrial_park_id: targetParkId || null,
+          target_project_id: null,
+          target_industrial_park_id: null,
           campaign_id: targetCampaignId || null,
         },
       },
@@ -499,14 +543,28 @@ export function CrmReEngagementWorkspace({
 
     setLastEnqueueSummary(res.data);
     if (res.data.enqueued_count > 0) {
+      const assignedCount = res.data.enqueued.filter(
+        (item) => item.queue_state === "ASSIGNED",
+      ).length;
+      const queuedCount = res.data.enqueued.length - assignedCount;
+      const notes: string[] = [];
+      let title = `Đã đưa ${res.data.enqueued_count} NLĐ cũ vào Kho chờ`;
+      if (assignToSelf) {
+        if (assignedCount === 0 && queuedCount > 0) {
+          title = `Đã đưa ${queuedCount} hồ sơ Vendor vào Kho NLĐ Vendor nghỉ`;
+        } else if (assignedCount > 0 && queuedCount > 0) {
+          title = `Đã nhận chăm sóc ngay ${assignedCount} NLĐ cũ`;
+          notes.push(`${queuedCount} hồ sơ Vendor được đưa vào Kho NLĐ Vendor nghỉ.`);
+        } else {
+          title = `Đã nhận chăm sóc ngay ${res.data.enqueued_count} NLĐ cũ`;
+        }
+      }
+      if (res.data.skipped_count > 0) {
+        notes.push(`${res.data.skipped_count} hồ sơ được bỏ qua do điều kiện hiện tại.`);
+      }
       notify.success({
-        title: assignToSelf
-          ? `Đã nhận chăm sóc ngay ${res.data.enqueued_count} NLĐ cũ`
-          : `Đã đưa ${res.data.enqueued_count} NLĐ cũ vào Kho chờ QUEUED`,
-        description:
-          res.data.skipped_count > 0
-            ? `${res.data.skipped_count} hồ sơ được bỏ qua do điều kiện hiện tại.`
-            : undefined,
+        title,
+        description: notes.length > 0 ? notes.join(" ") : undefined,
       });
     } else {
       notify.warning({
@@ -651,7 +709,7 @@ export function CrmReEngagementWorkspace({
                       <strong className={styles.tabNums}>
                         {appliedPolicy.min_off_days}
                       </strong>{" "}
-                      ngày · cooldown tái chăm sóc{" "}
+                      ngày · chờ gọi lại{" "}
                       <strong className={styles.tabNums}>
                         {appliedPolicy.recare_cooldown_days}
                       </strong>{" "}
@@ -660,6 +718,7 @@ export function CrmReEngagementWorkspace({
                         {appliedPolicy.excluded_keywords.length}
                       </strong>{" "}
                       từ khóa
+                      {appliedPolicy.only_with_phone ? " · chỉ hồ sơ có SĐT" : ""}
                     </>
                   ) : (
                     "Chưa có thông tin bộ lọc áp dụng."
@@ -711,14 +770,19 @@ export function CrmReEngagementWorkspace({
                   />
                 </div>
                 <div className={styles.fieldGroup}>
-                  <label htmlFor="re-cooldown" className={styles.fieldLabel}>
-                    Cooldown sau chu kỳ đóng (ngày)
+                  <label
+                    htmlFor="re-cooldown"
+                    className={styles.fieldLabel}
+                    title="Số ngày tạm ẩn NLĐ sau khi vừa kết thúc một đợt chăm sóc để tránh gọi lặp lại"
+                  >
+                    Thời gian chờ gọi lại (ngày)
                   </label>
                   <input
                     id="re-cooldown"
                     type="number"
                     min={0}
                     max={365}
+                    title="Số ngày tạm ẩn NLĐ sau khi vừa kết thúc một đợt chăm sóc để tránh gọi lặp lại"
                     className={`${styles.inputControl} ${styles.tabNums}`}
                     value={filters.recare_cooldown_days}
                     onChange={(e) => {
@@ -777,27 +841,74 @@ export function CrmReEngagementWorkspace({
                 </div>
               </div>
 
-              <div className={styles.fieldGroup}>
-                <label htmlFor="re-search" className={styles.fieldLabel}>
-                  Tìm nhanh theo họ tên, mã NLD- / mã NV, hoặc số điện thoại
-                </label>
-                <div className="relative">
-                  <Search
-                    className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted"
-                    aria-hidden="true"
-                  />
-                  <input
-                    id="re-search"
-                    type="text"
-                    className={`${styles.inputControl} pl-9`}
-                    placeholder="Ví dụ: Nguyễn Văn A, NLD-00123, 0909..."
-                    value={filters.search}
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-[minmax(11rem,14rem)_minmax(0,1fr)_auto] md:items-end">
+                <div className={styles.fieldGroup}>
+                  <label htmlFor="reengage-origin-filter" className={styles.fieldLabel}>
+                    Nguồn đợt cũ
+                  </label>
+                  <select
+                    id="reengage-origin-filter"
+                    data-testid="crm-reengage-origin-filter"
+                    className={styles.inputControl}
+                    value={filters.origin_kind}
                     onChange={(e) => {
                       setActivePresetId(null);
-                      setFilters((prev) => ({ ...prev, search: e.target.value }));
+                      setFilters((prev) => ({
+                        ...prev,
+                        origin_kind: parseOriginFilter(e.target.value),
+                      }));
+                    }}
+                  >
+                    <option value="">Tất cả</option>
+                    <option value="HRP_DIRECT">HRP trực tiếp</option>
+                    <option value="HRP_CTV">CTV</option>
+                    <option value="VENDOR">Vendor</option>
+                  </select>
+                </div>
+
+                <div className={styles.fieldGroup}>
+                  <label htmlFor="re-search" className={styles.fieldLabel}>
+                    Tìm nhanh theo họ tên, mã NLD- / mã NV, hoặc số điện thoại
+                  </label>
+                  <div className="relative">
+                    <Search
+                      className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted"
+                      aria-hidden="true"
+                    />
+                    <input
+                      id="re-search"
+                      type="text"
+                      className={`${styles.inputControl} pl-9`}
+                      placeholder="Ví dụ: Nguyễn Văn A, NLD-00123, 0909..."
+                      value={filters.search}
+                      onChange={(e) => {
+                        setActivePresetId(null);
+                        setFilters((prev) => ({ ...prev, search: e.target.value }));
+                      }}
+                    />
+                  </div>
+                </div>
+
+                <label
+                  htmlFor="re-only-with-phone"
+                  className="inline-flex min-h-11 items-center gap-2 rounded-xl border border-border bg-surface px-3 py-2 text-xs font-medium text-foreground cursor-pointer md:min-h-[2.375rem]"
+                >
+                  <input
+                    id="re-only-with-phone"
+                    type="checkbox"
+                    data-testid="crm-reengagement-only-with-phone"
+                    className={styles.checkboxTouch}
+                    checked={filters.only_with_phone}
+                    onChange={(e) => {
+                      setActivePresetId(null);
+                      setFilters((prev) => ({
+                        ...prev,
+                        only_with_phone: e.target.checked,
+                      }));
                     }}
                   />
-                </div>
+                  <span>Có số điện thoại</span>
+                </label>
               </div>
 
               {/* Excluded leave reason keyword chips */}
@@ -966,7 +1077,28 @@ export function CrmReEngagementWorkspace({
                         )}
                       </td>
                       <td data-label="Dự án cũ" className={DATA_TABLE_TD_CLASS}>
-                        {row.last_project_name}
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span>{row.last_project_name}</span>
+                          {(() => {
+                            const partnerName =
+                              row.offboarding_origin_kind === "VENDOR"
+                                ? row.vendor_name
+                                : row.offboarding_origin_kind === "HRP_CTV"
+                                  ? row.collaborator_name
+                                  : null;
+                            const badge = getOffboardingOriginBadge(
+                              row.offboarding_origin_kind,
+                              partnerName,
+                              { includeDirect: true },
+                            );
+                            return badge ? (
+                              <StatusBadge tone={badge.tone}>
+                                {badge.label}
+                                {badge.detail ? ` · ${badge.detail}` : ""}
+                              </StatusBadge>
+                            ) : null;
+                          })()}
+                        </div>
                       </td>
                       <td data-label="Ngày nghỉ" className={`${DATA_TABLE_TD_CLASS} ${styles.tabNums}`}>
                         <div className="flex flex-col">
@@ -989,7 +1121,7 @@ export function CrmReEngagementWorkspace({
                             disabled={enqueueBusy}
                             onClick={() => void handleEnqueue([row.entry_id], false)}
                           >
-                            Đưa vào QUEUED
+                            Đưa vào Kho chờ
                           </Button>
                           {canSelfClaim ? (
                             <Button
@@ -1011,7 +1143,7 @@ export function CrmReEngagementWorkspace({
           </DataTableContainer>
         )}
 
-        {/* Action Bar: Campaign + Target Project/KCN + Enqueue / Claim */}
+        {/* Action Bar: Campaign + Enqueue / Claim */}
         <section
           aria-label="Hành động đưa vào kho tái chăm sóc"
           className={styles.bulkActionBar}
@@ -1026,15 +1158,26 @@ export function CrmReEngagementWorkspace({
               NLĐ cũ (tối đa 50/lượt)
             </p>
             <p className="text-xs text-muted">
-              Chọn chiến dịch và dự án/KCN mục tiêu trước khi đưa vào Kho chờ hoặc nhận chăm sóc trực tiếp.
+              Chọn chiến dịch (nếu có) trước khi đưa vào Kho chờ hoặc nhận chăm sóc trực tiếp.
             </p>
           </div>
 
           <div className={styles.bulkControls}>
             <div className={styles.fieldGroup}>
-              <label htmlFor="enq-campaign" className={styles.fieldLabel}>
-                Chiến dịch tái chăm sóc
-              </label>
+              <div className="flex items-center justify-between gap-2">
+                <label htmlFor="enq-campaign" className={styles.fieldLabel}>
+                  Chiến dịch tái chăm sóc
+                </label>
+                {canManage ? (
+                  <Link
+                    href="/crm/management?tab=campaigns"
+                    data-testid="crm-reengage-manage-campaigns-link"
+                    className="text-xs font-medium text-primary hover:underline"
+                  >
+                    Quản lý chiến dịch →
+                  </Link>
+                ) : null}
+              </div>
               <select
                 id="enq-campaign"
                 className={styles.inputControl}
@@ -1049,42 +1192,6 @@ export function CrmReEngagementWorkspace({
                 ))}
               </select>
             </div>
-            <div className={styles.fieldGroup}>
-              <label htmlFor="enq-project" className={styles.fieldLabel}>
-                Dự án mục tiêu
-              </label>
-              <select
-                id="enq-project"
-                className={styles.inputControl}
-                value={targetProjectId}
-                onChange={(e) => setTargetProjectId(e.target.value)}
-              >
-                <option value="">Giữ dự án cũ</option>
-                {(catalogs?.projects ?? []).map((prj) => (
-                  <option key={prj.project_id} value={prj.project_id}>
-                    {prj.display_name}
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div className={styles.fieldGroup}>
-              <label htmlFor="enq-kcn" className={styles.fieldLabel}>
-                KCN mục tiêu
-              </label>
-              <select
-                id="enq-kcn"
-                className={styles.inputControl}
-                value={targetParkId}
-                onChange={(e) => setTargetParkId(e.target.value)}
-              >
-                <option value="">Chưa chọn KCN</option>
-                {(catalogs?.industrial_parks ?? []).map((ip) => (
-                  <option key={ip.industrial_park_id} value={ip.industrial_park_id}>
-                    {ip.display_name}
-                  </option>
-                ))}
-              </select>
-            </div>
 
             <Button
               variant="secondary"
@@ -1093,7 +1200,7 @@ export function CrmReEngagementWorkspace({
               loading={enqueueBusy}
               onClick={() => void handleEnqueue(selectedEntryIds, false)}
             >
-              Đưa vào Kho chờ QUEUED
+              Đưa vào Kho chờ
             </Button>
 
             {canSelfClaim ? (
@@ -1117,7 +1224,7 @@ export function CrmReEngagementWorkspace({
         open={savePresetOpen}
         onOpenChange={setSavePresetOpen}
         title="Lưu Preset lọc NLĐ nghỉ"
-        description="Lưu lại số ngày nghỉ, cooldown và danh sách từ khóa loại trừ để dùng nhanh sau này."
+        description="Lưu lại số ngày nghỉ, thời gian chờ gọi lại, điều kiện có SĐT và danh sách từ khóa loại trừ để dùng nhanh sau này."
         closeDisabled={presetBusy}
       >
         <form onSubmit={(e) => void handleSavePreset(e)} className="space-y-4">

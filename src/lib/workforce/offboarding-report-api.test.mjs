@@ -645,14 +645,31 @@ test("Offboarding UI panel, Dashboard tab, standalone page, and route handler sa
     new URL("../../components/dashboard/bod-dashboard-tabs.tsx", import.meta.url),
     "utf8",
   );
-  assert.match(tabsSource, /offboarding:\s*"NLĐ nghỉ việc"/);
-  assert.match(tabsSource, /<OffboardingReportPanel \/>/);
+  assert.doesNotMatch(tabsSource, /OffboardingReportPanel/);
+  assert.doesNotMatch(tabsSource, /offboarding:\s*"NLĐ nghỉ việc"/);
+
+  const dashboardPageSource = readFileSync(
+    new URL("../../app/dashboard/page.tsx", import.meta.url),
+    "utf8",
+  );
+  assert.match(dashboardPageSource, /rawTab === "offboarding"/);
+  assert.match(dashboardPageSource, /resolveCrmAccessForRequest\(\)/);
+  assert.match(
+    dashboardPageSource,
+    /crmAccess\?\.canManageCrm\s*\?\s*"\/crm\/management\?tab=queue"\s*:\s*crmAccess\?\.canOperateLeads\s*\?\s*"\/crm\/leads"\s*:\s*crmAccess\?\.canViewBodAnalytics\s*\?\s*"\/crm\/management\?tab=analytics"\s*:\s*"\/dashboard"/,
+  );
 
   const pageSource = readFileSync(
     new URL("../../app/workforce/offboarding/page.tsx", import.meta.url),
     "utf8",
   );
   assert.match(pageSource, /Báo cáo NLĐ nghỉ việc/);
+  assert.match(pageSource, /redirect\("\/login\?next=\/workforce\/offboarding"\)/);
+  assert.match(pageSource, /resolveCrmAccessForRequest\(\)/);
+  assert.match(
+    pageSource,
+    /crmAccess\?\.canManageCrm\s*\?\s*"\/crm\/management\?tab=queue"\s*:\s*crmAccess\?\.canOperateLeads\s*\?\s*"\/crm\/leads"\s*:\s*crmAccess\?\.canViewBodAnalytics\s*\?\s*"\/crm\/management\?tab=analytics"\s*:\s*"\/dashboard"/,
+  );
 
   const hideRouteSource = readFileSync(
     new URL("../../app/api/workforce/offboarding/hide/route.ts", import.meta.url),

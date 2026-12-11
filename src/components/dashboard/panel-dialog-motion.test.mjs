@@ -131,7 +131,7 @@ describe("UIUX S2-03 — Tab Panel, Drawer, Dialog & Sheet Motion", () => {
     assert.match(tabsSrc, /activeTab === "deep" && primaryTabLabel === undefined/);
     assert.match(tabsSrc, /activeTab === "team" && primaryTabLabel === undefined/);
     assert.match(tabsSrc, /rawTab === "cccd-review" && canViewCccdReview/);
-    assert.match(tabsSrc, /rawTab === "offboarding" && canViewOffboarding/);
+    assert.doesNotMatch(tabsSrc, /OffboardingReportPanel|canViewOffboarding/);
   });
 
   it("wires dialog, drawer, sheet, and filter disclosure motion while preserving Escape, focus return, and hidden semantics", () => {

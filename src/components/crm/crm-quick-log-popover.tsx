@@ -4,12 +4,14 @@ import { useMemo, useState } from "react";
 import { Check, Clock, MessageSquarePlus, X } from "lucide-react";
 import { Popover } from "radix-ui";
 
-import type {
-  CrmAttemptChannel,
-  CrmAttemptOutcome,
-  CrmSourceChannel,
-  CrmStage,
-  CrmTagRef,
+import {
+  CRM_ATTEMPT_OUTCOME_LABELS,
+  CRM_KANBAN_STAGES,
+  type CrmAttemptChannel,
+  type CrmAttemptOutcome,
+  type CrmSourceChannel,
+  type CrmStage,
+  type CrmTagRef,
 } from "@/lib/crm/crm-contract";
 import { Button } from "@/components/ui/button";
 import { useNotify } from "@/components/ui/notify-provider";
@@ -32,18 +34,11 @@ export const CRM_STAGE_LABELS: Readonly<Record<CrmStage, string>> = {
   NEW: "Mới tiếp nhận",
   CONTACTING: "Đang chăm sóc",
   INTERVIEW_SCHEDULED: "Hẹn phỏng vấn",
-  WAITING_INTAKE: "Hẹn ra cổng",
   CONVERTED: "Đã chuyển đổi",
   CLOSED_NO_CONVERT: "Đóng không chuyển đổi",
 };
 
-export const CRM_KANBAN_STAGES: readonly CrmStage[] = [
-  "NEW",
-  "CONTACTING",
-  "INTERVIEW_SCHEDULED",
-  "WAITING_INTAKE",
-  "CONVERTED",
-];
+export { CRM_KANBAN_STAGES };
 
 export const CRM_SOURCE_LABELS: Readonly<Record<CrmSourceChannel, string>> = {
   WEB_PORTAL: "Web hrpartner.vn",
@@ -63,26 +58,13 @@ export const CRM_CHANNEL_LABELS: Readonly<Record<CrmAttemptChannel, string>> = {
   OTHER: "Khác",
 };
 
-export const CRM_OUTCOME_LABELS: Readonly<Record<CrmAttemptOutcome, string>> = {
-  CONNECTED_INTERESTED: "Nghe máy - Quan tâm",
-  CONNECTED_CALLBACK: "Nghe máy - Hẹn gọi lại",
-  CONNECTED_SCHEDULED_INTERVIEW: "Chốt lịch phỏng vấn",
-  CONNECTED_SCHEDULED_JOINING: "Chốt lịch ra cổng",
-  CONNECTED_NOT_INTERESTED: "Không có nhu cầu",
-  CONNECTED_DO_NOT_CONTACT: "Từ chối / Chặn liên hệ",
-  NO_ANSWER: "Không nghe máy",
-  BUSY: "Máy bận",
-  UNREACHABLE: "Thuê bao / Không liên lạc được",
-  WRONG_NUMBER: "Sai số",
-  INBOUND_MESSAGE: "Khách chủ động nhắn",
-  OTHER: "Ghi chú khác",
-};
+export const CRM_OUTCOME_LABELS: Readonly<Record<CrmAttemptOutcome, string>> =
+  CRM_ATTEMPT_OUTCOME_LABELS;
 
 export const CRM_MEANINGFUL_OUTCOMES = new Set<string>([
   "CONNECTED_INTERESTED",
   "CONNECTED_CALLBACK",
   "CONNECTED_SCHEDULED_INTERVIEW",
-  "CONNECTED_SCHEDULED_JOINING",
   "CONNECTED_NOT_INTERESTED",
   "CONNECTED_DO_NOT_CONTACT",
   "INBOUND_MESSAGE",
@@ -157,13 +139,14 @@ const QUICK_OUTCOMES: ReadonlyArray<{ code: CrmAttemptOutcome; label: string }> 
   { code: "UNREACHABLE", label: "Thuê bao" },
   { code: "WRONG_NUMBER", label: "Sai số" },
   { code: "CONNECTED_NOT_INTERESTED", label: "Không nhu cầu" },
-  { code: "CONNECTED_DO_NOT_CONTACT", label: "Từ chối / DNC" },
+  { code: "CONNECTED_DO_NOT_CONTACT", label: "Từ chối — Yêu cầu ngừng liên hệ" },
 ];
 
 export function CrmQuickLogPopover({
   careCycleId,
   version,
   currentStage,
+  canManageCrm = false,
   availableTags,
   selectedTagIds,
   disabled,
@@ -173,6 +156,7 @@ export function CrmQuickLogPopover({
   careCycleId: string;
   version: number;
   currentStage: CrmStage;
+  canManageCrm?: boolean;
   availableTags: readonly CrmTagRef[];
   selectedTagIds: readonly string[];
   disabled?: boolean;
@@ -187,6 +171,14 @@ export function CrmQuickLogPopover({
   const [note, setNote] = useState<string>("");
   const [draftTagIds, setDraftTagIds] = useState<string[]>(() => [...selectedTagIds]);
   const [submitting, setSubmitting] = useState(false);
+
+  const visibleOutcomes = useMemo(
+    () =>
+      canManageCrm
+        ? QUICK_OUTCOMES
+        : QUICK_OUTCOMES.filter((item) => item.code !== "CONNECTED_DO_NOT_CONTACT"),
+    [canManageCrm],
+  );
 
   const sortedTags = useMemo(() => {
     const suggested = availableTags.filter((t) => t.stage_hint === currentStage);
@@ -218,14 +210,18 @@ export function CrmQuickLogPopover({
   const handleSubmit = async () => {
     setSubmitting(true);
     const nextActionDueAt = nextDueInput ? vnLocalDatetimeToIso(nextDueInput) : null;
-    const isDnc = outcome === "CONNECTED_DO_NOT_CONTACT";
+    const isDnc = Boolean(canManageCrm) && outcome === "CONNECTED_DO_NOT_CONTACT";
+    const safeOutcome: CrmAttemptOutcome =
+      !canManageCrm && outcome === "CONNECTED_DO_NOT_CONTACT"
+        ? "CONNECTED_NOT_INTERESTED"
+        : outcome;
     const idemKey = newIdempotencyKey("qlog");
     const attemptBody = {
       expected_version: version,
       channel,
       direction: "OUTBOUND" as const,
-      outcome_code: outcome,
-      is_meaningful_two_way: CRM_MEANINGFUL_OUTCOMES.has(outcome),
+      outcome_code: safeOutcome,
+      is_meaningful_two_way: CRM_MEANINGFUL_OUTCOMES.has(safeOutcome),
       summary_note: note.trim() ? note.trim() : null,
       next_action_due_at: nextActionDueAt,
       mark_do_not_contact: isDnc,
@@ -339,7 +335,7 @@ export function CrmQuickLogPopover({
             <div>
               <p className="mb-1 text-[11px] font-medium text-muted">Kết quả</p>
               <div className="grid grid-cols-2 gap-1.5">
-                {QUICK_OUTCOMES.map((item) => (
+                {visibleOutcomes.map((item) => (
                   <button
                     key={item.code}
                     type="button"

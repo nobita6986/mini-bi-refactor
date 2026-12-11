@@ -32,7 +32,7 @@
 /* KPI Strip */
 .kpiGrid {
   display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
   gap: 0.75rem;
 }
 
@@ -296,27 +296,32 @@
   }
 }
 
-/* 5-Column Kanban Board */
+/* 4-Column Kanban Board */
 .kanbanScroller {
   width: 100%;
   max-width: 100%;
-  overflow-x: auto;
+  min-width: 0;
+  overflow-x: clip;
   padding-bottom: 0.5rem;
-  -webkit-overflow-scrolling: touch;
 }
 
 .kanbanBoard {
   display: grid;
-  grid-template-columns: repeat(5, minmax(262px, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 0.75rem;
-  min-width: 1320px;
+  width: 100%;
+  min-width: 0;
+}
+
+@media (max-width: 1279.98px) {
+  .kanbanBoard {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 @media (max-width: 767.98px) {
   .kanbanBoard {
-    display: flex;
-    flex-direction: column;
-    min-width: 0;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
@@ -328,10 +333,16 @@
   border-radius: 1rem;
   border: 1px solid var(--border);
   background: var(--surface-muted);
+  min-width: 0;
   min-height: 18rem;
   transition:
     border-color 140ms ease,
     background-color 140ms ease;
+}
+
+:global(html[data-theme="hrpartner-glass"]) .kanbanColumn {
+  background: color-mix(in srgb, var(--surface-muted) 82%, transparent);
+  backdrop-filter: blur(10px);
 }
 
 .kanbanColumn[data-drag-over="true"] {
@@ -341,9 +352,11 @@
 
 .kanbanColumnHeader {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 0.5rem;
+  min-width: 0;
   padding-bottom: 0.375rem;
   border-bottom: 1px solid var(--border);
 }
@@ -357,10 +370,52 @@
   border: 1px solid var(--border);
   background: var(--surface);
   box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
+  min-width: 0;
+  max-width: 100%;
   transition:
     border-color 140ms ease,
     box-shadow 140ms ease,
     opacity 140ms ease;
+}
+
+:global(html[data-theme="hrpartner-glass"]) .kanbanCard {
+  background: color-mix(in srgb, var(--surface) 88%, transparent);
+  backdrop-filter: blur(10px);
+}
+
+.kanbanCardHeader {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.375rem;
+  min-width: 0;
+}
+
+.kanbanCardFooter {
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+  min-width: 0;
+  border-top: 1px solid var(--border);
+  padding-top: 0.5rem;
+  font-size: 0.6875rem;
+  color: var(--muted);
+}
+
+.kanbanStageSelect {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.kanbanCardActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+  min-width: 0;
+  padding-top: 0.125rem;
 }
 
 .kanbanCard:hover {

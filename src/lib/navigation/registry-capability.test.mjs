@@ -531,7 +531,6 @@ test("filterEntriesForActor: owner (đủ 3 admin) + viewport=mobile → đầy 
     "crm-inbox",
     "crm-leads",
     "crm-management",
-    "crm-re-engagement",
     "crm-today",
     "dashboard",
     "direct-entry",
@@ -549,7 +548,6 @@ test("filterEntriesForActor: owner (đủ 3 admin) + viewport=mobile → đầy 
     "work-report-templates",
     "work-reports",
     "worker-operations",
-    "workforce-offboarding",
   ]);
 });
 
@@ -617,7 +615,6 @@ test("CURRENT_NAV_ENTRIES giữ nguyên một registry duy nhất (không tạo 
     "crm-inbox",
     "crm-leads",
     "crm-management",
-    "crm-re-engagement",
     "crm-today",
     "dashboard",
     "direct-entry",
@@ -647,7 +644,6 @@ test("CURRENT_NAV_ENTRIES giữ nguyên một registry duy nhất (không tạo 
     "worker-history",
     "worker-operations",
     "worker-profile",
-    "workforce-offboarding",
   ]);
 });
 
@@ -827,7 +823,6 @@ test("Global IA representative actor matrix: Recruiter/Nhân viên, Team Leader,
         "project-operations",
         "recruitment-posts",
         "cccd-review",
-        "workforce-offboarding",
       ],
     },
     {
@@ -913,7 +908,6 @@ test("Global IA representative actor matrix: Recruiter/Nhân viên, Team Leader,
         "worker-operations",
         "recruitment-posts",
         "cccd-review",
-        "workforce-offboarding",
         "catalog-provinces",
         "catalog-industrial-parks",
       ],
@@ -965,7 +959,6 @@ test("Global IA representative actor matrix: Recruiter/Nhân viên, Team Leader,
         "project-operations",
         "recruitment-posts",
         "cccd-review",
-        "workforce-offboarding",
         "catalog-personnel",
         "catalog-teams",
         "catalog-labor-types",
@@ -978,8 +971,8 @@ test("Global IA representative actor matrix: Recruiter/Nhân viên, Team Leader,
     },
     {
       id: "crm",
-      label: "Chăm sóc NLĐ",
-      children: ["crm-today", "crm-leads", "crm-inbox", "crm-re-engagement", "crm-management"],
+      label: "CRM",
+      children: ["crm-today", "crm-leads", "crm-inbox", "crm-management"],
     },
     {
       id: "attendance-leave",
@@ -2483,19 +2476,41 @@ test("canManageWorkerReviewHolds mirrors SQL worker_identity__internal_assert_re
   );
 });
 
-test("CRM nav predicates enforce fail-closed role scoping for Agent, Manager, BOD Viewer, Full Admin, Partner, and Worker", () => {
-  const { crmOperateNavPredicate, crmManagementOrBodNavPredicate } = cap;
+test("CRM nav predicates enforce fail-closed role scoping for Agent, Manager, Admin, BOD Viewer, Full Admin, Partner, and Worker", () => {
+  const { crmOperateNavPredicate, crmManageNavPredicate, crmManagementOrBodNavPredicate } = cap;
+  const crmIdsFor = (actor) =>
+    filterEntriesForActor({
+      viewport: "desktop",
+      directEntryEnabled: true,
+      actor,
+      decide: decideFor(actor, "desktop"),
+    })
+      .filter((entry) => entry.group === "crm")
+      .map((entry) => entry.id);
+
   const fullAdmin = makeActor(["entry_admin", "recruiter_master_manage", "team_master_manage"], [{ kind: "all", reference: "all" }]);
   assert.equal(crmOperateNavPredicate(fullAdmin), true);
+  assert.equal(crmManageNavPredicate(fullAdmin), true);
   assert.equal(crmManagementOrBodNavPredicate(fullAdmin), true);
+  assert.deepEqual(crmIdsFor(fullAdmin), [
+    "crm-today",
+    "crm-leads",
+    "crm-inbox",
+    "crm-management",
+  ]);
 
   const agent = { capabilities: [], scopes: [], hasCrmAccess: true, hasCrmOperateAccess: true, hasCrmManagementAccess: false, hasCrmBodAnalyticsAccess: false };
   assert.equal(crmOperateNavPredicate(agent), true);
+  assert.equal(crmManageNavPredicate(agent), false);
   assert.equal(crmManagementOrBodNavPredicate(agent), false);
+  assert.deepEqual(crmIdsFor(agent), ["crm-today", "crm-leads", "crm-inbox"]);
 
   const bodViewer = { capabilities: [], scopes: [], hasCrmAccess: true, hasCrmOperateAccess: false, hasCrmManagementAccess: false, hasCrmBodAnalyticsAccess: true };
   assert.equal(crmOperateNavPredicate(bodViewer), false);
+  assert.equal(crmManageNavPredicate(bodViewer), false);
   assert.equal(crmManagementOrBodNavPredicate(bodViewer), true);
+  assert.deepEqual(crmIdsFor(bodViewer), ["crm-management"]);
+
   const inboxEntry = CURRENT_NAV_ENTRIES.find((entry) => entry.id === "crm-inbox");
   assert.ok(inboxEntry, "crm-inbox entry exists");
   assert.equal(inboxEntry.label, "Hộp thư OA & Fanpage");
@@ -2522,9 +2537,58 @@ test("CRM nav predicates enforce fail-closed role scoping for Agent, Manager, BO
     "CRM_AGENT with can_operate_leads sees /crm/inbox",
   );
 
+  assert.equal(
+    CURRENT_NAV_ENTRIES.find((entry) => entry.id === "crm-re-engagement"),
+    undefined,
+    "crm-re-engagement standalone entry must be absent from navigation registry",
+  );
+
+  const managementEntry = CURRENT_NAV_ENTRIES.find((entry) => entry.id === "crm-management");
+  assert.ok(managementEntry, "crm-management entry exists");
+  assert.equal(managementEntry.label, "Quản lý CRM");
+  assert.equal(managementEntry.path, "/crm/management");
+  assert.equal(managementEntry.capability, "crm_management_or_bod");
+  assert.equal(
+    decideNavEntryVisibility({
+      capabilityKey: managementEntry.capability,
+      actor: agent,
+      viewport: "desktop",
+      entryVisibleInViewport: managementEntry.visibility.desktop,
+    }),
+    false,
+    "CRM_AGENT must NOT see Quản lý CRM in navigation",
+  );
+  assert.equal(
+    decideNavEntryVisibility({
+      capabilityKey: managementEntry.capability,
+      actor: bodViewer,
+      viewport: "desktop",
+      entryVisibleInViewport: managementEntry.visibility.desktop,
+    }),
+    true,
+    "CRM_BOD_VIEWER sees Quản lý CRM in navigation",
+  );
+
   const manager = { capabilities: [], scopes: [], hasCrmAccess: true, hasCrmOperateAccess: true, hasCrmManagementAccess: true, hasCrmBodAnalyticsAccess: true };
   assert.equal(crmOperateNavPredicate(manager), true);
+  assert.equal(crmManageNavPredicate(manager), true);
   assert.equal(crmManagementOrBodNavPredicate(manager), true);
+  assert.deepEqual(crmIdsFor(manager), [
+    "crm-today",
+    "crm-leads",
+    "crm-inbox",
+    "crm-management",
+  ]);
+  assert.equal(
+    decideNavEntryVisibility({
+      capabilityKey: managementEntry.capability,
+      actor: manager,
+      viewport: "desktop",
+      entryVisibleInViewport: managementEntry.visibility.desktop,
+    }),
+    true,
+    "CRM_MANAGER / CRM_ADMIN sees Quản lý CRM in navigation",
+  );
 
   const partnerWithSpoofedCrm = {
     capabilities: [],
@@ -2534,6 +2598,7 @@ test("CRM nav predicates enforce fail-closed role scoping for Agent, Manager, BO
     partner_account: { partner_kind: "VENDOR", must_change_password: false },
   };
   assert.equal(crmOperateNavPredicate(partnerWithSpoofedCrm), false);
+  assert.equal(crmManageNavPredicate(partnerWithSpoofedCrm), false);
   assert.equal(crmManagementOrBodNavPredicate(partnerWithSpoofedCrm), false);
 
   const workerWithSpoofedCrm = {
@@ -2544,5 +2609,6 @@ test("CRM nav predicates enforce fail-closed role scoping for Agent, Manager, BO
     worker_account: { account_state: "ACTIVE", must_change_password: false },
   };
   assert.equal(crmOperateNavPredicate(workerWithSpoofedCrm), false);
+  assert.equal(crmManageNavPredicate(workerWithSpoofedCrm), false);
   assert.equal(crmManagementOrBodNavPredicate(workerWithSpoofedCrm), false);
 });

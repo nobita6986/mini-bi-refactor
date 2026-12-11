@@ -6,7 +6,6 @@ import { parseAsString, useQueryStates } from "nuqs";
 import type { ReportingData } from "@/lib/reporting/p1-reporting";
 import type { ReportingOptionsResult } from "@/lib/reporting/p1-options-server";
 import { CccdReviewPanel } from "@/components/reporting/cccd-review-panel";
-import { OffboardingReportPanel } from "@/components/workforce/offboarding-report-panel";
 import { DetailedRecruitmentMatrixPanel } from "./detailed-recruitment-matrix-panel";
 import { TeamReportView, type TeamReportViewConfig } from "./team-report-view";
 
@@ -44,16 +43,16 @@ const queryParsers = {
   source: parseAsString,
 };
 
-type TabKey = "general" | "deep" | "team" | "cccd-review" | "offboarding";
+type TabKey = "general" | "deep" | "team" | "cccd-review";
 type OverviewTabKey = "general" | "deep" | "team";
-type StandaloneTabKey = "cccd-review" | "offboarding";
+type StandaloneTabKey = "cccd-review";
 
 type TabDef = { key: OverviewTabKey; label: string; panelId: string };
 
 /**
  * Dashboard overview tabs hold ONLY overview, detailed matrix, and team tabs.
- * `cccd-review` and `offboarding` are direct entries under
- * `Tuyển dụng` in the main navigation and render with contextual breadcrumbs.
+ * `cccd-review` is a direct entry under
+ * `Tuyển dụng` in the main navigation and renders with contextual breadcrumbs.
  */
 const overviewTabs: readonly TabDef[] = [
   { key: "general", label: "Báo cáo tổng quát", panelId: "bod-panel-general" },
@@ -63,7 +62,6 @@ const overviewTabs: readonly TabDef[] = [
 
 const STANDALONE_BREADCRUMB_LABELS: Readonly<Record<StandaloneTabKey, string>> = {
   "cccd-review": "Rà soát hồ sơ NLĐ",
-  offboarding: "NLĐ nghỉ việc",
 };
 
 export function BodDashboardTabs({
@@ -73,7 +71,6 @@ export function BodDashboardTabs({
   generatedAt,
   optionsResult,
   canViewCccdReview,
-  canViewOffboarding,
 }: {
   general: ReactNode;
   /** Scoped dashboards get their own first tab, never the all-scope deep or team report. */
@@ -82,7 +79,6 @@ export function BodDashboardTabs({
   generatedAt?: string;
   optionsResult: ReportingOptionsResult;
   canViewCccdReview: boolean;
-  canViewOffboarding: boolean;
 }) {
   const [{ tab: rawTab, source }, setQuery] = useQueryStates(queryParsers, {
     history: "push",
@@ -103,13 +99,11 @@ export function BodDashboardTabs({
   const activeTab: TabKey =
     rawTab === "cccd-review" && canViewCccdReview
       ? "cccd-review"
-      : rawTab === "offboarding" && canViewOffboarding
-        ? "offboarding"
-        : primaryTabLabel === undefined && rawTab === "deep"
-          ? "deep"
-          : primaryTabLabel === undefined && rawTab === "team"
-            ? "team"
-            : "general";
+      : primaryTabLabel === undefined && rawTab === "deep"
+        ? "deep"
+        : primaryTabLabel === undefined && rawTab === "team"
+          ? "team"
+          : "general";
 
   function selectTab(next: OverviewTabKey): void {
     const needsAuthoritativeReload = (next === "deep" || next === "team") && source !== null;
@@ -133,7 +127,7 @@ export function BodDashboardTabs({
     requestAnimationFrame(() => tabRefs.current[next]?.focus());
   }
 
-  if (activeTab === "cccd-review" || activeTab === "offboarding") {
+  if (activeTab === "cccd-review") {
     return (
       <div
         data-bi-page-frame="true"
@@ -155,11 +149,7 @@ export function BodDashboardTabs({
         </nav>
 
         <div id={`bod-panel-${activeTab}`} data-ui-panel-motion="true">
-          {activeTab === "cccd-review" ? (
-            <CccdReviewPanel />
-          ) : (
-            <OffboardingReportPanel />
-          )}
+          <CccdReviewPanel />
         </div>
       </div>
     );

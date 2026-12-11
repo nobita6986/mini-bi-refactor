@@ -110,6 +110,8 @@ test("proxy maintenance guard enforces independent BI and Portal scopes + exempt
     "/skins/christmas-2006/snow.svg",
     "/api/branding/assets/11111111-1111-4111-8111-111111111111",
     "/api/cron/worker-identity",
+    "/api/webhooks/zalo-oa",
+    "/api/webhooks/facebook",
     "/api/auth/logout",
     "/admin/settings/maintenance",
     "/api/admin/settings/maintenance",
@@ -282,6 +284,44 @@ test("proxy maintenance guard enforces independent BI and Portal scopes + exempt
     resolveMaintenanceScopeForPath("/admin/settings/maintenance", "bi"),
     null,
   );
+});
+
+test("webhook endpoints (/api/webhooks/zalo-oa, /api/webhooks/facebook) are maintenance-exempt on both bi and public-jobs hosts", () => {
+  const fullMaintenance = {
+    ...DEFAULT_ORG_MAINTENANCE_STATE,
+    biEnabled: true,
+    portalEnabled: true,
+    biMessage: "Bảo trì Web BI.",
+    portalMessage: "Bảo trì cổng Việc làm.",
+  };
+
+  for (const hostRole of ["bi", "public-jobs"]) {
+    for (const webhookPath of [
+      "/api/webhooks",
+      "/api/webhooks/zalo-oa",
+      "/api/webhooks/facebook",
+    ]) {
+      assert.equal(
+        isMaintenanceExemptPath(webhookPath, hostRole),
+        true,
+        `${webhookPath} must be maintenance-exempt on ${hostRole}`,
+      );
+      assert.equal(
+        resolveMaintenanceScopeForPath(webhookPath, hostRole),
+        null,
+        `${webhookPath} must resolve to null scope on ${hostRole}`,
+      );
+      assert.equal(
+        evaluateProxyMaintenance({
+          pathname: webhookPath,
+          hostRole,
+          maintenance: fullMaintenance,
+        }),
+        null,
+        `${webhookPath} must pass through maintenance guard on ${hostRole}`,
+      );
+    }
+  }
 });
 
 test("auth routes enforce maintenance scopes and Full Admin recovery path", async () => {

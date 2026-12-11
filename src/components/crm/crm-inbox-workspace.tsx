@@ -10,10 +10,10 @@ import {
   Calendar,
   CheckCircle2,
   Clock,
-  Lock,
   MessageSquare,
   Phone,
   RefreshCw,
+  RotateCcw,
   Search,
   Send,
   ShieldAlert,
@@ -210,6 +210,11 @@ export type CrmInboxThreadPayload = {
     stage: CrmStage;
     assigned_app_user_id: string | null;
     assigned_display_name: string | null;
+    assignment_origin?: string | null;
+    priority_reclaim_due_at?: string | null;
+    previous_assigned_app_user_id?: string | null;
+    last_reclaim_reason?: string | null;
+    reclaimed_to_pool_count?: number | null;
     target_project_id: string | null;
     target_project_name: string | null;
     next_action_due_at: string | null;
@@ -302,6 +307,8 @@ type AttachPhoneResult = {
 };
 
 const INBOX_ERROR_MESSAGES: Readonly<Record<string, string>> = {
+  CRM_SELF_RECLAIM_FORBIDDEN:
+    "Bạn vừa trả hoặc bị thu hồi hồ sơ này về Kho chung nên không thể tự nhận lại. Vui lòng để nhân sự khác chăm sóc hoặc nhờ Quản lý phân công.",
   CRM_WINDOW_EXPIRED:
     "Đã hết cửa sổ chat tự do (7 ngày). Vui lòng gửi lời mời ZNS để mở lại hội thoại.",
   CONVERSATION_NOT_FOUND: "Không tìm thấy hội thoại.",
@@ -354,6 +361,256 @@ export function formatDurationVi(seconds: number | null | undefined): string {
   return remMinutes > 0 ? `${hours} giờ ${remMinutes} phút` : `${hours} giờ`;
 }
 
+export type CrmCyclePriorityReclaimFields = {
+  assignment_origin?: string | null;
+  priority_reclaim_due_at?: string | null;
+  previous_assigned_app_user_id?: string | null;
+  last_reclaim_reason?: string | null;
+  reclaimed_to_pool_count?: number | null;
+};
+
+export type CrmPriorityCountdownBadge = {
+  label: string;
+  tone: "info" | "warning" | "danger";
+  expired: boolean;
+};
+
+export function formatPriorityCountdownBadge(
+  cycle: CrmCyclePriorityReclaimFields | null | undefined,
+  nowMs = Date.now(),
+): CrmPriorityCountdownBadge | null {
+  if (!cycle?.priority_reclaim_due_at) return null;
+  const dueMs = Date.parse(cycle.priority_reclaim_due_at);
+  if (!Number.isFinite(dueMs)) return null;
+
+  const originLabel =
+    cycle.assignment_origin === "PRIORITY_OFFBOARDING_RECRUITER"
+      ? "Ưu tiên Người tuyển gốc"
+      : cycle.assignment_origin === "PRIORITY_WEB_PROJECT_PM"
+        ? "Ưu tiên QLDA dự án"
+        : "Ưu tiên xử lý";
+
+  const diffMs = dueMs - nowMs;
+  if (diffMs <= 0) {
+    return {
+      label: `${originLabel} · Quá hạn ưu tiên`,
+      tone: "danger",
+      expired: true,
+    };
+  }
+  const totalHours = Math.floor(diffMs / 3_600_000);
+  if (totalHours >= 24) {
+    const days = Math.floor(totalHours / 24);
+    const remHours = totalHours % 24;
+    return {
+      label:
+        remHours > 0
+          ? `${originLabel} · còn ${days} ngày ${remHours} giờ`
+          : `${originLabel} · còn ${days} ngày`,
+      tone: "info",
+      expired: false,
+    };
+  }
+  if (totalHours >= 1) {
+    return {
+      label: `${originLabel} · còn ${totalHours} giờ`,
+      tone: "warning",
+      expired: false,
+    };
+  }
+  const mins = Math.max(1, Math.ceil(diffMs / 60_000));
+  return {
+    label: `${originLabel} · còn ${mins} phút`,
+    tone: "warning",
+    expired: false,
+  };
+}
+
+export function formatReclaimReasonLabel(
+  reason: string | null | undefined,
+): string | null {
+  const trimmed = reason?.trim();
+  if (!trimmed) return null;
+  if (trimmed === "PRIORITY_WINDOW_EXPIRED:PRIORITY_OFFBOARDING_RECRUITER") {
+    return "Hết hạn ưu tiên Người tuyển gốc (tự động thu hồi về Kho chung)";
+  }
+  if (trimmed === "PRIORITY_WINDOW_EXPIRED:PRIORITY_WEB_PROJECT_PM") {
+    return "Hết hạn ưu tiên QLDA dự án (tự động thu hồi về Kho chung)";
+  }
+  if (trimmed.startsWith("PRIORITY_WINDOW_EXPIRED")) {
+    return "Hết hạn cửa sổ ưu tiên (tự động thu hồi về Kho chung)";
+  }
+  if (trimmed === "UNWORKED_OR_PROTECTION_EXPIRED") {
+    return "Hết hạn xử lý hoặc bảo hộ nguồn (tự động thu hồi về Kho chung)";
+  }
+  return trimmed;
+}
+
+export function CrmReclaimContextBanner({
+  cycle,
+}: {
+  cycle: CrmCyclePriorityReclaimFields | null | undefined;
+}) {
+  const reasonText = formatReclaimReasonLabel(cycle?.last_reclaim_reason);
+  const count = cycle?.reclaimed_to_pool_count ?? 0;
+  if (!reasonText && count <= 0) return null;
+
+  return (
+    <div
+      role="status"
+      data-testid="crm-reclaim-reason-banner"
+      className="flex items-start gap-2 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-xs text-amber-900 dark:text-amber-200"
+    >
+      <RotateCcw className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+      <div className="min-w-0 flex-1 space-y-0.5">
+        <p className="font-semibold">
+          Hồ sơ từng trả / thu hồi về Kho chung
+          {count > 0 ? ` (${count} lần)` : ""}
+        </p>
+        {reasonText ? (
+          <p className="break-words opacity-95">Lý do gần nhất: {reasonText}</p>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
+export function CrmReleaseToQueueControl({
+  careCycleId,
+  onReleased,
+  initialOpen = false,
+  compact = false,
+}: {
+  careCycleId: string;
+  onReleased: (dispatchedCount: number) => void | Promise<void>;
+  initialOpen?: boolean;
+  compact?: boolean;
+}) {
+  const notify = useNotify();
+  const [open, setOpen] = useState(initialOpen);
+  const [reason, setReason] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const trimmedReason = reason.trim();
+
+  const handleConfirm = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (trimmedReason.length < 3) {
+      notify.warning({
+        title: "Vui lòng nhập lý do trả về Kho chung (tối thiểu 3 ký tự).",
+      });
+      return;
+    }
+    setBusy(true);
+    const key = newIdempotencyKey("release_queue");
+    const res = await crmJsonRequest<{
+      affected_count: number;
+      dispatched_count?: number;
+    }>("/api/crm/leads/assign", {
+      method: "POST",
+      idempotencyKey: key,
+      body: {
+        action: "RELEASE_TO_QUEUE",
+        care_cycle_ids: [careCycleId],
+        reason: trimmedReason,
+        idempotency_key: key,
+      },
+    });
+    setBusy(false);
+    if (!res.ok) {
+      notify.error({
+        title: "Chưa trả được hồ sơ về Kho chung",
+        description: crmInboxErrorMessage(res.code, res.message),
+      });
+      return;
+    }
+    const dispatched = res.data.dispatched_count ?? 0;
+    notify.success({
+      title:
+        dispatched > 0
+          ? "Đã trả hồ sơ và tự động chia cho nhân sự khác theo trọng số"
+          : "Đã trả hồ sơ về Kho chung",
+      description:
+        dispatched > 0
+          ? undefined
+          : "Toàn bộ lịch sử chăm sóc vẫn được giữ nguyên cho nhân sự tiếp nhận sau.",
+    });
+    setOpen(false);
+    setReason("");
+    await onReleased(dispatched);
+  };
+
+  return (
+    <div className="space-y-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          disabled={busy}
+          data-testid="crm-release-to-queue-btn"
+          className={cn("min-h-11 md:min-h-9", compact && "w-full")}
+          onClick={() => setOpen((v) => !v)}
+        >
+          <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+          <span>Trả về Kho chung</span>
+        </Button>
+      </div>
+
+      {open ? (
+        <form
+          onSubmit={(e) => void handleConfirm(e)}
+          className="space-y-2 rounded-xl border border-border bg-surface p-2.5 text-xs"
+        >
+          <label className="block space-y-1">
+            <span className="font-semibold text-[var(--navy)]">
+              Lý do trả về Kho chung (tối thiểu 3 ký tự) *
+            </span>
+            <input
+              type="text"
+              required
+              minLength={3}
+              maxLength={500}
+              disabled={busy}
+              data-testid="crm-release-reason-input"
+              placeholder="VD: Ứng viên muốn làm KCN khác hoặc chưa nghe máy..."
+              className={styles.inputControl}
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+            />
+          </label>
+          <div className="flex flex-wrap items-center justify-end gap-1.5">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              disabled={busy}
+              className="min-h-11 md:min-h-8"
+              onClick={() => {
+                setOpen(false);
+                setReason("");
+              }}
+            >
+              Hủy
+            </Button>
+            <Button
+              type="submit"
+              variant="danger"
+              size="sm"
+              loading={busy}
+              disabled={busy || trimmedReason.length < 3}
+              data-testid="crm-release-confirm-btn"
+              className="min-h-11 md:min-h-8"
+            >
+              Xác nhận trả kho
+            </Button>
+          </div>
+        </form>
+      ) : null}
+    </div>
+  );
+}
+
 export type InboxTabDefinition = {
   bucket: CrmInboxBucket;
   label: string;
@@ -362,7 +619,6 @@ export type InboxTabDefinition = {
 
 export function getInboxTabsForRole(
   canManageCrm: boolean,
-  canSelfClaimQueue = true,
 ): readonly InboxTabDefinition[] {
   if (canManageCrm) {
     return [
@@ -388,21 +644,13 @@ export function getInboxTabsForRole(
       },
     ];
   }
-  const agentTabs: InboxTabDefinition[] = [
+  return [
     {
       bucket: "MY_ASSIGNED",
       label: "Hội thoại của tôi",
       countKey: "my_assigned",
     },
   ];
-  if (canSelfClaimQueue) {
-    agentTabs.push({
-      bucket: "CLAIMABLE_QUEUE",
-      label: "Kho chờ tự nhận",
-      countKey: "claimable_queue",
-    });
-  }
-  return agentTabs;
 }
 
 export type InboxWindowBannerState = {
@@ -666,8 +914,8 @@ export function CrmInboxWorkspace({
   initialThread,
   initialQuickReplies,
   initialQuickRepliesOpen = false,
+  initialReleaseOpen = false,
   initialCatalogs,
-  initialFullAccess,
 }: {
   initialAccess: CrmPageAccessProp;
   initialConversationId?: string | null;
@@ -676,6 +924,7 @@ export function CrmInboxWorkspace({
   initialThread?: CrmInboxThreadPayload | null;
   initialQuickReplies?: CrmQuickReplyProjectGroup[];
   initialQuickRepliesOpen?: boolean;
+  initialReleaseOpen?: boolean;
   initialCatalogs?: CrmCatalogs | null;
   initialFullAccess?: CrmAccess | null;
 }) {
@@ -719,19 +968,9 @@ export function CrmInboxWorkspace({
   const [threadError, setThreadError] = useState<string | null>(null);
 
   const [catalogs, setCatalogs] = useState<CrmCatalogs | null>(initialCatalogs ?? null);
-  const [fullAccess, setFullAccess] = useState<CrmAccess | null>(
-    initialFullAccess ?? null,
-  );
 
-  const canSelfClaimQueue = fullAccess?.can_self_claim_queue !== false;
-  const tabs = useMemo(
-    () => getInboxTabsForRole(canManage, canSelfClaimQueue),
-    [canManage, canSelfClaimQueue],
-  );
-  const effectiveBucket: CrmInboxBucket =
-    !canManage && !canSelfClaimQueue && bucket === "CLAIMABLE_QUEUE"
-      ? "MY_ASSIGNED"
-      : bucket;
+  const tabs = useMemo(() => getInboxTabsForRole(canManage), [canManage]);
+  const effectiveBucket: CrmInboxBucket = canManage ? bucket : "MY_ASSIGNED";
 
   // Composer & Quick Replies
   const [composerText, setComposerText] = useState("");
@@ -752,7 +991,6 @@ export function CrmInboxWorkspace({
 
   // Header & Profile mutation states
   const [assignBusy, setAssignBusy] = useState(false);
-  const [claimingId, setClaimingId] = useState<string | null>(null);
   const [znsBusy, setZnsBusy] = useState(false);
 
   // Col 3: Attach Phone
@@ -764,8 +1002,8 @@ export function CrmInboxWorkspace({
   // Col 3: Tags
   const [taggingBusy, setTaggingBusy] = useState(false);
 
-  // Col 3: Quick Appointment / Tier 2 Joining
-  const [apptKind, setApptKind] = useState<CrmAppointmentKind>("JOINING");
+  // Col 3: Quick Callback / Interview Appointment
+  const [apptKind, setApptKind] = useState<CrmAppointmentKind>("INTERVIEW");
   const [apptProjectId, setApptProjectId] = useState("");
   const [apptAtInput, setApptAtInput] = useState(() =>
     toLocalDatetimeInputValue(new Date(presetTomorrowMorningIso())),
@@ -786,24 +1024,20 @@ export function CrmInboxWorkspace({
   const threadReqSeqRef = useRef(0);
   const skipInitialListFetchRef = useRef(initialConversations !== undefined);
 
-  // Boot catalogs & access
+  // Boot catalogs
   useEffect(() => {
-    if (initialCatalogs !== undefined && initialFullAccess !== undefined) return;
+    if (initialCatalogs !== undefined) return;
     let cancelled = false;
     async function boot() {
-      const [catRes, accRes] = await Promise.all([
-        crmApiFetch<CrmCatalogs>("/api/crm/catalogs"),
-        crmApiFetch<CrmAccess>("/api/crm/access"),
-      ]);
+      const catRes = await crmApiFetch<CrmCatalogs>("/api/crm/catalogs");
       if (cancelled) return;
       if (catRes.ok) setCatalogs(catRes.data);
-      if (accRes.ok) setFullAccess(accRes.data);
     }
     void boot();
     return () => {
       cancelled = true;
     };
-  }, [initialCatalogs, initialFullAccess]);
+  }, [initialCatalogs]);
 
   const loadConversations = useCallback(
     async (opts?: { silent?: boolean }) => {
@@ -997,44 +1231,6 @@ export function CrmInboxWorkspace({
     }
   };
 
-  const handleClaimConversation = async (conversationId: string) => {
-    setClaimingId(conversationId);
-    const key = newIdempotencyKey("inbox_claim");
-    const res = await crmJsonRequest<AssignConversationResult>(
-      `/api/crm/inbox/conversations/${conversationId}/assign`,
-      {
-        method: "POST",
-        idempotencyKey: key,
-        body: {
-          action: "CLAIM",
-          idempotency_key: key,
-        },
-      },
-    );
-    setClaimingId(null);
-    if (!res.ok) {
-      notify.error({
-        title: "Không nhận được hội thoại",
-        description: crmInboxErrorMessage(res.code, res.message),
-      });
-      await loadConversations();
-      return;
-    }
-    if (!res.data.claimed || !res.data.conversation_id) {
-      notify.info({ title: "Kho chờ hiện không còn hội thoại nào để tự nhận." });
-      await loadConversations();
-      return;
-    }
-    notify.success({ title: "Đã nhận tư vấn hội thoại (Bot tạm dừng 15 phút)" });
-    const targetId = res.data.conversation_id;
-    setSelectedConversationId(targetId);
-    setMobileView("chat");
-    if (!canManage && bucket === "CLAIMABLE_QUEUE") {
-      setBucket("MY_ASSIGNED");
-    }
-    await Promise.all([loadConversations(), loadThread(targetId)]);
-  };
-
   const handleManagerAssign = async (targetUserId: string) => {
     if (!thread?.conversation || !targetUserId) return;
     const isAlreadyAssigned = thread.cycle?.queue_state === "ASSIGNED";
@@ -1179,7 +1375,7 @@ export function CrmInboxWorkspace({
       notify.warning({
         title: `SĐT ${res.data.phone_normalized} đã thuộc hồ sơ đang bảo hộ`,
         description:
-          "Hội thoại đã được gộp về nhân sự MKT đang giữ quyền bảo hộ theo chính sách.",
+          "Hội thoại đã được gộp về nhân viên phụ trách đang giữ quyền bảo hộ theo chính sách.",
       });
     } else if (res.data.merged_contact) {
       notify.success({
@@ -1253,7 +1449,7 @@ export function CrmInboxWorkspace({
           scheduled_at: scheduledIso,
           target_project_id: apptProjectId || null,
           handoff_phone:
-            apptKind === "JOINING" ? apptHandoffPhone.trim() || null : null,
+            apptKind === "INTERVIEW" ? apptHandoffPhone.trim() || null : null,
           note: apptNote.trim() || null,
           idempotency_key: key,
         },
@@ -1269,10 +1465,13 @@ export function CrmInboxWorkspace({
     }
     notify.success({
       title:
-        apptKind === "JOINING"
-          ? "Đã tạo Phiếu hẹn ra cổng (Tầng 2)"
-          : "Đã tạo lịch hẹn chăm sóc",
+        apptKind === "INTERVIEW"
+          ? "Đã đặt lịch hẹn phỏng vấn"
+          : "Đã tạo lịch hẹn gọi lại",
     });
+    if (apptKind === "INTERVIEW" && typeof window !== "undefined") {
+      window.dispatchEvent(new Event("bi:crm-notifications-changed"));
+    }
     setApptNote("");
     await Promise.all([
       loadThread(thread.conversation.conversation_id),
@@ -1315,7 +1514,7 @@ export function CrmInboxWorkspace({
     setSavingTier1(false);
     if (!res.ok) {
       notify.error({
-        title: "Convert Tầng 1 chưa thành công",
+        title: "Chốt nhận việc chưa thành công",
         description: crmInboxErrorMessage(res.code, res.message),
       });
       return;
@@ -1323,7 +1522,7 @@ export function CrmInboxWorkspace({
     notify.success({
       title: res.data.worker_code
         ? `Đã gắn hồ sơ NLĐ ${res.data.worker_code}`
-        : "Đã Convert Tầng 1 theo CCCD",
+        : "Đã chốt nhận việc theo CCCD",
     });
     setCccdInput("");
     setTier1Note("");
@@ -1403,6 +1602,17 @@ export function CrmInboxWorkspace({
     thread?.conversation &&
       (canManage ||
         (!thread.phone_masked && thread.cycle?.queue_state === "ASSIGNED")),
+  );
+
+  const canReleaseToQueue = Boolean(
+    thread?.cycle &&
+      thread.cycle.queue_state === "ASSIGNED" &&
+      (canManage || !thread.phone_masked),
+  );
+
+  const priorityBadge = useMemo(
+    () => formatPriorityCountdownBadge(thread?.cycle),
+    [thread?.cycle],
   );
 
   const slaBreachedTotal = bucketCounts.sla_breached ?? 0;
@@ -1546,9 +1756,9 @@ export function CrmInboxWorkspace({
                 })}
               </div>
 
-              {/* SLA Toggle & Agent Next-Claim */}
-              <div className="flex flex-wrap items-center justify-between gap-1.5">
-                {canManage ? (
+              {/* SLA Toggle (Manager only) */}
+              {canManage ? (
+                <div className="flex flex-wrap items-center justify-between gap-1.5">
                   <button
                     type="button"
                     aria-pressed={onlySlaBreached}
@@ -1565,21 +1775,8 @@ export function CrmInboxWorkspace({
                     <AlertTriangle className="h-3.5 w-3.5" aria-hidden="true" />
                     <span>Trễ SLA &gt; 10p ({slaBreachedTotal})</span>
                   </button>
-                ) : effectiveBucket === "CLAIMABLE_QUEUE" && canSelfClaimQueue ? (
-                  <Button
-                    type="button"
-                    variant="primary"
-                    size="sm"
-                    loading={claimingId === "next"}
-                    data-testid="inbox-claim-next-btn"
-                    className="w-full"
-                    onClick={() => void handleClaimConversation("next")}
-                  >
-                    <UserCheck className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>Nhận hội thoại tiếp theo</span>
-                  </Button>
-                ) : null}
-              </div>
+                </div>
+              ) : null}
 
               {/* Filters: Channel, Assignee (Manager), Search */}
               <div className={styles.filterRow}>
@@ -1614,7 +1811,7 @@ export function CrmInboxWorkspace({
                   </select>
                 ) : (
                   <div className="flex items-center justify-end text-[11px] text-muted">
-                    {effectiveBucket === "CLAIMABLE_QUEUE" ? "SĐT ẩn đến khi nhận" : "Đang phụ trách"}
+                    Hội thoại được giao
                   </div>
                 )}
               </div>
@@ -1671,10 +1868,6 @@ export function CrmInboxWorkspace({
               ) : (
                 conversations.map((item) => {
                   const selected = item.conversation_id === selectedConversationId;
-                  const canClaimRow =
-                    !canManage &&
-                    (effectiveBucket === "CLAIMABLE_QUEUE" || item.phone_masked) &&
-                    canSelfClaimQueue;
 
                   return (
                     <div
@@ -1755,24 +1948,6 @@ export function CrmInboxWorkspace({
                             <CrmTagBadge key={tag.tag_id} tag={tag} compact />
                           ))}
                         </div>
-
-                        {canClaimRow ? (
-                          <Button
-                            type="button"
-                            variant="primary"
-                            size="sm"
-                            loading={claimingId === item.conversation_id}
-                            data-testid={`inbox-claim-btn-${item.conversation_id}`}
-                            className={styles.touchBtn}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              void handleClaimConversation(item.conversation_id);
-                            }}
-                          >
-                            <Lock className="h-3 w-3" aria-hidden="true" />
-                            <span>Nhận tư vấn</span>
-                          </Button>
-                        ) : null}
                       </div>
                     </div>
                   );
@@ -1858,7 +2033,7 @@ export function CrmInboxWorkspace({
                     </div>
                   </div>
 
-                  {/* Header Right Controls: Manager Assign Dropdown / Agent Claim + Profile toggle */}
+                  {/* Header Right Controls: Manager Assign Dropdown + Profile toggle */}
                   <div className="flex flex-wrap items-center gap-1.5">
                     {canManage ? (
                       <select
@@ -1882,24 +2057,6 @@ export function CrmInboxWorkspace({
                           </option>
                         ))}
                       </select>
-                    ) : thread.phone_masked ||
-                      thread.cycle?.queue_state !== "ASSIGNED" ? (
-                      <Button
-                        type="button"
-                        variant="primary"
-                        size="sm"
-                        loading={claimingId === thread.conversation.conversation_id}
-                        data-testid="inbox-claim-thread-btn"
-                        className={styles.touchBtn}
-                        onClick={() =>
-                          void handleClaimConversation(
-                            thread.conversation!.conversation_id,
-                          )
-                        }
-                      >
-                        <Lock className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>Nhận tư vấn</span>
-                      </Button>
                     ) : null}
 
                     <Button
@@ -2074,7 +2231,7 @@ export function CrmInboxWorkspace({
                       <span className="text-[11px] text-muted">
                         {!windowBanner?.canSendMessage
                           ? "Hết cửa sổ chat 7 ngày — hãy gửi lời mời ZNS"
-                          : "Bấm Nhận tư vấn để mở khóa SĐT và nhắn tin"}
+                          : "Chỉ nhân viên được giao phụ trách mới có thể nhắn tin"}
                       </span>
                     ) : (
                       <span className="text-[11px] text-muted">
@@ -2159,7 +2316,7 @@ export function CrmInboxWorkspace({
                   tone={
                     thread.cycle.stage === "CONVERTED"
                       ? "success"
-                      : thread.cycle.stage === "WAITING_INTAKE"
+                      : thread.cycle.stage === "INTERVIEW_SCHEDULED"
                         ? "primary"
                         : "info"
                   }
@@ -2175,10 +2332,24 @@ export function CrmInboxWorkspace({
               </div>
             ) : (
               <div className={styles.profileScroller}>
+                {priorityBadge ? (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <StatusBadge
+                      tone={priorityBadge.tone}
+                      dot
+                      dataTestId="crm-priority-badge"
+                    >
+                      {priorityBadge.label}
+                    </StatusBadge>
+                  </div>
+                ) : null}
+
+                <CrmReclaimContextBanner cycle={thread.cycle} />
+
                 {thread.contact.do_not_contact ? (
                   <div className="flex items-center gap-2 rounded-xl border border-rose-500/35 bg-rose-500/10 px-3 py-2 text-xs text-rose-800 dark:text-rose-200">
                     <ShieldAlert className="h-4 w-4 shrink-0" aria-hidden="true" />
-                    <span>Ứng viên đang bật Ngừng liên hệ (DNC)</span>
+                    <span>Ứng viên đang bật Ngừng liên hệ</span>
                   </div>
                 ) : null}
 
@@ -2226,6 +2397,27 @@ export function CrmInboxWorkspace({
                       </dd>
                     </div>
                   </dl>
+
+                  {canReleaseToQueue && thread.cycle ? (
+                    <div className="border-t border-border pt-2">
+                      <CrmReleaseToQueueControl
+                        key={thread.cycle.care_cycle_id}
+                        careCycleId={thread.cycle.care_cycle_id}
+                        initialOpen={initialReleaseOpen}
+                        compact
+                        onReleased={async () => {
+                          await loadConversations();
+                          if (canManage && thread.conversation) {
+                            await loadThread(thread.conversation.conversation_id);
+                          } else {
+                            setThread(null);
+                            setSelectedConversationId(null);
+                            setMobileView("list");
+                          }
+                        }}
+                      />
+                    </div>
+                  ) : null}
 
                   {attachPhoneOpen && canAttachPhone ? (
                     <form
@@ -2276,7 +2468,7 @@ export function CrmInboxWorkspace({
                   data-testid="inbox-profile-tags"
                 >
                   <span className={styles.profileSectionTitle}>
-                    Tag chăm sóc (10 màu)
+                    Tag chăm sóc
                   </span>
                   <div className="flex flex-wrap items-center gap-1.5">
                     {(thread.cycle?.tags ?? []).map((tag) => (
@@ -2305,21 +2497,21 @@ export function CrmInboxWorkspace({
                     ) : (
                       <span className="text-[11px] text-muted">
                         {thread.cycle
-                          ? "Nhận tư vấn để gắn hoặc gỡ tag"
-                          : "Gán nhân sự hoặc gắn SĐT để mở chu kỳ gắn tag"}
+                          ? "Cần được giao phụ trách để gắn hoặc gỡ tag"
+                          : "Gán nhân viên phụ trách hoặc gắn SĐT để mở chu kỳ gắn tag"}
                       </span>
                     )}
                   </div>
                 </section>
 
-                {/* Quick Appointment / Tier 2 Joining Handoff */}
+                {/* Quick Callback & Interview Appointment */}
                 <section className={styles.profileSection}>
                   <span className={styles.profileSectionTitle}>
-                    Đặt lịch hẹn / Hẹn ra cổng (Tầng 2)
+                    Đặt lịch gọi lại &amp; Hẹn phỏng vấn
                   </span>
                   {!canConvertOrAppoint ? (
                     <p className="text-[11px] text-muted">
-                      Cần phân công / nhận tư vấn chu kỳ chăm sóc (ASSIGNED) trước khi đặt lịch hẹn.
+                      Cần được phân công hồ sơ trước khi đặt lịch hẹn.
                     </p>
                   ) : (
                     <form
@@ -2335,7 +2527,6 @@ export function CrmInboxWorkspace({
                           setApptKind(e.target.value as CrmAppointmentKind)
                         }
                       >
-                        <option value="JOINING">Hẹn ra cổng nhận việc (Tầng 2)</option>
                         <option value="INTERVIEW">Hẹn phỏng vấn</option>
                         <option value="CALLBACK">Hẹn gọi lại</option>
                       </select>
@@ -2359,11 +2550,11 @@ export function CrmInboxWorkspace({
                         value={apptAtInput}
                         onChange={(e) => setApptAtInput(e.target.value)}
                       />
-                      {apptKind === "JOINING" ? (
+                      {apptKind === "INTERVIEW" ? (
                         <input
                           type="tel"
-                          aria-label="SĐT bàn giao tại cổng"
-                          placeholder="SĐT bàn giao tại cổng (mặc định SĐT chính)"
+                          aria-label="SĐT liên hệ tại dự án"
+                          placeholder="SĐT liên hệ tại dự án (mặc định SĐT chính)"
                           className={styles.inputControl}
                           value={apptHandoffPhone}
                           onChange={(e) => setApptHandoffPhone(e.target.value)}
@@ -2371,8 +2562,8 @@ export function CrmInboxWorkspace({
                       ) : null}
                       <input
                         type="text"
-                        aria-label="Ghi chú lịch hẹn"
-                        placeholder="Ghi chú cổng đón, người đón..."
+                        aria-label="Ghi chú tiếp đón"
+                        placeholder="Ghi chú tiếp đón, điểm hẹn, người đón..."
                         className={styles.inputControl}
                         value={apptNote}
                         onChange={(e) => setApptNote(e.target.value)}
@@ -2386,9 +2577,9 @@ export function CrmInboxWorkspace({
                       >
                         <Calendar className="h-3.5 w-3.5" aria-hidden="true" />
                         <span>
-                          {apptKind === "JOINING"
-                            ? "Tạo phiếu hẹn ra cổng (Tầng 2)"
-                            : "Lưu lịch hẹn"}
+                          {apptKind === "INTERVIEW"
+                            ? "Đặt lịch phỏng vấn"
+                            : "Lưu lịch hẹn gọi lại"}
                         </span>
                       </Button>
                     </form>
@@ -2398,11 +2589,11 @@ export function CrmInboxWorkspace({
                 {/* Quick Tier 1 CCCD 12-Digit Convert */}
                 <section className={styles.profileSection}>
                   <span className={styles.profileSectionTitle}>
-                    Convert nhanh Tầng 1 · CCCD 12 số
+                    Chốt nhận việc theo CCCD (12 số)
                   </span>
                   {!canConvertOrAppoint ? (
                     <p className="text-[11px] text-muted">
-                      Cần phân công / nhận tư vấn chu kỳ chăm sóc (ASSIGNED) trước khi chốt Convert.
+                      Cần nhận tư vấn hoặc được phân công hồ sơ trước khi đặt lịch / chốt nhận việc.
                     </p>
                   ) : (
                     <form
@@ -2457,7 +2648,7 @@ export function CrmInboxWorkspace({
                         className={cn("w-full", styles.touchBtn)}
                       >
                         <UserCheck className="h-3.5 w-3.5" aria-hidden="true" />
-                        <span>Chốt Convert Tầng 1 theo CCCD</span>
+                        <span>Chốt nhận việc theo CCCD</span>
                       </Button>
                     </form>
                   )}

@@ -181,6 +181,20 @@ import {
   CRM_V1_PHASE2_RPC_SIGNATURES,
   CRM_V1_PHASE3_OMNICHANNEL_MIGRATION_NAME,
   CRM_V1_PHASE3_OMNICHANNEL_RPC_SIGNATURES,
+  CRM_V1_PHASE4_DISPATCH_MIGRATION_NAME,
+  CRM_V1_PHASE4_DISPATCH_ADDED_RPC_SIGNATURES,
+  CRM_V1_PHASE4_DISPATCH_RETIRED_RPC_SIGNATURES,
+  CRM_V1_OFFBOARDING_3_SOURCES_MIGRATION_NAME,
+  CRM_V1_OFFBOARDING_3_SOURCES_RPC_SIGNATURES,
+  CRM_V1_HOTFIX2_MIGRATION_NAME,
+  CRM_V1_HOTFIX2_RPC_SIGNATURES,
+  CRM_V1_HOTFIX3_MIGRATION_NAME,
+  CRM_V1_HOTFIX3_REPLACED_RPC_SIGNATURES,
+  CRM_V1_HOTFIX4_MIGRATION_NAME,
+  CRM_V1_HOTFIX4_REPLACED_RPC_SIGNATURES,
+  CRM_V1_UNIFIED_POOL_MIGRATION_NAME,
+  CRM_V1_UNIFIED_POOL_RPC_SIGNATURES,
+  CRM_V1_UNIFIED_POOL_REPLACED_RPC_SIGNATURES,
   PUBLIC_JOB_APPLICATIONS_MIGRATION_NAME,
   PUBLIC_JOB_APPLICATIONS_RPC_SIGNATURES,
   WORK_REPORT_ASSIGNMENT_ACCESS_PROBE_RPC_SIGNATURE,
@@ -1279,11 +1293,24 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
         ...(names.includes(CRM_V1_PHASE3_OMNICHANNEL_MIGRATION_NAME)
           ? CRM_V1_PHASE3_OMNICHANNEL_RPC_SIGNATURES
           : []),
+        ...(names.includes(CRM_V1_PHASE4_DISPATCH_MIGRATION_NAME)
+          ? CRM_V1_PHASE4_DISPATCH_ADDED_RPC_SIGNATURES
+          : []),
+        ...(names.includes(CRM_V1_OFFBOARDING_3_SOURCES_MIGRATION_NAME)
+          ? CRM_V1_OFFBOARDING_3_SOURCES_RPC_SIGNATURES
+          : []),
+        ...(names.includes(CRM_V1_HOTFIX2_MIGRATION_NAME)
+          ? CRM_V1_HOTFIX2_RPC_SIGNATURES
+          : []),
+        ...(names.includes(CRM_V1_UNIFIED_POOL_MIGRATION_NAME)
+          ? CRM_V1_UNIFIED_POOL_RPC_SIGNATURES
+          : []),
         WORK_REPORT_ASSIGNMENT_ACCESS_PROBE_RPC_SIGNATURE);
       const retireVendorReferrerApplied = names.includes(RETIRE_VENDOR_REFERRER_FLOW_MIGRATION_NAME);
       const financeV2RpcsApplied = names.includes(FINANCE_V2_RPCS_MIGRATION_NAME);
       const financeV2UatFixApplied = names.includes(FINANCE_V2_UAT_FIX_MIGRATION_NAME);
       const eliminateDuplicateCccdApplied = names.includes(ELIMINATE_DUPLICATE_CCCD_MIGRATION_NAME);
+      const crmPhase4DispatchApplied = names.includes(CRM_V1_PHASE4_DISPATCH_MIGRATION_NAME);
       for (let idx = expectedSignatures.length - 1; idx >= 0; idx -= 1) {
         if (
           PR28_CLEANUP_RETIRED_RPC_SIGNATURES.includes(expectedSignatures[idx]) ||
@@ -1296,7 +1323,9 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
           (financeV2UatFixApplied &&
             FINANCE_V2_UAT_FIX_RETIRED_RPC_SIGNATURES.includes(expectedSignatures[idx])) ||
           (eliminateDuplicateCccdApplied &&
-            ELIMINATE_DUPLICATE_CCCD_RETIRED_RPC_SIGNATURES.includes(expectedSignatures[idx]))
+            ELIMINATE_DUPLICATE_CCCD_RETIRED_RPC_SIGNATURES.includes(expectedSignatures[idx])) ||
+          (crmPhase4DispatchApplied &&
+            CRM_V1_PHASE4_DISPATCH_RETIRED_RPC_SIGNATURES.includes(expectedSignatures[idx]))
         ) {
           expectedSignatures.splice(idx, 1);
         }
@@ -1425,6 +1454,18 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
           ...(names.includes(CRM_V1_PHASE3_OMNICHANNEL_MIGRATION_NAME)
             ? CRM_V1_PHASE3_OMNICHANNEL_RPC_SIGNATURES
             : []),
+          ...(crmPhase4DispatchApplied
+            ? CRM_V1_PHASE4_DISPATCH_ADDED_RPC_SIGNATURES
+            : []),
+          ...(names.includes(CRM_V1_OFFBOARDING_3_SOURCES_MIGRATION_NAME)
+            ? CRM_V1_OFFBOARDING_3_SOURCES_RPC_SIGNATURES
+            : []),
+          ...(names.includes(CRM_V1_HOTFIX2_MIGRATION_NAME)
+            ? CRM_V1_HOTFIX2_RPC_SIGNATURES
+            : []),
+          ...(names.includes(CRM_V1_UNIFIED_POOL_MIGRATION_NAME)
+            ? CRM_V1_UNIFIED_POOL_RPC_SIGNATURES
+            : []),
           WORK_REPORT_ASSIGNMENT_ACCESS_PROBE_RPC_SIGNATURE]
           .filter((sig) => !PR28_CLEANUP_RETIRED_RPC_SIGNATURES.includes(sig))
           .filter((sig) => !HF_WORKER_EDIT_HISTORY_RETIRED_RPC_SIGNATURES.includes(sig))
@@ -1448,6 +1489,11 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
             (sig) =>
               !eliminateDuplicateCccdApplied ||
               !ELIMINATE_DUPLICATE_CCCD_RETIRED_RPC_SIGNATURES.includes(sig),
+          )
+          .filter(
+            (sig) =>
+              !crmPhase4DispatchApplied ||
+              !CRM_V1_PHASE4_DISPATCH_RETIRED_RPC_SIGNATURES.includes(sig),
           )
           .sort(),
         "only explicitly reviewed post-S0 RPCs add service_role grants after the S0 baseline",
@@ -2397,6 +2443,270 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
             `CRM V1 Phase 3 internal helper ${internalSig} revokes all EXECUTE grants`,
           );
         }
+      }
+      if (names.includes(CRM_V1_PHASE4_DISPATCH_MIGRATION_NAME)) {
+        const crmP4Migration = await readFile(
+          path.join(MIGRATION_DIR, CRM_V1_PHASE4_DISPATCH_MIGRATION_NAME),
+          "utf8",
+        );
+        const crmP4Normalized = crmP4Migration
+          .replace(/\s+/g, " ")
+          .replace(/\(\s+/g, "(")
+          .replace(/\s+\)/g, ")")
+          .replace(/\btimestamptz\b/gi, "timestamp with time zone")
+          .toLowerCase();
+        for (const retiredSig of CRM_V1_PHASE4_DISPATCH_RETIRED_RPC_SIGNATURES) {
+          assert.ok(
+            crmP4Normalized.includes(`drop function if exists ${retiredSig.toLowerCase()};`),
+            `CRM V1 Phase 4 explicitly drops replaced RPC signature ${retiredSig}`,
+          );
+        }
+        for (const sig of [
+          ...CRM_V1_PHASE4_DISPATCH_ADDED_RPC_SIGNATURES,
+          "public.crm_get_policy_and_presets_v1(uuid, uuid)",
+          "public.crm_create_manual_lead_v1(uuid, uuid, text, text, text, uuid, text, uuid, uuid, text, text, integer, text, boolean, boolean, text)",
+          "public.crm_get_today_workspace_v1(uuid, uuid)",
+          "public.crm_list_care_cycles_v2(uuid, uuid, text, text, text, uuid, text, uuid, uuid, text, boolean, boolean, boolean, integer, integer, uuid[], text)",
+          "public.crm_get_care_cycle_detail_v1(uuid, uuid, uuid)",
+          "public.crm_assign_or_claim_cycles_v1(uuid, uuid, text, uuid[], uuid, integer, text, text)",
+          "public.crm_record_contact_attempt_v1(uuid, uuid, uuid, integer, text, text, text, boolean, text, timestamp with time zone, text, text, text, boolean, text, text)",
+          "public.crm_resolve_reconcile_conversion_v1(uuid, uuid, uuid, integer, text, text, uuid, text)",
+          "public.crm_enqueue_offboarding_candidates_v1(uuid, uuid, uuid[], boolean, text, uuid, uuid, text)",
+          "public.crm_list_conversations_v1(uuid, uuid, text, text, uuid, boolean, text, integer, integer)",
+          "public.crm_get_conversation_thread_v1(uuid, uuid, uuid, uuid, uuid, integer)",
+          "public.crm_assign_or_claim_conversation_v1(uuid, uuid, text, uuid, uuid, text, text)",
+          "public.crm_record_outbound_message_v1(uuid, uuid, uuid, uuid, uuid, uuid, text, text, text, text, jsonb, text, text, text)",
+          "public.crm_ingest_webhook_event_v1(text, text, text, text, text, text, text, jsonb, text, text, text, text, text, timestamp with time zone)",
+          "public.crm_attach_phone_to_social_contact_v1(uuid, uuid, uuid, text, boolean, text)",
+          "public.recruitment_post_public_portal_apply_v1(text, text, text, text)",
+        ]) {
+          assert.ok(
+            crmP4Normalized.includes(
+              `revoke all on function ${sig.toLowerCase()} from public, anon, authenticated, service_role;`,
+            ),
+            `CRM V1 Phase 4 RPC ${sig} revokes inherited RPC grants`,
+          );
+          assert.ok(
+            crmP4Normalized.includes(
+              `grant execute on function ${sig.toLowerCase()} to service_role;`,
+            ),
+            `CRM V1 Phase 4 RPC ${sig} grants EXECUTE only to service_role`,
+          );
+        }
+        for (const internalSig of [
+          "public.crm__internal_user_can_operate_leads(uuid)",
+          "public.crm__internal_pick_weighted_agent(uuid, uuid[], jsonb)",
+          "public.crm__internal_resolve_offboarding_priority_recruiter(uuid)",
+          "public.crm__internal_resolve_web_lead_priority_pm(text, uuid)",
+          "public.crm__internal_trg_employment_status_offboarding()",
+        ]) {
+          assert.ok(
+            crmP4Normalized.includes(
+              `revoke all on function ${internalSig} from public, anon, authenticated, service_role;`,
+            ),
+            `CRM V1 Phase 4 internal helper ${internalSig} revokes all EXECUTE grants`,
+          );
+        }
+      }
+      if (names.includes(CRM_V1_OFFBOARDING_3_SOURCES_MIGRATION_NAME)) {
+        const crmOff3Migration = await readFile(
+          path.join(MIGRATION_DIR, CRM_V1_OFFBOARDING_3_SOURCES_MIGRATION_NAME),
+          "utf8",
+        );
+        const crmOff3Normalized = crmOff3Migration
+          .replace(/\s+/g, " ")
+          .replace(/\(\s+/g, "(")
+          .replace(/\s+\)/g, ")")
+          .replace(/\btimestamptz\b/gi, "timestamp with time zone")
+          .toLowerCase();
+        for (const sig of [
+          ...CRM_V1_OFFBOARDING_3_SOURCES_RPC_SIGNATURES,
+          "public.crm_enqueue_offboarding_candidates_v1(uuid, uuid, uuid[], boolean, text, uuid, uuid, text)",
+          "public.crm_reclaim_expired_priority_cycles_internal_v1(integer)",
+          "public.crm_assign_or_claim_cycles_v1(uuid, uuid, text, uuid[], uuid, integer, text, text)",
+          "public.crm_list_care_cycles_v2(uuid, uuid, text, text, text, uuid, text, uuid, uuid, text, boolean, boolean, boolean, integer, integer, uuid[], text)",
+          "public.crm_list_care_cycles_v1(uuid, uuid, text, text, text, uuid, text, uuid, uuid, text, boolean, boolean, boolean, integer, integer)",
+          "public.crm_get_care_cycle_detail_v1(uuid, uuid, uuid)",
+          "public.crm_get_today_workspace_v1(uuid, uuid)",
+          "public.crm_list_offboarding_candidates_v1(uuid, uuid, integer, integer, text[], text, uuid, text, integer, integer)",
+        ]) {
+          assert.ok(
+            crmOff3Normalized.includes(
+              `revoke all on function ${sig.toLowerCase()} from public, anon, authenticated, service_role;`,
+            ),
+            `CRM V1 Offboarding 3-Sources RPC ${sig} revokes inherited RPC grants`,
+          );
+          assert.ok(
+            crmOff3Normalized.includes(
+              `grant execute on function ${sig.toLowerCase()} to service_role;`,
+            ),
+            `CRM V1 Offboarding 3-Sources RPC ${sig} grants EXECUTE only to service_role`,
+          );
+        }
+        for (const internalSig of [
+          "public.crm__internal_resolve_offboarding_priority_recruiter(uuid)",
+          "public.crm__internal_trg_employment_status_offboarding()",
+        ]) {
+          assert.ok(
+            crmOff3Normalized.includes(
+              `revoke all on function ${internalSig} from public, anon, authenticated, service_role;`,
+            ),
+            `CRM V1 Offboarding 3-Sources internal helper ${internalSig} revokes all EXECUTE grants`,
+          );
+        }
+      }
+      if (names.includes(CRM_V1_HOTFIX2_MIGRATION_NAME)) {
+        const crmHf2Migration = await readFile(
+          path.join(MIGRATION_DIR, CRM_V1_HOTFIX2_MIGRATION_NAME),
+          "utf8",
+        );
+        const crmHf2Normalized = crmHf2Migration
+          .replace(/\s+/g, " ")
+          .replace(/\(\s+/g, "(")
+          .replace(/\s+\)/g, ")")
+          .replace(/\btimestamptz\b/gi, "timestamp with time zone")
+          .toLowerCase();
+        for (const tbl of ["crm_attribution_disputes", "crm_notifications"]) {
+          assert.ok(
+            crmHf2Normalized.includes(`alter table public.${tbl} enable row level security;`),
+            `CRM V1 Hotfix 2 enables RLS on public.${tbl}`,
+          );
+          assert.ok(
+            crmHf2Normalized.includes(`alter table public.${tbl} force row level security;`),
+            `CRM V1 Hotfix 2 forces RLS on public.${tbl}`,
+          );
+          assert.ok(
+            crmHf2Normalized.includes(
+              `revoke all on table public.${tbl} from public, anon, authenticated, service_role;`,
+            ),
+            `CRM V1 Hotfix 2 revokes all table grants on public.${tbl}`,
+          );
+        }
+        for (const sig of [
+          ...CRM_V1_HOTFIX2_RPC_SIGNATURES,
+          "public.crm_upsert_appointment_v1(uuid, uuid, uuid, uuid, integer, text, text, timestamp with time zone, text, uuid, text, text, text)",
+          "public.crm_link_tier1_worker_conversion_v1(uuid, uuid, uuid, uuid, text, text, text)",
+          "public.crm_record_contact_attempt_v1(uuid, uuid, uuid, integer, text, text, text, boolean, text, timestamp with time zone, text, text, text, boolean, text, text)",
+          "public.crm_upsert_tag_v1(uuid, uuid, uuid, integer, text, text, text, text, integer, boolean, text)",
+          "public.crm_list_care_cycles_v3(uuid, uuid, text, text, text, uuid, text, uuid, uuid, text, boolean, boolean, boolean, integer, integer, uuid[], text, text)",
+          "public.crm_get_analytics_summary_v1(uuid, uuid, date, date, text, uuid, text)",
+          "public.crm_get_today_workspace_v1(uuid, uuid)",
+          "public.crm_list_offboarding_candidates_v2(uuid, uuid, integer, integer, text[], text, uuid, text, integer, integer, text)",
+          "public.crm_list_offboarding_candidates_v1(uuid, uuid, integer, integer, text[], text, uuid, text, integer, integer)",
+        ]) {
+          assert.ok(
+            crmHf2Normalized.includes(
+              `revoke all on function ${sig.toLowerCase()} from public, anon, authenticated, service_role;`,
+            ),
+            `CRM V1 Hotfix 2 RPC ${sig} revokes inherited RPC grants`,
+          );
+          assert.ok(
+            crmHf2Normalized.includes(
+              `grant execute on function ${sig.toLowerCase()} to service_role;`,
+            ),
+            `CRM V1 Hotfix 2 RPC ${sig} grants EXECUTE only to service_role`,
+          );
+        }
+        for (const internalSig of [
+          "public.crm__internal_is_bod_viewer_only(uuid)",
+          "public.crm__internal_user_can_manage_crm(uuid)",
+          "public.crm__internal_is_any_active_project_manager(uuid, date)",
+          "public.crm__internal_sync_entry_conversion(uuid)",
+        ]) {
+          assert.ok(
+            crmHf2Normalized.includes(
+              `revoke all on function ${internalSig} from public, anon, authenticated, service_role;`,
+            ),
+            `CRM V1 Hotfix 2 internal helper ${internalSig} revokes all EXECUTE grants`,
+          );
+        }
+      }
+      if (names.includes(CRM_V1_HOTFIX3_MIGRATION_NAME)) {
+        const crmHf3Migration = await readFile(
+          path.join(MIGRATION_DIR, CRM_V1_HOTFIX3_MIGRATION_NAME),
+          "utf8",
+        );
+        const crmHf3Normalized = crmHf3Migration
+          .replace(/\s+/g, " ")
+          .replace(/\(\s+/g, "(")
+          .replace(/\s+\)/g, ")")
+          .replace(/\btimestamptz\b/gi, "timestamp with time zone")
+          .toLowerCase();
+        for (const sig of CRM_V1_HOTFIX3_REPLACED_RPC_SIGNATURES) {
+          assert.ok(
+            crmHf3Normalized.includes(
+              `revoke all on function ${sig.toLowerCase()} from public, anon, authenticated, service_role;`,
+            ),
+            `CRM V1 Hotfix 3 RPC ${sig} revokes inherited RPC grants`,
+          );
+          assert.ok(
+            crmHf3Normalized.includes(
+              `grant execute on function ${sig.toLowerCase()} to service_role;`,
+            ),
+            `CRM V1 Hotfix 3 RPC ${sig} grants EXECUTE only to service_role`,
+          );
+        }
+      }
+      if (names.includes(CRM_V1_HOTFIX4_MIGRATION_NAME)) {
+        const crmHf4Migration = await readFile(
+          path.join(MIGRATION_DIR, CRM_V1_HOTFIX4_MIGRATION_NAME),
+          "utf8",
+        );
+        const crmHf4Normalized = crmHf4Migration
+          .replace(/\s+/g, " ")
+          .replace(/\(\s+/g, "(")
+          .replace(/\s+\)/g, ")")
+          .replace(/\btimestamptz\b/gi, "timestamp with time zone")
+          .toLowerCase();
+        for (const sig of CRM_V1_HOTFIX4_REPLACED_RPC_SIGNATURES) {
+          assert.ok(
+            crmHf4Normalized.includes(
+              `revoke all on function ${sig.toLowerCase()} from public, anon, authenticated, service_role;`,
+            ),
+            `CRM V1 Hotfix 4 RPC ${sig} revokes inherited RPC grants`,
+          );
+          assert.ok(
+            crmHf4Normalized.includes(
+              `grant execute on function ${sig.toLowerCase()} to service_role;`,
+            ),
+            `CRM V1 Hotfix 4 RPC ${sig} grants EXECUTE only to service_role`,
+          );
+        }
+      }
+      if (names.includes(CRM_V1_UNIFIED_POOL_MIGRATION_NAME)) {
+        const crmUnifiedPoolMigration = await readFile(
+          path.join(MIGRATION_DIR, CRM_V1_UNIFIED_POOL_MIGRATION_NAME),
+          "utf8",
+        );
+        const crmUnifiedPoolNormalized = crmUnifiedPoolMigration
+          .replace(/\s+/g, " ")
+          .replace(/\(\s+/g, "(")
+          .replace(/\s+\)/g, ")")
+          .replace(/\btimestamptz\b/gi, "timestamp with time zone")
+          .toLowerCase();
+        for (const sig of [
+          ...CRM_V1_UNIFIED_POOL_RPC_SIGNATURES,
+          ...CRM_V1_UNIFIED_POOL_REPLACED_RPC_SIGNATURES,
+        ]) {
+          assert.ok(
+            crmUnifiedPoolNormalized.includes(
+              `revoke all on function ${sig.toLowerCase()} from public, anon, authenticated, service_role;`,
+            ),
+            `CRM V1 Unified Pool RPC ${sig} revokes inherited RPC grants`,
+          );
+          assert.ok(
+            crmUnifiedPoolNormalized.includes(
+              `grant execute on function ${sig.toLowerCase()} to service_role;`,
+            ),
+            `CRM V1 Unified Pool RPC ${sig} grants EXECUTE only to service_role`,
+          );
+        }
+        assert.ok(
+          crmUnifiedPoolNormalized.includes(
+            "revoke all on function public.crm__internal_trg_employment_status_offboarding() from public, anon, authenticated, service_role;",
+          ),
+          "CRM V1 Unified Pool internal offboarding trigger revokes all EXECUTE grants",
+        );
       }
       if (names.includes(WORKER_PORTAL_QUICK_APPLY_CONTACT_MIGRATION_NAME)) {
         const quickApplyContactMigration = await readFile(
@@ -3350,11 +3660,17 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
           }
         }
 
-        // CRM V1 Foundation, Phase 2 & Phase 3 strict security boundary: FORCE-RLS 0-grant tables,
+        // CRM V1 Foundation, Phase 2, Phase 3 & Phase 4 strict security boundary: FORCE-RLS 0-grant tables,
         // service_role-only public RPCs, and 0-grant crm__internal_* helpers.
         if (names.includes(CRM_V1_FOUNDATION_MIGRATION_NAME)) {
           const crmPhase2Applied = names.includes(CRM_V1_PHASE2_MIGRATION_NAME);
           const crmPhase3Applied = names.includes(CRM_V1_PHASE3_OMNICHANNEL_MIGRATION_NAME);
+          const crmPhase4Applied = names.includes(CRM_V1_PHASE4_DISPATCH_MIGRATION_NAME);
+          const crmOffboarding3SourcesApplied = names.includes(CRM_V1_OFFBOARDING_3_SOURCES_MIGRATION_NAME);
+          const crmHotfix2Applied = names.includes(CRM_V1_HOTFIX2_MIGRATION_NAME);
+          const crmHotfix3Applied = names.includes(CRM_V1_HOTFIX3_MIGRATION_NAME);
+          const crmHotfix4Applied = names.includes(CRM_V1_HOTFIX4_MIGRATION_NAME);
+          const crmUnifiedPoolApplied = names.includes(CRM_V1_UNIFIED_POOL_MIGRATION_NAME);
           const crmTables = [
             "crm_policy_settings",
             "crm_policy_revisions",
@@ -3371,6 +3687,12 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
             ...(crmPhase2Applied ? ["crm_tags", "crm_care_cycle_tags"] : []),
             ...(crmPhase3Applied
               ? ["crm_channel_accounts", "crm_conversations", "crm_conversation_messages"]
+              : []),
+            ...(crmPhase4Applied
+              ? ["crm_agent_dispatch_weights", "crm_assignment_events"]
+              : []),
+            ...(crmHotfix2Applied
+              ? ["crm_attribution_disputes", "crm_notifications"]
               : []),
           ];
           const { rows: crmTableRows } = await client.query(
@@ -3444,13 +3766,54 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
                   "public.crm_list_quick_replies_v1(uuid, uuid, text)",
                 ]
               : []),
+            ...(crmPhase4Applied
+              ? [
+                  "public.crm_list_dispatch_weights_v1(uuid, uuid)",
+                  "public.crm_peek_idempotency_v1(uuid, uuid, text, text)",
+                ]
+              : []),
+            ...(crmOffboarding3SourcesApplied
+              ? [
+                  "public.crm_list_care_cycles_v3(uuid, uuid, text, text, text, uuid, text, uuid, uuid, text, boolean, boolean, boolean, integer, integer, uuid[], text, text)",
+                  "public.crm_list_offboarding_candidates_v2(uuid, uuid, integer, integer, text[], text, uuid, text, integer, integer, text)",
+                ]
+              : []),
+            ...(crmHotfix2Applied
+              ? [
+                  "public.crm_list_offboarding_candidates_v3(uuid, uuid, integer, integer, text[], text, uuid, text, integer, integer, text, boolean)",
+                  "public.crm_list_notifications_v1(uuid, uuid, integer)",
+                  "public.crm_lookup_entries_for_dispute_v1(uuid, uuid, text, uuid)",
+                  "public.crm_list_attribution_disputes_v1(uuid, uuid, text, integer, integer)",
+                ]
+              : []),
+            ...(crmUnifiedPoolApplied
+              ? [
+                  "public.crm_list_care_cycles_v4(uuid, uuid, text, text, text, uuid, text, uuid, uuid, text, boolean, boolean, boolean, integer, integer, uuid[], text, text, text, text, integer, boolean, boolean, text)",
+                ]
+              : []),
           ]);
 
           const expectedCrmRpcs = [
             ...CRM_V1_FOUNDATION_RPC_SIGNATURES,
             ...(crmPhase2Applied ? CRM_V1_PHASE2_RPC_SIGNATURES : []),
             ...(crmPhase3Applied ? CRM_V1_PHASE3_OMNICHANNEL_RPC_SIGNATURES : []),
-          ];
+            ...(crmPhase4Applied ? CRM_V1_PHASE4_DISPATCH_ADDED_RPC_SIGNATURES : []),
+            ...(crmOffboarding3SourcesApplied ? CRM_V1_OFFBOARDING_3_SOURCES_RPC_SIGNATURES : []),
+            ...(crmHotfix2Applied ? CRM_V1_HOTFIX2_RPC_SIGNATURES : []),
+            ...(crmUnifiedPoolApplied ? CRM_V1_UNIFIED_POOL_RPC_SIGNATURES : []),
+          ].filter(
+            (sig) => !crmPhase4Applied || !CRM_V1_PHASE4_DISPATCH_RETIRED_RPC_SIGNATURES.includes(sig),
+          );
+
+          if (crmPhase4Applied) {
+            for (const retiredSig of CRM_V1_PHASE4_DISPATCH_RETIRED_RPC_SIGNATURES) {
+              const { rows: [retiredRow] } = await client.query(
+                "select to_regprocedure($1)::text as reg",
+                [retiredSig],
+              );
+              assert.equal(retiredRow.reg, null, `replaced CRM Phase 4 RPC must be absent (zero PGRST203 overload): ${retiredSig}`);
+            }
+          }
 
           const { rows: actualPublicCrmRpcs } = await client.query(
             `select p.oid::pg_catalog.regprocedure::text as sig
@@ -3466,6 +3829,74 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
             expectedCrmRpcs.length,
             `exact ${expectedCrmRpcs.length} public crm_* RPCs must exist`,
           );
+          if (crmUnifiedPoolApplied) {
+            assert.equal(
+              actualPublicCrmRpcs.length,
+              56,
+              "CRM V1 Unified Pool must have exact 56 public crm_* RPCs",
+            );
+            for (const sig of [
+              ...CRM_V1_UNIFIED_POOL_RPC_SIGNATURES,
+              ...CRM_V1_UNIFIED_POOL_REPLACED_RPC_SIGNATURES,
+            ]) {
+              assert.ok(
+                expectedCrmRpcs.includes(sig),
+                `CRM V1 Unified Pool RPC must remain in expected service_role-only set: ${sig}`,
+              );
+            }
+          } else if (crmHotfix4Applied) {
+            assert.equal(
+              actualPublicCrmRpcs.length,
+              53,
+              "CRM V1 Hotfix 4 must preserve exact 53 public crm_* RPCs",
+            );
+            for (const sig of CRM_V1_HOTFIX4_REPLACED_RPC_SIGNATURES) {
+              assert.ok(
+                expectedCrmRpcs.includes(sig),
+                `CRM V1 Hotfix 4 replaced RPC must remain in expected service_role-only set: ${sig}`,
+              );
+            }
+          }
+          const { rows: crmOverloads } = await client.query(
+            `select p.proname
+               from pg_catalog.pg_proc p
+               join pg_catalog.pg_namespace n on n.oid = p.pronamespace
+              where n.nspname = 'public'
+                and p.proname like 'crm\\_%' escape '\\'
+              group by p.proname
+             having count(*) > 1`,
+          );
+          assert.equal(
+            crmOverloads.length,
+            0,
+            `zero PGRST203 overloads allowed on public.crm_* RPCs: ${crmOverloads.map((r) => r.proname).join(", ")}`,
+          );
+          if (crmHotfix3Applied) {
+            const { rows: missingRecruiterCrmGrants } = await client.query(
+              `select g.group_id::text
+                 from public.authz_user_groups g
+                 join public.organization_departments d
+                   on d.department_id = g.department_id
+                  and d.is_active = true
+                where g.code = 'RECRUITER_OPERATIONS'
+                  and g.active = true
+                  and g.team_id is null
+                  and g.is_system_admin = false
+                  and not exists (
+                    select 1
+                      from public.authz_user_group_module_roles mr
+                     where mr.group_id = g.group_id
+                       and mr.module_code = 'crm'
+                       and mr.role_code = 'CRM_AGENT'
+                       and mr.ended_at is null
+                  )`,
+            );
+            assert.equal(
+              missingRecruiterCrmGrants.length,
+              0,
+              "active RECRUITER_OPERATIONS system group must hold active crm:CRM_AGENT grant",
+            );
+          }
 
           for (const sig of expectedCrmRpcs) {
             const expectedVol = crmStableRpcs.has(sig) ? "s" : "v";
@@ -3524,10 +3955,10 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
                 and p.proname like 'crm\\_\\_internal\\_%' escape '\\'
               order by 1`,
           );
-          const minInternalCount = crmPhase3Applied ? 15 : crmPhase2Applied ? 12 : 10;
+          const minInternalCount = crmHotfix2Applied ? 23 : crmPhase4Applied ? 20 : crmPhase3Applied ? 15 : crmPhase2Applied ? 12 : 10;
           assert.ok(crmInternals.length >= minInternalCount, `expected >= ${minInternalCount} crm__internal_* functions, found ${crmInternals.length}`);
+          const internalSet = new Set(crmInternals.map((r) => r.sig.replace(/^public\./, "").replace(/,\s*/g, ",")));
           if (crmPhase3Applied) {
-            const internalSet = new Set(crmInternals.map((r) => r.sig.replace(/^public\./, "")));
             for (const expectedInternal of [
               "crm__internal_trg_conversation_messages_append_only()",
               "crm__internal_extract_first_vn_phone(text)",
@@ -3536,6 +3967,33 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
               assert.ok(
                 internalSet.has(expectedInternal),
                 `CRM Phase 3 internal helper public.${expectedInternal} must exist with 0 execute grants`,
+              );
+            }
+          }
+          if (crmPhase4Applied) {
+            for (const expectedInternal of [
+              "crm__internal_user_can_operate_leads(uuid)",
+              "crm__internal_pick_weighted_agent(uuid,uuid[],jsonb)",
+              "crm__internal_resolve_offboarding_priority_recruiter(uuid)",
+              "crm__internal_resolve_web_lead_priority_pm(text,uuid)",
+              "crm__internal_trg_employment_status_offboarding()",
+            ]) {
+              assert.ok(
+                internalSet.has(expectedInternal),
+                `CRM Phase 4 internal helper public.${expectedInternal} must exist with 0 execute grants`,
+              );
+            }
+          }
+          if (crmHotfix2Applied) {
+            for (const expectedInternal of [
+              "crm__internal_is_bod_viewer_only(uuid)",
+              "crm__internal_user_can_manage_crm(uuid)",
+              "crm__internal_is_any_active_project_manager(uuid,date)",
+              "crm__internal_sync_entry_conversion(uuid)",
+            ]) {
+              assert.ok(
+                internalSet.has(expectedInternal),
+                `CRM Hotfix 2 internal helper public.${expectedInternal} must exist with 0 execute grants`,
               );
             }
           }
@@ -3570,6 +4028,84 @@ test("S0-T1-C revokes broad Mini BI RPC ACLs while preserving the server allowli
                 for (const sig of CRM_V1_PHASE3_OMNICHANNEL_RPC_SIGNATURES) {
                   const match = /^(public\.[^(]+)\((.*)\)$/.exec(sig);
                   assert.ok(match, `parse phase3 RPC sig ${sig}`);
+                  const argTypes = match[2] ? match[2].split(",").map((s) => s.trim()) : [];
+                  const nullArgs = argTypes.map((t) => `null::${t}`).join(", ");
+                  await assert.rejects(
+                    client.query(`select ${match[1]}(${nullArgs})`),
+                    (error) => error?.code === "42501",
+                    `${role} must be denied EXECUTE on ${sig}`,
+                  );
+                }
+              }
+              if (crmPhase4Applied) {
+                for (const sig of CRM_V1_PHASE4_DISPATCH_ADDED_RPC_SIGNATURES) {
+                  const match = /^(public\.[^(]+)\((.*)\)$/.exec(sig);
+                  assert.ok(match, `parse phase4 RPC sig ${sig}`);
+                  const argTypes = match[2] ? match[2].split(",").map((s) => s.trim()) : [];
+                  const nullArgs = argTypes.map((t) => `null::${t}`).join(", ");
+                  await assert.rejects(
+                    client.query(`select ${match[1]}(${nullArgs})`),
+                    (error) => error?.code === "42501",
+                    `${role} must be denied EXECUTE on ${sig}`,
+                  );
+                }
+              }
+              if (crmOffboarding3SourcesApplied) {
+                for (const sig of CRM_V1_OFFBOARDING_3_SOURCES_RPC_SIGNATURES) {
+                  const match = /^(public\.[^(]+)\((.*)\)$/.exec(sig);
+                  assert.ok(match, `parse offboarding 3-sources RPC sig ${sig}`);
+                  const argTypes = match[2] ? match[2].split(",").map((s) => s.trim()) : [];
+                  const nullArgs = argTypes.map((t) => `null::${t}`).join(", ");
+                  await assert.rejects(
+                    client.query(`select ${match[1]}(${nullArgs})`),
+                    (error) => error?.code === "42501",
+                    `${role} must be denied EXECUTE on ${sig}`,
+                  );
+                }
+              }
+              if (crmHotfix2Applied) {
+                for (const sig of CRM_V1_HOTFIX2_RPC_SIGNATURES) {
+                  const match = /^(public\.[^(]+)\((.*)\)$/.exec(sig);
+                  assert.ok(match, `parse hotfix2 RPC sig ${sig}`);
+                  const argTypes = match[2] ? match[2].split(",").map((s) => s.trim()) : [];
+                  const nullArgs = argTypes.map((t) => `null::${t}`).join(", ");
+                  await assert.rejects(
+                    client.query(`select ${match[1]}(${nullArgs})`),
+                    (error) => error?.code === "42501",
+                    `${role} must be denied EXECUTE on ${sig}`,
+                  );
+                }
+              }
+              if (crmHotfix3Applied) {
+                for (const sig of CRM_V1_HOTFIX3_REPLACED_RPC_SIGNATURES) {
+                  const match = /^(public\.[^(]+)\((.*)\)$/.exec(sig);
+                  assert.ok(match, `parse hotfix3 RPC sig ${sig}`);
+                  const argTypes = match[2] ? match[2].split(",").map((s) => s.trim()) : [];
+                  const nullArgs = argTypes.map((t) => `null::${t}`).join(", ");
+                  await assert.rejects(
+                    client.query(`select ${match[1]}(${nullArgs})`),
+                    (error) => error?.code === "42501",
+                    `${role} must be denied EXECUTE on ${sig}`,
+                  );
+                }
+              }
+              if (crmHotfix4Applied) {
+                for (const sig of CRM_V1_HOTFIX4_REPLACED_RPC_SIGNATURES) {
+                  const match = /^(public\.[^(]+)\((.*)\)$/.exec(sig);
+                  assert.ok(match, `parse hotfix4 RPC sig ${sig}`);
+                  const argTypes = match[2] ? match[2].split(",").map((s) => s.trim()) : [];
+                  const nullArgs = argTypes.map((t) => `null::${t}`).join(", ");
+                  await assert.rejects(
+                    client.query(`select ${match[1]}(${nullArgs})`),
+                    (error) => error?.code === "42501",
+                    `${role} must be denied EXECUTE on ${sig}`,
+                  );
+                }
+              }
+              if (crmUnifiedPoolApplied) {
+                for (const sig of CRM_V1_UNIFIED_POOL_RPC_SIGNATURES) {
+                  const match = /^(public\.[^(]+)\((.*)\)$/.exec(sig);
+                  assert.ok(match, `parse unified pool RPC sig ${sig}`);
                   const argTypes = match[2] ? match[2].split(",").map((s) => s.trim()) : [];
                   const nullArgs = argTypes.map((t) => `null::${t}`).join(", ");
                   await assert.rejects(

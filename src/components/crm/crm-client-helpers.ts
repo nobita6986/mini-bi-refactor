@@ -1,5 +1,7 @@
 "use client";
 
+import type { CrmOffboardingOriginKind } from "@/lib/crm/crm-contract";
+
 export type CrmApiResult<T> =
   | { ok: true; data: T }
   | { ok: false; code: string; status: number; message: string };
@@ -9,7 +11,9 @@ const CRM_ERROR_MESSAGES: Readonly<Record<string, string>> = {
   ACTOR_NOT_AVAILABLE: "Tài khoản chưa được kích hoạt quyền sử dụng CRM.",
   CSRF_ORIGIN_MISMATCH: "Yêu cầu bị từ chối do khác nguồn gốc (CSRF).",
   CRM_FORBIDDEN: "Bạn không có quyền thao tác trên hồ sơ này.",
-  CRM_SELF_CLAIM_DISABLED: "Chính sách hiện tại đang tắt tự nhận việc từ Kho chờ.",
+  CRM_SELF_CLAIM_DISABLED: "Chính sách hiện tại đang tắt tự nhận việc từ Kho Lead chung.",
+  CRM_SELF_RECLAIM_FORBIDDEN:
+    "Bạn vừa trả hoặc bị thu hồi hồ sơ này về Kho chung nên không thể tự nhận lại. Vui lòng để nhân viên khác chăm sóc hoặc nhờ Quản lý phân công.",
   CARE_CYCLE_NOT_FOUND: "Không tìm thấy chu kỳ chăm sóc.",
   CONVERSION_NOT_FOUND: "Không tìm thấy bản ghi chuyển đổi.",
   APPOINTMENT_NOT_FOUND: "Không tìm thấy lịch hẹn.",
@@ -30,8 +34,11 @@ const CRM_ERROR_MESSAGES: Readonly<Record<string, string>> = {
     "Ghi công này không còn ở trạng thái Chờ đối soát.",
   ENTRY_ALREADY_CONFIRMED: "Hồ sơ QLDA này đã được xác nhận ghi công trước đó.",
   ENTRY_NOT_ELIGIBLE: "Hồ sơ QLDA không đủ điều kiện (chưa gửi hoặc đã hủy).",
+  DISPUTE_NOT_FOUND: "Không tìm thấy yêu cầu khiếu nại ghi công.",
+  DISPUTE_ALREADY_OPEN: "Bạn đã có một khiếu nại đang chờ duyệt cho hồ sơ này.",
+  DISPUTE_NOT_OPEN: "Khiếu nại này đã được xử lý trước đó.",
   CRM_TARGET_USER_INVALID:
-    "Nhân sự được chọn không hợp lệ hoặc đang bị vô hiệu hóa.",
+    "Nhân viên phụ trách được chọn không hợp lệ hoặc đang bị vô hiệu hóa.",
   WORKER_CCCD_12_INVALID: "Số CCCD phải gồm đúng 12 chữ số.",
   WORKER_DISPLAY_NAME_INVALID: "Họ tên công nhân không hợp lệ.",
   CONTACT_ALREADY_LINKED_TO_OTHER_WORKER:
@@ -140,6 +147,24 @@ export async function crmApiFetch<T>(
       message: crmUiErrorMessage("CRM_UNAVAILABLE"),
     };
   }
+}
+
+export function getOffboardingOriginBadge(
+  originKind: CrmOffboardingOriginKind | null | undefined,
+  partnerName?: string | null,
+  opts?: { includeDirect?: boolean },
+): { label: string; detail: string | null; tone: "warning" | "info" | "neutral" } | null {
+  const detail = partnerName?.trim() || null;
+  if (originKind === "VENDOR") {
+    return { label: "Nguồn Vendor", detail, tone: "warning" };
+  }
+  if (originKind === "HRP_CTV") {
+    return { label: "NLĐ nghỉ · CTV", detail, tone: "info" };
+  }
+  if (originKind === "HRP_DIRECT" && opts?.includeDirect) {
+    return { label: "HRP trực tiếp", detail: null, tone: "neutral" };
+  }
+  return null;
 }
 
 export function crmJsonRequest<T>(

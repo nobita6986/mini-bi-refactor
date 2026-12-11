@@ -16,7 +16,6 @@ export const N8N_CRM_STAGES = [
   "NEW",
   "CONTACTING",
   "INTERVIEW_SCHEDULED",
-  "WAITING_INTAKE",
 ] as const;
 export type N8nCrmStage = (typeof N8N_CRM_STAGES)[number];
 

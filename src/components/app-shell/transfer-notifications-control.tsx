@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { BellRing } from "lucide-react";
@@ -12,9 +12,13 @@ import styles from "./transfer-notifications-control.module.css";
 
 export const WORKER_TRANSFER_NOTIFICATIONS_CHANGED_EVENT =
   "bi:worker-transfer-notifications-changed";
+export const CRM_NOTIFICATIONS_CHANGED_EVENT = "bi:crm-notifications-changed";
 
 const NOTIFICATIONS_ENDPOINT = "/api/direct-entry/worker-profiles/notifications";
+const CRM_NOTIFICATIONS_ENDPOINT = "/api/crm/notifications";
+const CRM_NOTIFICATIONS_LIST_ENDPOINT = `${CRM_NOTIFICATIONS_ENDPOINT}?limit=30`;
 const FALLBACK_DEEP_LINK = "/direct-entry/workers?scope=managed";
+const CRM_FALLBACK_DEEP_LINK = "/crm";
 
 export type TransferNotificationItem = {
   notification_id: string;
@@ -40,17 +44,72 @@ export type TransferNotificationsPayload = {
   items: TransferNotificationItem[];
 };
 
+export type CrmNotificationKind =
+  | "PROJECT_APPOINTMENT"
+  | "ATTRIBUTION_DISPUTE_OPENED"
+  | "ATTRIBUTION_DISPUTE_RESOLVED";
+
+export type CrmNotificationItem = {
+  notification_id: string;
+  kind: CrmNotificationKind;
+  care_cycle_id: string | null;
+  appointment_id: string | null;
+  dispute_id: string | null;
+  project_id: string | null;
+  title: string;
+  body: string;
+  deep_link_path: string;
+  is_read: boolean;
+  read_at: string | null;
+  created_at: string;
+};
+
+export type CrmNotificationsPayload = {
+  unread_count: number;
+  items: CrmNotificationItem[];
+};
+
+export type UnifiedNotificationItem =
+  | ({ source: "transfer"; is_read: boolean } & TransferNotificationItem)
+  | ({ source: "crm" } & CrmNotificationItem);
+
+const CRM_NOTIFICATION_KINDS = new Set<string>([
+  "PROJECT_APPOINTMENT",
+  "ATTRIBUTION_DISPUTE_OPENED",
+  "ATTRIBUTION_DISPUTE_RESOLVED",
+]);
+
+const EMPTY_TRANSFER_PAYLOAD: TransferNotificationsPayload = { unread_count: 0, items: [] };
+const EMPTY_CRM_PAYLOAD: CrmNotificationsPayload = { unread_count: 0, items: [] };
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-export function sanitizeTransferDeepLink(raw: string | null | undefined): string {
-  if (typeof raw !== "string") return FALLBACK_DEEP_LINK;
+function isNullableString(value: unknown): value is string | null {
+  return value === null || typeof value === "string";
+}
+
+function sanitizeInternalDeepLink(raw: string | null | undefined, fallback: string): string {
+  if (typeof raw !== "string") return fallback;
   const trimmed = raw.trim();
-  if (!trimmed.startsWith("/") || trimmed.startsWith("//") || /[\u0000-\u001f\u007f]/.test(trimmed)) {
-    return FALLBACK_DEEP_LINK;
+  if (
+    !trimmed.startsWith("/") ||
+    trimmed.startsWith("//") ||
+    trimmed.startsWith("/\\") ||
+    /[\u0000-\u001f\u007f]/.test(trimmed)
+  ) {
+    return fallback;
   }
   return trimmed;
+}
+
+export function sanitizeTransferDeepLink(raw: string | null | undefined): string {
+  return sanitizeInternalDeepLink(raw, FALLBACK_DEEP_LINK);
+}
+
+export function sanitizeCrmDeepLink(raw: string | null | undefined): string {
+  return sanitizeInternalDeepLink(raw, CRM_FALLBACK_DEEP_LINK);
 }
 
 export function projectTransferNotificationsPayload(
@@ -81,9 +140,9 @@ export function projectTransferNotificationsPayload(
       typeof raw.action_summary !== "string" ||
       typeof raw.deep_link_path !== "string" ||
       typeof raw.channel_state !== "string" ||
-      (raw.read_at !== null && typeof raw.read_at !== "string") ||
-      (raw.resolved_at !== null && typeof raw.resolved_at !== "string") ||
-      (raw.resolution_reason !== null && typeof raw.resolution_reason !== "string") ||
+      !isNullableString(raw.read_at) ||
+      !isNullableString(raw.resolved_at) ||
+      !isNullableString(raw.resolution_reason) ||
       typeof raw.created_at !== "string"
     ) {
       return null;
@@ -110,6 +169,100 @@ export function projectTransferNotificationsPayload(
   return { unread_count: payload.unread_count, items };
 }
 
+export function projectCrmNotificationsPayload(
+  payload: unknown,
+): CrmNotificationsPayload | null {
+  if (!isRecord(payload) || payload.ok !== true || !isRecord(payload.data)) return null;
+  const { unread_count, items: rawItems } = payload.data;
+  if (
+    typeof unread_count !== "number" ||
+    !Number.isSafeInteger(unread_count) ||
+    unread_count < 0 ||
+    !Array.isArray(rawItems)
+  ) {
+    return null;
+  }
+  const items: CrmNotificationItem[] = [];
+  for (const raw of rawItems) {
+    if (!isRecord(raw)) return null;
+    if (
+      typeof raw.notification_id !== "string" ||
+      typeof raw.kind !== "string" ||
+      !CRM_NOTIFICATION_KINDS.has(raw.kind) ||
+      !isNullableString(raw.care_cycle_id) ||
+      !isNullableString(raw.appointment_id) ||
+      !isNullableString(raw.dispute_id) ||
+      !isNullableString(raw.project_id) ||
+      typeof raw.title !== "string" ||
+      typeof raw.body !== "string" ||
+      typeof raw.deep_link_path !== "string" ||
+      typeof raw.is_read !== "boolean" ||
+      !isNullableString(raw.read_at) ||
+      typeof raw.created_at !== "string"
+    ) {
+      return null;
+    }
+    items.push({
+      notification_id: raw.notification_id,
+      kind: raw.kind as CrmNotificationKind,
+      care_cycle_id: raw.care_cycle_id,
+      appointment_id: raw.appointment_id,
+      dispute_id: raw.dispute_id,
+      project_id: raw.project_id,
+      title: raw.title,
+      body: raw.body,
+      deep_link_path: sanitizeCrmDeepLink(raw.deep_link_path),
+      is_read: raw.is_read || raw.read_at !== null,
+      read_at: raw.read_at,
+      created_at: raw.created_at,
+    });
+  }
+  return { unread_count, items };
+}
+
+export function getNotificationKindLabel(
+  item: { source: "transfer" } | { source: "crm"; kind: CrmNotificationKind },
+): string {
+  if (item.source === "transfer") return "Điều chuyển";
+  if (item.kind === "PROJECT_APPOINTMENT") return "Lịch hẹn dự án";
+  return "Khiếu nại ghi công";
+}
+
+function compareCreatedAtDesc(a: UnifiedNotificationItem, b: UnifiedNotificationItem): number {
+  const aMs = Date.parse(a.created_at);
+  const bMs = Date.parse(b.created_at);
+  const aValid = Number.isFinite(aMs);
+  const bValid = Number.isFinite(bMs);
+  if (aValid && bValid && aMs !== bMs) return bMs - aMs;
+  if (aValid !== bValid) return aValid ? -1 : 1;
+  if (a.created_at !== b.created_at) return b.created_at.localeCompare(a.created_at);
+  return a.notification_id.localeCompare(b.notification_id);
+}
+
+export function mergeUnifiedNotifications(
+  transferPayload: TransferNotificationsPayload | null,
+  crmPayload: CrmNotificationsPayload | null,
+): { unread_count: number; items: UnifiedNotificationItem[] } {
+  const safeTransfer = transferPayload ?? EMPTY_TRANSFER_PAYLOAD;
+  const safeCrm = crmPayload ?? EMPTY_CRM_PAYLOAD;
+  const items: UnifiedNotificationItem[] = [
+    ...safeTransfer.items.map((item) => ({
+      ...item,
+      source: "transfer" as const,
+      is_read: item.read_at !== null,
+    })),
+    ...safeCrm.items.map((item) => ({
+      ...item,
+      source: "crm" as const,
+    })),
+  ];
+  items.sort(compareCreatedAtDesc);
+  return {
+    unread_count: safeTransfer.unread_count + safeCrm.unread_count,
+    items,
+  };
+}
+
 export function formatTransferNotificationTime(isoTimestamp: string, nowMs = Date.now()): string {
   const timestamp = Date.parse(isoTimestamp);
   if (!Number.isFinite(timestamp)) {
@@ -123,39 +276,90 @@ export function formatTransferNotificationTime(isoTimestamp: string, nowMs = Dat
   return formatHcmDateTime(isoTimestamp);
 }
 
+async function fetchTransferSource(): Promise<TransferNotificationsPayload | null> {
+  try {
+    const response = await fetch(NOTIFICATIONS_ENDPOINT, {
+      cache: "no-store",
+      credentials: "same-origin",
+      headers: { accept: "application/json" },
+    });
+    if (!response.ok) return null;
+    const payload = (await response.json().catch(() => null)) as unknown;
+    return projectTransferNotificationsPayload(payload);
+  } catch {
+    return null;
+  }
+}
+
+async function fetchCrmSource(): Promise<CrmNotificationsPayload | null> {
+  try {
+    const response = await fetch(CRM_NOTIFICATIONS_LIST_ENDPOINT, {
+      cache: "no-store",
+      credentials: "same-origin",
+      headers: { accept: "application/json" },
+    });
+    if (!response.ok) return null;
+    const payload = (await response.json().catch(() => null)) as unknown;
+    return projectCrmNotificationsPayload(payload);
+  } catch {
+    return null;
+  }
+}
+
+async function postMarkAll(endpoint: string): Promise<boolean> {
+  try {
+    const response = await fetch(endpoint, {
+      method: "POST",
+      headers: { "content-type": "application/json", accept: "application/json" },
+      credentials: "same-origin",
+      body: JSON.stringify({ mark_all: true }),
+    });
+    return response.ok;
+  } catch {
+    return false;
+  }
+}
+
 export function TransferNotificationsControl() {
   const router = useRouter();
+  const requestSeqRef = useRef(0);
+  const markingKeysRef = useRef<Set<string>>(new Set());
+  const markingAllRef = useRef(false);
   const [open, setOpen] = useState(false);
-  const [unreadCount, setUnreadCount] = useState(0);
-  const [items, setItems] = useState<TransferNotificationItem[]>([]);
+  const [transferUnreadCount, setTransferUnreadCount] = useState(0);
+  const [crmUnreadCount, setCrmUnreadCount] = useState(0);
+  const [transferAvailable, setTransferAvailable] = useState(true);
+  const [crmAvailable, setCrmAvailable] = useState(false);
+  const [items, setItems] = useState<UnifiedNotificationItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [unavailable, setUnavailable] = useState(false);
   const [markingAll, setMarkingAll] = useState(false);
 
+  const unreadCount = transferUnreadCount + crmUnreadCount;
+
   const loadNotifications = useCallback(async () => {
+    const seq = ++requestSeqRef.current;
     try {
-      const response = await fetch(NOTIFICATIONS_ENDPOINT, {
-        cache: "no-store",
-        credentials: "same-origin",
-        headers: { accept: "application/json" },
-      });
-      if (!response.ok) {
+      const [transferResult, crmResult] = await Promise.all([
+        fetchTransferSource(),
+        fetchCrmSource(),
+      ]);
+      if (seq !== requestSeqRef.current) return;
+      if (transferResult === null && crmResult === null) {
         setUnavailable(true);
         return;
       }
-      const payload = (await response.json().catch(() => null)) as unknown;
-      const projected = projectTransferNotificationsPayload(payload);
-      if (!projected) {
-        setUnavailable(true);
-        return;
-      }
+      const merged = mergeUnifiedNotifications(transferResult, crmResult);
       setUnavailable(false);
-      setUnreadCount(projected.unread_count);
-      setItems(projected.items);
-    } catch {
-      setUnavailable(true);
+      setTransferAvailable(transferResult !== null);
+      setCrmAvailable(crmResult !== null);
+      setTransferUnreadCount(transferResult?.unread_count ?? 0);
+      setCrmUnreadCount(crmResult?.unread_count ?? 0);
+      setItems(merged.items);
     } finally {
-      setLoading(false);
+      if (seq === requestSeqRef.current) {
+        setLoading(false);
+      }
     }
   }, []);
 
@@ -172,70 +376,109 @@ export function TransferNotificationsControl() {
     };
     window.addEventListener("focus", handleRefresh);
     window.addEventListener(WORKER_TRANSFER_NOTIFICATIONS_CHANGED_EVENT, handleRefresh);
+    window.addEventListener(CRM_NOTIFICATIONS_CHANGED_EVENT, handleRefresh);
     return () => {
       cancelled = true;
+      requestSeqRef.current += 1;
       window.removeEventListener("focus", handleRefresh);
       window.removeEventListener(WORKER_TRANSFER_NOTIFICATIONS_CHANGED_EVENT, handleRefresh);
+      window.removeEventListener(CRM_NOTIFICATIONS_CHANGED_EVENT, handleRefresh);
     };
   }, [loadNotifications]);
 
-  async function markReadAndNavigate(item: TransferNotificationItem): Promise<void> {
-    const destination = sanitizeTransferDeepLink(item.deep_link_path);
+  async function markReadAndNavigate(item: UnifiedNotificationItem): Promise<void> {
+    const destination =
+      item.source === "crm"
+        ? sanitizeCrmDeepLink(item.deep_link_path)
+        : sanitizeTransferDeepLink(item.deep_link_path);
+    const itemKey = `${item.source}:${item.notification_id}`;
     setOpen(false);
-    if (item.read_at === null) {
+    if (!item.is_read) {
+      if (markingKeysRef.current.has(itemKey)) return;
+      markingKeysRef.current.add(itemKey);
+      requestSeqRef.current += 1;
       const nowIso = new Date().toISOString();
       setItems((current) =>
         current.map((entry) =>
-          entry.notification_id === item.notification_id
-            ? { ...entry, read_at: nowIso }
+          entry.source === item.source && entry.notification_id === item.notification_id
+            ? { ...entry, is_read: true, read_at: nowIso }
             : entry,
         ),
       );
-      setUnreadCount((count) => Math.max(0, count - 1));
+      if (item.source === "crm") {
+        setCrmUnreadCount((count) => Math.max(0, count - 1));
+      } else {
+        setTransferUnreadCount((count) => Math.max(0, count - 1));
+      }
       try {
-        await fetch(NOTIFICATIONS_ENDPOINT, {
+        const endpoint =
+          item.source === "crm" ? CRM_NOTIFICATIONS_ENDPOINT : NOTIFICATIONS_ENDPOINT;
+        const body =
+          item.source === "crm"
+            ? { notification_ids: [item.notification_id] }
+            : { notification_id: item.notification_id };
+        await fetch(endpoint, {
           method: "POST",
           headers: { "content-type": "application/json", accept: "application/json" },
           credentials: "same-origin",
           keepalive: true,
-          body: JSON.stringify({ notification_id: item.notification_id }),
+          body: JSON.stringify(body),
         });
       } catch {
         // Best-effort mark-read; deep-link navigation still proceeds cleanly.
+      } finally {
+        markingKeysRef.current.delete(itemKey);
       }
     }
     router.push(destination);
   }
 
   async function markAllRead(): Promise<void> {
-    if (markingAll || unreadCount === 0) return;
+    if (markingAllRef.current || markingAll || unreadCount === 0) return;
+    markingAllRef.current = true;
     setMarkingAll(true);
+    requestSeqRef.current += 1;
+    const shouldMarkTransfer =
+      transferUnreadCount > 0 ||
+      items.some((item) => item.source === "transfer" && !item.is_read);
+    const shouldMarkCrm =
+      crmUnreadCount > 0 ||
+      items.some((item) => item.source === "crm" && !item.is_read);
     try {
-      const response = await fetch(NOTIFICATIONS_ENDPOINT, {
-        method: "POST",
-        headers: { "content-type": "application/json", accept: "application/json" },
-        credentials: "same-origin",
-        body: JSON.stringify({ mark_all: true }),
-      });
-      if (response.ok) {
+      const [transferMarked, crmMarked] = await Promise.all([
+        shouldMarkTransfer ? postMarkAll(NOTIFICATIONS_ENDPOINT) : Promise.resolve(false),
+        shouldMarkCrm ? postMarkAll(CRM_NOTIFICATIONS_ENDPOINT) : Promise.resolve(false),
+      ]);
+      if (transferMarked || crmMarked) {
+        requestSeqRef.current += 1;
         const nowIso = new Date().toISOString();
-        setUnreadCount(0);
+        if (transferMarked) {
+          setTransferUnreadCount(0);
+        }
+        if (crmMarked) {
+          setCrmUnreadCount(0);
+        }
         setItems((current) =>
-          current.map((item) => (item.read_at === null ? { ...item, read_at: nowIso } : item)),
+          current.map((item) => {
+            if (item.source === "transfer" && transferMarked && !item.is_read) {
+              return { ...item, is_read: true, read_at: nowIso };
+            }
+            if (item.source === "crm" && crmMarked && !item.is_read) {
+              return { ...item, is_read: true, read_at: nowIso };
+            }
+            return item;
+          }),
         );
       }
-    } catch {
-      // Ignore transient network errors; next open reloads authoritative state.
     } finally {
+      markingAllRef.current = false;
       setMarkingAll(false);
     }
   }
 
   const badgeText = unreadCount > 99 ? "99+" : String(unreadCount);
   const triggerLabel =
-    unreadCount > 0
-      ? `Thông báo chuyển dự án (${unreadCount} chưa đọc)`
-      : "Thông báo chuyển dự án";
+    unreadCount > 0 ? `Thông báo (${unreadCount} chưa đọc)` : "Thông báo";
 
   return (
     <DropdownMenu.Root
@@ -275,7 +518,7 @@ export function TransferNotificationsControl() {
         >
           <div className={styles.menuHeader}>
             <span className="text-xs font-semibold uppercase tracking-wider text-[var(--navy)]">
-              Thông báo chuyển dự án
+              Thông báo
             </span>
             {unreadCount > 0 ? (
               <div className={styles.headerMeta}>
@@ -289,7 +532,7 @@ export function TransferNotificationsControl() {
                   disabled={markingAll}
                   onClick={() => void markAllRead()}
                 >
-                  Đọc hết
+                  Đánh dấu tất cả đã đọc
                 </button>
               </div>
             ) : null}
@@ -306,15 +549,78 @@ export function TransferNotificationsControl() {
               </p>
             ) : items.length === 0 ? (
               <p className="px-3 py-4 text-center text-xs text-muted">
-                Không có cảnh báo chuyển dự án chờ xử lý.
+                Không có thông báo mới.
               </p>
             ) : (
               items.map((item) => {
-                const isUnread = item.read_at === null;
-                const isResolved = item.resolved_at !== null;
+                const isUnread = !item.is_read;
+                const kindLabel = getNotificationKindLabel(item);
+                const kindBadgeClass =
+                  item.source === "transfer"
+                    ? "inline-flex items-center whitespace-nowrap rounded-full bg-primary/10 px-2 py-0.5 text-[10px] font-semibold text-primary"
+                    : item.kind === "PROJECT_APPOINTMENT"
+                      ? "inline-flex items-center whitespace-nowrap rounded-full bg-[color-mix(in_srgb,var(--semantic-running)_14%,var(--surface))] px-2 py-0.5 text-[10px] font-semibold text-[var(--semantic-running)]"
+                      : "inline-flex items-center whitespace-nowrap rounded-full bg-[color-mix(in_srgb,var(--semantic-error)_14%,var(--surface))] px-2 py-0.5 text-[10px] font-semibold text-[var(--semantic-error)]";
+
+                if (item.source === "transfer") {
+                  const isResolved = item.resolved_at !== null;
+                  return (
+                    <DropdownMenu.Item
+                      key={`transfer:${item.notification_id}`}
+                      asChild
+                      onSelect={(event) => {
+                        event.preventDefault();
+                        void markReadAndNavigate(item);
+                      }}
+                    >
+                      <button
+                        type="button"
+                        data-testid={`transfer-notification-item-${item.notification_id}`}
+                        className={styles.itemButton}
+                      >
+                        <span
+                          aria-hidden="true"
+                          className={
+                            isUnread
+                              ? "mt-1.5 h-2 w-2 shrink-0 rounded-full bg-primary"
+                              : "mt-1.5 h-2 w-2 shrink-0 rounded-full bg-transparent"
+                          }
+                        />
+                        <span className={styles.itemBody}>
+                          <span className={styles.itemTopRow}>
+                            <span
+                              data-testid={`notification-kind-badge-transfer-${item.notification_id}`}
+                              className={kindBadgeClass}
+                            >
+                              {kindLabel}
+                            </span>
+                            <span
+                              className={
+                                isResolved ? styles.statusPillResolved : styles.statusPillPending
+                              }
+                            >
+                              {isResolved ? "Đã xử lý" : "Chờ xử lý"}
+                            </span>
+                          </span>
+                          <span className="truncate text-xs font-semibold text-[var(--navy)]">
+                            {item.worker_display_name}
+                          </span>
+                          <span className="block truncate text-xs font-medium text-foreground">
+                            Dự án cũ: {item.source_project_name}
+                          </span>
+                          <span className={styles.summaryText}>{item.action_summary}</span>
+                          <span className="text-[11px] text-muted font-mono tabular-nums">
+                            {formatTransferNotificationTime(item.created_at)}
+                          </span>
+                        </span>
+                      </button>
+                    </DropdownMenu.Item>
+                  );
+                }
+
                 return (
                   <DropdownMenu.Item
-                    key={item.notification_id}
+                    key={`crm:${item.notification_id}`}
                     asChild
                     onSelect={(event) => {
                       event.preventDefault();
@@ -323,7 +629,7 @@ export function TransferNotificationsControl() {
                   >
                     <button
                       type="button"
-                      data-testid={`transfer-notification-item-${item.notification_id}`}
+                      data-testid={`crm-notification-item-${item.notification_id}`}
                       className={styles.itemButton}
                     >
                       <span
@@ -336,21 +642,17 @@ export function TransferNotificationsControl() {
                       />
                       <span className={styles.itemBody}>
                         <span className={styles.itemTopRow}>
-                          <span className="truncate text-xs font-semibold text-[var(--navy)]">
-                            {item.worker_display_name}
-                          </span>
                           <span
-                            className={
-                              isResolved ? styles.statusPillResolved : styles.statusPillPending
-                            }
+                            data-testid={`notification-kind-badge-crm-${item.notification_id}`}
+                            className={kindBadgeClass}
                           >
-                            {isResolved ? "Đã xử lý" : "Chờ xử lý"}
+                            {kindLabel}
                           </span>
                         </span>
-                        <span className="block truncate text-xs font-medium text-foreground">
-                          Dự án cũ: {item.source_project_name}
+                        <span className="truncate text-xs font-semibold text-[var(--navy)]">
+                          {item.title}
                         </span>
-                        <span className={styles.summaryText}>{item.action_summary}</span>
+                        <span className={styles.summaryText}>{item.body}</span>
                         <span className="text-[11px] text-muted font-mono tabular-nums">
                           {formatTransferNotificationTime(item.created_at)}
                         </span>
@@ -362,17 +664,19 @@ export function TransferNotificationsControl() {
             )}
           </div>
 
-          <div className="border-t border-border/75 pt-1.5">
-            <DropdownMenu.Item asChild>
-              <Link
-                href={FALLBACK_DEEP_LINK}
-                onClick={() => setOpen(false)}
-                className="flex h-10 items-center justify-center rounded-xl px-3 text-xs font-semibold text-primary outline-none data-[highlighted]:bg-[var(--selected-bg)]"
-              >
-                Mở Dự án tôi quản lý
-              </Link>
-            </DropdownMenu.Item>
-          </div>
+          {transferAvailable || crmAvailable ? (
+            <div className="border-t border-border/75 pt-1.5">
+              <DropdownMenu.Item asChild>
+                <Link
+                  href={transferAvailable ? FALLBACK_DEEP_LINK : CRM_FALLBACK_DEEP_LINK}
+                  onClick={() => setOpen(false)}
+                  className="flex h-10 items-center justify-center rounded-xl px-3 text-xs font-semibold text-primary outline-none data-[highlighted]:bg-[var(--selected-bg)]"
+                >
+                  {transferAvailable ? "Mở Dự án tôi quản lý" : "Mở CRM hôm nay"}
+                </Link>
+              </DropdownMenu.Item>
+            </div>
+          ) : null}
         </DropdownMenu.Content>
       </DropdownMenu.Portal>
     </DropdownMenu.Root>

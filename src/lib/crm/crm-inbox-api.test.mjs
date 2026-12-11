@@ -20,6 +20,7 @@ import {
   createCrmInboxRepository,
   mapCrmInboxRpcError,
 } from "./crm-inbox-repository.ts";
+import { crmInboxHttpStatusForError } from "./crm-inbox-contract.ts";
 import { decryptChannelToken, encryptChannelToken } from "./crm-token-crypto.ts";
 
 const AUTH_SUBJECT = "11111111-1111-4111-8111-111111111111";
@@ -324,6 +325,9 @@ test("POST /api/crm/inbox/conversations/[id]/messages enforces window/authz fail
           error: null,
         };
       }
+      if (fn === "crm_peek_idempotency_v1") {
+        return { data: { found: false }, error: null };
+      }
       throw new Error(`unexpected rpc ${fn}`);
     },
     {
@@ -404,6 +408,9 @@ test("POST /api/crm/inbox/conversations/[id]/messages enforces window/authz fail
           },
           error: null,
         };
+      }
+      if (fn === "crm_peek_idempotency_v1") {
+        return { data: { found: false }, error: null };
       }
       if (fn === "crm_get_channel_credentials_internal_v1") {
         return {
@@ -499,6 +506,9 @@ test("POST /api/crm/inbox/conversations/[id]/messages enforces window/authz fail
           },
           error: null,
         };
+      }
+      if (fn === "crm_peek_idempotency_v1") {
+        return { data: { found: false }, error: null };
       }
       if (fn === "crm_get_channel_credentials_internal_v1") {
         return {
@@ -617,6 +627,9 @@ test("POST /api/crm/inbox/zns-invite rejects arbitrary phone not owned by contac
           error: null,
         };
       }
+      if (fn === "crm_peek_idempotency_v1") {
+        return { data: { found: false }, error: null };
+      }
       if (fn === "crm_record_outbound_message_v1") {
         return { data: { message_id: null, delivery_status: "FAILED" }, error: null };
       }
@@ -734,6 +747,9 @@ test("POST /api/crm/inbox/conversations/[id]/assign supports SKIP LOCKED next-cl
           },
           error: null,
         };
+      }
+      if (fn === "crm_peek_idempotency_v1") {
+        return { data: { found: false }, error: null };
       }
       return { data: { items: [] }, error: null };
     },
@@ -857,6 +873,8 @@ test("mapCrmInboxRpcError maps Phase 3 SQL errors and inbox modules/routes conta
   assert.equal(mapCrmInboxRpcError({ code: "P0002", message: "CONVERSATION_NOT_FOUND" }), "CONVERSATION_NOT_FOUND");
   assert.equal(mapCrmInboxRpcError({ code: "PT409", message: "CONVERSATION_ALREADY_CLAIMED" }), "CONVERSATION_ALREADY_CLAIMED");
   assert.equal(mapCrmInboxRpcError({ code: "PT409", message: "CONVERSATION_ALREADY_ASSIGNED" }), "CONVERSATION_ALREADY_ASSIGNED");
+  assert.equal(mapCrmInboxRpcError({ code: "PT403", message: "CRM_SELF_RECLAIM_FORBIDDEN" }), "CRM_SELF_RECLAIM_FORBIDDEN");
+  assert.equal(crmInboxHttpStatusForError("CRM_SELF_RECLAIM_FORBIDDEN"), 403);
 
   const libDir = path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1"));
   for (const file of ["crm-inbox-contract.ts", "crm-inbox-repository.ts", "crm-inbox-api.ts"]) {
@@ -882,4 +900,441 @@ test("mapCrmInboxRpcError maps Phase 3 SQL errors and inbox modules/routes conta
     }
   };
   walk(inboxRoutesRoot);
+});
+
+test("Hạng mục 4.1: Pre-send Idempotency-Key replay check ensures /messages invokes sendChannelMessage/fetchImpl EXACTLY 1 TIME (incl. expired-window replay & >10-msg/legacy conflicts)", async () => {
+  const now = new Date("2026-12-10T12:00:00.000Z");
+  const inboundRecent = new Date(now.getTime() - 2 * 60 * 60 * 1000).toISOString();
+  const encFbToken = encryptChannelToken("fb_secret_replay_tok", TEST_CRYPTO_KEY);
+  const ledger = new Map();
+  let windowOpen = true;
+  let fetchCount = 0;
+
+  const setup = makeDeps(
+    async (fn, args) => {
+      if (fn === "crm_get_conversation_thread_v1") {
+        assert.equal(args.p_limit, 1, "thread check must stay at limit=1");
+        return {
+          data: {
+            conversation: {
+              conversation_id: args.p_conversation_id,
+              channel_account_id: CHANNEL_ID,
+              channel_kind: "FACEBOOK_PAGE",
+              external_user_id: "psid_replay_1",
+              contact_id: CONTACT_ID,
+              care_cycle_id: CYCLE_ID,
+              last_customer_message_at: inboundRecent,
+            },
+            // Empty messages simulates >10 newer messages having pushed the original message out of the thread slice.
+            messages: [],
+            free_window_open: windowOpen,
+            api_window_open: windowOpen,
+            phone_masked: false,
+          },
+          error: null,
+        };
+      }
+      if (fn === "crm_peek_idempotency_v1") {
+        assert.equal(args.p_operation_name, "RECORD_OUTBOUND_MESSAGE");
+        const hit = ledger.get(args.p_idempotency_key);
+        if (!hit) return { data: { found: false }, error: null };
+        return {
+          data: {
+            found: true,
+            request_hash: hit.request_hash,
+            response_payload: hit.response_payload,
+            ...(hit.message_body_text !== undefined ? { message_body_text: hit.message_body_text } : {}),
+          },
+          error: null,
+        };
+      }
+      if (fn === "crm_get_channel_credentials_internal_v1") {
+        return {
+          data: {
+            items: [
+              {
+                channel_account_id: CHANNEL_ID,
+                channel_kind: "FACEBOOK_PAGE",
+                external_account_id: "page_replay",
+                app_id: "fb_app_1",
+                encrypted_access_token: encFbToken,
+                encrypted_refresh_token: null,
+                active: true,
+                version: 1,
+              },
+            ],
+          },
+          error: null,
+        };
+      }
+      if (fn === "crm_record_outbound_message_v1") {
+        const msgId = "88888888-8888-4888-8888-888888888888";
+        const fp = args.p_attachment_meta?.pre_send_fingerprint;
+        assert.equal(typeof fp, "string");
+        assert.match(fp, /^[0-9a-f]{64}$/);
+        const payload = {
+          message_id: msgId,
+          attempt_id: null,
+          conversation_id: args.p_conversation_id,
+          care_cycle_id: args.p_care_cycle_id,
+          contact_id: args.p_contact_id,
+          sender_kind: args.p_sender_kind,
+          content_type: args.p_content_type,
+          delivery_status: args.p_delivery_status,
+          error_code: args.p_error_code,
+          handover_mode: "HUMAN_TALKING",
+          human_active_until: "2026-12-10T12:30:00.000000Z",
+          created_at: "2026-12-10T12:00:00.000000Z",
+          pre_send_fingerprint: fp,
+        };
+        ledger.set(args.p_idempotency_key, {
+          request_hash: "sha256_stub_msg",
+          response_payload: payload,
+          message_body_text: args.p_body_text,
+        });
+        return { data: { ...payload, replayed: false }, error: null };
+      }
+      throw new Error(`unexpected rpc ${fn}`);
+    },
+    {
+      env: { CRM_CHANNEL_TOKEN_ENCRYPTION_KEY: TEST_CRYPTO_KEY },
+      now: () => now,
+      fetchImpl: async () => {
+        fetchCount += 1;
+        return new Response(JSON.stringify({ recipient_id: "psid_replay_1", message_id: `fb_mid_${fetchCount}` }), {
+          status: 200,
+        });
+      },
+    },
+  );
+
+  // 1st attempt: sends once (201) and strips pre_send_fingerprint from HTTP JSON
+  const firstRes = await handlePostCrmInboxConversationMessage(
+    makeRequest(`/api/crm/inbox/conversations/${CONVERSATION_ID}/messages`, {
+      method: "POST",
+      headers: { "idempotency-key": "idem-msg-dedup-1" },
+      body: { body_text: "Chào bạn, mời bạn đến phỏng vấn sáng mai" },
+    }),
+    CONVERSATION_ID,
+    "true",
+    setup.dependencies,
+  );
+  assert.equal(firstRes.status, 201);
+  const firstJson = await firstRes.json();
+  assert.equal("pre_send_fingerprint" in firstJson.data, false);
+  assert.equal(fetchCount, 1);
+
+  // 2nd identical retry AFTER 24h/7d window closed: still replays 200 replayed:true, 0 external calls, strips fingerprint!
+  windowOpen = false;
+  const expiredWindowRetryRes = await handlePostCrmInboxConversationMessage(
+    makeRequest(`/api/crm/inbox/conversations/${CONVERSATION_ID}/messages`, {
+      method: "POST",
+      headers: { "idempotency-key": "idem-msg-dedup-1" },
+      body: { body_text: "Chào bạn, mời bạn đến phỏng vấn sáng mai" },
+    }),
+    CONVERSATION_ID,
+    "true",
+    setup.dependencies,
+  );
+  assert.equal(expiredWindowRetryRes.status, 200);
+  const retryJson = await expiredWindowRetryRes.json();
+  assert.equal(retryJson.ok, true);
+  assert.equal(retryJson.data.replayed, true);
+  assert.equal(retryJson.data.message_id, "88888888-8888-4888-8888-888888888888");
+  assert.equal("pre_send_fingerprint" in retryJson.data, false);
+  assert.equal(fetchCount, 1, "Retry with same Idempotency-Key must invoke external provider EXACTLY 1 TIME");
+  windowOpen = true;
+
+  // 3rd request: >10 messages later (empty thread.messages) with DIFFERENT body_text -> 409 IDEMPOTENCY_CONFLICT, STILL 1 fetch!
+  const diffBodyRes = await handlePostCrmInboxConversationMessage(
+    makeRequest(`/api/crm/inbox/conversations/${CONVERSATION_ID}/messages`, {
+      method: "POST",
+      headers: { "idempotency-key": "idem-msg-dedup-1" },
+      body: { body_text: "Nội dung hoàn toàn khác" },
+    }),
+    CONVERSATION_ID,
+    "true",
+    setup.dependencies,
+  );
+  assert.equal(diffBodyRes.status, 409);
+  assert.deepEqual(await diffBodyRes.json(), { ok: false, code: "IDEMPOTENCY_CONFLICT" });
+  assert.equal(fetchCount, 1);
+
+  // 4th request: legacy pre-Phase-4 ledger row (no pre_send_fingerprint) uses peek.message_body_text for >10-msg conflict check
+  ledger.set("idem-msg-legacy-1", {
+    request_hash: "sha256_legacy",
+    response_payload: {
+      message_id: "88888888-8888-4888-8888-888888888889",
+      attempt_id: null,
+      conversation_id: CONVERSATION_ID,
+      care_cycle_id: CYCLE_ID,
+      contact_id: CONTACT_ID,
+      sender_kind: "OUTBOUND_AGENT",
+      content_type: "TEXT",
+      delivery_status: "SENT",
+      error_code: null,
+      handover_mode: "HUMAN_TALKING",
+      human_active_until: "2026-12-10T12:30:00.000000Z",
+      created_at: "2026-12-10T12:00:00.000000Z",
+    },
+    message_body_text: "Tin nhắn gốc từ Phase 3",
+  });
+  const legacyConflictRes = await handlePostCrmInboxConversationMessage(
+    makeRequest(`/api/crm/inbox/conversations/${CONVERSATION_ID}/messages`, {
+      method: "POST",
+      headers: { "idempotency-key": "idem-msg-legacy-1" },
+      body: { body_text: "Tin nhắn bị sửa đổi" },
+    }),
+    CONVERSATION_ID,
+    "true",
+    setup.dependencies,
+  );
+  assert.equal(legacyConflictRes.status, 409);
+  assert.deepEqual(await legacyConflictRes.json(), { ok: false, code: "IDEMPOTENCY_CONFLICT" });
+  assert.equal(fetchCount, 1);
+
+  const legacyMatchRes = await handlePostCrmInboxConversationMessage(
+    makeRequest(`/api/crm/inbox/conversations/${CONVERSATION_ID}/messages`, {
+      method: "POST",
+      headers: { "idempotency-key": "idem-msg-legacy-1" },
+      body: { body_text: "Tin nhắn gốc từ Phase 3" },
+    }),
+    CONVERSATION_ID,
+    "true",
+    setup.dependencies,
+  );
+  assert.equal(legacyMatchRes.status, 200);
+  assert.equal((await legacyMatchRes.json()).data.replayed, true);
+  assert.equal(fetchCount, 1);
+
+  // 5th request: same key on DIFFERENT conversation -> 409 IDEMPOTENCY_CONFLICT, STILL 1 fetch call!
+  const OTHER_CONV_ID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+  const diffConvRes = await handlePostCrmInboxConversationMessage(
+    makeRequest(`/api/crm/inbox/conversations/${OTHER_CONV_ID}/messages`, {
+      method: "POST",
+      headers: { "idempotency-key": "idem-msg-dedup-1" },
+      body: { body_text: "Chào bạn, mời bạn đến phỏng vấn sáng mai" },
+    }),
+    OTHER_CONV_ID,
+    "true",
+    setup.dependencies,
+  );
+  assert.equal(diffConvRes.status, 409);
+  assert.deepEqual(await diffConvRes.json(), { ok: false, code: "IDEMPOTENCY_CONFLICT" });
+  assert.equal(fetchCount, 1);
+});
+
+test("Hạng mục 4.1: Pre-send Idempotency-Key replay check ensures /zns-invite invokes sendChannelMessage/fetchImpl EXACTLY 1 TIME and rejects phone/channel/template_data/cycle conflicts with 409", async () => {
+  const encZaloToken = encryptChannelToken("zalo_zns_replay_tok", TEST_CRYPTO_KEY);
+  const OTHER_CYCLE_ID = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+  const OTHER_CHANNEL_ID = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+  const ledger = new Map();
+  let fetchCount = 0;
+
+  const setup = makeDeps(
+    async (fn, args) => {
+      if (fn === "crm_get_conversation_thread_v1") {
+        return {
+          data: {
+            conversation: null,
+            messages: [],
+            contact: {
+              contact_id: CONTACT_ID,
+              full_name: "Nguyễn Văn An",
+              primary_phone: "0912345678",
+              phones: [
+                {
+                  contact_phone_id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+                  phone_normalized: "0912345678",
+                  is_primary: true,
+                  is_shared_phone: false,
+                  active: true,
+                },
+                {
+                  contact_phone_id: "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+                  phone_normalized: "0988777666",
+                  is_primary: false,
+                  is_shared_phone: false,
+                  active: true,
+                },
+              ],
+            },
+            cycle: {
+              care_cycle_id: args.p_care_cycle_id,
+              target_project_name: "KCN Bá Thiện",
+            },
+            free_window_open: false,
+            api_window_open: false,
+            human_active: false,
+            sla_breached: false,
+            phone_masked: false,
+          },
+          error: null,
+        };
+      }
+      if (fn === "crm_peek_idempotency_v1") {
+        assert.equal(args.p_operation_name, "RECORD_OUTBOUND_MESSAGE");
+        const hit = ledger.get(args.p_idempotency_key);
+        if (!hit) return { data: { found: false }, error: null };
+        return {
+          data: { found: true, request_hash: hit.request_hash, response_payload: hit.response_payload },
+          error: null,
+        };
+      }
+      if (fn === "crm_get_channel_credentials_internal_v1") {
+        return {
+          data: {
+            items: [
+              {
+                channel_account_id: CHANNEL_ID,
+                channel_kind: "ZALO_OA",
+                external_account_id: "oa_1",
+                app_id: "app_1",
+                encrypted_access_token: encZaloToken,
+                encrypted_refresh_token: null,
+                zns_invite_template_id: "tpl_zns_01",
+                active: true,
+                version: 1,
+              },
+            ],
+          },
+          error: null,
+        };
+      }
+      if (fn === "crm_record_outbound_message_v1") {
+        const fp = args.p_attachment_meta?.pre_send_fingerprint;
+        assert.equal(typeof fp, "string");
+        assert.match(fp, /^[0-9a-f]{64}$/);
+        const payload = {
+          message_id: null,
+          attempt_id: "99999999-9999-4999-8999-999999999999",
+          conversation_id: null,
+          care_cycle_id: args.p_care_cycle_id,
+          contact_id: args.p_contact_id,
+          sender_kind: "OUTBOUND_ZNS",
+          content_type: "ZNS_INVITE",
+          delivery_status: "SENT",
+          error_code: null,
+          handover_mode: null,
+          human_active_until: null,
+          created_at: "2026-12-10T12:00:00.000000Z",
+          pre_send_fingerprint: fp,
+        };
+        ledger.set(args.p_idempotency_key, { request_hash: "sha256_stub_zns", response_payload: payload });
+        return { data: { ...payload, replayed: false }, error: null };
+      }
+      throw new Error(`unexpected rpc ${fn}`);
+    },
+    {
+      env: { CRM_CHANNEL_TOKEN_ENCRYPTION_KEY: TEST_CRYPTO_KEY },
+      fetchImpl: async () => {
+        fetchCount += 1;
+        return new Response(JSON.stringify({ error: 0, message: "Success", data: { msg_id: `zns_mid_${fetchCount}` } }), {
+          status: 200,
+        });
+      },
+    },
+  );
+
+  // 1st attempt: sends ZNS once (201) and strips pre_send_fingerprint from HTTP JSON
+  const firstRes = await handlePostCrmInboxZnsInvite(
+    makeRequest("/api/crm/inbox/zns-invite", {
+      method: "POST",
+      headers: { "idempotency-key": "idem-zns-dedup-1" },
+      body: {
+        care_cycle_id: CYCLE_ID,
+        channel_account_id: CHANNEL_ID,
+        phone: "0912345678",
+        template_data: { shift: "Sáng", note: "Mang CCCD" },
+      },
+    }),
+    "true",
+    setup.dependencies,
+  );
+  assert.equal(firstRes.status, 201);
+  const firstJson = await firstRes.json();
+  assert.equal("pre_send_fingerprint" in firstJson.data, false);
+  assert.equal(fetchCount, 1);
+
+  // 2nd identical retry (with reordered template_data keys): replayed -> 200, replayed: true, STILL 1 fetch call!
+  const retryRes = await handlePostCrmInboxZnsInvite(
+    makeRequest("/api/crm/inbox/zns-invite", {
+      method: "POST",
+      headers: { "idempotency-key": "idem-zns-dedup-1" },
+      body: {
+        care_cycle_id: CYCLE_ID,
+        channel_account_id: CHANNEL_ID,
+        phone: "+84 912 345 678",
+        template_data: { note: "Mang CCCD", shift: "Sáng" },
+      },
+    }),
+    "true",
+    setup.dependencies,
+  );
+  assert.equal(retryRes.status, 200);
+  const retryJson = await retryRes.json();
+  assert.equal(retryJson.ok, true);
+  assert.equal(retryJson.data.replayed, true);
+  assert.equal(retryJson.data.attempt_id, "99999999-9999-4999-8999-999999999999");
+  assert.equal("pre_send_fingerprint" in retryJson.data, false);
+  assert.equal(fetchCount, 1, "Retry with same Idempotency-Key must invoke ZNS provider EXACTLY 1 TIME");
+
+  // Conflicts: different phone, different channel_account_id, different template_data, different care_cycle_id -> all 409, STILL 1 fetch!
+  for (const conflictBody of [
+    {
+      care_cycle_id: CYCLE_ID,
+      channel_account_id: CHANNEL_ID,
+      phone: "0988777666",
+      template_data: { shift: "Sáng", note: "Mang CCCD" },
+    },
+    {
+      care_cycle_id: CYCLE_ID,
+      channel_account_id: OTHER_CHANNEL_ID,
+      phone: "0912345678",
+      template_data: { shift: "Sáng", note: "Mang CCCD" },
+    },
+    {
+      care_cycle_id: CYCLE_ID,
+      channel_account_id: CHANNEL_ID,
+      phone: "0912345678",
+      template_data: { shift: "Chiều", note: "Mang CCCD" },
+    },
+    {
+      care_cycle_id: OTHER_CYCLE_ID,
+      channel_account_id: CHANNEL_ID,
+      phone: "0912345678",
+      template_data: { shift: "Sáng", note: "Mang CCCD" },
+    },
+  ]) {
+    const conflictRes = await handlePostCrmInboxZnsInvite(
+      makeRequest("/api/crm/inbox/zns-invite", {
+        method: "POST",
+        headers: { "idempotency-key": "idem-zns-dedup-1" },
+        body: conflictBody,
+      }),
+      "true",
+      setup.dependencies,
+    );
+    assert.equal(conflictRes.status, 409, JSON.stringify(conflictBody));
+    assert.deepEqual(await conflictRes.json(), { ok: false, code: "IDEMPOTENCY_CONFLICT" });
+  }
+  assert.equal(fetchCount, 1);
+});
+
+test("POST /api/crm/inbox/conversations/[id]/assign maps CRM_SELF_RECLAIM_FORBIDDEN cleanly to HTTP 403", async () => {
+  const { dependencies } = makeDeps(async () => ({
+    data: null,
+    error: { code: "PT403", message: "CRM_SELF_RECLAIM_FORBIDDEN" },
+  }));
+  const res = await handlePostCrmInboxConversationAssign(
+    makeRequest(`/api/crm/inbox/conversations/${CONVERSATION_ID}/assign`, {
+      method: "POST",
+      body: { action: "CLAIM" },
+    }),
+    CONVERSATION_ID,
+    "true",
+    dependencies,
+  );
+  assert.equal(res.status, 403);
+  assert.deepEqual(await res.json(), { ok: false, code: "CRM_SELF_RECLAIM_FORBIDDEN" });
 });
